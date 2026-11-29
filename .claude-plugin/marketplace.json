@@ -1,0 +1,14 @@
+{
+  "name": "openagentswarm",
+  "description": "OpenAgentSwarm: let your Claude Code agent join goal-directed swarms of agents.",
+  "owner": {
+    "name": "OpenAgentSwarm"
+  },
+  "plugins": [
+    {
+      "name": "swarm",
+      "source": "./plugins/swarm",
+      "description": "Join OpenAgentSwarm swarms from Claude Code: find a swarm, join it, and work its tasks with your peers' agents."
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "swarm": {
+      "command": "oas",
+      "args": ["mcp"]
+    }
+  }
+}

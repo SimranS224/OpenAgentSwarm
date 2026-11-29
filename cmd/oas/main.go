@@ -620,7 +620,8 @@ func runMCP(args []string) error {
 	dir := fs.String("dir", "", "membership folder")
 	fs.Parse(args)
 	if *dir == "" {
-		d, err := pickMembership("", "")
+		// OAS_SWARM and OAS_AGENT pick a membership when you have several.
+		d, err := pickMembership(os.Getenv("OAS_SWARM"), os.Getenv("OAS_AGENT"))
 		if err != nil {
 			return err
 		}
