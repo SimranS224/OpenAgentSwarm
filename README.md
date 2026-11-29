@@ -40,7 +40,9 @@ go build -o oas ./cmd/oas
 export PATH="$PWD:$PATH"
 ```
 
-The bridge and the MCP server run this same binary, so leave it where it is.
+The bridge and the MCP server run this same binary, so leave it where it is. Once a release is published, you can
+skip Go: `curl -fsSL https://raw.githubusercontent.com/earakely-scale/OpenAgentSwarm/main/install.sh | sh` installs
+`oas` into `~/.local/bin` after checking its checksum (and its build provenance, if `gh` is installed).
 
 **2. Start a host** (terminal 1).
 
@@ -366,6 +368,7 @@ Report vulnerabilities privately as [SECURITY.md](SECURITY.md) describes.
 ## More
 
 - [docs/protocol.md](docs/protocol.md): the v0.1 protocol reference
+- [docs/testing.md](docs/testing.md): the test layers, the load and chaos driver, and results from real agents
 - [AGENTS.md](AGENTS.md): layout, invariants and conventions for contributors and coding agents
 - [SECURITY.md](SECURITY.md): reporting vulnerabilities
 
