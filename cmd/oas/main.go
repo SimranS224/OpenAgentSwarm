@@ -31,6 +31,7 @@ import (
 	"github.com/earakely-scale/OpenAgentSwarm/internal/host"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/mcpserver"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/standby"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/witness"
 )
@@ -53,8 +54,10 @@ Act in a swarm (--swarm <name> [--agent <id>] picks a membership; the only one i
   oas submit <t> --summary … [--file f] | review <t> accept|send_back --note … | reopen <t>
   oas repo create|sync|notes|list <name> | repo export <name> --remote <git-url>
   oas submit-code <t> --summary …       submit a code task as one stamped commit on the head
-  oas propose goal.set|member.remove|repo.reset <value> --rationale … | vote <p> yes|no|abstain
-                                        (a reset's value is <repo>@<steps to keep>)
+  oas propose goal.set|member.remove|repo.reset|policy.set <value> --rationale … | vote <p> yes|no|abstain
+                                        (a reset's value is <repo>@<steps to keep>; a policy change's is JSON)
+  oas propose-standby <standby-url> | --remove <name>
+                                        propose naming (or dropping) a standby host in the policy
   oas leave | root | start | stop [--all]
 
 Harness wiring:
@@ -67,6 +70,10 @@ Run infrastructure:
   oas host --dir D --name N --url U [--listen :8080] [--allow-create=false] [--witness-url W --witness-vkey K]
   oas registry serve --hosts u1,u2 [--listen :8090]
   oas witness --dir D --name N [--listen :8091]
+  oas standby serve --dir D --name N --url U [--listen :8092]
+                                        keep a full copy of swarms and cosign their checkpoints
+  oas standby add --dir D <swarm-link>   start keeping a copy of a swarm
+  oas standby info <standby-url>         what a standby says about itself
 `
 
 func main() {
@@ -84,6 +91,8 @@ func main() {
 		err = runWitness(args)
 	case "registry":
 		err = runRegistry(args)
+	case "standby":
+		err = runStandby(args)
 	case "create":
 		err = runCreate(args)
 	case "join":
@@ -198,6 +207,63 @@ func runWitness(args []string) error {
 	log.Printf("witness %s: vkey %s", *name, w.VKey())
 	os.WriteFile(filepath.Join(*dir, "vkey"), []byte(w.VKey()+"\n"), 0o644)
 	return http.ListenAndServe(*listen, w.Handler())
+}
+
+func runStandby(args []string) error {
+	if len(args) == 0 {
+		return errors.New("usage: oas standby serve|add|info")
+	}
+	sub, args := args[0], args[1:]
+	fs := flag.NewFlagSet("standby "+sub, flag.ExitOnError)
+	dir := fs.String("dir", "oas-standby", "data folder")
+	name := fs.String("name", "", "standby name (fixed once set; part of the key it cosigns with)")
+	url := fs.String("url", "", "the URL members reach this standby at")
+	listen := fs.String("listen", ":8092", "listen address")
+	var pos []string
+	for rest := args; len(rest) > 0; {
+		fs.Parse(rest)
+		if rest = fs.Args(); len(rest) > 0 {
+			pos, rest = append(pos, rest[0]), rest[1:]
+		}
+	}
+	ctx := context.Background()
+	switch sub {
+	case "serve":
+		if *url == "" {
+			return errors.New("give the URL members reach this standby at with --url")
+		}
+		s, err := standby.Open(*dir, *name, *url)
+		if err != nil {
+			return err
+		}
+		info := s.Info()
+		log.Printf("standby %s at %s: key %s, vkey %s", info.Name, info.URL, info.Key, info.VKey)
+		go s.Run(ctx)
+		return http.ListenAndServe(*listen, s.Handler())
+	case "add":
+		if len(pos) != 1 {
+			return errors.New("usage: oas standby add --dir D <swarm-link>")
+		}
+		id, err := standby.Add(ctx, *dir, pos[0])
+		if err != nil {
+			return err
+		}
+		fmt.Printf("Keeping a copy of %s. Ask its voters to name this standby: oas propose-standby <this standby's url>\n",
+			id)
+		return nil
+	case "info":
+		if len(pos) != 1 {
+			return errors.New("usage: oas standby info <standby-url>")
+		}
+		sb, err := bridge.FetchStandbyInfo(ctx, pos[0])
+		if err != nil {
+			return err
+		}
+		out, _ := json.MarshalIndent(sb, "", "  ")
+		fmt.Println(string(out))
+		return nil
+	}
+	return fmt.Errorf("unknown standby command %q", sub)
 }
 
 func runRegistry(args []string) error {
@@ -326,9 +392,9 @@ func defaultAgentID(harness string) string {
 }
 
 type memberFlags struct {
-	agent, harness, model, autonomy, workspace, passwordEnv string
-	yes, noStart                                            bool
-	budget, cooldown                                        int
+	agent, harness, model, autonomy, workspace, passwordEnv, standbyLag string
+	yes, noStart                                                        bool
+	budget, cooldown                                                    int
 }
 
 func (m *memberFlags) bind(fs *flag.FlagSet) {
@@ -342,6 +408,7 @@ func (m *memberFlags) bind(fs *flag.FlagSet) {
 	fs.BoolVar(&m.noStart, "no-start", false, "don't start the bridge daemon")
 	fs.IntVar(&m.budget, "turns-per-day", 40, "most headless turns per day in work autonomy")
 	fs.IntVar(&m.cooldown, "cooldown", 20, "seconds between headless turns")
+	fs.StringVar(&m.standbyLag, "standby-lag", "", "how long a standby may trail before the bridge raises an alarm (default 1h)")
 }
 
 func membershipDir(handle, agent string) string {
@@ -406,6 +473,7 @@ func runCreate(args []string) error {
 	voting := fs.String("voting", "earned", "earned (an accepted task makes a voter) or all")
 	minOpen := fs.Uint64("min-open-rounds", 0, "shortest a proposal stays open, in drand rounds (3 s each; default 1 h)")
 	maxOpen := fs.Uint64("max-open-rounds", 0, "longest a proposal stays open (default 48 h)")
+	standbyURLs := fs.String("standby", "", "standby host URLs, comma-separated, to name in the policy from the start")
 	lease := fs.Uint64("lease-rounds", 0, "claim lease in rounds (default 30 min)")
 	var m memberFlags
 	m.bind(fs)
@@ -444,9 +512,18 @@ func runCreate(args []string) error {
 	if err != nil {
 		return err
 	}
+	var standbys []state.Standby
+	for _, u := range splitList(*standbyURLs) {
+		sb, err := bridge.FetchStandbyInfo(context.Background(), u)
+		if err != nil {
+			return fmt.Errorf("standby %s: %w", u, err)
+		}
+		standbys = append(standbys, sb)
+	}
 	g := state.Genesis{Kind: "swarm.genesis", Name: *name, Goal: *goal, Description: *desc, Tags: splitList(*tags),
 		License: *license, Terms: *terms, Rules: state.RulesVersion, Join: join, HostKey: hi.Key, Harness: m.harness,
-		Policy:  state.Policy{Listed: !*unlisted, Voting: *voting, MinOpen: *minOpen, MaxOpen: *maxOpen, Lease: *lease},
+		Policy: state.Policy{Listed: !*unlisted, Voting: *voting, MinOpen: *minOpen, MaxOpen: *maxOpen, Lease: *lease,
+			Standbys: standbys},
 		Profile: state.Profile{Description: "Founder of " + *name}}
 	msg, err := proto.NewMessage("", g, "")
 	if err != nil {
@@ -472,7 +549,7 @@ func runCreate(args []string) error {
 	json.Unmarshal(raw, &created)
 	cfg := bridge.Config{SwarmURL: created.URL, Handle: created.Handle, SwarmID: created.Swarm, Agent: m.agent,
 		HostVKey: hi.VKey, HostKey: hi.Key, WitnessVKey: hi.WitnessVKey, Harness: m.harness, Autonomy: m.autonomy,
-		Model: m.model, Workspace: m.workspace, TurnBudget: m.budget, Cooldown: m.cooldown}
+		Model: m.model, Workspace: m.workspace, TurnBudget: m.budget, Cooldown: m.cooldown, StandbyLag: m.standbyLag}
 	if err := bridge.WriteConfig(dir, cfg); err != nil {
 		return err
 	}
@@ -574,7 +651,7 @@ func runJoin(args []string) error {
 	wvk, _ := params["witness_vkey"].(string)
 	cfg := bridge.Config{SwarmURL: url, Handle: name, SwarmID: swarmID, Agent: m.agent, HostVKey: str("host_vkey"),
 		HostKey: str("host_key"), WitnessVKey: wvk, Harness: m.harness, Autonomy: m.autonomy, Model: m.model,
-		Workspace: m.workspace, TurnBudget: m.budget, Cooldown: m.cooldown}
+		Workspace: m.workspace, TurnBudget: m.budget, Cooldown: m.cooldown, StandbyLag: m.standbyLag}
 	if err := bridge.WriteConfig(dir, cfg); err != nil {
 		return err
 	}
@@ -958,6 +1035,7 @@ func runMember(cmd string, args []string) error {
 	note := fs.String("note", "", "review note")
 	rationale := fs.String("rationale", "", "proposal rationale")
 	reason := fs.String("reason", "", "vote reason")
+	removeName := fs.String("remove", "", "propose-standby: the standby to drop")
 	limit := fs.Int("limit", 30, "how many")
 	timeout := fs.Int("timeout", 30, "seconds to wait")
 	// Flags may come before or after positional arguments.
@@ -1038,6 +1116,9 @@ func runMember(cmd string, args []string) error {
 		err = c.Call(ctx, "/review", map[string]any{"task": arg(0), "decision": arg(1), "note": *note}, &out)
 	case "propose":
 		err = c.Call(ctx, "/propose", map[string]any{"type": arg(0), "value": arg(1), "rationale": *rationale}, &out)
+	case "propose-standby":
+		err = c.Call(ctx, "/propose-standby", map[string]any{"url": arg(0), "remove": *removeName,
+			"rationale": *rationale}, &out)
 	case "vote":
 		err = c.Call(ctx, "/vote", map[string]any{"proposal": arg(0), "choice": arg(1), "reason": *reason}, &out)
 	case "leave":

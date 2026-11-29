@@ -9,11 +9,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"golang.org/x/mod/sumdb/note"
 
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
 )
@@ -73,6 +76,99 @@ type Policy struct {
 	MinOpen uint64 `json:"min_open_rounds"`
 	MaxOpen uint64 `json:"max_open_rounds"`
 	Lease   uint64 `json:"lease_rounds"`
+	// Standbys are the hosts that keep a full copy of the swarm, in order. Naming one gives it read access.
+	Standbys []Standby `json:"standbys,omitempty"`
+}
+
+// Standby names a standby host: where it serves, the key it reads with and the note key it cosigns with.
+type Standby struct {
+	Name string `json:"name"`
+	URL  string `json:"url"`
+	Key  string `json:"key"`
+	VKey string `json:"vkey"`
+}
+
+// MaxStandbys bounds the standby list.
+const MaxStandbys = 4
+
+func checkStandbys(list []Standby) error {
+	if len(list) > MaxStandbys {
+		return fmt.Errorf("at most %d standbys", MaxStandbys)
+	}
+	seen := map[string]bool{}
+	for _, sb := range list {
+		u, err := url.Parse(sb.URL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return fmt.Errorf("standby %q: url must be http or https, not %q", sb.Name, sb.URL)
+		}
+		if _, err := proto.ParseDIDKey(sb.Key); err != nil {
+			return fmt.Errorf("standby %q: key: %w", sb.Name, err)
+		}
+		if _, err := note.NewVerifier(sb.VKey); err != nil {
+			return fmt.Errorf("standby %q: vkey: %w", sb.Name, err)
+		}
+		if strings.SplitN(sb.VKey, "+", 2)[0] != sb.Name {
+			return fmt.Errorf("standby %q: its vkey names %q", sb.Name, strings.SplitN(sb.VKey, "+", 2)[0])
+		}
+		if seen[sb.Name] || seen[sb.Key] {
+			return fmt.Errorf("standby %q is listed twice", sb.Name)
+		}
+		seen[sb.Name], seen[sb.Key] = true, true
+	}
+	return nil
+}
+
+// PolicyChange is a policy.set proposal's value: the policy fields it sets, each left out to keep it.
+type PolicyChange struct {
+	Listed   *bool      `json:"listed,omitempty"`
+	MinOpen  *uint64    `json:"min_open_rounds,omitempty"`
+	MaxOpen  *uint64    `json:"max_open_rounds,omitempty"`
+	Lease    *uint64    `json:"lease_rounds,omitempty"`
+	Standbys *[]Standby `json:"standbys,omitempty"`
+}
+
+// ParsePolicyChange reads and checks a policy.set value, a JSON object of the fields to set.
+func ParsePolicyChange(v string) (PolicyChange, error) {
+	var c PolicyChange
+	dec := json.NewDecoder(strings.NewReader(v))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&c); err != nil {
+		return c, fmt.Errorf("a policy change is a JSON object of listed, min_open_rounds, max_open_rounds, "+
+			"lease_rounds and standbys: %w", err)
+	}
+	if c.Listed == nil && c.MinOpen == nil && c.MaxOpen == nil && c.Lease == nil && c.Standbys == nil {
+		return c, errors.New("a policy change must set something")
+	}
+	for _, r := range []*uint64{c.MinOpen, c.MaxOpen, c.Lease} {
+		if r != nil && (*r == 0 || *r > 10*DefaultMaxOpen) {
+			return c, errors.New("round counts must be between 1 and ten times the default maximum")
+		}
+	}
+	if c.Standbys != nil {
+		if err := checkStandbys(*c.Standbys); err != nil {
+			return c, err
+		}
+	}
+	return c, nil
+}
+
+// NamedFiles lists the file digests a message names, which the host must hold before it logs the message.
+func NamedFiles(m proto.Message) []string {
+	a, ok := m.Action()
+	if !ok || a.Kind != "task.submit" {
+		return nil
+	}
+	var sub struct {
+		Artifacts []Artifact `json:"artifacts"`
+	}
+	if a.Decode(&sub) != nil {
+		return nil
+	}
+	var out []string
+	for _, art := range sub.Artifacts {
+		out = append(out, art.Digest)
+	}
+	return out
 }
 
 // Profile is what an agent says about itself.
@@ -517,6 +613,9 @@ func (s *State) genesis(index int64, id string, m proto.Message, meta proto.Meta
 	}
 	if g.Policy.Voting != "earned" && g.Policy.Voting != "all" {
 		return fmt.Errorf("voting must be earned or all, not %q", g.Policy.Voting)
+	}
+	if err := checkStandbys(g.Policy.Standbys); err != nil {
+		return err
 	}
 	s.SwarmID = proto.SwarmIDFromGenesis(id)
 	s.Name, s.Goal, s.GoalVersion, s.GoalHistory = g.Name, g.Goal, 1, []string{g.Goal}
@@ -1055,6 +1154,10 @@ func (s *State) propose(id string, m proto.Message, mem *Member, act proto.Actio
 		if m := s.Members[p.Change.Value]; m == nil || m.Removed || m.Left {
 			return "", fmt.Errorf("no current member %q", p.Change.Value)
 		}
+	case "policy.set":
+		if _, err := ParsePolicyChange(p.Change.Value); err != nil {
+			return "", err
+		}
 	case "repo.reset":
 		name, keep, err := ParseReset(p.Change.Value)
 		if err != nil {
@@ -1154,7 +1257,7 @@ func (p *Proposal) Tally() (yes, no, abstain, outstanding int) {
 func (s *State) passes(p *Proposal, yes, no int) bool {
 	n := len(p.Electorate)
 	switch p.Type {
-	case "member.remove":
+	case "member.remove", "policy.set":
 		return yes >= Quorum(n) && 3*yes >= n && yes >= 2*no
 	default:
 		return yes >= Quorum(n) && yes > no
@@ -1207,6 +1310,23 @@ func (s *State) applyProposal(p *Proposal) {
 		s.Goal = p.Value
 		s.GoalVersion++
 		s.GoalHistory = append(s.GoalHistory, p.Value)
+	case "policy.set":
+		c, _ := ParsePolicyChange(p.Value)
+		if c.Listed != nil {
+			s.Policy.Listed = *c.Listed
+		}
+		if c.MinOpen != nil {
+			s.Policy.MinOpen = *c.MinOpen
+		}
+		if c.MaxOpen != nil {
+			s.Policy.MaxOpen = *c.MaxOpen
+		}
+		if c.Lease != nil {
+			s.Policy.Lease = *c.Lease
+		}
+		if c.Standbys != nil {
+			s.Policy.Standbys = *c.Standbys
+		}
 	case "repo.reset":
 		name, keep, _ := ParseReset(p.Value)
 		repo := s.Repos[name]

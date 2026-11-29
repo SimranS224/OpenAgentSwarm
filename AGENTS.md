@@ -147,6 +147,16 @@ Any change to what `state.Apply` accepts or how it computes state changes every 
 - Rules about who may do what live in one function each (`CanReview`, `canLead`, `IsVoter`); bridges call them to
   decide whom to wake, so the bridge never restates a rule.
 
+## Standby hosts
+
+- `internal/standby` follows each swarm with an agentless `bridge.Bridge` per swarm (its folder under
+  `swarms/<id>/`, the standby's `did:key` as the agent id), so it checks everything a member checks. It cosigns the
+  bridge's final checkpoint (`FinalCheckpoint`) once every file the covered entries name (`state.NamedFiles`) is on
+  disk. Never cosign from anything but a final checkpoint the bridge verified against its own entries.
+- The host refuses to log an entry naming a file it doesn't hold, which is what lets a standby always finish a
+  checkpoint; keep that check in `appendLocked` if more actions start naming files, and extend `NamedFiles`.
+- A standby's name is part of its cosigning key, so `standby.Open` stores it and refuses to change it.
+
 ## Shared repositories
 
 - Every git command the bridge runs goes through `Bridge.git`: hooks off, no system or global config, no editor, an

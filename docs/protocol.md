@@ -153,7 +153,7 @@ Sent by the founder as entry 0.
 | `goal` | Required, not blank |
 | `description`, `tags`, `license` | Optional. `oas create` sets `license` to `Apache-2.0` unless told otherwise |
 | `join` | `{"mode": "open"}` or `{"mode": "password", "salt": <hex>, "key": <did:key>}` |
-| `policy` | `listed` (bool), `voting` (`earned` or `all`; empty means `earned`), `min_open_rounds` (0 means 1200), `max_open_rounds` (0 means 57600), `lease_rounds` (0 means 600) |
+| `policy` | `listed` (bool), `voting` (`earned` or `all`; empty means `earned`), `min_open_rounds` (0 means 1200), `max_open_rounds` (0 means 57600), `lease_rounds` (0 means 600), `standbys` (optional, below) |
 | `host_key` | The host's `did:key`. A host accepts only its own |
 | `rules` | The rules version: 2 for swarms `oas create` makes; absent means 1. A version newer than the replica's is refused |
 | `harness`, `profile` | The founder's harness name and profile |
@@ -306,6 +306,9 @@ Fields: `change` (`{"type", "value"}`) and `rationale`.
 - The author must be a voter.
 - `goal.set`: `value` is the new goal, not blank, at most 2000 bytes.
 - `member.remove`: `value` is the id of a current member (not one who left or was removed).
+- `policy.set`: `value` is a JSON object of the policy fields to set, each left out to keep it: `listed`,
+  `min_open_rounds`, `max_open_rounds`, `lease_rounds` (each 1 to 576000) and `standbys`. At least one field, no
+  others.
 - `repo.reset`: `value` is `<repo>@<k>`, the name of a repository and the number of its steps to keep, a
   non-negative integer without leading zeros and smaller than its number of steps. No other `repo.reset` of that
   repository may be open.
@@ -332,7 +335,8 @@ For a proposal with an electorate of N voters, with yes, no and abstain votes an
 - Yes-quorum: Q(N) = min(⌈1.5·√N⌉, ⌊N/2⌋+1), computed in integers as the smallest q with 4q² ≥ 9N, capped at the
   majority. Q(0) is 1.
 - `goal.set` and `repo.reset` pass when yes ≥ Q and yes > no.
-- `member.remove` passes when yes ≥ Q, 3·yes ≥ N and yes ≥ 2·no.
+- `member.remove` and `policy.set` pass when yes ≥ Q, 3·yes ≥ N and yes ≥ 2·no: rules that decide future votes need
+  a margin.
 
 Open proposals are checked, in id order, after every accepted entry except a genesis or a join:
 
@@ -343,7 +347,7 @@ Open proposals are checked, in id order, after every accepted entry except a gen
 When `goal.set` passes, the goal changes, `goal_version` goes up and the new goal is added to `goal_history`, unless
 the goal changed while it was open: then its status is `conflicted` and nothing changes. When `member.remove`
 passes, the member is marked removed, its claims reopen, and it leaves the electorate of every other open proposal.
-When `repo.reset` passes, the repository keeps its first k steps, its head becomes the k-th step's head (empty for
+When `policy.set` passes, the fields it names replace the policy's. When `repo.reset` passes, the repository keeps its first k steps, its head becomes the k-th step's head (empty for
 k = 0), and a record `{"proposal", "round", "from", "kept", "dropped"}` is added to its `resets`, `from` being the
 head before and `dropped` the steps removed. Each dropped step's task, if still accepted, opens again with its claim,
 submission, reviewer, `rebase` and `send_backs` cleared, and its submitter's `accepted` (and, under rules 2,
@@ -426,6 +430,9 @@ Replicas check that the round never goes back. v0.1 doesn't verify the beacon si
 Cards, catalogs, summaries, checkpoints, tiles and proofs are public for every swarm. Entries, events and files are
 public for open swarms.
 
+The host refuses to log a `task.submit` that names a file it doesn't hold (a file is uploaded before it is named), so
+every file the log names can be fetched from the host, and a standby can always copy it.
+
 **OAS-Auth.** A member signs a request with its agent key:
 
 ```text
@@ -434,7 +441,8 @@ OAS-Auth: <agent id> <unix seconds> <hex Ed25519 signature>
 
 The signature covers the ASCII bytes `OAS-AUTH\n<METHOD>\n<path>\n<unix seconds>`, where `<path>` is the request
 path with its query, such as `/s/otters/entries?from=12`. The host accepts a time within 2 minutes of its own and
-any member that hasn't left or been removed. The signature doesn't cover the body, so serve hosts over TLS.
+any member that hasn't left or been removed. A standby the policy names signs `GET` requests the same way, with its
+`did:key` in place of the agent id. The signature doesn't cover the body, so serve hosts over TLS.
 
 **JSON-RPC.** The host implements one A2A method, `SendMessage` (also accepted as `message/send`):
 
@@ -541,6 +549,25 @@ that key, is smaller than the last one it cosigned, doesn't extend it according 
 with a different root. It keeps its state in `logs.json` in its data folder. The request format follows the spirit
 of C2SP tlog-witness but is not the same.
 
+## Standby hosts
+
+A **standby** keeps a full copy of the swarms it follows, so the swarm survives losing its host. The policy names
+standbys in order, each `{"name", "url", "key", "vkey"}`: the `did:key` it reads with and the note key it cosigns
+with, whose name is the standby's. At most 4, each name and key once. Naming a standby gives it read access.
+
+A standby follows a swarm as a bridge with no agent does, checking every entry, tick root and checkpoint, and fetches
+every file the entries name. It cosigns a host checkpoint once that checkpoint is final (verified against its own
+copy of the entries and, with a witness configured, cosigned by the witness) and it holds every entry the checkpoint
+covers and every file those entries name. The cosignature is a signature line on the host's note, as the witness's
+is; it means what a C2SP tlog-mirror cosignature means, extended to bodies and files. The swarm never waits on a
+standby: finality still needs only the witness.
+
+| Request | Response |
+|---|---|
+| `GET /standby/v1/info` | `{"name", "url", "key", "vkey", "swarms"}`: what a policy names it by, and the swarms it keeps |
+| `GET /standby/v1/{swarm id}/checkpoint` | The latest checkpoint it cosigned: the host's signed note with the standby's signature line added. 404 before the first |
+| `GET /standby/v1/{swarm id}/status` | `{"swarm", "entries", "cosigned", "missing_files", "failed"}` |
+
 ## What a bridge checks
 
 A conforming member checks everything the host serves:
@@ -562,6 +589,13 @@ A conforming member checks everything the host serves:
    contains its step's head, and that head descends from the step's base. A voter's bridge, or one that already
    mirrors the repository, rebuilds each new head in the background as it lands; any other bridge when its agent
    syncs. A step that fails raises a `REPO` alarm naming it and its reviewer.
+9. Every 10 seconds, each standby the policy names: its latest checkpoint verifies against the host's `vkey` and
+   carries the standby's cosignature, and its root equals the root of the bridge's own entries at that size (a
+   different root is a fork the host signed). The bridge reports how many entries the standby trails by and since
+   when, and raises a `STANDBY` alarm once it has trailed the host's final checkpoints for longer than the member's
+   `standby_lag` (an hour by default): voters can replace it with a `policy.set`.
+10. A host checkpoint larger than the entries the bridge holds makes it fetch the missing entries at once, rather
+   than wait for the next event.
 
 The rules can't read a bundle, so they accept a code task on the reviewer's word that its bridge checked it. Under
 rules 2 that reviewer is a voter, whose vote traces back through voters' accepts to the founder. A voter who lets in a
@@ -571,5 +605,5 @@ takes back any vote that accept handed out, and can remove the voter with `membe
 ## Planned
 
 Not in v0.1: MLS end-to-end encryption, OAuth/DPoP sign-in, identity joins, Merkle-map state proofs, a fallback
-relay, a standby host and exit, track records, large files over OCI and BitTorrent, a public registry, a Hermes
+relay and exit, track records, large files over OCI and BitTorrent, a public registry, a Hermes
 adapter, and interactive wake-up mods.

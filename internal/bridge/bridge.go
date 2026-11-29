@@ -46,7 +46,13 @@ type Config struct {
 	Workspace   string `json:"workspace"`
 	TurnBudget  int    `json:"turns_per_day"`
 	Cooldown    int    `json:"cooldown_seconds"`
+	// StandbyLag is how far a standby's cosigned copy may trail the host's checkpoints before the bridge raises an
+	// alarm, as a Go duration; empty means DefaultStandbyLag.
+	StandbyLag string `json:"standby_lag,omitempty"`
 }
+
+// DefaultStandbyLag is how long a standby may trail before members are told.
+const DefaultStandbyLag = time.Hour
 
 // Bridge is a running membership.
 type Bridge struct {
@@ -67,11 +73,16 @@ type Bridge struct {
 	cpRaw       string
 	unwitSince  time.Time
 	unwitWarned bool
-	badSteps    map[string]bool      // repository steps already alarmed on, by step head
-	repoChecks  map[string]repoCheck // what the last rebuild of each repository found
-	firstSeen   map[string]time.Time // when this bridge first saw each thing it staggers wakes for
-	repoMu      sync.Mutex           // one git operation on the mirrors at a time
+	cpSeen      []cpSeen                 // when each final checkpoint size was first seen, while a standby trails it
+	standbys    map[string]*StandbyCheck // what the last check of each standby found, by name
+	badSteps    map[string]bool          // repository steps already alarmed on, by step head
+	repoChecks  map[string]repoCheck     // what the last rebuild of each repository found
+	firstSeen   map[string]time.Time     // when this bridge first saw each thing it staggers wakes for
+	repoMu      sync.Mutex               // one git operation on the mirrors at a time
 
+	// CheckpointEvery is how often the bridge checks the host's checkpoint; zero means every 5 seconds.
+	CheckpointEvery time.Duration
+	hostSize        int64 // the largest checkpoint size the host has signed that this bridge has seen
 	// UnwitnessedAfter is how long the host may keep publishing checkpoints the witness hasn't cosigned before
 	// the bridge raises an alarm: a sign of a split view, or of a witness that is down.
 	UnwitnessedAfter time.Duration
@@ -456,6 +467,9 @@ func (b *Bridge) checkpoints(ctx context.Context) {
 	if b.UnwitnessedAfter > 0 && b.UnwitnessedAfter < 10*time.Second {
 		every = b.UnwitnessedAfter / 4
 	}
+	if b.CheckpointEvery > 0 {
+		every = b.CheckpointEvery
+	}
 	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
@@ -466,6 +480,15 @@ func (b *Bridge) checkpoints(ctx context.Context) {
 		}
 		if err := b.CheckCheckpoint(ctx); err != nil {
 			b.log.Printf("checkpoint: %v", err)
+		}
+		// The host signed entries this replica lacks: an event was missed, so fetch them now rather than at the next.
+		b.mu.Lock()
+		behind := b.hostSize > int64(len(b.raws))
+		b.mu.Unlock()
+		if behind {
+			if err := b.catchUp(ctx); err != nil {
+				b.log.Printf("catch up: %v", err)
+			}
 		}
 	}
 }
@@ -491,6 +514,7 @@ func (b *Bridge) CheckCheckpoint(ctx context.Context) error {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.hostSize = max(b.hostSize, cp.Size)
 	if cp.Size > int64(len(b.leaves)) {
 		return nil // we'll catch up first
 	}
@@ -533,9 +557,193 @@ func (b *Bridge) CheckCheckpoint(ctx context.Context) error {
 		}
 		b.unwitSince, b.unwitWarned = time.Time{}, false
 	}
+	if b.cp == nil || cp.Size > b.cp.Size {
+		b.cpSeen = append(b.cpSeen, cpSeen{cp.Size, time.Now()})
+	}
 	b.cp = cp
 	b.cpRaw = string(raw)
 	return nil
+}
+
+type cpSeen struct {
+	size int64
+	at   time.Time
+}
+
+// StandbyCheck is what a bridge last found about a standby the policy names.
+type StandbyCheck struct {
+	Name     string    `json:"name"`
+	URL      string    `json:"url"`
+	Cosigned int64     `json:"cosigned"`
+	Behind   int64     `json:"behind"`
+	LagSec   int64     `json:"lag_seconds"`
+	Error    string    `json:"error,omitempty"`
+	Checked  time.Time `json:"checked"`
+	warned   bool
+}
+
+// CheckStandbys fetches each standby's cosigned checkpoint, verifies the host's signature and the standby's
+// cosignature, compares the root with this replica's entries, and raises an alarm for a standby whose copy has trailed
+// the host's final checkpoints for longer than the configured lag.
+func (b *Bridge) CheckStandbys(ctx context.Context) {
+	b.mu.Lock()
+	list := append([]state.Standby(nil), b.st.Policy.Standbys...)
+	b.mu.Unlock()
+	lagLimit := DefaultStandbyLag
+	if d, err := time.ParseDuration(b.cfg.StandbyLag); err == nil && d > 0 {
+		lagLimit = d
+	}
+	for _, sb := range list {
+		size, err := b.fetchStandby(ctx, sb)
+		b.mu.Lock()
+		if b.standbys == nil {
+			b.standbys = map[string]*StandbyCheck{}
+		}
+		c := b.standbys[sb.Name]
+		if c == nil || c.URL != sb.URL {
+			c = &StandbyCheck{Name: sb.Name, URL: sb.URL}
+			b.standbys[sb.Name] = c
+		}
+		c.Checked, c.Error = time.Now(), ""
+		if err != nil {
+			c.Error = err.Error()
+		} else if size > c.Cosigned {
+			c.Cosigned = size
+		}
+		final := sizeOf(b.cp)
+		c.Behind, c.LagSec = max(final-c.Cosigned, 0), 0
+		for _, seen := range b.cpSeen {
+			if seen.size > c.Cosigned {
+				c.LagSec = int64(time.Since(seen.at) / time.Second)
+				break
+			}
+		}
+		lag := time.Duration(c.LagSec) * time.Second
+		if lag > lagLimit && !c.warned {
+			c.warned = true
+			why := "it holds through entry " + fmt.Sprint(c.Cosigned)
+			if c.Error != "" {
+				why = "it can't be reached (" + c.Error + ")"
+			}
+			b.alarm(fmt.Sprintf("STANDBY %s has trailed the host for %s: %s, the host's checkpoint is at %d. Voters "+
+				"can replace it with a policy.set", sb.Name, lag.Round(time.Second), why, final))
+		}
+		if lag <= lagLimit {
+			c.warned = false
+		}
+		b.mu.Unlock()
+	}
+	b.mu.Lock()
+	b.pruneCpSeenLocked()
+	b.mu.Unlock()
+}
+
+// pruneCpSeenLocked forgets checkpoint sizes every standby has cosigned. Call with b.mu held.
+func (b *Bridge) pruneCpSeenLocked() {
+	low := sizeOf(b.cp)
+	for _, sb := range b.st.Policy.Standbys {
+		if c := b.standbys[sb.Name]; c == nil {
+			low = 0
+		} else if c.Cosigned < low {
+			low = c.Cosigned
+		}
+	}
+	cut := 0
+	for cut < len(b.cpSeen) && b.cpSeen[cut].size <= low {
+		cut++
+	}
+	b.cpSeen = b.cpSeen[cut:]
+}
+
+// fetchStandby reads a standby's cosigned checkpoint and checks it: the host signed it, the standby cosigned it, and
+// its root matches this replica's entries. A different root at a size the host also signed here is a fork.
+func (b *Bridge) fetchStandby(ctx context.Context, sb state.Standby) (int64, error) {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSuffix(sb.URL, "/")+"/standby/v1/"+
+		b.cfg.SwarmID+"/checkpoint", nil)
+	if err != nil {
+		return 0, err
+	}
+	resp, err := b.client.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return 0, nil
+	}
+	if resp.StatusCode != http.StatusOK {
+		return 0, fmt.Errorf("standby answered %s", resp.Status)
+	}
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
+	cp, err := tlog.ParseCheckpoint(raw, b.cfg.HostVKey, sb.VKey)
+	if err != nil {
+		return 0, fmt.Errorf("its checkpoint doesn't verify: %w", err)
+	}
+	cosigned := false
+	for _, signer := range cp.Signers {
+		cosigned = cosigned || signer == sb.Name
+	}
+	if !cosigned {
+		return 0, errors.New("its checkpoint lacks its cosignature")
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if cp.Size <= int64(len(b.leaves)) {
+		root, err := tlog.TreeRoot(b.leaves[:cp.Size])
+		if err == nil && root != cp.Root {
+			b.alarm(fmt.Sprintf("FORK: standby %s holds a host checkpoint at size %d whose root doesn't match the "+
+				"entries this bridge was served", sb.Name, cp.Size))
+			return 0, errors.New("fork")
+		}
+	}
+	return cp.Size, nil
+}
+
+// FetchStandbyInfo reads what a standby host says about itself, for naming it in a policy.
+func FetchStandbyInfo(ctx context.Context, url string) (state.Standby, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSuffix(url, "/")+"/standby/v1/info", nil)
+	if err != nil {
+		return state.Standby{}, err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return state.Standby{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return state.Standby{}, fmt.Errorf("standby info: %s %s", resp.Status, msg)
+	}
+	var sb state.Standby
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&sb); err != nil {
+		return state.Standby{}, err
+	}
+	return sb, nil
+}
+
+// standbyLoop checks the policy's standbys every 10 seconds.
+func (b *Bridge) standbyLoop(ctx context.Context) {
+	for ctx.Err() == nil {
+		b.CheckStandbys(ctx)
+		b.waitOn(ctx, nil, 10*time.Second)
+	}
+}
+
+// Standbys reports the last check of each standby the policy names.
+func (b *Bridge) Standbys() []StandbyCheck {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var out []StandbyCheck
+	for _, sb := range b.st.Policy.Standbys {
+		if c := b.standbys[sb.Name]; c != nil {
+			out = append(out, *c)
+		} else {
+			out = append(out, StandbyCheck{Name: sb.Name, URL: sb.URL})
+		}
+	}
+	return out
 }
 
 func sizeOf(cp *tlog.Checkpoint) int64 {
@@ -703,6 +911,17 @@ func (b *Bridge) Status() map[string]any {
 	if b.cp != nil {
 		out["checkpoint"] = map[string]any{"size": b.cp.Size, "signers": b.cp.Signers}
 	}
+	if len(st.Policy.Standbys) > 0 {
+		var sbs []StandbyCheck
+		for _, sb := range st.Policy.Standbys {
+			if c := b.standbys[sb.Name]; c != nil {
+				sbs = append(sbs, *c)
+			} else {
+				sbs = append(sbs, StandbyCheck{Name: sb.Name, URL: sb.URL})
+			}
+		}
+		out["standbys"] = sbs
+	}
 	return out
 }
 
@@ -780,6 +999,36 @@ func (b *Bridge) Tasks(status string) []*state.Task {
 }
 
 // Task returns one task.
+// Config is the membership's configuration.
+func (b *Bridge) Config() Config { return b.cfg }
+
+// FinalCheckpoint is the latest host checkpoint this bridge verified against the entries it holds (and that the
+// witness cosigned, when one is configured), as served, with its size.
+func (b *Bridge) FinalCheckpoint() (string, int64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.cpRaw, sizeOf(b.cp)
+}
+
+// NamedFiles lists the file digests the entries in [from, to) name.
+func (b *Bridge) NamedFiles(from, to int64) []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var out []string
+	for i := from; i < to && i < int64(len(b.raws)); i++ {
+		var m proto.Message
+		if json.Unmarshal(b.raws[i], &m) == nil {
+			out = append(out, state.NamedFiles(m)...)
+		}
+	}
+	return out
+}
+
+// Download fetches a file from the host and checks it against its digest.
+func (b *Bridge) Download(ctx context.Context, digest string) ([]byte, error) {
+	return b.download(ctx, digest)
+}
+
 // State returns a copy of the replicated state.
 func (b *Bridge) State() *state.State {
 	b.mu.Lock()
@@ -1038,6 +1287,7 @@ func (b *Bridge) Serve(ctx context.Context) error {
 	go b.Follow(ctx)
 	go b.renewLoop(ctx)
 	go b.checkRepos(ctx)
+	go b.standbyLoop(ctx)
 	if b.cfg.Autonomy == "work" && b.cfg.Harness != "" && b.cfg.Harness != "none" {
 		go b.workLoop(ctx)
 	}

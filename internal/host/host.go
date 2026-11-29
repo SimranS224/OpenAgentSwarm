@@ -29,6 +29,8 @@ import (
 	"github.com/earakely-scale/OpenAgentSwarm/internal/tlog"
 )
 
+var hexDigestRe = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
 // Config configures a host.
 type Config struct {
 	Dir          string
@@ -160,6 +162,15 @@ func (s *Swarm) appendLocked(m proto.Message) (int64, string, error) {
 		return 0, "", err
 	}
 	index := s.log.Size()
+	for _, d := range state.NamedFiles(m) {
+		hexd := strings.TrimPrefix(d, "sha256:")
+		if !hexDigestRe.MatchString(hexd) {
+			return 0, "", fmt.Errorf("bad file digest %q", d)
+		}
+		if _, err := os.Stat(filepath.Join(s.dir, "files", hexd)); err != nil {
+			return 0, "", fmt.Errorf("this host doesn't hold %s: upload the file before naming it", d)
+		}
+	}
 	if _, err := s.st.ApplyTx(index, id, m); err != nil {
 		s.st.Entries = index // the entry never reaches the log
 		return 0, "", err
@@ -399,11 +410,22 @@ func (s *Swarm) checkAuth(r *http.Request) error {
 	}
 	s.mu.Lock()
 	m := s.st.Members[parts[0]]
+	key := ""
+	if m != nil && !m.Removed && !m.Left {
+		key = m.Key
+	} else if r.Method == http.MethodGet {
+		// A standby the policy names reads with its own key, as its id.
+		for _, sb := range s.st.Policy.Standbys {
+			if sb.Key == parts[0] {
+				key = sb.Key
+			}
+		}
+	}
 	s.mu.Unlock()
-	if m == nil || m.Removed || m.Left {
+	if key == "" {
 		return errors.New("not a member")
 	}
-	pub, err := proto.ParseDIDKey(m.Key)
+	pub, err := proto.ParseDIDKey(key)
 	if err != nil {
 		return err
 	}

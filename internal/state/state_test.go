@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/tlog"
 )
 
 type actor struct {
@@ -390,7 +391,7 @@ func TestReposDontChangeOldRoots(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw, _ := json.Marshal(w.st)
-	for _, field := range []string{"repos", "terms", `"rules"`, "voter_accepted", "resets"} {
+	for _, field := range []string{"repos", "terms", `"rules"`, "voter_accepted", "resets", "standbys"} {
 		if strings.Contains(string(raw), field) {
 			t.Fatalf("a swarm on the old rules serializes %s, so old logs' tick roots stop replaying", field)
 		}
@@ -616,5 +617,105 @@ func TestRepoReset(t *testing.T) {
 	accept(t2)
 	if repo := w.st.Repos["core"]; repo.Head != hexOf('f') || len(repo.Steps) != 3 {
 		t.Fatalf("work should resume on the reset head: %+v", repo)
+	}
+}
+
+func standbyFor(t *testing.T, name string) Standby {
+	t.Helper()
+	key := proto.NewKey()
+	signer, err := tlog.NewSigner(name, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return Standby{Name: name, URL: "https://" + name + ".example", Key: proto.DIDKey(key.Public().(ed25519.PublicKey)),
+		VKey: signer.VKey}
+}
+
+// TestPolicySet changes the policy by vote: the value is checked when proposed, the vote needs the same margin as a
+// removal, and a passed change names the standby hosts.
+func TestPolicySet(t *testing.T) {
+	w, founder := newWorld(t, "open")
+	w.tick(1000)
+	voters := []*actor{founder}
+	for _, name := range []string{"alice", "bob", "carol", "dave"} {
+		a := join(t, w, name, "")
+		if err := accepted(t, w, founder, a, founder); err != nil {
+			t.Fatal(err)
+		}
+		voters = append(voters, a)
+	}
+	propose := func(a *actor, value string) error {
+		return w.apply(a, map[string]any{"oas": "proposal.create", "change": map[string]string{"type": "policy.set",
+			"value": value}}, "")
+	}
+	one, two := standbyFor(t, "standby-one"), standbyFor(t, "standby-two")
+	enc := func(v any) string { raw, _ := json.Marshal(v); return string(raw) }
+	badKey, badURL, badName := one, one, one
+	badKey.Key = "did:key:zNope"
+	badURL.URL = "ftp://x"
+	badName.Name = "someone-else"
+	for what, value := range map[string]string{
+		"not JSON":              "standbys",
+		"an unknown field":      `{"voting":"all"}`,
+		"nothing":               `{}`,
+		"a zero round count":    `{"lease_rounds":0}`,
+		"a bad standby key":     enc(map[string]any{"standbys": []Standby{badKey}}),
+		"a non-http url":        enc(map[string]any{"standbys": []Standby{badURL}}),
+		"a name its vkey lacks": enc(map[string]any{"standbys": []Standby{badName}}),
+		"a standby twice":       enc(map[string]any{"standbys": []Standby{one, one}}),
+		"five standbys": enc(map[string]any{"standbys": []Standby{standbyFor(t, "s1"), standbyFor(t, "s2"),
+			standbyFor(t, "s3"), standbyFor(t, "s4"), standbyFor(t, "s5")}}),
+	} {
+		mustFail(t, propose(founder, value), "a policy change with "+what)
+	}
+	value := enc(map[string]any{"standbys": []Standby{one, two}, "lease_rounds": 900})
+	vote := func(pid string, choices ...string) {
+		for i, c := range choices {
+			w.apply(voters[i], map[string]any{"oas": "vote.cast", "proposal": pid, "choice": c}, "")
+		}
+	}
+	// Three yes to two no is a majority, so it would set a goal, but a policy change needs yes >= twice no.
+	if err := propose(founder, value); err != nil {
+		t.Fatal(err)
+	}
+	pid := ShortID("p-", founder.last)
+	vote(pid, "yes", "yes", "yes", "no", "no")
+	w.tick(1002)
+	if p := w.st.Proposals[pid]; p.Status != "rejected" || w.st.Policy.Standbys != nil {
+		t.Fatalf("3 yes to 2 no should not change the policy: %+v", p)
+	}
+	if err := propose(founder, value); err != nil {
+		t.Fatal(err)
+	}
+	pid = ShortID("p-", founder.last)
+	vote(pid, "yes", "yes", "yes", "yes", "no")
+	w.tick(1004)
+	if p := w.st.Proposals[pid]; p.Status != "applied" {
+		t.Fatalf("4 yes to 1 no should pass: %+v", p)
+	}
+	if fmt.Sprint(w.st.Policy.Standbys) != fmt.Sprint([]Standby{one, two}) || w.st.Policy.Lease != 900 ||
+		w.st.Policy.MinOpen != 1 {
+		t.Fatalf("policy after the change: %+v", w.st.Policy)
+	}
+	// Dropping the list is a change too.
+	if err := propose(founder, `{"standbys":[]}`); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestGenesisChecksStandbys(t *testing.T) {
+	host, founder := proto.NewKey(), &actor{id: "founder", key: proto.NewKey()}
+	bad := standbyFor(t, "standby")
+	bad.URL = "nope"
+	g := Genesis{Kind: "swarm.genesis", Name: "demo", Goal: "g", Join: Join{Mode: "open"}, Rules: RulesVersion,
+		HostKey: proto.DIDKey(host.Public().(ed25519.PublicKey)), Policy: Policy{Standbys: []Standby{bad}}}
+	id, m := founder.msg(t, "", g, "")
+	if _, err := New().ApplyTx(0, id, m); err == nil {
+		t.Fatal("a genesis naming a malformed standby was accepted")
+	}
+	g.Policy.Standbys = []Standby{standbyFor(t, "standby")}
+	id, m = founder.msg(t, "", g, "")
+	if _, err := New().ApplyTx(0, id, m); err != nil {
+		t.Fatalf("a genesis naming a standby: %v", err)
 	}
 }

@@ -1,0 +1,351 @@
+// Package standby is a standby host: it follows swarms like a bridge with no agent, keeps every entry and every file
+// the entries name, checked against the host's witnessed checkpoints, and cosigns each checkpoint once it holds all of
+// it. The swarm never waits on it; members watch how far its cosigned copy trails, and a later exit moves a swarm to
+// it.
+package standby
+
+import (
+	"context"
+	"crypto/ed25519"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/earakely-scale/OpenAgentSwarm/internal/bridge"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/discover"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/tlog"
+)
+
+var hexDigestRe = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// Standby keeps copies of the swarms in its folder.
+type Standby struct {
+	Dir    string
+	Name   string
+	URL    string
+	key    ed25519.PrivateKey
+	signer *tlog.Signer
+	log    *log.Logger
+
+	mu     sync.Mutex
+	copies map[string]*copyOf // by swarm id
+}
+
+// copyOf is one swarm's copy.
+type copyOf struct {
+	b        *bridge.Bridge
+	dir      string
+	scanned  int64           // entries whose named files are known
+	need     map[string]bool // named files not held yet
+	cosigned []byte          // the latest checkpoint with this standby's cosignature
+	size     int64
+	failed   string // why the last file fetch failed
+	running  bool
+}
+
+// Info is what a standby tells a founder or voter who wants to name it in a swarm's policy.
+type Info struct {
+	Name   string   `json:"name"`
+	URL    string   `json:"url"`
+	Key    string   `json:"key"`
+	VKey   string   `json:"vkey"`
+	Swarms []string `json:"swarms"`
+}
+
+// Open opens (or starts) a standby in dir. Its key lives in dir/agent.key and its name in dir/standby.json: the name
+// is part of the key it cosigns with, so it can't change once members name it.
+func Open(dir, name, url string) (*Standby, error) {
+	if err := os.MkdirAll(filepath.Join(dir, "swarms"), 0o700); err != nil {
+		return nil, err
+	}
+	key, err := bridge.LoadKey(dir, true)
+	if err != nil {
+		return nil, err
+	}
+	var saved struct {
+		Name string `json:"name"`
+	}
+	if raw, err := os.ReadFile(filepath.Join(dir, "standby.json")); err == nil {
+		json.Unmarshal(raw, &saved)
+	}
+	switch {
+	case saved.Name != "" && name != "" && name != saved.Name:
+		return nil, fmt.Errorf("this standby is named %q; its name can't change", saved.Name)
+	case saved.Name != "":
+		name = saved.Name
+	case name == "":
+		return nil, errors.New("name the standby with --name")
+	default:
+		raw, _ := json.Marshal(map[string]string{"name": name})
+		if err := os.WriteFile(filepath.Join(dir, "standby.json"), raw, 0o600); err != nil {
+			return nil, err
+		}
+	}
+	signer, err := tlog.NewSigner(name, key)
+	if err != nil {
+		return nil, err
+	}
+	return &Standby{Dir: dir, Name: name, URL: strings.TrimSuffix(url, "/"), key: key, signer: signer,
+		log: log.New(os.Stderr, "standby ", log.LstdFlags), copies: map[string]*copyOf{}}, nil
+}
+
+// Key is the did:key the standby reads with.
+func (s *Standby) Key() string { return proto.DIDKey(s.key.Public().(ed25519.PublicKey)) }
+
+// Info describes the standby.
+func (s *Standby) Info() Info {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ids := make([]string, 0, len(s.copies))
+	for id := range s.copies {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	return Info{Name: s.Name, URL: s.URL, Key: s.Key(), VKey: s.signer.VKey, Swarms: ids}
+}
+
+// Add records a swarm for the standby in dir to keep a copy of, from its share link (its URL, optionally with
+// "#<swarm id>"). A running standby starts on it within a second.
+func Add(ctx context.Context, dir, link string) (string, error) {
+	key, err := bridge.LoadKey(dir, true)
+	if err != nil {
+		return "", err
+	}
+	url, expect, _ := strings.Cut(link, "#")
+	url = strings.TrimSuffix(url, "/")
+	params, _, err := discover.Card(ctx, url)
+	if err != nil {
+		return "", err
+	}
+	str := func(k string) string { v, _ := params[k].(string); return v }
+	id := str("swarm")
+	if expect != "" && expect != id {
+		return "", fmt.Errorf("the link names swarm %s but the host serves %s; refusing", expect, id)
+	}
+	sdir := filepath.Join(dir, "swarms", id)
+	if _, err := os.Stat(filepath.Join(sdir, "config.json")); err == nil {
+		return id, nil // already kept
+	}
+	if err := os.MkdirAll(sdir, 0o700); err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(filepath.Join(sdir, "agent.key"), []byte(hex.EncodeToString(key.Seed())), 0o600); err != nil {
+		return "", err
+	}
+	if err := bridge.WriteConfig(sdir, bridge.Config{SwarmURL: url, SwarmID: id,
+		Agent: proto.DIDKey(key.Public().(ed25519.PublicKey)), HostKey: str("host_key"),
+		HostVKey: str("host_vkey"), WitnessVKey: str("witness_vkey"), Harness: "none", Autonomy: "watch",
+		Workspace: filepath.Join(sdir, "files")}); err != nil {
+		return "", err
+	}
+	return id, nil
+}
+
+func (s *Standby) open(dir string) error {
+	b, err := bridge.Open(dir)
+	if err != nil {
+		return err
+	}
+	b.CheckpointEvery = time.Second // a standby cosigns promptly; the design asks for 10 s under load
+	os.MkdirAll(filepath.Join(dir, "files"), 0o700)
+	c := &copyOf{b: b, dir: dir, need: map[string]bool{}}
+	if raw, err := os.ReadFile(filepath.Join(dir, "cosigned")); err == nil {
+		if cp, err := tlog.ParseCheckpoint(raw, b.Config().HostVKey); err == nil {
+			c.cosigned, c.size = raw, cp.Size
+		}
+	}
+	s.mu.Lock()
+	s.copies[b.Config().SwarmID] = c
+	s.mu.Unlock()
+	return nil
+}
+
+// Run follows every swarm in its folder, and cosigns, until ctx ends. It looks for newly added swarms every second.
+func (s *Standby) Run(ctx context.Context) {
+	started := map[string]bool{}
+	for ctx.Err() == nil {
+		entries, _ := os.ReadDir(filepath.Join(s.Dir, "swarms"))
+		for _, e := range entries {
+			dir := filepath.Join(s.Dir, "swarms", e.Name())
+			if started[dir] {
+				continue
+			}
+			if _, err := os.Stat(filepath.Join(dir, "config.json")); err != nil {
+				continue
+			}
+			started[dir] = true
+			if err := s.open(dir); err != nil {
+				s.log.Printf("swarm %s: %v", e.Name(), err)
+				continue
+			}
+		}
+		s.mu.Lock()
+		var todo []*copyOf
+		for _, c := range s.copies {
+			if !c.running {
+				c.running = true
+				todo = append(todo, c)
+			}
+		}
+		s.mu.Unlock()
+		for _, c := range todo {
+			go c.b.Follow(ctx)
+			go s.keep(ctx, c)
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+// keep fetches what each new checkpoint covers and cosigns it once everything is held.
+func (s *Standby) keep(ctx context.Context, c *copyOf) {
+	for ctx.Err() == nil {
+		s.step(ctx, c)
+		select {
+		case <-ctx.Done():
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+func (s *Standby) step(ctx context.Context, c *copyOf) {
+	raw, size := c.b.FinalCheckpoint()
+	s.mu.Lock()
+	done := size == 0 || size <= c.size
+	from := c.scanned
+	s.mu.Unlock()
+	if done {
+		return
+	}
+	named := c.b.NamedFiles(from, size)
+	s.mu.Lock()
+	for _, d := range named {
+		c.need[d] = true
+	}
+	c.scanned = size
+	need := make([]string, 0, len(c.need))
+	for d := range c.need {
+		need = append(need, d)
+	}
+	s.mu.Unlock()
+	sort.Strings(need)
+	failed := ""
+	for _, d := range need {
+		if err := c.fetch(ctx, d); err != nil {
+			failed = fmt.Sprintf("%s: %v", d, err)
+			continue
+		}
+		s.mu.Lock()
+		delete(c.need, d)
+		s.mu.Unlock()
+	}
+	s.mu.Lock()
+	c.failed = failed
+	missing := len(c.need)
+	s.mu.Unlock()
+	if missing > 0 {
+		return // a checkpoint is cosigned only once every file its entries name is held
+	}
+	cos, err := s.signer.Cosign([]byte(raw))
+	if err != nil {
+		s.log.Printf("cosign: %v", err)
+		return
+	}
+	if err := os.WriteFile(filepath.Join(c.dir, "cosigned"), cos, 0o600); err != nil {
+		s.log.Printf("cosign: %v", err)
+		return
+	}
+	s.mu.Lock()
+	c.cosigned, c.size = cos, size
+	s.mu.Unlock()
+}
+
+// fetch holds the file d, downloading it if it isn't on disk or doesn't match its digest.
+func (c *copyOf) fetch(ctx context.Context, d string) error {
+	hexd := strings.TrimPrefix(d, "sha256:")
+	if !hexDigestRe.MatchString(hexd) {
+		return errors.New("not a sha256 digest")
+	}
+	path := filepath.Join(c.dir, "files", hexd)
+	if raw, err := os.ReadFile(path); err == nil && proto.Digest(raw) == d {
+		return nil
+	}
+	data, err := c.b.Download(ctx, d)
+	if err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// Status is one copy's progress.
+type Status struct {
+	Swarm    string `json:"swarm"`
+	Entries  int64  `json:"entries"`
+	Cosigned int64  `json:"cosigned"`
+	Missing  int    `json:"missing_files"`
+	Failed   string `json:"failed,omitempty"`
+}
+
+func (s *Standby) status(id string) (Status, bool) {
+	s.mu.Lock()
+	c := s.copies[id]
+	s.mu.Unlock()
+	if c == nil {
+		return Status{}, false
+	}
+	entries := c.b.State().Entries
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return Status{Swarm: id, Entries: entries, Cosigned: c.size, Missing: len(c.need), Failed: c.failed}, true
+}
+
+// Handler serves the standby's API.
+func (s *Standby) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /standby/v1/info", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(s.Info())
+	})
+	mux.HandleFunc("GET /standby/v1/{swarm}/checkpoint", func(w http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		c := s.copies[r.PathValue("swarm")]
+		var raw []byte
+		if c != nil {
+			raw = c.cosigned
+		}
+		s.mu.Unlock()
+		if raw == nil {
+			http.Error(w, "no cosigned checkpoint for that swarm yet", http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Write(raw)
+	})
+	mux.HandleFunc("GET /standby/v1/{swarm}/status", func(w http.ResponseWriter, r *http.Request) {
+		st, ok := s.status(r.PathValue("swarm"))
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(st)
+	})
+	return mux
+}

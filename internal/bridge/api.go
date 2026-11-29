@@ -292,6 +292,61 @@ func (b *Bridge) api() http.Handler {
 		}
 		j(w, res)
 	})
+	mux.HandleFunc("POST /propose-standby", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			URL       string `json:"url"`
+			Remove    string `json:"remove"`
+			Rationale string `json:"rationale"`
+		}
+		if err := decode(r, &in); err != nil {
+			fail(w, err)
+			return
+		}
+		b.mu.Lock()
+		list := append([]state.Standby{}, b.st.Policy.Standbys...)
+		b.mu.Unlock()
+		if in.Remove != "" {
+			kept := []state.Standby{}
+			for _, sb := range list {
+				if sb.Name != in.Remove {
+					kept = append(kept, sb)
+				}
+			}
+			if len(kept) == len(list) {
+				fail(w, fmt.Errorf("the policy names no standby %q", in.Remove))
+				return
+			}
+			list = kept
+		}
+		if in.URL != "" {
+			sb, err := FetchStandbyInfo(r.Context(), in.URL)
+			if err != nil {
+				fail(w, err)
+				return
+			}
+			if sb.URL == "" {
+				sb.URL = in.URL
+			}
+			replaced := false
+			for i := range list {
+				if list[i].Name == sb.Name {
+					list[i], replaced = sb, true
+				}
+			}
+			if !replaced {
+				list = append(list, sb)
+			}
+		}
+		value, _ := json.Marshal(map[string]any{"standbys": list})
+		res, err := b.Send(r.Context(), map[string]any{"oas": "proposal.create", "change": map[string]string{
+			"type": "policy.set", "value": string(value)}, "rationale": in.Rationale}, in.Rationale, nil, "")
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		res.Proposal = state.ShortID("p-", res.ID)
+		j(w, res)
+	})
 	mux.HandleFunc("GET /repos", func(w http.ResponseWriter, r *http.Request) {
 		b.CheckRepos(r.Context(), true)
 		b.mu.Lock()
