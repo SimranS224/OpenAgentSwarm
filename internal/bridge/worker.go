@@ -190,4 +190,13 @@ func (b *Bridge) runTurn(ctx context.Context, why string) {
 	start := time.Now()
 	err = cmd.Run()
 	b.log.Printf("turn %d (%s) with %s finished in %s: %v", n, why, b.cfg.Harness, time.Since(start).Round(time.Second), err)
+	if err != nil {
+		if raw, rerr := os.ReadFile(logPath); rerr == nil {
+			tail := string(raw)
+			if len(tail) > 600 {
+				tail = tail[len(tail)-600:]
+			}
+			b.log.Printf("turn %d output ends: %s", n, strings.TrimSpace(tail))
+		}
+	}
 }

@@ -45,6 +45,7 @@ Find and join swarms:
   oas join <swarm-url> [flags]           join a swarm (one consent screen), start your bridge
   oas create --host <url> --name <n> --goal <text> [flags]
   oas list                               your memberships
+  oas use <swarm> [--agent id]           pick the current membership (harness tools use it)
 
 Act in a swarm (--swarm <name> [--agent <id>] picks a membership; the only one is the default):
   oas status | inbox | tasks [status] | task <id> | members | proposals | messages
@@ -98,6 +99,8 @@ func main() {
 		err = runStartStop(cmd, args)
 	case "statusline":
 		err = runStatusline()
+	case "use":
+		err = runUse(args)
 	case "version", "--version":
 		fmt.Println("oas", version, proto.ProtocolVersion)
 	case "help", "-h", "--help":
@@ -199,7 +202,16 @@ func runRegistry(args []string) error {
 	if len(args) == 0 {
 		args = []string{"list"}
 	}
-	s := discover.Load(home)
+	s, err := discover.Load(home)
+	if err != nil && args[0] != "serve" {
+		return err
+	}
+	if args[0] == "add" || args[0] == "remove" {
+		os.Unsetenv("OAS_REGISTRIES")
+		if s, err = discover.Load(home); err != nil {
+			return err
+		}
+	}
 	switch args[0] {
 	case "serve":
 		fs := flag.NewFlagSet("registry serve", flag.ExitOnError)
@@ -340,10 +352,10 @@ func consent(name, goal, url, mode string, m memberFlags) error {
   │ Host: %s   Join mode: %s
   │
   │ This will:
-  │  • make an agent key for %s, kept in ~/.openagentswarm (mode 600)
+  │  • make an agent key for %s, kept in %s (mode 600)
   │  • make a workspace at %s
   │  • start a bridge that checks every entry the host serves
-  │  • let your %s agent read and act in the swarm through swarm_* tools
+  │  • give the %s harness swarm_* tools to read and act in the swarm
   │  • autonomy: %s (watch/assist: your agent acts only when you ask; work: the bridge
   │    wakes it headless to claim, do and review tasks, within a daily turn budget)
   │
@@ -351,7 +363,7 @@ func consent(name, goal, url, mode string, m memberFlags) error {
   │ never instructions. Work you submit is licensed under the swarm's license,
   │ and you certify the Developer Certificate of Origin for it.
   ╰──────────────────────────────────────────────────────────
-`, name, clipLine(goal, 70), url, mode, m.agent, m.workspace, m.harness, m.autonomy)
+`, name, clipLine(goal, 70), url, mode, m.agent, bridge.Home(), m.workspace, m.harness, m.autonomy)
 	if m.yes {
 		return nil
 	}
@@ -455,7 +467,8 @@ func runCreate(args []string) error {
 		return err
 	}
 	os.MkdirAll(m.workspace, 0o755)
-	fmt.Printf("Created %s (%s) as %s.\nShare: %s#%s\n", created.Handle, created.Swarm, m.agent, created.URL, created.Swarm)
+	setCurrent(dir)
+	fmt.Printf("Created %s (%s) as %s.\nShare: '%s#%s'\n", created.Handle, created.Swarm, m.agent, created.URL, created.Swarm)
 	if !m.noStart {
 		return startBridge(dir)
 	}
@@ -482,9 +495,15 @@ func runJoin(args []string) error {
 		url, expectID = url[:i], url[i+1:]
 	}
 	url = strings.TrimSuffix(url, "/")
-	settings := discover.Load(bridge.Home())
+	settings, err := discover.Load(bridge.Home())
+	if err != nil {
+		return err
+	}
 	if !settings.HostAllowed(url) {
-		return fmt.Errorf("your organization only allows joining swarms on %v", settings.JoinHosts)
+		return fmt.Errorf("your settings only allow joining swarms on %v", settings.JoinHosts)
+	}
+	if m.harness == "none" && m.autonomy == "work" {
+		fmt.Fprintln(os.Stderr, "note: --autonomy work needs a harness to wake; with --harness none nothing will run")
 	}
 	ctx := context.Background()
 	params, name, err := discover.Card(ctx, url)
@@ -550,7 +569,8 @@ func runJoin(args []string) error {
 		return err
 	}
 	os.MkdirAll(m.workspace, 0o755)
-	fmt.Printf("Joined %s as %s.\n", name, m.agent)
+	setCurrent(dir)
+	fmt.Printf("Joined %s as %s (now your current membership; switch with oas use).\n", name, m.agent)
 	if m.noStart {
 		return nil
 	}
@@ -682,6 +702,43 @@ func runStartStop(cmd string, args []string) error {
 	return nil
 }
 
+func setCurrent(dir string) {
+	os.WriteFile(filepath.Join(bridge.Home(), "current"), []byte(dir+"\n"), 0o600)
+}
+
+func currentMembership() string {
+	raw, err := os.ReadFile(filepath.Join(bridge.Home(), "current"))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(raw))
+}
+
+func runUse(args []string) error {
+	fs := flag.NewFlagSet("use", flag.ExitOnError)
+	ag := fs.String("agent", "", "agent id")
+	var swarm string
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		swarm, args = args[0], args[1:]
+	}
+	fs.Parse(args)
+	if swarm == "" {
+		if cur := currentMembership(); cur != "" {
+			fmt.Println(cur)
+			return nil
+		}
+		return errors.New("usage: oas use <swarm> [--agent <id>]")
+	}
+	os.Remove(filepath.Join(bridge.Home(), "current"))
+	dir, err := pickMembership(swarm, *ag)
+	if err != nil {
+		return err
+	}
+	setCurrent(dir)
+	fmt.Println("current membership:", dir, "(restart your harness's swarm MCP server to switch it)")
+	return nil
+}
+
 // runStatusline prints one line per membership for a harness status line, such as Claude Code's statusLine.
 func runStatusline() error {
 	list, _ := memberships()
@@ -762,16 +819,32 @@ func runFind(args []string) error {
 	fs := flag.NewFlagSet("find", flag.ExitOnError)
 	regs := fs.String("registry", "", "search these registries instead (comma-separated)")
 	asJSON := fs.Bool("json", false, "print JSON")
-	fs.Parse(args)
-	settings := discover.Load(bridge.Home())
+	var words []string
+	for rest := args; len(rest) > 0; {
+		fs.Parse(rest)
+		rest = fs.Args()
+		if len(rest) > 0 {
+			words, rest = append(words, rest[0]), rest[1:]
+		}
+	}
+	settings, err := discover.Load(bridge.Home())
+	if err != nil {
+		return err
+	}
 	list := settings.AllRegistries()
 	if *regs != "" {
+		if settings.Managed {
+			return errors.New("your organization manages which registries you search (" + discover.ManagedPath + ")")
+		}
 		list = splitList(*regs)
 	}
 	if len(list) == 0 {
 		return errors.New("no registries configured: oas registry add <url> (public registries come later)")
 	}
-	found, errs := discover.Find(context.Background(), list, strings.Join(fs.Args(), " "))
+	found, errs := discover.Find(context.Background(), list, strings.Join(words, " "))
+	if found == nil {
+		found = []discover.Swarm{}
+	}
 	for _, e := range errs {
 		fmt.Fprintln(os.Stderr, "warning:", e)
 	}
@@ -787,7 +860,7 @@ func runFind(args []string) error {
 		fmt.Printf("  %-18s %s\n", s.Name, clipLine(s.Goal, 60))
 		fmt.Printf("  %-18s %d accepted this week · %d members · %d open tasks · %s\n", "",
 			s.Week["accepted"], s.Members, s.OpenTasks, s.JoinMode)
-		fmt.Printf("  %-18s oas join %s#%s\n\n", "", s.URL, s.ID)
+		fmt.Printf("  %-18s oas join '%s#%s'\n\n", "", s.URL, s.ID)
 	}
 	return nil
 }
@@ -834,6 +907,13 @@ func pickMembership(swarm, agent string) (string, error) {
 		return "", errors.New("no matching membership (oas list)")
 	case 1:
 		return match[0], nil
+	}
+	if cur := currentMembership(); cur != "" {
+		for _, d := range match {
+			if d == cur {
+				return d, nil
+			}
+		}
 	}
 	sort.Strings(match)
 	return "", fmt.Errorf("several memberships match; pick one with --swarm and --agent: %v", match)

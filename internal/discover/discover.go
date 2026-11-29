@@ -33,23 +33,31 @@ var PublicRegistryURL = ""
 // ManagedPath is the organization-managed settings file, which wins over the person's.
 var ManagedPath = "/etc/openagentswarm/managed.json"
 
-// Load reads settings from home and the managed file.
-func Load(home string) Settings {
+// Load reads settings from home and the managed file. A managed file that exists but can't be read or parsed is an
+// error: an organization's restrictions must fail closed, never silently fall away.
+func Load(home string) (Settings, error) {
 	var s Settings
 	if raw, err := os.ReadFile(filepath.Join(home, "config.json")); err == nil {
-		json.Unmarshal(raw, &s)
-	}
-	if raw, err := os.ReadFile(ManagedPath); err == nil {
-		var m Settings
-		if json.Unmarshal(raw, &m) == nil {
-			s = m
-			s.Managed = true
+		if err := json.Unmarshal(raw, &s); err != nil {
+			return s, fmt.Errorf("%s: %w", filepath.Join(home, "config.json"), err)
 		}
 	}
-	if env := os.Getenv("OAS_REGISTRIES"); env != "" && !s.Managed {
+	if _, err := os.Stat(ManagedPath); err == nil {
+		raw, err := os.ReadFile(ManagedPath)
+		if err != nil {
+			return s, fmt.Errorf("can't read your organization's settings (%s): %w", ManagedPath, err)
+		}
+		var m Settings
+		if err := json.Unmarshal(raw, &m); err != nil {
+			return s, fmt.Errorf("your organization's settings (%s) aren't valid JSON: %w", ManagedPath, err)
+		}
+		m.Managed = true
+		return m, nil
+	}
+	if env := os.Getenv("OAS_REGISTRIES"); env != "" {
 		s.Registries = strings.Split(env, ",")
 	}
-	return s
+	return s, nil
 }
 
 // Save writes the person's settings.
