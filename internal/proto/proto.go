@@ -12,7 +12,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/gowebpki/jcs"
 	"github.com/mr-tron/base58"
@@ -266,20 +265,6 @@ const (
 	DrandPeriod  = 3
 	DrandURL     = "https://api.drand.sh/" + DrandChain
 )
-
-// RoundAt returns the drand quicknet round current at t.
-func RoundAt(t time.Time) uint64 {
-	s := t.Unix() - DrandGenesis
-	if s < 0 {
-		return 0
-	}
-	return uint64(s/DrandPeriod) + 1
-}
-
-// RoundsFor converts a duration to a number of drand rounds.
-func RoundsFor(d time.Duration) uint64 {
-	return uint64(d / (DrandPeriod * time.Second))
-}
 
 // SwarmIDFromGenesis is the self-certifying swarm id: "oas1" plus base32 of the genesis message's SHA-256.
 func SwarmIDFromGenesis(genesisID string) string {

@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 
 	sumtlog "golang.org/x/mod/sumdb/tlog"
@@ -138,6 +137,5 @@ func (w *Witness) Handler() http.Handler {
 	mux.HandleFunc("GET /info", func(rw http.ResponseWriter, req *http.Request) {
 		json.NewEncoder(rw).Encode(map[string]string{"vkey": w.VKey()})
 	})
-	_ = strings.TrimSpace
 	return mux
 }

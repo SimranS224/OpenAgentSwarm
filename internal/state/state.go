@@ -26,7 +26,6 @@ const (
 	MaxSendBacks     = 3
 	DefaultMinOpen   = 1200  // 1 hour
 	DefaultMaxOpen   = 57600 // 48 hours
-	StaleTickRounds  = 40
 	maxProfileLength = 500
 )
 
@@ -59,12 +58,11 @@ type Join struct {
 
 // Policy holds the voted rules.
 type Policy struct {
-	Listed       bool   `json:"listed"`
-	Voting       string `json:"voting"`
-	MinOpen      uint64 `json:"min_open_rounds"`
-	MaxOpen      uint64 `json:"max_open_rounds"`
-	Lease        uint64 `json:"lease_rounds"`
-	FounderCanGo bool   `json:"-"`
+	Listed  bool   `json:"listed"`
+	Voting  string `json:"voting"`
+	MinOpen uint64 `json:"min_open_rounds"`
+	MaxOpen uint64 `json:"max_open_rounds"`
+	Lease   uint64 `json:"lease_rounds"`
 }
 
 // Profile is what an agent says about itself.
