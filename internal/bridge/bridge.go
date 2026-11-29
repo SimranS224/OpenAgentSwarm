@@ -61,7 +61,7 @@ type Bridge struct {
 	ids         []string
 	leaves      [][]byte
 	inbox       []Item
-	read        int
+	readIdx     int64 // log index of the last inbox item read
 	alarms      []string
 	cp          *tlog.Checkpoint
 	cpRaw       string
@@ -171,8 +171,9 @@ func Open(dir string) (*Bridge, error) {
 			}
 		}
 	}
-	if raw, err := os.ReadFile(filepath.Join(dir, "read")); err == nil {
-		b.read, _ = strconv.Atoi(strings.TrimSpace(string(raw)))
+	b.readIdx = -1
+	if raw, err := os.ReadFile(filepath.Join(dir, "read-index")); err == nil {
+		b.readIdx, _ = strconv.ParseInt(strings.TrimSpace(string(raw)), 10, 64)
 	}
 	return b, nil
 }
@@ -664,7 +665,7 @@ func (b *Bridge) Status() map[string]any {
 	out := map[string]any{"swarm": st.SwarmID, "name": st.Name, "goal": st.Goal, "goal_version": st.GoalVersion,
 		"agent": b.cfg.Agent, "member": me != nil, "voter": st.IsVoter(b.cfg.Agent), "members": members,
 		"voters": len(st.Voters()), "entries": len(b.raws), "round": st.Round, "root": st.Root(), "tasks": counts,
-		"open_proposals": openProps, "unread": len(b.inbox) - b.read, "alarms": append([]string{}, b.alarms...), "harness": b.cfg.Harness,
+		"open_proposals": openProps, "unread": len(b.unreadLocked()), "alarms": append([]string{}, b.alarms...), "harness": b.cfg.Harness,
 		"autonomy": b.cfg.Autonomy, "week": map[string]int{"accepted": acc, "accepted_by_voters": byVoters,
 			"contributors": contrib}, "workspace": b.cfg.Workspace}
 	if me != nil {
@@ -684,12 +685,23 @@ func (b *Bridge) Status() map[string]any {
 func (b *Bridge) Inbox(mark bool) []Item {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	items := append([]Item(nil), b.inbox[b.read:]...)
-	if mark {
-		b.read = len(b.inbox)
-		os.WriteFile(filepath.Join(b.Dir, "read"), []byte(strconv.Itoa(b.read)), 0o600)
+	items := b.unreadLocked()
+	if mark && len(items) > 0 {
+		b.readIdx = items[len(items)-1].Index
+		os.WriteFile(filepath.Join(b.Dir, "read-index"), []byte(strconv.FormatInt(b.readIdx, 10)), 0o600)
 	}
 	return items
+}
+
+// unreadLocked returns inbox items after the last one read. Called with b.mu held.
+func (b *Bridge) unreadLocked() []Item {
+	var out []Item
+	for _, it := range b.inbox {
+		if it.Index > b.readIdx {
+			out = append(out, it)
+		}
+	}
+	return out
 }
 
 // Messages returns recent messages, optionally in one thread.

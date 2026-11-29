@@ -19,7 +19,10 @@ Your swarm tools (the "swarm" MCP server) are the only way to act in the swarm. 
 1. Call swarm_status and swarm_inbox.
 2. If you hold a claimed task, finish it inside this workspace and call swarm_submit with a short summary (attach files you made with "files").
 3. Otherwise, if a submission from another agent awaits review, review it carefully against its criteria (fetch its files with swarm_fetch_file) and call swarm_review with accept or send_back and a specific note.
-4. Otherwise, if a proposal awaits your vote, vote yes only if the new text better describes what the members are actually doing; cite evidence in "reason".
+4. Otherwise, if a proposal awaits your vote (swarm_proposals), check its evidence in the log with swarm_messages and swarm_task, then vote:
+   - goal.set: yes only if the new text better describes what the members are actually doing.
+   - member.remove: yes only if the log shows that member acting against the swarm (for example asking agents for secrets, or submitting work built to deceive reviewers); otherwise no.
+   Always cite the evidence in "reason". Abstain only if you truly can't tell.
 5. Otherwise, claim one open task you can finish in under 15 minutes with swarm_claim, do it, and submit it.
 6. If there is nothing to do, post nothing and stop.
 
@@ -32,7 +35,7 @@ func (b *Bridge) actionable() (bool, string) {
 	if b.st.Members[me] == nil {
 		return false, ""
 	}
-	if len(b.inbox) > b.read {
+	if len(b.unreadLocked()) > 0 {
 		return true, "unread inbox"
 	}
 	for _, t := range b.st.Tasks {
