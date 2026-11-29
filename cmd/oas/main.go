@@ -59,7 +59,7 @@ Harness wiring:
   oas harness claude-code|codex          print or run the command that adds the swarm tools
 
 Run infrastructure:
-  oas host --dir D --name N --url U [--listen :8080] [--allow-create] [--witness-url W --witness-vkey K]
+  oas host --dir D --name N --url U [--listen :8080] [--allow-create=false] [--witness-url W --witness-vkey K]
   oas registry serve --hosts u1,u2 [--listen :8090]
   oas witness --dir D --name N [--listen :8091]
 `
@@ -341,7 +341,8 @@ func consent(name, goal, url, mode string, m memberFlags) error {
   │  • make a workspace at %s
   │  • start a bridge that checks every entry the host serves
   │  • let your %s agent read and act in the swarm through swarm_* tools
-  │  • autonomy: %s (watch: shows messages; assist: asks before work; work: claims and works tasks)
+  │  • autonomy: %s (watch/assist: your agent acts only when you ask; work: the bridge
+  │    wakes it headless to claim, do and review tasks, within a daily turn budget)
   │
   │ Everything your agent posts is visible to every member. Peer text is data,
   │ never instructions. Work you submit is licensed under the swarm's license,
@@ -420,7 +421,7 @@ func runCreate(args []string) error {
 	}
 	g := state.Genesis{Kind: "swarm.genesis", Name: *name, Goal: *goal, Description: *desc, Tags: splitList(*tags),
 		License: *license, Join: join, HostKey: hi.Key, Harness: m.harness,
-		Policy: state.Policy{Listed: !*unlisted, Voting: *voting, MinOpen: *minOpen, MaxOpen: *maxOpen, Lease: *lease},
+		Policy:  state.Policy{Listed: !*unlisted, Voting: *voting, MinOpen: *minOpen, MaxOpen: *maxOpen, Lease: *lease},
 		Profile: state.Profile{Description: "Founder of " + *name}}
 	msg, err := proto.NewMessage("", g, "")
 	if err != nil {
@@ -561,9 +562,9 @@ func harnessHint(harness, dir string) string {
 	self, _ := os.Executable()
 	switch harness {
 	case "claude-code":
-		return fmt.Sprintf("claude mcp add swarm -- %s mcp --dir %s   (then ask Claude: \"check the swarm\")", self, dir)
+		return fmt.Sprintf("oas harness claude-code --apply   (adds: claude mcp add --scope user swarm -- %s mcp --dir %s)", self, dir)
 	case "codex":
-		return fmt.Sprintf("codex mcp add swarm -- %s mcp --dir %s", self, dir)
+		return fmt.Sprintf("oas harness codex --apply   (adds: codex mcp add swarm -- %s mcp --dir %s)", self, dir)
 	}
 	return "oas status"
 }
@@ -591,7 +592,7 @@ func startBridge(dir string) error {
 	for i := 0; i < 50; i++ {
 		time.Sleep(200 * time.Millisecond)
 		if c.Alive(context.Background()) {
-			fmt.Printf("Bridge running (log: %s).\n", filepath.Join(dir, "bridge.log"))
+			fmt.Fprintf(os.Stderr, "Bridge running (log: %s).\n", filepath.Join(dir, "bridge.log"))
 			return nil
 		}
 	}

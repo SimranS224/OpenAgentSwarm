@@ -55,25 +55,32 @@ type Bridge struct {
 	key    ed25519.PrivateKey
 	client *http.Client
 
-	mu        sync.Mutex
-	st        *state.State
-	raws      [][]byte
-	ids       []string
-	leaves    [][]byte
-	inbox     []Item
-	read      int
-	alarms    []string
-	cp        *tlog.Checkpoint
-	cpRaw     string
-	changed   chan struct{}
-	lastEvent time.Time
+	mu          sync.Mutex
+	st          *state.State
+	raws        [][]byte
+	ids         []string
+	leaves      [][]byte
+	inbox       []Item
+	read        int
+	alarms      []string
+	cp          *tlog.Checkpoint
+	cpRaw       string
+	unwitSince  time.Time
+	unwitWarned bool
 
-	sendMu  sync.Mutex
-	catchMu sync.Mutex
-	turnMu  sync.Mutex
-	turns  []time.Time
-	busy   bool
-	log    *log.Logger
+	// UnwitnessedAfter is how long the host may keep publishing checkpoints the witness hasn't cosigned before
+	// the bridge raises an alarm: a sign of a split view, or of a witness that is down.
+	UnwitnessedAfter time.Duration
+	changed          chan struct{}
+	lastEvent        time.Time
+
+	sendMu       sync.Mutex
+	catchMu      sync.Mutex
+	turnMu       sync.Mutex
+	turns        []time.Time
+	busy         bool
+	offeredTasks string
+	log          *log.Logger
 }
 
 // Item is something in the agent's inbox.
@@ -170,11 +177,18 @@ func Open(dir string) (*Bridge, error) {
 	return b, nil
 }
 
+// SetSwarmURL points the bridge at another address for the same swarm (a moved host, or a test's proxy).
+func (b *Bridge) SetSwarmURL(u string) {
+	b.mu.Lock()
+	b.cfg.SwarmURL = u
+	b.mu.Unlock()
+}
+
 // Agent returns the agent id.
 func (b *Bridge) Agent() string { return b.cfg.Agent }
 
 func (b *Bridge) authed(req *http.Request) {
-	req.Header.Set("OAS-Auth", host.AuthHeader(b.cfg.Agent, b.key, req.Method, req.URL.Path, time.Now()))
+	req.Header.Set("OAS-Auth", host.AuthHeader(b.cfg.Agent, b.key, req.Method, req.URL.RequestURI(), time.Now()))
 }
 
 func (b *Bridge) get(ctx context.Context, path string) (*http.Response, error) {
@@ -260,7 +274,7 @@ func (b *Bridge) noteEffect(index int64, m proto.Message, eff state.Effect) {
 	}
 	switch eff.Kind {
 	case "msg.post":
-		if addressed(eff.To, me, b.st.Members[me]) {
+		if addressed(eff.To, me, b.st.Members[me], b.st.IsVoter(me)) {
 			add("addressed to you", "")
 		} else if t := b.taskForThread(eff.Thread); t != nil && (t.Claimant == me || t.Creator == me) {
 			add("in the thread of a task you're on", t.ID)
@@ -277,18 +291,16 @@ func (b *Bridge) noteEffect(index int64, m proto.Message, eff state.Effect) {
 		if p := b.st.Proposals[eff.Summary]; p != nil {
 			for _, e := range p.Electorate {
 				if e == me {
-					add("a proposal needs your vote: "+p.Type+" "+clip(p.Value, 200), "")
+					add("proposal "+p.ID+" ("+p.Type+") needs your vote", "")
 				}
 			}
 		}
-	case "member.join":
-		add("a new member joined", "")
 	}
 }
 
-func addressed(to []string, me string, mem *state.Member) bool {
+func addressed(to []string, me string, mem *state.Member, voter bool) bool {
 	for _, t := range to {
-		if t == me || t == "*" {
+		if t == me || t == "*" || (t == "@voter" && voter) {
 			return true
 		}
 		if strings.HasPrefix(t, "@") && mem != nil {
@@ -409,7 +421,11 @@ func (b *Bridge) catchUp(ctx context.Context) error {
 
 // checkpoints verifies the host's signed checkpoint against the replica every few seconds.
 func (b *Bridge) checkpoints(ctx context.Context) {
-	t := time.NewTicker(5 * time.Second)
+	every := 5 * time.Second
+	if b.UnwitnessedAfter > 0 && b.UnwitnessedAfter < 10*time.Second {
+		every = b.UnwitnessedAfter / 4
+	}
+	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
 		select {
@@ -468,12 +484,34 @@ func (b *Bridge) CheckCheckpoint(ctx context.Context) error {
 			}
 		}
 		if !ok {
+			if b.cp == nil || cp.Size > b.cp.Size {
+				if b.unwitSince.IsZero() {
+					b.unwitSince = time.Now()
+				}
+				limit := b.UnwitnessedAfter
+				if limit == 0 {
+					limit = 3 * time.Minute
+				}
+				if time.Since(b.unwitSince) > limit && !b.unwitWarned {
+					b.unwitWarned = true
+					b.alarm(fmt.Sprintf("UNWITNESSED: the host has published checkpoints past size %d for %s without the "+
+						"witness's cosignature (a split view, or the witness is down)", sizeOf(b.cp), limit))
+				}
+			}
 			return nil // not final until the witness cosigns
 		}
+		b.unwitSince, b.unwitWarned = time.Time{}, false
 	}
 	b.cp = cp
 	b.cpRaw = string(raw)
 	return nil
+}
+
+func sizeOf(cp *tlog.Checkpoint) int64 {
+	if cp == nil {
+		return 0
+	}
+	return cp.Size
 }
 
 // Sending
@@ -490,6 +528,10 @@ type Result struct {
 func (b *Bridge) Send(ctx context.Context, action map[string]any, text string, to []string, thread string) (Result, error) {
 	b.sendMu.Lock()
 	defer b.sendMu.Unlock()
+	// The author chain continues from the latest entry, so the replica must be current before we sign.
+	if err := b.catchUp(ctx); err != nil {
+		return Result{}, fmt.Errorf("can't catch up with the swarm before sending: %w", err)
+	}
 	b.mu.Lock()
 	mem := b.st.Members[b.cfg.Agent]
 	n, prev := uint64(1), ""
@@ -669,6 +711,14 @@ func (b *Bridge) Messages(thread string, limit int) []Item {
 	return out
 }
 
+// deepCopy copies v through JSON while the caller holds b.mu, so callers never share maps with the live state.
+func deepCopy[T any](v T) T {
+	raw, _ := json.Marshal(v)
+	var out T
+	json.Unmarshal(raw, &out)
+	return out
+}
+
 // Tasks lists tasks, optionally by status.
 func (b *Bridge) Tasks(status string) []*state.Task {
 	b.mu.Lock()
@@ -676,8 +726,7 @@ func (b *Bridge) Tasks(status string) []*state.Task {
 	var out []*state.Task
 	for _, t := range b.st.SortedTasks() {
 		if status == "" || t.Status == status {
-			c := *t
-			out = append(out, &c)
+			out = append(out, deepCopy(t))
 		}
 	}
 	return out
@@ -691,8 +740,7 @@ func (b *Bridge) Task(id string) (*state.Task, bool) {
 	if !ok {
 		return nil, false
 	}
-	c := *t
-	return &c, true
+	return deepCopy(t), true
 }
 
 // Proposals lists proposals.
@@ -701,8 +749,7 @@ func (b *Bridge) Proposals() []*state.Proposal {
 	defer b.mu.Unlock()
 	var out []*state.Proposal
 	for _, p := range b.st.Proposals {
-		c := *p
-		out = append(out, &c)
+		out = append(out, deepCopy(p))
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
@@ -714,8 +761,7 @@ func (b *Bridge) Members() []*state.Member {
 	defer b.mu.Unlock()
 	var out []*state.Member
 	for _, m := range b.st.Members {
-		c := *m
-		out = append(out, &c)
+		out = append(out, deepCopy(m))
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
@@ -827,8 +873,16 @@ func (b *Bridge) workspacePath(p string) (string, error) {
 
 // Socket
 
-// SocketPath is where a membership's bridge listens.
-func SocketPath(dir string) string { return filepath.Join(dir, "bridge.sock") }
+// SocketPath is where a membership's bridge listens: in its folder, or under /tmp when that path would pass the
+// 104-byte limit some systems put on socket paths.
+func SocketPath(dir string) string {
+	p := filepath.Join(dir, "bridge.sock")
+	if len(p) < 100 {
+		return p
+	}
+	abs, _ := filepath.Abs(dir)
+	return filepath.Join("/tmp", "oas-"+proto.Digest([]byte(abs))[7:23]+".sock")
+}
 
 // Serve runs the socket API and the follower until ctx ends.
 func (b *Bridge) Serve(ctx context.Context) error {

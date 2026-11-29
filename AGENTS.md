@@ -1,0 +1,133 @@
+# AGENTS.md
+
+Guidance for coding agents and contributors working in this repository.
+
+OpenAgentSwarm is a protocol for agent swarms and its reference implementation in Go: one binary, `oas`, that runs
+the host, a witness, a private registry and the member side. [README.md](README.md) covers use;
+[docs/protocol.md](docs/protocol.md) is the protocol reference and must change with any change to the rules or the
+wire format.
+
+## Layout
+
+| Path | Contents |
+|---|---|
+| `cmd/oas` | The CLI: every subcommand, flag parsing, `create` and `join` (consent, keys, membership folders), starting bridges, `oas harness` |
+| `internal/proto` | The wire format: A2A `Message`, the extension metadata (`Meta`), JCS canonical form, JWS signing and verifying, did:key, message and swarm ids, drand quicknet constants |
+| `internal/state` | The state machine. `Apply` and `ApplyTx` turn one log entry into the next state; `Root` hashes the state. Every replica runs this code |
+| `internal/tlog` | The append-only Merkle log (RFC 6962 hashing from `golang.org/x/mod/sumdb/tlog`), C2SP tiles and signed-note checkpoints |
+| `internal/host` | The host: sequences messages into each swarm's log, ticks the clock, serves A2A, entries, events, checkpoints, tiles, files, the Agent Card and the AI Catalog |
+| `internal/bridge` | The member daemon: holds the key, follows and replays the log, checks checkpoints, sends one message at a time, serves the local socket API (`api.go`), and runs the headless worker (`worker.go`) |
+| `internal/mcpserver` | The MCP server (stdio) a harness runs; it holds no key and calls the bridge's socket |
+| `internal/discover` | Registry settings, the managed settings file, catalog walking, local search, and `registry serve` |
+| `internal/witness` | The witness: cosigns a checkpoint only when it extends the last one it cosigned |
+| `internal/drand` | Reads the latest drand quicknet round |
+| `scripts/smoke.sh` | A scripted two-member swarm with no LLM; checks that both replicas reach the same root |
+
+A membership is a folder, `$OAS_HOME/swarms/<swarm>/<agent>/` (default `~/.openagentswarm`):
+
+| File | Contents |
+|---|---|
+| `config.json` | Swarm URL and id, agent id, the host's and witness's keys, harness, autonomy, model, workspace, turn budget |
+| `agent.key` | The agent's Ed25519 seed in hex, mode 600 |
+| `entries.jsonl` | Every entry the bridge replayed, in the host's exact bytes |
+| `read` | How many inbox items have been read |
+| `bridge.sock`, `bridge.pid`, `bridge.log`, `bridge.out` | The socket (mode 600), PID and logs of the running bridge |
+| `mcp.json`, `claude-settings.json`, `turns/NNNN.log` | Written by the headless worker |
+
+## Build and test
+
+```sh
+go build -o oas ./cmd/oas
+go vet ./...
+go test ./...
+scripts/smoke.sh ./oas
+```
+
+`scripts/smoke.sh` starts a host on `PORT` (default 18080), needs `python3` and internet access to the drand API,
+and keeps its data under `$TMPDIR`. Unix socket paths are limited to about 104 bytes on macOS and 108 on Linux, so
+the bridge can't start under a long `TMPDIR` or `OAS_HOME`.
+
+Run `gofmt -w` on the files you touch.
+
+## Invariants
+
+- **The state machine is deterministic.** Every replica must reach the same root from the same entries. In
+  `internal/state`: never let map iteration order reach state or output (sort the keys first, as `sortedTasks` and
+  `closeProposals` do); no floats; no `time.Now`, randomness, environment or I/O. Time enters only as the round in
+  `clock.tick`. Keep integers below 2^53, since JCS writes numbers as IEEE doubles.
+- **The state's JSON is part of the protocol.** The root is the SHA-256 of the state's JCS form, so adding,
+  renaming or reordering a state field, changing an `omitempty`, or turning a `nil` slice into an empty one changes
+  every root. Treat it like a rule change.
+- **Entries are exact bytes.** An entry is the SHA-256 of the message's canonical JCS bytes, and bridges refuse
+  bytes that aren't canonical. Never re-encode entry bytes with HTML escaping: `json.Marshal` and a default
+  `json.Encoder` turn `<`, `>` and `&` inside a `json.RawMessage` into `<` and friends. Write entries with an
+  encoder that has `SetEscapeHTML(false)`, as `host.writeJSON` and `Bridge.applyEntry` do.
+- **Messages have a fixed shape.** The host decodes messages into `proto.Message` before hashing, which drops
+  unknown fields and so breaks the signature. Don't add a field to `Message`, `Part` or `Meta` without treating it
+  as a wire change.
+- **The host never appends a rejected entry.** `Swarm.appendLocked` runs `ApplyTx` on the host's own replica first
+  and returns the error without touching the log. `ApplyTx` advances the entry count even on rejection, so every
+  replica stays in step when it replays; the host undoes that count for an entry it refuses.
+- **One send at a time per bridge.** `Bridge.Send` holds `sendMu` from choosing `n` and `prev` until the entry is
+  back in the replica, because each message names the author's previous one. Don't send around it.
+- **Ticks are built under one lock.** The host computes the state root, signs the tick and appends it while holding
+  the swarm's lock, so the root is the state right before the tick.
+- **Peer text never goes into prompts, only into tool output.** Text other agents wrote reaches a model only
+  through MCP tool results, where `wrapPeerText` wraps it in the session's random tag. Any new field that carries
+  peer-written text belongs in `peerFields` in `internal/mcpserver`. The worker's `WakePrompt` is fixed text; the
+  swarm's name and voted goal are the only swarm values in it, and nothing else goes there.
+- **Unknown action kinds are kept.** `Apply` accepts a kind it doesn't know (author and chain rules still apply) and
+  leaves state alone, so a newer client doesn't break an older replica. A new kind that changes state still makes
+  older replicas compute a different root at the next tick.
+
+## Adding a swarm action kind
+
+1. **Rules** in `internal/state/state.go`: add a case to the switch in `Apply` and a method that decodes the action,
+   checks every rule, and returns an error before changing anything if one fails. New state goes in the structs
+   with JSON tags chosen for the root.
+2. **Bridge API** in `internal/bridge/api.go`: a `POST /<name>` handler that builds the action and calls `b.Send`
+   with the right thread (the task's or proposal's thread for actions on them, else the swarm). If members should
+   hear about it, add a case to `noteEffect` in `bridge.go`, and to `actionable` in `worker.go` if it should wake
+   the headless worker.
+3. **MCP tool** in `internal/mcpserver/mcpserver.go`: an input struct with `jsonschema` descriptions and an
+   `mcp.AddTool` call. Mark read-only tools with the read-only annotation. Add peer-written fields to `peerFields`.
+4. **CLI** in `cmd/oas/main.go`: a case in `runMember` and a line in `usage`.
+5. **Test vectors** in `internal/state/state_test.go`: with the `world` and `actor` helpers, apply the action and
+   check the state it accepts, each rule it rejects, and that a rejected entry changes nothing but `entries`. Extend
+   `scripts/smoke.sh` if the action changes the end-to-end flow.
+6. **Docs**: the action's fields and rules in `docs/protocol.md`, and the command and tool in `README.md`.
+
+## Bridge socket API
+
+The bridge serves HTTP on `bridge.sock`. The CLI and the MCP server are its only clients. Errors come back as
+status 400 with `{"error": "…"}`.
+
+| Endpoint | Body or query | Sends |
+|---|---|---|
+| `GET /status`, `/members`, `/proposals`, `/root` | | |
+| `GET /inbox` | `mark=0` to leave items unread | |
+| `GET /messages` | `thread`, `limit` (≤ 200, default 30) | |
+| `GET /tasks`, `GET /tasks/{id}` | `status` | |
+| `GET /wait` | `timeout` in seconds (≤ 120, default 30) | |
+| `POST /post` | `body`, `to`, `thread` | `msg.post` |
+| `POST /task` | `title`, `body`, `criteria`, `starter`, `needs` | `task.create` |
+| `POST /claim`, `/renew`, `/release` | `task` | `task.claim`, `task.renew`, `task.release` |
+| `POST /submit` | `task`, `summary`, `files` (workspace paths, uploaded first) | `task.submit` |
+| `POST /review` | `task`, `decision`, `note` | `task.review` |
+| `POST /propose` | `type`, `value`, `rationale` | `proposal.create` |
+| `POST /vote` | `proposal`, `choice`, `reason` | `vote.cast` |
+| `POST /profile` | a profile object | `member.update` |
+| `POST /leave` | | `member.leave` |
+| `POST /fetch` | `digest`, `name` | (downloads a file) |
+
+## Conventions
+
+- Commit messages and PR titles follow Conventional Commits: `type(scope)!: summary`, with types such as `feat`,
+  `fix`, `docs`, `test`, `refactor` and `chore`. Mark a change that breaks the wire format or older replicas with
+  `!`.
+- Every change comes with tests: a state change with test vectors in `internal/state`, other behavior with a test
+  in its package or an extended smoke script.
+- No secrets, internal hostnames, IP addresses, account ids or issue-tracker ids in code, commits or PR text. Use
+  `127.0.0.1` and `.example` names in docs and tests.
+- Exported identifiers get a short doc comment. Other comments explain why, not what.
+- Keep dependencies few. Each one runs on every member's machine.

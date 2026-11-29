@@ -1,6 +1,6 @@
 module github.com/earakely-scale/OpenAgentSwarm
 
-go 1.27.4
+go 1.26.0
 
 require (
 	github.com/gowebpki/jcs v1.0.2

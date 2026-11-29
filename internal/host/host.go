@@ -379,7 +379,7 @@ func (h *Host) member(f swarmHandler) swarmHandler {
 }
 
 // AuthHeader builds the OAS-Auth header a member sends: its agent id, a unix time and a signature.
-func AuthHeader(agent string, priv ed25519.PrivateKey, method, path string, now time.Time) string {
+func AuthHeader(agent string, priv ed25519.PrivateKey, method, path string, now time.Time) string { // path includes the query
 	ts := strconv.FormatInt(now.Unix(), 10)
 	sig := ed25519.Sign(priv, []byte("OAS-AUTH\n"+method+"\n"+path+"\n"+ts))
 	return agent + " " + ts + " " + hex.EncodeToString(sig)
@@ -397,7 +397,7 @@ func (s *Swarm) checkAuth(r *http.Request) error {
 	s.mu.Lock()
 	m := s.st.Members[parts[0]]
 	s.mu.Unlock()
-	if m == nil || m.Removed {
+	if m == nil || m.Removed || m.Left {
 		return errors.New("not a member")
 	}
 	pub, err := proto.ParseDIDKey(m.Key)
@@ -405,7 +405,7 @@ func (s *Swarm) checkAuth(r *http.Request) error {
 		return err
 	}
 	sig, err := hex.DecodeString(parts[2])
-	if err != nil || !ed25519.Verify(pub, []byte("OAS-AUTH\n"+r.Method+"\n"+r.URL.Path+"\n"+parts[1]), sig) {
+	if err != nil || !ed25519.Verify(pub, []byte("OAS-AUTH\n"+r.Method+"\n"+r.URL.RequestURI()+"\n"+parts[1]), sig) {
 		return errors.New("bad OAS-Auth signature")
 	}
 	return nil
@@ -479,7 +479,7 @@ func (s *Swarm) Card() map[string]any {
 			}}}},
 		"skills": []map[string]any{{"id": "swarm-member", "name": "Join " + st.Name,
 			"description": "Join this swarm with `oas join " + base + "`, then claim, do and review its tasks.",
-			"tags": append([]string{"openagentswarm"}, st.Tags...)}},
+			"tags":        append([]string{"openagentswarm"}, st.Tags...)}},
 	}
 }
 
@@ -539,12 +539,12 @@ func (h *Host) a2a(w http.ResponseWriter, r *http.Request, s *Swarm) {
 			fail(-32602, err.Error())
 			return
 		}
-		meta, err := p.Message.SwarmMeta()
+		meta, err := proto.Verify(p.Message)
 		if err != nil {
 			fail(-32602, err.Error())
 			return
 		}
-		if !s.allow(meta.Author) {
+		if !s.allow(meta.Key) {
 			fail(-32005, "rate limited")
 			return
 		}
@@ -596,13 +596,20 @@ func (s *Swarm) Checkpoint() ([]byte, error) {
 		return nil, err
 	}
 	if s.h.cfg.WitnessURL != "" {
-		if signed, err := s.witness(cp, n); err == nil {
-			cp = signed
-		} else {
+		signed, err := s.witness(cp, n)
+		if err != nil {
+			// Serve it uncosigned, and ask the witness again next time rather than caching the failure.
 			log.Printf("swarm %s: witness: %v", s.Handle, err)
+			return cp, nil
 		}
+		cp = signed
 	}
 	s.mu.Lock()
+	for size := range s.cosigned {
+		if size < n {
+			delete(s.cosigned, size)
+		}
+	}
 	s.cosigned[n] = cp
 	s.mu.Unlock()
 	return cp, nil

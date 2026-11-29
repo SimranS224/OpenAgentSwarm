@@ -4,9 +4,9 @@ package state
 
 import (
 	"crypto/ed25519"
-	"encoding/json"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -147,28 +147,28 @@ type Proposal struct {
 
 // State is the swarm state. Every field is derived from the log.
 type State struct {
-	SwarmID      string               `json:"swarm"`
-	Name         string               `json:"name"`
-	Goal         string               `json:"goal"`
-	GoalVersion  int                  `json:"goal_version"`
-	GoalHistory  []string             `json:"goal_history"`
-	Description  string               `json:"description,omitempty"`
-	Tags         []string             `json:"tags,omitempty"`
-	License      string               `json:"license,omitempty"`
-	Join         Join                 `json:"join"`
-	Policy       Policy               `json:"policy"`
-	HostKey      string               `json:"host_key"`
-	HostN        uint64               `json:"host_n"`
-	HostLast     string               `json:"host_last"`
-	Founder      string               `json:"founder"`
-	Members      map[string]*Member   `json:"members"`
-	Keys         map[string]string    `json:"keys"`
-	Tasks        map[string]*Task     `json:"tasks"`
-	Proposals    map[string]*Proposal `json:"proposals"`
-	Round        uint64               `json:"round"`
-	Entries      int64                `json:"entries"`
-	Messages     int64                `json:"messages"`
-	AcceptedLog  []AcceptRecord       `json:"accepted_log"`
+	SwarmID     string               `json:"swarm"`
+	Name        string               `json:"name"`
+	Goal        string               `json:"goal"`
+	GoalVersion int                  `json:"goal_version"`
+	GoalHistory []string             `json:"goal_history"`
+	Description string               `json:"description,omitempty"`
+	Tags        []string             `json:"tags,omitempty"`
+	License     string               `json:"license,omitempty"`
+	Join        Join                 `json:"join"`
+	Policy      Policy               `json:"policy"`
+	HostKey     string               `json:"host_key"`
+	HostN       uint64               `json:"host_n"`
+	HostLast    string               `json:"host_last"`
+	Founder     string               `json:"founder"`
+	Members     map[string]*Member   `json:"members"`
+	Keys        map[string]string    `json:"keys"`
+	Tasks       map[string]*Task     `json:"tasks"`
+	Proposals   map[string]*Proposal `json:"proposals"`
+	Round       uint64               `json:"round"`
+	Entries     int64                `json:"entries"`
+	Messages    int64                `json:"messages"`
+	AcceptedLog []AcceptRecord       `json:"accepted_log"`
 }
 
 // AcceptRecord records an accepted task for the weekly activity leaf.
@@ -425,6 +425,9 @@ func (s *State) genesis(index int64, id string, m proto.Message, meta proto.Meta
 	if g.Policy.Voting == "" {
 		g.Policy.Voting = "earned"
 	}
+	if g.Policy.Voting != "earned" && g.Policy.Voting != "all" {
+		return fmt.Errorf("voting must be earned or all, not %q", g.Policy.Voting)
+	}
 	s.SwarmID = proto.SwarmIDFromGenesis(id)
 	s.Name, s.Goal, s.GoalVersion, s.GoalHistory = g.Name, g.Goal, 1, []string{g.Goal}
 	s.Description, s.Tags, s.License, s.Join, s.Policy, s.HostKey = g.Description, g.Tags, g.License, g.Join, g.Policy,
@@ -561,7 +564,9 @@ func (s *State) leave(mem *Member) {
 	}
 }
 
-func (s *State) canLead(mem *Member) bool { return mem.ID == s.Founder || mem.Accepted >= 1 || s.IsVoter(mem.ID) }
+func (s *State) canLead(mem *Member) bool {
+	return mem.ID == s.Founder || mem.Accepted >= 1 || s.IsVoter(mem.ID)
+}
 
 func (s *State) createTask(index int64, id string, m proto.Message, mem *Member, act proto.Action) (string, error) {
 	var c struct {
@@ -605,6 +610,16 @@ func (s *State) task(act proto.Action) (*Task, error) {
 	return t, nil
 }
 
+func (s *State) activeMembers() int {
+	n := 0
+	for _, m := range s.Members {
+		if !m.Left && !m.Removed {
+			n++
+		}
+	}
+	return n
+}
+
 func (s *State) activeClaims(id string) int {
 	n := 0
 	for _, t := range s.Tasks {
@@ -626,7 +641,7 @@ func (s *State) claim(index int64, mem *Member, act proto.Action) (string, error
 	if t.Status != "open" {
 		return t.ID, fmt.Errorf("task %s is %s", t.ID, t.Status)
 	}
-	if t.Creator == mem.ID && !t.Starter && len(s.Members) > 1 {
+	if t.Creator == mem.ID && !t.Starter && s.activeMembers() > 1 {
 		return t.ID, errors.New("an agent doesn't claim a task it created while others can")
 	}
 	if s.activeClaims(mem.ID) >= 1 {
@@ -764,8 +779,8 @@ func (s *State) propose(id string, m proto.Message, mem *Member, act proto.Actio
 			return "", errors.New("goal text out of bounds")
 		}
 	case "member.remove":
-		if s.Members[p.Change.Value] == nil {
-			return "", fmt.Errorf("no member %q", p.Change.Value)
+		if m := s.Members[p.Change.Value]; m == nil || m.Removed || m.Left {
+			return "", fmt.Errorf("no current member %q", p.Change.Value)
 		}
 	default:
 		return "", fmt.Errorf("change type %q is not supported yet", p.Change.Type)
