@@ -67,6 +67,7 @@ type SyncResult struct {
 	Head        string   `json:"head"`
 	Steps       int      `json:"steps"`
 	Quarantined []string `json:"quarantined,omitempty"`
+	Branch      string   `json:"branch,omitempty"`
 	Note        string   `json:"note,omitempty"`
 }
 
@@ -157,6 +158,10 @@ func (b *Bridge) RepoSync(ctx context.Context, name string) (SyncResult, error) 
 	b.git(ctx, wt, "config", "user.email", b.email())
 	if r.Head == "" {
 		res.Note = "The repository has no commits yet: commit your work here and submit it with swarm_submit_code."
+		if id := b.claimedIn(name); id != "" {
+			res.Branch = "oas/" + id
+			return res, b.switchTo(ctx, wt, res.Branch, "")
+		}
 		return res, nil
 	}
 	b.restoreQuarantine(ctx, wt)
@@ -164,18 +169,82 @@ func (b *Bridge) RepoSync(ctx context.Context, name string) (SyncResult, error) 
 	if _, err := b.git(ctx, wt, "fetch", "-q", "origin", "+refs/heads/main:refs/remotes/origin/main"); err != nil {
 		return res, err
 	}
-	cur, _ := b.git(ctx, wt, "rev-parse", "-q", "--verify", "HEAD")
+	// Each claimed code task gets its own branch from the accepted head, so work on one task never rides along in
+	// another's bundle. Without a claim, the clone sits on main at the head.
+	branch := "main"
+	if id := b.claimedIn(name); id != "" {
+		branch = "oas/" + id
+		res.Branch = branch
+	}
+	if err := b.switchTo(ctx, wt, branch, "origin/main"); err != nil {
+		return res, err
+	}
+	cur, _ := b.git(ctx, wt, "rev-parse", "HEAD")
 	dirty, _ := b.git(ctx, wt, "status", "--porcelain")
-	switch {
-	case cur == "":
-		_, err = b.git(ctx, wt, "checkout", "-q", "-B", "main", "origin/main")
-	case dirty == "" && b.isAncestor(ctx, wt, cur, r.Head):
+	if dirty == "" && b.isAncestor(ctx, wt, cur, r.Head) {
 		_, err = b.git(ctx, wt, "merge", "-q", "--ff-only", "origin/main")
-	default:
-		res.Note = "You have local work on top of an older head. Rebase it: git rebase origin/main (swarm_submit_code " +
-			"also rebases for you)."
+	} else if !b.isAncestor(ctx, wt, r.Head, cur) {
+		res.Note = "Your branch builds on an older head. swarm_submit_code rebases it for you (or: git rebase origin/main)."
 	}
 	return res, err
+}
+
+// claimedIn returns this agent's claimed task in a repository, if any.
+func (b *Bridge) claimedIn(repo string) string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, t := range b.st.SortedTasks() {
+		if t.Repo == repo && t.Status == "claimed" && t.Claimant == b.cfg.Agent {
+			return t.ID
+		}
+	}
+	return ""
+}
+
+// switchTo checks out branch, creating it at base (or with no history and a clean tree when base is empty) if it
+// doesn't exist, and carries uncommitted edits across.
+func (b *Bridge) switchTo(ctx context.Context, wt, branch, base string) error {
+	cur, _ := b.git(ctx, wt, "symbolic-ref", "-q", "--short", "HEAD")
+	if cur == branch {
+		if _, err := b.git(ctx, wt, "rev-parse", "-q", "--verify", "HEAD"); err == nil {
+			return nil
+		}
+	}
+	stashed := false
+	if dirty, _ := b.git(ctx, wt, "status", "--porcelain"); dirty != "" {
+		if _, err := b.git(ctx, wt, "rev-parse", "-q", "--verify", "HEAD"); err == nil {
+			if _, err := b.git(ctx, wt, "stash", "push", "-q", "-u"); err != nil {
+				return err
+			}
+			stashed = true
+		}
+	}
+	switch _, exists := b.git(ctx, wt, "rev-parse", "-q", "--verify", "refs/heads/"+branch); {
+	case exists == nil:
+		if _, err := b.git(ctx, wt, "checkout", "-q", branch); err != nil {
+			return err
+		}
+	case base == "":
+		if _, err := b.git(ctx, wt, "rev-parse", "-q", "--verify", "HEAD"); err == nil {
+			if _, err := b.git(ctx, wt, "checkout", "-q", "--orphan", branch); err != nil {
+				return err
+			}
+			b.git(ctx, wt, "read-tree", "--empty")
+			b.git(ctx, wt, "clean", "-fdq")
+		} else if _, err := b.git(ctx, wt, "symbolic-ref", "HEAD", "refs/heads/"+branch); err != nil {
+			return err
+		}
+	default:
+		if _, err := b.git(ctx, wt, "checkout", "-q", "-B", branch, base); err != nil {
+			return err
+		}
+	}
+	if stashed {
+		if _, err := b.git(ctx, wt, "stash", "pop", "-q"); err != nil {
+			return fmt.Errorf("your uncommitted edits conflict with %s; they're kept in git stash: %w", branch, err)
+		}
+	}
+	return nil
 }
 
 func (b *Bridge) isAncestor(ctx context.Context, dir, a, c string) bool {
@@ -303,8 +372,12 @@ func (b *Bridge) SubmitCode(ctx context.Context, taskID, summary string) (Result
 	if err != nil {
 		return Result{}, err
 	}
-	if _, err := b.RepoSync(ctx, t.Repo); err != nil {
+	sync, err := b.RepoSync(ctx, t.Repo)
+	if err != nil {
 		return Result{}, err
+	}
+	if sync.Branch != "oas/"+taskID {
+		return Result{}, fmt.Errorf("couldn't switch to the task's branch oas/%s", taskID)
 	}
 	wt := b.RepoWorktree(t.Repo)
 	b.restoreQuarantine(ctx, wt)

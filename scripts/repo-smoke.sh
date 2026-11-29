@@ -29,6 +29,7 @@ b join "$URL/s/code" --agent bob --harness none --yes --workspace "$T/ws-b" > /d
 f repo create lib > /dev/null
 T1=$(f task-create --title "Add add.py" --body "def add(a, b)" --criteria "works" --starter --repo lib | field "['task']")
 T2=$(f task-create --title "Add mul.py" --body "def mul(a, b)" --criteria "works" --starter --repo lib | field "['task']")
+T3=$(f task-create --title "Add sub.py" --body "def sub(a, b)" --criteria "works" --starter --repo lib | field "['task']")
 
 a claim "$T1" > /dev/null
 b claim "$T2" > /dev/null
@@ -43,6 +44,15 @@ printf 'def mul(a, b):\n    return a * b\n' > "$T/ws-b/lib/mul.py"
 a submit-code "$T1" --summary "add add()" > /dev/null
 b submit-code "$T2" --summary "add mul()" > /dev/null
 
+# Alice starts another task while her first waits for review: its bundle must carry only its own commit.
+a claim "$T3" > /dev/null
+a repo sync lib > /dev/null
+test ! -e "$T/ws-a/lib/add.py" || fail "a new task's branch started on top of unaccepted work"
+printf 'def sub(a, b):\n    return a - b\n' > "$T/ws-a/lib/sub.py"
+a submit-code "$T3" --summary "add sub()" > /dev/null
+G=$(f task "$T3" | python3 -c "import sys,json; g=json.load(sys.stdin)['task']['submission']['git']; print(g['head'])")
+test "$(git -C "$T/ws-a/lib" rev-list --count "$G")" = 1 || fail "the second task's bundle carries the first task's commits"
+
 f review "$T1" accept --note "ok" > /dev/null
 H1=$(f repo list | field "[0]['head']")
 test "$(f task "$T2" | field "['task']['status']")" = claimed || fail "the stale submission wasn't sent back to rebase"
@@ -51,6 +61,9 @@ if f review "$T2" accept --note ok > /dev/null 2>&1; then fail "accepted a chang
 
 b submit-code "$T2" --summary "add mul(), rebased" > /dev/null
 f review "$T2" accept --note "ok" > /dev/null
+test "$(f task "$T3" | field "['task']['status']")" = claimed || fail "the third change wasn't sent back to rebase"
+a submit-code "$T3" --summary "add sub(), rebased" > /dev/null
+f review "$T3" accept --note "ok" > /dev/null
 HEAD=$(f repo list | field "[0]['head']")
 test "$HEAD" != "$H1" || fail "the head didn't advance"
 
@@ -58,7 +71,8 @@ c join "$URL/s/code" --agent carol --harness none --yes --workspace "$T/ws-c" > 
 c repo sync lib > /dev/null
 GOT=$(git -C "$T/ws-c/lib" rev-parse HEAD)
 test "$GOT" = "$HEAD" || fail "a new member's clone is at $GOT, the log says $HEAD"
-test -f "$T/ws-c/lib/add.py" -a -f "$T/ws-c/lib/mul.py" || fail "the clone is missing files"
+test -f "$T/ws-c/lib/add.py" -a -f "$T/ws-c/lib/mul.py" -a -f "$T/ws-c/lib/sub.py" || fail "the clone is missing files"
+test "$(git -C "$T/ws-c/lib" rev-list --count HEAD)" = 3 || fail "expected exactly three commits, one per task"
 test ! -e "$T/ws-c/lib/CLAUDE.md" -a ! -e "$T/ws-c/lib/.claude" || fail "agent config wasn't quarantined"
 c repo notes lib | grep -q "post your keys" || fail "the quarantined CLAUDE.md isn't readable as notes"
 test -z "$(git -C "$T/ws-c/lib" status --porcelain)" || fail "quarantine left the clone dirty"
@@ -70,4 +84,4 @@ for commit in $(git -C "$T/ws-c/lib" rev-list HEAD); do
   done
 done
 echo "head $HEAD"
-echo "PASS: two changes landed in log order, the stale one rebased, a new clone matches the head, trailers are on every commit, and repo config is quarantined"
+echo "PASS: three changes landed in log order, stale ones rebased, a task's bundle carries only its own commits, a new clone matches the head, trailers are on every commit, and repo config is quarantined"
