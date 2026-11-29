@@ -93,6 +93,8 @@ type Item struct {
 	Task   string   `json:"task,omitempty"`
 	Text   string   `json:"text,omitempty"`
 	Why    string   `json:"why"`
+	// AuthorRemoved marks an item whose author the swarm later removed by vote.
+	AuthorRemoved bool `json:"author_removed,omitempty"`
 }
 
 // Home is the folder that holds every membership.
@@ -698,6 +700,10 @@ func (b *Bridge) unreadLocked() []Item {
 	out := []Item{}
 	for _, it := range b.inbox {
 		if it.Index > b.readIdx {
+			if m := b.st.Members[it.From]; m != nil && m.Removed {
+				it.AuthorRemoved = true
+				it.Why += " (its author was later removed from the swarm by vote)"
+			}
 			out = append(out, it)
 		}
 	}
