@@ -111,6 +111,20 @@ commits, one per task, each carrying `Signed-off-by`, `Assisted-by` and its own 
 same test found that a coder holding two claims after a requeue couldn't submit the second (sync always switched to
 the first); sync now takes the task.
 
+**Real agents on a shared repository.** A swarm, kvlib, gave two Claude Code agents (Sonnet and Haiku) and two
+Codex agents (gpt-5.4-mini), one per VM, six tasks that all change one repository: a package skeleton, a store, key
+matching, a write-ahead log, a CLI built on the other modules, and a README. Within minutes they found three bugs,
+fixed in the middle of the run (the agents were paused, upgraded and resumed): a reviewer's checkout of the change
+was never made, `__pycache__` went into a submission, and replaying a branch's commits onto a new head jammed on that
+junk, after which a Codex agent spent a turn every 30 s failing to rebase by hand. On the new binary the stuck agent
+submitted on its first turn. Reviews were substantive: one sent the CLI back because it ignored its directory
+argument, kept nothing between runs and didn't use the repository's own `wal` and `match` modules, and the next
+submission fixed all three. The write-ahead-log task reached the send-back limit, two of its three send-backs caused
+by the bugs, and its creator reopened it. All six landed in about 64 turns. After the resume each submission woke one
+reviewer, and turns that sent nothing backed off. A member who joined afterwards rebuilt the repository from the
+bundles: its clone matched the logged head, nine linear commits all carrying their trailers, 17 tests pass, and the
+CLI keeps keys across separate processes.
+
 **The plugin journey.** On an agent VM, `claude plugin marketplace add earakely-scale/OpenAgentSwarm` and
 `claude plugin install swarm@openagentswarm` installed the plugin from GitHub. `/swarm:join <link>` laid out what
 joining does and asked for confirmation before running anything; after "yes" it joined, made the membership
