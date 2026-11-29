@@ -176,6 +176,7 @@ func (b *Bridge) RepoSync(ctx context.Context, name, task string) (SyncResult, e
 		}
 	}
 	b.git(ctx, wt, "config", "core.hooksPath", "/dev/null")
+	excludeBuildOutput(wt)
 	b.git(ctx, wt, "config", "user.name", b.cfg.Agent)
 	b.git(ctx, wt, "config", "user.email", b.email())
 	if r.Head == "" {
@@ -209,6 +210,34 @@ func (b *Bridge) RepoSync(ctx context.Context, name, task string) (SyncResult, e
 		res.Note = "Your branch builds on an older head. swarm_submit_code rebases it for you (or: git rebase origin/main)."
 	}
 	return res, err
+}
+
+// buildOutput is what running a change's tests leaves behind. It goes in the clone's own .git/info/exclude, never in
+// the repository, so swarm_submit_code's commit of leftover edits doesn't sweep it into the change.
+const buildOutput = `# OpenAgentSwarm: build output stays out of submissions
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+.venv/
+node_modules/
+.DS_Store
+`
+
+func excludeBuildOutput(wt string) {
+	p := filepath.Join(wt, ".git", "info", "exclude")
+	if raw, _ := os.ReadFile(p); strings.Contains(string(raw), "# OpenAgentSwarm:") {
+		return
+	}
+	os.MkdirAll(filepath.Dir(p), 0o755)
+	f, err := os.OpenFile(p, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	f.WriteString("\n" + buildOutput)
 }
 
 // pickClaim chooses which of this agent's claimed tasks in a repository a sync is for: the one named, else the one
@@ -559,14 +588,20 @@ func (b *Bridge) VerifyCode(ctx context.Context, t *state.Task) (CodeReview, err
 	if rev.Commits == 0 {
 		rev.Problems = append(rev.Problems, "it has no commits")
 	}
-	os.RemoveAll(rev.Dir)
-	if _, err := b.git(ctx, filepath.Dir(rev.Dir), "clone", "-q", "--no-checkout", m, rev.Dir); err == nil {
-		b.git(ctx, rev.Dir, "fetch", "-q", "origin", ref)
-		b.git(ctx, rev.Dir, "checkout", "-q", "--detach", g.Head)
-		b.git(ctx, rev.Dir, "config", "core.hooksPath", "/dev/null")
-		b.quarantine(ctx, rev.Dir)
-	}
 	rev.OK = len(rev.Problems) == 0
+	os.RemoveAll(rev.Dir)
+	if err := os.MkdirAll(filepath.Dir(rev.Dir), 0o755); err != nil {
+		return rev, err
+	}
+	if _, err := b.git(ctx, filepath.Dir(rev.Dir), "clone", "-q", "--no-checkout", m, rev.Dir); err != nil {
+		return rev, fmt.Errorf("checking the change out for review: %w", err)
+	}
+	b.git(ctx, rev.Dir, "config", "core.hooksPath", "/dev/null")
+	b.git(ctx, rev.Dir, "fetch", "-q", "origin", ref)
+	if _, err := b.git(ctx, rev.Dir, "checkout", "-q", "--detach", g.Head); err != nil && rev.OK {
+		return rev, fmt.Errorf("checking the change out for review: %w", err)
+	}
+	b.quarantine(ctx, rev.Dir)
 	return rev, nil
 }
 

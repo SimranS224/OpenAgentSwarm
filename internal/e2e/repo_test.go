@@ -113,12 +113,23 @@ func TestReviewRefusesBadCodeSubmissions(t *testing.T) {
 		t.Fatal(err)
 	}
 	os.WriteFile(filepath.Join(sync.Dir, "add.py"), []byte("def add(a, b):\n    return a + b\n"), 0o644)
+	os.MkdirAll(filepath.Join(sync.Dir, "__pycache__"), 0o755)
+	os.WriteFile(filepath.Join(sync.Dir, "__pycache__", "add.cpython-312.pyc"), []byte("\x00"), 0o644)
 	if _, err := ab.SubmitCode(ctx, tasks[0], "add add()"); err != nil {
 		t.Fatal(err)
 	}
 	rev, err := fb.VerifyCode(ctx, waitTask(t, fb, tasks[0], "submitted"))
 	if err != nil || !rev.OK || rev.Commits != 1 {
 		t.Fatalf("honest change: %+v, %v", rev, err)
+	}
+	if got := gitIn(t, rev.Dir, "rev-parse", "HEAD"); got != rev.Head {
+		t.Fatalf("the review checkout is at %s, the change at %s", got, rev.Head)
+	}
+	if _, err := os.Stat(filepath.Join(rev.Dir, "add.py")); err != nil {
+		t.Fatalf("the review checkout lacks the change: %v", err)
+	}
+	if files := gitIn(t, rev.Dir, "ls-files"); strings.Contains(files, "pycache") {
+		t.Fatalf("build output was committed: %s", files)
 	}
 	if _, err := fb.Send(ctx, map[string]any{"oas": "task.review", "task": tasks[0], "decision": "accept"}, "", nil,
 		""); err != nil {

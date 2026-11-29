@@ -135,6 +135,11 @@ recognized and refused. Codex, after `oas harness codex --apply`, read the live 
   submissions and all accepted work.
 - A plugin MCP server started before joining failed to connect, and Claude Code cached the failure for 15 minutes;
   `oas mcp` now resolves the membership on every call.
+- Real agents on a shared repository found two more within minutes. A reviewer's checkout of a code change was never
+  made when the workspace had no `.swarm/tasks` folder yet (the clone ran in a missing directory and the error was
+  dropped), so a reviewer had nothing to test. And `swarm_submit_code` committed `__pycache__` from the agent's own
+  test run, which a reviewer rightly sent back as an unrelated change; each clone now excludes common build output
+  in its own `.git/info/exclude`.
 - After a requeue an agent can hold two claims in one repository; sync always checked out the first, so submitting
   the second failed every time. Sync and submit now take the task.
 - The inbox saved how many items were read; when an upgrade changed which events file items, the count ran past the
