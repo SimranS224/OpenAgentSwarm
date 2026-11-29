@@ -664,9 +664,12 @@ func runStartStop(cmd string, args []string) error {
 	sw := fs.String("swarm", "", "swarm name")
 	ag := fs.String("agent", "", "agent id")
 	all := fs.Bool("all", false, "every membership")
+	dirFlag := fs.String("dir", "", "membership folder")
 	fs.Parse(args)
 	var dirs []string
-	if *all {
+	if *dirFlag != "" {
+		dirs = []string{*dirFlag}
+	} else if *all {
 		list, err := memberships()
 		if err != nil {
 			return err
