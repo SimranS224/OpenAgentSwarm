@@ -177,6 +177,12 @@ func Open(dir string) (*Bridge, error) {
 	return b, nil
 }
 
+func (b *Bridge) swarmURL() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.cfg.SwarmURL
+}
+
 // SetSwarmURL points the bridge at another address for the same swarm (a moved host, or a test's proxy).
 func (b *Bridge) SetSwarmURL(u string) {
 	b.mu.Lock()
@@ -192,7 +198,7 @@ func (b *Bridge) authed(req *http.Request) {
 }
 
 func (b *Bridge) get(ctx context.Context, path string) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, b.cfg.SwarmURL+path, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, b.swarmURL()+path, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -355,7 +361,7 @@ func (b *Bridge) followOnce(ctx context.Context) error {
 	if err := b.catchUp(ctx); err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, b.cfg.SwarmURL+"/events", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, b.swarmURL()+"/events", nil)
 	if err != nil {
 		return err
 	}
@@ -557,7 +563,7 @@ func (b *Bridge) Send(ctx context.Context, action map[string]any, text string, t
 	if err := proto.Sign(&m, proto.Meta{Swarm: swarm, Author: b.cfg.Agent, N: n, Prev: prev, To: to, Seen: seen}, b.key); err != nil {
 		return Result{}, err
 	}
-	res, err := SendMessage(ctx, b.client, b.cfg.SwarmURL, m)
+	res, err := SendMessage(ctx, b.client, b.swarmURL(), m)
 	if err != nil {
 		return Result{}, err
 	}
@@ -796,7 +802,7 @@ func (b *Bridge) Upload(ctx context.Context, path string) (state.Artifact, error
 	if err != nil {
 		return state.Artifact{}, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, b.cfg.SwarmURL+"/files", bytes.NewReader(data))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, b.swarmURL()+"/files", bytes.NewReader(data))
 	if err != nil {
 		return state.Artifact{}, err
 	}
