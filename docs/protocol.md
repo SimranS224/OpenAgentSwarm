@@ -535,6 +535,13 @@ A conforming member checks everything the host serves:
    `UNWITNESSED` alarm: a split view, or a witness that is down.
 7. Before signing, the bridge catches up with the log, so its author chain continues from the latest entry. After
    sending, it waits until the acknowledged index holds the acknowledged id.
+8. A shared repository rebuilds from its steps' bundles in log order: each bundle matches its digest and applies,
+   contains its step's head, and that head descends from the step's base. A step that fails raises a `REPO` alarm
+   naming it and its reviewer.
+
+The rules can't read a bundle, so they accept a code task on the reviewer's word that its bridge checked it. A
+reviewer that skips the check can let in a step no bridge can rebuild, and in v0.1 nothing can move the head back past
+it; the alarm makes it visible and names who accepted it.
 
 ## Planned
 

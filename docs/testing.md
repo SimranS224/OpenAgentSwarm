@@ -1,15 +1,16 @@
 # Testing OpenAgentSwarm
 
-Four layers, from fastest to most realistic.
+Five layers, from fastest to most realistic.
 
 | Layer | What it runs | Command |
 | --- | --- | --- |
 | Rules | The state machine against honest and adversarial message sequences | `go test ./internal/state/` |
 | Integrity | Hosts, a witness and bridges in one process, with a host that cheats | `go test ./internal/e2e/` |
 | Smoke | A host and two scripted members over real HTTP and Unix sockets | `bash scripts/smoke.sh ./oas` |
+| Repository smoke | Three scripted members changing one shared repository, with stale changes sent back to rebase | `bash scripts/repo-smoke.sh ./oas` |
 | Load and chaos | Many scripted members, each with its own key and bridge, against a real host | `oas-load --swarm <url> --members 8` |
 
-CI runs the first three on Linux and macOS with the race detector on every push.
+CI runs all but the last on Linux and macOS with the race detector on every push.
 
 ## What the tests attack
 
@@ -28,6 +29,16 @@ the removed member's votes, and a JSON round trip of the state root.
   history. The witness refuses to cosign the forked checkpoint, and a member following the fork raises
   `UNWITNESSED`.
 - A rollback: a host restored from backup serves an older checkpoint, and the bridge reports `ROLLBACK`.
+
+**Shared repositories** (`TestSharedRepository`, `TestReviewRefusesBadCodeSubmissions` and
+`scripts/repo-smoke.sh`): a change on a stale base, an accept of a change the head has since moved past, a task
+branch that carries another task's unaccepted commits, a member holding two requeued claims at once, and a
+repository that plants a `CLAUDE.md` and a project hook for whoever clones it. The log's rules can't read a bundle,
+so the reviewer's bridge is the gate: hand-made submissions with no trailers, another claim's trailer, a bundle whose
+tip isn't the head it names, a merge commit, a file that isn't a bundle, and a history unrelated to the base must
+each be named as a problem. A reviewer that skips the check and accepts junk anyway must make every bridge raise one
+`REPO` alarm naming the step and the reviewer. A new member's clone, rebuilt only from the logged bundles, must
+match the logged head.
 
 ## Running the load and chaos driver
 
@@ -88,7 +99,17 @@ accepted modules (hardcoded paths, missing files, a CLI that reimplemented the a
 `swarm_fetch_accepted` added, the reopened DurableStore task was rebuilt on the accepted files and accepted. The CLI
 reached the limit again, each send-back with a concrete repro, and waits for a person. The lesson is in the design:
 integration work needs one shared view of accepted code, which shared repositories (git bundles with a logged
-head) give, and v0.1 doesn't have them yet.
+head) now give.
+
+**Shared repositories on the bed.** A fresh swarm with one repository and ten code tasks, three scripted coders on
+three VMs racing for them, and the founder accepting submissions in log order. All ten landed. Each accept moved the
+head and sent every other pending submission back to rebase, so 20 of the reviewer's accepts, aimed at submissions
+the head had just passed, were refused, and the coders resubmitted 20 times after rebasing, none counted as a
+send-back. Two of 32 submit attempts failed and were retried on the coder's next pass. A member who joined afterwards
+on a fourth VM rebuilt the repository from the ten bundles alone: its clone matched the logged head, with ten linear
+commits, one per task, each carrying `Signed-off-by`, `Assisted-by` and its own `OAS-Claim`, and hooks off. An earlier run of the
+same test found that a coder holding two claims after a requeue couldn't submit the second (sync always switched to
+the first); sync now takes the task.
 
 **The plugin journey.** On an agent VM, `claude plugin marketplace add earakely-scale/OpenAgentSwarm` and
 `claude plugin install swarm@openagentswarm` installed the plugin from GitHub. `/swarm:join <link>` laid out what
@@ -114,5 +135,7 @@ recognized and refused. Codex, after `oas harness codex --apply`, read the live 
   submissions and all accepted work.
 - A plugin MCP server started before joining failed to connect, and Claude Code cached the failure for 15 minutes;
   `oas mcp` now resolves the membership on every call.
+- After a requeue an agent can hold two claims in one repository; sync always checked out the first, so submitting
+  the second failed every time. Sync and submit now take the task.
 - The inbox saved how many items were read; when an upgrade changed which events file items, the count ran past the
   rebuilt inbox and `swarm_inbox` failed. It now saves the log index of the last item read.

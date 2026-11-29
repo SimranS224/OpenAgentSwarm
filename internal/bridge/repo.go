@@ -93,14 +93,14 @@ func (b *Bridge) syncMirror(ctx context.Context, r state.Repo) error {
 		_, err = b.git(ctx, m, "fetch", "-q", file, "+refs/heads/*:refs/swarm/steps/"+fmt.Sprint(i+1)+"/*")
 		os.Remove(file)
 		if err != nil {
-			return fmt.Errorf("step %d (task %s): %w", i+1, step.Task, err)
+			return b.badStep(r.Name, i, step, "its bundle doesn't apply to the steps before it")
 		}
 		if _, err := b.git(ctx, m, "cat-file", "-e", step.Head+"^{commit}"); err != nil {
-			return fmt.Errorf("step %d's bundle doesn't contain its head %s", i+1, step.Head)
+			return b.badStep(r.Name, i, step, "its bundle doesn't contain its head "+step.Head)
 		}
 		if step.Base != "" {
 			if _, err := b.git(ctx, m, "merge-base", "--is-ancestor", step.Base, step.Head); err != nil {
-				return fmt.Errorf("step %d's head doesn't build on its base", i+1)
+				return b.badStep(r.Name, i, step, "its head doesn't build on its base")
 			}
 		}
 	}
@@ -115,6 +115,27 @@ func (b *Bridge) syncMirror(ctx context.Context, r state.Repo) error {
 		return fmt.Errorf("rebuilt repository is at %s, the log says %s", got, r.Head)
 	}
 	return nil
+}
+
+// badStep raises an alarm, once, for an accepted step that doesn't rebuild. The rules can't see inside a bundle, so
+// only a reviewer whose bridge skipped VerifyCode lets one in, and the repository can't advance past it.
+func (b *Bridge) badStep(repo string, i int, step state.RepoStep, why string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	reviewer := "?"
+	if t := b.st.Tasks[step.Task]; t != nil {
+		reviewer = t.Reviewer
+	}
+	msg := fmt.Sprintf("step %d (task %s, accepted by %s) doesn't rebuild: %s", i+1, step.Task, reviewer, why)
+	if key := fmt.Sprintf("%s/%d", repo, i+1); !b.badSteps[key] {
+		if b.badSteps == nil {
+			b.badSteps = map[string]bool{}
+		}
+		b.badSteps[key] = true
+		b.alarm("REPO " + repo + ": " + msg)
+	}
+	return fmt.Errorf("repository %s can't be rebuilt: %s; the reviewer accepted it without the bundle check, and "+
+		"the repository can't advance past it", repo, msg)
 }
 
 func (b *Bridge) bundleFile(ctx context.Context, digest string) (string, error) {

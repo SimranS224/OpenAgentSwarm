@@ -149,4 +149,7 @@ in the commit.
   skip-worktree. Restore them before any git operation that changes the worktree, and quarantine again after.
 - The claim trailer names the claim entry, not the entry of the submission that carries the commit, which can't exist
   before the commit does.
-- `scripts/repo-smoke.sh` is the end-to-end test; CI runs it.
+- The rules can't read a bundle: `VerifyCode`, run by the reviewer's bridge before an accept, is the only check on
+  what a code change contains. `TestReviewRefusesBadCodeSubmissions` (`internal/e2e/repo_test.go`) submits a bad
+  bundle for each check; add a case when you add a check.
+- `scripts/repo-smoke.sh` is the end-to-end test over real processes; CI runs it.
