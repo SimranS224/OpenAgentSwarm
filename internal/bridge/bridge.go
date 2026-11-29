@@ -351,7 +351,7 @@ func (b *Bridge) Follow(ctx context.Context) {
 			return
 		case <-time.After(backoff):
 		}
-		if backoff < 30*time.Second {
+		if backoff < 8*time.Second {
 			backoff *= 2
 		}
 	}

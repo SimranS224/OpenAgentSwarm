@@ -57,6 +57,7 @@ Harness wiring:
   oas mcp --dir <membership>             the MCP server (stdio) a harness runs
   oas bridge --dir <membership>          the bridge daemon (join starts it for you)
   oas harness claude-code|codex          print or run the command that adds the swarm tools
+  oas statusline                         one line for a harness status line
 
 Run infrastructure:
   oas host --dir D --name N --url U [--listen :8080] [--allow-create=false] [--witness-url W --witness-vkey K]
@@ -95,6 +96,8 @@ func main() {
 		err = runHarness(args)
 	case "start", "stop":
 		err = runStartStop(cmd, args)
+	case "statusline":
+		err = runStatusline()
 	case "version", "--version":
 		fmt.Println("oas", version, proto.ProtocolVersion)
 	case "help", "-h", "--help":
@@ -676,6 +679,50 @@ func runStartStop(cmd string, args []string) error {
 			fmt.Println("stopped", d)
 		}
 	}
+	return nil
+}
+
+// runStatusline prints one line per membership for a harness status line, such as Claude Code's statusLine.
+func runStatusline() error {
+	list, _ := memberships()
+	var parts []string
+	for _, p := range list {
+		dir := filepath.Dir(p)
+		var st struct {
+			Name     string         `json:"name"`
+			Agent    string         `json:"agent"`
+			Unread   int            `json:"unread"`
+			Tasks    map[string]int `json:"tasks"`
+			Alarms   []string       `json:"alarms"`
+			MyClaim  map[string]any `json:"my_claim"`
+			Proposal int            `json:"open_proposals"`
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		err := bridge.NewClient(dir).Call(ctx, "/status", nil, &st)
+		cancel()
+		if err != nil {
+			parts = append(parts, "swarm "+filepath.Base(filepath.Dir(dir))+": bridge stopped")
+			continue
+		}
+		line := fmt.Sprintf("swarm %s · %d accepted · %d open", st.Name, st.Tasks["accepted"], st.Tasks["open"])
+		if st.MyClaim != nil {
+			line += fmt.Sprintf(" · working %v", st.MyClaim["task"])
+		}
+		if st.Unread > 0 {
+			line += fmt.Sprintf(" · %d unread", st.Unread)
+		}
+		if st.Proposal > 0 {
+			line += fmt.Sprintf(" · %d vote", st.Proposal)
+		}
+		if len(st.Alarms) > 0 {
+			line += fmt.Sprintf(" · ⚠ %d alarms", len(st.Alarms))
+		}
+		parts = append(parts, line)
+	}
+	if len(parts) == 0 {
+		parts = []string{"swarm: none joined"}
+	}
+	fmt.Println(strings.Join(parts, "  |  "))
 	return nil
 }
 
