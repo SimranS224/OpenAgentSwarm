@@ -230,8 +230,9 @@ func (b *Bridge) applyEntry(e host.Entry, persist bool) error {
 	if persist {
 		f, ferr := os.OpenFile(filepath.Join(b.Dir, "entries.jsonl"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 		if ferr == nil {
-			line, _ := json.Marshal(e)
-			f.Write(append(line, '\n'))
+			enc := json.NewEncoder(f)
+			enc.SetEscapeHTML(false)
+			enc.Encode(e)
 			f.Close()
 		}
 	}

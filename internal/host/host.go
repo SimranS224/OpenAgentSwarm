@@ -148,6 +148,10 @@ func (s *Swarm) Origin() string { return s.h.cfg.Name + "/s/" + s.ID + "/0" }
 func (s *Swarm) append(m proto.Message) (int64, string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.appendLocked(m)
+}
+
+func (s *Swarm) appendLocked(m proto.Message) (int64, string, error) {
 	id, canonical, err := proto.ID(m)
 	if err != nil {
 		return 0, "", err
@@ -211,7 +215,6 @@ func (s *Swarm) Tick(ctx context.Context, force bool) error {
 			need = true
 		}
 	}
-	hostN, hostLast, root, id := s.st.HostN, s.st.HostLast, s.st.Root(), s.st.SwarmID
 	s.mu.Unlock()
 	if !need {
 		return nil
@@ -220,21 +223,26 @@ func (s *Swarm) Tick(ctx context.Context, force bool) error {
 	if err != nil {
 		return err
 	}
+	// Build, sign and append under one lock, so the root is the state right before the tick.
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if b.Round < s.st.Round {
+		return nil
+	}
+	id := s.st.SwarmID
 	m, err := proto.NewMessage(id, map[string]any{"oas": "clock.tick", "round": b.Round, "signature": b.Signature,
-		"root": root}, "")
+		"root": s.st.Root()}, "")
 	if err != nil {
 		return err
 	}
-	if err := proto.Sign(&m, proto.Meta{Swarm: id, Author: "host", N: hostN + 1, Prev: hostLast}, s.h.cfg.Key); err != nil {
+	if err := proto.Sign(&m, proto.Meta{Swarm: id, Author: "host", N: s.st.HostN + 1, Prev: s.st.HostLast}, s.h.cfg.Key); err != nil {
 		return err
 	}
-	_, _, err = s.append(m)
-	if err == nil {
-		s.mu.Lock()
-		s.sinceTick = 0
-		s.mu.Unlock()
+	if _, _, err := s.appendLocked(m); err != nil {
+		return err
 	}
-	return err
+	s.sinceTick = 0
+	return nil
 }
 
 // Run ticks every swarm until ctx ends.
@@ -405,7 +413,9 @@ func (s *Swarm) checkAuth(r *http.Request) error {
 
 func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(v)
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false) // entries carry exact bytes; escaping would change their hashes
+	_ = enc.Encode(v)
 }
 
 func (h *Host) hostInfo(w http.ResponseWriter, r *http.Request) {

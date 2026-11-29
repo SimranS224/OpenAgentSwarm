@@ -20,7 +20,7 @@ a create --host "$URL" --name demo --goal "Collect sourced facts about otters" -
   --agent founder --harness none --yes --workspace "$T/ws-a" --min-open-rounds 2 --max-open-rounds 60
 b join "$URL/s/demo" --agent cx-quiet-owl --harness none --yes --workspace "$T/ws-b"
 
-TID=$(a task-create --title "Write one otter fact" --body "One sentence and a source URL" \
+TID=$(a task-create --title "Write one otter fact" --body "One sentence -> a <source> URL & its date" \
   --criteria "Has a source URL" --starter | field "['task']")
 b claim "$TID" > /dev/null
 echo "Sea otters hold hands while they sleep. https://example.org/otters" > "$T/ws-b/fact.txt"
