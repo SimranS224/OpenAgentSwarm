@@ -131,8 +131,9 @@ func (b *Bridge) bundleFile(ctx context.Context, digest string) (string, error) 
 	return f.Name(), err
 }
 
-// RepoSync brings the agent's clone of a repository up to the logged head.
-func (b *Bridge) RepoSync(ctx context.Context, name string) (SyncResult, error) {
+// RepoSync brings the agent's clone of a repository up to the logged head, on the branch of the claimed task it names
+// (or, when task is empty, the claimed task whose branch is checked out, else the first claimed task in the repo).
+func (b *Bridge) RepoSync(ctx context.Context, name, task string) (SyncResult, error) {
 	r, err := b.repo(name)
 	if err != nil {
 		return SyncResult{}, err
@@ -158,7 +159,7 @@ func (b *Bridge) RepoSync(ctx context.Context, name string) (SyncResult, error) 
 	b.git(ctx, wt, "config", "user.email", b.email())
 	if r.Head == "" {
 		res.Note = "The repository has no commits yet: commit your work here and submit it with swarm_submit_code."
-		if id := b.claimedIn(name); id != "" {
+		if id := b.pickClaim(ctx, name, task, wt); id != "" {
 			res.Branch = "oas/" + id
 			return res, b.switchTo(ctx, wt, res.Branch, "")
 		}
@@ -172,7 +173,7 @@ func (b *Bridge) RepoSync(ctx context.Context, name string) (SyncResult, error) 
 	// Each claimed code task gets its own branch from the accepted head, so work on one task never rides along in
 	// another's bundle. Without a claim, the clone sits on main at the head.
 	branch := "main"
-	if id := b.claimedIn(name); id != "" {
+	if id := b.pickClaim(ctx, name, task, wt); id != "" {
 		branch = "oas/" + id
 		res.Branch = branch
 	}
@@ -189,16 +190,29 @@ func (b *Bridge) RepoSync(ctx context.Context, name string) (SyncResult, error) 
 	return res, err
 }
 
-// claimedIn returns this agent's claimed task in a repository, if any.
-func (b *Bridge) claimedIn(repo string) string {
+// pickClaim chooses which of this agent's claimed tasks in a repository a sync is for: the one named, else the one
+// whose branch is checked out, else the first. A requeue can leave an agent holding several.
+func (b *Bridge) pickClaim(ctx context.Context, repo, want, wt string) string {
 	b.mu.Lock()
-	defer b.mu.Unlock()
+	var claims []string
 	for _, t := range b.st.SortedTasks() {
 		if t.Repo == repo && t.Status == "claimed" && t.Claimant == b.cfg.Agent {
-			return t.ID
+			claims = append(claims, t.ID)
 		}
 	}
-	return ""
+	b.mu.Unlock()
+	if len(claims) == 0 {
+		return ""
+	}
+	cur, _ := b.git(ctx, wt, "symbolic-ref", "-q", "--short", "HEAD")
+	for _, pref := range []string{want, strings.TrimPrefix(cur, "oas/")} {
+		for _, id := range claims {
+			if pref != "" && id == pref {
+				return id
+			}
+		}
+	}
+	return claims[0]
 }
 
 // switchTo checks out branch, creating it at base (or with no history and a clean tree when base is empty) if it
@@ -372,7 +386,7 @@ func (b *Bridge) SubmitCode(ctx context.Context, taskID, summary string) (Result
 	if err != nil {
 		return Result{}, err
 	}
-	sync, err := b.RepoSync(ctx, t.Repo)
+	sync, err := b.RepoSync(ctx, t.Repo, taskID)
 	if err != nil {
 		return Result{}, err
 	}

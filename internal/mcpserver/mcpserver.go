@@ -44,6 +44,7 @@ type createIn struct {
 }
 type repoIn struct {
 	Repo string `json:"repo" jsonschema:"the repository name, from swarm_repos or the task"`
+	Task string `json:"task,omitempty" jsonschema:"which of your claimed tasks to work on, if you hold several in this repo"`
 }
 type submitCodeIn struct {
 	Task    string `json:"task"`

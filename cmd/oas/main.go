@@ -1019,7 +1019,7 @@ func runMember(cmd string, args []string) error {
 		case "create":
 			err = c.Call(ctx, "/repo/create", map[string]any{"name": arg(1)}, &out)
 		case "sync":
-			err = c.Call(ctx, "/repo/sync", map[string]any{"repo": arg(1)}, &out)
+			err = c.Call(ctx, "/repo/sync", map[string]any{"repo": arg(1), "task": arg(2)}, &out)
 		case "notes":
 			err = c.Call(ctx, "/repo/notes?repo="+arg(1), nil, &out)
 		case "export":

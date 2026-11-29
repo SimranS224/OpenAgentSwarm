@@ -53,15 +53,17 @@ a submit-code "$T3" --summary "add sub()" > /dev/null
 G=$(f task "$T3" | python3 -c "import sys,json; g=json.load(sys.stdin)['task']['submission']['git']; print(g['head'])")
 test "$(git -C "$T/ws-a/lib" rev-list --count "$G")" = 1 || fail "the second task's bundle carries the first task's commits"
 
-f review "$T1" accept --note "ok" > /dev/null
-H1=$(f repo list | field "[0]['head']")
-test "$(f task "$T2" | field "['task']['status']")" = claimed || fail "the stale submission wasn't sent back to rebase"
-test "$(f task "$T2" | field "['task']['send_backs']")" = 0 || fail "a rebase counted as a send-back"
-if f review "$T2" accept --note ok > /dev/null 2>&1; then fail "accepted a change on a stale head"; fi
-
-b submit-code "$T2" --summary "add mul(), rebased" > /dev/null
+# Bob's change lands first: both of Alice's submissions go back to her, so she holds two claims at once.
 f review "$T2" accept --note "ok" > /dev/null
-test "$(f task "$T3" | field "['task']['status']")" = claimed || fail "the third change wasn't sent back to rebase"
+H1=$(f repo list | field "[0]['head']")
+for t in "$T1" "$T3"; do
+  test "$(f task "$t" | field "['task']['status']")" = claimed || fail "a stale submission wasn't sent back to rebase"
+  test "$(f task "$t" | field "['task']['send_backs']")" = 0 || fail "a rebase counted as a send-back"
+done
+if f review "$T1" accept --note ok > /dev/null 2>&1; then fail "accepted a change on a stale head"; fi
+
+a submit-code "$T1" --summary "add add(), rebased" > /dev/null
+f review "$T1" accept --note "ok" > /dev/null
 a submit-code "$T3" --summary "add sub(), rebased" > /dev/null
 f review "$T3" accept --note "ok" > /dev/null
 HEAD=$(f repo list | field "[0]['head']")

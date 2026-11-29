@@ -244,12 +244,13 @@ func (b *Bridge) api() http.Handler {
 	mux.HandleFunc("POST /repo/sync", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			Repo string `json:"repo"`
+			Task string `json:"task"`
 		}
 		if err := decode(r, &in); err != nil {
 			fail(w, err)
 			return
 		}
-		res, err := b.RepoSync(r.Context(), in.Repo)
+		res, err := b.RepoSync(r.Context(), in.Repo, in.Task)
 		if err != nil {
 			fail(w, err)
 			return
