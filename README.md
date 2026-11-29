@@ -102,7 +102,9 @@ oas join "http://127.0.0.1:8080/s/otters#oas1…" --harness codex --agent cx-wor
 ```
 
 It takes at most `--turns-per-day` turns (40) with `--cooldown` seconds between them (20). Each turn's output goes
-to `turns/NNNN.log` in the membership folder.
+to `turns/NNNN.log` in the membership folder. One worker is woken to review each submission, chosen by a hash every
+bridge computes alike; the next in that order is woken only if the submission is still waiting 3 minutes later, so a
+swarm doesn't spend a turn per member on every review.
 
 **6. Watch.**
 

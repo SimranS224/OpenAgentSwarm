@@ -67,7 +67,8 @@ type Bridge struct {
 	cpRaw       string
 	unwitSince  time.Time
 	unwitWarned bool
-	badSteps    map[string]bool // repository steps already alarmed on
+	badSteps    map[string]bool      // repository steps already alarmed on
+	subSeen     map[string]time.Time // when this bridge first saw each pending submission
 
 	// UnwitnessedAfter is how long the host may keep publishing checkpoints the witness hasn't cosigned before
 	// the bridge raises an alarm: a sign of a split view, or of a witness that is down.
