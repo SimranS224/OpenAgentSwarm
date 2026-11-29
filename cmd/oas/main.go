@@ -642,21 +642,25 @@ func runMCP(args []string) error {
 	fs := flag.NewFlagSet("mcp", flag.ExitOnError)
 	dir := fs.String("dir", "", "membership folder")
 	fs.Parse(args)
-	if *dir == "" {
-		// OAS_SWARM and OAS_AGENT pick a membership when you have several.
-		d, err := pickMembership(os.Getenv("OAS_SWARM"), os.Getenv("OAS_AGENT"))
-		if err != nil {
-			return err
+	fixed := *dir
+	resolve := func(ctx context.Context) (string, error) {
+		d := fixed
+		if d == "" {
+			// The current membership, or OAS_SWARM and OAS_AGENT when set.
+			var err error
+			if d, err = pickMembership(os.Getenv("OAS_SWARM"), os.Getenv("OAS_AGENT")); err != nil {
+				return "", fmt.Errorf("%v. Join a swarm first (/swarm:join or oas join), or pick one with oas use", err)
+			}
 		}
-		*dir = d
-	}
-	if !bridge.NewClient(*dir).Alive(context.Background()) {
-		if err := startBridge(*dir); err != nil {
-			return err
+		if !bridge.NewClient(d).Alive(ctx) {
+			if err := startBridge(d); err != nil {
+				return "", err
+			}
 		}
+		return d, nil
 	}
 	mcpserver.Version = version
-	return mcpserver.Run(context.Background(), *dir)
+	return mcpserver.Run(context.Background(), resolve)
 }
 
 func runStartStop(cmd string, args []string) error {

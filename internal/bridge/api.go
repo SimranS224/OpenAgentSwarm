@@ -218,6 +218,14 @@ func (b *Bridge) api() http.Handler {
 	mux.HandleFunc("POST /leave", func(w http.ResponseWriter, r *http.Request) {
 		send(w, r, map[string]any{"oas": "member.leave"}, "", nil, "")
 	})
+	mux.HandleFunc("POST /fetch-accepted", func(w http.ResponseWriter, r *http.Request) {
+		dir, paths, err := b.FetchAccepted(r.Context())
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		j(w, map[string]any{"dir": dir, "files": paths})
+	})
 	mux.HandleFunc("POST /fetch-submission", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			Task string `json:"task"`

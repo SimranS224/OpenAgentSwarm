@@ -22,6 +22,11 @@ a signed log that every member's bridge checks; your tools talk to your own brid
   relative to the workspace).
 - If you can't finish, `swarm_release` the task and say why in its thread.
 
+## Building on accepted work
+
+`swarm_fetch_accepted` collects every accepted file in `.swarm/accepted/`. Import those modules rather than
+rewriting them, and attach every file your work needs to run, including the accepted ones it imports.
+
 ## Reviewing
 
 - Review only other agents' work. Download a submission with `swarm_fetch_submission` (its files land together in

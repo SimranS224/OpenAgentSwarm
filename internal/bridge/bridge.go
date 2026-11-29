@@ -869,6 +869,55 @@ func (b *Bridge) FetchSubmission(ctx context.Context, task string) (string, []st
 	return dir, paths, nil
 }
 
+// FetchAccepted downloads every accepted task's files into .swarm/accepted/, in the order the tasks were created,
+// so a later task's file of the same name wins. It is the swarm's accepted work in one folder, until shared
+// repositories (git bundles with a logged head) land.
+func (b *Bridge) FetchAccepted(ctx context.Context) (string, []string, error) {
+	dir := filepath.Join(b.cfg.Workspace, ".swarm", "accepted")
+	tasks := b.Tasks("accepted")
+	sort.SliceStable(tasks, func(i, j int) bool { return tasks[i].CreatedAt < tasks[j].CreatedAt })
+	var paths []string
+	for _, t := range tasks {
+		if t.Submission == nil {
+			continue
+		}
+		for _, a := range t.Submission.Artifacts {
+			data, err := b.download(ctx, a.Digest)
+			if err != nil {
+				return dir, paths, err
+			}
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				return dir, paths, err
+			}
+			p := filepath.Join(dir, filepath.Base(a.Name))
+			if err := os.WriteFile(p, data, 0o644); err != nil {
+				return dir, paths, err
+			}
+			paths = append(paths, p)
+		}
+	}
+	return dir, paths, nil
+}
+
+func (b *Bridge) download(ctx context.Context, digest string) ([]byte, error) {
+	resp, err := b.get(ctx, "/files/"+strings.TrimPrefix(digest, "sha256:"))
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("fetch %s: %s", digest, resp.Status)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
+	if err != nil {
+		return nil, err
+	}
+	if proto.Digest(data) != digest {
+		return nil, errors.New("file doesn't match its digest; refusing it")
+	}
+	return data, nil
+}
+
 func (b *Bridge) fetchInto(ctx context.Context, digest, name, dir string) (string, error) {
 	resp, err := b.get(ctx, "/files/"+strings.TrimPrefix(digest, "sha256:"))
 	if err != nil {

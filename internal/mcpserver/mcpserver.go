@@ -66,9 +66,12 @@ type fetchIn struct {
 	Name   string `json:"name" jsonschema:"file name to save it as"`
 }
 
-// Run serves the MCP tools for the membership in dir over stdio.
-func Run(ctx context.Context, dir string) error {
-	c := bridge.NewClient(dir)
+// Resolver finds the membership folder a tool call should use, starting its bridge if needed.
+type Resolver func(ctx context.Context) (string, error)
+
+// Run serves the MCP tools over stdio. It resolves the membership on every call, so the server starts before you
+// join a swarm and follows `oas use` without a restart.
+func Run(ctx context.Context, resolve Resolver) error {
 	tagRaw := make([]byte, 4)
 	rand.Read(tagRaw)
 	tag := "peer_" + hex.EncodeToString(tagRaw)
@@ -78,8 +81,12 @@ func Run(ctx context.Context, dir string) error {
 	})
 	ro := &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true}
 	call := func(ctx context.Context, path string, body any) (*mcp.CallToolResult, error) {
+		dir, err := resolve(ctx)
+		if err != nil {
+			return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: err.Error()}}}, nil
+		}
 		var raw json.RawMessage
-		if err := c.Call(ctx, path, body, &raw); err != nil {
+		if err := bridge.NewClient(dir).Call(ctx, path, body, &raw); err != nil {
 			return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: err.Error()}}}, nil
 		}
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: wrapPeerText(raw, tag)}}}, nil
@@ -166,6 +173,11 @@ func Run(ctx context.Context, dir string) error {
 	mcp.AddTool(s, add("swarm_vote", "Vote on an open proposal.", false),
 		func(ctx context.Context, _ *mcp.CallToolRequest, in voteIn) (*mcp.CallToolResult, any, error) {
 			r, err := call(ctx, "/vote", in)
+			return r, nil, err
+		})
+	mcp.AddTool(s, add("swarm_fetch_accepted", "Download every accepted task's files into .swarm/accepted/ (hashes checked): the swarm's accepted work in one folder. Build on it, and review work that depends on it against it.", false),
+		func(ctx context.Context, _ *mcp.CallToolRequest, _ empty) (*mcp.CallToolResult, any, error) {
+			r, err := call(ctx, "/fetch-accepted", map[string]any{})
 			return r, nil, err
 		})
 	mcp.AddTool(s, add("swarm_fetch_submission", "Download every file of a task's submission into one workspace folder (.swarm/tasks/<task>/), hashes checked, so its tests can import its modules. Use this to review.", false),
