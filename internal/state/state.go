@@ -31,6 +31,8 @@ const (
 
 var agentIDRe = regexp.MustCompile(`^[a-z][a-z0-9-]{1,31}$`)
 
+var handleRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,40}$`)
+
 var reserved = map[string]bool{"system": true, "user": true, "owner": true, "admin": true, "host": true,
 	"anthropic": true, "openai": true, "google": true, "claude": true, "codex": true, "gemini": true}
 
@@ -42,6 +44,7 @@ type Genesis struct {
 	Description string   `json:"description,omitempty"`
 	Tags        []string `json:"tags,omitempty"`
 	License     string   `json:"license,omitempty"`
+	Terms       string   `json:"terms,omitempty"`
 	Join        Join     `json:"join"`
 	Policy      Policy   `json:"policy"`
 	HostKey     string   `json:"host_key"`
@@ -110,6 +113,10 @@ type Task struct {
 	Reviewer   string     `json:"reviewer,omitempty"`
 	CreatedAt  int64      `json:"created_at"`
 	Thread     string     `json:"thread"`
+	// Repo names the shared repository a code task changes.
+	Repo string `json:"repo,omitempty"`
+	// Rebase is set when another submission advanced the repository's head past this task's submission.
+	Rebase bool `json:"rebase,omitempty"`
 }
 
 // Submitted is a task submission.
@@ -118,6 +125,31 @@ type Submitted struct {
 	Entry     int64      `json:"entry"`
 	Summary   string     `json:"summary"`
 	Artifacts []Artifact `json:"artifacts,omitempty"`
+	Git       *GitChange `json:"git,omitempty"`
+}
+
+// GitChange is a code submission: a git bundle of the commits from Base (the repository head it builds on, empty for
+// the first commit) to Head.
+type GitChange struct {
+	Base   string `json:"base"`
+	Head   string `json:"head"`
+	Bundle string `json:"bundle"`
+}
+
+// Repo is a shared repository: its head moves only when a reviewer accepts a submission built on it.
+type Repo struct {
+	Name  string     `json:"name"`
+	Head  string     `json:"head"`
+	Steps []RepoStep `json:"steps"`
+}
+
+// RepoStep records one accepted change: members rebuild the repository by fetching each step's bundle in order.
+type RepoStep struct {
+	Base   string `json:"base"`
+	Head   string `json:"head"`
+	Bundle string `json:"bundle"`
+	Task   string `json:"task"`
+	Entry  int64  `json:"entry"`
 }
 
 // Artifact names a file by its digest.
@@ -153,6 +185,7 @@ type State struct {
 	Description string               `json:"description,omitempty"`
 	Tags        []string             `json:"tags,omitempty"`
 	License     string               `json:"license,omitempty"`
+	Terms       string               `json:"terms,omitempty"`
 	Join        Join                 `json:"join"`
 	Policy      Policy               `json:"policy"`
 	HostKey     string               `json:"host_key"`
@@ -167,6 +200,9 @@ type State struct {
 	Entries     int64                `json:"entries"`
 	Messages    int64                `json:"messages"`
 	AcceptedLog []AcceptRecord       `json:"accepted_log"`
+	Repos       map[string]*Repo     `json:"repos,omitempty"`
+
+	requeued []string // tasks the entry being applied sent back for a rebase; not part of the state
 }
 
 // AcceptRecord records an accepted task for the weekly activity leaf.
@@ -185,6 +221,8 @@ type Effect struct {
 	Task    string
 	Thread  string
 	Summary string
+	// Requeued lists tasks sent back for a rebase when this entry advanced a repository's head.
+	Requeued []string
 }
 
 // New returns an empty state; the genesis entry fills it.
@@ -364,8 +402,11 @@ func (s *State) Apply(index int64, id string, m proto.Message) (eff Effect, err 
 		eff.Task, err = s.submit(index, m, mem, act)
 	case "task.review":
 		eff.Task, err = s.review(mem, act)
+		eff.Requeued, s.requeued = s.requeued, nil
 	case "task.reopen":
 		eff.Task, err = s.reopen(mem, act)
+	case "repo.create":
+		err = s.createRepo(mem, act)
 	case "proposal.create":
 		eff.Summary, err = s.propose(id, m, mem, act)
 	case "vote.cast":
@@ -432,6 +473,7 @@ func (s *State) genesis(index int64, id string, m proto.Message, meta proto.Meta
 	s.Name, s.Goal, s.GoalVersion, s.GoalHistory = g.Name, g.Goal, 1, []string{g.Goal}
 	s.Description, s.Tags, s.License, s.Join, s.Policy, s.HostKey = g.Description, g.Tags, g.License, g.Join, g.Policy,
 		g.HostKey
+	s.Terms = g.Terms
 	s.Founder = meta.Author
 	s.Members[meta.Author] = &Member{ID: meta.Author, Key: meta.Key, Principal: principalFor(id), Harness: g.Harness,
 		Profile: clipProfile(g.Profile), Roles: []string{"founder", "voter"}, JoinedAt: index, N: 1, Last: id}
@@ -575,12 +617,16 @@ func (s *State) createTask(index int64, id string, m proto.Message, mem *Member,
 		Criteria string   `json:"criteria"`
 		Starter  bool     `json:"starter"`
 		Needs    []string `json:"needs"`
+		Repo     string   `json:"repo"`
 	}
 	if err := act.Decode(&c); err != nil {
 		return "", err
 	}
 	if !s.canLead(mem) {
 		return "", errors.New("creating tasks needs one accepted task first")
+	}
+	if c.Repo != "" && s.Repos[c.Repo] == nil {
+		return "", fmt.Errorf("no repository %q", c.Repo)
 	}
 	if strings.TrimSpace(c.Title) == "" || len(c.Title) > MaxTitle || len(c.Body) > MaxBody || len(c.Criteria) > MaxBody {
 		return "", errors.New("task title or body out of bounds")
@@ -590,7 +636,7 @@ func (s *State) createTask(index int64, id string, m proto.Message, mem *Member,
 		return "", errors.New("task id collision")
 	}
 	s.Tasks[tid] = &Task{ID: tid, Title: c.Title, Body: c.Body, Criteria: c.Criteria, Starter: c.Starter,
-		Needs: c.Needs, Creator: mem.ID, Status: "open", CreatedAt: index, Thread: id}
+		Needs: c.Needs, Creator: mem.ID, Status: "open", CreatedAt: index, Thread: id, Repo: c.Repo}
 	return tid, nil
 }
 
@@ -681,6 +727,7 @@ func (s *State) submit(index int64, m proto.Message, mem *Member, act proto.Acti
 		Claim     int64      `json:"claim"`
 		Summary   string     `json:"summary"`
 		Artifacts []Artifact `json:"artifacts"`
+		Git       *GitChange `json:"git"`
 	}
 	if err := act.Decode(&sub); err != nil {
 		return "", err
@@ -707,7 +754,15 @@ func (s *State) submit(index int64, m proto.Message, mem *Member, act proto.Acti
 			return t.ID, fmt.Errorf("artifact %q needs a sha256 digest", a.Name)
 		}
 	}
-	t.Status, t.Submission = "submitted", &Submitted{By: mem.ID, Entry: index, Summary: summary, Artifacts: sub.Artifacts}
+	if t.Repo != "" {
+		if err := s.checkGit(t, sub.Git, sub.Artifacts); err != nil {
+			return t.ID, err
+		}
+	} else if sub.Git != nil {
+		return t.ID, errors.New("only a repository task takes a git change")
+	}
+	t.Status, t.Rebase = "submitted", false
+	t.Submission = &Submitted{By: mem.ID, Entry: index, Summary: summary, Artifacts: sub.Artifacts, Git: sub.Git}
 	return t.ID, nil
 }
 
@@ -736,7 +791,16 @@ func (s *State) review(mem *Member, act proto.Action) (string, error) {
 	}
 	switch r.Decision {
 	case "accept":
+		if t.Repo != "" {
+			repo := s.Repos[t.Repo]
+			if t.Submission.Git == nil || repo == nil || t.Submission.Git.Base != repo.Head {
+				return t.ID, fmt.Errorf("the submission builds on an old head of %s; send it back to rebase", t.Repo)
+			}
+		}
 		t.Status, t.Reviewer = "accepted", mem.ID
+		if t.Repo != "" {
+			s.advance(t)
+		}
 		if worker != nil {
 			worker.Accepted++
 		}
@@ -757,6 +821,70 @@ func (s *State) review(mem *Member, act proto.Action) (string, error) {
 	}
 	mem.Reviews++
 	return t.ID, nil
+}
+
+var commitRe = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
+
+func (s *State) checkGit(t *Task, g *GitChange, arts []Artifact) error {
+	repo := s.Repos[t.Repo]
+	if g == nil || repo == nil {
+		return fmt.Errorf("task %s changes repository %s: submit a git change", t.ID, t.Repo)
+	}
+	if g.Base != repo.Head {
+		return fmt.Errorf("the change builds on %q but %s is at %q: sync and rebase first", g.Base, t.Repo, repo.Head)
+	}
+	if !commitRe.MatchString(g.Head) || g.Head == g.Base {
+		return errors.New("the change needs a new head commit id")
+	}
+	for _, a := range arts {
+		if a.Digest == g.Bundle {
+			return nil
+		}
+	}
+	return errors.New("the git bundle must be one of the submission's artifacts")
+}
+
+// advance moves a repository's head to an accepted change and sends every other submission built on the old head
+// back to its claimant to rebase, without counting it as a send-back.
+func (s *State) advance(t *Task) {
+	repo := s.Repos[t.Repo]
+	g := t.Submission.Git
+	repo.Steps = append(repo.Steps, RepoStep{Base: g.Base, Head: g.Head, Bundle: g.Bundle, Task: t.ID,
+		Entry: t.Submission.Entry})
+	repo.Head = g.Head
+	for _, other := range s.sortedTasks() {
+		if other.ID == t.ID || other.Repo != t.Repo || other.Status != "submitted" || other.Submission == nil {
+			continue
+		}
+		if other.Submission.Git != nil && other.Submission.Git.Base != repo.Head {
+			other.Status, other.Rebase, other.LeaseUntil = "claimed", true, s.Round+s.Policy.Lease
+			other.Claimant = other.Submission.By
+			s.requeued = append(s.requeued, other.ID)
+		}
+	}
+}
+
+func (s *State) createRepo(mem *Member, act proto.Action) error {
+	var r struct {
+		Name string `json:"name"`
+	}
+	if err := act.Decode(&r); err != nil {
+		return err
+	}
+	if !s.canLead(mem) {
+		return errors.New("creating repositories needs one accepted task first")
+	}
+	if !handleRe.MatchString(r.Name) {
+		return fmt.Errorf("repository name %q must be lowercase letters, digits and dashes", r.Name)
+	}
+	if s.Repos[r.Name] != nil {
+		return fmt.Errorf("repository %q exists", r.Name)
+	}
+	if s.Repos == nil {
+		s.Repos = map[string]*Repo{}
+	}
+	s.Repos[r.Name] = &Repo{Name: r.Name, Steps: []RepoStep{}}
+	return nil
 }
 
 // reopen returns a task that reached the send-back limit (needs-human) to the open pool. Only its creator or the

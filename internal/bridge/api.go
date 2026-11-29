@@ -93,13 +93,14 @@ func (b *Bridge) api() http.Handler {
 			Criteria string   `json:"criteria"`
 			Starter  bool     `json:"starter"`
 			Needs    []string `json:"needs"`
+			Repo     string   `json:"repo"`
 		}
 		if err := decode(r, &in); err != nil {
 			fail(w, err)
 			return
 		}
 		res, err := b.Send(r.Context(), map[string]any{"oas": "task.create", "title": in.Title, "body": in.Body,
-			"criteria": in.Criteria, "starter": in.Starter, "needs": in.Needs}, "", nil, "")
+			"criteria": in.Criteria, "starter": in.Starter, "needs": in.Needs, "repo": in.Repo}, "", nil, "")
 		if err != nil {
 			fail(w, err)
 			return
@@ -167,6 +168,18 @@ func (b *Bridge) api() http.Handler {
 			fail(w, fmt.Errorf("no task %s", in.Task))
 			return
 		}
+		if in.Decision == "accept" && t.Repo != "" && t.Submission != nil && t.Submission.Git != nil {
+			rev, err := b.VerifyCode(r.Context(), t)
+			if err != nil {
+				fail(w, err)
+				return
+			}
+			if !rev.OK {
+				fail(w, fmt.Errorf("your bridge won't accept this code: %s. Send it back with these reasons",
+					strings.Join(rev.Problems, "; ")))
+				return
+			}
+		}
 		send(w, r, map[string]any{"oas": "task.review", "task": in.Task, "decision": in.Decision, "note": in.Note},
 			in.Note, nil, t.Thread)
 	})
@@ -218,6 +231,75 @@ func (b *Bridge) api() http.Handler {
 	mux.HandleFunc("POST /leave", func(w http.ResponseWriter, r *http.Request) {
 		send(w, r, map[string]any{"oas": "member.leave"}, "", nil, "")
 	})
+	mux.HandleFunc("POST /repo/create", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Name string `json:"name"`
+		}
+		if err := decode(r, &in); err != nil {
+			fail(w, err)
+			return
+		}
+		send(w, r, map[string]any{"oas": "repo.create", "name": in.Name}, "", nil, "")
+	})
+	mux.HandleFunc("POST /repo/sync", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Repo string `json:"repo"`
+		}
+		if err := decode(r, &in); err != nil {
+			fail(w, err)
+			return
+		}
+		res, err := b.RepoSync(r.Context(), in.Repo)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		j(w, res)
+	})
+	mux.HandleFunc("GET /repo/notes", func(w http.ResponseWriter, r *http.Request) {
+		j(w, b.RepoNotes(r.URL.Query().Get("repo")))
+	})
+	mux.HandleFunc("POST /repo/export", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Repo, Remote, Branch string
+		}
+		if err := decode(r, &in); err != nil {
+			fail(w, err)
+			return
+		}
+		head, err := b.RepoExport(r.Context(), in.Repo, in.Remote, in.Branch)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		j(w, map[string]string{"pushed": head})
+	})
+	mux.HandleFunc("POST /submit-code", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Task    string `json:"task"`
+			Summary string `json:"summary"`
+		}
+		if err := decode(r, &in); err != nil {
+			fail(w, err)
+			return
+		}
+		res, err := b.SubmitCode(r.Context(), in.Task, in.Summary)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		j(w, res)
+	})
+	mux.HandleFunc("GET /repos", func(w http.ResponseWriter, r *http.Request) {
+		b.mu.Lock()
+		out := []map[string]any{}
+		for _, rp := range b.st.Repos {
+			out = append(out, map[string]any{"name": rp.Name, "head": rp.Head, "steps": len(rp.Steps),
+				"worktree": b.RepoWorktree(rp.Name)})
+		}
+		b.mu.Unlock()
+		j(w, out)
+	})
 	mux.HandleFunc("POST /fetch-accepted", func(w http.ResponseWriter, r *http.Request) {
 		dir, paths, err := b.FetchAccepted(r.Context())
 		if err != nil {
@@ -232,6 +314,15 @@ func (b *Bridge) api() http.Handler {
 		}
 		if err := decode(r, &in); err != nil {
 			fail(w, err)
+			return
+		}
+		if t, ok := b.Task(in.Task); ok && t.Repo != "" && t.Submission != nil && t.Submission.Git != nil {
+			rev, err := b.VerifyCode(r.Context(), t)
+			if err != nil {
+				fail(w, err)
+				return
+			}
+			j(w, rev)
 			return
 		}
 		dir, paths, err := b.FetchSubmission(r.Context(), in.Task)

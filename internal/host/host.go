@@ -476,7 +476,7 @@ func (s *Swarm) Card() map[string]any {
 				"swarm": st.SwarmID, "origin": s.Origin(), "url": base, "host_key": st.HostKey,
 				"host_vkey": s.h.signer.VKey, "witness_vkey": s.h.cfg.WitnessVKey, "join_mode": st.Join.Mode,
 				"join_salt": st.Join.Salt, "goal": st.Goal, "goal_version": st.GoalVersion, "tags": st.Tags,
-				"license": st.License, "listed": st.Policy.Listed, "members": active, "open_tasks": open,
+				"license": st.License, "terms": st.Terms, "listed": st.Policy.Listed, "members": active, "open_tasks": open,
 				"entries": st.Entries, "round": st.Round,
 				"week": map[string]int{"accepted": acc, "accepted_by_voters": byVoters, "contributors": contrib},
 			}}}},

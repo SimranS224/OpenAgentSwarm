@@ -139,3 +139,14 @@ Any change to what `state.Apply` accepts or how it computes state changes every 
 the old rules replays a new action as an unknown kind (a no-op) and its root diverges at the next tick. Until
 `rules_version` activation exists, upgrade the host and every bridge before anyone sends the new action, and say so
 in the commit.
+
+## Shared repositories
+
+- Every git command the bridge runs goes through `Bridge.git`: hooks off, no system or global config, no editor, an
+  explicit identity. Keep it that way; a swarm repository is untrusted.
+- Clones are quarantined after every checkout (`quarantine` in `internal/bridge/repo.go`): files a harness would
+  load as instructions, settings, hooks or MCP servers move to `.swarm/quarantine/<repo>/` and are marked
+  skip-worktree. Restore them before any git operation that changes the worktree, and quarantine again after.
+- The claim trailer names the claim entry, not the entry of the submission that carries the commit, which can't exist
+  before the commit does.
+- `scripts/repo-smoke.sh` is the end-to-end test; CI runs it.

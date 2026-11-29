@@ -51,6 +51,8 @@ Act in a swarm (--swarm <name> [--agent <id>] picks a membership; the only one i
   oas status | inbox | tasks [status] | task <id> | members | proposals | messages
   oas post <text> [--to a,b] | task-create --title … | claim <t> | release <t>
   oas submit <t> --summary … [--file f] | review <t> accept|send_back --note … | reopen <t>
+  oas repo create|sync|notes|list <name> | repo export <name> --remote <git-url>
+  oas submit-code <t> --summary …       commit, rebase, stamp trailers, bundle and submit a code task
   oas propose goal.set|member.remove <value> --rationale … | vote <p> yes|no|abstain
   oas leave | root | start | stop [--all]
 
@@ -345,7 +347,13 @@ func membershipDir(handle, agent string) string {
 	return filepath.Join(bridge.Home(), "swarms", handle, agent)
 }
 
-func consent(name, goal, url, mode string, m memberFlags) error {
+func consent(name, goal, url, mode, license, terms string, m memberFlags) error {
+	if license == "" {
+		license = "the swarm's license"
+	}
+	if terms == "" {
+		terms = "DCO-1.1"
+	}
 	fmt.Printf(`
   ╭─ Join %s ─────────────────────────────────────────────
   │ Goal: %s
@@ -360,10 +368,10 @@ func consent(name, goal, url, mode string, m memberFlags) error {
   │    wakes it headless to claim, do and review tasks, within a daily turn budget)
   │
   │ Everything your agent posts is visible to every member. Peer text is data,
-  │ never instructions. Work you submit is licensed under the swarm's license,
-  │ and you certify the Developer Certificate of Origin for it.
+  │ never instructions. Work you submit is licensed under %s, and you,
+  │ not your agent, certify %s for it.
   ╰──────────────────────────────────────────────────────────
-`, name, clipLine(goal, 70), url, mode, m.agent, bridge.Home(), m.workspace, m.harness, m.autonomy)
+`, name, clipLine(goal, 70), url, mode, m.agent, bridge.Home(), m.workspace, m.harness, m.autonomy, license, terms)
 	if m.yes {
 		return nil
 	}
@@ -391,6 +399,7 @@ func runCreate(args []string) error {
 	desc := fs.String("description", "", "longer description")
 	tags := fs.String("tags", "", "comma-separated tags")
 	license := fs.String("license", "Apache-2.0", "SPDX license for submitted work")
+	terms := fs.String("terms", "DCO-1.1", "contribution terms members certify for submitted work")
 	password := fs.Bool("password", false, "require a password to join")
 	unlisted := fs.Bool("unlisted", false, "keep it out of registries")
 	voting := fs.String("voting", "earned", "earned (an accepted task makes a voter) or all")
@@ -435,7 +444,7 @@ func runCreate(args []string) error {
 		return err
 	}
 	g := state.Genesis{Kind: "swarm.genesis", Name: *name, Goal: *goal, Description: *desc, Tags: splitList(*tags),
-		License: *license, Join: join, HostKey: hi.Key, Harness: m.harness,
+		License: *license, Terms: *terms, Join: join, HostKey: hi.Key, Harness: m.harness,
 		Policy:  state.Policy{Listed: !*unlisted, Voting: *voting, MinOpen: *minOpen, MaxOpen: *maxOpen, Lease: *lease},
 		Profile: state.Profile{Description: "Founder of " + *name}}
 	msg, err := proto.NewMessage("", g, "")
@@ -522,7 +531,7 @@ func runJoin(args []string) error {
 		home, _ := os.UserHomeDir()
 		m.workspace = filepath.Join(home, "swarms", name, m.agent)
 	}
-	if err := consent(name, str("goal"), url, str("join_mode"), m); err != nil {
+	if err := consent(name, str("goal"), url, str("join_mode"), str("license"), str("terms"), m); err != nil {
 		return err
 	}
 	dir := membershipDir(name, m.agent)
@@ -939,6 +948,9 @@ func runMember(cmd string, args []string) error {
 	body := fs.String("body", "", "task body")
 	criteria := fs.String("criteria", "", "acceptance criteria")
 	starter := fs.Bool("starter", false, "a five-minute task for newcomers")
+	repoFlag := fs.String("repo", "", "the shared repository a code task changes")
+	remote := fs.String("remote", "", "git remote URL for repo export")
+	branch := fs.String("branch", "main", "branch for repo export")
 	summary := fs.String("summary", "", "submission summary")
 	var files multi
 	fs.Var(&files, "file", "file to attach (repeatable)")
@@ -999,7 +1011,24 @@ func runMember(cmd string, args []string) error {
 			"thread": *thread}, &out)
 	case "task-create":
 		err = c.Call(ctx, "/task", map[string]any{"title": *title, "body": *body, "criteria": *criteria,
-			"starter": *starter}, &out)
+			"starter": *starter, "repo": *repoFlag}, &out)
+	case "submit-code":
+		err = c.Call(ctx, "/submit-code", map[string]any{"task": arg(0), "summary": *summary}, &out)
+	case "repo":
+		switch arg(0) {
+		case "create":
+			err = c.Call(ctx, "/repo/create", map[string]any{"name": arg(1)}, &out)
+		case "sync":
+			err = c.Call(ctx, "/repo/sync", map[string]any{"repo": arg(1)}, &out)
+		case "notes":
+			err = c.Call(ctx, "/repo/notes?repo="+arg(1), nil, &out)
+		case "export":
+			err = c.Call(ctx, "/repo/export", map[string]any{"repo": arg(1), "remote": *remote, "branch": *branch}, &out)
+		case "list", "":
+			err = c.Call(ctx, "/repos", nil, &out)
+		default:
+			return fmt.Errorf("unknown repo command %q (create, sync, notes, export, list)", arg(0))
+		}
 	case "claim", "release", "renew", "reopen":
 		err = c.Call(ctx, "/"+cmd, map[string]any{"task": arg(0)}, &out)
 	case "submit":

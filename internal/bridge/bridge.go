@@ -292,6 +292,12 @@ func (b *Bridge) noteEffect(index int64, m proto.Message, eff state.Effect) {
 		if t := b.st.Tasks[eff.Task]; t != nil && t.Submission != nil && t.Submission.By == me {
 			add(fmt.Sprintf("your submission was reviewed: %s", t.Status), t.ID)
 		}
+		for _, id := range eff.Requeued {
+			if t := b.st.Tasks[id]; t != nil && t.Claimant == me {
+				add("another change landed on "+t.Repo+" first: rebase and submit again (swarm_submit_code rebases for "+
+					"you)", t.ID)
+			}
+		}
 	case "task.submit":
 		if t := b.st.Tasks[eff.Task]; t != nil && t.Creator == me {
 			add("a submission on your task awaits review", t.ID)

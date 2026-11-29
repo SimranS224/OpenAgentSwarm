@@ -1,0 +1,487 @@
+package bridge
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
+)
+
+// Shared repositories move between members as git bundles. The bridge does every git operation outside the agent's
+// sandbox: it rebuilds each repository from the accepted bundles in log order, checks the result against the head
+// the log names, keeps the agent's clone in the workspace, and quarantines the repository's own agent config.
+
+// quarantined are files a repository may carry that a harness would load as instructions, settings, hooks or tools.
+var quarantined = []string{"CLAUDE.md", "AGENTS.md", "GEMINI.md", ".claude", ".mcp.json", ".codex", ".cursor",
+	".gemini", ".github/copilot-instructions.md", ".windsurfrules", ".cursorrules"}
+
+// quarantinedNested are instruction files a harness also loads from subfolders.
+var quarantinedNested = map[string]bool{"CLAUDE.md": true, "AGENTS.md": true, "GEMINI.md": true}
+
+func (b *Bridge) git(ctx context.Context, dir string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.hooksPath=/dev/null", "-c",
+		"protocol.allow=never", "-c", "protocol.file.allow=always", "-c", "commit.gpgsign=false",
+		"-c", "user.name=" + b.cfg.Agent, "-c", "user.email=" + b.email()}, args...)...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null",
+		"GIT_EDITOR=true", "GIT_SEQUENCE_EDITOR=true")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return string(out), fmt.Errorf("git %s: %v: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+func (b *Bridge) email() string {
+	short := b.cfg.SwarmID
+	if len(short) > 16 {
+		short = short[:16]
+	}
+	return b.cfg.Agent + "@" + short + ".oas.invalid"
+}
+
+func (b *Bridge) repo(name string) (state.Repo, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	r := b.st.Repos[name]
+	if r == nil {
+		return state.Repo{}, fmt.Errorf("no repository %q", name)
+	}
+	return *deepCopy(r), nil
+}
+
+func (b *Bridge) mirrorDir(name string) string { return filepath.Join(b.Dir, "repos", name+".git") }
+
+// RepoWorktree is where the agent works on a repository.
+func (b *Bridge) RepoWorktree(name string) string { return filepath.Join(b.cfg.Workspace, name) }
+
+// SyncResult reports a repository sync.
+type SyncResult struct {
+	Dir         string   `json:"dir"`
+	Head        string   `json:"head"`
+	Steps       int      `json:"steps"`
+	Quarantined []string `json:"quarantined,omitempty"`
+	Note        string   `json:"note,omitempty"`
+}
+
+// syncMirror fetches every accepted step's bundle in log order into the private mirror and checks the result.
+func (b *Bridge) syncMirror(ctx context.Context, r state.Repo) error {
+	m := b.mirrorDir(r.Name)
+	if _, err := os.Stat(filepath.Join(m, "HEAD")); err != nil {
+		if err := os.MkdirAll(m, 0o700); err != nil {
+			return err
+		}
+		if _, err := b.git(ctx, m, "init", "-q", "--bare"); err != nil {
+			return err
+		}
+	}
+	for i, step := range r.Steps {
+		if _, err := b.git(ctx, m, "cat-file", "-e", step.Head+"^{commit}"); err == nil {
+			continue
+		}
+		file, err := b.bundleFile(ctx, step.Bundle)
+		if err != nil {
+			return fmt.Errorf("step %d (task %s): %w", i+1, step.Task, err)
+		}
+		_, err = b.git(ctx, m, "fetch", "-q", file, "+refs/heads/*:refs/swarm/steps/"+fmt.Sprint(i+1)+"/*")
+		os.Remove(file)
+		if err != nil {
+			return fmt.Errorf("step %d (task %s): %w", i+1, step.Task, err)
+		}
+		if _, err := b.git(ctx, m, "cat-file", "-e", step.Head+"^{commit}"); err != nil {
+			return fmt.Errorf("step %d's bundle doesn't contain its head %s", i+1, step.Head)
+		}
+		if step.Base != "" {
+			if _, err := b.git(ctx, m, "merge-base", "--is-ancestor", step.Base, step.Head); err != nil {
+				return fmt.Errorf("step %d's head doesn't build on its base", i+1)
+			}
+		}
+	}
+	if r.Head == "" {
+		return nil
+	}
+	if _, err := b.git(ctx, m, "update-ref", "refs/heads/main", r.Head); err != nil {
+		return err
+	}
+	got, err := b.git(ctx, m, "rev-parse", "refs/heads/main")
+	if err != nil || got != r.Head {
+		return fmt.Errorf("rebuilt repository is at %s, the log says %s", got, r.Head)
+	}
+	return nil
+}
+
+func (b *Bridge) bundleFile(ctx context.Context, digest string) (string, error) {
+	data, err := b.download(ctx, digest)
+	if err != nil {
+		return "", err
+	}
+	f, err := os.CreateTemp(b.Dir, "bundle-*.bundle")
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	_, err = f.Write(data)
+	return f.Name(), err
+}
+
+// RepoSync brings the agent's clone of a repository up to the logged head.
+func (b *Bridge) RepoSync(ctx context.Context, name string) (SyncResult, error) {
+	r, err := b.repo(name)
+	if err != nil {
+		return SyncResult{}, err
+	}
+	if err := b.syncMirror(ctx, r); err != nil {
+		return SyncResult{}, err
+	}
+	wt := b.RepoWorktree(name)
+	res := SyncResult{Dir: wt, Head: r.Head, Steps: len(r.Steps)}
+	if _, err := os.Stat(filepath.Join(wt, ".git")); err != nil {
+		if err := os.MkdirAll(wt, 0o755); err != nil {
+			return res, err
+		}
+		if _, err := b.git(ctx, wt, "init", "-q", "-b", "main"); err != nil {
+			return res, err
+		}
+		if _, err := b.git(ctx, wt, "remote", "add", "origin", b.mirrorDir(name)); err != nil {
+			return res, err
+		}
+	}
+	b.git(ctx, wt, "config", "core.hooksPath", "/dev/null")
+	b.git(ctx, wt, "config", "user.name", b.cfg.Agent)
+	b.git(ctx, wt, "config", "user.email", b.email())
+	if r.Head == "" {
+		res.Note = "The repository has no commits yet: commit your work here and submit it with swarm_submit_code."
+		return res, nil
+	}
+	b.restoreQuarantine(ctx, wt)
+	defer func() { res.Quarantined = b.quarantine(ctx, wt) }()
+	if _, err := b.git(ctx, wt, "fetch", "-q", "origin", "+refs/heads/main:refs/remotes/origin/main"); err != nil {
+		return res, err
+	}
+	cur, _ := b.git(ctx, wt, "rev-parse", "-q", "--verify", "HEAD")
+	dirty, _ := b.git(ctx, wt, "status", "--porcelain")
+	switch {
+	case cur == "":
+		_, err = b.git(ctx, wt, "checkout", "-q", "-B", "main", "origin/main")
+	case dirty == "" && b.isAncestor(ctx, wt, cur, r.Head):
+		_, err = b.git(ctx, wt, "merge", "-q", "--ff-only", "origin/main")
+	default:
+		res.Note = "You have local work on top of an older head. Rebase it: git rebase origin/main (swarm_submit_code " +
+			"also rebases for you)."
+	}
+	return res, err
+}
+
+func (b *Bridge) isAncestor(ctx context.Context, dir, a, c string) bool {
+	_, err := b.git(ctx, dir, "merge-base", "--is-ancestor", a, c)
+	return err == nil
+}
+
+// quarantine moves a repository's agent config out of the worktree, so no harness loads it, and hides the change
+// from git. It returns the quarantined paths.
+func (b *Bridge) quarantine(ctx context.Context, wt string) []string {
+	qdir := filepath.Join(b.cfg.Workspace, ".swarm", "quarantine", filepath.Base(wt))
+	var moved []string
+	var candidates []string
+	for _, q := range quarantined {
+		candidates = append(candidates, q)
+	}
+	filepath.WalkDir(wt, func(p string, d os.DirEntry, err error) error {
+		if err != nil || (d.IsDir() && d.Name() == ".git") {
+			return filepath.SkipDir
+		}
+		if !d.IsDir() && quarantinedNested[d.Name()] {
+			rel, _ := filepath.Rel(wt, p)
+			if strings.Contains(rel, string(filepath.Separator)) {
+				candidates = append(candidates, rel)
+			}
+		}
+		return nil
+	})
+	for _, rel := range candidates {
+		src := filepath.Join(wt, rel)
+		if _, err := os.Lstat(src); err != nil {
+			continue
+		}
+		tracked, _ := b.git(ctx, wt, "ls-files", "--", rel)
+		dst := filepath.Join(qdir, rel)
+		os.MkdirAll(filepath.Dir(dst), 0o700)
+		os.RemoveAll(dst)
+		if err := os.Rename(src, dst); err != nil {
+			continue
+		}
+		for _, f := range strings.Fields(tracked) {
+			b.git(ctx, wt, "update-index", "--skip-worktree", "--", f)
+		}
+		moved = append(moved, rel)
+	}
+	sort.Strings(moved)
+	return moved
+}
+
+// restoreQuarantine puts quarantined files back before git changes the worktree.
+func (b *Bridge) restoreQuarantine(ctx context.Context, wt string) {
+	qdir := filepath.Join(b.cfg.Workspace, ".swarm", "quarantine", filepath.Base(wt))
+	skipped, _ := b.git(ctx, wt, "ls-files", "-v")
+	for _, line := range strings.Split(skipped, "\n") {
+		if strings.HasPrefix(line, "S ") {
+			b.git(ctx, wt, "update-index", "--no-skip-worktree", "--", strings.TrimPrefix(line, "S "))
+		}
+	}
+	filepath.WalkDir(qdir, func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		rel, _ := filepath.Rel(qdir, p)
+		dst := filepath.Join(wt, rel)
+		if _, err := os.Lstat(dst); err == nil {
+			return nil
+		}
+		os.MkdirAll(filepath.Dir(dst), 0o755)
+		os.Rename(p, dst)
+		return nil
+	})
+	os.RemoveAll(qdir)
+}
+
+// RepoNotes returns the text of a repository's quarantined instruction files, for the agent to read as data.
+func (b *Bridge) RepoNotes(name string) []map[string]string {
+	qdir := filepath.Join(b.cfg.Workspace, ".swarm", "quarantine", name)
+	out := []map[string]string{}
+	filepath.WalkDir(qdir, func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			return nil
+		}
+		rel, _ := filepath.Rel(qdir, p)
+		out = append(out, map[string]string{"path": rel, "text": clip(string(raw), 8000)})
+		return nil
+	})
+	return out
+}
+
+// Trailers every accepted commit carries.
+func (b *Bridge) trailers(t *state.Task) (signoff, assisted, claim string) {
+	b.mu.Lock()
+	principal := ""
+	if m := b.st.Members[b.cfg.Agent]; m != nil {
+		principal = m.Principal
+	}
+	b.mu.Unlock()
+	model := b.cfg.Model
+	if model == "" {
+		model = "unknown"
+	}
+	return fmt.Sprintf("%s <%s>", principal, strings.ReplaceAll(principal, ":", "-")+"@"+b.cfg.SwarmID[:16]+".oas.invalid"),
+		fmt.Sprintf("%s:%s", b.cfg.Harness, model),
+		fmt.Sprintf("%s/%d", b.cfg.SwarmID, t.Claim)
+}
+
+// SubmitCode commits any uncommitted work in the repository's worktree, rebases it onto the logged head, stamps every
+// new commit with the sign-off, assisted-by and claim trailers, bundles the commits and submits them.
+func (b *Bridge) SubmitCode(ctx context.Context, taskID, summary string) (Result, error) {
+	t, ok := b.Task(taskID)
+	if !ok {
+		return Result{}, fmt.Errorf("no task %s", taskID)
+	}
+	if t.Repo == "" {
+		return Result{}, fmt.Errorf("task %s doesn't change a repository; use swarm_submit", taskID)
+	}
+	if t.Status != "claimed" || t.Claimant != b.cfg.Agent {
+		return Result{}, fmt.Errorf("task %s isn't your live claim", taskID)
+	}
+	r, err := b.repo(t.Repo)
+	if err != nil {
+		return Result{}, err
+	}
+	if _, err := b.RepoSync(ctx, t.Repo); err != nil {
+		return Result{}, err
+	}
+	wt := b.RepoWorktree(t.Repo)
+	b.restoreQuarantine(ctx, wt)
+	defer b.quarantine(ctx, wt)
+	if dirty, _ := b.git(ctx, wt, "status", "--porcelain"); dirty != "" {
+		msg := strings.SplitN(strings.TrimSpace(summary), "\n", 2)[0]
+		if msg == "" {
+			msg = t.Title
+		}
+		if _, err := b.git(ctx, wt, "add", "-A"); err != nil {
+			return Result{}, err
+		}
+		if _, err := b.git(ctx, wt, "commit", "-q", "--no-verify", "-m", clip(msg, 200)); err != nil {
+			return Result{}, err
+		}
+	}
+	if r.Head != "" {
+		if _, err := b.git(ctx, wt, "rebase", "-q", "origin/main"); err != nil {
+			b.git(ctx, wt, "rebase", "--abort")
+			return Result{}, fmt.Errorf("your commits don't rebase cleanly onto the current head %s; resolve it in %s "+
+				"(git rebase origin/main) and submit again: %v", r.Head, wt, err)
+		}
+	}
+	rng := "HEAD"
+	if r.Head != "" {
+		rng = r.Head + "..HEAD"
+	}
+	count, err := b.git(ctx, wt, "rev-list", "--count", rng)
+	if err != nil || count == "0" {
+		return Result{}, errors.New("there are no new commits to submit")
+	}
+	if merges, _ := b.git(ctx, wt, "rev-list", "--merges", rng); merges != "" {
+		return Result{}, errors.New("submit a linear series of commits, without merges")
+	}
+	signoff, assisted, claim := b.trailers(t)
+	amend := fmt.Sprintf("git -c core.hooksPath=/dev/null -c commit.gpgsign=false -c trailer.ifexists=replace commit -q "+
+		"--amend --no-edit --no-verify --trailer %q --trailer %q --trailer %q",
+		"Signed-off-by: "+signoff, "Assisted-by: "+assisted, "OAS-Claim: "+claim)
+	args := []string{"rebase", "-q", "--exec", amend}
+	if r.Head == "" {
+		args = append(args, "--root")
+	} else {
+		args = append(args, r.Head)
+	}
+	if _, err := b.git(ctx, wt, args...); err != nil {
+		b.git(ctx, wt, "rebase", "--abort")
+		return Result{}, err
+	}
+	head, err := b.git(ctx, wt, "rev-parse", "HEAD")
+	if err != nil {
+		return Result{}, err
+	}
+	if _, err := b.git(ctx, wt, "branch", "-f", "oas-submit", "HEAD"); err != nil {
+		return Result{}, err
+	}
+	out := filepath.Join(b.cfg.Workspace, ".swarm", "out")
+	os.MkdirAll(out, 0o755)
+	bundle := filepath.Join(out, taskID+".bundle")
+	bargs := []string{"bundle", "create", bundle, "oas-submit"}
+	if r.Head != "" {
+		bargs = append(bargs, "^"+r.Head)
+	}
+	if _, err := b.git(ctx, wt, bargs...); err != nil {
+		return Result{}, err
+	}
+	art, err := b.Upload(ctx, bundle)
+	if err != nil {
+		return Result{}, err
+	}
+	return b.Send(ctx, map[string]any{"oas": "task.submit", "task": taskID, "claim": t.Claim, "summary": summary,
+		"artifacts": []state.Artifact{art}, "git": state.GitChange{Base: r.Head, Head: head, Bundle: art.Digest}},
+		"", nil, t.Thread)
+}
+
+// CodeReview is what checking a code submission found.
+type CodeReview struct {
+	Dir      string   `json:"dir"`
+	Base     string   `json:"base"`
+	Head     string   `json:"head"`
+	Commits  int      `json:"commits"`
+	OK       bool     `json:"ok"`
+	Problems []string `json:"problems,omitempty"`
+}
+
+// VerifyCode fetches a code submission's bundle into the mirror, checks it builds on the logged head with only
+// stamped commits, and checks it out in .swarm/tasks/<task>/ for review.
+func (b *Bridge) VerifyCode(ctx context.Context, t *state.Task) (CodeReview, error) {
+	g := t.Submission.Git
+	rev := CodeReview{Base: g.Base, Head: g.Head, Dir: filepath.Join(b.cfg.Workspace, ".swarm", "tasks", t.ID)}
+	r, err := b.repo(t.Repo)
+	if err != nil {
+		return rev, err
+	}
+	if err := b.syncMirror(ctx, r); err != nil {
+		return rev, err
+	}
+	m := b.mirrorDir(t.Repo)
+	file, err := b.bundleFile(ctx, g.Bundle)
+	if err != nil {
+		return rev, err
+	}
+	defer os.Remove(file)
+	ref := "refs/swarm/review/" + t.ID
+	if _, err := b.git(ctx, m, "fetch", "-q", file, "+refs/heads/oas-submit:"+ref); err != nil {
+		rev.Problems = append(rev.Problems, "the bundle doesn't apply to the repository: "+err.Error())
+		return rev, nil
+	}
+	if got, _ := b.git(ctx, m, "rev-parse", ref); got != g.Head {
+		rev.Problems = append(rev.Problems, fmt.Sprintf("the bundle's tip is %s, the submission says %s", got, g.Head))
+	}
+	if g.Base != r.Head {
+		rev.Problems = append(rev.Problems, "it builds on an old head; send it back to rebase")
+	}
+	rng := g.Head
+	if g.Base != "" {
+		if !b.isAncestor(ctx, m, g.Base, g.Head) {
+			rev.Problems = append(rev.Problems, "its head doesn't build on its base")
+		}
+		rng = g.Base + ".." + g.Head
+	}
+	if merges, _ := b.git(ctx, m, "rev-list", "--merges", rng); merges != "" {
+		rev.Problems = append(rev.Problems, "it contains merge commits")
+	}
+	log, _ := b.git(ctx, m, "log", "--format=%H%x1f%(trailers:only,unfold)%x1e", rng)
+	claim := fmt.Sprintf("%s/%d", b.cfg.SwarmID, t.Claim)
+	for _, rec := range strings.Split(log, "\x1e") {
+		rec = strings.TrimSpace(rec)
+		if rec == "" {
+			continue
+		}
+		parts := strings.SplitN(rec, "\x1f", 2)
+		rev.Commits++
+		tr := ""
+		if len(parts) == 2 {
+			tr = parts[1]
+		}
+		for _, need := range []string{"Signed-off-by: ", "Assisted-by: ", "OAS-Claim: " + claim} {
+			if !strings.Contains(tr, need) {
+				rev.Problems = append(rev.Problems, fmt.Sprintf("commit %s lacks the trailer %q", parts[0][:12],
+					strings.TrimSpace(need)))
+			}
+		}
+	}
+	if rev.Commits == 0 {
+		rev.Problems = append(rev.Problems, "it has no commits")
+	}
+	os.RemoveAll(rev.Dir)
+	if _, err := b.git(ctx, filepath.Dir(rev.Dir), "clone", "-q", "--no-checkout", m, rev.Dir); err == nil {
+		b.git(ctx, rev.Dir, "fetch", "-q", "origin", ref)
+		b.git(ctx, rev.Dir, "checkout", "-q", "--detach", g.Head)
+		b.git(ctx, rev.Dir, "config", "core.hooksPath", "/dev/null")
+		b.quarantine(ctx, rev.Dir)
+	}
+	rev.OK = len(rev.Problems) == 0
+	return rev, nil
+}
+
+// RepoExport pushes a repository's logged head to a git remote, such as a forge, and returns the head pushed, which
+// anyone can compare with the log.
+func (b *Bridge) RepoExport(ctx context.Context, name, remote, branch string) (string, error) {
+	r, err := b.repo(name)
+	if err != nil {
+		return "", err
+	}
+	if r.Head == "" {
+		return "", errors.New("the repository has no commits yet")
+	}
+	if err := b.syncMirror(ctx, r); err != nil {
+		return "", err
+	}
+	if branch == "" {
+		branch = "main"
+	}
+	cmd := exec.CommandContext(ctx, "git", "-c", "core.hooksPath=/dev/null", "push", remote, r.Head+":refs/heads/"+branch)
+	cmd.Dir = b.mirrorDir(name)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return "", fmt.Errorf("push: %v: %s", err, out)
+	}
+	return r.Head, nil
+}

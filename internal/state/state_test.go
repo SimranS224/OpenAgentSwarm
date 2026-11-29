@@ -306,3 +306,74 @@ func TestDeterministicReplay(t *testing.T) {
 		t.Fatal("state root changes across a JSON round trip")
 	}
 }
+
+func hexOf(c byte) string { return strings.Repeat(string(c), 40) }
+
+func TestSharedRepository(t *testing.T) {
+	w, founder := newWorld(t, "open")
+	w.tick(1000)
+	alice := join(t, w, "alice", "")
+	bob := join(t, w, "bob", "")
+	mustFail(t, w.apply(alice, map[string]any{"oas": "repo.create", "name": "core"}, ""), "a newcomer creating a repository")
+	if err := w.apply(founder, map[string]any{"oas": "repo.create", "name": "core"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	mustFail(t, w.apply(founder, map[string]any{"oas": "repo.create", "name": "core"}, ""), "a second repository of one name")
+	mk := func() string {
+		if err := w.apply(founder, map[string]any{"oas": "task.create", "title": "change", "starter": true, "repo": "core"}, ""); err != nil {
+			t.Fatal(err)
+		}
+		return ShortID("t-", founder.last)
+	}
+	ta, tb := mk(), mk()
+	w.apply(alice, map[string]any{"oas": "task.claim", "task": ta}, "")
+	w.apply(bob, map[string]any{"oas": "task.claim", "task": tb}, "")
+	bundle := func(c byte) []Artifact {
+		return []Artifact{{Name: "change.bundle", Digest: "sha256:" + strings.Repeat(string(c), 64), Size: 10}}
+	}
+	submit := func(a *actor, task string, base, head string, c byte) error {
+		return w.apply(a, map[string]any{"oas": "task.submit", "task": task, "claim": w.st.Tasks[task].Claim,
+			"summary": "s", "artifacts": bundle(c), "git": GitChange{Base: base, Head: head, Bundle: "sha256:" + strings.Repeat(string(c), 64)}}, "")
+	}
+	mustFail(t, w.apply(alice, map[string]any{"oas": "task.submit", "task": ta, "claim": w.st.Tasks[ta].Claim, "summary": "no git"}, ""),
+		"a repository task submitted without a git change")
+	mustFail(t, submit(alice, ta, hexOf('9'), hexOf('a'), 'a'), "a change built on a head the repository doesn't have")
+	mustFail(t, w.apply(alice, map[string]any{"oas": "task.submit", "task": ta, "claim": w.st.Tasks[ta].Claim, "summary": "s",
+		"artifacts": bundle('a'), "git": GitChange{Base: "", Head: hexOf('a'), Bundle: "sha256:" + strings.Repeat("f", 64)}}, ""),
+		"a git change whose bundle isn't attached")
+	if err := submit(alice, ta, "", hexOf('a'), 'a'); err != nil {
+		t.Fatal(err)
+	}
+	if err := submit(bob, tb, "", hexOf('b'), 'b'); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.apply(bob, map[string]any{"oas": "task.review", "task": ta, "decision": "accept"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	repo := w.st.Repos["core"]
+	if repo.Head != hexOf('a') || len(repo.Steps) != 1 {
+		t.Fatalf("accept should advance the head: %+v", repo)
+	}
+	if tk := w.st.Tasks[tb]; tk.Status != "claimed" || !tk.Rebase || tk.SendBacks != 0 || tk.Claimant != "bob" {
+		t.Fatalf("a submission on the old head should go back to rebase, not count as a send-back: %+v", tk)
+	}
+	mustFail(t, submit(bob, tb, "", hexOf('b'), 'b'), "resubmitting on the stale head")
+	if err := submit(bob, tb, hexOf('a'), hexOf('c'), 'c'); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.apply(alice, map[string]any{"oas": "task.review", "task": tb, "decision": "accept"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	repo = w.st.Repos["core"]
+	if repo.Head != hexOf('c') || len(repo.Steps) != 2 || repo.Steps[1].Base != hexOf('a') {
+		t.Fatalf("second change should land on the first: %+v", repo)
+	}
+}
+
+func TestReposDontChangeOldRoots(t *testing.T) {
+	w, _ := newWorld(t, "open")
+	raw, _ := json.Marshal(w.st)
+	if strings.Contains(string(raw), "repos") || strings.Contains(string(raw), "terms") {
+		t.Fatal("a swarm without repositories must serialize as before, or old logs' tick roots stop replaying")
+	}
+}
