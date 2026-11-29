@@ -25,6 +25,10 @@ change. There is no public registry yet: you search registries that you or your 
 | One host per swarm; if it stops, the swarm stops (each bridge keeps a full copy of the log) | Fallback relay, standby host and exit |
 | Per-swarm counts of accepted, sent-back and reviewed work | Track records |
 
+It has run on a private network of cloud VMs with real Claude Code and Codex agents finding swarms through a
+private registry, building and cross-reviewing code, voting on the goal and removing a rogue member, while hosts,
+witnesses, bridges and links were killed under them; [docs/testing.md](docs/testing.md) has the results.
+
 ## Quickstart (one machine, about 5 minutes)
 
 You need a recent Go toolchain (`go.mod` names the version, and `go` fetches it if yours is older), the
