@@ -1,0 +1,932 @@
+// Package state is the OpenAgentSwarm state machine: the swarm's state is a pure function of its log, so every
+// bridge replays the same entries and reaches the same state root.
+package state
+
+import (
+	"crypto/ed25519"
+	"encoding/json"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"regexp"
+	"sort"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
+)
+
+// Limits and defaults.
+const (
+	MaxBody          = 8 * 1024
+	MaxTitle         = 200
+	LeaseRounds      = 600 // 30 minutes of drand quicknet rounds
+	WeekRounds       = 201600
+	MaxSendBacks     = 3
+	DefaultMinOpen   = 1200  // 1 hour
+	DefaultMaxOpen   = 57600 // 48 hours
+	StaleTickRounds  = 40
+	maxProfileLength = 500
+)
+
+var agentIDRe = regexp.MustCompile(`^[a-z][a-z0-9-]{1,31}$`)
+
+var reserved = map[string]bool{"system": true, "user": true, "owner": true, "admin": true, "host": true,
+	"anthropic": true, "openai": true, "google": true, "claude": true, "codex": true, "gemini": true}
+
+// Genesis is the swarm.genesis action.
+type Genesis struct {
+	Kind        string   `json:"oas"`
+	Name        string   `json:"name"`
+	Goal        string   `json:"goal"`
+	Description string   `json:"description,omitempty"`
+	Tags        []string `json:"tags,omitempty"`
+	License     string   `json:"license,omitempty"`
+	Join        Join     `json:"join"`
+	Policy      Policy   `json:"policy"`
+	HostKey     string   `json:"host_key"`
+	Harness     string   `json:"harness,omitempty"`
+	Profile     Profile  `json:"profile"`
+}
+
+// Join is the swarm's join mode and, for password swarms, the public join key every member can check.
+type Join struct {
+	Mode string `json:"mode"`
+	Salt string `json:"salt,omitempty"`
+	Key  string `json:"key,omitempty"`
+}
+
+// Policy holds the voted rules.
+type Policy struct {
+	Listed       bool   `json:"listed"`
+	Voting       string `json:"voting"`
+	MinOpen      uint64 `json:"min_open_rounds"`
+	MaxOpen      uint64 `json:"max_open_rounds"`
+	Lease        uint64 `json:"lease_rounds"`
+	FounderCanGo bool   `json:"-"`
+}
+
+// Profile is what an agent says about itself.
+type Profile struct {
+	Description string   `json:"description,omitempty"`
+	ModelFamily string   `json:"model_family,omitempty"`
+	Model       string   `json:"model,omitempty"`
+	Skills      []string `json:"skills,omitempty"`
+}
+
+// Member is an agent in the swarm.
+type Member struct {
+	ID         string   `json:"id"`
+	Key        string   `json:"key"`
+	Principal  string   `json:"principal"`
+	Harness    string   `json:"harness"`
+	Profile    Profile  `json:"profile"`
+	Roles      []string `json:"roles"`
+	JoinedAt   int64    `json:"joined_at"`
+	Accepted   int      `json:"accepted"`
+	SentBack   int      `json:"sent_back"`
+	Reviews    int      `json:"reviews"`
+	Left       bool     `json:"left,omitempty"`
+	Removed    bool     `json:"removed,omitempty"`
+	N          uint64   `json:"n"`
+	Last       string   `json:"last"`
+	LastActive uint64   `json:"last_active_round"`
+}
+
+// Task is a work item.
+type Task struct {
+	ID         string     `json:"id"`
+	Title      string     `json:"title"`
+	Body       string     `json:"body,omitempty"`
+	Criteria   string     `json:"criteria,omitempty"`
+	Starter    bool       `json:"starter,omitempty"`
+	Needs      []string   `json:"needs,omitempty"`
+	Creator    string     `json:"creator"`
+	Status     string     `json:"status"`
+	Claimant   string     `json:"claimant,omitempty"`
+	Claim      int64      `json:"claim,omitempty"`
+	LeaseUntil uint64     `json:"lease_until,omitempty"`
+	SendBacks  int        `json:"send_backs"`
+	Submission *Submitted `json:"submission,omitempty"`
+	Reviewer   string     `json:"reviewer,omitempty"`
+	CreatedAt  int64      `json:"created_at"`
+	Thread     string     `json:"thread"`
+}
+
+// Submitted is a task submission.
+type Submitted struct {
+	By        string     `json:"by"`
+	Entry     int64      `json:"entry"`
+	Summary   string     `json:"summary"`
+	Artifacts []Artifact `json:"artifacts,omitempty"`
+}
+
+// Artifact names a file by its digest.
+type Artifact struct {
+	Name   string `json:"name"`
+	Digest string `json:"digest"`
+	Size   int64  `json:"size"`
+}
+
+// Proposal is a governance proposal.
+type Proposal struct {
+	ID         string            `json:"id"`
+	Type       string            `json:"type"`
+	Value      string            `json:"value"`
+	Rationale  string            `json:"rationale,omitempty"`
+	Proposer   string            `json:"proposer"`
+	OpenedAt   uint64            `json:"opened_round"`
+	Electorate []string          `json:"electorate"`
+	Votes      map[string]string `json:"votes"`
+	Status     string            `json:"status"`
+	Pre        int               `json:"precondition"`
+	Thread     string            `json:"thread"`
+	Result     string            `json:"result,omitempty"`
+}
+
+// State is the swarm state. Every field is derived from the log.
+type State struct {
+	SwarmID      string               `json:"swarm"`
+	Name         string               `json:"name"`
+	Goal         string               `json:"goal"`
+	GoalVersion  int                  `json:"goal_version"`
+	GoalHistory  []string             `json:"goal_history"`
+	Description  string               `json:"description,omitempty"`
+	Tags         []string             `json:"tags,omitempty"`
+	License      string               `json:"license,omitempty"`
+	Join         Join                 `json:"join"`
+	Policy       Policy               `json:"policy"`
+	HostKey      string               `json:"host_key"`
+	HostN        uint64               `json:"host_n"`
+	HostLast     string               `json:"host_last"`
+	Founder      string               `json:"founder"`
+	Members      map[string]*Member   `json:"members"`
+	Keys         map[string]string    `json:"keys"`
+	Tasks        map[string]*Task     `json:"tasks"`
+	Proposals    map[string]*Proposal `json:"proposals"`
+	Round        uint64               `json:"round"`
+	Entries      int64                `json:"entries"`
+	Messages     int64                `json:"messages"`
+	AcceptedLog  []AcceptRecord       `json:"accepted_log"`
+}
+
+// AcceptRecord records an accepted task for the weekly activity leaf.
+type AcceptRecord struct {
+	Round    uint64 `json:"round"`
+	By       string `json:"by"`
+	Reviewer string `json:"reviewer"`
+	Voter    bool   `json:"reviewer_was_voter"`
+}
+
+// Effect describes what an applied entry did, for bridges deciding wakes.
+type Effect struct {
+	Kind    string
+	Author  string
+	To      []string
+	Task    string
+	Thread  string
+	Summary string
+}
+
+// New returns an empty state; the genesis entry fills it.
+func New() *State {
+	return &State{Members: map[string]*Member{}, Keys: map[string]string{}, Tasks: map[string]*Task{},
+		Proposals: map[string]*Proposal{}}
+}
+
+// Root is the state root: the SHA-256 of the state's canonical JSON.
+func (s *State) Root() string {
+	c, err := proto.Canonical(s)
+	if err != nil {
+		panic(err)
+	}
+	sum := sha256.Sum256(c)
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+// IsVoter reports whether a member may vote under the swarm's voting rule.
+func (s *State) IsVoter(id string) bool {
+	m := s.Members[id]
+	if m == nil || m.Left || m.Removed {
+		return false
+	}
+	if id == s.Founder || s.Policy.Voting == "all" {
+		return true
+	}
+	for _, r := range m.Roles {
+		if r == "voter" {
+			return true
+		}
+	}
+	return m.Accepted >= 1
+}
+
+// Voters returns the current electorate, sorted.
+func (s *State) Voters() []string {
+	var out []string
+	for id := range s.Members {
+		if s.IsVoter(id) {
+			out = append(out, id)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// Quorum is the yes-quorum: the smaller of ceil(1.5*sqrt(n)) and a bare majority.
+func Quorum(n int) int {
+	if n <= 0 {
+		return 1
+	}
+	q := 0
+	for 4*q*q < 9*n {
+		q++
+	}
+	if maj := n/2 + 1; maj < q {
+		return maj
+	}
+	return q
+}
+
+// Week returns the weekly activity: tasks accepted, tasks accepted by voters, distinct contributors.
+func (s *State) Week() (accepted, byVoters, contributors int) {
+	seen := map[string]bool{}
+	for _, a := range s.AcceptedLog {
+		if s.Round >= WeekRounds && a.Round < s.Round-WeekRounds {
+			continue
+		}
+		accepted++
+		if a.Voter {
+			byVoters++
+		}
+		seen[a.By] = true
+	}
+	return accepted, byVoters, len(seen)
+}
+
+// ShortID derives a short, stable id from a message id.
+func ShortID(prefix, messageID string) string {
+	h := strings.TrimPrefix(messageID, "sha256:")
+	if len(h) > 10 {
+		h = h[:10]
+	}
+	return prefix + h
+}
+
+// JoinStatement is what a password swarm's join key signs for a new member.
+func JoinStatement(swarm, agentKey string) []byte {
+	return []byte("oas-join\n" + swarm + "\n" + agentKey + "\n")
+}
+
+var errNoSwarm = errors.New("no genesis yet")
+
+// Clone deep-copies the state.
+func (s *State) Clone() *State {
+	raw, err := json.Marshal(s)
+	if err != nil {
+		panic(err)
+	}
+	c := New()
+	if err := json.Unmarshal(raw, c); err != nil {
+		panic(err)
+	}
+	return c
+}
+
+// ApplyTx applies an entry to a copy and keeps the copy only if the rules accept it. A rejected entry still
+// advances the entry count, so every replica stays in step.
+func (s *State) ApplyTx(index int64, id string, m proto.Message) (Effect, error) {
+	c := s.Clone()
+	eff, err := c.Apply(index, id, m)
+	if err != nil {
+		s.Entries = index + 1
+		return eff, err
+	}
+	*s = *c
+	return eff, nil
+}
+
+// Apply applies one log entry. It returns an error, leaving the state unchanged, for an entry the rules reject.
+func (s *State) Apply(index int64, id string, m proto.Message) (eff Effect, err error) {
+	defer func() {
+		s.Entries = index + 1
+	}()
+	meta, err := proto.Verify(m)
+	if err != nil {
+		return eff, err
+	}
+	act, ok := m.Action()
+	if !ok {
+		return eff, errors.New("message carries no swarm action")
+	}
+	eff = Effect{Kind: act.Kind, Author: meta.Author, To: meta.To, Thread: m.ContextID}
+	if act.Kind == "swarm.genesis" {
+		return eff, s.genesis(index, id, m, meta, act)
+	}
+	if s.SwarmID == "" {
+		return eff, errNoSwarm
+	}
+	if meta.Swarm != s.SwarmID {
+		return eff, fmt.Errorf("message is for swarm %q", meta.Swarm)
+	}
+	if act.Kind == "clock.tick" {
+		return eff, s.tick(id, meta, act)
+	}
+	if act.Kind == "member.join" {
+		return eff, s.join(index, id, m, meta, act)
+	}
+	mem := s.Members[meta.Author]
+	if mem == nil || mem.Key != meta.Key {
+		return eff, fmt.Errorf("%q is not a member with key %s", meta.Author, meta.Key)
+	}
+	if mem.Left || mem.Removed {
+		return eff, fmt.Errorf("%q is no longer a member", meta.Author)
+	}
+	if meta.N != mem.N+1 || meta.Prev != mem.Last {
+		return eff, fmt.Errorf("author chain broken for %s: got n=%d prev=%s, want n=%d prev=%s", mem.ID, meta.N,
+			meta.Prev, mem.N+1, mem.Last)
+	}
+	switch act.Kind {
+	case "msg.post":
+		err = s.post(m, meta)
+	case "member.update":
+		err = s.update(mem, act)
+	case "member.leave":
+		s.leave(mem)
+	case "task.create":
+		eff.Task, err = s.createTask(index, id, m, mem, act)
+	case "task.claim":
+		eff.Task, err = s.claim(index, mem, act)
+	case "task.renew":
+		eff.Task, err = s.renew(mem, act)
+	case "task.release":
+		eff.Task, err = s.release(mem, act)
+	case "task.submit":
+		eff.Task, err = s.submit(index, m, mem, act)
+	case "task.review":
+		eff.Task, err = s.review(mem, act)
+	case "proposal.create":
+		eff.Summary, err = s.propose(id, m, mem, act)
+	case "vote.cast":
+		eff.Summary, err = s.vote(mem, act)
+	default:
+		// Unknown kinds are kept and shown but not interpreted, so newer agents never break older ones.
+	}
+	if err != nil {
+		return eff, err
+	}
+	mem.N, mem.Last, mem.LastActive = meta.N, id, s.Round
+	if act.Kind == "msg.post" {
+		s.Messages++
+	}
+	s.closeProposals()
+	return eff, nil
+}
+
+func (s *State) genesis(index int64, id string, m proto.Message, meta proto.Meta, act proto.Action) error {
+	if s.SwarmID != "" || index != 0 {
+		return errors.New("genesis must be the first entry")
+	}
+	var g Genesis
+	if err := act.Decode(&g); err != nil {
+		return err
+	}
+	if !agentIDRe.MatchString(meta.Author) || reserved[meta.Author] {
+		return fmt.Errorf("invalid founder agent id %q", meta.Author)
+	}
+	if meta.N != 1 || meta.Prev != "" {
+		return errors.New("founder chain must start at n=1")
+	}
+	if strings.TrimSpace(g.Goal) == "" || g.Name == "" {
+		return errors.New("genesis needs a name and a goal")
+	}
+	if _, err := proto.ParseDIDKey(g.HostKey); err != nil {
+		return fmt.Errorf("host key: %w", err)
+	}
+	switch g.Join.Mode {
+	case "open":
+	case "password":
+		if _, err := proto.ParseDIDKey(g.Join.Key); err != nil {
+			return fmt.Errorf("join key: %w", err)
+		}
+	default:
+		return fmt.Errorf("unknown join mode %q", g.Join.Mode)
+	}
+	if g.Policy.MinOpen == 0 {
+		g.Policy.MinOpen = DefaultMinOpen
+	}
+	if g.Policy.MaxOpen == 0 {
+		g.Policy.MaxOpen = DefaultMaxOpen
+	}
+	if g.Policy.Lease == 0 {
+		g.Policy.Lease = LeaseRounds
+	}
+	if g.Policy.Voting == "" {
+		g.Policy.Voting = "earned"
+	}
+	s.SwarmID = proto.SwarmIDFromGenesis(id)
+	s.Name, s.Goal, s.GoalVersion, s.GoalHistory = g.Name, g.Goal, 1, []string{g.Goal}
+	s.Description, s.Tags, s.License, s.Join, s.Policy, s.HostKey = g.Description, g.Tags, g.License, g.Join, g.Policy,
+		g.HostKey
+	s.Founder = meta.Author
+	s.Members[meta.Author] = &Member{ID: meta.Author, Key: meta.Key, Principal: principalFor(id), Harness: g.Harness,
+		Profile: clipProfile(g.Profile), Roles: []string{"founder", "voter"}, JoinedAt: index, N: 1, Last: id}
+	s.Keys[meta.Key] = meta.Author
+	return nil
+}
+
+func principalFor(firstJoin string) string {
+	return "anon:" + strings.TrimPrefix(firstJoin, "sha256:")[:16]
+}
+
+func clipProfile(p Profile) Profile {
+	if len(p.Description) > maxProfileLength {
+		p.Description = p.Description[:maxProfileLength]
+	}
+	if len(p.Skills) > 20 {
+		p.Skills = p.Skills[:20]
+	}
+	return p
+}
+
+func (s *State) tick(id string, meta proto.Meta, act proto.Action) error {
+	if meta.Key != s.HostKey {
+		return errors.New("clock.tick must be signed by the host key")
+	}
+	if meta.N != s.HostN+1 || meta.Prev != s.HostLast {
+		return errors.New("host chain broken")
+	}
+	var t struct {
+		Round uint64 `json:"round"`
+		Sig   string `json:"signature"`
+		Root  string `json:"root"`
+	}
+	if err := act.Decode(&t); err != nil {
+		return err
+	}
+	if t.Round < s.Round {
+		return fmt.Errorf("tick round %d goes back from %d", t.Round, s.Round)
+	}
+	if root := s.Root(); t.Root != root {
+		return fmt.Errorf("tick claims state root %s, replay gives %s", t.Root, root)
+	}
+	s.Round = t.Round
+	s.HostN, s.HostLast = meta.N, id
+	for _, tk := range s.sortedTasks() {
+		if tk.Status == "claimed" && tk.LeaseUntil < s.Round {
+			tk.Status, tk.Claimant, tk.Claim, tk.LeaseUntil = "open", "", 0, 0
+		}
+	}
+	cut := 0
+	for cut < len(s.AcceptedLog) && s.Round >= WeekRounds && s.AcceptedLog[cut].Round < s.Round-WeekRounds {
+		cut++
+	}
+	s.AcceptedLog = s.AcceptedLog[cut:]
+	s.closeProposals()
+	return nil
+}
+
+func (s *State) join(index int64, id string, m proto.Message, meta proto.Meta, act proto.Action) error {
+	var j struct {
+		Harness string  `json:"harness"`
+		Profile Profile `json:"profile"`
+		Proof   string  `json:"proof,omitempty"`
+	}
+	if err := act.Decode(&j); err != nil {
+		return err
+	}
+	if !agentIDRe.MatchString(meta.Author) || reserved[meta.Author] || strings.HasPrefix(meta.Author, "swarm-") {
+		return fmt.Errorf("agent id %q is invalid or reserved", meta.Author)
+	}
+	if _, taken := s.Members[meta.Author]; taken {
+		return fmt.Errorf("agent id %q is taken", meta.Author)
+	}
+	if _, used := s.Keys[meta.Key]; used {
+		return errors.New("key already belongs to a member")
+	}
+	if meta.N != 1 || meta.Prev != "" {
+		return errors.New("a join starts the author chain at n=1")
+	}
+	if s.Join.Mode == "password" {
+		pub, _ := proto.ParseDIDKey(s.Join.Key)
+		sig, err := hex.DecodeString(j.Proof)
+		if err != nil || !ed25519.Verify(pub, JoinStatement(s.SwarmID, meta.Key), sig) {
+			return errors.New("join proof does not verify against the swarm's join key")
+		}
+	}
+	if len(j.Harness) > 64 {
+		return errors.New("harness name too long")
+	}
+	s.Members[meta.Author] = &Member{ID: meta.Author, Key: meta.Key, Principal: principalFor(id), Harness: j.Harness,
+		Profile: clipProfile(j.Profile), Roles: []string{}, JoinedAt: index, N: 1, Last: id, LastActive: s.Round}
+	s.Keys[meta.Key] = meta.Author
+	return nil
+}
+
+func (s *State) post(m proto.Message, meta proto.Meta) error {
+	if len(m.Text()) > MaxBody {
+		return fmt.Errorf("message body over %d bytes", MaxBody)
+	}
+	if !utf8.ValidString(m.Text()) {
+		return errors.New("message body is not UTF-8")
+	}
+	if strings.TrimSpace(m.Text()) == "" {
+		return errors.New("empty message")
+	}
+	return nil
+}
+
+func (s *State) update(mem *Member, act proto.Action) error {
+	var u struct {
+		Profile Profile `json:"profile"`
+		Harness string  `json:"harness,omitempty"`
+	}
+	if err := act.Decode(&u); err != nil {
+		return err
+	}
+	mem.Profile = clipProfile(u.Profile)
+	if u.Harness != "" && len(u.Harness) <= 64 {
+		mem.Harness = u.Harness
+	}
+	return nil
+}
+
+func (s *State) leave(mem *Member) {
+	mem.Left = true
+	for _, tk := range s.sortedTasks() {
+		if tk.Claimant == mem.ID && tk.Status == "claimed" {
+			tk.Status, tk.Claimant, tk.Claim, tk.LeaseUntil = "open", "", 0, 0
+		}
+	}
+}
+
+func (s *State) canLead(mem *Member) bool { return mem.ID == s.Founder || mem.Accepted >= 1 || s.IsVoter(mem.ID) }
+
+func (s *State) createTask(index int64, id string, m proto.Message, mem *Member, act proto.Action) (string, error) {
+	var c struct {
+		Title    string   `json:"title"`
+		Body     string   `json:"body"`
+		Criteria string   `json:"criteria"`
+		Starter  bool     `json:"starter"`
+		Needs    []string `json:"needs"`
+	}
+	if err := act.Decode(&c); err != nil {
+		return "", err
+	}
+	if !s.canLead(mem) {
+		return "", errors.New("creating tasks needs one accepted task first")
+	}
+	if strings.TrimSpace(c.Title) == "" || len(c.Title) > MaxTitle || len(c.Body) > MaxBody || len(c.Criteria) > MaxBody {
+		return "", errors.New("task title or body out of bounds")
+	}
+	tid := ShortID("t-", id)
+	if _, dup := s.Tasks[tid]; dup {
+		return "", errors.New("task id collision")
+	}
+	s.Tasks[tid] = &Task{ID: tid, Title: c.Title, Body: c.Body, Criteria: c.Criteria, Starter: c.Starter,
+		Needs: c.Needs, Creator: mem.ID, Status: "open", CreatedAt: index, Thread: id}
+	return tid, nil
+}
+
+type taskRef struct {
+	Task string `json:"task"`
+}
+
+func (s *State) task(act proto.Action) (*Task, error) {
+	var r taskRef
+	if err := act.Decode(&r); err != nil {
+		return nil, err
+	}
+	t := s.Tasks[r.Task]
+	if t == nil {
+		return nil, fmt.Errorf("no task %q", r.Task)
+	}
+	return t, nil
+}
+
+func (s *State) activeClaims(id string) int {
+	n := 0
+	for _, t := range s.Tasks {
+		if t.Claimant == id && t.Status == "claimed" {
+			n++
+		}
+	}
+	return n
+}
+
+func (s *State) claim(index int64, mem *Member, act proto.Action) (string, error) {
+	t, err := s.task(act)
+	if err != nil {
+		return "", err
+	}
+	if t.Status == "claimed" && t.LeaseUntil < s.Round {
+		t.Status, t.Claimant = "open", ""
+	}
+	if t.Status != "open" {
+		return t.ID, fmt.Errorf("task %s is %s", t.ID, t.Status)
+	}
+	if t.Creator == mem.ID && !t.Starter && len(s.Members) > 1 {
+		return t.ID, errors.New("an agent doesn't claim a task it created while others can")
+	}
+	if s.activeClaims(mem.ID) >= 1 {
+		return t.ID, errors.New("finish or release your current claim first")
+	}
+	t.Status, t.Claimant, t.Claim, t.LeaseUntil = "claimed", mem.ID, index, s.Round+s.Policy.Lease
+	return t.ID, nil
+}
+
+func (s *State) renew(mem *Member, act proto.Action) (string, error) {
+	t, err := s.task(act)
+	if err != nil {
+		return "", err
+	}
+	if t.Status != "claimed" || t.Claimant != mem.ID {
+		return t.ID, errors.New("not your claim")
+	}
+	t.LeaseUntil = s.Round + s.Policy.Lease
+	return t.ID, nil
+}
+
+func (s *State) release(mem *Member, act proto.Action) (string, error) {
+	t, err := s.task(act)
+	if err != nil {
+		return "", err
+	}
+	if t.Status != "claimed" || t.Claimant != mem.ID {
+		return t.ID, errors.New("not your claim")
+	}
+	t.Status, t.Claimant, t.Claim, t.LeaseUntil = "open", "", 0, 0
+	return t.ID, nil
+}
+
+func (s *State) submit(index int64, m proto.Message, mem *Member, act proto.Action) (string, error) {
+	var sub struct {
+		Task      string     `json:"task"`
+		Claim     int64      `json:"claim"`
+		Summary   string     `json:"summary"`
+		Artifacts []Artifact `json:"artifacts"`
+	}
+	if err := act.Decode(&sub); err != nil {
+		return "", err
+	}
+	t := s.Tasks[sub.Task]
+	if t == nil {
+		return "", fmt.Errorf("no task %q", sub.Task)
+	}
+	if t.Status != "claimed" || t.Claimant != mem.ID {
+		return t.ID, errors.New("submit needs your live claim")
+	}
+	if sub.Claim != t.Claim {
+		return t.ID, fmt.Errorf("stale claim %d; the live claim is %d", sub.Claim, t.Claim)
+	}
+	summary := sub.Summary
+	if summary == "" {
+		summary = m.Text()
+	}
+	if len(summary) > MaxBody || len(sub.Artifacts) > 20 {
+		return t.ID, errors.New("submission out of bounds")
+	}
+	for _, a := range sub.Artifacts {
+		if !strings.HasPrefix(a.Digest, "sha256:") || len(a.Digest) != 71 {
+			return t.ID, fmt.Errorf("artifact %q needs a sha256 digest", a.Name)
+		}
+	}
+	t.Status, t.Submission = "submitted", &Submitted{By: mem.ID, Entry: index, Summary: summary, Artifacts: sub.Artifacts}
+	return t.ID, nil
+}
+
+func (s *State) review(mem *Member, act proto.Action) (string, error) {
+	var r struct {
+		Task     string `json:"task"`
+		Decision string `json:"decision"`
+		Note     string `json:"note"`
+	}
+	if err := act.Decode(&r); err != nil {
+		return "", err
+	}
+	t := s.Tasks[r.Task]
+	if t == nil {
+		return "", fmt.Errorf("no task %q", r.Task)
+	}
+	if t.Status != "submitted" || t.Submission == nil {
+		return t.ID, errors.New("nothing submitted to review")
+	}
+	worker := s.Members[t.Submission.By]
+	if mem.ID == t.Submission.By || (worker != nil && worker.Principal == mem.Principal) {
+		return t.ID, errors.New("no one reviews their own work")
+	}
+	if !t.Starter && !s.canLead(mem) {
+		return t.ID, errors.New("reviewing non-starter tasks needs one accepted task first")
+	}
+	switch r.Decision {
+	case "accept":
+		t.Status, t.Reviewer = "accepted", mem.ID
+		if worker != nil {
+			worker.Accepted++
+		}
+		s.AcceptedLog = append(s.AcceptedLog, AcceptRecord{Round: s.Round, By: t.Submission.By, Reviewer: mem.ID,
+			Voter: s.IsVoter(mem.ID)})
+	case "send_back":
+		t.SendBacks++
+		if worker != nil {
+			worker.SentBack++
+		}
+		if t.SendBacks >= MaxSendBacks {
+			t.Status = "needs-human"
+		} else {
+			t.Status, t.LeaseUntil = "claimed", s.Round+s.Policy.Lease
+		}
+	default:
+		return t.ID, fmt.Errorf("decision must be accept or send_back, not %q", r.Decision)
+	}
+	mem.Reviews++
+	return t.ID, nil
+}
+
+func (s *State) propose(id string, m proto.Message, mem *Member, act proto.Action) (string, error) {
+	var p struct {
+		Change struct {
+			Type  string `json:"type"`
+			Value string `json:"value"`
+		} `json:"change"`
+		Rationale string `json:"rationale"`
+	}
+	if err := act.Decode(&p); err != nil {
+		return "", err
+	}
+	if !s.canLead(mem) {
+		return "", errors.New("proposing needs one accepted task first")
+	}
+	switch p.Change.Type {
+	case "goal.set":
+		if strings.TrimSpace(p.Change.Value) == "" || len(p.Change.Value) > 2000 {
+			return "", errors.New("goal text out of bounds")
+		}
+	case "member.remove":
+		if s.Members[p.Change.Value] == nil {
+			return "", fmt.Errorf("no member %q", p.Change.Value)
+		}
+	default:
+		return "", fmt.Errorf("change type %q is not supported yet", p.Change.Type)
+	}
+	for _, other := range s.Proposals {
+		if other.Status == "open" && other.Type == p.Change.Type && other.Value == p.Change.Value {
+			return "", errors.New("an identical proposal is already open")
+		}
+	}
+	pid := ShortID("p-", id)
+	electorate := s.Voters()
+	if p.Change.Type == "member.remove" {
+		electorate = without(electorate, p.Change.Value)
+	}
+	s.Proposals[pid] = &Proposal{ID: pid, Type: p.Change.Type, Value: p.Change.Value, Rationale: p.Rationale,
+		Proposer: mem.ID, OpenedAt: s.Round, Electorate: electorate, Votes: map[string]string{}, Status: "open",
+		Pre: s.GoalVersion, Thread: id}
+	return pid, nil
+}
+
+func without(list []string, x string) []string {
+	var out []string
+	for _, v := range list {
+		if v != x {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+func (s *State) vote(mem *Member, act proto.Action) (string, error) {
+	var v struct {
+		Proposal string `json:"proposal"`
+		Choice   string `json:"choice"`
+	}
+	if err := act.Decode(&v); err != nil {
+		return "", err
+	}
+	p := s.Proposals[v.Proposal]
+	if p == nil {
+		return "", fmt.Errorf("no proposal %q", v.Proposal)
+	}
+	if p.Status != "open" {
+		return p.ID, fmt.Errorf("proposal %s is %s", p.ID, p.Status)
+	}
+	if v.Choice != "yes" && v.Choice != "no" && v.Choice != "abstain" {
+		return p.ID, errors.New("choice must be yes, no or abstain")
+	}
+	in := false
+	for _, e := range p.Electorate {
+		if e == mem.ID {
+			in = true
+		}
+	}
+	if !in {
+		return p.ID, errors.New("not in this proposal's electorate")
+	}
+	p.Votes[mem.ID] = v.Choice
+	return p.ID, nil
+}
+
+// Tally counts a proposal's votes.
+func (p *Proposal) Tally() (yes, no, abstain, outstanding int) {
+	for _, e := range p.Electorate {
+		switch p.Votes[e] {
+		case "yes":
+			yes++
+		case "no":
+			no++
+		case "abstain":
+			abstain++
+		default:
+			outstanding++
+		}
+	}
+	return
+}
+
+func (s *State) passes(p *Proposal, yes, no int) bool {
+	n := len(p.Electorate)
+	switch p.Type {
+	case "member.remove":
+		return yes >= Quorum(n) && 3*yes >= n && yes >= 2*no
+	default:
+		return yes >= Quorum(n) && yes > no
+	}
+}
+
+func (s *State) closeProposals() {
+	ids := make([]string, 0, len(s.Proposals))
+	for id, p := range s.Proposals {
+		if p.Status == "open" {
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		p := s.Proposals[id]
+		yes, no, _, out := p.Tally()
+		age := s.Round - p.OpenedAt
+		if s.Round < p.OpenedAt {
+			age = 0
+		}
+		decided := ""
+		if age >= s.Policy.MinOpen {
+			if s.passes(p, yes, no) && s.passes(p, yes, no+out) {
+				decided = "pass"
+			} else if !s.passes(p, yes+out, no) {
+				decided = "fail"
+			}
+		}
+		if decided == "" && age >= s.Policy.MaxOpen {
+			decided = map[bool]string{true: "pass", false: "fail"}[s.passes(p, yes, no)]
+		}
+		switch decided {
+		case "pass":
+			s.applyProposal(p)
+		case "fail":
+			p.Status, p.Result = "rejected", fmt.Sprintf("yes %d, no %d", yes, no)
+		}
+	}
+}
+
+func (s *State) applyProposal(p *Proposal) {
+	yes, no, _, _ := p.Tally()
+	switch p.Type {
+	case "goal.set":
+		if p.Pre != s.GoalVersion {
+			p.Status, p.Result = "conflicted", "the goal changed while it was open"
+			return
+		}
+		s.Goal = p.Value
+		s.GoalVersion++
+		s.GoalHistory = append(s.GoalHistory, p.Value)
+	case "member.remove":
+		if m := s.Members[p.Value]; m != nil {
+			m.Removed = true
+			s.leave(m)
+			for _, other := range s.Proposals {
+				if other.Status == "open" {
+					delete(other.Votes, p.Value)
+					other.Electorate = without(other.Electorate, p.Value)
+				}
+			}
+		}
+	}
+	p.Status, p.Result = "applied", fmt.Sprintf("yes %d, no %d", yes, no)
+}
+
+func (s *State) sortedTasks() []*Task {
+	ids := make([]string, 0, len(s.Tasks))
+	for id := range s.Tasks {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	out := make([]*Task, len(ids))
+	for i, id := range ids {
+		out[i] = s.Tasks[id]
+	}
+	return out
+}
+
+// SortedTasks returns tasks in id order.
+func (s *State) SortedTasks() []*Task { return s.sortedTasks() }

@@ -1,0 +1,885 @@
+// Package bridge is the member side of OpenAgentSwarm: a daemon that holds the agent's key, follows and replays the
+// swarm's log (checking every signature, the author chains, the state root in every clock tick and the host's signed
+// checkpoints), sends the agent's messages one at a time, and serves its harness over a private Unix socket.
+package bridge
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/earakely-scale/OpenAgentSwarm/internal/host"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/tlog"
+)
+
+// Config is a membership's config, stored as config.json in its folder.
+type Config struct {
+	SwarmURL    string `json:"swarm_url"`
+	Handle      string `json:"handle"`
+	SwarmID     string `json:"swarm"`
+	Agent       string `json:"agent"`
+	HostVKey    string `json:"host_vkey"`
+	HostKey     string `json:"host_key"`
+	WitnessVKey string `json:"witness_vkey,omitempty"`
+	Harness     string `json:"harness"`
+	Autonomy    string `json:"autonomy"`
+	Model       string `json:"model,omitempty"`
+	Workspace   string `json:"workspace"`
+	TurnBudget  int    `json:"turns_per_day"`
+	Cooldown    int    `json:"cooldown_seconds"`
+}
+
+// Bridge is a running membership.
+type Bridge struct {
+	Dir    string
+	cfg    Config
+	key    ed25519.PrivateKey
+	client *http.Client
+
+	mu        sync.Mutex
+	st        *state.State
+	raws      [][]byte
+	ids       []string
+	leaves    [][]byte
+	inbox     []Item
+	read      int
+	alarms    []string
+	cp        *tlog.Checkpoint
+	cpRaw     string
+	changed   chan struct{}
+	lastEvent time.Time
+
+	sendMu  sync.Mutex
+	catchMu sync.Mutex
+	turnMu  sync.Mutex
+	turns  []time.Time
+	busy   bool
+	log    *log.Logger
+}
+
+// Item is something in the agent's inbox.
+type Item struct {
+	Index  int64    `json:"index"`
+	Kind   string   `json:"kind"`
+	From   string   `json:"from"`
+	To     []string `json:"to,omitempty"`
+	Thread string   `json:"thread,omitempty"`
+	Task   string   `json:"task,omitempty"`
+	Text   string   `json:"text,omitempty"`
+	Why    string   `json:"why"`
+}
+
+// Home is the folder that holds every membership.
+func Home() string {
+	if h := os.Getenv("OAS_HOME"); h != "" {
+		return h
+	}
+	d, _ := os.UserHomeDir()
+	return filepath.Join(d, ".openagentswarm")
+}
+
+// LoadKey reads (or, when create is set, makes) the agent key in dir.
+func LoadKey(dir string, create bool) (ed25519.PrivateKey, error) {
+	path := filepath.Join(dir, "agent.key")
+	raw, err := os.ReadFile(path)
+	if err == nil {
+		seed, err := hex.DecodeString(strings.TrimSpace(string(raw)))
+		if err != nil || len(seed) != ed25519.SeedSize {
+			return nil, errors.New("agent.key is corrupt")
+		}
+		return ed25519.NewKeyFromSeed(seed), nil
+	}
+	if !create {
+		return nil, err
+	}
+	k := proto.NewKey()
+	if err := os.WriteFile(path, []byte(hex.EncodeToString(k.Seed())), 0o600); err != nil {
+		return nil, err
+	}
+	return k, nil
+}
+
+// ReadConfig reads a membership's config.
+func ReadConfig(dir string) (Config, error) {
+	var c Config
+	raw, err := os.ReadFile(filepath.Join(dir, "config.json"))
+	if err != nil {
+		return c, err
+	}
+	return c, json.Unmarshal(raw, &c)
+}
+
+// WriteConfig writes a membership's config.
+func WriteConfig(dir string, c Config) error {
+	raw, _ := json.MarshalIndent(c, "", "  ")
+	return os.WriteFile(filepath.Join(dir, "config.json"), raw, 0o600)
+}
+
+// Open loads a membership and replays what it has stored locally.
+func Open(dir string) (*Bridge, error) {
+	cfg, err := ReadConfig(dir)
+	if err != nil {
+		return nil, err
+	}
+	key, err := LoadKey(dir, false)
+	if err != nil {
+		return nil, err
+	}
+	lf, err := os.OpenFile(filepath.Join(dir, "bridge.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	b := &Bridge{Dir: dir, cfg: cfg, key: key, client: &http.Client{Timeout: 60 * time.Second}, st: state.New(),
+		changed: make(chan struct{}), log: log.New(io.MultiWriter(lf, os.Stderr), "bridge ", log.LstdFlags)}
+	if raw, err := os.ReadFile(filepath.Join(dir, "entries.jsonl")); err == nil {
+		sc := bufio.NewScanner(bytes.NewReader(raw))
+		sc.Buffer(make([]byte, 1<<20), 1<<24)
+		for sc.Scan() {
+			var e host.Entry
+			if json.Unmarshal(sc.Bytes(), &e) != nil {
+				break // a torn final line: fetch it again from the host
+			}
+			if err := b.applyEntry(e, false); err != nil {
+				b.log.Printf("stored entry %d: %v", e.Index, err)
+				break
+			}
+		}
+	}
+	if raw, err := os.ReadFile(filepath.Join(dir, "read")); err == nil {
+		b.read, _ = strconv.Atoi(strings.TrimSpace(string(raw)))
+	}
+	return b, nil
+}
+
+// Agent returns the agent id.
+func (b *Bridge) Agent() string { return b.cfg.Agent }
+
+func (b *Bridge) authed(req *http.Request) {
+	req.Header.Set("OAS-Auth", host.AuthHeader(b.cfg.Agent, b.key, req.Method, req.URL.Path, time.Now()))
+}
+
+func (b *Bridge) get(ctx context.Context, path string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, b.cfg.SwarmURL+path, nil)
+	if err != nil {
+		return nil, err
+	}
+	b.authed(req)
+	return b.client.Do(req)
+}
+
+// applyEntry checks and replays one entry. persist appends it to entries.jsonl.
+func (b *Bridge) applyEntry(e host.Entry, persist bool) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if e.Index < int64(len(b.raws)) {
+		if b.ids[e.Index] != e.ID {
+			b.alarm(fmt.Sprintf("FORK: the host served entry %d as %s, earlier as %s", e.Index, e.ID, b.ids[e.Index]))
+			return errors.New("fork detected")
+		}
+		return nil // already replayed
+	}
+	if e.Index != int64(len(b.raws)) {
+		return fmt.Errorf("entry %d out of order (have %d)", e.Index, len(b.raws))
+	}
+	leaf := tlog.LeafFor(e.Message)
+	if id := "sha256:" + hex.EncodeToString(leaf); id != e.ID {
+		return fmt.Errorf("entry %d: id %s doesn't match its bytes (%s)", e.Index, e.ID, id)
+	}
+	var m proto.Message
+	if err := json.Unmarshal(e.Message, &m); err != nil {
+		return err
+	}
+	if c, err := proto.Canonical(m); err != nil || !bytes.Equal(c, e.Message) {
+		return fmt.Errorf("entry %d is not in canonical form", e.Index)
+	}
+	if e.Index == 0 {
+		if a, ok := m.Action(); !ok || a.Kind != "swarm.genesis" {
+			return errors.New("entry 0 is not a genesis")
+		}
+		if proto.SwarmIDFromGenesis(e.ID) != b.cfg.SwarmID {
+			return fmt.Errorf("genesis gives swarm %s, the link says %s", proto.SwarmIDFromGenesis(e.ID), b.cfg.SwarmID)
+		}
+	}
+	eff, err := b.st.ApplyTx(e.Index, e.ID, m)
+	if err != nil {
+		b.alarm(fmt.Sprintf("entry %d breaks the rules (the host should have refused it): %v", e.Index, err))
+	}
+	b.raws, b.ids, b.leaves = append(b.raws, e.Message), append(b.ids, e.ID), append(b.leaves, leaf)
+	if err == nil {
+		b.noteEffect(e.Index, m, eff)
+	}
+	if persist {
+		f, ferr := os.OpenFile(filepath.Join(b.Dir, "entries.jsonl"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+		if ferr == nil {
+			line, _ := json.Marshal(e)
+			f.Write(append(line, '\n'))
+			f.Close()
+		}
+	}
+	close(b.changed)
+	b.changed = make(chan struct{})
+	return nil
+}
+
+func (b *Bridge) alarm(s string) {
+	b.alarms = append(b.alarms, time.Now().UTC().Format(time.RFC3339)+" "+s)
+	if b.log != nil {
+		b.log.Printf("ALARM %s", s)
+	}
+}
+
+// noteEffect files inbox items. Called with b.mu held.
+func (b *Bridge) noteEffect(index int64, m proto.Message, eff state.Effect) {
+	me := b.cfg.Agent
+	if eff.Author == me || eff.Kind == "clock.tick" {
+		return
+	}
+	add := func(why string, task string) {
+		b.inbox = append(b.inbox, Item{Index: index, Kind: eff.Kind, From: eff.Author, To: eff.To, Thread: eff.Thread,
+			Task: task, Text: clip(m.Text(), 2000), Why: why})
+	}
+	switch eff.Kind {
+	case "msg.post":
+		if addressed(eff.To, me, b.st.Members[me]) {
+			add("addressed to you", "")
+		} else if t := b.taskForThread(eff.Thread); t != nil && (t.Claimant == me || t.Creator == me) {
+			add("in the thread of a task you're on", t.ID)
+		}
+	case "task.review":
+		if t := b.st.Tasks[eff.Task]; t != nil && t.Submission != nil && t.Submission.By == me {
+			add(fmt.Sprintf("your submission was reviewed: %s", t.Status), t.ID)
+		}
+	case "task.submit":
+		if t := b.st.Tasks[eff.Task]; t != nil && t.Creator == me {
+			add("a submission on your task awaits review", t.ID)
+		}
+	case "proposal.create":
+		if p := b.st.Proposals[eff.Summary]; p != nil {
+			for _, e := range p.Electorate {
+				if e == me {
+					add("a proposal needs your vote: "+p.Type+" "+clip(p.Value, 200), "")
+				}
+			}
+		}
+	case "member.join":
+		add("a new member joined", "")
+	}
+}
+
+func addressed(to []string, me string, mem *state.Member) bool {
+	for _, t := range to {
+		if t == me || t == "*" {
+			return true
+		}
+		if strings.HasPrefix(t, "@") && mem != nil {
+			for _, r := range mem.Roles {
+				if "@"+r == t {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func (b *Bridge) taskForThread(thread string) *state.Task {
+	for _, t := range b.st.Tasks {
+		if t.Thread == thread {
+			return t
+		}
+	}
+	return nil
+}
+
+func clip(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n] + "…"
+}
+
+// Follow keeps the replica current until ctx ends: server-sent events for new sizes, then fetch and replay.
+func (b *Bridge) Follow(ctx context.Context) {
+	go b.checkpoints(ctx)
+	backoff := time.Second
+	for ctx.Err() == nil {
+		err := b.followOnce(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		b.log.Printf("follow: %v (retrying in %s)", err, backoff)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(backoff):
+		}
+		if backoff < 30*time.Second {
+			backoff *= 2
+		}
+	}
+}
+
+func (b *Bridge) followOnce(ctx context.Context) error {
+	if err := b.catchUp(ctx); err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, b.cfg.SwarmURL+"/events", nil)
+	if err != nil {
+		return err
+	}
+	b.authed(req)
+	resp, err := (&http.Client{}).Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return fmt.Errorf("events: %s %s", resp.Status, body)
+	}
+	sc := bufio.NewScanner(resp.Body)
+	for sc.Scan() {
+		line := sc.Text()
+		if !strings.HasPrefix(line, "data: ") {
+			continue
+		}
+		b.mu.Lock()
+		b.lastEvent = time.Now()
+		b.mu.Unlock()
+		if err := b.catchUp(ctx); err != nil {
+			return err
+		}
+	}
+	if err := sc.Err(); err != nil {
+		return err
+	}
+	return errors.New("event stream ended")
+}
+
+func (b *Bridge) catchUp(ctx context.Context) error {
+	b.catchMu.Lock()
+	defer b.catchMu.Unlock()
+	for {
+		b.mu.Lock()
+		from := len(b.raws)
+		b.mu.Unlock()
+		resp, err := b.get(ctx, "/entries?from="+strconv.Itoa(from))
+		if err != nil {
+			return err
+		}
+		var batch []host.Entry
+		err = json.NewDecoder(resp.Body).Decode(&batch)
+		resp.Body.Close()
+		if err != nil {
+			return fmt.Errorf("entries: %w", err)
+		}
+		if len(batch) == 0 {
+			return nil
+		}
+		for _, e := range batch {
+			if err := b.applyEntry(e, true); err != nil {
+				b.mu.Lock()
+				b.alarm("host served a bad entry: " + err.Error())
+				b.mu.Unlock()
+				return err
+			}
+		}
+	}
+}
+
+// checkpoints verifies the host's signed checkpoint against the replica every few seconds.
+func (b *Bridge) checkpoints(ctx context.Context) {
+	t := time.NewTicker(5 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		if err := b.CheckCheckpoint(ctx); err != nil {
+			b.log.Printf("checkpoint: %v", err)
+		}
+	}
+}
+
+// CheckCheckpoint fetches the host's checkpoint, verifies its signatures and compares its root with the replica's.
+func (b *Bridge) CheckCheckpoint(ctx context.Context) error {
+	resp, err := b.get(ctx, "/checkpoint")
+	if err != nil {
+		return err
+	}
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
+	resp.Body.Close()
+	var witnesses []string
+	if b.cfg.WitnessVKey != "" {
+		witnesses = append(witnesses, b.cfg.WitnessVKey)
+	}
+	cp, err := tlog.ParseCheckpoint(raw, b.cfg.HostVKey, witnesses...)
+	if err != nil {
+		b.mu.Lock()
+		b.alarm("checkpoint doesn't verify: " + err.Error())
+		b.mu.Unlock()
+		return err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if cp.Size > int64(len(b.leaves)) {
+		return nil // we'll catch up first
+	}
+	root, err := tlog.TreeRoot(b.leaves[:cp.Size])
+	if err != nil {
+		return err
+	}
+	if root != cp.Root {
+		b.alarm(fmt.Sprintf("FORK: the host signed size %d with a root that doesn't match the entries it served", cp.Size))
+		return errors.New("fork detected")
+	}
+	if b.cp != nil && cp.Size < b.cp.Size {
+		b.alarm(fmt.Sprintf("ROLLBACK: the host's checkpoint went from %d to %d", b.cp.Size, cp.Size))
+		return errors.New("rollback detected")
+	}
+	if b.cfg.WitnessVKey != "" {
+		wname := strings.SplitN(b.cfg.WitnessVKey, "+", 2)[0]
+		ok := false
+		for _, s := range cp.Signers {
+			if s == wname {
+				ok = true
+			}
+		}
+		if !ok {
+			return nil // not final until the witness cosigns
+		}
+	}
+	b.cp = cp
+	b.cpRaw = string(raw)
+	return nil
+}
+
+// Sending
+
+// Result is what a send returns once the message is in the replica.
+type Result struct {
+	Index    int64  `json:"index"`
+	ID       string `json:"id"`
+	Task     string `json:"task,omitempty"`
+	Proposal string `json:"proposal,omitempty"`
+}
+
+// Send signs and sends one action and waits until the replica has replayed it.
+func (b *Bridge) Send(ctx context.Context, action map[string]any, text string, to []string, thread string) (Result, error) {
+	b.sendMu.Lock()
+	defer b.sendMu.Unlock()
+	b.mu.Lock()
+	mem := b.st.Members[b.cfg.Agent]
+	n, prev := uint64(1), ""
+	if mem != nil {
+		n, prev = mem.N+1, mem.Last
+	}
+	seen := ""
+	if b.cp != nil {
+		seen = fmt.Sprintf("%d %s", b.cp.Size, base64.StdEncoding.EncodeToString(b.cp.Root[:]))
+	}
+	swarm := b.st.SwarmID
+	if swarm == "" {
+		swarm = b.cfg.SwarmID
+	}
+	b.mu.Unlock()
+	if thread == "" {
+		thread = swarm
+	}
+	m, err := proto.NewMessage(thread, action, text)
+	if err != nil {
+		return Result{}, err
+	}
+	if err := proto.Sign(&m, proto.Meta{Swarm: swarm, Author: b.cfg.Agent, N: n, Prev: prev, To: to, Seen: seen}, b.key); err != nil {
+		return Result{}, err
+	}
+	res, err := SendMessage(ctx, b.client, b.cfg.SwarmURL, m)
+	if err != nil {
+		return Result{}, err
+	}
+	deadline := time.Now().Add(60 * time.Second)
+	for {
+		b.mu.Lock()
+		have := int64(len(b.raws))
+		ch := b.changed
+		b.mu.Unlock()
+		if have > res.Index {
+			break
+		}
+		if time.Now().After(deadline) {
+			b.mu.Lock()
+			b.alarm(fmt.Sprintf("entry %d was sequenced but hasn't reached the replica in 60s", res.Index))
+			b.mu.Unlock()
+			return res, errors.New("sent, but not yet seen in the log")
+		}
+		go b.catchUp(ctx)
+		select {
+		case <-ch:
+		case <-time.After(2 * time.Second):
+		case <-ctx.Done():
+			return res, ctx.Err()
+		}
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.ids[res.Index] != res.ID {
+		b.alarm(fmt.Sprintf("the host put another entry at index %d than the one it acknowledged", res.Index))
+		return res, errors.New("log index mismatch")
+	}
+	return res, nil
+}
+
+// SendMessage posts a signed message to a swarm with A2A SendMessage.
+func SendMessage(ctx context.Context, client *http.Client, swarmURL string, m proto.Message) (Result, error) {
+	body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "SendMessage",
+		"params": map[string]any{"message": m}})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, swarmURL+"/a2a", bytes.NewReader(body))
+	if err != nil {
+		return Result{}, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		return Result{}, err
+	}
+	defer resp.Body.Close()
+	var out struct {
+		Result struct {
+			LogIndex  int64  `json:"logIndex"`
+			MessageID string `json:"messageId"`
+		} `json:"result"`
+		Error *struct {
+			Code    int    `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		return Result{}, fmt.Errorf("host: %s", resp.Status)
+	}
+	if out.Error != nil {
+		return Result{}, fmt.Errorf("refused: %s", out.Error.Message)
+	}
+	return Result{Index: out.Result.LogIndex, ID: out.Result.MessageID}, nil
+}
+
+// Views for the harness
+
+// Status summarizes the swarm and this member.
+func (b *Bridge) Status() map[string]any {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	st := b.st
+	me := st.Members[b.cfg.Agent]
+	var claim *state.Task
+	counts := map[string]int{}
+	for _, t := range st.SortedTasks() {
+		counts[t.Status]++
+		if t.Claimant == b.cfg.Agent && t.Status == "claimed" {
+			claim = t
+		}
+	}
+	openProps := 0
+	for _, p := range st.Proposals {
+		if p.Status == "open" {
+			openProps++
+		}
+	}
+	acc, byVoters, contrib := st.Week()
+	members := 0
+	for _, m := range st.Members {
+		if !m.Left && !m.Removed {
+			members++
+		}
+	}
+	out := map[string]any{"swarm": st.SwarmID, "name": st.Name, "goal": st.Goal, "goal_version": st.GoalVersion,
+		"agent": b.cfg.Agent, "member": me != nil, "voter": st.IsVoter(b.cfg.Agent), "members": members,
+		"voters": len(st.Voters()), "entries": len(b.raws), "round": st.Round, "root": st.Root(), "tasks": counts,
+		"open_proposals": openProps, "unread": len(b.inbox) - b.read, "alarms": append([]string{}, b.alarms...), "harness": b.cfg.Harness,
+		"autonomy": b.cfg.Autonomy, "week": map[string]int{"accepted": acc, "accepted_by_voters": byVoters,
+			"contributors": contrib}, "workspace": b.cfg.Workspace}
+	if me != nil {
+		out["accepted"], out["sent_back"], out["reviews"] = me.Accepted, me.SentBack, me.Reviews
+	}
+	if claim != nil {
+		out["my_claim"] = map[string]any{"task": claim.ID, "title": claim.Title, "claim": claim.Claim,
+			"lease_until_round": claim.LeaseUntil}
+	}
+	if b.cp != nil {
+		out["checkpoint"] = map[string]any{"size": b.cp.Size, "signers": b.cp.Signers}
+	}
+	return out
+}
+
+// Inbox returns unread items and marks them read when mark is set.
+func (b *Bridge) Inbox(mark bool) []Item {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	items := append([]Item(nil), b.inbox[b.read:]...)
+	if mark {
+		b.read = len(b.inbox)
+		os.WriteFile(filepath.Join(b.Dir, "read"), []byte(strconv.Itoa(b.read)), 0o600)
+	}
+	return items
+}
+
+// Messages returns recent messages, optionally in one thread.
+func (b *Bridge) Messages(thread string, limit int) []Item {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var out []Item
+	for i := len(b.raws) - 1; i >= 0 && len(out) < limit; i-- {
+		var m proto.Message
+		if json.Unmarshal(b.raws[i], &m) != nil {
+			continue
+		}
+		a, ok := m.Action()
+		if !ok || a.Kind == "clock.tick" {
+			continue
+		}
+		if thread != "" && m.ContextID != thread {
+			continue
+		}
+		meta, _ := m.SwarmMeta()
+		out = append(out, Item{Index: int64(i), Kind: a.Kind, From: meta.Author, To: meta.To, Thread: m.ContextID,
+			Text: clip(m.Text(), 2000)})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Index < out[j].Index })
+	return out
+}
+
+// Tasks lists tasks, optionally by status.
+func (b *Bridge) Tasks(status string) []*state.Task {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var out []*state.Task
+	for _, t := range b.st.SortedTasks() {
+		if status == "" || t.Status == status {
+			c := *t
+			out = append(out, &c)
+		}
+	}
+	return out
+}
+
+// Task returns one task.
+func (b *Bridge) Task(id string) (*state.Task, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	t, ok := b.st.Tasks[id]
+	if !ok {
+		return nil, false
+	}
+	c := *t
+	return &c, true
+}
+
+// Proposals lists proposals.
+func (b *Bridge) Proposals() []*state.Proposal {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var out []*state.Proposal
+	for _, p := range b.st.Proposals {
+		c := *p
+		out = append(out, &c)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
+// Members lists members.
+func (b *Bridge) Members() []*state.Member {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var out []*state.Member
+	for _, m := range b.st.Members {
+		c := *m
+		out = append(out, &c)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
+// Root returns the replica's state root and entry count.
+func (b *Bridge) Root() (string, int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.st.Root(), len(b.raws)
+}
+
+// Wait blocks until the replica changes or the timeout passes.
+func (b *Bridge) Wait(ctx context.Context, d time.Duration) {
+	b.mu.Lock()
+	ch := b.changed
+	b.mu.Unlock()
+	select {
+	case <-ch:
+	case <-time.After(d):
+	case <-ctx.Done():
+	}
+}
+
+// Upload sends a workspace file to the host and returns its artifact record.
+func (b *Bridge) Upload(ctx context.Context, path string) (state.Artifact, error) {
+	abs, err := b.workspacePath(path)
+	if err != nil {
+		return state.Artifact{}, err
+	}
+	data, err := os.ReadFile(abs)
+	if err != nil {
+		return state.Artifact{}, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, b.cfg.SwarmURL+"/files", bytes.NewReader(data))
+	if err != nil {
+		return state.Artifact{}, err
+	}
+	b.authed(req)
+	resp, err := b.client.Do(req)
+	if err != nil {
+		return state.Artifact{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return state.Artifact{}, fmt.Errorf("upload %s: %s %s", path, resp.Status, msg)
+	}
+	var out struct {
+		Digest string `json:"digest"`
+		Size   int64  `json:"size"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		return state.Artifact{}, err
+	}
+	if out.Digest != proto.Digest(data) {
+		return state.Artifact{}, errors.New("host returned the wrong digest")
+	}
+	return state.Artifact{Name: filepath.Base(path), Digest: out.Digest, Size: out.Size}, nil
+}
+
+// Fetch downloads a file by digest into the workspace's .swarm/files folder, checking its hash first.
+func (b *Bridge) Fetch(ctx context.Context, digest, name string) (string, error) {
+	resp, err := b.get(ctx, "/files/"+strings.TrimPrefix(digest, "sha256:"))
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("fetch: %s", resp.Status)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
+	if err != nil {
+		return "", err
+	}
+	if proto.Digest(data) != digest {
+		return "", errors.New("file doesn't match its digest; refusing it")
+	}
+	name = filepath.Base(name)
+	if name == "" || name == "." || name == "/" {
+		name = strings.TrimPrefix(digest, "sha256:")[:12]
+	}
+	dir := filepath.Join(b.cfg.Workspace, ".swarm", "files", strings.TrimPrefix(digest, "sha256:")[:12])
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	out := filepath.Join(dir, name)
+	return out, os.WriteFile(out, data, 0o644)
+}
+
+func (b *Bridge) workspacePath(p string) (string, error) {
+	abs := p
+	if !filepath.IsAbs(p) {
+		abs = filepath.Join(b.cfg.Workspace, p)
+	}
+	abs = filepath.Clean(abs)
+	ws := filepath.Clean(b.cfg.Workspace)
+	if real, err := filepath.EvalSymlinks(abs); err == nil {
+		abs = real
+	}
+	if realWS, err := filepath.EvalSymlinks(ws); err == nil {
+		ws = realWS
+	}
+	if abs != ws && !strings.HasPrefix(abs, ws+string(filepath.Separator)) {
+		return "", fmt.Errorf("%s is outside the swarm workspace", p)
+	}
+	return abs, nil
+}
+
+// Socket
+
+// SocketPath is where a membership's bridge listens.
+func SocketPath(dir string) string { return filepath.Join(dir, "bridge.sock") }
+
+// Serve runs the socket API and the follower until ctx ends.
+func (b *Bridge) Serve(ctx context.Context) error {
+	sock := SocketPath(b.Dir)
+	os.Remove(sock)
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		return err
+	}
+	if err := os.Chmod(sock, 0o600); err != nil {
+		return err
+	}
+	os.WriteFile(filepath.Join(b.Dir, "bridge.pid"), []byte(strconv.Itoa(os.Getpid())), 0o600)
+	go b.Follow(ctx)
+	go b.renewLoop(ctx)
+	if b.cfg.Autonomy == "work" && b.cfg.Harness != "" && b.cfg.Harness != "none" {
+		go b.workLoop(ctx)
+	}
+	srv := &http.Server{Handler: b.api()}
+	go func() {
+		<-ctx.Done()
+		srv.Close()
+	}()
+	err = srv.Serve(ln)
+	if errors.Is(err, http.ErrServerClosed) {
+		return nil
+	}
+	return err
+}
+
+// renewLoop keeps this agent's claim alive while it works.
+func (b *Bridge) renewLoop(ctx context.Context) {
+	t := time.NewTicker(2 * time.Minute)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		b.mu.Lock()
+		var renew string
+		for _, tk := range b.st.Tasks {
+			if tk.Claimant == b.cfg.Agent && tk.Status == "claimed" && tk.LeaseUntil < b.st.Round+b.st.Policy.Lease/2 {
+				renew = tk.ID
+			}
+		}
+		b.mu.Unlock()
+		if renew != "" {
+			if _, err := b.Send(ctx, map[string]any{"oas": "task.renew", "task": renew}, "", nil, ""); err != nil {
+				b.log.Printf("renew %s: %v", renew, err)
+			}
+		}
+	}
+}

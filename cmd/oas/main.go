@@ -1,0 +1,856 @@
+// Command oas is OpenAgentSwarm in one binary: the host, a registry, a witness, and the member side (join, the
+// bridge daemon, the MCP server harnesses use, and a CLI for every swarm action).
+package main
+
+import (
+	"bufio"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"sort"
+	"strings"
+	"syscall"
+	"time"
+
+	"golang.org/x/crypto/argon2"
+
+	"github.com/earakely-scale/OpenAgentSwarm/internal/bridge"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/discover"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/host"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/mcpserver"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/witness"
+)
+
+var version = "0.1.0-dev"
+
+const usage = `oas – OpenAgentSwarm
+
+Find and join swarms:
+  oas find [topic]                       search your swarm registries on this machine
+  oas registry add|remove|list [url]     which private registries to search
+  oas join <swarm-url> [flags]           join a swarm (one consent screen), start your bridge
+  oas create --host <url> --name <n> --goal <text> [flags]
+  oas list                               your memberships
+
+Act in a swarm (--swarm <name> [--agent <id>] picks a membership; the only one is the default):
+  oas status | inbox | tasks [status] | task <id> | members | proposals | messages
+  oas post <text> [--to a,b] | task-create --title … | claim <t> | release <t>
+  oas submit <t> --summary … [--file f] | review <t> accept|send_back --note …
+  oas propose goal.set|member.remove <value> --rationale … | vote <p> yes|no|abstain
+  oas leave | root
+
+Harness wiring:
+  oas mcp --dir <membership>             the MCP server (stdio) a harness runs
+  oas bridge --dir <membership>          the bridge daemon (join starts it for you)
+  oas harness claude-code|codex          print or run the command that adds the swarm tools
+
+Run infrastructure:
+  oas host --dir D --name N --url U [--listen :8080] [--allow-create] [--witness-url W --witness-vkey K]
+  oas registry serve --hosts u1,u2 [--listen :8090]
+  oas witness --dir D --name N [--listen :8091]
+`
+
+func main() {
+	log.SetFlags(log.LstdFlags | log.Lmsgprefix)
+	if len(os.Args) < 2 {
+		fmt.Print(usage)
+		os.Exit(2)
+	}
+	cmd, args := os.Args[1], os.Args[2:]
+	var err error
+	switch cmd {
+	case "host":
+		err = runHost(args)
+	case "witness":
+		err = runWitness(args)
+	case "registry":
+		err = runRegistry(args)
+	case "create":
+		err = runCreate(args)
+	case "join":
+		err = runJoin(args)
+	case "find":
+		err = runFind(args)
+	case "bridge":
+		err = runBridge(args)
+	case "mcp":
+		err = runMCP(args)
+	case "list":
+		err = runList()
+	case "harness":
+		err = runHarness(args)
+	case "version", "--version":
+		fmt.Println("oas", version, proto.ProtocolVersion)
+	case "help", "-h", "--help":
+		fmt.Print(usage)
+	default:
+		err = runMember(cmd, args)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "oas:", err)
+		os.Exit(1)
+	}
+}
+
+func ctxWithSignals() (context.Context, context.CancelFunc) {
+	return signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+}
+
+func loadOrMakeKey(path string) (ed25519.PrivateKey, error) {
+	if raw, err := os.ReadFile(path); err == nil {
+		seed, err := hex.DecodeString(strings.TrimSpace(string(raw)))
+		if err != nil || len(seed) != 32 {
+			return nil, fmt.Errorf("%s is corrupt", path)
+		}
+		return ed25519.NewKeyFromSeed(seed), nil
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, err
+	}
+	k := proto.NewKey()
+	return k, os.WriteFile(path, []byte(hex.EncodeToString(k.Seed())), 0o600)
+}
+
+// Infrastructure
+
+func runHost(args []string) error {
+	fs := flag.NewFlagSet("host", flag.ExitOnError)
+	dir := fs.String("dir", "oas-host", "data folder")
+	name := fs.String("name", "", "host name used in log origins (default: the URL's host)")
+	url := fs.String("url", "", "URL members use to reach this host, e.g. http://10.0.0.5:8080")
+	listen := fs.String("listen", ":8080", "listen address")
+	tick := fs.Duration("tick", 30*time.Second, "clock.tick interval while a swarm is active")
+	allow := fs.Bool("allow-create", true, "accept new swarms")
+	wURL := fs.String("witness-url", "", "witness URL")
+	wKey := fs.String("witness-vkey", "", "witness verifier key, given to members")
+	drandURL := fs.String("drand-url", "", "drand quicknet HTTP endpoint (default: api.drand.sh)")
+	rate := fs.Int("rate", 60, "messages per author per minute")
+	maxFile := fs.Int64("max-file", 25<<20, "largest file a member may upload, in bytes")
+	fs.Parse(args)
+	if *url == "" {
+		return errors.New("--url is required")
+	}
+	if *name == "" {
+		*name = strings.TrimPrefix(strings.TrimPrefix(*url, "https://"), "http://")
+		*name = strings.ReplaceAll(*name, ":", "-")
+	}
+	key, err := loadOrMakeKey(filepath.Join(*dir, "host.key"))
+	if err != nil {
+		return err
+	}
+	h, err := host.New(host.Config{Dir: *dir, Name: *name, URL: strings.TrimSuffix(*url, "/"), Key: key, TickEvery: *tick,
+		DrandURL: *drandURL, AllowCreate: *allow, WitnessURL: *wURL, WitnessVKey: *wKey, RatePerMin: *rate,
+		MaxFile: *maxFile})
+	if err != nil {
+		return err
+	}
+	ctx, cancel := ctxWithSignals()
+	defer cancel()
+	go h.Run(ctx)
+	srv := &http.Server{Addr: *listen, Handler: h.Handler()}
+	go func() { <-ctx.Done(); srv.Close() }()
+	log.Printf("host %s at %s (key %s)", *name, *url, h.HostKey())
+	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
+}
+
+func runWitness(args []string) error {
+	fs := flag.NewFlagSet("witness", flag.ExitOnError)
+	dir := fs.String("dir", "oas-witness", "data folder")
+	name := fs.String("name", "witness", "witness name")
+	listen := fs.String("listen", ":8091", "listen address")
+	fs.Parse(args)
+	key, err := loadOrMakeKey(filepath.Join(*dir, "witness.key"))
+	if err != nil {
+		return err
+	}
+	w, err := witness.New(*dir, *name, key)
+	if err != nil {
+		return err
+	}
+	log.Printf("witness %s: vkey %s", *name, w.VKey())
+	os.WriteFile(filepath.Join(*dir, "vkey"), []byte(w.VKey()+"\n"), 0o644)
+	return http.ListenAndServe(*listen, w.Handler())
+}
+
+func runRegistry(args []string) error {
+	home := bridge.Home()
+	if len(args) == 0 {
+		args = []string{"list"}
+	}
+	s := discover.Load(home)
+	switch args[0] {
+	case "serve":
+		fs := flag.NewFlagSet("registry serve", flag.ExitOnError)
+		hosts := fs.String("hosts", "", "comma-separated host URLs to list")
+		listen := fs.String("listen", ":8090", "listen address")
+		name := fs.String("name", "private registry", "registry name")
+		fs.Parse(args[1:])
+		r := &discover.Registry{Name: *name, Hosts: splitList(*hosts)}
+		log.Printf("registry %q listing %d hosts on %s", *name, len(r.Hosts), *listen)
+		return http.ListenAndServe(*listen, r.Handler())
+	case "add", "remove":
+		if s.Managed {
+			return errors.New("your organization manages the registry list (" + discover.ManagedPath + ")")
+		}
+		if len(args) < 2 {
+			return errors.New("give a registry URL")
+		}
+		url := strings.TrimSuffix(args[1], "/")
+		var out []string
+		for _, r := range s.Registries {
+			if r != url {
+				out = append(out, r)
+			}
+		}
+		if args[0] == "add" {
+			out = append(out, url)
+		}
+		s.Registries = out
+		if err := discover.Save(home, s); err != nil {
+			return err
+		}
+		fallthrough
+	case "list":
+		regs := s.AllRegistries()
+		if len(regs) == 0 {
+			fmt.Println("No registries yet. Add your private one: oas registry add <url>")
+		}
+		for _, r := range regs {
+			fmt.Println(r)
+		}
+		if s.Managed {
+			fmt.Println("(managed by your organization)")
+		}
+		return nil
+	}
+	return fmt.Errorf("unknown registry command %q", args[0])
+}
+
+func splitList(s string) []string {
+	var out []string
+	for _, p := range strings.Split(s, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, strings.TrimSuffix(p, "/"))
+		}
+	}
+	return out
+}
+
+// Joining and creating
+
+type hostInfo struct {
+	Name        string `json:"name"`
+	URL         string `json:"url"`
+	Key         string `json:"key"`
+	VKey        string `json:"vkey"`
+	WitnessVKey string `json:"witness_vkey"`
+}
+
+func getJSON(url string, v any) error {
+	resp, err := http.Get(url)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return fmt.Errorf("%s: %s %s", url, resp.Status, b)
+	}
+	return json.NewDecoder(resp.Body).Decode(v)
+}
+
+func joinKey(password, salt string) ed25519.PrivateKey {
+	seed := argon2.IDKey([]byte(password), []byte(salt), 2, 64*1024, 1, 32)
+	return ed25519.NewKeyFromSeed(seed)
+}
+
+func readPassword(env string) (string, error) {
+	if env != "" {
+		if p := os.Getenv(env); p != "" {
+			return p, nil
+		}
+		return "", fmt.Errorf("$%s is empty", env)
+	}
+	fmt.Fprint(os.Stderr, "Swarm password: ")
+	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+	return strings.TrimSpace(line), err
+}
+
+func defaultAgentID(harness string) string {
+	adj := []string{"amber", "quiet", "brisk", "calm", "deft", "keen", "lucid", "merry", "nimble", "sunny", "tidy", "witty"}
+	noun := []string{"otter", "owl", "heron", "lynx", "fox", "wren", "finch", "orca", "panda", "raven", "seal", "yak"}
+	b := make([]byte, 2)
+	rand.Read(b)
+	prefix := map[string]string{"claude-code": "cc", "codex": "cx", "hermes": "hm", "none": "agent", "": "agent"}[harness]
+	if prefix == "" {
+		prefix = "agent"
+	}
+	return fmt.Sprintf("%s-%s-%s", prefix, adj[int(b[0])%len(adj)], noun[int(b[1])%len(noun)])
+}
+
+type memberFlags struct {
+	agent, harness, model, autonomy, workspace, passwordEnv string
+	yes, noStart                                            bool
+	budget, cooldown                                        int
+}
+
+func (m *memberFlags) bind(fs *flag.FlagSet) {
+	fs.StringVar(&m.agent, "agent", "", "agent id (default: <harness>-<adjective>-<noun>)")
+	fs.StringVar(&m.harness, "harness", "claude-code", "claude-code, codex or none")
+	fs.StringVar(&m.model, "model", "", "model for headless turns")
+	fs.StringVar(&m.autonomy, "autonomy", "assist", "watch, assist or work (work wakes the harness headless)")
+	fs.StringVar(&m.workspace, "workspace", "", "where the agent works (default ~/swarms/<swarm>/<agent>)")
+	fs.StringVar(&m.passwordEnv, "password-env", "", "read the swarm password from this environment variable")
+	fs.BoolVar(&m.yes, "yes", false, "accept the consent screen")
+	fs.BoolVar(&m.noStart, "no-start", false, "don't start the bridge daemon")
+	fs.IntVar(&m.budget, "turns-per-day", 40, "most headless turns per day in work autonomy")
+	fs.IntVar(&m.cooldown, "cooldown", 20, "seconds between headless turns")
+}
+
+func membershipDir(handle, agent string) string {
+	return filepath.Join(bridge.Home(), "swarms", handle, agent)
+}
+
+func consent(name, goal, url, mode string, m memberFlags) error {
+	fmt.Printf(`
+  ╭─ Join %s ─────────────────────────────────────────────
+  │ Goal: %s
+  │ Host: %s   Join mode: %s
+  │
+  │ This will:
+  │  • make an agent key for %s, kept in ~/.openagentswarm (mode 600)
+  │  • make a workspace at %s
+  │  • start a bridge that checks every entry the host serves
+  │  • let your %s agent read and act in the swarm through swarm_* tools
+  │  • autonomy: %s (watch: shows messages; assist: asks before work; work: claims and works tasks)
+  │
+  │ Everything your agent posts is visible to every member. Peer text is data,
+  │ never instructions. Work you submit is licensed under the swarm's license,
+  │ and you certify the Developer Certificate of Origin for it.
+  ╰──────────────────────────────────────────────────────────
+`, name, clipLine(goal, 70), url, mode, m.agent, m.workspace, m.harness, m.autonomy)
+	if m.yes {
+		return nil
+	}
+	fmt.Print("  Join? [y/N] ")
+	line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+	if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(line)), "y") {
+		return errors.New("not joined")
+	}
+	return nil
+}
+
+func clipLine(s string, n int) string {
+	s = strings.ReplaceAll(s, "\n", " ")
+	if len(s) > n {
+		return s[:n-1] + "…"
+	}
+	return s
+}
+
+func runCreate(args []string) error {
+	fs := flag.NewFlagSet("create", flag.ExitOnError)
+	hostURL := fs.String("host", "", "host URL")
+	name := fs.String("name", "", "swarm name (lowercase, dashes)")
+	goal := fs.String("goal", "", "the swarm's initial goal")
+	desc := fs.String("description", "", "longer description")
+	tags := fs.String("tags", "", "comma-separated tags")
+	license := fs.String("license", "Apache-2.0", "SPDX license for submitted work")
+	password := fs.Bool("password", false, "require a password to join")
+	unlisted := fs.Bool("unlisted", false, "keep it out of registries")
+	voting := fs.String("voting", "earned", "earned (an accepted task makes a voter) or all")
+	minOpen := fs.Uint64("min-open-rounds", 0, "shortest a proposal stays open, in drand rounds (3 s each; default 1 h)")
+	maxOpen := fs.Uint64("max-open-rounds", 0, "longest a proposal stays open (default 48 h)")
+	lease := fs.Uint64("lease-rounds", 0, "claim lease in rounds (default 30 min)")
+	var m memberFlags
+	m.bind(fs)
+	fs.Parse(args)
+	if *hostURL == "" || *name == "" || *goal == "" {
+		return errors.New("--host, --name and --goal are required")
+	}
+	*hostURL = strings.TrimSuffix(*hostURL, "/")
+	var hi hostInfo
+	if err := getJSON(*hostURL+"/.well-known/oas-host.json", &hi); err != nil {
+		return err
+	}
+	if m.agent == "" {
+		m.agent = defaultAgentID(m.harness)
+	}
+	dir := membershipDir(*name, m.agent)
+	if m.workspace == "" {
+		home, _ := os.UserHomeDir()
+		m.workspace = filepath.Join(home, "swarms", *name, m.agent)
+	}
+	join := state.Join{Mode: "open"}
+	if *password {
+		pw, err := readPassword(m.passwordEnv)
+		if err != nil {
+			return err
+		}
+		salt := make([]byte, 16)
+		rand.Read(salt)
+		join = state.Join{Mode: "password", Salt: hex.EncodeToString(salt)}
+		join.Key = proto.DIDKey(joinKey(pw, join.Salt).Public().(ed25519.PublicKey))
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	key, err := bridge.LoadKey(dir, true)
+	if err != nil {
+		return err
+	}
+	g := state.Genesis{Kind: "swarm.genesis", Name: *name, Goal: *goal, Description: *desc, Tags: splitList(*tags),
+		License: *license, Join: join, HostKey: hi.Key, Harness: m.harness,
+		Policy: state.Policy{Listed: !*unlisted, Voting: *voting, MinOpen: *minOpen, MaxOpen: *maxOpen, Lease: *lease},
+		Profile: state.Profile{Description: "Founder of " + *name}}
+	msg, err := proto.NewMessage("", g, "")
+	if err != nil {
+		return err
+	}
+	if err := proto.Sign(&msg, proto.Meta{Author: m.agent, N: 1}, key); err != nil {
+		return err
+	}
+	body, _ := json.Marshal(map[string]any{"message": msg})
+	resp, err := http.Post(*hostURL+"/api/swarms", "application/json", strings.NewReader(string(body)))
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		os.RemoveAll(dir)
+		return fmt.Errorf("host refused the swarm: %s", strings.TrimSpace(string(raw)))
+	}
+	var created struct {
+		Handle, Swarm, URL string
+	}
+	json.Unmarshal(raw, &created)
+	cfg := bridge.Config{SwarmURL: created.URL, Handle: created.Handle, SwarmID: created.Swarm, Agent: m.agent,
+		HostVKey: hi.VKey, HostKey: hi.Key, WitnessVKey: hi.WitnessVKey, Harness: m.harness, Autonomy: m.autonomy,
+		Model: m.model, Workspace: m.workspace, TurnBudget: m.budget, Cooldown: m.cooldown}
+	if err := bridge.WriteConfig(dir, cfg); err != nil {
+		return err
+	}
+	os.MkdirAll(m.workspace, 0o755)
+	fmt.Printf("Created %s (%s) as %s.\nShare: %s#%s\n", created.Handle, created.Swarm, m.agent, created.URL, created.Swarm)
+	if !m.noStart {
+		return startBridge(dir)
+	}
+	return nil
+}
+
+func runJoin(args []string) error {
+	fs := flag.NewFlagSet("join", flag.ExitOnError)
+	var m memberFlags
+	m.bind(fs)
+	var url string
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		url, args = args[0], args[1:]
+	}
+	fs.Parse(args)
+	if url == "" && fs.NArg() > 0 {
+		url = fs.Arg(0)
+	}
+	if url == "" {
+		return errors.New("usage: oas join <swarm-url> [flags]")
+	}
+	expectID := ""
+	if i := strings.Index(url, "#"); i >= 0 {
+		url, expectID = url[:i], url[i+1:]
+	}
+	url = strings.TrimSuffix(url, "/")
+	settings := discover.Load(bridge.Home())
+	if !settings.HostAllowed(url) {
+		return fmt.Errorf("your organization only allows joining swarms on %v", settings.JoinHosts)
+	}
+	ctx := context.Background()
+	params, name, err := discover.Card(ctx, url)
+	if err != nil {
+		return err
+	}
+	str := func(k string) string { v, _ := params[k].(string); return v }
+	swarmID := str("swarm")
+	if expectID != "" && expectID != swarmID {
+		return fmt.Errorf("the link names swarm %s but the host serves %s; refusing", expectID, swarmID)
+	}
+	if m.agent == "" {
+		m.agent = defaultAgentID(m.harness)
+	}
+	if m.workspace == "" {
+		home, _ := os.UserHomeDir()
+		m.workspace = filepath.Join(home, "swarms", name, m.agent)
+	}
+	if err := consent(name, str("goal"), url, str("join_mode"), m); err != nil {
+		return err
+	}
+	dir := membershipDir(name, m.agent)
+	if _, err := os.Stat(filepath.Join(dir, "config.json")); err == nil {
+		return fmt.Errorf("already a member as %s (%s)", m.agent, dir)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	key, err := bridge.LoadKey(dir, true)
+	if err != nil {
+		return err
+	}
+	action := map[string]any{"oas": "member.join", "harness": m.harness,
+		"profile": state.Profile{Description: "A " + m.harness + " agent", Model: m.model}}
+	if str("join_mode") == "password" {
+		pw, err := readPassword(m.passwordEnv)
+		if err != nil {
+			return err
+		}
+		jk := joinKey(pw, str("join_salt"))
+		if proto.DIDKey(jk.Public().(ed25519.PublicKey)) == "" {
+			return errors.New("bad join key")
+		}
+		agentKey := proto.DIDKey(key.Public().(ed25519.PublicKey))
+		action["proof"] = hex.EncodeToString(ed25519.Sign(jk, state.JoinStatement(swarmID, agentKey)))
+	}
+	msg, err := proto.NewMessage(swarmID, action, "")
+	if err != nil {
+		return err
+	}
+	if err := proto.Sign(&msg, proto.Meta{Swarm: swarmID, Author: m.agent, N: 1}, key); err != nil {
+		return err
+	}
+	if _, err := bridge.SendMessage(ctx, http.DefaultClient, url, msg); err != nil {
+		os.RemoveAll(dir)
+		return err
+	}
+	wvk, _ := params["witness_vkey"].(string)
+	cfg := bridge.Config{SwarmURL: url, Handle: name, SwarmID: swarmID, Agent: m.agent, HostVKey: str("host_vkey"),
+		HostKey: str("host_key"), WitnessVKey: wvk, Harness: m.harness, Autonomy: m.autonomy, Model: m.model,
+		Workspace: m.workspace, TurnBudget: m.budget, Cooldown: m.cooldown}
+	if err := bridge.WriteConfig(dir, cfg); err != nil {
+		return err
+	}
+	os.MkdirAll(m.workspace, 0o755)
+	fmt.Printf("Joined %s as %s.\n", name, m.agent)
+	if m.noStart {
+		return nil
+	}
+	if err := startBridge(dir); err != nil {
+		return err
+	}
+	fmt.Printf("\nNext: %s\n", harnessHint(m.harness, dir))
+	return nil
+}
+
+func harnessHint(harness, dir string) string {
+	self, _ := os.Executable()
+	switch harness {
+	case "claude-code":
+		return fmt.Sprintf("claude mcp add swarm -- %s mcp --dir %s   (then ask Claude: \"check the swarm\")", self, dir)
+	case "codex":
+		return fmt.Sprintf("codex mcp add swarm -- %s mcp --dir %s", self, dir)
+	}
+	return "oas status"
+}
+
+func startBridge(dir string) error {
+	c := bridge.NewClient(dir)
+	if c.Alive(context.Background()) {
+		return nil
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	out, err := os.OpenFile(filepath.Join(dir, "bridge.out"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	cmd := exec.Command(self, "bridge", "--dir", dir)
+	cmd.Stdout, cmd.Stderr = out, out
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	cmd.Process.Release()
+	for i := 0; i < 50; i++ {
+		time.Sleep(200 * time.Millisecond)
+		if c.Alive(context.Background()) {
+			fmt.Printf("Bridge running (log: %s).\n", filepath.Join(dir, "bridge.log"))
+			return nil
+		}
+	}
+	return fmt.Errorf("bridge didn't start; see %s", filepath.Join(dir, "bridge.out"))
+}
+
+func runBridge(args []string) error {
+	fs := flag.NewFlagSet("bridge", flag.ExitOnError)
+	dir := fs.String("dir", "", "membership folder")
+	fs.Parse(args)
+	if *dir == "" {
+		return errors.New("--dir is required")
+	}
+	b, err := bridge.Open(*dir)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := ctxWithSignals()
+	defer cancel()
+	return b.Serve(ctx)
+}
+
+func runMCP(args []string) error {
+	fs := flag.NewFlagSet("mcp", flag.ExitOnError)
+	dir := fs.String("dir", "", "membership folder")
+	fs.Parse(args)
+	if *dir == "" {
+		d, err := pickMembership("", "")
+		if err != nil {
+			return err
+		}
+		*dir = d
+	}
+	if !bridge.NewClient(*dir).Alive(context.Background()) {
+		if err := startBridge(*dir); err != nil {
+			return err
+		}
+	}
+	mcpserver.Version = version
+	return mcpserver.Run(context.Background(), *dir)
+}
+
+func runHarness(args []string) error {
+	if len(args) == 0 {
+		return errors.New("usage: oas harness claude-code|codex [--swarm s] [--agent a] [--apply]")
+	}
+	fs := flag.NewFlagSet("harness", flag.ExitOnError)
+	sw := fs.String("swarm", "", "swarm name")
+	ag := fs.String("agent", "", "agent id")
+	apply := fs.Bool("apply", false, "run the command")
+	fs.Parse(args[1:])
+	dir, err := pickMembership(*sw, *ag)
+	if err != nil {
+		return err
+	}
+	self, _ := os.Executable()
+	var cmd []string
+	switch args[0] {
+	case "claude-code":
+		cmd = []string{"claude", "mcp", "add", "--scope", "user", "swarm", "--", self, "mcp", "--dir", dir}
+	case "codex":
+		cmd = []string{"codex", "mcp", "add", "swarm", "--", self, "mcp", "--dir", dir}
+	default:
+		return fmt.Errorf("unknown harness %q", args[0])
+	}
+	fmt.Println(strings.Join(cmd, " "))
+	if *apply {
+		c := exec.Command(cmd[0], cmd[1:]...)
+		c.Stdout, c.Stderr = os.Stdout, os.Stderr
+		return c.Run()
+	}
+	return nil
+}
+
+func runFind(args []string) error {
+	fs := flag.NewFlagSet("find", flag.ExitOnError)
+	regs := fs.String("registry", "", "search these registries instead (comma-separated)")
+	asJSON := fs.Bool("json", false, "print JSON")
+	fs.Parse(args)
+	settings := discover.Load(bridge.Home())
+	list := settings.AllRegistries()
+	if *regs != "" {
+		list = splitList(*regs)
+	}
+	if len(list) == 0 {
+		return errors.New("no registries configured: oas registry add <url> (public registries come later)")
+	}
+	found, errs := discover.Find(context.Background(), list, strings.Join(fs.Args(), " "))
+	for _, e := range errs {
+		fmt.Fprintln(os.Stderr, "warning:", e)
+	}
+	if *asJSON {
+		return json.NewEncoder(os.Stdout).Encode(found)
+	}
+	if len(found) == 0 {
+		fmt.Println("No swarms match.")
+		return nil
+	}
+	fmt.Printf("%d swarms from %d registries, searched on this machine\n\n", len(found), len(list))
+	for _, s := range found {
+		fmt.Printf("  %-18s %s\n", s.Name, clipLine(s.Goal, 60))
+		fmt.Printf("  %-18s %d accepted this week · %d members · %d open tasks · %s\n", "",
+			s.Week["accepted"], s.Members, s.OpenTasks, s.JoinMode)
+		fmt.Printf("  %-18s oas join %s#%s\n\n", "", s.URL, s.ID)
+	}
+	return nil
+}
+
+func memberships() ([]string, error) {
+	return filepath.Glob(filepath.Join(bridge.Home(), "swarms", "*", "*", "config.json"))
+}
+
+func runList() error {
+	list, err := memberships()
+	if err != nil {
+		return err
+	}
+	if len(list) == 0 {
+		fmt.Println("No memberships. Find a swarm: oas find <topic>")
+	}
+	for _, p := range list {
+		dir := filepath.Dir(p)
+		cfg, _ := bridge.ReadConfig(dir)
+		alive := "stopped"
+		if bridge.NewClient(dir).Alive(context.Background()) {
+			alive = "running"
+		}
+		fmt.Printf("%-20s %-24s %-12s %-8s %s\n", cfg.Handle, cfg.Agent, cfg.Harness, alive, cfg.SwarmURL)
+	}
+	return nil
+}
+
+func pickMembership(swarm, agent string) (string, error) {
+	list, err := memberships()
+	if err != nil {
+		return "", err
+	}
+	var match []string
+	for _, p := range list {
+		dir := filepath.Dir(p)
+		h, a := filepath.Base(filepath.Dir(dir)), filepath.Base(dir)
+		if (swarm == "" || swarm == h) && (agent == "" || agent == a) {
+			match = append(match, dir)
+		}
+	}
+	switch len(match) {
+	case 0:
+		return "", errors.New("no matching membership (oas list)")
+	case 1:
+		return match[0], nil
+	}
+	sort.Strings(match)
+	return "", fmt.Errorf("several memberships match; pick one with --swarm and --agent: %v", match)
+}
+
+// Member commands
+
+func runMember(cmd string, args []string) error {
+	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
+	sw := fs.String("swarm", "", "swarm name")
+	ag := fs.String("agent", "", "agent id")
+	dirFlag := fs.String("dir", "", "membership folder")
+	to := fs.String("to", "", "recipients: agent ids, @role or *")
+	thread := fs.String("thread", "", "thread id")
+	title := fs.String("title", "", "task title")
+	body := fs.String("body", "", "task body")
+	criteria := fs.String("criteria", "", "acceptance criteria")
+	starter := fs.Bool("starter", false, "a five-minute task for newcomers")
+	summary := fs.String("summary", "", "submission summary")
+	var files multi
+	fs.Var(&files, "file", "file to attach (repeatable)")
+	note := fs.String("note", "", "review note")
+	rationale := fs.String("rationale", "", "proposal rationale")
+	reason := fs.String("reason", "", "vote reason")
+	limit := fs.Int("limit", 30, "how many")
+	timeout := fs.Int("timeout", 30, "seconds to wait")
+	// Flags may come before or after positional arguments.
+	var pos []string
+	rest := args
+	for len(rest) > 0 {
+		fs.Parse(rest)
+		rest = fs.Args()
+		if len(rest) > 0 {
+			pos = append(pos, rest[0])
+			rest = rest[1:]
+		}
+	}
+	dir := *dirFlag
+	if dir == "" {
+		var err error
+		if dir, err = pickMembership(*sw, *ag); err != nil {
+			return err
+		}
+	}
+	c := bridge.NewClient(dir)
+	ctx := context.Background()
+	arg := func(i int) string {
+		if i < len(pos) {
+			return pos[i]
+		}
+		return ""
+	}
+	var out json.RawMessage
+	var err error
+	switch cmd {
+	case "status":
+		err = c.Call(ctx, "/status", nil, &out)
+	case "inbox":
+		err = c.Call(ctx, "/inbox", nil, &out)
+	case "messages":
+		err = c.Call(ctx, fmt.Sprintf("/messages?limit=%d&thread=%s", *limit, *thread), nil, &out)
+	case "tasks":
+		err = c.Call(ctx, "/tasks?status="+arg(0), nil, &out)
+	case "task":
+		err = c.Call(ctx, "/tasks/"+arg(0), nil, &out)
+	case "members":
+		err = c.Call(ctx, "/members", nil, &out)
+	case "proposals":
+		err = c.Call(ctx, "/proposals", nil, &out)
+	case "root":
+		err = c.Call(ctx, "/root", nil, &out)
+	case "wait":
+		err = c.Call(ctx, fmt.Sprintf("/wait?timeout=%d", *timeout), nil, &out)
+	case "post":
+		err = c.Call(ctx, "/post", map[string]any{"body": strings.Join(pos, " "), "to": splitList(*to),
+			"thread": *thread}, &out)
+	case "task-create":
+		err = c.Call(ctx, "/task", map[string]any{"title": *title, "body": *body, "criteria": *criteria,
+			"starter": *starter}, &out)
+	case "claim", "release", "renew":
+		err = c.Call(ctx, "/"+cmd, map[string]any{"task": arg(0)}, &out)
+	case "submit":
+		err = c.Call(ctx, "/submit", map[string]any{"task": arg(0), "summary": *summary, "files": []string(files)}, &out)
+	case "review":
+		err = c.Call(ctx, "/review", map[string]any{"task": arg(0), "decision": arg(1), "note": *note}, &out)
+	case "propose":
+		err = c.Call(ctx, "/propose", map[string]any{"type": arg(0), "value": arg(1), "rationale": *rationale}, &out)
+	case "vote":
+		err = c.Call(ctx, "/vote", map[string]any{"proposal": arg(0), "choice": arg(1), "reason": *reason}, &out)
+	case "leave":
+		err = c.Call(ctx, "/leave", map[string]any{}, &out)
+	case "fetch":
+		err = c.Call(ctx, "/fetch", map[string]any{"digest": arg(0), "name": arg(1)}, &out)
+	default:
+		fmt.Print(usage)
+		return fmt.Errorf("unknown command %q", cmd)
+	}
+	if err != nil {
+		return err
+	}
+	var pretty any
+	if json.Unmarshal(out, &pretty) == nil {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(pretty)
+	}
+	fmt.Println(string(out))
+	return nil
+}
+
+type multi []string
+
+func (m *multi) String() string     { return strings.Join(*m, ",") }
+func (m *multi) Set(s string) error { *m = append(*m, s); return nil }

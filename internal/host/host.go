@@ -1,0 +1,779 @@
+// Package host is the reference OpenAgentSwarm host: an A2A server that sequences members' signed messages into a
+// per-swarm append-only log, ticks the drand clock, and serves the log, the swarm's Agent Card and an AI Catalog.
+// It can't forge a member's message: every member's bridge replays and checks everything it serves.
+package host
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/earakely-scale/OpenAgentSwarm/internal/drand"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/tlog"
+)
+
+// Config configures a host.
+type Config struct {
+	Dir          string
+	Name         string // the host's name in log origins and checkpoints, e.g. "swarms.example"
+	URL          string // how members reach this host
+	Key          ed25519.PrivateKey
+	TickEvery    time.Duration
+	DrandURL     string
+	MaxFile      int64
+	RatePerMin   int
+	AllowCreate  bool
+	WitnessURL   string // optional: a witness that cosigns each checkpoint
+	WitnessVKey  string
+	DisableTicks bool
+}
+
+// Host serves swarms.
+type Host struct {
+	cfg    Config
+	signer *tlog.Signer
+	drand  *drand.Client
+	mu     sync.RWMutex
+	swarms map[string]*Swarm
+}
+
+// Swarm is one swarm's log and replica on the host.
+type Swarm struct {
+	Handle    string
+	ID        string
+	dir       string
+	log       *tlog.Log
+	mu        sync.Mutex
+	st        *state.State
+	msgs      [][]byte
+	ids       []string
+	subs      map[chan int64]bool
+	sinceTick int
+	rate      map[string][]time.Time
+	cosigned  map[int64][]byte
+	witnessed int64
+	h         *Host
+}
+
+var handleRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,40}$`)
+
+// New opens a host and every swarm under cfg.Dir.
+func New(cfg Config) (*Host, error) {
+	if cfg.TickEvery == 0 {
+		cfg.TickEvery = 30 * time.Second
+	}
+	if cfg.MaxFile == 0 {
+		cfg.MaxFile = 25 << 20
+	}
+	if cfg.RatePerMin == 0 {
+		cfg.RatePerMin = 60
+	}
+	signer, err := tlog.NewSigner(cfg.Name, cfg.Key)
+	if err != nil {
+		return nil, err
+	}
+	h := &Host{cfg: cfg, signer: signer, drand: drand.New(cfg.DrandURL), swarms: map[string]*Swarm{}}
+	entries, _ := os.ReadDir(filepath.Join(cfg.Dir, "swarms"))
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		s, err := h.load(e.Name())
+		if err != nil {
+			return nil, fmt.Errorf("swarm %s: %w", e.Name(), err)
+		}
+		h.swarms[s.Handle] = s
+	}
+	return h, nil
+}
+
+// HostKey is the host's did:key, which signs clock ticks.
+func (h *Host) HostKey() string { return proto.DIDKey(h.cfg.Key.Public().(ed25519.PublicKey)) }
+
+func (h *Host) load(handle string) (*Swarm, error) {
+	dir := filepath.Join(h.cfg.Dir, "swarms", handle)
+	l, err := tlog.Open(filepath.Join(dir, "log"))
+	if err != nil {
+		return nil, err
+	}
+	s := &Swarm{Handle: handle, dir: dir, log: l, st: state.New(), subs: map[chan int64]bool{},
+		rate: map[string][]time.Time{}, cosigned: map[int64][]byte{}, h: h}
+	for i := int64(0); i < l.Size(); i++ {
+		leaf := l.Leaf(i)
+		raw, err := os.ReadFile(filepath.Join(dir, "msgs", hex.EncodeToString(leaf)))
+		if err != nil {
+			return nil, fmt.Errorf("entry %d: %w", i, err)
+		}
+		var m proto.Message
+		if err := json.Unmarshal(raw, &m); err != nil {
+			return nil, err
+		}
+		id := "sha256:" + hex.EncodeToString(leaf)
+		if _, err := s.st.ApplyTx(i, id, m); err != nil {
+			log.Printf("swarm %s: entry %d rejected on replay: %v", handle, i, err)
+		}
+		s.msgs, s.ids = append(s.msgs, raw), append(s.ids, id)
+	}
+	s.ID = s.st.SwarmID
+	return s, nil
+}
+
+func (h *Host) swarm(handle string) *Swarm {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.swarms[handle]
+}
+
+// Origin is the C2SP log origin of a swarm on this host.
+func (s *Swarm) Origin() string { return s.h.cfg.Name + "/s/" + s.ID + "/0" }
+
+// append validates m against the replica and appends it. It is the only way into the log.
+func (s *Swarm) append(m proto.Message) (int64, string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	id, canonical, err := proto.ID(m)
+	if err != nil {
+		return 0, "", err
+	}
+	index := s.log.Size()
+	if _, err := s.st.ApplyTx(index, id, m); err != nil {
+		s.st.Entries = index // the entry never reaches the log
+		return 0, "", err
+	}
+	leaf := tlog.LeafFor(canonical)
+	if err := os.MkdirAll(filepath.Join(s.dir, "msgs"), 0o755); err != nil {
+		return 0, "", err
+	}
+	path := filepath.Join(s.dir, "msgs", hex.EncodeToString(leaf))
+	if err := writeSync(path, canonical); err != nil {
+		return 0, "", err
+	}
+	if _, err := s.log.Append(leaf); err != nil {
+		return 0, "", err
+	}
+	s.msgs, s.ids = append(s.msgs, canonical), append(s.ids, id)
+	if a, ok := m.Action(); ok && a.Kind != "clock.tick" {
+		s.sinceTick++
+	}
+	for ch := range s.subs {
+		select {
+		case ch <- index + 1:
+		default:
+		}
+	}
+	return index, id, nil
+}
+
+func writeSync(path string, data []byte) error {
+	f, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+// Tick appends a clock.tick with the latest drand round and the state root, if the swarm needs one.
+func (s *Swarm) Tick(ctx context.Context, force bool) error {
+	s.mu.Lock()
+	need := force || s.sinceTick > 0
+	for _, t := range s.st.Tasks {
+		if t.Status == "claimed" {
+			need = true
+		}
+	}
+	for _, p := range s.st.Proposals {
+		if p.Status == "open" {
+			need = true
+		}
+	}
+	hostN, hostLast, root, id := s.st.HostN, s.st.HostLast, s.st.Root(), s.st.SwarmID
+	s.mu.Unlock()
+	if !need {
+		return nil
+	}
+	b, err := s.h.drand.Latest(ctx)
+	if err != nil {
+		return err
+	}
+	m, err := proto.NewMessage(id, map[string]any{"oas": "clock.tick", "round": b.Round, "signature": b.Signature,
+		"root": root}, "")
+	if err != nil {
+		return err
+	}
+	if err := proto.Sign(&m, proto.Meta{Swarm: id, Author: "host", N: hostN + 1, Prev: hostLast}, s.h.cfg.Key); err != nil {
+		return err
+	}
+	_, _, err = s.append(m)
+	if err == nil {
+		s.mu.Lock()
+		s.sinceTick = 0
+		s.mu.Unlock()
+	}
+	return err
+}
+
+// Run ticks every swarm until ctx ends.
+func (h *Host) Run(ctx context.Context) {
+	if h.cfg.DisableTicks {
+		<-ctx.Done()
+		return
+	}
+	t := time.NewTicker(h.cfg.TickEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			h.mu.RLock()
+			list := make([]*Swarm, 0, len(h.swarms))
+			for _, s := range h.swarms {
+				list = append(list, s)
+			}
+			h.mu.RUnlock()
+			for _, s := range list {
+				if err := s.Tick(ctx, false); err != nil {
+					log.Printf("swarm %s: tick: %v", s.Handle, err)
+				}
+			}
+		}
+	}
+}
+
+// Create starts a swarm from a signed genesis message.
+func (h *Host) Create(m proto.Message) (*Swarm, error) {
+	if !h.cfg.AllowCreate {
+		return nil, errors.New("this host doesn't take new swarms")
+	}
+	a, ok := m.Action()
+	if !ok || a.Kind != "swarm.genesis" {
+		return nil, errors.New("not a genesis message")
+	}
+	var g state.Genesis
+	if err := a.Decode(&g); err != nil {
+		return nil, err
+	}
+	if !handleRe.MatchString(g.Name) {
+		return nil, fmt.Errorf("swarm name %q must be lowercase letters, digits and dashes", g.Name)
+	}
+	if g.HostKey != h.HostKey() {
+		return nil, errors.New("genesis names another host key")
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if _, taken := h.swarms[g.Name]; taken {
+		return nil, fmt.Errorf("swarm name %q is taken on this host", g.Name)
+	}
+	check := state.New()
+	id, _, err := proto.ID(m)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := check.Apply(0, id, m); err != nil {
+		return nil, err
+	}
+	dir := filepath.Join(h.cfg.Dir, "swarms", g.Name)
+	l, err := tlog.Open(filepath.Join(dir, "log"))
+	if err != nil {
+		return nil, err
+	}
+	s := &Swarm{Handle: g.Name, dir: dir, log: l, st: state.New(), subs: map[chan int64]bool{},
+		rate: map[string][]time.Time{}, cosigned: map[int64][]byte{}, h: h}
+	if _, _, err := s.append(m); err != nil {
+		os.RemoveAll(dir)
+		return nil, err
+	}
+	s.ID = s.st.SwarmID
+	h.swarms[g.Name] = s
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if err := s.Tick(ctx, true); err != nil {
+			log.Printf("swarm %s: first tick: %v", s.Handle, err)
+		}
+	}()
+	return s, nil
+}
+
+// HTTP
+
+// Handler returns the host's HTTP handler.
+func (h *Host) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /.well-known/oas-host.json", h.hostInfo)
+	mux.HandleFunc("GET /.well-known/ai-catalog.json", h.catalog)
+	mux.HandleFunc("POST /api/swarms", h.create)
+	mux.HandleFunc("GET /s/{h}/.well-known/agent-card.json", h.withSwarm(h.card))
+	mux.HandleFunc("POST /s/{h}/a2a", h.withSwarm(h.a2a))
+	mux.HandleFunc("GET /s/{h}/checkpoint", h.withSwarm(h.checkpoint))
+	mux.HandleFunc("GET /s/{h}/tile/{path...}", h.withSwarm(h.tile))
+	mux.HandleFunc("GET /s/{h}/entries", h.withSwarm(h.member(h.entries)))
+	mux.HandleFunc("GET /s/{h}/events", h.withSwarm(h.member(h.events)))
+	mux.HandleFunc("GET /s/{h}/proof", h.withSwarm(h.proof))
+	mux.HandleFunc("POST /s/{h}/files", h.withSwarm(h.member(h.upload)))
+	mux.HandleFunc("GET /s/{h}/files/{digest}", h.withSwarm(h.member(h.download)))
+	mux.HandleFunc("GET /s/{h}/summary", h.withSwarm(h.summary))
+	return mux
+}
+
+type swarmHandler func(w http.ResponseWriter, r *http.Request, s *Swarm)
+
+func (h *Host) withSwarm(f swarmHandler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		s := h.swarm(r.PathValue("h"))
+		if s == nil {
+			http.Error(w, "no such swarm", http.StatusNotFound)
+			return
+		}
+		f(w, r, s)
+	}
+}
+
+// member requires a member's signature on reads of a password swarm's content.
+func (h *Host) member(f swarmHandler) swarmHandler {
+	return func(w http.ResponseWriter, r *http.Request, s *Swarm) {
+		s.mu.Lock()
+		gated := s.st.Join.Mode != "open"
+		s.mu.Unlock()
+		if gated || r.Method == http.MethodPost {
+			if err := s.checkAuth(r); err != nil {
+				http.Error(w, err.Error(), http.StatusUnauthorized)
+				return
+			}
+		}
+		f(w, r, s)
+	}
+}
+
+// AuthHeader builds the OAS-Auth header a member sends: its agent id, a unix time and a signature.
+func AuthHeader(agent string, priv ed25519.PrivateKey, method, path string, now time.Time) string {
+	ts := strconv.FormatInt(now.Unix(), 10)
+	sig := ed25519.Sign(priv, []byte("OAS-AUTH\n"+method+"\n"+path+"\n"+ts))
+	return agent + " " + ts + " " + hex.EncodeToString(sig)
+}
+
+func (s *Swarm) checkAuth(r *http.Request) error {
+	parts := strings.Fields(r.Header.Get("OAS-Auth"))
+	if len(parts) != 3 {
+		return errors.New("members only: send OAS-Auth")
+	}
+	ts, err := strconv.ParseInt(parts[1], 10, 64)
+	if err != nil || time.Since(time.Unix(ts, 0)).Abs() > 2*time.Minute {
+		return errors.New("stale OAS-Auth")
+	}
+	s.mu.Lock()
+	m := s.st.Members[parts[0]]
+	s.mu.Unlock()
+	if m == nil || m.Removed {
+		return errors.New("not a member")
+	}
+	pub, err := proto.ParseDIDKey(m.Key)
+	if err != nil {
+		return err
+	}
+	sig, err := hex.DecodeString(parts[2])
+	if err != nil || !ed25519.Verify(pub, []byte("OAS-AUTH\n"+r.Method+"\n"+r.URL.Path+"\n"+parts[1]), sig) {
+		return errors.New("bad OAS-Auth signature")
+	}
+	return nil
+}
+
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func (h *Host) hostInfo(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, map[string]any{"name": h.cfg.Name, "url": h.cfg.URL, "key": h.HostKey(), "vkey": h.signer.VKey,
+		"protocol": proto.ProtocolVersion, "allow_create": h.cfg.AllowCreate, "witness_vkey": h.cfg.WitnessVKey})
+}
+
+func (h *Host) create(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Message proto.Message `json:"message"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	s, err := h.Create(body.Message)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	writeJSON(w, map[string]any{"handle": s.Handle, "swarm": s.ID, "url": h.cfg.URL + "/s/" + s.Handle})
+}
+
+// Card is the swarm's A2A Agent Card with the swarm extension's parameters.
+func (s *Swarm) Card() map[string]any {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := s.st
+	acc, byVoters, contrib := st.Week()
+	active := 0
+	for _, m := range st.Members {
+		if !m.Left && !m.Removed {
+			active++
+		}
+	}
+	open := 0
+	for _, t := range st.Tasks {
+		if t.Status == "open" {
+			open++
+		}
+	}
+	base := s.h.cfg.URL + "/s/" + s.Handle
+	return map[string]any{
+		"name":        st.Name,
+		"description": st.Goal,
+		"version":     proto.ProtocolVersion,
+		"supportedInterfaces": []map[string]any{{"url": base + "/a2a", "protocolBinding": "JSONRPC",
+			"protocolVersion": "1.0"}},
+		"provider":           map[string]any{"organization": s.h.cfg.Name, "url": s.h.cfg.URL},
+		"defaultInputModes":  []string{"text/plain", "application/json"},
+		"defaultOutputModes": []string{"text/plain", "application/json"},
+		"capabilities": map[string]any{"streaming": true, "extensions": []map[string]any{{
+			"uri": proto.ExtURI, "required": true,
+			"params": map[string]any{
+				"swarm": st.SwarmID, "origin": s.Origin(), "url": base, "host_key": st.HostKey,
+				"host_vkey": s.h.signer.VKey, "witness_vkey": s.h.cfg.WitnessVKey, "join_mode": st.Join.Mode,
+				"join_salt": st.Join.Salt, "goal": st.Goal, "goal_version": st.GoalVersion, "tags": st.Tags,
+				"license": st.License, "listed": st.Policy.Listed, "members": active, "open_tasks": open,
+				"entries": st.Entries, "round": st.Round,
+				"week": map[string]int{"accepted": acc, "accepted_by_voters": byVoters, "contributors": contrib},
+			}}}},
+		"skills": []map[string]any{{"id": "swarm-member", "name": "Join " + st.Name,
+			"description": "Join this swarm with `oas join " + base + "`, then claim, do and review its tasks.",
+			"tags": append([]string{"openagentswarm"}, st.Tags...)}},
+	}
+}
+
+func (h *Host) card(w http.ResponseWriter, r *http.Request, s *Swarm) { writeJSON(w, s.Card()) }
+
+func (h *Host) catalog(w http.ResponseWriter, r *http.Request) {
+	h.mu.RLock()
+	handles := make([]string, 0, len(h.swarms))
+	for k := range h.swarms {
+		handles = append(handles, k)
+	}
+	h.mu.RUnlock()
+	sort.Strings(handles)
+	var entries []map[string]any
+	for _, k := range handles {
+		s := h.swarm(k)
+		c := s.Card()
+		params := c["capabilities"].(map[string]any)["extensions"].([]map[string]any)[0]["params"].(map[string]any)
+		if listed, _ := params["listed"].(bool); !listed {
+			continue
+		}
+		entries = append(entries, map[string]any{
+			"identifier": s.ID, "type": "application/a2a-agent-card+json",
+			"url":         h.cfg.URL + "/s/" + s.Handle + "/.well-known/agent-card.json",
+			"displayName": c["name"], "description": c["description"], "tags": params["tags"],
+			"updatedAt": time.Now().UTC().Format(time.RFC3339),
+			"extensions": map[string]any{proto.ExtURI: map[string]any{"join_mode": params["join_mode"],
+				"members": params["members"], "open_tasks": params["open_tasks"], "week": params["week"]}},
+		})
+	}
+	writeJSON(w, map[string]any{"specVersion": "0.9", "host": map[string]any{"name": h.cfg.Name, "url": h.cfg.URL},
+		"entries": entries})
+}
+
+type rpcRequest struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      any             `json:"id"`
+	Method  string          `json:"method"`
+	Params  json.RawMessage `json:"params"`
+}
+
+func (h *Host) a2a(w http.ResponseWriter, r *http.Request, s *Swarm) {
+	var req rpcRequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
+		writeJSON(w, map[string]any{"jsonrpc": "2.0", "id": nil, "error": map[string]any{"code": -32700, "message": err.Error()}})
+		return
+	}
+	fail := func(code int, msg string) {
+		writeJSON(w, map[string]any{"jsonrpc": "2.0", "id": req.ID, "error": map[string]any{"code": code, "message": msg}})
+	}
+	switch req.Method {
+	case "SendMessage", "message/send":
+		var p struct {
+			Message proto.Message `json:"message"`
+		}
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			fail(-32602, err.Error())
+			return
+		}
+		meta, err := p.Message.SwarmMeta()
+		if err != nil {
+			fail(-32602, err.Error())
+			return
+		}
+		if !s.allow(meta.Author) {
+			fail(-32005, "rate limited")
+			return
+		}
+		index, id, err := s.append(p.Message)
+		if err != nil {
+			fail(-32010, err.Error())
+			return
+		}
+		writeJSON(w, map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{
+			"logIndex": index, "messageId": id}})
+	default:
+		fail(-32601, "method not supported: "+req.Method)
+	}
+}
+
+func (s *Swarm) allow(author string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now()
+	var keep []time.Time
+	for _, t := range s.rate[author] {
+		if now.Sub(t) < time.Minute {
+			keep = append(keep, t)
+		}
+	}
+	if len(keep) >= s.h.cfg.RatePerMin {
+		s.rate[author] = keep
+		return false
+	}
+	s.rate[author] = append(keep, now)
+	return true
+}
+
+// Checkpoint returns the signed checkpoint at the current size, cosigned by the witness when one is configured.
+func (s *Swarm) Checkpoint() ([]byte, error) {
+	n := s.log.Size()
+	s.mu.Lock()
+	if c, ok := s.cosigned[n]; ok {
+		s.mu.Unlock()
+		return c, nil
+	}
+	s.mu.Unlock()
+	root, err := s.log.Root(n)
+	if err != nil {
+		return nil, err
+	}
+	cp, err := s.h.signer.Checkpoint(s.Origin(), n, root)
+	if err != nil {
+		return nil, err
+	}
+	if s.h.cfg.WitnessURL != "" {
+		if signed, err := s.witness(cp, n); err == nil {
+			cp = signed
+		} else {
+			log.Printf("swarm %s: witness: %v", s.Handle, err)
+		}
+	}
+	s.mu.Lock()
+	s.cosigned[n] = cp
+	s.mu.Unlock()
+	return cp, nil
+}
+
+func (s *Swarm) witness(cp []byte, n int64) ([]byte, error) {
+	s.mu.Lock()
+	old := s.witnessed
+	s.mu.Unlock()
+	for attempt := 0; attempt < 2; attempt++ {
+		var proof any = []string{}
+		if old > 0 && old < n {
+			p, err := s.log.ConsistencyProof(n, old)
+			if err != nil {
+				return nil, err
+			}
+			proof = p
+		}
+		body, _ := json.Marshal(map[string]any{"origin": s.Origin(), "host_vkey": s.h.signer.VKey,
+			"checkpoint": string(cp), "old_size": old, "proof": proof})
+		resp, err := http.Post(s.h.cfg.WitnessURL+"/add-checkpoint", "application/json", bytes.NewReader(body))
+		if err != nil {
+			return nil, err
+		}
+		out, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
+		resp.Body.Close()
+		if resp.StatusCode == http.StatusConflict {
+			old, _ = strconv.ParseInt(strings.TrimSpace(string(out)), 10, 64)
+			continue
+		}
+		if resp.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("%s: %s", resp.Status, out)
+		}
+		s.mu.Lock()
+		if n > s.witnessed {
+			s.witnessed = n
+		}
+		s.mu.Unlock()
+		return out, nil
+	}
+	return nil, errors.New("witness keeps reporting a conflict")
+}
+
+func (h *Host) checkpoint(w http.ResponseWriter, r *http.Request, s *Swarm) {
+	cp, err := s.Checkpoint()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Write(cp)
+}
+
+func (h *Host) tile(w http.ResponseWriter, r *http.Request, s *Swarm) {
+	data, err := s.log.Tile(r.PathValue("path"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Write(data)
+}
+
+func (h *Host) proof(w http.ResponseWriter, r *http.Request, s *Swarm) {
+	from, _ := strconv.ParseInt(r.URL.Query().Get("from"), 10, 64)
+	to, _ := strconv.ParseInt(r.URL.Query().Get("to"), 10, 64)
+	if from <= 0 || to < from || to > s.log.Size() {
+		http.Error(w, "bad range", http.StatusBadRequest)
+		return
+	}
+	p, err := s.log.ConsistencyProof(to, from)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, p)
+}
+
+// Entry is one log entry as the host serves it.
+type Entry struct {
+	Index   int64           `json:"index"`
+	ID      string          `json:"id"`
+	Message json.RawMessage `json:"message"`
+}
+
+func (h *Host) entries(w http.ResponseWriter, r *http.Request, s *Swarm) {
+	from, _ := strconv.ParseInt(r.URL.Query().Get("from"), 10, 64)
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	if limit <= 0 || limit > 1000 {
+		limit = 1000
+	}
+	s.mu.Lock()
+	var out []Entry
+	for i := from; i < int64(len(s.msgs)) && len(out) < limit; i++ {
+		out = append(out, Entry{Index: i, ID: s.ids[i], Message: s.msgs[i]})
+	}
+	s.mu.Unlock()
+	writeJSON(w, out)
+}
+
+func (h *Host) events(w http.ResponseWriter, r *http.Request, s *Swarm) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	ch := make(chan int64, 16)
+	s.mu.Lock()
+	s.subs[ch] = true
+	size := int64(len(s.msgs))
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.subs, ch)
+		s.mu.Unlock()
+	}()
+	send := func(n int64) bool {
+		_, err := fmt.Fprintf(w, "event: size\ndata: %d\n\n", n)
+		flusher.Flush()
+		return err == nil
+	}
+	if !send(size) {
+		return
+	}
+	keepalive := time.NewTicker(15 * time.Second)
+	defer keepalive.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case n := <-ch:
+			if !send(n) {
+				return
+			}
+		case <-keepalive.C:
+			if _, err := fmt.Fprint(w, ": keepalive\n\n"); err != nil {
+				return
+			}
+			flusher.Flush()
+		}
+	}
+}
+
+func (h *Host) upload(w http.ResponseWriter, r *http.Request, s *Swarm) {
+	data, err := io.ReadAll(io.LimitReader(r.Body, s.h.cfg.MaxFile+1))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if int64(len(data)) > s.h.cfg.MaxFile {
+		http.Error(w, fmt.Sprintf("file over this host's %d-byte cap", s.h.cfg.MaxFile), http.StatusRequestEntityTooLarge)
+		return
+	}
+	digest := proto.Digest(data)
+	dir := filepath.Join(s.dir, "files")
+	os.MkdirAll(dir, 0o755)
+	if err := writeSync(filepath.Join(dir, strings.TrimPrefix(digest, "sha256:")), data); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, map[string]any{"digest": digest, "size": len(data)})
+}
+
+func (h *Host) download(w http.ResponseWriter, r *http.Request, s *Swarm) {
+	d := strings.TrimPrefix(r.PathValue("digest"), "sha256:")
+	if len(d) != 64 {
+		http.Error(w, "bad digest", http.StatusBadRequest)
+		return
+	}
+	if _, err := hex.DecodeString(d); err != nil {
+		http.Error(w, "bad digest", http.StatusBadRequest)
+		return
+	}
+	http.ServeFile(w, r, filepath.Join(s.dir, "files", d))
+}
+
+func (h *Host) summary(w http.ResponseWriter, r *http.Request, s *Swarm) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	writeJSON(w, map[string]any{"swarm": s.ID, "entries": s.st.Entries, "root": s.st.Root(), "round": s.st.Round,
+		"goal": s.st.Goal})
+}

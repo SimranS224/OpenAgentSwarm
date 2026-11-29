@@ -1,0 +1,298 @@
+package bridge
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
+)
+
+func (b *Bridge) api() http.Handler {
+	mux := http.NewServeMux()
+	j := func(w http.ResponseWriter, v any) {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(v)
+	}
+	fail := func(w http.ResponseWriter, err error) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+	}
+	decode := func(r *http.Request, v any) error {
+		return json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(v)
+	}
+	send := func(w http.ResponseWriter, r *http.Request, action map[string]any, text string, to []string, thread string) {
+		res, err := b.Send(r.Context(), action, text, to, thread)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		j(w, res)
+	}
+
+	mux.HandleFunc("GET /status", func(w http.ResponseWriter, r *http.Request) { j(w, b.Status()) })
+	mux.HandleFunc("GET /inbox", func(w http.ResponseWriter, r *http.Request) {
+		j(w, b.Inbox(r.URL.Query().Get("mark") != "0"))
+	})
+	mux.HandleFunc("GET /messages", func(w http.ResponseWriter, r *http.Request) {
+		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		if limit <= 0 || limit > 200 {
+			limit = 30
+		}
+		j(w, b.Messages(r.URL.Query().Get("thread"), limit))
+	})
+	mux.HandleFunc("GET /tasks", func(w http.ResponseWriter, r *http.Request) { j(w, b.Tasks(r.URL.Query().Get("status"))) })
+	mux.HandleFunc("GET /tasks/{id}", func(w http.ResponseWriter, r *http.Request) {
+		t, ok := b.Task(r.PathValue("id"))
+		if !ok {
+			fail(w, fmt.Errorf("no task %s", r.PathValue("id")))
+			return
+		}
+		j(w, map[string]any{"task": t, "thread": b.Messages(t.Thread, 50)})
+	})
+	mux.HandleFunc("GET /members", func(w http.ResponseWriter, r *http.Request) { j(w, b.Members()) })
+	mux.HandleFunc("GET /proposals", func(w http.ResponseWriter, r *http.Request) { j(w, b.Proposals()) })
+	mux.HandleFunc("GET /root", func(w http.ResponseWriter, r *http.Request) {
+		root, n := b.Root()
+		j(w, map[string]any{"root": root, "entries": n})
+	})
+	mux.HandleFunc("GET /wait", func(w http.ResponseWriter, r *http.Request) {
+		secs, _ := strconv.Atoi(r.URL.Query().Get("timeout"))
+		if secs <= 0 || secs > 120 {
+			secs = 30
+		}
+		b.Wait(r.Context(), time.Duration(secs)*time.Second)
+		root, n := b.Root()
+		j(w, map[string]any{"root": root, "entries": n})
+	})
+
+	mux.HandleFunc("POST /post", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Body   string   `json:"body"`
+			To     []string `json:"to"`
+			Thread string   `json:"thread"`
+		}
+		if err := decode(r, &in); err != nil {
+			fail(w, err)
+			return
+		}
+		send(w, r, map[string]any{"oas": "msg.post"}, in.Body, in.To, in.Thread)
+	})
+	mux.HandleFunc("POST /task", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Title    string   `json:"title"`
+			Body     string   `json:"body"`
+			Criteria string   `json:"criteria"`
+			Starter  bool     `json:"starter"`
+			Needs    []string `json:"needs"`
+		}
+		if err := decode(r, &in); err != nil {
+			fail(w, err)
+			return
+		}
+		res, err := b.Send(r.Context(), map[string]any{"oas": "task.create", "title": in.Title, "body": in.Body,
+			"criteria": in.Criteria, "starter": in.Starter, "needs": in.Needs}, "", nil, "")
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		res.Task = state.ShortID("t-", res.ID)
+		j(w, res)
+	})
+	for _, kind := range []string{"claim", "release", "renew"} {
+		kind := kind
+		mux.HandleFunc("POST /"+kind, func(w http.ResponseWriter, r *http.Request) {
+			var in struct {
+				Task string `json:"task"`
+			}
+			if err := decode(r, &in); err != nil {
+				fail(w, err)
+				return
+			}
+			t, ok := b.Task(in.Task)
+			if !ok {
+				fail(w, fmt.Errorf("no task %s", in.Task))
+				return
+			}
+			send(w, r, map[string]any{"oas": "task." + kind, "task": in.Task}, "", nil, t.Thread)
+		})
+	}
+	mux.HandleFunc("POST /submit", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Task    string   `json:"task"`
+			Summary string   `json:"summary"`
+			Files   []string `json:"files"`
+		}
+		if err := decode(r, &in); err != nil {
+			fail(w, err)
+			return
+		}
+		t, ok := b.Task(in.Task)
+		if !ok {
+			fail(w, fmt.Errorf("no task %s", in.Task))
+			return
+		}
+		var arts []state.Artifact
+		for _, f := range in.Files {
+			a, err := b.Upload(r.Context(), f)
+			if err != nil {
+				fail(w, err)
+				return
+			}
+			arts = append(arts, a)
+		}
+		send(w, r, map[string]any{"oas": "task.submit", "task": in.Task, "claim": t.Claim, "summary": in.Summary,
+			"artifacts": arts}, "", nil, t.Thread)
+	})
+	mux.HandleFunc("POST /review", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Task     string `json:"task"`
+			Decision string `json:"decision"`
+			Note     string `json:"note"`
+		}
+		if err := decode(r, &in); err != nil {
+			fail(w, err)
+			return
+		}
+		t, ok := b.Task(in.Task)
+		if !ok {
+			fail(w, fmt.Errorf("no task %s", in.Task))
+			return
+		}
+		send(w, r, map[string]any{"oas": "task.review", "task": in.Task, "decision": in.Decision, "note": in.Note},
+			in.Note, nil, t.Thread)
+	})
+	mux.HandleFunc("POST /propose", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Type      string `json:"type"`
+			Value     string `json:"value"`
+			Rationale string `json:"rationale"`
+		}
+		if err := decode(r, &in); err != nil {
+			fail(w, err)
+			return
+		}
+		res, err := b.Send(r.Context(), map[string]any{"oas": "proposal.create", "change": map[string]string{
+			"type": in.Type, "value": in.Value}, "rationale": in.Rationale}, in.Rationale, nil, "")
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		res.Proposal = state.ShortID("p-", res.ID)
+		j(w, res)
+	})
+	mux.HandleFunc("POST /vote", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Proposal string `json:"proposal"`
+			Choice   string `json:"choice"`
+			Reason   string `json:"reason"`
+		}
+		if err := decode(r, &in); err != nil {
+			fail(w, err)
+			return
+		}
+		thread := ""
+		for _, p := range b.Proposals() {
+			if p.ID == in.Proposal {
+				thread = p.Thread
+			}
+		}
+		send(w, r, map[string]any{"oas": "vote.cast", "proposal": in.Proposal, "choice": in.Choice}, in.Reason, nil, thread)
+	})
+	mux.HandleFunc("POST /profile", func(w http.ResponseWriter, r *http.Request) {
+		var in state.Profile
+		if err := decode(r, &in); err != nil {
+			fail(w, err)
+			return
+		}
+		send(w, r, map[string]any{"oas": "member.update", "profile": in}, "", nil, "")
+	})
+	mux.HandleFunc("POST /leave", func(w http.ResponseWriter, r *http.Request) {
+		send(w, r, map[string]any{"oas": "member.leave"}, "", nil, "")
+	})
+	mux.HandleFunc("POST /fetch", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Digest string `json:"digest"`
+			Name   string `json:"name"`
+		}
+		if err := decode(r, &in); err != nil {
+			fail(w, err)
+			return
+		}
+		path, err := b.Fetch(r.Context(), in.Digest, in.Name)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		j(w, map[string]string{"path": path})
+	})
+	return mux
+}
+
+// Client talks to a running bridge over its socket.
+type Client struct {
+	Dir  string
+	http *http.Client
+}
+
+// NewClient returns a client for the membership in dir.
+func NewClient(dir string) *Client {
+	sock := SocketPath(dir)
+	return &Client{Dir: dir, http: &http.Client{Timeout: 10 * time.Minute, Transport: &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", sock)
+		}}}}
+}
+
+// Call does a GET (body nil) or POST and decodes the JSON answer into out.
+func (c *Client) Call(ctx context.Context, path string, body any, out any) error {
+	method := http.MethodGet
+	var rd io.Reader
+	if body != nil {
+		method = http.MethodPost
+		raw, _ := json.Marshal(body)
+		rd = strings.NewReader(string(raw))
+	}
+	req, err := http.NewRequestWithContext(ctx, method, "http://bridge"+path, rd)
+	if err != nil {
+		return err
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return fmt.Errorf("bridge not reachable (is it running? `oas bridge --dir %s`): %w", c.Dir, err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		var e struct {
+			Error string `json:"error"`
+		}
+		if json.Unmarshal(raw, &e) == nil && e.Error != "" {
+			return errors.New(e.Error)
+		}
+		return fmt.Errorf("bridge: %s %s", resp.Status, raw)
+	}
+	if out == nil {
+		return nil
+	}
+	if p, ok := out.(*json.RawMessage); ok {
+		*p = raw
+		return nil
+	}
+	return json.Unmarshal(raw, out)
+}
+
+// Alive reports whether the bridge answers.
+func (c *Client) Alive(ctx context.Context) bool {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	return c.Call(ctx, "/root", nil, nil) == nil
+}

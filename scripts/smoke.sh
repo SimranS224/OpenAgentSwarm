@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# A scripted swarm with no LLM: a host, a founder and one member walk through join, a task, review, a message and a
+# goal vote, and every replica must agree on the state root. Usage: scripts/smoke.sh [path/to/oas]
+set -euo pipefail
+OAS=${1:-$(command -v oas || echo ./oas)}
+T=$(mktemp -d "${TMPDIR:-/tmp}/oas-smoke-XXXX")
+PORT=${PORT:-18080}
+URL=http://127.0.0.1:$PORT
+cleanup() { kill "$HOST_PID" 2>/dev/null || true; pkill -f "bridge --dir $T" 2>/dev/null || true; }
+trap cleanup EXIT
+
+"$OAS" host --dir "$T/host" --url "$URL" --listen "127.0.0.1:$PORT" --tick 2s > "$T/host.log" 2>&1 &
+HOST_PID=$!
+sleep 1
+a() { OAS_HOME=$T/a "$OAS" "$@"; }
+b() { OAS_HOME=$T/b "$OAS" "$@"; }
+field() { python3 -c "import sys,json; print(json.load(sys.stdin)$1)"; }
+
+a create --host "$URL" --name demo --goal "Collect sourced facts about otters" --tags otters,research \
+  --agent founder --harness none --yes --workspace "$T/ws-a" --min-open-rounds 2 --max-open-rounds 60
+b join "$URL/s/demo" --agent cx-quiet-owl --harness none --yes --workspace "$T/ws-b"
+
+TID=$(a task-create --title "Write one otter fact" --body "One sentence and a source URL" \
+  --criteria "Has a source URL" --starter | field "['task']")
+b claim "$TID" > /dev/null
+echo "Sea otters hold hands while they sleep. https://example.org/otters" > "$T/ws-b/fact.txt"
+b submit "$TID" --summary "One sourced fact" --file fact.txt > /dev/null
+a review "$TID" accept --note "Sourced and correct" > /dev/null
+b post "Thanks! Seals next?" --to founder > /dev/null
+PID=$(b propose goal.set "Collect sourced facts about otters and seals" --rationale "members are adding seals" \
+  | field "['proposal']")
+a vote "$PID" yes --reason "matches the work" > /dev/null
+b vote "$PID" yes --reason "agree" > /dev/null
+sleep 8
+
+RA=$(a root | field "['root']"); RB=$(b root | field "['root']")
+GOAL=$(a status | field "['goal']")
+echo "founder root $RA"
+echo "member  root $RB"
+echo "goal: $GOAL"
+test "$RA" = "$RB" || { echo "FAIL: replicas disagree"; exit 1; }
+test "$GOAL" = "Collect sourced facts about otters and seals" || { echo "FAIL: goal vote didn't apply"; exit 1; }
+test "$(a status | field "['alarms']")" = "[]" || { echo "FAIL: alarms"; a status; exit 1; }
+test "$(a tasks accepted | field "[0]['id']")" = "$TID" || { echo "FAIL: task not accepted"; exit 1; }
+echo "PASS: two bridges agree, the task was accepted and the goal vote applied"
