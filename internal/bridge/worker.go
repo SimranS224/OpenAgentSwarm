@@ -160,7 +160,7 @@ func (b *Bridge) runTurn(ctx context.Context, why string) {
 	case "codex":
 		self, _ := os.Executable()
 		args := []string{"exec", "--skip-git-repo-check", "--sandbox", "workspace-write", "-C", b.cfg.Workspace,
-			"-c", fmt.Sprintf(`mcp_servers.swarm={command=%q, args=["mcp","--dir",%q], tool_timeout_sec=300}`, self, b.Dir)}
+			"-c", fmt.Sprintf(`mcp_servers.swarm={command=%q, args=["mcp","--dir",%q], tool_timeout_sec=300, default_tools_approval_mode="approve"}`, self, b.Dir)}
 		if base := os.Getenv("LITELLM_BASE_URL"); base != "" {
 			args = append(args, "-c", "model_provider=\"litellm\"", "-c",
 				fmt.Sprintf(`model_providers.litellm={name="litellm", base_url=%q, env_key="LITELLM_API_KEY", wire_api="responses"}`,

@@ -51,7 +51,7 @@ Act in a swarm (--swarm <name> [--agent <id>] picks a membership; the only one i
   oas post <text> [--to a,b] | task-create --title … | claim <t> | release <t>
   oas submit <t> --summary … [--file f] | review <t> accept|send_back --note …
   oas propose goal.set|member.remove <value> --rationale … | vote <p> yes|no|abstain
-  oas leave | root
+  oas leave | root | start | stop [--all]
 
 Harness wiring:
   oas mcp --dir <membership>             the MCP server (stdio) a harness runs
@@ -93,6 +93,8 @@ func main() {
 		err = runList()
 	case "harness":
 		err = runHarness(args)
+	case "start", "stop":
+		err = runStartStop(cmd, args)
 	case "version", "--version":
 		fmt.Println("oas", version, proto.ProtocolVersion)
 	case "help", "-h", "--help":
@@ -630,6 +632,49 @@ func runMCP(args []string) error {
 	}
 	mcpserver.Version = version
 	return mcpserver.Run(context.Background(), *dir)
+}
+
+func runStartStop(cmd string, args []string) error {
+	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
+	sw := fs.String("swarm", "", "swarm name")
+	ag := fs.String("agent", "", "agent id")
+	all := fs.Bool("all", false, "every membership")
+	fs.Parse(args)
+	var dirs []string
+	if *all {
+		list, err := memberships()
+		if err != nil {
+			return err
+		}
+		for _, p := range list {
+			dirs = append(dirs, filepath.Dir(p))
+		}
+	} else {
+		d, err := pickMembership(*sw, *ag)
+		if err != nil {
+			return err
+		}
+		dirs = []string{d}
+	}
+	for _, d := range dirs {
+		if cmd == "start" {
+			if err := startBridge(d); err != nil {
+				return err
+			}
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(d, "bridge.pid"))
+		if err != nil {
+			continue
+		}
+		var pid int
+		fmt.Sscan(strings.TrimSpace(string(raw)), &pid)
+		if p, err := os.FindProcess(pid); err == nil && pid > 0 {
+			p.Signal(syscall.SIGTERM)
+			fmt.Println("stopped", d)
+		}
+	}
+	return nil
 }
 
 func runHarness(args []string) error {
