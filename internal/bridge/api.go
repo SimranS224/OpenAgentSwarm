@@ -107,7 +107,7 @@ func (b *Bridge) api() http.Handler {
 		res.Task = state.ShortID("t-", res.ID)
 		j(w, res)
 	})
-	for _, kind := range []string{"claim", "release", "renew"} {
+	for _, kind := range []string{"claim", "release", "renew", "reopen"} {
 		kind := kind
 		mux.HandleFunc("POST /"+kind, func(w http.ResponseWriter, r *http.Request) {
 			var in struct {

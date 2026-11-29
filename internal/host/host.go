@@ -126,7 +126,10 @@ func (h *Host) load(handle string) (*Swarm, error) {
 			return nil, err
 		}
 		id := "sha256:" + hex.EncodeToString(leaf)
-		if _, err := s.st.ApplyTx(i, id, m); err != nil {
+		// The host validated every entry before appending it, so replay applies in place instead of copying the
+		// state per entry (which made restarts of busy swarms slow). A rule change that now rejects an old entry
+		// is still reported.
+		if _, err := s.st.Apply(i, id, m); err != nil {
 			log.Printf("swarm %s: entry %d rejected on replay: %v", handle, i, err)
 		}
 		s.msgs, s.ids = append(s.msgs, raw), append(s.ids, id)

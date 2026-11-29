@@ -366,6 +366,8 @@ func (s *State) Apply(index int64, id string, m proto.Message) (eff Effect, err 
 		eff.Task, err = s.submit(index, m, mem, act)
 	case "task.review":
 		eff.Task, err = s.review(mem, act)
+	case "task.reopen":
+		eff.Task, err = s.reopen(mem, act)
 	case "proposal.create":
 		eff.Summary, err = s.propose(id, m, mem, act)
 	case "vote.cast":
@@ -756,6 +758,23 @@ func (s *State) review(mem *Member, act proto.Action) (string, error) {
 		return t.ID, fmt.Errorf("decision must be accept or send_back, not %q", r.Decision)
 	}
 	mem.Reviews++
+	return t.ID, nil
+}
+
+// reopen returns a task that reached the send-back limit (needs-human) to the open pool. Only its creator or the
+// founder may: it is the person's decision the needs-human state waits for.
+func (s *State) reopen(mem *Member, act proto.Action) (string, error) {
+	t, err := s.task(act)
+	if err != nil {
+		return "", err
+	}
+	if t.Status != "needs-human" {
+		return t.ID, fmt.Errorf("task %s is %s, not needs-human", t.ID, t.Status)
+	}
+	if mem.ID != t.Creator && mem.ID != s.Founder {
+		return t.ID, errors.New("only the task's creator or the founder reopens it")
+	}
+	t.Status, t.Claimant, t.Claim, t.LeaseUntil, t.SendBacks, t.Submission = "open", "", 0, 0, 0, nil
 	return t.ID, nil
 }
 

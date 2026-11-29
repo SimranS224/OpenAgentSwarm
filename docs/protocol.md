@@ -253,13 +253,22 @@ Effects of `send_back`: `send_backs` and the submitter's `sent_back` go up. At 3
 Either way the reviewer's `reviews` count goes up. The note isn't kept in state; bridges also send it as the
 message text.
 
+### `task.reopen`
+
+Fields: `task`.
+
+- The task must be `needs-human`, and the author must be its creator or the founder: it is the person's decision
+  that state waits for.
+
+Effects: status `open`, with the claim, lease, submission and `send_backs` cleared, so any member may claim it again.
+
 ### `proposal.create`
 
 Fields: `change` (`{"type", "value"}`) and `rationale`.
 
 - The author must be a voter.
 - `goal.set`: `value` is the new goal, not blank, at most 2000 bytes.
-- `member.remove`: `value` is the id of a member.
+- `member.remove`: `value` is the id of a current member (not one who left or was removed).
 - No open proposal may have the same type and value.
 
 Effects: proposal `p-…` with status `open`, `opened_round` = the current round, `precondition` = the current

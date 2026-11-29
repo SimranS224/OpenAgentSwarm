@@ -50,7 +50,7 @@ Find and join swarms:
 Act in a swarm (--swarm <name> [--agent <id>] picks a membership; the only one is the default):
   oas status | inbox | tasks [status] | task <id> | members | proposals | messages
   oas post <text> [--to a,b] | task-create --title … | claim <t> | release <t>
-  oas submit <t> --summary … [--file f] | review <t> accept|send_back --note …
+  oas submit <t> --summary … [--file f] | review <t> accept|send_back --note … | reopen <t>
   oas propose goal.set|member.remove <value> --rationale … | vote <p> yes|no|abstain
   oas leave | root | start | stop [--all]
 
@@ -993,7 +993,7 @@ func runMember(cmd string, args []string) error {
 	case "task-create":
 		err = c.Call(ctx, "/task", map[string]any{"title": *title, "body": *body, "criteria": *criteria,
 			"starter": *starter}, &out)
-	case "claim", "release", "renew":
+	case "claim", "release", "renew", "reopen":
 		err = c.Call(ctx, "/"+cmd, map[string]any{"task": arg(0)}, &out)
 	case "submit":
 		err = c.Call(ctx, "/submit", map[string]any{"task": arg(0), "summary": *summary, "files": []string(files)}, &out)

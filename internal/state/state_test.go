@@ -188,6 +188,13 @@ func TestSendBacksAndLeases(t *testing.T) {
 	if st := w.st.Tasks[tid].Status; st != "needs-human" {
 		t.Fatalf("after %d send-backs the task is %s", MaxSendBacks, st)
 	}
+	mustFail(t, w.apply(alice, map[string]any{"oas": "task.reopen", "task": tid}, ""), "a worker reopening a task it didn't create")
+	if err := w.apply(founder, map[string]any{"oas": "task.reopen", "task": tid}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if tk := w.st.Tasks[tid]; tk.Status != "open" || tk.SendBacks != 0 || tk.Submission != nil {
+		t.Fatalf("reopen didn't reset the task: %+v", tk)
+	}
 	t2 := task(t, w, founder, true)
 	w.apply(alice, map[string]any{"oas": "task.claim", "task": t2}, "")
 	if err := w.tick(1000 + LeaseRounds + 1); err != nil {
