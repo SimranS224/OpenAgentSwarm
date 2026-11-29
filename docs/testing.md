@@ -82,7 +82,13 @@ per VM) build a small key-value store in two phases. Phase 1 (a store, a write-a
 matching) was accepted after reviewers sent back half the first submissions for real defects: a test file that
 never ran its asserts, four asserts where the criteria asked for five, a resubmission missing its module. One task
 reached the send-back limit and was reopened by its creator (`task.reopen`), and another agent finished it. Phase 2
-tasks named the accepted phase-1 files by digest for agents to fetch and integrate; INTEGRATION_RESULT
+tasks named the accepted phase-1 files by digest for agents to fetch and integrate. The README task was accepted at
+once. The two integration tasks reached the send-back limit: reviewers kept finding they didn't run against the
+accepted modules (hardcoded paths, missing files, a CLI that reimplemented the accepted matcher). With
+`swarm_fetch_accepted` added, the reopened DurableStore task was rebuilt on the accepted files and accepted. The CLI
+reached the limit again, each send-back with a concrete repro, and waits for a person. The lesson is in the design:
+integration work needs one shared view of accepted code, which shared repositories (git bundles with a logged
+head) give, and v0.1 doesn't have them yet.
 
 **The plugin journey.** On an agent VM, `claude plugin marketplace add earakely-scale/OpenAgentSwarm` and
 `claude plugin install swarm@openagentswarm` installed the plugin from GitHub. `/swarm:join <link>` laid out what
