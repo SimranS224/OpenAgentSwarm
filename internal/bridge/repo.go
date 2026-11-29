@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
 )
@@ -84,8 +85,25 @@ type SyncResult struct {
 	Note        string   `json:"note,omitempty"`
 }
 
-// syncMirror fetches every accepted step's bundle in log order into the private mirror and checks the result.
+// syncMirror fetches every accepted step's bundle in log order into the private mirror and checks the result. It
+// records what it found for swarm_repos, and returns a *BrokenStep for a step that doesn't rebuild.
 func (b *Bridge) syncMirror(ctx context.Context, r state.Repo) error {
+	b.repoMu.Lock()
+	defer b.repoMu.Unlock()
+	err := b.rebuild(ctx, r)
+	var broken *BrokenStep
+	if err == nil || errors.As(err, &broken) {
+		b.mu.Lock()
+		if b.repoChecks == nil {
+			b.repoChecks = map[string]repoCheck{}
+		}
+		b.repoChecks[r.Name] = repoCheck{Head: r.Head, Broken: broken}
+		b.mu.Unlock()
+	}
+	return err
+}
+
+func (b *Bridge) rebuild(ctx context.Context, r state.Repo) error {
 	m := b.mirrorDir(r.Name)
 	if _, err := os.Stat(filepath.Join(m, "HEAD")); err != nil {
 		if err := os.MkdirAll(m, 0o700); err != nil {
@@ -118,6 +136,7 @@ func (b *Bridge) syncMirror(ctx context.Context, r state.Repo) error {
 		}
 	}
 	if r.Head == "" {
+		b.git(ctx, m, "update-ref", "-d", "refs/heads/main")
 		return nil
 	}
 	if _, err := b.git(ctx, m, "update-ref", "refs/heads/main", r.Head); err != nil {
@@ -130,25 +149,95 @@ func (b *Bridge) syncMirror(ctx context.Context, r state.Repo) error {
 	return nil
 }
 
-// badStep raises an alarm, once, for an accepted step that doesn't rebuild. The rules can't see inside a bundle, so
-// only a reviewer whose bridge skipped VerifyCode lets one in, and the repository can't advance past it.
+// repoCheck is what this bridge found when it last rebuilt a repository at a logged head.
+type repoCheck struct {
+	Head   string
+	Broken *BrokenStep
+}
+
+// BrokenStep is an accepted step this bridge can't rebuild. The rules can't see inside a bundle, so only a reviewer
+// whose bridge skipped VerifyCode lets one in, and the repository can't advance past it until voters reset it.
+type BrokenStep struct {
+	Repo     string `json:"repo"`
+	Step     int    `json:"step"`
+	Task     string `json:"task"`
+	Reviewer string `json:"reviewer"`
+	Head     string `json:"head"`
+	Why      string `json:"why"`
+}
+
+func (e *BrokenStep) Error() string {
+	return fmt.Sprintf("repository %s can't be rebuilt: step %d (task %s, accepted by %s) %s. Voters can drop it: "+
+		"propose repo.reset with the value %s", e.Repo, e.Step, e.Task, e.Reviewer, e.Why, e.Reset())
+}
+
+// Reset is the repo.reset value that keeps every step before the broken one.
+func (e *BrokenStep) Reset() string { return fmt.Sprintf("%s@%d", e.Repo, e.Step-1) }
+
+// checkRepos rebuilds in the background each repository whose logged head this bridge hasn't checked, when this
+// member is a voter or already mirrors it, so a step no one can rebuild raises its alarm as it lands, not at the next
+// sync, and voters can act on it.
+func (b *Bridge) checkRepos(ctx context.Context) {
+	for ctx.Err() == nil {
+		ch := b.changes()
+		b.CheckRepos(ctx, false)
+		b.waitOn(ctx, ch, 30*time.Second)
+	}
+}
+
+// CheckRepos rebuilds the repositories whose current heads this bridge hasn't checked: all of them, or with all false
+// only those it mirrors or, as a voter, answers for.
+func (b *Bridge) CheckRepos(ctx context.Context, all bool) {
+	b.mu.Lock()
+	voter := b.st.IsVoter(b.cfg.Agent)
+	var todo []state.Repo
+	for name, r := range b.st.Repos {
+		if c, ok := b.repoChecks[name]; ok && c.Head == r.Head {
+			continue
+		}
+		if !all && !voter {
+			if _, err := os.Stat(filepath.Join(b.mirrorDir(name), "HEAD")); err != nil {
+				continue
+			}
+		}
+		todo = append(todo, *deepCopy(r))
+	}
+	b.mu.Unlock()
+	sort.Slice(todo, func(i, j int) bool { return todo[i].Name < todo[j].Name })
+	for _, r := range todo {
+		if err := b.syncMirror(ctx, r); err != nil && b.log != nil {
+			b.log.Printf("repository %s: %v", r.Name, err)
+		}
+	}
+}
+
+// brokenLocked is the broken step this bridge found at a repository's current head, if any. Call with b.mu held.
+func (b *Bridge) brokenLocked(name string) *BrokenStep {
+	r, c := b.st.Repos[name], b.repoChecks[name]
+	if r == nil || c.Broken == nil || c.Head != r.Head {
+		return nil
+	}
+	return c.Broken
+}
+
+// badStep raises an alarm, once per step, for an accepted step that doesn't rebuild, and returns it as an error.
 func (b *Bridge) badStep(repo string, i int, step state.RepoStep, why string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	reviewer := "?"
-	if t := b.st.Tasks[step.Task]; t != nil {
-		reviewer = t.Reviewer
+	e := &BrokenStep{Repo: repo, Step: i + 1, Task: step.Task, Reviewer: "?", Head: step.Head, Why: why}
+	if t := b.st.Tasks[step.Task]; t != nil && t.Submission != nil && t.Submission.Git != nil &&
+		t.Submission.Git.Head == step.Head {
+		e.Reviewer = t.Reviewer
 	}
-	msg := fmt.Sprintf("step %d (task %s, accepted by %s) doesn't rebuild: %s", i+1, step.Task, reviewer, why)
-	if key := fmt.Sprintf("%s/%d", repo, i+1); !b.badSteps[key] {
+	if !b.badSteps[step.Head] {
 		if b.badSteps == nil {
 			b.badSteps = map[string]bool{}
 		}
-		b.badSteps[key] = true
-		b.alarm("REPO " + repo + ": " + msg)
+		b.badSteps[step.Head] = true
+		b.alarm(fmt.Sprintf("REPO %s: step %d (task %s, accepted by %s) doesn't rebuild: %s", repo, e.Step, e.Task,
+			e.Reviewer, why))
 	}
-	return fmt.Errorf("repository %s can't be rebuilt: %s; the reviewer accepted it without the bundle check, and "+
-		"the repository can't advance past it", repo, msg)
+	return e
 }
 
 func (b *Bridge) bundleFile(ctx context.Context, digest string) (string, error) {

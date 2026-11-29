@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -292,11 +293,29 @@ func (b *Bridge) api() http.Handler {
 		j(w, res)
 	})
 	mux.HandleFunc("GET /repos", func(w http.ResponseWriter, r *http.Request) {
+		b.CheckRepos(r.Context(), true)
 		b.mu.Lock()
 		out := []map[string]any{}
-		for _, rp := range b.st.Repos {
-			out = append(out, map[string]any{"name": rp.Name, "head": rp.Head, "steps": len(rp.Steps),
-				"worktree": b.RepoWorktree(rp.Name)})
+		names := make([]string, 0, len(b.st.Repos))
+		for name := range b.st.Repos {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			rp := b.st.Repos[name]
+			c, checked := b.repoChecks[name]
+			row := map[string]any{"name": rp.Name, "head": rp.Head, "steps": len(rp.Steps),
+				"worktree": b.RepoWorktree(rp.Name), "rebuilt": checked && c.Head == rp.Head && c.Broken == nil}
+			if e := b.brokenLocked(name); e != nil {
+				row["broken"] = e
+			}
+			if p := b.openResetLocked(name); p != "" {
+				row["reset_vote"] = p
+			}
+			if len(rp.Resets) > 0 {
+				row["resets"] = rp.Resets
+			}
+			out = append(out, row)
 		}
 		b.mu.Unlock()
 		j(w, out)

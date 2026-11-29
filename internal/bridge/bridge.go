@@ -67,8 +67,10 @@ type Bridge struct {
 	cpRaw       string
 	unwitSince  time.Time
 	unwitWarned bool
-	badSteps    map[string]bool      // repository steps already alarmed on
-	subSeen     map[string]time.Time // when this bridge first saw each pending submission
+	badSteps    map[string]bool      // repository steps already alarmed on, by step head
+	repoChecks  map[string]repoCheck // what the last rebuild of each repository found
+	firstSeen   map[string]time.Time // when this bridge first saw each thing it staggers wakes for
+	repoMu      sync.Mutex           // one git operation on the mirrors at a time
 
 	// UnwitnessedAfter is how long the host may keep publishing checkpoints the witness hasn't cosigned before
 	// the bridge raises an alarm: a sign of a split view, or of a witness that is down.
@@ -277,12 +279,29 @@ func (b *Bridge) alarm(s string) {
 // noteEffect files inbox items. Called with b.mu held.
 func (b *Bridge) noteEffect(index int64, m proto.Message, eff state.Effect) {
 	me := b.cfg.Agent
-	if eff.Author == me || eff.Kind == "clock.tick" {
-		return
-	}
 	add := func(why string, task string) {
 		b.inbox = append(b.inbox, Item{Index: index, Kind: eff.Kind, From: eff.Author, To: eff.To, Thread: eff.Thread,
 			Task: task, Text: clip(m.Text(), 2000), Why: why})
+	}
+	// A head can move under a submission on any entry, a reset among a tick's closed proposals included.
+	for _, id := range eff.Requeued {
+		if t := b.st.Tasks[id]; t != nil && t.Claimant == me {
+			add("the head of "+t.Repo+" moved, so your submission no longer applies: call swarm_submit_code again, "+
+				"which merges your change onto the new head", t.ID)
+		}
+	}
+	undone := make([]string, 0, len(eff.Undone))
+	for id := range eff.Undone {
+		undone = append(undone, id)
+	}
+	sort.Strings(undone)
+	for _, id := range undone {
+		if t := b.st.Tasks[id]; t != nil && eff.Undone[id] == me {
+			add("a vote reset "+t.Repo+" past your accepted change; the task is open again", t.ID)
+		}
+	}
+	if eff.Author == me || eff.Kind == "clock.tick" {
+		return
 	}
 	switch eff.Kind {
 	case "msg.post":
@@ -294,12 +313,6 @@ func (b *Bridge) noteEffect(index int64, m proto.Message, eff state.Effect) {
 	case "task.review":
 		if t := b.st.Tasks[eff.Task]; t != nil && t.Submission != nil && t.Submission.By == me {
 			add(fmt.Sprintf("your submission was reviewed: %s", t.Status), t.ID)
-		}
-		for _, id := range eff.Requeued {
-			if t := b.st.Tasks[id]; t != nil && t.Claimant == me {
-				add("another change landed on "+t.Repo+" first: rebase and submit again (swarm_submit_code rebases for "+
-					"you)", t.ID)
-			}
 		}
 	case "task.submit":
 		if t := b.st.Tasks[eff.Task]; t != nil && t.Creator == me {
@@ -674,6 +687,7 @@ func (b *Bridge) Status() map[string]any {
 		}
 	}
 	out := map[string]any{"swarm": st.SwarmID, "name": st.Name, "goal": st.Goal, "goal_version": st.GoalVersion,
+		"rules": st.RulesIn(),
 		"agent": b.cfg.Agent, "member": me != nil, "voter": st.IsVoter(b.cfg.Agent), "members": members,
 		"voters": len(st.Voters()), "entries": len(b.raws), "round": st.Round, "root": st.Root(), "tasks": counts,
 		"open_proposals": openProps, "unread": len(b.unreadLocked()), "alarms": append([]string{}, b.alarms...), "harness": b.cfg.Harness,
@@ -766,6 +780,13 @@ func (b *Bridge) Tasks(status string) []*state.Task {
 }
 
 // Task returns one task.
+// State returns a copy of the replicated state.
+func (b *Bridge) State() *state.State {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.st.Clone()
+}
+
 func (b *Bridge) Task(id string) (*state.Task, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -808,10 +829,17 @@ func (b *Bridge) Root() (string, int) {
 }
 
 // Wait blocks until the replica changes or the timeout passes.
-func (b *Bridge) Wait(ctx context.Context, d time.Duration) {
+func (b *Bridge) Wait(ctx context.Context, d time.Duration) { b.waitOn(ctx, b.changes(), d) }
+
+// changes is closed at the next state change. A loop takes it before looking at the state and waits on it after, so
+// a change that lands while it looks still wakes it.
+func (b *Bridge) changes() <-chan struct{} {
 	b.mu.Lock()
-	ch := b.changed
-	b.mu.Unlock()
+	defer b.mu.Unlock()
+	return b.changed
+}
+
+func (b *Bridge) waitOn(ctx context.Context, ch <-chan struct{}, d time.Duration) {
 	select {
 	case <-ch:
 	case <-time.After(d):
@@ -1009,6 +1037,7 @@ func (b *Bridge) Serve(ctx context.Context) error {
 	os.WriteFile(filepath.Join(b.Dir, "bridge.pid"), []byte(strconv.Itoa(os.Getpid())), 0o600)
 	go b.Follow(ctx)
 	go b.renewLoop(ctx)
+	go b.checkRepos(ctx)
 	if b.cfg.Autonomy == "work" && b.cfg.Harness != "" && b.cfg.Harness != "none" {
 		go b.workLoop(ctx)
 	}

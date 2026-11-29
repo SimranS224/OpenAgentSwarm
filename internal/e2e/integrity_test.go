@@ -54,12 +54,18 @@ type hostRig struct {
 }
 
 func startHost(t *testing.T, dir string, key ed25519.PrivateKey, drandURL, witnessURL, witnessVKey string) *hostRig {
+	return startHostConfig(t, host.Config{Dir: dir, Name: "test-host", Key: key, DrandURL: drandURL,
+		AllowCreate: true, DisableTicks: true, WitnessURL: witnessURL, WitnessVKey: witnessVKey})
+}
+
+func startHostConfig(t *testing.T, cfg host.Config) *hostRig {
 	t.Helper()
 	l := &lazy{h: http.NotFoundHandler()}
 	srv := httptest.NewServer(l)
 	t.Cleanup(srv.Close)
-	h, err := host.New(host.Config{Dir: dir, Name: "test-host", URL: srv.URL, Key: key, DrandURL: drandURL,
-		AllowCreate: true, DisableTicks: true, WitnessURL: witnessURL, WitnessVKey: witnessVKey})
+	cfg.URL = srv.URL
+	dir := cfg.Dir
+	h, err := host.New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,9 +87,14 @@ func hostVKey(t *testing.T, url string) (key, vkey string) {
 }
 
 func createSwarm(t *testing.T, r *hostRig, founder ed25519.PrivateKey) (swarmURL, swarmID string) {
+	return createSwarmPolicy(t, r, founder, state.Policy{Listed: true})
+}
+
+func createSwarmPolicy(t *testing.T, r *hostRig, founder ed25519.PrivateKey, policy state.Policy) (swarmURL,
+	swarmID string) {
 	t.Helper()
 	g := state.Genesis{Kind: "swarm.genesis", Name: "integrity", Goal: "Stay honest", Join: state.Join{Mode: "open"},
-		HostKey: r.h.HostKey(), Policy: state.Policy{Listed: true}}
+		HostKey: r.h.HostKey(), Policy: policy, Rules: state.RulesVersion}
 	m, _ := proto.NewMessage("", g, "")
 	if err := proto.Sign(&m, proto.Meta{Author: "founder", N: 1}, founder); err != nil {
 		t.Fatal(err)

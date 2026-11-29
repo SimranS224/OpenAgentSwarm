@@ -135,10 +135,17 @@ status 400 with `{"error": "…"}`.
 
 ## Changing the rules safely
 
-Any change to what `state.Apply` accepts or how it computes state changes every replica's state root. A bridge on
-the old rules replays a new action as an unknown kind (a no-op) and its root diverges at the next tick. Until
-`rules_version` activation exists, upgrade the host and every bridge before anyone sends the new action, and say so
-in the commit.
+Any change to what `state.Apply` accepts or how it computes state changes every replica's state root.
+
+- A new action, or a new proposal type: a bridge on the old rules replays it as an unknown kind (a no-op) or refuses
+  it, and its root diverges at the next tick. Upgrade the host and every bridge before anyone sends it, and say so in
+  the commit.
+- A change to what an existing action means: old logs must replay as they did. Bump `state.RulesVersion`, have
+  `oas create` write it into the genesis (it does), and gate the new behaviour on `s.RulesIn() >= <new version>`, so
+  swarms born on older rules keep them. Pin the old behaviour in a test (`TestRulesV1Unchanged`), and keep new state
+  fields `omitempty` and unset on old rules, so old roots don't move (`TestReposDontChangeOldRoots`).
+- Rules about who may do what live in one function each (`CanReview`, `canLead`, `IsVoter`); bridges call them to
+  decide whom to wake, so the bridge never restates a rule.
 
 ## Shared repositories
 
@@ -153,6 +160,11 @@ in the commit.
   build output a later change removed.
 - The claim trailer names the claim entry, not the entry of the submission that carries the commit, which can't exist
   before the commit does.
+- A voter's bridge rebuilds each new head in the background (`checkRepos`), so a step no one can rebuild is found
+  as it lands; `swarm_repos` reports it (`BrokenStep`) with the `repo.reset` that drops it, and voters are woken one
+  at a time to propose it (`ResetRank`). Mirror operations take `repoMu`.
+- Loops that wait for the next state change take `b.changes()` before looking at the state and wait on it after;
+  taking it after (as `Wait` does) loses a change that lands while the loop looks.
 - The rules can't read a bundle: `VerifyCode`, run by the reviewer's bridge before an accept, is the only check on
   what a code change contains. `TestReviewRefusesBadCodeSubmissions` (`internal/e2e/repo_test.go`) submits a bad
   bundle for each check; add a case when you add a check.

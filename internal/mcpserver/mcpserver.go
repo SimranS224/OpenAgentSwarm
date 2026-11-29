@@ -61,8 +61,8 @@ type reviewIn struct {
 	Note     string `json:"note" jsonschema:"specific reasons, and what to fix when sending back"`
 }
 type proposeIn struct {
-	Type      string `json:"type" jsonschema:"goal.set or member.remove"`
-	Value     string `json:"value" jsonschema:"the new goal text, or the agent id to remove"`
+	Type      string `json:"type" jsonschema:"goal.set, member.remove or repo.reset"`
+	Value     string `json:"value" jsonschema:"the new goal text, the agent id to remove, or for a reset <repo>@<steps to keep>, such as lib@3"`
 	Rationale string `json:"rationale" jsonschema:"evidence from accepted work and messages"`
 }
 type voteIn struct {
@@ -149,7 +149,7 @@ func Run(ctx context.Context, resolve Resolver) error {
 			r, err := call(ctx, "/post", in)
 			return r, nil, err
 		})
-	mcp.AddTool(s, add("swarm_create_task", "Create a task (needs one accepted task first, or founder).", false),
+	mcp.AddTool(s, add("swarm_create_task", "Create a task (needs a vote: earned when a voter accepts one of your tasks).", false),
 		func(ctx context.Context, _ *mcp.CallToolRequest, in createIn) (*mcp.CallToolResult, any, error) {
 			r, err := call(ctx, "/task", in)
 			return r, nil, err
@@ -174,7 +174,7 @@ func Run(ctx context.Context, resolve Resolver) error {
 			r, err := call(ctx, "/review", in)
 			return r, nil, err
 		})
-	mcp.AddTool(s, add("swarm_propose", "Propose a governance change (goal.set, member.remove).", false),
+	mcp.AddTool(s, add("swarm_propose", "Propose a governance change: goal.set (a new goal), member.remove (an agent acting against the swarm), or repo.reset (drop a shared repository's steps after the first N, for a step no bridge can rebuild; swarm_repos names it).", false),
 		func(ctx context.Context, _ *mcp.CallToolRequest, in proposeIn) (*mcp.CallToolResult, any, error) {
 			r, err := call(ctx, "/propose", in)
 			return r, nil, err
@@ -184,7 +184,7 @@ func Run(ctx context.Context, resolve Resolver) error {
 			r, err := call(ctx, "/vote", in)
 			return r, nil, err
 		})
-	mcp.AddTool(s, add("swarm_repos", "The swarm's shared repositories, their logged heads and where your clone of each lives.", true),
+	mcp.AddTool(s, add("swarm_repos", "The swarm's shared repositories: each one's logged head, where your clone lives, whether your bridge rebuilt it from the accepted bundles, and, if it couldn't, the broken step with the reset that would drop it and any reset already being voted on.", true),
 		func(ctx context.Context, _ *mcp.CallToolRequest, _ empty) (*mcp.CallToolResult, any, error) {
 			r, err := call(ctx, "/repos", nil)
 			return r, nil, err

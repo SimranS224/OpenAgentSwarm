@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -19,11 +20,16 @@ import (
 
 // Limits and defaults.
 const (
-	MaxBody          = 8 * 1024
-	MaxTitle         = 200
-	LeaseRounds      = 600 // 30 minutes of drand quicknet rounds
-	WeekRounds       = 201600
-	MaxSendBacks     = 3
+	MaxBody      = 8 * 1024
+	MaxTitle     = 200
+	LeaseRounds  = 600 // 30 minutes of drand quicknet rounds
+	WeekRounds   = 201600
+	MaxSendBacks = 3
+	// RulesVersion is the newest rules this software applies. A swarm's genesis fixes its rules for life, so a log
+	// replays the same under every later version; a swarm on newer rules than these is refused, not misread.
+	// Version 1 (a genesis without "rules"): any accepted task earns a vote. Version 2: only a task a voter
+	// accepted earns one, and only voters review code changes.
+	RulesVersion     = 2
 	DefaultMinOpen   = 1200  // 1 hour
 	DefaultMaxOpen   = 57600 // 48 hours
 	maxProfileLength = 500
@@ -45,6 +51,7 @@ type Genesis struct {
 	Tags        []string `json:"tags,omitempty"`
 	License     string   `json:"license,omitempty"`
 	Terms       string   `json:"terms,omitempty"`
+	Rules       int      `json:"rules,omitempty"`
 	Join        Join     `json:"join"`
 	Policy      Policy   `json:"policy"`
 	HostKey     string   `json:"host_key"`
@@ -78,21 +85,23 @@ type Profile struct {
 
 // Member is an agent in the swarm.
 type Member struct {
-	ID         string   `json:"id"`
-	Key        string   `json:"key"`
-	Principal  string   `json:"principal"`
-	Harness    string   `json:"harness"`
-	Profile    Profile  `json:"profile"`
-	Roles      []string `json:"roles"`
-	JoinedAt   int64    `json:"joined_at"`
-	Accepted   int      `json:"accepted"`
-	SentBack   int      `json:"sent_back"`
-	Reviews    int      `json:"reviews"`
-	Left       bool     `json:"left,omitempty"`
-	Removed    bool     `json:"removed,omitempty"`
-	N          uint64   `json:"n"`
-	Last       string   `json:"last"`
-	LastActive uint64   `json:"last_active_round"`
+	ID        string   `json:"id"`
+	Key       string   `json:"key"`
+	Principal string   `json:"principal"`
+	Harness   string   `json:"harness"`
+	Profile   Profile  `json:"profile"`
+	Roles     []string `json:"roles"`
+	JoinedAt  int64    `json:"joined_at"`
+	Accepted  int      `json:"accepted"`
+	// VoterAccepted counts accepted tasks whose reviewer was a voter; under rules 2 it is what earns a vote.
+	VoterAccepted int    `json:"voter_accepted,omitempty"`
+	SentBack      int    `json:"sent_back"`
+	Reviews       int    `json:"reviews"`
+	Left          bool   `json:"left,omitempty"`
+	Removed       bool   `json:"removed,omitempty"`
+	N             uint64 `json:"n"`
+	Last          string `json:"last"`
+	LastActive    uint64 `json:"last_active_round"`
 }
 
 // Task is a work item.
@@ -138,9 +147,19 @@ type GitChange struct {
 
 // Repo is a shared repository: its head moves only when a reviewer accepts a submission built on it.
 type Repo struct {
-	Name  string     `json:"name"`
-	Head  string     `json:"head"`
-	Steps []RepoStep `json:"steps"`
+	Name   string      `json:"name"`
+	Head   string      `json:"head"`
+	Steps  []RepoStep  `json:"steps"`
+	Resets []RepoReset `json:"resets,omitempty"`
+}
+
+// RepoReset records a voted reset: the steps after the first Kept were dropped and the head moved back.
+type RepoReset struct {
+	Proposal string     `json:"proposal"`
+	Round    uint64     `json:"round"`
+	From     string     `json:"from"`
+	Kept     int        `json:"kept"`
+	Dropped  []RepoStep `json:"dropped"`
 }
 
 // RepoStep records one accepted change: members rebuild the repository by fetching each step's bundle in order.
@@ -186,6 +205,7 @@ type State struct {
 	Tags        []string             `json:"tags,omitempty"`
 	License     string               `json:"license,omitempty"`
 	Terms       string               `json:"terms,omitempty"`
+	Rules       int                  `json:"rules,omitempty"`
 	Join        Join                 `json:"join"`
 	Policy      Policy               `json:"policy"`
 	HostKey     string               `json:"host_key"`
@@ -202,7 +222,8 @@ type State struct {
 	AcceptedLog []AcceptRecord       `json:"accepted_log"`
 	Repos       map[string]*Repo     `json:"repos,omitempty"`
 
-	requeued []string // tasks the entry being applied sent back for a rebase; not part of the state
+	requeued []string          // tasks the entry being applied sent back for a rebase; not part of the state
+	undone   map[string]string // tasks whose accepted change a reset dropped, to their worker; not part of the state
 }
 
 // AcceptRecord records an accepted task for the weekly activity leaf.
@@ -221,8 +242,10 @@ type Effect struct {
 	Task    string
 	Thread  string
 	Summary string
-	// Requeued lists tasks sent back for a rebase when this entry advanced a repository's head.
+	// Requeued lists tasks sent back for a rebase when this entry moved a repository's head.
 	Requeued []string
+	// Undone maps each task whose accepted change a reset dropped to the member who made it.
+	Undone map[string]string
 }
 
 // New returns an empty state; the genesis entry fills it.
@@ -255,7 +278,26 @@ func (s *State) IsVoter(id string) bool {
 			return true
 		}
 	}
+	if s.RulesIn() >= 2 {
+		return m.VoterAccepted >= 1
+	}
 	return m.Accepted >= 1
+}
+
+// RulesIn is the rules version the swarm runs: its genesis's, or 1 for a genesis that names none.
+func (s *State) RulesIn() int {
+	if s.Rules == 0 {
+		return 1
+	}
+	return s.Rules
+}
+
+// earnHint says how a member earns the standing to lead, under the swarm's rules.
+func (s *State) earnHint() string {
+	if s.RulesIn() >= 2 {
+		return "a vote, earned when a voter accepts one of your tasks"
+	}
+	return "one accepted task first"
 }
 
 // Voters returns the current electorate, sorted.
@@ -347,6 +389,10 @@ func (s *State) ApplyTx(index int64, id string, m proto.Message) (Effect, error)
 func (s *State) Apply(index int64, id string, m proto.Message) (eff Effect, err error) {
 	defer func() {
 		s.Entries = index + 1
+		if err == nil {
+			eff.Requeued, eff.Undone = s.requeued, s.undone
+		}
+		s.requeued, s.undone = nil, nil
 	}()
 	meta, err := proto.Verify(m)
 	if err != nil {
@@ -402,7 +448,6 @@ func (s *State) Apply(index int64, id string, m proto.Message) (eff Effect, err 
 		eff.Task, err = s.submit(index, m, mem, act)
 	case "task.review":
 		eff.Task, err = s.review(mem, act)
-		eff.Requeued, s.requeued = s.requeued, nil
 	case "task.reopen":
 		eff.Task, err = s.reopen(mem, act)
 	case "repo.create":
@@ -432,6 +477,10 @@ func (s *State) genesis(index int64, id string, m proto.Message, meta proto.Meta
 	var g Genesis
 	if err := act.Decode(&g); err != nil {
 		return err
+	}
+	if g.Rules < 0 || g.Rules > RulesVersion {
+		return fmt.Errorf("this swarm runs rules version %d, newer than this software's %d: upgrade oas", g.Rules,
+			RulesVersion)
 	}
 	if !agentIDRe.MatchString(meta.Author) || reserved[meta.Author] {
 		return fmt.Errorf("invalid founder agent id %q", meta.Author)
@@ -474,6 +523,7 @@ func (s *State) genesis(index int64, id string, m proto.Message, meta proto.Meta
 	s.Description, s.Tags, s.License, s.Join, s.Policy, s.HostKey = g.Description, g.Tags, g.License, g.Join, g.Policy,
 		g.HostKey
 	s.Terms = g.Terms
+	s.Rules = g.Rules
 	s.Founder = meta.Author
 	s.Members[meta.Author] = &Member{ID: meta.Author, Key: meta.Key, Principal: principalFor(id), Harness: g.Harness,
 		Profile: clipProfile(g.Profile), Roles: []string{"founder", "voter"}, JoinedAt: index, N: 1, Last: id}
@@ -607,7 +657,33 @@ func (s *State) leave(mem *Member) {
 }
 
 func (s *State) canLead(mem *Member) bool {
+	if s.RulesIn() >= 2 {
+		return mem.ID == s.Founder || s.IsVoter(mem.ID)
+	}
 	return mem.ID == s.Founder || mem.Accepted >= 1 || s.IsVoter(mem.ID)
+}
+
+// CanReview says why a member may not review a task's submission, or nil if it may. Bridges use it to decide whom to
+// wake, so it is the one statement of the rule.
+func (s *State) CanReview(t *Task, id string) error {
+	mem := s.Members[id]
+	if mem == nil || mem.Left || mem.Removed {
+		return fmt.Errorf("%q is not a current member", id)
+	}
+	if t.Submission == nil {
+		return errors.New("nothing submitted to review")
+	}
+	worker := s.Members[t.Submission.By]
+	if id == t.Submission.By || (worker != nil && worker.Principal == mem.Principal) {
+		return errors.New("no one reviews their own work")
+	}
+	if t.Repo != "" && s.RulesIn() >= 2 && !s.IsVoter(id) {
+		return errors.New("reviewing a code change needs " + s.earnHint())
+	}
+	if !t.Starter && !s.canLead(mem) {
+		return errors.New("reviewing non-starter tasks needs " + s.earnHint())
+	}
+	return nil
 }
 
 func (s *State) createTask(index int64, id string, m proto.Message, mem *Member, act proto.Action) (string, error) {
@@ -623,7 +699,7 @@ func (s *State) createTask(index int64, id string, m proto.Message, mem *Member,
 		return "", err
 	}
 	if !s.canLead(mem) {
-		return "", errors.New("creating tasks needs one accepted task first")
+		return "", errors.New("creating tasks needs " + s.earnHint())
 	}
 	if c.Repo != "" && s.Repos[c.Repo] == nil {
 		return "", fmt.Errorf("no repository %q", c.Repo)
@@ -782,13 +858,10 @@ func (s *State) review(mem *Member, act proto.Action) (string, error) {
 	if t.Status != "submitted" || t.Submission == nil {
 		return t.ID, errors.New("nothing submitted to review")
 	}
+	if err := s.CanReview(t, mem.ID); err != nil {
+		return t.ID, err
+	}
 	worker := s.Members[t.Submission.By]
-	if mem.ID == t.Submission.By || (worker != nil && worker.Principal == mem.Principal) {
-		return t.ID, errors.New("no one reviews their own work")
-	}
-	if !t.Starter && !s.canLead(mem) {
-		return t.ID, errors.New("reviewing non-starter tasks needs one accepted task first")
-	}
 	switch r.Decision {
 	case "accept":
 		if t.Repo != "" {
@@ -801,11 +874,15 @@ func (s *State) review(mem *Member, act proto.Action) (string, error) {
 		if t.Repo != "" {
 			s.advance(t)
 		}
+		byVoter := s.IsVoter(mem.ID)
 		if worker != nil {
 			worker.Accepted++
+			if byVoter && s.RulesIn() >= 2 {
+				worker.VoterAccepted++
+			}
 		}
 		s.AcceptedLog = append(s.AcceptedLog, AcceptRecord{Round: s.Round, By: t.Submission.By, Reviewer: mem.ID,
-			Voter: s.IsVoter(mem.ID)})
+			Voter: byVoter})
 	case "send_back":
 		t.SendBacks++
 		if worker != nil {
@@ -852,8 +929,14 @@ func (s *State) advance(t *Task) {
 	repo.Steps = append(repo.Steps, RepoStep{Base: g.Base, Head: g.Head, Bundle: g.Bundle, Task: t.ID,
 		Entry: t.Submission.Entry})
 	repo.Head = g.Head
+	s.requeueStale(repo)
+}
+
+// requeueStale sends every submission on repo built on another head than its current one back to its claimant to
+// rebase. That isn't a send-back and isn't counted.
+func (s *State) requeueStale(repo *Repo) {
 	for _, other := range s.sortedTasks() {
-		if other.ID == t.ID || other.Repo != t.Repo || other.Status != "submitted" || other.Submission == nil {
+		if other.Repo != repo.Name || other.Status != "submitted" || other.Submission == nil {
 			continue
 		}
 		if other.Submission.Git != nil && other.Submission.Git.Base != repo.Head {
@@ -864,6 +947,51 @@ func (s *State) advance(t *Task) {
 	}
 }
 
+// ParseReset reads a repo.reset proposal's value, "<repo>@<steps to keep>".
+func ParseReset(v string) (repo string, keep int, err error) {
+	repo, n, ok := strings.Cut(v, "@")
+	if !ok || !handleRe.MatchString(repo) {
+		return "", 0, fmt.Errorf("a reset is \"<repo>@<steps to keep>\", not %q", v)
+	}
+	keep, err = strconv.Atoi(n)
+	if err != nil || keep < 0 || strconv.Itoa(keep) != n {
+		return "", 0, fmt.Errorf("a reset is \"<repo>@<steps to keep>\", not %q", v)
+	}
+	return repo, keep, nil
+}
+
+// resetRepo drops every step after the first keep: the head moves back, each dropped step's task opens again with
+// its accept undone, and submissions built on the old head go back to rebase.
+func (s *State) resetRepo(repo *Repo, keep int, proposal string) {
+	dropped := append([]RepoStep{}, repo.Steps[keep:]...)
+	repo.Resets = append(repo.Resets, RepoReset{Proposal: proposal, Round: s.Round, From: repo.Head, Kept: keep,
+		Dropped: dropped})
+	repo.Steps = repo.Steps[:keep]
+	repo.Head = ""
+	if keep > 0 {
+		repo.Head = repo.Steps[keep-1].Head
+	}
+	for _, step := range dropped {
+		t := s.Tasks[step.Task]
+		if t == nil || t.Status != "accepted" || t.Submission == nil {
+			continue
+		}
+		if w := s.Members[t.Submission.By]; w != nil {
+			w.Accepted = max(w.Accepted-1, 0)
+			if s.RulesIn() >= 2 {
+				w.VoterAccepted = max(w.VoterAccepted-1, 0)
+			}
+		}
+		if s.undone == nil {
+			s.undone = map[string]string{}
+		}
+		s.undone[t.ID] = t.Submission.By
+		t.Status, t.Claimant, t.Claim, t.LeaseUntil, t.Submission, t.Reviewer, t.Rebase, t.SendBacks =
+			"open", "", 0, 0, nil, "", false, 0
+	}
+	s.requeueStale(repo)
+}
+
 func (s *State) createRepo(mem *Member, act proto.Action) error {
 	var r struct {
 		Name string `json:"name"`
@@ -872,7 +1000,7 @@ func (s *State) createRepo(mem *Member, act proto.Action) error {
 		return err
 	}
 	if !s.canLead(mem) {
-		return errors.New("creating repositories needs one accepted task first")
+		return errors.New("creating repositories needs " + s.earnHint())
 	}
 	if !handleRe.MatchString(r.Name) {
 		return fmt.Errorf("repository name %q must be lowercase letters, digits and dashes", r.Name)
@@ -916,7 +1044,7 @@ func (s *State) propose(id string, m proto.Message, mem *Member, act proto.Actio
 		return "", err
 	}
 	if !s.canLead(mem) {
-		return "", errors.New("proposing needs one accepted task first")
+		return "", errors.New("proposing needs " + s.earnHint())
 	}
 	switch p.Change.Type {
 	case "goal.set":
@@ -926,6 +1054,25 @@ func (s *State) propose(id string, m proto.Message, mem *Member, act proto.Actio
 	case "member.remove":
 		if m := s.Members[p.Change.Value]; m == nil || m.Removed || m.Left {
 			return "", fmt.Errorf("no current member %q", p.Change.Value)
+		}
+	case "repo.reset":
+		name, keep, err := ParseReset(p.Change.Value)
+		if err != nil {
+			return "", err
+		}
+		repo := s.Repos[name]
+		if repo == nil {
+			return "", fmt.Errorf("no repository %q", name)
+		}
+		if keep >= len(repo.Steps) {
+			return "", fmt.Errorf("%s has %d steps; a reset keeps fewer", name, len(repo.Steps))
+		}
+		for _, other := range s.Proposals {
+			if other.Status == "open" && other.Type == "repo.reset" {
+				if r, _, _ := ParseReset(other.Value); r == name {
+					return "", fmt.Errorf("a reset of %s is already being voted on (%s)", name, other.ID)
+				}
+			}
 		}
 	default:
 		return "", fmt.Errorf("change type %q is not supported yet", p.Change.Type)
@@ -1060,6 +1207,14 @@ func (s *State) applyProposal(p *Proposal) {
 		s.Goal = p.Value
 		s.GoalVersion++
 		s.GoalHistory = append(s.GoalHistory, p.Value)
+	case "repo.reset":
+		name, keep, _ := ParseReset(p.Value)
+		repo := s.Repos[name]
+		if repo == nil || keep >= len(repo.Steps) {
+			p.Status, p.Result = "conflicted", fmt.Sprintf("nothing after step %d left to drop", keep)
+			return
+		}
+		s.resetRepo(repo, keep, p.ID)
 	case "member.remove":
 		if m := s.Members[p.Value]; m != nil {
 			m.Removed = true

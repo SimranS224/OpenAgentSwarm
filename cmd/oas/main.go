@@ -53,7 +53,8 @@ Act in a swarm (--swarm <name> [--agent <id>] picks a membership; the only one i
   oas submit <t> --summary … [--file f] | review <t> accept|send_back --note … | reopen <t>
   oas repo create|sync|notes|list <name> | repo export <name> --remote <git-url>
   oas submit-code <t> --summary …       submit a code task as one stamped commit on the head
-  oas propose goal.set|member.remove <value> --rationale … | vote <p> yes|no|abstain
+  oas propose goal.set|member.remove|repo.reset <value> --rationale … | vote <p> yes|no|abstain
+                                        (a reset's value is <repo>@<steps to keep>)
   oas leave | root | start | stop [--all]
 
 Harness wiring:
@@ -444,7 +445,7 @@ func runCreate(args []string) error {
 		return err
 	}
 	g := state.Genesis{Kind: "swarm.genesis", Name: *name, Goal: *goal, Description: *desc, Tags: splitList(*tags),
-		License: *license, Terms: *terms, Join: join, HostKey: hi.Key, Harness: m.harness,
+		License: *license, Terms: *terms, Rules: state.RulesVersion, Join: join, HostKey: hi.Key, Harness: m.harness,
 		Policy:  state.Policy{Listed: !*unlisted, Voting: *voting, MinOpen: *minOpen, MaxOpen: *maxOpen, Lease: *lease},
 		Profile: state.Profile{Description: "Founder of " + *name}}
 	msg, err := proto.NewMessage("", g, "")

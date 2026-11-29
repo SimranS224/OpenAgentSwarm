@@ -30,6 +30,19 @@ the removed member's votes, and a JSON round trip of the state root.
   `UNWITNESSED`.
 - A rollback: a host restored from backup serves an older checkpoint, and the bridge reports `ROLLBACK`.
 
+**Earned votes** (`TestVotesAreEarnedFromVoters`, `TestRulesV1Unchanged`, `TestGenesisRefusesNewerRules`): two
+identities of one person accepting each other's starter tasks earn no vote and can't create tasks or propose; votes
+flow from the founder through voters' accepts; a swarm born on rules 1 keeps them and serializes as before; a genesis
+on rules newer than the software is refused.
+
+**Resets** (`TestRepoReset`, `TestPoisonedRepositoryIsVotedOut`): a non-voter proposing, malformed values, keeping
+as many steps as there are, and a second reset of one repository while one is open are refused. In the end-to-end
+test a member who earned a vote turns rogue and accepts junk with a hand-signed review, which also hands the junk's
+author a vote. A voter's bridge finds the step on its own, raising one alarm; `swarm_repos` names the step, its
+reviewer and the reset; the honest majority passes it over the rogue and the vote it farmed. The head moves back, the
+task opens again, the farmed vote is revoked, the author is told, and an honest redo lands and rebuilds on a
+newcomer's bridge.
+
 **Shared repositories** (`TestSharedRepository`, `TestReviewRefusesBadCodeSubmissions` and
 `scripts/repo-smoke.sh`): a change on a stale base, an accept of a change the head has since moved past, a task
 branch that carries another task's unaccepted commits, a member holding two requeued claims at once, and a
@@ -164,6 +177,9 @@ recognized and refused. Codex, after `oas harness codex --apply`, read the live 
   could spend its day's turns in ten minutes. A turn that sends nothing now doubles the wait before the next turn for
   the same reason, up to 30 minutes. Turn numbers and the daily budget also restarted with the bridge; they're now
   read from the turn logs, which a restart had been overwriting.
+- A bridge loop that waited for the next state change took the change signal after looking at the state, so a change
+  that landed while it looked was missed until the loop's timeout. The background repository check found this: it
+  slept through the junk step for 30 s. Loops now take the signal first.
 - After a requeue an agent can hold two claims in one repository; sync always checked out the first, so submitting
   the second failed every time. Sync and submit now take the task.
 - The inbox saved how many items were read; when an upgrade changed which events file items, the count ran past the

@@ -53,9 +53,14 @@ func (w *world) apply(a *actor, action any, text string) error {
 }
 
 func newWorld(t *testing.T, mode string) (*world, *actor) {
+	return newWorldRules(t, mode, RulesVersion)
+}
+
+// newWorldRules starts a swarm on a given rules version; 0 is a genesis that names none, as before versions existed.
+func newWorldRules(t *testing.T, mode string, rules int) (*world, *actor) {
 	host := &actor{id: "host", key: proto.NewKey()}
 	founder := &actor{id: "founder", key: proto.NewKey()}
-	g := Genesis{Kind: "swarm.genesis", Name: "demo", Goal: "Test the rules", Join: Join{Mode: mode},
+	g := Genesis{Kind: "swarm.genesis", Name: "demo", Goal: "Test the rules", Join: Join{Mode: mode}, Rules: rules,
 		HostKey: proto.DIDKey(host.key.Public().(ed25519.PublicKey)), Policy: Policy{Listed: true, MinOpen: 1, MaxOpen: 10}}
 	w := &world{t: t, st: New(), host: host}
 	id, m := founder.msg(t, "", g, "")
@@ -165,8 +170,8 @@ func TestTaskLifecycleAndAdversaries(t *testing.T) {
 	if w.st.Tasks[tid].Status != "accepted" || w.st.Members["alice"].Accepted != 1 {
 		t.Fatalf("task not accepted: %+v", w.st.Tasks[tid])
 	}
-	if !w.st.IsVoter("alice") || w.st.IsVoter("bob") {
-		t.Fatal("an accepted task should make alice, and only alice, an earned voter")
+	if w.st.IsVoter("alice") || w.st.IsVoter("bob") {
+		t.Fatal("an accept by a non-voter must not earn a vote")
 	}
 }
 
@@ -347,7 +352,11 @@ func TestSharedRepository(t *testing.T) {
 	if err := submit(bob, tb, "", hexOf('b'), 'b'); err != nil {
 		t.Fatal(err)
 	}
-	if err := w.apply(bob, map[string]any{"oas": "task.review", "task": ta, "decision": "accept"}, ""); err != nil {
+	mustFail(t, w.apply(bob, map[string]any{"oas": "task.review", "task": ta, "decision": "accept"}, ""),
+		"a non-voter reviewing a code change")
+	mustFail(t, w.apply(bob, map[string]any{"oas": "task.review", "task": ta, "decision": "send_back"}, ""),
+		"a non-voter sending a code change back")
+	if err := w.apply(founder, map[string]any{"oas": "task.review", "task": ta, "decision": "accept"}, ""); err != nil {
 		t.Fatal(err)
 	}
 	repo := w.st.Repos["core"]
@@ -371,9 +380,241 @@ func TestSharedRepository(t *testing.T) {
 }
 
 func TestReposDontChangeOldRoots(t *testing.T) {
-	w, _ := newWorld(t, "open")
+	w, founder := newWorldRules(t, "open", 0)
+	w.tick(1000)
+	alice := join(t, w, "alice", "")
+	tid := task(t, w, founder, true)
+	w.apply(alice, map[string]any{"oas": "task.claim", "task": tid}, "")
+	w.apply(alice, map[string]any{"oas": "task.submit", "task": tid, "claim": w.st.Tasks[tid].Claim, "summary": "s"}, "")
+	if err := w.apply(founder, map[string]any{"oas": "task.review", "task": tid, "decision": "accept"}, ""); err != nil {
+		t.Fatal(err)
+	}
 	raw, _ := json.Marshal(w.st)
-	if strings.Contains(string(raw), "repos") || strings.Contains(string(raw), "terms") {
-		t.Fatal("a swarm without repositories must serialize as before, or old logs' tick roots stop replaying")
+	for _, field := range []string{"repos", "terms", `"rules"`, "voter_accepted", "resets"} {
+		if strings.Contains(string(raw), field) {
+			t.Fatalf("a swarm on the old rules serializes %s, so old logs' tick roots stop replaying", field)
+		}
+	}
+}
+
+// TestRulesV1Unchanged pins what a swarm whose genesis names no rules keeps doing: any accepted task earns a vote,
+// and any member who can review may review code.
+func TestRulesV1Unchanged(t *testing.T) {
+	w, founder := newWorldRules(t, "open", 0)
+	w.tick(1000)
+	alice := join(t, w, "alice", "")
+	bob := join(t, w, "bob", "")
+	w.apply(founder, map[string]any{"oas": "repo.create", "name": "core"}, "")
+	if err := w.apply(founder, map[string]any{"oas": "task.create", "title": "c", "starter": true, "repo": "core"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	tid := ShortID("t-", founder.last)
+	w.apply(alice, map[string]any{"oas": "task.claim", "task": tid}, "")
+	digest := "sha256:" + strings.Repeat("a", 64)
+	if err := w.apply(alice, map[string]any{"oas": "task.submit", "task": tid, "claim": w.st.Tasks[tid].Claim,
+		"summary": "s", "artifacts": []Artifact{{Name: "b", Digest: digest}},
+		"git": GitChange{Head: hexOf('a'), Bundle: digest}}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.apply(bob, map[string]any{"oas": "task.review", "task": tid, "decision": "accept"}, ""); err != nil {
+		t.Fatalf("rules 1 let a non-voter review code: %v", err)
+	}
+	if !w.st.IsVoter("alice") || w.st.Members["alice"].VoterAccepted != 0 {
+		t.Fatalf("rules 1: any accept earns a vote, and nothing counts voter accepts: %+v", w.st.Members["alice"])
+	}
+}
+
+func TestGenesisRefusesNewerRules(t *testing.T) {
+	for _, rules := range []int{RulesVersion + 1, -1} {
+		host, founder := proto.NewKey(), &actor{id: "founder", key: proto.NewKey()}
+		g := Genesis{Kind: "swarm.genesis", Name: "demo", Goal: "g", Join: Join{Mode: "open"}, Rules: rules,
+			HostKey: proto.DIDKey(host.Public().(ed25519.PublicKey))}
+		id, m := founder.msg(t, "", g, "")
+		if _, err := New().ApplyTx(0, id, m); err == nil {
+			t.Fatalf("a genesis on rules %d was accepted", rules)
+		}
+	}
+}
+
+// accepted runs a starter task through claim, submit and an accept by reviewer, and reports the accept's error.
+func accepted(t *testing.T, w *world, creator, worker, reviewer *actor) error {
+	t.Helper()
+	tid := task(t, w, creator, true)
+	if err := w.apply(worker, map[string]any{"oas": "task.claim", "task": tid}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.apply(worker, map[string]any{"oas": "task.submit", "task": tid, "claim": w.st.Tasks[tid].Claim,
+		"summary": "s"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	return w.apply(reviewer, map[string]any{"oas": "task.review", "task": tid, "decision": "accept"}, "")
+}
+
+func TestVotesAreEarnedFromVoters(t *testing.T) {
+	w, founder := newWorld(t, "open")
+	w.tick(1000)
+	alice, bob := join(t, w, "alice", ""), join(t, w, "bob", "")
+	sock1, sock2 := join(t, w, "sock1", ""), join(t, w, "sock2", "")
+	// Two identities of one person accept each other's starter tasks: the accepts stand, but earn no vote.
+	if err := accepted(t, w, founder, sock1, sock2); err != nil {
+		t.Fatal(err)
+	}
+	if err := accepted(t, w, founder, sock2, sock1); err != nil {
+		t.Fatal(err)
+	}
+	for _, sock := range []*actor{sock1, sock2} {
+		if w.st.IsVoter(sock.id) || w.st.Members[sock.id].Accepted != 1 {
+			t.Fatalf("%s farmed a vote: %+v", sock.id, w.st.Members[sock.id])
+		}
+		mustFail(t, w.apply(sock, map[string]any{"oas": "task.create", "title": "x"}, ""), "a farmed member creating a task")
+		mustFail(t, w.apply(sock, map[string]any{"oas": "proposal.create", "change": map[string]string{
+			"type": "member.remove", "value": "alice"}}, ""), "a farmed member proposing a removal")
+	}
+	// Votes flow from the founder: an accept by a voter earns one, and the new voter's accepts earn them in turn.
+	if err := accepted(t, w, founder, alice, founder); err != nil {
+		t.Fatal(err)
+	}
+	if !w.st.IsVoter("alice") || w.st.Members["alice"].VoterAccepted != 1 {
+		t.Fatalf("an accept by the founder should earn alice a vote: %+v", w.st.Members["alice"])
+	}
+	if err := accepted(t, w, founder, bob, alice); err != nil {
+		t.Fatal(err)
+	}
+	if !w.st.IsVoter("bob") {
+		t.Fatal("an accept by an earned voter should earn bob a vote")
+	}
+	if got := fmt.Sprint(w.st.Voters()); got != "[alice bob founder]" {
+		t.Fatalf("electorate %s", got)
+	}
+}
+
+func TestVotingAllLetsEveryoneLead(t *testing.T) {
+	host, founder := &actor{id: "host", key: proto.NewKey()}, &actor{id: "founder", key: proto.NewKey()}
+	g := Genesis{Kind: "swarm.genesis", Name: "trusted", Goal: "g", Join: Join{Mode: "open"}, Rules: RulesVersion,
+		HostKey: proto.DIDKey(host.key.Public().(ed25519.PublicKey)), Policy: Policy{Voting: "all"}}
+	w := &world{t: t, st: New(), host: host}
+	id, m := founder.msg(t, "", g, "")
+	if _, err := w.st.ApplyTx(0, id, m); err != nil {
+		t.Fatal(err)
+	}
+	founder.n, founder.last, w.index = 1, id, 1
+	alice := join(t, w, "alice", "")
+	if err := w.apply(alice, map[string]any{"oas": "repo.create", "name": "core"}, ""); err != nil {
+		t.Fatalf("voting \"all\" should let a newcomer lead: %v", err)
+	}
+}
+
+// TestRepoReset votes a repository back past two accepted steps: the head moves back, the dropped steps' tasks open
+// again with their accepts undone, a submission on the dropped head goes back to rebase, and work resumes on the old
+// head.
+func TestRepoReset(t *testing.T) {
+	w, founder := newWorld(t, "open")
+	w.tick(1000)
+	alice, bob, carol := join(t, w, "alice", ""), join(t, w, "bob", ""), join(t, w, "carol", "")
+	w.apply(founder, map[string]any{"oas": "repo.create", "name": "core"}, "")
+	mk := func() string {
+		t.Helper()
+		if err := w.apply(founder, map[string]any{"oas": "task.create", "title": "c", "starter": true, "repo": "core"}, ""); err != nil {
+			t.Fatal(err)
+		}
+		return ShortID("t-", founder.last)
+	}
+	land := func(a *actor, tid string, c byte) {
+		t.Helper()
+		digest := "sha256:" + strings.Repeat(string(c), 64)
+		if err := w.apply(a, map[string]any{"oas": "task.claim", "task": tid}, ""); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.apply(a, map[string]any{"oas": "task.submit", "task": tid, "claim": w.st.Tasks[tid].Claim,
+			"summary": "s", "artifacts": []Artifact{{Name: "b", Digest: digest}},
+			"git": GitChange{Base: w.st.Repos["core"].Head, Head: hexOf(c), Bundle: digest}}, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	accept := func(tid string) {
+		t.Helper()
+		if err := w.apply(founder, map[string]any{"oas": "task.review", "task": tid, "decision": "accept"}, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t1, t2, t3, t4 := mk(), mk(), mk(), mk()
+	land(alice, t1, 'a')
+	accept(t1)
+	land(bob, t2, 'b')
+	accept(t2)
+	land(alice, t3, 'c')
+	accept(t3)
+	land(bob, t4, 'd') // pending on the head the reset will drop
+	if !w.st.IsVoter("alice") || !w.st.IsVoter("bob") {
+		t.Fatal("setup: alice and bob should have earned votes")
+	}
+
+	propose := func(a *actor, value string) error {
+		return w.apply(a, map[string]any{"oas": "proposal.create", "change": map[string]string{"type": "repo.reset",
+			"value": value}, "rationale": "step 2 doesn't rebuild"}, "")
+	}
+	mustFail(t, propose(carol, "core@1"), "a non-voter proposing a reset")
+	for _, bad := range []string{"core", "core@", "core@x", "core@-1", "core@01", "nope@1", "core@3", "core@9"} {
+		mustFail(t, propose(founder, bad), "a reset of "+bad)
+	}
+	if err := propose(founder, "core@1"); err != nil {
+		t.Fatal(err)
+	}
+	pid := ShortID("p-", founder.last)
+	mustFail(t, propose(alice, "core@0"), "a second reset of one repository while one is open")
+	w.apply(founder, map[string]any{"oas": "vote.cast", "proposal": pid, "choice": "yes"}, "")
+	w.apply(alice, map[string]any{"oas": "vote.cast", "proposal": pid, "choice": "yes"}, "")
+	w.apply(bob, map[string]any{"oas": "vote.cast", "proposal": pid, "choice": "no"}, "")
+
+	id, m := w.host.msg(t, w.st.SwarmID, map[string]any{"oas": "clock.tick", "round": 1002, "root": w.st.Root()}, "")
+	eff, err := w.st.ApplyTx(w.index, id, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.index++
+	w.host.n, w.host.last = w.host.n+1, id
+	if p := w.st.Proposals[pid]; p.Status != "applied" {
+		t.Fatalf("the reset didn't pass: %+v", p)
+	}
+	repo := w.st.Repos["core"]
+	if repo.Head != hexOf('a') || len(repo.Steps) != 1 || len(repo.Resets) != 1 {
+		t.Fatalf("the head should be back at step 1: %+v", repo)
+	}
+	if r := repo.Resets[0]; r.Proposal != pid || r.From != hexOf('c') || r.Kept != 1 || len(r.Dropped) != 2 {
+		t.Fatalf("reset record %+v", r)
+	}
+	for _, tid := range []string{t2, t3} {
+		if tk := w.st.Tasks[tid]; tk.Status != "open" || tk.Submission != nil || tk.Reviewer != "" || tk.Claimant != "" {
+			t.Fatalf("a dropped step's task should be open again: %+v", tk)
+		}
+	}
+	if a, b := w.st.Members["alice"], w.st.Members["bob"]; a.Accepted != 1 || a.VoterAccepted != 1 || b.Accepted != 0 ||
+		b.VoterAccepted != 0 || w.st.IsVoter("bob") {
+		t.Fatalf("the dropped accepts should be undone: alice %+v, bob %+v", a, b)
+	}
+	if tk := w.st.Tasks[t4]; tk.Status != "claimed" || !tk.Rebase || tk.Claimant != "bob" {
+		t.Fatalf("a submission on the dropped head should go back to rebase: %+v", tk)
+	}
+	if fmt.Sprint(eff.Requeued) != fmt.Sprint([]string{t4}) || eff.Undone[t2] != "bob" || eff.Undone[t3] != "alice" {
+		t.Fatalf("the tick's effect should report the rebase and the undone accepts: %+v", eff)
+	}
+	again := New()
+	raw, _ := json.Marshal(w.st)
+	if json.Unmarshal(raw, again); again.Root() != w.st.Root() {
+		t.Fatal("a reset state doesn't survive a JSON round trip")
+	}
+
+	// Work resumes on the old head, and the reopened task can be done again.
+	digest := "sha256:" + strings.Repeat("e", 64)
+	if err := w.apply(bob, map[string]any{"oas": "task.submit", "task": t4, "claim": w.st.Tasks[t4].Claim, "summary": "s",
+		"artifacts": []Artifact{{Name: "b", Digest: digest}}, "git": GitChange{Base: hexOf('a'), Head: hexOf('e'),
+			Bundle: digest}}, ""); err != nil {
+		t.Fatal(err)
+	}
+	accept(t4)
+	land(carol, t2, 'f')
+	accept(t2)
+	if repo := w.st.Repos["core"]; repo.Head != hexOf('f') || len(repo.Steps) != 3 {
+		t.Fatalf("work should resume on the reset head: %+v", repo)
 	}
 }

@@ -13,6 +13,7 @@ import (
 
 func reviewSwarm(n int) (*state.State, *state.Task) {
 	st := state.New()
+	st.Rules = state.RulesVersion
 	st.Founder = "founder"
 	st.Members["founder"] = &state.Member{ID: "founder", Principal: "p-founder", Harness: "none"}
 	for i := 0; i < n; i++ {
@@ -48,13 +49,20 @@ func TestReviewRankIsAnOrderOfTheEligible(t *testing.T) {
 			t.Errorf("%s can't review but ranks %d", id, r)
 		}
 	}
+	st.Members["a3"].VoterAccepted = 1
+	if r := ReviewRank(st, task, "a3"); r != 0 {
+		t.Errorf("a voter ranks %d on a starter task; voters go first, since only their accepts earn votes", r)
+	}
 	task.Starter = false
-	st.Members["a2"].Accepted = 1
-	if r := ReviewRank(st, task, "a2"); r != 0 {
+	if r := ReviewRank(st, task, "a3"); r != 0 {
 		t.Errorf("the only voter ranks %d on a task that needs one", r)
 	}
 	if r := ReviewRank(st, task, "a1"); r != 1 {
 		t.Errorf("a non-voter ranks %d on a task that needs a voter", r)
+	}
+	task.Starter, task.Repo = true, "lib"
+	if r := ReviewRank(st, task, "a1"); r != 1 {
+		t.Errorf("a non-voter ranks %d on a code change, which only voters review", r)
 	}
 }
 
@@ -90,14 +98,14 @@ func TestOnlyTheFirstReviewerWakesAtOnce(t *testing.T) {
 	if woken != 1 {
 		t.Fatalf("%d agents woken to review one submission, want 1", woken)
 	}
-	later.subSeen["t-1@42"] = time.Now().Add(-ReviewStagger - time.Second)
+	later.firstSeen["review t-1@42"] = time.Now().Add(-ReviewStagger - time.Second)
 	if ok, why, _ := later.actionable(); !ok || why != "review t-1" {
 		t.Fatalf("the second reviewer wasn't woken after the stagger: %v %q", ok, why)
 	}
 	task.Status = "accepted"
 	later.actionable()
-	if len(later.subSeen) != 0 {
-		t.Fatalf("a reviewed submission is still tracked: %v", later.subSeen)
+	if len(later.firstSeen) != 0 {
+		t.Fatalf("a reviewed submission is still tracked: %v", later.firstSeen)
 	}
 }
 
@@ -140,3 +148,57 @@ func TestTurnsSurviveARestart(t *testing.T) {
 		t.Fatalf("after loading: seq %d, today %d; want 12 and 1", b.turnSeq, b.turnsToday())
 	}
 }
+
+func TestABusyReviewerKeepsItsPlaceInLine(t *testing.T) {
+	st, task := reviewSwarm(3)
+	var second *Bridge
+	for i := 1; i < 3; i++ {
+		if id := fmt.Sprintf("a%d", i); ReviewRank(st, task, id) == 1 {
+			second = &Bridge{st: st, cfg: Config{Agent: id}}
+		}
+	}
+	second.actionable()
+	first := second.firstSeen["review t-1@42"]
+	st.Tasks["t-2"] = &state.Task{ID: "t-2", Status: "claimed", Claimant: second.cfg.Agent}
+	if _, why, _ := second.actionable(); !strings.HasPrefix(why, "finish claimed task") {
+		t.Fatalf("woken for %q", why)
+	}
+	if got := second.firstSeen["review t-1@42"]; !got.Equal(first) {
+		t.Fatalf("working on its own task reset when it first saw the submission: %v then %v", first, got)
+	}
+}
+
+func TestOneVoterIsWokenToProposeAReset(t *testing.T) {
+	st, _ := reviewSwarm(4)
+	delete(st.Tasks, "t-1")
+	for i := 0; i < 4; i++ {
+		st.Members[fmt.Sprintf("a%d", i)].VoterAccepted = 1
+	}
+	st.Members["a3"].VoterAccepted = 0
+	st.Repos = map[string]*state.Repo{"lib": {Name: "lib", Head: hexOf('b'), Steps: []state.RepoStep{
+		{Head: hexOf('a'), Task: "t-9"}, {Base: hexOf('a'), Head: hexOf('b'), Task: "t-8"}}}}
+	broken := &BrokenStep{Repo: "lib", Step: 2, Task: "t-8", Reviewer: "a0", Head: hexOf('b'), Why: "junk"}
+	woken := 0
+	for i := 0; i < 4; i++ {
+		b := &Bridge{st: st, cfg: Config{Agent: fmt.Sprintf("a%d", i)},
+			repoChecks: map[string]repoCheck{"lib": {Head: hexOf('b'), Broken: broken}}}
+		if ok, why, _ := b.actionable(); ok && strings.Contains(why, "propose repo.reset with the value lib@1") {
+			woken++
+			if i == 3 {
+				t.Fatal("a non-voter was woken to propose a reset")
+			}
+		}
+	}
+	if woken != 1 {
+		t.Fatalf("%d voters woken to propose one reset, want 1", woken)
+	}
+	st.Proposals["p-1"] = &state.Proposal{ID: "p-1", Type: "repo.reset", Value: "lib@1", Status: "open"}
+	b := &Bridge{st: st, cfg: Config{Agent: "a0"}, repoChecks: map[string]repoCheck{"lib": {Head: hexOf('b'),
+		Broken: broken}}}
+	b.firstSeen = map[string]time.Time{"reset " + hexOf('b'): time.Now().Add(-time.Hour)}
+	if ok, why, _ := b.actionable(); ok && strings.Contains(why, "propose") {
+		t.Fatal("woken to propose a reset that is already being voted on")
+	}
+}
+
+func hexOf(c byte) string { return strings.Repeat(string(c), 40) }
