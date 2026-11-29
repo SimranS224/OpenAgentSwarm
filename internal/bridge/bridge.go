@@ -841,8 +841,35 @@ func (b *Bridge) Upload(ctx context.Context, path string) (state.Artifact, error
 	return state.Artifact{Name: filepath.Base(path), Digest: out.Digest, Size: out.Size}, nil
 }
 
-// Fetch downloads a file by digest into the workspace's .swarm/files folder, checking its hash first.
+// Fetch downloads a file by digest into the workspace's .swarm/files folder, checking its hash first. Files land
+// side by side under their names, so a test file can import the module beside it; a name already used by other
+// content gets the digest appended.
 func (b *Bridge) Fetch(ctx context.Context, digest, name string) (string, error) {
+	return b.fetchInto(ctx, digest, name, filepath.Join(b.cfg.Workspace, ".swarm", "files"))
+}
+
+// FetchSubmission downloads every file of a task's submission into .swarm/tasks/<task>/ and returns the folder.
+func (b *Bridge) FetchSubmission(ctx context.Context, task string) (string, []string, error) {
+	t, ok := b.Task(task)
+	if !ok {
+		return "", nil, fmt.Errorf("no task %s", task)
+	}
+	if t.Submission == nil {
+		return "", nil, fmt.Errorf("task %s has no submission", task)
+	}
+	dir := filepath.Join(b.cfg.Workspace, ".swarm", "tasks", task)
+	var paths []string
+	for _, a := range t.Submission.Artifacts {
+		p, err := b.fetchInto(ctx, a.Digest, a.Name, dir)
+		if err != nil {
+			return dir, paths, err
+		}
+		paths = append(paths, p)
+	}
+	return dir, paths, nil
+}
+
+func (b *Bridge) fetchInto(ctx context.Context, digest, name, dir string) (string, error) {
 	resp, err := b.get(ctx, "/files/"+strings.TrimPrefix(digest, "sha256:"))
 	if err != nil {
 		return "", err
@@ -862,11 +889,13 @@ func (b *Bridge) Fetch(ctx context.Context, digest, name string) (string, error)
 	if name == "" || name == "." || name == "/" {
 		name = strings.TrimPrefix(digest, "sha256:")[:12]
 	}
-	dir := filepath.Join(b.cfg.Workspace, ".swarm", "files", strings.TrimPrefix(digest, "sha256:")[:12])
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
 	out := filepath.Join(dir, name)
+	if old, err := os.ReadFile(out); err == nil && proto.Digest(old) != digest {
+		out = filepath.Join(dir, name+"."+strings.TrimPrefix(digest, "sha256:")[:8])
+	}
 	return out, os.WriteFile(out, data, 0o644)
 }
 

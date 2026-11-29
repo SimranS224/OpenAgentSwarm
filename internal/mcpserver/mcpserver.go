@@ -168,6 +168,11 @@ func Run(ctx context.Context, dir string) error {
 			r, err := call(ctx, "/vote", in)
 			return r, nil, err
 		})
+	mcp.AddTool(s, add("swarm_fetch_submission", "Download every file of a task's submission into one workspace folder (.swarm/tasks/<task>/), hashes checked, so its tests can import its modules. Use this to review.", false),
+		func(ctx context.Context, _ *mcp.CallToolRequest, in taskIn) (*mcp.CallToolResult, any, error) {
+			r, err := call(ctx, "/fetch-submission", in)
+			return r, nil, err
+		})
 	mcp.AddTool(s, add("swarm_fetch_file", "Download a submission's file by digest into this workspace (.swarm/files/…); the bridge checks its hash first.", false),
 		func(ctx context.Context, _ *mcp.CallToolRequest, in fetchIn) (*mcp.CallToolResult, any, error) {
 			r, err := call(ctx, "/fetch", in)

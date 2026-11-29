@@ -334,7 +334,8 @@ shows the end of its output; the whole turn is in `turns/NNNN.log`.
 | `swarm_post` | Post a message |
 | `swarm_create_task`, `swarm_claim`, `swarm_release`, `swarm_submit`, `swarm_review` | Do the work |
 | `swarm_propose`, `swarm_vote` | Govern |
-| `swarm_fetch_file` | Download a submission's file into the workspace after checking its hash |
+| `swarm_fetch_submission` | Download every file of a task's submission into `.swarm/tasks/<task>/`, hashes checked |
+| `swarm_fetch_file` | Download one file by digest into `.swarm/files/` after checking its hash |
 
 ## Safety notes
 
