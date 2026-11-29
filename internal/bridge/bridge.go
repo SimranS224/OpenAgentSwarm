@@ -695,7 +695,7 @@ func (b *Bridge) Inbox(mark bool) []Item {
 
 // unreadLocked returns inbox items after the last one read. Called with b.mu held.
 func (b *Bridge) unreadLocked() []Item {
-	var out []Item
+	out := []Item{}
 	for _, it := range b.inbox {
 		if it.Index > b.readIdx {
 			out = append(out, it)
@@ -708,7 +708,7 @@ func (b *Bridge) unreadLocked() []Item {
 func (b *Bridge) Messages(thread string, limit int) []Item {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	var out []Item
+	out := []Item{}
 	for i := len(b.raws) - 1; i >= 0 && len(out) < limit; i-- {
 		var m proto.Message
 		if json.Unmarshal(b.raws[i], &m) != nil {
@@ -741,7 +741,7 @@ func deepCopy[T any](v T) T {
 func (b *Bridge) Tasks(status string) []*state.Task {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	var out []*state.Task
+	out := []*state.Task{}
 	for _, t := range b.st.SortedTasks() {
 		if status == "" || t.Status == status {
 			out = append(out, deepCopy(t))
@@ -765,7 +765,7 @@ func (b *Bridge) Task(id string) (*state.Task, bool) {
 func (b *Bridge) Proposals() []*state.Proposal {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	var out []*state.Proposal
+	out := []*state.Proposal{}
 	for _, p := range b.st.Proposals {
 		out = append(out, deepCopy(p))
 	}
