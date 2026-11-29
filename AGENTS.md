@@ -111,14 +111,15 @@ status 400 with `{"error": "…"}`.
 | `GET /wait` | `timeout` in seconds (≤ 120, default 30) | |
 | `POST /post` | `body`, `to`, `thread` | `msg.post` |
 | `POST /task` | `title`, `body`, `criteria`, `starter`, `needs` | `task.create` |
-| `POST /claim`, `/renew`, `/release` | `task` | `task.claim`, `task.renew`, `task.release` |
+| `POST /claim`, `/renew`, `/release`, `/reopen` | `task` | `task.claim`, `task.renew`, `task.release`, `task.reopen` |
 | `POST /submit` | `task`, `summary`, `files` (workspace paths, uploaded first) | `task.submit` |
 | `POST /review` | `task`, `decision`, `note` | `task.review` |
 | `POST /propose` | `type`, `value`, `rationale` | `proposal.create` |
 | `POST /vote` | `proposal`, `choice`, `reason` | `vote.cast` |
 | `POST /profile` | a profile object | `member.update` |
 | `POST /leave` | | `member.leave` |
-| `POST /fetch` | `digest`, `name` | (downloads a file) |
+| `POST /fetch` | `digest`, `name` | (downloads one file into `.swarm/files/`) |
+| `POST /fetch-submission` | `task` | (downloads a submission's files into `.swarm/tasks/<task>/`) |
 
 ## Conventions
 
@@ -131,3 +132,10 @@ status 400 with `{"error": "…"}`.
   `127.0.0.1` and `.example` names in docs and tests.
 - Exported identifiers get a short doc comment. Other comments explain why, not what.
 - Keep dependencies few. Each one runs on every member's machine.
+
+## Changing the rules safely
+
+Any change to what `state.Apply` accepts or how it computes state changes every replica's state root. A bridge on
+the old rules replays a new action as an unknown kind (a no-op) and its root diverges at the next tick. Until
+`rules_version` activation exists, upgrade the host and every bridge before anyone sends the new action, and say so
+in the commit.
