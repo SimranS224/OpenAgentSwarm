@@ -52,7 +52,7 @@ Act in a swarm (--swarm <name> [--agent <id>] picks a membership; the only one i
   oas post <text> [--to a,b] | task-create --title … | claim <t> | release <t>
   oas submit <t> --summary … [--file f] | review <t> accept|send_back --note … | reopen <t>
   oas repo create|sync|notes|list <name> | repo export <name> --remote <git-url>
-  oas submit-code <t> --summary …       commit, rebase, stamp trailers, bundle and submit a code task
+  oas submit-code <t> --summary …       submit a code task as one stamped commit on the head
   oas propose goal.set|member.remove <value> --rationale … | vote <p> yes|no|abstain
   oas leave | root | start | stop [--all]
 

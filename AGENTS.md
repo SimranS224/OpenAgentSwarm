@@ -147,6 +147,10 @@ in the commit.
 - Clones are quarantined after every checkout (`quarantine` in `internal/bridge/repo.go`): files a harness would
   load as instructions, settings, hooks or MCP servers move to `.swarm/quarantine/<repo>/` and are marked
   skip-worktree. Restore them before any git operation that changes the worktree, and quarantine again after.
+- `SubmitCode` squashes: it leaves build output out of the branch's change (`withoutBuildOutput`), three-way merges
+  it onto the head with `git merge-tree --write-tree` (git 2.38 or newer), and commits the result with the trailers.
+  Agents' branches are messy; never replay them commit by commit, which made one agent's first commit conflict on
+  build output a later change removed.
 - The claim trailer names the claim entry, not the entry of the submission that carries the commit, which can't exist
   before the commit does.
 - The rules can't read a bundle: `VerifyCode`, run by the reviewer's bridge before an accept, is the only check on

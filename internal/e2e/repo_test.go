@@ -271,3 +271,152 @@ func TestReviewRefusesBadCodeSubmissions(t *testing.T) {
 		t.Fatalf("want one alarm for the junk step, got %q", alarms(late))
 	}
 }
+
+// TestSubmitCodeSquashesMessyBranches replays what stuck a Codex agent on the bed: build output someone committed is
+// removed by a later change while another agent's branch, several commits deep, keeps modifying it. Submitting must
+// still give one clean commit on the head. A real conflict must name the file and be fixable the way the error says.
+func TestSubmitCodeSquashesMessyBranches(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("needs git")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r := startHost(t, t.TempDir(), proto.NewKey(), fakeDrand(t), "", "")
+	founder := proto.NewKey()
+	url, id := createSwarm(t, r, founder)
+	fb := member(t, url, id, "founder", founder, r.url, "")
+	aws, bws := t.TempDir(), t.TempDir()
+	alice := joined(t, ctx, url, id, "alice", r.url, aws)
+	bob := joined(t, ctx, url, id, "bob", r.url, bws)
+	for _, b := range []*bridge.Bridge{fb, alice, bob} {
+		go b.Follow(ctx)
+	}
+	if _, err := fb.Send(ctx, map[string]any{"oas": "repo.create", "name": "lib"}, "", nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	var tasks []string
+	for i := 0; i < 6; i++ {
+		res, err := fb.Send(ctx, map[string]any{"oas": "task.create", "title": fmt.Sprintf("change %d", i),
+			"criteria": "works", "starter": true, "repo": "lib"}, "", nil, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		tasks = append(tasks, state.ShortID("t-", res.ID))
+	}
+	claim := func(b *bridge.Bridge, task string) *state.Task {
+		t.Helper()
+		if _, err := b.Send(ctx, map[string]any{"oas": "task.claim", "task": task}, "", nil, ""); err != nil {
+			t.Fatal(err)
+		}
+		return waitTask(t, b, task, "claimed")
+	}
+	accept := func(task string) *state.Task {
+		t.Helper()
+		rev, err := fb.VerifyCode(ctx, waitTask(t, fb, task, "submitted"))
+		if err != nil || !rev.OK || rev.Commits != 1 {
+			t.Fatalf("review of %s: %+v %v", task, rev, err)
+		}
+		if _, err := fb.Send(ctx, map[string]any{"oas": "task.review", "task": task, "decision": "accept"}, "", nil,
+			""); err != nil {
+			t.Fatal(err)
+		}
+		return waitTask(t, bob, task, "accepted")
+	}
+	write := func(dir, name, body string) {
+		os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o755)
+		os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644)
+	}
+
+	// Alice lands add.py; then a change with build output in it lands, as a tool without the exclusions would make.
+	claim(alice, tasks[0])
+	s, _ := alice.RepoSync(ctx, "lib", tasks[0])
+	write(s.Dir, "add.py", "def add(a, b):\n    return a + b\n")
+	if _, err := alice.SubmitCode(ctx, tasks[0], "add add()"); err != nil {
+		t.Fatal(err)
+	}
+	head := accept(tasks[0]).Submission.Git.Head
+	junk := claim(alice, tasks[1])
+	s, _ = alice.RepoSync(ctx, "lib", tasks[1])
+	write(s.Dir, "__pycache__/add.cpython-312.pyc", "v1")
+	gitIn(t, s.Dir, "add", "-f", "__pycache__")
+	gitIn(t, s.Dir, "commit", "-q", "-m", fmt.Sprintf("cache\n\nSigned-off-by: a <a@x>\nAssisted-by: none:x\n"+
+		"OAS-Claim: %s/%d", id, junk.Claim))
+	tip := gitIn(t, s.Dir, "rev-parse", "HEAD")
+	bundle := filepath.Join(aws, "junk.bundle")
+	gitIn(t, s.Dir, "branch", "-f", "oas-submit", tip)
+	gitIn(t, s.Dir, "bundle", "create", bundle, "oas-submit", "^"+head)
+	art, err := alice.Upload(ctx, bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := alice.Send(ctx, map[string]any{"oas": "task.submit", "task": junk.ID, "claim": junk.Claim,
+		"artifacts": []state.Artifact{art}, "git": state.GitChange{Base: head, Head: tip, Bundle: art.Digest}}, "",
+		nil, junk.Thread); err != nil {
+		t.Fatal(err)
+	}
+	accept(junk.ID)
+
+	// Bob starts from there: several commits, one of them touching the cached file, as running tests would.
+	claim(bob, tasks[2])
+	bs, _ := bob.RepoSync(ctx, "lib", tasks[2])
+	write(bs.Dir, "mul.py", "def mul(a, b):\n    return a * b\n")
+	gitIn(t, bs.Dir, "add", "mul.py")
+	gitIn(t, bs.Dir, "commit", "-q", "-m", "wip")
+	write(bs.Dir, "__pycache__/add.cpython-312.pyc", "v2")
+	write(bs.Dir, "test_mul.py", "from mul import mul\nassert mul(2, 3) == 6\n")
+	gitIn(t, bs.Dir, "add", "-A")
+	gitIn(t, bs.Dir, "commit", "-q", "-m", "tests, and whatever else was lying around")
+
+	// Meanwhile Alice removes the committed build output.
+	claim(alice, tasks[3])
+	s, _ = alice.RepoSync(ctx, "lib", tasks[3])
+	gitIn(t, s.Dir, "rm", "-rq", "__pycache__")
+	write(s.Dir, ".gitignore", "__pycache__/\n")
+	if _, err := alice.SubmitCode(ctx, tasks[3], "drop build output"); err != nil {
+		t.Fatal(err)
+	}
+	accept(tasks[3])
+
+	write(bs.Dir, "mul.py", "def mul(a, b):\n    \"\"\"Multiply.\"\"\"\n    return a * b\n")
+	if _, err := bob.SubmitCode(ctx, tasks[2], "add mul()"); err != nil {
+		t.Fatalf("submitting over removed build output: %v", err)
+	}
+	got := accept(tasks[2])
+	files := gitIn(t, bs.Dir, "ls-tree", "-r", "--name-only", got.Submission.Git.Head)
+	if strings.Contains(files, "pycache") || !strings.Contains(files, "mul.py") || !strings.Contains(files, "test_mul.py") {
+		t.Fatalf("bob's change holds:\n%s", files)
+	}
+	if n := gitIn(t, bs.Dir, "rev-list", "--count", got.Submission.Git.Base+".."+got.Submission.Git.Head); n != "1" {
+		t.Fatalf("bob's change is %s commits, want 1", n)
+	}
+
+	// A real conflict: both change add.py's body. The error names the file and the fix it suggests works.
+	claim(alice, tasks[4])
+	claim(bob, tasks[5])
+	s, _ = alice.RepoSync(ctx, "lib", tasks[4])
+	bs, _ = bob.RepoSync(ctx, "lib", tasks[5])
+	write(s.Dir, "add.py", "def add(a, b):\n    return b + a\n")
+	write(bs.Dir, "add.py", "def add(a, b):\n    return sum((a, b))\n")
+	if _, err := alice.SubmitCode(ctx, tasks[4], "commute"); err != nil {
+		t.Fatal(err)
+	}
+	accept(tasks[4])
+	waitTask(t, bob, tasks[4], "accepted")
+	_, err = bob.SubmitCode(ctx, tasks[5], "use sum")
+	if err == nil || !strings.Contains(err.Error(), "add.py") || !strings.Contains(err.Error(), "git merge origin/main") {
+		t.Fatalf("conflict error: %v", err)
+	}
+	cmd := exec.Command("git", "-c", "user.name=bob", "-c", "user.email=bob@example.com", "merge", "-q",
+		"origin/main")
+	cmd.Dir = bs.Dir
+	if out, err := cmd.CombinedOutput(); err == nil {
+		t.Fatalf("expected a conflict merging origin/main: %s", out)
+	}
+	write(bs.Dir, "add.py", "def add(a, b):\n    return sum((a, b))\n")
+	gitIn(t, bs.Dir, "add", "add.py")
+	gitIn(t, bs.Dir, "commit", "-q", "--no-edit")
+	if _, err := bob.SubmitCode(ctx, tasks[5], "use sum"); err != nil {
+		t.Fatalf("after resolving: %v", err)
+	}
+	accept(tasks[5])
+}

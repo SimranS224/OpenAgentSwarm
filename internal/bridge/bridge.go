@@ -80,6 +80,7 @@ type Bridge struct {
 	catchMu      sync.Mutex
 	turnMu       sync.Mutex
 	turns        []time.Time
+	turnSeq      int
 	busy         bool
 	offeredTasks string
 	log          *log.Logger

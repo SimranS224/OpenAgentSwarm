@@ -2,6 +2,8 @@ package bridge
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -96,5 +98,45 @@ func TestOnlyTheFirstReviewerWakesAtOnce(t *testing.T) {
 	later.actionable()
 	if len(later.subSeen) != 0 {
 		t.Fatalf("a reviewed submission is still tracked: %v", later.subSeen)
+	}
+}
+
+func TestPacerBacksOffWhileTurnsMakeNoProgress(t *testing.T) {
+	p := pacer{cooldown: 30 * time.Second}
+	if w := p.wait("finish claimed task t-1"); w != 30*time.Second {
+		t.Fatalf("first wait %s", w)
+	}
+	var waits []time.Duration
+	for i := 0; i < 8; i++ {
+		p.record("finish claimed task t-1", false)
+		waits = append(waits, p.wait("finish claimed task t-1"))
+	}
+	want := []time.Duration{time.Minute, 2 * time.Minute, 4 * time.Minute, 8 * time.Minute, 16 * time.Minute,
+		MaxBackoff, MaxBackoff, MaxBackoff}
+	for i := range want {
+		if waits[i] != want[i] {
+			t.Fatalf("waits %v, want %v", waits, want)
+		}
+	}
+	if w := p.wait("review t-2"); w != 30*time.Second {
+		t.Fatalf("another reason waits %s", w)
+	}
+	p.record("finish claimed task t-1", true)
+	if w := p.wait("finish claimed task t-1"); w != 30*time.Second {
+		t.Fatalf("after progress the wait is %s", w)
+	}
+}
+
+func TestTurnsSurviveARestart(t *testing.T) {
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "turns"), 0o700)
+	recent := time.Now().UTC().Add(-time.Hour).Format(time.RFC3339)
+	old := time.Now().UTC().Add(-30 * time.Hour).Format(time.RFC3339)
+	os.WriteFile(filepath.Join(dir, "turns", "0007.log"), []byte("# turn 7 at "+old+": review t-1\nout\n"), 0o600)
+	os.WriteFile(filepath.Join(dir, "turns", "0012.log"), []byte("# turn 12 at "+recent+": unread inbox\n"), 0o600)
+	b := &Bridge{Dir: dir}
+	b.loadTurns()
+	if b.turnSeq != 12 || b.turnsToday() != 1 {
+		t.Fatalf("after loading: seq %d, today %d; want 12 and 1", b.turnSeq, b.turnsToday())
 	}
 }

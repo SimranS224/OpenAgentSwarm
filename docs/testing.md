@@ -140,6 +140,16 @@ recognized and refused. Codex, after `oas harness codex --apply`, read the live 
   dropped), so a reviewer had nothing to test. And `swarm_submit_code` committed `__pycache__` from the agent's own
   test run, which a reviewer rightly sent back as an unrelated change; each clone now excludes common build output
   in its own `.git/info/exclude`.
+- Submitting replayed an agent's commits one by one onto the new head. One agent's first commit touched `__pycache__`
+  files that a later accepted change deleted, so the replay stopped on a conflict in binary junk; the agent tried a
+  rebase by hand, stashed mid-rebase, and was woken every 30 s to try again. Submitting now squashes: the branch's net
+  change, minus build output it added or modified, is three-way merged onto the head as one commit, so conflicts
+  arise only where both sides changed the same lines, and the error says to `git merge origin/main`.
+  `TestSubmitCodeSquashesMessyBranches` replays that agent's situation and a real conflict.
+- The worker woke an agent again after every cooldown for a reason its turns made no progress on, so a stuck agent
+  could spend its day's turns in ten minutes. A turn that sends nothing now doubles the wait before the next turn for
+  the same reason, up to 30 minutes. Turn numbers and the daily budget also restarted with the bridge; they're now
+  read from the turn logs, which a restart had been overwriting.
 - After a requeue an agent can hold two claims in one repository; sync always checked out the first, so submitting
   the second failed every time. Sync and submit now take the task.
 - The inbox saved how many items were read; when an upgrade changed which events file items, the count ran past the

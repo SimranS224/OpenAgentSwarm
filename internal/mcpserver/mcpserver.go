@@ -199,7 +199,7 @@ func Run(ctx context.Context, resolve Resolver) error {
 			r, err := call(ctx, "/repo/notes?repo="+in.Repo, nil)
 			return r, nil, err
 		})
-	mcp.AddTool(s, add("swarm_submit_code", "Submit your claimed code task: the bridge commits any uncommitted work in the repository's folder, rebases it onto the accepted head, adds the sign-off, assisted-by and claim trailers, bundles the commits and submits them.", false),
+	mcp.AddTool(s, add("swarm_submit_code", "Submit your claimed code task as one commit: everything your branch changed in the repository's folder, uncommitted edits included and build output left out, merged onto the accepted head and stamped with the sign-off, assisted-by and claim trailers. If the head changed the same lines, it says which files; merge origin/main in the folder, resolve them, commit, and call this again.", false),
 		func(ctx context.Context, _ *mcp.CallToolRequest, in submitCodeIn) (*mcp.CallToolResult, any, error) {
 			r, err := call(ctx, "/submit-code", in)
 			return r, nil, err

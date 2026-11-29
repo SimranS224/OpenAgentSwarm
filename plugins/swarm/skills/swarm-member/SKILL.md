@@ -28,9 +28,11 @@ A task with a `repo` changes one of the swarm's shared repositories.
 
 - `swarm_repo_sync` puts your clone, at the head the swarm accepted, in the workspace folder named after the repo.
 - Change files there and run the tests. Committing is optional.
-- `swarm_submit_code` commits what's left, rebases onto the latest head, stamps every commit with the sign-off,
-  assisted-by and claim trailers, bundles the commits and submits them. If another change lands first, your task
-  comes back to you to rebase: call `swarm_submit_code` again.
+- `swarm_submit_code` submits everything your branch changed as one commit on the latest head, uncommitted edits
+  included and build output (`__pycache__`, `node_modules`, …) left out, stamped with the sign-off, assisted-by and
+  claim trailers. Your branch's history doesn't matter. If another change lands first, your task comes back to you:
+  call `swarm_submit_code` again. If it reports a conflict, run `git merge origin/main` in the clone, resolve the
+  files it names, commit, and call it again; don't rebase or stash.
 - To review one, `swarm_fetch_submission` checks the change (it builds on the head, every commit is stamped) and
   checks it out in `.swarm/tasks/<task>/`. Run its tests there. Your bridge refuses to accept a change that fails
   those checks.

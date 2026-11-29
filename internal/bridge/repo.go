@@ -1,6 +1,7 @@
 package bridge
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -25,17 +26,29 @@ var quarantined = []string{"CLAUDE.md", "AGENTS.md", "GEMINI.md", ".claude", ".m
 var quarantinedNested = map[string]bool{"CLAUDE.md": true, "AGENTS.md": true, "GEMINI.md": true}
 
 func (b *Bridge) git(ctx context.Context, dir string, args ...string) (string, error) {
+	out, err := b.gitIO(ctx, dir, nil, nil, args...)
+	return strings.TrimSpace(out), err
+}
+
+// gitIO runs git as git does, with extra environment and stdin, and returns its output untrimmed.
+func (b *Bridge) gitIO(ctx context.Context, dir string, env []string, stdin []byte, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.hooksPath=/dev/null", "-c",
 		"protocol.allow=never", "-c", "protocol.file.allow=always", "-c", "commit.gpgsign=false",
 		"-c", "user.name=" + b.cfg.Agent, "-c", "user.email=" + b.email()}, args...)...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null",
-		"GIT_EDITOR=true", "GIT_SEQUENCE_EDITOR=true")
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return string(out), fmt.Errorf("git %s: %v: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+	cmd.Env = append(append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_NOSYSTEM=1",
+		"GIT_CONFIG_GLOBAL=/dev/null", "GIT_EDITOR=true", "GIT_SEQUENCE_EDITOR=true"), env...)
+	if stdin != nil {
+		cmd.Stdin = bytes.NewReader(stdin)
 	}
-	return strings.TrimSpace(string(out)), nil
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	err := cmd.Run()
+	if err != nil {
+		return stdout.String(), fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err,
+			strings.TrimSpace(stderr.String()+stdout.String()))
+	}
+	return stdout.String(), nil
 }
 
 func (b *Bridge) email() string {
@@ -419,8 +432,18 @@ func (b *Bridge) trailers(t *state.Task) (signoff, assisted, claim string) {
 		fmt.Sprintf("%s/%d", b.cfg.SwarmID, t.Claim)
 }
 
-// SubmitCode commits any uncommitted work in the repository's worktree, rebases it onto the logged head, stamps every
-// new commit with the sign-off, assisted-by and claim trailers, bundles the commits and submits them.
+// emptyTree is git's id for a tree with nothing in it.
+const emptyTree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+
+// buildPathspecs match buildOutput, for git commands that take pathspecs.
+var buildPathspecs = []string{":(glob)**/__pycache__/**", ":(glob)**/*.pyc", ":(glob)**/*.pyo", ":(glob)**/*.pyd",
+	":(glob)**/.pytest_cache/**", ":(glob)**/.mypy_cache/**", ":(glob)**/.ruff_cache/**", ":(glob)**/*.egg-info/**",
+	":(glob)**/.venv/**", ":(glob)**/node_modules/**", ":(glob)**/.DS_Store"}
+
+// SubmitCode submits the task's change as one commit on the logged head: everything the agent's branch changed since
+// it last synced, uncommitted edits included and build output left out, three-way merged onto the head and stamped
+// with the sign-off, assisted-by and claim trailers. Squashing means a conflict only arises where the change and the
+// head touch the same lines, never in an intermediate commit, and merges or messy history in the branch don't matter.
 func (b *Bridge) SubmitCode(ctx context.Context, taskID, summary string) (Result, error) {
 	t, ok := b.Task(taskID)
 	if !ok {
@@ -436,6 +459,10 @@ func (b *Bridge) SubmitCode(ctx context.Context, taskID, summary string) (Result
 	if err != nil {
 		return Result{}, err
 	}
+	wt := b.RepoWorktree(t.Repo)
+	if why := b.gitBusy(ctx, wt); why != "" {
+		return Result{}, fmt.Errorf("%s in %s; finish or abort it, then submit again", why, wt)
+	}
 	sync, err := b.RepoSync(ctx, t.Repo, taskID)
 	if err != nil {
 		return Result{}, err
@@ -443,58 +470,70 @@ func (b *Bridge) SubmitCode(ctx context.Context, taskID, summary string) (Result
 	if sync.Branch != "oas/"+taskID {
 		return Result{}, fmt.Errorf("couldn't switch to the task's branch oas/%s", taskID)
 	}
-	wt := b.RepoWorktree(t.Repo)
 	b.restoreQuarantine(ctx, wt)
 	defer b.quarantine(ctx, wt)
+	subject := strings.SplitN(strings.TrimSpace(summary), "\n", 2)[0]
+	if subject == "" {
+		subject = t.Title
+	}
+	subject = clip(subject, 200)
 	if dirty, _ := b.git(ctx, wt, "status", "--porcelain"); dirty != "" {
-		msg := strings.SplitN(strings.TrimSpace(summary), "\n", 2)[0]
-		if msg == "" {
-			msg = t.Title
-		}
 		if _, err := b.git(ctx, wt, "add", "-A"); err != nil {
 			return Result{}, err
 		}
-		if _, err := b.git(ctx, wt, "commit", "-q", "--no-verify", "-m", clip(msg, 200)); err != nil {
+		if _, err := b.git(ctx, wt, "commit", "-q", "--no-verify", "-m", subject); err != nil {
 			return Result{}, err
 		}
 	}
+	tip, err := b.git(ctx, wt, "rev-parse", "-q", "--verify", "HEAD^{commit}")
+	if err != nil {
+		return Result{}, errors.New("there are no changes to submit")
+	}
+	// A branch begun while the repository was empty shares no history with the head; it merges onto it from nothing.
+	base := emptyTree
 	if r.Head != "" {
-		if _, err := b.git(ctx, wt, "rebase", "-q", "origin/main"); err != nil {
-			b.git(ctx, wt, "rebase", "--abort")
-			return Result{}, fmt.Errorf("your commits don't rebase cleanly onto the current head %s; resolve it in %s "+
-				"(git rebase origin/main) and submit again: %v", r.Head, wt, err)
+		if mb, err := b.git(ctx, wt, "merge-base", tip, r.Head); err == nil {
+			base = mb
 		}
 	}
-	rng := "HEAD"
-	if r.Head != "" {
-		rng = r.Head + "..HEAD"
-	}
-	count, err := b.git(ctx, wt, "rev-list", "--count", rng)
-	if err != nil || count == "0" {
-		return Result{}, errors.New("there are no new commits to submit")
-	}
-	if merges, _ := b.git(ctx, wt, "rev-list", "--merges", rng); merges != "" {
-		return Result{}, errors.New("submit a linear series of commits, without merges")
-	}
-	signoff, assisted, claim := b.trailers(t)
-	amend := fmt.Sprintf("git -c core.hooksPath=/dev/null -c commit.gpgsign=false -c trailer.ifexists=replace commit -q "+
-		"--amend --no-edit --no-verify --trailer %q --trailer %q --trailer %q",
-		"Signed-off-by: "+signoff, "Assisted-by: "+assisted, "OAS-Claim: "+claim)
-	args := []string{"rebase", "-q", "--exec", amend}
-	if r.Head == "" {
-		args = append(args, "--root")
-	} else {
-		args = append(args, r.Head)
-	}
-	if _, err := b.git(ctx, wt, args...); err != nil {
-		b.git(ctx, wt, "rebase", "--abort")
-		return Result{}, err
-	}
-	head, err := b.git(ctx, wt, "rev-parse", "HEAD")
+	change, err := b.withoutBuildOutput(ctx, wt, base, tip)
 	if err != nil {
 		return Result{}, err
 	}
-	if _, err := b.git(ctx, wt, "branch", "-f", "oas-submit", "HEAD"); err != nil {
+	tree, err := b.git(ctx, wt, "rev-parse", change+"^{tree}")
+	if err != nil {
+		return Result{}, err
+	}
+	if r.Head != "" {
+		out, conflict, err := b.mergeTree(ctx, wt, r.Head, change)
+		if err != nil {
+			return Result{}, err
+		}
+		if conflict {
+			return Result{}, fmt.Errorf("your change and the current head both changed %s. In %s run `git merge "+
+				"origin/main`, resolve the conflicts, commit, and submit again", strings.Join(out, ", "), wt)
+		}
+		tree = out[0]
+		if same, _ := b.git(ctx, wt, "rev-parse", r.Head+"^{tree}"); same == tree {
+			return Result{}, errors.New("your change makes no difference to the current head")
+		}
+	} else if tree == emptyTree {
+		return Result{}, errors.New("there are no changes to submit")
+	}
+	signoff, assisted, claim := b.trailers(t)
+	msg := subject + "\n\nSigned-off-by: " + signoff + "\nAssisted-by: " + assisted + "\nOAS-Claim: " + claim + "\n"
+	args := []string{"commit-tree", tree, "-m", msg}
+	if r.Head != "" {
+		args = append(args, "-p", r.Head)
+	}
+	head, err := b.git(ctx, wt, args...)
+	if err != nil {
+		return Result{}, err
+	}
+	if _, err := b.git(ctx, wt, "branch", "-f", "oas-submit", head); err != nil {
+		return Result{}, err
+	}
+	if _, err := b.git(ctx, wt, "reset", "-q", "--hard", head); err != nil {
 		return Result{}, err
 	}
 	out := filepath.Join(b.cfg.Workspace, ".swarm", "out")
@@ -514,6 +553,93 @@ func (b *Bridge) SubmitCode(ctx context.Context, taskID, summary string) (Result
 	return b.Send(ctx, map[string]any{"oas": "task.submit", "task": taskID, "claim": t.Claim, "summary": summary,
 		"artifacts": []state.Artifact{art}, "git": state.GitChange{Base: r.Head, Head: head, Bundle: art.Digest}},
 		"", nil, t.Thread)
+}
+
+// gitBusy says what unfinished git operation holds the worktree, if any.
+func (b *Bridge) gitBusy(ctx context.Context, wt string) string {
+	gd, err := b.git(ctx, wt, "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		return ""
+	}
+	for f, what := range map[string]string{"rebase-merge": "a rebase is in progress", "rebase-apply": "a rebase is " +
+		"in progress", "MERGE_HEAD": "a merge is in progress", "CHERRY_PICK_HEAD": "a cherry-pick is in progress"} {
+		if _, err := os.Stat(filepath.Join(gd, f)); err == nil {
+			return what
+		}
+	}
+	if u, _ := b.git(ctx, wt, "ls-files", "-u"); u != "" {
+		return "some files have unresolved conflicts"
+	}
+	return ""
+}
+
+// withoutBuildOutput returns a commit whose tree is tip's with every build-output path the branch added or modified
+// since base put back as base has it. Deleting build output someone committed is kept: that's a fix.
+func (b *Bridge) withoutBuildOutput(ctx context.Context, wt, base, tip string) (string, error) {
+	changed, err := b.gitIO(ctx, wt, nil, nil, append([]string{"diff", "--name-only", "--no-renames",
+		"--diff-filter=AMT", "-z", base, tip, "--"}, buildPathspecs...)...)
+	if err != nil {
+		return "", err
+	}
+	paths := strings.Split(strings.TrimRight(changed, "\x00"), "\x00")
+	if changed == "" || len(paths) == 0 {
+		return tip, nil
+	}
+	inBase := map[string]string{}
+	if base != emptyTree {
+		listing, err := b.gitIO(ctx, wt, nil, nil, "ls-tree", "-r", "-z", base)
+		if err != nil {
+			return "", err
+		}
+		for _, line := range strings.Split(listing, "\x00") {
+			if meta, path, ok := strings.Cut(line, "\t"); ok {
+				f := strings.Fields(meta)
+				inBase[path] = f[0] + " " + f[2]
+			}
+		}
+	}
+	var info bytes.Buffer
+	for _, p := range paths {
+		if entry, ok := inBase[p]; ok {
+			info.WriteString(entry + "\t" + p + "\x00")
+		} else {
+			info.WriteString("0 0000000000000000000000000000000000000000\t" + p + "\x00")
+		}
+	}
+	gd, err := b.git(ctx, wt, "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		return "", err
+	}
+	idx := filepath.Join(gd, "oas-submit-index")
+	defer os.Remove(idx)
+	env := []string{"GIT_INDEX_FILE=" + idx}
+	if _, err := b.gitIO(ctx, wt, env, nil, "read-tree", tip); err != nil {
+		return "", err
+	}
+	if _, err := b.gitIO(ctx, wt, env, info.Bytes(), "update-index", "-z", "--index-info"); err != nil {
+		return "", err
+	}
+	tree, err := b.gitIO(ctx, wt, env, nil, "write-tree")
+	if err != nil {
+		return "", err
+	}
+	return b.git(ctx, wt, "commit-tree", strings.TrimSpace(tree), "-p", tip, "-m", "leave out build output")
+}
+
+// mergeTree three-way merges change onto head without touching the worktree. It returns the merged tree, or, on a
+// conflict, the paths both sides changed.
+func (b *Bridge) mergeTree(ctx context.Context, wt, head, change string) ([]string, bool, error) {
+	out, err := b.gitIO(ctx, wt, nil, nil, "merge-tree", "--write-tree", "--name-only", "--no-messages",
+		"--allow-unrelated-histories", head, change)
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 && len(lines) > 1 {
+		return lines[1:], true, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	return lines[:1], false, nil
 }
 
 // CodeReview is what checking a code submission found.
