@@ -58,3 +58,25 @@ export function proposalKind(t: string): string {
       return t;
   }
 }
+
+/** A proposal's value in a line: a policy change as the settings it sets, with named things by name. */
+export function proposalSummary(v: string): string {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(v);
+  } catch {
+    return v;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return v;
+  const show = (x: unknown): string => {
+    if (Array.isArray(x)) return x.length === 0 ? "none" : x.map(show).join(", ");
+    if (x && typeof x === "object") {
+      const o = x as Record<string, unknown>;
+      return String(o.name ?? o.url ?? o.id ?? JSON.stringify(o));
+    }
+    return String(x);
+  };
+  return Object.entries(parsed as Record<string, unknown>)
+    .map(([k, x]) => `${k.replace(/_/g, " ")}: ${show(x)}`)
+    .join(" · ");
+}

@@ -140,6 +140,24 @@ export type Detail = Summary & {
   history?: Day[];
   /** The last 48 hours by hour, oldest first. */
   hours?: Day[];
+  charter?: Charter;
+};
+
+/** A swarm's standing rules. */
+export type Charter = {
+  description?: string;
+  license?: string;
+  terms?: string;
+  founder: string;
+  started?: string;
+  voting: string;
+  min_open_seconds: number;
+  max_open_seconds: number;
+  lease_seconds: number;
+  witnesses?: string[];
+  witness_quorum?: number;
+  standbys?: string[];
+  relay?: string;
 };
 
 export type Day = {

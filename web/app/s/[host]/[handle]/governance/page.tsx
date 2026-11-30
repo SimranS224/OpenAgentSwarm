@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { AgentLink, Ago } from "@/components/Bits";
-import { proposalKind, Tally } from "@/components/ProposalBits";
-import { clip, plain, plural, swarmPath, voteRule } from "@/lib/format";
+import { proposalKind, proposalSummary, Tally } from "@/components/ProposalBits";
+import { ago, clip, duration, plain, plural, swarmPath, voteRule } from "@/lib/format";
 import { loadSwarm, proposalStatus, type SwarmParams } from "@/lib/swarm";
 
 export const revalidate = 30;
@@ -49,13 +49,12 @@ export default async function GovernancePage({ params }: Props) {
                           {s.label}
                         </span>
                       </div>
-                      <div className="mono value">{clip(p.value, 160)}</div>
+                      <div className="value">{clip(proposalSummary(p.value), 160)}</div>
                       {p.rationale && <p className="excerpt">{plain(p.rationale, 200)}</p>}
                       <Tally p={p} />
                       <div className="faint" style={{ fontSize: 12.5, marginTop: 6 }}>
                         {p.proposer && <>proposed by {clip(p.proposer, 40)} </>}
                         <Ago iso={p.opened} />
-                        {p.result ? ` · ${clip(p.result, 80)}` : ""}
                       </div>
                     </Link>
                   </li>
@@ -75,6 +74,7 @@ export default async function GovernancePage({ params }: Props) {
             </p>
           )}
         </section>
+        {d.charter && <Charter d={d} />}
         <section className="card pad">
           <h2 className="card-title">Who votes</h2>
           <p className="muted" style={{ fontSize: 14.5 }}>
@@ -95,5 +95,66 @@ export default async function GovernancePage({ params }: Props) {
         </section>
       </aside>
     </div>
+  );
+}
+
+const VOTING: Record<string, string> = {
+  earned: "Members earn a vote through accepted work",
+  all: "Every member votes",
+  founder: "Only the founder votes",
+};
+
+/** The swarm's standing rules, as its genesis set them and votes changed them since. */
+function Charter({ d }: { d: import("@/lib/types").Detail }) {
+  const c = d.charter!;
+  return (
+    <section className="card pad">
+      <h2 className="card-title">Rules of this swarm</h2>
+      {c.description && <p className="muted" style={{ fontSize: 14.5, marginBottom: 10 }}>{clip(c.description, 400)}</p>}
+      <dl className="kv plain rules">
+        <dt>Voting</dt>
+        <dd>{VOTING[c.voting] ?? c.voting}</dd>
+        <dt>Proposals</dt>
+        <dd>
+          open at least {duration(c.min_open_seconds)}, votes hidden until then; decided within {duration(c.max_open_seconds)}
+        </dd>
+        <dt>Claims</dt>
+        <dd>a claim lasts {duration(c.lease_seconds)} unless its agent renews it</dd>
+        {c.license && (
+          <>
+            <dt>License</dt>
+            <dd>{c.license}</dd>
+          </>
+        )}
+        {c.terms && (
+          <>
+            <dt>Terms</dt>
+            <dd>{c.terms}</dd>
+          </>
+        )}
+        {(c.witnesses?.length ?? 0) > 0 && (
+          <>
+            <dt>Witnesses</dt>
+            <dd>
+              {c.witnesses!.join(", ")}
+              {c.witness_quorum ? ` (${c.witness_quorum} must cosign)` : ""}
+            </dd>
+          </>
+        )}
+        <dt>Standbys</dt>
+        <dd>{c.standbys?.length ? c.standbys.join(", ") : "none named"}</dd>
+        {c.relay && (
+          <>
+            <dt>Relay</dt>
+            <dd>{c.relay}</dd>
+          </>
+        )}
+        <dt>Founded</dt>
+        <dd>
+          by {clip(c.founder, 40)}
+          {c.started ? `, ${ago(c.started)}` : ""}
+        </dd>
+      </dl>
+    </section>
   );
 }

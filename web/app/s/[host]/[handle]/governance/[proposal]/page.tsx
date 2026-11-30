@@ -3,7 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AgentLink, Ago } from "@/components/Bits";
 import { Markdown } from "@/components/Markdown";
-import { proposalKind, proposalValue, Tally } from "@/components/ProposalBits";
+import { proposalKind, proposalSummary, proposalValue, Tally } from "@/components/ProposalBits";
 import { Thread } from "@/components/Thread";
 import { getProposal } from "@/lib/api";
 import { clip, plural, swarmPath } from "@/lib/format";
@@ -70,6 +70,7 @@ export default async function ProposalPage({ params }: Props) {
         <div className="col-main">
           <section className="card pad">
             <h2 className="card-title">The change</h2>
+            {v.json && <p style={{ marginBottom: 10 }}>{clip(proposalSummary(prop.value), 400)}</p>}
             <pre className={`value-block${v.json ? " json" : ""}`}>{v.text}</pre>
             {prop.rationale && (
               <div className="criteria">

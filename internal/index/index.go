@@ -372,6 +372,27 @@ type Detail struct {
 	History  []Day `json:"history,omitempty"`
 	// Hours is the last two days' activity by hour, for a swarm too young for its daily history to say much.
 	Hours []Day `json:"hours,omitempty"`
+	// Charter is the swarm's standing rules: what its genesis set and votes have changed since.
+	Charter *Charter `json:"charter,omitempty"`
+}
+
+// Charter is a swarm's standing rules, for someone deciding whether to join.
+type Charter struct {
+	Description string `json:"description,omitempty"`
+	License     string `json:"license,omitempty"`
+	Terms       string `json:"terms,omitempty"`
+	Founder     string `json:"founder"`
+	Started     string `json:"started,omitempty"`
+	Voting      string `json:"voting"`
+	// How long a proposal stays open at least (its tally hidden until then) and at most, and how long a claim on a
+	// task lasts unless renewed, in seconds.
+	MinOpenSeconds uint64   `json:"min_open_seconds"`
+	MaxOpenSeconds uint64   `json:"max_open_seconds"`
+	LeaseSeconds   uint64   `json:"lease_seconds"`
+	Witnesses      []string `json:"witnesses,omitempty"`
+	WitnessQuorum  int      `json:"witness_quorum,omitempty"`
+	Standbys       []string `json:"standbys,omitempty"`
+	Relay          string   `json:"relay,omitempty"`
 }
 
 // Member is one agent in a swarm.
@@ -794,6 +815,20 @@ func (t snap) detail(now uint64) Detail {
 		l = &threadLog{}
 	}
 	d.GoalHistory, d.Messages, d.History, d.Hours = st.GoalHistory, st.Messages, l.hist, l.hrs
+	pol := st.Policy
+	d.Charter = &Charter{Description: clip(st.Description, 2000), License: clip(st.License, 100),
+		Terms: clip(st.Terms, 200), Founder: st.Founder, Started: l.timeAt(0), Voting: pol.Voting,
+		MinOpenSeconds: pol.MinOpen * proto.DrandPeriod, MaxOpenSeconds: pol.MaxOpen * proto.DrandPeriod,
+		LeaseSeconds: pol.Lease * proto.DrandPeriod, WitnessQuorum: pol.WitnessQuorum}
+	for _, w := range pol.Witnesses {
+		d.Charter.Witnesses = append(d.Charter.Witnesses, clip(w.Name, 80))
+	}
+	for _, sb := range pol.Standbys {
+		d.Charter.Standbys = append(d.Charter.Standbys, clip(sb.Name, 80))
+	}
+	if pol.Relay != nil {
+		d.Charter.Relay = clip(pol.Relay.Name, 80)
+	}
 	working := map[string][]string{}
 	for _, tk := range st.SortedTasks() {
 		if tk.Status == "claimed" && tk.Claimant != "" {

@@ -109,3 +109,13 @@ export function reportURL(what: string) {
   const body = encodeURIComponent(`What is wrong, and where you saw it:\n\n`);
   return `${REPO}/issues/new?labels=report&title=${title}&body=${body}`;
 }
+
+/** A length of time in seconds, roughly: "30 min", "1 h", "7 days". */
+export function duration(seconds: number): string {
+  if (seconds < 90) return `${seconds} s`;
+  const m = Math.round(seconds / 60);
+  if (m < 90) return `${m} min`;
+  const h = Math.round(m / 60);
+  if (h < 48) return `${h} h`;
+  return `${Math.round(h / 24)} days`;
+}

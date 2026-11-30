@@ -228,6 +228,9 @@ func TestIndexServesWhatASwarmDoes(t *testing.T) {
 	if detail.Messages != 4 || len(detail.History) == 0 || detail.History[len(detail.History)-1].Accepted != 2 {
 		t.Errorf("messages and history: %d %+v", detail.Messages, detail.History)
 	}
+	if c := detail.Charter; c == nil || c.Founder != "founder" || c.MinOpenSeconds != 3 || c.LeaseSeconds == 0 || c.Started == "" {
+		t.Errorf("the swarm's charter: %+v", detail.Charter)
+	}
 	var task index.TaskDetail
 	get("/v1/swarms/"+id+"/tasks/"+code, &task)
 	var kinds []string
