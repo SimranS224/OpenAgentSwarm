@@ -87,13 +87,16 @@ cosign a new swarm's first checkpoint through the host's `/witness/logs`, and a 
 witness's 409. `scripts/witness-interop.sh` (by hand: it needs litewitness and witnessctl) runs a swarm whose
 finality needs litewitness and `oas witness`.
 
-**Standby hosts** (`TestPolicySet`, `TestGenesisChecksStandbys`, `TestStandbyKeepsACopy`): malformed standby lists and
-policy changes are refused, and a policy change needs twice as many yes as no. In the end-to-end test a standby
-follows a swarm through a proxy that can hold back one body or one file. It cosigns the final checkpoint with the
-submitted file on disk; with a body held back it cosigns nothing past the gap, and with a file held back nothing
-covering the entry that names it, and it catches up once they arrive. The host refuses an entry naming a file it
-doesn't hold. Stopped, the standby is flagged by the founder's bridge past its lag limit, and the founder's
-`propose-standby` replaces it with a second standby by vote, which then cosigns.
+**Standby hosts** (`TestPolicySet`, `TestGenesisChecksStandbys`, `TestStandbyKeepsACopy`,
+`TestStandbyReportsWhatItKeeps`): malformed standby lists and policy changes are refused, and a policy change needs
+twice as many yes as no. In the end-to-end test a standby follows a swarm through a proxy that can hold back one body
+or one file. It cosigns the final checkpoint with the submitted file on disk; with a body held back it cosigns
+nothing past the gap, and with a file held back nothing covering the entry that names it, and it catches up once they
+arrive. The host refuses an entry naming a file it doesn't hold. Stopped, the standby is flagged by the founder's
+bridge past its lag limit, and the founder's `propose-standby` replaces it with a second standby by vote, which then
+cosigns. The report `oas standby info` reads names each swarm's host and says how far the copy trails: with entries
+held back it counts them and keeps the time it last caught up, and with the host unreachable it says why its check
+fails.
 
 **Fallback relay** (`TestRelayCatchesACensoringHost`): a host answers one member's messages with a rules refusal the
 rules don't make. The member's bridge sees its own replica accept them and relays them. A goal change that closed

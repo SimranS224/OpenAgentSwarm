@@ -261,7 +261,8 @@ type Bridge struct {
 	exitStateAt            int64
 	// CheckpointEvery is how often the bridge checks the host's checkpoint; zero means every 5 seconds.
 	CheckpointEvery time.Duration
-	hostSize        int64 // the largest checkpoint size the host has signed that this bridge has seen
+	hostSize        int64  // the largest checkpoint size the host has signed that this bridge has seen
+	checkErr        string // why the last periodic check of the host's checkpoint failed, if it did
 	// UnwitnessedAfter is how long the host may keep publishing checkpoints the witness hasn't cosigned before
 	// the bridge raises an alarm: a sign of a split view, or of a witness that is down.
 	UnwitnessedAfter time.Duration
@@ -979,11 +980,16 @@ func (b *Bridge) checkpoints(ctx context.Context) {
 			return
 		case <-t.C:
 		}
-		if err := b.CheckCheckpoint(ctx); err != nil {
+		err := b.CheckCheckpoint(ctx)
+		if err != nil {
 			b.log.Printf("checkpoint: %v", err)
 		}
 		// The host signed entries this replica lacks: an event was missed, so fetch them now rather than at the next.
 		b.mu.Lock()
+		b.checkErr = ""
+		if err != nil {
+			b.checkErr = err.Error()
+		}
 		behind := b.hostSize > int64(len(b.raws))
 		b.mu.Unlock()
 		if behind {
@@ -1025,9 +1031,12 @@ func (b *Bridge) CheckCheckpoint(ctx context.Context) error {
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
 	resp.Body.Close()
-	if err != nil || resp.StatusCode != http.StatusOK {
-		// A host that stopped mid-answer, or answered with an error, served no checkpoint to doubt.
-		return fmt.Errorf("checkpoint: %s %v", resp.Status, err)
+	// A host that stopped mid-answer, or answered with an error, served no checkpoint to doubt.
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("the host answered %s", resp.Status)
 	}
 	cp, err := tlog.ParseCheckpoint(raw, hostVKey, witnesses...)
 	b.mu.Lock()
@@ -1626,6 +1635,23 @@ func (b *Bridge) FinalCheckpoint() (string, int64) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.cpRaw, sizeOf(b.cp)
+}
+
+// Progress is how far a replica has come, as a standby reports each copy it keeps.
+type Progress struct {
+	Name     string   // the swarm's name
+	Entries  int64    // the entries the replica holds
+	HostSize int64    // the largest checkpoint size the host signed that the replica has seen
+	Alarms   []string // the open alarms
+	Error    string   // why the last check of the host's checkpoint failed, if it did
+}
+
+// Progress says how far this replica has come, without copying its state.
+func (b *Bridge) Progress() Progress {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return Progress{Name: b.st.Name, Entries: int64(len(b.raws)), HostSize: b.hostSize, Alarms: b.openAlarmsLocked(),
+		Error: b.checkErr}
 }
 
 // EntriesUpTo returns the first n entries as the host served them.

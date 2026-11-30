@@ -26,11 +26,19 @@ import (
 	"github.com/earakely-scale/OpenAgentSwarm/internal/tlog"
 )
 
-// withholder sits between a standby and the host and can hold back entries from one index on, or one file.
+// withholder sits between a standby and the host and can hold back entries from one index on, or one file, or answer
+// nothing at all.
 type withholder struct {
 	mu        sync.Mutex
 	fromIndex int64 // entries at or after this index are held back; -1 holds none
 	file      string
+	down      bool
+}
+
+func (wh *withholder) setDown(down bool) {
+	wh.mu.Lock()
+	wh.down = down
+	wh.mu.Unlock()
 }
 
 func (wh *withholder) set(from int64, file string) {
@@ -69,8 +77,12 @@ func startWithholder(t *testing.T, upstream string) (*withholder, string) {
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		wh.mu.Lock()
-		file := wh.file
+		file, down := wh.file, wh.down
 		wh.mu.Unlock()
+		if down {
+			http.Error(w, "down", http.StatusServiceUnavailable)
+			return
+		}
 		if file != "" && strings.HasSuffix(r.URL.Path, "/files/"+strings.TrimPrefix(file, "sha256:")) {
 			http.Error(w, "withheld", http.StatusServiceUnavailable)
 			return
@@ -440,4 +452,94 @@ func TestStandbyFollowsSwarmsThatNameIt(t *testing.T) {
 	if len(list) != 0 {
 		t.Fatalf("another key was told of %v", list)
 	}
+}
+
+// TestStandbyReportsWhatItKeeps checks the report oas standby info reads from a standby's folder: for each swarm, its
+// name, handle and host, how many entries the copy trails the host's checkpoint by and since when, what it cosigned,
+// and why it can't check the host when it can't.
+func TestStandbyReportsWhatItKeeps(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r := startHostConfig(t, host.Config{Dir: t.TempDir(), Name: "test-host", Key: proto.NewKey(),
+		DrandURL: fakeDrand(t), AllowCreate: true, TickEvery: 200 * time.Millisecond})
+	goWait(t, ctx, func(ctx context.Context) { r.h.Run(ctx) })
+	l := &lazy{h: http.NotFoundHandler()}
+	srv := httptest.NewServer(l)
+	defer srv.Close()
+	dir := t.TempDir()
+	sa, err := standby.Open(dir, "standby-a", srv.URL, fakeDrand(t), 200*time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sa.ReportEvery = 100 * time.Millisecond
+	l.set(sa.Handler())
+	goWait(t, ctx, func(ctx context.Context) { sa.Run(ctx) })
+	founder := proto.NewKey()
+	url, id := createSwarmPolicy(t, r, founder, state.Policy{Listed: true})
+	wh, proxyURL := startWithholder(t, r.url)
+	if _, err := standby.Add(ctx, dir, proxyURL+"/s/integrity#"+id); err != nil {
+		t.Fatal(err)
+	}
+	fb := member(t, url, id, "founder", founder, r.url, "")
+	goWait(t, ctx, func(ctx context.Context) { fb.Follow(ctx) })
+	post := func(n int) {
+		t.Helper()
+		for i := 0; i < n; i++ {
+			if _, err := fb.Send(ctx, map[string]any{"oas": "msg.post"}, fmt.Sprintf("note %d", i), nil, ""); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	// report waits for the report on disk to show the copy as ok wants it.
+	report := func(what string, ok func(standby.Kept) bool) standby.Kept {
+		t.Helper()
+		var last standby.Report
+		for i := 0; i < 400; i++ {
+			if rep, err := standby.ReadReport(dir); err == nil {
+				last = rep
+				if len(rep.Swarms) == 1 && ok(rep.Swarms[0]) {
+					return rep.Swarms[0]
+				}
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		t.Fatalf("the report never showed %s: %+v", what, last)
+		return standby.Kept{}
+	}
+
+	post(3)
+	k := report("the copy caught up and cosigned", func(k standby.Kept) bool {
+		return k.HostCheckpoint >= 5 && k.Behind == 0 && k.Cosigned >= 5
+	})
+	if k.Swarm != id || k.Name != "integrity" || k.Handle != "integrity" || k.Host != proxyURL ||
+		k.Entries < k.HostCheckpoint || k.CaughtUpAt.IsZero() || k.CosignedAt.IsZero() || k.CheckError != "" ||
+		len(k.Alarms) != 0 {
+		t.Fatalf("a copy that keeps up: %+v", k)
+	}
+	if rep, _ := standby.ReadReport(dir); rep.Name != "standby-a" || rep.URL != srv.URL || time.Since(rep.At) > time.Minute {
+		t.Fatalf("the report's header: %+v", rep)
+	}
+
+	// Entries held back: the copy trails, and the report says by how many and when it last caught up.
+	gap := fb.State().Entries
+	wh.set(gap, "")
+	post(4)
+	k = report("the copy behind", func(k standby.Kept) bool { return k.Behind >= 4 })
+	if k.Behind != k.HostCheckpoint-k.Entries || k.CaughtUpAt.IsZero() {
+		t.Fatalf("a copy held back from entry %d: %+v", gap, k)
+	}
+	caught := k.CaughtUpAt
+	time.Sleep(1500 * time.Millisecond)
+	if k = report("the copy still behind", func(k standby.Kept) bool { return k.Behind > 0 }); !k.CaughtUpAt.Equal(caught) {
+		t.Fatalf("while behind, the copy's last catch-up moved from %s to %s", caught, k.CaughtUpAt)
+	}
+
+	// The host unreachable: the report says why the check fails.
+	wh.setDown(true)
+	report("the failing check", func(k standby.Kept) bool { return strings.Contains(k.CheckError, "503") })
+	wh.setDown(false)
+	wh.set(-1, "")
+	report("the copy caught up again", func(k standby.Kept) bool {
+		return k.Behind == 0 && k.CheckError == "" && k.HostCheckpoint >= gap+4 && k.CaughtUpAt.After(caught)
+	})
 }

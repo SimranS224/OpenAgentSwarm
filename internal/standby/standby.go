@@ -46,6 +46,8 @@ type Standby struct {
 	// added by hand. Each is asked every FollowEvery (zero: a minute).
 	Hosts       []string
 	FollowEvery time.Duration
+	// ReportEvery is how often Run writes the report `oas standby info` reads (zero: every 5 seconds).
+	ReportEvery time.Duration
 
 	mu     sync.Mutex
 	copies map[string]*copyOf // by swarm id
@@ -59,7 +61,9 @@ type copyOf struct {
 	need     map[string]bool // named files not held yet
 	cosigned []byte          // the latest checkpoint with this standby's cosignature
 	size     int64
-	failed   string // why the last file fetch failed
+	signedAt time.Time // when it wrote that cosignature
+	caughtUp time.Time // when the copy last held every entry of the host's latest checkpoint
+	failed   string    // why the last file fetch failed
 	running  bool
 	promoted bool // this standby took the swarm over
 }
@@ -190,6 +194,9 @@ func (s *Standby) open(dir string) error {
 	if raw, err := os.ReadFile(filepath.Join(dir, "cosigned")); err == nil {
 		if cp, err := tlog.ParseCheckpoint(raw, b.Config().HostVKey); err == nil {
 			c.cosigned, c.size = raw, cp.Size
+			if fi, err := os.Stat(filepath.Join(dir, "cosigned")); err == nil {
+				c.signedAt = fi.ModTime()
+			}
 		}
 	}
 	s.mu.Lock()
@@ -202,9 +209,10 @@ func (s *Standby) open(dir string) error {
 func (s *Standby) Run(ctx context.Context) {
 	var wg sync.WaitGroup
 	defer wg.Wait() // return only once everything it started has stopped
-	wg.Add(2)
+	wg.Add(3)
 	go func() { defer wg.Done(); s.Host.Run(ctx) }()
 	go func() { defer wg.Done(); s.followNamed(ctx) }()
+	go func() { defer wg.Done(); s.writeReports(ctx) }()
 	started := map[string]bool{}
 	for ctx.Err() == nil {
 		entries, _ := os.ReadDir(filepath.Join(s.Dir, "swarms"))
@@ -308,6 +316,11 @@ func (s *Standby) addNamed(ctx context.Context, hostURL string) {
 func (s *Standby) keep(ctx context.Context, c *copyOf) {
 	for ctx.Err() == nil {
 		s.step(ctx, c)
+		if p := c.b.Progress(); p.HostSize > 0 && p.Entries >= p.HostSize {
+			s.mu.Lock()
+			c.caughtUp = time.Now()
+			s.mu.Unlock()
+		}
 		cert := c.b.ExitCertificate()
 		if move := c.b.MoveCertificate(); move != nil {
 			// A voted move: take over once a final checkpoint covers the whole frozen log.
@@ -384,7 +397,7 @@ func (s *Standby) step(ctx context.Context, c *copyOf) {
 		return
 	}
 	s.mu.Lock()
-	c.cosigned, c.size = cos, size
+	c.cosigned, c.size, c.signedAt = cos, size, time.Now()
 	s.mu.Unlock()
 }
 
@@ -504,6 +517,108 @@ func (s *Standby) status(id string) (Status, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return Status{Swarm: id, Entries: entries, Cosigned: c.size, Missing: len(c.need), Failed: c.failed}, true
+}
+
+// ReportFile is where a running standby writes its Report, in its folder.
+const ReportFile = "status.json"
+
+// Report is what a standby keeps, for its operator: `oas standby info` reads it from ReportFile. It isn't served,
+// since it names each swarm's host, and a host lists the swarms that name a standby only to that standby.
+type Report struct {
+	Name   string    `json:"name"`
+	URL    string    `json:"url"`
+	At     time.Time `json:"at"` // when the standby wrote it
+	Swarms []Kept    `json:"swarms"`
+}
+
+// Kept is one swarm's copy in a Report.
+type Kept struct {
+	Swarm  string `json:"swarm"`
+	Name   string `json:"name,omitempty"`
+	Handle string `json:"handle,omitempty"`
+	Host   string `json:"host"` // the host the copy follows
+	// Entries is how many entries the copy holds, HostCheckpoint the largest checkpoint size the host signed that the
+	// copy has seen, and Behind how many of the checkpoint's entries the copy lacks.
+	Entries        int64     `json:"entries"`
+	HostCheckpoint int64     `json:"host_checkpoint"`
+	Behind         int64     `json:"behind"`
+	CaughtUpAt     time.Time `json:"caught_up_at,omitzero"` // when the copy last held all of the host's checkpoint
+	Cosigned       int64     `json:"cosigned"`
+	CosignedAt     time.Time `json:"cosigned_at,omitzero"`
+	MissingFiles   int       `json:"missing_files,omitempty"` // files the entries name that it doesn't hold yet
+	Failed         string    `json:"failed,omitempty"`        // why the last file fetch failed
+	CheckError     string    `json:"checkpoint_error,omitempty"`
+	Alarms         []string  `json:"alarms,omitempty"` // the copy's open alarms
+	Hosting        bool      `json:"hosting,omitempty"`
+}
+
+// Report says what the standby keeps: for each swarm, its host, how far the copy trails the host's checkpoint, what
+// it cosigned, and what it is stuck on.
+func (s *Standby) Report() Report {
+	s.mu.Lock()
+	copies := make([]*copyOf, 0, len(s.copies))
+	for _, c := range s.copies {
+		copies = append(copies, c)
+	}
+	s.mu.Unlock()
+	r := Report{Name: s.Name, URL: s.URL, At: time.Now().UTC(), Swarms: []Kept{}}
+	for _, c := range copies {
+		cfg, p := c.b.Config(), c.b.Progress()
+		k := Kept{Swarm: cfg.SwarmID, Name: p.Name, Host: cfg.SwarmURL, Entries: p.Entries, HostCheckpoint: p.HostSize,
+			Behind: max(0, p.HostSize-p.Entries), CheckError: p.Error, Alarms: p.Alarms}
+		if i := strings.LastIndex(cfg.SwarmURL, "/s/"); i >= 0 {
+			k.Host, k.Handle = cfg.SwarmURL[:i], cfg.SwarmURL[i+3:]
+		}
+		s.mu.Lock()
+		k.CaughtUpAt, k.CosignedAt = c.caughtUp.UTC(), c.signedAt.UTC()
+		k.Cosigned, k.MissingFiles, k.Failed, k.Hosting = c.size, len(c.need), c.failed, c.promoted
+		s.mu.Unlock()
+		r.Swarms = append(r.Swarms, k)
+	}
+	sort.Slice(r.Swarms, func(i, j int) bool {
+		a, b := r.Swarms[i], r.Swarms[j]
+		return a.Name < b.Name || a.Name == b.Name && a.Swarm < b.Swarm
+	})
+	return r
+}
+
+// writeReports writes the Report to the standby's folder every ReportEvery until ctx ends.
+func (s *Standby) writeReports(ctx context.Context) {
+	every := s.ReportEvery
+	if every <= 0 {
+		every = 5 * time.Second
+	}
+	failed := ""
+	for {
+		raw, _ := json.MarshalIndent(s.Report(), "", "  ")
+		err := durable.WriteFile(filepath.Join(s.Dir, ReportFile), append(raw, '\n'), 0o600)
+		if err != nil && err.Error() != failed {
+			s.log.Printf("report: %v", err)
+		}
+		failed = ""
+		if err != nil {
+			failed = err.Error()
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(every):
+		}
+	}
+}
+
+// ReadReport reads the Report the standby running in dir last wrote.
+func ReadReport(dir string) (Report, error) {
+	var r Report
+	raw, err := os.ReadFile(filepath.Join(dir, ReportFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return r, fmt.Errorf("%s holds no report: is it a standby's folder (--dir), and has oas standby serve run "+
+			"there since it was upgraded?", dir)
+	}
+	if err != nil {
+		return r, err
+	}
+	return r, json.Unmarshal(raw, &r)
 }
 
 // Handler serves the standby's API, and the swarms it has taken over as their host.

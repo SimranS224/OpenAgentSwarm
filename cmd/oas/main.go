@@ -125,7 +125,9 @@ Run infrastructure:
   oas standby serve --dir D --name N --url U [--listen :8092] [--witness-url W --witness-vkey K]
                                         keep a full copy of swarms and cosign their checkpoints
   oas standby add --dir D <swarm-link>   start keeping a copy of a swarm
-  oas standby info <standby-url>         what a standby says about itself
+  oas standby info [--dir D] [--json]   what the standby in D keeps: each swarm, the host it follows, how many
+                                        entries behind it is, when it last cosigned, and its alarms
+  oas standby info <standby-url>         what a standby says about itself: its name, keys and swarms
   oas index serve --dir D --hosts-file registry/hosts.json [--listen :8094]
                                         follow the listed hosts' open swarms and serve them as JSON
   oas registry serve --hosts-file F | check [--online] F   serve or check a curated host list
@@ -311,6 +313,7 @@ func runStandby(args []string) error {
 	witnessURL := fs.String("witness-url", "", "the witness that cosigns checkpoints of swarms it takes over")
 	witnessVKey := fs.String("witness-vkey", "", "that witness's verifier key")
 	hosts := fs.String("hosts", "", "hosts you trust, comma-separated: keep a copy of every swarm on them that names this standby")
+	jsonOut := fs.Bool("json", false, "info: print JSON even at a terminal")
 	var pos []string
 	for rest := args; len(rest) > 0; {
 		fs.Parse(rest)
@@ -345,16 +348,14 @@ func runStandby(args []string) error {
 			"url> --rationale …\n", id)
 		return nil
 	case "info":
-		if len(pos) != 1 {
-			return errors.New("usage: oas standby info <standby-url>")
+		asJSON := *jsonOut || !isTerminal(os.Stdout)
+		switch len(pos) {
+		case 0:
+			return standbyKeeps(os.Stdout, *dir, asJSON, time.Now())
+		case 1:
+			return standbyAbout(os.Stdout, pos[0], asJSON)
 		}
-		sb, err := bridge.FetchStandbyInfo(ctx, pos[0])
-		if err != nil {
-			return err
-		}
-		out, _ := json.MarshalIndent(sb, "", "  ")
-		fmt.Println(string(out))
-		return nil
+		return errors.New("usage: oas standby info [--dir D] [--json], or oas standby info <standby-url>")
 	}
 	return fmt.Errorf("unknown standby command %q", sub)
 }

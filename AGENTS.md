@@ -241,6 +241,10 @@ Any change to what `state.Apply` accepts or how it computes state changes every 
 - The host refuses to log an entry naming a file it doesn't hold, which is what lets a standby always finish a
   checkpoint; keep that check in `appendLocked` if more actions start naming files, and extend `NamedFiles`.
 - A standby's name is part of its cosigning key, so `standby.Open` stores it and refuses to change it.
+- `Run` writes a `Report` to `status.json` in the standby's folder every few seconds, which `oas standby info`
+  reads: per swarm, its host, the copy's lag behind the host's checkpoint, the last cosignature, and what it is stuck
+  on. It names each swarm's host, and a host lists the swarms naming a standby only to that standby, so the report
+  stays in the folder and is never served.
 
 ## Fallback relay
 
