@@ -477,6 +477,12 @@ func TestGoalChangeStopsClaimWakes(t *testing.T) {
 	if _, why, _ := b.actionable(); strings.HasPrefix(why, "claim one of") {
 		t.Fatalf("offered a task toward a goal the person hasn't acknowledged: %q", why)
 	}
+	task.Status = "accepted" // nothing open: a leader would be woken to plan, but not toward an unacknowledged goal
+	st.Members["a1"].Voter = true
+	if _, why, _ := b.actionable(); strings.HasPrefix(why, "plan") {
+		t.Fatalf("woken to plan toward a goal the person hasn't acknowledged: %q", why)
+	}
+	task.Status = "open"
 	if err := b.AckGoal(2); err != nil {
 		t.Fatal(err)
 	}

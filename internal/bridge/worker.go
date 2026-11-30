@@ -352,7 +352,11 @@ func (b *Bridge) actionable() (ok bool, why string, offer string) {
 			open = append(open, t.ID)
 		}
 	}
-	if key := strings.Join(open, ","); len(open) > 0 && key != b.offeredTasks && b.goalPendingLocked() == 0 {
+	if b.goalPendingLocked() > 0 {
+		// Until the person acknowledges the new goal, the agent neither claims toward it nor plans or reviews it.
+		return false, "", ""
+	}
+	if key := strings.Join(open, ","); len(open) > 0 && key != b.offeredTasks {
 		return true, "claim one of " + fmt.Sprint(len(open)) + " open tasks", key
 	}
 	if plan != "" {
