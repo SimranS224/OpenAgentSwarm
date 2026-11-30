@@ -289,6 +289,10 @@ func writeSync(path string, data []byte) error {
 // Tick appends a clock.tick with the latest drand round and the state root, if the swarm needs one.
 func (s *Swarm) Tick(ctx context.Context, force bool) error {
 	s.mu.Lock()
+	if s.st.Moving != nil {
+		s.mu.Unlock()
+		return nil // a passed host.move froze the log; the standby it names hosts from here
+	}
 	need := force || s.sinceTick > 0
 	for _, t := range s.st.Tasks {
 		if t.Status == "claimed" {

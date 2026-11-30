@@ -195,7 +195,10 @@ func (s *Standby) open(dir string) error {
 
 // Run follows every swarm in its folder, and cosigns, until ctx ends. It looks for newly added swarms every second.
 func (s *Standby) Run(ctx context.Context) {
-	go s.Host.Run(ctx)
+	var wg sync.WaitGroup
+	defer wg.Wait() // return only once everything it started has stopped
+	wg.Add(1)
+	go func() { defer wg.Done(); s.Host.Run(ctx) }()
 	started := map[string]bool{}
 	for ctx.Err() == nil {
 		entries, _ := os.ReadDir(filepath.Join(s.Dir, "swarms"))
@@ -223,8 +226,9 @@ func (s *Standby) Run(ctx context.Context) {
 		}
 		s.mu.Unlock()
 		for _, c := range todo {
-			go c.b.Follow(ctx)
-			go s.keep(ctx, c)
+			wg.Add(2)
+			go func() { defer wg.Done(); c.b.Follow(ctx) }()
+			go func() { defer wg.Done(); s.keep(ctx, c) }()
 		}
 		select {
 		case <-ctx.Done():

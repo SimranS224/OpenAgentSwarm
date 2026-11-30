@@ -98,9 +98,20 @@ func startStandbyWitnessed(t *testing.T, ctx context.Context, name, drandURL, wi
 	l.mu.Lock()
 	l.h = s.Handler()
 	l.mu.Unlock()
-	go s.Run(sctx)
-	// Bridges hold event streams open to a standby that took a swarm over, and Close waits for them.
-	return s, srv.URL, func() { stop(); srv.CloseClientConnections(); srv.Close() }
+	done := make(chan struct{})
+	go func() { s.Run(sctx); close(done) }()
+	// Bridges hold event streams open to a standby that took a swarm over, and Close waits for them. Waiting for Run
+	// keeps its goroutines from writing into the folder while the test removes it.
+	return s, srv.URL, func() {
+		stop()
+		srv.CloseClientConnections()
+		srv.Close()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Error("the standby didn't stop")
+		}
+	}
 }
 
 func standbyCosigned(_ *testing.T, url, swarm string) int64 {
