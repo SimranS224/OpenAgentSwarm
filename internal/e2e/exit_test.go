@@ -53,10 +53,12 @@ func TestExitToTheStandby(t *testing.T) {
 	hostCtx, killHost := context.WithCancel(ctx)
 	hostKey := proto.NewKey()
 	// A witness cosigns the old host's checkpoints and, after the exit, the new host's: members count only those.
+	// It is told only the host's list, and finds the standby's through the host's /witness/lists.
 	w, err := witness.New(t.TempDir(), "test-witness", proto.NewKey())
 	if err != nil {
 		t.Fatal(err)
 	}
+	w.FollowStandbys = true
 	wsrv := httptest.NewServer(w.Handler())
 	t.Cleanup(wsrv.Close)
 	r := startHostConfig(t, host.Config{Dir: t.TempDir(), Name: "test-host", Key: hostKey, DrandURL: drandURL,
@@ -91,7 +93,6 @@ func TestExitToTheStandby(t *testing.T) {
 	}))
 	t.Cleanup(relaySrv.Close)
 	sa, saURL, stopA := startStandbyWitnessed(t, ctx, "standby-a", drandURL, wsrv.URL, w.VKey())
-	w.AddLogList(ctx, saURL+"/witness/logs")
 	defer stopA()
 	info := sa.Info()
 	sb := state.Standby{Name: info.Name, URL: info.URL, Key: info.Key, VKey: info.VKey}

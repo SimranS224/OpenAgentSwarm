@@ -51,10 +51,14 @@ type Witness struct {
 	mu   sync.Mutex
 	logs map[string]*logState
 
-	pullMu     sync.Mutex
-	lists      []string
-	lastPull   time.Time // when the last read of the lists started
-	lastDemand time.Time // when the last read for an unknown log started
+	pullMu sync.Mutex
+	lists  []string
+	// FollowStandbys has the witness also read, beside each host list (<host>/witness/logs), the lists the host names
+	// at <host>/witness/lists: its swarms' standbys', which name the origin a swarm goes on under after an exit.
+	FollowStandbys bool
+	followed       []string  // standby lists found that way, read from then on even with their host down
+	lastPull       time.Time // when the last read of the lists started
+	lastDemand     time.Time // when the last read for an unknown log started
 }
 
 type logState struct {
@@ -183,9 +187,36 @@ func (w *Witness) pullSince(ctx context.Context, since time.Time) {
 	w.pullLocked(ctx)
 }
 
+// maxFollowed caps how many standby lists one host may point a witness at.
+const maxFollowed = 32
+
 func (w *Witness) pullLocked(ctx context.Context) {
 	w.lastPull = time.Now()
-	for _, src := range w.lists {
+	if w.FollowStandbys {
+		seen := map[string]bool{}
+		for _, u := range w.followed {
+			seen[u] = true
+		}
+		for _, src := range w.lists {
+			base, ok := strings.CutSuffix(src, "/witness/logs")
+			if !ok || (!strings.HasPrefix(src, "http://") && !strings.HasPrefix(src, "https://")) {
+				continue
+			}
+			raw, err := w.read(ctx, base+"/witness/lists")
+			if err != nil {
+				continue // a host from before /witness/lists, or one down: its own list is read below
+			}
+			n := 0
+			for _, u := range strings.Fields(string(raw)) {
+				if n < maxFollowed && !seen[u] && strings.HasSuffix(u, "/witness/logs") &&
+					(strings.HasPrefix(u, "http://") || strings.HasPrefix(u, "https://")) {
+					seen[u], n = true, n+1
+					w.followed = append(w.followed, u)
+				}
+			}
+		}
+	}
+	for _, src := range append(append([]string(nil), w.lists...), w.followed...) {
 		raw, err := w.read(ctx, src)
 		if err != nil {
 			log.Printf("witness: log list %s: %v", src, err)

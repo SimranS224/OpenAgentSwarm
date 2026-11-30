@@ -253,6 +253,8 @@ func runWitness(args []string) error {
 	listen := fs.String("listen", ":8091", "listen address")
 	lists := fs.String("log-list", "", "log lists to learn logs from, comma-separated URLs or files in the witness "+
 		"network logs/v0 format, such as a host's <url>/witness/logs")
+	follow := fs.Bool("follow-standbys", false, "also read the lists of the standbys a listed host's swarms name "+
+		"(<host>/witness/lists), so swarms stay witnessed after moving to one")
 	fs.Parse(args)
 	key, err := loadOrMakeKey(filepath.Join(*dir, "witness.key"))
 	if err != nil {
@@ -266,6 +268,7 @@ func runWitness(args []string) error {
 	if err := os.WriteFile(filepath.Join(*dir, "vkey"), []byte(w.VKey()+"\n"), 0o644); err != nil {
 		return err
 	}
+	w.FollowStandbys = *follow
 	ctx := context.Background()
 	for _, src := range splitList(*lists) {
 		w.AddLogList(ctx, src)

@@ -575,6 +575,7 @@ func (h *Host) Handler() http.Handler {
 	mux.HandleFunc("GET /witness/logs", h.witnessLogs)
 	mux.HandleFunc("POST /api/swarms", h.create)
 	mux.HandleFunc("GET /api/standby/swarms", h.standbySwarms)
+	mux.HandleFunc("GET /witness/lists", h.witnessLists)
 	mux.HandleFunc("GET /s/{h}/.well-known/agent-card.json", h.withSwarm(h.card))
 	mux.HandleFunc("POST /s/{h}/a2a", h.withSwarm(h.a2a))
 	mux.HandleFunc("GET /s/{h}/checkpoint", h.withSwarm(h.checkpoint))
@@ -1061,6 +1062,39 @@ func (h *Host) WitnessLogs() []byte {
 		fmt.Fprintf(&b, "vkey %s\norigin %s\n", h.signer.VKey, s.Origin())
 	}
 	return b.Bytes()
+}
+
+// witnessLists names, one per line, the log lists of the standbys this host's witnessed swarms name: a swarm a
+// standby takes over goes on under the standby's own origin, which only the standby's list names, so a witness that
+// reads them (oas witness --follow-standbys) keeps cosigning a swarm after an exit.
+func (h *Host) witnessLists(w http.ResponseWriter, r *http.Request) {
+	h.mu.RLock()
+	list := make([]*Swarm, 0, len(h.swarms))
+	for _, s := range h.swarms {
+		list = append(list, s)
+	}
+	h.mu.RUnlock()
+	seen := map[string]bool{}
+	var urls []string
+	for _, s := range list {
+		if len(s.witnesses()) == 0 {
+			continue
+		}
+		s.mu.Lock()
+		for _, sb := range s.st.Policy.Standbys {
+			u := strings.TrimSuffix(sb.URL, "/") + "/witness/logs"
+			if !seen[u] && (strings.HasPrefix(u, "http://") || strings.HasPrefix(u, "https://")) {
+				seen[u] = true
+				urls = append(urls, u)
+			}
+		}
+		s.mu.Unlock()
+	}
+	sort.Strings(urls)
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	for _, u := range urls {
+		fmt.Fprintln(w, u)
+	}
 }
 
 func (h *Host) witnessLogs(w http.ResponseWriter, r *http.Request) {

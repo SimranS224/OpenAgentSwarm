@@ -271,7 +271,9 @@ oas standby add --dir /var/lib/oas/standby https://swarms.example/s/otters    # 
 
 The witness flags are for the swarms it takes over after an exit, so members keep counting only witnessed
 checkpoints. A swarm the standby takes over gets a new log origin under the standby's name, so add the standby's log
-list to the witness's too (`--log-list https://swarms.example/witness/logs,http://standby.example:8092/witness/logs`). Name it when you create a swarm (`oas create … --standby http://standby.example:8092`), or have the voters name it
+list to the witness's too (`--log-list https://swarms.example/witness/logs,http://standby.example:8092/witness/logs`),
+or run `oas witness --follow-standbys`, which reads the lists of the standbys a listed host's swarms name
+(`<host>/witness/lists`) and keeps reading them after the host is gone. Name it when you create a swarm (`oas create … --standby http://standby.example:8092`), or have the voters name it
 later: `oas propose-standby http://standby.example:8092`, a `policy.set` that passes with yes ≥ Q, yes ≥ a third of
 the voters and yes ≥ twice no (`--remove <name>` drops one). The swarm never waits on a standby. Today it is a
 copy until the host fails. Then, with a relay named too, the members' bridges move the swarm on their own: any of
