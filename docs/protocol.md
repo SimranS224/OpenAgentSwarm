@@ -567,7 +567,9 @@ scheduled.
 
 **`beacon.switch`** (a stub). Fields: `swarm`, `round` (the swarm's current round), `beacon`, and `signatures`:
 `beacon.sign` messages signed outside any author chain whose action is `{"swarm", "round", "beacon"}` with the same
-values, from two-thirds of the exit electorate's principals. It sets `policy.beacon`. Ticks still carry rounds that
+values, from two-thirds of the exit electorate's principals. It carries at most one signature per agent of the exit
+electorate, and a signature is verified only after everything else about it checks out and while its principal hasn't
+signed, so a switch costs at most one verification per agent. It sets `policy.beacon`. Ticks still carry rounds that
 never go back; how a new beacon's rounds map onto the swarm's is open.
 
 **Growth cap and sponsorship.** A voter sponsors once per `sponsor_rounds`, and a voter counts as new for the growth
