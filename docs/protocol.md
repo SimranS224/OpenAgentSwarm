@@ -535,7 +535,7 @@ added to `objections` and leaves `dormant`. A voter grant is then `rejected`. A 
 if provisional, becomes a majority vote with the `objected` window from the current round.
 
 **Preconditions.** `preconditions` maps each leaf the change writes (`goal`, `charter`, `role/<name>`,
-`role/<name>/<member>`, `member/<id>`, `member/<id>/vote`, `member/<id>/description`, `policy/<field>`,
+`role/<name>/<member>`, `member/<id>/removed`, `member/<id>/vote`, `member/<id>/description`, `policy/<field>`,
 `policy/windows/<type>`, `policy/standbys`, `rules`, `repo/<name>`) to the first 16 hex digits of the SHA-256 of its
 JCS value when the proposal opened. If any differs when the proposal would apply, it is `conflicted` and nothing
 changes. A `proposal.create` naming `reconfirms` (a conflicted rules-4 proposal not yet re-confirmed, with the same type
@@ -544,8 +544,9 @@ lazy one), fresh preconditions and the window 0 / `reconfirm_rounds`; the old on
 
 **Effects.** `goal.set` also records `goal_changed_round`. `charter.set` sets the fields it names (`tags: []` clears
 them). Roles live in `roles`; `role.update` keeps the holders. `member.describe` sets the member's `peer_description`.
-`member.remove` removes every current agent of the member's principal and strikes them from every open proposal's
-electorate, votes, `dormant` and `objections`. `rules.set` sets `upgrade` to `{"version", "round", "proposal"}`.
+`member.remove` removes every agent of the member's principal not yet removed (one that left too, the named one
+included: leaving doesn't change its precondition) and strikes them from every open proposal's electorate, votes,
+`dormant` and `objections`. `rules.set` sets `upgrade` to `{"version", "round", "proposal"}`.
 
 **`principal.delegate`.** Fields: `agent`, a current agent of the author's principal other than the author. Only the
 principal's voting agent may send it. It sets `delegates[<principal>]`; in every open proposal (and lazy one still open

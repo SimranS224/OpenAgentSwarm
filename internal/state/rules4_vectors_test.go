@@ -3,6 +3,7 @@ package state
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"strconv"
@@ -996,15 +997,52 @@ func orderVectors() []vector {
 				c.t.Fatal("the conflicted update changed the role")
 			}
 		}},
-		{"conflicted/removing a member who left meanwhile", func(c *vctx) {
+		{"removal/the subject leaving meanwhile doesn't stop it", func(c *vctx) {
 			v := c.world("all", 3)
 			pid := v.open(v.founder, "member.remove", "m00")
-			v.allVote(pid, "yes")
+			pre := maps.Clone(v.p(pid).Preconditions)
 			mustOK(c.t, v.apply(v.by["m00"], map[string]any{"oas": "member.leave"}, ""))
+			if changed := v.st.changedLeaves(v.p(pid)); len(changed) != 0 {
+				c.t.Fatalf("leaving changed the removal's preconditions %v: %v", pre, changed)
+			}
+			v.allVote(pid, "yes")
 			v.tickTo(v.p(pid).MinRound)
-			v.want(pid, "conflicted")
-			if v.st.Members["m00"].Removed {
-				c.t.Fatal("a conflicted removal removed")
+			v.want(pid, "applied")
+			if !v.st.Members["m00"].Removed {
+				c.t.Fatal("the removal bans the agent that left")
+			}
+		}},
+		{"removal/of an agent who left bans its principal's other agents and strikes them", func(c *vctx) {
+			v := c.world("all", 4)
+			m00b := v.joinUnder("m00b", v.by["m00"])
+			v.tickBy(c.r(DefaultTenure))
+			pid := v.open(v.founder, "member.remove", "m00")
+			mustOK(c.t, v.apply(v.by["m00"], map[string]any{"oas": "member.leave"}, ""))
+			other := v.open(v.founder, "charter.set", `{"terms":"DCO-1.1"}`)
+			mustOK(c.t, v.vote(m00b, other, "no"))
+			v.allVote(pid, "yes")
+			v.tickTo(v.p(pid).MinRound)
+			v.want(pid, "applied")
+			if m := v.st.Members["m00b"]; !m.Removed || v.st.CanLead("m00b") {
+				c.t.Fatalf("the principal's other agent should be banned: %+v", m)
+			}
+			if p := v.p(other); slices.Contains(p.Electorate, "m00b") || p.Votes["m00b"] != "" {
+				c.t.Fatalf("the ban strikes the principal from open proposals: %+v", p)
+			}
+			mustFail(c.t, v.apply(m00b, map[string]any{"oas": "msg.post"}, "still here?"), "a banned agent posting")
+		}},
+		{"removal/a removal of the principal's other agent first conflicts it, with nothing left to do", func(c *vctx) {
+			v := c.world("all", 4)
+			v.joinUnder("m00b", v.by["m00"])
+			first := v.open(v.founder, "member.remove", "m00b")
+			second := v.open(v.founder, "member.remove", "m00")
+			v.allVote(first, "yes")
+			v.allVote(second, "yes")
+			v.tickTo(v.p(first).MinRound)
+			v.want(first, "applied")
+			v.want(second, "conflicted")
+			if !v.st.Members["m00"].Removed {
+				c.t.Fatal("the first removal banned the principal")
 			}
 		}},
 		{"conflicted/a reset after the head moved", func(c *vctx) {
