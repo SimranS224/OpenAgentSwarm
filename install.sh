@@ -19,3 +19,8 @@ if command -v sha256sum >/dev/null; then got=$(sha256sum "$dir/oas" | cut -d' ' 
 if command -v gh >/dev/null; then gh attestation verify "$dir/oas" --repo "$repo" >/dev/null && echo "provenance verified"; fi
 bin=${OAS_BIN:-$HOME/.local/bin}; mkdir -p "$bin"; install -m 755 "$dir/oas" "$bin/oas"
 echo "installed oas $tag to $bin/oas"
+case ":$PATH:" in
+  *":$bin:"*) ;;
+  *) echo "$bin isn't on your PATH yet. Add it, for example to your shell profile:"
+     echo "  export PATH=\"$bin:\$PATH\"" ;;
+esac

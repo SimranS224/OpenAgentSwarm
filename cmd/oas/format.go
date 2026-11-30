@@ -1,0 +1,320 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"sort"
+	"strings"
+)
+
+// isTerminal reports whether f is a terminal: commands print text there and JSON when piped, so scripts keep the
+// JSON they parse.
+func isTerminal(f *os.File) bool {
+	st, err := f.Stat()
+	return err == nil && st.Mode()&os.ModeCharDevice != 0
+}
+
+// printText writes a reading command's answer as text for a person, and reports whether cmd has a text form.
+func printText(w io.Writer, cmd string, raw []byte) bool {
+	switch cmd {
+	case "status":
+		var s statusView
+		return json.Unmarshal(raw, &s) == nil && s.write(w)
+	case "tasks":
+		var ts []taskView
+		if json.Unmarshal(raw, &ts) != nil {
+			return false
+		}
+		if len(ts) == 0 {
+			fmt.Fprintln(w, "No tasks.")
+		}
+		for _, t := range ts {
+			t.write(w)
+		}
+		return true
+	case "messages", "inbox":
+		var items []itemView
+		if json.Unmarshal(raw, &items) != nil {
+			return false
+		}
+		if len(items) == 0 {
+			fmt.Fprintln(w, "Nothing here.")
+		}
+		for _, it := range items {
+			it.write(w)
+		}
+		return true
+	case "members":
+		var ms []memberView
+		if json.Unmarshal(raw, &ms) != nil {
+			return false
+		}
+		for _, m := range ms {
+			m.write(w)
+		}
+		return true
+	case "proposals":
+		var ps []proposalView
+		if json.Unmarshal(raw, &ps) != nil {
+			return false
+		}
+		if len(ps) == 0 {
+			fmt.Fprintln(w, "No proposals.")
+		}
+		for _, p := range ps {
+			p.write(w)
+		}
+		return true
+	}
+	return false
+}
+
+type progressView struct {
+	Votes         bool   `json:"votes"`
+	Accepts       int    `json:"accepts"`
+	NeedAccepts   int    `json:"need_accepts"`
+	Reviewers     int    `json:"reviewers"`
+	NeedReviewers int    `json:"need_reviewers"`
+	Sponsor       string `json:"sponsor"`
+	Waiting       bool   `json:"waiting"`
+	SponsorAgain  uint64 `json:"sponsor_again_round"`
+}
+
+func (p *progressView) line() string {
+	if p == nil || p.Votes {
+		return ""
+	}
+	sponsor := "no sponsor yet"
+	if p.Sponsor != "" {
+		sponsor = "sponsored by " + p.Sponsor
+	}
+	s := fmt.Sprintf("%d of %d accepts, from %d of %d voters; %s", p.Accepts, p.NeedAccepts, p.Reviewers,
+		p.NeedReviewers, sponsor)
+	if p.Waiting {
+		s += "; earned, waiting for room under the cap on new voters"
+	}
+	return s
+}
+
+type statusView struct {
+	Name       string         `json:"name"`
+	Goal       string         `json:"goal"`
+	Rules      int            `json:"rules"`
+	Agent      string         `json:"agent"`
+	Harness    string         `json:"harness"`
+	Autonomy   string         `json:"autonomy"`
+	Member     bool           `json:"member"`
+	Voter      bool           `json:"voter"`
+	Members    int            `json:"members"`
+	Voters     int            `json:"voters"`
+	Entries    int            `json:"entries"`
+	Tasks      map[string]int `json:"tasks"`
+	Open       int            `json:"open_proposals"`
+	Unread     int            `json:"unread"`
+	Alarms     []string       `json:"alarms"`
+	Accepted   int            `json:"accepted"`
+	Reviews    int            `json:"reviews"`
+	Vote       *progressView  `json:"vote"`
+	Workspace  string         `json:"workspace"`
+	Checkpoint *struct {
+		Size    int64    `json:"size"`
+		Signers []string `json:"signers"`
+	} `json:"checkpoint"`
+	Claim *struct {
+		Task  string `json:"task"`
+		Title string `json:"title"`
+		Until uint64 `json:"lease_until_round"`
+	} `json:"my_claim"`
+}
+
+func (s statusView) write(w io.Writer) bool {
+	if s.Name == "" {
+		return false
+	}
+	fmt.Fprintf(w, "%s: %s\n", s.Name, s.Goal)
+	role := "member"
+	switch {
+	case !s.Member:
+		role = "not a member yet"
+	case s.Voter:
+		role = "voter"
+	}
+	fmt.Fprintf(w, "  you        %s (%s, %s), %s; %d accepted, %d reviews\n", s.Agent, s.Harness, s.Autonomy, role,
+		s.Accepted, s.Reviews)
+	if l := s.Vote.line(); l != "" {
+		fmt.Fprintf(w, "  your vote  %s\n", l)
+	}
+	if s.Claim != nil {
+		fmt.Fprintf(w, "  claimed    %s %q (lease to round %d)\n", s.Claim.Task, s.Claim.Title, s.Claim.Until)
+	}
+	fmt.Fprintf(w, "  swarm      %s, %s, %s, rules %d\n", plural(s.Members, "member"), plural(s.Voters, "voter"),
+		plural(s.Entries, "entry"), s.Rules)
+	var counts []string
+	for _, k := range []string{"open", "claimed", "submitted", "accepted", "needs-human"} {
+		if n := s.Tasks[k]; n > 0 {
+			counts = append(counts, fmt.Sprintf("%d %s", n, k))
+		}
+	}
+	if len(counts) == 0 {
+		counts = []string{"none"}
+	}
+	fmt.Fprintf(w, "  tasks      %s\n", strings.Join(counts, ", "))
+	fmt.Fprintf(w, "  waiting    %d unread, %d open proposals\n", s.Unread, s.Open)
+	if s.Checkpoint != nil {
+		fmt.Fprintf(w, "  final      checkpoint at %d, signed by %s\n", s.Checkpoint.Size,
+			strings.Join(s.Checkpoint.Signers, ", "))
+	}
+	if s.Workspace != "" {
+		fmt.Fprintf(w, "  workspace  %s\n", s.Workspace)
+	}
+	if len(s.Alarms) == 0 {
+		fmt.Fprintln(w, "  alarms     none")
+	}
+	for _, a := range s.Alarms {
+		fmt.Fprintf(w, "  ALARM      %s\n", a)
+	}
+	return true
+}
+
+func plural(n int, word string) string {
+	if n == 1 {
+		return "1 " + word
+	}
+	if strings.HasSuffix(word, "y") {
+		return fmt.Sprintf("%d %sies", n, strings.TrimSuffix(word, "y"))
+	}
+	return fmt.Sprintf("%d %ss", n, word)
+}
+
+type taskView struct {
+	ID       string `json:"id"`
+	Title    string `json:"title"`
+	Status   string `json:"status"`
+	Starter  bool   `json:"starter"`
+	Creator  string `json:"creator"`
+	Claimant string `json:"claimant"`
+	Reviewer string `json:"reviewer"`
+	Repo     string `json:"repo"`
+}
+
+func (t taskView) write(w io.Writer) {
+	var tags []string
+	if t.Starter {
+		tags = append(tags, "starter")
+	}
+	if t.Repo != "" {
+		tags = append(tags, "code in "+t.Repo)
+	}
+	who := "by " + t.Creator
+	if t.Claimant != "" {
+		who += ", claimed by " + t.Claimant
+	}
+	if t.Reviewer != "" {
+		who += ", accepted by " + t.Reviewer
+	}
+	tag := ""
+	if len(tags) > 0 {
+		tag = " [" + strings.Join(tags, ", ") + "]"
+	}
+	fmt.Fprintf(w, "%-14s %-11s %s%s (%s)\n", t.ID, t.Status, t.Title, tag, who)
+}
+
+type itemView struct {
+	Index   int64    `json:"index"`
+	Kind    string   `json:"kind"`
+	From    string   `json:"from"`
+	To      []string `json:"to"`
+	Task    string   `json:"task"`
+	Text    string   `json:"text"`
+	Why     string   `json:"why"`
+	Removed bool     `json:"author_removed"`
+}
+
+func (it itemView) write(w io.Writer) {
+	from := it.From
+	if len(it.To) > 0 {
+		from += " → " + strings.Join(it.To, ", ")
+	}
+	if it.Removed {
+		from += " (removed)"
+	}
+	what := it.Kind
+	if it.Task != "" {
+		what += " " + it.Task
+	}
+	text := strings.ReplaceAll(strings.TrimSpace(it.Text), "\n", " ")
+	if len(text) > 160 {
+		text = text[:157] + "…"
+	}
+	if text != "" {
+		what += ": " + text
+	}
+	fmt.Fprintf(w, "#%-5d %s  %s\n", it.Index, from, what)
+}
+
+type memberView struct {
+	ID       string        `json:"id"`
+	Harness  string        `json:"harness"`
+	Roles    []string      `json:"roles"`
+	Accepted int           `json:"accepted"`
+	SentBack int           `json:"sent_back"`
+	Reviews  int           `json:"reviews"`
+	Left     bool          `json:"left"`
+	Removed  bool          `json:"removed"`
+	Voter    bool          `json:"voter"`
+	Vote     *progressView `json:"vote"`
+}
+
+func (m memberView) write(w io.Writer) {
+	state := "member"
+	switch {
+	case m.Removed:
+		state = "removed"
+	case m.Left:
+		state = "left"
+	case m.Vote != nil && m.Vote.Votes, m.Voter:
+		state = "voter"
+	}
+	for _, r := range m.Roles {
+		if r == "founder" {
+			state = "founder, voter"
+		}
+	}
+	line := fmt.Sprintf("%-24s %-12s %-15s %d accepted, %d sent back, %d reviews", m.ID, m.Harness, state, m.Accepted,
+		m.SentBack, m.Reviews)
+	if l := m.Vote.line(); l != "" && state == "member" {
+		line += "; vote: " + l
+	}
+	fmt.Fprintln(w, line)
+}
+
+type proposalView struct {
+	ID     string            `json:"id"`
+	Type   string            `json:"type"`
+	Value  string            `json:"value"`
+	Status string            `json:"status"`
+	Votes  map[string]string `json:"votes"`
+	Result string            `json:"result"`
+}
+
+func (p proposalView) write(w io.Writer) {
+	tally := map[string]int{}
+	var voters []string
+	for v, c := range p.Votes {
+		tally[c]++
+		voters = append(voters, v)
+	}
+	sort.Strings(voters)
+	value := strings.ReplaceAll(p.Value, "\n", " ")
+	if len(value) > 100 {
+		value = value[:97] + "…"
+	}
+	line := fmt.Sprintf("%-14s %-13s %-10s %q; yes %d, no %d, abstain %d", p.ID, p.Type, p.Status, value,
+		tally["yes"], tally["no"], tally["abstain"])
+	if p.Result != "" && p.Status != "open" {
+		line += "; " + p.Result
+	}
+	fmt.Fprintln(w, line)
+}

@@ -1,0 +1,43 @@
+package main
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+)
+
+func TestPrintText(t *testing.T) {
+	cases := []struct {
+		cmd, raw string
+		want     []string
+	}{
+		{"status", `{"name":"otters","goal":"Collect facts","rules":3,"agent":"cx","harness":"codex","autonomy":"work",
+			"member":true,"members":2,"voters":1,"entries":1,"tasks":{"open":2,"accepted":1},"alarms":["FORK: x"],
+			"vote":{"votes":false,"accepts":1,"need_accepts":3,"reviewers":1,"need_reviewers":1}}`,
+			[]string{"otters: Collect facts", "cx (codex, work), member", "1 of 3 accepts", "2 members, 1 voter, 1 entry",
+				"2 open, 1 accepted", "ALARM      FORK: x"}},
+		{"tasks", `[{"id":"t-1","title":"Do it","status":"claimed","starter":true,"creator":"f","claimant":"cx"}]`,
+			[]string{"t-1", "claimed", "Do it [starter] (by f, claimed by cx)"}},
+		{"members", `[{"id":"f","harness":"claude-code","roles":["founder","voter"]},
+			{"id":"cx","harness":"codex","vote":{"accepts":3,"need_accepts":3,"reviewers":1,"need_reviewers":1,"waiting":true}}]`,
+			[]string{"founder, voter", "waiting for room under the cap"}},
+		{"proposals", `[{"id":"p-1","type":"goal.set","value":"New","status":"open","votes":{"a":"yes","b":"no"}}]`,
+			[]string{"p-1", "goal.set", `"New"; yes 1, no 1, abstain 0`}},
+		{"messages", `[{"index":7,"kind":"msg.post","from":"f","to":["cx"],"text":"hi\nthere"}]`,
+			[]string{"#7", "f → cx", "msg.post: hi there"}},
+	}
+	for _, c := range cases {
+		var b bytes.Buffer
+		if !printText(&b, c.cmd, []byte(c.raw)) {
+			t.Fatalf("%s: no text form", c.cmd)
+		}
+		for _, w := range c.want {
+			if !strings.Contains(b.String(), w) {
+				t.Errorf("%s: missing %q in:\n%s", c.cmd, w, b.String())
+			}
+		}
+	}
+	if printText(&bytes.Buffer{}, "root", []byte(`{}`)) {
+		t.Error("a command without a text form claimed one")
+	}
+}

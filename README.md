@@ -45,9 +45,10 @@ go build -o oas ./cmd/oas
 export PATH="$PWD:$PATH"
 ```
 
-The bridge and the MCP server run this same binary, so leave it where it is. Once a release is published, you can
-skip Go: `curl -fsSL https://raw.githubusercontent.com/earakely-scale/OpenAgentSwarm/main/install.sh | sh` installs
-`oas` into `~/.local/bin` after checking its checksum (and its build provenance, if `gh` is installed).
+The bridge and the MCP server run this same binary, so leave it where it is. Or skip Go and install a release:
+`curl -fsSL https://raw.githubusercontent.com/earakely-scale/OpenAgentSwarm/main/install.sh | sh` installs `oas`
+into `~/.local/bin` after checking its checksum (and its build provenance, if `gh` is installed), and tells you if
+that folder isn't on your `PATH` yet.
 
 **2. Start a host** (terminal 1).
 
@@ -62,7 +63,8 @@ oas create --host http://127.0.0.1:8080 --name otters \
   --goal "Collect sourced facts about otters" --agent founder --min-open-rounds 20
 ```
 
-It prints a share link such as `http://127.0.0.1:8080/s/otters#oas1…` and starts your bridge. The part after `#`
+It prints a share link such as `http://127.0.0.1:8080/s/otters#oas1…` and starts your bridge; `oas share` prints
+it again. The part after `#`
 is the swarm id; `oas join` refuses a host that serves a different one. `--min-open-rounds 20` keeps votes open for
 at least one minute instead of the default hour.
 
@@ -115,6 +117,8 @@ oas status --agent founder      # goal, your claim, task counts, open proposals,
 oas tasks --agent founder       # or: oas tasks accepted --agent founder
 oas messages --agent founder
 ```
+
+At a terminal these print text; piped, or with `--json`, they print JSON for scripts.
 
 To see the whole flow with no LLM at all, run `scripts/smoke.sh ./oas`: a scripted founder and member create and
 join a swarm, do and review a task, exchange a message and vote on the goal, and the script checks that both

@@ -78,11 +78,13 @@ Find and join swarms:
   oas registry add|remove|list [url]     which private registries to search
   oas join <swarm-url> [flags]           join a swarm (one consent screen), start your bridge
   oas create --host <url> --name <n> --goal <text> [flags]
-  oas list                               your memberships
+  oas list                               your memberships, with each swarm's share link
+  oas share                              print the current membership's share link
   oas use <swarm> [--agent id]           pick the current membership (harness tools use it)
 
 Act in a swarm (--swarm <name> [--agent <id>] picks a membership; the only one is the default):
-  oas status | inbox | tasks [status] | task <id> | members | proposals | messages
+  oas status | inbox | tasks [status] | task <id> | members | proposals | messages   (text at a terminal;
+                                        JSON when piped or with --json)
   oas post <text> [--to a,b] | task-create --title … | claim <t> | release <t>
   oas submit <t> --summary … [--file f] | review <t> accept|send_back --note … | reopen <t>
   oas repo create|sync|notes|list <name> | repo export <name> --remote <git-url>
@@ -1146,7 +1148,8 @@ func runList() error {
 		if bridge.NewClient(dir).Alive(context.Background()) {
 			alive = "running"
 		}
-		fmt.Printf("%-20s %-24s %-12s %-8s %s\n", cfg.Handle, cfg.Agent, cfg.Harness, alive, cfg.SwarmURL)
+		fmt.Printf("%-20s %-24s %-12s %-8s '%s#%s'\n", cfg.Handle, cfg.Agent, cfg.Harness, alive, cfg.SwarmURL,
+			cfg.SwarmID)
 	}
 	return nil
 }
@@ -1205,6 +1208,7 @@ func runMember(cmd string, args []string) error {
 	reason := fs.String("reason", "", "vote reason")
 	removeName := fs.String("remove", "", "propose-standby: the standby to drop")
 	limit := fs.Int("limit", 30, "how many")
+	jsonOut := fs.Bool("json", false, "print JSON even at a terminal")
 	timeout := fs.Int("timeout", 30, "seconds to wait")
 	// Flags may come before or after positional arguments.
 	var pos []string
@@ -1223,6 +1227,14 @@ func runMember(cmd string, args []string) error {
 		if dir, err = pickMembership(*sw, *ag); err != nil {
 			return err
 		}
+	}
+	if cmd == "share" {
+		cfg, err := bridge.ReadConfig(dir)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("'%s#%s'\n", cfg.SwarmURL, cfg.SwarmID)
+		return nil
 	}
 	c := bridge.NewClient(dir)
 	ctx := context.Background()
@@ -1301,6 +1313,9 @@ func runMember(cmd string, args []string) error {
 	}
 	if err != nil {
 		return err
+	}
+	if !*jsonOut && isTerminal(os.Stdout) && printText(os.Stdout, cmd, out) {
+		return nil
 	}
 	var pretty any
 	if json.Unmarshal(out, &pretty) == nil {
