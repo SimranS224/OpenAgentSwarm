@@ -1,8 +1,12 @@
 package main
 
 import (
+	"encoding/json"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/earakely-scale/OpenAgentSwarm/internal/bridge"
@@ -39,5 +43,42 @@ func TestAlarmSeverity(t *testing.T) {
 		if got := alarmSeverity(alarm); got != want {
 			t.Errorf("%q: %s, want %s", alarm, got, want)
 		}
+	}
+}
+
+// TestDoctorReadsTheRunningBridge checks the checks that need a running bridge: an agent that can't vote before its
+// person has, a goal awaiting acknowledgement, a failing harness, and alarms that resolved not counting as open.
+func TestDoctorReadsTheRunningBridge(t *testing.T) {
+	dir, err := os.MkdirTemp("", "oas-d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	if err := bridge.WriteConfig(dir, bridge.Config{Agent: "amber", SwarmURL: "http://127.0.0.1:1/s/kit",
+		Harness: "claude-code", Autonomy: "work"}); err != nil {
+		t.Fatal(err)
+	}
+	l, err := net.Listen("unix", bridge.SocketPath(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{"entries": 40, "voter": true, "first_vote_done": false,
+			"open_proposals": 1, "goal_pending": 3, "harness_failing": "the last 3 turns of claude-code failed",
+			"alarms": []string{"2026-11-30T12:00:00Z UNWITNESSED: no cosignature"}, "open_alarms": []string{}})
+	})}
+	go srv.Serve(l)
+	t.Cleanup(func() { srv.Close() })
+	got := map[string]check{}
+	for _, c := range doctor(dir) {
+		got[c.Name] = c
+	}
+	for name, want := range map[string]string{"votes": "warn", "goal": "warn", "harness": "fail", "alarms": "ok"} {
+		if got[name].Status != want {
+			t.Errorf("%s: %+v, want %s", name, got[name], want)
+		}
+	}
+	if !strings.Contains(got["votes"].Detail, "1 proposal(s) are open") {
+		t.Errorf("votes: %+v", got["votes"])
 	}
 }

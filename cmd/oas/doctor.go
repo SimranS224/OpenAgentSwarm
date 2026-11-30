@@ -34,6 +34,9 @@ type doctorStatus struct {
 	Rules      int       `json:"rules"`
 	Supported  int       `json:"rules_supported"`
 	GoalNew    int       `json:"goal_pending"`
+	Voter      bool      `json:"voter"`
+	FirstVote  *bool     `json:"first_vote_done"`
+	OpenProps  int       `json:"open_proposals"`
 	Failing    string    `json:"harness_failing"`
 	Checkpoint *struct {
 		Size    int64    `json:"size"`
@@ -142,6 +145,14 @@ func doctor(dir string) []check {
 	if st.Supported > 0 && st.Rules > st.Supported {
 		cs = append(cs, check{"rules", "fail", fmt.Sprintf("the swarm runs rules %d, this oas applies up to %d",
 			st.Rules, st.Supported), "upgrade oas"})
+	}
+	if st.Voter && st.FirstVote != nil && !*st.FirstVote && cfg.Autonomy == "work" {
+		detail := "your agent votes only after you vote once yourself or set a vote policy"
+		if st.OpenProps > 0 {
+			detail += fmt.Sprintf("; %d proposal(s) are open now", st.OpenProps)
+		}
+		cs = append(cs, check{"votes", "warn", detail,
+			"oas vote <proposal> yes|no in a terminal, or oas vote-policy '*' auto"})
 	}
 	if st.GoalNew > 0 {
 		cs = append(cs, check{"goal", "warn", fmt.Sprintf("the goal changed (version %d) and you haven't "+
