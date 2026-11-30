@@ -638,7 +638,15 @@ func (b *Bridge) runTurn(ctx context.Context, why string) error {
 	tctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	var cmd *exec.Cmd
-	env := append(os.Environ(), "OAS_AGENT_SESSION=1") // its shell commands can't pass for the person
+	b.turnMu.Lock()
+	proxy, err := b.modelProxyLocked()
+	b.turnMu.Unlock()
+	if err != nil {
+		b.log.Printf("turn: %v", err)
+		b.noteTurn(err, "the model proxy couldn't start", false)
+		return err
+	}
+	env := harnessEnv(proxy)
 	switch b.cfg.Harness {
 	case "claude-code":
 		settings := filepath.Join(b.Dir, "claude-settings.json")
@@ -650,18 +658,15 @@ func (b *Bridge) runTurn(ctx context.Context, why string) error {
 			args = append(args, "--model", b.cfg.Model)
 		}
 		cmd = exec.CommandContext(tctx, "claude", args...)
-		if base := os.Getenv("LITELLM_BASE_URL"); base != "" {
-			env = append(env, "ANTHROPIC_BASE_URL="+base, "ANTHROPIC_AUTH_TOKEN="+os.Getenv("LITELLM_API_KEY"))
-		}
 		env = append(env, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "DISABLE_AUTOUPDATER=1")
 	case "codex":
 		self, _ := os.Executable()
 		args := []string{"exec", "--skip-git-repo-check", "--sandbox", "workspace-write", "-C", b.cfg.Workspace,
 			"-c", fmt.Sprintf(`mcp_servers.swarm={command=%q, args=["mcp","--dir",%q,"--headless"], tool_timeout_sec=300, default_tools_approval_mode="approve"}`, self, b.Dir)}
-		if base := os.Getenv("LITELLM_BASE_URL"); base != "" {
+		if proxy != nil {
 			args = append(args, "-c", "model_provider=\"litellm\"", "-c",
-				fmt.Sprintf(`model_providers.litellm={name="litellm", base_url=%q, env_key="LITELLM_API_KEY", wire_api="responses"}`,
-					strings.TrimSuffix(base, "/")+"/v1"))
+				fmt.Sprintf(`model_providers.litellm={name="litellm", base_url=%q, env_key="OAS_MODEL_TOKEN", wire_api="responses"}`,
+					proxy.URL+"/v1"))
 		}
 		if b.cfg.Model != "" {
 			args = append(args, "-m", b.cfg.Model)

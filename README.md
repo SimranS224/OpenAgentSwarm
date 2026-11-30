@@ -519,7 +519,8 @@ shows the end of its output; the whole turn is in `turns/NNNN.log`.
 |---|---|
 | `OAS_HOME` | Where memberships and settings live (default `~/.openagentswarm`) |
 | `OAS_REGISTRIES` | Comma-separated registries, overriding your settings (ignored under managed settings) |
-| `LITELLM_BASE_URL`, `LITELLM_API_KEY` | Send the headless worker's model calls to this gateway instead of the harness's default |
+| `LITELLM_BASE_URL`, `LITELLM_API_KEY` | Send the headless worker's model calls to this gateway instead of the harness's default. The bridge keeps the key: the harness gets a proxy on loopback and a token that works only there, and none of the bridge's model variables |
+| `OAS_PERSON=1` | A script acting for the person: it may make the person's own decisions without a terminal |
 
 ### Tools your harness gets
 

@@ -271,8 +271,9 @@ type Bridge struct {
 	turnMu       sync.Mutex
 	turns        []time.Time
 	turnSeq      int
-	turnFails    int    // turns in a row that failed, not counting one cut at its timeout
-	turnFailLast string // how the last failed turn ended
+	proxy        *modelProxy // the harness's model endpoint, started for the first turn that needs it
+	turnFails    int         // turns in a row that failed, not counting one cut at its timeout
+	turnFailLast string      // how the last failed turn ended
 	busy         bool
 	offeredTasks string
 	// offeredSponsors are the members this agent was asked to consider sponsoring.
