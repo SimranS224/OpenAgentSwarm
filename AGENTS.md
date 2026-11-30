@@ -222,8 +222,11 @@ Any change to what `state.Apply` accepts or how it computes state changes every 
   the smoke script and the chaos suite.
 - Rules 4 (`internal/state/rules4.go`, [docs/rules-4.md](docs/rules-4.md)) is the design's governance. Its maps on the
   state (`Roles`, `Delegates`, the policy's `Windows`) are replaced with changed copies, never changed in place, since
-  the undo log keeps the state's fields by value; its new proposal slices are cloned by `touchProposal`. New swarms
-  start on `NewSwarmRules`, which may trail `RulesVersion`.
+  the undo log keeps the state's fields by value; its new proposal slices are cloned by `touchProposal`, and a
+  proposal's `Revoked` is replaced, never changed through its pointer. A rule that runs under rules 1 to 3 as well
+  keeps their behaviour exactly: decode rules-4 fields only under rules 4 (`DecodeGenesis`, `join`, `propose`), and add
+  rounds with `addRounds`, which saturates only under rules 4. New swarms start on `NewSwarmRules`, which may trail
+  `RulesVersion`.
 - `TestPropertyGolden` replays its logs twice: as a build on rules up to 3 (`capRules`), which must give the digest
   recorded before rules 4, and as this build (`goldenRoots4`); one of its logs votes itself onto rules 4. Rules 4 has
   its own generator (`randomLog4`, sent only when `genConfig.v4` is set, so other logs keep their random stream), golden
