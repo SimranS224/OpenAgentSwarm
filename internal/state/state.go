@@ -931,6 +931,11 @@ func (s *State) Apply(index int64, id string, m proto.Message) (eff Effect, err 
 		err = s.update(mem, act)
 	case "member.leave":
 		s.leave(mem)
+		if s.RulesIn() >= 4 {
+			if next := s.VotingAgent(mem.Principal); next != "" {
+				s.seat(mem.Principal, next) // changes nothing unless mem was its principal's voting agent
+			}
+		}
 	case "task.create":
 		eff.Task, err = s.createTask(index, id, m, mem, act)
 	case "task.claim":

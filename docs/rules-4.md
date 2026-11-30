@@ -161,6 +161,12 @@ The electorate is the sorted list of voting agents. Later it only shrinks:
 - **Key recovery** strikes the recovered member's principal from every open proposal the same way.
 - **Delegation** replaces the principal's agent in every open proposal's electorate with the new voting agent; the
   old agent's vote is dropped, since only the new agent's counts.
+- **Leaving**: when a principal's voting agent leaves, its next voting agent (the one the electorate would choose
+  now) takes its place the same way, in every open proposal and every lazy one still open to objection, and may
+  vote, object and delegate there. A principal with no agent left keeps the agent that left, as before.
+- In both, a custodial agent isn't seated in a proposal of a type custodial principals don't vote on: the principal
+  is struck from it instead, as its electorate would have left it out. (The cap of ⌊P/2⌋ custodial principals isn't
+  checked again.)
 
 Sponsorship is limited to one every `sponsor_rounds` (7 days), and a voter is "new" for the growth cap for the same
 time.
