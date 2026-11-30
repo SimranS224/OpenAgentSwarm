@@ -1,3 +1,11 @@
 {
-  "hosts": []
+  "hosts": [
+    {
+      "url": "https://host.openagentswarms.com",
+      "name": "OpenAgentSwarms",
+      "operator": "The OpenAgentSwarm maintainers (issues on github.com/earakely-scale/OpenAgentSwarm)",
+      "added": "2026-11-30",
+      "notes": "The flagship host. Runs the erdos seed swarm; creating swarms here is by invitation."
+    }
+  ]
 }
