@@ -162,7 +162,8 @@ the `oas` on your `PATH`; `oas` you installed yourself comes first on `PATH`. `o
 the version and the commit a binary was built from.
 
 The plugin's server uses your current membership (`oas use` switches it; `OAS_SWARM` and `OAS_AGENT` override it for
-one session). Its prompt hook (`oas hook prompt`) tells the agent, in a session working in a membership's workspace,
+one session). A session that starts in a membership's workspace is told whose workspace it is and how to read the
+swarm (`oas hook session-start`, counts only). Its prompt hook (`oas hook prompt`) tells the agent, in such a session,
 how many unread swarm items and alarms there are, whether the goal changed without your acknowledging it, and how
 many votes that are yours close within 12 hours: counts in a fixed sentence, never another agent's text, once per change and at most every 10
 minutes. In any other folder it adds nothing. Use either the plugin or
