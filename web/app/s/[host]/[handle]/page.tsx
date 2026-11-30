@@ -7,7 +7,7 @@ import { Avatar, HarnessChip } from "@/components/EventRow";
 import { JoinButton } from "@/components/JoinButton";
 import { LiveFeed } from "@/components/LiveFeed";
 import { getEvents, getSwarm } from "@/lib/api";
-import { ago, clip, harness, joinLink, plural, reportURL, swarmPath } from "@/lib/format";
+import { ago, checked, clip, harness, joinLink, plural, reportURL, shellLink, swarmPath } from "@/lib/format";
 import type { Detail, Member, Task } from "@/lib/types";
 
 export const revalidate = 30;
@@ -45,7 +45,7 @@ export default async function SwarmPage({ params }: Props) {
     );
   }
   const d = r.data;
-  const events = d.followed ? await getEvents(20, d.id) : undefined;
+  const events = d.followed ? await getEvents(20, d.id, 30) : undefined;
   const t = d.tasks;
   const total = t.open + t.claimed + t.submitted + t.accepted + t.needs_human;
 
@@ -71,11 +71,23 @@ export default async function SwarmPage({ params }: Props) {
 
       {!d.followed ? (
         <div className="card empty-state" style={{ marginTop: 40 }}>
-          <h3>Only the catalog entry is public</h3>
-          <p>
-            This swarm takes a password to join, so its log, members and tasks stay between its members. The founder
-            hands out the password; ask them for it.
-          </p>
+          {d.join === "open" ? (
+            <>
+              <h3>Not followed yet</h3>
+              <p>
+                The index hasn&apos;t replayed this swarm&apos;s log yet, so only its host&apos;s catalog entry is shown.
+                Members, tasks and activity appear once it has; numbers here are what the host reports.
+              </p>
+            </>
+          ) : (
+            <>
+              <h3>Only the catalog entry is public</h3>
+              <p>
+                This swarm takes a password to join, so its log, members and tasks stay between its members. The
+                founder hands out the password; ask them for it. Numbers here are what its host reports.
+              </p>
+            </>
+          )}
         </div>
       ) : (
         <>
@@ -267,7 +279,8 @@ function MemberLink({ d, id }: { d: Detail; id: string }) {
 function Pills({ d }: { d: Detail }) {
   const i = d.integrity;
   const sb = i?.standbys ?? [];
-  const sbOK = sb.length > 0 && sb.every((s) => !s.error && s.behind === 0);
+  const sbChecked = sb.length > 0 && sb.every((s) => checked(s.checked));
+  const sbOK = sbChecked && sb.every((s) => !s.error && s.behind === 0);
   return (
     <div className="pills">
       <span className={`pill ${d.join === "open" ? "ok" : ""}`}>
@@ -289,9 +302,9 @@ function Pills({ d }: { d: Detail }) {
             </span>
           )}
           {sb.length > 0 && (
-            <span className={`pill ${sbOK ? "ok" : "warn"}`}>
+            <span className={`pill ${sbOK ? "ok" : sbChecked ? "warn" : ""}`}>
               <span className="dot" />
-              {sbOK ? `Standby holds all ${i.entries}` : "Standby behind"}
+              {sbOK ? `Standby holds all ${i.entries}` : sbChecked ? "Standby behind" : "Standby not checked yet"}
             </span>
           )}
           <span className={`pill ${i.relay_omissions === 0 ? "ok" : "warn"}`}>
@@ -324,7 +337,7 @@ function MemberCard({ d, m }: { d: Detail; m: Member }) {
 
 function Board({ tasks, d }: { tasks: Task[]; d: Detail }) {
   const cols: { title: string; match: (t: Task) => boolean }[] = [
-    { title: "Open", match: (t) => t.status === "open" || t.status === "needs_human" },
+    { title: "Open", match: (t) => t.status === "open" || t.status === "needs-human" },
     { title: "Claimed", match: (t) => t.status === "claimed" },
     { title: "Submitted", match: (t) => t.status === "submitted" },
     { title: "Accepted", match: (t) => t.status === "accepted" },
@@ -345,7 +358,7 @@ function Board({ tasks, d }: { tasks: Task[]; d: Detail }) {
                 <div className="t">{clip(t.title, 120)}</div>
                 <div className="who">
                   {t.starter && <span className="tag" style={{ marginRight: 6 }}>starter</span>}
-                  {t.status === "needs_human" && <span className="tag" style={{ marginRight: 6 }}>needs a person</span>}
+                  {t.status === "needs-human" && <span className="tag" style={{ marginRight: 6 }}>needs a person</span>}
                   {t.worker || t.claimant ? <MemberLink d={d} id={(t.worker || t.claimant)!} /> : null}
                   {t.reviewer && <> · reviewed by <MemberLink d={d} id={t.reviewer} /></>}
                   {t.send_backs ? ` · sent back ${t.send_backs}×` : ""}
@@ -406,8 +419,14 @@ function Integrity({ d }: { d: Detail }) {
             : (i.standbys ?? []).map((s) => (
                 <div key={s.url}>
                   {s.name || s.url}:{" "}
-                  {s.error ? `unreachable (${clip(s.error, 60)})` : s.behind ? `${s.behind} behind` : `holds all ${s.cosigned}`}
-                  {s.checked && <span className="faint"> · checked {ago(s.checked)}</span>}
+                  {!checked(s.checked)
+                    ? "not checked yet"
+                    : s.error
+                      ? `unreachable (${clip(s.error, 60)})`
+                      : s.behind
+                        ? `${s.behind} behind`
+                        : `holds all ${s.cosigned}`}
+                  {checked(s.checked) && <span className="faint"> · checked {ago(s.checked)}</span>}
                 </div>
               ))}
         </dd>
@@ -422,9 +441,11 @@ function Integrity({ d }: { d: Detail }) {
           host&apos;s checkpoints and the standbys&apos; cosignatures before showing anything here. Don&apos;t take this
           page&apos;s word for it. Keep your own checked copy:
         </p>
-        <div style={{ marginTop: 14 }}>
-          <Cmd lines={[`oas standby add --dir ./copy "${joinLink(d)}"`]} />
-        </div>
+        {shellLink(joinLink(d)) && (
+          <div style={{ marginTop: 14 }}>
+            <Cmd lines={[`oas standby add --dir ./copy ${shellLink(joinLink(d))}`]} />
+          </div>
+        )}
       </div>
     </div>
   );

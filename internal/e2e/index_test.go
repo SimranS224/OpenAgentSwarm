@@ -95,6 +95,7 @@ func TestIndexServesWhatASwarmDoes(t *testing.T) {
 
 	x := index.New(filepath.Join(t.TempDir(), "index"), func() ([]string, error) { return []string{r.url}, nil })
 	x.Refresh, x.CheckpointEvery = 300*time.Millisecond, 300*time.Millisecond
+	x.Clock = func() uint64 { return 0 } // the fake beacon's rounds are far behind the wall clock: use the log's ticks
 	go x.Run(ctx)
 	api := httptest.NewServer(x.Handler())
 	t.Cleanup(api.Close)
@@ -153,6 +154,9 @@ func TestIndexServesWhatASwarmDoes(t *testing.T) {
 	seen := map[string]bool{}
 	for _, e := range events {
 		seen[e.Actor+" "+e.Text+" "+e.TaskTitle] = true
+		if e.Kind == "task.claim" && e.Time == "" {
+			t.Errorf("an early event has no time, though ticks followed it: %+v", e)
+		}
 	}
 	for _, want := range []string{"alice claimed a task Add add.py", "alice submitted work Write a haiku about sand",
 		"founder accepted a submission Add add.py", "alice joined ", "founder created a repository "} {

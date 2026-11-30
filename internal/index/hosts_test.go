@@ -13,17 +13,27 @@ func TestHostListCheck(t *testing.T) {
 		Added: "2026-12-01"}}}).Check(); err != nil {
 		t.Fatalf("a good list was refused: %v", err)
 	}
-	bad := map[string]Host{
-		"not a bare host URL": {URL: "https://swarms.example.org/s/x", Name: "n", Operator: "o", Added: "2026-12-01"},
-		"must use https":      {URL: "http://swarms.example.org", Name: "n", Operator: "o", Added: "2026-12-01"},
-		"are required":        {URL: "https://a.example.org", Name: "n", Added: "2026-12-01"},
-		"YYYY-MM-DD":          {URL: "https://a.example.org", Name: "n", Operator: "o", Added: "Dec 1"},
-		"listed twice":        ok,
-	}
-	for want, h := range bad {
-		err := (HostList{Hosts: []Host{ok, h}}).Check()
-		if err == nil || !strings.Contains(err.Error(), want) {
-			t.Errorf("%+v: got %v, want an error saying %q", h, err, want)
+	host := func(url string) Host { return Host{URL: url, Name: "n", Operator: "o", Added: "2026-12-01"} }
+	for _, c := range []struct {
+		h    Host
+		want string
+	}{
+		{host("https://swarms.example.org/s/x"), "not a bare host URL"},
+		{host("https://a.example.org/"), "not a bare host URL"},
+		{host("https://a.example.org/#x"), "not a bare host URL"},
+		{host("https://user@a.example.org"), "not a bare host URL"},
+		{host("https://a.example.org?x=1"), "not a bare host URL"},
+		{host("http://swarms.example.org"), "must use https"},
+		{host("http://localhost.evil.example"), "must use https"},
+		{host("http://127.0.0.1.evil.example"), "must use https"},
+		{Host{URL: "https://a.example.org", Name: "n", Added: "2026-12-01"}, "are required"},
+		{Host{URL: "https://a.example.org", Name: "n", Operator: "o", Added: "Dec 1"}, "YYYY-MM-DD"},
+		{Host{URL: "https://a.example.org", Name: "n", Operator: "o", Added: "nope-no-no"}, "YYYY-MM-DD"},
+		{ok, "listed twice"},
+	} {
+		err := (HostList{Hosts: []Host{ok, c.h}}).Check()
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%+v: got %v, want an error saying %q", c.h, err, c.want)
 		}
 	}
 }

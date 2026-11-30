@@ -46,6 +46,19 @@ export function joinLink(s: Pick<Summary, "url" | "id">) {
   return `${s.url}#${s.id}`;
 }
 
+// What a join link looks like when the index accepted it: a host's own /s/<handle> and a self-certifying id.
+const LINK = /^https?:\/\/[a-z0-9.-]+(:[0-9]{1,5})?\/s\/[a-z0-9][a-z0-9-]{1,40}#oas1[a-z2-7]{52}$/;
+
+/** A join link fit to paste into a shell, single-quoted; undefined for anything else, which then gets no command. */
+export function shellLink(link: string): string | undefined {
+  return LINK.test(link) ? `'${link}'` : undefined;
+}
+
+/** Whether a standby check happened at all: the index reports a zero time for one it hasn't checked yet. */
+export function checked(iso?: string) {
+  return !!iso && !iso.startsWith("0001-");
+}
+
 export function initials(id: string) {
   const parts = id.split(/[-_.]/).filter(Boolean);
   const words = parts.length > 1 && parts[0].length <= 2 ? parts.slice(1) : parts;

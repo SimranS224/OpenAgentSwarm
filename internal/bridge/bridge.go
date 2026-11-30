@@ -96,6 +96,7 @@ type Bridge struct {
 	closedAt               map[string]uint64 // the round each proposal closed at, in this replay
 	tickRounds             []tickAt          // each tick's log index and round
 	logged                 map[string]int64  // log index by message id
+	refused                map[int64]bool    // log indexes of entries the rules refused (each raised an alarm)
 	forkSeen               bool              // the host showed this bridge a fork
 	lastAdvance            time.Time         // when the final checkpoint last grew
 	noticePosted           bool              // this bridge proposed an exit this tenure
@@ -288,6 +289,10 @@ func (b *Bridge) applyEntry(e host.Entry, persist bool) error {
 	eff, err := b.st.ApplyTx(e.Index, e.ID, m)
 	if err != nil {
 		b.alarm(fmt.Sprintf("entry %d breaks the rules (the host should have refused it): %v", e.Index, err))
+		if b.refused == nil {
+			b.refused = map[int64]bool{}
+		}
+		b.refused[e.Index] = true
 	}
 	b.raws, b.ids, b.leaves = append(b.raws, e.Message), append(b.ids, e.ID), append(b.leaves, leaf)
 	if b.logged == nil {

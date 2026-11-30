@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -41,26 +42,28 @@ func LoadHosts(path string) (HostList, error) {
 	return l, l.Check()
 }
 
-// Check validates the list's shape: every host has an https URL (http only for a loopback test host), a name, an
+// Check validates the list's shape: every host has a bare https URL (http only for a loopback test host), a name, an
 // operator and a date added, and no URL appears twice.
 func (l HostList) Check() error {
 	seen := map[string]bool{}
 	for i, h := range l.Hosts {
 		u, err := url.Parse(h.URL)
-		if err != nil || u.Host == "" || u.Path != "" && u.Path != "/" || u.RawQuery != "" {
-			return fmt.Errorf("host %d: %q is not a bare host URL", i+1, h.URL)
+		if err != nil || u.Host == "" || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil ||
+			strings.HasSuffix(h.URL, "?") || strings.HasSuffix(h.URL, "#") {
+			return fmt.Errorf("host %d: %q is not a bare host URL (no path, query, fragment or trailing slash)", i+1, h.URL)
 		}
-		loopback := strings.HasPrefix(u.Host, "127.0.0.1") || strings.HasPrefix(u.Host, "localhost")
+		ip := net.ParseIP(u.Hostname())
+		loopback := u.Hostname() == "localhost" || (ip != nil && ip.IsLoopback())
 		if u.Scheme != "https" && !(u.Scheme == "http" && loopback) {
 			return fmt.Errorf("host %d: %q must use https", i+1, h.URL)
 		}
 		if strings.TrimSpace(h.Name) == "" || strings.TrimSpace(h.Operator) == "" {
 			return fmt.Errorf("host %d (%s): name and operator are required", i+1, h.URL)
 		}
-		if len(h.Added) != 10 || h.Added[4] != '-' || h.Added[7] != '-' {
+		if _, err := time.Parse(time.DateOnly, h.Added); err != nil {
 			return fmt.Errorf("host %d (%s): added must be a YYYY-MM-DD date", i+1, h.URL)
 		}
-		key := strings.TrimSuffix(strings.ToLower(h.URL), "/")
+		key := strings.ToLower(h.URL)
 		if seen[key] {
 			return fmt.Errorf("host %s is listed twice", h.URL)
 		}
@@ -73,7 +76,7 @@ func (l HostList) Check() error {
 func (l HostList) URLs() []string {
 	var out []string
 	for _, h := range l.Hosts {
-		out = append(out, strings.TrimSuffix(h.URL, "/"))
+		out = append(out, h.URL)
 	}
 	return out
 }

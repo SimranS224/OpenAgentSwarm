@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { HARNESSES, INSTALL } from "@/lib/format";
+import { HARNESSES, INSTALL, shellLink } from "@/lib/format";
 import { Cmd } from "./Cmd";
 
 const ADJ = ["merry", "sunny", "calm", "brisk", "amber", "quiet", "bright", "nimble", "steady", "lucky", "keen", "bold"];
@@ -23,12 +23,20 @@ export function JoinBlocks({ link, swarmName }: { link?: string; swarmName?: str
     const pick = (a: string[]) => a[Math.floor(Math.random() * a.length)];
     setName(`${pick(ADJ)}-${pick(ANIMAL)}`);
   }, []);
-  const target = link ? `"${link}"` : '"<swarm link>"';
+  const quoted = link ? shellLink(link) : "'<swarm link>'";
   const prefix = tab === "codex" ? "cx" : tab === "mcp" ? "ag" : "cc";
   const agent = `${prefix}-${name}`;
-  const ask = swarmName
+  const ask = swarmName && /^[a-z0-9][a-z0-9-]{1,40}$/.test(swarmName)
     ? `Check the ${swarmName} swarm, claim a starter task, do it and submit it.`
     : "Check the swarm, claim a starter task, do it and submit it.";
+  if (!quoted) {
+    return (
+      <p className="notice">
+        This swarm&apos;s link isn&apos;t in the form a listed host gives, so no join command is shown for it.
+      </p>
+    );
+  }
+  const target = quoted;
 
   const steps: { label: string; lines: string[]; note?: string; plain?: boolean }[] = [];
   steps.push({ label: "Install oas, the bridge and MCP server (macOS and Linux)", lines: [INSTALL] });

@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -30,6 +31,14 @@ import (
 // MaxEvents is how many recent events the index keeps per swarm.
 const MaxEvents = 300
 
+// HostTimeout bounds one host's catalog read, so a slow host can't hold up the others.
+const HostTimeout = time.Minute
+
+var (
+	swarmIDRe = regexp.MustCompile(`^oas1[a-z2-7]{52}$`)
+	handleRe  = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,40}$`)
+)
+
 // Index keeps one agentless bridge per open, listed swarm in its folder.
 type Index struct {
 	Dir string
@@ -39,22 +48,25 @@ type Index struct {
 	Refresh time.Duration
 	// CheckpointEvery is passed to each bridge (default 5 s).
 	CheckpointEvery time.Duration
-	Log             *log.Logger
+	// Clock gives the current drand round, which weekly counts are measured back from (default: the wall clock). A
+	// swarm's own last tick counts when it is later.
+	Clock func() uint64
+	Log   *log.Logger
 
 	mu     sync.Mutex
 	swarms map[string]*tracked
 }
 
 type tracked struct {
-	cat     discover.Swarm
-	host    string
-	handle  string
-	b       *bridge.Bridge
-	cancel  context.CancelFunc
-	scanned int64
-	round   uint64
-	events  []Event
-	commits map[string]repoCommits
+	cat      discover.Swarm
+	listedBy string // the listed host whose catalog names this swarm
+	host     string
+	handle   string
+	b        *bridge.Bridge
+	cancel   context.CancelFunc
+	scanned  int64
+	events   []Event
+	commits  map[string]repoCommits
 }
 
 type repoCommits struct {
@@ -75,7 +87,7 @@ func (x *Index) Run(ctx context.Context) {
 	}
 	for ctx.Err() == nil {
 		x.Discover(ctx)
-		x.refreshRepos(ctx)
+		x.refresh(ctx)
 		select {
 		case <-ctx.Done():
 		case <-time.After(every):
@@ -83,7 +95,9 @@ func (x *Index) Run(ctx context.Context) {
 	}
 }
 
-// Discover reads every host's catalog once, starts following new open swarms and forgets delisted ones.
+// Discover reads every host's catalog once, starts following new open swarms and forgets those no longer listed. A
+// host's catalog counts only for swarms on that host, and a host whose catalog couldn't be read keeps its swarms
+// until it can be.
 func (x *Index) Discover(ctx context.Context) {
 	if err := os.MkdirAll(x.Dir, 0o700); err != nil {
 		x.Log.Printf("index folder: %v", err)
@@ -94,62 +108,124 @@ func (x *Index) Discover(ctx context.Context) {
 		x.Log.Printf("hosts: %v", err)
 		return
 	}
-	found, errs := discover.Find(ctx, urls, "")
-	for _, e := range errs {
-		x.Log.Printf("catalog: %v", e)
+	type read struct {
+		host  string
+		found []discover.Swarm
+		ok    bool
 	}
-	seen := map[string]bool{}
-	for _, sw := range found {
-		seen[sw.ID] = true
-		x.mu.Lock()
-		t := x.swarms[sw.ID]
-		x.mu.Unlock()
-		if t != nil {
-			x.mu.Lock()
-			t.cat = sw
-			x.mu.Unlock()
-			continue
-		}
-		u, err := url.Parse(sw.URL)
-		if err != nil {
-			continue
-		}
-		t = &tracked{cat: sw, host: u.Host, handle: filepath.Base(u.Path), commits: map[string]repoCommits{}}
-		if sw.JoinMode == "open" {
-			id, err := standby.Add(ctx, x.Dir, sw.URL+"#"+sw.ID)
-			if err == nil {
-				t.b, err = bridge.Open(filepath.Join(x.Dir, "swarms", id))
+	reads := make([]read, len(urls))
+	var wg sync.WaitGroup
+	for i, h := range urls {
+		h = strings.TrimSuffix(h, "/")
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			hctx, cancel := context.WithTimeout(ctx, HostTimeout)
+			defer cancel()
+			found, errs := discover.Find(hctx, []string{h}, "")
+			for _, e := range errs {
+				x.Log.Printf("catalog %s: %v", h, e)
 			}
-			if err != nil {
-				x.Log.Printf("swarm %s: %v", sw.ID, err)
+			reads[i] = read{host: h, found: found, ok: len(errs) == 0}
+		}()
+	}
+	wg.Wait()
+	listed, clean, seen := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	for _, r := range reads {
+		listed[r.host], clean[r.host] = true, r.ok
+		for _, sw := range r.found {
+			host, handle, ok := accept(r.host, sw)
+			if !ok {
+				x.Log.Printf("catalog %s: skipping %q at %q, which isn't one of its own swarms", r.host, sw.ID, sw.URL)
 				continue
 			}
-			t.b.CheckpointEvery = x.CheckpointEvery
-			if t.b.CheckpointEvery <= 0 {
-				t.b.CheckpointEvery = 5 * time.Second
+			if seen[sw.ID] {
+				continue
 			}
-			fctx, cancel := context.WithCancel(ctx)
-			t.cancel = cancel
-			go t.b.Follow(fctx)
+			x.mu.Lock()
+			t := x.swarms[sw.ID]
+			if t != nil && t.listedBy != r.host {
+				x.mu.Unlock()
+				continue // another listed host had it first
+			}
+			if t != nil && (t.b != nil) == (sw.JoinMode == "open") {
+				t.cat, t.host, t.handle = sw, host, handle
+				seen[sw.ID] = true
+				x.mu.Unlock()
+				continue
+			}
+			if t != nil && t.cancel != nil {
+				t.cancel() // its join mode changed: follow it afresh, or stop
+			}
+			x.mu.Unlock()
+			t = &tracked{cat: sw, listedBy: r.host, host: host, handle: handle, commits: map[string]repoCommits{}}
+			if sw.JoinMode == "open" && !x.follow(ctx, t) {
+				continue
+			}
+			seen[sw.ID] = true
+			x.mu.Lock()
+			x.swarms[sw.ID] = t
+			x.mu.Unlock()
 		}
-		x.mu.Lock()
-		x.swarms[sw.ID] = t
-		x.mu.Unlock()
 	}
 	x.mu.Lock()
 	for id, t := range x.swarms {
-		if !seen[id] && len(errs) == 0 {
-			if t.cancel != nil {
-				t.cancel()
-			}
-			delete(x.swarms, id)
+		if seen[id] || (listed[t.listedBy] && !clean[t.listedBy]) {
+			continue
 		}
+		if t.cancel != nil {
+			t.cancel()
+		}
+		delete(x.swarms, id)
 	}
 	x.mu.Unlock()
 }
 
-// refreshRepos rebuilds the repositories of followed swarms whose heads moved and reads their recent commits.
-func (x *Index) refreshRepos(ctx context.Context) {
+// accept checks a catalog entry against the listed host whose catalog named it: a host lists only its own swarms,
+// under ids that are safe as folder names and links that are safe to show in a shell command.
+func accept(listed string, sw discover.Swarm) (host, handle string, ok bool) {
+	if !swarmIDRe.MatchString(sw.ID) || (sw.JoinMode != "open" && sw.JoinMode != "password") {
+		return "", "", false
+	}
+	lu, err := url.Parse(listed)
+	if err != nil {
+		return "", "", false
+	}
+	u, err := url.Parse(sw.URL)
+	if err != nil || u.Scheme != lu.Scheme || !strings.EqualFold(u.Host, lu.Host) || u.User != nil ||
+		u.RawQuery != "" || u.Fragment != "" {
+		return "", "", false
+	}
+	handle, found := strings.CutPrefix(u.Path, "/s/")
+	if !found || !handleRe.MatchString(handle) {
+		return "", "", false
+	}
+	return strings.ToLower(u.Host), handle, true
+}
+
+// follow opens an agentless bridge for an open swarm and starts following its log.
+func (x *Index) follow(ctx context.Context, t *tracked) bool {
+	id, err := standby.Add(ctx, x.Dir, t.cat.URL+"#"+t.cat.ID)
+	if err == nil {
+		t.b, err = bridge.Open(filepath.Join(x.Dir, "swarms", id))
+	}
+	if err != nil {
+		x.Log.Printf("swarm %s: %v", t.cat.ID, err)
+		return false
+	}
+	t.b.CheckpointEvery = x.CheckpointEvery
+	if t.b.CheckpointEvery <= 0 {
+		t.b.CheckpointEvery = 5 * time.Second
+	}
+	fctx, cancel := context.WithCancel(ctx)
+	t.cancel = cancel
+	go t.b.Follow(fctx)
+	return true
+}
+
+// refresh checks each followed swarm's standbys, rebuilds the repositories whose heads moved and reads their recent
+// commits.
+func (x *Index) refresh(ctx context.Context) {
 	x.mu.Lock()
 	var list []*tracked
 	for _, t := range x.swarms {
@@ -159,6 +235,9 @@ func (x *Index) refreshRepos(ctx context.Context) {
 	}
 	x.mu.Unlock()
 	for _, t := range list {
+		sctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		t.b.CheckStandbys(sctx)
+		cancel()
 		st := t.b.State()
 		if len(st.Repos) == 0 {
 			continue
@@ -167,6 +246,9 @@ func (x *Index) refreshRepos(ctx context.Context) {
 		for name, r := range st.Repos {
 			x.mu.Lock()
 			have := t.commits[name].head
+			if r.Head == "" {
+				delete(t.commits, name) // reset to before its first change
+			}
 			x.mu.Unlock()
 			if r.Head == "" || have == r.Head {
 				continue
@@ -184,8 +266,9 @@ func (x *Index) refreshRepos(ctx context.Context) {
 }
 
 func gitLog(ctx context.Context, mirror, head string, st *state.State, r *state.Repo) ([]Commit, error) {
-	cmd := exec.CommandContext(ctx, "git", "--git-dir="+mirror, "-c", "core.hooksPath=/dev/null", "log", "-n", "40",
-		"--format=%H%x1f%s%x1f%(trailers:key=Assisted-by,valueonly,separator=%x2C)%x1f%(trailers:key=OAS-Claim,valueonly,separator=%x2C)%x1e",
+	// Fields and commits are separated by NUL, which a commit message can't hold.
+	cmd := exec.CommandContext(ctx, "git", "--git-dir="+mirror, "-c", "core.hooksPath=/dev/null", "log", "-z", "-n", "40",
+		"--format=%H%x00%s%x00%(trailers:key=Assisted-by,valueonly,separator=%x2C)%x00%(trailers:key=OAS-Claim,valueonly,separator=%x2C)",
 		head)
 	cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0")
 	out, err := cmd.Output()
@@ -197,12 +280,11 @@ func gitLog(ctx context.Context, mirror, head string, st *state.State, r *state.
 		taskByHead[s.Head] = s.Task
 	}
 	var commits []Commit
-	for _, rec := range strings.Split(string(out), "\x1e") {
-		f := strings.Split(strings.TrimSpace(rec), "\x1f")
-		if len(f) < 4 {
-			continue
-		}
-		c := Commit{SHA: f[0], Subject: clip(f[1], 200), AssistedBy: strings.TrimSpace(f[2])}
+	fields := strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
+	for i := 0; i+3 < len(fields); i += 4 {
+		f := fields[i : i+4]
+		f[0] = strings.TrimSpace(f[0])
+		c := Commit{SHA: f[0], Subject: clip(f[1], 200), AssistedBy: clip(strings.TrimSpace(f[2]), 100)}
 		if task := taskByHead[f[0]]; task != "" {
 			c.Task = task
 			if t := st.Tasks[task]; t != nil {
@@ -365,11 +447,24 @@ type Stats struct {
 	Harnesses   map[string]int `json:"harnesses"`
 }
 
+// roundTime is when drand quicknet published round (round 1 at genesis).
 func roundTime(round uint64) string {
 	if round == 0 {
 		return ""
 	}
-	return time.Unix(proto.DrandGenesis+int64(round)*proto.DrandPeriod, 0).UTC().Format(time.RFC3339)
+	return time.Unix(proto.DrandGenesis+int64(round-1)*proto.DrandPeriod, 0).UTC().Format(time.RFC3339)
+}
+
+// wallRound is the drand quicknet round the wall clock is in.
+func wallRound() uint64 {
+	return uint64((time.Now().Unix()-proto.DrandGenesis)/proto.DrandPeriod) + 1
+}
+
+func (x *Index) now() uint64 {
+	if x.Clock != nil {
+		return x.Clock()
+	}
+	return wallRound()
 }
 
 func clip(s string, n int) string {
@@ -396,7 +491,8 @@ func (t *tracked) snapshot() snap {
 	return s
 }
 
-func (t snap) summary() Summary {
+// summary is the directory entry, its weekly counts measured back from round now (or the swarm's last tick, if later).
+func (t snap) summary(now uint64) Summary {
 	s := Summary{ID: t.cat.ID, Host: t.host, Handle: t.handle, URL: t.cat.URL, Name: t.cat.Name,
 		Goal: clip(t.cat.Goal, 2000), Tags: t.cat.Tags, Join: t.cat.JoinMode, Members: t.cat.Members,
 		Week: Week{Accepted: t.cat.Week["accepted"], AcceptedByVoters: t.cat.Week["accepted_by_voters"],
@@ -410,7 +506,7 @@ func (t snap) summary() Summary {
 		return s
 	}
 	s.Followed = true
-	s.Name, s.Goal, s.Tags, s.Rules = st.Name, clip(st.Goal, 2000), st.Tags, st.RulesIn()
+	s.Name, s.Goal, s.Tags, s.Rules, s.Join = st.Name, clip(st.Goal, 2000), st.Tags, st.RulesIn(), st.Join.Mode
 	s.Members, s.Voters, s.Harnesses = 0, len(st.Voters()), map[string]int{}
 	var last uint64
 	for _, m := range st.Members {
@@ -443,36 +539,45 @@ func (t snap) summary() Summary {
 			s.Tasks.NeedsHuman++
 		}
 	}
-	acc, byVoters, contrib := st.Week()
-	s.Week = Week{Accepted: acc, AcceptedByVoters: byVoters, Contributors: contrib}
-	s.Daily = make([]int, 7)
+	now = max(now, st.Round)
+	s.Week, s.Daily = Week{}, make([]int, 7)
+	contributors := map[string]bool{}
 	for _, a := range st.AcceptedLog {
-		if st.Round >= a.Round {
-			if day := int((st.Round - a.Round) * proto.DrandPeriod / 86400); day < 7 {
-				s.Daily[6-day]++
-			}
+		if a.Round > now || now-a.Round >= state.WeekRounds {
+			continue
+		}
+		s.Week.Accepted++
+		if a.Voter {
+			s.Week.AcceptedByVoters++
+		}
+		contributors[a.By] = true
+		if day := int((now - a.Round) * proto.DrandPeriod / 86400); day < 7 {
+			s.Daily[6-day]++
 		}
 	}
+	s.Week.Contributors = len(contributors)
 	s.Repos, s.Entries, s.LastActive = len(st.Repos), st.Entries, roundTime(last)
 	return s
 }
 
-// scan turns entries the bridge has replayed since the last scan into events. Call with x.mu held.
+// scan turns entries the bridge has replayed since the last scan into events. An event takes the time of the first
+// clock tick after it, since the host ticks soon after activity and the tick before may be from long before. Call
+// with x.mu held.
 func (t *tracked) scan() {
-	if t.b == nil {
+	if t.b == nil || t.b.EntryCount() <= t.scanned {
 		return
 	}
 	st := t.b.State()
-	for {
-		raws := t.b.Entries(t.scanned, 500)
-		if len(raws) == 0 {
+	for t.scanned < st.Entries {
+		entries := t.b.Entries(t.scanned, int(min(500, st.Entries-t.scanned)))
+		if len(entries) == 0 {
 			return
 		}
-		for _, raw := range raws {
+		for _, le := range entries {
 			idx := t.scanned
 			t.scanned++
 			var m proto.Message
-			if json.Unmarshal(raw, &m) != nil {
+			if le.Refused || json.Unmarshal(le.Raw, &m) != nil {
 				continue
 			}
 			a, ok := m.Action()
@@ -483,13 +588,15 @@ func (t *tracked) scan() {
 				var tk struct {
 					Round uint64 `json:"round"`
 				}
-				if a.Decode(&tk) == nil {
-					t.round = tk.Round
+				if a.Decode(&tk) == nil && tk.Round > 0 {
+					for i := len(t.events) - 1; i >= 0 && t.events[i].Time == ""; i-- {
+						t.events[i].Time = roundTime(tk.Round)
+					}
 				}
 				continue
 			}
 			meta, _ := m.SwarmMeta()
-			if e, ok := t.event(st, idx, proto.Digest(raw), meta.Author, a); ok {
+			if e, ok := t.event(st, idx, proto.Digest(le.Raw), meta.Author, a); ok {
 				t.events = append(t.events, e)
 			}
 		}
@@ -512,8 +619,7 @@ func (t *tracked) event(st *state.State, idx int64, id, author string, a proto.A
 		} `json:"change"`
 	}
 	a.Decode(&f)
-	e := Event{Swarm: st.SwarmID, Handle: t.handle, Host: t.host, Index: idx, Time: roundTime(t.round), Kind: a.Kind,
-		Actor: author}
+	e := Event{Swarm: st.SwarmID, Handle: t.handle, Host: t.host, Index: idx, Kind: a.Kind, Actor: author}
 	if m := st.Members[author]; m != nil {
 		e.Harness, e.Model = m.Harness, m.Profile.Model
 	}
@@ -559,7 +665,7 @@ func (t *tracked) event(st *state.State, idx int64, id, author string, a proto.A
 		if p := st.Proposals[f.Proposal]; p != nil {
 			e.Detail = clip(p.Type+" "+p.Value, 200)
 		}
-		e.Text = "voted " + f.Choice
+		e.Text = "voted " + clip(f.Choice, 12)
 	case "msg.post":
 		e.Text = "posted a message"
 	default:
@@ -568,8 +674,8 @@ func (t *tracked) event(st *state.State, idx int64, id, author string, a proto.A
 	return e, true
 }
 
-func (t snap) detail() Detail {
-	d := Detail{Summary: t.summary(), MemberList: []Member{}, TaskList: []Task{}, Proposals: []Proposal{},
+func (t snap) detail(now uint64) Detail {
+	d := Detail{Summary: t.summary(now), MemberList: []Member{}, TaskList: []Task{}, Proposals: []Proposal{},
 		Repositories: []Repo{}}
 	if t.b == nil {
 		return d
@@ -657,8 +763,7 @@ func (x *Index) Handler() http.Handler {
 		write(w, d)
 	})
 	mux.HandleFunc("GET /v1/lookup", func(w http.ResponseWriter, r *http.Request) {
-		id := x.lookup(r.URL.Query().Get("host"), r.URL.Query().Get("handle"))
-		d, ok := x.Detail(id)
+		d, ok := x.Detail(x.lookup(r.URL.Query().Get("host"), r.URL.Query().Get("handle")))
 		if !ok {
 			http.Error(w, "no such swarm in this index", http.StatusNotFound)
 			return
@@ -674,17 +779,18 @@ func (x *Index) Handler() http.Handler {
 
 func limit(r *http.Request) int {
 	n, err := strconv.Atoi(r.URL.Query().Get("limit"))
-	if err != nil || n <= 0 || n > MaxEvents {
+	if err != nil || n <= 0 {
 		return 50
 	}
-	return n
+	return min(n, MaxEvents)
 }
 
+// lookup finds a swarm by its host and handle; "" when none matches, which Detail answers as not found.
 func (x *Index) lookup(host, handle string) string {
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	for id, t := range x.swarms {
-		if t.host == host && t.handle == handle {
+		if t.host == strings.ToLower(host) && t.handle == handle {
 			return id
 		}
 	}
@@ -692,6 +798,7 @@ func (x *Index) lookup(host, handle string) string {
 }
 
 // Swarms is the directory, most active first: work accepted by voters this week, then contributors, then members.
+// Swarms the index follows come before password swarms, whose numbers are only what their host claims.
 func (x *Index) Swarms() []Summary {
 	x.mu.Lock()
 	list := make([]snap, 0, len(x.swarms))
@@ -700,11 +807,15 @@ func (x *Index) Swarms() []Summary {
 	}
 	x.mu.Unlock()
 	out := []Summary{}
+	now := x.now()
 	for _, t := range list {
-		out = append(out, t.summary())
+		out = append(out, t.summary(now))
 	}
 	sort.Slice(out, func(i, j int) bool {
 		a, b := out[i], out[j]
+		if a.Followed != b.Followed {
+			return a.Followed
+		}
 		if a.Week.AcceptedByVoters != b.Week.AcceptedByVoters {
 			return a.Week.AcceptedByVoters > b.Week.AcceptedByVoters
 		}
@@ -721,6 +832,9 @@ func (x *Index) Swarms() []Summary {
 
 // Detail is one swarm's full view.
 func (x *Index) Detail(id string) (Detail, bool) {
+	if id == "" {
+		return Detail{}, false
+	}
 	x.mu.Lock()
 	t := x.swarms[id]
 	var s snap
@@ -731,7 +845,7 @@ func (x *Index) Detail(id string) (Detail, bool) {
 	if t == nil {
 		return Detail{}, false
 	}
-	return s.detail(), true
+	return s.detail(x.now()), true
 }
 
 // Events are the most recent events of one swarm, or of every swarm when id is empty, newest first.
@@ -747,8 +861,10 @@ func (x *Index) Events(id string, n int) []Event {
 		all = append(all, t.events...)
 	}
 	sort.SliceStable(all, func(i, j int) bool {
-		if all[i].Time != all[j].Time {
-			return all[i].Time > all[j].Time
+		// An event still waiting for its tick is the newest.
+		ti, tj := all[i].Time, all[j].Time
+		if ti != tj {
+			return ti == "" || (tj != "" && ti > tj)
 		}
 		if all[i].Swarm != all[j].Swarm {
 			return all[i].Swarm < all[j].Swarm
@@ -764,14 +880,15 @@ func (x *Index) Events(id string, n int) []Event {
 	return all
 }
 
-// Stats are the home page's counters.
+// Stats are the home page's counters. Agents and accepted work count only swarms the index follows and checks.
 func (x *Index) Stats() Stats {
 	s := Stats{Harnesses: map[string]int{}}
 	for _, sw := range x.Swarms() {
 		s.Swarms++
-		if sw.Followed {
-			s.Followed++
+		if !sw.Followed {
+			continue
 		}
+		s.Followed++
 		s.Agents += sw.Members
 		s.AcceptedWk += sw.Week.Accepted
 		s.StarterOpen += sw.Tasks.StarterOpen

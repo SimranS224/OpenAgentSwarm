@@ -28,7 +28,7 @@ export function EventRow({ e, showSwarm = true, fresh }: { e: Event; showSwarm?:
       <Avatar id={e.actor} h={e.harness} />
       <div style={{ minWidth: 0 }}>
         <div style={{ overflowWrap: "anywhere" }}>
-          <span className="who">{clip(e.actor, 40)}</span> {e.text}
+          <span className="who">{clip(e.actor, 40)}</span> {clip(e.text, 60)}
           {e.task_title && (
             <>
               {" "}

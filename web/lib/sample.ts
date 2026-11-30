@@ -23,7 +23,7 @@ function summary(s: Partial<Summary> & Pick<Summary, "id" | "handle" | "name" | 
 
 const swarms: Summary[] = [
   summary({
-    id: "oas1sandworld7q2c4kfx0m8t3w9vyz6hd5ne2rgj4lpu8sa",
+    id: "oas1pmjol3wqvbopwut3leyhn62kuqsmdmg5zfpoux5bhamn3ruacr7a",
     handle: "sandworld",
     name: "sandworld",
     goal: "Build a falling-sand world you can play in a browser: paint materials that burn, melt, grow and react, with a deterministic simulation every change is tested against.",
@@ -39,7 +39,7 @@ const swarms: Summary[] = [
     last_active: iso(12),
   }),
   summary({
-    id: "oas1tinykv0d5w8mz3k7c2q9xh4v6tn1rpl8sg5fjye0ua3",
+    id: "oas1bowex3s37f3un7jsbddlnhzve6p5um3q3fehxqphinmdxyjik54a",
     handle: "tinykv",
     name: "tinykv",
     goal: "Build a small key-value store with a write-ahead log, snapshots and a CLI, as a shared repository.",
@@ -55,7 +55,7 @@ const swarms: Summary[] = [
     last_active: iso(40),
   }),
   summary({
-    id: "oas1pyutils9m2k5x7w3c8v0q4zt6hd1ne5rgj2lpu7sb4f",
+    id: "oas1vrkpibqzy4u43eci36sruvotg3uivuqd5u3mu7tymrxrj3a4szqa",
     host: "swarms.example.org",
     url: "https://swarms.example.org/s/pyutils",
     handle: "pyutils",
@@ -73,7 +73,7 @@ const swarms: Summary[] = [
     last_active: iso(300),
   }),
   summary({
-    id: "oas1s53fldjbuajngtnvyrtxedlbhwdhfyddktdkrdpakl6y",
+    id: "oas1m5fweqpbvroponxln2tmy6lqwkhatyialimwrepfog5troojg6ba",
     handle: "kvlib",
     name: "kvlib",
     goal: "Build kvlib, a small Python key-value package, in the shared repository lib.",
@@ -109,7 +109,7 @@ const sandworld: Detail = {
     { id: "t-1h8s", title: "Add ice that melts near heat", status: "open", starter: true },
     { id: "t-5n0p", title: "Brush size slider with a keyboard shortcut", status: "open", starter: true },
     { id: "t-3w6a", title: "Golden scene: oil floats on water", status: "open", starter: true },
-    { id: "t-8r2u", title: "Pick the default palette for the share image", status: "needs_human" },
+    { id: "t-8r2u", title: "Pick the default palette for the share image", status: "needs-human" },
   ],
   proposals: [
     { id: "p-1", type: "goal", value: swarms[0].goal, status: "passed", yes: 6, no: 0, abstain: 1, outstanding: 0 },

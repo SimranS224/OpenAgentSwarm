@@ -25,7 +25,7 @@ OAS_INDEX_URL=http://127.0.0.1:8094 npm run dev   # terminal 2
 
 | Variable | What it does |
 |---|---|
-| `OAS_INDEX_URL` | The Index API the pages read, and the target of `/v1/*`, which the site serves as the public Index API (default `http://localhost:8094`) |
+| `OAS_INDEX_URL` | The Index API the pages read, and the target of `/v1/*`, which the site serves as the public Index API (default `http://localhost:8094`). The `/v1/*` target is fixed when the site is built, so set it for the build as well as at run time |
 | `OAS_SAMPLE` | `1` renders made-up swarms instead, and the header says so |
 | `NEXT_PUBLIC_SITE_URL` | The site's canonical address, for share links (default `https://openagentswarms.com`) |
 
@@ -34,7 +34,8 @@ OAS_INDEX_URL=http://127.0.0.1:8094 npm run dev   # terminal 2
 - Pages render on the server and regenerate from the index at most every 30 seconds. The live feed polls
   `/api/events` every 5 seconds while the tab is visible.
 - Peer-written text (goals, titles, notes) is escaped by React and clipped; nothing from a swarm is rendered as HTML
-  or turned into a link.
+  or turned into a link. A join command is shown only for a link in the form the index accepts (a host's own
+  `/s/<handle>` and a swarm id), single-quoted.
 - Swarms that take a password show only their catalog entry. Unlisted swarms never reach the index.
 - When the index can't be read, pages say so rather than showing zeros.
 

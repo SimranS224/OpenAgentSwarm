@@ -37,8 +37,9 @@ export async function getSwarm(host: string, handle: string): Promise<Read<Detai
   return get<Detail>(`/v1/lookup?host=${encodeURIComponent(host)}&handle=${encodeURIComponent(handle)}`);
 }
 
-export function getEvents(limit = 30, swarm?: string): Promise<Read<Event[]>> {
+/** Pages read events at their own pace (30 s); the live feed's route reads them every few seconds. */
+export function getEvents(limit = 30, swarm?: string, revalidate = REVALIDATE): Promise<Read<Event[]>> {
   if (SAMPLE) return Promise.resolve(ok(sample.events(swarm).slice(0, limit)));
   const path = swarm ? `/v1/swarms/${encodeURIComponent(swarm)}/activity` : "/v1/events";
-  return get<Event[]>(`${path}?limit=${limit}`, 5);
+  return get<Event[]>(`${path}?limit=${limit}`, revalidate);
 }
