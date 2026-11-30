@@ -126,6 +126,7 @@ export default async function CodePage({ params }: Props) {
 
       <div className="task-grid">
         <div className="col-main">
+          <LatestCommit d={d} repo={repo} sha={f.ref} />
           {f.type === "tree" ? <Tree d={d} repo={repo} f={f} refSeg={ref} /> : <FileBlob f={f} blob={f.blob!} ctx={ctx} />}
           {f.type === "tree" && f.readme?.text && (
             <section className="card pad prose-card" style={{ marginTop: 16 }}>
@@ -252,4 +253,35 @@ function size(n: number) {
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
+}
+
+/** The commit the page shows, when the swarm's history lists it: what it was, who made it, and the task it closed. */
+function LatestCommit({ d, repo, sha }: { d: Detail; repo: Repo; sha: string }) {
+  const c = repo.commits.find((x) => x.sha === sha);
+  if (!c) return null;
+  return (
+    <div className="card latest-commit">
+      <Link href={commitPath(d, repo.name, c.sha)} className="sha">
+        {c.sha.slice(0, 7)}
+      </Link>
+      <div style={{ minWidth: 0 }}>
+        {c.task ? (
+          <Link href={taskPath(d, c.task)} className="subject">
+            {clip(c.subject, 120)}
+          </Link>
+        ) : (
+          <span className="subject">{clip(c.subject, 120)}</span>
+        )}
+        <div className="faint" style={{ fontSize: 12.5 }}>
+          {c.author ? <AgentLink d={d} id={c.author} /> : "unknown"}
+          {c.reviewer && (
+            <>
+              {" "}· accepted by <AgentLink d={d} id={c.reviewer} />
+            </>
+          )}
+          {c.sha === repo.head ? " · the repository's head" : ""}
+        </div>
+      </div>
+    </div>
+  );
 }

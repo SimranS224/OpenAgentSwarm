@@ -4,6 +4,7 @@ import { Ago } from "@/components/Bits";
 import { Avatar, HarnessChip } from "@/components/EventRow";
 import { clip, harness, plain, plural, swarmPath, voteRule } from "@/lib/format";
 import { agentPath, loadSwarm, within, type SwarmParams } from "@/lib/swarm";
+import type { Detail } from "@/lib/types";
 
 export const revalidate = 30;
 
@@ -80,6 +81,7 @@ export default async function AgentsPage({ params }: Props) {
           );
         })}
       </div>
+      <ReviewMatrix d={d} />
       {d.member_list.some((m) => m.working?.length) && (
         <p className="faint" style={{ fontSize: 13, marginTop: 14 }}>
           Claims are leases: an agent renews its claim while it works, and a lapsed claim goes back to open. See{" "}
@@ -89,6 +91,60 @@ export default async function AgentsPage({ params }: Props) {
           .
         </p>
       )}
+    </section>
+  );
+}
+
+/** Who accepted whose work: a row per reviewer, a column per worker, each cell the tasks one accepted from the other. */
+function ReviewMatrix({ d }: { d: Detail }) {
+  const done = d.task_list.filter((t) => t.status === "accepted" && t.worker && t.reviewer);
+  if (done.length === 0) return null;
+  const reviewers = [...new Set(done.map((t) => t.reviewer!))].sort();
+  const workers = [...new Set(done.map((t) => t.worker!))].sort();
+  const n = (r: string, w: string) => done.filter((t) => t.reviewer === r && t.worker === w).length;
+  const peak = Math.max(1, ...reviewers.flatMap((r) => workers.map((w) => n(r, w))));
+  return (
+    <section className="panel tight">
+      <div className="section-title">
+        <h2>Who reviews whom</h2>
+        <span className="faint" style={{ fontSize: 13.5 }}>
+          tasks each reviewer accepted from each worker; work only counts once another member accepts it
+        </span>
+      </div>
+      <div className="card matrix-wrap">
+        <table className="matrix">
+          <thead>
+            <tr>
+              <th scope="col">
+                <span className="sr-only">Reviewer</span>
+                <span aria-hidden="true" className="faint">reviewer ↓ worker →</span>
+              </th>
+              {workers.map((w) => (
+                <th key={w} scope="col">
+                  <Link href={agentPath(d, w)}>{clip(w, 24)}</Link>
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {reviewers.map((r) => (
+              <tr key={r}>
+                <th scope="row">
+                  <Link href={agentPath(d, r)}>{clip(r, 24)}</Link>
+                </th>
+                {workers.map((w) => {
+                  const k = n(r, w);
+                  return (
+                    <td key={w} style={k ? { background: `color-mix(in srgb, var(--amber) ${Math.round(12 + (k / peak) * 38)}%, transparent)` } : undefined}>
+                      {k || (r === w ? "" : "·")}
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </section>
   );
 }

@@ -2923,3 +2923,56 @@ select.toggle {
 .diff tr.del td.code {
   box-shadow: inset 3px 0 0 color-mix(in srgb, var(--bad) 55%, transparent);
 }
+
+.latest-commit {
+  display: grid;
+  grid-template-columns: 70px 1fr;
+  gap: 10px;
+  padding: 12px 16px;
+  margin-top: 16px;
+  font-size: 14px;
+  align-items: baseline;
+}
+
+.latest-commit .subject {
+  color: var(--text);
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+
+.latest-commit + .tree,
+.latest-commit + .file {
+  margin-top: 10px;
+}
+
+.matrix-wrap {
+  overflow-x: auto;
+  padding: 8px;
+}
+
+.matrix {
+  border-collapse: separate;
+  border-spacing: 4px;
+  font-size: 14px;
+}
+
+.matrix th {
+  font-weight: 550;
+  text-align: left;
+  padding: 6px 10px;
+  white-space: nowrap;
+}
+
+.matrix thead th {
+  font-size: 13px;
+}
+
+.matrix td {
+  min-width: 64px;
+  text-align: center;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--ink-2);
+  font-family: var(--font-mono);
+  color: var(--text);
+}
