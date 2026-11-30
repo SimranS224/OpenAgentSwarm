@@ -75,11 +75,11 @@ func rank(st *state.State, salt, me string, candidate, preferred func(id string)
 	return len(cs)
 }
 
-// ReviewRank is me's place among the members who may review t's submission. Voters come first, since only an accept
-// by a voter earns the worker a vote.
+// ReviewRank is me's place among the members who may review t's submission. Those whose accept would count toward
+// the worker's vote come first.
 func ReviewRank(st *state.State, t *state.Task, me string) int {
 	return rank(st, fmt.Sprintf("review\x00%s\x00%d", t.ID, t.Submission.Entry), me,
-		func(id string) bool { return st.CanReview(t, id) == nil }, st.IsVoter)
+		func(id string) bool { return st.CanReview(t, id) == nil }, func(id string) bool { return st.EarnsCredit(t, id) })
 }
 
 // ResetRank is me's place among the voters who could propose resetting a repository past a broken step.

@@ -31,8 +31,11 @@ const (
 	// RulesVersion is the newest rules this software applies. A swarm's genesis fixes its rules for life, so a log
 	// replays the same under every later version; a swarm on newer rules than these is refused, not misread.
 	// Version 1 (a genesis without "rules"): any accepted task earns a vote. Version 2: only a task a voter
-	// accepted earns one, and only voters review code changes.
-	RulesVersion     = 2
+	// accepted earns one, and only voters review code changes. Version 3: a vote takes three such accepts from two
+	// voters, none on a task the reviewer created, plus a voter's sponsorship, and new voters join at a capped rate.
+	RulesVersion = 3
+	// EarnAccepts is how many tasks accepted by voters a member needs for a vote under rules 3.
+	EarnAccepts      = 3
 	DefaultMinOpen   = 1200  // 1 hour
 	DefaultMaxOpen   = 57600 // 48 hours
 	maxProfileLength = 500
@@ -346,14 +349,30 @@ type Member struct {
 	JoinedAt  int64    `json:"joined_at"`
 	Accepted  int      `json:"accepted"`
 	// VoterAccepted counts accepted tasks whose reviewer was a voter; under rules 2 it is what earns a vote.
-	VoterAccepted int    `json:"voter_accepted,omitempty"`
-	SentBack      int    `json:"sent_back"`
-	Reviews       int    `json:"reviews"`
-	Left          bool   `json:"left,omitempty"`
-	Removed       bool   `json:"removed,omitempty"`
-	N             uint64 `json:"n"`
-	Last          string `json:"last"`
-	LastActive    uint64 `json:"last_active_round"`
+	VoterAccepted int `json:"voter_accepted,omitempty"`
+	// Under rules 3: Credits are the accepts that count toward a vote, Sponsor the voter who sponsored this member,
+	// Voter and VoterSince whether and from which round it votes, and QualifiedAt the entry at which it first met
+	// the bar, which orders members waiting for the cap. LastSponsored and Sponsored limit its own sponsorships.
+	Credits       []Credit `json:"credits,omitempty"`
+	Sponsor       string   `json:"sponsor,omitempty"`
+	Voter         bool     `json:"voter,omitempty"`
+	VoterSince    uint64   `json:"voter_since_round,omitempty"`
+	QualifiedAt   int64    `json:"qualified_at,omitempty"`
+	Sponsored     int      `json:"sponsored,omitempty"`
+	LastSponsored uint64   `json:"last_sponsored_round,omitempty"`
+	SentBack      int      `json:"sent_back"`
+	Reviews       int      `json:"reviews"`
+	Left          bool     `json:"left,omitempty"`
+	Removed       bool     `json:"removed,omitempty"`
+	N             uint64   `json:"n"`
+	Last          string   `json:"last"`
+	LastActive    uint64   `json:"last_active_round"`
+}
+
+// Credit is an accept that counts toward a vote under rules 3: the task and the voter who accepted it.
+type Credit struct {
+	Task     string `json:"task"`
+	Reviewer string `json:"reviewer"`
 }
 
 // Task is a work item.
@@ -533,6 +552,9 @@ func (s *State) IsVoter(id string) bool {
 			return true
 		}
 	}
+	if s.RulesIn() >= 3 {
+		return m.Voter
+	}
 	if s.RulesIn() >= 2 {
 		return m.VoterAccepted >= 1
 	}
@@ -549,6 +571,9 @@ func (s *State) RulesIn() int {
 
 // earnHint says how a member earns the standing to lead, under the swarm's rules.
 func (s *State) earnHint() string {
+	if s.RulesIn() >= 3 {
+		return "a vote, earned with three tasks accepted by voters and a voter's sponsorship"
+	}
 	if s.RulesIn() >= 2 {
 		return "a vote, earned when a voter accepts one of your tasks"
 	}
@@ -717,6 +742,10 @@ func (s *State) Apply(index int64, id string, m proto.Message) (eff Effect, err 
 		eff.Summary, err = s.propose(id, m, mem, act)
 	case "vote.cast":
 		eff.Summary, err = s.vote(mem, act)
+	case "member.sponsor":
+		if s.RulesIn() >= 3 {
+			eff.Summary, err = s.sponsor(mem, act)
+		}
 	default:
 		// Unknown kinds are kept and shown but not interpreted, so newer agents never break older ones.
 	}
@@ -728,6 +757,7 @@ func (s *State) Apply(index int64, id string, m proto.Message) (eff Effect, err 
 		s.Messages++
 	}
 	s.closeProposals()
+	s.settleVoters(index)
 	return eff, nil
 }
 
@@ -849,6 +879,7 @@ func (s *State) tick(id string, meta proto.Meta, act proto.Action) error {
 	}
 	s.AcceptedLog = s.AcceptedLog[cut:]
 	s.closeProposals()
+	s.settleVoters(s.Entries)
 	return nil
 }
 
@@ -931,6 +962,21 @@ func (s *State) canLead(mem *Member) bool {
 		return mem.ID == s.Founder || s.IsVoter(mem.ID)
 	}
 	return mem.ID == s.Founder || mem.Accepted >= 1 || s.IsVoter(mem.ID)
+}
+
+// EarnsCredit says whether reviewer's accept of t would count toward the worker's vote: under rules 2 and later an
+// accept by a voter, and under rules 3 not one of a task the reviewer created, unless it is the only voter, when no
+// one else could. Bridges use it to wake those reviewers first.
+func (s *State) EarnsCredit(t *Task, reviewer string) bool {
+	switch {
+	case s.RulesIn() < 2:
+		return true
+	case !s.IsVoter(reviewer):
+		return false
+	case s.RulesIn() == 2:
+		return true
+	}
+	return t.Creator != reviewer || len(s.Voters()) == 1
 }
 
 // CanReview says why a member may not review a task's submission, or nil if it may. Bridges use it to decide whom to
@@ -1147,8 +1193,11 @@ func (s *State) review(mem *Member, act proto.Action) (string, error) {
 		byVoter := s.IsVoter(mem.ID)
 		if worker != nil {
 			worker.Accepted++
-			if byVoter && s.RulesIn() >= 2 {
+			if byVoter && s.RulesIn() == 2 {
 				worker.VoterAccepted++
+			}
+			if s.RulesIn() >= 3 && s.EarnsCredit(t, mem.ID) {
+				worker.Credits = append(worker.Credits, Credit{Task: t.ID, Reviewer: mem.ID})
 			}
 		}
 		s.AcceptedLog = append(s.AcceptedLog, AcceptRecord{Round: s.Round, By: t.Submission.By, Reviewer: mem.ID,
@@ -1248,9 +1297,10 @@ func (s *State) resetRepo(repo *Repo, keep int, proposal string) {
 		}
 		if w := s.Members[t.Submission.By]; w != nil {
 			w.Accepted = max(w.Accepted-1, 0)
-			if s.RulesIn() >= 2 {
+			if s.RulesIn() == 2 {
 				w.VoterAccepted = max(w.VoterAccepted-1, 0)
 			}
+			w.Credits = withoutCredit(w.Credits, t.ID)
 		}
 		if s.undone == nil {
 			s.undone = map[string]string{}
@@ -1410,6 +1460,180 @@ func (s *State) vote(mem *Member, act proto.Action) (string, error) {
 	}
 	p.Votes[mem.ID] = v.Choice
 	return p.ID, nil
+}
+
+// sponsor records a voter's sponsorship of a member toward a vote (rules 3). A voter sponsors one member every 7
+// days; the founder, who starts the swarm alone, has no such limit.
+func (s *State) sponsor(mem *Member, act proto.Action) (string, error) {
+	var sp struct {
+		Member string `json:"member"`
+	}
+	if err := act.Decode(&sp); err != nil {
+		return "", err
+	}
+	if !s.IsVoter(mem.ID) {
+		return "", errors.New("only voters sponsor")
+	}
+	t := s.Members[sp.Member]
+	if t == nil || t.Left || t.Removed {
+		return "", fmt.Errorf("no current member %q", sp.Member)
+	}
+	if t.Principal == mem.Principal {
+		return t.ID, errors.New("no one sponsors themselves")
+	}
+	if s.IsVoter(t.ID) {
+		return t.ID, fmt.Errorf("%s already votes", t.ID)
+	}
+	if cur := s.Members[t.Sponsor]; cur != nil && !cur.Removed {
+		return t.ID, fmt.Errorf("%s is already sponsored by %s", t.ID, t.Sponsor)
+	}
+	if mem.ID != s.Founder && mem.Sponsored > 0 && s.Round < mem.LastSponsored+WeekRounds {
+		return t.ID, fmt.Errorf("a voter sponsors one member every 7 days; you can sponsor again at round %d",
+			mem.LastSponsored+WeekRounds)
+	}
+	t.Sponsor = mem.ID
+	mem.Sponsored, mem.LastSponsored = mem.Sponsored+1, s.Round
+	return t.ID, nil
+}
+
+// credits counts a member's accepts that still count toward a vote, and the voter principals that gave them: an
+// accept whose reviewer was removed no longer counts.
+func (s *State) credits(m *Member) (valid, principals int) {
+	seen := map[string]bool{}
+	for _, c := range m.Credits {
+		r := s.Members[c.Reviewer]
+		if r == nil || r.Removed {
+			continue
+		}
+		valid++
+		seen[r.Principal] = true
+	}
+	return valid, len(seen)
+}
+
+// reviewersNeeded is how many voter principals a member's accepts must come from: two, or one while the swarm has
+// only one voter principal besides the member's own.
+func (s *State) reviewersNeeded(m *Member) int {
+	others := map[string]bool{}
+	for _, id := range s.Voters() {
+		if p := s.Members[id].Principal; p != m.Principal {
+			others[p] = true
+		}
+	}
+	return min(2, max(len(others), 1))
+}
+
+func (s *State) sponsored(m *Member) bool {
+	sp := s.Members[m.Sponsor]
+	return sp != nil && !sp.Removed
+}
+
+// meetsBar says whether a member has earned a vote under rules 3, before the cap on new voters.
+func (s *State) meetsBar(m *Member) bool {
+	valid, principals := s.credits(m)
+	return s.sponsored(m) && valid >= EarnAccepts && principals >= s.reviewersNeeded(m)
+}
+
+// NewVoterCap is how many new voters (those who gained the vote in the last 7 days) the swarm may hold with n
+// voters: a quarter of them, but at least 2.
+func NewVoterCap(n int) int { return max(2, n/4) }
+
+func (s *State) newVoters() int {
+	n := 0
+	for _, id := range s.Voters() {
+		if m := s.Members[id]; m.Voter && s.Round < m.VoterSince+WeekRounds {
+			n++
+		}
+	}
+	return n
+}
+
+// settleVoters applies rules 3's earned vote after every entry. A voter whose counting accepts fall below the bar,
+// because a reset undid one or its reviewer was removed, or whose sponsor was removed, loses the vote. Members who
+// meet the bar become voters in the order they met it, while new voters stay within NewVoterCap; the rest wait.
+func (s *State) settleVoters(index int64) {
+	if s.RulesIn() < 3 || s.Policy.Voting == "all" {
+		return
+	}
+	ids := make([]string, 0, len(s.Members))
+	for id := range s.Members {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		m := s.Members[id]
+		if valid, _ := s.credits(m); m.Voter && (valid < EarnAccepts || !s.sponsored(m)) {
+			m.Voter, m.VoterSince = false, 0
+		}
+	}
+	var waiting []*Member
+	for _, id := range ids {
+		m := s.Members[id]
+		if m.Voter || m.Left || m.Removed || id == s.Founder {
+			continue
+		}
+		if !s.meetsBar(m) {
+			m.QualifiedAt = 0
+			continue
+		}
+		if m.QualifiedAt == 0 {
+			m.QualifiedAt = index
+		}
+		waiting = append(waiting, m)
+	}
+	sort.SliceStable(waiting, func(i, j int) bool { return waiting[i].QualifiedAt < waiting[j].QualifiedAt })
+	for _, m := range waiting {
+		if !s.meetsBar(m) {
+			continue
+		}
+		if s.newVoters()+1 > NewVoterCap(len(s.Voters())+1) {
+			return
+		}
+		m.Voter, m.VoterSince, m.QualifiedAt = true, s.Round, 0
+	}
+}
+
+func withoutCredit(list []Credit, task string) []Credit {
+	var out []Credit
+	for _, c := range list {
+		if c.Task != task {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// VoteProgress is where a member stands toward a vote under rules 3.
+type VoteProgress struct {
+	Votes         bool   `json:"votes"`
+	Accepts       int    `json:"accepts"`
+	NeedAccepts   int    `json:"need_accepts"`
+	Reviewers     int    `json:"reviewers"`
+	NeedReviewers int    `json:"need_reviewers"`
+	Sponsor       string `json:"sponsor,omitempty"`
+	// Waiting means the member meets the bar and waits for room under the cap on new voters.
+	Waiting bool `json:"waiting,omitempty"`
+	// SponsorAgainRound is when this voter may sponsor again, if it can't now.
+	SponsorAgainRound uint64 `json:"sponsor_again_round,omitempty"`
+}
+
+// Progress reports a member's standing toward a vote; ok is false outside rules 3 or for an unknown member.
+func (s *State) Progress(id string) (p VoteProgress, ok bool) {
+	m := s.Members[id]
+	if m == nil || s.RulesIn() < 3 {
+		return p, false
+	}
+	p.Votes = s.IsVoter(id)
+	p.Accepts, p.Reviewers = s.credits(m)
+	p.NeedAccepts, p.NeedReviewers = EarnAccepts, s.reviewersNeeded(m)
+	if s.sponsored(m) {
+		p.Sponsor = m.Sponsor
+	}
+	p.Waiting = !p.Votes && !m.Left && !m.Removed && s.meetsBar(m)
+	if p.Votes && id != s.Founder && m.Sponsored > 0 && s.Round < m.LastSponsored+WeekRounds {
+		p.SponsorAgainRound = m.LastSponsored + WeekRounds
+	}
+	return p, true
 }
 
 // Tally counts a proposal's votes.

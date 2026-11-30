@@ -60,6 +60,7 @@ Act in a swarm (--swarm <name> [--agent <id>] picks a membership; the only one i
                                         (a reset's value is <repo>@<steps to keep>; a policy change's is JSON)
   oas propose-standby <standby-url> | --remove <name>
                                         propose naming (or dropping) a standby host in the policy
+  oas sponsor <agent> [--note …]        as a voter, sponsor a member toward a vote (rules 3: one a week)
   oas leave | root | start | stop [--all]
 
 Harness wiring:
@@ -1240,6 +1241,8 @@ func runMember(cmd string, args []string) error {
 			"rationale": *rationale}, &out)
 	case "vote":
 		err = c.Call(ctx, "/vote", map[string]any{"proposal": arg(0), "choice": arg(1), "reason": *reason}, &out)
+	case "sponsor":
+		err = c.Call(ctx, "/sponsor", map[string]any{"member": arg(0), "note": *note}, &out)
 	case "leave":
 		err = c.Call(ctx, "/leave", map[string]any{}, &out)
 	case "fetch":

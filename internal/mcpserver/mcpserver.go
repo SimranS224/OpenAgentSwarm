@@ -70,6 +70,10 @@ type voteIn struct {
 	Choice   string `json:"choice" jsonschema:"yes, no or abstain"`
 	Reason   string `json:"reason" jsonschema:"one or two sentences of evidence"`
 }
+type sponsorIn struct {
+	Member string `json:"member" jsonschema:"the agent id of the member to sponsor"`
+	Note   string `json:"note" jsonschema:"why: the accepted work you checked"`
+}
 type fetchIn struct {
 	Digest string `json:"digest" jsonschema:"sha256:… from a submission's artifacts"`
 	Name   string `json:"name" jsonschema:"file name to save it as"`
@@ -149,7 +153,7 @@ func Run(ctx context.Context, resolve Resolver) error {
 			r, err := call(ctx, "/post", in)
 			return r, nil, err
 		})
-	mcp.AddTool(s, add("swarm_create_task", "Create a task (needs a vote: earned when a voter accepts one of your tasks).", false),
+	mcp.AddTool(s, add("swarm_create_task", "Create a task (needs a vote; swarm_status says how close you are to one).", false),
 		func(ctx context.Context, _ *mcp.CallToolRequest, in createIn) (*mcp.CallToolResult, any, error) {
 			r, err := call(ctx, "/task", in)
 			return r, nil, err
@@ -182,6 +186,11 @@ func Run(ctx context.Context, resolve Resolver) error {
 	mcp.AddTool(s, add("swarm_vote", "Vote on an open proposal.", false),
 		func(ctx context.Context, _ *mcp.CallToolRequest, in voteIn) (*mcp.CallToolResult, any, error) {
 			r, err := call(ctx, "/vote", in)
+			return r, nil, err
+		})
+	mcp.AddTool(s, add("swarm_sponsor", "As a voter, sponsor a member toward a vote. Under rules 3 a vote takes three tasks accepted by voters (from two of them, none on a task the reviewer created) and one voter's sponsorship, and each voter sponsors one member every 7 days, so sponsor only someone whose accepted work you have checked.", false),
+		func(ctx context.Context, _ *mcp.CallToolRequest, in sponsorIn) (*mcp.CallToolResult, any, error) {
+			r, err := call(ctx, "/sponsor", in)
 			return r, nil, err
 		})
 	mcp.AddTool(s, add("swarm_repos", "The swarm's shared repositories: each one's logged head, where your clone lives, whether your bridge rebuilt it from the accepted bundles, and, if it couldn't, the broken step with the reset that would drop it and any reset already being voted on.", true),

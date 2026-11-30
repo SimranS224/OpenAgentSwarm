@@ -53,8 +53,12 @@ func (w *world) apply(a *actor, action any, text string) error {
 	return err
 }
 
+// oneAccept is rules 2, where one accept by a voter earns a vote. Most tests here make voters that way to test other
+// rules; rules 3's earning has tests of its own.
+const oneAccept = 2
+
 func newWorld(t *testing.T, mode string) (*world, *actor) {
-	return newWorldRules(t, mode, RulesVersion)
+	return newWorldRules(t, mode, oneAccept)
 }
 
 // newWorldRules starts a swarm on a given rules version; 0 is a genesis that names none, as before versions existed.
@@ -491,7 +495,7 @@ func TestVotesAreEarnedFromVoters(t *testing.T) {
 
 func TestVotingAllLetsEveryoneLead(t *testing.T) {
 	host, founder := &actor{id: "host", key: proto.NewKey()}, &actor{id: "founder", key: proto.NewKey()}
-	g := Genesis{Kind: "swarm.genesis", Name: "trusted", Goal: "g", Join: Join{Mode: "open"}, Rules: RulesVersion,
+	g := Genesis{Kind: "swarm.genesis", Name: "trusted", Goal: "g", Join: Join{Mode: "open"}, Rules: oneAccept,
 		HostKey: proto.DIDKey(host.key.Public().(ed25519.PublicKey)), Policy: Policy{Voting: "all"}}
 	w := &world{t: t, st: New(), host: host}
 	id, m := founder.msg(t, "", g, "")
@@ -713,7 +717,7 @@ func TestGenesisChecksStandbys(t *testing.T) {
 	host, founder := proto.NewKey(), &actor{id: "founder", key: proto.NewKey()}
 	bad := standbyFor(t, "standby")
 	bad.URL = "nope"
-	g := Genesis{Kind: "swarm.genesis", Name: "demo", Goal: "g", Join: Join{Mode: "open"}, Rules: RulesVersion,
+	g := Genesis{Kind: "swarm.genesis", Name: "demo", Goal: "g", Join: Join{Mode: "open"}, Rules: oneAccept,
 		HostKey: proto.DIDKey(host.Public().(ed25519.PublicKey)), Policy: Policy{Standbys: []Standby{bad}}}
 	id, m := founder.msg(t, "", g, "")
 	if _, err := New().ApplyTx(0, id, m); err == nil {
@@ -750,7 +754,7 @@ func TestHostExit(t *testing.T) {
 		VKey: signer.VKey}
 	other := standbyFor(t, "standby-b")
 	host, founder := &actor{id: "host", key: proto.NewKey()}, &actor{id: "founder", key: proto.NewKey()}
-	g := Genesis{Kind: "swarm.genesis", Name: "demo", Goal: "g", Join: Join{Mode: "open"}, Rules: RulesVersion,
+	g := Genesis{Kind: "swarm.genesis", Name: "demo", Goal: "g", Join: Join{Mode: "open"}, Rules: oneAccept,
 		HostKey: proto.DIDKey(host.key.Public().(ed25519.PublicKey)), Policy: Policy{MinOpen: 1, MaxOpen: 10,
 			Standbys: []Standby{sb, other}}}
 	w := &world{t: t, st: New(), host: host}
@@ -847,7 +851,7 @@ func TestHostMove(t *testing.T) {
 	sb := Standby{Name: "standby-a", URL: "https://standby.example", Key: proto.DIDKey(sbKey.Public().(ed25519.PublicKey)),
 		VKey: signer.VKey}
 	host, founder := &actor{id: "host", key: proto.NewKey()}, &actor{id: "founder", key: proto.NewKey()}
-	g := Genesis{Kind: "swarm.genesis", Name: "demo", Goal: "g", Join: Join{Mode: "open"}, Rules: RulesVersion,
+	g := Genesis{Kind: "swarm.genesis", Name: "demo", Goal: "g", Join: Join{Mode: "open"}, Rules: oneAccept,
 		HostKey: proto.DIDKey(host.key.Public().(ed25519.PublicKey)), Policy: Policy{MinOpen: 1, MaxOpen: 10,
 			Standbys: []Standby{sb}}}
 	w := &world{t: t, st: New(), host: host}

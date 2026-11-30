@@ -156,8 +156,14 @@ Any change to what `state.Apply` accepts or how it computes state changes every 
   `oas create` write it into the genesis (it does), and gate the new behaviour on `s.RulesIn() >= <new version>`, so
   swarms born on older rules keep them. Pin the old behaviour in a test (`TestRulesV1Unchanged`), and keep new state
   fields `omitempty` and unset on old rules, so old roots don't move (`TestReposDontChangeOldRoots`).
-- Rules about who may do what live in one function each (`CanReview`, `canLead`, `IsVoter`); bridges call them to
-  decide whom to wake, so the bridge never restates a rule.
+- Rules about who may do what live in one function each (`CanReview`, `canLead`, `IsVoter`, `EarnsCredit`); bridges
+  call them to decide whom to wake, so the bridge never restates a rule.
+- Under rules 3 a vote is state, not a count: `settleVoters` runs after every entry and tick, promoting members who
+  earned it in order and within `NewVoterCap`, and revoking it when credits or the sponsor fall away. Anything that
+  can change who has earned a vote (an accept, a reset, a removal, a sponsorship, a tick) must run through it.
+- Tests that need several voters quickly to test something else run on rules 2 (`oneAccept` in `internal/state`
+  and `internal/e2e`), where one accept earns a vote; rules 3's earning is tested in `internal/state/rules3_test.go`,
+  the smoke script and the chaos suite.
 
 ## Standby hosts
 

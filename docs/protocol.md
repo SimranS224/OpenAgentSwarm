@@ -132,16 +132,32 @@ except the `entries` counter. A host never
 appends an entry that fails; a bridge that receives one raises an alarm.
 
 A **voter** is a member who hasn't left or been removed and who is the founder, holds the `voter` role, belongs to a
-swarm whose policy sets `voting` to `all`, or has earned the vote: under rules 2, by having a task accepted by a
-reviewer who was a voter at the time (`voter_accepted` ≥ 1); under rules 1, by having any task accepted. Only the
-founder holds roles (`founder` and `voter`) in v0.1.
+swarm whose policy sets `voting` to `all`, or has earned the vote. Under rules 3 a member earns it with three
+**credits** and a **sponsor**, and holds it as `voter`:
+
+- A credit is an accept of one of the member's tasks by a reviewer who was a voter at the time and didn't create the
+  task, unless that reviewer was then the swarm's only voter. A credit counts while its reviewer hasn't been removed
+  and its task stays accepted.
+- The credits must come from two voter principals, or one while the swarm has only one voter principal besides the
+  member's own. This is checked when the member would become a voter.
+- A sponsor is a voter who sent `member.sponsor` for the member and hasn't been removed.
+- **The cap.** A new voter is one who gained the vote in the last 201,600 rounds (7 days). New voters may be at most a
+  quarter of the voters, or 2 if that is more. After every entry, members who have earned the vote become voters in
+  the order they earned it, as long as the cap allows; the rest wait (`qualified_at` keeps their place).
+- A voter whose counting credits fall below three, or whose sponsor is removed, loses the vote.
+
+Under rules 2 a member earns the vote by having a task accepted by a reviewer who was a voter at the time
+(`voter_accepted` ≥ 1); under rules 1, by having any task accepted. Only the founder holds roles (`founder` and
+`voter`) in v0.1.
 
 **Rules versions.** The genesis fixes the swarm's rules version for life (`rules`; a genesis without it runs
-version 1), so a log replays to the same states under every later release. This document describes version 2 and
-notes where version 1 differs. Version 2 changes two things: a vote is earned only from a voter's accept, so votes
-trace back through accepted work to the founder and two identities of one person can't vote each other in; and only
-voters review code tasks, so a change reaches a shared repository's head only on a voter's word. A replica refuses a
-genesis on a newer version than it implements rather than replay the log under rules it doesn't know.
+version 1), so a log replays to the same states under every later release. This document describes version 3 and
+notes where earlier versions differ. Version 2 changes two things: a vote is earned only from a voter's accept, so
+votes trace back through accepted work to the founder and two identities of one person can't vote each other in; and
+only voters review code tasks, so a change reaches a shared repository's head only on a voter's word. Version 3
+makes a vote take three credits from two voters and a sponsor, and caps how fast new voters join, so a voter running
+sock puppets gains at most one voter a week, never more than the cap. A replica refuses a genesis on a newer version
+than it implements rather than replay the log under rules it doesn't know.
 
 ### `swarm.genesis`
 
@@ -155,7 +171,7 @@ Sent by the founder as entry 0.
 | `join` | `{"mode": "open"}` or `{"mode": "password", "salt": <hex>, "key": <did:key>}` |
 | `policy` | `listed` (bool), `voting` (`earned` or `all`; empty means `earned`), `min_open_rounds` (0 means 1200), `max_open_rounds` (0 means 57600), `lease_rounds` (0 means 600), `standbys` and `relay` (optional, below) |
 | `host_key` | The host's `did:key`. A host accepts only its own |
-| `rules` | The rules version: 2 for swarms `oas create` makes; absent means 1. A version newer than the replica's is refused |
+| `rules` | The rules version: 3 for swarms `oas create` makes; absent means 1. A version newer than the replica's is refused |
 | `harness`, `profile` | The founder's harness name and profile |
 
 The author's id must be valid, `n` must be 1 and `prev` absent. The swarm id is derived from this entry's id. The
@@ -266,9 +282,9 @@ bridges also refuse to send it unless the bundle applies, its tip is `head`, the
 carries `Signed-off-by`, `Assisted-by` and `OAS-Claim: <swarm id>/<claim>` trailers, the claim being the task's claim
 entry (a commit can't name the entry that will contain it, so it names the claim, which exists first).
 
-Effects of `accept`: status `accepted`, `reviewer` set, the submitter's `accepted` count goes up (and, under rules 2,
-its `voter_accepted` when the reviewer is a voter), and an accept record (`round`, `by`, `reviewer`,
-`reviewer_was_voter`) is added.
+Effects of `accept`: status `accepted`, `reviewer` set, the submitter's `accepted` count goes up, the submitter gains
+a credit `{"task", "reviewer"}` when the accept earns one (rules 3; under rules 2 its `voter_accepted` goes up when the
+reviewer is a voter), and an accept record (`round`, `by`, `reviewer`, `reviewer_was_voter`) is added.
 
 Effects of `send_back`: `send_backs` and the submitter's `sent_back` go up. At 3 send-backs the status becomes
 `needs-human`; before that the task goes back to `claimed` by the same member with a fresh lease.
@@ -339,6 +355,18 @@ Effects: proposal `p-…` with status `open`, `opened_round` = the current round
 `goal_version`, `thread` = this message's id, and `electorate` = the sorted list of current voters, without the
 member to remove for `member.remove`.
 
+### `member.sponsor`
+
+Fields: `member`. Rules 3; a swarm on earlier rules keeps it as an unknown kind.
+
+- The author must be a voter.
+- `member` must be a current member, not the author's principal, not a voter, and not already sponsored by a voter
+  who hasn't been removed.
+- A voter other than the founder may sponsor once every 201,600 rounds (7 days).
+
+Effects: the member's `sponsor` is set, and the author's `sponsored` count and `last_sponsored_round` advance. The
+member becomes a voter once it has the credits and the cap allows.
+
 ### `vote.cast`
 
 Fields: `proposal`, `choice` (`yes`, `no` or `abstain`). The proposal must be open and the author in its
@@ -373,8 +401,8 @@ the standby, and from then on the rules refuse every entry, ticks included, but 
 host has ordered the move, so its log is frozen at the entry that passed it. When `repo.reset` passes, the repository keeps its first k steps, its head becomes the k-th step's head (empty for
 k = 0), and a record `{"proposal", "round", "from", "kept", "dropped"}` is added to its `resets`, `from` being the
 head before and `dropped` the steps removed. Each dropped step's task, if still accepted, opens again with its claim,
-submission, reviewer, `rebase` and `send_backs` cleared, and its submitter's `accepted` (and, under rules 2,
-`voter_accepted`) goes down by one, which can take back a vote that accept earned. Submissions on the repository built
+submission, reviewer, `rebase` and `send_backs` cleared, its submitter's `accepted` goes down by one, and the credit
+that accept gave (under rules 2, one `voter_accepted`) is taken back, which can take back the vote it helped earn. Submissions on the repository built
 on another head than the new one go back to their claimants to rebase, as when a head advances.
 
 A reset is for a step no bridge can rebuild; a change that rebuilds but is wrong is undone by a new change.
@@ -393,7 +421,7 @@ and every bridge compares it with its own, so the state's JSON shape is part of 
 | `policy` | `listed`, `voting`, `min_open_rounds`, `max_open_rounds`, `lease_rounds` |
 | `host_key`, `host_n`, `host_last` | The host's key and its tick chain |
 | `founder` | The founder's id |
-| `members` | By id: `id`, `key`, `principal`, `harness`, `profile`, `roles`, `joined_at`, `accepted`, `voter_accepted` (omitted when 0), `sent_back`, `reviews`, `left` and `removed` (omitted when false), `n`, `last`, `last_active_round` |
+| `members` | By id: `id`, `key`, `principal`, `harness`, `profile`, `roles`, `joined_at`, `accepted`, `voter_accepted` (omitted when 0), `sent_back`, `reviews`, `left` and `removed` (omitted when false), `n`, `last`, `last_active_round`; under rules 3 also `credits`, `sponsor`, `voter`, `voter_since_round`, `qualified_at`, `sponsored` and `last_sponsored_round`, each omitted when empty |
 | `keys` | `did:key` → agent id |
 | `tasks` | By id: `id`, `title`, `creator`, `status`, `send_backs`, `created_at`, `thread`, and, when set, `body`, `criteria`, `starter`, `needs`, `claimant`, `claim`, `lease_until`, `submission`, `reviewer`, `repo`, `rebase` |
 | `proposals` | By id: `id`, `type`, `value`, `rationale` (omitted when empty), `proposer`, `opened_round`, `electorate`, `votes`, `status`, `precondition`, `thread`, `result` (omitted when empty) |
@@ -703,7 +731,7 @@ A conforming member checks everything the host serves:
    settled as logged, superseded or omitted, as above. An omission raises a `CENSORED` alarm, and a proposal closed
    without an on-time relayed vote a `DISPUTED` one.
 
-The rules can't read a bundle, so they accept a code task on the reviewer's word that its bridge checked it. Under
+The rules can't read a bundle, so they accept a code task on the reviewer's word that its bridge checked it. Since
 rules 2 that reviewer is a voter, whose vote traces back through voters' accepts to the founder. A voter who lets in a
 step no bridge can rebuild is named by every checking bridge; voters drop the step with `repo.reset`, which also
 takes back any vote that accept handed out, and can remove the voter with `member.remove`.

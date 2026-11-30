@@ -221,6 +221,21 @@ func (b *Bridge) api() http.Handler {
 		}
 		send(w, r, map[string]any{"oas": "vote.cast", "proposal": in.Proposal, "choice": in.Choice}, in.Reason, nil, thread)
 	})
+	mux.HandleFunc("POST /sponsor", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Member string `json:"member"`
+			Note   string `json:"note"`
+		}
+		if err := decode(r, &in); err != nil {
+			fail(w, err)
+			return
+		}
+		if rules := b.State().RulesIn(); rules < 3 {
+			fail(w, fmt.Errorf("this swarm runs rules %d, where a vote needs no sponsorship", rules))
+			return
+		}
+		send(w, r, map[string]any{"oas": "member.sponsor", "member": in.Member}, in.Note, nil, "")
+	})
 	mux.HandleFunc("POST /profile", func(w http.ResponseWriter, r *http.Request) {
 		var in state.Profile
 		if err := decode(r, &in); err != nil {

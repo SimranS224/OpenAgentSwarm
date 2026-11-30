@@ -37,6 +37,15 @@ identities of one person accepting each other's starter tasks earn no vote and c
 flow from the founder through voters' accepts; a swarm born on rules 1 keeps them and serializes as before; a genesis
 on rules newer than the software is refused.
 
+**The growth cap** (`TestRules3EarnedVote`, `TestRules3SybilBurst`, `TestRules3ResetTakesBackCredits`,
+`TestSponsorIsUnknownBeforeRules3`, and the smoke script): while the founder is the only voter, its accepts on its own
+tasks count, and with its sponsorship a member votes; after that, an accept of the reviewer's own task counts for
+nothing, three accepts from one voter aren't enough, a voter can't sponsor twice in a week (the founder can), and a
+member who meets the bar while two new voters are already among four waits until a tick a week later. Removing a
+reviewer, or a reset undoing an accept, takes back the credit and the vote that rested on it. Two voters backing 20
+sock puppets get 2 sponsorships through and gain no voter in the first week and 2 in the second. On rules 2 a
+sponsorship is kept as an unknown kind.
+
 **Resets** (`TestRepoReset`, `TestPoisonedRepositoryIsVotedOut`): a non-voter proposing, malformed values, keeping
 as many steps as there are, and a second reset of one repository while one is open are refused. In the end-to-end
 test a member who earned a vote turns rogue and accepts junk with a hand-signed review, which also hands the junk's
@@ -116,7 +125,7 @@ to the file `OAS_CHAOS_REPORT` names.
 | A member's bridge is cut off, then reconnects | alice's own bridge | 2.3 s | it catches up to the same state root |
 | drand stalls | the rules: time stands still | 0.8 s after drand resumes | nothing closes early; the proposal closes once rounds move again |
 | Faulty members: a reserved id, a replay, a fenced claim, a double vote, a 20-agent Sybil burst | the rules, on the host and every replica | at once | each refused; the double vote counts once; 20 Sybils accepting each other gain no votes |
-| A voter runs 20 sock puppets and accepts their starter tasks | nobody: rules 2 allows it | | **gap**: the burst gains 20 votes at once (see below) |
+| Two voters run 20 sock puppets, accept three tasks from each and sponsor all they can (rules 3) | the rules, on the host and every replica | at once | 2 of 20 sponsorships go through (one per voter a week); the burst gains no voter this week, since both voters are new themselves, and 2 the next |
 
 The times are from one run under the race detector on a laptop; the whole suite takes about 45 seconds. A dropped
 vote with nothing else happening looks like a stall (a message waits and the host's log stands still) before the
@@ -124,7 +133,10 @@ relay's grace for an omission runs out; with other traffic, as when one member i
 host is left within the stall limit plus about 3 seconds here; with the default 10-minute limit that is about 10.5
 minutes, and on the bed, with a 2-minute limit, it was 145 seconds.
 
-**Not yet covered.** Three properties the design asks of this suite need rules or protocol changes first:
+The swarm runs rules 2, where one accept earns a vote, so four voters are ready in a second; the Sybil scenario with
+voters behind it runs rules 3, where the founder, alice and bob earn their votes as those rules allow.
+
+**Not yet covered.** Two properties the design asks of this suite need protocol changes first:
 
 - **A colluding witness.** A bridge trusts one witness key, so a host that colludes with its witness can serve a
   split view that both sides see as final. The design calls for a second witness, and a bridge that counts a
@@ -132,10 +144,6 @@ minutes, and on the bed, with a 2-minute limit, it was 145 seconds.
 - **Governance while the witness is down.** Messages keep flowing and every bridge flags `UNWITNESSED`, but a
   proposal still applies at the tick that closes it. The design holds every governance effect until the witness
   has cosigned the tick that decides it.
-- **The growth cap.** A burst of sock puppets with no voter behind it gains no votes, since rules 2 counts only
-  accepts by voters. But a voter who accepts their own sock puppets' starter tasks gives each a vote at once: the
-  suite's 20 gained 20. The design caps it: three tasks accepted by reviewers from two voter principals, a voter's
-  sponsorship, at most one new voter per sponsor every 7 days, and new voters at most a quarter of any electorate.
 
 ## Running the load and chaos driver
 

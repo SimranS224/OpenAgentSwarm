@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# A scripted swarm with no LLM: a host, a founder and one member walk through join, a task, review, a message and a
-# goal vote, and every replica must agree on the state root. Usage: scripts/smoke.sh [path/to/oas]
+# A scripted swarm with no LLM: a host, a founder and one member walk through join, three tasks, reviews, the
+# founder's sponsorship that earns the member a vote, a message and a goal vote, and every replica must agree on the
+# state root. Usage: scripts/smoke.sh [path/to/oas]
 set -euo pipefail
 OAS=${1:-$(command -v oas || echo ./oas)}
 T=$(mktemp -d "${TMPDIR:-/tmp}/oas-smoke-XXXX")
@@ -20,12 +21,20 @@ a create --host "$URL" --name demo --goal "Collect sourced facts about otters" -
   --agent founder --harness none --yes --workspace "$T/ws-a" --min-open-rounds 2 --max-open-rounds 60
 b join "$URL/s/demo" --agent cx-quiet-owl --harness none --yes --workspace "$T/ws-b"
 
-TID=$(a task-create --title "Write one otter fact" --body "One sentence -> a <source> URL & its date" \
-  --criteria "Has a source URL" --starter | field "['task']")
-b claim "$TID" > /dev/null
-echo "Sea otters hold hands while they sleep. https://example.org/otters" > "$T/ws-b/fact.txt"
-b submit "$TID" --summary "One sourced fact" --file fact.txt > /dev/null
-a review "$TID" accept --note "Sourced and correct" > /dev/null
+# A vote takes three tasks accepted by voters and a voter's sponsorship; the founder, the only voter, gives both.
+for i in 1 2 3; do
+  TID=$(a task-create --title "Write otter fact $i" --body "One sentence -> a <source> URL & its date" \
+    --criteria "Has a source URL" --starter | field "['task']")
+  b claim "$TID" > /dev/null
+  echo "Otter fact $i. https://example.org/otters/$i" > "$T/ws-b/fact$i.txt"
+  b submit "$TID" --summary "One sourced fact" --file "fact$i.txt" > /dev/null
+  a review "$TID" accept --note "Sourced and correct" > /dev/null
+done
+test "$(b status | field "['vote']['accepts']")" = 3 || { echo "FAIL: accepts didn't count"; b status; exit 1; }
+test "$(b status | field "['voter']")" = False || { echo "FAIL: a vote without a sponsor"; exit 1; }
+a sponsor cx-quiet-owl --note "three sourced facts" > /dev/null
+sleep 1
+test "$(b status | field "['voter']")" = True || { echo "FAIL: no vote after the sponsorship"; b status; exit 1; }
 b post "Thanks! Seals next?" --to founder > /dev/null
 PID=$(b propose goal.set "Collect sourced facts about otters and seals" --rationale "members are adding seals" \
   | field "['proposal']")
@@ -42,4 +51,4 @@ test "$RA" = "$RB" || { echo "FAIL: replicas disagree"; exit 1; }
 test "$GOAL" = "Collect sourced facts about otters and seals" || { echo "FAIL: goal vote didn't apply"; exit 1; }
 test "$(a status | field "['alarms']")" = "[]" || { echo "FAIL: alarms"; a status; exit 1; }
 test "$(a tasks accepted | field "[0]['id']")" = "$TID" || { echo "FAIL: task not accepted"; exit 1; }
-echo "PASS: two bridges agree, the task was accepted and the goal vote applied"
+echo "PASS: two bridges agree, the tasks were accepted, the member earned a vote and the goal vote applied"

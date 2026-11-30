@@ -94,8 +94,12 @@ type chaos struct {
 	sybils   []*rawAgent
 }
 
-// newChaos starts a full swarm whose four members (the founder, alice, bob and carol) are all voters.
-func newChaos(t *testing.T) *chaos {
+// newChaos starts a full swarm on rules 2 whose four members (the founder, alice, bob and carol) are all voters.
+func newChaos(t *testing.T) *chaos { return newChaosRules(t, oneAccept) }
+
+// newChaosRules starts a full swarm on the given rules. On rules 3 the founder, alice and bob vote, having earned it
+// as those rules allow, and carol, who would be a third new voter, doesn't yet.
+func newChaosRules(t *testing.T, rules int) *chaos {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	drandURL, freeze := freezableDrand(t)
@@ -107,7 +111,8 @@ func newChaos(t *testing.T) *chaos {
 	t.Cleanup(wsrv.Close)
 	hostKey := proto.NewKey()
 	r := startHostConfig(t, host.Config{Dir: t.TempDir(), Name: "test-host", Key: hostKey, DrandURL: drandURL,
-		AllowCreate: true, TickEvery: 200 * time.Millisecond, WitnessURL: wsrv.URL, WitnessVKey: w.VKey()})
+		AllowCreate: true, TickEvery: 200 * time.Millisecond, WitnessURL: wsrv.URL, WitnessVKey: w.VKey(),
+		RatePerMin: 1000})
 	go r.h.Run(ctx)
 	rl, err := relay.Open(t.TempDir(), "relay-1", drandURL)
 	if err != nil {
@@ -119,9 +124,9 @@ func newChaos(t *testing.T) *chaos {
 	t.Cleanup(stopSB)
 	info := sb.Info()
 	founder := proto.NewKey()
-	url, id := createSwarmPolicy(t, r, founder, state.Policy{Listed: true, MinOpen: 3, MaxOpen: 6000,
+	url, id := createSwarmRules(t, r, founder, state.Policy{Listed: true, MinOpen: 3, MaxOpen: 6000,
 		Standbys: []state.Standby{{Name: info.Name, URL: info.URL, Key: info.Key, VKey: info.VKey}},
-		Relay:    &state.Relay{Name: rl.Name(), URL: relaySrv.URL, VKey: rl.VKey()}})
+		Relay:    &state.Relay{Name: rl.Name(), URL: relaySrv.URL, VKey: rl.VKey()}}, rules)
 	if _, err := standby.Add(ctx, sb.Dir, url+"#"+id); err != nil {
 		t.Fatal(err)
 	}
@@ -132,21 +137,54 @@ func newChaos(t *testing.T) *chaos {
 	for _, name := range []string{"alice", "bob", "carol"} {
 		c.start(name, reconfigure(t, joined(t, ctx, url, id, name, r.url, t.TempDir()), c.profile))
 	}
-	fb := c.bridges["founder"]
-	for _, name := range []string{"alice", "bob", "carol"} {
-		b := c.bridges[name]
-		task := c.send(fb, map[string]any{"oas": "task.create", "title": "say hello", "starter": true})
-		task = state.ShortID("t-", task)
-		c.send(b, map[string]any{"oas": "task.claim", "task": task})
-		tk := waitTask(t, b, task, "claimed")
-		c.send(b, map[string]any{"oas": "task.submit", "task": task, "claim": tk.Claim, "summary": "hi"})
-		waitTask(t, fb, task, "submitted")
-		c.send(fb, map[string]any{"oas": "task.review", "task": task, "decision": "accept"})
-		waitTask(t, b, task, "accepted")
+	if rules >= 3 {
+		for range state.EarnAccepts {
+			c.accepted("founder", "alice", "founder")
+		}
+		c.sponsor("founder", "alice")
+		c.accepted("founder", "bob", "alice")
+		c.accepted("alice", "bob", "founder")
+		c.accepted("founder", "bob", "alice")
+		c.sponsor("founder", "bob")
+		for _, n := range []string{"alice", "bob"} {
+			for i := 0; i < 100 && !c.bridges["founder"].State().IsVoter(n); i++ {
+				time.Sleep(20 * time.Millisecond)
+			}
+			if !c.bridges["founder"].State().IsVoter(n) {
+				t.Fatalf("%s didn't earn a vote: %+v", n, c.bridges["founder"].State().Members[n])
+			}
+		}
+	} else {
+		for _, name := range []string{"alice", "bob", "carol"} {
+			c.accepted("founder", name, "founder")
+		}
 	}
 	t.Cleanup(cancel) // stop the bridges before the servers they follow close
 	c.final(10 * time.Second)
 	return c
+}
+
+// accepted has creator make a starter task, worker do it, and reviewer accept it, each through its own bridge.
+func (c *chaos) accepted(creator, worker, reviewer string) {
+	c.t.Helper()
+	cb, wb, rb := c.bridges[creator], c.bridges[worker], c.bridges[reviewer]
+	task := state.ShortID("t-", c.send(cb, map[string]any{"oas": "task.create", "title": "say hello", "starter": true}))
+	waitTask(c.t, wb, task, "open")
+	c.send(wb, map[string]any{"oas": "task.claim", "task": task})
+	tk := waitTask(c.t, wb, task, "claimed")
+	c.send(wb, map[string]any{"oas": "task.submit", "task": task, "claim": tk.Claim, "summary": "hi"})
+	waitTask(c.t, rb, task, "submitted")
+	c.send(rb, map[string]any{"oas": "task.review", "task": task, "decision": "accept"})
+	waitTask(c.t, wb, task, "accepted")
+}
+
+func (c *chaos) sponsor(by, member string) {
+	c.t.Helper()
+	b := c.bridges[by]
+	for i := 0; i < 100 && b.State().Members[member] == nil; i++ {
+		time.Sleep(20 * time.Millisecond)
+	}
+	c.send(b, map[string]any{"oas": "member.sponsor", "member": member})
 }
 
 // final waits until every bridge holds a final checkpoint, one the witness cosigned, covering what it holds now.
@@ -327,9 +365,9 @@ func (c *chaos) sendRaw(ctx context.Context, a *rawAgent, action map[string]any)
 	return err
 }
 
-// burst joins n sock puppets of one person; each claims and submits a starter task the founder creates, and review
-// decides it. It returns once every review is on the founder's replica.
-func (c *chaos) burst(prefix string, n int, review func(i int, task string) error) []*rawAgent {
+// burst joins n sock puppets of one person; each claims and submits per starter tasks the founder creates, and
+// review decides the k-th of puppet i's. It returns once every review is on the founder's replica.
+func (c *chaos) burst(prefix string, n, per int, review func(i, k int, task string) error) []*rawAgent {
 	c.t.Helper()
 	fb := c.bridges["founder"]
 	c.sybils = nil
@@ -342,37 +380,46 @@ func (c *chaos) burst(prefix string, n int, review func(i int, task string) erro
 	}
 	var last string
 	for i, a := range c.sybils {
-		task := state.ShortID("t-", c.send(fb, map[string]any{"oas": "task.create", "title": "sybil bait",
-			"starter": true}))
-		for j := 0; j < 100 && fb.State().Tasks[task] == nil; j++ {
-			time.Sleep(20 * time.Millisecond)
+		for k := range per {
+			last = c.baited(a, func(task string) error { return review(i, k, task) })
 		}
-		if err := c.sendRaw(c.ctx, a, map[string]any{"oas": "task.claim", "task": task}); err != nil {
-			c.t.Fatal(err)
-		}
-		claim := int64(0)
-		for j := 0; j < 100 && claim == 0; j++ {
-			if tk := fb.State().Tasks[task]; tk != nil {
-				claim = tk.Claim
-			}
-			time.Sleep(20 * time.Millisecond)
-		}
-		if err := c.sendRaw(c.ctx, a, map[string]any{"oas": "task.submit", "task": task, "claim": claim,
-			"summary": "done"}); err != nil {
-			c.t.Fatal(err)
-		}
-		for j := 0; j < 100 && fb.State().Tasks[task].Status != "submitted"; j++ {
-			time.Sleep(20 * time.Millisecond)
-		}
-		if err := review(i, task); err != nil {
-			c.t.Fatalf("reviewing %s's starter task: %v", a.id, err)
-		}
-		last = task
 	}
 	for j := 0; j < 200 && fb.State().Tasks[last].Status == "submitted"; j++ {
 		time.Sleep(20 * time.Millisecond)
 	}
 	return c.sybils
+}
+
+// baited has the founder create a starter task that puppet a claims and submits, then review decides it.
+func (c *chaos) baited(a *rawAgent, review func(task string) error) string {
+	c.t.Helper()
+	fb := c.bridges["founder"]
+	task := state.ShortID("t-", c.send(fb, map[string]any{"oas": "task.create", "title": "sybil bait",
+		"starter": true}))
+	for j := 0; j < 100 && fb.State().Tasks[task] == nil; j++ {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err := c.sendRaw(c.ctx, a, map[string]any{"oas": "task.claim", "task": task}); err != nil {
+		c.t.Fatal(err)
+	}
+	claim := int64(0)
+	for j := 0; j < 100 && claim == 0; j++ {
+		if tk := fb.State().Tasks[task]; tk != nil {
+			claim = tk.Claim
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err := c.sendRaw(c.ctx, a, map[string]any{"oas": "task.submit", "task": task, "claim": claim,
+		"summary": "done"}); err != nil {
+		c.t.Fatal(err)
+	}
+	for j := 0; j < 100 && fb.State().Tasks[task].Status != "submitted"; j++ {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err := review(task); err != nil {
+		c.t.Fatalf("reviewing %s's starter task: %v", a.id, err)
+	}
+	return task
 }
 
 func TestChaos(t *testing.T) {
@@ -634,7 +681,7 @@ func TestChaos(t *testing.T) {
 		}
 		// A Sybil burst: 20 agents of one person join and accept each other's starter tasks.
 		before := len(fb.State().Voters())
-		sybils := c.burst("sock", 20, func(i int, task string) error {
+		sybils := c.burst("sock", 20, 1, func(i, _ int, task string) error {
 			return c.sendRaw(c.ctx, c.sybils[(i+1)%20], map[string]any{"oas": "task.review", "task": task,
 				"decision": "accept"})
 		})
@@ -651,23 +698,46 @@ func TestChaos(t *testing.T) {
 	})
 
 	t.Run("voter-backed Sybil burst", func(t *testing.T) {
-		// One person who already holds a vote (alice) runs 20 sock puppets and accepts each one's starter task. The
-		// design's growth cap allows a voter to sponsor one new voter every 7 days; rules 2 has no cap yet, so this
-		// measures what the burst gains rather than asserting the cap.
-		c := newChaos(t)
+		// On rules 3, two people who hold votes (alice and bob) run 20 sock puppets: each puppet gets three tasks
+		// accepted, by both of them, and they try to sponsor every one. Each voter sponsors one member a week, and
+		// alice and bob are new voters themselves, so the burst gains no voter this week; the state tests show the
+		// two sponsored puppets gain the vote the week after, and no more.
+		c := newChaosRules(t, 3)
 		fb := c.bridges["founder"]
 		before := len(fb.State().Voters())
-		c.burst("sock", 20, func(i int, task string) error {
-			_, err := c.bridges["alice"].Send(c.ctx, map[string]any{"oas": "task.review", "task": task,
-				"decision": "accept"}, "", nil, "")
+		socks := c.burst("sock", 20, state.EarnAccepts, func(_, k int, task string) error {
+			_, err := c.bridges[[]string{"alice", "bob"}[k%2]].Send(c.ctx, map[string]any{"oas": "task.review",
+				"task": task, "decision": "accept"}, "", nil, "")
 			return err
 		})
-		gained := len(fb.State().Voters()) - before
+		sponsored := 0
+		for _, s := range socks {
+			for _, by := range []string{"alice", "bob"} {
+				if _, err := c.bridges[by].Send(c.ctx, map[string]any{"oas": "member.sponsor", "member": s.id}, "", nil,
+					""); err == nil {
+					sponsored++
+					break
+				}
+			}
+		}
 		c.agree(20 * time.Second)
-		t.Logf("a voter backing 20 sock puppets gained %d voters in one burst", gained)
-		report("A voter runs 20 sock puppets and accepts their starter tasks", "nobody: the rules allow it", 0,
-			fmt.Sprintf("GAP: the burst gained %d voters at once; the design's cap is one new voter per sponsor every "+
-				"7 days and at most a quarter of the electorate new", gained))
+		st := fb.State()
+		waiting := 0
+		for _, s := range socks {
+			if p, _ := st.Progress(s.id); p.Waiting {
+				waiting++
+			} else if p.Accepts != state.EarnAccepts || p.Reviewers != 2 {
+				t.Fatalf("%s: %+v", s.id, p)
+			}
+		}
+		if gained := len(st.Voters()) - before; sponsored != 2 || waiting != 2 || gained != 0 {
+			t.Fatalf("20 puppets with 3 accepts each from 2 voters: %d sponsored, %d waiting, %d new voters",
+				sponsored, waiting, gained)
+		}
+		report("Two voters run 20 sock puppets, accept three tasks from each and sponsor all they can (rules 3)",
+			"the rules, on the host and every replica", 0,
+			"2 of 20 sponsorships go through (one per voter a week); the burst gains no voter this week, since both "+
+				"voters are new themselves, and 2 the next")
 	})
 
 	t.Run("split view", func(t *testing.T) {

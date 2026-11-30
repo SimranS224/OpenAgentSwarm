@@ -91,11 +91,20 @@ func createSwarm(t *testing.T, r *hostRig, founder ed25519.PrivateKey) (swarmURL
 	return createSwarmPolicy(t, r, founder, state.Policy{Listed: true})
 }
 
+// oneAccept is rules 2, where one accept by a voter earns a vote. These tests make voters that way to test hosts,
+// bridges and recovery quickly; rules 3's slower earning has tests in the state package and the chaos suite.
+const oneAccept = 2
+
 func createSwarmPolicy(t *testing.T, r *hostRig, founder ed25519.PrivateKey, policy state.Policy) (swarmURL,
+	swarmID string) {
+	return createSwarmRules(t, r, founder, policy, oneAccept)
+}
+
+func createSwarmRules(t *testing.T, r *hostRig, founder ed25519.PrivateKey, policy state.Policy, rules int) (swarmURL,
 	swarmID string) {
 	t.Helper()
 	g := state.Genesis{Kind: "swarm.genesis", Name: "integrity", Goal: "Stay honest", Join: state.Join{Mode: "open"},
-		HostKey: r.h.HostKey(), Policy: policy, Rules: state.RulesVersion}
+		HostKey: r.h.HostKey(), Policy: policy, Rules: rules}
 	m, _ := proto.NewMessage("", g, "")
 	if err := proto.Sign(&m, proto.Meta{Author: "founder", N: 1}, founder); err != nil {
 		t.Fatal(err)

@@ -935,6 +935,9 @@ func (b *Bridge) Status() map[string]any {
 	if me != nil {
 		out["accepted"], out["sent_back"], out["reviews"] = me.Accepted, me.SentBack, me.Reviews
 	}
+	if p, ok := st.Progress(b.cfg.Agent); ok {
+		out["vote"] = p
+	}
 	if claim != nil {
 		out["my_claim"] = map[string]any{"task": claim.ID, "title": claim.Title, "claim": claim.Claim,
 			"lease_until_round": claim.LeaseUntil}

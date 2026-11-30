@@ -49,7 +49,7 @@ func TestReviewRankIsAnOrderOfTheEligible(t *testing.T) {
 			t.Errorf("%s can't review but ranks %d", id, r)
 		}
 	}
-	st.Members["a3"].VoterAccepted = 1
+	st.Members["a3"].Voter = true
 	if r := ReviewRank(st, task, "a3"); r != 0 {
 		t.Errorf("a voter ranks %d on a starter task; voters go first, since only their accepts earn votes", r)
 	}
@@ -63,6 +63,14 @@ func TestReviewRankIsAnOrderOfTheEligible(t *testing.T) {
 	task.Starter, task.Repo = true, "lib"
 	if r := ReviewRank(st, task, "a1"); r != 1 {
 		t.Errorf("a non-voter ranks %d on a code change, which only voters review", r)
+	}
+	// Under rules 3 a voter's accept of a task it created earns the worker nothing, so another voter goes first.
+	task.Repo, task.Creator, st.Members["a2"].Voter = "", "a2", true
+	if r := ReviewRank(st, task, "a3"); r != 0 {
+		t.Errorf("a voter who didn't create the task ranks %d", r)
+	}
+	if r := ReviewRank(st, task, "a2"); r == 0 {
+		t.Error("the voter who created the task ranks first, though its accept wouldn't count")
 	}
 }
 
@@ -172,9 +180,9 @@ func TestOneVoterIsWokenToProposeAReset(t *testing.T) {
 	st, _ := reviewSwarm(4)
 	delete(st.Tasks, "t-1")
 	for i := 0; i < 4; i++ {
-		st.Members[fmt.Sprintf("a%d", i)].VoterAccepted = 1
+		st.Members[fmt.Sprintf("a%d", i)].Voter = true
 	}
-	st.Members["a3"].VoterAccepted = 0
+	st.Members["a3"].Voter = false
 	st.Repos = map[string]*state.Repo{"lib": {Name: "lib", Head: hexOf('b'), Steps: []state.RepoStep{
 		{Head: hexOf('a'), Task: "t-9"}, {Base: hexOf('a'), Head: hexOf('b'), Task: "t-8"}}}}
 	broken := &BrokenStep{Repo: "lib", Step: 2, Task: "t-8", Reviewer: "a0", Head: hexOf('b'), Why: "junk"}
