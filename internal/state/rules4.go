@@ -1131,8 +1131,8 @@ func (s *State) contest(mem *Member, act proto.Action) (string, error) {
 // revert undoes a provisional lazy change an objection caught, exactly. A grant takes away the holder record it
 // added, if it is still there. A revoke puts back the record it took, as it was (its grant, and so whether it is
 // provisional, and its since_round), if the role is still the version it took it from, the member is still a member
-// who doesn't hold the role again, and the grant behind the record still stands: an objection to that grant reverted it
-// too, and a vote on it grants anew.
+// who doesn't hold the role again, and the grant behind the record still stands: an objection to that grant
+// reverted it too, and a vote on it grants anew.
 func (s *State) revert(p *Proposal) {
 	g, _ := parseRoleGrant(p.Value)
 	switch p.Type {
@@ -1680,7 +1680,7 @@ func (s *State) beaconSwitch(act proto.Action) error {
 	signed := map[string]bool{}
 	for _, m := range b.Signatures {
 		// Everything but the signature is checked first, from the author the message names, and a principal that
-		// already signed is skipped, so each principal's signature is verified once at most.
+		// already signed is skipped, so a signature is verified only when it would count.
 		claimed, err := m.SwarmMeta()
 		if err != nil || claimed.Swarm != s.SwarmID {
 			continue
