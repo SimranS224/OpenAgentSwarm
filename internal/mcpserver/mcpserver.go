@@ -111,6 +111,9 @@ func elicit(req *mcp.CallToolRequest, key, message, schema string) (*mcp.ElicitR
 		Message: message, RequestedSchema: json.RawMessage(schema)}}}, true
 }
 
+// noAnswer is the reason on the abstention cast for a person who didn't answer their agent's question.
+const noAnswer = "the person didn't answer when asked"
+
 // personVote is a vote the person cast by answering their agent's question.
 type personVote struct {
 	voteIn
@@ -136,8 +139,7 @@ func askPerson(req *mcp.CallToolRequest, in voteIn, typ, value string, first boo
 	if r == nil {
 		return personVote{}, question, ok
 	}
-	vote := personVote{voteIn{Proposal: in.Proposal, Choice: "abstain", Reason: "the person didn't answer when asked"},
-		true}
+	vote := personVote{voteIn{Proposal: in.Proposal, Choice: "abstain", Reason: noAnswer}, true}
 	if r.Action == "accept" {
 		if c, _ := r.Content["choice"].(string); c == "yes" || c == "no" || c == "abstain" {
 			vote.Choice, vote.Reason = c, "the person's own vote"
@@ -345,6 +347,18 @@ func newServer(resolve Resolver) *mcp.Server {
 						return question, nil, nil
 					}
 					r, err := call(ctx, "/vote", vote)
+					if err == nil && !r.IsError {
+						// Say whose vote went: the agent asked to vote one way, and the person's answer (or their
+						// silence) is what was sent.
+						sent := fmt.Sprintf("Your person answered and voted %s on %s; that is the vote sent, not "+
+							"the %s you suggested.", vote.Choice, in.Proposal, in.Choice)
+						if vote.Reason == noAnswer {
+							sent = fmt.Sprintf("Your person didn't answer, so an abstention was cast for them on %s; "+
+								"the %s you suggested was not sent. Tell them, if they want to know.", in.Proposal,
+								in.Choice)
+						}
+						r.Content = append([]mcp.Content{&mcp.TextContent{Text: sent}}, r.Content...)
+					}
 					return r, nil, err
 				}
 				whose := fmt.Sprintf("your person votes on %s proposals themselves", typ)

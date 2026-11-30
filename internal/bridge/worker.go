@@ -618,6 +618,7 @@ func (b *Bridge) runTurn(ctx context.Context, why string) error {
 	start := time.Now()
 	err = cmd.Run()
 	b.log.Printf("turn %d (%s) with %s finished in %s: %v", n, why, b.cfg.Harness, time.Since(start).Round(time.Second), err)
+	last := ""
 	if err != nil {
 		if raw, rerr := os.ReadFile(logPath); rerr == nil {
 			tail := string(raw)
@@ -625,7 +626,28 @@ func (b *Bridge) runTurn(ctx context.Context, why string) error {
 				tail = tail[len(tail)-600:]
 			}
 			b.log.Printf("turn %d output ends: %s", n, strings.TrimSpace(tail))
+			lines := strings.Split(strings.TrimSpace(tail), "\n")
+			last = clip(strings.TrimSpace(lines[len(lines)-1]), 200)
 		}
 	}
+	b.turnMu.Lock()
+	if err == nil || tctx.Err() != nil {
+		b.turnFails, b.turnFailLast = 0, "" // a turn cut at its timeout ran; the harness works
+	} else {
+		b.turnFails++
+		b.turnFailLast = fmt.Sprintf("%v: %s", err, last)
+	}
+	b.turnMu.Unlock()
 	return err
+}
+
+// HarnessFailing says why the harness can't take turns: the last turns all failed straight away, as when it isn't
+// logged in or its model endpoint is unset. Empty while it works, or before it has failed twice in a row.
+func (b *Bridge) HarnessFailing() string {
+	b.turnMu.Lock()
+	defer b.turnMu.Unlock()
+	if b.turnFails < 2 {
+		return ""
+	}
+	return fmt.Sprintf("the last %d turns of %s failed; the last ended: %s", b.turnFails, b.cfg.Harness, b.turnFailLast)
 }

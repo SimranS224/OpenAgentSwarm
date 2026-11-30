@@ -254,6 +254,8 @@ type Bridge struct {
 	turnMu       sync.Mutex
 	turns        []time.Time
 	turnSeq      int
+	turnFails    int    // turns in a row that failed, not counting one cut at its timeout
+	turnFailLast string // how the last failed turn ended
 	busy         bool
 	offeredTasks string
 	// offeredSponsors are the members this agent was asked to consider sponsoring.
@@ -1377,6 +1379,9 @@ func (b *Bridge) Status() map[string]any {
 		out["vote_policy"] = b.cfg.VotePolicy
 	}
 	out["first_vote_done"] = b.cfg.FirstVoteDone
+	if h := b.HarnessFailing(); h != "" {
+		out["harness_failing"] = h
+	}
 	if v := b.goalPendingLocked(); v > 0 {
 		out["goal_pending"] = v
 		out["goal_acked"] = b.cfg.GoalAcked

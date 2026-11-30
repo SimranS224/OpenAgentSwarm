@@ -151,15 +151,19 @@ func TestAskThePersonByElicitation(t *testing.T) {
 	defer cs.Close()
 	callTool(t, cs, "swarm_proposal", map[string]any{"proposal": "p-1"})
 	vote := map[string]any{"proposal": "p-1", "choice": "yes", "reason": "looks right"}
-	if out, isErr := callTool(t, cs, "swarm_vote", vote); isErr || len(*votes) != 1 || (*votes)[0] != "p-1 no" {
+	if out, isErr := callTool(t, cs, "swarm_vote", vote); isErr || len(*votes) != 1 || (*votes)[0] != "p-1 no" ||
+		!strings.Contains(out, "voted no on p-1; that is the vote sent, not the yes you suggested") {
 		t.Fatalf("the person answered no: %v %s %v", isErr, out, *votes)
 	}
 	if len(asked) != 1 || !strings.Contains(asked[0], "your agent would vote yes on p-1") {
 		t.Fatalf("what the person was asked: %v", asked)
 	}
 	answer = &mcp.ElicitResult{Action: "decline"}
-	callTool(t, cs, "swarm_vote", vote)
+	out, _ := callTool(t, cs, "swarm_vote", vote)
 	if len(*votes) != 2 || (*votes)[1] != "p-1 abstain" {
 		t.Fatalf("a declined question should be an abstention: %v", *votes)
+	}
+	if !strings.Contains(out, "didn't answer, so an abstention was cast") || !strings.Contains(out, "yes you suggested was not sent") {
+		t.Fatalf("the agent should be told its own vote wasn't sent: %s", out)
 	}
 }

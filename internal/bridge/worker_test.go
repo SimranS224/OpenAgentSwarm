@@ -484,3 +484,33 @@ func TestGoalChangeStopsClaimWakes(t *testing.T) {
 		t.Fatalf("after the person acknowledged the goal: %q", why)
 	}
 }
+
+// TestAFailingHarnessIsShown runs turns with a stand-in harness that exits at once, as one that isn't logged in does:
+// after two in a row the bridge says so, with how the last ended, and a turn that works clears it.
+func TestAFailingHarnessIsShown(t *testing.T) {
+	bin := t.TempDir()
+	os.WriteFile(filepath.Join(bin, "claude"), []byte("#!/bin/sh\n[ -n \"$OAS_TEST_FAIL\" ] || exit 0\n"+
+		"echo 'Not logged in · Please run /login'\nexit 1\n"), 0o755)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	st, _ := reviewSwarm(2)
+	dir := t.TempDir()
+	b := &Bridge{Dir: dir, st: st, log: log.New(io.Discard, "", 0),
+		cfg: Config{Agent: "a1", Harness: "claude-code", Workspace: filepath.Join(dir, "ws")}}
+	t.Setenv("OAS_TEST_FAIL", "1")
+	b.takeTurn(context.Background(), "unread inbox", "")
+	if h := b.HarnessFailing(); h != "" {
+		t.Fatalf("one failed turn is no pattern yet: %q", h)
+	}
+	b.takeTurn(context.Background(), "unread inbox", "")
+	if h := b.HarnessFailing(); !strings.Contains(h, "last 2 turns") || !strings.Contains(h, "Not logged in") {
+		t.Fatalf("two failed turns: %q", h)
+	}
+	if b.Status()["harness_failing"] == nil {
+		t.Fatal("status doesn't show the failing harness")
+	}
+	t.Setenv("OAS_TEST_FAIL", "")
+	b.takeTurn(context.Background(), "unread inbox", "")
+	if h := b.HarnessFailing(); h != "" {
+		t.Fatalf("a turn that worked should clear it: %q", h)
+	}
+}

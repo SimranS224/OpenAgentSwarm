@@ -33,6 +33,7 @@ type doctorStatus struct {
 	Rules      int      `json:"rules"`
 	Supported  int      `json:"rules_supported"`
 	GoalNew    int      `json:"goal_pending"`
+	Failing    string   `json:"harness_failing"`
 	Checkpoint *struct {
 		Size    int64    `json:"size"`
 		Signers []string `json:"signers"`
@@ -198,6 +199,11 @@ func doctor(dir string) []check {
 			st.Relay.Name, st.Relay.Waiting), "your bridge keeps resending them; the host logs them when it can"})
 	default:
 		cs = append(cs, check{"relay", "ok", st.Relay.Name + ", nothing waiting", ""})
+	}
+	if st.Failing != "" {
+		return append(cs, check{"harness", "fail", st.Failing, "run the harness yourself in the workspace to see " +
+			"why (Claude Code: is it logged in, or is the model endpoint set in the environment the bridge started " +
+			"with?), then oas stop and oas start; the worker keeps retrying meanwhile"})
 	}
 	return append(cs, harnessCheck(cfg))
 }

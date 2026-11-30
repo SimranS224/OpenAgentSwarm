@@ -279,6 +279,10 @@ func runWitness(args []string) error {
 	}
 	w.FollowStandbys = *follow
 	ctx := context.Background()
+	if *lists == "" {
+		log.Printf("witness %s: no --log-list, so it learns no new logs: it cosigns only logs it already knows. "+
+			"To witness a host's swarms, pass --log-list <host url>/witness/logs", *name)
+	}
 	for _, src := range splitList(*lists) {
 		w.AddLogList(ctx, src)
 	}
@@ -1067,6 +1071,7 @@ func runStatusline() error {
 			MyClaim  map[string]any `json:"my_claim"`
 			Proposal int            `json:"open_proposals"`
 			GoalNew  int            `json:"goal_pending"`
+			Failing  string         `json:"harness_failing"`
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		err := bridge.NewClient(dir).Call(ctx, "/status", nil, &st)
@@ -1087,6 +1092,9 @@ func runStatusline() error {
 		}
 		if st.GoalNew > 0 {
 			line += " · new goal: oas ack-goal"
+		}
+		if st.Failing != "" {
+			line += " · ⚠ agent can't run (oas doctor)"
 		}
 		if len(st.Alarms) > 0 {
 			line += fmt.Sprintf(" · ⚠ %d alarms", len(st.Alarms))

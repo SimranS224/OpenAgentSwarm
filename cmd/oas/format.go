@@ -133,6 +133,7 @@ type statusView struct {
 	VotePolicy map[string]string `json:"vote_policy"`
 	FirstDone  bool              `json:"first_vote_done"`
 	GoalNew    int               `json:"goal_pending"`
+	Failing    string            `json:"harness_failing"`
 	Checkpoint *struct {
 		Size    int64    `json:"size"`
 		Signers []string `json:"signers"`
@@ -199,6 +200,9 @@ func (s statusView) write(w io.Writer) bool {
 			"oas vote-policy sets the rest")
 	case len(kinds) > 0:
 		fmt.Fprintf(w, "  votes      your agent: %s; any other type auto (oas vote-policy)\n", strings.Join(kinds, ", "))
+	}
+	if s.Failing != "" {
+		fmt.Fprintf(w, "  AGENT      can't run: %s (oas doctor)\n", clean(s.Failing))
 	}
 	if len(s.Alarms) == 0 {
 		fmt.Fprintln(w, "  alarms     none")
