@@ -1194,6 +1194,66 @@ func orderVectors() []vector {
 				c.t.Fatalf("rule %s", v.p(r).Rule)
 			}
 		}},
+		{"reconfirm/opens only within reconfirm_rounds of the conflict", func(c *vctx) {
+			v := c.world("all", 2)
+			a := v.open(v.founder, "policy.set", `{"listed":false}`)
+			b := v.open(v.founder, "policy.set", `{"listed":true}`)
+			d := v.open(v.founder, "policy.set", `{"listed":true,"lease_rounds":30}`)
+			for _, pid := range []string{a, b, d} {
+				v.allVote(pid, "yes")
+			}
+			v.tickTo(v.p(a).MinRound)
+			v.want(b, "conflicted")
+			v.want(d, "conflicted")
+			if v.p(b).ConflictedRound != v.st.Round {
+				c.t.Fatalf("conflicted at round %d, recorded %d", v.st.Round, v.p(b).ConflictedRound)
+			}
+			v.tickBy(v.st.reconfirmRounds())
+			v.open(v.founder, "policy.set", `{"listed":true}`, map[string]any{"reconfirms": b})
+			v.tickBy(1)
+			_, err := v.propose(v.founder, "policy.set", `{"listed":true,"lease_rounds":30}`,
+				map[string]any{"reconfirms": d})
+			mustFailWith(c.t, err, "could open until round")
+		}},
+		{"reconfirm/a stale electorate can't take up its conflicted goal a month later", func(c *vctx) {
+			v := c.world("all", 2)
+			x := v.open(v.founder, "goal.set", "Clique goal")
+			y := v.open(v.by["m00"], "goal.set", "Agreed goal")
+			v.allVote(y, "yes")
+			v.tickTo(v.p(y).MinRound)
+			v.want(y, "applied")
+			v.cast(x, "yes", v.founder, v.by["m00"])
+			v.want(x, "conflicted")
+			for i := 2; i < 20; i++ {
+				v.join(fmt.Sprintf("m%02d", i))
+			}
+			v.tickBy(30 * c.r(DayRounds))
+			_, err := v.propose(v.founder, "goal.set", "Clique goal", map[string]any{"reconfirms": x})
+			mustFailWith(c.t, err, "could open until round")
+			if v.st.Goal != "Agreed goal" {
+				c.t.Fatalf("goal %q", v.st.Goal)
+			}
+		}},
+		{"reconfirm/seats the principals that still vote, each by its voting agent now", func(c *vctx) {
+			v := c.world("all", 3)
+			v.joinUnder("m00b", v.by["m00"])
+			a := v.open(v.founder, "charter.set", `{"license":"MIT"}`)
+			b := v.open(v.founder, "charter.set", `{"license":"GPL-3.0"}`)
+			rm := v.open(v.founder, "member.remove", "m02")
+			for _, pid := range []string{a, b, rm} {
+				v.allVote(pid, "yes")
+			}
+			v.tickTo(v.p(a).MinRound)
+			v.want(a, "applied")
+			v.want(b, "conflicted")
+			v.want(rm, "applied")
+			v.electorateIs(b, "founder", "m00", "m01", "m02")
+			mustOK(c.t, v.apply(v.by["m01"], map[string]any{"oas": "member.leave"}, ""))
+			mustOK(c.t, v.apply(v.by["m00"], map[string]any{"oas": "principal.delegate", "agent": "m00b"}, ""))
+			r := v.open(v.founder, "charter.set", `{"license":"GPL-3.0"}`, map[string]any{"reconfirms": b})
+			v.electorateIs(r, "founder", "m00b")
+			mustFailWith(c.t, v.vote(v.by["m00"], r, "yes"), "m00b votes for its principal")
+		}},
 	}
 }
 

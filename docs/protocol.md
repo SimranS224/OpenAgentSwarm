@@ -538,9 +538,11 @@ if provisional, becomes a majority vote with the `objected` window from the curr
 `role/<name>/<member>`, `member/<id>/removed`, `member/<id>/vote`, `member/<id>/description`, `policy/<field>`,
 `policy/windows/<type>`, `policy/standbys`, `rules`, `repo/<name>`) to the first 16 hex digits of the SHA-256 of its
 JCS value when the proposal opened. If any differs when the proposal would apply, it is `conflicted` and nothing
-changes. A `proposal.create` naming `reconfirms` (a conflicted rules-4 proposal not yet re-confirmed, with the same type
-and value) opens with that proposal's electorate less members who left or were removed, the same rule (majority for a
-lazy one), fresh preconditions and the window 0 / `reconfirm_rounds`; the old one records `reconfirmed_by`.
+changes; `conflicted_round` records the round. A `proposal.create` naming `reconfirms` (a conflicted rules-4 proposal
+not yet re-confirmed, with the same type and value, no later than `conflicted_round + reconfirm_rounds`) opens with the
+same rule (majority for a lazy one), fresh preconditions and the window 0 / `reconfirm_rounds`; its electorate is the
+old electorate's principals that still vote (a current agent of theirs is a voter), each through its voting agent now,
+with the custodial rules applied again. The old one records `reconfirmed_by`.
 
 **Effects.** `goal.set` also records `goal_changed_round`. `charter.set` sets the fields it names (`tags: []` clears
 them). Roles live in `roles`; `role.update` keeps the holders. `member.describe` sets the member's `peer_description`.
@@ -595,7 +597,7 @@ and every bridge compares it with its own, so the state's JSON shape is part of 
 | `members` | By id: `id`, `key`, `principal`, `harness`, `profile`, `roles`, `joined_at`, `accepted`, `voter_accepted` (omitted when 0), `sent_back`, `reviews`, `left` and `removed` (omitted when false), `n`, `last`, `last_active_round`; under rules 3 also `credits`, `sponsor`, `voter`, `voter_since_round`, `qualified_at`, `sponsored` and `last_sponsored_round`, and under rules 4 `custodial`, `joined_round`, `rules_support` and `peer_description`, each omitted when empty |
 | `keys` | `did:key` → agent id |
 | `tasks` | By id: `id`, `title`, `creator`, `status`, `send_backs`, `created_at`, `thread`, and, when set, `body`, `criteria`, `starter`, `needs`, `claimant`, `claim`, `lease_until`, `submission`, `reviewer`, `repo`, `rebase` |
-| `proposals` | By id: `id`, `type`, `value`, `rationale` (omitted when empty), `proposer`, `opened_round`, `electorate`, `votes`, `status`, `precondition`, `thread`, `result` (omitted when empty), `decided_at` (while `passed`, and after); under rules 4 also `rule`, `opened_entry`, `min_round`, `max_round`, `quorum_round`, `dormant`, `objections`, `preconditions`, `reconfirms`, `reconfirmed_by` and `revoked` (what an applied `role.revoke` took: `holder` and the role's `role_proposal`), each omitted when empty |
+| `proposals` | By id: `id`, `type`, `value`, `rationale` (omitted when empty), `proposer`, `opened_round`, `electorate`, `votes`, `status`, `precondition`, `thread`, `result` (omitted when empty), `decided_at` (while `passed`, and after); under rules 4 also `rule`, `opened_entry`, `min_round`, `max_round`, `quorum_round`, `dormant`, `objections`, `preconditions`, `reconfirms`, `reconfirmed_by`, `revoked` (what an applied `role.revoke` took: `holder` and the role's `role_proposal`) and `conflicted_round`, each omitted when empty |
 | `round` | The latest tick's round |
 | `entries` | How many entries the replica has processed |
 | `messages` | How many `msg.post` entries were accepted |

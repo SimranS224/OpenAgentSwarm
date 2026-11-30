@@ -52,7 +52,7 @@ and `sig` its hex Ed25519 signature of `oas-principal\n<swarm id>\n<principal>\n
 records `joined_round`.
 
 `proposal.create` takes `reconfirms`, the id of a `conflicted` rules-4 proposal with the same type and value that no
-other proposal re-confirmed yet.
+other proposal re-confirmed yet, no later than `reconfirm_rounds` after the round it conflicted (`conflicted_round`).
 
 Rules 1 to 3 don't read these fields, or the policy fields below: a field of that name, of any type, is ignored there,
 as software before rules 4 ignored it, so an older host and a bridge on this build give every entry the same verdict.
@@ -77,8 +77,8 @@ Rules 4 reads them by their types and refuses an entry whose field has another.
 | `member.admit` | refused: no join mode waits for approval yet | (lazy) | (1 h) |
 
 A contested lazy proposal becomes a majority vote with the `objected` window (1 h / 48 h) from the round of the
-objection. A re-confirm runs the original rule over the original electorate with a window of 0 / `reconfirm_rounds`
-(1 h).
+objection. A re-confirm runs the original rule over what is left of the original electorate (below) with a window of
+0 / `reconfirm_rounds` (1 h), and opens no later than `reconfirm_rounds` after the conflict.
 
 ## The rules
 
@@ -119,8 +119,20 @@ q with 4q² ≥ 9N, capped at the majority: 1, 2, 2, 3, 3 for N = 1 to 5, 5 for 
 SHA-256 of the leaf's JCS form: `goal`, `charter`, `role/<name>`, `role/<name>/<member>`, `member/<id>/removed`
 (for a removal: whether the agent is removed, not whether it left), `member/<id>/vote` (for a voter grant), `member/<id>/description`, `policy/<field>`,
 `policy/windows/<type>`, `policy/standbys`, `rules`, `repo/<name>`. When it would apply, any leaf
-that changed makes it `conflicted` and nothing changes. A re-confirm (`reconfirms`) records the leaves afresh and is
-voted by the same electorate (less those struck since) within `reconfirm_rounds`.
+that changed makes it `conflicted` and nothing changes, and `conflicted_round` records the round.
+
+**Re-confirms.** A re-confirm (`reconfirms`) asks the electorate that passed a conflicted proposal whether it still
+wants the change on the state as it is now. It records the leaves afresh and is voted within `reconfirm_rounds`, and
+it can open only until `conflicted_round + reconfirm_rounds`: a re-confirm is the immediate answer to a conflict,
+while the electorate that passed the change is still the swarm's, not a way for that electorate to take the change up
+again weeks later, after the swarm has grown, in a window of an hour. Later, the change opens as a new proposal, with a
+fresh electorate and its own window. The window counts from the conflict, not from the proposal's opening, since a
+proposal may conflict at the end of a long window. Its electorate is the original electorate's principals that still
+vote, each through its voting agent now, with the custodial rules applied again: a principal whose agents left, were
+removed or lost the vote drops out, and one whose voting agent changed (by delegation or leaving) votes through the new
+one. Principals struck while the original was open (by a removal or a key recovery) aren't in it. A key recovery after
+the conflict doesn't drop the principal: the strike guards open proposals against votes a stolen key may have cast,
+and a re-confirm starts with none.
 
 **Order.** Open proposals are checked after every entry and tick in the order they were opened (`opened_entry`, then
 id), and each applies before the next is checked, so a removal decided at the same entry strikes its member from the
@@ -217,7 +229,8 @@ doesn't read.
 
 New fields, each omitted when empty so rules-3 states keep their roots: members' `custodial`, `joined_round`,
 `rules_support`, `peer_description`; proposals' `rule`, `opened_entry`, `min_round`, `max_round`, `quorum_round`,
-`dormant`, `objections`, `preconditions`, `reconfirms`, `reconfirmed_by`, `revoked`; the state's `roles` (each with
+`dormant`, `objections`, `preconditions`, `reconfirms`, `reconfirmed_by`, `revoked`, `conflicted_round`; the state's
+`roles` (each with
 the `proposal` that made it as it is), `delegates`, `goal_changed_round` and `upgrade`; the policy fields above.
 Proposal statuses add `provisional`.
 
