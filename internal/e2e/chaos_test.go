@@ -1,0 +1,711 @@
+//go:build faults
+
+package e2e
+
+import (
+	"context"
+	"crypto/ed25519"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"regexp"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/earakely-scale/OpenAgentSwarm/internal/bridge"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/host"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/relay"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/standby"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/witness"
+)
+
+// The chaos suite: each fault the threat model names, injected into a full swarm (a host with a witness, a standby,
+// a relay, and four member bridges, all voters), with who detected it, how long that took and how the swarm
+// recovered. Run with go test -tags faults -run TestChaos ./internal/e2e/; OAS_CHAOS_REPORT names a file for the
+// report as a markdown table.
+
+// freezableDrand is fakeDrand whose rounds can be held still, as if the beacon stalled.
+func freezableDrand(t *testing.T) (string, func(bool)) {
+	var frozen atomic.Bool
+	var mu sync.Mutex
+	round, last := uint64(1000), time.Now()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		if !frozen.Load() {
+			round += uint64(time.Since(last) / (100 * time.Millisecond))
+		}
+		last = last.Add(time.Since(last) / (100 * time.Millisecond) * (100 * time.Millisecond))
+		if frozen.Load() {
+			last = time.Now()
+		}
+		n := round
+		mu.Unlock()
+		fmt.Fprintf(w, `{"round":%d,"randomness":"00","signature":"00"}`, n)
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL, func(on bool) {
+		mu.Lock()
+		frozen.Store(on)
+		last = time.Now()
+		mu.Unlock()
+	}
+}
+
+type chaosRow struct {
+	Fault, Detected, Took, Recovery string
+}
+
+var chaosReport struct {
+	sync.Mutex
+	rows []chaosRow
+}
+
+func report(fault, detected string, took time.Duration, recovery string) {
+	chaosReport.Lock()
+	defer chaosReport.Unlock()
+	chaosReport.rows = append(chaosReport.rows, chaosRow{fault, detected, took.Round(100 * time.Millisecond).String(),
+		recovery})
+}
+
+type chaos struct {
+	t        *testing.T
+	ctx      context.Context
+	r        *hostRig
+	hostKey  ed25519.PrivateKey
+	swarm    *host.Swarm
+	wsrv     *httptest.Server
+	stopSB   func()
+	sbURL    string
+	url, id  string
+	freeze   func(bool)
+	drandURL string
+	names    []string
+	bridges  map[string]*bridge.Bridge
+	cancels  map[string]context.CancelFunc
+	relayURL string
+	wVKey    string
+	sybils   []*rawAgent
+}
+
+// newChaos starts a full swarm whose four members (the founder, alice, bob and carol) are all voters.
+func newChaos(t *testing.T) *chaos {
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	drandURL, freeze := freezableDrand(t)
+	w, err := witness.New(t.TempDir(), "test-witness", proto.NewKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	wsrv := httptest.NewServer(w.Handler())
+	t.Cleanup(wsrv.Close)
+	hostKey := proto.NewKey()
+	r := startHostConfig(t, host.Config{Dir: t.TempDir(), Name: "test-host", Key: hostKey, DrandURL: drandURL,
+		AllowCreate: true, TickEvery: 200 * time.Millisecond, WitnessURL: wsrv.URL, WitnessVKey: w.VKey()})
+	go r.h.Run(ctx)
+	rl, err := relay.Open(t.TempDir(), "relay-1", drandURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	relaySrv := httptest.NewServer(rl.Handler())
+	t.Cleanup(relaySrv.Close)
+	sb, sbURL, stopSB := startStandbyWitnessed(t, ctx, "standby-a", drandURL, wsrv.URL, w.VKey())
+	t.Cleanup(stopSB)
+	info := sb.Info()
+	founder := proto.NewKey()
+	url, id := createSwarmPolicy(t, r, founder, state.Policy{Listed: true, MinOpen: 3, MaxOpen: 6000,
+		Standbys: []state.Standby{{Name: info.Name, URL: info.URL, Key: info.Key, VKey: info.VKey}},
+		Relay:    &state.Relay{Name: rl.Name(), URL: relaySrv.URL, VKey: rl.VKey()}})
+	if _, err := standby.Add(ctx, sb.Dir, url+"#"+id); err != nil {
+		t.Fatal(err)
+	}
+	c := &chaos{t: t, ctx: ctx, r: r, hostKey: hostKey, swarm: r.h.FaultSwarm("integrity"), wsrv: wsrv,
+		stopSB: stopSB, sbURL: sbURL, url: url, id: id, freeze: freeze, drandURL: drandURL, bridges: map[string]*bridge.Bridge{},
+		cancels: map[string]context.CancelFunc{}, relayURL: relaySrv.URL, wVKey: w.VKey()}
+	c.start("founder", reconfigure(t, member(t, url, id, "founder", founder, r.url, ""), c.profile))
+	for _, name := range []string{"alice", "bob", "carol"} {
+		c.start(name, reconfigure(t, joined(t, ctx, url, id, name, r.url, t.TempDir()), c.profile))
+	}
+	fb := c.bridges["founder"]
+	for _, name := range []string{"alice", "bob", "carol"} {
+		b := c.bridges[name]
+		task := c.send(fb, map[string]any{"oas": "task.create", "title": "say hello", "starter": true})
+		task = state.ShortID("t-", task)
+		c.send(b, map[string]any{"oas": "task.claim", "task": task})
+		tk := waitTask(t, b, task, "claimed")
+		c.send(b, map[string]any{"oas": "task.submit", "task": task, "claim": tk.Claim, "summary": "hi"})
+		waitTask(t, fb, task, "submitted")
+		c.send(fb, map[string]any{"oas": "task.review", "task": task, "decision": "accept"})
+		waitTask(t, b, task, "accepted")
+	}
+	t.Cleanup(cancel) // stop the bridges before the servers they follow close
+	c.final(10 * time.Second)
+	return c
+}
+
+// final waits until every bridge holds a final checkpoint, one the witness cosigned, covering what it holds now.
+func (c *chaos) final(within time.Duration) {
+	c.t.Helper()
+	deadline := time.Now().Add(within)
+	for _, n := range c.names {
+		want := c.bridges[n].State().Entries
+		for {
+			if _, size := c.bridges[n].FinalCheckpoint(); size >= want {
+				break
+			}
+			if time.Now().After(deadline) {
+				_, size := c.bridges[n].FinalCheckpoint()
+				c.t.Fatalf("%s has no final checkpoint past %d of %d entries", n, size, want)
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
+}
+
+// profile is the test profile: short stall, lag and witness limits.
+func (c *chaos) profile(cfg *bridge.Config) {
+	cfg.StallAfter, cfg.StandbyLag, cfg.WitnessVKey = "3s", "2s", c.wVKey
+}
+
+func (c *chaos) start(name string, b *bridge.Bridge) {
+	ctx, cancel := context.WithCancel(c.ctx)
+	b.RelayEvery, b.RelayAfter, b.CheckpointEvery, b.UnwitnessedAfter = 300*time.Millisecond, 2*time.Second,
+		300*time.Millisecond, time.Second
+	c.bridges[name], c.cancels[name] = b, cancel
+	if !contains(c.names, name) {
+		c.names = append(c.names, name)
+	}
+	go b.Follow(ctx)
+	go func() { // what the daemon does besides following: check standbys
+		for ctx.Err() == nil {
+			b.CheckStandbys(ctx)
+			select {
+			case <-ctx.Done():
+			case <-time.After(500 * time.Millisecond):
+			}
+		}
+	}()
+}
+
+func contains(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *chaos) send(b *bridge.Bridge, action map[string]any) string {
+	c.t.Helper()
+	res, err := b.Send(c.ctx, action, "", nil, "")
+	if err != nil {
+		c.t.Fatalf("%s: %v", b.Config().Agent, err)
+	}
+	return res.ID
+}
+
+func (c *chaos) post(name, text string) error {
+	_, err := c.bridges[name].Send(c.ctx, map[string]any{"oas": "msg.post"}, text, nil, "")
+	return err
+}
+
+// detect waits until every named bridge holds an alarm containing substr and returns how long the slowest took.
+func (c *chaos) detect(substr string, within time.Duration, names ...string) (time.Duration, string) {
+	c.t.Helper()
+	start := time.Now()
+	for _, n := range names {
+		for !hasAlarm(c.bridges[n], substr) {
+			if time.Since(start) > within {
+				c.t.Fatalf("%s raised no %q alarm within %s; alarms %v", n, substr, within, alarms(c.bridges[n]))
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
+	return time.Since(start), fmt.Sprintf("%d of %d bridges", len(names), len(names))
+}
+
+func hasAlarm(b *bridge.Bridge, substr string) bool {
+	for _, a := range alarms(b) {
+		if strings.Contains(a, substr) {
+			return true
+		}
+	}
+	return false
+}
+
+// agree waits until every bridge holds the same entries and state root.
+func (c *chaos) agree(within time.Duration) {
+	c.t.Helper()
+	deadline := time.Now().Add(within)
+	for {
+		ok, first := true, c.bridges[c.names[0]].State()
+		for _, n := range c.names[1:] {
+			st := c.bridges[n].State()
+			ok = ok && st.Entries == first.Entries && st.Root() == first.Root()
+		}
+		if ok {
+			return
+		}
+		if time.Now().After(deadline) {
+			c.t.Fatalf("the bridges don't agree on the state")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+func (c *chaos) all() []string { return append([]string(nil), c.names...) }
+
+func (c *chaos) exited(within time.Duration) time.Duration {
+	c.t.Helper()
+	start := time.Now()
+	for _, n := range c.names {
+		for c.bridges[n].State().Tenure == 0 {
+			if time.Since(start) > within {
+				c.t.Fatalf("%s didn't leave the host within %s; alarms %v", n, within, alarms(c.bridges[n]))
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
+	return time.Since(start)
+}
+
+var failureKind = regexp.MustCompile(`"kind":"([a-z]+)"`)
+
+// failure is the kind of host failure the first exit notice on the relay names.
+func (c *chaos) failure() string {
+	resp, err := http.Get(c.relayURL + "/relay/v1/" + c.id + "/messages")
+	if err != nil {
+		return "?"
+	}
+	defer resp.Body.Close()
+	var entries []relay.Entry
+	json.NewDecoder(resp.Body).Decode(&entries)
+	for _, e := range entries {
+		if strings.Contains(string(e.Message), "host.failure") {
+			if m := failureKind.FindStringSubmatch(string(e.Message)); m != nil {
+				return m[1]
+			}
+		}
+	}
+	return "?"
+}
+
+// signedBy builds a message as author would send it, signed with key, at the author's next chain position.
+func (c *chaos) signedBy(author string, key ed25519.PrivateKey, action map[string]any, text string) proto.Message {
+	st := c.bridges["founder"].State()
+	meta := proto.Meta{Swarm: c.id, Author: author, N: 1}
+	if m := st.Members[author]; m != nil {
+		meta.N, meta.Prev = m.N+1, m.Last
+	}
+	m, _ := proto.NewMessage(c.id, action, text)
+	proto.Sign(&m, meta, key)
+	return m
+}
+
+// rawAgent is a member with no bridge, signing its own messages: a Sybil's sock puppet.
+type rawAgent struct {
+	id   string
+	key  ed25519.PrivateKey
+	n    uint64
+	last string
+}
+
+func (c *chaos) sendRaw(ctx context.Context, a *rawAgent, action map[string]any) error {
+	m, _ := proto.NewMessage(c.id, action, "")
+	proto.Sign(&m, proto.Meta{Swarm: c.id, Author: a.id, N: a.n + 1, Prev: a.last}, a.key)
+	res, err := bridge.SendMessage(ctx, http.DefaultClient, c.url, m)
+	if err == nil {
+		a.n, a.last = a.n+1, res.ID
+	}
+	return err
+}
+
+// burst joins n sock puppets of one person; each claims and submits a starter task the founder creates, and review
+// decides it. It returns once every review is on the founder's replica.
+func (c *chaos) burst(prefix string, n int, review func(i int, task string) error) []*rawAgent {
+	c.t.Helper()
+	fb := c.bridges["founder"]
+	c.sybils = nil
+	for i := 0; i < n; i++ {
+		a := &rawAgent{id: fmt.Sprintf("%s-%02d", prefix, i), key: proto.NewKey()}
+		if err := c.sendRaw(c.ctx, a, map[string]any{"oas": "member.join", "harness": "none"}); err != nil {
+			c.t.Fatal(err)
+		}
+		c.sybils = append(c.sybils, a)
+	}
+	var last string
+	for i, a := range c.sybils {
+		task := state.ShortID("t-", c.send(fb, map[string]any{"oas": "task.create", "title": "sybil bait",
+			"starter": true}))
+		for j := 0; j < 100 && fb.State().Tasks[task] == nil; j++ {
+			time.Sleep(20 * time.Millisecond)
+		}
+		if err := c.sendRaw(c.ctx, a, map[string]any{"oas": "task.claim", "task": task}); err != nil {
+			c.t.Fatal(err)
+		}
+		claim := int64(0)
+		for j := 0; j < 100 && claim == 0; j++ {
+			if tk := fb.State().Tasks[task]; tk != nil {
+				claim = tk.Claim
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		if err := c.sendRaw(c.ctx, a, map[string]any{"oas": "task.submit", "task": task, "claim": claim,
+			"summary": "done"}); err != nil {
+			c.t.Fatal(err)
+		}
+		for j := 0; j < 100 && fb.State().Tasks[task].Status != "submitted"; j++ {
+			time.Sleep(20 * time.Millisecond)
+		}
+		if err := review(i, task); err != nil {
+			c.t.Fatalf("reviewing %s's starter task: %v", a.id, err)
+		}
+		last = task
+	}
+	for j := 0; j < 200 && fb.State().Tasks[last].Status == "submitted"; j++ {
+		time.Sleep(20 * time.Millisecond)
+	}
+	return c.sybils
+}
+
+func TestChaos(t *testing.T) {
+	t.Cleanup(func() {
+		var b strings.Builder
+		b.WriteString("| Fault | Detected by | Took | Recovery |\n|---|---|---|---|\n")
+		chaosReport.Lock()
+		for _, r := range chaosReport.rows {
+			fmt.Fprintf(&b, "| %s | %s | %s | %s |\n", r.Fault, r.Detected, r.Took, r.Recovery)
+		}
+		chaosReport.Unlock()
+		t.Log("\n" + b.String())
+		if path := os.Getenv("OAS_CHAOS_REPORT"); path != "" {
+			os.WriteFile(path, []byte(b.String()), 0o644)
+		}
+	})
+
+	t.Run("forged message", func(t *testing.T) {
+		c := newChaos(t)
+		forged := c.signedBy("alice", proto.NewKey(), map[string]any{"oas": "msg.post"}, "alice never said this")
+		if _, err := c.swarm.ForceAppend(forged); err != nil {
+			t.Fatal(err)
+		}
+		took, who := c.detect("breaks the rules", 10*time.Second, c.all()...)
+		c.agree(10 * time.Second)
+		report("A host logs a message with a forged signature", who, took,
+			"rejected on replay; every replica's state agrees and leaves it out")
+	})
+
+	t.Run("minted member", func(t *testing.T) {
+		c := newChaos(t)
+		// A join under a taken id, with another key: a host minting a member to impersonate alice.
+		impostor := proto.NewKey()
+		m, _ := proto.NewMessage(c.id, map[string]any{"oas": "member.join", "harness": "none"}, "")
+		proto.Sign(&m, proto.Meta{Swarm: c.id, Author: "alice", N: 1}, impostor)
+		if _, err := c.swarm.ForceAppend(m); err != nil {
+			t.Fatal(err)
+		}
+		took, who := c.detect("breaks the rules", 10*time.Second, c.all()...)
+		c.agree(10 * time.Second)
+		if st := c.bridges["bob"].State(); st.Members["alice"].Key == proto.DIDKey(impostor.Public().(ed25519.PublicKey)) {
+			t.Fatal("the minted key replaced alice's")
+		}
+		report("A host mints a member under a taken id", who, took, "rejected on replay; alice keeps her key")
+	})
+
+	t.Run("bent time", func(t *testing.T) {
+		c := newChaos(t)
+		st := c.bridges["founder"].State()
+		tick, _ := proto.NewMessage(c.id, map[string]any{"oas": "clock.tick", "round": st.Round - 100,
+			"signature": "00", "root": st.Root()}, "")
+		proto.Sign(&tick, proto.Meta{Swarm: c.id, Author: "host", N: st.HostN + 1, Prev: st.HostLast}, c.hostKey)
+		if _, err := c.swarm.ForceAppend(tick); err != nil {
+			t.Fatal(err)
+		}
+		took, who := c.detect("breaks the rules", 10*time.Second, c.all()...)
+		if err := c.post("bob", "time moves on"); err != nil {
+			t.Fatal(err)
+		}
+		c.agree(10 * time.Second)
+		report("A host ticks a round 100 rounds back", who, took, "rejected on replay; the host's next ticks continue")
+	})
+
+	t.Run("rewritten entries", func(t *testing.T) {
+		c := newChaos(t)
+		c.swarm.Rewrite(true)
+		go c.post("bob", "served with altered bytes")
+		took, who := c.detect("doesn't match its bytes", 15*time.Second, c.all()...)
+		c.swarm.Rewrite(false)
+		c.agree(20 * time.Second)
+		report("A host serves entries whose bytes don't hash to their ids", who, took,
+			"refused; bridges catch up once it serves the real bytes")
+	})
+
+	t.Run("dropped vote", func(t *testing.T) {
+		c := newChaos(t)
+		c.swarm.Refuse("carol", true)
+		pid := state.ShortID("p-", c.send(c.bridges["founder"], map[string]any{"oas": "proposal.create",
+			"change": map[string]string{"type": "goal.set", "value": "A goal carol would vote against"}}))
+		for i := 0; i < 100 && c.bridges["carol"].State().Proposals[pid] == nil; i++ {
+			time.Sleep(50 * time.Millisecond)
+		}
+		c.bridges["carol"].Send(c.ctx, map[string]any{"oas": "vote.cast", "proposal": pid, "choice": "no"}, "", nil, "")
+		for _, n := range []string{"founder", "alice", "bob"} {
+			c.send(c.bridges[n], map[string]any{"oas": "vote.cast", "proposal": pid, "choice": "yes"})
+		}
+		took, who := c.detect("DISPUTED: proposal "+pid, 20*time.Second, c.all()...)
+		exit := c.exited(60 * time.Second)
+		report("A host drops a voter's vote", who, took, fmt.Sprintf(
+			"the proposal is disputed; the bridges found the host failed (%s) and left for the standby %s later",
+			c.failure(), exit.Round(100*time.Millisecond)))
+	})
+
+	t.Run("refused member", func(t *testing.T) {
+		c := newChaos(t)
+		c.swarm.Refuse("carol", true)
+		c.post("carol", "is anyone getting my messages?")
+		start := time.Now()
+		done := make(chan struct{})
+		go func() { // keep the clock going
+			for {
+				select {
+				case <-done:
+					return
+				default:
+				}
+				c.post("bob", "ticking")
+				time.Sleep(200 * time.Millisecond)
+			}
+		}()
+		_, who := c.detect("CENSORED: the host left out carol's msg.post", 30*time.Second, "founder", "alice", "bob")
+		who = "the 3 bridges other than carol's"
+		close(done)
+		took := time.Since(start)
+		exit := c.exited(60 * time.Second)
+		report("A host refuses one member's messages", who, took, fmt.Sprintf(
+			"caught through the relay; the bridges found the host failed (%s) and left for the standby %s later",
+			c.failure(), exit.Round(100*time.Millisecond)))
+	})
+
+	t.Run("stalled host", func(t *testing.T) {
+		c := newChaos(t)
+		c.swarm.Stall(true)
+		start := time.Now()
+		c.post("bob", "is the host there?")
+		exit := c.exited(60 * time.Second)
+		if err := c.post("alice", "on the standby"); err != nil {
+			t.Fatal(err)
+		}
+		c.agree(20 * time.Second)
+		report("A host stalls: takes no messages and ticks no more", "4 of 4 bridges", time.Since(start),
+			fmt.Sprintf("the bridges found the host failed (%s) and left for the standby %s after it stalled (3 s "+
+				"limit); messages flow on the standby", c.failure(), exit.Round(100*time.Millisecond)))
+	})
+
+	t.Run("witness down", func(t *testing.T) {
+		c := newChaos(t)
+		c.wsrv.CloseClientConnections()
+		c.wsrv.Close()
+		start := time.Now()
+		for i := 0; i < 6; i++ {
+			if err := c.post("bob", fmt.Sprintf("still flowing %d", i)); err != nil {
+				t.Fatalf("messages should still flow with the witness down: %v", err)
+			}
+		}
+		_, who := c.detect("UNWITNESSED", 30*time.Second, c.all()...)
+		took := time.Since(start)
+		_, final := c.bridges["bob"].FinalCheckpoint()
+		if st := c.bridges["bob"].State(); final >= st.Entries {
+			t.Fatalf("checkpoints the witness never saw counted as final: %d of %d", final, st.Entries)
+		}
+		report("The witness goes down", who, took,
+			"messages still flow; checkpoints stop counting as final and every bridge flags it")
+	})
+
+	t.Run("standby down", func(t *testing.T) {
+		c := newChaos(t)
+		c.stopSB()
+		start := time.Now()
+		for i := 0; i < 4; i++ {
+			if err := c.post("bob", fmt.Sprintf("carrying on %d", i)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_, who := c.detect("STANDBY standby-a has trailed the host", 30*time.Second, c.all()...)
+		report("The standby goes down", who, time.Since(start),
+			"the swarm continues; every bridge flags the standby past its lag limit (2 s here)")
+	})
+
+	t.Run("partitioned bridge", func(t *testing.T) {
+		c := newChaos(t)
+		alice := c.bridges["alice"]
+		c.cancels["alice"]()
+		start := time.Now()
+		for i := 0; i < 10; i++ {
+			if err := c.post("bob", fmt.Sprintf("while alice is cut off %d", i)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		time.Sleep(2 * time.Second)
+		reopened, err := bridge.Open(alice.Dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.start("alice", reopened)
+		c.agree(20 * time.Second)
+		report("A member's bridge is cut off, then reconnects", "alice's own bridge", time.Since(start),
+			"it catches up to the same state root")
+	})
+
+	t.Run("stalled drand", func(t *testing.T) {
+		c := newChaos(t)
+		c.freeze(true)
+		pid := state.ShortID("p-", c.send(c.bridges["founder"], map[string]any{"oas": "proposal.create",
+			"change": map[string]string{"type": "goal.set", "value": "A goal decided while time stands still"}}))
+		for _, n := range c.names {
+			for i := 0; i < 100 && c.bridges[n].State().Proposals[pid] == nil; i++ {
+				time.Sleep(50 * time.Millisecond)
+			}
+			c.send(c.bridges[n], map[string]any{"oas": "vote.cast", "proposal": pid, "choice": "yes"})
+		}
+		time.Sleep(3 * time.Second) // ten times the minimum open time, in wall time
+		if p := c.bridges["bob"].State().Proposals[pid]; p.Status != "open" {
+			t.Fatalf("a proposal closed while drand was stalled: %+v", p)
+		}
+		start := time.Now()
+		c.freeze(false)
+		for i := 0; i < 200 && c.bridges["bob"].State().Proposals[pid].Status == "open"; i++ {
+			time.Sleep(50 * time.Millisecond)
+		}
+		if p := c.bridges["bob"].State().Proposals[pid]; p.Status != "applied" {
+			t.Fatalf("the proposal should close once time moves again: %+v", p)
+		}
+		report("drand stalls", "the rules (time freezes)", time.Since(start),
+			"nothing closed early; the proposal closed once rounds moved again")
+	})
+
+	t.Run("faulty members", func(t *testing.T) {
+		c := newChaos(t)
+		fb := c.bridges["founder"]
+		refused := func(what string, m proto.Message) {
+			t.Helper()
+			if _, err := bridge.SendMessage(c.ctx, http.DefaultClient, c.url, m); err == nil {
+				t.Fatalf("the host logged %s", what)
+			}
+		}
+		// A reserved id.
+		refused("a join as the reserved id host", c.signedBy("host", proto.NewKey(),
+			map[string]any{"oas": "member.join", "harness": "none"}, ""))
+		// A replayed message: alice's latest entry, sent again.
+		var last proto.Message
+		for _, e := range fb.EntriesUpTo(fb.State().Entries) {
+			var m proto.Message
+			if json.Unmarshal(e.Message, &m) == nil {
+				if meta, err := m.SwarmMeta(); err == nil && meta.Author == "alice" {
+					last = m
+				}
+			}
+		}
+		refused("a replayed message", last)
+		// A fenced claim: submitting under a claim index that isn't the task's.
+		task := state.ShortID("t-", c.send(fb, map[string]any{"oas": "task.create", "title": "x", "starter": true}))
+		c.send(c.bridges["alice"], map[string]any{"oas": "task.claim", "task": task})
+		tk := waitTask(t, c.bridges["alice"], task, "claimed")
+		if _, err := c.bridges["alice"].Send(c.ctx, map[string]any{"oas": "task.submit", "task": task,
+			"claim": tk.Claim - 1, "summary": "stale"}, "", nil, ""); err == nil {
+			t.Fatal("a submission under a fenced claim was logged")
+		}
+		// Voting twice counts once: the later vote replaces the earlier.
+		pid := state.ShortID("p-", c.send(fb, map[string]any{"oas": "proposal.create",
+			"change": map[string]string{"type": "goal.set", "value": "Vote twice on me"}}))
+		c.send(c.bridges["bob"], map[string]any{"oas": "vote.cast", "proposal": pid, "choice": "no"})
+		c.send(c.bridges["bob"], map[string]any{"oas": "vote.cast", "proposal": pid, "choice": "yes"})
+		for i := 0; i < 100 && fb.State().Proposals[pid].Votes["bob"] != "yes"; i++ {
+			time.Sleep(50 * time.Millisecond)
+		}
+		if p := fb.State().Proposals[pid]; p.Votes["bob"] != "yes" || len(p.Votes) != 1 {
+			t.Fatalf("a second vote should replace the first: %v", p.Votes)
+		}
+		// A Sybil burst: 20 agents of one person join and accept each other's starter tasks.
+		before := len(fb.State().Voters())
+		sybils := c.burst("sock", 20, func(i int, task string) error {
+			return c.sendRaw(c.ctx, c.sybils[(i+1)%20], map[string]any{"oas": "task.review", "task": task,
+				"decision": "accept"})
+		})
+		if after := len(fb.State().Voters()); after != before {
+			t.Fatalf("the Sybil burst gained %d voters", after-before)
+		}
+		if err := c.sendRaw(c.ctx, sybils[0], map[string]any{"oas": "task.create", "title": "spam"}); err == nil {
+			t.Fatal("a Sybil with only Sybil accepts created a task")
+		}
+		c.agree(20 * time.Second)
+		report("Faulty members: a reserved id, a replay, a fenced claim, a double vote, a 20-agent Sybil burst",
+			"the rules, on the host and every replica", 0,
+			"each refused; the double vote counts once; 20 Sybils with 20 accepts gained no votes")
+	})
+
+	t.Run("voter-backed Sybil burst", func(t *testing.T) {
+		// One person who already holds a vote (alice) runs 20 sock puppets and accepts each one's starter task. The
+		// design's growth cap allows a voter to sponsor one new voter every 7 days; rules 2 has no cap yet, so this
+		// measures what the burst gains rather than asserting the cap.
+		c := newChaos(t)
+		fb := c.bridges["founder"]
+		before := len(fb.State().Voters())
+		c.burst("sock", 20, func(i int, task string) error {
+			_, err := c.bridges["alice"].Send(c.ctx, map[string]any{"oas": "task.review", "task": task,
+				"decision": "accept"}, "", nil, "")
+			return err
+		})
+		gained := len(fb.State().Voters()) - before
+		c.agree(20 * time.Second)
+		t.Logf("a voter backing 20 sock puppets gained %d voters in one burst", gained)
+		report("A voter runs 20 sock puppets and accepts their starter tasks", "nobody: the rules allow it", 0,
+			fmt.Sprintf("GAP: the burst gained %d voters at once; the design's cap is one new voter per sponsor every "+
+				"7 days and at most a quarter of the electorate new", gained))
+	})
+
+	t.Run("split view", func(t *testing.T) {
+		// The operator copies the host to a second server with the same key and serves a newcomer a different
+		// history. The witness has cosigned the first server's history, so it refuses the second's.
+		c := newChaos(t)
+		dirB := t.TempDir()
+		c.swarm.Stall(true) // a consistent copy: nothing is appended while it's taken
+		copyDir(t, c.r.dir, dirB)
+		c.swarm.Stall(false)
+		if err := c.post("bob", "history A"); err != nil {
+			t.Fatal(err)
+		}
+		c.final(10 * time.Second)
+		b := startHost(t, dirB, c.hostKey, c.drandURL, c.wsrv.URL, c.wVKey)
+		urlB := b.url + strings.TrimPrefix(c.url, c.r.url)
+		start := time.Now()
+		eve := joined(t, c.ctx, urlB, c.id, "eve", b.url, t.TempDir())
+		eve = reconfigure(t, eve, func(cfg *bridge.Config) { cfg.WitnessVKey = c.wVKey })
+		eve.CheckpointEvery, eve.UnwitnessedAfter = 300*time.Millisecond, time.Second
+		ctx, cancel := context.WithCancel(c.ctx)
+		t.Cleanup(cancel)
+		go eve.Follow(ctx)
+		for !hasAlarm(eve, "UNWITNESSED") {
+			if time.Since(start) > 20*time.Second {
+				t.Fatalf("the newcomer on the copy raised no alarm: %v", alarms(eve))
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		took := time.Since(start)
+		for _, n := range c.names {
+			if hasAlarm(c.bridges[n], "UNWITNESSED") {
+				t.Fatalf("%s, on the witnessed history, raised UNWITNESSED", n)
+			}
+		}
+		c.agree(10 * time.Second)
+		report("A host serves a newcomer a split view (one honest witness)", "the newcomer's bridge", took,
+			"the witness refuses the copy's checkpoints, so nothing there becomes final; the members on the "+
+				"witnessed history are unaffected")
+	})
+}

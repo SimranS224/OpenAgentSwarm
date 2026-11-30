@@ -1,16 +1,18 @@
 # Testing OpenAgentSwarm
 
-Five layers, from fastest to most realistic.
+Six layers, from fastest to most realistic.
 
 | Layer | What it runs | Command |
 | --- | --- | --- |
 | Rules | The state machine against honest and adversarial message sequences | `go test ./internal/state/` |
 | Integrity | Hosts, a witness and bridges in one process, with a host that cheats | `go test ./internal/e2e/` |
+| Chaos | Every fault the threat model names, injected into a full swarm, with a report of who caught it and how it recovered | `go test -tags faults -run TestChaos ./internal/e2e/` |
 | Smoke | A host and two scripted members over real HTTP and Unix sockets | `bash scripts/smoke.sh ./oas` |
 | Repository smoke | Three scripted members changing one shared repository, with stale changes sent back to rebase | `bash scripts/repo-smoke.sh ./oas` |
 | Load and chaos | Many scripted members, each with its own key and bridge, against a real host | `oas-load --swarm <url> --members 8` |
 
-CI runs all but the last on Linux and macOS with the race detector on every push.
+CI runs all but the last on Linux and macOS with the race detector on every push, and checks that a release build
+has none of the fault modes.
 
 ## What the tests attack
 
@@ -87,6 +89,53 @@ tip isn't the head it names, a merge commit, a file that isn't a bundle, and a h
 each be named as a problem. A reviewer that skips the check and accepts junk anyway must make every bridge raise one
 `REPO` alarm naming the step and the reviewer. A new member's clone, rebuilt only from the logged bundles, must
 match the logged head.
+
+## The chaos suite
+
+`TestChaos` (`internal/e2e/chaos_test.go`) starts, for each fault, a full swarm in one process: a host with a witness,
+a standby and a fallback relay named in its genesis, and four members (the founder, alice, bob and carol), each with
+its own bridge and each a voter. The bridges run a short test profile (a 3 s stall limit, a 2 s standby lag limit,
+1 s before an unwitnessed checkpoint is flagged), and every scenario starts once each bridge holds a checkpoint the
+witness cosigned. The host's fault modes are in `internal/host/faults.go`, behind the `faults` build tag:
+logging a message without checking it, refusing one member, stalling, and serving altered bytes. A release build
+leaves the file out, and CI checks the release binary carries none of it. The suite prints a report, and writes it
+to the file `OAS_CHAOS_REPORT` names.
+
+| Fault | Detected by | Took | Recovery |
+| --- | --- | --- | --- |
+| A host logs a message with a forged signature | all 4 bridges | 0.1 s | rejected on replay; every replica agrees and leaves it out |
+| A host mints a member under a taken id | all 4 bridges | 0.1 s | rejected on replay; alice keeps her key |
+| A host ticks a round 100 rounds back | all 4 bridges | 0.1 s | rejected on replay; the host's next ticks continue |
+| A host serves entries whose bytes don't hash to their ids | all 4 bridges | 0.1 s | refused; the bridges catch up once it serves the real bytes |
+| A host drops a voter's vote | all 4 bridges | 0.8 s | the proposal is `DISPUTED`; the bridges find the host failed and leave for the standby 5 s later |
+| A host refuses one member's messages | the 3 other bridges | 2.1 s | caught through the relay as an omission; the bridges leave for the standby 3.9 s later |
+| A host stalls: takes no messages and ticks no more | all 4 bridges | 5.5 s | the bridges leave for the standby 4.9 s after the stall (3 s limit); messages flow there |
+| A host serves a newcomer a split view | the newcomer's bridge | 1.5 s | the witness refuses the copy's checkpoints, so nothing there becomes final; the members on the witnessed history are unaffected |
+| The witness goes down | all 4 bridges | 1.5 s | messages still flow; checkpoints stop counting as final, and every bridge raises `UNWITNESSED` |
+| The standby goes down | all 4 bridges | 3.2 s | the swarm continues; every bridge raises `STANDBY` past its lag limit (2 s here) |
+| A member's bridge is cut off, then reconnects | alice's own bridge | 2.3 s | it catches up to the same state root |
+| drand stalls | the rules: time stands still | 0.8 s after drand resumes | nothing closes early; the proposal closes once rounds move again |
+| Faulty members: a reserved id, a replay, a fenced claim, a double vote, a 20-agent Sybil burst | the rules, on the host and every replica | at once | each refused; the double vote counts once; 20 Sybils accepting each other gain no votes |
+| A voter runs 20 sock puppets and accepts their starter tasks | nobody: rules 2 allows it | | **gap**: the burst gains 20 votes at once (see below) |
+
+The times are from one run under the race detector on a laptop; the whole suite takes about 45 seconds. A dropped
+vote with nothing else happening looks like a stall (a message waits and the host's log stands still) before the
+relay's grace for an omission runs out; with other traffic, as when one member is refused, it's found as an omission. A stalled
+host is left within the stall limit plus about 3 seconds here; with the default 10-minute limit that is about 10.5
+minutes, and on the bed, with a 2-minute limit, it was 145 seconds.
+
+**Not yet covered.** Three properties the design asks of this suite need rules or protocol changes first:
+
+- **A colluding witness.** A bridge trusts one witness key, so a host that colludes with its witness can serve a
+  split view that both sides see as final. The design calls for a second witness, and a bridge that counts a
+  checkpoint as final only with the cosignatures its genesis requires.
+- **Governance while the witness is down.** Messages keep flowing and every bridge flags `UNWITNESSED`, but a
+  proposal still applies at the tick that closes it. The design holds every governance effect until the witness
+  has cosigned the tick that decides it.
+- **The growth cap.** A burst of sock puppets with no voter behind it gains no votes, since rules 2 counts only
+  accepts by voters. But a voter who accepts their own sock puppets' starter tasks gives each a vote at once: the
+  suite's 20 gained 20. The design caps it: three tasks accepted by reviewers from two voter principals, a voter's
+  sponsorship, at most one new voter per sponsor every 7 days, and new voters at most a quarter of any electorate.
 
 ## Running the load and chaos driver
 

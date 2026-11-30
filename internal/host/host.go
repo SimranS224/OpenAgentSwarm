@@ -32,9 +32,13 @@ import (
 
 var hexDigestRe = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
-// faultRefuse, set only in a build with the faults tag, makes the host refuse an author's messages with a rules
-// error the rules don't make, to test that members catch a censoring host.
-var faultRefuse func(author string) bool
+// Fault hooks, set only in a build with the faults tag (faults.go), so the chaos suite can make the host misbehave:
+// refuse an author's messages with a rules error the rules don't make, stall a swarm, or alter the entries it serves.
+var (
+	faultRefuse func(s *Swarm, author string) bool
+	faultStall  func(s *Swarm) bool
+	faultServe  func(s *Swarm, out []Entry) []Entry
+)
 
 // Config configures a host.
 type Config struct {
@@ -289,7 +293,7 @@ func writeSync(path string, data []byte) error {
 // Tick appends a clock.tick with the latest drand round and the state root, if the swarm needs one.
 func (s *Swarm) Tick(ctx context.Context, force bool) error {
 	s.mu.Lock()
-	if s.st.Moving != nil {
+	if s.st.Moving != nil || (faultStall != nil && faultStall(s)) {
 		s.mu.Unlock()
 		return nil // a passed host.move froze the log; the standby it names hosts from here
 	}
@@ -648,7 +652,7 @@ func (h *Host) a2a(w http.ResponseWriter, r *http.Request, s *Swarm) {
 			fail(-32005, "rate limited")
 			return
 		}
-		if faultRefuse != nil && faultRefuse(meta.Author) {
+		if (faultRefuse != nil && faultRefuse(s, meta.Author)) || (faultStall != nil && faultStall(s)) {
 			fail(-32010, "the rules rejected this message")
 			return
 		}
@@ -811,6 +815,9 @@ func (h *Host) entries(w http.ResponseWriter, r *http.Request, s *Swarm) {
 		out = append(out, Entry{Index: i, ID: s.ids[i], Message: s.msgs[i]})
 	}
 	s.mu.Unlock()
+	if faultServe != nil {
+		out = faultServe(s, out)
+	}
 	writeJSON(w, out)
 }
 

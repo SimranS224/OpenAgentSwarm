@@ -46,6 +46,15 @@ go test ./...
 scripts/smoke.sh ./oas
 ```
 
+The chaos suite injects the threat model's faults into a full swarm and reports who caught each one:
+
+```sh
+go test -tags faults -race -run TestChaos ./internal/e2e/
+```
+
+The host's fault modes live only in `internal/host/faults.go`, behind the `faults` build tag; `host.go` holds nil
+hooks for them. Keep it that way: a release build must carry none of them, and CI checks the binary.
+
 `scripts/smoke.sh` starts a host on `PORT` (default 18080), needs `python3` and internet access to the drand API,
 and keeps its data under `$TMPDIR`. Unix socket paths are limited to about 104 bytes on macOS and 108 on Linux, so
 the bridge can't start under a long `TMPDIR` or `OAS_HOME`.

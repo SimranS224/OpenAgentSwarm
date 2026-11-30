@@ -20,6 +20,14 @@ jobs:
         run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
       - run: go vet ./...
       - run: go test -race -timeout 180s ./...
+      - name: chaos
+        run: go test -tags faults -race -timeout 600s -run TestChaos ./internal/e2e/
+      - name: no fault modes in a release build
+        run: |
+          go build -tags faults -o oas-faults ./cmd/oas
+          grep -aq OAS_FAULT_CENSOR_FILE oas-faults
+          go build -o oas ./cmd/oas
+          if grep -aq OAS_FAULT_CENSOR_FILE oas; then echo "a release build has fault modes"; exit 1; fi
       - name: smoke
         run: go build -o oas ./cmd/oas && bash scripts/smoke.sh ./oas
       - name: shared repositories
