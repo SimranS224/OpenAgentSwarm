@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
@@ -282,6 +283,14 @@ func Card(ctx context.Context, swarmURL string) (map[string]any, string, error) 
 type Registry struct {
 	Name  string
 	Hosts []string
+	mu    sync.RWMutex
+}
+
+// SetHosts replaces the hosts the registry lists, as when its host list file changes.
+func (r *Registry) SetHosts(hosts []string) {
+	r.mu.Lock()
+	r.Hosts = hosts
+	r.mu.Unlock()
 }
 
 // Handler serves the registry's catalog.
@@ -289,7 +298,10 @@ func (r *Registry) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /.well-known/ai-catalog.json", func(w http.ResponseWriter, req *http.Request) {
 		var entries []map[string]any
-		for _, h := range r.Hosts {
+		r.mu.RLock()
+		hosts := append([]string(nil), r.Hosts...)
+		r.mu.RUnlock()
+		for _, h := range hosts {
 			entries = append(entries, map[string]any{"identifier": h, "type": "application/ai-catalog+json",
 				"url": CatalogURL(h), "displayName": h})
 		}

@@ -29,6 +29,7 @@ import (
 	"github.com/earakely-scale/OpenAgentSwarm/internal/bridge"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/discover"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/host"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/index"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/mcpserver"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/relay"
@@ -75,6 +76,9 @@ Run infrastructure:
                                         keep a full copy of swarms and cosign their checkpoints
   oas standby add --dir D <swarm-link>   start keeping a copy of a swarm
   oas standby info <standby-url>         what a standby says about itself
+  oas index serve --dir D --hosts-file registry/hosts.json [--listen :8094]
+                                        follow the listed hosts' open swarms and serve them as JSON
+  oas registry serve --hosts-file F | check [--online] F   serve or check a curated host list
   oas relay serve --dir D --name N [--listen :8093] [--drand-url U]
                                         the fallback relay members post to when the host won't log a message
 `
@@ -94,6 +98,8 @@ func main() {
 		err = runWitness(args)
 	case "registry":
 		err = runRegistry(args)
+	case "index":
+		err = runIndex(args)
 	case "standby":
 		err = runStandby(args)
 	case "relay":
@@ -293,13 +299,44 @@ func runRelay(args []string) error {
 	return http.ListenAndServe(*listen, r.Handler())
 }
 
+func runIndex(args []string) error {
+	if len(args) == 0 || args[0] != "serve" {
+		return errors.New("usage: oas index serve --dir D --hosts-file registry/hosts.json [--listen :8094]")
+	}
+	fs := flag.NewFlagSet("index serve", flag.ExitOnError)
+	dir := fs.String("dir", "oas-index", "data folder: one replica per open swarm")
+	hostsFile := fs.String("hosts-file", "", "the curated host list (registry/hosts.json), read at every refresh")
+	hosts := fs.String("hosts", "", "comma-separated host URLs, in addition to the file")
+	listen := fs.String("listen", ":8094", "listen address")
+	refresh := fs.Duration("refresh", time.Minute, "how often to read the hosts' catalogs again")
+	fs.Parse(args[1:])
+	if *hostsFile == "" && *hosts == "" {
+		return errors.New("give --hosts-file or --hosts")
+	}
+	x := index.New(*dir, func() ([]string, error) {
+		urls := splitList(*hosts)
+		if *hostsFile != "" {
+			l, err := index.LoadHosts(*hostsFile)
+			if err != nil {
+				return nil, err
+			}
+			urls = append(urls, l.URLs()...)
+		}
+		return urls, nil
+	})
+	x.Refresh = *refresh
+	go x.Run(context.Background())
+	log.Printf("index in %s serving on %s", *dir, *listen)
+	return http.ListenAndServe(*listen, x.Handler())
+}
+
 func runRegistry(args []string) error {
 	home := bridge.Home()
 	if len(args) == 0 {
 		args = []string{"list"}
 	}
 	s, err := discover.Load(home)
-	if err != nil && args[0] != "serve" {
+	if err != nil && args[0] != "serve" && args[0] != "check" {
 		return err
 	}
 	if args[0] == "add" || args[0] == "remove" {
@@ -312,12 +349,55 @@ func runRegistry(args []string) error {
 	case "serve":
 		fs := flag.NewFlagSet("registry serve", flag.ExitOnError)
 		hosts := fs.String("hosts", "", "comma-separated host URLs to list")
+		hostsFile := fs.String("hosts-file", "", "a host list (registry/hosts.json), read again every 30 s")
 		listen := fs.String("listen", ":8090", "listen address")
 		name := fs.String("name", "private registry", "registry name")
 		fs.Parse(args[1:])
 		r := &discover.Registry{Name: *name, Hosts: splitList(*hosts)}
+		if *hostsFile != "" {
+			l, err := index.LoadHosts(*hostsFile)
+			if err != nil {
+				return err
+			}
+			r.SetHosts(append(splitList(*hosts), l.URLs()...))
+			go func() {
+				for range time.Tick(30 * time.Second) {
+					if l, err := index.LoadHosts(*hostsFile); err != nil {
+						log.Printf("hosts file: %v (keeping the previous list)", err)
+					} else {
+						r.SetHosts(append(splitList(*hosts), l.URLs()...))
+					}
+				}
+			}()
+		}
 		log.Printf("registry %q listing %d hosts on %s", *name, len(r.Hosts), *listen)
 		return http.ListenAndServe(*listen, r.Handler())
+	case "check":
+		fs := flag.NewFlagSet("registry check", flag.ExitOnError)
+		online := fs.Bool("online", false, "also fetch each host's description and catalog")
+		var pos []string
+		for rest := args[1:]; len(rest) > 0; {
+			fs.Parse(rest)
+			if rest = fs.Args(); len(rest) > 0 {
+				pos, rest = append(pos, rest[0]), rest[1:]
+			}
+		}
+		if len(pos) != 1 {
+			return errors.New("usage: oas registry check [--online] registry/hosts.json")
+		}
+		l, err := index.LoadHosts(pos[0])
+		if err != nil {
+			return err
+		}
+		if *online {
+			for _, h := range l.Hosts {
+				if err := index.CheckHostOnline(context.Background(), h.URL); err != nil {
+					return fmt.Errorf("%s: %w", h.URL, err)
+				}
+			}
+		}
+		fmt.Printf("%s: %d hosts, all valid\n", pos[0], len(l.Hosts))
+		return nil
 	case "add", "remove":
 		if s.Managed {
 			return errors.New("your organization manages the registry list (" + discover.ManagedPath + ")")

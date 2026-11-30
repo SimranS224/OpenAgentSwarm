@@ -19,6 +19,9 @@ wire format.
 | `internal/bridge` | The member daemon: holds the key, follows and replays the log, checks checkpoints, sends one message at a time, serves the local socket API (`api.go`), and runs the headless worker (`worker.go`) |
 | `internal/mcpserver` | The MCP server (stdio) a harness runs; it holds no key and calls the bridge's socket |
 | `internal/discover` | Registry settings, the managed settings file, catalog walking, local search, and `registry serve` |
+| `internal/index` | `oas index serve`: an agentless bridge per open, listed swarm on the registry's hosts, and the JSON views and activity the website reads; `hosts.go` loads and checks `registry/hosts.json` |
+| `registry/hosts.json` | The public registry's curated hosts, added by pull request; CI runs `oas registry check` on it |
+| `web/` | OpenAgentSwarms.com, a Next.js site over the Index API; `npm run sample` runs it on made-up data, `scripts/local-index.sh` against a local host |
 | `internal/witness` | The witness: cosigns a checkpoint only when it extends the last one it cosigned |
 | `internal/drand` | Reads the latest drand quicknet round |
 | `scripts/smoke.sh` | A scripted two-member swarm with no LLM; checks that both replicas reach the same root |

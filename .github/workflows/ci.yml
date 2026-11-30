@@ -24,3 +24,5 @@ jobs:
         run: go build -o oas ./cmd/oas && bash scripts/smoke.sh ./oas
       - name: shared repositories
         run: bash scripts/repo-smoke.sh ./oas
+      - name: registry hosts
+        run: ./oas registry check registry/hosts.json
