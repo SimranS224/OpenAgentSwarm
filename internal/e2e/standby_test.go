@@ -83,10 +83,15 @@ func startWithholder(t *testing.T, upstream string) (*withholder, string) {
 // startStandby runs a standby whose swarms follow the host through prefix (the host itself, or a withholder).
 func startStandby(t *testing.T, ctx context.Context, name, drandURL string) (*standby.Standby, string,
 	context.CancelFunc) {
+	return startStandbyWitnessed(t, ctx, name, drandURL, "", "")
+}
+
+func startStandbyWitnessed(t *testing.T, ctx context.Context, name, drandURL, witnessURL, witnessVKey string) (
+	*standby.Standby, string, context.CancelFunc) {
 	l := &lazy{h: http.NotFoundHandler()}
 	srv := httptest.NewServer(l)
 	sctx, stop := context.WithCancel(ctx)
-	s, err := standby.Open(t.TempDir(), name, srv.URL, drandURL, 200*time.Millisecond)
+	s, err := standby.OpenWitnessed(t.TempDir(), name, srv.URL, drandURL, 200*time.Millisecond, witnessURL, witnessVKey)
 	if err != nil {
 		t.Fatal(err)
 	}

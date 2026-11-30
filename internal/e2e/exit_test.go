@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -20,6 +21,7 @@ import (
 	"github.com/earakely-scale/OpenAgentSwarm/internal/standby"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/tlog"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/witness"
 )
 
 // reconfigure rewrites a membership's config and reopens its bridge.
@@ -47,8 +49,15 @@ func TestExitToTheStandby(t *testing.T) {
 	drandURL := fakeDrand(t)
 	hostCtx, killHost := context.WithCancel(ctx)
 	hostKey := proto.NewKey()
+	// A witness cosigns the old host's checkpoints and, after the exit, the new host's: members count only those.
+	w, err := witness.New(t.TempDir(), "test-witness", proto.NewKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	wsrv := httptest.NewServer(w.Handler())
+	t.Cleanup(wsrv.Close)
 	r := startHostConfig(t, host.Config{Dir: t.TempDir(), Name: "test-host", Key: hostKey, DrandURL: drandURL,
-		AllowCreate: true, TickEvery: 200 * time.Millisecond})
+		AllowCreate: true, TickEvery: 200 * time.Millisecond, WitnessURL: wsrv.URL, WitnessVKey: w.VKey()})
 	go r.h.Run(hostCtx)
 	rl, err := relay.Open(t.TempDir(), "relay-1", drandURL)
 	if err != nil {
@@ -56,7 +65,7 @@ func TestExitToTheStandby(t *testing.T) {
 	}
 	relaySrv := httptest.NewServer(rl.Handler())
 	t.Cleanup(relaySrv.Close)
-	sa, saURL, stopA := startStandby(t, ctx, "standby-a", drandURL)
+	sa, saURL, stopA := startStandbyWitnessed(t, ctx, "standby-a", drandURL, wsrv.URL, w.VKey())
 	defer stopA()
 	info := sa.Info()
 	sb := state.Standby{Name: info.Name, URL: info.URL, Key: info.Key, VKey: info.VKey}
@@ -67,7 +76,7 @@ func TestExitToTheStandby(t *testing.T) {
 		t.Fatal(err)
 	}
 	quick := func(b *bridge.Bridge) *bridge.Bridge {
-		b = reconfigure(t, b, func(c *bridge.Config) { c.StallAfter = "2s" })
+		b = reconfigure(t, b, func(c *bridge.Config) { c.StallAfter, c.WitnessVKey = "2s", w.VKey() })
 		b.RelayEvery, b.RelayAfter, b.CheckpointEvery = 300*time.Millisecond, 2*time.Second, 300*time.Millisecond
 		go b.Follow(ctx)
 		return b
@@ -195,6 +204,20 @@ func TestExitToTheStandby(t *testing.T) {
 	}
 	if !agree {
 		t.Fatal("the bridges disagree on the state after the exit")
+	}
+	for _, b := range []*bridge.Bridge{fb, alice, bob} {
+		var signers string
+		for i := 0; i < 200; i++ {
+			cp, _ := b.Status()["checkpoint"].(map[string]any)
+			if signers = fmt.Sprint(cp["signers"]); strings.Contains(signers, "test-witness") {
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		if b.Config().WitnessVKey != w.VKey() || !strings.Contains(signers, "test-witness") ||
+			!strings.Contains(signers, "standby-a") {
+			t.Fatalf("%s should count only the new host's witnessed checkpoints: %s", b.Config().Agent, signers)
+		}
 	}
 
 	// The old host comes back with its stale log, and someone joins through it. Their bridge finds the exit in the
