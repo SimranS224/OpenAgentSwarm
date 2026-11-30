@@ -18,6 +18,8 @@ jobs:
           go-version-file: go.mod
       - name: gofmt
         run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
+      - name: leak check
+        run: bash scripts/leak-check.sh
       - run: go vet ./...
       - name: every platform builds
         if: runner.os == 'Linux'

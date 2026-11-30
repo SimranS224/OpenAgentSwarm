@@ -216,7 +216,7 @@ func runHost(args []string) error {
 	fs := flag.NewFlagSet("host", flag.ExitOnError)
 	dir := fs.String("dir", "oas-host", "data folder")
 	name := fs.String("name", "", "host name used in log origins (default: the URL's host)")
-	url := fs.String("url", "", "URL members use to reach this host, e.g. http://10.0.0.5:8080")
+	url := fs.String("url", "", "URL members use to reach this host, e.g. http://host.example:8080")
 	listen := fs.String("listen", ":8080", "listen address")
 	tick := fs.Duration("tick", 30*time.Second, "clock.tick interval while a swarm is active")
 	allow := fs.Bool("allow-create", true, "accept new swarms")
