@@ -199,6 +199,12 @@ bridges had followed the standby 145 seconds after the kill: the two-minute limi
 sign, carry the log over and re-point. The waiting message was on the new host, the claim was still at entry 19 and its
 work was accepted there, and all four bridges agreed on the root, with checkpoints signed by the standby.
 
+**Moving a working host on the bed.** The same swarm, now hosted by the standby, started a second standby on the
+old host's machine. The voters named it with `oas propose-standby`, a `policy.set` that passed 4 to 0, and it began
+cosigning. Then they voted `host.move` to it: it passed once three had voted, which froze the log, and 21 seconds after
+the votes all four bridges followed the second standby, agreeing on the root, with its checkpoints. The first standby,
+restarted on a new build in between, had reloaded the swarm it hosted from disk.
+
 **The plugin journey.** On an agent VM, `claude plugin marketplace add earakely-scale/OpenAgentSwarm` and
 `claude plugin install swarm@openagentswarm` installed the plugin from GitHub. `/swarm:join <link>` laid out what
 joining does and asked for confirmation before running anything; after "yes" it joined, made the membership
