@@ -4,6 +4,7 @@ package host
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"os"
 	"strings"
 	"sync"
@@ -116,4 +117,21 @@ func (s *Swarm) ForceAppend(m proto.Message) (int64, error) {
 		}
 	}
 	return index, nil
+}
+
+// ForgeTick logs a clock tick, signed with the host's key, whose state root replay doesn't give: the host fault a
+// bridge proves with a signed fraud proof. The test bed runs it on a stopped host's folder.
+func (s *Swarm) ForgeTick(key ed25519.PrivateKey) (int64, error) {
+	s.mu.Lock()
+	st := s.st
+	tick, err := proto.NewMessage(st.SwarmID, map[string]any{"oas": "clock.tick", "round": st.Round + 1,
+		"signature": "00", "root": "sha256:" + strings.Repeat("0", 64)}, "")
+	if err == nil {
+		err = proto.Sign(&tick, proto.Meta{Swarm: st.SwarmID, Author: "host", N: st.HostN + 1, Prev: st.HostLast}, key)
+	}
+	s.mu.Unlock()
+	if err != nil {
+		return 0, err
+	}
+	return s.ForceAppend(tick)
 }
