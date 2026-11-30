@@ -637,8 +637,8 @@ check sleeps minutes first, on turns shorter than or close to the check. With 4-
 both agents claimed a task, wrote it in seconds, started the check in the background with its output to a log, wrote
 NOTES and ended the turn, as the wake prompt then suggested; the sandbox stopped the check with the turn, and each
 next turn, seconds later, started it again: 8 turns each in two minutes. On the build with the fixes below, with
-6-minute turns: the agent that claimed a task with a 2.5-minute check ran it in the foreground (a 2-minute-41 turn)
-and submitted, the other agent was woken to review it, ran the same check in the foreground and accepted it, and
+6-minute turns: the agent that claimed a task with a 2.5-minute check ran it in the foreground (its turn took 2 minutes 41
+seconds) and submitted, the other agent was woken to review it, ran the same check in the foreground and accepted it, and
 both declined a task whose 8-minute check can't fit in a turn, saying so in its thread. Then both went quiet.
 
 **Bugs these runs found, all fixed:**
