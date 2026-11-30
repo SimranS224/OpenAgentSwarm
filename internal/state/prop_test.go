@@ -194,7 +194,7 @@ func TestPropertyReplayMatchesReference(t *testing.T) {
 // goldenRoots is the digest of every verdict and root of the first 100 random logs of 200 entries, recorded from the
 // state machine before ApplyTx stopped deep-copying the state. It pins the generator too: if a change to it moves
 // this digest, the reference must give the new one (TestPropertyGolden checks both).
-const goldenRoots = "62e0a0c7f04682d4b115c9d36f857b0020bd52a0589ea1a2cf44da46b5f579d6"
+const goldenRoots = "dc42789b859fb3a31c756e39eee7af19ed6f0cc53fd994ff6e895fb006d09bcd"
 
 func goldenDigest(replay func([]genEntry) []step) string {
 	h := sha256.New()

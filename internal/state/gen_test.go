@@ -740,7 +740,11 @@ func (g *gen) randomReview(a *gActor) {
 	}
 	d := []string{"accept", "accept", "accept", "accept", "accept", "accept", "send_back", "send_back", "send_back",
 		"reject"}[g.r.IntN(10)]
-	_ = g.send(a, map[string]any{"oas": "task.review", "task": id, "decision": d, "note": "checked"}, "")
+	act := map[string]any{"oas": "task.review", "task": id, "decision": d, "note": "checked"}
+	if t := g.st.Tasks[id]; t != nil && t.Submission != nil && g.chance(0.5) {
+		act["submission"] = t.Submission.Entry - int64(g.r.IntN(2)) // the submission, or an earlier entry
+	}
+	_ = g.send(a, act, "")
 }
 
 // progress takes a random task one natural step further, by the member who would: a claim, a submission, a review,

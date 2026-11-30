@@ -1259,9 +1259,10 @@ func (s *State) submit(index int64, m proto.Message, mem *Member, act proto.Acti
 
 func (s *State) review(mem *Member, act proto.Action) (string, error) {
 	var r struct {
-		Task     string `json:"task"`
-		Decision string `json:"decision"`
-		Note     string `json:"note"`
+		Task       string `json:"task"`
+		Decision   string `json:"decision"`
+		Note       string `json:"note"`
+		Submission *int64 `json:"submission"`
 	}
 	if err := act.Decode(&r); err != nil {
 		return "", err
@@ -1272,6 +1273,12 @@ func (s *State) review(mem *Member, act proto.Action) (string, error) {
 	}
 	if t.Status != "submitted" || t.Submission == nil {
 		return t.ID, errors.New("nothing submitted to review")
+	}
+	// Under rules 3 a review may name the submission it is about (its entry), and then counts only for that one: a
+	// worker who resubmitted meanwhile isn't accepted on the strength of a check of their earlier submission.
+	if s.RulesIn() >= 3 && r.Submission != nil && *r.Submission != t.Submission.Entry {
+		return t.ID, fmt.Errorf("this review is of the submission at entry %d, and the task's submission is now the one "+
+			"at entry %d: review that one", *r.Submission, t.Submission.Entry)
 	}
 	if err := s.CanReview(t, mem.ID); err != nil {
 		return t.ID, err
