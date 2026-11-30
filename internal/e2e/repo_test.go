@@ -301,14 +301,15 @@ func TestSubmitCodeSquashesMessyBranches(t *testing.T) {
 	aws, bws := t.TempDir(), t.TempDir()
 	alice := joined(t, ctx, url, id, "alice", r.url, aws)
 	bob := joined(t, ctx, url, id, "bob", r.url, bws)
-	for _, b := range []*bridge.Bridge{fb, alice, bob} {
+	for _, b := range []*bridge.Bridge{alice, bob} {
 		goWait(t, ctx, func(ctx context.Context) { b.Follow(ctx) })
 	}
+	goWait(t, ctx, func(ctx context.Context) { fb.Serve(ctx) }) // the founder's daemon, whose API reviews below
 	if _, err := fb.Send(ctx, map[string]any{"oas": "repo.create", "name": "lib"}, "", nil, ""); err != nil {
 		t.Fatal(err)
 	}
 	var tasks []string
-	for i := 0; i < 6; i++ {
+	for i := 0; i < 8; i++ {
 		res, err := fb.Send(ctx, map[string]any{"oas": "task.create", "title": fmt.Sprintf("change %d", i),
 			"criteria": "works", "starter": true, "repo": "lib"}, "", nil, "")
 		if err != nil {
@@ -432,4 +433,42 @@ func TestSubmitCodeSquashesMessyBranches(t *testing.T) {
 		t.Fatalf("after resolving: %v", err)
 	}
 	accept(tasks[5])
+
+	// Two submissions on one head: accepting one sends the other back to merge onto the new head. Its worker is told
+	// so in an item of its own, without the text of the review that moved the head, and a reviewer who comes to it
+	// late is told why there's nothing to review rather than to send it back.
+	claim(alice, tasks[6])
+	claim(bob, tasks[7])
+	s = synced(t, ctx, alice, tasks[6])
+	bs = synced(t, ctx, bob, tasks[7])
+	write(s.Dir, "neg.py", "def neg(a):\n    return -a\n")
+	write(bs.Dir, "sq.py", "def sq(a):\n    return a * a\n")
+	if _, err := alice.SubmitCode(ctx, tasks[6], "add neg()"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bob.SubmitCode(ctx, tasks[7], "add sq()"); err != nil {
+		t.Fatal(err)
+	}
+	waitTask(t, fb, tasks[7], "submitted")
+	if _, err := fb.Send(ctx, map[string]any{"oas": "task.review", "task": tasks[6], "decision": "accept"},
+		"neg looks right", nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	waitTask(t, fb, tasks[7], "claimed")
+	var rebase *bridge.Item
+	for i := 0; i < 100 && rebase == nil; i++ {
+		for _, it := range bob.Inbox(false) {
+			if it.Task == tasks[7] {
+				rebase = &it
+			}
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if rebase == nil || rebase.Kind != "task.rebase" || rebase.Text != "" || !strings.Contains(rebase.Why, "merges your change") {
+		t.Fatalf("bob's item for the requeued task: %+v", rebase)
+	}
+	err = bridge.NewClient(fb.Dir).Call(ctx, "/review", map[string]any{"task": tasks[7], "decision": "accept"}, nil)
+	if err == nil || !strings.Contains(err.Error(), "after bob submitted") {
+		t.Fatalf("a review of the requeued task: %v", err)
+	}
 }

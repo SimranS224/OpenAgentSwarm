@@ -172,7 +172,8 @@ func TestPoisonedRepositoryIsVotedOut(t *testing.T) {
 	note := false
 	for i := 0; i < 100 && !note; i++ {
 		for _, it := range mallory.Inbox(false) {
-			note = note || strings.Contains(it.Why, "a vote reset lib past your accepted change")
+			note = note || (it.Kind == "task.reopened" && it.Text == "" &&
+				strings.Contains(it.Why, "a vote reset lib past your accepted change"))
 		}
 		time.Sleep(50 * time.Millisecond)
 	}

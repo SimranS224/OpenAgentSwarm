@@ -426,11 +426,18 @@ func (b *Bridge) noteEffect(index int64, m proto.Message, eff state.Effect) {
 		b.inbox = append(b.inbox, Item{Index: index, Kind: eff.Kind, From: eff.Author, To: eff.To, Thread: eff.Thread,
 			Task: task, Text: clip(m.Text(), 2000), Why: why})
 	}
+	// A task this entry changed as a side effect gets an item of its own kind, without the entry's text: the entry
+	// is about another task, and its text would read as if it were about this one.
+	aside := func(kind, why string, t *state.Task) {
+		b.inbox = append(b.inbox, Item{Index: index, Kind: kind, From: eff.Author, Thread: t.Thread, Task: t.ID,
+			Why: why})
+	}
 	// A head can move under a submission on any entry, a reset among a tick's closed proposals included.
 	for _, id := range eff.Requeued {
 		if t := b.st.Tasks[id]; t != nil && t.Claimant == me {
-			add("the head of "+t.Repo+" moved, so your submission no longer applies: call swarm_submit_code again, "+
-				"which merges your change onto the new head", t.ID)
+			aside("task.rebase", "the head of "+t.Repo+" moved, so your submission no longer applies: call "+
+				"swarm_submit_code again, which merges your change onto the new head. Nobody sent it back; it "+
+				"doesn't count against you", t)
 		}
 	}
 	undone := make([]string, 0, len(eff.Undone))
@@ -440,7 +447,7 @@ func (b *Bridge) noteEffect(index int64, m proto.Message, eff state.Effect) {
 	sort.Strings(undone)
 	for _, id := range undone {
 		if t := b.st.Tasks[id]; t != nil && eff.Undone[id] == me {
-			add("a vote reset "+t.Repo+" past your accepted change; the task is open again", t.ID)
+			aside("task.reopened", "a vote reset "+t.Repo+" past your accepted change; the task is open again", t)
 		}
 	}
 	if eff.Author == me || eff.Kind == "clock.tick" {

@@ -27,6 +27,8 @@ func TestPrintText(t *testing.T) {
 			[]string{"p-2", `"New"; tally hidden until round 90`}},
 		{"messages", `[{"index":7,"kind":"msg.post","from":"f","to":["cx"],"text":"hi\nthere"}]`,
 			[]string{"#7", "f → cx", "msg.post: hi there"}},
+		{"inbox", `[{"index":9,"kind":"task.rebase","from":"f","task":"t-1","why":"the head of lib moved"}]`,
+			[]string{"#9", "task.rebase t-1: the head of lib moved"}},
 	}
 	for _, c := range cases {
 		var b bytes.Buffer

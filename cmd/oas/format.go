@@ -245,6 +245,9 @@ func (it itemView) write(w io.Writer) {
 		what += " " + it.Task
 	}
 	text := strings.ReplaceAll(strings.TrimSpace(it.Text), "\n", " ")
+	if text == "" {
+		text = it.Why
+	}
 	if len(text) > 160 {
 		text = text[:157] + "…"
 	}

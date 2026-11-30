@@ -185,6 +185,16 @@ func (b *Bridge) api() http.Handler {
 			fail(w, fmt.Errorf("no task %s", in.Task))
 			return
 		}
+		switch {
+		case t.Status == "submitted":
+		case t.Rebase:
+			fail(w, fmt.Errorf("nothing to review: the head of %s moved after %s submitted, so the task went back to "+
+				"them to merge onto the new head. Review it when they submit again", t.Repo, t.Claimant))
+			return
+		default:
+			fail(w, fmt.Errorf("nothing to review: task %s is %s", t.ID, t.Status))
+			return
+		}
 		if in.Decision == "accept" && t.Repo != "" && t.Submission != nil && t.Submission.Git != nil {
 			rev, err := b.VerifyCode(r.Context(), t)
 			if err != nil {
