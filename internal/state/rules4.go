@@ -1013,7 +1013,8 @@ func (s *State) vote4(mem *Member, p *Proposal, choice string) (string, error) {
 	return p.ID, nil
 }
 
-// contest records an objection to a lazy proposal or a voter grant (rules 4).
+// contest records an objection to a lazy proposal or a voter grant (rules 4). The first objection makes a lazy
+// proposal a majority vote and rejects a voter grant, so neither takes a second one.
 func (s *State) contest(mem *Member, act proto.Action) (string, error) {
 	var c struct {
 		Proposal string `json:"proposal"`
@@ -1030,9 +1031,6 @@ func (s *State) contest(mem *Member, act proto.Action) (string, error) {
 	}
 	if !slices.Contains(p.Electorate, mem.ID) {
 		return p.ID, s.whyNotElectorate(p, mem)
-	}
-	if slices.Contains(p.Objections, mem.ID) {
-		return p.ID, fmt.Errorf("%s already objected to %s", mem.ID, p.ID)
 	}
 	switch {
 	case p.Rule == ruleVoter && p.Status == "open":

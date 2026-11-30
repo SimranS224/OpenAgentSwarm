@@ -1,0 +1,1623 @@
+package state
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/tlog"
+)
+
+// vector is one rules-4 test vector: a log driven through the state machine and the verdicts and state it must give.
+// Every vector runs under every profile.
+type vector struct {
+	name string
+	run  func(c *vctx)
+}
+
+func rules4Vectors() []vector {
+	var vs []vector
+	for _, f := range []func() []vector{quorumVectors, thresholdVectors, typeVectors, lazyVectors, voterGrantVectors,
+		electorateVectors, extensionVectors, orderVectors, cooldownVectors, activationVectors, beaconVectors,
+		roleVectors, charterVectors, olderRulesVectors, miscVectors} {
+		vs = append(vs, f()...)
+	}
+	return vs
+}
+
+// TestRules4Vectors runs every rules-4 vector under the default and the test profile.
+func TestRules4Vectors(t *testing.T) {
+	vs := rules4Vectors()
+	seen := map[string]bool{}
+	for _, v := range vs {
+		if seen[v.name] {
+			t.Fatalf("two vectors named %q", v.name)
+		}
+		seen[v.name] = true
+	}
+	if len(vs) < 200 {
+		t.Fatalf("%d vectors; rules 4 promises at least 200", len(vs))
+	}
+	for _, p := range profiles() {
+		t.Run(p.name, func(t *testing.T) {
+			for _, v := range vs {
+				t.Run(v.name, func(t *testing.T) { v.run(&vctx{t: t, p: p}) })
+			}
+		})
+	}
+	t.Logf("%d vectors, each under %d profiles", len(vs), len(profiles()))
+}
+
+// quorumVectors: Q for N = 1 to 5, 10 and 100, as a function and through whole proposals: exactly Q yes passes, one
+// fewer fails.
+func quorumVectors() []vector {
+	vs := []vector{{"quorum/table", func(c *vctx) {
+		for n, q := range map[int]int{1: 1, 2: 2, 3: 2, 4: 3, 5: 3, 10: 5, 100: 15} {
+			if Quorum(n) != q {
+				c.t.Fatalf("Q(%d) = %d, want %d", n, Quorum(n), q)
+			}
+		}
+	}}}
+	for _, n := range []int{1, 2, 3, 4, 5, 10, 100} {
+		for _, short := range []int{0, 1} {
+			n, short := n, short
+			name := fmt.Sprintf("quorum/N=%d/Q yes passes", n)
+			if short == 1 {
+				name = fmt.Sprintf("quorum/N=%d/Q-1 yes fails", n)
+			}
+			vs = append(vs, vector{name, func(c *vctx) {
+				v := c.world("all", n-1)
+				pid := v.open(v.founder, "goal.set", "Quorum goal")
+				if len(v.p(pid).Electorate) != n {
+					c.t.Fatalf("electorate %d, want %d", len(v.p(pid).Electorate), n)
+				}
+				v.cast(pid, "yes", v.voters(pid)[:Quorum(n)-short]...)
+				v.tickTo(v.p(pid).MaxRound)
+				if short == 0 {
+					v.want(pid, "applied")
+				} else {
+					v.want(pid, "rejected")
+				}
+			}})
+		}
+	}
+	return vs
+}
+
+// thresholdVectors: the majority and two-thirds rules decided on the votes cast at the end of the window.
+func thresholdVectors() []vector {
+	var vs []vector
+	type tally struct{ n, yes, no, abstain int }
+	add := func(rule, typ, value string, cases map[tally]bool) {
+		for tl, ok := range cases {
+			tl, ok := tl, ok
+			want := "rejected"
+			if ok {
+				want = "applied"
+			}
+			vs = append(vs, vector{fmt.Sprintf("threshold/%s/N=%d yes=%d no=%d abstain=%d %s", rule, tl.n, tl.yes, tl.no,
+				tl.abstain, want), func(c *vctx) {
+				v := c.world("all", tl.n-1)
+				pid := v.open(v.founder, typ, value)
+				el := v.voters(pid)
+				v.cast(pid, "yes", el[:tl.yes]...)
+				v.cast(pid, "no", el[tl.yes:tl.yes+tl.no]...)
+				v.cast(pid, "abstain", el[tl.yes+tl.no:tl.yes+tl.no+tl.abstain]...)
+				v.tickTo(v.p(pid).MaxRound)
+				v.want(pid, want)
+			}})
+		}
+	}
+	add("majority", "goal.set", "Threshold goal", map[tally]bool{
+		{7, 4, 0, 0}: true, {7, 4, 3, 0}: true, {7, 3, 0, 0}: false, {7, 4, 0, 3}: true, {7, 3, 3, 1}: false,
+		{7, 5, 2, 0}: true, {7, 2, 5, 0}: false, {7, 0, 0, 7}: false, {6, 4, 2, 0}: true, {6, 3, 3, 0}: false,
+		{6, 4, 1, 1}: true, {2, 2, 0, 0}: true, {2, 1, 0, 1}: false,
+	})
+	add("two-thirds", "policy.set", `{"listed":false}`, map[tally]bool{
+		{9, 5, 0, 0}: true, {9, 5, 2, 0}: true, {9, 5, 3, 0}: false, {9, 6, 3, 0}: true, {9, 4, 0, 0}: false,
+		{9, 5, 0, 4}: true, {9, 9, 0, 0}: true, {9, 0, 0, 9}: false, {9, 5, 2, 2}: true, {12, 6, 3, 3}: true,
+		{12, 6, 4, 0}: false, {12, 5, 0, 0}: false,
+	})
+	return vs
+}
+
+// typeCase is one row of the default-rules table that a majority or two-thirds vote decides.
+type typeCase struct {
+	typ   string
+	setup func(v *vw)
+	value func(v *vw) string
+	took  func(v *vw) bool
+}
+
+func typeCases() []typeCase {
+	role := `{"name":"reviewer","description":"Reviews","permissions":["review"]}`
+	createRole := func(v *vw) { v.pass(v.founder, "role.create", role) }
+	return []typeCase{
+		{"goal.set", nil, func(*vw) string { return "A new goal" },
+			func(v *vw) bool { return v.st.Goal == "A new goal" && v.st.GoalChangedRound == v.st.Round }},
+		{"charter.set", nil, func(*vw) string { return `{"description":"Charter two","tags":["a","b"]}` },
+			func(v *vw) bool { return v.st.Description == "Charter two" && len(v.st.Tags) == 2 }},
+		{"role.create", nil, func(*vw) string { return role },
+			func(v *vw) bool { return v.st.Roles["reviewer"] != nil }},
+		{"role.update", createRole, func(*vw) string {
+			return `{"name":"reviewer","description":"Reviews and leads","permissions":["review","lead"]}`
+		}, func(v *vw) bool { r := v.st.Roles["reviewer"]; return r != nil && len(r.Permissions) == 2 }},
+		{"role.delete", createRole, func(*vw) string { return "reviewer" },
+			func(v *vw) bool { return v.st.Roles["reviewer"] == nil }},
+		{"member.describe", nil, func(*vw) string { return `{"member":"m00","text":"A careful reviewer"}` },
+			func(v *vw) bool { return v.st.Members["m00"].PeerDescription == "A careful reviewer" }},
+		{"member.remove", nil, func(*vw) string { return "m00" },
+			func(v *vw) bool { return v.st.Members["m00"].Removed }},
+		{"policy.set", nil, func(*vw) string { return `{"listed":false,"tenure_rounds":7}` },
+			func(v *vw) bool { return !v.st.Policy.Listed && v.st.Policy.Tenure == 7 }},
+		{"host.move", nil, func(*vw) string { return "sb-0" },
+			func(v *vw) bool { return v.st.Moving != nil && v.st.Moving.Name == "sb-0" }},
+		{"rules.set", nil, func(*vw) string { return strconv.Itoa(RulesVersion + 1) },
+			func(v *vw) bool { return v.st.Upgrade != nil && v.st.Upgrade.Version == RulesVersion+1 }},
+		{"repo.reset", func(v *vw) {
+			mustOK(v.t, v.apply(v.founder, map[string]any{"oas": "repo.create", "name": "core"}, ""))
+			v.codeStep("core", v.by["m01"], v.by["m02"], 'a')
+		}, func(*vw) string { return "core@0" }, func(v *vw) bool { return v.st.Repos["core"].Head == "" }},
+	}
+}
+
+// typeWorld is an every-member-votes swarm of eleven with a standby, for the table's rows.
+func typeWorld(c *vctx) *vw {
+	return c.world("all", 10, func(g *Genesis) { g.Policy.Standbys = []Standby{standbyFor(c.t, "sb-0")} })
+}
+
+// typeVectors: for each row decided by a vote, its window and threshold: it closes early from min_round once decided
+// either way, never before, and waits for max_round while undecided, where quorum decides.
+func typeVectors() []vector {
+	var vs []vector
+	for _, tc := range typeCases() {
+		tc := tc
+		prep := func(c *vctx) (*vw, string) {
+			v := typeWorld(c)
+			if tc.setup != nil {
+				tc.setup(v)
+			}
+			pid := v.open(v.founder, tc.typ, tc.value(v))
+			w := v.win(tc.typ)
+			if p := v.p(pid); p.MinRound != p.OpenedAt+w.Min || p.MaxRound != p.OpenedAt+w.Max {
+				c.t.Fatalf("window %d to %d from %d, want %+v", p.MinRound, p.MaxRound, p.OpenedAt, w)
+			}
+			return v, pid
+		}
+		vs = append(vs,
+			vector{tc.typ + "/passes early once decided", func(c *vctx) {
+				v, pid := prep(c)
+				v.allVote(pid, "yes")
+				v.tickTo(v.p(pid).MinRound - 1)
+				v.want(pid, "open")
+				v.tickTo(v.p(pid).MinRound)
+				v.want(pid, "applied")
+				if !tc.took(v) {
+					c.t.Fatalf("%s applied without its effect", tc.typ)
+				}
+			}},
+			vector{tc.typ + "/fails early once it can't pass", func(c *vctx) {
+				v, pid := prep(c)
+				v.allVote(pid, "no")
+				v.tickTo(v.p(pid).MinRound - 1)
+				v.want(pid, "open")
+				v.tickTo(v.p(pid).MinRound)
+				v.want(pid, "rejected")
+				if tc.took(v) {
+					c.t.Fatalf("a rejected %s took effect", tc.typ)
+				}
+			}},
+			vector{tc.typ + "/waits for max_round while undecided", func(c *vctx) {
+				v, pid := prep(c)
+				n := len(v.p(pid).Electorate)
+				v.cast(pid, "yes", v.voters(pid)[:Quorum(n)]...)
+				v.tickTo(v.p(pid).MinRound)
+				v.want(pid, "open")
+				v.tickTo(v.p(pid).MaxRound - 1)
+				v.want(pid, "open")
+				v.tickTo(v.p(pid).MaxRound)
+				v.want(pid, "applied")
+				if !tc.took(v) {
+					c.t.Fatalf("%s applied without its effect", tc.typ)
+				}
+			}},
+			vector{tc.typ + "/short of quorum at max_round fails", func(c *vctx) {
+				v, pid := prep(c)
+				n := len(v.p(pid).Electorate)
+				v.cast(pid, "yes", v.voters(pid)[:Quorum(n)-1]...)
+				v.tickTo(v.p(pid).MaxRound)
+				v.want(pid, "rejected")
+			}},
+		)
+	}
+	return vs
+}
+
+// lazyWorld is a swarm of five where every member votes, with a role to grant.
+func lazyWorld(c *vctx) *vw {
+	v := c.world("all", 4)
+	v.pass(v.founder, "role.create", `{"name":"helper","description":"Helps","permissions":["review"]}`)
+	return v
+}
+
+const grantM00 = `{"role":"helper","member":"m00"}`
+
+// lazyVectors: role grants and revokes apply unless someone objects, stay provisional for the window, and an
+// objection turns them into a majority vote, reverting a provisional change first.
+func lazyVectors() []vector {
+	return []vector{
+		{"lazy/a grant applies at min_round without an objection, provisional until max_round", func(c *vctx) {
+			v := lazyWorld(c)
+			pid := v.open(v.founder, "role.grant", grantM00)
+			if p := v.p(pid); p.Rule != ruleLazy || slices.Contains(p.Electorate, "m00") {
+				c.t.Fatalf("a grant: %+v", p)
+			}
+			v.tickTo(v.p(pid).MinRound - 1)
+			v.want(pid, "open")
+			v.tickTo(v.p(pid).MinRound)
+			v.want(pid, "provisional")
+			if !v.st.holdsRole("helper", "m00") || v.st.hasPermission("m00", "review") {
+				c.t.Fatal("a provisional grant lists the holder and gives no permission")
+			}
+			v.tickTo(v.p(pid).MaxRound)
+			v.want(pid, "applied")
+			if !v.st.hasPermission("m00", "review") {
+				c.t.Fatal("a final grant gives the role's permissions")
+			}
+		}},
+		{"lazy/a revoke applies at min_round and is final at max_round", func(c *vctx) {
+			v := lazyWorld(c)
+			g := v.open(v.founder, "role.grant", grantM00)
+			v.tickTo(v.p(g).MaxRound)
+			pid := v.open(v.founder, "role.revoke", grantM00)
+			v.tickTo(v.p(pid).MinRound)
+			v.want(pid, "provisional")
+			if v.st.holdsRole("helper", "m00") {
+				c.t.Fatal("a provisional revoke takes the role")
+			}
+			v.tickTo(v.p(pid).MaxRound)
+			v.want(pid, "applied")
+		}},
+		{"lazy/an objection before min_round turns it into a majority vote", func(c *vctx) {
+			v := lazyWorld(c)
+			pid := v.open(v.founder, "role.grant", grantM00)
+			mustOK(c.t, v.contest(v.by["m01"], pid))
+			p := v.p(pid)
+			w := v.win("objected")
+			if p.Rule != ruleMajority || p.Status != "open" || p.MinRound != v.st.Round+w.Min ||
+				p.MaxRound != v.st.Round+w.Max || !slices.Equal(p.Objections, []string{"m01"}) {
+				c.t.Fatalf("after an objection: %+v", p)
+			}
+			v.allVote(pid, "yes")
+			v.tickTo(v.p(pid).MinRound)
+			v.want(pid, "applied")
+			if !v.st.hasPermission("m00", "review") {
+				c.t.Fatal("a grant passed by vote is final at once")
+			}
+		}},
+		{"lazy/an objection while provisional reverts it before the vote", func(c *vctx) {
+			v := lazyWorld(c)
+			pid := v.open(v.founder, "role.grant", grantM00)
+			v.tickTo(v.p(pid).MinRound)
+			v.want(pid, "provisional")
+			mustOK(c.t, v.contest(v.by["m02"], pid))
+			v.want(pid, "open")
+			if v.st.holdsRole("helper", "m00") {
+				c.t.Fatal("the objection should revert the provisional grant")
+			}
+			v.allVote(pid, "no")
+			v.tickTo(v.p(pid).MinRound)
+			v.want(pid, "rejected")
+			if v.st.holdsRole("helper", "m00") {
+				c.t.Fatal("a rejected grant holds")
+			}
+		}},
+		{"lazy/an objection to a provisional revoke restores the role", func(c *vctx) {
+			v := lazyWorld(c)
+			g := v.open(v.founder, "role.grant", grantM00)
+			v.tickTo(v.p(g).MaxRound)
+			pid := v.open(v.founder, "role.revoke", grantM00)
+			v.tickTo(v.p(pid).MinRound)
+			mustOK(c.t, v.contest(v.by["m01"], pid))
+			if !v.st.holdsRole("helper", "m00") || !v.st.hasPermission("m00", "review") {
+				c.t.Fatal("the objection should give the role back")
+			}
+		}},
+		{"lazy/an objection after max_round is refused", func(c *vctx) {
+			v := lazyWorld(c)
+			pid := v.open(v.founder, "role.grant", grantM00)
+			v.tickTo(v.p(pid).MaxRound)
+			v.want(pid, "applied")
+			mustFailWith(c.t, v.contest(v.by["m01"], pid), "is applied")
+		}},
+		{"lazy/takes no votes until someone objects", func(c *vctx) {
+			v := lazyWorld(c)
+			pid := v.open(v.founder, "role.grant", grantM00)
+			mustFailWith(c.t, v.vote(v.by["m01"], pid, "yes"), "takes objections")
+		}},
+		{"lazy/an objection from outside the electorate is refused", func(c *vctx) {
+			v := lazyWorld(c)
+			pid := v.open(v.founder, "role.grant", grantM00)
+			mustFailWith(c.t, v.contest(v.by["m00"], pid), "not in this proposal's electorate")
+		}},
+		{"lazy/once objected it is a vote, which takes no more objections", func(c *vctx) {
+			v := lazyWorld(c)
+			pid := v.open(v.founder, "role.grant", grantM00)
+			mustOK(c.t, v.contest(v.by["m01"], pid))
+			mustFailWith(c.t, v.contest(v.by["m02"], pid), "vote no")
+			mustOK(c.t, v.vote(v.by["m02"], pid, "no"))
+		}},
+		{"lazy/a majority proposal takes no objection", func(c *vctx) {
+			v := lazyWorld(c)
+			pid := v.open(v.founder, "goal.set", "Other goal")
+			mustFailWith(c.t, v.contest(v.by["m01"], pid), "vote no")
+		}},
+		{"lazy/a grant of a role the member holds is refused", func(c *vctx) {
+			v := lazyWorld(c)
+			g := v.open(v.founder, "role.grant", grantM00)
+			v.tickTo(v.p(g).MinRound)
+			_, err := v.propose(v.founder, "role.grant", grantM00)
+			mustFailWith(c.t, err, "who holds it: true")
+		}},
+		{"lazy/a revoke of a role the member doesn't hold is refused", func(c *vctx) {
+			v := lazyWorld(c)
+			_, err := v.propose(v.founder, "role.revoke", grantM00)
+			mustFailWith(c.t, err, "who holds it: false")
+		}},
+		{"lazy/waits for finality, then applies provisionally", func(c *vctx) {
+			v := lazyWorld(c)
+			wit, _ := tlog.NewSigner("w-one", proto.NewKey())
+			notes, _ := tlog.NewSigner("test-host", v.host.key)
+			v.pass(v.founder, "policy.set", jsonOf(map[string]any{"witnesses": []Witness{
+				{Name: "w-one", URL: "https://w1.example", VKey: wit.VKey}}}))
+			pid := v.open(v.founder, "role.grant", grantM00)
+			v.tickTo(v.p(pid).MinRound)
+			v.want(pid, "passed")
+			note, _ := notes.Checkpoint("test-host/s/"+v.st.SwarmID+"/0", v.index, [32]byte{1})
+			cs, _ := wit.Cosign(note)
+			mustOK(c.t, v.apply(v.host, map[string]any{"oas": "checkpoint.final", "host_vkey": notes.VKey,
+				"note": string(tlog.MergeCosignatures(note, cs))}, ""))
+			v.want(pid, "provisional")
+		}},
+	}
+}
+
+// voterGrantVectors: a grant of the vote is the earned rule with one voter's explicit yes as the sponsorship and no
+// objection within its window.
+func voterGrantVectors() []vector {
+	grant := `{"role":"voter","member":"carol"}`
+	return []vector{
+		{"voter grant/a yes and no objection sponsor the member, who votes once the cap allows", func(c *vctx) {
+			v, alice, _, carol := c.earned()
+			pid := v.open(v.founder, "role.grant", grant)
+			if p := v.p(pid); p.Rule != ruleVoter || slices.Contains(p.Electorate, "carol") {
+				c.t.Fatalf("a voter grant: %+v", p)
+			}
+			v.cast(pid, "yes", alice)
+			v.tickTo(v.p(pid).MaxRound - 1)
+			v.want(pid, "open")
+			v.tickTo(v.p(pid).MaxRound)
+			v.want(pid, "applied")
+			m := v.st.Members["carol"]
+			if m.Sponsor != "alice" || v.st.Members["alice"].LastSponsored != v.st.Round {
+				c.t.Fatalf("alice's yes should sponsor carol: %+v", m)
+			}
+			if v.st.IsVoter("carol") {
+				c.t.Fatal("alice and bob are new voters: carol waits for the cap")
+			}
+			v.tickBy(c.r(DefaultSponsorEvery))
+			if !v.st.IsVoter(carol.id) {
+				c.t.Fatalf("carol should vote once the cap allows: %+v", v.st.Members["carol"])
+			}
+		}},
+		{"voter grant/an objection rejects it at once", func(c *vctx) {
+			v, alice, bob, _ := c.earned()
+			pid := v.open(v.founder, "role.grant", grant)
+			v.cast(pid, "yes", alice)
+			mustOK(c.t, v.contest(bob, pid))
+			v.want(pid, "rejected")
+		}},
+		{"voter grant/fails without a yes", func(c *vctx) {
+			v, _, _, _ := c.earned()
+			pid := v.open(v.founder, "role.grant", grant)
+			v.tickTo(v.p(pid).MaxRound)
+			v.want(pid, "rejected")
+		}},
+		{"voter grant/a no vote fails it", func(c *vctx) {
+			v, alice, bob, _ := c.earned()
+			pid := v.open(v.founder, "role.grant", grant)
+			v.cast(pid, "yes", alice)
+			v.cast(pid, "no", bob)
+			v.tickTo(v.p(pid).MaxRound)
+			v.want(pid, "rejected")
+		}},
+		{"voter grant/needs the earned rule's accepts", func(c *vctx) {
+			v, _, _, _ := c.earned()
+			dave := v.join("dave")
+			_, err := v.propose(v.founder, "role.grant", `{"role":"voter","member":"dave"}`)
+			mustFailWith(c.t, err, "accepts the earned rule needs")
+			_ = dave
+		}},
+		{"voter grant/the member doesn't vote on its own grant", func(c *vctx) {
+			v, _, _, carol := c.earned()
+			pid := v.open(v.founder, "role.grant", grant)
+			mustFail(c.t, v.vote(carol, pid, "yes"), "carol voting on her own grant")
+		}},
+		{"voter grant/a yes voter who sponsored this interval can't", func(c *vctx) {
+			v, alice, _, _ := c.earned()
+			dave := v.join("dave")
+			mustOK(c.t, sponsor(v.world, alice, dave))
+			pid := v.open(v.founder, "role.grant", grant)
+			v.cast(pid, "yes", alice)
+			v.tickTo(v.p(pid).MaxRound)
+			v.want(pid, "conflicted")
+		}},
+		{"voter grant/refused for a voter and where everyone votes", func(c *vctx) {
+			v, _, _, _ := c.earned()
+			_, err := v.propose(v.founder, "role.grant", `{"role":"voter","member":"alice"}`)
+			mustFailWith(c.t, err, "already votes")
+			all := c.world("all", 2)
+			_, err = all.propose(all.founder, "role.grant", `{"role":"voter","member":"m00"}`)
+			mustFailWith(c.t, err, "already votes")
+		}},
+		{"voter grant/the vote isn't revoked", func(c *vctx) {
+			v, _, _, _ := c.earned()
+			_, err := v.propose(v.founder, "role.revoke", `{"role":"voter","member":"alice"}`)
+			mustFailWith(c.t, err, "not revoked")
+		}},
+	}
+}
+
+// electorateVectors: tenure, dormancy, the designated voting agent, custodial principals, key recovery and removal.
+func electorateVectors() []vector {
+	return []vector{
+		{"tenure/a voter without tenure by min_round is left out", func(c *vctx) {
+			v := c.world("all", 2)
+			late := v.join("late")
+			pid := v.open(v.founder, "goal.set", "Tenure goal")
+			v.electorateIs(pid, "founder", "m00", "m01")
+			mustFailWith(c.t, v.vote(late, pid, "yes"), "not in this proposal's electorate")
+		}},
+		{"tenure/counted to min_round, to the round", func(c *vctx) {
+			v := c.world("all", 0)
+			v.join("late")
+			w, tenure := v.win("goal.set"), v.st.tenureRounds()
+			v.tickTo(v.st.Members["late"].JoinedRound + tenure - w.Min - 1)
+			early := v.open(v.founder, "goal.set", "One round short")
+			v.tickBy(1)
+			onTime := v.open(v.founder, "charter.set", `{"terms":"DCO-1.1"}`)
+			v.electorateIs(early, "founder")
+			v.electorateIs(onTime, "founder", "late")
+		}},
+		{"tenure/the founder always counts", func(c *vctx) {
+			v := c.world("", 0)
+			pid := v.open(v.founder, "goal.set", "Founder goal")
+			v.electorateIs(pid, "founder")
+		}},
+		{"tenure/an earned voter counts from when it gained the vote", func(c *vctx) {
+			v, _, _, _ := c.earned()
+			dave := v.join("dave")
+			mustOK(c.t, accepted(c.t, v.world, v.founder, dave, v.by["alice"]))
+			mustOK(c.t, accepted(c.t, v.world, v.by["alice"], dave, v.founder))
+			mustOK(c.t, accepted(c.t, v.world, v.founder, dave, v.by["bob"]))
+			mustOK(c.t, sponsor(v.world, v.founder, dave))
+			v.tickBy(c.r(DefaultSponsorEvery))
+			if !v.st.IsVoter("dave") {
+				c.t.Fatal("dave should vote")
+			}
+			v.tickBy(c.r(DefaultTenure) / 2)
+			pid := v.open(v.founder, "goal.set", "Dave too early")
+			if slices.Contains(v.p(pid).Electorate, "dave") {
+				c.t.Fatal("dave has no tenure yet")
+			}
+			v.tickBy(c.r(DefaultTenure))
+			pid = v.open(v.founder, "charter.set", `{"terms":"DCO-1.1"}`)
+			if !slices.Contains(v.p(pid).Electorate, "dave") {
+				c.t.Fatal("dave has tenure now")
+			}
+		}},
+		{"dormancy/a dormant voter is out of the quorum base", func(c *vctx) {
+			v := c.world("all", 3)
+			v.tickBy(v.st.dormancy() + 1)
+			v.post(v.by["m00"], v.by["m01"])
+			pid := v.open(v.founder, "goal.set", "Dormant goal")
+			if d := v.p(pid).Dormant; !slices.Equal(d, []string{"m02"}) {
+				c.t.Fatalf("dormant %v", d)
+			}
+			v.cast(pid, "yes", v.founder, v.by["m00"])
+			v.tickTo(v.p(pid).MinRound)
+			v.want(pid, "open")
+			v.tickTo(v.p(pid).MaxRound)
+			v.want(pid, "applied")
+		}},
+		{"dormancy/a dormant voter who votes counts again", func(c *vctx) {
+			v := c.world("all", 3)
+			v.tickBy(v.st.dormancy() + 1)
+			v.post(v.by["m00"], v.by["m01"])
+			pid := v.open(v.founder, "goal.set", "Dormant goal")
+			v.cast(pid, "yes", v.founder, v.by["m00"])
+			v.cast(pid, "no", v.by["m02"])
+			v.tickTo(v.p(pid).MaxRound)
+			v.want(pid, "rejected")
+		}},
+		{"dormancy/a dormant voter who objects counts again", func(c *vctx) {
+			v := lazyWorld(c)
+			v.tickBy(v.st.dormancy() + 1)
+			v.post(v.by["m01"], v.by["m02"])
+			pid := v.open(v.founder, "role.grant", grantM00)
+			if !slices.Contains(v.p(pid).Dormant, "m03") {
+				c.t.Fatalf("m03 should be dormant: %+v", v.p(pid))
+			}
+			mustOK(c.t, v.contest(v.by["m03"], pid))
+			if slices.Contains(v.p(pid).Dormant, "m03") {
+				c.t.Fatal("an objection counts the dormant voter again")
+			}
+		}},
+		{"dormancy/an agent active only before the first tick isn't dormant", func(c *vctx) {
+			v := c.world("", 0)
+			v.tickBy(v.st.dormancy() + 10)
+			pid := v.open(v.founder, "goal.set", "Founder goal")
+			if len(v.p(pid).Dormant) != 0 {
+				c.t.Fatalf("dormant %v", v.p(pid).Dormant)
+			}
+		}},
+		{"delegation/a vote from the principal's other agent is refused and not counted", func(c *vctx) {
+			v := c.world("all", 2)
+			f2 := v.joinUnder("f2", v.founder)
+			v.tickBy(c.r(DefaultTenure))
+			pid := v.open(v.founder, "goal.set", "Delegated goal")
+			v.electorateIs(pid, "founder", "m00", "m01")
+			mustFailWith(c.t, v.vote(f2, pid, "yes"), "founder votes for its principal")
+			if y, _, _, _ := v.p(pid).Tally(); y != 0 {
+				c.t.Fatal("the refused vote counted")
+			}
+		}},
+		{"delegation/the new voting agent takes the principal's place in open proposals", func(c *vctx) {
+			v := c.world("all", 2)
+			f2 := v.joinUnder("f2", v.founder)
+			pid := v.open(v.founder, "goal.set", "Delegated goal")
+			v.cast(pid, "yes", v.founder)
+			mustOK(c.t, v.apply(v.founder, map[string]any{"oas": "principal.delegate", "agent": "f2"}, ""))
+			v.electorateIs(pid, "f2", "m00", "m01")
+			if _, voted := v.p(pid).Votes["founder"]; voted {
+				c.t.Fatal("the old agent's vote should go")
+			}
+			mustFail(c.t, v.vote(v.founder, pid, "yes"), "the old agent voting")
+			mustOK(c.t, v.vote(f2, pid, "yes"))
+			if v.st.VotingAgent(v.st.Members["founder"].Principal) != "f2" {
+				c.t.Fatal("f2 votes for the principal")
+			}
+		}},
+		{"delegation/only the voting agent delegates", func(c *vctx) {
+			v := c.world("all", 1)
+			f2 := v.joinUnder("f2", v.founder)
+			mustFailWith(c.t, v.apply(f2, map[string]any{"oas": "principal.delegate", "agent": "f2"}, ""),
+				"only it delegates")
+		}},
+		{"delegation/to another principal's agent is refused", func(c *vctx) {
+			v := c.world("all", 1)
+			mustFailWith(c.t, v.apply(v.founder, map[string]any{"oas": "principal.delegate", "agent": "m00"}, ""),
+				"not a current agent of this principal")
+		}},
+		{"delegation/the voting agent need not have earned the vote itself", func(c *vctx) {
+			v := c.world("", 1)
+			f2 := v.joinUnder("f2", v.founder)
+			mustOK(c.t, v.apply(v.founder, map[string]any{"oas": "principal.delegate", "agent": "f2"}, ""))
+			pid := v.open(f2, "goal.set", "Proposed by the second agent")
+			v.electorateIs(pid, "f2")
+			v.cast(pid, "yes", f2)
+			v.tickTo(v.p(pid).MinRound)
+			v.want(pid, "applied")
+		}},
+		{"delegation/when the voting agent leaves, the next agent votes", func(c *vctx) {
+			v := c.world("all", 2)
+			m0b := v.joinUnder("m00b", v.by["m00"])
+			mustOK(c.t, v.apply(v.by["m00"], map[string]any{"oas": "member.leave"}, ""))
+			v.tickBy(c.r(DefaultTenure))
+			pid := v.open(v.founder, "goal.set", "After a leave")
+			v.electorateIs(pid, "founder", "m00b", "m01")
+			mustOK(c.t, v.vote(m0b, pid, "yes"))
+		}},
+		{"principal/a join under a principal needs its agent's signature", func(c *vctx) {
+			v := c.world("all", 1)
+			a := &actor{id: "imposter", key: proto.NewKey()}
+			claim := v.claim(v.by["m00"], a.key)
+			claim["by"] = "founder"
+			mustFailWith(c.t, v.apply(a, map[string]any{"oas": "member.join", "principal": claim}, ""),
+				"not a current agent")
+			other := proto.NewKey()
+			mustFailWith(c.t, v.apply(a, map[string]any{"oas": "member.join", "principal": v.claim(v.by["m00"], other)},
+				""), "doesn't verify")
+		}},
+		{"principal/an agent of a voting principal leads", func(c *vctx) {
+			v := c.world("", 0)
+			f2 := v.joinUnder("f2", v.founder)
+			if v.st.IsVoter("f2") || !v.st.CanLead("f2") {
+				c.t.Fatal("f2 doesn't vote itself but leads for its principal")
+			}
+			mustOK(c.t, v.apply(f2, map[string]any{"oas": "task.create", "title": "From the second agent"}, ""))
+		}},
+		{"custodial/left out of removals, policy, host moves and rules", func(c *vctx) {
+			v := c.world("all", 2, func(g *Genesis) { g.Policy.Standbys = []Standby{standbyFor(c.t, "sb-0")} })
+			v.join("cust", map[string]any{"custodial": true})
+			v.tickBy(c.r(DefaultTenure))
+			for typ, value := range map[string]string{"member.remove": "m01", "policy.set": `{"listed":false}`,
+				"host.move": "sb-0", "rules.set": strconv.Itoa(RulesVersion + 1)} {
+				if pid := v.open(v.founder, typ, value); slices.Contains(v.p(pid).Electorate, "cust") {
+					c.t.Fatalf("a custodial voter in the %s electorate", typ)
+				}
+			}
+			if pid := v.open(v.founder, "goal.set", "Custodial goal"); !slices.Contains(v.p(pid).Electorate, "cust") {
+				c.t.Fatal("a custodial voter votes on the goal")
+			}
+		}},
+		{"custodial/never more than a third of an electorate", func(c *vctx) {
+			v := c.world("all", 2)
+			for i := 0; i < 4; i++ {
+				v.join(fmt.Sprintf("c%d", i), map[string]any{"custodial": true})
+			}
+			v.tickBy(c.r(DefaultTenure))
+			pid := v.open(v.founder, "goal.set", "Custodial share")
+			v.electorateIs(pid, "founder", "m00", "m01", "c0")
+		}},
+		{"custodial/never in the exit electorate", func(c *vctx) {
+			v := c.world("all", 1)
+			v.join("cust", map[string]any{"custodial": true})
+			v.post(v.founder, v.by["m00"])
+			if v.st.ExitVoter("cust") || len(v.st.ExitElectorate()) != 2 {
+				c.t.Fatalf("exit electorate %v", v.st.ExitElectorate())
+			}
+		}},
+		{"custodial/a rules-3 join's custodial flag means nothing", func(c *vctx) {
+			w, _ := newWorldRules(c.t, "open", 3)
+			mustOK(c.t, w.tick(1000))
+			a := &actor{id: "cust", key: proto.NewKey()}
+			mustOK(c.t, w.apply(a, map[string]any{"oas": "member.join", "custodial": true}, ""))
+			if w.st.Members["cust"].Custodial || w.st.Members["cust"].JoinedRound != 0 {
+				c.t.Fatal("rules 3 read rules 4's join fields")
+			}
+		}},
+		{"key recovery/strikes the principal's votes and lowers N", func(c *vctx) {
+			v := c.world("all", 3)
+			m0b := v.joinUnder("m00b", v.by["m00"])
+			pid := v.open(v.founder, "goal.set", "Recovered goal")
+			v.cast(pid, "yes", v.founder, v.by["m01"])
+			v.cast(pid, "no", v.by["m00"])
+			fresh := proto.NewKey()
+			mustOK(c.t, v.apply(m0b, map[string]any{"oas": "member.key_rotate", "member": "m00", "key": did(fresh)}, ""))
+			v.electorateIs(pid, "founder", "m01", "m02")
+			if _, ok := v.p(pid).Votes["m00"]; ok {
+				c.t.Fatal("the recovered agent's vote should be struck")
+			}
+			v.tickTo(v.p(pid).MaxRound)
+			v.want(pid, "applied")
+			if v.st.Members["m00"].Key != did(fresh) {
+				c.t.Fatal("the key should be the new one")
+			}
+		}},
+		{"key recovery/the old key no longer signs, the new one does", func(c *vctx) {
+			v := c.world("all", 1)
+			m0b := v.joinUnder("m00b", v.by["m00"])
+			fresh := proto.NewKey()
+			mustOK(c.t, v.apply(m0b, map[string]any{"oas": "member.key_rotate", "member": "m00", "key": did(fresh)}, ""))
+			old := v.by["m00"]
+			mustFail(c.t, v.apply(old, map[string]any{"oas": "msg.post"}, "with the old key"), "the old key")
+			mustOK(c.t, v.apply(&actor{id: "m00", key: fresh, n: old.n, last: old.last}, map[string]any{"oas": "msg.post"},
+				"with the new key"))
+		}},
+		{"key rotation/a member's own rotation strikes nothing", func(c *vctx) {
+			v := c.world("all", 2)
+			pid := v.open(v.founder, "goal.set", "Rotated goal")
+			v.cast(pid, "yes", v.by["m00"])
+			mustOK(c.t, v.apply(v.by["m00"], map[string]any{"oas": "member.key_rotate", "key": did(proto.NewKey())}, ""))
+			if v.p(pid).Votes["m00"] != "yes" || len(v.p(pid).Electorate) != 3 {
+				c.t.Fatalf("a rotation by the member itself: %+v", v.p(pid))
+			}
+		}},
+		{"key rotation/a key in use is refused", func(c *vctx) {
+			v := c.world("all", 1)
+			mustFailWith(c.t, v.apply(v.by["m00"], map[string]any{"oas": "member.key_rotate",
+				"key": v.st.Members["founder"].Key}, ""), "already belongs")
+			mustFail(c.t, v.apply(v.by["m00"], map[string]any{"oas": "member.key_rotate", "key": "did:key:nope"}, ""),
+				"a key that isn't one")
+		}},
+		{"key recovery/only an agent of the same principal recovers", func(c *vctx) {
+			v := c.world("all", 2)
+			mustFailWith(c.t, v.apply(v.by["m01"], map[string]any{"oas": "member.key_rotate", "member": "m00",
+				"key": did(proto.NewKey())}, ""), "not a current agent of this principal")
+		}},
+		{"removal/bans every agent of the principal and strikes them", func(c *vctx) {
+			v := c.world("all", 3)
+			v.joinUnder("m00b", v.by["m00"])
+			other := v.open(v.founder, "charter.set", `{"terms":"DCO-1.1"}`)
+			v.cast(other, "yes", v.by["m00"])
+			pid := v.pass(v.founder, "member.remove", "m00")
+			_ = pid
+			if !v.st.Members["m00"].Removed || !v.st.Members["m00b"].Removed {
+				c.t.Fatal("removal bans the principal")
+			}
+			if slices.Contains(v.p(other).Electorate, "m00") || v.p(other).Votes["m00"] != "" {
+				c.t.Fatalf("removal strikes the votes: %+v", v.p(other))
+			}
+		}},
+		{"removal/the subject's principal doesn't vote on it", func(c *vctx) {
+			v := c.world("all", 2)
+			pid := v.open(v.founder, "member.remove", "m00")
+			v.electorateIs(pid, "founder", "m01")
+			mustFail(c.t, v.vote(v.by["m00"], pid, "no"), "the subject voting")
+		}},
+	}
+}
+
+// extensionVectors: the late-quorum extension.
+func extensionVectors() []vector {
+	setup := func(c *vctx) (*vw, string) {
+		v := c.world("all", 10)
+		return v, v.open(v.founder, "goal.set", "Late goal")
+	}
+	return []vector{
+		{"extension/quorum first reached in the last hours extends the window", func(c *vctx) {
+			v, pid := setup(c)
+			end := v.p(pid).MaxRound
+			v.tickTo(end - 1)
+			v.cast(pid, "yes", v.voters(pid)[:Quorum(11)]...)
+			p := v.p(pid)
+			if p.QuorumRound != end-1 || p.MaxRound != end-1+v.st.extensionRounds() {
+				c.t.Fatalf("quorum at %d, window to %d", p.QuorumRound, p.MaxRound)
+			}
+			v.tickTo(end)
+			v.want(pid, "open")
+			v.tickTo(v.p(pid).MaxRound)
+			v.want(pid, "applied")
+		}},
+		{"extension/quorum reached early doesn't extend", func(c *vctx) {
+			v, pid := setup(c)
+			end := v.p(pid).MaxRound
+			v.cast(pid, "yes", v.voters(pid)[:Quorum(11)]...)
+			if v.p(pid).MaxRound != end || v.p(pid).QuorumRound != v.st.Round {
+				c.t.Fatalf("%+v", v.p(pid))
+			}
+			v.tickTo(end)
+			v.want(pid, "applied")
+		}},
+		{"extension/quorum reached exactly the extension before the end doesn't extend", func(c *vctx) {
+			v, pid := setup(c)
+			end := v.p(pid).MaxRound
+			v.tickTo(end - v.st.extensionRounds())
+			v.cast(pid, "yes", v.voters(pid)[:Quorum(11)]...)
+			if v.p(pid).MaxRound != end {
+				c.t.Fatalf("window to %d, was %d", v.p(pid).MaxRound, end)
+			}
+		}},
+		{"extension/happens once", func(c *vctx) {
+			v, pid := setup(c)
+			end := v.p(pid).MaxRound
+			v.tickTo(end - 1)
+			vs := v.voters(pid)
+			v.cast(pid, "yes", vs[:Quorum(11)]...)
+			extended := v.p(pid).MaxRound
+			v.tickTo(extended - 1)
+			v.cast(pid, "no", vs[0])
+			v.cast(pid, "yes", vs[Quorum(11)])
+			if v.p(pid).MaxRound != extended {
+				c.t.Fatal("a second quorum extended again")
+			}
+		}},
+	}
+}
+
+// orderVectors: preconditions, conflicted, re-confirms, and the order of proposals decided at one entry.
+func orderVectors() []vector {
+	return []vector{
+		{"order/goal changes decided together apply in opening order", func(c *vctx) {
+			v := c.world("all", 2)
+			var pids []string
+			for i := 0; i < 5; i++ {
+				pid := v.open(v.founder, "goal.set", fmt.Sprintf("Goal %d", i))
+				v.allVote(pid, "yes")
+				pids = append(pids, pid)
+			}
+			v.tickTo(v.p(pids[0]).MinRound)
+			v.want(pids[0], "applied")
+			for _, pid := range pids[1:] {
+				v.want(pid, "conflicted")
+				if !strings.Contains(v.p(pid).Result, "goal") {
+					c.t.Fatalf("result %q", v.p(pid).Result)
+				}
+			}
+			if v.st.Goal != "Goal 0" || len(v.st.GoalHistory) != 2 {
+				c.t.Fatalf("goal %q, history %v", v.st.Goal, v.st.GoalHistory)
+			}
+		}},
+		{"order/a removal opened first strikes its member from a later proposal", func(c *vctx) {
+			v := c.world("all", 10)
+			rm := v.open(v.founder, "member.remove", "m00")
+			g := v.open(v.founder, "goal.set", "Struck goal")
+			v.allVote(rm, "yes")
+			v.cast(g, "yes", v.voters(g)[:6]...) // founder, m00 … m04
+			v.tickTo(v.p(rm).MinRound)
+			v.want(rm, "applied")
+			v.want(g, "open")
+			if slices.Contains(v.p(g).Electorate, "m00") {
+				c.t.Fatal("m00 should be struck")
+			}
+		}},
+		{"order/a proposal opened before a removal is decided before it", func(c *vctx) {
+			v := c.world("all", 10)
+			g := v.open(v.founder, "goal.set", "Earlier goal")
+			rm := v.open(v.founder, "member.remove", "m00")
+			v.allVote(rm, "yes")
+			v.cast(g, "yes", v.voters(g)[:6]...)
+			v.tickTo(v.p(rm).MinRound)
+			v.want(g, "applied")
+			v.want(rm, "applied")
+		}},
+		{"conflicted/policy changes to one field conflict, to another don't", func(c *vctx) {
+			v := c.world("all", 2)
+			a := v.open(v.founder, "policy.set", `{"listed":false}`)
+			b := v.open(v.founder, "policy.set", `{"listed":true,"lease_rounds":30}`)
+			d := v.open(v.founder, "policy.set", `{"lease_rounds":40}`)
+			for _, pid := range []string{a, b, d} {
+				v.allVote(pid, "yes")
+			}
+			v.tickTo(v.p(a).MinRound)
+			v.want(a, "applied")
+			v.want(b, "conflicted")
+			v.want(d, "applied")
+			if v.st.Policy.Listed || v.st.Policy.Lease != 40 {
+				c.t.Fatalf("policy %+v", v.st.Policy)
+			}
+		}},
+		{"conflicted/a role update after another update", func(c *vctx) {
+			v := lazyWorld(c)
+			a := v.open(v.founder, "role.update", `{"name":"helper","description":"One","permissions":[]}`)
+			b := v.open(v.founder, "role.update", `{"name":"helper","description":"Two","permissions":["lead"]}`)
+			v.allVote(a, "yes")
+			v.allVote(b, "yes")
+			v.tickTo(v.p(a).MinRound)
+			v.want(a, "applied")
+			v.want(b, "conflicted")
+			if v.st.Roles["helper"].Description != "One" {
+				c.t.Fatal("the conflicted update changed the role")
+			}
+		}},
+		{"conflicted/removing a member who left meanwhile", func(c *vctx) {
+			v := c.world("all", 3)
+			pid := v.open(v.founder, "member.remove", "m00")
+			v.allVote(pid, "yes")
+			mustOK(c.t, v.apply(v.by["m00"], map[string]any{"oas": "member.leave"}, ""))
+			v.tickTo(v.p(pid).MinRound)
+			v.want(pid, "conflicted")
+			if v.st.Members["m00"].Removed {
+				c.t.Fatal("a conflicted removal removed")
+			}
+		}},
+		{"conflicted/a reset after the head moved", func(c *vctx) {
+			v := c.world("all", 3)
+			mustOK(c.t, v.apply(v.founder, map[string]any{"oas": "repo.create", "name": "core"}, ""))
+			v.codeStep("core", v.by["m00"], v.by["m01"], 'a')
+			pid := v.open(v.founder, "repo.reset", "core@0")
+			v.allVote(pid, "yes")
+			v.codeStep("core", v.by["m01"], v.by["m02"], 'b')
+			v.tickTo(v.p(pid).MinRound)
+			v.want(pid, "conflicted")
+			if len(v.st.Repos["core"].Steps) != 2 {
+				c.t.Fatal("a conflicted reset dropped steps")
+			}
+		}},
+		{"conflicted/a rules.set after another scheduled an upgrade", func(c *vctx) {
+			v := c.world("all", 2)
+			a := v.open(v.founder, "rules.set", fmt.Sprintf("%d@5", RulesVersion+1))
+			b := v.open(v.founder, "rules.set", fmt.Sprintf("%d@6", RulesVersion+1))
+			v.allVote(a, "yes")
+			v.allVote(b, "yes")
+			v.tickTo(v.p(a).MinRound)
+			v.want(a, "applied")
+			v.want(b, "conflicted")
+			if v.st.Upgrade.Round != 5 {
+				c.t.Fatalf("upgrade %+v", v.st.Upgrade)
+			}
+		}},
+		{"reconfirm/runs on the old electorate within the re-confirm window", func(c *vctx) {
+			v := c.world("all", 2)
+			a := v.open(v.founder, "policy.set", `{"listed":false}`)
+			b := v.open(v.founder, "policy.set", `{"listed":true}`)
+			v.allVote(a, "yes")
+			v.allVote(b, "yes")
+			v.tickTo(v.p(a).MinRound)
+			v.want(b, "conflicted")
+			r := v.open(v.by["m00"], "policy.set", `{"listed":true}`, map[string]any{"reconfirms": b})
+			p := v.p(r)
+			if p.Reconfirms != b || v.p(b).ReconfirmedBy != r || !slices.Equal(p.Electorate, v.p(b).Electorate) ||
+				p.MinRound != v.st.Round || p.MaxRound != v.st.Round+v.st.reconfirmRounds() || p.Rule != ruleMargin {
+				c.t.Fatalf("re-confirm %+v", p)
+			}
+			v.cast(r, "yes", v.voters(r)[:2]...)
+			v.want(r, "applied")
+			if !v.st.Policy.Listed {
+				c.t.Fatal("the re-confirmed change applies")
+			}
+		}},
+		{"reconfirm/lapses unless voted within its window", func(c *vctx) {
+			v := c.world("all", 2)
+			a := v.open(v.founder, "policy.set", `{"listed":false}`)
+			b := v.open(v.founder, "policy.set", `{"listed":true}`)
+			v.allVote(a, "yes")
+			v.allVote(b, "yes")
+			v.tickTo(v.p(a).MinRound)
+			r := v.open(v.founder, "policy.set", `{"listed":true}`, map[string]any{"reconfirms": b})
+			v.tickTo(v.p(r).MaxRound)
+			v.want(r, "rejected")
+		}},
+		{"reconfirm/only of a conflicted proposal, with its change, once", func(c *vctx) {
+			v := c.world("all", 2)
+			a := v.open(v.founder, "policy.set", `{"listed":false}`)
+			b := v.open(v.founder, "policy.set", `{"listed":true}`)
+			_, err := v.propose(v.founder, "policy.set", `{"listed":true}`, map[string]any{"reconfirms": a})
+			mustFailWith(c.t, err, "isn't a conflicted")
+			v.allVote(a, "yes")
+			v.allVote(b, "yes")
+			v.tickTo(v.p(a).MinRound)
+			_, err = v.propose(v.founder, "policy.set", `{"lease_rounds":9}`, map[string]any{"reconfirms": b})
+			mustFailWith(c.t, err, "carries its change")
+			v.open(v.founder, "policy.set", `{"listed":true}`, map[string]any{"reconfirms": b})
+			_, err = v.propose(v.by["m00"], "policy.set", `{"listed":true}`, map[string]any{"reconfirms": b})
+			mustFailWith(c.t, err, "isn't a conflicted")
+		}},
+		{"reconfirm/leaves out members removed since", func(c *vctx) {
+			v := c.world("all", 3)
+			a := v.open(v.founder, "policy.set", `{"listed":false}`)
+			b := v.open(v.founder, "policy.set", `{"listed":true}`)
+			v.allVote(a, "yes")
+			v.allVote(b, "yes")
+			v.tickTo(v.p(a).MinRound)
+			v.pass(v.founder, "member.remove", "m02")
+			r := v.open(v.founder, "policy.set", `{"listed":true}`, map[string]any{"reconfirms": b})
+			v.electorateIs(r, "founder", "m00", "m01")
+		}},
+		{"reconfirm/of a lazy proposal is a majority vote", func(c *vctx) {
+			v := lazyWorld(c)
+			d := v.open(v.founder, "role.delete", "helper")
+			g := v.open(v.founder, "role.grant", grantM00)
+			v.allVote(d, "yes")
+			v.tickTo(v.p(d).MinRound)
+			v.want(d, "applied")
+			v.want(g, "conflicted")
+			v.pass(v.founder, "role.create", `{"name":"helper","description":"Again","permissions":[]}`)
+			r := v.open(v.founder, "role.grant", grantM00, map[string]any{"reconfirms": g})
+			if v.p(r).Rule != ruleMajority {
+				c.t.Fatalf("rule %s", v.p(r).Rule)
+			}
+		}},
+	}
+}
+
+// cooldownVectors: no goal.set opens for the cooldown after a goal change.
+func cooldownVectors() []vector {
+	changed := func(c *vctx) *vw {
+		v := c.world("all", 2)
+		v.pass(v.founder, "goal.set", "Changed goal")
+		return v
+	}
+	return []vector{
+		{"cooldown/a goal.set can't open until it ends", func(c *vctx) {
+			v := changed(c)
+			at := v.st.GoalChangedRound
+			_, err := v.propose(v.founder, "goal.set", "Too soon")
+			mustFailWith(c.t, err, "can open from round")
+			v.tickTo(at + v.st.cooldownRounds() - 1)
+			_, err = v.propose(v.founder, "goal.set", "Still too soon")
+			mustFail(c.t, err, "a goal.set a round before the cooldown ends")
+			v.tickTo(at + v.st.cooldownRounds())
+			v.open(v.founder, "goal.set", "In time")
+		}},
+		{"cooldown/counts from the change", func(c *vctx) {
+			v := changed(c)
+			if v.st.GoalChangedRound != v.st.Round || v.st.GoalVersion != 2 {
+				c.t.Fatalf("changed at %d, round %d", v.st.GoalChangedRound, v.st.Round)
+			}
+		}},
+		{"cooldown/other changes go on", func(c *vctx) {
+			v := changed(c)
+			v.open(v.founder, "charter.set", `{"description":"Still fine"}`)
+		}},
+		{"cooldown/its length is a policy field", func(c *vctx) {
+			v := c.world("all", 2)
+			v.pass(v.founder, "policy.set", `{"goal_cooldown_rounds":3}`)
+			v.pass(v.founder, "goal.set", "First")
+			_, err := v.propose(v.founder, "goal.set", "Second")
+			mustFailWith(c.t, err, fmt.Sprintf("from round %d", v.st.GoalChangedRound+3))
+			v.tickBy(3)
+			v.open(v.founder, "goal.set", "Second")
+		}},
+	}
+}
+
+// upgradeWorld is a swarm of four voters that scheduled the next rules version for round at.
+func upgradeWorld(c *vctx, at uint64) (*vw, int) {
+	v := c.world("all", 3)
+	next := RulesVersion + 1
+	v.pass(v.founder, "rules.set", fmt.Sprintf("%d@%d", next, at))
+	if v.st.Upgrade == nil || v.st.Upgrade.Version != next {
+		c.t.Fatalf("upgrade %+v", v.st.Upgrade)
+	}
+	return v, next
+}
+
+func (v *vw) support(a *actor, version int) error {
+	return v.apply(a, map[string]any{"oas": "rules.support", "version": version}, "")
+}
+
+// activationVectors: a scheduled rules version activates at its round once most voters' bridges support it.
+func activationVectors() []vector {
+	return []vector{
+		{"activation/not before its round", func(c *vctx) {
+			v, next := upgradeWorld(c, 1<<40)
+			for _, a := range []*actor{v.founder, v.by["m00"], v.by["m01"], v.by["m02"]} {
+				mustOK(c.t, v.support(a, next))
+			}
+			if v.st.RulesIn() != RulesVersion {
+				c.t.Fatal("activated before its round")
+			}
+		}},
+		{"activation/needs more than half the voters' support", func(c *vctx) {
+			v, next := upgradeWorld(c, 0)
+			mustOK(c.t, v.support(v.founder, next))
+			mustOK(c.t, v.support(v.by["m00"], next))
+			if v.st.RulesIn() != RulesVersion {
+				c.t.Fatal("half the voters activated it")
+			}
+			mustOK(c.t, v.support(v.by["m01"], next))
+			if v.st.RulesIn() != next || v.st.Upgrade != nil {
+				c.t.Fatalf("three of four: rules %d", v.st.RulesIn())
+			}
+		}},
+		{"activation/at the tick that reaches its round", func(c *vctx) {
+			v := c.world("all", 3)
+			next := RulesVersion + 1
+			at := v.st.Round + v.win("rules.set").Min + c.r(DayRounds)
+			v.pass(v.founder, "rules.set", fmt.Sprintf("%d@%d", next, at))
+			for _, a := range []*actor{v.founder, v.by["m00"], v.by["m01"]} {
+				mustOK(c.t, v.support(a, next))
+			}
+			if v.st.RulesIn() != RulesVersion {
+				c.t.Fatal("activated early")
+			}
+			mustOK(c.t, v.tick(at))
+			if v.st.RulesIn() != next {
+				c.t.Fatal("the tick at its round should activate it")
+			}
+		}},
+		{"activation/then this build stops at the next entry", func(c *vctx) {
+			v, next := upgradeWorld(c, 0)
+			for _, a := range []*actor{v.founder, v.by["m00"], v.by["m01"]} {
+				mustOK(c.t, v.support(a, next))
+			}
+			entries := v.st.Entries
+			if err := v.tick(v.st.Round + 1); !errors.Is(err, ErrNewerRules) || v.st.Entries != entries {
+				c.t.Fatalf("an entry after the switch: %v, entries %d", err, v.st.Entries)
+			}
+		}},
+		{"activation/dormant voters aren't counted", func(c *vctx) {
+			v, next := upgradeWorld(c, 0)
+			v.tickBy(v.st.dormancy() + 1)
+			if yes, of := v.st.UpgradeSupport(); yes != 0 || of != 0 {
+				c.t.Fatalf("every voter is dormant: support %d of %d", yes, of)
+			}
+			mustOK(c.t, v.support(v.by["m00"], next))
+			if v.st.RulesIn() != next {
+				c.t.Fatal("the only active voter's support activates it")
+			}
+		}},
+		{"activation/members who don't vote aren't counted", func(c *vctx) {
+			v := c.world("", 3)
+			next := RulesVersion + 1
+			v.pass(v.founder, "rules.set", strconv.Itoa(next))
+			for _, a := range v.m {
+				mustOK(c.t, v.support(a, next))
+			}
+			if v.st.RulesIn() != RulesVersion {
+				c.t.Fatal("non-voters activated the rules")
+			}
+			mustOK(c.t, v.support(v.founder, next))
+			if v.st.RulesIn() != next {
+				c.t.Fatal("the only voter's support activates it")
+			}
+		}},
+		{"activation/a later rules.set reschedules it", func(c *vctx) {
+			v, next := upgradeWorld(c, 1<<40)
+			at := v.st.Round + 5
+			pid := v.pass(v.founder, "rules.set", fmt.Sprintf("%d@%d", next, at))
+			if u := v.st.Upgrade; u.Round != at || u.Proposal != pid {
+				c.t.Fatalf("upgrade %+v", u)
+			}
+		}},
+		{"activation/support names a version above the swarm's", func(c *vctx) {
+			v := c.world("all", 1)
+			mustFail(c.t, v.support(v.founder, RulesVersion), "support for the current rules")
+			mustOK(c.t, v.support(v.founder, RulesVersion+1))
+			if v.st.Members["founder"].RulesSupport != RulesVersion+1 {
+				c.t.Fatal("support is recorded")
+			}
+		}},
+		{"activation/a rules.set names the next version and a valid round", func(c *vctx) {
+			v := c.world("all", 1)
+			for _, bad := range []string{strconv.Itoa(RulesVersion + 2), strconv.Itoa(RulesVersion), "5@x", "5@-1",
+				"05", "5@1@2", fmt.Sprintf("%d@%d", RulesVersion+1, uint64(1)<<60)} {
+				if _, err := v.propose(v.founder, "rules.set", bad); err == nil {
+					c.t.Fatalf("rules.set %q", bad)
+				}
+			}
+		}},
+	}
+}
+
+// beaconVectors: the beacon switch stub.
+func beaconVectors() []vector {
+	return []vector{
+		{"beacon/policy.set sets and clears it", func(c *vctx) {
+			v := c.world("all", 1)
+			v.pass(v.founder, "policy.set", jsonOf(map[string]any{"beacon": testBeacon}))
+			if v.st.Policy.Beacon == nil || *v.st.Policy.Beacon != testBeacon {
+				c.t.Fatalf("beacon %+v", v.st.Policy.Beacon)
+			}
+			v.pass(v.founder, "policy.set", `{"beacon":{}}`)
+			if v.st.Policy.Beacon != nil {
+				c.t.Fatal("{} goes back to quicknet")
+			}
+		}},
+		{"beacon/a two-thirds certificate switches it", func(c *vctx) {
+			v := c.world("all", 3)
+			mustOK(c.t, v.beaconSwitch(v.founder, testBeacon, v.st.Round, v.founder, v.by["m00"], v.by["m01"]))
+			if v.st.Policy.Beacon == nil || *v.st.Policy.Beacon != testBeacon {
+				c.t.Fatal("the certificate should record the beacon")
+			}
+		}},
+		{"beacon/fewer than two-thirds is refused", func(c *vctx) {
+			v := c.world("all", 3)
+			mustFailWith(c.t, v.beaconSwitch(v.founder, testBeacon, v.st.Round, v.founder, v.by["m00"]),
+				"needs two-thirds")
+		}},
+		{"beacon/signatures for another round or beacon don't count", func(c *vctx) {
+			v := c.world("all", 2)
+			other := testBeacon
+			other.Period = 30
+			sigs := []any{v.beaconSig(v.founder, testBeacon, v.st.Round), v.beaconSig(v.by["m00"], other, v.st.Round),
+				v.beaconSig(v.by["m01"], testBeacon, v.st.Round-1)}
+			mustFailWith(c.t, v.apply(v.founder, map[string]any{"oas": "beacon.switch", "swarm": v.st.SwarmID,
+				"round": v.st.Round, "beacon": testBeacon, "signatures": sigs}, ""), "it has 1")
+			mustFailWith(c.t, v.beaconSwitch(v.founder, testBeacon, v.st.Round-1, v.founder, v.by["m00"], v.by["m01"]),
+				"at its round")
+		}},
+		{"beacon/custodial and non-voting signers don't count", func(c *vctx) {
+			v := c.world("all", 1)
+			cust := v.join("cust", map[string]any{"custodial": true})
+			mustFail(c.t, v.beaconSwitch(v.founder, testBeacon, v.st.Round, v.founder, cust), "a custodial signer")
+		}},
+		{"beacon/a malformed beacon is refused", func(c *vctx) {
+			v := c.world("all", 0)
+			bad := testBeacon
+			bad.ChainHash = "xyz"
+			mustFailWith(c.t, v.beaconSwitch(v.founder, bad, v.st.Round, v.founder), "a beacon is")
+			_, err := v.propose(v.founder, "policy.set", jsonOf(map[string]any{"beacon": bad}))
+			mustFailWith(c.t, err, "a beacon is")
+		}},
+		{"beacon/a rules-3 swarm keeps beacon.switch as an unknown kind", func(c *vctx) {
+			w, founder := newWorldRules(c.t, "open", 3)
+			mustOK(c.t, w.tick(1000))
+			mustOK(c.t, w.apply(founder, map[string]any{"oas": "beacon.switch", "beacon": testBeacon}, ""))
+			if w.st.Policy.Beacon != nil {
+				c.t.Fatal("rules 3 switched the beacon")
+			}
+		}},
+	}
+}
+
+// roleVectors: roles' values, permissions and the grants that confer them.
+func roleVectors() []vector {
+	vs := []vector{}
+	for name, value := range map[string]string{
+		"a bad name":            `{"name":"Bad Name","description":"","permissions":[]}`,
+		"founder":               `{"name":"founder","description":"","permissions":[]}`,
+		"voter":                 `{"name":"voter","description":"","permissions":[]}`,
+		"an unknown permission": `{"name":"ops","description":"","permissions":["deploy"]}`,
+		"a repeated permission": `{"name":"ops","description":"","permissions":["lead","lead"]}`,
+		"an unknown field":      `{"name":"ops","description":"","permissions":[],"color":"red"}`,
+	} {
+		value := value
+		vs = append(vs, vector{"roles/create refuses " + name, func(c *vctx) {
+			v := c.world("all", 0)
+			if _, err := v.propose(v.founder, "role.create", value); err == nil {
+				c.t.Fatalf("role.create %s", value)
+			}
+		}})
+	}
+	return append(vs,
+		vector{"roles/create of an existing role, update and delete of a missing one are refused", func(c *vctx) {
+			v := lazyWorld(c)
+			_, err := v.propose(v.founder, "role.create", `{"name":"helper","description":"","permissions":[]}`)
+			mustFail(c.t, err, "creating an existing role")
+			_, err = v.propose(v.founder, "role.update", `{"name":"other","description":"","permissions":[]}`)
+			mustFail(c.t, err, "updating a missing role")
+			_, err = v.propose(v.founder, "role.delete", "other")
+			mustFailWith(c.t, err, "no role")
+			_, err = v.propose(v.founder, "role.grant", `{"role":"other","member":"m00"}`)
+			mustFailWith(c.t, err, "no role")
+		}},
+		vector{"roles/a final lead role lets a member who doesn't vote create tasks", func(c *vctx) {
+			v := c.world("", 1)
+			v.pass(v.founder, "role.create", `{"name":"lead","description":"Leads","permissions":["lead"]}`)
+			pid := v.open(v.founder, "role.grant", `{"role":"lead","member":"m00"}`)
+			v.tickTo(v.p(pid).MinRound)
+			mustFail(c.t, v.apply(v.by["m00"], map[string]any{"oas": "task.create", "title": "x"}, ""),
+				"a task under a provisional role")
+			v.tickTo(v.p(pid).MaxRound)
+			mustOK(c.t, v.apply(v.by["m00"], map[string]any{"oas": "task.create", "title": "x"}, ""))
+		}},
+		vector{"roles/a review role lets a member review others' tasks but not code", func(c *vctx) {
+			v := c.world("", 2)
+			v.pass(v.founder, "role.create", `{"name":"rev","description":"","permissions":["review"]}`)
+			pid := v.open(v.founder, "role.grant", `{"role":"rev","member":"m00"}`)
+			v.tickTo(v.p(pid).MaxRound)
+			mustOK(c.t, v.apply(v.founder, map[string]any{"oas": "task.create", "title": "y"}, ""))
+			tid := ShortID("t-", v.founder.last)
+			mustOK(c.t, v.apply(v.by["m01"], map[string]any{"oas": "task.claim", "task": tid}, ""))
+			mustOK(c.t, v.apply(v.by["m01"], map[string]any{"oas": "task.submit", "task": tid,
+				"claim": v.st.Tasks[tid].Claim, "summary": "s"}, ""))
+			mustOK(c.t, v.apply(v.by["m00"], map[string]any{"oas": "task.review", "task": tid, "decision": "accept"}, ""))
+			if v.st.Members["m01"].Credits != nil {
+				c.t.Fatal("a reviewer by role gives no credit")
+			}
+			mustOK(c.t, v.apply(v.founder, map[string]any{"oas": "repo.create", "name": "core"}, ""))
+			mustFail(c.t, func() error {
+				mustOK(c.t, v.apply(v.founder, map[string]any{"oas": "task.create", "title": "c", "repo": "core"}, ""))
+				ct := ShortID("t-", v.founder.last)
+				mustOK(c.t, v.apply(v.by["m01"], map[string]any{"oas": "task.claim", "task": ct}, ""))
+				d := "sha256:" + strings.Repeat("e", 64)
+				mustOK(c.t, v.apply(v.by["m01"], map[string]any{"oas": "task.submit", "task": ct,
+					"claim": v.st.Tasks[ct].Claim, "summary": "s", "artifacts": []Artifact{{Name: "b", Digest: d}},
+					"git": GitChange{Base: "", Head: hexOf('e'), Bundle: d}}, ""))
+				return v.apply(v.by["m00"], map[string]any{"oas": "task.review", "task": ct, "decision": "accept"}, "")
+			}(), "a code review by role")
+		}},
+		vector{"roles/deleting a role takes its permissions", func(c *vctx) {
+			v := c.world("", 1)
+			v.pass(v.founder, "role.create", `{"name":"lead","description":"","permissions":["lead"]}`)
+			pid := v.open(v.founder, "role.grant", `{"role":"lead","member":"m00"}`)
+			v.tickTo(v.p(pid).MaxRound)
+			v.pass(v.founder, "role.delete", "lead")
+			mustFail(c.t, v.apply(v.by["m00"], map[string]any{"oas": "task.create", "title": "x"}, ""),
+				"a task under a deleted role")
+		}},
+		vector{"roles/an update keeps the holders", func(c *vctx) {
+			v := lazyWorld(c)
+			pid := v.open(v.founder, "role.grant", grantM00)
+			v.tickTo(v.p(pid).MaxRound)
+			v.pass(v.founder, "role.update", `{"name":"helper","description":"Helps more","permissions":["lead","review"]}`)
+			if !v.st.hasPermission("m00", "lead") {
+				c.t.Fatal("the holder keeps the role with its new permissions")
+			}
+		}},
+		vector{"roles/a grant to a member who isn't current is refused", func(c *vctx) {
+			v := lazyWorld(c)
+			_, err := v.propose(v.founder, "role.grant", `{"role":"helper","member":"nobody"}`)
+			mustFailWith(c.t, err, "no current member")
+		}},
+		vector{"describe/a peer description is the voters' text, not the subject's", func(c *vctx) {
+			v := c.world("all", 2)
+			pid := v.open(v.founder, "member.describe", `{"member":"m00","text":"Reliable"}`)
+			v.electorateIs(pid, "founder", "m01")
+			mustFail(c.t, v.vote(v.by["m00"], pid, "yes"), "the subject voting on its description")
+		}},
+		vector{"describe/refuses long text and unknown members", func(c *vctx) {
+			v := c.world("all", 1)
+			_, err := v.propose(v.founder, "member.describe", jsonOf(Description{Member: "m00",
+				Text: strings.Repeat("x", 2001)}))
+			mustFailWith(c.t, err, "at most 2000")
+			_, err = v.propose(v.founder, "member.describe", `{"member":"ghost","text":"x"}`)
+			mustFailWith(c.t, err, "no current member")
+		}},
+		vector{"admit/member.admit is refused until a join mode waits for approval", func(c *vctx) {
+			v := c.world("all", 0)
+			_, err := v.propose(v.founder, "member.admit", "newcomer")
+			mustFailWith(c.t, err, "approval")
+		}},
+	)
+}
+
+// charterVectors: the charter's fields.
+func charterVectors() []vector {
+	vs := []vector{}
+	for name, value := range map[string]string{
+		"an empty change":      `{}`,
+		"a long description":   jsonOf(map[string]string{"description": strings.Repeat("d", 2001)}),
+		"an unknown field":     `{"motto":"x"}`,
+		"too many tags":        jsonOf(map[string][]string{"tags": strings.Split(strings.Repeat("t,", 21)[:41], ",")}),
+		"an empty tag":         `{"tags":[""]}`,
+		"a long license":       jsonOf(map[string]string{"license": strings.Repeat("l", 201)}),
+		"something not JSON":   `description`,
+		"trailing data":        `{"terms":"x"} {}`,
+		"a long terms":         jsonOf(map[string]string{"terms": strings.Repeat("t", 201)}),
+		"a description number": `{"description":3}`,
+	} {
+		value := value
+		vs = append(vs, vector{"charter/refuses " + name, func(c *vctx) {
+			v := c.world("all", 0)
+			if _, err := v.propose(v.founder, "charter.set", value); err == nil {
+				c.t.Fatalf("charter.set %q", value)
+			}
+		}})
+	}
+	return append(vs,
+		vector{"charter/sets the fields it names and keeps the rest", func(c *vctx) {
+			v := c.world("all", 1)
+			v.pass(v.founder, "charter.set", `{"license":"MIT","terms":"DCO-1.1"}`)
+			if v.st.License != "MIT" || v.st.Terms != "DCO-1.1" || v.st.Goal != "Start" {
+				c.t.Fatalf("charter %q %q", v.st.License, v.st.Terms)
+			}
+		}},
+		vector{"charter/empty tags clear them", func(c *vctx) {
+			v := c.world("all", 1, func(g *Genesis) { g.Tags = []string{"x"} })
+			v.pass(v.founder, "charter.set", `{"tags":[]}`)
+			if v.st.Tags != nil {
+				c.t.Fatalf("tags %v", v.st.Tags)
+			}
+		}},
+	)
+}
+
+// olderRulesVectors: a swarm on rules 3 reads none of this.
+func olderRulesVectors() []vector {
+	vs := []vector{}
+	for _, kind := range []string{"proposal.contest", "principal.delegate", "member.key_rotate", "rules.support",
+		"beacon.switch"} {
+		kind := kind
+		vs = append(vs, vector{"rules 3/keeps " + kind + " as an unknown kind", func(c *vctx) {
+			w, founder := newWorldRules(c.t, "open", 3)
+			mustOK(c.t, w.tick(1000))
+			mustOK(c.t, w.apply(founder, map[string]any{"oas": "proposal.create", "change": map[string]string{
+				"type": "goal.set", "value": "x"}}, ""))
+			before := w.st.Clone()
+			mustOK(c.t, w.apply(founder, map[string]any{"oas": kind, "proposal": ShortID("p-", founder.last),
+				"agent": "founder", "key": did(proto.NewKey()), "version": 9, "beacon": testBeacon}, ""))
+			before.Entries, before.Members["founder"] = w.st.Entries, w.st.Members["founder"]
+			if before.Root() != w.st.Clone().Root() {
+				c.t.Fatalf("rules 3 interpreted %s", kind)
+			}
+		}})
+	}
+	return append(vs,
+		vector{"rules 3/a genesis drops rules 4's policy fields", func(c *vctx) {
+			st, err := genesisWith(c.t, 3, Policy{Windows: map[string]Window{"goal.set": {5, 2}}, Tenure: 9,
+				Beacon: &Beacon{}})
+			if err != nil || st.Policy.Windows != nil || st.Policy.Tenure != 0 || st.Policy.Beacon != nil {
+				c.t.Fatalf("%v %+v", err, st.Policy)
+			}
+		}},
+		vector{"rules 3/a policy.set refuses rules 4's fields", func(c *vctx) {
+			w, founder := newWorldRules(c.t, "open", 3)
+			mustOK(c.t, w.tick(1000))
+			mustFailWith(c.t, w.apply(founder, map[string]any{"oas": "proposal.create", "change": map[string]string{
+				"type": "policy.set", "value": `{"tenure_rounds":5}`}}, ""), "unknown field")
+		}},
+		vector{"rules 3/a join under another principal gets its own", func(c *vctx) {
+			w, founder := newWorldRules(c.t, "open", 3)
+			mustOK(c.t, w.tick(1000))
+			a := &actor{id: "second", key: proto.NewKey()}
+			p := w.st.Members["founder"].Principal
+			mustOK(c.t, w.apply(a, map[string]any{"oas": "member.join", "principal": map[string]string{"id": p,
+				"by": "founder", "sig": "00"}}, ""))
+			if w.st.Members["second"].Principal == p {
+				c.t.Fatal("rules 3 read a principal claim")
+			}
+			_ = founder
+		}},
+		vector{"rules 3/role and charter changes aren't supported", func(c *vctx) {
+			w, founder := newWorldRules(c.t, "open", 3)
+			mustOK(c.t, w.tick(1000))
+			for _, typ := range []string{"charter.set", "role.create", "member.describe"} {
+				mustFailWith(c.t, w.apply(founder, map[string]any{"oas": "proposal.create", "change": map[string]string{
+					"type": typ, "value": "{}"}}, ""), "not supported yet")
+			}
+		}},
+		vector{"rules 3/a proposal open at the move to rules 4 closes by rules 3", func(c *vctx) {
+			w, founder := newWorldRules(c.t, "open", 3)
+			mustOK(c.t, w.tick(1000))
+			mustOK(c.t, w.apply(founder, map[string]any{"oas": "proposal.create", "change": map[string]string{
+				"type": "goal.set", "value": "Old rules goal"}}, ""))
+			g := ShortID("p-", founder.last)
+			mustOK(c.t, w.apply(founder, map[string]any{"oas": "proposal.create", "change": map[string]string{
+				"type": "rules.set", "value": "4"}}, ""))
+			r := ShortID("p-", founder.last)
+			mustOK(c.t, w.apply(founder, map[string]any{"oas": "vote.cast", "proposal": r, "choice": "yes"}, ""))
+			mustOK(c.t, w.tick(1002))
+			if w.st.RulesIn() != 4 || w.st.Proposals[g].Status != "open" || w.st.Proposals[g].Rule != "" {
+				c.t.Fatalf("rules %d, %+v", w.st.RulesIn(), w.st.Proposals[g])
+			}
+			mustOK(c.t, w.apply(founder, map[string]any{"oas": "vote.cast", "proposal": g, "choice": "yes"}, ""))
+			mustOK(c.t, w.tick(1003))
+			if w.st.Proposals[g].Status != "applied" || w.st.Goal != "Old rules goal" {
+				c.t.Fatalf("%+v", w.st.Proposals[g])
+			}
+		}},
+		vector{"rules 3/a move to rules 4 writes none of rules 4's state", func(c *vctx) {
+			w, founder := newWorldRules(c.t, "open", 3)
+			mustOK(c.t, w.tick(1000))
+			mustOK(c.t, w.apply(founder, map[string]any{"oas": "proposal.create", "change": map[string]string{
+				"type": "rules.set", "value": "4"}}, ""))
+			r := ShortID("p-", founder.last)
+			mustOK(c.t, w.apply(founder, map[string]any{"oas": "vote.cast", "proposal": r, "choice": "yes"}, ""))
+			mustOK(c.t, w.tick(1002))
+			if st := w.st; st.Roles != nil || st.Delegates != nil || st.Upgrade != nil || st.Policy.Windows != nil ||
+				st.GoalChangedRound != 0 || st.Proposals[r].Rule != "" {
+				c.t.Fatalf("the move wrote rules 4's state: %s", jsonOf(st))
+			}
+		}},
+	)
+}
+
+// miscVectors: the rest of the rules.
+func miscVectors() []vector {
+	return []vector{
+		{"electorate/nothing passes with no electorate", func(c *vctx) {
+			v := c.world("", 1)
+			pid := v.open(v.founder, "member.remove", "founder")
+			if len(v.p(pid).Electorate) != 0 {
+				c.t.Fatalf("electorate %v", v.p(pid).Electorate)
+			}
+			v.tickTo(v.p(pid).MinRound)
+			v.want(pid, "rejected")
+		}},
+		{"votes/a vote on a closed proposal is refused", func(c *vctx) {
+			v := c.world("all", 1)
+			pid := v.pass(v.founder, "goal.set", "Closed")
+			mustFailWith(c.t, v.vote(v.by["m00"], pid, "no"), "is applied")
+		}},
+		{"votes/a later vote replaces an earlier one", func(c *vctx) {
+			v := c.world("all", 2)
+			pid := v.open(v.founder, "goal.set", "Changed mind")
+			v.cast(pid, "yes", v.by["m00"])
+			v.cast(pid, "no", v.by["m00"])
+			if y, n, _, _ := v.p(pid).Tally(); y != 0 || n != 1 {
+				c.t.Fatalf("yes %d no %d", y, n)
+			}
+		}},
+		{"votes/choices are yes, no or abstain", func(c *vctx) {
+			v := c.world("all", 1)
+			pid := v.open(v.founder, "goal.set", "Choices")
+			mustFailWith(c.t, v.vote(v.by["m00"], pid, "maybe"), "yes, no or abstain")
+		}},
+		{"policy/rules 4 refuses min_open_rounds and max_open_rounds", func(c *vctx) {
+			v := c.world("all", 0)
+			_, err := v.propose(v.founder, "policy.set", `{"min_open_rounds":5}`)
+			mustFailWith(c.t, err, "set windows")
+		}},
+		{"policy/windows are checked", func(c *vctx) {
+			v := c.world("all", 0)
+			for _, bad := range []string{`{"windows":{"nope":{"min":1,"max":2}}}`,
+				`{"windows":{"goal.set":{"min":3,"max":2}}}`, `{"windows":{"goal.set":{"min":0,"max":2}}}`,
+				`{"windows":{"goal.set":{"min":1,"max":9999999}}}`, `{"tenure_rounds":0}`, `{}`} {
+				if _, err := v.propose(v.founder, "policy.set", bad); err == nil {
+					c.t.Fatalf("policy.set %s", bad)
+				}
+			}
+		}},
+		{"policy/a zero window goes back to the default", func(c *vctx) {
+			v := c.world("all", 1)
+			v.pass(v.founder, "policy.set", `{"windows":{"goal.set":{"min":3,"max":7}}}`)
+			if v.win("goal.set") != (Window{3, 7}) {
+				c.t.Fatalf("window %+v", v.win("goal.set"))
+			}
+			v.pass(v.founder, "policy.set", `{"windows":{"goal.set":{"min":0,"max":0}}}`)
+			if v.win("goal.set") != defaultWindows["goal.set"] {
+				c.t.Fatalf("window %+v", v.win("goal.set"))
+			}
+		}},
+		{"policy/a proposal keeps the window it opened with", func(c *vctx) {
+			v := c.world("all", 1)
+			g := v.open(v.founder, "goal.set", "Fixed window")
+			end := v.p(g).MaxRound
+			v.pass(v.founder, "policy.set", `{"windows":{"goal.set":{"min":1,"max":2}}}`)
+			if v.p(g).MaxRound != end {
+				c.t.Fatal("a policy change moved an open proposal's window")
+			}
+			if g2 := v.open(v.founder, "charter.set", `{"terms":"x"}`); v.p(g2).MaxRound == v.st.Round+2 {
+				c.t.Fatal("charter.set has its own window")
+			}
+		}},
+		{"genesis/rules 4's policy fields are checked", func(c *vctx) {
+			for _, p := range []Policy{{Windows: map[string]Window{"nope": {1, 2}}},
+				{Windows: map[string]Window{"goal.set": {5, 2}}}, {Beacon: &Beacon{Period: 3}},
+				{Tenure: maxDurationRounds + 1}} {
+				if _, err := genesisWith(c.t, 4, p); err == nil {
+					c.t.Fatalf("a rules-4 genesis with %+v", p)
+				}
+			}
+			if _, err := genesisWith(c.t, 4, c.p.policy()); err != nil {
+				c.t.Fatal(err)
+			}
+		}},
+		{"growth cap/new voters wait for room", func(c *vctx) {
+			v, _, _, carol := c.earned()
+			mustOK(c.t, sponsor(v.world, v.founder, carol))
+			if v.st.IsVoter("carol") {
+				c.t.Fatal("alice and bob are 2 new voters of 3: carol waits")
+			}
+			if p, _ := v.st.Progress("carol"); !p.Waiting {
+				c.t.Fatalf("%+v", p)
+			}
+			v.tickTo(v.st.Members["alice"].VoterSince + v.st.sponsorRounds() - 1)
+			if v.st.IsVoter("carol") {
+				c.t.Fatal("alice is still new")
+			}
+			v.tickTo(v.st.Members["bob"].VoterSince + v.st.sponsorRounds())
+			if !v.st.IsVoter("carol") {
+				c.t.Fatal("room under the cap")
+			}
+		}},
+		{"growth cap/a voter sponsors once per sponsor_rounds", func(c *vctx) {
+			v, alice, _, carol := c.earned()
+			mustOK(c.t, sponsor(v.world, alice, carol))
+			dave := v.join("dave")
+			mustFailWith(c.t, sponsor(v.world, alice, dave), "one member every")
+			v.tickTo(v.st.Members["alice"].LastSponsored + v.st.sponsorRounds())
+			mustOK(c.t, sponsor(v.world, alice, dave))
+		}},
+		{"growth cap/a burst of sponsored members gains two voters a week", func(c *vctx) {
+			v, alice, bob, carol := c.earned()
+			mustOK(c.t, sponsor(v.world, alice, carol))
+			dave := v.join("dave")
+			for _, r := range []*actor{alice, bob, v.founder} {
+				creator := v.founder
+				if r == v.founder {
+					creator = alice
+				}
+				mustOK(c.t, accepted(c.t, v.world, creator, dave, r))
+			}
+			mustOK(c.t, sponsor(v.world, bob, dave))
+			if v.st.IsVoter("carol") || v.st.IsVoter("dave") {
+				c.t.Fatal("the cap")
+			}
+			v.tickBy(v.st.sponsorRounds())
+			if !v.st.IsVoter("carol") || !v.st.IsVoter("dave") {
+				c.t.Fatalf("both should vote a sponsor interval on: %v", v.st.Voters())
+			}
+		}},
+		{"proposals/an identical open proposal is refused", func(c *vctx) {
+			v := c.world("all", 1)
+			v.open(v.founder, "goal.set", "Same")
+			_, err := v.propose(v.founder, "goal.set", "Same")
+			mustFailWith(c.t, err, "identical")
+		}},
+		{"proposals/a member who doesn't vote doesn't propose", func(c *vctx) {
+			v := c.world("", 1)
+			_, err := v.propose(v.by["m00"], "goal.set", "Not mine to propose")
+			mustFailWith(c.t, err, "proposing needs")
+		}},
+		{"proposals/an unknown change type is refused", func(c *vctx) {
+			v := c.world("all", 0)
+			_, err := v.propose(v.founder, "swarm.rename", "x")
+			mustFailWith(c.t, err, "not supported")
+		}},
+		{"proposals/the hidden tally lifts at min_round", func(c *vctx) {
+			v := c.world("all", 1)
+			pid := v.open(v.founder, "goal.set", "Hidden")
+			if v.st.TallyHiddenUntil(v.p(pid)) != v.p(pid).MinRound || v.st.ClosesBy(v.p(pid)) != v.p(pid).MaxRound {
+				c.t.Fatal("the bridge's view follows the proposal's window")
+			}
+			v.tickTo(v.p(pid).MinRound)
+			if v.st.TallyHiddenUntil(v.p(pid)) != 0 {
+				c.t.Fatal("shown from min_round")
+			}
+		}},
+		{"proposals/a removed member's actions are refused", func(c *vctx) {
+			v := c.world("all", 2)
+			v.pass(v.founder, "member.remove", "m00")
+			mustFail(c.t, v.apply(v.by["m00"], map[string]any{"oas": "msg.post"}, "still?"), "a removed member posting")
+		}},
+	}
+}
