@@ -268,3 +268,81 @@ func TestRelayCatchesACensoringHost(t *testing.T) {
 		}
 	}
 }
+
+// TestFullRelayIsLikeAnUnreachableOne has the host censor a member whose swarm's relay either can't be reached or is
+// full, its mailbox filled from fresh keys as anyone can. Her bridge treats both alike: the send fails saying the relay
+// didn't take it, nothing stays pending, no bridge raises an alarm or leaves the host, and once the host relents her
+// next message is logged.
+func TestFullRelayIsLikeAnUnreachableOne(t *testing.T) {
+	for _, full := range []bool{false, true} {
+		t.Run(map[bool]string{false: "unreachable", true: "full"}[full], func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			drandURL := fakeDrand(t)
+			r := startHostConfig(t, host.Config{Dir: t.TempDir(), Name: "test-host", Key: proto.NewKey(),
+				DrandURL: drandURL, AllowCreate: true, TickEvery: 200 * time.Millisecond})
+			goWait(t, ctx, func(ctx context.Context) { r.h.Run(ctx) })
+			rl, err := relay.Open(t.TempDir(), "relay-1", drandURL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rl.MaxSwarmEntries = 3
+			relaySrv := httptest.NewServer(rl.Handler())
+			t.Cleanup(relaySrv.Close)
+			if !full {
+				relaySrv.Close()
+			}
+			founder := proto.NewKey()
+			swarmURL, id := createSwarmPolicy(t, r, founder, state.Policy{Listed: true, MinOpen: 1, MaxOpen: 6000,
+				Relay: &state.Relay{Name: rl.Name(), URL: relaySrv.URL, VKey: rl.VKey()}})
+			if full {
+				for i := range 3 {
+					m, _ := proto.NewMessage(id, map[string]any{"oas": "msg.post"}, fmt.Sprint("filler ", i))
+					if err := proto.Sign(&m, proto.Meta{Swarm: id, Author: "stranger", N: 1}, proto.NewKey()); err != nil {
+						t.Fatal(err)
+					}
+					if _, err := rl.Post(ctx, id, m); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			cut, cutURL := censor(t, r.url)
+			fb := member(t, swarmURL, id, "founder", founder, r.url, "")
+			alice := joined(t, ctx, cutURL+"/s/integrity", id, "alice", r.url, t.TempDir())
+			for _, b := range []*bridge.Bridge{fb, alice} {
+				b.RelayEvery, b.RelayAfter = 300*time.Millisecond, 3*time.Second
+				goWait(t, ctx, func(ctx context.Context) { b.Follow(ctx) })
+			}
+			cut.Store(true)
+			_, err = alice.Send(ctx, map[string]any{"oas": "msg.post"}, "can anyone hear me?", nil, "")
+			if err == nil || !strings.Contains(err.Error(), "the relay didn't take it either") {
+				t.Fatalf("a message neither the host nor the relay takes should fail its send: %v", err)
+			}
+			if full && !strings.Contains(err.Error(), "507") {
+				t.Fatalf("the send should say the relay is full: %v", err)
+			}
+			time.Sleep(2 * time.Second) // several relay reads, and host ticks
+			for _, b := range []*bridge.Bridge{fb, alice} {
+				if a := alarms(b); len(a) != 0 {
+					t.Fatalf("%s raised alarms: %v", b.Agent(), a)
+				}
+				if rs, _ := b.Status()["relay"].(map[string]any); rs["your_pending_entry"] != nil {
+					t.Fatalf("%s holds a message pending on a relay that didn't take it: %v", b.Agent(), rs)
+				}
+			}
+			cut.Store(false)
+			if _, err := alice.Send(ctx, map[string]any{"oas": "msg.post"}, "back again", nil, ""); err != nil {
+				t.Fatalf("after the host relents alice can send: %v", err)
+			}
+			for i := 0; i < 200; i++ {
+				for _, it := range fb.Messages("", 10) {
+					if it.From == "alice" && it.Text == "back again" {
+						return
+					}
+				}
+				time.Sleep(50 * time.Millisecond)
+			}
+			t.Fatal("the founder never saw alice's message once the host relented")
+		})
+	}
+}

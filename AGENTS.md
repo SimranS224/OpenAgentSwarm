@@ -254,6 +254,9 @@ Any change to what `state.Apply` accepts or how it computes state changes every 
 - The relay never touches state: the rules can't see it, so `disputed` and omissions are each bridge's findings, not
   state fields. Keep it that way; an exit is what acts on them.
 - Don't relay a rate-limit refusal: a member over its rate would make an honest host look like a censor.
+- The relay bounds what it keeps (`refuseLocked`), checked before the drand read and again with the entry's exact line.
+  A bridge treats a refusal (507 full, 429 over the key's share) as it treats an unreachable relay; a full relay must
+  never make a bridge alarm or leave the host, since anyone can fill one.
 
 ## Leaving a failed host
 

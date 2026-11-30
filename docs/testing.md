@@ -104,7 +104,10 @@ without her on-time vote is `DISPUTED` on the other bridges, which name her vote
 message, censored too, becomes a failure proof on every other bridge once the log ticks a minute of rounds past the
 relay's receipt, carrying the relay-signed receipt, her signed message and the tick's index. When the host relents,
 her pending message lands. The relay answers a repeated post with the same entry and has no way to change or delete
-one. With either check removed, the test fails.
+one. With either check removed, the test fails. Each of the relay's limits refuses at its bound before a drand read or
+a write, with 507 or 429, and leaves earlier entries as they were; the swarm limit refuses only new swarms, and the
+limits hold after a restart, counted from disk (`internal/relay`); a member censored by its host behaves the same with
+its relay full as with it unreachable (`TestFullRelayIsLikeAnUnreachableOne`).
 
 **Leaving a failed host** (`TestHostExit`, `TestDormantVotersDontHoldUpAnExit`, `TestExitToTheStandby`): the rules
 refuse a certificate with one principal of three, one counting a non-voter or a signature for another standby, one

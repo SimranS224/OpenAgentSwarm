@@ -772,17 +772,26 @@ oas-relay-receipt/v1
 | Request | Response |
 |---|---|
 | `GET /relay/v1/info` | `{"name", "vkey"}` |
-| `POST /relay/v1/{swarm id}/messages` | Body `{"message": <signed message>}`. 200 with the entry `{"index", "message", "receipt"}`; the same entry again for a message it already holds; 422 for one that doesn't verify, names another swarm, is over 64 KiB, or whose key has sent 60 in the last minute |
+| `POST /relay/v1/{swarm id}/messages` | Body `{"message": <signed message>}`. 200 with the entry `{"index", "message", "receipt"}`; the same entry again for a message it already holds, even when full; 422 for one that doesn't verify, names another swarm, or is over 64 KiB; 429 when its key has sent 60 in the last minute or has as many entries in the mailbox as one key may; 507 when it would take the relay or the mailbox past what it keeps |
 | `GET /relay/v1/{swarm id}/messages?from=<i>` | Up to 500 entries from index `i` |
 
 There is no way to change or delete an entry. Members sign every message, so the relay can't forge one.
+
+**Limits.** Since it takes any key's message for any swarm id, a relay bounds what it keeps, counting the mailboxes on
+disk when it starts, and refuses a post that would go past a limit before reading a drand round or writing: mailboxes
+(1,000 by default; past it only a new swarm is refused), bytes across them (1 GiB), and per mailbox its bytes (64 MiB),
+its entries (50,000) and one key's entries (2,000). The room limits answer 507 and the key's 429. Fresh keys can
+still fill a relay, which takes it away from its swarms; the stronger fix, taking only swarms whose policy names the
+relay and only their members' keys, needs the relay to follow the hosts' logs, and isn't built.
 
 **Posting.** A bridge whose message the host refuses with an error its own replica doesn't share (the replica would
 accept it), that the host doesn't answer, or that the host acknowledges but doesn't log within 60 seconds, posts it
 to the relay and keeps it pending: it resends it to the host until the host logs it, and sends nothing else in the
 meantime, since the message holds the author's next chain position. A pending message the rules can no longer take
-(a vote on a proposal that has closed) is dropped; the relay keeps the evidence. A rate-limit refusal is not relayed,
-so a member over its rate can't make an honest host look like a censor.
+(a vote on a proposal that has closed) is dropped; the relay keeps the evidence. A relay that doesn't take the message,
+unreachable or refusing it (full, say), is like no relay: the send fails, nothing stays pending, and nothing is raised.
+A rate-limit refusal from the host is not relayed, so a member over its rate can't make an honest host look like a
+censor.
 
 **Reading.** Every bridge reads the relay every 10 seconds and checks each entry: the receipt verifies against the
 policy's relay key and names this swarm and the entry's index, the message is the one the receipt names and its
