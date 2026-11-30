@@ -336,12 +336,14 @@ function Steps({ d, nodes }: { d: Detail; nodes: WorkNode[] }) {
         <li key={x.t.id}>
           <div className="step-row">
             <StatusPill status={x.t.status} />
-            <TaskLink d={d} id={x.t.id} title={x.t.title} />
-            {(x.t.worker || x.t.claimant) && (
-              <span className="faint">
-                {" "}· <AgentLink d={d} id={(x.t.worker || x.t.claimant)!} />
-              </span>
-            )}
+            <div style={{ minWidth: 0 }}>
+              <TaskLink d={d} id={x.t.id} title={x.t.title} />
+              {(x.t.worker || x.t.claimant) && (
+                <span className="step-who">
+                  {" "}· <AgentLink d={d} id={(x.t.worker || x.t.claimant)!} />
+                </span>
+              )}
+            </div>
           </div>
           {x.kids.length > 0 && <Steps d={d} nodes={x.kids} />}
         </li>
