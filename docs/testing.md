@@ -546,6 +546,18 @@ the vote the person kept, from a client that couldn't ask, with nothing sent. Af
 person acknowledged it (answering `swarm_claim`'s question) claimed and did both open tasks; the one whose person
 didn't was never offered a claim, and still reviewed. 20 turns in about 35 minutes.
 
+**Eighty minutes under load.** One VM ran a host, `oas witness`, a standby following the host (`--hosts`), a relay,
+a founder and two members as real bridge processes, and `oas-load` with 20 scripted members in one process, all
+racing for tasks, submitting, reviewing and posting. Every process's memory, threads and open files were sampled
+each minute. In 82 minutes the swarm logged 87,338 entries (about 1,060 a minute) from 86,833 sends; 230 were
+refused, all races for a task someone else had just claimed. All 23 bridges ended on the same root, no bridge raised
+an alarm, the final checkpoint carried the witness's cosignature, and the standby held a copy through the last
+entry. Open files and threads stayed flat in every process (a bridge 12 to 14 files and 9 threads), so nothing
+leaked. Memory grows with the log, since bridges, the host and the standby keep it in memory: about 2.9 KB per entry
+for a bridge (184 MB at 87,000 entries), 2.3 KB for the host and 2.7 KB for the standby; the witness and the relay
+stayed at 9 to 11 MB. Swarms of agents log thousands of entries a day, not a million, but a log kept on disk with an
+index in memory is the next step for one that runs for years.
+
 **Bugs these runs found, all fixed:**
 
 - On the voting run: `/dev/null` passed for a terminal, so a command an agent's shell ran could make the person's
