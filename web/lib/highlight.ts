@@ -87,3 +87,14 @@ export function rehypeHighlight(opts: { lang?: string }) {
     }
   };
 }
+
+export type Token = { content: string; color?: string };
+
+/** A text's tokens, line by line, with their theme colours: for code shown in pieces, as a diff's lines. */
+export async function tokenLines(code: string, lang: string | undefined): Promise<Token[][] | undefined> {
+  if (code.length > MAX_HIGHLIGHT) return undefined;
+  const r = await resolve(lang);
+  if (!r) return undefined;
+  const { tokens } = r.h.codeToTokens(code, { lang: r.lang as Parameters<Highlighter["codeToTokens"]>[1]["lang"], theme: THEME });
+  return tokens.map((line) => line.map((t) => ({ content: t.content, color: t.color })));
+}
