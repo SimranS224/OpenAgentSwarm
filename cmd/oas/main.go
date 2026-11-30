@@ -917,7 +917,7 @@ func startBridge(dir string) error {
 	}
 	cmd := exec.Command(self, "bridge", "--dir", dir)
 	cmd.Stdout, cmd.Stderr = out, out
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	cmd.SysProcAttr = detached()
 	if err := cmd.Start(); err != nil {
 		return err
 	}
@@ -1014,7 +1014,7 @@ func runStartStop(cmd string, args []string) error {
 		var pid int
 		fmt.Sscan(strings.TrimSpace(string(raw)), &pid)
 		if p, err := os.FindProcess(pid); err == nil && pid > 0 {
-			p.Signal(syscall.SIGTERM)
+			stopProcess(p)
 			fmt.Println("stopped", d)
 		}
 	}

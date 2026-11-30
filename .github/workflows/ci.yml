@@ -19,6 +19,13 @@ jobs:
       - name: gofmt
         run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
       - run: go vet ./...
+      - name: every platform builds
+        if: runner.os == 'Linux'
+        run: |
+          for t in windows/amd64 windows/arm64 linux/arm64 darwin/amd64 darwin/arm64 freebsd/amd64; do
+            GOOS=${t%/*} GOARCH=${t#*/} go build -o /dev/null ./cmd/... || { echo "$t doesn't build"; exit 1; }
+            GOOS=${t%/*} GOARCH=${t#*/} go vet ./... || { echo "$t doesn't vet"; exit 1; }
+          done
       - run: go test -race -timeout 180s ./...
       - name: chaos
         run: go test -tags faults -race -timeout 600s -run TestChaos ./internal/e2e/
