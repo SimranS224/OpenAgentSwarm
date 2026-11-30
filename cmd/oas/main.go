@@ -29,6 +29,7 @@ import (
 
 	"github.com/earakely-scale/OpenAgentSwarm/internal/bridge"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/discover"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/durable"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/host"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/index"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/mcpserver"
@@ -193,7 +194,7 @@ func loadOrMakeKey(path string) (ed25519.PrivateKey, error) {
 		return nil, err
 	}
 	k := proto.NewKey()
-	return k, os.WriteFile(path, []byte(hex.EncodeToString(k.Seed())), 0o600)
+	return k, durable.WriteFile(path, []byte(hex.EncodeToString(k.Seed())), 0o600)
 }
 
 // Infrastructure

@@ -24,6 +24,7 @@ import (
 
 	"github.com/earakely-scale/OpenAgentSwarm/internal/bridge"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/discover"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/durable"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/host"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/tlog"
@@ -100,7 +101,7 @@ func OpenWitnessed(dir, name, url, drandURL string, tickEvery time.Duration, wit
 		return nil, errors.New("name the standby with --name")
 	default:
 		raw, _ := json.Marshal(map[string]string{"name": name})
-		if err := os.WriteFile(filepath.Join(dir, "standby.json"), raw, 0o600); err != nil {
+		if err := durable.WriteFile(filepath.Join(dir, "standby.json"), raw, 0o600); err != nil {
 			return nil, err
 		}
 	}
@@ -158,7 +159,7 @@ func Add(ctx context.Context, dir, link string) (string, error) {
 	if err := os.MkdirAll(sdir, 0o700); err != nil {
 		return "", err
 	}
-	if err := os.WriteFile(filepath.Join(sdir, "agent.key"), []byte(hex.EncodeToString(key.Seed())), 0o600); err != nil {
+	if err := durable.WriteFile(filepath.Join(sdir, "agent.key"), []byte(hex.EncodeToString(key.Seed())), 0o600); err != nil {
 		return "", err
 	}
 	if err := bridge.WriteConfig(sdir, bridge.Config{SwarmURL: url, SwarmID: id,
@@ -298,12 +299,21 @@ func (s *Standby) step(ctx context.Context, c *copyOf) {
 	if missing > 0 {
 		return // a checkpoint is cosigned only once every file its entries name is held
 	}
+	// The cosignature vouches that this standby holds the entries and files, so they are on disk first.
+	if held, err := c.b.SyncEntries(); err != nil || held < size {
+		s.log.Printf("cosign: holds %d of %d entries on disk (%v)", held, size, err)
+		return
+	}
+	if err := durable.SyncDir(filepath.Join(c.dir, "files")); err != nil {
+		s.log.Printf("cosign: %v", err)
+		return
+	}
 	cos, err := s.signer.Cosign([]byte(raw))
 	if err != nil {
 		s.log.Printf("cosign: %v", err)
 		return
 	}
-	if err := os.WriteFile(filepath.Join(c.dir, "cosigned"), cos, 0o600); err != nil {
+	if err := durable.WriteFile(filepath.Join(c.dir, "cosigned"), cos, 0o600); err != nil {
 		s.log.Printf("cosign: %v", err)
 		return
 	}
@@ -380,11 +390,7 @@ func (c *copyOf) fetch(ctx context.Context, d string) error {
 	if err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return durable.WriteFile(path, data, 0o600)
 }
 
 // Status is one copy's progress.
