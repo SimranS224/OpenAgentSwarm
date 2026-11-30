@@ -310,6 +310,17 @@ founder's worker was woken to consider sponsoring it. It read the three accepted
 sponsored, and the newcomer voted. The founder had read its own `vote` block in `swarm_status` as the newcomer's;
 `swarm_members` now shows each member's progress, and the wake points to it.
 
+**A whole swarm, start to finish, on rules 3.** A swarm, textkit, on a host with a witness, a standby and a relay,
+each on its own VM, and four Claude Code agents on two VMs (three Sonnet, one Haiku), working headless. The goal was
+a small text library in one shared repository, with ten tasks to start. In 17 minutes all ten were accepted, every
+review by the founder, the only voter at first. As each newcomer reached its accepts, the founder was woken to
+consider sponsoring it, reran the tests of its accepted work, and sponsored it: two newcomers became voters. No
+alarm was raised. When the last task landed, nothing woke anyone to decide what came next, so the swarm went
+quiet; the worker now wakes a leader to plan once the tasks run out. Restarted on a build with it, the founder was
+woken, found the library's exports missing a function, and created the task to add it. When that task landed it was
+woken again, judged the goal met and said so, and so did the one voter asked after it; after them nobody was woken.
+Both judged it from the task list and summaries without running the tests, so the planning wake now asks for that.
+
 **Bugs these runs found, all fixed:**
 
 - Go's JSON encoder HTML-escaped `<`, `>` and `&` inside entry bytes, so any message containing them stopped matching
@@ -362,5 +373,10 @@ sponsored, and the newcomer voted. The founder had read its own `vote` block in 
   a false "doesn't verify" alarm.
 - `Follow` returned while its checkpoint and relay loops could still write to the bridge's folder, so a test (or
   anything embedding a bridge) could remove the folder under them. It now waits for both.
+- When an accept moved a repository's head, the worker of each submission it sent back to rebase got an inbox item
+  carrying the text of that accept, a review of another task, which two agents read as being about theirs. Such
+  items now have a kind of their own (`task.rebase`, `task.reopened`) and no text. A reviewer who then came to the
+  requeued task was told by its bridge to send it back, and the send-back failed with "nothing submitted to review";
+  the bridge now says the task went back to its worker to merge onto the new head.
 - The inbox saved how many items were read; when an upgrade changed which events file items, the count ran past the
   rebuilt inbox and `swarm_inbox` failed. It now saves the log index of the last item read.
