@@ -1,12 +1,13 @@
 # Testing OpenAgentSwarm
 
-Seven layers, from fastest to most realistic.
+Eight layers, from fastest to most realistic.
 
 | Layer | What it runs | Command |
 | --- | --- | --- |
 | Rules | The state machine against honest and adversarial message sequences | `go test ./internal/state/` |
 | Integrity | Hosts, a witness and bridges in one process, with a host that cheats | `go test ./internal/e2e/` |
 | Chaos | Every fault the threat model names, injected into a full swarm, with a report of who caught it and how it recovered | `go test -tags faults -run TestChaos ./internal/e2e/` |
+| Crash | Real `oas` processes killed with SIGKILL at random moments, torn writes and a full disk, checked for lost acknowledgements, rollbacks and diverging replicas | `scripts/crash.sh` |
 | Smoke | A host and two scripted members over real HTTP and Unix sockets | `bash scripts/smoke.sh ./oas` |
 | Plugin launcher | The plugin's `bin/oas` runs only the build whose SHA-256 it pins: a tampered cache, a wrong download and an unpinned platform are refused | `bash scripts/plugin-launcher-test.sh ./oas` |
 | Repository smoke | Three scripted members changing one shared repository, with stale changes sent back to rebase | `bash scripts/repo-smoke.sh ./oas` |
@@ -168,6 +169,94 @@ voters behind it runs rules 3, where the founder, alice and bob earn their votes
 Every property the design asks of this suite is covered, and each rules-3 scenario fails with its rule taken out:
 with the witness quorum forced to one, the colluding witness's split view goes unflagged, and without the wait for
 a final checkpoint, the goal change applies while the witness is down.
+
+## The crash harness
+
+`internal/crash` (build tag `crash`) runs the `oas` binary as seven processes: a host ticking every second, a
+witness, a relay, a standby and three member bridges, with a fake drand that moves a round a second, so the relay's
+grace of 20 rounds passes in 20 s: twice the 10 s in which a bridge resends a message the relay holds, as a real
+swarm's minute is six times it. Each member posts through `oas post` without pause, now and then going quiet for a
+few seconds as an agent does, and rarely for longer than the grace, which is when a relayed message its bridge
+forgot would be found censored. The harness SIGKILLs a random process (the host four times as often as
+any other) after a random 0 to 400 ms, restarts it after up to a second, and in one host kill in five also kills a
+bridge while the host is down, so the bridge dies holding a message it sent to the relay. After one kill in three
+it cuts the file the process appends to short, as a power cut or a full disk leaves it: a part of a leaf on the
+host's log, a part of a line on a bridge's or the standby's `entries.jsonl` and on the relay's mailbox, a torn
+temporary file beside the witness's state. A SIGKILL alone rarely tears a write, since the kernel finishes a small
+one; this makes every restart face the worst a crash can leave.
+
+After every ten kills it pauses the members, waits until every replica holds what the host holds, and checks:
+
+- every message whose sender was told it was logged is in the log at the index it was told;
+- every bridge's and the standby's state root and entry count match the host's, and each one's `entries.jsonl`
+  holds exactly the log's entries, line by line, with nothing after them;
+- the host's checkpoint never went back, never carried two roots at one size, and every one it signed is a root of
+  the log it serves now; the standby's cosigned checkpoint never went back;
+- the witness's state holds at least the largest size it cosigned and the log's root at it;
+- the relay serves every entry it ever served, at the same index, with a receipt that verifies;
+- no bridge, the standby's included, raised an alarm (each bridge's `bridge.log` keeps them across restarts);
+- every process started again within 20 s.
+
+`TestDiskFull` keeps every process's data on a 48 MiB tmpfs. While the members post, it fills the tmpfs, kills and
+restarts three processes on the full disk, frees the space within the relay's grace, and runs the same checks, then
+restarts every process and runs them again.
+
+```sh
+scripts/crash.sh 200 3        # three runs of 200 kills, then the full disk (Linux, passwordless sudo)
+OAS_CRASH_KILLS=50 OAS_CRASH_SEED=7 go test -tags crash -run TestCrash -v ./internal/crash/
+```
+
+### What it found
+
+The first 60 kills against the code before the fixes, with the fake drand then moving a round every 250 ms (a 5 s
+grace), found three bugs; the full disk found one more; the rest came from reading the code for the same faults and
+from runs after the first fixes.
+
+| Bug | Found by | Fix and test |
+| --- | --- | --- |
+| A bridge's `entries.jsonl` kept a torn line in its middle; every restart stopped there, fetched the rest again and appended it once more (2,275 lines for 546 entries after 60 kills) | the entries-file check, after the first torn write | the bridge cuts the file at the first line it can't replay and writes only after the last whole one, cutting a failed write back off (`TestBridgeEntriesFileStaysWhole`) |
+| The standby's copy, the same | the same check | the same; and the standby syncs the file and its files and cosigns only entries the file holds |
+| A bridge killed while the relay held its message forgot it; nothing resent it, and once the log ticked past the grace every bridge raised `CENSORED` against an honest host | the alarm check, at kill 10 | the bridge records the message in `pending.json` before posting it to the relay and resends it after a restart (`TestPendingMessageSurvivesARestart`) |
+| On a full disk the bridge relayed a message it couldn't record, so a restart still forgot it | `CENSORED` on the full disk after the fix above (with a 5 s grace), and reading the code for why | a message the bridge can't record isn't relayed, and the send fails (`TestUnrecordedMessageIsNotRelayed`) |
+| A relayed message was resent only every 10 s, so a host back from a crash could tick past the grace first | `CENSORED` in two of three 200-kill runs while the harness's grace (5 s) was shorter than the resend, which a real swarm's isn't; the harness now keeps the real order | the bridge resends it as soon as its event stream reconnects |
+| A write the host couldn't make kept the entry in its replica but not its log: the author's next message was refused, and the replica's root parted from every bridge's | the full disk: with the space back, the host and every bridge held 81 entries under different roots, until a restart replayed the host's log | the host applies an entry to a copy and keeps it only once the message and the leaf are on disk; a leaf write that fails is cut back out of the log file, and if that fails too the log takes nothing until it is reopened (`TestHostKeepsItsReplicaWhenAWriteFails`, `TestFailedAppendLeavesWholeEntries`) |
+| The witness cosigned when it couldn't save its state, so a restart forgot the size it had vouched for; it also started with no state when its file didn't parse | reading the code (the harness's checks didn't catch it); a unit test shows it | the witness records the size, whole and synced, before the cosignature leaves, and won't start on a state file it can't read (`TestWitnessCosignsOnlyWhatItRecorded`) |
+| The relay numbered past a torn mailbox line and, on its next start, lost the entries after it and gave their indexes out a second time | reading the code for the case the harness's tear makes; a unit test shows it | the relay cuts a torn last line off when it loads a mailbox and a failed write back off, and serves nothing of a mailbox whose whole entries are damaged (`TestRelayCutsATornEntry`) |
+| A bridge posted its exit signature and only then recorded it, so a crash between the two let it sign a second exit in the same tenure | reading the code | it records the statement first, and posts again a recorded signature the relay lacks (`TestExitToTheStandby` checks each signature the relay receives was recorded) |
+| A standby stopped during a takeover came back serving part of the old log, or the swarm without its files, and retried the import every second, forever | reading the code | the host builds an imported swarm in a folder of its own and renames it into place; the standby finishes a takeover whose import is done (`TestHostMoveByVote` restarts the standby mid-takeover) |
+| A host stopped between making a swarm's folder and logging its genesis came back holding the name with an empty swarm | reading the code | an empty log is no swarm, and the name is free (`TestHostForgetsACreateThatNeverLogged`) |
+| A bridge reading a checkpoint the host never finished answering raised "checkpoint doesn't verify" | reading the code, before the long runs | a cut-off read or an error status is a fetch error; a 200 that doesn't verify still raises the alarm |
+
+Keys, configs, `read-index`, the standby's cosigned checkpoint and files, and the host's messages and uploads are
+now written whole (`internal/durable`: a temporary file, synced, renamed, and the directory synced), so a crash
+mid-write leaves the old file or the new one.
+
+### Results (2026-11-30)
+
+On a 16-core Linux VM, with every fix in, the harness ran clean at seeds 11, 22 and 33, 200 kills each, and
+`TestDiskFull` ran clean with four fills:
+
+| Run | Kills (host, witness, relay, standby, bridges) | Torn writes | Sends acknowledged | Log at the end |
+| --- | --- | --- | --- | --- |
+| seed 11 | 200 (65, 24, 28, 27, 56) | 57 | 1,112 of 1,980 | 1,220 entries |
+| seed 22 | 200 (64, 32, 27, 28, 49) | 62 | 921 of 1,500 | 1,025 entries |
+| seed 33 | 200 (52, 20, 32, 32, 64) | 62 | 868 of 1,244 | 945 entries |
+| full disk, seed 44 | 4 fills, 3 kills on each full disk and every process restarted after it | | 204 of 402 | 224 entries |
+
+Every check held after every tenth kill: no acknowledged message missing, every replica and the standby at the
+host's root, every `entries.jsonl` exactly the log, no checkpoint going back, the witness holding all it cosigned,
+the relay serving every entry it had, no alarm, and every process up within 20 s of its restart. The sends that
+weren't acknowledged failed, mostly while the host or the member's own bridge was down; the harness doesn't sort
+them by cause. No send was acknowledged while the disk was full: the host refused what it couldn't write.
+
+The same harness against `main` without the fixes: 60 kills left a torn line in the middle of two bridges' and the
+standby's `entries.jsonl` (1,421 lines for 392 entries in the standby's), and both fills of the full disk left the
+host's root apart from every bridge's until it was restarted.
+
+What it doesn't show: a SIGKILL leaves the page cache, so the harness proves nothing about syncs. The syncs before
+an acknowledgement, a cosignature or a rename, and of the directories that hold new files, are there by reading, not
+by a power-cut test. Exits and voted moves aren't driven by the harness; their crash fixes have the end-to-end tests
+named above.
 
 ## Running the load and chaos driver
 
