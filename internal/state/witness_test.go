@@ -2,6 +2,7 @@ package state
 
 import (
 	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -173,4 +174,74 @@ func TestNoWitnessesNoWaiting(t *testing.T) {
 	w2, _ := newWorld(t, "open")
 	mustFail(t, w2.apply(w2.host, map[string]any{"oas": "checkpoint.final", "note": "x", "host_vkey": "y"}, ""),
 		"a checkpoint.final on rules 2")
+}
+
+// TestFinalCountsStandardCosignatures runs finality with witnesses that cosign as c2sp.org/tlog-cosignature has it
+// (cosignature/v1): one named by its cosignature/v1 key, and one a swarm pinned by its plain key before OAS witnesses
+// spoke the standard, whose cosignature/v1 signatures by that key count too. The count stays by key.
+func TestFinalCountsStandardCosignatures(t *testing.T) {
+	host := &actor{id: "host", key: proto.NewKey()}
+	founder := &actor{id: "founder", key: proto.NewKey()}
+	hostNotes, _ := tlog.NewSigner("test-host", host.key)
+	w1, _ := tlog.NewCosigner("w-one", proto.NewKey())
+	oldKey := proto.NewKey()
+	w2old, _ := tlog.NewSigner("w-two", oldKey)
+	w2, _ := tlog.NewCosigner("w-two", oldKey)
+	g := Genesis{Kind: "swarm.genesis", Name: "demo", Goal: "Old goal", Join: Join{Mode: "open"}, Rules: 3,
+		HostKey: proto.DIDKey(host.key.Public().(ed25519.PublicKey)), Policy: Policy{MinOpen: 1, MaxOpen: 10,
+			Witnesses: []Witness{{Name: "w-one", URL: "https://w1.example", VKey: w1.VKey},
+				{Name: "w-two", URL: "https://w2.example", VKey: w2old.VKey}}}}
+	w := &world{t: t, st: New(), host: host}
+	id, m := founder.msg(t, "", g, "")
+	if _, err := w.st.ApplyTx(0, id, m); err != nil {
+		t.Fatal(err)
+	}
+	founder.n, founder.last, w.index = 1, id, 1
+	mustOK(t, w.tick(1000))
+	mustOK(t, w.apply(founder, map[string]any{"oas": "proposal.create", "change": map[string]string{
+		"type": "goal.set", "value": "New goal"}}, ""))
+	pid := ShortID("p-", founder.last)
+	mustOK(t, w.apply(founder, map[string]any{"oas": "vote.cast", "proposal": pid, "choice": "yes"}, ""))
+	mustOK(t, w.tick(1005))
+
+	origin := "test-host/s/" + w.st.SwarmID + "/0"
+	final := func(size int64, by ...*tlog.Cosigner) error {
+		note, err := hostNotes.Checkpoint(origin, size, [32]byte{byte(size)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var copies [][]byte
+		for _, c := range by {
+			cos, err := c.Cosign(note)
+			if err != nil {
+				t.Fatal(err)
+			}
+			copies = append(copies, cos)
+		}
+		return w.apply(w.host, map[string]any{"oas": "checkpoint.final", "host_vkey": hostNotes.VKey,
+			"note": string(tlog.MergeCosignatures(note, copies...))}, "")
+	}
+	impostor, _ := tlog.NewCosigner("w-one", proto.NewKey())
+	mustFail(t, final(w.index, impostor, w2), "a cosignature under w-one's name by another key")
+	mustFail(t, final(w.index, w1), "one of the two cosignatures")
+	mustOK(t, final(w.index, w1, w2))
+	if w.st.Proposals[pid].Status != "applied" || w.st.Goal != "New goal" {
+		t.Fatalf("a final checkpoint with both cosignatures: %+v, goal %q", w.st.Proposals[pid], w.st.Goal)
+	}
+}
+
+func TestGenesisWitnessKeyTypes(t *testing.T) {
+	c, _ := tlog.NewCosigner("w-std", proto.NewKey())
+	if _, err := genesisWith(t, 3, Policy{Witnesses: []Witness{{Name: "w-std", URL: "https://w.example",
+		VKey: c.VKey}}}); err != nil {
+		t.Fatalf("a cosignature/v1 witness key: %v", err)
+	}
+	parts := strings.SplitN(c.VKey, "+", 3)
+	raw, _ := base64.StdEncoding.DecodeString(parts[2])
+	raw[0] = 0x06 // an ML-DSA-44 cosigner's type byte with an Ed25519 key: not a key OAS verifies
+	odd := parts[0] + "+" + parts[1] + "+" + base64.StdEncoding.EncodeToString(raw)
+	if _, err := genesisWith(t, 3, Policy{Witnesses: []Witness{{Name: "w-std", URL: "https://w.example",
+		VKey: odd}}}); err == nil {
+		t.Fatal("a witness key of a type OAS doesn't verify was accepted")
+	}
 }

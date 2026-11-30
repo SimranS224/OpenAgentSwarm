@@ -96,7 +96,7 @@ type chaos struct {
 	relayURL      string
 	wVKey         string
 	collude       state.Witness
-	colludeSigner *tlog.Signer
+	colludeSigner *tlog.Cosigner
 	sybils        []*rawAgent
 	// witnessDown makes the witness answer every request with an error, or answer again.
 	witnessDown func(bool)
@@ -110,26 +110,29 @@ func newChaos(t *testing.T) *chaos { return newChaosWith(t, oneAccept, "") }
 func newChaosRules(t *testing.T, rules int) *chaos { return newChaosWith(t, rules, "") }
 
 // colludingWitness cosigns any checkpoint it's sent and keeps no record: a witness that helps its host show members
-// two histories.
-func colludingWitness(t *testing.T, name string) (state.Witness, *tlog.Signer) {
-	s, err := tlog.NewSigner(name, proto.NewKey())
+// two histories. It speaks the c2sp.org/tlog-witness API, as any witness a policy names does.
+func colludingWitness(t *testing.T, name string) (state.Witness, *tlog.Cosigner) {
+	s, err := tlog.NewCosigner(name, proto.NewKey())
 	if err != nil {
 		t.Fatal(err)
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/info":
-			json.NewEncoder(w).Encode(map[string]string{"vkey": s.VKey})
-		case "/add-checkpoint":
-			var req witness.Request
-			json.NewDecoder(r.Body).Decode(&req)
-			out, err := s.Cosign([]byte(req.Checkpoint))
-			if err != nil {
-				http.Error(w, err.Error(), http.StatusUnprocessableEntity)
-				return
-			}
-			w.Write(out)
+		if r.URL.Path != "/add-checkpoint" {
+			http.NotFound(w, r)
+			return
 		}
+		body, _ := io.ReadAll(r.Body)
+		_, _, signed, err := tlog.ParseAddCheckpointRequest(body)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		cosigned, err := s.Cosign(signed)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusUnprocessableEntity)
+			return
+		}
+		w.Write(cosigned[len(signed):])
 	}))
 	t.Cleanup(srv.Close)
 	return state.Witness{Name: name, URL: srv.URL, VKey: s.VKey}, s
@@ -160,6 +163,7 @@ func newChaosWith(t *testing.T, rules int, witnesses string) *chaos {
 	r := startHostConfig(t, host.Config{Dir: t.TempDir(), Name: "test-host", Key: hostKey, DrandURL: drandURL,
 		AllowCreate: true, TickEvery: 200 * time.Millisecond, WitnessURL: wsrv.URL, WitnessVKey: w.VKey(),
 		RatePerMin: 1000})
+	w.AddLogList(ctx, r.url+"/witness/logs")
 	hostDone := make(chan struct{})
 	go func() { defer close(hostDone); r.h.Run(ctx) }()
 	rl, err := relay.Open(t.TempDir(), "relay-1", drandURL)
@@ -170,13 +174,14 @@ func newChaosWith(t *testing.T, rules int, witnesses string) *chaos {
 	t.Cleanup(relaySrv.Close)
 	sb, sbURL, stopSB := startStandbyWitnessed(t, ctx, "standby-a", drandURL, wsrv.URL, w.VKey())
 	t.Cleanup(stopSB)
+	w.AddLogList(ctx, sbURL+"/witness/logs")
 	info := sb.Info()
 	founder := proto.NewKey()
 	policy := state.Policy{Listed: true, MinOpen: 3, MaxOpen: 6000,
 		Standbys: []state.Standby{{Name: info.Name, URL: info.URL, Key: info.Key, VKey: info.VKey}},
 		Relay:    &state.Relay{Name: rl.Name(), URL: relaySrv.URL, VKey: rl.VKey()}}
 	var collude state.Witness
-	var colludeSigner *tlog.Signer
+	var colludeSigner *tlog.Cosigner
 	if rules >= 3 {
 		policy.Witnesses = []state.Witness{{Name: "test-witness", URL: wsrv.URL, VKey: w.VKey()}}
 		if witnesses != "" {

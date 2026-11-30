@@ -58,6 +58,7 @@ func TestExitToTheStandby(t *testing.T) {
 	t.Cleanup(wsrv.Close)
 	r := startHostConfig(t, host.Config{Dir: t.TempDir(), Name: "test-host", Key: hostKey, DrandURL: drandURL,
 		AllowCreate: true, TickEvery: 200 * time.Millisecond, WitnessURL: wsrv.URL, WitnessVKey: w.VKey()})
+	w.AddLogList(ctx, r.url+"/witness/logs")
 	goWait(t, hostCtx, func(ctx context.Context) { r.h.Run(ctx) })
 	rl, err := relay.Open(t.TempDir(), "relay-1", drandURL)
 	if err != nil {
@@ -66,6 +67,7 @@ func TestExitToTheStandby(t *testing.T) {
 	relaySrv := httptest.NewServer(rl.Handler())
 	t.Cleanup(relaySrv.Close)
 	sa, saURL, stopA := startStandbyWitnessed(t, ctx, "standby-a", drandURL, wsrv.URL, w.VKey())
+	w.AddLogList(ctx, saURL+"/witness/logs")
 	defer stopA()
 	info := sa.Info()
 	sb := state.Standby{Name: info.Name, URL: info.URL, Key: info.Key, VKey: info.VKey}

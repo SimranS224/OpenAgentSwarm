@@ -313,6 +313,7 @@ func TestSplitViewIsCaughtByTheWitness(t *testing.T) {
 	hostKey := proto.NewKey()
 	dirA := t.TempDir()
 	a := startHost(t, dirA, hostKey, drandURL, wsrv.URL, w.VKey())
+	w.AddLogList(ctx, a.url+"/witness/logs")
 	founder := proto.NewKey()
 	urlA, id := createSwarm(t, a, founder)
 	fa := member(t, urlA, id, "founder", founder, a.url, w.VKey())

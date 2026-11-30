@@ -66,6 +66,17 @@ genesis drops them and a rules-2 swarm can't vote them in, a signature under a w
 counts, and a host colluding with one of two witnesses can't make a newcomer's split view final. With the quorum
 forced to one, the chaos scenario fails.
 
+**Standard witnesses** (`internal/witness`, `internal/tlog/cosignature_test.go`, `TestFinalCountsStandardCosignatures`,
+`TestHostAndWitnessSpeakTlogWitness`): the witness is driven with C2SP tlog-witness requests written out byte by byte
+and answers each status the spec gives (404 for an unknown log, 403 for a missing or bad log signature, 400 for a
+malformed request, 409 with its size as `text/x.tlog.size`, 422 for an inconsistent checkpoint) and a cosignature/v1
+line; it keeps its record across a restart and learns new logs from log lists. Cosignatures match the spec's message
+format and key ID, a cosignature made by filippo.io/torchwood verifies, and the rules count cosignature/v1 lines by
+key, and a witness pinned by its old plain key keeps counting. A host and a witness that knows no swarm in advance
+cosign a new swarm's first checkpoint through the host's `/witness/logs`, and a restarted host recovers through the
+witness's 409. `scripts/witness-interop.sh` (by hand: it needs litewitness and witnessctl) runs a swarm whose
+finality needs litewitness and `oas witness`.
+
 **Standby hosts** (`TestPolicySet`, `TestGenesisChecksStandbys`, `TestStandbyKeepsACopy`): malformed standby lists and
 policy changes are refused, and a policy change needs twice as many yes as no. In the end-to-end test a standby
 follows a swarm through a proxy that can hold back one body or one file. It cosigns the final checkpoint with the

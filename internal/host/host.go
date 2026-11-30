@@ -24,6 +24,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	sumtlog "golang.org/x/mod/sumdb/tlog"
+
 	"github.com/earakely-scale/OpenAgentSwarm/internal/drand"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
@@ -474,6 +476,7 @@ func (h *Host) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /.well-known/oas-host.json", h.hostInfo)
 	mux.HandleFunc("GET /.well-known/ai-catalog.json", h.catalog)
+	mux.HandleFunc("GET /witness/logs", h.witnessLogs)
 	mux.HandleFunc("POST /api/swarms", h.create)
 	mux.HandleFunc("GET /s/{h}/.well-known/agent-card.json", h.withSwarm(h.card))
 	mux.HandleFunc("POST /s/{h}/a2a", h.withSwarm(h.a2a))
@@ -838,9 +841,12 @@ func (s *Swarm) witness(w witnessTarget, cp []byte, n int64) ([]byte, error) {
 	return signed, err
 }
 
+// askWitness asks a witness to cosign cp over the c2sp.org/tlog-witness add-checkpoint API, proving consistency
+// from old, the size it last cosigned as far as the host knows (0 after a restart: the witness answers 409 with its
+// size, and the host proves from that). It returns cp with the witness's cosignatures that verify under its key.
 func (s *Swarm) askWitness(w witnessTarget, cp []byte, n, old int64) ([]byte, error) {
 	for attempt := 0; attempt < 2; attempt++ {
-		var proof any = []string{}
+		var proof sumtlog.TreeProof
 		if old > 0 && old < n {
 			p, err := s.log.ConsistencyProof(n, old)
 			if err != nil {
@@ -848,24 +854,60 @@ func (s *Swarm) askWitness(w witnessTarget, cp []byte, n, old int64) ([]byte, er
 			}
 			proof = p
 		}
-		body, _ := json.Marshal(map[string]any{"origin": s.Origin(), "host_vkey": s.h.signer.VKey,
-			"checkpoint": string(cp), "old_size": old, "proof": proof})
-		resp, err := witnessClient.Post(w.url+"/add-checkpoint", "application/json", bytes.NewReader(body))
+		resp, err := witnessClient.Post(strings.TrimSuffix(w.url, "/")+"/add-checkpoint", "text/plain; charset=utf-8",
+			bytes.NewReader(tlog.AddCheckpointRequest(old, proof, cp)))
 		if err != nil {
 			return nil, err
 		}
 		out, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
 		resp.Body.Close()
-		if resp.StatusCode == http.StatusConflict {
-			old, _ = strconv.ParseInt(strings.TrimSpace(string(out)), 10, 64)
+		switch resp.StatusCode {
+		case http.StatusOK:
+			return tlog.AddCosignatures(cp, out, w.vkey)
+		case http.StatusConflict:
+			size, err := tlog.ParseSize(strings.TrimSuffix(string(out), "\n"))
+			if err != nil {
+				return nil, fmt.Errorf("409 without a tree size: %q", out)
+			}
+			if size > n {
+				return nil, fmt.Errorf("the witness has cosigned %d entries of this log, past the %d it holds", size, n)
+			}
+			old = size
 			continue
+		case http.StatusNotFound:
+			return nil, fmt.Errorf("the witness doesn't know this log (%s); have it read %s/witness/logs: %s",
+				s.Origin(), s.h.cfg.URL, strings.TrimSpace(string(out)))
 		}
-		if resp.StatusCode != http.StatusOK {
-			return nil, fmt.Errorf("%s: %s", resp.Status, out)
-		}
-		return out, nil
+		return nil, fmt.Errorf("%s: %s", resp.Status, strings.TrimSpace(string(out)))
 	}
 	return nil, errors.New("keeps reporting a conflict")
+}
+
+// WitnessLogs is the host's witness network log list ("logs/v0"): for every swarm whose checkpoints go to a witness,
+// the host's verifier key and the swarm's origin. A witness that reads it (witnessctl pull-logs, or oas witness
+// --log-list) learns each swarm's log as the host creates it.
+func (h *Host) WitnessLogs() []byte {
+	h.mu.RLock()
+	list := make([]*Swarm, 0, len(h.swarms))
+	for _, s := range h.swarms {
+		list = append(list, s)
+	}
+	h.mu.RUnlock()
+	sort.Slice(list, func(i, j int) bool { return list[i].Handle < list[j].Handle })
+	var b bytes.Buffer
+	b.WriteString("logs/v0\n")
+	for _, s := range list {
+		if len(s.witnesses()) == 0 {
+			continue
+		}
+		fmt.Fprintf(&b, "vkey %s\norigin %s\n", h.signer.VKey, s.Origin())
+	}
+	return b.Bytes()
+}
+
+func (h *Host) witnessLogs(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Write(h.WitnessLogs())
 }
 
 func (h *Host) checkpoint(w http.ResponseWriter, r *http.Request, s *Swarm) {

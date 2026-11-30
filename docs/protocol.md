@@ -103,13 +103,15 @@ The host signs checkpoints as C2SP signed notes:
 1M0/6UWqCmsRTSFOuWNew48yFCde6V234ypN7GwuVHk=
 
 — 127.0.0.1-8080 8lcajZvPYWSNema8Z6lj2SDqeYuM…
-— team-witness 9ZrcJNkmDBzKA+rF8TjvCT8yvBee…
+— witness.example/w1 1RfnzgAAAABpKhbE7Kdm4dQ3…
 ```
 
-The body is the origin (`<host name>/s/<swarm id>/0`), the log size, and the base64 root hash. Each signature line
-is `— <key name> base64(4-byte key hash ‖ 64-byte Ed25519 signature)`. The host's verifier key (`vkey`) has the
-signed-note form `<name>+<key hash hex>+<base64(0x01 ‖ public key)>`; its key is the same Ed25519 key as the host's
-`did:key`. A witness adds its own line.
+The body is the origin (`<host name>/s/<swarm id>/<tenure>`), the log size, and the base64 root hash, as
+[c2sp.org/tlog-checkpoint](https://c2sp.org/tlog-checkpoint) lays them out. The host's line is an Ed25519 note
+signature, `— <key name> base64(4-byte key ID ‖ 64-byte Ed25519 signature)`, and its verifier key (`vkey`) has the
+signed-note form `<name>+<key ID hex>+<base64(0x01 ‖ public key)>`; its key is the same Ed25519 key as the host's
+`did:key`. Each witness adds a [c2sp.org/tlog-cosignature](https://c2sp.org/tlog-cosignature) line (see Witness
+API).
 
 Tiles follow the C2SP tlog-tiles layout with tile height 8: hash tiles at `tile/<L>/<N>[.p/<W>]` and entry bundles
 at `tile/entries/<N>[.p/<W>]`, where `<N>` is written in three-digit groups (`000`, `x001/x234/067`). An entry bundle holds each entry as a
@@ -209,7 +211,9 @@ and `host_vkey` (the host's note key).
 - It must be signed by the host key, on the host's chain as a tick is.
 - `host_vkey` must be the note key of the host key under the name it carries, and `note` must be signed by it, for
   the origin `<that name>/s/<swarm id>/<tenure>`.
-- The note must carry cosignatures from `witness_quorum` of the policy's witnesses, each counted by its key.
+- The note must carry cosignatures from `witness_quorum` of the policy's witnesses, each counted by its key (see
+  Witness API for the two key types). The rules never read a cosignature's timestamp, so every replica counts the
+  same.
 - Its size must be past `final_size` and no larger than this entry's index, so it covers only logged entries.
 
 Effects: `final_size` and `final_root` become the checkpoint's, and every `passed` proposal whose `decided_at` is
@@ -510,6 +514,7 @@ Replicas check that the round never goes back. v0.1 doesn't verify the beacon si
 | `POST /s/{h}/a2a` | none: messages are signed | JSON-RPC 2.0, below |
 | `GET /s/{h}/entries?from=<i>&limit=<n>` | `OAS-Auth` unless the swarm is open | A JSON array of `{"index", "id", "message"}` from index `i`, at most 1000. `message` is the exact canonical bytes, embedded as JSON |
 | `GET /s/{h}/events` | `OAS-Auth` unless the swarm is open | Server-sent events: `event: size` with `data: <log size>` on connect and after each append; a comment every 15 s |
+| `GET /witness/logs` | none | The host's witness network log list (`text/plain`), below under Witness API |
 | `GET /s/{h}/checkpoint` | none | The signed checkpoint at the current size (`text/plain`), cosigned when a witness is configured and answered |
 | `GET /s/{h}/tile/{path}` | none | Tiles and entry bundles |
 | `GET /s/{h}/proof?from=<m>&to=<n>` | none | The RFC 6962 consistency proof from size m to size n (1 ≤ m ≤ n ≤ size), a JSON array of base64 hashes |
@@ -563,7 +568,8 @@ id. Errors arrive with HTTP 200:
   "vkey": "swarms.example+f2571a8d+ARmF…",
   "protocol": "oas/0.1",
   "allow_create": true,
-  "witness_vkey": "team-witness+f59adc24+AUwn…"
+  "witness_url": "https://witness.example/w1",
+  "witness_vkey": "witness.example/w1+3c0ab1c4+BCz9…"
 }
 ```
 
@@ -629,25 +635,93 @@ its own machine. A registry URL that doesn't end in `.json` gets `/.well-known/a
 
 ## Witness API
 
+Witnesses speak [c2sp.org/tlog-witness](https://c2sp.org/tlog-witness) and cosign with
+[c2sp.org/tlog-cosignature](https://c2sp.org/tlog-cosignature), so a swarm can name witnesses anyone runs, OAS's or
+another implementation's, and `oas witness` can witness logs that aren't swarms.
+
+**add-checkpoint.** The host sends `POST <witness URL>/add-checkpoint` with a text body: the line `old <size>`, the
+size it believes the witness last cosigned for this origin in decimal (0 if it doesn't know); one line per hash of an
+RFC 6962 consistency proof from that size to the checkpoint's, in base64 (none when the old size is 0 or equal to the
+checkpoint's); an empty line; then the checkpoint as the host signed it:
+
+```text
+old 18
+3Ln8b3u5…oGk=
+r1N3cQ5V…Zs8=
+
+127.0.0.1-8080/s/oas1qwy4msg6…/0
+21
+5U1K8m9A…n2E=
+
+— 127.0.0.1-8080 8lcajZvPYWSNema8Z6lj2SDqeYuM…
+```
+
+The witness answers:
+
+| Status | Meaning |
+|---|---|
+| 200 | The body is the witness's cosignature line(s), each `— <name> <base64>` ending in a newline. The witness has recorded the checkpoint as the latest it cosigned for the origin |
+| 400 | A malformed body, or an old size past the checkpoint's |
+| 403 | No signature from a key the witness trusts for the origin, or one from such a key that doesn't verify |
+| 404 | The witness doesn't know the origin |
+| 409 | The old size isn't the size it last cosigned. The body is that size and a newline, `Content-Type: text/x.tlog.size`; the host proves consistency from it and asks again |
+| 422 | The checkpoint isn't consistent with the one it cosigned: a bad proof, the same size with another root, a proof from size 0, or a size-0 checkpoint whose root isn't the empty tree's |
+
+The host keeps the lines that verify under the witness key it asked for and ignores any others. A host that restarted
+starts each witness at old size 0 and takes the witness's size from its 409. It asks every witness in parallel, waits
+5 seconds before asking again one that failed, and serves each checkpoint with every cosignature it got.
+
+**Cosignatures.** A witness's line is a cosignature/v1 checkpoint cosignature: `base64(key ID ‖ timestamp ‖
+signature)`, where the timestamp is the time of cosigning as an 8-byte big-endian count of seconds since the epoch and
+the signature is Ed25519 over
+
+```text
+cosignature/v1
+time <timestamp in decimal>
+<the checkpoint's note text: origin, size, root hash and any extension lines>
+```
+
+The verifier key is `<name>+<key ID hex>+<base64(0x04 ‖ public key)>`, the key ID the first 4 bytes of
+SHA-256(`<name>` ‖ `0x0A` ‖ `0x04` ‖ public key). Bridges, the standby, the exit checks and the rules count a
+witness's cosignature by its key, never by the name on the line, so a signer that takes a witness's name with another
+key never counts, and none of them reads the timestamp. A witness key may also be a plain Ed25519 note key (type
+0x01): OAS witnesses before this API cosigned with plain note signatures, and members and rules-3 swarms that pinned
+such a key keep counting it. A type-0x01 witness key counts that key's plain signatures and its cosignature/v1
+signatures under the same name, so an OAS witness that upgrades keeps counting with the key members pinned. OAS
+verifies no other key type (an ML-DSA-44 cosigner's, type 0x06, is refused in a policy).
+
+**How a witness learns a swarm.** A tlog-witness witness cosigns only logs configured in advance, each an origin and
+the keys it trusts for it, while a host creates swarms on demand, one origin per swarm and tenure. So every host
+publishes its logs at `GET /witness/logs` as a witness network log list: the line `logs/v0`, then for every swarm
+whose checkpoints go to a witness, `vkey <the host's vkey>` and `origin <the swarm's origin>`. A witness reads it to
+add the logs it doesn't know: litewitness with `witnessctl pull-logs -db <db> -source <host URL>/witness/logs` from
+cron, and `oas witness` with `--log-list <host URL>/witness/logs`. Reading a list adds new logs only; it never changes
+the keys of a log the witness knows. The list names unlisted swarms' origins too (their ids, not their handles or
+names). A swarm is witnessed once its witnesses have read the list; until then they answer 404 and finality waits.
+After an exit the swarm's origin is the standby's name and the next tenure, listed by the standby, which serves the
+same `GET /witness/logs`; a witness for its swarms reads that list too.
+
+**`oas witness`.** It keeps each log's size, root and latest cosigned checkpoint in `logs.json` in its data folder,
+checks the old size and records the new checkpoint under one lock, and writes the file durably before it answers. It
+rereads its lists every minute, and at once (at most once a second, one read shared by every request waiting on it)
+when a checkpoint arrives for a log it doesn't know, so a new swarm is witnessed on its first checkpoint. From a list
+it takes only logs whose origin is in the namespace of the key that signs them (the key's name, or that name followed
+by `/`), so one host's list can't claim another host's swarms. A `logs.json` from before this API, which pinned each
+log's host key the first time it saw the origin, carries over. It also serves:
+
 | Request | Response |
 |---|---|
-| `POST /add-checkpoint` | Body `{"origin", "host_vkey", "checkpoint", "old_size", "proof"}`: the signed checkpoint as text, the size the host believes the witness last cosigned, and a consistency proof from that size (a JSON array of base64 hashes; empty when `old_size` is 0 or equal to the new size). 200 with the checkpoint plus the witness's signature line; 409 with the witness's size as text (`text/x.tlog.size`) when `old_size` is wrong; 422 with the reason otherwise |
-| `GET /info` | `{"vkey": <the witness's verifier key>}` |
+| `GET /<hex SHA-256 of an origin>/checkpoint` | The latest checkpoint it cosigned for that log, with the log's signatures it verified and its own cosignature; 404 before the first |
+| `GET /info` | `{"name", "vkey"}`, an OAS addition: what `oas create --witness <url>` names it by |
 
 **Named witnesses (rules 3).** The policy's `witnesses` lists up to 4 witnesses, each `{"name", "url", "vkey"}`
 with a name its key carries and each named once, and `witness_quorum` how many of them a final checkpoint carries
-cosignatures from (0, the default, means all). A rules-1 or rules-2 genesis drops both fields, as software before
-rules 3 did, and only a rules-3 swarm can set them with `policy.set`. The host sends each checkpoint to every named
-witness and serves it with every cosignature it got; it waits 5 seconds before asking again a witness that failed.
-A swarm whose policy names no witness counts the one its host and bridges are configured with, as before. Bridges
-count a witness's cosignature by its key, never by the name on the signature line, so a signer that takes a
-witness's name with another key never counts. With two witnesses run by different people and a quorum of two, a host
-that colludes with one of them still can't show members two histories that both count as final.
-
-The witness pins a log's host key the first time it sees the origin. It refuses a checkpoint that isn't signed by
-that key, is smaller than the last one it cosigned, doesn't extend it according to the proof, or has the same size
-with a different root. It keeps its state in `logs.json` in its data folder. The request format follows the spirit
-of C2SP tlog-witness but is not the same.
+cosignatures from (0, the default, means all). `oas create --witness` takes `<vkey>@<url>` for any witness, or an OAS
+witness's URL alone, whose key it reads at `/info`. A rules-1 or rules-2 genesis drops both fields, as software
+before rules 3 did, and only a rules-3 swarm can set them with `policy.set`. The host sends each checkpoint to every
+named witness. A swarm whose policy names no witness counts the one its host and bridges are configured with, as
+before. With two witnesses run by different people and a quorum of two, a host that colludes with one of them still
+can't show members two histories that both count as final.
 
 ## Standby hosts
 
@@ -658,8 +732,9 @@ with, whose name is the standby's. At most 4, each name and key once. Naming a s
 A standby follows a swarm as a bridge with no agent does, checking every entry, tick root and checkpoint, and fetches
 every file the entries name. It cosigns a host checkpoint once that checkpoint is final (verified against its own
 copy of the entries and cosigned by the witnesses the finality rule needs) and it holds every entry the checkpoint
-covers and every file those entries name. The cosignature is a signature line on the host's note, as the witness's
-is; it means what a C2SP tlog-mirror cosignature means, extended to bodies and files. The swarm never waits on a
+covers and every file those entries name. The cosignature is a plain Ed25519 note signature line on the host's note,
+under the standby's `vkey`, not a witness's cosignature/v1; it means what a C2SP tlog-mirror cosignature means,
+extended to bodies and files. The swarm never waits on a
 standby: finality still needs only the witnesses.
 
 | Request | Response |

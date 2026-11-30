@@ -92,7 +92,9 @@ type Policy struct {
 	WitnessQuorum int       `json:"witness_quorum,omitempty"`
 }
 
-// Witness names a witness: where it serves and the note key it cosigns with.
+// Witness names a witness: where it serves its c2sp.org/tlog-witness API and the verifier key it cosigns with, a
+// cosignature/v1 key (type 0x04), or a plain Ed25519 note key (type 0x01) for a witness from before OAS spoke the
+// standard, which also counts that key's cosignature/v1 signatures.
 type Witness struct {
 	Name string `json:"name"`
 	URL  string `json:"url"`
@@ -127,7 +129,7 @@ func checkWitnesses(list []Witness, quorum int) error {
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 			return fmt.Errorf("witness %q: url must be http or https, not %q", w.Name, w.URL)
 		}
-		if _, err := note.NewVerifier(w.VKey); err != nil {
+		if _, err := tlog.NewVerifier(w.VKey); err != nil {
 			return fmt.Errorf("witness %q: vkey: %w", w.Name, err)
 		}
 		if strings.SplitN(w.VKey, "+", 2)[0] != w.Name {

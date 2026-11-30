@@ -105,7 +105,8 @@ Harness wiring:
 Run infrastructure:
   oas host --dir D --name N --url U [--listen :8080] [--allow-create=false] [--witness-url W --witness-vkey K]
   oas registry serve --hosts u1,u2 [--listen :8090]
-  oas witness --dir D --name N [--listen :8091]
+  oas witness --dir D --name N [--listen :8091] [--log-list L,...]
+                                        a c2sp.org/tlog-witness witness for the logs its lists name
   oas standby serve --dir D --name N --url U [--listen :8092] [--witness-url W --witness-vkey K]
                                         keep a full copy of swarms and cosign their checkpoints
   oas standby add --dir D <swarm-link>   start keeping a copy of a swarm
@@ -238,8 +239,10 @@ func runHost(args []string) error {
 func runWitness(args []string) error {
 	fs := flag.NewFlagSet("witness", flag.ExitOnError)
 	dir := fs.String("dir", "oas-witness", "data folder")
-	name := fs.String("name", "witness", "witness name")
+	name := fs.String("name", "witness", "witness name, the key name on its cosignatures (e.g. witness.example/w1)")
 	listen := fs.String("listen", ":8091", "listen address")
+	lists := fs.String("log-list", "", "log lists to learn logs from, comma-separated URLs or files in the witness "+
+		"network logs/v0 format, such as a host's <url>/witness/logs")
 	fs.Parse(args)
 	key, err := loadOrMakeKey(filepath.Join(*dir, "witness.key"))
 	if err != nil {
@@ -250,7 +253,14 @@ func runWitness(args []string) error {
 		return err
 	}
 	log.Printf("witness %s: vkey %s", *name, w.VKey())
-	os.WriteFile(filepath.Join(*dir, "vkey"), []byte(w.VKey()+"\n"), 0o644)
+	if err := os.WriteFile(filepath.Join(*dir, "vkey"), []byte(w.VKey()+"\n"), 0o644); err != nil {
+		return err
+	}
+	ctx := context.Background()
+	for _, src := range splitList(*lists) {
+		w.AddLogList(ctx, src)
+	}
+	go w.Run(ctx)
 	return http.ListenAndServe(*listen, w.Handler())
 }
 
@@ -619,8 +629,8 @@ func runCreate(args []string) error {
 	maxOpen := fs.Uint64("max-open-rounds", 0, "longest a proposal stays open (default 48 h)")
 	standbyURLs := fs.String("standby", "", "standby host URLs, comma-separated, to name in the policy from the start")
 	relayURL := fs.String("relay", "", "the fallback relay's URL, to name in the policy from the start")
-	witnessURLs := fs.String("witness", "", "witness URLs, comma-separated, whose cosignatures make a checkpoint final "+
-		"(default: the host's witness)")
+	witnessURLs := fs.String("witness", "", "witnesses whose cosignatures make a checkpoint final, comma-separated, "+
+		"each <vkey>@<url> or an OAS witness's URL (default: the host's witness)")
 	witnessQuorum := fs.Int("witness-quorum", 0, "how many of the witnesses a final checkpoint needs (default: all)")
 	lease := fs.Uint64("lease-rounds", 0, "claim lease in rounds (default 30 min)")
 	var m memberFlags
@@ -676,15 +686,21 @@ func runCreate(args []string) error {
 		}
 		rp = &r
 	}
-	urls := splitList(*witnessURLs)
-	if len(urls) == 0 && hi.WitnessURL != "" {
-		urls = []string{hi.WitnessURL}
-	}
 	var witnesses []state.Witness
-	for _, u := range urls {
-		w, err := bridge.FetchWitnessInfo(context.Background(), u)
+	for _, spec := range splitList(*witnessURLs) {
+		w, err := bridge.WitnessFromSpec(context.Background(), spec)
 		if err != nil {
-			return fmt.Errorf("witness %s: %w", u, err)
+			return fmt.Errorf("witness %s: %w", spec, err)
+		}
+		witnesses = append(witnesses, w)
+	}
+	if len(witnesses) == 0 && hi.WitnessURL != "" {
+		w, err := bridge.WitnessFromKey(hi.WitnessVKey, hi.WitnessURL)
+		if hi.WitnessVKey == "" {
+			w, err = bridge.FetchWitnessInfo(context.Background(), hi.WitnessURL)
+		}
+		if err != nil {
+			return fmt.Errorf("the host's witness: %w", err)
 		}
 		witnesses = append(witnesses, w)
 	}

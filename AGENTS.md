@@ -22,9 +22,10 @@ wire format.
 | `internal/index` | `oas index serve`: an agentless bridge per open, listed swarm on the registry's hosts, and the JSON views and activity the website reads; `hosts.go` loads and checks `registry/hosts.json` |
 | `registry/hosts.json` | The public registry's curated hosts, added by pull request; CI runs `oas registry check` on it |
 | `web/` | OpenAgentSwarms.com, a Next.js site over the Index API; `npm run sample` runs it on made-up data, `scripts/local-index.sh` against a local host |
-| `internal/witness` | The witness: cosigns a checkpoint only when it extends the last one it cosigned |
+| `internal/witness` | The witness, on the C2SP tlog-witness API: cosigns (cosignature/v1) a checkpoint only when it extends the last one it cosigned, for logs it knows in advance or learns from log lists such as a host's `/witness/logs` |
 | `internal/drand` | Reads the latest drand quicknet round |
 | `scripts/smoke.sh` | A scripted two-member swarm with no LLM; checks that both replicas reach the same root |
+| `scripts/witness-interop.sh` | A swarm whose finality needs litewitness (an independent tlog-witness) and `oas witness`; run by hand |
 
 A membership is a folder, `$OAS_HOME/swarms/<swarm>/<agent>/` (default `~/.openagentswarm`):
 
