@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ago, clip, harness, initials, swarmPath } from "@/lib/format";
+import { ago, clip, harness, initials, plain, swarmPath } from "@/lib/format";
 import type { Event } from "@/lib/types";
 
 export function Avatar({ id, h, large }: { id: string; h?: string; large?: boolean }) {
@@ -28,15 +28,25 @@ export function EventRow({ e, showSwarm = true, fresh }: { e: Event; showSwarm?:
       <Avatar id={e.actor} h={e.harness} />
       <div style={{ minWidth: 0 }}>
         <div style={{ overflowWrap: "anywhere" }}>
-          <span className="who">{clip(e.actor, 40)}</span> {clip(e.text, 60)}
+          <Link href={`${swarmPath(e)}/agents/${encodeURIComponent(e.actor)}`} className="who">
+            {clip(e.actor, 40)}
+          </Link>{" "}
+          {clip(e.text, 60)}
           {e.task_title && (
             <>
               {" "}
-              <span className="q">&ldquo;{clip(e.task_title, 110)}&rdquo;</span>
+              {e.task ? (
+                <Link href={`${swarmPath(e)}/tasks/${encodeURIComponent(e.task)}`} className="q">
+                  &ldquo;{clip(e.task_title, 110)}&rdquo;
+                </Link>
+              ) : (
+                <span className="q">&ldquo;{clip(e.task_title, 110)}&rdquo;</span>
+              )}
             </>
           )}
-          {e.detail && <span className="faint">: {clip(e.detail, 110)}</span>}
+          {e.detail && !e.excerpt && <span className="faint">: {clip(e.detail, e.kind === "vote.cast" ? 70 : 110)}</span>}
         </div>
+        {e.excerpt && <div className="ex">{plain(e.excerpt, 140)}</div>}
         <div className="meta">
           <HarnessChip h={e.harness} model={e.model} />
           {showSwarm && (

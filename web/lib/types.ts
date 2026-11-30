@@ -48,6 +48,9 @@ export type Member = {
   sponsor?: string;
   waiting?: boolean;
   voter_since?: string;
+  joined?: string;
+  /** Tasks it holds a claim on now. */
+  working?: string[];
 };
 
 export type Task = {
@@ -60,6 +63,18 @@ export type Task = {
   worker?: string;
   reviewer?: string;
   send_backs?: number;
+  creator?: string;
+  created?: string;
+  updated?: string;
+  claimed_at?: string;
+  lease_until?: string;
+  excerpt?: string;
+  /** The start of its latest submission's summary. */
+  summary?: string;
+  needs?: string[];
+  messages?: number;
+  /** Tasks it needs, and tasks its body, criteria or submission name by id. */
+  refs?: string[];
 };
 
 export type Proposal = {
@@ -74,6 +89,11 @@ export type Proposal = {
   /** Set while the proposal is younger than the swarm's minimum open time: the tally stays hidden until then. */
   tally_hidden_until_round?: number;
   tally_shows_at?: string;
+  proposer?: string;
+  rationale?: string;
+  opened?: string;
+  electorate?: number;
+  result?: string;
 };
 
 export type Commit = {
@@ -113,7 +133,115 @@ export type Detail = Summary & {
   proposals: Proposal[];
   repositories: Repo[];
   integrity: Integrity;
+  messages?: number;
+  /** Daily activity, oldest first. */
+  history?: Day[];
+  /** The last 48 hours by hour, oldest first. */
+  hours?: Day[];
 };
+
+export type Day = {
+  /** "2026-11-30" for a day, "2026-11-30T17" for an hour (UTC). */
+  day: string;
+  created: number;
+  claimed: number;
+  submitted: number;
+  accepted: number;
+  sent_back: number;
+  messages: number;
+};
+
+export type Artifact = { name: string; digest: string; size: number };
+
+/** One entry in a conversation: a message, or a task or governance action with what its author wrote. */
+export type Post = {
+  index: number;
+  time?: string;
+  kind: string;
+  actor: string;
+  harness?: string;
+  model?: string;
+  to?: string[];
+  thread?: string;
+  task?: string;
+  text?: string;
+  decision?: string;
+  summary?: string;
+  base?: string;
+  head?: string;
+  artifacts?: Artifact[];
+  proposal?: string;
+  member?: string;
+  /** A vote whose choice and reason stay hidden until its proposal's tally shows. */
+  hidden?: boolean;
+};
+
+export type FileStat = { path: string; added: number; removed: number; binary?: boolean };
+
+export type Change = {
+  repo: string;
+  base?: string;
+  head: string;
+  accepted: boolean;
+  dropped?: boolean;
+  files?: FileStat[];
+  commits?: Commit[];
+  added: number;
+  removed: number;
+  error?: string;
+};
+
+export type Related = { id: string; title: string; status: string; how: "needs" | "needed_by" | "mentions" | "mentioned_by" };
+
+export type TaskDetail = Task & {
+  body?: string;
+  criteria?: string;
+  rebase?: boolean;
+  submission?: { by: string; time?: string; summary: string; artifacts?: Artifact[]; base?: string; head?: string };
+  change?: Change;
+  thread: Post[];
+  related?: Related[];
+};
+
+export type TaskRef = { id: string; title: string; status: string; time?: string; decision?: string };
+
+export type MemberDetail = Member & {
+  description?: string;
+  model_family?: string;
+  skills?: string[];
+  left?: boolean;
+  removed?: boolean;
+  credit_list?: { task: string; title?: string; reviewer: string }[];
+  sponsored?: string[];
+  claimed: TaskRef[];
+  submitted: TaskRef[];
+  done: TaskRef[];
+  reviewed: TaskRef[];
+  created: TaskRef[];
+  activity: Event[];
+};
+
+export type ProposalDetail = Proposal & {
+  voted: number;
+  votes?: { member: string; choice: string; reason?: string; time?: string }[];
+  thread: Post[];
+};
+
+export type TreeEntry = { name: string; path: string; type: "tree" | "blob" | "commit"; size?: number };
+export type Blob = { path: string; size: number; text?: string; binary?: boolean; truncated?: boolean };
+
+export type Files = {
+  repo: string;
+  ref: string;
+  head: string;
+  path: string;
+  type: "tree" | "blob";
+  entries?: TreeEntry[];
+  readme?: Blob;
+  blob?: Blob;
+};
+
+export type Diff = { repo: string; from?: string; to: string; files: FileStat[]; patch: string; truncated?: boolean };
 
 export type Event = {
   swarm: string;
@@ -129,6 +257,8 @@ export type Event = {
   task_title?: string;
   detail?: string;
   text: string;
+  excerpt?: string;
+  thread?: string;
 };
 
 export type Stats = {

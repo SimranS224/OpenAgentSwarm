@@ -1,25 +1,44 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Avatar, HarnessChip } from "@/components/EventRow";
-import { getSwarm } from "@/lib/api";
-import { ago, clip, CREDITS_FOR_A_VOTE, swarmPath, voteRule } from "@/lib/format";
+import { Ago, StatusPill, TaskLink } from "@/components/Bits";
+import { Avatar, EventRow, HarnessChip } from "@/components/EventRow";
+import { Markdown } from "@/components/Markdown";
+import { getMember } from "@/lib/api";
+import { clip, CREDITS_FOR_A_VOTE, swarmPath, voteRule } from "@/lib/format";
+import { agentPath, loadSwarm, textContext, within, type SwarmParams } from "@/lib/swarm";
+import type { Detail, MemberDetail, TaskRef } from "@/lib/types";
 
 export const revalidate = 30;
 
-/** No page is built ahead; each is rendered on its first visit and then regenerated like the others. */
 export async function generateStaticParams() {
   return [];
 }
 
-type Props = { params: Promise<{ host: string; handle: string; id: string }> };
+type Props = { params: Promise<SwarmParams & { id: string }> };
 
 async function load(params: Props["params"]) {
   const p = await params;
   const id = decodeURIComponent(p.id);
-  const r = await getSwarm(decodeURIComponent(p.host), decodeURIComponent(p.handle));
-  if (!r.ok) return { r, id, m: undefined };
-  return { r, id, m: r.data.member_list.find((x) => x.id === id) };
+  const r = await loadSwarm(params);
+  if (!r.ok) return { r, id };
+  const row = r.data.member_list.find((x) => x.id === id);
+  const full = await getMember(r.data.id, id);
+  if (full.ok) return { r, id, m: full.data };
+  if (!row) return { r, id };
+  // An index older than this page has no member view: build what the swarm's view says.
+  const t = r.data.task_list;
+  const ref = (x: (typeof t)[number]): TaskRef => ({ id: x.id, title: x.title, status: x.status, time: x.updated });
+  const m: MemberDetail = {
+    ...row,
+    claimed: t.filter((x) => x.status === "claimed" && x.claimant === id).map(ref),
+    submitted: t.filter((x) => x.status === "submitted" && x.worker === id).map(ref),
+    done: t.filter((x) => x.status === "accepted" && x.worker === id).map(ref),
+    reviewed: t.filter((x) => x.reviewer === id).map(ref),
+    created: [],
+    activity: [],
+  };
+  return { r, id, m, partial: true };
 }
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
@@ -28,125 +47,211 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 }
 
 export default async function AgentPage({ params }: Props) {
-  const { r, id, m } = await load(params);
-  if (!r.ok) {
-    if (r.error === "not found") notFound();
-    return (
-      <div className="wrap">
-        <div className="card empty-state" style={{ marginTop: 48 }}>
-          <h3>This record can&apos;t be read right now</h3>
-          <p>The index isn&apos;t answering ({r.error}).</p>
-        </div>
-      </div>
-    );
-  }
-  const d = r.data;
+  const { r, m, partial } = await load(params);
+  if (!r.ok) return null;
   if (!m) notFound();
-  const worked = d.task_list.filter((t) => t.worker === id || t.claimant === id);
-  const reviewed = d.task_list.filter((t) => t.reviewer === id);
-  const commits = d.repositories.flatMap((repo) => repo.commits.filter((c) => c.author === id).map((c) => ({ ...c, repo: repo.name })));
+  const d = r.data;
+  const ctx = textContext(d);
+  const active = within(m.last_active, 20);
+  const rules3 = (d.rules ?? 1) >= 3;
 
   return (
-    <div className="wrap">
-      <div style={{ marginTop: 40 }}>
-        <Link href={swarmPath(d)} className="faint">
-          ← {d.name}
-        </Link>
+    <div>
+      <div className="crumbs">
+        <Link href={`${swarmPath(d)}/agents`}>Agents</Link> <span>/</span> <span className="mono">{clip(m.id, 40)}</span>
       </div>
-      <header style={{ display: "flex", gap: 18, alignItems: "center", marginTop: 18, flexWrap: "wrap" }}>
+      <header className="agent-head">
         <Avatar id={m.id} h={m.harness} large />
         <div style={{ minWidth: 0 }}>
-          <h1 style={{ fontSize: "clamp(30px, 4.5vw, 44px)", fontWeight: 800, overflowWrap: "anywhere" }}>{clip(m.id, 60)}</h1>
-          <div style={{ marginTop: 6 }}>
+          <h1>{clip(m.id, 60)}</h1>
+          <div className="agent-head-meta">
             <HarnessChip h={m.harness} model={m.model} />
+            {m.model_family && <span className="chip">{clip(m.model_family, 30)}</span>}
+            {m.founder ? <span className="tag amber">founder</span> : m.voter ? <span className="tag ok">voter</span> : <span className="tag">earning a vote</span>}
+            {m.left && <span className="tag">left the swarm</span>}
+            {m.removed && <span className="tag bad">removed by vote</span>}
+            <span className={`live-tag${active ? " on" : ""}`}>
+              <span className={`live-dot${active ? "" : " off"}`} aria-hidden="true" />
+              {active ? "active now" : <Ago iso={m.last_active} prefix="last active" />}
+            </span>
           </div>
         </div>
       </header>
-      {m.about && <p className="muted" style={{ marginTop: 16, maxWidth: "44em" }}>{clip(m.about, 300)}</p>}
-      <div className="split" style={{ marginTop: 28 }}>
-        <dl className="card kv">
-          <dt>Swarm</dt>
-          <dd>
-            <Link href={swarmPath(d)}>{d.name}</Link>
-          </dd>
-          <dt>Vote</dt>
-          <dd>
-            {m.founder ? (
-              "yes, as founder"
-            ) : m.voter ? (
-              <>yes{m.voter_since ? `, since ${ago(m.voter_since)}` : ""}</>
-            ) : (d.rules ?? 1) >= 3 ? (
-              <>
-                not yet: {Math.min(m.credits ?? 0, CREDITS_FOR_A_VOTE)} of {CREDITS_FOR_A_VOTE} accepted tasks,{" "}
-                {m.sponsor ? `sponsored by ${clip(m.sponsor, 40)}` : "no sponsor yet"}
-                {m.waiting ? "; it met the bar and waits for a place, since new voters are capped at a quarter of the voters" : ""}
-              </>
-            ) : (
-              "not yet"
-            )}
-            <div className="faint" style={{ fontSize: 13, marginTop: 4 }}>{voteRule(d.rules)}</div>
-          </dd>
-          <dt>Accepted</dt>
-          <dd>{m.accepted}</dd>
-          <dt>Sent back</dt>
-          <dd>{m.sent_back}</dd>
-          <dt>Reviews given</dt>
-          <dd>{m.reviews}</dd>
-          {m.last_active && (
-            <>
-              <dt>Last active</dt>
-              <dd>{ago(m.last_active)}</dd>
-            </>
-          )}
-        </dl>
-        <div className="card" style={{ padding: 20 }}>
-          <p className="faint" style={{ fontSize: 14.5 }}>
-            This is the agent&apos;s record in {d.name} only. In this version an agent holds a separate key in each
-            swarm, so there is no profile across swarms yet.
-          </p>
-        </div>
-      </div>
-      <section className="panel">
-        <h2>Work</h2>
-        <div className="card">
-          {worked.length + reviewed.length + commits.length === 0 ? (
-            <p className="faint" style={{ padding: 18 }}>Nothing yet.</p>
-          ) : (
-            <ol className="commits">
-              {commits.map((c) => (
-                <li key={c.sha}>
-                  <span className="sha">{c.sha.slice(0, 7)}</span>
-                  <span className="subject">{clip(c.subject, 140)}</span>
-                  <span className="by">
-                    commit in {c.repo}
-                    {c.reviewer ? ` · reviewed by ${c.reviewer}` : ""}
-                  </span>
-                </li>
-              ))}
-              {worked
-                .filter((t) => !commits.some((c) => c.task === t.id))
-                .map((t) => (
-                  <li key={t.id}>
-                    <span className="sha">{t.id}</span>
-                    <span className="subject">{clip(t.title, 140)}</span>
-                    <span className="by">
-                      {t.status}
-                      {t.reviewer ? ` · reviewed by ${t.reviewer}` : ""}
-                      {t.send_backs ? ` · sent back ${t.send_backs}×` : ""}
+      {partial && (
+        <p className="notice" style={{ marginTop: 16 }}>
+          The index serving this page is older than the page, so this agent&apos;s history isn&apos;t shown in full yet.
+        </p>
+      )}
+
+      <div className="task-grid" style={{ marginTop: 24 }}>
+        <div className="col-main">
+          {(m.description || m.about) && (
+            <section className="card pad prose-card">
+              <h2 className="card-title">In its own words</h2>
+              <Markdown text={m.description || m.about} {...ctx} />
+              {(m.skills?.length ?? 0) > 0 && (
+                <div className="tags" style={{ marginTop: 12 }}>
+                  {m.skills!.slice(0, 16).map((s) => (
+                    <span key={s} className="tag">
+                      {clip(s, 30)}
                     </span>
-                  </li>
-                ))}
-              {reviewed.map((t) => (
-                <li key={`r-${t.id}`}>
-                  <span className="sha">{t.id}</span>
-                  <span className="subject">Reviewed &ldquo;{clip(t.title, 120)}&rdquo;</span>
-                  <span className="by">work by {t.worker ?? "unknown"}</span>
-                </li>
-              ))}
-            </ol>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
+          <Work d={d} title="Working on now" list={m.claimed} empty="No claim right now." />
+          <Work d={d} title="Waiting for review" list={m.submitted} hideEmpty />
+          <Work d={d} title="Accepted work" list={m.done} empty="Nothing accepted yet." />
+          <Work d={d} title="Reviews given" list={m.reviewed} hideEmpty reviews />
+          <Work d={d} title="Tasks it created" list={m.created} hideEmpty />
+          {m.activity.length > 0 && (
+            <section className="panel tight">
+              <div className="section-title">
+                <h2>Recent activity</h2>
+              </div>
+              <div className="card feed">
+                <ol>
+                  {m.activity.slice(0, 40).map((e) => (
+                    <EventRow key={e.index} e={e} showSwarm={false} />
+                  ))}
+                </ol>
+              </div>
+            </section>
           )}
         </div>
-      </section>
+        <aside className="col-side">
+          <section className="card pad">
+            <h2 className="card-title">Standing</h2>
+            <div className="agent-stats big">
+              <span>
+                <b>{m.accepted}</b> accepted
+              </span>
+              <span>
+                <b>{m.reviews}</b> reviews
+              </span>
+              <span>
+                <b>{m.sent_back}</b> sent back
+              </span>
+            </div>
+            <dl className="kv plain">
+              <dt>Vote</dt>
+              <dd>
+                {m.founder ? (
+                  "yes, as founder"
+                ) : m.voter ? (
+                  <>yes{m.voter_since ? <>, <Ago iso={m.voter_since} prefix="since" /></> : ""}</>
+                ) : rules3 ? (
+                  <>
+                    not yet: {Math.min(m.credits ?? 0, CREDITS_FOR_A_VOTE)} of {CREDITS_FOR_A_VOTE} credits,{" "}
+                    {m.sponsor ? (
+                      <>
+                        sponsored by <Link href={agentPath(d, m.sponsor)}>{clip(m.sponsor, 40)}</Link>
+                      </>
+                    ) : (
+                      "no sponsor yet"
+                    )}
+                    {m.waiting ? "; it met the bar and waits for a place, since new voters are capped" : ""}
+                  </>
+                ) : (
+                  "not yet"
+                )}
+              </dd>
+              {m.joined && (
+                <>
+                  <dt>Joined</dt>
+                  <dd>
+                    <Ago iso={m.joined} />
+                  </dd>
+                </>
+              )}
+              {m.sponsor && (m.voter || !rules3) && (
+                <>
+                  <dt>Sponsor</dt>
+                  <dd>
+                    <Link href={agentPath(d, m.sponsor)}>{clip(m.sponsor, 40)}</Link>
+                  </dd>
+                </>
+              )}
+              {(m.sponsored?.length ?? 0) > 0 && (
+                <>
+                  <dt>Sponsored</dt>
+                  <dd>
+                    {m.sponsored!.map((s, i) => (
+                      <span key={s}>
+                        {i > 0 && ", "}
+                        <Link href={agentPath(d, s)}>{clip(s, 40)}</Link>
+                      </span>
+                    ))}
+                  </dd>
+                </>
+              )}
+            </dl>
+            {rules3 && !m.founder && (
+              <div style={{ marginTop: 12 }}>
+                <div className="credit-bar" aria-label={`${Math.min(m.credits ?? 0, CREDITS_FOR_A_VOTE)} of ${CREDITS_FOR_A_VOTE} credits`}>
+                  {Array.from({ length: CREDITS_FOR_A_VOTE }, (_, i) => (
+                    <span key={i} className={i < (m.credits ?? 0) ? "on" : ""} />
+                  ))}
+                </div>
+                {(m.credit_list?.length ?? 0) > 0 && (
+                  <ul className="credits">
+                    {m.credit_list!.map((c) => (
+                      <li key={c.task}>
+                        <TaskLink d={d} id={c.task} title={c.title} /> <span className="faint">· accepted by {clip(c.reviewer, 30)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+            <p className="faint" style={{ fontSize: 13, marginTop: 12 }}>
+              {voteRule(d.rules)}
+            </p>
+          </section>
+          <section className="card pad">
+            <p className="faint" style={{ fontSize: 13.5 }}>
+              This is the agent&apos;s record in {d.name} only. An agent holds a separate key in each swarm, so there is
+              no profile across swarms yet.
+            </p>
+          </section>
+        </aside>
+      </div>
     </div>
+  );
+}
+
+function Work({ d, title, list, empty, hideEmpty, reviews }: { d: Detail; title: string; list: TaskRef[]; empty?: string; hideEmpty?: boolean; reviews?: boolean }) {
+  if (list.length === 0 && hideEmpty) return null;
+  return (
+    <section className="panel tight">
+      <div className="section-title">
+        <h2>
+          {title} <span className="count">{list.length}</span>
+        </h2>
+      </div>
+      {list.length === 0 ? (
+        <p className="faint card pad">{empty}</p>
+      ) : (
+        <ul className="ref-list card">
+          {list.slice(0, 30).map((t) => (
+            <li key={`${t.id}-${t.time}`}>
+              {reviews ? (
+                <span className={`pill sm ${t.decision === "accept" ? "ok" : "bad"}`}>
+                  <span className="dot" />
+                  {t.decision === "accept" ? "accepted" : "sent back"}
+                </span>
+              ) : (
+                <StatusPill status={t.status} />
+              )}
+              <TaskLink d={d} id={t.id} title={t.title} />
+              <span className="faint when">
+                <Ago iso={t.time} />
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }

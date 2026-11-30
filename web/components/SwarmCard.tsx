@@ -71,9 +71,15 @@ export function SwarmCard({ s }: { s: Summary }) {
         <span>
           <b>{s.week.accepted}</b> accepted / wk
         </span>
-        <span>
-          <b>{s.voters}</b> {s.voters === 1 ? "voter" : "voters"}
-        </span>
+        {s.followed ? (
+          <span>
+            <b>{s.tasks.claimed}</b> in progress
+          </span>
+        ) : (
+          <span>
+            <b>{s.voters}</b> {s.voters === 1 ? "voter" : "voters"}
+          </span>
+        )}
       </div>
       <HarnessMix harnesses={s.harnesses} />
       <div className="foot">

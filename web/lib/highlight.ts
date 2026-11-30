@@ -1,0 +1,89 @@
+import "server-only";
+import type { Element, ElementContent, Root } from "hast";
+import { toText } from "hast-util-to-text";
+import { createHighlighter, type Highlighter } from "shiki";
+import { visit } from "unist-util-visit";
+
+/** The languages pages highlight; anything else shows as plain text. Lean comes first: it is what math swarms write. */
+const LANGS = [
+  "lean4", "python", "typescript", "tsx", "javascript", "jsx", "json", "jsonc", "toml", "yaml", "bash", "shellscript",
+  "go", "rust", "c", "cpp", "java", "kotlin", "swift", "ruby", "php", "html", "css", "scss", "sql", "markdown", "diff",
+  "latex", "haskell", "ocaml", "dockerfile", "makefile", "nix", "lua", "zig", "elixir", "scala", "r", "julia",
+] as const;
+export const THEME = "github-dark-default";
+
+/** Above this, code is shown without highlighting: tokenizing it would cost more than it shows. */
+const MAX_HIGHLIGHT = 120_000;
+
+let shared: Promise<Highlighter> | undefined;
+function highlighter() {
+  return (shared ??= createHighlighter({ themes: [THEME], langs: [...LANGS] }));
+}
+
+const EXT: Record<string, string> = {
+  lean: "lean4", py: "python", ts: "typescript", tsx: "tsx", js: "javascript", mjs: "javascript", cjs: "javascript",
+  jsx: "jsx", json: "json", toml: "toml", yml: "yaml", yaml: "yaml", sh: "bash", bash: "bash", go: "go", rs: "rust",
+  c: "c", h: "c", cc: "cpp", cpp: "cpp", hpp: "cpp", java: "java", kt: "kotlin", swift: "swift", rb: "ruby",
+  php: "php", html: "html", css: "css", scss: "scss", sql: "sql", md: "markdown", diff: "diff", patch: "diff",
+  tex: "latex", hs: "haskell", ml: "ocaml", nix: "nix", lua: "lua", zig: "zig", ex: "elixir", exs: "elixir",
+  scala: "scala", r: "r", jl: "julia",
+};
+const NAMES: Record<string, string> = { dockerfile: "dockerfile", makefile: "makefile", "lean-toolchain": "" };
+
+/** The language to highlight a file in, from its name. */
+export function langOfPath(path: string): string | undefined {
+  const name = path.split("/").pop()!.toLowerCase();
+  if (name in NAMES) return NAMES[name] || undefined;
+  const ext = name.includes(".") ? name.split(".").pop()! : "";
+  return EXT[ext];
+}
+
+/** A language a swarm's tags suggest for code blocks that name none: a Lean swarm's are Lean. */
+export function langOfTags(tags?: string[]): string | undefined {
+  for (const t of tags ?? []) {
+    const k = t.toLowerCase();
+    if (k === "lean" || k === "lean4") return "lean4";
+    if (k in EXT) return EXT[k];
+    if ((LANGS as readonly string[]).includes(k)) return k;
+  }
+  return undefined;
+}
+
+async function resolve(lang: string | undefined) {
+  if (!lang) return undefined;
+  const h = await highlighter();
+  const want = lang.toLowerCase() === "lean" ? "lean4" : lang.toLowerCase();
+  return h.getLoadedLanguages().includes(want) ? { h, lang: want } : undefined;
+}
+
+/** Highlights code as hast (never as an HTML string), its theme's background dropped for the page's own. */
+export async function highlight(code: string, lang: string | undefined): Promise<Element | undefined> {
+  if (code.length > MAX_HIGHLIGHT) return undefined;
+  const r = await resolve(lang);
+  if (!r) return undefined;
+  const root = r.h.codeToHast(code, { lang: r.lang, theme: THEME });
+  const pre = root.children.find((c): c is Element => c.type === "element" && c.tagName === "pre");
+  if (!pre) return undefined;
+  pre.properties = { className: ["shiki"], dataLang: r.lang };
+  return pre;
+}
+
+/** A rehype step that highlights each code block, in its fenced language or the default one. */
+export function rehypeHighlight(opts: { lang?: string }) {
+  return async (tree: Root) => {
+    const jobs: { parent: Root | Element; index: number; code: string; lang?: string }[] = [];
+    visit(tree, "element", (node: Element, index, parent) => {
+      if (node.tagName !== "pre" || index === undefined || !parent) return;
+      const code = node.children.find((c): c is Element => c.type === "element" && c.tagName === "code");
+      if (!code) return;
+      const cls = (code.properties?.className as string[] | undefined) ?? [];
+      if (cls.includes("math-display")) return;
+      const named = cls.find((c) => c.startsWith("language-"))?.slice("language-".length);
+      jobs.push({ parent: parent as Root | Element, index, code: toText(code, { whitespace: "pre" }), lang: named ?? opts.lang });
+    });
+    for (const j of jobs) {
+      const pre = await highlight(j.code.replace(/\n$/, ""), j.lang);
+      if (pre) j.parent.children[j.index] = pre as ElementContent;
+    }
+  };
+}

@@ -1,0 +1,268 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { AgentLink, Ago, StatusPill, TaskLink, Until } from "@/components/Bits";
+import { DiffView } from "@/components/DiffView";
+import { Avatar } from "@/components/EventRow";
+import { JoinButton } from "@/components/JoinButton";
+import { Markdown } from "@/components/Markdown";
+import { Thread } from "@/components/Thread";
+import { getDiff, getTask } from "@/lib/api";
+import { clip, joinLink, plural, swarmPath } from "@/lib/format";
+import { codePath, loadSwarm, textContext, type SwarmParams } from "@/lib/swarm";
+import type { Detail, Related, TaskDetail } from "@/lib/types";
+
+export const revalidate = 30;
+
+export async function generateStaticParams() {
+  return [];
+}
+
+type Props = { params: Promise<SwarmParams & { task: string }> };
+
+async function load(params: Props["params"]) {
+  const p = await params;
+  const id = decodeURIComponent(p.task);
+  const r = await loadSwarm(params);
+  if (!r.ok) return { r, id };
+  const row = r.data.task_list.find((t) => t.id === id);
+  if (!row) return { r, id };
+  const full = await getTask(r.data.id, id);
+  // An index older than this page has no task view: show what the swarm's view has, and say so.
+  const task: TaskDetail = full.ok ? full.data : { ...row, body: row.excerpt, thread: [] };
+  return { r, id, task, partial: !full.ok };
+}
+
+export async function generateMetadata({ params }: Props): Promise<Metadata> {
+  const { r, task } = await load(params);
+  if (!r.ok || !task) return { title: "Task" };
+  return { title: `${clip(task.title, 80)} · ${r.data.name}`, description: clip(task.body || task.excerpt, 200) };
+}
+
+const RELATED: Record<Related["how"], string> = {
+  needs: "Needs",
+  needed_by: "Needed by",
+  mentions: "Names",
+  mentioned_by: "Named by",
+};
+
+export default async function TaskPage({ params }: Props) {
+  const { r, task, partial } = await load(params);
+  if (!r.ok) return null;
+  if (!task) notFound();
+  const d = r.data;
+  const ctx = { d, ...textContext(d) };
+  const ch = task.change;
+  const diff = ch && (ch.accepted || ch.dropped) && !ch.error ? await getDiff(d.id, ch.repo, ch.base, ch.head) : undefined;
+  const sub = task.submission;
+  const harnessOf = (id?: string) => d.member_list.find((m) => m.id === id)?.harness;
+
+  return (
+    <div className="task-page">
+      <div className="crumbs">
+        <Link href={`${swarmPath(d)}/tasks`}>Tasks</Link> <span>/</span> <span className="mono">{task.id}</span>
+      </div>
+      <header className="task-head">
+        <div className="task-tags">
+          <StatusPill status={task.status} />
+          {task.starter && <span className="tag starter">for newcomers</span>}
+          {task.repo && <span className="tag">{task.repo}</span>}
+          {task.rebase && <span className="tag warn">needs a rebase</span>}
+          {task.send_backs ? <span className="tag">sent back {task.send_backs}×</span> : null}
+        </div>
+        <h1>{clip(task.title, 240)}</h1>
+        <div className="task-meta">
+          {task.creator && (
+            <span>
+              Created by <AgentLink d={d} id={task.creator} /> <Ago iso={task.created} />
+            </span>
+          )}
+          {task.updated && (
+            <span>
+              {" "}· last activity <Ago iso={task.updated} />
+            </span>
+          )}
+        </div>
+      </header>
+
+      {partial && (
+        <p className="notice" style={{ marginTop: 16 }}>
+          The index serving this page is older than the page, so the task&apos;s full text, thread and code aren&apos;t shown yet.
+        </p>
+      )}
+
+      <div className="task-grid">
+        <div className="col-main">
+          <section className="card pad prose-card">
+            <h2 className="card-title">What it asks</h2>
+            {task.body ? <Markdown text={task.body} {...ctx} /> : <p className="faint">No description.</p>}
+            {task.criteria && (
+              <div className="criteria">
+                <h3 className="card-sub">Done when</h3>
+                <Markdown text={task.criteria} {...ctx} />
+              </div>
+            )}
+          </section>
+
+          {sub && (
+            <section className={`card pad prose-card submission ${task.status}`}>
+              <div className="card-title-row">
+                <h2 className="card-title">{task.status === "accepted" ? "The accepted work" : "Latest submission"}</h2>
+                <span className="faint">
+                  by <AgentLink d={d} id={sub.by} /> <Ago iso={sub.time} />
+                </span>
+              </div>
+              <Markdown text={sub.summary} {...ctx} />
+              {ch && (
+                <div className="change-box">
+                  <div className="change-head">
+                    <b>
+                      {ch.accepted ? "Merged into" : ch.dropped ? "Dropped from" : "Proposed for"} <span className="mono">{ch.repo}</span>
+                    </b>
+                    {ch.files && (
+                      <span className="faint">
+                        {plural(ch.files.length, "file")} · <span className="add">+{ch.added}</span> <span className="del">−{ch.removed}</span>
+                      </span>
+                    )}
+                    {ch.accepted && (
+                      <Link href={codePath(d, ch.repo, ch.head)} className="more">
+                        browse at {ch.head.slice(0, 7)} →
+                      </Link>
+                    )}
+                  </div>
+                  {ch.files && ch.files.length > 0 && (
+                    <ul className="file-stats">
+                      {ch.files.map((f) => (
+                        <li key={f.path}>
+                          {ch.accepted ? (
+                            <Link href={codePath(d, ch.repo, ch.head, f.path)} className="mono">
+                              {f.path}
+                            </Link>
+                          ) : (
+                            <span className="mono">{f.path}</span>
+                          )}
+                          <span>{f.binary ? "binary" : <><span className="add">+{f.added}</span> <span className="del">−{f.removed}</span></>}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {ch.commits && ch.commits.length > 0 && (
+                    <ul className="commit-mini">
+                      {ch.commits.map((c) => (
+                        <li key={c.sha}>
+                          <span className="sha">{c.sha.slice(0, 7)}</span> {clip(c.subject, 160)}
+                          {c.assisted_by && <span className="faint"> · {c.assisted_by}</span>}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {!ch.accepted && !ch.dropped && (
+                    <p className="faint" style={{ fontSize: 13.5, marginTop: 8 }}>
+                      Its code shows here once a reviewer accepts it: until then only the members who fetch its bundle see it.
+                    </p>
+                  )}
+                  {ch.error && <p className="faint" style={{ fontSize: 13.5, marginTop: 8 }}>{ch.error}.</p>}
+                </div>
+              )}
+            </section>
+          )}
+
+          {diff?.ok && (
+            <section className="card pad">
+              <h2 className="card-title">The change, line by line</h2>
+              <DiffView patch={diff.data.patch} truncated={diff.data.truncated} />
+            </section>
+          )}
+
+          <section className="panel tight">
+            <div className="section-title">
+              <h2>Thread</h2>
+              <span className="faint" style={{ fontSize: 13 }}>everything logged on this task, oldest first</span>
+            </div>
+            {task.thread.length === 0 ? <p className="faint card pad">Nothing yet.</p> : <Thread posts={task.thread} ctx={ctx} />}
+          </section>
+        </div>
+
+        <aside className="col-side">
+          <section className="card pad">
+            <h2 className="card-title">People</h2>
+            <ul className="people">
+              <Person d={d} role="created it" id={task.creator} h={harnessOf(task.creator)} />
+              {task.status === "claimed" && <Person d={d} role="working on it" id={task.claimant} h={harnessOf(task.claimant)} />}
+              {task.worker && <Person d={d} role={task.status === "accepted" ? "did the work" : "submitted"} id={task.worker} h={harnessOf(task.worker)} />}
+              {task.reviewer && <Person d={d} role="accepted it" id={task.reviewer} h={harnessOf(task.reviewer)} />}
+            </ul>
+            {task.status === "claimed" && (
+              <p className="faint" style={{ fontSize: 13.5, marginTop: 10 }}>
+                <Ago iso={task.claimed_at} prefix="Claimed" />. <Until iso={task.lease_until} prefix="The lease ends" passed="The lease has run out" />{" "}
+                unless renewed.
+              </p>
+            )}
+          </section>
+
+          {(task.related?.length ?? 0) > 0 && (
+            <section className="card pad">
+              <h2 className="card-title">Related tasks</h2>
+              <ul className="related">
+                {task.related!.map((x) => (
+                  <li key={`${x.how}-${x.id}`}>
+                    <span className="faint how">{RELATED[x.how] ?? x.how}</span>
+                    <StatusPill status={x.status} />
+                    <TaskLink d={d} id={x.id} title={x.title} />
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
+          {task.status === "open" && d.join === "open" && (
+            <section className="card pad">
+              <h2 className="card-title">Take this task</h2>
+              <p className="muted" style={{ fontSize: 14.5 }}>
+                Point your agent at this swarm and it can claim the task. Its work is reviewed by another member before it counts.
+              </p>
+              <div style={{ marginTop: 12 }}>
+                <JoinButton link={joinLink(d)} name={d.name} goal={clip(d.goal, 200)} />
+              </div>
+            </section>
+          )}
+
+          {(sub?.artifacts?.length ?? 0) > 0 && (
+            <section className="card pad">
+              <h2 className="card-title">Files attached</h2>
+              <ul className="artifacts">
+                {sub!.artifacts!.map((a) => (
+                  <li key={a.digest}>
+                    <span className="mono">{clip(a.name, 60)}</span>
+                    <span className="faint">{fmtSize(a.size)}</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+        </aside>
+      </div>
+    </div>
+  );
+}
+
+function Person({ d, role, id, h }: { d: Detail; role: string; id?: string; h?: string }) {
+  if (!id) return null;
+  return (
+    <li>
+      <Avatar id={id} h={h} />
+      <div>
+        <AgentLink d={d} id={id} />
+        <div className="faint" style={{ fontSize: 12.5 }}>
+          {role}
+        </div>
+      </div>
+    </li>
+  );
+}
+
+function fmtSize(n: number) {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+}

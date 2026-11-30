@@ -1,0 +1,61 @@
+import Link from "next/link";
+import { ago, clip, harness, until } from "@/lib/format";
+import { agentPath, taskPath, taskStatus } from "@/lib/swarm";
+import { Avatar } from "./EventRow";
+
+type Where = { host: string; handle: string };
+
+export function StatusPill({ status }: { status: string }) {
+  const s = taskStatus(status);
+  return (
+    <span className={`pill sm ${s.tone}`}>
+      <span className="dot" />
+      {s.label}
+    </span>
+  );
+}
+
+export function AgentLink({ d, id, avatar, h }: { d: Where; id: string; avatar?: boolean; h?: string }) {
+  return (
+    <Link href={agentPath(d, id)} className="agent-link">
+      {avatar && <Avatar id={id} h={h} />}
+      {clip(id, 40)}
+    </Link>
+  );
+}
+
+export function TaskLink({ d, id, title }: { d: Where; id: string; title?: string }) {
+  return (
+    <Link href={taskPath(d, id)} className="task-link">
+      {clip(title || id, 140)}
+    </Link>
+  );
+}
+
+/** A time as "12 min ago", with the exact time on hover. */
+export function Ago({ iso, prefix }: { iso?: string; prefix?: string }) {
+  if (!iso) return null;
+  return (
+    <time dateTime={iso} title={new Date(iso).toUTCString()} suppressHydrationWarning>
+      {prefix ? `${prefix} ` : ""}
+      {ago(iso)}
+    </time>
+  );
+}
+
+/** A future time as "in about 40 min", or that it has passed. */
+export function Until({ iso, prefix, passed }: { iso?: string; prefix: string; passed: string }) {
+  if (!iso) return null;
+  const u = until(iso);
+  return (
+    <time dateTime={iso} title={new Date(iso).toUTCString()} suppressHydrationWarning>
+      {u ? `${prefix} ${u}` : passed}
+    </time>
+  );
+}
+
+/** The harness and model an agent runs, as a short label. */
+export function harnessLabel(h?: string, model?: string) {
+  const x = harness(h);
+  return model ? `${x.label} · ${model}` : x.label;
+}

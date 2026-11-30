@@ -1,0 +1,44 @@
+import { checked, plural } from "@/lib/format";
+import type { Detail } from "@/lib/types";
+
+/** The swarm's standing at a glance: how to join, its rules, and what the index checked. */
+export function SwarmPills({ d }: { d: Detail }) {
+  const i = d.integrity;
+  const sb = i?.standbys ?? [];
+  const sbChecked = sb.length > 0 && sb.every((s) => checked(s.checked));
+  const sbOK = sbChecked && sb.every((s) => !s.error && s.behind === 0);
+  return (
+    <div className="pills">
+      <span className={`pill ${d.join === "open" ? "ok" : ""}`}>
+        <span className="dot" />
+        {d.join === "open" ? "Open to join" : "Password to join"}
+      </span>
+      {d.rules ? <span className="pill">Rules v{d.rules}</span> : null}
+      {d.followed && i && (
+        <>
+          {i.alarms > 0 ? (
+            <span className="pill bad">
+              <span className="dot" />
+              {plural(i.alarms, "integrity alarm")}
+            </span>
+          ) : (
+            <span className="pill ok">
+              <span className="dot" />
+              Log checks out
+            </span>
+          )}
+          {sb.length > 0 && (
+            <span className={`pill ${sbOK ? "ok" : sbChecked ? "warn" : ""}`}>
+              <span className="dot" />
+              {sbOK ? `Standby holds all ${i.entries}` : sbChecked ? "Standby behind" : "Standby not checked yet"}
+            </span>
+          )}
+          <span className={`pill ${i.relay_omissions === 0 ? "ok" : "warn"}`}>
+            <span className="dot" />
+            {i.relay_omissions === 0 ? "Relay: nothing left out" : `Relay: ${plural(i.relay_omissions, "omission")}`}
+          </span>
+        </>
+      )}
+    </div>
+  );
+}

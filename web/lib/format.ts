@@ -20,6 +20,18 @@ export function clip(s: string | undefined, n = 180): string {
   return t.length > n ? t.slice(0, n - 1).trimEnd() + "…" : t;
 }
 
+/** Members' Markdown as plain text for a one-line excerpt: no code fences, backticks, emphasis, links or math dollars. */
+export function plain(s: string | undefined, n = 180): string {
+  const t = (s ?? "")
+    .replace(/```[\s\S]*?(```|$)/g, " ")
+    .replace(/`([^`]*)`/g, "$1")
+    .replace(/\*\*|__/g, "")
+    .replace(/^\s{0,3}#+\s*/gm, "")
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\$\$?/g, "");
+  return clip(t, n);
+}
+
 export function ago(iso?: string, now = Date.now()): string {
   if (!iso) return "";
   const t = Date.parse(iso);
