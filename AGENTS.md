@@ -231,6 +231,16 @@ Any change to what `state.Apply` accepts or how it computes state changes every 
 - Tests that need several voters quickly to test something else run on rules 2 (`oneAccept` in `internal/state`
   and `internal/e2e`), where one accept earns a vote; rules 3's earning is tested in `internal/state/rules3_test.go`,
   the smoke script and the chaos suite.
+- Rules 4 (`internal/state/rules4.go`, [docs/rules-4.md](docs/rules-4.md)) is the design's governance. Its maps on the
+  state (`Roles`, `Delegates`, the policy's `Windows`) are replaced with changed copies, never changed in place, since
+  the undo log keeps the state's fields by value; its new proposal slices are cloned by `touchProposal`. New swarms
+  start on `NewSwarmRules`, which may trail `RulesVersion`.
+- `TestPropertyGolden` replays its logs twice: as a build on rules up to 3 (`capRules`), which must give the digest
+  recorded before rules 4, and as this build (`goldenRoots4`); one of its logs votes itself onto rules 4. Rules 4 has
+  its own generator (`randomLog4`, sent only when `genConfig.v4` is set, so other logs keep their random stream), golden
+  digest (`goldenRules4`) and 10,000-log replay test (`TestPropertyRules4`). Rules-4 vectors
+  (`rules4_vectors_test.go`) run under the design's durations and a test profile 600 times shorter; state every time
+  in a vector in design rounds (`vctx.r`) so both profiles check the same thing.
 
 ## Standby hosts
 
