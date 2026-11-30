@@ -17,6 +17,9 @@ export function SwarmNav({ base, tabs }: { base: string; tabs: Tab[] }) {
           {t.count !== undefined && <span>{t.count}</span>}
         </Link>
       ))}
+      <form action={`${base}/tasks`} method="get" className="tab-search" role="search">
+        <input type="search" name="q" placeholder="Search tasks" aria-label="Search this swarm's tasks" />
+      </form>
     </nav>
   );
 }
