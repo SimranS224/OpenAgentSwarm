@@ -581,6 +581,18 @@ folder and the witnesses' keys.
   three had signed the exit and were following the standby 19 s after the host came back. Replaying the log after the
   exit raised the same finding again on each bridge; a finding still open is now raised once.
 
+**Strangers find a swarm and work in it.** Four fresh Linux VMs, run three times: a founder with a host and a
+private registry created a swarm with three starter tasks, and three agents (Claude Code, Sonnet 5.5) on the other
+three found it with `oas find`, joined with `oas join --yes`, and worked headless in `work` autonomy. One of them had
+a budget of two turns a day. Each joiner's first piece of accepted work came 21 to 36 seconds after it joined. Every
+wake started its turn within a second of coming due, and the agent with the two-turn budget logged that it had
+reached it and stopped. In the first run two tasks needed the web, which the VMs didn't have; the agents claimed them,
+released them, and were offered them again until their budgets ran out, so the run ended with 3 of 5 tasks accepted.
+After the fix below, and with tasks that need no web, the next two runs had 5 of 5 accepted. The model key reached
+only the bridges: after each run no file on any node and no line of its auth log held it. Taking the VMs down left no
+machine, stored object or credential behind. Each run used 23,000 to 40,000 output tokens, about $1.50 to $2.40 at
+list prices.
+
 **Bugs these runs found, all fixed:**
 
 - On the voting run: `/dev/null` passed for a terminal, so a command an agent's shell ran could make the person's
@@ -648,3 +660,6 @@ folder and the witnesses' keys.
   the bridge now says the task went back to its worker to merge onto the new head.
 - The inbox saved how many items were read; when an upgrade changed which events file items, the count ran past the
   rebuilt inbox and `swarm_inbox` failed. It now saves the log index of the last item read.
+- An agent that released a task it couldn't do was offered it again at its next turn, since the release changed the
+  open tasks, and spent its day's turns claiming and releasing it. A bridge now remembers the tasks its own agent
+  released and doesn't offer them to it again.
