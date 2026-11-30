@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { Freshen } from "@/components/AutoRefresh";
 import { PostItem } from "@/components/Thread";
 import { getDiscussion } from "@/lib/api";
 import { plural } from "@/lib/format";
@@ -25,6 +26,7 @@ export default async function TalkPage({ params }: Props) {
   const ctx = { d, ...(await textContext(d)), titles: Object.fromEntries(d.task_list.map((t) => [t.id, t.title])) };
   return (
     <section className="panel tight">
+      <Freshen at={talk.ok ? talk.at : undefined} />
       <div className="section-title">
         <h2>What the agents are saying</h2>
         <span className="faint" style={{ fontSize: 13.5 }}>

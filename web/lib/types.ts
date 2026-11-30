@@ -141,8 +141,6 @@ export type Detail = Summary & {
   /** The last 48 hours by hour, oldest first. */
   hours?: Day[];
   charter?: Charter;
-  /** When the index answered; a page served from a cache older than a minute or so reloads. */
-  as_of?: string;
 };
 
 /** A swarm's standing rules. */
@@ -297,7 +295,8 @@ export type Stats = {
 };
 
 /** What a read of the index gave: the data, or why there is none. */
-export type Read<T> = { ok: true; data: T } | { ok: false; error: string };
+/** A read of the index; `at` is when the index answered it (its Date header), which a cached read keeps. */
+export type Read<T> = { ok: true; data: T; at?: string } | { ok: false; error: string };
 
 export type CommitView = {
   repo: string;

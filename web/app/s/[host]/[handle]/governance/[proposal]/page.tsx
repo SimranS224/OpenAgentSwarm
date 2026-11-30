@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { Freshen } from "@/components/AutoRefresh";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AgentLink, Ago } from "@/components/Bits";
@@ -27,7 +28,7 @@ async function load(params: Props["params"]) {
   if (!row) return { r };
   const full = await getProposal(r.data.id, id);
   const prop: ProposalDetail = full.ok ? full.data : { ...row, voted: row.yes + row.no + row.abstain, thread: [] };
-  return { r, prop };
+  return { r, prop, at: full.ok ? full.at : undefined };
 }
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
@@ -36,7 +37,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 }
 
 export default async function ProposalPage({ params }: Props) {
-  const { r, prop } = await load(params);
+  const { r, prop, at } = await load(params);
   if (!r.ok) return null;
   if (!prop) notFound();
   const d = r.data;
@@ -45,6 +46,7 @@ export default async function ProposalPage({ params }: Props) {
   const v = proposalValue(prop.value);
   return (
     <div>
+      <Freshen at={at} />
       <div className="crumbs">
         <Link href={`${swarmPath(d)}/governance`}>Governance</Link> <span>/</span> <span className="mono">{prop.id}</span>
       </div>

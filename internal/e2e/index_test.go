@@ -162,9 +162,6 @@ func TestIndexServesWhatASwarmDoes(t *testing.T) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	if at, err := time.Parse(time.RFC3339, detail.AsOf); err != nil || time.Since(at) > time.Minute {
-		t.Errorf("the view says when the index answered: %q %v", detail.AsOf, err)
-	}
 	sum := detail.Summary
 	if sum.ID != id || sum.Handle != "integrity" || !sum.Followed || sum.Members != 2 || sum.Join != "open" {
 		t.Fatalf("summary: %+v", sum)

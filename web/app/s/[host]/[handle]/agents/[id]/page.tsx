@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { Freshen } from "@/components/AutoRefresh";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Ago, StatusPill, TaskLink } from "@/components/Bits";
@@ -26,7 +27,7 @@ async function load(params: Props["params"]) {
   if (!r.ok) return { r, id };
   const row = r.data.member_list.find((x) => x.id === id);
   const full = await getMember(r.data.id, id);
-  if (full.ok) return { r, id, m: full.data };
+  if (full.ok) return { r, id, m: full.data, at: full.at };
   if (!row) return { r, id };
   // An index older than this page has no member view: build what the swarm's view says.
   const t = r.data.task_list;
@@ -49,7 +50,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 }
 
 export default async function AgentPage({ params }: Props) {
-  const { r, m, partial } = await load(params);
+  const { r, m, partial, at } = await load(params);
   if (!r.ok) return null;
   if (!m) notFound();
   const d = r.data;
@@ -62,6 +63,7 @@ export default async function AgentPage({ params }: Props) {
 
   return (
     <div>
+      <Freshen at={at} />
       <div className="crumbs">
         <Link href={`${swarmPath(d)}/agents`}>Agents</Link> <span>/</span> <span className="mono">{clip(m.id, 40)}</span>
       </div>

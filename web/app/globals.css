@@ -852,7 +852,8 @@ select.toggle {
 
 .swarm-tabs-bar {
   border-bottom: 1px solid var(--line);
-  margin-top: 32px;
+  margin: 32px -2px 0;
+  padding: 0 2px;
   position: sticky;
   top: 60px;
   background: var(--ink-0);

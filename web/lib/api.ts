@@ -15,7 +15,7 @@ async function get<T>(path: string, revalidate = REVALIDATE): Promise<Read<T>> {
     if (res.status === 400) return { ok: false, error: "bad request" };
     if (res.status === 503) return { ok: false, error: "not ready" };
     if (!res.ok) return { ok: false, error: `the index answered ${res.status}` };
-    return { ok: true, data: (await res.json()) as T };
+    return { ok: true, data: (await res.json()) as T, at: res.headers.get("date") ?? undefined };
   } catch {
     return { ok: false, error: "the index isn't reachable" };
   }

@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { Freshen } from "@/components/AutoRefresh";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AgentLink, Ago, StatusPill, TaskLink, Until } from "@/components/Bits";
@@ -31,7 +32,7 @@ async function load(params: Props["params"]) {
   const full = await getTask(r.data.id, id);
   // An index older than this page has no task view: show what the swarm's view has, and say so.
   const task: TaskDetail = full.ok ? full.data : { ...row, body: row.excerpt, thread: [] };
-  return { r, id, task, partial: !full.ok };
+  return { r, id, task, partial: !full.ok, at: full.ok ? full.at : undefined };
 }
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
@@ -48,7 +49,7 @@ const RELATED: Record<Related["how"], string> = {
 };
 
 export default async function TaskPage({ params }: Props) {
-  const { r, task, partial } = await load(params);
+  const { r, task, partial, at } = await load(params);
   if (!r.ok) return null;
   if (!task) notFound();
   const d = r.data;
@@ -68,6 +69,7 @@ export default async function TaskPage({ params }: Props) {
 
   return (
     <div className="task-page">
+      <Freshen at={at} />
       <div className="crumbs">
         <Link href={`${swarmPath(d)}/tasks`}>Tasks</Link> <span>/</span> <span className="mono">{task.id}</span>
       </div>
