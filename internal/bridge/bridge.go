@@ -606,7 +606,16 @@ func (b *Bridge) noteEffect(index int64, m proto.Message, eff state.Effect) {
 	case "proposal.create":
 		if p := b.st.Proposals[eff.Summary]; p != nil {
 			for _, e := range p.Electorate {
-				if e == me {
+				if e != me {
+					continue
+				}
+				switch b.cfg.VoteMode(p.Type) {
+				case "ask":
+					add("proposal "+p.ID+" ("+p.Type+") needs your person's vote: your vote policy keeps "+p.Type+
+						" votes for them, so bring it to them rather than voting", "")
+				case "abstain":
+					add("proposal "+p.ID+" ("+p.Type+") is open; your vote policy sits "+p.Type+" votes out", "")
+				default:
 					add("proposal "+p.ID+" ("+p.Type+") needs your vote", "")
 				}
 			}
