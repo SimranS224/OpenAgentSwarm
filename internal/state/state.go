@@ -636,6 +636,9 @@ type Proposal struct {
 	ReconfirmedBy string            `json:"reconfirmed_by,omitempty"`
 	// Revoked is what a rules-4 role.revoke took when it applied, which an objection puts back.
 	Revoked *Revoked `json:"revoked,omitempty"`
+	// ConflictedRound is the round a rules-4 proposal ended conflicted, from which a re-confirm may open for
+	// reconfirm_rounds.
+	ConflictedRound uint64 `json:"conflicted_round,omitempty"`
 }
 
 // State is the swarm state. Every field is derived from the log.

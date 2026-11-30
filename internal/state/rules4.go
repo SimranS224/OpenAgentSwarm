@@ -561,14 +561,24 @@ func (s *State) electorate4(typ, subject string, minRound uint64) (agents, dorma
 			since[m.Principal] = st
 		}
 	}
-	byPrincipal := s.principalAgents()
 	tenure := s.tenureRounds()
+	var principals []string
+	for _, p := range slices.Sorted(maps.Keys(since)) {
+		if p != subject && (since[p] == 0 || satAdd(since[p], tenure) <= minRound) {
+			principals = append(principals, p)
+		}
+	}
+	return s.seats(typ, principals)
+}
+
+// seats is the electorate of a sorted list of principals: each one's voting agent now, custodial principals left out
+// of the types they don't vote on and elsewhere capped at half the others, the earliest joined first, and which of
+// the agents are dormant.
+func (s *State) seats(typ string, principals []string) (agents, dormant []string) {
+	byPrincipal := s.principalAgents()
 	var plain []string
 	var custodial []*Member
-	for _, p := range slices.Sorted(maps.Keys(since)) {
-		if p == subject || (since[p] != 0 && satAdd(since[p], tenure) > minRound) {
-			continue
-		}
+	for _, p := range principals {
 		va := votingAgentOf(s, p, byPrincipal[p])
 		if va == "" {
 			continue
@@ -977,6 +987,10 @@ func (s *State) propose4(index int64, id string, mem *Member, typ, value, ration
 		if old.Type != typ || old.Value != value {
 			return "", fmt.Errorf("a re-confirm of %s carries its change, %s %q", old.ID, old.Type, old.Value)
 		}
+		if until := satAdd(old.ConflictedRound, s.reconfirmRounds()); s.Round > until {
+			return "", fmt.Errorf("%s conflicted at round %d; a re-confirm could open until round %d", old.ID,
+				old.ConflictedRound, until)
+		}
 	}
 	rule, window, subject, err := s.checkChange4(typ, value)
 	if err != nil {
@@ -1000,14 +1014,7 @@ func (s *State) propose4(index int64, id string, mem *Member, typ, value, ration
 			}
 		}
 		p.MinRound, p.MaxRound = s.Round, satAdd(s.Round, s.reconfirmRounds())
-		for _, e := range old.Electorate {
-			if m := s.Members[e]; m != nil && !m.Left && !m.Removed {
-				p.Electorate = append(p.Electorate, e)
-				if s.dormantAgent(m) {
-					p.Dormant = append(p.Dormant, e)
-				}
-			}
-		}
+		p.Electorate, p.Dormant = s.seats(typ, s.stillVoting(old.Electorate))
 		s.touchProposal(old)
 		old.ReconfirmedBy = pid
 	} else {
@@ -1020,6 +1027,27 @@ func (s *State) propose4(index int64, id string, mem *Member, typ, value, ration
 	}
 	s.insertProposal(p)
 	return pid, nil
+}
+
+// stillVoting lists, sorted, the principals of an electorate that still vote, by a current agent who is a voter. A
+// principal whose agents all left, were removed or lost the vote drops out.
+func (s *State) stillVoting(electorate []string) []string {
+	voting := map[string]bool{}
+	for id, m := range s.Members { // a set: the order doesn't matter
+		if s.IsVoter(id) {
+			voting[m.Principal] = true
+		}
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, e := range electorate {
+		if m := s.Members[e]; m != nil && voting[m.Principal] && !seen[m.Principal] {
+			seen[m.Principal] = true
+			out = append(out, m.Principal)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // whyNotElectorate says why an agent can't vote on or object to a rules-4 proposal.
@@ -1225,6 +1253,7 @@ func (s *State) applyProposal4(p *Proposal) {
 	yes, no, _, _ := p.Tally()
 	if changed := s.changedLeaves(p); len(changed) > 0 {
 		p.Status, p.Result = "conflicted", "changed while it was open: "+strings.Join(changed, ", ")
+		p.ConflictedRound = s.Round
 		return
 	}
 	conflict := ""
@@ -1325,7 +1354,7 @@ func (s *State) applyProposal4(p *Proposal) {
 	}
 	switch {
 	case conflict != "":
-		p.Status, p.Result = "conflicted", conflict
+		p.Status, p.Result, p.ConflictedRound = "conflicted", conflict, s.Round
 	case p.Rule == ruleLazy && s.Round < p.MaxRound:
 		p.Status, p.Result = "provisional", fmt.Sprintf("applied; final at round %d unless someone objects", p.MaxRound)
 	default:
