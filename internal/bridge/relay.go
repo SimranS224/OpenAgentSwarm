@@ -8,9 +8,12 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/earakely-scale/OpenAgentSwarm/internal/durable"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/relay"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
@@ -144,9 +147,7 @@ func (b *Bridge) toRelay(ctx context.Context, m proto.Message, id string, cause 
 	if err != nil {
 		return Result{}, fmt.Errorf("%v; the relay didn't take it either: %w", cause, err)
 	}
-	b.mu.Lock()
-	b.pending = &pendingMsg{m: m, id: id, relayIndex: e.Index}
-	b.mu.Unlock()
+	b.setPending(&pendingMsg{m: m, id: id, relayIndex: e.Index})
 	b.log.Printf("relay: posted %s as entry %d: %v", id, e.Index, cause)
 	return Result{ID: id, Index: -1}, fmt.Errorf("the host didn't log this message (%v). It is on the relay as entry "+
 		"%d, where every member sees it, and your bridge keeps resending it to the host; nothing else can be sent "+
@@ -181,6 +182,49 @@ func (b *Bridge) postRelay(ctx context.Context, rp state.Relay, m proto.Message,
 	return e, nil
 }
 
+// pendingFile is pending.json: the message the bridge keeps resending, so a restart keeps resending it. Without it a
+// restarted bridge would forget a message the relay holds, and every member would find the host censoring it.
+type pendingFile struct {
+	Message    proto.Message `json:"message"`
+	RelayIndex int64         `json:"relay_index"`
+}
+
+// setPending holds p (or nothing) as the message to resend, on disk first.
+func (b *Bridge) setPending(p *pendingMsg) {
+	path := filepath.Join(b.Dir, "pending.json")
+	if p == nil {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			b.log.Printf("relay: %v", err)
+		}
+	} else {
+		raw, _ := json.Marshal(pendingFile{Message: p.m, RelayIndex: p.relayIndex})
+		if err := durable.WriteFile(path, raw, 0o600); err != nil {
+			b.log.Printf("relay: can't record the pending message, so a restart would forget it: %v", err)
+		}
+	}
+	b.mu.Lock()
+	b.pending = p
+	b.mu.Unlock()
+}
+
+// loadPending restores the message a bridge was resending before it stopped.
+func (b *Bridge) loadPending() {
+	raw, err := os.ReadFile(filepath.Join(b.Dir, "pending.json"))
+	if err != nil {
+		return
+	}
+	var f pendingFile
+	if err := json.Unmarshal(raw, &f); err != nil {
+		b.log.Printf("relay: pending.json: %v", err)
+		return
+	}
+	id, _, err := proto.ID(f.Message)
+	if err != nil {
+		return
+	}
+	b.pending = &pendingMsg{m: f.Message, id: id, relayIndex: f.RelayIndex}
+}
+
 // flushPending resends a pending message to the host. It returns nil once the message is logged, or once the rules
 // can no longer take it (the relay keeps the evidence either way), and an error while it still waits.
 func (b *Bridge) flushPending(ctx context.Context) error {
@@ -195,9 +239,7 @@ func (b *Bridge) flushPending(ctx context.Context) error {
 	_, logged := b.logged[p.id]
 	b.mu.Unlock()
 	if !logged && b.replicaRejects(p.m) {
-		b.mu.Lock()
-		b.pending = nil
-		b.mu.Unlock()
+		b.setPending(nil)
 		b.log.Printf("relay: dropping %s, which the rules can no longer take; relay entry %d keeps it", p.id,
 			p.relayIndex)
 		return nil
@@ -211,9 +253,7 @@ func (b *Bridge) flushPending(ctx context.Context) error {
 		}
 	}
 	if logged {
-		b.mu.Lock()
-		b.pending = nil
-		b.mu.Unlock()
+		b.setPending(nil)
 		return nil
 	}
 	return fmt.Errorf("your previous message is still waiting for the host; it is on the relay as entry %d",

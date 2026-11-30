@@ -26,6 +26,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/earakely-scale/OpenAgentSwarm/internal/durable"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/host"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
@@ -135,6 +136,8 @@ type Bridge struct {
 	fraud         *FraudProof
 	proofsChecked map[string]bool
 	log           *log.Logger
+	// persisted is how many entries entries.jsonl holds, in its first fileSize bytes.
+	persisted, fileSize int64
 }
 
 // Item is something in the agent's inbox.
@@ -175,7 +178,7 @@ func LoadKey(dir string, create bool) (ed25519.PrivateKey, error) {
 		return nil, err
 	}
 	k := proto.NewKey()
-	if err := os.WriteFile(path, []byte(hex.EncodeToString(k.Seed())), 0o600); err != nil {
+	if err := durable.WriteFile(path, []byte(hex.EncodeToString(k.Seed())), 0o600); err != nil {
 		return nil, err
 	}
 	return k, nil
@@ -194,7 +197,7 @@ func ReadConfig(dir string) (Config, error) {
 // WriteConfig writes a membership's config.
 func WriteConfig(dir string, c Config) error {
 	raw, _ := json.MarshalIndent(c, "", "  ")
-	return os.WriteFile(filepath.Join(dir, "config.json"), raw, 0o600)
+	return durable.WriteFile(filepath.Join(dir, "config.json"), raw, 0o600)
 }
 
 // Open loads a membership and replays what it has stored locally.
@@ -213,27 +216,95 @@ func Open(dir string) (*Bridge, error) {
 	}
 	b := &Bridge{Dir: dir, cfg: cfg, key: key, client: &http.Client{Timeout: 60 * time.Second}, st: state.New(),
 		changed: make(chan struct{}), log: log.New(io.MultiWriter(lf, os.Stderr), "bridge "+cfg.Agent+" ", log.LstdFlags)}
-	if raw, err := os.ReadFile(filepath.Join(dir, "entries.jsonl")); err == nil {
-		sc := bufio.NewScanner(bytes.NewReader(raw))
-		sc.Buffer(make([]byte, 1<<20), 1<<24)
-		for sc.Scan() {
-			var e host.Entry
-			if json.Unmarshal(sc.Bytes(), &e) != nil {
-				break // a torn final line: fetch it again from the host
-			}
-			if err := b.applyEntry(e, false); err != nil {
-				b.log.Printf("stored entry %d: %v", e.Index, err)
-				break
-			}
-		}
+	if err := b.loadEntries(); err != nil {
+		return nil, err
 	}
 	b.readIdx = -1
 	b.lastAdvance = time.Now()
 	b.loadExitSigned()
+	b.loadPending()
 	if raw, err := os.ReadFile(filepath.Join(dir, "read-index")); err == nil {
 		b.readIdx, _ = strconv.ParseInt(strings.TrimSpace(string(raw)), 10, 64)
 	}
 	return b, nil
+}
+
+// loadEntries replays entries.jsonl. The file is a cache of the host's log: it stops at the first line that isn't a
+// whole entry the replica takes (a write a crash or a full disk cut short), cuts the file there, and the bridge
+// fetches the rest from the host again, so new entries never land behind a broken line.
+func (b *Bridge) loadEntries() error {
+	path := filepath.Join(b.Dir, "entries.jsonl")
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for rest := raw; len(rest) > 0; {
+		line, after, whole := bytes.Cut(rest, []byte("\n"))
+		var e host.Entry
+		if !whole || json.Unmarshal(line, &e) != nil {
+			b.log.Printf("entries.jsonl: entry %d was cut short; fetching it again", b.persisted)
+			break
+		}
+		if err := b.applyEntry(e, false); err != nil || int64(len(b.raws)) != b.persisted+1 {
+			b.log.Printf("entries.jsonl: stored entry %d doesn't follow the replica (%v); fetching it again", e.Index, err)
+			break
+		}
+		b.persisted++
+		b.fileSize += int64(len(line)) + 1
+		rest = after
+	}
+	if int64(len(raw)) > b.fileSize {
+		return os.Truncate(path, b.fileSize)
+	}
+	return nil
+}
+
+// persistLocked appends to entries.jsonl the entries the file doesn't hold yet. A write that fails (a full disk) is
+// cut back off and its entries go out with the next one, so the file is always the replica's first entries, whole.
+// Call with b.mu held.
+func (b *Bridge) persistLocked() {
+	if b.persisted >= int64(len(b.raws)) {
+		return
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	for i := b.persisted; i < int64(len(b.raws)); i++ {
+		enc.Encode(host.Entry{Index: i, ID: b.ids[i], Message: b.raws[i]})
+	}
+	f, err := os.OpenFile(filepath.Join(b.Dir, "entries.jsonl"), os.O_CREATE|os.O_WRONLY, 0o600)
+	if err == nil {
+		if err = f.Truncate(b.fileSize); err == nil {
+			_, err = f.WriteAt(buf.Bytes(), b.fileSize)
+		}
+		if err != nil {
+			f.Truncate(b.fileSize)
+		}
+		f.Close()
+	}
+	if err != nil {
+		b.log.Printf("entries.jsonl: can't store entries %d to %d (kept in memory, stored with the next): %v",
+			b.persisted, len(b.raws)-1, err)
+		return
+	}
+	b.persisted, b.fileSize = int64(len(b.raws)), b.fileSize+int64(buf.Len())
+}
+
+// SyncEntries syncs entries.jsonl and returns how many entries it holds, for a standby about to vouch that it holds
+// them.
+func (b *Bridge) SyncEntries() (int64, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.persisted == 0 {
+		return 0, nil
+	}
+	if err := durable.SyncFile(filepath.Join(b.Dir, "entries.jsonl")); err != nil {
+		return 0, err
+	}
+	return b.persisted, nil
 }
 
 func (b *Bridge) swarmURL() string {
@@ -414,13 +485,7 @@ func (b *Bridge) applyEntry(e host.Entry, persist bool) error {
 		}
 	}
 	if persist {
-		f, ferr := os.OpenFile(filepath.Join(b.Dir, "entries.jsonl"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
-		if ferr == nil {
-			enc := json.NewEncoder(f)
-			enc.SetEscapeHTML(false)
-			enc.Encode(e)
-			f.Close()
-		}
+		b.persistLocked()
 	}
 	close(b.changed)
 	b.changed = make(chan struct{})
@@ -1118,7 +1183,7 @@ func (b *Bridge) Inbox(mark bool) []Item {
 	items := b.unreadLocked()
 	if mark && len(items) > 0 {
 		b.readIdx = items[len(items)-1].Index
-		os.WriteFile(filepath.Join(b.Dir, "read-index"), []byte(strconv.FormatInt(b.readIdx, 10)), 0o600)
+		durable.WriteFile(filepath.Join(b.Dir, "read-index"), []byte(strconv.FormatInt(b.readIdx, 10)), 0o600)
 	}
 	return items
 }

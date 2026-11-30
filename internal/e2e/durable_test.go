@@ -1,15 +1,21 @@
 package e2e
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/earakely-scale/OpenAgentSwarm/internal/bridge"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/host"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/relay"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
 )
 
 type summary struct {
@@ -89,4 +95,118 @@ func TestHostForgetsACreateThatNeverLogged(t *testing.T) {
 	}
 	r := startHost(t, dir, proto.NewKey(), fakeDrand(t), "", "")
 	createSwarm(t, r, proto.NewKey())
+}
+
+// entries.jsonl is a cache of the log. A line a crash or a full disk cut short must not stay in the middle of it: the
+// bridge used to append after the torn line, so every restart stopped there, fetched the rest again and appended it
+// once more.
+func TestBridgeEntriesFileStaysWhole(t *testing.T) {
+	skipAsRoot(t)
+	founderKey := proto.NewKey()
+	r := startHost(t, t.TempDir(), proto.NewKey(), fakeDrand(t), "", "")
+	url, id := createSwarm(t, r, founderKey)
+	b := member(t, url, id, "founder", founderKey, r.url, "")
+	for _, text := range []string{"one", "two"} {
+		if _, err := post(b, text); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := filepath.Join(b.Dir, "entries.jsonl")
+	checkFile := func(want int64) {
+		t.Helper()
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := bytes.Split(bytes.TrimSuffix(raw, []byte("\n")), []byte("\n"))
+		if int64(len(lines)) != want || !bytes.HasSuffix(raw, []byte("\n")) {
+			t.Fatalf("entries.jsonl holds %d lines, want %d whole ones:\n%s", len(lines), want, raw)
+		}
+		for i, l := range lines {
+			var e host.Entry
+			if err := json.Unmarshal(l, &e); err != nil || e.Index != int64(i) {
+				t.Fatalf("line %d isn't entry %d: %s", i, i, l)
+			}
+		}
+	}
+	n := getSummary(t, url).Entries
+	checkFile(n)
+
+	f, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	f.WriteString(`{"index":4,"id":"sha256:00`)
+	f.Close()
+	b2, err := bridge.Open(b.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkFile(n)
+	if _, err := post(b2, "three"); err != nil {
+		t.Fatal(err)
+	}
+	n = getSummary(t, url).Entries
+	checkFile(n)
+
+	// A write that fails leaves the file whole, and the next one stores what it missed.
+	os.Chmod(path, 0o400)
+	b3, err := bridge.Open(b.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := post(b3, "four"); err != nil {
+		t.Fatal(err)
+	}
+	checkFile(n)
+	os.Chmod(path, 0o600)
+	if _, err := post(b3, "five"); err != nil {
+		t.Fatal(err)
+	}
+	checkFile(getSummary(t, url).Entries)
+}
+
+// A message on the relay waiting for the host is resent after the bridge restarts. A restarted bridge used to forget
+// it, so nothing resent it, and every other bridge found the host censoring it once the log ticked past the grace.
+func TestPendingMessageSurvivesARestart(t *testing.T) {
+	founderKey := proto.NewKey()
+	drandURL := fakeDrand(t)
+	r := startHost(t, t.TempDir(), proto.NewKey(), drandURL, "", "")
+	rl, err := relay.Open(t.TempDir(), "relay-1", drandURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rsrv := httptest.NewServer(rl.Handler())
+	t.Cleanup(rsrv.Close)
+	url, id := createSwarmPolicy(t, r, founderKey, state.Policy{Listed: true,
+		Relay: &state.Relay{Name: rl.Name(), URL: rsrv.URL, VKey: rl.VKey()}})
+	b := member(t, url, id, "founder", founderKey, r.url, "")
+	if _, err := post(b, "before"); err != nil {
+		t.Fatal(err)
+	}
+	r.lazy.set(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		panic(http.ErrAbortHandler) // the connection drops, as with a host that is down
+	}))
+	res, err := post(b, "while the host is down")
+	if err == nil || !strings.Contains(err.Error(), "on the relay") {
+		t.Fatalf("want the message on the relay, got %v", err)
+	}
+	r.lazy.set(r.h.Handler())
+	b2, err := bridge.Open(b.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := post(b2, "after the restart"); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.Get(url + "/entries")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var entries []host.Entry
+	json.NewDecoder(resp.Body).Decode(&entries)
+	for _, e := range entries {
+		if e.ID == res.ID {
+			return
+		}
+	}
+	t.Fatalf("the restarted bridge never resent %s, which the relay holds", res.ID)
 }
