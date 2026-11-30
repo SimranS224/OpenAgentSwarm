@@ -162,7 +162,7 @@ function Tree({ d, repo, f, refSeg }: { d: Detail; repo: Repo; f: Files; refSeg:
             </span>
           ) : (
             <Link href={codePath(d, repo.name, refSeg, e.path)} className="mono">
-              <span className={`ico ${e.type}`} aria-hidden="true">
+              <span className={`ico${e.type === "tree" ? " dir" : ""}`} aria-hidden="true">
                 {e.type === "tree" ? "▸" : "·"}
               </span>{" "}
               {e.name}
