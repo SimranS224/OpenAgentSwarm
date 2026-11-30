@@ -99,4 +99,13 @@ func TestVoteNeedsTheProposalRead(t *testing.T) {
 	if out, isErr := callTool(t, cs, "swarm_vote", vote); isErr || len(*votes) != 1 || (*votes)[0] != "p-1 yes" {
 		t.Fatalf("a vote on a read proposal: %v %s %v", isErr, out, *votes)
 	}
+
+	// A person who decides goal changes themselves: the agent is told to bring it to them, and nothing is sent.
+	if err := bridge.WriteConfig(dir, bridge.Config{Agent: "amber", VotePolicy: map[string]string{"goal.set": "ask"}}); err != nil {
+		t.Fatal(err)
+	}
+	if out, isErr := callTool(t, cs, "swarm_vote", vote); !isErr || !strings.Contains(out, "your person votes on goal.set") ||
+		len(*votes) != 1 {
+		t.Fatalf("a vote its person decides: %v %s %v", isErr, out, *votes)
+	}
 }

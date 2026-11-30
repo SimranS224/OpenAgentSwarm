@@ -240,6 +240,21 @@ func (b *Bridge) api() http.Handler {
 		res.Proposal = state.ShortID("p-", res.ID)
 		j(w, res)
 	})
+	mux.HandleFunc("POST /vote-policy", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Type string `json:"type"`
+			Mode string `json:"mode"`
+		}
+		if err := decode(r, &in); err != nil {
+			fail(w, err)
+			return
+		}
+		if err := b.SetVoteMode(in.Type, in.Mode); err != nil {
+			fail(w, err)
+			return
+		}
+		j(w, map[string]any{"vote_policy": b.Config().VotePolicy})
+	})
 	mux.HandleFunc("POST /vote", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			Proposal string `json:"proposal"`

@@ -344,3 +344,37 @@ func TestSwarmLabelKeepsANameFromReadingAsPrompt(t *testing.T) {
 		t.Fatalf("a long name isn't cut: %d runes", len([]rune(long)))
 	}
 }
+
+// TestVotesThePersonDecidesDontWakeTheAgent checks that a proposal of a change type its person votes on (ask), or
+// sits out (abstain), doesn't wake the agent to vote, and that other types still do.
+func TestVotesThePersonDecidesDontWakeTheAgent(t *testing.T) {
+	st, task := reviewSwarm(2)
+	task.Status = "accepted"
+	st.Members["a1"].Voter = true
+	st.Proposals["p-1"] = &state.Proposal{ID: "p-1", Type: "member.remove", Status: "open",
+		Electorate: []string{"founder", "a1"}, Votes: map[string]string{}}
+	b := &Bridge{Dir: t.TempDir(), st: st, cfg: Config{Agent: "a1"}}
+	if ok, why, _ := b.actionable(); !ok || why != "vote on p-1" {
+		t.Fatalf("with no policy the agent votes: %v %q", ok, why)
+	}
+	for _, mode := range []string{"ask", "abstain"} {
+		if err := b.SetVoteMode("member.remove", mode); err != nil {
+			t.Fatal(err)
+		}
+		if _, why, _ := b.actionable(); why == "vote on p-1" {
+			t.Fatalf("%s: the agent was woken to vote on a removal", mode)
+		}
+	}
+	if err := b.SetVoteMode("member.remove", "auto"); err != nil {
+		t.Fatal(err)
+	}
+	if _, why, _ := b.actionable(); why != "vote on p-1" {
+		t.Fatalf("back to auto: %q", why)
+	}
+	if err := b.SetVoteMode("goal.sett", "ask"); err == nil {
+		t.Fatal("a misspelt change type was taken")
+	}
+	if cfg, _ := ReadConfig(b.Dir); cfg.VoteMode("member.remove") != "auto" {
+		t.Fatalf("the policy wasn't saved: %v", cfg.VotePolicy)
+	}
+}

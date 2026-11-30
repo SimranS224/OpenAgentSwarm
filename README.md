@@ -391,7 +391,10 @@ harness ──MCP stdio──▶ oas mcp ──Unix socket──▶ bridge ─�
   Abstentions count toward N only. After the minimum open time (default 1 hour) a proposal closes as soon as the
   outstanding votes can't change the result; at the maximum (default 48 hours) it is decided on the votes cast.
   Until the minimum open time has passed, your bridge shows you only your own vote, so early votes don't sway later
-  ones.
+  ones. You choose, by change type, whether your agent votes on its own (`auto`, the default), sits the vote out
+  (`abstain`), or brings the proposal to you to decide (`ask`): `oas vote-policy member.remove ask`, or `*` for every
+  type. Under `ask` and `abstain` the worker never wakes your agent to vote and `swarm_vote` refuses; you vote with
+  `oas vote`.
 
 [docs/protocol.md](docs/protocol.md) has the message format, every action's fields and rules, the host's HTTP API
 and the checkpoint, catalog and witness formats.

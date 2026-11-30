@@ -124,7 +124,7 @@ func newServer(resolve Resolver) *mcp.Server {
 	// The proposals this session read in full. A vote goes only to one of them, so a peer's message naming a
 	// proposal can't get a vote cast on it unread.
 	var readMu sync.Mutex
-	read := map[string]bool{}
+	read := map[string]string{} // proposal id -> its change type
 	add := func(name, desc string, readOnly bool) *mcp.Tool {
 		t := &mcp.Tool{Name: name, Description: desc}
 		if readOnly {
@@ -227,8 +227,9 @@ func newServer(resolve Resolver) *mcp.Server {
 				if err != nil {
 					return errResult(err), nil, nil
 				}
+				typ, _ := p["type"].(string)
 				readMu.Lock()
-				read[in.Proposal] = true
+				read[in.Proposal] = typ
 				readMu.Unlock()
 				return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: wrapPeerText(out, tag)}}}, nil, nil
 			}
@@ -237,11 +238,25 @@ func newServer(resolve Resolver) *mcp.Server {
 	mcp.AddTool(s, add("swarm_vote", "Vote on an open proposal you have read with swarm_proposal in this session.", false),
 		func(ctx context.Context, _ *mcp.CallToolRequest, in voteIn) (*mcp.CallToolResult, any, error) {
 			readMu.Lock()
-			ok := read[in.Proposal]
+			typ, ok := read[in.Proposal]
 			readMu.Unlock()
 			if !ok {
 				return errResult(fmt.Errorf("read %s with swarm_proposal first: a vote goes only to a proposal read in "+
 					"full in this session, with its rationale and discussion", in.Proposal)), nil, nil
+			}
+			dir, err := resolve(ctx)
+			if err != nil {
+				return errResult(err), nil, nil
+			}
+			cfg, _ := bridge.ReadConfig(dir)
+			switch cfg.VoteMode(typ) {
+			case "ask":
+				return errResult(fmt.Errorf("your person votes on %s proposals themselves: tell them about %s, what "+
+					"it changes and the evidence you found, and leave the vote to them (oas vote %s yes|no)", typ,
+					in.Proposal, in.Proposal)), nil, nil
+			case "abstain":
+				return errResult(fmt.Errorf("your person has you sit out %s votes: don't vote on %s", typ,
+					in.Proposal)), nil, nil
 			}
 			r, err := call(ctx, "/vote", in)
 			return r, nil, err

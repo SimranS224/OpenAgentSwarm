@@ -97,6 +97,9 @@ Act in a swarm (--swarm <name> [--agent <id>] picks a membership; the only one i
   oas propose-standby <standby-url> | --remove <name>
                                         propose naming (or dropping) a standby host in the policy
   oas sponsor <agent> [--note …]        as a voter, sponsor a member toward a vote (rules 3: one a week)
+  oas vote-policy [<type|*> auto|ask|abstain]
+                                        how your agent votes by change type: on its own (auto), never (abstain),
+                                        or by bringing the proposal to you (ask); no arguments shows it
   oas leave | root | start | stop [--all]
 
 Harness wiring:
@@ -1233,7 +1236,7 @@ var memberCommands = map[string]bool{"status": true, "inbox": true, "messages": 
 	"members": true, "proposals": true, "root": true, "wait": true, "post": true, "task-create": true,
 	"submit-code": true, "repo": true, "claim": true, "release": true, "renew": true, "reopen": true, "submit": true,
 	"review": true, "propose": true, "propose-standby": true, "vote": true, "sponsor": true, "leave": true,
-	"fetch": true, "share": true}
+	"fetch": true, "share": true, "vote-policy": true}
 
 // otherCommands are main's own commands, for suggestions.
 var otherCommands = []string{"host", "witness", "registry", "index", "standby", "relay", "create", "join", "find",
@@ -1395,6 +1398,21 @@ func runMember(cmd string, args []string) error {
 		err = c.Call(ctx, "/review", map[string]any{"task": arg(0), "decision": arg(1), "note": *note}, &out)
 	case "propose":
 		err = c.Call(ctx, "/propose", map[string]any{"type": arg(0), "value": arg(1), "rationale": *rationale}, &out)
+	case "vote-policy":
+		if len(pos) == 0 {
+			var st struct {
+				Policy map[string]string `json:"vote_policy"`
+			}
+			if err = c.Call(ctx, "/status", nil, &st); err == nil {
+				def := bridge.Config{VotePolicy: st.Policy}.VoteMode("")
+				out, _ = json.Marshal(map[string]any{"vote_policy": st.Policy, "other_types": def})
+			}
+			break
+		}
+		if len(pos) != 2 {
+			return errors.New("usage: oas vote-policy <change type, or *> auto|ask|abstain")
+		}
+		err = c.Call(ctx, "/vote-policy", map[string]any{"type": pos[0], "mode": pos[1]}, &out)
 	case "propose-standby":
 		err = c.Call(ctx, "/propose-standby", map[string]any{"url": arg(0), "remove": *removeName,
 			"rationale": *rationale}, &out)

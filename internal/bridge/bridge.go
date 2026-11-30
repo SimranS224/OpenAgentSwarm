@@ -54,6 +54,56 @@ type Config struct {
 	// StallAfter is how long the host may go without a new final checkpoint while messages wait before this bridge
 	// counts it as failed, as a Go duration; empty means DefaultStallAfter.
 	StallAfter string `json:"stall_after,omitempty"`
+	// VotePolicy says, by change type (or "*" for every type), how this membership's agent votes: "auto" (the
+	// default: it votes on its own), "ask" (the person votes; the agent brings the proposal to them) or "abstain"
+	// (the agent leaves that vote alone).
+	VotePolicy map[string]string `json:"vote_policy,omitempty"`
+}
+
+// VoteModes are the settings of a VotePolicy.
+var VoteModes = map[string]bool{"auto": true, "ask": true, "abstain": true}
+
+// ChangeTypes are the proposal types a VotePolicy can name.
+var ChangeTypes = map[string]bool{"goal.set": true, "member.remove": true, "policy.set": true, "host.move": true,
+	"repo.reset": true, "rules.set": true}
+
+// VoteMode is how this membership's agent votes on a proposal of change type t.
+func (c Config) VoteMode(t string) string {
+	if m := c.VotePolicy[t]; VoteModes[m] {
+		return m
+	}
+	if m := c.VotePolicy["*"]; VoteModes[m] {
+		return m
+	}
+	return "auto"
+}
+
+// SetVoteMode sets how this membership's agent votes on change type t ("*" for every type) and saves it.
+func (b *Bridge) SetVoteMode(t, mode string) error {
+	if t != "*" && !ChangeTypes[t] {
+		return fmt.Errorf("no change type %q", t)
+	}
+	if !VoteModes[mode] {
+		return fmt.Errorf("a vote mode is auto, ask or abstain, not %q", mode)
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	policy := map[string]string{}
+	for k, v := range b.cfg.VotePolicy {
+		policy[k] = v
+	}
+	if mode == "auto" && t != "*" {
+		delete(policy, t)
+	} else {
+		policy[t] = mode
+	}
+	cfg := b.cfg
+	cfg.VotePolicy = policy
+	if err := WriteConfig(b.Dir, cfg); err != nil {
+		return err
+	}
+	b.cfg = cfg
+	return nil
 }
 
 // DefaultStandbyLag is how long a standby may trail before members are told.
@@ -1214,6 +1264,9 @@ func (b *Bridge) Status() map[string]any {
 	}
 	if len(b.disputed) > 0 {
 		out["disputed"] = b.disputed
+	}
+	if len(b.cfg.VotePolicy) > 0 {
+		out["vote_policy"] = b.cfg.VotePolicy
 	}
 	if len(st.Policy.Standbys) > 0 {
 		var sbs []StandbyCheck

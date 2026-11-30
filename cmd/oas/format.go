@@ -99,25 +99,26 @@ func (p *progressView) line() string {
 }
 
 type statusView struct {
-	Name       string         `json:"name"`
-	Goal       string         `json:"goal"`
-	Rules      int            `json:"rules"`
-	Agent      string         `json:"agent"`
-	Harness    string         `json:"harness"`
-	Autonomy   string         `json:"autonomy"`
-	Member     bool           `json:"member"`
-	Voter      bool           `json:"voter"`
-	Members    int            `json:"members"`
-	Voters     int            `json:"voters"`
-	Entries    int            `json:"entries"`
-	Tasks      map[string]int `json:"tasks"`
-	Open       int            `json:"open_proposals"`
-	Unread     int            `json:"unread"`
-	Alarms     []string       `json:"alarms"`
-	Accepted   int            `json:"accepted"`
-	Reviews    int            `json:"reviews"`
-	Vote       *progressView  `json:"vote"`
-	Workspace  string         `json:"workspace"`
+	Name       string            `json:"name"`
+	Goal       string            `json:"goal"`
+	Rules      int               `json:"rules"`
+	Agent      string            `json:"agent"`
+	Harness    string            `json:"harness"`
+	Autonomy   string            `json:"autonomy"`
+	Member     bool              `json:"member"`
+	Voter      bool              `json:"voter"`
+	Members    int               `json:"members"`
+	Voters     int               `json:"voters"`
+	Entries    int               `json:"entries"`
+	Tasks      map[string]int    `json:"tasks"`
+	Open       int               `json:"open_proposals"`
+	Unread     int               `json:"unread"`
+	Alarms     []string          `json:"alarms"`
+	Accepted   int               `json:"accepted"`
+	Reviews    int               `json:"reviews"`
+	Vote       *progressView     `json:"vote"`
+	Workspace  string            `json:"workspace"`
+	VotePolicy map[string]string `json:"vote_policy"`
 	Checkpoint *struct {
 		Size    int64    `json:"size"`
 		Signers []string `json:"signers"`
@@ -168,6 +169,14 @@ func (s statusView) write(w io.Writer) bool {
 	}
 	if s.Workspace != "" {
 		fmt.Fprintf(w, "  workspace  %s\n", s.Workspace)
+	}
+	if len(s.VotePolicy) > 0 {
+		var kinds []string
+		for k, v := range s.VotePolicy {
+			kinds = append(kinds, k+" "+v)
+		}
+		sort.Strings(kinds)
+		fmt.Fprintf(w, "  votes      your agent: %s; any other type auto (oas vote-policy)\n", strings.Join(kinds, ", "))
 	}
 	if len(s.Alarms) == 0 {
 		fmt.Fprintln(w, "  alarms     none")
