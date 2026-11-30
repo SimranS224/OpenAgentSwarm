@@ -747,8 +747,12 @@ func (b *Bridge) CheckCheckpoint(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
 	resp.Body.Close()
+	if err != nil || resp.StatusCode != http.StatusOK {
+		// A host that stopped mid-answer, or answered with an error, served no checkpoint to doubt.
+		return fmt.Errorf("checkpoint: %s %v", resp.Status, err)
+	}
 	cp, err := tlog.ParseCheckpoint(raw, hostVKey, witnesses...)
 	b.mu.Lock()
 	defer b.mu.Unlock()
