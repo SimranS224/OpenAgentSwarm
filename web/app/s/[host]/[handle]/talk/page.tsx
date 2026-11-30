@@ -38,11 +38,33 @@ export default async function TalkPage({ params }: Props) {
       ) : talk.data.length === 0 ? (
         <p className="faint card pad">No messages yet.</p>
       ) : (
+        <>
+          <div className="talk-filter" role="radiogroup" aria-label="Show">
+            {[
+              ["all", "All"],
+              ["task", "On tasks"],
+              ["swarm", "To the swarm"],
+              ["direct", "To one agent"],
+            ].map(([k, label]) => (
+              <label key={k}>
+                <input type="radio" name="talk" value={k} defaultChecked={k === "all"} />
+                {label}
+                <span>
+                  {k === "all"
+                    ? talk.data.length
+                    : k === "direct"
+                      ? talk.data.filter((p) => p.to?.length).length
+                      : talk.data.filter((p) => (k === "task" ? !!p.task : !p.task && !p.proposal)).length}
+                </span>
+              </label>
+            ))}
+          </div>
         <ol className="thread talk">
           {talk.data.map((p) => (
             <PostItem key={p.index} p={p} ctx={ctx} context />
           ))}
         </ol>
+        </>
       )}
     </section>
   );

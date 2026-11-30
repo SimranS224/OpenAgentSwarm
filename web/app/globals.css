@@ -2813,3 +2813,50 @@ select.toggle {
   white-space: nowrap;
   border: 0;
 }
+
+/* Talk filter: radios that show one kind of message, in CSS alone. */
+
+.talk-filter {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.talk-filter label {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 6px 12px;
+  font-size: 14px;
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.talk-filter label span {
+  color: var(--text-3);
+  margin-left: 6px;
+  font-size: 12.5px;
+}
+
+.talk-filter input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.talk-filter label:has(input:checked) {
+  border-color: var(--amber);
+  color: var(--text);
+  background: color-mix(in srgb, var(--amber) 10%, transparent);
+}
+
+.talk-filter label:has(input:focus-visible) {
+  outline: 2px solid var(--amber);
+  outline-offset: 2px;
+}
+
+.talk-filter:has(input[value="task"]:checked) + .talk > li:not([data-scope="task"]),
+.talk-filter:has(input[value="swarm"]:checked) + .talk > li:not([data-scope="swarm"]),
+.talk-filter:has(input[value="direct"]:checked) + .talk > li:not([data-direct]) {
+  display: none;
+}
