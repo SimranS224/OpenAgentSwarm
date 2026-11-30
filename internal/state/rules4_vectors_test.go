@@ -1370,6 +1370,75 @@ func charterVectors() []vector {
 	)
 }
 
+// TestOlderRulesIgnoreRules4Fields replays, on rules 1 to 3, entries that carry rules 4's field names with types rules
+// 4 refuses, and expects the verdicts a build before rules 4 gives them (this table passes there too): older rules
+// don't read those fields, so a bridge on this build agrees with a host on an older one. A mistyped field older rules
+// do read is refused as before.
+func TestOlderRulesIgnoreRules4Fields(t *testing.T) {
+	entries := []struct {
+		name   string
+		action map[string]any
+		ok     bool
+	}{
+		{"a join with custodial \"yes\"", map[string]any{"oas": "member.join", "custodial": "yes"}, true},
+		{"a join with principal \"x\"", map[string]any{"oas": "member.join", "principal": "x"}, true},
+		{"a join with custodial 1 and principal {id: 5}", map[string]any{"oas": "member.join", "custodial": 1,
+			"principal": map[string]any{"id": 5}}, true},
+		{"a join with harness 5", map[string]any{"oas": "member.join", "harness": 5}, false},
+		{"a proposal with reconfirms 5", map[string]any{"oas": "proposal.create", "reconfirms": 5}, true},
+		{"a proposal with reconfirms {id: 1}", map[string]any{"oas": "proposal.create",
+			"reconfirms": map[string]any{"id": 1}}, true},
+		{"a proposal with rationale 5", map[string]any{"oas": "proposal.create", "rationale": 5}, false},
+	}
+	for _, rules := range []int{0, 2, 3} {
+		w, founder := newWorldRules(t, "open", rules)
+		mustOK(t, w.tick(1000))
+		for i, e := range entries {
+			by := founder
+			if e.action["oas"] == "member.join" {
+				by = &actor{id: fmt.Sprintf("joiner-%d", i), key: proto.NewKey()}
+			} else {
+				e.action["change"] = map[string]string{"type": "goal.set", "value": fmt.Sprintf("Goal %d", i)}
+			}
+			if err := w.apply(by, e.action, ""); (err == nil) != e.ok {
+				t.Errorf("rules %d, %s: %v, want accepted %v", rules, e.name, err, e.ok)
+			}
+		}
+	}
+	for _, g := range []struct {
+		name   string
+		rules  int
+		policy map[string]any
+		ok     bool
+	}{
+		{"tenure_rounds \"x\"", 3, map[string]any{"tenure_rounds": "x"}, true},
+		{"windows 5, beacon \"drand\" and reconfirm_rounds -1", 3, map[string]any{"windows": 5, "beacon": "drand",
+			"reconfirm_rounds": -1}, true},
+		{"every rules-4 field mistyped on rules 1", 0, map[string]any{"windows": []int{1}, "tenure_rounds": "x",
+			"dormancy_rounds": "x", "sponsor_rounds": "x", "goal_cooldown_rounds": "x", "extension_rounds": "x",
+			"reconfirm_rounds": "x", "beacon": 1}, true},
+		{"listed \"yes\"", 3, map[string]any{"listed": "yes"}, false},
+		{"witnesses \"x\" on rules 2", 2, map[string]any{"witnesses": "x"}, false},
+	} {
+		if err := rawGenesis(t, g.rules, g.policy); (err == nil) != g.ok {
+			t.Errorf("a rules-%d genesis with %s: %v, want accepted %v", g.rules, g.name, err, g.ok)
+		}
+	}
+}
+
+// rawGenesis applies a genesis on a rules version (0 names none) whose policy is given as JSON fields.
+func rawGenesis(t *testing.T, rules int, policy map[string]any) error {
+	founder := &actor{id: "founder", key: proto.NewKey()}
+	act := map[string]any{"oas": "swarm.genesis", "name": "demo", "goal": "g", "join": map[string]string{"mode": "open"},
+		"host_key": did(proto.NewKey()), "policy": policy}
+	if rules != 0 {
+		act["rules"] = rules
+	}
+	id, m := founder.msg(t, "", act, "")
+	_, err := New().ApplyTx(0, id, m)
+	return err
+}
+
 // olderRulesVectors: a swarm on rules 3 reads none of this.
 func olderRulesVectors() []vector {
 	vs := []vector{}
@@ -1391,6 +1460,18 @@ func olderRulesVectors() []vector {
 		}})
 	}
 	return append(vs,
+		vector{"rules 4/reads its own join, proposal and genesis fields by their types", func(c *vctx) {
+			v := c.world("all", 0)
+			for i, extra := range []map[string]any{{"custodial": "yes"}, {"principal": "x"}} {
+				extra["oas"] = "member.join"
+				mustFailWith(c.t, v.apply(&actor{id: fmt.Sprintf("typed-%d", i), key: proto.NewKey()}, extra, ""),
+					"cannot unmarshal")
+			}
+			_, err := v.propose(v.founder, "goal.set", "Typed", map[string]any{"reconfirms": 5})
+			mustFailWith(c.t, err, "cannot unmarshal")
+			mustFailWith(c.t, rawGenesis(c.t, 4, map[string]any{"tenure_rounds": "x"}), "cannot unmarshal")
+			mustOK(c.t, rawGenesis(c.t, 4, map[string]any{"tenure_rounds": 9}))
+		}},
 		vector{"rules 3/a genesis drops rules 4's policy fields", func(c *vctx) {
 			st, err := genesisWith(c.t, 3, Policy{Windows: map[string]Window{"goal.set": {5, 2}}, Tenure: 9,
 				Beacon: &Beacon{}})

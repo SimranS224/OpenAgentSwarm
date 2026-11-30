@@ -52,6 +52,10 @@ records `joined_round`.
 `proposal.create` takes `reconfirms`, the id of a `conflicted` rules-4 proposal with the same type and value that no
 other proposal re-confirmed yet.
 
+Rules 1 to 3 don't read these fields, or the policy fields below: a field of that name, of any type, is ignored there,
+as software before rules 4 ignored it, so an older host and a bridge on this build give every entry the same verdict.
+Rules 4 reads them by their types and refuses an entry whose field has another.
+
 ## Change types and values
 
 | Type | Value | Rule | Window (min / max) |
@@ -174,8 +178,8 @@ new beacon's rounds onto the swarm's and checking its signatures is left to do.
 
 ## Policy fields
 
-All are omitted unless set and refused before rules 4; a genesis on rules 1 to 3 drops them, as software before
-rules 4 ignored them.
+All are omitted unless set and refused before rules 4; a genesis on rules 1 to 3 doesn't read them, whatever their
+type, as software before rules 4 didn't.
 
 | Field | Default |
 |---|---|
