@@ -71,7 +71,7 @@ Run infrastructure:
   oas host --dir D --name N --url U [--listen :8080] [--allow-create=false] [--witness-url W --witness-vkey K]
   oas registry serve --hosts u1,u2 [--listen :8090]
   oas witness --dir D --name N [--listen :8091]
-  oas standby serve --dir D --name N --url U [--listen :8092]
+  oas standby serve --dir D --name N --url U [--listen :8092] [--witness-url W --witness-vkey K]
                                         keep a full copy of swarms and cosign their checkpoints
   oas standby add --dir D <swarm-link>   start keeping a copy of a swarm
   oas standby info <standby-url>         what a standby says about itself
@@ -226,6 +226,8 @@ func runStandby(args []string) error {
 	listen := fs.String("listen", ":8092", "listen address")
 	drandURL := fs.String("drand-url", proto.DrandURL, "where to read the drand beacon, for swarms it takes over")
 	tick := fs.Duration("tick", 30*time.Second, "how often to tick a swarm it has taken over")
+	witnessURL := fs.String("witness-url", "", "the witness that cosigns checkpoints of swarms it takes over")
+	witnessVKey := fs.String("witness-vkey", "", "that witness's verifier key")
 	var pos []string
 	for rest := args; len(rest) > 0; {
 		fs.Parse(rest)
@@ -239,7 +241,7 @@ func runStandby(args []string) error {
 		if *url == "" {
 			return errors.New("give the URL members reach this standby at with --url")
 		}
-		s, err := standby.Open(*dir, *name, *url, *drandURL, *tick)
+		s, err := standby.OpenWitnessed(*dir, *name, *url, *drandURL, *tick, *witnessURL, *witnessVKey)
 		if err != nil {
 			return err
 		}

@@ -71,6 +71,13 @@ type Info struct {
 // Open opens (or starts) a standby in dir. Its key lives in dir/agent.key and its name in dir/standby.json: the name
 // is part of the key it cosigns with, so it can't change once members name it.
 func Open(dir, name, url, drandURL string, tickEvery time.Duration) (*Standby, error) {
+	return OpenWitnessed(dir, name, url, drandURL, tickEvery, "", "")
+}
+
+// OpenWitnessed is Open with a witness for the swarms the standby takes over: its checkpoints as their host are
+// cosigned like the old host's were, so members keep counting only witnessed checkpoints after an exit.
+func OpenWitnessed(dir, name, url, drandURL string, tickEvery time.Duration, witnessURL, witnessVKey string) (*Standby,
+	error) {
 	if err := os.MkdirAll(filepath.Join(dir, "swarms"), 0o700); err != nil {
 		return nil, err
 	}
@@ -102,7 +109,8 @@ func Open(dir, name, url, drandURL string, tickEvery time.Duration) (*Standby, e
 		return nil, err
 	}
 	h, err := host.New(host.Config{Dir: filepath.Join(dir, "host"), Name: name, URL: strings.TrimSuffix(url, "/"),
-		Key: key, DrandURL: drandURL, AllowCreate: false, TickEvery: tickEvery})
+		Key: key, DrandURL: drandURL, AllowCreate: false, TickEvery: tickEvery, WitnessURL: witnessURL,
+		WitnessVKey: witnessVKey})
 	if err != nil {
 		return nil, err
 	}

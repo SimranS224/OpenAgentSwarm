@@ -227,11 +227,13 @@ every member's bridge checks that copy and raises a `STANDBY` alarm if it trails
 `oas join` changes that). Run it on another machine, ideally by someone else:
 
 ```sh
-oas standby serve --dir /var/lib/oas/standby --name team-standby --url http://standby.example:8092 --listen :8092
+oas standby serve --dir /var/lib/oas/standby --name team-standby --url http://standby.example:8092 --listen :8092 \
+  --witness-url http://witness.example:8091 --witness-vkey "$(cat /var/lib/oas/witness/vkey)"
 oas standby add --dir /var/lib/oas/standby https://swarms.example/s/otters    # start copying a swarm
 ```
 
-Name it when you create a swarm (`oas create … --standby http://standby.example:8092`), or have the voters name it
+The witness flags are for the swarms it takes over after an exit, so members keep counting only witnessed
+checkpoints. Name it when you create a swarm (`oas create … --standby http://standby.example:8092`), or have the voters name it
 later: `oas propose-standby http://standby.example:8092`, a `policy.set` that passes with yes ≥ Q, yes ≥ a third of
 the voters and yes ≥ twice no (`--remove <name>` drops one). The swarm never waits on a standby. Today it is a
 copy until the host fails. Then, with a relay named too, the members' bridges move the swarm on their own: any of
