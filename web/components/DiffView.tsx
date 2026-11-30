@@ -60,6 +60,13 @@ export function DiffView({ patch, truncated }: { patch: string; truncated?: bool
           {!f.binary && (
             <div className="diff-body">
               <table>
+                <thead className="sr-only">
+                  <tr>
+                    <th scope="col">Line before</th>
+                    <th scope="col">Line after</th>
+                    <th scope="col">Text</th>
+                  </tr>
+                </thead>
                 <tbody>
                   {f.lines.map((l, j) => (
                     <tr key={j} className={l.kind}>

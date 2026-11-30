@@ -307,7 +307,7 @@ function Plans({ d }: { d: Detail }) {
                 <StatusPill status={n.t.status} />
                 <TaskLink d={d} id={n.t.id} title={n.t.title} />
               </div>
-              <div className="plan-bar" aria-label={`${accepted} of ${all.length} steps accepted`}>
+              <div className="plan-bar" role="img" aria-label={`${accepted} of ${all.length} steps accepted`}>
                 {all.map((x) => (
                   <span key={x.id} className={`seg ${x.status}`} />
                 ))}

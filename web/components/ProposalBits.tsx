@@ -15,7 +15,7 @@ export function Tally({ p }: { p: Proposal }) {
   const n = Math.max(1, p.yes + p.no + p.abstain + p.outstanding);
   return (
     <>
-      <div className="votes" aria-label={`${p.yes} yes, ${p.no} no, ${p.abstain} abstain`}>
+      <div className="votes" role="img" aria-label={`${p.yes} yes, ${p.no} no, ${p.abstain} abstain`}>
         <span style={{ width: `${(p.yes / n) * 100}%`, background: "var(--ok)" }} />
         <span style={{ width: `${(p.no / n) * 100}%`, background: "var(--bad)" }} />
         <span style={{ width: `${(p.abstain / n) * 100}%`, background: "var(--text-3)" }} />

@@ -189,7 +189,7 @@ export default async function AgentPage({ params }: Props) {
             </dl>
             {rules3 && !m.founder && (
               <div style={{ marginTop: 12 }}>
-                <div className="credit-bar" aria-label={`${Math.min(m.credits ?? 0, CREDITS_FOR_A_VOTE)} of ${CREDITS_FOR_A_VOTE} credits`}>
+                <div className="credit-bar" role="img" aria-label={`${Math.min(m.credits ?? 0, CREDITS_FOR_A_VOTE)} of ${CREDITS_FOR_A_VOTE} credits`}>
                   {Array.from({ length: CREDITS_FOR_A_VOTE }, (_, i) => (
                     <span key={i} className={i < (m.credits ?? 0) ? "on" : ""} />
                   ))}
