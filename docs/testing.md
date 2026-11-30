@@ -438,6 +438,16 @@ waiting: 24 s later the founder's bridge signed an exit, the other voter's follo
 bridges followed the standby, whose checkpoints both witnesses cosigned under its new origin, read from its own log
 list. The waiting message was logged there.
 
+**A gate for leaving a host, with nobody running a command.** A fresh swarm on the bed, scripted members only, named
+a standby run with `--hosts` (it took the swarm up on its own) and two witnesses, litewitness and `oas witness
+--follow-standbys`, both required; `oas doctor` passed every check. The host was killed with a message waiting. The
+founder's bridge posted the failure notice, and nothing more happened: the founder had spoken only before the swarm's
+first tick, so its last activity was round 0, and once rounds began it counted as dormant, leaving no one to sign. An
+exit now also counts such voters (every exit the old count took still passes). With that, the founder signed and the
+swarm moved to the standby 15 s later; `oas witness` cosigned the new origin from the standby's list it had found
+through the host, and litewitness did once its pull job kept the lists the host had named, which the README now
+shows.
+
 **Bugs these runs found, all fixed:**
 
 - Go's JSON encoder HTML-escaped `<`, `>` and `&` inside entry bytes, so any message containing them stopped matching
