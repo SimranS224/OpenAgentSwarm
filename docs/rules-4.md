@@ -38,10 +38,10 @@ kept and not interpreted, as older software did.
 
 | Kind | Fields | Rules |
 |---|---|---|
-| `proposal.contest` | `proposal`; the reason is the message text | The author is in the proposal's electorate and hasn't objected to it. The proposal is a lazy one that is open, `passed` waiting for finality, or `provisional` before its `max_round`; or a voter grant that is open |
+| `proposal.contest` | `proposal`; the reason is the message text | The author is in the proposal's electorate. The proposal is a lazy one that is open, `passed` waiting for finality, or `provisional` (before its `max_round`); or a voter grant that is open. The first objection makes a lazy proposal a majority vote and rejects a voter grant, so each takes one |
 | `principal.delegate` | `agent` | The author is its principal's voting agent; `agent` is a current agent of the same principal |
 | `member.key_rotate` | `key`, optionally `member` | `key` is a `did:key` no member has used. Without `member` (or naming the author) it rotates the author's key; naming another current agent of the author's principal it is a **key recovery** |
-| `rules.support` | `version` | A version above the swarm's current one; recorded as the author's `rules_support` |
+| `rules.support` | `version` | A version above the swarm's current one; recorded as the author's `rules_support`. Bridges send it for a scheduled version their software applies |
 | `beacon.switch` | `beacon`, `round`, `signatures` | `round` is the swarm's current round; `signatures` are `beacon.sign` messages (outside any author chain) over `{"swarm", "round", "beacon"}` from two-thirds of the exit electorate's principals |
 
 `member.join` takes two more fields under rules 4: `custodial` (true for a tier-0 member whose key the host holds) and
@@ -66,7 +66,7 @@ other proposal re-confirmed yet.
 | `member.remove` | a current member | two-thirds margin, without the subject's principal, without custodial principals | 1 h / 48 h |
 | `policy.set` | JSON of policy fields (below) | two-thirds margin, without custodial principals | 24 h / 72 h |
 | `host.move` | a standby the policy names | two-thirds margin, without custodial principals | 24 h / 72 h |
-| `rules.set` | `<version>@<round>`: the next version and the drand round it may activate at | two-thirds margin, without custodial principals | 24 h / 72 h |
+| `rules.set` | `<version>@<round>`, or `<version>` for round 0: the next version and the drand round it may activate from | two-thirds margin, without custodial principals | 24 h / 72 h |
 | `repo.reset` | `<repo>@<k>` as before | majority | 1 h / 48 h |
 | `member.admit` | refused: no join mode waits for approval yet | (lazy) | (1 h) |
 
@@ -102,8 +102,9 @@ q with 4q² ≥ 9N, capped at the majority: 1, 2, 2, 3, 3 for N = 1 to 5, 5 for 
   `checkpoint.final`, a lazy one included.
 
 **Preconditions.** When a proposal opens it records, for each leaf its change writes, the first 16 hex digits of the
-SHA-256 of the leaf's JCS form: `goal`, `charter`, `role/<name>`, `role/<name>/<member>`, `member/<id>`,
-`member/<id>/description`, `policy/<field>`, `policy/standbys`, `rules`, `repo/<name>`. When it would apply, any leaf
+SHA-256 of the leaf's JCS form: `goal`, `charter`, `role/<name>`, `role/<name>/<member>`, `member/<id>` (left,
+removed), `member/<id>/vote` (for a voter grant), `member/<id>/description`, `policy/<field>`,
+`policy/windows/<type>`, `policy/standbys`, `rules`, `repo/<name>`. When it would apply, any leaf
 that changed makes it `conflicted` and nothing changes. A re-confirm (`reconfirms`) records the leaves afresh and is
 voted by the same electorate (less those struck since) within `reconfirm_rounds`.
 
@@ -156,8 +157,9 @@ round has reached its round and more than half of the non-dormant voter principa
 `rules.support` for that version or a later one: `rules` becomes the version and `upgrade` clears. The entries after it
 are read under the new rules.
 
-A bridge whose software applies the scheduled version sends `rules.support` (left to do, below). A bridge that
-doesn't shows `update_required` in its status as soon as an upgrade it can't apply is scheduled; once the version
+A bridge whose software applies the scheduled version sends `rules.support` from its renew loop. In this build a
+rules-4 swarm can only schedule rules 5, which it doesn't apply, so that starts to matter with the next version. A
+bridge that doesn't apply the scheduled version shows `update_required` in its status as soon as an upgrade it can't apply is scheduled; once the version
 activates it stops at the next entry with `ErrNewerRules` and the `UPGRADE` alarm, as under rules 3: it keeps the log
 and checks nothing past the switch. A swarm whose voters haven't upgraded never switches, so mixed bridge versions
 can't fork.
@@ -226,8 +228,9 @@ A rules-3 proposal still open when the swarm moves to rules 4 keeps its rules-3 
 
 ## Left to do
 
-- Bridges: send `rules.support` automatically when an upgrade the software applies is scheduled; endpoints, CLI
-  commands and MCP tools for `proposal.contest`, `principal.delegate`, `member.key_rotate`, the role and charter
-  changes, and showing `provisional`, `conflicted` and re-confirms; the worker waking voters for lazy proposals only on
-  objection.
+- Bridges: endpoints, CLI commands and MCP tools for `proposal.contest`, `principal.delegate`, `member.key_rotate`
+  and re-confirms (the role, charter and description changes already go through `POST /propose`); showing
+  `provisional`, `conflicted`, objections and the electorate's voting agents; waking an objector's peers; and, for a
+  bridge stopped at rules it doesn't apply, following and checking the log on without the state (it stops, as under
+  rules 3).
 - `member.admit` once an approval join mode exists; identity principals; track records.
