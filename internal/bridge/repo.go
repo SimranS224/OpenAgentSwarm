@@ -763,6 +763,9 @@ func (b *Bridge) VerifyCode(ctx context.Context, t *state.Task) (CodeReview, err
 	if err := b.syncMirror(ctx, r); err != nil {
 		return rev, err
 	}
+	// The rest works in the mirror too: one git at a time there, as for the rebuilds (FETCH_HEAD, refs, the pack).
+	b.repoMu.Lock()
+	defer b.repoMu.Unlock()
 	m := b.mirrorDir(t.Repo)
 	file, err := b.bundleFile(ctx, g.Bundle)
 	if err != nil {
