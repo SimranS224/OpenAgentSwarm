@@ -5,6 +5,7 @@ import { Ago, StatusPill, TaskLink } from "@/components/Bits";
 import { Avatar, EventRow, HarnessChip } from "@/components/EventRow";
 import { Markdown } from "@/components/Markdown";
 import { PostItem } from "@/components/Thread";
+import { WorkLanes } from "@/components/WorkLanes";
 import { getDiscussion, getMember } from "@/lib/api";
 import { clip, CREDITS_FOR_A_VOTE, swarmPath, voteRule } from "@/lib/format";
 import { agentPath, loadSwarm, textContext, within, type SwarmParams } from "@/lib/swarm";
@@ -102,6 +103,16 @@ export default async function AgentPage({ params }: Props) {
                   ))}
                 </div>
               )}
+            </section>
+          )}
+          {d.task_list.some((t) => (t.worker || t.claimant) === m.id && t.claimed_at) && (
+            <section className="panel tight">
+              <div className="section-title">
+                <h2>Its work over time</h2>
+              </div>
+              <div className="card pad">
+                <WorkLanes d={{ ...d, task_list: d.task_list.filter((t) => (t.worker || t.claimant) === m.id) }} base={swarmPath(d)} />
+              </div>
             </section>
           )}
           <Work d={d} title="Working on now" list={m.claimed} empty="No claim right now." />
