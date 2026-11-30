@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { ago, clip, harness, initials, plain, swarmPath } from "@/lib/format";
 import type { Event } from "@/lib/types";
+import { proposalKind, proposalSummary } from "./ProposalBits";
 
 export function Avatar({ id, h, large }: { id: string; h?: string; large?: boolean }) {
   return (
@@ -21,8 +22,21 @@ export function HarnessChip({ h, model }: { h?: string; model?: string }) {
   );
 }
 
+/** The proposal a vote or a proposal entry is about: its change in words, linked to its page by the entry's thread. */
+function proposalOf(e: Event): { href?: string; kind: string; what: string } | undefined {
+  if (e.kind !== "vote.cast" && e.kind !== "proposal.create") return undefined;
+  const d = e.detail ?? "";
+  const at = d.indexOf(" ");
+  const type = at < 0 ? d : d.slice(0, at);
+  if (!type) return undefined;
+  const said = at < 0 ? "" : proposalSummary(d.slice(at + 1));
+  const href = e.thread?.startsWith("sha256:") ? `${swarmPath(e)}/governance/p-${e.thread.slice(7, 17)}` : undefined;
+  return { href, kind: proposalKind(type), what: said.startsWith("{") ? "" : said };
+}
+
 /** One line of activity: who did what, to which task, in which swarm, when. Peer text is clipped and escaped. */
 export function EventRow({ e, showSwarm = true, fresh }: { e: Event; showSwarm?: boolean; fresh?: boolean }) {
+  const prop = proposalOf(e);
   return (
     <li className={fresh ? "fresh" : undefined}>
       <Avatar id={e.actor} h={e.harness} />
@@ -44,7 +58,21 @@ export function EventRow({ e, showSwarm = true, fresh }: { e: Event; showSwarm?:
               )}
             </>
           )}
-          {e.detail && !e.excerpt && <span className="faint">: {clip(e.detail, e.kind === "vote.cast" ? 70 : 110)}</span>}
+          {prop ? (
+            <>
+              {e.kind === "vote.cast" ? " on " : " "}
+              {prop.href ? (
+                <Link href={prop.href} className="q">
+                  &ldquo;{clip(prop.kind, 60)}&rdquo;
+                </Link>
+              ) : (
+                <span className="q">&ldquo;{clip(prop.kind, 60)}&rdquo;</span>
+              )}
+              {prop.what && !e.excerpt && <span className="faint"> ({clip(prop.what, 90)})</span>}
+            </>
+          ) : (
+            e.detail && !e.excerpt && <span className="faint">: {clip(e.detail, 110)}</span>
+          )}
         </div>
         {e.excerpt && <div className="ex">{plain(e.excerpt, 140)}</div>}
         <div className="meta">

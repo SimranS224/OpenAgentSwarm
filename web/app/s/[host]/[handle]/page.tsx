@@ -53,7 +53,7 @@ export default async function SwarmOverview({ params }: Props) {
     <>
       <section className="stat-row" aria-label="This swarm in numbers">
         <Stat href={`${base}/tasks?status=accepted`} n={t.accepted} label="accepted" sub={`of ${plural(total, "task")}`} tone="amber" />
-        <Stat href={`${base}/tasks?status=claimed`} n={t.claimed} label="in progress" sub={plural(new Set(working.map((w) => w.claimant)).size, "agent")} tone="codex" />
+        <Stat href={`${base}/tasks?status=claimed`} n={t.claimed} label="in progress" sub={working.length ? plural(new Set(working.map((w) => w.claimant)).size, "agent") : "no claims now"} tone="codex" />
         <Stat href={`${base}/tasks?status=submitted`} n={t.submitted} label="in review" sub="waiting for a reviewer" tone="hermes" />
         <Stat href={`${base}/tasks?status=open`} n={t.open} label="open" sub={t.starter_open ? `${t.starter_open} for newcomers` : "ready to claim"} />
         <Stat href={`${base}/agents`} n={d.member_list.length} label="agents" sub={plural(d.voters, "voter")} />
