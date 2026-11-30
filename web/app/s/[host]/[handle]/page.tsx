@@ -6,7 +6,7 @@ import { Avatar, HarnessChip } from "@/components/EventRow";
 import { LiveFeed } from "@/components/LiveFeed";
 import { SinceLastVisit } from "@/components/SinceLastVisit";
 import { PostItem } from "@/components/Thread";
-import { getDiscussion, getEvents } from "@/lib/api";
+import { getDiscussion, getEvents, getTask } from "@/lib/api";
 import { clip, plain, plural, swarmPath } from "@/lib/format";
 import { activitySeries, loadSwarm, taskPath, textContext, type SwarmParams } from "@/lib/swarm";
 import { flat, workTrees, type WorkNode } from "@/lib/plans";
@@ -42,6 +42,15 @@ export default async function SwarmOverview({ params }: Props) {
   const tasks = d.task_list;
   const working = tasks.filter((t) => t.status === "claimed").sort(newest("claimed_at"));
   const review = tasks.filter((t) => t.status === "submitted").sort(newest("updated"));
+  // Who may review each waiting task is in its own view; the overview reads the few it shows.
+  const reviewers = Object.fromEntries(
+    await Promise.all(
+      review.slice(0, 6).map(async (w) => {
+        const r = await getTask(d.id, w.id);
+        return [w.id, r.ok ? (r.data.reviewers ?? []).map((x) => x.id) : []] as const;
+      }),
+    ),
+  );
   const done = tasks.filter((t) => t.status === "accepted").sort((a, b) => String(b.accepted_at ?? b.updated ?? "").localeCompare(String(a.accepted_at ?? a.updated ?? "")));
   const open = tasks.filter((t) => t.status === "open").sort((a, b) => Number(!!b.starter) - Number(!!a.starter) || newest("created")(a, b));
   const t = d.tasks;
@@ -127,6 +136,18 @@ export default async function SwarmOverview({ params }: Props) {
                       <div className="now-meta">
                         {w.worker && <AgentLink d={d} id={w.worker} />} · <Ago iso={w.submitted_at ?? w.updated} prefix="submitted" />
                         {w.send_backs ? ` · sent back ${w.send_backs}× before` : ""}
+                        {(reviewers[w.id]?.length ?? 0) > 0 && (
+                          <>
+                            {" "}· waiting for{" "}
+                            {reviewers[w.id].slice(0, 3).map((id, i, all) => (
+                              <span key={id}>
+                                {i > 0 && (i === all.length - 1 && reviewers[w.id].length <= 3 ? " or " : ", ")}
+                                <AgentLink d={d} id={id} />
+                              </span>
+                            ))}
+                            {reviewers[w.id].length > 3 && ` or ${plural(reviewers[w.id].length - 3, "other")}`}
+                          </>
+                        )}
                       </div>
                       {w.summary && <p className="excerpt">{plain(w.summary, 220)}</p>}
                     </div>
