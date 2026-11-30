@@ -229,7 +229,14 @@ func (s *Standby) Run(ctx context.Context) {
 func (s *Standby) keep(ctx context.Context, c *copyOf) {
 	for ctx.Err() == nil {
 		s.step(ctx, c)
-		if cert := c.b.ExitCertificate(); cert != nil && cert.Statement.Target.Key == s.Key() && !c.promoted {
+		cert := c.b.ExitCertificate()
+		if move := c.b.MoveCertificate(); move != nil {
+			// A voted move: take over once a final checkpoint covers the whole frozen log.
+			if _, final := c.b.FinalCheckpoint(); final >= move.Statement.BaseSize {
+				cert = move
+			}
+		}
+		if cert != nil && cert.Statement.Target.Key == s.Key() && !c.promoted {
 			if err := s.promote(c, *cert); err != nil {
 				s.log.Printf("taking over %s: %v", cert.Statement.Swarm, err)
 			}
@@ -339,7 +346,11 @@ func (s *Standby) promote(c *copyOf, cert bridge.ExitCert) error {
 	s.mu.Lock()
 	c.promoted = true
 	s.mu.Unlock()
-	s.log.Printf("took over %s at entry %d after an exit signed by %d voters", x.Swarm, x.BaseSize, len(cert.Signatures))
+	how := fmt.Sprintf("an exit signed by %d voters", len(cert.Signatures))
+	if len(cert.Signatures) == 0 {
+		how = "a voted move"
+	}
+	s.log.Printf("took over %s at entry %d after %s", x.Swarm, x.BaseSize, how)
 	return nil
 }
 

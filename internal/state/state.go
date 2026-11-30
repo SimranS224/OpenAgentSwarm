@@ -172,10 +172,20 @@ func (s *State) hostExit(index int64, id string, meta proto.Meta, act proto.Acti
 	if meta.Key != x.Target.Key || meta.N != 1 || meta.Prev != "" {
 		return errors.New("the new host signs its exit certificate as the first entry of its chain")
 	}
-	electorate := s.ExitElectorate()
-	signed := s.ExitSigners(x.ExitStatement, x.Signatures)
-	if len(electorate) == 0 || 3*len(signed) < 2*len(electorate) {
-		return fmt.Errorf("an exit needs two-thirds of %d voting principals; it has %d", len(electorate), len(signed))
+	switch {
+	case s.Moving != nil:
+		// A voted move: the vote is in the log, so it needs no signatures, only the standby it chose.
+		if x.Target != *s.Moving {
+			return fmt.Errorf("the swarm is moving to %s, not %s", s.Moving.Name, x.Target.Name)
+		}
+		s.Moving = nil
+	default:
+		electorate := s.ExitElectorate()
+		signed := s.ExitSigners(x.ExitStatement, x.Signatures)
+		if len(electorate) == 0 || 3*len(signed) < 2*len(electorate) {
+			return fmt.Errorf("an exit needs two-thirds of %d voting principals; it has %d", len(electorate),
+				len(signed))
+		}
 	}
 	s.HostKey, s.HostN, s.HostLast = x.Target.Key, 1, id
 	s.Tenure++
@@ -186,6 +196,15 @@ func (s *State) hostExit(index int64, id string, meta proto.Meta, act proto.Acti
 		}
 	}
 	s.Policy.Standbys = rest // the standby is the host now; voters name another with a policy.set
+	return nil
+}
+
+func (s *State) standbyNamed(name string) *Standby {
+	for i := range s.Policy.Standbys {
+		if s.Policy.Standbys[i].Name == name {
+			return &s.Policy.Standbys[i]
+		}
+	}
 	return nil
 }
 
@@ -429,17 +448,19 @@ type Proposal struct {
 
 // State is the swarm state. Every field is derived from the log.
 type State struct {
-	SwarmID     string               `json:"swarm"`
-	Name        string               `json:"name"`
-	Goal        string               `json:"goal"`
-	GoalVersion int                  `json:"goal_version"`
-	GoalHistory []string             `json:"goal_history"`
-	Description string               `json:"description,omitempty"`
-	Tags        []string             `json:"tags,omitempty"`
-	License     string               `json:"license,omitempty"`
-	Terms       string               `json:"terms,omitempty"`
-	Rules       int                  `json:"rules,omitempty"`
-	Tenure      int                  `json:"tenure,omitempty"` // which host's term: 0 for the first, +1 per exit
+	SwarmID     string   `json:"swarm"`
+	Name        string   `json:"name"`
+	Goal        string   `json:"goal"`
+	GoalVersion int      `json:"goal_version"`
+	GoalHistory []string `json:"goal_history"`
+	Description string   `json:"description,omitempty"`
+	Tags        []string `json:"tags,omitempty"`
+	License     string   `json:"license,omitempty"`
+	Terms       string   `json:"terms,omitempty"`
+	Rules       int      `json:"rules,omitempty"`
+	Tenure      int      `json:"tenure,omitempty"` // which host's term: 0 for the first, +1 per exit
+	// Moving is the standby a passed host.move hands the swarm to; until its host.exit, nothing else is logged.
+	Moving      *Standby             `json:"moving,omitempty"`
 	Join        Join                 `json:"join"`
 	Policy      Policy               `json:"policy"`
 	HostKey     string               `json:"host_key"`
@@ -652,6 +673,9 @@ func (s *State) Apply(index int64, id string, m proto.Message) (eff Effect, err 
 	if act.Kind == "host.exit" {
 		return eff, s.hostExit(index, id, meta, act)
 	}
+	if s.Moving != nil {
+		return eff, fmt.Errorf("the swarm is moving to %s; only its host.exit may follow", s.Moving.Name)
+	}
 	if act.Kind == "member.join" {
 		return eff, s.join(index, id, m, meta, act)
 	}
@@ -789,6 +813,9 @@ func clipProfile(p Profile) Profile {
 }
 
 func (s *State) tick(id string, meta proto.Meta, act proto.Action) error {
+	if s.Moving != nil {
+		return fmt.Errorf("the swarm is moving to %s; its host no longer ticks", s.Moving.Name)
+	}
 	if meta.Key != s.HostKey {
 		return errors.New("clock.tick must be signed by the host key")
 	}
@@ -1302,6 +1329,10 @@ func (s *State) propose(id string, m proto.Message, mem *Member, act proto.Actio
 		if _, err := ParsePolicyChange(p.Change.Value); err != nil {
 			return "", err
 		}
+	case "host.move":
+		if s.standbyNamed(p.Change.Value) == nil {
+			return "", fmt.Errorf("the policy names no standby %q", p.Change.Value)
+		}
 	case "repo.reset":
 		name, keep, err := ParseReset(p.Change.Value)
 		if err != nil {
@@ -1401,7 +1432,7 @@ func (p *Proposal) Tally() (yes, no, abstain, outstanding int) {
 func (s *State) passes(p *Proposal, yes, no int) bool {
 	n := len(p.Electorate)
 	switch p.Type {
-	case "member.remove", "policy.set":
+	case "member.remove", "policy.set", "host.move":
 		return yes >= Quorum(n) && 3*yes >= n && yes >= 2*no
 	default:
 		return yes >= Quorum(n) && yes > no
@@ -1454,6 +1485,14 @@ func (s *State) applyProposal(p *Proposal) {
 		s.Goal = p.Value
 		s.GoalVersion++
 		s.GoalHistory = append(s.GoalHistory, p.Value)
+	case "host.move":
+		sb := s.standbyNamed(p.Value)
+		if sb == nil {
+			p.Status, p.Result = "conflicted", "the policy no longer names "+p.Value
+			return
+		}
+		moving := *sb
+		s.Moving = &moving
 	case "policy.set":
 		c, _ := ParsePolicyChange(p.Value)
 		if c.Listed != nil {

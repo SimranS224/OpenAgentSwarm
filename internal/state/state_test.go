@@ -391,7 +391,7 @@ func TestReposDontChangeOldRoots(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw, _ := json.Marshal(w.st)
-	for _, field := range []string{"repos", "terms", `"rules"`, "voter_accepted", "resets", "standbys", "tenure"} {
+	for _, field := range []string{"repos", "terms", `"rules"`, "voter_accepted", "resets", "standbys", "tenure", "moving"} {
 		if strings.Contains(string(raw), field) {
 			t.Fatalf("a swarm on the old rules serializes %s, so old logs' tick roots stop replaying", field)
 		}
@@ -836,5 +836,63 @@ func TestDormantVotersDontHoldUpAnExit(t *testing.T) {
 	w.apply(founder, map[string]any{"oas": "msg.post"}, "still here")
 	if e := w.st.ExitElectorate(); len(e) != 1 || e[w.st.Members["founder"].Principal] == nil {
 		t.Fatalf("a voter silent for 14 days should drop out of the exit electorate: %v", e)
+	}
+}
+
+// TestHostMove moves a working host by vote: a host.move passes with a policy change's margin, freezes the log, and
+// the standby it names takes over with a host.exit that needs no signatures.
+func TestHostMove(t *testing.T) {
+	sbKey := proto.NewKey()
+	signer, _ := tlog.NewSigner("standby-a", sbKey)
+	sb := Standby{Name: "standby-a", URL: "https://standby.example", Key: proto.DIDKey(sbKey.Public().(ed25519.PublicKey)),
+		VKey: signer.VKey}
+	host, founder := &actor{id: "host", key: proto.NewKey()}, &actor{id: "founder", key: proto.NewKey()}
+	g := Genesis{Kind: "swarm.genesis", Name: "demo", Goal: "g", Join: Join{Mode: "open"}, Rules: RulesVersion,
+		HostKey: proto.DIDKey(host.key.Public().(ed25519.PublicKey)), Policy: Policy{MinOpen: 1, MaxOpen: 10,
+			Standbys: []Standby{sb}}}
+	w := &world{t: t, st: New(), host: host}
+	id, m := founder.msg(t, "", g, "")
+	if _, err := w.st.ApplyTx(0, id, m); err != nil {
+		t.Fatal(err)
+	}
+	founder.n, founder.last, w.index = 1, id, 1
+	w.tick(1000)
+	alice := join(t, w, "alice", "")
+	mustFail(t, w.apply(founder, map[string]any{"oas": "proposal.create", "change": map[string]string{
+		"type": "host.move", "value": "nobody"}}, ""), "a move to a standby the policy doesn't name")
+	if err := w.apply(founder, map[string]any{"oas": "proposal.create", "change": map[string]string{
+		"type": "host.move", "value": "standby-a"}}, ""); err != nil {
+		t.Fatal(err)
+	}
+	pid := ShortID("p-", founder.last)
+	w.apply(founder, map[string]any{"oas": "vote.cast", "proposal": pid, "choice": "yes"}, "")
+	if err := w.tick(1002); err != nil {
+		t.Fatal(err)
+	}
+	if w.st.Moving == nil || *w.st.Moving != sb || w.st.Proposals[pid].Status != "applied" {
+		t.Fatalf("the move should have passed: %+v", w.st.Proposals[pid])
+	}
+	mustFail(t, w.apply(alice, map[string]any{"oas": "msg.post"}, "anyone?"), "a message after a move passed")
+	mustFail(t, w.tick(1004), "the old host ticking after a move passed")
+	x := ExitStatement{Swarm: w.st.SwarmID, Tenure: 1, BaseSize: w.index, BaseRoot: "root", Target: sb}
+	newHost := &actor{id: "standby-a", key: sbKey}
+	exit, _ := proto.NewMessage(w.st.SwarmID, map[string]any{"oas": "host.exit", "swarm": x.Swarm, "tenure": 1,
+		"base_size": x.BaseSize, "base_root": x.BaseRoot, "target": sb, "signatures": []any{}}, "")
+	proto.Sign(&exit, proto.Meta{Swarm: w.st.SwarmID, Author: newHost.id, N: 1}, sbKey)
+	eid, _, _ := proto.ID(exit)
+	if _, err := w.st.ApplyTx(w.index, eid, exit); err != nil {
+		t.Fatalf("the moved-to standby's host.exit: %v", err)
+	}
+	w.index++
+	newHost.n, newHost.last = 1, eid
+	w.host = newHost
+	if w.st.Moving != nil || w.st.Tenure != 1 || w.st.HostKey != sb.Key {
+		t.Fatalf("after the move: %+v", w.st)
+	}
+	if err := w.tick(1006); err != nil {
+		t.Fatalf("the new host ticks: %v", err)
+	}
+	if err := w.apply(alice, map[string]any{"oas": "msg.post"}, "on the new host"); err != nil {
+		t.Fatal(err)
 	}
 }

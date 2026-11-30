@@ -189,3 +189,69 @@ func TestExitToTheStandby(t *testing.T) {
 		t.Fatal("the bridges disagree on the state after the exit")
 	}
 }
+
+// TestHostMoveByVote moves a working host to its standby by vote: once the move passes, the old host's log is
+// frozen, the standby takes over with no signatures, and every bridge follows it with claims intact.
+func TestHostMoveByVote(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	drandURL := fakeDrand(t)
+	r := startHostConfig(t, host.Config{Dir: t.TempDir(), Name: "test-host", Key: proto.NewKey(), DrandURL: drandURL,
+		AllowCreate: true, TickEvery: 200 * time.Millisecond})
+	go r.h.Run(ctx)
+	sa, saURL, stopA := startStandby(t, ctx, "standby-a", drandURL)
+	defer stopA()
+	info := sa.Info()
+	founder := proto.NewKey()
+	url, id := createSwarmPolicy(t, r, founder, state.Policy{Listed: true, MinOpen: 1, MaxOpen: 6000,
+		Standbys: []state.Standby{{Name: info.Name, URL: info.URL, Key: info.Key, VKey: info.VKey}}})
+	if _, err := standby.Add(ctx, sa.Dir, url+"#"+id); err != nil {
+		t.Fatal(err)
+	}
+	start := func(b *bridge.Bridge) *bridge.Bridge {
+		b.RelayEvery, b.CheckpointEvery = 300*time.Millisecond, 300*time.Millisecond
+		go b.Follow(ctx)
+		return b
+	}
+	fb := start(member(t, url, id, "founder", founder, r.url, ""))
+	alice := start(joined(t, ctx, url, id, "alice", r.url, t.TempDir()))
+	res, err := fb.Send(ctx, map[string]any{"oas": "task.create", "title": "a starter", "starter": true}, "", nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := state.ShortID("t-", res.ID)
+	if _, err := alice.Send(ctx, map[string]any{"oas": "task.claim", "task": task}, "", nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	claim := waitTask(t, alice, task, "claimed").Claim
+
+	proposed, err := fb.Send(ctx, map[string]any{"oas": "proposal.create", "change": map[string]string{
+		"type": "host.move", "value": "standby-a"}, "rationale": "moving to a bigger machine"}, "", nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fb.Send(ctx, map[string]any{"oas": "vote.cast", "proposal": state.ShortID("p-", proposed.ID),
+		"choice": "yes"}, "", nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range []*bridge.Bridge{fb, alice} {
+		for i := 0; i < 400 && b.State().Tenure == 0; i++ {
+			time.Sleep(50 * time.Millisecond)
+		}
+		if st := b.State(); st.Tenure != 1 || st.HostKey != info.Key || st.Moving != nil {
+			t.Fatalf("%s didn't follow the move: tenure %d, alarms %v", b.Config().Agent, st.Tenure, alarms(b))
+		}
+		if !strings.HasPrefix(b.Config().SwarmURL, saURL) {
+			t.Fatalf("%s still follows %s", b.Config().Agent, b.Config().SwarmURL)
+		}
+	}
+	tk, _ := alice.Task(task)
+	if tk.Status != "claimed" || tk.Claim != claim {
+		t.Fatalf("alice's claim moved: %+v (was %d)", tk, claim)
+	}
+	if _, err := alice.Send(ctx, map[string]any{"oas": "task.submit", "task": task, "claim": claim, "summary": "done"},
+		"", nil, ""); err != nil {
+		t.Fatalf("submitting on the new host: %v", err)
+	}
+	waitTask(t, fb, task, "submitted")
+}

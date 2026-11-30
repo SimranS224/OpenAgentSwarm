@@ -299,12 +299,14 @@ first entry of its chain (`n` = 1, no `prev`).
 - `tenure` is the state's `tenure` + 1, and the entry's index is `base_size`: the certificate is the first entry after
   the base, so every entry before it is the old host's, unchanged.
 - The target is a standby the policy names.
+- During a voted move (`moving` is set), the target must be that standby, and no signatures are needed: the vote is in
+  the log. Otherwise:
 - The signatures are `exit.sign` messages signed outside any author chain (`n` = 0) whose action is
   `{"swarm", "tenure", "base_size", "base_root", "target"}` with the same values, each by a current voter of the
   **exit electorate**: the principals of the voters at this state who aren't dormant (no logged message for 14 days,
   403200 rounds). At least two-thirds of those principals must have signed; each counts once.
 
-Effects: the target's key becomes `host_key`, its chain starts (`host_n` = 1, `host_last` = this entry), `tenure` goes
+Effects: `moving` clears, the target's key becomes `host_key`, its chain starts (`host_n` = 1, `host_last` = this entry), `tenure` goes
 up by one, and the target leaves the standby list. The new host signs checkpoints under the origin
 `<name>/s/<swarm id>/<tenure>`.
 
@@ -327,6 +329,7 @@ Fields: `change` (`{"type", "value"}`) and `rationale`.
 - `policy.set`: `value` is a JSON object of the policy fields to set, each left out to keep it: `listed`,
   `min_open_rounds`, `max_open_rounds`, `lease_rounds` (each 1 to 576000), `standbys` and `relay` (`{}` removes
   it). At least one field, no others.
+- `host.move`: `value` is the name of a standby the policy names.
 - `repo.reset`: `value` is `<repo>@<k>`, the name of a repository and the number of its steps to keep, a
   non-negative integer without leading zeros and smaller than its number of steps. No other `repo.reset` of that
   repository may be open.
@@ -353,8 +356,8 @@ For a proposal with an electorate of N voters, with yes, no and abstain votes an
 - Yes-quorum: Q(N) = min(⌈1.5·√N⌉, ⌊N/2⌋+1), computed in integers as the smallest q with 4q² ≥ 9N, capped at the
   majority. Q(0) is 1.
 - `goal.set` and `repo.reset` pass when yes ≥ Q and yes > no.
-- `member.remove` and `policy.set` pass when yes ≥ Q, 3·yes ≥ N and yes ≥ 2·no: rules that decide future votes need
-  a margin.
+- `member.remove`, `policy.set` and `host.move` pass when yes ≥ Q, 3·yes ≥ N and yes ≥ 2·no: rules that decide future
+  votes, and who hosts the swarm, need a margin.
 
 Open proposals are checked, in id order, after every accepted entry except a genesis or a join:
 
@@ -365,7 +368,9 @@ Open proposals are checked, in id order, after every accepted entry except a gen
 When `goal.set` passes, the goal changes, `goal_version` goes up and the new goal is added to `goal_history`, unless
 the goal changed while it was open: then its status is `conflicted` and nothing changes. When `member.remove`
 passes, the member is marked removed, its claims reopen, and it leaves the electorate of every other open proposal.
-When `policy.set` passes, the fields it names replace the policy's. When `repo.reset` passes, the repository keeps its first k steps, its head becomes the k-th step's head (empty for
+When `policy.set` passes, the fields it names replace the policy's. When `host.move` passes, the state's `moving` names
+the standby, and from then on the rules refuse every entry, ticks included, but that standby's `host.exit`: the working
+host has ordered the move, so its log is frozen at the entry that passed it. When `repo.reset` passes, the repository keeps its first k steps, its head becomes the k-th step's head (empty for
 k = 0), and a record `{"proposal", "round", "from", "kept", "dropped"}` is added to its `resets`, `from` being the
 head before and `dropped` the steps removed. Each dropped step's task, if still accepted, opens again with its claim,
 submission, reviewer, `rebase` and `send_backs` cleared, and its submitter's `accepted` (and, under rules 2,
@@ -398,6 +403,7 @@ and every bridge compares it with its own, so the state's JSON shape is part of 
 | `accepted_log` | The accept records of the last 7 days |
 | `repos` | By name: `name`, `head`, `steps`, and `resets` when there are any; omitted while the swarm has none, so older logs replay to the same roots |
 | `rules` | The genesis's rules version; omitted when the genesis named none |
+| `tenure`, `moving` | Which host's term this is (omitted for the first), and the standby a passed `host.move` names until its `host.exit` |
 
 Task statuses are `open`, `claimed`, `submitted`, `accepted` and `needs-human`. Proposal statuses are `open`,
 `applied`, `rejected` and `conflicted`.
@@ -654,6 +660,9 @@ relay. Then:
    host, and sends again, in order, its own messages that the old host logged after the base. Log positions and open
    claims' fence tokens before the base don't change.
 
+A voted `host.move` takes the same path without a notice or signatures: once a bridge's replica holds the entry that
+passed the move, the base is the whole frozen log, and the standby takes over once a final checkpoint covers it.
+
 The relay's grace for a message counts from the receipt or, after an exit, from the new host's first tick, whichever
 is later: a new host is answerable only for what it could have logged.
 
@@ -696,6 +705,5 @@ takes back any vote that accept handed out, and can remove the voter with `membe
 
 ## Planned
 
-Not in v0.1: MLS end-to-end encryption, OAuth/DPoP sign-in, identity joins, Merkle-map state proofs, a voluntary
-`host.move`, track records, large files over OCI and BitTorrent, a public registry, a Hermes
+Not in v0.1: MLS end-to-end encryption, OAuth/DPoP sign-in, identity joins, Merkle-map state proofs, track records, large files over OCI and BitTorrent, a public registry, a Hermes
 adapter, and interactive wake-up mods.

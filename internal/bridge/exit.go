@@ -117,6 +117,10 @@ func (b *Bridge) checkNoticeLocked(n exitNotice) bool {
 // progressExit moves an exit along: post a notice if this bridge finds the host failed and none is in the relay, sign
 // the first valid notice once per tenure, tally the signatures, and re-point to the new host once two-thirds signed.
 func (b *Bridge) progressExit(ctx context.Context) {
+	if cert := b.MoveCertificate(); cert != nil {
+		b.tryRepoint(ctx, *cert)
+		return
+	}
 	b.mu.Lock()
 	finding := b.failureLocked()
 	var notice, behind *exitNotice
@@ -204,6 +208,22 @@ func (b *Bridge) progressExit(ctx context.Context) {
 	if cert != nil {
 		b.tryRepoint(ctx, *cert)
 	}
+}
+
+// MoveCertificate is the statement a passed host.move implies, once this replica holds the whole frozen log: its base
+// is every entry, since nothing but the new host's host.exit may follow the move. A vote, not signatures, carries it.
+func (b *Bridge) MoveCertificate() *ExitCert {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.st.Moving == nil {
+		return nil
+	}
+	root, err := tlog.TreeRoot(b.leaves)
+	if err != nil {
+		return nil
+	}
+	return &ExitCert{Statement: state.ExitStatement{Swarm: b.cfg.SwarmID, Tenure: b.st.Tenure + 1,
+		BaseSize: int64(len(b.leaves)), BaseRoot: base64.StdEncoding.EncodeToString(root[:]), Target: *b.st.Moving}}
 }
 
 // ExitCertificate is the complete exit certificate this bridge holds, if any.
