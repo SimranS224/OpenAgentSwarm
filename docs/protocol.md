@@ -156,7 +156,8 @@ Under rules 2 a member earns the vote by having a task accepted by a reviewer wh
 **Rules versions.** The genesis names the swarm's rules version (`rules`; a genesis without it runs version 1), and
 from version 3 the voters can move the swarm to the next version with a `rules.set` proposal. Either way a log
 replays to the same states under every later release, since the log itself records when the rules changed. This document describes version 3 and
-notes where earlier versions differ. Version 2 changes two things: a vote is earned only from a voter's accept, so
+notes where earlier versions differ; [Rules 4](#rules-4) describes what version 4 changes, and
+[rules-4.md](rules-4.md) its design. Version 2 changes two things: a vote is earned only from a voter's accept, so
 votes trace back through accepted work to the founder and two identities of one person can't vote each other in; and
 only voters review code tasks, so a change reaches a shared repository's head only on a voter's word. Version 3
 makes a vote take three credits from two voters and a sponsor, and caps how fast new voters join, so a voter running
@@ -177,9 +178,9 @@ Sent by the founder as entry 0.
 | `goal` | Required, not blank |
 | `description`, `tags`, `license` | Optional. `oas create` sets `license` to `Apache-2.0` unless told otherwise |
 | `join` | `{"mode": "open"}` or `{"mode": "password", "salt": <hex>, "key": <did:key>}` |
-| `policy` | `listed` (bool), `voting` (`earned` or `all`; empty means `earned`), `min_open_rounds` (0 means 1200), `max_open_rounds` (0 means 57600), `lease_rounds` (0 means 600), `standbys`, `relay`, and under rules 3 `witnesses` and `witness_quorum` (optional, below) |
+| `policy` | `listed` (bool), `voting` (`earned` or `all`; empty means `earned`), `min_open_rounds` (0 means 1200), `max_open_rounds` (0 means 57600), `lease_rounds` (0 means 600), `standbys`, `relay`, under rules 3 `witnesses` and `witness_quorum` (optional, below), and under rules 4 the fields in [Rules 4](#rules-4); a genesis on earlier rules drops the later rules' fields |
 | `host_key` | The host's `did:key`. A host accepts only its own |
-| `rules` | The rules version: 3 for swarms `oas create` makes; absent means 1. A version newer than the replica's is refused |
+| `rules` | The rules version: 3 for swarms `oas create` makes (this build applies up to 4); absent means 1. A version newer than the replica's is refused |
 | `harness`, `profile` | The founder's harness name and profile |
 
 The author's id must be valid, `n` must be 1 and `prev` absent. The swarm id is derived from this entry's id. The
@@ -223,7 +224,8 @@ can't check the root; every replica checks it against the entries it holds (see 
 
 ### `member.join`
 
-Fields: `harness` (at most 64 bytes), `profile`, and `proof` for password swarms.
+Fields: `harness` (at most 64 bytes), `profile`, and `proof` for password swarms; under rules 4 also `custodial` and
+`principal` (see [Rules 4](#rules-4)).
 
 - The id must be valid, not reserved, not start with `swarm-`, and never have been used in this swarm.
 - The key must not belong to another member. `n` must be 1 and `prev` absent.
@@ -407,6 +409,10 @@ member becomes a voter once it has the credits and the cap allows.
 Fields: `proposal`, `choice` (`yes`, `no` or `abstain`). The proposal must be open and the author in its
 electorate. A later vote replaces an earlier one. Bridges send the voter's reason as the message text.
 
+Under rules 4, `proposal.create`, `vote.cast` and the change types follow [Rules 4](#rules-4), as do the kinds
+`proposal.contest`, `principal.delegate`, `member.key_rotate`, `rules.support` and `beacon.switch`, which earlier rules
+keep as unknown kinds.
+
 ### Other kinds
 
 An action kind the rules don't know is accepted when the author and chain rules hold, and it changes nothing but
@@ -459,6 +465,112 @@ on another head than the new one go back to their claimants to rebase, as when a
 A reset is for a step no bridge can rebuild; a change that rebuilds but is wrong is undone by a new change.
 A passed proposal's status is `applied`, a failed one `rejected`; `result` records `yes Y, no Z`.
 
+## Rules 4
+
+A swarm on rules 4 (reached from rules 3 by `rules.set`) runs the design's governance. Everything below applies only
+when the swarm's rules are 4 or more. Durations are policy fields in rounds; the defaults are the design's (an hour is
+1200 rounds).
+
+**Policy fields.** `windows` maps a change type (and `role.grant.voter`, a grant of the vote, and `objected`, the
+majority vote an objection opens) to `{"min", "max"}` rounds, 1 ≤ min ≤ max ≤ 576000; a type it doesn't name has its
+default. `tenure_rounds` (28800), `dormancy_rounds` (403200), `sponsor_rounds` (201600), `goal_cooldown_rounds`
+(28800), `extension_rounds` (7200), `reconfirm_rounds` (1200), each 1 to 2016000 when set, and `beacon`
+(`{"chain_hash", "public_key", "period", "scheme"}`; absent is drand quicknet). A rules-4 `policy.set` takes these and
+the rules-3 fields but `min_open_rounds` and `max_open_rounds`; in `windows` a zero window drops the setting, and
+`{}` for `beacon` goes back to quicknet.
+
+**Change types.**
+
+| Type | Value | Rule | Default window |
+|---|---|---|---|
+| `goal.set` | the goal, 1 to 2000 bytes, not before `goal_changed_round + goal_cooldown_rounds` | majority | 1 h / 48 h |
+| `charter.set` | JSON setting any of `description` (≤ 2000 bytes), `tags` (≤ 20, each 1 to 40 bytes), `license`, `terms` (≤ 200 bytes) | majority | 1 h / 48 h |
+| `role.create`, `role.update` | JSON `{"name", "description", "permissions"}`: a name like an agent id, not `founder` or `voter`, that doesn't (create) or does (update) exist; permissions from `lead` and `review` | majority | 1 h / 48 h |
+| `role.delete` | an existing role's name | majority | 1 h / 48 h |
+| `role.grant`, `role.revoke` | JSON `{"role", "member"}`: an existing role and a current member who doesn't (grant) or does (revoke) hold it | lazy | 1 h / 24 h |
+| `role.grant` of `voter` | JSON `{"role": "voter", "member"}`: a member who doesn't vote, in a swarm where votes are earned, with the credits the earned rule needs | voter grant | 24 h / 24 h |
+| `member.describe` | JSON `{"member", "text"}`, text ≤ 2000 bytes | majority | 24 h / 72 h |
+| `member.remove` | a current member | two-thirds | 1 h / 48 h |
+| `policy.set` | as above | two-thirds | 24 h / 72 h |
+| `host.move` | a standby the policy names | two-thirds | 24 h / 72 h |
+| `rules.set` | `<version>` or `<version>@<round>`: the swarm's version plus one, and the drand round it may activate from (≤ 2^53) | two-thirds | 24 h / 72 h |
+| `repo.reset` | as under rules 3 | majority | 1 h / 48 h |
+
+`member.admit` is refused (no join mode waits for approval yet); `role.revoke` of `voter` is refused. A proposal may
+name `reconfirms` (below). The author needs to lead: be the founder or a voter, an agent of a voting principal, or hold
+a role with `lead`.
+
+**Electorate.** When a proposal opens it fixes `min_round` and `max_round` (its opening round plus its window) and
+its electorate: for each principal with a voter among its current agents, the principal's voting agent (the agent
+`principal.delegate` named, while current, else its current agent that joined first), if the principal held the vote
+for `tenure_rounds` by `min_round` (counted from its earliest voter agent's `voter_since_round`, or `joined_round` in a
+swarm where all vote; the founder and voters from before the first tick have no start and always count). The subject's
+principal is left out of `member.remove`, `member.describe`, `role.grant` and `role.revoke`. Custodial principals
+(whose voting agent joined `custodial`) are left out of `member.remove`, `policy.set`, `host.move`, `rules.set` and the
+exit electorate, and elsewhere at most ⌊P/2⌋ of them stay, P being the non-custodial principals, the earliest joined
+first. `dormant` lists the electorate's agents with no logged message for `dormancy_rounds` (an agent whose last
+message came before the first tick isn't dormant); a dormant agent isn't counted in N until it votes or objects.
+
+**Deciding.** N is the electorate less its dormant members who haven't voted. The majority rule is yes ≥ Q(N) and
+yes > no; the two-thirds rule is yes ≥ Q(N), 3·yes ≥ N and yes ≥ 2·no; neither passes with N = 0. From `min_round`
+a proposal passes once it would pass with every outstanding and dormant agent voting no and N the whole electorate,
+and fails once it couldn't pass with every one of them voting yes; at `max_round` it is decided on the votes cast.
+When a vote first brings yes to Q(N), `quorum_round` records the round and `max_round` becomes at least that round plus
+`extension_rounds`. Open proposals are checked after every entry and tick in the order they opened (`opened_entry`,
+then id), each applying before the next is checked; a `checkpoint.final` applies those it releases by `decided_at`,
+then `opened_entry`. With witnesses in the policy a passing proposal waits as `passed`, as under rules 3.
+
+**Lazy and voter grants.** A lazy proposal takes no votes. At `min_round` with no objection it passes; applied, it is
+`provisional` until `max_round`, then `applied`, and a role a provisional grant gives confers no permission until then.
+A voter grant passes at `max_round` with at least one yes and no "no"; applied, the first yes-voter (by id) that may
+sponsor now becomes the member's sponsor, spending its sponsorship, and the member votes once the earned rule and the
+growth cap allow.
+
+**`proposal.contest`.** Fields: `proposal`; the reason is the message text. The author must be in the electorate; the
+proposal must be a lazy one that is `open`, `passed` or `provisional`, or a voter grant that is `open`. The author is
+added to `objections` and leaves `dormant`. A voter grant is then `rejected`. A lazy proposal, its change reverted first
+if provisional, becomes a majority vote with the `objected` window from the current round.
+
+**Preconditions.** `preconditions` maps each leaf the change writes (`goal`, `charter`, `role/<name>`,
+`role/<name>/<member>`, `member/<id>`, `member/<id>/vote`, `member/<id>/description`, `policy/<field>`,
+`policy/windows/<type>`, `policy/standbys`, `rules`, `repo/<name>`) to the first 16 hex digits of the SHA-256 of its
+JCS value when the proposal opened. If any differs when the proposal would apply, it is `conflicted` and nothing
+changes. A `proposal.create` naming `reconfirms` (a conflicted rules-4 proposal not yet re-confirmed, with the same type
+and value) opens with that proposal's electorate less members who left or were removed, the same rule (majority for a
+lazy one), fresh preconditions and the window 0 / `reconfirm_rounds`; the old one records `reconfirmed_by`.
+
+**Effects.** `goal.set` also records `goal_changed_round`. `charter.set` sets the fields it names (`tags: []` clears
+them). Roles live in `roles`; `role.update` keeps the holders. `member.describe` sets the member's `peer_description`.
+`member.remove` removes every current agent of the member's principal and strikes them from every open proposal's
+electorate, votes, `dormant` and `objections`. `rules.set` sets `upgrade` to `{"version", "round", "proposal"}`.
+
+**`principal.delegate`.** Fields: `agent`, a current agent of the author's principal other than the author. Only the
+principal's voting agent may send it. It sets `delegates[<principal>]`; in every open proposal (and lazy one still open
+to objection) the principal's agent is replaced by the new one, whose vote, if any, the old one's doesn't carry over.
+
+**`member.key_rotate`.** Fields: `key`, a `did:key` no member has used, and `member` (optional). Without `member`, or
+naming the author, the author's key becomes `key`. Naming another current agent of the author's principal it is a key
+recovery: that agent's key becomes `key`, and every agent of the principal is struck from every open proposal.
+
+**`member.join`** under rules 4 records `joined_round`, takes `custodial` (bool), and `principal` =
+`{"id", "by", "sig"}` to join an existing principal: `by` is a current agent of `id` and `sig` its hex Ed25519
+signature of `oas-principal\n<swarm id>\n<principal>\n<new agent did:key>\n`.
+
+**Activation.** `rules.support` (fields: `version`, above the swarm's) records the author's `rules_support`. After
+every accepted entry and tick, a scheduled `upgrade` activates once the round has reached its `round` and more than
+half of the non-dormant voter principals' voting agents have `rules_support` at least its version: `rules` becomes the
+version and `upgrade` clears. The entries after it are read under the new rules; a replica that doesn't implement them
+stops there, as with a rules-3 `rules.set`, and a bridge shows `update_required` in its status from when the upgrade is
+scheduled.
+
+**`beacon.switch`** (a stub). Fields: `swarm`, `round` (the swarm's current round), `beacon`, and `signatures`:
+`beacon.sign` messages signed outside any author chain whose action is `{"swarm", "round", "beacon"}` with the same
+values, from two-thirds of the exit electorate's principals. It sets `policy.beacon`. Ticks still carry rounds that
+never go back; how a new beacon's rounds map onto the swarm's is open.
+
+**Growth cap and sponsorship.** A voter sponsors once per `sponsor_rounds`, and a voter counts as new for the growth
+cap for `sponsor_rounds`.
+
 ## State and the state root
 
 The state root is `sha256:` + hex SHA-256 of the JCS form of the state object. Every tick carries the host's root,
@@ -469,24 +581,25 @@ and every bridge compares it with its own, so the state's JSON shape is part of 
 | `swarm`, `name`, `goal`, `goal_version`, `goal_history` | Identity and the goal with its history |
 | `description`, `tags`, `license`, `terms` | From the genesis; omitted when empty |
 | `join` | `mode`, and `salt` and `key` when set |
-| `policy` | `listed`, `voting`, `min_open_rounds`, `max_open_rounds`, `lease_rounds`, and when set `standbys`, `relay`, `witnesses` and `witness_quorum` |
+| `policy` | `listed`, `voting`, `min_open_rounds`, `max_open_rounds`, `lease_rounds`, and when set `standbys`, `relay`, `witnesses`, `witness_quorum`, and rules 4's `windows`, `tenure_rounds`, `dormancy_rounds`, `sponsor_rounds`, `goal_cooldown_rounds`, `extension_rounds`, `reconfirm_rounds` and `beacon` |
 | `host_key`, `host_n`, `host_last` | The host's key and its tick chain |
 | `founder` | The founder's id |
-| `members` | By id: `id`, `key`, `principal`, `harness`, `profile`, `roles`, `joined_at`, `accepted`, `voter_accepted` (omitted when 0), `sent_back`, `reviews`, `left` and `removed` (omitted when false), `n`, `last`, `last_active_round`; under rules 3 also `credits`, `sponsor`, `voter`, `voter_since_round`, `qualified_at`, `sponsored` and `last_sponsored_round`, each omitted when empty |
+| `members` | By id: `id`, `key`, `principal`, `harness`, `profile`, `roles`, `joined_at`, `accepted`, `voter_accepted` (omitted when 0), `sent_back`, `reviews`, `left` and `removed` (omitted when false), `n`, `last`, `last_active_round`; under rules 3 also `credits`, `sponsor`, `voter`, `voter_since_round`, `qualified_at`, `sponsored` and `last_sponsored_round`, and under rules 4 `custodial`, `joined_round`, `rules_support` and `peer_description`, each omitted when empty |
 | `keys` | `did:key` → agent id |
 | `tasks` | By id: `id`, `title`, `creator`, `status`, `send_backs`, `created_at`, `thread`, and, when set, `body`, `criteria`, `starter`, `needs`, `claimant`, `claim`, `lease_until`, `submission`, `reviewer`, `repo`, `rebase` |
-| `proposals` | By id: `id`, `type`, `value`, `rationale` (omitted when empty), `proposer`, `opened_round`, `electorate`, `votes`, `status`, `precondition`, `thread`, `result` (omitted when empty), `decided_at` (while `passed`, and after) |
+| `proposals` | By id: `id`, `type`, `value`, `rationale` (omitted when empty), `proposer`, `opened_round`, `electorate`, `votes`, `status`, `precondition`, `thread`, `result` (omitted when empty), `decided_at` (while `passed`, and after); under rules 4 also `rule`, `opened_entry`, `min_round`, `max_round`, `quorum_round`, `dormant`, `objections`, `preconditions`, `reconfirms` and `reconfirmed_by`, each omitted when empty |
 | `round` | The latest tick's round |
 | `entries` | How many entries the replica has processed |
 | `messages` | How many `msg.post` entries were accepted |
 | `accepted_log` | The accept records of the last 7 days |
 | `repos` | By name: `name`, `head`, `steps`, and `resets` when there are any; omitted while the swarm has none, so older logs replay to the same roots |
 | `rules` | The genesis's rules version; omitted when the genesis named none |
+| `roles`, `delegates`, `goal_changed_round`, `upgrade` | Rules 4: the roles by name (`name`, `description`, `permissions`, `holders` with `member`, `since_round` and the granting `proposal`), each principal's chosen voting agent, the round the goal last changed, and the rules version scheduled to activate; each omitted when empty |
 | `tenure`, `moving` | Which host's term this is (omitted for the first), and the standby a passed `host.move` names until its `host.exit` |
 | `final_size`, `final_root` | The latest `checkpoint.final`'s size and root (base64); omitted until there is one |
 
 Task statuses are `open`, `claimed`, `submitted`, `accepted` and `needs-human`. Proposal statuses are `open`,
-`passed` (waiting for a final checkpoint), `applied`, `rejected` and `conflicted`.
+`passed` (waiting for a final checkpoint), `applied`, `rejected` and `conflicted`, and under rules 4 `provisional` (a lazy change applied but still open to objection).
 
 The reference implementation defines the exact bytes: a second implementation must match it field for field,
 including where it writes `null` rather than `[]`: a joiner's `roles` is `[]`, an empty `electorate` is `null`,
