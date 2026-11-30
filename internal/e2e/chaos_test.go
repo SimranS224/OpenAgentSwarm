@@ -1014,7 +1014,8 @@ func TestChaos(t *testing.T) {
 		if err := c.sendRaw(c.ctx, sybils[0], map[string]any{"oas": "task.create", "title": "spam"}); err == nil {
 			t.Fatal("a Sybil with only Sybil accepts created a task")
 		}
-		c.agree(20 * time.Second)
+		// The open proposal keeps the host ticking: stall it so the replicas can be compared at one size.
+		c.quiet()
 		report("Faulty members: a reserved id, a replay, a fenced claim, a double vote, a 20-agent Sybil burst",
 			"the rules, on the host and every replica", 0,
 			"each refused; the double vote counts once; 20 Sybils with 20 accepts gained no votes")
