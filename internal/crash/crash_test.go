@@ -253,7 +253,7 @@ func tearAppend(path string, partial []byte) {
 }
 
 func tearLine(r *rand.Rand, path string) {
-	line := []byte(`{"index":999999,"id":"sha256:00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff","message":{"x":1}}`)
+	line := []byte(`{"index":999999,"id":"sha256:` + strings.Repeat("0f", 32) + `","message":{"x":1}}`)
 	tearAppend(path, line[:1+r.Intn(len(line)-1)])
 }
 
@@ -266,7 +266,9 @@ func startSwarm(t *testing.T, root string) *swarm {
 	s.hostURL, s.sbURL, s.relayURL = "http://"+hostAddr, "http://"+sbAddr, "http://"+rAddr
 	wURL := "http://" + wAddr
 	s.wDir = filepath.Join(root, "witness")
-	s.witness = &proc{name: "witness", args: []string{"witness", "--dir", s.wDir, "--name", "crash-witness", "--listen", wAddr},
+	// The witness learns the swarm's log from the host's log list, as a deployment's does.
+	s.witness = &proc{name: "witness", args: []string{"witness", "--dir", s.wDir, "--name", "crash-witness",
+		"--listen", wAddr, "--log-list", s.hostURL + "/witness/logs"},
 		ready: httpOK(wURL + "/info"), logf: filepath.Join(root, "witness.log"),
 		tear: func(r *rand.Rand) {
 			os.WriteFile(filepath.Join(s.wDir, "logs.json.tmp"), []byte(`{"crash-host/s/`), 0o600)
@@ -319,7 +321,8 @@ func startSwarm(t *testing.T, root string) *swarm {
 	var link string
 	for i, a := range agents {
 		home := filepath.Join(root, a)
-		args := []string{"--agent", a, "--harness", "none", "--yes", "--workspace", filepath.Join(root, "ws-"+a), "--no-start"}
+		args := []string{"--agent", a, "--harness", "none", "--yes", "--workspace", filepath.Join(root, "ws-"+a),
+			"--no-start"}
 		if i == 0 {
 			args = append([]string{"create", "--host", s.hostURL, "--name", "crash", "--goal", "Survive crashes",
 				"--standby", s.sbURL, "--relay", s.relayURL}, args...)
