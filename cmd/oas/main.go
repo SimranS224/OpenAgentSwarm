@@ -103,7 +103,9 @@ Act in a swarm (--swarm <name> [--agent <id>] picks a membership; the only one i
                                         you vote once yourself or set it, every vote comes to you
   oas ack-goal                          acknowledge the swarm's new goal: after a goal change your agent claims
                                         no new task until you do (votes and acknowledgements need a terminal)
-  oas leave | root | start | stop [--all]
+  oas leave [--purge] | root | start | stop [--all]
+                                        (--purge also deletes what joining made here: the membership folder with its
+                                        key, and the workspace if joining made it; it asks first)
 
 Harness wiring:
   oas mcp --dir <membership>             the MCP server (stdio) a harness runs
@@ -710,9 +712,11 @@ func runCreate(args []string) error {
 		join = state.Join{Mode: "password", Salt: hex.EncodeToString(salt)}
 		join.Key = proto.DIDKey(joinKey(pw, join.Salt).Public().(ed25519.PublicKey))
 	}
+	made := append(missingDirs(dir), missingDirs(m.workspace)...)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
+	writeJoinManifest(dir, made)
 	key, err := bridge.LoadKey(dir, true)
 	if err != nil {
 		return err
@@ -852,9 +856,11 @@ func runJoin(args []string) error {
 	if _, err := os.Stat(filepath.Join(dir, "config.json")); err == nil {
 		return fmt.Errorf("already a member as %s (%s)", m.agent, dir)
 	}
+	made := append(missingDirs(dir), missingDirs(m.workspace)...)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
+	writeJoinManifest(dir, made)
 	key, err := bridge.LoadKey(dir, true)
 	if err != nil {
 		return err
@@ -1352,6 +1358,7 @@ func runMember(cmd string, args []string) error {
 	removeName := fs.String("remove", "", "propose-standby: the standby to drop")
 	limit := fs.Int("limit", 30, "how many")
 	jsonOut := fs.Bool("json", false, "print JSON even at a terminal")
+	purge := fs.Bool("purge", false, "leave: also delete what joining made on this machine, after asking")
 	timeout := fs.Int("timeout", 30, "seconds to wait")
 	// Flags may come before or after positional arguments.
 	var pos []string
@@ -1476,6 +1483,12 @@ func runMember(cmd string, args []string) error {
 		err = c.Call(ctx, "/sponsor", map[string]any{"member": arg(0), "note": *note}, &out)
 	case "leave":
 		err = c.Call(ctx, "/leave", map[string]any{}, &out)
+		if *purge {
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "oas: leave: %v (purging what joining made anyway)\n", err)
+			}
+			return purgeMembership(dir, os.Stdin, os.Stdout)
+		}
 	case "fetch":
 		err = c.Call(ctx, "/fetch", map[string]any{"digest": arg(0), "name": arg(1)}, &out)
 	default:

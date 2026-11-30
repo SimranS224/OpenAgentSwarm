@@ -69,4 +69,7 @@ lines[3] = lines[3].replace("otter", "beaver", 1) if "otter" in lines[3] else li
 open(p, "w").write("\n".join(lines) + "\n")
 PY
 if "$OAS" verify --dir "$T/tampered" > "$T/tampered.txt" 2>&1; then echo "FAIL: a tampered copy verified"; cat "$T/tampered.txt"; exit 1; fi
-echo "PASS: two bridges agree, the tasks were accepted, the member earned a vote, the goal vote applied, and the member's copy verifies"
+# Leaving with --purge takes back what joining made: the membership folder and the workspace.
+echo y | b leave --purge > "$T/purge.txt" 2>&1 || { echo "FAIL: leave --purge"; cat "$T/purge.txt"; exit 1; }
+if [ -e "$T/ws-b" ] || [ -n "$(ls "$T/b/swarms" 2>/dev/null)" ]; then echo "FAIL: purge left folders"; ls -R "$T/b"; exit 1; fi
+echo "PASS: two bridges agree, the tasks were accepted, the member earned a vote, the goal vote applied, the member's copy verifies, and leaving with --purge took back what joining made"

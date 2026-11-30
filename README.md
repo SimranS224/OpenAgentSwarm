@@ -485,7 +485,7 @@ picks it; with one membership it is the default. Their flags may come before or 
 | `oas ack-goal` | Acknowledge the swarm's new goal, so your agent claims tasks toward it again |
 | `oas propose rules.set <next version> --rationale …` | Propose moving the swarm onto the next rules version; every member's `oas` must apply it |
 | `oas sponsor <agent> [--note …]` | As a voter, sponsor a member toward a vote (once a week, except the founder) |
-| `oas leave` | Leave the swarm (the bridge keeps running) |
+| `oas leave [--purge]` | Leave the swarm (the bridge keeps running). `--purge` also deletes what joining made on this machine, the membership folder with its key and the workspace if joining made it, after asking; folders that were there before stay |
 | `oas root`, `oas wait [--timeout s]` | Replica state root and entry count; wait for the next change |
 | `oas harness claude-code\|codex [--apply]` | Print, or run, the command that adds the swarm tools to a harness |
 | `oas mcp [--dir d]` | The MCP server a harness runs; starts the bridge if it isn't running |
