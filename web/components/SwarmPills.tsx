@@ -1,4 +1,4 @@
-import { checked, plural } from "@/lib/format";
+import { checked, plural, standbyProblem } from "@/lib/format";
 import type { Detail } from "@/lib/types";
 
 /** The swarm's standing at a glance: how to join, its rules, and what the index checked. */
@@ -7,6 +7,8 @@ export function SwarmPills({ d }: { d: Detail }) {
   const sb = i?.standbys ?? [];
   const sbChecked = sb.length > 0 && sb.every((s) => checked(s.checked));
   const sbOK = sbChecked && sb.every((s) => !s.error && s.behind === 0);
+  const problems = sb.filter((s) => s.error).map((s) => standbyProblem(s.error!));
+  const worst = problems.find((p) => p.bad) ?? problems[0];
   return (
     <div className="pills">
       <span className={`pill ${d.join === "open" ? "ok" : ""}`}>
@@ -28,15 +30,9 @@ export function SwarmPills({ d }: { d: Detail }) {
             </span>
           )}
           {sb.length > 0 && (
-            <span className={`pill ${sbOK ? "ok" : sbChecked ? "warn" : ""}`}>
+            <span className={`pill ${sbOK ? "ok" : sbChecked ? (worst?.bad ? "bad" : "warn") : ""}`}>
               <span className="dot" />
-              {sbOK
-                ? `Standby holds all ${i.entries}`
-                : !sbChecked
-                  ? "Standby not checked yet"
-                  : sb.some((s) => s.error)
-                    ? "Standby didn't answer"
-                    : "Standby behind"}
+              {sbOK ? `Standby holds all ${i.entries}` : !sbChecked ? "Standby not checked yet" : worst ? worst.pill : "Standby behind"}
             </span>
           )}
           <span className={`pill ${i.relay_omissions === 0 ? "ok" : "warn"}`}>

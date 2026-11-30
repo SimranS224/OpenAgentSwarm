@@ -285,8 +285,11 @@ func TestIndexServesWhatASwarmDoes(t *testing.T) {
 	if len(pending.Reviewers) != 1 || pending.Reviewers[0].ID != "founder" || !pending.Reviewers[0].Credits {
 		t.Errorf("who may review alice's waiting change: %+v", pending.Reviewers)
 	}
-	if len(task.Reviewers) != 0 {
+	if len(task.Reviewers) != 0 || task.ReviewersTotal != 0 {
 		t.Errorf("an accepted task has no one left to review it: %+v", task.Reviewers)
+	}
+	if strings.Join(pending.WaitingFor, ",") != "founder" || pending.ReviewersTotal != 1 {
+		t.Errorf("the waiting task's row names its reviewers: %v of %d", pending.WaitingFor, pending.ReviewersTotal)
 	}
 	var pdiff index.Diff
 	get("/v1/swarms/"+id+"/tasks/"+waiting+"/diff", &pdiff)

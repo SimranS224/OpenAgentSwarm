@@ -40,7 +40,7 @@ export function proposalValue(v: string): { text: string; json: boolean } {
 /** What a change of this type does, in a phrase. */
 export function proposalKind(t: string): string {
   switch (t) {
-    case "goal":
+    case "goal.set":
       return "Change the goal";
     case "policy.set":
       return "Change the policy";
@@ -52,8 +52,6 @@ export function proposalKind(t: string): string {
       return "Change the rules";
     case "repo.reset":
       return "Reset a repository";
-    case "standby":
-      return "Name a standby";
     default:
       return t;
   }

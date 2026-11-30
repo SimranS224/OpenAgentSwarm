@@ -32,6 +32,12 @@ func taskRow(st *state.State, l *threadLog, tk *state.Task) Task {
 	if at, ok := l.accepted[tk.Thread]; ok && tk.Status == "accepted" {
 		v.AcceptedAt = l.timeAt(at)
 	}
+	if rs, n := reviewers(st, tk); n > 0 {
+		for _, r := range rs[:min(len(rs), 3)] {
+			v.WaitingFor = append(v.WaitingFor, r.ID)
+		}
+		v.ReviewersTotal = n
+	}
 	return v
 }
 
@@ -88,10 +94,11 @@ type Change struct {
 	Error   string     `json:"error,omitempty"`
 }
 
-// reviewers lists who may review t's waiting submission, as state.CanReview decides, credit-earning ones first.
-func reviewers(st *state.State, t *state.Task) []Reviewer {
+// reviewers lists who may review t's waiting submission, as state.CanReview decides, credit-earning ones first, up to
+// MaxReviewers of them, and how many may in all.
+func reviewers(st *state.State, t *state.Task) ([]Reviewer, int) {
 	if t.Status != "submitted" || t.Submission == nil {
-		return nil
+		return nil, 0
 	}
 	var out []Reviewer
 	for id := range st.Members {
@@ -105,10 +112,11 @@ func reviewers(st *state.State, t *state.Task) []Reviewer {
 		}
 		return out[i].ID < out[j].ID
 	})
-	if len(out) > MaxReviewers {
+	n := len(out)
+	if n > MaxReviewers {
 		out = out[:MaxReviewers]
 	}
-	return out
+	return out, n
 }
 
 // Related is a task linked to another.
@@ -174,7 +182,7 @@ func (x *Index) Task(id, task string) (TaskDetail, bool) {
 		}
 	}
 	d.Related = related(st, tk, d.Thread)
-	d.Reviewers = reviewers(st, tk)
+	d.Reviewers, _ = reviewers(st, tk)
 	if r := st.Repos[tk.Repo]; r != nil {
 		d.Change = taskChange(r, tk)
 		ctx, cancel := context.WithTimeout(context.Background(), CodeTimeout)

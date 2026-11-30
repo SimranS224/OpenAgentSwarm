@@ -447,6 +447,9 @@ type Task struct {
 	// SubmittedAt is when its latest submission came, AcceptedAt when a reviewer accepted it.
 	SubmittedAt string `json:"submitted_at,omitempty"`
 	AcceptedAt  string `json:"accepted_at,omitempty"`
+	// WaitingFor names the first members who may review its waiting submission, ReviewersTotal how many may.
+	WaitingFor     []string `json:"waiting_for,omitempty"`
+	ReviewersTotal int      `json:"reviewers_total,omitempty"`
 }
 
 // Proposal is one governance proposal with its tally.

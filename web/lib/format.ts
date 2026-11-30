@@ -78,6 +78,22 @@ export function shellLink(link: string): string | undefined {
   return LINK.test(link) ? `'${link}'` : undefined;
 }
 
+/**
+ * What a standby check's error means. The standby may have answered with a problem (a fork, a checkpoint that doesn't
+ * verify or isn't cosigned, no copy, an HTTP error, as a member's bridge words them) or not answered at all.
+ */
+export function standbyProblem(err: string): { text: string; pill: string; bad: boolean } {
+  if (err === "fork") return { text: "holds a different log: a fork", pill: "Standby holds a fork", bad: true };
+  if (err.startsWith("its checkpoint doesn't verify"))
+    return { text: "its checkpoint doesn't verify", pill: "Standby's checkpoint doesn't verify", bad: true };
+  if (err.startsWith("its checkpoint lacks"))
+    return { text: "its checkpoint lacks its cosignature", pill: "Standby's checkpoint isn't cosigned", bad: false };
+  if (err.includes("keeps no copy")) return { text: "keeps no copy of this swarm", pill: "Standby keeps no copy", bad: false };
+  if (err.startsWith("standby answered"))
+    return { text: err.replace(/^standby /, ""), pill: "Standby answered with an error", bad: false };
+  return { text: `didn't answer (${err.split(": ").pop()})`, pill: "Standby didn't answer", bad: false };
+}
+
 /** Whether a standby check happened at all: the index reports a zero time for one it hasn't checked yet. */
 export function checked(iso?: string) {
   return !!iso && !iso.startsWith("0001-");

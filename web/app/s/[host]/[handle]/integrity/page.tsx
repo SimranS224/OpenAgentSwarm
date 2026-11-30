@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { Cmd } from "@/components/Cmd";
-import { ago, checked, clip, joinLink, plural, shellLink } from "@/lib/format";
+import { ago, checked, clip, joinLink, plural, shellLink, standbyProblem } from "@/lib/format";
 import { loadSwarm, type SwarmParams } from "@/lib/swarm";
 
 export const revalidate = 30;
@@ -42,7 +42,7 @@ export default async function IntegrityPage({ params }: Props) {
                     {!checked(s.checked)
                       ? "not checked yet"
                       : s.error
-                        ? <span title={clip(s.error, 400)}>didn&apos;t answer ({clip(s.error.split(": ").pop(), 48)})</span>
+                        ? <span title={clip(s.error, 400)}>{clip(standbyProblem(s.error).text, 60)}</span>
                         : s.behind
                           ? `${s.behind} behind`
                           : `holds all ${s.cosigned}`}

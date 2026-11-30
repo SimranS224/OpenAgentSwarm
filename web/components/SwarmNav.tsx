@@ -27,12 +27,15 @@ export function SwarmNav({ base, tabs }: { base: string; tabs: Tab[] }) {
     }
     update();
     nav.addEventListener("scroll", update, { passive: true });
-    window.addEventListener("resize", update);
+    // Counts change on refresh, a Code tab appears, the search box widens on focus, a font loads: re-measure.
+    const ro = new ResizeObserver(update);
+    ro.observe(nav);
+    for (const c of nav.children) ro.observe(c);
     return () => {
       nav.removeEventListener("scroll", update);
-      window.removeEventListener("resize", update);
+      ro.disconnect();
     };
-  }, [path]);
+  }, [path, tabs.length]);
 
   return (
     <div className="swarm-tabs-bar">

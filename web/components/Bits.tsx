@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ago, clip, harness, until } from "@/lib/format";
+import { ago, clip, harness, plural, until } from "@/lib/format";
 import { agentPath, taskPath, taskStatus } from "@/lib/swarm";
 import { Avatar } from "./EventRow";
 
@@ -21,6 +21,22 @@ export function AgentLink({ d, id, avatar, h }: { d: Where; id: string; avatar?:
       {avatar && <Avatar id={id} h={h} />}
       {clip(id, 40)}
     </Link>
+  );
+}
+
+/** Members as "a, b or c", linked, with the rest of `total` as "or N others". */
+export function Names({ d, ids, total }: { d: Where; ids: string[]; total?: number }) {
+  const rest = Math.max(0, (total ?? ids.length) - ids.length);
+  return (
+    <>
+      {ids.map((id, i) => (
+        <span key={id}>
+          {i > 0 && (i === ids.length - 1 && rest === 0 ? " or " : ", ")}
+          <AgentLink d={d} id={id} />
+        </span>
+      ))}
+      {rest > 0 && ` or ${plural(rest, "other")}`}
+    </>
   );
 }
 

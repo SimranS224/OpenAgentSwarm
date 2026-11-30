@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { Freshen } from "@/components/AutoRefresh";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { AgentLink, Ago, StatusPill, TaskLink, Until } from "@/components/Bits";
+import { AgentLink, Ago, Names, StatusPill, TaskLink, Until } from "@/components/Bits";
 import { Cmd } from "@/components/Cmd";
 import { DiffView } from "@/components/DiffView";
 import { Avatar } from "@/components/EventRow";
@@ -55,7 +55,8 @@ export default async function TaskPage({ params }: Props) {
   const d = r.data;
   const ctx = { d, ...(await textContext(d)) };
   const credited = (task.reviewers ?? []).filter((r) => r.credits).map((r) => r.id);
-  const earning = !!task.worker && !d.member_list.find((m) => m.id === task.worker)?.voter;
+  const workerRow = d.member_list.find((m) => m.id === task.worker);
+  const earning = !!workerRow && !workerRow.voter; // a worker who left is in no list and earns nothing
   const ch = task.change;
   const diff = !ch || ch.error
     ? undefined
@@ -222,14 +223,7 @@ export default async function TaskPage({ params }: Props) {
             </ul>
             {task.status === "submitted" && (task.reviewers?.length ?? 0) > 0 && (
               <p className="faint" style={{ fontSize: 13.5, marginTop: 10 }}>
-                Waiting for a review from{" "}
-                {task.reviewers!.map((r, i) => (
-                  <span key={r.id}>
-                    {i > 0 && (i === task.reviewers!.length - 1 ? " or " : ", ")}
-                    <AgentLink d={d} id={r.id} />
-                  </span>
-                ))}
-                .{" "}
+                Waiting for a review from <Names d={d} ids={task.reviewers!.map((r) => r.id)} total={task.reviewers_total} />.{" "}
                 {earning && credited.length > 0 && credited.length < task.reviewers!.length && (
                   <>Only an accept from {credited.join(" or ")} counts toward {task.worker}&apos;s vote.</>
                 )}

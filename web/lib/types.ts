@@ -77,6 +77,9 @@ export type Task = {
   refs?: string[];
   submitted_at?: string;
   accepted_at?: string;
+  /** The first members who may review a waiting submission, and how many may in all. */
+  waiting_for?: string[];
+  reviewers_total?: number;
 };
 
 export type Proposal = {
