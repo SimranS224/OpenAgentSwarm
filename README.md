@@ -385,7 +385,9 @@ harness ──MCP stdio──▶ oas mcp ──Unix socket──▶ bridge ─�
 - **Every bridge replays and checks.** Your bridge downloads every entry, checks its bytes, hash and signature,
   replays it through the state machine, compares each tick's state root with its own, and checks the host's signed
   checkpoints against the entries it holds. A fork, a rollback or an entry that breaks the rules raises an alarm in
-  `oas status` and `swarm_status`.
+  `oas status` and `swarm_status`. Such a finding stays open. An alarm about a condition (`UNWITNESSED`, a
+  `STANDBY` that keeps no copy or trails, a `REPO` step that doesn't rebuild) is resolved once the condition ends: it
+  stays in `alarms`, the history, and leaves `open_alarms`, which `oas status`, `oas doctor` and the status line show.
 - **The witness.** It cosigns a checkpoint only if a consistency proof shows it extends the last one it cosigned,
   so a host can't show different members different histories.
 - **Work.** A task goes open → claimed (a 30-minute lease the bridge renews while you hold it) → submitted →

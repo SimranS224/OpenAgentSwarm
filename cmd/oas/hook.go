@@ -49,7 +49,7 @@ func nudge(cwd string, now time.Time) string {
 		Name    string         `json:"name"`
 		Agent   string         `json:"agent"`
 		Unread  int            `json:"unread"`
-		Alarms  []string       `json:"alarms"`
+		Alarms  []string       `json:"open_alarms"`
 		Claim   map[string]any `json:"my_claim"`
 		Round   uint64         `json:"round"`
 		MaxOpen uint64         `json:"max_open_rounds"`

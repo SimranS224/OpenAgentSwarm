@@ -244,8 +244,8 @@ func (b *Bridge) badStep(repo string, i int, step state.RepoStep, why string) er
 			b.badSteps = map[string]bool{}
 		}
 		b.badSteps[step.Head] = true
-		b.alarm(fmt.Sprintf("REPO %s: step %d (task %s, accepted by %s) doesn't rebuild: %s", repo, e.Step, e.Task,
-			e.Reviewer, why))
+		b.alarmFor("repo\x00"+repo+"\x00"+step.Head, fmt.Sprintf("REPO %s: step %d (task %s, accepted by %s) "+
+			"doesn't rebuild: %s", repo, e.Step, e.Task, e.Reviewer, why))
 	}
 	return e
 }

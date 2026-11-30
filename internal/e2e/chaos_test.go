@@ -892,6 +892,31 @@ func TestChaos(t *testing.T) {
 		status("applied", 30*time.Second)
 		took := time.Since(start)
 		c.agree(10 * time.Second)
+		// The witness is back: once a bridge sees a cosigned checkpoint again, its UNWITNESSED alarm stays in the
+		// history but is no longer open.
+		raised, deadline := 0, time.Now().Add(15*time.Second)
+		for _, n := range c.names {
+			b := c.bridges[n]
+			if hasAlarm(b, "UNWITNESSED") {
+				raised++
+			}
+			for open := true; open; {
+				open = false
+				for _, a := range b.Status()["open_alarms"].([]string) {
+					open = open || strings.Contains(a, "UNWITNESSED")
+				}
+				if open && time.Now().After(deadline) {
+					t.Fatalf("%s still shows UNWITNESSED open after the witness came back: %v", n,
+						b.Status()["open_alarms"])
+				}
+				if open {
+					time.Sleep(100 * time.Millisecond)
+				}
+			}
+		}
+		if raised == 0 {
+			t.Fatal("no bridge raised UNWITNESSED while the witness was down")
+		}
 		report("The witness goes down while a goal change passes (rules 3)", "the rules, on every replica", 0,
 			fmt.Sprintf("messages flow and the change waits as passed; it applied %s after the witness came back, "+
 				"once the host logged a checkpoint it cosigned (the host rests a failed witness 5 s)",

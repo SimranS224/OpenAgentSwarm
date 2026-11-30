@@ -26,14 +26,15 @@ type check struct {
 
 // doctorStatus is the part of a bridge's status oas doctor reads.
 type doctorStatus struct {
-	Name       string   `json:"name"`
-	Agent      string   `json:"agent"`
-	Entries    int64    `json:"entries"`
-	Alarms     []string `json:"alarms"`
-	Rules      int      `json:"rules"`
-	Supported  int      `json:"rules_supported"`
-	GoalNew    int      `json:"goal_pending"`
-	Failing    string   `json:"harness_failing"`
+	Name       string    `json:"name"`
+	Agent      string    `json:"agent"`
+	Entries    int64     `json:"entries"`
+	Alarms     []string  `json:"alarms"`
+	Open       *[]string `json:"open_alarms"`
+	Rules      int       `json:"rules"`
+	Supported  int       `json:"rules_supported"`
+	GoalNew    int       `json:"goal_pending"`
+	Failing    string    `json:"harness_failing"`
 	Checkpoint *struct {
 		Size    int64    `json:"size"`
 		Signers []string `json:"signers"`
@@ -157,8 +158,11 @@ func doctor(dir string) []check {
 		cs = append(cs, check{"final", "ok", fmt.Sprintf("checkpoint at %d, signed by %s", st.Checkpoint.Size,
 			strings.Join(st.Checkpoint.Signers, ", ")), ""})
 	}
-	worst, open := "ok", []string{}
-	for _, a := range st.Alarms {
+	worst, open, current := "ok", []string{}, st.Alarms
+	if st.Open != nil {
+		current = *st.Open // an older bridge gives only the history
+	}
+	for _, a := range current {
 		if s := alarmSeverity(a); s != "ok" {
 			open = append(open, a)
 			if s == "fail" || worst == "ok" {
@@ -167,7 +171,7 @@ func doctor(dir string) []check {
 		}
 	}
 	if len(open) == 0 {
-		cs = append(cs, check{"alarms", "ok", fmt.Sprintf("%d, none open", len(st.Alarms)), ""})
+		cs = append(cs, check{"alarms", "ok", fmt.Sprintf("%d raised, none open", len(st.Alarms)), ""})
 	} else {
 		last := open[len(open)-1]
 		if len(last) > 200 {

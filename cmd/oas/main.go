@@ -1067,7 +1067,7 @@ func runStatusline() error {
 			Agent    string         `json:"agent"`
 			Unread   int            `json:"unread"`
 			Tasks    map[string]int `json:"tasks"`
-			Alarms   []string       `json:"alarms"`
+			Alarms   []string       `json:"open_alarms"`
 			MyClaim  map[string]any `json:"my_claim"`
 			Proposal int            `json:"open_proposals"`
 			GoalNew  int            `json:"goal_pending"`

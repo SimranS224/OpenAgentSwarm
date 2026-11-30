@@ -126,6 +126,7 @@ type statusView struct {
 	Open       int               `json:"open_proposals"`
 	Unread     int               `json:"unread"`
 	Alarms     []string          `json:"alarms"`
+	OpenAlarms *[]string         `json:"open_alarms"`
 	Accepted   int               `json:"accepted"`
 	Reviews    int               `json:"reviews"`
 	Vote       *progressView     `json:"vote"`
@@ -204,10 +205,17 @@ func (s statusView) write(w io.Writer) bool {
 	if s.Failing != "" {
 		fmt.Fprintf(w, "  AGENT      can't run: %s (oas doctor)\n", clean(s.Failing))
 	}
-	if len(s.Alarms) == 0 {
-		fmt.Fprintln(w, "  alarms     none")
+	open := s.Alarms
+	if s.OpenAlarms != nil {
+		open = *s.OpenAlarms
 	}
-	for _, a := range s.Alarms {
+	switch {
+	case len(open) == 0 && len(s.Alarms) == 0:
+		fmt.Fprintln(w, "  alarms     none")
+	case len(open) == 0:
+		fmt.Fprintf(w, "  alarms     none open; %d resolved (oas status --json lists them)\n", len(s.Alarms))
+	}
+	for _, a := range open {
 		fmt.Fprintf(w, "  ALARM      %s\n", clean(a))
 	}
 	return true

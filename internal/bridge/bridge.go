@@ -206,6 +206,8 @@ type Bridge struct {
 	inbox             []Item
 	readIdx           int64 // log index of the last inbox item read
 	alarms            []string
+	alarmKeys         map[string]int    // the alarm each ongoing condition raised, by condition, until it ends
+	resolved          map[int]time.Time // alarms whose condition ended, by index into alarms
 	cp                *tlog.Checkpoint
 	cpRaw             string
 	unwitSince        time.Time
@@ -593,6 +595,9 @@ func (b *Bridge) applyEntry(e host.Entry, persist bool) error {
 	}
 	if err == nil {
 		b.noteEffect(e.Index, m, eff)
+		if len(b.alarmKeys) > 0 {
+			b.resolveRepairedLocked()
+		}
 		if b.st.GoalVersion > goal && b.goalPendingLocked() > 0 {
 			b.inbox = append(b.inbox, Item{Index: e.Index, Kind: "goal.changed", Why: fmt.Sprintf("the swarm's goal "+
 				"changed (version %d): it is the members' text, read it with swarm_status. You claim no new task until "+
@@ -636,6 +641,62 @@ func (b *Bridge) alarm(s string) {
 	b.alarms = append(b.alarms, time.Now().UTC().Format(time.RFC3339)+" "+s)
 	if b.log != nil {
 		b.log.Printf("ALARM %s", s)
+	}
+}
+
+// alarmFor raises an alarm about an ongoing condition named key, which resolve marks resolved once the condition
+// ends. Findings (a fork, a rollback, fraud) use alarm and stay open. Call with b.mu held.
+func (b *Bridge) alarmFor(key, s string) {
+	b.alarm(s)
+	if b.alarmKeys == nil {
+		b.alarmKeys = map[string]int{}
+	}
+	b.alarmKeys[key] = len(b.alarms) - 1
+}
+
+// resolve marks the alarm condition key raised, if any, resolved. Call with b.mu held.
+func (b *Bridge) resolve(key string) {
+	i, ok := b.alarmKeys[key]
+	if !ok {
+		return
+	}
+	delete(b.alarmKeys, key)
+	if b.resolved == nil {
+		b.resolved = map[int]time.Time{}
+	}
+	b.resolved[i] = time.Now()
+	if b.log != nil {
+		b.log.Printf("resolved: %s", b.alarms[i])
+	}
+}
+
+// openAlarmsLocked are the alarms not resolved: every finding, and each condition that still holds.
+func (b *Bridge) openAlarmsLocked() []string {
+	out := []string{}
+	for i, a := range b.alarms {
+		if _, done := b.resolved[i]; !done {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// resolveRepairedLocked resolves the alarms about repository steps a reset has since dropped. Call with b.mu held.
+func (b *Bridge) resolveRepairedLocked() {
+	for key := range b.alarmKeys {
+		repo, head, ok := strings.Cut(strings.TrimPrefix(key, "repo\x00"), "\x00")
+		if !ok || !strings.HasPrefix(key, "repo\x00") {
+			continue
+		}
+		kept := false
+		if r := b.st.Repos[repo]; r != nil {
+			for _, st := range r.Steps {
+				kept = kept || st.Head == head
+			}
+		}
+		if !kept {
+			b.resolve(key)
+		}
 	}
 }
 
@@ -962,13 +1023,14 @@ func (b *Bridge) CheckCheckpoint(ctx context.Context) error {
 					if len(witnesses) > 1 {
 						need = fmt.Sprintf("cosignatures from %d of its %d witnesses", quorum, len(witnesses))
 					}
-					b.alarm(fmt.Sprintf("UNWITNESSED: the host has published checkpoints past size %d for %s without %s "+
-						"(a split view, or a witness is down)", sizeOf(b.cp), limit, need))
+					b.alarmFor("unwitnessed", fmt.Sprintf("UNWITNESSED: the host has published checkpoints past "+
+						"size %d for %s without %s (a split view, or a witness is down)", sizeOf(b.cp), limit, need))
 				}
 			}
 			return nil // not final until the witnesses cosign
 		}
 		b.unwitSince, b.unwitWarned = time.Time{}, false
+		b.resolve("unwitnessed")
 	}
 	if b.cp == nil || cp.Size > b.cp.Size {
 		b.cpSeen = append(b.cpSeen, cpSeen{cp.Size, time.Now()})
@@ -1044,7 +1106,8 @@ func (b *Bridge) CheckStandbys(ctx context.Context) {
 		}
 		if errors.Is(err, errNotKept) && !c.unkept && time.Since(c.unkeptAt) >= unkeptAfter {
 			c.unkept = true
-			b.alarm(fmt.Sprintf("STANDBY %s keeps no copy of this swarm, so it can't take over if the host fails: its "+
+			b.alarmFor("unkept\x00"+sb.Name, fmt.Sprintf("STANDBY %s keeps no copy of this swarm, so it can't take "+
+				"over if the host fails: its "+
 				"operator adds it with oas standby add --dir <its folder> '%s#%s', or runs it with --hosts naming "+
 				"this host", sb.Name, b.cfg.SwarmURL, b.cfg.SwarmID))
 		}
@@ -1053,6 +1116,7 @@ func (b *Bridge) CheckStandbys(ctx context.Context) {
 		}
 		if err == nil {
 			c.unkept = false
+			b.resolve("unkept\x00" + sb.Name)
 		}
 		final := sizeOf(b.cp)
 		c.Behind, c.LagSec = max(final-c.Cosigned, 0), 0
@@ -1069,11 +1133,13 @@ func (b *Bridge) CheckStandbys(ctx context.Context) {
 			if c.Error != "" {
 				why = "it can't be reached (" + c.Error + ")"
 			}
-			b.alarm(fmt.Sprintf("STANDBY %s has trailed the host for %s: %s, the host's checkpoint is at %d. Voters "+
-				"can replace it with a policy.set", sb.Name, lag.Round(time.Second), why, final))
+			b.alarmFor("trailing\x00"+sb.Name, fmt.Sprintf("STANDBY %s has trailed the host for %s: %s, the host's "+
+				"checkpoint is at %d. Voters can replace it with a policy.set", sb.Name, lag.Round(time.Second), why,
+				final))
 		}
 		if lag <= lagLimit {
 			c.warned = false
+			b.resolve("trailing\x00" + sb.Name)
 		}
 		b.mu.Unlock()
 	}
@@ -1342,7 +1408,7 @@ func (b *Bridge) Status() map[string]any {
 		"agent": b.cfg.Agent, "member": me != nil, "voter": st.IsVoter(b.cfg.Agent), "members": members,
 		"voters": len(st.Voters()), "entries": len(b.raws), "round": st.Round, "root": st.Root(), "tasks": counts,
 		"max_open_rounds": st.Policy.MaxOpen,
-		"open_proposals":  openProps, "unread": len(b.unreadLocked()), "alarms": append([]string{}, b.alarms...), "harness": b.cfg.Harness,
+		"open_proposals":  openProps, "unread": len(b.unreadLocked()), "alarms": append([]string{}, b.alarms...), "open_alarms": b.openAlarmsLocked(), "harness": b.cfg.Harness,
 		"autonomy": b.cfg.Autonomy, "week": map[string]int{"accepted": acc, "accepted_by_voters": byVoters,
 			"contributors": contrib}, "workspace": b.cfg.Workspace}
 	if me != nil {
