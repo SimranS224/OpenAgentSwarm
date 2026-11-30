@@ -42,8 +42,10 @@ type genConfig struct {
 	lease     uint64  // lease_rounds
 	minOpen   uint64
 	maxOpen   uint64
-	strict    bool // every entry must be accepted (the benchmark logs)
-	story     bool // mostly work tasks through and sponsor, so members earn votes under rules 3
+	strict    bool   // every entry must be accepted (the benchmark logs)
+	story     bool   // mostly work tasks through and sponsor, so members earn votes under rules 3
+	v4        bool   // send rules 4's actions too (randomLog4)
+	gov       Policy // rules 4's policy fields for the genesis
 }
 
 type gen struct {
@@ -180,6 +182,11 @@ func (g *gen) genesis() {
 		p.Witnesses = append(p.Witnesses, Witness{Name: w.Name, URL: "https://" + w.Name + ".example", VKey: w.VKey})
 	}
 	p.WitnessQuorum = g.cfg.quorum
+	if g.cfg.v4 {
+		gv := g.cfg.gov
+		p.Windows, p.Tenure, p.Dormancy, p.SponsorEvery = gv.Windows, gv.Tenure, gv.Dormancy, gv.SponsorEvery
+		p.GoalCooldown, p.Extension, p.Reconfirm = gv.GoalCooldown, gv.Extension, gv.Reconfirm
+	}
 	for i := 0; i < g.cfg.standbys; i++ {
 		p.Standbys = append(p.Standbys, g.standby(i))
 	}
@@ -538,6 +545,10 @@ func (g *gen) randomStep() {
 		return
 	}
 	a := g.randomActor()
+	if g.cfg.v4 && g.chance(0.4) {
+		g.randomStep4(a)
+		return
+	}
 	if g.cfg.story {
 		if aw := g.st.AwaitsSponsor(); len(aw) > 0 && g.chance(0.3) {
 			by := g.members[0]

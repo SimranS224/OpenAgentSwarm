@@ -385,3 +385,196 @@ func TestRootOfHandMadeStates(t *testing.T) {
 		t.Fatal("nil maps")
 	}
 }
+
+// TestPropertyRules4 replays random rules-4 logs twice in place, each replay building its maps anew and walking them
+// in Go's random order, and requires the same verdict, effect and root after every entry: once with ApplyTx alone, as
+// bridges replay, and once with every accepted entry first applied and undone (Tentative and Undo), and the state
+// swapped for a JSON copy of itself at random entries. The generator's own replica, a third, must end on the same
+// root, and every root must be the state's JSON's where it is checked: at the end, and after every entry of one log in
+// 100, which also replays the slow way, on a fresh copy of the state per entry (TestPropertyInPlaceMatchesCopies's
+// four ways). OAS_PROPERTY_LOGS4 sets how many logs (default 10,000; 300 with -short; 8 with the race detector) and
+// OAS_PROPERTY_ENTRIES4 their length (default 120).
+func TestPropertyRules4(t *testing.T) {
+	logs, entries := envInt("OAS_PROPERTY_LOGS4", 10000), envInt("OAS_PROPERTY_ENTRIES4", 120)
+	switch {
+	case raceEnabled && os.Getenv("OAS_PROPERTY_LOGS4") == "":
+		logs = 8
+	case testing.Short() && os.Getenv("OAS_PROPERTY_LOGS4") == "":
+		logs = 300
+	}
+	var next, total, rejected, slow atomic.Int64
+	var mu sync.Mutex
+	var failures []string
+	fail := func(msg string) {
+		mu.Lock()
+		defer mu.Unlock()
+		if len(failures) < 5 {
+			failures = append(failures, msg)
+		}
+	}
+	seen := map[string]int{}
+	var wg sync.WaitGroup
+	for w := 0; w < runtime.GOMAXPROCS(0); w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				seed := uint64(next.Add(1))
+				if seed > uint64(logs) {
+					return
+				}
+				g := randomLog4(seed, entries)
+				plain, _ := replayFast(g.log, false, seed)
+				shuffled, problem := replayFast(g.log, true, seed)
+				if problem != "" {
+					fail(fmt.Sprintf("seed %d: %s", seed, problem))
+				}
+				if i, diff := compareSteps(plain, shuffled); i >= 0 {
+					fail(fmt.Sprintf("seed %d, entry %d (%s): two replays differ:\n%s", seed, i, kindOf(g.log[i]), diff))
+				}
+				if got, want := g.st.Root(), plain[len(plain)-1].root; got != want || freshRoot(g.st) != want {
+					fail(fmt.Sprintf("seed %d: the generator's replica ends on %s, the replays on %s", seed, got, want))
+				}
+				if seed%100 == 0 {
+					slow.Add(1)
+					copies := replayCopies(g.log, true)
+					for _, mode := range []replayMode{viaTx, viaUndo, viaClones} {
+						got, problem := replayInPlace(g.log, mode, seed)
+						if i, diff := compareSteps(copies, got); i >= 0 {
+							fail(fmt.Sprintf("seed %d, mode %d, entry %d (%s): in place vs copies:\n%s", seed, mode, i,
+								kindOf(g.log[i]), diff))
+						}
+						if problem != "" {
+							fail(fmt.Sprintf("seed %d, mode %d: %s", seed, mode, problem))
+						}
+					}
+				}
+				found := reached4(g)
+				mu.Lock()
+				for k := range found {
+					seen[k]++
+				}
+				mu.Unlock()
+				for _, s := range plain {
+					if s.err != "" {
+						rejected.Add(1)
+					}
+				}
+				total.Add(int64(len(plain)))
+			}
+		}()
+	}
+	wg.Wait()
+	for _, f := range failures {
+		t.Error(f)
+	}
+	var kinds []string
+	for _, k := range sortedKeys(seen) {
+		kinds = append(kinds, fmt.Sprintf("%s %d", k, seen[k]))
+	}
+	t.Logf("%d rules-4 logs, %d entries (%d rejected), each replayed twice, %d of them also the slow way; logs "+
+		"reaching: %s", logs, total.Load(), rejected.Load(), slow.Load(), strings.Join(kinds, ", "))
+}
+
+// replayFast replays a log in place with ApplyTx, and with shuffle first applies and undoes each entry the rules
+// accept, checking the undo puts the root back, and swaps the state for a JSON copy at random entries.
+func replayFast(log []genEntry, shuffle bool, seed uint64) ([]step, string) {
+	st := New()
+	out := make([]step, len(log))
+	problem := ""
+	x := seed*0x9e3779b97f4a7c15 + 7
+	for i, e := range log {
+		if shuffle {
+			x ^= x << 13
+			x ^= x >> 7
+			x ^= x << 17
+			if x%9 == 0 {
+				raw, _ := json.Marshal(st)
+				st = New()
+				if err := json.Unmarshal(raw, st); err != nil {
+					panic(err)
+				}
+			}
+			before := freshRoot(New())
+			if i > 0 {
+				before = out[i-1].root // a JSON copy has the same root
+			}
+			if _, err := st.Tentative(int64(i), e.id, e.m); err == nil {
+				st.Undo()
+				if problem == "" && st.Root() != before {
+					problem = fmt.Sprintf("entry %d (%s): Undo didn't put the root back", i, kindOf(e))
+				}
+			}
+		}
+		eff, err := st.ApplyTx(int64(i), e.id, e.m)
+		out[i] = step{err: errText(err), eff: eff, root: st.Root()}
+	}
+	if problem == "" && st.Root() != freshRoot(st) {
+		problem = "the cached root differs from the state's JSON at the end"
+	}
+	return out, problem
+}
+
+// reached4 says which rules-4 situations a generated log reached, for the test's coverage line.
+func reached4(g *gen) map[string]bool {
+	found := map[string]bool{}
+	for _, p := range g.st.Proposals {
+		if p.Rule == "" {
+			continue
+		}
+		found["proposal "+p.Status] = true
+		found["rule "+p.Rule] = true
+		if p.Reconfirms != "" {
+			found["re-confirm"] = true
+		}
+		if len(p.Objections) > 0 {
+			found["objection"] = true
+		}
+		if len(p.Dormant) > 0 {
+			found["dormant voter"] = true
+		}
+		if p.QuorumRound != 0 && p.QuorumRound+g.st.extensionRounds() == p.MaxRound {
+			found["late-quorum extension"] = true
+		}
+	}
+	if g.st.RulesIn() > 4 {
+		found["activated rules 5"] = true
+	}
+	if g.st.Upgrade != nil {
+		found["upgrade scheduled"] = true
+	}
+	if g.st.Delegates != nil {
+		found["delegation"] = true
+	}
+	if g.st.Roles != nil {
+		found["role"] = true
+	}
+	if g.st.Policy.Beacon != nil {
+		found["beacon"] = true
+	}
+	for _, m := range g.st.Members {
+		if m.Custodial {
+			found["custodial member"] = true
+		}
+	}
+	return found
+}
+
+// goldenRules4 is the digest of every verdict and root of the first 100 random rules-4 logs of 200 entries: it pins
+// what rules 4 does. Re-record it as goldenRoots says.
+const goldenRules4 = "bd713117d912c9deb00113dbdd06ef5754e804daedd9b654d5a587dcf38828c8"
+
+func TestPropertyGoldenRules4(t *testing.T) {
+	if testing.Short() || raceEnabled {
+		t.Skip("replays 100 logs")
+	}
+	h := sha256.New()
+	for seed := uint64(1); seed <= 100; seed++ {
+		for i, s := range replayCopies(randomLog4(seed, 200).log, true) {
+			fmt.Fprintf(h, "%d %d %q %s\n", seed, i, s.err, s.root)
+		}
+	}
+	if got := hex.EncodeToString(h.Sum(nil)); got != goldenRules4 {
+		t.Fatalf("rules-4 golden digest: recorded %s, got %s", goldenRules4, got)
+	}
+}
