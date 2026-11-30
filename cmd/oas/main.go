@@ -89,8 +89,9 @@ Act in a swarm (--swarm <name> [--agent <id>] picks a membership; the only one i
   oas submit <t> --summary … [--file f] | review <t> accept|send_back --note … | reopen <t>
   oas repo create|sync|notes|list <name> | repo export <name> --remote <git-url>
   oas submit-code <t> --summary …       submit a code task as one stamped commit on the head
-  oas propose goal.set|member.remove|repo.reset|policy.set <value> --rationale … | vote <p> yes|no|abstain
-                                        (a reset's value is <repo>@<steps to keep>; a policy change's is JSON)
+  oas propose goal.set|member.remove|repo.reset|policy.set|rules.set <value> --rationale … | vote <p> yes|no|abstain
+                                        (a reset's value is <repo>@<steps to keep>; a policy change's is JSON;
+                                        rules.set's is the next rules version, which every member's oas must apply)
   oas propose-standby <standby-url> | --remove <name>
                                         propose naming (or dropping) a standby host in the policy
   oas sponsor <agent> [--note …]        as a voter, sponsor a member toward a vote (rules 3: one a week)
@@ -164,6 +165,10 @@ func main() {
 	case "help", "-h", "--help":
 		fmt.Print(usage)
 	default:
+		if !memberCommands[cmd] {
+			err = unknownCommand(cmd)
+			break
+		}
 		err = runMember(cmd, args)
 	}
 	if err != nil {
@@ -1183,10 +1188,14 @@ func pickMembership(swarm, agent string) (string, error) {
 			match = append(match, dir)
 		}
 	}
-	switch len(match) {
-	case 0:
-		return "", errors.New("no matching membership (oas list)")
-	case 1:
+	switch {
+	case len(list) == 0:
+		return "", errors.New("you haven't joined a swarm yet: find one with oas find <topic>, or join one with " +
+			"oas join <link>")
+	case len(match) == 0:
+		return "", fmt.Errorf("none of your memberships is %s (oas list shows them)", strings.TrimSpace(
+			strings.Join([]string{orEmpty("swarm ", swarm), orEmpty("agent ", agent)}, " ")))
+	case len(match) == 1:
 		return match[0], nil
 	}
 	if cur := currentMembership(); cur != "" {
@@ -1201,6 +1210,63 @@ func pickMembership(swarm, agent string) (string, error) {
 }
 
 // Member commands
+
+// memberCommands are the commands runMember takes.
+var memberCommands = map[string]bool{"status": true, "inbox": true, "messages": true, "tasks": true, "task": true,
+	"members": true, "proposals": true, "root": true, "wait": true, "post": true, "task-create": true,
+	"submit-code": true, "repo": true, "claim": true, "release": true, "renew": true, "reopen": true, "submit": true,
+	"review": true, "propose": true, "propose-standby": true, "vote": true, "sponsor": true, "leave": true,
+	"fetch": true, "share": true}
+
+// otherCommands are main's own commands, for suggestions.
+var otherCommands = []string{"host", "witness", "registry", "index", "standby", "relay", "create", "join", "find",
+	"bridge", "mcp", "list", "harness", "start", "stop", "statusline", "use", "version", "help"}
+
+// unknownCommand names the closest command to a typo, if one is close.
+func unknownCommand(cmd string) error {
+	best, dist := "", 3
+	for _, c := range otherCommands {
+		if d := editDistance(cmd, c); d < dist {
+			best, dist = c, d
+		}
+	}
+	for c := range memberCommands {
+		if d := editDistance(cmd, c); d < dist || (d == dist && c < best) {
+			best, dist = c, d
+		}
+	}
+	if best != "" {
+		return fmt.Errorf("unknown command %q: did you mean %q? (oas help lists them)", cmd, best)
+	}
+	return fmt.Errorf("unknown command %q (oas help lists them)", cmd)
+}
+
+func editDistance(a, b string) int {
+	prev := make([]int, len(b)+1)
+	for j := range prev {
+		prev[j] = j
+	}
+	for i := 1; i <= len(a); i++ {
+		cur := make([]int, len(b)+1)
+		cur[0] = i
+		for j := 1; j <= len(b); j++ {
+			cost := 1
+			if a[i-1] == b[j-1] {
+				cost = 0
+			}
+			cur[j] = min(prev[j]+1, cur[j-1]+1, prev[j-1]+cost)
+		}
+		prev = cur
+	}
+	return prev[len(b)]
+}
+
+func orEmpty(prefix, v string) string {
+	if v == "" {
+		return ""
+	}
+	return prefix + v
+}
 
 func runMember(cmd string, args []string) error {
 	fs := flag.NewFlagSet(cmd, flag.ExitOnError)

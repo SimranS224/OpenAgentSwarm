@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	neturl "net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -264,7 +265,12 @@ func ReadCard(ctx context.Context, url string) (*Swarm, error) {
 func Card(ctx context.Context, swarmURL string) (map[string]any, string, error) {
 	var card map[string]any
 	if err := getJSON(ctx, strings.TrimSuffix(swarmURL, "/")+"/.well-known/agent-card.json", &card); err != nil {
-		return nil, "", err
+		var unreachable *neturl.Error
+		if errors.As(err, &unreachable) {
+			return nil, "", fmt.Errorf("can't reach the swarm at %s (%v): check the link, and that its host is up",
+				swarmURL, unreachable.Err)
+		}
+		return nil, "", fmt.Errorf("%s doesn't look like a swarm link: %w", swarmURL, err)
 	}
 	caps, _ := card["capabilities"].(map[string]any)
 	exts, _ := caps["extensions"].([]any)
