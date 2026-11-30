@@ -2860,3 +2860,22 @@ select.toggle {
 .talk-filter:has(input[value="direct"]:checked) + .talk > li:not([data-direct]) {
   display: none;
 }
+
+.since {
+  margin-top: 10px;
+  font-size: 14.5px;
+  color: var(--text);
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  flex-wrap: wrap;
+}
+
+.since-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--amber);
+  flex: none;
+  align-self: center;
+}

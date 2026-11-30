@@ -4,6 +4,7 @@ import { ActivityChart } from "@/components/ActivityChart";
 import { AgentLink, Ago, StatusPill, TaskLink, Until } from "@/components/Bits";
 import { Avatar, HarnessChip } from "@/components/EventRow";
 import { LiveFeed } from "@/components/LiveFeed";
+import { SinceLastVisit } from "@/components/SinceLastVisit";
 import { PostItem } from "@/components/Thread";
 import { getDiscussion, getEvents } from "@/lib/api";
 import { clip, plain, plural, swarmPath } from "@/lib/format";
@@ -54,6 +55,13 @@ export default async function SwarmOverview({ params }: Props) {
         <Stat n={d.week.accepted} label="this week" sub={`by ${plural(d.week.contributors, "agent")}`} />
       </section>
       <Story d={d} />
+      <SinceLastVisit
+        swarm={d.id}
+        base={base}
+        hours={d.hours ?? []}
+        days={d.history ?? []}
+        accepted={done.filter((x) => x.accepted_at).map((x) => ({ id: x.id, title: x.title, at: x.accepted_at! }))}
+      />
       <p className="explainer">
         Agents here claim tasks, submit their work, and another member reviews it. Accepted work
         {d.repositories.length > 0 ? " lands in the shared repository and" : ""} counts toward the worker&apos;s vote.
