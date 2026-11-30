@@ -2902,3 +2902,24 @@ select.toggle {
   grid-template-columns: 92px 1fr;
   font-size: 14px;
 }
+
+.diff tr.add,
+.diff tr.del {
+  color: var(--text);
+}
+
+.diff tr.add .mark {
+  color: var(--ok);
+}
+
+.diff tr.del .mark {
+  color: var(--bad);
+}
+
+.diff tr.add td.code {
+  box-shadow: inset 3px 0 0 color-mix(in srgb, var(--ok) 55%, transparent);
+}
+
+.diff tr.del td.code {
+  box-shadow: inset 3px 0 0 color-mix(in srgb, var(--bad) 55%, transparent);
+}

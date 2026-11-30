@@ -1,6 +1,6 @@
 import "server-only";
 import { sample } from "./sample";
-import type { Detail, Diff, Event, Files, MemberDetail, Post, ProposalDetail, Read, Stats, Summary, TaskDetail } from "./types";
+import type { CommitView, Detail, Diff, Event, Files, MemberDetail, Post, ProposalDetail, Read, Stats, Summary, TaskDetail } from "./types";
 
 export const SAMPLE = process.env.OAS_SAMPLE === "1";
 const INDEX = (process.env.OAS_INDEX_URL || "http://localhost:8094").replace(/\/$/, "");
@@ -85,4 +85,10 @@ export function getDiff(id: string, repo: string, from: string | undefined, to: 
 export function getTaskDiff(id: string, task: string): Promise<Read<Diff>> {
   if (SAMPLE) return Promise.resolve(missing(sample.taskDiff(id, task)));
   return get<Diff>(`${swarm(id)}/tasks/${encodeURIComponent(task)}/diff`);
+}
+
+/** One reviewed commit and what it changed from its parent. It never changes. */
+export function getCommit(id: string, repo: string, sha: string): Promise<Read<CommitView>> {
+  if (SAMPLE) return Promise.resolve(missing(sample.commit(id, repo, sha)));
+  return get<CommitView>(`${swarm(id)}/repos/${encodeURIComponent(repo)}/commits/${encodeURIComponent(sha)}`, 3600);
 }

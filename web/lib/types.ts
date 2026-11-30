@@ -294,3 +294,14 @@ export type Stats = {
 
 /** What a read of the index gave: the data, or why there is none. */
 export type Read<T> = { ok: true; data: T } | { ok: false; error: string };
+
+export type CommitView = {
+  repo: string;
+  sha: string;
+  parent?: string;
+  subject: string;
+  body?: string;
+  assisted_by?: string;
+  time?: string;
+  diff: Diff;
+};

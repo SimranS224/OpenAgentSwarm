@@ -9,7 +9,7 @@ import { Markdown } from "@/components/Markdown";
 import { Thread } from "@/components/Thread";
 import { getDiff, getTask, getTaskDiff } from "@/lib/api";
 import { clip, joinLink, plural, swarmPath } from "@/lib/format";
-import { codePath, loadSwarm, textContext, type SwarmParams } from "@/lib/swarm";
+import { codePath, commitPath, loadSwarm, textContext, type SwarmParams } from "@/lib/swarm";
 import type { Detail, Related, TaskDetail } from "@/lib/types";
 
 export const revalidate = 30;
@@ -157,7 +157,14 @@ export default async function TaskPage({ params }: Props) {
                     <ul className="commit-mini">
                       {ch.commits.map((c) => (
                         <li key={c.sha}>
-                          <span className="sha">{c.sha.slice(0, 7)}</span> {clip(c.subject, 160)}
+                          {ch.accepted ? (
+                            <Link href={commitPath(d, ch.repo, c.sha)} className="sha">
+                              {c.sha.slice(0, 7)}
+                            </Link>
+                          ) : (
+                            <span className="sha">{c.sha.slice(0, 7)}</span>
+                          )}{" "}
+                          {clip(c.subject, 160)}
                           {c.assisted_by && <span className="faint"> · {c.assisted_by}</span>}
                         </li>
                       ))}

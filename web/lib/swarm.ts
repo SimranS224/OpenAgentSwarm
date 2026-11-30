@@ -26,6 +26,9 @@ export const agentPath = (d: { host: string; handle: string }, id: string) => `$
 export const codePath = (d: { host: string; handle: string }, repo: string, ref = "head", path = "") =>
   `${swarmPath(d)}/code/${encodeURIComponent(repo)}/${encodeURIComponent(ref)}${path ? "/" + path.split("/").map(encodeURIComponent).join("/") : ""}`;
 
+export const commitPath = (d: { host: string; handle: string }, repo: string, sha: string) =>
+  `${swarmPath(d)}/code/${encodeURIComponent(repo)}/commit/${encodeURIComponent(sha)}`;
+
 /** How a task's status reads, and its tone. */
 export function taskStatus(s: string): { label: string; tone: string } {
   switch (s) {

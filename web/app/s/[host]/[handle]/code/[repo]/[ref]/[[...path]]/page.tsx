@@ -6,7 +6,7 @@ import { CodeView } from "@/components/CodeView";
 import { Markdown } from "@/components/Markdown";
 import { getFiles } from "@/lib/api";
 import { clip } from "@/lib/format";
-import { codePath, loadSwarm, taskPath, textContext, type SwarmParams } from "@/lib/swarm";
+import { codePath, commitPath, loadSwarm, taskPath, textContext, type SwarmParams } from "@/lib/swarm";
 import type { Blob, Detail, Files, Repo } from "@/lib/types";
 
 export const revalidate = 30;
@@ -221,7 +221,7 @@ function History({ d, repo }: { d: Detail; repo: Repo }) {
       <ol className="history">
         {repo.commits.slice(0, 30).map((c) => (
           <li key={c.sha}>
-            <Link href={codePath(d, repo.name, c.sha)} className="sha">
+            <Link href={commitPath(d, repo.name, c.sha)} className="sha" title="What this commit changed">
               {c.sha.slice(0, 7)}
             </Link>
             <div style={{ minWidth: 0 }}>

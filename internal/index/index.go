@@ -983,6 +983,12 @@ func (x *Index) Handler() http.Handler {
 		v, err := x.TaskDiff(ctx, r.PathValue("id"), r.PathValue("task"))
 		code(w, v, err, false)
 	})
+	mux.HandleFunc("GET /v1/swarms/{id}/repos/{repo}/commits/{sha}", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), CodeTimeout)
+		defer cancel()
+		v, err := x.Commit(ctx, r.PathValue("id"), r.PathValue("repo"), r.PathValue("sha"))
+		code(w, v, err, true)
+	})
 	mux.HandleFunc("GET /v1/swarms/{id}/repos/{repo}/diff", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), CodeTimeout)
 		defer cancel()

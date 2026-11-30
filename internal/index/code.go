@@ -502,3 +502,51 @@ func (c *codeReader) fillChange(ctx context.Context, mirror string, ch *Change) 
 	c.put(key, ch)
 	return nil
 }
+
+// CommitView is one commit of a repository: what it says and what it changed from its first parent.
+type CommitView struct {
+	Repo       string `json:"repo"`
+	SHA        string `json:"sha"`
+	Parent     string `json:"parent,omitempty"`
+	Subject    string `json:"subject"`
+	Body       string `json:"body,omitempty"`
+	AssistedBy string `json:"assisted_by,omitempty"`
+	Time       string `json:"time,omitempty"`
+	Diff       Diff   `json:"diff"`
+}
+
+// Commit reads one commit an accepted change holds, with its change from its first parent.
+func (x *Index) Commit(ctx context.Context, id, repo, ref string) (CommitView, error) {
+	r, ok := x.repo(id, repo)
+	if !ok || ref == "" {
+		return CommitView{}, ErrNotFound
+	}
+	c := x.code()
+	sha, err := c.resolve(ctx, r, ref)
+	if err != nil {
+		return CommitView{}, err
+	}
+	key := "commit\x00" + r.mirror + "\x00" + sha
+	var v CommitView
+	if c.get(key, &v) {
+		return v, nil
+	}
+	out, _, err := c.git(ctx, r.mirror, 64<<10, "show", "-s", "--format=%P%x00%s%x00%b%x00%(trailers:key=Assisted-by,valueonly,separator=%x2C)%x00%cI", sha)
+	if err != nil {
+		return CommitView{}, err
+	}
+	f := strings.SplitN(string(out), "\x00", 5)
+	if len(f) < 5 {
+		return CommitView{}, ErrNotFound
+	}
+	v = CommitView{Repo: repo, SHA: sha, Subject: clip(f[1], 300), Body: clip(strings.TrimSpace(f[2]), 8000),
+		AssistedBy: clip(strings.TrimSpace(f[3]), 100), Time: strings.TrimSpace(f[4])}
+	if parents := strings.Fields(f[0]); len(parents) > 0 {
+		v.Parent = parents[0]
+	}
+	if v.Diff, err = c.diff(ctx, r.mirror, repo, v.Parent, sha); err != nil {
+		return CommitView{}, err
+	}
+	c.put(key, v)
+	return v, nil
+}
