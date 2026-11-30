@@ -81,6 +81,9 @@ type Swarm struct {
 	sinceTick int
 	rate      map[string][]time.Time
 	cosigned  map[int64][]byte
+	// round lets one witness round run at a time, for the latest size: rounds for older sizes that reach a witness
+	// after a newer one are refused there, and a refusal rests the witness.
+	round     sync.Mutex
 	witnessed map[string]int64     // by witness key: the size it last cosigned
 	failed    map[string]time.Time // by witness key: when it last failed, to wait before asking again
 	tenure    atomic.Int64         // the state's tenure, for the log origin; read without the lock
@@ -766,13 +769,15 @@ func (s *Swarm) witnesses() []witnessTarget {
 // Checkpoint returns the signed checkpoint at the current size, with the cosignatures of every witness that gave
 // one. It's cached once all of them have; until then each call asks the rest again.
 func (s *Swarm) Checkpoint() ([]byte, error) {
-	n := s.log.Size()
-	s.mu.Lock()
-	if c, ok := s.cosigned[n]; ok {
-		s.mu.Unlock()
+	if c, ok := s.cosignedAt(s.log.Size()); ok {
 		return c, nil
 	}
-	s.mu.Unlock()
+	s.round.Lock()
+	defer s.round.Unlock()
+	n := s.log.Size()
+	if c, ok := s.cosignedAt(n); ok {
+		return c, nil // a round that ran while this one waited covered it
+	}
 	root, err := s.log.Root(n)
 	if err != nil {
 		return nil, err
@@ -818,6 +823,13 @@ func (s *Swarm) Checkpoint() ([]byte, error) {
 	s.cosigned[n] = cp
 	s.mu.Unlock()
 	return cp, nil
+}
+
+func (s *Swarm) cosignedAt(n int64) ([]byte, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, ok := s.cosigned[n]
+	return c, ok
 }
 
 func (s *Swarm) witness(w witnessTarget, cp []byte, n int64) ([]byte, error) {
