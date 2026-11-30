@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
@@ -846,6 +847,9 @@ func (g *gen) randomProposal2(a *gActor) {
 		}
 	case 8:
 		typ, value = "swarm.rename", "x"
+		if g.chance(0.5) {
+			typ, value = "rules.set", strconv.Itoa(g.st.RulesIn()+g.r.IntN(2))
+		}
 	}
 	_ = g.send(a, map[string]any{"oas": "proposal.create", "change": map[string]string{"type": typ, "value": value},
 		"rationale": "because"}, "")

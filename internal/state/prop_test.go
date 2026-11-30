@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -134,7 +135,7 @@ func TestPropertyReplayMatchesReference(t *testing.T) {
 	if testing.Short() || (raceEnabled && os.Getenv("OAS_PROPERTY_LOGS") == "") {
 		logs = 40
 	}
-	var next, done, total, rejected atomic.Int64
+	var next, done, total, rejected, newer atomic.Int64
 	var wg sync.WaitGroup
 	var failMu sync.Mutex
 	var failures []string
@@ -173,6 +174,9 @@ func TestPropertyReplayMatchesReference(t *testing.T) {
 					if s.err != "" {
 						rejected.Add(1)
 					}
+					if strings.Contains(s.err, ErrNewerRules.Error()) {
+						newer.Add(1)
+					}
 				}
 				total.Add(int64(len(ref)))
 				done.Add(1)
@@ -183,14 +187,14 @@ func TestPropertyReplayMatchesReference(t *testing.T) {
 	for _, f := range failures {
 		t.Error(f)
 	}
-	t.Logf("%d logs, %d entries, %d rejected, each replayed 4 ways against the reference", done.Load(), total.Load(),
-		rejected.Load())
+	t.Logf("%d logs, %d entries, %d rejected (%d past a move to newer rules), each replayed 4 ways against the "+
+		"reference", done.Load(), total.Load(), rejected.Load(), newer.Load())
 }
 
 // goldenRoots is the digest of every verdict and root of the first 100 random logs of 200 entries, recorded from the
 // state machine before ApplyTx stopped deep-copying the state. It pins the generator too: if a change to it moves
 // this digest, the reference must give the new one (TestPropertyGolden checks both).
-const goldenRoots = "6afd9199e42ac4b72dcfc5959cb05a9f95f6b49da167ee492efbef8d52c03028"
+const goldenRoots = "62e0a0c7f04682d4b115c9d36f857b0020bd52a0589ea1a2cf44da46b5f579d6"
 
 func goldenDigest(replay func([]genEntry) []step) string {
 	h := sha256.New()
