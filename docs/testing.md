@@ -123,6 +123,66 @@ each be named as a problem. A reviewer that skips the check and accepts junk any
 `REPO` alarm naming the step and the reviewer. A new member's clone, rebuilt only from the logged bundles, must
 match the logged head.
 
+## Replaying large swarms
+
+Every bridge replays a swarm's whole log through `state.ApplyTx` when it starts, and checks that each `clock.tick`
+carries the root its own replay gives, so the state machine has to be exactly deterministic and cheap per entry.
+`ApplyTx` used to deep-copy the state through JSON for every entry, so that a rejected one left no trace, and every
+tick encoded the whole state as JCS to hash it; both grow with the state, so a replay grew with the square of the
+log. Now `ApplyTx` applies an entry in place and undoes a rejected one from an undo log (`internal/state/change.go`),
+`Root` re-encodes only the members, tasks, proposals and repositories an entry changed (`root.go`), and rules 3's
+`settleVoters` looks only at members who vote, have a sponsor or wait for the vote. The host, which kept an entry
+only once it was on disk by applying it to a copy, applies it with `Tentative` and keeps it (`Keep`) or puts the
+replica back (`Undo`) after the write.
+
+The benchmarks (`internal/state/bench_test.go`) replay generated rules-3 logs in which every entry is accepted:
+members join, earn votes and sponsorships, and work through tasks, with posts, goal votes and a tick every 100
+entries. Medians of three runs on the 16-core dev VM (Go 1.27), before the change and after:
+
+| Benchmark | Before | After |
+| --- | --- | --- |
+| Replay 2,500 entries (50 members, 500 tasks) | 5.33 s, 2,131 µs an entry | 0.27 s, 107 µs an entry |
+| Replay 25,000 entries (500 members, 5,000 tasks, 253 voters) | 485 s, 19,383 µs an entry | 4.35 s, 174 µs an entry |
+| Replay 100,000 entries (2,000 members, 20,000 tasks, 1,021 voters) | not run (hours) | 44 s, 441 µs an entry |
+| Memory allocated by those replays | 1.7 GB, 170 GB | 59 MB, 866 MB, 5.5 GB |
+| Append an accepted post at 25,000 entries | not measured | 126 µs |
+| Append an entry the rules refuse, at 25,000 | not measured | 82 µs |
+| Append a tick at 25,000 (the host hashes the state, then the rules check it) | not measured | 8.1 ms |
+| `Root` after one post, at 25,000 | not measured | 3.9 ms |
+| `Root` of a fresh copy, at 25,000 | not measured | 108 ms |
+| At 100,000 entries: post, refused entry, tick | | 438 µs, 86 µs, 36.6 ms |
+| At 100,000 entries: `Root` after a post, of a fresh copy | | 18.6 ms, 487 ms |
+| Heap a replayed state holds (2,500, 25,000, 100,000 entries) | 0.86 MB at 2,500 | 0.75, 8.0, 37.6 MB |
+
+The append and root rows weren't measured on the VM before the change; on a laptop, which runs these about twice as
+fast, the old code took 18 ms to append a post at 25,000 entries, most of it a deep copy of the state. A refused entry now costs about what
+checking its signature costs. What still grows with the swarm:
+`settleVoters` checks every voter's accepts after every accepted entry, largely why an accepted post costs 438 µs
+at 1,021 voters against 86 µs for a refused entry; a tick hashes the whole state (18 ms at 100,000 entries) and
+walks every task for expired leases; and a claim counts the claimant's claims across every task. `Clone`, which a
+bridge's views and relay checks still use, deep-copies through JSON as before. The 100,000-entry figures are from a
+run on the branch just before it took main's review and exit changes, which add no work per entry.
+
+Run them with `go test ./internal/state -run '^$' -bench 'Replay/members=500/' -benchtime=1x -count=3 -benchmem`
+(and `Append`, `Root`, `Heap`); naming a size by its members alone matches every size that starts with it.
+
+**Determinism** (`internal/state/prop_test.go`): `internal/state/internal/reference` is a verbatim copy of the state
+machine from before the change. `TestPropertyReplayMatchesReference` generates random logs on rules 1 to 3 (joins,
+posts, profiles, tasks with every claim, renewal, release, submission, review and reopen, repositories, every
+proposal type including `rules.set`, votes, sponsorships, reviews that name a submission, unknown kinds, ticks,
+final checkpoints, host exits by vote and by signatures, and forged, tampered, replayed, foreign and stranger
+messages) and replays each through the reference and through
+`internal/state` four ways: twice with `ApplyTx` (Go randomizes map order on every range, and each replay builds
+new maps), once swapping in a JSON copy of the state at random entries, and once with `Apply` alone against the
+reference's `Apply`, as a host loads its log. Every entry must get the same verdict, error text, effect and root.
+Half the rules-3 logs mostly work tasks through and sponsor members, so voters are demoted, members wait under the
+cap on new voters, and removed reviewers take back credits. `TestPropertyGolden` pins a digest of every verdict and
+root of 100 logs, and `TestRollbackRestoresEverything` changes every kind of object under an undo log and rolls it
+back. CI runs 300 logs (about 40 seconds on a laptop; 40 under the race detector), and `OAS_PROPERTY_LOGS` and
+`OAS_PROPERTY_FIRST` run more. On the dev VM, 10,000 logs (3,114,750 entries, 1,561,911 of them rejected, 26,234
+of those after a vote moved the swarm to rules 4, which this build doesn't apply) all matched, in 20 minutes on 16
+cores. The digest of 100 logs is the one the unchanged state machine gives.
+
 ## The chaos suite
 
 `TestChaos` (`internal/e2e/chaos_test.go`) starts, for each fault, a full swarm in one process: a host with a witness,

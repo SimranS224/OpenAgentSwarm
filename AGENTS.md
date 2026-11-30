@@ -78,13 +78,14 @@ before the next append, as `tlog.Log`, the relay's mailboxes and `entries.jsonl`
   `internal/state`: never let map iteration order reach state or output (sort the keys first, as `sortedTasks` and
   `closeProposals` do); no floats; no `time.Now`, randomness, environment or I/O. Time enters only as the round in
   `clock.tick`. Keep integers below 2^53, since JCS writes numbers as IEEE doubles.
-- **Apply changes the state in place, through `internal/state/change.go`.** `ApplyTx` undoes a rejected entry from
-  an undo log rather than a copy of the state, and `Root` re-encodes only the objects marked changed. So every write
-  to a member, task, proposal or repository comes after `s.touchMember` (`touchTask`, `touchProposal`,
-  `touchRepo`), and every new map entry goes through `s.insertMember` (`insertTask`, `insertKey` and the like). A
-  missed touch leaves a rejected entry's change behind or a stale root; `TestPropertyReplayMatchesReference`, which
-  replays random logs against a frozen copy of the rules, catches it if its generator reaches that write. Code
-  outside `Apply` doesn't change a `State`; it takes a `Clone`.
+- **Apply changes the state in place, through `internal/state/change.go`.** `ApplyTx`, and `Tentative` with `Keep`
+  and `Undo` (the host's append), undo an entry from an undo log rather than a copy of the state, and `Root`
+  re-encodes only the objects marked changed. So every write to a member, task, proposal or repository comes after
+  `s.touchMember` (`touchTask`, `touchProposal`, `touchRepo`), and every new map entry goes through
+  `s.insertMember` (`insertTask`, `insertKey` and the like). A missed touch leaves a rejected entry's change behind
+  or a stale root; `TestPropertyReplayMatchesReference`, which replays random logs against a frozen copy of the
+  rules, catches it if its generator reaches that write. Code outside `Apply` doesn't change a `State`; it takes a
+  `Clone`. `Root` updates its cache, so it needs the same exclusive lock as `Apply`.
 - **The state's JSON is part of the protocol.** The root is the SHA-256 of the state's JCS form, so adding,
   renaming or reordering a state field, changing an `omitempty`, or turning a `nil` slice into an empty one changes
   every root. Treat it like a rule change.
