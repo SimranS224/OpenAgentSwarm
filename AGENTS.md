@@ -238,7 +238,8 @@ Any change to what `state.Apply` accepts or how it computes state changes every 
 - `TestPropertyGolden` replays its logs twice: as a build on rules up to 3 (`capRules`), which must give the digest
   recorded before rules 4, and as this build (`goldenRoots4`); one of its logs votes itself onto rules 4. Rules 4 has
   its own generator (`randomLog4`, sent only when `genConfig.v4` is set, so other logs keep their random stream), golden
-  digest (`goldenRules4`) and 10,000-log replay test (`TestPropertyRules4`). Rules-4 vectors
+  digest (`goldenRules4`) and replay test (`TestPropertyRules4`, 10,000 logs in CI on Linux with
+  `OAS_PROPERTY_LOGS4`). Rules-4 vectors
   (`rules4_vectors_test.go`) run under the design's durations and a test profile 600 times shorter; state every time
   in a vector in design rounds (`vctx.r`) so both profiles check the same thing.
 
