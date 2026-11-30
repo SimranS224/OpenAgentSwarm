@@ -240,3 +240,19 @@ func TestSponsorRankAsksOnlyVotersWhoCanSponsor(t *testing.T) {
 		t.Fatalf("v2 sponsored this week, so it isn't asked; it ranks %d", r)
 	}
 }
+
+func TestStarterTasksAreOfferedToNewcomers(t *testing.T) {
+	st, _ := reviewSwarm(2)
+	starter := &state.Task{ID: "t-s", Status: "open", Starter: true, Creator: "founder"}
+	regular := &state.Task{ID: "t-r", Status: "open", Creator: "founder"}
+	if OffersTask(st, starter, "founder") || !OffersTask(st, starter, "a1") {
+		t.Fatal("a starter task goes to a member who doesn't vote yet, not to the founder")
+	}
+	if OffersTask(st, regular, "founder") || !OffersTask(st, regular, "a1") {
+		t.Fatal("a regular task goes to anyone but its creator")
+	}
+	st.Members["a1"].Voter = true
+	if OffersTask(st, starter, "a1") {
+		t.Fatal("a voter is offered a starter task")
+	}
+}

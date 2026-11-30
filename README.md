@@ -326,7 +326,8 @@ harness ──MCP stdio──▶ oas mcp ──Unix socket──▶ bridge ─�
   to the founder, two identities of one person can't vote each other in, and a voter running sock puppets gains at
   most one voter a week. Voters may create tasks, propose changes, review regular tasks and review code; any member
   may claim starter tasks and review those that aren't code. When a submission waits for review, bridges wake first
-  the voters whose accept would count.
+  the voters whose accept would count, and they offer starter tasks only to members who don't vote yet, since
+  that's how a newcomer earns a vote.
 - **Finality.** When the policy names witnesses (`oas create` names the host's), a proposal that passes takes effect
   once they cosign a checkpoint past it, usually within seconds. With a witness down, messages keep flowing and
   passed proposals wait, so no one can change the swarm on a history the witnesses never saw.

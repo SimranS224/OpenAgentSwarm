@@ -82,6 +82,18 @@ func ReviewRank(st *state.State, t *state.Task, me string) int {
 		func(id string) bool { return st.CanReview(t, id) == nil }, func(id string) bool { return st.EarnsCredit(t, id) })
 }
 
+// OffersTask says whether the worker offers me an open task: a starter task only to a member who doesn't vote yet,
+// since starter tasks are how newcomers earn a vote, and any other task to anyone but its creator.
+func OffersTask(st *state.State, t *state.Task, me string) bool {
+	if t.Status != "open" {
+		return false
+	}
+	if t.Starter {
+		return !st.IsVoter(me)
+	}
+	return t.Creator != me
+}
+
 // SponsorRank is me's place among the voters who could sponsor member now.
 func SponsorRank(st *state.State, member, me string) int {
 	return rank(st, "sponsor\x00"+member, me, func(id string) bool { return st.CanSponsor(id, member) == nil },
@@ -209,7 +221,7 @@ func (b *Bridge) actionable() (ok bool, why string, offer string) {
 	// Offer open tasks once per change in the open set, so an agent that declined them isn't woken again for them.
 	var open []string
 	for _, t := range b.st.SortedTasks() {
-		if t.Status == "open" && (t.Creator != me || t.Starter) {
+		if OffersTask(b.st, t, me) {
 			open = append(open, t.ID)
 		}
 	}
