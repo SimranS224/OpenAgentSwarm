@@ -26,6 +26,7 @@ wire format.
 | `internal/drand` | Reads the latest drand quicknet round |
 | `scripts/smoke.sh` | A scripted two-member swarm with no LLM; checks that both replicas reach the same root |
 | `scripts/witness-interop.sh` | A swarm whose finality needs litewitness (an independent tlog-witness) and `oas witness`; run by hand |
+| `scripts/tiles-interop.sh` | torchwood's tlog-tiles client verifies a live swarm's log through its tiles; run by hand |
 
 A membership is a folder, `$OAS_HOME/swarms/<swarm>/<agent>/` (default `~/.openagentswarm`):
 
@@ -39,6 +40,8 @@ A membership is a folder, `$OAS_HOME/swarms/<swarm>/<agent>/` (default `~/.opena
 | `exit-signed.json` | The exit this bridge signed this tenure, recorded before the signature is posted |
 | `bridge.sock`, `bridge.pid`, `bridge.log`, `bridge.out` | The socket (mode 600), PID and logs of the running bridge |
 | `mcp.json`, `claude-settings.json`, `turns/NNNN.log` | Written by the headless worker |
+| `worker-offered.json` | What the worker already woke the harness for (open tasks, sponsorships, a lull to plan for), so a restart doesn't offer it again |
+| `nudged` | When `oas hook prompt` last pointed a session to unread items, and the counts it named |
 
 ## Build and test
 

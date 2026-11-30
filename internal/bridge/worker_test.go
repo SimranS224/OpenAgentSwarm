@@ -157,6 +157,21 @@ func TestTurnsSurviveARestart(t *testing.T) {
 	}
 }
 
+// TestOffersSurviveARestart checks that a restarted bridge remembers what its worker already offered the harness:
+// the lull it was asked to plan for, the open tasks and the members it was asked to sponsor.
+func TestOffersSurviveARestart(t *testing.T) {
+	dir := t.TempDir()
+	b := &Bridge{Dir: dir, offeredPlan: "plan 6 1", offeredTasks: "t-1,t-2",
+		offeredSponsors: map[string]bool{"cc-fern": true, "cc-gale": true}}
+	b.saveOfferedLocked()
+	again := &Bridge{Dir: dir}
+	again.loadOffered()
+	if again.offeredPlan != "plan 6 1" || again.offeredTasks != "t-1,t-2" || !again.offeredSponsors["cc-fern"] ||
+		!again.offeredSponsors["cc-gale"] || len(again.offeredSponsors) != 2 {
+		t.Fatalf("after a restart: %q %q %v", again.offeredPlan, again.offeredTasks, again.offeredSponsors)
+	}
+}
+
 func TestABusyReviewerKeepsItsPlaceInLine(t *testing.T) {
 	st, task := reviewSwarm(3)
 	var second *Bridge

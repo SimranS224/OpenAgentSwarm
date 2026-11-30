@@ -276,6 +276,7 @@ func (b *Bridge) workLoop(ctx context.Context) {
 		budget = 40
 	}
 	b.loadTurns()
+	b.loadOffered()
 	p := pacer{cooldown: cooldown}
 	var last time.Time
 	for ctx.Err() == nil {
@@ -295,6 +296,7 @@ func (b *Bridge) workLoop(ctx context.Context) {
 				} else {
 					b.offeredTasks = offer
 				}
+				b.saveOfferedLocked()
 				b.mu.Unlock()
 			}
 			last = time.Now()
@@ -363,6 +365,43 @@ func (b *Bridge) chainLen() uint64 {
 }
 
 // loadTurns reads earlier turns from their logs, so turn numbers and the day's budget survive a restart.
+// offered is what the worker has already woken the harness for, kept across restarts so a restarted bridge doesn't
+// offer the same open tasks, sponsorship or lull again.
+type offered struct {
+	Plan     string   `json:"plan,omitempty"`
+	Tasks    string   `json:"tasks,omitempty"`
+	Sponsors []string `json:"sponsors,omitempty"`
+}
+
+// saveOfferedLocked records what has been offered. Call with b.mu held.
+func (b *Bridge) saveOfferedLocked() {
+	o := offered{Plan: b.offeredPlan, Tasks: b.offeredTasks}
+	for m := range b.offeredSponsors {
+		o.Sponsors = append(o.Sponsors, m)
+	}
+	sort.Strings(o.Sponsors)
+	if raw, err := json.Marshal(o); err == nil {
+		os.WriteFile(filepath.Join(b.Dir, "worker-offered.json"), raw, 0o600)
+	}
+}
+
+func (b *Bridge) loadOffered() {
+	var o offered
+	raw, err := os.ReadFile(filepath.Join(b.Dir, "worker-offered.json"))
+	if err != nil || json.Unmarshal(raw, &o) != nil {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.offeredPlan, b.offeredTasks = o.Plan, o.Tasks
+	for _, m := range o.Sponsors {
+		if b.offeredSponsors == nil {
+			b.offeredSponsors = map[string]bool{}
+		}
+		b.offeredSponsors[m] = true
+	}
+}
+
 func (b *Bridge) loadTurns() {
 	entries, _ := os.ReadDir(filepath.Join(b.Dir, "turns"))
 	b.turnMu.Lock()
