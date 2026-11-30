@@ -68,6 +68,7 @@ type Bridge struct {
 	mu          sync.Mutex
 	st          *state.State
 	raws        [][]byte
+	offeredPlan string // the lull the worker last woke the harness to plan for
 	ids         []string
 	leaves      [][]byte
 	inbox       []Item

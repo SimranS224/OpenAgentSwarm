@@ -112,7 +112,7 @@ func TestOnlyTheFirstReviewerWakesAtOnce(t *testing.T) {
 	}
 	task.Status = "accepted"
 	later.actionable()
-	if len(later.firstSeen) != 0 {
+	if _, ok := later.firstSeen["review t-1@42"]; ok {
 		t.Fatalf("a reviewed submission is still tracked: %v", later.firstSeen)
 	}
 }
@@ -254,5 +254,53 @@ func TestStarterTasksAreOfferedToNewcomers(t *testing.T) {
 	st.Members["a1"].Voter = true
 	if OffersTask(st, starter, "a1") {
 		t.Fatal("a voter is offered a starter task")
+	}
+}
+
+// TestPlanWakesOneLeaderOnceTheTasksRunOut checks that a swarm with no open, claimed or submitted task wakes the
+// founder to plan the next tasks, then one other leader if the lull lasts, and nobody else, and that each lull is
+// offered to each of them once.
+func TestPlanWakesOneLeaderOnceTheTasksRunOut(t *testing.T) {
+	st, task := reviewSwarm(4)
+	st.Members["founder"].Harness = "claude-code"
+	for _, id := range []string{"a1", "a2", "a3"} {
+		st.Members[id].Voter = true
+	}
+	bridges := map[string]*Bridge{}
+	for _, id := range []string{"founder", "a0", "a1", "a2", "a3"} {
+		bridges[id] = &Bridge{st: st, cfg: Config{Agent: id}}
+	}
+	planning := func() []string {
+		var out []string
+		for _, id := range []string{"founder", "a0", "a1", "a2", "a3"} {
+			if ok, why, _ := bridges[id].actionable(); ok && strings.HasPrefix(why, "plan:") {
+				out = append(out, id)
+			}
+		}
+		return out
+	}
+	if got := planning(); len(got) != 0 {
+		t.Fatalf("%v woken to plan while a submission waits", got)
+	}
+	task.Status = "accepted"
+	if got := fmt.Sprint(planning()); got != "[founder]" {
+		t.Fatalf("woken to plan once the tasks ran out: %s", got)
+	}
+	key := bridges["founder"].planKeyLocked()
+	bridges["founder"].offeredPlan = key
+	for _, b := range bridges {
+		b.firstSeen[key] = time.Now().Add(-10 * ReviewStagger)
+	}
+	got := planning()
+	if len(got) != 1 || got[0] == "founder" || got[0] == "a0" || PlanRank(st, key, got[0]) != 1 {
+		t.Fatalf("after the founder declined, one voter should be woken to plan: %v", got)
+	}
+	bridges[got[0]].offeredPlan = key
+	if got := planning(); len(got) != 0 {
+		t.Fatalf("a lull is offered to %d leaders; %v were woken again", PlanFirst, got)
+	}
+	st.Tasks["t-2"] = &state.Task{ID: "t-2", Status: "accepted", Creator: "founder"}
+	if got := fmt.Sprint(planning()); got != "[founder]" {
+		t.Fatalf("a new lull, after another task, should wake the founder again: %s", got)
 	}
 }

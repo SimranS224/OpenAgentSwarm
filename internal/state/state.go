@@ -1031,6 +1031,12 @@ func (s *State) leave(mem *Member) {
 	}
 }
 
+// CanLead says whether a member may create tasks and open repositories.
+func (s *State) CanLead(id string) bool {
+	mem := s.Members[id]
+	return mem != nil && !mem.Left && !mem.Removed && s.canLead(mem)
+}
+
 func (s *State) canLead(mem *Member) bool {
 	if s.RulesIn() >= 2 {
 		return mem.ID == s.Founder || s.IsVoter(mem.ID)
