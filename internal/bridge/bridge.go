@@ -1530,6 +1530,16 @@ func (b *Bridge) Status() map[string]any {
 		out["goal_pending"] = v
 		out["goal_acked"] = b.cfg.GoalAcked
 	}
+	if u := st.Upgrade; u != nil {
+		yes, of := st.UpgradeSupport()
+		out["upgrade"] = map[string]any{"version": u.Version, "round": u.Round, "proposal": u.Proposal, "support": yes,
+			"of": of}
+		if u.Version > state.RulesVersion {
+			// The swarm will move to rules this oas doesn't apply once its voters' bridges support them.
+			out["update_required"] = fmt.Sprintf("the swarm moves to rules %d from round %d once most voters' bridges "+
+				"support them; this oas applies rules up to %d: upgrade oas", u.Version, u.Round, state.RulesVersion)
+		}
+	}
 	if len(st.Policy.Standbys) > 0 {
 		var sbs []StandbyCheck
 		for _, sb := range st.Policy.Standbys {
@@ -1730,10 +1740,10 @@ type ProposalView struct {
 
 // tallyHiddenUntilLocked is the round from which p's tally shows, or 0 if it shows now. Call with b.mu held.
 func (b *Bridge) tallyHiddenUntilLocked(p *state.Proposal) uint64 {
-	if p == nil || p.Status != "open" || b.st.Round >= p.OpenedAt+b.st.Policy.MinOpen {
+	if p == nil {
 		return 0
 	}
-	return p.OpenedAt + b.st.Policy.MinOpen
+	return b.st.TallyHiddenUntil(p)
 }
 
 // voteReasonHiddenLocked says whether the reason a vote.cast carries is hidden for now, with its proposal's tally.

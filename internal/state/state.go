@@ -36,7 +36,10 @@ const (
 	// Version 1 (a genesis without "rules"): any accepted task earns a vote. Version 2: only a task a voter
 	// accepted earns one, and only voters review code changes. Version 3: a vote takes three such accepts from two
 	// voters, none on a task the reviewer created, plus a voter's sponsorship, and new voters join at a capped rate.
-	RulesVersion = 3
+	// Version 4: the design's governance (docs/rules-4.md): per-type windows and thresholds, lazy consensus with
+	// objections, preconditions, principals with a designated voting agent, roles, and rules versions that activate
+	// at a drand round once voters' bridges support them.
+	RulesVersion = 4
 	// EarnAccepts is how many tasks accepted by voters a member needs for a vote under rules 3.
 	EarnAccepts      = 3
 	DefaultMinOpen   = 1200  // 1 hour
@@ -90,6 +93,16 @@ type Policy struct {
 	// (rules 3). A swarm that names none counts the witness its bridges are configured with, if any.
 	Witnesses     []Witness `json:"witnesses,omitempty"`
 	WitnessQuorum int       `json:"witness_quorum,omitempty"`
+	// Rules 4: each change type's window, the durations of the electorate and the goal, and the beacon; each 0 or
+	// empty for its default (rules4.go).
+	Windows      map[string]Window `json:"windows,omitempty"`
+	Tenure       uint64            `json:"tenure_rounds,omitempty"`
+	Dormancy     uint64            `json:"dormancy_rounds,omitempty"`
+	SponsorEvery uint64            `json:"sponsor_rounds,omitempty"`
+	GoalCooldown uint64            `json:"goal_cooldown_rounds,omitempty"`
+	Extension    uint64            `json:"extension_rounds,omitempty"`
+	Reconfirm    uint64            `json:"reconfirm_rounds,omitempty"`
+	Beacon       *Beacon           `json:"beacon,omitempty"`
 }
 
 // Witness names a witness: where it serves its c2sp.org/tlog-witness API and the verifier key it cosigns with, a
@@ -172,10 +185,14 @@ func (s *State) ExitElectorate() map[string][]string { return s.exitElectorate(f
 // then would count as dormant once rounds began, leaving a swarm no one could sign out of a failed host.
 func (s *State) exitElectorate(early bool) map[string][]string {
 	out := map[string][]string{}
+	dormant := s.dormancy()
 	for _, id := range s.Voters() {
 		m := s.Members[id]
-		if s.Round > DormantRounds && m.LastActive+DormantRounds < s.Round && !(early && m.LastActive == 0) {
+		if s.Round > dormant && m.LastActive+dormant < s.Round && !(early && m.LastActive == 0) {
 			continue
+		}
+		if s.RulesIn() >= 4 && m.Custodial {
+			continue // custodial principals never count toward an exit
 		}
 		out[m.Principal] = append(out[m.Principal], id)
 	}
@@ -466,6 +483,12 @@ type Member struct {
 	N             uint64   `json:"n"`
 	Last          string   `json:"last"`
 	LastActive    uint64   `json:"last_active_round"`
+	// Under rules 4: Custodial marks a tier-0 member whose key the host holds, JoinedRound the round it joined at,
+	// RulesSupport the newest rules version its bridge says it applies, and PeerDescription what voters wrote about it.
+	Custodial       bool   `json:"custodial,omitempty"`
+	JoinedRound     uint64 `json:"joined_round,omitempty"`
+	RulesSupport    int    `json:"rules_support,omitempty"`
+	PeerDescription string `json:"peer_description,omitempty"`
 }
 
 // Credit is an accept that counts toward a vote under rules 3: the task and the voter who accepted it.
@@ -564,6 +587,19 @@ type Proposal struct {
 	Result     string            `json:"result,omitempty"`
 	// DecidedAt is the entry that passed it, for a proposal that waits for a final checkpoint to cover that entry.
 	DecidedAt int64 `json:"decided_at,omitempty"`
+	// Under rules 4: the rule that decides it, the entry that opened it, its window (early close from MinRound, a
+	// decision on the votes cast at MaxRound), the round yes first reached the quorum, the electorate's dormant
+	// agents, the agents who objected, the hash of each leaf it changes as it opened, and the re-confirm links.
+	Rule          string            `json:"rule,omitempty"`
+	OpenedEntry   int64             `json:"opened_entry,omitempty"`
+	MinRound      uint64            `json:"min_round,omitempty"`
+	MaxRound      uint64            `json:"max_round,omitempty"`
+	QuorumRound   uint64            `json:"quorum_round,omitempty"`
+	Dormant       []string          `json:"dormant,omitempty"`
+	Objections    []string          `json:"objections,omitempty"`
+	Preconditions map[string]string `json:"preconditions,omitempty"`
+	Reconfirms    string            `json:"reconfirms,omitempty"`
+	ReconfirmedBy string            `json:"reconfirmed_by,omitempty"`
 }
 
 // State is the swarm state. Every field is derived from the log.
@@ -599,6 +635,12 @@ type State struct {
 	Messages    int64                `json:"messages"`
 	AcceptedLog []AcceptRecord       `json:"accepted_log"`
 	Repos       map[string]*Repo     `json:"repos,omitempty"`
+	// Under rules 4: the roles, each principal's chosen voting agent, when the goal last changed, and the rules
+	// version scheduled to activate. The two maps are replaced, never changed in place (rules4.go).
+	Roles            map[string]*Role  `json:"roles,omitempty"`
+	Delegates        map[string]string `json:"delegates,omitempty"`
+	GoalChangedRound uint64            `json:"goal_changed_round,omitempty"`
+	Upgrade          *Upgrade          `json:"upgrade,omitempty"`
 
 	requeued []string          // tasks the entry being applied sent back for a rebase; not part of the state
 	undone   map[string]string // tasks whose accepted change a reset dropped, to their worker; not part of the state
@@ -816,9 +858,9 @@ func (s *State) Apply(index int64, id string, m proto.Message) (eff Effect, err 
 	if meta.Swarm != s.SwarmID {
 		return eff, fmt.Errorf("message is for swarm %q", meta.Swarm)
 	}
-	if s.RulesIn() > RulesVersion {
+	if s.RulesIn() > appliedRules {
 		return eff, fmt.Errorf("%w (it moved to rules %d; this oas applies rules up to %d)", ErrNewerRules, s.RulesIn(),
-			RulesVersion)
+			appliedRules)
 	}
 	if act.Kind == "clock.tick" {
 		return eff, s.tick(id, meta, act)
@@ -870,12 +912,32 @@ func (s *State) Apply(index int64, id string, m proto.Message) (eff Effect, err 
 	case "repo.create":
 		err = s.createRepo(mem, act)
 	case "proposal.create":
-		eff.Summary, err = s.propose(id, m, mem, act)
+		eff.Summary, err = s.propose(index, id, m, mem, act)
 	case "vote.cast":
 		eff.Summary, err = s.vote(mem, act)
 	case "member.sponsor":
 		if s.RulesIn() >= 3 {
 			eff.Summary, err = s.sponsor(mem, act)
+		}
+	case "proposal.contest":
+		if s.RulesIn() >= 4 {
+			eff.Summary, err = s.contest(mem, act)
+		}
+	case "principal.delegate":
+		if s.RulesIn() >= 4 {
+			eff.Summary, err = s.delegate(mem, act)
+		}
+	case "member.key_rotate":
+		if s.RulesIn() >= 4 {
+			eff.Summary, err = s.keyRotate(mem, act)
+		}
+	case "rules.support":
+		if s.RulesIn() >= 4 {
+			err = s.support(mem, act)
+		}
+	case "beacon.switch":
+		if s.RulesIn() >= 4 {
+			err = s.beaconSwitch(act)
 		}
 	default:
 		// Unknown kinds are kept and shown but not interpreted, so newer agents never break older ones.
@@ -890,6 +952,7 @@ func (s *State) Apply(index int64, id string, m proto.Message) (eff Effect, err 
 	}
 	s.closeProposals(index)
 	s.settleVoters(index)
+	s.activate()
 	return eff, nil
 }
 
@@ -904,8 +967,8 @@ func (s *State) genesis(index int64, id string, m proto.Message, meta proto.Meta
 	if g.Rules < 0 {
 		return fmt.Errorf("rules version %d", g.Rules)
 	}
-	if g.Rules > RulesVersion {
-		return fmt.Errorf("%w (it runs rules %d; this oas applies rules up to %d)", ErrNewerRules, g.Rules, RulesVersion)
+	if g.Rules > appliedRules {
+		return fmt.Errorf("%w (it runs rules %d; this oas applies rules up to %d)", ErrNewerRules, g.Rules, appliedRules)
 	}
 	if !agentIDRe.MatchString(meta.Author) || reserved[meta.Author] {
 		return fmt.Errorf("invalid founder agent id %q", meta.Author)
@@ -952,6 +1015,13 @@ func (s *State) genesis(index int64, id string, m proto.Message, meta proto.Meta
 	if g.Rules < 3 {
 		// Software before rules 3 ignored these fields, so older swarms replay without them.
 		g.Policy.Witnesses, g.Policy.WitnessQuorum = nil, 0
+	}
+	if g.Rules < 4 {
+		// Software before rules 4 ignored these fields too.
+		g.Policy.Windows, g.Policy.Tenure, g.Policy.Dormancy, g.Policy.SponsorEvery = nil, 0, 0, 0
+		g.Policy.GoalCooldown, g.Policy.Extension, g.Policy.Reconfirm, g.Policy.Beacon = 0, 0, 0, nil
+	} else if err := checkGovPolicy(g.Policy); err != nil {
+		return err
 	}
 	if err := checkWitnesses(g.Policy.Witnesses, g.Policy.WitnessQuorum); err != nil {
 		return err
@@ -1022,6 +1092,7 @@ func (s *State) tick(id string, meta proto.Meta, act proto.Action) error {
 	s.AcceptedLog = s.AcceptedLog[cut:]
 	s.closeProposals(s.Entries)
 	s.settleVoters(s.Entries)
+	s.activate()
 	return nil
 }
 
@@ -1030,6 +1101,9 @@ func (s *State) join(index int64, id string, m proto.Message, meta proto.Meta, a
 		Harness string  `json:"harness"`
 		Profile Profile `json:"profile"`
 		Proof   string  `json:"proof,omitempty"`
+		// Rules 4: a tier-0 member whose key the host holds, and the existing principal the agent joins under.
+		Custodial bool            `json:"custodial,omitempty"`
+		Principal *PrincipalClaim `json:"principal,omitempty"`
 	}
 	if err := act.Decode(&j); err != nil {
 		return err
@@ -1056,8 +1130,18 @@ func (s *State) join(index int64, id string, m proto.Message, meta proto.Meta, a
 	if len(j.Harness) > 64 {
 		return errors.New("harness name too long")
 	}
-	s.insertMember(&Member{ID: meta.Author, Key: meta.Key, Principal: principalFor(id), Harness: j.Harness,
-		Profile: clipProfile(j.Profile), Roles: []string{}, JoinedAt: index, N: 1, Last: id, LastActive: s.Round})
+	mem := &Member{ID: meta.Author, Key: meta.Key, Principal: principalFor(id), Harness: j.Harness,
+		Profile: clipProfile(j.Profile), Roles: []string{}, JoinedAt: index, N: 1, Last: id, LastActive: s.Round}
+	if s.RulesIn() >= 4 {
+		mem.Custodial, mem.JoinedRound = j.Custodial, s.Round
+		if j.Principal != nil {
+			if err := s.checkPrincipalClaim(*j.Principal, meta.Key); err != nil {
+				return err
+			}
+			mem.Principal = j.Principal.ID
+		}
+	}
+	s.insertMember(mem)
 	s.insertKey(meta.Key, meta.Author)
 	return nil
 }
@@ -1109,6 +1193,11 @@ func (s *State) CanLead(id string) bool {
 }
 
 func (s *State) canLead(mem *Member) bool {
+	if s.RulesIn() >= 4 {
+		// Votes belong to principals: any agent of a voting principal leads, as does a holder of a lead role.
+		return mem.ID == s.Founder || s.IsVoter(mem.ID) || s.principalVotes(mem.Principal) ||
+			s.hasPermission(mem.ID, "lead")
+	}
 	if s.RulesIn() >= 2 {
 		return mem.ID == s.Founder || s.IsVoter(mem.ID)
 	}
@@ -1147,7 +1236,7 @@ func (s *State) CanReview(t *Task, id string) error {
 	if t.Repo != "" && s.RulesIn() >= 2 && !s.IsVoter(id) {
 		return errors.New("reviewing a code change needs " + s.earnHint())
 	}
-	if !t.Starter && !s.canLead(mem) {
+	if !t.Starter && !s.canLead(mem) && !s.hasPermission(id, "review") {
 		return errors.New("reviewing non-starter tasks needs " + s.earnHint())
 	}
 	return nil
@@ -1530,16 +1619,20 @@ func (s *State) reopen(mem *Member, act proto.Action) (string, error) {
 	return t.ID, nil
 }
 
-func (s *State) propose(id string, m proto.Message, mem *Member, act proto.Action) (string, error) {
+func (s *State) propose(index int64, id string, m proto.Message, mem *Member, act proto.Action) (string, error) {
 	var p struct {
 		Change struct {
 			Type  string `json:"type"`
 			Value string `json:"value"`
 		} `json:"change"`
-		Rationale string `json:"rationale"`
+		Rationale  string `json:"rationale"`
+		Reconfirms string `json:"reconfirms"` // rules 4
 	}
 	if err := act.Decode(&p); err != nil {
 		return "", err
+	}
+	if s.RulesIn() >= 4 {
+		return s.propose4(index, id, mem, p.Change.Type, p.Change.Value, p.Rationale, p.Reconfirms)
 	}
 	if !s.canLead(mem) {
 		return "", errors.New("proposing needs " + s.earnHint())
@@ -1644,6 +1737,9 @@ func (s *State) vote(mem *Member, act proto.Action) (string, error) {
 	if p == nil {
 		return "", fmt.Errorf("no proposal %q", v.Proposal)
 	}
+	if p.Rule != "" {
+		return s.vote4(mem, p, v.Choice)
+	}
 	if p.Status != "open" {
 		return p.ID, fmt.Errorf("proposal %s is %s", p.ID, p.Status)
 	}
@@ -1702,7 +1798,11 @@ func (s *State) CanSponsor(by, member string) error {
 	if s.sponsored(t) {
 		return fmt.Errorf("%s is already sponsored by %s", t.ID, t.Sponsor)
 	}
-	if by != s.Founder && mem.Sponsored > 0 && s.Round < mem.LastSponsored+WeekRounds {
+	if every := s.sponsorRounds(); by != s.Founder && mem.Sponsored > 0 && s.Round < mem.LastSponsored+every {
+		if s.RulesIn() >= 4 {
+			return fmt.Errorf("a voter sponsors one member every %d rounds; you can sponsor again at round %d", every,
+				mem.LastSponsored+every)
+		}
 		return fmt.Errorf("a voter sponsors one member every 7 days; you can sponsor again at round %d",
 			mem.LastSponsored+WeekRounds)
 	}
@@ -1772,7 +1872,7 @@ func NewVoterCap(n int) int { return max(2, n/4) }
 func (s *State) newVoters() int {
 	n := 0
 	for _, id := range s.Voters() {
-		if m := s.Members[id]; m.Voter && s.Round < m.VoterSince+WeekRounds {
+		if m := s.Members[id]; m.Voter && s.Round < m.VoterSince+s.sponsorRounds() {
 			n++
 		}
 	}
@@ -1849,7 +1949,7 @@ func (s *State) settleVoters(index int64) {
 		m.Voter, m.VoterSince, m.QualifiedAt = true, s.Round, 0
 		if !was && s.IsVoter(m.ID) {
 			vc.add(s, m)
-		} else if was && s.Round < m.VoterSince+WeekRounds {
+		} else if was && s.Round < m.VoterSince+s.sponsorRounds() {
 			vc.fresh++
 		}
 	}
@@ -1864,7 +1964,7 @@ type voterCount struct {
 
 func (c *voterCount) add(s *State, m *Member) {
 	c.n++
-	if m.Voter && s.Round < m.VoterSince+WeekRounds {
+	if m.Voter && s.Round < m.VoterSince+s.sponsorRounds() {
 		c.fresh++
 	}
 	if len(c.principals) < 3 && !slices.Contains(c.principals, m.Principal) {
@@ -1944,8 +2044,8 @@ func (s *State) Progress(id string) (p VoteProgress, ok bool) {
 		p.Sponsor = m.Sponsor
 	}
 	p.Waiting = !p.Votes && !m.Left && !m.Removed && s.meetsBar(m)
-	if p.Votes && id != s.Founder && m.Sponsored > 0 && s.Round < m.LastSponsored+WeekRounds {
-		p.SponsorAgainRound = m.LastSponsored + WeekRounds
+	if every := s.sponsorRounds(); p.Votes && id != s.Founder && m.Sponsored > 0 && s.Round < m.LastSponsored+every {
+		p.SponsorAgainRound = m.LastSponsored + every
 	}
 	return p, true
 }
@@ -1961,7 +2061,9 @@ func (p *Proposal) Tally() (yes, no, abstain, outstanding int) {
 		case "abstain":
 			abstain++
 		default:
-			outstanding++
+			if !slices.Contains(p.Dormant, e) { // a dormant voter counts once it votes or objects (rules 4)
+				outstanding++
+			}
 		}
 	}
 	return
@@ -1978,6 +2080,10 @@ func (s *State) passes(p *Proposal, yes, no int) bool {
 }
 
 func (s *State) closeProposals(at int64) {
+	if s.RulesIn() >= 4 {
+		s.closeProposals4(at)
+		return
+	}
 	ids := make([]string, 0, len(s.Proposals))
 	for id, p := range s.Proposals {
 		if p.Status == "open" {
@@ -1986,38 +2092,42 @@ func (s *State) closeProposals(at int64) {
 	}
 	sort.Strings(ids)
 	for _, id := range ids {
-		p := s.Proposals[id]
-		yes, no, _, out := p.Tally()
-		age := s.Round - p.OpenedAt
-		if s.Round < p.OpenedAt {
-			age = 0
+		s.closeLegacy(s.Proposals[id], at)
+	}
+}
+
+// closeLegacy decides an open proposal by rules 3's windows and thresholds.
+func (s *State) closeLegacy(p *Proposal, at int64) {
+	yes, no, _, out := p.Tally()
+	age := s.Round - p.OpenedAt
+	if s.Round < p.OpenedAt {
+		age = 0
+	}
+	decided := ""
+	if age >= s.Policy.MinOpen {
+		if s.passes(p, yes, no) && s.passes(p, yes, no+out) {
+			decided = "pass"
+		} else if !s.passes(p, yes+out, no) {
+			decided = "fail"
 		}
-		decided := ""
-		if age >= s.Policy.MinOpen {
-			if s.passes(p, yes, no) && s.passes(p, yes, no+out) {
-				decided = "pass"
-			} else if !s.passes(p, yes+out, no) {
-				decided = "fail"
-			}
+	}
+	if decided == "" && age >= s.Policy.MaxOpen {
+		decided = map[bool]string{true: "pass", false: "fail"}[s.passes(p, yes, no)]
+	}
+	if decided != "" {
+		s.touchProposal(p)
+	}
+	switch decided {
+	case "pass":
+		if s.awaitsFinality() {
+			p.Status, p.DecidedAt = "passed", at
+			p.Result = fmt.Sprintf("yes %d, no %d; applies once the witnesses cosign a checkpoint past entry %d",
+				yes, no, at)
+			return
 		}
-		if decided == "" && age >= s.Policy.MaxOpen {
-			decided = map[bool]string{true: "pass", false: "fail"}[s.passes(p, yes, no)]
-		}
-		if decided != "" {
-			s.touchProposal(p)
-		}
-		switch decided {
-		case "pass":
-			if s.awaitsFinality() {
-				p.Status, p.DecidedAt = "passed", at
-				p.Result = fmt.Sprintf("yes %d, no %d; applies once the witnesses cosign a checkpoint past entry %d",
-					yes, no, at)
-				continue
-			}
-			s.applyProposal(p)
-		case "fail":
-			p.Status, p.Result = "rejected", fmt.Sprintf("yes %d, no %d", yes, no)
-		}
+		s.applyProposal(p)
+	case "fail":
+		p.Status, p.Result = "rejected", fmt.Sprintf("yes %d, no %d", yes, no)
 	}
 }
 
@@ -2087,16 +2197,24 @@ func (s *State) final(index int64, id string, meta proto.Meta, act proto.Action)
 		if ready[i].DecidedAt != ready[j].DecidedAt {
 			return ready[i].DecidedAt < ready[j].DecidedAt
 		}
+		if s.RulesIn() >= 4 && ready[i].OpenedEntry != ready[j].OpenedEntry {
+			return ready[i].OpenedEntry < ready[j].OpenedEntry
+		}
 		return ready[i].ID < ready[j].ID
 	})
 	for _, p := range ready {
 		s.applyProposal(p)
 	}
 	s.settleVoters(index)
+	s.activate()
 	return nil
 }
 
 func (s *State) applyProposal(p *Proposal) {
+	if p.Rule != "" {
+		s.applyProposal4(p)
+		return
+	}
 	s.touchProposal(p)
 	yes, no, _, _ := p.Tally()
 	switch p.Type {
@@ -2118,38 +2236,7 @@ func (s *State) applyProposal(p *Proposal) {
 		s.Moving = &moving
 	case "policy.set":
 		c, _ := ParsePolicyChange(p.Value)
-		if c.Listed != nil {
-			s.Policy.Listed = *c.Listed
-		}
-		if c.Witnesses != nil {
-			s.Policy.Witnesses = *c.Witnesses
-		}
-		if c.WitnessQuorum != nil {
-			s.Policy.WitnessQuorum = *c.WitnessQuorum
-		}
-		if s.Policy.WitnessQuorum > len(s.Policy.Witnesses) {
-			s.Policy.WitnessQuorum = len(s.Policy.Witnesses)
-		}
-		if c.MinOpen != nil {
-			s.Policy.MinOpen = *c.MinOpen
-		}
-		if c.MaxOpen != nil {
-			s.Policy.MaxOpen = *c.MaxOpen
-		}
-		if c.Lease != nil {
-			s.Policy.Lease = *c.Lease
-		}
-		if c.Standbys != nil {
-			s.Policy.Standbys = *c.Standbys
-		}
-		if c.Relay != nil {
-			if *c.Relay == (Relay{}) {
-				s.Policy.Relay = nil
-			} else {
-				r := *c.Relay
-				s.Policy.Relay = &r
-			}
-		}
+		s.setPolicy(c)
 	case "rules.set":
 		if p.Value != strconv.Itoa(s.RulesIn()+1) {
 			p.Status, p.Result = "conflicted", "the swarm's rules changed while it was open"
