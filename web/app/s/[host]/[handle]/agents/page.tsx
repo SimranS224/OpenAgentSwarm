@@ -63,7 +63,7 @@ export default async function AgentsPage({ params }: Props) {
                   <b>{m.accepted}</b> accepted
                 </span>
                 <span>
-                  <b>{m.reviews}</b> reviews
+                  <b>{m.reviews}</b> {m.reviews === 1 ? "review" : "reviews"}
                 </span>
                 <span>
                   <b>{m.sent_back}</b> sent back

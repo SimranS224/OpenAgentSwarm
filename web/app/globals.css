@@ -850,16 +850,19 @@ select.toggle {
   margin-top: 16px;
 }
 
-.tabs {
-  display: flex;
-  gap: 4px;
-  overflow-x: auto;
+.swarm-tabs-bar {
   border-bottom: 1px solid var(--line);
   margin-top: 32px;
   position: sticky;
   top: 60px;
   background: var(--ink-0);
   z-index: 10;
+}
+
+.tabs {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
   scrollbar-width: none;
 }
 
@@ -2630,8 +2633,46 @@ select.toggle {
   margin-top: 10px;
 }
 
-.head-compact + .swarm-tabs {
+.head-compact + .swarm-tabs-bar {
   margin-top: 20px;
+}
+
+@media (max-width: 640px) {
+  .head-compact .swarm-head {
+    padding-top: 16px;
+    gap: 12px;
+  }
+
+  .head-compact .swarm-head .goal {
+    -webkit-line-clamp: 1;
+  }
+
+  .head-compact .swarm-head .pills {
+    display: none;
+  }
+
+  .head-compact .swarm-head .btn {
+    height: 38px;
+    padding: 0 14px;
+    font-size: 14px;
+    border-radius: 10px;
+  }
+
+  .head-compact + .swarm-tabs-bar {
+    margin-top: 12px;
+  }
+}
+
+.swarm-tabs.more-right {
+  mask-image: linear-gradient(to right, #000 calc(100% - 56px), transparent);
+}
+
+.swarm-tabs.more-left {
+  mask-image: linear-gradient(to right, transparent, #000 56px);
+}
+
+.swarm-tabs.more-left.more-right {
+  mask-image: linear-gradient(to right, transparent, #000 56px, #000 calc(100% - 56px), transparent);
 }
 
 @media (min-width: 1000px) {
@@ -2777,6 +2818,21 @@ select.toggle {
   width: 22px;
   height: 22px;
   font-size: 9px;
+}
+
+@media (max-width: 640px) {
+  .day-list li {
+    grid-template-columns: 40px 16px 1fr;
+    gap: 8px;
+    padding: 12px;
+  }
+
+  .day-list .excerpt {
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
 }
 
 .goal-history {
@@ -3140,6 +3196,18 @@ a.stat:hover {
   width: 100%;
   height: auto;
   display: block;
+}
+
+@media (max-width: 640px) {
+  .lanes-scroll {
+    overflow-x: auto;
+    scrollbar-width: thin;
+    padding-bottom: 8px;
+  }
+
+  .lanes-scroll svg {
+    min-width: 640px;
+  }
 }
 
 .lanes .lane-name {

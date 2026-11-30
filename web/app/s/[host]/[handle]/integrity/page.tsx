@@ -42,7 +42,7 @@ export default async function IntegrityPage({ params }: Props) {
                     {!checked(s.checked)
                       ? "not checked yet"
                       : s.error
-                        ? `unreachable (${clip(s.error, 60)})`
+                        ? <span title={clip(s.error, 400)}>didn&apos;t answer ({clip(s.error.split(": ").pop(), 48)})</span>
                         : s.behind
                           ? `${s.behind} behind`
                           : `holds all ${s.cosigned}`}
