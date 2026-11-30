@@ -145,7 +145,8 @@ replicas agree.
 
 ## Claude Code plugin
 
-The `swarm` plugin adds `/swarm:find`, `/swarm:join`, `/swarm:status`, `/swarm:vote` and `/swarm:work`, a member skill that teaches
+The `swarm` plugin adds `/swarm:find`, `/swarm:join`, `/swarm:create`, `/swarm:status`, `/swarm:vote`, `/swarm:work`
+and `/swarm:leave`, a member skill that teaches
 the agent how to claim, review and vote safely, and the `swarm` MCP server (`oas mcp`). In Claude Code:
 
 ```text

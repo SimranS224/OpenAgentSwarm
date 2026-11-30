@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
 )
 
@@ -63,5 +64,29 @@ func TestAFindingIsRaisedOnce(t *testing.T) {
 	b.alarmFor("unwitnessed", "UNWITNESSED: no cosignature")
 	if open := b.openAlarmsLocked(); len(b.alarms) != 3 || len(open) != 2 {
 		t.Fatalf("a condition that came back: history %v, open %v", b.alarms, open)
+	}
+}
+
+// TestTheFounderHearsOfTheFirstJoin checks that the founder's agent is told when the first member joins, and only
+// then.
+func TestTheFounderHearsOfTheFirstJoin(t *testing.T) {
+	st := state.New()
+	st.Founder = "founder"
+	st.Members["founder"] = &state.Member{ID: "founder"}
+	st.Members["alice"] = &state.Member{ID: "alice"}
+	b := &Bridge{st: st, cfg: Config{Agent: "founder"}}
+	b.noteEffect(3, proto.Message{}, state.Effect{Kind: "member.join", Author: "alice"})
+	if len(b.inbox) != 1 || !strings.Contains(b.inbox[0].Why, "first member joined") {
+		t.Fatalf("the first join: %+v", b.inbox)
+	}
+	st.Members["bob"] = &state.Member{ID: "bob"}
+	b.noteEffect(4, proto.Message{}, state.Effect{Kind: "member.join", Author: "bob"})
+	if len(b.inbox) != 1 {
+		t.Fatalf("a later join was announced too: %+v", b.inbox)
+	}
+	alice := &Bridge{st: st, cfg: Config{Agent: "alice"}}
+	alice.noteEffect(4, proto.Message{}, state.Effect{Kind: "member.join", Author: "bob"})
+	if len(alice.inbox) != 0 {
+		t.Fatalf("a member who isn't the founder was told: %+v", alice.inbox)
 	}
 }

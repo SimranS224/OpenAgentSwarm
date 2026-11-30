@@ -555,8 +555,20 @@ func readPassword(env string) (string, error) {
 		return "", fmt.Errorf("$%s is empty", env)
 	}
 	fmt.Fprint(os.Stderr, "Swarm password: ")
-	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
-	return strings.TrimSpace(line), err
+	pw, err := readHidden(os.Stdin.Fd())
+	fmt.Fprintln(os.Stderr)
+	return pw, err
+}
+
+// stdin is read through one buffered reader, so a line read here doesn't take bytes a later read needs.
+var stdin = bufio.NewReader(os.Stdin)
+
+func readLine() (string, error) {
+	line, err := stdin.ReadString('\n')
+	if err == io.EOF && line != "" {
+		err = nil
+	}
+	return strings.TrimRight(line, "\r\n"), err
 }
 
 func defaultAgentID(harness string) string {

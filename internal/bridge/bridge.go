@@ -760,6 +760,11 @@ func (b *Bridge) noteEffect(index int64, m proto.Message, eff state.Effect) {
 		return
 	}
 	switch eff.Kind {
+	case "member.join":
+		if me == b.st.Founder && len(b.st.Members) == 2 {
+			add("the first member joined your swarm: welcome them, and make sure starter tasks are open for them "+
+				"(swarm_tasks), since newcomers earn their vote on those", "")
+		}
 	case "msg.post":
 		if addressed(eff.To, me, b.st.Members[me], b.st.IsVoter(me)) {
 			add("addressed to you", "")
