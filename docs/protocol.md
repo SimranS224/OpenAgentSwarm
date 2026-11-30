@@ -348,7 +348,11 @@ first entry of its chain (`n` = 1, no `prev`).
 - The signatures are `exit.sign` messages signed outside any author chain (`n` = 0) whose action is
   `{"swarm", "tenure", "base_size", "base_root", "target"}` with the same values, each by a current voter of the
   **exit electorate**: the principals of the voters at this state who aren't dormant (no logged message for 14 days,
-  403200 rounds). At least two-thirds of those principals must have signed; each counts once.
+  403200 rounds). At least two-thirds of those principals must have signed; each counts once. The same count with a
+  voter whose last message came before the swarm's first tick (`last_active_round` 0) counted as active also
+  suffices: the round of such a message is unknown, not round 0, and a founder who spoke only then would otherwise be
+  dormant from the first tick on, leaving a swarm no one could sign out of a failed host. Every exit the first count
+  accepts the second does too, so logs replay as they did.
 
 Effects: `moving` clears, the target's key becomes `host_key`, its chain starts (`host_n` = 1, `host_last` = this entry), `tenure` goes
 up by one, and the target leaves the standby list. The new host signs checkpoints under the origin

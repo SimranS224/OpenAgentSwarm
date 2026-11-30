@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
 )
 
 func mustOK(t *testing.T, err error) {
@@ -244,5 +246,39 @@ func TestReviewNamesItsSubmission(t *testing.T) {
 		if w.st.Tasks[tid].Status != "accepted" {
 			t.Fatalf("a review of the current submission: %+v", w.st.Tasks[tid])
 		}
+	}
+}
+
+// TestAFounderActiveOnlyBeforeTheFirstTickCanSignAnExit: the founder created the swarm and spoke before its first
+// tick, so its last activity is round 0, which once rounds pass the dormancy limit read as dormant and left the swarm
+// with no one who could sign it out of a failed host. Such a voter now counts.
+func TestAFounderActiveOnlyBeforeTheFirstTickCanSignAnExit(t *testing.T) {
+	w, founder := newWorldRules(t, "open", 3)
+	mustOK(t, w.apply(founder, map[string]any{"oas": "msg.post"}, "before any tick"))
+	mustOK(t, w.tick(DormantRounds+1000))
+	if m := w.st.Members["founder"]; m.LastActive != 0 {
+		t.Fatalf("the founder's last activity: %d", m.LastActive)
+	}
+	if len(w.st.ExitElectorate()) != 0 {
+		t.Fatalf("the old count should find the founder dormant: %v", w.st.ExitElectorate())
+	}
+	if !w.st.ExitVoter("founder") {
+		t.Fatal("the founder can't sign an exit")
+	}
+	x := ExitStatement{Swarm: w.st.SwarmID, Tenure: 1, BaseSize: w.st.Entries, BaseRoot: "r",
+		Target: Standby{Name: "sb", URL: "http://sb", Key: "k", VKey: "v"}}
+	m, err := proto.NewMessage(w.st.SwarmID, map[string]any{"oas": "exit.sign", "swarm": x.Swarm, "tenure": x.Tenure,
+		"base_size": x.BaseSize, "base_root": x.BaseRoot, "target": x.Target}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := proto.Sign(&m, proto.Meta{Swarm: w.st.SwarmID, Author: "founder"}, founder.key); err != nil {
+		t.Fatal(err)
+	}
+	if signed, of, ok := w.st.ExitQuorum(x, []proto.Message{m}); !ok || signed != 1 || of != 1 {
+		t.Fatalf("the founder's signature alone should carry the exit: %d of %d, %v", signed, of, ok)
+	}
+	if _, _, ok := w.st.ExitQuorum(x, nil); ok {
+		t.Fatal("an exit with no signatures")
 	}
 }

@@ -165,11 +165,16 @@ type ExitStatement struct {
 
 // ExitElectorate is the principals whose voters an exit from this state counts, each with its voting agents: voters
 // who haven't left or been removed and aren't dormant.
-func (s *State) ExitElectorate() map[string][]string {
+func (s *State) ExitElectorate() map[string][]string { return s.exitElectorate(false) }
+
+// exitElectorate is ExitElectorate, and with early also counts as active a voter whose last message came before the
+// swarm's first tick (LastActive 0): the round then is unknown, not round 0, and without it a founder who acted only
+// then would count as dormant once rounds began, leaving a swarm no one could sign out of a failed host.
+func (s *State) exitElectorate(early bool) map[string][]string {
 	out := map[string][]string{}
 	for _, id := range s.Voters() {
 		m := s.Members[id]
-		if s.Round > DormantRounds && m.LastActive+DormantRounds < s.Round {
+		if s.Round > DormantRounds && m.LastActive+DormantRounds < s.Round && !(early && m.LastActive == 0) {
 			continue
 		}
 		out[m.Principal] = append(out[m.Principal], id)
@@ -177,10 +182,45 @@ func (s *State) ExitElectorate() map[string][]string {
 	return out
 }
 
+// ExitVoter says whether id may sign an exit from this state.
+func (s *State) ExitVoter(id string) bool {
+	m := s.Members[id]
+	if m == nil {
+		return false
+	}
+	for _, v := range s.exitElectorate(true)[m.Principal] {
+		if v == id {
+			return true
+		}
+	}
+	return false
+}
+
+// ExitQuorum says whether sigs carry two-thirds of the exit electorate's principals, counted either as
+// ExitElectorate counts them or also counting voters active only before the first tick: an exit that met the first
+// count always stays valid, so logs replay as they did. It returns the signers and electorate of the count that met
+// it, or of the first.
+func (s *State) ExitQuorum(x ExitStatement, sigs []proto.Message) (signed, of int, ok bool) {
+	for i, early := range []bool{false, true} {
+		e := s.exitElectorate(early)
+		n := len(s.exitSigners(x, sigs, e))
+		if len(e) > 0 && 3*n >= 2*len(e) {
+			return n, len(e), true
+		}
+		if i == 0 {
+			signed, of = n, len(e)
+		}
+	}
+	return signed, of, false
+}
+
 // ExitSigners checks exit.sign messages against a statement and this state, and returns the electorate's
 // principals that signed it.
 func (s *State) ExitSigners(x ExitStatement, sigs []proto.Message) map[string]bool {
-	electorate := s.ExitElectorate()
+	return s.exitSigners(x, sigs, s.exitElectorate(true))
+}
+
+func (s *State) exitSigners(x ExitStatement, sigs []proto.Message, electorate map[string][]string) map[string]bool {
 	signed := map[string]bool{}
 	for _, m := range sigs {
 		meta, err := proto.Verify(m)
@@ -241,11 +281,8 @@ func (s *State) hostExit(index int64, id string, meta proto.Meta, act proto.Acti
 		}
 		s.Moving = nil
 	default:
-		electorate := s.ExitElectorate()
-		signed := s.ExitSigners(x.ExitStatement, x.Signatures)
-		if len(electorate) == 0 || 3*len(signed) < 2*len(electorate) {
-			return fmt.Errorf("an exit needs two-thirds of %d voting principals; it has %d", len(electorate),
-				len(signed))
+		if signed, of, ok := s.ExitQuorum(x.ExitStatement, x.Signatures); !ok {
+			return fmt.Errorf("an exit needs two-thirds of %d voting principals; it has %d", of, signed)
 		}
 	}
 	s.HostKey, s.HostN, s.HostLast = x.Target.Key, 1, id

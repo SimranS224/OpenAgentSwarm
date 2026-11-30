@@ -212,11 +212,7 @@ func (b *Bridge) progressExit(ctx context.Context) {
 	unposted := b.exitSigned != nil && *b.exitSigned == notice.Statement && !posted
 	signing := finding != "" && (b.exitSigned == nil || unposted) && me != nil
 	if signing {
-		in := false
-		for _, id := range base.ExitElectorate()[me.Principal] {
-			in = in || id == me.ID
-		}
-		signing = in
+		signing = base.ExitVoter(me.ID)
 	}
 	b.mu.Unlock()
 	if signing && b.targetHolds(ctx, notice.Statement) {
@@ -241,9 +237,7 @@ func (b *Bridge) progressExit(ctx context.Context) {
 		}
 	}
 	b.mu.Lock()
-	signed := base.ExitSigners(notice.Statement, sigs)
-	electorate := base.ExitElectorate()
-	if len(electorate) > 0 && 3*len(signed) >= 2*len(electorate) {
+	if signed, of, ok := base.ExitQuorum(notice.Statement, sigs); ok {
 		var keep []proto.Message
 		for _, m := range sigs {
 			if len(base.ExitSigners(notice.Statement, []proto.Message{m})) == 1 {
@@ -252,7 +246,7 @@ func (b *Bridge) progressExit(ctx context.Context) {
 		}
 		b.exitCert = &ExitCert{Statement: notice.Statement, Signatures: keep}
 		b.alarm(fmt.Sprintf("EXIT: %d of %d voting principals signed to leave the host for standby %s at entry %d",
-			len(signed), len(electorate), notice.Statement.Target.Name, notice.Statement.BaseSize))
+			signed, of, notice.Statement.Target.Name, notice.Statement.BaseSize))
 	}
 	cert = b.exitCert
 	b.mu.Unlock()

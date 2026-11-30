@@ -275,7 +275,15 @@ The witness flags are for the swarms it takes over after an exit, so members kee
 checkpoints. A swarm the standby takes over gets a new log origin under the standby's name, so add the standby's log
 list to the witness's too (`--log-list https://swarms.example/witness/logs,http://standby.example:8092/witness/logs`),
 or run `oas witness --follow-standbys`, which reads the lists of the standbys a listed host's swarms name
-(`<host>/witness/lists`) and keeps reading them after the host is gone. Name it when you create a swarm (`oas create … --standby http://standby.example:8092`), or have the voters name it
+(`<host>/witness/lists`) and keeps reading them after the host is gone. For litewitness, a cron job does the same if
+it remembers each list the host names, since the host may be down when it matters:
+
+```sh
+curl -sf https://swarms.example/witness/lists >> lists.txt; sort -u -o lists.txt lists.txt
+for u in https://swarms.example/witness/logs $(cat lists.txt); do
+  curl -sf "$u" -o logs.txt && witnessctl pull-logs -db litewitness.db -source logs.txt   # pull-logs reads files
+done
+``` Name it when you create a swarm (`oas create … --standby http://standby.example:8092`), or have the voters name it
 later: `oas propose-standby http://standby.example:8092`, a `policy.set` that passes with yes ≥ Q, yes ≥ a third of
 the voters and yes ≥ twice no (`--remove <name>` drops one). The swarm never waits on a standby. Today it is a
 copy until the host fails. Then, with a relay named too, the members' bridges move the swarm on their own: any of
