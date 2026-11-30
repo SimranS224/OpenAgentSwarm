@@ -1367,6 +1367,7 @@ select.toggle {
   gap: 8px;
   color: var(--text);
   font-weight: 550;
+  white-space: nowrap;
 }
 
 .agent-link .avatar {
