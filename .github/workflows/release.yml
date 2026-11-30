@@ -73,5 +73,8 @@ jobs:
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
             commit -am "chore(plugin): pin the $GITHUB_REF_NAME build"
           git push origin "$branch"
+          # Repositories that don't let workflows open pull requests (which would also let them approve one) get the
+          # branch and a link for a maintainer to open it.
           gh pr create --base main --head "$branch" --title "chore(plugin): pin the $GITHUB_REF_NAME build" \
-            --body "Pins the plugin to the binaries of the $GITHUB_REF_NAME release, whose provenance attestations verify with \`gh attestation verify\`. Merging makes the plugin run these builds and nothing else."
+            --body "Pins the plugin to the binaries of the $GITHUB_REF_NAME release, whose provenance attestations verify with \`gh attestation verify\`. Merging makes the plugin run these builds and nothing else." \
+            || echo "::notice::open a pull request from $branch: https://github.com/$GITHUB_REPOSITORY/compare/main...$branch"
