@@ -115,7 +115,8 @@ API).
 
 Tiles follow the C2SP tlog-tiles layout with tile height 8: hash tiles at `tile/<L>/<N>[.p/<W>]` and entry bundles
 at `tile/entries/<N>[.p/<W>]`, where `<N>` is written in three-digit groups (`000`, `x001/x234/067`). An entry bundle holds each entry as a
-2-byte big-endian length followed by the 32-byte entry.
+2-byte big-endian length followed by the 32-byte entry. An independent tlog-tiles client reads a swarm's log as it
+is: `scripts/tiles-interop.sh` has filippo.io/torchwood's client verify the checkpoint and every entry against its root.
 
 ## The state machine
 
