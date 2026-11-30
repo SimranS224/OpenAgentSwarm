@@ -134,7 +134,10 @@ func compareSteps(want, got []step) (int, string) {
 func TestPropertyReplayMatchesReference(t *testing.T) {
 	logs, entries := envInt("OAS_PROPERTY_LOGS", 300), envInt("OAS_PROPERTY_ENTRIES", 250)
 	first := uint64(envInt("OAS_PROPERTY_FIRST", 1))
-	if testing.Short() || (raceEnabled && os.Getenv("OAS_PROPERTY_LOGS") == "") {
+	switch {
+	case raceEnabled && os.Getenv("OAS_PROPERTY_LOGS") == "":
+		logs = 6 // the state machine is single-threaded: CI runs the full count without -race, in its own step
+	case testing.Short():
 		logs = 40
 	}
 	var next, done, total, rejected, newer atomic.Int64
@@ -222,7 +225,11 @@ func TestPropertyGolden(t *testing.T) {
 // TestRollbackRestoresEverything changes and adds one of each kind of object under an undo log, as an entry the rules
 // reject partway would, and checks the rollback leaves the state and its root as they were.
 func TestRollbackRestoresEverything(t *testing.T) {
-	for seed := uint64(1); seed <= 30; seed++ {
+	seeds := uint64(30)
+	if raceEnabled {
+		seeds = 6
+	}
+	for seed := uint64(1); seed <= seeds; seed++ {
 		g := randomLog(seed, 200)
 		st := g.st
 		before, _ := proto.Canonical(st)
