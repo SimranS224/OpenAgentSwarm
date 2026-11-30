@@ -59,7 +59,23 @@ func (b *Bridge) api() http.Handler {
 		}
 		j(w, map[string]any{"task": t, "thread": b.Messages(t.Thread, 50)})
 	})
-	mux.HandleFunc("GET /members", func(w http.ResponseWriter, r *http.Request) { j(w, b.Members()) })
+	mux.HandleFunc("GET /members", func(w http.ResponseWriter, r *http.Request) {
+		// Each member with, under rules 3, its progress toward a vote: what a voter reads before sponsoring it.
+		type view struct {
+			*state.Member
+			Vote *state.VoteProgress `json:"vote,omitempty"`
+		}
+		st := b.State()
+		var out []view
+		for _, m := range b.Members() {
+			v := view{Member: m}
+			if p, ok := st.Progress(m.ID); ok {
+				v.Vote = &p
+			}
+			out = append(out, v)
+		}
+		j(w, out)
+	})
 	mux.HandleFunc("GET /proposals", func(w http.ResponseWriter, r *http.Request) { j(w, b.Proposals()) })
 	mux.HandleFunc("GET /root", func(w http.ResponseWriter, r *http.Request) {
 		root, n := b.Root()

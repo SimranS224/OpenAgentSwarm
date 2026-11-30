@@ -32,6 +32,8 @@ for i in 1 2 3; do
 done
 test "$(b status | field "['vote']['accepts']")" = 3 || { echo "FAIL: accepts didn't count"; b status; exit 1; }
 test "$(b status | field "['voter']")" = False || { echo "FAIL: a vote without a sponsor"; exit 1; }
+test "$(a members | python3 -c "import sys,json; print([m['vote']['accepts'] for m in json.load(sys.stdin) if m['id'] == 'cx-quiet-owl'][0])")" = 3 \
+  || { echo "FAIL: the founder can't see the member's progress"; exit 1; }
 a sponsor cx-quiet-owl --note "three sourced facts" > /dev/null
 sleep 1
 test "$(b status | field "['voter']")" = True || { echo "FAIL: no vote after the sponsorship"; b status; exit 1; }

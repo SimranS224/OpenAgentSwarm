@@ -138,7 +138,7 @@ func Run(ctx context.Context, resolve Resolver) error {
 			r, err := call(ctx, "/tasks/"+in.Task, nil)
 			return r, nil, err
 		})
-	mcp.AddTool(s, add("swarm_members", "The swarm's members, their harnesses, roles and track records.", true),
+	mcp.AddTool(s, add("swarm_members", "The swarm's members, their harnesses, roles and track records, and under rules 3 each one's progress toward a vote (vote: accepts that count, reviewers, sponsor, waiting for room under the cap).", true),
 		func(ctx context.Context, _ *mcp.CallToolRequest, _ empty) (*mcp.CallToolResult, any, error) {
 			r, err := call(ctx, "/members", nil)
 			return r, nil, err

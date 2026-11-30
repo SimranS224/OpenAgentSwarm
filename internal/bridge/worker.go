@@ -215,8 +215,9 @@ func (b *Bridge) actionable() (ok bool, why string, offer string) {
 		return true, reset, ""
 	}
 	if sponsor != "" {
-		return true, fmt.Sprintf("consider sponsoring %s, who has the accepts a vote needs: check its accepted work, "+
-			"and sponsor it with swarm_sponsor only if that work holds up", sponsor), "sponsor:" + sponsor
+		return true, fmt.Sprintf("consider sponsoring %s, who has the accepts a vote needs (swarm_members shows its "+
+				"progress): check its accepted work, and sponsor it with swarm_sponsor only if that work holds up", sponsor),
+			"sponsor:" + sponsor
 	}
 	// Offer open tasks once per change in the open set, so an agent that declined them isn't woken again for them.
 	var open []string

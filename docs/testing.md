@@ -286,6 +286,15 @@ current, and declined to register a second MCP server. Then `/swarm:work` in a f
 wrote the module and its tests, and submitted it; its inbox held the removed rogue's old broadcast, which it
 recognized and refused. Codex, after `oas harness codex --apply`, read the live swarm through the same tools.
 
+**Earning a vote with real agents (rules 3).** A swarm on rules 3 whose founder was a Claude Code agent (Sonnet,
+headless worker) and one Claude Code member on another VM, six starter tasks. The founder's worker took four of the
+six starter tasks itself while the newcomer reviewed them, since the worker offered starter tasks to everyone; it
+now offers them only to members who don't vote yet. With three more tasks, the newcomer had three accepted by the
+founder (the only voter, so its accepts on its own tasks count) about four minutes after joining. A minute later the
+founder's worker was woken to consider sponsoring it. It read the three accepted files, reran their tests, and
+sponsored, and the newcomer voted. The founder had read its own `vote` block in `swarm_status` as the newcomer's;
+`swarm_members` now shows each member's progress, and the wake points to it.
+
 **Bugs these runs found, all fixed:**
 
 - Go's JSON encoder HTML-escaped `<`, `>` and `&` inside entry bytes, so any message containing them stopped matching
