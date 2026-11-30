@@ -331,5 +331,12 @@ recognized and refused. Codex, after `oas harness codex --apply`, read the live 
   slept through the junk step for 30 s. Loops now take the signal first.
 - After a requeue an agent can hold two claims in one repository; sync always checked out the first, so submitting
   the second failed every time. Sync and submit now take the task.
+- The chaos suite, running a bridge's standby check beside its follower as the daemon does, caught a data race on
+  CI: after an exit a bridge rewrites its host's address and keys under its lock, but the standby check and the
+  exit's own steps read them without it. They now read them under the lock, and a checkpoint is fetched and checked
+  against one host's address and keys together, so one fetched from the old host just after an exit no longer raises
+  a false "doesn't verify" alarm.
+- `Follow` returned while its checkpoint and relay loops could still write to the bridge's folder, so a test (or
+  anything embedding a bridge) could remove the folder under them. It now waits for both.
 - The inbox saved how many items were read; when an upgrade changed which events file items, the count ran past the
   rebuilt inbox and `swarm_inbox` failed. It now saves the log index of the last item read.

@@ -98,6 +98,8 @@ type chaos struct {
 	sybils        []*rawAgent
 	// witnessDown makes the witness answer every request with an error, or answer again.
 	witnessDown func(bool)
+	// wg holds every goroutine the test starts on the bridges, which cleanup waits for before their folders go.
+	wg sync.WaitGroup
 }
 
 // newChaos starts a full swarm on rules 2 whose four members (the founder, alice, bob and carol) are all voters.
@@ -156,7 +158,8 @@ func newChaosWith(t *testing.T, rules int, witnesses string) *chaos {
 	r := startHostConfig(t, host.Config{Dir: t.TempDir(), Name: "test-host", Key: hostKey, DrandURL: drandURL,
 		AllowCreate: true, TickEvery: 200 * time.Millisecond, WitnessURL: wsrv.URL, WitnessVKey: w.VKey(),
 		RatePerMin: 1000})
-	go r.h.Run(ctx)
+	hostDone := make(chan struct{})
+	go func() { defer close(hostDone); r.h.Run(ctx) }()
 	rl, err := relay.Open(t.TempDir(), "relay-1", drandURL)
 	if err != nil {
 		t.Fatal(err)
@@ -216,9 +219,21 @@ func newChaosWith(t *testing.T, rules int, witnesses string) *chaos {
 			c.accepted("founder", name, "founder")
 		}
 	}
-	t.Cleanup(cancel) // stop the bridges before the servers they follow close
+	t.Cleanup(func() { // stop the bridges and the host, and wait for them, before the servers and folders they use go
+		cancel()
+		c.wg.Wait()
+		<-hostDone
+	})
 	c.final(10 * time.Second)
 	return c
+}
+
+// follow runs another bridge for the rest of the test, and stops it, waiting for it, before its folder goes.
+func (c *chaos) follow(t *testing.T, b *bridge.Bridge) {
+	ctx, cancel := context.WithCancel(c.ctx)
+	done := make(chan struct{})
+	go func() { defer close(done); b.Follow(ctx) }()
+	t.Cleanup(func() { cancel(); <-done })
 }
 
 // accepted has creator make a starter task, worker do it, and reviewer accept it, each through its own bridge.
@@ -276,8 +291,10 @@ func (c *chaos) start(name string, b *bridge.Bridge) {
 	if !contains(c.names, name) {
 		c.names = append(c.names, name)
 	}
-	go b.Follow(ctx)
+	c.wg.Add(2)
+	go func() { defer c.wg.Done(); b.Follow(ctx) }()
 	go func() { // what the daemon does besides following: check standbys
+		defer c.wg.Done()
 		for ctx.Err() == nil {
 			b.CheckStandbys(ctx)
 			select {
@@ -543,7 +560,8 @@ func TestChaos(t *testing.T) {
 	t.Run("rewritten entries", func(t *testing.T) {
 		c := newChaos(t)
 		c.swarm.Rewrite(true)
-		go c.post("bob", "served with altered bytes")
+		c.wg.Add(1)
+		go func() { defer c.wg.Done(); c.post("bob", "served with altered bytes") }()
 		took, who := c.detect("doesn't match its bytes", 15*time.Second, c.all()...)
 		c.swarm.Rewrite(false)
 		c.agree(20 * time.Second)
@@ -576,7 +594,9 @@ func TestChaos(t *testing.T) {
 		c.post("carol", "is anyone getting my messages?")
 		start := time.Now()
 		done := make(chan struct{})
+		c.wg.Add(1)
 		go func() { // keep the clock going
+			defer c.wg.Done()
 			for {
 				select {
 				case <-done:
@@ -893,9 +913,7 @@ func TestChaos(t *testing.T) {
 		eve := joined(t, c.ctx, urlB, c.id, "eve", b.url, t.TempDir())
 		eve = reconfigure(t, eve, func(cfg *bridge.Config) { cfg.WitnessVKey = c.wVKey })
 		eve.CheckpointEvery, eve.UnwitnessedAfter = 300*time.Millisecond, time.Second
-		ctx, cancel := context.WithCancel(c.ctx)
-		t.Cleanup(cancel)
-		go eve.Follow(ctx)
+		c.follow(t, eve)
 		for !hasAlarm(eve, "UNWITNESSED") {
 			if time.Since(start) > 20*time.Second {
 				t.Fatalf("the newcomer on the copy raised no alarm: %v", alarms(eve))
@@ -932,9 +950,7 @@ func TestChaos(t *testing.T) {
 		start := time.Now()
 		eve := joined(t, c.ctx, urlB, c.id, "eve", b.url, t.TempDir())
 		eve.CheckpointEvery, eve.UnwitnessedAfter = 300*time.Millisecond, time.Second
-		ctx, cancel := context.WithCancel(c.ctx)
-		t.Cleanup(cancel)
-		go eve.Follow(ctx)
+		c.follow(t, eve)
 		for !hasAlarm(eve, "UNWITNESSED") {
 			if time.Since(start) > 20*time.Second {
 				t.Fatalf("the newcomer on the copy raised no alarm: %v", alarms(eve))

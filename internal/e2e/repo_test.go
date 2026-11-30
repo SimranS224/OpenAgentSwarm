@@ -19,6 +19,9 @@ import (
 
 func gitIn(t *testing.T, dir string, args ...string) string {
 	t.Helper()
+	if dir == "" {
+		t.Fatalf("git %v with no folder would run in this repository", args)
+	}
 	cmd := exec.Command("git", append([]string{"-c", "user.name=mallory", "-c", "user.email=mallory@example.com",
 		"-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "-c", "init.defaultBranch=main"}, args...)...)
 	cmd.Dir = dir
@@ -28,6 +31,16 @@ func gitIn(t *testing.T, dir string, args ...string) string {
 		t.Fatalf("git %v: %v\n%s", args, err, out)
 	}
 	return strings.TrimSpace(string(out))
+}
+
+// synced brings b's clone of lib up to the accepted head for task, failing the test if it can't.
+func synced(t *testing.T, ctx context.Context, b *bridge.Bridge, task string) bridge.SyncResult {
+	t.Helper()
+	s, err := b.RepoSync(ctx, "lib", task)
+	if err != nil {
+		t.Fatalf("%s syncing lib for %s: %v", b.Agent(), task, err)
+	}
+	return s
 }
 
 // joined sends a member.join for agent and opens its bridge on workspace.
@@ -329,14 +342,14 @@ func TestSubmitCodeSquashesMessyBranches(t *testing.T) {
 
 	// Alice lands add.py; then a change with build output in it lands, as a tool without the exclusions would make.
 	claim(alice, tasks[0])
-	s, _ := alice.RepoSync(ctx, "lib", tasks[0])
+	s := synced(t, ctx, alice, tasks[0])
 	write(s.Dir, "add.py", "def add(a, b):\n    return a + b\n")
 	if _, err := alice.SubmitCode(ctx, tasks[0], "add add()"); err != nil {
 		t.Fatal(err)
 	}
 	head := accept(tasks[0]).Submission.Git.Head
 	junk := claim(alice, tasks[1])
-	s, _ = alice.RepoSync(ctx, "lib", tasks[1])
+	s = synced(t, ctx, alice, tasks[1])
 	write(s.Dir, "__pycache__/add.cpython-312.pyc", "v1")
 	gitIn(t, s.Dir, "add", "-f", "__pycache__")
 	gitIn(t, s.Dir, "commit", "-q", "-m", fmt.Sprintf("cache\n\nSigned-off-by: a <a@x>\nAssisted-by: none:x\n"+
@@ -358,7 +371,7 @@ func TestSubmitCodeSquashesMessyBranches(t *testing.T) {
 
 	// Bob starts from there: several commits, one of them touching the cached file, as running tests would.
 	claim(bob, tasks[2])
-	bs, _ := bob.RepoSync(ctx, "lib", tasks[2])
+	bs := synced(t, ctx, bob, tasks[2])
 	write(bs.Dir, "mul.py", "def mul(a, b):\n    return a * b\n")
 	gitIn(t, bs.Dir, "add", "mul.py")
 	gitIn(t, bs.Dir, "commit", "-q", "-m", "wip")
@@ -369,7 +382,7 @@ func TestSubmitCodeSquashesMessyBranches(t *testing.T) {
 
 	// Meanwhile Alice removes the committed build output.
 	claim(alice, tasks[3])
-	s, _ = alice.RepoSync(ctx, "lib", tasks[3])
+	s = synced(t, ctx, alice, tasks[3])
 	gitIn(t, s.Dir, "rm", "-rq", "__pycache__")
 	write(s.Dir, ".gitignore", "__pycache__/\n")
 	if _, err := alice.SubmitCode(ctx, tasks[3], "drop build output"); err != nil {
@@ -393,8 +406,8 @@ func TestSubmitCodeSquashesMessyBranches(t *testing.T) {
 	// A real conflict: both change add.py's body. The error names the file and the fix it suggests works.
 	claim(alice, tasks[4])
 	claim(bob, tasks[5])
-	s, _ = alice.RepoSync(ctx, "lib", tasks[4])
-	bs, _ = bob.RepoSync(ctx, "lib", tasks[5])
+	s = synced(t, ctx, alice, tasks[4])
+	bs = synced(t, ctx, bob, tasks[5])
 	write(s.Dir, "add.py", "def add(a, b):\n    return b + a\n")
 	write(bs.Dir, "add.py", "def add(a, b):\n    return sum((a, b))\n")
 	if _, err := alice.SubmitCode(ctx, tasks[4], "commute"); err != nil {

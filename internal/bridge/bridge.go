@@ -437,8 +437,11 @@ func clip(s string, n int) string {
 
 // Follow keeps the replica current until ctx ends: server-sent events for new sizes, then fetch and replay.
 func (b *Bridge) Follow(ctx context.Context) {
-	go b.checkpoints(ctx)
-	go b.relayLoop(ctx)
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() { defer wg.Done(); b.checkpoints(ctx) }()
+	go func() { defer wg.Done(); b.relayLoop(ctx) }()
+	defer wg.Wait() // return only once nothing this started can still write to the bridge's folder
 	backoff := time.Second
 	for ctx.Err() == nil {
 		err := b.followOnce(ctx)
@@ -571,25 +574,33 @@ func (b *Bridge) witnessRuleLocked() (vkeys []string, quorum int) {
 }
 
 func (b *Bridge) CheckCheckpoint(ctx context.Context) error {
-	resp, err := b.get(ctx, "/checkpoint")
+	// The host's address and keys are read together: an exit changes them, and a checkpoint is checked against the
+	// keys of the host it came from.
+	b.mu.Lock()
+	base, hostVKey := b.cfg.SwarmURL, b.cfg.HostVKey
+	witnesses, quorum := b.witnessRuleLocked()
+	b.mu.Unlock()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/checkpoint", nil)
+	if err != nil {
+		return err
+	}
+	b.authed(req)
+	resp, err := b.client.Do(req)
 	if err != nil {
 		return err
 	}
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
 	resp.Body.Close()
-	b.mu.Lock()
-	witnesses, quorum := b.witnessRuleLocked()
-	hostVKey := b.cfg.HostVKey
-	b.mu.Unlock()
 	cp, err := tlog.ParseCheckpoint(raw, hostVKey, witnesses...)
-	if err != nil {
-		b.mu.Lock()
-		b.alarm("checkpoint doesn't verify: " + err.Error())
-		b.mu.Unlock()
-		return err
-	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.cfg.SwarmURL != base {
+		return nil // an exit moved this bridge to another host meanwhile
+	}
+	if err != nil {
+		b.alarm("checkpoint doesn't verify: " + err.Error())
+		return err
+	}
 	b.hostSize = max(b.hostSize, cp.Size)
 	if cp.Size > int64(len(b.leaves)) {
 		return nil // we'll catch up first
