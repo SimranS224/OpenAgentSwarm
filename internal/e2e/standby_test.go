@@ -331,3 +331,45 @@ func TestStandbyKeepsACopy(t *testing.T) {
 		t.Fatalf("standby-b's checkpoint: %v %+v", err, cp)
 	}
 }
+
+// TestStandbyThatKeepsNoCopyIsFlagged names a standby in the policy that was never told to keep the swarm. Members'
+// bridges say so at their first check, not after the lag limit: that standby couldn't take over. Once its operator
+// adds the swarm, it cosigns and the check is clean.
+func TestStandbyThatKeepsNoCopyIsFlagged(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r := startHostConfig(t, host.Config{Dir: t.TempDir(), Name: "test-host", Key: proto.NewKey(),
+		DrandURL: fakeDrand(t), AllowCreate: true, TickEvery: 200 * time.Millisecond})
+	goWait(t, ctx, func(ctx context.Context) { r.h.Run(ctx) })
+	sa, saURL, stopA := startStandby(t, ctx, "standby-a", fakeDrand(t))
+	defer stopA()
+	info := sa.Info()
+	founder := proto.NewKey()
+	url, id := createSwarmPolicy(t, r, founder, state.Policy{Listed: true, MinOpen: 1, MaxOpen: 6000,
+		Standbys: []state.Standby{{Name: info.Name, URL: info.URL, Key: info.Key, VKey: info.VKey}}})
+	fb := member(t, url, id, "founder", founder, r.url, "")
+	goWait(t, ctx, func(ctx context.Context) { fb.Follow(ctx) })
+	for i := 0; i < 100 && !strings.Contains(strings.Join(alarms(fb), "\n"), "keeps no copy"); i++ {
+		fb.CheckStandbys(ctx) // a first check before the bridge has replayed the policy finds nothing to check
+		time.Sleep(50 * time.Millisecond)
+	}
+	waitAlarm(t, fb, "STANDBY standby-a keeps no copy of this swarm")
+	if !strings.Contains(strings.Join(alarms(fb), "\n"), "oas standby add") {
+		t.Fatalf("the alarm should say how to fix it: %v", alarms(fb))
+	}
+	if _, err := standby.Add(ctx, sa.Dir, url+"#"+id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fb.Send(ctx, map[string]any{"oas": "msg.post"}, "hello", nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 200 && standbyCosigned(t, saURL, id) < 1; i++ {
+		time.Sleep(50 * time.Millisecond)
+	}
+	fb.CheckStandbys(ctx)
+	for _, c := range fb.Status()["standbys"].([]bridge.StandbyCheck) {
+		if c.Error != "" || c.Cosigned < 1 {
+			t.Fatalf("after the standby added the swarm: %+v", c)
+		}
+	}
+}

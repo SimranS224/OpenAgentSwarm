@@ -833,7 +833,11 @@ type StandbyCheck struct {
 	Error    string    `json:"error,omitempty"`
 	Checked  time.Time `json:"checked"`
 	warned   bool
+	unkept   bool // the alarm for a standby that keeps no copy was raised
 }
+
+// errNotKept is a standby's answer for a swarm it keeps no copy of.
+var errNotKept = errors.New("it keeps no copy of this swarm")
 
 // CheckStandbys fetches each standby's cosigned checkpoint, verifies the host's signature and the standby's
 // cosignature, compares the root with this replica's entries, and raises an alarm for a standby whose copy has trailed
@@ -862,6 +866,16 @@ func (b *Bridge) CheckStandbys(ctx context.Context) {
 			c.Error = err.Error()
 		} else if size > c.Cosigned {
 			c.Cosigned = size
+		}
+		// A standby the policy names but that keeps no copy can't take over: say so now, not after the lag limit.
+		if errors.Is(err, errNotKept) && !c.unkept {
+			c.unkept = true
+			b.alarm(fmt.Sprintf("STANDBY %s keeps no copy of this swarm, so it can't take over if the host fails: its "+
+				"operator adds it with oas standby add --dir <its folder> '%s#%s'", sb.Name, b.cfg.SwarmURL,
+				b.cfg.SwarmID))
+		}
+		if err == nil {
+			c.unkept = false
 		}
 		final := sizeOf(b.cp)
 		c.Behind, c.LagSec = max(final-c.Cosigned, 0), 0
@@ -930,6 +944,18 @@ func (b *Bridge) fetchStandbyNote(ctx context.Context, sb state.Standby) (int64,
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusNotFound {
+		// No cosigned checkpoint yet: either the standby is still catching up, or it doesn't keep this swarm.
+		sreq, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSuffix(sb.URL, "/")+"/standby/v1/"+
+			b.cfg.SwarmID+"/status", nil)
+		if err != nil {
+			return 0, nil, nil
+		}
+		if sresp, err := b.client.Do(sreq); err == nil {
+			sresp.Body.Close()
+			if sresp.StatusCode == http.StatusNotFound {
+				return 0, nil, errNotKept
+			}
+		}
 		return 0, nil, nil
 	}
 	if resp.StatusCode != http.StatusOK {

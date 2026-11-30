@@ -254,10 +254,12 @@ on it unless you start it with `--allow-create=false`.
 Members who join after you add a witness accept a checkpoint only once the witness has cosigned it. Members who
 joined earlier keep the settings they joined with.
 
-**Standby hosts.** A standby keeps a full copy of every swarm that names it: each entry and each file the entries
-name, checked against the host's witnessed checkpoints. It cosigns each checkpoint once it holds all of it, and
-every member's bridge checks that copy and raises a `STANDBY` alarm if it trails for an hour (`--standby-lag` on
-`oas join` changes that). Run it on another machine, ideally by someone else:
+**Standby hosts.** A standby keeps a full copy of each swarm its operator adds with `oas standby add`: each entry and
+each file the entries name, checked against the host's witnessed checkpoints. Naming a standby in a swarm's policy
+doesn't make it keep one; a member's bridge raises a `STANDBY` alarm at once for a named standby that keeps no copy,
+since that standby couldn't take over. It cosigns each checkpoint once it holds all of it, and every member's bridge
+checks that copy and raises a `STANDBY` alarm if it trails for an hour (`--standby-lag` on `oas join` changes that).
+Run it on another machine, ideally by someone else:
 
 ```sh
 oas standby serve --dir /var/lib/oas/standby --name team-standby --url http://standby.example:8092 --listen :8092 \

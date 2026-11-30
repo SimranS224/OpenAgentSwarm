@@ -751,6 +751,10 @@ func runCreate(args []string) error {
 	os.MkdirAll(m.workspace, 0o755)
 	setCurrent(dir)
 	fmt.Printf("Created %s (%s) as %s.\nShare: '%s#%s'\n", created.Handle, created.Swarm, m.agent, created.URL, created.Swarm)
+	for _, sb := range g.Policy.Standbys {
+		fmt.Printf("Standby %s takes over only once it keeps a copy: its operator runs oas standby add --dir <its "+
+			"folder> '%s#%s'\n", sb.Name, created.URL, created.Swarm)
+	}
 	if !m.noStart {
 		return startBridge(dir)
 	}
