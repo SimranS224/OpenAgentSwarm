@@ -40,6 +40,7 @@ func testSwarm(t *testing.T, name string) string {
 		DrandURL: drand.URL, AllowCreate: true, DisableTicks: true}); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { waitFirstTicks(srv.URL, h.Dir()) })
 	_, founder, _ := ed25519.GenerateKey(nil)
 	g := state.Genesis{Kind: "swarm.genesis", Name: name, Goal: "Collect sourced facts about otters",
 		Join: state.Join{Mode: "open"}, HostKey: h.HostKey(), Policy: state.Policy{Listed: true}, Rules: state.RulesVersion}
@@ -60,6 +61,29 @@ func testSwarm(t *testing.T, name string) string {
 	var out struct{ Swarm, URL string }
 	json.Unmarshal(raw, &out)
 	return out.URL + "#" + out.Swarm
+}
+
+// waitFirstTicks waits, up to 10 s, until every swarm on the test host at base has its first tick, which the host
+// writes in the background once it has created a swarm, so the test's folder isn't removed under that write.
+func waitFirstTicks(base, dir string) {
+	names, _ := os.ReadDir(filepath.Join(dir, "swarms"))
+	deadline := time.Now().Add(10 * time.Second)
+	for _, n := range names {
+		if strings.HasPrefix(n.Name(), ".") {
+			continue
+		}
+		for time.Now().Before(deadline) {
+			var s struct{ Entries int64 }
+			if resp, err := http.Get(base + "/s/" + n.Name() + "/summary"); err == nil {
+				json.NewDecoder(resp.Body).Decode(&s)
+				resp.Body.Close()
+				if s.Entries >= 2 {
+					break
+				}
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
 }
 
 // captureStdout runs f and returns what it printed.
