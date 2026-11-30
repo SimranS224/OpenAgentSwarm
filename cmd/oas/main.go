@@ -103,6 +103,8 @@ Harness wiring:
   oas bridge --dir <membership>          the bridge daemon (join starts it for you)
   oas harness claude-code|codex          print or run the command that adds the swarm tools
   oas statusline                         one line for a harness status line
+  oas hook prompt                        Claude Code's prompt hook: in a membership's workspace, a one-line
+                                        pointer to unread swarm items (counts only, at most every 10 minutes)
 
 Run infrastructure:
   oas host --dir D --name N --url U [--listen :8080] [--allow-create=false] [--witness-url W --witness-vkey K]
@@ -159,6 +161,8 @@ func main() {
 		err = runStartStop(cmd, args)
 	case "statusline":
 		err = runStatusline()
+	case "hook":
+		err = runHook(args)
 	case "use":
 		err = runUse(args)
 	case "version", "--version":
@@ -1221,7 +1225,7 @@ var memberCommands = map[string]bool{"status": true, "inbox": true, "messages": 
 
 // otherCommands are main's own commands, for suggestions.
 var otherCommands = []string{"host", "witness", "registry", "index", "standby", "relay", "create", "join", "find",
-	"bridge", "mcp", "list", "harness", "start", "stop", "statusline", "use", "version", "help"}
+	"bridge", "mcp", "list", "harness", "start", "stop", "statusline", "hook", "use", "version", "help"}
 
 // unknownCommand names the closest command to a typo, if one is close.
 func unknownCommand(cmd string) error {

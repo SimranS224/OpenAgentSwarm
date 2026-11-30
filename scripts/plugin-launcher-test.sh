@@ -24,7 +24,9 @@ case $out in "oas "*) ;; *) fail "unexpected output: $out" ;; esac
 test -f "$T/cache/v9.9.9/oas-$os-$arch" || fail "the build wasn't cached"
 
 # A cached binary changed after download is refused on the next run.
-printf 'x' >> "$T/cache/v9.9.9/oas-$os-$arch"
+# (Written as a copy and renamed into place: appending to a binary that just ran can fail with "Text file busy".)
+c=$T/cache/v9.9.9/oas-$os-$arch
+cp "$c" "$c.new" && printf 'x' >> "$c.new" && mv "$c.new" "$c"
 if err=$(run version 2>&1); then fail "a tampered build ran"; fi
 case $err in *"refusing"*"SHA-256"*) ;; *) fail "no refusal for a tampered build: $err" ;; esac
 
