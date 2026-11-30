@@ -5,7 +5,7 @@
 package relay
 
 import (
-	"bufio"
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"encoding/hex"
@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/earakely-scale/OpenAgentSwarm/internal/drand"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/durable"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/tlog"
 )
@@ -92,6 +93,7 @@ type mailbox struct {
 	entries []Entry
 	ids     map[string]int64
 	rate    map[string][]time.Time
+	size    int64 // the length of the file's whole entries; a write that fails is cut back to it
 }
 
 // Open opens (or starts) a relay in dir, named name, reading rounds from the drand URL.
@@ -112,7 +114,7 @@ func Open(dir, name, drandURL string) (*Relay, error) {
 		}
 	} else if name == "" {
 		return nil, errors.New("name the relay with --name")
-	} else if err := os.WriteFile(saved, []byte(name+"\n"), 0o600); err != nil {
+	} else if err := durable.WriteFile(saved, []byte(name+"\n"), 0o600); err != nil {
 		return nil, err
 	}
 	signer, err := tlog.NewSigner(name, key)
@@ -133,23 +135,35 @@ func (r *Relay) box(swarm string) (*mailbox, error) {
 		return b, nil
 	}
 	b := &mailbox{ids: map[string]int64{}, rate: map[string][]time.Time{}}
-	if f, err := os.Open(filepath.Join(r.dir, "swarms", swarm+".jsonl")); err == nil {
-		sc := bufio.NewScanner(f)
-		sc.Buffer(make([]byte, 1<<20), 1<<22)
-		for sc.Scan() {
-			var e Entry
-			if json.Unmarshal(sc.Bytes(), &e) != nil || e.Index != int64(len(b.entries)) {
-				break
+	path := filepath.Join(r.dir, "swarms", swarm+".jsonl")
+	raw, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	for rest := raw; len(rest) > 0; {
+		line, after, whole := bytes.Cut(rest, []byte("\n"))
+		var e Entry
+		var m proto.Message
+		ok := whole && json.Unmarshal(line, &e) == nil && e.Index == int64(len(b.entries)) &&
+			json.Unmarshal(e.Message, &m) == nil
+		if !ok {
+			if whole {
+				// Not a write cut short: a whole entry is damaged. Serving what follows renumbered would reuse indexes
+				// the relay gave receipts for, so it serves nothing of this mailbox.
+				return nil, fmt.Errorf("mailbox %s is damaged at entry %d", swarm, len(b.entries))
 			}
-			var m proto.Message
-			if json.Unmarshal(e.Message, &m) != nil {
-				break
+			// The last entry's write was cut short; it was never acknowledged. Cut it off, so the next entry starts
+			// on a line of its own.
+			if err := os.Truncate(path, b.size); err != nil {
+				return nil, err
 			}
-			id, _, _ := proto.ID(m)
-			b.ids[id] = e.Index
-			b.entries = append(b.entries, e)
+			break
 		}
-		f.Close()
+		id, _, _ := proto.ID(m)
+		b.ids[id] = e.Index
+		b.entries = append(b.entries, e)
+		b.size += int64(len(line)) + 1
+		rest = after
 	}
 	r.boxes[swarm] = b
 	return b, nil
@@ -204,21 +218,39 @@ func (r *Relay) Post(ctx context.Context, swarm string, m proto.Message) (Entry,
 	}
 	e := Entry{Index: idx, Message: canonical, Receipt: string(receipt)}
 	line, _ := json.Marshal(e)
-	f, err := os.OpenFile(filepath.Join(r.dir, "swarms", swarm+".jsonl"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
-	if err != nil {
+	line = append(line, '\n')
+	if err := b.append(filepath.Join(r.dir, "swarms", swarm+".jsonl"), line); err != nil {
 		return Entry{}, err
-	}
-	_, werr := f.Write(append(line, '\n'))
-	if serr := f.Sync(); werr == nil {
-		werr = serr
-	}
-	f.Close()
-	if werr != nil {
-		return Entry{}, werr
 	}
 	b.ids[id] = idx
 	b.entries = append(b.entries, e)
 	return e, nil
+}
+
+// append writes one entry's line and syncs it. A write that fails (a full disk) is cut back off, so the next entry
+// doesn't land behind a partial line and the receipt's index is never given twice.
+func (b *mailbox) append(path string, line []byte) error {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if b.size == 0 {
+		// A new mailbox: its file must survive a power cut like the entries synced into it.
+		if err := durable.SyncDir(filepath.Dir(path)); err != nil {
+			return err
+		}
+	}
+	_, err = f.WriteAt(line, b.size)
+	if err == nil {
+		err = f.Sync()
+	}
+	if err != nil {
+		f.Truncate(b.size)
+		return err
+	}
+	b.size += int64(len(line))
+	return nil
 }
 
 // Entries returns up to limit entries of a swarm's mailbox from index from.
@@ -286,7 +318,7 @@ func loadKey(dir string) (ed25519.PrivateKey, error) {
 		return ed25519.NewKeyFromSeed(seed), nil
 	}
 	key := proto.NewKey()
-	if err := os.WriteFile(path, []byte(hex.EncodeToString(key.Seed())), 0o600); err != nil {
+	if err := durable.WriteFile(path, []byte(hex.EncodeToString(key.Seed())), 0o600); err != nil {
 		return nil, err
 	}
 	return key, nil
