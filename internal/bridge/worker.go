@@ -326,8 +326,8 @@ func (b *Bridge) actionable() (ok bool, why string, offer string) {
 		return true, "review " + review, ""
 	}
 	for _, p := range b.st.Proposals {
-		if p.Status != "open" || b.cfg.VoteMode(p.Type) != "auto" {
-			continue // a vote its person decides, or one the agent sits out, doesn't wake the agent
+		if !p.TakesVotes() || b.cfg.VoteMode(p.Type) != "auto" {
+			continue // a vote its person decides, one the agent sits out, or a lazy proposal doesn't wake the agent
 		}
 		if _, voted := p.Votes[me]; voted {
 			continue

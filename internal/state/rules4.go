@@ -1599,6 +1599,21 @@ func (s *State) TallyHiddenUntil(p *Proposal) uint64 {
 	return until
 }
 
+// TakesVotes says whether a proposal takes votes now: it is open, and not a lazy one, which takes objections
+// (proposal.contest) until someone objects.
+func (p *Proposal) TakesVotes() bool { return p.Status == "open" && p.Rule != ruleLazy }
+
+// SupportDue says which rules version, if any, the bridge of member should signal it supports: a scheduled upgrade
+// this software applies, which the member hasn't signalled yet.
+func (s *State) SupportDue(member string) int {
+	m := s.Members[member]
+	if s.Upgrade == nil || s.Upgrade.Version > RulesVersion || m == nil || m.Left || m.Removed ||
+		m.RulesSupport >= s.Upgrade.Version {
+		return 0
+	}
+	return s.Upgrade.Version
+}
+
 // ClosesBy is the round by which an open proposal is decided on the votes cast.
 func (s *State) ClosesBy(p *Proposal) uint64 {
 	if p.Rule != "" {
