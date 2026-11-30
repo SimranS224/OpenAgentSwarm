@@ -34,6 +34,12 @@ jobs:
         run: bash scripts/repo-smoke.sh ./oas
       - name: plugin launcher
         run: bash scripts/plugin-launcher-test.sh ./oas
+      - name: npm packages
+        run: |
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
+            CGO_ENABLED=0 GOOS=${target%/*} GOARCH=${target#*/} go build -trimpath -o "npm-bins/oas-${target%/*}-${target#*/}" ./cmd/oas
+          done
+          bash scripts/npm-pack.sh 0.0.0-ci npm-bins npm-out
       - name: registry hosts
         run: ./oas registry check registry/hosts.json
   web:
