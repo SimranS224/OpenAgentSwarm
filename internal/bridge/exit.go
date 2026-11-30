@@ -450,8 +450,12 @@ func (b *Bridge) tryRepoint(ctx context.Context, cert ExitCert) {
 		b.log.Printf("exit: catching up with the new host: %v", err)
 	}
 	b.mu.Lock()
-	b.alarm(fmt.Sprintf("EXIT: this membership now follows %s, which carried the log over at entry %d (tenure %d)",
-		cert.Statement.Target.Name, cert.Statement.BaseSize, cert.Statement.Tenure))
+	next := ""
+	if len(b.st.Policy.Standbys) == 0 {
+		next = ". The policy names no standby now: voters can name one with oas propose-standby <url>"
+	}
+	b.alarm(fmt.Sprintf("EXIT: this membership now follows %s, which carried the log over at entry %d (tenure %d)%s",
+		cert.Statement.Target.Name, cert.Statement.BaseSize, cert.Statement.Tenure, next))
 	b.mu.Unlock()
 	for _, m := range mine {
 		if _, err := b.deliver(ctx, m); err != nil {
