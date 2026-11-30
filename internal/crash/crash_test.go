@@ -8,7 +8,8 @@
 //	go test -tags crash -run TestCrash -v ./internal/crash/
 //
 // OAS_CRASH_KILLS sets the number of kills (default 200), OAS_CRASH_SEED the random seed, OAS_BIN a prebuilt binary,
-// and OAS_CRASH_TMPFS a small tmpfs for TestDiskFull, which fills it while the swarm runs.
+// OAS_CRASH_KEEP_GOING=1 keeps killing after a check fails, and OAS_CRASH_TMPFS a small tmpfs for TestDiskFull, which
+// fills it OAS_CRASH_FULL_ROUNDS times (default 3) while the swarm runs.
 package crash
 
 import (
