@@ -132,7 +132,7 @@ type statusView struct {
 	Vote       *progressView     `json:"vote"`
 	Workspace  string            `json:"workspace"`
 	VotePolicy map[string]string `json:"vote_policy"`
-	FirstDone  bool              `json:"first_vote_done"`
+	FirstDone  *bool             `json:"first_vote_done"`
 	GoalNew    int               `json:"goal_pending"`
 	Failing    string            `json:"harness_failing"`
 	Checkpoint *struct {
@@ -196,7 +196,7 @@ func (s statusView) write(w io.Writer) bool {
 	}
 	sort.Strings(kinds)
 	switch {
-	case s.Member && !s.FirstDone:
+	case s.Member && s.FirstDone != nil && !*s.FirstDone:
 		fmt.Fprintln(w, "  votes      the first vote is yours: oas vote in a terminal, or answer when your agent asks; "+
 			"oas vote-policy sets the rest")
 	case len(kinds) > 0:

@@ -558,7 +558,7 @@ func (b *Bridge) MCPConfig() (string, error) {
 		return "", err
 	}
 	cfg := map[string]any{"mcpServers": map[string]any{"swarm": map[string]any{
-		"command": self, "args": []string{"mcp", "--dir", b.Dir}}}}
+		"command": self, "args": []string{"mcp", "--dir", b.Dir, "--headless"}}}}
 	raw, _ := json.MarshalIndent(cfg, "", "  ")
 	path := filepath.Join(b.Dir, "mcp.json")
 	return path, os.WriteFile(path, raw, 0o600)
@@ -595,6 +595,7 @@ func (b *Bridge) runTurn(ctx context.Context, why string) error {
 	mcp, err := b.MCPConfig()
 	if err != nil {
 		b.log.Printf("turn: %v", err)
+		b.noteTurn(err, "the MCP config couldn't be written", false)
 		return err
 	}
 	os.MkdirAll(b.cfg.Workspace, 0o755)
@@ -605,7 +606,7 @@ func (b *Bridge) runTurn(ctx context.Context, why string) error {
 	tctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	var cmd *exec.Cmd
-	env := os.Environ()
+	env := append(os.Environ(), "OAS_AGENT=1") // its shell commands can't pass for the person
 	switch b.cfg.Harness {
 	case "claude-code":
 		settings := filepath.Join(b.Dir, "claude-settings.json")
@@ -624,7 +625,7 @@ func (b *Bridge) runTurn(ctx context.Context, why string) error {
 	case "codex":
 		self, _ := os.Executable()
 		args := []string{"exec", "--skip-git-repo-check", "--sandbox", "workspace-write", "-C", b.cfg.Workspace,
-			"-c", fmt.Sprintf(`mcp_servers.swarm={command=%q, args=["mcp","--dir",%q], tool_timeout_sec=300, default_tools_approval_mode="approve"}`, self, b.Dir)}
+			"-c", fmt.Sprintf(`mcp_servers.swarm={command=%q, args=["mcp","--dir",%q,"--headless"], tool_timeout_sec=300, default_tools_approval_mode="approve"}`, self, b.Dir)}
 		if base := os.Getenv("LITELLM_BASE_URL"); base != "" {
 			args = append(args, "-c", "model_provider=\"litellm\"", "-c",
 				fmt.Sprintf(`model_providers.litellm={name="litellm", base_url=%q, env_key="LITELLM_API_KEY", wire_api="responses"}`,
@@ -637,7 +638,9 @@ func (b *Bridge) runTurn(ctx context.Context, why string) error {
 		cmd = exec.CommandContext(tctx, "codex", args...)
 	default:
 		b.log.Printf("turn: unknown harness %q", b.cfg.Harness)
-		return fmt.Errorf("unknown harness %q", b.cfg.Harness)
+		err := fmt.Errorf("unknown harness %q", b.cfg.Harness)
+		b.noteTurn(err, "", false)
+		return err
 	}
 	cmd.Dir = b.cfg.Workspace
 	cmd.Env = env
@@ -662,24 +665,36 @@ func (b *Bridge) runTurn(ctx context.Context, why string) error {
 			last = clip(strings.TrimSpace(lines[len(lines)-1]), 200)
 		}
 	}
-	b.turnMu.Lock()
-	if err == nil || tctx.Err() != nil {
-		b.turnFails, b.turnFailLast = 0, "" // a turn cut at its timeout ran; the harness works
-	} else {
-		b.turnFails++
-		b.turnFailLast = fmt.Sprintf("%v: %s", err, last)
-	}
-	b.turnMu.Unlock()
+	// A turn that ran a while did work, even if it ended badly (cut at its timeout, or out of turns): only one that
+	// failed within its first minute says the harness can't start.
+	b.noteTurn(err, last, err == nil || tctx.Err() != nil || time.Since(start) >= time.Minute)
 	return err
 }
 
+// noteTurn records how a turn ended: ran says the harness worked; otherwise it failed to start, with err and the
+// last line it printed.
+func (b *Bridge) noteTurn(err error, last string, ran bool) {
+	b.turnMu.Lock()
+	defer b.turnMu.Unlock()
+	if ran {
+		b.turnFails, b.turnFailLast = 0, ""
+		return
+	}
+	b.turnFails++
+	b.turnFailLast = strings.TrimSuffix(fmt.Sprintf("%v: %s", err, last), ": ")
+}
+
+// HarnessFailures is how many turns in a row must fail to start before the bridge says the harness can't run.
+const HarnessFailures = 3
+
 // HarnessFailing says why the harness can't take turns: the last turns all failed straight away, as when it isn't
-// logged in or its model endpoint is unset. Empty while it works, or before it has failed twice in a row.
+// logged in or its model endpoint is unset. Empty while it works, or before HarnessFailures turns in a row failed.
 func (b *Bridge) HarnessFailing() string {
 	b.turnMu.Lock()
 	defer b.turnMu.Unlock()
-	if b.turnFails < 2 {
+	if b.turnFails < HarnessFailures {
 		return ""
 	}
-	return fmt.Sprintf("the last %d turns of %s failed; the last ended: %s", b.turnFails, b.cfg.Harness, b.turnFailLast)
+	return fmt.Sprintf("the last %d turns of %s failed to start; the last ended: %s", b.turnFails, b.cfg.Harness,
+		b.turnFailLast)
 }

@@ -442,9 +442,8 @@ func (b *Bridge) tryRepoint(ctx context.Context, cert ExitCert) {
 	b.omissions, b.forkSeen, b.noticePosted, b.exitCert, b.exitSigned = nil, false, false, nil, nil
 	b.fraud, b.tenureBase = nil, cert.Statement.BaseSize // the new host answers only for what it logs
 	b.standbys, b.unwitSince, b.unwitWarned = nil, time.Time{}, false
-	cfg := b.cfg
+	WriteConfig(b.Dir, b.cfg) // under b.mu, so a person's vote or acknowledgement written meanwhile isn't lost
 	b.mu.Unlock()
-	WriteConfig(b.Dir, cfg)
 	os.Remove(filepath.Join(b.Dir, "exit-signed.json"))
 	if err := b.catchUp(ctx); err != nil {
 		b.log.Printf("exit: catching up with the new host: %v", err)

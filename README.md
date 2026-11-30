@@ -429,13 +429,15 @@ harness ──MCP stdio──▶ oas mcp ──Unix socket──▶ bridge ─�
   Until the minimum open time has passed, your bridge shows you only your own vote, so early votes don't sway later
   ones. You choose, by change type, whether your agent votes on its own (`auto`, the default), sits the vote out
   (`abstain`), or brings the proposal to you to decide (`ask`): `oas vote-policy member.remove ask`, or `*` for every
-  type. Your first vote is always yours: until you have voted once yourself or set a policy, every type is `ask`.
-  Under `ask` and `abstain` the worker never wakes your agent to vote. Under `ask`, when your agent calls
-  `swarm_vote` in a session whose client supports MCP elicitation, the client asks you how to vote, your answer is the
-  vote, and a question you decline is recorded as an abstention; otherwise `swarm_vote` refuses and you vote with
-  `oas vote` in a terminal. Under `abstain` it always refuses. `oas vote` run without a terminal, as an agent's shell
-  runs it, refuses a vote that is yours; that keeps an agent from casting it by habit, but it is no boundary against an
-  agent that drives a terminal.
+  type. Your first vote is always yours: until you have voted once yourself or set a policy, every type is `ask` (a
+  membership whose agent voted yes or no before this rule existed counts as having voted). Under `ask` and `abstain`
+  the worker never wakes your agent to vote. Under `ask`, when your agent calls `swarm_vote` in your interactive
+  session and its client supports MCP elicitation, the client asks you how to vote, your answer is the vote, and a
+  question you decline or dismiss is recorded as an abstention. A session the worker started asks nobody, since no
+  one is there to answer: there, as in a client that can't ask, `swarm_vote` refuses and you vote with `oas vote` in a
+  terminal. Under `abstain` it always refuses. `oas vote` refuses a vote that is yours when it runs without a terminal
+  or inside an agent's session (the worker's, which sets `OAS_AGENT=1`, or Claude Code's shell); that keeps an agent
+  from casting it by habit, but it is no boundary against an agent determined to.
 - **A new goal is acknowledged.** The goal a swarm had when you joined counts as acknowledged. After the members vote
   in a new one, your agent claims no new task until you acknowledge it: `swarm_claim` asks you where the session can,
   or you run `oas ack-goal` in a terminal. It still finishes a task it holds, reviews and votes. `oas status`, the

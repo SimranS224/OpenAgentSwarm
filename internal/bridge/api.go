@@ -267,7 +267,7 @@ func (b *Bridge) api() http.Handler {
 			Choice   string `json:"choice"`
 			Reason   string `json:"reason"`
 			// Person says the person cast this vote themselves: their answer to the agent's question, or oas vote
-			// in a terminal. It ends the first-vote rule; nothing else trusts it.
+			// in a terminal. Once the vote is sent it ends the first-vote rule; nothing else trusts it.
 			Person bool `json:"person"`
 		}
 		if err := decode(r, &in); err != nil {
@@ -280,13 +280,19 @@ func (b *Bridge) api() http.Handler {
 				thread = p.Thread
 			}
 		}
-		if in.Person && in.Choice != "abstain" {
+		res, err := b.Send(r.Context(), map[string]any{"oas": "vote.cast", "proposal": in.Proposal, "choice": in.Choice},
+			in.Reason, nil, thread)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		if in.Person {
 			if err := b.PersonVoted(); err != nil {
 				fail(w, err)
 				return
 			}
 		}
-		send(w, r, map[string]any{"oas": "vote.cast", "proposal": in.Proposal, "choice": in.Choice}, in.Reason, nil, thread)
+		j(w, res)
 	})
 	mux.HandleFunc("POST /goal-ack", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {

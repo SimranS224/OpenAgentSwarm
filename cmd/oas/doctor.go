@@ -104,9 +104,9 @@ func runDoctor(args []string) error {
 			fmt.Println(label)
 			for _, c := range cs {
 				mark := map[string]string{"ok": "ok  ", "warn": "WARN", "fail": "FAIL"}[c.Status]
-				line := fmt.Sprintf("  %s %-9s %s", mark, c.Name, c.Detail)
+				line := fmt.Sprintf("  %s %-9s %s", mark, c.Name, clean(c.Detail))
 				if c.Fix != "" {
-					line += "\n                 → " + c.Fix
+					line += "\n                 → " + clean(c.Fix)
 				}
 				fmt.Println(line)
 			}

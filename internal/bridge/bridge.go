@@ -134,6 +134,21 @@ func (b *Bridge) SetVoteMode(t, mode string) error {
 func (b *Bridge) PersonVoted() error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	return b.personVotedLocked()
+}
+
+// votedYesOrNoLocked reports whether this membership cast a yes or no in the log: a person's own answer, or a vote
+// its agent cast before the first-vote rule (an abstention may be a question left unanswered).
+func (b *Bridge) votedYesOrNoLocked() bool {
+	for _, p := range b.st.Proposals {
+		if c := p.Votes[b.cfg.Agent]; c == "yes" || c == "no" {
+			return true
+		}
+	}
+	return false
+}
+
+func (b *Bridge) personVotedLocked() error {
 	if b.cfg.FirstVoteDone {
 		return nil
 	}
@@ -647,6 +662,7 @@ func (b *Bridge) alarm(s string) {
 // alarmFor raises an alarm about an ongoing condition named key, which resolve marks resolved once the condition
 // ends. Findings (a fork, a rollback, fraud) use alarm and stay open. Call with b.mu held.
 func (b *Bridge) alarmFor(key, s string) {
+	b.resolve(key) // raised again (its check was rebuilt): the newer alarm stands for the condition
 	b.alarm(s)
 	if b.alarmKeys == nil {
 		b.alarmKeys = map[string]int{}
@@ -897,6 +913,12 @@ func (b *Bridge) catchUp(ctx context.Context) error {
 					b.log.Printf("goal: %v", err)
 				}
 			}
+			if !b.cfg.FirstVoteDone && b.votedYesOrNoLocked() {
+				// A membership whose agent voted before the first-vote rule existed keeps voting as it did.
+				if err := b.personVotedLocked(); err != nil && b.log != nil {
+					b.log.Printf("first vote: %v", err)
+				}
+			}
 			b.mu.Unlock()
 			return nil
 		}
@@ -1073,6 +1095,17 @@ var errNotKept = errors.New("it keeps no copy of this swarm")
 func (b *Bridge) CheckStandbys(ctx context.Context) {
 	b.mu.Lock()
 	list := append([]state.Standby(nil), b.st.Policy.Standbys...)
+	named := map[string]bool{}
+	for _, sb := range list {
+		named[sb.Name] = true
+	}
+	for key := range b.alarmKeys {
+		// A standby the policy dropped (it became the host, or voters replaced it) is no longer a condition.
+		kind, name, _ := strings.Cut(key, "\x00")
+		if (kind == "unkept" || kind == "trailing") && !named[name] {
+			b.resolve(key)
+		}
+	}
 	b.mu.Unlock()
 	lagLimit := DefaultStandbyLag
 	if d, err := time.ParseDuration(b.cfg.StandbyLag); err == nil && d > 0 {

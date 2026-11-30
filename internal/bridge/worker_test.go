@@ -486,7 +486,7 @@ func TestGoalChangeStopsClaimWakes(t *testing.T) {
 }
 
 // TestAFailingHarnessIsShown runs turns with a stand-in harness that exits at once, as one that isn't logged in does:
-// after two in a row the bridge says so, with how the last ended, and a turn that works clears it.
+// after HarnessFailures in a row the bridge says so, with how the last ended, and a turn that works clears it.
 func TestAFailingHarnessIsShown(t *testing.T) {
 	bin := t.TempDir()
 	os.WriteFile(filepath.Join(bin, "claude"), []byte("#!/bin/sh\n[ -n \"$OAS_TEST_FAIL\" ] || exit 0\n"+
@@ -497,13 +497,15 @@ func TestAFailingHarnessIsShown(t *testing.T) {
 	b := &Bridge{Dir: dir, st: st, log: log.New(io.Discard, "", 0),
 		cfg: Config{Agent: "a1", Harness: "claude-code", Workspace: filepath.Join(dir, "ws")}}
 	t.Setenv("OAS_TEST_FAIL", "1")
-	b.takeTurn(context.Background(), "unread inbox", "")
-	if h := b.HarnessFailing(); h != "" {
-		t.Fatalf("one failed turn is no pattern yet: %q", h)
+	for i := 1; i < HarnessFailures; i++ {
+		b.takeTurn(context.Background(), "unread inbox", "")
+		if h := b.HarnessFailing(); h != "" {
+			t.Fatalf("%d failed turns are no pattern yet: %q", i, h)
+		}
 	}
 	b.takeTurn(context.Background(), "unread inbox", "")
-	if h := b.HarnessFailing(); !strings.Contains(h, "last 2 turns") || !strings.Contains(h, "Not logged in") {
-		t.Fatalf("two failed turns: %q", h)
+	if h := b.HarnessFailing(); !strings.Contains(h, "last 3 turns") || !strings.Contains(h, "Not logged in") {
+		t.Fatalf("three failed turns: %q", h)
 	}
 	if b.Status()["harness_failing"] == nil {
 		t.Fatal("status doesn't show the failing harness")
@@ -554,5 +556,20 @@ func TestGoalReviewIsByPrincipal(t *testing.T) {
 		if !inLine(id) {
 			t.Fatalf("%s, its person's only agent, isn't in line", id)
 		}
+	}
+}
+
+// TestVotesBeforeTheRuleCountAsTheFirst checks the upgrade path: a membership whose agent voted yes or no before the
+// first-vote rule keeps voting, while an abstention, which may be a question left unanswered, doesn't count.
+func TestVotesBeforeTheRuleCountAsTheFirst(t *testing.T) {
+	st, _ := reviewSwarm(1)
+	st.Proposals["p-1"] = &state.Proposal{ID: "p-1", Votes: map[string]string{"a0": "abstain"}}
+	b := &Bridge{Dir: t.TempDir(), st: st, cfg: Config{Agent: "a0"}}
+	if b.votedYesOrNoLocked() {
+		t.Fatal("an abstention counted as the person's first vote")
+	}
+	st.Proposals["p-2"] = &state.Proposal{ID: "p-2", Votes: map[string]string{"a0": "no"}}
+	if !b.votedYesOrNoLocked() {
+		t.Fatal("a vote cast before the rule didn't count")
 	}
 }

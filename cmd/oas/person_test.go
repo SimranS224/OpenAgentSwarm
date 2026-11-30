@@ -93,3 +93,21 @@ func TestVotesAndGoalsThatAreThePersons(t *testing.T) {
 		t.Fatalf("the goal members wrote reached the terminal unescaped: %q", out.String())
 	}
 }
+
+// TestAnAgentSessionIsNoPerson checks that a command run in an agent's session can't pass for the person, even with a
+// terminal or OAS_PERSON set.
+func TestAnAgentSessionIsNoPerson(t *testing.T) {
+	t.Setenv("OAS_PERSON", "1")
+	t.Setenv("CLAUDECODE", "")
+	t.Setenv("OAS_AGENT", "")
+	if !personAtTerminal() {
+		t.Fatal("OAS_PERSON=1 outside an agent's session should act for the person")
+	}
+	for _, v := range []string{"OAS_AGENT", "CLAUDECODE"} {
+		t.Setenv(v, "1")
+		if personAtTerminal() {
+			t.Fatalf("%s=1: an agent's session passed for the person", v)
+		}
+		t.Setenv(v, "")
+	}
+}

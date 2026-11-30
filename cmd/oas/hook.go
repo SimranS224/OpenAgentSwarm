@@ -49,7 +49,8 @@ func nudge(cwd string, now time.Time) string {
 		Name    string         `json:"name"`
 		Agent   string         `json:"agent"`
 		Unread  int            `json:"unread"`
-		Alarms  []string       `json:"open_alarms"`
+		History []string       `json:"alarms"`
+		Alarms  *[]string      `json:"open_alarms"`
 		Claim   map[string]any `json:"my_claim"`
 		Round   uint64         `json:"round"`
 		MaxOpen uint64         `json:"max_open_rounds"`
@@ -61,8 +62,12 @@ func nudge(cwd string, now time.Time) string {
 	if client.Call(ctx, "/status", nil, &st) != nil {
 		return ""
 	}
+	alarms := st.History // an older bridge gives only the history
+	if st.Alarms != nil {
+		alarms = *st.Alarms
+	}
 	due, soonest := personVotesDue(ctx, client, dir, st.Agent, st.Round, st.MaxOpen)
-	key := fmt.Sprintf("%d %d %d %d", st.Unread, len(st.Alarms), due, st.GoalNew)
+	key := fmt.Sprintf("%d %d %d %d", st.Unread, len(alarms), due, st.GoalNew)
 	mark := filepath.Join(dir, "nudged")
 	var at time.Time
 	if prev, err := os.ReadFile(mark); err == nil {
@@ -73,7 +78,7 @@ func nudge(cwd string, now time.Time) string {
 			return ""
 		}
 	}
-	if st.Unread == 0 && len(st.Alarms) == 0 && due == 0 && st.GoalNew == 0 {
+	if st.Unread == 0 && len(alarms) == 0 && due == 0 && st.GoalNew == 0 {
 		// Read meanwhile: remember that, so the next unread item is news even if the count matches an earlier one.
 		os.WriteFile(mark, []byte(fmt.Sprintf("%d %s\n", at.Unix(), key)), 0o600)
 		return ""
@@ -86,8 +91,8 @@ func nudge(cwd string, now time.Time) string {
 	if st.Unread > 0 {
 		what = append(what, plural(st.Unread, "unread item"))
 	}
-	if len(st.Alarms) > 0 {
-		what = append(what, plural(len(st.Alarms), "integrity alarm"))
+	if len(alarms) > 0 {
+		what = append(what, plural(len(alarms), "integrity alarm"))
 	}
 	if due > 0 {
 		what = append(what, fmt.Sprintf("%s the person keeps for themselves closing within 12 hours (the "+

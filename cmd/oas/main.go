@@ -951,8 +951,10 @@ func runBridge(args []string) error {
 func runMCP(args []string) error {
 	fs := flag.NewFlagSet("mcp", flag.ExitOnError)
 	dir := fs.String("dir", "", "membership folder")
+	headless := fs.Bool("headless", false, "no person is at this session (the worker's): ask nobody anything")
 	fs.Parse(args)
 	fixed := *dir
+	mcpserver.Headless = *headless || os.Getenv("OAS_AGENT") == "1"
 	resolve := func(ctx context.Context) (string, error) {
 		d := fixed
 		if d == "" {
@@ -1067,7 +1069,8 @@ func runStatusline() error {
 			Agent    string         `json:"agent"`
 			Unread   int            `json:"unread"`
 			Tasks    map[string]int `json:"tasks"`
-			Alarms   []string       `json:"open_alarms"`
+			Alarms   []string       `json:"alarms"`
+			Open     *[]string      `json:"open_alarms"`
 			MyClaim  map[string]any `json:"my_claim"`
 			Proposal int            `json:"open_proposals"`
 			GoalNew  int            `json:"goal_pending"`
@@ -1096,8 +1099,12 @@ func runStatusline() error {
 		if st.Failing != "" {
 			line += " · ⚠ agent can't run (oas doctor)"
 		}
-		if len(st.Alarms) > 0 {
-			line += fmt.Sprintf(" · ⚠ %d alarms", len(st.Alarms))
+		open := st.Alarms // an older bridge gives only the history
+		if st.Open != nil {
+			open = *st.Open
+		}
+		if len(open) > 0 {
+			line += fmt.Sprintf(" · ⚠ %d alarms", len(open))
 		}
 		parts = append(parts, line)
 	}
@@ -1421,11 +1428,13 @@ func runMember(cmd string, args []string) error {
 	case "vote-policy":
 		if len(pos) == 0 {
 			var st struct {
-				Policy map[string]string `json:"vote_policy"`
+				Policy    map[string]string `json:"vote_policy"`
+				FirstDone bool              `json:"first_vote_done"`
 			}
 			if err = c.Call(ctx, "/status", nil, &st); err == nil {
-				def := bridge.Config{VotePolicy: st.Policy}.VoteMode("")
-				out, _ = json.Marshal(map[string]any{"vote_policy": st.Policy, "other_types": def})
+				cfg := bridge.Config{VotePolicy: st.Policy, FirstVoteDone: st.FirstDone}
+				out, _ = json.Marshal(map[string]any{"vote_policy": st.Policy, "other_types": cfg.PolicyMode(""),
+					"first_vote_done": st.FirstDone, "now_for_other_types": cfg.VoteMode("")})
 			}
 			break
 		}

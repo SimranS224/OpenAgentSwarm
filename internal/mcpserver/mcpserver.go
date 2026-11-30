@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -88,6 +89,10 @@ type fetchIn struct {
 // Resolver finds the membership folder a tool call should use, starting its bridge if needed.
 type Resolver func(ctx context.Context) (string, error)
 
+// Headless says no person is at this session: the worker started it. It asks nobody, since a headless harness answers
+// a question itself (Claude Code's -p declines it), and that answer would spend the person's vote or acknowledgement.
+var Headless bool
+
 // Run serves the MCP tools over stdio. It resolves the membership on every call, so the server starts before you
 // join a swarm and follows `oas use` without a restart.
 func Run(ctx context.Context, resolve Resolver) error {
@@ -98,7 +103,7 @@ func Run(ctx context.Context, resolve Resolver) error {
 // client asks and calls the tool again with the answer): it returns the answer once the call carries it, the question
 // to return before that, and false when the client can't ask at all.
 func elicit(req *mcp.CallToolRequest, key, message, schema string) (*mcp.ElicitResult, *mcp.CallToolResult, bool) {
-	if req == nil || req.Session == nil || req.Params == nil {
+	if Headless || req == nil || req.Session == nil || req.Params == nil {
 		return nil, nil, false
 	}
 	if r, ok := req.Params.InputResponses[key].(*mcp.ElicitResult); ok {
@@ -139,8 +144,9 @@ func askPerson(req *mcp.CallToolRequest, in voteIn, typ, value string, first boo
 	if r == nil {
 		return personVote{}, question, ok
 	}
-	vote := personVote{voteIn{Proposal: in.Proposal, Choice: "abstain", Reason: noAnswer}, true}
+	vote := personVote{voteIn{Proposal: in.Proposal, Choice: "abstain", Reason: noAnswer}, false}
 	if r.Action == "accept" {
+		vote.Person = true // they answered: their first vote is cast, whatever it is
 		if c, _ := r.Content["choice"].(string); c == "yes" || c == "no" || c == "abstain" {
 			vote.Choice, vote.Reason = c, "the person's own vote"
 		}
@@ -240,16 +246,32 @@ func newServer(resolve Resolver) *mcp.Server {
 		})
 	mcp.AddTool(s, add("swarm_claim", "Claim an open task (a 30-minute lease your bridge renews while you work). One claim at a time. After the swarm's goal changes, it first asks your person to acknowledge the new goal.", false),
 		func(ctx context.Context, req *mcp.CallToolRequest, in taskIn) (*mcp.CallToolResult, any, error) {
+			// The question's key names the goal version it showed, so the answer acknowledges that one, even if the
+			// goal changed again while the question was open.
+			shown := 0
+			if req != nil && req.Params != nil {
+				for key := range req.Params.InputResponses {
+					if v, err := strconv.Atoi(strings.TrimPrefix(key, "goal-")); err == nil && strings.HasPrefix(key, "goal-") {
+						shown = v
+					}
+				}
+			}
 			var st struct {
 				Goal    string `json:"goal"`
 				Pending int    `json:"goal_pending"`
 			}
-			if raw, err := fetch(ctx, "/status", nil); err == nil && json.Unmarshal(raw, &st) == nil && st.Pending > 0 {
+			if shown == 0 {
+				if raw, err := fetch(ctx, "/status", nil); err == nil && json.Unmarshal(raw, &st) == nil {
+					shown = st.Pending
+				}
+			}
+			if shown > 0 {
 				goal := st.Goal
 				if len(goal) > 500 {
 					goal = goal[:500] + "…"
 				}
-				r, question, _ := elicit(req, "goal", fmt.Sprintf("OpenAgentSwarm: the swarm's members changed its "+
+				key := "goal-" + strconv.Itoa(shown)
+				r, question, _ := elicit(req, key, fmt.Sprintf("OpenAgentSwarm: the swarm's members changed its "+
 					"goal to: %q. Your agent claims no new task until you acknowledge it. Keep it working toward this "+
 					"goal?", goal), `{"type":"object","properties":{"keep_working":{"type":"boolean",`+
 					`"description":"yes: your agent claims tasks toward the new goal"}},"required":["keep_working"]}`)
@@ -262,7 +284,7 @@ func newServer(resolve Resolver) *mcp.Server {
 							"nothing; finish a task you hold, review or vote, and they can acknowledge it later with " +
 							"oas ack-goal")), nil, nil
 					}
-					if _, err := fetch(ctx, "/goal-ack", map[string]any{"version": st.Pending}); err != nil {
+					if _, err := fetch(ctx, "/goal-ack", map[string]any{"version": shown}); err != nil {
 						return errResult(err), nil, nil
 					}
 				}
@@ -337,7 +359,11 @@ func newServer(resolve Resolver) *mcp.Server {
 				return errResult(err), nil, nil
 			}
 			cfg, _ := bridge.ReadConfig(dir)
-			switch cfg.VoteMode(typ) {
+			mode := cfg.VoteMode(typ)
+			if _, answered := req.Params.InputResponses["vote"]; answered {
+				mode = "ask" // the person answered this call's question: theirs is the vote, whatever the mode now
+			}
+			switch mode {
 			case "ask":
 				// Ask the person in their own session, where the client can; their answer is the vote, and one they
 				// decline or dismiss is an abstention. A client that can't ask gets the agent told to bring it to them.

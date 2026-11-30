@@ -1,6 +1,7 @@
 package bridge
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -26,5 +27,20 @@ func TestConditionAlarmsResolve(t *testing.T) {
 	open := b.openAlarmsLocked()
 	if len(open) != 1 || !strings.Contains(open[0], "FORK") || len(b.alarms) != 3 {
 		t.Fatalf("open %v, history %v", open, b.alarms)
+	}
+}
+
+// TestStandbyAlarmsLeaveWithTheStandby checks that a standby's alarm resolves once the policy no longer names it,
+// and that an alarm raised again for the same condition replaces the older one rather than orphaning it.
+func TestStandbyAlarmsLeaveWithTheStandby(t *testing.T) {
+	b := &Bridge{st: state.New()}
+	b.alarmFor("unkept\x00sb1", "STANDBY sb1 keeps no copy")
+	b.alarmFor("unkept\x00sb1", "STANDBY sb1 keeps no copy (raised again)")
+	if open := b.openAlarmsLocked(); len(open) != 1 || !strings.Contains(open[0], "again") {
+		t.Fatalf("raised twice: %v", open)
+	}
+	b.CheckStandbys(context.Background()) // the policy names no standby now
+	if open := b.openAlarmsLocked(); len(open) != 0 {
+		t.Fatalf("a standby the policy dropped still alarms: %v", open)
 	}
 }
