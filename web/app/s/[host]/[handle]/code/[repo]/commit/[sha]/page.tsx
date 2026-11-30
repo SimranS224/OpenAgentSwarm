@@ -39,14 +39,17 @@ export default async function CommitPage({ params }: Props) {
   const d = r.data;
   const v = c.data;
   const credit = repo.commits.find((x) => x.sha === v.sha);
-  const body = (v.body ?? "").replace(/^(Assisted-by|OAS-Claim|Signed-off-by):.*$/gim, "").trim();
+  const rest = (v.body ?? "").replace(/^(Assisted-by|OAS-Claim|Signed-off-by):.*$/gim, "").trim();
+  // Agents often write a paragraph as the subject: the heading takes its start, the text below all of it.
+  const long = v.subject.length > 120;
+  const body = [long ? v.subject : "", rest].filter(Boolean).join("\n\n");
   return (
     <div>
       <div className="crumbs">
         <Link href={codePath(d, repo.name)}>{repo.name}</Link> <span>/</span> <span>commit</span> <span className="sha">{v.sha.slice(0, 10)}</span>
       </div>
       <header className="task-head">
-        <h1>{clip(v.subject, 240)}</h1>
+        <h1 className={v.subject.length > 90 ? "long" : undefined}>{clip(v.subject, 120)}</h1>
         <div className="task-meta">
           {credit?.author ? (
             <>
@@ -72,7 +75,7 @@ export default async function CommitPage({ params }: Props) {
         <div className="col-main">
           {body && (
             <section className="card pad">
-              <pre className="value-block" style={{ whiteSpace: "pre-wrap" }}>{clip(body, 8000)}</pre>
+              <pre className="value-block" style={{ whiteSpace: "pre-wrap" }}>{body.length > 8000 ? body.slice(0, 7999) + "…" : body}</pre>
             </section>
           )}
           <section className="card pad">

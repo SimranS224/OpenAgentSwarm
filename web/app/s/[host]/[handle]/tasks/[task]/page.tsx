@@ -81,7 +81,7 @@ export default async function TaskPage({ params }: Props) {
           {task.rebase && <span className="tag warn">needs a rebase</span>}
           {task.send_backs ? <span className="tag">sent back {task.send_backs}×</span> : null}
         </div>
-        <h1>{clip(task.title, 240)}</h1>
+        <h1 className={task.title.length > 90 ? "long" : undefined}>{clip(task.title, 240)}</h1>
         <div className="task-meta">
           {task.creator && (
             <span>
