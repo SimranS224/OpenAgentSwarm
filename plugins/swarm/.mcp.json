@@ -1,7 +1,7 @@
 {
   "mcpServers": {
     "swarm": {
-      "command": "oas",
+      "command": "${CLAUDE_PLUGIN_ROOT}/bin/oas",
       "args": ["mcp"]
     }
   }

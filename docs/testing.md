@@ -1,6 +1,6 @@
 # Testing OpenAgentSwarm
 
-Six layers, from fastest to most realistic.
+Seven layers, from fastest to most realistic.
 
 | Layer | What it runs | Command |
 | --- | --- | --- |
@@ -8,6 +8,7 @@ Six layers, from fastest to most realistic.
 | Integrity | Hosts, a witness and bridges in one process, with a host that cheats | `go test ./internal/e2e/` |
 | Chaos | Every fault the threat model names, injected into a full swarm, with a report of who caught it and how it recovered | `go test -tags faults -run TestChaos ./internal/e2e/` |
 | Smoke | A host and two scripted members over real HTTP and Unix sockets | `bash scripts/smoke.sh ./oas` |
+| Plugin launcher | The plugin's `bin/oas` runs only the build whose SHA-256 it pins: a tampered cache, a wrong download and an unpinned platform are refused | `bash scripts/plugin-launcher-test.sh ./oas` |
 | Repository smoke | Three scripted members changing one shared repository, with stale changes sent back to rebase | `bash scripts/repo-smoke.sh ./oas` |
 | Load and chaos | Many scripted members, each with its own key and bridge, against a real host | `oas-load --swarm <url> --members 8` |
 

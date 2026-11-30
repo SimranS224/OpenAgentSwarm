@@ -23,7 +23,7 @@ jobs:
           for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
             os=${target%/*}; arch=${target#*/}
             for cmd in oas oas-load; do
-              CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags "-s -w -X main.version=${GITHUB_REF_NAME#v}" \
+              CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags "-s -w -X main.version=${GITHUB_REF_NAME#v} -X main.commit=${GITHUB_SHA}" \
                 -o "dist/${cmd}-${os}-${arch}" "./cmd/${cmd}"
             done
           done
@@ -36,3 +36,34 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME" dist/* --prerelease --generate-notes --title "$GITHUB_REF_NAME"
+  pin:
+    # Propose the build to the plugin: a pull request that commits each platform binary's digest, so the plugin runs
+    # only this build. A maintainer reviews and merges it; nothing here can publish.
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+      - name: propose the plugin's digests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$GITHUB_REF_NAME" --pattern SHA256SUMS --dir "$RUNNER_TEMP"
+          {
+            grep '^#' plugins/swarm/digests.txt
+            echo "version $GITHUB_REF_NAME"
+            awk '$2 ~ /^oas-(linux|darwin)-/' "$RUNNER_TEMP/SHA256SUMS"
+          } > "$RUNNER_TEMP/digests.txt"
+          mv "$RUNNER_TEMP/digests.txt" plugins/swarm/digests.txt
+          sed -i "s/\"version\": \"[^\"]*\"/\"version\": \"${GITHUB_REF_NAME#v}\"/" plugins/swarm/.claude-plugin/plugin.json
+          branch="pin-$GITHUB_REF_NAME"
+          git switch -c "$branch"
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -am "chore(plugin): pin the $GITHUB_REF_NAME build"
+          git push origin "$branch"
+          gh pr create --base main --head "$branch" --title "chore(plugin): pin the $GITHUB_REF_NAME build" \
+            --body "Pins the plugin to the binaries of the $GITHUB_REF_NAME release, whose provenance attestations verify with \`gh attestation verify\`. Merging makes the plugin run these builds and nothing else."

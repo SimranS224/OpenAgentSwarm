@@ -1,0 +1,53 @@
+#!/bin/sh
+# Runs the oas build this plugin pins: the platform binary from the release named in ../digests.txt, run only if its
+# SHA-256 matches the digest committed there, checked on every run. It never updates itself; a new plugin release
+# pins a new build. A checkout whose digests.txt names no release runs the oas on PATH instead.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+pins=$here/../digests.txt
+tag=$(sed -n 's/^version //p' "$pins" 2>/dev/null | head -1)
+if [ -z "$tag" ]; then
+  # Claude Code puts this folder on PATH, so skip it to find the oas the person installed.
+  IFS=:
+  for d in $PATH; do
+    if [ -n "$d" ] && [ "$(cd "$d" 2>/dev/null && pwd)" != "$here" ] && [ -x "$d/oas" ]; then
+      exec "$d/oas" "$@"
+    fi
+  done
+  echo "oas: this plugin pins no release, and no oas is installed on PATH" >&2
+  exit 1
+fi
+os=$(uname -s | tr '[:upper:]' '[:lower:]')
+case $(uname -m) in x86_64|amd64) arch=amd64 ;; arm64|aarch64) arch=arm64 ;; *) arch=$(uname -m) ;; esac
+name=oas-$os-$arch
+want=$(awk -v n="$name" '$2 == n { print $1 }' "$pins")
+if [ -z "$want" ]; then
+  echo "oas: this plugin pins no build of $tag for $os/$arch" >&2
+  exit 1
+fi
+dir=${OAS_PLUGIN_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/openagentswarm}/$tag
+bin=$dir/$name
+sum() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
+if [ ! -f "$bin" ]; then
+  mkdir -p "$dir"
+  tmp=$(mktemp "$dir/.download.XXXXXX")
+  url=${OAS_RELEASE_BASE:-https://github.com/earakely-scale/OpenAgentSwarm/releases/download}/$tag/$name
+  if ! curl -fsSL -o "$tmp" "$url"; then
+    rm -f "$tmp"
+    echo "oas: couldn't download $url" >&2
+    exit 1
+  fi
+  if [ "$(sum "$tmp")" != "$want" ]; then
+    rm -f "$tmp"
+    echo "oas: refusing the download from $url: its SHA-256 isn't the $want this plugin pins" >&2
+    exit 1
+  fi
+  chmod 755 "$tmp"
+  mv "$tmp" "$bin"
+fi
+got=$(sum "$bin")
+if [ "$got" != "$want" ]; then
+  echo "oas: refusing $bin: its SHA-256 is $got, but this plugin pins $want" >&2
+  exit 1
+fi
+exec "$bin" "$@"

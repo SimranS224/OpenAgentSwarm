@@ -1,0 +1,3 @@
+# The oas build this plugin runs: a release tag on a "version" line, then each platform binary's SHA-256 in
+# sha256sum format. The release workflow proposes this file for each tagged build; until a release is pinned here,
+# bin/oas runs the oas on PATH.

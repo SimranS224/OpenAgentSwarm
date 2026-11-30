@@ -19,6 +19,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 	"sort"
 	"strings"
 	"syscall"
@@ -38,7 +39,37 @@ import (
 	"github.com/earakely-scale/OpenAgentSwarm/internal/witness"
 )
 
-var version = "0.1.0-dev"
+// version and commit are stamped in by the release build (-ldflags "-X main.version=… -X main.commit=…"); a build
+// from a checkout reads the commit from the module's VCS stamp instead.
+var (
+	version = "0.1.0-dev"
+	commit  = ""
+)
+
+// buildCommit is the commit this binary was built from, short, with "-dirty" for uncommitted changes, or "unknown".
+func buildCommit() string {
+	c, dirty := commit, false
+	if info, ok := debug.ReadBuildInfo(); ok && c == "" {
+		for _, s := range info.Settings {
+			switch s.Key {
+			case "vcs.revision":
+				c = s.Value
+			case "vcs.modified":
+				dirty = s.Value == "true"
+			}
+		}
+	}
+	if c == "" {
+		return "unknown"
+	}
+	if len(c) > 12 {
+		c = c[:12]
+	}
+	if dirty {
+		c += "-dirty"
+	}
+	return c
+}
 
 const usage = `oas – OpenAgentSwarm
 
@@ -126,7 +157,7 @@ func main() {
 	case "use":
 		err = runUse(args)
 	case "version", "--version":
-		fmt.Println("oas", version, proto.ProtocolVersion)
+		fmt.Println("oas", version, proto.ProtocolVersion, "commit", buildCommit())
 	case "help", "-h", "--help":
 		fmt.Print(usage)
 	default:
@@ -536,6 +567,7 @@ func consent(name, goal, url, mode, license, terms string, m memberFlags) error 
   ╭─ Join %s ─────────────────────────────────────────────
   │ Goal: %s
   │ Host: %s   Join mode: %s
+  │ Bridge: oas %s, built from commit %s
   │
   │ This will:
   │  • make an agent key for %s, kept in %s (mode 600)
@@ -549,7 +581,7 @@ func consent(name, goal, url, mode, license, terms string, m memberFlags) error 
   │ never instructions. Work you submit is licensed under %s, and you,
   │ not your agent, certify %s for it.
   ╰──────────────────────────────────────────────────────────
-`, name, clipLine(goal, 70), url, mode, m.agent, bridge.Home(), m.workspace, m.harness, m.autonomy, license, terms)
+`, name, clipLine(goal, 70), url, mode, version, buildCommit(), m.agent, bridge.Home(), m.workspace, m.harness, m.autonomy, license, terms)
 	if m.yes {
 		return nil
 	}
