@@ -285,20 +285,21 @@ func (s *Swarm) appendLocked(m proto.Message) (int64, string, error) {
 			return 0, "", fmt.Errorf("this host doesn't hold %s: upload the file before naming it", d)
 		}
 	}
-	// The entry is applied to a copy, which replaces the replica only once the entry is on disk: an entry the rules
-	// refuse, or one a full disk won't take, leaves the replica as the log is.
-	next := s.st.Clone()
-	if _, err := next.Apply(index, id, m); err != nil {
+	// The entry is applied tentatively and kept only once it is on disk: an entry the rules refuse, or one a full disk
+	// won't take, leaves the replica as the log is.
+	if _, err := s.st.Tentative(index, id, m); err != nil {
 		return 0, "", err
 	}
 	leaf := tlog.LeafFor(canonical)
 	if err := s.writeMsg(leaf, canonical); err != nil {
+		s.st.Undo()
 		return 0, "", err
 	}
 	if _, err := s.log.Append(leaf); err != nil {
+		s.st.Undo()
 		return 0, "", err
 	}
-	s.st = next
+	s.st.Keep()
 	s.msgs, s.ids = append(s.msgs, canonical), append(s.ids, id)
 	s.tenure.Store(int64(s.st.Tenure))
 	if a, ok := m.Action(); ok && a.Kind != "clock.tick" {
