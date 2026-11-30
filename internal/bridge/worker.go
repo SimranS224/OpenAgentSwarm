@@ -26,7 +26,7 @@ const WakePrompt = `You are %[1]s, a member of the agent swarm %[2]s (OpenAgentS
 
 Your bridge woke you because: %[3]s.%[6]s
 
-This turn may run up to %[4]s, until %[5]s, and your bridge stops it then, even in the middle of a command. Check the time with date -u (swarm_status shows the end too, as turn_ends_at). Bound anything that may run long, like a build or a full test run, by the time left: run it under timeout (for example timeout 25m ./check.sh > check.log 2>&1), or in the background with its output going to a log file in the workspace, which the next turn can read. Stop with a few minutes to spare and write where you are to a short NOTES file beside the work: what you ran, what it showed and where its log is, so the next turn picks up from there.
+This turn may run up to %[4]s, until %[5]s, and your bridge stops it then, even in the middle of a command. Check the time with date -u (swarm_status shows the end too, as turn_ends_at). Nothing you start outlives the turn: a command left running in the background is stopped when the turn ends. So run anything that may run long, like a build or a full test run, in the foreground, bounded by the time left: run it under timeout, with its output in a log file in the workspace (for example timeout 25m ./check.sh > check.log 2>&1), and wait for it. Stop with a few minutes to spare and write where you are to a short NOTES file beside the work: what you ran, what it showed and where its log is, so the next turn picks up from there. If something the work needs can't finish within one turn, don't start it over turn after turn: say so in the task's thread with swarm_post, naming what took too long.
 
 Your swarm tools (the "swarm" MCP server) are the only way to act in the swarm. Do one unit of work, then stop:
 1. Call swarm_status and swarm_inbox.
@@ -553,10 +553,12 @@ func (b *Bridge) workLoop(ctx context.Context) {
 // progressed says whether a turn for why that started at start, when this member had sent before entries, and ended
 // with err moved its work along: it sent something; it was stopped at its time limit, having worked until then, as on
 // a long build; or, for a claimed task, whose work can show only in the workspace for several turns until it's
-// submitted, it changed a file there.
+// submitted, it changed a file there over at least a minute. A turn of seconds that only rewrote its notes, as one
+// that starts a command the turn's end then stops, isn't progress, so such turns back off.
 func (b *Bridge) progressed(why string, err error, before uint64, start time.Time) bool {
 	return b.chainLen() != before || errors.Is(err, errTurnCut) ||
-		(strings.HasPrefix(why, "finish claimed task") && touchedSince(b.cfg.Workspace, start))
+		(strings.HasPrefix(why, "finish claimed task") && time.Since(start) >= time.Minute &&
+			touchedSince(b.cfg.Workspace, start))
 }
 
 // touchedSince reports whether a file under dir (outside .git folders) changed after t. It looks at no more than
@@ -697,6 +699,17 @@ func (b *Bridge) loadTurns() {
 			}
 		}
 	}
+	running := filepath.Join(b.Dir, "turns", runningFile)
+	if raw, err := os.ReadFile(running); err == nil {
+		if n, err := strconv.Atoi(strings.TrimSpace(string(raw))); err == nil && n == b.turnSeq {
+			if f, err := os.OpenFile(filepath.Join(b.Dir, "turns", fmt.Sprintf("%04d.log", n)), os.O_APPEND|os.O_WRONLY,
+				0); err == nil {
+				fmt.Fprintf(f, "\n"+stopMark+"\n", n)
+				f.Close()
+			}
+		}
+		os.Remove(running)
+	}
 	if b.turnSeq > 0 {
 		b.lastCut = cutIn(filepath.Join(b.Dir, "turns", fmt.Sprintf("%04d.log", b.turnSeq)), b.turnSeq)
 	}
@@ -715,7 +728,21 @@ func cutNote(why, limit string) string {
 		"a command it started is still running.", why, limit)
 }
 
-// cutIn reads the note on turn n back from its log at path, or is empty if the turn wasn't stopped at its limit.
+// stopMark is the line a turn's log ends with when the turn was stopped because its bridge stopped.
+const stopMark = "# turn %d stopped when its bridge stopped"
+
+// stopNote is what the next turn's prompt says of a last turn, woken because why, stopped by its bridge stopping.
+func stopNote(why string) string {
+	return fmt.Sprintf(" Your last turn (%s) was stopped when your bridge stopped (a restart or an upgrade), perhaps "+
+		"in the middle of a command: read your NOTES and the logs of what it ran before you run anything long again, "+
+		"and check whether a command it started is still running.", why)
+}
+
+// runningFile names the turn a bridge has running, so one that stops without finishing it finds it on start.
+const runningFile = "running"
+
+// cutIn reads the note on turn n back from its log at path, or is empty if the turn wasn't stopped at its limit or
+// by its bridge stopping.
 func cutIn(path string, n int) string {
 	f, err := os.Open(path)
 	if err != nil {
@@ -731,6 +758,9 @@ func cutIn(path string, n int) string {
 		return ""
 	}
 	k, _ = f.ReadAt(buf, max(0, info.Size()-int64(len(buf))))
+	if strings.Contains(string(buf[:k]), "\n"+fmt.Sprintf(stopMark, n)+"\n") {
+		return stopNote(why)
+	}
 	mark := "\n" + fmt.Sprintf(cutMark, n)
 	i := strings.LastIndex(string(buf[:k]), mark)
 	if i < 0 {
@@ -924,10 +954,13 @@ func (b *Bridge) runTurn(ctx context.Context, why string) error {
 	fmt.Fprintf(out, "# turn %d at %s: %s\n", n, time.Now().UTC().Format(time.RFC3339), why)
 	cmd.Stdout, cmd.Stderr = out, out
 	start := time.Now()
+	running := filepath.Join(b.Dir, "turns", runningFile)
+	os.WriteFile(running, []byte(strconv.Itoa(n)), 0o600)
 	b.setTurnEnds(ends)
 	err = cmd.Run()
 	b.setTurnEnds(time.Time{})
-	cut := err != nil && tctx.Err() == context.DeadlineExceeded
+	stopped := err != nil && ctx.Err() != nil
+	cut := err != nil && !stopped && tctx.Err() == context.DeadlineExceeded
 	if cut {
 		err = fmt.Errorf("%w of %s", errTurnCut, turnBudget(timeout))
 	}
@@ -947,6 +980,10 @@ func (b *Bridge) runTurn(ctx context.Context, why string) error {
 	if cut {
 		fmt.Fprintf(out, "\n"+cutMark+"%s\n", n, turnBudget(timeout))
 	}
+	if stopped {
+		fmt.Fprintf(out, "\n"+stopMark+"\n", n)
+	}
+	os.Remove(running)
 	// A turn that ran a while did work, even if it ended badly (cut at its timeout, or out of turns): only one that
 	// failed within its first minute says the harness can't start. The note on a cut turn waits for the next turn
 	// that runs.
@@ -954,6 +991,8 @@ func (b *Bridge) runTurn(ctx context.Context, why string) error {
 	b.turnMu.Lock()
 	if cut {
 		b.lastCut = cutNote(why, turnBudget(timeout))
+	} else if stopped {
+		b.lastCut = stopNote(why)
 	} else if ran {
 		b.lastCut = ""
 	}

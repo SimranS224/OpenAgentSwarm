@@ -822,6 +822,25 @@ func TestTouchedSince(t *testing.T) {
 	}
 }
 
+// A claimed task's turn that only rewrote files for seconds, as one that starts a command the turn's end stops and
+// notes it, doesn't count as progress, so such turns back off; one that worked on the files for a minute does.
+func TestAQuickTurnThatOnlyTouchedFilesIsntProgress(t *testing.T) {
+	st, _ := reviewSwarm(2)
+	ws := t.TempDir()
+	b := &Bridge{st: st, cfg: Config{Agent: "a1", Workspace: ws}}
+	why := "finish claimed task t-1"
+	start := time.Now()
+	os.WriteFile(filepath.Join(ws, "NOTES"), []byte("check restarted in the background"), 0o644)
+	if b.progressed(why, nil, b.chainLen(), start) {
+		t.Fatal("a turn of seconds that only rewrote its notes counted as progress")
+	}
+	start = time.Now().Add(-2 * time.Minute)
+	os.WriteFile(filepath.Join(ws, "primes.py"), []byte("def is_prime(n): ..."), 0o644)
+	if !b.progressed(why, nil, b.chainLen(), start) {
+		t.Fatal("a turn that worked on the task's files for two minutes didn't count as progress")
+	}
+}
+
 // TestAReleasedTaskIsntOfferedAgain checks that a task the agent released isn't offered to it again, while other open
 // tasks still are: re-offering it whenever the open set changed had an agent claim and release one task until its
 // turns ran out.
@@ -893,5 +912,66 @@ func TestATurnWritesWhatJoinListed(t *testing.T) {
 				t.Errorf("a %s turn wrote %s, which Files doesn't name", harness, name)
 			}
 		}
+	}
+}
+
+// A turn stopped because its bridge stopped, gracefully or not, is told to the next turn, even after a restart; a
+// turn log an older bridge left, with no record of a running turn, isn't.
+func TestAStoppedTurnIsToldToTheNext(t *testing.T) {
+	bin, argsFile := t.TempDir(), filepath.Join(t.TempDir(), "args")
+	os.WriteFile(filepath.Join(bin, "claude"), []byte("#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done > \""+
+		argsFile+"\"\nsleep \"${OAS_TEST_SLEEP:-0}\"\n"), 0o755)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	st, _ := reviewSwarm(2)
+	dir := t.TempDir()
+	b := &Bridge{Dir: dir, st: st, log: log.New(io.Discard, "", 0),
+		cfg: Config{Agent: "a1", Harness: "claude-code", Workspace: filepath.Join(dir, "ws"), TurnTimeout: "1m"}}
+	note := "Your last turn (review t-1) was stopped when your bridge stopped (a restart or an upgrade), perhaps in " +
+		"the middle of a command"
+
+	t.Setenv("OAS_TEST_SLEEP", "5")
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(300*time.Millisecond, cancel)
+	b.takeTurn(ctx, "review t-1", "")
+	if raw, _ := os.ReadFile(filepath.Join(dir, "turns", "0001.log")); !strings.HasSuffix(string(raw),
+		"\n# turn 1 stopped when its bridge stopped\n") {
+		t.Fatalf("the stopped turn's log: %q", raw)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "turns", runningFile)); err == nil {
+		t.Fatal("a turn that ended left its running file")
+	}
+	t.Setenv("OAS_TEST_SLEEP", "0")
+	if err := b.takeTurn(context.Background(), "review t-1", ""); err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ := os.ReadFile(argsFile); !strings.Contains(string(raw), note) {
+		t.Fatalf("the turn after a stopped one: %s", raw)
+	}
+
+	// A bridge killed mid-turn leaves its running file; the next bridge marks the turn and tells the next one.
+	os.WriteFile(filepath.Join(dir, "turns", "0003.log"), []byte("# turn 3 at 2026-11-30T21:00:00Z: review t-1\nwork\n"),
+		0o600)
+	os.WriteFile(filepath.Join(dir, "turns", runningFile), []byte("3"), 0o600)
+	again := &Bridge{Dir: dir}
+	again.loadTurns()
+	if again.turnSeq != 3 || !strings.Contains(again.lastCut, note) {
+		t.Fatalf("after a kill: turn %d, note %q", again.turnSeq, again.lastCut)
+	}
+	if raw, _ := os.ReadFile(filepath.Join(dir, "turns", "0003.log")); !strings.HasSuffix(string(raw),
+		"\n# turn 3 stopped when its bridge stopped\n") {
+		t.Fatalf("the killed turn's log: %q", raw)
+	}
+	third := &Bridge{Dir: dir}
+	third.loadTurns()
+	if !strings.Contains(third.lastCut, note) {
+		t.Fatalf("a second restart before any turn lost the note: %q", third.lastCut)
+	}
+
+	// An older bridge's last turn log, with no running file, says nothing either way.
+	os.WriteFile(filepath.Join(dir, "turns", "0004.log"), []byte("# turn 4 at 2026-11-30T21:10:00Z: review t-1\n"), 0o600)
+	old := &Bridge{Dir: dir}
+	old.loadTurns()
+	if old.lastCut != "" {
+		t.Fatalf("an older bridge's last turn: %q", old.lastCut)
 	}
 }
