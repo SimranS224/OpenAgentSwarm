@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/earakely-scale/OpenAgentSwarm/internal/discover"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/durable"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/host"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
@@ -197,7 +198,16 @@ func (b *Bridge) progressExit(ctx context.Context) {
 	b.mu.Lock()
 	base := b.stateAtLocked(notice.Statement.BaseSize)
 	me := b.st.Members[b.cfg.Agent]
-	signing := finding != "" && b.exitSigned == nil && me != nil
+	// A statement recorded as signed but not on the relay is one a crash stopped between the record and the post:
+	// signing it again is the same signature, not a second exit.
+	posted := false
+	for _, m := range sigs {
+		if meta, err := m.SwarmMeta(); err == nil && meta.Author == b.cfg.Agent {
+			posted = true
+		}
+	}
+	unposted := b.exitSigned != nil && *b.exitSigned == notice.Statement && !posted
+	signing := finding != "" && (b.exitSigned == nil || unposted) && me != nil
 	if signing {
 		in := false
 		for _, id := range base.ExitElectorate()[me.Principal] {
@@ -210,15 +220,20 @@ func (b *Bridge) progressExit(ctx context.Context) {
 		if m, err := b.signedOutOfChain(map[string]any{"oas": "exit.sign", "swarm": notice.Statement.Swarm,
 			"tenure": notice.Statement.Tenure, "base_size": notice.Statement.BaseSize,
 			"base_root": notice.Statement.BaseRoot, "target": notice.Statement.Target}); err == nil {
-			if _, err := b.postToRelay(ctx, m); err == nil {
+			// Recorded before it is posted: a crash after the post must not leave a restart free to sign another
+			// exit in this tenure.
+			x := notice.Statement
+			raw, _ := json.Marshal(x)
+			if err := durable.WriteFile(filepath.Join(b.Dir, "exit-signed.json"), raw, 0o600); err != nil {
+				b.log.Printf("exit: can't record the signature, so not signing: %v", err)
+			} else {
 				b.mu.Lock()
-				x := notice.Statement
 				b.exitSigned = &x
 				b.mu.Unlock()
-				raw, _ := json.Marshal(x)
-				os.WriteFile(filepath.Join(b.Dir, "exit-signed.json"), raw, 0o600)
-				sigs = append(sigs, m)
-				b.log.Printf("exit: signed the exit to %s at base %d", x.Target.Name, x.BaseSize)
+				if _, err := b.postToRelay(ctx, m); err == nil {
+					sigs = append(sigs, m)
+					b.log.Printf("exit: signed the exit to %s at base %d", x.Target.Name, x.BaseSize)
+				}
 			}
 		}
 	}
@@ -468,6 +483,7 @@ func (b *Bridge) truncate(n int64) []proto.Message {
 		}
 	}
 	b.st, b.raws, b.ids, b.leaves, b.tree, b.tenureBase = state.New(), nil, nil, nil, tlog.Tree{}, 0
+	b.persisted, b.fileSize = 0, 0
 	b.refused = nil
 	b.logged, b.closedAt, b.tickRounds, b.exitState = nil, nil, nil, nil
 	b.mu.Unlock()
@@ -479,11 +495,10 @@ func (b *Bridge) truncate(n int64) []proto.Message {
 		b.applyEntry(e, false)
 		enc.Encode(e)
 	}
-	tmp := filepath.Join(b.Dir, "entries.jsonl.tmp")
-	if os.WriteFile(tmp, buf.Bytes(), 0o600) == nil {
-		os.Rename(tmp, filepath.Join(b.Dir, "entries.jsonl"))
-	}
 	b.mu.Lock()
+	if err := durable.WriteFile(filepath.Join(b.Dir, "entries.jsonl"), buf.Bytes(), 0o600); err == nil {
+		b.persisted, b.fileSize = min(n, int64(len(raws))), int64(buf.Len())
+	}
 	var keep []Item
 	for _, it := range inbox {
 		if it.Index < n {
