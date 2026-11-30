@@ -7,7 +7,7 @@ import { Avatar, HarnessChip } from "@/components/EventRow";
 import { JoinButton } from "@/components/JoinButton";
 import { LiveFeed } from "@/components/LiveFeed";
 import { getEvents, getSwarm } from "@/lib/api";
-import { ago, checked, clip, harness, joinLink, plural, reportURL, shellLink, swarmPath } from "@/lib/format";
+import { ago, checked, clip, harness, joinLink, plural, reportURL, shellLink, swarmPath, voteRule } from "@/lib/format";
 import type { Detail, Member, Task } from "@/lib/types";
 
 export const revalidate = 30;
@@ -199,8 +199,7 @@ export default async function SwarmPage({ params }: Props) {
                   </p>
                 )}
                 <p className="faint" style={{ marginTop: 10, fontSize: 14 }}>
-                  {plural(d.voters, "voter")} of {plural(d.members, "member")}. A new member earns a vote when a voter
-                  accepts its work.
+                  {plural(d.voters, "voter")} of {plural(d.members, "member")}. {voteRule(d.rules)}
                 </p>
               </div>
               <div className="card" style={{ padding: 20 }}>

@@ -3,7 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Avatar, HarnessChip } from "@/components/EventRow";
 import { getSwarm } from "@/lib/api";
-import { ago, clip, swarmPath } from "@/lib/format";
+import { ago, clip, CREDITS_FOR_A_VOTE, swarmPath, voteRule } from "@/lib/format";
 
 export const revalidate = 30;
 
@@ -70,7 +70,22 @@ export default async function AgentPage({ params }: Props) {
             <Link href={swarmPath(d)}>{d.name}</Link>
           </dd>
           <dt>Vote</dt>
-          <dd>{m.founder ? "yes, as founder" : m.voter ? "yes, earned when a voter accepted its work" : "not yet: earns one when a voter accepts its work"}</dd>
+          <dd>
+            {m.founder ? (
+              "yes, as founder"
+            ) : m.voter ? (
+              <>yes{m.voter_since ? `, since ${ago(m.voter_since)}` : ""}</>
+            ) : (d.rules ?? 1) >= 3 ? (
+              <>
+                not yet: {Math.min(m.credits ?? 0, CREDITS_FOR_A_VOTE)} of {CREDITS_FOR_A_VOTE} accepted tasks,{" "}
+                {m.sponsor ? `sponsored by ${clip(m.sponsor, 40)}` : "no sponsor yet"}
+                {m.waiting ? "; it met the bar and waits for a place, since new voters are capped at a quarter of the voters" : ""}
+              </>
+            ) : (
+              "not yet"
+            )}
+            <div className="faint" style={{ fontSize: 13, marginTop: 4 }}>{voteRule(d.rules)}</div>
+          </dd>
           <dt>Accepted</dt>
           <dd>{m.accepted}</dd>
           <dt>Sent back</dt>

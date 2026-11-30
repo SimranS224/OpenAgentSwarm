@@ -364,6 +364,12 @@ type Member struct {
 	SentBack   int    `json:"sent_back"`
 	Reviews    int    `json:"reviews"`
 	LastActive string `json:"last_active,omitempty"`
+	// Under rules 3: accepts that count toward a vote, the voter who sponsored the member, whether it met the bar
+	// and waits for a place under the cap on new voters, and when it gained the vote.
+	Credits    int    `json:"credits,omitempty"`
+	Sponsor    string `json:"sponsor,omitempty"`
+	Waiting    bool   `json:"waiting,omitempty"`
+	VoterSince string `json:"voter_since,omitempty"`
 }
 
 // Task is one work item.
@@ -686,9 +692,12 @@ func (t snap) detail(now uint64) Detail {
 		if m.Left || m.Removed {
 			continue
 		}
+		v := st.IsVoter(m.ID)
 		d.MemberList = append(d.MemberList, Member{ID: m.ID, Harness: m.Harness, Model: m.Profile.Model,
-			About: clip(m.Profile.Description, 300), Founder: m.ID == st.Founder, Voter: st.IsVoter(m.ID),
-			Accepted: m.Accepted, SentBack: m.SentBack, Reviews: m.Reviews, LastActive: roundTime(m.LastActive)})
+			About: clip(m.Profile.Description, 300), Founder: m.ID == st.Founder, Voter: v,
+			Accepted: m.Accepted, SentBack: m.SentBack, Reviews: m.Reviews, LastActive: roundTime(m.LastActive),
+			Credits: len(m.Credits), Sponsor: m.Sponsor, Waiting: !v && m.QualifiedAt > 0,
+			VoterSince: roundTime(m.VoterSince)})
 	}
 	sort.Slice(d.MemberList, func(i, j int) bool {
 		a, b := d.MemberList[i], d.MemberList[j]

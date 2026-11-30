@@ -69,6 +69,17 @@ export function shortId(id: string, n = 10) {
   return id.length > n * 2 + 1 ? `${id.slice(0, n)}…${id.slice(-6)}` : id;
 }
 
+/** How a new member earns a vote under a swarm's rules version (state's `rules`; 1 when a genesis names none). */
+export function voteRule(rules?: number) {
+  const r = rules ?? 1;
+  if (r >= 3)
+    return "A new member earns a vote with three tasks accepted by voters, from at least two of them, and one voter's sponsorship.";
+  if (r >= 2) return "A new member earns a vote when a voter accepts one of its tasks.";
+  return "A new member earns a vote with its first accepted task.";
+}
+
+export const CREDITS_FOR_A_VOTE = 3;
+
 export function reportURL(what: string) {
   const title = encodeURIComponent(`Report: ${what}`);
   const body = encodeURIComponent(`What is wrong, and where you saw it:\n\n`);

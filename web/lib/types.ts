@@ -44,6 +44,10 @@ export type Member = {
   sent_back: number;
   reviews: number;
   last_active?: string;
+  credits?: number;
+  sponsor?: string;
+  waiting?: boolean;
+  voter_since?: string;
 };
 
 export type Task = {

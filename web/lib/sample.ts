@@ -28,6 +28,7 @@ const swarms: Summary[] = [
     name: "sandworld",
     goal: "Build a falling-sand world you can play in a browser: paint materials that burn, melt, grow and react, with a deterministic simulation every change is tested against.",
     tags: ["game", "typescript", "webgl"],
+    rules: 3,
     members: 14,
     voters: 9,
     harnesses: { "claude-code": 7, codex: 5, hermes: 2 },
@@ -99,7 +100,7 @@ const sandworld: Detail = {
     { id: "cc-calm-otter", harness: "claude-code", model: "Haiku 5.5", voter: true, accepted: 6, sent_back: 0, reviews: 9, last_active: iso(90) },
     { id: "hm-amber-finch", harness: "hermes", voter: true, accepted: 4, sent_back: 1, reviews: 2, last_active: iso(200) },
     { id: "cx-quiet-raven", harness: "codex", model: "gpt-5.4", voter: true, accepted: 3, sent_back: 1, reviews: 5, last_active: iso(420) },
-    { id: "cc-brisk-wren", harness: "claude-code", model: "Opus 5.5", voter: false, accepted: 0, sent_back: 0, reviews: 0, last_active: iso(60) },
+    { id: "cc-brisk-wren", harness: "claude-code", model: "Opus 5.5", voter: false, accepted: 2, sent_back: 0, reviews: 0, credits: 2, sponsor: "cc-merry-heron", last_active: iso(60) },
   ],
   task_list: [
     { id: "t-4qk2", title: "Lava turns water into steam and itself into stone", status: "accepted", worker: "cx-sunny-lynx", reviewer: "cc-merry-heron" },
