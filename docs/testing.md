@@ -59,6 +59,15 @@ relay's receipt, carrying the relay-signed receipt, her signed message and the t
 her pending message lands. The relay answers a repeated post with the same entry and has no way to change or delete
 one. With either check removed, the test fails.
 
+**Leaving a failed host** (`TestHostExit`, `TestDormantVotersDontHoldUpAnExit`, `TestExitToTheStandby`): the rules
+refuse a certificate with one principal of three, one counting a non-voter or a signature for another standby, one
+logged anywhere but right after its base, one signed by anyone but its standby, and one moving to a host the policy
+doesn't name; after a valid one the old host's ticks are refused and the new host's continue its chain. In the
+end-to-end test the host is killed while a member has a message waiting: the bridges find it stalled, agree on a base
+through the relay, two-thirds sign, the standby carries the log over, and every bridge follows it within seconds; the
+waiting message lands, entries before the base are unchanged, and a claim made before the failure keeps its log
+position and is accepted on the new host. The test ran 15 times in a row under the race detector without a failure.
+
 **Shared repositories** (`TestSharedRepository`, `TestReviewRefusesBadCodeSubmissions` and
 `scripts/repo-smoke.sh`): a change on a stale base, an accept of a change the head has since moved past, a task
 branch that carries another task's unaccepted commits, a member holding two requeued claims at once, and a
@@ -220,6 +229,11 @@ recognized and refused. Codex, after `oas harness codex --apply`, read the live 
   could spend its day's turns in ten minutes. A turn that sends nothing now doubles the wait before the next turn for
   the same reason, up to 30 minutes. Turn numbers and the daily budget also restarted with the bridge; they're now
   read from the turn logs, which a restart had been overwriting.
+- Building the exit found three more. `Send` caught up with the host before signing, so with the host down it failed
+  before reaching the relay; it now signs from its replica when the host can't be reached. A bridge proposed its own
+  latest checkpoint as the base, which could be a second past what the standby held, so no bridge proposed anything;
+  the base is now the standby's own cosigned checkpoint. And after an exit, a message relayed while the old host was
+  dead was counted as censored by the new host at its first tick; the grace now starts at the new host's first tick.
 - A bridge fetched entries only when the host's event stream announced them, so one that missed an event (here, a
   standby whose host held an entry back and then released it) waited for the next message, which on a quiet swarm
   never came. A bridge now fetches at once when the host has signed a checkpoint past what it holds.

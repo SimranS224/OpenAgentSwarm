@@ -233,6 +233,7 @@ func (b *Bridge) relayLoop(ctx context.Context) {
 		if err := b.ReadRelay(ctx); err != nil {
 			b.log.Printf("relay: %v", err)
 		}
+		b.progressExit(ctx)
 		b.waitOn(ctx, nil, every)
 	}
 }
@@ -299,6 +300,10 @@ func (b *Bridge) ReadRelay(ctx context.Context) error {
 				r.Proposal = v.Proposal
 			}
 		}
+		if r.Kind == "host.failure" || r.Kind == "exit.sign" {
+			r.Status = "exit" // signed outside any author chain; these move an exit, they never enter the log
+			b.exitMsgs = append(b.exitMsgs, r)
+		}
 		b.relayed = append(b.relayed, r)
 		b.relayNext++
 	}
@@ -311,7 +316,7 @@ func (b *Bridge) ReadRelay(ctx context.Context) error {
 // closed, missing from the log, makes the proposal disputed. Call with b.mu held.
 func (b *Bridge) checkRelayedLocked(relayName string) {
 	for _, r := range b.relayed {
-		if r.Status == "logged" || r.Status == "superseded" {
+		if r.Status == "logged" || r.Status == "superseded" || r.Status == "exit" {
 			continue
 		}
 		if idx, ok := b.logged[r.ID]; ok {
@@ -344,8 +349,14 @@ func (b *Bridge) checkRelayedLocked(relayName string) {
 			r.Status = "superseded" // the author's chain moved on, or the action no longer applies
 			continue
 		}
+		// Count the grace from the receipt, or from the current host's first tick if the message reached the relay
+		// before that host took over: it could only have logged the message from then on.
+		from := r.Round
+		if len(b.tickRounds) > 0 && b.st.Tenure > 0 {
+			from = max(from, b.tickRounds[0].round)
+		}
 		for _, t := range b.tickRounds {
-			if t.round >= r.Round+state.RelayGrace {
+			if t.round >= from+state.RelayGrace {
 				r.Status = "omitted"
 				b.omissions = append(b.omissions, Omission{Relay: relayName, Entry: r.entry, Author: r.Author,
 					Kind: r.Kind, Round: r.Round, TickIndex: t.index, TickRound: t.round})

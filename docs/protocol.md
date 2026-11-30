@@ -290,6 +290,24 @@ Fields: `name` (lowercase letters, digits and dashes, 2 to 41 characters).
 Effects: a repository `{"name", "head": "", "steps": []}` under `repos`. A member rebuilds it by fetching each step's
 bundle in order and checking that the result is the logged head.
 
+### `host.exit`
+
+Fields: `swarm`, `tenure`, `base_size`, `base_root`, `target` (a standby, as the policy names it) and `signatures`
+(`exit.sign` messages). Like `clock.tick` it isn't a member's action: the target signs it with its own key as the
+first entry of its chain (`n` = 1, no `prev`).
+
+- `tenure` is the state's `tenure` + 1, and the entry's index is `base_size`: the certificate is the first entry after
+  the base, so every entry before it is the old host's, unchanged.
+- The target is a standby the policy names.
+- The signatures are `exit.sign` messages signed outside any author chain (`n` = 0) whose action is
+  `{"swarm", "tenure", "base_size", "base_root", "target"}` with the same values, each by a current voter of the
+  **exit electorate**: the principals of the voters at this state who aren't dormant (no logged message for 14 days,
+  403200 rounds). At least two-thirds of those principals must have signed; each counts once.
+
+Effects: the target's key becomes `host_key`, its chain starts (`host_n` = 1, `host_last` = this entry), `tenure` goes
+up by one, and the target leaves the standby list. The new host signs checkpoints under the origin
+`<name>/s/<swarm id>/<tenure>`.
+
 ### `task.reopen`
 
 Fields: `task`.
@@ -611,6 +629,34 @@ still records the proposal's result; the dispute is each bridge's own finding, t
 same relay, with a `DISPUTED` alarm. The remedy is leaving the host: an exit carries the log over only to a point
 before the failure, and the missing vote is sent again on the new host.
 
+## Leaving a failed host
+
+A bridge finds the host failed when the relay shows an omission, the host showed it a fork, or the host has published
+no new final checkpoint for 10 minutes (`stall_after`) while a message waits, its own pending one or another in the
+relay. Then:
+
+1. **Notice.** It posts a `host.failure` notice to the relay, signed outside its author chain: `{"kind",
+   "statement", "base_note"}`, where the statement names the first standby that answers, and as the base the
+   checkpoint that standby cosigned, a final checkpoint the host signed (`base_note`). The first notice in the relay
+   that a bridge can check fixes the exit's base and target for everyone: the base note verifies against the host's key
+   (and the witness's, when configured), its size and root match the statement, its root matches the bridge's own
+   entries, and the target is a standby the policy names. A bridge whose replica is shorter than the base fetches the
+   missing entries from the target once it serves them, checking each as usual.
+2. **Signature.** A bridge whose member is in the exit electorate at the base, and which finds the host failed
+   itself, signs that statement once per tenure (`exit.sign`, to the relay). It remembers what it signed across
+   restarts and never signs a second exit in the same tenure.
+3. **Certificate.** Once signatures from two-thirds of the exit electorate's principals are in the relay, the
+   certificate is complete. The target standby checks its copy against the base's root, carries the entries up to the
+   base over unchanged, and appends a `host.exit` with the signatures, which the rules check; it serves the swarm from
+   then on as its host.
+4. **Re-pointing.** Each bridge waits until the target serves the swarm with the certificate as entry `base_size` and
+   its card names the target's key, then rebuilds its replica from the first `base_size` entries, follows the new
+   host, and sends again, in order, its own messages that the old host logged after the base. Log positions and open
+   claims' fence tokens before the base don't change.
+
+The relay's grace for a message counts from the receipt or, after an exit, from the new host's first tick, whichever
+is later: a new host is answerable only for what it could have logged.
+
 ## What a bridge checks
 
 A conforming member checks everything the host serves:
@@ -650,6 +696,6 @@ takes back any vote that accept handed out, and can remove the voter with `membe
 
 ## Planned
 
-Not in v0.1: MLS end-to-end encryption, OAuth/DPoP sign-in, identity joins, Merkle-map state proofs, exit from a
-failed host, track records, large files over OCI and BitTorrent, a public registry, a Hermes
+Not in v0.1: MLS end-to-end encryption, OAuth/DPoP sign-in, identity joins, Merkle-map state proofs, a voluntary
+`host.move`, track records, large files over OCI and BitTorrent, a public registry, a Hermes
 adapter, and interactive wake-up mods.

@@ -7,6 +7,7 @@ package standby
 import (
 	"context"
 	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -23,6 +24,7 @@ import (
 
 	"github.com/earakely-scale/OpenAgentSwarm/internal/bridge"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/discover"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/host"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/tlog"
 )
@@ -37,6 +39,8 @@ type Standby struct {
 	key    ed25519.PrivateKey
 	signer *tlog.Signer
 	log    *log.Logger
+	// Host serves the swarms this standby took over after an exit, under its own key and name.
+	Host *host.Host
 
 	mu     sync.Mutex
 	copies map[string]*copyOf // by swarm id
@@ -52,6 +56,7 @@ type copyOf struct {
 	size     int64
 	failed   string // why the last file fetch failed
 	running  bool
+	promoted bool // this standby took the swarm over
 }
 
 // Info is what a standby tells a founder or voter who wants to name it in a swarm's policy.
@@ -65,7 +70,7 @@ type Info struct {
 
 // Open opens (or starts) a standby in dir. Its key lives in dir/agent.key and its name in dir/standby.json: the name
 // is part of the key it cosigns with, so it can't change once members name it.
-func Open(dir, name, url string) (*Standby, error) {
+func Open(dir, name, url, drandURL string, tickEvery time.Duration) (*Standby, error) {
 	if err := os.MkdirAll(filepath.Join(dir, "swarms"), 0o700); err != nil {
 		return nil, err
 	}
@@ -96,8 +101,13 @@ func Open(dir, name, url string) (*Standby, error) {
 	if err != nil {
 		return nil, err
 	}
+	h, err := host.New(host.Config{Dir: filepath.Join(dir, "host"), Name: name, URL: strings.TrimSuffix(url, "/"),
+		Key: key, DrandURL: drandURL, AllowCreate: false, TickEvery: tickEvery})
+	if err != nil {
+		return nil, err
+	}
 	return &Standby{Dir: dir, Name: name, URL: strings.TrimSuffix(url, "/"), key: key, signer: signer,
-		log: log.New(os.Stderr, "standby ", log.LstdFlags), copies: map[string]*copyOf{}}, nil
+		log: log.New(os.Stderr, "standby ", log.LstdFlags), copies: map[string]*copyOf{}, Host: h}, nil
 }
 
 // Key is the did:key the standby reads with.
@@ -158,8 +168,12 @@ func (s *Standby) open(dir string) error {
 		return err
 	}
 	b.CheckpointEvery = time.Second // a standby cosigns promptly; the design asks for 10 s under load
+	b.RelayEvery = time.Second      // and takes a swarm over as soon as an exit names it
 	os.MkdirAll(filepath.Join(dir, "files"), 0o700)
 	c := &copyOf{b: b, dir: dir, need: map[string]bool{}}
+	if _, err := os.Stat(filepath.Join(dir, "promoted")); err == nil {
+		c.promoted = true
+	}
 	if raw, err := os.ReadFile(filepath.Join(dir, "cosigned")); err == nil {
 		if cp, err := tlog.ParseCheckpoint(raw, b.Config().HostVKey); err == nil {
 			c.cosigned, c.size = raw, cp.Size
@@ -173,6 +187,7 @@ func (s *Standby) open(dir string) error {
 
 // Run follows every swarm in its folder, and cosigns, until ctx ends. It looks for newly added swarms every second.
 func (s *Standby) Run(ctx context.Context) {
+	go s.Host.Run(ctx)
 	started := map[string]bool{}
 	for ctx.Err() == nil {
 		entries, _ := os.ReadDir(filepath.Join(s.Dir, "swarms"))
@@ -214,6 +229,11 @@ func (s *Standby) Run(ctx context.Context) {
 func (s *Standby) keep(ctx context.Context, c *copyOf) {
 	for ctx.Err() == nil {
 		s.step(ctx, c)
+		if cert := c.b.ExitCertificate(); cert != nil && cert.Statement.Target.Key == s.Key() && !c.promoted {
+			if err := s.promote(c, *cert); err != nil {
+				s.log.Printf("taking over %s: %v", cert.Statement.Swarm, err)
+			}
+		}
 		select {
 		case <-ctx.Done():
 		case <-time.After(time.Second):
@@ -273,6 +293,56 @@ func (s *Standby) step(ctx context.Context, c *copyOf) {
 	s.mu.Unlock()
 }
 
+// promote takes a swarm over after an exit that names this standby: it carries its copy up to the base, checked
+// against the base's root, and logs the certificate as the first entry of the new tenure under its own key.
+func (s *Standby) promote(c *copyOf, cert bridge.ExitCert) error {
+	x := cert.Statement
+	entries := c.b.EntriesUpTo(x.BaseSize)
+	if int64(len(entries)) != x.BaseSize {
+		return fmt.Errorf("the copy holds %d entries, the base is %d", len(entries), x.BaseSize)
+	}
+	leaves := make([][]byte, len(entries))
+	for i, e := range entries {
+		leaves[i] = tlog.LeafFor(e.Message)
+	}
+	root, err := tlog.TreeRoot(leaves)
+	if err != nil || base64.StdEncoding.EncodeToString(root[:]) != x.BaseRoot {
+		return errors.New("the copy doesn't match the base's root")
+	}
+	sigs := make([]json.RawMessage, 0, len(cert.Signatures))
+	for _, m := range cert.Signatures {
+		raw, _ := json.Marshal(m)
+		sigs = append(sigs, raw)
+	}
+	m, err := proto.NewMessage(x.Swarm, map[string]any{"oas": "host.exit", "swarm": x.Swarm, "tenure": x.Tenure,
+		"base_size": x.BaseSize, "base_root": x.BaseRoot, "target": x.Target, "signatures": sigs}, "")
+	if err != nil {
+		return err
+	}
+	if err := proto.Sign(&m, proto.Meta{Swarm: x.Swarm, Author: s.Name, N: 1}, s.key); err != nil {
+		return err
+	}
+	url := c.b.Config().SwarmURL
+	handle := url[strings.LastIndex(url, "/s/")+3:]
+	if _, err := s.Host.Import(handle, entries, m); err != nil {
+		return err
+	}
+	files, _ := os.ReadDir(filepath.Join(c.dir, "files"))
+	dst := filepath.Join(s.Host.Dir(), "swarms", handle, "files")
+	os.MkdirAll(dst, 0o755)
+	for _, f := range files {
+		if raw, err := os.ReadFile(filepath.Join(c.dir, "files", f.Name())); err == nil {
+			os.WriteFile(filepath.Join(dst, f.Name()), raw, 0o644)
+		}
+	}
+	os.WriteFile(filepath.Join(c.dir, "promoted"), []byte(fmt.Sprint(x.Tenure)), 0o600)
+	s.mu.Lock()
+	c.promoted = true
+	s.mu.Unlock()
+	s.log.Printf("took over %s at entry %d after an exit signed by %d voters", x.Swarm, x.BaseSize, len(cert.Signatures))
+	return nil
+}
+
 // fetch holds the file d, downloading it if it isn't on disk or doesn't match its digest.
 func (c *copyOf) fetch(ctx context.Context, d string) error {
 	hexd := strings.TrimPrefix(d, "sha256:")
@@ -316,9 +386,12 @@ func (s *Standby) status(id string) (Status, bool) {
 	return Status{Swarm: id, Entries: entries, Cosigned: c.size, Missing: len(c.need), Failed: c.failed}, true
 }
 
-// Handler serves the standby's API.
+// Handler serves the standby's API, and the swarms it has taken over as their host.
 func (s *Standby) Handler() http.Handler {
+	outer := http.NewServeMux()
 	mux := http.NewServeMux()
+	outer.Handle("/standby/", mux)
+	outer.Handle("/", s.Host.Handler())
 	mux.HandleFunc("GET /standby/v1/info", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(s.Info())
@@ -347,5 +420,5 @@ func (s *Standby) Handler() http.Handler {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(st)
 	})
-	return mux
+	return outer
 }

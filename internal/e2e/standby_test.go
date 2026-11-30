@@ -81,11 +81,12 @@ func startWithholder(t *testing.T, upstream string) (*withholder, string) {
 }
 
 // startStandby runs a standby whose swarms follow the host through prefix (the host itself, or a withholder).
-func startStandby(t *testing.T, ctx context.Context, name string) (*standby.Standby, string, context.CancelFunc) {
+func startStandby(t *testing.T, ctx context.Context, name, drandURL string) (*standby.Standby, string,
+	context.CancelFunc) {
 	l := &lazy{h: http.NotFoundHandler()}
 	srv := httptest.NewServer(l)
 	sctx, stop := context.WithCancel(ctx)
-	s, err := standby.Open(t.TempDir(), name, srv.URL)
+	s, err := standby.Open(t.TempDir(), name, srv.URL, drandURL, 200*time.Millisecond)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +117,8 @@ func TestStandbyKeepsACopy(t *testing.T) {
 	r := startHostConfig(t, host.Config{Dir: t.TempDir(), Name: "test-host", Key: proto.NewKey(),
 		DrandURL: fakeDrand(t), AllowCreate: true, TickEvery: 200 * time.Millisecond})
 	go r.h.Run(ctx)
-	sa, saURL, stopA := startStandby(t, ctx, "standby-a")
+	drandURL := fakeDrand(t)
+	sa, saURL, stopA := startStandby(t, ctx, "standby-a", drandURL)
 	info := sa.Info()
 	founder := proto.NewKey()
 	url, id := createSwarmPolicy(t, r, founder, state.Policy{Listed: true, MinOpen: 1, MaxOpen: 6000,
@@ -259,7 +261,7 @@ func TestStandbyKeepsACopy(t *testing.T) {
 	}
 
 	// Voters replace it: the founder, the only voter here, proposes standby-b in its place and passes it.
-	sb, sbURL, stopB := startStandby(t, ctx, "standby-b")
+	sb, sbURL, stopB := startStandby(t, ctx, "standby-b", drandURL)
 	defer stopB()
 	if _, err := standby.Add(ctx, sb.Dir, url+"#"+id); err != nil {
 		t.Fatal(err)

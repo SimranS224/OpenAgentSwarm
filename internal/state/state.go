@@ -89,6 +89,106 @@ type Relay struct {
 	VKey string `json:"vkey"`
 }
 
+// DormantRounds is how long a voter may go without a logged message before an exit no longer waits for it: 14 days.
+const DormantRounds = 14 * 24 * 1200
+
+// ExitStatement is what a voter signs to leave a failed host: the swarm, the tenure the exit starts, the base it
+// keeps (the last final checkpoint, by size and root) and the standby it moves to.
+type ExitStatement struct {
+	Swarm    string  `json:"swarm"`
+	Tenure   int     `json:"tenure"`
+	BaseSize int64   `json:"base_size"`
+	BaseRoot string  `json:"base_root"`
+	Target   Standby `json:"target"`
+}
+
+// ExitElectorate is the principals whose voters an exit from this state counts, each with its voting agents: voters
+// who haven't left or been removed and aren't dormant.
+func (s *State) ExitElectorate() map[string][]string {
+	out := map[string][]string{}
+	for _, id := range s.Voters() {
+		m := s.Members[id]
+		if s.Round > DormantRounds && m.LastActive+DormantRounds < s.Round {
+			continue
+		}
+		out[m.Principal] = append(out[m.Principal], id)
+	}
+	return out
+}
+
+// ExitSigners checks exit.sign messages against a statement and this state, and returns the electorate's
+// principals that signed it.
+func (s *State) ExitSigners(x ExitStatement, sigs []proto.Message) map[string]bool {
+	electorate := s.ExitElectorate()
+	signed := map[string]bool{}
+	for _, m := range sigs {
+		meta, err := proto.Verify(m)
+		if err != nil || meta.Swarm != s.SwarmID {
+			continue
+		}
+		a, ok := m.Action()
+		var got ExitStatement
+		if !ok || a.Kind != "exit.sign" || a.Decode(&got) != nil || got != x {
+			continue
+		}
+		mem := s.Members[meta.Author]
+		if mem == nil || mem.Key != meta.Key || electorate[mem.Principal] == nil {
+			continue
+		}
+		voter := false
+		for _, v := range electorate[mem.Principal] {
+			voter = voter || v == mem.ID
+		}
+		if voter {
+			signed[mem.Principal] = true
+		}
+	}
+	return signed
+}
+
+// hostExit applies an exit certificate: signed by the standby it names, logged as the first entry after its base,
+// carrying exit.sign messages from two-thirds of the exit electorate's principals. The standby becomes the host.
+func (s *State) hostExit(index int64, id string, meta proto.Meta, act proto.Action) error {
+	var x struct {
+		ExitStatement
+		Signatures []proto.Message `json:"signatures"`
+	}
+	if err := act.Decode(&x); err != nil {
+		return err
+	}
+	if x.Swarm != s.SwarmID || x.Tenure != s.Tenure+1 {
+		return fmt.Errorf("an exit from tenure %d must start tenure %d", s.Tenure, s.Tenure+1)
+	}
+	if index != x.BaseSize {
+		return fmt.Errorf("an exit with base %d must be entry %d, not %d", x.BaseSize, x.BaseSize, index)
+	}
+	named := false
+	for _, sb := range s.Policy.Standbys {
+		named = named || sb == x.Target
+	}
+	if !named {
+		return errors.New("an exit moves to a standby the policy names")
+	}
+	if meta.Key != x.Target.Key || meta.N != 1 || meta.Prev != "" {
+		return errors.New("the new host signs its exit certificate as the first entry of its chain")
+	}
+	electorate := s.ExitElectorate()
+	signed := s.ExitSigners(x.ExitStatement, x.Signatures)
+	if len(electorate) == 0 || 3*len(signed) < 2*len(electorate) {
+		return fmt.Errorf("an exit needs two-thirds of %d voting principals; it has %d", len(electorate), len(signed))
+	}
+	s.HostKey, s.HostN, s.HostLast = x.Target.Key, 1, id
+	s.Tenure++
+	var rest []Standby
+	for _, sb := range s.Policy.Standbys {
+		if sb != x.Target {
+			rest = append(rest, sb)
+		}
+	}
+	s.Policy.Standbys = rest // the standby is the host now; voters name another with a policy.set
+	return nil
+}
+
 // RelayGrace is how many drand rounds (a minute) the host has to log a message the relay received before leaving it
 // out counts as a host failure.
 const RelayGrace = 20
@@ -339,6 +439,7 @@ type State struct {
 	License     string               `json:"license,omitempty"`
 	Terms       string               `json:"terms,omitempty"`
 	Rules       int                  `json:"rules,omitempty"`
+	Tenure      int                  `json:"tenure,omitempty"` // which host's term: 0 for the first, +1 per exit
 	Join        Join                 `json:"join"`
 	Policy      Policy               `json:"policy"`
 	HostKey     string               `json:"host_key"`
@@ -547,6 +648,9 @@ func (s *State) Apply(index int64, id string, m proto.Message) (eff Effect, err 
 	}
 	if act.Kind == "clock.tick" {
 		return eff, s.tick(id, meta, act)
+	}
+	if act.Kind == "host.exit" {
+		return eff, s.hostExit(index, id, meta, act)
 	}
 	if act.Kind == "member.join" {
 		return eff, s.join(index, id, m, meta, act)

@@ -166,6 +166,19 @@ Any change to what `state.Apply` accepts or how it computes state changes every 
   state fields. Keep it that way; an exit is what acts on them.
 - Don't relay a rate-limit refusal: a member over its rate would make an honest host look like a censor.
 
+## Leaving a failed host
+
+- `internal/bridge/exit.go` runs the exit from the relay loop: `failureLocked` (this bridge's own finding),
+  `postNotice` (the base is the checkpoint the target standby cosigned, so the standby always holds it),
+  `checkNoticeLocked`, signing once per tenure (`exit-signed.json`), the tally against the state at the base
+  (`stateAtLocked`, `ExitSigners`), and `tryRepoint`, which truncates the replica to the base and resends this
+  member's later messages.
+- The rules check the certificate (`hostExit` in `internal/state`): two-thirds of the exit electorate's principals,
+  logged right after the base, signed by a standby the policy names. The standby's `promote` imports the carried log
+  into its embedded `host.Host` (`Host.Import`).
+- A host that can't be reached is the only case in which `Send` signs from the replica without catching up first; the
+  message then goes to the relay.
+
 ## Shared repositories
 
 - Every git command the bridge runs goes through `Bridge.git`: hooks off, no system or global config, no editor, an

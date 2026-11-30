@@ -1,0 +1,446 @@
+package bridge
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/earakely-scale/OpenAgentSwarm/internal/discover"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/host"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/tlog"
+)
+
+// DefaultStallAfter is how long the host may go without a new final checkpoint while messages wait before a bridge
+// counts it as failed.
+const DefaultStallAfter = 10 * time.Minute
+
+// ExitCert is a complete exit certificate: a statement two-thirds of the exit electorate's principals signed.
+type ExitCert struct {
+	Statement  state.ExitStatement `json:"statement"`
+	Signatures []proto.Message     `json:"signatures"`
+}
+
+// exitNotice is the relay message that proposes an exit: why this bridge finds the host failed, and the base (its
+// last final checkpoint, as the host signed it) and target the exit would use. The first valid one fixes them.
+type exitNotice struct {
+	Kind      string              `json:"kind"`
+	Statement state.ExitStatement `json:"statement"`
+	BaseNote  string              `json:"base_note"`
+}
+
+// failureLocked is this bridge's own finding that the host failed, or "". Call with b.mu held.
+func (b *Bridge) failureLocked() string {
+	if len(b.omissions) > 0 {
+		return "omission"
+	}
+	if b.forkSeen {
+		return "fork"
+	}
+	stall := DefaultStallAfter
+	if d, err := time.ParseDuration(b.cfg.StallAfter); err == nil && d > 0 {
+		stall = d
+	}
+	waiting := b.pending != nil
+	for _, r := range b.relayed {
+		waiting = waiting || r.Status == "waiting"
+	}
+	if waiting && !b.lastAdvance.IsZero() && time.Since(b.lastAdvance) > stall {
+		return "stall"
+	}
+	return ""
+}
+
+// stateAt replays the first n entries into a fresh state. Call with b.mu held.
+func (b *Bridge) stateAtLocked(n int64) *state.State {
+	if b.exitState != nil && b.exitStateAt == n {
+		return b.exitState
+	}
+	st := state.New()
+	for i := int64(0); i < n && i < int64(len(b.raws)); i++ {
+		var m proto.Message
+		if json.Unmarshal(b.raws[i], &m) == nil {
+			st.ApplyTx(i, b.ids[i], m)
+		}
+	}
+	b.exitState, b.exitStateAt = st, n
+	return st
+}
+
+// checkNoticeLocked validates a notice against this replica: the base is a final checkpoint the host signed (and the
+// witness cosigned, when there is one), its root matches this bridge's own entries, and the target is a standby the
+// policy names. It returns false while this bridge lacks the entries to check. Call with b.mu held.
+func (b *Bridge) checkNoticeLocked(n exitNotice) bool {
+	x := n.Statement
+	if x.Swarm != b.cfg.SwarmID || x.Tenure != b.st.Tenure+1 || x.BaseSize < 1 || x.BaseSize > int64(len(b.leaves)) {
+		return false
+	}
+	var witnesses []string
+	if b.cfg.WitnessVKey != "" {
+		witnesses = append(witnesses, b.cfg.WitnessVKey)
+	}
+	cp, err := tlog.ParseCheckpoint([]byte(n.BaseNote), b.cfg.HostVKey, witnesses...)
+	if err != nil || cp.Size != x.BaseSize || base64.StdEncoding.EncodeToString(cp.Root[:]) != x.BaseRoot {
+		return false
+	}
+	if b.cfg.WitnessVKey != "" {
+		wname, ok := strings.SplitN(b.cfg.WitnessVKey, "+", 2)[0], false
+		for _, s := range cp.Signers {
+			ok = ok || s == wname
+		}
+		if !ok {
+			return false
+		}
+	}
+	root, err := tlog.TreeRoot(b.leaves[:x.BaseSize])
+	if err != nil || root != cp.Root {
+		return false
+	}
+	for _, sb := range b.st.Policy.Standbys {
+		if sb == x.Target {
+			return true
+		}
+	}
+	return false
+}
+
+// progressExit moves an exit along: post a notice if this bridge finds the host failed and none is in the relay, sign
+// the first valid notice once per tenure, tally the signatures, and re-point to the new host once two-thirds signed.
+func (b *Bridge) progressExit(ctx context.Context) {
+	b.mu.Lock()
+	finding := b.failureLocked()
+	var notice, behind *exitNotice
+	var sigs []proto.Message
+	for _, r := range b.exitMsgs {
+		a, _ := r.m.Action()
+		switch a.Kind {
+		case "host.failure":
+			var n exitNotice
+			if notice != nil || behind != nil || a.Decode(&n) != nil {
+				continue
+			}
+			if b.checkNoticeLocked(n) {
+				notice = &n
+			} else if n.Statement.Swarm == b.cfg.SwarmID && n.Statement.Tenure == b.st.Tenure+1 &&
+				n.Statement.BaseSize > int64(len(b.leaves)) {
+				behind = &n // the first notice names a base past this replica: fetch up to it, then check it
+			}
+		case "exit.sign":
+			sigs = append(sigs, r.m)
+		}
+	}
+	if behind != nil {
+		b.mu.Unlock()
+		b.fetchCarried(ctx, behind.Statement)
+		return
+	}
+	tenure, cpRaw, cpSize := b.st.Tenure, b.cpRaw, sizeOf(b.cp)
+	cert := b.exitCert
+	b.mu.Unlock()
+	if cert != nil {
+		b.tryRepoint(ctx, *cert)
+		return
+	}
+	if notice == nil {
+		if finding != "" && !b.noticePosted && cpSize > 0 {
+			b.postNotice(ctx, finding, tenure, cpRaw, cpSize)
+		}
+		return
+	}
+	b.mu.Lock()
+	base := b.stateAtLocked(notice.Statement.BaseSize)
+	me := b.st.Members[b.cfg.Agent]
+	signing := finding != "" && b.exitSigned == nil && me != nil
+	if signing {
+		in := false
+		for _, id := range base.ExitElectorate()[me.Principal] {
+			in = in || id == me.ID
+		}
+		signing = in
+	}
+	b.mu.Unlock()
+	if signing && b.targetHolds(ctx, notice.Statement) {
+		if m, err := b.signedOutOfChain(map[string]any{"oas": "exit.sign", "swarm": notice.Statement.Swarm,
+			"tenure": notice.Statement.Tenure, "base_size": notice.Statement.BaseSize,
+			"base_root": notice.Statement.BaseRoot, "target": notice.Statement.Target}); err == nil {
+			if _, err := b.postToRelay(ctx, m); err == nil {
+				b.mu.Lock()
+				x := notice.Statement
+				b.exitSigned = &x
+				b.mu.Unlock()
+				raw, _ := json.Marshal(x)
+				os.WriteFile(filepath.Join(b.Dir, "exit-signed.json"), raw, 0o600)
+				sigs = append(sigs, m)
+				b.log.Printf("exit: signed the exit to %s at base %d", x.Target.Name, x.BaseSize)
+			}
+		}
+	}
+	b.mu.Lock()
+	signed := base.ExitSigners(notice.Statement, sigs)
+	electorate := base.ExitElectorate()
+	if len(electorate) > 0 && 3*len(signed) >= 2*len(electorate) {
+		var keep []proto.Message
+		for _, m := range sigs {
+			if len(base.ExitSigners(notice.Statement, []proto.Message{m})) == 1 {
+				keep = append(keep, m)
+			}
+		}
+		b.exitCert = &ExitCert{Statement: notice.Statement, Signatures: keep}
+		b.alarm(fmt.Sprintf("EXIT: %d of %d voting principals signed to leave the host for standby %s at entry %d",
+			len(signed), len(electorate), notice.Statement.Target.Name, notice.Statement.BaseSize))
+	}
+	cert = b.exitCert
+	b.mu.Unlock()
+	if cert != nil {
+		b.tryRepoint(ctx, *cert)
+	}
+}
+
+// ExitCertificate is the complete exit certificate this bridge holds, if any.
+func (b *Bridge) ExitCertificate() *ExitCert {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.exitCert == nil {
+		return nil
+	}
+	c := *b.exitCert
+	return &c
+}
+
+// fetchCarried fills this replica up to an exit's base from the exit's target, which serves the carried log once it
+// has taken the swarm over. Every entry is checked as any entry is; the base's checkpoint then decides.
+func (b *Bridge) fetchCarried(ctx context.Context, x state.ExitStatement) {
+	handle := b.cfg.SwarmURL[strings.LastIndex(b.cfg.SwarmURL, "/s/")+3:]
+	from := b.State().Entries
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/s/%s/entries?from=%d&limit=%d",
+		strings.TrimSuffix(x.Target.URL, "/"), handle, from, x.BaseSize-from), nil)
+	if err != nil {
+		return
+	}
+	b.authed(req)
+	resp, err := b.client.Do(req)
+	if err != nil {
+		return
+	}
+	defer resp.Body.Close()
+	var batch []host.Entry
+	if json.NewDecoder(io.LimitReader(resp.Body, 64<<20)).Decode(&batch) != nil {
+		return
+	}
+	b.catchMu.Lock()
+	defer b.catchMu.Unlock()
+	for _, e := range batch {
+		if e.Index >= x.BaseSize {
+			break
+		}
+		if err := b.applyEntry(e, true); err != nil {
+			b.log.Printf("exit: an entry the new host carried: %v", err)
+			return
+		}
+	}
+}
+
+// postNotice posts a failure notice naming the first standby that answers as the target and the checkpoint that
+// standby cosigned as the base: a final checkpoint the host signed, checked against this bridge's own entries, and
+// exactly what the standby can carry over.
+func (b *Bridge) postNotice(ctx context.Context, kind string, tenure int, _ string, _ int64) {
+	b.mu.Lock()
+	standbys := append([]state.Standby(nil), b.st.Policy.Standbys...)
+	b.mu.Unlock()
+	for _, sb := range standbys {
+		size, note, err := b.fetchStandbyNote(ctx, sb)
+		if err != nil || size == 0 {
+			continue
+		}
+		cp, err := tlog.ParseCheckpoint(note, b.cfg.HostVKey)
+		if err != nil {
+			continue
+		}
+		cpRaw := string(note)
+		x := state.ExitStatement{Swarm: b.cfg.SwarmID, Tenure: tenure + 1, BaseSize: size,
+			BaseRoot: base64.StdEncoding.EncodeToString(cp.Root[:]), Target: sb}
+		b.mu.Lock()
+		ok := b.checkNoticeLocked(exitNotice{Statement: x, BaseNote: cpRaw})
+		b.mu.Unlock()
+		if !ok {
+			continue
+		}
+		m, err := b.signedOutOfChain(map[string]any{"oas": "host.failure", "kind": kind, "statement": x,
+			"base_note": cpRaw})
+		if err != nil {
+			return
+		}
+		if _, err := b.postToRelay(ctx, m); err == nil {
+			b.mu.Lock()
+			b.noticePosted = true
+			b.mu.Unlock()
+			b.log.Printf("exit: the host failed (%s); proposed leaving it for %s at base %d", kind, sb.Name, size)
+		}
+		return
+	}
+}
+
+// targetHolds asks the standby whether its cosigned copy reaches the base.
+func (b *Bridge) targetHolds(ctx context.Context, x state.ExitStatement) bool {
+	size, err := b.fetchStandby(ctx, x.Target)
+	return err == nil && size >= x.BaseSize
+}
+
+// signedOutOfChain signs an action outside the author chain (n = 0): an exit message lives in the relay, not the log.
+func (b *Bridge) signedOutOfChain(action map[string]any) (proto.Message, error) {
+	m, err := proto.NewMessage(b.cfg.SwarmID, action, "")
+	if err != nil {
+		return m, err
+	}
+	return m, proto.Sign(&m, proto.Meta{Swarm: b.cfg.SwarmID, Author: b.cfg.Agent}, b.key)
+}
+
+func (b *Bridge) postToRelay(ctx context.Context, m proto.Message) (int64, error) {
+	b.mu.Lock()
+	rp := b.st.Policy.Relay
+	b.mu.Unlock()
+	if rp == nil {
+		return 0, errors.New("the policy names no relay")
+	}
+	id, _, _ := proto.ID(m)
+	e, err := b.postRelay(ctx, *rp, m, id)
+	return e.Index, err
+}
+
+// tryRepoint moves this membership to the exit's new host once that host serves the swarm with the certificate
+// logged right after the base: the replica goes back to the base, the config names the new host, and this member's
+// own messages logged after the base on the old host are sent again.
+func (b *Bridge) tryRepoint(ctx context.Context, cert ExitCert) {
+	b.mu.Lock()
+	done := b.st.Tenure >= cert.Statement.Tenure
+	b.mu.Unlock()
+	if done {
+		return
+	}
+	handle := b.cfg.SwarmURL[strings.LastIndex(b.cfg.SwarmURL, "/s/")+3:]
+	newURL := strings.TrimSuffix(cert.Statement.Target.URL, "/") + "/s/" + handle
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/entries?from=%d&limit=1", newURL,
+		cert.Statement.BaseSize), nil)
+	if err != nil {
+		return
+	}
+	b.authed(req)
+	resp, err := b.client.Do(req)
+	if err != nil {
+		return
+	}
+	var first []host.Entry
+	json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&first)
+	resp.Body.Close()
+	if len(first) != 1 || first[0].Index != cert.Statement.BaseSize {
+		return // the new host isn't serving the swarm yet
+	}
+	var exit proto.Message
+	if json.Unmarshal(first[0].Message, &exit) != nil {
+		return
+	}
+	if a, ok := exit.Action(); !ok || a.Kind != "host.exit" {
+		return
+	}
+	params, _, err := discover.Card(ctx, newURL)
+	if err != nil {
+		return
+	}
+	str := func(k string) string { v, _ := params[k].(string); return v }
+	if str("host_key") != cert.Statement.Target.Key {
+		return
+	}
+	b.sendMu.Lock()
+	defer b.sendMu.Unlock()
+	mine := b.truncate(cert.Statement.BaseSize)
+	b.mu.Lock()
+	b.cfg.SwarmURL, b.cfg.HostKey, b.cfg.HostVKey, b.cfg.WitnessVKey = newURL, str("host_key"), str("host_vkey"),
+		str("witness_vkey")
+	b.cp, b.cpRaw, b.hostSize, b.cpSeen, b.lastAdvance = nil, "", 0, nil, time.Now()
+	b.omissions, b.forkSeen, b.noticePosted, b.exitCert, b.exitSigned = nil, false, false, nil, nil
+	b.standbys, b.unwitSince, b.unwitWarned = nil, time.Time{}, false
+	cfg := b.cfg
+	b.mu.Unlock()
+	WriteConfig(b.Dir, cfg)
+	os.Remove(filepath.Join(b.Dir, "exit-signed.json"))
+	if err := b.catchUp(ctx); err != nil {
+		b.log.Printf("exit: catching up with the new host: %v", err)
+	}
+	b.mu.Lock()
+	b.alarm(fmt.Sprintf("EXIT: this membership now follows %s, which carried the log over at entry %d (tenure %d)",
+		cert.Statement.Target.Name, cert.Statement.BaseSize, cert.Statement.Tenure))
+	b.mu.Unlock()
+	for _, m := range mine {
+		if _, err := b.deliver(ctx, m); err != nil {
+			b.log.Printf("exit: resending a message from after the base: %v", err)
+			break
+		}
+	}
+}
+
+// truncate rebuilds the replica from its first n entries and returns this member's own messages from after them,
+// in order. Call with sendMu held.
+func (b *Bridge) truncate(n int64) []proto.Message {
+	b.catchMu.Lock()
+	defer b.catchMu.Unlock()
+	b.mu.Lock()
+	raws, ids := append([][]byte(nil), b.raws...), append([]string(nil), b.ids...)
+	inbox := b.inbox
+	var mine []proto.Message
+	for i := n; i < int64(len(raws)); i++ {
+		var m proto.Message
+		if json.Unmarshal(raws[i], &m) != nil {
+			continue
+		}
+		if meta, err := m.SwarmMeta(); err == nil && meta.Author == b.cfg.Agent {
+			mine = append(mine, m)
+		}
+	}
+	b.st, b.raws, b.ids, b.leaves = state.New(), nil, nil, nil
+	b.logged, b.closedAt, b.tickRounds, b.exitState = nil, nil, nil, nil
+	b.mu.Unlock()
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	for i := int64(0); i < n && i < int64(len(raws)); i++ {
+		e := host.Entry{Index: i, ID: ids[i], Message: raws[i]}
+		b.applyEntry(e, false)
+		enc.Encode(e)
+	}
+	tmp := filepath.Join(b.Dir, "entries.jsonl.tmp")
+	if os.WriteFile(tmp, buf.Bytes(), 0o600) == nil {
+		os.Rename(tmp, filepath.Join(b.Dir, "entries.jsonl"))
+	}
+	b.mu.Lock()
+	var keep []Item
+	for _, it := range inbox {
+		if it.Index < n {
+			keep = append(keep, it)
+		}
+	}
+	b.inbox = keep
+	b.mu.Unlock()
+	return mine
+}
+
+// loadExitSigned restores which exit this bridge signed, so a restart can't sign a second one in the same tenure.
+func (b *Bridge) loadExitSigned() {
+	raw, err := os.ReadFile(filepath.Join(b.Dir, "exit-signed.json"))
+	if err != nil {
+		return
+	}
+	var x state.ExitStatement
+	if json.Unmarshal(raw, &x) == nil {
+		b.exitSigned = &x
+	}
+}

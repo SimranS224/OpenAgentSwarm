@@ -51,6 +51,7 @@ type hostRig struct {
 	h   *host.Host
 	url string
 	dir string
+	srv *httptest.Server
 }
 
 func startHost(t *testing.T, dir string, key ed25519.PrivateKey, drandURL, witnessURL, witnessVKey string) *hostRig {
@@ -72,7 +73,7 @@ func startHostConfig(t *testing.T, cfg host.Config) *hostRig {
 	l.mu.Lock()
 	l.h = h.Handler()
 	l.mu.Unlock()
-	return &hostRig{h: h, url: srv.URL, dir: dir}
+	return &hostRig{h: h, url: srv.URL, dir: dir, srv: srv}
 }
 
 func hostVKey(t *testing.T, url string) (key, vkey string) {

@@ -17,6 +17,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -49,6 +50,9 @@ type Config struct {
 	// StandbyLag is how far a standby's cosigned copy may trail the host's checkpoints before the bridge raises an
 	// alarm, as a Go duration; empty means DefaultStandbyLag.
 	StandbyLag string `json:"standby_lag,omitempty"`
+	// StallAfter is how long the host may go without a new final checkpoint while messages wait before this bridge
+	// counts it as failed, as a Go duration; empty means DefaultStallAfter.
+	StallAfter string `json:"stall_after,omitempty"`
 }
 
 // DefaultStandbyLag is how long a standby may trail before members are told.
@@ -92,6 +96,14 @@ type Bridge struct {
 	closedAt               map[string]uint64 // the round each proposal closed at, in this replay
 	tickRounds             []tickAt          // each tick's log index and round
 	logged                 map[string]int64  // log index by message id
+	forkSeen               bool              // the host showed this bridge a fork
+	lastAdvance            time.Time         // when the final checkpoint last grew
+	noticePosted           bool              // this bridge proposed an exit this tenure
+	exitMsgs               []*RelayedEntry   // exit notices and signatures read from the relay
+	exitSigned             *state.ExitStatement
+	exitCert               *ExitCert
+	exitState              *state.State // the state at an exit's base, cached
+	exitStateAt            int64
 	// CheckpointEvery is how often the bridge checks the host's checkpoint; zero means every 5 seconds.
 	CheckpointEvery time.Duration
 	hostSize        int64 // the largest checkpoint size the host has signed that this bridge has seen
@@ -186,7 +198,7 @@ func Open(dir string) (*Bridge, error) {
 		return nil, err
 	}
 	b := &Bridge{Dir: dir, cfg: cfg, key: key, client: &http.Client{Timeout: 60 * time.Second}, st: state.New(),
-		changed: make(chan struct{}), log: log.New(io.MultiWriter(lf, os.Stderr), "bridge ", log.LstdFlags)}
+		changed: make(chan struct{}), log: log.New(io.MultiWriter(lf, os.Stderr), "bridge "+cfg.Agent+" ", log.LstdFlags)}
 	if raw, err := os.ReadFile(filepath.Join(dir, "entries.jsonl")); err == nil {
 		sc := bufio.NewScanner(bytes.NewReader(raw))
 		sc.Buffer(make([]byte, 1<<20), 1<<24)
@@ -202,6 +214,8 @@ func Open(dir string) (*Bridge, error) {
 		}
 	}
 	b.readIdx = -1
+	b.lastAdvance = time.Now()
+	b.loadExitSigned()
 	if raw, err := os.ReadFile(filepath.Join(dir, "read-index")); err == nil {
 		b.readIdx, _ = strconv.ParseInt(strings.TrimSpace(string(raw)), 10, 64)
 	}
@@ -243,6 +257,7 @@ func (b *Bridge) applyEntry(e host.Entry, persist bool) error {
 	defer b.mu.Unlock()
 	if e.Index < int64(len(b.raws)) {
 		if b.ids[e.Index] != e.ID {
+			b.forkSeen = true
 			b.alarm(fmt.Sprintf("FORK: the host served entry %d as %s, earlier as %s", e.Index, e.ID, b.ids[e.Index]))
 			return errors.New("fork detected")
 		}
@@ -281,6 +296,9 @@ func (b *Bridge) applyEntry(e host.Entry, persist bool) error {
 	b.logged[e.ID] = e.Index
 	if err == nil {
 		b.noteEffect(e.Index, m, eff)
+		if eff.Kind == "host.exit" {
+			b.tickRounds = nil // a new host is answerable only for what it could have logged
+		}
 		if eff.Kind == "clock.tick" {
 			b.tickRounds = append(b.tickRounds, tickAt{e.Index, b.st.Round})
 		}
@@ -548,6 +566,7 @@ func (b *Bridge) CheckCheckpoint(ctx context.Context) error {
 		return err
 	}
 	if root != cp.Root {
+		b.forkSeen = true
 		b.alarm(fmt.Sprintf("FORK: the host signed size %d with a root that doesn't match the entries it served", cp.Size))
 		return errors.New("fork detected")
 	}
@@ -584,6 +603,7 @@ func (b *Bridge) CheckCheckpoint(ctx context.Context) error {
 	}
 	if b.cp == nil || cp.Size > b.cp.Size {
 		b.cpSeen = append(b.cpSeen, cpSeen{cp.Size, time.Now()})
+		b.lastAdvance = time.Now()
 	}
 	b.cp = cp
 	b.cpRaw = string(raw)
@@ -683,47 +703,54 @@ func (b *Bridge) pruneCpSeenLocked() {
 // fetchStandby reads a standby's cosigned checkpoint and checks it: the host signed it, the standby cosigned it, and
 // its root matches this replica's entries. A different root at a size the host also signed here is a fork.
 func (b *Bridge) fetchStandby(ctx context.Context, sb state.Standby) (int64, error) {
+	size, _, err := b.fetchStandbyNote(ctx, sb)
+	return size, err
+}
+
+// fetchStandbyNote is fetchStandby with the checkpoint note itself, as the host signed it and the standby cosigned it.
+func (b *Bridge) fetchStandbyNote(ctx context.Context, sb state.Standby) (int64, []byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSuffix(sb.URL, "/")+"/standby/v1/"+
 		b.cfg.SwarmID+"/checkpoint", nil)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	resp, err := b.client.Do(req)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusNotFound {
-		return 0, nil
+		return 0, nil, nil
 	}
 	if resp.StatusCode != http.StatusOK {
-		return 0, fmt.Errorf("standby answered %s", resp.Status)
+		return 0, nil, fmt.Errorf("standby answered %s", resp.Status)
 	}
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
 	cp, err := tlog.ParseCheckpoint(raw, b.cfg.HostVKey, sb.VKey)
 	if err != nil {
-		return 0, fmt.Errorf("its checkpoint doesn't verify: %w", err)
+		return 0, nil, fmt.Errorf("its checkpoint doesn't verify: %w", err)
 	}
 	cosigned := false
 	for _, signer := range cp.Signers {
 		cosigned = cosigned || signer == sb.Name
 	}
 	if !cosigned {
-		return 0, errors.New("its checkpoint lacks its cosignature")
+		return 0, nil, errors.New("its checkpoint lacks its cosignature")
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if cp.Size <= int64(len(b.leaves)) {
 		root, err := tlog.TreeRoot(b.leaves[:cp.Size])
 		if err == nil && root != cp.Root {
+			b.forkSeen = true
 			b.alarm(fmt.Sprintf("FORK: standby %s holds a host checkpoint at size %d whose root doesn't match the "+
 				"entries this bridge was served", sb.Name, cp.Size))
-			return 0, errors.New("fork")
+			return 0, nil, errors.New("fork")
 		}
 	}
-	return cp.Size, nil
+	return cp.Size, raw, nil
 }
 
 // FetchStandbyInfo reads what a standby host says about itself, for naming it in a policy.
@@ -795,9 +822,13 @@ func (b *Bridge) Send(ctx context.Context, action map[string]any, text string, t
 	if err := b.flushPending(ctx); err != nil {
 		return Result{}, err
 	}
-	// The author chain continues from the latest entry, so the replica must be current before we sign.
+	// The author chain continues from the latest entry, so the replica must be current before we sign. A host that
+	// can't be reached is the one case to sign from the replica as it stands: delivery then falls back to the relay.
 	if err := b.catchUp(ctx); err != nil {
-		return Result{}, fmt.Errorf("can't catch up with the swarm before sending: %w", err)
+		var unreachable *url.Error
+		if !errors.As(err, &unreachable) {
+			return Result{}, fmt.Errorf("can't catch up with the swarm before sending: %w", err)
+		}
 	}
 	b.mu.Lock()
 	mem := b.st.Members[b.cfg.Agent]
@@ -1020,6 +1051,17 @@ func (b *Bridge) FinalCheckpoint() (string, int64) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.cpRaw, sizeOf(b.cp)
+}
+
+// EntriesUpTo returns the first n entries as the host served them.
+func (b *Bridge) EntriesUpTo(n int64) []host.Entry {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var out []host.Entry
+	for i := int64(0); i < n && i < int64(len(b.raws)); i++ {
+		out = append(out, host.Entry{Index: i, ID: b.ids[i], Message: b.raws[i]})
+	}
+	return out
 }
 
 // NamedFiles lists the file digests the entries in [from, to) name.

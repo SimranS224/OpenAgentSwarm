@@ -391,7 +391,7 @@ func TestReposDontChangeOldRoots(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw, _ := json.Marshal(w.st)
-	for _, field := range []string{"repos", "terms", `"rules"`, "voter_accepted", "resets", "standbys"} {
+	for _, field := range []string{"repos", "terms", `"rules"`, "voter_accepted", "resets", "standbys", "tenure"} {
 		if strings.Contains(string(raw), field) {
 			t.Fatalf("a swarm on the old rules serializes %s, so old logs' tick roots stop replaying", field)
 		}
@@ -723,5 +723,118 @@ func TestGenesisChecksStandbys(t *testing.T) {
 	id, m = founder.msg(t, "", g, "")
 	if _, err := New().ApplyTx(0, id, m); err != nil {
 		t.Fatalf("a genesis naming a standby: %v", err)
+	}
+}
+
+func exitSign(t *testing.T, a *actor, x ExitStatement) proto.Message {
+	t.Helper()
+	act := map[string]any{"oas": "exit.sign", "swarm": x.Swarm, "tenure": x.Tenure, "base_size": x.BaseSize,
+		"base_root": x.BaseRoot, "target": x.Target}
+	m, err := proto.NewMessage(x.Swarm, act, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := proto.Sign(&m, proto.Meta{Swarm: x.Swarm, Author: a.id}, a.key); err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+// TestHostExit applies exit certificates: two-thirds of the voting principals must sign the same statement, the
+// certificate is the first entry after its base, signed by the standby it names, and from then on that standby's key
+// is the host's.
+func TestHostExit(t *testing.T) {
+	sbKey := proto.NewKey()
+	signer, _ := tlog.NewSigner("standby-a", sbKey)
+	sb := Standby{Name: "standby-a", URL: "https://standby.example", Key: proto.DIDKey(sbKey.Public().(ed25519.PublicKey)),
+		VKey: signer.VKey}
+	other := standbyFor(t, "standby-b")
+	host, founder := &actor{id: "host", key: proto.NewKey()}, &actor{id: "founder", key: proto.NewKey()}
+	g := Genesis{Kind: "swarm.genesis", Name: "demo", Goal: "g", Join: Join{Mode: "open"}, Rules: RulesVersion,
+		HostKey: proto.DIDKey(host.key.Public().(ed25519.PublicKey)), Policy: Policy{MinOpen: 1, MaxOpen: 10,
+			Standbys: []Standby{sb, other}}}
+	w := &world{t: t, st: New(), host: host}
+	id, m := founder.msg(t, "", g, "")
+	if _, err := w.st.ApplyTx(0, id, m); err != nil {
+		t.Fatal(err)
+	}
+	founder.n, founder.last, w.index = 1, id, 1
+	w.tick(1000)
+	alice, bob, carol := join(t, w, "alice", ""), join(t, w, "bob", ""), join(t, w, "carol", "")
+	for _, a := range []*actor{alice, bob} {
+		if err := accepted(t, w, founder, a, founder); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := len(w.st.ExitElectorate()); got != 3 {
+		t.Fatalf("exit electorate has %d principals, want founder, alice and bob", got)
+	}
+	x := ExitStatement{Swarm: w.st.SwarmID, Tenure: 1, BaseSize: w.index, BaseRoot: "base-root", Target: sb}
+	newHost := &actor{id: "standby-a", key: sbKey}
+	certify := func(by *actor, x ExitStatement, sigs ...proto.Message) error {
+		var raw []json.RawMessage
+		for _, s := range sigs {
+			b, _ := json.Marshal(s)
+			raw = append(raw, b)
+		}
+		m, err := proto.NewMessage(w.st.SwarmID, map[string]any{"oas": "host.exit", "swarm": x.Swarm, "tenure": x.Tenure,
+			"base_size": x.BaseSize, "base_root": x.BaseRoot, "target": x.Target, "signatures": raw}, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		proto.Sign(&m, proto.Meta{Swarm: w.st.SwarmID, Author: by.id, N: 1}, by.key)
+		id, _, _ := proto.ID(m)
+		_, err = w.st.ApplyTx(w.index, id, m)
+		if err == nil {
+			by.n, by.last = 1, id
+			w.index++
+		}
+		return err
+	}
+	toOther := x
+	toOther.Target = other
+	stale := x
+	stale.BaseSize = x.BaseSize - 1
+	mustFail(t, certify(newHost, x, exitSign(t, founder, x)), "an exit signed by one principal of three")
+	mustFail(t, certify(newHost, x, exitSign(t, founder, x), exitSign(t, carol, x)), "an exit counting a non-voter")
+	mustFail(t, certify(newHost, x, exitSign(t, founder, x), exitSign(t, alice, toOther)),
+		"an exit counting a signature for another standby")
+	mustFail(t, certify(newHost, stale, exitSign(t, founder, stale), exitSign(t, alice, stale)),
+		"an exit logged anywhere but right after its base")
+	mustFail(t, certify(&actor{id: "imposter", key: proto.NewKey()}, x, exitSign(t, founder, x),
+		exitSign(t, alice, x)), "an exit certificate not signed by the standby it names")
+	outside := standbyFor(t, "standby-c")
+	toOutside := x
+	toOutside.Target = outside
+	mustFail(t, certify(newHost, toOutside, exitSign(t, founder, toOutside), exitSign(t, alice, toOutside)),
+		"an exit to a host the policy doesn't name")
+	before := w.st.Root()
+	if err := certify(newHost, x, exitSign(t, founder, x), exitSign(t, alice, x)); err != nil {
+		t.Fatalf("two of three principals: %v", err)
+	}
+	if w.st.Tenure != 1 || w.st.HostKey != sb.Key || w.st.Root() == before {
+		t.Fatalf("after the exit: tenure %d, host key %s", w.st.Tenure, w.st.HostKey)
+	}
+	mustFail(t, w.tick(1002), "a tick from the old host after an exit")
+	w.host = newHost
+	if err := w.tick(1002); err != nil {
+		t.Fatalf("a tick from the new host continues its chain: %v", err)
+	}
+	if err := w.apply(bob, map[string]any{"oas": "msg.post"}, "on the new host"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDormantVotersDontHoldUpAnExit(t *testing.T) {
+	w, founder := newWorld(t, "open")
+	w.tick(1000)
+	alice := join(t, w, "alice", "")
+	if err := accepted(t, w, founder, alice, founder); err != nil {
+		t.Fatal(err)
+	}
+	w.tick(1000 + DormantRounds + 10)
+	w.apply(founder, map[string]any{"oas": "msg.post"}, "still here")
+	if e := w.st.ExitElectorate(); len(e) != 1 || e[w.st.Members["founder"].Principal] == nil {
+		t.Fatalf("a voter silent for 14 days should drop out of the exit electorate: %v", e)
 	}
 }

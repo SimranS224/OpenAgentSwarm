@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/earakely-scale/OpenAgentSwarm/internal/drand"
@@ -75,6 +76,7 @@ type Swarm struct {
 	rate      map[string][]time.Time
 	cosigned  map[int64][]byte
 	witnessed int64
+	tenure    atomic.Int64 // the state's tenure, for the log origin; read without the lock
 	h         *Host
 }
 
@@ -111,6 +113,9 @@ func New(cfg Config) (*Host, error) {
 }
 
 // HostKey is the host's did:key, which signs clock ticks.
+// Dir is the host's data folder.
+func (h *Host) Dir() string { return h.cfg.Dir }
+
 func (h *Host) HostKey() string { return proto.DIDKey(h.cfg.Key.Public().(ed25519.PublicKey)) }
 
 func (h *Host) load(handle string) (*Swarm, error) {
@@ -141,6 +146,64 @@ func (h *Host) load(handle string) (*Swarm, error) {
 		s.msgs, s.ids = append(s.msgs, raw), append(s.ids, id)
 	}
 	s.ID = s.st.SwarmID
+	s.tenure.Store(int64(s.st.Tenure))
+	return s, nil
+}
+
+// Import takes over a swarm after an exit: it carries the entries up to the exit's base unchanged, so log positions
+// and claims continue, and appends the exit certificate, which the rules check, as the first entry of its tenure.
+// The caller has checked the entries against a final checkpoint.
+func (h *Host) Import(handle string, entries []Entry, exit proto.Message) (*Swarm, error) {
+	if !handleRe.MatchString(handle) {
+		return nil, fmt.Errorf("bad handle %q", handle)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if _, taken := h.swarms[handle]; taken {
+		return nil, fmt.Errorf("this host already serves %q", handle)
+	}
+	dir := filepath.Join(h.cfg.Dir, "swarms", handle)
+	os.RemoveAll(dir)
+	if err := os.MkdirAll(filepath.Join(dir, "msgs"), 0o755); err != nil {
+		return nil, err
+	}
+	l, err := tlog.Open(filepath.Join(dir, "log"))
+	if err != nil {
+		return nil, err
+	}
+	s := &Swarm{Handle: handle, dir: dir, log: l, st: state.New(), subs: map[chan int64]bool{},
+		rate: map[string][]time.Time{}, cosigned: map[int64][]byte{}, h: h}
+	for i, e := range entries {
+		leaf := tlog.LeafFor(e.Message)
+		if e.Index != int64(i) || "sha256:"+hex.EncodeToString(leaf) != e.ID {
+			os.RemoveAll(dir)
+			return nil, fmt.Errorf("entry %d doesn't match its id", i)
+		}
+		var m proto.Message
+		if err := json.Unmarshal(e.Message, &m); err != nil {
+			os.RemoveAll(dir)
+			return nil, err
+		}
+		if err := writeSync(filepath.Join(dir, "msgs", hex.EncodeToString(leaf)), e.Message); err != nil {
+			os.RemoveAll(dir)
+			return nil, err
+		}
+		if _, err := l.Append(leaf); err != nil {
+			os.RemoveAll(dir)
+			return nil, err
+		}
+		s.st.Apply(int64(i), e.ID, m)
+		s.msgs, s.ids = append(s.msgs, e.Message), append(s.ids, e.ID)
+	}
+	s.ID = s.st.SwarmID
+	s.mu.Lock()
+	_, _, err = s.appendLocked(exit)
+	s.mu.Unlock()
+	if err != nil {
+		os.RemoveAll(dir)
+		return nil, fmt.Errorf("the exit certificate: %w", err)
+	}
+	h.swarms[handle] = s
 	return s, nil
 }
 
@@ -151,7 +214,10 @@ func (h *Host) swarm(handle string) *Swarm {
 }
 
 // Origin is the C2SP log origin of a swarm on this host.
-func (s *Swarm) Origin() string { return s.h.cfg.Name + "/s/" + s.ID + "/0" }
+// Origin is the log origin for the current tenure: an exit's new host signs the same tree under the next one.
+func (s *Swarm) Origin() string {
+	return s.h.cfg.Name + "/s/" + s.ID + "/" + strconv.FormatInt(s.tenure.Load(), 10)
+}
 
 // append validates m against the replica and appends it. It is the only way into the log.
 func (s *Swarm) append(m proto.Message) (int64, string, error) {
@@ -191,6 +257,7 @@ func (s *Swarm) appendLocked(m proto.Message) (int64, string, error) {
 		return 0, "", err
 	}
 	s.msgs, s.ids = append(s.msgs, canonical), append(s.ids, id)
+	s.tenure.Store(int64(s.st.Tenure))
 	if a, ok := m.Action(); ok && a.Kind != "clock.tick" {
 		s.sinceTick++
 	}
