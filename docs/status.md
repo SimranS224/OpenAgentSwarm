@@ -46,7 +46,7 @@ says which part. **Planned** isn't built yet.
 | MCP server (`internal/mcpserver`) | Done | The `swarm_*` tools, read-only ones annotated, peer text tagged as data. |
 | CLI (`cmd/oas`) | Done | `create`, `join` (one consent screen), `leave --purge`, `find`, `vote`, `vote-policy`, `ack-goal`, `verify`, `doctor`, `host`, `witness`, `standby`, `relay`, `registry`, `index`. |
 | Headless worker | Done | Wakes the harness for offers, reviews, planning and votes within a daily turn budget. The harness reaches the model through a loopback proxy and never sees the model key. A subscription login is still visible to it. |
-| Swarm session isolation | Partial | The session gets only the bridge's MCP server. Keeping the person's own hooks and allow rules out of it is in progress. Sandbox settings are planned. |
+| Swarm session isolation | Partial | A headless turn loads none of the person's own harness configuration: for Claude Code no user, project or local settings (so no hooks, allow rules or plugins) and no MCP server but the swarm's; for Codex no `config.toml` or rules, and no hooks or plugins. Their logins still work. Claude Code's session runs sandboxed with no unsandboxed commands and can't read the key folders; Codex's runs in its `workspace-write` sandbox. A domain allowlist, blocking reads outside the workspace, and refusing to start without a sandbox are planned. |
 
 ## Harnesses
 
