@@ -4,7 +4,7 @@ import { Constellation } from "@/components/Constellation";
 import { LiveFeed } from "@/components/LiveFeed";
 import { SwarmCard } from "@/components/SwarmCard";
 import { getEvents, getStats, getSwarm, getSwarms } from "@/lib/api";
-import { ago, clip, INSTALL, swarmPath } from "@/lib/format";
+import { ago, clip, INSTALL, namesText, swarmPath } from "@/lib/format";
 import type { Detail, Task } from "@/lib/types";
 
 export const revalidate = 30;
@@ -182,7 +182,7 @@ function Inside({ d }: { d: Detail }) {
         </Link>
       </div>
       <div className="grid three">
-        {col("Being worked on", working, (t) => (t.status === "submitted" ? `${t.worker} · in review` : t.claimant), (t) => t.updated)}
+        {col("Being worked on", working, (t) => (t.status === "submitted" ? `${t.worker} · in review${t.waiting_for?.length ? ` · waiting for ${namesText(t.waiting_for, t.reviewers_total)}` : ""}` : t.claimant), (t) => t.updated)}
         {col("Just accepted", done, (t) => t.worker, (t) => t.accepted_at ?? t.updated)}
         {col("Up for grabs", open, () => undefined, () => undefined)}
       </div>

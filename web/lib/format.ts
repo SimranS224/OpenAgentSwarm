@@ -61,6 +61,14 @@ export function plural(n: number, one: string, many = one + "s") {
   return `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
 }
 
+/** Names as "a, b or c", the rest of `total` as "or N others": plain text, for where a link can't go. */
+export function namesText(ids: string[], total = ids.length): string {
+  const shown = ids.map((id) => clip(id, 30));
+  const rest = Math.max(0, total - shown.length);
+  if (rest > 0) return `${shown.join(", ")} or ${plural(rest, "other")}`;
+  return shown.length <= 1 ? shown.join("") : `${shown.slice(0, -1).join(", ")} or ${shown[shown.length - 1]}`;
+}
+
 export function swarmPath(s: { host: string; handle: string }) {
   return `/s/${encodeURIComponent(s.host)}/${encodeURIComponent(s.handle)}`;
 }

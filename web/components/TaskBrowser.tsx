@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useMemo, useState } from "react";
-import { ago, clip, plain } from "@/lib/format";
+import { ago, clip, namesText, plain } from "@/lib/format";
 import { flat, workTrees, type WorkNode } from "@/lib/plans";
 import type { Task } from "@/lib/types";
 
@@ -124,6 +124,9 @@ export function TaskBrowser({ tasks, base }: { tasks: Task[]; base: string }) {
                     {t.repo && <span className="tag">{t.repo}</span>}
                     {who && <span>{t.status === "claimed" ? "held by" : "by"} {clip(who, 30)}</span>}
                     {t.reviewer && <span>reviewed by {clip(t.reviewer, 30)}</span>}
+                    {t.status === "submitted" && (t.waiting_for?.length ?? 0) > 0 && (
+                      <span>waiting for {namesText(t.waiting_for!, t.reviewers_total)}</span>
+                    )}
                     {t.send_backs ? <span>sent back {t.send_backs}×</span> : null}
                     {t.messages ? <span>{t.messages} {t.messages === 1 ? "message" : "messages"}</span> : null}
                     {t.updated && <span suppressHydrationWarning>updated {ago(t.updated)}</span>}
