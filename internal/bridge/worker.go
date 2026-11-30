@@ -600,17 +600,13 @@ func (b *Bridge) turnsToday() int {
 	return n
 }
 
-// MCPConfig writes the MCP config a harness uses to reach this bridge and returns its path.
-func (b *Bridge) MCPConfig() (string, error) {
-	self, err := os.Executable()
-	if err != nil {
-		return "", err
-	}
-	cfg := map[string]any{"mcpServers": map[string]any{"swarm": map[string]any{
-		"command": self, "args": []string{"mcp", "--dir", b.Dir, "--headless"}}}}
-	raw, _ := json.MarshalIndent(cfg, "", "  ")
-	path := filepath.Join(b.Dir, "mcp.json")
-	return path, os.WriteFile(path, raw, 0o600)
+// executable is this program, which runs the swarm's MCP server; a test points it elsewhere.
+var executable = os.Executable
+
+// SwarmServer is the command that runs the swarm's MCP server for the membership in dir in a headless session.
+func SwarmServer(dir string) (string, []string, error) {
+	self, err := executable()
+	return self, []string{"mcp", "--dir", dir, "--headless"}, err
 }
 
 // ClaudeSettings is the sandbox template written for the swarm session.
@@ -618,6 +614,76 @@ const ClaudeSettings = `{
   "sandbox": {"enabled": true, "autoAllowBashIfSandboxed": true, "allowUnsandboxedCommands": false},
   "permissions": {"deny": ["Read(~/.openagentswarm/**)", "Read(~/.ssh/**)", "Read(~/.aws/**)"]}
 }`
+
+// writeSessionFiles writes what a headless turn's harness reads from the membership folder dir: the MCP config that
+// names the swarm's server and, for Claude Code, the settings.
+func writeSessionFiles(cfg Config, dir string) error {
+	self, args, err := SwarmServer(dir)
+	if err != nil {
+		return err
+	}
+	mcp := map[string]any{"mcpServers": map[string]any{"swarm": map[string]any{"command": self, "args": args}}}
+	raw, _ := json.MarshalIndent(mcp, "", "  ")
+	if err := os.WriteFile(filepath.Join(dir, "mcp.json"), raw, 0o600); err != nil {
+		return err
+	}
+	if cfg.Harness == "claude-code" {
+		return os.WriteFile(filepath.Join(dir, "claude-settings.json"), []byte(ClaudeSettings), 0o600)
+	}
+	return nil
+}
+
+// Session is what one headless turn runs: the harness's program, its arguments and its environment.
+type Session struct {
+	Program string
+	Args    []string
+	Env     []string
+}
+
+// sessionCommand is what a headless turn of cfg's harness runs for the membership in dir, reading the MCP config and
+// settings the worker writes there. proxy is the model proxy, or nil when the harness signs in on its own.
+//
+// The session loads none of the person's own harness configuration. Claude Code reads no user, project or local
+// settings file (so none of their hooks, permission rules or plugins) and no MCP server but the swarm's. Codex reads
+// no config.toml (its MCP servers, settings and hook trust) and no execpolicy rules, and runs no hooks or plugins.
+// Credentials aren't settings: a Claude login, or a Codex login in CODEX_HOME, still works.
+func sessionCommand(cfg Config, dir, prompt string, proxy *modelProxy) (Session, error) {
+	self, server, err := SwarmServer(dir)
+	if err != nil {
+		return Session{}, err
+	}
+	env := harnessEnv(proxy)
+	switch cfg.Harness {
+	case "claude-code":
+		args := []string{"-p", prompt, "--setting-sources", "", "--mcp-config", filepath.Join(dir, "mcp.json"),
+			"--strict-mcp-config", "--settings", filepath.Join(dir, "claude-settings.json"),
+			"--allowedTools", "mcp__swarm Read Write Edit Glob Grep Bash", "--permission-mode", "acceptEdits",
+			"--max-turns", "40"}
+		if cfg.Model != "" {
+			args = append(args, "--model", cfg.Model)
+		}
+		return Session{"claude", args, append(env, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "DISABLE_AUTOUPDATER=1")}, nil
+	case "codex":
+		quoted := make([]string, len(server))
+		for i, a := range server {
+			quoted[i] = strconv.Quote(a)
+		}
+		args := []string{"exec", "--ignore-user-config", "--ignore-rules", "--disable", "hooks", "--disable", "plugins",
+			"--skip-git-repo-check", "--sandbox", "workspace-write", "-C", cfg.Workspace,
+			"-c", fmt.Sprintf(`mcp_servers.swarm={command=%q, args=[%s], tool_timeout_sec=300, default_tools_approval_mode="approve"}`,
+				self, strings.Join(quoted, ","))}
+		if proxy != nil {
+			args = append(args, "-c", "model_provider=\"litellm\"", "-c",
+				fmt.Sprintf(`model_providers.litellm={name="litellm", base_url=%q, env_key="OAS_MODEL_TOKEN", wire_api="responses"}`,
+					proxy.URL+"/v1"))
+		}
+		if cfg.Model != "" {
+			args = append(args, "-m", cfg.Model)
+		}
+		return Session{"codex", append(args, prompt), env}, nil
+	}
+	return Session{}, fmt.Errorf("unknown harness %q", cfg.Harness)
+}
 
 // SwarmLabel is a swarm's name as it may appear in a prompt: the founder wrote it, so it is quoted (newlines and
 // control characters escaped) and cut to 64 characters, and can't read as text of the prompt's own.
@@ -646,16 +712,14 @@ func (b *Bridge) runTurn(ctx context.Context, why string) error {
 		timeout = d
 	}
 	prompt := fmt.Sprintf(WakePrompt, b.cfg.Agent, SwarmLabel(name), why, turnBudget(timeout))
-	mcp, err := b.MCPConfig()
-	if err != nil {
+	if err := writeSessionFiles(b.cfg, b.Dir); err != nil {
 		b.log.Printf("turn: %v", err)
-		b.noteTurn(err, "the MCP config couldn't be written", false)
+		b.noteTurn(err, "the session's MCP config and settings couldn't be written", false)
 		return err
 	}
 	os.MkdirAll(b.cfg.Workspace, 0o755)
 	tctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	var cmd *exec.Cmd
 	b.turnMu.Lock()
 	proxy, err := b.modelProxyLocked()
 	b.turnMu.Unlock()
@@ -664,41 +728,15 @@ func (b *Bridge) runTurn(ctx context.Context, why string) error {
 		b.noteTurn(err, "the model proxy couldn't start", false)
 		return err
 	}
-	env := harnessEnv(proxy)
-	switch b.cfg.Harness {
-	case "claude-code":
-		settings := filepath.Join(b.Dir, "claude-settings.json")
-		os.WriteFile(settings, []byte(ClaudeSettings), 0o600)
-		args := []string{"-p", prompt, "--mcp-config", mcp, "--strict-mcp-config", "--settings", settings,
-			"--allowedTools", "mcp__swarm Read Write Edit Glob Grep Bash", "--permission-mode", "acceptEdits",
-			"--max-turns", "40"}
-		if b.cfg.Model != "" {
-			args = append(args, "--model", b.cfg.Model)
-		}
-		cmd = exec.CommandContext(tctx, "claude", args...)
-		env = append(env, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "DISABLE_AUTOUPDATER=1")
-	case "codex":
-		self, _ := os.Executable()
-		args := []string{"exec", "--skip-git-repo-check", "--sandbox", "workspace-write", "-C", b.cfg.Workspace,
-			"-c", fmt.Sprintf(`mcp_servers.swarm={command=%q, args=["mcp","--dir",%q,"--headless"], tool_timeout_sec=300, default_tools_approval_mode="approve"}`, self, b.Dir)}
-		if proxy != nil {
-			args = append(args, "-c", "model_provider=\"litellm\"", "-c",
-				fmt.Sprintf(`model_providers.litellm={name="litellm", base_url=%q, env_key="OAS_MODEL_TOKEN", wire_api="responses"}`,
-					proxy.URL+"/v1"))
-		}
-		if b.cfg.Model != "" {
-			args = append(args, "-m", b.cfg.Model)
-		}
-		args = append(args, prompt)
-		cmd = exec.CommandContext(tctx, "codex", args...)
-	default:
-		b.log.Printf("turn: unknown harness %q", b.cfg.Harness)
-		err := fmt.Errorf("unknown harness %q", b.cfg.Harness)
+	s, err := sessionCommand(b.cfg, b.Dir, prompt, proxy)
+	if err != nil {
+		b.log.Printf("turn: %v", err)
 		b.noteTurn(err, "", false)
 		return err
 	}
+	cmd := exec.CommandContext(tctx, s.Program, s.Args...)
 	cmd.Dir = b.cfg.Workspace
-	cmd.Env = env
+	cmd.Env = s.Env
 	os.MkdirAll(filepath.Join(b.Dir, "turns"), 0o700)
 	logPath := filepath.Join(b.Dir, "turns", fmt.Sprintf("%04d.log", n))
 	out, _ := os.Create(logPath)

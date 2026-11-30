@@ -1,6 +1,6 @@
 # Testing OpenAgentSwarm
 
-Eight layers, from fastest to most realistic.
+Nine layers, from fastest to most realistic.
 
 | Layer | What it runs | Command |
 | --- | --- | --- |
@@ -11,10 +11,12 @@ Eight layers, from fastest to most realistic.
 | Smoke | A host and two scripted members over real HTTP and Unix sockets | `bash scripts/smoke.sh ./oas` |
 | Plugin launcher | The plugin's `bin/oas` runs only the build whose SHA-256 it pins: a tampered cache, a wrong download and an unpinned platform are refused | `bash scripts/plugin-launcher-test.sh ./oas` |
 | Repository smoke | Three scripted members changing one shared repository, with stale changes sent back to rebase | `bash scripts/repo-smoke.sh ./oas` |
+| Harness isolation | The command a headless turn runs, on the installed Claude Code and Codex, in a home full of the person's own hooks, allow rules, plugins and MCP servers, with no model reachable | `bash scripts/harness-isolation.sh` |
 | Load and chaos | Many scripted members, each with its own key and bridge, against a real host | `oas-load --swarm <url> --members 8` |
 
 CI runs all but the last on Linux and macOS with the race detector on every push, and checks that a release build
-has none of the fault modes.
+has none of the fault modes. Harness isolation skips a harness that isn't installed, as on CI's runners; run it where
+`claude` and `codex` are.
 
 ## What the tests attack
 
@@ -129,6 +131,27 @@ tip isn't the head it names, a merge commit, a file that isn't a bundle, and a h
 each be named as a problem. A reviewer that skips the check and accepts junk anyway must make every bridge raise one
 `REPO` alarm naming the step and the reviewer. A new member's clone, rebuilt only from the logged bundles, must
 match the logged head.
+
+**Harness isolation** (`TestSessionLoadsNoneOfThePersonsConfig`, `internal/bridge/isolation_test.go`, build tag
+`harness`, run by `scripts/harness-isolation.sh`): for each installed harness, a throwaway home gets the person's own
+configuration, each part of which touches a marker file when it loads: for Claude Code, a `SessionStart` and a
+`UserPromptSubmit` hook and an allow rule in `~/.claude/settings.json`, a plugin with a `SessionStart` hook installed
+from a local marketplace, and a user MCP server in `~/.claude.json`; for Codex, the same two hooks in
+`~/.codex/hooks.json` and an MCP server in `~/.codex/config.toml`. The test runs the exact command the bridge builds
+(`sessionCommand`), its model endpoint a local port that closes every connection, so no model is reached and the first
+connection says the session got past its start and prompt hooks. The control is the same command without its
+isolation flags (Claude Code: `--setting-sources ''`, `--strict-mcp-config`; Codex: `--ignore-user-config`,
+`--ignore-rules`, `--disable hooks`, `--disable plugins`), in which every marker must appear and, for Claude Code, the
+allow rule in its debug log; the test fails if one doesn't, since it then can't tell. Codex runs hooks only once the
+person has trusted them, so both Codex runs add `--dangerously-bypass-hook-trust`, as if they had.
+
+On Linux, 2026-11-30, with Claude Code 2.1.332 and Codex 0.172.0: in the control, Claude Code ran both hooks and the
+plugin's hook, started the person's MCP server and loaded the allow rule, and Codex ran both hooks and started the
+person's MCP server; in the swarm session each started only the swarm's server. Before this change the bridge passed
+`--strict-mcp-config` but no `--setting-sources`, and with that command line Claude Code ran the person's two hooks and
+the plugin's and loaded the allow rule; Codex, without `--ignore-user-config`, started the person's MCP server. With
+`--setting-sources ''` Claude Code still sent a subscription login from `~/.claude/.credentials.json` to the model
+endpoint, so the change hides no credentials.
 
 ## Replaying large swarms
 

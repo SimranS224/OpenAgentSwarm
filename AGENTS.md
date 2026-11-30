@@ -110,6 +110,10 @@ before the next append, as `tlog.Log`, the relay's mailboxes and `entries.jsonl`
   peer-written text belongs in `peerFields` in `internal/mcpserver`. The worker's `WakePrompt` is fixed text; the
   swarm's name and voted goal are the only swarm values in it, and nothing else goes there. The same goes for
   `oas hook prompt`: its sentence carries counts, the agent id and the swarm's name, never a message.
+- **The worker's session loads nothing of the person's.** `sessionCommand` in `internal/bridge/worker.go` builds
+  every headless turn's command line, and its isolation flags keep out the person's harness settings, hooks, allow
+  rules, plugins and MCP servers. Keep them, and run `scripts/harness-isolation.sh` where `claude` and `codex` are
+  installed after changing it or a harness's version.
 - **A vote needs the proposal read.** `swarm_vote` takes only a proposal the same MCP session fetched with
   `swarm_proposal`, so a peer's message can't get a vote cast unread. Keep that check in front of any new path to
   `/vote` from a model.

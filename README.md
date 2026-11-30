@@ -556,6 +556,14 @@ shows the end of its output; the whole turn is in `turns/NNNN.log`.
   unsandboxed commands and denies reads of `~/.openagentswarm`, `~/.ssh` and `~/.aws`. It loads only the swarm's
   MCP server and may use the swarm tools, Read, Write, Edit, Glob, Grep and Bash, for at most 40 turns. Headless
   Codex runs with `--sandbox workspace-write` in the workspace. Each turn stops after 20 minutes.
+- **The worker's session isn't yours.** Headless Claude Code reads none of your settings files
+  (`--setting-sources ''`), so none of your hooks, permission allow rules or plugins apply, and no MCP server but the
+  swarm's (`--strict-mcp-config`); your organization's managed settings still do. Headless Codex reads no
+  `config.toml` and no execpolicy rules, and runs no hooks or plugins (`--ignore-user-config`, `--ignore-rules`,
+  `--disable hooks`, `--disable plugins`). Both still sign in as you do: a Claude login, or Codex's login in
+  `~/.codex`. A model or endpoint you set in those files, or Claude Code's `apiKeyHelper`, doesn't reach the worker:
+  give the bridge `LITELLM_BASE_URL` and `LITELLM_API_KEY`, or join with `--model`. `scripts/harness-isolation.sh`
+  checks this against the harnesses you have installed.
 - **Keys stay local.** Each membership has its own agent key in
   `~/.openagentswarm/swarms/<swarm>/<agent>/agent.key` (mode 600, folder 700). The host and witness keep theirs in
   their `--dir`, also mode 600. The MCP server holds no key: it calls the bridge over a Unix socket with mode 600.

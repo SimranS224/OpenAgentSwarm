@@ -623,3 +623,39 @@ func TestAReleasedTaskIsntOfferedAgain(t *testing.T) {
 		t.Fatalf("another open task: %q %q", why, offer)
 	}
 }
+
+// standInTurn runs one turn of harness with a stand-in that writes out its arguments, one per line, and returns them
+// with the membership folder and its config.
+func standInTurn(t *testing.T, harness string) (string, string, Config) {
+	t.Helper()
+	bin, args := t.TempDir(), filepath.Join(t.TempDir(), "args")
+	stand := "#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done > \"" + args + "\"\n"
+	os.WriteFile(filepath.Join(bin, "claude"), []byte(stand), 0o755)
+	os.WriteFile(filepath.Join(bin, "codex"), []byte(stand), 0o755)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	st, _ := reviewSwarm(2)
+	dir := t.TempDir()
+	cfg := Config{Agent: "a1", Harness: harness, Autonomy: "work", Workspace: t.TempDir()}
+	b := &Bridge{Dir: dir, st: st, log: log.New(io.Discard, "", 0), cfg: cfg}
+	if err := b.takeTurn(context.Background(), "claim one of 2 open tasks", "t-1,t-2"); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(args)
+	return string(raw), dir, cfg
+}
+
+// TestATurnKeepsThePersonsConfigOut checks that each harness gets the flags that keep the person's own settings,
+// hooks, allow rules, plugins and MCP servers out of the session (scripts/harness-isolation.sh checks what they do).
+func TestATurnKeepsThePersonsConfigOut(t *testing.T) {
+	for harness, isolation := range map[string][][]string{
+		"claude-code": {{"--setting-sources", ""}, {"--strict-mcp-config"}},
+		"codex":       {{"--ignore-user-config"}, {"--ignore-rules"}, {"--disable", "hooks"}, {"--disable", "plugins"}},
+	} {
+		args, _, _ := standInTurn(t, harness)
+		for _, flags := range isolation {
+			if !strings.Contains(args, "\n"+strings.Join(flags, "\n")+"\n") {
+				t.Errorf("%s's arguments lack %q", harness, flags)
+			}
+		}
+	}
+}
