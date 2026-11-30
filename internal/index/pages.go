@@ -47,7 +47,19 @@ type TaskDetail struct {
 	Thread []Post `json:"thread"`
 	// Related are tasks this one needs, tasks that need it, and tasks either mentions by id.
 	Related []Related `json:"related,omitempty"`
+	// Reviewers are the members who may review the waiting submission now, by the swarm's own rule; those whose accept
+	// would count toward the worker's vote come first.
+	Reviewers []Reviewer `json:"reviewers,omitempty"`
 }
+
+// Reviewer is a member who may review a task's waiting submission.
+type Reviewer struct {
+	ID      string `json:"id"`
+	Credits bool   `json:"credits"` // its accept counts toward the worker's vote
+}
+
+// MaxReviewers bounds the reviewers a task view lists.
+const MaxReviewers = 20
 
 // Submission is a task's latest submission.
 type Submission struct {
@@ -74,6 +86,29 @@ type Change struct {
 	Added   int        `json:"added"`
 	Removed int        `json:"removed"`
 	Error   string     `json:"error,omitempty"`
+}
+
+// reviewers lists who may review t's waiting submission, as state.CanReview decides, credit-earning ones first.
+func reviewers(st *state.State, t *state.Task) []Reviewer {
+	if t.Status != "submitted" || t.Submission == nil {
+		return nil
+	}
+	var out []Reviewer
+	for id := range st.Members {
+		if st.CanReview(t, id) == nil {
+			out = append(out, Reviewer{ID: id, Credits: st.EarnsCredit(t, id)})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Credits != out[j].Credits {
+			return out[i].Credits
+		}
+		return out[i].ID < out[j].ID
+	})
+	if len(out) > MaxReviewers {
+		out = out[:MaxReviewers]
+	}
+	return out
 }
 
 // Related is a task linked to another.
@@ -139,6 +174,7 @@ func (x *Index) Task(id, task string) (TaskDetail, bool) {
 		}
 	}
 	d.Related = related(st, tk, d.Thread)
+	d.Reviewers = reviewers(st, tk)
 	if r := st.Repos[tk.Repo]; r != nil {
 		d.Change = taskChange(r, tk)
 		ctx, cancel := context.WithTimeout(context.Background(), CodeTimeout)

@@ -40,7 +40,7 @@ export default async function SwarmLayout({ children, params }: { children: Reac
 
   return (
     <div className="wrap">
-      <AutoRefresh seconds={30} />
+      <AutoRefresh seconds={30} asOf={d.as_of} />
       <HeadMode base={base}>
       <header className="swarm-head">
         <div style={{ minWidth: 0 }}>

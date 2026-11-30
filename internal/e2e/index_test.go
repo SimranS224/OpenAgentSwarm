@@ -162,6 +162,9 @@ func TestIndexServesWhatASwarmDoes(t *testing.T) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
+	if at, err := time.Parse(time.RFC3339, detail.AsOf); err != nil || time.Since(at) > time.Minute {
+		t.Errorf("the view says when the index answered: %q %v", detail.AsOf, err)
+	}
 	sum := detail.Summary
 	if sum.ID != id || sum.Handle != "integrity" || !sum.Followed || sum.Members != 2 || sum.Join != "open" {
 		t.Fatalf("summary: %+v", sum)
@@ -281,6 +284,12 @@ func TestIndexServesWhatASwarmDoes(t *testing.T) {
 	if pending.Change == nil || !pending.Change.Pending || pending.Change.Accepted || len(pending.Change.Files) != 1 ||
 		pending.Change.Files[0].Path != "sub.py" {
 		t.Fatalf("a change waiting for review, read from its bundle: %+v", pending.Change)
+	}
+	if len(pending.Reviewers) != 1 || pending.Reviewers[0].ID != "founder" || !pending.Reviewers[0].Credits {
+		t.Errorf("who may review alice's waiting change: %+v", pending.Reviewers)
+	}
+	if len(task.Reviewers) != 0 {
+		t.Errorf("an accepted task has no one left to review it: %+v", task.Reviewers)
 	}
 	var pdiff index.Diff
 	get("/v1/swarms/"+id+"/tasks/"+waiting+"/diff", &pdiff)

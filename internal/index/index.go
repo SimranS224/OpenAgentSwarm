@@ -370,6 +370,8 @@ type Detail struct {
 	// Messages counts the messages members posted; History is the swarm's daily activity, oldest day first.
 	Messages int64 `json:"messages"`
 	History  []Day `json:"history,omitempty"`
+	// AsOf is when the index answered, so a page served from a cache can tell how old its view is.
+	AsOf string `json:"as_of,omitempty"`
 	// Hours is the last two days' activity by hour, for a swarm too young for its daily history to say much.
 	Hours []Day `json:"hours,omitempty"`
 	// Charter is the swarm's standing rules: what its genesis set and votes have changed since.
@@ -1080,7 +1082,9 @@ func (x *Index) Detail(id string) (Detail, bool) {
 	if t == nil {
 		return Detail{}, false
 	}
-	return s.detail(x.now()), true
+	d := s.detail(x.now())
+	d.AsOf = time.Now().UTC().Format(time.RFC3339)
+	return d, true
 }
 
 // Events are the most recent events of one swarm, or of every swarm when id is empty, newest first.

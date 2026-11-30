@@ -141,6 +141,8 @@ export type Detail = Summary & {
   /** The last 48 hours by hour, oldest first. */
   hours?: Day[];
   charter?: Charter;
+  /** When the index answered; a page served from a cache older than a minute or so reloads. */
+  as_of?: string;
 };
 
 /** A swarm's standing rules. */
@@ -223,6 +225,8 @@ export type TaskDetail = Task & {
   change?: Change;
   thread: Post[];
   related?: Related[];
+  /** Who may review the waiting submission now, by the swarm's rule; `credits` when the accept counts toward the worker's vote. */
+  reviewers?: { id: string; credits: boolean }[];
 };
 
 export type TaskRef = { id: string; title: string; status: string; time?: string; decision?: string };

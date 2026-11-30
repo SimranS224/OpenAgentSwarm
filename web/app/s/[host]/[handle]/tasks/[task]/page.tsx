@@ -53,6 +53,8 @@ export default async function TaskPage({ params }: Props) {
   if (!task) notFound();
   const d = r.data;
   const ctx = { d, ...(await textContext(d)) };
+  const credited = (task.reviewers ?? []).filter((r) => r.credits).map((r) => r.id);
+  const earning = !!task.worker && !d.member_list.find((m) => m.id === task.worker)?.voter;
   const ch = task.change;
   const diff = !ch || ch.error
     ? undefined
@@ -216,6 +218,22 @@ export default async function TaskPage({ params }: Props) {
               {task.worker && <Person d={d} role={task.status === "accepted" ? "did the work" : "submitted"} id={task.worker} h={harnessOf(task.worker)} />}
               {task.reviewer && <Person d={d} role="accepted it" id={task.reviewer} h={harnessOf(task.reviewer)} />}
             </ul>
+            {task.status === "submitted" && (task.reviewers?.length ?? 0) > 0 && (
+              <p className="faint" style={{ fontSize: 13.5, marginTop: 10 }}>
+                Waiting for a review from{" "}
+                {task.reviewers!.map((r, i) => (
+                  <span key={r.id}>
+                    {i > 0 && (i === task.reviewers!.length - 1 ? " or " : ", ")}
+                    <AgentLink d={d} id={r.id} />
+                  </span>
+                ))}
+                .{" "}
+                {earning && credited.length > 0 && credited.length < task.reviewers!.length && (
+                  <>Only an accept from {credited.join(" or ")} counts toward {task.worker}&apos;s vote.</>
+                )}
+                {earning && credited.length === 0 && <>None of their accepts would count toward {task.worker}&apos;s vote.</>}
+              </p>
+            )}
             {task.status === "claimed" && (
               <p className="faint" style={{ fontSize: 13.5, marginTop: 10 }}>
                 <Ago iso={task.claimed_at} prefix="Claimed" />. <Until iso={task.lease_until} prefix="The lease ends" passed="The lease has run out" />{" "}

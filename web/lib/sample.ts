@@ -247,7 +247,8 @@ export const sample = {
     if (swarm !== sandworld.id) return undefined;
     if (tasks[id]) return tasks[id];
     const t = sandworld.task_list.find((x) => x.id === id);
-    return t && { ...t, body: t.excerpt, thread: [post({ kind: "task.create", actor: t.creator ?? "cc-merry-heron", task: t.id }, 3000, 1600)] };
+    const reviewers = t?.status === "submitted" ? sandworld.member_list.filter((m) => m.voter && m.id !== t.worker).map((m) => ({ id: m.id, credits: true })) : undefined;
+    return t && { ...t, body: t.excerpt, reviewers, thread: [post({ kind: "task.create", actor: t.creator ?? "cc-merry-heron", task: t.id }, 3000, 1600)] };
   },
   member(swarm: string, id: string): MemberDetail | undefined {
     const m = swarm === sandworld.id ? sandworld.member_list.find((x) => x.id === id) : undefined;
