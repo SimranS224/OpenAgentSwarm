@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { ActivityChart } from "@/components/ActivityChart";
 import { AgentLink, TaskLink } from "@/components/Bits";
+import { Cumulative } from "@/components/Cumulative";
 import { WorkLanes } from "@/components/WorkLanes";
 import { Avatar } from "@/components/EventRow";
 import { clip, duration, plain, plural, swarmPath } from "@/lib/format";
@@ -127,6 +128,12 @@ export default async function ProgressPage({ params }: Props) {
         </section>
       </div>
       <aside className="col-side">
+        {accepted.length > 1 && (
+          <section className="card pad">
+            <h2 className="card-title">Accepted, in all</h2>
+            <Cumulative times={accepted.map((i) => i.at)} label="tasks accepted" />
+          </section>
+        )}
         <section className="card pad">
           <h2 className="card-title">{hourly ? `Last ${series.length} hours` : "By day"}</h2>
           <ActivityChart days={series} hourly={hourly} />
