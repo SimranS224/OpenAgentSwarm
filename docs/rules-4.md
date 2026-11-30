@@ -261,6 +261,18 @@ A rules-3 proposal still open when the swarm moves to rules 4 keeps its rules-3 
 10. **Multi-change proposals.** A proposal still carries one change. The design's "the changes apply together" needs a
     `changes` list; preconditions already work per leaf.
 11. **Beacon rounds.** How a new beacon's rounds map onto the swarm's deadlines.
+12. **Sponsorship beside the voter grant.** Rules 4 keeps rules 3's direct `member.sponsor`, so a voter grant's
+    objection protects nothing: a grant for carol is objected to and rejected, and alice then sends
+    `member.sponsor carol`, which is accepted, so carol is sponsored anyway. Should rules 4 refuse `member.sponsor`
+    (the grant being the path), or are objections to a voter grant advisory?
+13. **Cancelling a scheduled upgrade.** `upgrade` clears only when it activates, and a later `rules.set` can only
+    replace it with the same next version: a scheduled 5 that no software applies stays for good, every bridge shows
+    `update_required`, and `activate` counts support after every entry and tick once its round has passed. Should
+    `rules.set` take a value that cancels the schedule, or should a schedule lapse after a window?
+14. **Who may recover a key.** Any current agent of a principal may rotate a sibling's key and strike the whole
+    principal from every open proposal: a stolen key of a secondary agent takes over the primary agent and removes the
+    principal's votes, a blocking "no" included, and two holders can rotate each other's keys back and forth. Should
+    only the voting agent recover keys, or should a recovery wait out a delay in which the old key can object?
 
 ## Left to do
 
