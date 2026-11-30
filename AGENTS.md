@@ -83,9 +83,10 @@ before the next append, as `tlog.Log`, the relay's mailboxes and `entries.jsonl`
   re-encodes only the objects marked changed. So every write to a member, task, proposal or repository comes after
   `s.touchMember` (`touchTask`, `touchProposal`, `touchRepo`), and every new map entry goes through
   `s.insertMember` (`insertTask`, `insertKey` and the like). A missed touch leaves a rejected entry's change behind
-  or a stale root; `TestPropertyReplayMatchesReference`, which replays random logs against a frozen copy of the
-  rules, catches it if its generator reaches that write. Code outside `Apply` doesn't change a `State`; it takes a
-  `Clone`. `Root` updates its cache, so it needs the same exclusive lock as `Apply`.
+  or a stale root; `TestPropertyInPlaceMatchesCopies`, which replays random logs in place and again through a copy
+  of the state per entry, and checks every root against the state's JSON, catches it if its generator reaches that
+  write. Code outside `Apply` doesn't change a `State`; it takes a `Clone`. `Root` updates its cache, so it needs
+  the same exclusive lock as `Apply`.
 - **The state's JSON is part of the protocol.** The root is the SHA-256 of the state's JCS form, so adding,
   renaming or reordering a state field, changing an `omitempty`, or turning a `nil` slice into an empty one changes
   every root. Treat it like a rule change.
@@ -120,10 +121,9 @@ before the next append, as `tlog.Log`, the relay's mailboxes and `entries.jsonl`
 
 1. **Rules** in `internal/state/state.go`: add a case to the switch in `Apply` and a method that decodes the action,
    checks every rule, and returns an error before changing anything if one fails. New state goes in the structs
-   with JSON tags chosen for the root. Write through the touch and insert functions in `change.go`. The frozen copy
-   of the rules (`internal/state/internal/reference`) never learns the new kind, so a log that uses it can't be
-   compared with it: test the kind's undo and root with its own vectors (a rejected entry changes nothing but
-   `entries`; `Root` equals the root of a `Clone`).
+   with JSON tags chosen for the root. Write through the touch and insert functions in `change.go`, and have the
+   generator in `internal/state/gen_test.go` send the action, valid and invalid, so the property test covers its
+   undo and root; that moves the golden digest (see "Changing the rules safely").
 2. **Bridge API** in `internal/bridge/api.go`: a `POST /<name>` handler that builds the action and calls `b.Send`
    with the right thread (the task's or proposal's thread for actions on them, else the swarm). If members should
    hear about it, add a case to `noteEffect` in `bridge.go`, and to `actionable` in `worker.go` if it should wake
@@ -180,6 +180,18 @@ status 400 with `{"error": "…"}`.
 
 Any change to what `state.Apply` accepts or how it computes state changes every replica's state root.
 
+- A rule is written once, in `internal/state`. `TestPropertyInPlaceMatchesCopies` replays random logs in place and
+  through a copy of the state per entry, with the same rules on both sides, so it checks the undo log and the root
+  cache, not the rules. `TestPropertyGolden` pins what the rules do: a digest of every verdict and root of 100
+  generated logs. A change that keeps the rules must leave it alone. When the generator changes (to send a new
+  action, say), re-record the digest on the rules before your change: run `TestPropertyGolden` on the parent commit
+  with the new `gen_test.go` and take the digest its failure prints. A rules change that then moves it says so in
+  its commit.
+- A rewrite of rule logic that means to keep the rules (an optimization, a restructuring of `settleVoters` or a
+  loop's order) is invisible to the property test, whose two sides both run the rewrite, and the digest covers only
+  100 logs. For such a change, copy main's `state.go` into a package of its own (as `internal/state/internal/reference`
+  was), replay many generated logs through both and compare every verdict, effect and root, and delete the copy once
+  the change lands.
 - A new action, or a new proposal type: a bridge on the old rules replays it as an unknown kind (a no-op) or refuses
   it, and its root diverges at the next tick. Upgrade the host and every bridge before anyone sends it, and say so in
   the commit.

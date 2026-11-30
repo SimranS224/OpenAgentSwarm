@@ -166,22 +166,30 @@ run on the branch just before it took main's review and exit changes, which add 
 Run them with `go test ./internal/state -run '^$' -bench 'Replay/members=500/' -benchtime=1x -count=3 -benchmem`
 (and `Append`, `Root`, `Heap`); naming a size by its members alone matches every size that starts with it.
 
-**Determinism** (`internal/state/prop_test.go`): `internal/state/internal/reference` is a verbatim copy of the state
-machine from before the change. `TestPropertyReplayMatchesReference` generates random logs on rules 1 to 3 (joins,
-posts, profiles, tasks with every claim, renewal, release, submission, review and reopen, repositories, every
-proposal type including `rules.set`, votes, sponsorships, reviews that name a submission, unknown kinds, ticks,
+**Determinism** (`internal/state/prop_test.go`): `TestPropertyInPlaceMatchesCopies` generates random logs on rules 1 to
+3 (joins, posts, profiles, tasks with every claim, renewal, release, submission, review and reopen, repositories,
+every proposal type including `rules.set`, votes, sponsorships, reviews that name a submission, unknown kinds, ticks,
 final checkpoints, host exits by vote and by signatures, and forged, tampered, replayed, foreign and stranger
-messages) and replays each through the reference and through
-`internal/state` four ways: twice with `ApplyTx` (Go randomizes map order on every range, and each replay builds
-new maps), once swapping in a JSON copy of the state at random entries, and once with `Apply` alone against the
-reference's `Apply`, as a host loads its log. Every entry must get the same verdict, error text, effect and root.
-Half the rules-3 logs mostly work tasks through and sponsor members, so voters are demoted, members wait under the
-cap on new voters, and removed reviewers take back credits. `TestPropertyGolden` pins a digest of every verdict and
-root of 100 logs, and `TestRollbackRestoresEverything` changes every kind of object under an undo log and rolls it
-back. CI runs 300 logs (about 40 seconds on a laptop; 40 under the race detector), and `OAS_PROPERTY_LOGS` and
-`OAS_PROPERTY_FIRST` run more. On the dev VM, 10,000 logs (3,114,750 entries, 1,561,911 of them rejected, 26,234
-of those after a vote moved the swarm to rules 4, which this build doesn't apply) all matched, in 20 minutes on 16
-cores. The digest of 100 logs is the one the unchanged state machine gives.
+messages). It replays each the slow way, each entry applied to a deep copy of the state that is kept only if the
+rules accept it, with every root computed from the state's JSON, and in place four ways: twice with `ApplyTx` (Go
+randomizes map order on every range, and each replay builds new maps), once swapping in a JSON copy of the state at
+random entries, and once with `Apply` alone, as a host loads its log, against `Apply` on a copy. Every entry must
+get the same verdict, error text, effect and root, and every cached root must equal the one the state's JSON gives.
+Both sides run the same rules, so this checks the undo log and the root cache, and a rule is written once. Half the
+rules-3 logs mostly work tasks through and sponsor members, so voters are demoted, members wait under the cap on new
+voters, and removed reviewers take back credits. `TestRollbackRestoresEverything` changes every kind of object
+under an undo log and rolls it back.
+
+`TestPropertyGolden` pins the rules themselves: a digest of every verdict and root of 100 generated logs, recorded
+from the state machine as it was before entries were applied in place. Re-record it only when the generator changes,
+on the rules before that change (AGENTS.md says how). A rewrite of rule logic that means to keep the rules needs more
+than 100 logs: compare it with a temporary copy of the previous `state.go`, as this change did with
+`internal/state/internal/reference` until it landed.
+
+CI runs 300 logs (about 40 seconds on a laptop; 6 under the race detector), and `OAS_PROPERTY_LOGS` and
+`OAS_PROPERTY_FIRST` run more. While the copy existed, 10,000 logs (3,114,750 entries, 1,561,911 of them rejected,
+26,234 of those after a vote moved the swarm to rules 4, which this build doesn't apply) all matched it on the dev
+VM, in 20 minutes on 16 cores.
 
 ## The chaos suite
 
