@@ -57,6 +57,7 @@ export default async function ProgressPage({ params }: Props) {
           </div>
           <div className="card pad">
             <WorkLanes d={d} base={swarmPath(d)} />
+            {!d.task_list.some((t) => t.claimed_at) && <p className="faint">No claims to chart yet.</p>}
           </div>
         </section>
         <section className="panel tight">

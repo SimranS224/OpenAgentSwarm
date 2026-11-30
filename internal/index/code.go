@@ -123,11 +123,11 @@ func (c *codeReader) put(key string, v any) {
 	if _, ok := c.cache[key]; ok {
 		return
 	}
-	c.cache[key], c.order, c.size = raw, append(c.order, key), c.size+len(raw)
+	c.cache[key], c.order, c.size = raw, append(c.order, key), c.size+len(key)+len(raw)
 	for c.size > codeCacheMax && len(c.order) > 0 {
 		old := c.order[0]
 		c.order = c.order[1:]
-		c.size -= len(c.cache[old])
+		c.size -= len(old) + len(c.cache[old])
 		delete(c.cache, old)
 	}
 }
@@ -644,6 +644,21 @@ func (x *Index) FileLog(ctx context.Context, id, repo, path string) ([]FileCommi
 	if c.get(key, &out) {
 		return out, nil
 	}
+	// Only a file the head has gets a history: anything else would run git and fill the cache for nothing.
+	paths, err := x.Paths(ctx, id, repo)
+	if err != nil {
+		return nil, err
+	}
+	known := false
+	for _, p := range paths {
+		if p == path {
+			known = true
+			break
+		}
+	}
+	if !known {
+		return nil, ErrNotFound
+	}
 	raw, _, err := c.git(ctx, r.mirror, 1<<20, "log", "-z", "-n", strconv.Itoa(MaxFileLog), "--format=%H%x00%s%x00%cI",
 		sha, "--", path)
 	if err != nil {
@@ -670,6 +685,8 @@ func (x *Index) FileLog(ctx context.Context, id, repo, path string) ([]FileCommi
 		}
 		out = append(out, fc)
 	}
-	c.put(key, out)
+	if len(out) > 0 {
+		c.put(key, out)
+	}
 	return out, nil
 }

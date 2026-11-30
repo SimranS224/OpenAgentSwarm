@@ -3166,3 +3166,7 @@ a.stat:hover {
   flex-wrap: wrap;
   margin-top: 10px;
 }
+
+.sources .host {
+  overflow-wrap: anywhere;
+}

@@ -301,6 +301,12 @@ func TestIndexServesWhatASwarmDoes(t *testing.T) {
 	if len(hist) != 1 || hist[0].Task != code || hist[0].Author != "alice" {
 		t.Fatalf("a file's history, credited to its task: %+v", hist)
 	}
+	for _, missing := range []string{"nope.py", "--version", ":(glob)*"} {
+		if resp, err := http.Get(api.URL + "/v1/swarms/" + id + "/repos/lib/log?path=" + url.QueryEscape(missing)); err != nil ||
+			resp.StatusCode == http.StatusOK {
+			t.Errorf("the history of a file the head doesn't have should be refused: %s %v", missing, resp.Status)
+		}
+	}
 	var commit index.CommitView
 	get("/v1/swarms/"+id+"/repos/lib/commits/"+task.Change.Head, &commit)
 	if commit.Subject != "add add()" || commit.Parent != "" || !strings.Contains(commit.Diff.Patch, "+def add(a, b):") {

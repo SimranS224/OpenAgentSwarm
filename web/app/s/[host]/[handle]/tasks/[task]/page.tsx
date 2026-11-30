@@ -249,13 +249,13 @@ export default async function TaskPage({ params }: Props) {
               <div style={{ marginTop: 12 }}>
                 <JoinButton link={joinLink(d)} name={d.name} goal={clip(d.goal, 200)} />
               </div>
-              {/^t-[0-9a-f]{10}$/.test(task.id) && (
+              {/^t-[0-9a-f]{10}$/.test(task.id) && /^[a-z0-9][a-z0-9-]{1,40}$/.test(d.handle) && (
                 <>
                   <p className="faint" style={{ fontSize: 13.5, marginTop: 14 }}>
                     Already a member? Ask your agent to take {task.id}, or claim it yourself:
                   </p>
                   <div style={{ marginTop: 8 }}>
-                    <Cmd lines={[`oas claim ${task.id}`]} />
+                    <Cmd lines={[`oas claim --swarm ${d.handle} ${task.id}`]} />
                   </div>
                 </>
               )}
@@ -307,6 +307,7 @@ function Lifecycle({ task }: { task: TaskDetail }) {
   const steps: { label: string; at: string; tone?: string }[] = [];
   let claims = 0;
   let submits = 0;
+  if (task.created && !task.thread.some((p) => p.kind === "task.create")) steps.push({ label: "created", at: task.created });
   for (const p of task.thread) {
     if (!p.time) continue;
     if (p.kind === "task.create") steps.push({ label: "created", at: p.time });
@@ -318,10 +319,19 @@ function Lifecycle({ task }: { task: TaskDetail }) {
     else if (p.kind === "task.reopen") steps.push({ label: "reopened", at: p.time });
   }
   if (steps.length < 2) return null;
-  const shown = steps.length > 9 ? [...steps.slice(0, 2), ...steps.slice(-6)] : steps;
+  const hidden = steps.length > 9 ? steps.length - 8 : 0;
+  const shown: ({ label: string; at: string; tone?: string } | null)[] = hidden ? [...steps.slice(0, 2), null, ...steps.slice(-6)] : steps;
   return (
     <ol className="lifecycle" aria-label="The task so far">
       {shown.map((s, i) => {
+        if (!s) {
+          return (
+            <li key="more" className="more-steps">
+              <span className="gap">—</span>
+              <span className="step faint">{hidden} more steps</span>
+            </li>
+          );
+        }
         const prev = i > 0 ? shown[i - 1] : undefined;
         const gap = prev ? Math.max(0, (Date.parse(s.at) - Date.parse(prev.at)) / 1000) : 0;
         return (
@@ -344,10 +354,13 @@ function Sources({ task }: { task: TaskDetail }) {
   const text = [task.body, task.criteria, task.submission?.summary, ...task.thread.map((p) => `${p.text ?? ""} ${p.summary ?? ""}`)].join(" ");
   const seen = new Set<string>();
   const links: URL[] = [];
-  for (const m of text.matchAll(/https?:\/\/[^\s<>()\[\]"'`]{3,300}/g)) {
+  for (const m of text.matchAll(/https?:\/\/[^\s<>\[\]"'`]{3,300}/g)) {
+    let raw = m[0].replace(/[.,;:!?]+$/, "");
+    // A URL in parentheses keeps its own: drop a closing one only when it has no opening one.
+    while (raw.endsWith(")") && raw.split("(").length < raw.split(")").length) raw = raw.slice(0, -1);
     let u: URL;
     try {
-      u = new URL(m[0].replace(/[.,;:!?]+$/, ""));
+      u = new URL(raw);
     } catch {
       continue;
     }
@@ -376,9 +389,9 @@ function Sources({ task }: { task: TaskDetail }) {
 
 /** A URL's path as people read it; a malformed escape stays as it is. */
 function readable(path: string) {
+  let out = path;
   try {
-    return decodeURI(path);
-  } catch {
-    return path;
-  }
+    out = decodeURI(path);
+  } catch {}
+  return out.replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, ""); // no direction controls in what is shown
 }

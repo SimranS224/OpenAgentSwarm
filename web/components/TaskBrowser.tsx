@@ -51,8 +51,8 @@ export function TaskBrowser({ tasks, base }: { tasks: Task[]; base: string }) {
       .sort((a, b) => String(b.updated ?? "").localeCompare(String(a.updated ?? "")));
   }, [tasks, filter, starters, q]);
   const count = (f: (typeof FILTERS)[number]) => tasks.filter(f.match).length;
-  const view = params.get("view") === "plans" ? "plans" : "list";
   const trees = useMemo(() => workTrees(tasks), [tasks]);
+  const view = params.get("view") === "plans" && trees.length > 0 ? "plans" : "list";
 
   return (
     <div>
@@ -99,7 +99,7 @@ export function TaskBrowser({ tasks, base }: { tasks: Task[]; base: string }) {
         </div>
       </div>
       {view === "plans" ? (
-        <PlanView trees={trees} base={base} />
+        <PlanView trees={trees.slice(0, 40)} base={base} />
       ) : list.length === 0 ? (
         <p className="faint card pad">No tasks match.</p>
       ) : (
