@@ -34,6 +34,13 @@ the removed member's votes, and a JSON round trip of the state root.
   `UNWITNESSED`.
 - A rollback: a host restored from backup serves an older checkpoint, and the bridge reports `ROLLBACK`.
 
+**Three swarms on one host** (`TestThreeSwarmsOneHost`): three clients send 5,000 messages between them to three
+swarms on one host (600 by default, 5,000 in CI). Each swarm's checkpoint verifies with the host's key and names its
+own origin. Every entry, read from the public entry bundles, has an inclusion proof from the hash tiles that checks
+against its swarm's root, an altered entry doesn't, and each message is the entry its send was answered with. The host
+refuses a name already taken, a genesis edited after signing and a malformed one, and a restarted host holds every
+entry of all three.
+
 **Earned votes** (`TestVotesAreEarnedFromVoters`, `TestRulesV1Unchanged`, `TestGenesisRefusesNewerRules`): two
 identities of one person accepting each other's starter tasks earn no vote and can't create tasks or propose; votes
 flow from the founder through voters' accepts; a swarm born on rules 1 keeps them and serializes as before; a genesis

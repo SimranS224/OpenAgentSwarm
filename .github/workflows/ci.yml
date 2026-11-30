@@ -31,6 +31,9 @@ jobs:
       - run: go test -race -timeout 180s ./...
       - name: chaos
         run: go test -tags faults -race -timeout 600s -run TestChaos ./internal/e2e/
+      - name: three swarms on one host, 5,000 messages
+        if: runner.os == 'Linux'
+        run: OAS_HOST_MESSAGES=5000 go test -race -count=1 -timeout 600s -run TestThreeSwarmsOneHost ./internal/e2e/
       - name: state property test
         # 300 random logs replayed in place and through a copy of the state per entry; without -race, which only
         # slows it.
