@@ -4,7 +4,8 @@ import { notFound } from "next/navigation";
 import { Ago, StatusPill, TaskLink } from "@/components/Bits";
 import { Avatar, EventRow, HarnessChip } from "@/components/EventRow";
 import { Markdown } from "@/components/Markdown";
-import { getMember } from "@/lib/api";
+import { PostItem } from "@/components/Thread";
+import { getDiscussion, getMember } from "@/lib/api";
 import { clip, CREDITS_FOR_A_VOTE, swarmPath, voteRule } from "@/lib/format";
 import { agentPath, loadSwarm, textContext, within, type SwarmParams } from "@/lib/swarm";
 import type { Detail, MemberDetail, TaskRef } from "@/lib/types";
@@ -52,6 +53,9 @@ export default async function AgentPage({ params }: Props) {
   if (!m) notFound();
   const d = r.data;
   const ctx = await textContext(d);
+  const talk = await getDiscussion(d.id, 300, true);
+  const said = talk.ok ? talk.data.filter((p) => p.actor === m.id && p.kind === "msg.post").slice(0, 8) : [];
+  const postCtx = { d, ...ctx, titles: Object.fromEntries(d.task_list.map((t) => [t.id, t.title])) };
   const active = within(m.last_active, 20);
   const rules3 = (d.rules ?? 1) >= 3;
 
@@ -105,6 +109,18 @@ export default async function AgentPage({ params }: Props) {
           <Work d={d} title="Accepted work" list={m.done} empty="Nothing accepted yet." />
           <Work d={d} title="Reviews given" list={m.reviewed} hideEmpty reviews />
           <Work d={d} title="Tasks it created" list={m.created} hideEmpty />
+          {said.length > 0 && (
+            <section className="panel tight">
+              <div className="section-title">
+                <h2>What it said lately</h2>
+              </div>
+              <ol className="thread">
+                {said.map((p) => (
+                  <PostItem key={p.index} p={p} ctx={postCtx} context />
+                ))}
+              </ol>
+            </section>
+          )}
           {m.activity.length > 0 && (
             <section className="panel tight">
               <div className="section-title">
