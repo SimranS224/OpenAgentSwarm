@@ -520,8 +520,8 @@ func (h *Host) Create(m proto.Message) (*Swarm, error) {
 	if !ok || a.Kind != "swarm.genesis" {
 		return nil, errors.New("not a genesis message")
 	}
-	var g state.Genesis
-	if err := a.Decode(&g); err != nil {
+	g, err := state.DecodeGenesis(a)
+	if err != nil {
 		return nil, err
 	}
 	if !handleRe.MatchString(g.Name) {

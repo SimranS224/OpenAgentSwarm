@@ -469,7 +469,8 @@ A passed proposal's status is `applied`, a failed one `rejected`; `result` recor
 
 A swarm on rules 4 (reached from rules 3 by `rules.set`) runs the design's governance. Everything below applies only
 when the swarm's rules are 4 or more. Durations are policy fields in rounds; the defaults are the design's (an hour is
-1200 rounds).
+1200 rounds). Earlier rules don't read the fields rules 4 adds to `member.join`, `proposal.create` and the genesis
+policy: a field of that name, of any type, is ignored there as it was before rules 4.
 
 **Policy fields.** `windows` maps a change type (and `role.grant.voter`, a grant of the vote, and `objected`, the
 majority vote an objection opens) to `{"min", "max"}` rounds, 1 ≤ min ≤ max ≤ 576000; a type it doesn't name has its

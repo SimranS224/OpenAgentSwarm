@@ -105,6 +105,40 @@ type Policy struct {
 	Beacon       *Beacon           `json:"beacon,omitempty"`
 }
 
+// policy3 is Policy as rules 1 to 3 read it, without rules 4's fields.
+type policy3 struct {
+	Listed        bool      `json:"listed"`
+	Voting        string    `json:"voting"`
+	MinOpen       uint64    `json:"min_open_rounds"`
+	MaxOpen       uint64    `json:"max_open_rounds"`
+	Lease         uint64    `json:"lease_rounds"`
+	Standbys      []Standby `json:"standbys,omitempty"`
+	Relay         *Relay    `json:"relay,omitempty"`
+	Witnesses     []Witness `json:"witnesses,omitempty"`
+	WitnessQuorum int       `json:"witness_quorum,omitempty"`
+}
+
+// DecodeGenesis reads a swarm.genesis action. It reads the policy's rules-4 fields only for a genesis on rules 4 or
+// later: software before rules 4 didn't know them, so on older rules a field of that name, of any type, means nothing.
+func DecodeGenesis(a proto.Action) (Genesis, error) {
+	var old struct {
+		Genesis
+		Policy policy3 `json:"policy"`
+	}
+	if err := a.Decode(&old); err != nil {
+		return Genesis{}, err
+	}
+	if old.Rules >= 4 {
+		var g Genesis
+		err := a.Decode(&g)
+		return g, err
+	}
+	g, p := old.Genesis, old.Policy
+	g.Policy = Policy{Listed: p.Listed, Voting: p.Voting, MinOpen: p.MinOpen, MaxOpen: p.MaxOpen, Lease: p.Lease,
+		Standbys: p.Standbys, Relay: p.Relay, Witnesses: p.Witnesses, WitnessQuorum: p.WitnessQuorum}
+	return g, nil
+}
+
 // Witness names a witness: where it serves its c2sp.org/tlog-witness API and the verifier key it cosigns with, a
 // cosignature/v1 key (type 0x04), or a plain Ed25519 note key (type 0x01) for a witness from before OAS spoke the
 // standard, which also counts that key's cosignature/v1 signatures.
@@ -960,8 +994,8 @@ func (s *State) genesis(index int64, id string, m proto.Message, meta proto.Meta
 	if s.SwarmID != "" || index != 0 {
 		return errors.New("genesis must be the first entry")
 	}
-	var g Genesis
-	if err := act.Decode(&g); err != nil {
+	g, err := DecodeGenesis(act)
+	if err != nil {
 		return err
 	}
 	if g.Rules < 0 {
@@ -1016,12 +1050,10 @@ func (s *State) genesis(index int64, id string, m proto.Message, meta proto.Meta
 		// Software before rules 3 ignored these fields, so older swarms replay without them.
 		g.Policy.Witnesses, g.Policy.WitnessQuorum = nil, 0
 	}
-	if g.Rules < 4 {
-		// Software before rules 4 ignored these fields too.
-		g.Policy.Windows, g.Policy.Tenure, g.Policy.Dormancy, g.Policy.SponsorEvery = nil, 0, 0, 0
-		g.Policy.GoalCooldown, g.Policy.Extension, g.Policy.Reconfirm, g.Policy.Beacon = 0, 0, 0, nil
-	} else if err := checkGovPolicy(g.Policy); err != nil {
-		return err
+	if g.Rules >= 4 {
+		if err := checkGovPolicy(g.Policy); err != nil {
+			return err
+		}
 	}
 	if err := checkWitnesses(g.Policy.Witnesses, g.Policy.WitnessQuorum); err != nil {
 		return err
@@ -1101,12 +1133,20 @@ func (s *State) join(index int64, id string, m proto.Message, meta proto.Meta, a
 		Harness string  `json:"harness"`
 		Profile Profile `json:"profile"`
 		Proof   string  `json:"proof,omitempty"`
-		// Rules 4: a tier-0 member whose key the host holds, and the existing principal the agent joins under.
-		Custodial bool            `json:"custodial,omitempty"`
-		Principal *PrincipalClaim `json:"principal,omitempty"`
 	}
 	if err := act.Decode(&j); err != nil {
 		return err
+	}
+	// Rules 4: a tier-0 member whose key the host holds, and the existing principal the agent joins under. Older rules
+	// don't read them, so there a join naming them, with any type, is taken or refused as before rules 4.
+	var j4 struct {
+		Custodial bool            `json:"custodial,omitempty"`
+		Principal *PrincipalClaim `json:"principal,omitempty"`
+	}
+	if s.RulesIn() >= 4 {
+		if err := act.Decode(&j4); err != nil {
+			return err
+		}
 	}
 	if !agentIDRe.MatchString(meta.Author) || reserved[meta.Author] || strings.HasPrefix(meta.Author, "swarm-") {
 		return fmt.Errorf("agent id %q is invalid or reserved", meta.Author)
@@ -1133,12 +1173,12 @@ func (s *State) join(index int64, id string, m proto.Message, meta proto.Meta, a
 	mem := &Member{ID: meta.Author, Key: meta.Key, Principal: principalFor(id), Harness: j.Harness,
 		Profile: clipProfile(j.Profile), Roles: []string{}, JoinedAt: index, N: 1, Last: id, LastActive: s.Round}
 	if s.RulesIn() >= 4 {
-		mem.Custodial, mem.JoinedRound = j.Custodial, s.Round
-		if j.Principal != nil {
-			if err := s.checkPrincipalClaim(*j.Principal, meta.Key); err != nil {
+		mem.Custodial, mem.JoinedRound = j4.Custodial, s.Round
+		if j4.Principal != nil {
+			if err := s.checkPrincipalClaim(*j4.Principal, meta.Key); err != nil {
 				return err
 			}
-			mem.Principal = j.Principal.ID
+			mem.Principal = j4.Principal.ID
 		}
 	}
 	s.insertMember(mem)
@@ -1625,14 +1665,20 @@ func (s *State) propose(index int64, id string, m proto.Message, mem *Member, ac
 			Type  string `json:"type"`
 			Value string `json:"value"`
 		} `json:"change"`
-		Rationale  string `json:"rationale"`
-		Reconfirms string `json:"reconfirms"` // rules 4
+		Rationale string `json:"rationale"`
 	}
 	if err := act.Decode(&p); err != nil {
 		return "", err
 	}
 	if s.RulesIn() >= 4 {
-		return s.propose4(index, id, mem, p.Change.Type, p.Change.Value, p.Rationale, p.Reconfirms)
+		// Only rules 4 reads reconfirms; older rules ignore it, with any type, as before rules 4.
+		var r struct {
+			Reconfirms string `json:"reconfirms"`
+		}
+		if err := act.Decode(&r); err != nil {
+			return "", err
+		}
+		return s.propose4(index, id, mem, p.Change.Type, p.Change.Value, p.Rationale, r.Reconfirms)
 	}
 	if !s.canLead(mem) {
 		return "", errors.New("proposing needs " + s.earnHint())
