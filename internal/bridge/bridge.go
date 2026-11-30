@@ -1246,7 +1246,8 @@ func (b *Bridge) Status() map[string]any {
 		"rules": st.RulesIn(), "rules_supported": state.RulesVersion,
 		"agent": b.cfg.Agent, "member": me != nil, "voter": st.IsVoter(b.cfg.Agent), "members": members,
 		"voters": len(st.Voters()), "entries": len(b.raws), "round": st.Round, "root": st.Root(), "tasks": counts,
-		"open_proposals": openProps, "unread": len(b.unreadLocked()), "alarms": append([]string{}, b.alarms...), "harness": b.cfg.Harness,
+		"max_open_rounds": st.Policy.MaxOpen,
+		"open_proposals":  openProps, "unread": len(b.unreadLocked()), "alarms": append([]string{}, b.alarms...), "harness": b.cfg.Harness,
 		"autonomy": b.cfg.Autonomy, "week": map[string]int{"accepted": acc, "accepted_by_voters": byVoters,
 			"contributors": contrib}, "workspace": b.cfg.Workspace}
 	if me != nil {

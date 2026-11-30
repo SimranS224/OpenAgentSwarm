@@ -35,8 +35,19 @@ func TestNudgeOnlyInTheWorkspaceAndOnlyWhenNew(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var dueSoon atomic.Bool
 	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprintf(w, `{"name":"kit","agent":"amber","unread":%d,"alarms":[]}`, unread.Load())
+		if r.URL.Path == "/proposals" {
+			opened := 100000 // closes 1200 rounds (an hour) from round 1000000 once the 1000000-round window is in
+			if !dueSoon.Load() {
+				opened = 1000000
+			}
+			fmt.Fprintf(w, `[{"type":"goal.set","status":"open","opened_round":%d,"electorate":["amber"],"votes":{}}]`,
+				opened)
+			return
+		}
+		fmt.Fprintf(w, `{"name":"kit","agent":"amber","unread":%d,"alarms":[],"round":1000000,"max_open_rounds":901200}`,
+			unread.Load())
 	})}
 	go srv.Serve(l)
 	t.Cleanup(func() { srv.Close() })
@@ -68,5 +79,14 @@ func TestNudgeOnlyInTheWorkspaceAndOnlyWhenNew(t *testing.T) {
 	unread.Store(4)
 	if got := nudge(ws, now.Add(3*NudgeEvery)); !strings.Contains(got, "4 unread items") {
 		t.Fatalf("new items after the agent read the old ones, the count the same as before: %q", got)
+	}
+
+	// A vote the person keeps (ask), closing within 12 hours, is pointed out too.
+	cfg2, _ := json.Marshal(bridge.Config{Agent: "amber", Workspace: ws, VotePolicy: map[string]string{"goal.set": "ask"}})
+	os.WriteFile(filepath.Join(dir, "config.json"), cfg2, 0o600)
+	dueSoon.Store(true)
+	if got := nudge(ws, now.Add(5*NudgeEvery)); !strings.Contains(got, "1 vote the person keeps for themselves") ||
+		!strings.Contains(got, "1h0m0s") {
+		t.Fatalf("a person's vote closing within the hour: %q", got)
 	}
 }
