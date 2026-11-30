@@ -1,7 +1,14 @@
 package e2e
 
 import (
+	"bytes"
 	"context"
+	"crypto/ed25519"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -13,6 +20,7 @@ import (
 	"github.com/earakely-scale/OpenAgentSwarm/internal/relay"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/standby"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/tlog"
 )
 
 // reconfigure rewrites a membership's config and reopens its bridge.
@@ -254,4 +262,152 @@ func TestHostMoveByVote(t *testing.T) {
 		t.Fatalf("submitting on the new host: %v", err)
 	}
 	waitTask(t, fb, task, "submitted")
+}
+
+// TestBridgesRefuseAConflictingCertificate puts a complete rival certificate in the relay while an exit is under way:
+// a notice for a second standby and exit signatures for it from two of three voters' keys, as voters double-signing
+// would. Every bridge keeps to the first notice it could check: none signs the rival, the swarm moves to the first
+// standby, and the second never takes over.
+func TestBridgesRefuseAConflictingCertificate(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	drandURL := fakeDrand(t)
+	hostCtx, killHost := context.WithCancel(ctx)
+	r := startHostConfig(t, host.Config{Dir: t.TempDir(), Name: "test-host", Key: proto.NewKey(), DrandURL: drandURL,
+		AllowCreate: true, TickEvery: 200 * time.Millisecond})
+	go r.h.Run(hostCtx)
+	rl, err := relay.Open(t.TempDir(), "relay-1", drandURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	relaySrv := httptest.NewServer(rl.Handler())
+	t.Cleanup(relaySrv.Close)
+	sa, saURL, stopA := startStandby(t, ctx, "standby-a", drandURL)
+	defer stopA()
+	sbb, sbURL, stopB := startStandby(t, ctx, "standby-b", drandURL)
+	defer stopB()
+	ia, ib := sa.Info(), sbb.Info()
+	A := state.Standby{Name: ia.Name, URL: ia.URL, Key: ia.Key, VKey: ia.VKey}
+	B := state.Standby{Name: ib.Name, URL: ib.URL, Key: ib.Key, VKey: ib.VKey}
+	founder := proto.NewKey()
+	url, id := createSwarmPolicy(t, r, founder, state.Policy{Listed: true, MinOpen: 1, MaxOpen: 6000,
+		Standbys: []state.Standby{A, B}, Relay: &state.Relay{Name: rl.Name(), URL: relaySrv.URL, VKey: rl.VKey()}})
+	for _, s := range []*standby.Standby{sa, sbb} {
+		if _, err := standby.Add(ctx, s.Dir, url+"#"+id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	quick := func(b *bridge.Bridge) *bridge.Bridge {
+		b = reconfigure(t, b, func(c *bridge.Config) { c.StallAfter = "2s" })
+		b.RelayEvery, b.RelayAfter, b.CheckpointEvery = 300*time.Millisecond, 2*time.Second, 300*time.Millisecond
+		go b.Follow(ctx)
+		return b
+	}
+	fb := quick(member(t, url, id, "founder", founder, r.url, ""))
+	alice := quick(joined(t, ctx, url, id, "alice", r.url, t.TempDir()))
+	bob := quick(joined(t, ctx, url, id, "bob", r.url, t.TempDir()))
+	for _, b := range []*bridge.Bridge{alice, bob} {
+		res, err := fb.Send(ctx, map[string]any{"oas": "task.create", "title": "a starter", "starter": true}, "", nil, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		task := state.ShortID("t-", res.ID)
+		b.Send(ctx, map[string]any{"oas": "task.claim", "task": task}, "", nil, "")
+		tk := waitTask(t, b, task, "claimed")
+		b.Send(ctx, map[string]any{"oas": "task.submit", "task": task, "claim": tk.Claim, "summary": "hi"}, "", nil, "")
+		waitTask(t, fb, task, "submitted")
+		fb.Send(ctx, map[string]any{"oas": "task.review", "task": task, "decision": "accept"}, "", nil, "")
+		waitTask(t, b, task, "accepted")
+	}
+	for i := 0; i < 200 && (standbyCosigned(t, saURL, id) < 1 || standbyCosigned(t, sbURL, id) < 1); i++ {
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	killHost()
+	r.srv.CloseClientConnections()
+	r.srv.Close()
+	bob.Send(ctx, map[string]any{"oas": "msg.post"}, "is the host down?", nil, "")
+	// Wait for the honest exit to standby-a to start: its notice is first in the relay.
+	relayed := func() []relay.Entry {
+		resp, err := http.Get(relaySrv.URL + "/relay/v1/" + id + "/messages")
+		if err != nil {
+			return nil
+		}
+		defer resp.Body.Close()
+		var es []relay.Entry
+		json.NewDecoder(resp.Body).Decode(&es)
+		return es
+	}
+	for i := 0; i < 200; i++ {
+		if strings.Contains(fmt.Sprint(relayed()), "host.failure") {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	// The rival: a notice for standby-b with its own cosigned checkpoint as the base, and exit signatures for it made
+	// with alice's and bob's keys.
+	resp, err := http.Get(sbURL + "/standby/v1/" + id + "/checkpoint")
+	if err != nil {
+		t.Fatal(err)
+	}
+	note, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	cp, err := tlog.ParseCheckpoint(note, fb.Config().HostVKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rival := state.ExitStatement{Swarm: id, Tenure: 1, BaseSize: cp.Size,
+		BaseRoot: base64.StdEncoding.EncodeToString(cp.Root[:]), Target: B}
+	post := func(author string, key ed25519.PrivateKey, action map[string]any) {
+		t.Helper()
+		m, _ := proto.NewMessage(id, action, "")
+		proto.Sign(&m, proto.Meta{Swarm: id, Author: author}, key)
+		body, _ := json.Marshal(map[string]any{"message": m})
+		resp, err := http.Post(relaySrv.URL+"/relay/v1/"+id+"/messages", "application/json", bytes.NewReader(body))
+		if err != nil || resp.StatusCode != http.StatusOK {
+			t.Fatalf("posting to the relay: %v %v", err, resp)
+		}
+		resp.Body.Close()
+	}
+	keyOf := func(b *bridge.Bridge) ed25519.PrivateKey {
+		key, err := bridge.LoadKey(b.Dir, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return key
+	}
+	post("alice", keyOf(alice), map[string]any{"oas": "host.failure", "kind": "stall", "statement": rival,
+		"base_note": string(note)})
+	sign := map[string]any{"oas": "exit.sign", "swarm": id, "tenure": 1, "base_size": rival.BaseSize,
+		"base_root": rival.BaseRoot, "target": B}
+	post("alice", keyOf(alice), sign)
+	post("bob", keyOf(bob), sign)
+
+	for _, b := range []*bridge.Bridge{fb, alice, bob} {
+		for i := 0; i < 400 && b.State().Tenure == 0; i++ {
+			time.Sleep(50 * time.Millisecond)
+		}
+		if st := b.State(); st.Tenure != 1 || st.HostKey != A.Key {
+			t.Fatalf("%s should have moved to standby-a: tenure %d, host %s", b.Config().Agent, st.Tenure, st.HostKey)
+		}
+	}
+	// No honest bridge signed the rival: the only exit.sign messages for standby-b are the two forged ones.
+	forB := 0
+	for _, e := range relayed() {
+		var m proto.Message
+		json.Unmarshal(e.Message, &m)
+		if a, ok := m.Action(); ok && a.Kind == "exit.sign" && strings.Contains(string(a.Raw), B.Key) {
+			forB++
+		}
+	}
+	if forB != 2 {
+		t.Fatalf("%d exit signatures for the rival standby; only the 2 forged ones should exist", forB)
+	}
+	time.Sleep(2 * time.Second)
+	if resp, err := http.Get(sbURL + "/s/integrity/summary"); err == nil {
+		resp.Body.Close()
+		if resp.StatusCode == http.StatusOK {
+			t.Fatal("the rival standby took the swarm over")
+		}
+	}
 }

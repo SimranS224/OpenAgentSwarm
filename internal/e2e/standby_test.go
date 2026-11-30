@@ -94,7 +94,8 @@ func startStandby(t *testing.T, ctx context.Context, name, drandURL string) (*st
 	l.h = s.Handler()
 	l.mu.Unlock()
 	go s.Run(sctx)
-	return s, srv.URL, func() { stop(); srv.Close() }
+	// Bridges hold event streams open to a standby that took a swarm over, and Close waits for them.
+	return s, srv.URL, func() { stop(); srv.CloseClientConnections(); srv.Close() }
 }
 
 func standbyCosigned(_ *testing.T, url, swarm string) int64 {
