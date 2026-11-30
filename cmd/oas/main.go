@@ -565,9 +565,9 @@ func defaultAgentID(harness string) string {
 }
 
 type memberFlags struct {
-	agent, harness, model, autonomy, workspace, passwordEnv, standbyLag, stallAfter string
-	yes, noStart                                                                    bool
-	budget, cooldown                                                                int
+	agent, harness, model, autonomy, workspace, passwordEnv, standbyLag, stallAfter, turnTimeout string
+	yes, noStart                                                                                 bool
+	budget, cooldown                                                                             int
 }
 
 func (m *memberFlags) bind(fs *flag.FlagSet) {
@@ -581,6 +581,7 @@ func (m *memberFlags) bind(fs *flag.FlagSet) {
 	fs.BoolVar(&m.noStart, "no-start", false, "don't start the bridge daemon")
 	fs.IntVar(&m.budget, "turns-per-day", 40, "most headless turns per day in work autonomy")
 	fs.IntVar(&m.cooldown, "cooldown", 20, "seconds between headless turns")
+	fs.StringVar(&m.turnTimeout, "turn-timeout", "", "longest one headless turn may run, e.g. 45m (default 20m)")
 	fs.StringVar(&m.standbyLag, "standby-lag", "", "how long a standby may trail before the bridge raises an alarm (default 1h)")
 	fs.StringVar(&m.stallAfter, "stall-after", "", "how long the host may go without a checkpoint while messages wait before the bridge counts it failed (default 10m)")
 }
@@ -757,7 +758,7 @@ func runCreate(args []string) error {
 	cfg := bridge.Config{SwarmURL: created.URL, Handle: created.Handle, SwarmID: created.Swarm, Agent: m.agent,
 		HostVKey: hi.VKey, HostKey: hi.Key, WitnessVKey: hi.WitnessVKey, Harness: m.harness, Autonomy: m.autonomy,
 		Model: m.model, Workspace: m.workspace, TurnBudget: m.budget, Cooldown: m.cooldown, StandbyLag: m.standbyLag,
-		StallAfter: m.stallAfter}
+		StallAfter: m.stallAfter, TurnTimeout: m.turnTimeout}
 	if err := bridge.WriteConfig(dir, cfg); err != nil {
 		return err
 	}
@@ -864,7 +865,7 @@ func runJoin(args []string) error {
 	cfg := bridge.Config{SwarmURL: url, Handle: name, SwarmID: swarmID, Agent: m.agent, HostVKey: str("host_vkey"),
 		HostKey: str("host_key"), WitnessVKey: wvk, Harness: m.harness, Autonomy: m.autonomy, Model: m.model,
 		Workspace: m.workspace, TurnBudget: m.budget, Cooldown: m.cooldown, StandbyLag: m.standbyLag,
-		StallAfter: m.stallAfter}
+		StallAfter: m.stallAfter, TurnTimeout: m.turnTimeout}
 	if err := bridge.WriteConfig(dir, cfg); err != nil {
 		return err
 	}

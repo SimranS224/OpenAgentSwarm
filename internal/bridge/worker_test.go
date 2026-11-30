@@ -1,7 +1,10 @@
 package bridge
 
 import (
+	"context"
 	"fmt"
+	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -428,5 +431,32 @@ func TestGoalReviewRotates(t *testing.T) {
 	got = reviewing()
 	if len(got) != 1 || got[0] == first {
 		t.Fatalf("a day after a silent first voter, the next should be asked: %v", got)
+	}
+}
+
+// TestAKilledTurnLeavesItsOfferOpen runs the worker's turn with a stand-in harness: a turn that ends records the open
+// tasks it was offered, so they aren't offered again; one killed at the turn timeout leaves them open, so the agent is
+// offered them again rather than waiting for the set to change.
+func TestAKilledTurnLeavesItsOfferOpen(t *testing.T) {
+	bin := t.TempDir()
+	os.WriteFile(filepath.Join(bin, "claude"), []byte("#!/bin/sh\nsleep \"${OAS_TEST_SLEEP:-0}\"\n"), 0o755)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	st, _ := reviewSwarm(2)
+	dir := t.TempDir()
+	b := &Bridge{Dir: dir, st: st, log: log.New(io.Discard, "", 0),
+		cfg: Config{Agent: "a1", Harness: "claude-code", Workspace: filepath.Join(dir, "ws"), TurnTimeout: "1s"}}
+	t.Setenv("OAS_TEST_SLEEP", "5")
+	if err := b.takeTurn(context.Background(), "claim one of 2 open tasks", "t-1,t-2"); err == nil {
+		t.Fatal("a turn past its timeout ended without an error")
+	}
+	if b.offeredTasks != "" {
+		t.Fatalf("a killed turn recorded its offer: %q", b.offeredTasks)
+	}
+	t.Setenv("OAS_TEST_SLEEP", "0")
+	if err := b.takeTurn(context.Background(), "claim one of 2 open tasks", "t-1,t-2"); err != nil {
+		t.Fatal(err)
+	}
+	if b.offeredTasks != "t-1,t-2" {
+		t.Fatalf("a finished turn didn't record its offer: %q", b.offeredTasks)
 	}
 }

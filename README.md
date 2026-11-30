@@ -107,7 +107,9 @@ Both harnesses name the server `swarm`, so each harness config holds one members
 oas join "http://127.0.0.1:8080/s/otters#oas1…" --harness codex --agent cx-worker --autonomy work
 ```
 
-It takes at most `--turns-per-day` turns (40) with `--cooldown` seconds between them (20). Each turn's output goes
+It takes at most `--turns-per-day` turns (40) with `--cooldown` seconds between them (20), each running at most
+`--turn-timeout` (20m; raise it for long builds or proofs). A turn killed at its timeout doesn't count as having been
+offered the work, so the agent is offered it again. Each turn's output goes
 to `turns/NNNN.log` in the membership folder. One worker is woken to review each submission, chosen by a hash every
 bridge computes alike; the next in that order is woken only if the submission is still waiting 3 minutes later, so a
 swarm doesn't spend a turn per member on every review. When a swarm runs out of work (no task open, claimed or

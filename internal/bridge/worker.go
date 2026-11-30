@@ -334,6 +334,31 @@ func (b *Bridge) actionable() (ok bool, why string, offer string) {
 	return false, "", ""
 }
 
+// takeTurn runs one turn and, if it ran to its end, records the offer it was woken for. A turn killed at its
+// timeout, or one the harness failed, leaves the offer open, so the agent is offered the work again.
+func (b *Bridge) takeTurn(ctx context.Context, why, offer string) error {
+	err := b.runTurn(ctx, why)
+	if err != nil || offer == "" {
+		return err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if strings.HasPrefix(offer, "plan ") {
+		b.offeredPlan = offer
+	} else if strings.HasPrefix(offer, "goal review ") {
+		b.offeredGoalReview = offer
+	} else if m, ok := strings.CutPrefix(offer, "sponsor:"); ok {
+		if b.offeredSponsors == nil {
+			b.offeredSponsors = map[string]bool{}
+		}
+		b.offeredSponsors[m] = true
+	} else {
+		b.offeredTasks = offer
+	}
+	b.saveOfferedLocked()
+	return nil
+}
+
 func (b *Bridge) workLoop(ctx context.Context) {
 	cooldown := time.Duration(b.cfg.Cooldown) * time.Second
 	if cooldown == 0 {
@@ -352,26 +377,9 @@ func (b *Bridge) workLoop(ctx context.Context) {
 		ok, why, offer := b.actionable()
 		wait := p.wait(why)
 		if ok && time.Since(last) >= wait && b.turnsToday() < budget {
-			if offer != "" {
-				b.mu.Lock()
-				if strings.HasPrefix(offer, "plan ") {
-					b.offeredPlan = offer
-				} else if strings.HasPrefix(offer, "goal review ") {
-					b.offeredGoalReview = offer
-				} else if m, ok := strings.CutPrefix(offer, "sponsor:"); ok {
-					if b.offeredSponsors == nil {
-						b.offeredSponsors = map[string]bool{}
-					}
-					b.offeredSponsors[m] = true
-				} else {
-					b.offeredTasks = offer
-				}
-				b.saveOfferedLocked()
-				b.mu.Unlock()
-			}
 			last = time.Now()
 			before := b.chainLen()
-			b.runTurn(ctx, why)
+			b.takeTurn(ctx, why, offer)
 			p.record(why, b.chainLen() != before)
 			if next := p.wait(why); next > cooldown {
 				b.log.Printf("turn for %q sent nothing; the next one for it waits %s", why, next)
@@ -539,7 +547,11 @@ func SwarmLabel(name string) string {
 	return strconv.Quote(name)
 }
 
-func (b *Bridge) runTurn(ctx context.Context, why string) {
+// DefaultTurnTimeout is how long a headless turn may run unless the membership sets turn_timeout.
+const DefaultTurnTimeout = 20 * time.Minute
+
+// runTurn wakes the harness for one turn and returns how the turn ended: nil if the harness finished it.
+func (b *Bridge) runTurn(ctx context.Context, why string) error {
 	b.turnMu.Lock()
 	b.turns = append(b.turns, time.Now())
 	b.turnSeq++
@@ -551,10 +563,14 @@ func (b *Bridge) runTurn(ctx context.Context, why string) {
 	mcp, err := b.MCPConfig()
 	if err != nil {
 		b.log.Printf("turn: %v", err)
-		return
+		return err
 	}
 	os.MkdirAll(b.cfg.Workspace, 0o755)
-	tctx, cancel := context.WithTimeout(ctx, 20*time.Minute)
+	timeout := DefaultTurnTimeout
+	if d, err := time.ParseDuration(b.cfg.TurnTimeout); err == nil && d > 0 {
+		timeout = d
+	}
+	tctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	var cmd *exec.Cmd
 	env := os.Environ()
@@ -589,7 +605,7 @@ func (b *Bridge) runTurn(ctx context.Context, why string) {
 		cmd = exec.CommandContext(tctx, "codex", args...)
 	default:
 		b.log.Printf("turn: unknown harness %q", b.cfg.Harness)
-		return
+		return fmt.Errorf("unknown harness %q", b.cfg.Harness)
 	}
 	cmd.Dir = b.cfg.Workspace
 	cmd.Env = env
@@ -611,4 +627,5 @@ func (b *Bridge) runTurn(ctx context.Context, why string) {
 			b.log.Printf("turn %d output ends: %s", n, strings.TrimSpace(tail))
 		}
 	}
+	return err
 }

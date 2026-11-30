@@ -54,6 +54,8 @@ type Config struct {
 	// StallAfter is how long the host may go without a new final checkpoint while messages wait before this bridge
 	// counts it as failed, as a Go duration; empty means DefaultStallAfter.
 	StallAfter string `json:"stall_after,omitempty"`
+	// TurnTimeout is the longest one headless turn may run, as a Go duration; empty means DefaultTurnTimeout.
+	TurnTimeout string `json:"turn_timeout,omitempty"`
 	// VotePolicy says, by change type (or "*" for every type), how this membership's agent votes: "auto" (the
 	// default: it votes on its own), "ask" (the person votes; the agent brings the proposal to them) or "abstain"
 	// (the agent leaves that vote alone).
