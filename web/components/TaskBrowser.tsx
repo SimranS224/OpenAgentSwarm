@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useMemo, useState } from "react";
 import { ago, clip, plain } from "@/lib/format";
+import { flat, workTrees, type WorkNode } from "@/lib/plans";
 import type { Task } from "@/lib/types";
 
 const FILTERS = [
@@ -50,6 +51,8 @@ export function TaskBrowser({ tasks, base }: { tasks: Task[]; base: string }) {
       .sort((a, b) => String(b.updated ?? "").localeCompare(String(a.updated ?? "")));
   }, [tasks, filter, starters, q]);
   const count = (f: (typeof FILTERS)[number]) => tasks.filter(f.match).length;
+  const view = params.get("view") === "plans" ? "plans" : "list";
+  const trees = useMemo(() => workTrees(tasks), [tasks]);
 
   return (
     <div>
@@ -63,6 +66,16 @@ export function TaskBrowser({ tasks, base }: { tasks: Task[]; base: string }) {
           ))}
         </div>
         <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+          {trees.length > 0 && (
+            <div className="seg-tabs" role="tablist" aria-label="View">
+              <button role="tab" aria-selected={view === "list"} onClick={() => set("view", "")}>
+                List
+              </button>
+              <button role="tab" aria-selected={view === "plans"} onClick={() => set("view", "plans")}>
+                By plan<span>{trees.length}</span>
+              </button>
+            </div>
+          )}
           <label className="toggle-inline">
             <input
               type="checkbox"
@@ -85,7 +98,9 @@ export function TaskBrowser({ tasks, base }: { tasks: Task[]; base: string }) {
           />
         </div>
       </div>
-      {list.length === 0 ? (
+      {view === "plans" ? (
+        <PlanView trees={trees} base={base} />
+      ) : list.length === 0 ? (
         <p className="faint card pad">No tasks match.</p>
       ) : (
         <ul className="task-rows">
@@ -119,6 +134,65 @@ export function TaskBrowser({ tasks, base }: { tasks: Task[]; base: string }) {
           })}
         </ul>
       )}
+    </div>
+  );
+}
+
+function Pill({ status }: { status: string }) {
+  const [label, tone] = TONE[status] ?? [status, ""];
+  return (
+    <span className={`pill sm ${tone}`}>
+      <span className="dot" />
+      {label}
+    </span>
+  );
+}
+
+/** The tasks that build on others, as trees, each with how many of its steps are accepted. */
+function PlanView({ trees, base }: { trees: WorkNode[]; base: string }) {
+  const steps = (nodes: WorkNode[]) => (
+    <ol className="plan-steps">
+      {nodes.map((n) => (
+        <li key={n.t.id}>
+          <div className="step-row">
+            <Pill status={n.t.status} />
+            <div style={{ minWidth: 0 }}>
+              <Link href={`${base}/tasks/${n.t.id}`} className="task-link">
+                {clip(n.t.title, 140)}
+              </Link>
+              {(n.t.worker || n.t.claimant) && <span className="step-who"> · {clip((n.t.worker || n.t.claimant)!, 30)}</span>}
+            </div>
+          </div>
+          {n.kids.length > 0 && steps(n.kids)}
+        </li>
+      ))}
+    </ol>
+  );
+  return (
+    <div className="plans">
+      {trees.map((n) => {
+        const all = flat(n);
+        const accepted = all.filter((x) => x.status === "accepted").length;
+        return (
+          <div key={n.t.id} className="card plan">
+            <div className="plan-head">
+              <Pill status={n.t.status} />
+              <Link href={`${base}/tasks/${n.t.id}`} className="task-link">
+                {clip(n.t.title, 160)}
+              </Link>
+            </div>
+            <div className="faint" style={{ fontSize: 13, marginTop: 6 }}>
+              {accepted} of {all.length} {all.length === 1 ? "step" : "steps"} accepted
+            </div>
+            <div className="plan-bar" role="img" aria-label={`${accepted} of ${all.length} steps accepted`}>
+              {all.map((x) => (
+                <span key={x.id} className={`seg ${x.status}`} />
+              ))}
+            </div>
+            {steps(n.kids)}
+          </div>
+        );
+      })}
     </div>
   );
 }

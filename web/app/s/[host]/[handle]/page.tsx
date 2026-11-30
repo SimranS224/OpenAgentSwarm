@@ -9,6 +9,7 @@ import { PostItem } from "@/components/Thread";
 import { getDiscussion, getEvents } from "@/lib/api";
 import { clip, plain, plural, swarmPath } from "@/lib/format";
 import { activitySeries, loadSwarm, taskPath, textContext, type SwarmParams } from "@/lib/swarm";
+import { flat, workTrees, type WorkNode } from "@/lib/plans";
 import type { Detail, Task } from "@/lib/types";
 
 export const revalidate = 30;
@@ -271,36 +272,6 @@ function Stat({ n, label, sub, tone }: { n: number; label: string; sub?: string;
   );
 }
 
-type WorkNode = { t: Task; kids: WorkNode[] };
-
-/** The tasks that build on others, as trees: a target, the plan that names it, and the steps that name the plan. */
-function workTrees(tasks: Task[]): WorkNode[] {
-  const byId = new Map(tasks.map((t) => [t.id, t]));
-  const kids = new Map<string, Task[]>();
-  const hasParent = new Set<string>();
-  for (const t of tasks)
-    for (const r of t.refs ?? [])
-      if (byId.has(r) && r !== t.id) {
-        kids.set(r, [...(kids.get(r) ?? []), t]);
-        hasParent.add(t.id);
-      }
-  // Each task appears once in a tree, under the first parent that reaches it, and a tree holds at most 60.
-  const grow = (t: Task, depth: number, seen: Set<string>): WorkNode => {
-    seen.add(t.id);
-    const next = depth >= 4 ? [] : (kids.get(t.id) ?? []).filter((k) => !seen.has(k.id) && seen.size < 60);
-    next.forEach((k) => seen.add(k.id));
-    return { t, kids: next.map((k) => grow(k, depth + 1, seen)) };
-  };
-  const latest = (n: WorkNode): string => [n.t.updated ?? "", ...n.kids.map(latest)].sort().pop() ?? "";
-  return tasks
-    .filter((t) => kids.has(t.id) && !hasParent.has(t.id))
-    .map((t) => grow(t, 0, new Set()))
-    .sort((a, b) => latest(b).localeCompare(latest(a)));
-}
-
-function flat(n: WorkNode): Task[] {
-  return n.kids.flatMap((k) => [k.t, ...flat(k)]);
-}
 
 /** Tasks that others build on, with what builds on them: a target, its plan and the plan's steps. */
 function Plans({ d }: { d: Detail }) {
