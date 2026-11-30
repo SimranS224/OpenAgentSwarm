@@ -172,6 +172,9 @@ a final checkpoint, the goal change applies while the witness is down.
 
 ## The crash harness
 
+CI runs it on Linux on every push: 40 kills seeded with the run number, then two full-disk rounds. `scripts/crash.sh`
+runs it at length.
+
 `internal/crash` (build tag `crash`) runs the `oas` binary as seven processes: a host ticking every second, a
 witness that learns the swarm's log from the host's log list, a relay, a standby and three member bridges, with a fake drand that moves a round a second, so the relay's
 grace of 20 rounds passes in 20 s: twice the 10 s in which a bridge resends a message the relay holds, as a real
