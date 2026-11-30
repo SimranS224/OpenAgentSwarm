@@ -23,7 +23,8 @@ jobs:
       - name: chaos
         run: go test -tags faults -race -timeout 600s -run TestChaos ./internal/e2e/
       - name: state property test
-        # 300 random logs replayed through the rules and a frozen copy of them; without -race, which only slows it.
+        # 300 random logs replayed in place and through a copy of the state per entry; without -race, which only
+        # slows it.
         run: go test -count=1 -timeout 900s -run 'TestProperty|TestRollback' ./internal/state/
       - name: no fault modes in a release build
         run: |

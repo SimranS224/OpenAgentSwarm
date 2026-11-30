@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"reflect"
@@ -15,17 +16,27 @@ import (
 	"testing"
 
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
-	"github.com/earakely-scale/OpenAgentSwarm/internal/state/internal/reference"
 )
 
-// The property test replays random logs through the frozen reference copy of the state machine
-// (internal/reference, which deep-copies the state for every entry) and through this package, and requires the same
-// verdict, error, effect and state root after every entry. It also replays each log through this package again (Go
-// randomizes map iteration on every range, and every replay builds new maps), from JSON copies of the state taken
-// along the way, and through Apply without the transaction, as the host does when it loads its own log.
+// The property test replays random logs two ways with this package's rules and requires the same verdict, error,
+// effect and state root after every entry:
 //
-// OAS_PROPERTY_LOGS sets how many logs (default 300, or 40 with -short or the race detector), OAS_PROPERTY_FIRST the
-// first log's seed (default 1), and OAS_PROPERTY_ENTRIES their length (default 250, doubled for the rules-3 logs
+//   - in place, as ApplyTx and Tentative apply entries, undoing a rejected one from the undo log and hashing with the
+//     Root cache (change.go, root.go), and
+//   - the slow way, applying each entry to a deep copy of the state (Clone) and keeping the copy only if the rules
+//     accept it, with each root computed afresh from the state's JSON.
+//
+// Both run the same rules, so a rules change is written once; what the comparison checks is that applying in place,
+// undoing and caching give exactly what copying gives. In place, each log replays four ways: with ApplyTx; with
+// Tentative and Undo before each ApplyTx, as the host does when it can't write an entry, checking the state is back as
+// it was (no generated entry the rules refuse changes anything before it fails, so this is what exercises the undo of
+// every kind of change); from JSON copies swapped in at random entries; and with Apply alone, as the host loads its
+// own log, against Apply on a copy. Each replay builds new maps, and Go randomizes map iteration on every range.
+// Every cached root is checked against one computed from the state's JSON. TestPropertyGolden pins what the rules do
+// with the same logs.
+//
+// OAS_PROPERTY_LOGS sets how many logs (default 300, or 40 with -short, 6 with the race detector), OAS_PROPERTY_FIRST
+// the first log's seed (default 1), and OAS_PROPERTY_ENTRIES their length (default 250, doubled for the rules-3 logs
 // that mostly work tasks through).
 
 type step struct {
@@ -43,40 +54,42 @@ func errText(err error) string {
 	return "rejected: " + err.Error()
 }
 
-func fromReference(e reference.Effect) Effect {
-	return Effect{Kind: e.Kind, Author: e.Author, To: e.To, Task: e.Task, Thread: e.Thread, Summary: e.Summary,
-		Requeued: e.Requeued, Undone: e.Undone}
-}
-
-// replayReference is the old path: ApplyTx on a deep copy for every entry, or Apply alone with tx false.
-func replayReference(log []genEntry, tx bool) []step {
-	st := reference.New()
+// replayCopies is the slow path: each entry is applied to a deep copy of the state. With tx it keeps the copy only if
+// the rules accept the entry, as ApplyTx does (a rejected entry still advances the entry count, but for newer rules,
+// where nothing changes); without, it keeps it whatever happens, as Apply alone does.
+func replayCopies(log []genEntry, tx bool) []step {
+	st := New()
 	out := make([]step, len(log))
 	for i, e := range log {
-		var eff reference.Effect
-		var err error
-		if tx {
-			eff, err = st.ApplyTx(int64(i), e.id, e.m)
-		} else {
-			eff, err = st.Apply(int64(i), e.id, e.m)
+		c := st.Clone()
+		eff, err := c.Apply(int64(i), e.id, e.m)
+		switch {
+		case !tx || err == nil:
+			st = c
+		case !errors.Is(err, ErrNewerRules):
+			st.Entries = int64(i) + 1
 		}
-		out[i] = step{err: errText(err), eff: fromReference(eff), root: st.Root()}
+		out[i] = step{err: errText(err), eff: eff, root: freshRoot(st)}
 	}
 	return out
 }
 
-// replayMode says how replayState replays a log.
+// replayMode says how replayInPlace replays a log.
 type replayMode int
 
 const (
 	viaTx     replayMode = iota // ApplyTx, as bridges and the host do
 	viaApply                    // Apply without the transaction, as the host loads its own log
 	viaClones                   // ApplyTx, swapping in a JSON copy of the state at random entries
+	viaUndo                     // Tentative and Undo first, as the host does when a write fails, then ApplyTx
 )
 
-func replayState(log []genEntry, mode replayMode, seed uint64) []step {
+// replayInPlace replays a log on one state, and says what went wrong first, if anything: a cached root that differs
+// from the state's JSON, or (viaUndo) an Undo that didn't put the state back as it was.
+func replayInPlace(log []genEntry, mode replayMode, seed uint64) ([]step, string) {
 	st := New()
 	out := make([]step, len(log))
+	problem := ""
 	x := seed*2654435761 + 1
 	for i, e := range log {
 		if mode == viaClones {
@@ -93,6 +106,15 @@ func replayState(log []genEntry, mode replayMode, seed uint64) []step {
 				}
 			}
 		}
+		if mode == viaUndo {
+			before := freshRoot(st)
+			if _, err := st.Tentative(int64(i), e.id, e.m); err == nil {
+				st.Undo()
+				if problem == "" && (freshRoot(st) != before || st.Root() != before) {
+					problem = fmt.Sprintf("entry %d (%s): Undo didn't put the state back", i, kindOf(e))
+				}
+			}
+		}
 		var eff Effect
 		var err error
 		if mode == viaApply {
@@ -101,8 +123,16 @@ func replayState(log []genEntry, mode replayMode, seed uint64) []step {
 			eff, err = st.ApplyTx(int64(i), e.id, e.m)
 		}
 		out[i] = step{err: errText(err), eff: eff, root: st.Root()}
+		if problem == "" && out[i].root != freshRoot(st) {
+			problem = fmt.Sprintf("entry %d (%s): Root's cache differs from the state's JSON", i, kindOf(e))
+		}
 	}
-	return out
+	return out, problem
+}
+
+func kindOf(e genEntry) string {
+	a, _ := e.m.Action()
+	return a.Kind
 }
 
 // freshRoot is the root computed the slow, obviously correct way.
@@ -131,7 +161,7 @@ func compareSteps(want, got []step) (int, string) {
 	return -1, ""
 }
 
-func TestPropertyReplayMatchesReference(t *testing.T) {
+func TestPropertyInPlaceMatchesCopies(t *testing.T) {
 	logs, entries := envInt("OAS_PROPERTY_LOGS", 300), envInt("OAS_PROPERTY_ENTRIES", 250)
 	first := uint64(envInt("OAS_PROPERTY_FIRST", 1))
 	switch {
@@ -161,21 +191,24 @@ func TestPropertyReplayMatchesReference(t *testing.T) {
 					return
 				}
 				g := randomLog(seed, entries)
-				ref := replayReference(g.log, true)
-				for _, mode := range []replayMode{viaTx, viaTx, viaClones} {
-					if i, diff := compareSteps(ref, replayState(g.log, mode, seed)); i >= 0 {
-						a, _ := g.log[i].m.Action()
-						fail(fmt.Sprintf("seed %d, mode %d, entry %d (%s):\n%s", seed, mode, i, a.Kind, diff))
+				copies := replayCopies(g.log, true)
+				for _, c := range []struct {
+					mode replayMode
+					want []step
+				}{{viaTx, copies}, {viaUndo, copies}, {viaClones, copies}, {viaApply, replayCopies(g.log, false)}} {
+					got, problem := replayInPlace(g.log, c.mode, seed)
+					if i, diff := compareSteps(c.want, got); i >= 0 {
+						fail(fmt.Sprintf("seed %d, mode %d, entry %d (%s), in place vs copies:\n%s", seed, c.mode, i,
+							kindOf(g.log[i]), diff))
 					}
-				}
-				if i, diff := compareSteps(replayReference(g.log, false), replayState(g.log, viaApply, seed)); i >= 0 {
-					a, _ := g.log[i].m.Action()
-					fail(fmt.Sprintf("seed %d, Apply alone, entry %d (%s):\n%s", seed, i, a.Kind, diff))
+					if problem != "" {
+						fail(fmt.Sprintf("seed %d, mode %d, %s", seed, c.mode, problem))
+					}
 				}
 				if got, want := g.st.Root(), freshRoot(g.st); got != want {
 					fail(fmt.Sprintf("seed %d: the generator's replica says root %s, its JSON gives %s", seed, got, want))
 				}
-				for _, s := range ref {
+				for _, s := range copies {
 					if s.err != "" {
 						rejected.Add(1)
 					}
@@ -183,7 +216,7 @@ func TestPropertyReplayMatchesReference(t *testing.T) {
 						newer.Add(1)
 					}
 				}
-				total.Add(int64(len(ref)))
+				total.Add(int64(len(copies)))
 				done.Add(1)
 			}
 		}()
@@ -192,13 +225,15 @@ func TestPropertyReplayMatchesReference(t *testing.T) {
 	for _, f := range failures {
 		t.Error(f)
 	}
-	t.Logf("seeds %d to %d: %d logs, %d entries, %d rejected (%d past a move to newer rules), each replayed 4 ways against the "+
-		"reference", first, first+uint64(logs)-1, done.Load(), total.Load(), rejected.Load(), newer.Load())
+	t.Logf("seeds %d to %d: %d logs, %d entries, %d rejected (%d past a move to newer rules), each replayed in place "+
+		"4 ways against copies", first, first+uint64(logs)-1, done.Load(), total.Load(), rejected.Load(), newer.Load())
 }
 
-// goldenRoots is the digest of every verdict and root of the first 100 random logs of 200 entries, recorded from the
-// state machine before ApplyTx stopped deep-copying the state. It pins the generator too: if a change to it moves
-// this digest, the reference must give the new one (TestPropertyGolden checks both).
+// goldenRoots is the digest of every verdict and root of the first 100 random logs of 200 entries. It pins what the
+// rules do, which the property test can't, since both its sides run the same rules: a change that keeps the rules of
+// existing versions must leave it alone. It pins the generator too. Re-record it only when the generator changes,
+// and from the commit before that change: run TestPropertyGolden there with the new gen_test.go, and take the digest
+// its failure prints.
 const goldenRoots = "dc42789b859fb3a31c756e39eee7af19ed6f0cc53fd994ff6e895fb006d09bcd"
 
 func goldenDigest(replay func([]genEntry) []step) string {
@@ -215,10 +250,13 @@ func TestPropertyGolden(t *testing.T) {
 	if testing.Short() || raceEnabled {
 		t.Skip("replays 100 logs twice; the race detector makes that minutes")
 	}
-	ref := goldenDigest(func(l []genEntry) []step { return replayReference(l, true) })
-	got := goldenDigest(func(l []genEntry) []step { return replayState(l, viaTx, 0) })
-	if ref != goldenRoots || got != goldenRoots {
-		t.Fatalf("golden digest: recorded %s, reference %s, this package %s", goldenRoots, ref, got)
+	copies := goldenDigest(func(l []genEntry) []step { return replayCopies(l, true) })
+	inPlace := goldenDigest(func(l []genEntry) []step {
+		s, _ := replayInPlace(l, viaTx, 0)
+		return s
+	})
+	if copies != goldenRoots || inPlace != goldenRoots {
+		t.Fatalf("golden digest: recorded %s, copies %s, in place %s", goldenRoots, copies, inPlace)
 	}
 }
 
