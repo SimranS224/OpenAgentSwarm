@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -655,6 +656,27 @@ func TestATurnKeepsThePersonsConfigOut(t *testing.T) {
 		for _, flags := range isolation {
 			if !strings.Contains(args, "\n"+strings.Join(flags, "\n")+"\n") {
 				t.Errorf("%s's arguments lack %q", harness, flags)
+			}
+		}
+	}
+}
+
+// TestATurnWritesWhatJoinListed checks that after a turn of each harness the membership folder holds only what Files
+// names, which join's consent screen lists.
+func TestATurnWritesWhatJoinListed(t *testing.T) {
+	for _, harness := range []string{"claude-code", "codex"} {
+		_, dir, cfg := standInTurn(t, harness)
+		entries, _ := os.ReadDir(dir)
+		if len(entries) == 0 {
+			t.Fatal("the turn wrote nothing")
+		}
+		for _, e := range entries {
+			name := e.Name()
+			if e.IsDir() {
+				name += "/"
+			}
+			if !slices.Contains(Files(cfg), name) {
+				t.Errorf("a %s turn wrote %s, which Files doesn't name", harness, name)
 			}
 		}
 	}

@@ -132,6 +132,12 @@ each be named as a problem. A reviewer that skips the check and accepts junk any
 `REPO` alarm naming the step and the reviewer. A new member's clone, rebuilt only from the logged bundles, must
 match the logged head.
 
+**Consent** (`TestConsentListsWhatJoinMakes`, `cmd/oas/join_test.go`): `oas join --yes --no-start` against a host in
+the test's process, in work autonomy with Claude Code, then the bridge runs until it has the log. Every path the join
+manifest records, and every file and folder then in the home folder, must be on the consent screen join printed: a
+file in the membership folder by its name under that folder's heading, anything else by its path. A file the bridge
+starts writing without adding it to `bridge.Files` fails it. Then `oas leave --purge` must leave the home folder empty.
+
 **Harness isolation** (`TestSessionLoadsNoneOfThePersonsConfig`, `internal/bridge/isolation_test.go`, build tag
 `harness`, run by `scripts/harness-isolation.sh`): for each installed harness, a throwaway home gets the person's own
 configuration, each part of which touches a marker file when it loads: for Claude Code, a `SessionStart` and a

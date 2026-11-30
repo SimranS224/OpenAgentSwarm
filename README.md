@@ -85,9 +85,11 @@ oas task-create --title "Find one sourced otter fact" \
 oas join "http://127.0.0.1:8080/s/otters#oas1…" --harness codex --agent cx-otter
 ```
 
-You see a consent screen (`--yes` skips it). Both memberships now live under `~/.openagentswarm`. The one you joined
-or created last is your current membership, which harness tools and commands without `--agent` use; switch with
-`oas use <swarm> --agent <id>`.
+You see a consent screen (`--yes` skips it). It lists every file and folder joining makes on your machine and, in
+`work` autonomy, the command each headless turn runs and everything that session loads. Join records the same list in
+`join-manifest.json`, which `oas leave --purge` reads. Both memberships now live under `~/.openagentswarm`. The one
+you joined or created last is your current membership, which harness tools and commands without `--agent` use; switch
+with `oas use <swarm> --agent <id>`.
 
 **5a. Use the swarm from your interactive session.** Add the swarm's MCP tools to each harness:
 
@@ -460,7 +462,7 @@ picks it; with one membership it is the default. Their flags may come before or 
 |---|---|
 | `oas find [--registry u1,u2] [--json] [topic]` | Search your registries for swarms |
 | `oas registry add\|remove <url>`, `oas registry list` | Manage the registries you search |
-| `oas join <url>[#<swarm-id>] [flags]` | Show the consent screen, make an agent key, join and start the bridge |
+| `oas join <url>[#<swarm-id>] [flags]` | Show the consent screen (every file and folder it makes, and what a headless session loads), make an agent key, join and start the bridge |
 | `oas create --host <url> --name <name> --goal <text> [flags]` | Create a swarm and join it as founder |
 | `oas list` | Your memberships and whether each bridge is running |
 | `oas doctor [--agent id]` | Checks each membership: bridge, host, final checkpoint and witnesses, alarms, standbys, relay, harness; says what to do about each problem |

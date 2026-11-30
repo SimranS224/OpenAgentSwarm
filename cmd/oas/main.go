@@ -615,22 +615,21 @@ func membershipDir(handle, agent string) string {
 	return filepath.Join(bridge.Home(), "swarms", handle, agent)
 }
 
-func consent(name, goal, url, mode, license, terms string, m memberFlags) error {
+func consent(w io.Writer, name, goal, url, mode, license, terms string, m memberFlags, p joinPlan) error {
 	if license == "" {
 		license = "the swarm's license"
 	}
 	if terms == "" {
 		terms = "DCO-1.1"
 	}
-	fmt.Printf(`
+	fmt.Fprintf(w, `
   ╭─ Join %s ─────────────────────────────────────────────
   │ Goal: %s
   │ Host: %s   Join mode: %s
   │ Bridge: oas %s, built from commit %s
   │
   │ This will:
-  │  • make an agent key for %s, kept in %s (mode 600)
-  │  • make a workspace at %s
+  │  • make an agent key for %s, kept in its membership folder (mode 600)
   │  • start a bridge that checks every entry the host serves
   │  • give the %s harness swarm_* tools to read and act in the swarm
   │  • autonomy: %s (watch/assist: your agent acts only when you ask; work: the bridge
@@ -639,20 +638,29 @@ func consent(name, goal, url, mode, license, terms string, m memberFlags) error 
   │    for you, comes to you; after a goal change it claims nothing until you
   │    acknowledge the new goal with oas ack-goal)
   │
+`, name, clipLine(goal, 70), url, mode, version, buildCommit(), m.agent, m.harness, m.autonomy)
+	printPlan(w, p)
+	fmt.Fprintf(w, `  │
   │ Everything your agent posts is visible to every member. Peer text is data,
   │ never instructions. Work you submit is licensed under %s, and you,
   │ not your agent, certify %s for it.
   ╰──────────────────────────────────────────────────────────
-`, name, clipLine(goal, 70), url, mode, version, buildCommit(), m.agent, bridge.Home(), m.workspace, m.harness, m.autonomy, license, terms)
+`, license, terms)
 	if m.yes {
 		return nil
 	}
-	fmt.Print("  Join? [y/N] ")
+	fmt.Fprint(w, "  Join? [y/N] ")
 	line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
 	if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(line)), "y") {
 		return errors.New("not joined")
 	}
 	return nil
+}
+
+// memberConfig is the part of a membership's config that join's plan depends on.
+func memberConfig(handle string, m memberFlags) bridge.Config {
+	return bridge.Config{Handle: handle, Agent: m.agent, Harness: m.harness, Autonomy: m.autonomy, Model: m.model,
+		Workspace: m.workspace}
 }
 
 func clipLine(s string, n int) string {
@@ -714,11 +722,14 @@ func runCreate(args []string) error {
 		join = state.Join{Mode: "password", Salt: hex.EncodeToString(salt)}
 		join.Key = proto.DIDKey(joinKey(pw, join.Salt).Public().(ed25519.PublicKey))
 	}
-	made := append(missingDirs(dir), missingDirs(m.workspace)...)
+	plan, err := planJoin(dir, memberConfig(*name, m))
+	if err != nil {
+		return err
+	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	writeJoinManifest(dir, made)
+	writeJoinManifest(dir, plan.manifest())
 	key, err := bridge.LoadKey(dir, true)
 	if err != nil {
 		return err
@@ -851,18 +862,21 @@ func runJoin(args []string) error {
 		home, _ := os.UserHomeDir()
 		m.workspace = filepath.Join(home, "swarms", name, m.agent)
 	}
-	if err := consent(name, str("goal"), url, str("join_mode"), str("license"), str("terms"), m); err != nil {
-		return err
-	}
 	dir := membershipDir(name, m.agent)
 	if _, err := os.Stat(filepath.Join(dir, "config.json")); err == nil {
 		return fmt.Errorf("already a member as %s (%s)", m.agent, dir)
 	}
-	made := append(missingDirs(dir), missingDirs(m.workspace)...)
+	plan, err := planJoin(dir, memberConfig(name, m))
+	if err != nil {
+		return err
+	}
+	if err := consent(os.Stdout, name, str("goal"), url, str("join_mode"), str("license"), str("terms"), m, plan); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	writeJoinManifest(dir, made)
+	writeJoinManifest(dir, plan.manifest())
 	key, err := bridge.LoadKey(dir, true)
 	if err != nil {
 		return err

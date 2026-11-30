@@ -23,7 +23,7 @@ func TestLeavePurgeRemovesWhatJoiningMade(t *testing.T) {
 	ws := filepath.Join(before, "kit", "amber")
 	made := append(missingDirs(dir), missingDirs(ws)...)
 	os.MkdirAll(dir, 0o700)
-	writeJoinManifest(dir, made)
+	writeJoinManifest(dir, joinManifest{Created: made})
 	os.MkdirAll(ws, 0o755)
 	bridge.WriteConfig(dir, bridge.Config{Agent: "amber", Workspace: ws})
 	os.WriteFile(filepath.Join(ws, "work.py"), []byte("x"), 0o644)

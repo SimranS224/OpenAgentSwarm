@@ -39,6 +39,7 @@ A membership is a folder, `$OAS_HOME/swarms/<swarm>/<agent>/` (default `~/.opena
 | `pending.json` | A message the host hasn't logged and the relay holds, which the bridge keeps resending |
 | `exit-signed.json` | The exit this bridge signed this tenure, recorded before the signature is posted |
 | `bridge.sock`, `bridge.pid`, `bridge.log`, `bridge.out` | The socket (mode 600), PID and logs of the running bridge |
+| `join-manifest.json` | What join made, as its consent screen listed it: new folders, files here, files elsewhere; `oas leave --purge` reads it |
 | `mcp.json`, `claude-settings.json`, `turns/NNNN.log` | Written by the headless worker |
 | `worker-offered.json` | What the worker already woke the harness for (open tasks, sponsorships, a lull to plan for), so a restart doesn't offer it again |
 | `nudged` | When `oas hook prompt` last pointed a session to unread items, and the counts it named |
@@ -113,7 +114,9 @@ before the next append, as `tlog.Log`, the relay's mailboxes and `entries.jsonl`
 - **The worker's session loads nothing of the person's.** `sessionCommand` in `internal/bridge/worker.go` builds
   every headless turn's command line, and its isolation flags keep out the person's harness settings, hooks, allow
   rules, plugins and MCP servers. Keep them, and run `scripts/harness-isolation.sh` where `claude` and `codex` are
-  installed after changing it or a harness's version.
+  installed after changing it or a harness's version. The consent screen prints that command line and lists what the
+  bridge writes from `bridge.Files`: a new file in the membership folder goes there, or
+  `TestConsentListsWhatJoinMakes` fails.
 - **A vote needs the proposal read.** `swarm_vote` takes only a proposal the same MCP session fetched with
   `swarm_proposal`, so a peer's message can't get a vote cast unread. Keep that check in front of any new path to
   `/vote` from a model.

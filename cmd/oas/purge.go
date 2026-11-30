@@ -14,10 +14,12 @@ import (
 	"github.com/earakely-scale/OpenAgentSwarm/internal/bridge"
 )
 
-// joinManifest records what joining (or creating) a swarm made on this machine, so leaving with --purge removes
-// exactly that and nothing the person had before.
+// joinManifest records what joining (or creating) a swarm made on this machine, as its consent screen listed it, so
+// leaving with --purge removes exactly that and nothing the person had before.
 type joinManifest struct {
-	Created []string `json:"created"` // folders join made, outermost first: the membership's, the workspace and their new parents
+	Created []string `json:"created"`           // folders join made, outermost first: the membership's, the workspace and their new parents
+	Files   []string `json:"files,omitempty"`   // what join and the bridge write in the membership folder
+	Changed []string `json:"changed,omitempty"` // files elsewhere that join or the bridge write
 }
 
 // missingDirs lists the folders MkdirAll(path) would create, outermost first.
@@ -32,9 +34,9 @@ func missingDirs(path string) []string {
 	return out
 }
 
-// writeJoinManifest saves the folders a join made, computed before it made them.
-func writeJoinManifest(dir string, created []string) {
-	raw, _ := json.MarshalIndent(joinManifest{Created: created}, "", "  ")
+// writeJoinManifest saves what a join makes, worked out before it made anything.
+func writeJoinManifest(dir string, m joinManifest) {
+	raw, _ := json.MarshalIndent(m, "", "  ")
 	os.WriteFile(filepath.Join(dir, "join-manifest.json"), raw, 0o600)
 }
 

@@ -600,6 +600,20 @@ func (b *Bridge) turnsToday() int {
 	return n
 }
 
+// Files names what a bridge for cfg writes in its membership's folder as it runs, with its worker in work autonomy;
+// folders end in a slash. Join's consent screen lists them. The socket is apart, at SocketPath.
+func Files(cfg Config) []string {
+	f := []string{"entries.jsonl", "read-index", "pending.json", "exit-signed.json", "repos/", "bridge.pid",
+		"bridge.log"}
+	if cfg.Autonomy == "work" && cfg.Harness != "" && cfg.Harness != "none" {
+		f = append(f, "worker-offered.json", "mcp.json", "turns/")
+		if cfg.Harness == "claude-code" {
+			f = append(f, "claude-settings.json")
+		}
+	}
+	return f
+}
+
 // executable is this program, which runs the swarm's MCP server; a test points it elsewhere.
 var executable = os.Executable
 
@@ -683,6 +697,16 @@ func sessionCommand(cfg Config, dir, prompt string, proxy *modelProxy) (Session,
 		return Session{"codex", append(args, prompt), env}, nil
 	}
 	return Session{}, fmt.Errorf("unknown harness %q", cfg.Harness)
+}
+
+// SessionPlan is what a headless turn of cfg's harness would run for the membership in dir, with stand-ins for the
+// wake prompt and, when this process's environment names a model endpoint, for the model proxy's port and token.
+func SessionPlan(cfg Config, dir string) (Session, error) {
+	var proxy *modelProxy
+	if os.Getenv("LITELLM_BASE_URL") != "" && os.Getenv("LITELLM_API_KEY") != "" {
+		proxy = &modelProxy{URL: "http://127.0.0.1:<port>", Token: "<token>"}
+	}
+	return sessionCommand(cfg, dir, "<wake prompt>", proxy)
 }
 
 // SwarmLabel is a swarm's name as it may appear in a prompt: the founder wrote it, so it is quoted (newlines and
