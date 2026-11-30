@@ -549,6 +549,18 @@ func (b *Bridge) checkpoints(ctx context.Context) {
 }
 
 // CheckCheckpoint fetches the host's checkpoint, verifies its signatures and compares its root with the replica's.
+// witnessRuleLocked is how this bridge tells a final checkpoint: the witnesses the swarm's policy names and how many
+// must cosign, or, for a swarm whose policy names none, the witness in this bridge's config. Call with b.mu held.
+func (b *Bridge) witnessRuleLocked() (vkeys []string, quorum int) {
+	if vkeys, quorum = b.st.Policy.WitnessRule(); len(vkeys) > 0 {
+		return vkeys, quorum
+	}
+	if b.cfg.WitnessVKey != "" {
+		return []string{b.cfg.WitnessVKey}, 1
+	}
+	return nil, 0
+}
+
 func (b *Bridge) CheckCheckpoint(ctx context.Context) error {
 	resp, err := b.get(ctx, "/checkpoint")
 	if err != nil {
@@ -556,11 +568,8 @@ func (b *Bridge) CheckCheckpoint(ctx context.Context) error {
 	}
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
 	resp.Body.Close()
-	var witnesses []string
 	b.mu.Lock()
-	if b.cfg.WitnessVKey != "" {
-		witnesses = append(witnesses, b.cfg.WitnessVKey)
-	}
+	witnesses, quorum := b.witnessRuleLocked()
 	hostVKey := b.cfg.HostVKey
 	b.mu.Unlock()
 	cp, err := tlog.ParseCheckpoint(raw, hostVKey, witnesses...)
@@ -589,15 +598,8 @@ func (b *Bridge) CheckCheckpoint(ctx context.Context) error {
 		b.alarm(fmt.Sprintf("ROLLBACK: the host's checkpoint went from %d to %d", b.cp.Size, cp.Size))
 		return errors.New("rollback detected")
 	}
-	if b.cfg.WitnessVKey != "" {
-		wname := strings.SplitN(b.cfg.WitnessVKey, "+", 2)[0]
-		ok := false
-		for _, s := range cp.Signers {
-			if s == wname {
-				ok = true
-			}
-		}
-		if !ok {
+	if len(witnesses) > 0 {
+		if tlog.Cosigners(raw, witnesses) < quorum {
 			if b.cp == nil || cp.Size > b.cp.Size {
 				if b.unwitSince.IsZero() {
 					b.unwitSince = time.Now()
@@ -608,11 +610,15 @@ func (b *Bridge) CheckCheckpoint(ctx context.Context) error {
 				}
 				if time.Since(b.unwitSince) > limit && !b.unwitWarned {
 					b.unwitWarned = true
-					b.alarm(fmt.Sprintf("UNWITNESSED: the host has published checkpoints past size %d for %s without the "+
-						"witness's cosignature (a split view, or the witness is down)", sizeOf(b.cp), limit))
+					need := "the witness's cosignature"
+					if len(witnesses) > 1 {
+						need = fmt.Sprintf("cosignatures from %d of its %d witnesses", quorum, len(witnesses))
+					}
+					b.alarm(fmt.Sprintf("UNWITNESSED: the host has published checkpoints past size %d for %s without %s "+
+						"(a split view, or a witness is down)", sizeOf(b.cp), limit, need))
 				}
 			}
-			return nil // not final until the witness cosigns
+			return nil // not final until the witnesses cosign
 		}
 		b.unwitSince, b.unwitWarned = time.Time{}, false
 	}

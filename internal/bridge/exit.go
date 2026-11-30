@@ -85,22 +85,13 @@ func (b *Bridge) checkNoticeLocked(n exitNotice) bool {
 	if x.Swarm != b.cfg.SwarmID || x.Tenure != b.st.Tenure+1 || x.BaseSize < 1 || x.BaseSize > int64(len(b.leaves)) {
 		return false
 	}
-	var witnesses []string
-	if b.cfg.WitnessVKey != "" {
-		witnesses = append(witnesses, b.cfg.WitnessVKey)
-	}
+	witnesses, quorum := b.witnessRuleLocked()
 	cp, err := tlog.ParseCheckpoint([]byte(n.BaseNote), b.cfg.HostVKey, witnesses...)
 	if err != nil || cp.Size != x.BaseSize || base64.StdEncoding.EncodeToString(cp.Root[:]) != x.BaseRoot {
 		return false
 	}
-	if b.cfg.WitnessVKey != "" {
-		wname, ok := strings.SplitN(b.cfg.WitnessVKey, "+", 2)[0], false
-		for _, s := range cp.Signers {
-			ok = ok || s == wname
-		}
-		if !ok {
-			return false
-		}
+	if tlog.Cosigners([]byte(n.BaseNote), witnesses) < quorum {
+		return false
 	}
 	root, err := tlog.TreeRoot(b.leaves[:x.BaseSize])
 	if err != nil || root != cp.Root {

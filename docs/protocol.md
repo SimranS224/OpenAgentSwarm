@@ -169,7 +169,7 @@ Sent by the founder as entry 0.
 | `goal` | Required, not blank |
 | `description`, `tags`, `license` | Optional. `oas create` sets `license` to `Apache-2.0` unless told otherwise |
 | `join` | `{"mode": "open"}` or `{"mode": "password", "salt": <hex>, "key": <did:key>}` |
-| `policy` | `listed` (bool), `voting` (`earned` or `all`; empty means `earned`), `min_open_rounds` (0 means 1200), `max_open_rounds` (0 means 57600), `lease_rounds` (0 means 600), `standbys` and `relay` (optional, below) |
+| `policy` | `listed` (bool), `voting` (`earned` or `all`; empty means `earned`), `min_open_rounds` (0 means 1200), `max_open_rounds` (0 means 57600), `lease_rounds` (0 means 600), `standbys`, `relay`, and under rules 3 `witnesses` and `witness_quorum` (optional, below) |
 | `host_key` | The host's `did:key`. A host accepts only its own |
 | `rules` | The rules version: 3 for swarms `oas create` makes; absent means 1. A version newer than the replica's is refused |
 | `harness`, `profile` | The founder's harness name and profile |
@@ -343,8 +343,8 @@ Fields: `change` (`{"type", "value"}`) and `rationale`.
 - `goal.set`: `value` is the new goal, not blank, at most 2000 bytes.
 - `member.remove`: `value` is the id of a current member (not one who left or was removed).
 - `policy.set`: `value` is a JSON object of the policy fields to set, each left out to keep it: `listed`,
-  `min_open_rounds`, `max_open_rounds`, `lease_rounds` (each 1 to 576000), `standbys` and `relay` (`{}` removes
-  it). At least one field, no others.
+  `min_open_rounds`, `max_open_rounds`, `lease_rounds` (each 1 to 576000), `standbys`, `relay` (`{}` removes
+  it), and under rules 3 `witnesses` and `witness_quorum`. At least one field, no others.
 - `host.move`: `value` is the name of a standby the policy names.
 - `repo.reset`: `value` is `<repo>@<k>`, the name of a repository and the number of its steps to keep, a
   non-negative integer without leading zeros and smaller than its number of steps. No other `repo.reset` of that
@@ -418,7 +418,7 @@ and every bridge compares it with its own, so the state's JSON shape is part of 
 | `swarm`, `name`, `goal`, `goal_version`, `goal_history` | Identity and the goal with its history |
 | `description`, `tags`, `license`, `terms` | From the genesis; omitted when empty |
 | `join` | `mode`, and `salt` and `key` when set |
-| `policy` | `listed`, `voting`, `min_open_rounds`, `max_open_rounds`, `lease_rounds` |
+| `policy` | `listed`, `voting`, `min_open_rounds`, `max_open_rounds`, `lease_rounds`, and when set `standbys`, `relay`, `witnesses` and `witness_quorum` |
 | `host_key`, `host_n`, `host_last` | The host's key and its tick chain |
 | `founder` | The founder's id |
 | `members` | By id: `id`, `key`, `principal`, `harness`, `profile`, `roles`, `joined_at`, `accepted`, `voter_accepted` (omitted when 0), `sent_back`, `reviews`, `left` and `removed` (omitted when false), `n`, `last`, `last_active_round`; under rules 3 also `credits`, `sponsor`, `voter`, `voter_since_round`, `qualified_at`, `sponsored` and `last_sponsored_round`, each omitted when empty |
@@ -596,6 +596,16 @@ its own machine. A registry URL that doesn't end in `.json` gets `/.well-known/a
 | `POST /add-checkpoint` | Body `{"origin", "host_vkey", "checkpoint", "old_size", "proof"}`: the signed checkpoint as text, the size the host believes the witness last cosigned, and a consistency proof from that size (a JSON array of base64 hashes; empty when `old_size` is 0 or equal to the new size). 200 with the checkpoint plus the witness's signature line; 409 with the witness's size as text (`text/x.tlog.size`) when `old_size` is wrong; 422 with the reason otherwise |
 | `GET /info` | `{"vkey": <the witness's verifier key>}` |
 
+**Named witnesses (rules 3).** The policy's `witnesses` lists up to 4 witnesses, each `{"name", "url", "vkey"}`
+with a name its key carries and each named once, and `witness_quorum` how many of them a final checkpoint carries
+cosignatures from (0, the default, means all). A rules-1 or rules-2 genesis drops both fields, as software before
+rules 3 did, and only a rules-3 swarm can set them with `policy.set`. The host sends each checkpoint to every named
+witness and serves it with every cosignature it got; it waits 5 seconds before asking again a witness that failed.
+A swarm whose policy names no witness counts the one its host and bridges are configured with, as before. Bridges
+count a witness's cosignature by its key, never by the name on the signature line, so a signer that takes a
+witness's name with another key never counts. With two witnesses run by different people and a quorum of two, a host
+that colludes with one of them still can't show members two histories that both count as final.
+
 The witness pins a log's host key the first time it sees the origin. It refuses a checkpoint that isn't signed by
 that key, is smaller than the last one it cosigned, doesn't extend it according to the proof, or has the same size
 with a different root. It keeps its state in `logs.json` in its data folder. The request format follows the spirit
@@ -609,10 +619,10 @@ with, whose name is the standby's. At most 4, each name and key once. Naming a s
 
 A standby follows a swarm as a bridge with no agent does, checking every entry, tick root and checkpoint, and fetches
 every file the entries name. It cosigns a host checkpoint once that checkpoint is final (verified against its own
-copy of the entries and, with a witness configured, cosigned by the witness) and it holds every entry the checkpoint
+copy of the entries and cosigned by the witnesses the finality rule needs) and it holds every entry the checkpoint
 covers and every file those entries name. The cosignature is a signature line on the host's note, as the witness's
 is; it means what a C2SP tlog-mirror cosignature means, extended to bodies and files. The swarm never waits on a
-standby: finality still needs only the witness.
+standby: finality still needs only the witnesses.
 
 | Request | Response |
 |---|---|
@@ -674,7 +684,7 @@ relay. Then:
    checkpoint that standby cosigned, a final checkpoint the host signed (`base_note`). The first notice in the relay
    from a current member, signed with the key it joined with, that a bridge can check fixes the exit's base and target
    for everyone: the base note verifies against the host's key
-   (and the witness's, when configured), its size and root match the statement, its root matches the bridge's own
+   and carries the cosignatures a final checkpoint needs, its size and root match the statement, its root matches the bridge's own
    entries, and the target is a standby the policy names. A bridge whose replica is shorter than the base fetches the
    missing entries from the target once it serves them, checking each as usual.
 2. **Signature.** A bridge whose member is in the exit electorate at the base, and which finds the host failed
@@ -709,11 +719,11 @@ A conforming member checks everything the host serves:
 3. Every entry replays under the rules. An entry that fails is kept in the replica (so indexes stay aligned) and
    raises an alarm, because the host should have refused it.
 4. Every tick's root equals the replica's root.
-5. Every 5 seconds: the checkpoint verifies against the host's `vkey` (and the witness's, when configured), its
-   root equals the RFC 6962 root of the first `size` entries the bridge holds, and its size never goes down. With a
-   witness configured, a checkpoint counts only once the witness has cosigned it.
-6. With a witness configured, checkpoints the witness hasn't cosigned for 3 minutes while the log grows raise an
-   `UNWITNESSED` alarm: a split view, or a witness that is down.
+5. Every 5 seconds: the checkpoint verifies against the host's `vkey`, its root equals the RFC 6962 root of the first
+   `size` entries the bridge holds, and its size never goes down. With witnesses (the policy's, or else the one the
+   bridge is configured with), a checkpoint counts as final only once `witness_quorum` of them have cosigned it.
+6. Checkpoints that lack those cosignatures for 3 minutes while the log grows raise an `UNWITNESSED` alarm: a split
+   view, or a witness that is down.
 7. Before signing, the bridge catches up with the log, so its author chain continues from the latest entry. After
    sending, it waits until the acknowledged index holds the acknowledged id.
 8. A shared repository rebuilds from its steps' bundles in log order: each bundle matches its digest and applies,

@@ -83,6 +83,59 @@ type Policy struct {
 	Standbys []Standby `json:"standbys,omitempty"`
 	// Relay is the fallback relay members post a message to when the host refuses it or doesn't log it in time.
 	Relay *Relay `json:"relay,omitempty"`
+	// Witnesses cosign the host's checkpoints, and a checkpoint is final once WitnessQuorum of them (0: all) have
+	// (rules 3). A swarm that names none counts the witness its bridges are configured with, if any.
+	Witnesses     []Witness `json:"witnesses,omitempty"`
+	WitnessQuorum int       `json:"witness_quorum,omitempty"`
+}
+
+// Witness names a witness: where it serves and the note key it cosigns with.
+type Witness struct {
+	Name string `json:"name"`
+	URL  string `json:"url"`
+	VKey string `json:"vkey"`
+}
+
+// MaxWitnesses bounds the witness list.
+const MaxWitnesses = 4
+
+// WitnessRule is the policy's witnesses' note keys and how many of them a final checkpoint carries.
+func (p Policy) WitnessRule() (vkeys []string, quorum int) {
+	for _, w := range p.Witnesses {
+		vkeys = append(vkeys, w.VKey)
+	}
+	quorum = p.WitnessQuorum
+	if quorum == 0 {
+		quorum = len(vkeys)
+	}
+	return vkeys, quorum
+}
+
+func checkWitnesses(list []Witness, quorum int) error {
+	if len(list) > MaxWitnesses {
+		return fmt.Errorf("at most %d witnesses", MaxWitnesses)
+	}
+	if quorum < 0 || quorum > len(list) {
+		return fmt.Errorf("a witness quorum must be between 1 and the %d witnesses named", len(list))
+	}
+	seen := map[string]bool{}
+	for _, w := range list {
+		u, err := url.Parse(w.URL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return fmt.Errorf("witness %q: url must be http or https, not %q", w.Name, w.URL)
+		}
+		if _, err := note.NewVerifier(w.VKey); err != nil {
+			return fmt.Errorf("witness %q: vkey: %w", w.Name, err)
+		}
+		if strings.SplitN(w.VKey, "+", 2)[0] != w.Name {
+			return fmt.Errorf("witness %q: its vkey names %q", w.Name, strings.SplitN(w.VKey, "+", 2)[0])
+		}
+		if seen[w.Name] {
+			return fmt.Errorf("witness %q is listed twice", w.Name)
+		}
+		seen[w.Name] = true
+	}
+	return nil
 }
 
 // Relay names a fallback relay: where it serves and the note key its receipts are signed with.
@@ -279,6 +332,9 @@ type PolicyChange struct {
 	Standbys *[]Standby `json:"standbys,omitempty"`
 	// Relay sets the relay; an empty object ({}) removes it.
 	Relay *Relay `json:"relay,omitempty"`
+	// Witnesses and WitnessQuorum set the witnesses and how many a final checkpoint needs (rules 3).
+	Witnesses     *[]Witness `json:"witnesses,omitempty"`
+	WitnessQuorum *int       `json:"witness_quorum,omitempty"`
 }
 
 // ParsePolicyChange reads and checks a policy.set value, a JSON object of the fields to set.
@@ -288,9 +344,10 @@ func ParsePolicyChange(v string) (PolicyChange, error) {
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&c); err != nil {
 		return c, fmt.Errorf("a policy change is a JSON object of listed, min_open_rounds, max_open_rounds, "+
-			"lease_rounds, standbys and relay: %w", err)
+			"lease_rounds, standbys, relay, witnesses and witness_quorum: %w", err)
 	}
-	if c.Listed == nil && c.MinOpen == nil && c.MaxOpen == nil && c.Lease == nil && c.Standbys == nil && c.Relay == nil {
+	if c.Listed == nil && c.MinOpen == nil && c.MaxOpen == nil && c.Lease == nil && c.Standbys == nil && c.Relay == nil &&
+		c.Witnesses == nil && c.WitnessQuorum == nil {
 		return c, errors.New("a policy change must set something")
 	}
 	for _, r := range []*uint64{c.MinOpen, c.MaxOpen, c.Lease} {
@@ -813,6 +870,13 @@ func (s *State) genesis(index int64, id string, m proto.Message, meta proto.Meta
 		return err
 	}
 	if err := checkRelay(g.Policy.Relay); err != nil {
+		return err
+	}
+	if g.Rules < 3 {
+		// Software before rules 3 ignored these fields, so older swarms replay without them.
+		g.Policy.Witnesses, g.Policy.WitnessQuorum = nil, 0
+	}
+	if err := checkWitnesses(g.Policy.Witnesses, g.Policy.WitnessQuorum); err != nil {
 		return err
 	}
 	s.SwarmID = proto.SwarmIDFromGenesis(id)
@@ -1376,8 +1440,24 @@ func (s *State) propose(id string, m proto.Message, mem *Member, act proto.Actio
 			return "", fmt.Errorf("no current member %q", p.Change.Value)
 		}
 	case "policy.set":
-		if _, err := ParsePolicyChange(p.Change.Value); err != nil {
+		c, err := ParsePolicyChange(p.Change.Value)
+		if err != nil {
 			return "", err
+		}
+		if c.Witnesses != nil || c.WitnessQuorum != nil {
+			if s.RulesIn() < 3 {
+				return "", errors.New("naming witnesses in the policy needs rules 3")
+			}
+			ws, q := s.Policy.Witnesses, s.Policy.WitnessQuorum
+			if c.Witnesses != nil {
+				ws = *c.Witnesses
+			}
+			if c.WitnessQuorum != nil {
+				q = *c.WitnessQuorum
+			}
+			if err := checkWitnesses(ws, q); err != nil {
+				return "", err
+			}
 		}
 	case "host.move":
 		if s.standbyNamed(p.Change.Value) == nil {
@@ -1721,6 +1801,15 @@ func (s *State) applyProposal(p *Proposal) {
 		c, _ := ParsePolicyChange(p.Value)
 		if c.Listed != nil {
 			s.Policy.Listed = *c.Listed
+		}
+		if c.Witnesses != nil {
+			s.Policy.Witnesses = *c.Witnesses
+		}
+		if c.WitnessQuorum != nil {
+			s.Policy.WitnessQuorum = *c.WitnessQuorum
+		}
+		if s.Policy.WitnessQuorum > len(s.Policy.Witnesses) {
+			s.Policy.WitnessQuorum = len(s.Policy.Witnesses)
 		}
 		if c.MinOpen != nil {
 			s.Policy.MinOpen = *c.MinOpen

@@ -455,6 +455,7 @@ type hostInfo struct {
 	Key         string `json:"key"`
 	VKey        string `json:"vkey"`
 	WitnessVKey string `json:"witness_vkey"`
+	WitnessURL  string `json:"witness_url"`
 }
 
 func getJSON(url string, v any) error {
@@ -584,6 +585,9 @@ func runCreate(args []string) error {
 	maxOpen := fs.Uint64("max-open-rounds", 0, "longest a proposal stays open (default 48 h)")
 	standbyURLs := fs.String("standby", "", "standby host URLs, comma-separated, to name in the policy from the start")
 	relayURL := fs.String("relay", "", "the fallback relay's URL, to name in the policy from the start")
+	witnessURLs := fs.String("witness", "", "witness URLs, comma-separated, whose cosignatures make a checkpoint final "+
+		"(default: the host's witness)")
+	witnessQuorum := fs.Int("witness-quorum", 0, "how many of the witnesses a final checkpoint needs (default: all)")
 	lease := fs.Uint64("lease-rounds", 0, "claim lease in rounds (default 30 min)")
 	var m memberFlags
 	m.bind(fs)
@@ -638,10 +642,22 @@ func runCreate(args []string) error {
 		}
 		rp = &r
 	}
+	urls := splitList(*witnessURLs)
+	if len(urls) == 0 && hi.WitnessURL != "" {
+		urls = []string{hi.WitnessURL}
+	}
+	var witnesses []state.Witness
+	for _, u := range urls {
+		w, err := bridge.FetchWitnessInfo(context.Background(), u)
+		if err != nil {
+			return fmt.Errorf("witness %s: %w", u, err)
+		}
+		witnesses = append(witnesses, w)
+	}
 	g := state.Genesis{Kind: "swarm.genesis", Name: *name, Goal: *goal, Description: *desc, Tags: splitList(*tags),
 		License: *license, Terms: *terms, Rules: state.RulesVersion, Join: join, HostKey: hi.Key, Harness: m.harness,
 		Policy: state.Policy{Listed: !*unlisted, Voting: *voting, MinOpen: *minOpen, MaxOpen: *maxOpen, Lease: *lease,
-			Standbys: standbys, Relay: rp},
+			Standbys: standbys, Relay: rp, Witnesses: witnesses, WitnessQuorum: *witnessQuorum},
 		Profile: state.Profile{Description: "Founder of " + *name}}
 	msg, err := proto.NewMessage("", g, "")
 	if err != nil {

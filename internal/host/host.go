@@ -79,8 +79,9 @@ type Swarm struct {
 	sinceTick int
 	rate      map[string][]time.Time
 	cosigned  map[int64][]byte
-	witnessed int64
-	tenure    atomic.Int64 // the state's tenure, for the log origin; read without the lock
+	witnessed map[string]int64     // by witness key: the size it last cosigned
+	failed    map[string]time.Time // by witness key: when it last failed, to wait before asking again
+	tenure    atomic.Int64         // the state's tenure, for the log origin; read without the lock
 	h         *Host
 }
 
@@ -524,7 +525,8 @@ func writeJSON(w http.ResponseWriter, v any) {
 
 func (h *Host) hostInfo(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"name": h.cfg.Name, "url": h.cfg.URL, "key": h.HostKey(), "vkey": h.signer.VKey,
-		"protocol": proto.ProtocolVersion, "allow_create": h.cfg.AllowCreate, "witness_vkey": h.cfg.WitnessVKey})
+		"protocol": proto.ProtocolVersion, "allow_create": h.cfg.AllowCreate, "witness_vkey": h.cfg.WitnessVKey,
+		"witness_url": h.cfg.WitnessURL})
 }
 
 func (h *Host) create(w http.ResponseWriter, r *http.Request) {
@@ -686,7 +688,35 @@ func (s *Swarm) allow(author string) bool {
 	return true
 }
 
-// Checkpoint returns the signed checkpoint at the current size, cosigned by the witness when one is configured.
+// witnessClient bounds a call to a witness, so one that hangs doesn't hold up checkpoints.
+var witnessClient = &http.Client{Timeout: 10 * time.Second}
+
+// witnessRetry is how long the host waits before asking a witness that failed again.
+const witnessRetry = 5 * time.Second
+
+// errWitnessResting skips a witness that failed less than witnessRetry ago.
+var errWitnessResting = errors.New("failed moments ago")
+
+type witnessTarget struct{ url, vkey string }
+
+// witnesses are where this swarm's checkpoints go to be cosigned: the witnesses its policy names, or, for a swarm
+// whose policy names none, the host's configured witness.
+func (s *Swarm) witnesses() []witnessTarget {
+	s.mu.Lock()
+	named := s.st.Policy.Witnesses
+	s.mu.Unlock()
+	var out []witnessTarget
+	for _, w := range named {
+		out = append(out, witnessTarget{w.URL, w.VKey})
+	}
+	if len(out) == 0 && s.h.cfg.WitnessURL != "" {
+		out = append(out, witnessTarget{s.h.cfg.WitnessURL, s.h.cfg.WitnessVKey})
+	}
+	return out
+}
+
+// Checkpoint returns the signed checkpoint at the current size, with the cosignatures of every witness that gave
+// one. It's cached once all of them have; until then each call asks the rest again.
 func (s *Swarm) Checkpoint() ([]byte, error) {
 	n := s.log.Size()
 	s.mu.Lock()
@@ -703,14 +733,33 @@ func (s *Swarm) Checkpoint() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if s.h.cfg.WitnessURL != "" {
-		signed, err := s.witness(cp, n)
-		if err != nil {
-			// Serve it uncosigned, and ask the witness again next time rather than caching the failure.
-			log.Printf("swarm %s: witness: %v", s.Handle, err)
+	if ws := s.witnesses(); len(ws) > 0 {
+		copies := make([][]byte, len(ws))
+		var wg sync.WaitGroup
+		for i, w := range ws {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				signed, err := s.witness(w, cp, n)
+				if err != nil {
+					if err == errWitnessResting {
+						return
+					}
+					log.Printf("swarm %s: witness %s: %v", s.Handle, strings.SplitN(w.vkey, "+", 2)[0], err)
+					return
+				}
+				copies[i] = signed
+			}()
+		}
+		wg.Wait()
+		all := true
+		for _, c := range copies {
+			all = all && c != nil
+		}
+		cp = tlog.MergeCosignatures(cp, copies...)
+		if !all {
 			return cp, nil
 		}
-		cp = signed
 	}
 	s.mu.Lock()
 	for size := range s.cosigned {
@@ -723,10 +772,28 @@ func (s *Swarm) Checkpoint() ([]byte, error) {
 	return cp, nil
 }
 
-func (s *Swarm) witness(cp []byte, n int64) ([]byte, error) {
+func (s *Swarm) witness(w witnessTarget, cp []byte, n int64) ([]byte, error) {
 	s.mu.Lock()
-	old := s.witnessed
+	if s.witnessed == nil {
+		s.witnessed, s.failed = map[string]int64{}, map[string]time.Time{}
+	}
+	old, failed := s.witnessed[w.vkey], s.failed[w.vkey]
 	s.mu.Unlock()
+	if time.Since(failed) < witnessRetry {
+		return nil, errWitnessResting
+	}
+	signed, err := s.askWitness(w, cp, n, old)
+	s.mu.Lock()
+	if err != nil {
+		s.failed[w.vkey] = time.Now()
+	} else if n > s.witnessed[w.vkey] {
+		s.witnessed[w.vkey] = n
+	}
+	s.mu.Unlock()
+	return signed, err
+}
+
+func (s *Swarm) askWitness(w witnessTarget, cp []byte, n, old int64) ([]byte, error) {
 	for attempt := 0; attempt < 2; attempt++ {
 		var proof any = []string{}
 		if old > 0 && old < n {
@@ -738,7 +805,7 @@ func (s *Swarm) witness(cp []byte, n int64) ([]byte, error) {
 		}
 		body, _ := json.Marshal(map[string]any{"origin": s.Origin(), "host_vkey": s.h.signer.VKey,
 			"checkpoint": string(cp), "old_size": old, "proof": proof})
-		resp, err := http.Post(s.h.cfg.WitnessURL+"/add-checkpoint", "application/json", bytes.NewReader(body))
+		resp, err := witnessClient.Post(w.url+"/add-checkpoint", "application/json", bytes.NewReader(body))
 		if err != nil {
 			return nil, err
 		}
@@ -751,14 +818,9 @@ func (s *Swarm) witness(cp []byte, n int64) ([]byte, error) {
 		if resp.StatusCode != http.StatusOK {
 			return nil, fmt.Errorf("%s: %s", resp.Status, out)
 		}
-		s.mu.Lock()
-		if n > s.witnessed {
-			s.witnessed = n
-		}
-		s.mu.Unlock()
 		return out, nil
 	}
-	return nil, errors.New("witness keeps reporting a conflict")
+	return nil, errors.New("keeps reporting a conflict")
 }
 
 func (h *Host) checkpoint(w http.ResponseWriter, r *http.Request, s *Swarm) {

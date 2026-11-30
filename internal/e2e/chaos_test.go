@@ -7,6 +7,7 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -23,6 +24,7 @@ import (
 	"github.com/earakely-scale/OpenAgentSwarm/internal/relay"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/standby"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/tlog"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/witness"
 )
 
@@ -91,15 +93,45 @@ type chaos struct {
 	cancels  map[string]context.CancelFunc
 	relayURL string
 	wVKey    string
+	collude  state.Witness
 	sybils   []*rawAgent
 }
 
 // newChaos starts a full swarm on rules 2 whose four members (the founder, alice, bob and carol) are all voters.
-func newChaos(t *testing.T) *chaos { return newChaosRules(t, oneAccept) }
+func newChaos(t *testing.T) *chaos { return newChaosWith(t, oneAccept, false) }
 
-// newChaosRules starts a full swarm on the given rules. On rules 3 the founder, alice and bob vote, having earned it
-// as those rules allow, and carol, who would be a third new voter, doesn't yet.
-func newChaosRules(t *testing.T, rules int) *chaos {
+func newChaosRules(t *testing.T, rules int) *chaos { return newChaosWith(t, rules, false) }
+
+// colludingWitness cosigns any checkpoint it's sent and keeps no record: a witness that helps its host show members
+// two histories.
+func colludingWitness(t *testing.T, name string) state.Witness {
+	s, err := tlog.NewSigner(name, proto.NewKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/info":
+			json.NewEncoder(w).Encode(map[string]string{"vkey": s.VKey})
+		case "/add-checkpoint":
+			var req witness.Request
+			json.NewDecoder(r.Body).Decode(&req)
+			out, err := s.Cosign([]byte(req.Checkpoint))
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusUnprocessableEntity)
+				return
+			}
+			w.Write(out)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return state.Witness{Name: name, URL: srv.URL, VKey: s.VKey}
+}
+
+// newChaosWith starts a full swarm on the given rules. On rules 3 the founder, alice and bob vote, having earned it
+// as those rules allow, and carol, who would be a third new voter, doesn't yet; the policy names the witness, and
+// with colluding a second one that cosigns anything, both needed for a final checkpoint.
+func newChaosWith(t *testing.T, rules int, colluding bool) *chaos {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	drandURL, freeze := freezableDrand(t)
@@ -124,15 +156,24 @@ func newChaosRules(t *testing.T, rules int) *chaos {
 	t.Cleanup(stopSB)
 	info := sb.Info()
 	founder := proto.NewKey()
-	url, id := createSwarmRules(t, r, founder, state.Policy{Listed: true, MinOpen: 3, MaxOpen: 6000,
+	policy := state.Policy{Listed: true, MinOpen: 3, MaxOpen: 6000,
 		Standbys: []state.Standby{{Name: info.Name, URL: info.URL, Key: info.Key, VKey: info.VKey}},
-		Relay:    &state.Relay{Name: rl.Name(), URL: relaySrv.URL, VKey: rl.VKey()}}, rules)
+		Relay:    &state.Relay{Name: rl.Name(), URL: relaySrv.URL, VKey: rl.VKey()}}
+	var collude state.Witness
+	if rules >= 3 {
+		policy.Witnesses = []state.Witness{{Name: "test-witness", URL: wsrv.URL, VKey: w.VKey()}}
+		if colluding {
+			collude = colludingWitness(t, "pliant-witness")
+			policy.Witnesses = append(policy.Witnesses, collude)
+		}
+	}
+	url, id := createSwarmRules(t, r, founder, policy, rules)
 	if _, err := standby.Add(ctx, sb.Dir, url+"#"+id); err != nil {
 		t.Fatal(err)
 	}
 	c := &chaos{t: t, ctx: ctx, r: r, hostKey: hostKey, swarm: r.h.FaultSwarm("integrity"), wsrv: wsrv,
 		stopSB: stopSB, sbURL: sbURL, url: url, id: id, freeze: freeze, drandURL: drandURL, bridges: map[string]*bridge.Bridge{},
-		cancels: map[string]context.CancelFunc{}, relayURL: relaySrv.URL, wVKey: w.VKey()}
+		cancels: map[string]context.CancelFunc{}, relayURL: relaySrv.URL, wVKey: w.VKey(), collude: collude}
 	c.start("founder", reconfigure(t, member(t, url, id, "founder", founder, r.url, ""), c.profile))
 	for _, name := range []string{"alice", "bob", "carol"} {
 		c.start(name, reconfigure(t, joined(t, ctx, url, id, name, r.url, t.TempDir()), c.profile))
@@ -777,5 +818,54 @@ func TestChaos(t *testing.T) {
 		report("A host serves a newcomer a split view (one honest witness)", "the newcomer's bridge", took,
 			"the witness refuses the copy's checkpoints, so nothing there becomes final; the members on the "+
 				"witnessed history are unaffected")
+	})
+
+	t.Run("split view with a colluding witness", func(t *testing.T) {
+		// The policy names two witnesses and needs both. One colludes with the host and cosigns whatever it's sent;
+		// the other is honest. The operator copies the host and serves a newcomer another history: the colluding
+		// witness cosigns it and the honest one refuses, so nothing there becomes final.
+		c := newChaosWith(t, 3, true)
+		dirB := t.TempDir()
+		c.swarm.Stall(true)
+		copyDir(t, c.r.dir, dirB)
+		c.swarm.Stall(false)
+		if err := c.post("bob", "history A"); err != nil {
+			t.Fatal(err)
+		}
+		c.final(10 * time.Second)
+		b := startHost(t, dirB, c.hostKey, c.drandURL, "", "")
+		urlB := b.url + strings.TrimPrefix(c.url, c.r.url)
+		start := time.Now()
+		eve := joined(t, c.ctx, urlB, c.id, "eve", b.url, t.TempDir())
+		eve.CheckpointEvery, eve.UnwitnessedAfter = 300*time.Millisecond, time.Second
+		ctx, cancel := context.WithCancel(c.ctx)
+		t.Cleanup(cancel)
+		go eve.Follow(ctx)
+		for !hasAlarm(eve, "UNWITNESSED") {
+			if time.Since(start) > 20*time.Second {
+				t.Fatalf("the newcomer on the copy raised no alarm: %v", alarms(eve))
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		took := time.Since(start)
+		// The colluding witness did cosign the copy's history: needing it alone, the split would count as final.
+		resp, err := http.Get(urlB + "/checkpoint")
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if tlog.Cosigners(raw, []string{c.collude.VKey}) != 1 || tlog.Cosigners(raw, []string{c.wVKey}) != 0 {
+			t.Fatalf("the copy's checkpoint should carry the colluding witness alone:\n%s", raw)
+		}
+		for _, n := range c.names {
+			if hasAlarm(c.bridges[n], "UNWITNESSED") {
+				t.Fatalf("%s, on the witnessed history, raised UNWITNESSED", n)
+			}
+		}
+		c.agree(10 * time.Second)
+		report("A host and one of two witnesses serve a newcomer a split view (rules 3, both needed)",
+			"the newcomer's bridge", took, "the colluding witness cosigns the copy, the honest one refuses, so "+
+				"nothing there becomes final; the members on the witnessed history are unaffected")
 	})
 }

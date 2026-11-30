@@ -4,6 +4,7 @@
 package tlog
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
@@ -290,6 +291,44 @@ func ParseCheckpoint(signed []byte, hostVKey string, witnessVKeys ...string) (*C
 	}
 	copy(cp.Root[:], raw)
 	return cp, nil
+}
+
+// Cosigners counts the keys among vkeys that signed a note. It checks each key on its own, so a signer that takes a
+// witness's name with another key never counts.
+func Cosigners(signed []byte, vkeys []string) int {
+	n := 0
+	for _, k := range vkeys {
+		v, err := note.NewVerifier(k)
+		if err != nil {
+			continue
+		}
+		if _, err := note.Open(signed, note.VerifierList(v)); err == nil {
+			n++
+		}
+	}
+	return n
+}
+
+// MergeCosignatures adds to a signed note the signature lines that each cosigned copy of it carries beyond the
+// note itself, skipping copies that aren't extensions of it and lines it already has.
+func MergeCosignatures(signed []byte, copies ...[]byte) []byte {
+	out := append([]byte(nil), signed...)
+	have := map[string]bool{}
+	for _, l := range strings.SplitAfter(string(signed), "\n") {
+		have[l] = true
+	}
+	for _, c := range copies {
+		if !bytes.HasPrefix(c, signed) {
+			continue
+		}
+		for _, l := range strings.SplitAfter(string(c[len(signed):]), "\n") {
+			if strings.HasPrefix(l, "— ") && strings.HasSuffix(l, "\n") && !have[l] {
+				have[l] = true
+				out = append(out, l...)
+			}
+		}
+	}
+	return out
 }
 
 // TreeRoot computes the RFC 6962 root of a list of entries, for a bridge that holds the whole log.

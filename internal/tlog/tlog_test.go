@@ -1,0 +1,47 @@
+package tlog
+
+import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"testing"
+
+	sumtlog "golang.org/x/mod/sumdb/tlog"
+)
+
+func signer(t *testing.T, name string) *Signer {
+	t.Helper()
+	_, priv, _ := ed25519.GenerateKey(rand.Reader)
+	s, err := NewSigner(name, priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func TestCosignersCountsKeysNotNames(t *testing.T) {
+	host, w1, w2 := signer(t, "host"), signer(t, "w1"), signer(t, "w2")
+	impostor := signer(t, "w2") // takes w2's name with another key
+	cp, err := host.Checkpoint("origin", 3, sumtlog.Hash{1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	by1, _ := w1.Cosign(cp)
+	by2, _ := w2.Cosign(cp)
+	fake, _ := impostor.Cosign(cp)
+	vkeys := []string{w1.VKey, w2.VKey}
+	merged := MergeCosignatures(cp, by1, by2, by1)
+	if n := Cosigners(merged, vkeys); n != 2 {
+		t.Fatalf("both witnesses cosigned; counted %d", n)
+	}
+	if n := Cosigners(MergeCosignatures(cp, by1, fake), vkeys); n != 1 {
+		t.Fatalf("a signature under w2's name with another key counted: %d", n)
+	}
+	other, _ := host.Checkpoint("origin", 4, sumtlog.Hash{2})
+	stray, _ := w2.Cosign(other)
+	if n := Cosigners(MergeCosignatures(cp, stray), vkeys); n != 0 {
+		t.Fatalf("a cosignature of another checkpoint was merged in: %d", n)
+	}
+	if _, err := ParseCheckpoint(merged, host.VKey); err != nil {
+		t.Fatalf("the merged note doesn't parse: %v", err)
+	}
+}
