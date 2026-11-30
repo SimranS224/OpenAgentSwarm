@@ -229,12 +229,26 @@ func TestPropertyInPlaceMatchesCopies(t *testing.T) {
 		"4 ways against copies", first, first+uint64(logs)-1, done.Load(), total.Load(), rejected.Load(), newer.Load())
 }
 
-// goldenRoots is the digest of every verdict and root of the first 100 random logs of 200 entries. It pins what the
-// rules do, which the property test can't, since both its sides run the same rules: a change that keeps the rules of
-// existing versions must leave it alone. It pins the generator too. Re-record it only when the generator changes,
-// and from the commit before that change: run TestPropertyGolden there with the new gen_test.go, and take the digest
-// its failure prints.
+// goldenRoots is the digest of every verdict and root of the first 100 random logs of 200 entries, replayed by a
+// build that applies rules up to 3. It pins what the rules do, which the property test can't, since both its sides
+// run the same rules: a change that keeps the rules of existing versions must leave it alone. It pins the generator
+// too. Re-record it only when the generator changes, and from the commit before that change: run TestPropertyGolden
+// there with the new gen_test.go, and take the digest its failure prints.
+//
+// One of those logs (seed 12) votes itself onto rules 4 at entry 177. A build on rules up to 3 refuses everything after
+// it as newer rules, which is what this digest recorded, so the test replays as such a build (capRules). goldenRoots4
+// pins the same logs replayed by this build, which reads that log's last entries under rules 4.
 const goldenRoots = "dc42789b859fb3a31c756e39eee7af19ed6f0cc53fd994ff6e895fb006d09bcd"
+
+// goldenRoots4 is goldenRoots's logs replayed by this build, which applies rules 4.
+const goldenRoots4 = "e6cf65d9c4b13570db6b933b88b8ca8fad710dc9d820f881d760449b54b8677a"
+
+// capRules makes Apply refuse rules newer than v, as a build on older rules does, until the returned func runs.
+func capRules(v int) func() {
+	was := appliedRules
+	appliedRules = v
+	return func() { appliedRules = was }
+}
 
 func goldenDigest(replay func([]genEntry) []step) string {
 	h := sha256.New()
@@ -250,13 +264,21 @@ func TestPropertyGolden(t *testing.T) {
 	if testing.Short() || raceEnabled {
 		t.Skip("replays 100 logs twice; the race detector makes that minutes")
 	}
-	copies := goldenDigest(func(l []genEntry) []step { return replayCopies(l, true) })
-	inPlace := goldenDigest(func(l []genEntry) []step {
-		s, _ := replayInPlace(l, viaTx, 0)
-		return s
-	})
-	if copies != goldenRoots || inPlace != goldenRoots {
-		t.Fatalf("golden digest: recorded %s, copies %s, in place %s", goldenRoots, copies, inPlace)
+	for _, c := range []struct {
+		cap    int
+		golden string
+	}{{3, goldenRoots}, {RulesVersion, goldenRoots4}} {
+		restore := capRules(c.cap)
+		copies := goldenDigest(func(l []genEntry) []step { return replayCopies(l, true) })
+		inPlace := goldenDigest(func(l []genEntry) []step {
+			s, _ := replayInPlace(l, viaTx, 0)
+			return s
+		})
+		restore()
+		if copies != c.golden || inPlace != c.golden {
+			t.Errorf("golden digest, rules up to %d: recorded %s, copies %s, in place %s", c.cap, c.golden, copies,
+				inPlace)
+		}
 	}
 }
 
