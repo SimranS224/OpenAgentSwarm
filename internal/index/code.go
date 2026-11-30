@@ -73,11 +73,21 @@ type FileStat struct {
 
 var (
 	refRe = regexp.MustCompile(`^[0-9a-f]{7,64}$`)
-	// ErrNotFound is a repository, commit or path the index doesn't have.
+	// ErrNotFound is a repository, commit or path the index doesn't have, or a commit no accepted change holds.
 	ErrNotFound = errors.New("not found")
 	// ErrBadRequest is a ref or path that isn't one.
 	ErrBadRequest = errors.New("bad request")
+	// ErrNotReady is a repository whose logged head the index's mirror hasn't rebuilt yet.
+	ErrNotReady = errors.New("not ready")
 )
+
+// repoRef is a followed swarm's repository as the code views read it: its mirror, its logged head, and the heads
+// of every change reviewers accepted, those a reset dropped included.
+type repoRef struct {
+	mirror string
+	head   string
+	heads  []string
+}
 
 // codeReader reads repositories from the index's bare mirrors. What it reads is named by commit and so never goes
 // stale; it keeps recent reads, and runs few git processes at once.
@@ -174,49 +184,81 @@ func cleanPath(p string) (string, bool) {
 	return p, true
 }
 
-// resolve names a commit by its full id: ref, or the repository's head when ref is empty.
-func (c *codeReader) resolve(ctx context.Context, mirror, head, ref string) (string, error) {
+// resolve names a commit by its full id: ref, or the repository's head when ref is empty. Only a commit an accepted
+// change holds resolves: a step's head or one of its ancestors. A submitter's bundle may carry other objects into
+// the mirror, which no reviewer saw and which the index doesn't show.
+func (c *codeReader) resolve(ctx context.Context, r repoRef, ref string) (string, error) {
 	if ref == "" {
-		ref = head
-	}
-	if ref == "" {
-		return "", nil
+		ref = r.head
+		if ref == "" {
+			return "", nil
+		}
 	}
 	if !refRe.MatchString(ref) {
 		return "", ErrBadRequest
 	}
-	key := "rev\x00" + mirror + "\x00" + ref
+	key := "rev\x00" + r.mirror + "\x00" + ref
 	var full string
 	if c.get(key, &full) {
 		return full, nil
 	}
-	out, _, err := c.git(ctx, mirror, 200, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
+	out, _, err := c.git(ctx, r.mirror, 200, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
 	if err != nil {
+		if ref == r.head {
+			return "", ErrNotReady
+		}
 		return "", ErrNotFound
 	}
 	full = strings.TrimSpace(string(out))
+	reviewed := false
+	for _, h := range r.heads {
+		if full == h {
+			reviewed = true
+			break
+		}
+	}
+	for _, h := range r.heads {
+		if reviewed {
+			break
+		}
+		if _, _, err := c.git(ctx, r.mirror, 100, "merge-base", "--is-ancestor", full, h); err == nil {
+			reviewed = true
+		}
+	}
+	if !reviewed {
+		return "", ErrNotFound
+	}
 	c.put(key, full)
 	return full, nil
 }
 
-// repo finds a followed swarm's repository: its mirror's folder and its logged head.
-func (x *Index) repo(id, name string) (mirror, head string, ok bool) {
+// repo finds a followed swarm's repository.
+func (x *Index) repo(id, name string) (repoRef, bool) {
 	x.mu.Lock()
 	t := x.swarms[id]
 	x.mu.Unlock()
 	if t == nil || t.b == nil {
-		return "", "", false
+		return repoRef{}, false
 	}
 	r := t.b.State().Repos[name]
 	if r == nil {
-		return "", "", false
+		return repoRef{}, false
 	}
-	return filepath.Join(t.b.Dir, "repos", r.Name+".git"), r.Head, true
+	ref := repoRef{mirror: filepath.Join(t.b.Dir, "repos", r.Name+".git"), head: r.Head}
+	for _, s := range r.Steps {
+		ref.heads = append(ref.heads, s.Head)
+	}
+	for _, reset := range r.Resets {
+		for _, s := range reset.Dropped {
+			ref.heads = append(ref.heads, s.Head)
+		}
+	}
+	return ref, true
 }
 
 // Files reads a folder or a file of a swarm's repository at a commit (its head by default).
 func (x *Index) Files(ctx context.Context, id, repo, ref, path string) (Files, error) {
-	mirror, head, ok := x.repo(id, repo)
+	r, ok := x.repo(id, repo)
 	if !ok {
 		return Files{}, ErrNotFound
 	}
@@ -225,10 +267,11 @@ func (x *Index) Files(ctx context.Context, id, repo, ref, path string) (Files, e
 		return Files{}, ErrBadRequest
 	}
 	c := x.code()
-	sha, err := c.resolve(ctx, mirror, head, ref)
+	sha, err := c.resolve(ctx, r, ref)
 	if err != nil {
 		return Files{}, err
 	}
+	mirror, head := r.mirror, r.head
 	f := Files{Repo: repo, Ref: sha, Head: head, Path: path, Type: "tree"}
 	if sha == "" {
 		if path != "" {
@@ -333,10 +376,7 @@ func (c *codeReader) emptyTree(ctx context.Context, mirror string) (string, erro
 	if c.get(key, &id) {
 		return id, nil
 	}
-	cmd := exec.CommandContext(ctx, "git", "--git-dir="+mirror, "hash-object", "-t", "tree", "--stdin")
-	cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null")
-	cmd.Stdin = strings.NewReader("")
-	out, err := cmd.Output()
+	out, _, err := c.git(ctx, mirror, 200, "hash-object", "-t", "tree", os.DevNull)
 	if err != nil {
 		return "", err
 	}
@@ -347,21 +387,22 @@ func (c *codeReader) emptyTree(ctx context.Context, mirror string) (string, erro
 
 // Diff is what changed in a swarm's repository from one commit to another; an empty from means from nothing.
 func (x *Index) Diff(ctx context.Context, id, repo, from, to string) (Diff, error) {
-	mirror, head, ok := x.repo(id, repo)
+	r, ok := x.repo(id, repo)
 	if !ok || to == "" {
 		return Diff{}, ErrNotFound
 	}
 	c := x.code()
-	toSHA, err := c.resolve(ctx, mirror, head, to)
+	toSHA, err := c.resolve(ctx, r, to)
 	if err != nil {
 		return Diff{}, err
 	}
 	fromSHA := ""
 	if from != "" {
-		if fromSHA, err = c.resolve(ctx, mirror, head, from); err != nil {
+		if fromSHA, err = c.resolve(ctx, r, from); err != nil {
 			return Diff{}, err
 		}
 	}
+	mirror := r.mirror
 	d := Diff{Repo: repo, From: fromSHA, To: toSHA}
 	key := "diff\x00" + mirror + "\x00" + fromSHA + "\x00" + toSHA
 	if c.get(key, &d) {

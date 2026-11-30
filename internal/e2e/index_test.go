@@ -69,6 +69,9 @@ func TestIndexServesWhatASwarmDoes(t *testing.T) {
 	if _, err := fb.Send(ctx, map[string]any{"oas": "msg.post"}, "Helpers go in the shared lib.", nil, ""); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := fb.Send(ctx, map[string]any{"oas": "msg.post"}, "A side thread.", nil, "ctx-of-its-own"); err != nil {
+		t.Fatal(err)
+	}
 	s, err := alice.RepoSync(ctx, "lib", code)
 	if err != nil {
 		t.Fatal(err)
@@ -99,7 +102,8 @@ func TestIndexServesWhatASwarmDoes(t *testing.T) {
 	}
 	waitTask(t, fb, plain, "accepted")
 
-	x := index.New(filepath.Join(t.TempDir(), "index"), func() ([]string, error) { return []string{r.url}, nil })
+	indexDir := filepath.Join(t.TempDir(), "index")
+	x := index.New(indexDir, func() ([]string, error) { return []string{r.url}, nil })
 	x.Refresh, x.CheckpointEvery = 300*time.Millisecond, 300*time.Millisecond
 	x.Clock = func() uint64 { return 0 } // the fake beacon's rounds are far behind the wall clock: use the log's ticks
 	goWait(t, ctx, func(ctx context.Context) { x.Run(ctx) })
@@ -191,7 +195,7 @@ func TestIndexServesWhatASwarmDoes(t *testing.T) {
 			t.Errorf("the board's row for the code task: %+v", row)
 		}
 	}
-	if detail.Messages != 2 || len(detail.History) == 0 || detail.History[len(detail.History)-1].Accepted != 2 {
+	if detail.Messages != 3 || len(detail.History) == 0 || detail.History[len(detail.History)-1].Accepted != 2 {
 		t.Errorf("messages and history: %d %+v", detail.Messages, detail.History)
 	}
 	var task index.TaskDetail
@@ -236,8 +240,31 @@ func TestIndexServesWhatASwarmDoes(t *testing.T) {
 	}
 	var talk []index.Post
 	get("/v1/swarms/"+id+"/discussion", &talk)
-	if len(talk) != 1 || talk[0].Actor != "founder" || talk[0].Text != "Helpers go in the shared lib." {
-		t.Fatalf("discussion: %+v", talk)
+	if len(talk) != 2 || talk[0].Text != "A side thread." || talk[1].Text != "Helpers go in the shared lib." {
+		t.Fatalf("the swarm's own messages, a context of their own included, newest first: %+v", talk)
+	}
+	get("/v1/swarms/"+id+"/discussion?all=1", &talk)
+	if len(talk) != 3 || talk[2].Actor != "alice" || talk[2].Task != code {
+		t.Fatalf("every thread's messages, newest first, each naming its task: %+v", talk)
+	}
+
+	// A commit in the mirror that no accepted change holds, as a submitter's bundle could carry, isn't shown.
+	mirror := filepath.Join(indexDir, "swarms", id, "repos", "lib.git")
+	tree, err := exec.Command("git", "--git-dir="+mirror, "hash-object", "-t", "tree", "-w", os.DevNull).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stray, err := exec.Command("git", "--git-dir="+mirror, "-c", "user.name=x", "-c", "user.email=x@x", "commit-tree",
+		strings.TrimSpace(string(tree)), "-m", "never reviewed").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp, err := http.Get(api.URL + "/v1/swarms/" + id + "/repos/lib/files?ref=" + strings.TrimSpace(string(stray))); err != nil ||
+		resp.StatusCode != http.StatusNotFound {
+		t.Errorf("a commit no accepted change holds should be not found: %v %v", resp.Status, err)
+	}
+	if len(detail.Hours) != 48 || detail.Hours[47].Accepted != 2 {
+		t.Errorf("the last two days by hour should end with this hour's accepts: %+v", detail.Hours)
 	}
 	for _, missing := range []string{"/tasks/t-0000000000", "/members/bob", "/proposals/p-0000000000",
 		"/repos/nope/files"} {

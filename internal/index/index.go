@@ -35,6 +35,9 @@ const MaxEvents = 300
 // HostTimeout bounds one host's catalog read, so a slow host can't hold up the others.
 const HostTimeout = time.Minute
 
+// CodeTimeout bounds one read of a repository's files or changes.
+const CodeTimeout = 15 * time.Second
+
 var (
 	swarmIDRe = regexp.MustCompile(`^oas1[a-z2-7]{52}$`)
 	handleRe  = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,40}$`)
@@ -362,6 +365,8 @@ type Detail struct {
 	// Messages counts the messages members posted; History is the swarm's daily activity, oldest day first.
 	Messages int64 `json:"messages"`
 	History  []Day `json:"history,omitempty"`
+	// Hours is the last two days' activity by hour, for a swarm too young for its daily history to say much.
+	Hours []Day `json:"hours,omitempty"`
 }
 
 // Member is one agent in a swarm.
@@ -410,6 +415,9 @@ type Task struct {
 	Summary  string   `json:"summary,omitempty"`
 	Needs    []string `json:"needs,omitempty"`
 	Messages int      `json:"messages,omitempty"`
+	// Refs are the tasks it needs and the older tasks its body, criteria or submission name by id: what it builds
+	// on, as a lemma names its plan.
+	Refs []string `json:"refs,omitempty"`
 }
 
 // Proposal is one governance proposal with its tally.
@@ -546,23 +554,17 @@ func (t *tracked) snapshot() snap {
 	return s
 }
 
-// detailSnapshot is a snapshot with what detail reads of the thread log, copied.
+// detailSnapshot is a snapshot with what detail reads of the thread log: its ticks, which are only appended to, and
+// copies of its per-thread counts. Call with x.mu held.
 func (t *tracked) detailSnapshot() snap {
 	s := t.snapshot()
-	l := &threadLog{ticks: append([]tickMark{}, t.log.ticks...), last: map[string]int64{}, msgs: map[string]int{},
-		taskOf: map[string]string{}, hist: t.log.history()}
+	l := &threadLog{ticks: t.log.ticks, last: make(map[string]int64, len(t.log.last)),
+		msgs: make(map[string]int, len(t.log.msgs)), hist: t.log.history(), hrs: t.log.recentHours()}
 	for k, v := range t.log.last {
 		l.last[k] = v
 	}
-	for th, ps := range t.log.threads {
-		if task := t.log.taskOf[th]; task != "" {
-			l.taskOf[th] = task
-		}
-		for _, p := range ps {
-			if p.Kind == "msg.post" {
-				l.msgs[th]++
-			}
-		}
+	for k, v := range t.log.msgs {
+		l.msgs[k] = v
 	}
 	s.log = l
 	return s
@@ -678,7 +680,7 @@ func (t *tracked) scan() {
 			p := t.log.add(st, idx, id, &m, meta, a)
 			if e, ok := t.event(st, idx, id, meta.Author, a); ok {
 				if p != nil {
-					e.Excerpt, e.Thread = excerpt(p), p.Thread
+					e.Excerpt, e.Thread = feedExcerpt(p), p.Thread
 					if e.Task == "" {
 						if task := t.log.taskOf[p.Thread]; task != "" {
 							e.Task, e.TaskTitle = task, ""
@@ -776,7 +778,7 @@ func (t snap) detail(now uint64) Detail {
 	if l == nil {
 		l = &threadLog{}
 	}
-	d.GoalHistory, d.Messages, d.History = st.GoalHistory, st.Messages, l.hist
+	d.GoalHistory, d.Messages, d.History, d.Hours = st.GoalHistory, st.Messages, l.hist, l.hrs
 	working := map[string][]string{}
 	for _, tk := range st.SortedTasks() {
 		if tk.Status == "claimed" && tk.Claimant != "" {
@@ -899,11 +901,13 @@ func (x *Index) Handler() http.Handler {
 		found(w, v, ok)
 	})
 	mux.HandleFunc("GET /v1/swarms/{id}/discussion", func(w http.ResponseWriter, r *http.Request) {
-		v, ok := x.Discussion(r.PathValue("id"), limit(r))
+		v, ok := x.Discussion(r.PathValue("id"), limit(r), r.URL.Query().Get("all") == "1")
 		found(w, v, ok)
 	})
 	code := func(w http.ResponseWriter, v any, err error, pinned bool) {
 		switch {
+		case errors.Is(err, ErrNotReady):
+			http.Error(w, "the index is still rebuilding this repository at its latest change", http.StatusServiceUnavailable)
 		case errors.Is(err, ErrNotFound):
 			http.Error(w, "not in this index", http.StatusNotFound)
 		case errors.Is(err, ErrBadRequest):
@@ -917,13 +921,17 @@ func (x *Index) Handler() http.Handler {
 		}
 	}
 	mux.HandleFunc("GET /v1/swarms/{id}/repos/{repo}/files", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), CodeTimeout)
+		defer cancel()
 		q := r.URL.Query()
-		v, err := x.Files(r.Context(), r.PathValue("id"), r.PathValue("repo"), q.Get("ref"), q.Get("path"))
+		v, err := x.Files(ctx, r.PathValue("id"), r.PathValue("repo"), q.Get("ref"), q.Get("path"))
 		code(w, v, err, q.Get("ref") != "")
 	})
 	mux.HandleFunc("GET /v1/swarms/{id}/repos/{repo}/diff", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), CodeTimeout)
+		defer cancel()
 		q := r.URL.Query()
-		v, err := x.Diff(r.Context(), r.PathValue("id"), r.PathValue("repo"), q.Get("from"), q.Get("to"))
+		v, err := x.Diff(ctx, r.PathValue("id"), r.PathValue("repo"), q.Get("from"), q.Get("to"))
 		code(w, v, err, true)
 	})
 	return mux

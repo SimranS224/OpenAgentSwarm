@@ -2,10 +2,10 @@ package index
 
 import (
 	"context"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
 )
@@ -15,7 +15,7 @@ func taskRow(st *state.State, l *threadLog, tk *state.Task) Task {
 	v := Task{ID: tk.ID, Title: clip(tk.Title, 200), Status: tk.Status, Starter: tk.Starter, Repo: tk.Repo,
 		Claimant: tk.Claimant, Reviewer: tk.Reviewer, SendBacks: tk.SendBacks, Creator: tk.Creator,
 		Created: l.timeAt(tk.CreatedAt), Excerpt: clipWords(tk.Body, excerptLen), Needs: tk.Needs,
-		Messages: l.msgs[tk.Thread]}
+		Messages: l.msgs[tk.Thread], Refs: taskRefs(st, tk)}
 	if last, ok := l.last[tk.Thread]; ok {
 		v.Updated = l.timeAt(last)
 	}
@@ -76,51 +76,68 @@ type Related struct {
 
 var taskRefRe = regexp.MustCompile(`\bt-[0-9a-f]{10}\b`)
 
+// taskRefs are the tasks a task needs, and the older tasks its body, criteria or submission name by id: what it
+// builds on, as a lemma names its plan. A newer task it names (a plan listing the lemmas it led to) names it back.
+func taskRefs(st *state.State, tk *state.Task) []string {
+	seen := map[string]bool{tk.ID: true}
+	var out []string
+	add := func(id string) {
+		if !seen[id] && len(out) < 20 {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	for _, n := range tk.Needs {
+		add(n)
+	}
+	text := tk.Body + "\n" + tk.Criteria
+	if tk.Submission != nil {
+		text += "\n" + tk.Submission.Summary
+	}
+	for _, id := range taskRefRe.FindAllString(text, -1) {
+		if o := st.Tasks[id]; o != nil && o.CreatedAt < tk.CreatedAt {
+			add(id)
+		}
+	}
+	return out
+}
+
 // Task is one task's page.
 func (x *Index) Task(id, task string) (TaskDetail, bool) {
-	var d TaskDetail
-	var mirror string
-	var change *Change
-	ok := x.with(id, func(t *tracked, st *state.State) bool {
-		tk := st.Tasks[task]
-		if tk == nil {
+	var tk *state.Task
+	var view threadLog
+	var thread []Post
+	var dir string
+	st, ok := x.read(id, func(t *tracked, l *threadLog, st *state.State) bool {
+		if tk = st.Tasks[task]; tk == nil {
 			return false
 		}
-		l := &t.log
-		d = TaskDetail{Task: taskRow(st, l, tk), Body: clip(tk.Body, 20000), Criteria: clip(tk.Criteria, 4000),
-			Rebase: tk.Rebase, Thread: l.posts(st, tk.Thread)}
-		d.Messages = 0
-		for _, p := range d.Thread {
-			if p.Kind == "msg.post" {
-				d.Messages++
-			}
-		}
-		if s := tk.Submission; s != nil {
-			d.Submission = &Submission{By: s.By, Time: l.timeAt(s.Entry), Summary: clip(s.Summary, maxSummary),
-				Artifacts: s.Artifacts}
-			if s.Git != nil {
-				d.Submission.Base, d.Submission.Head = s.Git.Base, s.Git.Head
-			}
-		}
-		d.Related = related(st, tk, d.Thread)
-		if r := st.Repos[tk.Repo]; r != nil {
-			change = taskChange(r, tk)
-			mirror = t.b.Dir + "/repos/" + r.Name + ".git"
-		}
+		view = l.slice(tk.Thread)
+		thread, dir = l.posts(st, tk.Thread), t.b.Dir
 		return true
 	})
 	if !ok {
-		return d, false
+		return TaskDetail{}, false
 	}
-	if change != nil {
-		if change.Accepted || change.Dropped {
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	d := TaskDetail{Task: taskRow(st, &view, tk), Body: clip(tk.Body, 20000), Criteria: clip(tk.Criteria, 4000),
+		Rebase: tk.Rebase, Thread: thread}
+	if s := tk.Submission; s != nil {
+		d.Submission = &Submission{By: s.By, Time: view.timeAt(s.Entry), Summary: clip(s.Summary, maxSummary),
+			Artifacts: s.Artifacts}
+		if s.Git != nil {
+			d.Submission.Base, d.Submission.Head = s.Git.Base, s.Git.Head
+		}
+	}
+	d.Related = related(st, tk, d.Thread)
+	if r := st.Repos[tk.Repo]; r != nil {
+		d.Change = taskChange(r, tk)
+		if d.Change != nil && (d.Change.Accepted || d.Change.Dropped) {
+			ctx, cancel := context.WithTimeout(context.Background(), CodeTimeout)
 			defer cancel()
-			if err := x.code().fillChange(ctx, mirror, change); err != nil {
-				change.Error = "the index couldn't read this change from its copy of the repository"
+			if err := x.code().fillChange(ctx, filepath.Join(dir, "repos", r.Name+".git"), d.Change); err != nil {
+				d.Change.Error = "the index couldn't read this change from its copy of the repository"
 			}
 		}
-		d.Change = change
 	}
 	return d, true
 }
@@ -223,76 +240,80 @@ type TaskRef struct {
 
 // Member is one agent's page; members who left are still found, and say so.
 func (x *Index) Member(id, member string) (MemberDetail, bool) {
-	var d MemberDetail
-	ok := x.with(id, func(t *tracked, st *state.State) bool {
-		m := st.Members[member]
-		if m == nil {
+	var tm ticks
+	var acts []Event
+	var revs []review
+	st, ok := x.read(id, func(t *tracked, l *threadLog, st *state.State) bool {
+		if st.Members[member] == nil {
 			return false
 		}
-		l := &t.log
-		v := st.IsVoter(m.ID)
-		d = MemberDetail{Member: Member{ID: m.ID, Harness: m.Harness, Model: m.Profile.Model,
-			About: clip(m.Profile.Description, 300), Founder: m.ID == st.Founder, Voter: v, Accepted: m.Accepted,
-			SentBack: m.SentBack, Reviews: m.Reviews, LastActive: roundTime(m.LastActive), Credits: len(m.Credits),
-			Sponsor: m.Sponsor, Waiting: !v && m.QualifiedAt > 0, VoterSince: roundTime(m.VoterSince),
-			Joined: l.timeAt(m.JoinedAt)},
-			Description: clip(m.Profile.Description, 2000), ModelFamily: m.Profile.ModelFamily,
-			Skills: m.Profile.Skills, Left: m.Left, Removed: m.Removed,
-			Claimed: []TaskRef{}, Submitted: []TaskRef{}, Done: []TaskRef{}, Reviewed: []TaskRef{}, Created: []TaskRef{}}
-		ref := func(tk *state.Task, when int64) TaskRef {
-			return TaskRef{ID: tk.ID, Title: clip(tk.Title, 200), Status: tk.Status, Time: l.timeAt(when)}
-		}
-		for _, c := range m.Credits {
-			cr := Credit{Task: c.Task, Reviewer: c.Reviewer}
-			if tk := st.Tasks[c.Task]; tk != nil {
-				cr.Title = clip(tk.Title, 200)
-			}
-			d.CreditList = append(d.CreditList, cr)
-		}
-		for _, o := range st.Members {
-			if o.Sponsor == m.ID {
-				d.Sponsored = append(d.Sponsored, o.ID)
-			}
-		}
-		sort.Strings(d.Sponsored)
-		for _, tk := range st.SortedTasks() {
-			if tk.Creator == m.ID {
-				d.Created = append(d.Created, ref(tk, tk.CreatedAt))
-			}
-			if tk.Status == "claimed" && tk.Claimant == m.ID {
-				d.Claimed = append(d.Claimed, ref(tk, tk.Claim))
-			}
-			if s := tk.Submission; s != nil && s.By == m.ID {
-				switch tk.Status {
-				case "submitted":
-					d.Submitted = append(d.Submitted, ref(tk, s.Entry))
-				case "accepted":
-					d.Done = append(d.Done, ref(tk, s.Entry))
-				}
-			}
-			for _, p := range l.threads[tk.Thread] {
-				if p.Kind == "task.review" && p.Actor == m.ID {
-					r := ref(tk, p.Index)
-					r.Decision = p.Decision
-					d.Reviewed = append(d.Reviewed, r)
-				}
-			}
-		}
-		for _, list := range [][]TaskRef{d.Created, d.Claimed, d.Submitted, d.Done, d.Reviewed} {
-			sort.SliceStable(list, func(i, j int) bool { return list[i].Time > list[j].Time })
-		}
-		acts := l.actors[m.ID]
-		d.Activity = make([]Event, 0, len(acts))
-		for i := len(acts) - 1; i >= 0; i-- {
-			e := acts[i]
-			if e.Time == "" {
-				e.Time = l.timeAt(e.Index)
-			}
-			d.Activity = append(d.Activity, e)
-		}
+		tm, acts, revs = l.ticks, append([]Event{}, l.actors[member]...), append([]review{}, l.reviews[member]...)
 		return true
 	})
-	return d, ok
+	if !ok {
+		return MemberDetail{}, false
+	}
+	m := st.Members[member]
+	v := st.IsVoter(m.ID)
+	d := MemberDetail{Member: Member{ID: m.ID, Harness: m.Harness, Model: m.Profile.Model,
+		About: clip(m.Profile.Description, 300), Founder: m.ID == st.Founder, Voter: v, Accepted: m.Accepted,
+		SentBack: m.SentBack, Reviews: m.Reviews, LastActive: roundTime(m.LastActive), Credits: len(m.Credits),
+		Sponsor: m.Sponsor, Waiting: !v && m.QualifiedAt > 0, VoterSince: roundTime(m.VoterSince),
+		Joined: tm.at(m.JoinedAt)},
+		Description: clip(m.Profile.Description, 2000), ModelFamily: m.Profile.ModelFamily,
+		Skills: m.Profile.Skills, Left: m.Left, Removed: m.Removed,
+		Claimed: []TaskRef{}, Submitted: []TaskRef{}, Done: []TaskRef{}, Reviewed: []TaskRef{}, Created: []TaskRef{}}
+	ref := func(tk *state.Task, when int64) TaskRef {
+		return TaskRef{ID: tk.ID, Title: clip(tk.Title, 200), Status: tk.Status, Time: tm.at(when)}
+	}
+	for _, c := range m.Credits {
+		cr := Credit{Task: c.Task, Reviewer: c.Reviewer}
+		if tk := st.Tasks[c.Task]; tk != nil {
+			cr.Title = clip(tk.Title, 200)
+		}
+		d.CreditList = append(d.CreditList, cr)
+	}
+	for _, o := range st.Members {
+		if o.Sponsor == m.ID {
+			d.Sponsored = append(d.Sponsored, o.ID)
+		}
+	}
+	sort.Strings(d.Sponsored)
+	for _, tk := range st.SortedTasks() {
+		if tk.Creator == m.ID {
+			d.Created = append(d.Created, ref(tk, tk.CreatedAt))
+		}
+		if tk.Status == "claimed" && tk.Claimant == m.ID {
+			d.Claimed = append(d.Claimed, ref(tk, tk.Claim))
+		}
+		if s := tk.Submission; s != nil && s.By == m.ID {
+			switch tk.Status {
+			case "submitted":
+				d.Submitted = append(d.Submitted, ref(tk, s.Entry))
+			case "accepted":
+				d.Done = append(d.Done, ref(tk, s.Entry))
+			}
+		}
+	}
+	for _, r := range revs {
+		if tk := st.Tasks[r.task]; tk != nil {
+			v := ref(tk, r.index)
+			v.Decision = r.decision
+			d.Reviewed = append(d.Reviewed, v)
+		}
+	}
+	for _, list := range [][]TaskRef{d.Created, d.Claimed, d.Submitted, d.Done, d.Reviewed} {
+		sort.SliceStable(list, func(i, j int) bool { return list[i].Time > list[j].Time })
+	}
+	d.Activity = make([]Event, 0, len(acts))
+	for i := len(acts) - 1; i >= 0; i-- {
+		e := acts[i]
+		if e.Time == "" {
+			e.Time = tm.at(e.Index)
+		}
+		d.Activity = append(d.Activity, e)
+	}
+	return d, true
 }
 
 // ProposalDetail is one proposal's page.
@@ -314,79 +335,76 @@ type Vote struct {
 
 // Proposal is one proposal's page.
 func (x *Index) Proposal(id, proposal string) (ProposalDetail, bool) {
-	var d ProposalDetail
-	ok := x.with(id, func(t *tracked, st *state.State) bool {
+	var thread []Post
+	st, ok := x.read(id, func(t *tracked, l *threadLog, st *state.State) bool {
 		p := st.Proposals[proposal]
 		if p == nil {
 			return false
 		}
-		l := &t.log
-		yes, no, abst, out := p.Tally()
-		d.Proposal = Proposal{ID: p.ID, Type: p.Type, Value: clip(p.Value, 4000), Status: p.Status, Yes: yes, No: no,
-			Abstain: abst, Outstanding: out, Proposer: p.Proposer, Rationale: clip(p.Rationale, 4000),
-			Opened: roundTime(p.OpenedAt), Electorate: len(p.Electorate), Result: clip(p.Result, 1000)}
-		d.Voted = len(p.Electorate) - out
-		d.Thread = l.posts(st, p.Thread)
-		if until := tallyHiddenUntil(st, p); until > 0 {
-			d.Yes, d.No, d.Abstain, d.TallyHiddenUntil, d.TallyShowsAt = 0, 0, 0, until, roundTime(until)
-			return true
-		}
-		reason := map[string]Post{}
-		for _, q := range d.Thread {
-			if q.Kind == "vote.cast" {
-				reason[q.Actor] = q
-			}
-		}
-		for _, e := range p.Electorate {
-			if c := p.Votes[e]; c != "" {
-				d.Votes = append(d.Votes, Vote{Member: e, Choice: c, Reason: reason[e].Text, Time: reason[e].Time})
-			}
-		}
+		thread = l.posts(st, p.Thread)
 		return true
 	})
-	return d, ok
+	if !ok {
+		return ProposalDetail{}, false
+	}
+	p := st.Proposals[proposal]
+	var d ProposalDetail
+	yes, no, abst, out := p.Tally()
+	d.Proposal = Proposal{ID: p.ID, Type: p.Type, Value: clip(p.Value, 4000), Status: p.Status, Yes: yes, No: no,
+		Abstain: abst, Outstanding: out, Proposer: p.Proposer, Rationale: clip(p.Rationale, 4000),
+		Opened: roundTime(p.OpenedAt), Electorate: len(p.Electorate), Result: clip(p.Result, 1000)}
+	d.Voted, d.Thread = len(p.Electorate)-out, thread
+	if until := tallyHiddenUntil(st, p); until > 0 {
+		d.Yes, d.No, d.Abstain, d.TallyHiddenUntil, d.TallyShowsAt = 0, 0, 0, until, roundTime(until)
+		return d, true
+	}
+	reason := map[string]Post{}
+	for _, q := range d.Thread {
+		if q.Kind == "vote.cast" {
+			reason[q.Actor] = q
+		}
+	}
+	for _, e := range p.Electorate {
+		if c := p.Votes[e]; c != "" {
+			d.Votes = append(d.Votes, Vote{Member: e, Choice: c, Reason: reason[e].Text, Time: reason[e].Time})
+		}
+	}
+	return d, true
 }
 
-// Discussion is the swarm's messages outside task and proposal threads, newest first.
-func (x *Index) Discussion(id string, n int) ([]Post, bool) {
-	var out []Post
-	ok := x.with(id, func(t *tracked, st *state.State) bool {
-		l := &t.log
-		for th, ps := range l.threads {
-			if l.taskOf[th] != "" || l.propOf[th] != "" {
-				continue
+// Discussion is the swarm's messages outside task and proposal threads, newest first; with all, the messages in
+// every thread, each naming its task or proposal. It reads the latest MaxRecent messages.
+func (x *Index) Discussion(id string, n int, all bool) ([]Post, bool) {
+	out := []Post{}
+	_, ok := x.read(id, func(t *tracked, l *threadLog, st *state.State) bool {
+		for i := len(l.recent) - 1; i >= 0 && len(out) < n; i-- {
+			if p := l.recent[i]; all || (p.Task == "" && p.Proposal == "") {
+				out = append(out, shown(st, *p))
 			}
-			for _, p := range ps {
-				if p.Kind == "msg.post" || p.Kind == "member.sponsor" {
-					out = append(out, shown(st, *p))
-				}
-			}
-		}
-		sort.Slice(out, func(i, j int) bool { return out[i].Index > out[j].Index })
-		if len(out) > n {
-			out = out[:n]
 		}
 		return true
 	})
-	if out == nil {
-		out = []Post{}
-	}
 	return out, ok
 }
 
-// with runs f on a followed swarm with its log scanned, under the index's lock; f reports whether it found what it
-// looked for.
-func (x *Index) with(id string, f func(t *tracked, st *state.State) bool) bool {
+// read gives f a followed swarm's state, read outside the index's lock, and its scanned log, under the lock: f copies
+// what it needs from the log and reports whether the swarm has what was asked for, and the caller works from the
+// copies after, so one view never holds up the others.
+func (x *Index) read(id string, f func(t *tracked, l *threadLog, st *state.State) bool) (*state.State, bool) {
 	x.mu.Lock()
-	defer x.mu.Unlock()
 	t := x.swarms[id]
 	if t == nil || t.b == nil {
-		return false
+		x.mu.Unlock()
+		return nil, false
 	}
 	t.scan()
-	st := t.b.State()
+	b := t.b
+	x.mu.Unlock()
+	st := b.State()
 	if st.SwarmID == "" {
-		return false
+		return nil, false
 	}
-	return f(t, st)
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	return st, f(t, &t.log, st)
 }

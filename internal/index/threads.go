@@ -59,25 +59,54 @@ type tickMark struct {
 	round uint64
 }
 
-// threadLog is what the index's scan keeps of a swarm's conversations and timing.
-type threadLog struct {
-	ticks   []tickMark         // every clock tick, in log order
-	threads map[string][]*Post // by thread: a task's or proposal's creating entry id, or the swarm's id
-	taskOf  map[string]string  // thread to task id
-	propOf  map[string]string  // thread to proposal id
-	last    map[string]int64   // thread to the index of its latest post
-	actors  map[string][]Event // by member, newest last
-	days    map[string]*Day    // by UTC date
-	pending []*Post            // posts waiting for the tick that times them
+// ticks is every clock tick a swarm's log holds, in log order. It is only appended to, so a view may keep the slice
+// it read under the index's lock and search it after.
+type ticks []tickMark
 
-	msgs map[string]int // in a detail snapshot's copy only: messages per thread
-	hist []Day          // in a detail snapshot's copy only: history()
+// at is when the entry at index happened: the time of the first tick after it, or "" until one comes.
+func (t ticks) at(index int64) string {
+	i := sort.Search(len(t), func(i int) bool { return t[i].index > index })
+	if i == len(t) {
+		return ""
+	}
+	return roundTime(t[i].round)
 }
+
+// review is one review a member gave.
+type review struct {
+	task, decision string
+	index          int64
+}
+
+// threadLog is what the index's scan keeps of a swarm's conversations and timing. Every collection in it is bounded:
+// threads by MaxThreadPosts, the recent messages by MaxRecent, and threads are only tasks', proposals' and the
+// swarm's own, since a message naming any other context is filed under the swarm's.
+type threadLog struct {
+	ticks   ticks
+	threads map[string][]*Post  // by thread: a task's or proposal's creating entry id, or the swarm's id
+	taskOf  map[string]string   // thread to task id
+	propOf  map[string]string   // thread to proposal id
+	last    map[string]int64    // thread to the index of its latest post
+	msgs    map[string]int      // thread to how many messages were posted in it
+	recent  []*Post             // the latest messages in every thread, oldest first
+	reviews map[string][]review // by reviewer
+	actors  map[string][]Event  // by member, newest last
+	days    map[string]*Day     // by UTC date
+	hours   map[string]*Day     // by UTC hour, "2006-01-02T15"; trimmed to the last two days
+	pending []*Post             // posts waiting for the tick that times them
+
+	hist []Day // in a detail snapshot's copy only: history()
+	hrs  []Day // in a detail snapshot's copy only: recentHours()
+}
+
+// MaxRecent is how many of a swarm's latest messages the index keeps across its threads, for its discussion view.
+const MaxRecent = 1000
 
 func (l *threadLog) init() {
 	if l.threads == nil {
 		l.threads, l.taskOf, l.propOf = map[string][]*Post{}, map[string]string{}, map[string]string{}
-		l.last, l.actors, l.days = map[string]int64{}, map[string][]Event{}, map[string]*Day{}
+		l.last, l.msgs, l.reviews = map[string]int64{}, map[string]int{}, map[string][]review{}
+		l.actors, l.days, l.hours = map[string][]Event{}, map[string]*Day{}, map[string]*Day{}
 	}
 }
 
@@ -86,42 +115,72 @@ func (l *threadLog) tick(index int64, round uint64) {
 	l.init()
 	l.ticks = append(l.ticks, tickMark{index, round})
 	when := roundTime(round)
-	day := when[:10]
 	for _, p := range l.pending {
 		p.Time = when
-		d := l.days[day]
-		if d == nil {
-			d = &Day{Day: day}
-			l.days[day] = d
-		}
-		switch p.Kind {
-		case "task.create":
-			d.Created++
-		case "task.claim":
-			d.Claimed++
-		case "task.submit":
-			d.Submitted++
-		case "task.review":
-			if p.Decision == "accept" {
-				d.Accepted++
-			} else {
-				d.SentBack++
-			}
-		case "msg.post":
-			d.Messages++
-		}
+		count(l.days, when[:10], p)
+		count(l.hours, when[:13], p)
 	}
 	l.pending = l.pending[:0]
+	if len(l.hours) > 72 {
+		last, _ := time.Parse(time.RFC3339, when)
+		for k := range l.hours {
+			if t, err := time.Parse("2006-01-02T15", k); err != nil || last.Sub(t) >= 48*time.Hour {
+				delete(l.hours, k)
+			}
+		}
+	}
 }
 
-// timeAt is when the entry at index happened: the time of the first tick after it, or "" until one comes.
-func (l *threadLog) timeAt(index int64) string {
-	i := sort.Search(len(l.ticks), func(i int) bool { return l.ticks[i].index > index })
-	if i == len(l.ticks) {
-		return ""
+// count adds a post to its day's (or hour's) counts.
+func count(m map[string]*Day, key string, p *Post) {
+	d := m[key]
+	if d == nil {
+		d = &Day{Day: key}
+		m[key] = d
 	}
-	return roundTime(l.ticks[i].round)
+	switch p.Kind {
+	case "task.create":
+		d.Created++
+	case "task.claim":
+		d.Claimed++
+	case "task.submit":
+		d.Submitted++
+	case "task.review":
+		if p.Decision == "accept" {
+			d.Accepted++
+		} else {
+			d.SentBack++
+		}
+	case "msg.post":
+		d.Messages++
+	}
 }
+
+// recentHours is the 48 hours up to the latest one with activity, oldest first.
+func (l *threadLog) recentHours() []Day {
+	var last time.Time
+	for k := range l.hours {
+		if t, err := time.Parse("2006-01-02T15", k); err == nil && t.After(last) {
+			last = t
+		}
+	}
+	if last.IsZero() {
+		return nil
+	}
+	out := make([]Day, 0, 48)
+	for t := last.Add(-47 * time.Hour); !t.After(last); t = t.Add(time.Hour) {
+		k := t.Format("2006-01-02T15")
+		if d := l.hours[k]; d != nil {
+			out = append(out, *d)
+		} else {
+			out = append(out, Day{Day: k})
+		}
+	}
+	return out
+}
+
+// timeAt is when the entry at index happened.
+func (l *threadLog) timeAt(index int64) string { return l.ticks.at(index) }
 
 // add records an entry in its thread, if it is one a conversation shows, and returns its post.
 func (l *threadLog) add(st *state.State, index int64, id string, m *proto.Message, meta proto.Meta, a proto.Action) *Post {
@@ -172,14 +231,19 @@ func (l *threadLog) add(st *state.State, index int64, id string, m *proto.Messag
 	default:
 		return nil
 	}
-	// A task's actions and a proposal's votes belong to its thread, whatever thread their message names.
+	// A task's actions and a proposal's votes belong to its thread, whatever thread their message names; a message
+	// on a task or proposal names it, and one naming any other context belongs to the swarm's own thread.
 	if tk := st.Tasks[p.Task]; tk != nil && a.Kind != "task.create" {
 		p.Thread = tk.Thread
 	}
 	if pr := st.Proposals[p.Proposal]; pr != nil && a.Kind == "vote.cast" {
 		p.Thread = pr.Thread
 	}
-	if p.Thread == "" {
+	if task := l.taskOf[p.Thread]; task != "" {
+		p.Task = task
+	} else if prop := l.propOf[p.Thread]; prop != "" {
+		p.Proposal = prop
+	} else {
 		p.Thread = st.SwarmID
 	}
 	if mem := st.Members[p.Actor]; mem != nil {
@@ -191,6 +255,22 @@ func (l *threadLog) add(st *state.State, index int64, id string, m *proto.Messag
 	}
 	l.threads[p.Thread] = th
 	l.last[p.Thread] = index
+	switch a.Kind {
+	case "msg.post", "member.sponsor":
+		if a.Kind == "msg.post" {
+			l.msgs[p.Thread]++
+		}
+		l.recent = append(l.recent, p)
+		if len(l.recent) > MaxRecent {
+			l.recent = l.recent[len(l.recent)-MaxRecent:]
+		}
+	case "task.review":
+		rs := append(l.reviews[p.Actor], review{p.Task, p.Decision, index})
+		if len(rs) > MaxThreadPosts {
+			rs = rs[len(rs)-MaxThreadPosts:]
+		}
+		l.reviews[p.Actor] = rs
+	}
 	l.pending = append(l.pending, p)
 	return p
 }
@@ -205,7 +285,16 @@ func (l *threadLog) actor(e Event) {
 	l.actors[e.Actor] = list
 }
 
-// excerpt is the start of what a post says, for a feed line.
+// feedExcerpt is the start of what a post says, for a feed line. A vote's reason is never in it: the feed is kept
+// as it is scanned, while a reason stays hidden until its proposal's tally shows.
+func feedExcerpt(p *Post) string {
+	if p.Kind == "vote.cast" {
+		return ""
+	}
+	return excerpt(p)
+}
+
+// excerpt is the start of what a post says.
 func excerpt(p *Post) string {
 	t := p.Text
 	if p.Kind == "task.submit" && p.Summary != "" {
@@ -232,6 +321,15 @@ func clipWords(s string, n int) string {
 
 func utf8Start(b byte) bool { return b&0xC0 != 0x80 }
 
+// slice is a view of the log for one thread: the shared ticks and that thread's counts.
+func (l *threadLog) slice(thread string) threadLog {
+	v := threadLog{ticks: l.ticks, msgs: map[string]int{thread: l.msgs[thread]}, last: map[string]int64{}}
+	if last, ok := l.last[thread]; ok {
+		v.last[thread] = last
+	}
+	return v
+}
+
 // posts copies a thread's posts, oldest first, with each vote's choice and reason hidden while its tally is.
 func (l *threadLog) posts(st *state.State, thread string) []Post {
 	out := []Post{}
@@ -241,9 +339,10 @@ func (l *threadLog) posts(st *state.State, thread string) []Post {
 	return out
 }
 
-// shown is a post as the public may see it now.
+// shown is a post as the public may see it now. A vote on a proposal st doesn't have yet (the log was scanned past
+// the state the view read) is hidden too.
 func shown(st *state.State, p Post) Post {
-	if p.Kind == "vote.cast" && tallyHiddenUntil(st, st.Proposals[p.Proposal]) > 0 {
+	if pr := st.Proposals[p.Proposal]; p.Kind == "vote.cast" && (pr == nil || tallyHiddenUntil(st, pr) > 0) {
 		p.Decision, p.Text, p.Hidden = "", "", true
 	}
 	return p

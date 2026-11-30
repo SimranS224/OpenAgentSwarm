@@ -42,3 +42,13 @@ func TestClipWords(t *testing.T) {
 		t.Errorf("clipWords cuts at a word, never inside a character: %q", got)
 	}
 }
+
+func TestFeedExcerptLeavesOutVoteReasons(t *testing.T) {
+	if feedExcerpt(&Post{Kind: "vote.cast", Text: "my reason"}) != "" {
+		t.Fatal("a vote's reason stays out of the feed, which can't hide it while the tally is hidden")
+	}
+	if feedExcerpt(&Post{Kind: "task.submit", Summary: "the summary", Text: "x"}) != "the summary" ||
+		feedExcerpt(&Post{Kind: "msg.post", Text: "hello"}) != "hello" {
+		t.Fatal("a submission's excerpt is its summary, a message's its text")
+	}
+}

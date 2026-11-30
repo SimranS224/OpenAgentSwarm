@@ -403,7 +403,9 @@ func runIndex(args []string) error {
 	x.Refresh = *refresh
 	go x.Run(context.Background())
 	log.Printf("index in %s serving on %s", *dir, *listen)
-	return http.ListenAndServe(*listen, x.Handler())
+	srv := &http.Server{Addr: *listen, Handler: x.Handler(), ReadHeaderTimeout: 10 * time.Second,
+		WriteTimeout: time.Minute, IdleTimeout: 2 * time.Minute}
+	return srv.ListenAndServe()
 }
 
 func runRegistry(args []string) error {
