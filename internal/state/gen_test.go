@@ -42,6 +42,7 @@ type genConfig struct {
 	minOpen   uint64
 	maxOpen   uint64
 	strict    bool // every entry must be accepted (the benchmark logs)
+	story     bool // mostly work tasks through and sponsor, so members earn votes under rules 3
 }
 
 type gen struct {
@@ -455,6 +456,9 @@ func randomLog(seed uint64, n int) *gen {
 	cfg := genConfig{rules: rules, password: cr.IntN(5) == 0, voteAll: cr.IntN(10) == 0, bad: 0.12,
 		tickEvery: 3 + cr.IntN(10), lease: uint64(3 + cr.IntN(40)), minOpen: uint64(1 + cr.IntN(3)),
 		maxOpen: uint64(4 + cr.IntN(30)), standbys: cr.IntN(3), relay: cr.IntN(3) == 0}
+	if rules == 3 && cr.IntN(2) == 0 {
+		cfg.story, cfg.bad, cfg.tickEvery = true, 0.04, 8+cr.IntN(10)
+	}
 	if rules == 3 || cr.IntN(4) == 0 {
 		cfg.witnesses = cr.IntN(3)
 		cfg.quorum = cr.IntN(cfg.witnesses + 1)
@@ -462,6 +466,9 @@ func randomLog(seed uint64, n int) *gen {
 	g := newGen(seed, cfg)
 	g.genesis()
 	_ = g.tick(1000)
+	if cfg.story {
+		n *= 2
+	}
 	for len(g.log) < n {
 		g.randomStep()
 	}
@@ -530,6 +537,27 @@ func (g *gen) randomStep() {
 		return
 	}
 	a := g.randomActor()
+	if g.cfg.story {
+		if aw := g.st.AwaitsSponsor(); len(aw) > 0 && g.chance(0.3) {
+			by := g.members[0]
+			if vs := g.voters(); len(vs) > 0 && g.chance(0.5) {
+				by = pick(g, vs)
+			}
+			_ = g.send(by, map[string]any{"oas": "member.sponsor", "member": pick(g, aw)}, "")
+			return
+		}
+		if len(g.tasksWith("open")) < 3 && g.chance(0.5) {
+			if vs := g.voters(); len(vs) > 0 {
+				_ = g.send(pick(g, vs), map[string]any{"oas": "task.create", "title": "Story task",
+					"starter": g.chance(0.5)}, "")
+				return
+			}
+		}
+		if g.chance(0.5) {
+			g.progress()
+			return
+		}
+	}
 	if g.chance(0.25) {
 		g.progress()
 		return
@@ -753,6 +781,15 @@ func (g *gen) progress() {
 			if g.st.CanReview(t, m.id) == nil {
 				ok = append(ok, m)
 			}
+		}
+		var earn []*gActor
+		for _, m := range ok {
+			if g.st.EarnsCredit(t, m.id) {
+				earn = append(earn, m)
+			}
+		}
+		if len(earn) > 0 && g.chance(0.8) {
+			ok = earn
 		}
 		if len(ok) > 0 {
 			d := "accept"

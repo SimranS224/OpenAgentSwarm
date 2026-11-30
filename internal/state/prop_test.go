@@ -189,7 +189,7 @@ func TestPropertyReplayMatchesReference(t *testing.T) {
 // goldenRoots is the digest of every verdict and root of the first 100 random logs of 200 entries, recorded from the
 // state machine before ApplyTx stopped deep-copying the state. It pins the generator too: if a change to it moves
 // this digest, the reference must give the new one (TestPropertyGolden checks both).
-const goldenRoots = "5f94ca6d521f226ce798ca02822dc9a796f133d72aebfbc74e30db404048c671"
+const goldenRoots = "6afd9199e42ac4b72dcfc5959cb05a9f95f6b49da167ee492efbef8d52c03028"
 
 func goldenDigest(replay func([]genEntry) []step) string {
 	h := sha256.New()
@@ -209,5 +209,105 @@ func TestPropertyGolden(t *testing.T) {
 	got := goldenDigest(func(l []genEntry) []step { return replayState(l, viaTx, 0) })
 	if ref != goldenRoots || got != goldenRoots {
 		t.Fatalf("golden digest: recorded %s, reference %s, this package %s", goldenRoots, ref, got)
+	}
+}
+
+// TestRollbackRestoresEverything changes and adds one of each kind of object under an undo log, as an entry the rules
+// reject partway would, and checks the rollback leaves the state and its root as they were.
+func TestRollbackRestoresEverything(t *testing.T) {
+	for seed := uint64(1); seed <= 30; seed++ {
+		g := randomLog(seed, 200)
+		st := g.st
+		before, _ := proto.Canonical(st)
+		root := st.Root()
+		st.begin()
+		st.Messages++
+		st.AcceptedLog = append(st.AcceptedLog, AcceptRecord{Round: 1, By: "x"})
+		for _, id := range sortedKeys(st.Members)[:1] {
+			m := st.Members[id]
+			st.touchMember(m)
+			m.N, m.Credits, m.Roles = 99, append(m.Credits, Credit{Task: "t-x"}), nil
+		}
+		for _, id := range sortedKeys(st.Tasks) {
+			tk := st.Tasks[id]
+			st.touchTask(tk)
+			tk.Status, tk.Submission = "gone", nil
+		}
+		for _, id := range sortedKeys(st.Proposals) {
+			p := st.Proposals[id]
+			st.touchProposal(p)
+			p.Votes["x"], p.Electorate = "yes", nil
+			for v := range p.Votes {
+				delete(p.Votes, v)
+				break
+			}
+		}
+		for _, id := range sortedKeys(st.Repos) {
+			r := st.Repos[id]
+			st.touchRepo(r)
+			r.Steps, r.Head = append(r.Steps[:0], RepoStep{Task: "t-x"}), "x"
+		}
+		st.insertMember(&Member{ID: "new-member", Key: "did:key:znew"})
+		st.insertKey("did:key:znew", "new-member")
+		st.insertTask(&Task{ID: "t-new"})
+		st.insertProposal(&Proposal{ID: "p-new", Votes: map[string]string{}})
+		st.insertRepo(&Repo{Name: "new-repo"})
+		if st.Root() == root {
+			t.Fatal("the changes didn't change the root")
+		}
+		st.rollback()
+		after, _ := proto.Canonical(st)
+		if string(after) != string(before) || st.Root() != root || freshRoot(st) != root {
+			i := 0
+			for i < len(after) && i < len(before) && after[i] == before[i] {
+				i++
+			}
+			t.Fatalf("seed %d: the rollback didn't restore the state at byte %d:\n%s\n%s", seed, i,
+				before[i:], after[i:])
+		}
+	}
+}
+
+// TestCanonicalStrings checks the root's string encoder against proto.Canonical's on awkward strings.
+func TestCanonicalStrings(t *testing.T) {
+	cases := []string{"", "plain", "\"\\/\b\f\n\r\t", "\x00\x01\x1f\x7f", "<>&", "é✓𝄞", "  ", "\xff", "a\xc3",
+		"\xed\xa0\x80", "\xf0\x9f\x98", "ok\xe2\x82"}
+	for i := 0; i < 2000; i++ {
+		b := make([]byte, i%17)
+		for j := range b {
+			b[j] = byte((i*131 + j*29) % 256)
+		}
+		cases = append(cases, string(b))
+	}
+	for _, c := range cases {
+		want, err := proto.Canonical(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := appendString(nil, c); string(got) != string(want) {
+			t.Fatalf("%q: got %s, want %s", c, got, want)
+		}
+	}
+	for _, v := range []uint64{0, 1, 1<<53 - 1, 1 << 53, 1<<53 + 1, 1 << 60, 1<<64 - 1} {
+		want, _ := proto.Canonical(v)
+		if got := appendUint(nil, v); string(got) != string(want) {
+			t.Fatalf("%d: got %s, want %s", v, got, want)
+		}
+	}
+}
+
+// TestRootOfHandMadeStates checks the root of states Apply never made: non-ASCII map keys, nil maps, rounds past
+// 2^53.
+func TestRootOfHandMadeStates(t *testing.T) {
+	st := New()
+	st.Members["é"] = &Member{ID: "é"}
+	st.Members["z"] = &Member{ID: "z", Profile: Profile{Description: "a\xc3"}}
+	st.AcceptedLog = []AcceptRecord{{Round: 1<<64 - 1, By: "<b>"}}
+	if st.Root() != freshRoot(st) {
+		t.Fatal("non-ASCII keys")
+	}
+	var empty State
+	if empty.Root() != freshRoot(&empty) {
+		t.Fatal("nil maps")
 	}
 }

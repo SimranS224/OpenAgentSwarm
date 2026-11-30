@@ -4,7 +4,6 @@ package state
 
 import (
 	"crypto/ed25519"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -12,6 +11,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -602,6 +602,8 @@ type State struct {
 
 	requeued []string          // tasks the entry being applied sent back for a rebase; not part of the state
 	undone   map[string]string // tasks whose accepted change a reset dropped, to their worker; not part of the state
+	undo     *undo             // what ApplyTx needs to undo the entry being applied (change.go)
+	cache    *rootCache        // encodings Root keeps until Apply changes them (root.go)
 }
 
 // AcceptRecord records an accepted task for the weekly activity leaf.
@@ -630,16 +632,6 @@ type Effect struct {
 func New() *State {
 	return &State{Members: map[string]*Member{}, Keys: map[string]string{}, Tasks: map[string]*Task{},
 		Proposals: map[string]*Proposal{}}
-}
-
-// Root is the state root: the SHA-256 of the state's canonical JSON.
-func (s *State) Root() string {
-	c, err := proto.Canonical(s)
-	if err != nil {
-		panic(err)
-	}
-	sum := sha256.Sum256(c)
-	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
 // IsVoter reports whether a member may vote under the swarm's voting rule.
@@ -761,21 +753,41 @@ func (s *State) Clone() *State {
 // on.
 var ErrNewerRules = errors.New("this swarm runs newer rules than this oas applies: upgrade oas to follow it")
 
-// ApplyTx applies an entry to a copy and keeps the copy only if the rules accept it. A rejected entry still
-// advances the entry count, so every replica stays in step, except one on newer rules, where the replica stops.
+// ApplyTx applies an entry and keeps its changes only if the rules accept it: a rejected entry leaves the state as
+// it was, but for the entry count, which still advances so every replica stays in step, except on newer rules,
+// where the replica stops and nothing changes. It records each object the entry changes before changing it and puts
+// them back on a rejection, rather than copying the whole state.
 func (s *State) ApplyTx(index int64, id string, m proto.Message) (Effect, error) {
-	c := s.Clone()
-	eff, err := c.Apply(index, id, m)
-	if errors.Is(err, ErrNewerRules) {
-		return eff, err
-	}
+	eff, err := s.Tentative(index, id, m)
 	if err != nil {
-		s.Entries = index + 1
+		if !errors.Is(err, ErrNewerRules) {
+			s.Entries = index + 1
+		}
 		return eff, err
 	}
-	*s = *c
+	s.Keep()
 	return eff, nil
 }
+
+// Tentative applies an entry in place and leaves it undecided, for a caller that keeps an entry only once it has
+// done something else, such as writing it to disk: Keep keeps it, and Undo puts the state back exactly as it was
+// before the entry, entry count included. An entry the rules refuse is undone at once, and Tentative returns the
+// error with the state, entry count included, as it was. Nothing else may change the state until Keep or Undo.
+func (s *State) Tentative(index int64, id string, m proto.Message) (Effect, error) {
+	s.begin()
+	eff, err := s.Apply(index, id, m)
+	if err != nil {
+		s.rollback()
+		return eff, err
+	}
+	return eff, nil
+}
+
+// Keep keeps the entry Tentative applied.
+func (s *State) Keep() { s.commit() }
+
+// Undo puts the state back as it was before the entry Tentative applied.
+func (s *State) Undo() { s.rollback() }
 
 // Apply applies one log entry. It returns an error, leaving the state unchanged, for an entry the rules reject.
 func (s *State) Apply(index int64, id string, m proto.Message) (eff Effect, err error) {
@@ -871,6 +883,7 @@ func (s *State) Apply(index int64, id string, m proto.Message) (eff Effect, err 
 	if err != nil {
 		return eff, err
 	}
+	s.touchMember(mem)
 	mem.N, mem.Last, mem.LastActive = meta.N, id, s.Round
 	if act.Kind == "msg.post" {
 		s.Messages++
@@ -950,9 +963,9 @@ func (s *State) genesis(index int64, id string, m proto.Message, meta proto.Meta
 	s.Terms = g.Terms
 	s.Rules = g.Rules
 	s.Founder = meta.Author
-	s.Members[meta.Author] = &Member{ID: meta.Author, Key: meta.Key, Principal: principalFor(id), Harness: g.Harness,
-		Profile: clipProfile(g.Profile), Roles: []string{"founder", "voter"}, JoinedAt: index, N: 1, Last: id}
-	s.Keys[meta.Key] = meta.Author
+	s.insertMember(&Member{ID: meta.Author, Key: meta.Key, Principal: principalFor(id), Harness: g.Harness,
+		Profile: clipProfile(g.Profile), Roles: []string{"founder", "voter"}, JoinedAt: index, N: 1, Last: id})
+	s.insertKey(meta.Key, meta.Author)
 	return nil
 }
 
@@ -996,8 +1009,9 @@ func (s *State) tick(id string, meta proto.Meta, act proto.Action) error {
 	}
 	s.Round = t.Round
 	s.HostN, s.HostLast = meta.N, id
-	for _, tk := range s.sortedTasks() {
+	for _, tk := range s.Tasks { // each task's change depends only on itself, so the order doesn't matter
 		if tk.Status == "claimed" && tk.LeaseUntil < s.Round {
+			s.touchTask(tk)
 			tk.Status, tk.Claimant, tk.Claim, tk.LeaseUntil = "open", "", 0, 0
 		}
 	}
@@ -1042,9 +1056,9 @@ func (s *State) join(index int64, id string, m proto.Message, meta proto.Meta, a
 	if len(j.Harness) > 64 {
 		return errors.New("harness name too long")
 	}
-	s.Members[meta.Author] = &Member{ID: meta.Author, Key: meta.Key, Principal: principalFor(id), Harness: j.Harness,
-		Profile: clipProfile(j.Profile), Roles: []string{}, JoinedAt: index, N: 1, Last: id, LastActive: s.Round}
-	s.Keys[meta.Key] = meta.Author
+	s.insertMember(&Member{ID: meta.Author, Key: meta.Key, Principal: principalFor(id), Harness: j.Harness,
+		Profile: clipProfile(j.Profile), Roles: []string{}, JoinedAt: index, N: 1, Last: id, LastActive: s.Round})
+	s.insertKey(meta.Key, meta.Author)
 	return nil
 }
 
@@ -1069,6 +1083,7 @@ func (s *State) update(mem *Member, act proto.Action) error {
 	if err := act.Decode(&u); err != nil {
 		return err
 	}
+	s.touchMember(mem)
 	mem.Profile = clipProfile(u.Profile)
 	if u.Harness != "" && len(u.Harness) <= 64 {
 		mem.Harness = u.Harness
@@ -1077,9 +1092,11 @@ func (s *State) update(mem *Member, act proto.Action) error {
 }
 
 func (s *State) leave(mem *Member) {
+	s.touchMember(mem)
 	mem.Left = true
-	for _, tk := range s.sortedTasks() {
+	for _, tk := range s.Tasks { // each task's change depends only on itself, so the order doesn't matter
 		if tk.Claimant == mem.ID && tk.Status == "claimed" {
+			s.touchTask(tk)
 			tk.Status, tk.Claimant, tk.Claim, tk.LeaseUntil = "open", "", 0, 0
 		}
 	}
@@ -1161,8 +1178,8 @@ func (s *State) createTask(index int64, id string, m proto.Message, mem *Member,
 	if _, dup := s.Tasks[tid]; dup {
 		return "", errors.New("task id collision")
 	}
-	s.Tasks[tid] = &Task{ID: tid, Title: c.Title, Body: c.Body, Criteria: c.Criteria, Starter: c.Starter,
-		Needs: c.Needs, Creator: mem.ID, Status: "open", CreatedAt: index, Thread: id, Repo: c.Repo}
+	s.insertTask(&Task{ID: tid, Title: c.Title, Body: c.Body, Criteria: c.Criteria, Starter: c.Starter,
+		Needs: c.Needs, Creator: mem.ID, Status: "open", CreatedAt: index, Thread: id, Repo: c.Repo})
 	return tid, nil
 }
 
@@ -1207,6 +1224,7 @@ func (s *State) claim(index int64, mem *Member, act proto.Action) (string, error
 	if err != nil {
 		return "", err
 	}
+	s.touchTask(t)
 	if t.Status == "claimed" && t.LeaseUntil < s.Round {
 		t.Status, t.Claimant = "open", ""
 	}
@@ -1231,6 +1249,7 @@ func (s *State) renew(mem *Member, act proto.Action) (string, error) {
 	if t.Status != "claimed" || t.Claimant != mem.ID {
 		return t.ID, errors.New("not your claim")
 	}
+	s.touchTask(t)
 	t.LeaseUntil = s.Round + s.Policy.Lease
 	return t.ID, nil
 }
@@ -1243,6 +1262,7 @@ func (s *State) release(mem *Member, act proto.Action) (string, error) {
 	if t.Status != "claimed" || t.Claimant != mem.ID {
 		return t.ID, errors.New("not your claim")
 	}
+	s.touchTask(t)
 	t.Status, t.Claimant, t.Claim, t.LeaseUntil = "open", "", 0, 0
 	return t.ID, nil
 }
@@ -1287,6 +1307,7 @@ func (s *State) submit(index int64, m proto.Message, mem *Member, act proto.Acti
 	} else if sub.Git != nil {
 		return t.ID, errors.New("only a repository task takes a git change")
 	}
+	s.touchTask(t)
 	t.Status, t.Rebase = "submitted", false
 	t.Submission = &Submitted{By: mem.ID, Entry: index, Summary: summary, Artifacts: sub.Artifacts, Git: sub.Git}
 	return t.ID, nil
@@ -1319,6 +1340,14 @@ func (s *State) review(mem *Member, act proto.Action) (string, error) {
 		return t.ID, err
 	}
 	worker := s.Members[t.Submission.By]
+	if r.Decision != "accept" && r.Decision != "send_back" {
+		return t.ID, fmt.Errorf("decision must be accept or send_back, not %q", r.Decision)
+	}
+	s.touchTask(t)
+	s.touchMember(mem)
+	if worker != nil {
+		s.touchMember(worker)
+	}
 	switch r.Decision {
 	case "accept":
 		if t.Repo != "" {
@@ -1386,6 +1415,7 @@ func (s *State) checkGit(t *Task, g *GitChange, arts []Artifact) error {
 func (s *State) advance(t *Task) {
 	repo := s.Repos[t.Repo]
 	g := t.Submission.Git
+	s.touchRepo(repo)
 	repo.Steps = append(repo.Steps, RepoStep{Base: g.Base, Head: g.Head, Bundle: g.Bundle, Task: t.ID,
 		Entry: t.Submission.Entry})
 	repo.Head = g.Head
@@ -1395,15 +1425,21 @@ func (s *State) advance(t *Task) {
 // requeueStale sends every submission on repo built on another head than its current one back to its claimant to
 // rebase. That isn't a send-back and isn't counted.
 func (s *State) requeueStale(repo *Repo) {
-	for _, other := range s.sortedTasks() {
+	var stale []*Task
+	for _, other := range s.Tasks {
 		if other.Repo != repo.Name || other.Status != "submitted" || other.Submission == nil {
 			continue
 		}
 		if other.Submission.Git != nil && other.Submission.Git.Base != repo.Head {
-			other.Status, other.Rebase, other.LeaseUntil = "claimed", true, s.Round+s.Policy.Lease
-			other.Claimant = other.Submission.By
-			s.requeued = append(s.requeued, other.ID)
+			stale = append(stale, other)
 		}
+	}
+	sort.Slice(stale, func(i, j int) bool { return stale[i].ID < stale[j].ID })
+	for _, other := range stale {
+		s.touchTask(other)
+		other.Status, other.Rebase, other.LeaseUntil = "claimed", true, s.Round+s.Policy.Lease
+		other.Claimant = other.Submission.By
+		s.requeued = append(s.requeued, other.ID)
 	}
 }
 
@@ -1423,6 +1459,7 @@ func ParseReset(v string) (repo string, keep int, err error) {
 // resetRepo drops every step after the first keep: the head moves back, each dropped step's task opens again with
 // its accept undone, and submissions built on the old head go back to rebase.
 func (s *State) resetRepo(repo *Repo, keep int, proposal string) {
+	s.touchRepo(repo)
 	dropped := append([]RepoStep{}, repo.Steps[keep:]...)
 	repo.Resets = append(repo.Resets, RepoReset{Proposal: proposal, Round: s.Round, From: repo.Head, Kept: keep,
 		Dropped: dropped})
@@ -1436,7 +1473,9 @@ func (s *State) resetRepo(repo *Repo, keep int, proposal string) {
 		if t == nil || t.Status != "accepted" || t.Submission == nil {
 			continue
 		}
+		s.touchTask(t)
 		if w := s.Members[t.Submission.By]; w != nil {
+			s.touchMember(w)
 			w.Accepted = max(w.Accepted-1, 0)
 			if s.RulesIn() == 2 {
 				w.VoterAccepted = max(w.VoterAccepted-1, 0)
@@ -1469,10 +1508,7 @@ func (s *State) createRepo(mem *Member, act proto.Action) error {
 	if s.Repos[r.Name] != nil {
 		return fmt.Errorf("repository %q exists", r.Name)
 	}
-	if s.Repos == nil {
-		s.Repos = map[string]*Repo{}
-	}
-	s.Repos[r.Name] = &Repo{Name: r.Name, Steps: []RepoStep{}}
+	s.insertRepo(&Repo{Name: r.Name, Steps: []RepoStep{}})
 	return nil
 }
 
@@ -1489,6 +1525,7 @@ func (s *State) reopen(mem *Member, act proto.Action) (string, error) {
 	if mem.ID != t.Creator && mem.ID != s.Founder {
 		return t.ID, errors.New("only the task's creator or the founder reopens it")
 	}
+	s.touchTask(t)
 	t.Status, t.Claimant, t.Claim, t.LeaseUntil, t.SendBacks, t.Submission = "open", "", 0, 0, 0, nil
 	return t.ID, nil
 }
@@ -1579,9 +1616,9 @@ func (s *State) propose(id string, m proto.Message, mem *Member, act proto.Actio
 	if p.Change.Type == "member.remove" {
 		electorate = without(electorate, p.Change.Value)
 	}
-	s.Proposals[pid] = &Proposal{ID: pid, Type: p.Change.Type, Value: p.Change.Value, Rationale: p.Rationale,
+	s.insertProposal(&Proposal{ID: pid, Type: p.Change.Type, Value: p.Change.Value, Rationale: p.Rationale,
 		Proposer: mem.ID, OpenedAt: s.Round, Electorate: electorate, Votes: map[string]string{}, Status: "open",
-		Pre: s.GoalVersion, Thread: id}
+		Pre: s.GoalVersion, Thread: id})
 	return pid, nil
 }
 
@@ -1622,6 +1659,7 @@ func (s *State) vote(mem *Member, act proto.Action) (string, error) {
 	if !in {
 		return p.ID, errors.New("not in this proposal's electorate")
 	}
+	s.touchProposal(p)
 	p.Votes[mem.ID] = v.Choice
 	return p.ID, nil
 }
@@ -1638,6 +1676,8 @@ func (s *State) sponsor(mem *Member, act proto.Action) (string, error) {
 	if err := s.CanSponsor(mem.ID, sp.Member); err != nil {
 		return sp.Member, err
 	}
+	s.touchMember(s.Members[sp.Member])
+	s.touchMember(mem)
 	s.Members[sp.Member].Sponsor = mem.ID
 	mem.Sponsored, mem.LastSponsored = mem.Sponsored+1, s.Round
 	return sp.Member, nil
@@ -1742,46 +1782,129 @@ func (s *State) newVoters() int {
 // settleVoters applies rules 3's earned vote after every entry. A voter whose counting accepts fall below the bar,
 // because a reset undid one or its reviewer was removed, or whose sponsor was removed, loses the vote. Members who
 // meet the bar become voters in the order they met it, while new voters stay within NewVoterCap; the rest wait.
+//
+// Only a member who votes, has a sponsor, or has a QualifiedAt can change here: any other is skipped by the first
+// pass, fails the bar (it has no sponsor) and already has no QualifiedAt. So it walks those members alone, keeps
+// the electorate's size and principals as counts it updates on each promotion, and stops counting accepts as soon
+// as the answer is known, which gives the same result as checking every member in id order.
 func (s *State) settleVoters(index int64) {
 	if s.RulesIn() < 3 || s.Policy.Voting == "all" {
 		return
 	}
-	ids := make([]string, 0, len(s.Members))
-	for id := range s.Members {
-		ids = append(ids, id)
+	var cands []*Member
+	var others voterCount // voters among the members who can't change here
+	for id, m := range s.Members {
+		if m.Voter || m.Sponsor != "" || m.QualifiedAt != 0 {
+			cands = append(cands, m)
+		} else if s.IsVoter(id) {
+			others.add(s, m)
+		}
 	}
-	sort.Strings(ids)
-	for _, id := range ids {
-		m := s.Members[id]
-		if valid, _ := s.credits(m); m.Voter && (valid < EarnAccepts || !s.sponsored(m)) {
+	for _, m := range cands {
+		if m.Voter && !(s.sponsored(m) && s.creditsReach(m, EarnAccepts, 0)) {
+			s.touchMember(m)
 			m.Voter, m.VoterSince = false, 0
 		}
 	}
+	vc := others
+	vc.principals = slices.Clone(others.principals)
+	for _, m := range cands {
+		if s.IsVoter(m.ID) {
+			vc.add(s, m)
+		}
+	}
 	var waiting []*Member
-	for _, id := range ids {
-		m := s.Members[id]
-		if m.Voter || m.Left || m.Removed || id == s.Founder {
+	for _, m := range cands {
+		if m.Voter || m.Left || m.Removed || m.ID == s.Founder {
 			continue
 		}
-		if !s.meetsBar(m) {
-			m.QualifiedAt = 0
+		if !s.meetsBarWith(m, &vc) {
+			if m.QualifiedAt != 0 {
+				s.touchMember(m)
+				m.QualifiedAt = 0
+			}
 			continue
 		}
 		if m.QualifiedAt == 0 {
+			s.touchMember(m)
 			m.QualifiedAt = index
 		}
 		waiting = append(waiting, m)
 	}
-	sort.SliceStable(waiting, func(i, j int) bool { return waiting[i].QualifiedAt < waiting[j].QualifiedAt })
+	sort.Slice(waiting, func(i, j int) bool {
+		if waiting[i].QualifiedAt != waiting[j].QualifiedAt {
+			return waiting[i].QualifiedAt < waiting[j].QualifiedAt
+		}
+		return waiting[i].ID < waiting[j].ID
+	})
 	for _, m := range waiting {
-		if !s.meetsBar(m) {
+		if !s.meetsBarWith(m, &vc) {
 			continue
 		}
-		if s.newVoters()+1 > NewVoterCap(len(s.Voters())+1) {
+		if vc.fresh+1 > NewVoterCap(vc.n+1) {
 			return
 		}
+		was := s.IsVoter(m.ID)
+		s.touchMember(m)
 		m.Voter, m.VoterSince, m.QualifiedAt = true, s.Round, 0
+		if !was && s.IsVoter(m.ID) {
+			vc.add(s, m)
+		} else if was && s.Round < m.VoterSince+WeekRounds {
+			vc.fresh++
+		}
 	}
+}
+
+// voterCount is what settleVoters needs to know of the electorate: its size, how many of it gained the vote in the
+// last 7 days (newVoters), and its principals, of which reviewersNeeded only ever needs the first three.
+type voterCount struct {
+	n, fresh   int
+	principals []string // the voters' distinct principals: all of them, or the first three found
+}
+
+func (c *voterCount) add(s *State, m *Member) {
+	c.n++
+	if m.Voter && s.Round < m.VoterSince+WeekRounds {
+		c.fresh++
+	}
+	if len(c.principals) < 3 && !slices.Contains(c.principals, m.Principal) {
+		c.principals = append(c.principals, m.Principal)
+	}
+}
+
+// meetsBarWith is meetsBar with the electorate counted in vc. reviewersNeeded is min(2, max(others, 1)), others
+// being the voter principals besides the member's own: with three or more principals that is 2 whatever the
+// member's, and with fewer vc holds them all.
+func (s *State) meetsBarWith(m *Member, vc *voterCount) bool {
+	if !s.sponsored(m) {
+		return false
+	}
+	others := len(vc.principals)
+	if others < 3 && slices.Contains(vc.principals, m.Principal) {
+		others--
+	}
+	return s.creditsReach(m, EarnAccepts, min(2, max(others, 1)))
+}
+
+// creditsReach says whether a member has at least valid accepts that still count, from at least principals voter
+// principals, as credits counts them.
+func (s *State) creditsReach(m *Member, valid, principals int) bool {
+	n := 0
+	var seen []string
+	for _, c := range m.Credits {
+		r := s.Members[c.Reviewer]
+		if r == nil || r.Removed {
+			continue
+		}
+		n++
+		if len(seen) < principals && !slices.Contains(seen, r.Principal) {
+			seen = append(seen, r.Principal)
+		}
+		if n >= valid && len(seen) >= principals {
+			return true
+		}
+	}
+	return n >= valid && len(seen) >= principals
 }
 
 func withoutCredit(list []Credit, task string) []Credit {
@@ -1880,6 +2003,9 @@ func (s *State) closeProposals(at int64) {
 		if decided == "" && age >= s.Policy.MaxOpen {
 			decided = map[bool]string{true: "pass", false: "fail"}[s.passes(p, yes, no)]
 		}
+		if decided != "" {
+			s.touchProposal(p)
+		}
 		switch decided {
 		case "pass":
 			if s.awaitsFinality() {
@@ -1971,6 +2097,7 @@ func (s *State) final(index int64, id string, meta proto.Meta, act proto.Action)
 }
 
 func (s *State) applyProposal(p *Proposal) {
+	s.touchProposal(p)
 	yes, no, _, _ := p.Tally()
 	switch p.Type {
 	case "goal.set":
@@ -2039,10 +2166,12 @@ func (s *State) applyProposal(p *Proposal) {
 		s.resetRepo(repo, keep, p.ID)
 	case "member.remove":
 		if m := s.Members[p.Value]; m != nil {
+			s.touchMember(m)
 			m.Removed = true
 			s.leave(m)
 			for _, other := range s.Proposals {
 				if other.Status == "open" {
+					s.touchProposal(other)
 					delete(other.Votes, p.Value)
 					other.Electorate = without(other.Electorate, p.Value)
 				}
