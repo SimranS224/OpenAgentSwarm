@@ -214,7 +214,11 @@ func (b *Bridge) api() http.Handler {
 				return
 			}
 		}
-		send(w, r, map[string]any{"oas": "task.review", "task": in.Task, "decision": in.Decision, "note": in.Note},
+		review := map[string]any{"oas": "task.review", "task": in.Task, "decision": in.Decision, "note": in.Note}
+		if t.Submission != nil {
+			review["submission"] = t.Submission.Entry // the rules refuse it if the worker has resubmitted since
+		}
+		send(w, r, review,
 			in.Note, nil, t.Thread)
 	})
 	mux.HandleFunc("POST /propose", func(w http.ResponseWriter, r *http.Request) {

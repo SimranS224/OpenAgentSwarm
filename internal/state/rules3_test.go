@@ -211,3 +211,38 @@ func TestSponsorIsUnknownBeforeRules3(t *testing.T) {
 		t.Fatalf("rules 2 interpreted a sponsorship: %+v", w.st.Members["alice"])
 	}
 }
+
+// TestReviewNamesItsSubmission checks that under rules 3 a review naming a submission the worker has since replaced
+// is refused, and one naming the current submission is taken; under rules 2 the field changes nothing.
+func TestReviewNamesItsSubmission(t *testing.T) {
+	for _, rules := range []int{2, 3} {
+		w, founder := newWorldRules(t, "open", rules)
+		mustOK(t, w.tick(1000))
+		alice := join(t, w, "alice", "")
+		tid := task(t, w, founder, true)
+		mustOK(t, w.apply(alice, map[string]any{"oas": "task.claim", "task": tid}, ""))
+		submit := func() int64 {
+			mustOK(t, w.apply(alice, map[string]any{"oas": "task.submit", "task": tid,
+				"claim": w.st.Tasks[tid].Claim, "summary": "s"}, ""))
+			return w.st.Tasks[tid].Submission.Entry
+		}
+		first := submit()
+		mustOK(t, w.apply(founder, map[string]any{"oas": "task.review", "task": tid, "decision": "send_back",
+			"note": "again", "submission": first}, ""))
+		second := submit()
+		err := w.apply(founder, map[string]any{"oas": "task.review", "task": tid, "decision": "accept",
+			"submission": first}, "")
+		if rules == 3 && (err == nil || !strings.Contains(err.Error(), "review that one")) {
+			t.Fatalf("rules 3: a review of a replaced submission: %v", err)
+		}
+		if rules == 2 {
+			mustOK(t, err)
+			continue
+		}
+		mustOK(t, w.apply(founder, map[string]any{"oas": "task.review", "task": tid, "decision": "accept",
+			"submission": second}, ""))
+		if w.st.Tasks[tid].Status != "accepted" {
+			t.Fatalf("a review of the current submission: %+v", w.st.Tasks[tid])
+		}
+	}
+}

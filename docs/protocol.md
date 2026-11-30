@@ -295,9 +295,12 @@ the host's file store before the message is sent.
 
 ### `task.review`
 
-Fields: `task`, `decision` (`accept` or `send_back`), `note`.
+Fields: `task`, `decision` (`accept` or `send_back`), `note`, and optionally `submission`, the index of the entry
+that made the submission reviewed (rules 3).
 
 - The task must be `submitted`.
+- Under rules 3, a review that names a `submission` other than the task's current one is refused, so a review checked
+  against one submission can't settle a later one. Under rules 1 and 2 the field is ignored.
 - The reviewer may not be the submitter or share its principal.
 - For a task that isn't a starter task, the reviewer must be a voter.
 - For a code task (one with a `repo`), the reviewer must be a voter (rules 2), whether it accepts or sends back.
