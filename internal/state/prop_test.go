@@ -392,15 +392,12 @@ func TestRootOfHandMadeStates(t *testing.T) {
 // swapped for a JSON copy of itself at random entries. The generator's own replica, a third, must end on the same
 // root, and every root must be the state's JSON's where it is checked: at the end, and after every entry of one log in
 // 100, which also replays the slow way, on a fresh copy of the state per entry (TestPropertyInPlaceMatchesCopies's
-// four ways). OAS_PROPERTY_LOGS4 sets how many logs (default 10,000; 300 with -short; 8 with the race detector) and
-// OAS_PROPERTY_ENTRIES4 their length (default 120).
+// four ways). OAS_PROPERTY_LOGS4 sets how many logs (default 300, 8 with the race detector; CI runs 10,000 on
+// Linux) and OAS_PROPERTY_ENTRIES4 their length (default 120).
 func TestPropertyRules4(t *testing.T) {
-	logs, entries := envInt("OAS_PROPERTY_LOGS4", 10000), envInt("OAS_PROPERTY_ENTRIES4", 120)
-	switch {
-	case raceEnabled && os.Getenv("OAS_PROPERTY_LOGS4") == "":
+	logs, entries := envInt("OAS_PROPERTY_LOGS4", 300), envInt("OAS_PROPERTY_ENTRIES4", 120)
+	if raceEnabled && os.Getenv("OAS_PROPERTY_LOGS4") == "" {
 		logs = 8
-	case testing.Short() && os.Getenv("OAS_PROPERTY_LOGS4") == "":
-		logs = 300
 	}
 	var next, total, rejected, slow atomic.Int64
 	var mu sync.Mutex
