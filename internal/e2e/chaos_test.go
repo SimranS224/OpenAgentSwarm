@@ -228,6 +228,30 @@ func newChaosWith(t *testing.T, rules int, witnesses string) *chaos {
 	return c
 }
 
+// quiet stalls the host and waits until every bridge holds all it logged, so an entry forged in the host's name
+// continues its chain from what every replica has; it returns the founder's state.
+func (c *chaos) quiet() *state.State {
+	c.t.Helper()
+	c.swarm.Stall(true)
+	time.Sleep(300 * time.Millisecond) // a tick already being appended lands
+	var host struct{ Entries int64 }
+	resp, err := http.Get(c.url + "/summary")
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	json.NewDecoder(resp.Body).Decode(&host)
+	resp.Body.Close()
+	for i := 0; i < 200 && c.bridges["founder"].State().Entries < host.Entries; i++ {
+		time.Sleep(50 * time.Millisecond)
+	}
+	c.agree(10 * time.Second)
+	st := c.bridges["founder"].State()
+	if st.Entries != host.Entries {
+		c.t.Fatalf("the bridges hold %d entries, the stalled host %d", st.Entries, host.Entries)
+	}
+	return st
+}
+
 // follow runs another bridge for the rest of the test, and stops it, waiting for it, before its folder goes.
 func (c *chaos) follow(t *testing.T, b *bridge.Bridge) {
 	ctx, cancel := context.WithCancel(c.ctx)
@@ -542,14 +566,15 @@ func TestChaos(t *testing.T) {
 
 	t.Run("bent time", func(t *testing.T) {
 		c := newChaos(t)
-		st := c.bridges["founder"].State()
+		st := c.quiet()
 		tick, _ := proto.NewMessage(c.id, map[string]any{"oas": "clock.tick", "round": st.Round - 100,
 			"signature": "00", "root": st.Root()}, "")
 		proto.Sign(&tick, proto.Meta{Swarm: c.id, Author: "host", N: st.HostN + 1, Prev: st.HostLast}, c.hostKey)
 		if _, err := c.swarm.ForceAppend(tick); err != nil {
 			t.Fatal(err)
 		}
-		took, who := c.detect("breaks the rules", 10*time.Second, c.all()...)
+		c.swarm.Stall(false)
+		took, who := c.detect("goes back from", 10*time.Second, c.all()...)
 		if err := c.post("bob", "time moves on"); err != nil {
 			t.Fatal(err)
 		}
@@ -656,7 +681,7 @@ func TestChaos(t *testing.T) {
 		// The host and the swarm's only witness collude and log a final checkpoint for a history no member was
 		// served. The rules see valid signatures; every bridge holds the entries and sees the root is wrong.
 		c := newChaosWith(t, 3, "pliant")
-		st := c.bridges["founder"].State()
+		st := c.quiet() // the host stays stalled, so its own ticks never take the forged entry's place in its chain
 		hostNotes, err := tlog.NewSigner("test-host", c.hostKey)
 		if err != nil {
 			t.Fatal(err)
@@ -672,7 +697,6 @@ func TestChaos(t *testing.T) {
 		m, _ := proto.NewMessage(c.id, map[string]any{"oas": "checkpoint.final", "note": string(cosigned),
 			"host_vkey": hostNotes.VKey}, "")
 		proto.Sign(&m, proto.Meta{Swarm: c.id, Author: "host", N: st.HostN + 1, Prev: st.HostLast}, c.hostKey)
-		c.swarm.Stall(true) // so the host's own next tick doesn't take the forged entry's place in its chain
 		if _, err := c.swarm.ForceAppend(m); err != nil {
 			t.Fatal(err)
 		}
