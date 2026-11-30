@@ -625,7 +625,7 @@ func SwarmServer(dir string) (string, []string, error) {
 
 // ClaudeSettings is the sandbox template written for the swarm session.
 const ClaudeSettings = `{
-  "sandbox": {"enabled": true, "autoAllowBashIfSandboxed": true, "allowUnsandboxedCommands": false},
+  "sandbox": {"enabled": true, "failIfUnavailable": true, "autoAllowBashIfSandboxed": true, "allowUnsandboxedCommands": false},
   "permissions": {"deny": ["Read(~/.openagentswarm/**)", "Read(~/.ssh/**)", "Read(~/.aws/**)"]}
 }`
 

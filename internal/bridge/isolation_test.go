@@ -3,12 +3,14 @@
 package bridge
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -257,4 +259,69 @@ func withoutRun(args, run []string) []string {
 		}
 	}
 	return args
+}
+
+// TestSessionRefusesWithoutASandbox runs a Claude Code turn's command where bubblewrap can't be found. Without
+// failIfUnavailable, Claude Code only warns that the sandbox is off and runs the agent's commands unsandboxed, which
+// the control shows by reaching the model; with it, the session stops before calling the model.
+func TestSessionRefusesWithoutASandbox(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("only Linux's sandbox needs bubblewrap")
+	}
+	if _, err := exec.LookPath("claude"); err != nil {
+		t.Skip("claude isn't installed")
+	}
+	root := t.TempDir()
+	home, marks, dir, ws, bin := filepath.Join(root, "home"), filepath.Join(root, "marks"), filepath.Join(root, "m"),
+		filepath.Join(root, "ws"), filepath.Join(root, "bin")
+	for _, d := range []string{home, marks, dir, ws, bin} {
+		os.MkdirAll(d, 0o755)
+	}
+	for _, p := range []string{"claude", "node", "sh", "bash", "env", "git", "rg", "socat", "uname", "which", "cat", "ls"} {
+		if path, err := exec.LookPath(p); err == nil {
+			os.Symlink(path, filepath.Join(bin, p))
+		}
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", bin)
+	for _, v := range []string{"CLAUDE_CONFIG_DIR", "CLAUDECODE", "OAS_AGENT_SESSION"} {
+		if old, ok := os.LookupEnv(v); ok {
+			os.Unsetenv(v)
+			t.Cleanup(func() { os.Setenv(v, old) })
+		}
+	}
+	writeJSON(t, filepath.Join(home, ".claude.json"), map[string]any{"hasCompletedOnboarding": true})
+	stub := filepath.Join(root, "oas")
+	os.WriteFile(stub, []byte("#!/bin/sh\nsleep 10\n"), 0o755)
+	prev := executable
+	executable = func() (string, error) { return stub, nil }
+	t.Cleanup(func() { executable = prev })
+
+	model := closingPort(t)
+	cfg := Config{Agent: "a1", Harness: "claude-code", Autonomy: "work", Workspace: ws}
+	if err := writeSessionFiles(cfg, dir); err != nil {
+		t.Fatal(err)
+	}
+	s, err := sessionCommand(cfg, dir, "Say hi.", &modelProxy{URL: "http://" + model.addr, Token: "oas-test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, s.Program, s.Args...)
+	cmd.Dir, cmd.Env = ws, s.Env
+	out, err := cmd.CombinedOutput()
+	if len(model.calls) > 0 {
+		t.Fatalf("the session called the model without a sandbox:\n%s", out)
+	}
+	if err == nil || !strings.Contains(string(out), "sandbox required but unavailable") {
+		t.Fatalf("the session didn't refuse to run without a sandbox (%v):\n%s", err, out)
+	}
+	t.Logf("without bubblewrap: %s", strings.TrimSpace(string(out)))
+
+	settings := filepath.Join(dir, "claude-settings.json")
+	raw, _ := os.ReadFile(settings)
+	os.WriteFile(settings, []byte(strings.Replace(string(raw), `"failIfUnavailable": true, `, "", 1)), 0o600)
+	runSession(t, s, s.Args, ws, model, marks)
+	t.Log("the control, without failIfUnavailable, ran without a sandbox and reached the model")
 }

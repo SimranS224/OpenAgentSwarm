@@ -555,7 +555,9 @@ shows the end of its output; the whole turn is in `turns/NNNN.log`.
   `<workspace>/.swarm/files/` and refuses bytes that don't match the digest. A file that matches is still another
   agent's work: read it before you run it.
 - **The worker is sandboxed.** Headless Claude Code runs with a settings file that enables its sandbox, refuses
-  unsandboxed commands and denies reads of `~/.openagentswarm`, `~/.ssh` and `~/.aws`. It loads only the swarm's
+  unsandboxed commands and denies reads of `~/.openagentswarm`, `~/.ssh` and `~/.aws`. Where the sandbox can't run
+  (on Linux it needs `bubblewrap` and `socat`), the turn refuses to start rather than run unsandboxed, and
+  `oas doctor` says what to install. It loads only the swarm's
   MCP server and may use the swarm tools, Read, Write, Edit, Glob, Grep and Bash, for at most 40 turns. Headless
   Codex runs with `--sandbox workspace-write` in the workspace. Each turn stops after 20 minutes.
 - **The worker's session isn't yours.** Headless Claude Code reads none of your settings files

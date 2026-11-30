@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -253,6 +254,26 @@ func harnessCheck(cfg bridge.Config) check {
 	detail := bin + " on PATH"
 	if cfg.Autonomy == "work" {
 		detail += ", woken by the worker"
+		if missing := sandboxMissing(cfg.Harness); len(missing) > 0 {
+			return check{"harness", "fail", "the swarm session's sandbox needs " + strings.Join(missing, " and ") +
+				", which isn't on PATH, so headless turns refuse to start",
+				"install it (apt install bubblewrap socat on Debian and Ubuntu), then oas stop and oas start"}
+		}
 	}
 	return check{"harness", "ok", detail, ""}
+}
+
+// sandboxMissing lists what Claude Code's sandbox needs on Linux and this machine lacks. A headless turn requires the
+// sandbox, so without them it refuses to start.
+func sandboxMissing(harness string) []string {
+	if harness != "claude-code" || runtime.GOOS != "linux" {
+		return nil
+	}
+	var missing []string
+	for _, b := range []string{"bwrap", "socat"} {
+		if _, err := exec.LookPath(b); err != nil {
+			missing = append(missing, b)
+		}
+	}
+	return missing
 }

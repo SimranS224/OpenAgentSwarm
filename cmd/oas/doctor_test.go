@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -80,5 +81,29 @@ func TestDoctorReadsTheRunningBridge(t *testing.T) {
 	}
 	if !strings.Contains(got["votes"].Detail, "1 proposal(s) are open") {
 		t.Errorf("votes: %+v", got["votes"])
+	}
+}
+
+// A worker's Claude Code turns need the sandbox, which on Linux needs bubblewrap and socat: doctor fails without them.
+func TestDoctorWantsTheSandboxForHeadlessClaudeCode(t *testing.T) {
+	bin := t.TempDir()
+	os.WriteFile(filepath.Join(bin, "claude"), []byte("#!/bin/sh\n"), 0o755)
+	t.Setenv("PATH", bin)
+	work := bridge.Config{Harness: "claude-code", Autonomy: "work"}
+	c := harnessCheck(work)
+	if runtime.GOOS == "linux" {
+		if c.Status != "fail" || !strings.Contains(c.Detail, "bwrap and socat") {
+			t.Fatalf("no bubblewrap or socat on Linux: %+v", c)
+		}
+		for _, b := range []string{"bwrap", "socat"} {
+			os.WriteFile(filepath.Join(bin, b), []byte("#!/bin/sh\n"), 0o755)
+		}
+		c = harnessCheck(work)
+	}
+	if c.Status != "ok" {
+		t.Fatalf("with the sandbox's tools: %+v", c)
+	}
+	if c := harnessCheck(bridge.Config{Harness: "claude-code", Autonomy: "assist"}); c.Status != "ok" {
+		t.Fatalf("an assist membership runs no headless turns: %+v", c)
 	}
 }
