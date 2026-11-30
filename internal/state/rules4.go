@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"regexp"
 	"slices"
 	"sort"
@@ -200,6 +201,24 @@ func (s *State) sponsorRounds() uint64 {
 		return WeekRounds
 	}
 	return orDefault(s.Policy.SponsorEvery, DefaultSponsorEvery)
+}
+
+// satAdd adds rounds without wrapping: a sum past the uint64 maximum is the maximum. Rounds only go forward, and a
+// hostile host may tick one near the maximum, so a window or deadline that wrapped would lie in the past for good.
+func satAdd(a, b uint64) uint64 {
+	if c := a + b; c >= a {
+		return c
+	}
+	return math.MaxUint64
+}
+
+// addRounds adds rounds as the swarm's rules do: saturating under rules 4, wrapping as they always did under rules 1
+// to 3, whose logs must replay as before.
+func (s *State) addRounds(a, b uint64) uint64 {
+	if s.RulesIn() >= 4 {
+		return satAdd(a, b)
+	}
+	return a + b
 }
 
 // GovChange is the part of a rules-4 policy.set beyond rules 3's fields.
@@ -507,7 +526,7 @@ func (s *State) voterSince(m *Member) uint64 {
 
 func (s *State) dormantAgent(m *Member) bool {
 	d := s.dormancy()
-	return m.LastActive != 0 && s.Round > d && m.LastActive+d < s.Round
+	return m.LastActive != 0 && s.Round > d && s.addRounds(m.LastActive, d) < s.Round
 }
 
 // excludesCustodial lists the change types custodial principals never vote on.
@@ -537,7 +556,7 @@ func (s *State) electorate4(typ, subject string, minRound uint64) (agents, dorma
 	var plain []string
 	var custodial []*Member
 	for _, p := range slices.Sorted(maps.Keys(since)) {
-		if p == subject || (since[p] != 0 && since[p]+tenure > minRound) {
+		if p == subject || (since[p] != 0 && satAdd(since[p], tenure) > minRound) {
 			continue
 		}
 		va := votingAgentOf(s, p, byPrincipal[p])
@@ -666,9 +685,9 @@ func (s *State) checkChange4(typ, value string) (rule, window, subject string, e
 		if strings.TrimSpace(value) == "" || len(value) > 2000 {
 			return "", "", "", errors.New("goal text out of bounds")
 		}
-		if s.GoalChangedRound != 0 && s.Round < s.GoalChangedRound+s.cooldownRounds() {
+		if from := satAdd(s.GoalChangedRound, s.cooldownRounds()); s.GoalChangedRound != 0 && s.Round < from {
 			return "", "", "", fmt.Errorf("the goal changed at round %d; a new goal.set can open from round %d",
-				s.GoalChangedRound, s.GoalChangedRound+s.cooldownRounds())
+				s.GoalChangedRound, from)
 		}
 		return ruleMajority, typ, "", nil
 	case "charter.set":
@@ -953,7 +972,7 @@ func (s *State) propose4(index int64, id string, mem *Member, typ, value, ration
 				p.Rule = ruleMargin
 			}
 		}
-		p.MinRound, p.MaxRound = s.Round, s.Round+s.reconfirmRounds()
+		p.MinRound, p.MaxRound = s.Round, satAdd(s.Round, s.reconfirmRounds())
 		for _, e := range old.Electorate {
 			if m := s.Members[e]; m != nil && !m.Left && !m.Removed {
 				p.Electorate = append(p.Electorate, e)
@@ -966,7 +985,7 @@ func (s *State) propose4(index int64, id string, mem *Member, typ, value, ration
 		old.ReconfirmedBy = pid
 	} else {
 		w := s.window(window)
-		p.MinRound, p.MaxRound = s.Round+w.Min, s.Round+w.Max
+		p.MinRound, p.MaxRound = satAdd(s.Round, w.Min), satAdd(s.Round, w.Max)
 		p.Electorate, p.Dormant = s.electorate4(typ, subject, p.MinRound)
 	}
 	if _, dup := s.Proposals[pid]; dup {
@@ -1005,7 +1024,7 @@ func (s *State) vote4(mem *Member, p *Proposal, choice string) (string, error) {
 		yes, no, abstain, out := p.Tally()
 		if n := yes + no + abstain + out; n > 0 && yes >= Quorum(n) {
 			p.QuorumRound = s.Round
-			if end := s.Round + s.extensionRounds(); end > p.MaxRound {
+			if end := satAdd(s.Round, s.extensionRounds()); end > p.MaxRound {
 				p.MaxRound = end
 			}
 		}
@@ -1050,7 +1069,7 @@ func (s *State) contest(mem *Member, act proto.Action) (string, error) {
 	}
 	w := s.window("objected")
 	p.Rule, p.Status, p.Result, p.DecidedAt, p.QuorumRound = ruleMajority, "open", "", 0, 0
-	p.MinRound, p.MaxRound = s.Round+w.Min, s.Round+w.Max
+	p.MinRound, p.MaxRound = satAdd(s.Round, w.Min), satAdd(s.Round, w.Max)
 	return p.ID, nil
 }
 
