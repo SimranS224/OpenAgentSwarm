@@ -50,7 +50,7 @@ func TestNudgeOnlyInTheWorkspaceAndOnlyWhenNew(t *testing.T) {
 		t.Fatalf("outside the workspace: %q", got)
 	}
 	got := nudge(filepath.Join(ws, "lib"), now)
-	if !strings.Contains(got, "agent amber's workspace in the swarm kit, which has 3 unread items") {
+	if !strings.Contains(got, "agent amber's workspace in the swarm \"kit\", which has 3 unread items") {
 		t.Fatalf("in the workspace: %q", got)
 	}
 	if got := nudge(ws, now.Add(time.Minute)); got != "" {

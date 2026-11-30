@@ -51,6 +51,9 @@ type FraudProof struct {
 
 // failureLocked is this bridge's own finding that the host failed, or "". Call with b.mu held.
 func (b *Bridge) failureLocked() string {
+	if b.upgrade != "" {
+		return "" // stopped for newer rules: this replica can't judge the host until oas is upgraded
+	}
 	if len(b.omissions) > 0 {
 		return "omission"
 	}

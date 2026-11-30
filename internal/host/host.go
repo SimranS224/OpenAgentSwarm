@@ -89,8 +89,10 @@ type Swarm struct {
 	failed    map[string]time.Time // by witness key: when it last failed, to wait before asking again
 	tenure    atomic.Int64         // the state's tenure, for the log origin; read without the lock
 	h         *Host
-	// relayNext is the next relay entry to read, and relayDown when the relay last failed to answer.
+	// relayNext is the next entry to read from relayAt, the relay the policy named when it was read, and relayDown
+	// when that relay last failed to answer. Each relay numbers a swarm's mailbox from 0.
 	relayNext int64
+	relayAt   string
 	relayDown time.Time
 }
 
@@ -330,7 +332,11 @@ var relayClient = &http.Client{Timeout: 2 * time.Second}
 // already, or one its author's chain has moved past) is skipped, as are exit messages, which never enter a log.
 func (s *Swarm) DrainRelay(ctx context.Context) {
 	s.mu.Lock()
-	rel, id, from, down := s.st.Policy.Relay, s.st.SwarmID, s.relayNext, s.relayDown
+	rel, id := s.st.Policy.Relay, s.st.SwarmID
+	if rel != nil && rel.Name+" "+rel.URL != s.relayAt {
+		s.relayAt, s.relayNext, s.relayDown = rel.Name+" "+rel.URL, 0, time.Time{} // another relay: read it from the start
+	}
+	from, down, at := s.relayNext, s.relayDown, s.relayAt
 	s.mu.Unlock()
 	if rel == nil || rel.URL == "" || time.Since(down) < 30*time.Second {
 		return
@@ -356,7 +362,9 @@ func (s *Swarm) DrainRelay(ctx context.Context) {
 	}
 	if err != nil {
 		s.mu.Lock()
-		s.relayDown = time.Now()
+		if s.relayAt == at {
+			s.relayDown = time.Now()
+		}
 		s.mu.Unlock()
 		log.Printf("swarm %s: relay %s: %v (trying again in 30 s)", s.Handle, rel.Name, err)
 		return
@@ -373,7 +381,9 @@ func (s *Swarm) DrainRelay(ctx context.Context) {
 			}
 		}
 		s.mu.Lock()
-		s.relayNext = max(s.relayNext, e.Index+1)
+		if s.relayAt == at {
+			s.relayNext = max(s.relayNext, e.Index+1)
+		}
 		s.mu.Unlock()
 	}
 }

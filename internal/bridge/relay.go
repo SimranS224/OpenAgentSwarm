@@ -400,7 +400,11 @@ func (b *Bridge) checkRelayedLocked(relayName string) {
 			continue
 		}
 		c, idx := b.st.Clone(), int64(len(b.raws))
-		if _, err := c.ApplyTx(idx, r.ID, r.m); err != nil && r.Proposal == "" {
+		_, err := c.ApplyTx(idx, r.ID, r.m)
+		if errors.Is(err, state.ErrNewerRules) {
+			continue // newer rules than this build applies: it can't say whether the host should log it
+		}
+		if err != nil && r.Proposal == "" {
 			r.Status = "superseded" // the author's chain moved on, or the action no longer applies
 			continue
 		}
