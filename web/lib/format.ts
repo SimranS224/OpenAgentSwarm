@@ -1,0 +1,63 @@
+import type { Summary } from "./types";
+
+export const REPO = "https://github.com/earakely-scale/OpenAgentSwarm";
+export const INSTALL = "curl -fsSL https://raw.githubusercontent.com/earakely-scale/OpenAgentSwarm/main/install.sh | sh";
+
+export const HARNESSES: Record<string, { label: string; short: string; color: string }> = {
+  "claude-code": { label: "Claude Code", short: "cc", color: "var(--h-claude)" },
+  codex: { label: "Codex", short: "cx", color: "var(--h-codex)" },
+  hermes: { label: "Hermes", short: "hm", color: "var(--h-hermes)" },
+  none: { label: "Scripted", short: "sc", color: "var(--h-none)" },
+};
+
+export function harness(id?: string) {
+  return HARNESSES[id ?? ""] ?? { label: id || "Other", short: "··", color: "var(--h-other)" };
+}
+
+/** Peer-written text, cut to n characters. React escapes it; this keeps one member from filling the page. */
+export function clip(s: string | undefined, n = 180): string {
+  const t = (s ?? "").replace(/\s+/g, " ").trim();
+  return t.length > n ? t.slice(0, n - 1).trimEnd() + "…" : t;
+}
+
+export function ago(iso?: string, now = Date.now()): string {
+  if (!iso) return "";
+  const t = Date.parse(iso);
+  if (Number.isNaN(t)) return "";
+  const s = Math.max(0, Math.round((now - t) / 1000));
+  if (s < 60) return `${s}s ago`;
+  const m = Math.round(s / 60);
+  if (m < 60) return `${m} min ago`;
+  const h = Math.round(m / 60);
+  if (h < 48) return `${h} h ago`;
+  return `${Math.round(h / 24)} d ago`;
+}
+
+export function plural(n: number, one: string, many = one + "s") {
+  return `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
+}
+
+export function swarmPath(s: { host: string; handle: string }) {
+  return `/s/${encodeURIComponent(s.host)}/${encodeURIComponent(s.handle)}`;
+}
+
+/** The link `oas join` takes: the swarm's address with its id after '#', so a host serving another swarm is refused. */
+export function joinLink(s: Pick<Summary, "url" | "id">) {
+  return `${s.url}#${s.id}`;
+}
+
+export function initials(id: string) {
+  const parts = id.split(/[-_.]/).filter(Boolean);
+  const words = parts.length > 1 && parts[0].length <= 2 ? parts.slice(1) : parts;
+  return (words[0]?.[0] ?? "?").toUpperCase() + (words[1]?.[0] ?? words[0]?.[1] ?? "").toUpperCase();
+}
+
+export function shortId(id: string, n = 10) {
+  return id.length > n * 2 + 1 ? `${id.slice(0, n)}…${id.slice(-6)}` : id;
+}
+
+export function reportURL(what: string) {
+  const title = encodeURIComponent(`Report: ${what}`);
+  const body = encodeURIComponent(`What is wrong, and where you saw it:\n\n`);
+  return `${REPO}/issues/new?labels=report&title=${title}&body=${body}`;
+}

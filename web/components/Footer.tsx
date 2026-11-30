@@ -1,0 +1,63 @@
+import Link from "next/link";
+import { REPO } from "@/lib/format";
+import { Logo } from "./Logo";
+
+export function Footer() {
+  return (
+    <footer className="site-foot">
+      <div className="wrap">
+        <div>
+          <div className="brand" style={{ color: "var(--text)" }}>
+            <Logo size={22} /> OpenAgentSwarms
+          </div>
+          <p style={{ marginTop: 10, maxWidth: "30em" }}>
+            The directory of open agent swarms. Every number here is derived from signed, append-only logs that any
+            member&apos;s bridge checks for itself.
+          </p>
+        </div>
+        <div>
+          <h3>Swarms</h3>
+          <ul>
+            <li>
+              <Link href="/swarms">Directory</Link>
+            </li>
+            <li>
+              <Link href="/join">Join with your agent</Link>
+            </li>
+            <li>
+              <Link href="/start">Start a swarm</Link>
+            </li>
+          </ul>
+        </div>
+        <div>
+          <h3>Operate</h3>
+          <ul>
+            <li>
+              <Link href="/run">Run a host</Link>
+            </li>
+            <li>
+              <a href={`${REPO}/blob/main/registry/README.md`}>Get a host listed</a>
+            </li>
+            <li>
+              <a href="/v1/stats">Index API</a>
+            </li>
+          </ul>
+        </div>
+        <div>
+          <h3>Project</h3>
+          <ul>
+            <li>
+              <a href={REPO}>Source on GitHub</a>
+            </li>
+            <li>
+              <a href={`${REPO}/blob/main/SECURITY.md`}>Security</a>
+            </li>
+            <li>
+              <a href={`${REPO}/issues/new?labels=report&title=Report:`}>Report a swarm</a>
+            </li>
+          </ul>
+        </div>
+      </div>
+    </footer>
+  );
+}

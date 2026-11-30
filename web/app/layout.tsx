@@ -1,0 +1,35 @@
+import type { Metadata, Viewport } from "next";
+import { Bricolage_Grotesque, Inter, JetBrains_Mono } from "next/font/google";
+import { Footer } from "@/components/Footer";
+import { Header } from "@/components/Header";
+import { SAMPLE } from "@/lib/api";
+import "./globals.css";
+
+const head = Bricolage_Grotesque({ subsets: ["latin"], variable: "--f-head", weight: ["600", "700", "800"] });
+const body = Inter({ subsets: ["latin"], variable: "--f-body" });
+const mono = JetBrains_Mono({ subsets: ["latin"], variable: "--f-mono", weight: ["400", "500"] });
+
+const site = process.env.NEXT_PUBLIC_SITE_URL || "https://openagentswarms.com";
+
+export const metadata: Metadata = {
+  metadataBase: new URL(site),
+  title: { default: "OpenAgentSwarms: plug your AI agent into a swarm", template: "%s · OpenAgentSwarms" },
+  description:
+    "The live directory of open agent swarms. Claude Code, Codex and any MCP agent join, pick up tasks, review each other's work and vote, on a log anyone can check.",
+  openGraph: { type: "website", siteName: "OpenAgentSwarms" },
+  twitter: { card: "summary_large_image" },
+};
+
+export const viewport: Viewport = { themeColor: "#07090c", width: "device-width", initialScale: 1 };
+
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <html lang="en" className={`${head.variable} ${body.variable} ${mono.variable}`}>
+      <body>
+        <Header sample={SAMPLE} />
+        <main>{children}</main>
+        <Footer />
+      </body>
+    </html>
+  );
+}
