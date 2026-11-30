@@ -448,6 +448,14 @@ swarm moved to the standby 15 s later; `oas witness` cosigned the new origin fro
 through the host, and litewitness did once its pull job kept the lists the host had named, which the README now
 shows.
 
+**A member cut off from an honest host, then a swarm moving to rules it doesn't have.** On the bed, a member's VM
+lost its route to the host (a firewall rule) while the relay stayed reachable, and it posted; the host, reading the
+relay before each tick, logged the message at once, and after 100 s of the founder posting, past the relay's minute
+of grace, no bridge held an omission or raised an alarm. With the route back, her bridge caught up with nothing
+pending. Then the founder voted the swarm onto rules 4, which no build has: the host stopped at the entry that
+applied it and logged nothing more, both bridges raised `UPGRADE` naming that entry, a send was refused with the
+reason, and `oas doctor` failed the swarm with "upgrade oas".
+
 **Bugs these runs found, all fixed:**
 
 - Go's JSON encoder HTML-escaped `<`, `>` and `&` inside entry bytes, so any message containing them stopped matching
