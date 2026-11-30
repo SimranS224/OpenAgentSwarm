@@ -349,7 +349,9 @@ func (b *Bridge) actionable() (ok bool, why string, offer string) {
 	// Offer open tasks once per change in the open set, so an agent that declined them isn't woken again for them.
 	var open []string
 	for _, t := range b.st.SortedTasks() {
-		if OffersTask(b.st, t, me) {
+		// A task this agent released isn't offered to it again: it judged it couldn't do it, and offering it anew
+		// whenever the open set changed had it claim and release the same task until its turns ran out.
+		if OffersTask(b.st, t, me) && !b.released[t.ID] {
 			open = append(open, t.ID)
 		}
 	}

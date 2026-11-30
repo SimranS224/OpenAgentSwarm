@@ -222,6 +222,7 @@ type Bridge struct {
 	readIdx           int64 // log index of the last inbox item read
 	alarms            []string
 	alarmKeys         map[string]int    // the alarm each ongoing condition raised, by condition, until it ends
+	released          map[string]bool   // tasks this agent released, which the worker doesn't offer it again
 	resolved          map[int]time.Time // alarms whose condition ended, by index into alarms
 	cp                *tlog.Checkpoint
 	cpRaw             string
@@ -755,6 +756,12 @@ func (b *Bridge) noteEffect(index int64, m proto.Message, eff state.Effect) {
 		if t := b.st.Tasks[id]; t != nil && eff.Undone[id] == me {
 			aside("task.reopened", "a vote reset "+t.Repo+" past your accepted change; the task is open again", t)
 		}
+	}
+	if eff.Author == me && eff.Kind == "task.release" && eff.Task != "" {
+		if b.released == nil {
+			b.released = map[string]bool{}
+		}
+		b.released[eff.Task] = true
 	}
 	if eff.Author == me || eff.Kind == "clock.tick" {
 		return

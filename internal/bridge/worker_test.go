@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
 )
 
@@ -603,5 +604,22 @@ func TestTouchedSince(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "NOTES.md"), []byte("halfway"), 0o644)
 	if !touchedSince(dir, start.Add(-time.Second)) || touchedSince(dir, time.Now().Add(time.Hour)) {
 		t.Fatal("a note written during the turn should count, and only after the turn began")
+	}
+}
+
+// TestAReleasedTaskIsntOfferedAgain checks that a task the agent released isn't offered to it again, while other open
+// tasks still are: re-offering it whenever the open set changed had an agent claim and release one task until its
+// turns ran out.
+func TestAReleasedTaskIsntOfferedAgain(t *testing.T) {
+	st, task := reviewSwarm(2)
+	task.Status, task.Starter, task.Submission = "open", false, nil
+	b := &Bridge{Dir: t.TempDir(), st: st, cfg: Config{Agent: "a1"}}
+	b.noteEffect(9, proto.Message{}, state.Effect{Kind: "task.release", Author: "a1", Task: "t-1"})
+	if _, why, _ := b.actionable(); strings.HasPrefix(why, "claim") {
+		t.Fatalf("a task the agent released was offered again: %q", why)
+	}
+	st.Tasks["t-2"] = &state.Task{ID: "t-2", Status: "open", Creator: "founder"}
+	if _, why, offer := b.actionable(); why != "claim one of 1 open tasks" || offer != "t-2" {
+		t.Fatalf("another open task: %q %q", why, offer)
 	}
 }
