@@ -82,6 +82,12 @@ func ReviewRank(st *state.State, t *state.Task, me string) int {
 		func(id string) bool { return st.CanReview(t, id) == nil }, func(id string) bool { return st.EarnsCredit(t, id) })
 }
 
+// SponsorRank is me's place among the voters who could sponsor member now.
+func SponsorRank(st *state.State, member, me string) int {
+	return rank(st, "sponsor\x00"+member, me, func(id string) bool { return st.CanSponsor(id, member) == nil },
+		func(string) bool { return true })
+}
+
 // ResetRank is me's place among the voters who could propose resetting a repository past a broken step.
 func ResetRank(st *state.State, e *BrokenStep, me string) int {
 	return rank(st, "reset\x00"+e.Repo+"\x00"+e.Head, me, st.IsVoter, func(string) bool { return true })
@@ -159,6 +165,16 @@ func (b *Bridge) actionable() (ok bool, why string, offer string) {
 			}
 		}
 	}
+	// Under rules 3 a member who has the accepts a vote needs waits for a sponsor; one voter at a time is asked to
+	// check its work, each member offered once, so a voter who declines isn't asked again.
+	sponsor := ""
+	for _, m := range b.st.AwaitsSponsor() {
+		key := "sponsor " + m
+		if b.dueLocked(key, SponsorRank(b.st, m, me), now, seen) && sponsor == "" && !b.offeredSponsors[m] &&
+			b.st.CanSponsor(me, m) == nil {
+			sponsor = m
+		}
+	}
 	if len(b.unreadLocked()) > 0 {
 		return true, "unread inbox", ""
 	}
@@ -185,6 +201,10 @@ func (b *Bridge) actionable() (ok bool, why string, offer string) {
 	}
 	if reset != "" {
 		return true, reset, ""
+	}
+	if sponsor != "" {
+		return true, fmt.Sprintf("consider sponsoring %s, who has the accepts a vote needs: check its accepted work, "+
+			"and sponsor it with swarm_sponsor only if that work holds up", sponsor), "sponsor:" + sponsor
 	}
 	// Offer open tasks once per change in the open set, so an agent that declined them isn't woken again for them.
 	var open []string
@@ -218,7 +238,14 @@ func (b *Bridge) workLoop(ctx context.Context) {
 		if ok && time.Since(last) >= wait && b.turnsToday() < budget {
 			if offer != "" {
 				b.mu.Lock()
-				b.offeredTasks = offer
+				if m, ok := strings.CutPrefix(offer, "sponsor:"); ok {
+					if b.offeredSponsors == nil {
+						b.offeredSponsors = map[string]bool{}
+					}
+					b.offeredSponsors[m] = true
+				} else {
+					b.offeredTasks = offer
+				}
 				b.mu.Unlock()
 			}
 			last = time.Now()

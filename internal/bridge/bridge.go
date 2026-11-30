@@ -121,7 +121,9 @@ type Bridge struct {
 	turnSeq      int
 	busy         bool
 	offeredTasks string
-	log          *log.Logger
+	// offeredSponsors are the members this agent was asked to consider sponsoring.
+	offeredSponsors map[string]bool
+	log             *log.Logger
 }
 
 // Item is something in the agent's inbox.

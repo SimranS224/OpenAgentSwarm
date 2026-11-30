@@ -210,3 +210,33 @@ func TestOneVoterIsWokenToProposeAReset(t *testing.T) {
 }
 
 func hexOf(c byte) string { return strings.Repeat(string(c), 40) }
+
+// TestSponsorRankAsksOnlyVotersWhoCanSponsor checks that a member waiting for a sponsor is offered to the voters who
+// could sponsor it now: not one who sponsored this week, though the founder has no such limit.
+func TestSponsorRankAsksOnlyVotersWhoCanSponsor(t *testing.T) {
+	st := state.New()
+	st.Rules, st.Founder, st.Round = 3, "founder", 5000
+	add := func(id string, m state.Member) {
+		m.ID, m.Principal, m.Harness = id, "p-"+id, "claude-code"
+		st.Members[id] = &m
+	}
+	add("founder", state.Member{})
+	add("v1", state.Member{Voter: true, Credits: []state.Credit{{Task: "t1", Reviewer: "founder"}}})
+	add("v2", state.Member{Voter: true, Sponsored: 1, LastSponsored: 4000})
+	add("alice", state.Member{Credits: []state.Credit{{Task: "t2", Reviewer: "founder"}, {Task: "t3", Reviewer: "v1"},
+		{Task: "t4", Reviewer: "v1"}}})
+	if got := st.AwaitsSponsor(); len(got) != 1 || got[0] != "alice" {
+		t.Fatalf("awaiting a sponsor: %v", got)
+	}
+	ranks := map[int]bool{}
+	for _, id := range []string{"founder", "v1"} {
+		r := SponsorRank(st, "alice", id)
+		if r > 1 || ranks[r] {
+			t.Fatalf("%s ranks %d", id, r)
+		}
+		ranks[r] = true
+	}
+	if r := SponsorRank(st, "alice", "v2"); r != 2 {
+		t.Fatalf("v2 sponsored this week, so it isn't asked; it ranks %d", r)
+	}
+}

@@ -58,12 +58,15 @@ func TestRules3EarnedVote(t *testing.T) {
 		t.Fatalf("alice before a sponsor: %+v", p)
 	}
 	mustFail(t, w.apply(alice, map[string]any{"oas": "task.create", "title": "x"}, ""), "a member with no vote creating a task")
+	if got := fmt.Sprint(w.st.AwaitsSponsor()); got != "[alice]" {
+		t.Fatalf("alice has the accepts and waits for a sponsor; awaiting %s", got)
+	}
 	mustFail(t, sponsor(w, bob, alice), "a non-voter sponsoring")
 	mustFail(t, sponsor(w, founder, founder), "sponsoring yourself")
 	mustOK(t, sponsor(w, founder, alice))
 	mustFail(t, sponsor(w, founder, alice), "sponsoring a voter")
-	if p, _ := w.st.Progress("alice"); !p.Votes || p.Sponsor != "founder" {
-		t.Fatalf("alice after the founder's sponsorship: %+v", p)
+	if p, _ := w.st.Progress("alice"); !p.Votes || p.Sponsor != "founder" || len(w.st.AwaitsSponsor()) != 0 {
+		t.Fatalf("alice after the founder's sponsorship: %+v, awaiting %v", p, w.st.AwaitsSponsor())
 	}
 
 	// With two voters, an accept of a task the reviewer created earns nothing, and accepts must come from both.

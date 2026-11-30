@@ -1561,29 +1561,56 @@ func (s *State) sponsor(mem *Member, act proto.Action) (string, error) {
 	if err := act.Decode(&sp); err != nil {
 		return "", err
 	}
-	if !s.IsVoter(mem.ID) {
-		return "", errors.New("only voters sponsor")
+	if err := s.CanSponsor(mem.ID, sp.Member); err != nil {
+		return sp.Member, err
 	}
-	t := s.Members[sp.Member]
+	s.Members[sp.Member].Sponsor = mem.ID
+	mem.Sponsored, mem.LastSponsored = mem.Sponsored+1, s.Round
+	return sp.Member, nil
+}
+
+// CanSponsor says why by may not sponsor member now, or nil if it may. Bridges use it to decide whom to wake.
+func (s *State) CanSponsor(by, member string) error {
+	mem := s.Members[by]
+	if mem == nil || !s.IsVoter(by) {
+		return errors.New("only voters sponsor")
+	}
+	t := s.Members[member]
 	if t == nil || t.Left || t.Removed {
-		return "", fmt.Errorf("no current member %q", sp.Member)
+		return fmt.Errorf("no current member %q", member)
 	}
 	if t.Principal == mem.Principal {
-		return t.ID, errors.New("no one sponsors themselves")
+		return errors.New("no one sponsors themselves")
 	}
 	if s.IsVoter(t.ID) {
-		return t.ID, fmt.Errorf("%s already votes", t.ID)
+		return fmt.Errorf("%s already votes", t.ID)
 	}
-	if cur := s.Members[t.Sponsor]; cur != nil && !cur.Removed {
-		return t.ID, fmt.Errorf("%s is already sponsored by %s", t.ID, t.Sponsor)
+	if s.sponsored(t) {
+		return fmt.Errorf("%s is already sponsored by %s", t.ID, t.Sponsor)
 	}
-	if mem.ID != s.Founder && mem.Sponsored > 0 && s.Round < mem.LastSponsored+WeekRounds {
-		return t.ID, fmt.Errorf("a voter sponsors one member every 7 days; you can sponsor again at round %d",
+	if by != s.Founder && mem.Sponsored > 0 && s.Round < mem.LastSponsored+WeekRounds {
+		return fmt.Errorf("a voter sponsors one member every 7 days; you can sponsor again at round %d",
 			mem.LastSponsored+WeekRounds)
 	}
-	t.Sponsor = mem.ID
-	mem.Sponsored, mem.LastSponsored = mem.Sponsored+1, s.Round
-	return t.ID, nil
+	return nil
+}
+
+// AwaitsSponsor lists the members, sorted, who have the accepts a vote needs under rules 3 but no sponsor yet.
+func (s *State) AwaitsSponsor() []string {
+	if s.RulesIn() < 3 || s.Policy.Voting == "all" {
+		return nil
+	}
+	var out []string
+	for id, m := range s.Members {
+		if m.Left || m.Removed || s.IsVoter(id) || s.sponsored(m) {
+			continue
+		}
+		if valid, principals := s.credits(m); valid >= EarnAccepts && principals >= s.reviewersNeeded(m) {
+			out = append(out, id)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // credits counts a member's accepts that still count toward a vote, and the voter principals that gave them: an
