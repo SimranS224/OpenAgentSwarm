@@ -92,3 +92,9 @@ export function getCommit(id: string, repo: string, sha: string): Promise<Read<C
   if (SAMPLE) return Promise.resolve(missing(sample.commit(id, repo, sha)));
   return get<CommitView>(`${swarm(id)}/repos/${encodeURIComponent(repo)}/commits/${encodeURIComponent(sha)}`, 3600);
 }
+
+/** The files of a repository at its head. */
+export function getPaths(id: string, repo: string): Promise<Read<string[]>> {
+  if (SAMPLE) return Promise.resolve(missing(sample.paths(id, repo)));
+  return get<string[]>(`${swarm(id)}/repos/${encodeURIComponent(repo)}/paths`);
+}

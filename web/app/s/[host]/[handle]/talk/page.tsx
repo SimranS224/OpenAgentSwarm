@@ -22,7 +22,7 @@ export default async function TalkPage({ params }: Props) {
   if (!r.ok || !r.data.followed) return null;
   const d = r.data;
   const talk = await getDiscussion(d.id, 200, true);
-  const ctx = { d, ...textContext(d), titles: Object.fromEntries(d.task_list.map((t) => [t.id, t.title])) };
+  const ctx = { d, ...(await textContext(d)), titles: Object.fromEntries(d.task_list.map((t) => [t.id, t.title])) };
   return (
     <section className="panel tight">
       <div className="section-title">

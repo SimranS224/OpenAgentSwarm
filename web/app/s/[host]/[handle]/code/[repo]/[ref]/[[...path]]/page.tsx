@@ -71,7 +71,7 @@ export default async function CodePage({ params }: Props) {
   }
   const f = files.data;
   const pinned = ref !== "head";
-  const ctx = textContext(d);
+  const ctx = await textContext(d);
 
   return (
     <div className="code-page">
@@ -177,7 +177,7 @@ function Tree({ d, repo, f, refSeg }: { d: Detail; repo: Repo; f: Files; refSeg:
   );
 }
 
-async function FileBlob({ f, blob, ctx }: { f: Files; blob: Blob; ctx: ReturnType<typeof textContext> }) {
+async function FileBlob({ f, blob, ctx }: { f: Files; blob: Blob; ctx: Awaited<ReturnType<typeof textContext>> }) {
   const name = f.path.split("/").pop() ?? f.path;
   const markdown = /\.(md|markdown)$/i.test(name) && !blob.binary && blob.text;
   return (

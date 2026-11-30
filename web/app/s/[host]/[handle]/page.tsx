@@ -37,7 +37,7 @@ export default async function SwarmOverview({ params }: Props) {
   if (!r.ok || !r.data.followed) return null; // the layout says why
   const d = r.data;
   const [events, talk] = await Promise.all([getEvents(20, d.id, 30), getDiscussion(d.id, 4, true)]);
-  const ctx = { d, ...textContext(d), titles: Object.fromEntries(d.task_list.map((t) => [t.id, t.title])) };
+  const ctx = { d, ...(await textContext(d)), titles: Object.fromEntries(d.task_list.map((t) => [t.id, t.title])) };
   const tasks = d.task_list;
   const working = tasks.filter((t) => t.status === "claimed").sort(newest("claimed_at"));
   const review = tasks.filter((t) => t.status === "submitted").sort(newest("updated"));

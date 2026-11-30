@@ -550,3 +550,36 @@ func (x *Index) Commit(ctx context.Context, id, repo, ref string) (CommitView, e
 	c.put(key, v)
 	return v, nil
 }
+
+// MaxPaths is how many file paths the index lists for a repository's head.
+const MaxPaths = 5000
+
+// Paths lists the files of a repository at its head, so a swarm's text can link the paths it names.
+func (x *Index) Paths(ctx context.Context, id, repo string) ([]string, error) {
+	r, ok := x.repo(id, repo)
+	if !ok {
+		return nil, ErrNotFound
+	}
+	c := x.code()
+	sha, err := c.resolve(ctx, r, "")
+	if err != nil || sha == "" {
+		return []string{}, err
+	}
+	key := "paths\x00" + r.mirror + "\x00" + sha
+	var out []string
+	if c.get(key, &out) {
+		return out, nil
+	}
+	raw, _, err := c.git(ctx, r.mirror, 4<<20, "ls-tree", "-r", "-z", "--name-only", sha)
+	if err != nil {
+		return nil, err
+	}
+	out = []string{}
+	for _, p := range strings.Split(strings.TrimSuffix(string(raw), "\x00"), "\x00") {
+		if p != "" && len(out) < MaxPaths {
+			out = append(out, p)
+		}
+	}
+	c.put(key, out)
+	return out, nil
+}

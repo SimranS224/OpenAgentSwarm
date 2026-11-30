@@ -1,5 +1,5 @@
 import "server-only";
-import { getSwarm } from "./api";
+import { getPaths, getSwarm } from "./api";
 import { swarmPath } from "./format";
 import { langOfTags } from "./highlight";
 import type { Refs } from "./refs";
@@ -13,10 +13,17 @@ export async function loadSwarm(params: Promise<SwarmParams>) {
   return getSwarm(decodeURIComponent(host), decodeURIComponent(handle));
 }
 
-/** What the swarm's text may link to, and the language its untagged code blocks are in. */
-export function textContext(d: Detail): { refs: Refs; lang?: string } {
+/** What the swarm's text may link to (its tasks, members and the files of its repositories), and the language its
+ * untagged code blocks are in. */
+export async function textContext(d: Detail): Promise<{ refs: Refs; lang?: string }> {
+  const files: Refs["files"] = [];
+  const lists = await Promise.all(d.repositories.slice(0, 4).map((r) => (r.head ? getPaths(d.id, r.name) : undefined)));
+  d.repositories.slice(0, 4).forEach((r, i) => {
+    const l = lists[i];
+    if (l?.ok) files.push({ repo: r.name, paths: l.data });
+  });
   return {
-    refs: { base: swarmPath(d), tasks: d.task_list.map((t) => t.id), members: d.member_list.map((m) => m.id) },
+    refs: { base: swarmPath(d), tasks: d.task_list.map((t) => t.id), members: d.member_list.map((m) => m.id), files },
     lang: langOfTags(d.tags),
   };
 }

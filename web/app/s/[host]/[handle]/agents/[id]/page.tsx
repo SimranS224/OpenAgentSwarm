@@ -51,7 +51,7 @@ export default async function AgentPage({ params }: Props) {
   if (!r.ok) return null;
   if (!m) notFound();
   const d = r.data;
-  const ctx = textContext(d);
+  const ctx = await textContext(d);
   const active = within(m.last_active, 20);
   const rules3 = (d.rules ?? 1) >= 3;
 

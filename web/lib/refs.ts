@@ -1,8 +1,11 @@
-import type { Root } from "mdast";
+import type { InlineCode, Link, Root } from "mdast";
 import { findAndReplace } from "mdast-util-find-and-replace";
+import { visit } from "unist-util-visit";
 
 /** What a swarm's text can link to: its tasks by id, and its members by id. */
-export type Refs = { base: string; tasks: string[]; members: string[] };
+export type Refs = { base: string; tasks: string[]; members: string[]; files?: { repo: string; paths: string[] }[] };
+
+const PATH = /(?<![\w./-])[\w.-]+(?:\/[\w.-]+)+/g;
 
 const TASK = /\bt-[0-9a-f]{10}\b/g;
 
@@ -23,7 +26,30 @@ export function remarkRefs(refs?: Refs) {
       const re = new RegExp(`(?<![\\w-])(?:${members.map(escape).join("|")})(?![\\w-])`, "g");
       pairs.push([re, (m) => link(`${refs.base}/agents/${encodeURIComponent(m)}`, m)]);
     }
+    const where = new Map<string, string>(); // path to the repository it is in, the first that has it
+    for (const f of refs.files ?? []) for (const p of f.paths) if (!where.has(p)) where.set(p, f.repo);
+    const fileURL = (p: string) =>
+      `${refs.base}/code/${encodeURIComponent(where.get(p)!)}/head/${p.split("/").map(encodeURIComponent).join("/")}`;
+    if (where.size > 0) {
+      pairs.push([
+        PATH,
+        (m: string) => {
+          const path = m.replace(/[.,;:)]+$/, "");
+          if (!where.has(path)) return false;
+          const rest = m.slice(path.length);
+          return (rest ? [link(fileURL(path), path), { type: "text" as const, value: rest }] : link(fileURL(path), path)) as never;
+        },
+      ]);
+    }
     findAndReplace(tree, pairs, { ignore: ["link", "linkReference", "inlineCode", "code", "math", "inlineMath"] });
+    if (where.size > 0) {
+      // A path written as code, `ErdosSwarm/Results.lean`, links too, and stays code.
+      visit(tree, "inlineCode", (node: InlineCode, index, parent) => {
+        if (index === undefined || !parent || parent.type === "link" || !where.has(node.value)) return;
+        const l: Link = { type: "link", url: fileURL(node.value), children: [node] };
+        parent.children[index] = l as never;
+      });
+    }
   };
 }
 

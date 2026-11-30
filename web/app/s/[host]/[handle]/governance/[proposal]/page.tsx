@@ -40,7 +40,7 @@ export default async function ProposalPage({ params }: Props) {
   if (!r.ok) return null;
   if (!prop) notFound();
   const d = r.data;
-  const ctx = { d, ...textContext(d) };
+  const ctx = { d, ...(await textContext(d)) };
   const s = proposalStatus(prop.status);
   const v = proposalValue(prop.value);
   return (

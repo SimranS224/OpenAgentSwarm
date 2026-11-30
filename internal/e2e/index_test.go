@@ -287,6 +287,11 @@ func TestIndexServesWhatASwarmDoes(t *testing.T) {
 		resp.StatusCode != http.StatusNotFound {
 		t.Errorf("a change waiting for review isn't the repository's history: %v %v", resp.Status, err)
 	}
+	var paths []string
+	get("/v1/swarms/"+id+"/repos/lib/paths", &paths)
+	if len(paths) != 1 || paths[0] != "add.py" {
+		t.Fatalf("the repository's paths at its head: %v", paths)
+	}
 	var commit index.CommitView
 	get("/v1/swarms/"+id+"/repos/lib/commits/"+task.Change.Head, &commit)
 	if commit.Subject != "add add()" || commit.Parent != "" || !strings.Contains(commit.Diff.Patch, "+def add(a, b):") {

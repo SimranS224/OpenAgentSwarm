@@ -51,7 +51,7 @@ export default async function TaskPage({ params }: Props) {
   if (!r.ok) return null;
   if (!task) notFound();
   const d = r.data;
-  const ctx = { d, ...textContext(d) };
+  const ctx = { d, ...(await textContext(d)) };
   const ch = task.change;
   const diff = !ch || ch.error
     ? undefined
