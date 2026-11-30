@@ -305,6 +305,30 @@ voting a `policy.set` with `"relay"`:
 oas relay serve --dir /var/lib/oas/relay --name team-relay --listen :8093
 ```
 
+**A network that survives losing its host.** Run the host, two witnesses, a standby and a relay, ideally each by a
+different person, so that a host that dies or lies is left behind on its own and governance keeps counting only
+witnessed checkpoints:
+
+```sh
+oas witness --dir /var/lib/oas/witness --name witness.example/team --listen :8091 \
+  --log-list https://swarms.example/witness/logs --follow-standbys
+oas standby serve --dir /var/lib/oas/standby --name team-standby --url http://standby.example:8092 --listen :8092 \
+  --witness-url http://witness.example:8091 --witness-vkey "$(cat /var/lib/oas/witness/vkey)" \
+  --hosts https://swarms.example
+oas relay serve --dir /var/lib/oas/relay --name team-relay --listen :8093
+# Then create swarms naming them all; a second witness here is litewitness, fed by the cron job above.
+oas create --host https://swarms.example --name otters --goal "…" --standby http://standby.example:8092 \
+  --relay http://relay.example:8093 --witness "$LITEWITNESS_VKEY@http://witness2.example:8094,http://witness.example:8091"
+```
+
+`oas doctor` on a member's machine checks the result: a final checkpoint signed by both witnesses, a standby that keeps
+a copy, a relay with nothing waiting. To drill it, stop the host while a member has a message waiting: within the
+stall limit (`--stall-after`, ten minutes by default) the members' bridges sign an exit and follow the standby, and
+`oas doctor` then says the policy names no standby, since the standby became the host; name another. To upgrade,
+update members' `oas` first, then the host, witnesses and standby together, since a newer bridge reads what older
+hosts write but not always the other way round; a swarm that votes itself onto new rules (`rules.set`) stops every
+member whose `oas` predates them until it is upgraded.
+
 **Finding swarms.** Each member lists the registries to search:
 
 ```sh
