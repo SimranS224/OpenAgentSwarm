@@ -3075,3 +3075,28 @@ select.toggle {
 .md a[href*="/tasks/t-"] {
   white-space: nowrap;
 }
+
+.sources {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.sources a {
+  display: grid;
+  font-size: 13.5px;
+  min-width: 0;
+}
+
+.sources .host {
+  color: var(--amber-2);
+}
+
+.sources .path {
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}

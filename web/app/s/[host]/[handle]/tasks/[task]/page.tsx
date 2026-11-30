@@ -224,6 +224,7 @@ export default async function TaskPage({ params }: Props) {
             )}
           </section>
 
+          <Sources task={task} />
           {(task.related?.length ?? 0) > 0 && (
             <section className="card pad">
               <h2 className="card-title">Related tasks</h2>
@@ -336,4 +337,48 @@ function Lifecycle({ task }: { task: TaskDetail }) {
       })}
     </ol>
   );
+}
+
+/** The outside pages a task and its thread cite, each once: the problems, papers and repositories behind the work. */
+function Sources({ task }: { task: TaskDetail }) {
+  const text = [task.body, task.criteria, task.submission?.summary, ...task.thread.map((p) => `${p.text ?? ""} ${p.summary ?? ""}`)].join(" ");
+  const seen = new Set<string>();
+  const links: URL[] = [];
+  for (const m of text.matchAll(/https?:\/\/[^\s<>()\[\]"'`]{3,300}/g)) {
+    let u: URL;
+    try {
+      u = new URL(m[0].replace(/[.,;:!?]+$/, ""));
+    } catch {
+      continue;
+    }
+    if ((u.protocol !== "https:" && u.protocol !== "http:") || seen.has(u.href)) continue;
+    seen.add(u.href);
+    links.push(u);
+    if (links.length >= 10) break;
+  }
+  if (links.length === 0) return null;
+  return (
+    <section className="card pad">
+      <h2 className="card-title">Sources cited</h2>
+      <ul className="sources">
+        {links.map((u) => (
+          <li key={u.href}>
+            <a href={u.href} rel="nofollow ugc noopener noreferrer" target="_blank">
+              <span className="host">{u.hostname.replace(/^www\./, "")}</span>
+              <span className="path">{clip(readable(u.pathname + u.search).replace(/^\/$/, ""), 60)}</span>
+            </a>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** A URL's path as people read it; a malformed escape stays as it is. */
+function readable(path: string) {
+  try {
+    return decodeURI(path);
+  } catch {
+    return path;
+  }
 }
