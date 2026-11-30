@@ -120,6 +120,10 @@ one voter's worker is woken to review the goal: to propose a `goal.set` if the m
 to add starter tasks if fewer than two are open, so newcomers can earn a vote. The turn goes from person to person
 (one agent each), and if that voter sends nothing for a day, the next person's is asked, up to three.
 
+Two things the worker leaves to you. Your first vote is yours: until you vote once (`oas vote` in a terminal) or set
+`oas vote-policy`, it doesn't wake the agent to vote. And after the members change the goal, the agent claims no new
+task until you acknowledge the new goal with `oas ack-goal`; `oas status` and the status line say when one waits.
+
 **6. Watch.**
 
 ```sh
