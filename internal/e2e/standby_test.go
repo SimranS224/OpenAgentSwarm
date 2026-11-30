@@ -348,7 +348,12 @@ func TestStandbyThatKeepsNoCopyIsFlagged(t *testing.T) {
 	url, id := createSwarmPolicy(t, r, founder, state.Policy{Listed: true, MinOpen: 1, MaxOpen: 6000,
 		Standbys: []state.Standby{{Name: info.Name, URL: info.URL, Key: info.Key, VKey: info.VKey}}})
 	fb := member(t, url, id, "founder", founder, r.url, "")
+	fb.UnkeptAfter = 500 * time.Millisecond
 	goWait(t, ctx, func(ctx context.Context) { fb.Follow(ctx) })
+	fb.CheckStandbys(ctx)
+	if strings.Contains(strings.Join(alarms(fb), "\n"), "keeps no copy") {
+		t.Fatal("a single answer that the standby keeps no copy raised the alarm; a restarting standby gives one")
+	}
 	for i := 0; i < 100 && !strings.Contains(strings.Join(alarms(fb), "\n"), "keeps no copy"); i++ {
 		fb.CheckStandbys(ctx) // a first check before the bridge has replayed the policy finds nothing to check
 		time.Sleep(50 * time.Millisecond)

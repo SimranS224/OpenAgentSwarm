@@ -114,8 +114,10 @@ type Bridge struct {
 	// UnwitnessedAfter is how long the host may keep publishing checkpoints the witness hasn't cosigned before
 	// the bridge raises an alarm: a sign of a split view, or of a witness that is down.
 	UnwitnessedAfter time.Duration
-	changed          chan struct{}
-	lastEvent        time.Time
+	// UnkeptAfter overrides DefaultUnkeptAfter, for tests.
+	UnkeptAfter time.Duration
+	changed     chan struct{}
+	lastEvent   time.Time
 
 	sendMu       sync.Mutex
 	catchMu      sync.Mutex
@@ -833,8 +835,13 @@ type StandbyCheck struct {
 	Error    string    `json:"error,omitempty"`
 	Checked  time.Time `json:"checked"`
 	warned   bool
-	unkept   bool // the alarm for a standby that keeps no copy was raised
+	unkept   bool      // the alarm for a standby that keeps no copy was raised
+	unkeptAt time.Time // when it first said it keeps no copy, since it last said it does
 }
+
+// DefaultUnkeptAfter is how long a standby must keep saying it holds no copy of the swarm before bridges raise an
+// alarm: a standby restarting says so for a moment.
+const DefaultUnkeptAfter = time.Minute
 
 // errNotKept is a standby's answer for a swarm it keeps no copy of.
 var errNotKept = errors.New("it keeps no copy of this swarm")
@@ -867,12 +874,23 @@ func (b *Bridge) CheckStandbys(ctx context.Context) {
 		} else if size > c.Cosigned {
 			c.Cosigned = size
 		}
-		// A standby the policy names but that keeps no copy can't take over: say so now, not after the lag limit.
-		if errors.Is(err, errNotKept) && !c.unkept {
+		// A standby the policy names but that keeps no copy can't take over: say so within a minute, not after the
+		// lag limit.
+		unkeptAfter := b.UnkeptAfter
+		if unkeptAfter <= 0 {
+			unkeptAfter = DefaultUnkeptAfter
+		}
+		if errors.Is(err, errNotKept) && c.unkeptAt.IsZero() {
+			c.unkeptAt = time.Now()
+		}
+		if errors.Is(err, errNotKept) && !c.unkept && time.Since(c.unkeptAt) >= unkeptAfter {
 			c.unkept = true
 			b.alarm(fmt.Sprintf("STANDBY %s keeps no copy of this swarm, so it can't take over if the host fails: its "+
 				"operator adds it with oas standby add --dir <its folder> '%s#%s'", sb.Name, b.cfg.SwarmURL,
 				b.cfg.SwarmID))
+		}
+		if !errors.Is(err, errNotKept) {
+			c.unkeptAt = time.Time{}
 		}
 		if err == nil {
 			c.unkept = false
