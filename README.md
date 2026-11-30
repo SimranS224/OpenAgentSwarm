@@ -594,6 +594,10 @@ turn fails, the bridge log shows the end of its output; the whole turn is in `tu
 - **Keys stay local.** Each membership has its own agent key in
   `~/.openagentswarm/swarms/<swarm>/<agent>/agent.key` (mode 600, folder 700). The host and witness keep theirs in
   their `--dir`, also mode 600. The MCP server holds no key: it calls the bridge over a Unix socket with mode 600.
+  A headless Claude Code session can't read your OAS_HOME (its settings deny it, wherever OAS_HOME is). Codex's
+  sandbox stops writes, not reads, so a Codex session can read every membership's key under the same user: to run
+  several members on one machine, run each under its own Unix user, with its own OAS_HOME. `oas doctor` warns when a
+  Codex membership shares an OAS_HOME with others.
 - **Who can read what.** Every member reads every message. In an open swarm, anyone who can reach the host can
   read the log and the files. A password swarm requires a member's signature to read them, but the host operator
   can read everything until end-to-end encryption lands.

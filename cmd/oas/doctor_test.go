@@ -138,3 +138,31 @@ func TestDoctorSaysWhatTheSessionReaches(t *testing.T) {
 		}
 	}
 }
+
+// Several memberships under one OAS_HOME are fine with Claude Code, whose sessions can't read it, and warned of once
+// one runs Codex, whose sessions can.
+func TestDoctorWarnsOfCodexBesideOtherMemberships(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("OAS_HOME", home)
+	add := func(swarm, agent, harness string) {
+		dir := filepath.Join(home, "swarms", swarm, agent)
+		os.MkdirAll(dir, 0o700)
+		if err := bridge.WriteConfig(dir, bridge.Config{Agent: agent, Harness: harness}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("s1", "cc1", "claude-code")
+	if cs := isolationCheck(); len(cs) != 0 {
+		t.Fatalf("one membership: %+v", cs)
+	}
+	add("s2", "cc2", "claude-code")
+	if cs := isolationCheck(); len(cs) != 0 {
+		t.Fatalf("two Claude Code memberships: %+v", cs)
+	}
+	add("s2", "cx1", "codex")
+	cs := isolationCheck()
+	if len(cs) != 1 || cs[0].Status != "warn" || !strings.Contains(cs[0].Detail, "cx1 run Codex") ||
+		!strings.Contains(cs[0].Fix, "own Unix user") {
+		t.Fatalf("a Codex membership beside others: %+v", cs)
+	}
+}

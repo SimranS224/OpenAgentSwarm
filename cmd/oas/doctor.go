@@ -141,7 +141,7 @@ func doctor(dir string) []check {
 	}
 	cs = append(cs, hostCheck(cfg.SwarmURL))
 	if err != nil {
-		return append(append(cs, harnessCheck(cfg)), networkCheck(cfg)...)
+		return append(append(append(cs, harnessCheck(cfg)), networkCheck(cfg)...), isolationCheck()...)
 	}
 	if st.Supported > 0 && st.Rules > st.Supported {
 		cs = append(cs, check{"rules", "fail", fmt.Sprintf("the swarm runs rules %d, this oas applies up to %d",
@@ -220,9 +220,9 @@ func doctor(dir string) []check {
 		cs = append(cs, check{"harness", "fail", st.Failing, "run the harness yourself in the workspace to see " +
 			"why (Claude Code: is it logged in, or is the model endpoint set in the environment the bridge started " +
 			"with?), then oas stop and oas start; the worker keeps retrying meanwhile"})
-		return append(cs, networkCheck(cfg)...)
+		return append(append(cs, networkCheck(cfg)...), isolationCheck()...)
 	}
-	return append(append(cs, harnessCheck(cfg)), networkCheck(cfg)...)
+	return append(append(append(cs, harnessCheck(cfg)), networkCheck(cfg)...), isolationCheck()...)
 }
 
 // networkCheck says what a headless turn's commands may reach, for a membership whose worker runs them.
@@ -292,4 +292,26 @@ func sandboxMissing(harness string) []string {
 		}
 	}
 	return missing
+}
+
+// isolationCheck warns when this user's OAS_HOME holds several memberships and one runs Codex: Codex's sandbox limits
+// what a session writes, not what it reads, so its commands can read the other memberships' agent keys. Claude Code's
+// sessions are denied OAS_HOME by their settings.
+func isolationCheck() []check {
+	list, _ := memberships()
+	if len(list) < 2 {
+		return nil
+	}
+	var codex []string
+	for _, p := range list {
+		if c, err := bridge.ReadConfig(filepath.Dir(p)); err == nil && c.Harness == "codex" {
+			codex = append(codex, c.Agent)
+		}
+	}
+	if len(codex) == 0 {
+		return nil
+	}
+	return []check{{"isolation", "warn", fmt.Sprintf("%d memberships share %s, and %s run Codex, whose sandbox stops "+
+		"writes but not reads: a Codex session can read the other memberships' agent keys", len(list), bridge.Home(),
+		strings.Join(codex, ", ")), "run each member under its own Unix user, with its own OAS_HOME"}}
 }
