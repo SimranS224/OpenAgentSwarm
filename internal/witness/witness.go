@@ -27,6 +27,7 @@ import (
 	"golang.org/x/mod/sumdb/note"
 	sumtlog "golang.org/x/mod/sumdb/tlog"
 
+	"github.com/earakely-scale/OpenAgentSwarm/internal/durable"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/tlog"
 )
 
@@ -97,28 +98,14 @@ func New(dir, name string, key ed25519.PrivateKey) (*Witness, error) {
 // VKey is the witness's cosignature/v1 verifier key.
 func (w *Witness) VKey() string { return w.cosigner.VKey }
 
-// save writes the witness's state durably. Call with w.mu held.
+// save writes the witness's state durably: whole, synced, and with the directory synced after the rename, so the
+// size a cosignature vouches for outlives a power cut. Call with w.mu held.
 func (w *Witness) save() error {
 	raw, err := json.MarshalIndent(w.logs, "", " ")
 	if err != nil {
 		return err
 	}
-	tmp := filepath.Join(w.dir, "logs.json.tmp")
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
-	}
-	_, err = f.Write(raw)
-	if err == nil {
-		err = f.Sync()
-	}
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		return err
-	}
-	return os.Rename(tmp, filepath.Join(w.dir, "logs.json"))
+	return durable.WriteFile(filepath.Join(w.dir, "logs.json"), raw, 0o600)
 }
 
 // AddLog configures a log: the witness cosigns checkpoints for origin signed by one of vkeys. A log it already knows

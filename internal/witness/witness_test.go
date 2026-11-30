@@ -315,3 +315,42 @@ func TestInfo(t *testing.T) {
 		t.Fatalf("%+v", in)
 	}
 }
+
+// A witness must have recorded a size before it cosigns it: one that cosigned and then, restarted, forgot would
+// cosign a fork of what it vouched for. A write that fails returns no cosignature and keeps the size recorded before,
+// in memory and on disk, and a witness won't start without the state it can't read.
+func TestWitnessCosignsOnlyWhatItRecorded(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root writes through the read-only folder this test uses to fail a write")
+	}
+	dir := t.TempDir()
+	w, _ := newWitness(t, dir)
+	l := newTestLog(t, "log.example", "log.example/s/one/0")
+	if err := w.AddLog(l.origin, l.signer.VKey); err != nil {
+		t.Fatal(err)
+	}
+	l.grow(2)
+	if _, err := w.Add(context.Background(), l.request(0)); err != nil {
+		t.Fatal(err)
+	}
+	l.grow(3)
+	os.Chmod(dir, 0o500)
+	out, err := w.Add(context.Background(), l.request(2))
+	os.Chmod(dir, 0o700)
+	if err == nil || out != nil {
+		t.Fatal("the witness cosigned a checkpoint it couldn't record")
+	}
+	restarted, _ := newWitness(t, dir)
+	for _, x := range []*Witness{w, restarted} {
+		if got := x.logs[l.origin].Size; got != 2 {
+			t.Fatalf("the witness holds size %d, want the 2 it recorded", got)
+		}
+	}
+	torn := []byte(`{"log.example/s/one/0": {"size": 2, "ro`)
+	if err := os.WriteFile(filepath.Join(dir, "logs.json"), torn, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New(dir, "witness.example/w1", proto.NewKey()); err == nil {
+		t.Fatal("a witness started without the state it can't read")
+	}
+}
