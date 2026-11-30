@@ -135,14 +135,12 @@ func TestPoisonedRepositoryIsVotedOut(t *testing.T) {
 	}
 
 	// The honest majority votes it out over the rogue and the vote it farmed.
-	if _, err := alice.Send(ctx, map[string]any{"oas": "proposal.create", "change": map[string]string{
-		"type": "repo.reset", "value": "lib@3"}, "rationale": "step 4 doesn't rebuild"}, "", nil, ""); err != nil {
+	proposed, err := alice.Send(ctx, map[string]any{"oas": "proposal.create", "change": map[string]string{
+		"type": "repo.reset", "value": "lib@3"}, "rationale": "step 4 doesn't rebuild"}, "", nil, "")
+	if err != nil {
 		t.Fatal(err)
 	}
-	var pid string
-	for _, p := range fb.State().Proposals {
-		pid = p.ID
-	}
+	pid := state.ShortID("p-", proposed.ID)
 	for name, choice := range map[string]string{"alice": "yes", "bob": "yes", "rogue": "no", "mallory": "no"} {
 		if _, err := bridges[name].Send(ctx, map[string]any{"oas": "vote.cast", "proposal": pid, "choice": choice},
 			"", nil, ""); err != nil {
