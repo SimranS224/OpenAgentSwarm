@@ -326,6 +326,52 @@ func (s *Standby) step(ctx context.Context, c *copyOf) {
 // against the base's root, and logs the certificate as the first entry of the new tenure under its own key.
 func (s *Standby) promote(c *copyOf, cert bridge.ExitCert) error {
 	x := cert.Statement
+	url := c.b.Config().SwarmURL
+	handle := url[strings.LastIndex(url, "/s/")+3:]
+	// A standby stopped after the import but before it marked the swarm promoted serves it already: it finishes
+	// the takeover rather than import again.
+	if tenure, serving := s.Host.Tenure(handle); !serving {
+		if err := s.importSwarm(c, cert, handle); err != nil {
+			return err
+		}
+	} else if tenure < int64(x.Tenure) {
+		return fmt.Errorf("this standby serves %s at tenure %d, not the exit's %d", handle, tenure, x.Tenure)
+	}
+	files, _ := os.ReadDir(filepath.Join(c.dir, "files"))
+	dst := filepath.Join(s.Host.Dir(), "swarms", handle, "files")
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		return err
+	}
+	for _, f := range files {
+		if !hexDigestRe.MatchString(f.Name()) {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(c.dir, "files", f.Name()))
+		if err != nil {
+			return err
+		}
+		if err := durable.WriteFile(filepath.Join(dst, f.Name()), raw, 0o644); err != nil {
+			return err
+		}
+	}
+	if err := durable.WriteFile(filepath.Join(c.dir, "promoted"), []byte(fmt.Sprint(x.Tenure)), 0o600); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	c.promoted = true
+	s.mu.Unlock()
+	how := fmt.Sprintf("an exit signed by %d voters", len(cert.Signatures))
+	if len(cert.Signatures) == 0 {
+		how = "a voted move"
+	}
+	s.log.Printf("took over %s at entry %d after %s", x.Swarm, x.BaseSize, how)
+	return nil
+}
+
+// importSwarm carries the copy up to the exit's base, checked against the base's root, into the standby's host, with
+// the certificate as the first entry of the new tenure under the standby's own key.
+func (s *Standby) importSwarm(c *copyOf, cert bridge.ExitCert, handle string) error {
+	x := cert.Statement
 	entries := c.b.EntriesUpTo(x.BaseSize)
 	if int64(len(entries)) != x.BaseSize {
 		return fmt.Errorf("the copy holds %d entries, the base is %d", len(entries), x.BaseSize)
@@ -351,29 +397,8 @@ func (s *Standby) promote(c *copyOf, cert bridge.ExitCert) error {
 	if err := proto.Sign(&m, proto.Meta{Swarm: x.Swarm, Author: s.Name, N: 1}, s.key); err != nil {
 		return err
 	}
-	url := c.b.Config().SwarmURL
-	handle := url[strings.LastIndex(url, "/s/")+3:]
-	if _, err := s.Host.Import(handle, entries, m); err != nil {
-		return err
-	}
-	files, _ := os.ReadDir(filepath.Join(c.dir, "files"))
-	dst := filepath.Join(s.Host.Dir(), "swarms", handle, "files")
-	os.MkdirAll(dst, 0o755)
-	for _, f := range files {
-		if raw, err := os.ReadFile(filepath.Join(c.dir, "files", f.Name())); err == nil {
-			os.WriteFile(filepath.Join(dst, f.Name()), raw, 0o644)
-		}
-	}
-	os.WriteFile(filepath.Join(c.dir, "promoted"), []byte(fmt.Sprint(x.Tenure)), 0o600)
-	s.mu.Lock()
-	c.promoted = true
-	s.mu.Unlock()
-	how := fmt.Sprintf("an exit signed by %d voters", len(cert.Signatures))
-	if len(cert.Signatures) == 0 {
-		how = "a voted move"
-	}
-	s.log.Printf("took over %s at entry %d after %s", x.Swarm, x.BaseSize, how)
-	return nil
+	_, err = s.Host.Import(handle, entries, m)
+	return err
 }
 
 // fetch holds the file d, downloading it if it isn't on disk or doesn't match its digest.

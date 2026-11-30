@@ -111,8 +111,8 @@ func New(cfg Config) (*Host, error) {
 	h := &Host{cfg: cfg, signer: signer, drand: drand.New(cfg.DrandURL), swarms: map[string]*Swarm{}}
 	entries, _ := os.ReadDir(filepath.Join(cfg.Dir, "swarms"))
 	for _, e := range entries {
-		if !e.IsDir() {
-			continue
+		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+			continue // a swarm Import was building when the host stopped; it starts over
 		}
 		s, err := h.load(e.Name())
 		if err != nil {
@@ -171,7 +171,8 @@ func (h *Host) load(handle string) (*Swarm, error) {
 
 // Import takes over a swarm after an exit: it carries the entries up to the exit's base unchanged, so log positions
 // and claims continue, and appends the exit certificate, which the rules check, as the first entry of its tenure.
-// The caller has checked the entries against a final checkpoint.
+// The caller has checked the entries against a final checkpoint. The swarm is built in a folder of its own and moved
+// into place whole, so a host stopped partway never comes back serving part of the log without the certificate.
 func (h *Host) Import(handle string, entries []Entry, exit proto.Message) (*Swarm, error) {
 	if !handleRe.MatchString(handle) {
 		return nil, fmt.Errorf("bad handle %q", handle)
@@ -181,35 +182,37 @@ func (h *Host) Import(handle string, entries []Entry, exit proto.Message) (*Swar
 	if _, taken := h.swarms[handle]; taken {
 		return nil, fmt.Errorf("this host already serves %q", handle)
 	}
-	dir := filepath.Join(h.cfg.Dir, "swarms", handle)
-	os.RemoveAll(dir)
-	if err := os.MkdirAll(filepath.Join(dir, "msgs"), 0o755); err != nil {
+	swarms := filepath.Join(h.cfg.Dir, "swarms")
+	dir, stage := filepath.Join(swarms, handle), filepath.Join(swarms, ".import-"+handle)
+	os.RemoveAll(stage)
+	if err := os.MkdirAll(filepath.Join(stage, "msgs"), 0o755); err != nil {
 		return nil, err
 	}
-	l, err := tlog.Open(filepath.Join(dir, "log"))
+	l, err := tlog.Open(filepath.Join(stage, "log"))
 	if err != nil {
 		return nil, err
 	}
-	s := &Swarm{Handle: handle, dir: dir, log: l, st: state.New(), subs: map[chan int64]bool{},
+	s := &Swarm{Handle: handle, dir: stage, log: l, st: state.New(), subs: map[chan int64]bool{},
 		rate: map[string][]time.Time{}, cosigned: map[int64][]byte{}, h: h}
+	fail := func(err error) (*Swarm, error) {
+		l.Close()
+		os.RemoveAll(stage)
+		return nil, err
+	}
 	for i, e := range entries {
 		leaf := tlog.LeafFor(e.Message)
 		if e.Index != int64(i) || "sha256:"+hex.EncodeToString(leaf) != e.ID {
-			os.RemoveAll(dir)
-			return nil, fmt.Errorf("entry %d doesn't match its id", i)
+			return fail(fmt.Errorf("entry %d doesn't match its id", i))
 		}
 		var m proto.Message
 		if err := json.Unmarshal(e.Message, &m); err != nil {
-			os.RemoveAll(dir)
-			return nil, err
+			return fail(err)
 		}
 		if err := s.writeMsg(leaf, e.Message); err != nil {
-			os.RemoveAll(dir)
-			return nil, err
+			return fail(err)
 		}
 		if _, err := l.Append(leaf); err != nil {
-			os.RemoveAll(dir)
-			return nil, err
+			return fail(err)
 		}
 		s.st.Apply(int64(i), e.ID, m)
 		s.msgs, s.ids = append(s.msgs, e.Message), append(s.ids, e.ID)
@@ -219,11 +222,28 @@ func (h *Host) Import(handle string, entries []Entry, exit proto.Message) (*Swar
 	_, _, err = s.appendLocked(exit)
 	s.mu.Unlock()
 	if err != nil {
-		os.RemoveAll(dir)
-		return nil, fmt.Errorf("the exit certificate: %w", err)
+		return fail(fmt.Errorf("the exit certificate: %w", err))
 	}
+	// A folder under the name holds no swarm this host serves (New skipped it): the imported log replaces it.
+	os.RemoveAll(dir)
+	if err := os.Rename(stage, dir); err != nil {
+		return fail(err)
+	}
+	if err := durable.SyncDir(swarms); err != nil {
+		return nil, err
+	}
+	s.dir = dir
 	h.swarms[handle] = s
 	return s, nil
+}
+
+// Tenure is the tenure of the swarm this host serves under handle, and whether it serves one.
+func (h *Host) Tenure(handle string) (int64, bool) {
+	s := h.swarm(handle)
+	if s == nil {
+		return 0, false
+	}
+	return s.tenure.Load(), true
 }
 
 func (h *Host) swarm(handle string) *Swarm {

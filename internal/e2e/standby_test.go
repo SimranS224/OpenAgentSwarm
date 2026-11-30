@@ -88,10 +88,15 @@ func startStandby(t *testing.T, ctx context.Context, name, drandURL string) (*st
 
 func startStandbyWitnessed(t *testing.T, ctx context.Context, name, drandURL, witnessURL, witnessVKey string) (
 	*standby.Standby, string, context.CancelFunc) {
+	return startStandbyIn(t, ctx, t.TempDir(), name, drandURL, witnessURL, witnessVKey)
+}
+
+func startStandbyIn(t *testing.T, ctx context.Context, dir, name, drandURL, witnessURL, witnessVKey string) (
+	*standby.Standby, string, context.CancelFunc) {
 	l := &lazy{h: http.NotFoundHandler()}
 	srv := httptest.NewServer(l)
 	sctx, stop := context.WithCancel(ctx)
-	s, err := standby.OpenWitnessed(t.TempDir(), name, srv.URL, drandURL, 200*time.Millisecond, witnessURL, witnessVKey)
+	s, err := standby.OpenWitnessed(dir, name, srv.URL, drandURL, 200*time.Millisecond, witnessURL, witnessVKey)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -10,6 +10,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -306,6 +308,32 @@ func TestHostMoveByVote(t *testing.T) {
 		t.Fatalf("submitting on the new host: %v", err)
 	}
 	waitTask(t, fb, task, "submitted")
+
+	// Stopped after the import but before it marked the swarm promoted, with an import of another swarm half built,
+	// the standby comes back serving the swarm and finishes the takeover. It used to try the import again, which
+	// failed on the swarm it already served, every second, forever.
+	stopA()
+	promoted := filepath.Join(sa.Dir, "swarms", id, "promoted")
+	if err := os.Remove(promoted); err != nil {
+		t.Fatal(err)
+	}
+	stray := filepath.Join(sa.Dir, "host", "swarms", ".import-other", "log")
+	os.MkdirAll(stray, 0o755)
+	os.WriteFile(filepath.Join(stray, "leaves"), []byte("a torn leaf"), 0o644)
+	again, _, stopAgain := startStandbyIn(t, ctx, sa.Dir, "standby-a", drandURL, "", "")
+	defer stopAgain()
+	for i := 0; i < 200; i++ {
+		if _, err := os.Stat(promoted); err == nil {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if _, err := os.Stat(promoted); err != nil {
+		t.Fatal("the restarted standby never finished the takeover")
+	}
+	if tenure, ok := again.Host.Tenure("integrity"); !ok || tenure != 1 {
+		t.Fatalf("the restarted standby serves the swarm at tenure %d (%v), want 1", tenure, ok)
+	}
 }
 
 // TestBridgesRefuseAConflictingCertificate puts a complete rival certificate in the relay while an exit is under way:
