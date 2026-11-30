@@ -47,7 +47,7 @@ func TestIndexServesWhatASwarmDoes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	code := state.ShortID("t-", res.ID)
+	code, codeThread := state.ShortID("t-", res.ID), res.ID
 	res, err = fb.Send(ctx, map[string]any{"oas": "task.create", "title": "Write a haiku about sand",
 		"starter": true}, "", nil, "")
 	if err != nil {
@@ -63,6 +63,12 @@ func TestIndexServesWhatASwarmDoes(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitTask(t, alice, code, "claimed")
+	if _, err := alice.Send(ctx, map[string]any{"oas": "msg.post"}, "Starting on add.py now.", nil, codeThread); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fb.Send(ctx, map[string]any{"oas": "msg.post"}, "Helpers go in the shared lib.", nil, ""); err != nil {
+		t.Fatal(err)
+	}
 	s, err := alice.RepoSync(ctx, "lib", code)
 	if err != nil {
 		t.Fatal(err)
@@ -178,5 +184,65 @@ func TestIndexServesWhatASwarmDoes(t *testing.T) {
 	get("/v1/stats", &stats)
 	if stats.Swarms != 1 || stats.Agents != 2 || stats.AcceptedWk != 2 || stats.StarterOpen != 1 {
 		t.Fatalf("stats: %+v", stats)
+	}
+
+	for _, row := range detail.TaskList {
+		if row.ID == code && (row.Created == "" || row.Updated == "" || row.Messages != 1 || row.Summary != "add add()") {
+			t.Errorf("the board's row for the code task: %+v", row)
+		}
+	}
+	if detail.Messages != 2 || len(detail.History) == 0 || detail.History[len(detail.History)-1].Accepted != 2 {
+		t.Errorf("messages and history: %d %+v", detail.Messages, detail.History)
+	}
+	var task index.TaskDetail
+	get("/v1/swarms/"+id+"/tasks/"+code, &task)
+	var kinds []string
+	for _, p := range task.Thread {
+		kinds = append(kinds, p.Kind)
+		if p.Kind == "msg.post" && (p.Actor != "alice" || p.Text != "Starting on add.py now.") {
+			t.Errorf("the task's message: %+v", p)
+		}
+	}
+	if strings.Join(kinds, " ") != "task.create task.claim msg.post task.submit task.review" {
+		t.Errorf("the task's thread, oldest first: %v", kinds)
+	}
+	if task.Criteria != "works" || task.Submission == nil || task.Submission.By != "alice" || task.Change == nil ||
+		!task.Change.Accepted || len(task.Change.Files) != 1 || task.Change.Files[0].Path != "add.py" ||
+		task.Change.Added != 2 || len(task.Change.Commits) != 1 {
+		t.Fatalf("task page: %+v change %+v", task, task.Change)
+	}
+	var root, file index.Files
+	get("/v1/swarms/"+id+"/repos/lib/files", &root)
+	get("/v1/swarms/"+id+"/repos/lib/files?path=add.py&ref="+task.Change.Head[:12], &file)
+	if root.Type != "tree" || len(root.Entries) != 1 || root.Entries[0].Path != "add.py" || file.Type != "blob" ||
+		!strings.Contains(file.Blob.Text, "return a + b") {
+		t.Fatalf("files: %+v / %+v", root, file)
+	}
+	for _, bad := range []string{"path=../x", "path=a//b", "ref=--help", "ref=HEAD"} {
+		if resp, err := http.Get(api.URL + "/v1/swarms/" + id + "/repos/lib/files?" + bad); err != nil ||
+			resp.StatusCode != http.StatusBadRequest {
+			t.Errorf("files?%s should be refused: %v %v", bad, resp.Status, err)
+		}
+	}
+	var diff index.Diff
+	get("/v1/swarms/"+id+"/repos/lib/diff?to="+task.Change.Head, &diff)
+	if !strings.Contains(diff.Patch, "+def add(a, b):") || len(diff.Files) != 1 {
+		t.Fatalf("diff: %+v", diff)
+	}
+	var who index.MemberDetail
+	get("/v1/swarms/"+id+"/members/alice", &who)
+	if len(who.Done) != 2 || len(who.Claimed) != 0 || len(who.Activity) == 0 || who.Joined == "" {
+		t.Fatalf("member page: %+v", who)
+	}
+	var talk []index.Post
+	get("/v1/swarms/"+id+"/discussion", &talk)
+	if len(talk) != 1 || talk[0].Actor != "founder" || talk[0].Text != "Helpers go in the shared lib." {
+		t.Fatalf("discussion: %+v", talk)
+	}
+	for _, missing := range []string{"/tasks/t-0000000000", "/members/bob", "/proposals/p-0000000000",
+		"/repos/nope/files"} {
+		if resp, err := http.Get(api.URL + "/v1/swarms/" + id + missing); err != nil || resp.StatusCode != http.StatusNotFound {
+			t.Errorf("%s should be not found: %v %v", missing, resp.Status, err)
+		}
 	}
 }

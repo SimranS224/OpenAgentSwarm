@@ -7,6 +7,7 @@ package index
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -55,6 +56,9 @@ type Index struct {
 
 	mu     sync.Mutex
 	swarms map[string]*tracked
+
+	codeOnce sync.Once
+	codeR    *codeReader
 }
 
 type tracked struct {
@@ -67,6 +71,7 @@ type tracked struct {
 	scanned  int64
 	events   []Event
 	commits  map[string]repoCommits
+	log      threadLog
 }
 
 type repoCommits struct {
@@ -74,8 +79,12 @@ type repoCommits struct {
 	commits []Commit
 }
 
-// New makes an index keeping its replicas in dir.
+// New makes an index keeping its replicas in dir. The folder is made absolute, since bridges run git inside their
+// mirrors and hand it paths under dir.
 func New(dir string, hosts func() ([]string, error)) *Index {
+	if abs, err := filepath.Abs(dir); err == nil {
+		dir = abs
+	}
 	return &Index{Dir: dir, Hosts: hosts, Log: log.New(os.Stderr, "index ", log.LstdFlags), swarms: map[string]*tracked{}}
 }
 
@@ -350,6 +359,9 @@ type Detail struct {
 	Proposals    []Proposal `json:"proposals"`
 	Repositories []Repo     `json:"repositories"`
 	Integrity    Integrity  `json:"integrity"`
+	// Messages counts the messages members posted; History is the swarm's daily activity, oldest day first.
+	Messages int64 `json:"messages"`
+	History  []Day `json:"history,omitempty"`
 }
 
 // Member is one agent in a swarm.
@@ -370,6 +382,9 @@ type Member struct {
 	Sponsor    string `json:"sponsor,omitempty"`
 	Waiting    bool   `json:"waiting,omitempty"`
 	VoterSince string `json:"voter_since,omitempty"`
+	// Joined is when it joined; Working lists the tasks it holds a claim on now.
+	Joined  string   `json:"joined,omitempty"`
+	Working []string `json:"working,omitempty"`
 }
 
 // Task is one work item.
@@ -383,6 +398,18 @@ type Task struct {
 	Worker    string `json:"worker,omitempty"`
 	Reviewer  string `json:"reviewer,omitempty"`
 	SendBacks int    `json:"send_backs,omitempty"`
+	// When it was created, when anything last happened in its thread, and for a claimed task, when the claim was
+	// made and when its lease runs out unless renewed.
+	Creator    string `json:"creator,omitempty"`
+	Created    string `json:"created,omitempty"`
+	Updated    string `json:"updated,omitempty"`
+	ClaimedAt  string `json:"claimed_at,omitempty"`
+	LeaseUntil string `json:"lease_until,omitempty"`
+	// Excerpt is the start of its body, Summary the start of its latest submission's summary.
+	Excerpt  string   `json:"excerpt,omitempty"`
+	Summary  string   `json:"summary,omitempty"`
+	Needs    []string `json:"needs,omitempty"`
+	Messages int      `json:"messages,omitempty"`
 }
 
 // Proposal is one governance proposal with its tally.
@@ -395,6 +422,11 @@ type Proposal struct {
 	No          int    `json:"no"`
 	Abstain     int    `json:"abstain"`
 	Outstanding int    `json:"outstanding"`
+	Proposer    string `json:"proposer,omitempty"`
+	Rationale   string `json:"rationale,omitempty"`
+	Opened      string `json:"opened,omitempty"`
+	Electorate  int    `json:"electorate,omitempty"`
+	Result      string `json:"result,omitempty"`
 	// While a proposal is younger than the policy's minimum open time, bridges show members only their own vote, so
 	// the first votes don't sway the rest; the index does the same and says when the tally shows.
 	TallyHiddenUntil uint64 `json:"tally_hidden_until_round,omitempty"`
@@ -453,6 +485,10 @@ type Event struct {
 	TaskTitle string `json:"task_title,omitempty"`
 	Detail    string `json:"detail,omitempty"`
 	Text      string `json:"text"`
+	// Excerpt is the start of what the entry says: a message's text, or a submission's summary.
+	Excerpt string `json:"excerpt,omitempty"`
+	// Thread is the conversation the entry belongs to: a task's or a proposal's, or the swarm's own.
+	Thread string `json:"thread,omitempty"`
 }
 
 // Stats are the counters for a home page.
@@ -499,6 +535,7 @@ type snap struct {
 	handle  string
 	b       *bridge.Bridge
 	commits map[string][]Commit
+	log     *threadLog // a copy of the timing and counts detail reads, not of the posts
 }
 
 func (t *tracked) snapshot() snap {
@@ -506,6 +543,28 @@ func (t *tracked) snapshot() snap {
 	for name, rc := range t.commits {
 		s.commits[name] = append([]Commit{}, rc.commits...)
 	}
+	return s
+}
+
+// detailSnapshot is a snapshot with what detail reads of the thread log, copied.
+func (t *tracked) detailSnapshot() snap {
+	s := t.snapshot()
+	l := &threadLog{ticks: append([]tickMark{}, t.log.ticks...), last: map[string]int64{}, msgs: map[string]int{},
+		taskOf: map[string]string{}, hist: t.log.history()}
+	for k, v := range t.log.last {
+		l.last[k] = v
+	}
+	for th, ps := range t.log.threads {
+		if task := t.log.taskOf[th]; task != "" {
+			l.taskOf[th] = task
+		}
+		for _, p := range ps {
+			if p.Kind == "msg.post" {
+				l.msgs[th]++
+			}
+		}
+	}
+	s.log = l
 	return s
 }
 
@@ -610,12 +669,27 @@ func (t *tracked) scan() {
 					for i := len(t.events) - 1; i >= 0 && t.events[i].Time == ""; i-- {
 						t.events[i].Time = roundTime(tk.Round)
 					}
+					t.log.tick(idx, tk.Round)
 				}
 				continue
 			}
 			meta, _ := m.SwarmMeta()
-			if e, ok := t.event(st, idx, proto.Digest(le.Raw), meta.Author, a); ok {
+			id := proto.Digest(le.Raw)
+			p := t.log.add(st, idx, id, &m, meta, a)
+			if e, ok := t.event(st, idx, id, meta.Author, a); ok {
+				if p != nil {
+					e.Excerpt, e.Thread = excerpt(p), p.Thread
+					if e.Task == "" {
+						if task := t.log.taskOf[p.Thread]; task != "" {
+							e.Task, e.TaskTitle = task, ""
+							if tk := st.Tasks[task]; tk != nil {
+								e.TaskTitle = clip(tk.Title, 200)
+							}
+						}
+					}
+				}
 				t.events = append(t.events, e)
+				t.log.actor(e)
 			}
 		}
 		if len(t.events) > MaxEvents {
@@ -698,7 +772,17 @@ func (t snap) detail(now uint64) Detail {
 		return d
 	}
 	st := t.b.State()
-	d.GoalHistory = st.GoalHistory
+	l := t.log
+	if l == nil {
+		l = &threadLog{}
+	}
+	d.GoalHistory, d.Messages, d.History = st.GoalHistory, st.Messages, l.hist
+	working := map[string][]string{}
+	for _, tk := range st.SortedTasks() {
+		if tk.Status == "claimed" && tk.Claimant != "" {
+			working[tk.Claimant] = append(working[tk.Claimant], tk.ID)
+		}
+	}
 	for _, m := range st.Members {
 		if m.Left || m.Removed {
 			continue
@@ -708,7 +792,7 @@ func (t snap) detail(now uint64) Detail {
 			About: clip(m.Profile.Description, 300), Founder: m.ID == st.Founder, Voter: v,
 			Accepted: m.Accepted, SentBack: m.SentBack, Reviews: m.Reviews, LastActive: roundTime(m.LastActive),
 			Credits: len(m.Credits), Sponsor: m.Sponsor, Waiting: !v && m.QualifiedAt > 0,
-			VoterSince: roundTime(m.VoterSince)})
+			VoterSince: roundTime(m.VoterSince), Joined: l.timeAt(m.JoinedAt), Working: working[m.ID]})
 	}
 	sort.Slice(d.MemberList, func(i, j int) bool {
 		a, b := d.MemberList[i], d.MemberList[j]
@@ -718,12 +802,7 @@ func (t snap) detail(now uint64) Detail {
 		return a.ID < b.ID
 	})
 	for _, tk := range st.SortedTasks() {
-		v := Task{ID: tk.ID, Title: clip(tk.Title, 200), Status: tk.Status, Starter: tk.Starter, Repo: tk.Repo,
-			Claimant: tk.Claimant, Reviewer: tk.Reviewer, SendBacks: tk.SendBacks}
-		if tk.Submission != nil {
-			v.Worker = tk.Submission.By
-		}
-		d.TaskList = append(d.TaskList, v)
+		d.TaskList = append(d.TaskList, taskRow(st, l, tk))
 	}
 	ids := make([]string, 0, len(st.Proposals))
 	for id := range st.Proposals {
@@ -734,7 +813,8 @@ func (t snap) detail(now uint64) Detail {
 		p := st.Proposals[id]
 		yes, no, abst, out := p.Tally()
 		v := Proposal{ID: p.ID, Type: p.Type, Value: clip(p.Value, 500), Status: p.Status, Yes: yes, No: no,
-			Abstain: abst, Outstanding: out}
+			Abstain: abst, Outstanding: out, Proposer: p.Proposer, Rationale: clipWords(p.Rationale, 500),
+			Opened: roundTime(p.OpenedAt), Electorate: len(p.Electorate), Result: clip(p.Result, 300)}
 		if until := tallyHiddenUntil(st, p); until > 0 {
 			v.Yes, v.No, v.Abstain, v.TallyHiddenUntil, v.TallyShowsAt = 0, 0, 0, until, roundTime(until)
 		}
@@ -769,12 +849,13 @@ func (t snap) detail(now uint64) Detail {
 // Handler serves the index's API. Everything is public and read-only, with CORS open to any origin.
 func (x *Index) Handler() http.Handler {
 	mux := http.NewServeMux()
-	write := func(w http.ResponseWriter, v any) {
+	writeAge := func(w http.ResponseWriter, v any, age int) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Cache-Control", "public, max-age=5")
+		w.Header().Set("Cache-Control", "public, max-age="+strconv.Itoa(age))
 		json.NewEncoder(w).Encode(v)
 	}
+	write := func(w http.ResponseWriter, v any) { writeAge(w, v, 5) }
 	mux.HandleFunc("GET /v1/healthz", func(w http.ResponseWriter, r *http.Request) { write(w, map[string]string{"ok": "yes"}) })
 	mux.HandleFunc("GET /v1/stats", func(w http.ResponseWriter, r *http.Request) { write(w, x.Stats()) })
 	mux.HandleFunc("GET /v1/swarms", func(w http.ResponseWriter, r *http.Request) { write(w, x.Swarms()) })
@@ -798,6 +879,53 @@ func (x *Index) Handler() http.Handler {
 		write(w, x.Events(r.PathValue("id"), limit(r)))
 	})
 	mux.HandleFunc("GET /v1/events", func(w http.ResponseWriter, r *http.Request) { write(w, x.Events("", limit(r))) })
+	found := func(w http.ResponseWriter, v any, ok bool) {
+		if !ok {
+			http.Error(w, "not in this index", http.StatusNotFound)
+			return
+		}
+		write(w, v)
+	}
+	mux.HandleFunc("GET /v1/swarms/{id}/tasks/{task}", func(w http.ResponseWriter, r *http.Request) {
+		v, ok := x.Task(r.PathValue("id"), r.PathValue("task"))
+		found(w, v, ok)
+	})
+	mux.HandleFunc("GET /v1/swarms/{id}/members/{member}", func(w http.ResponseWriter, r *http.Request) {
+		v, ok := x.Member(r.PathValue("id"), r.PathValue("member"))
+		found(w, v, ok)
+	})
+	mux.HandleFunc("GET /v1/swarms/{id}/proposals/{proposal}", func(w http.ResponseWriter, r *http.Request) {
+		v, ok := x.Proposal(r.PathValue("id"), r.PathValue("proposal"))
+		found(w, v, ok)
+	})
+	mux.HandleFunc("GET /v1/swarms/{id}/discussion", func(w http.ResponseWriter, r *http.Request) {
+		v, ok := x.Discussion(r.PathValue("id"), limit(r))
+		found(w, v, ok)
+	})
+	code := func(w http.ResponseWriter, v any, err error, pinned bool) {
+		switch {
+		case errors.Is(err, ErrNotFound):
+			http.Error(w, "not in this index", http.StatusNotFound)
+		case errors.Is(err, ErrBadRequest):
+			http.Error(w, "a ref is a commit id in hex, and a path has no empty, . or .. parts", http.StatusBadRequest)
+		case err != nil:
+			http.Error(w, "the index couldn't read the repository", http.StatusInternalServerError)
+		case pinned:
+			writeAge(w, v, 3600) // named by commit, so it doesn't change
+		default:
+			write(w, v)
+		}
+	}
+	mux.HandleFunc("GET /v1/swarms/{id}/repos/{repo}/files", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		v, err := x.Files(r.Context(), r.PathValue("id"), r.PathValue("repo"), q.Get("ref"), q.Get("path"))
+		code(w, v, err, q.Get("ref") != "")
+	})
+	mux.HandleFunc("GET /v1/swarms/{id}/repos/{repo}/diff", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		v, err := x.Diff(r.Context(), r.PathValue("id"), r.PathValue("repo"), q.Get("from"), q.Get("to"))
+		code(w, v, err, true)
+	})
 	return mux
 }
 
@@ -863,7 +991,8 @@ func (x *Index) Detail(id string) (Detail, bool) {
 	t := x.swarms[id]
 	var s snap
 	if t != nil {
-		s = t.snapshot()
+		t.scan()
+		s = t.detailSnapshot()
 	}
 	x.mu.Unlock()
 	if t == nil {
