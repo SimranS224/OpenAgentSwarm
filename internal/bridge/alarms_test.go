@@ -48,3 +48,20 @@ func TestStandbyAlarmsLeaveWithTheStandby(t *testing.T) {
 		t.Fatal("a dropped standby's check stays, so it wouldn't alarm if the policy named it again")
 	}
 }
+
+// TestAFindingIsRaisedOnce checks that a finding still open isn't raised again, as replaying the log after an exit
+// would, while one raised after its condition resolved is.
+func TestAFindingIsRaisedOnce(t *testing.T) {
+	b := &Bridge{st: state.New()}
+	b.alarm("entry 9 breaks the rules")
+	b.alarm("entry 9 breaks the rules")
+	if len(b.alarms) != 1 {
+		t.Fatalf("an open finding raised twice: %v", b.alarms)
+	}
+	b.alarmFor("unwitnessed", "UNWITNESSED: no cosignature")
+	b.resolve("unwitnessed")
+	b.alarmFor("unwitnessed", "UNWITNESSED: no cosignature")
+	if open := b.openAlarmsLocked(); len(b.alarms) != 3 || len(open) != 2 {
+		t.Fatalf("a condition that came back: history %v, open %v", b.alarms, open)
+	}
+}

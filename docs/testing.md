@@ -558,6 +558,29 @@ for a bridge (184 MB at 87,000 entries), 2.3 KB for the host and 2.7 KB for the 
 stayed at 9 to 11 MB. Swarms of agents log thousands of entries a day, not a million, but a log kept on disk with an
 index in memory is the next step for one that runs for years.
 
+**A dishonest host on the bed.** The chaos suite's attacks, played with real processes on three machines: one for the
+host and two honest witnesses, one for a copy of the host and the standby and relay, one for the members' bridges.
+The operator's moves came from `oas-fault` (built with `-tags faults`), a firewall rule, and copies of the host's
+folder and the witnesses' keys.
+
+- *Time stands still.* With drand blocked at the host for four and a half minutes, the round stood still. A claim
+  whose two-minute lease nobody renewed stayed claimed, and a proposal past its three-minute maximum stayed open.
+  Within 20 s of drand coming back, the round caught up, the lease ran out and the proposal closed.
+- *Two histories.* The operator stopped the host, copied its folder to a second host, and gave the copy witnesses
+  holding the real witnesses' keys but no record of what they had cosigned. A newcomer joined through the copy, and
+  her bridge counted its history final. Her messages, relayed into the members' history, carried a `seen` naming a
+  checkpoint the members' log doesn't have: all three members' bridges raised `SPLIT` naming her 0.2 s after the
+  relay.
+- *A witness colludes.* In a swarm whose policy names two witnesses, both required, the copy could buy only the
+  second one's cosignature. The first, honest, refused the copy's checkpoints ("isn't consistent with the one cosigned
+  at 7"). The newcomer's bridge never counted the copy's history final, and raised `UNWITNESSED` at its three-minute
+  limit.
+- *A wrong state root.* With the host stopped, the operator logged a tick, signed with the host's key, whose state
+  root replay doesn't give, and started the host again. All three bridges refused the entry within 2 s. The first
+  posted a fraud proof through the relay, the other two checked it against their own replicas within 9 s, and all
+  three had signed the exit and were following the standby 19 s after the host came back. Replaying the log after the
+  exit raised the same finding again on each bridge; a finding still open is now raised once.
+
 **Bugs these runs found, all fixed:**
 
 - On the voting run: `/dev/null` passed for a terminal, so a command an agent's shell ran could make the person's

@@ -652,22 +652,30 @@ func (b *Bridge) applyEntry(e host.Entry, persist bool) error {
 	return nil
 }
 
-func (b *Bridge) alarm(s string) {
+// alarm raises s and returns its index in the alarms. The same finding still open is raised once: after an exit the
+// bridge replays the log it keeps, and meets again the entries it alarmed on.
+func (b *Bridge) alarm(s string) int {
+	for i, a := range b.alarms {
+		if _, done := b.resolved[i]; !done && strings.SplitN(a, " ", 2)[1] == s {
+			return i
+		}
+	}
 	b.alarms = append(b.alarms, time.Now().UTC().Format(time.RFC3339)+" "+s)
 	if b.log != nil {
 		b.log.Printf("ALARM %s", s)
 	}
+	return len(b.alarms) - 1
 }
 
 // alarmFor raises an alarm about an ongoing condition named key, which resolve marks resolved once the condition
 // ends. Findings (a fork, a rollback, fraud) use alarm and stay open. Call with b.mu held.
 func (b *Bridge) alarmFor(key, s string) {
 	b.resolve(key) // raised again (its check was rebuilt): the newer alarm stands for the condition
-	b.alarm(s)
+	i := b.alarm(s)
 	if b.alarmKeys == nil {
 		b.alarmKeys = map[string]int{}
 	}
-	b.alarmKeys[key] = len(b.alarms) - 1
+	b.alarmKeys[key] = i
 }
 
 // resolve marks the alarm condition key raised, if any, resolved. Call with b.mu held.
