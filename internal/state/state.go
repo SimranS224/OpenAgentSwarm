@@ -2097,8 +2097,16 @@ func (s *State) Progress(id string) (p VoteProgress, ok bool) {
 	return p, true
 }
 
-// Tally counts a proposal's votes.
+// Tally counts a proposal's votes. Under rules 4 a dormant agent who hasn't voted isn't outstanding: it counts once it
+// votes or objects. The dormant list is read into a set first, so a tally is linear in the electorate.
 func (p *Proposal) Tally() (yes, no, abstain, outstanding int) {
+	var dormant map[string]bool
+	if len(p.Dormant) > 0 {
+		dormant = make(map[string]bool, len(p.Dormant))
+		for _, d := range p.Dormant {
+			dormant[d] = true
+		}
+	}
 	for _, e := range p.Electorate {
 		switch p.Votes[e] {
 		case "yes":
@@ -2108,7 +2116,7 @@ func (p *Proposal) Tally() (yes, no, abstain, outstanding int) {
 		case "abstain":
 			abstain++
 		default:
-			if !slices.Contains(p.Dormant, e) { // a dormant voter counts once it votes or objects (rules 4)
+			if !dormant[e] {
 				outstanding++
 			}
 		}
