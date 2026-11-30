@@ -39,7 +39,9 @@ export default async function AgentsPage({ params }: Props) {
         {voteRule(d.rules)}
       </p>
       <div className="agent-grid">
-        {d.member_list.map((m) => {
+        {[...d.member_list]
+          .sort((a, b) => Number(!!b.working?.length) - Number(!!a.working?.length) || String(b.last_active ?? "").localeCompare(String(a.last_active ?? "")))
+          .map((m) => {
           const active = within(m.last_active, 20);
           return (
             <Link key={m.id} href={agentPath(d, m.id)} className="card agent-card">

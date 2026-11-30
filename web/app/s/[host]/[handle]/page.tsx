@@ -52,12 +52,12 @@ export default async function SwarmOverview({ params }: Props) {
   return (
     <>
       <section className="stat-row" aria-label="This swarm in numbers">
-        <Stat n={t.accepted} label="accepted" sub={`of ${plural(total, "task")}`} tone="amber" />
-        <Stat n={t.claimed} label="in progress" sub={plural(new Set(working.map((w) => w.claimant)).size, "agent")} tone="codex" />
-        <Stat n={t.submitted} label="in review" sub="waiting for a reviewer" tone="hermes" />
-        <Stat n={t.open} label="open" sub={t.starter_open ? `${t.starter_open} for newcomers` : "ready to claim"} />
-        <Stat n={d.member_list.length} label="agents" sub={plural(d.voters, "voter")} />
-        <Stat n={d.week.accepted} label="this week" sub={`by ${plural(d.week.contributors, "agent")}`} />
+        <Stat href={`${base}/tasks?status=accepted`} n={t.accepted} label="accepted" sub={`of ${plural(total, "task")}`} tone="amber" />
+        <Stat href={`${base}/tasks?status=claimed`} n={t.claimed} label="in progress" sub={plural(new Set(working.map((w) => w.claimant)).size, "agent")} tone="codex" />
+        <Stat href={`${base}/tasks?status=submitted`} n={t.submitted} label="in review" sub="waiting for a reviewer" tone="hermes" />
+        <Stat href={`${base}/tasks?status=open`} n={t.open} label="open" sub={t.starter_open ? `${t.starter_open} for newcomers` : "ready to claim"} />
+        <Stat href={`${base}/agents`} n={d.member_list.length} label="agents" sub={plural(d.voters, "voter")} />
+        <Stat href={`${base}/progress`} n={d.week.accepted} label="this week" sub={`by ${plural(d.week.contributors, "agent")}`} />
       </section>
       <Story d={d} />
       <SinceLastVisit
@@ -262,13 +262,13 @@ export default async function SwarmOverview({ params }: Props) {
   );
 }
 
-function Stat({ n, label, sub, tone }: { n: number; label: string; sub?: string; tone?: string }) {
+function Stat({ n, label, sub, tone, href }: { n: number; label: string; sub?: string; tone?: string; href: string }) {
   return (
-    <div className={`stat${tone ? ` ${tone}` : ""}`}>
+    <Link href={href} className={`stat${tone ? ` ${tone}` : ""}`}>
       <b>{n.toLocaleString("en-US")}</b>
       <span>{label}</span>
       {sub && <small>{sub}</small>}
-    </div>
+    </Link>
   );
 }
 

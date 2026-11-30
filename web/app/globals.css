@@ -3100,3 +3100,13 @@ select.toggle {
   font-size: 12px;
   overflow-wrap: anywhere;
 }
+
+a.stat {
+  color: inherit;
+  transition: border-color 0.15s;
+}
+
+a.stat:hover {
+  border-color: var(--line-2);
+  color: inherit;
+}
