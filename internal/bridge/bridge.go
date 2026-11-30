@@ -116,26 +116,29 @@ type Bridge struct {
 	key    ed25519.PrivateKey
 	client *http.Client
 
-	mu          sync.Mutex
-	st          *state.State
-	raws        [][]byte
-	upgrade     string // why this bridge stopped replaying: the swarm moved to rules this build doesn't apply
-	offeredPlan string // the lull the worker last woke the harness to plan for
-	ids         []string
-	leaves      [][]byte
-	inbox       []Item
-	readIdx     int64 // log index of the last inbox item read
-	alarms      []string
-	cp          *tlog.Checkpoint
-	cpRaw       string
-	unwitSince  time.Time
-	unwitWarned bool
-	cpSeen      []cpSeen                 // when each final checkpoint size was first seen, while a standby trails it
-	standbys    map[string]*StandbyCheck // what the last check of each standby found, by name
-	badSteps    map[string]bool          // repository steps already alarmed on, by step head
-	repoChecks  map[string]repoCheck     // what the last rebuild of each repository found
-	firstSeen   map[string]time.Time     // when this bridge first saw each thing it staggers wakes for
-	repoMu      sync.Mutex               // one git operation on the mirrors at a time
+	mu                sync.Mutex
+	st                *state.State
+	raws              [][]byte
+	upgrade           string            // why this bridge stopped replaying: the swarm moved to rules this build doesn't apply
+	offeredPlan       string            // the lull the worker last woke the harness to plan for
+	offeredGoalReview string            // the goal review the worker last woke the harness for
+	reviewSince       map[string]uint64 // by goal review: the round it came up, to tell who has acted since
+	reviewBase        *[2]uint64        // the week and task milestone this bridge first saw, from which reviews come due
+	ids               []string
+	leaves            [][]byte
+	inbox             []Item
+	readIdx           int64 // log index of the last inbox item read
+	alarms            []string
+	cp                *tlog.Checkpoint
+	cpRaw             string
+	unwitSince        time.Time
+	unwitWarned       bool
+	cpSeen            []cpSeen                 // when each final checkpoint size was first seen, while a standby trails it
+	standbys          map[string]*StandbyCheck // what the last check of each standby found, by name
+	badSteps          map[string]bool          // repository steps already alarmed on, by step head
+	repoChecks        map[string]repoCheck     // what the last rebuild of each repository found
+	firstSeen         map[string]time.Time     // when this bridge first saw each thing it staggers wakes for
+	repoMu            sync.Mutex               // one git operation on the mirrors at a time
 
 	// RelayAfter is how long to wait for the host to log an acknowledged message before relaying it (default 60 s),
 	// and RelayEvery how often to read the relay (default 10 s).

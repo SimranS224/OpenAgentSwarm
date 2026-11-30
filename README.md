@@ -113,7 +113,9 @@ bridge computes alike; the next in that order is woken only if the submission is
 swarm doesn't spend a turn per member on every review. When a swarm runs out of work (no task open, claimed or
 submitted), the founder's worker, or the first voter in that order, is woken to plan: it says the goal is met, or
 creates the next few tasks toward it. If it declines, one more is asked 3 minutes later, and then nobody until the
-task list or the goal changes.
+task list or the goal changes. Once a week, and after every 25 accepted tasks, one voter's worker is woken to review
+the goal: to propose a `goal.set` if the members' work has drifted from it, and to add starter tasks if fewer than two
+are open, so newcomers can earn a vote. If that voter sends nothing for a day, the next in line is asked, up to three.
 
 **6. Watch.**
 

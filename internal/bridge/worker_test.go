@@ -378,3 +378,55 @@ func TestVotesThePersonDecidesDontWakeTheAgent(t *testing.T) {
 		t.Fatalf("the policy wasn't saved: %v", cfg.VotePolicy)
 	}
 }
+
+// TestGoalReviewRotates checks the goal review: nothing at the start; once a week passes, one voter is woken; the next
+// only a day later and only if the first has sent nothing since; nobody past GoalReviewFirst.
+func TestGoalReviewRotates(t *testing.T) {
+	st, task := reviewSwarm(5)
+	task.Status = "accepted"
+	// An open starter task: no lull to plan for, and voters aren't offered it.
+	st.Tasks["t-open"] = &state.Task{ID: "t-open", Status: "open", Starter: true, Creator: "founder"}
+	st.Round = 10 * state.WeekRounds
+	for _, id := range []string{"a1", "a2", "a3", "a4"} {
+		st.Members[id].Voter = true
+	}
+	ids := []string{"a1", "a2", "a3", "a4"}
+	bridges := map[string]*Bridge{}
+	for _, id := range ids {
+		bridges[id] = &Bridge{Dir: t.TempDir(), st: st, cfg: Config{Agent: id}}
+	}
+	reviewing := func() []string {
+		var out []string
+		for _, id := range ids {
+			if ok, why, _ := bridges[id].actionable(); ok && strings.HasPrefix(why, "review the goal") {
+				out = append(out, id)
+			}
+		}
+		return out
+	}
+	if got := reviewing(); len(got) != 0 {
+		t.Fatalf("a review at the start: %v", got)
+	}
+	st.Round += state.WeekRounds
+	got := reviewing()
+	if len(got) != 1 {
+		t.Fatalf("a week on, one voter should review the goal: %v", got)
+	}
+	first := got[0]
+	key := bridges[first].goalReviewKeyLocked()
+	bridges[first].offeredGoalReview = key
+	for _, b := range bridges {
+		b.firstSeen[key] = time.Now().Add(-GoalReviewStagger - time.Minute)
+	}
+	// The first voter spoke since: nobody else is asked.
+	st.Members[first].LastActive = st.Round + 1
+	if got := reviewing(); len(got) != 0 {
+		t.Fatalf("after the first voter acted, %v were asked too", got)
+	}
+	// Silent instead: the second in line is asked a day later.
+	st.Members[first].LastActive = 0
+	got = reviewing()
+	if len(got) != 1 || got[0] == first {
+		t.Fatalf("a day after a silent first voter, the next should be asked: %v", got)
+	}
+}
