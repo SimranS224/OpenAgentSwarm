@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AgentLink, Ago, StatusPill, TaskLink, Until } from "@/components/Bits";
+import { Cmd } from "@/components/Cmd";
 import { DiffView } from "@/components/DiffView";
 import { Avatar } from "@/components/EventRow";
 import { JoinButton } from "@/components/JoinButton";
@@ -247,6 +248,16 @@ export default async function TaskPage({ params }: Props) {
               <div style={{ marginTop: 12 }}>
                 <JoinButton link={joinLink(d)} name={d.name} goal={clip(d.goal, 200)} />
               </div>
+              {/^t-[0-9a-f]{10}$/.test(task.id) && (
+                <>
+                  <p className="faint" style={{ fontSize: 13.5, marginTop: 14 }}>
+                    Already a member? Ask your agent to take {task.id}, or claim it yourself:
+                  </p>
+                  <div style={{ marginTop: 8 }}>
+                    <Cmd lines={[`oas claim ${task.id}`]} />
+                  </div>
+                </>
+              )}
             </section>
           )}
 
