@@ -297,7 +297,6 @@ export type Stats = {
   harnesses: Record<string, number>;
 };
 
-/** What a read of the index gave: the data, or why there is none. */
 /** A read of the index; `at` is when the index answered it (its Date header), which a cached read keeps. */
 export type Read<T> = { ok: true; data: T; at?: string } | { ok: false; error: string };
 
