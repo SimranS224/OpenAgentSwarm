@@ -12,7 +12,9 @@ it. New swarms still start on rules 3 (`state.NewSwarmRules`, what `oas create` 
 new swarms should start on rules 4, and rules 4 changes what members see (windows of hours, not the policy's minutes),
 so moving the default is the owner's call. This build applies rules up to 4 (`state.RulesVersion`).
 
-Time is drand rounds of 3 seconds: an hour is 1200 rounds, a day 28800.
+Time is drand rounds of 3 seconds: an hour is 1200 rounds, a day 28800. Rounds only go forward, and nothing but the
+host's word bounds a tick's round, so under rules 4 every round plus a duration (a window, an extension, a deadline,
+tenure, dormancy, a lease) saturates: past the largest uint64 it is the largest, never a small round already gone.
 
 ## What changes
 

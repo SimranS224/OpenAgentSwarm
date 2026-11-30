@@ -3,6 +3,7 @@ package state
 import (
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -1694,6 +1695,29 @@ func miscVectors() []vector {
 			if v.st.TallyHiddenUntil(v.p(pid)) != 0 {
 				c.t.Fatal("shown from min_round")
 			}
+		}},
+		{"rounds/windows near the uint64 maximum stay there rather than wrap", func(c *vctx) {
+			v := lazyWorld(c)
+			mustOK(c.t, v.tick(math.MaxUint64-1))
+			g := v.open(v.founder, "role.grant", grantM00)
+			goal := v.open(v.founder, "goal.set", "Near the end")
+			for _, pid := range []string{g, goal} {
+				if p := v.p(pid); p.Status != "open" || p.MinRound != math.MaxUint64 || p.MaxRound != math.MaxUint64 {
+					c.t.Fatalf("%s near the end: %s, window %d to %d", p.Type, p.Status, p.MinRound, p.MaxRound)
+				}
+			}
+			v.cast(goal, "yes", v.founder)
+			if p := v.p(goal); p.QuorumRound != v.st.Round || p.MaxRound != math.MaxUint64 {
+				c.t.Fatalf("the extension wrapped: quorum at %d, window to %d", p.QuorumRound, p.MaxRound)
+			}
+			mustOK(c.t, v.contest(v.by["m01"], g))
+			if p := v.p(g); p.Status != "open" || p.MinRound != math.MaxUint64 || p.MaxRound != math.MaxUint64 {
+				c.t.Fatalf("the objection's window wrapped: %s, %d to %d", p.Status, p.MinRound, p.MaxRound)
+			}
+			v.allVote(goal, "yes")
+			v.tickTo(math.MaxUint64)
+			v.want(goal, "applied")
+			v.want(g, "rejected")
 		}},
 		{"proposals/a removed member's actions are refused", func(c *vctx) {
 			v := c.world("all", 2)

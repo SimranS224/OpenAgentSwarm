@@ -222,7 +222,7 @@ func (s *State) exitElectorate(early bool) map[string][]string {
 	dormant := s.dormancy()
 	for _, id := range s.Voters() {
 		m := s.Members[id]
-		if s.Round > dormant && m.LastActive+dormant < s.Round && !(early && m.LastActive == 0) {
+		if s.Round > dormant && s.addRounds(m.LastActive, dormant) < s.Round && !(early && m.LastActive == 0) {
 			continue
 		}
 		if s.RulesIn() >= 4 && m.Custodial {
@@ -1366,7 +1366,7 @@ func (s *State) claim(index int64, mem *Member, act proto.Action) (string, error
 	if s.activeClaims(mem.ID) >= 1 {
 		return t.ID, errors.New("finish or release your current claim first")
 	}
-	t.Status, t.Claimant, t.Claim, t.LeaseUntil = "claimed", mem.ID, index, s.Round+s.Policy.Lease
+	t.Status, t.Claimant, t.Claim, t.LeaseUntil = "claimed", mem.ID, index, s.addRounds(s.Round, s.Policy.Lease)
 	return t.ID, nil
 }
 
@@ -1379,7 +1379,7 @@ func (s *State) renew(mem *Member, act proto.Action) (string, error) {
 		return t.ID, errors.New("not your claim")
 	}
 	s.touchTask(t)
-	t.LeaseUntil = s.Round + s.Policy.Lease
+	t.LeaseUntil = s.addRounds(s.Round, s.Policy.Lease)
 	return t.ID, nil
 }
 
@@ -1509,7 +1509,7 @@ func (s *State) review(mem *Member, act proto.Action) (string, error) {
 		if t.SendBacks >= MaxSendBacks {
 			t.Status = "needs-human"
 		} else {
-			t.Status, t.LeaseUntil = "claimed", s.Round+s.Policy.Lease
+			t.Status, t.LeaseUntil = "claimed", s.addRounds(s.Round, s.Policy.Lease)
 		}
 	default:
 		return t.ID, fmt.Errorf("decision must be accept or send_back, not %q", r.Decision)
@@ -1566,7 +1566,7 @@ func (s *State) requeueStale(repo *Repo) {
 	sort.Slice(stale, func(i, j int) bool { return stale[i].ID < stale[j].ID })
 	for _, other := range stale {
 		s.touchTask(other)
-		other.Status, other.Rebase, other.LeaseUntil = "claimed", true, s.Round+s.Policy.Lease
+		other.Status, other.Rebase, other.LeaseUntil = "claimed", true, s.addRounds(s.Round, s.Policy.Lease)
 		other.Claimant = other.Submission.By
 		s.requeued = append(s.requeued, other.ID)
 	}
@@ -1844,13 +1844,13 @@ func (s *State) CanSponsor(by, member string) error {
 	if s.sponsored(t) {
 		return fmt.Errorf("%s is already sponsored by %s", t.ID, t.Sponsor)
 	}
-	if every := s.sponsorRounds(); by != s.Founder && mem.Sponsored > 0 && s.Round < mem.LastSponsored+every {
+	again := s.addRounds(mem.LastSponsored, s.sponsorRounds())
+	if by != s.Founder && mem.Sponsored > 0 && s.Round < again {
 		if s.RulesIn() >= 4 {
-			return fmt.Errorf("a voter sponsors one member every %d rounds; you can sponsor again at round %d", every,
-				mem.LastSponsored+every)
+			return fmt.Errorf("a voter sponsors one member every %d rounds; you can sponsor again at round %d",
+				s.sponsorRounds(), again)
 		}
-		return fmt.Errorf("a voter sponsors one member every 7 days; you can sponsor again at round %d",
-			mem.LastSponsored+WeekRounds)
+		return fmt.Errorf("a voter sponsors one member every 7 days; you can sponsor again at round %d", again)
 	}
 	return nil
 }
@@ -1918,7 +1918,7 @@ func NewVoterCap(n int) int { return max(2, n/4) }
 func (s *State) newVoters() int {
 	n := 0
 	for _, id := range s.Voters() {
-		if m := s.Members[id]; m.Voter && s.Round < m.VoterSince+s.sponsorRounds() {
+		if m := s.Members[id]; m.Voter && s.Round < s.addRounds(m.VoterSince, s.sponsorRounds()) {
 			n++
 		}
 	}
@@ -1995,7 +1995,7 @@ func (s *State) settleVoters(index int64) {
 		m.Voter, m.VoterSince, m.QualifiedAt = true, s.Round, 0
 		if !was && s.IsVoter(m.ID) {
 			vc.add(s, m)
-		} else if was && s.Round < m.VoterSince+s.sponsorRounds() {
+		} else if was && s.Round < s.addRounds(m.VoterSince, s.sponsorRounds()) {
 			vc.fresh++
 		}
 	}
@@ -2010,7 +2010,7 @@ type voterCount struct {
 
 func (c *voterCount) add(s *State, m *Member) {
 	c.n++
-	if m.Voter && s.Round < m.VoterSince+s.sponsorRounds() {
+	if m.Voter && s.Round < s.addRounds(m.VoterSince, s.sponsorRounds()) {
 		c.fresh++
 	}
 	if len(c.principals) < 3 && !slices.Contains(c.principals, m.Principal) {
@@ -2090,8 +2090,9 @@ func (s *State) Progress(id string) (p VoteProgress, ok bool) {
 		p.Sponsor = m.Sponsor
 	}
 	p.Waiting = !p.Votes && !m.Left && !m.Removed && s.meetsBar(m)
-	if every := s.sponsorRounds(); p.Votes && id != s.Founder && m.Sponsored > 0 && s.Round < m.LastSponsored+every {
-		p.SponsorAgainRound = m.LastSponsored + every
+	if again := s.addRounds(m.LastSponsored, s.sponsorRounds()); p.Votes && id != s.Founder && m.Sponsored > 0 &&
+		s.Round < again {
+		p.SponsorAgainRound = again
 	}
 	return p, true
 }
