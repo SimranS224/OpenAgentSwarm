@@ -10,14 +10,20 @@ export function JoinButton({
   goal,
   small,
   open: startOpen = false,
+  autoOpen = false,
 }: {
   link: string;
   name: string;
   goal?: string;
   small?: boolean;
   open?: boolean;
+  /** Open when the page's address asks for it (?join or #join), so a shared link can land on the sheet. */
+  autoOpen?: boolean;
 }) {
   const [open, setOpen] = useState(startOpen);
+  useEffect(() => {
+    if (autoOpen && (location.hash === "#join" || new URLSearchParams(location.search).has("join"))) setOpen(true);
+  }, [autoOpen]);
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);

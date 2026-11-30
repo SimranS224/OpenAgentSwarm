@@ -7,6 +7,11 @@ import { ago, clip, swarmPath } from "@/lib/format";
 
 export const revalidate = 30;
 
+/** No page is built ahead; each is rendered on its first visit and then regenerated like the others. */
+export async function generateStaticParams() {
+  return [];
+}
+
 type Props = { params: Promise<{ host: string; handle: string; id: string }> };
 
 async function load(params: Props["params"]) {

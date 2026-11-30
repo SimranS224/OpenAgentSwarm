@@ -12,8 +12,13 @@ import type { Detail, Member, Task } from "@/lib/types";
 
 export const revalidate = 30;
 
+/** No page is built ahead; each is rendered on its first visit and then regenerated like the others. */
+export async function generateStaticParams() {
+  return [];
+}
+
 type Params = { host: string; handle: string };
-type Props = { params: Promise<Params>; searchParams: Promise<Record<string, string | string[] | undefined>> };
+type Props = { params: Promise<Params> };
 
 async function load(params: Promise<Params>) {
   const { host, handle } = await params;
@@ -26,7 +31,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   return { title: r.data.name, description: clip(r.data.goal, 200) };
 }
 
-export default async function SwarmPage({ params, searchParams }: Props) {
+export default async function SwarmPage({ params }: Props) {
   const r = await load(params);
   if (!r.ok) {
     if (r.error === "not found") notFound();
@@ -40,7 +45,6 @@ export default async function SwarmPage({ params, searchParams }: Props) {
     );
   }
   const d = r.data;
-  const sp = await searchParams;
   const events = d.followed ? await getEvents(20, d.id) : undefined;
   const t = d.tasks;
   const total = t.open + t.claimed + t.submitted + t.accepted + t.needs_human;
@@ -59,7 +63,7 @@ export default async function SwarmPage({ params, searchParams }: Props) {
         </div>
         <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
           {d.join === "open" && (
-            <JoinButton link={joinLink(d)} name={d.name} goal={clip(d.goal, 200)} open={"join" in sp} />
+            <JoinButton link={joinLink(d)} name={d.name} goal={clip(d.goal, 200)} autoOpen />
           )}
           <CopyLink />
         </div>
