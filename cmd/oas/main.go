@@ -389,6 +389,7 @@ func runIndex(args []string) error {
 	if *hostsFile == "" && *hosts == "" {
 		return errors.New("give --hosts-file or --hosts")
 	}
+	discover.CacheDir = filepath.Join(*dir, "cache")
 	x := index.New(*dir, func() ([]string, error) {
 		urls := splitList(*hosts)
 		if *hostsFile != "" {
@@ -828,6 +829,7 @@ func runJoin(args []string) error {
 	if err != nil {
 		return err
 	}
+	discover.CacheDir = filepath.Join(bridge.Home(), "cache")
 	if !settings.HostAllowed(url) {
 		return fmt.Errorf("your settings only allow joining swarms on %v", settings.JoinHosts)
 	}
@@ -1195,6 +1197,7 @@ func runFind(args []string) error {
 	if len(list) == 0 {
 		return errors.New("no registries configured: oas registry add <url> (public registries come later)")
 	}
+	discover.CacheDir = filepath.Join(bridge.Home(), "cache")
 	found, errs := discover.Find(context.Background(), list, strings.Join(words, " "))
 	if found == nil {
 		found = []discover.Swarm{}

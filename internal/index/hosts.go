@@ -11,6 +11,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/earakely-scale/OpenAgentSwarm/internal/discover"
 )
 
 // HostList is the public registry's curated list of hosts, kept in registry/hosts.json and changed by pull request.
@@ -81,7 +83,8 @@ func (l HostList) URLs() []string {
 	return out
 }
 
-// CheckHostOnline fetches a host's description and catalog and checks they answer as a host should.
+// CheckHostOnline fetches a host's description, catalog and the cards it lists, and checks they answer as a host
+// should: every card signed by its swarm's host.
 func CheckHostOnline(ctx context.Context, hostURL string) error {
 	base := strings.TrimSuffix(hostURL, "/")
 	get := func(path string, v any) error {
@@ -118,6 +121,9 @@ func CheckHostOnline(ctx context.Context, hostURL string) error {
 	}
 	if cat.SpecVersion == "" {
 		return fmt.Errorf("its catalog has no specVersion")
+	}
+	if _, errs := discover.Find(ctx, []string{base}, ""); len(errs) > 0 {
+		return fmt.Errorf("its catalog lists a swarm whose card doesn't check out: %w", errs[0])
 	}
 	return nil
 }

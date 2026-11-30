@@ -514,7 +514,7 @@ func roundTime(round uint64) string {
 	if round == 0 {
 		return ""
 	}
-	return time.Unix(proto.DrandGenesis+int64(round-1)*proto.DrandPeriod, 0).UTC().Format(time.RFC3339)
+	return proto.RoundTime(round).Format(time.RFC3339)
 }
 
 // wallRound is the drand quicknet round the wall clock is in.
