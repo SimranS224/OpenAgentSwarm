@@ -13,6 +13,7 @@ import (
 // is, byte for byte, the file earlier releases wrote, whose sandbox gives commands no network; with domains it adds
 // only the sandbox's network allowlist, strict, and changes nothing else.
 func TestSessionSettingsAllowOnlyTheDomains(t *testing.T) {
+	t.Setenv("OAS_HOME", "")
 	const before = `{
   "sandbox": {"enabled": true, "failIfUnavailable": true, "autoAllowBashIfSandboxed": true, "allowUnsandboxedCommands": false},
   "permissions": {"deny": ["Read(~/.openagentswarm/**)", "Read(~/.ssh/**)", "Read(~/.aws/**)"]}
@@ -98,5 +99,25 @@ func TestATurnRefusesDomainsItCantKeep(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(plain, allowed) {
 		t.Fatalf("the domains changed the command line, not only its settings file (%v):\n%q\n%q", err, plain.Args,
 			allowed.Args)
+	}
+}
+
+// With OAS_HOME away from ~/.openagentswarm, the session's settings also deny reads of that folder, which holds every
+// membership's key, by its absolute path.
+func TestSessionSettingsDenyACustomHome(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "oas home")
+	t.Setenv("OAS_HOME", home)
+	var got struct {
+		Permissions struct{ Deny []string }
+	}
+	if err := json.Unmarshal([]byte(ClaudeSettings(Config{Harness: "claude-code"})), &got); err != nil {
+		t.Fatal(err)
+	}
+	want := "Read(/" + filepath.ToSlash(home) + "/**)"
+	if len(got.Permissions.Deny) != 4 || got.Permissions.Deny[3] != want {
+		t.Fatalf("deny rules with OAS_HOME=%s: %q, want %q last", home, got.Permissions.Deny, want)
+	}
+	if !strings.HasPrefix(want, "Read(//") {
+		t.Fatalf("an absolute path in a rule takes a leading //: %s", want)
 	}
 }

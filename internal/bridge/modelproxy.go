@@ -13,10 +13,11 @@ import (
 	"strings"
 )
 
-// modelKeyVars are the environment variables that hold model credentials or endpoints. A harness gets none of them
-// from the bridge's environment: the worker hands it the model proxy instead.
+// modelKeyVars are the environment variables that hold model credentials or endpoints, subscription logins
+// included. With a model proxy a harness gets none of them from the bridge's environment: the worker hands it the
+// proxy instead.
 var modelKeyVars = []string{"LITELLM_API_KEY", "LITELLM_BASE_URL", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
-	"ANTHROPIC_BASE_URL", "OPENAI_API_KEY", "OPENAI_BASE_URL"}
+	"ANTHROPIC_BASE_URL", "OPENAI_API_KEY", "OPENAI_BASE_URL", "CLAUDE_CODE_OAUTH_TOKEN", "CODEX_API_KEY"}
 
 // modelProxy gives a harness the model endpoint without its key: it listens on loopback, takes only requests that
 // carry its own token, and forwards them to the endpoint with the key the bridge holds, streaming the answers back.

@@ -69,6 +69,8 @@ func TestAHarnessNeverSeesTheKey(t *testing.T) {
 	t.Setenv("LITELLM_BASE_URL", "https://models.invalid")
 	t.Setenv("LITELLM_API_KEY", "sk-the-real-key")
 	t.Setenv("ANTHROPIC_API_KEY", "sk-another")
+	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "subscription-login-token")
+	t.Setenv("CODEX_API_KEY", "sk-codex-key")
 	st, _ := reviewSwarm(2)
 	dir := t.TempDir()
 	b := &Bridge{Dir: dir, st: st, log: log.New(io.Discard, "", 0),
@@ -78,7 +80,8 @@ func TestAHarnessNeverSeesTheKey(t *testing.T) {
 	}
 	raw, _ := os.ReadFile(out)
 	env := string(raw)
-	for _, secret := range []string{"sk-the-real-key", "sk-another", "models.invalid"} {
+	for _, secret := range []string{"sk-the-real-key", "sk-another", "models.invalid", "subscription-login-token",
+		"sk-codex-key"} {
 		if strings.Contains(env, secret) {
 			t.Errorf("the harness's environment holds %q", secret)
 		}

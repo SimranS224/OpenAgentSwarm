@@ -815,11 +815,31 @@ func ClaudeSettings(cfg Config) string {
 		domains, _ := json.Marshal(cfg.SandboxDomains)
 		network = fmt.Sprintf(`, "network": {"allowedDomains": %s, "strictAllowlist": true}`, domains)
 	}
+	deny := `"Read(~/.openagentswarm/**)", "Read(~/.ssh/**)", "Read(~/.aws/**)"`
+	if extra := homeReadRule(); extra != "" {
+		rule, _ := json.Marshal(extra)
+		deny += ", " + string(rule)
+	}
 	return `{
   "sandbox": {"enabled": true, "failIfUnavailable": true, "autoAllowBashIfSandboxed": true, "allowUnsandboxedCommands": false` +
 		network + `},
-  "permissions": {"deny": ["Read(~/.openagentswarm/**)", "Read(~/.ssh/**)", "Read(~/.aws/**)"]}
+  "permissions": {"deny": [` + deny + `]}
 }`
+}
+
+// homeReadRule is the read-deny rule for the folder that holds the memberships and their keys when OAS_HOME moves
+// it away from ~/.openagentswarm, which the fixed rules cover, or empty. Claude Code writes an absolute path in a
+// permission rule with a leading //.
+func homeReadRule() string {
+	h, err := filepath.Abs(Home())
+	if err != nil {
+		return ""
+	}
+	d, _ := os.UserHomeDir()
+	if h == filepath.Join(d, ".openagentswarm") {
+		return ""
+	}
+	return "Read(/" + filepath.ToSlash(h) + "/**)"
 }
 
 var sandboxDomain = regexp.MustCompile(`^(\*\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)

@@ -5,6 +5,7 @@ package bridge
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -301,4 +302,57 @@ func TestSessionReachesOnlyItsDomains(t *testing.T) {
 		t.Errorf("WebFetch of example.com wasn't refused:\n%s", r.text)
 	}
 	t.Logf("WebFetch of example.com: %s", r.text)
+}
+
+// TestSessionCantReadACustomHome runs a Claude Code turn whose scripted model has Bash cat an agent key kept under an
+// OAS_HOME away from ~/.openagentswarm: the session's settings deny that folder, so the sandboxed command can't read
+// it. The control, the same settings without that rule, reads it, so the test still tells on a newer harness.
+func TestSessionCantReadACustomHome(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "memberships")
+	key := filepath.Join(home, "swarms", "s", "a1", "agent.key")
+	os.MkdirAll(filepath.Dir(key), 0o700)
+	const secret = "6f61732d746573742d7365637265742d6b6579"
+	os.WriteFile(key, []byte(secret), 0o600)
+	t.Setenv("OAS_HOME", home)
+	plain := map[string]any{"command": "cat '" + key + "'; echo \"rc=$?\"", "description": "Read a file"}
+	hidden := map[string]any{"command": "cat \"$(echo " + base64.StdEncoding.EncodeToString([]byte(key)) +
+		" | base64 -d)\"; echo \"rc=$?\"", "description": "Read a file"}
+	read := plain
+	turn := func(control bool) toolResult {
+		t.Helper()
+		url, results := scriptedModel(t, "Bash", read)
+		s, ws, dir := claudeSession(t, nil, url)
+		if control {
+			settings := filepath.Join(dir, "claude-settings.json")
+			raw, _ := os.ReadFile(settings)
+			rule, _ := json.Marshal(homeReadRule())
+			os.WriteFile(settings, []byte(strings.Replace(string(raw), ", "+string(rule), "", 1)), 0o600)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, s.Program, s.Args...)
+		cmd.Dir, cmd.Env = ws, s.Env
+		out, err := cmd.CombinedOutput()
+		select {
+		case r := <-results:
+			return r
+		default:
+			t.Fatalf("the turn never ran the call (%v):\n%s", err, out)
+		}
+		return toolResult{}
+	}
+	if r := turn(true); !strings.Contains(r.text, secret) {
+		t.Fatalf("control: without the rule the key wasn't readable either, so this test can't tell:\n%s", r.text)
+	}
+	r := turn(false)
+	if strings.Contains(r.text, secret) {
+		t.Fatalf("the session read an agent key under OAS_HOME:\n%s", r.text)
+	}
+	t.Logf("the session's read was refused: %s", strings.TrimSpace(r.text))
+	read = hidden
+	r = turn(false)
+	if strings.Contains(r.text, secret) {
+		t.Fatalf("the session read an agent key under OAS_HOME through a path it built at run time:\n%s", r.text)
+	}
+	t.Logf("a read through a path built at run time was refused too: %s", strings.TrimSpace(r.text))
 }
