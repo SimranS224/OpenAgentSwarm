@@ -121,11 +121,21 @@ func (b *Bridge) rebuild(ctx context.Context, r state.Repo) error {
 		if err != nil {
 			return fmt.Errorf("step %d (task %s): %w", i+1, step.Task, err)
 		}
-		_, err = b.git(ctx, m, "fetch", "-q", file, "+refs/heads/*:refs/swarm/steps/"+fmt.Sprint(i+1)+"/*")
-		os.Remove(file)
+		refspec := "+refs/heads/*:refs/swarm/steps/" + fmt.Sprint(i+1) + "/*"
+		_, err = b.git(ctx, m, "fetch", "-q", file, refspec)
 		if err != nil {
-			return b.badStep(r.Name, i, step, "its bundle doesn't apply to the steps before it")
+			// Only a bundle git itself finds wrong makes the step broken, since that sends voters to drop it: a
+			// fetch that failed for a local reason (a lock, a resource) is tried again, then reported as it is.
+			if _, verr := b.git(ctx, m, "bundle", "verify", "-q", file); verr != nil {
+				os.Remove(file)
+				return b.badStep(r.Name, i, step, "its bundle doesn't apply to the steps before it")
+			}
+			if _, err = b.git(ctx, m, "fetch", "-q", file, refspec); err != nil {
+				os.Remove(file)
+				return fmt.Errorf("step %d (task %s): %w", i+1, step.Task, err)
+			}
 		}
+		os.Remove(file)
 		if _, err := b.git(ctx, m, "cat-file", "-e", step.Head+"^{commit}"); err != nil {
 			return b.badStep(r.Name, i, step, "its bundle doesn't contain its head "+step.Head)
 		}
