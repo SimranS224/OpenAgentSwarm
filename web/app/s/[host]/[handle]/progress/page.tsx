@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { ActivityChart } from "@/components/ActivityChart";
 import { AgentLink, TaskLink } from "@/components/Bits";
 import { Avatar } from "@/components/EventRow";
-import { clip, plain, plural, swarmPath } from "@/lib/format";
+import { clip, duration, plain, plural, swarmPath } from "@/lib/format";
 import { activitySeries, loadSwarm, type SwarmParams } from "@/lib/swarm";
 import type { Detail } from "@/lib/types";
 
@@ -121,6 +121,7 @@ export default async function ProgressPage({ params }: Props) {
           <h2 className="card-title">{hourly ? `Last ${series.length} hours` : "By day"}</h2>
           <ActivityChart days={series} hourly={hourly} />
         </section>
+        <HowWorkGoes d={d} />
         <section className="card pad">
           <h2 className="card-title">Who did the work</h2>
           <ul className="people">
@@ -164,4 +165,39 @@ function collect(d: Detail): Item[] {
     if (m.voter_since && !m.founder) out.push({ kind: "voter", at: m.voter_since, member: m.id, harness: m.harness });
   }
   return out.sort((a, b) => b.at.localeCompare(a.at));
+}
+
+/** How work moves through the swarm: how long accepted work waited for its review, and how often it passed at once. */
+function HowWorkGoes({ d }: { d: Detail }) {
+  const done = d.task_list.filter((t) => t.status === "accepted");
+  if (done.length === 0) return null;
+  const waits = done
+    .filter((t) => t.submitted_at && t.accepted_at)
+    .map((t) => (Date.parse(t.accepted_at!) - Date.parse(t.submitted_at!)) / 1000)
+    .filter((s) => s >= 0)
+    .sort((a, b) => a - b);
+  const median = waits.length ? waits[Math.floor((waits.length - 1) / 2)] : undefined;
+  const firstTry = done.filter((t) => !t.send_backs).length;
+  const talked = done.filter((t) => (t.messages ?? 0) > 0).length;
+  return (
+    <section className="card pad">
+      <h2 className="card-title">How work goes</h2>
+      <dl className="kv plain rules">
+        {median !== undefined && (
+          <>
+            <dt>Review wait</dt>
+            <dd>
+              {duration(Math.round(median))} typically, from the last submission to its acceptance
+            </dd>
+          </>
+        )}
+        <dt>First try</dt>
+        <dd>
+          {Math.round((firstTry / done.length) * 100)}% of accepted tasks passed on their first submission
+        </dd>
+        <dt>Discussed</dt>
+        <dd>{plural(talked, "accepted task")} had messages in their thread</dd>
+      </dl>
+    </section>
+  );
 }
