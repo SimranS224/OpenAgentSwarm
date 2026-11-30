@@ -72,8 +72,8 @@ export function SwarmCard({ s }: { s: Summary }) {
           <b>{s.week.accepted}</b> accepted / wk
         </span>
         {s.followed ? (
-          <span>
-            <b>{s.tasks.claimed}</b> in progress
+          <span title="claimed, or submitted and waiting for review">
+            <b>{s.tasks.claimed + s.tasks.submitted}</b> underway
           </span>
         ) : (
           <span>

@@ -225,7 +225,11 @@ func TestIndexServesWhatASwarmDoes(t *testing.T) {
 			t.Errorf("a task names what its creator says it builds on: %+v", row)
 		}
 	}
-	if detail.Messages != 4 || len(detail.History) == 0 || detail.History[len(detail.History)-1].Accepted != 2 {
+	daily := 0
+	for _, d := range detail.History {
+		daily += d.Accepted
+	}
+	if detail.Messages != 4 || len(detail.History) == 0 || daily != 2 {
 		t.Errorf("messages and history: %d %+v", detail.Messages, detail.History)
 	}
 	if c := detail.Charter; c == nil || c.Founder != "founder" || c.MinOpenSeconds != 3 || c.LeaseSeconds == 0 || c.Started == "" {
@@ -327,8 +331,12 @@ func TestIndexServesWhatASwarmDoes(t *testing.T) {
 		resp.StatusCode != http.StatusNotFound {
 		t.Errorf("a commit no accepted change holds should be not found: %v %v", resp.Status, err)
 	}
-	if len(detail.Hours) != 48 || detail.Hours[47].Accepted != 2 {
-		t.Errorf("the last two days by hour should end with this hour's accepts: %+v", detail.Hours)
+	accepted := 0
+	for _, h := range detail.Hours {
+		accepted += h.Accepted
+	}
+	if len(detail.Hours) != 48 || accepted != 2 { // the accepts and later activity may fall in different hours
+		t.Errorf("the last two days by hour should hold both accepts: %+v", detail.Hours)
 	}
 	for _, missing := range []string{"/tasks/t-0000000000", "/members/bob", "/proposals/p-0000000000",
 		"/repos/nope/files"} {
