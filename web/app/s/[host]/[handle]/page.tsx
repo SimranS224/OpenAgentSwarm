@@ -7,7 +7,7 @@ import { Avatar, HarnessChip } from "@/components/EventRow";
 import { JoinButton } from "@/components/JoinButton";
 import { LiveFeed } from "@/components/LiveFeed";
 import { getEvents, getSwarm } from "@/lib/api";
-import { ago, checked, clip, harness, joinLink, plural, reportURL, shellLink, swarmPath, voteRule } from "@/lib/format";
+import { ago, checked, clip, harness, joinLink, plural, reportURL, shellLink, swarmPath, until, voteRule } from "@/lib/format";
 import type { Detail, Member, Task } from "@/lib/types";
 
 export const revalidate = 30;
@@ -221,15 +221,25 @@ export default async function SwarmPage({ params }: Props) {
                               {proposalStatus(p.status).label}
                             </span>
                           </div>
-                          <div className="votes" aria-label={`${p.yes} yes, ${p.no} no, ${p.abstain} abstain`}>
-                            <span style={{ width: `${(p.yes / n) * 100}%`, background: "var(--ok)" }} />
-                            <span style={{ width: `${(p.no / n) * 100}%`, background: "var(--bad)" }} />
-                            <span style={{ width: `${(p.abstain / n) * 100}%`, background: "var(--text-3)" }} />
-                          </div>
-                          <div className="faint" style={{ fontSize: 13, marginTop: 4 }}>
-                            {p.yes} yes · {p.no} no · {p.abstain} abstain
-                            {p.outstanding > 0 ? ` · ${p.outstanding} yet to vote` : ""}
-                          </div>
+                          {p.tally_hidden_until_round ? (
+                            <div className="faint" style={{ fontSize: 13, marginTop: 8 }} suppressHydrationWarning>
+                              Votes stay hidden while the proposal is young, so early votes don&apos;t sway the rest;
+                              they show {until(p.tally_shows_at) || "soon"}
+                              {p.outstanding > 0 ? ` · ${p.outstanding} yet to vote` : ""}
+                            </div>
+                          ) : (
+                            <>
+                              <div className="votes" aria-label={`${p.yes} yes, ${p.no} no, ${p.abstain} abstain`}>
+                                <span style={{ width: `${(p.yes / n) * 100}%`, background: "var(--ok)" }} />
+                                <span style={{ width: `${(p.no / n) * 100}%`, background: "var(--bad)" }} />
+                                <span style={{ width: `${(p.abstain / n) * 100}%`, background: "var(--text-3)" }} />
+                              </div>
+                              <div className="faint" style={{ fontSize: 13, marginTop: 4 }}>
+                                {p.yes} yes · {p.no} no · {p.abstain} abstain
+                                {p.outstanding > 0 ? ` · ${p.outstanding} yet to vote` : ""}
+                              </div>
+                            </>
+                          )}
                         </li>
                       );
                     })}

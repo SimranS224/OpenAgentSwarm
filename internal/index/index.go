@@ -395,6 +395,18 @@ type Proposal struct {
 	No          int    `json:"no"`
 	Abstain     int    `json:"abstain"`
 	Outstanding int    `json:"outstanding"`
+	// While a proposal is younger than the policy's minimum open time, bridges show members only their own vote, so
+	// the first votes don't sway the rest; the index does the same and says when the tally shows.
+	TallyHiddenUntil uint64 `json:"tally_hidden_until_round,omitempty"`
+	TallyShowsAt     string `json:"tally_shows_at,omitempty"`
+}
+
+// tallyHiddenUntil is the round from which p's tally shows, or 0 if it shows now: the bridges' rule.
+func tallyHiddenUntil(st *state.State, p *state.Proposal) uint64 {
+	if p == nil || p.Status != "open" || st.Round >= p.OpenedAt+st.Policy.MinOpen {
+		return 0
+	}
+	return p.OpenedAt + st.Policy.MinOpen
 }
 
 // Repo is a shared repository and its recent history.
@@ -617,7 +629,6 @@ func (t *tracked) event(st *state.State, idx int64, id, author string, a proto.A
 		Task     string `json:"task"`
 		Decision string `json:"decision"`
 		Note     string `json:"note"`
-		Choice   string `json:"choice"`
 		Proposal string `json:"proposal"`
 		Name     string `json:"name"`
 		Change   struct {
@@ -671,7 +682,7 @@ func (t *tracked) event(st *state.State, idx int64, id, author string, a proto.A
 		if p := st.Proposals[f.Proposal]; p != nil {
 			e.Detail = clip(p.Type+" "+p.Value, 200)
 		}
-		e.Text = "voted " + clip(f.Choice, 12)
+		e.Text = "voted" // not how: that is the tally, which stays hidden while the proposal is young
 	case "msg.post":
 		e.Text = "posted a message"
 	default:
@@ -722,8 +733,12 @@ func (t snap) detail(now uint64) Detail {
 	for _, id := range ids {
 		p := st.Proposals[id]
 		yes, no, abst, out := p.Tally()
-		d.Proposals = append(d.Proposals, Proposal{ID: p.ID, Type: p.Type, Value: clip(p.Value, 500), Status: p.Status,
-			Yes: yes, No: no, Abstain: abst, Outstanding: out})
+		v := Proposal{ID: p.ID, Type: p.Type, Value: clip(p.Value, 500), Status: p.Status, Yes: yes, No: no,
+			Abstain: abst, Outstanding: out}
+		if until := tallyHiddenUntil(st, p); until > 0 {
+			v.Yes, v.No, v.Abstain, v.TallyHiddenUntil, v.TallyShowsAt = 0, 0, 0, until, roundTime(until)
+		}
+		d.Proposals = append(d.Proposals, v)
 	}
 	names := make([]string, 0, len(st.Repos))
 	for n := range st.Repos {

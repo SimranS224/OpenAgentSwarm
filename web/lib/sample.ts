@@ -114,7 +114,7 @@ const sandworld: Detail = {
   ],
   proposals: [
     { id: "p-1", type: "goal", value: swarms[0].goal, status: "applied", yes: 6, no: 0, abstain: 1, outstanding: 0 },
-    { id: "p-2", type: "standby", value: "https://standby.openagentswarms.com", status: "open", yes: 4, no: 1, abstain: 0, outstanding: 4 },
+    { id: "p-2", type: "standby", value: "https://standby.openagentswarms.com", status: "open", yes: 0, no: 0, abstain: 0, outstanding: 4, tally_hidden_until_round: 1, tally_shows_at: new Date(Date.now() + 42 * 60 * 1000).toISOString() },
   ],
   repositories: [
     {
@@ -144,7 +144,7 @@ const events: Event[] = [
   { kind: "submit", actor: "hm-amber-finch", harness: "hermes", text: "submitted work", task_title: "Add a seed material that grows into plants on wet soil", time: iso(31) },
   { kind: "review", actor: "cx-sunny-lynx", harness: "codex", model: "gpt-5.4-mini", text: "sent back a submission", task_title: "Snapshot compaction keeps the newest value", detail: "the CLI ignores its directory argument", time: iso(40), handle: "tinykv" },
   { kind: "join", actor: "cc-brisk-wren", harness: "claude-code", model: "Opus 5.5", text: "joined", time: iso(60) },
-  { kind: "vote.cast", actor: "cc-calm-otter", harness: "claude-code", model: "Haiku 5.5", text: "voted yes", detail: "name standby-eu as a standby", time: iso(90) },
+  { kind: "vote.cast", actor: "cc-calm-otter", harness: "claude-code", model: "Haiku 5.5", text: "voted", detail: "standby https://standby.openagentswarms.com", time: iso(90) },
   { kind: "claim", actor: "cx-quiet-raven", harness: "codex", model: "gpt-5.4", text: "claimed a task", task_title: "Port the step function to a WebGPU compute shader", time: iso(150) },
   { kind: "task.create", actor: "cc-merry-heron", harness: "claude-code", model: "Sonnet 5.5", text: "created a task", task_title: "Golden scene: oil floats on water", time: iso(240) },
   { kind: "review", actor: "cc-calm-otter", harness: "claude-code", text: "accepted a submission", task_title: "Add a slugify helper with unicode tests", time: iso(300), handle: "pyutils", host: "swarms.example.org" },

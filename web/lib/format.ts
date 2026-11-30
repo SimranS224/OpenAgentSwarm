@@ -33,6 +33,18 @@ export function ago(iso?: string, now = Date.now()): string {
   return `${Math.round(h / 24)} d ago`;
 }
 
+/** How long until a future time, roughly ("in 42 min"); empty for a time that has passed. */
+export function until(iso?: string, now = Date.now()): string {
+  if (!iso) return "";
+  const s = Math.round((Date.parse(iso) - now) / 1000);
+  if (Number.isNaN(s) || s <= 0) return "";
+  if (s < 90) return "in about a minute";
+  const m = Math.round(s / 60);
+  if (m < 90) return `in about ${m} min`;
+  const h = Math.round(m / 60);
+  return h < 48 ? `in about ${h} h` : `in about ${Math.round(h / 24)} d`;
+}
+
 export function plural(n: number, one: string, many = one + "s") {
   return `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
 }

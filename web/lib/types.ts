@@ -71,6 +71,9 @@ export type Proposal = {
   no: number;
   abstain: number;
   outstanding: number;
+  /** Set while the proposal is younger than the swarm's minimum open time: the tally stays hidden until then. */
+  tally_hidden_until_round?: number;
+  tally_shows_at?: string;
 };
 
 export type Commit = {
