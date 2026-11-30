@@ -579,3 +579,19 @@ func TestVotesBeforeTheRuleCountAsTheFirst(t *testing.T) {
 		t.Fatal("a vote cast before the rule didn't count")
 	}
 }
+
+// TestWakePromptGivesATurnBudget checks that the wake prompt tells the agent its turn's time, not a size for tasks:
+// a claim spans turns.
+func TestWakePromptGivesATurnBudget(t *testing.T) {
+	for d, want := range map[time.Duration]string{20 * time.Minute: "20 minutes", 2 * time.Hour: "2 hours",
+		90 * time.Minute: "90 minutes", time.Minute: "1 minute"} {
+		if got := turnBudget(d); got != want {
+			t.Errorf("%s: %q, want %q", d, got, want)
+		}
+	}
+	p := fmt.Sprintf(WakePrompt, "a1", SwarmLabel("kit"), "finish claimed task t-1", turnBudget(20*time.Minute))
+	if !strings.Contains(p, "may run up to 20 minutes") || !strings.Contains(p, "A claim spans turns") ||
+		strings.Contains(p, "15 minutes") || strings.Contains(p, "%!") {
+		t.Fatalf("the wake prompt: %s", p)
+	}
+}
