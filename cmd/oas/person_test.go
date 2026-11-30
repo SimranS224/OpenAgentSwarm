@@ -99,11 +99,11 @@ func TestVotesAndGoalsThatAreThePersons(t *testing.T) {
 func TestAnAgentSessionIsNoPerson(t *testing.T) {
 	t.Setenv("OAS_PERSON", "1")
 	t.Setenv("CLAUDECODE", "")
-	t.Setenv("OAS_AGENT", "")
+	t.Setenv("OAS_AGENT_SESSION", "")
 	if !personAtTerminal() {
 		t.Fatal("OAS_PERSON=1 outside an agent's session should act for the person")
 	}
-	for _, v := range []string{"OAS_AGENT", "CLAUDECODE"} {
+	for _, v := range []string{"OAS_AGENT_SESSION", "CLAUDECODE"} {
 		t.Setenv(v, "1")
 		if personAtTerminal() {
 			t.Fatalf("%s=1: an agent's session passed for the person", v)

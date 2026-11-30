@@ -1106,6 +1106,11 @@ func (b *Bridge) CheckStandbys(ctx context.Context) {
 			b.resolve(key)
 		}
 	}
+	for name := range b.standbys {
+		if !named[name] {
+			delete(b.standbys, name) // checked afresh, and alarmed on afresh, if the policy names it again
+		}
+	}
 	b.mu.Unlock()
 	lagLimit := DefaultStandbyLag
 	if d, err := time.ParseDuration(b.cfg.StandbyLag); err == nil && d > 0 {

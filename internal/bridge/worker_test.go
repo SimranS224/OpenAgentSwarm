@@ -477,12 +477,6 @@ func TestGoalChangeStopsClaimWakes(t *testing.T) {
 	if _, why, _ := b.actionable(); strings.HasPrefix(why, "claim one of") {
 		t.Fatalf("offered a task toward a goal the person hasn't acknowledged: %q", why)
 	}
-	task.Status = "accepted" // nothing open: a leader would be woken to plan, but not toward an unacknowledged goal
-	st.Members["a1"].Voter = true
-	if _, why, _ := b.actionable(); strings.HasPrefix(why, "plan") {
-		t.Fatalf("woken to plan toward a goal the person hasn't acknowledged: %q", why)
-	}
-	task.Status = "open"
 	if err := b.AckGoal(2); err != nil {
 		t.Fatal(err)
 	}
@@ -593,5 +587,21 @@ func TestWakePromptGivesATurnBudget(t *testing.T) {
 	if !strings.Contains(p, "may run up to 20 minutes") || !strings.Contains(p, "A claim spans turns") ||
 		strings.Contains(p, "15 minutes") || strings.Contains(p, "%!") {
 		t.Fatalf("the wake prompt: %s", p)
+	}
+}
+
+// TestTouchedSince checks what counts as work on a claimed task between turns: a changed file in the workspace, not
+// one inside .git.
+func TestTouchedSince(t *testing.T) {
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, ".git"), 0o755)
+	start := time.Now()
+	os.WriteFile(filepath.Join(dir, ".git", "index"), []byte("x"), 0o644)
+	if touchedSince(dir, start.Add(-time.Second)) {
+		t.Fatal("a change inside .git counted as work")
+	}
+	os.WriteFile(filepath.Join(dir, "NOTES.md"), []byte("halfway"), 0o644)
+	if !touchedSince(dir, start.Add(-time.Second)) || touchedSince(dir, time.Now().Add(time.Hour)) {
+		t.Fatal("a note written during the turn should count, and only after the turn began")
 	}
 }

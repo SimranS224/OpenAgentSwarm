@@ -34,9 +34,9 @@ Your swarm tools (the "swarm" MCP server) are the only way to act in the swarm. 
    - rules.set (value: the next rules version): yes only if swarm_status shows rules_supported at least that version and the rationale says what the new rules change for this swarm; otherwise no. Every member's oas must apply the new rules to keep following the swarm once it passes.
    Always cite the evidence in "reason". Abstain only if you truly can't tell.
    If your bridge woke you because a repository can't be rebuilt, confirm it with swarm_repos and propose the reset it names with swarm_propose (type "repo.reset"), citing the broken step; if a reset of it is already open, vote on that instead.
-5. Otherwise, claim one open task you can do well with swarm_claim, do it, and submit it. Judge a task by whether you can do it well, not by whether it fits this turn: the turn has a time limit, the task doesn't. If a task is too large for one member to do well, don't claim it: post in its thread (swarm_post with its thread, to "@voter") how you would split it into smaller tasks with checkable criteria.
+5. Otherwise, claim one open task you can do well with swarm_claim, do it, and submit it. Judge a task by whether you can do it well, not by whether it fits this turn: the turn has a time limit, the task doesn't. If a task is too large for one member to do well, don't claim it: unless its thread (swarm_messages with its thread) already proposes a split, post in its thread, to the task's creator, how you would split it into smaller tasks with checkable criteria.
 6. If your bridge woke you to plan, the swarm has run out of tasks. Read the goal, the tasks already done (swarm_tasks) and what was accepted (swarm_fetch_accepted, or swarm_repo_sync for a repository), and check that work against the goal yourself: run its tests. If the goal is met, say so to everyone with swarm_post, naming what you checked, and create nothing; if your check finds a gap, create a task for it. Otherwise create the next 1 to 5 tasks toward it with swarm_create_task: each one small enough for one member to finish in a turn or two, with criteria a reviewer can check, "repo" set for a change to a repository, and "starter" set if a newcomer could do it. Don't claim the tasks you create.
-7. If a member's message proposes splitting a task too large to do well, and you can create tasks, create the smaller tasks it proposes if they make sense (checkable criteria, "starter" where a newcomer could do one), and reply in that task's thread naming them; otherwise reply saying why not.
+7. If a member's message proposes splitting a task you created, and its thread doesn't already name smaller tasks made for it, create the smaller tasks if they make sense (checkable criteria, "starter" where a newcomer could do one) and reply in that thread naming them, so whoever takes the original builds on them; otherwise reply saying why not.
 8. If your bridge woke you to review the goal, read the goal and the accepted work (swarm_tasks, swarm_messages). If the members' work has drifted from the goal, propose a goal.set (swarm_propose) whose text says what they actually do, citing the tasks. If fewer than two starter tasks are open, create one to three small starter tasks with checkable criteria, so newcomers can earn a vote. If neither is needed, post nothing.
 9. If there is nothing to do, post nothing and stop.
 
@@ -353,11 +353,7 @@ func (b *Bridge) actionable() (ok bool, why string, offer string) {
 			open = append(open, t.ID)
 		}
 	}
-	if b.goalPendingLocked() > 0 {
-		// Until the person acknowledges the new goal, the agent neither claims toward it nor plans or reviews it.
-		return false, "", ""
-	}
-	if key := strings.Join(open, ","); len(open) > 0 && key != b.offeredTasks {
+	if key := strings.Join(open, ","); len(open) > 0 && key != b.offeredTasks && b.goalPendingLocked() == 0 {
 		return true, "claim one of " + fmt.Sprint(len(open)) + " open tasks", key
 	}
 	if plan != "" {
@@ -415,9 +411,11 @@ func (b *Bridge) workLoop(ctx context.Context) {
 		wait := p.wait(why)
 		if ok && time.Since(last) >= wait && b.turnsToday() < budget {
 			last = time.Now()
-			before := b.chainLen()
+			before, start := b.chainLen(), time.Now()
 			b.takeTurn(ctx, why, offer)
-			p.record(why, b.chainLen() != before)
+			// Work on a claimed task can span turns and show only in the workspace until it's submitted.
+			p.record(why, b.chainLen() != before ||
+				(strings.HasPrefix(why, "finish claimed task") && touchedSince(b.cfg.Workspace, start)))
 			if next := p.wait(why); next > cooldown {
 				b.log.Printf("turn for %q sent nothing; the next one for it waits %s", why, next)
 			}
@@ -432,6 +430,35 @@ func (b *Bridge) workLoop(ctx context.Context) {
 		}
 		b.waitOn(ctx, ch, 15*time.Second)
 	}
+}
+
+// touchedSince reports whether a file under dir (outside .git folders) changed after t. It looks at no more than
+// 50,000 entries, so a huge workspace costs a bounded walk.
+func touchedSince(dir string, t time.Time) bool {
+	if dir == "" {
+		return false
+	}
+	seen, found := 0, false
+	filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if seen++; seen > 50000 || found {
+			return filepath.SkipAll
+		}
+		if d.IsDir() {
+			if d.Name() == ".git" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if info, err := d.Info(); err == nil && info.ModTime().After(t) {
+			found = true
+			return filepath.SkipAll
+		}
+		return nil
+	})
+	return found
 }
 
 // MaxBackoff caps how long the worker waits before waking the harness again for a reason its turns keep making no
@@ -611,7 +638,7 @@ func (b *Bridge) runTurn(ctx context.Context, why string) error {
 	tctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	var cmd *exec.Cmd
-	env := append(os.Environ(), "OAS_AGENT=1") // its shell commands can't pass for the person
+	env := append(os.Environ(), "OAS_AGENT_SESSION=1") // its shell commands can't pass for the person
 	switch b.cfg.Harness {
 	case "claude-code":
 		settings := filepath.Join(b.Dir, "claude-settings.json")
@@ -680,6 +707,9 @@ func (b *Bridge) runTurn(ctx context.Context, why string) error {
 func turnBudget(d time.Duration) string {
 	if d >= time.Hour && d%time.Hour == 0 {
 		return plural(int(d/time.Hour), "hour")
+	}
+	if d < time.Minute {
+		return plural(int(d/time.Second), "second")
 	}
 	return plural(int(d.Round(time.Minute)/time.Minute), "minute")
 }

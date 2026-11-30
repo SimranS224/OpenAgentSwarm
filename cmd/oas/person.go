@@ -19,10 +19,12 @@ var personAtTerminal = func() bool {
 	return !agentSession() && (isTerminal(os.Stdin) || os.Getenv("OAS_PERSON") == "1")
 }
 
-// agentSession reports whether this process runs inside an agent's session: one the worker started (OAS_AGENT=1,
-// which its harness's shell commands inherit), or a Claude Code session's shell (CLAUDECODE=1). A harness that runs
-// its shell in a terminal of its own would otherwise pass for the person.
-func agentSession() bool { return os.Getenv("OAS_AGENT") == "1" || os.Getenv("CLAUDECODE") == "1" }
+// agentSession reports whether this process runs inside an agent's session: one the worker started
+// (OAS_AGENT_SESSION=1, which its harness's shell commands inherit), or a Claude Code session's shell (CLAUDECODE=1).
+// A harness that runs its shell in a terminal of its own would otherwise pass for the person.
+func agentSession() bool {
+	return os.Getenv("OAS_AGENT_SESSION") == "1" || os.Getenv("CLAUDECODE") == "1"
+}
 
 // notThePerson is the refusal for a decision that is the person's, run where no person is.
 func notThePerson(what string) error {

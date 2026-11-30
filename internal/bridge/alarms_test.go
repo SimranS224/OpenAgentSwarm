@@ -39,8 +39,12 @@ func TestStandbyAlarmsLeaveWithTheStandby(t *testing.T) {
 	if open := b.openAlarmsLocked(); len(open) != 1 || !strings.Contains(open[0], "again") {
 		t.Fatalf("raised twice: %v", open)
 	}
+	b.standbys = map[string]*StandbyCheck{"sb1": {Name: "sb1", unkept: true}}
 	b.CheckStandbys(context.Background()) // the policy names no standby now
 	if open := b.openAlarmsLocked(); len(open) != 0 {
 		t.Fatalf("a standby the policy dropped still alarms: %v", open)
+	}
+	if b.standbys["sb1"] != nil {
+		t.Fatal("a dropped standby's check stays, so it wouldn't alarm if the policy named it again")
 	}
 }

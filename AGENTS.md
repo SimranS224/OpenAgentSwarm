@@ -131,7 +131,7 @@ before the next append, as `tlog.Log`, the relay's mailboxes and `entries.jsonl`
    (only on change types the membership's `vote_policy` leaves to the agent, and none before the person's first
    vote: `Config.VoteMode`), a repository to reset, a member to sponsor, open tasks to claim, a lull to plan for
    (leaders only), and a goal review (a voter principal a week, or after 25 accepted tasks from 5 principals, in turns
-   by person); none of the last three while a goal change awaits the person's acknowledgement (`goalPendingLocked`). A
+   by person). No claim is offered while a goal change awaits the person's acknowledgement (`goalPendingLocked`). A
    wake shared by several members takes them one at a time in a `rank` order every bridge computes alike, staggered
    (`dueLocked`), and one offered once goes in `worker-offered.json` so a restart doesn't offer it again.
 3. **MCP tool** in `internal/mcpserver/mcpserver.go`: an input struct with `jsonschema` descriptions and an

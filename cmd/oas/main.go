@@ -954,7 +954,7 @@ func runMCP(args []string) error {
 	headless := fs.Bool("headless", false, "no person is at this session (the worker's): ask nobody anything")
 	fs.Parse(args)
 	fixed := *dir
-	mcpserver.Headless = *headless || os.Getenv("OAS_AGENT") == "1"
+	mcpserver.Headless = *headless || os.Getenv("OAS_AGENT_SESSION") == "1"
 	resolve := func(ctx context.Context) (string, error) {
 		d := fixed
 		if d == "" {
