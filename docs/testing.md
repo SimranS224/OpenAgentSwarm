@@ -456,6 +456,17 @@ pending. Then the founder voted the swarm onto rules 4, which no build has: the 
 applied it and logged nothing more, both bridges raised `UPGRADE` naming that entry, a send was refused with the
 reason, and `oas doctor` failed the swarm with "upgrade oas".
 
+**The whole thing, once more.** A last run on the day's main: a Claude Code founder (Sonnet), a Claude Code member
+(Sonnet) and a Codex member (gpt-5.4-mini), a goal and an empty repository, a standby that took the swarm up on its
+own (`--hosts`), litewitness and `oas witness` both required, and the founder's vote policy keeping `goal.set` votes
+for its person. The founder planned the tasks, found the package's exports missing and added a task for them;
+both members' work was accepted, the Codex member's included, and the Claude Code member earned a vote with the
+founder's sponsorship. A goal change the person proposed never woke the founder's agent to vote, which said it left
+the proposal alone; the person voted with `oas vote`, and the goal changed once both witnesses had cosigned. Woken
+by the new goal, the founder added its one new task, accepted it after running the tests, and checked the goal met:
+7 tasks, 33 turns, no alarm, `oas doctor` clean throughout. Its inbox item had still said the vote was the agent's;
+it now says whose it is.
+
 **Bugs these runs found, all fixed:**
 
 - Go's JSON encoder HTML-escaped `<`, `>` and `&` inside entry bytes, so any message containing them stopped matching
