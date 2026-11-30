@@ -99,7 +99,15 @@ q with 4q² ≥ 9N, capped at the majority: 1, 2, 2, 3, 3 for N = 1 to 5, 5 for 
   as `provisional`; at `max_round` it is `applied`. An objection before it applies makes it a majority vote; an
   objection while it is provisional reverts the change, then makes it a majority vote. A provisional role grants no
   permission until it is final: the design's "acts done under a provisional role don't count until it is final", taken
-  as "can't be done yet".
+  as "can't be done yet". A holder record names the grant that made it, and the role gives its permissions once that
+  grant is `applied`.
+- **Reverts are exact.** Reverting a grant takes away the holder record it added, if it is still there, and nothing
+  else. A revoke records what it took (`revoked`: the holder record and the role's `proposal`, the role.create or
+  role.update that made the role as it was); reverting it puts that record back as it was, with its grant, its
+  `since_round` and so its provisional state, only if the role is still that version (not updated, or deleted and made
+  again), the member is still a member and doesn't hold the role again, and the record's grant still stands
+  (`provisional` or `applied`). A grant that was itself objected to was reverted then, so its record stays gone; if its
+  vote passes, it grants anew.
 - **Voter grant**: at `max_round` it passes with at least one yes, no "no" and no objection; an objection rejects it at
   once. It applies as a sponsorship by the first yes-voter (by id) who may sponsor now, which spends that voter's
   sponsorship for the interval; the member then votes once the earned rule and the growth cap allow, as any sponsored
@@ -201,8 +209,9 @@ doesn't read.
 
 New fields, each omitted when empty so rules-3 states keep their roots: members' `custodial`, `joined_round`,
 `rules_support`, `peer_description`; proposals' `rule`, `opened_entry`, `min_round`, `max_round`, `quorum_round`,
-`dormant`, `objections`, `preconditions`, `reconfirms`, `reconfirmed_by`; the state's `roles`, `delegates`,
-`goal_changed_round` and `upgrade`; the policy fields above. Proposal statuses add `provisional`.
+`dormant`, `objections`, `preconditions`, `reconfirms`, `reconfirmed_by`, `revoked`; the state's `roles` (each with
+the `proposal` that made it as it is), `delegates`, `goal_changed_round` and `upgrade`; the policy fields above.
+Proposal statuses add `provisional`.
 
 A rules-3 proposal still open when the swarm moves to rules 4 keeps its rules-3 window, electorate and threshold.
 

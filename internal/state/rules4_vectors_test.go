@@ -329,6 +329,115 @@ func lazyVectors() []vector {
 				c.t.Fatal("the objection should give the role back")
 			}
 		}},
+		{"lazy/an objection to a revoke restores the holder record it took, as it was", func(c *vctx) {
+			v := lazyWorld(c)
+			g := v.open(v.founder, "role.grant", grantM00)
+			v.tickTo(v.p(g).MaxRound)
+			was := slices.Clone(v.st.Roles["helper"].Holders)
+			v.tickBy(c.r(HourRounds))
+			r := v.open(v.founder, "role.revoke", grantM00)
+			v.tickTo(v.p(r).MinRound)
+			if rv := v.p(r).Revoked; rv == nil || rv.Holder != was[0] || rv.Role != v.st.Roles["helper"].Proposal {
+				c.t.Fatalf("the revoke recorded %+v, took %+v", rv, was)
+			}
+			mustOK(c.t, v.contest(v.by["m01"], r))
+			if got := v.st.Roles["helper"].Holders; !slices.Equal(got, was) {
+				c.t.Fatalf("holders %+v, want %+v", got, was)
+			}
+		}},
+		{"lazy/a revoke of a provisional grant, objected to, restores it provisional", func(c *vctx) {
+			v := lazyWorld(c)
+			g := v.open(v.founder, "role.grant", grantM00)
+			v.tickTo(v.p(g).MinRound)
+			r := v.open(v.founder, "role.revoke", grantM00)
+			v.tickTo(v.p(r).MinRound)
+			v.want(g, "provisional")
+			mustOK(c.t, v.contest(v.by["m01"], r))
+			if h := v.st.Roles["helper"].Holders; len(h) != 1 || h[0].Proposal != g || v.st.hasPermission("m00", "review") {
+				c.t.Fatalf("the restored grant should still be provisional: %+v", h)
+			}
+			v.tickTo(v.p(g).MaxRound)
+			v.want(g, "applied")
+			if !v.st.hasPermission("m00", "review") {
+				c.t.Fatal("the grant is final at its max_round")
+			}
+		}},
+		{"lazy/objections to a provisional grant and its revoke leave no role nobody approved", func(c *vctx) {
+			v := lazyWorld(c)
+			g := v.open(v.founder, "role.grant", grantM00)
+			v.tickTo(v.p(g).MinRound)
+			r := v.open(v.founder, "role.revoke", grantM00)
+			v.tickTo(v.p(r).MinRound)
+			mustOK(c.t, v.contest(v.by["m01"], g))
+			v.want(g, "open")
+			mustOK(c.t, v.contest(v.by["m01"], r))
+			v.want(r, "open")
+			if v.st.holdsRole("helper", "m00") || v.st.hasPermission("m00", "review") {
+				c.t.Fatalf("an objected grant came back with the revoke's revert: %+v", v.st.Roles["helper"].Holders)
+			}
+			v.allVote(g, "no")
+			v.tickTo(v.p(g).MinRound)
+			v.want(g, "rejected")
+			v.tickTo(v.p(r).MaxRound)
+			if v.st.holdsRole("helper", "m00") || v.st.hasPermission("m00", "review") {
+				c.t.Fatalf("m00 holds a role its grant was voted down for: %+v", v.st.Roles["helper"].Holders)
+			}
+		}},
+		{"lazy/a grant objected to after its revoke, then passed by vote, grants anew", func(c *vctx) {
+			v := lazyWorld(c)
+			g := v.open(v.founder, "role.grant", grantM00)
+			v.tickTo(v.p(g).MinRound)
+			r := v.open(v.founder, "role.revoke", grantM00)
+			v.tickTo(v.p(r).MinRound)
+			mustOK(c.t, v.contest(v.by["m01"], g))
+			mustOK(c.t, v.contest(v.by["m01"], r))
+			v.allVote(r, "no")
+			v.allVote(g, "yes")
+			v.tickTo(v.p(g).MinRound)
+			v.want(g, "applied")
+			if !v.st.hasPermission("m00", "review") {
+				c.t.Fatalf("the voted grant should hold: %+v", v.st.Roles["helper"].Holders)
+			}
+		}},
+		{"lazy/an objection to a revoke doesn't restore a role deleted and made again since", func(c *vctx) {
+			v := lazyWorld(c)
+			g := v.open(v.founder, "role.grant", grantM00)
+			v.tickTo(v.p(g).MaxRound)
+			r := v.open(v.founder, "role.revoke", grantM00)
+			v.tickTo(v.p(r).MinRound)
+			v.pass(v.founder, "role.delete", "helper")
+			v.pass(v.founder, "role.create", `{"name":"helper","description":"Helps","permissions":["review"]}`)
+			mustOK(c.t, v.contest(v.by["m01"], r))
+			if v.st.holdsRole("helper", "m00") {
+				c.t.Fatal("m00 never held the new helper role")
+			}
+		}},
+		{"lazy/an objection to a revoke doesn't restore a role updated since", func(c *vctx) {
+			v := lazyWorld(c)
+			g := v.open(v.founder, "role.grant", grantM00)
+			v.tickTo(v.p(g).MaxRound)
+			r := v.open(v.founder, "role.revoke", grantM00)
+			v.tickTo(v.p(r).MinRound)
+			v.pass(v.founder, "role.update", `{"name":"helper","description":"Helps","permissions":["lead","review"]}`)
+			mustOK(c.t, v.contest(v.by["m01"], r))
+			if v.st.holdsRole("helper", "m00") {
+				c.t.Fatal("the role changed: the revert gives it no one")
+			}
+		}},
+		{"lazy/an objection to a grant takes away only what it added", func(c *vctx) {
+			v := lazyWorld(c)
+			g1 := v.open(v.founder, "role.grant", grantM00)
+			v.tickTo(v.p(g1).MinRound)
+			r := v.open(v.founder, "role.revoke", grantM00)
+			v.tickTo(v.p(r).MinRound)
+			g2 := v.open(v.founder, "role.grant", grantM00)
+			v.tickTo(v.p(g2).MinRound)
+			v.want(g1, "provisional")
+			mustOK(c.t, v.contest(v.by["m01"], g1))
+			if h := v.st.Roles["helper"].Holders; len(h) != 1 || h[0].Proposal != g2 {
+				c.t.Fatalf("the later grant's record should stay: %+v", h)
+			}
+		}},
 		{"lazy/an objection after max_round is refused", func(c *vctx) {
 			v := lazyWorld(c)
 			pid := v.open(v.founder, "role.grant", grantM00)
