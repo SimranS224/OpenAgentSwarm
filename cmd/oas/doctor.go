@@ -1,0 +1,232 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net/http"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/earakely-scale/OpenAgentSwarm/internal/bridge"
+)
+
+// check is one line of oas doctor: what was checked, how it stands (ok, warn or fail), and what to do about it.
+type check struct {
+	Name   string `json:"name"`
+	Status string `json:"status"`
+	Detail string `json:"detail"`
+	Fix    string `json:"fix,omitempty"`
+}
+
+// doctorStatus is the part of a bridge's status oas doctor reads.
+type doctorStatus struct {
+	Name       string   `json:"name"`
+	Agent      string   `json:"agent"`
+	Entries    int64    `json:"entries"`
+	Alarms     []string `json:"alarms"`
+	Rules      int      `json:"rules"`
+	Supported  int      `json:"rules_supported"`
+	Checkpoint *struct {
+		Size    int64    `json:"size"`
+		Signers []string `json:"signers"`
+	} `json:"checkpoint"`
+	Relay *struct {
+		Name    string `json:"name"`
+		Waiting int    `json:"waiting"`
+	} `json:"relay"`
+	Standbys []struct {
+		Name     string `json:"name"`
+		Cosigned int64  `json:"cosigned"`
+		Behind   int64  `json:"behind"`
+		Error    string `json:"error"`
+	} `json:"standbys"`
+}
+
+// alarmSeverity sorts an alarm by its kind: a finding that the host misbehaved or that this build can't follow the
+// swarm fails the check; a degraded service warns; a record of an exit already made is history.
+func alarmSeverity(a string) string {
+	for _, k := range []string{"FORK", "FRAUD", "CENSORED", "SPLIT", "ROLLBACK", "DISPUTED", "UPGRADE",
+		"breaks the rules", "doesn't verify", "bad entry"} {
+		if strings.Contains(a, k) {
+			return "fail"
+		}
+	}
+	if strings.Contains(a, "EXIT:") {
+		return "ok"
+	}
+	return "warn"
+}
+
+func runDoctor(args []string) error {
+	fs := flag.NewFlagSet("doctor", flag.ExitOnError)
+	sw := fs.String("swarm", "", "swarm name")
+	ag := fs.String("agent", "", "agent id")
+	jsonOut := fs.Bool("json", false, "print JSON")
+	fs.Parse(args)
+	var dirs []string
+	if *sw != "" || *ag != "" {
+		dir, err := pickMembership(*sw, *ag)
+		if err != nil {
+			return err
+		}
+		dirs = []string{dir}
+	} else {
+		list, _ := memberships()
+		for _, p := range list {
+			dirs = append(dirs, filepath.Dir(p))
+		}
+	}
+	if len(dirs) == 0 {
+		return errors.New("you haven't joined a swarm yet: find one with oas find <topic>, or join one with oas join <link>")
+	}
+	failed := false
+	report := map[string][]check{}
+	for _, dir := range dirs {
+		cs := doctor(dir)
+		label := filepath.Base(filepath.Dir(dir)) + "/" + filepath.Base(dir)
+		report[label] = cs
+		for _, c := range cs {
+			failed = failed || c.Status == "fail"
+		}
+		if !*jsonOut {
+			fmt.Println(label)
+			for _, c := range cs {
+				mark := map[string]string{"ok": "ok  ", "warn": "WARN", "fail": "FAIL"}[c.Status]
+				line := fmt.Sprintf("  %s %-9s %s", mark, c.Name, c.Detail)
+				if c.Fix != "" {
+					line += "\n                 → " + c.Fix
+				}
+				fmt.Println(line)
+			}
+		}
+	}
+	if *jsonOut {
+		out, _ := json.MarshalIndent(report, "", "  ")
+		fmt.Println(string(out))
+	}
+	if failed {
+		return errors.New("some checks failed")
+	}
+	return nil
+}
+
+// doctor checks one membership.
+func doctor(dir string) []check {
+	cfg, err := bridge.ReadConfig(dir)
+	if err != nil {
+		return []check{{"config", "fail", err.Error(), "the membership folder " + dir + " is damaged"}}
+	}
+	var cs []check
+	var st doctorStatus
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	err = bridge.NewClient(dir).Call(ctx, "/status", nil, &st)
+	cancel()
+	if err != nil {
+		cs = append(cs, check{"bridge", "fail", "not running", fmt.Sprintf("oas start --agent %s", cfg.Agent)})
+	} else {
+		cs = append(cs, check{"bridge", "ok", fmt.Sprintf("running, %d entries", st.Entries), ""})
+	}
+	cs = append(cs, hostCheck(cfg.SwarmURL))
+	if err != nil {
+		return append(cs, harnessCheck(cfg))
+	}
+	if st.Supported > 0 && st.Rules > st.Supported {
+		cs = append(cs, check{"rules", "fail", fmt.Sprintf("the swarm runs rules %d, this oas applies up to %d",
+			st.Rules, st.Supported), "upgrade oas"})
+	}
+	switch {
+	case st.Checkpoint == nil:
+		cs = append(cs, check{"final", "warn", "no final checkpoint yet: the witnesses haven't cosigned one",
+			"if it lasts, check that the witnesses are up and know this swarm's log"})
+	case st.Entries-st.Checkpoint.Size > 100:
+		cs = append(cs, check{"final", "warn", fmt.Sprintf("the final checkpoint (%d) trails the replica (%d)",
+			st.Checkpoint.Size, st.Entries), "the witnesses may be slow or down"})
+	default:
+		cs = append(cs, check{"final", "ok", fmt.Sprintf("checkpoint at %d, signed by %s", st.Checkpoint.Size,
+			strings.Join(st.Checkpoint.Signers, ", ")), ""})
+	}
+	worst, open := "ok", []string{}
+	for _, a := range st.Alarms {
+		if s := alarmSeverity(a); s != "ok" {
+			open = append(open, a)
+			if s == "fail" || worst == "ok" {
+				worst = s
+			}
+		}
+	}
+	if len(open) == 0 {
+		cs = append(cs, check{"alarms", "ok", fmt.Sprintf("%d, none open", len(st.Alarms)), ""})
+	} else {
+		last := open[len(open)-1]
+		if len(last) > 200 {
+			last = last[:200] + "…"
+		}
+		cs = append(cs, check{"alarms", worst, fmt.Sprintf("%d open; the latest: %s", len(open), last),
+			"oas status lists them all"})
+	}
+	if len(st.Standbys) == 0 {
+		cs = append(cs, check{"standby", "warn", "none named: if the host fails, the swarm has nowhere to go",
+			"voters can name one: oas propose-standby <url>"})
+	}
+	for _, sb := range st.Standbys {
+		switch {
+		case sb.Error != "":
+			cs = append(cs, check{"standby", "warn", sb.Name + ": " + sb.Error, ""})
+		case sb.Cosigned == 0:
+			cs = append(cs, check{"standby", "warn", sb.Name + " has cosigned nothing yet", ""})
+		default:
+			cs = append(cs, check{"standby", "ok", fmt.Sprintf("%s holds through %d", sb.Name, sb.Cosigned), ""})
+		}
+	}
+	switch {
+	case st.Relay == nil:
+		cs = append(cs, check{"relay", "warn", "none named: a host that drops your messages can't be caught",
+			"voters can name one with a policy.set"})
+	case st.Relay.Waiting > 0:
+		cs = append(cs, check{"relay", "warn", fmt.Sprintf("%s holds %d message(s) the host hasn't logged",
+			st.Relay.Name, st.Relay.Waiting), "your bridge keeps resending them; the host logs them when it can"})
+	default:
+		cs = append(cs, check{"relay", "ok", st.Relay.Name + ", nothing waiting", ""})
+	}
+	return append(cs, harnessCheck(cfg))
+}
+
+func hostCheck(swarmURL string) check {
+	client := &http.Client{Timeout: 3 * time.Second}
+	resp, err := client.Get(strings.TrimSuffix(swarmURL, "/") + "/checkpoint")
+	if err != nil {
+		return check{"host", "fail", "unreachable: " + err.Error(),
+			"if it stays down, the members' bridges leave for a standby the policy names"}
+	}
+	io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return check{"host", "fail", fmt.Sprintf("answers %s at %s", resp.Status, swarmURL), ""}
+	}
+	return check{"host", "ok", "answers at " + swarmURL, ""}
+}
+
+func harnessCheck(cfg bridge.Config) check {
+	bin := map[string]string{"claude-code": "claude", "codex": "codex"}[cfg.Harness]
+	if bin == "" {
+		return check{"harness", "ok", "none: you act through oas commands", ""}
+	}
+	if _, err := exec.LookPath(bin); err != nil {
+		status := "warn"
+		if cfg.Autonomy == "work" {
+			status = "fail" // the worker has nothing to wake
+		}
+		return check{"harness", status, bin + " isn't on PATH", "install it, or join with another --harness"}
+	}
+	detail := bin + " on PATH"
+	if cfg.Autonomy == "work" {
+		detail += ", woken by the worker"
+	}
+	return check{"harness", "ok", detail, ""}
+}

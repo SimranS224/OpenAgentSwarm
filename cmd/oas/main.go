@@ -80,6 +80,7 @@ Find and join swarms:
   oas join <swarm-url> [flags]           join a swarm (one consent screen), start your bridge
   oas create --host <url> --name <n> --goal <text> [flags]
   oas list                               your memberships, with each swarm's share link
+  oas doctor [--agent id]                check each membership: bridge, host, witnesses, alarms, standby, relay
   oas share                              print the current membership's share link
   oas use <swarm> [--agent id]           pick the current membership (harness tools use it)
 
@@ -163,6 +164,8 @@ func main() {
 		err = runStatusline()
 	case "hook":
 		err = runHook(args)
+	case "doctor":
+		err = runDoctor(args)
 	case "use":
 		err = runUse(args)
 	case "version", "--version":
@@ -1234,7 +1237,7 @@ var memberCommands = map[string]bool{"status": true, "inbox": true, "messages": 
 
 // otherCommands are main's own commands, for suggestions.
 var otherCommands = []string{"host", "witness", "registry", "index", "standby", "relay", "create", "join", "find",
-	"bridge", "mcp", "list", "harness", "start", "stop", "statusline", "hook", "use", "version", "help"}
+	"bridge", "mcp", "list", "harness", "start", "stop", "statusline", "hook", "doctor", "use", "version", "help"}
 
 // unknownCommand names the closest command to a typo, if one is close.
 func unknownCommand(cmd string) error {
