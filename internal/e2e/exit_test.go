@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -66,7 +67,28 @@ func TestExitToTheStandby(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	relaySrv := httptest.NewServer(rl.Handler())
+	// Every exit signature a bridge posts must be one it recorded first: a bridge stopped between the post and the
+	// record would otherwise be free to sign a second exit in the same tenure.
+	var dirs sync.Map // agent id -> membership folder
+	relayHandler := rl.Handler()
+	relaySrv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
+		body, _ := io.ReadAll(req.Body)
+		var in struct {
+			Message proto.Message `json:"message"`
+		}
+		if json.Unmarshal(body, &in) == nil {
+			if a, ok := in.Message.Action(); ok && a.Kind == "exit.sign" {
+				meta, _ := in.Message.SwarmMeta()
+				if dir, ok := dirs.Load(meta.Author); ok {
+					if _, err := os.Stat(filepath.Join(dir.(string), "exit-signed.json")); err != nil {
+						t.Errorf("%s posted an exit signature it hadn't recorded", meta.Author)
+					}
+				}
+			}
+		}
+		req.Body = io.NopCloser(bytes.NewReader(body))
+		relayHandler.ServeHTTP(rw, req)
+	}))
 	t.Cleanup(relaySrv.Close)
 	sa, saURL, stopA := startStandbyWitnessed(t, ctx, "standby-a", drandURL, wsrv.URL, w.VKey())
 	w.AddLogList(ctx, saURL+"/witness/logs")
@@ -88,6 +110,9 @@ func TestExitToTheStandby(t *testing.T) {
 	fb := quick(member(t, url, id, "founder", founder, r.url, ""))
 	alice := quick(joined(t, ctx, url, id, "alice", r.url, t.TempDir()))
 	bob := quick(joined(t, ctx, url, id, "bob", r.url, t.TempDir()))
+	for _, b := range []*bridge.Bridge{fb, alice, bob} {
+		dirs.Store(b.Agent(), b.Dir)
+	}
 	mk := func() string {
 		t.Helper()
 		res, err := fb.Send(ctx, map[string]any{"oas": "task.create", "title": "a starter", "starter": true}, "", nil, "")
