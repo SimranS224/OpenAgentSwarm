@@ -210,3 +210,34 @@ func TestPendingMessageSurvivesARestart(t *testing.T) {
 	}
 	t.Fatalf("the restarted bridge never resent %s, which the relay holds", res.ID)
 }
+
+// A bridge that can't record a message (a full disk) doesn't relay it: after a restart it couldn't resend it, and every
+// member would find the host censoring it.
+func TestUnrecordedMessageIsNotRelayed(t *testing.T) {
+	skipAsRoot(t)
+	founderKey := proto.NewKey()
+	drandURL := fakeDrand(t)
+	r := startHost(t, t.TempDir(), proto.NewKey(), drandURL, "", "")
+	rl, err := relay.Open(t.TempDir(), "relay-1", drandURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rsrv := httptest.NewServer(rl.Handler())
+	t.Cleanup(rsrv.Close)
+	url, id := createSwarmPolicy(t, r, founderKey, state.Policy{Listed: true,
+		Relay: &state.Relay{Name: rl.Name(), URL: rsrv.URL, VKey: rl.VKey()}})
+	b := member(t, url, id, "founder", founderKey, r.url, "")
+	if _, err := post(b, "before"); err != nil {
+		t.Fatal(err)
+	}
+	r.lazy.set(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }))
+	os.Chmod(b.Dir, 0o500)
+	_, err = post(b, "while the host is down and the disk is full")
+	os.Chmod(b.Dir, 0o700)
+	if err == nil {
+		t.Fatal("the send succeeded with the host down")
+	}
+	if held, _ := rl.Entries(id, 0, 10); len(held) != 0 {
+		t.Fatalf("the relay holds %d messages the bridge couldn't record", len(held))
+	}
+}

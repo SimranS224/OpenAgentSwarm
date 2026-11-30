@@ -143,8 +143,11 @@ func (b *Bridge) toRelay(ctx context.Context, m proto.Message, id string, cause 
 	if rp == nil {
 		return Result{}, cause
 	}
-	// Recorded before the post, so a bridge stopped right after it still resends what the relay holds.
-	b.setPending(&pendingMsg{m: m, id: id, relayIndex: -1})
+	// Recorded before the post, so a bridge stopped right after it still resends what the relay holds. A message it
+	// can't record (a full disk) isn't relayed: a restart would forget it, and the host would be found censoring it.
+	if err := b.setPending(&pendingMsg{m: m, id: id, relayIndex: -1}); err != nil {
+		return Result{}, fmt.Errorf("%v; and it can't be relayed, since this bridge can't record it: %w", cause, err)
+	}
 	e, err := b.postRelay(ctx, *rp, m, id)
 	if err != nil {
 		b.setPending(nil)
@@ -192,8 +195,9 @@ type pendingFile struct {
 	RelayIndex int64         `json:"relay_index"`
 }
 
-// setPending holds p (or nothing) as the message to resend, on disk first.
-func (b *Bridge) setPending(p *pendingMsg) {
+// setPending holds p (or nothing) as the message to resend, on disk first. It returns an error, holding nothing, when
+// it can't record p.
+func (b *Bridge) setPending(p *pendingMsg) error {
 	path := filepath.Join(b.Dir, "pending.json")
 	if p == nil {
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -202,12 +206,19 @@ func (b *Bridge) setPending(p *pendingMsg) {
 	} else {
 		raw, _ := json.Marshal(pendingFile{Message: p.m, RelayIndex: p.relayIndex})
 		if err := durable.WriteFile(path, raw, 0o600); err != nil {
-			b.log.Printf("relay: can't record the pending message, so a restart would forget it: %v", err)
+			b.log.Printf("relay: can't record the pending message: %v", err)
+			b.mu.Lock()
+			held := b.pending != nil && b.pending.id == p.id // already on disk, under its earlier relay index
+			b.mu.Unlock()
+			if !held {
+				return err
+			}
 		}
 	}
 	b.mu.Lock()
 	b.pending = p
 	b.mu.Unlock()
+	return nil
 }
 
 // loadPending restores the message a bridge was resending before it stopped.

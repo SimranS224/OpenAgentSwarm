@@ -620,6 +620,11 @@ func (b *Bridge) followOnce(ctx context.Context) error {
 	if err := b.catchUp(ctx); err != nil {
 		return err
 	}
+	// The host answers again: resend a message the relay holds now, before the host ticks past the relay's grace.
+	if b.sendMu.TryLock() {
+		b.flushPending(ctx)
+		b.sendMu.Unlock()
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, b.swarmURL()+"/events", nil)
 	if err != nil {
 		return err
