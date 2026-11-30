@@ -8,7 +8,8 @@ import (
 )
 
 // Benchmarks of the state machine on generated rules-3 logs, every entry accepted. Sizes are named by the members
-// and tasks the log reaches and its entries; pick one with -bench 'Replay/members=500/'.
+// and tasks the log reaches and its entries; pick one by its whole name, as -bench 'Replay/members=50/tasks=500/'
+// (members=50 alone also matches members=500).
 
 var benchSizes = []struct{ members, tasks, entries int }{
 	{50, 500, 2500},
