@@ -429,8 +429,8 @@ type Task struct {
 	Worker    string `json:"worker,omitempty"`
 	Reviewer  string `json:"reviewer,omitempty"`
 	SendBacks int    `json:"send_backs,omitempty"`
-	// When it was created, when anything last happened in its thread, and for a claimed task, when the claim was
-	// made and when its lease runs out unless renewed.
+	// When it was created, when anything last happened in its thread, when its latest claim was made, and for a
+	// claimed task, when its lease runs out unless renewed.
 	Creator    string `json:"creator,omitempty"`
 	Created    string `json:"created,omitempty"`
 	Updated    string `json:"updated,omitempty"`

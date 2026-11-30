@@ -19,8 +19,11 @@ func taskRow(st *state.State, l *threadLog, tk *state.Task) Task {
 	if last, ok := l.last[tk.Thread]; ok {
 		v.Updated = l.timeAt(last)
 	}
+	if tk.Claim > 0 {
+		v.ClaimedAt = l.timeAt(tk.Claim) // the latest claim, kept once the work is submitted or accepted
+	}
 	if tk.Status == "claimed" {
-		v.ClaimedAt, v.LeaseUntil = l.timeAt(tk.Claim), roundTime(tk.LeaseUntil)
+		v.LeaseUntil = roundTime(tk.LeaseUntil)
 	}
 	if tk.Submission != nil {
 		v.Worker, v.Summary = tk.Submission.By, clipWords(tk.Submission.Summary, excerptLen)

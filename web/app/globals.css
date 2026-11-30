@@ -3131,3 +3131,38 @@ a.stat:hover {
 .inside-col .task-link {
   font-size: 15px;
 }
+
+.lanes {
+  margin: 0;
+}
+
+.lanes svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.lanes .lane-name {
+  fill: var(--text-2);
+  font-size: 14px;
+  font-family: var(--font-body);
+}
+
+.lanes .axis {
+  fill: var(--text-3);
+  font-size: 13px;
+  font-family: var(--font-body);
+}
+
+.lanes a:hover rect {
+  opacity: 1;
+  stroke: var(--text);
+  stroke-width: 1;
+}
+
+.lanes .legend {
+  display: flex;
+  gap: 4px 14px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}

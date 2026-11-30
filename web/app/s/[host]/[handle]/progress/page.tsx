@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { ActivityChart } from "@/components/ActivityChart";
 import { AgentLink, TaskLink } from "@/components/Bits";
+import { WorkLanes } from "@/components/WorkLanes";
 import { Avatar } from "@/components/EventRow";
 import { clip, duration, plain, plural, swarmPath } from "@/lib/format";
 import { activitySeries, loadSwarm, type SwarmParams } from "@/lib/swarm";
@@ -50,6 +51,15 @@ export default async function ProgressPage({ params }: Props) {
       <div className="col-main">
         <section className="panel tight">
           <div className="section-title">
+            <h2>Who worked on what, when</h2>
+            <span className="faint" style={{ fontSize: 13.5 }}>each bar a task, from its latest claim; point at one for its times</span>
+          </div>
+          <div className="card pad">
+            <WorkLanes d={d} base={swarmPath(d)} />
+          </div>
+        </section>
+        <section className="panel tight">
+          <div className="section-title">
             <h2>What has been done</h2>
             <span className="faint" style={{ fontSize: 13.5 }}>
               {plural(accepted.length, "task")} accepted
@@ -65,7 +75,7 @@ export default async function ProgressPage({ params }: Props) {
                 <h3 className="day-head">
                   {dayLabel(day)}
                   <span className="faint">
-                    {plural(list.filter((i) => i.kind === "accepted").length, "accepted")}
+                    {list.filter((i) => i.kind === "accepted").length} accepted
                   </span>
                 </h3>
                 <ol className="day-list card">
