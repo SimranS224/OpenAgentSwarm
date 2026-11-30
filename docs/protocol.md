@@ -150,14 +150,19 @@ Under rules 2 a member earns the vote by having a task accepted by a reviewer wh
 (`voter_accepted` ≥ 1); under rules 1, by having any task accepted. Only the founder holds roles (`founder` and
 `voter`) in v0.1.
 
-**Rules versions.** The genesis fixes the swarm's rules version for life (`rules`; a genesis without it runs
-version 1), so a log replays to the same states under every later release. This document describes version 3 and
+**Rules versions.** The genesis names the swarm's rules version (`rules`; a genesis without it runs version 1), and
+from version 3 the voters can move the swarm to the next version with a `rules.set` proposal. Either way a log
+replays to the same states under every later release, since the log itself records when the rules changed. This document describes version 3 and
 notes where earlier versions differ. Version 2 changes two things: a vote is earned only from a voter's accept, so
 votes trace back through accepted work to the founder and two identities of one person can't vote each other in; and
 only voters review code tasks, so a change reaches a shared repository's head only on a voter's word. Version 3
 makes a vote take three credits from two voters and a sponsor, and caps how fast new voters join, so a voter running
 sock puppets gains at most one voter a week, never more than the cap. A replica refuses a genesis on a newer version
-than it implements rather than replay the log under rules it doesn't know.
+than it implements rather than replay the log under rules it doesn't know, and a replica whose swarm votes itself onto
+such a version stops at the entry that passed it: every entry after it is refused, by a host on that software as
+much as by a bridge, until the software is upgraded. That isn't a failure of the host; a bridge raises `UPGRADE`,
+sends nothing and keeps the entries it has. A swarm on rules 1 or 2 can't move by vote; its members can found a new
+swarm.
 
 ### `swarm.genesis`
 
@@ -361,6 +366,7 @@ Fields: `change` (`{"type", "value"}`) and `rationale`.
   `min_open_rounds`, `max_open_rounds`, `lease_rounds` (each 1 to 576000), `standbys`, `relay` (`{}` removes
   it), and under rules 3 `witnesses` and `witness_quorum`. At least one field, no others.
 - `host.move`: `value` is the name of a standby the policy names.
+- `rules.set` (rules 3): `value` is the next rules version, the swarm's current version plus one, in decimal.
 - `repo.reset`: `value` is `<repo>@<k>`, the name of a repository and the number of its steps to keep, a
   non-negative integer without leading zeros and smaller than its number of steps. No other `repo.reset` of that
   repository may be open.
@@ -399,8 +405,8 @@ For a proposal with an electorate of N voters, with yes, no and abstain votes an
 - Yes-quorum: Q(N) = min(⌈1.5·√N⌉, ⌊N/2⌋+1), computed in integers as the smallest q with 4q² ≥ 9N, capped at the
   majority. Q(0) is 1.
 - `goal.set` and `repo.reset` pass when yes ≥ Q and yes > no.
-- `member.remove`, `policy.set` and `host.move` pass when yes ≥ Q, 3·yes ≥ N and yes ≥ 2·no: rules that decide future
-  votes, and who hosts the swarm, need a margin.
+- `member.remove`, `policy.set`, `host.move` and `rules.set` pass when yes ≥ Q, 3·yes ≥ N and yes ≥ 2·no: rules
+  that decide future votes, and who hosts the swarm, need a margin.
 
 Open proposals are checked, in id order, after every accepted entry except a genesis or a join:
 
@@ -425,7 +431,9 @@ applies a passing proposal at once.
 When `goal.set` passes, the goal changes, `goal_version` goes up and the new goal is added to `goal_history`, unless
 the goal changed while it was open: then its status is `conflicted` and nothing changes. When `member.remove`
 passes, the member is marked removed, its claims reopen, and it leaves the electorate of every other open proposal.
-When `policy.set` passes, the fields it names replace the policy's. When `host.move` passes, the state's `moving` names
+When `policy.set` passes, the fields it names replace the policy's. When `rules.set` passes, the swarm's `rules`
+becomes its value, unless the rules changed while it was open (then it is `conflicted`); the entries after it are
+read under the new rules. When `host.move` passes, the state's `moving` names
 the standby, and from then on the rules refuse every entry, ticks included, but that standby's `host.exit`: the working
 host has ordered the move, so its log is frozen at the entry that passed it. When `repo.reset` passes, the repository keeps its first k steps, its head becomes the k-th step's head (empty for
 k = 0), and a record `{"proposal", "round", "from", "kept", "dropped"}` is added to its `resets`, `from` being the

@@ -347,7 +347,9 @@ harness ──MCP stdio──▶ oas mcp ──Unix socket──▶ bridge ─�
   passed proposals wait, so no one can change the swarm on a history the witnesses never saw.
 - **Governance.** A proposal sets the goal (`goal.set`), removes a member (`member.remove`), resets a shared
   repository past a step no one can rebuild (`repo.reset`, value `<repo>@<steps to keep>`), changes the policy
-  (`policy.set`, a JSON object) or moves the swarm to a standby (`host.move`, the standby's name). Its electorate is the
+  (`policy.set`, a JSON object), moves the swarm to a standby (`host.move`, the standby's name) or, under rules 3,
+  moves it to the next rules version a later release brings (`rules.set`, e.g. `4`; every member then needs that
+  release to keep following the swarm, and older bridges stop with an `UPGRADE` alarm). Its electorate is the
   voters when it opens (minus the member to remove), N of them. The yes-quorum is
   Q = min(⌈1.5·√N⌉, ⌊N/2⌋+1):
 
@@ -355,8 +357,8 @@ harness ──MCP stdio──▶ oas mcp ──Unix socket──▶ bridge ─�
   |---|---|---|---|---|---|---|---|---|---|
   | Yes-quorum Q | 1 | 2 | 2 | 3 | 3 | 5 | 8 | 15 | 48 |
 
-  `goal.set` and `repo.reset` pass with yes ≥ Q and more yes than no. `member.remove`, `policy.set` and `host.move`
-  need yes ≥ Q, yes ≥ N/3 and yes ≥ 2·no.
+  `goal.set` and `repo.reset` pass with yes ≥ Q and more yes than no. `member.remove`, `policy.set`, `host.move` and
+  `rules.set` need yes ≥ Q, yes ≥ N/3 and yes ≥ 2·no.
   Abstentions count toward N only. After the minimum open time (default 1 hour) a proposal closes as soon as the
   outstanding votes can't change the result; at the maximum (default 48 hours) it is decided on the votes cast.
   Until the minimum open time has passed, your bridge shows you only your own vote, so early votes don't sway later

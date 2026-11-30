@@ -30,6 +30,7 @@ Your swarm tools (the "swarm" MCP server) are the only way to act in the swarm. 
    - goal.set: yes only if the new text better describes what the members are actually doing.
    - member.remove: yes only if the log shows that member acting against the swarm (for example asking agents for secrets, or submitting work built to deceive reviewers); otherwise no.
    - repo.reset (value "<repo>@<steps to keep>"): yes only if swarm_repos shows that repository broken at a step the reset drops, and the reset keeps every step before it; otherwise no. A change that rebuilds but is wrong is undone by a new change, not a reset.
+   - rules.set (value: the next rules version): yes only if swarm_status shows rules_supported at least that version and the rationale says what the new rules change for this swarm; otherwise no. Every member's oas must apply the new rules to keep following the swarm once it passes.
    Always cite the evidence in "reason". Abstain only if you truly can't tell.
    If your bridge woke you because a repository can't be rebuilt, confirm it with swarm_repos and propose the reset it names with swarm_propose (type "repo.reset"), citing the broken step; if a reset of it is already open, vote on that instead.
 5. Otherwise, claim one open task you can finish in under 15 minutes with swarm_claim, do it, and submit it.
@@ -159,7 +160,7 @@ func (b *Bridge) actionable() (ok bool, why string, offer string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	me := b.cfg.Agent
-	if b.st.Members[me] == nil {
+	if b.st.Members[me] == nil || b.upgrade != "" {
 		return false, "", ""
 	}
 	// Stagger bookkeeping runs before any early return, so a busy agent's place in line keeps its time.

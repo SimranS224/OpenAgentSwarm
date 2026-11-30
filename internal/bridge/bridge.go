@@ -68,6 +68,7 @@ type Bridge struct {
 	mu          sync.Mutex
 	st          *state.State
 	raws        [][]byte
+	upgrade     string // why this bridge stopped replaying: the swarm moved to rules this build doesn't apply
 	offeredPlan string // the lull the worker last woke the harness to plan for
 	ids         []string
 	leaves      [][]byte
@@ -351,6 +352,14 @@ func (b *Bridge) applyEntry(e host.Entry, persist bool) error {
 	}
 	tenure := b.st.Tenure
 	eff, err := b.st.ApplyTx(e.Index, e.ID, m)
+	if errors.Is(err, state.ErrNewerRules) {
+		// Not the host's fault: the swarm moved to rules this build doesn't know. Stop here until oas is upgraded.
+		if b.upgrade == "" {
+			b.upgrade = err.Error()
+			b.alarm(fmt.Sprintf("UPGRADE: entry %d: %v", e.Index, err))
+		}
+		return err
+	}
 	if err != nil {
 		b.alarm(fmt.Sprintf("entry %d breaks the rules (the host should have refused it): %v", e.Index, err))
 		if b.refused == nil {
@@ -372,6 +381,11 @@ func (b *Bridge) applyEntry(e host.Entry, persist bool) error {
 		b.logged, b.closedAt = map[string]int64{}, map[string]uint64{}
 	}
 	b.logged[e.ID] = e.Index
+	if err == nil && b.upgrade == "" && b.st.RulesIn() > state.RulesVersion {
+		b.upgrade = fmt.Sprintf("%v (it moved to rules %d at entry %d; this oas applies rules up to %d)",
+			state.ErrNewerRules, b.st.RulesIn(), e.Index, state.RulesVersion)
+		b.alarm("UPGRADE: " + b.upgrade)
+	}
 	if err == nil {
 		b.noteEffect(e.Index, m, eff)
 		if eff.Kind == "host.exit" {
@@ -596,9 +610,11 @@ func (b *Bridge) catchUp(ctx context.Context) error {
 		}
 		for _, e := range batch {
 			if err := b.applyEntry(e, true); err != nil {
-				b.mu.Lock()
-				b.alarm("host served a bad entry: " + err.Error())
-				b.mu.Unlock()
+				if !errors.Is(err, state.ErrNewerRules) {
+					b.mu.Lock()
+					b.alarm("host served a bad entry: " + err.Error())
+					b.mu.Unlock()
+				}
 				return err
 			}
 		}
@@ -937,6 +953,12 @@ type Result struct {
 func (b *Bridge) Send(ctx context.Context, action map[string]any, text string, to []string, thread string) (Result, error) {
 	b.sendMu.Lock()
 	defer b.sendMu.Unlock()
+	b.mu.Lock()
+	upgrade := b.upgrade
+	b.mu.Unlock()
+	if upgrade != "" {
+		return Result{}, errors.New(upgrade)
+	}
 	if err := b.flushPending(ctx); err != nil {
 		return Result{}, err
 	}
@@ -1039,7 +1061,7 @@ func (b *Bridge) Status() map[string]any {
 		}
 	}
 	out := map[string]any{"swarm": st.SwarmID, "name": st.Name, "goal": st.Goal, "goal_version": st.GoalVersion,
-		"rules": st.RulesIn(),
+		"rules": st.RulesIn(), "rules_supported": state.RulesVersion,
 		"agent": b.cfg.Agent, "member": me != nil, "voter": st.IsVoter(b.cfg.Agent), "members": members,
 		"voters": len(st.Voters()), "entries": len(b.raws), "round": st.Round, "root": st.Root(), "tasks": counts,
 		"open_proposals": openProps, "unread": len(b.unreadLocked()), "alarms": append([]string{}, b.alarms...), "harness": b.cfg.Harness,

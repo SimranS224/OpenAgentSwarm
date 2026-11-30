@@ -298,6 +298,10 @@ func (s *Swarm) Tick(ctx context.Context, force bool) error {
 		s.mu.Unlock()
 		return nil // a passed host.move froze the log; the standby it names hosts from here
 	}
+	if s.st.RulesIn() > state.RulesVersion {
+		s.mu.Unlock()
+		return nil // the swarm voted itself onto rules this build doesn't apply; it hosts again once upgraded
+	}
 	need := force || s.sinceTick > 0
 	for _, t := range s.st.Tasks {
 		if t.Status == "claimed" {
@@ -350,7 +354,7 @@ func (s *Swarm) Finalize() error {
 		}
 	}
 	vkeys, quorum := s.st.Policy.WitnessRule()
-	frozen := s.st.Moving != nil || (faultStall != nil && faultStall(s))
+	frozen := s.st.Moving != nil || (faultStall != nil && faultStall(s)) || s.st.RulesIn() > state.RulesVersion
 	s.mu.Unlock()
 	if !wait || frozen || len(vkeys) == 0 {
 		return nil

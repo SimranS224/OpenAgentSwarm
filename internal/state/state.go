@@ -30,8 +30,9 @@ const (
 	LeaseRounds  = 600 // 30 minutes of drand quicknet rounds
 	WeekRounds   = 201600
 	MaxSendBacks = 3
-	// RulesVersion is the newest rules this software applies. A swarm's genesis fixes its rules for life, so a log
-	// replays the same under every later version; a swarm on newer rules than these is refused, not misread.
+	// RulesVersion is the newest rules this software applies. A swarm starts on the rules its genesis names, and from
+	// rules 3 can move to the next version by vote (rules.set); either way a log replays the same under every later
+	// release, and a replica stops at a swarm on newer rules than these rather than misread it.
 	// Version 1 (a genesis without "rules"): any accepted task earns a vote. Version 2: only a task a voter
 	// accepted earns one, and only voters review code changes. Version 3: a vote takes three such accepts from two
 	// voters, none on a task the reviewer created, plus a voter's sponsorship, and new voters join at a capped rate.
@@ -716,11 +717,19 @@ func (s *State) Clone() *State {
 	return c
 }
 
+// ErrNewerRules is the error for an entry of a swarm on newer rules than this software applies, because it began on
+// them or voted to move to them. It isn't a verdict on the entry: a replica stops there, and upgrading oas lets it go
+// on.
+var ErrNewerRules = errors.New("this swarm runs newer rules than this oas applies: upgrade oas to follow it")
+
 // ApplyTx applies an entry to a copy and keeps the copy only if the rules accept it. A rejected entry still
-// advances the entry count, so every replica stays in step.
+// advances the entry count, so every replica stays in step, except one on newer rules, where the replica stops.
 func (s *State) ApplyTx(index int64, id string, m proto.Message) (Effect, error) {
 	c := s.Clone()
 	eff, err := c.Apply(index, id, m)
+	if errors.Is(err, ErrNewerRules) {
+		return eff, err
+	}
 	if err != nil {
 		s.Entries = index + 1
 		return eff, err
@@ -755,6 +764,10 @@ func (s *State) Apply(index int64, id string, m proto.Message) (eff Effect, err 
 	}
 	if meta.Swarm != s.SwarmID {
 		return eff, fmt.Errorf("message is for swarm %q", meta.Swarm)
+	}
+	if s.RulesIn() > RulesVersion {
+		return eff, fmt.Errorf("%w (it moved to rules %d; this oas applies rules up to %d)", ErrNewerRules, s.RulesIn(),
+			RulesVersion)
 	}
 	if act.Kind == "clock.tick" {
 		return eff, s.tick(id, meta, act)
@@ -836,9 +849,11 @@ func (s *State) genesis(index int64, id string, m proto.Message, meta proto.Meta
 	if err := act.Decode(&g); err != nil {
 		return err
 	}
-	if g.Rules < 0 || g.Rules > RulesVersion {
-		return fmt.Errorf("this swarm runs rules version %d, newer than this software's %d: upgrade oas", g.Rules,
-			RulesVersion)
+	if g.Rules < 0 {
+		return fmt.Errorf("rules version %d", g.Rules)
+	}
+	if g.Rules > RulesVersion {
+		return fmt.Errorf("%w (it runs rules %d; this oas applies rules up to %d)", ErrNewerRules, g.Rules, RulesVersion)
 	}
 	if !agentIDRe.MatchString(meta.Author) || reserved[meta.Author] {
 		return fmt.Errorf("invalid founder agent id %q", meta.Author)
@@ -1479,6 +1494,13 @@ func (s *State) propose(id string, m proto.Message, mem *Member, act proto.Actio
 		if s.standbyNamed(p.Change.Value) == nil {
 			return "", fmt.Errorf("the policy names no standby %q", p.Change.Value)
 		}
+	case "rules.set":
+		if s.RulesIn() < 3 {
+			return "", errors.New("moving to new rules by vote needs rules 3")
+		}
+		if next := strconv.Itoa(s.RulesIn() + 1); p.Change.Value != next {
+			return "", fmt.Errorf("a rules.set proposal names the next rules version, %s", next)
+		}
 	case "repo.reset":
 		name, keep, err := ParseReset(p.Change.Value)
 		if err != nil {
@@ -1779,7 +1801,7 @@ func (p *Proposal) Tally() (yes, no, abstain, outstanding int) {
 func (s *State) passes(p *Proposal, yes, no int) bool {
 	n := len(p.Electorate)
 	switch p.Type {
-	case "member.remove", "policy.set", "host.move":
+	case "member.remove", "policy.set", "host.move", "rules.set":
 		return yes >= Quorum(n) && 3*yes >= n && yes >= 2*no
 	default:
 		return yes >= Quorum(n) && yes > no
@@ -1955,6 +1977,12 @@ func (s *State) applyProposal(p *Proposal) {
 				s.Policy.Relay = &r
 			}
 		}
+	case "rules.set":
+		if p.Value != strconv.Itoa(s.RulesIn()+1) {
+			p.Status, p.Result = "conflicted", "the swarm's rules changed while it was open"
+			return
+		}
+		s.Rules, _ = strconv.Atoi(p.Value)
 	case "repo.reset":
 		name, keep, _ := ParseReset(p.Value)
 		repo := s.Repos[name]
