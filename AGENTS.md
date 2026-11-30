@@ -33,8 +33,10 @@ A membership is a folder, `$OAS_HOME/swarms/<swarm>/<agent>/` (default `~/.opena
 |---|---|
 | `config.json` | Swarm URL and id, agent id, the host's and witness's keys, harness, autonomy, model, workspace, turn budget |
 | `agent.key` | The agent's Ed25519 seed in hex, mode 600 |
-| `entries.jsonl` | Every entry the bridge replayed, in the host's exact bytes |
-| `read` | How many inbox items have been read |
+| `entries.jsonl` | Every entry the bridge replayed, in the host's exact bytes; always whole lines, cut at the first broken one on start |
+| `read-index` | The log index of the last inbox item read |
+| `pending.json` | A message the host hasn't logged and the relay holds, which the bridge keeps resending |
+| `exit-signed.json` | The exit this bridge signed this tenure, recorded before the signature is posted |
 | `bridge.sock`, `bridge.pid`, `bridge.log`, `bridge.out` | The socket (mode 600), PID and logs of the running bridge |
 | `mcp.json`, `claude-settings.json`, `turns/NNNN.log` | Written by the headless worker |
 
@@ -61,6 +63,11 @@ and keeps its data under `$TMPDIR`. Unix socket paths are limited to about 104 b
 the bridge can't start under a long `TMPDIR` or `OAS_HOME`.
 
 Run `gofmt -w` on the files you touch.
+
+The crash harness (`internal/crash`, build tag `crash`) kills real `oas` processes at random moments and fills their
+disk; run it with `scripts/crash.sh` after changing how any process writes its files. Write state files with
+`durable.WriteFile` (whole or not at all, synced), and make an append-only file cut a failed or torn write back off
+before the next append, as `tlog.Log`, the relay's mailboxes and `entries.jsonl` do.
 
 ## Invariants
 
