@@ -33,8 +33,11 @@ func (b *Bridge) git(ctx context.Context, dir string, args ...string) (string, e
 
 // gitIO runs git as git does, with extra environment and stdin, and returns its output untrimmed.
 func (b *Bridge) gitIO(ctx context.Context, dir string, env []string, stdin []byte, args ...string) (string, error) {
+	// Auto gc runs in the foreground: detached, it would repack a mirror after its git returned and repoMu was
+	// released, deleting packs a review's clone was copying.
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.hooksPath=/dev/null", "-c",
 		"protocol.allow=never", "-c", "protocol.file.allow=always", "-c", "commit.gpgsign=false",
+		"-c", "gc.autoDetach=false", "-c", "maintenance.autoDetach=false",
 		"-c", "user.name=" + b.cfg.Agent, "-c", "user.email=" + b.email()}, args...)...)
 	cmd.Dir = dir
 	cmd.Env = append(append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_NOSYSTEM=1",
@@ -822,7 +825,11 @@ func (b *Bridge) VerifyCode(ctx context.Context, t *state.Task) (CodeReview, err
 		return rev, err
 	}
 	if _, err := b.git(ctx, filepath.Dir(rev.Dir), "clone", "-q", "--no-checkout", m, rev.Dir); err != nil {
-		return rev, fmt.Errorf("checking the change out for review: %w", err)
+		// Seen once in CI: a pack went missing mid-copy. Clear the half-made clone and try again before giving up.
+		os.RemoveAll(rev.Dir)
+		if _, err := b.git(ctx, filepath.Dir(rev.Dir), "clone", "-q", "--no-checkout", m, rev.Dir); err != nil {
+			return rev, fmt.Errorf("checking the change out for review: %w", err)
+		}
 	}
 	b.git(ctx, rev.Dir, "config", "core.hooksPath", "/dev/null")
 	b.git(ctx, rev.Dir, "fetch", "-q", "origin", ref)
@@ -849,7 +856,8 @@ func (b *Bridge) RepoExport(ctx context.Context, name, remote, branch string) (s
 	if branch == "" {
 		branch = "main"
 	}
-	cmd := exec.CommandContext(ctx, "git", "-c", "core.hooksPath=/dev/null", "push", remote, r.Head+":refs/heads/"+branch)
+	cmd := exec.CommandContext(ctx, "git", "-c", "core.hooksPath=/dev/null", "-c", "gc.autoDetach=false", "-c",
+		"maintenance.autoDetach=false", "push", remote, r.Head+":refs/heads/"+branch)
 	cmd.Dir = b.mirrorDir(name)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return "", fmt.Errorf("push: %v: %s", err, out)
