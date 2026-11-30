@@ -206,6 +206,13 @@ func (b *Bridge) api() http.Handler {
 					strings.Join(rev.Problems, "; ")))
 				return
 			}
+			// The check took a while: an accept must still be about the submission it checked.
+			if now, ok := b.Task(in.Task); !ok || now.Status != "submitted" || now.Submission == nil ||
+				now.Submission.Entry != t.Submission.Entry {
+				fail(w, fmt.Errorf("the submission of %s changed while your bridge checked it: fetch it again "+
+					"(swarm_fetch_submission) and review the new one", in.Task))
+				return
+			}
 		}
 		send(w, r, map[string]any{"oas": "task.review", "task": in.Task, "decision": in.Decision, "note": in.Note},
 			in.Note, nil, t.Thread)
