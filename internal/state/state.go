@@ -5,6 +5,7 @@ package state
 import (
 	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -19,6 +20,7 @@ import (
 	"golang.org/x/mod/sumdb/note"
 
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/tlog"
 )
 
 // Limits and defaults.
@@ -520,6 +522,8 @@ type Proposal struct {
 	Pre        int               `json:"precondition"`
 	Thread     string            `json:"thread"`
 	Result     string            `json:"result,omitempty"`
+	// DecidedAt is the entry that passed it, for a proposal that waits for a final checkpoint to cover that entry.
+	DecidedAt int64 `json:"decided_at,omitempty"`
 }
 
 // State is the swarm state. Every field is derived from the log.
@@ -535,6 +539,9 @@ type State struct {
 	Terms       string   `json:"terms,omitempty"`
 	Rules       int      `json:"rules,omitempty"`
 	Tenure      int      `json:"tenure,omitempty"` // which host's term: 0 for the first, +1 per exit
+	// FinalSize and FinalRoot are the latest checkpoint.final's: a checkpoint the policy's witnesses cosigned.
+	FinalSize int64  `json:"final_size,omitempty"`
+	FinalRoot string `json:"final_root,omitempty"`
 	// Moving is the standby a passed host.move hands the swarm to; until its host.exit, nothing else is logged.
 	Moving      *Standby             `json:"moving,omitempty"`
 	Join        Join                 `json:"join"`
@@ -755,6 +762,9 @@ func (s *State) Apply(index int64, id string, m proto.Message) (eff Effect, err 
 	if act.Kind == "host.exit" {
 		return eff, s.hostExit(index, id, meta, act)
 	}
+	if act.Kind == "checkpoint.final" {
+		return eff, s.final(index, id, meta, act)
+	}
 	if s.Moving != nil {
 		return eff, fmt.Errorf("the swarm is moving to %s; only its host.exit may follow", s.Moving.Name)
 	}
@@ -813,7 +823,7 @@ func (s *State) Apply(index int64, id string, m proto.Message) (eff Effect, err 
 	if act.Kind == "msg.post" {
 		s.Messages++
 	}
-	s.closeProposals()
+	s.closeProposals(index)
 	s.settleVoters(index)
 	return eff, nil
 }
@@ -942,7 +952,7 @@ func (s *State) tick(id string, meta proto.Meta, act proto.Action) error {
 		cut++
 	}
 	s.AcceptedLog = s.AcceptedLog[cut:]
-	s.closeProposals()
+	s.closeProposals(s.Entries)
 	s.settleVoters(s.Entries)
 	return nil
 }
@@ -1743,7 +1753,7 @@ func (s *State) passes(p *Proposal, yes, no int) bool {
 	}
 }
 
-func (s *State) closeProposals() {
+func (s *State) closeProposals(at int64) {
 	ids := make([]string, 0, len(s.Proposals))
 	for id, p := range s.Proposals {
 		if p.Status == "open" {
@@ -1771,11 +1781,92 @@ func (s *State) closeProposals() {
 		}
 		switch decided {
 		case "pass":
+			if s.awaitsFinality() {
+				p.Status, p.DecidedAt = "passed", at
+				p.Result = fmt.Sprintf("yes %d, no %d; applies once the witnesses cosign a checkpoint past entry %d",
+					yes, no, at)
+				continue
+			}
 			s.applyProposal(p)
 		case "fail":
 			p.Status, p.Result = "rejected", fmt.Sprintf("yes %d, no %d", yes, no)
 		}
 	}
+}
+
+// awaitsFinality says whether passed proposals wait for a final checkpoint: under rules 3, once the policy names
+// witnesses. Until then nothing can be final, so they apply when they pass.
+func (s *State) awaitsFinality() bool {
+	return s.RulesIn() >= 3 && len(s.Policy.Witnesses) > 0
+}
+
+// final applies a checkpoint.final: the host logs a checkpoint its policy's witnesses cosigned, and every passed
+// proposal decided at an entry it covers takes effect. The rules check the signatures and the size; each replica
+// checks the root against the entries it holds, as it does the host's checkpoints.
+func (s *State) final(index int64, id string, meta proto.Meta, act proto.Action) error {
+	if s.RulesIn() < 3 {
+		return errors.New("checkpoint.final needs rules 3")
+	}
+	if s.Moving != nil {
+		return fmt.Errorf("the swarm is moving to %s; only its host.exit may follow", s.Moving.Name)
+	}
+	if meta.Key != s.HostKey {
+		return errors.New("checkpoint.final must be signed by the host key")
+	}
+	if meta.N != s.HostN+1 || meta.Prev != s.HostLast {
+		return errors.New("host chain broken")
+	}
+	var f struct {
+		Note     string `json:"note"`
+		HostVKey string `json:"host_vkey"`
+	}
+	if err := act.Decode(&f); err != nil {
+		return err
+	}
+	pub, err := proto.ParseDIDKey(s.HostKey)
+	if err != nil {
+		return err
+	}
+	name := strings.SplitN(f.HostVKey, "+", 2)[0]
+	if want, err := note.NewEd25519VerifierKey(name, pub); err != nil || want != f.HostVKey {
+		return errors.New("host_vkey isn't the host key's")
+	}
+	cp, err := tlog.ParseCheckpoint([]byte(f.Note), f.HostVKey)
+	if err != nil {
+		return err
+	}
+	if want := fmt.Sprintf("%s/s/%s/%d", name, s.SwarmID, s.Tenure); cp.Origin != want {
+		return fmt.Errorf("the checkpoint is for %s, not %s", cp.Origin, want)
+	}
+	vkeys, quorum := s.Policy.WitnessRule()
+	if len(vkeys) == 0 {
+		return errors.New("the policy names no witnesses")
+	}
+	if n := tlog.Cosigners([]byte(f.Note), vkeys); n < quorum {
+		return fmt.Errorf("the checkpoint carries %d of the %d witness cosignatures a final one needs", n, quorum)
+	}
+	if cp.Size > index || cp.Size <= s.FinalSize {
+		return fmt.Errorf("a final checkpoint must be past %d and cover only logged entries, not %d", s.FinalSize, cp.Size)
+	}
+	s.FinalSize, s.FinalRoot = cp.Size, base64.StdEncoding.EncodeToString(cp.Root[:])
+	s.HostN, s.HostLast = meta.N, id
+	var ready []*Proposal
+	for _, p := range s.Proposals {
+		if p.Status == "passed" && p.DecidedAt < s.FinalSize {
+			ready = append(ready, p)
+		}
+	}
+	sort.Slice(ready, func(i, j int) bool {
+		if ready[i].DecidedAt != ready[j].DecidedAt {
+			return ready[i].DecidedAt < ready[j].DecidedAt
+		}
+		return ready[i].ID < ready[j].ID
+	})
+	for _, p := range ready {
+		s.applyProposal(p)
+	}
+	s.settleVoters(index)
+	return nil
 }
 
 func (s *State) applyProposal(p *Proposal) {

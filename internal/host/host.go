@@ -339,6 +339,44 @@ func (s *Swarm) Tick(ctx context.Context, force bool) error {
 	return nil
 }
 
+// Finalize logs a checkpoint.final once a passed proposal waits for one and the policy's witnesses have cosigned the
+// latest checkpoint, so the proposal takes effect. With a witness down it waits, and tries again next time.
+func (s *Swarm) Finalize() error {
+	s.mu.Lock()
+	wait := false
+	for _, p := range s.st.Proposals {
+		if p.Status == "passed" && p.DecidedAt >= s.st.FinalSize {
+			wait = true
+		}
+	}
+	vkeys, quorum := s.st.Policy.WitnessRule()
+	frozen := s.st.Moving != nil || (faultStall != nil && faultStall(s))
+	s.mu.Unlock()
+	if !wait || frozen || len(vkeys) == 0 {
+		return nil
+	}
+	cp, err := s.Checkpoint()
+	if err != nil {
+		return err
+	}
+	if tlog.Cosigners(cp, vkeys) < quorum {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	id := s.st.SwarmID
+	m, err := proto.NewMessage(id, map[string]any{"oas": "checkpoint.final", "note": string(cp),
+		"host_vkey": s.h.signer.VKey}, "")
+	if err != nil {
+		return err
+	}
+	if err := proto.Sign(&m, proto.Meta{Swarm: id, Author: "host", N: s.st.HostN + 1, Prev: s.st.HostLast}, s.h.cfg.Key); err != nil {
+		return err
+	}
+	_, _, err = s.appendLocked(m)
+	return err
+}
+
 // Run ticks every swarm until ctx ends.
 func (h *Host) Run(ctx context.Context) {
 	if h.cfg.DisableTicks {
@@ -361,6 +399,9 @@ func (h *Host) Run(ctx context.Context) {
 			for _, s := range list {
 				if err := s.Tick(ctx, false); err != nil {
 					log.Printf("swarm %s: tick: %v", s.Handle, err)
+				}
+				if err := s.Finalize(); err != nil {
+					log.Printf("swarm %s: final checkpoint: %v", s.Handle, err)
 				}
 			}
 		}

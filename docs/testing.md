@@ -54,6 +54,11 @@ reviewer and the reset; the honest majority passes it over the rogue and the vot
 task opens again, the farmed vote is revoked, the author is told, and an honest redo lands and rebuilds on a
 newcomer's bridge.
 
+**Finality** (`TestGovernanceWaitsForFinality`, `TestNoWitnessesNoWaiting`, and the chaos suite's witness down during
+a vote and forged final checkpoint): a goal change waits as `passed` until a `checkpoint.final` covers the entry
+that passed it; one carrying one of two cosignatures, signed by another key, for another tenure, past the entries
+logged, or not past the last final checkpoint is refused, and one short of the deciding entry changes nothing.
+
 **Named witnesses** (`TestGenesisChecksWitnesses`, `TestPolicySetWitnesses`, `TestCosignersCountsKeysNotNames`, and
 the chaos suite's split view with a colluding witness): malformed witness lists and quorums are refused, a rules-2
 genesis drops them and a rules-2 swarm can't vote them in, a signature under a witness's name with another key never
@@ -127,6 +132,8 @@ to the file `OAS_CHAOS_REPORT` names.
 | A host stalls: takes no messages and ticks no more | all 4 bridges | 5.5 s | the bridges leave for the standby 4.9 s after the stall (3 s limit); messages flow there |
 | A host serves a newcomer a split view | the newcomer's bridge | 1.5 s | the witness refuses the copy's checkpoints, so nothing there becomes final; the members on the witnessed history are unaffected |
 | A host and one of two witnesses serve a newcomer a split view (rules 3, both needed) | the newcomer's bridge | 1.5 s | the colluding witness cosigns the copy and the honest one refuses, so nothing there becomes final |
+| A host and its only witness log a final checkpoint for a history no one was served (rules 3) | all 4 bridges | 0.1 s | the rules accept its signatures; every bridge checks its root against its entries, raises `FORK` and counts the host failed |
+| The witness goes down while a goal change passes (rules 3) | the rules, on every replica | at once | messages flow and the change waits as `passed`; it applied 1.8 s after the witness came back, once the host logged a checkpoint the witness cosigned |
 | The witness goes down | all 4 bridges | 1.5 s | messages still flow; checkpoints stop counting as final, and every bridge raises `UNWITNESSED` |
 | The standby goes down | all 4 bridges | 3.2 s | the swarm continues; every bridge raises `STANDBY` past its lag limit (2 s here) |
 | A member's bridge is cut off, then reconnects | alice's own bridge | 2.3 s | it catches up to the same state root |
@@ -143,11 +150,9 @@ minutes, and on the bed, with a 2-minute limit, it was 145 seconds.
 The swarm runs rules 2, where one accept earns a vote, so four voters are ready in a second; the Sybil scenario with
 voters behind it runs rules 3, where the founder, alice and bob earn their votes as those rules allow.
 
-**Not yet covered.** One property the design asks of this suite needs a protocol change first:
-
-- **Governance while the witness is down.** Messages keep flowing and every bridge flags `UNWITNESSED`, but a
-  proposal still applies at the tick that closes it. The design holds every governance effect until the witness
-  has cosigned the tick that decides it.
+Every property the design asks of this suite is covered, and each rules-3 scenario fails with its rule taken out:
+with the witness quorum forced to one, the colluding witness's split view goes unflagged, and without the wait for
+a final checkpoint, the goal change applies while the witness is down.
 
 ## Running the load and chaos driver
 

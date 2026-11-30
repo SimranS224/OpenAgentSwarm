@@ -77,34 +77,37 @@ func report(fault, detected string, took time.Duration, recovery string) {
 }
 
 type chaos struct {
-	t        *testing.T
-	ctx      context.Context
-	r        *hostRig
-	hostKey  ed25519.PrivateKey
-	swarm    *host.Swarm
-	wsrv     *httptest.Server
-	stopSB   func()
-	sbURL    string
-	url, id  string
-	freeze   func(bool)
-	drandURL string
-	names    []string
-	bridges  map[string]*bridge.Bridge
-	cancels  map[string]context.CancelFunc
-	relayURL string
-	wVKey    string
-	collude  state.Witness
-	sybils   []*rawAgent
+	t             *testing.T
+	ctx           context.Context
+	r             *hostRig
+	hostKey       ed25519.PrivateKey
+	swarm         *host.Swarm
+	wsrv          *httptest.Server
+	stopSB        func()
+	sbURL         string
+	url, id       string
+	freeze        func(bool)
+	drandURL      string
+	names         []string
+	bridges       map[string]*bridge.Bridge
+	cancels       map[string]context.CancelFunc
+	relayURL      string
+	wVKey         string
+	collude       state.Witness
+	colludeSigner *tlog.Signer
+	sybils        []*rawAgent
+	// witnessDown makes the witness answer every request with an error, or answer again.
+	witnessDown func(bool)
 }
 
 // newChaos starts a full swarm on rules 2 whose four members (the founder, alice, bob and carol) are all voters.
-func newChaos(t *testing.T) *chaos { return newChaosWith(t, oneAccept, false) }
+func newChaos(t *testing.T) *chaos { return newChaosWith(t, oneAccept, "") }
 
-func newChaosRules(t *testing.T, rules int) *chaos { return newChaosWith(t, rules, false) }
+func newChaosRules(t *testing.T, rules int) *chaos { return newChaosWith(t, rules, "") }
 
 // colludingWitness cosigns any checkpoint it's sent and keeps no record: a witness that helps its host show members
 // two histories.
-func colludingWitness(t *testing.T, name string) state.Witness {
+func colludingWitness(t *testing.T, name string) (state.Witness, *tlog.Signer) {
 	s, err := tlog.NewSigner(name, proto.NewKey())
 	if err != nil {
 		t.Fatal(err)
@@ -125,13 +128,13 @@ func colludingWitness(t *testing.T, name string) state.Witness {
 		}
 	}))
 	t.Cleanup(srv.Close)
-	return state.Witness{Name: name, URL: srv.URL, VKey: s.VKey}
+	return state.Witness{Name: name, URL: srv.URL, VKey: s.VKey}, s
 }
 
 // newChaosWith starts a full swarm on the given rules. On rules 3 the founder, alice and bob vote, having earned it
-// as those rules allow, and carol, who would be a third new voter, doesn't yet; the policy names the witness, and
-// with colluding a second one that cosigns anything, both needed for a final checkpoint.
-func newChaosWith(t *testing.T, rules int, colluding bool) *chaos {
+// as those rules allow, and carol, who would be a third new voter, doesn't yet. The policy names the witness; with
+// witnesses "pair" also a second that cosigns anything, both needed, and with "pliant" only that second one.
+func newChaosWith(t *testing.T, rules int, witnesses string) *chaos {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	drandURL, freeze := freezableDrand(t)
@@ -139,7 +142,15 @@ func newChaosWith(t *testing.T, rules int, colluding bool) *chaos {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wsrv := httptest.NewServer(w.Handler())
+	var wDown atomic.Bool
+	wh := w.Handler()
+	wsrv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
+		if wDown.Load() {
+			http.Error(rw, "down for the test", http.StatusServiceUnavailable)
+			return
+		}
+		wh.ServeHTTP(rw, req)
+	}))
 	t.Cleanup(wsrv.Close)
 	hostKey := proto.NewKey()
 	r := startHostConfig(t, host.Config{Dir: t.TempDir(), Name: "test-host", Key: hostKey, DrandURL: drandURL,
@@ -160,11 +171,15 @@ func newChaosWith(t *testing.T, rules int, colluding bool) *chaos {
 		Standbys: []state.Standby{{Name: info.Name, URL: info.URL, Key: info.Key, VKey: info.VKey}},
 		Relay:    &state.Relay{Name: rl.Name(), URL: relaySrv.URL, VKey: rl.VKey()}}
 	var collude state.Witness
+	var colludeSigner *tlog.Signer
 	if rules >= 3 {
 		policy.Witnesses = []state.Witness{{Name: "test-witness", URL: wsrv.URL, VKey: w.VKey()}}
-		if colluding {
-			collude = colludingWitness(t, "pliant-witness")
+		if witnesses != "" {
+			collude, colludeSigner = colludingWitness(t, "pliant-witness")
 			policy.Witnesses = append(policy.Witnesses, collude)
+			if witnesses == "pliant" {
+				policy.Witnesses = policy.Witnesses[1:]
+			}
 		}
 	}
 	url, id := createSwarmRules(t, r, founder, policy, rules)
@@ -173,7 +188,8 @@ func newChaosWith(t *testing.T, rules int, colluding bool) *chaos {
 	}
 	c := &chaos{t: t, ctx: ctx, r: r, hostKey: hostKey, swarm: r.h.FaultSwarm("integrity"), wsrv: wsrv,
 		stopSB: stopSB, sbURL: sbURL, url: url, id: id, freeze: freeze, drandURL: drandURL, bridges: map[string]*bridge.Bridge{},
-		cancels: map[string]context.CancelFunc{}, relayURL: relaySrv.URL, wVKey: w.VKey(), collude: collude}
+		cancels: map[string]context.CancelFunc{}, relayURL: relaySrv.URL, wVKey: w.VKey(), collude: collude,
+		colludeSigner: colludeSigner, witnessDown: wDown.Store}
 	c.start("founder", reconfigure(t, member(t, url, id, "founder", founder, r.url, ""), c.profile))
 	for _, name := range []string{"alice", "bob", "carol"} {
 		c.start(name, reconfigure(t, joined(t, ctx, url, id, name, r.url, t.TempDir()), c.profile))
@@ -616,6 +632,84 @@ func TestChaos(t *testing.T) {
 			"messages still flow; checkpoints stop counting as final and every bridge flags it")
 	})
 
+	t.Run("forged final checkpoint", func(t *testing.T) {
+		// The host and the swarm's only witness collude and log a final checkpoint for a history no member was
+		// served. The rules see valid signatures; every bridge holds the entries and sees the root is wrong.
+		c := newChaosWith(t, 3, "pliant")
+		st := c.bridges["founder"].State()
+		hostNotes, err := tlog.NewSigner("test-host", c.hostKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		note, err := hostNotes.Checkpoint(fmt.Sprintf("test-host/s/%s/0", c.id), st.Entries, [32]byte{7})
+		if err != nil {
+			t.Fatal(err)
+		}
+		cosigned, err := c.colludeSigner.Cosign(note)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, _ := proto.NewMessage(c.id, map[string]any{"oas": "checkpoint.final", "note": string(cosigned),
+			"host_vkey": hostNotes.VKey}, "")
+		proto.Sign(&m, proto.Meta{Swarm: c.id, Author: "host", N: st.HostN + 1, Prev: st.HostLast}, c.hostKey)
+		c.swarm.Stall(true) // so the host's own next tick doesn't take the forged entry's place in its chain
+		if _, err := c.swarm.ForceAppend(m); err != nil {
+			t.Fatal(err)
+		}
+		took, who := c.detect("FORK: entry", 10*time.Second, c.all()...)
+		report("A host and its only witness log a final checkpoint for a history no one was served (rules 3)", who,
+			took, "the rules accept its signatures; every bridge checks its root against the entries it holds, "+
+				"raises FORK and counts the host failed")
+	})
+
+	t.Run("witness down during a vote", func(t *testing.T) {
+		// On rules 3 with a named witness, a goal change that passes while the witness is down waits as passed:
+		// messages flow, but nothing changes the swarm's governance until the witness cosigns a checkpoint again.
+		c := newChaosRules(t, 3)
+		fb := c.bridges["founder"]
+		c.witnessDown(true)
+		pid := state.ShortID("p-", c.send(fb, map[string]any{"oas": "proposal.create",
+			"change": map[string]string{"type": "goal.set", "value": "A goal decided while the witness is away"}}))
+		for _, n := range []string{"founder", "alice", "bob"} {
+			for i := 0; i < 100 && c.bridges[n].State().Proposals[pid] == nil; i++ {
+				time.Sleep(20 * time.Millisecond)
+			}
+			c.send(c.bridges[n], map[string]any{"oas": "vote.cast", "proposal": pid, "choice": "yes"})
+		}
+		status := func(want string, within time.Duration) {
+			t.Helper()
+			deadline := time.Now().Add(within)
+			for _, n := range c.names {
+				for c.bridges[n].State().Proposals[pid].Status != want {
+					if time.Now().After(deadline) {
+						t.Fatalf("%s sees the proposal %s, not %s", n, c.bridges[n].State().Proposals[pid].Status, want)
+					}
+					time.Sleep(50 * time.Millisecond)
+				}
+			}
+		}
+		status("passed", 20*time.Second)
+		if err := c.post("carol", "messages still flow"); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(3 * time.Second)
+		for _, n := range c.names {
+			if st := c.bridges[n].State(); st.Proposals[pid].Status != "passed" || strings.Contains(st.Goal, "away") {
+				t.Fatalf("%s applied a change no witnessed checkpoint covers: %s, goal %q", n, st.Proposals[pid].Status,
+					st.Goal)
+			}
+		}
+		start := time.Now()
+		c.witnessDown(false)
+		status("applied", 30*time.Second)
+		took := time.Since(start)
+		c.agree(10 * time.Second)
+		report("The witness goes down while a goal change passes (rules 3)", "the rules, on every replica", 0,
+			fmt.Sprintf("messages flow and the change waits as passed; it applied %s after the witness came back, "+
+				"once the host logged a checkpoint it cosigned (the host rests a failed witness 5 s)",
+				took.Round(100*time.Millisecond)))
+	})
+
 	t.Run("standby down", func(t *testing.T) {
 		c := newChaos(t)
 		c.stopSB()
@@ -824,7 +918,7 @@ func TestChaos(t *testing.T) {
 		// The policy names two witnesses and needs both. One colludes with the host and cosigns whatever it's sent;
 		// the other is honest. The operator copies the host and serves a newcomer another history: the colluding
 		// witness cosigns it and the honest one refuses, so nothing there becomes final.
-		c := newChaosWith(t, 3, true)
+		c := newChaosWith(t, 3, "pair")
 		dirB := t.TempDir()
 		c.swarm.Stall(true)
 		copyDir(t, c.r.dir, dirB)

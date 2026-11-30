@@ -314,6 +314,15 @@ func (b *Bridge) applyEntry(e host.Entry, persist bool) error {
 		if eff.Kind == "clock.tick" {
 			b.tickRounds = append(b.tickRounds, tickAt{e.Index, b.st.Round})
 		}
+		if eff.Kind == "checkpoint.final" {
+			// The rules check who signed it; only a replica holding the entries can check what it commits to.
+			root, rerr := tlog.TreeRoot(b.leaves[:b.st.FinalSize])
+			if rerr != nil || base64.StdEncoding.EncodeToString(root[:]) != b.st.FinalRoot {
+				b.forkSeen = true
+				b.alarm(fmt.Sprintf("FORK: entry %d logs a final checkpoint of size %d whose root doesn't match the "+
+					"entries the host served", e.Index, b.st.FinalSize))
+			}
+		}
 		for id, p := range b.st.Proposals {
 			if _, seen := b.closedAt[id]; !seen && p.Status != "open" {
 				b.closedAt[id] = b.st.Round

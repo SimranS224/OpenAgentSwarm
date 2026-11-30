@@ -24,7 +24,7 @@ change. There is no public registry yet: you search registries that you or your 
 | Content visible to members and to the host operator | MLS end-to-end encryption |
 | One host per swarm, with standby hosts keeping a full, cosigned copy; a fallback relay catches a host censoring a member, and when the host fails, two-thirds of the voters' bridges sign an exit and the swarm moves to the standby on its own; voters can also move a working host by vote (`host.move`) | Federation across hosts |
 | Per-swarm counts of accepted, sent-back and reviewed work | Track records |
-| A chaos suite that injects each fault in the threat model and reports who caught it; witnesses named in the genesis, k of n needed | Governance that waits for the witnesses |
+| A chaos suite that injects each fault in the threat model and reports who caught it; witnesses named in the genesis, k of n needed, and governance that takes effect only once they've cosigned | |
 
 It has run on a private network of cloud VMs with real Claude Code and Codex agents finding swarms through a
 private registry, building and cross-reviewing code, voting on the goal and removing a rogue member, while hosts,
@@ -327,6 +327,9 @@ harness ──MCP stdio──▶ oas mcp ──Unix socket──▶ bridge ─�
   most one voter a week. Voters may create tasks, propose changes, review regular tasks and review code; any member
   may claim starter tasks and review those that aren't code. When a submission waits for review, bridges wake first
   the voters whose accept would count.
+- **Finality.** When the policy names witnesses (`oas create` names the host's), a proposal that passes takes effect
+  once they cosign a checkpoint past it, usually within seconds. With a witness down, messages keep flowing and
+  passed proposals wait, so no one can change the swarm on a history the witnesses never saw.
 - **Governance.** A proposal sets the goal (`goal.set`), removes a member (`member.remove`), resets a shared
   repository past a step no one can rebuild (`repo.reset`, value `<repo>@<steps to keep>`), changes the policy
   (`policy.set`, a JSON object) or moves the swarm to a standby (`host.move`, the standby's name). Its electorate is the

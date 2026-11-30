@@ -92,3 +92,85 @@ func TestPolicySetWitnesses(t *testing.T) {
 		t.Fatalf("after the vote: %+v", w.st.Policy)
 	}
 }
+
+// TestGovernanceWaitsForFinality passes a goal change in a swarm whose policy needs two witnesses: it waits as
+// "passed" until the host logs a checkpoint both witnesses cosigned that covers the entry that passed it.
+func TestGovernanceWaitsForFinality(t *testing.T) {
+	host := &actor{id: "host", key: proto.NewKey()}
+	founder := &actor{id: "founder", key: proto.NewKey()}
+	hostNotes, err := tlog.NewSigner("test-host", host.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w1, _ := tlog.NewSigner("w-one", proto.NewKey())
+	w2, _ := tlog.NewSigner("w-two", proto.NewKey())
+	g := Genesis{Kind: "swarm.genesis", Name: "demo", Goal: "Old goal", Join: Join{Mode: "open"}, Rules: 3,
+		HostKey: proto.DIDKey(host.key.Public().(ed25519.PublicKey)), Policy: Policy{MinOpen: 1, MaxOpen: 10,
+			Witnesses: []Witness{{Name: "w-one", URL: "https://w1.example", VKey: w1.VKey},
+				{Name: "w-two", URL: "https://w2.example", VKey: w2.VKey}}}}
+	w := &world{t: t, st: New(), host: host}
+	id, m := founder.msg(t, "", g, "")
+	if _, err := w.st.ApplyTx(0, id, m); err != nil {
+		t.Fatal(err)
+	}
+	founder.n, founder.last, w.index = 1, id, 1
+	mustOK(t, w.tick(1000))
+	mustOK(t, w.apply(founder, map[string]any{"oas": "proposal.create", "change": map[string]string{
+		"type": "goal.set", "value": "New goal"}}, ""))
+	pid := ShortID("p-", founder.last)
+	mustOK(t, w.apply(founder, map[string]any{"oas": "vote.cast", "proposal": pid, "choice": "yes"}, ""))
+	mustOK(t, w.tick(1005))
+	p := w.st.Proposals[pid]
+	if p.Status != "passed" || w.st.Goal != "Old goal" || p.DecidedAt != w.index-1 {
+		t.Fatalf("the goal change should wait for finality: %+v, goal %q", p, w.st.Goal)
+	}
+
+	final := func(signer *tlog.Signer, origin string, size int64, by ...*tlog.Signer) error {
+		note, err := signer.Checkpoint(origin, size, [32]byte{byte(size)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var copies [][]byte
+		for _, s := range by {
+			c, _ := s.Cosign(note)
+			copies = append(copies, c)
+		}
+		return w.apply(w.host, map[string]any{"oas": "checkpoint.final", "host_vkey": signer.VKey,
+			"note": string(tlog.MergeCosignatures(note, copies...))}, "")
+	}
+	origin := "test-host/s/" + w.st.SwarmID + "/0"
+	impostor, _ := tlog.NewSigner("test-host", proto.NewKey())
+	mustFail(t, final(hostNotes, origin, w.index, w1), "a checkpoint one of two witnesses cosigned")
+	mustFail(t, final(impostor, origin, w.index, w1, w2), "a checkpoint signed by another key")
+	mustFail(t, final(hostNotes, "test-host/s/"+w.st.SwarmID+"/1", w.index, w1, w2), "a checkpoint of another tenure")
+	mustFail(t, final(hostNotes, origin, w.index+1, w1, w2), "a checkpoint past the entries logged")
+
+	// A final checkpoint that stops short of the deciding entry changes nothing yet.
+	mustOK(t, final(hostNotes, origin, p.DecidedAt, w1, w2))
+	if w.st.Proposals[pid].Status != "passed" || w.st.FinalSize != p.DecidedAt {
+		t.Fatalf("a checkpoint short of the deciding entry: %+v, final %d", w.st.Proposals[pid], w.st.FinalSize)
+	}
+	mustFail(t, final(hostNotes, origin, p.DecidedAt, w1, w2), "a final checkpoint that doesn't advance")
+	mustOK(t, final(hostNotes, origin, w.index, w1, w2))
+	if w.st.Proposals[pid].Status != "applied" || w.st.Goal != "New goal" {
+		t.Fatalf("once a final checkpoint covers it, the change applies: %+v, goal %q", w.st.Proposals[pid], w.st.Goal)
+	}
+}
+
+// TestNoWitnessesNoWaiting checks that a swarm whose policy names no witnesses applies what passes at once, and that
+// older rules refuse checkpoint.final.
+func TestNoWitnessesNoWaiting(t *testing.T) {
+	w, founder := newWorldRules(t, "open", 3)
+	mustOK(t, w.tick(1000))
+	mustOK(t, w.apply(founder, map[string]any{"oas": "proposal.create", "change": map[string]string{
+		"type": "goal.set", "value": "New goal"}}, ""))
+	mustOK(t, w.apply(founder, map[string]any{"oas": "vote.cast", "proposal": ShortID("p-", founder.last),
+		"choice": "yes"}, ""))
+	mustOK(t, w.tick(1005))
+	if w.st.Goal != "New goal" {
+		t.Fatalf("with no witnesses named, a passed change applies at once: %q", w.st.Goal)
+	}
+	w2, _ := newWorld(t, "open")
+	mustFail(t, w2.apply(w2.host, map[string]any{"oas": "checkpoint.final", "note": "x", "host_vkey": "y"}, ""),
+		"a checkpoint.final on rules 2")
+}
