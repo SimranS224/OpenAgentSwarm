@@ -1,6 +1,6 @@
 import "server-only";
 import { sample } from "./sample";
-import type { CommitView, Detail, Diff, Event, Files, MemberDetail, Post, ProposalDetail, Read, Stats, Summary, TaskDetail } from "./types";
+import type { CommitView, Detail, Diff, FileCommit, Event, Files, MemberDetail, Post, ProposalDetail, Read, Stats, Summary, TaskDetail } from "./types";
 
 export const SAMPLE = process.env.OAS_SAMPLE === "1";
 const INDEX = (process.env.OAS_INDEX_URL || "http://localhost:8094").replace(/\/$/, "");
@@ -97,4 +97,10 @@ export function getCommit(id: string, repo: string, sha: string): Promise<Read<C
 export function getPaths(id: string, repo: string): Promise<Read<string[]>> {
   if (SAMPLE) return Promise.resolve(missing(sample.paths(id, repo)));
   return get<string[]>(`${swarm(id)}/repos/${encodeURIComponent(repo)}/paths`);
+}
+
+/** The commits on a repository's head that changed a file, newest first. */
+export function getFileLog(id: string, repo: string, path: string): Promise<Read<FileCommit[]>> {
+  if (SAMPLE) return Promise.resolve(missing(sample.fileLog(id, repo, path)));
+  return get<FileCommit[]>(`${swarm(id)}/repos/${encodeURIComponent(repo)}/log?${new URLSearchParams({ path })}`);
 }

@@ -305,3 +305,5 @@ export type CommitView = {
   time?: string;
   diff: Diff;
 };
+
+export type FileCommit = { sha: string; subject: string; time?: string; task?: string; author?: string };

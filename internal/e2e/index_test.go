@@ -296,6 +296,11 @@ func TestIndexServesWhatASwarmDoes(t *testing.T) {
 	if len(paths) != 1 || paths[0] != "add.py" {
 		t.Fatalf("the repository's paths at its head: %v", paths)
 	}
+	var hist []index.FileCommit
+	get("/v1/swarms/"+id+"/repos/lib/log?path=add.py", &hist)
+	if len(hist) != 1 || hist[0].Task != code || hist[0].Author != "alice" {
+		t.Fatalf("a file's history, credited to its task: %+v", hist)
+	}
 	var commit index.CommitView
 	get("/v1/swarms/"+id+"/repos/lib/commits/"+task.Change.Head, &commit)
 	if commit.Subject != "add add()" || commit.Parent != "" || !strings.Contains(commit.Diff.Patch, "+def add(a, b):") {

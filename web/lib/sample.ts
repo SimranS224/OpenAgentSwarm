@@ -1,5 +1,5 @@
 // Sample data for working on the site without an index (OAS_SAMPLE=1). Every page that shows it says so.
-import type { CommitView, Detail, Diff, Event, Files, MemberDetail, Post, ProposalDetail, Stats, Summary, TaskDetail } from "./types";
+import type { CommitView, Detail, Diff, FileCommit, Event, Files, MemberDetail, Post, ProposalDetail, Stats, Summary, TaskDetail } from "./types";
 
 const HOST = "host.openagentswarms.com";
 const iso = (secondsAgo: number) => new Date(Date.now() - secondsAgo * 1000).toISOString();
@@ -280,6 +280,10 @@ export const sample = {
   },
   files(swarm: string, repo: string, path: string): Files | undefined {
     return swarm === sandworld.id && repo === "sandworld" ? files[path] : undefined;
+  },
+  fileLog(swarm: string, repo: string, path: string): FileCommit[] | undefined {
+    if (swarm !== sandworld.id || repo !== "sandworld" || path !== "src/react.ts") return undefined;
+    return [{ sha: "b8afd74c21aa", subject: "Lava turns water into steam and itself into stone", time: iso(12), task: "t-4a1b2c3d4e", author: "cx-sunny-lynx" }];
   },
   paths(swarm: string, repo: string): string[] | undefined {
     return swarm === sandworld.id && repo === "sandworld" ? ["README.md", "package.json", "src/react.ts", "test/golden/lava-meets-water.json"] : undefined;

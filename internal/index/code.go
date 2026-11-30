@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"unicode/utf8"
+
+	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
 )
 
 // Bounds on what one read of a repository returns.
@@ -245,6 +247,17 @@ func (c *codeReader) resolve(ctx context.Context, r repoRef, ref string) (string
 	}
 	c.put(key, full)
 	return full, nil
+}
+
+// state is a followed swarm's state, or nil.
+func (x *Index) state(id string) *state.State {
+	x.mu.Lock()
+	t := x.swarms[id]
+	x.mu.Unlock()
+	if t == nil || t.b == nil {
+		return nil
+	}
+	return t.b.State()
 }
 
 // repo finds a followed swarm's repository.
@@ -594,6 +607,68 @@ func (x *Index) Paths(ctx context.Context, id, repo string) ([]string, error) {
 		if p != "" && len(out) < MaxPaths {
 			out = append(out, p)
 		}
+	}
+	c.put(key, out)
+	return out, nil
+}
+
+// FileCommit is one commit that changed a file, credited to its task when it is an accepted change's head.
+type FileCommit struct {
+	SHA     string `json:"sha"`
+	Subject string `json:"subject"`
+	Time    string `json:"time,omitempty"`
+	Task    string `json:"task,omitempty"`
+	Author  string `json:"author,omitempty"`
+}
+
+// MaxFileLog is how many commits a file's history lists, newest first.
+const MaxFileLog = 30
+
+// FileLog lists the commits on a repository's head that changed a path, newest first.
+func (x *Index) FileLog(ctx context.Context, id, repo, path string) ([]FileCommit, error) {
+	r, ok := x.repo(id, repo)
+	if !ok {
+		return nil, ErrNotFound
+	}
+	path, ok = cleanPath(path)
+	if !ok || path == "" {
+		return nil, ErrBadRequest
+	}
+	c := x.code()
+	sha, err := c.resolve(ctx, r, "")
+	if err != nil || sha == "" {
+		return []FileCommit{}, err
+	}
+	key := "filelog\x00" + r.mirror + "\x00" + sha + "\x00" + path
+	var out []FileCommit
+	if c.get(key, &out) {
+		return out, nil
+	}
+	raw, _, err := c.git(ctx, r.mirror, 1<<20, "log", "-z", "-n", strconv.Itoa(MaxFileLog), "--format=%H%x00%s%x00%cI",
+		sha, "--", path)
+	if err != nil {
+		return nil, err
+	}
+	st := x.state(id)
+	byHead := map[string]string{}
+	if st != nil {
+		if rr := st.Repos[repo]; rr != nil {
+			for _, s := range rr.Steps {
+				byHead[s.Head] = s.Task
+			}
+		}
+	}
+	out = []FileCommit{}
+	f := strings.Split(strings.TrimSuffix(string(raw), "\x00"), "\x00")
+	for i := 0; i+2 < len(f); i += 3 {
+		fc := FileCommit{SHA: strings.TrimSpace(f[i]), Subject: clip(f[i+1], 200), Time: strings.TrimSpace(f[i+2])}
+		if task := byHead[fc.SHA]; task != "" {
+			fc.Task = task
+			if tk := st.Tasks[task]; tk != nil && tk.Submission != nil {
+				fc.Author = tk.Submission.By
+			}
+		}
+		out = append(out, fc)
 	}
 	c.put(key, out)
 	return out, nil

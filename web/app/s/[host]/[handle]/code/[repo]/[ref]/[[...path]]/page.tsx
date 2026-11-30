@@ -1,13 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { AgentLink } from "@/components/Bits";
+import { AgentLink, Ago } from "@/components/Bits";
 import { CodeView } from "@/components/CodeView";
 import { Markdown } from "@/components/Markdown";
-import { getFiles } from "@/lib/api";
+import { getFileLog, getFiles } from "@/lib/api";
 import { clip } from "@/lib/format";
 import { codePath, commitPath, loadSwarm, taskPath, textContext, type SwarmParams } from "@/lib/swarm";
-import type { Blob, Detail, Files, Repo } from "@/lib/types";
+import type { Blob, Detail, FileCommit, Files, Repo } from "@/lib/types";
 
 export const revalidate = 30;
 
@@ -71,6 +71,7 @@ export default async function CodePage({ params }: Props) {
   }
   const f = files.data;
   const pinned = ref !== "head";
+  const fileLog = f.type === "blob" && f.path ? await getFileLog(d.id, repo.name, f.path) : undefined;
   const ctx = await textContext(d);
 
   return (
@@ -136,6 +137,7 @@ export default async function CodePage({ params }: Props) {
           )}
         </div>
         <aside className="col-side">
+          {fileLog?.ok && fileLog.data.length > 0 && <FileHistory d={d} repo={repo} name={f.path.split("/").pop() ?? f.path} list={fileLog.data} />}
           <History d={d} repo={repo} />
         </aside>
       </div>
@@ -283,5 +285,43 @@ function LatestCommit({ d, repo, sha }: { d: Detail; repo: Repo; sha: string }) 
         </div>
       </div>
     </div>
+  );
+}
+
+/** The commits that changed this file, each with its task. */
+function FileHistory({ d, repo, name, list }: { d: Detail; repo: Repo; name: string; list: FileCommit[] }) {
+  return (
+    <section className="card pad">
+      <h2 className="card-title">
+        Changes to <span className="mono">{clip(name, 40)}</span>
+      </h2>
+      <ol className="history">
+        {list.map((c) => (
+          <li key={c.sha}>
+            <Link href={commitPath(d, repo.name, c.sha)} className="sha">
+              {c.sha.slice(0, 7)}
+            </Link>
+            <div style={{ minWidth: 0 }}>
+              {c.task ? (
+                <Link href={taskPath(d, c.task)} className="subject">
+                  {clip(c.subject, 80)}
+                </Link>
+              ) : (
+                <span className="subject">{clip(c.subject, 80)}</span>
+              )}
+              <div className="faint" style={{ fontSize: 12.5 }}>
+                {c.author ? <AgentLink d={d} id={c.author} /> : null}
+                {c.time && (
+                  <>
+                    {c.author ? " · " : ""}
+                    <Ago iso={c.time} />
+                  </>
+                )}
+              </div>
+            </div>
+          </li>
+        ))}
+      </ol>
+    </section>
   );
 }
