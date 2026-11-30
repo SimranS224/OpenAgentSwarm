@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -251,84 +252,235 @@ type Checkpoint struct {
 	Text    string
 }
 
-// ParseCheckpoint verifies a checkpoint against the host key and any witness keys it can, and parses it.
-func ParseCheckpoint(signed []byte, hostVKey string, witnessVKeys ...string) (*Checkpoint, error) {
-	var vs []note.Verifier
-	for _, k := range append([]string{hostVKey}, witnessVKeys...) {
-		v, err := note.NewVerifier(k)
-		if err != nil {
-			return nil, err
-		}
-		vs = append(vs, v)
+// ParseCheckpointText parses a checkpoint's note text as c2sp.org/tlog-checkpoint lays it out: the origin, the tree
+// size in decimal with no leading zeros, the root hash in canonical base64, then any non-empty extension lines.
+func ParseCheckpointText(text string) (*Checkpoint, error) {
+	if !strings.HasSuffix(text, "\n") {
+		return nil, errors.New("malformed checkpoint")
 	}
-	n, err := note.Open(signed, note.VerifierList(vs...))
+	lines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
+	if len(lines) < 3 {
+		return nil, errors.New("malformed checkpoint")
+	}
+	for _, l := range lines {
+		if l == "" {
+			return nil, errors.New("malformed checkpoint: an empty line")
+		}
+	}
+	cp := &Checkpoint{Origin: lines[0], Text: text}
+	size, err := ParseSize(lines[1])
+	if err != nil {
+		return nil, fmt.Errorf("malformed checkpoint size: %w", err)
+	}
+	cp.Size = size
+	root, err := ParseHash(lines[2])
+	if err != nil {
+		return nil, errors.New("bad checkpoint root")
+	}
+	cp.Root = root
+	return cp, nil
+}
+
+// ParseSize parses a tree size: an ASCII decimal with no sign and no leading zeros.
+func ParseSize(s string) (int64, error) {
+	if s == "" || (len(s) > 1 && s[0] == '0') || strings.TrimLeft(s, "0123456789") != "" {
+		return 0, fmt.Errorf("%q isn't a tree size", s)
+	}
+	return strconv.ParseInt(s, 10, 64)
+}
+
+// ParseHash parses a 32-byte hash in canonical standard base64.
+func ParseHash(s string) (sumtlog.Hash, error) {
+	var h sumtlog.Hash
+	raw, err := base64.StdEncoding.Strict().DecodeString(s)
+	if err != nil || len(raw) != len(h) || base64.StdEncoding.EncodeToString(raw) != s {
+		return h, fmt.Errorf("%q isn't a base64 hash", s)
+	}
+	copy(h[:], raw)
+	return h, nil
+}
+
+// ParseCheckpoint verifies a checkpoint against the host key and any witness keys it can, and parses it. The host key
+// is a plain Ed25519 note key; witness keys may be cosignature/v1 keys or plain ones (see witnessVerifiers).
+func ParseCheckpoint(signed []byte, hostVKey string, witnessVKeys ...string) (*Checkpoint, error) {
+	host, err := note.NewVerifier(hostVKey)
 	if err != nil {
 		return nil, err
 	}
-	hostName := strings.SplitN(hostVKey, "+", 2)[0]
-	cp := &Checkpoint{Text: n.Text}
+	vs := []note.Verifier{host}
+	for _, k := range witnessVKeys {
+		ws, err := witnessVerifiers(k)
+		if err != nil {
+			return nil, err
+		}
+		vs = append(vs, ws...)
+	}
+	n, err := note.Open(signed, verifierSet(vs))
+	if err != nil {
+		return nil, err
+	}
 	hostSigned := false
+	var signers []string
 	for _, s := range n.Sigs {
-		cp.Signers = append(cp.Signers, s.Name)
-		if s.Name == hostName {
+		signers = append(signers, s.Name)
+		if s.Name == host.Name() && s.Hash == host.KeyHash() {
 			hostSigned = true
 		}
 	}
 	if !hostSigned {
 		return nil, errors.New("checkpoint not signed by the host")
 	}
-	lines := strings.Split(strings.TrimSuffix(n.Text, "\n"), "\n")
-	if len(lines) < 3 {
-		return nil, errors.New("malformed checkpoint")
-	}
-	cp.Origin = lines[0]
-	if cp.Size, err = strconv.ParseInt(lines[1], 10, 64); err != nil {
+	cp, err := ParseCheckpointText(n.Text)
+	if err != nil {
 		return nil, err
 	}
-	raw, err := base64.StdEncoding.DecodeString(lines[2])
-	if err != nil || len(raw) != 32 {
-		return nil, errors.New("bad checkpoint root")
-	}
-	copy(cp.Root[:], raw)
+	cp.Signers = signers
 	return cp, nil
 }
 
-// Cosigners counts the keys among vkeys that signed a note. It checks each key on its own, so a signer that takes a
-// witness's name with another key never counts.
+// verifierSet is a note.VerifierList without the duplicates it would refuse as ambiguous.
+func verifierSet(vs []note.Verifier) note.Verifiers {
+	type id struct {
+		name string
+		hash uint32
+	}
+	seen := map[id]bool{}
+	var out []note.Verifier
+	for _, v := range vs {
+		if !seen[id{v.Name(), v.KeyHash()}] {
+			seen[id{v.Name(), v.KeyHash()}] = true
+			out = append(out, v)
+		}
+	}
+	return note.VerifierList(out...)
+}
+
+// Cosigners counts the witness keys among vkeys that signed a note. It checks each key on its own and verifies
+// signatures by key, so a signer that takes a witness's name with another key never counts. It never reads the
+// clock, so every replica counts the same.
 func Cosigners(signed []byte, vkeys []string) int {
 	n := 0
 	for _, k := range vkeys {
-		v, err := note.NewVerifier(k)
+		vs, err := witnessVerifiers(k)
 		if err != nil {
 			continue
 		}
-		if _, err := note.Open(signed, note.VerifierList(v)); err == nil {
-			n++
+		for _, v := range vs {
+			if _, err := note.Open(signed, note.VerifierList(v)); err == nil {
+				n++
+				break
+			}
 		}
 	}
 	return n
 }
 
 // MergeCosignatures adds to a signed note the signature lines that each cosigned copy of it carries beyond the
-// note itself, skipping copies that aren't extensions of it and lines it already has.
+// note itself, skipping copies that aren't extensions of it and lines from a key (name and key ID) it already has:
+// c2sp.org/tlog-checkpoint allows one line per key, and two cosignatures from one witness differ in their timestamps.
 func MergeCosignatures(signed []byte, copies ...[]byte) []byte {
 	out := append([]byte(nil), signed...)
 	have := map[string]bool{}
 	for _, l := range strings.SplitAfter(string(signed), "\n") {
-		have[l] = true
+		if k, ok := lineKey(l); ok {
+			have[k] = true
+		}
 	}
 	for _, c := range copies {
 		if !bytes.HasPrefix(c, signed) {
 			continue
 		}
 		for _, l := range strings.SplitAfter(string(c[len(signed):]), "\n") {
-			if strings.HasPrefix(l, "— ") && strings.HasSuffix(l, "\n") && !have[l] {
-				have[l] = true
+			if k, ok := lineKey(l); ok && strings.HasSuffix(l, "\n") && !have[k] {
+				have[k] = true
 				out = append(out, l...)
 			}
 		}
 	}
 	return out
+}
+
+// lineKey is a signature line's key name and key ID.
+func lineKey(line string) (string, bool) {
+	rest, ok := strings.CutPrefix(strings.TrimSuffix(line, "\n"), "— ")
+	if !ok {
+		return "", false
+	}
+	name, b64, ok := strings.Cut(rest, " ")
+	sig, err := base64.StdEncoding.DecodeString(b64)
+	if !ok || err != nil || len(sig) < 5 {
+		return "", false
+	}
+	return name + " " + hex.EncodeToString(sig[:4]), true
+}
+
+// AddCosignatures appends to a signed checkpoint the signature lines of a witness's add-checkpoint answer that verify
+// under the witness's key, ignoring any others as c2sp.org/tlog-witness asks, and fails if none does.
+func AddCosignatures(signed, answer []byte, witnessVKey string) ([]byte, error) {
+	vs, err := witnessVerifiers(witnessVKey)
+	if err != nil {
+		return nil, err
+	}
+	var good []byte
+	for _, l := range strings.SplitAfter(string(answer), "\n") {
+		if l == "" {
+			continue
+		}
+		if !strings.HasPrefix(l, "— ") || !strings.HasSuffix(l, "\n") {
+			return nil, errors.New("the answer isn't a list of signature lines")
+		}
+		for _, v := range vs {
+			if _, err := note.Open(append(append([]byte(nil), signed...), l...), note.VerifierList(v)); err == nil {
+				good = append(good, l...)
+				break
+			}
+		}
+	}
+	if good == nil {
+		return nil, errors.New("the answer carries no valid cosignature from the witness's key")
+	}
+	return MergeCosignatures(signed, append(append([]byte(nil), signed...), good...)), nil
+}
+
+// AddCheckpointRequest is the body of a c2sp.org/tlog-witness add-checkpoint request: the old size line, the
+// consistency proof one base64 hash per line, an empty line, then the signed checkpoint.
+func AddCheckpointRequest(oldSize int64, proof sumtlog.TreeProof, checkpoint []byte) []byte {
+	var b bytes.Buffer
+	fmt.Fprintf(&b, "old %d\n", oldSize)
+	for _, h := range proof {
+		b.WriteString(base64.StdEncoding.EncodeToString(h[:]) + "\n")
+	}
+	b.WriteString("\n")
+	b.Write(checkpoint)
+	return b.Bytes()
+}
+
+// ParseAddCheckpointRequest parses an add-checkpoint request body, refusing what c2sp.org/tlog-witness forbids: a
+// malformed old size line, a proof line that isn't a canonical base64 hash, or more than 63 of them.
+func ParseAddCheckpointRequest(body []byte) (oldSize int64, proof sumtlog.TreeProof, checkpoint []byte, err error) {
+	head, cp, ok := bytes.Cut(body, []byte("\n\n"))
+	if !ok {
+		return 0, nil, nil, errors.New("no empty line before the checkpoint")
+	}
+	lines := strings.Split(string(head), "\n")
+	size, ok := strings.CutPrefix(lines[0], "old ")
+	if !ok {
+		return 0, nil, nil, errors.New("the first line isn't an old size line")
+	}
+	if oldSize, err = ParseSize(size); err != nil {
+		return 0, nil, nil, err
+	}
+	if len(lines)-1 > 63 {
+		return 0, nil, nil, errors.New("more than 63 consistency proof lines")
+	}
+	for _, l := range lines[1:] {
+		h, err := ParseHash(l)
+		if err != nil {
+			return 0, nil, nil, err
+		}
+		proof = append(proof, h)
+	}
+	return oldSize, proof, cp, nil
 }
 
 // Tree is an RFC 6962 tree held in memory and grown one leaf at a time, as a replica does: the root at any size it
