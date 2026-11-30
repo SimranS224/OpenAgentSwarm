@@ -661,6 +661,10 @@ relay. Then:
    host, and sends again, in order, its own messages that the old host logged after the base. Log positions and open
    claims' fence tokens before the base don't change.
 
+A bridge that never saw the failure, such as a member who joins later through the old host back up with its stale
+log, still holds every notice and signature in the relay: it completes the certificate the same way and follows the new
+host, sending its own messages there, its join included.
+
 A voted `host.move` takes the same path without a notice or signatures: once a bridge's replica holds the entry that
 passed the move, the base is the whole frozen log, and the standby takes over once a final checkpoint covers it.
 

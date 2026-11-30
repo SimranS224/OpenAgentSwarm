@@ -66,7 +66,9 @@ doesn't name; after a valid one the old host's ticks are refused and the new hos
 end-to-end test the host is killed while a member has a message waiting: the bridges find it stalled, agree on a base
 through the relay, two-thirds sign, the standby carries the log over, and every bridge follows it within seconds; the
 waiting message lands, entries before the base are unchanged, and a claim made before the failure keeps its log
-position and is accepted on the new host. The test ran 15 times in a row under the race detector without a failure. `TestBridgesRefuseAConflictingCertificate` puts a notice from a key that isn't a member's first in the relay, then a
+position and is accepted on the new host. Then the old host comes back with its stale log and someone joins through
+it: their bridge finds the exit in the relay, follows the new host and sends its join there. The test ran 15 times in a
+row under the race detector without a failure. `TestBridgesRefuseAConflictingCertificate` puts a notice from a key that isn't a member's first in the relay, then a
 complete rival certificate during the exit (a member's notice for a second standby and exit signatures for it made with
 two of the three voters' keys), and checks that no bridge signs the rival, the swarm moves to the first standby, and the
 second never takes over. Without the membership check, the outsider's notice steers the swarm to the second standby

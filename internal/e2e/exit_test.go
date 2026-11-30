@@ -46,7 +46,8 @@ func TestExitToTheStandby(t *testing.T) {
 	defer cancel()
 	drandURL := fakeDrand(t)
 	hostCtx, killHost := context.WithCancel(ctx)
-	r := startHostConfig(t, host.Config{Dir: t.TempDir(), Name: "test-host", Key: proto.NewKey(), DrandURL: drandURL,
+	hostKey := proto.NewKey()
+	r := startHostConfig(t, host.Config{Dir: t.TempDir(), Name: "test-host", Key: hostKey, DrandURL: drandURL,
 		AllowCreate: true, TickEvery: 200 * time.Millisecond})
 	go r.h.Run(hostCtx)
 	rl, err := relay.Open(t.TempDir(), "relay-1", drandURL)
@@ -194,6 +195,25 @@ func TestExitToTheStandby(t *testing.T) {
 	}
 	if !agree {
 		t.Fatal("the bridges disagree on the state after the exit")
+	}
+
+	// The old host comes back with its stale log, and someone joins through it. Their bridge finds the exit in the
+	// relay, follows the new host, and sends its join there.
+	revived := startHostConfig(t, host.Config{Dir: r.dir, Name: "test-host", Key: hostKey, DrandURL: drandURL,
+		AllowCreate: true, DisableTicks: true})
+	late := quick(joined(t, ctx, revived.url+"/s/integrity", id, "late", revived.url, t.TempDir()))
+	for i := 0; i < 400 && late.State().Tenure == 0; i++ {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if late.State().Tenure != 1 || !strings.HasPrefix(late.Config().SwarmURL, saURL) {
+		t.Fatalf("a member who joined through the stale host should follow the exit: tenure %d, url %s",
+			late.State().Tenure, late.Config().SwarmURL)
+	}
+	for i := 0; i < 200 && fb.State().Members["late"] == nil; i++ {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if fb.State().Members["late"] == nil {
+		t.Fatal("the late member's join never reached the new host")
 	}
 }
 
