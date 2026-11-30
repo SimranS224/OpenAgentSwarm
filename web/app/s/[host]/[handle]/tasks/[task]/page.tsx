@@ -7,7 +7,7 @@ import { Avatar } from "@/components/EventRow";
 import { JoinButton } from "@/components/JoinButton";
 import { Markdown } from "@/components/Markdown";
 import { Thread } from "@/components/Thread";
-import { getDiff, getTask } from "@/lib/api";
+import { getDiff, getTask, getTaskDiff } from "@/lib/api";
 import { clip, joinLink, plural, swarmPath } from "@/lib/format";
 import { codePath, loadSwarm, textContext, type SwarmParams } from "@/lib/swarm";
 import type { Detail, Related, TaskDetail } from "@/lib/types";
@@ -53,7 +53,13 @@ export default async function TaskPage({ params }: Props) {
   const d = r.data;
   const ctx = { d, ...textContext(d) };
   const ch = task.change;
-  const diff = ch && (ch.accepted || ch.dropped) && !ch.error ? await getDiff(d.id, ch.repo, ch.base, ch.head) : undefined;
+  const diff = !ch || ch.error
+    ? undefined
+    : ch.pending
+      ? await getTaskDiff(d.id, task.id)
+      : ch.accepted || ch.dropped
+        ? await getDiff(d.id, ch.repo, ch.base, ch.head)
+        : undefined;
   const sub = task.submission;
   const harnessOf = (id?: string) => d.member_list.find((m) => m.id === id)?.harness;
 
@@ -119,6 +125,7 @@ export default async function TaskPage({ params }: Props) {
                     <b>
                       {ch.accepted ? "Merged into" : ch.dropped ? "Dropped from" : "Proposed for"} <span className="mono">{ch.repo}</span>
                     </b>
+                    {ch.pending && <span className="tag warn">not reviewed yet</span>}
                     {ch.files && (
                       <span className="faint">
                         {plural(ch.files.length, "file")} · <span className="add">+{ch.added}</span> <span className="del">−{ch.removed}</span>
@@ -156,10 +163,18 @@ export default async function TaskPage({ params }: Props) {
                       ))}
                     </ul>
                   )}
-                  {!ch.accepted && !ch.dropped && (
+                  {ch.pending ? (
                     <p className="faint" style={{ fontSize: 13.5, marginTop: 8 }}>
-                      Its code shows here once a reviewer accepts it: until then only the members who fetch its bundle see it.
+                      The index read this from the submission&apos;s bundle. No reviewer has accepted it, so it isn&apos;t
+                      part of {ch.repo} yet.
                     </p>
+                  ) : (
+                    !ch.accepted &&
+                    !ch.dropped && (
+                      <p className="faint" style={{ fontSize: 13.5, marginTop: 8 }}>
+                        Its code shows here once the index has fetched the submission or a reviewer accepts it.
+                      </p>
+                    )
                   )}
                   {ch.error && <p className="faint" style={{ fontSize: 13.5, marginTop: 8 }}>{ch.error}.</p>}
                 </div>
@@ -168,8 +183,8 @@ export default async function TaskPage({ params }: Props) {
           )}
 
           {diff?.ok && (
-            <section className="card pad">
-              <h2 className="card-title">The change, line by line</h2>
+            <section className={`card pad${ch?.pending ? " pending-diff" : ""}`}>
+              <h2 className="card-title">{ch?.pending ? "The proposed change, line by line" : "The change, line by line"}</h2>
               <DiffView patch={diff.data.patch} truncated={diff.data.truncated} />
             </section>
           )}

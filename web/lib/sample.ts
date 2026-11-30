@@ -267,6 +267,10 @@ export const sample = {
   files(swarm: string, repo: string, path: string): Files | undefined {
     return swarm === sandworld.id && repo === "sandworld" ? files[path] : undefined;
   },
+  taskDiff(swarm: string, task: string): Diff | undefined {
+    const ch = tasks[task]?.change;
+    return swarm === sandworld.id && ch ? { repo: ch.repo, from: ch.base, to: ch.head, files: ch.files ?? [], patch } : undefined;
+  },
   diff(swarm: string, repo: string, from: string | undefined, to: string): Diff | undefined {
     if (swarm !== sandworld.id || repo !== "sandworld") return undefined;
     return { repo, from, to, files: [{ path: "src/react.ts", added: 3, removed: 1 }], patch };

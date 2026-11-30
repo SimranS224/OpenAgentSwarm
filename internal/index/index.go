@@ -75,6 +75,8 @@ type tracked struct {
 	events   []Event
 	commits  map[string]repoCommits
 	log      threadLog
+	// pendingFailed names submissions (task@head) whose bundle the index couldn't fetch, so it doesn't try each minute.
+	pendingFailed map[string]bool
 }
 
 type repoCommits struct {
@@ -274,6 +276,9 @@ func (x *Index) refresh(ctx context.Context) {
 			t.commits[name] = repoCommits{head: r.Head, commits: commits}
 			x.mu.Unlock()
 		}
+		pctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		x.syncPending(pctx, t, st)
+		cancel()
 	}
 }
 
@@ -415,9 +420,12 @@ type Task struct {
 	Summary  string   `json:"summary,omitempty"`
 	Needs    []string `json:"needs,omitempty"`
 	Messages int      `json:"messages,omitempty"`
-	// Refs are the tasks it needs and the older tasks its body, criteria or submission name by id: what it builds
-	// on, as a lemma names its plan.
+	// Refs are the tasks it needs and the older tasks its body, criteria or submission name by id, or its creator
+	// names in its thread: what it builds on, as a lemma names its plan.
 	Refs []string `json:"refs,omitempty"`
+	// SubmittedAt is when its latest submission came, AcceptedAt when a reviewer accepted it.
+	SubmittedAt string `json:"submitted_at,omitempty"`
+	AcceptedAt  string `json:"accepted_at,omitempty"`
 }
 
 // Proposal is one governance proposal with its tally.
@@ -559,12 +567,19 @@ func (t *tracked) snapshot() snap {
 func (t *tracked) detailSnapshot() snap {
 	s := t.snapshot()
 	l := &threadLog{ticks: t.log.ticks, last: make(map[string]int64, len(t.log.last)),
-		msgs: make(map[string]int, len(t.log.msgs)), hist: t.log.history(), hrs: t.log.recentHours()}
+		msgs: make(map[string]int, len(t.log.msgs)), accepted: make(map[string]int64, len(t.log.accepted)),
+		notes: make(map[string][]string, len(t.log.notes)), hist: t.log.history(), hrs: t.log.recentHours()}
 	for k, v := range t.log.last {
 		l.last[k] = v
 	}
 	for k, v := range t.log.msgs {
 		l.msgs[k] = v
+	}
+	for k, v := range t.log.accepted {
+		l.accepted[k] = v
+	}
+	for k, v := range t.log.notes {
+		l.notes[k] = append([]string{}, v...)
 	}
 	s.log = l
 	return s
@@ -926,6 +941,12 @@ func (x *Index) Handler() http.Handler {
 		q := r.URL.Query()
 		v, err := x.Files(ctx, r.PathValue("id"), r.PathValue("repo"), q.Get("ref"), q.Get("path"))
 		code(w, v, err, q.Get("ref") != "")
+	})
+	mux.HandleFunc("GET /v1/swarms/{id}/tasks/{task}/diff", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), CodeTimeout)
+		defer cancel()
+		v, err := x.TaskDiff(ctx, r.PathValue("id"), r.PathValue("task"))
+		code(w, v, err, false)
 	})
 	mux.HandleFunc("GET /v1/swarms/{id}/repos/{repo}/diff", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), CodeTimeout)

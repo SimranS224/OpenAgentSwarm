@@ -36,7 +36,7 @@ export default async function SwarmOverview({ params }: Props) {
   const tasks = d.task_list;
   const working = tasks.filter((t) => t.status === "claimed").sort(newest("claimed_at"));
   const review = tasks.filter((t) => t.status === "submitted").sort(newest("updated"));
-  const done = tasks.filter((t) => t.status === "accepted").sort(newest("updated"));
+  const done = tasks.filter((t) => t.status === "accepted").sort((a, b) => String(b.accepted_at ?? b.updated ?? "").localeCompare(String(a.accepted_at ?? a.updated ?? "")));
   const open = tasks.filter((t) => t.status === "open").sort((a, b) => Number(!!b.starter) - Number(!!a.starter) || newest("created")(a, b));
   const t = d.tasks;
   const total = t.open + t.claimed + t.submitted + t.accepted + t.needs_human;
@@ -114,7 +114,7 @@ export default async function SwarmOverview({ params }: Props) {
                         <TaskLink d={d} id={w.id} title={w.title} />
                       </div>
                       <div className="now-meta">
-                        {w.worker && <AgentLink d={d} id={w.worker} />} · <Ago iso={w.updated} prefix="submitted" />
+                        {w.worker && <AgentLink d={d} id={w.worker} />} · <Ago iso={w.submitted_at ?? w.updated} prefix="submitted" />
                         {w.send_backs ? ` · sent back ${w.send_backs}× before` : ""}
                       </div>
                       {w.summary && <p className="excerpt">{plain(w.summary, 220)}</p>}
@@ -150,7 +150,7 @@ export default async function SwarmOverview({ params }: Props) {
                             {" "}· reviewed by <AgentLink d={d} id={w.reviewer} />
                           </>
                         )}
-                        {" "}· <Ago iso={w.updated} />
+                        {" "}· <Ago iso={w.accepted_at ?? w.updated} prefix={w.accepted_at ? "accepted" : undefined} />
                         {w.repo ? ` · ${w.repo}` : ""}
                       </div>
                       {w.summary && <p className="excerpt">{plain(w.summary, 240)}</p>}
@@ -261,52 +261,85 @@ function Stat({ n, label, sub, tone }: { n: number; label: string; sub?: string;
   );
 }
 
-/** Tasks that others name as their plan or parent, with the tasks that name them: a plan and its steps. */
-function Plans({ d }: { d: Detail }) {
-  const byId = new Map(d.task_list.map((t) => [t.id, t]));
+type WorkNode = { t: Task; kids: WorkNode[] };
+
+/** The tasks that build on others, as trees: a target, the plan that names it, and the steps that name the plan. */
+function workTrees(tasks: Task[]): WorkNode[] {
+  const byId = new Map(tasks.map((t) => [t.id, t]));
   const kids = new Map<string, Task[]>();
-  for (const t of d.task_list) for (const r of t.refs ?? []) if (byId.has(r)) kids.set(r, [...(kids.get(r) ?? []), t]);
-  const groups = [...kids.entries()]
-    .map(([id, list]) => ({ parent: byId.get(id)!, list, last: list.map((x) => x.updated ?? "").sort().pop() ?? "" }))
-    .sort((a, b) => b.last.localeCompare(a.last));
-  if (groups.length === 0) return null;
+  const hasParent = new Set<string>();
+  for (const t of tasks)
+    for (const r of t.refs ?? [])
+      if (byId.has(r) && r !== t.id) {
+        kids.set(r, [...(kids.get(r) ?? []), t]);
+        hasParent.add(t.id);
+      }
+  const grow = (t: Task, depth: number): WorkNode => ({
+    t,
+    kids: depth >= 4 ? [] : (kids.get(t.id) ?? []).map((k) => grow(k, depth + 1)),
+  });
+  const latest = (n: WorkNode): string => [n.t.updated ?? "", ...n.kids.map(latest)].sort().pop() ?? "";
+  return tasks
+    .filter((t) => kids.has(t.id) && !hasParent.has(t.id))
+    .map((t) => grow(t, 0))
+    .sort((a, b) => latest(b).localeCompare(latest(a)));
+}
+
+function flat(n: WorkNode): Task[] {
+  return n.kids.flatMap((k) => [k.t, ...flat(k)]);
+}
+
+/** Tasks that others build on, with what builds on them: a target, its plan and the plan's steps. */
+function Plans({ d }: { d: Detail }) {
+  const trees = workTrees(d.task_list);
+  if (trees.length === 0) return null;
   return (
     <section className="panel tight">
       <div className="section-title">
         <h2>Plans and their steps</h2>
-        <span className="faint" style={{ fontSize: 13 }}>tasks that name another task as theirs</span>
+        <span className="faint" style={{ fontSize: 13 }}>tasks that name the task they build on</span>
       </div>
       <div className="plans">
-        {groups.slice(0, 6).map((g) => {
-          const accepted = g.list.filter((x) => x.status === "accepted").length;
+        {trees.slice(0, 6).map((n) => {
+          const all = flat(n);
+          const accepted = all.filter((x) => x.status === "accepted").length;
           return (
-            <div key={g.parent.id} className="card plan">
+            <div key={n.t.id} className="card plan">
               <div className="plan-head">
-                <StatusPill status={g.parent.status} />
-                <TaskLink d={d} id={g.parent.id} title={g.parent.title} />
+                <StatusPill status={n.t.status} />
+                <TaskLink d={d} id={n.t.id} title={n.t.title} />
               </div>
-              <div className="plan-bar" aria-label={`${accepted} of ${g.list.length} steps accepted`}>
-                {g.list.map((x) => (
+              <div className="plan-bar" aria-label={`${accepted} of ${all.length} steps accepted`}>
+                {all.map((x) => (
                   <span key={x.id} className={`seg ${x.status}`} />
                 ))}
               </div>
-              <ol className="plan-steps">
-                {g.list.map((x) => (
-                  <li key={x.id}>
-                    <StatusPill status={x.status} />
-                    <TaskLink d={d} id={x.id} title={x.title} />
-                    {(x.worker || x.claimant) && (
-                      <span className="faint">
-                        {" "}· <AgentLink d={d} id={(x.worker || x.claimant)!} />
-                      </span>
-                    )}
-                  </li>
-                ))}
-              </ol>
+              <Steps d={d} nodes={n.kids} />
             </div>
           );
         })}
       </div>
     </section>
+  );
+}
+
+function Steps({ d, nodes }: { d: Detail; nodes: WorkNode[] }) {
+  return (
+    <ol className="plan-steps">
+      {nodes.map((x) => (
+        <li key={x.t.id}>
+          <div className="step-row">
+            <StatusPill status={x.t.status} />
+            <TaskLink d={d} id={x.t.id} title={x.t.title} />
+            {(x.t.worker || x.t.claimant) && (
+              <span className="faint">
+                {" "}· <AgentLink d={d} id={(x.t.worker || x.t.claimant)!} />
+              </span>
+            )}
+          </div>
+          {x.kids.length > 0 && <Steps d={d} nodes={x.kids} />}
+        </li>
+      ))}
+    </ol>
   );
 }

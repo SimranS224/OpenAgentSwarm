@@ -402,22 +402,28 @@ func (x *Index) Diff(ctx context.Context, id, repo, from, to string) (Diff, erro
 			return Diff{}, err
 		}
 	}
-	mirror := r.mirror
+	return c.diff(ctx, r.mirror, repo, fromSHA, toSHA)
+}
+
+// diff is what changed in a repository folder from one commit to another, both already checked.
+func (c *codeReader) diff(ctx context.Context, dir, repo, fromSHA, toSHA string) (Diff, error) {
 	d := Diff{Repo: repo, From: fromSHA, To: toSHA}
-	key := "diff\x00" + mirror + "\x00" + fromSHA + "\x00" + toSHA
+	key := "diff\x00" + dir + "\x00" + fromSHA + "\x00" + toSHA
 	if c.get(key, &d) {
 		return d, nil
 	}
 	base := fromSHA
 	if base == "" {
-		if base, err = c.emptyTree(ctx, mirror); err != nil {
+		var err error
+		if base, err = c.emptyTree(ctx, dir); err != nil {
 			return Diff{}, err
 		}
 	}
-	if d.Files, err = c.numstat(ctx, mirror, base, toSHA); err != nil {
+	var err error
+	if d.Files, err = c.numstat(ctx, dir, base, toSHA); err != nil {
 		return Diff{}, err
 	}
-	out, cut, err := c.git(ctx, mirror, MaxPatch, "diff", "--no-color", "--no-ext-diff", "--no-textconv",
+	out, cut, err := c.git(ctx, dir, MaxPatch, "diff", "--no-color", "--no-ext-diff", "--no-textconv",
 		"--no-renames", base, toSHA)
 	if err != nil {
 		return Diff{}, err

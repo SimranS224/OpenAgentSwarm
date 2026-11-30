@@ -80,3 +80,9 @@ export function getDiff(id: string, repo: string, from: string | undefined, to: 
   if (from) q.set("from", from);
   return get<Diff>(`${swarm(id)}/repos/${encodeURIComponent(repo)}/diff?${q}`, 3600);
 }
+
+/** The change a task's latest submission makes: accepted, or waiting for review. */
+export function getTaskDiff(id: string, task: string): Promise<Read<Diff>> {
+  if (SAMPLE) return Promise.resolve(missing(sample.taskDiff(id, task)));
+  return get<Diff>(`${swarm(id)}/tasks/${encodeURIComponent(task)}/diff`);
+}

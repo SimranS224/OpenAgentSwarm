@@ -82,18 +82,20 @@ type review struct {
 // threads by MaxThreadPosts, the recent messages by MaxRecent, and threads are only tasks', proposals' and the
 // swarm's own, since a message naming any other context is filed under the swarm's.
 type threadLog struct {
-	ticks   ticks
-	threads map[string][]*Post  // by thread: a task's or proposal's creating entry id, or the swarm's id
-	taskOf  map[string]string   // thread to task id
-	propOf  map[string]string   // thread to proposal id
-	last    map[string]int64    // thread to the index of its latest post
-	msgs    map[string]int      // thread to how many messages were posted in it
-	recent  []*Post             // the latest messages in every thread, oldest first
-	reviews map[string][]review // by reviewer
-	actors  map[string][]Event  // by member, newest last
-	days    map[string]*Day     // by UTC date
-	hours   map[string]*Day     // by UTC hour, "2006-01-02T15"; trimmed to the last two days
-	pending []*Post             // posts waiting for the tick that times them
+	ticks    ticks
+	threads  map[string][]*Post  // by thread: a task's or proposal's creating entry id, or the swarm's id
+	taskOf   map[string]string   // thread to task id
+	propOf   map[string]string   // thread to proposal id
+	last     map[string]int64    // thread to the index of its latest post
+	msgs     map[string]int      // thread to how many messages were posted in it
+	recent   []*Post             // the latest messages in every thread, oldest first
+	reviews  map[string][]review // by reviewer
+	notes    map[string][]string // thread to the task ids its task's creator named in it
+	accepted map[string]int64    // thread to the index of the review that accepted its task
+	actors   map[string][]Event  // by member, newest last
+	days     map[string]*Day     // by UTC date
+	hours    map[string]*Day     // by UTC hour, "2006-01-02T15"; trimmed to the last two days
+	pending  []*Post             // posts waiting for the tick that times them
 
 	hist []Day // in a detail snapshot's copy only: history()
 	hrs  []Day // in a detail snapshot's copy only: recentHours()
@@ -106,6 +108,7 @@ func (l *threadLog) init() {
 	if l.threads == nil {
 		l.threads, l.taskOf, l.propOf = map[string][]*Post{}, map[string]string{}, map[string]string{}
 		l.last, l.msgs, l.reviews = map[string]int64{}, map[string]int{}, map[string][]review{}
+		l.notes, l.accepted = map[string][]string{}, map[string]int64{}
 		l.actors, l.days, l.hours = map[string][]Event{}, map[string]*Day{}, map[string]*Day{}
 	}
 }
@@ -259,12 +262,18 @@ func (l *threadLog) add(st *state.State, index int64, id string, m *proto.Messag
 	case "msg.post", "member.sponsor":
 		if a.Kind == "msg.post" {
 			l.msgs[p.Thread]++
+			if tk := st.Tasks[p.Task]; tk != nil && tk.Creator == p.Actor {
+				l.note(p.Thread, p.Text)
+			}
 		}
 		l.recent = append(l.recent, p)
 		if len(l.recent) > MaxRecent {
 			l.recent = l.recent[len(l.recent)-MaxRecent:]
 		}
 	case "task.review":
+		if p.Decision == "accept" {
+			l.accepted[p.Thread] = index
+		}
 		rs := append(l.reviews[p.Actor], review{p.Task, p.Decision, index})
 		if len(rs) > MaxThreadPosts {
 			rs = rs[len(rs)-MaxThreadPosts:]
@@ -273,6 +282,24 @@ func (l *threadLog) add(st *state.State, index int64, id string, m *proto.Messag
 	}
 	l.pending = append(l.pending, p)
 	return p
+}
+
+// note keeps the task ids a task's creator named in a message on it: what the task builds on, said after it was made.
+func (l *threadLog) note(thread, text string) {
+	have := l.notes[thread]
+	for _, id := range taskRefRe.FindAllString(text, -1) {
+		if len(have) >= 20 {
+			break
+		}
+		dup := false
+		for _, h := range have {
+			dup = dup || h == id
+		}
+		if !dup {
+			have = append(have, id)
+		}
+	}
+	l.notes[thread] = have
 }
 
 // actor keeps an event in its member's recent activity.
@@ -323,9 +350,13 @@ func utf8Start(b byte) bool { return b&0xC0 != 0x80 }
 
 // slice is a view of the log for one thread: the shared ticks and that thread's counts.
 func (l *threadLog) slice(thread string) threadLog {
-	v := threadLog{ticks: l.ticks, msgs: map[string]int{thread: l.msgs[thread]}, last: map[string]int64{}}
+	v := threadLog{ticks: l.ticks, msgs: map[string]int{thread: l.msgs[thread]}, last: map[string]int64{},
+		accepted: map[string]int64{}, notes: map[string][]string{thread: append([]string{}, l.notes[thread]...)}}
 	if last, ok := l.last[thread]; ok {
 		v.last[thread] = last
+	}
+	if at, ok := l.accepted[thread]; ok {
+		v.accepted[thread] = at
 	}
 	return v
 }

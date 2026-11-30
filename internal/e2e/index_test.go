@@ -101,6 +101,31 @@ func TestIndexServesWhatASwarmDoes(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitTask(t, fb, plain, "accepted")
+	if _, err := fb.Send(ctx, map[string]any{"oas": "msg.post"}, "This one builds on "+code+".", nil,
+		waitTask(t, fb, plain, "accepted").Thread); err != nil {
+		t.Fatal(err)
+	}
+
+	// A code task left waiting for review: the index shows its change from the submission's bundle.
+	res, err = fb.Send(ctx, map[string]any{"oas": "task.create", "title": "Add sub.py", "criteria": "works",
+		"repo": "lib"}, "", nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waiting := state.ShortID("t-", res.ID)
+	if _, err := alice.Send(ctx, map[string]any{"oas": "task.claim", "task": waiting}, "", nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	waitTask(t, alice, waiting, "claimed")
+	s2, err := alice.RepoSync(ctx, "lib", waiting)
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(s2.Dir, "sub.py"), []byte("def sub(a, b):\n    return a - b\n"), 0o644)
+	if _, err := alice.SubmitCode(ctx, waiting, "add sub()"); err != nil {
+		t.Fatal(err)
+	}
+	waitTask(t, fb, waiting, "submitted")
 
 	indexDir := filepath.Join(t.TempDir(), "index")
 	x := index.New(indexDir, func() ([]string, error) { return []string{r.url}, nil })
@@ -141,7 +166,8 @@ func TestIndexServesWhatASwarmDoes(t *testing.T) {
 	if sum.ID != id || sum.Handle != "integrity" || !sum.Followed || sum.Members != 2 || sum.Join != "open" {
 		t.Fatalf("summary: %+v", sum)
 	}
-	if sum.Tasks.Accepted != 2 || sum.Tasks.StarterOpen != 1 || sum.Week.Accepted != 2 || sum.Repos != 1 {
+	if sum.Tasks.Accepted != 2 || sum.Tasks.StarterOpen != 1 || sum.Week.Accepted != 2 || sum.Repos != 1 ||
+		sum.Tasks.Submitted != 1 {
 		t.Fatalf("summary counts: %+v", sum)
 	}
 	if len(detail.MemberList) != 2 || detail.MemberList[0].ID != "alice" || detail.MemberList[0].Accepted != 2 {
@@ -191,11 +217,15 @@ func TestIndexServesWhatASwarmDoes(t *testing.T) {
 	}
 
 	for _, row := range detail.TaskList {
-		if row.ID == code && (row.Created == "" || row.Updated == "" || row.Messages != 1 || row.Summary != "add add()") {
+		if row.ID == code && (row.Created == "" || row.Updated == "" || row.Messages != 1 || row.Summary != "add add()" ||
+			row.AcceptedAt == "" || row.SubmittedAt == "") {
 			t.Errorf("the board's row for the code task: %+v", row)
 		}
+		if row.ID == plain && (len(row.Refs) != 1 || row.Refs[0] != code) {
+			t.Errorf("a task names what its creator says it builds on: %+v", row)
+		}
 	}
-	if detail.Messages != 3 || len(detail.History) == 0 || detail.History[len(detail.History)-1].Accepted != 2 {
+	if detail.Messages != 4 || len(detail.History) == 0 || detail.History[len(detail.History)-1].Accepted != 2 {
 		t.Errorf("messages and history: %d %+v", detail.Messages, detail.History)
 	}
 	var task index.TaskDetail
@@ -233,9 +263,30 @@ func TestIndexServesWhatASwarmDoes(t *testing.T) {
 	if !strings.Contains(diff.Patch, "+def add(a, b):") || len(diff.Files) != 1 {
 		t.Fatalf("diff: %+v", diff)
 	}
+	var pending index.TaskDetail
+	for i := 0; i < 100; i++ {
+		get("/v1/swarms/"+id+"/tasks/"+waiting, &pending)
+		if pending.Change != nil && pending.Change.Pending {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if pending.Change == nil || !pending.Change.Pending || pending.Change.Accepted || len(pending.Change.Files) != 1 ||
+		pending.Change.Files[0].Path != "sub.py" {
+		t.Fatalf("a change waiting for review, read from its bundle: %+v", pending.Change)
+	}
+	var pdiff index.Diff
+	get("/v1/swarms/"+id+"/tasks/"+waiting+"/diff", &pdiff)
+	if !strings.Contains(pdiff.Patch, "+def sub(a, b):") {
+		t.Fatalf("the waiting change's diff: %+v", pdiff)
+	}
+	if resp, err := http.Get(api.URL + "/v1/swarms/" + id + "/repos/lib/files?ref=" + pending.Change.Head); err != nil ||
+		resp.StatusCode != http.StatusNotFound {
+		t.Errorf("a change waiting for review isn't the repository's history: %v %v", resp.Status, err)
+	}
 	var who index.MemberDetail
 	get("/v1/swarms/"+id+"/members/alice", &who)
-	if len(who.Done) != 2 || len(who.Claimed) != 0 || len(who.Activity) == 0 || who.Joined == "" {
+	if len(who.Done) != 2 || len(who.Claimed) != 0 || len(who.Submitted) != 1 || len(who.Activity) == 0 || who.Joined == "" {
 		t.Fatalf("member page: %+v", who)
 	}
 	var talk []index.Post
@@ -244,7 +295,7 @@ func TestIndexServesWhatASwarmDoes(t *testing.T) {
 		t.Fatalf("the swarm's own messages, a context of their own included, newest first: %+v", talk)
 	}
 	get("/v1/swarms/"+id+"/discussion?all=1", &talk)
-	if len(talk) != 3 || talk[2].Actor != "alice" || talk[2].Task != code {
+	if len(talk) != 4 || talk[0].Task != plain || talk[3].Actor != "alice" || talk[3].Task != code {
 		t.Fatalf("every thread's messages, newest first, each naming its task: %+v", talk)
 	}
 

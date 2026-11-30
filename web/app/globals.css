@@ -2671,3 +2671,35 @@ select.toggle {
 .chart .axis {
   font-size: 17px;
 }
+
+.pending-diff {
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--warn) 35%, var(--line));
+}
+
+.plan-steps .plan-steps {
+  margin-left: 22px;
+  padding-left: 12px;
+  border-left: 1px solid var(--line);
+}
+
+.plan-steps > li {
+  display: block;
+  padding: 0;
+}
+
+.step-row {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  padding: 6px 0;
+  font-size: 14.5px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.related .how {
+  width: 100%;
+  flex: 1 0 100%;
+  margin-bottom: -4px;
+}

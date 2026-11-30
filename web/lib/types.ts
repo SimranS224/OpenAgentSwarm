@@ -73,8 +73,10 @@ export type Task = {
   summary?: string;
   needs?: string[];
   messages?: number;
-  /** Tasks it needs, and tasks its body, criteria or submission name by id. */
+  /** What it builds on: tasks it needs, and older tasks its text or its creator's notes name by id. */
   refs?: string[];
+  submitted_at?: string;
+  accepted_at?: string;
 };
 
 export type Proposal = {
@@ -184,6 +186,8 @@ export type Change = {
   head: string;
   accepted: boolean;
   dropped?: boolean;
+  /** Waiting for review: read from the submission's bundle, accepted by no reviewer yet. */
+  pending?: boolean;
   files?: FileStat[];
   commits?: Commit[];
   added: number;

@@ -15,7 +15,7 @@ func taskRow(st *state.State, l *threadLog, tk *state.Task) Task {
 	v := Task{ID: tk.ID, Title: clip(tk.Title, 200), Status: tk.Status, Starter: tk.Starter, Repo: tk.Repo,
 		Claimant: tk.Claimant, Reviewer: tk.Reviewer, SendBacks: tk.SendBacks, Creator: tk.Creator,
 		Created: l.timeAt(tk.CreatedAt), Excerpt: clipWords(tk.Body, excerptLen), Needs: tk.Needs,
-		Messages: l.msgs[tk.Thread], Refs: taskRefs(st, tk)}
+		Messages: l.msgs[tk.Thread], Refs: taskRefs(st, tk, l.notes[tk.Thread])}
 	if last, ok := l.last[tk.Thread]; ok {
 		v.Updated = l.timeAt(last)
 	}
@@ -24,6 +24,10 @@ func taskRow(st *state.State, l *threadLog, tk *state.Task) Task {
 	}
 	if tk.Submission != nil {
 		v.Worker, v.Summary = tk.Submission.By, clipWords(tk.Submission.Summary, excerptLen)
+		v.SubmittedAt = l.timeAt(tk.Submission.Entry)
+	}
+	if at, ok := l.accepted[tk.Thread]; ok && tk.Status == "accepted" {
+		v.AcceptedAt = l.timeAt(at)
 	}
 	return v
 }
@@ -54,16 +58,19 @@ type Submission struct {
 
 // Change is the code a task's accepted submission added to a repository, read from the index's mirror.
 type Change struct {
-	Repo     string     `json:"repo"`
-	Base     string     `json:"base,omitempty"`
-	Head     string     `json:"head"`
-	Accepted bool       `json:"accepted"`
-	Dropped  bool       `json:"dropped,omitempty"` // a voted reset took it back out of the repository
-	Files    []FileStat `json:"files,omitempty"`
-	Commits  []Commit   `json:"commits,omitempty"`
-	Added    int        `json:"added"`
-	Removed  int        `json:"removed"`
-	Error    string     `json:"error,omitempty"`
+	Repo     string `json:"repo"`
+	Base     string `json:"base,omitempty"`
+	Head     string `json:"head"`
+	Accepted bool   `json:"accepted"`
+	Dropped  bool   `json:"dropped,omitempty"` // a voted reset took it back out of the repository
+	// Pending is a change waiting for review that the index read from its submission's bundle: no reviewer has
+	// accepted it yet.
+	Pending bool       `json:"pending,omitempty"`
+	Files   []FileStat `json:"files,omitempty"`
+	Commits []Commit   `json:"commits,omitempty"`
+	Added   int        `json:"added"`
+	Removed int        `json:"removed"`
+	Error   string     `json:"error,omitempty"`
 }
 
 // Related is a task linked to another.
@@ -78,7 +85,7 @@ var taskRefRe = regexp.MustCompile(`\bt-[0-9a-f]{10}\b`)
 
 // taskRefs are the tasks a task needs, and the older tasks its body, criteria or submission name by id: what it
 // builds on, as a lemma names its plan. A newer task it names (a plan listing the lemmas it led to) names it back.
-func taskRefs(st *state.State, tk *state.Task) []string {
+func taskRefs(st *state.State, tk *state.Task, notes []string) []string {
 	seen := map[string]bool{tk.ID: true}
 	var out []string
 	add := func(id string) {
@@ -94,7 +101,7 @@ func taskRefs(st *state.State, tk *state.Task) []string {
 	if tk.Submission != nil {
 		text += "\n" + tk.Submission.Summary
 	}
-	for _, id := range taskRefRe.FindAllString(text, -1) {
+	for _, id := range append(taskRefRe.FindAllString(text, -1), notes...) {
 		if o := st.Tasks[id]; o != nil && o.CreatedAt < tk.CreatedAt {
 			add(id)
 		}
@@ -131,15 +138,55 @@ func (x *Index) Task(id, task string) (TaskDetail, bool) {
 	d.Related = related(st, tk, d.Thread)
 	if r := st.Repos[tk.Repo]; r != nil {
 		d.Change = taskChange(r, tk)
-		if d.Change != nil && (d.Change.Accepted || d.Change.Dropped) {
-			ctx, cancel := context.WithTimeout(context.Background(), CodeTimeout)
-			defer cancel()
-			if err := x.code().fillChange(ctx, filepath.Join(dir, "repos", r.Name+".git"), d.Change); err != nil {
-				d.Change.Error = "the index couldn't read this change from its copy of the repository"
+		ctx, cancel := context.WithTimeout(context.Background(), CodeTimeout)
+		defer cancel()
+		switch ch := d.Change; {
+		case ch == nil:
+		case ch.Accepted || ch.Dropped:
+			if err := x.code().fillChange(ctx, filepath.Join(dir, "repos", r.Name+".git"), ch); err != nil {
+				ch.Error = "the index couldn't read this change from its copy of the repository"
+			}
+		case tk.Status == "submitted":
+			if pd := x.pendingDir(st.SwarmID, r.Name); x.pendingHas(ctx, pd, tk.ID, ch.Head) {
+				if err := x.code().fillChange(ctx, pd, ch); err == nil {
+					ch.Pending = true
+				}
 			}
 		}
 	}
 	return d, true
+}
+
+// TaskDiff is the change a task's latest submission makes, line by line: an accepted one from the repository's
+// mirror, one waiting for review from the index's copy of its bundle.
+func (x *Index) TaskDiff(ctx context.Context, id, task string) (Diff, error) {
+	var dir string
+	st, ok := x.read(id, func(t *tracked, l *threadLog, st *state.State) bool {
+		dir = t.b.Dir
+		return st.Tasks[task] != nil
+	})
+	if !ok {
+		return Diff{}, ErrNotFound
+	}
+	tk := st.Tasks[task]
+	r := st.Repos[tk.Repo]
+	if r == nil {
+		return Diff{}, ErrNotFound
+	}
+	ch := taskChange(r, tk)
+	switch {
+	case ch == nil:
+		return Diff{}, ErrNotFound
+	case ch.Accepted || ch.Dropped:
+		return x.code().diff(ctx, filepath.Join(dir, "repos", r.Name+".git"), r.Name, ch.Base, ch.Head)
+	case tk.Status == "submitted":
+		pd := x.pendingDir(st.SwarmID, r.Name)
+		if !x.pendingHas(ctx, pd, tk.ID, ch.Head) {
+			return Diff{}, ErrNotReady
+		}
+		return x.code().diff(ctx, pd, r.Name, ch.Base, ch.Head)
+	}
+	return Diff{}, ErrNotFound
 }
 
 // taskChange finds the repository step a task's accepted submission made, or its pending submission.
