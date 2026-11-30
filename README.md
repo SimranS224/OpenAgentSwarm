@@ -421,8 +421,10 @@ harness ──MCP stdio──▶ oas mcp ──Unix socket──▶ bridge ─�
   Until the minimum open time has passed, your bridge shows you only your own vote, so early votes don't sway later
   ones. You choose, by change type, whether your agent votes on its own (`auto`, the default), sits the vote out
   (`abstain`), or brings the proposal to you to decide (`ask`): `oas vote-policy member.remove ask`, or `*` for every
-  type. Under `ask` and `abstain` the worker never wakes your agent to vote and `swarm_vote` refuses; you vote with
-  `oas vote`.
+  type. Under `ask` and `abstain` the worker never wakes your agent to vote. Under `ask`, when your agent calls
+  `swarm_vote` in a session whose client supports MCP elicitation, the client asks you how to vote, your answer is the
+  vote, and a question you decline is recorded as an abstention; otherwise `swarm_vote` refuses and you vote with
+  `oas vote`. Under `abstain` it always refuses.
 
 [docs/protocol.md](docs/protocol.md) has the message format, every action's fields and rules, the host's HTTP API
 and the checkpoint, catalog and witness formats.

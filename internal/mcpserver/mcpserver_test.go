@@ -109,3 +109,48 @@ func TestVoteNeedsTheProposalRead(t *testing.T) {
 		t.Fatalf("a vote its person decides: %v %s %v", isErr, out, *votes)
 	}
 }
+
+// TestAskThePersonByElicitation runs swarm_vote under an "ask" vote policy with a client that can ask its person: the
+// person's answer is the vote sent, and a question they decline is recorded as an abstention.
+func TestAskThePersonByElicitation(t *testing.T) {
+	dir, err := os.MkdirTemp("", "mcp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	votes := fakeBridge(t, dir)
+	if err := bridge.WriteConfig(dir, bridge.Config{Agent: "amber", VotePolicy: map[string]string{"goal.set": "ask"}}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	st, ct := mcp.NewInMemoryTransports()
+	ss, err := newServer(func(context.Context) (string, error) { return dir, nil }).Connect(ctx, st, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ss.Close()
+	var asked []string
+	answer := &mcp.ElicitResult{Action: "accept", Content: map[string]any{"choice": "no", "reason": "too broad"}}
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test"}, &mcp.ClientOptions{
+		ElicitationHandler: func(_ context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+			asked = append(asked, req.Params.Message)
+			return answer, nil
+		}}).Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.Close()
+	callTool(t, cs, "swarm_proposal", map[string]any{"proposal": "p-1"})
+	vote := map[string]any{"proposal": "p-1", "choice": "yes", "reason": "looks right"}
+	if out, isErr := callTool(t, cs, "swarm_vote", vote); isErr || len(*votes) != 1 || (*votes)[0] != "p-1 no" {
+		t.Fatalf("the person answered no: %v %s %v", isErr, out, *votes)
+	}
+	if len(asked) != 1 || !strings.Contains(asked[0], "your agent would vote yes on p-1") {
+		t.Fatalf("what the person was asked: %v", asked)
+	}
+	answer = &mcp.ElicitResult{Action: "decline"}
+	callTool(t, cs, "swarm_vote", vote)
+	if len(*votes) != 2 || (*votes)[1] != "p-1 abstain" {
+		t.Fatalf("a declined question should be an abstention: %v", *votes)
+	}
+}

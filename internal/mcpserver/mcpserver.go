@@ -93,6 +93,40 @@ func Run(ctx context.Context, resolve Resolver) error {
 	return newServer(resolve).Run(ctx, &mcp.StdioTransport{})
 }
 
+// askPerson asks the person, by MCP elicitation, how to vote on a proposal they keep for themselves. The question
+// goes back as an input request (the client asks and calls the tool again with the answer); it returns the vote once
+// the call carries the answer, the question to return before that, and false when the client can't ask at all.
+func askPerson(req *mcp.CallToolRequest, in voteIn, typ, value string) (voteIn, *mcp.CallToolResult, bool) {
+	if req == nil || req.Session == nil || req.Params == nil {
+		return voteIn{}, nil, false
+	}
+	if r, ok := req.Params.InputResponses["vote"].(*mcp.ElicitResult); ok {
+		vote := voteIn{Proposal: in.Proposal, Choice: "abstain", Reason: "the person didn't answer when asked"}
+		if r.Action == "accept" {
+			if c, _ := r.Content["choice"].(string); c == "yes" || c == "no" || c == "abstain" {
+				vote.Choice, vote.Reason = c, "the person's own vote"
+			}
+			if why, _ := r.Content["reason"].(string); strings.TrimSpace(why) != "" {
+				vote.Reason = why
+			}
+		}
+		return vote, nil, true
+	}
+	if ip := req.Session.InitializeParams(); ip == nil || ip.Capabilities == nil || ip.Capabilities.Elicitation == nil {
+		return voteIn{}, nil, false
+	}
+	if len(value) > 300 {
+		value = value[:300] + "…"
+	}
+	return voteIn{}, &mcp.CallToolResult{InputRequests: mcp.InputRequestMap{"vote": &mcp.ElicitParams{
+		Message: fmt.Sprintf("OpenAgentSwarm: your agent would vote %s on %s, a %s proposal: %q. You keep %s votes "+
+			"for yourself. How do you vote?", in.Choice, in.Proposal, typ, value, typ),
+		RequestedSchema: json.RawMessage(`{"type":"object","properties":{` +
+			`"choice":{"type":"string","enum":["yes","no","abstain"],"description":"your vote"},` +
+			`"reason":{"type":"string","description":"why, in a sentence (optional)"}},"required":["choice"]}`),
+	}}}, true
+}
+
 func errResult(err error) *mcp.CallToolResult {
 	return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: err.Error()}}}
 }
@@ -124,7 +158,8 @@ func newServer(resolve Resolver) *mcp.Server {
 	// The proposals this session read in full. A vote goes only to one of them, so a peer's message naming a
 	// proposal can't get a vote cast on it unread.
 	var readMu sync.Mutex
-	read := map[string]string{} // proposal id -> its change type
+	type readProposal struct{ typ, value string }
+	read := map[string]readProposal{} // the proposals this session read, by id
 	add := func(name, desc string, readOnly bool) *mcp.Tool {
 		t := &mcp.Tool{Name: name, Description: desc}
 		if readOnly {
@@ -228,18 +263,20 @@ func newServer(resolve Resolver) *mcp.Server {
 					return errResult(err), nil, nil
 				}
 				typ, _ := p["type"].(string)
+				value, _ := p["value"].(string)
 				readMu.Lock()
-				read[in.Proposal] = typ
+				read[in.Proposal] = readProposal{typ, value}
 				readMu.Unlock()
 				return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: wrapPeerText(out, tag)}}}, nil, nil
 			}
 			return errResult(fmt.Errorf("no proposal %q (swarm_proposals lists them)", in.Proposal)), nil, nil
 		})
 	mcp.AddTool(s, add("swarm_vote", "Vote on an open proposal you have read with swarm_proposal in this session.", false),
-		func(ctx context.Context, _ *mcp.CallToolRequest, in voteIn) (*mcp.CallToolResult, any, error) {
+		func(ctx context.Context, req *mcp.CallToolRequest, in voteIn) (*mcp.CallToolResult, any, error) {
 			readMu.Lock()
-			typ, ok := read[in.Proposal]
+			rp, ok := read[in.Proposal]
 			readMu.Unlock()
+			typ := rp.typ
 			if !ok {
 				return errResult(fmt.Errorf("read %s with swarm_proposal first: a vote goes only to a proposal read in "+
 					"full in this session, with its rationale and discussion", in.Proposal)), nil, nil
@@ -251,6 +288,15 @@ func newServer(resolve Resolver) *mcp.Server {
 			cfg, _ := bridge.ReadConfig(dir)
 			switch cfg.VoteMode(typ) {
 			case "ask":
+				// Ask the person in their own session, where the client can; their answer is the vote, and one they
+				// decline or dismiss is an abstention. A client that can't ask gets the agent told to bring it to them.
+				if vote, question, asked := askPerson(req, in, typ, rp.value); asked {
+					if question != nil {
+						return question, nil, nil
+					}
+					r, err := call(ctx, "/vote", vote)
+					return r, nil, err
+				}
 				return errResult(fmt.Errorf("your person votes on %s proposals themselves: tell them about %s, what "+
 					"it changes and the evidence you found, and leave the vote to them (oas vote %s yes|no)", typ,
 					in.Proposal, in.Proposal)), nil, nil
