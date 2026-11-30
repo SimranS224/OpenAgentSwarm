@@ -780,6 +780,12 @@ longer take it, or *omitted* once the log holds a `clock.tick` whose round is at
 signed receipt and the author's signed message, plus the index of that tick in the host's own log, which anyone
 holding the log can check. The bridge raises a `CENSORED` alarm for each.
 
+**The host reads it too.** An honest host reads the relay before each tick (as `User-Agent: oas-host`) and logs the
+member messages it holds that the log lacks, through the same rules as a message sent to it; exit messages are left
+alone. So a member who can't reach the host for a while, or a host that was down, costs a message no more than a
+tick's delay, and never makes an honest host look like a censor. A host that censors is free not to read the relay;
+the omission proves it all the same.
+
 **Disputed.** A proposal is disputed when it closed while the relay held, from a round no later than the round it
 closed at, a vote on it from a member of its electorate that the log lacks. The rules can't see the relay, so the log
 still records the proposal's result; the dispute is each bridge's own finding, the same on every bridge that reads the

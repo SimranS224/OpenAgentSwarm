@@ -89,6 +89,9 @@ type Swarm struct {
 	failed    map[string]time.Time // by witness key: when it last failed, to wait before asking again
 	tenure    atomic.Int64         // the state's tenure, for the log origin; read without the lock
 	h         *Host
+	// relayNext is the next relay entry to read, and relayDown when the relay last failed to answer.
+	relayNext int64
+	relayDown time.Time
 }
 
 var handleRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,40}$`)
@@ -318,6 +321,63 @@ func (s *Swarm) writeMsg(leaf, canonical []byte) error {
 	return durable.WriteFile(filepath.Join(dir, hex.EncodeToString(leaf)), canonical, 0o644)
 }
 
+// relayClient reads the swarm's relay. It names the host, so a relay's operator can tell its reads from members'.
+var relayClient = &http.Client{Timeout: 2 * time.Second}
+
+// DrainRelay logs the messages the swarm's relay holds that its log lacks, before a tick: a message that reached
+// only the relay, because a member couldn't reach this host for a while or the host was down, is logged rather than
+// left to become an omission members would hold against an honest host. A message the rules refuse (one logged
+// already, or one its author's chain has moved past) is skipped, as are exit messages, which never enter a log.
+func (s *Swarm) DrainRelay(ctx context.Context) {
+	s.mu.Lock()
+	rel, id, from, down := s.st.Policy.Relay, s.st.SwarmID, s.relayNext, s.relayDown
+	s.mu.Unlock()
+	if rel == nil || rel.URL == "" || time.Since(down) < 30*time.Second {
+		return
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/relay/v1/%s/messages?from=%d",
+		strings.TrimSuffix(rel.URL, "/"), id, from), nil)
+	if err != nil {
+		return
+	}
+	req.Header.Set("User-Agent", "oas-host")
+	resp, err := relayClient.Do(req)
+	var entries []struct {
+		Index   int64           `json:"index"`
+		Message json.RawMessage `json:"message"`
+	}
+	if err == nil {
+		if resp.StatusCode == http.StatusOK {
+			err = json.NewDecoder(io.LimitReader(resp.Body, 64<<20)).Decode(&entries)
+		} else {
+			err = errors.New(resp.Status)
+		}
+		resp.Body.Close()
+	}
+	if err != nil {
+		s.mu.Lock()
+		s.relayDown = time.Now()
+		s.mu.Unlock()
+		log.Printf("swarm %s: relay %s: %v (trying again in 30 s)", s.Handle, rel.Name, err)
+		return
+	}
+	for _, e := range entries {
+		var m proto.Message
+		if json.Unmarshal(e.Message, &m) == nil {
+			meta, verr := proto.Verify(m)
+			a, _ := m.Action()
+			refused := faultRefuse != nil && faultRefuse(s, meta.Author)
+			if verr == nil && meta.Swarm == id && a.Kind != "host.failure" && a.Kind != "exit.sign" && !refused &&
+				!(faultStall != nil && faultStall(s)) {
+				s.append(m)
+			}
+		}
+		s.mu.Lock()
+		s.relayNext = max(s.relayNext, e.Index+1)
+		s.mu.Unlock()
+	}
+}
+
 // Tick appends a clock.tick with the latest drand round and the state root, if the swarm needs one.
 func (s *Swarm) Tick(ctx context.Context, force bool) error {
 	s.mu.Lock()
@@ -428,6 +488,7 @@ func (h *Host) Run(ctx context.Context) {
 			}
 			h.mu.RUnlock()
 			for _, s := range list {
+				s.DrainRelay(ctx)
 				if err := s.Tick(ctx, false); err != nil {
 					log.Printf("swarm %s: tick: %v", s.Handle, err)
 				}

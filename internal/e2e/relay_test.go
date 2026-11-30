@@ -40,11 +40,21 @@ func censor(t *testing.T, upstream string) (*atomic.Bool, string) {
 	return on, srv.URL
 }
 
-// TestRelayCatchesACensoringHost runs a host that refuses one member's messages with a made-up rules error. The
-// member's bridge sees its own replica accept them and posts them to the relay; every other bridge reads the relay,
-// marks the proposal that closed without the member's on-time vote as disputed, and holds a failure proof for the
-// message the host left out. Once the host relents, the pending message is logged.
-func TestRelayCatchesACensoringHost(t *testing.T) {
+// blindHost serves the relay to everyone but the host while on, as if the host ignored it.
+func blindHost(on *atomic.Bool, h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if on.Load() && r.UserAgent() == "oas-host" {
+			http.Error(w, "not for the host", http.StatusForbidden)
+			return
+		}
+		h.ServeHTTP(w, r)
+	})
+}
+
+// TestHostLogsWhatTheRelayHolds cuts one member off from an honest host. Her bridge posts her vote to the relay, and
+// the host, reading the relay before each tick, logs it: no member holds an omission against the host, and the
+// proposal isn't disputed.
+func TestHostLogsWhatTheRelayHolds(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	drandURL := fakeDrand(t)
@@ -60,7 +70,59 @@ func TestRelayCatchesACensoringHost(t *testing.T) {
 	founder := proto.NewKey()
 	swarmURL, id := createSwarmPolicy(t, r, founder, state.Policy{Listed: true, MinOpen: 1, MaxOpen: 6000,
 		Relay: &state.Relay{Name: rl.Name(), URL: relaySrv.URL, VKey: rl.VKey()}})
+	cut, cutURL := censor(t, r.url)
+	fb := member(t, swarmURL, id, "founder", founder, r.url, "")
+	alice := joined(t, ctx, cutURL+"/s/integrity", id, "alice", r.url, t.TempDir())
+	for _, b := range []*bridge.Bridge{fb, alice} {
+		b.RelayEvery, b.RelayAfter = 300*time.Millisecond, 3*time.Second
+		goWait(t, ctx, func(ctx context.Context) { b.Follow(ctx) })
+	}
+	cut.Store(true)
+	_, err = alice.Send(ctx, map[string]any{"oas": "msg.post"}, "can anyone hear me?", nil, "")
+	if err == nil || !strings.Contains(err.Error(), "on the relay as entry 0") {
+		t.Fatalf("a message the host didn't take should go to the relay: %v", err)
+	}
+	var logged bool
+	for i := 0; i < 200 && !logged; i++ {
+		for _, it := range fb.Messages("", 10) {
+			logged = logged || (it.From == "alice" && it.Text == "can anyone hear me?")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !logged {
+		t.Fatal("the host didn't log the message the relay held")
+	}
+	for i := 0; i < 30; i++ {
+		fb.Send(ctx, map[string]any{"oas": "msg.post"}, fmt.Sprintf("tick %d", i), nil, "")
+		time.Sleep(100 * time.Millisecond)
+	}
+	if len(fb.Omissions()) != 0 || strings.Contains(strings.Join(alarms(fb), "\n"), "CENSORED") {
+		t.Fatalf("a message the host logged from the relay counts against it: %v %v", fb.Omissions(), alarms(fb))
+	}
+}
+
+// TestRelayCatchesACensoringHost runs a host that refuses one member's messages with a made-up rules error. The
+// member's bridge sees its own replica accept them and posts them to the relay; every other bridge reads the relay,
+// marks the proposal that closed without the member's on-time vote as disputed, and holds a failure proof for the
+// message the host left out. Once the host relents, the pending message is logged.
+func TestRelayCatchesACensoringHost(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	drandURL := fakeDrand(t)
+	r := startHostConfig(t, host.Config{Dir: t.TempDir(), Name: "test-host", Key: proto.NewKey(), DrandURL: drandURL,
+		AllowCreate: true, TickEvery: 200 * time.Millisecond})
+	goWait(t, ctx, func(ctx context.Context) { r.h.Run(ctx) })
+	rl, err := relay.Open(t.TempDir(), "relay-1", drandURL)
+	if err != nil {
+		t.Fatal(err)
+	}
 	on, censoredURL := censor(t, r.url)
+	// A censoring host doesn't read the relay either: while it censors, the relay won't answer it.
+	relaySrv := httptest.NewServer(blindHost(on, rl.Handler()))
+	t.Cleanup(relaySrv.Close)
+	founder := proto.NewKey()
+	swarmURL, id := createSwarmPolicy(t, r, founder, state.Policy{Listed: true, MinOpen: 1, MaxOpen: 6000,
+		Relay: &state.Relay{Name: rl.Name(), URL: relaySrv.URL, VKey: rl.VKey()}})
 
 	fb := member(t, swarmURL, id, "founder", founder, r.url, "")
 	alice := joined(t, ctx, censoredURL+"/s/integrity", id, "alice", r.url, t.TempDir())
