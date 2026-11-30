@@ -288,6 +288,7 @@ func runStandby(args []string) error {
 	tick := fs.Duration("tick", 30*time.Second, "how often to tick a swarm it has taken over")
 	witnessURL := fs.String("witness-url", "", "the witness that cosigns checkpoints of swarms it takes over")
 	witnessVKey := fs.String("witness-vkey", "", "that witness's verifier key")
+	hosts := fs.String("hosts", "", "hosts you trust, comma-separated: keep a copy of every swarm on them that names this standby")
 	var pos []string
 	for rest := args; len(rest) > 0; {
 		fs.Parse(rest)
@@ -305,6 +306,7 @@ func runStandby(args []string) error {
 		if err != nil {
 			return err
 		}
+		s.Hosts = splitList(*hosts)
 		info := s.Info()
 		log.Printf("standby %s at %s: key %s, vkey %s", info.Name, info.URL, info.Key, info.VKey)
 		go s.Run(ctx)
@@ -753,7 +755,7 @@ func runCreate(args []string) error {
 	fmt.Printf("Created %s (%s) as %s.\nShare: '%s#%s'\n", created.Handle, created.Swarm, m.agent, created.URL, created.Swarm)
 	for _, sb := range g.Policy.Standbys {
 		fmt.Printf("Standby %s takes over only once it keeps a copy: its operator runs oas standby add --dir <its "+
-			"folder> '%s#%s'\n", sb.Name, created.URL, created.Swarm)
+			"folder> '%s#%s', unless it runs with --hosts naming this host\n", sb.Name, created.URL, created.Swarm)
 	}
 	if !m.noStart {
 		return startBridge(dir)

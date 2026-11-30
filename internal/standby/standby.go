@@ -42,6 +42,10 @@ type Standby struct {
 	log    *log.Logger
 	// Host serves the swarms this standby took over after an exit, under its own key and name.
 	Host *host.Host
+	// Hosts are hosts its operator trusts: every swarm on them whose policy names this standby is kept without being
+	// added by hand. Each is asked every FollowEvery (zero: a minute).
+	Hosts       []string
+	FollowEvery time.Duration
 
 	mu     sync.Mutex
 	copies map[string]*copyOf // by swarm id
@@ -198,8 +202,9 @@ func (s *Standby) open(dir string) error {
 func (s *Standby) Run(ctx context.Context) {
 	var wg sync.WaitGroup
 	defer wg.Wait() // return only once everything it started has stopped
-	wg.Add(1)
+	wg.Add(2)
 	go func() { defer wg.Done(); s.Host.Run(ctx) }()
+	go func() { defer wg.Done(); s.followNamed(ctx) }()
 	started := map[string]bool{}
 	for ctx.Err() == nil {
 		entries, _ := os.ReadDir(filepath.Join(s.Dir, "swarms"))
@@ -235,6 +240,67 @@ func (s *Standby) Run(ctx context.Context) {
 		case <-ctx.Done():
 		case <-time.After(time.Second):
 		}
+	}
+}
+
+// namedClient asks hosts which of their swarms name this standby.
+var namedClient = &http.Client{Timeout: 10 * time.Second}
+
+// followNamed keeps a copy of every swarm on s.Hosts whose policy names this standby: a swarm that names a standby
+// trusts it to take over, and a standby that keeps no copy couldn't.
+func (s *Standby) followNamed(ctx context.Context) {
+	every := s.FollowEvery
+	if every <= 0 {
+		every = time.Minute
+	}
+	for ctx.Err() == nil && len(s.Hosts) > 0 {
+		for _, h := range s.Hosts {
+			s.addNamed(ctx, h)
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(every):
+		}
+	}
+}
+
+// addNamed asks one host, signing with this standby's key, which of its swarms name this standby, and adds those it
+// doesn't keep yet.
+func (s *Standby) addNamed(ctx context.Context, hostURL string) {
+	const path = "/api/standby/swarms"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSuffix(hostURL, "/")+path, nil)
+	if err != nil {
+		return
+	}
+	req.Header.Set("OAS-Auth", host.AuthHeader(s.Key(), s.key, http.MethodGet, path, time.Now()))
+	resp, err := namedClient.Do(req)
+	if err != nil {
+		s.log.Printf("host %s: %v", hostURL, err)
+		return
+	}
+	var list []struct {
+		Link string `json:"link"`
+	}
+	if resp.StatusCode == http.StatusOK {
+		err = json.NewDecoder(resp.Body).Decode(&list)
+	} else {
+		err = errors.New(resp.Status)
+	}
+	resp.Body.Close()
+	if err != nil {
+		s.log.Printf("host %s: which swarms name this standby: %v", hostURL, err)
+		return
+	}
+	for _, l := range list {
+		_, id, _ := strings.Cut(l.Link, "#")
+		if _, err := os.Stat(filepath.Join(s.Dir, "swarms", id, "config.json")); err == nil {
+			continue
+		}
+		if _, err := Add(ctx, s.Dir, l.Link); err != nil {
+			s.log.Printf("swarm %s on %s names this standby, but it can't keep a copy: %v", id, hostURL, err)
+			continue
+		}
+		s.log.Printf("keeping a copy of %s, which names this standby on %s", id, hostURL)
 	}
 }
 

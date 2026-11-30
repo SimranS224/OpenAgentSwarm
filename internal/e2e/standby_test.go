@@ -3,6 +3,7 @@ package e2e
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -376,5 +377,67 @@ func TestStandbyThatKeepsNoCopyIsFlagged(t *testing.T) {
 		if c.Error != "" || c.Cosigned < 1 {
 			t.Fatalf("after the standby added the swarm: %+v", c)
 		}
+	}
+}
+
+// TestStandbyFollowsSwarmsThatNameIt runs a standby told to trust a host: a swarm created there naming the standby is
+// kept and cosigned without anyone running oas standby add. The host lists a standby's swarms only to that standby.
+func TestStandbyFollowsSwarmsThatNameIt(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r := startHostConfig(t, host.Config{Dir: t.TempDir(), Name: "test-host", Key: proto.NewKey(),
+		DrandURL: fakeDrand(t), AllowCreate: true, TickEvery: 200 * time.Millisecond})
+	goWait(t, ctx, func(ctx context.Context) { r.h.Run(ctx) })
+	l := &lazy{h: http.NotFoundHandler()}
+	srv := httptest.NewServer(l)
+	defer srv.Close()
+	sa, err := standby.Open(t.TempDir(), "standby-a", srv.URL, fakeDrand(t), 200*time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sa.Hosts, sa.FollowEvery = []string{r.url}, 200*time.Millisecond
+	l.mu.Lock()
+	l.h = sa.Handler()
+	l.mu.Unlock()
+	goWait(t, ctx, func(ctx context.Context) { sa.Run(ctx) })
+	info := sa.Info()
+	founder := proto.NewKey()
+	url, id := createSwarmPolicy(t, r, founder, state.Policy{Listed: true, MinOpen: 1, MaxOpen: 6000,
+		Standbys: []state.Standby{{Name: info.Name, URL: info.URL, Key: info.Key, VKey: info.VKey}}})
+	fb := member(t, url, id, "founder", founder, r.url, "")
+	goWait(t, ctx, func(ctx context.Context) { fb.Follow(ctx) })
+	if _, err := fb.Send(ctx, map[string]any{"oas": "msg.post"}, "hello", nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 200 && standbyCosigned(t, srv.URL, id) < 1; i++ {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if n := standbyCosigned(t, srv.URL, id); n < 1 {
+		t.Fatalf("the standby didn't take up a swarm naming it: cosigned %d", n)
+	}
+	if got := sa.Info().Swarms; len(got) != 1 || got[0] != id {
+		t.Fatalf("the standby keeps %v; only %s names it", got, id)
+	}
+	resp, err := http.Get(r.url + "/api/standby/swarms")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("an unsigned request for a standby's swarms: %s", resp.Status)
+	}
+	other := proto.NewKey()
+	req, _ := http.NewRequest(http.MethodGet, r.url+"/api/standby/swarms", nil)
+	req.Header.Set("OAS-Auth", host.AuthHeader(proto.DIDKey(other.Public().(ed25519.PublicKey)), other, "GET",
+		"/api/standby/swarms", time.Now()))
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var list []map[string]string
+	json.NewDecoder(resp.Body).Decode(&list)
+	resp.Body.Close()
+	if len(list) != 0 {
+		t.Fatalf("another key was told of %v", list)
 	}
 }

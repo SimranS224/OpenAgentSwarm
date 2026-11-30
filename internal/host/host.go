@@ -574,6 +574,7 @@ func (h *Host) Handler() http.Handler {
 	mux.HandleFunc("GET /.well-known/ai-catalog.json", h.catalog)
 	mux.HandleFunc("GET /witness/logs", h.witnessLogs)
 	mux.HandleFunc("POST /api/swarms", h.create)
+	mux.HandleFunc("GET /api/standby/swarms", h.standbySwarms)
 	mux.HandleFunc("GET /s/{h}/.well-known/agent-card.json", h.withSwarm(h.card))
 	mux.HandleFunc("POST /s/{h}/a2a", h.withSwarm(h.a2a))
 	mux.HandleFunc("GET /s/{h}/checkpoint", h.withSwarm(h.checkpoint))
@@ -621,6 +622,58 @@ func AuthHeader(agent string, priv ed25519.PrivateKey, method, path string, now 
 	ts := strconv.FormatInt(now.Unix(), 10)
 	sig := ed25519.Sign(priv, []byte("OAS-AUTH\n"+method+"\n"+path+"\n"+ts))
 	return agent + " " + ts + " " + hex.EncodeToString(sig)
+}
+
+// verifyAuth checks an OAS-Auth header signed by key, a did:key.
+func verifyAuth(r *http.Request, key string) error {
+	parts := strings.Fields(r.Header.Get("OAS-Auth"))
+	if len(parts) != 3 {
+		return errors.New("send OAS-Auth")
+	}
+	ts, err := strconv.ParseInt(parts[1], 10, 64)
+	if err != nil || time.Since(time.Unix(ts, 0)).Abs() > 2*time.Minute {
+		return errors.New("stale OAS-Auth")
+	}
+	pub, err := proto.ParseDIDKey(key)
+	if err != nil {
+		return err
+	}
+	sig, err := hex.DecodeString(parts[2])
+	if err != nil || !ed25519.Verify(pub, []byte("OAS-AUTH\n"+r.Method+"\n"+r.URL.RequestURI()+"\n"+parts[1]), sig) {
+		return errors.New("bad OAS-Auth signature")
+	}
+	return nil
+}
+
+// standbySwarms tells a standby, signing with its key, which swarms here name it in their policy, so it can keep a
+// copy of each without its operator adding them one by one. It lists nothing to anyone else.
+func (h *Host) standbySwarms(w http.ResponseWriter, r *http.Request) {
+	key, _, _ := strings.Cut(r.Header.Get("OAS-Auth"), " ")
+	if !strings.HasPrefix(key, "did:key:") || verifyAuth(r, key) != nil {
+		http.Error(w, "a standby's OAS-Auth, signed with its key", http.StatusUnauthorized)
+		return
+	}
+	h.mu.RLock()
+	list := make([]*Swarm, 0, len(h.swarms))
+	for _, s := range h.swarms {
+		list = append(list, s)
+	}
+	h.mu.RUnlock()
+	out := []map[string]string{}
+	for _, s := range list {
+		s.mu.Lock()
+		named := false
+		for _, sb := range s.st.Policy.Standbys {
+			named = named || sb.Key == key
+		}
+		id := s.st.SwarmID
+		s.mu.Unlock()
+		if named {
+			out = append(out, map[string]string{"link": strings.TrimSuffix(h.cfg.URL, "/") + "/s/" + s.Handle + "#" + id})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i]["link"] < out[j]["link"] })
+	writeJSON(w, out)
 }
 
 func (s *Swarm) checkAuth(r *http.Request) error {

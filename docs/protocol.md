@@ -519,6 +519,7 @@ Replicas check that the round never goes back. v0.1 doesn't verify the beacon si
 | `GET /s/{h}/entries?from=<i>&limit=<n>` | `OAS-Auth` unless the swarm is open | A JSON array of `{"index", "id", "message"}` from index `i`, at most 1000. `message` is the exact canonical bytes, embedded as JSON |
 | `GET /s/{h}/events` | `OAS-Auth` unless the swarm is open | Server-sent events: `event: size` with `data: <log size>` on connect and after each append; a comment every 15 s |
 | `GET /witness/logs` | none | The host's witness network log list (`text/plain`), below under Witness API |
+| `GET /api/standby/swarms` | a standby's `OAS-Auth`, with its did:key as the id | `[{"link"}]`: the share links of the swarms whose policy names a standby with that key; a standby run with `--hosts` reads it to keep a copy of each |
 | `GET /s/{h}/checkpoint` | none | The signed checkpoint at the current size (`text/plain`), cosigned when a witness is configured and answered |
 | `GET /s/{h}/tile/{path}` | none | Tiles and entry bundles |
 | `GET /s/{h}/proof?from=<m>&to=<n>` | none | The RFC 6962 consistency proof from size m to size n (1 ≤ m ≤ n ≤ size), a JSON array of base64 hashes |

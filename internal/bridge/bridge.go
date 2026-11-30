@@ -886,8 +886,8 @@ func (b *Bridge) CheckStandbys(ctx context.Context) {
 		if errors.Is(err, errNotKept) && !c.unkept && time.Since(c.unkeptAt) >= unkeptAfter {
 			c.unkept = true
 			b.alarm(fmt.Sprintf("STANDBY %s keeps no copy of this swarm, so it can't take over if the host fails: its "+
-				"operator adds it with oas standby add --dir <its folder> '%s#%s'", sb.Name, b.cfg.SwarmURL,
-				b.cfg.SwarmID))
+				"operator adds it with oas standby add --dir <its folder> '%s#%s', or runs it with --hosts naming "+
+				"this host", sb.Name, b.cfg.SwarmURL, b.cfg.SwarmID))
 		}
 		if !errors.Is(err, errNotKept) {
 			c.unkeptAt = time.Time{}
