@@ -229,6 +229,13 @@ func (b *Bridge) swarmURL() string {
 	return b.cfg.SwarmURL
 }
 
+// hostVKey is the note key of the host this bridge follows, which an exit changes.
+func (b *Bridge) hostVKey() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.cfg.HostVKey
+}
+
 // SetSwarmURL points the bridge at another address for the same swarm (a moved host, or a test's proxy).
 func (b *Bridge) SetSwarmURL(u string) {
 	b.mu.Lock()
@@ -550,10 +557,13 @@ func (b *Bridge) CheckCheckpoint(ctx context.Context) error {
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
 	resp.Body.Close()
 	var witnesses []string
+	b.mu.Lock()
 	if b.cfg.WitnessVKey != "" {
 		witnesses = append(witnesses, b.cfg.WitnessVKey)
 	}
-	cp, err := tlog.ParseCheckpoint(raw, b.cfg.HostVKey, witnesses...)
+	hostVKey := b.cfg.HostVKey
+	b.mu.Unlock()
+	cp, err := tlog.ParseCheckpoint(raw, hostVKey, witnesses...)
 	if err != nil {
 		b.mu.Lock()
 		b.alarm("checkpoint doesn't verify: " + err.Error())
@@ -733,7 +743,7 @@ func (b *Bridge) fetchStandbyNote(ctx context.Context, sb state.Standby) (int64,
 		return 0, nil, fmt.Errorf("standby answered %s", resp.Status)
 	}
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
-	cp, err := tlog.ParseCheckpoint(raw, b.cfg.HostVKey, sb.VKey)
+	cp, err := tlog.ParseCheckpoint(raw, b.hostVKey(), sb.VKey)
 	if err != nil {
 		return 0, nil, fmt.Errorf("its checkpoint doesn't verify: %w", err)
 	}
@@ -1051,7 +1061,11 @@ func (b *Bridge) Tasks(status string) []*state.Task {
 
 // Task returns one task.
 // Config is the membership's configuration.
-func (b *Bridge) Config() Config { return b.cfg }
+func (b *Bridge) Config() Config {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.cfg
+}
 
 // FinalCheckpoint is the latest host checkpoint this bridge verified against the entries it holds (and that the
 // witness cosigned, when one is configured), as served, with its size.

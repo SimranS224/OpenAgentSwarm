@@ -243,7 +243,8 @@ func (b *Bridge) ExitCertificate() *ExitCert {
 // fetchCarried fills this replica up to an exit's base from the exit's target, which serves the carried log once it
 // has taken the swarm over. Every entry is checked as any entry is; the base's checkpoint then decides.
 func (b *Bridge) fetchCarried(ctx context.Context, x state.ExitStatement) {
-	handle := b.cfg.SwarmURL[strings.LastIndex(b.cfg.SwarmURL, "/s/")+3:]
+	u := b.swarmURL()
+	handle := u[strings.LastIndex(u, "/s/")+3:]
 	from := b.State().Entries
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/s/%s/entries?from=%d&limit=%d",
 		strings.TrimSuffix(x.Target.URL, "/"), handle, from, x.BaseSize-from), nil)
@@ -285,7 +286,7 @@ func (b *Bridge) postNotice(ctx context.Context, kind string, tenure int, _ stri
 		if err != nil || size == 0 {
 			continue
 		}
-		cp, err := tlog.ParseCheckpoint(note, b.cfg.HostVKey)
+		cp, err := tlog.ParseCheckpoint(note, b.hostVKey())
 		if err != nil {
 			continue
 		}
@@ -350,7 +351,8 @@ func (b *Bridge) tryRepoint(ctx context.Context, cert ExitCert) {
 	if done {
 		return
 	}
-	handle := b.cfg.SwarmURL[strings.LastIndex(b.cfg.SwarmURL, "/s/")+3:]
+	u := b.swarmURL()
+	handle := u[strings.LastIndex(u, "/s/")+3:]
 	newURL := strings.TrimSuffix(cert.Statement.Target.URL, "/") + "/s/" + handle
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/entries?from=%d&limit=1", newURL,
 		cert.Statement.BaseSize), nil)

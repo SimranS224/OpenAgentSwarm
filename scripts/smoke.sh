@@ -50,5 +50,5 @@ echo "goal: $GOAL"
 test "$RA" = "$RB" || { echo "FAIL: replicas disagree"; exit 1; }
 test "$GOAL" = "Collect sourced facts about otters and seals" || { echo "FAIL: goal vote didn't apply"; exit 1; }
 test "$(a status | field "['alarms']")" = "[]" || { echo "FAIL: alarms"; a status; exit 1; }
-test "$(a tasks accepted | field "[0]['id']")" = "$TID" || { echo "FAIL: task not accepted"; exit 1; }
+test "$(a tasks accepted | field ".__len__()")" = 3 || { echo "FAIL: tasks not accepted"; a tasks accepted; exit 1; }
 echo "PASS: two bridges agree, the tasks were accepted, the member earned a vote and the goal vote applied"
