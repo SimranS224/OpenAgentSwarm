@@ -405,9 +405,24 @@ func (b *Bridge) workLoop(ctx context.Context) {
 	b.loadOffered()
 	p := pacer{cooldown: cooldown}
 	var last time.Time
+	seen, capped := "", false
 	for ctx.Err() == nil {
 		ch := b.changes()
 		ok, why, offer := b.actionable()
+		if ok && why != seen {
+			// When a reason to wake first appears, right after the entry that made it: with the turn's start, the
+			// wake's latency.
+			b.log.Printf("wake due: %s", why)
+		}
+		if ok {
+			seen = why
+		}
+		if over := ok && b.turnsToday() >= budget; over != capped {
+			capped = over
+			if over {
+				b.log.Printf("turn budget reached: %d turns in the last 24 h; the agent waits for the window to move", budget)
+			}
+		}
 		wait := p.wait(why)
 		if ok && time.Since(last) >= wait && b.turnsToday() < budget {
 			last = time.Now()
@@ -621,6 +636,7 @@ func (b *Bridge) runTurn(ctx context.Context, why string) error {
 	b.turnSeq++
 	n := b.turnSeq
 	b.turnMu.Unlock()
+	b.log.Printf("turn %d (%s) starts", n, why)
 	st := b.Status()
 	name, _ := st["name"].(string)
 	timeout := DefaultTurnTimeout
