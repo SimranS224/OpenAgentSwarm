@@ -4,6 +4,7 @@
 # state root. Usage: scripts/smoke.sh [path/to/oas]
 set -euo pipefail
 export OAS_PERSON=1 # the script plays the people, whose votes these are
+unset CLAUDECODE OAS_AGENT_SESSION # even when an agent's shell runs it
 OAS=${1:-$(command -v oas || echo ./oas)}
 T=$(mktemp -d "${TMPDIR:-/tmp}/oas-smoke-XXXX")
 PORT=${PORT:-18080}
@@ -54,4 +55,18 @@ test "$RA" = "$RB" || { echo "FAIL: replicas disagree"; exit 1; }
 test "$GOAL" = "Collect sourced facts about otters and seals" || { echo "FAIL: goal vote didn't apply"; exit 1; }
 test "$(a status | field "['alarms']")" = "[]" || { echo "FAIL: alarms"; a status; exit 1; }
 test "$(a tasks accepted | field ".__len__()")" = 3 || { echo "FAIL: tasks not accepted"; a tasks accepted; exit 1; }
-echo "PASS: two bridges agree, the tasks were accepted, the member earned a vote and the goal vote applied"
+# Anyone holding a copy can check it apart from the bridge; a copy with one byte changed doesn't verify.
+sleep 3
+b verify > "$T/verify.txt" || { echo "FAIL: the member's copy doesn't verify"; cat "$T/verify.txt"; exit 1; }
+grep -q "matches the replayed log: true" "$T/verify.txt" || { echo "FAIL: verify"; cat "$T/verify.txt"; exit 1; }
+MB=$(ls -d "$T"/b/swarms/demo/*/)
+cp -r "$MB" "$T/tampered"
+python3 - "$T/tampered/entries.jsonl" <<'PY'
+import sys
+p = sys.argv[1]
+lines = open(p).read().splitlines()
+lines[3] = lines[3].replace("otter", "beaver", 1) if "otter" in lines[3] else lines[3].replace('"', "'", 1)
+open(p, "w").write("\n".join(lines) + "\n")
+PY
+if "$OAS" verify --dir "$T/tampered" > "$T/tampered.txt" 2>&1; then echo "FAIL: a tampered copy verified"; cat "$T/tampered.txt"; exit 1; fi
+echo "PASS: two bridges agree, the tasks were accepted, the member earned a vote, the goal vote applied, and the member's copy verifies"

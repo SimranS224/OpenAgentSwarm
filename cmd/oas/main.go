@@ -172,6 +172,8 @@ func main() {
 		err = runHook(args)
 	case "doctor":
 		err = runDoctor(args)
+	case "verify":
+		err = runVerify(args)
 	case "use":
 		err = runUse(args)
 	case "version", "--version":
@@ -1279,7 +1281,7 @@ var memberCommands = map[string]bool{"status": true, "inbox": true, "messages": 
 
 // otherCommands are main's own commands, for suggestions.
 var otherCommands = []string{"host", "witness", "registry", "index", "standby", "relay", "create", "join", "find",
-	"bridge", "mcp", "list", "harness", "start", "stop", "statusline", "hook", "doctor", "use", "version", "help"}
+	"bridge", "mcp", "list", "harness", "start", "stop", "statusline", "hook", "doctor", "verify", "use", "version", "help"}
 
 // unknownCommand names the closest command to a typo, if one is close.
 func unknownCommand(cmd string) error {

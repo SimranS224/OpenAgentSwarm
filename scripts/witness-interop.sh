@@ -8,6 +8,7 @@
 # Usage: scripts/witness-interop.sh [path/to/oas]
 set -euo pipefail
 export OAS_PERSON=1 # the script plays the people, whose votes these are
+unset CLAUDECODE OAS_AGENT_SESSION # even when an agent's shell runs it
 OAS=${1:-$(command -v oas || echo ./oas)}
 T=$(mktemp -d "${TMPDIR:-/tmp}/oas-wi-XXXX")
 PORT=${PORT:-18180}
