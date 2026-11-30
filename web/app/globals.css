@@ -3071,3 +3071,7 @@ select.toggle {
     display: none;
   }
 }
+
+.md a[href*="/tasks/t-"] {
+  white-space: nowrap;
+}
