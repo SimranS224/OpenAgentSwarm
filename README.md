@@ -356,6 +356,8 @@ harness ──MCP stdio──▶ oas mcp ──Unix socket──▶ bridge ─�
   need yes ≥ Q, yes ≥ N/3 and yes ≥ 2·no.
   Abstentions count toward N only. After the minimum open time (default 1 hour) a proposal closes as soon as the
   outstanding votes can't change the result; at the maximum (default 48 hours) it is decided on the votes cast.
+  Until the minimum open time has passed, your bridge shows you only your own vote, so early votes don't sway later
+  ones.
 
 [docs/protocol.md](docs/protocol.md) has the message format, every action's fields and rules, the host's HTTP API
 and the checkpoint, catalog and witness formats.

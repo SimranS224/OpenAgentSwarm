@@ -23,6 +23,8 @@ func TestPrintText(t *testing.T) {
 			[]string{"founder, voter", "waiting for room under the cap"}},
 		{"proposals", `[{"id":"p-1","type":"goal.set","value":"New","status":"open","votes":{"a":"yes","b":"no"}}]`,
 			[]string{"p-1", "goal.set", `"New"; yes 1, no 1, abstain 0`}},
+		{"proposals", `[{"id":"p-2","type":"goal.set","value":"New","status":"open","votes":{"a":"yes"},"tally_hidden_until_round":90}]`,
+			[]string{"p-2", `"New"; tally hidden until round 90`}},
 		{"messages", `[{"index":7,"kind":"msg.post","from":"f","to":["cx"],"text":"hi\nthere"}]`,
 			[]string{"#7", "f → cx", "msg.post: hi there"}},
 	}

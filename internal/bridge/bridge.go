@@ -1126,8 +1126,12 @@ func (b *Bridge) Messages(thread string, limit int) []Item {
 			continue
 		}
 		meta, _ := m.SwarmMeta()
+		text := clip(m.Text(), 2000)
+		if b.voteReasonHiddenLocked(m, meta.Author) {
+			text = "(the reason shows with the tally, once the proposal has been open its minimum time)"
+		}
 		out = append(out, Item{Index: int64(i), Kind: a.Kind, From: meta.Author, To: meta.To, Thread: m.ContextID,
-			Text: clip(m.Text(), 2000)})
+			Text: text})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Index < out[j].Index })
 	return out
@@ -1218,15 +1222,51 @@ func (b *Bridge) Task(id string) (*state.Task, bool) {
 }
 
 // Proposals lists proposals.
-func (b *Bridge) Proposals() []*state.Proposal {
+func (b *Bridge) Proposals() []ProposalView {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	out := []*state.Proposal{}
+	out := []ProposalView{}
 	for _, p := range b.st.Proposals {
-		out = append(out, deepCopy(p))
+		v := ProposalView{Proposal: deepCopy(p)}
+		if until := b.tallyHiddenUntilLocked(p); until > 0 {
+			v.TallyHiddenUntil, v.Votes = until, map[string]string{}
+			if c, ok := p.Votes[b.cfg.Agent]; ok {
+				v.Votes[b.cfg.Agent] = c
+			}
+		}
+		out = append(out, v)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
+}
+
+// ProposalView is a proposal as a member sees it. While an open proposal is younger than the policy's minimum open
+// time, the votes others cast are left out, so the first votes don't sway the rest; the member's own vote shows.
+// It is the bridge that hides them: the votes are in the log for anyone who replays it.
+type ProposalView struct {
+	*state.Proposal
+	TallyHiddenUntil uint64 `json:"tally_hidden_until_round,omitempty"`
+}
+
+// tallyHiddenUntilLocked is the round from which p's tally shows, or 0 if it shows now. Call with b.mu held.
+func (b *Bridge) tallyHiddenUntilLocked(p *state.Proposal) uint64 {
+	if p == nil || p.Status != "open" || b.st.Round >= p.OpenedAt+b.st.Policy.MinOpen {
+		return 0
+	}
+	return p.OpenedAt + b.st.Policy.MinOpen
+}
+
+// voteReasonHiddenLocked says whether the reason a vote.cast carries is hidden for now, with its proposal's tally.
+// Call with b.mu held.
+func (b *Bridge) voteReasonHiddenLocked(m proto.Message, author string) bool {
+	a, ok := m.Action()
+	if !ok || a.Kind != "vote.cast" || author == b.cfg.Agent {
+		return false
+	}
+	var v struct {
+		Proposal string `json:"proposal"`
+	}
+	return a.Decode(&v) == nil && b.tallyHiddenUntilLocked(b.st.Proposals[v.Proposal]) > 0
 }
 
 // Members lists members.

@@ -143,7 +143,7 @@ func Run(ctx context.Context, resolve Resolver) error {
 			r, err := call(ctx, "/members", nil)
 			return r, nil, err
 		})
-	mcp.AddTool(s, add("swarm_proposals", "Governance proposals and their tallies.", true),
+	mcp.AddTool(s, add("swarm_proposals", "Governance proposals and their tallies. A proposal's tally, and the reasons voters gave, show only once it has been open its minimum time (tally_hidden_until_round says when); judge it on its merits, not on how others voted.", true),
 		func(ctx context.Context, _ *mcp.CallToolRequest, _ empty) (*mcp.CallToolResult, any, error) {
 			r, err := call(ctx, "/proposals", nil)
 			return r, nil, err
