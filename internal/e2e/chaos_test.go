@@ -254,6 +254,16 @@ func (c *chaos) quiet() *state.State {
 	return st
 }
 
+// vote casts n's yes on pid. Once enough votes are in, the proposal can close before the last ones land; a vote
+// refused for that is fine, any other refusal fails the test.
+func (c *chaos) vote(n, pid string) {
+	c.t.Helper()
+	_, err := c.bridges[n].Send(c.ctx, map[string]any{"oas": "vote.cast", "proposal": pid, "choice": "yes"}, "", nil, "")
+	if err != nil && !strings.Contains(err.Error(), "proposal "+pid+" is ") {
+		c.t.Fatalf("%s: %v", n, err)
+	}
+}
+
 // follow runs another bridge for the rest of the test, and stops it, waiting for it, before its folder goes.
 func (c *chaos) follow(t *testing.T, b *bridge.Bridge) {
 	ctx, cancel := context.WithCancel(c.ctx)
@@ -847,7 +857,7 @@ func TestChaos(t *testing.T) {
 			for i := 0; i < 100 && c.bridges[n].State().Proposals[pid] == nil; i++ {
 				time.Sleep(20 * time.Millisecond)
 			}
-			c.send(c.bridges[n], map[string]any{"oas": "vote.cast", "proposal": pid, "choice": "yes"})
+			c.vote(n, pid)
 		}
 		status := func(want string, within time.Duration) {
 			t.Helper()
@@ -927,7 +937,7 @@ func TestChaos(t *testing.T) {
 			for i := 0; i < 100 && c.bridges[n].State().Proposals[pid] == nil; i++ {
 				time.Sleep(50 * time.Millisecond)
 			}
-			c.send(c.bridges[n], map[string]any{"oas": "vote.cast", "proposal": pid, "choice": "yes"})
+			c.vote(n, pid)
 		}
 		time.Sleep(3 * time.Second) // ten times the minimum open time, in wall time
 		if p := c.bridges["bob"].State().Proposals[pid]; p.Status != "open" {
