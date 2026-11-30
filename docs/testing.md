@@ -429,6 +429,15 @@ entries, sampled each second). torchwood's tile client read and verified all 135
 Members who couldn't create tasks were woken to plan too, ranked after the only leader; the plan wake now asks only
 leaders.
 
+**The same swarm leaves a dead host.** The run then killed the host. Nothing happened: the swarm named a standby (`oas
+create --standby`), but its operator had never run `oas standby add`, so it kept no copy and couldn't have taken over,
+and the first dogfood swarm had been the same; a bridge said nothing until the standby trailed for an hour. Bridges
+now raise `STANDBY` within a minute for a named standby that keeps no copy, with the command that fixes it, and
+`oas create` prints that step. With the swarm added to the standby, the host was killed again with a member's message
+waiting: 24 s later the founder's bridge signed an exit, the other voter's followed, and 65 s after the kill all five
+bridges followed the standby, whose checkpoints both witnesses cosigned under its new origin, read from its own log
+list. The waiting message was logged there.
+
 **Bugs these runs found, all fixed:**
 
 - Go's JSON encoder HTML-escaped `<`, `>` and `&` inside entry bytes, so any message containing them stopped matching
