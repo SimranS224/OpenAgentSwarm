@@ -3,8 +3,9 @@ import { Cmd } from "@/components/Cmd";
 import { Constellation } from "@/components/Constellation";
 import { LiveFeed } from "@/components/LiveFeed";
 import { SwarmCard } from "@/components/SwarmCard";
-import { getEvents, getStats, getSwarms } from "@/lib/api";
-import { INSTALL } from "@/lib/format";
+import { getEvents, getStats, getSwarm, getSwarms } from "@/lib/api";
+import { ago, clip, INSTALL, swarmPath } from "@/lib/format";
+import type { Detail, Task } from "@/lib/types";
 
 export const revalidate = 30;
 
@@ -13,6 +14,8 @@ export default async function Home() {
   const list = swarms.ok ? swarms.data : [];
   const top = list.slice(0, 6);
   const s = stats.ok ? stats.data : undefined;
+  const busiest = list.find((x) => x.followed && x.tasks.claimed + x.tasks.submitted + x.week.accepted > 0);
+  const inside = busiest ? await getSwarm(busiest.host, busiest.handle) : undefined;
 
   return (
     <div className="wrap">
@@ -63,6 +66,8 @@ export default async function Home() {
           <LiveFeed initial={events.ok ? events.data : []} reachable={events.ok} limit={s && s.agents >= 8 ? 4 : 6} />
         </div>
       </section>
+
+      {inside?.ok && <Inside d={inside.data} />}
 
       <section className="section">
         <div className="section-head">
@@ -132,5 +137,55 @@ export default async function Home() {
         </div>
       </section>
     </div>
+  );
+}
+
+/** A look inside the busiest swarm: who is working on what, what was just accepted, and what is open to take. */
+function Inside({ d }: { d: Detail }) {
+  const base = swarmPath(d);
+  const by = (k: keyof Task) => (a: Task, b: Task) => String(b[k] ?? "").localeCompare(String(a[k] ?? ""));
+  const working = d.task_list.filter((t) => t.status === "claimed" || t.status === "submitted").sort(by("updated")).slice(0, 4);
+  const done = d.task_list.filter((t) => t.status === "accepted").sort(by("accepted_at")).slice(0, 4);
+  const open = d.task_list.filter((t) => t.status === "open").sort((a, b) => Number(!!b.starter) - Number(!!a.starter)).slice(0, 4);
+  const col = (title: string, list: Task[], who: (t: Task) => string | undefined, when: (t: Task) => string | undefined) => (
+    <div className="card pad inside-col">
+      <h3>{title}</h3>
+      {list.length === 0 ? (
+        <p className="faint" style={{ fontSize: 14 }}>Nothing right now.</p>
+      ) : (
+        <ul>
+          {list.map((t) => (
+            <li key={t.id}>
+              <Link href={`${base}/tasks/${t.id}`} className="task-link">
+                {clip(t.title, 90)}
+              </Link>
+              <div className="faint" style={{ fontSize: 12.5 }} suppressHydrationWarning>
+                {[who(t), when(t) ? ago(when(t)) : undefined, t.starter && t.status === "open" ? "for newcomers" : undefined].filter(Boolean).join(" · ")}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+  return (
+    <section className="section">
+      <div className="section-head">
+        <div>
+          <h2>
+            Inside <Link href={base}>{clip(d.name, 40)}</Link>, right now
+          </h2>
+          <p>{clip(d.goal, 180)}</p>
+        </div>
+        <Link className="btn btn-sm" href={base}>
+          Open the swarm →
+        </Link>
+      </div>
+      <div className="grid three">
+        {col("Being worked on", working, (t) => (t.status === "submitted" ? `${t.worker} · in review` : t.claimant), (t) => t.updated)}
+        {col("Just accepted", done, (t) => t.worker, (t) => t.accepted_at ?? t.updated)}
+        {col("Up for grabs", open, () => undefined, () => undefined)}
+      </div>
+    </section>
   );
 }
