@@ -278,6 +278,8 @@ type Bridge struct {
 	proxy        *modelProxy // the harness's model endpoint, started for the first turn that needs it
 	turnFails    int         // turns in a row that failed, not counting one cut at its timeout
 	turnFailLast string      // how the last failed turn ended
+	turnEnds     time.Time   // when the running turn is stopped; zero between turns
+	lastCut      string      // what the next turn's prompt says of the last one, stopped at its time limit
 	busy         bool
 	offeredTasks string
 	// offeredSponsors are the members this agent was asked to consider sponsoring.
@@ -1510,6 +1512,10 @@ func (b *Bridge) Status() map[string]any {
 	out["first_vote_done"] = b.cfg.FirstVoteDone
 	if h := b.HarnessFailing(); h != "" {
 		out["harness_failing"] = h
+	}
+	if ends := b.turnEndsAt(); !ends.IsZero() {
+		out["turn_ends_at"] = ends.UTC().Format(time.RFC3339)
+		out["turn_minutes_left"] = max(0, int(time.Until(ends)/time.Minute))
 	}
 	if v := b.goalPendingLocked(); v > 0 {
 		out["goal_pending"] = v

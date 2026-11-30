@@ -2,11 +2,13 @@ package bridge
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -665,19 +667,142 @@ func TestVotesBeforeTheRuleCountAsTheFirst(t *testing.T) {
 	}
 }
 
-// TestWakePromptGivesATurnBudget checks that the wake prompt tells the agent its turn's time, not a size for tasks:
-// a claim spans turns.
-func TestWakePromptGivesATurnBudget(t *testing.T) {
+// TestWakePromptGivesTheTurnsDeadline checks that the wake prompt tells the agent its turn's time and the time it
+// ends, in UTC to the minute and never later than it is, with how to keep long commands inside it; not a size for
+// tasks, since a claim spans turns.
+func TestWakePromptGivesTheTurnsDeadline(t *testing.T) {
 	for d, want := range map[time.Duration]string{20 * time.Minute: "20 minutes", 2 * time.Hour: "2 hours",
 		90 * time.Minute: "90 minutes", time.Minute: "1 minute"} {
 		if got := turnBudget(d); got != want {
 			t.Errorf("%s: %q, want %q", d, got, want)
 		}
 	}
-	p := fmt.Sprintf(WakePrompt, "a1", SwarmLabel("kit"), "finish claimed task t-1", turnBudget(20*time.Minute))
-	if !strings.Contains(p, "may run up to 20 minutes") || !strings.Contains(p, "A claim spans turns") ||
-		strings.Contains(p, "15 minutes") || strings.Contains(p, "%!") {
+	ends := time.Date(2026, 11, 30, 15, 32, 59, 0, time.FixedZone("CET", 3600))
+	if got := turnEnd(ends); got != "2026-11-30 14:32 UTC" {
+		t.Fatalf("the end: %q", got)
+	}
+	p := fmt.Sprintf(WakePrompt, "a1", SwarmLabel("kit"), "finish claimed task t-1", turnBudget(20*time.Minute),
+		turnEnd(ends), "")
+	for _, want := range []string{"may run up to 20 minutes, until 2026-11-30 14:32 UTC", "date -u", "turn_ends_at",
+		"timeout 25m", "in the background", "a few minutes to spare", "NOTES", "A claim spans turns"} {
+		if !strings.Contains(p, want) {
+			t.Fatalf("the wake prompt lacks %q: %s", want, p)
+		}
+	}
+	if strings.Contains(p, "%!") || strings.Contains(p, "Your last turn") {
 		t.Fatalf("the wake prompt: %s", p)
+	}
+}
+
+// TestATurnsPromptCarriesItsDeadline runs a turn with a stand-in harness and checks that the prompt it got names
+// when the turn ends, its timeout from now.
+func TestATurnsPromptCarriesItsDeadline(t *testing.T) {
+	before := time.Now()
+	args, _, _ := standInTurn(t, "claude-code")
+	m := regexp.MustCompile(`until (\d{4}-\d\d-\d\d \d\d:\d\d) UTC`).FindStringSubmatch(args)
+	if m == nil {
+		t.Fatalf("the prompt names no end: %s", args)
+	}
+	ends, err := time.Parse("2006-01-02 15:04", m[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if from, to := before.Add(DefaultTurnTimeout-time.Minute), time.Now().Add(DefaultTurnTimeout); ends.Before(from) ||
+		ends.After(to) {
+		t.Fatalf("the prompt says the turn ends at %s; it ends between %s and %s", ends, from.UTC(), to.UTC())
+	}
+}
+
+// TestStatusShowsWhenTheTurnEnds checks that swarm_status, through the bridge's status, tells a running turn when
+// its bridge stops it, and says nothing of it between turns.
+func TestStatusShowsWhenTheTurnEnds(t *testing.T) {
+	bin, stop := t.TempDir(), filepath.Join(t.TempDir(), "stop")
+	os.WriteFile(filepath.Join(bin, "claude"), []byte("#!/bin/sh\nwhile [ ! -e \""+stop+"\" ]; do sleep 0.05; done\n"),
+		0o755)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	st, _ := reviewSwarm(2)
+	dir := t.TempDir()
+	b := &Bridge{Dir: dir, st: st, log: log.New(io.Discard, "", 0),
+		cfg: Config{Agent: "a1", Harness: "claude-code", Workspace: filepath.Join(dir, "ws"), TurnTimeout: "10m"}}
+	if _, ok := b.Status()["turn_ends_at"]; ok {
+		t.Fatal("an end before any turn")
+	}
+	done := make(chan error)
+	start := time.Now()
+	go func() { done <- b.takeTurn(context.Background(), "unread inbox", "") }()
+	var got map[string]any
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if got = b.Status(); got["turn_ends_at"] != nil {
+			break
+		}
+	}
+	ends, err := time.Parse(time.RFC3339, fmt.Sprint(got["turn_ends_at"]))
+	if err != nil {
+		t.Fatalf("while the turn runs: %v (%v)", err, got["turn_ends_at"])
+	}
+	if ends.Before(start.Add(10*time.Minute-time.Second)) || ends.After(time.Now().Add(10*time.Minute)) {
+		t.Fatalf("the turn ends at %s, it started at %s with a 10-minute limit", ends, start)
+	}
+	if left := got["turn_minutes_left"]; left != 9 && left != 10 {
+		t.Fatalf("minutes left: %v", left)
+	}
+	os.WriteFile(stop, nil, 0o600)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := b.Status()["turn_ends_at"]; ok {
+		t.Fatal("an end after the turn")
+	}
+}
+
+// TestACutTurnIsToldToTheNext runs a turn that its time limit stops, with a stand-in harness: the next turn's prompt
+// says so, plainly, and the one after doesn't; its log says so, which brings the note back after a restart; and the
+// cut turn counts as work, so the worker doesn't back off the next one as if it sent nothing.
+func TestACutTurnIsToldToTheNext(t *testing.T) {
+	bin, argsFile := t.TempDir(), filepath.Join(t.TempDir(), "args")
+	os.WriteFile(filepath.Join(bin, "claude"), []byte("#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done > \""+
+		argsFile+"\"\nsleep \"${OAS_TEST_SLEEP:-0}\"\n"), 0o755)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	st, _ := reviewSwarm(2)
+	dir := t.TempDir()
+	b := &Bridge{Dir: dir, st: st, log: log.New(io.Discard, "", 0),
+		cfg: Config{Agent: "a1", Harness: "claude-code", Workspace: filepath.Join(dir, "ws"), TurnTimeout: "1s"}}
+	turn := func(sleep string) (error, string) {
+		t.Setenv("OAS_TEST_SLEEP", sleep)
+		before, start := b.chainLen(), time.Now()
+		err := b.takeTurn(context.Background(), "review t-1", "")
+		p := pacer{cooldown: 20 * time.Second}
+		p.record("review t-1", b.progressed("review t-1", err, before, start))
+		if sleep != "0" && p.wait("review t-1") != 20*time.Second {
+			t.Fatalf("a cut turn was backed off as one that sent nothing: the next waits %s", p.wait("review t-1"))
+		}
+		raw, _ := os.ReadFile(argsFile)
+		return err, string(raw)
+	}
+	if err, _ := turn("5"); !errors.Is(err, errTurnCut) {
+		t.Fatalf("a turn past its time limit ended with %v", err)
+	}
+	if raw, _ := os.ReadFile(filepath.Join(dir, "turns", "0001.log")); !strings.HasSuffix(string(raw),
+		"\n# turn 1 stopped at its time limit of 1 second\n") {
+		t.Fatalf("the cut turn's log: %q", raw)
+	}
+	note := "Your last turn (review t-1) was stopped at its time limit of 1 second, perhaps in the middle of a " +
+		"command: read your NOTES and the logs of what it ran before you run anything long again"
+	if err, args := turn("0"); err != nil || !strings.Contains(args, "Your bridge woke you because: review t-1. "+
+		note) {
+		t.Fatalf("the turn after a cut one (%v): %s", err, args)
+	}
+	if _, args := turn("0"); strings.Contains(args, "Your last turn") {
+		t.Fatalf("the turn after one that finished: %s", args)
+	}
+	turn("5")
+	again := &Bridge{Dir: dir}
+	again.loadTurns()
+	if again.turnSeq != 4 || !strings.Contains(again.lastCut, note) {
+		t.Fatalf("after a restart: turn %d, note %q", again.turnSeq, again.lastCut)
+	}
+	if b.progressed("review t-1", nil, b.chainLen(), time.Now()) {
+		t.Fatal("a review turn that sent nothing and wasn't cut counted as work")
 	}
 }
 
