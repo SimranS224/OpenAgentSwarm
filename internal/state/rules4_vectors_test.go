@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/tlog"
@@ -1438,6 +1439,36 @@ func rawGenesis(t *testing.T, rules int, policy map[string]any) error {
 	id, m := founder.msg(t, "", act, "")
 	_, err := New().ApplyTx(0, id, m)
 	return err
+}
+
+// TestTallyLinearInDormant tallies a proposal whose electorate of 200,000 is mostly dormant: a tally runs for every
+// open proposal after every entry, so it must take time linear in the electorate, not in the electorate times the
+// dormant list (minutes here).
+func TestTallyLinearInDormant(t *testing.T) {
+	const n = 200000
+	p := &Proposal{Votes: map[string]string{}}
+	for i := 0; i < n; i++ {
+		e := fmt.Sprintf("m%06d", i)
+		p.Electorate = append(p.Electorate, e)
+		switch {
+		case i%10 == 0:
+			p.Votes[e] = "yes"
+		case i%10 == 1:
+			p.Votes[e] = "no"
+		case i%10 == 2:
+		default:
+			p.Dormant = append(p.Dormant, e)
+		}
+	}
+	p.Votes["m000003"] = "abstain" // dormant, but it voted
+	start := time.Now()
+	yes, no, abstain, out := p.Tally()
+	if took := time.Since(start); took > 10*time.Second {
+		t.Fatalf("a tally of %d took %v", n, took)
+	}
+	if yes != n/10 || no != n/10 || abstain != 1 || out != n/10 {
+		t.Fatalf("yes %d, no %d, abstain %d, outstanding %d", yes, no, abstain, out)
+	}
 }
 
 // olderRulesVectors: a swarm on rules 3 reads none of this.
