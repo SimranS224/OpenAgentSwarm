@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -805,11 +806,44 @@ func SwarmServer(dir string) (string, []string, error) {
 	return self, []string{"mcp", "--dir", dir, "--headless"}, err
 }
 
-// ClaudeSettings is the sandbox template written for the swarm session.
-const ClaudeSettings = `{
-  "sandbox": {"enabled": true, "failIfUnavailable": true, "autoAllowBashIfSandboxed": true, "allowUnsandboxedCommands": false},
+// ClaudeSettings is the settings file written for cfg's swarm session: its sandbox, with no network unless cfg names
+// domains, and then only those. strictAllowlist refuses any other host, and a command's request for more, outright
+// rather than by a prompt that no one answers in a headless turn.
+func ClaudeSettings(cfg Config) string {
+	network := ""
+	if len(cfg.SandboxDomains) > 0 {
+		domains, _ := json.Marshal(cfg.SandboxDomains)
+		network = fmt.Sprintf(`, "network": {"allowedDomains": %s, "strictAllowlist": true}`, domains)
+	}
+	return `{
+  "sandbox": {"enabled": true, "failIfUnavailable": true, "autoAllowBashIfSandboxed": true, "allowUnsandboxedCommands": false` +
+		network + `},
   "permissions": {"deny": ["Read(~/.openagentswarm/**)", "Read(~/.ssh/**)", "Read(~/.aws/**)"]}
 }`
+}
+
+var sandboxDomain = regexp.MustCompile(`^(\*\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+
+// CheckSandboxDomains says why a membership of harness can't let its session reach domains, or nil: each must be a
+// lowercase domain, or "*." and a domain, and the harness Claude Code.
+func CheckSandboxDomains(harness string, domains []string) error {
+	if len(domains) == 0 {
+		return nil
+	}
+	for _, d := range domains {
+		if len(d) > 253 || !sandboxDomain.MatchString(d) {
+			return fmt.Errorf("%q isn't a domain: give one as github.com, or as *.example.com for its subdomains", d)
+		}
+	}
+	switch harness {
+	case "claude-code":
+		return nil
+	case "codex":
+		return errors.New("Codex's sandbox allows all network or none, so it can't keep a session to some domains: " +
+			"use Claude Code, or leave the domains out and the session gets no network")
+	}
+	return fmt.Errorf("harness %q runs no sandboxed session to allow domains in", harness)
+}
 
 // writeSessionFiles writes what a headless turn's harness reads from the membership folder dir: the MCP config that
 // names the swarm's server and, for Claude Code, the settings.
@@ -824,7 +858,7 @@ func writeSessionFiles(cfg Config, dir string) error {
 		return err
 	}
 	if cfg.Harness == "claude-code" {
-		return os.WriteFile(filepath.Join(dir, "claude-settings.json"), []byte(ClaudeSettings), 0o600)
+		return os.WriteFile(filepath.Join(dir, "claude-settings.json"), []byte(ClaudeSettings(cfg)), 0o600)
 	}
 	return nil
 }
@@ -844,6 +878,9 @@ type Session struct {
 // no config.toml (its MCP servers, settings and hook trust) and no execpolicy rules, and runs no hooks or plugins.
 // Credentials aren't settings: a Claude login, or a Codex login in CODEX_HOME, still works.
 func sessionCommand(cfg Config, dir, prompt string, proxy *modelProxy) (Session, error) {
+	if err := CheckSandboxDomains(cfg.Harness, cfg.SandboxDomains); err != nil {
+		return Session{}, fmt.Errorf("sandbox_domains: %w", err)
+	}
 	self, server, err := SwarmServer(dir)
 	if err != nil {
 		return Session{}, err

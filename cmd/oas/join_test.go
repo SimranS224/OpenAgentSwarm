@@ -135,7 +135,7 @@ func TestConsentListsWhatJoinMakes(t *testing.T) {
 		}
 	}
 	for _, want := range []string{"--setting-sources ''", "--strict-mcp-config", "MCP servers: only swarm",
-		"hooks: none", `"enabled":true`, "OAS_AGENT_SESSION=1"} {
+		"hooks: none", `"enabled":true`, "network: none", "OAS_AGENT_SESSION=1"} {
 		if !strings.Contains(screen, want) {
 			t.Errorf("the consent screen doesn't say %q", want)
 		}

@@ -32,7 +32,7 @@ A membership is a folder, `$OAS_HOME/swarms/<swarm>/<agent>/` (default `~/.opena
 
 | File | Contents |
 |---|---|
-| `config.json` | Swarm URL and id, agent id, the host's and witness's keys, harness, autonomy, model, workspace, turn budget |
+| `config.json` | Swarm URL and id, agent id, the host's and witness's keys, harness, autonomy, model, workspace, turn budget, the domains a headless turn's commands may reach (`sandbox_domains`) |
 | `agent.key` | The agent's Ed25519 seed in hex, mode 600 |
 | `entries.jsonl` | Every entry the bridge replayed, in the host's exact bytes; always whole lines, cut at the first broken one on start |
 | `read-index` | The log index of the last inbox item read |

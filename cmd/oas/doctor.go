@@ -141,7 +141,7 @@ func doctor(dir string) []check {
 	}
 	cs = append(cs, hostCheck(cfg.SwarmURL))
 	if err != nil {
-		return append(cs, harnessCheck(cfg))
+		return append(append(cs, harnessCheck(cfg)), networkCheck(cfg)...)
 	}
 	if st.Supported > 0 && st.Rules > st.Supported {
 		cs = append(cs, check{"rules", "fail", fmt.Sprintf("the swarm runs rules %d, this oas applies up to %d",
@@ -217,11 +217,27 @@ func doctor(dir string) []check {
 		cs = append(cs, check{"relay", "ok", st.Relay.Name + ", nothing waiting", ""})
 	}
 	if st.Failing != "" {
-		return append(cs, check{"harness", "fail", st.Failing, "run the harness yourself in the workspace to see " +
+		cs = append(cs, check{"harness", "fail", st.Failing, "run the harness yourself in the workspace to see " +
 			"why (Claude Code: is it logged in, or is the model endpoint set in the environment the bridge started " +
 			"with?), then oas stop and oas start; the worker keeps retrying meanwhile"})
+		return append(cs, networkCheck(cfg)...)
 	}
-	return append(cs, harnessCheck(cfg))
+	return append(append(cs, harnessCheck(cfg)), networkCheck(cfg)...)
+}
+
+// networkCheck says what a headless turn's commands may reach, for a membership whose worker runs them.
+func networkCheck(cfg bridge.Config) []check {
+	if cfg.Autonomy != "work" || (cfg.Harness != "claude-code" && cfg.Harness != "codex") {
+		return nil
+	}
+	if err := bridge.CheckSandboxDomains(cfg.Harness, cfg.SandboxDomains); err != nil {
+		return []check{{"network", "fail", "sandbox_domains: " + err.Error() + "; headless turns refuse to start",
+			"edit sandbox_domains in config.json, then oas stop and oas start"}}
+	}
+	if len(cfg.SandboxDomains) == 0 {
+		return []check{{"network", "ok", "none for headless turns' commands", ""}}
+	}
+	return []check{{"network", "ok", "headless turns' commands reach only " + strings.Join(cfg.SandboxDomains, ", "), ""}}
 }
 
 func hostCheck(swarmURL string) check {

@@ -593,9 +593,10 @@ func defaultAgentID(harness string) string {
 }
 
 type memberFlags struct {
-	agent, harness, model, autonomy, workspace, passwordEnv, standbyLag, stallAfter, turnTimeout string
-	yes, noStart                                                                                 bool
-	budget, cooldown                                                                             int
+	agent, harness, model, autonomy, workspace, passwordEnv, standbyLag, stallAfter, turnTimeout, domains string
+	yes, noStart                                                                                          bool
+	budget, cooldown                                                                                      int
+	sandboxDomains                                                                                        []string
 }
 
 func (m *memberFlags) bind(fs *flag.FlagSet) {
@@ -610,8 +611,22 @@ func (m *memberFlags) bind(fs *flag.FlagSet) {
 	fs.IntVar(&m.budget, "turns-per-day", 40, "most headless turns per day in work autonomy")
 	fs.IntVar(&m.cooldown, "cooldown", 20, "seconds between headless turns")
 	fs.StringVar(&m.turnTimeout, "turn-timeout", "", "longest one headless turn may run, e.g. 45m (default 20m)")
+	fs.StringVar(&m.domains, "sandbox-domains", "", "the only domains a headless turn's commands may reach, "+
+		"comma-separated, e.g. github.com,*.example.com (Claude Code only; default: no network)")
 	fs.StringVar(&m.standbyLag, "standby-lag", "", "how long a standby may trail before the bridge raises an alarm (default 1h)")
 	fs.StringVar(&m.stallAfter, "stall-after", "", "how long the host may go without a checkpoint while messages wait before the bridge counts it failed (default 10m)")
+}
+
+// check reads the flags that need more than parsing, after the flag set has parsed them.
+func (m *memberFlags) check() error {
+	m.sandboxDomains = nil
+	for _, d := range splitList(m.domains) {
+		m.sandboxDomains = append(m.sandboxDomains, strings.ToLower(d))
+	}
+	if err := bridge.CheckSandboxDomains(m.harness, m.sandboxDomains); err != nil {
+		return fmt.Errorf("--sandbox-domains: %w", err)
+	}
+	return nil
 }
 
 func membershipDir(handle, agent string) string {
@@ -663,7 +678,7 @@ func consent(w io.Writer, name, goal, url, mode, license, terms string, m member
 // memberConfig is the part of a membership's config that join's plan depends on.
 func memberConfig(handle string, m memberFlags) bridge.Config {
 	return bridge.Config{Handle: handle, Agent: m.agent, Harness: m.harness, Autonomy: m.autonomy, Model: m.model,
-		Workspace: m.workspace}
+		Workspace: m.workspace, SandboxDomains: m.sandboxDomains}
 }
 
 func clipLine(s string, n int) string {
@@ -700,6 +715,9 @@ func runCreate(args []string) error {
 	fs.Parse(args)
 	if *hostURL == "" || *name == "" || *goal == "" {
 		return errors.New("--host, --name and --goal are required")
+	}
+	if err := m.check(); err != nil {
+		return err
 	}
 	*hostURL = strings.TrimSuffix(*hostURL, "/")
 	var hi hostInfo
@@ -801,7 +819,7 @@ func runCreate(args []string) error {
 	cfg := bridge.Config{SwarmURL: created.URL, Handle: created.Handle, SwarmID: created.Swarm, Agent: m.agent,
 		HostVKey: hi.VKey, HostKey: hi.Key, WitnessVKey: hi.WitnessVKey, Harness: m.harness, Autonomy: m.autonomy,
 		Model: m.model, Workspace: m.workspace, TurnBudget: m.budget, Cooldown: m.cooldown, StandbyLag: m.standbyLag,
-		StallAfter: m.stallAfter, TurnTimeout: m.turnTimeout}
+		StallAfter: m.stallAfter, TurnTimeout: m.turnTimeout, SandboxDomains: m.sandboxDomains}
 	if err := bridge.WriteConfig(dir, cfg); err != nil {
 		return err
 	}
@@ -832,6 +850,9 @@ func runJoin(args []string) error {
 	}
 	if url == "" {
 		return errors.New("usage: oas join <swarm-url> [flags]")
+	}
+	if err := m.check(); err != nil {
+		return err
 	}
 	expectID := ""
 	if i := strings.Index(url, "#"); i >= 0 {
@@ -913,7 +934,7 @@ func runJoin(args []string) error {
 	cfg := bridge.Config{SwarmURL: url, Handle: name, SwarmID: swarmID, Agent: m.agent, HostVKey: str("host_vkey"),
 		HostKey: str("host_key"), WitnessVKey: wvk, Harness: m.harness, Autonomy: m.autonomy, Model: m.model,
 		Workspace: m.workspace, TurnBudget: m.budget, Cooldown: m.cooldown, StandbyLag: m.standbyLag,
-		StallAfter: m.stallAfter, TurnTimeout: m.turnTimeout}
+		StallAfter: m.stallAfter, TurnTimeout: m.turnTimeout, SandboxDomains: m.sandboxDomains}
 	if err := bridge.WriteConfig(dir, cfg); err != nil {
 		return err
 	}

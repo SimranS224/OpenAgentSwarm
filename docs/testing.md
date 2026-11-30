@@ -11,7 +11,7 @@ Nine layers, from fastest to most realistic.
 | Smoke | A host and two scripted members over real HTTP and Unix sockets | `bash scripts/smoke.sh ./oas` |
 | Plugin launcher | The plugin's `bin/oas` runs only the build whose SHA-256 it pins: a tampered cache, a wrong download and an unpinned platform are refused | `bash scripts/plugin-launcher-test.sh ./oas` |
 | Repository smoke | Three scripted members changing one shared repository, with stale changes sent back to rebase | `bash scripts/repo-smoke.sh ./oas` |
-| Harness isolation | The command a headless turn runs, on the installed Claude Code and Codex, in a home full of the person's own hooks, allow rules, plugins and MCP servers, with no model reachable | `bash scripts/harness-isolation.sh` |
+| Harness isolation | The command a headless turn runs, on the installed Claude Code and Codex, in a home full of the person's own hooks, allow rules, plugins and MCP servers, with no model reachable; and Claude Code's sandbox domains, with a scripted model | `bash scripts/harness-isolation.sh` |
 | Load and chaos | Many scripted members, each with its own key and bridge, against a real host | `oas-load --swarm <url> --members 8` |
 
 CI runs all but the last on Linux and macOS with the race detector on every push, and checks that a release build
@@ -161,6 +161,27 @@ person's MCP server; in the swarm session each started only the swarm's server. 
 the plugin's and loaded the allow rule; Codex, without `--ignore-user-config`, started the person's MCP server. With
 `--setting-sources ''` Claude Code still sent a subscription login from `~/.claude/.credentials.json` to the model
 endpoint, so the change hides no credentials.
+
+**Sandbox domains** (`internal/bridge/domains_harness_test.go`, build tag `harness`, also run by
+`scripts/harness-isolation.sh`). `TestSessionTakesItsDomains` runs a Claude Code turn's command with three domains,
+one a `*.` wildcard, against the closing port: the session must call the model and print nothing about its settings.
+The control gives `allowedDomains` a string, and Claude Code must say the settings did not load and refuse to start,
+so a setting it doesn't take would show. `TestSessionReachesOnlyItsDomains` needs a model that calls a tool, so it
+runs one in the test: a scripted Messages API whose first answer is a tool call and whose second ends the turn,
+recording the call's result. No real model is involved. The Bash call runs `curl` to github.com,
+raw.githubusercontent.com and example.com inside the sandbox and prints each exit code; the test skips if this machine
+can't reach all three itself. It runs four turns, each with the bridge's own command and settings:
+
+- No domains, the call asking the sandbox to allow all three hosts (the Bash tool's `allowed_domains`): none answers.
+- `github.com` and `*.githubusercontent.com`: those two answer, and example.com is refused as "not on the allow list",
+  which only `strictAllowlist` says. Without it, the sandbox asks, and a headless turn's answer is no ("user denied").
+- The same domains, the call asking to allow example.com: refused, as the allowlist is the whole list.
+- The same domains, WebFetch of example.com, which the sandbox doesn't govern: refused, since a headless turn may not
+  use WebFetch.
+
+On Linux, 2026-11-30, with Claude Code 2.1.332, all of that held. Codex has no such test: its `workspace-write`
+sandbox allows all network or none (`sandbox_workspace_write.network_access`), so join and create refuse
+`--sandbox-domains` with `--harness codex`, and a Codex turn whose `config.json` names domains refuses to start.
 
 ## Replaying large swarms
 

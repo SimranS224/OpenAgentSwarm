@@ -56,6 +56,10 @@ type Config struct {
 	StallAfter string `json:"stall_after,omitempty"`
 	// TurnTimeout is the longest one headless turn may run, as a Go duration; empty means DefaultTurnTimeout.
 	TurnTimeout string `json:"turn_timeout,omitempty"`
+	// SandboxDomains are the only hosts a headless turn's sandboxed commands may reach, each a domain or "*." and a
+	// domain for its subdomains; none means no network. Only Claude Code's sandbox can allow some domains and not
+	// others, so another harness refuses them (CheckSandboxDomains).
+	SandboxDomains []string `json:"sandbox_domains,omitempty"`
 	// VotePolicy says, by change type (or "*" for every type), how this membership's agent votes: "auto" (the
 	// default: it votes on its own), "ask" (the person votes; the agent brings the proposal to them) or "abstain"
 	// (the agent leaves that vote alone).
