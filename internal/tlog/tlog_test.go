@@ -71,8 +71,9 @@ func TestTreeMatchesTreeRoot(t *testing.T) {
 	}
 }
 
-// An append that fails and can't be taken back out leaves the log refusing appends until it is reopened, and the
-// reopened log holds only the entries that were appended whole.
+// An append that fails and can't be taken back out may have left part of a leaf in the file, so the log refuses
+// every append until it is reopened, even once the file takes writes again; the reopened log holds only the entries
+// that were appended whole.
 func TestFailedAppendLeavesWholeEntries(t *testing.T) {
 	dir := t.TempDir()
 	l, err := Open(dir)
@@ -92,6 +93,10 @@ func TestFailedAppendLeavesWholeEntries(t *testing.T) {
 	l.f = ro
 	if _, err := l.Append(leaf(2)); err == nil {
 		t.Fatal("an append to a file that takes no writes succeeded")
+	}
+	ro.Close()
+	if l.f, err = os.OpenFile(filepath.Join(dir, "leaves"), os.O_WRONLY|os.O_APPEND, 0); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := l.Append(leaf(3)); err == nil {
 		t.Fatal("an append after an append that couldn't be undone succeeded")
