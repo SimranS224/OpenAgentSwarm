@@ -634,6 +634,8 @@ type Proposal struct {
 	Preconditions map[string]string `json:"preconditions,omitempty"`
 	Reconfirms    string            `json:"reconfirms,omitempty"`
 	ReconfirmedBy string            `json:"reconfirmed_by,omitempty"`
+	// Revoked is what a rules-4 role.revoke took when it applied, which an objection puts back.
+	Revoked *Revoked `json:"revoked,omitempty"`
 }
 
 // State is the swarm state. Every field is derived from the log.

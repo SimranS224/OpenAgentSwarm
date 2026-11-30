@@ -115,14 +115,24 @@ type Role struct {
 	Description string       `json:"description,omitempty"`
 	Permissions []string     `json:"permissions"`
 	Holders     []RoleHolder `json:"holders"`
+	// Proposal is the role.create or role.update that made the role as it is, which tells it from a role of the same
+	// name made since.
+	Proposal string `json:"proposal"`
 }
 
-// RoleHolder is one member holding a role: since which round, and the proposal that granted it, which keeps the
-// grant provisional (without its permissions) while that proposal is.
+// RoleHolder is one member holding a role: since which round, and the proposal that granted it. The role gives its
+// permissions once that proposal is applied, not while it is provisional.
 type RoleHolder struct {
 	Member   string `json:"member"`
 	Since    uint64 `json:"since_round"`
 	Proposal string `json:"proposal,omitempty"`
+}
+
+// Revoked is the holder record a role.revoke took when it applied, and the version of the role (its Proposal) it was
+// taken from.
+type Revoked struct {
+	Holder RoleHolder `json:"holder"`
+	Role   string     `json:"role_proposal"`
 }
 
 // Permissions a role can grant: lead (create tasks and repositories, propose, review non-starter tasks) and review
@@ -617,7 +627,7 @@ func (s *State) hasPermission(member, perm string) bool {
 			if h.Member != member {
 				continue
 			}
-			if p := s.Proposals[h.Proposal]; p == nil || p.Status != "provisional" {
+			if p := s.Proposals[h.Proposal]; p != nil && p.Status == "applied" {
 				return true
 			}
 		}
@@ -650,24 +660,39 @@ func (r *Role) clone() *Role {
 }
 
 func (s *State) grantRole(role, member, proposal string) {
+	s.putHolder(role, RoleHolder{Member: member, Since: s.Round, Proposal: proposal})
+}
+
+// putHolder adds a holder record to a role, unless the member holds it already.
+func (s *State) putHolder(role string, h RoleHolder) {
 	r := s.Roles[role]
-	if r == nil || s.holdsRole(role, member) {
+	if r == nil || s.holdsRole(role, h.Member) {
 		return
 	}
 	r = r.clone()
-	r.Holders = append(r.Holders, RoleHolder{Member: member, Since: s.Round, Proposal: proposal})
+	r.Holders = append(r.Holders, h)
 	sort.Slice(r.Holders, func(i, j int) bool { return r.Holders[i].Member < r.Holders[j].Member })
 	s.setRole(role, r)
 }
 
-func (s *State) revokeRole(role, member string) {
+// takeHolder removes a member's holder record from a role, only the one a proposal granted when proposal isn't
+// empty, and returns it.
+func (s *State) takeHolder(role, member, proposal string) (RoleHolder, bool) {
 	r := s.Roles[role]
-	if r == nil || !s.holdsRole(role, member) {
-		return
+	if r == nil {
+		return RoleHolder{}, false
 	}
+	i := slices.IndexFunc(r.Holders, func(h RoleHolder) bool {
+		return h.Member == member && (proposal == "" || h.Proposal == proposal)
+	})
+	if i < 0 {
+		return RoleHolder{}, false
+	}
+	took := r.Holders[i]
 	r = r.clone()
-	r.Holders = slices.DeleteFunc(r.Holders, func(h RoleHolder) bool { return h.Member == member })
+	r.Holders = slices.Delete(r.Holders, i, i+1)
 	s.setRole(role, r)
+	return took, true
 }
 
 // checkChange4 checks a rules-4 change against the state and says which rule decides it, which window it opens for,
@@ -1073,14 +1098,25 @@ func (s *State) contest(mem *Member, act proto.Action) (string, error) {
 	return p.ID, nil
 }
 
-// revert undoes a provisional lazy change an objection caught.
+// revert undoes a provisional lazy change an objection caught, exactly. A grant takes away the holder record it
+// added, if it is still there. A revoke puts back the record it took, as it was (its grant, and so whether it is
+// provisional, and its since_round), if the role is still the version it took it from, the member is still a member
+// who doesn't hold the role again, and the grant behind the record still stands: an objection to that grant reverted it
+// too, and a vote on it grants anew.
 func (s *State) revert(p *Proposal) {
 	g, _ := parseRoleGrant(p.Value)
 	switch p.Type {
 	case "role.grant":
-		s.revokeRole(g.Role, g.Member)
+		s.takeHolder(g.Role, g.Member, p.ID)
 	case "role.revoke":
-		s.grantRole(g.Role, g.Member, "")
+		rv, r, m := p.Revoked, s.Roles[g.Role], s.Members[g.Member]
+		if rv == nil || r == nil || r.Proposal != rv.Role || m == nil || m.Removed || s.holdsRole(g.Role, g.Member) {
+			return
+		}
+		if gp := s.Proposals[rv.Holder.Proposal]; gp == nil || (gp.Status != "provisional" && gp.Status != "applied") {
+			return
+		}
+		s.putHolder(g.Role, rv.Holder)
 	}
 }
 
@@ -1219,7 +1255,8 @@ func (s *State) applyProposal4(p *Proposal) {
 		if perms == nil {
 			perms = []string{}
 		}
-		role := &Role{Name: r.Name, Description: r.Description, Permissions: perms, Holders: []RoleHolder{}}
+		role := &Role{Name: r.Name, Description: r.Description, Permissions: perms, Holders: []RoleHolder{},
+			Proposal: p.ID}
 		if old := s.Roles[r.Name]; old != nil {
 			role.Holders = slices.Clone(old.Holders)
 		}
@@ -1239,7 +1276,13 @@ func (s *State) applyProposal4(p *Proposal) {
 		s.grantRole(g.Role, g.Member, p.ID)
 	case "role.revoke":
 		g, _ := parseRoleGrant(p.Value)
-		s.revokeRole(g.Role, g.Member)
+		version := ""
+		if r := s.Roles[g.Role]; r != nil {
+			version = r.Proposal
+		}
+		if h, ok := s.takeHolder(g.Role, g.Member, ""); ok {
+			p.Revoked = &Revoked{Holder: h, Role: version}
+		}
 	case "member.describe":
 		d, _ := parseDescription(p.Value)
 		if m := s.Members[d.Member]; m != nil {
