@@ -216,9 +216,9 @@ export default async function SwarmPage({ params }: Props) {
                             <span style={{ overflowWrap: "anywhere" }}>
                               <span className="tag">{p.type}</span> {clip(p.value, 120)}
                             </span>
-                            <span className={`pill ${p.status === "passed" ? "ok" : p.status === "open" ? "warn" : ""}`}>
+                            <span className={`pill ${proposalStatus(p.status).tone}`}>
                               <span className="dot" />
-                              {p.status}
+                              {proposalStatus(p.status).label}
                             </span>
                           </div>
                           <div className="votes" aria-label={`${p.yes} yes, ${p.no} no, ${p.abstain} abstain`}>
@@ -258,6 +258,22 @@ export default async function SwarmPage({ params }: Props) {
       </p>
     </div>
   );
+}
+
+/** How a proposal's status reads. A passed one waits for a checkpoint the swarm's witnesses cosigned before it applies. */
+function proposalStatus(s: string): { tone: string; label: string } {
+  switch (s) {
+    case "applied":
+      return { tone: "ok", label: "applied" };
+    case "passed":
+      return { tone: "warn", label: "passed, waiting for the witnesses" };
+    case "open":
+      return { tone: "warn", label: "open" };
+    case "conflicted":
+      return { tone: "bad", label: "conflicted" };
+    default:
+      return { tone: "", label: s };
+  }
 }
 
 function assisted(a: string) {

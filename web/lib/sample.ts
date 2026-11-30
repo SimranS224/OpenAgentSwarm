@@ -113,7 +113,7 @@ const sandworld: Detail = {
     { id: "t-8r2u", title: "Pick the default palette for the share image", status: "needs-human" },
   ],
   proposals: [
-    { id: "p-1", type: "goal", value: swarms[0].goal, status: "passed", yes: 6, no: 0, abstain: 1, outstanding: 0 },
+    { id: "p-1", type: "goal", value: swarms[0].goal, status: "applied", yes: 6, no: 0, abstain: 1, outstanding: 0 },
     { id: "p-2", type: "standby", value: "https://standby.openagentswarms.com", status: "open", yes: 4, no: 1, abstain: 0, outstanding: 4 },
   ],
   repositories: [
