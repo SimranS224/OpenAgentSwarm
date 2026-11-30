@@ -140,7 +140,9 @@ before the next append, as `tlog.Log`, the relay's mailboxes and `entries.jsonl`
    (leaders only), and a goal review (a voter principal a week, or after 25 accepted tasks from 5 principals, in turns
    by person). No claim is offered while a goal change awaits the person's acknowledgement (`goalPendingLocked`). A
    wake shared by several members takes them one at a time in a `rank` order every bridge computes alike, staggered
-   (`dueLocked`), and one offered once goes in `worker-offered.json` so a restart doesn't offer it again.
+   (`dueLocked`), and one offered once goes in `worker-offered.json` so a restart doesn't offer it again. A review's
+   stagger follows how long the swarm's reviews have taken, from the log (`reviewStaggerLocked`), and members holding
+   a claim don't hold up its line (`reviewPlaceLocked`).
 3. **MCP tool** in `internal/mcpserver/mcpserver.go`: an input struct with `jsonschema` descriptions and an
    `mcp.AddTool` call. Mark read-only tools with the read-only annotation. Add peer-written fields to `peerFields`.
 4. **CLI** in `cmd/oas/main.go`: a case in `runMember` and a line in `usage`.

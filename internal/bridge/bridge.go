@@ -233,6 +233,9 @@ type Bridge struct {
 	badSteps          map[string]bool          // repository steps already alarmed on, by step head
 	repoChecks        map[string]repoCheck     // what the last rebuild of each repository found
 	firstSeen         map[string]time.Time     // when this bridge first saw each thing it staggers wakes for
+	reviewSkipped     map[string]bool          // reviews this agent held a claim during, so it goes behind free members
+	submittedAt       map[string]uint64        // the round of each task's submission awaiting review
+	reviewTook        []uint64                 // rounds from submission to review, for the swarm's last reviews
 	repoMu            sync.Mutex               // one git operation on the mirrors at a time
 
 	// RelayAfter is how long to wait for the host to log an acknowledged message before relaying it (default 60 s),
@@ -763,6 +766,7 @@ func (b *Bridge) noteEffect(index int64, m proto.Message, eff state.Effect) {
 		}
 		b.released[eff.Task] = true
 	}
+	b.noteReviewTimeLocked(eff)
 	if eff.Author == me || eff.Kind == "clock.tick" {
 		return
 	}

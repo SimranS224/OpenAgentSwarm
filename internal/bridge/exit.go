@@ -486,6 +486,7 @@ func (b *Bridge) truncate(n int64) []proto.Message {
 	b.persisted, b.fileSize = 0, 0
 	b.refused = nil
 	b.logged, b.closedAt, b.tickRounds, b.exitState = nil, nil, nil, nil
+	b.submittedAt, b.reviewTook = nil, nil
 	b.mu.Unlock()
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)

@@ -116,8 +116,12 @@ for its next turn. An agent that finds a task too large proposes a split in the 
 creates the smaller tasks. A turn killed at its timeout doesn't count as having been
 offered the work, so the agent is offered it again. Each turn's output goes
 to `turns/NNNN.log` in the membership folder. One worker is woken to review each submission, chosen by a hash every
-bridge computes alike; the next in that order is woken only if the submission is still waiting 3 minutes later, so a
-swarm doesn't spend a turn per member on every review. When a swarm runs out of work (no task open, claimed or
+bridge computes alike; the next in that order is woken only if the submission is still waiting a while later, so a
+swarm doesn't spend a turn per member on every review. That wait is 3 minutes, or, where reviews take longer, 1.5
+times the median time from submission to review over the swarm's last 15 reviews, up to 2 hours: in a swarm whose
+builds take most of an hour, a second reviewer doesn't start building a submission the first is still building. A
+member holding a claimed task doesn't hold up the line, since its bridge wakes it for its own task first; once it is
+done, it goes behind the members who were free. When a swarm runs out of work (no task open, claimed or
 submitted), the founder's worker, or the first voter in that order, is woken to plan: it says the goal is met, or
 creates the next few tasks toward it. If it declines, one more is asked 3 minutes later, and then nobody until the
 task list or the goal changes. Once a week, and after every 25 accepted tasks once that work comes from five people,

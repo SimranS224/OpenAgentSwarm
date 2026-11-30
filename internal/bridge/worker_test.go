@@ -122,6 +122,95 @@ func TestOnlyTheFirstReviewerWakesAtOnce(t *testing.T) {
 	}
 }
 
+// pastReviews has b replay n reviews that each came d after their submission.
+func pastReviews(b *Bridge, n int, d time.Duration) {
+	for i := 0; i < n; i++ {
+		id := fmt.Sprintf("t-past-%d", i)
+		b.st.Round += 100
+		b.noteEffect(1, proto.Message{}, state.Effect{Kind: "task.submit", Author: "a0", Task: id})
+		b.st.Round += uint64(d / (proto.DrandPeriod * time.Second))
+		b.noteEffect(2, proto.Message{}, state.Effect{Kind: "task.review", Author: "a1", Task: id})
+	}
+}
+
+// TestTheNextReviewerWaitsOutASlowSwarmsReviews checks that where reviews have taken 40 minutes from submission to
+// review, the second reviewer in line isn't woken ReviewStagger after the first, who is likely still building the
+// submission, but once the first has had 3/2 of that time.
+func TestTheNextReviewerWaitsOutASlowSwarmsReviews(t *testing.T) {
+	st, task := reviewSwarm(4)
+	var second *Bridge
+	for i := 1; i < 4; i++ {
+		if id := fmt.Sprintf("a%d", i); ReviewRank(st, task, id) == 1 {
+			second = &Bridge{st: st, cfg: Config{Agent: id}}
+		}
+	}
+	pastReviews(second, 5, 40*time.Minute)
+	second.actionable()
+	second.firstSeen["review t-1@42"] = time.Now().Add(-ReviewStagger - time.Second)
+	if _, why, _ := second.actionable(); why == "review t-1" {
+		t.Fatal("woken ReviewStagger after the first reviewer, where reviews take 40 minutes")
+	}
+	second.firstSeen["review t-1@42"] = time.Now().Add(-time.Hour - time.Second)
+	if _, why, _ := second.actionable(); why != "review t-1" {
+		t.Fatalf("an hour on, the second reviewer should step in: %q", why)
+	}
+}
+
+// TestReviewStaggerFollowsTheSwarm checks the stagger: ReviewStagger in a fresh swarm or a fast one, 3/2 of the
+// median of the last ReviewSamples reviews in a slow one, which one slow outlier doesn't move, and at most
+// MaxReviewStagger.
+func TestReviewStaggerFollowsTheSwarm(t *testing.T) {
+	st, _ := reviewSwarm(2)
+	b := &Bridge{st: st, cfg: Config{Agent: "a1"}}
+	if s := b.reviewStaggerLocked(); s != ReviewStagger {
+		t.Fatalf("a fresh swarm: %s", s)
+	}
+	pastReviews(b, 3, time.Minute)
+	if s := b.reviewStaggerLocked(); s != ReviewStagger {
+		t.Fatalf("reviews of a minute: %s", s)
+	}
+	pastReviews(b, ReviewSamples, 40*time.Minute)
+	if s := b.reviewStaggerLocked(); s != time.Hour {
+		t.Fatalf("reviews of 40 minutes: %s, want an hour", s)
+	}
+	pastReviews(b, 1, 30*time.Hour)
+	if s := b.reviewStaggerLocked(); s != time.Hour {
+		t.Fatalf("one review that waited overnight moved it: %s", s)
+	}
+	pastReviews(b, ReviewSamples, 10*time.Hour)
+	if s := b.reviewStaggerLocked(); s != MaxReviewStagger {
+		t.Fatalf("reviews of 10 hours: %s", s)
+	}
+	if len(b.reviewTook) != ReviewSamples || len(b.submittedAt) != 0 {
+		t.Fatalf("kept %d samples and %d submissions", len(b.reviewTook), len(b.submittedAt))
+	}
+}
+
+// TestAMemberWithAClaimDoesntHoldUpAReview checks that the first in line to review, while it holds a claimed task
+// and is woken for that, doesn't make the next wait; and that once it has finished, it isn't woken at once for the
+// review the next has likely taken, but goes behind every free member.
+func TestAMemberWithAClaimDoesntHoldUpAReview(t *testing.T) {
+	st, task := reviewSwarm(4)
+	line := reviewLine(st, task)
+	first := &Bridge{st: st, cfg: Config{Agent: line[0]}}
+	second := &Bridge{st: st, cfg: Config{Agent: line[1]}}
+	st.Tasks["t-2"] = &state.Task{ID: "t-2", Status: "claimed", Claimant: line[0], Creator: "founder"}
+	if _, why, _ := first.actionable(); why != "finish claimed task t-2" {
+		t.Fatalf("the first in line, holding a claim: %q", why)
+	}
+	if _, why, _ := second.actionable(); why != "review t-1" {
+		t.Fatalf("the first in line holds a claim, so the second should be woken at once: %q", why)
+	}
+	st.Tasks["t-2"].Status = "accepted"
+	if _, why, _ := first.actionable(); why == "review t-1" {
+		t.Fatal("woken at once once its own task was done, though the next in line has had the review since")
+	}
+	first.firstSeen["review t-1@42"] = time.Now().Add(-2*ReviewStagger - time.Second)
+	if _, why, _ := first.actionable(); why != "review t-1" {
+		t.Fatalf("behind the two free members, it should be woken after two staggers: %q", why)
+	}
+}
+
 func TestPacerBacksOffWhileTurnsMakeNoProgress(t *testing.T) {
 	p := pacer{cooldown: 30 * time.Second}
 	if w := p.wait("finish claimed task t-1"); w != 30*time.Second {
