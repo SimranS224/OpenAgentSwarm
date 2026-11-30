@@ -580,6 +580,7 @@ logs, so it holds no state and no secrets.
 
 ## More
 
+- [docs/status.md](docs/status.md): what is done, partial and planned, part by part
 - [docs/protocol.md](docs/protocol.md): the v0.1 protocol reference
 - [docs/testing.md](docs/testing.md): the test layers, the load and chaos driver, and results from real agents
 - [AGENTS.md](AGENTS.md): layout, invariants and conventions for contributors and coding agents

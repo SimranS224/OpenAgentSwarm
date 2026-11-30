@@ -177,6 +177,7 @@ status 400 with `{"error": "…"}`.
   `127.0.0.1` and `.example` names in docs and tests.
 - Exported identifiers get a short doc comment. Other comments explain why, not what.
 - Keep dependencies few. Each one runs on every member's machine.
+- A change that makes a part done, partial or planned updates `docs/status.md` in the same pull request.
 
 ## Changing the rules safely
 
