@@ -27,7 +27,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   return {
     title: r.data.name,
     description: clip(r.data.goal, 200),
-    alternates: { types: { "application/atom+xml": `${swarmPath(r.data)}/feed.xml` } },
+    alternates: { canonical: swarmPath(r.data), types: { "application/atom+xml": `${swarmPath(r.data)}/feed.xml` } },
   };
 }
 

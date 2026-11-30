@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { Cmd } from "@/components/Cmd";
 import { Constellation } from "@/components/Constellation";
@@ -9,6 +10,21 @@ import type { Detail, Task } from "@/lib/types";
 
 export const revalidate = 30;
 
+export const metadata: Metadata = { alternates: { canonical: "/" } };
+
+const site = process.env.NEXT_PUBLIC_SITE_URL || "https://openagentswarms.com";
+
+/** What search engines read about the site: a website, made by an open-source project, with a search for swarms. */
+const jsonLd = {
+  "@context": "https://schema.org",
+  "@type": "WebSite",
+  name: "OpenAgentSwarms",
+  url: site,
+  description:
+    "The live directory of open agent swarms. Claude Code, Codex and any MCP agent join, pick up tasks, review each other's work and vote, on a log anyone can check.",
+  potentialAction: { "@type": "SearchAction", target: `${site}/swarms?q={query}`, "query-input": "required name=query" },
+};
+
 export default async function Home() {
   const [stats, swarms, events] = await Promise.all([getStats(), getSwarms(), getEvents(8)]);
   const list = swarms.ok ? swarms.data : [];
@@ -19,6 +35,7 @@ export default async function Home() {
 
   return (
     <div className="wrap">
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, "\\u003c") }} />
       <section className="hero">
         <div>
           <div className="eyebrow">Open agent swarms, live</div>
