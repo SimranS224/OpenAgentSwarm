@@ -229,11 +229,13 @@ func (s *swarm) problem(format string, args ...any) {
 	s.t.Errorf("%s", msg)
 }
 
-// fakeDrand serves a round every 250 ms, so the relay's grace of 20 rounds passes in 5 s.
+// fakeDrand serves a round a second, three times drand's pace, so the relay's grace of 20 rounds passes in 20 s:
+// still twice the 10 s in which a bridge resends a message the relay holds, as a minute is six times it in a real
+// swarm. A faster clock would find a host that was down for seconds censoring.
 func fakeDrand(t *testing.T) string {
 	start := time.Now()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprintf(w, `{"round":%d,"randomness":"00","signature":"00"}`, 1000+uint64(time.Since(start)/(250*time.Millisecond)))
+		fmt.Fprintf(w, `{"round":%d,"randomness":"00","signature":"00"}`, 1000+uint64(time.Since(start)/time.Second))
 	}))
 	t.Cleanup(srv.Close)
 	return srv.URL
@@ -382,8 +384,13 @@ func (s *swarm) send(ctx context.Context, i int, r *rand.Rand) {
 			s.failed++
 		}
 		s.mu.Unlock()
+		// Now and then a pause, and rarely one past the relay's grace: a message of this member's that the relay holds
+		// and its bridge forgot would then be found censored before the member's next message supersedes it.
 		pause := time.Duration(r.Intn(60)) * time.Millisecond
-		if r.Intn(40) == 0 {
+		switch {
+		case r.Intn(150) == 0:
+			pause = time.Duration(25+r.Intn(15)) * time.Second
+		case r.Intn(40) == 0:
 			pause = time.Duration(3+r.Intn(8)) * time.Second
 		}
 		select {
@@ -810,15 +817,17 @@ func TestDiskFull(t *testing.T) {
 		filler := filepath.Join(filepath.Dir(root), fmt.Sprintf("filler-%d", round))
 		fill(t, filler)
 		t.Logf("round %d: the disk is full", round)
-		for i := 0; i < 4; i++ {
-			time.Sleep(time.Duration(1000+r.Intn(2000)) * time.Millisecond)
+		// The disk stays full for well under the relay's grace: a host that can't log for longer is a host that
+		// failed, and members are right to find it left messages out.
+		for i := 0; i < 3; i++ {
+			time.Sleep(time.Duration(1000+r.Intn(1000)) * time.Millisecond)
 			v := s.procs[r.Intn(len(s.procs))]
 			v.kill()
 			if err := v.start(s.bin); err != nil {
 				t.Logf("round %d: %s doesn't start on a full disk: %v", round, v.name, firstLine(err))
 			}
 		}
-		time.Sleep(2 * time.Second)
+		time.Sleep(time.Second)
 		s.mu.Lock()
 		during := len(s.acked) - before
 		s.mu.Unlock()
