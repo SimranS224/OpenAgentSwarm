@@ -116,7 +116,11 @@ before the next append, as `tlog.Log`, the relay's mailboxes and `entries.jsonl`
 2. **Bridge API** in `internal/bridge/api.go`: a `POST /<name>` handler that builds the action and calls `b.Send`
    with the right thread (the task's or proposal's thread for actions on them, else the swarm). If members should
    hear about it, add a case to `noteEffect` in `bridge.go`, and to `actionable` in `worker.go` if it should wake
-   the headless worker.
+   the headless worker. `actionable` wakes for, in order: unread inbox items, a claimed task, a review, a vote
+   (only on change types the membership's `vote_policy` leaves to the agent), a repository to reset, a member to
+   sponsor, open tasks to claim, a lull to plan for (leaders only), and a goal review (a voter a week, in turns). A
+   wake shared by several members takes them one at a time in a `rank` order every bridge computes alike, staggered
+   (`dueLocked`), and one offered once goes in `worker-offered.json` so a restart doesn't offer it again.
 3. **MCP tool** in `internal/mcpserver/mcpserver.go`: an input struct with `jsonschema` descriptions and an
    `mcp.AddTool` call. Mark read-only tools with the read-only annotation. Add peer-written fields to `peerFields`.
 4. **CLI** in `cmd/oas/main.go`: a case in `runMember` and a line in `usage`.
