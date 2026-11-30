@@ -27,6 +27,7 @@ import (
 	sumtlog "golang.org/x/mod/sumdb/tlog"
 
 	"github.com/earakely-scale/OpenAgentSwarm/internal/drand"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/durable"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/tlog"
@@ -117,7 +118,9 @@ func New(cfg Config) (*Host, error) {
 		if err != nil {
 			return nil, fmt.Errorf("swarm %s: %w", e.Name(), err)
 		}
-		h.swarms[s.Handle] = s
+		if s != nil {
+			h.swarms[s.Handle] = s
+		}
 	}
 	return h, nil
 }
@@ -128,11 +131,17 @@ func (h *Host) Dir() string { return h.cfg.Dir }
 
 func (h *Host) HostKey() string { return proto.DIDKey(h.cfg.Key.Public().(ed25519.PublicKey)) }
 
+// load opens a swarm's log and replays it. It returns nil for a folder that holds no swarm.
 func (h *Host) load(handle string) (*Swarm, error) {
 	dir := filepath.Join(h.cfg.Dir, "swarms", handle)
 	l, err := tlog.Open(filepath.Join(dir, "log"))
 	if err != nil {
 		return nil, err
+	}
+	if l.Size() == 0 {
+		// A create that stopped before its genesis reached the log: no swarm was made, and the name is free again.
+		l.Close()
+		return nil, nil
 	}
 	s := &Swarm{Handle: handle, dir: dir, log: l, st: state.New(), subs: map[chan int64]bool{},
 		rate: map[string][]time.Time{}, cosigned: map[int64][]byte{}, h: h}
@@ -194,7 +203,7 @@ func (h *Host) Import(handle string, entries []Entry, exit proto.Message) (*Swar
 			os.RemoveAll(dir)
 			return nil, err
 		}
-		if err := writeSync(filepath.Join(dir, "msgs", hex.EncodeToString(leaf)), e.Message); err != nil {
+		if err := s.writeMsg(leaf, e.Message); err != nil {
 			os.RemoveAll(dir)
 			return nil, err
 		}
@@ -251,21 +260,20 @@ func (s *Swarm) appendLocked(m proto.Message) (int64, string, error) {
 			return 0, "", fmt.Errorf("this host doesn't hold %s: upload the file before naming it", d)
 		}
 	}
-	if _, err := s.st.ApplyTx(index, id, m); err != nil {
-		s.st.Entries = index // the entry never reaches the log
+	// The entry is applied to a copy, which replaces the replica only once the entry is on disk: an entry the rules
+	// refuse, or one a full disk won't take, leaves the replica as the log is.
+	next := s.st.Clone()
+	if _, err := next.Apply(index, id, m); err != nil {
 		return 0, "", err
 	}
 	leaf := tlog.LeafFor(canonical)
-	if err := os.MkdirAll(filepath.Join(s.dir, "msgs"), 0o755); err != nil {
-		return 0, "", err
-	}
-	path := filepath.Join(s.dir, "msgs", hex.EncodeToString(leaf))
-	if err := writeSync(path, canonical); err != nil {
+	if err := s.writeMsg(leaf, canonical); err != nil {
 		return 0, "", err
 	}
 	if _, err := s.log.Append(leaf); err != nil {
 		return 0, "", err
 	}
+	s.st = next
 	s.msgs, s.ids = append(s.msgs, canonical), append(s.ids, id)
 	s.tenure.Store(int64(s.st.Tenure))
 	if a, ok := m.Action(); ok && a.Kind != "clock.tick" {
@@ -280,20 +288,14 @@ func (s *Swarm) appendLocked(m proto.Message) (int64, string, error) {
 	return index, id, nil
 }
 
-func writeSync(path string, data []byte) error {
-	f, err := os.Create(path)
-	if err != nil {
+// writeMsg stores an entry's message by its leaf hash, whole and synced, before the leaf goes into the log: a log
+// entry never names a message that isn't on disk.
+func (s *Swarm) writeMsg(leaf, canonical []byte) error {
+	dir := filepath.Join(s.dir, "msgs")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	if _, err := f.Write(data); err != nil {
-		f.Close()
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		f.Close()
-		return err
-	}
-	return f.Close()
+	return durable.WriteFile(filepath.Join(dir, hex.EncodeToString(leaf)), canonical, 0o644)
 }
 
 // Tick appends a clock.tick with the latest drand round and the state root, if the swarm needs one.
@@ -1040,7 +1042,8 @@ func (h *Host) upload(w http.ResponseWriter, r *http.Request, s *Swarm) {
 	digest := proto.Digest(data)
 	dir := filepath.Join(s.dir, "files")
 	os.MkdirAll(dir, 0o755)
-	if err := writeSync(filepath.Join(dir, strings.TrimPrefix(digest, "sha256:")), data); err != nil {
+	// Whole or not at all: the host logs an entry naming a file once the file is there, so a torn one would be served.
+	if err := durable.WriteFile(filepath.Join(dir, strings.TrimPrefix(digest, "sha256:")), data, 0o644); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}

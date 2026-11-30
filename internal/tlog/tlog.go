@@ -20,6 +20,8 @@ import (
 
 	"golang.org/x/mod/sumdb/note"
 	sumtlog "golang.org/x/mod/sumdb/tlog"
+
+	"github.com/earakely-scale/OpenAgentSwarm/internal/durable"
 )
 
 // Log is a file-backed append-only log.
@@ -29,6 +31,7 @@ type Log struct {
 	f      *os.File
 	leaves [][]byte
 	hashes []sumtlog.Hash
+	broken error // set when a failed append couldn't be undone
 }
 
 // Open opens (or creates) a log in dir.
@@ -54,13 +57,35 @@ func Open(dir string) (*Log, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := l.f.Seek(int64(len(l.leaves))*32, 0); err != nil {
-		return nil, err
+	if raw == nil {
+		// A new log: its file must outlive a power cut as surely as the entries synced into it.
+		if err := durable.SyncDir(dir); err != nil {
+			l.f.Close()
+			return nil, err
+		}
 	}
-	if err := l.f.Truncate(int64(len(l.leaves)) * 32); err != nil {
+	if err := l.rewind(); err != nil {
+		l.f.Close()
 		return nil, err
 	}
 	return l, nil
+}
+
+// rewind cuts the file back to the entries the log holds and puts the next write after the last of them.
+func (l *Log) rewind() error {
+	end := int64(len(l.leaves)) * 32
+	if err := l.f.Truncate(end); err != nil {
+		return err
+	}
+	_, err := l.f.Seek(end, 0)
+	return err
+}
+
+// Close closes the log's file.
+func (l *Log) Close() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.f.Close()
 }
 
 func (l *Log) add(leaf []byte) (int64, error) {
@@ -94,10 +119,20 @@ func (l *Log) Append(leaf []byte) (int64, error) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if _, err := l.f.Write(leaf); err != nil {
-		return 0, err
+	if l.broken != nil {
+		return 0, l.broken
 	}
-	if err := l.f.Sync(); err != nil {
+	_, err := l.f.Write(leaf)
+	if err == nil {
+		err = l.f.Sync()
+	}
+	if err != nil {
+		// A write cut short (a full disk) or a sync that failed: take the entry back out, so the next append doesn't
+		// land behind a partial or unsynced one. If even that fails, refuse every append until a restart reopens the
+		// log, which keeps only whole entries.
+		if rerr := l.rewind(); rerr != nil {
+			l.broken = fmt.Errorf("the log can't take entries until it is reopened: %v (after %v)", rerr, err)
+		}
 		return 0, err
 	}
 	return l.add(append([]byte(nil), leaf...))

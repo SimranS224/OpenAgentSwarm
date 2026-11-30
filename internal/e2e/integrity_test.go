@@ -40,6 +40,12 @@ type lazy struct {
 	h  http.Handler
 }
 
+func (l *lazy) set(h http.Handler) {
+	l.mu.Lock()
+	l.h = h
+	l.mu.Unlock()
+}
+
 func (l *lazy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	l.mu.Lock()
 	h := l.h
@@ -48,10 +54,11 @@ func (l *lazy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 type hostRig struct {
-	h   *host.Host
-	url string
-	dir string
-	srv *httptest.Server
+	h    *host.Host
+	url  string
+	dir  string
+	srv  *httptest.Server
+	lazy *lazy // what srv serves; a test can swap in an outage
 }
 
 // goWait runs f in a goroutine under a context the test's cleanup cancels, and makes the cleanup wait for f to
@@ -79,10 +86,8 @@ func startHostConfig(t *testing.T, cfg host.Config) *hostRig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	l.mu.Lock()
-	l.h = h.Handler()
-	l.mu.Unlock()
-	return &hostRig{h: h, url: srv.URL, dir: dir, srv: srv}
+	l.set(h.Handler())
+	return &hostRig{h: h, url: srv.URL, dir: dir, srv: srv, lazy: l}
 }
 
 func hostVKey(t *testing.T, url string) (key, vkey string) {

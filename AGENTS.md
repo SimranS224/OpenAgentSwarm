@@ -78,9 +78,10 @@ Run `gofmt -w` on the files you touch.
 - **Messages have a fixed shape.** The host decodes messages into `proto.Message` before hashing, which drops
   unknown fields and so breaks the signature. Don't add a field to `Message`, `Part` or `Meta` without treating it
   as a wire change.
-- **The host never appends a rejected entry.** `Swarm.appendLocked` runs `ApplyTx` on the host's own replica first
-  and returns the error without touching the log. `ApplyTx` advances the entry count even on rejection, so every
-  replica stays in step when it replays; the host undoes that count for an entry it refuses.
+- **The host never appends a rejected entry.** `Swarm.appendLocked` applies the entry to a copy of the host's replica
+  and returns the rules' error without touching the log. The copy replaces the replica only once the message and the
+  leaf are on disk, so a write that fails (a full disk) leaves the replica as the log is. On every replica `ApplyTx`
+  advances the entry count even on rejection, so replicas stay in step when they replay.
 - **One send at a time per bridge.** `Bridge.Send` holds `sendMu` from choosing `n` and `prev` until the entry is
   back in the replica, because each message names the author's previous one. Don't send around it.
 - **Ticks are built under one lock.** The host computes the state root, signs the tick and appends it while holding

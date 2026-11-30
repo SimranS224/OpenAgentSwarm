@@ -1,8 +1,11 @@
 package tlog
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
+	"os"
+	"path/filepath"
 	"testing"
 
 	sumtlog "golang.org/x/mod/sumdb/tlog"
@@ -65,5 +68,46 @@ func TestTreeMatchesTreeRoot(t *testing.T) {
 	}
 	if _, err := tree.Root(71); err == nil {
 		t.Fatal("a root past the leaves held")
+	}
+}
+
+// An append that fails and can't be taken back out leaves the log refusing appends until it is reopened, and the
+// reopened log holds only the entries that were appended whole.
+func TestFailedAppendLeavesWholeEntries(t *testing.T) {
+	dir := t.TempDir()
+	l, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf := func(b byte) []byte { return bytes.Repeat([]byte{b}, 32) }
+	if _, err := l.Append(leaf(1)); err != nil {
+		t.Fatal(err)
+	}
+	// A file that takes no writes, as a disk that has failed.
+	ro, err := os.Open(filepath.Join(dir, "leaves"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.f.Close()
+	l.f = ro
+	if _, err := l.Append(leaf(2)); err == nil {
+		t.Fatal("an append to a file that takes no writes succeeded")
+	}
+	if _, err := l.Append(leaf(3)); err == nil {
+		t.Fatal("an append after an append that couldn't be undone succeeded")
+	}
+	if l.Size() != 1 {
+		t.Fatalf("the log holds %d entries, want 1", l.Size())
+	}
+	l.Close()
+	again, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.Size() != 1 || !bytes.Equal(again.Leaf(0), leaf(1)) {
+		t.Fatalf("reopened, the log holds %d entries", again.Size())
+	}
+	if _, err := again.Append(leaf(4)); err != nil || again.Size() != 2 {
+		t.Fatalf("the reopened log doesn't take entries: %v", err)
 	}
 }

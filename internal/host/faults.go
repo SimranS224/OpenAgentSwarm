@@ -4,9 +4,7 @@ package host
 
 import (
 	"bytes"
-	"encoding/hex"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 
@@ -102,7 +100,7 @@ func (s *Swarm) ForceAppend(m proto.Message) (int64, error) {
 	}
 	index := s.log.Size()
 	leaf := tlog.LeafFor(canonical)
-	if err := writeSync(filepath.Join(s.dir, "msgs", hex.EncodeToString(leaf)), canonical); err != nil {
+	if err := s.writeMsg(leaf, canonical); err != nil {
 		return 0, err
 	}
 	if _, err := s.log.Append(leaf); err != nil {
