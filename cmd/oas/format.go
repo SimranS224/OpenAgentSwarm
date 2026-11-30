@@ -25,11 +25,8 @@ func clean(s string) string {
 }
 
 // isTerminal reports whether f is a terminal: commands print text there and JSON when piped, so scripts keep the
-// JSON they parse.
-func isTerminal(f *os.File) bool {
-	st, err := f.Stat()
-	return err == nil && st.Mode()&os.ModeCharDevice != 0
-}
+// JSON they parse. /dev/null is a character device but no terminal.
+func isTerminal(f *os.File) bool { return isTTY(f.Fd()) }
 
 // printText writes a reading command's answer as text for a person, and reports whether cmd has a text form.
 func printText(w io.Writer, cmd string, raw []byte) bool {
