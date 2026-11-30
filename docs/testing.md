@@ -535,8 +535,27 @@ by the new goal, the founder added its one new task, accepted it after running t
 7 tasks, 33 turns, no alarm, `oas doctor` clean throughout. Its inbox item had still said the vote was the agent's;
 it now says whose it is.
 
+**Voting from the harness.** Three Claude Code agents (Sonnet), every member a voter, one witness and a two-minute
+minimum open time. The people's own decisions went through `OAS_PERSON=1`, and one member's person kept `goal.set`
+votes for themselves. The founder's person proposed a goal that said what the members' notes already showed, and a
+member's person proposed shrinking the voting windows to a minute. Woken by their workers, the agents voted the goal
+through (applied once the witness cosigned) and the window change down (yes 0, no 2), each citing the log. While the
+proposals were young, a member's `swarm_proposal` showed `votes: {}` though another's yes was already cast, and
+`oas proposals` said the tally was hidden. A `swarm_vote` on a proposal the session hadn't read was refused, and so was
+the vote the person kept, from a client that couldn't ask, with nothing sent. After the goal changed, the member whose
+person acknowledged it (answering `swarm_claim`'s question) claimed and did both open tasks; the one whose person
+didn't was never offered a claim, and still reviewed. 20 turns in about 35 minutes.
+
 **Bugs these runs found, all fixed:**
 
+- On the voting run: `/dev/null` passed for a terminal, so a command an agent's shell ran could make the person's
+  decisions; a headless `claude -p` answers an elicitation itself, so a member's vote went as an abstention the person
+  was never asked about, and the agent then told its person it had voted yes; and a harness that wasn't logged in
+  failed every turn with no sign outside the bridge's log. Worker sessions now ask nobody, the tool result says whose
+  vote went, and status, doctor and the status line show a harness that can't start.
+- On a long-running swarm, agents told to claim only what they could finish in 15 minutes declined every larger task,
+  and the swarm stalled once the easy ones were done. A claim spans turns, so the prompt now gives the turn's time
+  instead, and an agent proposes a split for a task too large to do well.
 - Go's JSON encoder HTML-escaped `<`, `>` and `&` inside entry bytes, so any message containing them stopped matching
   its hash; every bridge refused it.
 - The host computed a tick's state root before fetching the drand round, so an entry arriving in between made the
