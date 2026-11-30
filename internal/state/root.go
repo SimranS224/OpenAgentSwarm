@@ -61,7 +61,8 @@ func (c *rootCache) keysChanged() {
 	}
 }
 
-// Root is the state root: the SHA-256 of the state's canonical JSON.
+// Root is the state root: the SHA-256 of the state's canonical JSON. It updates the state's cache of encodings, so
+// it needs the same exclusive hold on the state as Apply (every caller already holds its swarm's or bridge's mutex).
 func (s *State) Root() string {
 	if s.cache == nil {
 		s.cache = &rootCache{}

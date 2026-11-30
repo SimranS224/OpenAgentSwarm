@@ -23,7 +23,8 @@ import (
 // randomizes map iteration on every range, and every replay builds new maps), from JSON copies of the state taken
 // along the way, and through Apply without the transaction, as the host does when it loads its own log.
 //
-// OAS_PROPERTY_LOGS sets how many logs (default 300); OAS_PROPERTY_ENTRIES their length (default 250).
+// OAS_PROPERTY_LOGS sets how many logs (default 300, or 40 with -short or the race detector); OAS_PROPERTY_ENTRIES
+// their length (default 250, doubled for the rules-3 logs that mostly work tasks through).
 
 type step struct {
 	err  string
@@ -130,7 +131,7 @@ func compareSteps(want, got []step) (int, string) {
 
 func TestPropertyReplayMatchesReference(t *testing.T) {
 	logs, entries := envInt("OAS_PROPERTY_LOGS", 300), envInt("OAS_PROPERTY_ENTRIES", 250)
-	if testing.Short() {
+	if testing.Short() || (raceEnabled && os.Getenv("OAS_PROPERTY_LOGS") == "") {
 		logs = 40
 	}
 	var next, done, total, rejected atomic.Int64
@@ -202,8 +203,8 @@ func goldenDigest(replay func([]genEntry) []step) string {
 }
 
 func TestPropertyGolden(t *testing.T) {
-	if testing.Short() {
-		t.Skip("replays 100 logs")
+	if testing.Short() || raceEnabled {
+		t.Skip("replays 100 logs twice; the race detector makes that minutes")
 	}
 	ref := goldenDigest(func(l []genEntry) []step { return replayReference(l, true) })
 	got := goldenDigest(func(l []genEntry) []step { return replayState(l, viaTx, 0) })

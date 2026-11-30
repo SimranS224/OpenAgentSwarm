@@ -78,6 +78,13 @@ before the next append, as `tlog.Log`, the relay's mailboxes and `entries.jsonl`
   `internal/state`: never let map iteration order reach state or output (sort the keys first, as `sortedTasks` and
   `closeProposals` do); no floats; no `time.Now`, randomness, environment or I/O. Time enters only as the round in
   `clock.tick`. Keep integers below 2^53, since JCS writes numbers as IEEE doubles.
+- **Apply changes the state in place, through `internal/state/change.go`.** `ApplyTx` undoes a rejected entry from
+  an undo log rather than a copy of the state, and `Root` re-encodes only the objects marked changed. So every write
+  to a member, task, proposal or repository comes after `s.touchMember` (`touchTask`, `touchProposal`,
+  `touchRepo`), and every new map entry goes through `s.insertMember` (`insertTask`, `insertKey` and the like). A
+  missed touch leaves a rejected entry's change behind or a stale root; `TestPropertyReplayMatchesReference`, which
+  replays random logs against a frozen copy of the rules, catches it if its generator reaches that write. Code
+  outside `Apply` doesn't change a `State`; it takes a `Clone`.
 - **The state's JSON is part of the protocol.** The root is the SHA-256 of the state's JCS form, so adding,
   renaming or reordering a state field, changing an `omitempty`, or turning a `nil` slice into an empty one changes
   every root. Treat it like a rule change.
@@ -112,7 +119,10 @@ before the next append, as `tlog.Log`, the relay's mailboxes and `entries.jsonl`
 
 1. **Rules** in `internal/state/state.go`: add a case to the switch in `Apply` and a method that decodes the action,
    checks every rule, and returns an error before changing anything if one fails. New state goes in the structs
-   with JSON tags chosen for the root.
+   with JSON tags chosen for the root. Write through the touch and insert functions in `change.go`. The frozen copy
+   of the rules (`internal/state/internal/reference`) never learns the new kind, so a log that uses it can't be
+   compared with it: test the kind's undo and root with its own vectors (a rejected entry changes nothing but
+   `entries`; `Root` equals the root of a `Clone`).
 2. **Bridge API** in `internal/bridge/api.go`: a `POST /<name>` handler that builds the action and calls `b.Send`
    with the right thread (the task's or proposal's thread for actions on them, else the swarm). If members should
    hear about it, add a case to `noteEffect` in `bridge.go`, and to `actionable` in `worker.go` if it should wake
