@@ -354,7 +354,8 @@ func lazyVectors() []vector {
 			v.tickTo(v.p(r).MinRound)
 			v.want(g, "provisional")
 			mustOK(c.t, v.contest(v.by["m01"], r))
-			if h := v.st.Roles["helper"].Holders; len(h) != 1 || h[0].Proposal != g || v.st.hasPermission("m00", "review") {
+			h := v.st.Roles["helper"].Holders
+			if len(h) != 1 || h[0].Proposal != g || v.st.hasPermission("m00", "review") {
 				c.t.Fatalf("the restored grant should still be provisional: %+v", h)
 			}
 			v.tickTo(v.p(g).MaxRound)
@@ -1714,8 +1715,8 @@ func TestOlderRulesIgnoreRules4Fields(t *testing.T) {
 // rawGenesis applies a genesis on a rules version (0 names none) whose policy is given as JSON fields.
 func rawGenesis(t *testing.T, rules int, policy map[string]any) error {
 	founder := &actor{id: "founder", key: proto.NewKey()}
-	act := map[string]any{"oas": "swarm.genesis", "name": "demo", "goal": "g", "join": map[string]string{"mode": "open"},
-		"host_key": did(proto.NewKey()), "policy": policy}
+	act := map[string]any{"oas": "swarm.genesis", "name": "demo", "goal": "g",
+		"join": map[string]string{"mode": "open"}, "host_key": did(proto.NewKey()), "policy": policy}
 	if rules != 0 {
 		act["rules"] = rules
 	}

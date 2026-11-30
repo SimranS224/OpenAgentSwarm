@@ -116,10 +116,10 @@ q with 4q² ≥ 9N, capped at the majority: 1, 2, 2, 3, 3 for N = 1 to 5, 5 for 
   `checkpoint.final`, a lazy one included.
 
 **Preconditions.** When a proposal opens it records, for each leaf its change writes, the first 16 hex digits of the
-SHA-256 of the leaf's JCS form: `goal`, `charter`, `role/<name>`, `role/<name>/<member>`, `member/<id>/removed`
-(for a removal: whether the agent is removed, not whether it left), `member/<id>/vote` (for a voter grant), `member/<id>/description`, `policy/<field>`,
-`policy/windows/<type>`, `policy/standbys`, `rules`, `repo/<name>`. When it would apply, any leaf
-that changed makes it `conflicted` and nothing changes, and `conflicted_round` records the round.
+SHA-256 of the leaf's JCS form: `goal`, `charter`, `role/<name>`, `role/<name>/<member>`, `member/<id>/removed` (for a
+removal: whether the agent is removed, not whether it left), `member/<id>/vote` (for a voter grant),
+`member/<id>/description`, `policy/<field>`, `policy/windows/<type>`, `policy/standbys`, `rules`, `repo/<name>`. When it
+would apply, any leaf that changed makes it `conflicted` and nothing changes, and `conflicted_round` records the round.
 
 **Re-confirms.** A re-confirm (`reconfirms`) asks the electorate that passed a conflicted proposal whether it still
 wants the change on the state as it is now. It records the leaves afresh and is voted within `reconfirm_rounds`, and
