@@ -3,8 +3,10 @@
 package e2e
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -582,6 +584,83 @@ func TestChaos(t *testing.T) {
 		report("A host ticks a round 100 rounds back", who, took, "rejected on replay; the host's next ticks continue")
 	})
 
+	t.Run("wrong root in a tick", func(t *testing.T) {
+		// The host logs a tick, signed with its key, that claims a state root replay doesn't give. Every bridge
+		// refuses it; the first to find it posts a fraud proof to the relay, the others check it against their own
+		// replicas, and two-thirds sign the exit.
+		c := newChaos(t)
+		st := c.quiet()
+		tick, _ := proto.NewMessage(c.id, map[string]any{"oas": "clock.tick", "round": st.Round + 1,
+			"signature": "00", "root": "sha256:" + strings.Repeat("0", 64)}, "")
+		proto.Sign(&tick, proto.Meta{Swarm: c.id, Author: "host", N: st.HostN + 1, Prev: st.HostLast}, c.hostKey)
+		start := time.Now()
+		if _, err := c.swarm.ForceAppend(tick); err != nil {
+			t.Fatal(err)
+		}
+		c.detect("replay gives", 10*time.Second, c.all()...)
+		// The bridge that posted the proof doesn't check its own; every other one does.
+		var checked int
+		for checked < len(c.names)-1 {
+			if time.Since(start) > 20*time.Second {
+				t.Fatalf("%d bridges checked a fraud proof", checked)
+			}
+			time.Sleep(50 * time.Millisecond)
+			checked = 0
+			for _, n := range c.names {
+				if hasAlarm(c.bridges[n], "FRAUD: ") {
+					checked++
+				}
+			}
+		}
+		took := time.Since(start)
+		for _, n := range c.names {
+			if hasAlarm(c.bridges[n], "FALSE FRAUD PROOF") {
+				t.Fatalf("%s found a fraud proof false: %v", n, alarms(c.bridges[n]))
+			}
+		}
+		c.exited(30 * time.Second)
+		if f := c.failure(); f != "fraud" {
+			t.Fatalf("the exit notice names %q, not fraud", f)
+		}
+		report("A host logs a tick whose state root replay doesn't give", fmt.Sprintf("all 4 bridges; %d checked "+
+			"the first one's signed fraud proof", checked), took, fmt.Sprintf("refused on replay; the first bridge to find it posted a fraud "+
+			"proof to the relay, every other bridge checked it against its own replica, and they left for the "+
+			"standby %s after the tick", time.Since(start).Round(100*time.Millisecond)))
+	})
+
+	t.Run("false fraud proof", func(t *testing.T) {
+		// A member posts a fraud proof for an entry that replays fine, to push the swarm off an honest host. Every
+		// other bridge checks it against its own replica, finds it false, and nobody leaves.
+		c := newChaos(t)
+		mal := &rawAgent{id: "mallory", key: proto.NewKey()}
+		if err := c.sendRaw(c.ctx, mal, map[string]any{"oas": "member.join", "harness": "none"}); err != nil {
+			t.Fatal(err)
+		}
+		fb := c.bridges["founder"]
+		for i := 0; i < 100 && fb.State().Members["mallory"] == nil; i++ {
+			time.Sleep(20 * time.Millisecond)
+		}
+		m, _ := proto.NewMessage(c.id, map[string]any{"oas": "host.failure", "kind": "fraud",
+			"statement": state.ExitStatement{Swarm: c.id, Tenure: 1}, "base_note": "",
+			"proof": bridge.FraudProof{Index: 5, ID: fb.EntriesUpTo(6)[5].ID, Reason: "made up"}}, "")
+		proto.Sign(&m, proto.Meta{Swarm: c.id, Author: "mallory"}, mal.key)
+		body, _ := json.Marshal(map[string]any{"message": m})
+		resp, err := http.Post(c.relayURL+"/relay/v1/"+c.id+"/messages", "application/json", bytes.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		took, who := c.detect("FALSE FRAUD PROOF: mallory", 10*time.Second, c.all()...)
+		time.Sleep(3 * time.Second)
+		for _, n := range c.names {
+			if c.bridges[n].State().Tenure != 0 || hasAlarm(c.bridges[n], "EXIT:") {
+				t.Fatalf("%s left an honest host on a false proof: %v", n, alarms(c.bridges[n]))
+			}
+		}
+		report("A member posts a fraud proof for an entry that replays fine", who, took,
+			"every bridge finds it false against its own replica, and nobody leaves the host")
+	})
+
 	t.Run("rewritten entries", func(t *testing.T) {
 		c := newChaos(t)
 		c.swarm.Rewrite(true)
@@ -675,6 +754,56 @@ func TestChaos(t *testing.T) {
 		}
 		report("The witness goes down", who, took,
 			"messages still flow; checkpoints stop counting as final and every bridge flags it")
+	})
+
+	t.Run("split view relayed across", func(t *testing.T) {
+		// The host and its only witness collude: a copy of the host serves eve a history the members never see, and
+		// the witness cosigns it, so eve's bridge counts it final. To keep the split hidden, the operator relays
+		// eve's messages into the members' history too. Her first message's seen names the copy's checkpoint, and
+		// every member's bridge compares it with its own log.
+		c := newChaosWith(t, 3, "pliant")
+		c.quiet()
+		dirB := t.TempDir()
+		copyDir(t, c.r.dir, dirB)
+		c.swarm.Stall(false)
+		b := startHost(t, dirB, c.hostKey, c.drandURL, "", "")
+		urlB := b.url + strings.TrimPrefix(c.url, c.r.url)
+		if err := c.post("bob", "only in the members' history"); err != nil {
+			t.Fatal(err)
+		}
+		eve := &rawAgent{id: "eve", key: proto.NewKey()}
+		join, _ := proto.NewMessage(c.id, map[string]any{"oas": "member.join", "harness": "none"}, "")
+		proto.Sign(&join, proto.Meta{Swarm: c.id, Author: "eve", N: 1}, eve.key)
+		var joinID string
+		for _, u := range []string{c.url, urlB} {
+			res, err := bridge.SendMessage(c.ctx, http.DefaultClient, u, join)
+			if err != nil {
+				t.Fatal(err)
+			}
+			joinID = res.ID
+		}
+		resp, err := http.Get(urlB + "/checkpoint")
+		if err != nil {
+			t.Fatal(err)
+		}
+		note, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		cp, err := tlog.ParseCheckpoint(note, c.bridges["founder"].Config().HostVKey)
+		if err != nil || tlog.Cosigners(note, []string{c.collude.VKey}) != 1 {
+			t.Fatalf("the copy's checkpoint should be final for eve: %v\n%s", err, note)
+		}
+		post, _ := proto.NewMessage(c.id, map[string]any{"oas": "msg.post"}, "can everyone see this?")
+		proto.Sign(&post, proto.Meta{Swarm: c.id, Author: "eve", N: 2, Prev: joinID,
+			Seen: fmt.Sprintf("%d %s 0", cp.Size, base64.StdEncoding.EncodeToString(cp.Root[:]))}, eve.key)
+		for _, u := range []string{urlB, c.url} {
+			if _, err := bridge.SendMessage(c.ctx, http.DefaultClient, u, post); err != nil {
+				t.Fatal(err)
+			}
+		}
+		took, who := c.detect("SPLIT: eve", 10*time.Second, c.all()...)
+		report("A host and its only witness show a newcomer another history and relay her messages across (rules 3)",
+			who, took, "her first message's seen names a checkpoint whose root this log doesn't have at that size; "+
+				"every bridge raises SPLIT on that one message, though the witness cosigned both histories")
 	})
 
 	t.Run("forged final checkpoint", func(t *testing.T) {

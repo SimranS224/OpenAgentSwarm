@@ -37,6 +37,15 @@ type exitNotice struct {
 	Kind      string              `json:"kind"`
 	Statement state.ExitStatement `json:"statement"`
 	BaseNote  string              `json:"base_note"`
+	Proof     *FraudProof         `json:"proof,omitempty"`
+}
+
+// FraudProof names an entry the host logged that the rules refuse: a host that applied the rules would never have
+// logged it, and its checkpoints commit to it, so any replica can check the claim against its own log.
+type FraudProof struct {
+	Index  int64  `json:"index"`
+	ID     string `json:"id"`
+	Reason string `json:"reason"`
 }
 
 // failureLocked is this bridge's own finding that the host failed, or "". Call with b.mu held.
@@ -46,6 +55,9 @@ func (b *Bridge) failureLocked() string {
 	}
 	if b.forkSeen {
 		return "fork"
+	}
+	if b.fraud != nil {
+		return "fraud"
 	}
 	stall := DefaultStallAfter
 	if d, err := time.ParseDuration(b.cfg.StallAfter); err == nil && d > 0 {
@@ -77,12 +89,35 @@ func (b *Bridge) stateAtLocked(n int64) *state.State {
 	return st
 }
 
+// checkProofLocked checks a fraud proof another member posted against this replica, once each, and says whether it
+// holds: this log has that entry and the rules refused it here too. Call with b.mu held.
+func (b *Bridge) checkProofLocked(author string, p *FraudProof) {
+	if p == nil || author == b.cfg.Agent {
+		return
+	}
+	key := fmt.Sprintf("%s %d", author, p.Index)
+	if b.proofsChecked[key] || p.Index >= int64(len(b.ids)) {
+		return // not checked yet, or not until this replica holds the entry
+	}
+	if b.proofsChecked == nil {
+		b.proofsChecked = map[string]bool{}
+	}
+	b.proofsChecked[key] = true
+	if b.ids[p.Index] == p.ID && b.refused[p.Index] {
+		b.alarm(fmt.Sprintf("FRAUD: %s proved the host logged entry %d, which the rules refuse (%s); this replica "+
+			"agrees", author, p.Index, p.Reason))
+		return
+	}
+	b.alarm(fmt.Sprintf("FALSE FRAUD PROOF: %s says the host's entry %d breaks the rules (%s), but it replays here",
+		author, p.Index, p.Reason))
+}
+
 // checkNoticeLocked validates a notice against this replica: the base is a final checkpoint the host signed (and the
 // witness cosigned, when there is one), its root matches this bridge's own entries, and the target is a standby the
 // policy names. It returns false while this bridge lacks the entries to check. Call with b.mu held.
 func (b *Bridge) checkNoticeLocked(n exitNotice) bool {
 	x := n.Statement
-	if x.Swarm != b.cfg.SwarmID || x.Tenure != b.st.Tenure+1 || x.BaseSize < 1 || x.BaseSize > int64(len(b.leaves)) {
+	if x.Swarm != b.cfg.SwarmID || x.Tenure != b.st.Tenure+1 || x.BaseSize < 1 || x.BaseSize > b.tree.Size() {
 		return false
 	}
 	witnesses, quorum := b.witnessRuleLocked()
@@ -93,7 +128,7 @@ func (b *Bridge) checkNoticeLocked(n exitNotice) bool {
 	if tlog.Cosigners([]byte(n.BaseNote), witnesses) < quorum {
 		return false
 	}
-	root, err := tlog.TreeRoot(b.leaves[:x.BaseSize])
+	root, err := b.tree.Root(x.BaseSize)
 	if err != nil || root != cp.Root {
 		return false
 	}
@@ -121,11 +156,15 @@ func (b *Bridge) progressExit(ctx context.Context) {
 		switch a.Kind {
 		case "host.failure":
 			var n exitNotice
-			if notice != nil || behind != nil || a.Decode(&n) != nil {
+			if a.Decode(&n) != nil {
 				continue
 			}
 			if mem := b.st.Members[r.Author]; mem == nil || mem.Left || mem.Removed || mem.Key != r.key {
 				continue // only a current member's notice can fix an exit's base
+			}
+			b.checkProofLocked(r.Author, n.Proof)
+			if notice != nil || behind != nil {
+				continue
 			}
 			if b.checkNoticeLocked(n) {
 				notice = &n
@@ -212,7 +251,7 @@ func (b *Bridge) MoveCertificate() *ExitCert {
 	if b.st.Moving == nil {
 		return nil
 	}
-	root, err := tlog.TreeRoot(b.leaves)
+	root, err := b.tree.Root(b.tree.Size())
 	if err != nil {
 		return nil
 	}
@@ -290,8 +329,13 @@ func (b *Bridge) postNotice(ctx context.Context, kind string, tenure int, _ stri
 		if !ok {
 			continue
 		}
-		m, err := b.signedOutOfChain(map[string]any{"oas": "host.failure", "kind": kind, "statement": x,
-			"base_note": cpRaw})
+		act := map[string]any{"oas": "host.failure", "kind": kind, "statement": x, "base_note": cpRaw}
+		b.mu.Lock()
+		if kind == "fraud" && b.fraud != nil {
+			act["proof"] = *b.fraud
+		}
+		b.mu.Unlock()
+		m, err := b.signedOutOfChain(act)
 		if err != nil {
 			return
 		}
@@ -384,6 +428,7 @@ func (b *Bridge) tryRepoint(ctx context.Context, cert ExitCert) {
 		str("witness_vkey")
 	b.cp, b.cpRaw, b.hostSize, b.cpSeen, b.lastAdvance = nil, "", 0, nil, time.Now()
 	b.omissions, b.forkSeen, b.noticePosted, b.exitCert, b.exitSigned = nil, false, false, nil, nil
+	b.fraud, b.tenureBase = nil, cert.Statement.BaseSize // the new host answers only for what it logs
 	b.standbys, b.unwitSince, b.unwitWarned = nil, time.Time{}, false
 	cfg := b.cfg
 	b.mu.Unlock()
@@ -422,7 +467,8 @@ func (b *Bridge) truncate(n int64) []proto.Message {
 			mine = append(mine, m)
 		}
 	}
-	b.st, b.raws, b.ids, b.leaves = state.New(), nil, nil, nil
+	b.st, b.raws, b.ids, b.leaves, b.tree, b.tenureBase = state.New(), nil, nil, nil, tlog.Tree{}, 0
+	b.refused = nil
 	b.logged, b.closedAt, b.tickRounds, b.exitState = nil, nil, nil, nil
 	b.mu.Unlock()
 	var buf bytes.Buffer

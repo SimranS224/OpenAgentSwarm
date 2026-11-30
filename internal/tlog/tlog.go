@@ -331,6 +331,48 @@ func MergeCosignatures(signed []byte, copies ...[]byte) []byte {
 	return out
 }
 
+// Tree is an RFC 6962 tree held in memory and grown one leaf at a time, as a replica does: the root at any size it
+// holds costs O(log n), where TreeRoot rehashes every leaf.
+type Tree struct {
+	hashes []sumtlog.Hash
+	n      int64
+}
+
+func (t *Tree) reader() sumtlog.HashReader {
+	return sumtlog.HashReaderFunc(func(idx []int64) ([]sumtlog.Hash, error) {
+		out := make([]sumtlog.Hash, len(idx))
+		for i, x := range idx {
+			if x >= int64(len(t.hashes)) {
+				return nil, fmt.Errorf("hash %d not stored", x)
+			}
+			out[i] = t.hashes[x]
+		}
+		return out, nil
+	})
+}
+
+// Add appends a leaf.
+func (t *Tree) Add(leaf []byte) error {
+	hs, err := sumtlog.StoredHashes(t.n, leaf, t.reader())
+	if err != nil {
+		return err
+	}
+	t.hashes = append(t.hashes, hs...)
+	t.n++
+	return nil
+}
+
+// Size is the number of leaves.
+func (t *Tree) Size() int64 { return t.n }
+
+// Root is the root of the first n leaves.
+func (t *Tree) Root(n int64) (sumtlog.Hash, error) {
+	if n < 0 || n > t.n {
+		return sumtlog.Hash{}, fmt.Errorf("the tree holds %d leaves, not %d", t.n, n)
+	}
+	return sumtlog.TreeHash(n, t.reader())
+}
+
 // TreeRoot computes the RFC 6962 root of a list of entries, for a bridge that holds the whole log.
 func TreeRoot(leaves [][]byte) (sumtlog.Hash, error) {
 	var hashes []sumtlog.Hash

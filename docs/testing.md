@@ -126,11 +126,14 @@ to the file `OAS_CHAOS_REPORT` names.
 | A host logs a message with a forged signature | all 4 bridges | 0.1 s | rejected on replay; every replica agrees and leaves it out |
 | A host mints a member under a taken id | all 4 bridges | 0.1 s | rejected on replay; alice keeps her key |
 | A host ticks a round 100 rounds back | all 4 bridges | 0.1 s | rejected on replay; the host's next ticks continue |
+| A host logs a tick whose state root replay doesn't give | all 4 bridges; 3 checked the first one's signed fraud proof | 2.1 s | refused on replay; the first bridge to find it posted a fraud proof to the relay, the others checked it against their own replicas, and they left for the standby 4.2 s after the tick |
+| A member posts a fraud proof for an entry that replays fine | all 4 bridges | 0.3 s | every bridge finds it false against its own replica, and nobody leaves the host |
 | A host serves entries whose bytes don't hash to their ids | all 4 bridges | 0.1 s | refused; the bridges catch up once it serves the real bytes |
 | A host drops a voter's vote | all 4 bridges | 0.8 s | the proposal is `DISPUTED`; the bridges find the host failed and leave for the standby 5 s later |
 | A host refuses one member's messages | the 3 other bridges | 2.1 s | caught through the relay as an omission; the bridges leave for the standby 3.9 s later |
 | A host stalls: takes no messages and ticks no more | all 4 bridges | 5.5 s | the bridges leave for the standby 4.9 s after the stall (3 s limit); messages flow there |
 | A host serves a newcomer a split view | the newcomer's bridge | 1.5 s | the witness refuses the copy's checkpoints, so nothing there becomes final; the members on the witnessed history are unaffected |
+| A host and its only witness show a newcomer another history and relay her messages across (rules 3) | all 4 bridges | 0.1 s | her first message's `seen` names a checkpoint whose root this log doesn't have at that size, and every bridge raises `SPLIT`, though the witness cosigned both histories |
 | A host and one of two witnesses serve a newcomer a split view (rules 3, both needed) | the newcomer's bridge | 1.5 s | the colluding witness cosigns the copy and the honest one refuses, so nothing there becomes final |
 | A host and its only witness log a final checkpoint for a history no one was served (rules 3) | all 4 bridges | 0.1 s | the rules accept its signatures; every bridge checks its root against its entries, raises `FORK` and counts the host failed |
 | The witness goes down while a goal change passes (rules 3) | the rules, on every replica | at once | messages flow and the change waits as `passed`; it applied 1.8 s after the witness came back, once the host logged a checkpoint the witness cosigned |
@@ -141,7 +144,7 @@ to the file `OAS_CHAOS_REPORT` names.
 | Faulty members: a reserved id, a replay, a fenced claim, a double vote, a 20-agent Sybil burst | the rules, on the host and every replica | at once | each refused; the double vote counts once; 20 Sybils accepting each other gain no votes |
 | Two voters run 20 sock puppets, accept three tasks from each and sponsor all they can (rules 3) | the rules, on the host and every replica | at once | 2 of 20 sponsorships go through (one per voter a week); the burst gains no voter this week, since both voters are new themselves, and 2 the next |
 
-The times are from one run under the race detector on a laptop; the whole suite takes about 45 seconds. A dropped
+The times are from one run under the race detector on a laptop; the whole suite takes about a minute and a half. A dropped
 vote with nothing else happening looks like a stall (a message waits and the host's log stands still) before the
 relay's grace for an omission runs out; with other traffic, as when one member is refused, it's found as an omission. A stalled
 host is left within the stall limit plus about 3 seconds here; with the default 10-minute limit that is about 10.5

@@ -123,7 +123,16 @@ type Bridge struct {
 	offeredTasks string
 	// offeredSponsors are the members this agent was asked to consider sponsoring.
 	offeredSponsors map[string]bool
-	log             *log.Logger
+	// tree holds the log's hashes, for the root at any size; tenureBase is where the current host's tenure began,
+	// and splitBy the authors whose seen didn't match this log.
+	tree       tlog.Tree
+	tenureBase int64
+	splitBy    map[string]bool
+	// fraud is the first entry the current host logged that the rules refuse; proofsChecked the proofs others posted
+	// that this bridge has checked.
+	fraud         *FraudProof
+	proofsChecked map[string]bool
+	log           *log.Logger
 }
 
 // Item is something in the agent's inbox.
@@ -261,6 +270,50 @@ func (b *Bridge) get(ctx context.Context, path string) (*http.Response, error) {
 	return b.client.Do(req)
 }
 
+// checkSeenLocked compares the checkpoint an author says it verified, its message's seen, with this replica's log at
+// that size. A mismatch means the host showed the author another history, or the author misstates what it saw; the
+// alarm says both, once per author, and it is not counted as the host failing, since only the author vouches for
+// it. A seen from an earlier host's tenure is compared only where the logs are shared, up to the exit's base.
+// Call with b.mu held.
+func (b *Bridge) checkSeenLocked(index int64, tenure int, meta proto.Meta) {
+	f := strings.Fields(meta.Seen)
+	if len(f) < 2 || b.splitBy[meta.Author] {
+		return
+	}
+	size, err := strconv.ParseInt(f[0], 10, 64)
+	if err != nil || size < 0 {
+		return
+	}
+	seenTenure := -1 // unknown: a seen before tenures were named
+	if len(f) > 2 {
+		if seenTenure, err = strconv.Atoi(f[2]); err != nil {
+			return
+		}
+	}
+	switch {
+	case seenTenure > tenure:
+		return // it claims a later host than this point of the log has; the exit rules handle that
+	case seenTenure != tenure && size > b.tenureBase:
+		return // past the base, an earlier host's history was abandoned and can't be compared
+	}
+	why := ""
+	if size > index {
+		why = fmt.Sprintf("says it had verified %d entries, but its message is entry %d", size, index)
+	} else if root, err := b.tree.Root(size); err == nil && base64.StdEncoding.EncodeToString(root[:]) != f[1] {
+		why = fmt.Sprintf("says it verified root %s at size %d, where this log's root is %s (entry %d)", f[1], size,
+			base64.StdEncoding.EncodeToString(root[:]), index)
+	}
+	if why == "" {
+		return
+	}
+	if b.splitBy == nil {
+		b.splitBy = map[string]bool{}
+	}
+	b.splitBy[meta.Author] = true
+	b.alarm(fmt.Sprintf("SPLIT: %s %s. The host may be showing it another history, or it misstates what it saw.",
+		meta.Author, why))
+}
+
 // applyEntry checks and replays one entry. persist appends it to entries.jsonl.
 func (b *Bridge) applyEntry(e host.Entry, persist bool) error {
 	b.mu.Lock()
@@ -295,6 +348,7 @@ func (b *Bridge) applyEntry(e host.Entry, persist bool) error {
 			return fmt.Errorf("genesis gives swarm %s, the link says %s", proto.SwarmIDFromGenesis(e.ID), b.cfg.SwarmID)
 		}
 	}
+	tenure := b.st.Tenure
 	eff, err := b.st.ApplyTx(e.Index, e.ID, m)
 	if err != nil {
 		b.alarm(fmt.Sprintf("entry %d breaks the rules (the host should have refused it): %v", e.Index, err))
@@ -302,8 +356,17 @@ func (b *Bridge) applyEntry(e host.Entry, persist bool) error {
 			b.refused = map[int64]bool{}
 		}
 		b.refused[e.Index] = true
+		if b.fraud == nil && e.Index >= b.tenureBase {
+			b.fraud = &FraudProof{Index: e.Index, ID: e.ID, Reason: err.Error()}
+		}
+	}
+	if err == nil {
+		if meta, merr := m.SwarmMeta(); merr == nil && meta.Seen != "" && meta.Author != "host" {
+			b.checkSeenLocked(e.Index, tenure, meta)
+		}
 	}
 	b.raws, b.ids, b.leaves = append(b.raws, e.Message), append(b.ids, e.ID), append(b.leaves, leaf)
+	b.tree.Add(leaf)
 	if b.logged == nil {
 		b.logged, b.closedAt = map[string]int64{}, map[string]uint64{}
 	}
@@ -312,13 +375,17 @@ func (b *Bridge) applyEntry(e host.Entry, persist bool) error {
 		b.noteEffect(e.Index, m, eff)
 		if eff.Kind == "host.exit" {
 			b.tickRounds = nil // a new host is answerable only for what it could have logged
+			b.tenureBase = e.Index
+			if b.fraud != nil && b.fraud.Index < e.Index {
+				b.fraud = nil
+			}
 		}
 		if eff.Kind == "clock.tick" {
 			b.tickRounds = append(b.tickRounds, tickAt{e.Index, b.st.Round})
 		}
 		if eff.Kind == "checkpoint.final" {
 			// The rules check who signed it; only a replica holding the entries can check what it commits to.
-			root, rerr := tlog.TreeRoot(b.leaves[:b.st.FinalSize])
+			root, rerr := b.tree.Root(b.st.FinalSize)
 			if rerr != nil || base64.StdEncoding.EncodeToString(root[:]) != b.st.FinalRoot {
 				b.forkSeen = true
 				b.alarm(fmt.Sprintf("FORK: entry %d logs a final checkpoint of size %d whose root doesn't match the "+
@@ -604,10 +671,10 @@ func (b *Bridge) CheckCheckpoint(ctx context.Context) error {
 		return err
 	}
 	b.hostSize = max(b.hostSize, cp.Size)
-	if cp.Size > int64(len(b.leaves)) {
+	if cp.Size > b.tree.Size() {
 		return nil // we'll catch up first
 	}
-	root, err := tlog.TreeRoot(b.leaves[:cp.Size])
+	root, err := b.tree.Root(cp.Size)
 	if err != nil {
 		return err
 	}
@@ -784,8 +851,8 @@ func (b *Bridge) fetchStandbyNote(ctx context.Context, sb state.Standby) (int64,
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if cp.Size <= int64(len(b.leaves)) {
-		root, err := tlog.TreeRoot(b.leaves[:cp.Size])
+	if cp.Size <= b.tree.Size() {
+		root, err := b.tree.Root(cp.Size)
 		if err == nil && root != cp.Root {
 			b.forkSeen = true
 			b.alarm(fmt.Sprintf("FORK: standby %s holds a host checkpoint at size %d whose root doesn't match the "+
@@ -881,7 +948,7 @@ func (b *Bridge) Send(ctx context.Context, action map[string]any, text string, t
 	}
 	seen := ""
 	if b.cp != nil {
-		seen = fmt.Sprintf("%d %s", b.cp.Size, base64.StdEncoding.EncodeToString(b.cp.Root[:]))
+		seen = fmt.Sprintf("%d %s %d", b.cp.Size, base64.StdEncoding.EncodeToString(b.cp.Root[:]), b.st.Tenure)
 	}
 	swarm := b.st.SwarmID
 	if swarm == "" {

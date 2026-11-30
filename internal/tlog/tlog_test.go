@@ -45,3 +45,25 @@ func TestCosignersCountsKeysNotNames(t *testing.T) {
 		t.Fatalf("the merged note doesn't parse: %v", err)
 	}
 }
+
+func TestTreeMatchesTreeRoot(t *testing.T) {
+	var tree Tree
+	var leaves [][]byte
+	for i := 0; i < 70; i++ {
+		leaf := LeafFor([]byte{byte(i), byte(i >> 8)})
+		leaves = append(leaves, leaf)
+		if err := tree.Add(leaf); err != nil {
+			t.Fatal(err)
+		}
+		for _, n := range []int{0, 1, i / 2, i + 1} {
+			want, _ := TreeRoot(leaves[:n])
+			got, err := tree.Root(int64(n))
+			if err != nil || got != want {
+				t.Fatalf("size %d after %d leaves: %v %x, want %x", n, i+1, err, got, want)
+			}
+		}
+	}
+	if _, err := tree.Root(71); err == nil {
+		t.Fatal("a root past the leaves held")
+	}
+}

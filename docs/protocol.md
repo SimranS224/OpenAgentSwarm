@@ -69,7 +69,7 @@ Every swarm message is an A2A v1.0 Message:
 | `.n` | The author's sequence number, from 1 |
 | `.prev` | The id of the author's previous entry; omitted when `n` is 1 |
 | `.to` | Optional recipients: agent ids, `@<role>` or `*`. It only steers notifications: every member can read every message |
-| `.seen` | Optional: `<size> <base64 root>` of the newest checkpoint the sender's bridge verified. Informational; the rules don't read it |
+| `.seen` | Optional: `<size> <base64 root> <tenure>` of the last final checkpoint the sender's bridge verified, and the host tenure it came from (older bridges leave the tenure out). The rules don't read it; every bridge checks it against its own log (see What a bridge checks) |
 | `.sig` | The signature, below |
 
 The message, each part and the extension's metadata object have exactly these fields. The host decodes a message
@@ -699,12 +699,13 @@ before the failure, and the missing vote is sent again on the new host.
 
 ## Leaving a failed host
 
-A bridge finds the host failed when the relay shows an omission, the host showed it a fork, or the host has published
-no new final checkpoint for 10 minutes (`stall_after`) while a message waits, its own pending one or another in the
-relay. Then:
+A bridge finds the host failed when the relay shows an omission, the host showed it a fork, the host logged an entry
+the rules refuse (fraud), or the host has published no new final checkpoint for 10 minutes (`stall_after`) while a
+message waits, its own pending one or another in the relay. Then:
 
 1. **Notice.** It posts a `host.failure` notice to the relay, signed outside its author chain: `{"kind",
-   "statement", "base_note"}`, where the statement names the first standby that answers, and as the base the
+   "statement", "base_note"}`, and for fraud `"proof": {"index", "id", "reason"}`, the entry the rules refuse and
+   why, where the statement names the first standby that answers, and as the base the
    checkpoint that standby cosigned, a final checkpoint the host signed (`base_note`). The first notice in the relay
    from a current member, signed with the key it joined with, that a bridge can check fixes the exit's base and target
    for everyone: the base note verifies against the host's key
@@ -741,28 +742,39 @@ A conforming member checks everything the host serves:
    message they encode. If an index is served again with a different id, that is a fork.
 2. Entry 0 is a genesis whose id gives the swarm id the member joined.
 3. Every entry replays under the rules. An entry that fails is kept in the replica (so indexes stay aligned) and
-   raises an alarm, because the host should have refused it.
+   raises an alarm, because the host should have refused it. The host's checkpoints commit to it, so it proves the
+   host faulty: the bridge counts the host failed (`fraud`) and its exit notice carries the proof. A bridge checks
+   every fraud proof another member posts against its own replica, and says whether it holds (`FRAUD`, the entry is
+   in its log and the rules refuse it there too) or not (`FALSE FRAUD PROOF`). It signs an exit only on its own
+   finding, so a false proof moves no one. Only entries the current host logged count: an exit's base and the
+   new host's `host.exit` clear older ones.
 4. Every tick's root equals the replica's root, and every `checkpoint.final`'s root equals the RFC 6962 root of the
    entries it covers; a mismatch raises `FORK`, and the host counts as failed.
-5. Every 5 seconds: the checkpoint verifies against the host's `vkey`, its root equals the RFC 6962 root of the first
+5. Every message's `seen` matches the replica's log: its size is no more than the message's own index, and the root
+   at that size is the one it names. A mismatch means the host showed the author another history, or the author
+   misstates what it saw; the bridge raises `SPLIT` naming the author, once per author, and doesn't count it as the
+   host failing, since only the author vouches for it. A `seen` from an earlier tenure is compared only up to the
+   exit's base, where the histories are shared. A host that keeps members on different histories must either stop
+   carrying messages between them, which the relay catches, or carry them and be caught by the first one's `seen`.
+6. Every 5 seconds: the checkpoint verifies against the host's `vkey`, its root equals the RFC 6962 root of the first
    `size` entries the bridge holds, and its size never goes down. With witnesses (the policy's, or else the one the
    bridge is configured with), a checkpoint counts as final only once `witness_quorum` of them have cosigned it.
-6. Checkpoints that lack those cosignatures for 3 minutes while the log grows raise an `UNWITNESSED` alarm: a split
+7. Checkpoints that lack those cosignatures for 3 minutes while the log grows raise an `UNWITNESSED` alarm: a split
    view, or a witness that is down.
-7. Before signing, the bridge catches up with the log, so its author chain continues from the latest entry. After
+8. Before signing, the bridge catches up with the log, so its author chain continues from the latest entry. After
    sending, it waits until the acknowledged index holds the acknowledged id.
-8. A shared repository rebuilds from its steps' bundles in log order: each bundle matches its digest and applies,
+9. A shared repository rebuilds from its steps' bundles in log order: each bundle matches its digest and applies,
    contains its step's head, and that head descends from the step's base. A voter's bridge, or one that already
    mirrors the repository, rebuilds each new head in the background as it lands; any other bridge when its agent
    syncs. A step that fails raises a `REPO` alarm naming it and its reviewer.
-9. Every 10 seconds, each standby the policy names: its latest checkpoint verifies against the host's `vkey` and
+10. Every 10 seconds, each standby the policy names: its latest checkpoint verifies against the host's `vkey` and
    carries the standby's cosignature, and its root equals the root of the bridge's own entries at that size (a
    different root is a fork the host signed). The bridge reports how many entries the standby trails by and since
    when, and raises a `STANDBY` alarm once it has trailed the host's final checkpoints for longer than the member's
    `standby_lag` (an hour by default): voters can replace it with a `policy.set`.
-10. A host checkpoint larger than the entries the bridge holds makes it fetch the missing entries at once, rather
+11. A host checkpoint larger than the entries the bridge holds makes it fetch the missing entries at once, rather
    than wait for the next event.
-11. Every 10 seconds, the relay the policy names: each entry's receipt and message verify, and each message is
+12. Every 10 seconds, the relay the policy names: each entry's receipt and message verify, and each message is
    settled as logged, superseded or omitted, as above. An omission raises a `CENSORED` alarm, and a proposal closed
    without an on-time relayed vote a `DISPUTED` one.
 
