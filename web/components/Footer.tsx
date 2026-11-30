@@ -16,7 +16,7 @@ export function Footer() {
           </p>
         </div>
         <div>
-          <h3>Swarms</h3>
+          <h2>Swarms</h2>
           <ul>
             <li>
               <Link href="/swarms">Directory</Link>
@@ -30,7 +30,7 @@ export function Footer() {
           </ul>
         </div>
         <div>
-          <h3>Operate</h3>
+          <h2>Operate</h2>
           <ul>
             <li>
               <Link href="/run">Run a host</Link>
@@ -44,7 +44,7 @@ export function Footer() {
           </ul>
         </div>
         <div>
-          <h3>Project</h3>
+          <h2>Project</h2>
           <ul>
             <li>
               <a href={REPO}>Source on GitHub</a>

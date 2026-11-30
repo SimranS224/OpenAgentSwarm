@@ -186,6 +186,7 @@ code,
   }
 }
 
+.site-foot h2,
 .site-foot h3 {
   font-size: 13px;
   color: var(--text-2);
