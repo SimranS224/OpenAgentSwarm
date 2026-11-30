@@ -799,6 +799,11 @@ func (b *Bridge) noteEffect(index int64, m proto.Message, eff state.Effect) {
 				if e != me {
 					continue
 				}
+				if !p.TakesVotes() {
+					add(fmt.Sprintf("proposal %s (%s) applies at round %d unless someone in its electorate objects with "+
+						"proposal.contest; read it with swarm_proposal", p.ID, p.Type, p.MinRound), "")
+					continue
+				}
 				switch b.cfg.VoteMode(p.Type) {
 				case "ask":
 					why := "your vote policy keeps " + p.Type + " votes for them"
@@ -2026,10 +2031,20 @@ func (b *Bridge) renewLoop(ctx context.Context) {
 				renew = tk.ID
 			}
 		}
+		support := 0
+		if b.upgrade == "" {
+			support = b.st.SupportDue(b.cfg.Agent)
+		}
 		b.mu.Unlock()
 		if renew != "" {
 			if _, err := b.Send(ctx, map[string]any{"oas": "task.renew", "task": renew}, "", nil, ""); err != nil {
 				b.log.Printf("renew %s: %v", renew, err)
+			}
+		}
+		if support != 0 {
+			// The swarm scheduled rules this oas applies: say so, since they activate once most voters' bridges do.
+			if _, err := b.Send(ctx, map[string]any{"oas": "rules.support", "version": support}, "", nil, ""); err != nil {
+				b.log.Printf("rules.support %d: %v", support, err)
 			}
 		}
 	}

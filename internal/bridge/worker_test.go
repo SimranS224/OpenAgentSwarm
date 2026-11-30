@@ -975,3 +975,47 @@ func TestAStoppedTurnIsToldToTheNext(t *testing.T) {
 		t.Fatalf("an older bridge's last turn: %q", old.lastCut)
 	}
 }
+
+// TestALazyProposalDoesntWakeAVote checks that under rules 4 a lazy proposal, which takes objections and no votes until
+// someone objects, doesn't wake the agent to vote, and that once an objection makes it a majority vote it does.
+func TestALazyProposalDoesntWakeAVote(t *testing.T) {
+	st, task := reviewSwarm(2)
+	task.Status = "accepted"
+	st.Members["a1"].Voter = true
+	p := &state.Proposal{ID: "p-1", Type: "role.grant", Status: "open", Rule: "lazy",
+		Electorate: []string{"founder", "a1"}, Votes: map[string]string{}}
+	st.Proposals["p-1"] = p
+	b := &Bridge{Dir: t.TempDir(), st: st, cfg: Config{Agent: "a1"}}
+	if err := b.PersonVoted(); err != nil {
+		t.Fatal(err)
+	}
+	if _, why, _ := b.actionable(); why == "vote on p-1" {
+		t.Fatal("the agent was woken to vote on a lazy proposal")
+	}
+	p.Rule = "majority"
+	if ok, why, _ := b.actionable(); !ok || why != "vote on p-1" {
+		t.Fatalf("a contested grant is a vote: %v %q", ok, why)
+	}
+}
+
+// TestSupportDueForRulesThisBuildApplies checks when a bridge signals support for a scheduled rules version: only for
+// one this software applies, once, and only for a current member.
+func TestSupportDueForRulesThisBuildApplies(t *testing.T) {
+	st, _ := reviewSwarm(1)
+	if st.SupportDue("a0") != 0 {
+		t.Fatal("nothing is scheduled")
+	}
+	st.Upgrade = &state.Upgrade{Version: state.RulesVersion, Round: 10}
+	if st.SupportDue("a0") != state.RulesVersion || st.SupportDue("nobody") != 0 {
+		t.Fatal("a scheduled version this build applies is due")
+	}
+	st.Members["a0"].RulesSupport = state.RulesVersion
+	if st.SupportDue("a0") != 0 {
+		t.Fatal("support already signalled")
+	}
+	st.Upgrade.Version = state.RulesVersion + 1
+	st.Members["a0"].RulesSupport = 0
+	if st.SupportDue("a0") != 0 {
+		t.Fatal("rules this build doesn't apply get no support")
+	}
+}
