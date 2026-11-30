@@ -274,6 +274,32 @@ A rules-3 proposal still open when the swarm moves to rules 4 keeps its rules-3 
     principal's votes, a blocking "no" included, and two holders can rotate each other's keys back and forth. Should
     only the voting agent recover keys, or should a recovery wait out a delay in which the old key can object?
 
+## Answers (recommended, pending the owner's review)
+
+1. New swarms stay on rules 3 until bridges, the CLI and the MCP tools can use rules 4 (contest, delegate, key
+   rotation, re-confirms, provisional and conflicted proposals shown). The release that ships those flips `oas create`.
+2. Keep tenure counted to `min_round`. A fixed electorate keeps early close exact and replay simple; the design's
+   "by its close" changes to match.
+3. Cap custodial principals in the electorate, as built. No host signs a custodial join in v0.1, so the flag stays a
+   placeholder until tier-0 joins exist.
+4. A provisional grant gives no permissions until final, as built. Acting under a grant that may revert costs per-act
+   bookkeeping and leaves work done under a role the swarm rejected.
+5. Only `lead` and `review` in v0.1, and code reviews stay with voters, since they move repository heads.
+6. A voter grant is a sponsorship through a vote, and revoking `voter` is refused, as built.
+7. Recovery needs a sibling agent, as built. A one-agent principal that loses its key joins again as a new agent
+   until identity joins exist.
+8. Support counts the non-dormant voter principals' voting agents, as built: they decide, and any other bridge either
+   applies the new rules or stops showing `update_required`.
+9. Removal bans the principal, as built.
+10. One change per proposal in v0.1; a `changes` list can come later.
+11. One beacon (drand quicknet) in v0.1; `beacon.switch` stays a stub until a second beacon is needed.
+12. Rules 4 refuses `member.sponsor`: the voter grant is the one path to a vote, so an objection to it holds. Rules
+    1–3 keep it.
+13. A scheduled upgrade can be cancelled by a `rules.set` to the swarm's current version, and lapses if it hasn't
+    activated within 14 days (403,200 rounds) of its round.
+14. Only a principal's voting agent may rotate a sibling's key, so a stolen secondary key can't take the principal
+    over. A delay in which the old key can object is a follow-up.
+
 ## Left to do
 
 - Bridges: endpoints, CLI commands and MCP tools for `proposal.contest`, `principal.delegate`, `member.key_rotate`
