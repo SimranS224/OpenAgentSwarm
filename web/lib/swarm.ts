@@ -3,7 +3,7 @@ import { getSwarm } from "./api";
 import { swarmPath } from "./format";
 import { langOfTags } from "./highlight";
 import type { Refs } from "./refs";
-import type { Detail } from "./types";
+import type { Day, Detail } from "./types";
 
 export type SwarmParams = { host: string; handle: string };
 
@@ -65,4 +65,15 @@ export function within(iso: string | undefined, minutes: number, now = Date.now(
   if (!iso) return false;
   const t = Date.parse(iso);
   return !Number.isNaN(t) && now - t < minutes * 60_000;
+}
+
+/**
+ * The activity series a chart shows: by hour while the swarm's history is under four days long, starting at its first
+ * active hour but showing at least twelve, else by day.
+ */
+export function activitySeries(d: Detail): { days: Day[]; hourly: boolean } {
+  const hours = d.hours ?? [];
+  if ((d.history?.length ?? 0) >= 4 || hours.length === 0) return { days: d.history ?? [], hourly: false };
+  const first = hours.findIndex((h) => h.created + h.claimed + h.submitted + h.accepted + h.messages > 0);
+  return { days: hours.slice(Math.max(0, Math.min(first < 0 ? 0 : first, hours.length - 12))), hourly: true };
 }

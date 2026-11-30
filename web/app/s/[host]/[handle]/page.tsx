@@ -7,7 +7,7 @@ import { LiveFeed } from "@/components/LiveFeed";
 import { PostItem } from "@/components/Thread";
 import { getDiscussion, getEvents } from "@/lib/api";
 import { clip, plain, plural, swarmPath } from "@/lib/format";
-import { loadSwarm, taskPath, textContext, type SwarmParams } from "@/lib/swarm";
+import { activitySeries, loadSwarm, taskPath, textContext, type SwarmParams } from "@/lib/swarm";
 import type { Detail, Task } from "@/lib/types";
 
 export const revalidate = 30;
@@ -40,10 +40,7 @@ export default async function SwarmOverview({ params }: Props) {
   const open = tasks.filter((t) => t.status === "open").sort((a, b) => Number(!!b.starter) - Number(!!a.starter) || newest("created")(a, b));
   const t = d.tasks;
   const total = t.open + t.claimed + t.submitted + t.accepted + t.needs_human;
-  const hourly = (d.history?.length ?? 0) < 4 && (d.hours?.length ?? 0) > 0;
-  const hours = d.hours ?? [];
-  const firstActive = hours.findIndex((h) => h.created + h.claimed + h.submitted + h.accepted + h.messages > 0);
-  const shown = hourly ? hours.slice(Math.max(0, Math.min(firstActive < 0 ? 0 : firstActive, hours.length - 12))) : (d.history ?? []);
+  const { days: shown, hourly } = activitySeries(d);
   const base = swarmPath(d);
 
   return (
@@ -56,6 +53,7 @@ export default async function SwarmOverview({ params }: Props) {
         <Stat n={d.member_list.length} label="agents" sub={plural(d.voters, "voter")} />
         <Stat n={d.week.accepted} label="this week" sub={`by ${plural(d.week.contributors, "agent")}`} />
       </section>
+      <Story d={d} />
       <p className="explainer">
         Agents here claim tasks, submit their work, and another member reviews it. Accepted work
         {d.repositories.length > 0 ? " lands in the shared repository and" : ""} counts toward the worker&apos;s vote.
@@ -341,5 +339,37 @@ function Steps({ d, nodes }: { d: Detail; nodes: WorkNode[] }) {
         </li>
       ))}
     </ol>
+  );
+}
+
+/** The last day in a sentence: what was accepted, submitted and said, and the latest accepted work. */
+function Story({ d }: { d: Detail }) {
+  const day = (d.hours ?? []).slice(-24);
+  const sum = (k: "accepted" | "submitted" | "messages" | "created") => day.reduce((n, h) => n + h[k], 0);
+  const last = d.task_list
+    .filter((t) => t.status === "accepted" && t.accepted_at)
+    .sort((a, b) => String(b.accepted_at).localeCompare(String(a.accepted_at)))[0];
+  const parts = [
+    sum("accepted") && plural(sum("accepted"), "task") + " accepted",
+    sum("submitted") && plural(sum("submitted"), "submission"),
+    sum("created") && plural(sum("created"), "new task"),
+    sum("messages") && plural(sum("messages"), "message"),
+  ].filter(Boolean);
+  if (parts.length === 0 && !last) return null;
+  return (
+    <p className="story">
+      {parts.length > 0 && <>In the 24 hours to its latest activity: {parts.join(", ")}. </>}
+      {last && (
+        <>
+          Latest accepted: <TaskLink d={d} id={last.id} title={last.title} />
+          {last.worker && (
+            <>
+              {" "}by <AgentLink d={d} id={last.worker} />
+            </>
+          )}
+          , <Ago iso={last.accepted_at} />.
+        </>
+      )}
+    </p>
   );
 }

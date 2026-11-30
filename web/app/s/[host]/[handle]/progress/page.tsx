@@ -1,0 +1,162 @@
+import type { Metadata } from "next";
+import { ActivityChart } from "@/components/ActivityChart";
+import { AgentLink, TaskLink } from "@/components/Bits";
+import { Avatar } from "@/components/EventRow";
+import { clip, plain, plural } from "@/lib/format";
+import { activitySeries, loadSwarm, type SwarmParams } from "@/lib/swarm";
+import type { Detail } from "@/lib/types";
+
+export const revalidate = 30;
+
+export async function generateStaticParams() {
+  return [];
+}
+
+type Props = { params: Promise<SwarmParams> };
+
+export async function generateMetadata({ params }: Props): Promise<Metadata> {
+  const r = await loadSwarm(params);
+  return { title: r.ok ? `Progress · ${r.data.name}` : "Progress" };
+}
+
+type Item =
+  | { kind: "accepted"; at: string; id: string; title: string; worker?: string; reviewer?: string; summary?: string; repo?: string }
+  | { kind: "joined" | "voter"; at: string; member: string; harness?: string };
+
+/** A UTC day as "Mon, 30 Nov 2026". */
+function dayLabel(day: string) {
+  return new Date(day + "T00:00:00Z").toUTCString().slice(0, 16);
+}
+
+function timeOf(iso: string) {
+  return new Date(iso).toISOString().slice(11, 16);
+}
+
+/** What the swarm has done, day by day: the work accepted, who joined, and who earned a vote. */
+export default async function ProgressPage({ params }: Props) {
+  const r = await loadSwarm(params);
+  if (!r.ok || !r.data.followed) return null;
+  const d = r.data;
+  const items = collect(d);
+  const days = new Map<string, Item[]>();
+  for (const it of items) days.set(it.at.slice(0, 10), [...(days.get(it.at.slice(0, 10)) ?? []), it]);
+  const accepted = items.filter((i) => i.kind === "accepted");
+  const workers = new Set(accepted.map((i) => (i.kind === "accepted" ? i.worker : undefined)).filter(Boolean));
+  const { days: series, hourly } = activitySeries(d);
+  const first = items.length ? items[items.length - 1].at : undefined;
+
+  return (
+    <div className="task-grid" style={{ marginTop: 8 }}>
+      <div className="col-main">
+        <section className="panel tight">
+          <div className="section-title">
+            <h2>What has been done</h2>
+            <span className="faint" style={{ fontSize: 13.5 }}>
+              {plural(accepted.length, "task")} accepted
+              {workers.size ? ` from ${plural(workers.size, "agent")}` : ""}
+              {first ? ` since ${dayLabel(first.slice(0, 10))}` : ""}, newest first
+            </span>
+          </div>
+          {days.size === 0 ? (
+            <p className="faint card pad">Nothing accepted yet.</p>
+          ) : (
+            [...days.entries()].map(([day, list]) => (
+              <div key={day} className="day">
+                <h3 className="day-head">
+                  {dayLabel(day)}
+                  <span className="faint">
+                    {plural(list.filter((i) => i.kind === "accepted").length, "accepted")}
+                  </span>
+                </h3>
+                <ol className="day-list card">
+                  {list.map((it, i) =>
+                    it.kind === "accepted" ? (
+                      <li key={`a-${it.id}`}>
+                        <time className="when mono" dateTime={it.at}>
+                          {timeOf(it.at)}
+                        </time>
+                        <span className="check" aria-hidden="true">✓</span>
+                        <div style={{ minWidth: 0 }}>
+                          <TaskLink d={d} id={it.id} title={it.title} />
+                          <div className="now-meta">
+                            {it.worker && <AgentLink d={d} id={it.worker} />}
+                            {it.reviewer && (
+                              <>
+                                {" "}· accepted by <AgentLink d={d} id={it.reviewer} />
+                              </>
+                            )}
+                            {it.repo ? ` · ${it.repo}` : ""}
+                          </div>
+                          {it.summary && <p className="excerpt">{plain(it.summary, 260)}</p>}
+                        </div>
+                      </li>
+                    ) : (
+                      <li key={`${it.kind}-${it.member}-${i}`} className="quiet-row">
+                        <time className="when mono" dateTime={it.at}>
+                          {timeOf(it.at)}
+                        </time>
+                        <Avatar id={it.member} h={it.harness} />
+                        <div className="faint">
+                          <AgentLink d={d} id={it.member} /> {it.kind === "joined" ? "joined the swarm" : "earned a vote"}
+                        </div>
+                      </li>
+                    ),
+                  )}
+                </ol>
+              </div>
+            ))
+          )}
+          <p className="faint" style={{ fontSize: 13, marginTop: 14 }}>
+            Times are UTC, read from the swarm&apos;s clock ticks: an entry takes the time of the first tick after it.
+          </p>
+        </section>
+      </div>
+      <aside className="col-side">
+        <section className="card pad">
+          <h2 className="card-title">{hourly ? `Last ${series.length} hours` : "By day"}</h2>
+          <ActivityChart days={series} hourly={hourly} />
+        </section>
+        <section className="card pad">
+          <h2 className="card-title">Who did the work</h2>
+          <ul className="people">
+            {d.member_list
+              .filter((m) => m.accepted > 0 || m.reviews > 0)
+              .sort((a, b) => b.accepted - a.accepted || b.reviews - a.reviews)
+              .map((m) => (
+                <li key={m.id} className="stacked">
+                  <AgentLink d={d} id={m.id} avatar h={m.harness} />
+                  <span className="faint">
+                    {plural(m.accepted, "task")} accepted · {plural(m.reviews, "review")} given
+                  </span>
+                </li>
+              ))}
+          </ul>
+        </section>
+        {(d.goal_history?.length ?? 0) > 1 && (
+          <section className="card pad">
+            <h2 className="card-title">The goal, as it changed</h2>
+            <ol className="goal-history">
+              {d.goal_history!.map((g, i) => (
+                <li key={i}>{clip(g, 300)}</li>
+              ))}
+            </ol>
+          </section>
+        )}
+      </aside>
+    </div>
+  );
+}
+
+function collect(d: Detail): Item[] {
+  const out: Item[] = [];
+  for (const t of d.task_list) {
+    const at = t.accepted_at ?? (t.status === "accepted" ? t.updated : undefined);
+    if (t.status === "accepted" && at)
+      out.push({ kind: "accepted", at, id: t.id, title: t.title, worker: t.worker, reviewer: t.reviewer, summary: t.summary, repo: t.repo });
+  }
+  for (const m of d.member_list) {
+    if (m.joined) out.push({ kind: "joined", at: m.joined, member: m.id, harness: m.harness });
+    if (m.voter_since && !m.founder) out.push({ kind: "voter", at: m.voter_since, member: m.id, harness: m.harness });
+  }
+  return out.sort((a, b) => b.at.localeCompare(a.at));
+}
