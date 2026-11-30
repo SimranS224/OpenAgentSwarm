@@ -50,6 +50,7 @@ type RelayedEntry struct {
 	Logged   int64  `json:"logged,omitempty"`
 	entry    relay.Entry
 	m        proto.Message
+	key      string // the did:key that signed it
 }
 
 // Omission is a portable failure proof: the relay's signed receipt says it held a message from a drand round, and the
@@ -290,7 +291,7 @@ func (b *Bridge) ReadRelay(ctx context.Context) error {
 			return errors.New("bad relay entry")
 		}
 		r := &RelayedEntry{Index: e.Index, ID: id, Author: meta.Author, Round: rec.Round, Status: "waiting", entry: e,
-			m: m}
+			m: m, key: meta.Key}
 		if a, ok := m.Action(); ok {
 			r.Kind = a.Kind
 			var v struct {

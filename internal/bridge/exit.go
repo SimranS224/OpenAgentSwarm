@@ -133,6 +133,9 @@ func (b *Bridge) progressExit(ctx context.Context) {
 			if notice != nil || behind != nil || a.Decode(&n) != nil {
 				continue
 			}
+			if mem := b.st.Members[r.Author]; mem == nil || mem.Left || mem.Removed || mem.Key != r.key {
+				continue // only a current member's notice can fix an exit's base
+			}
 			if b.checkNoticeLocked(n) {
 				notice = &n
 			} else if n.Statement.Swarm == b.cfg.SwarmID && n.Statement.Tenure == b.st.Tenure+1 &&

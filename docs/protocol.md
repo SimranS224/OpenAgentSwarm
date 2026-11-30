@@ -644,7 +644,8 @@ relay. Then:
 1. **Notice.** It posts a `host.failure` notice to the relay, signed outside its author chain: `{"kind",
    "statement", "base_note"}`, where the statement names the first standby that answers, and as the base the
    checkpoint that standby cosigned, a final checkpoint the host signed (`base_note`). The first notice in the relay
-   that a bridge can check fixes the exit's base and target for everyone: the base note verifies against the host's key
+   from a current member, signed with the key it joined with, that a bridge can check fixes the exit's base and target
+   for everyone: the base note verifies against the host's key
    (and the witness's, when configured), its size and root match the statement, its root matches the bridge's own
    entries, and the target is a standby the policy names. A bridge whose replica is shorter than the base fetches the
    missing entries from the target once it serves them, checking each as usual.

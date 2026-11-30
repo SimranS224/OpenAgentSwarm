@@ -6,7 +6,6 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -323,27 +322,6 @@ func TestBridgesRefuseAConflictingCertificate(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 
-	killHost()
-	r.srv.CloseClientConnections()
-	r.srv.Close()
-	bob.Send(ctx, map[string]any{"oas": "msg.post"}, "is the host down?", nil, "")
-	// Wait for the honest exit to standby-a to start: its notice is first in the relay.
-	relayed := func() []relay.Entry {
-		resp, err := http.Get(relaySrv.URL + "/relay/v1/" + id + "/messages")
-		if err != nil {
-			return nil
-		}
-		defer resp.Body.Close()
-		var es []relay.Entry
-		json.NewDecoder(resp.Body).Decode(&es)
-		return es
-	}
-	for i := 0; i < 200; i++ {
-		if strings.Contains(fmt.Sprint(relayed()), "host.failure") {
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
 	// The rival: a notice for standby-b with its own cosigned checkpoint as the base, and exit signatures for it made
 	// with alice's and bob's keys.
 	resp, err := http.Get(sbURL + "/standby/v1/" + id + "/checkpoint")
@@ -375,6 +353,37 @@ func TestBridgesRefuseAConflictingCertificate(t *testing.T) {
 			t.Fatal(err)
 		}
 		return key
+	}
+	killHost()
+	r.srv.CloseClientConnections()
+	r.srv.Close()
+	bob.Send(ctx, map[string]any{"oas": "msg.post"}, "is the host down?", nil, "")
+	// First in line: a notice for the rival from a key that isn't a member's. It doesn't count.
+	post("outsider", proto.NewKey(), map[string]any{"oas": "host.failure", "kind": "stall", "statement": rival,
+		"base_note": string(note)})
+	// Wait for the honest exit to standby-a to start: its notice is first in the relay.
+	relayed := func() []relay.Entry {
+		resp, err := http.Get(relaySrv.URL + "/relay/v1/" + id + "/messages")
+		if err != nil {
+			return nil
+		}
+		defer resp.Body.Close()
+		var es []relay.Entry
+		json.NewDecoder(resp.Body).Decode(&es)
+		return es
+	}
+	honest := func() bool {
+		for _, e := range relayed() {
+			var m proto.Message
+			json.Unmarshal(e.Message, &m)
+			if a, ok := m.Action(); ok && a.Kind == "host.failure" && strings.Contains(string(a.Raw), A.Key) {
+				return true
+			}
+		}
+		return false
+	}
+	for i := 0; i < 200 && !honest(); i++ {
+		time.Sleep(50 * time.Millisecond)
 	}
 	post("alice", keyOf(alice), map[string]any{"oas": "host.failure", "kind": "stall", "statement": rival,
 		"base_note": string(note)})
