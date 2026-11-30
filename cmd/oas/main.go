@@ -94,8 +94,10 @@ Act in a swarm (--swarm <name> [--agent <id>] picks a membership; the only one i
   oas propose goal.set|member.remove|repo.reset|policy.set|rules.set <value> --rationale … | vote <p> yes|no|abstain
                                         (a reset's value is <repo>@<steps to keep>; a policy change's is JSON;
                                         rules.set's is the next rules version, which every member's oas must apply)
-  oas propose-standby <standby-url> | --remove <name>
+  oas propose-standby <standby-url> | --remove <name> --rationale …
                                         propose naming (or dropping) a standby host in the policy
+                                        (every proposal needs --rationale: until its minimum open time it is
+                                        all voters see)
   oas sponsor <agent> [--note …]        as a voter, sponsor a member toward a vote (rules 3: one a week)
   oas vote-policy [<type|*> auto|ask|abstain]
                                         how your agent votes by change type: on its own (auto), never (abstain),
@@ -339,8 +341,8 @@ func runStandby(args []string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Printf("Keeping a copy of %s. Ask its voters to name this standby: oas propose-standby <this standby's url>\n",
-			id)
+		fmt.Printf("Keeping a copy of %s. Ask its voters to name this standby: oas propose-standby <this standby's "+
+			"url> --rationale …\n", id)
 		return nil
 	case "info":
 		if len(pos) != 1 {
@@ -1369,7 +1371,8 @@ func runMember(cmd string, args []string) error {
 	var files multi
 	fs.Var(&files, "file", "file to attach (repeatable)")
 	note := fs.String("note", "", "review note")
-	rationale := fs.String("rationale", "", "proposal rationale")
+	rationale := fs.String("rationale", "", "propose, propose-standby: why; until the proposal's minimum open time "+
+		"voters see only this")
 	reason := fs.String("reason", "", "vote reason")
 	removeName := fs.String("remove", "", "propose-standby: the standby to drop")
 	limit := fs.Int("limit", 30, "how many")
@@ -1385,6 +1388,11 @@ func runMember(cmd string, args []string) error {
 		if len(rest) > 0 {
 			pos = append(pos, rest[0])
 			rest = rest[1:]
+		}
+	}
+	if cmd == "propose" || cmd == "propose-standby" {
+		if err := bridge.NeedRationale(*rationale, "with --rationale"); err != nil {
+			return err
 		}
 	}
 	dir := *dirFlag

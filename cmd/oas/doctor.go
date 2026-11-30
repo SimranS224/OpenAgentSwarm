@@ -194,7 +194,7 @@ func doctor(dir string) []check {
 	}
 	if len(st.Standbys) == 0 {
 		cs = append(cs, check{"standby", "warn", "none named: if the host fails, the swarm has nowhere to go",
-			"voters can name one: oas propose-standby <url>"})
+			"voters can name one: oas propose-standby <url> --rationale …"})
 	}
 	for _, sb := range st.Standbys {
 		switch {

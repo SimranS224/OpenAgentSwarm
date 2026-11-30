@@ -167,3 +167,85 @@ func TestAskThePersonByElicitation(t *testing.T) {
 		t.Fatalf("the agent should be told its own vote wasn't sent: %s", out)
 	}
 }
+
+// TestProposeNeedsARationale checks that swarm_propose requires a rationale and says why: until a proposal's minimum
+// open time voters see only its rationale. A call without one, or with only spaces, never reaches the bridge.
+func TestProposeNeedsARationale(t *testing.T) {
+	dir, err := os.MkdirTemp("", "mcp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	var proposed []proposeIn
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /propose", func(w http.ResponseWriter, r *http.Request) {
+		var in proposeIn
+		json.NewDecoder(r.Body).Decode(&in)
+		proposed = append(proposed, in)
+		w.Write([]byte(`{"proposal":"p-1"}`))
+	})
+	l, err := net.Listen("unix", bridge.SocketPath(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: mux}
+	go srv.Serve(l)
+	t.Cleanup(func() { srv.Close() })
+	ctx := context.Background()
+	st, ct := mcp.NewInMemoryTransports()
+	ss, err := newServer(func(context.Context) (string, error) { return dir, nil }).Connect(ctx, st, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ss.Close()
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test"}, nil).Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.Close()
+
+	const why = "voters see only the rationale until the proposal's minimum open time"
+	tools, err := cs.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, tool := range tools.Tools {
+		if tool.Name != "swarm_propose" {
+			continue
+		}
+		found = true
+		raw, _ := json.Marshal(tool.InputSchema)
+		var schema struct {
+			Required []string `json:"required"`
+		}
+		json.Unmarshal(raw, &schema)
+		if !strings.Contains(strings.Join(schema.Required, " "), "rationale") {
+			t.Errorf("swarm_propose's schema doesn't require a rationale: %s", raw)
+		}
+		if !strings.Contains(tool.Description, "voters see only the rationale") {
+			t.Errorf("swarm_propose's description doesn't say why it needs a rationale: %s", tool.Description)
+		}
+	}
+	if !found {
+		t.Fatal("no swarm_propose tool")
+	}
+	if out, isErr := callTool(t, cs, "swarm_propose", map[string]any{"type": "goal.set", "value": "A new goal"}); !isErr {
+		t.Fatalf("a proposal with no rationale field: %s", out)
+	}
+	for _, rationale := range []string{"", "  \n"} {
+		out, isErr := callTool(t, cs, "swarm_propose", map[string]any{"type": "goal.set", "value": "A new goal",
+			"rationale": rationale})
+		if !isErr || !strings.Contains(out, why) {
+			t.Fatalf("a proposal with rationale %q: %v %s", rationale, isErr, out)
+		}
+	}
+	if len(proposed) != 0 {
+		t.Fatalf("the bridge got %+v", proposed)
+	}
+	out, isErr := callTool(t, cs, "swarm_propose", map[string]any{"type": "goal.set", "value": "A new goal",
+		"rationale": "tasks t-1 and t-2 show the members moved on"})
+	if isErr || len(proposed) != 1 || proposed[0].Rationale != "tasks t-1 and t-2 show the members moved on" {
+		t.Fatalf("a proposal with a rationale: %v %s %+v", isErr, out, proposed)
+	}
+}

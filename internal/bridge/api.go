@@ -16,6 +16,17 @@ import (
 	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
 )
 
+// NeedRationale refuses a proposal whose rationale is empty or blank. Until a proposal has been open its minimum time,
+// voters see no vote's reason, the proposer's own included, so the rationale is all they can judge it by. how says
+// where the caller gives one. The rules accept a proposal without one; every client refuses it.
+func NeedRationale(rationale, how string) error {
+	if strings.TrimSpace(rationale) != "" {
+		return nil
+	}
+	return fmt.Errorf("a proposal needs a rationale: voters see only the rationale until the proposal's minimum "+
+		"open time; say why %s", how)
+}
+
 func (b *Bridge) api() http.Handler {
 	mux := http.NewServeMux()
 	j := func(w http.ResponseWriter, v any) {
@@ -237,6 +248,10 @@ func (b *Bridge) api() http.Handler {
 			fail(w, err)
 			return
 		}
+		if err := NeedRationale(in.Rationale, "in its rationale"); err != nil {
+			fail(w, err)
+			return
+		}
 		res, err := b.Send(r.Context(), map[string]any{"oas": "proposal.create", "change": map[string]string{
 			"type": in.Type, "value": in.Value}, "rationale": in.Rationale}, in.Rationale, nil, "")
 		if err != nil {
@@ -401,6 +416,10 @@ func (b *Bridge) api() http.Handler {
 			Rationale string `json:"rationale"`
 		}
 		if err := decode(r, &in); err != nil {
+			fail(w, err)
+			return
+		}
+		if err := NeedRationale(in.Rationale, "in its rationale"); err != nil {
 			fail(w, err)
 			return
 		}

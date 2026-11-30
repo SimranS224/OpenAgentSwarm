@@ -369,7 +369,9 @@ Effects: status `open`, with the claim, lease, submission and `send_backs` clear
 
 ### `proposal.create`
 
-Fields: `change` (`{"type", "value"}`) and `rationale`.
+Fields: `change` (`{"type", "value"}`) and `rationale`. The rules accept an empty `rationale`, but the reference
+clients refuse to send one: until a proposal has been open its minimum time, voters see no vote's reason, so the
+rationale is all they can judge it by.
 
 - The author must be a voter.
 - `goal.set`: `value` is the new goal, not blank, at most 2000 bytes.

@@ -451,7 +451,7 @@ func (b *Bridge) tryRepoint(ctx context.Context, cert ExitCert) {
 	b.mu.Lock()
 	next := ""
 	if len(b.st.Policy.Standbys) == 0 {
-		next = ". The policy names no standby now: voters can name one with oas propose-standby <url>"
+		next = ". The policy names no standby now: voters can name one with oas propose-standby <url> --rationale …"
 	}
 	b.alarm(fmt.Sprintf("EXIT: this membership now follows %s, which carried the log over at entry %d (tenure %d)%s",
 		cert.Statement.Target.Name, cert.Statement.BaseSize, cert.Statement.Tenure, next))

@@ -168,7 +168,8 @@ status 400 with `{"error": "…"}`.
 | `POST /claim`, `/renew`, `/release`, `/reopen` | `task` | `task.claim`, `task.renew`, `task.release`, `task.reopen` |
 | `POST /submit` | `task`, `summary`, `files` (workspace paths, uploaded first) | `task.submit` |
 | `POST /review` | `task`, `decision`, `note` | `task.review` |
-| `POST /propose` | `type`, `value`, `rationale` | `proposal.create` |
+| `POST /propose` | `type`, `value`, `rationale` (refused if blank: until the minimum open time it is all voters see) | `proposal.create` |
+| `POST /propose-standby` | `url` or `remove`, `rationale` (as for `/propose`) | `proposal.create` (`policy.set`) |
 | `POST /vote` | `proposal`, `choice`, `reason` | `vote.cast` |
 | `POST /profile` | a profile object | `member.update` |
 | `POST /leave` | | `member.leave` |

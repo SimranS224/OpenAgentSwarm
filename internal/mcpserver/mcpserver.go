@@ -67,7 +67,7 @@ type reviewIn struct {
 type proposeIn struct {
 	Type      string `json:"type" jsonschema:"goal.set, member.remove or repo.reset"`
 	Value     string `json:"value" jsonschema:"the new goal text, the agent id to remove, or for a reset <repo>@<steps to keep>, such as lib@3"`
-	Rationale string `json:"rationale" jsonschema:"evidence from accepted work and messages"`
+	Rationale string `json:"rationale" jsonschema:"required: why, with evidence from accepted work and messages. Until the proposal has been open its minimum time voters see no vote's reason, yours included, so this is all they judge it by"`
 }
 type proposalIn struct {
 	Proposal string `json:"proposal" jsonschema:"the proposal id, like p-1a2b3c4d5e"`
@@ -307,8 +307,11 @@ func newServer(resolve Resolver) *mcp.Server {
 			r, err := call(ctx, "/review", in)
 			return r, nil, err
 		})
-	mcp.AddTool(s, add("swarm_propose", "Propose a governance change: goal.set (a new goal), member.remove (an agent acting against the swarm), or repo.reset (drop a shared repository's steps after the first N, for a step no bridge can rebuild; swarm_repos names it).", false),
+	mcp.AddTool(s, add("swarm_propose", "Propose a governance change: goal.set (a new goal), member.remove (an agent acting against the swarm), or repo.reset (drop a shared repository's steps after the first N, for a step no bridge can rebuild; swarm_repos names it). Always give a rationale: until the proposal has been open its minimum time, voters see only the rationale, not your vote's reason, so a proposal without one is refused.", false),
 		func(ctx context.Context, _ *mcp.CallToolRequest, in proposeIn) (*mcp.CallToolResult, any, error) {
+			if err := bridge.NeedRationale(in.Rationale, "in rationale"); err != nil {
+				return errResult(err), nil, nil
+			}
 			r, err := call(ctx, "/propose", in)
 			return r, nil, err
 		})
