@@ -857,7 +857,8 @@ func (s *State) leaves(typ, value string) []string {
 		d, _ := parseDescription(value)
 		return []string{"member/" + d.Member + "/description"}
 	case "member.remove":
-		return []string{"member/" + value}
+		// Removed, not left: an agent leaving doesn't stop the ban of its principal.
+		return []string{"member/" + value + "/removed"}
 	case "policy.set":
 		c, _ := parsePolicyChange4(value)
 		var out []string
@@ -914,8 +915,9 @@ func (s *State) leaf(key string) any {
 			return m.PeerDescription
 		case "vote":
 			return map[string]any{"votes": s.IsVoter(id), "sponsor": m.Sponsor, "removed": m.Removed}
+		case "removed":
+			return m.Removed
 		}
-		return map[string]any{"left": m.Left, "removed": m.Removed}
 	case "policy":
 		if w, ok := strings.CutPrefix(rest, "windows/"); ok {
 			return s.window(w)

@@ -116,8 +116,8 @@ q with 4q² ≥ 9N, capped at the majority: 1, 2, 2, 3, 3 for N = 1 to 5, 5 for 
   `checkpoint.final`, a lazy one included.
 
 **Preconditions.** When a proposal opens it records, for each leaf its change writes, the first 16 hex digits of the
-SHA-256 of the leaf's JCS form: `goal`, `charter`, `role/<name>`, `role/<name>/<member>`, `member/<id>` (left,
-removed), `member/<id>/vote` (for a voter grant), `member/<id>/description`, `policy/<field>`,
+SHA-256 of the leaf's JCS form: `goal`, `charter`, `role/<name>`, `role/<name>/<member>`, `member/<id>/removed`
+(for a removal: whether the agent is removed, not whether it left), `member/<id>/vote` (for a voter grant), `member/<id>/description`, `policy/<field>`,
 `policy/windows/<type>`, `policy/standbys`, `rules`, `repo/<name>`. When it would apply, any leaf
 that changed makes it `conflicted` and nothing changes. A re-confirm (`reconfirms`) records the leaves afresh and is
 voted by the same electorate (less those struck since) within `reconfirm_rounds`.
@@ -154,8 +154,10 @@ When a proposal opens:
 
 The electorate is the sorted list of voting agents. Later it only shrinks:
 
-- **Removal** (`member.remove` applied) marks every current agent of the subject's principal removed and strikes them
-  from every open proposal's electorate, votes, dormant list and objections.
+- **Removal** (`member.remove` applied) marks every agent of the subject's principal removed, those that left
+  included, and strikes them from every open proposal's electorate, votes, dormant list and objections. The named
+  agent leaving while the removal is open doesn't change its precondition, so a principal can't dodge the ban by
+  having the agent leave.
 - **Key recovery** strikes the recovered member's principal from every open proposal the same way.
 - **Delegation** replaces the principal's agent in every open proposal's electorate with the new voting agent; the
   old agent's vote is dropped, since only the new agent's counts.
