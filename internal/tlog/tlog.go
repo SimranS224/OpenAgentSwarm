@@ -191,6 +191,24 @@ func NewSigner(name string, priv ed25519.PrivateKey) (*Signer, error) {
 	return &Signer{Name: name, priv: priv, signer: s, VKey: vkey}, nil
 }
 
+// SignNote signs text (ending in a newline) as a signed note.
+func (s *Signer) SignNote(text string) ([]byte, error) {
+	return note.Sign(&note.Note{Text: text}, s.signer)
+}
+
+// OpenNote verifies a signed note against one verifier key and returns its text.
+func OpenNote(signed []byte, vkey string) (string, error) {
+	v, err := note.NewVerifier(vkey)
+	if err != nil {
+		return "", err
+	}
+	n, err := note.Open(signed, note.VerifierList(v))
+	if err != nil {
+		return "", err
+	}
+	return n.Text, nil
+}
+
 // Checkpoint formats and signs a C2SP checkpoint for origin at size n.
 func (s *Signer) Checkpoint(origin string, n int64, root sumtlog.Hash, extra ...note.Signer) ([]byte, error) {
 	body := fmt.Sprintf("%s\n%d\n%s\n", origin, n, base64.StdEncoding.EncodeToString(root[:]))

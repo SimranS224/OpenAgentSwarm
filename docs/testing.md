@@ -51,6 +51,14 @@ covering the entry that names it, and it catches up once they arrive. The host r
 doesn't hold. Stopped, the standby is flagged by the founder's bridge past its lag limit, and the founder's
 `propose-standby` replaces it with a second standby by vote, which then cosigns.
 
+**Fallback relay** (`TestRelayCatchesACensoringHost`): a host answers one member's messages with a rules refusal the
+rules don't make. The member's bridge sees its own replica accept them and relays them. A goal change that closed
+without her on-time vote is `DISPUTED` on the other bridges, which name her vote and the relay entry. Her next
+message, censored too, becomes a failure proof on every other bridge once the log ticks a minute of rounds past the
+relay's receipt, carrying the relay-signed receipt, her signed message and the tick's index. When the host relents,
+her pending message lands. The relay answers a repeated post with the same entry and has no way to change or delete
+one. With either check removed, the test fails.
+
 **Shared repositories** (`TestSharedRepository`, `TestReviewRefusesBadCodeSubmissions` and
 `scripts/repo-smoke.sh`): a change on a stale base, an accept of a change the head has since moved past, a task
 branch that carries another task's unaccepted commits, a member holding two requeued claims at once, and a

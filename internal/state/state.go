@@ -78,6 +78,36 @@ type Policy struct {
 	Lease   uint64 `json:"lease_rounds"`
 	// Standbys are the hosts that keep a full copy of the swarm, in order. Naming one gives it read access.
 	Standbys []Standby `json:"standbys,omitempty"`
+	// Relay is the fallback relay members post a message to when the host refuses it or doesn't log it in time.
+	Relay *Relay `json:"relay,omitempty"`
+}
+
+// Relay names a fallback relay: where it serves and the note key its receipts are signed with.
+type Relay struct {
+	Name string `json:"name"`
+	URL  string `json:"url"`
+	VKey string `json:"vkey"`
+}
+
+// RelayGrace is how many drand rounds (a minute) the host has to log a message the relay received before leaving it
+// out counts as a host failure.
+const RelayGrace = 20
+
+func checkRelay(r *Relay) error {
+	if r == nil {
+		return nil
+	}
+	u, err := url.Parse(r.URL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return fmt.Errorf("relay %q: url must be http or https, not %q", r.Name, r.URL)
+	}
+	if _, err := note.NewVerifier(r.VKey); err != nil {
+		return fmt.Errorf("relay %q: vkey: %w", r.Name, err)
+	}
+	if strings.SplitN(r.VKey, "+", 2)[0] != r.Name {
+		return fmt.Errorf("relay %q: its vkey names %q", r.Name, strings.SplitN(r.VKey, "+", 2)[0])
+	}
+	return nil
 }
 
 // Standby names a standby host: where it serves, the key it reads with and the note key it cosigns with.
@@ -125,6 +155,8 @@ type PolicyChange struct {
 	MaxOpen  *uint64    `json:"max_open_rounds,omitempty"`
 	Lease    *uint64    `json:"lease_rounds,omitempty"`
 	Standbys *[]Standby `json:"standbys,omitempty"`
+	// Relay sets the relay; an empty object ({}) removes it.
+	Relay *Relay `json:"relay,omitempty"`
 }
 
 // ParsePolicyChange reads and checks a policy.set value, a JSON object of the fields to set.
@@ -134,9 +166,9 @@ func ParsePolicyChange(v string) (PolicyChange, error) {
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&c); err != nil {
 		return c, fmt.Errorf("a policy change is a JSON object of listed, min_open_rounds, max_open_rounds, "+
-			"lease_rounds and standbys: %w", err)
+			"lease_rounds, standbys and relay: %w", err)
 	}
-	if c.Listed == nil && c.MinOpen == nil && c.MaxOpen == nil && c.Lease == nil && c.Standbys == nil {
+	if c.Listed == nil && c.MinOpen == nil && c.MaxOpen == nil && c.Lease == nil && c.Standbys == nil && c.Relay == nil {
 		return c, errors.New("a policy change must set something")
 	}
 	for _, r := range []*uint64{c.MinOpen, c.MaxOpen, c.Lease} {
@@ -146,6 +178,11 @@ func ParsePolicyChange(v string) (PolicyChange, error) {
 	}
 	if c.Standbys != nil {
 		if err := checkStandbys(*c.Standbys); err != nil {
+			return c, err
+		}
+	}
+	if c.Relay != nil && *c.Relay != (Relay{}) {
+		if err := checkRelay(c.Relay); err != nil {
 			return c, err
 		}
 	}
@@ -615,6 +652,9 @@ func (s *State) genesis(index int64, id string, m proto.Message, meta proto.Meta
 		return fmt.Errorf("voting must be earned or all, not %q", g.Policy.Voting)
 	}
 	if err := checkStandbys(g.Policy.Standbys); err != nil {
+		return err
+	}
+	if err := checkRelay(g.Policy.Relay); err != nil {
 		return err
 	}
 	s.SwarmID = proto.SwarmIDFromGenesis(id)
@@ -1326,6 +1366,14 @@ func (s *State) applyProposal(p *Proposal) {
 		}
 		if c.Standbys != nil {
 			s.Policy.Standbys = *c.Standbys
+		}
+		if c.Relay != nil {
+			if *c.Relay == (Relay{}) {
+				s.Policy.Relay = nil
+			} else {
+				r := *c.Relay
+				s.Policy.Relay = &r
+			}
 		}
 	case "repo.reset":
 		name, keep, _ := ParseReset(p.Value)

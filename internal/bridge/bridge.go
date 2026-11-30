@@ -80,6 +80,18 @@ type Bridge struct {
 	firstSeen   map[string]time.Time     // when this bridge first saw each thing it staggers wakes for
 	repoMu      sync.Mutex               // one git operation on the mirrors at a time
 
+	// RelayAfter is how long to wait for the host to log an acknowledged message before relaying it (default 60 s),
+	// and RelayEvery how often to read the relay (default 10 s).
+	RelayAfter, RelayEvery time.Duration
+	pending                *pendingMsg       // a message the host hasn't logged, held by the relay
+	relayName              string            // the relay the entries below came from
+	relayNext              int64             // the next relay entry to read
+	relayed                []*RelayedEntry   // relay entries read so far
+	omissions              []Omission        // failure proofs: relay messages the host left out
+	disputed               map[string]string // proposals that closed without a vote the relay held on time
+	closedAt               map[string]uint64 // the round each proposal closed at, in this replay
+	tickRounds             []tickAt          // each tick's log index and round
+	logged                 map[string]int64  // log index by message id
 	// CheckpointEvery is how often the bridge checks the host's checkpoint; zero means every 5 seconds.
 	CheckpointEvery time.Duration
 	hostSize        int64 // the largest checkpoint size the host has signed that this bridge has seen
@@ -263,8 +275,20 @@ func (b *Bridge) applyEntry(e host.Entry, persist bool) error {
 		b.alarm(fmt.Sprintf("entry %d breaks the rules (the host should have refused it): %v", e.Index, err))
 	}
 	b.raws, b.ids, b.leaves = append(b.raws, e.Message), append(b.ids, e.ID), append(b.leaves, leaf)
+	if b.logged == nil {
+		b.logged, b.closedAt = map[string]int64{}, map[string]uint64{}
+	}
+	b.logged[e.ID] = e.Index
 	if err == nil {
 		b.noteEffect(e.Index, m, eff)
+		if eff.Kind == "clock.tick" {
+			b.tickRounds = append(b.tickRounds, tickAt{e.Index, b.st.Round})
+		}
+		for id, p := range b.st.Proposals {
+			if _, seen := b.closedAt[id]; !seen && p.Status != "open" {
+				b.closedAt[id] = b.st.Round
+			}
+		}
 	}
 	if persist {
 		f, ferr := os.OpenFile(filepath.Join(b.Dir, "entries.jsonl"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
@@ -375,6 +399,7 @@ func clip(s string, n int) string {
 // Follow keeps the replica current until ctx ends: server-sent events for new sizes, then fetch and replay.
 func (b *Bridge) Follow(ctx context.Context) {
 	go b.checkpoints(ctx)
+	go b.relayLoop(ctx)
 	backoff := time.Second
 	for ctx.Err() == nil {
 		err := b.followOnce(ctx)
@@ -767,6 +792,9 @@ type Result struct {
 func (b *Bridge) Send(ctx context.Context, action map[string]any, text string, to []string, thread string) (Result, error) {
 	b.sendMu.Lock()
 	defer b.sendMu.Unlock()
+	if err := b.flushPending(ctx); err != nil {
+		return Result{}, err
+	}
 	// The author chain continues from the latest entry, so the replica must be current before we sign.
 	if err := b.catchUp(ctx); err != nil {
 		return Result{}, fmt.Errorf("can't catch up with the swarm before sending: %w", err)
@@ -796,40 +824,7 @@ func (b *Bridge) Send(ctx context.Context, action map[string]any, text string, t
 	if err := proto.Sign(&m, proto.Meta{Swarm: swarm, Author: b.cfg.Agent, N: n, Prev: prev, To: to, Seen: seen}, b.key); err != nil {
 		return Result{}, err
 	}
-	res, err := SendMessage(ctx, b.client, b.swarmURL(), m)
-	if err != nil {
-		return Result{}, err
-	}
-	deadline := time.Now().Add(60 * time.Second)
-	for {
-		b.mu.Lock()
-		have := int64(len(b.raws))
-		ch := b.changed
-		b.mu.Unlock()
-		if have > res.Index {
-			break
-		}
-		if time.Now().After(deadline) {
-			b.mu.Lock()
-			b.alarm(fmt.Sprintf("entry %d was sequenced but hasn't reached the replica in 60s", res.Index))
-			b.mu.Unlock()
-			return res, errors.New("sent, but not yet seen in the log")
-		}
-		go b.catchUp(ctx)
-		select {
-		case <-ch:
-		case <-time.After(2 * time.Second):
-		case <-ctx.Done():
-			return res, ctx.Err()
-		}
-	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.ids[res.Index] != res.ID {
-		b.alarm(fmt.Sprintf("the host put another entry at index %d than the one it acknowledged", res.Index))
-		return res, errors.New("log index mismatch")
-	}
-	return res, nil
+	return b.deliver(ctx, m)
 }
 
 // SendMessage posts a signed message to a swarm with A2A SendMessage.
@@ -860,7 +855,7 @@ func SendMessage(ctx context.Context, client *http.Client, swarmURL string, m pr
 		return Result{}, fmt.Errorf("host: %s", resp.Status)
 	}
 	if out.Error != nil {
-		return Result{}, fmt.Errorf("refused: %s", out.Error.Message)
+		return Result{}, &HostRefusal{Code: out.Error.Code, Message: out.Error.Message}
 	}
 	return Result{Index: out.Result.LogIndex, ID: out.Result.MessageID}, nil
 }
@@ -910,6 +905,23 @@ func (b *Bridge) Status() map[string]any {
 	}
 	if b.cp != nil {
 		out["checkpoint"] = map[string]any{"size": b.cp.Size, "signers": b.cp.Signers}
+	}
+	if rp := st.Policy.Relay; rp != nil {
+		waiting := 0
+		for _, r := range b.relayed {
+			if r.Status == "waiting" {
+				waiting++
+			}
+		}
+		rs := map[string]any{"name": rp.Name, "url": rp.URL, "entries": len(b.relayed), "waiting": waiting,
+			"omissions": len(b.omissions)}
+		if b.pending != nil {
+			rs["your_pending_entry"] = b.pending.relayIndex
+		}
+		out["relay"] = rs
+	}
+	if len(b.disputed) > 0 {
+		out["disputed"] = b.disputed
 	}
 	if len(st.Policy.Standbys) > 0 {
 		var sbs []StandbyCheck

@@ -157,6 +157,15 @@ Any change to what `state.Apply` accepts or how it computes state changes every 
   checkpoint; keep that check in `appendLocked` if more actions start naming files, and extend `NamedFiles`.
 - A standby's name is part of its cosigning key, so `standby.Open` stores it and refuses to change it.
 
+## Fallback relay
+
+- `internal/relay` is the mailbox; `internal/bridge/relay.go` is everything members do with it: `deliver` decides
+  when a message goes to the relay (a refusal the bridge's own replica doesn't share, no answer, or not logged within
+  `RelayAfter`), `flushPending` resends it, and `ReadRelay` settles entries as logged, superseded or omitted.
+- The relay never touches state: the rules can't see it, so `disputed` and omissions are each bridge's findings, not
+  state fields. Keep it that way; an exit is what acts on them.
+- Don't relay a rate-limit refusal: a member over its rate would make an honest host look like a censor.
+
 ## Shared repositories
 
 - Every git command the bridge runs goes through `Bridge.git`: hooks off, no system or global config, no editor, an

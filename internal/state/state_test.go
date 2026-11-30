@@ -665,6 +665,9 @@ func TestPolicySet(t *testing.T) {
 		"a standby twice":       enc(map[string]any{"standbys": []Standby{one, one}}),
 		"five standbys": enc(map[string]any{"standbys": []Standby{standbyFor(t, "s1"), standbyFor(t, "s2"),
 			standbyFor(t, "s3"), standbyFor(t, "s4"), standbyFor(t, "s5")}}),
+		"a relay its vkey doesn't name": enc(map[string]any{"relay": Relay{Name: "relay-x", URL: "https://r.example",
+			VKey: one.VKey}}),
+		"a relay with no url": enc(map[string]any{"relay": Relay{Name: one.Name, VKey: one.VKey}}),
 	} {
 		mustFail(t, propose(founder, value), "a policy change with "+what)
 	}
@@ -697,9 +700,12 @@ func TestPolicySet(t *testing.T) {
 		w.st.Policy.MinOpen != 1 {
 		t.Fatalf("policy after the change: %+v", w.st.Policy)
 	}
-	// Dropping the list is a change too.
-	if err := propose(founder, `{"standbys":[]}`); err != nil {
-		t.Fatal(err)
+	// Dropping the list is a change too, and so is naming a relay or removing it with an empty object.
+	for _, v := range []string{`{"standbys":[]}`, enc(map[string]any{"relay": Relay{Name: one.Name,
+		URL: "https://relay.example", VKey: one.VKey}}), `{"relay":{}}`} {
+		if err := propose(founder, v); err != nil {
+			t.Fatalf("%s: %v", v, err)
+		}
 	}
 }
 

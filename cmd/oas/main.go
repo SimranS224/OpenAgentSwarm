@@ -31,6 +31,7 @@ import (
 	"github.com/earakely-scale/OpenAgentSwarm/internal/host"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/mcpserver"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/relay"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/standby"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/witness"
@@ -74,6 +75,8 @@ Run infrastructure:
                                         keep a full copy of swarms and cosign their checkpoints
   oas standby add --dir D <swarm-link>   start keeping a copy of a swarm
   oas standby info <standby-url>         what a standby says about itself
+  oas relay serve --dir D --name N [--listen :8093] [--drand-url U]
+                                        the fallback relay members post to when the host won't log a message
 `
 
 func main() {
@@ -93,6 +96,8 @@ func main() {
 		err = runRegistry(args)
 	case "standby":
 		err = runStandby(args)
+	case "relay":
+		err = runRelay(args)
 	case "create":
 		err = runCreate(args)
 	case "join":
@@ -264,6 +269,24 @@ func runStandby(args []string) error {
 		return nil
 	}
 	return fmt.Errorf("unknown standby command %q", sub)
+}
+
+func runRelay(args []string) error {
+	if len(args) == 0 || args[0] != "serve" {
+		return errors.New("usage: oas relay serve --dir D --name N [--listen :8093]")
+	}
+	fs := flag.NewFlagSet("relay serve", flag.ExitOnError)
+	dir := fs.String("dir", "oas-relay", "data folder")
+	name := fs.String("name", "", "relay name (fixed once set; part of the key it signs receipts with)")
+	listen := fs.String("listen", ":8093", "listen address")
+	drandURL := fs.String("drand-url", proto.DrandURL, "where to read the drand quicknet beacon")
+	fs.Parse(args[1:])
+	r, err := relay.Open(*dir, *name, *drandURL)
+	if err != nil {
+		return err
+	}
+	log.Printf("relay %s: vkey %s", r.Name(), r.VKey())
+	return http.ListenAndServe(*listen, r.Handler())
 }
 
 func runRegistry(args []string) error {
@@ -474,6 +497,7 @@ func runCreate(args []string) error {
 	minOpen := fs.Uint64("min-open-rounds", 0, "shortest a proposal stays open, in drand rounds (3 s each; default 1 h)")
 	maxOpen := fs.Uint64("max-open-rounds", 0, "longest a proposal stays open (default 48 h)")
 	standbyURLs := fs.String("standby", "", "standby host URLs, comma-separated, to name in the policy from the start")
+	relayURL := fs.String("relay", "", "the fallback relay's URL, to name in the policy from the start")
 	lease := fs.Uint64("lease-rounds", 0, "claim lease in rounds (default 30 min)")
 	var m memberFlags
 	m.bind(fs)
@@ -520,10 +544,18 @@ func runCreate(args []string) error {
 		}
 		standbys = append(standbys, sb)
 	}
+	var rp *state.Relay
+	if *relayURL != "" {
+		r, err := bridge.FetchRelayInfo(context.Background(), *relayURL)
+		if err != nil {
+			return fmt.Errorf("relay %s: %w", *relayURL, err)
+		}
+		rp = &r
+	}
 	g := state.Genesis{Kind: "swarm.genesis", Name: *name, Goal: *goal, Description: *desc, Tags: splitList(*tags),
 		License: *license, Terms: *terms, Rules: state.RulesVersion, Join: join, HostKey: hi.Key, Harness: m.harness,
 		Policy: state.Policy{Listed: !*unlisted, Voting: *voting, MinOpen: *minOpen, MaxOpen: *maxOpen, Lease: *lease,
-			Standbys: standbys},
+			Standbys: standbys, Relay: rp},
 		Profile: state.Profile{Description: "Founder of " + *name}}
 	msg, err := proto.NewMessage("", g, "")
 	if err != nil {

@@ -31,6 +31,10 @@ import (
 
 var hexDigestRe = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
+// faultRefuse, set only in a build with the faults tag, makes the host refuse an author's messages with a rules
+// error the rules don't make, to test that members catch a censoring host.
+var faultRefuse func(author string) bool
+
 // Config configures a host.
 type Config struct {
 	Dir          string
@@ -571,6 +575,10 @@ func (h *Host) a2a(w http.ResponseWriter, r *http.Request, s *Swarm) {
 		}
 		if !s.allow(meta.Key) {
 			fail(-32005, "rate limited")
+			return
+		}
+		if faultRefuse != nil && faultRefuse(meta.Author) {
+			fail(-32010, "the rules rejected this message")
 			return
 		}
 		index, id, err := s.append(p.Message)

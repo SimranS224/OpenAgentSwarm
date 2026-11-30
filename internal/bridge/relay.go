@@ -1,0 +1,398 @@
+package bridge
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/relay"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
+)
+
+// HostRefusal is a JSON-RPC error the host answered a message with.
+type HostRefusal struct {
+	Code    int
+	Message string
+}
+
+func (e *HostRefusal) Error() string { return "refused: " + e.Message }
+
+// rateLimited is the host's JSON-RPC code for an author over its rate. It isn't censorship, so it isn't relayed.
+const rateLimited = -32005
+
+// DefaultRelayAfter is how long the bridge waits for the host to log a message it acknowledged before relaying it.
+const DefaultRelayAfter = 60 * time.Second
+
+// pendingMsg is a signed message the host hasn't logged and the relay holds. It keeps the author's next chain
+// position, so nothing else is sent until it is logged or the rules can no longer take it.
+type pendingMsg struct {
+	m          proto.Message
+	id         string
+	relayIndex int64
+}
+
+// RelayedEntry is a relay entry this bridge has checked.
+type RelayedEntry struct {
+	Index    int64  `json:"index"`
+	ID       string `json:"id"`
+	Author   string `json:"author"`
+	Kind     string `json:"kind"`
+	Round    uint64 `json:"round"`
+	Proposal string `json:"proposal,omitempty"`
+	Status   string `json:"status"` // waiting, logged, omitted, or superseded (the rules can no longer take it)
+	Logged   int64  `json:"logged,omitempty"`
+	entry    relay.Entry
+	m        proto.Message
+}
+
+// Omission is a portable failure proof: the relay's signed receipt says it held a message from a drand round, and the
+// host's own log ticked at least RelayGrace rounds past it without the message. Anyone holding the log can check it.
+type Omission struct {
+	Relay     string      `json:"relay"`
+	Entry     relay.Entry `json:"entry"`
+	Author    string      `json:"author"`
+	Kind      string      `json:"kind"`
+	Round     uint64      `json:"round"`
+	TickIndex int64       `json:"tick_index"`
+	TickRound uint64      `json:"tick_round"`
+}
+
+type tickAt struct {
+	index int64
+	round uint64
+}
+
+// replicaRejects reports whether the rules, as this replica stands, would refuse m.
+func (b *Bridge) replicaRejects(m proto.Message) bool {
+	b.mu.Lock()
+	c, idx := b.st.Clone(), int64(len(b.raws))
+	b.mu.Unlock()
+	id, _, err := proto.ID(m)
+	if err != nil {
+		return true
+	}
+	_, err = c.ApplyTx(idx, id, m)
+	return err != nil
+}
+
+// deliver sends a signed message to the host and waits for it in the log. When the host refuses a message this
+// replica's rules accept, doesn't answer, or doesn't log it in time, the message goes to the relay instead.
+func (b *Bridge) deliver(ctx context.Context, m proto.Message) (Result, error) {
+	id, _, err := proto.ID(m)
+	if err != nil {
+		return Result{}, err
+	}
+	res, err := SendMessage(ctx, b.client, b.swarmURL(), m)
+	if err != nil {
+		var hr *HostRefusal
+		if errors.As(err, &hr) && (hr.Code == rateLimited || b.replicaRejects(m)) {
+			return Result{}, err
+		}
+		return b.toRelay(ctx, m, id, err)
+	}
+	wait := b.RelayAfter
+	if wait <= 0 {
+		wait = DefaultRelayAfter
+	}
+	deadline := time.Now().Add(wait)
+	for {
+		b.mu.Lock()
+		have := int64(len(b.raws))
+		ch := b.changed
+		b.mu.Unlock()
+		if have > res.Index {
+			break
+		}
+		if time.Now().After(deadline) {
+			return b.toRelay(ctx, m, id, fmt.Errorf("the host acknowledged entry %d but hasn't logged it in %s", res.Index,
+				wait))
+		}
+		go b.catchUp(ctx)
+		select {
+		case <-ch:
+		case <-time.After(2 * time.Second):
+		case <-ctx.Done():
+			return res, ctx.Err()
+		}
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.ids[res.Index] != res.ID {
+		b.alarm(fmt.Sprintf("the host put another entry at index %d than the one it acknowledged", res.Index))
+		return res, errors.New("log index mismatch")
+	}
+	return res, nil
+}
+
+// toRelay posts m to the policy's relay and keeps it pending, or returns cause when there is no relay.
+func (b *Bridge) toRelay(ctx context.Context, m proto.Message, id string, cause error) (Result, error) {
+	b.mu.Lock()
+	rp := b.st.Policy.Relay
+	b.mu.Unlock()
+	if rp == nil {
+		return Result{}, cause
+	}
+	e, err := b.postRelay(ctx, *rp, m, id)
+	if err != nil {
+		return Result{}, fmt.Errorf("%v; the relay didn't take it either: %w", cause, err)
+	}
+	b.mu.Lock()
+	b.pending = &pendingMsg{m: m, id: id, relayIndex: e.Index}
+	b.mu.Unlock()
+	b.log.Printf("relay: posted %s as entry %d: %v", id, e.Index, cause)
+	return Result{ID: id, Index: -1}, fmt.Errorf("the host didn't log this message (%v). It is on the relay as entry "+
+		"%d, where every member sees it, and your bridge keeps resending it to the host; nothing else can be sent "+
+		"until the host logs it", cause, e.Index)
+}
+
+func (b *Bridge) postRelay(ctx context.Context, rp state.Relay, m proto.Message, id string) (relay.Entry, error) {
+	body, _ := json.Marshal(map[string]any{"message": m})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimSuffix(rp.URL, "/")+"/relay/v1/"+
+		b.cfg.SwarmID+"/messages", bytes.NewReader(body))
+	if err != nil {
+		return relay.Entry{}, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := b.client.Do(req)
+	if err != nil {
+		return relay.Entry{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return relay.Entry{}, fmt.Errorf("%s %s", resp.Status, strings.TrimSpace(string(msg)))
+	}
+	var e relay.Entry
+	if err := json.NewDecoder(io.LimitReader(resp.Body, relay.MaxMessage+8192)).Decode(&e); err != nil {
+		return relay.Entry{}, err
+	}
+	rec, err := relay.OpenReceipt(e.Receipt, rp.VKey)
+	if err != nil || rec.ID != id || rec.Swarm != b.cfg.SwarmID {
+		return relay.Entry{}, errors.New("the relay's receipt doesn't verify")
+	}
+	return e, nil
+}
+
+// flushPending resends a pending message to the host. It returns nil once the message is logged, or once the rules
+// can no longer take it (the relay keeps the evidence either way), and an error while it still waits.
+func (b *Bridge) flushPending(ctx context.Context) error {
+	b.mu.Lock()
+	p := b.pending
+	b.mu.Unlock()
+	if p == nil {
+		return nil
+	}
+	b.catchUp(ctx)
+	b.mu.Lock()
+	_, logged := b.logged[p.id]
+	b.mu.Unlock()
+	if !logged && b.replicaRejects(p.m) {
+		b.mu.Lock()
+		b.pending = nil
+		b.mu.Unlock()
+		b.log.Printf("relay: dropping %s, which the rules can no longer take; relay entry %d keeps it", p.id,
+			p.relayIndex)
+		return nil
+	}
+	if !logged {
+		if _, err := SendMessage(ctx, b.client, b.swarmURL(), p.m); err == nil {
+			b.catchUp(ctx)
+			b.mu.Lock()
+			_, logged = b.logged[p.id]
+			b.mu.Unlock()
+		}
+	}
+	if logged {
+		b.mu.Lock()
+		b.pending = nil
+		b.mu.Unlock()
+		return nil
+	}
+	return fmt.Errorf("your previous message is still waiting for the host; it is on the relay as entry %d",
+		p.relayIndex)
+}
+
+// relayLoop reads the policy's relay and checks its entries against the log, and resends a pending message.
+func (b *Bridge) relayLoop(ctx context.Context) {
+	every := b.RelayEvery
+	if every <= 0 {
+		every = 10 * time.Second
+	}
+	for ctx.Err() == nil {
+		if b.sendMu.TryLock() {
+			b.flushPending(ctx)
+			b.sendMu.Unlock()
+		}
+		if err := b.ReadRelay(ctx); err != nil {
+			b.log.Printf("relay: %v", err)
+		}
+		b.waitOn(ctx, nil, every)
+	}
+}
+
+// ReadRelay fetches new relay entries, checks each one (the relay's receipt, the author's signature, the swarm), and
+// then checks every entry still waiting against the log.
+func (b *Bridge) ReadRelay(ctx context.Context) error {
+	b.mu.Lock()
+	rp := b.st.Policy.Relay
+	if rp != nil && b.relayName != rp.Name {
+		b.relayName, b.relayNext, b.relayed = rp.Name, 0, nil
+	}
+	from := b.relayNext
+	b.mu.Unlock()
+	if rp == nil {
+		return nil
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/relay/v1/%s/messages?from=%d",
+		strings.TrimSuffix(rp.URL, "/"), b.cfg.SwarmID, from), nil)
+	if err != nil {
+		return err
+	}
+	resp, err := b.client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("relay answered %s", resp.Status)
+	}
+	var entries []relay.Entry
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<20)).Decode(&entries); err != nil {
+		return err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, e := range entries {
+		if e.Index != b.relayNext {
+			return fmt.Errorf("relay served entry %d where %d was due", e.Index, b.relayNext)
+		}
+		rec, err := relay.OpenReceipt(e.Receipt, rp.VKey)
+		if err != nil || rec.Index != e.Index || rec.Swarm != b.cfg.SwarmID {
+			b.alarm(fmt.Sprintf("RELAY %s served entry %d with a receipt that doesn't verify", rp.Name, e.Index))
+			return errors.New("bad relay receipt")
+		}
+		var m proto.Message
+		if err := json.Unmarshal(e.Message, &m); err != nil {
+			return err
+		}
+		id, _, _ := proto.ID(m)
+		meta, err := proto.Verify(m)
+		if id != rec.ID || err != nil || meta.Swarm != b.cfg.SwarmID {
+			b.alarm(fmt.Sprintf("RELAY %s served entry %d whose message doesn't match its receipt", rp.Name, e.Index))
+			return errors.New("bad relay entry")
+		}
+		r := &RelayedEntry{Index: e.Index, ID: id, Author: meta.Author, Round: rec.Round, Status: "waiting", entry: e,
+			m: m}
+		if a, ok := m.Action(); ok {
+			r.Kind = a.Kind
+			var v struct {
+				Proposal string `json:"proposal"`
+			}
+			if a.Kind == "vote.cast" && a.Decode(&v) == nil {
+				r.Proposal = v.Proposal
+			}
+		}
+		b.relayed = append(b.relayed, r)
+		b.relayNext++
+	}
+	b.checkRelayedLocked(rp.Name)
+	return nil
+}
+
+// checkRelayedLocked settles each waiting relay entry: logged, superseded, or, once the log has ticked RelayGrace
+// rounds past its receipt without it, omitted, which is a failure proof. A vote the relay held before its proposal
+// closed, missing from the log, makes the proposal disputed. Call with b.mu held.
+func (b *Bridge) checkRelayedLocked(relayName string) {
+	for _, r := range b.relayed {
+		if r.Status == "logged" || r.Status == "superseded" {
+			continue
+		}
+		if idx, ok := b.logged[r.ID]; ok {
+			r.Status, r.Logged = "logged", idx
+			continue
+		}
+		if r.Proposal != "" {
+			if p := b.st.Proposals[r.Proposal]; p != nil && b.disputed[r.Proposal] == "" {
+				closed, ok := b.closedAt[r.Proposal]
+				inElectorate := false
+				for _, e := range p.Electorate {
+					inElectorate = inElectorate || e == r.Author
+				}
+				if ok && r.Round <= closed && inElectorate {
+					if b.disputed == nil {
+						b.disputed = map[string]string{}
+					}
+					b.disputed[r.Proposal] = fmt.Sprintf("closed at round %d without %s's vote, which relay %s held "+
+						"from round %d (relay entry %d)", closed, r.Author, relayName, r.Round, r.Index)
+					b.alarm(fmt.Sprintf("DISPUTED: proposal %s (%s) %s. Its result stands in this log only until "+
+						"members leave the host", r.Proposal, p.Status, b.disputed[r.Proposal]))
+				}
+			}
+		}
+		if r.Status == "omitted" {
+			continue
+		}
+		c, idx := b.st.Clone(), int64(len(b.raws))
+		if _, err := c.ApplyTx(idx, r.ID, r.m); err != nil && r.Proposal == "" {
+			r.Status = "superseded" // the author's chain moved on, or the action no longer applies
+			continue
+		}
+		for _, t := range b.tickRounds {
+			if t.round >= r.Round+state.RelayGrace {
+				r.Status = "omitted"
+				b.omissions = append(b.omissions, Omission{Relay: relayName, Entry: r.entry, Author: r.Author,
+					Kind: r.Kind, Round: r.Round, TickIndex: t.index, TickRound: t.round})
+				b.alarm(fmt.Sprintf("CENSORED: the host left out %s's %s, which relay %s has held since round %d "+
+					"(relay entry %d); the log ticked to round %d at entry %d without it", r.Author, r.Kind, relayName,
+					r.Round, r.Index, t.round, t.index))
+				break
+			}
+		}
+	}
+}
+
+// Omissions are the failure proofs this bridge holds against the host.
+func (b *Bridge) Omissions() []Omission {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]Omission(nil), b.omissions...)
+}
+
+// Disputed are the proposals that closed without a vote the relay held on time, with why.
+func (b *Bridge) Disputed() map[string]string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	out := map[string]string{}
+	for k, v := range b.disputed {
+		out[k] = v
+	}
+	return out
+}
+
+// FetchRelayInfo reads what a relay says about itself, for naming it in a policy.
+func FetchRelayInfo(ctx context.Context, url string) (state.Relay, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSuffix(url, "/")+"/relay/v1/info", nil)
+	if err != nil {
+		return state.Relay{}, err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return state.Relay{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return state.Relay{}, fmt.Errorf("relay info: %s", resp.Status)
+	}
+	var in struct{ Name, VKey string }
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&in); err != nil {
+		return state.Relay{}, err
+	}
+	return state.Relay{Name: in.Name, URL: strings.TrimSuffix(url, "/"), VKey: in.VKey}, nil
+}
