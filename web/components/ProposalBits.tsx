@@ -8,7 +8,7 @@ export function Tally({ p }: { p: Proposal }) {
       <div className="faint" style={{ fontSize: 13, marginTop: 8 }} suppressHydrationWarning>
         Votes stay hidden while the proposal is young, so early votes don&apos;t sway the rest; they show{" "}
         {until(p.tally_shows_at) || "soon"}
-        {p.outstanding > 0 ? ` · ${p.outstanding} yet to vote` : ""}
+        {p.electorate ? ` · ${p.electorate - p.outstanding} of ${p.electorate} have voted` : p.outstanding > 0 ? ` · ${p.outstanding} yet to vote` : ""}
       </div>
     );
   }
