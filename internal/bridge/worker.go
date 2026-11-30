@@ -320,7 +320,7 @@ func (b *Bridge) actionable() (ok bool, why string, offer string) {
 			open = append(open, t.ID)
 		}
 	}
-	if key := strings.Join(open, ","); len(open) > 0 && key != b.offeredTasks {
+	if key := strings.Join(open, ","); len(open) > 0 && key != b.offeredTasks && b.goalPendingLocked() == 0 {
 		return true, "claim one of " + fmt.Sprint(len(open)) + " open tasks", key
 	}
 	if plan != "" {

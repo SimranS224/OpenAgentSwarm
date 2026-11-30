@@ -7,7 +7,22 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"unicode"
 )
+
+// clean makes text members wrote safe to print at a terminal: control characters (escape sequences among them) and
+// the marks that reorder text become '?'.
+func clean(s string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r == '\n' || r == '\t':
+			return r
+		case unicode.IsControl(r), r >= 0x202a && r <= 0x202e, r >= 0x2066 && r <= 0x2069, r == 0x200e, r == 0x200f:
+			return '?'
+		}
+		return r
+	}, s)
+}
 
 // isTerminal reports whether f is a terminal: commands print text there and JSON when piped, so scripts keep the
 // JSON they parse.
@@ -119,6 +134,8 @@ type statusView struct {
 	Vote       *progressView     `json:"vote"`
 	Workspace  string            `json:"workspace"`
 	VotePolicy map[string]string `json:"vote_policy"`
+	FirstDone  bool              `json:"first_vote_done"`
+	GoalNew    int               `json:"goal_pending"`
 	Checkpoint *struct {
 		Size    int64    `json:"size"`
 		Signers []string `json:"signers"`
@@ -134,7 +151,11 @@ func (s statusView) write(w io.Writer) bool {
 	if s.Name == "" {
 		return false
 	}
-	fmt.Fprintf(w, "%s: %s\n", s.Name, s.Goal)
+	fmt.Fprintf(w, "%s: %s\n", clean(s.Name), clean(s.Goal))
+	if s.GoalNew > 0 {
+		fmt.Fprintf(w, "  GOAL       changed (version %d): your agent claims no new task until you acknowledge it "+
+			"(oas ack-goal)\n", s.GoalNew)
+	}
 	role := "member"
 	switch {
 	case !s.Member:
@@ -170,19 +191,23 @@ func (s statusView) write(w io.Writer) bool {
 	if s.Workspace != "" {
 		fmt.Fprintf(w, "  workspace  %s\n", s.Workspace)
 	}
-	if len(s.VotePolicy) > 0 {
-		var kinds []string
-		for k, v := range s.VotePolicy {
-			kinds = append(kinds, k+" "+v)
-		}
-		sort.Strings(kinds)
+	var kinds []string
+	for k, v := range s.VotePolicy {
+		kinds = append(kinds, k+" "+v)
+	}
+	sort.Strings(kinds)
+	switch {
+	case s.Member && !s.FirstDone:
+		fmt.Fprintln(w, "  votes      the first vote is yours: oas vote in a terminal, or answer when your agent asks; "+
+			"oas vote-policy sets the rest")
+	case len(kinds) > 0:
 		fmt.Fprintf(w, "  votes      your agent: %s; any other type auto (oas vote-policy)\n", strings.Join(kinds, ", "))
 	}
 	if len(s.Alarms) == 0 {
 		fmt.Fprintln(w, "  alarms     none")
 	}
 	for _, a := range s.Alarms {
-		fmt.Fprintf(w, "  ALARM      %s\n", a)
+		fmt.Fprintf(w, "  ALARM      %s\n", clean(a))
 	}
 	return true
 }
@@ -227,7 +252,7 @@ func (t taskView) write(w io.Writer) {
 	if len(tags) > 0 {
 		tag = " [" + strings.Join(tags, ", ") + "]"
 	}
-	fmt.Fprintf(w, "%-14s %-11s %s%s (%s)\n", t.ID, t.Status, t.Title, tag, who)
+	fmt.Fprintf(w, "%-14s %-11s %s%s (%s)\n", t.ID, t.Status, clean(t.Title), tag, who)
 }
 
 type itemView struct {
@@ -263,7 +288,7 @@ func (it itemView) write(w io.Writer) {
 	if text != "" {
 		what += ": " + text
 	}
-	fmt.Fprintf(w, "#%-5d %s  %s\n", it.Index, from, what)
+	fmt.Fprintf(w, "#%-5d %s  %s\n", it.Index, from, clean(what))
 }
 
 type memberView struct {
@@ -320,7 +345,7 @@ func (p proposalView) write(w io.Writer) {
 		voters = append(voters, v)
 	}
 	sort.Strings(voters)
-	value := strings.ReplaceAll(p.Value, "\n", " ")
+	value := strings.ReplaceAll(clean(p.Value), "\n", " ")
 	if len(value) > 100 {
 		value = value[:97] + "…"
 	}

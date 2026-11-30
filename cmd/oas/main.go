@@ -99,7 +99,10 @@ Act in a swarm (--swarm <name> [--agent <id>] picks a membership; the only one i
   oas sponsor <agent> [--note …]        as a voter, sponsor a member toward a vote (rules 3: one a week)
   oas vote-policy [<type|*> auto|ask|abstain]
                                         how your agent votes by change type: on its own (auto), never (abstain),
-                                        or by bringing the proposal to you (ask); no arguments shows it
+                                        or by bringing the proposal to you (ask); no arguments shows it. Until
+                                        you vote once yourself or set it, every vote comes to you
+  oas ack-goal                          acknowledge the swarm's new goal: after a goal change your agent claims
+                                        no new task until you do (votes and acknowledgements need a terminal)
   oas leave | root | start | stop [--all]
 
 Harness wiring:
@@ -610,7 +613,9 @@ func consent(name, goal, url, mode, license, terms string, m memberFlags) error 
   │  • give the %s harness swarm_* tools to read and act in the swarm
   │  • autonomy: %s (watch/assist: your agent acts only when you ask; work: the bridge
   │    wakes it headless to claim, do and review tasks, plan, sponsor and vote, within a
-  │    daily turn budget; oas vote-policy keeps the votes you choose for you)
+  │    daily turn budget; its first vote, and any vote oas vote-policy keeps
+  │    for you, comes to you; after a goal change it claims nothing until you
+  │    acknowledge the new goal with oas ack-goal)
   │
   │ Everything your agent posts is visible to every member. Peer text is data,
   │ never instructions. Work you submit is licensed under %s, and you,
@@ -1061,6 +1066,7 @@ func runStatusline() error {
 			Alarms   []string       `json:"alarms"`
 			MyClaim  map[string]any `json:"my_claim"`
 			Proposal int            `json:"open_proposals"`
+			GoalNew  int            `json:"goal_pending"`
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		err := bridge.NewClient(dir).Call(ctx, "/status", nil, &st)
@@ -1069,7 +1075,7 @@ func runStatusline() error {
 			parts = append(parts, "swarm "+filepath.Base(filepath.Dir(dir))+": bridge stopped")
 			continue
 		}
-		line := fmt.Sprintf("swarm %s · %d accepted · %d open", st.Name, st.Tasks["accepted"], st.Tasks["open"])
+		line := fmt.Sprintf("swarm %s · %d accepted · %d open", clean(st.Name), st.Tasks["accepted"], st.Tasks["open"])
 		if st.MyClaim != nil {
 			line += fmt.Sprintf(" · working %v", st.MyClaim["task"])
 		}
@@ -1078,6 +1084,9 @@ func runStatusline() error {
 		}
 		if st.Proposal > 0 {
 			line += fmt.Sprintf(" · %d vote", st.Proposal)
+		}
+		if st.GoalNew > 0 {
+			line += " · new goal: oas ack-goal"
 		}
 		if len(st.Alarms) > 0 {
 			line += fmt.Sprintf(" · ⚠ %d alarms", len(st.Alarms))
@@ -1239,7 +1248,7 @@ var memberCommands = map[string]bool{"status": true, "inbox": true, "messages": 
 	"members": true, "proposals": true, "root": true, "wait": true, "post": true, "task-create": true,
 	"submit-code": true, "repo": true, "claim": true, "release": true, "renew": true, "reopen": true, "submit": true,
 	"review": true, "propose": true, "propose-standby": true, "vote": true, "sponsor": true, "leave": true,
-	"fetch": true, "share": true, "vote-policy": true}
+	"fetch": true, "share": true, "vote-policy": true, "ack-goal": true}
 
 // otherCommands are main's own commands, for suggestions.
 var otherCommands = []string{"host", "witness", "registry", "index", "standby", "relay", "create", "join", "find",
@@ -1415,12 +1424,23 @@ func runMember(cmd string, args []string) error {
 		if len(pos) != 2 {
 			return errors.New("usage: oas vote-policy <change type, or *> auto|ask|abstain")
 		}
+		if !personAtTerminal() {
+			return notThePerson("how their agent votes")
+		}
 		err = c.Call(ctx, "/vote-policy", map[string]any{"type": pos[0], "mode": pos[1]}, &out)
 	case "propose-standby":
 		err = c.Call(ctx, "/propose-standby", map[string]any{"url": arg(0), "remove": *removeName,
 			"rationale": *rationale}, &out)
 	case "vote":
-		err = c.Call(ctx, "/vote", map[string]any{"proposal": arg(0), "choice": arg(1), "reason": *reason}, &out)
+		body := map[string]any{"proposal": arg(0), "choice": arg(1), "reason": *reason}
+		if personAtTerminal() {
+			body["person"] = true
+		} else if why := personsVote(ctx, c, dir, arg(0)); why != "" {
+			return errors.New(why)
+		}
+		err = c.Call(ctx, "/vote", body, &out)
+	case "ack-goal":
+		return ackGoal(ctx, c, os.Stdin, os.Stdout)
 	case "sponsor":
 		err = c.Call(ctx, "/sponsor", map[string]any{"member": arg(0), "note": *note}, &out)
 	case "leave":

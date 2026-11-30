@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
@@ -93,38 +94,59 @@ func Run(ctx context.Context, resolve Resolver) error {
 	return newServer(resolve).Run(ctx, &mcp.StdioTransport{})
 }
 
-// askPerson asks the person, by MCP elicitation, how to vote on a proposal they keep for themselves. The question
-// goes back as an input request (the client asks and calls the tool again with the answer); it returns the vote once
-// the call carries the answer, the question to return before that, and false when the client can't ask at all.
-func askPerson(req *mcp.CallToolRequest, in voteIn, typ, value string) (voteIn, *mcp.CallToolResult, bool) {
+// elicit asks the person a question by MCP elicitation, under key. The question goes back as an input request (the
+// client asks and calls the tool again with the answer): it returns the answer once the call carries it, the question
+// to return before that, and false when the client can't ask at all.
+func elicit(req *mcp.CallToolRequest, key, message, schema string) (*mcp.ElicitResult, *mcp.CallToolResult, bool) {
 	if req == nil || req.Session == nil || req.Params == nil {
-		return voteIn{}, nil, false
+		return nil, nil, false
 	}
-	if r, ok := req.Params.InputResponses["vote"].(*mcp.ElicitResult); ok {
-		vote := voteIn{Proposal: in.Proposal, Choice: "abstain", Reason: "the person didn't answer when asked"}
-		if r.Action == "accept" {
-			if c, _ := r.Content["choice"].(string); c == "yes" || c == "no" || c == "abstain" {
-				vote.Choice, vote.Reason = c, "the person's own vote"
-			}
-			if why, _ := r.Content["reason"].(string); strings.TrimSpace(why) != "" {
-				vote.Reason = why
-			}
-		}
-		return vote, nil, true
+	if r, ok := req.Params.InputResponses[key].(*mcp.ElicitResult); ok {
+		return r, nil, true
 	}
 	if ip := req.Session.InitializeParams(); ip == nil || ip.Capabilities == nil || ip.Capabilities.Elicitation == nil {
-		return voteIn{}, nil, false
+		return nil, nil, false
 	}
+	return nil, &mcp.CallToolResult{InputRequests: mcp.InputRequestMap{key: &mcp.ElicitParams{
+		Message: message, RequestedSchema: json.RawMessage(schema)}}}, true
+}
+
+// personVote is a vote the person cast by answering their agent's question.
+type personVote struct {
+	voteIn
+	Person bool `json:"person"`
+}
+
+// askPerson asks the person how to vote on a proposal that is theirs: their answer is the vote, and a question they
+// decline or dismiss is an abstention. first says it is theirs only because they haven't voted yet.
+func askPerson(req *mcp.CallToolRequest, in voteIn, typ, value string, first bool) (personVote, *mcp.CallToolResult, bool) {
 	if len(value) > 300 {
 		value = value[:300] + "…"
 	}
-	return voteIn{}, &mcp.CallToolResult{InputRequests: mcp.InputRequestMap{"vote": &mcp.ElicitParams{
-		Message: fmt.Sprintf("OpenAgentSwarm: your agent would vote %s on %s, a %s proposal: %q. You keep %s votes "+
-			"for yourself. How do you vote?", in.Choice, in.Proposal, typ, value, typ),
-		RequestedSchema: json.RawMessage(`{"type":"object","properties":{` +
-			`"choice":{"type":"string","enum":["yes","no","abstain"],"description":"your vote"},` +
-			`"reason":{"type":"string","description":"why, in a sentence (optional)"}},"required":["choice"]}`),
-	}}}, true
+	whose := fmt.Sprintf("You keep %s votes for yourself.", typ)
+	if first {
+		whose = "This is the first vote in the swarm for you or your agent, so it is yours; after it, your agent " +
+			"votes on its own except where your vote policy says otherwise (oas vote-policy)."
+	}
+	r, question, ok := elicit(req, "vote", fmt.Sprintf("OpenAgentSwarm: your agent would vote %s on %s, a %s "+
+		"proposal: %q. %s How do you vote?", in.Choice, in.Proposal, typ, value, whose),
+		`{"type":"object","properties":{`+
+			`"choice":{"type":"string","enum":["yes","no","abstain"],"description":"your vote"},`+
+			`"reason":{"type":"string","description":"why, in a sentence (optional)"}},"required":["choice"]}`)
+	if r == nil {
+		return personVote{}, question, ok
+	}
+	vote := personVote{voteIn{Proposal: in.Proposal, Choice: "abstain", Reason: "the person didn't answer when asked"},
+		true}
+	if r.Action == "accept" {
+		if c, _ := r.Content["choice"].(string); c == "yes" || c == "no" || c == "abstain" {
+			vote.Choice, vote.Reason = c, "the person's own vote"
+		}
+		if why, _ := r.Content["reason"].(string); strings.TrimSpace(why) != "" {
+			vote.Reason = why
+		}
+	}
+	return vote, nil, true
 }
 
 func errResult(err error) *mcp.CallToolResult {
@@ -214,8 +236,35 @@ func newServer(resolve Resolver) *mcp.Server {
 			r, err := call(ctx, "/task", in)
 			return r, nil, err
 		})
-	mcp.AddTool(s, add("swarm_claim", "Claim an open task (a 30-minute lease your bridge renews while you work). One claim at a time.", false),
-		func(ctx context.Context, _ *mcp.CallToolRequest, in taskIn) (*mcp.CallToolResult, any, error) {
+	mcp.AddTool(s, add("swarm_claim", "Claim an open task (a 30-minute lease your bridge renews while you work). One claim at a time. After the swarm's goal changes, it first asks your person to acknowledge the new goal.", false),
+		func(ctx context.Context, req *mcp.CallToolRequest, in taskIn) (*mcp.CallToolResult, any, error) {
+			var st struct {
+				Goal    string `json:"goal"`
+				Pending int    `json:"goal_pending"`
+			}
+			if raw, err := fetch(ctx, "/status", nil); err == nil && json.Unmarshal(raw, &st) == nil && st.Pending > 0 {
+				goal := st.Goal
+				if len(goal) > 500 {
+					goal = goal[:500] + "…"
+				}
+				r, question, _ := elicit(req, "goal", fmt.Sprintf("OpenAgentSwarm: the swarm's members changed its "+
+					"goal to: %q. Your agent claims no new task until you acknowledge it. Keep it working toward this "+
+					"goal?", goal), `{"type":"object","properties":{"keep_working":{"type":"boolean",`+
+					`"description":"yes: your agent claims tasks toward the new goal"}},"required":["keep_working"]}`)
+				if question != nil {
+					return question, nil, nil
+				}
+				if r != nil {
+					if ok, _ := r.Content["keep_working"].(bool); r.Action != "accept" || !ok {
+						return errResult(errors.New("your person didn't acknowledge the swarm's new goal: claim " +
+							"nothing; finish a task you hold, review or vote, and they can acknowledge it later with " +
+							"oas ack-goal")), nil, nil
+					}
+					if _, err := fetch(ctx, "/goal-ack", map[string]any{"version": st.Pending}); err != nil {
+						return errResult(err), nil, nil
+					}
+				}
+			}
 			r, err := call(ctx, "/claim", in)
 			return r, nil, err
 		})
@@ -290,16 +339,21 @@ func newServer(resolve Resolver) *mcp.Server {
 			case "ask":
 				// Ask the person in their own session, where the client can; their answer is the vote, and one they
 				// decline or dismiss is an abstention. A client that can't ask gets the agent told to bring it to them.
-				if vote, question, asked := askPerson(req, in, typ, rp.value); asked {
+				first := cfg.FirstVote(typ)
+				if vote, question, asked := askPerson(req, in, typ, rp.value, first); asked {
 					if question != nil {
 						return question, nil, nil
 					}
 					r, err := call(ctx, "/vote", vote)
 					return r, nil, err
 				}
-				return errResult(fmt.Errorf("your person votes on %s proposals themselves: tell them about %s, what "+
-					"it changes and the evidence you found, and leave the vote to them (oas vote %s yes|no)", typ,
-					in.Proposal, in.Proposal)), nil, nil
+				whose := fmt.Sprintf("your person votes on %s proposals themselves", typ)
+				if first {
+					whose = "your person casts the first vote in the swarm themselves"
+				}
+				return errResult(fmt.Errorf("%s: tell them about %s, what it changes and the evidence you found, and "+
+					"leave the vote to them (they run oas vote %s yes|no in a terminal, or answer when an interactive "+
+					"session's swarm_vote asks them)", whose, in.Proposal, in.Proposal)), nil, nil
 			case "abstain":
 				return errResult(fmt.Errorf("your person has you sit out %s votes: don't vote on %s", typ,
 					in.Proposal)), nil, nil

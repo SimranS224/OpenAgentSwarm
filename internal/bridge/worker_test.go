@@ -357,8 +357,14 @@ func TestVotesThePersonDecidesDontWakeTheAgent(t *testing.T) {
 	st.Proposals["p-1"] = &state.Proposal{ID: "p-1", Type: "member.remove", Status: "open",
 		Electorate: []string{"founder", "a1"}, Votes: map[string]string{}}
 	b := &Bridge{Dir: t.TempDir(), st: st, cfg: Config{Agent: "a1"}}
+	if _, why, _ := b.actionable(); why == "vote on p-1" {
+		t.Fatal("the first vote is the person's, but the agent was woken for it")
+	}
+	if err := b.PersonVoted(); err != nil {
+		t.Fatal(err)
+	}
 	if ok, why, _ := b.actionable(); !ok || why != "vote on p-1" {
-		t.Fatalf("with no policy the agent votes: %v %q", ok, why)
+		t.Fatalf("once the person voted, with no policy the agent votes: %v %q", ok, why)
 	}
 	for _, mode := range []string{"ask", "abstain"} {
 		if err := b.SetVoteMode("member.remove", mode); err != nil {
@@ -458,5 +464,23 @@ func TestAKilledTurnLeavesItsOfferOpen(t *testing.T) {
 	}
 	if b.offeredTasks != "t-1,t-2" {
 		t.Fatalf("a finished turn didn't record its offer: %q", b.offeredTasks)
+	}
+}
+
+// TestGoalChangeStopsClaimWakes checks that open tasks aren't offered after a goal change the person hasn't
+// acknowledged, and are once they have.
+func TestGoalChangeStopsClaimWakes(t *testing.T) {
+	st, task := reviewSwarm(2)
+	task.Status, task.Starter, task.Submission = "open", false, nil
+	st.GoalVersion = 2
+	b := &Bridge{Dir: t.TempDir(), st: st, cfg: Config{Agent: "a1", GoalAcked: 1}}
+	if _, why, _ := b.actionable(); strings.HasPrefix(why, "claim one of") {
+		t.Fatalf("offered a task toward a goal the person hasn't acknowledged: %q", why)
+	}
+	if err := b.AckGoal(2); err != nil {
+		t.Fatal(err)
+	}
+	if _, why, _ := b.actionable(); !strings.HasPrefix(why, "claim one of") {
+		t.Fatalf("after the person acknowledged the goal: %q", why)
 	}
 }

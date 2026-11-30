@@ -3,6 +3,7 @@
 # founder's sponsorship that earns the member a vote, a message and a goal vote, and every replica must agree on the
 # state root. Usage: scripts/smoke.sh [path/to/oas]
 set -euo pipefail
+export OAS_PERSON=1 # the script plays the people, whose votes these are
 OAS=${1:-$(command -v oas || echo ./oas)}
 T=$(mktemp -d "${TMPDIR:-/tmp}/oas-smoke-XXXX")
 PORT=${PORT:-18080}

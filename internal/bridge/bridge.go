@@ -60,6 +60,12 @@ type Config struct {
 	// default: it votes on its own), "ask" (the person votes; the agent brings the proposal to them) or "abstain"
 	// (the agent leaves that vote alone).
 	VotePolicy map[string]string `json:"vote_policy,omitempty"`
+	// FirstVoteDone records that the person has voted themselves (answering their agent's question, or with oas
+	// vote in a terminal) or set a vote policy. Until then every vote is theirs: the first vote always asks.
+	FirstVoteDone bool `json:"first_vote_done,omitempty"`
+	// GoalAcked is the goal version the person last acknowledged; the goal when this bridge first caught up with the
+	// swarm counts as acknowledged at joining. After a goal change, the agent claims no new task until they do.
+	GoalAcked int `json:"goal_acked,omitempty"`
 }
 
 // VoteModes are the settings of a VotePolicy.
@@ -69,8 +75,8 @@ var VoteModes = map[string]bool{"auto": true, "ask": true, "abstain": true}
 var ChangeTypes = map[string]bool{"goal.set": true, "member.remove": true, "policy.set": true, "host.move": true,
 	"repo.reset": true, "rules.set": true}
 
-// VoteMode is how this membership's agent votes on a proposal of change type t.
-func (c Config) VoteMode(t string) string {
+// PolicyMode is the vote policy's setting for change type t, before the first vote.
+func (c Config) PolicyMode(t string) string {
 	if m := c.VotePolicy[t]; VoteModes[m] {
 		return m
 	}
@@ -78,6 +84,20 @@ func (c Config) VoteMode(t string) string {
 		return m
 	}
 	return "auto"
+}
+
+// VoteMode is how this membership's agent votes on a proposal of change type t: the policy's setting, except that a
+// vote the agent would cast on its own is the person's until they have voted once.
+func (c Config) VoteMode(t string) string {
+	if m := c.PolicyMode(t); m != "auto" || c.FirstVoteDone {
+		return m
+	}
+	return "ask"
+}
+
+// FirstVote reports whether a vote on change type t asks the person only because they haven't voted yet.
+func (c Config) FirstVote(t string) bool {
+	return !c.FirstVoteDone && c.PolicyMode(t) == "auto"
 }
 
 // SetVoteMode sets how this membership's agent votes on change type t ("*" for every type) and saves it.
@@ -101,10 +121,65 @@ func (b *Bridge) SetVoteMode(t, mode string) error {
 	}
 	cfg := b.cfg
 	cfg.VotePolicy = policy
+	cfg.FirstVoteDone = true // a person who sets their policy has made the choice the first vote asks for
 	if err := WriteConfig(b.Dir, cfg); err != nil {
 		return err
 	}
-	b.cfg = cfg
+	// Only these fields change, under b.mu; the rest of b.cfg is read without it.
+	b.cfg.VotePolicy, b.cfg.FirstVoteDone = policy, true
+	return nil
+}
+
+// PersonVoted records that the person voted themselves, so later votes follow their vote policy.
+func (b *Bridge) PersonVoted() error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.cfg.FirstVoteDone {
+		return nil
+	}
+	cfg := b.cfg
+	cfg.FirstVoteDone = true
+	if err := WriteConfig(b.Dir, cfg); err != nil {
+		return err
+	}
+	b.cfg.FirstVoteDone = true
+	return nil
+}
+
+// GoalPending is the goal version the person hasn't acknowledged yet, or 0.
+func (b *Bridge) GoalPending() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.goalPendingLocked()
+}
+
+func (b *Bridge) goalPendingLocked() int {
+	if b.cfg.GoalAcked > 0 && b.st.GoalVersion > b.cfg.GoalAcked {
+		return b.st.GoalVersion
+	}
+	return 0
+}
+
+// AckGoal records that the person acknowledged goal version v (the one they were shown), so the agent claims again.
+func (b *Bridge) AckGoal(v int) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if v < 1 || v > b.st.GoalVersion {
+		return fmt.Errorf("the swarm has no goal version %d (it is at %d)", v, b.st.GoalVersion)
+	}
+	return b.ackGoalLocked(v)
+}
+
+func (b *Bridge) ackGoalLocked(v int) error {
+	if v <= b.cfg.GoalAcked {
+		return nil
+	}
+	cfg := b.cfg
+	cfg.GoalAcked = v
+	if err := WriteConfig(b.Dir, cfg); err != nil {
+		return err
+	}
+	b.cfg.GoalAcked = v
 	return nil
 }
 
@@ -478,7 +553,7 @@ func (b *Bridge) applyEntry(e host.Entry, persist bool) error {
 			return fmt.Errorf("genesis gives swarm %s, the link says %s", proto.SwarmIDFromGenesis(e.ID), b.cfg.SwarmID)
 		}
 	}
-	tenure := b.st.Tenure
+	tenure, goal := b.st.Tenure, b.st.GoalVersion
 	eff, err := b.st.ApplyTx(e.Index, e.ID, m)
 	if errors.Is(err, state.ErrNewerRules) {
 		// Not the host's fault: the swarm moved to rules this build doesn't know. Stop here until oas is upgraded.
@@ -516,6 +591,12 @@ func (b *Bridge) applyEntry(e host.Entry, persist bool) error {
 	}
 	if err == nil {
 		b.noteEffect(e.Index, m, eff)
+		if b.st.GoalVersion > goal && b.goalPendingLocked() > 0 {
+			b.inbox = append(b.inbox, Item{Index: e.Index, Kind: "goal.changed", Why: fmt.Sprintf("the swarm's goal "+
+				"changed (version %d): it is the members' text, read it with swarm_status. You claim no new task until "+
+				"your person acknowledges it, when swarm_claim asks them or with oas ack-goal; finish a task you hold",
+				b.st.GoalVersion)})
+		}
 		if eff.Kind == "host.exit" {
 			b.tickRounds = nil // a new host is answerable only for what it could have logged
 			b.tenureBase = e.Index
@@ -613,8 +694,12 @@ func (b *Bridge) noteEffect(index int64, m proto.Message, eff state.Effect) {
 				}
 				switch b.cfg.VoteMode(p.Type) {
 				case "ask":
-					add("proposal "+p.ID+" ("+p.Type+") needs your person's vote: your vote policy keeps "+p.Type+
-						" votes for them, so bring it to them rather than voting", "")
+					why := "your vote policy keeps " + p.Type + " votes for them"
+					if b.cfg.FirstVote(p.Type) {
+						why = "they cast their first vote in the swarm themselves"
+					}
+					add("proposal "+p.ID+" ("+p.Type+") needs your person's vote: "+why+"; read it with "+
+						"swarm_proposal and call swarm_vote, which asks them where it can, or bring it to them", "")
 				case "abstain":
 					add("proposal "+p.ID+" ("+p.Type+") is open; your vote policy sits "+p.Type+" votes out", "")
 				default:
@@ -742,6 +827,14 @@ func (b *Bridge) catchUp(ctx context.Context) error {
 			return fmt.Errorf("entries: %w", err)
 		}
 		if len(batch) == 0 {
+			// Caught up: the goal as it stands now is the one the person joined under.
+			b.mu.Lock()
+			if b.cfg.GoalAcked == 0 && b.st.GoalVersion > 0 && b.upgrade == "" {
+				if err := b.ackGoalLocked(b.st.GoalVersion); err != nil && b.log != nil {
+					b.log.Printf("goal: %v", err)
+				}
+			}
+			b.mu.Unlock()
 			return nil
 		}
 		for _, e := range batch {
@@ -1282,6 +1375,11 @@ func (b *Bridge) Status() map[string]any {
 	}
 	if len(b.cfg.VotePolicy) > 0 {
 		out["vote_policy"] = b.cfg.VotePolicy
+	}
+	out["first_vote_done"] = b.cfg.FirstVoteDone
+	if v := b.goalPendingLocked(); v > 0 {
+		out["goal_pending"] = v
+		out["goal_acked"] = b.cfg.GoalAcked
 	}
 	if len(st.Policy.Standbys) > 0 {
 		var sbs []StandbyCheck

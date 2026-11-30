@@ -7,6 +7,7 @@
 # ssh-agent, python3 and internet access to the drand API.
 # Usage: scripts/witness-interop.sh [path/to/oas]
 set -euo pipefail
+export OAS_PERSON=1 # the script plays the people, whose votes these are
 OAS=${1:-$(command -v oas || echo ./oas)}
 T=$(mktemp -d "${TMPDIR:-/tmp}/oas-wi-XXXX")
 PORT=${PORT:-18180}

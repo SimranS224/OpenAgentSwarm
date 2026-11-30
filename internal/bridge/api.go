@@ -140,6 +140,12 @@ func (b *Bridge) api() http.Handler {
 				fail(w, fmt.Errorf("no task %s", in.Task))
 				return
 			}
+			if v := b.GoalPending(); kind == "claim" && v > 0 {
+				fail(w, fmt.Errorf("the swarm's goal changed (version %d, swarm_status shows it), and your person "+
+					"acknowledges a new goal before you claim work toward it: tell them, and they run oas ack-goal "+
+					"(swarm_claim asks them itself where it can). Finishing a task you already hold is fine", v))
+				return
+			}
 			send(w, r, map[string]any{"oas": "task." + kind, "task": in.Task}, "", nil, t.Thread)
 		})
 	}
@@ -260,6 +266,9 @@ func (b *Bridge) api() http.Handler {
 			Proposal string `json:"proposal"`
 			Choice   string `json:"choice"`
 			Reason   string `json:"reason"`
+			// Person says the person cast this vote themselves: their answer to the agent's question, or oas vote
+			// in a terminal. It ends the first-vote rule; nothing else trusts it.
+			Person bool `json:"person"`
 		}
 		if err := decode(r, &in); err != nil {
 			fail(w, err)
@@ -271,7 +280,27 @@ func (b *Bridge) api() http.Handler {
 				thread = p.Thread
 			}
 		}
+		if in.Person && in.Choice != "abstain" {
+			if err := b.PersonVoted(); err != nil {
+				fail(w, err)
+				return
+			}
+		}
 		send(w, r, map[string]any{"oas": "vote.cast", "proposal": in.Proposal, "choice": in.Choice}, in.Reason, nil, thread)
+	})
+	mux.HandleFunc("POST /goal-ack", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Version int `json:"version"`
+		}
+		if err := decode(r, &in); err != nil {
+			fail(w, err)
+			return
+		}
+		if err := b.AckGoal(in.Version); err != nil {
+			fail(w, err)
+			return
+		}
+		j(w, map[string]any{"goal_acked": in.Version, "goal_pending": b.GoalPending()})
 	})
 	mux.HandleFunc("POST /sponsor", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {

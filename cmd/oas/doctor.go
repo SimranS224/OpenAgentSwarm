@@ -32,6 +32,7 @@ type doctorStatus struct {
 	Alarms     []string `json:"alarms"`
 	Rules      int      `json:"rules"`
 	Supported  int      `json:"rules_supported"`
+	GoalNew    int      `json:"goal_pending"`
 	Checkpoint *struct {
 		Size    int64    `json:"size"`
 		Signers []string `json:"signers"`
@@ -139,6 +140,10 @@ func doctor(dir string) []check {
 	if st.Supported > 0 && st.Rules > st.Supported {
 		cs = append(cs, check{"rules", "fail", fmt.Sprintf("the swarm runs rules %d, this oas applies up to %d",
 			st.Rules, st.Supported), "upgrade oas"})
+	}
+	if st.GoalNew > 0 {
+		cs = append(cs, check{"goal", "warn", fmt.Sprintf("the goal changed (version %d) and you haven't "+
+			"acknowledged it: your agent claims no new task", st.GoalNew), "oas ack-goal"})
 	}
 	switch {
 	case st.Checkpoint == nil:
