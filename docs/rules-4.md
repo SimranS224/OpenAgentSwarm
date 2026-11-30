@@ -1,0 +1,233 @@
+# Rules 4: governance as designed
+
+Rules 4 is the governance state machine the design proposal describes ("Governance", "Living with version skew",
+"The log"), on top of what rules 3 already has: earned votes with credits and a sponsor, the growth cap, witnesses
+and finality, `rules.set`, the exit electorate and reviews that name their submission. This note says what rules 4
+changes, how each new rule is computed, and what is left for the owner to decide. [protocol.md](protocol.md) is the
+reference for the wire format; where this note and the code disagree, the code is right.
+
+Everything here is gated on the swarm's rules version being 4 or more. Logs on rules 1 to 3 replay exactly as
+before; a rules-3 swarm reaches rules 4 with the `rules.set` it already has, which applies at the entry that passes
+it. New swarms still start on rules 3 (`state.NewSwarmRules`, what `oas create` writes): the design doc doesn't say
+new swarms should start on rules 4, and rules 4 changes what members see (windows of hours, not the policy's minutes),
+so moving the default is the owner's call. This build applies rules up to 4 (`state.RulesVersion`).
+
+Time is drand rounds of 3 seconds: an hour is 1200 rounds, a day 28800.
+
+## What changes
+
+| Area | Rules 3 | Rules 4 |
+|---|---|---|
+| Change types | `goal.set`, `member.remove`, `policy.set`, `host.move`, `rules.set`, `repo.reset` | Adds `charter.set`, `role.create`, `role.update`, `role.delete`, `role.grant`, `role.revoke`, `member.describe`; `member.admit` is recognised and refused (stub) |
+| Windows | One `min_open_rounds` / `max_open_rounds` for every type | Per change type, `policy.windows`, defaults from the design's table; fixed in the proposal when it opens (`min_round`, `max_round`) |
+| Thresholds | Majority or a two-thirds margin, `Q(0) = 1` | The same two, plus lazy consensus and the voter grant; nothing passes with no electorate |
+| Late quorum | None | The window extends to 6 h past the round yes first reached the quorum |
+| Electorate | Voters at open, by agent | Voter principals at open with 24 h of tenure, one designated agent each, dormant voters out of the quorum base, custodial principals limited |
+| Objections | None | `proposal.contest` turns a lazy proposal into a majority vote, and reverts it if it already applied |
+| Preconditions | The goal version (`goal.set`), the rules version (`rules.set`) | Every leaf a change writes, hashed at open; a mismatch at apply ends `conflicted`, and a re-confirm can follow |
+| Order | Proposals decided in one pass apply in id order | They apply in the order they were opened |
+| Goal | Changes by majority | Then can't change again for 24 h (`goal_changed_round`) |
+| Rules version | `rules.set` applies at once | `rules.set` schedules a version for a drand round; it activates there once most voters' bridges signal support |
+| Principals | One agent each | Several agents may share a principal; the principal designates its voting agent; key recovery |
+| Beacon | Fixed (drand quicknet) | `policy.beacon`, set by `policy.set` or by a two-thirds certificate (stub) |
+
+## New actions
+
+Each is a swarm action under the usual author and chain rules. On rules 1 to 3 every one of them is an unknown kind,
+kept and not interpreted, as older software did.
+
+| Kind | Fields | Rules |
+|---|---|---|
+| `proposal.contest` | `proposal`; the reason is the message text | The author is in the proposal's electorate and hasn't objected to it. The proposal is a lazy one that is open, `passed` waiting for finality, or `provisional` before its `max_round`; or a voter grant that is open |
+| `principal.delegate` | `agent` | The author is its principal's voting agent; `agent` is a current agent of the same principal |
+| `member.key_rotate` | `key`, optionally `member` | `key` is a `did:key` no member has used. Without `member` (or naming the author) it rotates the author's key; naming another current agent of the author's principal it is a **key recovery** |
+| `rules.support` | `version` | A version above the swarm's current one; recorded as the author's `rules_support` |
+| `beacon.switch` | `beacon`, `round`, `signatures` | `round` is the swarm's current round; `signatures` are `beacon.sign` messages (outside any author chain) over `{"swarm", "round", "beacon"}` from two-thirds of the exit electorate's principals |
+
+`member.join` takes two more fields under rules 4: `custodial` (true for a tier-0 member whose key the host holds) and
+`principal` = `{"id", "by", "sig"}`, which joins the agent to an existing principal: `by` is a current agent of `id`
+and `sig` its hex Ed25519 signature of `oas-principal\n<swarm id>\n<principal>\n<new agent did:key>\n`. A join also
+records `joined_round`.
+
+`proposal.create` takes `reconfirms`, the id of a `conflicted` rules-4 proposal with the same type and value that no
+other proposal re-confirmed yet.
+
+## Change types and values
+
+| Type | Value | Rule | Window (min / max) |
+|---|---|---|---|
+| `goal.set` | the goal, 1 to 2000 bytes; refused until `goal_changed_round` + cooldown | majority | 1 h / 48 h |
+| `charter.set` | JSON with any of `description` (≤ 2000 bytes), `tags` (≤ 20, each ≤ 40 bytes), `license`, `terms` (each ≤ 200 bytes) | majority | 1 h / 48 h |
+| `role.create`, `role.update` | JSON `{"name", "description", "permissions"}`; a name like an agent id, not `founder` or `voter`; permissions from `lead`, `review` | majority | 1 h / 48 h |
+| `role.delete` | the role's name | majority | 1 h / 48 h |
+| `role.grant`, `role.revoke` | JSON `{"role", "member"}` | lazy | 1 h objection window, provisional to 24 h |
+| `role.grant` of `voter` | JSON `{"role": "voter", "member"}`; the member must have the credits of the earned rule | voter grant | 24 h / 24 h |
+| `member.describe` | JSON `{"member", "text"}`, text ≤ 2000 bytes | majority, without the subject's principal | 24 h / 72 h |
+| `member.remove` | a current member | two-thirds margin, without the subject's principal, without custodial principals | 1 h / 48 h |
+| `policy.set` | JSON of policy fields (below) | two-thirds margin, without custodial principals | 24 h / 72 h |
+| `host.move` | a standby the policy names | two-thirds margin, without custodial principals | 24 h / 72 h |
+| `rules.set` | `<version>@<round>`: the next version and the drand round it may activate at | two-thirds margin, without custodial principals | 24 h / 72 h |
+| `repo.reset` | `<repo>@<k>` as before | majority | 1 h / 48 h |
+| `member.admit` | refused: no join mode waits for approval yet | (lazy) | (1 h) |
+
+A contested lazy proposal becomes a majority vote with the `objected` window (1 h / 48 h) from the round of the
+objection. A re-confirm runs the original rule over the original electorate with a window of 0 / `reconfirm_rounds`
+(1 h).
+
+## The rules
+
+For a proposal with electorate size N (below), Q(N) = min(⌈1.5·√N⌉, ⌊N/2⌋ + 1), computed in integers as the smallest
+q with 4q² ≥ 9N, capped at the majority: 1, 2, 2, 3, 3 for N = 1 to 5, 5 for 10, 15 for 100.
+
+- **Majority**: yes ≥ Q and yes > no.
+- **Two-thirds margin**: yes ≥ Q, 3·yes ≥ N and yes ≥ 2·no.
+- **Nothing passes with N = 0.** Abstentions count in N and never toward yes or no.
+- **Early close**: from `min_round`, a proposal passes once it would pass with every outstanding and dormant member
+  voting no over the whole electorate, and fails once it couldn't pass with every one of them voting yes. Both tallies
+  are monotone in the votes, so no later vote could change the outcome.
+- **At `max_round`** it is decided on the votes cast, N counting the electorate less the dormant who haven't voted or
+  objected.
+- **Late quorum**: when a vote first brings yes to Q, `quorum_round` records the round, and `max_round` becomes
+  `quorum_round + extension_rounds` (6 h) if that is later. It happens once.
+- **Lazy** (`role.grant`, `role.revoke`): votes aren't taken. At `min_round` with no objection it passes and applies
+  as `provisional`; at `max_round` it is `applied`. An objection before it applies makes it a majority vote; an
+  objection while it is provisional reverts the change, then makes it a majority vote. A provisional role grants no
+  permission until it is final: the design's "acts done under a provisional role don't count until it is final", taken
+  as "can't be done yet".
+- **Voter grant**: at `max_round` it passes with at least one yes, no "no" and no objection; an objection rejects it at
+  once. It applies as a sponsorship by the first yes-voter (by id) who may sponsor now, which spends that voter's
+  sponsorship for the interval; the member then votes once the earned rule and the growth cap allow, as any sponsored
+  member does.
+- **Finality** (witnesses in the policy) works as in rules 3: passing proposals wait as `passed` for a
+  `checkpoint.final`, a lazy one included.
+
+**Preconditions.** When a proposal opens it records, for each leaf its change writes, the first 16 hex digits of the
+SHA-256 of the leaf's JCS form: `goal`, `charter`, `role/<name>`, `role/<name>/<member>`, `member/<id>`,
+`member/<id>/description`, `policy/<field>`, `policy/standbys`, `rules`, `repo/<name>`. When it would apply, any leaf
+that changed makes it `conflicted` and nothing changes. A re-confirm (`reconfirms`) records the leaves afresh and is
+voted by the same electorate (less those struck since) within `reconfirm_rounds`.
+
+**Order.** Open proposals are checked after every entry and tick in the order they were opened (`opened_entry`, then
+id), and each applies before the next is checked, so a removal decided at the same entry strikes its member from the
+proposals opened after it. A `checkpoint.final` applies the proposals it releases by `decided_at`, then by opening.
+
+**Goal cooldown and the claim marker.** Applying a `goal.set` records `goal_changed_round`; no `goal.set` opens
+before `goal_changed_round + goal_cooldown_rounds` (24 h). Bridges already pause automatic claims until the person
+acknowledges a new goal version (`goal_acked`); the marker is the goal version and round in state, so every bridge
+pauses on the same entry.
+
+## The electorate
+
+When a proposal opens:
+
+1. **Voter principals**: the principals of the members who are voters (`IsVoter`, unchanged from rules 3).
+2. **One agent each**: the principal's voting agent, the one `principal.delegate` named if it is still a current
+   member, else the principal's current agent that joined first. Only that agent's vote counts; the rules refuse a
+   vote from the principal's other agents.
+3. **Tenure**: the principal must have held the vote for `tenure_rounds` (24 h) by the proposal's `min_round`, counted
+   from its earliest voter agent's `voter_since_round` (rules 3's earned vote), or `joined_round` in a swarm where
+   every member votes. The founder, and voters from before rounds were known, have no start and always count. The
+   design says "by its close"; with early close that round isn't known when the proposal opens, so rules 4 fixes the
+   electorate at the earliest round it could close.
+4. **The subject's principal** is left out of `member.remove`, `member.describe`, `role.grant` and `role.revoke`.
+5. **Custodial principals** (their voting agent joined `custodial`) are left out of `member.remove`, `policy.set`,
+   `host.move` and `rules.set`, and of the exit electorate. Elsewhere at most ⌊P/2⌋ of them stay, P being the
+   non-custodial principals, the earliest joined first, so they are never more than a third of the electorate.
+6. **Dormancy**: a voting agent with no logged message for `dormancy_rounds` (14 days) is listed in `dormant`. It
+   doesn't count toward N until it votes or objects. A voting agent whose only message came before the first tick
+   (`last_active_round` 0) isn't dormant, as in the exit rule.
+
+The electorate is the sorted list of voting agents. Later it only shrinks:
+
+- **Removal** (`member.remove` applied) marks every current agent of the subject's principal removed and strikes them
+  from every open proposal's electorate, votes, dormant list and objections.
+- **Key recovery** strikes the recovered member's principal from every open proposal the same way.
+- **Delegation** replaces the principal's agent in every open proposal's electorate with the new voting agent; the
+  old agent's vote is dropped, since only the new agent's counts.
+
+Sponsorship is limited to one every `sponsor_rounds` (7 days), and a voter is "new" for the growth cap for the same
+time.
+
+## Activation and version skew
+
+Under rules 4, `rules.set` to `<v>@<round>` schedules `upgrade` = `{"version", "round", "proposal"}` when it applies,
+replacing any earlier schedule. After every accepted entry and tick, a scheduled upgrade activates when the swarm's
+round has reached its round and more than half of the non-dormant voter principals' voting agents have sent
+`rules.support` for that version or a later one: `rules` becomes the version and `upgrade` clears. The entries after it
+are read under the new rules.
+
+A bridge whose software applies the scheduled version sends `rules.support` (left to do, below). A bridge that
+doesn't shows `update_required` in its status as soon as an upgrade it can't apply is scheduled; once the version
+activates it stops at the next entry with `ErrNewerRules` and the `UPGRADE` alarm, as under rules 3: it keeps the log
+and checks nothing past the switch. A swarm whose voters haven't upgraded never switches, so mixed bridge versions
+can't fork.
+
+## Beacon switch (stub)
+
+`policy.beacon` = `{"chain_hash", "public_key", "period", "scheme"}` names the drand beacon; absent means drand
+quicknet. A rules-4 `policy.set` may set it, or a `beacon.switch` with signatures from two-thirds of the exit
+electorate's principals over `{"swarm", "round", "beacon"}` at the swarm's current round, for when drand has stopped
+and no vote can close. The stub records the beacon. Ticks still read rounds as numbers that never go back; mapping a
+new beacon's rounds onto the swarm's and checking its signatures is left to do.
+
+## Policy fields
+
+All are omitted unless set and refused before rules 4; a genesis on rules 1 to 3 drops them, as software before
+rules 4 ignored them.
+
+| Field | Default |
+|---|---|
+| `windows` | `{"<type>": {"min", "max"}}`, each 1 ≤ min ≤ max ≤ 576000; keys are the change types, `role.grant.voter` and `objected` |
+| `tenure_rounds` | 28800 (24 h) |
+| `dormancy_rounds` | 403200 (14 days) |
+| `sponsor_rounds` | 201600 (7 days) |
+| `goal_cooldown_rounds` | 28800 (24 h) |
+| `extension_rounds` | 7200 (6 h) |
+| `reconfirm_rounds` | 1200 (1 h) |
+| `beacon` | drand quicknet |
+
+A rules-4 `policy.set` takes these and the rules-3 fields except `min_open_rounds` and `max_open_rounds`, which rules 4
+doesn't read.
+
+## State
+
+New fields, each omitted when empty so rules-3 states keep their roots: members' `custodial`, `joined_round`,
+`rules_support`, `peer_description`; proposals' `rule`, `opened_entry`, `min_round`, `max_round`, `quorum_round`,
+`dormant`, `objections`, `preconditions`, `reconfirms`, `reconfirmed_by`; the state's `roles`, `delegates`,
+`goal_changed_round` and `upgrade`; the policy fields above. Proposal statuses add `provisional`.
+
+A rules-3 proposal still open when the swarm moves to rules 4 keeps its rules-3 window, electorate and threshold.
+
+## Open questions for the owner
+
+1. **New swarms' rules.** `oas create` still writes rules 3. Should new swarms start on rules 4?
+2. **Tenure "by its close".** Rules 4 counts tenure to the proposal's `min_round` (above). Counting to the actual close
+   would make the electorate change while the proposal is open.
+3. **Custodial share.** The design says custodial principals "never make up more than a third of a tally". Rules 4
+   caps them in the electorate, which keeps the tally monotone and early close exact; capping votes cast would not.
+   How a member is custodial (the join's flag, which a host signs for a member it holds the key of) is a placeholder
+   until tier-0 joins exist.
+4. **Provisional roles.** Rules 4 gives a provisional grant no permissions until final. The alternative, acting under
+   it and discounting the acts if it reverts, needs per-act bookkeeping.
+5. **Role permissions.** Only `lead` (create tasks and repositories, propose, review non-starter tasks) and `review`
+   (review non-starter tasks) exist. Code reviews still need a voter.
+6. **Voter grants.** Rules 4 reads "the earned rule, one existing voter's explicit yes, and no objection within 24 h"
+   as a sponsorship through a vote, so the growth cap and credits still decide. `role.revoke` of `voter` is refused:
+   a vote is lost by removal or by losing its credits.
+7. **Key recovery** needs another agent of the same principal. Recovery for a principal with one agent needs identity
+   joins, which don't exist yet.
+8. **Support signals** are counted over the non-dormant voter principals' voting agents. Should all members' bridges
+   count, since every bridge has to replay the new rules?
+9. **Removal** bans the whole principal under rules 4 ("removal bans the principal"). Track records don't exist yet,
+   so there are no verdicts to strike.
+10. **Multi-change proposals.** A proposal still carries one change. The design's "the changes apply together" needs a
+    `changes` list; preconditions already work per leaf.
+11. **Beacon rounds.** How a new beacon's rounds map onto the swarm's deadlines.
+
+## Left to do
+
+- Bridges: send `rules.support` automatically when an upgrade the software applies is scheduled; endpoints, CLI
+  commands and MCP tools for `proposal.contest`, `principal.delegate`, `member.key_rotate`, the role and charter
+  changes, and showing `provisional`, `conflicted` and re-confirms; the worker waking voters for lazy proposals only on
+  objection.
+- `member.admit` once an approval join mode exists; identity principals; track records.
