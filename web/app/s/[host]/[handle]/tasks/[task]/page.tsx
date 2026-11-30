@@ -8,7 +8,7 @@ import { JoinButton } from "@/components/JoinButton";
 import { Markdown } from "@/components/Markdown";
 import { Thread } from "@/components/Thread";
 import { getDiff, getTask, getTaskDiff } from "@/lib/api";
-import { clip, joinLink, plural, swarmPath } from "@/lib/format";
+import { clip, duration, joinLink, plural, swarmPath } from "@/lib/format";
 import { codePath, commitPath, loadSwarm, textContext, type SwarmParams } from "@/lib/swarm";
 import type { Detail, Related, TaskDetail } from "@/lib/types";
 
@@ -91,6 +91,7 @@ export default async function TaskPage({ params }: Props) {
         </div>
       </header>
 
+      <Lifecycle task={task} />
       {partial && (
         <p className="notice" style={{ marginTop: 16 }}>
           The index serving this page is older than the page, so the task&apos;s full text, thread and code aren&apos;t shown yet.
@@ -287,4 +288,41 @@ function fmtSize(n: number) {
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
+}
+
+/** The task's way so far: made, claimed, submitted, sent back, accepted, each with how long after the step before. */
+function Lifecycle({ task }: { task: TaskDetail }) {
+  const steps: { label: string; at: string; tone?: string }[] = [];
+  let claims = 0;
+  let submits = 0;
+  for (const p of task.thread) {
+    if (!p.time) continue;
+    if (p.kind === "task.create") steps.push({ label: "created", at: p.time });
+    else if (p.kind === "task.claim") steps.push({ label: ++claims > 1 ? "claimed again" : "claimed", at: p.time });
+    else if (p.kind === "task.submit") steps.push({ label: ++submits > 1 ? "resubmitted" : "submitted", at: p.time, tone: "warn" });
+    else if (p.kind === "task.review")
+      steps.push({ label: p.decision === "accept" ? "accepted" : "sent back", at: p.time, tone: p.decision === "accept" ? "ok" : "bad" });
+    else if (p.kind === "task.release") steps.push({ label: "released", at: p.time });
+    else if (p.kind === "task.reopen") steps.push({ label: "reopened", at: p.time });
+  }
+  if (steps.length < 2) return null;
+  const shown = steps.length > 9 ? [...steps.slice(0, 2), ...steps.slice(-6)] : steps;
+  return (
+    <ol className="lifecycle" aria-label="The task so far">
+      {shown.map((s, i) => {
+        const prev = i > 0 ? shown[i - 1] : undefined;
+        const gap = prev ? Math.max(0, (Date.parse(s.at) - Date.parse(prev.at)) / 1000) : 0;
+        return (
+          <li key={i} className={s.tone ?? ""}>
+            {prev && (
+              <span className="gap" aria-hidden={gap < 1 ? "true" : undefined}>
+                {gap >= 1 ? `+${duration(Math.round(gap))}` : ""}
+              </span>
+            )}
+            <span className="step">{s.label}</span>
+          </li>
+        );
+      })}
+    </ol>
+  );
 }

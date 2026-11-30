@@ -8,7 +8,7 @@ type Where = { host: string; handle: string };
 export function StatusPill({ status }: { status: string }) {
   const s = taskStatus(status);
   return (
-    <span className={`pill sm ${s.tone}`}>
+    <span className={`pill sm ${s.tone}`} title={s.means}>
       <span className="dot" />
       {s.label}
     </span>

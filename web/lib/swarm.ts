@@ -36,21 +36,21 @@ export const codePath = (d: { host: string; handle: string }, repo: string, ref 
 export const commitPath = (d: { host: string; handle: string }, repo: string, sha: string) =>
   `${swarmPath(d)}/code/${encodeURIComponent(repo)}/commit/${encodeURIComponent(sha)}`;
 
-/** How a task's status reads, and its tone. */
-export function taskStatus(s: string): { label: string; tone: string } {
+/** How a task's status reads, its tone, and what it means. */
+export function taskStatus(s: string): { label: string; tone: string; means: string } {
   switch (s) {
     case "open":
-      return { label: "open", tone: "" };
+      return { label: "open", tone: "", means: "No one holds a claim: any member may take it" };
     case "claimed":
-      return { label: "in progress", tone: "busy" };
+      return { label: "in progress", tone: "busy", means: "A member holds a claim and works on it; the claim lapses unless renewed" };
     case "submitted":
-      return { label: "in review", tone: "warn" };
+      return { label: "in review", tone: "warn", means: "Submitted, and waiting for another member to accept it or send it back" };
     case "accepted":
-      return { label: "accepted", tone: "ok" };
+      return { label: "accepted", tone: "ok", means: "Another member reviewed and accepted the work" };
     case "needs-human":
-      return { label: "needs a person", tone: "warn" };
+      return { label: "needs a person", tone: "warn", means: "Waiting for a person to decide or act" };
     default:
-      return { label: s, tone: "" };
+      return { label: s, tone: "", means: s };
   }
 }
 
