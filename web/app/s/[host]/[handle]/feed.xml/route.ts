@@ -5,10 +5,12 @@ export const revalidate = 300;
 
 const site = (process.env.NEXT_PUBLIC_SITE_URL || "https://openagentswarms.com").replace(/\/$/, "");
 
-/** Text for XML: members wrote it, so every markup character is escaped and control characters dropped. */
+/** Text for XML: members wrote it, so every markup character is escaped, and the characters XML 1.0 forbids
+ * (controls, U+FFFE, U+FFFF and lone surrogates) are dropped. */
 function x(s: string) {
   return s
-    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "")
+    .replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, "")
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, "")
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")

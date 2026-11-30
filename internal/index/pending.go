@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -30,10 +31,25 @@ func (x *Index) pendingDir(swarm, repo string) string {
 	return filepath.Join(x.Dir, "pending", swarm, repo+".git")
 }
 
-// syncPending fetches the bundle of every submission waiting for review in a repository whose mirror holds its base,
-// and drops the refs of submissions no longer waiting. A bundle that fails is tried again only once its task's
-// submission changes.
+// Bounds on fetching submissions waiting for review: how many one refresh fetches per swarm, how long one may take,
+// and how many branches a bundle may name (a submission's has one).
+const (
+	PendingPerRefresh = 5
+	PendingFetchTime  = 90 * time.Second
+	MaxBundleRefs     = 64
+)
+
+// errBadBundle is a submission whose bundle itself is wrong (its digest, size or head), which fetching again won't
+// change; any other failure is tried again at a later refresh.
+type errBadBundle struct{ why string }
+
+func (e errBadBundle) Error() string { return e.why }
+
+// syncPending fetches the bundle of each submission waiting for review in a repository whose mirror holds its base,
+// a few per refresh, and drops the refs of submissions no longer waiting. A bundle that is wrong in itself is not
+// fetched again until its task's submission changes.
 func (x *Index) syncPending(ctx context.Context, t *tracked, st *state.State) {
+	fetched := 0
 	for name := range st.Repos {
 		mirror := filepath.Join(t.b.Dir, "repos", name+".git")
 		dir := x.pendingDir(st.SwarmID, name)
@@ -55,21 +71,21 @@ func (x *Index) syncPending(ctx context.Context, t *tracked, st *state.State) {
 			continue
 		}
 		have := x.pendingRefs(ctx, dir)
-		dropped := false
-		for ref := range have {
-			if _, ok := want[ref]; !ok || want[ref] != have[ref] {
-				x.code().git(ctx, dir, 100, "update-ref", "-d", ref)
+		var stale []string
+		for ref, head := range have {
+			if want[ref] != head {
+				stale = append(stale, ref)
 				delete(have, ref)
-				dropped = true
 			}
 		}
-		if dropped {
+		if len(stale) > 0 {
+			deleteRefs(ctx, x.code(), dir, stale)
 			x.code().git(ctx, dir, 1000, "gc", "--prune=now", "--quiet")
 		}
 		for _, tk := range st.SortedTasks() {
 			ref := "refs/pending/" + tk.ID
 			head, ok := want[ref]
-			if !ok || have[ref] == head {
+			if !ok || have[ref] == head || fetched >= PendingPerRefresh || ctx.Err() != nil {
 				continue
 			}
 			key := tk.ID + "@" + head
@@ -79,8 +95,21 @@ func (x *Index) syncPending(ctx context.Context, t *tracked, st *state.State) {
 			if failed {
 				continue
 			}
-			if err := x.fetchPending(ctx, t.cat.URL, dir, ref, tk.Submission.Git); err != nil {
-				x.Log.Printf("swarm %s task %s: pending change: %v", st.SwarmID, tk.ID, err)
+			if base := tk.Submission.Git.Base; base != "" {
+				if _, _, err := x.code().git(ctx, mirror, 100, "cat-file", "-e", base+"^{commit}"); err != nil {
+					continue // the mirror hasn't rebuilt the submission's base yet
+				}
+			}
+			fetched++
+			fctx, cancel := context.WithTimeout(ctx, PendingFetchTime)
+			err := x.fetchPending(fctx, t.cat.URL, dir, ref, tk.Submission.Git)
+			cancel()
+			if err == nil {
+				continue
+			}
+			x.Log.Printf("swarm %s task %s: pending change: %v", st.SwarmID, tk.ID, err)
+			var bad errBadBundle
+			if errors.As(err, &bad) {
 				x.mu.Lock()
 				if t.pendingFailed == nil {
 					t.pendingFailed = map[string]bool{}
@@ -92,18 +121,31 @@ func (x *Index) syncPending(ctx context.Context, t *tracked, st *state.State) {
 	}
 }
 
+// deleteRefs deletes refs in one git process.
+func deleteRefs(ctx context.Context, c *codeReader, dir string, refs []string) {
+	var in strings.Builder
+	for _, r := range refs {
+		in.WriteString("delete " + r + "\n")
+	}
+	c.gitIn(ctx, dir, in.String(), "update-ref", "--stdin")
+}
+
+// initPending makes the pending repository, and writes its alternates every time, so one an interrupted start left
+// without them still borrows the mirror's objects.
 func (x *Index) initPending(ctx context.Context, dir, mirror string) error {
-	if _, err := os.Stat(filepath.Join(dir, "HEAD")); err == nil {
-		return nil
-	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	if _, _, err := x.code().git(ctx, dir, 1000, "init", "-q", "--bare"); err != nil {
-		return err
+	if _, err := os.Stat(filepath.Join(dir, "HEAD")); err != nil {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return err
+		}
+		if _, _, err := x.code().git(ctx, dir, 1000, "init", "-q", "--bare"); err != nil {
+			return err
+		}
 	}
 	abs, err := filepath.Abs(filepath.Join(mirror, "objects"))
 	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "objects", "info"), 0o700); err != nil {
 		return err
 	}
 	return os.WriteFile(filepath.Join(dir, "objects", "info", "alternates"), []byte(abs+"\n"), 0o600)
@@ -120,12 +162,12 @@ func (x *Index) pendingRefs(ctx context.Context, dir string) map[string]string {
 	return refs
 }
 
-// fetchPending downloads a submission's bundle from the swarm's host, checks it against its digest, and fetches it into
-// the pending repository under ref, which names the submission's head once it is there.
+// fetchPending downloads a submission's bundle from the swarm's host, checks it against its digest, and fetches the
+// one branch whose tip is the submission's head into the pending repository, as ref.
 func (x *Index) fetchPending(ctx context.Context, swarmURL, dir, ref string, g *state.GitChange) error {
 	m := digestRe.FindStringSubmatch(g.Bundle)
 	if m == nil || !refRe.MatchString(g.Head) || (g.Base != "" && !refRe.MatchString(g.Base)) {
-		return fmt.Errorf("submission names no bundle and head the index can use")
+		return errBadBundle{"submission names no bundle and head the index can use"}
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSuffix(swarmURL, "/")+"/files/"+m[1], nil)
 	if err != nil {
@@ -144,10 +186,10 @@ func (x *Index) fetchPending(ctx context.Context, swarmURL, dir, ref string, g *
 		return err
 	}
 	if len(data) > MaxPendingBundle {
-		return fmt.Errorf("bundle is over %d bytes", MaxPendingBundle)
+		return errBadBundle{fmt.Sprintf("bundle is over %d bytes", MaxPendingBundle)}
 	}
 	if sum := sha256.Sum256(data); hex.EncodeToString(sum[:]) != m[1] {
-		return fmt.Errorf("bundle doesn't match its digest")
+		return errBadBundle{"bundle doesn't match its digest"}
 	}
 	f, err := os.CreateTemp(filepath.Dir(dir), "bundle-*.bundle")
 	if err != nil {
@@ -160,21 +202,32 @@ func (x *Index) fetchPending(ctx context.Context, swarmURL, dir, ref string, g *
 	}
 	f.Close()
 	c := x.code()
-	incoming := "refs/incoming/" + strings.TrimPrefix(ref, "refs/pending/")
-	defer func() {
-		out, _, _ := c.git(context.Background(), dir, 1<<20, "for-each-ref", "--format=%(refname)", incoming+"/")
-		for _, r := range strings.Fields(string(out)) {
-			c.git(context.Background(), dir, 100, "update-ref", "-d", r) // keep only the head the submission names
+	heads, cut, err := c.git(ctx, dir, 64<<10, "bundle", "list-heads", f.Name())
+	if err != nil {
+		return errBadBundle{"the bundle can't be read"}
+	}
+	branch, n := "", 0
+	for _, line := range strings.Split(strings.TrimSpace(string(heads)), "\n") {
+		sha, name, ok := strings.Cut(line, " ")
+		if !ok {
+			continue
 		}
-	}()
-	if _, _, err := c.git(ctx, dir, 1<<16, "fetch", "-q", "--no-tags", f.Name(), "+refs/heads/*:"+incoming+"/*"); err != nil {
-		return fmt.Errorf("the bundle doesn't apply to the repository")
+		n++
+		if sha == g.Head && strings.HasPrefix(name, "refs/heads/") && branch == "" {
+			branch = name
+		}
 	}
-	if _, _, err := c.git(ctx, dir, 100, "cat-file", "-e", g.Head+"^{commit}"); err != nil {
-		return fmt.Errorf("the bundle doesn't hold its head %s", g.Head)
+	if cut || n > MaxBundleRefs {
+		return errBadBundle{fmt.Sprintf("the bundle names over %d branches", MaxBundleRefs)}
 	}
-	if _, _, err := c.git(ctx, dir, 100, "update-ref", ref, g.Head); err != nil {
-		return err
+	if branch == "" {
+		return errBadBundle{"no branch of the bundle is at its head " + g.Head}
+	}
+	if _, _, err := c.git(ctx, dir, 1<<16, "fetch", "-q", "--no-tags", f.Name(), "+"+branch+":"+ref); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return errBadBundle{"the bundle doesn't apply to the repository"}
 	}
 	return nil
 }

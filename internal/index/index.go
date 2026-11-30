@@ -276,7 +276,7 @@ func (x *Index) refresh(ctx context.Context) {
 			t.commits[name] = repoCommits{head: r.Head, commits: commits}
 			x.mu.Unlock()
 		}
-		pctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		pctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 		x.syncPending(pctx, t, st)
 		cancel()
 	}

@@ -167,6 +167,21 @@ func (c *codeReader) git(ctx context.Context, mirror string, n int, args ...stri
 	return out.buf.Bytes(), false, err
 }
 
+// gitIn runs git on a folder with stdin, as git does, keeping a little of its output.
+func (c *codeReader) gitIn(ctx context.Context, dir, stdin string, args ...string) error {
+	select {
+	case c.sem <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	defer func() { <-c.sem }()
+	cmd := exec.CommandContext(ctx, "git", append([]string{"--git-dir=" + dir, "-c", "core.hooksPath=/dev/null"}, args...)...)
+	cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0")
+	cmd.Stdin = strings.NewReader(stdin)
+	cmd.Stdout = &capped{n: 4096}
+	return cmd.Run()
+}
+
 // cleanPath checks a repository path: relative, with no empty, '.' or '..' part.
 func cleanPath(p string) (string, bool) {
 	p = strings.Trim(p, "/")

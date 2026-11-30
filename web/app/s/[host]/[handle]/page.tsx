@@ -284,14 +284,17 @@ function workTrees(tasks: Task[]): WorkNode[] {
         kids.set(r, [...(kids.get(r) ?? []), t]);
         hasParent.add(t.id);
       }
-  const grow = (t: Task, depth: number): WorkNode => ({
-    t,
-    kids: depth >= 4 ? [] : (kids.get(t.id) ?? []).map((k) => grow(k, depth + 1)),
-  });
+  // Each task appears once in a tree, under the first parent that reaches it, and a tree holds at most 60.
+  const grow = (t: Task, depth: number, seen: Set<string>): WorkNode => {
+    seen.add(t.id);
+    const next = depth >= 4 ? [] : (kids.get(t.id) ?? []).filter((k) => !seen.has(k.id) && seen.size < 60);
+    next.forEach((k) => seen.add(k.id));
+    return { t, kids: next.map((k) => grow(k, depth + 1, seen)) };
+  };
   const latest = (n: WorkNode): string => [n.t.updated ?? "", ...n.kids.map(latest)].sort().pop() ?? "";
   return tasks
     .filter((t) => kids.has(t.id) && !hasParent.has(t.id))
-    .map((t) => grow(t, 0))
+    .map((t) => grow(t, 0, new Set()))
     .sort((a, b) => latest(b).localeCompare(latest(a)));
 }
 

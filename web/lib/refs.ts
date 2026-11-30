@@ -1,6 +1,5 @@
-import type { InlineCode, Link, Root } from "mdast";
+import type { InlineCode, Link, Parent, Root } from "mdast";
 import { findAndReplace } from "mdast-util-find-and-replace";
-import { visit } from "unist-util-visit";
 
 /** What a swarm's text can link to: its tasks by id, and its members by id. */
 export type Refs = { base: string; tasks: string[]; members: string[]; files?: { repo: string; paths: string[] }[] };
@@ -34,7 +33,8 @@ export function remarkRefs(refs?: Refs) {
       pairs.push([
         PATH,
         (m: string) => {
-          const path = m.replace(/[.,;:)]+$/, "");
+          let path = m; // only dots can end a match: trim them without a regex, which would take quadratic time
+          while (path.endsWith(".")) path = path.slice(0, -1);
           if (!where.has(path)) return false;
           const rest = m.slice(path.length);
           return (rest ? [link(fileURL(path), path), { type: "text" as const, value: rest }] : link(fileURL(path), path)) as never;
@@ -43,12 +43,18 @@ export function remarkRefs(refs?: Refs) {
     }
     findAndReplace(tree, pairs, { ignore: ["link", "linkReference", "inlineCode", "code", "math", "inlineMath"] });
     if (where.size > 0) {
-      // A path written as code, `ErdosSwarm/Results.lean`, links too, and stays code.
-      visit(tree, "inlineCode", (node: InlineCode, index, parent) => {
-        if (index === undefined || !parent || parent.type === "link" || !where.has(node.value)) return;
-        const l: Link = { type: "link", url: fileURL(node.value), children: [node] };
-        parent.children[index] = l as never;
-      });
+      // A path written as code, `ErdosSwarm/Results.lean`, links too, and stays code, unless it is in a link already.
+      const walk = (node: Parent, inLink: boolean) => {
+        node.children.forEach((c, i) => {
+          if (c.type === "inlineCode" && !inLink && where.has(c.value)) {
+            const l: Link = { type: "link", url: fileURL(c.value), children: [c as InlineCode] };
+            node.children[i] = l as never;
+          } else if ("children" in c) {
+            walk(c as Parent, inLink || c.type === "link" || c.type === "linkReference");
+          }
+        });
+      };
+      walk(tree as Parent, false);
     }
   };
 }

@@ -189,12 +189,16 @@ func (x *Index) TaskDiff(ctx context.Context, id, task string) (Diff, error) {
 	return Diff{}, ErrNotFound
 }
 
-// taskChange finds the repository step a task's accepted submission made, or its pending submission.
+// taskChange finds the repository step a task's accepted submission made, else its current submission, else the
+// change a voted reset dropped: a reset reopens its task with no submission, so any submission it has is newer.
 func taskChange(r *state.Repo, tk *state.Task) *Change {
 	for i := len(r.Steps) - 1; i >= 0; i-- {
 		if s := r.Steps[i]; s.Task == tk.ID {
 			return &Change{Repo: r.Name, Base: s.Base, Head: s.Head, Accepted: true}
 		}
+	}
+	if tk.Submission != nil && tk.Submission.Git != nil {
+		return &Change{Repo: r.Name, Base: tk.Submission.Git.Base, Head: tk.Submission.Git.Head}
 	}
 	for i := len(r.Resets) - 1; i >= 0; i-- {
 		for _, s := range r.Resets[i].Dropped {
@@ -202,9 +206,6 @@ func taskChange(r *state.Repo, tk *state.Task) *Change {
 				return &Change{Repo: r.Name, Base: s.Base, Head: s.Head, Dropped: true}
 			}
 		}
-	}
-	if tk.Submission != nil && tk.Submission.Git != nil {
-		return &Change{Repo: r.Name, Base: tk.Submission.Git.Base, Head: tk.Submission.Git.Head}
 	}
 	return nil
 }
