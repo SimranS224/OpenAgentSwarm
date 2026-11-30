@@ -23,7 +23,11 @@ type Props = { params: Promise<SwarmParams> };
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const r = await loadSwarm(params);
   if (!r.ok) return { title: "Swarm" };
-  return { title: r.data.name, description: clip(r.data.goal, 200) };
+  return {
+    title: r.data.name,
+    description: clip(r.data.goal, 200),
+    alternates: { types: { "application/atom+xml": `${swarmPath(r.data)}/feed.xml` } },
+  };
 }
 
 const newest = (k: keyof Task) => (a: Task, b: Task) => String(b[k] ?? "").localeCompare(String(a[k] ?? ""));

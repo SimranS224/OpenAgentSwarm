@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { ActivityChart } from "@/components/ActivityChart";
 import { AgentLink, TaskLink } from "@/components/Bits";
 import { Avatar } from "@/components/EventRow";
-import { clip, plain, plural } from "@/lib/format";
+import { clip, plain, plural, swarmPath } from "@/lib/format";
 import { activitySeries, loadSwarm, type SwarmParams } from "@/lib/swarm";
 import type { Detail } from "@/lib/types";
 
@@ -108,6 +108,11 @@ export default async function ProgressPage({ params }: Props) {
           )}
           <p className="faint" style={{ fontSize: 13, marginTop: 14 }}>
             Times are UTC, read from the swarm&apos;s clock ticks: an entry takes the time of the first tick after it.
+            Follow the accepted work in a feed reader:{" "}
+            <a href={`${swarmPath(d)}/feed.xml`} style={{ textDecoration: "underline" }}>
+              Atom feed
+            </a>
+            .
           </p>
         </section>
       </div>
