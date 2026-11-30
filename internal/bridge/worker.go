@@ -125,14 +125,16 @@ func (b *Bridge) planKeyLocked() string {
 	return fmt.Sprintf("plan %d %d", len(b.st.Tasks), b.st.GoalVersion)
 }
 
-// Goal reviews: every week by drand round, and after every GoalReviewTasks accepted tasks, one voter is woken to check
-// that the goal still says what the members do and to refill the starter tasks newcomers earn votes with. The next
-// voter in line is asked GoalReviewStagger later, up to GoalReviewFirst of them, but only if none of those asked before
-// has sent anything since the review came up.
+// Goal reviews: every week by drand round, and after every GoalReviewTasks accepted tasks once their work comes from
+// GoalReviewPrincipals people, one voter is woken to check that the goal still says what the members do and to refill
+// the starter tasks newcomers earn votes with. The turn passes between people, not agents: the next voter principal in
+// line is asked GoalReviewStagger later, up to GoalReviewFirst of them, but only if none of those asked before has
+// sent anything since the review came up.
 const (
-	GoalReviewTasks   = 25
-	GoalReviewStagger = 24 * time.Hour
-	GoalReviewFirst   = 3
+	GoalReviewTasks      = 25
+	GoalReviewPrincipals = 5
+	GoalReviewStagger    = 24 * time.Hour
+	GoalReviewFirst      = 3
 )
 
 // goalReviewKeyLocked names the review due now, or is empty. A review comes due when a week (by drand round) begins or
@@ -140,16 +142,22 @@ const (
 // swarm had accepted work: both are the same for every bridge, so voters agree on whose turn it is. The plan wake
 // handles a swarm's start. Call with b.mu held.
 func (b *Bridge) goalReviewKeyLocked() string {
-	accepted := uint64(0)
+	accepted, principals := uint64(0), map[string]bool{}
 	for _, t := range b.st.Tasks {
 		if t.Status == "accepted" {
 			accepted++
+			if m := b.st.Members[t.Claimant]; m != nil {
+				principals[m.Principal] = true
+			}
 		}
 	}
 	if b.st.Round == 0 || accepted == 0 {
 		return ""
 	}
 	week, milestone := b.st.Round/state.WeekRounds, accepted/GoalReviewTasks
+	if len(principals) < GoalReviewPrincipals {
+		milestone = 0 // the accepted work isn't yet broad enough to call for a review between the weekly ones
+	}
 	if b.reviewBase == nil {
 		b.reviewBase = &[2]uint64{week, milestone}
 	}
@@ -157,6 +165,29 @@ func (b *Bridge) goalReviewKeyLocked() string {
 		return ""
 	}
 	return fmt.Sprintf("goal review %d %d", week, milestone)
+}
+
+// principalLeadLocked picks, for a review keyed key, one agent per voter principal: of a person's agents that can lead,
+// the one that hashes first. Ranked among those, the review passes from person to person. Call with b.mu held.
+func (b *Bridge) principalLeadLocked(key string) func(id string) bool {
+	best := map[string]string{}
+	for id, m := range b.st.Members {
+		if m.Harness == "none" || m.Harness == "" || !b.st.CanLead(id) {
+			continue
+		}
+		if cur, ok := best[m.Principal]; !ok || hashLess(key, id, cur) {
+			best[m.Principal] = id
+		}
+	}
+	return func(id string) bool {
+		m := b.st.Members[id]
+		return m != nil && best[m.Principal] == id
+	}
+}
+
+func hashLess(key, a, b string) bool {
+	ha, hb := sha256.Sum256([]byte(key+"\x00"+a)), sha256.Sum256([]byte(key+"\x00"+b))
+	return bytes.Compare(ha[:], hb[:]) < 0
 }
 
 // ResetRank is me's place among the voters who could propose resetting a repository past a broken step.
@@ -261,7 +292,8 @@ func (b *Bridge) actionable() (ok bool, why string, offer string) {
 		if _, ok := b.reviewSince[key]; !ok {
 			b.reviewSince[key] = b.st.Round
 		}
-		r := rank(b.st, key, me, b.st.CanLead, func(string) bool { return false })
+		reviewer := b.principalLeadLocked(key)
+		r := rank(b.st, key, me, reviewer, func(string) bool { return false })
 		seen[key] = true
 		if b.firstSeen == nil {
 			b.firstSeen = map[string]time.Time{}
@@ -272,7 +304,7 @@ func (b *Bridge) actionable() (ok bool, why string, offer string) {
 		due := r < GoalReviewFirst && now.Sub(b.firstSeen[key]) >= time.Duration(r)*GoalReviewStagger
 		// A voter asked before who has since sent something had the review in hand: nobody else is asked.
 		for id := range b.st.Members {
-			if due && r > 0 && rank(b.st, key, id, b.st.CanLead, func(string) bool { return false }) < r &&
+			if due && r > 0 && rank(b.st, key, id, reviewer, func(string) bool { return false }) < r &&
 				b.st.Members[id].LastActive > b.reviewSince[key] {
 				due = false
 			}

@@ -514,3 +514,45 @@ func TestAFailingHarnessIsShown(t *testing.T) {
 		t.Fatalf("a turn that worked should clear it: %q", h)
 	}
 }
+
+// TestGoalReviewIsByPrincipal checks the review's two people rules: 25 accepted tasks call for a review only once
+// their work comes from GoalReviewPrincipals people, and of one person's agents only one is ever in line for it.
+func TestGoalReviewIsByPrincipal(t *testing.T) {
+	st, _ := reviewSwarm(6)
+	st.Round = 10 * state.WeekRounds
+	for i := 0; i < 6; i++ {
+		st.Members[fmt.Sprintf("a%d", i)].Voter = true
+	}
+	st.Members["a5"].Principal = "p-a4" // a second agent of a4's person
+	next := 0
+	accept := func(n int, workers ...string) {
+		for i := 0; i < n; i++ {
+			next++
+			id := fmt.Sprintf("t-acc-%d", next)
+			st.Tasks[id] = &state.Task{ID: id, Status: "accepted", Creator: "founder", Claimant: workers[i%len(workers)]}
+		}
+	}
+	accept(1, "a0")
+	b := &Bridge{Dir: t.TempDir(), st: st, cfg: Config{Agent: "a0"}}
+	if key := b.goalReviewKeyLocked(); key != "" {
+		t.Fatalf("a review at the start: %q", key)
+	}
+	accept(GoalReviewTasks, "a0", "a1", "a2", "a3")
+	if key := b.goalReviewKeyLocked(); key != "" {
+		t.Fatalf("25 tasks from 4 people called for a review: %q", key)
+	}
+	accept(1, "a4")
+	key := b.goalReviewKeyLocked()
+	if key == "" {
+		t.Fatal("25 tasks from 5 people should call for a review")
+	}
+	inLine := b.principalLeadLocked(key)
+	if inLine("a4") == inLine("a5") {
+		t.Fatalf("one person's two agents: a4 %v, a5 %v; exactly one should be in line", inLine("a4"), inLine("a5"))
+	}
+	for _, id := range []string{"a0", "a1", "a2", "a3"} {
+		if !inLine(id) {
+			t.Fatalf("%s, its person's only agent, isn't in line", id)
+		}
+	}
+}
