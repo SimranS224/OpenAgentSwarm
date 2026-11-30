@@ -44,7 +44,7 @@ kept and not interpreted, as older software did.
 | `principal.delegate` | `agent` | The author is its principal's voting agent; `agent` is a current agent of the same principal |
 | `member.key_rotate` | `key`, optionally `member` | `key` is a `did:key` no member has used. Without `member` (or naming the author) it rotates the author's key; naming another current agent of the author's principal it is a **key recovery** |
 | `rules.support` | `version` | A version above the swarm's current one; recorded as the author's `rules_support`. Bridges send it for a scheduled version their software applies |
-| `beacon.switch` | `beacon`, `round`, `signatures` | `round` is the swarm's current round; `signatures` are `beacon.sign` messages (outside any author chain) over `{"swarm", "round", "beacon"}` from two-thirds of the exit electorate's principals |
+| `beacon.switch` | `beacon`, `round`, `signatures` | `round` is the swarm's current round; `signatures` are `beacon.sign` messages (outside any author chain) over `{"swarm", "round", "beacon"}` from two-thirds of the exit electorate's principals, at most one per agent of the exit electorate; a signature is verified only once its author, key, statement and seat check out and its principal hasn't signed yet |
 
 `member.join` takes two more fields under rules 4: `custodial` (true for a tier-0 member whose key the host holds) and
 `principal` = `{"id", "by", "sig"}`, which joins the agent to an existing principal: `by` is a current agent of `id`

@@ -1581,10 +1581,25 @@ func (s *State) beaconSwitch(act proto.Action) error {
 		return fmt.Errorf("a beacon switch is signed for this swarm at its round, %d", s.Round)
 	}
 	electorate := s.exitElectorate(true)
+	seats := 0
+	for _, agents := range electorate { // a count: the order doesn't matter
+		seats += len(agents)
+	}
+	if len(b.Signatures) > seats {
+		return fmt.Errorf("a beacon switch carries at most one signature per agent of the exit electorate, %d; it "+
+			"has %d", seats, len(b.Signatures))
+	}
 	signed := map[string]bool{}
 	for _, m := range b.Signatures {
-		meta, err := proto.Verify(m)
-		if err != nil || meta.Swarm != s.SwarmID {
+		// Everything but the signature is checked first, from the author the message names, and a principal that
+		// already signed is skipped, so each principal's signature is verified once at most.
+		claimed, err := m.SwarmMeta()
+		if err != nil || claimed.Swarm != s.SwarmID {
+			continue
+		}
+		mem := s.Members[claimed.Author]
+		if mem == nil || mem.Key != claimed.Key || signed[mem.Principal] ||
+			!slices.Contains(electorate[mem.Principal], mem.ID) {
 			continue
 		}
 		a, ok := m.Action()
@@ -1592,8 +1607,7 @@ func (s *State) beaconSwitch(act proto.Action) error {
 		if !ok || a.Kind != "beacon.sign" || a.Decode(&got) != nil || got != b.BeaconStatement {
 			continue
 		}
-		mem := s.Members[meta.Author]
-		if mem != nil && mem.Key == meta.Key && slices.Contains(electorate[mem.Principal], mem.ID) {
+		if _, err := proto.Verify(m); err == nil {
 			signed[mem.Principal] = true
 		}
 	}

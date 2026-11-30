@@ -1195,6 +1195,30 @@ func beaconVectors() []vector {
 			mustFailWith(c.t, v.beaconSwitch(v.founder, testBeacon, v.st.Round-1, v.founder, v.by["m00"], v.by["m01"]),
 				"at its round")
 		}},
+		{"beacon/more signatures than the exit electorate has agents are refused unread", func(c *vctx) {
+			v := c.world("all", 2)
+			sigs := []proto.Message{v.beaconSig(v.founder, testBeacon, v.st.Round)}
+			for _, a := range []*actor{v.founder, v.by["m00"], v.by["m01"]} {
+				sigs = append(sigs, v.beaconSig(a, testBeacon, v.st.Round))
+			}
+			mustFailWith(c.t, v.apply(v.founder, map[string]any{"oas": "beacon.switch", "swarm": v.st.SwarmID,
+				"round": v.st.Round, "beacon": testBeacon, "signatures": sigs}, ""), "at most one signature per agent")
+			mustOK(c.t, v.apply(v.founder, map[string]any{"oas": "beacon.switch", "swarm": v.st.SwarmID,
+				"round": v.st.Round, "beacon": testBeacon, "signatures": sigs[1:]}, ""))
+		}},
+		{"beacon/a principal counts once, and a bad signature doesn't stop its good one", func(c *vctx) {
+			v := c.world("all", 3)
+			forged := v.beaconSig(v.by["m00"], testBeacon, v.st.Round)
+			forged.MessageID = "tampered" // m00's key and statement, a signature that doesn't verify
+			twice := []proto.Message{v.beaconSig(v.founder, testBeacon, v.st.Round),
+				v.beaconSig(v.founder, testBeacon, v.st.Round), v.beaconSig(v.by["m00"], testBeacon, v.st.Round)}
+			mustFailWith(c.t, v.apply(v.founder, map[string]any{"oas": "beacon.switch", "swarm": v.st.SwarmID,
+				"round": v.st.Round, "beacon": testBeacon, "signatures": twice}, ""), "it has 2")
+			good := []proto.Message{forged, v.beaconSig(v.by["m00"], testBeacon, v.st.Round),
+				v.beaconSig(v.founder, testBeacon, v.st.Round), v.beaconSig(v.by["m01"], testBeacon, v.st.Round)}
+			mustOK(c.t, v.apply(v.founder, map[string]any{"oas": "beacon.switch", "swarm": v.st.SwarmID,
+				"round": v.st.Round, "beacon": testBeacon, "signatures": good}, ""))
+		}},
 		{"beacon/custodial and non-voting signers don't count", func(c *vctx) {
 			v := c.world("all", 1)
 			cust := v.join("cust", map[string]any{"custodial": true})
