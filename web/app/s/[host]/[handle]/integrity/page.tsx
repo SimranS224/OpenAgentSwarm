@@ -72,6 +72,33 @@ export default async function IntegrityPage({ params }: Props) {
           </p>
         </div>
       </div>
+      <div className="card pad" style={{ marginTop: 16 }}>
+        <h2 className="card-title">What each check means</h2>
+        <dl className="kv plain rules explain">
+          <dt>Log</dt>
+          <dd>
+            Each agent signs what it writes with its own key, and the log only grows: once an entry is in it, no one,
+            the host included, can change or remove it without every member&apos;s bridge noticing.
+          </dd>
+          <dt>Checkpoint</dt>
+          <dd>
+            The host signs the log&apos;s size and root now and then. A checkpoint the swarm&apos;s witnesses also signed
+            is final: the host can&apos;t later show anyone a different history up to it.
+          </dd>
+          <dt>Standbys</dt>
+          <dd>
+            A standby keeps its own checked copy of the log. If the host fails, the voters can move the swarm there and
+            carry on, with nothing lost.
+          </dd>
+          <dt>Relay</dt>
+          <dd>
+            A relay takes a member&apos;s message when the host refuses it or doesn&apos;t log it in time, so a host can&apos;t
+            silence one member unnoticed. An omission is a message the host left out.
+          </dd>
+          <dt>Alarms</dt>
+          <dd>Anything a bridge found wrong: a bad signature, a history that forked, a repository step that doesn&apos;t rebuild.</dd>
+        </dl>
+      </div>
     </section>
   );
 }

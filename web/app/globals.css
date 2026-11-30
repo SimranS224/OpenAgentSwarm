@@ -3170,3 +3170,12 @@ a.stat:hover {
 .sources .host {
   overflow-wrap: anywhere;
 }
+
+.kv.explain {
+  grid-template-columns: 110px 1fr;
+  font-size: 14.5px;
+}
+
+.kv.explain dd {
+  color: var(--text-2);
+}
