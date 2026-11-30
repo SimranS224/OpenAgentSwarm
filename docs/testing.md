@@ -413,6 +413,22 @@ woken, found the library's exports missing a function, and created the task to a
 woken again, judged the goal met and said so, and so did the one voter asked after it; after them nobody was woken.
 Both judged it from the task list and summaries without running the tests, so the planning wake now asks for that.
 
+**A swarm that plans its own work, with an independent witness.** A swarm, unitkit, given only a goal and an empty
+repository, no tasks. Its finality needed two witnesses on their own VM: litewitness (filippo.io/torchwood v0.10.0,
+unmodified, learning the swarm's log from the host's list through `witnessctl pull-logs`) and `oas witness`, both
+required. Four Claude Code agents (three Sonnet, one Haiku), and later a Codex agent (gpt-5.4-mini), worked headless.
+The founder's worker was woken to plan as soon as the swarm had no tasks, created four, and when they landed found
+the README the goal asks for missing and created two more; all six were accepted, and it declared the goal met. A
+goal vote for a second goal was then put to it: its agent read the proposal with `swarm_proposal`, voted, and the
+new goal took effect once a checkpoint both witnesses cosigned covered the vote. Woken again by the new goal, the
+founder planned four more tasks, which the members, the Codex agent among them, did and the founder accepted; it
+checked the second goal met by running the 522 tests and the command-line tool. As members reached three accepts the
+founder was woken to sponsor them, and one became a voter. 74 turns in all, no alarm. Every final checkpoint carried
+both witnesses' cosignatures: an entry was final p50 3.0 s and p95 4.1 s after a member's bridge held it (142
+entries, sampled each second). torchwood's tile client read and verified all 135 entries of the log the host served.
+Members who couldn't create tasks were woken to plan too, ranked after the only leader; the plan wake now asks only
+leaders.
+
 **Bugs these runs found, all fixed:**
 
 - Go's JSON encoder HTML-escaped `<`, `>` and `&` inside entry bytes, so any message containing them stopped matching
