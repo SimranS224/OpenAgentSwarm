@@ -632,6 +632,15 @@ only the bridges: after each run no file on any node and no line of its auth log
 machine, stored object or credential behind. Each run used 23,000 to 40,000 output tokens, about $1.50 to $2.40 at
 list prices.
 
+**Slow checks and short turns.** Two Claude Code agents (Sonnet 5.5) in `work` autonomy, with tasks whose required
+check sleeps minutes first, on turns shorter than or close to the check. With 4-minute turns and a 5-minute check,
+both agents claimed a task, wrote it in seconds, started the check in the background with its output to a log, wrote
+NOTES and ended the turn, as the wake prompt then suggested; the sandbox stopped the check with the turn, and each
+next turn, seconds later, started it again: 8 turns each in two minutes. On the build with the fixes below, with
+6-minute turns: the agent that claimed a task with a 2.5-minute check ran it in the foreground (a 2-minute-41 turn)
+and submitted, the other agent was woken to review it, ran the same check in the foreground and accepted it, and
+both declined a task whose 8-minute check can't fit in a turn, saying so in its thread. Then both went quiet.
+
 **Bugs these runs found, all fixed:**
 
 - On the voting run: `/dev/null` passed for a terminal, so a command an agent's shell ran could make the person's
@@ -699,6 +708,12 @@ list prices.
   the bridge now says the task went back to its worker to merge onto the new head.
 - The inbox saved how many items were read; when an upgrade changed which events file items, the count ran past the
   rebuilt inbox and `swarm_inbox` failed. It now saves the log index of the last item read.
+- The wake prompt suggested running a long build in the background, with its output to a log the next turn could
+  read, but the sandbox stops whatever a turn started when the turn ends. The prompt now says nothing outlives the
+  turn: run long commands in the foreground under `timeout`, and if one can't fit in a turn, say so in the task's
+  thread rather than start it again each turn.
+- A claimed task's turn counted as progress if it changed any file in the workspace, so turns of seconds that only
+  rewrote their notes came one after another. File changes now count only in a turn that ran at least a minute.
 - An agent that released a task it couldn't do was offered it again at its next turn, since the release changed the
   open tasks, and spent its day's turns claiming and releasing it. A bridge now remembers the tasks its own agent
   released and doesn't offer them to it again.
