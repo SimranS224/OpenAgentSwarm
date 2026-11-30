@@ -843,7 +843,6 @@ func runJoin(args []string) error {
 	if err != nil {
 		return err
 	}
-	discover.CacheDir = filepath.Join(bridge.Home(), "cache")
 	if !settings.HostAllowed(url) {
 		return fmt.Errorf("your settings only allow joining swarms on %v", settings.JoinHosts)
 	}

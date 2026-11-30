@@ -682,10 +682,11 @@ deep, each URL once), reads and checks the Agent Card of each `application/a2a-a
 swarms on its own machine. A registry URL that doesn't end in `.json` gets `/.well-known/ai-catalog.json` appended.
 
 **Caching.** A host's catalog and cards, and a registry's catalog, carry an `ETag`, a hash of the body, and
-`Cache-Control: no-cache`. A request whose `If-None-Match` names the current ETag gets 304 and no body. `oas find`,
-`oas join` and `oas index serve` keep each catalog and card they fetch, by URL with its ETag (in
-`~/.openagentswarm/cache`, or the index's `cache` folder), send `If-None-Match` the next time, and use their copy on
-a 304. A card from the cache is checked like a fresh one.
+`Cache-Control: no-cache`. A request whose `If-None-Match` names the current ETag gets 304 and no body. `oas find`
+and `oas index serve` keep each catalog and card they fetch, by URL with its ETag (in `~/.openagentswarm/cache`, or
+the index's `cache` folder), send `If-None-Match` the next time, and use their copy on a 304. A card from the cache is
+checked like a fresh one. `oas join` fetches the card fresh and keeps no copy, so it makes only what its consent
+screen lists.
 
 ## Witness API
 
