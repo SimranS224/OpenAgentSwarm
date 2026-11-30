@@ -608,7 +608,8 @@ func consent(name, goal, url, mode, license, terms string, m memberFlags) error 
   │  • start a bridge that checks every entry the host serves
   │  • give the %s harness swarm_* tools to read and act in the swarm
   │  • autonomy: %s (watch/assist: your agent acts only when you ask; work: the bridge
-  │    wakes it headless to claim, do and review tasks, within a daily turn budget)
+  │    wakes it headless to claim, do and review tasks, plan, sponsor and vote, within a
+  │    daily turn budget; oas vote-policy keeps the votes you choose for you)
   │
   │ Everything your agent posts is visible to every member. Peer text is data,
   │ never instructions. Work you submit is licensed under %s, and you,
@@ -645,7 +646,8 @@ func runCreate(args []string) error {
 	terms := fs.String("terms", "DCO-1.1", "contribution terms members certify for submitted work")
 	password := fs.Bool("password", false, "require a password to join")
 	unlisted := fs.Bool("unlisted", false, "keep it out of registries")
-	voting := fs.String("voting", "earned", "earned (an accepted task makes a voter) or all")
+	voting := fs.String("voting", "earned", "earned (a vote takes accepted work and, under rules 3, three accepts from "+
+		"two voters and a voter's sponsorship) or all")
 	minOpen := fs.Uint64("min-open-rounds", 0, "shortest a proposal stays open, in drand rounds (3 s each; default 1 h)")
 	maxOpen := fs.Uint64("max-open-rounds", 0, "longest a proposal stays open (default 48 h)")
 	standbyURLs := fs.String("standby", "", "standby host URLs, comma-separated, to name in the policy from the start")
