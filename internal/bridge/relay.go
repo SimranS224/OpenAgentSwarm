@@ -143,8 +143,11 @@ func (b *Bridge) toRelay(ctx context.Context, m proto.Message, id string, cause 
 	if rp == nil {
 		return Result{}, cause
 	}
+	// Recorded before the post, so a bridge stopped right after it still resends what the relay holds.
+	b.setPending(&pendingMsg{m: m, id: id, relayIndex: -1})
 	e, err := b.postRelay(ctx, *rp, m, id)
 	if err != nil {
+		b.setPending(nil)
 		return Result{}, fmt.Errorf("%v; the relay didn't take it either: %w", cause, err)
 	}
 	b.setPending(&pendingMsg{m: m, id: id, relayIndex: e.Index})
