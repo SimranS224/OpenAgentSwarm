@@ -211,7 +211,7 @@ func (b *Bridge) actionable() (ok bool, why string, offer string) {
 		}
 	}
 	plan := ""
-	if key := b.planKeyLocked(); key != "" {
+	if key := b.planKeyLocked(); key != "" && b.st.CanLead(me) {
 		r := PlanRank(b.st, key, me)
 		if r < PlanFirst && b.dueLocked(key, r, now, seen) && b.offeredPlan != key {
 			plan = key

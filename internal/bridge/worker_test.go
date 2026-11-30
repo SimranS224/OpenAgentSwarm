@@ -303,4 +303,19 @@ func TestPlanWakesOneLeaderOnceTheTasksRunOut(t *testing.T) {
 	if got := fmt.Sprint(planning()); got != "[founder]" {
 		t.Fatalf("a new lull, after another task, should wake the founder again: %s", got)
 	}
+
+	// With the founder the only leader, members who can't create tasks are never woken to plan, however long the
+	// lull: ranked after the only candidate, they'd otherwise come second.
+	for _, id := range []string{"a1", "a2", "a3"} {
+		st.Members[id].Voter = false
+	}
+	st.Tasks["t-3"] = &state.Task{ID: "t-3", Status: "accepted", Creator: "founder"}
+	key = bridges["founder"].planKeyLocked()
+	bridges["founder"].offeredPlan = key
+	for _, b := range bridges {
+		b.firstSeen[key] = time.Now().Add(-10 * ReviewStagger)
+	}
+	if got := planning(); len(got) != 0 {
+		t.Fatalf("members who can't create tasks were woken to plan: %v", got)
+	}
 }
