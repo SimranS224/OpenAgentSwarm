@@ -1492,24 +1492,38 @@ func (s *State) delegate(mem *Member, act proto.Action) (string, error) {
 	}
 	delegates[mem.Principal] = t.ID
 	s.Delegates = delegates
+	s.seat(mem.Principal, t.ID)
+	return t.ID, nil
+}
+
+// seat makes agent its principal's agent in every open rules-4 proposal the principal votes on (and every lazy one
+// still open to objection), after a delegation or when the principal's voting agent left. The previous agent's vote
+// is dropped, since only the seated agent's counts. Where custodial principals don't vote and the new agent is
+// custodial, the principal is struck instead, as the electorate would have left it out.
+func (s *State) seat(principal, agent string) {
+	custodial := s.Members[agent].Custodial
 	for _, p := range s.Proposals { // each proposal's change depends only on itself
 		lazyOpen := p.Rule == ruleLazy && (p.Status == "passed" || p.Status == "provisional")
 		if p.Rule == "" || (p.Status != "open" && !lazyOpen) {
 			continue
 		}
 		for i, e := range p.Electorate {
-			if m := s.Members[e]; m != nil && m.Principal == mem.Principal && e != t.ID {
+			if m := s.Members[e]; m != nil && m.Principal == principal && e != agent {
 				s.touchProposal(p)
-				p.Electorate = slices.Clone(p.Electorate)
-				p.Electorate[i] = t.ID
-				sort.Strings(p.Electorate)
 				delete(p.Votes, e)
 				p.Dormant = without(p.Dormant, e)
+				if custodial && excludesCustodial(p.Type) {
+					p.Electorate = without(p.Electorate, e)
+					p.Objections = without(p.Objections, e)
+					break
+				}
+				p.Electorate = slices.Clone(p.Electorate)
+				p.Electorate[i] = agent
+				sort.Strings(p.Electorate)
 				break
 			}
 		}
 	}
-	return t.ID, nil
 }
 
 // keyRotate replaces a member's key (rules 4): its own, or, as a key recovery, another current agent's of the same

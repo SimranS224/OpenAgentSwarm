@@ -734,6 +734,58 @@ func electorateVectors() []vector {
 			v.electorateIs(pid, "founder", "m00b", "m01")
 			mustOK(c.t, v.vote(m0b, pid, "yes"))
 		}},
+		{"delegation/when the voting agent leaves, the next agent takes its place in open proposals", func(c *vctx) {
+			v := c.world("all", 3)
+			m0b := v.joinUnder("m00b", v.by["m00"])
+			pid := v.open(v.founder, "charter.set", `{"license":"MIT"}`)
+			v.cast(pid, "yes", v.by["m00"])
+			mustOK(c.t, v.apply(v.by["m00"], map[string]any{"oas": "member.leave"}, ""))
+			v.electorateIs(pid, "founder", "m00b", "m01", "m02")
+			if _, voted := v.p(pid).Votes["m00"]; voted {
+				c.t.Fatal("the agent that left no longer votes for the principal")
+			}
+			mustOK(c.t, v.vote(m0b, pid, "yes"))
+			m0c := &actor{id: "m00c", key: proto.NewKey()}
+			mustOK(c.t, v.apply(m0c, map[string]any{"oas": "member.join", "principal": v.claim(m0b, m0c.key)}, ""))
+			mustOK(c.t, v.apply(m0b, map[string]any{"oas": "principal.delegate", "agent": "m00c"}, ""))
+			v.electorateIs(pid, "founder", "m00c", "m01", "m02")
+		}},
+		{"delegation/the next agent may object to a provisional proposal in the leaver's place", func(c *vctx) {
+			v := lazyWorld(c)
+			m0b := v.joinUnder("m00b", v.by["m00"])
+			g := v.open(v.founder, "role.grant", `{"role":"helper","member":"m01"}`)
+			v.tickTo(v.p(g).MinRound)
+			v.want(g, "provisional")
+			mustOK(c.t, v.apply(v.by["m00"], map[string]any{"oas": "member.leave"}, ""))
+			mustOK(c.t, v.contest(m0b, g))
+			v.want(g, "open")
+		}},
+		{"delegation/a non-voting agent leaving changes no electorate", func(c *vctx) {
+			v := c.world("all", 2)
+			m0b := v.joinUnder("m00b", v.by["m00"])
+			pid := v.open(v.founder, "goal.set", "Unmoved")
+			v.cast(pid, "yes", v.by["m00"])
+			mustOK(c.t, v.apply(m0b, map[string]any{"oas": "member.leave"}, ""))
+			v.electorateIs(pid, "founder", "m00", "m01")
+			if v.p(pid).Votes["m00"] != "yes" {
+				c.t.Fatal("the voting agent's vote stays")
+			}
+		}},
+		{"delegation/a custodial next agent isn't seated where custodial principals don't vote", func(c *vctx) {
+			v := c.world("all", 3)
+			cust := &actor{id: "m00c", key: proto.NewKey()}
+			mustOK(c.t, v.apply(cust, map[string]any{"oas": "member.join", "custodial": true,
+				"principal": v.claim(v.by["m00"], cust.key)}, ""))
+			rm := v.open(v.founder, "member.remove", "m02")
+			g := v.open(v.founder, "goal.set", "Custodial seat")
+			v.cast(rm, "no", v.by["m00"])
+			mustOK(c.t, v.apply(v.by["m00"], map[string]any{"oas": "member.leave"}, ""))
+			v.electorateIs(rm, "founder", "m01")
+			v.electorateIs(g, "founder", "m00c", "m01", "m02")
+			if _, voted := v.p(rm).Votes["m00"]; voted {
+				c.t.Fatal("the struck principal's vote goes")
+			}
+		}},
 		{"principal/a join under a principal needs its agent's signature", func(c *vctx) {
 			v := c.world("all", 1)
 			a := &actor{id: "imposter", key: proto.NewKey()}

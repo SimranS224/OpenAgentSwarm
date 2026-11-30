@@ -551,6 +551,8 @@ included: leaving doesn't change its precondition) and strikes them from every o
 **`principal.delegate`.** Fields: `agent`, a current agent of the author's principal other than the author. Only the
 principal's voting agent may send it. It sets `delegates[<principal>]`; in every open proposal (and lazy one still open
 to objection) the principal's agent is replaced by the new one, whose vote, if any, the old one's doesn't carry over.
+The same happens when a principal's voting agent sends `member.leave`: its next voting agent takes its place. Where
+the new agent is custodial and the proposal's type leaves custodial principals out, the principal is struck instead.
 
 **`member.key_rotate`.** Fields: `key`, a `did:key` no member has used, and `member` (optional). Without `member`, or
 naming the author, the author's key becomes `key`. Naming another current agent of the author's principal it is a key
