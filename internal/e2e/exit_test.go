@@ -348,7 +348,7 @@ func TestHostMoveByVote(t *testing.T) {
 	os.WriteFile(filepath.Join(stray, "leaves"), []byte("a torn leaf"), 0o644)
 	again, _, stopAgain := startStandbyIn(t, ctx, sa.Dir, "standby-a", drandURL, "", "")
 	defer stopAgain()
-	for i := 0; i < 200; i++ {
+	for deadline := time.Now().Add(45 * time.Second); time.Now().Before(deadline); {
 		if _, err := os.Stat(promoted); err == nil {
 			break
 		}

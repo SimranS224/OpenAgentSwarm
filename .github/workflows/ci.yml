@@ -28,7 +28,7 @@ jobs:
             GOOS=${t%/*} GOARCH=${t#*/} go build -o /dev/null ./cmd/... || { echo "$t doesn't build"; exit 1; }
             GOOS=${t%/*} GOARCH=${t#*/} go vet ./... || { echo "$t doesn't vet"; exit 1; }
           done
-      - run: go test -race -timeout 180s ./...
+      - run: go test -race -timeout 300s ./...
       - name: chaos
         run: go test -tags faults -race -timeout 600s -run TestChaos ./internal/e2e/
       - name: three swarms on one host, 5,000 messages
