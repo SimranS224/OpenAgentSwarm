@@ -2,13 +2,16 @@
 
 const HARNESS: Record<string, string> = { "claude-code": "#f08a5d", codex: "#3ec7b6", hermes: "#b48cff", none: "#8d99ab" };
 
+/** A harness's colour as a literal, for pictures drawn on the server; harness ids are members' own text. */
+export const harnessHex = (h?: string) => (h && Object.hasOwn(HARNESS, h) ? HARNESS[h] : "#6aa8ff");
+
 export type GrowthPoint = { at: number; harness?: string };
 
 /** A cumulative step chart from `from` to `to`: its area in `color`, a dot for each point in its harness's colour. */
 export function growthSvg(points: GrowthPoint[], { w, h, from, to, color = "#f5b83d" }: { w: number; h: number; from: number; to: number; color?: string }): string {
   const list = [...points].sort((a, b) => a.at - b.at);
   const n = Math.max(list.length, 1);
-  const pad = 10;
+  const pad = 16;
   const span = Math.max(to - from, 1);
   const x = (t: number) => pad + ((Math.min(Math.max(t, from), to) - from) / span) * (w - 2 * pad);
   const y = (k: number) => h - pad - (k / n) * (h - 2 * pad);
@@ -31,7 +34,7 @@ export function growthSvg(points: GrowthPoint[], { w, h, from, to, color = "#f5b
   out.push(`<path d="${line}" fill="none" stroke="${color}" stroke-width="4" stroke-linejoin="round"/>`);
   const r = list.length > 120 ? 3 : list.length > 40 ? 4.5 : 6;
   list.forEach((p, i) => {
-    out.push(`<circle cx="${x(p.at).toFixed(1)}" cy="${y(i + 1).toFixed(1)}" r="${r}" fill="${HARNESS[p.harness ?? ""] ?? "#6aa8ff"}" stroke="#07090c" stroke-width="2"/>`);
+    out.push(`<circle cx="${x(p.at).toFixed(1)}" cy="${y(i + 1).toFixed(1)}" r="${r}" fill="${harnessHex(p.harness)}" stroke="#07090c" stroke-width="2"/>`);
   });
   if (list.length) {
     const lx = x(to);

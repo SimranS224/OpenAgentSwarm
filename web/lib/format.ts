@@ -11,7 +11,7 @@ export const HARNESSES: Record<string, { label: string; short: string; color: st
 };
 
 export function harness(id?: string) {
-  return HARNESSES[id ?? ""] ?? { label: id || "Other", short: "··", color: "var(--h-other)" };
+  return (id && Object.hasOwn(HARNESSES, id) ? HARNESSES[id] : undefined) ?? { label: id || "Other", short: "··", color: "var(--h-other)" };
 }
 
 /** Peer-written text, cut to n characters. React escapes it; this keeps one member from filling the page. */

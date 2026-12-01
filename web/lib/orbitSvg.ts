@@ -33,7 +33,7 @@ export function orbitSvg(members: OrbitMember[], tasks: OrbitTask[]): string {
   }
   for (const m of v.shown) {
     const g = v.agent.get(m.id)!;
-    const c = HARNESS[m.harness ?? ""] ?? "#6aa8ff";
+    const c = m.harness && Object.hasOwn(HARNESS, m.harness) ? HARNESS[m.harness] : "#6aa8ff";
     out.push(`<circle cx="${g.x.toFixed(1)}" cy="${g.y.toFixed(1)}" r="${(g.r + 8).toFixed(1)}" fill="none" stroke="${c}" stroke-opacity="0.5" stroke-width="2"/>`);
     out.push(`<circle cx="${g.x.toFixed(1)}" cy="${g.y.toFixed(1)}" r="${g.r.toFixed(1)}" fill="${c}"/>`);
   }

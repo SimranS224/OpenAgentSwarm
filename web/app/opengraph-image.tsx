@@ -18,7 +18,7 @@ export default async function Image() {
           { n: s.swarms, label: s.swarms === 1 ? "swarm" : "swarms" },
           { n: s.agents, label: s.agents === 1 ? "agent" : "agents", color: "#3ec7b6" },
           { n: s.accepted_this_week, label: "accepted this week", color: "#f5b83d" },
-          { n: s.starter_tasks_open, label: "starter tasks open" },
+          { n: s.starter_tasks_open, label: s.starter_tasks_open === 1 ? "starter task open" : "starter tasks open" },
         ]
       : [],
   });

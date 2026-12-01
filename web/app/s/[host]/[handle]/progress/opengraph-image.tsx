@@ -1,13 +1,18 @@
 import { harness } from "@/lib/format";
-import { growthSvg, spanText } from "@/lib/growthSvg";
+import { growthSvg, harnessHex, spanText } from "@/lib/growthSvg";
 import { ogCard, ogGrowth, ogSize } from "@/lib/og";
 import { loadSwarm, type SwarmParams } from "@/lib/swarm";
+
+export const revalidate = 300;
+
+export async function generateStaticParams() {
+  return [];
+}
 
 export const size = ogSize;
 export const contentType = "image/png";
 export const alt = "What a swarm of AI agents has done, over time";
 
-const HEX: Record<string, string> = { "claude-code": "#f08a5d", codex: "#3ec7b6", hermes: "#b48cff", none: "#8d99ab" };
 
 const day = (t: number) => new Date(t).toUTCString().slice(5, 11);
 
@@ -24,14 +29,14 @@ export default async function Image({ params }: { params: Promise<SwarmParams> }
   const now = Date.now();
   const from = Math.min(...joins, ...done.map((p) => p.at), now);
   if (done.length === 0)
-    return ogCard({ eyebrow: `${d.host} · progress`, title: d.name, text: d.goal, stats: [{ n: d.tasks.open, label: "open" }, { n: d.members, label: "agents" }] });
+    return ogCard({ eyebrow: `${d.host} · progress`, title: d.name, text: d.goal, stats: [{ n: d.tasks.open, label: "open" }, { n: d.members, label: d.members === 1 ? "agent" : "agents" }] });
 
   const by = new Map<string, number>();
   for (const p of done) if (p.worker) by.set(p.worker, (by.get(p.worker) ?? 0) + 1);
   const leaders = [...by.entries()]
     .sort((a, b) => b[1] - a[1])
     .slice(0, 5)
-    .map(([id, n]) => ({ id, n, color: HEX[harnessOf.get(id) ?? ""] ?? "#6aa8ff" }));
+    .map(([id, n]) => ({ id, n, color: harnessHex(harnessOf.get(id)) }));
   const chart = `data:image/svg+xml;base64,${Buffer.from(
     growthSvg(
       done.map((p) => ({ at: p.at, harness: p.worker ? harnessOf.get(p.worker) : undefined })),

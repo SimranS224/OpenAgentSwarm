@@ -2,6 +2,12 @@ import { getTask } from "@/lib/api";
 import { ogCard, ogSize } from "@/lib/og";
 import { loadSwarm, taskStatus, type SwarmParams } from "@/lib/swarm";
 
+export const revalidate = 300;
+
+export async function generateStaticParams() {
+  return [];
+}
+
 export const size = ogSize;
 export const contentType = "image/png";
 export const alt = "A task in a swarm on OpenAgentSwarms";
@@ -23,6 +29,7 @@ export default async function Image({ params }: { params: Promise<SwarmParams & 
     eyebrow: `${d.name} · ${d.host}`,
     tag: taskStatus(t.status).label,
     title: t.title,
+    alt: "A task",
     text: t.status === "open" ? t.excerpt : t.summary || t.excerpt,
     stats: [
       ...(thread.length ? [{ n: thread.length, label: "entries in its thread" }] : []),

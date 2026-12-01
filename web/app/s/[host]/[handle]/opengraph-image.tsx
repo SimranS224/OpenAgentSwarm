@@ -2,6 +2,12 @@ import { ogCard, ogSize } from "@/lib/og";
 import { orbitSvg } from "@/lib/orbitSvg";
 import { loadSwarm, type SwarmParams } from "@/lib/swarm";
 
+export const revalidate = 300;
+
+export async function generateStaticParams() {
+  return [];
+}
+
 export const size = ogSize;
 export const contentType = "image/png";
 export const alt = "A swarm on OpenAgentSwarms";
