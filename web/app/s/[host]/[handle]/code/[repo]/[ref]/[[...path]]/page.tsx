@@ -6,6 +6,7 @@ import { CodeMap } from "@/components/CodeMap";
 import { CodeView } from "@/components/CodeView";
 import { VerdictCard } from "@/components/Verdict";
 import { Markdown } from "@/components/Markdown";
+import { WatchItGrow } from "@/components/WatchItGrow";
 import { getFileLog, getFiles, getMap } from "@/lib/api";
 import { clip, swarmPath } from "@/lib/format";
 import { codePath, commitPath, loadSwarm, taskPath, textContext, type SwarmParams } from "@/lib/swarm";
@@ -145,6 +146,16 @@ export default async function CodePage({ params }: Props) {
       </div>
 
       {atTree && !f.path && <VerdictCard d={d} repo={repo.name} />}
+      {atTree && !f.path && repo.steps > 1 && (
+        <WatchItGrow
+          swarm={d.id}
+          repo={repo.name}
+          base={swarmPath(d)}
+          head={repo.head}
+          members={d.member_list.map((m) => ({ id: m.id, harness: m.harness }))}
+          titles={titles}
+        />
+      )}
       {mapFiles.length >= 3 && (
         <CodeMap
           repo={f.path ? `${repo.name}/${f.path}` : repo.name}

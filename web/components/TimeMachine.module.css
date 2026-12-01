@@ -91,6 +91,10 @@
   min-width: 132px !important;
 }
 
+.narrow {
+  display: none;
+}
+
 .caption {
   margin-top: 4px;
   font-size: 14px;
@@ -258,6 +262,7 @@
 .ticks {
   position: relative;
   height: 17px;
+  margin-top: 4px;
   font-family: var(--font-mono);
   font-size: 11.5px;
   color: var(--text-3);
@@ -275,7 +280,7 @@
   content: "";
   position: absolute;
   left: 50%;
-  bottom: calc(100% + 1px);
+  bottom: calc(100% + 5px);
   height: 46px;
   border-left: 1px dashed color-mix(in srgb, var(--line-2) 70%, transparent);
 }
@@ -302,7 +307,7 @@
 
 @media (min-width: 1000px) {
   .counts {
-    grid-template-columns: repeat(6, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
   }
 }
 
@@ -764,6 +769,22 @@
 
   .playBtn {
     min-width: 0 !important;
+  }
+
+  .wide {
+    display: none;
+  }
+
+  .narrow {
+    display: inline;
+  }
+
+  .barTop {
+    gap: 8px;
+  }
+
+  .caption {
+    font-size: 13px;
   }
 
   .ticks span:nth-child(even):not(.nowTick) {

@@ -8,6 +8,16 @@
   padding: 16px 16px 12px;
 }
 
+.launch {
+  display: flex;
+  align-items: center;
+  gap: 10px 14px;
+  flex-wrap: wrap;
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  font-size: 13.5px;
+}
+
 .head {
   display: flex;
   justify-content: space-between;
@@ -20,6 +30,15 @@
 .title {
   font-size: 16px;
   margin-bottom: 2px;
+}
+
+.travel {
+  margin-left: 12px;
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--text-2);
 }
 
 .sum {

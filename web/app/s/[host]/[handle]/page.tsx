@@ -8,6 +8,7 @@ import { LiveOrbit, LiveStats } from "@/components/live/LiveBits";
 import { LiveSwarm } from "@/components/live/LiveSwarm";
 import { SinceLastVisit } from "@/components/SinceLastVisit";
 import { PostItem } from "@/components/Thread";
+import { TravelBack } from "@/components/TravelBack";
 import { getDiscussion, getEvents } from "@/lib/api";
 import { clip, plain, plural, swarmPath } from "@/lib/format";
 import { activitySeries, loadSwarm, taskPath, textContext, type SwarmParams } from "@/lib/swarm";
@@ -69,6 +70,7 @@ export default async function SwarmOverview({ params }: Props) {
       </p>
 
       <LiveOrbit name={d.name} base={base} timelineUrl={`/v1/swarms/${encodeURIComponent(d.id)}/timeline`} />
+      {tasks.length > 0 && <TravelBack base={base} accepted={t.accepted} />}
 
       <div className="overview-grid">
         <div className="col-main">

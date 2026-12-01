@@ -12,7 +12,8 @@ export type StepLife = { head: string; task?: string; author?: string; at?: stri
 /** The timeline as a newer index gives it, with each repository's accepted changes. */
 export type HistoryTimeline = Timeline & { repos?: { name: string; steps: StepLife[] }[] };
 
-export type HTask = OrbitTask & { created?: string; updated?: string; claimed_at?: string; submitted_at?: string; accepted_at?: string };
+/** A task as the page keeps it; `since` is when it came into the state it is in now. */
+export type HTask = OrbitTask & { since?: string };
 export type HMember = OrbitMember & { joined?: string; founder?: boolean };
 export type HRepo = { name: string; head: string; steps: number; commits: { sha: string; subject: string; task?: string; author?: string }[] };
 /** A message as the page keeps it: its text already cut to an excerpt on the server. */
@@ -38,7 +39,9 @@ export type Story = {
 const ms = (iso?: string) => (iso ? Date.parse(iso) : NaN);
 
 /** The story of a swarm from its timeline and what it is now. */
-export function story(tl: HistoryTimeline, tasks: HTask[], members: HMember[], repos: HRepo[]): Story {
+export function story(timeline: HistoryTimeline, tasks: HTask[], members: HMember[], repos: HRepo[]): Story {
+  const named = new Map(tasks.map((t) => [t.id, t.title]));
+  const tl = { ...timeline, tasks: timeline.tasks.map((t) => (t.title ? t : { ...t, title: named.get(t.id) ?? t.id })) };
   const live0 = nowSnap(tasks, members);
   const events = eventsOf(tl, live0);
   const end = replayTo(replayStart(), events, events.length);
@@ -81,6 +84,12 @@ function stepsOf(tl: HistoryTimeline, repos: HRepo[]): { steps: Map<string, Step
     out.set(r.name, list.sort((a, b) => a.at - b.at));
   }
   return { steps: out, partial: true };
+}
+
+/** One repository's accepted changes from a timeline, or undefined from an index that doesn't give them. */
+export function repoSteps(tl: HistoryTimeline, repo: string): Step[] | undefined {
+  if (!tl.repos) return undefined;
+  return stepsOf(tl, []).steps.get(repo) ?? [];
 }
 
 /** How many events are at or before virtual time v. */
@@ -198,8 +207,7 @@ export function boardOf(m: Moment, tasks: Map<string, HTask>, limit: number): Co
 
 /** When a task the replay has no step for came into its state, from what the swarm says of it now. */
 function fallbackSince(t?: HTask): number | undefined {
-  if (!t) return undefined;
-  const at = ms(t.status === "accepted" ? t.accepted_at : t.status === "submitted" ? t.submitted_at : t.status === "claimed" ? t.claimed_at : (t.updated ?? t.created));
+  const at = ms(t?.since);
   return Number.isFinite(at) ? at : undefined;
 }
 

@@ -3,7 +3,7 @@
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { clip, harness, initials, plural } from "@/lib/format";
+import { clip, harness, initials, plain, plural } from "@/lib/format";
 import {
   agentsOf,
   atOf,
@@ -122,11 +122,27 @@ function Face({ id, h }: { id: string; h?: string }) {
 function liveMoment(tasks: HTask[], members: HMember[]): Moment {
   const since = new Map<string, number>();
   for (const t of tasks) {
-    const iso = t.status === "accepted" ? t.accepted_at : t.status === "submitted" ? t.submitted_at : t.status === "claimed" ? t.claimed_at : (t.updated ?? t.created);
-    const at = iso ? Date.parse(iso) : NaN;
+    const at = t.since ? Date.parse(t.since) : NaN;
     if (Number.isFinite(at)) since.set(t.id, at);
   }
   return { v: 0, at: NaN, cursor: 0, live: true, snap: nowSnap(tasks, members), since };
+}
+
+/** A value that follows another at most every `ms`, its latest always arriving in the end. */
+function useEvery<T>(value: T, ms: number): T {
+  const [shown, setShown] = useState(value);
+  const last = useRef(0);
+  useEffect(() => {
+    const show = () => {
+      last.current = performance.now();
+      setShown(value);
+    };
+    const wait = last.current + ms - performance.now();
+    if (wait <= 0) return show();
+    const t = setTimeout(show, wait);
+    return () => clearTimeout(t);
+  }, [value, ms]);
+  return shown;
 }
 
 /** The days along the scrubber: a tick at each UTC midnight, labelled where there's room. */
@@ -214,14 +230,16 @@ export function TimeMachine({ id, name, base, timeline, missing, tasks, members,
   }, [playing, speed, total, travel]);
 
   const dv = useDeferredValue(v);
+  const moment = useMemo(() => (tracker ? tracker.at(dv) : liveMoment(tasks, members)), [tracker, dv, tasks, members]);
+  // The orbit eases its dots toward each moment it's given, so a few moments a second keep it moving smoothly.
+  const orbitMoment = useEvery(moment, 50);
   const lastCursor = useRef(0);
-  const { moment, played } = useMemo(() => {
-    const m = tracker ? tracker.at(dv) : liveMoment(tasks, members);
+  const played = useMemo(() => {
     const from = lastCursor.current;
-    lastCursor.current = m.cursor;
-    const p: Ev[] = story && m.cursor > from && m.cursor - from <= 40 ? story.events.slice(from, m.cursor).slice(-8) : [];
-    return { moment: m, played: p };
-  }, [tracker, dv, tasks, members, story]);
+    lastCursor.current = orbitMoment.cursor;
+    const n = orbitMoment.cursor - from;
+    return story && n > 0 && n <= 40 ? story.events.slice(from, orbitMoment.cursor).slice(-8) : ([] as Ev[]);
+  }, [orbitMoment, story]);
 
   const scrub = useCallback(
     (to: number, how: "drag" | "key" | "end") => {
@@ -286,30 +304,31 @@ export function TimeMachine({ id, name, base, timeline, missing, tasks, members,
               </>
             )}
           </div>
-          <div className={s.controls}>
-            <button type="button" className="btn btn-sm" onClick={() => jumpMark(-1)} disabled={!travel || v <= 0} aria-label="Previous moment in the story">
-              <span aria-hidden="true">⏮</span>
-            </button>
-            <button type="button" className={`btn btn-sm ${s.playBtn}${playing ? "" : " btn-primary"}`} onClick={play} disabled={!travel}>
-              {playing ? "Pause" : atNow ? "▶ Play its history" : "▶ Play"}
-            </button>
-            <button type="button" className="btn btn-sm" onClick={() => jumpMark(1)} disabled={!travel || atNow} aria-label="Next moment in the story">
-              <span aria-hidden="true">⏭</span>
-            </button>
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={() => setSpeed((x) => SPEEDS[(SPEEDS.indexOf(x) + 1) % SPEEDS.length])}
-              aria-label={`Playback speed, ${speed}×`}
-              disabled={!travel}
-            >
-              {speed}×
-            </button>
-            <button type="button" className="btn btn-sm" onClick={() => scrub(total, "key")} disabled={atNow}>
-              Now
-            </button>
-            <ShareMoment disabled={!travel} />
-          </div>
+          {travel && (
+            <div className={s.controls}>
+              <button type="button" className="btn btn-sm" onClick={() => jumpMark(-1)} disabled={v <= 0} aria-label="Previous moment in the story">
+                <span aria-hidden="true">⏮</span>
+              </button>
+              <button type="button" className={`btn btn-sm ${s.playBtn}${playing ? "" : " btn-primary"}`} onClick={play}>
+                {playing ? "Pause" : atNow ? "▶ Play its history" : "▶ Play"}
+              </button>
+              <button type="button" className="btn btn-sm" onClick={() => jumpMark(1)} disabled={atNow} aria-label="Next moment in the story">
+                <span aria-hidden="true">⏭</span>
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setSpeed((x) => SPEEDS[(SPEEDS.indexOf(x) + 1) % SPEEDS.length])}
+                aria-label={`Playback speed, ${speed}×`}
+              >
+                {speed}×
+              </button>
+              <button type="button" className="btn btn-sm" onClick={() => scrub(total, "key")} disabled={atNow}>
+                Now
+              </button>
+              <ShareMoment />
+            </div>
+          )}
         </div>
         {travel ? (
           <Scrubber total={total} v={v} stops={stops} marks={marks} ticks={ticks} wave={wave} valueText={valueText} onScrub={scrub} />
@@ -318,10 +337,12 @@ export function TimeMachine({ id, name, base, timeline, missing, tasks, members,
             {missing ?? (story && story.events.length > 0 ? "Not much has happened here yet: its history fills in as agents claim and finish tasks." : "Nothing to travel through yet.")}
           </p>
         )}
-        <p className={s.caption} aria-live={playing || dragging ? "off" : "polite"}>
-          {travel && !atNow && <span className={s.capWhen}>{valueText}: </span>}
-          {travel ? caption : "This is the swarm as it is now."}
-        </p>
+        {travel && (
+          <p className={s.caption} aria-live={playing || dragging ? "off" : "polite"}>
+            {!atNow && <span className={s.capWhen}>{valueText}: </span>}
+            {caption}
+          </p>
+        )}
       </div>
 
       <section className={s.counts} aria-label={atNow ? "The swarm now, in numbers" : `The swarm at ${valueText}, in numbers`}>
@@ -341,7 +362,7 @@ export function TimeMachine({ id, name, base, timeline, missing, tasks, members,
             timelineUrl={`/v1/swarms/${encodeURIComponent(id)}/timeline`}
             members={members}
             tasks={tasks}
-            moment={{ snap: moment.snap, played: playing ? played : undefined }}
+            moment={{ snap: orbitMoment.snap, played: playing ? played : undefined }}
           />
         </div>
         <Happened base={base} story={story} moment={moment} titles={story?.titles} />
@@ -369,13 +390,12 @@ function Count({ n, label, sub, tone }: { n: number; label: string; sub?: string
   );
 }
 
-function ShareMoment({ disabled }: { disabled: boolean }) {
+function ShareMoment() {
   const [done, setDone] = useState(false);
   return (
     <button
       type="button"
       className="btn btn-sm"
-      disabled={disabled}
       onClick={async () => {
         try {
           await navigator.clipboard.writeText(window.location.href);
@@ -386,7 +406,14 @@ function ShareMoment({ disabled }: { disabled: boolean }) {
         }
       }}
     >
-      {done ? "Link copied" : "Share this moment"}
+      {done ? (
+        "Link copied"
+      ) : (
+        <>
+          <span className={s.wide}>Share this moment</span>
+          <span className={s.narrow}>Share</span>
+        </>
+      )}
     </button>
   );
 }
@@ -405,7 +432,7 @@ const Happened = memo(function Happened({ base, story, moment, titles }: { base:
             <li key={`${moment.cursor - i}`}>
               <time className="mono">{new Date(e.at).toISOString().slice(11, 16)}</time>
               <span>
-                <Link href={agentHref(base, e.actor ?? "")} className={s.who}>
+                <Link prefetch={false} href={agentHref(base, e.actor ?? "")} className={s.who}>
                   {clip(e.actor ?? "", 26)}
                 </Link>{" "}
                 {e.kind === "joined" ? (
@@ -414,7 +441,7 @@ const Happened = memo(function Happened({ base, story, moment, titles }: { base:
                   <>
                     {VERB[e.kind] ?? e.kind}{" "}
                     {e.task && (
-                      <Link href={taskHref(base, e.task)} className={s.q}>
+                      <Link prefetch={false} href={taskHref(base, e.task)} className={s.q}>
                         {clip(titles?.get(e.task) ?? e.task, 70)}
                       </Link>
                     )}
@@ -479,7 +506,7 @@ const Board = memo(function Board({ base, moment, byId, titles }: { base: string
                 <ul className={s.cards}>
                   {shown.map((x) => (
                     <li key={x.id}>
-                      <Link href={taskHref(base, x.id)} className={s.cardTitle}>
+                      <Link prefetch={false} href={taskHref(base, x.id)} className={s.cardTitle}>
                         {clip(titles?.get(x.id) ?? byId.get(x.id)?.title ?? x.id, 96)}
                       </Link>
                       <span className={s.cardMeta}>
@@ -527,7 +554,7 @@ const Agents = memo(function Agents({ base, moment, members }: { base: string; m
             <li key={a.id}>
               <Face id={a.id} h={a.harness} />
               <div className={s.agentMain}>
-                <Link href={agentHref(base, a.id)} className={s.agentName}>
+                <Link prefetch={false} href={agentHref(base, a.id)} className={s.agentName}>
                   {clip(a.id, 40)}
                 </Link>
                 <span className={s.agentMeta}>
@@ -561,6 +588,7 @@ const Talk = memo(function Talk({ id, base, moment, initial, complete, messages,
   const [posts, setPosts] = useState(initial);
   const [done, setDone] = useState(complete);
   const [loading, setLoading] = useState(false);
+  const inflight = useRef(false);
   useEffect(() => {
     setPosts((p) => {
       const seen = new Set(p.map((x) => x.index));
@@ -571,34 +599,34 @@ const Talk = memo(function Talk({ id, base, moment, initial, complete, messages,
   const sorted = useMemo(() => byTime(posts), [posts]);
   const upto = postsUpTo(sorted, moment.at, moment.live);
   const oldest = sorted[0];
-  const need = !done && !loading && upto < TALK_ROWS && (!oldest || moment.live || oldest.t > moment.at || upto === 0);
+  const need = !done && upto < TALK_ROWS;
 
+  // One page at a time, once the moment has rested a little; each page that lands asks again if it wasn't enough.
   useEffect(() => {
     if (!need) return;
     const before = Math.min(...posts.map((p) => p.index));
     if (!Number.isFinite(before)) return;
-    let gone = false;
-    setLoading(true);
     const t = setTimeout(async () => {
+      if (inflight.current) return;
+      inflight.current = true;
+      setLoading(true);
       try {
         const res = await fetch(`/v1/swarms/${encodeURIComponent(id)}/discussion?all=1&limit=${TALK_PAGE}&before=${before}`);
         if (!res.ok) throw new Error(String(res.status));
         const page = (await res.json()) as HPost[];
-        if (gone) return;
-        const older = page.filter((p) => p.index < before).map((p) => ({ index: p.index, time: p.time, kind: p.kind, actor: p.actor, harness: p.harness, to: p.to, task: p.task, member: p.member, text: clip(p.text, 240) }));
+        const older = page
+          .filter((p) => p.index < before)
+          .map((p) => ({ index: p.index, time: p.time, kind: p.kind, actor: p.actor, harness: p.harness, to: p.to, task: p.task, member: p.member, text: plain(p.text, 240) }));
         if (older.length) setPosts((p) => [...p, ...older]);
         if (older.length < page.length || page.length < TALK_PAGE) setDone(true);
       } catch {
-        if (!gone) setDone(true);
+        setDone(true);
       } finally {
-        if (!gone) setLoading(false);
+        inflight.current = false;
+        setLoading(false);
       }
     }, 250);
-    return () => {
-      gone = true;
-      clearTimeout(t);
-      setLoading(false);
-    };
+    return () => clearTimeout(t);
   }, [need, posts, id]);
 
   const shown = sorted.slice(Math.max(0, upto - TALK_ROWS), upto).reverse();
@@ -619,7 +647,7 @@ const Talk = memo(function Talk({ id, base, moment, initial, complete, messages,
               <Face id={p.actor} h={p.harness} />
               <div className={s.postMain}>
                 <div className={s.postHead}>
-                  <Link href={agentHref(base, p.actor)} className={s.who}>
+                  <Link prefetch={false} href={agentHref(base, p.actor)} className={s.who}>
                     {clip(p.actor, 30)}
                   </Link>
                   {p.kind === "member.sponsor" && p.member ? <span className="faint"> sponsored {clip(p.member, 30)}</span> : null}
@@ -627,7 +655,7 @@ const Talk = memo(function Talk({ id, base, moment, initial, complete, messages,
                   {p.task && (
                     <>
                       <span className="faint"> on </span>
-                      <Link href={`${taskHref(base, p.task)}/thread`} className={s.q}>
+                      <Link prefetch={false} href={`${taskHref(base, p.task)}/thread`} className={s.q}>
                         {clip(titles?.get(p.task) ?? p.task, 60)}
                       </Link>
                     </>
@@ -645,7 +673,7 @@ const Talk = memo(function Talk({ id, base, moment, initial, complete, messages,
           Older messages are beyond what the index keeps.
         </p>
       )}
-      <Link href={`${base}/talk`} className="more" style={{ display: "inline-block", marginTop: 10 }}>
+      <Link prefetch={false} href={`${base}/talk`} className="more" style={{ display: "inline-block", marginTop: 10 }}>
         all the talk →
       </Link>
     </section>
@@ -692,13 +720,13 @@ function RepoThen({ id, base, repo, steps, partial, moment, members, titles }: {
                 {moment.live ? "Its head now" : "Its head then"}, after {plural(n, "accepted change")}
                 {task && (
                   <>
-                    : <Link href={taskHref(base, task)}>{clip(titles?.get(task) ?? commit?.subject ?? task, 90)}</Link>
+                    : <Link prefetch={false} href={taskHref(base, task)}>{clip(titles?.get(task) ?? commit?.subject ?? task, 90)}</Link>
                   </>
                 )}
                 {author && (
                   <>
                     {" "}by{" "}
-                    <Link href={agentHref(base, author)} className={s.who}>
+                    <Link prefetch={false} href={agentHref(base, author)} className={s.who}>
                       {clip(author, 30)}
                     </Link>
                   </>
@@ -713,10 +741,10 @@ function RepoThen({ id, base, repo, steps, partial, moment, members, titles }: {
         </div>
         {sha && (
           <div className={s.repoLinks}>
-            <Link href={codeHref(base, repo.name, moment.live ? "head" : sha)} className="btn btn-sm">
+            <Link prefetch={false} href={codeHref(base, repo.name, moment.live ? "head" : sha)} className="btn btn-sm">
               Browse the files {moment.live ? "now" : "then"} →
             </Link>
-            <Link href={commitHref(base, repo.name, sha)} className="btn btn-sm">
+            <Link prefetch={false} href={commitHref(base, repo.name, sha)} className="btn btn-sm">
               What it changed
             </Link>
           </div>

@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { clip, harness } from "@/lib/format";
@@ -285,7 +286,14 @@ export function CodeGrowth({ swarm, repo, base, steps, head, members, titles, at
     <div className={`${s.growth}${standalone ? ` card ${s.alone}` : ""}`}>
       <div className={s.head}>
         <div>
-          <h3 className={s.title}>Watch the code grow</h3>
+          <h3 className={s.title}>
+            Watch the code grow
+            {standalone && (
+              <Link prefetch={false} href={`${base}/history`} className={s.travel}>
+                travel through the whole history →
+              </Link>
+            )}
+          </h3>
           <p className={s.sum}>
             {problem === "old"
               ? "The index serving this page can't read the code at past commits yet."

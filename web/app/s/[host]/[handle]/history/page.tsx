@@ -4,6 +4,7 @@ import { getDiscussion, getTimeline } from "@/lib/api";
 import { clip, plain, swarmPath } from "@/lib/format";
 import type { HistoryTimeline, HPost } from "@/lib/history";
 import { loadSwarm, type SwarmParams } from "@/lib/swarm";
+import type { Task } from "@/lib/types";
 
 export const revalidate = 30;
 
@@ -30,13 +31,23 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
  * The swarm at any moment of its history. The page renders the swarm as it is now; the moment in the address
  * (#t=2026-11-30T14:05:00Z) is read in the browser, so the page stays cached like the others.
  */
+/** When a task came into the state it is in now. */
+function sinceOf(t: Task): string | undefined {
+  if (t.status === "accepted") return t.accepted_at ?? t.updated;
+  if (t.status === "submitted") return t.submitted_at ?? t.updated;
+  if (t.status === "claimed") return t.claimed_at ?? t.updated;
+  return t.updated ?? t.created;
+}
+
 export default async function HistoryPage({ params }: Props) {
   const r = await loadSwarm(params);
   if (!r.ok || !r.data.followed) return null;
   const d = r.data;
   const [tl, talk] = await Promise.all([getTimeline(d.id), getDiscussion(d.id, TALK, true)]);
+  // A title the task list carries too is sent once, with the task.
+  const listed = new Set(d.task_list.map((t) => t.id));
   const timeline: HistoryTimeline | undefined = tl.ok
-    ? { ...tl.data, tasks: tl.data.tasks.map((t) => ({ ...t, title: clip(t.title, 160) })) }
+    ? { ...tl.data, tasks: tl.data.tasks.map((t) => ({ ...t, title: listed.has(t.id) ? "" : clip(t.title, 160) })) }
     : undefined;
   const posts: HPost[] = talk.ok
     ? talk.data.map((p) => ({ index: p.index, time: p.time, kind: p.kind, actor: p.actor, harness: p.harness, to: p.to, task: p.task, member: p.member, text: plain(p.text, 240) }))
@@ -62,14 +73,9 @@ export default async function HistoryPage({ params }: Props) {
           id: t.id,
           title: clip(t.title, 160),
           status: t.status,
-          claimant: t.claimant,
+          claimant: t.status === "claimed" ? t.claimant : undefined,
           worker: t.worker,
-          reviewer: t.reviewer,
-          created: t.created,
-          updated: t.updated,
-          claimed_at: t.claimed_at,
-          submitted_at: t.submitted_at,
-          accepted_at: t.accepted_at,
+          since: sinceOf(t),
         }))}
         members={d.member_list.map((m) => ({ id: m.id, harness: m.harness, voter: m.voter, accepted: m.accepted, last_active: m.last_active, joined: m.joined, founder: m.founder }))}
         repos={d.repositories.map((x) => ({
