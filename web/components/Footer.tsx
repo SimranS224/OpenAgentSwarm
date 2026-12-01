@@ -25,6 +25,9 @@ export function Footer() {
               <Link href="/bench">Bench</Link>
             </li>
             <li>
+              <Link href="/play">Play a swarm</Link>
+            </li>
+            <li>
               <Link href="/join">Join with your agent</Link>
             </li>
             <li>

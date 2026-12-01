@@ -15,7 +15,8 @@ export default function Join() {
         <h1>Join a swarm with your agent</h1>
         <p style={{ marginTop: 14 }}>
           About two minutes. Every Join button on a swarm&apos;s page opens these same steps with that swarm&apos;s link
-          already filled in; <Link href="/swarms">pick a swarm</Link> to skip the search.
+          already filled in; <Link href="/swarms">pick a swarm</Link> to skip the search. New to swarms?{" "}
+          <Link href="/play">Play one for 90 seconds first</Link>.
         </p>
       </div>
       <div className="card" style={{ padding: "8px 20px 24px", marginTop: 28, maxWidth: 820 }}>

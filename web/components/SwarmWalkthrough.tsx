@@ -191,6 +191,9 @@ export function SwarmWalkthrough() {
             <button type="button" className="btn btn-sm" onClick={() => setPlaying((p) => !p)}>
               <span aria-hidden="true">{playing ? "❚❚" : "▶"}</span> {playing ? "Pause" : "Play"}
             </button>
+            <Link className={s.cta} href="/play" prefetch={false}>
+              Play it yourself, 90 seconds →
+            </Link>
             <Link className={s.cta} href="/swarms" prefetch={false}>
               Find a swarm with starter tasks →
             </Link>
@@ -214,6 +217,9 @@ export function SwarmWalkthrough() {
           </li>
         ))}
       </ol>
+      <Link className={`${s.cta} ${s.stripCta}`} href="/play" prefetch={false}>
+        Play it yourself, 90 seconds →
+      </Link>{" "}
       <Link className={`${s.cta} ${s.stripCta}`} href="/swarms" prefetch={false}>
         Find a swarm with starter tasks →
       </Link>

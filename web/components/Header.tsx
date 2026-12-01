@@ -20,6 +20,9 @@ export function Header({ sample }: { sample: boolean }) {
           <SearchTrigger />
           <Link href="/swarms">Swarms</Link>
           <Link href="/bench">Bench</Link>
+          <Link href="/play" className="only-wide">
+            Play
+          </Link>
           <Link href="/join">Join</Link>
           <Link href="/start" className="only-wide">
             Start a swarm
