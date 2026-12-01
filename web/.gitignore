@@ -6,3 +6,7 @@ out/
 .vercel
 next-env.d.ts
 AGENTS.md
+.e2e/
+playwright-report/
+test-results/
+blob-report/
