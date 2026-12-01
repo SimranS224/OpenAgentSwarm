@@ -1,7 +1,7 @@
 "use client";
 
 import { usePathname, useSearchParams } from "next/navigation";
-import { Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent as Click, type ReactNode } from "react";
 import { plural } from "@/lib/format";
 import type { ChangeSource, FileLines, RangeOption, ReviewChange, ReviewFile } from "@/lib/reviewTypes";
 import { Sheet } from "../Sheet";
@@ -14,10 +14,23 @@ const VIEW = "oas:review:view";
 const VIEWED = "oas:review:viewed:";
 /** Lines of the first files drawn at once, on the server too; the rest are drawn as they near the screen. */
 const EAGER_LINES = 400;
+/** Rows one step of a new layout redraws, so a switch of layout never holds the page for long on a slow phone; a file
+ * not drawn yet counts as a few. */
+const STEP_ROWS = 160;
+const UNDRAWN = 8;
 
-type View = { split: boolean; wrap: boolean; tree: boolean };
+/** `tree` undefined leaves the tree to the screen: shown where there's room for it. */
+type View = { split: boolean; wrap: boolean; tree?: boolean };
+/** How a file's lines are laid out: side by side or not, wrapped or not, and whether its box scrolls sideways. */
+type Layout = { split: boolean; wrap: boolean; scrolls: boolean };
 type Read = { key: string; change?: ReviewChange; error?: string };
 const NONE = new Set<string>();
+const STILL = new Map<string, Layout>();
+const layoutOf = (v: View, narrow: boolean): Layout => {
+  const split = v.split && !narrow;
+  return { split, wrap: v.wrap, scrolls: !split && !v.wrap && !narrow };
+};
+const same = (a: Layout, b: Layout) => a.split === b.split && a.wrap === b.wrap && a.scrolls === b.scrolls;
 
 function load<T>(key: string): T | undefined {
   try {
@@ -68,15 +81,21 @@ function QueryReader({ onQuery }: { onQuery: (q: string) => void }) {
 }
 
 const NARROW = "(max-width: 719px)";
-const narrowNow = () => window.matchMedia(NARROW).matches;
-const onNarrow = (cb: () => void) => {
-  const m = window.matchMedia(NARROW);
-  m.addEventListener("change", cb);
-  return () => m.removeEventListener("change", cb);
-};
+const media = (q: string) => [
+  (cb: () => void) => {
+    const m = window.matchMedia(q);
+    m.addEventListener("change", cb);
+    return () => m.removeEventListener("change", cb);
+  },
+  () => window.matchMedia(q).matches,
+] as const;
+const [onNarrow, narrowNow] = media(NARROW);
+/** Where the tree shows until the reader picks; the stylesheet's own breakpoint for it. */
+const [onRoomy, roomyNow] = media("(min-width: 1440px)");
 
 const reduced = () => typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-const editing = (t: EventTarget | null) => t instanceof HTMLElement && !!t.closest("input, textarea, select, [contenteditable='true']");
+const editing = (t: EventTarget | null) =>
+  t instanceof HTMLElement && !!t.closest("textarea, select, [contenteditable='true'], input:not([type=checkbox]):not([type=radio]):not([type=button]):not([type=submit])");
 const rangeKey = (from: string | undefined, to: string) => `${from ?? ""}..${to}`;
 
 type Props = {
@@ -107,19 +126,67 @@ export function ChangeReview({ initial, source, ranges = [], defaultLabel, brows
   if (base.key !== initial.key) setBase(initial);
   const src = useMemo(() => source, [source.swarm, source.repo, source.from, source.to, source.task]);
 
-  const [view, setView] = useState<View>({ split: false, wrap: false, tree: true });
+  const root = useRef<HTMLDivElement>(null);
+  const [view, setView] = useState<View>({ split: false, wrap: false });
+  const narrow = useSyncExternalStore(onNarrow, narrowNow, () => false);
+  const roomy = useSyncExternalStore(onRoomy, roomyNow, () => false);
+  const tree = view.tree ?? roomy;
+  const target = useMemo(() => layoutOf(view, narrow), [view, narrow]);
+
+  /**
+   * A new layout reaches the files on screen at once and the others a few at a time after, nearest first: the files
+   * still waiting keep the layout they're drawn in.
+   */
+  const [lag, setLag] = useState(STILL);
+  const queue = useRef<{ id: string; rows: number }[]>([]);
+  const relayout = (next: Layout) => {
+    const el = root.current;
+    if (!el) return;
+    const vh = window.innerHeight;
+    const drawn = [...el.querySelectorAll<HTMLElement>("[data-file]")]
+      .map((sec) => {
+        const r = sec.getBoundingClientRect();
+        return { id: sec.id, rows: Math.max(UNDRAWN, sec.getElementsByTagName("tr").length), off: r.bottom < 0 ? -r.bottom : r.top > vh ? r.top - vh : 0 };
+      })
+      .filter((x) => !same(lag.get(x.id) ?? target, next))
+      .sort((a, b) => a.off - b.off);
+    let budget = STEP_ROWS;
+    let now = 0;
+    while (now < drawn.length && (drawn[now].off === 0 || drawn[now].rows <= budget)) budget -= drawn[now++].rows;
+    queue.current = drawn.slice(now);
+    setLag(queue.current.length ? new Map(queue.current.map((x) => [x.id, lag.get(x.id) ?? target])) : STILL);
+  };
+  useEffect(() => {
+    if (!lag.size) return;
+    const t = setTimeout(() => {
+      const m = new Map(lag);
+      let budget = STEP_ROWS;
+      let taken = 0;
+      while (queue.current.length && (!taken || queue.current[0].rows <= budget)) {
+        const x = queue.current.shift()!;
+        if (m.delete(x.id)) {
+          budget -= x.rows;
+          taken++;
+        }
+      }
+      setLag(queue.current.length && m.size ? m : STILL);
+    }, 0);
+    return () => clearTimeout(t);
+  }, [lag]);
+
+  const choose = (next: View) => {
+    relayout(layoutOf(next, narrow));
+    setView(next);
+  };
   useEffect(() => {
     const v = load<Partial<View>>(VIEW);
-    if (v && typeof v === "object") setView({ split: v.split === true, wrap: v.wrap === true, tree: v.tree !== false });
+    if (v && typeof v === "object") choose({ split: v.split === true, wrap: v.wrap === true, tree: typeof v.tree === "boolean" ? v.tree : undefined });
   }, []);
-  const narrow = useSyncExternalStore(onNarrow, narrowNow, () => false);
-  const split = view.split && !narrow;
-  const setOne = (k: keyof View, on: boolean) =>
-    setView((v) => {
-      const next = { ...v, [k]: on };
-      save(VIEW, next);
-      return next;
-    });
+  const setOne = (k: keyof View, on: boolean) => {
+    const next = { ...view, [k]: on };
+    save(VIEW, next);
+    choose(next);
+  };
 
   const [full, setFull] = useState<Read>();
   const asked = useRef("");
@@ -174,7 +241,6 @@ export function ChangeReview({ initial, source, ranges = [], defaultLabel, brows
   const [folds, setFolds] = useState<{ key: string; m: Map<string, boolean> }>({ key: "", m: new Map() });
   const foldMap = folds.key === vkey ? folds.m : undefined;
 
-  const root = useRef<HTMLDivElement>(null);
   const bar = useRef<HTMLDivElement>(null);
   /** Where the screen's sticky headers end: the site's, the swarm's tabs and, on a wide screen, the review's bar. */
   const stick = useCallback(() => {
@@ -185,6 +251,7 @@ export function ChangeReview({ initial, source, ranges = [], defaultLabel, brows
     return y;
   }, []);
 
+  const anchored = useRef(false);
   useEffect(() => {
     const el = root.current;
     if (!el) return;
@@ -197,6 +264,13 @@ export function ChangeReview({ initial, source, ranges = [], defaultLabel, brows
       if (h) el.style.setProperty("--rv-head", `${h.offsetHeight}px`);
     };
     measure();
+    // The browser went to the address's file before the sticky headers were measured, so it lies under them.
+    if (!anchored.current) {
+      anchored.current = true;
+      const id = window.location.hash.slice(1);
+      const sec = id ? document.getElementById(id) : null;
+      if (sec && el.contains(sec) && sec.matches("[data-file]")) sec.scrollIntoView({ block: "start" });
+    }
     const ro = new ResizeObserver(measure);
     if (bar.current) ro.observe(bar.current);
     const tabs = document.querySelector(".swarm-tabs-bar");
@@ -313,6 +387,14 @@ export function ChangeReview({ initial, source, ranges = [], defaultLabel, brows
     });
   }, []);
 
+  const skip = (e: Click) => {
+    e.preventDefault();
+    const h = root.current?.querySelector<HTMLElement>("[data-file] h3");
+    if (!h) return;
+    h.closest("[data-file]")?.scrollIntoView({ block: "start" });
+    h.focus({ preventScroll: true });
+  };
+
   const goRange = useCallback(
     (from: string | undefined, to: string | undefined) => {
       const q = new URLSearchParams();
@@ -408,26 +490,30 @@ export function ChangeReview({ initial, source, ranges = [], defaultLabel, brows
     <p className={s.loading}>No file changed.</p>
   ) : (
     <>
-      {files.map((f) => (
-        <FileDiff
-          key={`${shown.key}:${f.id}`}
-          f={f}
-          palette={shown.palette}
-          split={split}
-          scrolls={!split && !view.wrap && !narrow}
-          viewed={seen.has(f.path)}
-          folded={foldMap?.get(f.id)}
-          eager={eager.has(f.id)}
-          waiting={!!f.later && full?.key === base.key && !full.change && !full.error}
-          failed={f.later && full?.key === base.key ? full.error : undefined}
-          expandable={!!shown.from}
-          browse={fileUrl(f)}
-          onViewed={onViewed}
-          onFold={onFold}
-          onNeed={need}
-          readLines={readLines}
-        />
-      ))}
+      {files.map((f) => {
+        const l = lag.get(f.id) ?? target;
+        return (
+          <FileDiff
+            key={`${shown.key}:${f.id}`}
+            f={f}
+            palette={shown.palette}
+            split={l.split}
+            wrap={l.wrap}
+            scrolls={l.scrolls}
+            viewed={seen.has(f.path)}
+            folded={foldMap?.get(f.id)}
+            eager={eager.has(f.id)}
+            waiting={!!f.later && full?.key === base.key && !full.change && !full.error}
+            failed={f.later && full?.key === base.key ? full.error : undefined}
+            expandable={!!shown.from}
+            browse={fileUrl(f)}
+            onViewed={onViewed}
+            onFold={onFold}
+            onNeed={need}
+            readLines={readLines}
+          />
+        );
+      })}
       {(shown.truncated || missing > 0) && (
         <p className={s.endNote}>
           {missing > 0
@@ -439,13 +525,17 @@ export function ChangeReview({ initial, source, ranges = [], defaultLabel, brows
   );
 
   return (
-    <div ref={root} className={`${s.root}${split ? ` ${s.split}` : ""}${view.wrap ? ` ${s.wrap}` : ""}${view.tree && files.length > 0 ? ` ${s.withTree}` : ""}${rail ? ` ${s.withRail}` : ""}`}>
+    <div
+      ref={root}
+      className={`${s.root}${files.length > 0 ? (view.tree ? ` ${s.withTree}` : view.tree === undefined ? ` ${s.treeAuto}` : "") : ""}${rail ? ` ${s.withRail}` : ""}`}
+      data-comparing={want ? "" : undefined}
+    >
       <Suspense fallback={null}>
         <QueryReader onQuery={setQuery} />
       </Suspense>
       <div ref={bar} className={s.bar}>
         <div className={s.barLeft}>
-          <button type="button" className={`${s.tool} ${s.treeTool}`} aria-pressed={view.tree} onClick={() => setOne("tree", !view.tree)}>
+          <button type="button" className={`${s.tool} ${s.treeTool}`} aria-pressed={tree} onClick={() => setOne("tree", !tree)}>
             <span aria-hidden="true">☰</span> Files
           </button>
           <button type="button" className={`${s.tool} ${s.treeSheetTool}`} onClick={() => setTreeSheet(true)}>
@@ -543,10 +633,13 @@ export function ChangeReview({ initial, source, ranges = [], defaultLabel, brows
       <div className={s.layout}>
         {files.length > 0 && (
           <nav className={s.treeCol} aria-label="Changed files">
+            <a href={`#${uid}-files`} className={s.skip} onClick={skip}>
+              Skip to the diff
+            </a>
             <FileTree files={files} current={current} viewed={seen} onPick={pick} />
           </nav>
         )}
-        <div className={s.files}>
+        <div id={`${uid}-files`} className={s.files}>
           <h2 className="sr-only">Files</h2>
           {body}
         </div>

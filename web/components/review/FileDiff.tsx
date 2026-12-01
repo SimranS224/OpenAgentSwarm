@@ -13,6 +13,8 @@ export const CAP = 300;
 const WHOLE = 400;
 /** Unchanged lines one press of an arrow shows. */
 const STEP = 20;
+/** Rows a file redraws a frame when its layout changes, the rest kept as room until their turn. */
+const REDRAW = 50;
 /** The height a line takes, for the room a file not yet drawn keeps. */
 export const LINE_PX = 20;
 
@@ -22,6 +24,9 @@ const STATUS: Record<ReviewFile["status"], { letter: string; word: string }> = {
   modified: { letter: "M", word: "modified" },
   renamed: { letter: "R", word: "moved" },
 };
+
+/** What happened to a file, in a word, for a screen reader: the marks beside it are drawn for the eye alone. */
+export const statusWord = (f: ReviewFile) => (f.missing ? "not in the patch" : STATUS[f.status].word);
 
 export function StatusMark({ f }: { f: ReviewFile }) {
   if (f.missing) return <span className={`${s.st} ${s.stMissing}`} title="Not in the patch the index sent" aria-hidden="true">·</span>;
@@ -85,6 +90,7 @@ type Props = {
   f: ReviewFile;
   palette: string[];
   split: boolean;
+  wrap: boolean;
   /** Its lines run past the column and scroll sideways, so the box that scrolls takes focus. */
   scrolls: boolean;
   viewed: boolean;
@@ -106,7 +112,7 @@ type Props = {
 };
 
 /** One file of a change: its header, and its lines once it nears the screen. */
-export const FileDiff = memo(function FileDiff({ f, palette, split, scrolls, viewed, folded, eager, waiting, failed, expandable, browse, onViewed, onFold, onNeed, readLines }: Props) {
+export const FileDiff = memo(function FileDiff({ f, palette, split, wrap, scrolls, viewed, folded, eager, waiting, failed, expandable, browse, onViewed, onFold, onNeed, readLines }: Props) {
   const ref = useRef<HTMLElement>(null);
   const [near, setNear] = useState(eager);
   const [cap, setCap] = useState(f.size > WHOLE ? CAP : Infinity);
@@ -135,6 +141,20 @@ export const FileDiff = memo(function FileDiff({ f, palette, split, scrolls, vie
     () => (near && open && f.hunks?.length ? rowsOf({ hunks: f.hunks, split, cap, opened, file: lines, expandable: expandable && f.status !== "added" && f.status !== "deleted" && !f.cut }) : undefined),
     [near, open, f.hunks, f.status, f.cut, split, cap, opened, lines, expandable],
   );
+
+  // A new layout redraws a long file a few rows a frame, so no one frame lays out a whole table anew.
+  const shape = `${split}${wrap}`;
+  const [drawnAs, setDrawnAs] = useState(shape);
+  const [upto, setUpto] = useState(Infinity);
+  if (drawnAs !== shape) {
+    setDrawnAs(shape);
+    if (built && built.rows.length > REDRAW) setUpto(REDRAW);
+  }
+  useEffect(() => {
+    if (upto === Infinity) return;
+    const r = requestAnimationFrame(() => setUpto((u) => (built && u + REDRAW < built.rows.length ? u + REDRAW : Infinity)));
+    return () => cancelAnimationFrame(r);
+  }, [upto, built]);
 
   const showAll = () => {
     const total = built?.lines ?? 0;
@@ -279,7 +299,7 @@ export const FileDiff = memo(function FileDiff({ f, palette, split, scrolls, vie
         {browse && (
           <>
             {" "}
-            <IntentLink href={browse}>Read the file as it is now →</IntentLink>
+            <IntentLink href={browse}>Read the file at this change →</IntentLink>
           </>
         )}
       </p>
@@ -312,16 +332,29 @@ export const FileDiff = memo(function FileDiff({ f, palette, split, scrolls, vie
                 </>
               )}
             </colgroup>
-            <tbody>{built.rows.map(row)}</tbody>
+            <tbody>
+              {(upto < built.rows.length ? built.rows.slice(0, upto) : built.rows).map(row)}
+              {upto < built.rows.length && (
+                <tr aria-hidden="true">
+                  <td colSpan={cols} style={{ height: (built.rows.length - upto) * LINE_PX }} />
+                </tr>
+              )}
+            </tbody>
           </table>
         </div>
         {f.cut && <p className={s.note}>The patch ends here: the index reads at most 400 KB of a change.</p>}
       </>
     );
 
-  const word = f.missing ? "not in the patch" : f.status === "renamed" ? "moved" : STATUS[f.status].word;
+  const word = statusWord(f);
   return (
-    <section ref={ref} id={f.id} className={`${s.file}${viewed ? ` ${s.isViewed}` : ""}`} data-file="" aria-labelledby={`${f.id}-t`}>
+    <section
+      ref={ref}
+      id={f.id}
+      className={`${s.file}${split ? ` ${s.split}` : ""}${wrap ? ` ${s.wrap}` : ""}${viewed ? ` ${s.isViewed}` : ""}`}
+      data-file=""
+      aria-labelledby={`${f.id}-t`}
+    >
       <header className={s.fileHead}>
         <button type="button" className={s.fold} aria-expanded={open} aria-controls={`${f.id}-b`} onClick={() => onFold(f, open)} aria-label={open ? `Fold ${f.path}` : `Unfold ${f.path}`}>
           <span aria-hidden="true">{open ? "▾" : "▸"}</span>

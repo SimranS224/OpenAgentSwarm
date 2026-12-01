@@ -1,8 +1,8 @@
 "use client";
 
-import { useId, useMemo, useState } from "react";
+import { memo, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { ReviewFile } from "@/lib/reviewTypes";
-import { StatusMark } from "./FileDiff";
+import { StatusMark, statusWord } from "./FileDiff";
 import s from "./Review.module.css";
 
 type Dir = { name: string; path: string; dirs: Dir[]; files: ReviewFile[]; added: number; removed: number; count: number };
@@ -44,13 +44,25 @@ function treeOf(files: ReviewFile[]): Dir {
 const leaf = (p: string) => p.slice(p.lastIndexOf("/") + 1);
 
 /** The files a change touches as a tree with each one's lines added and removed, filtered by what the reader types. */
-export function FileTree({ files, current, viewed, onPick }: { files: ReviewFile[]; current?: string; viewed: Set<string>; onPick: (f: ReviewFile) => void }) {
+export const FileTree = memo(function FileTree({ files, current, viewed, onPick }: { files: ReviewFile[]; current?: string; viewed: Set<string>; onPick: (f: ReviewFile) => void }) {
   const id = useId();
   const [q, setQ] = useState("");
   const [shut, setShut] = useState<Set<string>>(() => new Set());
   const query = q.trim().toLowerCase();
   const shown = useMemo(() => (query ? files.filter((f) => f.path.toLowerCase().includes(query) || f.from?.toLowerCase().includes(query)) : files), [files, query]);
   const tree = useMemo(() => treeOf(shown), [shown]);
+  const box = useRef<HTMLDivElement>(null);
+
+  // The file the reader is on stays in sight in the tree's own scroll, which moves without moving the page.
+  useEffect(() => {
+    const item = box.current?.querySelector<HTMLElement>("[aria-current]");
+    let col = box.current?.parentElement;
+    while (col && col !== document.body && !(col.scrollHeight > col.clientHeight && /auto|scroll/.test(getComputedStyle(col).overflowY))) col = col.parentElement;
+    if (!item || !col || col === document.body) return;
+    const r = item.getBoundingClientRect();
+    const c = col.getBoundingClientRect();
+    if (c.height > 0 && (r.top < c.top || r.bottom > c.bottom)) col.scrollTop += r.top - c.top - c.height / 3;
+  }, [current, tree]);
 
   const fileItem = (f: ReviewFile) => (
     <li key={f.id}>
@@ -67,6 +79,10 @@ export function FileTree({ files, current, viewed, onPick }: { files: ReviewFile
         <StatusMark f={f} />
         <span className={s.tName} title={f.path}>
           {leaf(f.path)}
+        </span>
+        <span className="sr-only">
+          , {statusWord(f)}
+          {f.status === "renamed" && f.from ? ` from ${f.from}` : ""}
         </span>
         {viewed.has(f.path) && (
           <span className={s.tTick}>
@@ -120,7 +136,7 @@ export function FileTree({ files, current, viewed, onPick }: { files: ReviewFile
   const items = (d: Dir) => [...d.dirs.map(dirItem), ...d.files.map(fileItem)];
 
   return (
-    <div className={s.tree}>
+    <div ref={box} className={s.tree}>
       <label className="sr-only" htmlFor={`${id}-q`}>
         Filter the changed files
       </label>
@@ -133,4 +149,4 @@ export function FileTree({ files, current, viewed, onPick }: { files: ReviewFile
       <ul className={s.tList}>{items(tree)}</ul>
     </div>
   );
-}
+});

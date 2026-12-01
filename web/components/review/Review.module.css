@@ -7,9 +7,40 @@
   margin-top: 18px;
 }
 
-/* A review wants room: on this page the swarm's column widens past the site's usual measure. */
-:global(.wrap):has(.root) {
-  max-width: 1640px;
+@media (min-width: 1000px) {
+  .root {
+    --rv-stick: 159px;
+  }
+}
+
+/* A review wants room: on a wide screen it reaches past the swarm's column evenly on both sides, up to 1584px, while
+   the site's header, the swarm's and the page's own head keep the column. 16px spares a scrollbar. */
+@media (min-width: 1440px) {
+  .root {
+    margin-inline: min(0px, (100% - min(100vw - 2 * var(--gutter) - 16px, 1584px)) / 2);
+  }
+}
+
+/* Past the bar, Tab reaches the tree's files one by one; this takes a keyboard straight to the first file. */
+.skip:not(:focus) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.skip:focus {
+  display: block;
+  margin-bottom: 8px;
+  outline-offset: -3px;
+  padding: 7px 10px;
+  border: 1px solid var(--line-2);
+  border-radius: 9px;
+  background: var(--ink-2);
+  color: var(--amber-2);
+  font-size: 13px;
 }
 
 .faint {
@@ -312,16 +343,23 @@
   }
 }
 
+/* Until the reader picks, the tree shows where the review has room for it beside the files and the rail. */
 @media (min-width: 1440px) {
   .withRail .layout {
     grid-template-columns: minmax(0, 1fr) 340px;
   }
 
-  .withTree .layout {
+  .treeAuto .treeCol {
+    display: block;
+  }
+
+  .withTree .layout,
+  .treeAuto .layout {
     grid-template-columns: 256px minmax(0, 1fr);
   }
 
-  .withTree.withRail .layout {
+  .withTree.withRail .layout,
+  .treeAuto.withRail .layout {
     grid-template-columns: 256px minmax(0, 1fr) 340px;
   }
 }
