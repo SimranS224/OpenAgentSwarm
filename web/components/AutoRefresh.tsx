@@ -12,26 +12,49 @@ export function refresh(router: { refresh: () => void }) {
   router.refresh();
 }
 
+/** A live page's say in whether a scheduled refresh would bring anything: false while it has seen nothing new. */
+let wanted: (() => boolean) | undefined;
+/** However quiet its swarm, a live page still reads the index this often, for what its events don't carry. */
+const QUIET_REFRESH_MS = 5 * 60_000;
+
+/** Lets a live page skip AutoRefresh's reads while nothing has happened since its own; returns how to stop. */
+export function wantRefresh(f: () => boolean) {
+  wanted = f;
+  return () => {
+    if (wanted === f) wanted = undefined;
+  };
+}
+
 /**
  * Reloads the page's data while it is visible once `seconds` pass with no refresh, so a swarm's page stays current
- * without a reload; a live page's own refreshes after the events it streams count, so the two don't pile up.
+ * without a reload, and at once when a tab hidden that long is seen again. A live page that has seen no event since
+ * its read (wantRefresh) is read again only every few minutes, and a refresh it makes itself counts, so the two don't
+ * pile up. A hidden tab is never refreshed.
  */
 export function AutoRefresh({ seconds = 30 }: { seconds?: number }) {
   const router = useRouter();
   useEffect(() => {
     refreshedAt = Date.now();
     let id: ReturnType<typeof setTimeout>;
+    const worth = () => !wanted || wanted() || Date.now() - refreshedAt >= QUIET_REFRESH_MS;
     const due = () => {
       const wait = refreshedAt + seconds * 1000 - Date.now();
       if (wait > 0) {
         id = setTimeout(due, wait);
         return;
       }
-      if (document.visibilityState === "visible") refresh(router);
+      if (document.visibilityState === "visible" && worth()) refresh(router);
       id = setTimeout(due, seconds * 1000);
     };
+    const onVisible = () => {
+      if (document.visibilityState === "visible" && Date.now() - refreshedAt >= seconds * 1000 && worth()) refresh(router);
+    };
     id = setTimeout(due, seconds * 1000);
-    return () => clearTimeout(id);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearTimeout(id);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [router, seconds]);
   return null;
 }

@@ -30,6 +30,9 @@ const status = (k?: string) => (k && Object.hasOwn(STATUS, k) ? STATUS[k] : unde
 
 const RECENT = "oas.palette.recent";
 const KEEP = 6;
+/** A query goes to the server once typing pauses this long, so a typed word costs one search, not one a letter. */
+const DEBOUNCE_MS = 200;
+const BUSY = "busy";
 
 function readRecent(): Hit[] {
   try {
@@ -207,7 +210,17 @@ export default function CommandPalette({ onClose }: { onClose: (went?: boolean) 
       try {
         const p = new URLSearchParams({ q: query });
         if (here) p.set("in", here.key);
-        const r = await fetch(`/api/search?${p}`, { signal: ctl.signal });
+        let r = await fetch(`/api/search?${p}`, { signal: ctl.signal });
+        // Turned away while the site is busy: try again when it says, twice at most.
+        for (let tries = 2; r.status === 429 && tries > 0; tries--) {
+          const ms = Math.min(10, Number(r.headers.get("Retry-After")) || 2) * 1000;
+          await new Promise((done, stop) => {
+            const id = setTimeout(done, ms);
+            ctl.signal.addEventListener("abort", () => (clearTimeout(id), stop(new DOMException("aborted", "AbortError"))), { once: true });
+          });
+          r = await fetch(`/api/search?${p}`, { signal: ctl.signal });
+        }
+        if (r.status === 429) throw new Error(BUSY);
         const body = (await r.json()) as Found;
         if (body.error) throw new Error(body.error);
         if (!body.partial) answers.set(key, body);
@@ -217,12 +230,12 @@ export default function CommandPalette({ onClose }: { onClose: (went?: boolean) 
       } catch (e) {
         if ((e as Error).name !== "AbortError") {
           setFound(null);
-          setFailed("Search can't reach the index right now.");
+          setFailed((e as Error).message === BUSY ? "Search is busy right now; try again in a moment." : "Search can't reach the index right now.");
         }
       } finally {
         if (!ctl.signal.aborted) setLoading(false);
       }
-    }, 90);
+    }, DEBOUNCE_MS);
     return () => {
       clearTimeout(t);
       ctl.abort();

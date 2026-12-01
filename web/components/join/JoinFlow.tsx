@@ -150,7 +150,7 @@ export function JoinFlow({ swarms = [], fixed, reachable = true, heading = "h2" 
   const watching = checking && open === 3;
   const [status, setStatus] = useState<LiveStatus>("connecting");
   const [feed, setFeed] = useState<LiveEvent[]>([]);
-  const { arrival, refresh } = useArrival(checking ? swarmId : undefined, flow.agent, watching && status === "streaming", flow.shown);
+  const { arrival, refresh } = useArrival(checking ? swarmId : undefined, flow.agent, flow.shown);
   const member = arrival?.state === "member" ? arrival.member : undefined;
   const taken = !!member && takenBy(member, flow, armed);
   const mine = !!member && !taken;
@@ -282,12 +282,12 @@ function linkSwarm(link: string): JoinSwarm | undefined {
 }
 
 /** How often the page asks whether the agent is in: often while it may join any second, rarely once it is. */
-function useArrival(swarm: string | undefined, agent: string, live: boolean, shown?: number) {
+function useArrival(swarm: string | undefined, agent: string, shown?: number) {
   const [got, setGot] = useState<{ key: string; a: Arrival }>();
   const key = `${swarm}/${agent}`;
   const kick = useRef<() => void>(() => {});
-  const state = useRef({ live, shown, member: false });
-  state.current = { live, shown, member: got?.key === key && got.a.state === "member" };
+  const state = useRef({ shown, member: false });
+  state.current = { shown, member: got?.key === key && got.a.state === "member" };
   useEffect(() => {
     if (!swarm || agentProblem(agent)) return;
     let stop = false;
@@ -305,7 +305,6 @@ function useArrival(swarm: string | undefined, agent: string, live: boolean, sho
         busy = new AbortController();
         try {
           const q = new URLSearchParams({ swarm, agent });
-          if (state.current.live) q.set("live", "1");
           const res = await fetch(`/api/arrival?${q}`, { cache: "no-store", signal: busy.signal });
           const a = (await res.json()) as Arrival;
           if (!stop) setGot({ key: `${swarm}/${agent}`, a });

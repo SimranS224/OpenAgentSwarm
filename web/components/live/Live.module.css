@@ -1,4 +1,4 @@
-/* The quiet sign of how a page follows its swarm: pushed events, polling, or neither. */
+/* The quiet sign of how a page follows its swarm: live, reaching the index, or not reaching it. */
 
 .badge {
   display: inline-flex;
@@ -24,19 +24,14 @@
   background: var(--text-3);
 }
 
-.streaming i {
+.live i {
   background: var(--ok);
   box-shadow: 0 0 0 0 color-mix(in srgb, var(--ok) 55%, transparent);
   animation: live-beat 2.4s ease-out infinite;
 }
 
-.streaming {
+.live {
   color: var(--text);
-}
-
-.polling i,
-.busy i {
-  background: var(--amber);
 }
 
 .connecting i {
@@ -129,7 +124,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .streaming i,
+  .live i,
   .connecting i,
   .bump {
     animation: none;

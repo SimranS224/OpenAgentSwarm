@@ -13,16 +13,15 @@ const fromRef = (r?: TaskRef) => (r ? step(r.id, r.title, r.time) : undefined);
 const FRESH = 0;
 
 /**
- * Whether a swarm has a member of this name and, if so, how far it has come. `live` says the page's stream is up, so
- * the index is one with the per-member endpoint and its "not found" means no such member; otherwise an older index is
- * asked through the swarm's member list.
+ * Whether a swarm has a member of this name and, if so, how far it has come. A "not found" from the per-member endpoint
+ * is checked against the swarm's member list, which an older index without that endpoint still serves.
  */
-export async function getArrival(swarm: string, agent: string, live: boolean): Promise<Arrival> {
+export async function getArrival(swarm: string, agent: string): Promise<Arrival> {
   if (agentProblem(agent)) return { state: "invalid" };
   const r = SAMPLE ? await getMember(swarm, agent) : await get<MemberDetail>(`${swarmPath(swarm)}/members/${encodeURIComponent(agent)}`, FRESH);
   if (r.ok) return { state: "member", member: await fromDetail(swarm, r.data) };
   if (r.error !== "not found") return { state: "down" };
-  if (SAMPLE || live) return { state: "free" };
+  if (SAMPLE) return { state: "free" };
   const d = await get<Detail>(swarmPath(swarm));
   if (!d.ok) return { state: d.error === "not found" ? "unknown" : "down" };
   if (!d.data.followed) return { state: "unknown" };

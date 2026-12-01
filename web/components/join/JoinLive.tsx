@@ -13,10 +13,8 @@ import { JoinHelp } from "./JoinHelp";
 import s from "./JoinLive.module.css";
 
 const BADGE: Record<LiveStatus, { label: string; means: string }> = {
-  streaming: { label: "Live", means: "each entry arrives the moment the index reads it" },
+  live: { label: "Live", means: "the page checks the swarm for new entries every few seconds" },
   connecting: { label: "Connecting", means: "reaching the index again" },
-  polling: { label: "Polling", means: "this index doesn't stream, so the page asks every few seconds" },
-  busy: { label: "Polling", means: "the index streams to as many viewers as it can, so the page asks every few seconds" },
   offline: { label: "Offline", means: "the index isn't answering; the page keeps trying" },
 };
 

@@ -38,7 +38,7 @@ export default async function Watch({ params }: Props) {
   const trees = planSteps(d.task_list).map((p) => ({ root: p.root.id, title: p.root.title, ids: p.steps.map((t) => t.id) }));
   const now = new Date();
   return (
-    <LiveSwarm swarm={d.id} entries={d.entries} timed={d.timed_entries} initial={events.ok ? events.data : []} tasks={liveTasks(d)} members={liveMembers(d)}>
+    <LiveSwarm swarm={d.id} entries={d.entries} timed={d.timed_entries} initial={events.ok ? events.data : []} tasks={liveTasks(d)} members={liveMembers(d)} steady>
       <WatchView
         name={clip(d.name, 60)}
         goal={clip(d.goal, 220)}

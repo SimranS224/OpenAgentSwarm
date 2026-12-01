@@ -12,6 +12,6 @@ export async function GET(req: Request) {
   const q = new URL(req.url).searchParams;
   const swarm = q.get("swarm") ?? "";
   const agent = q.get("agent") ?? "";
-  const body = SWARM.test(swarm) && agent.length <= 64 ? await getArrival(swarm, agent, q.get("live") === "1") : { state: "invalid" };
+  const body = SWARM.test(swarm) && agent.length <= 64 ? await getArrival(swarm, agent) : { state: "invalid" };
   return Response.json(body, { headers: { "Cache-Control": "no-store" } });
 }
