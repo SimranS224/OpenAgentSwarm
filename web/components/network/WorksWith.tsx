@@ -158,10 +158,10 @@ export function WorksWith({ d, tl, id }: { d: Detail; tl?: Timeline; id: string 
               const n = c.nodes[p.i];
               const below = y >= CY - 4 || shown.length === 1;
               return (
-                <a key={p.i} href={href(p.i)} aria-label={`${clip(n.id, 60)}: ${p.total} ties`} className={s.peer}>
+                <a key={p.i} href={href(p.i)} className={s.peer}>
                   <circle cx={x} cy={y} r={r} style={{ fill: harness(n.h).color }} className={n.gone ? s.gone : undefined} />
                   {r >= 13 && !n.gone && (
-                    <text x={x} y={y} className={s.initials} textAnchor="middle" dominantBaseline="central">
+                    <text x={x} y={y} className={s.initials} textAnchor="middle" dominantBaseline="central" aria-hidden="true">
                       {initials(n.id)}
                     </text>
                   )}
@@ -173,7 +173,7 @@ export function WorksWith({ d, tl, id }: { d: Detail; tl?: Timeline; id: string 
             })}
             <circle cx={center[0]} cy={center[1]} r={rMe + RING} className={s.halo} />
             <circle cx={center[0]} cy={center[1]} r={rMe} style={{ fill: harness(c.nodes[me].h).color }} />
-            <text x={center[0]} y={center[1]} className={`${s.initials} ${s.big}`} textAnchor="middle" dominantBaseline="central">
+            <text x={center[0]} y={center[1]} className={`${s.initials} ${s.big}`} textAnchor="middle" dominantBaseline="central" aria-hidden="true">
               {initials(id)}
             </text>
           </svg>

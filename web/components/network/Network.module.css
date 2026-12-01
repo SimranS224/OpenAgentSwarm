@@ -92,12 +92,9 @@
   align-items: center;
 }
 
-.kind[aria-pressed="false"] {
-  opacity: 0.6;
-}
-
 .kind[aria-pressed="false"] .sw {
   filter: grayscale(1);
+  opacity: 0.55;
 }
 
 .kind[aria-pressed="true"] {
@@ -107,7 +104,7 @@
 
 .kind b {
   font-weight: 600;
-  color: var(--text-3);
+  color: var(--text-2);
   font-size: 12.5px;
 }
 
