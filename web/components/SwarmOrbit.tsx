@@ -204,7 +204,8 @@ export function SwarmOrbit({
   const liveRef = useRef(live);
   liveRef.current = live;
 
-  // Live: work that changed since the last refresh draws its arc, an accept from its reviewer, a new claim from its agent.
+  // Live: work that changed since the last refresh draws its arc, an accept from its reviewer, a new claim or a sent-back
+  // one from its agent, a submission from its worker.
   const prevStatus = useRef<Map<string, string> | null>(null);
   useEffect(() => {
     const prev = prevStatus.current;
@@ -215,7 +216,9 @@ export function SwarmOrbit({
       const was = prev.get(t.id);
       if (was === t.status) continue;
       if (t.status === "accepted" && t.reviewer) fresh.push({ key: ++flashKey.current, task: t.id, from: t.reviewer, color: "var(--amber)" });
+      else if (t.status === "claimed" && was === "submitted" && t.claimant) fresh.push({ key: ++flashKey.current, task: t.id, from: t.claimant, color: "var(--bad)" });
       else if (t.status === "claimed" && t.claimant) fresh.push({ key: ++flashKey.current, task: t.id, from: t.claimant, color: "var(--h-codex)" });
+      else if (t.status === "submitted" && t.worker) fresh.push({ key: ++flashKey.current, task: t.id, from: t.worker, color: "var(--h-hermes)" });
     }
     if (fresh.length) setFlashes((f) => [...f, ...fresh].slice(-8));
   }, [tasks, mode]);

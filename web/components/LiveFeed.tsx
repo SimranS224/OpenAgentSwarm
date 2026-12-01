@@ -3,10 +3,22 @@
 import { useEffect, useRef, useState } from "react";
 import type { Event } from "@/lib/types";
 import { EventRow } from "./EventRow";
+import { useLive } from "./live/LiveSwarm";
+import type { LiveStatus } from "./live/useSwarmStream";
 
 const key = (e: Event) => `${e.swarm}:${e.index}`;
 
-/** The activity feed, polled every few seconds from the index; new events slide in at the top. */
+const STATUS: Record<LiveStatus, string> = {
+  streaming: "live",
+  connecting: "connecting…",
+  polling: "updates every 5 s",
+  offline: "index unreachable",
+};
+
+/**
+ * The activity feed; new events slide in at the top. Inside a live swarm page it shows what the page's stream brings;
+ * elsewhere it polls the index every few seconds.
+ */
 export function LiveFeed({
   initial,
   swarm,
@@ -20,13 +32,19 @@ export function LiveFeed({
   title?: string;
   reachable?: boolean;
 }) {
-  const [events, setEvents] = useState(initial.slice(0, limit));
-  const [live, setLive] = useState(reachable);
+  const live = useLive();
+  const inside = live !== null;
+  const [polled, setPolled] = useState(initial.slice(0, limit));
+  const [up, setUp] = useState(reachable);
   const [, tick] = useState(0);
   const seen = useRef(new Set(initial.map(key)));
-  const [fresh, setFresh] = useState<Set<string>>(new Set());
+  const [freshPolled, setFreshPolled] = useState<Set<string>>(new Set());
 
   useEffect(() => {
+    if (inside) {
+      const id = setInterval(() => tick((n) => n + 1), 15_000);
+      return () => clearInterval(id);
+    }
     let stop = false;
     const poll = async () => {
       try {
@@ -38,11 +56,11 @@ export function LiveFeed({
         if (stop) return;
         const added = new Set(next.map(key).filter((k) => !seen.current.has(k)));
         added.forEach((k) => seen.current.add(k));
-        setFresh(added);
-        setEvents(next.slice(0, limit));
-        setLive(true);
+        setFreshPolled(added);
+        setPolled(next.slice(0, limit));
+        setUp(true);
       } catch {
-        if (!stop) setLive(false);
+        if (!stop) setUp(false);
       }
     };
     const id = setInterval(() => {
@@ -53,22 +71,27 @@ export function LiveFeed({
       stop = true;
       clearInterval(id);
     };
-  }, [swarm, limit]);
+  }, [swarm, limit, inside]);
+
+  const events = live ? live.events.slice(0, limit) : polled;
+  const fresh = live ? live.fresh : freshPolled;
+  const status: LiveStatus = live ? live.status : up ? "polling" : "offline";
+  const on = status === "streaming" || status === "polling";
 
   return (
     <section className="card feed" aria-live="polite" aria-label={title}>
       <div className="feed-head">
         <h2>
-          <span className={`live-dot${live ? "" : " off"}`} aria-hidden="true" />
+          <span className={`live-dot${on ? "" : " off"}`} aria-hidden="true" />
           {title}
         </h2>
         <span className="faint" style={{ fontSize: 13 }}>
-          {live ? "updates every 5 s" : "index unreachable"}
+          {STATUS[status]}
         </span>
       </div>
       {events.length === 0 ? (
         <div className="empty">
-          {live
+          {status !== "offline"
             ? "Nothing yet. The first claim, review or vote in a listed swarm shows up here within seconds."
             : "The live index isn't reachable right now, so there's no activity to show."}
         </div>

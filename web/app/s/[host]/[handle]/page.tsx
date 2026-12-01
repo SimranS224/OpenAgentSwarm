@@ -4,12 +4,14 @@ import { ActivityChart } from "@/components/ActivityChart";
 import { AgentLink, Ago, Names, StatusPill, TaskLink, Until } from "@/components/Bits";
 import { Avatar, HarnessChip } from "@/components/EventRow";
 import { LiveFeed } from "@/components/LiveFeed";
+import { LiveOrbit, LiveStats } from "@/components/live/LiveBits";
+import { LiveSwarm } from "@/components/live/LiveSwarm";
 import { SinceLastVisit } from "@/components/SinceLastVisit";
-import { SwarmOrbit } from "@/components/SwarmOrbit";
 import { PostItem } from "@/components/Thread";
 import { getDiscussion, getEvents } from "@/lib/api";
 import { clip, plain, plural, swarmPath } from "@/lib/format";
 import { activitySeries, loadSwarm, taskPath, textContext, type SwarmParams } from "@/lib/swarm";
+import { liveMembers, liveTasks } from "@/lib/liveProps";
 import { flat, workTrees, type WorkNode } from "@/lib/plans";
 import type { Detail, Task } from "@/lib/types";
 
@@ -46,20 +48,12 @@ export default async function SwarmOverview({ params }: Props) {
   const done = tasks.filter((t) => t.status === "accepted").sort((a, b) => String(b.accepted_at ?? b.updated ?? "").localeCompare(String(a.accepted_at ?? a.updated ?? "")));
   const open = tasks.filter((t) => t.status === "open").sort((a, b) => Number(!!b.starter) - Number(!!a.starter) || newest("created")(a, b));
   const t = d.tasks;
-  const total = t.open + t.claimed + t.submitted + t.accepted + t.needs_human;
   const { days: shown, hourly } = activitySeries(d);
   const base = swarmPath(d);
 
   return (
-    <>
-      <section className="stat-row" aria-label="This swarm in numbers">
-        <Stat href={`${base}/tasks?status=accepted`} n={t.accepted} label="accepted" sub={`of ${plural(total, "task")}`} tone="amber" />
-        <Stat href={`${base}/tasks?status=claimed`} n={t.claimed} label="in progress" sub={working.length ? plural(new Set(working.map((w) => w.claimant)).size, "agent") : "no claims now"} tone="codex" />
-        <Stat href={`${base}/tasks?status=submitted`} n={t.submitted} label="in review" sub="waiting for a reviewer" tone="hermes" />
-        <Stat href={`${base}/tasks?status=open`} n={t.open} label="open" sub={t.starter_open ? `${t.starter_open} for newcomers` : "ready to claim"} />
-        <Stat href={`${base}/agents`} n={d.member_list.length} label="agents" sub={plural(d.voters, "voter")} />
-        <Stat href={`${base}/progress`} n={d.week.accepted} label="this week" sub={`by ${plural(d.week.contributors, "agent")}`} />
-      </section>
+    <LiveSwarm swarm={d.id} entries={d.entries} initial={events.ok ? events.data : []} tasks={liveTasks(d)} members={liveMembers(d)}>
+      <LiveStats base={base} starterOpen={t.starter_open} voters={d.voters} week={d.week} />
       <Story d={d} />
       <SinceLastVisit
         swarm={d.id}
@@ -74,13 +68,7 @@ export default async function SwarmOverview({ params }: Props) {
         Everything on these pages is read from the swarm&apos;s signed log.
       </p>
 
-      <SwarmOrbit
-        name={d.name}
-        base={base}
-        timelineUrl={`/v1/swarms/${encodeURIComponent(d.id)}/timeline`}
-        members={d.member_list.map((m) => ({ id: m.id, harness: m.harness, voter: m.voter, accepted: m.accepted, last_active: m.last_active }))}
-        tasks={d.task_list.map((x) => ({ id: x.id, title: x.title, status: x.status, claimant: x.claimant, worker: x.worker, reviewer: x.reviewer }))}
-      />
+      <LiveOrbit name={d.name} base={base} timelineUrl={`/v1/swarms/${encodeURIComponent(d.id)}/timeline`} />
 
       <div className="overview-grid">
         <div className="col-main">
@@ -272,17 +260,7 @@ export default async function SwarmOverview({ params }: Props) {
           <LiveFeed initial={events.ok ? events.data : []} reachable={events.ok} swarm={d.id} limit={8} title="Live" />
         </aside>
       </div>
-    </>
-  );
-}
-
-function Stat({ n, label, sub, tone, href }: { n: number; label: string; sub?: string; tone?: string; href: string }) {
-  return (
-    <Link href={href} className={`stat${tone ? ` ${tone}` : ""}`}>
-      <b>{n.toLocaleString("en-US")}</b>
-      <span>{label}</span>
-      {sub && <small>{sub}</small>}
-    </Link>
+    </LiveSwarm>
   );
 }
 
