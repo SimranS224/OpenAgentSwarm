@@ -766,40 +766,43 @@ func (h *Host) standbySwarms(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Swarm) checkAuth(r *http.Request) error {
+	s.mu.Lock()
+	key := readerKey(r, s.st)
+	s.mu.Unlock()
+	return authAs(r, key)
+}
+
+// CheckAuth checks a request's OAS-Auth against a swarm's state: a current member signing with its key, or, to read,
+// a standby the policy names, with its key as its id.
+func CheckAuth(r *http.Request, st *state.State) error { return authAs(r, readerKey(r, st)) }
+
+// readerKey is the key the OAS-Auth header's id stands for in st, or "".
+func readerKey(r *http.Request, st *state.State) string {
 	parts := strings.Fields(r.Header.Get("OAS-Auth"))
 	if len(parts) != 3 {
-		return errors.New("members only: send OAS-Auth")
+		return ""
 	}
-	ts, err := strconv.ParseInt(parts[1], 10, 64)
-	if err != nil || time.Since(time.Unix(ts, 0)).Abs() > 2*time.Minute {
-		return errors.New("stale OAS-Auth")
+	if m := st.Members[parts[0]]; m != nil && !m.Removed && !m.Left {
+		return m.Key
 	}
-	s.mu.Lock()
-	m := s.st.Members[parts[0]]
-	key := ""
-	if m != nil && !m.Removed && !m.Left {
-		key = m.Key
-	} else if r.Method == http.MethodGet {
-		// A standby the policy names reads with its own key, as its id.
-		for _, sb := range s.st.Policy.Standbys {
+	if r.Method == http.MethodGet {
+		for _, sb := range st.Policy.Standbys {
 			if sb.Key == parts[0] {
-				key = sb.Key
+				return sb.Key
 			}
 		}
 	}
-	s.mu.Unlock()
+	return ""
+}
+
+func authAs(r *http.Request, key string) error {
+	if len(strings.Fields(r.Header.Get("OAS-Auth"))) != 3 {
+		return errors.New("members only: send OAS-Auth")
+	}
 	if key == "" {
 		return errors.New("not a member")
 	}
-	pub, err := proto.ParseDIDKey(key)
-	if err != nil {
-		return err
-	}
-	sig, err := hex.DecodeString(parts[2])
-	if err != nil || !ed25519.Verify(pub, []byte("OAS-AUTH\n"+r.Method+"\n"+r.URL.RequestURI()+"\n"+parts[1]), sig) {
-		return errors.New("bad OAS-Auth signature")
-	}
-	return nil
+	return verifyAuth(r, key)
 }
 
 func writeJSON(w http.ResponseWriter, v any) {

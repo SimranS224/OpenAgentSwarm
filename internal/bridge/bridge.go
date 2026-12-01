@@ -288,7 +288,9 @@ type Bridge struct {
 	forkSeen               bool              // the host showed this bridge a fork
 	lastAdvance            time.Time         // when the final checkpoint last grew
 	noticePosted           bool              // this bridge proposed an exit this tenure
-	exitMsgs               []*RelayedEntry   // exit notices and signatures read from the relay
+	exitMsgs               []*RelayedEntry   // exit and move notices and exit signatures read from the relay
+	firstNotice            *exitNotice       // the relay's first notice of the next tenure this replica can check
+	moveClaimed            bool              // this standby posted the host.move announcing the move it takes
 	exitSigned             *state.ExitStatement
 	exitCert               *ExitCert
 	exitState              *state.State // the state at an exit's base, cached
@@ -1894,11 +1896,14 @@ func (b *Bridge) Progress() Progress {
 // EntriesUpTo yields the first n entries as the host served them, each checked against the tree, and ends with an
 // error at one it can't read back; it stops early when the replica holds fewer. It reads a batch at a time and holds
 // b.mu only while it reads one, so a long log is never in memory whole and the bridge goes on meanwhile.
-func (b *Bridge) EntriesUpTo(n int64) iter.Seq2[host.Entry, error] {
+func (b *Bridge) EntriesUpTo(n int64) iter.Seq2[host.Entry, error] { return b.EntriesBetween(0, n) }
+
+// EntriesBetween is EntriesUpTo for the entries from index start up to n.
+func (b *Bridge) EntriesBetween(start, n int64) iter.Seq2[host.Entry, error] {
 	return func(yield func(host.Entry, error) bool) {
 		const batch = 256
 		buf := make([]host.Entry, 0, batch)
-		for from := int64(0); from < n; from += batch {
+		for from := max(start, 0); from < n; from += batch {
 			buf = buf[:0]
 			var err error
 			b.mu.Lock()
@@ -1947,6 +1952,17 @@ func (b *Bridge) NamedFiles(from, to int64) ([]string, error) {
 // Download fetches a file from the host and checks it against its digest.
 func (b *Bridge) Download(ctx context.Context, digest string) ([]byte, error) {
 	return b.download(ctx, digest)
+}
+
+// CheckReader says whether a request may read this swarm's entries, as its host would: anyone in an open swarm,
+// otherwise a current member or a standby the policy names, by its OAS-Auth.
+func (b *Bridge) CheckReader(r *http.Request) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.st.Join.Mode == "open" {
+		return nil
+	}
+	return host.CheckAuth(r, b.st)
 }
 
 // State returns a copy of the replicated state.
