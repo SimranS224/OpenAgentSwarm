@@ -97,15 +97,18 @@ export default function NetworkCanvas(props: Props) {
   const live = useRef(props);
   live.current = props;
   const engine = useRef<Engine | null>(null);
+  const carried = useRef<Carry | undefined>(undefined);
 
+  // A refresh brings the swarm's data anew: the engine starts again from where every agent it knew was.
   useEffect(() => {
     const el = canvas.current!;
     const box = stage.current!;
     const ctx = el.getContext("2d");
     if (!ctx) return;
-    const e = new Engine(el, box, ctx, live);
+    const e = new Engine(el, box, ctx, live, carried.current);
     engine.current = e;
     return () => {
+      carried.current = e.carry();
       e.stop();
       engine.current = null;
     };
@@ -163,6 +166,8 @@ export default function NetworkCanvas(props: Props) {
 }
 
 type View = { k: number; x: number; y: number };
+/** What a new engine takes over from the one before it: each agent's place by id, and the view. */
+type Carry = { at: Map<string, [number, number, number]>; view: View; userView: boolean; alpha: number; links: string; groups: string };
 
 class Engine {
   lay: ForceLayout;
@@ -179,11 +184,14 @@ class Engine {
   timer = 0;
   seen = true;
   placed: Uint8Array;
-  fonts = { body: "system-ui, sans-serif", mono: "ui-monospace, monospace" };
+  fonts = { body: "system-ui, sans-serif" };
   drag: { id: number; node: number | null; x0: number; y0: number; moved: boolean; type: string } | null = null;
   touches = new Map<number, { x: number; y: number }>();
   pinch: { d: number; k: number } | null = null;
   linksKey = "";
+  groupsKey = "";
+  /** The signatures the engine before this one had: a refresh that changes nothing doesn't stir the layout. */
+  was: { links: string; groups: string } | null = null;
   cleanup: (() => void)[] = [];
   buckets = new Map<number, number[]>();
   first = true;
@@ -206,11 +214,26 @@ class Engine {
     readonly box: HTMLDivElement,
     readonly ctx: CanvasRenderingContext2D,
     readonly live: { current: Props },
+    carry?: Carry,
   ) {
     const n = live.current.c.nodes.length;
     this.lay = new ForceLayout(n);
     this.rd = new Float64Array(n);
     this.placed = new Uint8Array(n);
+    if (carry) {
+      live.current.c.nodes.forEach((node, i) => {
+        const was = carry.at.get(node.id);
+        if (!was) return;
+        [this.lay.x[i], this.lay.y[i], this.rd[i]] = was;
+        this.placed[i] = 1;
+      });
+      this.view = { ...carry.view };
+      this.goal = { ...carry.view };
+      this.userView = carry.userView;
+      this.lay.alpha = carry.alpha;
+      this.was = { links: carry.links, groups: carry.groups };
+      this.first = false;
+    }
     this.shown = new Uint8Array(n);
     this.parked = new Uint8Array(n);
     this.dockX = new Float64Array(n);
@@ -225,7 +248,7 @@ class Engine {
     motion.addEventListener("change", onMotion);
     this.cleanup.push(() => motion.removeEventListener("change", onMotion));
     const css = getComputedStyle(document.documentElement);
-    this.fonts = { body: css.getPropertyValue("--font-body").trim() || this.fonts.body, mono: css.getPropertyValue("--font-mono").trim() || this.fonts.mono };
+    this.fonts = { body: css.getPropertyValue("--font-body").trim() || this.fonts.body };
 
     const ro = new ResizeObserver(() => this.resize());
     ro.observe(box);
@@ -269,6 +292,12 @@ class Engine {
 
   get p() {
     return this.live.current;
+  }
+
+  carry(): Carry {
+    const at = new Map<string, [number, number, number]>();
+    this.p.c.nodes.forEach((node, i) => this.placed[i] && at.set(node.id, [this.lay.x[i], this.lay.y[i], this.rd[i]]));
+    return { at, view: this.view, userView: this.userView, alpha: this.lay.alpha, links: this.linksKey, groups: this.groupsKey };
   }
 
   stop() {
@@ -324,7 +353,7 @@ class Engine {
       near[l.a].push(l.b);
       near[l.b].push(l.a);
     }
-    // An agent with no tie shown waits in a row under the network rather than drifting at its edge.
+    // An agent with no tie shown waits in the dock rather than drifting at the network's edge.
     for (let i = 0; i < n; i++) {
       const was = this.shown[i];
       this.shown[i] = agg.active[i];
@@ -348,9 +377,9 @@ class Engine {
           lay.y[i] = Math.sin(a) * (rim + 40);
         }
       }
+      if (!this.placed[i]) this.rd[i] = reduced || this.first ? lay.r[i] : 0;
       this.placed[i] = 1;
       lay.vx[i] = lay.vy[i] = 0;
-      this.rd[i] = reduced || this.first ? lay.r[i] : 0;
     }
     let grouped = 0;
     for (let i = 0; i < n; i++) {
@@ -359,12 +388,16 @@ class Engine {
       lay.group[i] = g;
     }
     const sig = `${count}:${links.length}:${links.reduce((m, l) => m + l.w * ((l.a * 31 + l.b) % 97), 0)}`;
-    if (grouped && !this.first) lay.reheat(this.p.scrubbing ? 0.12 : 0.35);
+    const gsig = grouped ? lay.group.join(",") : this.groupsKey;
+    const stir = this.p.scrubbing ? 0.12 : 0.3;
+    if (grouped && !this.first && gsig !== this.was?.groups) lay.reheat(stir);
     if (sig !== this.linksKey || grouped) {
       lay.setLinks(links);
-      lay.reheat(this.first ? 1 : this.p.scrubbing ? 0.12 : 0.3);
+      if (sig !== this.linksKey && sig !== this.was?.links) lay.reheat(this.first ? 1 : stir);
       this.linksKey = sig;
     }
+    this.groupsKey = gsig;
+    this.was = null;
     if (this.first) {
       // Settle most of the way before the first frame, so the page opens on a layout rather than a burst.
       const warm = count > 600 ? 40 : count > 200 ? 90 : 160;

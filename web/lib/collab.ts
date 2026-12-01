@@ -146,6 +146,10 @@ export function collabOf(d: Detail, tl?: Timeline): Collab {
     node(e.a);
     node(e.b);
   }
+  // In the order they joined, so a refresh that brings a newcomer adds it at the end and every other keeps its place.
+  const joinOf = (id: string) => joinedMs.get(id) ?? Infinity;
+  nodes.sort((x, y) => joinOf(x.id) - joinOf(y.id) || (x.id < y.id ? -1 : x.id > y.id ? 1 : 0));
+  nodes.forEach((n, i) => at.set(n.id, i));
   const times = [...evs.map((e) => e.at), ...joinedMs.values()];
   const t0 = times.length ? times.reduce((m, x) => Math.min(m, x), Infinity) : 0;
   const sec = (x: number) => Math.max(0, Math.round((x - t0) / 1000));

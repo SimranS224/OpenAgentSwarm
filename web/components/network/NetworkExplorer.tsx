@@ -70,19 +70,20 @@ export function NetworkExplorer({ c, base, name, note }: { c: Collab; base: stri
   const clock = useMemo(() => clockOf(c), [c]);
   const now = useMemo(() => aggregate(c), [c]);
   const first = useMemo(() => defaults(c, now), [c, now]);
-  const [v, setV] = useState(clock.total);
+  /** The replay's position, or null to follow now: a refresh that brings newer ties moves now along with it. */
+  const [at, setAt] = useState<number | null>(null);
+  const v = at ?? clock.total;
+  const setV = useCallback((x: number) => setAt(x >= clock.total ? null : x), [clock]);
   const [scrubbing, setScrubbing] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [canPlay, setCanPlay] = useState(true);
   const [kinds, setKinds] = useState(first.kinds);
   const [min, setMin] = useState(first.min);
   const [showGroups, setShowGroups] = useState(true);
-  const [sel, setSel] = useState<number | null>(null);
+  const [selId, setSelId] = useState<string | null>(null);
   const [hover, setHover] = useState<number | null>(null);
   const [side, setSide] = useState<Side>("right");
   const [touched, setTouched] = useState(false);
-  const selRef = useRef(sel);
-  selRef.current = sel;
   const vRef = useRef(v);
   vRef.current = v;
 
@@ -92,22 +93,26 @@ export function NetworkExplorer({ c, base, name, note }: { c: Collab; base: stri
   const ties = useMemo(() => agg.ties.filter((t) => kinds[t.kind] && t.n >= min), [agg, kinds, min]);
   // Groups and what a screen reader hears follow the moment once it holds still, and every so often while it plays.
   const moving = scrubbing || playing;
-  const [held, setHeld] = useState(() => ({ agg, ties }));
+  const [held, setHeld] = useState(() => ({ c, agg, ties }));
   const latest = useRef(held);
-  latest.current = { agg, ties };
+  latest.current = { c, agg, ties };
   useEffect(() => {
-    if (!moving) setHeld({ agg, ties });
-  }, [agg, ties, moving]);
+    if (!moving) setHeld({ c, agg, ties });
+  }, [c, agg, ties, moving]);
   useEffect(() => {
     if (!moving) return;
     const t = setInterval(() => setHeld(latest.current), 700);
     return () => clearInterval(t);
   }, [moving]);
-  const settled = useDeferredValue(held);
+  const settled = useDeferredValue(held.c === c ? held : latest.current);
   const groups = useMemo<Groups>(() => groupsOf(c.nodes.length, settled.ties, settled.agg.accepted), [c, settled]);
   const bridges = useMemo(() => new Set(groups.bridges.map((b) => b.i)), [groups]);
   const facts = useMemo(() => factsOf(c, agg, groups), [c, agg, groups]);
   const ids = useMemo(() => new Map(c.nodes.map((n, i) => [n.id, i])), [c]);
+  const sel = selId === null ? null : (ids.get(selId) ?? null);
+  const setSel = useCallback((i: number | null) => setSelId(i === null ? null : c.nodes[i].id), [c]);
+  const selRef = useRef(sel);
+  selRef.current = sel;
 
   const open = useCallback((i: number) => router.push(`${base}/agents/${encodeURIComponent(c.nodes[i].id)}`), [router, base, c]);
   const pick = useCallback(
@@ -118,7 +123,7 @@ export function NetworkExplorer({ c, base, name, note }: { c: Collab; base: stri
       setSel(i);
       setSide(at);
     },
-    [open],
+    [open, setSel],
   );
   const onHover = useCallback((i: number | null, at: Side) => {
     setHover(i);
@@ -136,13 +141,14 @@ export function NetworkExplorer({ c, base, name, note }: { c: Collab; base: stri
     const a = /(?:^#|&)a=([^&]+)/.exec(h);
     if (a) {
       try {
-        const i = ids.get(decodeURIComponent(a[1]));
-        if (i !== undefined) setSel(i);
+        const id = decodeURIComponent(a[1]);
+        if (ids.has(id)) setSelId(id);
       } catch {}
     }
     const t = momentOf(h);
-    if (Number.isFinite(t)) setV(Math.min(clock.total, interp(clock.at, clock.v, (t - c.t0) / 1000)));
-  }, [ids, clock, c.t0]);
+    if (Number.isFinite(t)) setV(interp(clock.at, clock.v, (t - c.t0) / 1000));
+    // The address is read once, when the page opens.
+  }, []);
 
   useEffect(() => {
     if (scrubbing || playing) return;
@@ -170,7 +176,6 @@ export function NetworkExplorer({ c, base, name, note }: { c: Collab; base: stri
     return () => cancelAnimationFrame(raf);
   }, [playing, clock]);
 
-  const stops = useMemo(() => clock.v, [clock]);
   const wave = useMemo<Bin[]>(() => {
     const bins: Bin[] = Array.from({ length: 96 }, () => ({ accepted: 0, other: 0 }));
     if (clock.total <= 0) return bins;
@@ -346,7 +351,7 @@ export function NetworkExplorer({ c, base, name, note }: { c: Collab; base: stri
         <Scrubber
           total={clock.total}
           v={v}
-          stops={stops}
+          stops={clock.v}
           marks={marks}
           ticks={ticks}
           wave={wave}
@@ -354,7 +359,7 @@ export function NetworkExplorer({ c, base, name, note }: { c: Collab; base: stri
           onScrub={(x, how) => {
             setPlaying(false);
             setScrubbing(how === "drag");
-            setV(Math.max(0, Math.min(clock.total, x)));
+            setV(Math.max(0, x));
           }}
         />
         <p className={s.when}>
