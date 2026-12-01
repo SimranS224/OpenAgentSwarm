@@ -323,7 +323,8 @@ func (b *Bridge) baseNoteLocked(n exitNotice) (*tlog.Checkpoint, bool) {
 }
 
 // checkNoticeLocked validates a notice against this replica: the base note checks out (baseNoteLocked), its root
-// matches this bridge's own entries, and the target is a standby the policy names; a move's notice needs the state at
+// matches this bridge's own entries and the state root it names, if any, this replica's state at the base, and the
+// target is a standby the policy names; a move's notice needs the state at
 // the base to be moving to its target, and an exit's needs it to be moving nowhere else. It returns false while this
 // bridge lacks the entries to check. Call with b.mu held.
 func (b *Bridge) checkNoticeLocked(n exitNotice) bool {
@@ -340,7 +341,7 @@ func (b *Bridge) checkNoticeLocked(n exitNotice) bool {
 	for _, sb := range b.st.Policy.Standbys {
 		named = named || sb == x.Target
 	}
-	if !named {
+	if !named || !b.baseStateLocked(cp) {
 		return false
 	}
 	if !n.Move && (b.st.Moving == nil || *b.st.Moving == x.Target) {
@@ -814,7 +815,7 @@ func (b *Bridge) truncate(n int64) []proto.Message {
 	}
 	b.st, b.entries, b.tree, b.tenureBase = b.newState(), entryFile{path: b.entries.path}, tlog.Tree{}, 0
 	b.refused, b.frozen, b.upgrade = nil, nil, ""
-	b.closedAt, b.tickRounds, b.exitState = nil, nil, nil
+	b.closedAt, b.tickRounds, b.exitState, b.sizeMaps = nil, nil, nil, nil
 	b.submittedAt, b.reviewTook, b.records = nil, nil, nil
 	if b.fast != nil {
 		b.fast = nil // the rebuild replays the whole log kept

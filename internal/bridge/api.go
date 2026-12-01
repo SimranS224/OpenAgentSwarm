@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/tlog"
 )
 
 // NeedRationale refuses a proposal whose rationale is empty or blank. Until a proposal has been open its minimum time,
@@ -242,6 +243,11 @@ func (b *Bridge) api() http.Handler {
 			if errors.Is(err, ErrTickNotFinal) && b.CheckCheckpoint(r.Context()) == nil {
 				// The host proves against its newest tick, which this bridge's checkpoint may trail by a moment.
 				leaf, err = b.HostLeaf(r.Context(), key)
+			}
+		} else if q := r.URL.Query().Get("size"); q != "" {
+			var size int64
+			if size, err = tlog.ParseSize(q); err == nil {
+				leaf, err = b.ProveLeafAt(key, size)
 			}
 		} else {
 			leaf, err = b.ProveLeaf(key)

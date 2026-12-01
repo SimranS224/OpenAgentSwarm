@@ -289,3 +289,58 @@ func TestStateMapCreditsLeaf(t *testing.T) {
 		t.Fatal("credits gone, leaf gone")
 	}
 }
+
+// TestFrozenMapsProveAtTheirSize freezes the map after every entry of random rules-4 logs: each frozen map's root is
+// the root after its entries, CheckpointRoot's, and its leaves, proved after the replay has moved on, are the state's
+// leaves at that size. A state on earlier rules has no checkpoint root and freezes nothing.
+func TestFrozenMapsProveAtTheirSize(t *testing.T) {
+	logs := 12
+	if testing.Short() || raceEnabled {
+		logs = 3
+	}
+	for seed := uint64(1); seed <= uint64(logs); seed++ {
+		g := randomLog4(seed, 80)
+		st := New()
+		type at struct {
+			m      SizeMap
+			leaves map[string][]byte
+		}
+		var frozen []at
+		for i, e := range g.log {
+			st.ApplyTx(int64(i), e.id, e.m)
+			m, ok := st.FreezeMap(int64(i + 1))
+			if !ok {
+				if st.RulesIn() >= 4 {
+					t.Fatalf("seed %d, entry %d: a rules-4 state froze no map", seed, i)
+				}
+				continue
+			}
+			if m.Size != int64(i+1) || m.Root != st.Root() || m.Root != st.CheckpointRoot() {
+				t.Fatalf("seed %d, entry %d: froze size %d root %s, the state's root is %s", seed, i, m.Size, m.Root,
+					st.Root())
+			}
+			frozen = append(frozen, at{m, jsonLeaves(mustCanonical(st))})
+		}
+		if len(frozen) == 0 {
+			t.Fatalf("seed %d: nothing frozen", seed)
+		}
+		for _, f := range frozen {
+			for _, k := range append(slices.Sorted(maps.Keys(f.leaves)), "moving", "members/nobody") {
+				lp := f.m.Prove(k)
+				want, has := f.leaves[k]
+				if lp.Found != has || (has && string(lp.Value) != string(want)) || lp.Size != f.m.Size ||
+					lp.Verify() != nil {
+					t.Fatalf("seed %d, size %d, %s: proved %v %s (%v), want %v %s", seed, f.m.Size, k, lp.Found,
+						lp.Value, lp.Verify(), has, want)
+				}
+			}
+		}
+	}
+	w, _ := newWorldRules(t, "open", 3)
+	if r := w.st.CheckpointRoot(); r != "" {
+		t.Fatalf("rules 3 names a checkpoint root: %s", r)
+	}
+	if _, ok := w.st.FreezeMap(w.st.Entries); ok {
+		t.Fatal("rules 3 froze a map")
+	}
+}

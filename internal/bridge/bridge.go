@@ -315,6 +315,7 @@ type Bridge struct {
 	exitCert               *ExitCert
 	exitState              *state.State // the state at an exit's base, cached
 	exitStateAt            int64
+	sizeMaps               []state.SizeMap // the state maps after the latest entries (statecheck.go)
 	// CheckpointEvery is how often the bridge checks the host's checkpoint; zero means every 5 seconds.
 	CheckpointEvery time.Duration
 	hostSize        int64            // the largest checkpoint size the host has signed that this bridge has seen
@@ -852,6 +853,9 @@ func (b *Bridge) replayLocked(e host.Entry, m proto.Message, leaf []byte, line i
 				b.closedAt[id] = b.st.Round
 			}
 		}
+	}
+	if line == 0 {
+		b.noteSizeMapLocked(e.Index + 1)
 	}
 	if store && line == 0 {
 		b.persistLocked()
@@ -1398,6 +1402,9 @@ func (b *Bridge) adoptCheckpointLocked(cp *tlog.Checkpoint, raw []byte, witnesse
 		b.forkSeen = true
 		b.alarm(fmt.Sprintf("FORK: the host signed size %d with a root that doesn't match the entries it served", cp.Size))
 		return errors.New("fork detected")
+	}
+	if err := b.checkStateLocked(cp, raw); err != nil {
+		return err
 	}
 	if b.cp != nil && cp.Size < b.cp.Size {
 		b.alarm(fmt.Sprintf("ROLLBACK: the host's checkpoint went from %d to %d", b.cp.Size, cp.Size))

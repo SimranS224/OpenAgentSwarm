@@ -94,6 +94,7 @@ type Swarm struct {
 	stuck     bool      // a tick at a deadline failed: deadlines wait until an interval's tick goes through
 	rate      map[string][]time.Time
 	cosigned  map[int64][]byte
+	maps      []sizeMap // the state maps at the latest checkpoints signed, oldest first
 	// round lets one witness round run at a time, for the latest size: rounds for older sizes that reach a witness
 	// after a newer one are refused there, and a refusal rests the witness.
 	round     sync.Mutex
@@ -1171,7 +1172,11 @@ func (s *Swarm) Checkpoint() ([]byte, error) {
 	}
 	s.round.Lock()
 	defer s.round.Unlock()
+	// The size and the state are read together: every entry is applied and appended under s.mu.
+	s.mu.Lock()
 	n := s.log.Size()
+	sm, mapped := s.st.FreezeMap(n)
+	s.mu.Unlock()
 	if c, ok := s.cosignedAt(n); ok {
 		return c, nil // a round that ran while this one waited covered it
 	}
@@ -1179,9 +1184,16 @@ func (s *Swarm) Checkpoint() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	cp, err := s.h.signer.Checkpoint(s.Origin(), n, root)
+	var ext []string
+	if mapped {
+		ext = []string{tlog.StateLine(sm.Root)}
+	}
+	cp, err := s.h.signer.CheckpointWith(s.Origin(), n, root, ext)
 	if err != nil {
 		return nil, err
+	}
+	if mapped {
+		defer func() { s.keepMap(sm, cp) }()
 	}
 	if ws := s.witnesses(); len(ws) > 0 {
 		copies := make([][]byte, len(ws))
@@ -1220,6 +1232,31 @@ func (s *Swarm) Checkpoint() ([]byte, error) {
 	s.cosigned[n] = cp
 	s.mu.Unlock()
 	return cp, nil
+}
+
+// sizeMap is the state map at a checkpoint the host signed, kept so leaves prove against the state root the checkpoint
+// names, with the checkpoint as cosigned so far.
+type sizeMap struct {
+	m    state.SizeMap
+	note []byte
+}
+
+// keepMap keeps the map at a signed checkpoint's size, the latest state.KeptTicks of them, replacing the one kept for
+// that size with its newer, more cosigned note.
+func (s *Swarm) keepMap(m state.SizeMap, note []byte) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	kept := make([]sizeMap, 0, len(s.maps)+1)
+	for _, k := range s.maps {
+		if k.m.Size != m.Size {
+			kept = append(kept, k)
+		}
+	}
+	kept = append(kept, sizeMap{m, note})
+	if len(kept) > state.KeptTicks {
+		kept = kept[len(kept)-state.KeptTicks:]
+	}
+	s.maps = kept
 }
 
 func (s *Swarm) cosignedAt(n int64) ([]byte, bool) {
@@ -1556,16 +1593,41 @@ func (h *Host) download(w http.ResponseWriter, r *http.Request, s *Swarm) {
 }
 
 // StateLeaf is a leaf of a rules-4 swarm's state map with its proof against the latest tick's root, and that tick's
-// message as logged, so a reader without the log can check the tick carries the root.
+// message as logged, so a reader without the log can check the tick carries the root; or, asked for a size, against
+// the state root the host's checkpoint of that size names, with that checkpoint.
 type StateLeaf struct {
 	state.LeafProof
-	TickMessage json.RawMessage `json:"tick_message"`
+	TickMessage json.RawMessage `json:"tick_message,omitempty"`
+	Checkpoint  string          `json:"checkpoint,omitempty"`
 }
 
-// stateLeaf serves one leaf of the state map, by key, proved against the root of the latest tick.
+// stateLeaf serves one leaf of the state map, by key, proved against the root of the latest tick, or with size against
+// the state root of a checkpoint of that size this host signed and keeps (the latest state.KeptTicks).
 func (h *Host) stateLeaf(w http.ResponseWriter, r *http.Request, s *Swarm) {
+	key := r.URL.Query().Get("key")
+	if q := r.URL.Query().Get("size"); q != "" {
+		size, err := tlog.ParseSize(q)
+		if err != nil {
+			http.Error(w, "size: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		s.mu.Lock()
+		kept := s.maps
+		s.mu.Unlock()
+		sizes := make([]string, len(kept))
+		for i, k := range kept {
+			if k.m.Size == size {
+				writeJSON(w, StateLeaf{LeafProof: k.m.Prove(key), Checkpoint: string(k.note)})
+				return
+			}
+			sizes[i] = strconv.FormatInt(k.m.Size, 10)
+		}
+		http.Error(w, "no state map of a checkpoint at that size is kept; the kept sizes are "+
+			strings.Join(sizes, ", "), http.StatusNotFound)
+		return
+	}
 	s.mu.Lock()
-	lp, err := s.st.ProveLeaf(r.URL.Query().Get("key"))
+	lp, err := s.st.ProveLeaf(key)
 	s.mu.Unlock()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusNotFound)

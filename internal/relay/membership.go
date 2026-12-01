@@ -52,6 +52,9 @@ type Submission struct {
 // swarm changes host, and cosigned by the swarm's witnesses), a clock.tick inside it with its inclusion proof, and the
 // tick's map root's proofs of the author's members/<id> leaf and the policy leaf. The checkpoint's signatures vouch for
 // everything in the log, so the relay checks no drand signature.
+//
+// A notice of the next tenure (host.failure or host.move) also carries Moving: the moving leaf of the state at its base,
+// proved against the state root its base note names.
 type Proof struct {
 	Checkpoint string     `json:"checkpoint"`
 	Tick       TickProof  `json:"tick"`
@@ -59,7 +62,7 @@ type Proof struct {
 	Policy     Leaf       `json:"policy"`
 	Base       *BaseProof `json:"base,omitempty"`
 	Host       *Leaf      `json:"host,omitempty"`
-	Move       *Leaf      `json:"move,omitempty"`
+	Moving     *Leaf      `json:"moving,omitempty"`
 }
 
 // BaseProof is what a bridge whose swarm changed host adds to a proof, so the relay can follow it to the new host: the
@@ -78,7 +81,8 @@ type TickProof struct {
 	Inclusion []sumtlog.Hash  `json:"inclusion"`
 }
 
-// Leaf is one leaf of a tick's state map with its proof against the tick's root (docs/protocol.md, The state map).
+// Leaf is one leaf of a state map with its proof against the map's root: a tick's, or the one a checkpoint names
+// (docs/protocol.md, The state map).
 type Leaf struct {
 	Key   string          `json:"key"`
 	Found bool            `json:"found"`
@@ -157,8 +161,7 @@ type seenKey struct {
 }
 
 // verdict is what a checked post changes in the swarm's trust once it is kept; succeeds is the decision whose
-// target's log the proof is of, which switches the relay to that log; moving names the standby a host.move proposal
-// open or passed at the proof's tick moves the swarm to.
+// target's log the proof is of, which switches the relay to that log.
 type verdict struct {
 	origin    string
 	anchor    Anchor
@@ -168,7 +171,6 @@ type verdict struct {
 	key       string
 	seen      seenKey
 	succeeds  *decision
-	moving    string
 }
 
 // genesisWire is the part of a swarm.genesis the relay reads.
@@ -398,15 +400,10 @@ func (r *Relay) verifyProof(t trust, swarm string, meta proto.Meta, kind string,
 	ws, q := pol.rule()
 	a := Anchor{Size: cp.Size, Tick: p.Tick.Index, Round: tick.Round}
 	if kind == "host.move" {
-		moving, err := pendingMove(root, p.Move)
-		if err != nil {
-			return nil, bad("%v", err)
-		}
 		for _, sb := range pol.Standbys {
 			if sb.Key == meta.Key {
 				return &verdict{origin: cp.Origin, anchor: a, witnesses: ws, quorum: q, standbys: pol.Standbys,
-					key: meta.Key, seen: seenKey{standbyPost + meta.Author, tick.Round}, succeeds: next,
-					moving: moving}, nil
+					key: meta.Key, seen: seenKey{standbyPost + meta.Author, tick.Round}, succeeds: next}, nil
 			}
 		}
 		return nil, fmt.Errorf("%w: a host.move comes from a standby, and the swarm's policy at the tick at round %d "+
@@ -439,30 +436,6 @@ func (r *Relay) verifyProof(t trust, swarm string, meta proto.Meta, kind string,
 	}
 	return &verdict{origin: cp.Origin, anchor: a, witnesses: ws, quorum: q, standbys: pol.Standbys, key: meta.Key,
 		seen: seenKey{meta.Author, tick.Round}, succeeds: next}, nil
-}
-
-// pendingMove reads a host.move proof's proposal leaf, if it carries one: the standby a host.move proposal that is open
-// or has passed at the tick names, or "" for any other proposal. A passed move takes effect after the tick that last
-// shows it (the rules refuse every tick once it has), so the proposal is the most of it a tick's state can show.
-func pendingMove(root smt.Hash, l *Leaf) (string, error) {
-	if l == nil {
-		return "", nil
-	}
-	var p struct {
-		Type   string `json:"type"`
-		Value  string `json:"value"`
-		Status string `json:"status"`
-	}
-	if !strings.HasPrefix(l.Key, "proposals/") {
-		return "", fmt.Errorf("proves leaf %q as the move's proposal", l.Key)
-	}
-	if err := verifyLeaf(root, l.Key, *l, &p); err != nil {
-		return "", err
-	}
-	if p.Type != "host.move" || (p.Status != "open" && p.Status != "passed") {
-		return "", nil
-	}
-	return p.Value, nil
 }
 
 // extendsBase checks that a checkpoint's tree extends a tenure's base, by the consistency proof a proof carries.
@@ -542,10 +515,12 @@ type noticeWire struct {
 // decide checks a notice of the next tenure, in a post the relay admitted, against what it holds, as a bridge checks
 // the relay's notices: the base note is a final checkpoint of the log it follows (the host's key, the pinned origin,
 // the witness quorum) of the statement's size and root, past the tenure's own base; the target is a standby the policy
-// of the newest tick it verified names; and a host.move comes from its target's key. It returns nil for a post that
-// is no notice, and the reason for a notice that doesn't decide. The first notice that checks decides, as it does for
-// every bridge.
-func (r *Relay) decide(t trust, swarm, id string, meta proto.Meta, m proto.Message, v *verdict) (*decision, error) {
+// of the newest tick it verified names; a host.move comes from its target's key; and the state at the base, by the
+// moving leaf the post proves against the state root the base note names, has a host.move to the target taken effect
+// for a host.move, and none to another standby for a host.failure, since the rules log no exit but to a move's
+// standby once it has. It returns nil for a post that is no notice, and the reason for a notice that doesn't decide.
+// The first notice that checks decides, as it does for every bridge.
+func (r *Relay) decide(t trust, swarm, id string, meta proto.Meta, m proto.Message, p *Proof) (*decision, error) {
 	a, ok := m.Action()
 	if !ok || (a.Kind != "host.failure" && a.Kind != "host.move") {
 		return nil, nil
@@ -563,11 +538,6 @@ func (r *Relay) decide(t trust, swarm, id string, meta proto.Meta, m proto.Messa
 		return nil, fmt.Errorf("its base of %d entries isn't past the tenure's own", x.BaseSize)
 	case a.Kind == "host.move" && meta.Key != x.Target.Key:
 		return nil, errors.New("a host.move comes from the standby it names")
-	case a.Kind == "host.move" && (v == nil || v.moving != x.Target.Name):
-		return nil, fmt.Errorf("its proof shows no move to %s open or passed at its tick", x.Target.Name)
-	case a.Kind == "host.move" && (v.anchor.Tick >= x.BaseSize || t.Newest != nil && v.anchor.before(*t.Newest)):
-		// The newest tick the relay verified, inside the base: an older one could show a move that has since failed.
-		return nil, errors.New("its proof's tick isn't the newest the relay verified inside its base")
 	case !slices.Contains(t.Standbys, x.Target):
 		return nil, fmt.Errorf("the policy of the newest tick the relay verified names no standby %s", x.Target.Name)
 	case t.Origin == "":
@@ -580,8 +550,42 @@ func (r *Relay) decide(t trust, swarm, id string, meta proto.Meta, m proto.Messa
 	if cp.Size != x.BaseSize || base64.StdEncoding.EncodeToString(cp.Root[:]) != x.BaseRoot {
 		return nil, errors.New("its base note isn't of the statement's base")
 	}
+	if err := movingAtBase(cp, p, a.Kind == "host.move", x.Target); err != nil {
+		return nil, err
+	}
 	return &decision{Tenure: x.Tenure, Target: x.Target, Base: logBase{Size: x.BaseSize, Root: x.BaseRoot},
 		Notice: id}, nil
+}
+
+// movingAtBase checks the moving leaf of the state at a notice's base against the state root its base note names: a
+// move to the target that has taken effect for a host.move, and no move, or one to the target, for a host.failure.
+// Only the state after the base's entries shows a passed move, which takes effect after the last tick that could.
+func movingAtBase(cp *tlog.Checkpoint, p *Proof, move bool, target standby) error {
+	raw, err := cp.StateRoot()
+	if err != nil || raw == "" {
+		return errors.New("its base note names no state root, so the relay can't tell whether a move took effect by " +
+			"the base")
+	}
+	root, err := smt.ParseRoot(raw)
+	if err != nil {
+		return fmt.Errorf("its base note's state root: %v", err)
+	}
+	if p == nil || p.Moving == nil {
+		return errors.New("its post doesn't prove the moving leaf of the state at its base")
+	}
+	var moving standby
+	switch err := verifyLeaf(root, "moving", *p.Moving, &moving); {
+	case errors.Is(err, errAbsent) && move:
+		return fmt.Errorf("the state at its base moves to no standby, and a host.move needs its move to %s taken "+
+			"effect there", target.Name)
+	case errors.Is(err, errAbsent):
+		return nil
+	case err != nil:
+		return fmt.Errorf("its moving leaf: %v", err)
+	case moving != target:
+		return fmt.Errorf("the state at its base moves to %s, not %s", moving.Name, target.Name)
+	}
+	return nil
 }
 
 var errAbsent = errors.New("the map holds no such leaf")
@@ -600,7 +604,7 @@ func verifyLeaf(root smt.Hash, key string, l Leaf, v any) error {
 		}
 	}
 	if err := smt.Verify(root, key, l.Found, value, l.Proof); err != nil {
-		return fmt.Errorf("leaf %s doesn't verify against the tick's root", key)
+		return fmt.Errorf("leaf %s doesn't verify against the state root", key)
 	}
 	if !l.Found {
 		return errAbsent

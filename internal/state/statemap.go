@@ -55,13 +55,14 @@ type TickRef struct {
 }
 
 // LeafProof is one leaf of a rules-4 state map, or its absence, with the proof against the root the latest tick
-// carried.
+// carried, or, with Size, the root a checkpoint of that many entries names.
 type LeafProof struct {
 	Key   string          `json:"key"`
 	Found bool            `json:"found"`
 	Value json.RawMessage `json:"value,omitempty"`
 	Root  string          `json:"root"`
-	Tick  TickRef         `json:"tick"`
+	Tick  TickRef         `json:"tick,omitzero"`
+	Size  int64           `json:"size,omitempty"`
 	Proof smt.Proof       `json:"proof"`
 }
 
@@ -100,6 +101,41 @@ func (s *State) LatestTick() (TickRef, string, bool) {
 		return TickRef{}, "", false
 	}
 	return s.tickMap.ref, s.tickMap.root, true
+}
+
+// CheckpointRoot is the state root a rules-4 host's checkpoint of the entries applied names in its extension line: the
+// map's root after them, where a tick's root is the map's before the tick. It is "" before rules 4, whose checkpoints
+// name no state.
+func (s *State) CheckpointRoot() string {
+	if !s.mapped() {
+		return ""
+	}
+	return s.Root()
+}
+
+// SizeMap is the state map after a log's first Size entries, frozen, so leaves prove against the root a checkpoint of
+// that size names. It never changes, so it can be read without the state's lock.
+type SizeMap struct {
+	Size int64
+	Root string
+	snap *smt.Snapshot
+}
+
+// FreezeMap freezes the map after the log's first size entries, those the state has replayed (a replica counts the
+// entries the rules refused, which Entries doesn't), for proofs against a checkpoint of that size. Later changes copy a
+// node the frozen map holds before changing it, as they do for a tick's. ok is false before rules 4.
+func (s *State) FreezeMap(size int64) (m SizeMap, ok bool) {
+	root := s.CheckpointRoot()
+	if root == "" {
+		return SizeMap{}, false
+	}
+	return SizeMap{Size: size, Root: root, snap: s.cache.smap.tree.Snapshot()}, true
+}
+
+// Prove returns a leaf of the frozen map with its proof against the map's root.
+func (m SizeMap) Prove(key string) LeafProof {
+	v, found, p := m.snap.Prove(key)
+	return LeafProof{Key: key, Found: found, Value: v, Root: m.Root, Size: m.Size, Proof: p}
 }
 
 // snapTick freezes the map whose root a rules-4 tick just carried. Root has just run.
