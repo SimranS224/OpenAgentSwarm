@@ -324,9 +324,9 @@ func (b *Bridge) baseNoteLocked(n exitNotice) (*tlog.Checkpoint, bool) {
 
 // checkNoticeLocked validates a notice against this replica: the base note checks out (baseNoteLocked), its root
 // matches this bridge's own entries and the state root it names, if any, this replica's state at the base, and the
-// target is a standby the policy names; a move's notice needs the state at
-// the base to be moving to its target, and an exit's needs it to be moving nowhere else. It returns false while this
-// bridge lacks the entries to check. Call with b.mu held.
+// target is a standby the policy names; a move's notice needs the state at the base to be moving to its target, and
+// an exit's needs it to be moving nowhere else. It returns false while this bridge lacks the entries to check. Call
+// with b.mu held.
 func (b *Bridge) checkNoticeLocked(n exitNotice) bool {
 	x := n.Statement
 	cp, ok := b.baseNoteLocked(n)
