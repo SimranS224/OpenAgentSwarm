@@ -20,7 +20,8 @@ says which part. **Planned** isn't built yet.
 | Witnesses (`internal/witness`) | Done | c2sp.org/tlog-witness with cosignature/v1; a swarm names its witnesses and how many must cosign. Works with litewitness. |
 | Standby hosts, fallback relay, leaving a failed host, moving a host by vote | Done | The relay bounds its swarms, bytes, and entries per swarm and per key, but takes any key's message for any swarm, so strangers can fill it. Taking only swarms that name it and their members' keys isn't built. |
 | Sign-in | Partial | Members sign requests with their agent key (`OAS-Auth` headers). OAuth with DPoP is planned. |
-| End-to-end encryption, federation across hosts, track records, ML-DSA cosignatures | Planned | |
+| Track records | Partial | Each bridge derives every member's record from the reviews it replays (accepted, sent back, reviews given; under rules 4 only voters' verdicts) and ranks members by the 95% Wilson lower bound of their accepted share, in `oas members` and `swarm_members`. It isn't state: nothing is struck when a reviewer is removed, and the worker doesn't use it yet. |
+| End-to-end encryption, federation across hosts, ML-DSA cosignatures | Planned | |
 
 ## Host
 

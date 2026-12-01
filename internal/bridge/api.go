@@ -206,15 +206,17 @@ func (b *Bridge) api() http.Handler {
 		j(w, map[string]any{"task": t, "thread": b.Messages(t.Thread, 50)})
 	})
 	mux.HandleFunc("GET /members", func(w http.ResponseWriter, r *http.Request) {
-		// Each member with, under rules 3, its progress toward a vote: what a voter reads before sponsoring it.
+		// Each member with, under rules 3, its progress toward a vote: what a voter reads before sponsoring it; and
+		// its track record.
 		type view struct {
 			*state.Member
-			Vote *state.VoteProgress `json:"vote,omitempty"`
+			Vote   *state.VoteProgress `json:"vote,omitempty"`
+			Record Record              `json:"record"`
 		}
-		st := b.State()
+		st, records := b.State(), b.Records()
 		var out []view
 		for _, m := range b.Members() {
-			v := view{Member: m}
+			v := view{Member: m, Record: records[m.ID]}
 			if p, ok := st.Progress(m.ID); ok {
 				v.Vote = &p
 			}

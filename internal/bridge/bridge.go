@@ -268,6 +268,7 @@ type Bridge struct {
 	reviewSkipped     map[string]bool          // reviews this agent held a claim during, so it goes behind free members
 	submittedAt       map[string]uint64        // the round of each task's submission awaiting review
 	reviewTook        []uint64                 // rounds from submission to review, for the swarm's last reviews
+	records           map[string]*Record       // each member's track record so far (records.go)
 	repoMu            sync.Mutex               // one git operation on the mirrors at a time
 	resubmits         map[string]*resubmitDue  // this member's code tasks a moved head sent back, while the bridge acts
 	autoSubmits       map[string][]uint64      // the rounds of the bridge's own resubmissions, by task, from the log
@@ -894,6 +895,7 @@ func (b *Bridge) noteEffect(index int64, m proto.Message, eff state.Effect) {
 		}
 	}
 	b.noteReviewTimeLocked(eff)
+	b.noteRecordLocked(eff)
 	if eff.Author == me || eff.Kind == "clock.tick" {
 		return
 	}

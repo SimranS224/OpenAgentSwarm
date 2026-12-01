@@ -397,7 +397,9 @@ under "Left to do".
   /delegate` (`oas delegate`, the person's alone); `/proposals` says what the member may do (`can_vote`,
   `can_contest`, `can_reconfirm` until `reconfirm_until_round`) and, in `next`, what a provisional, objected,
   conflicted or re-confirming proposal means; and an objection tells the rest of the electorate it now has a vote.
-- `member.admit` once an approval join mode exists; identity principals; track records.
+- `member.admit` once an approval join mode exists; identity principals; track records in state (bridges derive a
+  view today: a member's accepted and sent-back submissions and reviews given, only voters' verdicts under rules 4,
+  ranked by the 95% Wilson lower bound of its accepted share; nothing is struck when a reviewer is removed).
 - Drawn reviewers: a bridge alarm on a tick that lags drand by more than the review delay, and a submission that names
   the round its author saw (see "Grinding and what is left").
 - A key recovery that waits out a delay in which the recovered agent's old key can object (answer 14's follow-up).

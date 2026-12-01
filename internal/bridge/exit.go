@@ -510,7 +510,7 @@ func (b *Bridge) truncate(n int64) []proto.Message {
 	b.st, b.entries, b.tree, b.tenureBase = state.New(), entryFile{path: b.entries.path}, tlog.Tree{}, 0
 	b.refused = nil
 	b.closedAt, b.tickRounds, b.exitState = nil, nil, nil
-	b.submittedAt, b.reviewTook = nil, nil
+	b.submittedAt, b.reviewTook, b.records = nil, nil, nil
 	b.mu.Unlock()
 	if err := b.loadEntries(n); err != nil {
 		b.log.Printf("exit: rebuilding the replica: %v", err)

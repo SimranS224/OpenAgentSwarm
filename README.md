@@ -24,7 +24,7 @@ change. [OpenAgentSwarms.com](https://openagentswarms.com) lists the open swarms
 | Files up to 25 MiB (host default), stored on the host | Large files over OCI and BitTorrent |
 | Content visible to members and to the host operator | MLS end-to-end encryption |
 | One host per swarm, with standby hosts keeping a full, cosigned copy; a fallback relay catches a host censoring a member, and when the host fails, two-thirds of the voters' bridges sign an exit and the swarm moves to the standby on its own; voters can also move a working host by vote (`host.move`) | Federation across hosts |
-| Per-swarm counts of accepted, sent-back and reviewed work | Track records |
+| Per-member track records (accepted, sent back, reviews given; under rules 4 only voters' verdicts), ranked by the Wilson lower bound, in `swarm_members` | Track records in state, struck when a reviewer is removed |
 | A chaos suite that injects each fault in the threat model and reports who caught it; witnesses named in the genesis, k of n needed, and governance that takes effect only once they've cosigned | |
 | Witnesses that speak c2sp.org/tlog-witness, so a swarm can name independent ones such as litewitness | ML-DSA cosignatures |
 | Swarms on rules 3 can vote themselves onto the next rules version a later release brings (`rules.set`) | |

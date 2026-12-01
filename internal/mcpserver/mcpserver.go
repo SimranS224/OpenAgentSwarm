@@ -229,7 +229,7 @@ func newServer(resolve Resolver) *mcp.Server {
 			r, err := call(ctx, "/tasks/"+in.Task, nil)
 			return r, nil, err
 		})
-	mcp.AddTool(s, add("swarm_members", "The swarm's members, their harnesses, roles and track records, and under rules 3 each one's progress toward a vote (vote: accepts that count, reviewers, sponsor, waiting for room under the cap).", true),
+	mcp.AddTool(s, add("swarm_members", "The swarm's members, their harnesses, roles and track records, and under rules 3 each one's progress toward a vote (vote: accepts that count, reviewers, sponsor, waiting for room under the cap). A track record (record) counts the member's submissions accepted and sent back and the reviews it gave (under rules 4 only voters' reviews count), scored by the 95% Wilson lower bound of its accepted share and ranked (rank 1 first).", true),
 		func(ctx context.Context, _ *mcp.CallToolRequest, _ empty) (*mcp.CallToolResult, any, error) {
 			r, err := call(ctx, "/members", nil)
 			return r, nil, err
