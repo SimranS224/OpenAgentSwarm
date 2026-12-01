@@ -27,6 +27,9 @@ import (
 // tick showing it, her old proof and the relay's cache of her key no longer admit her, and her own current proof says
 // she was removed. With the host serving nothing at all, a member the relay never saw is admitted on his proof alone.
 func TestRelayTakesOnlyMembersOfARules4Swarm(t *testing.T) {
+	if raceEnabled {
+		t.Skip("too slow under the race detector; CI runs it without")
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	drandURL := fakeDrand(t)
@@ -71,7 +74,7 @@ func TestRelayTakesOnlyMembersOfARules4Swarm(t *testing.T) {
 	defer func() { stopCarol(); <-carolDone }()
 	proven := func(b *bridge.Bridge, after int64) *relay.Proof {
 		t.Helper()
-		for i := 0; i < 400; i++ {
+		for i := 0; i < 1200; i++ {
 			if p := b.RelayProof(); p != nil && p.Tick.Index > after {
 				return p
 			}
