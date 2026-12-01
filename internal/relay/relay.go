@@ -392,7 +392,7 @@ func (r *Relay) Submit(ctx context.Context, swarm string, sub Submission) (Entry
 	decided := false
 	if r.needsProof(held) && held.Decided == nil {
 		// Decided under the lock, after the post's own proof moved the relay on, so notices decide in mailbox order.
-		d, why := r.decide(*held, swarm, id, meta, m, v)
+		d, why := r.decide(*held, swarm, id, meta, m, sub.Proof)
 		switch {
 		case d != nil:
 			held.Decided, decided = d, true

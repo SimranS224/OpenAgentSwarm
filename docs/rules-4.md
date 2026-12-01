@@ -409,6 +409,28 @@ rules-4 swarm's message only with a proof that its author is a current member, b
 - **A keyed map that is `null` or empty has no leaves**, so the map doesn't tell them apart. Apply makes neither
   distinction matter: `members`, `keys`, `tasks` and `proposals` are never null after the genesis, and `repos`, `roles`
   and `delegates` are omitted when empty.
+- **Checkpoints name the state after their entries.** Under rules 4 the host's checkpoint carries one
+  [c2sp.org/tlog-checkpoint](https://c2sp.org/tlog-checkpoint) extension line, `oas-state <root>`, the map root after
+  its `size` entries. A tick's root is the state before the tick, and a passed move stops the ticks, so without it
+  nothing a reader can check shows the state where an exit or a move takes the log over: whether a move took effect
+  by the base is exactly what the relay couldn't tell. An extension line rather than a field elsewhere because the
+  host already signs, and the witnesses already cosign, the whole note: a witness needs no change to vouch for it, a
+  tlog client that doesn't know the line ignores it, and a rules-1–3 checkpoint stays byte for byte as it was. The
+  rules don't read it (a `checkpoint.final`'s note carries it, and the rules still check only its size and root), so
+  no state root and no vector moves. Every bridge checks the line against its own replica's root at that size, as it
+  checks the log root, and a mismatch is `FORK`, with the signed checkpoint kept as evidence; a standby's copy, which
+  is a bridge, checks it before it cosigns. A replica keeps the maps after the latest 256 entries past the host's
+  newest checkpoint, which are the sizes the host's next checkpoints can name (the host signs at its latest size),
+  rather than a map per entry: catching up a long log would otherwise compute a root and keep a map for every entry.
+  A checkpoint without the line (a host on an older release) is checked as before, and decides nothing at the relay.
+- **Leaf proofs at a checkpoint's size.** The host keeps the maps of its latest 8 signed checkpoints and proves a leaf
+  against one (`GET /s/{h}/state?key=&size=`, with the checkpoint), and a bridge does the same from the maps it keeps;
+  a frozen map costs a copy of each node changed after it, as a tick's does.
+- **The relay reads the state at a notice's base.** A notice (`host.failure` or `host.move`) carries the `moving` leaf
+  of the state at its base, which the relay checks against the root its base note names: a `host.move` decides only
+  with its move taken effect there, and an exit notice only with no move, or a move to its own target. This replaced
+  a `host.move`'s proof of its move's proposal at the newest tick inside the base, which could show a move open or
+  passed but not that it took effect, nor, for an exit notice, that none had.
 - **Snapshots.** A host keeps the maps of its latest 8 ticks and serves one whole (`GET /s/{h}/snapshot`), so a bridge
   joining a long swarm takes its state at the newest tick a witnessed checkpoint covers, checks that the state its
   leaves make has the tick's root, and replays only the entries after it, then the history in the background
@@ -524,11 +546,16 @@ under "Left to do".
   trusted.
 - The relay: following a swarm's proofs across a change of witnesses whose new checkpoints lack the old quorum, which
   needs a proof that the change itself was final under the keys the relay holds. It follows a change of host (an exit
-  or a move) by the first notice it can check, as bridges do, but can't check the exit certificate itself, nor
-  whether a move took effect by the base, since no tick's state holds `moving` (a `host.move` decides only on a move
-  proposal open or passed at the newest tick in its base). So a decided target that makes up a successor, a move that
-  fails after that tick, or an exit notice past a passed move naming another standby holds it to the wrong log
-  (docs/protocol.md, "Following a change of host"); the state root at the base in the host's checkpoints would close
-  the last two.
+  or a move) by the first notice it can check, as bridges do, and reads whether a move took effect by the base from
+  the state root the base checkpoint names, but can't check the exit certificate itself: a decided target that makes
+  up a successor with no exit taken still holds it to the wrong log (docs/protocol.md, "Following a change of host").
+  Checking it needs the exit electorate at the base, which no leaf holds: it is derived (voters, less the dormant at
+  the state's round and the custodial, counted by principal, under two counts), so a leaf for it would be recomputed
+  over every voter on every root, where the map now hashes only what an entry touched, would move every rules-4 root,
+  and would put the relay's count on rules logic it otherwise doesn't run; and each signature would need its signer's
+  member leaf at the base, two-thirds of the electorate's map proofs in one post, past a post's room in a swarm of a
+  few hundred principals. Left documented. The relay also takes the state root a witnessed checkpoint names on the
+  host's signature: a host that signs a false one is caught by every bridge and standby that checks that checkpoint,
+  but a notice citing it can still decide for the relay alone.
 - Bridges: waking a voter to propose a voter grant for a member who has the accepts, as rules 3 wakes one to sponsor
   (under rules 4 no bridge is woken to sponsor, since `CanSponsor` refuses).

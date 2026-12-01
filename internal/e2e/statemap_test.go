@@ -2,7 +2,9 @@ package e2e
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +16,7 @@ import (
 	"github.com/earakely-scale/OpenAgentSwarm/internal/host"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/tlog"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/witness"
 )
 
@@ -137,4 +140,82 @@ func TestRules4HostWontTickUnverifiedRounds(t *testing.T) {
 		t.Fatalf("a tick the beacon key doesn't verify was logged: %+v", sum)
 	}
 	createSwarmRules(t, r, proto.NewKey(), rules4Policy(), 4) // waits for its first tick
+}
+
+// TestCheckpointsNameTheStateOnRules4 runs a rules-3 and a rules-4 swarm on witnessed hosts. The rules-3 swarm's
+// checkpoint is the three lines it always was; the rules-4 swarm's carries a fourth, the state root after its entries,
+// which the witness cosigns and which the founder's bridge, holding those entries, proves its leaves against through
+// its socket.
+func TestCheckpointsNameTheStateOnRules4(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	w, err := witness.New(t.TempDir(), "witness.example/w1", proto.NewKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	wsrv := httptest.NewServer(w.Handler())
+	defer wsrv.Close()
+	drandURL := fakeDrand(t)
+	start := func() *hostRig {
+		r := startHostConfig(t, host.Config{Dir: t.TempDir(), Name: "test-host", Key: proto.NewKey(),
+			DrandURL: drandURL, AllowCreate: true, TickEvery: 200 * time.Millisecond, WitnessURL: wsrv.URL,
+			WitnessVKey: w.VKey()})
+		goWait(t, ctx, func(ctx context.Context) { r.h.Run(ctx) })
+		w.AddLogList(ctx, r.url+"/witness/logs")
+		return r
+	}
+	checkpoint := func(r *hostRig, url string) (*tlog.Checkpoint, []byte) {
+		t.Helper()
+		_, vkey := hostVKey(t, r.url)
+		for i := 0; i < 100; i++ {
+			resp, err := http.Get(url + "/checkpoint")
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, _ := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			cp, err := tlog.ParseCheckpoint(raw, vkey, w.VKey())
+			if err == nil && tlog.Cosigners(raw, []string{w.VKey()}) == 1 {
+				return cp, raw
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		t.Fatalf("%s never served a cosigned checkpoint", url)
+		return nil, nil
+	}
+
+	r3 := start()
+	url3, _ := createSwarmRules(t, r3, proto.NewKey(), state.Policy{Listed: true}, 3)
+	cp3, raw3 := checkpoint(r3, url3)
+	body := fmt.Sprintf("%s\n%d\n%s\n\n", cp3.Origin, cp3.Size, base64.StdEncoding.EncodeToString(cp3.Root[:]))
+	if !strings.HasPrefix(string(raw3), body) || cp3.Extensions != nil {
+		t.Fatalf("a rules-3 checkpoint reads %q", raw3)
+	}
+
+	r := start()
+	founder := proto.NewKey()
+	url4, id := createSwarmRules(t, r, founder, rules4Policy(), 4)
+	fb := member(t, url4, id, "founder", founder, r.url, w.VKey())
+	goWait(t, ctx, func(ctx context.Context) { fb.Serve(ctx) })
+	client := bridge.NewClient(fb.Dir)
+	for i := 0; i < 100 && !client.Alive(ctx); i++ {
+		time.Sleep(50 * time.Millisecond)
+	}
+	cp4, _ := checkpoint(r, url4)
+	root, err := cp4.StateRoot()
+	if err != nil || !strings.HasPrefix(root, "smt-sha256:") || len(cp4.Extensions) != 1 {
+		t.Fatalf("a rules-4 checkpoint names state %q (%v): %v", root, err, cp4.Extensions)
+	}
+	var leaf bridge.StateLeaf
+	var last error
+	for i := 0; i < 200; i++ {
+		if last = client.Call(ctx, fmt.Sprintf("/state?key=members/founder&size=%d", cp4.Size), nil,
+			&leaf); last == nil {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if last != nil || leaf.Root != root || leaf.Size != cp4.Size || !leaf.Found || leaf.Verify() != nil {
+		t.Fatalf("the bridge's leaf at the checkpoint's size: %+v %v", leaf, last)
+	}
 }
