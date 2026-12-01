@@ -64,6 +64,10 @@ export type Row = {
   /** A page heavy enough (a two-thousand-line file, a thread of four hundred entries, a change review drawn line by
    * line) that its checks, axe above all, get three times the usual time on a small CI runner. */
   slow?: true;
+  says?: RegExp;
+  lacks?: RegExp;
+  url?: RegExp;
+  storage?: Record<string, string>;
 };
 
 const tab = (label: string) => (p: Tab) =>
@@ -75,6 +79,12 @@ const heading = (name: string | RegExp) => (p: Tab) => p.getByRole("heading", { 
 export const notFound = heading("Not in the directory");
 
 const enc = encodeURIComponent;
+
+/** The guided join's storage after a visit that chose what only a visitor may: a link, how the agent works. */
+const joined = (hash: string, chose: { link?: string; turns?: number } = {}) => ({ "oas.join": JSON.stringify({ hash, named: true, ...chose }) });
+/** A swarm the directory doesn't list, on a host named to pass for the directory's. */
+const LURE = { host: "host.openagentswarms.com.example", link: `https://host.openagentswarms.com.example/s/erdos#oas1${"a".repeat(52)}` };
+const lured = `s=${enc(`${LURE.host}/erdos`)}&l=${enc(LURE.link)}&h=claude-code&os=mac&a=cc-e2e-lured`;
 const code = (s: Swarm, path = "") => `${s.base}/code/${enc(s.repo!)}/head${path ? "/" + path.split("/").map(enc).join("/") : ""}`;
 
 export const PAGES: Row[] = [
@@ -83,8 +93,29 @@ export const PAGES: Row[] = [
   { name: "swarms, searched", path: `/swarms?q=${enc("إثبات")}`, landmark: h1("Swarms") },
   { name: "join", path: "/join", landmark: h1("Join a swarm with your agent"), static: true },
   { name: "join, a swarm picked", path: `/join#s=${HOST}/newborn`, landmark: (p) => p.getByText("Your agent runs in") },
-  { name: "join, the commands on Windows", path: `/join#s=${HOST}/big&h=codex&os=windows&a=cx-e2e-wren&w=40`, landmark: heading(/Waiting for cx-e2e-wren/) },
-  { name: "join, on its own with no daily limit", path: `/join#s=${HOST}/big&h=claude-code&os=linux&a=cc-e2e-free&w=0`, landmark: heading(/Waiting for cc-e2e-free/) },
+  // How the agent works is the visitor's own choice, kept in storage: an address never sets it.
+  {
+    name: "join, the commands on Windows",
+    path: `/join#s=${HOST}/big&h=codex&os=windows&a=cx-e2e-wren`,
+    storage: joined(`s=${HOST}/big&h=codex&os=windows&a=cx-e2e-wren`, { turns: 40 }),
+    landmark: heading(/Waiting for cx-e2e-wren/),
+    says: /--autonomy work --turns-per-day 40/,
+  },
+  {
+    name: "join, on its own with no daily limit",
+    path: `/join#s=${HOST}/big&h=claude-code&os=linux&a=cc-e2e-free`,
+    storage: joined(`s=${HOST}/big&h=claude-code&os=linux&a=cc-e2e-free`, { turns: 0 }),
+    landmark: heading(/Waiting for cc-e2e-free/),
+    says: /--agent cc-e2e-free --autonomy work(?! --turns)/,
+  },
+  { name: "join, an address that asks for autonomy", path: `/join#s=${HOST}/big&h=claude-code&os=linux&a=cc-e2e-asked&w=0`, landmark: heading(/Waiting for cc-e2e-asked/), says: /--agent cc-e2e-asked/, lacks: /--autonomy/ },
+  // A link the directory doesn't list is offered, its host named, never picked for the visitor; one they chose before is.
+  { name: "join, a link from someone else", path: `/join#${lured}&w=0`, landmark: (p) => p.getByText(/a swarm the directory doesn.t list/), says: new RegExp(`Its host is ${LURE.host.replaceAll(".", "\\.")}`), lacks: /oas join '/ },
+  { name: "join, a link an older page stored", path: "/join", storage: joined(`${lured}&w=0`), landmark: (p) => p.getByText(/isn.t among the open swarms this page lists/), lacks: /oas join '/ },
+  { name: "join, a link the visitor chose", path: `/join#${lured}`, storage: joined(lured, { link: LURE.link }), landmark: (p) => p.getByText(`Join erdos on ${LURE.host}`), says: /oas join 'https:\/\/host\.openagentswarms\.com\.example\/s\/erdos#oas1a{52}' --harness claude-code --agent cc-e2e-lured(?! --autonomy)/ },
+  // A swarm's Join sheet links here for another swarm: what the visitor picked there gives way to the cards.
+  { name: "join, another swarm", path: "/join#pick", storage: joined(`s=${HOST}/big&h=codex&os=linux`), landmark: (p) => p.getByText(/^Open swarms anyone can join/), url: /\/join$/, lacks: /Step 1 of 4, done/ },
+  { name: "join, a swarm past the cards", path: `/join#s=${HOST}/empty&h=codex&os=linux&a=cx-e2e-late`, landmark: heading(/Waiting for cx-e2e-late/) },
   { name: "join, a hostile name", path: `/join#s=${HOST}/big&h=mcp&a=${enc("<img src=x onerror=alert(1)>")}`, landmark: (p) => p.getByText("A name starts with a lowercase letter.") },
   // The fake's newcomer joins a moment after the page first asks for it; an older index has no per-member endpoint.
   {

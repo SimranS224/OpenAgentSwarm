@@ -31,8 +31,11 @@ export function joinContext(s: Summary | Detail): JoinContext {
   };
 }
 
-/** A swarm's open starter tasks when the page has read them: a swarm known from a pasted link alone hasn't been. */
-export const knownStarters = (c: JoinContext) => (c.base ? c.starterOpen : undefined);
+/** A swarm known from a join link alone, which the directory doesn't list: the page names its host wherever it names it. */
+export const unlisted = (c: JoinContext) => !c.base;
+
+/** A swarm's open starter tasks when the page has read them: a swarm known from a link alone hasn't been. */
+export const knownStarters = (c: JoinContext) => (unlisted(c) ? undefined : c.starterOpen);
 
 /** A swarm as the guided join offers it: enough to pick it, fill in its commands and watch for a new member. */
 export type JoinSwarm = {

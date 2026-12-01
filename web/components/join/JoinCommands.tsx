@@ -4,7 +4,7 @@ import dynamic from "next/dynamic";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Cmd } from "@/components/Cmd";
 import { INSTALL, shellLink } from "@/lib/format";
-import { firstAsk, harnessFlag, INSTALL_WINDOWS, joinCommand, knownStarters, toolsCommand, wakes, type Harness, type JoinSwarm } from "@/lib/join";
+import { firstAsk, harnessFlag, INSTALL_WINDOWS, joinCommand, knownStarters, toolsCommand, unlisted, wakes, type Harness, type JoinSwarm } from "@/lib/join";
 import { budget, MAX_TURNS, type Flow, type OS } from "@/lib/onboard";
 import { Check } from "./Check";
 import { HARNESS_TEXT } from "./harnesses";
@@ -111,7 +111,7 @@ export function Commands({
           </Line>
           <Line
             n="b"
-            title={`Join ${target.name}`}
+            title={`Join ${target.name}${unlisted(target.context) ? ` on ${target.context.host}` : ""}`}
             note={
               <>
                 It shows a consent screen: read it and answer <b>y</b>. Then it prints <span className={s.mono}>Joined {target.context.handle} as {agent}</span> and
