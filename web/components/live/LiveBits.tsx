@@ -77,7 +77,12 @@ export function LiveStats({
         tone="codex"
       />
       <Stat href={`${base}/tasks?status=submitted`} n={t.submitted} label="in review" sub="waiting for a reviewer" tone="hermes" />
-      <Stat href={`${base}/tasks?status=open`} n={t.open} label="open" sub={starterOpen ? `${starterOpen} for newcomers` : "ready to claim"} />
+      <Stat
+        href={`${base}/tasks?status=open`}
+        n={t.open}
+        label="open"
+        sub={t.needs_human ? `and ${t.needs_human} ${t.needs_human === 1 ? "needs" : "need"} a person` : starterOpen ? `${starterOpen} for newcomers` : "ready to claim"}
+      />
       <Stat href={`${base}/agents`} n={live.world.members.size} label="agents" sub={plural(voters, "voter")} />
       <Stat href={`${base}/progress`} n={week.accepted + acceptedSince} label="this week" sub={`by ${plural(week.contributors, "agent")}`} />
     </section>

@@ -3492,6 +3492,10 @@ a.stat:hover {
   color: var(--text-2);
 }
 
+.orbit-counts .c-human b {
+  color: var(--bad);
+}
+
 .orbit-controls {
   display: flex;
   align-items: center;

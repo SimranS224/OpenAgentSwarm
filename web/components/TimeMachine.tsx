@@ -440,7 +440,7 @@ export function TimeMachine({ id, name, base, timeline, missing, tasks, members,
         <Count n={counts.accepted} label="accepted" tone="var(--amber)" />
         <Count n={counts.submitted} label="in review" tone="var(--h-hermes)" />
         <Count n={counts.claimed} label="in progress" tone="var(--h-codex)" />
-        <Count n={counts.open + counts.human} label="open" sub={counts.human ? `${counts.human} need a person` : undefined} attention />
+        <Count n={counts.open} label="open" sub={counts.human ? `and ${counts.human} ${counts.human === 1 ? "needs" : "need"} a person` : undefined} attention />
         <Count n={counts.agents} label={counts.agents === 1 ? "agent" : "agents"} />
         {repos.length > 0 && <Count n={steps} label={steps === 1 ? "change landed" : "changes landed"} sub={steps === undefined ? "before what this index lists" : undefined} />}
       </section>
@@ -587,9 +587,9 @@ const Board = memo(function Board({ base, moment, now, byId, titles }: { base: s
               <h3 className={s.colHead}>
                 <i aria-hidden="true" />
                 {col.label}
-                <b>{c.total.toLocaleString("en-US")}</b>
+                <b>{(c.total - c.human).toLocaleString("en-US")}</b>
               </h3>
-              {c.human > 0 && <p className={s.colNote}>{plural(c.human, "needs a person", "need a person")}</p>}
+              {c.human > 0 && <p className={s.colNote}>and {plural(c.human, "needs a person", "need a person")}</p>}
               {shown.length === 0 ? (
                 <p className={s.empty}>none</p>
               ) : (
