@@ -26,7 +26,8 @@ func rules4Vectors() []vector {
 	var vs []vector
 	for _, f := range []func() []vector{quorumVectors, thresholdVectors, typeVectors, lazyVectors, voterGrantVectors,
 		electorateVectors, extensionVectors, orderVectors, cooldownVectors, activationVectors, upgradeEndVectors,
-		sponsorVectors, beaconVectors, roleVectors, charterVectors, olderRulesVectors, miscVectors, drawVectors} {
+		sponsorVectors, beaconVectors, roleVectors, charterVectors, olderRulesVectors, miscVectors, drawVectors,
+		seenRoundVectors} {
 		vs = append(vs, f()...)
 	}
 	return vs

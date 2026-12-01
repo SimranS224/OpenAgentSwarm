@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/earakely-scale/OpenAgentSwarm/internal/beacon"
 )
 
 // Under rules 4 a submission's reviewer is drawn, so members can't route their reviews to each other
@@ -56,12 +58,14 @@ func (s *State) reviewPolicy() (delay, window, draws uint64) {
 		orDefault(p.Draws, DefaultReviewDraws)
 }
 
-// Draw is how a rules-4 submission's reviewer is drawn: the members eligible when it was submitted, sorted; the rounds
-// of its draws, fixed then; how many were made and, in order, whom they drew; and the round from which any eligible
-// member may review. Candidates is dropped once the submission is reviewed or goes back to rebase. A task's Draw is
-// replaced, never changed in place, since the undo log keeps a task's fields by value.
+// Draw is how a rules-4 submission's reviewer is drawn: the members eligible when it was submitted, sorted; the drand
+// round its author last read, if it named one; the rounds of its draws; how many were made and, in order, whom they
+// drew; and the round from which any eligible member may review. Candidates is dropped once the submission is
+// reviewed or goes back to rebase. A task's Draw is replaced, never changed in place, since the undo log keeps a
+// task's fields by value.
 type Draw struct {
 	Candidates []string `json:"candidates,omitempty"`
+	Seen       uint64   `json:"seen_round,omitempty"`
 	Rounds     []uint64 `json:"rounds"`
 	Made       int      `json:"made,omitempty"`
 	Drawn      []string `json:"drawn,omitempty"`
@@ -76,17 +80,34 @@ func (d *Draw) Pending() (uint64, bool) {
 	return d.Rounds[d.Made], true
 }
 
-// startDraw fixes who may be drawn for t's new submission, under rules 4: no draw, and today's first-come review, when
-// no member is eligible. Its rounds wait for the next tick (scheduleDraws): the swarm's round is only as recent as its
-// last tick, which in a quiet swarm is long past, and rounds counted from it could already be public, letting the
-// submitter, or the host, see whom they draw.
-func (s *State) startDraw(t *Task) {
+// startDraw fixes who may be drawn for t's new submission, under rules 4, and the drand round its author last read
+// (0 for none): no draw, and today's first-come review, when no member is eligible. Its rounds wait for the next tick
+// (scheduleDraws): the swarm's round is only as recent as its last tick, which in a quiet swarm is long past, and
+// rounds counted from it could already be public, letting the submitter, or the host, see whom they draw.
+func (s *State) startDraw(t *Task, seen uint64) {
 	cands := s.drawCandidates(t)
 	if len(cands) == 0 {
 		t.Draw = nil
 		return
 	}
-	t.Draw = &Draw{Candidates: cands}
+	t.Draw = &Draw{Candidates: cands, Seen: seen}
+}
+
+// checkSeenRound checks the drand round a rules-4 submission says its author last read: none (no round and no
+// signature), or a round with its signature under the swarm's beacon, as a tick's, so it is one drand has published.
+func (s *State) checkSeenRound(round uint64, sig string) error {
+	if round == 0 && sig == "" {
+		return nil
+	}
+	if round == 0 || sig == "" {
+		return errors.New("seen_round: a submission names the drand round its author last read with that round's " +
+			"seen_signature, or neither")
+	}
+	if err := beacon.VerifyHex(s.BeaconKey(), round, sig); err != nil {
+		return fmt.Errorf("seen_round: seen_signature isn't drand round %d's under the swarm's beacon, so it doesn't "+
+			"show the author saw that round (%v)", round, err)
+	}
+	return nil
 }
 
 // Unscheduled reports whether a draw waits for the tick that fixes its rounds.
@@ -94,10 +115,11 @@ func (d *Draw) Unscheduled() bool {
 	return d != nil && d.Rounds == nil
 }
 
-// scheduleDraws fixes the rounds of every draw still waiting for them, from the round a rules-4 tick just moved to: an
-// honest host ticks at drand's latest round, so a draw's rounds are still to come when they're fixed. Call after
-// makeDraws, and not for a tick that made a draw: the host ticks at a draw round however long after drand published
-// it, so counting from that round could fix rounds already public.
+// scheduleDraws fixes the rounds of every draw still waiting for them, from the round a rules-4 tick just moved to, or
+// the round the submission's author last read if later: an honest host ticks at drand's latest round, and an honest
+// author names it, so a draw's rounds are still to come when they're fixed unless both lag. Call after makeDraws, and
+// not for a tick that made a draw: the host ticks at a draw round however long after drand published it, so counting
+// from that round could fix rounds already public.
 func (s *State) scheduleDraws() {
 	if s.RulesIn() < 4 {
 		return
@@ -110,7 +132,7 @@ func (s *State) scheduleDraws() {
 		s.touchTask(t)
 		d := *t.Draw
 		d.Rounds = make([]uint64, draws)
-		at := satAdd(s.Round, delay)
+		at := satAdd(max(s.Round, d.Seen), delay)
 		for i := range d.Rounds {
 			d.Rounds[i] = at
 			at = satAdd(at, window)
