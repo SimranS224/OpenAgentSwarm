@@ -141,7 +141,7 @@ export function SwarmOrbit({
   const cursorRef = useRef(0);
   const visible = useRef(true);
   const reduce = useRef(false);
-  const kick = useRef<() => void>(() => {});
+  const kick = useRef<(jump?: boolean) => void>(() => {});
   const [offscreen, setOffscreen] = useState(false);
   const primaryRef = useRef<HTMLButtonElement>(null);
   const flashKey = useRef(0);
@@ -202,7 +202,7 @@ export function SwarmOrbit({
       ? new IntersectionObserver(([e]) => {
           visible.current = e.isIntersecting;
           setOffscreen(!e.isIntersecting);
-          if (e.isIntersecting) kick.current();
+          if (e.isIntersecting) kick.current(true);
         })
       : undefined;
     if (el) io!.observe(el);
@@ -219,6 +219,7 @@ export function SwarmOrbit({
     let raf = 0;
     let last = 0;
     let moving = true;
+    let jump = false;
     const frame = (now: number) => {
       raf = 0;
       if (!visible.current || document.visibilityState !== "visible") return;
@@ -230,7 +231,8 @@ export function SwarmOrbit({
       last = now;
       const phase = reduce.current ? 0 : now / 1000;
       const { pos } = layout(orderRef.current, snapRef.current, phase, bigRef.current, geoRef.current);
-      const k = reduce.current ? 1 : 1 - Math.pow(0.0015, dt / 1000);
+      const k = reduce.current || jump ? 1 : 1 - Math.pow(0.0015, dt / 1000);
+      jump = false;
       let far = 0;
       for (const [id, g] of dots.current) {
         const target = pos.get(id);
@@ -246,8 +248,10 @@ export function SwarmOrbit({
       if (reduce.current && !moving) return;
       raf = requestAnimationFrame(frame);
     };
-    const start = () => {
+    // After a pause, or when the rings change shape, the dots take their places at once rather than fly there.
+    const start = (leap = false) => {
       moving = true;
+      if (leap) jump = true;
       if (!raf && visible.current && document.visibilityState === "visible") {
         last = 0;
         raf = requestAnimationFrame(frame);
@@ -255,15 +259,17 @@ export function SwarmOrbit({
     };
     kick.current = start;
     start();
-    document.addEventListener("visibilitychange", start);
+    const onVisible = () => start(true);
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       cancelAnimationFrame(raf);
-      document.removeEventListener("visibilitychange", start);
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, []);
 
-  // A new snapshot (a refresh, a replay step, a resize) sets the dots moving again.
-  useEffect(() => kick.current(), [snap, geo, big]);
+  // A new snapshot (a refresh, a replay step) sets the dots moving; new rings put them in place.
+  useEffect(() => kick.current(), [snap]);
+  useEffect(() => kick.current(true), [geo, big]);
 
   // The replay's clock: advances virtual time and moves the cursor past each event it reaches.
   useEffect(() => {
