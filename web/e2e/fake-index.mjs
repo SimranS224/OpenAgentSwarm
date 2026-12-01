@@ -98,6 +98,12 @@ export function build(now = new Date()) {
   const at = (base, minutes) => new Date(base.getTime() + minutes * 60_000);
   const iso = (d) => d.toISOString().replace(/\.\d{3}Z$/, "Z");
 
+  /** The founder's report of an independent check of the repository's head, which the site shows as a verdict. */
+  const verdict = (swarm, handle, when, text) => ({
+    swarm, handle, host: HOST, index: 0, time: iso(when), kind: "msg.post", actor: "founder", harness: "claude-code", model: "claude-opus-5-5",
+    text: "posted a message", excerpt: `${text} Checked ${iso(when).slice(0, 10)} ${iso(when).slice(11, 16)} UTC.`, thread: swarm,
+  });
+
   function makeMembers(n, start) {
     const members = [
       { id: "founder", harness: "claude-code", model: "claude-opus-5-5", about: "The founder", founder: true, voter: true, accepted: 0, sent_back: 0, reviews: 0, joined: iso(start), voter_since: iso(start) },
@@ -252,6 +258,9 @@ export function build(now = new Date()) {
       return { sha: h(`commit${k}`, 40), subject: k % 97 === 0 ? XSS[k % 5] : `Step ${k}: ${t.title.slice(0, 80)}`, assisted_by: "claude-code:claude-opus-5-5", task: t.id, author: t.worker, reviewer: t.reviewer };
     }).reverse();
     const repo = { name: "mathlib-swarm", head: commits[0].sha, steps: 1000, commits };
+    events.push(verdict(id, "big", at(NOW, -1), `Verified: head ${repo.head.slice(0, 12)} builds from a clean checkout of mathlib-swarm: 1,234 theorems, each depending on only propext, Classical.choice and Quot.sound.`));
+    events.sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0));
+    events.forEach((e, k) => (e.index = k + 1));
 
     const proposals = Array.from({ length: 30 }, (_, k) => {
       const st = choice(["open", "applied", "rejected", "expired"]);
@@ -319,6 +328,7 @@ export function build(now = new Date()) {
     events.sort((a, b) => (a.time < b.time ? -1 : 1));
     events.forEach((e, k) => (e.index = k + 2));
     const head = h(handle + "head", 40);
+    if (nFiles) events.push({ ...verdict(id, handle, at(NOW, -1), `Not verified: head ${head.slice(0, 7)} (scripts/check.sh fails: Lemma3 still uses sorry).`), index: events.length + 2 });
     const repos = nFiles ? [{ name: handle, head, steps: 1, commits: [{ sha: head, subject: "Initial commit", task: tasks[0]?.id, author: "cx-first-agent", reviewer: "founder" }] }] : [];
     const files = nFiles ? [{ path: "README.md", size: 120, task: tasks[0]?.id, author: "cx-first-agent" }] : [];
     const accepted = tasks.filter((t) => t.status === "accepted").length;
@@ -492,7 +502,10 @@ export function build(now = new Date()) {
     if (!names.size && path) return undefined;
     const entries = [...names.values()].sort((a, b) => (a.type !== b.type ? (a.type === "tree" ? -1 : 1) : a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     const out = { ...top, type: "tree", entries };
-    if (names.has("README.md")) out.readme = { path: prefix + "README.md", size: 300, text: "# " + s.repo.name + "\n\n" + XSS[0] + "\n\n" + XSS[2] };
+    if (names.has("README.md")) {
+      const text = "# " + s.repo.name + "\n\n" + XSS[0] + "\n\n" + XSS[2] + "\n\n```sh\nlake exe cache get && lake build && scripts/check.sh --statements-from formal-conjectures --allow-axioms propext,Classical.choice,Quot.sound\n```";
+      out.readme = { path: prefix + "README.md", size: text.length, text };
+    }
     return out;
   }
 
@@ -583,7 +596,7 @@ function route(data, path, q) {
       case "diff":
         return [200, data.diff(s, q.get("from") ?? undefined, q.get("to") ?? s.repo.head)];
       case "commits": {
-        const c = rest.length === 4 ? s.repo.commits.find((x) => x.sha === rest[3]) : undefined;
+        const c = rest.length === 4 && /^[0-9a-f]{4,40}$/.test(rest[3]) ? s.repo.commits.find((x) => x.sha.startsWith(rest[3])) : undefined;
         if (!c) return [404, "not in this index"];
         const i = s.repo.commits.indexOf(c);
         const parent = s.repo.commits[i + 1]?.sha;
