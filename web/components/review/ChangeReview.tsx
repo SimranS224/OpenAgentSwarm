@@ -290,6 +290,17 @@ export function ChangeReview({ initial, source, ranges = [], defaultLabel, brows
   const [treeSheet, setTreeSheet] = useState(false);
   const [railSheet, setRailSheet] = useState(false);
   const [help, setHelp] = useState(false);
+  const keys = useRef<HTMLDivElement>(null);
+  const keysButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!help) return;
+    const off = (e: MouseEvent) => {
+      const t = e.target as Node;
+      if (!keys.current?.contains(t) && !keysButton.current?.contains(t)) setHelp(false);
+    };
+    document.addEventListener("click", off);
+    return () => document.removeEventListener("click", off);
+  }, [help]);
 
   const pick = useCallback((f: ReviewFile) => {
     setTreeSheet(false);
@@ -486,11 +497,11 @@ export function ChangeReview({ initial, source, ranges = [], defaultLabel, brows
               <input type="checkbox" checked={view.wrap} onChange={(e) => setOne("wrap", e.target.checked)} /> Wrap
             </label>
           )}
-          <button type="button" className={`${s.tool} ${s.keysTool}`} aria-expanded={help} aria-controls={`${uid}-keys`} onClick={() => setHelp((h) => !h)}>
+          <button ref={keysButton} type="button" className={`${s.tool} ${s.keysTool}`} aria-expanded={help} aria-controls={`${uid}-keys`} onClick={() => setHelp((h) => !h)}>
             Keys
           </button>
         </div>
-        <div id={`${uid}-keys`} className={s.keys} hidden={!help}>
+        <div ref={keys} id={`${uid}-keys`} className={s.keys} hidden={!help}>
           <p className={s.keysHead}>Keyboard</p>
           <dl>
             <dt>

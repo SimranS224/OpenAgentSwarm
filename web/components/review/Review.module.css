@@ -427,6 +427,7 @@
 }
 
 .path:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--amber) 55%, transparent);
   outline-offset: 3px;
 }
 
@@ -531,6 +532,8 @@
 
 .note a {
   color: var(--amber-2);
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 .stub {
@@ -641,14 +644,19 @@ td.del .mk {
   color: var(--bad);
 }
 
+/* A changed word takes the text's own colour: a theme's greys and reds don't hold their contrast on the mark. */
+.hlAdd,
+.hlDel {
+  border-radius: 3px;
+  color: var(--text) !important;
+}
+
 .hlAdd {
   background: color-mix(in srgb, var(--ok) 34%, transparent);
-  border-radius: 3px;
 }
 
 .hlDel {
   background: color-mix(in srgb, var(--bad) 34%, transparent);
-  border-radius: 3px;
 }
 
 td.none {

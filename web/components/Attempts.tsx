@@ -209,7 +209,11 @@ export async function Attempts({ d, task, attempts, ctx, now }: { d: Detail; tas
               {told && <li>{told}</li>}
               {since && (
                 <li>
-                  {plural(since.files.length, "file")} differ, <span className="add">+{sum(since, "added")}</span> <span className="del">−{sum(since, "removed")}</span>{" "}
+                  {plural(since.files.length, "file")} differ, <span className="add">+{sum(since, "added")}</span> <span className="del">−{sum(since, "removed")}</span>
+                </li>
+              )}
+              {since && (
+                <li>
                   <IntentLink href={`${review}${range(prev.head, a.head!)}`} className={s.more}>
                     compare them in the review →
                   </IntentLink>

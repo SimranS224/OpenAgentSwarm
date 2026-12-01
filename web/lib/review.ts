@@ -4,7 +4,7 @@ import type { FileLines, Hunk, ReviewChange, ReviewFile } from "./reviewTypes";
 import type { Diff } from "./types";
 
 /** Characters of a change's lines a page carries; the browser reads the rest of a longer change when it needs it. */
-const INLINE_CHARS = 160_000;
+const INLINE_CHARS = 48_000;
 /** Characters coloured per change in all, and per side of a file; past them, lines show plain. */
 const COLOUR_CHARS = 400_000;
 const COLOUR_SIDE = 120_000;

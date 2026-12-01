@@ -177,7 +177,10 @@ export function rowsOf({
   };
   hunks.forEach((h, k) => {
     gap(k);
-    if (shown < cap) rows.push({ t: "hunk", k, h });
+    const g = gs[k];
+    const o = opened.get(k);
+    const joined = !!file && !!g?.count && !!o && o.top + o.bottom >= g.count;
+    if (shown < cap && !joined) rows.push({ t: "hunk", k, h });
     put(hunkLines(h));
   });
   gap(hunks.length);

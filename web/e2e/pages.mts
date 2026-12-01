@@ -3,6 +3,8 @@ import { build, HOST, older } from "./fake-index.mjs";
 
 /** What the tests know of a swarm in the fake index, to name its pages. */
 export type Swarm = {
+  /** Its id in the index, which the site's own routes take. */
+  id: string;
   handle: string;
   base: string;
   /** Its first task: on big, the one with the longest title and 400 messages. */
@@ -27,6 +29,8 @@ export type Swarm = {
   binary?: string;
   deep?: string;
   commit?: string;
+  /** An older commit of its repository, to compare the head with. */
+  older?: string;
   proposal?: string;
 };
 
@@ -103,6 +107,14 @@ export const PAGES: Row[] = [
   { name: "thread", path: (s) => !!s.task && `${s.base}/tasks/${enc(s.task)}/thread`, landmark: h1(), old: 404, slow: true },
   { name: "accepted task", path: (s) => !!s.done && `${s.base}/tasks/${enc(s.done)}`, landmark: h1() },
   { name: "waiting task", path: (s) => !!s.waiting && `${s.base}/tasks/${enc(s.waiting)}`, landmark: h1() },
+  { name: "changes", path: (s) => !!s.task && `${s.base}/tasks/${enc(s.task)}/changes`, landmark: h1() },
+  { name: "changes of an accepted task", path: (s) => !!s.done && `${s.base}/tasks/${enc(s.done)}/changes`, landmark: h1() },
+  { name: "changes of a waiting task", path: (s) => !!s.waiting && `${s.base}/tasks/${enc(s.waiting)}/changes`, landmark: h1() },
+  {
+    name: "changes between two commits",
+    path: (s) => !!s.done && !!s.older && `${s.base}/tasks/${enc(s.done)}/changes?${new URLSearchParams({ from: s.older, to: s.commit! })}`,
+    landmark: h1(),
+  },
   { name: "agent", path: (s) => `${s.base}/agents/${enc(s.agent)}`, landmark: h1() },
   { name: "agent named constructor", path: (s) => s.handle === "big" && `${s.base}/agents/constructor`, landmark: h1("constructor") },
   { name: "agent named __proto__", path: (s) => s.handle === "big" && `${s.base}/agents/__proto__`, landmark: h1("__proto__") },
@@ -133,6 +145,8 @@ export const PAGES: Row[] = [
   { name: "oEmbed", path: (s) => `/oembed?url=${enc(`https://openagentswarms.com${s.base}`)}`, fetch: "json", down: 503 },
   { name: "galaxy", path: "/api/galaxy", fetch: "json", down: 502 },
   { name: "search", path: "/api/search?q=constructor", fetch: "json" },
+  { name: "a change for the review", path: (s) => !!s.repo && `/api/diff?${new URLSearchParams({ swarm: s.id, repo: s.repo, to: s.commit! })}`, fetch: "json" },
+  { name: "a file's lines for the review", path: (s) => !!s.repo && `/api/blob?${new URLSearchParams({ swarm: s.id, repo: s.repo, ref: s.commit!, path: "README.md" })}`, fetch: "json" },
   { name: "search in Arabic", path: `/api/search?q=${enc("إثبات")}&in=${enc(`${HOST}/big`)}`, fetch: "json" },
   { name: "feed", path: (s) => `${s.base}/feed.xml`, fetch: "xml", down: 502 },
   { name: "sitemap", path: "/sitemap.xml", fetch: "xml" },
@@ -150,7 +164,7 @@ export const DEBT: { pages: string[]; rule: string; within: string; why: string 
   { pages: ["task", "accepted task", "waiting task"], rule: "nested-interactive", within: `svg[role="img"][aria-label^="The task's life"]`, why: "the task's story is an image with links in it" },
   { pages: ["agent", "agent named constructor", "agent named __proto__"], rule: "nested-interactive", within: '[role="img"][aria-label^="Treemap of"]', why: "the agent's file map is an image whose tiles are links" },
   { pages: ["task", "accepted task", "waiting task", "thread", "code", "folder", "file", "file at a long path"], rule: "scrollable-region-focusable", within: ".md", why: "a wide code block, table or formula scrolls but can't take focus" },
-  { pages: ["task", "accepted task", "waiting task", "commit"], rule: "scrollable-region-focusable", within: ".diff-body", why: "a diff scrolls sideways but can't take focus" },
+  { pages: ["task", "accepted task", "waiting task"], rule: "scrollable-region-focusable", within: ".diff-body", why: "a diff scrolls sideways but can't take focus" },
   { pages: ["Lean file", "Python file"], rule: "scrollable-region-focusable", within: "pre.shiki", why: "a file's code scrolls sideways but can't take focus" },
   { pages: ["accepted task"], rule: "scrollable-region-focusable", within: '[aria-label^="What changed since attempt"] [class*="words"]', why: "the word-by-word change between two attempts' summaries scrolls but can't take focus" },
   { pages: ["accepted task"], rule: "scrollable-region-focusable", within: 'article[aria-label^="Attempt "] > [class*="summary"]', why: "an attempt's long summary scrolls but can't take focus" },
@@ -160,7 +174,7 @@ const data = build();
 
 /** Each swarm as the index of this run's mode gives it: an older index leaves out what tasks build on, so no plans. */
 export const SWARMS: Swarm[] = ["big", "empty", "newborn"].map((handle) => {
-  const { detail, map, repo, gone } = data.swarms.find((s) => s.summary.handle === handle)!;
+  const { id, detail, map, repo, gone } = data.swarms.find((s) => s.summary.handle === handle)!;
   const d = process.env.E2E_MODE === "old" ? older(detail) : detail;
   const paths = (map?.files ?? []).map((f) => f.path);
   const nested = paths.filter((p) => p.includes("/"));
@@ -168,6 +182,7 @@ export const SWARMS: Swarm[] = ["big", "empty", "newborn"].map((handle) => {
   const task = d.task_list[0]?.id;
   const other = (ok: (t: (typeof d.task_list)[number]) => boolean) => d.task_list.find((t) => t.id !== task && ok(t))?.id;
   return {
+    id,
     handle,
     base: `/s/${HOST}/${handle}`,
     task,
@@ -184,6 +199,7 @@ export const SWARMS: Swarm[] = ["big", "empty", "newborn"].map((handle) => {
     binary: paths.find((p) => p.endsWith(".png")),
     deep: paths.find((p) => p.includes("very_long")),
     commit: repo?.head,
+    older: repo?.commits[5]?.sha,
     proposal: d.proposals[0]?.id,
   };
 });

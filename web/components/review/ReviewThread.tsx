@@ -8,6 +8,7 @@ import type { Refs } from "@/lib/refs";
 import { taskPath } from "@/lib/swarm";
 import { clock, day, secondsBetween, span, type Attempt } from "@/lib/taskstory";
 import type { Detail, Post, TaskDetail } from "@/lib/types";
+import { changed, wordDiff } from "@/lib/worddiff";
 import { Clamp } from "./Clamp";
 import s from "./Thread.module.css";
 
@@ -27,6 +28,24 @@ export function verdictOf(task: TaskDetail, attempts: Attempt[]): { tone?: Tone;
   if (last?.outcome === "requeued") return { title: "Back to rebase" };
   if (last?.outcome === "withdrawn") return { title: "Withdrawn" };
   return { title: "Not reviewed" };
+}
+
+/** What an attempt did differently from the one before, in a few words: its base, and how much its summary changed. */
+function since(prev: Attempt, a: Attempt): string | undefined {
+  const parts: string[] = [];
+  if (prev.base && a.base) parts.push(prev.base === a.base ? "on the same base" : "on a newer base");
+  if (prev.head && a.head && prev.head === a.head) parts.push("the same commit");
+  const was = prev.post.summary?.trim();
+  const cur = a.post.summary?.trim();
+  if (was && cur) {
+    if (was === cur) parts.push("the same summary");
+    else {
+      const w = wordDiff(was, cur);
+      const share = w ? changed(w) : 1;
+      parts.push(share > 0.7 ? "a summary written anew" : `${Math.max(1, Math.round(share * 100))}% of its summary new`);
+    }
+  }
+  return parts.length ? `Since attempt ${prev.n}: ${parts.join(", ")}.` : undefined;
 }
 
 const when = (iso?: string) => {
@@ -122,6 +141,7 @@ export function ReviewThread({ d, task, attempts, links, ctx, now }: { d: Detail
                         </Clamp>
                       </div>
                     )}
+                    {i > 0 && since(attempts[i - 1], a) && <p className={s.since}>{since(attempts[i - 1], a)}</p>}
                     {a.head && (
                       <p className={s.refs}>
                         <span className="mono">{a.base ? a.base.slice(0, 7) : "nothing"}</span>

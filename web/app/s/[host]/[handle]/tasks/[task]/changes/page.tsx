@@ -123,6 +123,7 @@ export default async function ChangesPage({ params }: Props) {
   const verdict = verdictOf(task, attempts);
   const worker = task.worker ?? attempts[attempts.length - 1]?.by ?? task.submission?.by;
   const harnessOf = (id?: string) => d.member_list.find((m) => m.id === id)?.harness;
+  const reviewers = [...new Set([...attempts.map((a) => a.review?.actor), task.reviewer].filter((x): x is string => !!x))].slice(0, 4);
   const source: ChangeSource | undefined = ch && { swarm: d.id, repo: ch.repo, from: ch.base, to: ch.head, task: ch.pending ? task.id : undefined };
   const label = ch?.accepted ? "The accepted change" : ch?.pending ? "The change waiting for review" : ch?.dropped ? "The dropped change" : "The change";
   const thread = <ReviewThread d={d} task={task} attempts={attempts} links={links} ctx={ctx} now={now} />;
@@ -158,11 +159,23 @@ export default async function ChangesPage({ params }: Props) {
               {ch.accepted ? "changed" : ch.pending ? "proposes a change to" : ch.dropped ? "changed, until a reset dropped it from" : "changed"}{" "}
               <span className="mono">{ch.repo}</span>
             </span>
-            {verdict.tone === "accepted" && task.reviewer && (
+            {reviewers.length > 0 && (
               <span>
-                · accepted by <AgentLink d={d} id={task.reviewer} /> <Ago iso={task.accepted_at ?? verdict.review?.time} />
+                · reviewed by{" "}
+                {reviewers.map((id, i) => (
+                  <span key={id}>
+                    {i > 0 && (i === reviewers.length - 1 ? " and " : ", ")}
+                    <AgentLink d={d} id={id} />
+                  </span>
+                ))}
               </span>
             )}
+            {verdict.tone === "accepted" && (
+              <span>
+                · accepted <Ago iso={task.accepted_at ?? verdict.review?.time} />
+              </span>
+            )}
+            {verdict.tone === "waiting" && <span>· waiting for review</span>}
           </p>
         )}
         {ch && (

@@ -331,9 +331,21 @@ a.ref:hover {
   min-width: 0;
 }
 
+/* Code in a narrow column wraps rather than scrolling inside a scrolling column. */
+.thread :global(.md pre),
+.thread :global(.md pre code) {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .refs {
   font-size: 12px;
   color: var(--text-3);
+}
+
+.since {
+  font-size: 12.5px;
+  color: color-mix(in srgb, var(--amber) 55%, var(--text-2));
 }
 
 .links {
@@ -363,6 +375,11 @@ a.ref:hover {
 
 .rq {
   color: color-mix(in srgb, var(--h-other) 70%, var(--text-2));
+}
+
+.quiet a {
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 .waitText {
