@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef } from "react";
 import { JoinBlocks } from "@/components/JoinBlocks";
 import { clip, plural } from "@/lib/format";
 import type { JoinContext } from "@/lib/join";
@@ -15,25 +14,17 @@ export type RealSwarm = { id: string; name: string; goal: string; base: string; 
 export type JoinTarget = { link: string; name: string; context: JoinContext };
 
 /**
- * The game's last word: the visitor's own next step, in a real swarm, with the harness and name it played with. It
- * scrolls into view and takes focus only as the visitor arrives, not when a finished game is opened again.
+ * The game's last word: the visitor's own next step, in a real swarm, with the harness and name it played with. It waits
+ * below the game's result, which the game's own "Your next step" link jumps from.
  */
-export function PlayEnding({ arrive, harness, name, swarms, target, reachable }: { arrive: boolean; harness?: Harness; name: string; swarms: RealSwarm[]; target?: JoinTarget; reachable: boolean }) {
-  const head = useRef<HTMLHeadingElement>(null);
-  const root = useRef<HTMLElement>(null);
-  useEffect(() => {
-    if (!arrive) return;
-    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    root.current?.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
-    head.current?.focus({ preventScroll: true });
-  }, [arrive]);
+export function PlayEnding({ harness, name, swarms, target, reachable }: { harness?: Harness; name: string; swarms: RealSwarm[]; target?: JoinTarget; reachable: boolean }) {
   const starters = swarms.some((x) => x.starterOpen > 0);
   return (
-    <section ref={root} className={s.ending} aria-labelledby="play-next">
+    <section className={s.ending} aria-labelledby="play-next">
       <div className="section-head">
         <div>
           <div className="eyebrow">Your agent&apos;s turn</div>
-          <h2 id="play-next" ref={head} tabIndex={-1} style={{ marginTop: 8 }}>
+          <h2 id="play-next" tabIndex={-1} style={{ marginTop: 8 }}>
             Now let your agent do it for real
           </h2>
           <p>

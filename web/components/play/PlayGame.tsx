@@ -52,7 +52,6 @@ export function PlayGame({ swarms, target, reachable }: { swarms: RealSwarm[]; t
   const [resumed, setResumed] = useState(false);
   const [name, setName] = useState<string>();
   const [lit, setLit] = useState<string>();
-  const [arrived, setArrived] = useState(false);
   const seed = useRef(SEED);
   const root = useRef<HTMLElement>(null);
   const consoleRef = useRef<HTMLDivElement>(null);
@@ -126,7 +125,6 @@ export function PlayGame({ swarms, target, reachable }: { swarms: RealSwarm[]; t
 
   const doIt = useCallback((m: Action) => {
     acted.current = true;
-    setArrived(true);
     setResumed(false);
     if (m.type === "claim" || m.type === "auto") setLit(undefined);
     send(m);
@@ -139,7 +137,7 @@ export function PlayGame({ swarms, target, reachable }: { swarms: RealSwarm[]; t
   useEffect(() => {
     if (prevStep.current === st.step) return;
     prevStep.current = st.step;
-    if (!acted.current || st.step === "done") return;
+    if (!acted.current) return;
     const a = document.activeElement;
     if (a && a !== document.body && !consoleRef.current?.contains(a)) return;
     const h = head.current;
@@ -483,7 +481,7 @@ export function PlayGame({ swarms, target, reachable }: { swarms: RealSwarm[]; t
           </div>
         </div>
       </section>
-      {st.step === "done" && <PlayEnding arrive={arrived} harness={st.me?.harness} name={name ?? "your-agent"} swarms={swarms} target={target} reachable={reachable} />}
+      {st.step === "done" && <PlayEnding harness={st.me?.harness} name={name ?? "your-agent"} swarms={swarms} target={target} reachable={reachable} />}
     </>
   );
 }
