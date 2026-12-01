@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/earakely-scale/OpenAgentSwarm/internal/durable"
@@ -31,9 +32,16 @@ const (
 	keyAlarm    = "key"
 )
 
-// rotateHook runs between the steps of a rotation; a test returns an error from it to stop the bridge there, as a
-// crash would, and from then on, to keep it stopped.
-var rotateHook = func(step string) error { return nil }
+// stepHook, when a test sets it, runs between the steps of a rotation: an error from it stops the bridge there, as a
+// crash would, and from then on keeps it stopped.
+var stepHook atomic.Pointer[func(step string) error]
+
+func rotateHook(step string) error {
+	if f := stepHook.Load(); f != nil {
+		return (*f)(step)
+	}
+	return nil
+}
 
 func (b *Bridge) logf(format string, args ...any) {
 	if b.log != nil {

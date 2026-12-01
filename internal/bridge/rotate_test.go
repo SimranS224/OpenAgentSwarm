@@ -144,6 +144,10 @@ func onDisk(t *testing.T, dir string) (key, next ed25519.PrivateKey, rot *Rotati
 
 var errKilled = errors.New("killed")
 
+func setHook(f func(string) error) {
+	stepHook.Store(&f)
+}
+
 // finish runs b's keyLoop, as a started bridge does, until no rotation is recorded.
 func finish(t *testing.T, ctx context.Context, b *Bridge) {
 	t.Helper()
@@ -162,6 +166,7 @@ func finish(t *testing.T, ctx context.Context, b *Bridge) {
 // and the old key signs nothing the host takes. In "unseen" the host logs the rotation but the bridge never sees it
 // before it stops; on restart the host knows the member only by the new key, which the bridge reads with.
 func TestRotationSurvivesACrashAtEveryStep(t *testing.T) {
+	t.Cleanup(func() { stepHook.Store(nil) })
 	defer func(w time.Duration) { rotateWait = w }(rotateWait)
 	rotateWait = time.Second
 	for _, step := range []string{"generated", "stored", "recorded", "signed", "unseen", "applied", "switched",
@@ -172,23 +177,24 @@ func TestRotationSurvivesACrashAtEveryStep(t *testing.T) {
 			r := newRotateRig(t, true)
 			b := r.open()
 			old := b.key
-			killed := false
-			rotateHook = func(s string) error {
+			var killed atomic.Bool
+			setHook(func(s string) error {
 				if step == "unseen" && s == "signed" {
 					r.blind.Store(true)
 					return nil
 				}
-				killed = killed || s == step
-				if killed {
+				if s == step {
+					killed.Store(true)
+				}
+				if killed.Load() {
 					return errKilled
 				}
 				return nil
-			}
-			defer func() { rotateHook = func(string) error { return nil } }()
+			})
 			b.RotateKey(ctx)
 			_, _, rot := onDisk(t, r.dir)
 			crash(b)
-			rotateHook = func(string) error { return nil }
+			stepHook.Store(nil)
 			r.blind.Store(false)
 
 			r.refused.Store(0)
@@ -329,6 +335,7 @@ func TestKeyFileIsAHexSeed(t *testing.T) {
 // TestAPendingRotationFinishesWithoutARestart has oas rotate-key give up waiting while the host doesn't show the
 // rotation: the running bridge's keyLoop finishes it once the host does.
 func TestAPendingRotationFinishesWithoutARestart(t *testing.T) {
+	t.Cleanup(func() { stepHook.Store(nil) })
 	defer func(w time.Duration) { rotateWait = w }(rotateWait)
 	rotateWait = time.Second
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -336,17 +343,16 @@ func TestAPendingRotationFinishesWithoutARestart(t *testing.T) {
 	r := newRotateRig(t, true)
 	b := r.open()
 	defer b.Close()
-	lctx, stop := context.WithCancel(ctx)
-	done := make(chan struct{})
-	go func() { defer close(done); b.keyLoop(lctx) }()
-	defer func() { stop(); <-done }()
-	rotateHook = func(s string) error {
+	setHook(func(s string) error {
 		if s == "signed" {
 			r.blind.Store(true)
 		}
 		return nil
-	}
-	defer func() { rotateHook = func(string) error { return nil } }()
+	})
+	lctx, stop := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { defer close(done); b.keyLoop(lctx) }()
+	defer func() { stop(); <-done }()
 	res, err := b.RotateKey(ctx)
 	if err != nil || res.Done || res.Note == "" {
 		t.Fatalf("a rotation the host doesn't show yet: %+v %v", res, err)
