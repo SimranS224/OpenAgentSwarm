@@ -1,6 +1,6 @@
 """The state machine of rules 1 to 3 (docs/protocol.md, The state machine and Governance): each entry's verdict, the
 class of check that refused it, and the state whose JCS form hashes to the root. Written from the spec; where the spec
-left a rule open, the reference implementation decided it, and docs/conformance.md lists those places."""
+left a rule open, the reference implementation's behavior decided it, and the spec now says so."""
 
 import base64
 import hashlib

@@ -2,8 +2,8 @@
 
 `conformance/` holds test vectors for the wire format, the log and the state machine as JSON files that any language
 can read. The Go code writes them and is checked against them; `conformance/python/` is an independent checker that
-passes every wire and log vector from scratch. An implementation of OpenAgentSwarm in another language can run the
-same files.
+passes every wire and log vector from scratch and replays every state log through its own state machine. An
+implementation of OpenAgentSwarm in another language can run the same files.
 
 | Directory | What the vectors check | Written by |
 |---|---|---|
@@ -170,24 +170,26 @@ The classes name the checks `state.Apply` makes, in its order; the first that fa
 
 Then by kind. A `clock.tick` or `checkpoint.final` while a voted move waits for its `host.exit` is `moving`, and
 one that breaks the host's chain (`n` one more than the host's last, `prev` its id) is `host_chain`; any other
-refusal of those two, or of a `host.exit` or `member.join`, is `rule`. Any other kind is `moving` while a
-move waits, then `not_member` if it isn't from a current member with the key it names, then `author_chain` if it
-breaks its author's chain, and otherwise `rule`: its action's own rules refused it.
+refusal of those two (a `checkpoint.final` under rules 1 or 2 among them, even during a move), or of a `host.exit`,
+is `rule`. Any other kind, `member.join` included, is `moving` while a move waits; then any other refusal of a
+`member.join` is `rule`, and any other kind is `not_member` if it isn't from a current member with the key it names,
+then `author_chain` if it breaks its author's chain, and otherwise `rule`: its action's own rules refused it.
 
 ## The Python checker
 
 `conformance/python/check.py` needs Python 3.8 or newer and nothing else: its JSON canonicalization, base58, base32,
 Ed25519 (RFC 8032), JWS, RFC 6962 proof checks (RFC 9162's algorithms, not the recursion the Go code uses), signed
-notes, checkpoints and cosignatures are its own, on the standard library's JSON parser, SHA-256 and SHA-512. It takes
-about 20 seconds, most of it Ed25519 in pure Python.
+notes, checkpoints, cosignatures and the state machine are its own, on the standard library's JSON parser, SHA-256 and
+SHA-512. It takes about 20 seconds, most of it Ed25519 in pure Python.
 
 ```sh
 python3 conformance/python/check.py conformance
 ```
 
 It prints a line per file and a line per vector it disagrees with, and exits non-zero on any. It checks every wire
-and log vector. It does not implement the state machine, so it computes no state roots and decides no verdict the
-rules decide; for each state log it checks what needs only signatures and chains:
+and log vector, and replays every state log twice.
+
+First through a model of the chains alone, which checks what needs only signatures and chains:
 
 - each entry is canonical JSON and its id is its SHA-256; its `kind` is its action's;
 - the swarm id is the genesis's, and the file's;
@@ -202,8 +204,11 @@ rules decide; for each state log it checks what needs only signatures and chains
 - the final state hashes to the last root, is canonical, names the swarm, counts the entries the rules counted, and
   holds the chain it tracked for every member and the host.
 
-On `author-chain.json`, where the chains decide everything, it predicts every verdict and class. For each state log it
-prints how many outcomes the chains predicted, how many applied entries had their chain checked, and how many
-refusals it left to the rules.
+Then through its own state machine for rules 1 to 3 (`oascheck/state.py`), written from [protocol.md](protocol.md):
+every entry's verdict, class and root, and the final state byte for byte, must be the vector's. A log that diverges
+is reported at its first divergence, after which the states differ, and the other logs are still checked. It replays
+`author-chain.json`'s logs the same way, where the chains also predict every verdict and class. For each state log
+it prints how many outcomes the chains predicted, how many applied entries had their chain checked, how many
+refusals they left to the rules, and how many entries the state machine matched.
 
 CI runs the Go tests that keep the files current and replay them, then the checker, on Linux and macOS.
