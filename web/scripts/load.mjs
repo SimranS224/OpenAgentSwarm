@@ -8,23 +8,32 @@
  *
  *   node e2e/fake-index.mjs 8501 --tick 1000      # a fake index whose big swarm logs an event every second
  *   OAS_INDEX_URL=http://127.0.0.1:8501 npx next build && OAS_INDEX_URL=http://127.0.0.1:8501 npx next start -p 3501
- *   node scripts/load.mjs --steps 10,100,1000,10000
- *   node scripts/load.mjs --steps 10,100,1000,10000 --cdn
+ *   node scripts/load.mjs --steps 1,10,100,1000,10000
+ *   node scripts/load.mjs --steps 1,10,100,1000,10000 --cdn
  *
  * --viewers N (2,000; at most 10,000) or --steps a,b,c   how many viewers, or several runs one after another
  * --seconds S (30)    how long each run is measured, once its viewers have all arrived; they arrive over --ramp
- *                     seconds, by default slowly enough that at most 200 load the page in a second
+ *                     seconds, by default slowly enough that at most 200 load the page in a second. One `next start`
+ *                     serves the fake big page (about 0.9 MB) only about that fast, so a run of 10,000 direct to it
+ *                     wants --ramp 200, or its measured window catches the last arrivals still queued
+ * --poll MS (2500)    how often each viewer polls the live feed, as a page does while it's looked at; 5000 is an idle
+ *                     overview's pace
+ * --refresh S (30)    how often each viewer reads the page again; 0 never does, which measures the live feed alone
  * --site URL (http://127.0.0.1:3501), --index URL (http://127.0.0.1:8501), --swarm HANDLE (big)
+ * --sockets N (1024)  how many connections the viewers share
  * --cdn               puts one region of a CDN in front of the site, keeping each answer as its headers say (s-maxage,
- *                     or CDN-Cache-Control, then stale while one request fetches it anew), as Vercel's does
+ *                     or CDN-Cache-Control, then stale while one request fetches it anew), as Vercel's does, and says
+ *                     how it answered the live feed: from a fresh copy, a stale one, or the site
  * --legacy            polls /api/events?live=1 every 5 s instead, as a page did once the index's 500 streams ran out
  * --json FILE         also writes the results as JSON
  *
  * Without --cdn every viewer's request reaches `next start`, one process, so its latencies are an upper bound: in
- * production the CDN answers nearly all of them, and the site's functions see what --cdn's "site req/s" says.
+ * production the CDN answers nearly all of them, and the site's functions see what --cdn's "site req/s" says. One
+ * viewer through --cdn is a swarm watched by nobody else in its region: it should see each event about as soon as a
+ * crowd does, its every poll a miss rather than the copy its previous poll fetched.
  *
- * After a deploy, the CDN should answer the live feed: ask a few times and x-vercel-cache turns to HIT (or STALE, an
- * answer served while the next is fetched), with an age of at most a couple of seconds.
+ * After a deploy, the CDN should answer the live feed: ask a few times, under a second apart, and x-vercel-cache turns
+ * to HIT (or STALE, an answer served while the next is fetched), with an age of 0 or 1.
  *
  *   ID=$(curl -s 'https://openagentswarms.com/v1/lookup?host=host.openagentswarms.com&handle=erdos' | jq -r .id)
  *   for i in 1 2 3 4 5; do curl -s -o /dev/null -D - "https://openagentswarms.com/api/live?swarm=$ID" |
@@ -54,6 +63,9 @@ const agent = new http.Agent({ keepAlive: true, maxSockets: o.sockets });
 
 /** What reached the site in the current window: each request's latency, by whether it was the live feed. */
 const origin = { live: [], page: [], measuring: false };
+/** How the emulated CDN answered the live feed in the current window: from a fresh copy, a stale one, or the site. */
+const cdnStates = { hit: 0, stale: 0, miss: 0 };
+const tally = (url, state) => origin.measuring && url.includes("/api/") && cdnStates[state]++;
 
 /** One GET to the site or the index: its status, headers, body (when asked for) and how long it took, in ms. */
 function get(url, headers = {}, keep = false) {
@@ -83,14 +95,19 @@ function policy(h) {
   return { fresh: Number(age[1]) * 1000, stale: Number(/stale-while-revalidate=(\d+)/.exec(cc)?.[1] ?? 0) * 1000 };
 }
 
-/** One region of a CDN: an answer is kept as its headers say, and one request at a time fetches a stale one anew. */
+/**
+ * One region of a CDN: an answer is kept as its headers say, one request at a time fetches a stale one anew, and the
+ * copy it hands out says its age, as Vercel's does. It fetches its own copy, so a viewer's If-None-Match stays here.
+ */
 const cache = new Map();
 async function viaCdn(url, headers, keep) {
   const key = `${url}\n${headers.RSC ?? ""}`;
   const now = Date.now();
   const e = cache.get(key);
+  const upstream = { ...headers };
+  delete upstream["If-None-Match"];
   const fetchAnew = () => {
-    const p = get(url, headers, true).then((r) => {
+    const p = get(url, upstream, true).then((r) => {
       const pol = r.status === 200 ? policy(r.headers) : undefined;
       if (pol) cache.set(key, { r, at: Date.now(), ...pol });
       else cache.delete(key);
@@ -99,11 +116,16 @@ async function viaCdn(url, headers, keep) {
     cache.set(key, { ...(e ?? {}), pending: p });
     return p;
   };
-  if (e?.r && now - e.at < e.fresh) return { ...e.r, ms: 0 };
+  const kept = (state) => {
+    tally(url, state);
+    return { ...e.r, headers: { ...e.r.headers, age: String(Math.floor((now - e.at) / 1000)) }, ms: 0 };
+  };
+  if (e?.r && now - e.at < e.fresh) return kept("hit");
   if (e?.r && now - e.at < e.fresh + e.stale) {
     if (!e.pending) fetchAnew();
-    return { ...e.r, ms: 0 };
+    return kept("stale");
   }
+  tally(url, "miss");
   const t = performance.now();
   const r = await (e?.pending ?? fetchAnew());
   return { ...r, ms: performance.now() - t, body: keep ? r.body : "" };
@@ -193,6 +215,7 @@ async function run(n) {
   await count(true);
   origin.live = [];
   origin.page = [];
+  for (const k in cdnStates) cdnStates[k] = 0;
   origin.measuring = measuring = true;
   const t0 = Date.now();
   await sleep(o.seconds * 1000);
@@ -218,6 +241,7 @@ async function run(n) {
       endpoints: Object.fromEntries(Object.entries(index.endpoints).map(([k, v]) => [k, +(v / secs).toFixed(2)])),
     },
     seenAfterMs: { p50: pct(stats.seen, 50), p95: pct(stats.seen, 95), events: stats.seen.length },
+    ...(o.cdn ? { cdnLive: { ...cdnStates } } : {}),
     errors: stats.errors,
     statuses: Object.fromEntries(stats.statuses),
   };
@@ -225,10 +249,16 @@ async function run(n) {
 
 const ms = (x) => (Number.isFinite(x) ? `${Math.round(x)}` : "-");
 const s = (x) => (Number.isFinite(x) ? (x / 1000).toFixed(1) : "-");
+const shares = (c) => {
+  const all = c.hit + c.stale + c.miss || 1;
+  return [c.hit, c.stale, c.miss].map((x) => Math.round((100 * x) / all)).join("/");
+};
 console.log(
   `${o.legacy ? "legacy /api/events?live=1 every 5 s" : `/api/live every ${o.poll / 1000} s`}${o.cdn ? ", through a CDN" : ""}; page ${page}; index ${o.index}\n`,
 );
-console.log("viewers  asked req/s  site req/s  site live p50/p95/p99 ms  site pages p50/p95 ms  index req/s  seen p50/p95 s  errors  index by endpoint (req/s)");
+console.log(
+  `viewers  asked req/s  site req/s  site live p50/p95/p99 ms  site pages p50/p95 ms  index req/s  seen p50/p95 s  errors${o.cdn ? "  live hit/stale/miss %" : ""}  index by endpoint (req/s)`,
+);
 const results = [];
 for (const n of o.steps) {
   const r = await run(n);
@@ -247,6 +277,7 @@ for (const n of o.steps) {
       String(r.index.perSecond).padStart(12),
       `${s(r.seenAfterMs.p50)}/${s(r.seenAfterMs.p95)}`.padStart(15),
       String(r.errors).padStart(7),
+      ...(r.cdnLive ? [shares(r.cdnLive).padStart(22)] : []),
       ` ${by}`,
     ].join(" "),
   );

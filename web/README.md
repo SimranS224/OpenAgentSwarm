@@ -32,9 +32,11 @@ OAS_INDEX_URL=http://127.0.0.1:8094 npm run dev   # terminal 2
 ## How it works
 
 - Pages render on the server and regenerate from the index at most every 30 seconds, and the CDN serves them. A live
-  page polls `/api/live` every 2.5 seconds while it's on screen (less often when it's idle or in a background tab):
-  an answer every viewer of the swarm shares, which the CDN and the server each keep for two seconds, so a swarm costs
-  the index one read every two seconds however many watch it. Nothing holds a connection open per viewer.
+  page polls `/api/live` every 2.5 seconds while it's on screen (Watch always; other pages less often once nothing has
+  happened for a while, and every page in a background tab): an answer every viewer of the swarm shares. The CDN keeps
+  it for a second and a second more while it fetches the next, and the server shares one read of the index for two
+  seconds, so a swarm costs the index one read every two seconds however many watch it, and a viewer alone still gets
+  a fresh answer each poll. Nothing holds a connection open per viewer.
 - Peer-written text (goals, titles, notes) is escaped by React and clipped; nothing from a swarm is rendered as HTML
   or turned into a link. A join command is shown only for a link in the form the index accepts (a host's own
   `/s/<handle>` and a swarm id), single-quoted.
@@ -69,9 +71,14 @@ builds, and `E2E_PORT` and `FAKE_INDEX_PORT` move it off ports 3100 and 8100. Th
 `node e2e/fake-index.mjs 8100`, then `OAS_INDEX_URL=http://127.0.0.1:8100 npm run dev` (or `/503`, `/old`).
 
 `node scripts/load.mjs` is the launch test: thousands of simulated viewers of one swarm against a production build on
-the fake index (`node e2e/fake-index.mjs 8100 --tick 1000` gives its big swarm an event a second and counts every
-request at `/_count`), reporting the requests that reach the site and the index each second, latency, and how soon
-viewers see each event; its header says how to run it.
+the fake index, reporting the requests that reach the site and the index each second, latency, and how soon viewers
+see each event. It expects the fake index on 8501 and the site on 3501 (`--index` and `--site` move them):
+
+```sh
+node e2e/fake-index.mjs 8501 --tick 1000     # its big swarm logs an event a second; /_count counts every request
+OAS_INDEX_URL=http://127.0.0.1:8501 npx next build && OAS_INDEX_URL=http://127.0.0.1:8501 npx next start -p 3501
+node scripts/load.mjs --steps 1,10,100,1000,10000 --cdn
+```
 
 When a route means to grow, `node scripts/budgets.mjs --update` sets every budget 4% above the build, and the commit
 says why.
