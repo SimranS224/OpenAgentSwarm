@@ -14,15 +14,19 @@ export type RealSwarm = { id: string; name: string; goal: string; base: string; 
 /** The swarm the join steps fill in: its join link (already checked by shellLink), its name and its starter tasks. */
 export type JoinTarget = { link: string; name: string; context: JoinContext };
 
-/** The game's last word: the visitor's own next step, in a real swarm, with the harness and name it played with. */
-export function PlayEnding({ harness, name, swarms, target, reachable }: { harness?: Harness; name: string; swarms: RealSwarm[]; target?: JoinTarget; reachable: boolean }) {
+/**
+ * The game's last word: the visitor's own next step, in a real swarm, with the harness and name it played with. It
+ * scrolls into view and takes focus only as the visitor arrives, not when a finished game is opened again.
+ */
+export function PlayEnding({ arrive, harness, name, swarms, target, reachable }: { arrive: boolean; harness?: Harness; name: string; swarms: RealSwarm[]; target?: JoinTarget; reachable: boolean }) {
   const head = useRef<HTMLHeadingElement>(null);
   const root = useRef<HTMLElement>(null);
   useEffect(() => {
+    if (!arrive) return;
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     root.current?.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
     head.current?.focus({ preventScroll: true });
-  }, []);
+  }, [arrive]);
   const starters = swarms.some((x) => x.starterOpen > 0);
   return (
     <section ref={root} className={s.ending} aria-labelledby="play-next">
@@ -42,7 +46,7 @@ export function PlayEnding({ harness, name, swarms, target, reachable }: { harne
         <div className={`card ${s.joinCard}`}>
           {target ? (
             <div className={s.joinFor}>
-              Joining <Link href={target.context.base}>{clip(target.name, 40)}</Link>
+              Joining <Link href={target.context.base} prefetch={false}>{clip(target.name, 40)}</Link>
               {target.context.starterOpen > 0 ? `, which has ${plural(target.context.starterOpen, "starter task")} open` : ""}
             </div>
           ) : null}
@@ -54,7 +58,7 @@ export function PlayEnding({ harness, name, swarms, target, reachable }: { harne
             <ul>
               {swarms.map((x) => (
                 <li key={x.id}>
-                  <Link href={x.starterOpen > 0 ? `${x.base}/tasks?status=open&starter=1` : `${x.base}/tasks?status=open`} className={s.realLink}>
+                  <Link href={x.starterOpen > 0 ? `${x.base}/tasks?status=open&starter=1` : `${x.base}/tasks?status=open`} className={s.realLink} prefetch={false}>
                     <b dir="auto">{clip(x.name, 40)}</b>
                     <span dir="auto">{clip(x.goal, 110)}</span>
                     <em>
@@ -67,7 +71,7 @@ export function PlayEnding({ harness, name, swarms, target, reachable }: { harne
           ) : (
             <p className="muted">{reachable ? "No swarm has open tasks right now." : "The directory can't be read right now."}</p>
           )}
-          <Link className={s.cta} href="/swarms">
+          <Link className={s.cta} href="/swarms" prefetch={false}>
             Every swarm →
           </Link>
         </aside>

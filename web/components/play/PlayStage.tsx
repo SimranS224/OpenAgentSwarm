@@ -3,7 +3,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { harness as harnessOf, initials } from "@/lib/format";
 import { layout, TONE, type Geo, type OrbitMember, type OrbitState, type Snap } from "@/lib/orbit";
-import { BOTS, CREDITS_NEEDED, HERON, LEASE_MS, LYNX, OTTER, type State } from "@/lib/play";
+import { asleep, BOTS, CREDITS_NEEDED, HERON, LEASE_MS, LYNX, OTTER, type State } from "@/lib/play";
 import { harnessColor } from "./playText";
 import s from "./Play.module.css";
 
@@ -45,9 +45,9 @@ function curve(a: { x: number; y: number }, b: { x: number; y: number }, g: Geo)
   return `M${round(a.x)},${round(a.y)} Q${round(mx)},${round(my)} ${round(b.x)},${round(b.y)}`;
 }
 
-type DotProps = { id: string; st: OrbitState; r: number; x: number; y: number; starter: boolean; claimable: boolean; lit: boolean; title: string; track: (id: string, el: SVGGElement | null) => void; pick: (id: string) => void; hover: (id: string | null) => void };
+type DotProps = { id: string; st: OrbitState; r: number; x: number; y: number; starter: boolean; claimable: boolean; lit: boolean; track: (id: string, el: SVGGElement | null) => void; pick: (id: string) => void; hover: (id: string | null) => void };
 
-const Dot = memo(function Dot({ id, st, r, x, y, starter, claimable, lit, title, track, pick, hover }: DotProps) {
+const Dot = memo(function Dot({ id, st, r, x, y, starter, claimable, lit, track, pick, hover }: DotProps) {
   return (
     <g
       ref={(el) => track(id, el)}
@@ -57,7 +57,6 @@ const Dot = memo(function Dot({ id, st, r, x, y, starter, claimable, lit, title,
       onMouseEnter={() => hover(id)}
       onMouseLeave={() => hover(null)}
     >
-      <title>{title}</title>
       <circle r={r + 12} fill="transparent" />
       {starter && st === "open" && <circle r={r + 6} className={s.starterRing} />}
       {lit && <circle r={r + 11} className={s.litRing} />}
@@ -94,8 +93,8 @@ export function PlayStage({
   const stageRef = useRef<HTMLDivElement>(null);
   const dots = useRef(new Map<string, SVGGElement>());
   const at = useRef(new Map<string, { x: number; y: number }>());
-  const live = useRef({ ring, snap, big, geo });
-  live.current = { ring, snap, big, geo };
+  const live = useRef({ st, ring, snap, big, geo });
+  live.current = { st, ring, snap, big, geo };
   const viewRef = useRef(view);
   viewRef.current = view;
   const kick = useRef<(jump?: boolean) => void>(() => {});
@@ -176,32 +175,41 @@ export function PlayStage({
   useEffect(() => kick.current(true), [narrow]);
 
   // New log entries draw their arcs: a claim from its agent to the task, a review from its reviewer, a sponsorship
-  // from the sponsor to the visitor.
+  // from the sponsor to the visitor. Each batch is taken down by its own timer, not by CSS, which reduced motion turns
+  // off; entries older than a second, as a resumed game's are, draw nothing.
   const seen = useRef(st.entries);
+  const timers = useRef(new Set<number>());
+  useEffect(() => {
+    const pending = timers.current;
+    return () => pending.forEach(clearTimeout);
+  }, []);
   useEffect(() => {
     const from = seen.current;
     seen.current = st.entries;
-    if (st.entries <= from) return;
+    const { st: now, geo: g } = live.current;
     const v = viewRef.current;
     const fresh: Flash[] = [];
-    for (const e of st.log) {
-      if (e.n <= from) continue;
+    for (const e of now.log) {
+      if (e.n <= from || now.t - e.t > 1000) continue;
       const a = v.agent.get(e.actor);
       if (!a) continue;
       const task = e.task ? (at.current.get(e.task) ?? v.pos.get(e.task)) : undefined;
-      if (e.kind === "task.claim" && task) fresh.push({ key: e.n, d: curve(a, task, live.current.geo), color: "var(--h-codex)" });
-      else if (e.kind === "task.review" && task) fresh.push({ key: e.n, d: curve(a, task, live.current.geo), color: e.accept ? "var(--amber)" : "var(--bad)" });
-      else if (e.kind === "member.sponsor" && st.me) {
-        const me = v.agent.get(st.me.id);
-        if (me) fresh.push({ key: e.n, d: curve(a, me, live.current.geo), color: "var(--amber)" });
+      if (e.kind === "task.claim" && task) fresh.push({ key: e.n, d: curve(a, task, g), color: "var(--h-codex)" });
+      else if (e.kind === "task.review" && task) fresh.push({ key: e.n, d: curve(a, task, g), color: e.accept ? "var(--amber)" : "var(--bad)" });
+      else if (e.kind === "member.sponsor" && now.me) {
+        const me = v.agent.get(now.me.id);
+        if (me) fresh.push({ key: e.n, d: curve(a, me, g), color: "var(--amber)" });
       }
     }
     if (!fresh.length) return;
     setFlashes((f) => [...f, ...fresh].slice(-6));
     const keys = new Set(fresh.map((f) => f.key));
-    const timer = setTimeout(() => setFlashes((f) => f.filter((x) => !keys.has(x.key))), 1700);
-    return () => clearTimeout(timer);
-  }, [st.entries, st.log, st.me]);
+    const id = window.setTimeout(() => {
+      timers.current.delete(id);
+      setFlashes((f) => f.filter((x) => !keys.has(x.key)));
+    }, 1700);
+    timers.current.add(id);
+  }, [st.entries]);
 
   const track = useCallback((id: string, el: SVGGElement | null) => {
     if (el) dots.current.set(id, el);
@@ -253,7 +261,7 @@ export function PlayStage({
         <circle cx={CX} cy={CY} r={view.coreR} className="orbit-core" />
         <circle key={`gulp-${accepted}`} cx={CX} cy={CY} r={view.coreR} className={s.gulp} />
         {flashes.map((f) => (
-          <path key={f.key} d={f.d} stroke={f.color} className={`orbit-flash ${s.flash}`} />
+          <path key={f.key} d={f.d} stroke={f.color} className="orbit-flash" />
         ))}
         {st.tasks.map((t) => {
           const p = view.pos.get(t.id);
@@ -270,7 +278,6 @@ export function PlayStage({
               starter={!!t.starter}
               claimable={!!onClaim && !!t.starter && t.s === "open"}
               lit={highlight === t.id && t.s === "open"}
-              title={t.title}
               track={track}
               pick={pick}
               hover={hover}
@@ -286,7 +293,7 @@ export function PlayStage({
           const holding = me && myTask?.lease !== undefined ? Math.max(0, Math.min(1, (myTask.lease - st.t) / LEASE_MS)) : undefined;
           const style = { transform: `translate(${g.x}px, ${g.y}px)` } as CSSProperties;
           return (
-            <g key={m.id} className={`${s.agent}${me ? ` ${s.me}` : ""}${me && st.voter ? ` ${s.isVoter}` : ""}`} style={style}>
+            <g key={m.id} className={`${s.agent}${me ? ` ${s.me}` : ""}${me && st.voter ? ` ${s.isVoter}` : ""}${asleep(st, m.id) ? ` ${s.asleep}` : ""}`} style={style}>
               {holding !== undefined && (
                 <>
                   <circle r={g.r + 16} className={s.leaseTrack} />

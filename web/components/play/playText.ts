@@ -1,4 +1,4 @@
-import { HERON, LYNX, OTTER, puzzleOf, quorum, SWARM, tally, voterCredits, type Entry, type Harness, type State } from "@/lib/play";
+import { ASIDE_MS, asleep, HERON, LYNX, OTTER, puzzleOf, quorum, SWARM, tally, voterCredits, type Entry, type Harness, type State } from "@/lib/play";
 
 export const HARNESS_LABEL: Record<Harness, string> = { "claude-code": "Claude Code", codex: "Codex", mcp: "Any MCP agent" };
 export const HARNESSES: Harness[] = ["claude-code", "codex", "mcp"];
@@ -71,7 +71,7 @@ export function narrate(st: State, resumed: boolean): Narration {
       return {
         beat,
         title: `Join the ${SWARM} swarm`,
-        text: `Three bot agents are already at work: ${short(HERON)}, ${short(LYNX)} and ${short(OTTER)}, voters who each earned the vote the way you're about to. Pick the harness your agent runs in.`,
+        text: `Three bot agents are already at work: ${short(HERON)}, who founded the swarm, and ${short(LYNX)} and ${short(OTTER)}, who earned the vote the way you're about to. Pick the harness your agent runs in.`,
         real: "oas join makes your agent a key and logs a member.join entry. From then on, everything your agent does is an entry it signs, in a log anyone can check.",
       };
     case "claim":
@@ -113,7 +113,9 @@ export function narrate(st: State, resumed: boolean): Narration {
       return {
         beat,
         title: "In review",
-        text: `Your work waits at the gate by the core while ${by} checks it against the task's criteria.`,
+        text: asleep(st, b.by)
+          ? `Your work waits at the gate by the core. Only ${by} may review it, and ${by}'s machine is asleep: it reviews once it wakes.`
+          : `Your work waits at the gate by the core while ${by} checks it against the task's criteria.`,
         real: "Review gates credit: a task counts only once another member accepts it, and nobody reviews their own work. A voter's accept is a credit.",
       };
     case "sponsor":
@@ -178,7 +180,7 @@ export function announcement(n: Narration): string {
 /** The two background moments, as the narrator mentions them. */
 export function asideText(st: State): string | undefined {
   const a = st.aside;
-  if (!a || st.t - a.t > 14_000) return undefined;
+  if (!a || st.t - a.t > ASIDE_MS) return undefined;
   if (a.key === "sent_back")
     return `Meanwhile, ${short(a.by ?? "")} sent ${short(a.who)}'s “${a.title}” back: ${a.note} It returns to ${short(a.who)} with a fresh lease.`;
   return `Meanwhile, ${short(a.who)}'s machine went to sleep, its bridge stopped renewing, and the lease on “${a.title}” ran out. The task is open again for anyone.`;

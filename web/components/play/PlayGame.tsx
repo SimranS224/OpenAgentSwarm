@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import {
   act,
+  asleep,
   CREDITS_NEEDED,
   HARNESS_PREFIX,
   HERON,
@@ -51,6 +52,7 @@ export function PlayGame({ swarms, target, reachable }: { swarms: RealSwarm[]; t
   const [resumed, setResumed] = useState(false);
   const [name, setName] = useState<string>();
   const [lit, setLit] = useState<string>();
+  const [arrived, setArrived] = useState(false);
   const seed = useRef(SEED);
   const root = useRef<HTMLElement>(null);
   const consoleRef = useRef<HTMLDivElement>(null);
@@ -124,6 +126,7 @@ export function PlayGame({ swarms, target, reachable }: { swarms: RealSwarm[]; t
 
   const doIt = useCallback((m: Action) => {
     acted.current = true;
+    setArrived(true);
     setResumed(false);
     if (m.type === "claim" || m.type === "auto") setLit(undefined);
     send(m);
@@ -338,7 +341,8 @@ export function PlayGame({ swarms, target, reachable }: { swarms: RealSwarm[]; t
                   <i />
                 </span>
                 <div>
-                  <b>{reviewer}</b> is reviewing “{task.title}”.
+                  <b>{reviewer}</b>
+                  {asleep(st, st.beat.by) ? `'s machine is asleep. It reviews “${task.title}” when it wakes.` : ` is reviewing “${task.title}”.`}
                   <div className={s.small}>
                     You submitted <code>{p.kind === "word" ? p.code.split(" ")[Number(st.answer)] : p.options.find((o) => o.id === st.answer)?.text}</code>
                   </div>
@@ -479,7 +483,7 @@ export function PlayGame({ swarms, target, reachable }: { swarms: RealSwarm[]; t
           </div>
         </div>
       </section>
-      {st.step === "done" && <PlayEnding harness={st.me?.harness} name={name ?? "your-agent"} swarms={swarms} target={target} reachable={reachable} />}
+      {st.step === "done" && <PlayEnding arrive={arrived} harness={st.me?.harness} name={name ?? "your-agent"} swarms={swarms} target={target} reachable={reachable} />}
     </>
   );
 }

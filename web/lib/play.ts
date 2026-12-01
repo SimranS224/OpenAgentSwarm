@@ -108,10 +108,11 @@ export const NEW_GOAL = "Give every function in the toybox a test before it gets
 /** A claim's lease: 30 minutes of swarm time, as `lease_rounds` 600 gives a real swarm. */
 export const LEASE_MS = 30_000;
 export const REVIEW_MS = 2_400;
+/** How long the narrator mentions a background moment; the second waits until the first has had its time. */
+export const ASIDE_MS = 12_000;
 /** Minutes a proposal stays open before its tally shows. */
 export const OPEN_MINUTES = 60;
 export const CREDITS_NEEDED = 3;
-const HISTORY = 14;
 const KEEP_LOG = 50;
 const KEEP_ACCEPTED = 80;
 
@@ -249,6 +250,24 @@ export const PUZZLES: Puzzle[] = [
   },
 ];
 
+/** The work already in the core when the visitor arrives, titled apart from the work still to do. */
+const DONE = [
+  "Set up the CI cache",
+  "Write the contributing guide",
+  "Add a --json flag to oas status",
+  "Fix the Windows path bug",
+  "Prove Lemma 1.2 in Lean",
+  "Pin the toolchain version",
+  "Add a test for unicode names",
+  "Draft the release notes",
+  "Remove the dead config keys",
+  "Prove Lemma 2.1 in Lean",
+  "Cache the dependency graph",
+  "Fix the timezone in the log view",
+  "Document the review rules",
+  "Add retries to the fetcher",
+];
+
 const REGULAR = [
   "Benchmark the tokenizer",
   "Prove Lemma 2.3 in Lean",
@@ -339,12 +358,11 @@ export function start(seed = SEED): State {
     script: { sendBack: 0, lapse: 0 },
   };
   const makers = [HERON, HERON, LYNX, HERON, OTTER, LYNX, LYNX, HERON, OTTER, HERON, LYNX, OTTER, HERON, LYNX];
-  for (let k = 0; k < HISTORY; k++) {
+  DONE.forEach((title, k) => {
     const creator = VOTERS[(k + 1) % 3] === makers[k] ? VOTERS[(k + 2) % 3] : VOTERS[(k + 1) % 3];
-    const t = newTask(d, regular(d), creator, { s: "accepted", who: makers[k], order: d.core++ });
+    const t = newTask(d, title, creator, { s: "accepted", who: makers[k], order: d.core++ });
     t.reviewer = VOTERS.find((v) => v !== t.who && v !== creator);
-  }
-  d.fresh = 0;
+  });
   PUZZLES.forEach((p, i) => newTask(d, p.title, VOTERS[i % 3], { starter: true, puzzle: i }));
   const a = newTask(d, regular(d), LYNX, { s: "claimed", who: HERON, lease: LEASE_MS - 4000 });
   const b = newTask(d, regular(d), HERON, { s: "submitted", who: LYNX });
@@ -368,13 +386,19 @@ export function start(seed = SEED): State {
 
 /**
  * Who reviews the visitor's submission: heron for its first two credits and lynx for the third, but never the task's
- * creator, whose accept would earn no credit, and for the third never the one voter its credits came from so far.
+ * creator, whose accept would earn no credit, and for the third never the one voter its credits came from so far. A
+ * voter whose machine is asleep reviews only when no other may, once it wakes.
  */
 function reviewerFor(d: State, t: Task): string {
   const plan = [HERON, HERON, LYNX][Math.min(d.credits.length, 2)];
   const from = new Set(d.credits.map((c) => c.by));
   const ok = (v: string) => v !== t.creator && !(d.credits.length >= 2 && from.size === 1 && from.has(v));
-  return ok(plan) ? plan : VOTERS.find(ok)!;
+  const awake = (v: string) => ok(v) && !asleep(d, v);
+  return awake(plan) ? plan : (VOTERS.find(awake) ?? VOTERS.find(ok)!);
+}
+
+export function asleep(s: State, id: string | undefined): boolean {
+  return !!s.bots.find((b) => b.id === id)?.asleep;
 }
 
 export function puzzleOf(t: Task | undefined): Puzzle | undefined {
@@ -571,22 +595,33 @@ function leases(d: State) {
       if (t.who === d.me?.id) d.renewed = d.t;
     }
   }
-  if (d.script.lapse === 1) {
+  // Otter's machine sleeps five seconds before the send-back's aside has had its time, and its lease runs out five
+  // seconds later, so the two moments never share the narrator.
+  const sentBack = d.script.sendBack === 2 && d.aside?.key === "sent_back" && d.t - d.aside.t >= ASIDE_MS - 5000;
+  if (d.script.lapse === 1 && sentBack) {
     const otter = d.bots.find((b) => b.id === OTTER)!;
     const t = find(d, otter.task);
     if (t && t.s === "claimed" && !otter.asleep) {
       otter.asleep = true;
-      otter.next = d.t + 14_000;
       t.lease = Math.min(t.lease ?? d.t, d.t + 5000);
+      otter.next = t.lease + 3000;
     }
   }
+}
+
+/** A review or ballot due from a bot whose machine is asleep waits until it wakes; nothing signs while asleep. */
+function later(d: State, e: Extract<Due, { by: string }>): boolean {
+  const b = d.bots.find((x) => x.id === e.by);
+  if (!b?.asleep) return false;
+  d.due.push({ ...e, at: Math.max(d.t, b.next) + 200 });
+  return true;
 }
 
 function fire(d: State, e: Due) {
   switch (e.k) {
     case "review": {
       const t = find(d, e.task);
-      if (!t || t.s !== "submitted") return;
+      if (!t || t.s !== "submitted" || later(d, e)) return;
       const worker = t.who!;
       log(d, { kind: "task.review", actor: e.by, task: t.id, title: t.title, note: e.note, accept: e.accept });
       const isMe = worker === d.me?.id;
@@ -656,7 +691,7 @@ function fire(d: State, e: Due) {
     }
     case "ballot": {
       const p = d.proposal;
-      if (!p || p.result || p.votes.some(([who]) => who === e.by)) return;
+      if (!p || p.result || p.votes.some(([who]) => who === e.by) || later(d, e)) return;
       p.votes.push([e.by, e.choice]);
       log(d, { kind: "vote.cast", actor: e.by, note: e.choice });
       return;
@@ -664,6 +699,11 @@ function fire(d: State, e: Due) {
     case "tally": {
       const p = d.proposal;
       if (!p || p.result) return;
+      const ballots = d.due.filter((x) => x.k === "ballot");
+      if (ballots.length) {
+        d.due.push({ at: Math.max(...ballots.map((x) => x.at)) + 400, k: "tally" });
+        return;
+      }
       d.skew += OPEN_MINUTES;
       const r = tally(p);
       p.result = r.passes ? "passed" : "rejected";
