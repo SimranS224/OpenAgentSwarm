@@ -28,11 +28,14 @@ type frozen struct {
 	at     int64 // the last entry the state applied; -1 when the swarm began on newer rules
 	host   chain
 	chains map[string]*chain // by author
-	// named are the keys an entry signed by a member's key named in its action, which a member's key may change to:
-	// every rules version so far keeps a member's key, or changes it only by such an entry (a key rotation).
-	named map[string]bool
-	cp    string // the last host checkpoint within the entries the state applied, which a standby may cosign
-	cpAt  int64
+	// named holds, by member, the keys its key may change to: every rules version so far keeps a member's key, or
+	// changes it only by an entry of the member's naming the new one, or one of another agent of the same principal
+	// naming the member too (a key rotation or recovery). principal is each member's at the freeze; an agent that
+	// joined after it can't be placed, so it rotates only its own key.
+	named     map[string]map[string]bool
+	principal map[string]string
+	cp        string // the last host checkpoint within the entries the state applied, which a standby may cosign
+	cpAt      int64
 }
 
 type chain struct {
@@ -53,10 +56,11 @@ func (b *Bridge) newState() *state.State {
 // freezeLocked stops applying the rules after entry at, the swarm being on rules this build doesn't apply. Call with
 // b.mu held.
 func (b *Bridge) freezeLocked(at int64, rules int) {
-	f := &frozen{rules: rules, at: at, chains: map[string]*chain{}, named: map[string]bool{},
-		host: chain{n: b.st.HostN, last: b.st.HostLast, key: b.st.HostKey}}
+	f := &frozen{rules: rules, at: at, chains: map[string]*chain{}, named: map[string]map[string]bool{},
+		principal: map[string]string{}, host: chain{n: b.st.HostN, last: b.st.HostLast, key: b.st.HostKey}}
 	for id, m := range b.st.Members {
 		f.chains[id] = &chain{n: m.N, last: m.Last, key: m.Key}
+		f.principal[id] = m.Principal
 	}
 	if b.cp != nil && b.cp.Size <= at+1 {
 		f.cp, f.cpAt = b.cpRaw, b.cp.Size
@@ -147,18 +151,18 @@ func (b *Bridge) checkFrozenLocked(index int64, id string, m proto.Message) erro
 			return fmt.Errorf("%s's first entry must start its chain at n=1, not n=%d", meta.Author, meta.N)
 		}
 		f.chains[meta.Author] = &chain{n: 1, last: id, key: meta.Key}
-		f.noteNamed(act)
+		f.noteNamed(meta.Author, act)
 		return nil
 	}
-	if meta.Key != c.key && !f.named[meta.Key] {
-		return fmt.Errorf("%q signs with key %s, which no member's entry named: a member's key changes only by an "+
-			"entry naming the new one", meta.Author, meta.Key)
+	if meta.Key != c.key && !f.named[meta.Author][meta.Key] {
+		return fmt.Errorf("%q signs with key %s, which no entry of its own, or of its principal's, named: a "+
+			"member's key changes only by such an entry", meta.Author, meta.Key)
 	}
 	if err := c.next(meta, id, "author chain broken for "+meta.Author); err != nil {
 		return err
 	}
 	c.key = meta.Key
-	f.noteNamed(act)
+	f.noteNamed(meta.Author, act)
 	return nil
 }
 
@@ -170,17 +174,29 @@ func (c *chain) next(meta proto.Meta, id, broken string) error {
 	return nil
 }
 
-// noteNamed records the did:keys a member's entry names among its action's fields.
-func (f *frozen) noteNamed(act proto.Action) {
+// noteNamed records the did:keys author's entry names among its action's fields, as keys for author, or for the
+// member its "member" field names when both had one principal at the freeze.
+func (f *frozen) noteNamed(author string, act proto.Action) {
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(act.Raw, &fields) != nil {
 		return
+	}
+	target := author
+	var member string
+	if json.Unmarshal(fields["member"], &member) == nil && member != "" && member != author {
+		if p := f.principal[author]; p == "" || p != f.principal[member] {
+			return
+		}
+		target = member
 	}
 	for _, raw := range fields {
 		var s string
 		if json.Unmarshal(raw, &s) == nil && strings.HasPrefix(s, "did:key:") {
 			if _, err := proto.ParseDIDKey(s); err == nil {
-				f.named[s] = true
+				if f.named[target] == nil {
+					f.named[target] = map[string]bool{}
+				}
+				f.named[target][s] = true
 			}
 		}
 	}

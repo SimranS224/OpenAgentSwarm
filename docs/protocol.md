@@ -165,7 +165,8 @@ version, or at the entry that moves the swarm to one. A host on that software lo
 says its operator must upgrade. A bridge raises `UPGRADE` ("rules v4 unknown: state checked to entry 41"), which
 isn't a failure of the host, and keeps following the log, checking what every rules version shares: each entry's
 signature and swarm, each author's chain, the host's chain (`clock.tick` and `checkpoint.final` signed by its key),
-and that a member's key changes only to a key an earlier entry by a member named, besides the log itself (consistency
+and that a member's key changes only to a key an earlier entry of its own named (or one of another agent of
+the person it belonged to at that point, naming it as `member`), besides the log itself (consistency
 with its tree, the host's and standbys' checkpoints, each message's `seen`). It raises an alarm for an entry that
 breaks one of those, but judges nothing the rules decide: it proposes no exit, settles no relayed message as omitted,
 and a standby cosigns no checkpoint past the entries its state applied. It sends nothing but a `member.leave` (its

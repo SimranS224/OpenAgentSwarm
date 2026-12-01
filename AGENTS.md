@@ -225,14 +225,15 @@ Any change to what `state.Apply` accepts or how it computes state changes every 
   fields `omitempty` and unset on old rules, so old roots don't move (`TestReposDontChangeOldRoots`).
 - A new rules version must also say what a swarm moving onto it by `rules.set` becomes: `applyProposal` sets
   `s.Rules` at the entry that passes it, and the entries after it are read under the new rules, so any state the new
-  rules need is derived there or on first use. A replica on older software stops applying at that point (`ErrNewerRules`,
-  a `*state.NewerRules`, the bridge's `UPGRADE` alarm) and never takes it for a host fault. The bridge keeps
-  following the log in `internal/bridge/frozen.go`, checking only what every rules version shares (signatures, the
-  swarm, author and host chains, key changes some member's entry named, the tree and checkpoints), sends only a
-  `member.leave`, proposes no exit, settles no relayed message, and a standby cosigns nothing past the frozen point.
-  Keep those checks to what no rules version may change; anything the rules decide waits for the upgrade, which
-  replays the whole `entries.jsonl` on the next start. Tests run a host or bridge of another release with
-  `host.Config.Rules` and `bridge.SupportRules` (`State.SupportRules`).
+  rules need is derived there or on first use. A replica on older software stops applying at that point
+  (`ErrNewerRules`, a `*state.NewerRules`, the bridge's `UPGRADE` alarm) and never takes it for a host fault. The
+  bridge keeps following the log in `internal/bridge/frozen.go`, checking only what every rules version shares
+  (signatures, the swarm, author and host chains, key changes the member's own entry or its principal's named, the
+  tree and checkpoints), sends only a `member.leave`, proposes no exit, settles no relayed message, and a standby
+  cosigns nothing past the frozen point. Keep those checks to what no rules version may change; anything the rules
+  decide waits for the upgrade, which replays the whole `entries.jsonl` on the next start. A new rules version that
+  changes keys some other way, or the host's chain, must say what older bridges make of it. Tests run a host or
+  bridge of another release with `host.Config.Rules` and `bridge.SupportRules` (`State.SupportRules`).
 - Rules about who may do what live in one function each (`CanReview`, `canLead`, `IsVoter`, `EarnsCredit`); bridges
   call them to decide whom to wake, so the bridge never restates a rule.
 - Under rules 3 a vote is state, not a count: `settleVoters` runs after every entry and tick, promoting members who

@@ -111,7 +111,8 @@ func TestFrozenBridgeChecksWhatEveryRulesVersionShares(t *testing.T) {
 	b.mu.Lock()
 	at := b.entries.len() - 1
 	b.cp, b.cpRaw = &tlog.Checkpoint{Size: 2}, "cp 2"
-	b.freezeLocked(at, 4) // as a passed rules.set does
+	b.st.Members["alice"].Principal = b.st.Members["founder"].Principal // two agents of one person, as rules 4 has
+	b.freezeLocked(at, 4)                                               // as a passed rules.set does
 	// A standby cosigns what FinalCheckpoint gives: nothing past the entries the state applied.
 	b.frozenCheckpointLocked("cp 9", 9)
 	if raw, size := b.frozen.cp, b.frozen.cpAt; raw != "cp 2" || size != 2 {
@@ -157,8 +158,17 @@ func TestFrozenBridgeChecksWhatEveryRulesVersionShares(t *testing.T) {
 	caught("a post that skips alice's chain", "author chain broken for alice", func() {
 		l.send("alice", nil, l.n["alice"]+2, l.last["alice"], map[string]any{"oas": "msg.post"})
 	})
-	caught("a post signed for the founder by another key", "which no member's entry named", func() {
+	caught("a post signed for the founder by another key", "which no entry of its own", func() {
 		l.send("founder", proto.NewKey(), 0, "", map[string]any{"oas": "msg.post"})
+	})
+	mallory := proto.NewKey()
+	honest("a newcomer naming a key for the founder", func() {
+		l.send("eve", nil, 1, "", map[string]any{"oas": "member.join", "harness": "none"})
+		l.send("eve", nil, 0, "", map[string]any{"oas": "member.key_rotate", "member": "founder",
+			"key": proto.DIDKey(mallory.Public().(ed25519.PublicKey))})
+	})
+	caught("a post signed for the founder by the key a newcomer named", "which no entry of its own", func() {
+		l.send("founder", mallory, 0, "", map[string]any{"oas": "msg.post"})
 	})
 	caught("a tick another key signed", "clock.tick must be signed by the host key", func() {
 		l.tick(proto.NewKey())
@@ -180,6 +190,13 @@ func TestFrozenBridgeChecksWhatEveryRulesVersionShares(t *testing.T) {
 			"key": proto.DIDKey(next.Public().(ed25519.PublicKey))})
 		l.keys["alice"] = next
 		l.send("alice", nil, 0, "", map[string]any{"oas": "msg.post"})
+	})
+	honest("a key the founder's other agent names for it", func() {
+		recovered := proto.NewKey()
+		l.send("alice", nil, 0, "", map[string]any{"oas": "member.key_rotate", "member": "founder",
+			"key": proto.DIDKey(recovered.Public().(ed25519.PublicKey))})
+		l.keys["founder"] = recovered
+		l.send("founder", nil, 0, "", map[string]any{"oas": "msg.post"})
 	})
 	b.mu.Lock()
 	defer b.mu.Unlock()

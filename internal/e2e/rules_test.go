@@ -224,7 +224,7 @@ func TestBridgeOnOlderRulesKeepsChecking(t *testing.T) {
 	spy := member(t, proxy.URL+url[len(r.url):], id, "spy", nil, r.url, "")
 	goWait(t, ctx, func(ctx context.Context) { spy.Follow(ctx) })
 	waitAlarm(t, spy, fmt.Sprintf("entry %d breaks the rules every version shares", post.Index))
-	waitAlarm(t, spy, "which no member's entry named")
+	waitAlarm(t, spy, "which no entry of its own, or of its principal's, named")
 
 	// The same membership under an oas that applies the newer rules picks up where it stopped, from its own file.
 	stopOld()
