@@ -439,7 +439,7 @@ export function ChangeReview({ initial, source, ranges = [], defaultLabel, brows
   );
 
   return (
-    <div ref={root} className={`${s.root}${split ? ` ${s.split}` : ""}${view.wrap ? ` ${s.wrap}` : ""}${view.tree ? ` ${s.withTree}` : ""}${rail ? ` ${s.withRail}` : ""}`}>
+    <div ref={root} className={`${s.root}${split ? ` ${s.split}` : ""}${view.wrap ? ` ${s.wrap}` : ""}${view.tree && files.length > 0 ? ` ${s.withTree}` : ""}${rail ? ` ${s.withRail}` : ""}`}>
       <Suspense fallback={null}>
         <QueryReader onQuery={setQuery} />
       </Suspense>
@@ -541,7 +541,7 @@ export function ChangeReview({ initial, source, ranges = [], defaultLabel, brows
       )}
 
       <div className={s.layout}>
-        {shown && files.length > 0 && (
+        {files.length > 0 && (
           <nav className={s.treeCol} aria-label="Changed files">
             <FileTree files={files} current={current} viewed={seen} onPick={pick} />
           </nav>
