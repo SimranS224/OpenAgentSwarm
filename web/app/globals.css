@@ -135,6 +135,7 @@ code,
 }
 
 .nav a {
+  white-space: nowrap;
   padding: 8px 12px;
   border-radius: 10px;
   color: var(--text-2);
@@ -150,7 +151,7 @@ code,
   display: none;
 }
 
-@media (min-width: 860px) {
+@media (min-width: 1040px) {
   .nav .only-wide {
     display: inline-block;
   }
@@ -1997,6 +1998,10 @@ select.toggle {
   border-color: color-mix(in srgb, var(--ok) 30%, var(--line));
 }
 
+.post.accepted {
+  border-color: color-mix(in srgb, var(--amber) 30%, var(--line));
+}
+
 .post.bad {
   border-color: color-mix(in srgb, var(--bad) 30%, var(--line));
 }
@@ -2048,6 +2053,10 @@ select.toggle {
 
 .post-head .verb.ok {
   color: var(--ok);
+}
+
+.post-head .verb.accepted {
+  color: var(--amber);
 }
 
 .post-head .verb.bad {

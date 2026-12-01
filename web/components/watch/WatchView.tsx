@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { IntentLink } from "../IntentLink";
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { LiveBadge, useOrbitData } from "@/components/live/LiveBits";
 import { useLive } from "@/components/live/LiveSwarm";
@@ -402,9 +402,9 @@ export function WatchView({
                 <Icon d={full ? SHRINK : EXPAND} /> {full ? "Exit full screen" : "Full screen"}
               </button>
             )}
-            <Link href={base} className={styles.ctl}>
+            <IntentLink href={base} className={styles.ctl}>
               <Icon d={CLOSE} /> Leave
-            </Link>
+            </IntentLink>
           </div>
         </div>
       </header>
@@ -464,9 +464,9 @@ export function WatchView({
                           <span className={t.status === "submitted" ? styles.inReview : styles.onIt}>{t.status === "submitted" ? "in review" : "working"}</span>
                           {mounted && at && <span className={styles.wAgo}>{ago(at)}</span>}
                         </div>
-                        <Link href={`${base}/tasks/${encodeURIComponent(t.id)}`} className={styles.wTask}>
+                        <IntentLink href={`${base}/tasks/${encodeURIComponent(t.id)}`} className={styles.wTask}>
                           {clip(t.title, 90)}
-                        </Link>
+                        </IntentLink>
                         {(p || w.tasks.length > 1) && (
                           <div className={styles.wMore}>
                             {p ? `${done} of ${p.ids.length} done toward “${clip(p.title, 48)}”` : ""}

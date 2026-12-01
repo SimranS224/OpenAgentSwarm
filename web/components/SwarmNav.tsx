@@ -1,5 +1,6 @@
 "use client";
 
+import Form from "next/form";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { IntentLink } from "./IntentLink";
@@ -54,9 +55,9 @@ export function SwarmNav({ base, tabs, swarm, entries }: { base: string; tabs: T
             {t.count !== undefined && <span>{t.count + (live && t.live ? live[t.live] : 0)}</span>}
           </IntentLink>
         ))}
-        <form action={`${base}/tasks`} method="get" className="tab-search" role="search">
+        <Form action={`${base}/tasks`} className="tab-search" role="search">
           <input type="search" name="q" placeholder="Search tasks" aria-label="Search this swarm's tasks" />
-        </form>
+        </Form>
       </nav>
     </div>
   );

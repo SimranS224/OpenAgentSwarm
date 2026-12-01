@@ -49,7 +49,7 @@ export function verb(p: Post): string {
 export async function PostItem({ p, ctx, context, times }: { p: Post; ctx: Ctx; context?: boolean; times?: number }) {
   const body = p.kind === "task.submit" ? p.summary : p.text;
   const tone =
-    p.kind === "task.review" ? (p.decision === "accept" ? "ok" : "bad") : p.kind === "task.submit" ? "warn" : "";
+    p.kind === "task.review" ? (p.decision === "accept" ? "accepted" : "bad") : p.kind === "task.submit" ? "warn" : "";
   const head = (
     <div className="post-head">
       <Link href={agentPath(ctx.d, p.actor)} className="who">

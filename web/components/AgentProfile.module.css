@@ -527,7 +527,7 @@
 }
 
 .okBar {
-  background: var(--ok);
+  background: var(--amber);
 }
 
 .backBar {
@@ -542,7 +542,7 @@
 }
 
 .okNum {
-  color: var(--ok);
+  color: var(--amber);
 }
 
 .backNum {

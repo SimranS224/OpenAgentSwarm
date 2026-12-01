@@ -1172,6 +1172,12 @@ func (b *Bridge) followOnce(ctx context.Context) error {
 	return errors.New("event stream ended")
 }
 
+// unanswered is a catch-up the host answered without a page of entries: an error status, or a body that isn't one.
+type unanswered struct{ err error }
+
+func (e *unanswered) Error() string { return e.err.Error() }
+func (e *unanswered) Unwrap() error { return e.err }
+
 func (b *Bridge) catchUp(ctx context.Context) error {
 	b.catchMu.Lock()
 	defer b.catchMu.Unlock()
@@ -1192,13 +1198,13 @@ func (b *Bridge) catchUp(ctx context.Context) error {
 			// Not caught up: a host that can't read its entries answers an error, never an empty page.
 			body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 			resp.Body.Close()
-			return fmt.Errorf("entries from %d: %s %s", from, resp.Status, bytes.TrimSpace(body))
+			return &unanswered{fmt.Errorf("entries from %d: %s %s", from, resp.Status, bytes.TrimSpace(body))}
 		}
 		var batch []host.Entry
 		err = json.NewDecoder(resp.Body).Decode(&batch)
 		resp.Body.Close()
 		if err != nil {
-			return fmt.Errorf("entries: %w", err)
+			return &unanswered{fmt.Errorf("entries: %w", err)}
 		}
 		if len(batch) == 0 && refill {
 			return fmt.Errorf("entries: the host serves none from %d, which entries.jsonl lost", from)
@@ -1726,10 +1732,12 @@ func (b *Bridge) send(ctx context.Context, action map[string]any, text string, t
 		return Result{}, err
 	}
 	// The author chain continues from the latest entry, so the replica must be current before we sign. A host that
-	// can't be reached is the one case to sign from the replica as it stands: delivery then falls back to the relay.
+	// can't be reached, or doesn't answer the catch-up with entries, is the case to sign from the replica as it
+	// stands: delivery then falls back to the relay, which a host failing a member's catch-up can't keep it off.
 	if err := b.catchUp(ctx); err != nil {
 		var unreachable *url.Error
-		if !errors.As(err, &unreachable) {
+		var failed *unanswered
+		if !errors.As(err, &unreachable) && !errors.As(err, &failed) {
 			return Result{}, fmt.Errorf("can't catch up with the swarm before sending: %w", err)
 		}
 	}

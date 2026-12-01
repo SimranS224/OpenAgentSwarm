@@ -37,7 +37,11 @@ export function Sheet({
   const path = usePathname();
   const at = useRef(path);
   useEffect(() => {
-    if (path !== at.current) (busy.current ?? done.current)();
+    // Unmounting the sheet's contents ends any work under way in them, as a time-lapse's encoding.
+    if (path !== at.current) {
+      at.current = path;
+      done.current();
+    }
   }, [path]);
   useEffect(() => {
     const back = document.activeElement as HTMLElement | null;
