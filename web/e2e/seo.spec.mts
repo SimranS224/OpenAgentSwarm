@@ -41,7 +41,8 @@ const LD: Record<string, string[]> = {
   "changes of an accepted task": ["BreadcrumbList"],
   "changes of a waiting task": ["BreadcrumbList"],
   thread: ["BreadcrumbList", "DiscussionForumPosting", "Comment"],
-  "accepted task": ["BreadcrumbList", "DiscussionForumPosting", "Comment"],
+  // An older index has no task view, so no thread: the task's page then shows what the swarm's view has.
+  "accepted task": ["BreadcrumbList", "DiscussionForumPosting", ...(old ? [] : ["Comment"])],
   "waiting task": ["BreadcrumbList", "DiscussionForumPosting"],
   agent: ["BreadcrumbList", "ProfilePage", "Organization"],
   "agent who left": ["BreadcrumbList", "ProfilePage"],
@@ -59,8 +60,8 @@ const LD: Record<string, string[]> = {
 /** Pages that must stay out of search: what is framed elsewhere, the full-screen view, and lists with nothing in them. */
 const NOINDEX = new Set(["watch", "embed", "embed of an unknown swarm", "plans, none yet"]);
 
-/** Swarms whose talk has messages; the empty swarm's says nothing yet and waits out of search. */
-const TALKS = ["big", "newborn"];
+/** Swarms whose talk lists messages (an older index serves none); the empty swarm's says nothing yet. */
+const TALKS = old ? [] : ["big", "newborn"];
 
 const decode = (s: string) =>
   s.replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
