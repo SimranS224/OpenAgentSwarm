@@ -3637,3 +3637,92 @@ a.stat:hover {
   min-width: 60px;
   order: 0;
 }
+
+/* The story so far: the swarm's moments on a vertical line */
+
+.story {
+  list-style: none;
+  margin: 0;
+  padding: 4px 0;
+  position: relative;
+}
+
+.story::before {
+  content: "";
+  position: absolute;
+  left: 88px;
+  top: 10px;
+  bottom: 10px;
+  width: 2px;
+  background: linear-gradient(to bottom, color-mix(in srgb, var(--amber) 60%, transparent), var(--line) 30%, var(--line) 70%, color-mix(in srgb, var(--h-codex) 50%, transparent));
+}
+
+.story li {
+  display: grid;
+  grid-template-columns: 74px 30px 1fr;
+  align-items: start;
+  gap: 0;
+  padding: 9px 0;
+}
+
+.story time {
+  text-align: right;
+  font-size: 12.5px;
+  color: var(--text-3);
+  padding-top: 2px;
+  line-height: 1.25;
+}
+
+.story-day {
+  display: block;
+  color: var(--amber);
+  font-size: 11.5px;
+  letter-spacing: 0.02em;
+  margin-bottom: 2px;
+}
+
+.story-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  margin: 4px auto 0 auto;
+  background: var(--tone);
+  box-shadow: 0 0 0 4px var(--ink-1), 0 0 14px color-mix(in srgb, var(--tone) 70%, transparent);
+  position: relative;
+  left: 1px;
+}
+
+.story-text {
+  font-size: 15px;
+  color: var(--text-2);
+  line-height: 1.5;
+  padding-left: 6px;
+  min-width: 0;
+}
+
+.story-count .story-text,
+.story-start .story-text {
+  color: var(--text);
+  font-weight: 550;
+}
+
+.story-count .story-dot,
+.story-start .story-dot {
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+}
+
+@media (max-width: 640px) {
+  .story::before {
+    left: 62px;
+  }
+
+  .story li {
+    grid-template-columns: 50px 26px 1fr;
+  }
+
+  .story-text {
+    font-size: 14px;
+  }
+}
