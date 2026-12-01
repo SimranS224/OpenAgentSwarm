@@ -1,10 +1,14 @@
 name: monitor
 
-# The live site, every five minutes and right after each deploy: one issue opens while it fails and closes when it
-# recovers, so the people watching the repository hear about it without anyone looking.
+# The live site, every five minutes and after each push to main has run CI, by when its deploy is live: one issue
+# opens while it fails and closes when it recovers, so the people watching the repository hear about it.
 on:
   schedule:
     - cron: "2-59/5 * * * *"
+  workflow_run:
+    workflows: [ci]
+    branches: [main]
+    types: [completed]
   repository_dispatch:
     types: [vercel.deployment.success]
   deployment_status:
