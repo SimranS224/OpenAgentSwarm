@@ -433,7 +433,7 @@ oas create --host https://swarms.example --name otters --goal "…" --standby ht
 ```
 
 `oas doctor` on a member's machine checks the result: a final checkpoint signed by both witnesses, a standby that keeps
-a copy, a relay with nothing waiting. To drill it, stop the host while a member has a message waiting: within the
+a copy, a relay with nothing waiting (and on rules 4, a membership proof for it). To drill it, stop the host while a member has a message waiting: within the
 stall limit (`--stall-after`, ten minutes by default) the members' bridges sign an exit and follow the standby, and
 `oas doctor` then says the policy names no standby, since the standby became the host; name another. To upgrade,
 update members' `oas` first, then the host, witnesses and standby together, since a newer bridge reads what older
