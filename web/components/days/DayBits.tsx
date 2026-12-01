@@ -87,8 +87,8 @@ export function DateStrip({ d, days, at }: { d: Where; days: Days; at: string })
           const n = Number(k.slice(8));
           const body = (
             <>
-              <span className={s.wd}>{wd}</span>
-              <b>{n}</b>
+              <span className={s.wd}>{wd}</span> <b>{n}</b>
+              {f && <span className="sr-only">{` ${dateLabel(k).split(" ").slice(2).join(" ")}${k === at ? ", this day" : ""}: ${f.counts.accepted} accepted`}</span>}
               <span className={s.bar} aria-hidden="true">
                 <span style={{ width: `${((f?.counts.accepted ?? 0) / max) * 100}%` }} />
               </span>
@@ -101,11 +101,11 @@ export function DateStrip({ d, days, at }: { d: Where; days: Days; at: string })
                   {body}
                 </span>
               ) : k === at ? (
-                <span className={`${s.chip} ${s.here}`} aria-current="page" aria-label={`${dateLabel(k)}, this day: ${f.counts.accepted} accepted`}>
+                <span className={`${s.chip} ${s.here}`} aria-current="page">
                   {body}
                 </span>
               ) : (
-                <IntentLink href={dayPath(d, k)} className={s.chip} aria-label={`${dateLabel(k)}: ${f.counts.accepted} accepted`}>
+                <IntentLink href={dayPath(d, k)} className={s.chip}>
                   {body}
                 </IntentLink>
               )}
@@ -126,17 +126,23 @@ export function VersusList({ rows, today }: { rows: Versus; today: boolean }) {
     <ul className={s.versus}>
       {rows.map((r) => {
         const ratio = r.avg ? r.n / r.avg : undefined;
-        const vs =
-          r.avg === undefined ? (today ? "its first day" : "its only full day yet") : r.avg === 0 ? (r.n ? "none on an average day" : "none on any day") : ratio! >= 1.15 ? `${ratio!.toFixed(1)}× an average day` : ratio! <= 0.85 ? `${Math.round(ratio! * 100)}% of an average day` : "about an average day";
+        const tone = ratio === undefined ? "" : ratio >= 1.15 ? (today ? "" : s.up) : ratio <= 0.85 ? s.down : "";
         return (
           <li key={r.key} className={s.vrow}>
             <b>
               {r.n.toLocaleString("en-US")}
               <small>{r.label}</small>
             </b>
-            <span className={ratio !== undefined && ratio >= 1.15 && !today ? s.up : undefined}>
-              {vs}
-              {r.avg !== undefined && r.avg > 0 ? ` (${fmt(r.avg)})` : ""}
+            <span>
+              {r.avg === undefined ? (
+                today ? "its first day" : "its only full day yet"
+              ) : r.avg === 0 ? (
+                r.n ? "none on an average day" : "none on any day"
+              ) : (
+                <>
+                  <em className={tone}>{ratio! >= 0.95 && ratio! <= 1.05 ? "≈" : `${ratio!.toFixed(1)}×`}</em> average {fmt(r.avg)}
+                </>
+              )}
             </span>
             <span className={s.vbar} aria-hidden="true">
               <span className={r.key === "accepted" ? s.amber : undefined} style={{ width: `${Math.min(100, (r.n / r.max) * 100)}%` }} />

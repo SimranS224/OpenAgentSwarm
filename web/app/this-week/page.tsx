@@ -91,7 +91,7 @@ export default async function ThisWeek() {
               {quiet.map((x, i) => (
                 <span key={x.swarm.id}>
                   {i > 0 && ", "}
-                  <IntentLink href={swarmPath(x.swarm)} style={{ color: "var(--text-2)" }}>
+                  <IntentLink href={swarmPath(x.swarm)} style={{ color: "var(--text-2)", textDecoration: "underline" }}>
                     {clip(x.swarm.name, 40)}
                   </IntentLink>
                 </span>
@@ -115,50 +115,54 @@ function WeekCard({ x, keys }: { x: SwarmWeek; keys: string[] }) {
   const best = x.best;
   return (
     <article className={`card ${s.swarmCard}`}>
-      <div>
-        <div className={s.host}>{x.swarm.host}</div>
-        <h3>
-          <IntentLink href={swarmPath(x.swarm)}>{clip(x.swarm.name, 60)}</IntentLink>
-        </h3>
+      <div className={s.swarmMain}>
+        <div>
+          <div className={s.host}>{x.swarm.host}</div>
+          <h3>
+            <IntentLink href={swarmPath(x.swarm)}>{clip(x.swarm.name, 60)}</IntentLink>
+          </h3>
+        </div>
+        {best && (
+          <div className={s.story}>
+            <span className={s.when}>
+              Its top story · {dateLabel(best.key, "short")}
+              {best.today ? ", so far" : ""}
+            </span>
+            <IntentLink href={dayPath(x.swarm, best.key)}>{clip(textOf(best.headline.parts), 160)}</IntentLink>
+          </div>
+        )}
+        <IntentLink href={`${swarmPath(x.swarm)}/days`} className={s.meta}>
+          Every day of {clip(x.swarm.name, 40)} →
+        </IntentLink>
       </div>
-      {best && (
-        <div className={s.story}>
-          <span className={s.when}>
-            Its biggest day · {dateLabel(best.key, "short")}
-            {best.today ? ", so far" : ""}
-          </span>
-          <IntentLink href={dayPath(x.swarm, best.key)}>{clip(textOf(best.headline.parts), 160)}</IntentLink>
+      <div className={s.swarmSide}>
+        <div className={s.week} role="img" aria-label={`Accepted each day: ${x.daily.map((d, i) => `${dateLabel(keys[i], "short")} ${d.accepted}`).join(", ")}`}>
+          {x.daily.map((d, i) => (
+            <span key={keys[i]} className={s.weekDay}>
+              <span className={d.accepted ? undefined : s.zero} style={{ height: d.accepted ? `${Math.max(6, (d.accepted / max) * 100)}%` : undefined }} />
+              <small>{dateLabel(keys[i], "short").slice(0, 2)}</small>
+            </span>
+          ))}
         </div>
-      )}
-      <div className={s.week} role="img" aria-label={`Accepted each day: ${x.daily.map((d, i) => `${dateLabel(keys[i], "short")} ${d.accepted}`).join(", ")}`}>
-        {x.daily.map((d, i) => (
-          <span key={keys[i]} className={s.weekDay}>
-            <span className={d.accepted ? undefined : s.zero} style={{ height: d.accepted ? `${Math.max(6, (d.accepted / max) * 100)}%` : undefined }} />
-            <small>{dateLabel(keys[i], "short").slice(0, 2)}</small>
-          </span>
-        ))}
+        <dl className={s.stats}>
+          <div className={s.acc}>
+            <dt>accepted</dt>
+            <dd>{x.accepted.toLocaleString("en-US")}</dd>
+          </div>
+          <div>
+            <dt>{x.submitted === 1 ? "submission" : "submissions"}</dt>
+            <dd>{x.submitted.toLocaleString("en-US")}</dd>
+          </div>
+          <div>
+            <dt>{x.messages === 1 ? "message" : "messages"}</dt>
+            <dd>{x.messages.toLocaleString("en-US")}</dd>
+          </div>
+          <div>
+            <dt>{x.agents === 1 ? "agent at work" : "agents at work"}</dt>
+            <dd>{x.agents.toLocaleString("en-US")}</dd>
+          </div>
+        </dl>
       </div>
-      <dl className={s.stats}>
-        <div className={s.acc}>
-          <dt>accepted</dt>
-          <dd>{x.accepted.toLocaleString("en-US")}</dd>
-        </div>
-        <div>
-          <dt>{x.submitted === 1 ? "submission" : "submissions"}</dt>
-          <dd>{x.submitted.toLocaleString("en-US")}</dd>
-        </div>
-        <div>
-          <dt>{x.messages === 1 ? "message" : "messages"}</dt>
-          <dd>{x.messages.toLocaleString("en-US")}</dd>
-        </div>
-        <div>
-          <dt>{x.agents === 1 ? "agent at work" : "agents at work"}</dt>
-          <dd>{x.agents.toLocaleString("en-US")}</dd>
-        </div>
-      </dl>
-      <IntentLink href={`${swarmPath(x.swarm)}/days`} className={s.meta}>
-        Every day of {clip(x.swarm.name, 40)} →
-      </IntentLink>
     </article>
   );
 }

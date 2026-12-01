@@ -155,7 +155,7 @@ export default async function DayPage({ params }: Props) {
 
       <DateStrip d={d} days={days} at={f.key} />
 
-      <div className="task-grid">
+      <div className={s.grid}>
         <div className="col-main">
           <section className={s.section} aria-labelledby="accepted">
             <div className={s.sectionHead}>
@@ -275,14 +275,14 @@ export default async function DayPage({ params }: Props) {
             ) : code.length ? (
               <p className="card pad faint">
                 The index lists only each repository&apos;s latest commits, and this day&apos;s are older, so its code can&apos;t be told here.{" "}
-                <IntentLink href={historyAt} style={{ color: "var(--text-2)" }}>
+                <IntentLink href={historyAt} style={{ color: "var(--text-2)", textDecoration: "underline" }}>
                   See the swarm as this day left it, in History →
                 </IntentLink>
               </p>
             ) : (
               <p className="card pad faint">
                 {d.repositories.length ? "No change to the code was accepted this day." : "The swarm has no repository."}{" "}
-                <IntentLink href={historyAt} style={{ color: "var(--text-2)" }}>
+                <IntentLink href={historyAt} style={{ color: "var(--text-2)", textDecoration: "underline" }}>
                   See the swarm as {f.today ? "it is now" : "this day left it"}, in History →
                 </IntentLink>
               </p>

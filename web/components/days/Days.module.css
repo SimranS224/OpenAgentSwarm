@@ -350,6 +350,21 @@ a.arrow:hover {
   color: var(--line-2);
 }
 
+/* The day's two columns: its stories, then the side cards, which scroll with the page */
+
+.grid {
+  display: grid;
+  gap: 24px;
+  grid-template-columns: minmax(0, 1fr);
+  margin-top: 8px;
+}
+
+@media (min-width: 1000px) {
+  .grid {
+    grid-template-columns: minmax(0, 1fr) 320px;
+  }
+}
+
 /* Sections */
 
 .section {
@@ -398,6 +413,14 @@ a.arrow:hover {
 
 .row:first-child {
   border-top: 0;
+}
+
+@media (max-width: 560px) {
+  .row {
+    grid-template-columns: 38px 12px minmax(0, 1fr);
+    gap: 4px 8px;
+    padding: 12px 14px;
+  }
 }
 
 .row time {
@@ -584,8 +607,22 @@ a.arrow:hover {
   white-space: nowrap;
 }
 
+.vrow b small {
+  white-space: nowrap;
+}
+
+.vrow em {
+  font-style: normal;
+  font-weight: 650;
+  color: var(--text-2);
+}
+
 .vrow .up {
   color: var(--ok);
+}
+
+.vrow .down {
+  color: var(--text-3);
 }
 
 .vbar {
@@ -1210,15 +1247,34 @@ a.cell:hover {
 
 .weekGrid {
   display: grid;
-  gap: 16px;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
+  gap: 14px;
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .swarmCard {
   padding: 18px 20px;
   display: grid;
+  gap: 14px 40px;
+  align-items: center;
+  min-width: 0;
+}
+
+@media (min-width: 760px) {
+  .swarmCard {
+    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+    padding: 20px 24px;
+  }
+}
+
+.swarmSide {
+  display: grid;
   gap: 12px;
-  align-content: start;
+  min-width: 0;
+}
+
+.swarmMain {
+  display: grid;
+  gap: 12px;
   min-width: 0;
 }
 
@@ -1269,7 +1325,7 @@ a.cell:hover {
   grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 4px;
   align-items: end;
-  height: 58px;
+  height: 72px;
 }
 
 .weekDay {
