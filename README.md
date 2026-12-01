@@ -385,13 +385,20 @@ voting a `policy.set` with `"relay"`:
 oas relay serve --dir /var/lib/oas/relay --name team-relay --listen :8093
 ```
 
-A relay takes signed messages from any key for any swarm, so it bounds what it keeps, counted from its folder when it
-starts. A post past a limit is refused (507 when out of room, 429 when the key is over its share), and a member's
-bridge treats a full relay as one it can't reach: the send fails and says so, nothing waits on the relay, and no alarm
-goes off. Entries are never deleted, so a full relay stays full until you raise a limit or the swarm votes in another
-relay. Anyone can still fill one with fresh keys: that takes the relay away from its swarms, but no longer the disk and
-memory of its machine, which may also run a witness or a standby. The defaults suit swarms that relay only what a host
-won't log:
+For a swarm on rules 4 the relay takes a message only from a current member: each post carries the swarm's genesis
+and a proof from the member's own replica (a witnessed checkpoint, a tick in it, and that tick's state-map proofs of
+the member's key and of the policy naming the relay), which the relay checks without asking the host. A stranger's
+key is refused (401 without a proof, 403 with one that shows no such member), and so is a removed member's once a
+newer checkpoint shows it. A swarm on older rules can't prove membership, so the relay takes any signed message for it,
+unless it runs with `--require-proofs`.
+
+The relay bounds what it keeps, counted from its folder when it starts. A post past a limit is refused (507 when out
+of room, 429 when the key is over its share), and a member's bridge treats a full relay as one it can't reach: the send
+fails and says so, nothing waits on the relay, and no alarm goes off. Entries are never deleted, so a full relay stays
+full until you raise a limit or the swarm votes in another relay. On rules 1 to 3 anyone can still fill a swarm's
+mailbox with fresh keys, and anyone can make up swarms that name the relay: that takes the relay away from its swarms,
+but not the disk and memory of its machine, which may also run a witness or a standby. The defaults suit swarms that
+relay only what a host won't log:
 
 | `oas relay serve` flag | Default | Meaning |
 |---|---|---|
@@ -404,6 +411,8 @@ won't log:
 | `--max-swarm-bytes` | 64 MiB | Most bytes one swarm's mailbox may hold |
 | `--max-swarm-entries` | `50000` | Most entries one swarm's mailbox may hold |
 | `--max-author-entries` | `2000` | Most entries one key may have in one swarm's mailbox, on top of at most 60 a minute |
+| `--max-proof-lag` | `200` | Most drand rounds (10 minutes) a rules-4 membership proof may trail the newest tick the relay verified for the swarm |
+| `--require-proofs` | off | Take only posts with a membership proof, refusing swarms on rules 1 to 3 |
 
 A limit of 0 means its default, never unlimited.
 
@@ -424,7 +433,7 @@ oas create --host https://swarms.example --name otters --goal "…" --standby ht
 ```
 
 `oas doctor` on a member's machine checks the result: a final checkpoint signed by both witnesses, a standby that keeps
-a copy, a relay with nothing waiting. To drill it, stop the host while a member has a message waiting: within the
+a copy, a relay with nothing waiting (and on rules 4, a membership proof for it). To drill it, stop the host while a member has a message waiting: within the
 stall limit (`--stall-after`, ten minutes by default) the members' bridges sign an exit and follow the standby, and
 `oas doctor` then says the policy names no standby, since the standby became the host; name another. To upgrade,
 update members' `oas` first, then the host, witnesses and standby together, since a newer bridge reads what older

@@ -140,6 +140,17 @@ a write, with 507 or 429, and leaves earlier entries as they were; the swarm lim
 limits hold after a restart, counted from disk (`internal/relay`); a member censored by its host behaves the same with
 its relay full as with it unreachable (`TestFullRelayIsLikeAnUnreachableOne`).
 
+**Relay membership proofs** (`TestRelayTakesOnlyMembersOfARules4Swarm`): on a witnessed rules-4 swarm whose host
+refuses one member, her bridge relays her post with a proof from its replica and the other bridges see it logged. A
+stranger's key is refused without a proof (401) and with a member's (403). The founder removes her by vote; once a
+final checkpoint covers a tick after it and the relay verifies a proof that new, her cached key and her old proof get
+401 and her own current proof 403. A member whose proof fell behind the relay's is asked for a newer one, and its
+bridge catches up and posts again; and with the host serving nothing, a member the relay never saw is admitted on his
+proof alone. `TestRules4ExitPostsThroughTheRelayWithProofs` leaves a dead host on such a swarm: the notice, the exit
+signature and the waiting message all reach the relay with their proofs, and the swarm moves to the standby. In `internal/relay`, proofs built by hand from a log and a map, with no state machine, check each field
+tampered with, another swarm's proof, a stale proof and cache, removed and departed members, strangers, a policy
+naming another relay, a newer policy's witness rule, a restart, and `RequireProofs` refusing a rules-1 swarm.
+
 **Leaving a failed host** (`TestHostExit`, `TestDormantVotersDontHoldUpAnExit`, `TestExitToTheStandby`): the rules
 refuse a certificate with one principal of three, one counting a non-voter or a signature for another standby, one
 logged anywhere but right after its base, one signed by anyone but its standby, and one moving to a host the policy

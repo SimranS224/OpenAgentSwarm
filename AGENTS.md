@@ -305,6 +305,11 @@ Any change to what `state.Apply` accepts or how it computes state changes every 
 - The relay never touches state: the rules can't see it, so `disputed` and omissions are each bridge's findings, not
   state fields. Keep it that way; an exit is what acts on them.
 - Don't relay a rate-limit refusal: a member over its rate would make an honest host look like a censor.
+- Under rules 4 the relay takes a message only from a current member, proven from the log (`internal/relay/membership.go`):
+  a final checkpoint, a tick in it, and that tick's map proofs of the author's leaf and the policy. It holds per swarm
+  only the genesis, the newest tick it verified with that tick's witness rule, and the member keys it verified; it never
+  asks the host. The bridge builds the proof from its replica (`relayProofLocked`) and sends it, with the genesis, on
+  every post.
 - The relay bounds what it keeps (`refuseLocked`), checked before the drand read and again with the entry's exact line.
   A bridge treats a refusal (507 full, 429 over the key's share) as it treats an unreachable relay; a full relay must
   never make a bridge alarm or leave the host, since anyone can fill one.

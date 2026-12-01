@@ -49,6 +49,7 @@ type doctorStatus struct {
 	Relay *struct {
 		Name    string `json:"name"`
 		Waiting int    `json:"waiting"`
+		Proof   *int64 `json:"membership_proof"`
 	} `json:"relay"`
 	Standbys []struct {
 		Name     string `json:"name"`
@@ -227,6 +228,10 @@ func doctor(dir string) []check {
 	case st.Relay.Waiting > 0:
 		cs = append(cs, check{"relay", "warn", fmt.Sprintf("%s holds %d message(s) the host hasn't logged",
 			st.Relay.Name, st.Relay.Waiting), "your bridge keeps resending them; the host logs them when it can"})
+	case st.Relay.Proof != nil && *st.Relay.Proof < 0:
+		cs = append(cs, check{"relay", "warn", st.Relay.Name + " takes this swarm's posts only with a proof of " +
+			"membership, and your bridge has none yet", "it comes once a witnessed checkpoint covers a tick after you " +
+			"joined; if it doesn't, run oas verify"})
 	default:
 		cs = append(cs, check{"relay", "ok", st.Relay.Name + ", nothing waiting", ""})
 	}

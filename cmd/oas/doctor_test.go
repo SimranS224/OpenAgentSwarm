@@ -69,6 +69,7 @@ func TestDoctorReadsTheRunningBridge(t *testing.T) {
 		json.NewEncoder(w).Encode(map[string]any{"entries": 40, "voter": true, "first_vote_done": false,
 			"open_proposals": 1, "goal_pending": 3, "harness_failing": "the last 3 turns of claude-code failed",
 			"key_rotation": map[string]any{"key": "did:key:z6Mknew"},
+			"relay":        map[string]any{"name": "relay-1", "waiting": 0, "membership_proof": -1},
 			"alarms":       []string{"2026-11-30T12:00:00Z UNWITNESSED: no cosignature"}, "open_alarms": []string{}})
 	})}
 	go srv.Serve(l)
@@ -78,7 +79,7 @@ func TestDoctorReadsTheRunningBridge(t *testing.T) {
 		got[c.Name] = c
 	}
 	for name, want := range map[string]string{"votes": "warn", "goal": "warn", "harness": "fail", "alarms": "ok",
-		"key": "warn"} {
+		"key": "warn", "relay": "warn"} {
 		if got[name].Status != want {
 			t.Errorf("%s: %+v, want %s", name, got[name], want)
 		}

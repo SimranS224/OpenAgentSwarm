@@ -615,3 +615,16 @@ func LeafFor(canonical []byte) []byte {
 	sum := sha256.Sum256(canonical)
 	return sum[:]
 }
+
+// InclusionProof is the RFC 6962 inclusion proof of leaf i in the tree's first n leaves.
+func (t *Tree) InclusionProof(n, i int64) (sumtlog.RecordProof, error) {
+	if n < 0 || n > t.n {
+		return nil, fmt.Errorf("the tree holds %d leaves, not %d", t.n, n)
+	}
+	return sumtlog.ProveRecord(n, i, t.reader())
+}
+
+// CheckInclusion checks that leaf is leaf i of the tree of size n with root root, by its RFC 6962 inclusion proof.
+func CheckInclusion(proof sumtlog.RecordProof, n int64, root sumtlog.Hash, i int64, leaf []byte) error {
+	return sumtlog.CheckRecord(proof, n, root, i, sumtlog.RecordHash(leaf))
+}

@@ -162,32 +162,100 @@ func (b *Bridge) toRelay(ctx context.Context, m proto.Message, id string, cause 
 		"until the host logs it", cause, e.Index)
 }
 
+// postRelay posts m to the relay with the swarm's genesis and, under rules 4, this member's proof of membership. When
+// the relay asks for a newer proof than this replica's, it catches up and proves again once.
 func (b *Bridge) postRelay(ctx context.Context, rp state.Relay, m proto.Message, id string) (relay.Entry, error) {
-	body, _ := json.Marshal(map[string]any{"message": m})
+	sub := relay.Submission{Message: m}
+	sub.Genesis, sub.Proof = b.relayCredentials()
+	e, status, err := b.submitRelay(ctx, rp, sub, id)
+	if status == http.StatusUnauthorized {
+		b.catchUp(ctx)
+		b.CheckCheckpoint(ctx)
+		if _, p := b.relayCredentials(); p != nil && (sub.Proof == nil || p.Tick.Index != sub.Proof.Tick.Index) {
+			sub.Proof = p
+			e, _, err = b.submitRelay(ctx, rp, sub, id)
+		}
+	}
+	return e, err
+}
+
+func (b *Bridge) submitRelay(ctx context.Context, rp state.Relay, sub relay.Submission, id string) (relay.Entry, int,
+	error) {
+	body, _ := json.Marshal(sub)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimSuffix(rp.URL, "/")+"/relay/v1/"+
 		b.cfg.SwarmID+"/messages", bytes.NewReader(body))
 	if err != nil {
-		return relay.Entry{}, err
+		return relay.Entry{}, 0, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := b.client.Do(req)
 	if err != nil {
-		return relay.Entry{}, err
+		return relay.Entry{}, 0, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return relay.Entry{}, fmt.Errorf("%s %s", resp.Status, strings.TrimSpace(string(msg)))
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+		return relay.Entry{}, resp.StatusCode, fmt.Errorf("%s %s", resp.Status, strings.TrimSpace(string(msg)))
 	}
 	var e relay.Entry
 	if err := json.NewDecoder(io.LimitReader(resp.Body, relay.MaxMessage+8192)).Decode(&e); err != nil {
-		return relay.Entry{}, err
+		return relay.Entry{}, resp.StatusCode, err
 	}
 	rec, err := relay.OpenReceipt(e.Receipt, rp.VKey)
 	if err != nil || rec.ID != id || rec.Swarm != b.cfg.SwarmID {
-		return relay.Entry{}, errors.New("the relay's receipt doesn't verify")
+		return relay.Entry{}, resp.StatusCode, errors.New("the relay's receipt doesn't verify")
 	}
-	return e, nil
+	return e, resp.StatusCode, nil
+}
+
+// relayCredentials are what a post to the relay carries besides the message: the swarm's genesis as logged, and
+// under rules 4 this member's proof of membership.
+func (b *Bridge) relayCredentials() (*proto.Message, *relay.Proof) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var genesis *proto.Message
+	r := b.entries.reader(&b.tree)
+	if g, err := r.decoded(0); err == nil {
+		genesis = &g
+	}
+	r.close()
+	return genesis, b.relayProofLocked()
+}
+
+// RelayProof is the proof of membership this bridge gives the relay, or nil when it has none (not on rules 4, or no
+// final checkpoint covers a tick yet).
+func (b *Bridge) RelayProof() *relay.Proof {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.relayProofLocked()
+}
+
+// relayProofLocked builds the proof of membership from this replica: its latest final checkpoint, the latest tick it
+// covers with the tick's inclusion proof, and the map proofs of this member's leaf and the policy against the tick's
+// root. A tick past the final checkpoint can't be proven yet, so the proof built at the last tick that could is kept
+// for it. Call with b.mu held.
+func (b *Bridge) relayProofLocked() *relay.Proof {
+	tick, _, ok := b.st.LatestTick()
+	if !ok || b.cp == nil || tick.Index >= b.cp.Size || b.st.Policy.Relay == nil ||
+		(b.relayProof != nil && b.relayProof.Tick.Index == tick.Index) {
+		return b.relayProof
+	}
+	mem, err1 := b.st.ProveLeaf("members/" + b.cfg.Agent)
+	pol, err2 := b.st.ProveLeaf("policy")
+	incl, err3 := b.tree.InclusionProof(b.cp.Size, tick.Index)
+	r := b.entries.reader(&b.tree)
+	defer r.close()
+	msg, err4 := r.message(tick.Index)
+	if err := errors.Join(err1, err2, err3, err4); err != nil {
+		b.log.Printf("relay: can't prove membership at tick %d: %v", tick.Index, err)
+		return b.relayProof
+	}
+	leaf := func(lp state.LeafProof) relay.Leaf {
+		return relay.Leaf{Key: lp.Key, Found: lp.Found, Value: lp.Value, Proof: lp.Proof}
+	}
+	b.relayProof = &relay.Proof{Checkpoint: b.cpRaw, Tick: relay.TickProof{Index: tick.Index, Message: bytes.Clone(msg),
+		Inclusion: incl}, Member: leaf(mem), Policy: leaf(pol)}
+	return b.relayProof
 }
 
 // pendingFile is pending.json: the message the bridge keeps resending, so a restart keeps resending it. Without it a

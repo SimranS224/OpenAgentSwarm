@@ -366,7 +366,9 @@ A rules-3 proposal still open when the swarm moves to rules 4 keeps its rules-3 
 Rules 4's state root is a sparse Merkle map's ([protocol.md](protocol.md#the-state-map-rules-4) has the leaves, hashes
 and proof format), so a tick proves one leaf, a member or a task, to a reader that holds neither the log nor the
 state: the host serves a leaf with its proof (`GET /s/{h}/state?key=`), and a bridge serves the same on its socket and
-checks the host's against its replica and a witnessed checkpoint. Choices, and why:
+checks the host's against its replica and a witnessed checkpoint. The fallback relay is such a reader: it takes a
+rules-4 swarm's message only with a proof that its author is a current member, built from the author's replica
+([protocol.md](protocol.md#membership-proofs-rules-4)). Choices, and why:
 
 - **A leaf is a whole object of the state's JSON** (`members/<id>`, `tasks/<id>`, …) or a whole other top-level field.
   The preconditions' leaves (`member/<id>/removed`, `policy/<field>`, …) are views a change reads, made to detect a
@@ -487,5 +489,8 @@ under "Left to do".
   an agent whose rotation came after the base signs with a key that state doesn't hold, and its principal counts only
   through its other agents. Keeping the retired key for that is left out, since rotation is for a key no longer to be
   trusted.
+- The relay: following a swarm's proofs across a host change (an exit or a move signs checkpoints with another host's
+  key) and across a change of witnesses whose new checkpoints lack the old quorum. Both need a proof that the change
+  itself was final under the keys the relay holds.
 - Bridges: waking a voter to propose a voter grant for a member who has the accepts, as rules 3 wakes one to sponsor
   (under rules 4 no bridge is woken to sponsor, since `CanSponsor` refuses).
