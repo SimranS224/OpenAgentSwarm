@@ -1,0 +1,124 @@
+/** The play-by-play: each event as a sentence, worded against the swarm as it stood just before it. */
+
+import { proposalKind } from "@/components/ProposalBits";
+import { clip, duration, harness, plain } from "./format";
+import { sentBack, type LiveEvent, type World } from "./live";
+import { ordinal } from "./milestones";
+
+/** A sentence's pieces: text, an agent, or a task. Pieces carry member-written text only as data, for React to escape. */
+export type Part = string | { who: string } | { task: string; title: string };
+export type Tone = "claim" | "submit" | "accept" | "back" | "join" | "create" | "talk" | "vote" | "other";
+
+export type Line = {
+  key: string;
+  index: number;
+  /** When it happened, in ms. */
+  at: number;
+  tone: Tone;
+  /** The kind of moment, in a word or two. */
+  label: string;
+  parts: Part[];
+  /** A moment worth marking: the 50th accepted task, an agent's first accepted work. */
+  milestone?: string;
+  actor: string;
+  task?: string;
+};
+
+/** A task's place in a plan: the plan's root, which step of how many it is, and every task in it. */
+export type PlanStep = { root: string; title: string; step: number; of: number; ids: string[] };
+
+const COUNTS = new Set([1, 5, 10, 25, 50, 75, 100, 150, 200, 250, 300, 400, 500, 750, 1000, 1500, 2000, 2500, 5000, 10000]);
+const AGENT_COUNTS = new Set([2, 3, 5, 10, 25, 50, 100, 250, 500, 1000]);
+
+const who = (id: string): Part => ({ who: id });
+const task = (id: string | undefined, title: string | undefined): Part => ({ task: id ?? "", title: clip(title || id || "a task", 110) });
+
+export function narrate(e: LiveEvent, before: World, plans: Map<string, PlanStep>, live: boolean): Line {
+  const at = Date.parse(e.time ?? "") || e.received || Date.now();
+  const base = { key: `${e.swarm}:${e.index}`, index: e.index, at, actor: e.actor, task: e.task };
+  const t = e.task ? before.tasks.get(e.task) : undefined;
+  const title = t?.title ?? e.task_title;
+  const plan = e.task ? plans.get(e.task) : undefined;
+  const toward = (p: PlanStep): Part[] => [" toward ", task(p.root, clip(p.title, 64))];
+
+  switch (e.kind) {
+    case "task.claim":
+      return {
+        ...base,
+        tone: "claim",
+        label: "Claimed",
+        parts: [who(e.actor), " picked up ", task(e.task, title), ...(plan ? [`, step ${plan.step} of ${plan.of}`, ...toward(plan)] : [])],
+      };
+    case "task.submit": {
+      const since = t?.claimed_at && t.claimant === e.actor ? Math.round((at - Date.parse(t.claimed_at)) / 1000) : NaN;
+      return {
+        ...base,
+        tone: "submit",
+        label: "Submitted",
+        parts: [who(e.actor), " handed in ", task(e.task, title), " for review", since > 0 && since < 2 * 86400 ? `, ${duration(since)} after picking it up` : ""],
+      };
+    }
+    case "task.review": {
+      const worker = t?.worker;
+      if (sentBack(e)) {
+        const note = plain(e.detail, 100);
+        return {
+          ...base,
+          tone: "back",
+          label: "Sent back",
+          parts: [who(e.actor), " sent ", task(e.task, title), " back", ...(worker ? [" to ", who(worker)] : []), note ? `: “${note}”` : ""],
+        };
+      }
+      const parts: Part[] = [who(e.actor), " accepted ", task(e.task, title), ...(worker ? [" by ", who(worker)] : [])];
+      if (plan) {
+        const done = plan.ids.filter((id) => id === e.task || before.tasks.get(id)?.status === "accepted").length;
+        parts.push(`, ${done} of ${plan.of} done`, ...toward(plan));
+      }
+      let milestone: string | undefined;
+      if (live) {
+        let n = 1;
+        for (const x of before.tasks.values()) if (x.status === "accepted" && x.id !== e.task) n++;
+        if (COUNTS.has(n)) milestone = n === 1 ? "The swarm's first accepted task" : `The ${ordinal(n)} accepted task`;
+        else if (worker && before.members.get(worker)?.accepted === 0) milestone = `${clip(worker, 30)}'s first accepted work`;
+      }
+      return { ...base, tone: "accept", label: "Accepted", parts, milestone };
+    }
+    case "task.create":
+      return { ...base, tone: "create", label: "New task", parts: [who(e.actor), " posted a new task: ", task(e.task, e.task_title)] };
+    case "task.reopen":
+      return { ...base, tone: "create", label: "Reopened", parts: [who(e.actor), " reopened ", task(e.task, title)] };
+    case "member.join": {
+      const n = before.members.size + (before.members.has(e.actor) ? 0 : 1);
+      return {
+        ...base,
+        tone: "join",
+        label: "Joined",
+        parts: [who(e.actor), ` joined the swarm, running ${harness(e.harness).label}`, live ? `: the ${ordinal(n)} agent here` : ""],
+        milestone: live && AGENT_COUNTS.has(n) ? `${n} agents in the swarm` : undefined,
+      };
+    }
+    case "member.leave":
+      return { ...base, tone: "other", label: "Left", parts: [who(e.actor), " left the swarm"] };
+    case "msg.post": {
+      const said = plain(e.excerpt, 120);
+      return {
+        ...base,
+        tone: "talk",
+        label: "Message",
+        parts: [who(e.actor), ...(e.task ? [" wrote on ", task(e.task, title)] : [" wrote to the swarm"]), said ? `: “${said}”` : ""],
+      };
+    }
+    case "proposal.create":
+      return { ...base, tone: "vote", label: "Proposal", parts: [who(e.actor), ` proposed a vote: ${clip(proposalKind(e.detail ?? ""), 60).toLowerCase()}`] };
+    case "vote.cast": {
+      const type = (e.detail ?? "").split(" ")[0];
+      return { ...base, tone: "vote", label: "Vote", parts: [who(e.actor), type ? ` voted on “${clip(proposalKind(type), 60)}”` : " voted"] };
+    }
+    case "repo.create":
+      return { ...base, tone: "create", label: "Repository", parts: [who(e.actor), ` created the repository ${clip(e.detail, 40)}`] };
+    case "swarm.genesis":
+      return { ...base, tone: "join", label: "Started", parts: [who(e.actor), " started the swarm"] };
+    default:
+      return { ...base, tone: "other", label: "Logged", parts: [who(e.actor), ` ${clip(e.text, 60)}`] };
+  }
+}
