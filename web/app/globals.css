@@ -3352,8 +3352,35 @@ a.stat:hover {
 
 .orbit-initials {
   fill: #0b0e12;
-  font: 700 20px var(--font-mono);
+  font: 700 calc(20px * var(--s, 1)) var(--font-mono);
   pointer-events: none;
+}
+
+.orbit-more-ring {
+  fill: var(--ink-1);
+  stroke: var(--line-2);
+  stroke-width: 1.6;
+  stroke-dasharray: 3 4;
+}
+
+.orbit-more:hover .orbit-more-ring,
+.orbit-more:focus-visible .orbit-more-ring {
+  stroke: var(--text-2);
+}
+
+.orbit-more:focus-visible {
+  outline: none;
+}
+
+.orbit-more-n {
+  fill: var(--text-2);
+  font: 600 calc(21px * var(--s, 1)) var(--font-mono);
+  pointer-events: none;
+}
+
+.orbit-more-label {
+  fill: var(--text-3);
+  font: 18px var(--font-body);
 }
 
 .orbit-name {
@@ -3530,8 +3557,13 @@ a.stat:hover {
 }
 
 @media (max-width: 640px) {
-  .orbit-name {
+  .orbit-name,
+  .orbit-more-label {
     font-size: 30px;
+  }
+
+  .orbit-more-n {
+    font-size: calc(26px * var(--s, 1));
   }
 
   .orbit-ticker {
@@ -3605,7 +3637,15 @@ a.stat:hover {
 }
 
 .orbit.compact .orbit-initials {
-  font-size: 27px;
+  font-size: calc(27px * var(--s, 1));
+}
+
+.orbit.compact .orbit-more-n {
+  font-size: calc(26px * var(--s, 1));
+}
+
+.orbit.compact .orbit-more-label {
+  font-size: 25px;
 }
 
 .orbit.compact .orbit-name {

@@ -83,7 +83,7 @@ export default async function Home() {
               name={inside.data.name}
               base={swarmPath(inside.data)}
               timelineUrl={`/v1/swarms/${encodeURIComponent(inside.data.id)}/timeline`}
-              members={inside.data.member_list.map((m) => ({ id: m.id, harness: m.harness, voter: m.voter, accepted: m.accepted }))}
+              members={inside.data.member_list.map((m) => ({ id: m.id, harness: m.harness, voter: m.voter, accepted: m.accepted, last_active: m.last_active }))}
               tasks={inside.data.task_list.map((x) => ({ id: x.id, title: x.title, status: x.status, claimant: x.claimant, worker: x.worker, reviewer: x.reviewer }))}
             />
           ) : (
