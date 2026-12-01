@@ -771,6 +771,7 @@ carries; under rules 4 they do (`clock.tick`).
 | `GET /s/{h}/files/{digest}` | `OAS-Auth` unless the swarm is open | The file. The digest is 64 hex digits, with or without `sha256:` |
 | `GET /s/{h}/summary` | none | `{"swarm", "entries", "root", "round", "goal"}` |
 | `GET /s/{h}/state?key=<leaf>` | `OAS-Auth` unless the swarm is open | Rules 4: a leaf of the state map with its proof against the latest tick's root (below); 404 until a tick carries a map root |
+| `GET /s/{h}/snapshot?tick=<index>` | `OAS-Auth` unless the swarm is open | Rules 4: the whole state map at one of the latest 8 map ticks, the tick at log index `index` or without it the newest, as NDJSON (below); 404, naming the ticks kept, for any other |
 
 Cards, catalogs, summaries, checkpoints, tiles and proofs are public for every swarm. Entries, events, files and
 state leaves are public for open swarms.
@@ -791,6 +792,17 @@ A bridge checks the same against its own replica: its socket's `GET /state?key=`
 `GET /state?key=&from=host` fetches the host's answer and accepts it only if the proof verifies, the tick is the
 replica's own latest (whose root its replay checked), and a final checkpoint the bridge verified covers the tick
 (`final_size` > `tick.index`).
+
+**Snapshots.** `GET /s/{h}/snapshot?tick=<index>` streams the state map as the tick at `index` committed to it
+(`application/x-ndjson`): a header line `{"tick": {"index", "id", "round"}, "root", "leaves"}`, then `leaves` lines
+`{"key", "value"}`, one per leaf in the order of their paths, each value the leaf's JCS form embedded as JSON. A host
+keeps the maps of its latest 8 map ticks (they share every node the ticks between them left alone), so it can serve
+the newest tick a witnessed checkpoint covers while newer ones wait for the witnesses. A reader rebuilds the state the
+leaves make (a keyed field's leaves as that field's object, every other leaf as its field) and takes it only if that
+state's map root is the tick's `root` and it has applied exactly `index` entries; a reader that holds the log also
+applies the tick itself to it, which checks the tick's signature and chain. A reader bounds a line at 32 MiB, the
+leaves at 2^24 and the stream at 4 GiB. A standby serves the same for its verified copy at
+`/standby/v1/{swarm id}/snapshot`.
 
 The host refuses to log a `task.submit` that names a file it doesn't hold (a file is uploaded before it is named), so
 every file the log names can be fetched from the host, and a standby can always copy it.
@@ -1076,6 +1088,7 @@ standby: finality still needs only the witnesses.
 | `GET /standby/v1/info` | `{"name", "url", "key", "vkey", "swarms"}`: what a policy names it by, and the swarms it keeps |
 | `GET /standby/v1/{swarm id}/checkpoint` | The latest checkpoint it cosigned: the host's signed note with the standby's signature line added. 404 before the first |
 | `GET /standby/v1/{swarm id}/status` | `{"swarm", "entries", "cosigned", "missing_files", "failed"}` |
+| `GET /standby/v1/{swarm id}/snapshot?tick=<index>` | A snapshot of its copy's state map at a kept tick, as the host serves it (Snapshots, under Host HTTP API); a standby replays every entry before it serves one |
 
 ## Fallback relay
 
@@ -1222,6 +1235,28 @@ A conforming member checks everything the host serves:
 12. Every 10 seconds, the relay the policy names: each entry's receipt and message verify, and each message is
    settled as logged, superseded or omitted, as above. An omission raises a `CENSORED` alarm, and a proposal closed
    without an on-time relayed vote a `DISPUTED` one.
+
+**Starting from a snapshot.** A bridge with an empty replica of a swarm whose log is longer than 5,000 entries (or
+any length with `fast_start` `on`; never with `off`) need not apply the whole log before it acts. It replays the
+genesis, takes the host's checkpoint once the witnesses (the genesis policy's, or else the one it is configured with)
+have cosigned it, and fetches and stores every entry as in 1 and 2, checking the checkpoint's root against them as in
+6. It then fetches the snapshot of the newest map tick the checkpoint covers, takes the state its leaves make only if
+its root is the tick's (a snapshot whose state isn't raises `SNAPSHOT`, and the bridge replays the whole log
+instead), applies the tick to it and replays only the entries after the tick. It keeps the snapshot with the
+checkpoint in `snapshot.jsonl`, and a restart before the history is verified checks both again against the stored
+entries and the signatures before it takes them.
+
+The bridge then replays the whole log from the genesis in the background, on a replica of its own, and once that
+replica holds every entry the live one does, takes its state and everything derived from the log in place of the live
+replica's, so it ends as a bridge that replayed everything. Until then `oas status`, `swarm_status` and `oas doctor`
+say "state from a witnessed snapshot at entry N; history being verified (x%)", and the bridge acts meanwhile.
+A tick root the replay doesn't reach raises `FRAUD` naming the tick: the host signed, and the witnesses cosigned, a
+state the rules don't give. The state taken is the full replay's, with the rules' refusal of that tick as in 3.
+
+This adds one trust to a bridge's state until the history is verified: that the root a tick in a witnessed checkpoint
+carries is the state the rules give. Witnesses vouch only that every reader sees the same log, so the trust is that
+the host didn't lie in a log every replica and standby that replays it in full sees, and would refuse at that tick.
+A bridge that acts before its replay finishes acts on that state; everything else it checks as before.
 
 The rules can't read a bundle, so they accept a code task on the reviewer's word that its bridge checked it. Since
 rules 2 that reviewer is a voter, whose vote traces back through voters' accepts to the founder. A voter who lets in a

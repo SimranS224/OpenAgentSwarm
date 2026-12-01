@@ -672,6 +672,14 @@ func (b *Bridge) takeReplicaLocked(sh *Bridge, f *fastStart, held bool) {
 		}
 		b.released[t] = true
 	}
+	for t, due := range sh.resubmits {
+		if _, live := b.resubmits[t]; !live && due.at < f.tick.Index {
+			if b.resubmits == nil {
+				b.resubmits = map[string]*resubmitDue{}
+			}
+			b.resubmits[t] = due
+		}
+	}
 	if sh.frozen != nil && b.frozen == nil {
 		b.frozen, b.upgrade = sh.frozen, sh.upgrade
 	}
