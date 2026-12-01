@@ -157,6 +157,9 @@ func createSwarmPolicy(t *testing.T, r *hostRig, founder ed25519.PrivateKey, pol
 func createSwarmRules(t *testing.T, r *hostRig, founder ed25519.PrivateKey, policy state.Policy, rules int) (swarmURL,
 	swarmID string) {
 	t.Helper()
+	if rules >= 4 && policy.Beacon == nil {
+		policy.Beacon = testBeacon() // rules 4 verifies every tick's signature, which the fake drand signs with its own key
+	}
 	g := state.Genesis{Kind: "swarm.genesis", Name: "integrity", Goal: "Stay honest", Join: state.Join{Mode: "open"},
 		HostKey: r.h.HostKey(), Policy: policy, Rules: rules}
 	m, _ := proto.NewMessage("", g, "")
