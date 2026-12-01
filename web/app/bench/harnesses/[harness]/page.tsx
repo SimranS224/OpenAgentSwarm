@@ -6,7 +6,7 @@ import { groupOf, groupPath, loadScope, unslug } from "@/lib/bench";
 import { groupLd } from "@/lib/benchLd";
 import { clip, plural } from "@/lib/format";
 import { JsonLd } from "@/lib/jsonld";
-import { pageMeta, pageTitle } from "@/lib/seo";
+import { keepLastGood, pageMeta, pageTitle } from "@/lib/seo";
 
 export const revalidate = 300;
 
@@ -38,6 +38,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 export default async function HarnessPage({ params }: Props) {
   const { key, r, g } = await read(params);
   if (key === undefined || !r) notFound();
+  keepLastGood(r, "the bench");
   if (!r.ok) return <BenchDown error={r.error} />;
   if (!g) notFound();
   return (

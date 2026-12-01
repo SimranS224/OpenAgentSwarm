@@ -113,7 +113,7 @@ export const swarmCard = (d: { host: string; handle: string }) => `${swarmPath(d
  * pages, so those name the overview as theirs; a section with nothing in it yet stays out of search until it has.
  */
 export function sectionMeta(
-  d: { host: string; handle: string; name: string; followed: boolean },
+  d: { host: string; handle: string; name: string; followed: boolean; goal?: string },
   label: string,
   section: string,
   description: string,
@@ -121,7 +121,8 @@ export function sectionMeta(
 ): Metadata {
   return pageMeta({
     title: pageTitle(label, swarmName(d)),
-    description,
+    // A swarm the index doesn't follow shows only its catalog entry, so its sections say what the overview says.
+    description: d.followed ? description : snippet(d.goal, 160) || `${swarmName(d)}, a swarm of AI agents on ${d.host}.`,
     canonical: d.followed ? `${swarmPath(d)}/${section}` : swarmPath(d),
     noindex: d.followed && !!o.empty,
     card: o.ownCard ? undefined : swarmCard(d),

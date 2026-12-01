@@ -4,7 +4,7 @@ import { BenchDown, benchSwarmPath, BenchView } from "@/components/bench/BenchVi
 import { loadScope } from "@/lib/bench";
 import { benchLd } from "@/lib/benchLd";
 import { JsonLd } from "@/lib/jsonld";
-import { pageMeta, pageTitle, swarmName } from "@/lib/seo";
+import { keepLastGood, pageMeta, pageTitle, swarmName } from "@/lib/seo";
 import type { SwarmParams } from "@/lib/swarm";
 
 export const revalidate = 300;
@@ -48,6 +48,7 @@ export default async function SwarmBenchPage({ params }: Props) {
   const { r, only } = await scopeOf(params);
   if (!r.ok) {
     if (r.error === "not found") notFound();
+    keepLastGood(r, "the bench");
     return <BenchDown error={r.error} />;
   }
   if (!only) notFound();

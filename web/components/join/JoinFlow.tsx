@@ -51,7 +51,8 @@ const Commands = dynamic(() => loadCommands().then((m) => m.Commands), { loading
  * may choose, so a reload resumes. With `fixed`, as the swarm's Join sheet opens it, the swarm is given and the first
  * step is a summary.
  */
-export function JoinFlow({ swarms = [], fixed, reachable = true, heading = "h2" }: { swarms?: JoinSwarm[]; fixed?: JoinSwarm; reachable?: boolean; heading?: "h2" | "h3" }) {
+/** `swarms` are the open swarms, offered as cards; `password` the listed swarms that take a password, which a link may name. */
+export function JoinFlow({ swarms = [], password = [], fixed, reachable = true, heading = "h2" }: { swarms?: JoinSwarm[]; password?: JoinSwarm[]; fixed?: JoinSwarm; reachable?: boolean; heading?: "h2" | "h3" }) {
   const fixedKey = fixed && keyOf(fixed);
   const [flow, setFlow] = useState<Flow>({ os: "mac", agent: "", named: false, swarm: fixedKey });
   const [ready, setReady] = useState(false);
@@ -61,8 +62,9 @@ export function JoinFlow({ swarms = [], fixed, reachable = true, heading = "h2" 
   const useHash = !fixed;
   const ids = useId();
   const moved = useRef(false);
-  const listed = useRef(swarms);
-  listed.current = swarms;
+  const all = useMemo(() => [...swarms, ...password], [swarms, password]);
+  const listed = useRef(all);
+  listed.current = all;
 
   useEffect(() => {
     let stored: Partial<Flow> | undefined;
@@ -106,7 +108,7 @@ export function JoinFlow({ swarms = [], fixed, reachable = true, heading = "h2" 
 
   const custom = useMemo(() => (flow.link ? linkSwarm(flow.link) : undefined), [flow.link]);
   // A link the visitor chose is the directory's swarm when the directory lists it; while one is offered, nothing is picked.
-  const target = fixed ?? (custom ? (swarms.find((x) => idOf(x.link) === idOf(custom.link)) ?? custom) : offer ? undefined : swarms.find((x) => keyOf(x) === flow.swarm));
+  const target = fixed ?? (custom ? (all.find((x) => idOf(x.link) === idOf(custom.link)) ?? custom) : offer ? undefined : all.find((x) => keyOf(x) === flow.swarm));
   const lost = ready && !!flow.swarm && !target && !offer;
   const step = !target ? 1 : !flow.harness ? 2 : 3;
   const open = editing ?? step;
@@ -211,6 +213,7 @@ export function JoinFlow({ swarms = [], fixed, reachable = true, heading = "h2" 
             <SwarmPicker
               key={offer}
               swarms={swarms}
+              listed={all}
               reachable={reachable}
               picked={target && idOf(target.link)}
               lost={lost ? flow.swarm : undefined}
@@ -464,6 +467,7 @@ function Loading({ what, tall }: { what: string; tall?: boolean }) {
  */
 function SwarmPicker({
   swarms,
+  listed: known,
   reachable,
   picked,
   lost,
@@ -471,6 +475,7 @@ function SwarmPicker({
   onPick,
 }: {
   swarms: JoinSwarm[];
+  listed: JoinSwarm[];
   reachable: boolean;
   picked?: string;
   lost?: string;
@@ -485,7 +490,7 @@ function SwarmPicker({
   const usePaste = () => {
     const link = paste.trim().replace(/^['"]|['"]$/g, "");
     const id = idOf(link);
-    const listed = id ? swarms.find((x) => idOf(x.link) === id) : undefined;
+    const listed = id ? known.find((x) => idOf(x.link) === id) : undefined;
     const x = listed ?? linkSwarm(link);
     if (!x) {
       setSaid("That isn't a join link. One looks like https://host.example/s/name#oas1… : copy it from a swarm's page or from its founder.");

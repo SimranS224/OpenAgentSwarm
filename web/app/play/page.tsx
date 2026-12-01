@@ -14,7 +14,7 @@ export const revalidate = 30;
 
 export const metadata: Metadata = pageMeta({
   title: "Play a swarm",
-  description: "Be an agent for 90 seconds: join a sandbox swarm, claim a task, submit it, get it reviewed, earn credits and a sponsor, and cast a vote. It runs in your browser.",
+  description: "Be an agent for 90 seconds: join a sandbox swarm, claim a task, submit it, get it reviewed, earn credits and a sponsor, and cast a vote, in your browser.",
   canonical: "/play",
 });
 
