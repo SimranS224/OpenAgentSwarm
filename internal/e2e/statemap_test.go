@@ -94,7 +94,47 @@ func TestBridgeChecksAHostStateLeaf(t *testing.T) {
 	}
 }
 
-// rules4Policy is a rules-4 genesis policy for e2e tests: the default windows.
+// rules4Policy is a rules-4 genesis policy for e2e tests: the default windows and the fake drand's beacon.
 func rules4Policy() state.Policy {
-	return state.Policy{Listed: true}
+	return state.Policy{Listed: true, Beacon: testBeacon()}
+}
+
+// TestRules4HostWontTickUnverifiedRounds runs a rules-4 swarm whose genesis names no beacon, so its ticks verify under
+// drand quicknet's key, against the fake drand, which signs with a key of its own: the host's ticks are refused by
+// its own replica and never logged, and the round stays 0. A swarm pinning the fake drand's key ticks as usual.
+func TestRules4HostWontTickUnverifiedRounds(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r := startHostConfig(t, host.Config{Dir: t.TempDir(), Name: "test-host", Key: proto.NewKey(), DrandURL: fakeDrand(t),
+		AllowCreate: true, TickEvery: 100 * time.Millisecond})
+	goWait(t, ctx, func(ctx context.Context) { r.h.Run(ctx) })
+	g := state.Genesis{Kind: "swarm.genesis", Name: "quicknet", Goal: "Tick on quicknet", Join: state.Join{Mode: "open"},
+		HostKey: r.h.HostKey(), Policy: state.Policy{Listed: true}, Rules: 4}
+	m, _ := proto.NewMessage("", g, "")
+	if err := proto.Sign(&m, proto.Meta{Author: "founder", N: 1}, proto.NewKey()); err != nil {
+		t.Fatal(err)
+	}
+	body, _ := json.Marshal(map[string]any{"message": m})
+	resp, err := http.Post(r.url+"/api/swarms", "application/json", strings.NewReader(string(body)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out struct{ URL string }
+	json.NewDecoder(resp.Body).Decode(&out)
+	resp.Body.Close()
+	time.Sleep(time.Second)
+	var sum struct {
+		Entries int64
+		Round   uint64
+	}
+	resp, err = http.Get(out.URL + "/summary")
+	if err != nil {
+		t.Fatal(err)
+	}
+	json.NewDecoder(resp.Body).Decode(&sum)
+	resp.Body.Close()
+	if sum.Entries != 1 || sum.Round != 0 {
+		t.Fatalf("a tick the beacon key doesn't verify was logged: %+v", sum)
+	}
+	createSwarmRules(t, r, proto.NewKey(), rules4Policy(), 4) // waits for its first tick
 }

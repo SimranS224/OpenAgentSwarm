@@ -77,7 +77,11 @@ func newWorldRules(t *testing.T, mode string, rules int) (*world, *actor) {
 }
 
 func (w *world) tick(round uint64) error {
-	return w.apply(w.host, map[string]any{"oas": "clock.tick", "round": round, "root": w.st.Root()}, "")
+	act := map[string]any{"oas": "clock.tick", "round": round, "root": w.st.Root()}
+	if w.st.RulesIn() >= 4 {
+		act["signature"] = testSig(round)
+	}
+	return w.apply(w.host, act, "")
 }
 
 func TestCloneKeepsRoot(t *testing.T) {

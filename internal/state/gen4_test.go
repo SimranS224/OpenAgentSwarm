@@ -208,7 +208,7 @@ func (g *gen) randomPolicyChange4() string {
 		case 9:
 			c["upgrade_lapse_rounds"] = g.r.IntN(120)
 		case 8:
-			b := testBeacon
+			b := g.beacon()
 			switch g.r.IntN(4) {
 			case 0:
 				c["beacon"] = map[string]any{}
@@ -481,8 +481,19 @@ func (g *gen) randomSupport(a *gActor) {
 	_ = g.send(a, map[string]any{"oas": "rules.support", "version": v}, "")
 }
 
+// beacon is the beacon a generated policy.set or beacon.switch names: testBeacon under rules 4, and before, where it
+// is only a value the rules don't read, the one the golden digests recorded.
+func (g *gen) beacon() Beacon {
+	if g.st.RulesIn() < 4 {
+		b := testBeacon
+		b.PublicKey = strings.Repeat("cd", 48)
+		return b
+	}
+	return testBeacon
+}
+
 func (g *gen) randomBeaconSwitch(a *gActor) {
-	b := testBeacon
+	b := g.beacon()
 	b.Period = uint64(1 + g.r.IntN(5))
 	if g.chance(0.1) {
 		b.ChainHash = "nope"

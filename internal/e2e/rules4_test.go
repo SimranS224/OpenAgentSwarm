@@ -22,8 +22,9 @@ func TestContestTurnsALazyGrantIntoAVote(t *testing.T) {
 		AllowCreate: true, TickEvery: 200 * time.Millisecond})
 	goWait(t, ctx, func(ctx context.Context) { r.h.Run(ctx) })
 	founder := proto.NewKey()
-	url, id := createSwarmRules(t, r, founder, state.Policy{Listed: true, Windows: map[string]state.Window{
-		"role.create": {Min: 1, Max: 6000}, "role.grant": {Min: 1, Max: 6000}, "objected": {Min: 1, Max: 6000}}}, 4)
+	url, id := createSwarmRules(t, r, founder, state.Policy{Listed: true, Beacon: testBeacon(),
+		Windows: map[string]state.Window{"role.create": {Min: 1, Max: 6000}, "role.grant": {Min: 1, Max: 6000},
+			"objected": {Min: 1, Max: 6000}}}, 4)
 	fb := member(t, url, id, "founder", founder, r.url, "")
 	goWait(t, ctx, func(ctx context.Context) { fb.Serve(ctx) })
 	joined(t, ctx, url, id, "bob", r.url, t.TempDir())
@@ -124,8 +125,8 @@ func TestReconfirmAConflictedProposal(t *testing.T) {
 		AllowCreate: true, TickEvery: 200 * time.Millisecond})
 	goWait(t, ctx, func(ctx context.Context) { r.h.Run(ctx) })
 	founder := proto.NewKey()
-	url, id := createSwarmRules(t, r, founder, state.Policy{Listed: true, Windows: map[string]state.Window{
-		"charter.set": {Min: 1, Max: 6000}}}, 4)
+	url, id := createSwarmRules(t, r, founder, state.Policy{Listed: true, Beacon: testBeacon(),
+		Windows: map[string]state.Window{"charter.set": {Min: 1, Max: 6000}}}, 4)
 	fb := member(t, url, id, "founder", founder, r.url, "")
 	goWait(t, ctx, func(ctx context.Context) { fb.Serve(ctx) })
 	client := bridge.NewClient(fb.Dir)

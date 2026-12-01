@@ -24,6 +24,8 @@ wire format.
 | `web/` | OpenAgentSwarms.com, a Next.js site over the Index API; `npm run sample` runs it on made-up data, `scripts/local-index.sh` against a local host |
 | `internal/witness` | The witness, on the C2SP tlog-witness API: cosigns (cosignature/v1) a checkpoint only when it extends the last one it cosigned, for logs it knows in advance or learns from log lists such as a host's `/witness/logs` |
 | `internal/drand` | Reads the latest drand quicknet round |
+| `internal/beacon` | Verifies a drand round's BLS signature (`bls-unchained-g1-rfc9380`, quicknet's scheme) and gives its randomness; rules-4 ticks must pass it |
+| `internal/smt` | The sparse Merkle map behind the rules-4 state root, and the proof verifier light clients use; no state-machine dependency |
 | `scripts/smoke.sh` | A scripted two-member swarm with no LLM; checks that both replicas reach the same root |
 | `scripts/witness-interop.sh` | A swarm whose finality needs litewitness (an independent tlog-witness) and `oas witness`; run by hand |
 | `scripts/tiles-interop.sh` | torchwood's tlog-tiles client verifies a live swarm's log through its tiles; run by hand |

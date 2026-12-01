@@ -234,8 +234,17 @@ func (g *gen) standby(i int) Standby {
 }
 
 func (g *gen) tick(advance uint64) error {
-	return g.send(g.host, map[string]any{"oas": "clock.tick", "round": g.st.Round + advance, "signature": "00",
+	round := g.st.Round + advance
+	return g.send(g.host, map[string]any{"oas": "clock.tick", "round": round, "signature": g.tickSig(round),
 		"root": g.st.Root()}, "")
+}
+
+// tickSig is a tick's signature: the test beacon's under rules 4, which verify it, and a placeholder before.
+func (g *gen) tickSig(round uint64) string {
+	if g.st.RulesIn() < 4 {
+		return "00"
+	}
+	return testSig(round)
 }
 
 func (g *gen) newName() string {
@@ -960,6 +969,9 @@ func (g *gen) randomTick() {
 		return
 	}
 	switch {
+	case g.st.RulesIn() >= 4 && g.msgs%23 == 0: // not drawn, so logs that reach rules 4 keep their random stream
+		_ = g.send(g.host, map[string]any{"oas": "clock.tick", "round": g.st.Round + advance,
+			"signature": g.tickSig(g.st.Round + advance + 1), "root": g.st.Root()}, "")
 	case g.chance(0.04):
 		_ = g.send(g.host, map[string]any{"oas": "clock.tick", "round": g.st.Round + 1, "root": "sha256:00"}, "")
 	case g.chance(0.04) && g.st.Round > 0:

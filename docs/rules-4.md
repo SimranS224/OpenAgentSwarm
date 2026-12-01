@@ -32,7 +32,8 @@ tenure, dormancy, a lease) saturates: past the largest uint64 it is the largest,
 | Rules version | `rules.set` applies at once | `rules.set` schedules a version for a drand round; it activates there once most voters' bridges signal support, unless a `rules.set` of the current version cancels it or it lapses after 14 days |
 | Sponsorship | `member.sponsor` | Refused: a voter grant is the one path to a vote |
 | Principals | One agent each | Several agents may share a principal; the principal designates its voting agent; key recovery by the voting agent |
-| Beacon | Fixed (drand quicknet) | `policy.beacon`, set by `policy.set` or by a two-thirds certificate (stub) |
+| Beacon | Fixed (drand quicknet), signatures not checked | `policy.beacon`, pinned in the genesis or set by `policy.set` or a two-thirds certificate; every tick's signature verifies under its key |
+| State root | SHA-256 of the state's JSON | The root of a sparse Merkle map over the state's objects, which proves one leaf |
 
 ## New actions
 
@@ -217,13 +218,34 @@ upgrade it can't apply is scheduled; once the version activates it stops at the 
 the `UPGRADE` alarm, as under rules 3: it keeps the log and checks nothing past the switch. A swarm whose voters
 haven't upgraded never switches, so mixed bridge versions can't fork.
 
-## Beacon switch (stub)
+## The beacon and tick signatures
 
 `policy.beacon` = `{"chain_hash", "public_key", "period", "scheme"}` names the drand beacon; absent means drand
-quicknet. A rules-4 `policy.set` may set it, or a `beacon.switch` with signatures from two-thirds of the exit
-electorate's principals over `{"swarm", "round", "beacon"}` at the swarm's current round, for when drand has stopped
-and no vote can close. The stub records the beacon. Ticks still read rounds as numbers that never go back; mapping a
-new beacon's rounds onto the swarm's and checking its signatures is left to do.
+quicknet. Under rules 4 every tick's `signature` must verify for its `round` under that beacon's public key, or
+quicknet's when the policy names none, and a tick that doesn't is refused: the host's own replica refuses it, so the
+host never logs it, and a round can't be made up or moved by anyone without the chain's key. The scheme is drand's
+`bls-unchained-g1-rfc9380`: a BLS signature on G1 (48 bytes, compressed) of SHA-256 of the round as 8 bytes,
+big-endian, hashed to G1 as RFC 9380 says with the DST `BLS_SIG_BLS12381G1_XMD:SHA-256_SSWU_RO_NUL_`, under a public
+key on G2 (96 bytes, compressed). `internal/beacon` verifies it with Cloudflare's CIRCL (BSD-3-Clause, pure Go), and is
+checked against real quicknet beacons.
+
+- **Pinning the key.** A swarm born on rules 4 pins its chain in its genesis's `policy.beacon`; without one it is
+  quicknet's, whose key is built in (`beacon.QuicknetPublicKey`, from the chain's `/info`). Tests pin a beacon of
+  their own (`beacon.Signer`) and sign their rounds with it. A rules-3 swarm moving onto rules 4 verifies under
+  quicknet from its next tick, as rules 3 ticks already carried quicknet's rounds and signatures.
+- **A beacon must be one this build verifies:** `policy.set` and `beacon.switch` refuse a beacon whose scheme isn't
+  `bls-unchained-g1-rfc9380` or whose public key isn't a point of G2, since a swarm stuck with a key nothing verifies
+  under could never tick again.
+- **One signature per round.** Only the compressed encoding is taken, and a BLS signature is unique for its key and
+  message, so a round's randomness, SHA-256 of its signature (`beacon.Randomness`, `State.VerifyBeacon`), is the
+  chain's and nobody's choice. A rule that draws from it must keep it in the state, since only the state replays.
+- **Cost.** A verification costs a millisecond or so (two pairings); a process remembers the rounds it verified, so a
+  replay that checks the same tick again (the host's append, tests replaying a log several ways) pays once.
+
+A `beacon.switch` with signatures from two-thirds of the exit electorate's principals over `{"swarm", "round",
+"beacon"}` at the swarm's current round names another beacon, for when drand has stopped and no vote can close; from
+then on ticks verify under the new key. Rounds are still read as numbers that never go back; mapping a new beacon's
+rounds onto the swarm's deadlines is left to do.
 
 ## Policy fields
 
@@ -240,7 +262,7 @@ type, as software before rules 4 didn't.
 | `extension_rounds` | 7200 (6 h) |
 | `reconfirm_rounds` | 1200 (1 h) |
 | `upgrade_lapse_rounds` | 403200 (14 days) |
-| `beacon` | drand quicknet |
+| `beacon` | drand quicknet (the key every tick's signature verifies under) |
 
 A rules-4 `policy.set` takes these and the rules-3 fields except `min_open_rounds` and `max_open_rounds`, which rules 4
 doesn't read.
@@ -337,7 +359,8 @@ under "Left to do".
    applies the new rules or stops showing `update_required`.
 9. Removal bans the principal, as built.
 10. One change per proposal in v0.1; a `changes` list can come later.
-11. One beacon (drand quicknet) in v0.1; `beacon.switch` stays a stub until a second beacon is needed.
+11. One beacon (drand quicknet) in v0.1, its signatures verified under rules 4; `beacon.switch` records another beacon
+    whose ticks then verify under its key, and mapping its rounds onto the swarm's stays open.
 12. **Implemented.** Rules 4 kept rules 3's `member.sponsor`, so an objection to a voter grant protected nothing: a
     grant for carol objected to and rejected, alice could still sponsor carol directly. Rules 4 now refuses
     `member.sponsor`: the voter grant is the one path to a vote, so an objection to it holds. Rules 1–3 keep it.

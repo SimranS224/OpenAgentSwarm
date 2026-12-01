@@ -247,7 +247,7 @@ func TestPropertyInPlaceMatchesCopies(t *testing.T) {
 const goldenRoots = "dc42789b859fb3a31c756e39eee7af19ed6f0cc53fd994ff6e895fb006d09bcd"
 
 // goldenRoots4 is goldenRoots's logs replayed by this build, which applies rules 4.
-const goldenRoots4 = "cae569b70a4dacc50bfea7563904cb331ca6447cae3bc7070d042e9fab755ed5"
+const goldenRoots4 = "b88fab99c3c3476986e463c99d8912527e3c373a79a89e8a9379c0a899a62ae1"
 
 // capRules makes Apply refuse rules newer than v, as a build on older rules does, until the returned func runs.
 func capRules(v int) func() {
@@ -568,7 +568,7 @@ func reached4(g *gen) map[string]bool {
 
 // goldenRules4 is the digest of every verdict and root of the first 100 random rules-4 logs of 200 entries: it pins
 // what rules 4 does. Re-record it as goldenRoots says.
-const goldenRules4 = "05aaa9e0d8050b01b2de07c6dc703e7b8c80d7b770d19f67f754b209f4417dec"
+const goldenRules4 = "ce944d2d688b230564ed9042dad16e6c56d11a8b935705418e84e479131be87b"
 
 func TestPropertyGoldenRules4(t *testing.T) {
 	if testing.Short() || raceEnabled {

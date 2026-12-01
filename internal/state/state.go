@@ -1121,6 +1121,11 @@ func (s *State) tick(index int64, id string, meta proto.Meta, act proto.Action) 
 	if root := s.Root(); t.Root != root {
 		return fmt.Errorf("tick claims state root %s, replay gives %s", t.Root, root)
 	}
+	if s.RulesIn() >= 4 {
+		if _, err := s.VerifyBeacon(t.Round, t.Sig); err != nil {
+			return err
+		}
+	}
 	s.snapTick(index, id, t.Round, t.Root)
 	s.Round = t.Round
 	s.HostN, s.HostLast = meta.N, id

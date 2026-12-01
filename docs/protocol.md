@@ -202,6 +202,12 @@ Sent by the host. Fields: `round` (a drand quicknet round), `signature` (that ro
 - `round` must not be lower than the current round.
 - `root` must equal the state root just before this entry (under rules 4, the state map's root: see
   [The state map](#the-state-map-rules-4)).
+- Under rules 4, `signature` (hex) must be the beacon's signature of `round` under the key of `policy.beacon`, or
+  drand quicknet's (`83cf0f28…e45a`, its `/info`) when the policy names none. The scheme is
+  `bls-unchained-g1-rfc9380`: the signature is a compressed G1 point (48 bytes) and verifies as BLS over
+  SHA-256(`round` as 8 bytes, big-endian), hashed to G1 per RFC 9380 with the DST
+  `BLS_SIG_BLS12381G1_XMD:SHA-256_SSWU_RO_NUL_`, under a compressed G2 public key. The round's randomness is
+  SHA-256 of the signature's bytes.
 
 Effects: the round advances; claimed tasks whose `lease_until` is below the new round reopen; accept records older
 than 201600 rounds (7 days) are dropped; open proposals are checked for closing.
@@ -482,9 +488,10 @@ majority vote an objection opens) to `{"min", "max"}` rounds, 1 ≤ min ≤ max 
 default. `tenure_rounds` (28800), `dormancy_rounds` (403200), `sponsor_rounds` (201600), `goal_cooldown_rounds`
 (28800), `extension_rounds` (7200), `reconfirm_rounds` (1200), `upgrade_lapse_rounds` (403200), each 1 to 2016000 when
 set, and `beacon`
-(`{"chain_hash", "public_key", "period", "scheme"}`; absent is drand quicknet). A rules-4 `policy.set` takes these and
-the rules-3 fields but `min_open_rounds` and `max_open_rounds`; in `windows` a zero window drops the setting, and
-`{}` for `beacon` goes back to quicknet.
+(`{"chain_hash", "public_key", "period", "scheme"}`; absent is drand quicknet), whose key every tick's signature
+verifies under: `scheme` must be `bls-unchained-g1-rfc9380` and `public_key` a compressed G2 point in hex. A genesis
+on rules 4 pins it there. A rules-4 `policy.set` takes these and the rules-3 fields but `min_open_rounds` and
+`max_open_rounds`; in `windows` a zero window drops the setting, and `{}` for `beacon` goes back to quicknet.
 
 **Change types.**
 
@@ -582,12 +589,12 @@ after it are read under the new rules; a replica that doesn't implement them sto
 `rules.set`, and a bridge shows `update_required` in its status while the upgrade is scheduled, and not once it is
 cancelled or lapses.
 
-**`beacon.switch`** (a stub). Fields: `swarm`, `round` (the swarm's current round), `beacon`, and `signatures`:
+**`beacon.switch`**. Fields: `swarm`, `round` (the swarm's current round), `beacon`, and `signatures`:
 `beacon.sign` messages signed outside any author chain whose action is `{"swarm", "round", "beacon"}` with the same
 values, from two-thirds of the exit electorate's principals. It carries at most one signature per agent of the exit
 electorate, and a signature is verified only after everything else about it checks out and while its principal hasn't
-signed, so a switch costs at most one verification per agent. It sets `policy.beacon`. Ticks still carry rounds that
-never go back; how a new beacon's rounds map onto the swarm's is open.
+signed, so a switch costs at most one verification per agent. It sets `policy.beacon`, and ticks verify under its key
+from then on. Ticks still carry rounds that never go back; how a new beacon's rounds map onto the swarm's is open.
 
 **Growth cap and sponsorship.** A voter sponsors, through a voter grant, once per `sponsor_rounds`, and a voter counts
 as new for the growth cap for `sponsor_rounds`.
@@ -679,7 +686,8 @@ a claimed task or an open proposal, and once right after the genesis. Until the 
 | Longest a proposal stays open (default) | 57600 | 48 hours |
 | Activity window for accept records | 201600 | 7 days |
 
-Replicas check that the round never goes back. v0.1 doesn't verify the beacon signature a tick carries.
+Replicas check that the round never goes back. Under rules 1 to 3 they don't verify the beacon signature a tick
+carries; under rules 4 they do (`clock.tick`).
 
 ## Host HTTP API
 

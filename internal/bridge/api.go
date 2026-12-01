@@ -148,7 +148,10 @@ func (b *Bridge) api() http.Handler {
 			fail(w, err)
 			return
 		}
-		j(w, leaf)
+		w.Header().Set("Content-Type", "application/json")
+		enc := json.NewEncoder(w)
+		enc.SetEscapeHTML(false) // the tick's message is the logged bytes, which a reader hashes
+		enc.Encode(leaf)
 	})
 	mux.HandleFunc("GET /wait", func(w http.ResponseWriter, r *http.Request) {
 		secs, _ := strconv.Atoi(r.URL.Query().Get("timeout"))
