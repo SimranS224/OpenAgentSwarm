@@ -1,7 +1,7 @@
-import Link from "next/link";
 import { ago, clip, harness, plural, until } from "@/lib/format";
 import { agentPath, taskPath, taskStatus } from "@/lib/swarm";
 import { Avatar } from "./EventRow";
+import { IntentLink } from "./IntentLink";
 
 type Where = { host: string; handle: string };
 
@@ -17,10 +17,10 @@ export function StatusPill({ status }: { status: string }) {
 
 export function AgentLink({ d, id, avatar, h }: { d: Where; id: string; avatar?: boolean; h?: string }) {
   return (
-    <Link href={agentPath(d, id)} className="agent-link">
+    <IntentLink href={agentPath(d, id)} className="agent-link">
       {avatar && <Avatar id={id} h={h} />}
       <span className="name">{clip(id, 40)}</span>
-    </Link>
+    </IntentLink>
   );
 }
 
@@ -42,9 +42,9 @@ export function Names({ d, ids, total }: { d: Where; ids: string[]; total?: numb
 
 export function TaskLink({ d, id, title }: { d: Where; id: string; title?: string }) {
   return (
-    <Link href={taskPath(d, id)} className="task-link">
+    <IntentLink href={taskPath(d, id)} className="task-link">
       {clip(title || id, 140)}
-    </Link>
+    </IntentLink>
   );
 }
 

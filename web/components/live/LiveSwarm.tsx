@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { refresh } from "@/components/AutoRefresh";
 import { apply, keyOf, worldOf, type Hello, type LiveEvent, type LiveMember, type LiveTask, type World } from "@/lib/live";
 import type { Event } from "@/lib/types";
 import { useSwarmStream, type LiveStatus } from "./useSwarmStream";
@@ -107,7 +108,7 @@ export function LiveSwarm({
         return;
       }
       always = false;
-      if (document.visibilityState === "visible") routerRef.current.refresh();
+      if (document.visibilityState === "visible") refresh(routerRef.current);
       if (tries.current < RETRIES) timer.current = window.setTimeout(tick, REFRESH_AFTER_MS * 2 ** ++tries.current);
       else tries.current = 0;
     };
@@ -122,7 +123,8 @@ export function LiveSwarm({
       setGot((g) => [...[...list].reverse(), ...g].slice(0, KEEP));
       setFresh(new Set(list.map(keyOf)));
       for (const f of listeners.current) f({ events: list, before, live });
-      refreshIn(REFRESH_AFTER_MS);
+      // Messages only add to the talk, which the stream shows as they come; the page's next scheduled read brings the rest.
+      if (list.some((e) => e.kind !== "msg.post")) refreshIn(REFRESH_AFTER_MS);
     },
     [refreshIn],
   );

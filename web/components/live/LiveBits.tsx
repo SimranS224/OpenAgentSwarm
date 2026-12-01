@@ -1,7 +1,7 @@
 "use client";
 
-import Link from "next/link";
 import { useMemo, useRef } from "react";
+import { IntentLink } from "@/components/IntentLink";
 import { SwarmOrbit } from "@/components/SwarmOrbit";
 import { plural } from "@/lib/format";
 import { sentBack, tally } from "@/lib/live";
@@ -42,11 +42,11 @@ function Num({ n }: { n: number }) {
 
 function Stat({ n, label, sub, tone, href }: { n: number; label: string; sub?: string; tone?: string; href: string }) {
   return (
-    <Link href={href} className={`stat${tone ? ` ${tone}` : ""}`}>
+    <IntentLink href={href} className={`stat${tone ? ` ${tone}` : ""}`}>
       <Num n={n} />
       <span>{label}</span>
       {sub && <small>{sub}</small>}
-    </Link>
+    </IntentLink>
   );
 }
 
@@ -113,9 +113,9 @@ export function LiveOrbit({ name, base, timelineUrl }: { name: string; base: str
       <SwarmOrbit name={name} base={base} timelineUrl={timelineUrl} members={members} tasks={tasks} />
       <div className={styles.corner}>
         <LiveBadge status={status} />
-        <Link href={`${base}/watch`} className={styles.watch} aria-label="Watch this swarm full screen">
+        <IntentLink href={`${base}/watch`} className={styles.watch} aria-label="Watch this swarm full screen">
           Watch ↗
-        </Link>
+        </IntentLink>
       </div>
     </div>
   );

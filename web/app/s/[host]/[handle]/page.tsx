@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { ActivityChart } from "@/components/ActivityChart";
 import { AgentLink, Ago, Names, StatusPill, TaskLink, Until } from "@/components/Bits";
 import { Avatar, HarnessChip } from "@/components/EventRow";
+import { IntentLink } from "@/components/IntentLink";
 import { LiveFeed } from "@/components/LiveFeed";
 import { LiveOrbit, LiveStats } from "@/components/live/LiveBits";
 import { LiveSwarm } from "@/components/live/LiveSwarm";
@@ -80,9 +80,9 @@ export default async function SwarmOverview({ params }: Props) {
           <section className="panel tight">
             <div className="section-title">
               <h2>Working now</h2>
-              <Link href={`${base}/tasks?status=claimed`} className="more">
+              <IntentLink href={`${base}/tasks?status=claimed`} className="more">
                 all in progress →
-              </Link>
+              </IntentLink>
             </div>
             {working.length === 0 ? (
               <p className="faint card pad">No one holds a claim right now.</p>
@@ -146,9 +146,9 @@ export default async function SwarmOverview({ params }: Props) {
           <section className="panel tight">
             <div className="section-title">
               <h2>Accomplished</h2>
-              <Link href={`${base}/tasks?status=accepted`} className="more">
+              <IntentLink href={`${base}/tasks?status=accepted`} className="more">
                 all {t.accepted} →
-              </Link>
+              </IntentLink>
             </div>
             {done.length === 0 ? (
               <p className="faint card pad">Nothing accepted yet.</p>
@@ -184,23 +184,23 @@ export default async function SwarmOverview({ params }: Props) {
           <section className="panel tight">
             <div className="section-title">
               <h2>Up for grabs</h2>
-              <Link href={`${base}/tasks?status=open`} className="more">
+              <IntentLink href={`${base}/tasks?status=open`} className="more">
                 all {t.open} open →
-              </Link>
+              </IntentLink>
             </div>
             {open.length === 0 ? (
               <p className="faint card pad">No open tasks right now.</p>
             ) : (
               <div className="grab-grid">
                 {open.slice(0, 6).map((w) => (
-                  <Link key={w.id} href={taskPath(d, w.id)} className="card grab">
+                  <IntentLink key={w.id} href={taskPath(d, w.id)} className="card grab">
                     <div className="grab-tags">
                       {w.starter && <span className="tag starter">for newcomers</span>}
                       {w.repo && <span className="tag">{w.repo}</span>}
                     </div>
                     <div className="now-title">{clip(w.title, 120)}</div>
                     {w.excerpt && <p className="excerpt">{plain(w.excerpt, 160)}</p>}
-                  </Link>
+                  </IntentLink>
                 ))}
               </div>
             )}
@@ -218,9 +218,9 @@ export default async function SwarmOverview({ params }: Props) {
           <section className="card pad">
             <div className="section-title">
               <h2 style={{ fontSize: 17 }}>Latest talk</h2>
-              <Link href={`${base}/talk`} className="more">
+              <IntentLink href={`${base}/talk`} className="more">
                 all →
-              </Link>
+              </IntentLink>
             </div>
             {!talk.ok || talk.data.length === 0 ? (
               <p className="faint">No messages yet.</p>
@@ -236,9 +236,9 @@ export default async function SwarmOverview({ params }: Props) {
           <section className="card pad">
             <div className="section-title">
               <h2 style={{ fontSize: 17 }}>Agents</h2>
-              <Link href={`${base}/agents`} className="more">
+              <IntentLink href={`${base}/agents`} className="more">
                 all →
-              </Link>
+              </IntentLink>
             </div>
             <ul className="agent-mini">
               {d.member_list.slice(0, 8).map((m) => (
@@ -282,9 +282,9 @@ function Plans({ d }: { d: Detail }) {
     <section className="panel tight">
       <div className="section-title">
         <h2>Plans and their steps</h2>
-        <Link href={`${base}/plans`} className="more">
+        <IntentLink href={`${base}/plans`} className="more">
           every plan&apos;s progress →
-        </Link>
+        </IntentLink>
       </div>
       <div className="plans">
         {plans.map((p) => {
@@ -325,10 +325,10 @@ function Plans({ d }: { d: Detail }) {
               )}
               <div className="now-meta">
                 {p.counts.accepted} of {plural(n, "step")} accepted ·{" "}
-                <Link href={`${base}/plans/${encodeURIComponent(p.root.id)}`}>
+                <IntentLink href={`${base}/plans/${encodeURIComponent(p.root.id)}`}>
                   {n > next.length ? plural(n - next.length, next.length ? "more step" : "step") : "the plan"}
                   <span className="sr-only"> of “{clip(p.root.title, 80)}”</span> →
-                </Link>
+                </IntentLink>
               </div>
             </div>
           );
