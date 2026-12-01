@@ -176,3 +176,33 @@ func TestTicksLagOnlyForLiveTicks(t *testing.T) {
 		b.Close()
 	}
 }
+
+// TestNoFrozenClockWhenTheHostMayNotTick checks that a bridge doesn't take a clock the host has stopped as it must
+// for a stall: after a passed host.move, whose host logs nothing but the standby's host.exit, and on a bridge frozen
+// at rules it doesn't apply, whose replica's round stays where it stopped while the host goes on ticking.
+func TestNoFrozenClockWhenTheHostMayNotTick(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"round":1300,"randomness":"00","signature":"00"}`)
+	}))
+	defer srv.Close()
+	for _, name := range []string{"moving", "upgrade"} {
+		st := state.New()
+		st.Round = 1000
+		st.Tasks["t-1"] = &state.Task{ID: "t-1", Status: "claimed", Claimant: "bob", LeaseUntil: 1100}
+		b := &Bridge{st: st, cfg: Config{Agent: "alice", DrandURL: srv.URL}}
+		if name == "moving" {
+			st.Moving = &state.Standby{Name: "standby", URL: "https://standby.example", Key: "did:key:z6Mk"}
+		} else {
+			b.upgrade = "rules v5 unknown"
+		}
+		b.pollDrand(context.Background())
+		for _, a := range b.alarms {
+			if strings.Contains(a, "FROZEN CLOCK") {
+				t.Fatalf("%s: %s", name, a)
+			}
+		}
+		if f := b.failureLocked(); f != "" {
+			t.Fatalf("%s: finding %q", name, f)
+		}
+	}
+}

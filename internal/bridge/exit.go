@@ -91,10 +91,11 @@ func (b *Bridge) failureLocked() string {
 // the state waits on the clock (a lease, a proposal's window, an upgrade), and drand has moved more than stall past
 // the last tick. A host that freezes time keeps a claim from lapsing and a proposal from closing without anyone's
 // message waiting, so the waiting-message check alone misses it. drand's own round, not this machine's clock, is
-// the measure: during a drand outage the host can't tick either, and nobody is at fault. Call with b.mu held.
+// the measure: during a drand outage the host can't tick either, and nobody is at fault. A passed host.move stops
+// the host's ticks, and a replica frozen at newer rules stops its round, so neither counts. Call with b.mu held.
 func (b *Bridge) frozenLocked(stall time.Duration) bool {
 	if b.drandRound == 0 || b.hostSize > b.entries.len() || b.entries.bad > 0 || b.entries.missing > 0 ||
-		!b.st.NeedsTick() {
+		b.st.Moving != nil || b.upgrade != "" || !b.st.NeedsTick() {
 		return false
 	}
 	return b.drandRound > b.st.Round+uint64(stall/(proto.DrandPeriod*time.Second))
