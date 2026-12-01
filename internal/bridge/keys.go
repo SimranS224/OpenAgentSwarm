@@ -157,7 +157,11 @@ func (b *Bridge) settleKeysLocked(caughtUp bool) {
 // alarmOpenLocked reports whether the alarm keyed key is open and says msg. Call with b.mu held.
 func (b *Bridge) alarmOpenLocked(key, msg string) bool {
 	i, ok := b.alarmKeys[key]
-	return ok && b.alarms[i] == msg
+	if _, done := b.resolved[i]; !ok || done {
+		return false
+	}
+	_, said, _ := strings.Cut(b.alarms[i], " ")
+	return said == msg
 }
 
 // removeNextLocked removes agent.key.next once agent.key holds its key. Call with b.mu held.
