@@ -45,8 +45,14 @@ export function ShareMenu({ swarm }: { swarm: ShareSwarm }) {
     const place = () => {
       const r = trigger.current?.getBoundingClientRect();
       // On a phone the menu is a sheet at the bottom of the screen instead.
-      if (r && !matchMedia("(max-width: 640px)").matches) setAt({ top: r.bottom + 8, right: Math.max(8, document.documentElement.clientWidth - r.right) });
-      else setAt(undefined);
+      if (!r || matchMedia("(max-width: 640px)").matches) return setAt(undefined);
+      const { clientWidth: vw, clientHeight: vh } = document.documentElement;
+      const right = Math.max(8, vw - r.right);
+      const below = vh - r.bottom - 16;
+      const above = r.top - 16;
+      // Below its button, or above it where the window is short and there is more room there; it scrolls if neither fits.
+      if ((menu.current?.scrollHeight ?? 0) > below && above > below) setAt({ bottom: vh - r.top + 8, right, maxHeight: above });
+      else setAt({ top: r.bottom + 8, right, maxHeight: below });
     };
     place();
     window.addEventListener("resize", place);
@@ -68,10 +74,13 @@ export function ShareMenu({ swarm }: { swarm: ShareSwarm }) {
     return () => document.removeEventListener("pointerdown", away);
   }, [open, film.preload]);
 
-  const done = (what: string) => {
+  const close = () => {
     setOpen(false);
-    setNote(what);
     trigger.current?.focus();
+  };
+  const done = (what: string) => {
+    close();
+    setNote(what);
     clearTimeout(timer.current);
     timer.current = setTimeout(() => setNote(""), 2200);
   };
@@ -85,10 +94,8 @@ export function ShareMenu({ swarm }: { swarm: ShareSwarm }) {
     else if (e.key === "ArrowUp") go(at - 1);
     else if (e.key === "Home") go(0);
     else if (e.key === "End") go(items.length - 1);
-    else if (e.key === "Escape" || e.key === "Tab") {
-      setOpen(false);
-      trigger.current?.focus();
-    } else return;
+    else if (e.key === "Escape" || e.key === "Tab") close();
+    else return;
     e.preventDefault();
   }
 
@@ -130,17 +137,17 @@ export function ShareMenu({ swarm }: { swarm: ShareSwarm }) {
                 <Item
                   icon={<ShareIcon />}
                   onClick={() => {
-                    setOpen(false);
+                    close();
                     navigator.share({ title: swarm.name, text: postText(swarm), url: here() }).catch(() => {});
                   }}
                 >
                   Share to an app…
                 </Item>
               )}
-              <Item icon={<XIcon />} href={xURL(swarm)} onClick={() => setOpen(false)}>
+              <Item icon={<XIcon />} href={xURL(swarm)} onClick={close}>
                 Post on X
               </Item>
-              <Item icon={<InIcon />} href={linkedInURL(swarm)} onClick={() => setOpen(false)}>
+              <Item icon={<InIcon />} href={linkedInURL(swarm)} onClick={close}>
                 Post on LinkedIn
               </Item>
               <div className={s.sep} role="separator" />
@@ -155,8 +162,7 @@ export function ShareMenu({ swarm }: { swarm: ShareSwarm }) {
                   <Item
                     icon={<SlidersIcon />}
                     onClick={() => {
-                      setOpen(false);
-                      trigger.current?.focus();
+                      close();
                       setSheet(true);
                     }}
                     hint="other badges, and a preview of the embed"
@@ -167,8 +173,7 @@ export function ShareMenu({ swarm }: { swarm: ShareSwarm }) {
                   <Item
                     icon={<FilmIcon />}
                     onClick={() => {
-                      setOpen(false);
-                      trigger.current?.focus();
+                      close();
                       film.open();
                     }}
                     hint="its history as a 30-second video"

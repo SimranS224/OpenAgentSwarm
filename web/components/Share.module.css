@@ -216,6 +216,8 @@
   border: 1px solid var(--line-2);
   border-radius: 14px;
   box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   animation: menu-in 0.14s ease-out;
 }
 
@@ -427,4 +429,9 @@
 
 .filmCard p {
   font-size: 14px;
+}
+
+.cancel[aria-disabled="true"] {
+  opacity: 0.6;
+  cursor: progress;
 }

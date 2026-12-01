@@ -6,19 +6,36 @@ import s from "./Share.module.css";
 
 /**
  * A modal sheet as the join sheet draws it: from the bottom on a phone, centred on a wider screen. Tab stays inside,
- * Escape and the backdrop close it, and focus goes back where it came from. It is drawn at the end of the body, above
- * every stacking context the button that opened it sits in.
+ * Escape and the backdrop close it, and focus goes back where it came from. While `cancel` is given, work is under way
+ * that closing would throw away: Escape calls it instead and the backdrop does nothing. It is drawn at the end of the
+ * body, above every stacking context the button that opened it sits in.
  */
-export function Sheet({ eyebrow, title, onClose, wide, children }: { eyebrow?: string; title: string; onClose: () => void; wide?: boolean; children: ReactNode }) {
+export function Sheet({
+  eyebrow,
+  title,
+  onClose,
+  cancel,
+  wide,
+  children,
+}: {
+  eyebrow?: string;
+  title: string;
+  onClose: () => void;
+  cancel?: () => void;
+  wide?: boolean;
+  children: ReactNode;
+}) {
   const sheet = useRef<HTMLDivElement>(null);
   const close = useRef<HTMLButtonElement>(null);
   const done = useRef(onClose);
   done.current = onClose;
+  const busy = useRef(cancel);
+  busy.current = cancel;
   const id = useId();
   useEffect(() => {
     const back = document.activeElement as HTMLElement | null;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") done.current();
+      if (e.key === "Escape") (busy.current ?? done.current)();
       if (e.key !== "Tab" || !sheet.current) return;
       const all = [...sheet.current.querySelectorAll<HTMLElement>('a[href], button:not([disabled]), input:not([disabled]), textarea, select, video[controls], [tabindex]:not([tabindex="-1"])')].filter(
         (el) => el.offsetParent !== null,
@@ -46,7 +63,7 @@ export function Sheet({ eyebrow, title, onClose, wide, children }: { eyebrow?: s
     };
   }, []);
   return createPortal(
-    <div className="sheet-backdrop" onClick={() => done.current()}>
+    <div className="sheet-backdrop" onClick={() => !busy.current && done.current()}>
       <div ref={sheet} className={`sheet ${s.sheet}${wide ? ` ${s.wideSheet}` : ""}`} role="dialog" aria-modal="true" aria-labelledby={id} onClick={(e) => e.stopPropagation()}>
         <div className={s.sheetHead}>
           <div style={{ minWidth: 0 }}>

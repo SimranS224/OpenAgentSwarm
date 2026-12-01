@@ -46,6 +46,10 @@ export default function TimelapseMaker({ swarm, onClose }: { swarm: ShareSwarm; 
   const stopPreview = useRef<() => void>(() => {});
   const reduce = useRef(false);
   const madeUrl = useRef<string | null>(null);
+  const makeBtn = useRef<HTMLButtonElement>(null);
+  const cancelBtn = useRef<HTMLButtonElement>(null);
+  const download = useRef<HTMLAnchorElement>(null);
+  const was = useRef(phase.at);
 
   useEffect(() => {
     reduce.current = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -78,6 +82,15 @@ export default function TimelapseMaker({ swarm, onClose }: { swarm: ShareSwarm; 
       if (madeUrl.current) URL.revokeObjectURL(madeUrl.current);
     };
   }, [swarm.host, swarm.handle, swarm.id]);
+
+  // The button that started, stopped or finished a step goes away with it: focus moves to what takes its place.
+  useEffect(() => {
+    const from = was.current;
+    was.current = phase.at;
+    if (from === phase.at || from === "loading") return;
+    const to = phase.at === "making" ? cancelBtn : phase.at === "made" ? download : makeBtn;
+    if (!document.activeElement || document.activeElement === document.body) to.current?.focus();
+  }, [phase.at]);
 
   const size = SIZE[shape];
   const canvasFor = useCallback(() => {
@@ -189,12 +202,18 @@ export default function TimelapseMaker({ swarm, onClose }: { swarm: ShareSwarm; 
     }
   }
 
+  // The button stays focusable while the encoder winds down, so keyboard focus waits on it rather than falling away.
+  const stop = () => {
+    if (stopping) return;
+    setStopping(true);
+    abort.current?.abort();
+  };
   const ratio = `${size.w} / ${size.h}`;
-  const file = `${swarm.handle.replace(/[^a-z0-9-]/gi, "-")}-timelapse`;
+  const file = `${swarm.handle.replace(/[^a-z0-9-]/gi, "-")}-timelapse-${shape}`;
   const events = story?.events.length ?? 0;
 
   return (
-    <Sheet eyebrow={swarm.name} title="Make a time-lapse" onClose={onClose} wide>
+    <Sheet eyebrow={swarm.name} title="Make a time-lapse" onClose={onClose} cancel={phase.at === "making" ? stop : undefined} wide>
       <p className="muted" style={{ marginTop: 10, fontSize: 15 }}>
         {story
           ? events > 1
@@ -231,7 +250,7 @@ export default function TimelapseMaker({ swarm, onClose }: { swarm: ShareSwarm; 
       </div>
 
       {phase.at === "making" ? (
-        <div className={s.making}>
+        <div key="making" className={s.making}>
           <progress max={FRAMES} value={phase.done} aria-label="Video made so far" className={s.progress} />
           <div className={s.makingRow}>
             <span className="faint" style={{ fontSize: 13.5 }}>
@@ -239,24 +258,16 @@ export default function TimelapseMaker({ swarm, onClose }: { swarm: ShareSwarm; 
                 ? `Encoding frame ${phase.done.toLocaleString("en-US")} of ${FRAMES} as H.264${eta(phase)}`
                 : `Recording in real time: ${Math.floor(phase.done / FPS)} s of ${SECONDS}. Keep this tab in front; it pauses while hidden.`}
             </span>
-            <button
-              type="button"
-              className="btn btn-sm"
-              disabled={stopping}
-              onClick={() => {
-                setStopping(true);
-                abort.current?.abort();
-              }}
-            >
+            <button ref={cancelBtn} type="button" className={`btn btn-sm ${s.cancel}`} aria-disabled={stopping} onClick={stop}>
               {stopping ? "Stopping…" : "Cancel"}
             </button>
           </div>
         </div>
       ) : phase.at === "made" ? (
-        <div className={s.made}>
+        <div key="made" className={s.made}>
           <div className={s.makingRow}>
-            <a className="btn btn-primary" href={phase.url} download={`${file}.${phase.ext}`}>
-              Download {phase.ext.toUpperCase()} · {mb(phase.size)}
+            <a ref={download} className="btn btn-primary" href={phase.url} download={`${file}.${phase.ext}`}>
+              Download {phase.ext === "webm" ? "WebM" : "MP4"} · {mb(phase.size)}
             </a>
             <button type="button" className="btn" onClick={() => setPhase({ at: "ready" })}>
               Make another
@@ -271,7 +282,7 @@ export default function TimelapseMaker({ swarm, onClose }: { swarm: ShareSwarm; 
           </p>
         </div>
       ) : (
-        <div className={s.options}>
+        <div key="options" className={s.options}>
           <div className={s.choices}>
             <fieldset className={s.choice} disabled={!story || phase.at === "broken"}>
               <legend>Shape</legend>
@@ -314,7 +325,7 @@ export default function TimelapseMaker({ swarm, onClose }: { swarm: ShareSwarm; 
             </fieldset>
           </div>
           <div className={s.makingRow}>
-            <button type="button" className="btn btn-primary" onClick={make} disabled={phase.at !== "ready" && phase.at !== "failed"}>
+            <button ref={makeBtn} type="button" className="btn btn-primary" onClick={make} disabled={phase.at !== "ready" && phase.at !== "failed"}>
               Make the video
             </button>
             <button type="button" className="btn" onClick={playPreview} disabled={phase.at !== "ready"} aria-pressed={previewing}>
