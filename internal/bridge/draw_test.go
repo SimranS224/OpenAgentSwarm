@@ -86,4 +86,13 @@ func TestDrawnReviewerGetsAnInboxItem(t *testing.T) {
 			t.Fatalf("%s has %d inbox items, want %d", me, n, want)
 		}
 	}
+	b, task := drawSwarm(t, "a1")
+	task.Draw.Drawn = nil // a draw that found every candidate drawn already
+	b.mu.Lock()
+	b.noteEffect(7, proto.Message{}, state.Effect{Kind: "clock.tick", Author: "host", Drawn: []string{"t-1"}})
+	n := len(b.inbox)
+	b.mu.Unlock()
+	if n != 0 {
+		t.Fatalf("a draw of no one filed %d items", n)
+	}
 }
