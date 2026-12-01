@@ -314,6 +314,8 @@ type Bridge struct {
 	drandAt         time.Time  // when pollDrand last asked drand
 	drandRound      uint64     // drand's latest round as this bridge last read it
 	frozenSaid      bool       // the FROZEN CLOCK alarm is raised for the current stall
+	untickedTenure  bool       // the host hasn't ticked in its tenure yet (from the genesis or its host.exit)
+	tenureDrand     uint64     // drand's round when this bridge first read it in such a tenure
 	lagChecks       []lagCheck // ticks that fixed review draws, to check against drand's own round
 	checkErr        string     // why the last periodic check of the host's checkpoint failed, if it did
 	// UnwitnessedAfter is how long the host may keep publishing checkpoints the witness hasn't cosigned before
@@ -769,6 +771,9 @@ func (b *Bridge) applyEntry(e host.Entry, line int64) error {
 				"person acknowledges it, when swarm_claim asks them or with oas ack-goal; finish a task you hold",
 				b.st.GoalVersion)})
 		}
+		if eff.Kind == "swarm.genesis" || eff.Kind == "host.exit" {
+			b.untickedTenure, b.tenureDrand = true, 0
+		}
 		if eff.Kind == "host.exit" {
 			b.tickRounds = nil // a new host is answerable only for what it could have logged
 			b.tenureBase = e.Index
@@ -777,6 +782,7 @@ func (b *Bridge) applyEntry(e host.Entry, line int64) error {
 			}
 		}
 		if eff.Kind == "clock.tick" {
+			b.untickedTenure = false
 			b.tickRounds = append(b.tickRounds, tickAt{e.Index, b.st.Round})
 			// Only a tick fetched as the host's newest is measured, and only once a checkpoint said which that is: a
 			// replay or a catch-up meets ticks logged long before this bridge received them.

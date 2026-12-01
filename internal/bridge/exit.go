@@ -92,13 +92,22 @@ func (b *Bridge) failureLocked() string {
 // the last tick. A host that freezes time keeps a claim from lapsing and a proposal from closing without anyone's
 // message waiting, so the waiting-message check alone misses it. drand's own round, not this machine's clock, is
 // the measure: during a drand outage the host can't tick either, and nobody is at fault. A passed host.move stops
-// the host's ticks, and a replica frozen at newer rules stops its round, so neither counts. Call with b.mu held.
+// the host's ticks, and a replica frozen at newer rules stops its round, so neither counts. A host that hasn't
+// ticked in its tenure (a new swarm's, or the standby an exit moved to, whose replica still has the old host's last
+// round) is measured from drand's round when this bridge first read it in that tenure. Call with b.mu held.
 func (b *Bridge) frozenLocked(stall time.Duration) bool {
 	if b.drandRound == 0 || b.hostSize > b.entries.len() || b.entries.bad > 0 || b.entries.missing > 0 ||
 		b.st.Moving != nil || b.upgrade != "" || !b.st.NeedsTick() {
 		return false
 	}
-	return b.drandRound > b.st.Round+uint64(stall/(proto.DrandPeriod*time.Second))
+	last := b.st.Round
+	if b.untickedTenure {
+		if b.tenureDrand == 0 {
+			return false
+		}
+		last = max(last, b.tenureDrand)
+	}
+	return b.drandRound > last+uint64(stall/(proto.DrandPeriod*time.Second))
 }
 
 // lagCheck is a tick, received as the newest entry, that fixed review draws' rounds (rules 4): its round should be
@@ -163,6 +172,9 @@ func (b *Bridge) pollDrand(ctx context.Context) {
 	}
 	b.mu.Lock()
 	b.drandRound = max(b.drandRound, latest.Round)
+	if b.untickedTenure && b.tenureDrand == 0 {
+		b.tenureDrand = latest.Round
+	}
 	b.checkLagLocked(latest.Round, time.Now())
 	frozen := b.frozenLocked(b.stallAfter())
 	at := b.st.Round
