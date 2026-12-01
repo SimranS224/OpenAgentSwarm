@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -373,6 +374,82 @@ func TestIndexServesWhatASwarmDoes(t *testing.T) {
 	if resp, err := http.Get(api.URL + "/v1/swarms/" + id + "/repos/lib/files?ref=" + strings.TrimSpace(string(stray))); err != nil ||
 		resp.StatusCode != http.StatusNotFound {
 		t.Errorf("a commit no accepted change holds should be not found: %v %v", resp.Status, err)
+	}
+
+	// A page further back in the talk: the messages older than an entry.
+	var older []index.Post
+	get("/v1/swarms/"+id+"/discussion?all=1&before="+strconv.FormatInt(talk[1].Index, 10), &older)
+	if len(older) != 2 || older[0].Index != talk[2].Index || older[1].Index != talk[3].Index {
+		t.Errorf("the messages before entry %d: %+v", talk[1].Index, older)
+	}
+
+	// The waiting change accepted: the timeline names both changes in order with when each was accepted, and the map
+	// at the first one's head is the repository as it was then.
+	if rev, err := fb.VerifyCode(ctx, waitTask(t, fb, waiting, "submitted")); err != nil || !rev.OK {
+		t.Fatalf("review: %+v %v", rev, err)
+	}
+	if _, err := fb.Send(ctx, map[string]any{"oas": "task.review", "task": waiting, "decision": "accept"}, "", nil,
+		""); err != nil {
+		t.Fatal(err)
+	}
+	var later index.Timeline
+	for i := 0; i < 200; i++ {
+		get("/v1/swarms/"+id+"/timeline", &later)
+		if len(later.Repos) == 1 && len(later.Repos[0].Steps) == 2 && later.Repos[0].Steps[1].At != "" {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if len(later.Repos) != 1 || later.Repos[0].Name != "lib" || len(later.Repos[0].Steps) != 2 {
+		t.Fatalf("the timeline's repositories: %+v", later.Repos)
+	}
+	first, second := later.Repos[0].Steps[0], later.Repos[0].Steps[1]
+	acceptedAt := map[string]string{}
+	for _, life := range later.Tasks {
+		for _, s := range life.Steps {
+			if s.Kind == "accepted" {
+				acceptedAt[life.ID] = s.At
+			}
+		}
+	}
+	if first.Head != task.Change.Head || first.Task != code || first.Author != "alice" || first.At != acceptedAt[code] ||
+		second.Task != waiting || second.Author != "alice" || second.At != acceptedAt[waiting] || second.At < first.At ||
+		first.Dropped != "" {
+		t.Errorf("each change with its task, worker and the time of its accept: %+v %+v (accepts %v)", first, second, acceptedAt)
+	}
+	mapAt := func(query string) (index.RepoMap, *http.Response) {
+		t.Helper()
+		var m index.RepoMap
+		resp, err := http.Get(api.URL + "/v1/swarms/" + id + "/repos/lib/map" + query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode == http.StatusOK {
+			json.NewDecoder(resp.Body).Decode(&m)
+		}
+		return m, resp
+	}
+	then, resp := mapAt("?ref=" + first.Head)
+	if resp.StatusCode != http.StatusOK || then.Head != first.Head || len(then.Files) != 1 || then.Files[0].Path != "add.py" ||
+		then.Files[0].Author != "alice" || then.Files[0].Task != code || !strings.Contains(resp.Header.Get("Cache-Control"), "3600") {
+		t.Errorf("the map at the first change: %s %+v (%s)", resp.Status, then, resp.Header.Get("Cache-Control"))
+	}
+	var now index.RepoMap
+	for i := 0; i < 200; i++ {
+		if now, resp = mapAt(""); resp.StatusCode == http.StatusOK && now.Head == second.Head {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if now.Head != second.Head || len(now.Files) != 2 || now.Files[1].Path != "sub.py" || now.Files[1].Task != waiting {
+		t.Errorf("the map at the head, after the second change: %+v", now)
+	}
+	if _, resp := mapAt("?ref=" + strings.TrimSpace(string(stray))); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("the map at a commit no accepted change holds should be not found: %s", resp.Status)
+	}
+	if _, resp := mapAt("?ref=HEAD"); resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("the map at a ref that isn't a commit id should be refused: %s", resp.Status)
 	}
 	accepted := 0
 	for _, h := range detail.Hours {

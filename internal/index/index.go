@@ -980,7 +980,9 @@ func (x *Index) Handler() http.Handler {
 		found(w, v, ok)
 	})
 	mux.HandleFunc("GET /v1/swarms/{id}/discussion", func(w http.ResponseWriter, r *http.Request) {
-		v, ok := x.Discussion(r.PathValue("id"), limit(r), r.URL.Query().Get("all") == "1")
+		q := r.URL.Query()
+		before, _ := strconv.ParseInt(q.Get("before"), 10, 64)
+		v, ok := x.Discussion(r.PathValue("id"), limit(r), q.Get("all") == "1", before)
 		found(w, v, ok)
 	})
 	code := func(w http.ResponseWriter, v any, err error, pinned bool) {
@@ -1021,8 +1023,9 @@ func (x *Index) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/swarms/{id}/repos/{repo}/map", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), CodeTimeout)
 		defer cancel()
-		v, err := x.Map(ctx, r.PathValue("id"), r.PathValue("repo"))
-		code(w, v, err, false)
+		ref := r.URL.Query().Get("ref")
+		v, err := x.Map(ctx, r.PathValue("id"), r.PathValue("repo"), ref)
+		code(w, v, err, ref != "")
 	})
 	mux.HandleFunc("GET /v1/swarms/{id}/repos/{repo}/paths", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), CodeTimeout)
