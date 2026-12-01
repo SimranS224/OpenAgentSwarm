@@ -352,3 +352,27 @@ func TestRelayTakesOlderSwarmsPostsWithoutProofs(t *testing.T) {
 		}
 	}
 }
+
+// The host can have a log it makes up witnessed under an origin of its own (madeUp), so the relay follows the one
+// origin it first verified a proof under: such a log can't admit a member of its own, move the relay's newest tick past
+// every member's proofs, or change the witnesses it holds.
+func TestRelayFollowsOneOriginOfTheLog(t *testing.T) {
+	g := newRig(t, func(*Relay) {})
+	r := g.open()
+	w := newWorld(t, r.VKey())
+	if err := w.post(r, "alice", w.tick(1000, "alice")); err != nil {
+		t.Fatal(err)
+	}
+	f := w.madeUp()
+	if err := f.post(r, "mallory", f.tick(1<<40, "mallory")); !errors.Is(err, ErrNeedProof) ||
+		!strings.Contains(err.Error(), "elsewhere/s/") {
+		t.Errorf("a made-up member's proof from a log under another origin: %v", err)
+	}
+	if err := w.post(r, "bob", w.tick(1001, "bob")); err != nil {
+		t.Fatalf("a member's proof after the host's made-up log: %v", err)
+	}
+	r = g.open()
+	if err := f.post(r, "mallory", f.tick(1<<40+1, "mallory")); !errors.Is(err, ErrNeedProof) {
+		t.Fatalf("another origin after a restart: %v", err)
+	}
+}

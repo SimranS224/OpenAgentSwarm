@@ -1169,9 +1169,12 @@ log alone: it never asks the host, which may be the one censoring. The post carr
 
 The relay checks, in order:
 
-1. The checkpoint's origin is `<name>/s/<swarm id>/<tenure>`; the host signed it, under the note key `<name>` with the
-   genesis's `host_key`; and it carries cosignatures from the quorum of the witnesses the relay holds for the swarm
-   (the genesis's, or those of the newest policy it verified; none needed when the swarm names none).
+1. The checkpoint's origin is `<name>/s/<swarm id>/<tenure>`, and is the origin of the first proof the relay verified
+   for the swarm once there is one; the host signed it, under the note key `<name>` with the genesis's `host_key`; and
+   it carries cosignatures from the quorum of the witnesses the relay holds for the swarm (the genesis's, or those of
+   the newest policy it verified; none needed when the swarm names none). A witness cosigns the first checkpoint of any
+   log a host lists, under any note name for its key, so without the pinned origin a host could have a log it made up
+   witnessed, and with it admit members of its own and move the relay's newest tick and witnesses.
 2. `tick.message` is entry `tick.index` of that checkpoint's tree, by its RFC 6962 inclusion proof (at most 63 hashes)
    over the leaf SHA-256(canonical bytes), is a `clock.tick` for this swarm signed by the genesis's host key, and
    carries an `smt-sha256:` root.
@@ -1186,11 +1189,11 @@ witness, the tick's signature, an inclusion proof and two map proofs (at most 25
 and genesis included, is at most 388 KiB. The relay checks a proof after its room and rate limits, and before it reads
 drand or writes.
 
-**What it keeps.** Per swarm: the newest tick it verified (the checkpoint size, the tick's index and round) and the
-witness rule that tick's policy names, both on disk; and in memory each member key it verified, with the round of the
-tick that showed it. A key it holds is admitted without a proof while that round is fresh; a post with a proof is
-checked when the relay holds no fresh entry for the key, or when its tick claims to be newer than the newest the relay
-verified, which moves the relay forward.
+**What it keeps.** Per swarm: the origin it follows, the newest tick it verified (the checkpoint size, the tick's index
+and round) and the witness rule that tick's policy names, all on disk; and in memory each member key it verified, with
+the round of the tick that showed it. A key it holds is admitted without a proof while that round is fresh; a post with
+a proof is checked when the relay holds no fresh entry for the key, or when its tick claims to be newer than the newest
+the relay verified, which moves the relay forward.
 
 **Freshness.** A proof, or a cached key, is fresh while its tick's round is at most `max_proof_lag` rounds (200, ten
 minutes, by default) behind the newest tick the relay verified for the swarm; an older one is refused with 401 naming
@@ -1210,10 +1213,11 @@ origin where it names some, and a relay that switched such a swarm to proofs wou
 A relay run with `--require-proofs` takes only posts with a proof, and refuses a swarm that began on older rules (403,
 saying so) until one verifies.
 
-**What it can't follow yet.** The relay checks checkpoints against the genesis's host key, so after an exit or a move
-to another host it refuses the swarm's proofs (401). It follows a change of witnesses only while the new checkpoints
-still carry the quorum of the witnesses it holds; a swarm that replaces its witnesses outright leaves the relay
-refusing its proofs.
+**What it can't follow yet.** The relay checks checkpoints against the genesis's host key, so after an exit or a move to
+another host it refuses the swarm's proofs (401). It pins the first origin it verified a proof under, so a host that has
+a made-up log witnessed and proves against it before any member does holds the relay to that log. It follows a change of
+witnesses only while the new checkpoints still carry the quorum of the witnesses it holds; a swarm that replaces its
+witnesses outright leaves the relay refusing its proofs.
 
 ## Leaving a failed host
 
