@@ -249,6 +249,7 @@ type Bridge struct {
 	cfg    Config
 	key    ed25519.PrivateKey // the key the log holds for this member, as agent.key has it; guarded by mu
 	next   ed25519.PrivateKey // agent.key.next while a rotation to it is pending; guarded by mu
+	prev   ed25519.PrivateKey // agent.key.prev, the key the last switch replaced (keys.go); guarded by mu
 	lock   *os.File           // bridge.lock, held for the bridge's life: one bridge per membership folder
 	client *http.Client
 
@@ -446,6 +447,7 @@ func Open(dir string) (*Bridge, error) {
 		return nil, err
 	}
 	next, nextErr := readKeyFile(filepath.Join(dir, nextKeyFile))
+	prev, _ := readKeyFile(filepath.Join(dir, prevKeyFile))
 	lock, err := lockDir(dir)
 	if err != nil {
 		return nil, err
@@ -456,7 +458,8 @@ func Open(dir string) (*Bridge, error) {
 		lock.Close()
 		return nil, err
 	}
-	b := &Bridge{Dir: dir, cfg: cfg, key: key, next: next, lock: lock, client: &http.Client{Timeout: 60 * time.Second},
+	b := &Bridge{Dir: dir, cfg: cfg, key: key, next: next, prev: prev, lock: lock,
+		client:  &http.Client{Timeout: 60 * time.Second},
 		entries: entryFile{path: filepath.Join(dir, "entries.jsonl")}, readIdx: -1, supports: int(rulesSupported.Load()),
 		changed: make(chan struct{}), rotateKick: make(chan struct{}, 1),
 		log: log.New(io.MultiWriter(lf, os.Stderr), "bridge "+cfg.Agent+" ", log.LstdFlags)}

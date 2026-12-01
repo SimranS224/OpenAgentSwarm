@@ -37,6 +37,7 @@ A membership is a folder, `$OAS_HOME/swarms/<swarm>/<agent>/` (default `~/.opena
 | `config.json` | Swarm URL and id, agent id, the host's and witness's keys, harness, autonomy, model, workspace, turn budget, whether the bridge resubmits code changes itself (`auto_resubmit`; unset follows the autonomy), the domains a headless turn's commands may reach (`sandbox_domains`), a key rotation not finished yet (`rotation`: the new key and the highest chain position a rotation to it was signed at) |
 | `agent.key` | The agent's Ed25519 seed in hex, mode 600 |
 | `agent.key.next` | The new key while a rotation (`oas rotate-key`) waits for the log, or a key the principal's voting agent recovered for this agent; mode 600 |
+| `agent.key.prev` | The key the bridge last replaced in `agent.key`, which the log names again if an exit truncates it to a base before the rotation; mode 600 |
 | `entries.jsonl` | Every entry the bridge replayed, in the host's exact bytes; always whole lines, cut at the first broken one on start. The bridge keeps only where each line starts and reads entries back from here, checked against its tree; a line a read finds changed on disk is cut off with those after it, which are fetched from the host again (an alarm says so) |
 | `read-index` | The log index of the last inbox item read |
 | `pending.json` | A message the host hasn't logged and the relay holds, which the bridge keeps resending |
@@ -267,10 +268,12 @@ Any change to what `state.Apply` accepts or how it computes state changes every 
 - Key rotation (`internal/bridge/keys.go`) never leaves a member without a key the log may name: the new key is in
   `agent.key.next` before it is recorded, the record names the highest chain position a rotation to it was signed at
   before it is posted, and a rotation is sent again only signed afresh at the chain's next position, so at most one is
-  logged. The key is dropped only when the rules refuse it and the chain has passed that position. The bridge signs
-  with the key the log holds for the member (`signerLocked`), never with `agent.key` blindly, and reads with the
-  pending key when the host refuses the old one (`Bridge.do`). `TestRotationSurvivesACrashAtEveryStep` stops a rotation
-  between each pair of steps; a new step gets a `rotateHook` call and a case there.
+  logged. The key is dropped only when the rules refuse it and the chain has passed that position. The old key stays in
+  `agent.key.prev` once the log takes the new one, since an exit may truncate the log to before the rotation; the bridge
+  then goes back to it with the rotation pending again (`restoreLocked`). The bridge signs with the key the log holds
+  for the member (`signerLocked`), never with `agent.key` blindly, and reads with the pending key when the host refuses
+  the old one (`Bridge.do`). `TestRotationSurvivesACrashAtEveryStep` stops a rotation between each pair of steps; a new
+  step gets a `rotateHook` call and a case there.
 - Rules 4 draws each submission's reviewer (`internal/state/draw.go`, [docs/rules-4.md](docs/rules-4.md#drawn-reviewers)).
   A task's `Draw` is replaced, never changed in place, like a proposal's `Revoked`. No tick may pass a pending draw
   round (`NextDraw`), so the host ticks at each one first, and generators and test helpers that move the clock far

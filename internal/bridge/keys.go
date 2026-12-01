@@ -29,6 +29,7 @@ type Rotation struct {
 
 const (
 	nextKeyFile = "agent.key.next"
+	prevKeyFile = "agent.key.prev"
 	keyAlarm    = "key"
 )
 
@@ -95,6 +96,9 @@ func (b *Bridge) signerLocked() (ed25519.PrivateKey, error) {
 	if b.next != nil && want == didOf(b.next) {
 		return b.next, nil
 	}
+	if b.prev != nil && want == didOf(b.prev) {
+		return b.prev, nil
+	}
 	return nil, b.keyLostLocked()
 }
 
@@ -135,6 +139,9 @@ func (b *Bridge) settleKeysLocked(caughtUp bool) {
 		b.resolve(keyAlarm)
 		return
 	}
+	if b.prev != nil && didOf(b.prev) == mem.Key && b.restoreLocked() {
+		return
+	}
 	if b.next == nil || didOf(b.next) != mem.Key {
 		// A key the principal's voting agent recovered for this agent arrives as agent.key.next.
 		if k, err := readKeyFile(filepath.Join(b.Dir, nextKeyFile)); err == nil && k != nil && didOf(k) == mem.Key {
@@ -148,6 +155,16 @@ func (b *Bridge) settleKeysLocked(caughtUp bool) {
 		return
 	}
 	if err := rotateHook("applied"); err != nil {
+		return
+	}
+	// An exit may truncate the log to a base before the rotation, which names the old key again: keep it.
+	if err := writeKeyFile(filepath.Join(b.Dir, prevKeyFile), b.key); err != nil {
+		b.logf("key: the log gave this member its new key, but %s can't keep the old one yet (signing with %s "+
+			"meanwhile): %v", prevKeyFile, nextKeyFile, err)
+		return
+	}
+	b.prev = b.key
+	if err := rotateHook("kept"); err != nil {
 		return
 	}
 	if err := writeKeyFile(filepath.Join(b.Dir, "agent.key"), b.next); err != nil {
@@ -167,6 +184,47 @@ func (b *Bridge) settleKeysLocked(caughtUp bool) {
 	b.clearRotationLocked()
 	b.resolve(keyAlarm)
 	b.logf("key: the log gave %s key %s (it was %s); agent.key holds it now", b.cfg.Agent, didOf(b.key), old)
+}
+
+// restoreLocked goes back to the key the last switch replaced, which the log names again after an exit truncated it
+// to a base before the rotation: agent.key holds it again, and the newer key is a pending rotation once more, which
+// keyLoop sends afresh unless the new host logs the old one first. It changes nothing while agent.key.next holds
+// another rotation's key. Call with b.mu held.
+func (b *Bridge) restoreLocked() bool {
+	if b.next != nil && didOf(b.next) != didOf(b.key) {
+		return false
+	}
+	newer := b.key
+	if b.next == nil {
+		if err := writeKeyFile(filepath.Join(b.Dir, nextKeyFile), newer); err != nil {
+			b.logf("key: the log names this member's previous key again, but %s can't keep the newer one: %v",
+				nextKeyFile, err)
+			return false
+		}
+		b.next = newer
+	}
+	if b.cfg.Rotation == nil || b.cfg.Rotation.Key != didOf(newer) {
+		cfg := b.cfg
+		cfg.Rotation = &Rotation{Key: didOf(newer)}
+		if err := WriteConfig(b.Dir, cfg); err != nil {
+			b.logf("key: recording the rotation the log dropped: %v", err)
+			return false
+		}
+		b.cfg.Rotation = cfg.Rotation
+	}
+	if err := writeKeyFile(filepath.Join(b.Dir, "agent.key"), b.prev); err != nil {
+		b.logf("key: the log names this member's previous key again, but agent.key can't take it yet: %v", err)
+		return false
+	}
+	b.key, b.prev = b.prev, nil
+	if err := os.Remove(filepath.Join(b.Dir, prevKeyFile)); err == nil {
+		durable.SyncDir(b.Dir)
+	}
+	b.resolve(keyAlarm)
+	b.kickRotation()
+	b.logf("key: the log names %s's key %s again (an exit dropped its rotation to %s); agent.key holds it, and the "+
+		"rotation is pending again", b.cfg.Agent, didOf(b.key), didOf(newer))
+	return true
 }
 
 // alarmOpenLocked reports whether the alarm keyed key is open and says msg. Call with b.mu held.

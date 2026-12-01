@@ -172,8 +172,8 @@ func TestRotationSurvivesACrashAtEveryStep(t *testing.T) {
 	t.Cleanup(func() { stepHook.Store(nil) })
 	defer func(w time.Duration) { rotateWait = w }(rotateWait)
 	rotateWait = time.Second
-	for _, step := range []string{"generated", "stored", "recorded", "signed", "unseen", "applied", "switched",
-		"removed"} {
+	for _, step := range []string{"generated", "stored", "recorded", "signed", "unseen", "applied", "kept",
+		"switched", "removed"} {
 		t.Run(step, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 			defer cancel()
@@ -368,5 +368,47 @@ func TestAPendingRotationFinishesWithoutARestart(t *testing.T) {
 	if rot != nil || next != nil || b.State().Members["founder"].Key != didOf(key) || didOf(key) == res.Key {
 		t.Fatalf("after the host showed it: record %+v, agent.key.next %v, agent.key %s, log %s", rot, next != nil,
 			didOf(key), b.State().Members["founder"].Key)
+	}
+}
+
+// TestAnExitBeforeARotationKeepsTheOldKey has an exit truncate the log to a base before a rotation the bridge already
+// switched to, as tryRepoint does: the log names the old key again, so the bridge still holds it and signs with it,
+// and keeps the new one for when the new host logs the rotation again.
+func TestAnExitBeforeARotationKeepsTheOldKey(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	r := newRotateRig(t, true)
+	b := r.open()
+	defer b.Close()
+	if err := b.catchUp(ctx); err != nil {
+		t.Fatal(err)
+	}
+	b.mu.Lock()
+	old, base := b.key, b.entries.len()
+	b.mu.Unlock()
+	res, err := b.RotateKey(ctx)
+	if err != nil || !res.Done {
+		t.Fatalf("rotate: %+v %v", res, err)
+	}
+	b.sendMu.Lock()
+	b.truncate(base)
+	b.sendMu.Unlock()
+	b.mu.Lock()
+	k, err := b.signerLocked()
+	b.mu.Unlock()
+	if err != nil || didOf(k) != didOf(old) {
+		t.Fatalf("the log names %s again, and the bridge signs with %s: %v", didOf(old), didOf(k), err)
+	}
+	if err := b.catchUp(ctx); err != nil { // this host holds the rotation, as a new host that logs it again would
+		t.Fatal(err)
+	}
+	b.mu.Lock()
+	k, err = b.signerLocked()
+	b.mu.Unlock()
+	if err != nil || didOf(k) != res.Key {
+		t.Fatalf("the log took the rotation again, and the bridge signs with %s, not %s: %v", didOf(k), res.Key, err)
+	}
+	if key, _, _ := onDisk(t, r.dir); didOf(key) != res.Key {
+		t.Fatalf("agent.key holds %s, not %s", didOf(key), res.Key)
 	}
 }
