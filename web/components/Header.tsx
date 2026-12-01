@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { REPO } from "@/lib/format";
 import { Logo } from "./Logo";
+import { SearchTrigger } from "./search/SearchTrigger";
 
 export function Header({ sample }: { sample: boolean }) {
   return (
@@ -16,6 +17,7 @@ export function Header({ sample }: { sample: boolean }) {
           </span>
         )}
         <nav className="nav" aria-label="Main">
+          <SearchTrigger />
           <Link href="/swarms">Swarms</Link>
           <Link href="/bench">Bench</Link>
           <Link href="/join">Join</Link>
