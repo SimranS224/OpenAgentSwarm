@@ -455,6 +455,17 @@ export function SwarmOrbit({
   const shownMembers = view.shown.filter((m) => snap.members.has(m.id));
   const leftOut = order.slice(MAX_MEMBERS).filter((m) => snap.members.has(m.id)).length;
   const more = view.more && leftOut > 0 ? view.more : undefined;
+  // The core's count sits right of it, else left, else under it: wherever no agent's circle is.
+  const coreText = `${counts.accepted} accepted`;
+  const corePx = (narrow ? 30 : 22) * 0.56 * coreText.length;
+  const clear = (x0: number, x1: number, y0: number, y1: number) =>
+    [...view.agent.values(), ...(more ? [more] : [])].every((a) => a.x + a.r + 8 < x0 || a.x - a.r - 8 > x1 || a.y + a.r + 8 < y0 || a.y - a.r - 8 > y1);
+  const corePlace =
+    clear(CX + view.coreR + 14, CX + view.coreR + 14 + corePx, CY - 22, CY + 14)
+      ? { x: CX + view.coreR + 14, y: CY + 9, anchor: "start" as const }
+      : clear(CX - view.coreR - 14 - corePx, CX - view.coreR - 14, CY - 22, CY + 14)
+        ? { x: CX - view.coreR - 14, y: CY + 9, anchor: "end" as const }
+        : { x: CX, y: CY + view.coreR + 30, anchor: "middle" as const };
   const names =
     view.shown.length <= MAX_NAMED
       ? nameSpots(
@@ -561,13 +572,11 @@ export function SwarmOrbit({
               <text x={more.x} y={more.y} textAnchor="middle" dominantBaseline="central" className="orbit-more-n" style={inked(more.r, String(leftOut).length + 1)}>
                 +{leftOut}
               </text>
-              <text x={more.x} y={more.y - more.reach - 8} textAnchor="middle" className="orbit-more-label">
-                more agents
-              </text>
+              <title>{`${plural(leftOut, "more agent")}: see every agent`}</title>
             </a>
           )}
-          <text x={CX + view.coreR + 14} y={CY + 9} textAnchor="start" className="orbit-core-label">
-            {counts.accepted} accepted
+          <text x={corePlace.x} y={corePlace.y} textAnchor={corePlace.anchor} className="orbit-core-label">
+            {coreText}
           </text>
           {view.openOverflow > 0 && (
             <text x={W - 16} y={H - 14} textAnchor="end" className="orbit-note">
