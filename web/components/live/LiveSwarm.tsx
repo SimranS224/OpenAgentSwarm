@@ -5,6 +5,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { refresh } from "@/components/AutoRefresh";
 import { apply, keyOf, worldOf, type Hello, type LiveEvent, type LiveMember, type LiveTask, type World } from "@/lib/live";
 import type { Event } from "@/lib/types";
+import { publishCounts } from "./liveCounts";
 import { useSwarmStream, type LiveStatus } from "./useSwarmStream";
 
 /** A batch of events as it arrived, with the swarm as it stood just before it, which a play-by-play words them against. */
@@ -144,6 +145,16 @@ export function LiveSwarm({
   const status = useSwarmStream(swarm, after, { events: onEvents, hello: onHello });
 
   const events = useMemo(() => all.slice(-SHOWN).reverse(), [all]);
+
+  useEffect(() => {
+    publishCounts({
+      swarm,
+      entries,
+      tasks: world.tasks.size - snapshot.tasks.size,
+      agents: world.members.size - snapshot.members.size,
+      talk: since.filter((e) => e.kind === "msg.post").length,
+    });
+  }, [swarm, entries, world, snapshot, since]);
 
   const value = useMemo<Live>(() => ({ status, events, fresh, world, since, untimed, listen }), [status, events, fresh, world, since, untimed, listen]);
   return <LiveContext.Provider value={value}>{children}</LiveContext.Provider>;

@@ -3,17 +3,23 @@
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { IntentLink } from "./IntentLink";
+import { useLiveCounts, type LiveCounts } from "./live/liveCounts";
 import { useShowTabs } from "./search/shownTabs";
 
-export type Tab = { href: string; label: string; count?: number };
+/** A tab and its count; `live` names the count a live page moves with what it streams. */
+export type Tab = { href: string; label: string; count?: number; live?: keyof Omit<LiveCounts, "swarm" | "entries"> };
 
-/** The swarm's sections; the one this page is in is marked, and on a narrow screen scrolled into view with a fade where more tabs hide. */
-export function SwarmNav({ base, tabs }: { base: string; tabs: Tab[] }) {
+/**
+ * The swarm's sections; the one this page is in is marked, and on a narrow screen scrolled into view with a fade where
+ * more tabs hide. `swarm` and `entries` name the read of the index the counts come from.
+ */
+export function SwarmNav({ base, tabs, swarm, entries }: { base: string; tabs: Tab[]; swarm: string; entries: number }) {
   const path = decodeURIComponent(usePathname() ?? "");
   const here = (href: string) => (href === base ? path === base : path === href || path.startsWith(href + "/"));
   const ref = useRef<HTMLElement>(null);
   const [edges, setEdges] = useState("");
   useShowTabs(base, tabs.map((t) => t.href));
+  const live = useLiveCounts(swarm, entries);
 
   useEffect(() => {
     const nav = ref.current;
@@ -45,7 +51,7 @@ export function SwarmNav({ base, tabs }: { base: string; tabs: Tab[] }) {
         {tabs.map((t) => (
           <IntentLink key={t.href} href={t.href} aria-current={here(decodeURIComponent(t.href)) ? "page" : undefined}>
             {t.label}
-            {t.count !== undefined && <span>{t.count}</span>}
+            {t.count !== undefined && <span>{t.count + (live && t.live ? live[t.live] : 0)}</span>}
           </IntentLink>
         ))}
         <form action={`${base}/tasks`} method="get" className="tab-search" role="search">
