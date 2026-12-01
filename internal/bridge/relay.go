@@ -279,6 +279,9 @@ func (b *Bridge) relayProofLocked() *relay.Proof {
 		return b.relayProof
 	}
 	mem, err1 := b.st.ProveLeaf("members/" + b.cfg.Agent)
+	if err1 == nil && !mem.Found && b.st.Members[b.cfg.Agent] != nil {
+		return b.relayProof // a member who joined after the latest tick: no tick shows it a member yet
+	}
 	pol, err2 := b.st.ProveLeaf("policy")
 	incl, err3 := b.tree.InclusionProof(b.cp.Size, tick.Index)
 	r := b.entries.reader(&b.tree)
