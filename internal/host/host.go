@@ -476,7 +476,11 @@ func (s *Swarm) DrainRelay(ctx context.Context) {
 // Tick appends a clock.tick with the latest drand round and the state root, if the swarm needs one. Under rules 4 no
 // tick passes a round at which a reviewer is drawn, so a host that reads drand after such a round ticks at it first
 // (state.TickRound), with drand's record of that round.
-func (s *Swarm) Tick(ctx context.Context, force bool) error {
+func (s *Swarm) Tick(ctx context.Context, force bool) error { return s.tick(ctx, force, 0) }
+
+// tick is Tick for a deadline at round by: it ticks only once drand has published that round, so a beacon that stalls
+// doesn't have each wake log its last round again.
+func (s *Swarm) tick(ctx context.Context, force bool, by uint64) error {
 	s.mu.Lock()
 	if s.st.Moving != nil || (faultStall != nil && faultStall(s)) {
 		s.mu.Unlock()
@@ -496,7 +500,7 @@ func (s *Swarm) Tick(ctx context.Context, force bool) error {
 		return nil
 	}
 	b, err := s.h.drand.Latest(ctx)
-	if err != nil {
+	if err != nil || b.Round < by {
 		return err
 	}
 	s.mu.Lock()
@@ -606,7 +610,7 @@ func (h *Host) Run(ctx context.Context) {
 		case <-wake.C:
 			for _, s := range h.list() {
 				if d, ok := s.deadline(); ok && d <= h.drandNow() {
-					if err := s.Tick(ctx, true); err != nil {
+					if err := s.tick(ctx, true, d); err != nil {
 						log.Printf("swarm %s: tick at a deadline: %v", s.Handle, err)
 					}
 				}

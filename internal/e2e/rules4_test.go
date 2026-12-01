@@ -298,3 +298,43 @@ func TestAHostTicksAtADeadline(t *testing.T) {
 	}
 	t.Fatalf("the claim never lapsed: %+v at round %d", fb.State().Tasks[tid], fb.State().Round)
 }
+
+// TestAStalledBeaconDoesntRepeatTicks checks that a host whose drand stops at a round logs no tick at that round
+// again and again while a deadline waits for a later one: the deadline's tick waits for its round to be published,
+// as the interval's tick does for its interval.
+func TestAStalledBeaconDoesntRepeatTicks(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	drandSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		serveDrand(w, r, 1000)
+	}))
+	defer drandSrv.Close()
+	r := startHostConfig(t, host.Config{Dir: t.TempDir(), Name: "test-host", Key: proto.NewKey(), DrandURL: drandSrv.URL,
+		AllowCreate: true, TickEvery: time.Hour})
+	goWait(t, ctx, func(ctx context.Context) { r.h.Run(ctx) })
+	founder := proto.NewKey()
+	url, id := createSwarmRules(t, r, founder, state.Policy{Listed: true, Voting: "all", Lease: 1}, 4)
+	fb := member(t, url, id, "founder", founder, r.url, "")
+	goWait(t, ctx, func(ctx context.Context) { fb.Serve(ctx) })
+	bob := joined(t, ctx, url, id, "bob", r.url, t.TempDir())
+	res, err := fb.Send(ctx, map[string]any{"oas": "task.create", "title": "lapse", "starter": true}, "", nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tid := state.ShortID("t-", res.ID)
+	for i := 0; i < 100 && bob.State().Tasks[tid] == nil; i++ {
+		time.Sleep(50 * time.Millisecond)
+	}
+	claim, err := bob.Send(ctx, map[string]any{"oas": "task.claim", "task": tid}, "", nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 100 && fb.State().Entries <= claim.Index; i++ {
+		time.Sleep(50 * time.Millisecond)
+	}
+	ticks := fb.State().HostN
+	time.Sleep(14 * time.Second)
+	if st := fb.State(); st.HostN != ticks {
+		t.Fatalf("drand stalled at round 1000 and the host logged %d more ticks at round %d", st.HostN-ticks, st.Round)
+	}
+}

@@ -742,8 +742,9 @@ instead, read from `<drand URL>/public/<round>`, and at the latest round on the 
 It also ticks at deadlines, not only at its interval: the earliest round past the swarm's at which a tick changes the
 state (`NextDeadline`: a claimed task's lease lapsing, a proposal's window opening or closing, a provisional change
 becoming final, a review draw or its opening, a scheduled upgrade's round or lapse, and at once a draw whose rounds wait
-for a tick). It wakes when drand should have published that round, from the newest beacon it fetched, and ticks; so a
-lease lapses, a proposal closes and a reviewer is drawn within about a second of its round. Every entry it logs has it
+for a tick). It wakes when drand should have published that round, from the newest beacon it fetched, and ticks once
+drand has published it (a stalled beacon has it wait, not log its last round again); so a lease lapses, a proposal
+closes and a reviewer is drawn within about a second of its round. Every entry it logs has it
 look again for the earliest deadline.
 
 | Duration | Rounds | Time |
