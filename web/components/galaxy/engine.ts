@@ -7,7 +7,6 @@ import {
   Color,
   LineSegments,
   Mesh,
-  NoToneMapping,
   PerspectiveCamera,
   Points,
   Scene,
@@ -33,7 +32,7 @@ export type Palette = {
 };
 
 /** A system on the canvas: its centre, its belt's radius across and down the screen, and whether it is in view. */
-export type Projection = { x: number; y: number; r: number; ry: number; on: boolean; depth: number };
+export type Projection = { x: number; y: number; r: number; ry: number; on: boolean };
 
 type Composer = {
   render: () => void;
@@ -159,7 +158,7 @@ export class GalaxyEngine {
   private base0 = new Float32Array(MAX_SYSTEMS);
   private tmp = new Vector3();
   private onFrame?: (p: Projection[]) => void;
-  private onLost?: () => void;
+  private onLost: () => void;
 
   constructor(canvas: HTMLCanvasElement, opts: { lite: boolean; palette: Palette; onLost: () => void }) {
     this.lite = opts.lite;
@@ -201,7 +200,7 @@ export class GalaxyEngine {
   private lost = (e: Event) => {
     e.preventDefault();
     this.stop();
-    this.onLost?.();
+    this.onLost();
   };
 
   /**
@@ -267,6 +266,7 @@ export class GalaxyEngine {
     quad.dispose();
     if (this.disposed) {
       bloom.dispose();
+      copy.dispose();
       composer.dispose();
       return;
     }
@@ -521,7 +521,7 @@ export class GalaxyEngine {
     });
     this.state = next;
     this.plans = plans;
-    this.projections = plans.map(() => ({ x: 0, y: 0, r: 0, ry: 0, on: false, depth: 0 }));
+    this.projections = plans.map(() => ({ x: 0, y: 0, r: 0, ry: 0, on: false }));
     this.buildSystems();
     this.frame(true);
   }
@@ -1114,7 +1114,6 @@ export class GalaxyEngine {
       pr.on = v.z < 1 && Math.abs(v.x) < 1.2 && Math.abs(v.y) < 1.2;
       pr.x = ((v.x + 1) / 2) * this.size.w;
       pr.y = ((1 - v.y) / 2) * this.size.h;
-      pr.depth = depth;
       base[i] = (p.beltR * f) / Math.max(0.1, depth);
     });
     let scale = 1;
@@ -1143,11 +1142,14 @@ export class GalaxyEngine {
     else this.renderer.render(this.scene, this.camera);
   }
 
-  /** Holds 60 frames a second by giving up sharpness, then the bloom, when frames keep running late. */
+  /**
+   * Gives up sharpness, then the bloom, when frames keep running late: later than a browser's own 30 a second cap, as
+   * Chrome's energy saver sets on battery, which no drop in quality would lift.
+   */
   private adapt(gap: number) {
     if (gap > 100) return;
     this.frames++;
-    this.slow = this.slow * 0.95 + (gap > 22 ? 1 : 0) * 0.05;
+    this.slow = this.slow * 0.95 + (gap > 36 ? 1 : 0) * 0.05;
     if (this.frames < 90 || this.slow < 0.5) return;
     this.frames = 0;
     this.slow = 0;

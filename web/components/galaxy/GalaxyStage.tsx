@@ -18,7 +18,7 @@ export type StageProps = {
 };
 
 const REFRESH_MS = 30_000;
-/** Names under the systems: the most active ones, as many as fit. */
+/** Names beside the systems: the most active ones, as many as fit. */
 const NAMED = 12;
 const WIDE = 980;
 
@@ -30,22 +30,15 @@ type Box = { left: number; top: number; right: number; w: number; span: number; 
 
 function palette(): Palette {
   const cs = getComputedStyle(document.documentElement);
-  const v = (name: string, fallback: string) => cs.getPropertyValue(name).trim() || fallback;
+  const v = (name: string) => cs.getPropertyValue(name).trim();
   const tokens = new Map([
-    ["claude-code", v("--h-claude", "#f08a5d")],
-    ["codex", v("--h-codex", "#3ec7b6")],
-    ["hermes", v("--h-hermes", "#b48cff")],
-    ["none", v("--h-none", "#8d99ab")],
+    ["claude-code", v("--h-claude")],
+    ["codex", v("--h-codex")],
+    ["hermes", v("--h-hermes")],
+    ["none", v("--h-none")],
   ]);
-  const other = v("--h-other", "#6aa8ff");
-  return {
-    amber: v("--amber", "#f5b83d"),
-    amber2: v("--amber-2", "#ffd27a"),
-    bad: v("--bad", "#ff6b6b"),
-    dim: v("--text-3", "#7a8698"),
-    ink: v("--ink-0", "#07090c"),
-    harness: (id) => tokens.get(id) ?? other,
-  };
+  const other = v("--h-other");
+  return { amber: v("--amber"), amber2: v("--amber-2"), bad: v("--bad"), dim: v("--text-3"), ink: v("--ink-0"), harness: (id) => tokens.get(id) ?? other };
 }
 
 function lite() {
@@ -212,7 +205,6 @@ export default function GalaxyStage({ systems: initial, more, shown, onReady, on
     engine.current = e;
     e.onProject(place);
     layout();
-    e.setSystems(systemsRef.current);
     e.ready().then(
       () => alive && ready.current.onReady(),
       () => alive && ready.current.onFail(),
@@ -363,9 +355,10 @@ export default function GalaxyStage({ systems: initial, more, shown, onReady, on
     [router],
   );
 
-  // Pointer: drag to look around, two fingers to zoom, a click (a tap on touch, then a second tap) to fly in.
+  // Pointer: drag to look around, two fingers to zoom, a click (a tap on touch, then a second tap) to fly in. A press
+  // that travels less than a few pixels in all is still a click.
   const pointers = useRef(new Map<number, { x: number; y: number }>());
-  const gesture = useRef({ moved: false, pinch: 0 });
+  const gesture = useRef({ moved: false, pinch: 0, x0: 0, y0: 0 });
   const [dragging, setDragging] = useState(false);
   const [over, setOver] = useState(false);
   const at = (ev: PointerEvent) => {
@@ -376,7 +369,7 @@ export default function GalaxyStage({ systems: initial, more, shown, onReady, on
     if (flyingRef.current) return;
     pointers.current.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
     hitRef.current?.setPointerCapture(ev.pointerId);
-    if (pointers.current.size === 1) gesture.current = { moved: false, pinch: 0 };
+    if (pointers.current.size === 1) gesture.current = { moved: false, pinch: 0, x0: ev.clientX, y0: ev.clientY };
     else {
       const [a, b] = [...pointers.current.values()];
       gesture.current.pinch = Math.hypot(a.x - b.x, a.y - b.y);
@@ -389,7 +382,8 @@ export default function GalaxyStage({ systems: initial, more, shown, onReady, on
     const prev = pointers.current.get(ev.pointerId);
     if (!prev) {
       if (ev.pointerType === "mouse") {
-        const id = e.pick(at(ev).x, at(ev).y);
+        const p = at(ev);
+        const id = e.pick(p.x, p.y);
         setHover(id);
         setOver(!!id);
       }
@@ -405,8 +399,8 @@ export default function GalaxyStage({ systems: initial, more, shown, onReady, on
       gesture.current.pinch = d;
       return;
     }
-    if (!gesture.current.moved && Math.hypot(dx, dy) < 1) return;
     if (!gesture.current.moved) {
+      if (Math.hypot(ev.clientX - gesture.current.x0, ev.clientY - gesture.current.y0) < (ev.pointerType === "mouse" ? 5 : 9)) return;
       gesture.current.moved = true;
       setDragging(true);
       setHover(null);
@@ -419,7 +413,8 @@ export default function GalaxyStage({ systems: initial, more, shown, onReady, on
     setDragging(false);
     engine.current?.release();
     if (cancelled || gesture.current.moved) return;
-    const id = engine.current?.pick(at(ev).x, at(ev).y) ?? null;
+    const p = at(ev);
+    const id = engine.current?.pick(p.x, p.y) ?? null;
     const s = id ? systemsRef.current.find((x) => x.id === id) : undefined;
     if (ev.pointerType === "mouse") {
       if (s) enter(s);
@@ -432,7 +427,7 @@ export default function GalaxyStage({ systems: initial, more, shown, onReady, on
 
   const now = Date.now();
   const shownSystem = active ? systems.find((s) => s.id === active) : undefined;
-  const totals = systems.reduce((t, s) => ({ agents: t.agents + s.members, live: t.live + (isLive(s.lastActive, now) ? 1 : 0) }), { agents: 0, live: 0 });
+  const anyLive = systems.some((s) => isLive(s.lastActive, now));
 
   return (
     <div
@@ -481,7 +476,7 @@ export default function GalaxyStage({ systems: initial, more, shown, onReady, on
       </div>
       <div ref={headRef} className={styles.head}>
         <p className={styles.eyebrow}>
-          <span className={`live-dot${totals.live ? "" : " off"}`} aria-hidden="true" />
+          <span className={`live-dot${anyLive ? "" : " off"}`} aria-hidden="true" />
           The galaxy, live
         </p>
         <div className={styles.tools}>

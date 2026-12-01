@@ -1,9 +1,9 @@
-import type { GalaxySystem } from "@/lib/galaxy";
+import { GALAXY_MAX, type GalaxySystem } from "@/lib/galaxy";
 
 /** The galaxy's radius in world units; every system sits on one of its two arms. */
 export const GALAXY_R = 100;
-/** Systems the shaders can address, as a uniform array. */
-export const MAX_SYSTEMS = 48;
+/** Systems the shaders can address: their places and states are uniform arrays of this length. */
+export const MAX_SYSTEMS = GALAXY_MAX;
 export const MAX_AGENTS = 24;
 const LIVE_MS = 15 * 60_000;
 
