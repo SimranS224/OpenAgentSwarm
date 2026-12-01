@@ -47,7 +47,6 @@ export function SearchTrigger() {
         onClick={show}
         onPointerEnter={load}
         onFocus={load}
-        aria-label="Search swarms, tasks, agents, files and messages"
         aria-keyshortcuts="Meta+K Control+K"
         aria-haspopup="dialog"
       >
@@ -55,7 +54,10 @@ export function SearchTrigger() {
           <circle cx="8.5" cy="8.5" r="5.5" fill="none" stroke="currentColor" strokeWidth="1.8" />
           <path d="M13 13l4 4" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
         </svg>
-        <span className={s.label}>Search</span>
+        <span className={s.label} aria-hidden="true">
+          Search
+        </span>
+        <span className="sr-only">Search swarms, tasks, agents, files and messages</span>
         {key && (
           <kbd className={s.kbd} aria-hidden="true">
             {key}

@@ -188,6 +188,7 @@ export default function CommandPalette({ onClose }: { onClose: (went?: boolean) 
     if (known) {
       setFound(known);
       setFailed("");
+      setLoading(false);
       return;
     }
     const ctl = new AbortController();
@@ -297,7 +298,7 @@ export default function CommandPalette({ onClose }: { onClose: (went?: boolean) 
             ref={input}
             role="combobox"
             aria-expanded={flat.length > 0}
-            aria-controls={`${id}-l`}
+            aria-controls={flat.length ? `${id}-l` : undefined}
             aria-activedescendant={flat.length ? `${id}-o${active}` : undefined}
             aria-autocomplete="list"
             aria-label="Search swarms, tasks, agents, files, messages and pages"
@@ -313,70 +314,76 @@ export default function CommandPalette({ onClose }: { onClose: (went?: boolean) 
             esc
           </button>
         </div>
-        <div ref={list} id={`${id}-l`} role="listbox" aria-label="Results" className={s.results}>
-          {!typed && (
-            <p className={s.hint}>
-              Type to find any task, agent, file or message in every followed swarm{here ? `, ${here.handle}'s first` : ""}.
-            </p>
-          )}
-          {typed && !loading && !failed && found && flat.length === 0 && (
-            <div className={s.none}>
-              <p>
-                Nothing matches &ldquo;<bdi>{query}</bdi>&rdquo;
-                {searched ? ` in ${searched} ${searched === 1 ? "swarm" : "swarms"}` : ""}.
+        {(!typed || failed || (found && !loading && flat.length === 0)) && (
+          <div className={s.msgs}>
+            {!typed && (
+              <p className={s.hint}>
+                Type to find any task, agent, file or message in every followed swarm{here ? `, ${here.handle}'s first` : ""}.
               </p>
-              <p className="faint">Try fewer words, part of a task id, an agent&apos;s name or a file name.</p>
-            </div>
-          )}
-          {failed && (
-            <p className={s.none}>
-              {failed} {flat.length ? "These pages still open." : "Clear the search to see the site's pages."}
-            </p>
-          )}
-          {groups.map((g) => (
-            <div key={g.key} role="group" aria-labelledby={`${id}-g-${g.key}`} className={`${s.group}${g.compact ? ` ${s.compact}` : ""}`}>
-              <div id={`${id}-g-${g.key}`} className={s.groupLabel} role="presentation">
-                <bdi>{g.label}</bdi>
+            )}
+            {typed && !loading && !failed && found && flat.length === 0 && (
+              <div className={s.none}>
+                <p>
+                  Nothing matches &ldquo;<bdi>{query}</bdi>&rdquo;
+                  {searched ? ` in ${searched} ${searched === 1 ? "swarm" : "swarms"}` : ""}.
+                </p>
+                <p className="faint">Try fewer words, part of a task id, an agent&apos;s name or a file name.</p>
               </div>
-              {g.hits.map((h) => {
-                const i = ++n;
-                const st = status(h.status);
-                return (
-                  <div
-                    key={`${h.kind}${h.href}`}
-                    id={`${id}-o${i}`}
-                    role="option"
-                    aria-selected={i === active}
-                    className={s.option}
-                    onMouseMove={() => i !== active && setActive(i)}
-                    onClick={(e) => go(h, e.metaKey || e.ctrlKey)}
-                  >
-                    <Icon h={h} />
-                    <span className={s.text}>
-                      <span className={s.title}>
-                        <Marked text={h.title} ws={ws} />
+            )}
+            {failed && (
+              <p className={s.none}>
+                {failed} {flat.length ? "These pages still open." : "Clear the search to see the site's pages."}
+              </p>
+            )}
+          </div>
+        )}
+        {flat.length > 0 && (
+          <div ref={list} id={`${id}-l`} role="listbox" aria-label="Results" className={s.results}>
+            {groups.map((g) => (
+              <div key={g.key} role="group" aria-labelledby={`${id}-g-${g.key}`} className={`${s.group}${g.compact ? ` ${s.compact}` : ""}`}>
+                <div id={`${id}-g-${g.key}`} className={s.groupLabel} role="presentation">
+                  <bdi>{g.label}</bdi>
+                </div>
+                {g.hits.map((h) => {
+                  const i = ++n;
+                  const st = status(h.status);
+                  return (
+                    <div
+                      key={`${h.kind}${h.href}`}
+                      id={`${id}-o${i}`}
+                      role="option"
+                      aria-selected={i === active}
+                      className={s.option}
+                      onMouseMove={() => i !== active && setActive(i)}
+                      onClick={(e) => go(h, e.metaKey || e.ctrlKey)}
+                    >
+                      <Icon h={h} />
+                      <span className={s.text}>
+                        <span className={s.title}>
+                          <Marked text={h.title} ws={ws} />
+                        </span>
+                        {h.sub && (
+                          <span className={s.sub}>
+                            <Marked text={h.sub} ws={ws} />
+                          </span>
+                        )}
                       </span>
-                      {h.sub && (
-                        <span className={s.sub}>
-                          <Marked text={h.sub} ws={ws} />
-                        </span>
-                      )}
-                    </span>
-                    <span className={s.aside}>
-                      {st && (
-                        <span className={s.status}>
-                          <i style={{ background: st[1] }} aria-hidden="true" />
-                          {st[0]}
-                        </span>
-                      )}
-                      {h.swarm && !(here && h.href.startsWith(here.base + "/")) && <span className={s.swarm}>{h.swarm}</span>}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-          ))}
-        </div>
+                      <span className={s.aside}>
+                        {st && (
+                          <span className={s.status}>
+                            <i style={{ background: st[1] }} aria-hidden="true" />
+                            {st[0]}
+                          </span>
+                        )}
+                        {h.swarm && !(here && h.href.startsWith(here.base + "/")) && <span className={s.swarm}>{h.swarm}</span>}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            ))}
+          </div>
+        )}
         <div className={s.foot}>
           <span aria-hidden="true">
             <kbd>↑</kbd>

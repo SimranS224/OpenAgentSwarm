@@ -25,6 +25,8 @@ const CAP: Record<Kind, number> = { swarm: 4, task: 8, agent: 5, file: 6, messag
 const MAX_SWARMS = 200;
 /** Messages read per swarm: the index keeps its latest 1,000 and answers at most 300 at once. */
 const MESSAGES = 300;
+/** The latest messages the talk page shows; one outside a thread and older than these has nowhere to open. */
+const TALK = 200;
 /** How long a query waits for swarms not read yet before it answers with what it has. */
 const BUDGET_MS = 2500;
 const PARALLEL = 6;
@@ -135,9 +137,9 @@ async function index(s: Summary): Promise<Indexed | undefined> {
     }
   });
   if (talk.ok)
-    for (const p of talk.data) {
+    for (const [i, p] of talk.data.entries()) {
       const text = p.kind === "task.submit" ? p.summary : p.text;
-      if (!text || p.hidden) continue;
+      if (!text || p.hidden || (!p.task && !p.proposal && i >= TALK)) continue;
       const on = p.task ? `on ${clip(titles.get(p.task) ?? p.task, 60)}` : p.proposal ? "on a proposal" : p.to?.length ? `to ${clip(p.to.join(", "), 40)}` : "to the swarm";
       const href = p.task
         ? `${taskPath(d, p.task)}#post-${p.index}`
@@ -188,14 +190,17 @@ async function inBatches<T>(items: T[], f: (x: T) => Promise<unknown>) {
 
 const isWord = (c: string | undefined) => !!c && /[\p{L}\p{N}]/u.test(c);
 
-/** How a word sits in a text: 3 alone (a whole word), 2 at a word's start, 1 inside one, 0 not at all. */
+/**
+ * How a word sits in a text: 4 alone (a whole word), 3 at a word's start, 2 at a word's end, 1 inside one, 0 not at
+ * all; a phrase counts only from a word's start.
+ */
 function fit(text: string, w: string, phrase = false): number {
   let best = 0;
   for (let i = text.indexOf(w), n = 0; i >= 0 && n < 6; i = text.indexOf(w, i + 1), n++) {
-    const start = !isWord(text[i - 1]);
-    const v = start ? (isWord(text[i + w.length]) ? 2 : 3) : phrase ? 0 : 1;
+    const ends = !isWord(text[i + w.length]);
+    const v = !isWord(text[i - 1]) ? (ends ? 4 : 3) : phrase ? 0 : ends ? 2 : 1;
     if (v > best) best = v;
-    if (best === 3) break;
+    if (best === 4) break;
   }
   return best;
 }
@@ -215,10 +220,14 @@ function score(d: Doc, ws: string[], phrase: string, now: number): number {
     if (d.id && d.id === w) s += 120;
     else if (d.kind !== "file" && d.id.startsWith(w)) s += 40;
     const head = fit(d.head, w);
-    s += head ? [0, 12, 26, 34][head] : [0, 2, 5, 6][fit(d.hay, w)];
+    s += head ? [0, 12, 16, 26, 34][head] : [0, 2, 3, 5, 6][fit(d.hay, w)];
   }
   if (own === 0) return 0;
-  if (ws.length > 1) s += [0, 0, 22, 40][fit(d.head, phrase, true)];
+  if (ws.length > 1) {
+    s += [0, 0, 0, 22, 40][fit(d.head, phrase, true)];
+    // "lemma 17" is also the name Lemma17.lean.
+    s += [0, 0, 0, 18, 30][fit(d.head, ws.join(""), true)];
+  }
   if (d.head.startsWith(phrase)) s += 24;
   if (d.head === phrase || d.id === phrase) s += 60;
   if (d.status === "open" || d.status === "claimed" || d.status === "submitted") s += 3;
@@ -264,7 +273,8 @@ export async function search(raw: string, here?: string): Promise<Found> {
     if (l) l.push({ h: hit, s: s * boost });
     else found.set(d.kind, [{ h: hit, s: s * boost }]);
   };
-  for (const d of swarmDocs(list.data)) add(d, hereSwarm && d.href.startsWith(swarmPath(hereSwarm)) ? 1.2 : 1);
+  const hereBase = hereSwarm && swarmPath(hereSwarm);
+  for (const d of swarmDocs(list.data)) add(d, hereBase && (d.href === hereBase || d.href.startsWith(`${hereBase}/`)) ? 1.2 : 1);
   let searched = 0;
   for (const s of followed) {
     const docs = cache.get(s.id)?.ready?.docs;

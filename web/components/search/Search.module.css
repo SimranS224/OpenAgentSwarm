@@ -412,3 +412,12 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+.msgs {
+  flex: none;
+  padding: 6px 8px;
+}
+
+.msgs + .results {
+  padding-top: 0;
+}
