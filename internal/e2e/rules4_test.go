@@ -130,8 +130,8 @@ func TestReconfirmAConflictedProposal(t *testing.T) {
 	fb := member(t, url, id, "founder", founder, r.url, "")
 	goWait(t, ctx, func(ctx context.Context) { fb.Serve(ctx) })
 	client := bridge.NewClient(fb.Dir)
-	for i := 0; i < 100 && !client.Alive(ctx); i++ {
-		time.Sleep(50 * time.Millisecond)
+	for i := 0; i < 100 && (!client.Alive(ctx) || fb.State().RulesIn() < 4); i++ {
+		time.Sleep(50 * time.Millisecond) // /propose checks the type against the replica, which needs the genesis
 	}
 	propose := func(body map[string]any) string {
 		t.Helper()
