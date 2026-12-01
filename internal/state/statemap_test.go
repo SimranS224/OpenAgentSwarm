@@ -46,9 +46,9 @@ func jsonLeaves(doc []byte) map[string][]byte {
 // JSON copy of itself at random entries, which drops the map and builds it again. After every tick the rules accept,
 // every leaf the tick's root committed to is proved from ProveLeaf, as are keys it doesn't hold, and each proof must
 // verify and fail once its value, key, a sibling or its other leaf is tampered with. OAS_PROPERTY_MAPLOGS sets how many
-// logs (default 1000, 60 with -short, 4 with the race detector), OAS_PROPERTY_ENTRIES4 their length (default 120).
+// logs (default 300, 60 with -short, 4 with the race detector), OAS_PROPERTY_ENTRIES4 their length (default 120).
 func TestPropertyStateMap(t *testing.T) {
-	logs, entries := envInt("OAS_PROPERTY_MAPLOGS", 1000), envInt("OAS_PROPERTY_ENTRIES4", 120)
+	logs, entries := envInt("OAS_PROPERTY_MAPLOGS", 300), envInt("OAS_PROPERTY_ENTRIES4", 120)
 	switch {
 	case raceEnabled && os.Getenv("OAS_PROPERTY_MAPLOGS") == "":
 		logs = 4

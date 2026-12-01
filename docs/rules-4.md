@@ -239,8 +239,11 @@ checked against real quicknet beacons.
 - **One signature per round.** Only the compressed encoding is taken, and a BLS signature is unique for its key and
   message, so a round's randomness, SHA-256 of its signature (`beacon.Randomness`, `State.VerifyBeacon`), is the
   chain's and nobody's choice. A rule that draws from it must keep it in the state, since only the state replays.
-- **Cost.** A verification costs a millisecond or so (two pairings); a process remembers the rounds it verified, so a
-  replay that checks the same tick again (the host's append, tests replaying a log several ways) pays once.
+- **Cost.** A verification costs two pairings: 3.0 ms on the dev VM (Xeon 8375C), 1.2 ms on an Apple M4. A process
+  remembers the rounds it verified, so a replay that checks the same tick again (tests replaying a log several ways,
+  a host and bridges in one process) pays once. A replica replaying its log from the start pays it per tick, which
+  is most of what a tick costs under rules 4 (its root is about 0.1 ms): 3 s of the 26 s a 100,000-entry log with
+  1,000 ticks takes to replay. Verifying the ticks ahead of the replay in parallel is left to do.
 
 A `beacon.switch` with signatures from two-thirds of the exit electorate's principals over `{"swarm", "round",
 "beacon"}` at the swarm's current round names another beacon, for when drand has stopped and no vote can close; from
@@ -308,8 +311,12 @@ checks the host's against its replica and a witnessed checkpoint. Choices, and w
 - **A swarm moving onto rules 4** by `rules.set` needs nothing derived: its first tick after the activation carries the
   map root. A build replaying a log as an older one would (`capRules` in the tests) keeps the flat root.
 - **Cost.** The map follows Apply's marks as the flat root's cache does; only the small leaves (top-level fields,
-  roles, delegates) are encoded on every root, as the flat root encodes them. The benchmarks (`go test -bench Root
-  ./internal/state/`) compare the two roots on the same states; see the pull request for numbers.
+  roles, delegates) are encoded on every root, as the flat root encodes them, and an update hashes about log2(n)
+  nodes. A tick's root no longer rehashes the whole state: on the dev VM (Xeon 8375C), after one change, the flat root
+  of a 25,000-entry swarm (500 members, 5,000 tasks) takes 4.0 ms and the map's 0.09 ms; at 100,000 entries (2,000
+  members, 20,000 tasks) 19.8 ms against 0.09 ms. A cold root (a fresh copy) costs the same either way, about 0.5 s
+  at 100,000 entries, and the replica's heap is within a few percent (36 MB against 38 MB there). Run
+  `go test -run X -bench 'Root|Replay|Heap' ./internal/state/`.
 
 ## Open questions for the owner
 
