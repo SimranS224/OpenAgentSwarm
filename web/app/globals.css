@@ -3861,3 +3861,75 @@ a.stat:hover {
   font-size: 13px;
   margin-top: 4px;
 }
+
+/* How the work flows: stages and the streams between them */
+
+.flow {
+  margin: 0;
+}
+
+.flow svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.flow-stream {
+  stroke-width: 1.2;
+  stroke-opacity: 0.55;
+  stroke-dasharray: 3 9;
+  animation: flow-dash 2.2s linear infinite;
+}
+
+.flow-n {
+  font: 700 26px var(--font-head);
+}
+
+.flow-label {
+  fill: var(--text-2);
+  font: 500 15px var(--font-body);
+}
+
+.flow-wait {
+  fill: var(--text-3);
+  font: 13.5px var(--font-body);
+}
+
+.flow-loop path {
+  fill: none;
+  stroke: var(--bad);
+  stroke-opacity: 0.55;
+  stroke-linecap: round;
+}
+
+.flow-loop-label {
+  fill: var(--bad);
+  font: 500 13.5px var(--font-body);
+}
+
+.flow figcaption {
+  font-size: 13px;
+  margin-top: 6px;
+}
+
+@keyframes flow-dash {
+  to {
+    stroke-dashoffset: -24;
+  }
+}
+
+@media (max-width: 640px) {
+  .flow svg {
+    min-width: 560px;
+  }
+
+  .flow {
+    overflow-x: auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .flow-stream {
+    animation: none;
+  }
+}

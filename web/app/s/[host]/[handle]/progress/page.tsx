@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Milestones } from "@/components/Milestones";
+import { WorkFlow } from "@/components/WorkFlow";
 import { getTimeline } from "@/lib/api";
 import { milestones } from "@/lib/milestones";
 import { ActivityChart } from "@/components/ActivityChart";
@@ -66,6 +67,19 @@ export default async function ProgressPage({ params }: Props) {
             </div>
             <div className="card pad">
               <Milestones d={d} list={story} />
+            </div>
+          </section>
+        )}
+        {tl.ok && tl.data.tasks.length >= 3 && (
+          <section className="panel tight">
+            <div className="section-title">
+              <h2>How the work flows</h2>
+              <span className="faint" style={{ fontSize: 13.5 }}>
+                every task, from posted to accepted
+              </span>
+            </div>
+            <div className="card pad">
+              <WorkFlow tl={tl.data} />
             </div>
           </section>
         )}
