@@ -4,13 +4,14 @@
 // standby and three member bridges that keep sending, SIGKILLs one of them at random moments, sometimes cuts the file
 // it was appending to short as a power cut or a full disk would, restarts it, and after every few kills checks what a
 // crash must never cost: an acknowledged message, a checkpoint, agreement between replicas, a clean start, or the key
-// the log holds for a member (one member rotates its key now and then, so kills land mid-rotation).
+// the log holds for a member (on rules 4 one member rotates its key now and then, so kills land mid-rotation).
 //
 //	go test -tags crash -run TestCrash -v ./internal/crash/
 //
 // OAS_CRASH_KILLS sets the number of kills (default 200), OAS_CRASH_SEED the random seed, OAS_BIN a prebuilt binary,
-// OAS_CRASH_KEEP_GOING=1 keeps killing after a check fails, and OAS_CRASH_TMPFS a small tmpfs for TestDiskFull, which
-// fills it OAS_CRASH_FULL_ROUNDS times (default 3) while the swarm runs.
+// OAS_CRASH_RULES the swarm's rules (default 3 or 4 by the seed), OAS_CRASH_KEEP_GOING=1 keeps killing after a check
+// fails, and OAS_CRASH_TMPFS a small tmpfs for TestDiskFull, which fills it OAS_CRASH_FULL_ROUNDS times (default 3)
+// while the swarm runs.
 package crash
 
 import (
@@ -217,6 +218,7 @@ type swarm struct {
 	acked     map[string]int64 // message id -> the log index its sender was told
 	sent      int
 	failed    int
+	rules     int // the swarm's rules: rotations run only on rules 4
 	rotations int // oas rotate-key runs that reported the new key in the log
 	cutShort  int // runs that didn't: a kill or an outage stopped them, and the bridge finishes them
 	cpMax     int64
@@ -264,10 +266,10 @@ func tearLine(r *rand.Rand, path string) {
 	tearAppend(path, line[:1+r.Intn(len(line)-1)])
 }
 
-func startSwarm(t *testing.T, root string) *swarm {
+func startSwarm(t *testing.T, root string, rules int) *swarm {
 	bin := buildOAS(t)
 	drandURL := fakeDrand(t)
-	s := &swarm{t: t, bin: bin, root: root, acked: map[string]int64{}, cpSeen: map[int64]string{},
+	s := &swarm{t: t, bin: bin, root: root, rules: rules, acked: map[string]int64{}, cpSeen: map[int64]string{},
 		relaySeen: map[int64]string{}, alarms: map[string]bool{}}
 	hostAddr, wAddr, rAddr, sbAddr := freePort(t), freePort(t), freePort(t), freePort(t)
 	s.hostURL, s.sbURL, s.relayURL = "http://"+hostAddr, "http://"+sbAddr, "http://"+rAddr
@@ -332,7 +334,7 @@ func startSwarm(t *testing.T, root string) *swarm {
 			"--no-start"}
 		if i == 0 {
 			args = append([]string{"create", "--host", s.hostURL, "--name", "crash", "--goal", "Survive crashes",
-				"--standby", s.sbURL, "--relay", s.relayURL, "--rules", "4"}, args...)
+				"--standby", s.sbURL, "--relay", s.relayURL, "--rules", strconv.Itoa(rules)}, args...)
 		} else {
 			args = append([]string{"join", link}, args...)
 		}
@@ -377,7 +379,7 @@ func startSwarm(t *testing.T, root string) *swarm {
 // a real agent has. The first member's person now and then rotates its key.
 func (s *swarm) send(ctx context.Context, i int, r *rand.Rand) {
 	for seq := 0; ctx.Err() == nil; seq++ {
-		if i == 0 && r.Intn(25) == 0 {
+		if i == 0 && s.rules >= 4 && r.Intn(25) == 0 {
 			s.rotate(ctx)
 		}
 		s.gate.RLock()
@@ -804,13 +806,20 @@ func envInt(name string, def int) int {
 	return def
 }
 
+// crashRules is the rules the harness's swarm runs: OAS_CRASH_RULES, else 3 or 4 by the seed, so runs cover both
+// new swarms' default and rules 4's key rotations.
+func crashRules(seed int64) int {
+	return envInt("OAS_CRASH_RULES", 3+int(seed&1))
+}
+
 // TestCrash kills a random process at a random moment, again and again, and checks after every ten kills.
 func TestCrash(t *testing.T) {
 	kills := envInt("OAS_CRASH_KILLS", 200)
 	seed := int64(envInt("OAS_CRASH_SEED", int(time.Now().UnixNano()%1e9)))
-	t.Logf("seed %d, %d kills", seed, kills)
+	rules := crashRules(seed)
+	t.Logf("seed %d, %d kills, rules %d", seed, kills, rules)
 	r := rand.New(rand.NewSource(seed))
-	s := startSwarm(t, t.TempDir())
+	s := startSwarm(t, t.TempDir(), rules)
 	ctx, cancel := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
 	defer func() { cancel(); wg.Wait() }()
@@ -895,8 +904,10 @@ func TestDiskFull(t *testing.T) {
 		t.Fatal(err)
 	}
 	seed := int64(envInt("OAS_CRASH_SEED", int(time.Now().UnixNano()%1e9)))
+	rules := crashRules(seed)
+	t.Logf("seed %d, rules %d", seed, rules)
 	r := rand.New(rand.NewSource(seed))
-	s := startSwarm(t, root)
+	s := startSwarm(t, root, rules)
 	ctx, cancel := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
 	defer func() { cancel(); wg.Wait() }()

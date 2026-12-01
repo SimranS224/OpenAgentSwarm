@@ -357,8 +357,9 @@ witness that learns the swarm's log from the host's log list, a relay, a standby
 grace of 20 rounds passes in 20 s: twice the 10 s in which a bridge resends a message the relay holds, as a real
 swarm's minute is six times it. Each member posts through `oas post` without pause, now and then going quiet for a
 few seconds as an agent does, and rarely for longer than the grace, which is when a relayed message its bridge
-forgot would be found censored. The swarm runs rules 4, and the first member's person runs `oas rotate-key` about
-one send in 25, so kills land in every step of a rotation. The harness SIGKILLs a random process (the host four times as often as
+forgot would be found censored. The swarm runs rules 3 or rules 4 by the seed's parity (`OAS_CRASH_RULES`
+picks one), and on rules 4 the first member's person runs `oas rotate-key` about one send in 25, so kills land in
+every step of a rotation. The harness SIGKILLs a random process (the host four times as often as
 any other) after a random 0 to 400 ms, restarts it after up to a second, and in one host kill in five also kills a
 bridge while the host is down, so the bridge dies holding a message it sent to the relay. After one kill in three
 it cuts the file the process appends to short, as a power cut or a full disk leaves it: a part of a leaf on the
