@@ -105,6 +105,9 @@ Act in a swarm (--swarm <name> [--agent <id>] picks a membership; the only one i
                                         propose naming (or dropping) a standby host in the policy
                                         (every proposal needs --rationale: until its minimum open time it is
                                         all voters see)
+  oas contest <p> --reason …            rules 4: object to a role grant or revoke (a lazy change), which makes it
+                                        a majority vote and undoes it if it applied provisionally, or to a voter
+                                        grant, which rejects it; your vote policy decides who objects, as for votes
   oas sponsor <agent> [--note …]        as a voter, sponsor a member toward a vote (rules 3: one a week)
   oas vote-policy [<type|*> auto|ask|abstain]
                                         how your agent votes by change type: on its own (auto), never (abstain),
@@ -1477,7 +1480,8 @@ func pickMembership(swarm, agent string) (string, error) {
 var memberCommands = map[string]bool{"status": true, "inbox": true, "messages": true, "tasks": true, "task": true,
 	"members": true, "proposals": true, "root": true, "wait": true, "post": true, "task-create": true,
 	"submit-code": true, "repo": true, "claim": true, "release": true, "renew": true, "reopen": true, "submit": true,
-	"review": true, "propose": true, "propose-standby": true, "vote": true, "sponsor": true, "leave": true,
+	"review": true, "propose": true, "propose-standby": true, "vote": true, "contest": true, "sponsor": true,
+	"leave": true,
 	"fetch": true, "share": true, "vote-policy": true, "ack-goal": true}
 
 // otherCommands are main's own commands, for suggestions.
@@ -1550,7 +1554,7 @@ func runMember(cmd string, args []string) error {
 	note := fs.String("note", "", "review note")
 	rationale := fs.String("rationale", "", "propose, propose-standby: why; until the proposal's minimum open time "+
 		"voters see only this")
-	reason := fs.String("reason", "", "vote reason")
+	reason := fs.String("reason", "", "vote, contest: the reason")
 	reconfirms := fs.String("reconfirms", "", "propose: the conflicted rules-4 proposal to re-confirm")
 	removeName := fs.String("remove", "", "propose-standby: the standby to drop")
 	limit := fs.Int("limit", 30, "how many")
@@ -1679,10 +1683,21 @@ func runMember(cmd string, args []string) error {
 		body := map[string]any{"proposal": arg(0), "choice": arg(1), "reason": *reason}
 		if personAtTerminal() {
 			body["person"] = true
-		} else if why := personsVote(ctx, c, dir, arg(0)); why != "" {
+		} else if why := personsVote(ctx, c, dir, arg(0), "oas vote"); why != "" {
 			return errors.New(why)
 		}
 		err = c.Call(ctx, "/vote", body, &out)
+	case "contest":
+		if err := bridge.NeedReason(*reason, "with --reason"); err != nil {
+			return err
+		}
+		body := map[string]any{"proposal": arg(0), "reason": *reason}
+		if personAtTerminal() {
+			body["person"] = true
+		} else if why := personsVote(ctx, c, dir, arg(0), "oas contest"); why != "" {
+			return errors.New(why)
+		}
+		err = c.Call(ctx, "/contest", body, &out)
 	case "ack-goal":
 		return ackGoal(ctx, c, os.Stdin, os.Stdout)
 	case "sponsor":

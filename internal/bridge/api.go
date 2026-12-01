@@ -384,6 +384,46 @@ func (b *Bridge) api() http.Handler {
 		}
 		j(w, res)
 	})
+	mux.HandleFunc("POST /contest", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Proposal string `json:"proposal"`
+			Reason   string `json:"reason"`
+			// Person says the person objected themselves, as on /vote: it ends the first-vote rule.
+			Person bool `json:"person"`
+		}
+		if err := decode(r, &in); err != nil {
+			fail(w, err)
+			return
+		}
+		if err := NeedReason(in.Reason, "in its reason"); err != nil {
+			fail(w, err)
+			return
+		}
+		b.mu.Lock()
+		p, thread := b.st.Proposals[in.Proposal], ""
+		err := errNoProposal(in.Proposal)
+		if p != nil {
+			err, thread = b.contestRefusalLocked(p), p.Thread
+		}
+		b.mu.Unlock()
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		res, err := b.Send(r.Context(), map[string]any{"oas": "proposal.contest", "proposal": in.Proposal}, in.Reason,
+			nil, thread)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		if in.Person {
+			if err := b.PersonVoted(); err != nil {
+				fail(w, err)
+				return
+			}
+		}
+		j(w, res)
+	})
 	mux.HandleFunc("POST /goal-ack", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			Version int `json:"version"`

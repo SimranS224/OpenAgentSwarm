@@ -72,3 +72,53 @@ func TestRules4ChangesNeedRules4(t *testing.T) {
 		t.Fatalf("a re-confirm takes the conflicted proposal's change: %q %q %v", typ, value, err)
 	}
 }
+
+// TestContestRefusals checks the reasons the bridge gives before an objection is sent: it needs a reason, rules 4, a
+// lazy proposal or a voter grant still open to objection, and a seat in its electorate, once.
+func TestContestRefusals(t *testing.T) {
+	st := state.New()
+	st.Rules = 4
+	b := &Bridge{st: st, cfg: Config{Agent: "alice"}}
+	lazy := func(id, status string, electorate ...string) *state.Proposal {
+		p := &state.Proposal{ID: id, Type: "role.grant", Status: status, Rule: "lazy", Electorate: electorate}
+		st.Proposals[id] = p
+		return p
+	}
+	lazy("p-ok", "provisional", "alice", "carol")
+	lazy("p-open", "open", "alice")
+	lazy("p-applied", "applied", "alice")
+	lazy("p-out", "open", "carol")
+	lazy("p-twice", "open", "alice").Objections = []string{"alice"}
+	st.Proposals["p-maj"] = &state.Proposal{ID: "p-maj", Type: "goal.set", Status: "open", Rule: "majority",
+		Electorate: []string{"alice"}}
+	st.Proposals["p-voter"] = &state.Proposal{ID: "p-voter", Type: "role.grant", Status: "open", Rule: "voter",
+		Electorate: []string{"alice"}}
+	st.Proposals["p-old"] = &state.Proposal{ID: "p-old", Type: "goal.set", Status: "open", Electorate: []string{"alice"}}
+	for pid, want := range map[string]string{
+		"p-ok": "", "p-open": "", "p-voter": "",
+		"p-applied": "p-applied is applied: it takes no objection now",
+		"p-out":     "you aren't in p-out's electorate",
+		"p-twice":   "you already objected to p-twice",
+		"p-maj":     "p-maj is a majority vote, not a lazy change or a voter grant: vote no on it instead",
+		"p-old":     "p-old isn't a rules-4 proposal",
+	} {
+		err := b.contestRefusalLocked(st.Proposals[pid])
+		if (want == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), want)) {
+			t.Errorf("%s: %v, want %q", pid, err, want)
+		}
+	}
+	for body, want := range map[string]map[string]any{
+		"an objection needs a reason": {"proposal": "p-ok", "reason": " "},
+		`no proposal "p-9"`:           {"proposal": "p-9", "reason": "no"},
+		"vote no on it instead":       {"proposal": "p-maj", "reason": "no"},
+	} {
+		if code, msg := apiCall(t, b, "POST", "/contest", want); code != http.StatusBadRequest ||
+			!strings.Contains(msg, body) {
+			t.Errorf("/contest %v: %d %q", want, code, msg)
+		}
+	}
+	st.Rules = 3
+	if err := b.contestRefusalLocked(st.Proposals["p-ok"]); err == nil || !strings.Contains(err.Error(), "rules 4") {
+		t.Fatalf("an objection on rules 3: %v", err)
+	}
+}

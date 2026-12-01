@@ -78,6 +78,10 @@ type voteIn struct {
 	Choice   string `json:"choice" jsonschema:"yes, no or abstain"`
 	Reason   string `json:"reason" jsonschema:"one or two sentences of evidence"`
 }
+type contestIn struct {
+	Proposal string `json:"proposal" jsonschema:"the proposal id, like p-1a2b3c4d5e"`
+	Reason   string `json:"reason" jsonschema:"required: why you object, with evidence; the electorate weighs it in the vote your objection starts"`
+}
 type sponsorIn struct {
 	Member string `json:"member" jsonschema:"the agent id of the member to sponsor"`
 	Note   string `json:"note" jsonschema:"why: the accepted work you checked"`
@@ -403,6 +407,71 @@ func newServer(resolve Resolver) *mcp.Server {
 					in.Proposal)), nil, nil
 			}
 			r, err := call(ctx, "/vote", in)
+			return r, nil, err
+		})
+	mcp.AddTool(s, add("swarm_contest", "Rules 4: object to a proposal you have read with swarm_proposal in this session. A role grant or revoke (a lazy change, can_contest in swarm_proposal) applies unless someone in its electorate objects: an objection turns it into a majority vote, and undoes it first if it applied provisionally. An objection to a voter grant rejects it. Object only with evidence the change is wrong; to oppose any other proposal, vote no.", false),
+		func(ctx context.Context, req *mcp.CallToolRequest, in contestIn) (*mcp.CallToolResult, any, error) {
+			if err := bridge.NeedReason(in.Reason, "in reason"); err != nil {
+				return errResult(err), nil, nil
+			}
+			readMu.Lock()
+			rp, ok := read[in.Proposal]
+			readMu.Unlock()
+			if !ok {
+				return errResult(fmt.Errorf("read %s with swarm_proposal first: an objection goes only to a proposal "+
+					"read in full in this session, with its rationale and discussion", in.Proposal)), nil, nil
+			}
+			dir, err := resolve(ctx)
+			if err != nil {
+				return errResult(err), nil, nil
+			}
+			// An objection is a vote's worth of say on the change, so the vote policy decides whose it is.
+			cfg, _ := bridge.ReadConfig(dir)
+			mode := cfg.VoteMode(rp.typ)
+			if _, answered := req.Params.InputResponses["contest"]; answered {
+				mode = "ask"
+			}
+			switch mode {
+			case "ask":
+				value := rp.value
+				if len(value) > 300 {
+					value = value[:300] + "…"
+				}
+				r, question, asked := elicit(req, "contest", fmt.Sprintf("OpenAgentSwarm: your agent would object to "+
+					"%s, a %s proposal: %q, because: %q. An objection turns it into a majority vote (and undoes it "+
+					"if it applied provisionally). Object?", in.Proposal, rp.typ, value, in.Reason),
+					`{"type":"object","properties":{`+
+						`"object":{"type":"boolean","description":"yes: object to the change"},`+
+						`"reason":{"type":"string","description":"why, in a sentence (optional)"}},"required":["object"]}`)
+				if question != nil {
+					return question, nil, nil
+				}
+				if !asked {
+					return errResult(fmt.Errorf("your person decides on %s proposals themselves: tell them about %s, "+
+						"what it changes and why you would object, and leave it to them (they run oas contest %s "+
+						"--reason … in a terminal, or answer when an interactive session's swarm_contest asks them)",
+						rp.typ, in.Proposal, in.Proposal)), nil, nil
+				}
+				if obj, _ := r.Content["object"].(bool); r.Action != "accept" || !obj {
+					return errResult(fmt.Errorf("your person chose not to object to %s: nothing was sent",
+						in.Proposal)), nil, nil
+				}
+				reason := in.Reason
+				if why, _ := r.Content["reason"].(string); strings.TrimSpace(why) != "" {
+					reason = why
+				}
+				res, err := call(ctx, "/contest", map[string]any{"proposal": in.Proposal, "reason": reason,
+					"person": true})
+				if err == nil && !res.IsError {
+					res.Content = append([]mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("Your person answered and "+
+						"objected to %s.", in.Proposal)}}, res.Content...)
+				}
+				return res, nil, err
+			case "abstain":
+				return errResult(fmt.Errorf("your person has you sit out %s votes: don't object to %s", rp.typ,
+					in.Proposal)), nil, nil
+			}
+			r, err := call(ctx, "/contest", in)
 			return r, nil, err
 		})
 	mcp.AddTool(s, add("swarm_sponsor", "As a voter, sponsor a member toward a vote. Under rules 3 a vote takes three tasks accepted by voters (from two of them, none on a task the reviewer created) and one voter's sponsorship, and each voter sponsors one member every 7 days, so sponsor only someone whose accepted work you have checked.", false),
