@@ -473,7 +473,9 @@ func (b *Bridge) kickRotation() {
 }
 
 // do sends a request with this member's OAS-Auth. Once the host logged a rotation this replica hasn't replayed yet,
-// the host knows the member only by the new key, so a refusal is tried again with it.
+// the host knows the member only by the new key, so a refusal is tried again with it. A key the principal's voting
+// agent recovered arrives in agent.key.next while the bridge runs, and behind a password the replica learns of the
+// recovery only by reading with it, so with no pending key a refusal is tried again with that file's.
 func (b *Bridge) do(c *http.Client, req *http.Request) (*http.Response, error) {
 	b.mu.Lock()
 	keys := []ed25519.PrivateKey{b.key}
@@ -482,7 +484,8 @@ func (b *Bridge) do(c *http.Client, req *http.Request) (*http.Response, error) {
 	}
 	agent := b.cfg.Agent
 	b.mu.Unlock()
-	for i, k := range keys {
+	for i := 0; i < len(keys); i++ {
+		k := keys[i]
 		r := req
 		if i > 0 {
 			r = req.Clone(req.Context())
@@ -496,7 +499,15 @@ func (b *Bridge) do(c *http.Client, req *http.Request) (*http.Response, error) {
 		}
 		r.Header.Set("OAS-Auth", host.AuthHeader(agent, k, r.Method, r.URL.RequestURI(), time.Now()))
 		resp, err := c.Do(r)
-		if err != nil || resp.StatusCode != http.StatusUnauthorized || i == len(keys)-1 {
+		if err != nil || resp.StatusCode != http.StatusUnauthorized {
+			return resp, err
+		}
+		if len(keys) == 1 {
+			if k, _ := readKeyFile(filepath.Join(b.Dir, nextKeyFile)); k != nil && didOf(k) != didOf(keys[0]) {
+				keys = append(keys, k)
+			}
+		}
+		if i == len(keys)-1 {
 			return resp, err
 		}
 		resp.Body.Close()
