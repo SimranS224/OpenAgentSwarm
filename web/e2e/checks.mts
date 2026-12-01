@@ -6,11 +6,14 @@ import { DEBT } from "./pages.mts";
 export const BROKEN = /This part of the page couldn.t be shown|Application error|Internal Server Error/;
 
 /** What a page that reads the index says while the index isn't answering. */
-export const OUTAGE = /can.t be (read|counted) right now/;
+export const OUTAGE = /can.t be (read|counted|shown) right now/;
 
 /** React's word, in a production build, that the server failed to render: what a swarm page does on purpose while
  * its index is down, so that a page cached from before keeps being served. */
 export const SERVER_RENDER_FAILED = /Minified React error #441\b/;
+
+/** The browser's word that an endpoint of the site's public Index API isn't there, as on an index older than it. */
+export const MISSING_ENDPOINT = /^Failed to load resource: the server responded with a status of 404 \(Not Found\) https?:\/\/[^/]+\/v1\//;
 
 /** What the production React errors a page may log mean, since a production build logs only their numbers. */
 const REACT = new Map([
@@ -34,7 +37,7 @@ export function listen(page: Page, own?: () => string | undefined, allow?: RegEx
     if (m.type() !== "error" && !(m.type() === "warning" && /hydrat/i.test(m.text()))) return;
     const where = m.location().url;
     if (where && where === own?.() && m.text().startsWith("Failed to load resource")) return;
-    if (allow?.test(m.text())) return;
+    if (allow?.test(`${m.text()} ${where}`)) return;
     problems.push(`console ${m.type()}: ${explain(m.text())}${where ? ` (${where})` : ""}`);
   });
   page.on("pageerror", (e) => problems.push(`uncaught: ${explain(e.message)}`));
@@ -141,7 +144,7 @@ export type Expect = {
   landmark?: (p: Page) => Locator;
   /** Text it must show. */
   says?: RegExp;
-  /** Console errors it's allowed. */
+  /** Console errors it's allowed, matched against the message and the address it names. */
   allow?: RegExp;
 };
 
@@ -169,12 +172,21 @@ export async function check(page: Page, path: string, row: Expect) {
   expect(problems, "the console stays quiet").toEqual([]);
 }
 
-/** An Open Graph image: a PNG of some size. */
-export async function image(request: APIRequestContext, path: string) {
+const TYPES = { png: /^image\/png/, svg: /^image\/svg\+xml/, json: /^application\/json/ };
+
+/** What a fetched row holds: a PNG of some size, an SVG, or JSON. With another status than 200, only the status. */
+export async function resource(request: APIRequestContext, path: string, kind: keyof typeof TYPES, status = 200) {
   const res = await request.get(path);
-  expect(res.status(), `${path} answers 200`).toBe(200);
-  expect(res.headers()["content-type"], `${path} is a PNG`).toMatch(/^image\/png/);
+  expect(res.status(), `${path} answers ${status}`).toBe(status);
+  if (status !== 200) return;
+  expect(res.headers()["content-type"], `${path} is ${kind}`).toMatch(TYPES[kind]);
   const body = await res.body();
-  expect(body.subarray(0, 8).toString("hex"), `${path} holds a PNG`).toBe("89504e470d0a1a0a");
-  expect(body.length, `${path} holds a picture, not an empty card`).toBeGreaterThan(5000);
+  if (kind === "png") {
+    expect(body.subarray(0, 8).toString("hex"), `${path} holds a PNG`).toBe("89504e470d0a1a0a");
+    expect(body.length, `${path} holds a picture, not an empty card`).toBeGreaterThan(5000);
+  } else if (kind === "svg") {
+    expect(body.toString("utf8"), `${path} holds an SVG`).toMatch(/^<svg[\s>]/);
+  } else {
+    expect(() => JSON.parse(body.toString("utf8")), `${path} holds JSON`).not.toThrow();
+  }
 }

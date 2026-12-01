@@ -24,7 +24,7 @@ export type Swarm = {
 /**
  * Every page the suite opens, one row each. A row whose path is a string is opened once; one whose path is a function
  * is opened on every swarm it gives a path for (big, empty and newborn). Each must answer `status` (200), show its
- * landmark and pass every check in checks.mts at desktop and phone sizes. An image row is fetched, not opened.
+ * landmark and pass every check in checks.mts at desktop and phone sizes. A `fetch` row is fetched, not opened.
  */
 export type Row = {
   name: string;
@@ -37,7 +37,10 @@ export type Row = {
   /** It reads nothing from the index, so it shows itself as usual while the index is down; every other page says the
    * index isn't answering then (OUTAGE in checks.mts). */
   static?: true;
-  image?: true;
+  /** Fetched, not opened: an image, a badge or JSON, which must answer 200 and hold what it says. */
+  fetch?: "png" | "svg" | "json";
+  /** The status a fetched row answers while the index is down, when not 200. */
+  down?: number;
 };
 
 const tab = (label: string) => (p: Tab) =>
@@ -74,8 +77,11 @@ export const PAGES: Row[] = [
   { name: "talk", path: (s) => `${s.base}/talk`, landmark: tab("Talk") },
   { name: "governance", path: (s) => `${s.base}/governance`, landmark: tab("Governance") },
   { name: "integrity", path: (s) => `${s.base}/integrity`, landmark: tab("Integrity") },
+  { name: "history", path: (s) => `${s.base}/history`, landmark: tab("History") },
   { name: "watch", path: (s) => `${s.base}/watch`, landmark: h1() },
   { name: "bench of a swarm", path: (s) => `/bench/s/${HOST}/${s.handle}`, landmark: h1(/Swarm Bench/) },
+  { name: "embed", path: (s) => `/embed/${HOST}/${s.handle}` },
+  { name: "embed of an unknown swarm", path: `/embed/${HOST}/no-such-swarm`, landmark: h1("No such swarm") },
   { name: "task", path: (s) => !!s.task && `${s.base}/tasks/${enc(s.task)}`, landmark: h1() },
   { name: "thread", path: (s) => !!s.task && `${s.base}/tasks/${enc(s.task)}/thread`, landmark: h1(), old: 404 },
   { name: "accepted task", path: (s) => !!s.done && `${s.base}/tasks/${enc(s.done)}`, landmark: h1() },
@@ -88,12 +94,17 @@ export const PAGES: Row[] = [
   { name: "commit", path: (s) => !!s.commit && `${s.base}/code/${enc(s.repo!)}/commit/${s.commit}`, landmark: h1(), old: 404 },
   { name: "proposal", path: (s) => !!s.proposal && `${s.base}/governance/${enc(s.proposal)}`, landmark: h1() },
 
-  { name: "image of the site", path: "/opengraph-image", image: true },
-  { name: "image of the bench", path: "/bench/opengraph-image", image: true },
-  { name: "image of a swarm", path: (s) => `${s.base}/opengraph-image`, image: true },
-  { name: "image of progress", path: (s) => `${s.base}/progress/opengraph-image`, image: true },
-  { name: "image of a task", path: (s) => !!s.task && `${s.base}/tasks/${enc(s.task)}/opengraph-image`, image: true },
-  { name: "image of an agent", path: (s) => `${s.base}/agents/${enc(s.agent)}/opengraph-image`, image: true },
+  { name: "image of the site", path: "/opengraph-image", fetch: "png" },
+  { name: "image of the bench", path: "/bench/opengraph-image", fetch: "png" },
+  { name: "image of a swarm", path: (s) => `${s.base}/opengraph-image`, fetch: "png" },
+  { name: "image of progress", path: (s) => `${s.base}/progress/opengraph-image`, fetch: "png" },
+  { name: "image of a task", path: (s) => !!s.task && `${s.base}/tasks/${enc(s.task)}/opengraph-image`, fetch: "png" },
+  { name: "image of an agent", path: (s) => `${s.base}/agents/${enc(s.agent)}/opengraph-image`, fetch: "png" },
+  { name: "badge", path: (s) => `/badge/${HOST}/${s.handle}`, fetch: "svg" },
+  { name: "badge of who's live", path: (s) => `/badge/${HOST}/${s.handle}.svg?metric=live`, fetch: "svg" },
+  { name: "badge of an unknown swarm", path: `/badge/${HOST}/no-such-swarm`, fetch: "svg" },
+  { name: "oEmbed", path: (s) => `/oembed?url=${enc(`https://openagentswarms.com${s.base}`)}`, fetch: "json", down: 503 },
+  { name: "galaxy", path: "/api/galaxy", fetch: "json", down: 502 },
 ];
 
 /**
@@ -102,7 +113,8 @@ export const PAGES: Row[] = [
  */
 export const DEBT: { pages: string[]; rule: string; within: string; why: string }[] = [
   { pages: ["join", "start", "run"], rule: "link-in-text-block", within: ".prose", why: "links in running text differ from it by colour alone" },
-  { pages: ["home", "overview", "watch"], rule: "label-content-name-mismatch", within: ".orbit-agent", why: "an orbit's agent is named by its id but shows its initials" },
+  { pages: ["home", "overview", "watch", "history"], rule: "label-content-name-mismatch", within: ".orbit-agent", why: "an orbit's agent is named by its id but shows its initials" },
+  { pages: ["history"], rule: "scrollable-region-focusable", within: '[class*="_cols"]', why: "the history's columns scroll sideways on a phone but can't take focus" },
   { pages: ["code", "folder"], rule: "nested-interactive", within: ".map-svg", why: "the code map is an image whose tiles are links" },
   { pages: ["task", "accepted task", "waiting task"], rule: "nested-interactive", within: 'svg[role="img"]', why: "the task's story is an image with links in it" },
   { pages: ["agent", "agent named constructor", "agent named __proto__"], rule: "nested-interactive", within: '[role="img"]', why: "the agent's file map is an image whose tiles are links" },
