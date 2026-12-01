@@ -60,8 +60,9 @@ type Config struct {
 	// StallAfter is how long the host may go without a new final checkpoint while messages wait before this bridge
 	// counts it as failed, as a Go duration; empty means DefaultStallAfter.
 	StallAfter string `json:"stall_after,omitempty"`
-	// DrandURL is where the bridge reads drand's latest round, to see a host that stopped the swarm's clock; join
-	// sets drand's public API, and empty leaves the check off.
+	// DrandURL is where the bridge reads drand's latest round, to see a host that stopped the swarm's clock or lets
+	// its ticks lag, and to name in its rules-4 submissions (seen_round); join sets drand's public API, and empty
+	// leaves the checks off and names no round.
 	DrandURL string `json:"drand_url,omitempty"`
 	// TurnTimeout is the longest one headless turn may run, as a Go duration; empty means DefaultTurnTimeout.
 	TurnTimeout string `json:"turn_timeout,omitempty"`
