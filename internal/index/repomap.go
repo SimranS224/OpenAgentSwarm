@@ -122,6 +122,17 @@ func (x *Index) Map(ctx context.Context, id, repo, ref string) (RepoMap, error) 
 	return out, nil
 }
 
+// Slim is the map without each Lean file's imports: what a view that draws only sizes and authors reads, as the
+// site's growing map does at dozens of past commits.
+func (m RepoMap) Slim() RepoMap {
+	files := make([]MapFile, len(m.Files))
+	for i, f := range m.Files {
+		files[i] = MapFile{Path: f.Path, Size: f.Size, Task: f.Task, Author: f.Author}
+	}
+	m.Files = files
+	return m
+}
+
 type credit struct{ task, author string }
 
 // credits reads `git log -z --first-parent --format=%x01%H --name-only`: on that line, newest first, the commits

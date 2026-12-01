@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -434,6 +435,9 @@ func TestIndexServesWhatASwarmDoes(t *testing.T) {
 	if resp.StatusCode != http.StatusOK || then.Head != first.Head || len(then.Files) != 1 || then.Files[0].Path != "add.py" ||
 		then.Files[0].Author != "alice" || then.Files[0].Task != code || !strings.Contains(resp.Header.Get("Cache-Control"), "3600") {
 		t.Errorf("the map at the first change: %s %+v (%s)", resp.Status, then, resp.Header.Get("Cache-Control"))
+	}
+	if slim, resp := mapAt("?ref=" + first.Head + "&slim=1"); resp.StatusCode != http.StatusOK || !reflect.DeepEqual(slim, then.Slim()) {
+		t.Errorf("the slim map at the first change: %s %+v", resp.Status, slim)
 	}
 	var now index.RepoMap
 	for i := 0; i < 200; i++ {

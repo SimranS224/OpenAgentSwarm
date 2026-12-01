@@ -1023,8 +1023,12 @@ func (x *Index) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/swarms/{id}/repos/{repo}/map", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), CodeTimeout)
 		defer cancel()
-		ref := r.URL.Query().Get("ref")
+		q := r.URL.Query()
+		ref := q.Get("ref")
 		v, err := x.Map(ctx, r.PathValue("id"), r.PathValue("repo"), ref)
+		if q.Get("slim") == "1" {
+			v = v.Slim()
+		}
 		code(w, v, err, ref != "")
 	})
 	mux.HandleFunc("GET /v1/swarms/{id}/repos/{repo}/paths", func(w http.ResponseWriter, r *http.Request) {
