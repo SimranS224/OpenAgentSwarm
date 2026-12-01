@@ -75,6 +75,7 @@ type Host struct {
 // msgs/<hash>, which is where entries are read back from.
 type Swarm struct {
 	recent    recentEntries
+	nsubs     atomic.Int64 // len(subs), read by each subscriber's event stream without the swarm's lock
 	Handle    string
 	ID        string
 	dir       string
@@ -1247,6 +1248,14 @@ func (h *Host) entries(w http.ResponseWriter, r *http.Request, s *Swarm) {
 	writeJSON(w, out)
 }
 
+// eventGap is the least time between two sizes a host sends one subscriber while entries keep arriving, in a swarm
+// with more than batchAbove subscribers: each size sent costs a write here and a fetch by the member, per member, so
+// it matters in a large swarm, while a small one keeps every size at once.
+const (
+	eventGap   = 100 * time.Millisecond
+	batchAbove = 16
+)
+
 func (h *Host) events(w http.ResponseWriter, r *http.Request, s *Swarm) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
@@ -1258,11 +1267,13 @@ func (h *Host) events(w http.ResponseWriter, r *http.Request, s *Swarm) {
 	ch := make(chan int64, 16)
 	s.mu.Lock()
 	s.subs[ch] = true
+	s.nsubs.Store(int64(len(s.subs)))
 	size := s.log.Size()
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
 		delete(s.subs, ch)
+		s.nsubs.Store(int64(len(s.subs)))
 		s.mu.Unlock()
 	}()
 	send := func(n int64) bool {
@@ -1275,13 +1286,35 @@ func (h *Host) events(w http.ResponseWriter, r *http.Request, s *Swarm) {
 	}
 	keepalive := time.NewTicker(15 * time.Second)
 	defer keepalive.Stop()
+	// In a large swarm under load, a size goes out at once after a quiet spell, and otherwise at most every eventGap,
+	// the newest one.
+	var pending int64
+	var due <-chan time.Time
+	last := time.Now().Add(-eventGap)
 	for {
 		select {
 		case <-r.Context().Done():
 			return
 		case n := <-ch:
-			if !send(n) {
+			pending = max(pending, n)
+			if due != nil {
+				continue
+			}
+			if wait := eventGap - time.Since(last); wait > 0 && s.nsubs.Load() > batchAbove {
+				due = time.After(wait)
+				continue
+			}
+			if !send(pending) {
 				return
+			}
+			last, pending = time.Now(), 0
+		case <-due:
+			due = nil
+			if pending > 0 {
+				if !send(pending) {
+					return
+				}
+				last, pending = time.Now(), 0
 			}
 		case <-keepalive.C:
 			if _, err := fmt.Fprint(w, ": keepalive\n\n"); err != nil {
