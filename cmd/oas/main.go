@@ -569,6 +569,17 @@ type hostInfo struct {
 	VKey        string `json:"vkey"`
 	WitnessVKey string `json:"witness_vkey"`
 	WitnessURL  string `json:"witness_url"`
+	// DrandChain is drand quicknet's chain hash when the host reads the public beacon, which bridges then read too.
+	DrandChain string `json:"drand_chain"`
+}
+
+// drandFor is where a membership reads drand to see a host that stopped the swarm's clock: the public beacon when its
+// host reads that beacon (chain is quicknet's hash), else nowhere, which leaves the check off.
+func drandFor(chain string) string {
+	if chain == proto.DrandChain {
+		return proto.DrandURL
+	}
+	return ""
 }
 
 func getJSON(url string, v any) error {
@@ -947,6 +958,7 @@ func runCreate(args []string) error {
 		HostVKey: hi.VKey, HostKey: hi.Key, WitnessVKey: hi.WitnessVKey, Harness: m.harness, Autonomy: m.autonomy,
 		Model: m.model, Workspace: m.workspace, TurnBudget: m.budget, Cooldown: m.cooldown, StandbyLag: m.standbyLag,
 		StallAfter: m.stallAfter, TurnTimeout: m.turnTimeout, SandboxDomains: m.sandboxDomains, MaxClaims: m.maxClaims,
+		DrandURL:     drandFor(hi.DrandChain),
 		AutoResubmit: m.resubmitSetting()}
 	if err := bridge.WriteConfig(dir, cfg); err != nil {
 		return err
@@ -1069,6 +1081,7 @@ func runJoin(args []string) error {
 		HostKey: str("host_key"), WitnessVKey: wvk, Harness: m.harness, Autonomy: m.autonomy, Model: m.model,
 		Workspace: m.workspace, TurnBudget: m.budget, Cooldown: m.cooldown, StandbyLag: m.standbyLag,
 		StallAfter: m.stallAfter, TurnTimeout: m.turnTimeout, SandboxDomains: m.sandboxDomains, MaxClaims: m.maxClaims,
+		DrandURL:     drandFor(str("drand_chain")),
 		AutoResubmit: m.resubmitSetting()}
 	if err := bridge.WriteConfig(dir, cfg); err != nil {
 		return err
