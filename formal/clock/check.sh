@@ -31,12 +31,17 @@ expect=(
   "prefix-measure Invariant LagDetected is violated"
   "prefix-slack Invariant LagDetected is violated"
   "prefix-passed Invariant HonestNoAlarm is violated"
+  "unseen Invariant HostWaited is violated"
   "adversary pass"
   "frozen pass"
   "slack pass"
   "witness pass"
   "late pass"
   "honest pass"
+  "seen-honest pass"
+  "seen-late pass"
+  "seen-adversary pass"
+  "seen-collude pass"
 )
 
 failed=0

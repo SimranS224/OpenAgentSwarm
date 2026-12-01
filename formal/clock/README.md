@@ -16,10 +16,10 @@ draw picks any candidate not drawn yet, as `DrawReviewer`'s hash is uniform over
 | Action | Go |
 |---|---|
 | `Advance` | drand publishing its next round. An honest host acts within `HostLag` rounds of what it owes (`Owed`): a submission sent to it, a draw to schedule, a deadline published, an interval tick |
-| `Send(t)`, `LogSubmit(t)` | a member signs a `task.submit` when drand is at `sent`; the host logs it (`Swarm.append`, `State.submit`, `startDraw`: the candidates fixed, the rounds not yet) |
+| `Send(t)`, `LogSubmit(t)` | a member signs a `task.submit` when drand is at `sent`, naming `seen_round` (drand's latest, or with `LieLow` any round it read); the host logs it (`Swarm.append`, `State.submit`, `startDraw`: the candidates fixed, the rounds not yet) |
 | `HonestTick` | `Host.Run` and `Swarm.tick`: a deadline published (`nextWake`, `NextDeadline`, at once for an unscheduled draw), the interval while entries were logged or `NeedsTick`, and since the fix a stale swarm before a member's entry (`Swarm.freshen`); always at `TickRound(drand)` |
 | `AdvTick(r)` | a host ticking at any round the rules take: not back (`State.tick`), not past a pending draw round (`checkDrawTick`), and one drand has published |
-| `DoTick(r)` | `State.tick`: `makeDraws`, then `scheduleDraws` (since the fix, not at a tick that made a draw), the proposal closing (`closeProposals4`) |
+| `DoTick(r)` | `State.tick`: `makeDraws`, then `scheduleDraws` (since the fix, not at a tick that made a draw; with `SeenRound`, from the later of `r` and the submission's `seen_round`), the proposal closing (`closeProposals4`) |
 | `Review(t, m)` | `State.review` behind `CanReview`: `canReview`, then `drawRefusal` (only the drawn before the open round) |
 | `Leave(m)` | `member.leave`: a drawn member who left can't review, and the next draw covers |
 | `Propose`, `Object` | `propose4`, its window from the swarm's round; `contest`, which turns the lazy proposal into a majority vote with the objected window, reverting it if provisional |
@@ -29,7 +29,8 @@ draw picks any candidate not drawn yet, as `DrawReviewer`'s hash is uniform over
 | `Poll` | `pollDrand` and `frozenLocked`: caught up, `NeedsTick`, and drand more than `stall_after` past the swarm's round |
 
 The bridge's TICKS LAG check is in `CatchUp`: which ticks that fixed draws it measures (`replayLocked`) and when one
-lags (`checkLagLocked`), at drand's round when the bridge receives the tick, which the Go back-computes from the
+lags (`checkLagLocked`: drand has reached the earliest first draw round the tick fixed), at drand's round when the
+bridge receives the tick, which the Go back-computes from the
 receipt time. An honest host's event reaches the bridge with the entry; an adversary sends events when it likes.
 
 Abstractions: members are voters, each its own principal; one worker submits every task, and the candidates are the
@@ -49,6 +50,8 @@ Safety (invariants):
 - `LazyFinal`: the lazy change is final only past its `max_round` with no objection; `LazyWindowReal`: by drand too,
   objectors had the window's rounds, less the staleness `FreshLag` an honest host's round may have.
 - `HonestNoAlarm`: an honest host raises neither alarm.
+- `HostWaited`: a host that knew a draw's first round when it logged the tick that fixed it had held the author's
+  submission, or that tick, `Delay` rounds after the author signed naming drand's latest round.
 - `LagDetected`: a tick that fixed draws while the host could see the first draw's randomness raises TICKS LAG once the
   bridge holds it. `ChoiceBlind`: a tick that fixed draws and raised nothing trailed drand by less than the delay, so
   the host chose the draw's round only among rounds not yet published; `ChoiceSlack` is the bound before the fix.
@@ -80,11 +83,17 @@ v1.8.0 on a 16-core Linux VM, 8 workers, shared with other jobs, so the times ar
 | `prefix-measure` | adversary | a task | `PreFixMeasure` | `LagDetected` | violated, 7 steps | 5,555 when found | | 1 s |
 | `prefix-slack` | adversary | a task | `PreFixSlack` | `LagDetected` | violated, 6 steps | 2,810 when found | | 1 s |
 | `prefix-passed` | on time, with witnesses | the proposal | `PreFixPassed` | `HonestNoAlarm` | violated, 12 steps | 1,603 when found | | 1 s |
+| `seen-honest` | on time | a task, the proposal and an objection, a member leaving; the author names any round it read | `SeenRound`, `LieLow` | `Safety`, `SubmitterBlind`, `HostBlind`, `LazyWindowReal`, `HonestNoAlarm`, `ChoiceBlind`; `ReviewOpens`, `ProposalSettles`, `QuietEventually` | pass | 164,230 (254,163) | 26 | 10 s |
+| `seen-late` | a round late | two tasks | `SeenRound` | `Safety`, `SubmitterBlind`, `HostBlind`, `HonestNoAlarm`; `ReviewOpens`, `QuietEventually` | pass | 1,500,119 (2,436,030) | 26 | 74 s |
+| `seen-adversary` | adversary | a task | `SeenRound` | `Safety`, `LagDetected`, `ChoiceBlind`, `HostWaited` | pass | 11,644,450 (54,549,428) | 20 | 73 s |
+| `seen-collude` | adversary, the author naming any round it read | a task | `SeenRound`, `LieLow` | `Safety`, `LagDetected`, `ChoiceBlind` | pass | 16,931,596 (79,180,187) | 20 | 119 s |
+| `unseen` | adversary | a task | | `HostWaited` | violated, 6 steps | 1,562 when found | | 0 s |
 
 `Safety` is `TypeOK`, `DrawAfterSubmission`, `OnlyDrawnBeforeOpen`, `NoTickPassesDraw` and `LazyFinal`; they hold
 in every config that checks them. Every counterexample is from the weak side of a property the
 fixed configs pass: `late` and `prefix-schedule` differ only in the flag, as do `witness` and `prefix-passed`,
-`adversary` and `prefix-measure` or `prefix-slack`.
+`adversary` and `prefix-measure` or `prefix-slack`, and `seen-adversary` and `unseen` in `SeenRound`. Every config
+before `seen-honest` runs with `SeenRound` and `LieLow` off.
 
 ## What TLC found
 
@@ -170,6 +179,18 @@ by the delay or more it can name a round whose first draw is already published, 
 host and an author colluding. A submission naming no round (older tools, scripted logs, a bridge reading no drand) is
 drawn and checked as before.
 
+In the model (`SeenRound`, `LieLow`; `unseen` without the rule): without it, in 6 steps, the author signs at drand 2;
+drand reaches 3; the host logs the submission against round 1 and ticks at 1, fixing the first draw at 3, already
+published: it held nothing and knew whom the submission draws as it arrived (`HostWaited` violated). With it, a host
+that knew a draw when it fixed it had held an honest author's submission, or the tick that schedules it, the delay
+after signing (`seen-adversary`); TICKS LAG, from drand at receipt reaching the earliest first draw round a tick
+fixed, still catches every such tick (`LagDetected`) and stays quiet only for rounds not yet published
+(`ChoiceBlind`), even when the author names any older round it read (`seen-collude`); and an honest or late host
+raises no alarm while an author naming an old round still can't see its draw (`seen-honest`, `seen-late`). With the
+rule on, `HostWaited` follows from the max; what TLC adds is that no path fixes draws another way, and that the new
+measure keeps `LagDetected` and `ChoiceBlind`. The relay isn't modelled, so neither is the omission that holding the
+message for `RelayGrace` becomes.
+
 For the quiet round, where the author is the one who gains (a ring's proposal), the author's round can't help; a
 bridge raising FROZEN CLOCK for an entry that opens a window while drand is past the swarm's round by `stall_after`,
 needs-tick or not, would bound it as the stall bounds the rest. That isn't built: measured at receipt, as TICKS LAG
@@ -188,7 +209,8 @@ rather than from its receipt, would keep that out; a host would then gain as man
 - More than one bridge, bridge restarts and the event stream's reconnects; the relay, omissions and exits.
 - The draw's hash and randomness: a draw is any candidate not drawn yet; `TestDrawIsUniform` and
   `TestDrawReviewerIsDeterministicAndOrderFree` cover it.
-- The beacon's signatures and `beacon.switch`; drand outages (drand only goes forward, one round a step).
+- The beacon's signatures and `beacon.switch` (a `seen_round` is a round drand has published, as its signature
+  shows in the Go); drand outages (drand only goes forward, one round a step).
 - Real time: the host's interval, `stall_after` and the honest host's lateness are counted in rounds, and the bridge
   measures drand exactly at receipt.
 - An honest host's lateness is bounded by `HostLag`; the configs use 0 and 1.
