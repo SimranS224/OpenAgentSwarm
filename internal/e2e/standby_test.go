@@ -27,12 +27,19 @@ import (
 )
 
 // withholder sits between a standby and the host and can hold back entries from one index on, or one file, or answer
-// nothing at all.
+// nothing at all, or drop every connection as a dead host does.
 type withholder struct {
 	mu        sync.Mutex
 	fromIndex int64 // entries at or after this index are held back; -1 holds none
 	file      string
 	down      bool
+	gone      bool
+}
+
+func (wh *withholder) setGone() {
+	wh.mu.Lock()
+	wh.gone = true
+	wh.mu.Unlock()
 }
 
 func (wh *withholder) setDown(down bool) {
@@ -77,8 +84,11 @@ func startWithholder(t *testing.T, upstream string) (*withholder, string) {
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		wh.mu.Lock()
-		file, down := wh.file, wh.down
+		file, down, gone := wh.file, wh.down, wh.gone
 		wh.mu.Unlock()
+		if gone {
+			panic(http.ErrAbortHandler)
+		}
 		if down {
 			http.Error(w, "down", http.StatusServiceUnavailable)
 			return
