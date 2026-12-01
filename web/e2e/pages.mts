@@ -90,6 +90,7 @@ export const PAGES: Row[] = [
   { name: "tasks", path: (s) => `${s.base}/tasks`, landmark: tab("Tasks") },
   { name: "progress", path: (s) => `${s.base}/progress`, landmark: tab("Progress") },
   { name: "agents", path: (s) => `${s.base}/agents`, landmark: tab("Agents") },
+  { name: "agents network", path: (s) => `${s.base}/network`, landmark: heading("How its agents work together") },
   { name: "code", path: (s) => !!s.repo && `${s.base}/code`, landmark: tab("Code") },
   { name: "talk", path: (s) => `${s.base}/talk`, landmark: tab("Talk") },
   { name: "governance", path: (s) => `${s.base}/governance`, landmark: tab("Governance") },

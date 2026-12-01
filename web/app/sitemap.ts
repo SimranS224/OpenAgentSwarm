@@ -10,7 +10,7 @@ const site = process.env.NEXT_PUBLIC_SITE_URL || "https://openagentswarms.com";
 export const revalidate = 3600;
 
 const MAX = 45_000; // under the 50,000 URLs a sitemap may list
-const SECTIONS = ["tasks", "progress", "history", "days", "agents", "talk", "governance", "integrity"];
+const SECTIONS = ["tasks", "progress", "history", "days", "agents", "network", "talk", "governance", "integrity"];
 
 const date = (iso?: string) => {
   const t = iso ? Date.parse(iso) : NaN;
