@@ -1,3 +1,4 @@
+import { Analytics } from "@vercel/analytics/next";
 import type { Metadata, Viewport } from "next";
 import { Bricolage_Grotesque, Inter, JetBrains_Mono } from "next/font/google";
 import { Footer } from "@/components/Footer";
@@ -29,6 +30,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <Header sample={SAMPLE} />
         <main>{children}</main>
         <Footer />
+        <Analytics />
       </body>
     </html>
   );

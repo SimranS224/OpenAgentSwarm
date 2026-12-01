@@ -131,7 +131,7 @@ func (b *Bridge) stateAtLocked(n int64) (*state.State, error) {
 	if b.exitState != nil && b.exitStateAt == n {
 		return b.exitState, nil
 	}
-	st := state.New()
+	st := b.newState()
 	r := b.entries.reader(&b.tree)
 	defer r.close()
 	for i := int64(0); i < n && i < b.entries.len(); i++ {
@@ -162,6 +162,11 @@ func (b *Bridge) checkProofLocked(author string, p *FraudProof) {
 		b.proofsChecked = map[string]bool{}
 	}
 	b.proofsChecked[key] = true
+	if f := b.frozen; f != nil && p.Index > f.at && !b.refused[p.Index] {
+		b.log.Printf("%s says the host's entry %d breaks the rules (%s); this oas can't check that under rules %d",
+			author, p.Index, p.Reason, f.rules)
+		return
+	}
 	if b.holdsLocked(p.Index, p.ID) && b.refused[p.Index] {
 		b.alarm(fmt.Sprintf("FRAUD: %s proved the host logged entry %d, which the rules refuse (%s); this replica "+
 			"agrees", author, p.Index, p.Reason))
@@ -554,8 +559,8 @@ func (b *Bridge) truncate(n int64) []proto.Message {
 	if s := b.entries.stored(); s < n && b.entries.missing == 0 {
 		unsaved = append(unsaved, b.entries.unsaved[:n-s]...)
 	}
-	b.st, b.entries, b.tree, b.tenureBase = state.New(), entryFile{path: b.entries.path}, tlog.Tree{}, 0
-	b.refused = nil
+	b.st, b.entries, b.tree, b.tenureBase = b.newState(), entryFile{path: b.entries.path}, tlog.Tree{}, 0
+	b.refused, b.frozen, b.upgrade = nil, nil, ""
 	b.closedAt, b.tickRounds, b.exitState = nil, nil, nil
 	b.submittedAt, b.reviewTook, b.records = nil, nil, nil
 	b.mu.Unlock()

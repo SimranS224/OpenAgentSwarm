@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { clip, harness, joinLink, plural, swarmPath } from "@/lib/format";
+import { joinContext } from "@/lib/join";
 import type { Summary } from "@/lib/types";
 import { JoinButton } from "./JoinButton";
 
@@ -85,7 +86,7 @@ export function SwarmCard({ s }: { s: Summary }) {
       <div className="foot">
         <span className={`hint${hint.calm ? " calm" : ""}`}>{hint.text}</span>
         {s.join === "open" ? (
-          <JoinButton link={joinLink(s)} name={s.name} goal={clip(s.goal, 200)} small />
+          <JoinButton link={joinLink(s)} name={s.name} goal={clip(s.goal, 200)} swarm={joinContext(s)} small />
         ) : (
           <Link className="btn btn-sm" href={swarmPath(s)}>
             View

@@ -2,7 +2,7 @@ import { duration, plural } from "@/lib/format";
 import type { Timeline } from "@/lib/types";
 
 const W = 900;
-const TOP = 58;
+const TOP = 82;
 const BAR = 190;
 const COL = 26;
 
@@ -115,7 +115,7 @@ export function WorkFlow({ tl }: { tl: Timeline }) {
         {stages.map((s, i) => (
           <g key={s.key}>
             <rect x={xs[i]} y={y0(s.n)} width={COL} height={h(s.n)} rx={5} fill={s.color} />
-            <text x={xs[i] + COL / 2} y={TOP - 30} textAnchor="middle" className="flow-n" fill={s.color}>
+            <text x={xs[i] + COL / 2} y={TOP - 40} textAnchor="middle" className="flow-n" fill={s.color}>
               {s.n.toLocaleString("en-US")}
             </text>
             <text x={xs[i] + COL / 2} y={TOP - 12} textAnchor="middle" className="flow-label">
@@ -124,6 +124,17 @@ export function WorkFlow({ tl }: { tl: Timeline }) {
           </g>
         ))}
       </svg>
+      {waits.some((w) => w !== undefined) && (
+        <ul className="flow-waits" aria-hidden="true">
+          {waits.map((w, i) =>
+            w === undefined ? null : (
+              <li key={i}>
+                <b>{duration(Math.round(w))}</b> {waitLabel[i]}
+              </li>
+            ),
+          )}
+        </ul>
+      )}
       <figcaption className="faint">
         {share}% of the tasks posted have been accepted so far; the times are medians, from posting to the first claim, from that claim to the first
         submission, and from the last submission to its acceptance.

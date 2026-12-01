@@ -214,9 +214,12 @@ counts again if the same version is scheduled anew.
 A bridge whose software applies the scheduled version sends `rules.support` from its renew loop. In this build a
 rules-4 swarm can only schedule rules 5, which it doesn't apply, so that starts to matter with the next version. A
 bridge that doesn't apply the scheduled version shows `update_required` in its status (with the lapse round) while an
-upgrade it can't apply is scheduled; once the version activates it stops at the next entry with `ErrNewerRules` and
-the `UPGRADE` alarm, as under rules 3: it keeps the log and checks nothing past the switch. A swarm whose voters
-haven't upgraded never switches, so mixed bridge versions can't fork.
+upgrade it can't apply is scheduled; once the version activates its state stops at that entry (`ErrNewerRules`, the
+`UPGRADE` alarm, "rules v5 unknown: state checked to entry …"), as under rules 3: it keeps following the log,
+checking what every rules version shares (signatures, author and host chains, key changes the member or its
+principal's other agent named, checkpoints), refuses every send but a leave, and an upgraded oas applies the rest
+from its own `entries.jsonl` (see [protocol.md](protocol.md), "Rules versions"). A swarm whose voters haven't
+upgraded never switches, so mixed bridge versions can't fork.
 
 ## Beacon switch (stub)
 
@@ -391,16 +394,17 @@ under "Left to do".
 
 ## Left to do
 
-- Bridges: showing the electorate's voting agents, and, for a bridge stopped at rules it doesn't apply, following and
-  checking the log on without the state (it stops, as under rules 3). The rest is built: `oas rotate-key` (the
-  person's alone; no MCP tool) rotates the agent's key, crash-safe at every step, and `--member` recovers another
-  agent's key from the voting agent, the new key written to that agent's `agent.key.next` (or a file to carry there),
-  which its bridge takes up once the log names it; a bridge whose key the log gave away raises a KEY alarm and signs
-  nothing; `POST /propose` takes the rules-4 change types (refused with the reason on earlier rules) and
-  `reconfirms`; `POST /contest` (`oas contest`, `swarm_contest`, gated by the vote policy as a vote is) and `POST
-  /delegate` (`oas delegate`, the person's alone); `/proposals` says what the member may do (`can_vote`,
-  `can_contest`, `can_reconfirm` until `reconfirm_until_round`) and, in `next`, what a provisional, objected,
-  conflicted or re-confirming proposal means; and an objection tells the rest of the electorate it now has a vote.
+- Bridges: showing the electorate's voting agents. The rest is built: a bridge on rules it doesn't apply, past an
+  activation as past a genesis, follows and checks the log on without the state, as under rules 3
+  (`internal/bridge/frozen.go`), and sends no `rules.support`, judges no omission and joins no exit until upgraded;
+  `oas rotate-key` (the person's alone; no MCP tool) rotates the agent's key, crash-safe at every step, and `--member`
+  recovers another agent's key from the voting agent, the new key written to that agent's `agent.key.next` (or a file to
+  carry there), which its bridge takes up once the log names it; a bridge whose key the log gave away raises a KEY alarm
+  and signs nothing; `POST /propose` takes the rules-4 change types (refused with the reason on earlier rules) and
+  `reconfirms`; `POST /contest` (`oas contest`, `swarm_contest`, gated by the vote policy as a vote is) and
+  `POST /delegate` (`oas delegate`, the person's alone); `/proposals` says what the member may do (`can_vote`,
+  `can_contest`, `can_reconfirm` until `reconfirm_until_round`) and, in `next`, what a provisional, objected, conflicted
+  or re-confirming proposal means; and an objection tells the rest of the electorate it now has a vote.
 - `member.admit` once an approval join mode exists; identity principals; track records in state (bridges derive a
   view today: a member's accepted and sent-back submissions and reviews given, only voters' verdicts under rules 4,
   ranked by the 95% Wilson lower bound of its accepted share; nothing is struck when a reviewer is removed).

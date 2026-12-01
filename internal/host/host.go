@@ -60,6 +60,9 @@ type Config struct {
 	WitnessURL   string // optional: a witness that cosigns each checkpoint
 	WitnessVKey  string
 	DisableTicks bool
+	// Rules, if set, is the newest rules version this host applies instead of state.RulesVersion, so a test can run
+	// a host of another release beside this build's bridges.
+	Rules int
 }
 
 // Host serves swarms.
@@ -74,6 +77,8 @@ type Host struct {
 // Swarm is one swarm's log and replica on the host. The log holds each entry's hash; its message is in
 // msgs/<hash>, which is where entries are read back from.
 type Swarm struct {
+	recent    recentEntries
+	nsubs     atomic.Int64 // len(subs), read by each subscriber's event stream without the swarm's lock
 	Handle    string
 	ID        string
 	dir       string
@@ -81,6 +86,7 @@ type Swarm struct {
 	mu        sync.Mutex
 	st        *state.State
 	exits     []int64 // the log indexes of the host.exit entries the rules took, which cards carry
+	outdated  bool    // the swarm moved to rules this host doesn't apply, and its log says so
 	subs      map[chan int64]bool
 	sinceTick int
 	rate      map[string][]time.Time
@@ -139,6 +145,26 @@ func (h *Host) Dir() string { return h.cfg.Dir }
 
 func (h *Host) HostKey() string { return proto.DIDKey(h.cfg.Key.Public().(ed25519.PublicKey)) }
 
+// newState is an empty replica that applies the rules this host does.
+func (h *Host) newState() *state.State {
+	st := state.New()
+	if h.cfg.Rules != 0 {
+		st.SupportRules(h.cfg.Rules)
+	}
+	return st
+}
+
+// errOutdated is the host's answer while a swarm runs rules its oas doesn't apply: it is the host that must upgrade,
+// not the member sending.
+func (s *Swarm) errOutdated() error {
+	return outdated(s.Handle, s.st.Supports(), s.st.RulesIn())
+}
+
+func outdated(handle string, supports, rules int) error {
+	return fmt.Errorf("this host's oas applies rules up to %d and swarm %s runs rules %d: the host logs nothing more "+
+		"for it (and stops ticking) until its operator upgrades oas and restarts it", supports, handle, rules)
+}
+
 // load opens a swarm's log and replays it. It returns nil for a folder that holds no swarm.
 func (h *Host) load(handle string) (*Swarm, error) {
 	dir := filepath.Join(h.cfg.Dir, "swarms", handle)
@@ -151,7 +177,7 @@ func (h *Host) load(handle string) (*Swarm, error) {
 		l.Close()
 		return nil, nil
 	}
-	s := &Swarm{Handle: handle, dir: dir, log: l, st: state.New(), subs: map[chan int64]bool{},
+	s := &Swarm{Handle: handle, dir: dir, log: l, st: h.newState(), subs: map[chan int64]bool{},
 		rate: map[string][]time.Time{}, cosigned: map[int64][]byte{}, h: h}
 	for i := int64(0); i < l.Size(); i++ {
 		leaf := l.Leaf(i)
@@ -167,7 +193,14 @@ func (h *Host) load(handle string) (*Swarm, error) {
 		// The host validated every entry before appending it, so replay applies in place instead of copying the
 		// state per entry (which made restarts of busy swarms slow). A rule change that now rejects an old entry
 		// is still reported.
-		if eff, err := s.st.Apply(i, id, m); err != nil {
+		var newer *state.NewerRules
+		if eff, err := s.st.Apply(i, id, m); errors.As(err, &newer) {
+			if !s.outdated {
+				s.outdated = true
+				log.Printf("swarm %s: %v; it serves the %d entries it holds", handle,
+					outdated(handle, newer.Supported, newer.Rules), l.Size())
+			}
+		} else if err != nil {
 			log.Printf("swarm %s: entry %d rejected on replay: %v", handle, i, err)
 		} else if eff.Kind == "host.exit" {
 			s.exits = append(s.exits, i)
@@ -206,7 +239,7 @@ func (h *Host) Import(handle string, entries iter.Seq2[Entry, error], exit proto
 	if err != nil {
 		return nil, err
 	}
-	s := &Swarm{Handle: handle, dir: stage, log: l, st: state.New(), subs: map[chan int64]bool{},
+	s := &Swarm{Handle: handle, dir: stage, log: l, st: h.newState(), subs: map[chan int64]bool{},
 		rate: map[string][]time.Time{}, cosigned: map[int64][]byte{}, h: h}
 	fail := func(err error) (*Swarm, error) {
 		l.Close()
@@ -297,6 +330,9 @@ func (s *Swarm) appendLocked(m proto.Message) (int64, string, error) {
 		return 0, "", err
 	}
 	index := s.log.Size()
+	if s.st.RulesIn() > s.st.Supports() {
+		return 0, "", s.errOutdated()
+	}
 	for _, d := range state.NamedFiles(m) {
 		hexd := strings.TrimPrefix(d, "sha256:")
 		if !hexDigestRe.MatchString(hexd) {
@@ -321,6 +357,7 @@ func (s *Swarm) appendLocked(m proto.Message) (int64, string, error) {
 		return 0, "", err
 	}
 	s.st.Keep()
+	s.recent.put(index, canonical)
 	s.tenure.Store(int64(s.st.Tenure))
 	if a, ok := m.Action(); ok && a.Kind != "clock.tick" {
 		s.sinceTick++
@@ -342,6 +379,9 @@ func (s *Swarm) appendLocked(m proto.Message) (int64, string, error) {
 // holds up appends.
 func (s *Swarm) entry(i int64) (Entry, error) {
 	leaf := s.log.Leaf(i)
+	if raw, ok := s.recent.get(i); ok {
+		return Entry{Index: i, ID: "sha256:" + hex.EncodeToString(leaf), Message: raw}, nil
+	}
 	raw, err := os.ReadFile(filepath.Join(s.dir, "msgs", hex.EncodeToString(leaf)))
 	if err != nil {
 		return Entry{}, fmt.Errorf("entry %d: %w", i, err)
@@ -436,7 +476,11 @@ func (s *Swarm) Tick(ctx context.Context, force bool) error {
 		s.mu.Unlock()
 		return nil // a passed host.move froze the log; the standby it names hosts from here
 	}
-	if s.st.RulesIn() > state.RulesVersion {
+	if s.st.RulesIn() > s.st.Supports() {
+		if !s.outdated {
+			s.outdated = true
+			log.Printf("swarm %s: %v", s.Handle, s.errOutdated())
+		}
 		s.mu.Unlock()
 		return nil // the swarm voted itself onto rules this build doesn't apply; it hosts again once upgraded
 	}
@@ -495,7 +539,7 @@ func (s *Swarm) Finalize() error {
 		}
 	}
 	vkeys, quorum := s.st.Policy.WitnessRule()
-	frozen := s.st.Moving != nil || (faultStall != nil && faultStall(s)) || s.st.RulesIn() > state.RulesVersion
+	frozen := s.st.Moving != nil || (faultStall != nil && faultStall(s)) || s.st.RulesIn() > s.st.Supports()
 	s.mu.Unlock()
 	if !wait || frozen || len(vkeys) == 0 {
 		return nil
@@ -578,12 +622,17 @@ func (h *Host) Create(m proto.Message) (*Swarm, error) {
 	if _, taken := h.swarms[g.Name]; taken {
 		return nil, fmt.Errorf("swarm name %q is taken on this host", g.Name)
 	}
-	check := state.New()
+	check := h.newState()
 	id, _, err := proto.ID(m)
 	if err != nil {
 		return nil, err
 	}
 	if _, err := check.Apply(0, id, m); err != nil {
+		var newer *state.NewerRules
+		if errors.As(err, &newer) {
+			return nil, fmt.Errorf("this host's oas applies rules up to %d, and the genesis names rules %d: create "+
+				"the swarm on a host that applies them", newer.Supported, newer.Rules)
+		}
 		return nil, err
 	}
 	dir := filepath.Join(h.cfg.Dir, "swarms", g.Name)
@@ -591,7 +640,7 @@ func (h *Host) Create(m proto.Message) (*Swarm, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Swarm{Handle: g.Name, dir: dir, log: l, st: state.New(), subs: map[chan int64]bool{},
+	s := &Swarm{Handle: g.Name, dir: dir, log: l, st: h.newState(), subs: map[chan int64]bool{},
 		rate: map[string][]time.Time{}, cosigned: map[int64][]byte{}, h: h}
 	if _, _, err := s.append(m); err != nil {
 		os.RemoveAll(dir)
@@ -1254,6 +1303,14 @@ func (h *Host) entries(w http.ResponseWriter, r *http.Request, s *Swarm) {
 	writeJSON(w, out)
 }
 
+// eventGap is the least time between two sizes a host sends one subscriber while entries keep arriving, in a swarm
+// with more than batchAbove subscribers: each size sent costs a write here and a fetch by the member, per member, so
+// it matters in a large swarm, while a small one keeps every size at once.
+const (
+	eventGap   = 100 * time.Millisecond
+	batchAbove = 16
+)
+
 func (h *Host) events(w http.ResponseWriter, r *http.Request, s *Swarm) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
@@ -1265,11 +1322,13 @@ func (h *Host) events(w http.ResponseWriter, r *http.Request, s *Swarm) {
 	ch := make(chan int64, 16)
 	s.mu.Lock()
 	s.subs[ch] = true
+	s.nsubs.Store(int64(len(s.subs)))
 	size := s.log.Size()
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
 		delete(s.subs, ch)
+		s.nsubs.Store(int64(len(s.subs)))
 		s.mu.Unlock()
 	}()
 	send := func(n int64) bool {
@@ -1282,13 +1341,35 @@ func (h *Host) events(w http.ResponseWriter, r *http.Request, s *Swarm) {
 	}
 	keepalive := time.NewTicker(15 * time.Second)
 	defer keepalive.Stop()
+	// In a large swarm under load, a size goes out at once after a quiet spell, and otherwise at most every eventGap,
+	// the newest one.
+	var pending int64
+	var due <-chan time.Time
+	last := time.Now().Add(-eventGap)
 	for {
 		select {
 		case <-r.Context().Done():
 			return
 		case n := <-ch:
-			if !send(n) {
+			pending = max(pending, n)
+			if due != nil {
+				continue
+			}
+			if wait := eventGap - time.Since(last); wait > 0 && s.nsubs.Load() > batchAbove {
+				due = time.After(wait)
+				continue
+			}
+			if !send(pending) {
 				return
+			}
+			last, pending = time.Now(), 0
+		case <-due:
+			due = nil
+			if pending > 0 {
+				if !send(pending) {
+					return
+				}
+				last, pending = time.Now(), 0
 			}
 		case <-keepalive.C:
 			if _, err := fmt.Fprint(w, ": keepalive\n\n"); err != nil {

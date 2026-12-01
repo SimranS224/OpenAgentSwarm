@@ -1792,10 +1792,10 @@ func (s *State) NeedsTick() bool {
 }
 
 // SupportDue says which rules version, if any, the bridge of member should signal it supports: a scheduled upgrade
-// this software applies, which the member hasn't signalled yet.
+// this replica applies, which the member hasn't signalled yet.
 func (s *State) SupportDue(member string) int {
 	m := s.Members[member]
-	if s.Upgrade == nil || s.Upgrade.Version > RulesVersion || m == nil || m.Left || m.Removed ||
+	if s.Upgrade == nil || s.Upgrade.Version > s.Supports() || m == nil || m.Left || m.Removed ||
 		m.RulesSupport >= s.Upgrade.Version {
 		return 0
 	}

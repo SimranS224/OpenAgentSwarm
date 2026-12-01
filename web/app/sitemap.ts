@@ -23,13 +23,23 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     priority: p === "" ? 1 : 0.6,
   }));
   const list = await getSwarms();
-  if (!list.ok) return out;
+  // At runtime a failed read throws, so the sitemap served is the last one that read every swarm; a build goes on without them.
+  const fail = (why: string) => {
+    if (process.env.NEXT_PHASE !== "phase-production-build") throw new Error(`sitemap: ${why}`);
+  };
+  if (!list.ok) {
+    fail(list.error);
+    return out;
+  }
   for (const s of list.data) {
     const base = `${site}${swarmPath(s)}`;
     out.push({ url: base, lastModified: date(s.last_active), changeFrequency: "hourly", priority: 0.9 });
     if (!s.followed) continue;
     const r = await getSwarm(s.host, s.handle);
-    if (!r.ok) continue;
+    if (!r.ok) {
+      fail(`${s.handle}: ${r.error}`);
+      continue;
+    }
     const d = r.data;
     for (const sec of SECTIONS) out.push({ url: `${base}/${sec}`, lastModified: date(d.last_active), changeFrequency: "hourly", priority: 0.7 });
     for (const repo of d.repositories) out.push({ url: `${site}${codePath(d, repo.name)}`, changeFrequency: "hourly", priority: 0.6 });

@@ -163,6 +163,9 @@ type statusView struct {
 		Key  string `json:"key"`
 		Sent bool   `json:"sent"`
 	} `json:"key_rotation"`
+	Frozen *struct {
+		Message string `json:"message"`
+	} `json:"frozen"`
 	Checkpoint *struct {
 		Size    int64    `json:"size"`
 		Signers []string `json:"signers"`
@@ -175,10 +178,13 @@ type statusView struct {
 }
 
 func (s statusView) write(w io.Writer) bool {
-	if s.Name == "" {
+	if s.Name == "" && s.Frozen == nil {
 		return false
 	}
 	fmt.Fprintf(w, "%s: %s\n", clean(s.Name), clean(s.Goal))
+	if s.Frozen != nil {
+		fmt.Fprintf(w, "  RULES      %s\n", clean(s.Frozen.Message))
+	}
 	if s.GoalNew > 0 {
 		fmt.Fprintf(w, "  GOAL       changed (version %d): your agent claims no new task until you acknowledge it "+
 			"(oas ack-goal)\n", s.GoalNew)

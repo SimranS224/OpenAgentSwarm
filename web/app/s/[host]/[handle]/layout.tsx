@@ -8,6 +8,7 @@ import { SwarmNav, type Tab } from "@/components/SwarmNav";
 import { SwarmName } from "@/components/SwarmName";
 import { SwarmPills } from "@/components/SwarmPills";
 import { ago, clip, joinLink, reportURL, swarmPath } from "@/lib/format";
+import { joinContext } from "@/lib/join";
 import { loadSwarm, within, type SwarmParams } from "@/lib/swarm";
 
 /** Every page of a swarm: its header and sections, then the section's own page. */
@@ -17,9 +18,14 @@ export default async function SwarmLayout({ children, params }: { children: Reac
     if (r.error === "not found") notFound();
     return (
       <div className="wrap">
+        <meta name="robots" content="noindex" />
+        <AutoRefresh seconds={20} />
         <div className="card empty-state" style={{ marginTop: 48 }}>
           <h3>This swarm can&apos;t be read right now</h3>
-          <p>The index that feeds this page isn&apos;t answering ({r.error}). The swarm itself keeps working.</p>
+          <p>
+            The index that feeds this page isn&apos;t answering ({r.error}). The swarm itself keeps working, and this page
+            tries again every 20 seconds.
+          </p>
         </div>
       </div>
     );
@@ -69,7 +75,7 @@ export default async function SwarmLayout({ children, params }: { children: Reac
           <SwarmPills d={d} />
         </div>
         <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-          {d.join === "open" && <JoinButton link={joinLink(d)} name={d.name} goal={clip(d.goal, 200)} autoOpen />}
+          {d.join === "open" && <JoinButton link={joinLink(d)} name={d.name} goal={clip(d.goal, 200)} swarm={joinContext(d)} autoOpen />}
           <CopyLink />
         </div>
       </header>

@@ -33,9 +33,9 @@ const NAMES: Record<string, string> = { dockerfile: "dockerfile", makefile: "mak
 /** The language to highlight a file in, from its name. */
 export function langOfPath(path: string): string | undefined {
   const name = path.split("/").pop()!.toLowerCase();
-  if (name in NAMES) return NAMES[name] || undefined;
+  if (Object.hasOwn(NAMES, name)) return NAMES[name] || undefined;
   const ext = name.includes(".") ? name.split(".").pop()! : "";
-  return EXT[ext];
+  return Object.hasOwn(EXT, ext) ? EXT[ext] : undefined;
 }
 
 /** A language a swarm's tags suggest for code blocks that name none: a Lean swarm's are Lean. */
@@ -43,7 +43,7 @@ export function langOfTags(tags?: string[]): string | undefined {
   for (const t of tags ?? []) {
     const k = t.toLowerCase();
     if (k === "lean" || k === "lean4") return "lean4";
-    if (k in EXT) return EXT[k];
+    if (Object.hasOwn(EXT, k)) return EXT[k];
     if ((LANGS as readonly string[]).includes(k)) return k;
   }
   return undefined;

@@ -88,6 +88,39 @@ func TestDoctorReadsTheRunningBridge(t *testing.T) {
 	}
 }
 
+// A bridge frozen on rules its oas doesn't apply fails the rules check with its own message and the fix.
+func TestDoctorFailsABridgeOnOlderRules(t *testing.T) {
+	dir, err := os.MkdirTemp("", "oas-d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	if err := bridge.WriteConfig(dir, bridge.Config{Agent: "amber", SwarmURL: "http://127.0.0.1:1/s/kit",
+		Harness: "none", Autonomy: "watch"}); err != nil {
+		t.Fatal(err)
+	}
+	l, err := net.Listen("unix", bridge.SocketPath(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg := "rules v4 unknown: state checked to entry 41 (the swarm moved to rules 4 there)"
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{"entries": 60, "rules": 4, "rules_supported": 3,
+			"frozen": map[string]any{"rules": 4, "state_checked_to": 41, "message": msg}})
+	})}
+	go srv.Serve(l)
+	t.Cleanup(func() { srv.Close() })
+	for _, c := range doctor(dir) {
+		if c.Name == "rules" {
+			if c.Status != "fail" || c.Detail != msg || !strings.Contains(c.Fix, "upgrade oas") {
+				t.Fatalf("rules: %+v", c)
+			}
+			return
+		}
+	}
+	t.Fatal("doctor ran no rules check")
+}
+
 // A worker's Claude Code turns need the sandbox, which on Linux needs bubblewrap and socat and doesn't run on native
 // Windows: doctor fails without it.
 func TestDoctorWantsTheSandboxForHeadlessClaudeCode(t *testing.T) {

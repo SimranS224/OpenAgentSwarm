@@ -252,7 +252,9 @@ type Bridge struct {
 	mu                sync.Mutex
 	st                *state.State
 	entries           entryFile         // the replica's log, in entries.jsonl
-	upgrade           string            // why this bridge stopped replaying: the swarm moved to rules this build doesn't apply
+	upgrade           string            // why this bridge stopped applying the rules: the swarm moved to rules this build doesn't apply
+	frozen            *frozen           // where it stopped, and what it still checks past there (frozen.go)
+	supports          int               // the newest rules it applies, if a test set one (SupportRules)
 	offeredPlan       string            // the lull the worker last woke the harness to plan for
 	offeredGoalReview string            // the goal review the worker last woke the harness for
 	reviewSince       map[string]uint64 // by goal review: the round it came up, to tell who has acted since
@@ -448,9 +450,10 @@ func Open(dir string) (*Bridge, error) {
 		return nil, err
 	}
 	b := &Bridge{Dir: dir, cfg: cfg, key: key, next: next, lock: lock, client: &http.Client{Timeout: 60 * time.Second},
-		st: state.New(), entries: entryFile{path: filepath.Join(dir, "entries.jsonl")}, readIdx: -1,
+		entries: entryFile{path: filepath.Join(dir, "entries.jsonl")}, readIdx: -1, supports: int(rulesSupported.Load()),
 		changed: make(chan struct{}), rotateKick: make(chan struct{}, 1),
 		log: log.New(io.MultiWriter(lf, os.Stderr), "bridge "+cfg.Agent+" ", log.LstdFlags)}
+	b.st = b.newState()
 	if nextErr != nil {
 		b.log.Printf("key: %v (a rotation to it can't finish)", nextErr)
 	}
@@ -696,14 +699,26 @@ func (b *Bridge) applyEntry(e host.Entry, line int64) error {
 		}
 	}
 	tenure, goal := b.st.Tenure, b.st.GoalVersion
-	eff, err := b.st.ApplyTx(e.Index, e.ID, m)
-	if errors.Is(err, state.ErrNewerRules) {
-		// Not the host's fault: the swarm moved to rules this build doesn't know. Stop here until oas is upgraded.
-		if b.upgrade == "" {
-			b.upgrade = err.Error()
-			b.alarm(fmt.Sprintf("UPGRADE: entry %d: %v", e.Index, err))
+	var eff state.Effect
+	var err error
+	if b.frozen == nil {
+		var newer *state.NewerRules
+		if eff, err = b.st.ApplyTx(e.Index, e.ID, m); errors.As(err, &newer) {
+			// Not the host's fault: the swarm runs rules this build doesn't know. The state stops here until oas is
+			// upgraded; the log goes on, checked for what every rules version shares.
+			b.freezeLocked(e.Index-1, newer.Rules)
 		}
-		return err
+	}
+	if b.frozen != nil {
+		b.applyFrozenLocked(e.Index, e.ID, m)
+		b.entries.add(e, line)
+		b.tree.Add(leaf)
+		if line == 0 {
+			b.persistLocked()
+		}
+		close(b.changed)
+		b.changed = make(chan struct{})
+		return nil
 	}
 	if err != nil {
 		b.alarm(fmt.Sprintf("entry %d breaks the rules (the host should have refused it): %v", e.Index, err))
@@ -725,10 +740,8 @@ func (b *Bridge) applyEntry(e host.Entry, line int64) error {
 	if b.closedAt == nil {
 		b.closedAt = map[string]uint64{}
 	}
-	if err == nil && b.upgrade == "" && b.st.RulesIn() > state.RulesVersion {
-		b.upgrade = fmt.Sprintf("%v (it moved to rules %d at entry %d; this oas applies rules up to %d)",
-			state.ErrNewerRules, b.st.RulesIn(), e.Index, state.RulesVersion)
-		b.alarm("UPGRADE: " + b.upgrade)
+	if err == nil && b.st.RulesIn() > b.st.Supports() {
+		b.freezeLocked(e.Index, b.st.RulesIn())
 	}
 	if err == nil {
 		if eff.Kind == "member.key_rotate" && eff.Summary == b.cfg.Agent {
@@ -1290,6 +1303,7 @@ func (b *Bridge) CheckCheckpoint(ctx context.Context) error {
 	}
 	b.cp = cp
 	b.cpRaw = string(raw)
+	b.frozenCheckpointLocked(b.cpRaw, cp.Size)
 	return nil
 }
 
@@ -1571,11 +1585,12 @@ func (b *Bridge) send(ctx context.Context, action map[string]any, text string, t
 	signed func(n uint64) error) (Result, error) {
 	b.sendMu.Lock()
 	defer b.sendMu.Unlock()
+	kind, _ := action["oas"].(string)
 	b.mu.Lock()
-	upgrade := b.upgrade
+	refused := b.refuseFrozenLocked(kind)
 	b.mu.Unlock()
-	if upgrade != "" {
-		return Result{}, errors.New(upgrade)
+	if refused != nil {
+		return Result{}, refused
 	}
 	if err := b.flushPending(ctx); err != nil {
 		return Result{}, err
@@ -1589,9 +1604,15 @@ func (b *Bridge) send(ctx context.Context, action map[string]any, text string, t
 		}
 	}
 	b.mu.Lock()
+	if err := b.refuseFrozenLocked(kind); err != nil {
+		b.mu.Unlock()
+		return Result{}, err
+	}
 	mem := b.st.Members[b.cfg.Agent]
 	n, prev := uint64(1), ""
-	if mem != nil {
+	if c := b.frozen; c != nil && c.chains[b.cfg.Agent] != nil {
+		n, prev = c.chains[b.cfg.Agent].n+1, c.chains[b.cfg.Agent].last
+	} else if mem != nil {
 		n, prev = mem.N+1, mem.Last
 	}
 	seen := ""
@@ -1688,7 +1709,7 @@ func (b *Bridge) Status() map[string]any {
 		}
 	}
 	out := map[string]any{"swarm": st.SwarmID, "name": st.Name, "goal": st.Goal, "goal_version": st.GoalVersion,
-		"rules": st.RulesIn(), "rules_supported": state.RulesVersion,
+		"rules": st.RulesIn(), "rules_supported": st.Supports(),
 		"agent": b.cfg.Agent, "member": me != nil, "voter": st.IsVoter(b.cfg.Agent), "members": members,
 		"voters": len(st.Voters()), "entries": b.entries.len(), "round": st.Round, "root": st.Root(), "tasks": counts,
 		"max_open_rounds": st.Policy.MaxOpen,
@@ -1706,6 +1727,11 @@ func (b *Bridge) Status() map[string]any {
 		out["key_rotation"] = map[string]any{"key": r.Key, "sent": r.N > 0, "note": "oas rotate-key started " +
 			"replacing this member's key with " + r.Key + " (kept in " + nextKeyFile + "); the bridge sends the " +
 			"rotation until the log takes it, then switches agent.key"}
+	}
+	if f := b.frozen; f != nil {
+		// The state above is as it stood at entry f.at; the log, and entries above, go on.
+		out["rules"] = f.rules
+		out["frozen"] = map[string]any{"rules": f.rules, "state_checked_to": f.at, "message": b.upgrade}
 	}
 	if p, ok := st.Progress(b.cfg.Agent); ok {
 		out["vote"] = p
@@ -1753,12 +1779,12 @@ func (b *Bridge) Status() map[string]any {
 		yes, of := st.UpgradeSupport()
 		out["upgrade"] = map[string]any{"version": u.Version, "round": u.Round, "proposal": u.Proposal, "support": yes,
 			"of": of, "lapse_round": u.LapseRound}
-		if u.Version > state.RulesVersion {
+		if u.Version > st.Supports() {
 			// The swarm will move to rules this oas doesn't apply once its voters' bridges support them, unless the
 			// upgrade is cancelled or lapses first; it shows only while the upgrade is scheduled.
 			out["update_required"] = fmt.Sprintf("the swarm moves to rules %d from round %d once most voters' bridges "+
 				"support them, unless it lapses at round %d first; this oas applies rules up to %d: upgrade oas",
-				u.Version, u.Round, u.LapseRound, state.RulesVersion)
+				u.Version, u.Round, u.LapseRound, st.Supports())
 		}
 	}
 	if len(st.Policy.Standbys) > 0 {
@@ -1922,10 +1948,14 @@ func (b *Bridge) Config() Config {
 }
 
 // FinalCheckpoint is the latest host checkpoint this bridge verified against the entries it holds (and that the
-// witness cosigned, when one is configured), as served, with its size.
+// witness cosigned, when one is configured), as served, with its size. A bridge frozen on newer rules gives none
+// past the entries its state applied: it can't vouch for entries whose rules it doesn't know.
 func (b *Bridge) FinalCheckpoint() (string, int64) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.frozen != nil {
+		return b.frozen.cp, b.frozen.cpAt // nothing past the entries the state applied
+	}
 	return b.cpRaw, sizeOf(b.cp)
 }
 
@@ -1936,14 +1966,22 @@ type Progress struct {
 	HostSize int64    // the largest checkpoint size the host signed that the replica has seen
 	Alarms   []string // the open alarms
 	Error    string   // why the last check of the host's checkpoint failed, if it did
+	// FrozenRules is the rules version the swarm moved to that this build doesn't apply, if it did, and FrozenAt the
+	// last entry the replica's state applied (-1: the swarm began on them).
+	FrozenRules int
+	FrozenAt    int64
 }
 
 // Progress says how far this replica has come, without copying its state.
 func (b *Bridge) Progress() Progress {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return Progress{Name: b.st.Name, Entries: b.entries.len(), HostSize: b.hostSize, Alarms: b.openAlarmsLocked(),
+	p := Progress{Name: b.st.Name, Entries: b.entries.len(), HostSize: b.hostSize, Alarms: b.openAlarmsLocked(),
 		Error: b.checkErr}
+	if b.frozen != nil {
+		p.FrozenRules, p.FrozenAt = b.frozen.rules, b.frozen.at
+	}
+	return p
 }
 
 // EntriesUpTo yields the first n entries as the host served them, each checked against the tree, and ends with an
@@ -2097,6 +2135,9 @@ func (b *Bridge) Members() []*state.Member {
 func (b *Bridge) Root() (string, int) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.frozen != nil {
+		return b.st.Root(), int(b.frozen.at + 1) // the entries the state covers
+	}
 	return b.st.Root(), int(b.entries.len())
 }
 

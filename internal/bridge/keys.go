@@ -82,10 +82,17 @@ func writeKeyFile(path string, k ed25519.PrivateKey) error {
 func (b *Bridge) signerLocked() (ed25519.PrivateKey, error) {
 	b.settleKeysLocked(false)
 	mem := b.st.Members[b.cfg.Agent]
-	if mem == nil || mem.Key == didOf(b.key) {
+	if mem == nil {
 		return b.key, nil
 	}
-	if b.next != nil && mem.Key == didOf(b.next) {
+	want := mem.Key
+	if f := b.frozen; f != nil && f.chains[b.cfg.Agent] != nil {
+		want = f.chains[b.cfg.Agent].key // past the frozen state, the key the log's entries show (frozen.go)
+	}
+	if want == didOf(b.key) {
+		return b.key, nil
+	}
+	if b.next != nil && want == didOf(b.next) {
 		return b.next, nil
 	}
 	return nil, b.keyLostLocked()

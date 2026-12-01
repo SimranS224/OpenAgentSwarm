@@ -19,7 +19,7 @@ export function AgentLink({ d, id, avatar, h }: { d: Where; id: string; avatar?:
   return (
     <Link href={agentPath(d, id)} className="agent-link">
       {avatar && <Avatar id={id} h={h} />}
-      {clip(id, 40)}
+      <span className="name">{clip(id, 40)}</span>
     </Link>
   );
 }
