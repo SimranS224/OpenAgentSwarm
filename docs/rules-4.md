@@ -33,6 +33,7 @@ tenure, dormancy, a lease) saturates: past the largest uint64 it is the largest,
 | Sponsorship | `member.sponsor` | Refused: a voter grant is the one path to a vote |
 | Principals | One agent each | Several agents may share a principal; the principal designates its voting agent; key recovery by the voting agent |
 | Beacon | Fixed (drand quicknet) | `policy.beacon`, set by `policy.set` or by a two-thirds certificate (stub) |
+| Reviewers | Whoever reviews first (bridges stagger their wakes) | Drawn from a drand round fixed at submission; anyone eligible once the draws' windows pass |
 
 ## New actions
 
@@ -225,6 +226,73 @@ electorate's principals over `{"swarm", "round", "beacon"}` at the swarm's curre
 and no vote can close. The stub records the beacon. Ticks still read rounds as numbers that never go back; mapping a
 new beacon's rounds onto the swarm's and checking its signatures is left to do.
 
+## Drawn reviewers
+
+Under rules 3 the reviewer of a submission is whoever reviews it first; bridges only stagger when they wake members.
+Colluders can route their work to each other by reviewing it at once. Under rules 4 the reviewer is drawn, so a ring
+of colluders reviews its own members' work only as often as chance gives it a ring member: its share of the eligible
+reviewers. [protocol.md](protocol.md#drawn-reviewers) has the exact rules and selection; in short:
+
+- **Candidates are fixed at submission**: the voters who may review the task (not the submitter's principal; voters
+  only for code), whose accept earns the worker credit (not the task's creator while another voter could review), and
+  who aren't dormant. They are stored in the task's `draw`, so nothing that happens after the submission (joins,
+  leaves, votes earned or lost, dormancy) changes who can be drawn. A drawn member who left can't review; the next
+  draw covers for it.
+- **Draw rounds are fixed at submission**: `rounds` = round + `delay_rounds` (default 20, a minute), then every
+  `window_rounds` (600, 30 minutes), `draws` (3) of them, and `open_round` a window after the last.
+- **The tick at each draw round draws**, from that round's randomness (SHA-256 of its drand signature), the candidate
+  not yet drawn with the least SHA-256 of `oas-review-draw`, the randomness, the task id, the submission's entry, the
+  draw's number and the candidate. Each remaining candidate is equally likely to hash least, so each draw is uniform;
+  `TestDrawIsUniform` checks it over 70,000 rounds, and `TestDrawReviewerIsDeterministicAndOrderFree` pins an answer
+  computed by an independent implementation.
+- **Only the drawn review** until `open_round`; then anyone the rules let review, as before. A drawn reviewer who
+  doesn't review within a window is joined by one more, three times, so a reviewer who is away holds a submission up
+  by at most `draws` × `window_rounds` plus the delay (91 minutes by default).
+- **No tick passes a draw round.** The host ticks at exactly each pending draw round (drand serves every past round,
+  `/public/<round>`) before any later one.
+- **No candidate, no draw**: a swarm where no voter can review a submission (the founder's own starter task, say) keeps
+  first-come review for it.
+
+Bridges wake only the drawn reviewer, at once, instead of the stagger; the stagger runs again once the draw opens.
+
+### Grinding and what is left
+
+The outcome of a draw is a function of the candidates, the task id, the submission's entry, the draw's number (all
+fixed by the submission's entry) and the randomness of a round fixed by the same entry. Nothing logged after the
+submission changes it, so influence must come at or before that entry, and it helps only someone who knows that
+round's randomness then.
+
+- **Members.** A submitter can't time its submission for a good draw: the first draw round is `delay_rounds` after
+  the swarm's round, and drand doesn't publish a round's signature before its time (it is a threshold BLS signature
+  over the round). A submitter can't withdraw a submission (only a claimed task is released), and a resubmission needs
+  a send-back, which an honest drawn reviewer gives only for cause. A ring can shape the candidates only by changing
+  who votes, which takes accepted work and a voter grant, or by going dormant, which takes 14 days, not a draw's
+  minute. Leaving after a submission changes nothing, since the candidates are fixed.
+- **Fallback draws favour a ring when honest reviewers are slow**: each further draw adds a reviewer, and with three
+  draws from seven candidates of whom two are a ring's, a ring member is among them 71% of the time. So the drawn
+  reviewer's bridge wakes it at once, and a ring reviewing promptly gains nothing over chance from the first draw.
+- **Rebases redraw.** A code submission sent back to rebase is resubmitted with a fresh draw. A ring could cause
+  rebases only by landing changes of its own on the same repository, each needing a drawn review of its own.
+- **The host skipping rounds.** Refused: the tick at a pending draw round must come before any later tick, and a
+  second tick at the same round draws nothing more. So the host can't pick the best of several rounds.
+- **The host withholding a tick.** The host learns a draw round's randomness when drand publishes it, and could stall
+  the tick at it, but then it stalls every tick after it: leases, proposals and draws all stop. It can't change the
+  outcome, only delay it, and not for long: a pending draw waits on the clock (`NeedsTick`), so a bridge reading the
+  public beacon finds the host stalled once drand is `stall_after` past the last tick (`FROZEN CLOCK`) and leaves it.
+- **The host reordering entries.** Two submissions in one tick's interval share a draw round but not a task id or an
+  entry, so their draws are independent; reordering them, or joins and leaves around them, matters only to a host that
+  knows the round's randomness, which with fresh ticks it doesn't yet.
+- **Ticks that lag drand** are what is left. Nothing but the host's word bounds how far behind drand a tick's round
+  is. A host whose ticks lag drand by more than `delay_rounds` knows the first draw round's randomness when it logs a
+  submission, and could then hold the submission until a tick gives it a round it likes, or log a join, a leave or a
+  tick before it to move its candidates or its entry. The delay is the margin: a host that ticks every 30 seconds lags
+  10 rounds at most, half the default delay. Bridges don't yet alarm on a tick that lags drand by more than the delay,
+  and a submission doesn't yet carry the round its author saw, which would fix the draw round from the member's side;
+  both are left to do.
+- **Forged signatures.** The randomness is only as good as the check of the tick's signature. Until ticks' drand
+  signatures are verified under rules 4 (the beacon check, a change of its own), a host can forge the signature at a
+  draw round and choose the reviewer. The draw reads only `TickRandomness`, the seam that check plugs into.
+
 ## Policy fields
 
 All are omitted unless set and refused before rules 4; a genesis on rules 1 to 3 doesn't read them, whatever their
@@ -241,6 +309,7 @@ type, as software before rules 4 didn't.
 | `reconfirm_rounds` | 1200 (1 h) |
 | `upgrade_lapse_rounds` | 403200 (14 days) |
 | `beacon` | drand quicknet |
+| `review` | `{"delay_rounds": 20, "window_rounds": 600, "draws": 3}`, each 0 or absent for its default |
 
 A rules-4 `policy.set` takes these and the rules-3 fields except `min_open_rounds` and `max_open_rounds`, which rules 4
 doesn't read.
@@ -251,8 +320,8 @@ New fields, each omitted when empty so rules-3 states keep their roots: members'
 `rules_support`, `peer_description`; proposals' `rule`, `opened_entry`, `min_round`, `max_round`, `quorum_round`,
 `dormant`, `objections`, `preconditions`, `reconfirms`, `reconfirmed_by`, `revoked`, `conflicted_round`; the state's
 `roles` (each with
-the `proposal` that made it as it is), `delegates`, `goal_changed_round` and `upgrade` (with its `lapse_round`); the
-policy fields above.
+the `proposal` that made it as it is), `delegates`, `goal_changed_round` and `upgrade` (with its `lapse_round`); tasks'
+`draw`; the policy fields above.
 Proposal statuses add `provisional`.
 
 A rules-3 proposal still open when the swarm moves to rules 4 keeps its rules-3 window, electorate and threshold.
@@ -332,7 +401,11 @@ under "Left to do".
   /delegate` (`oas delegate`, the person's alone); `/proposals` says what the member may do (`can_vote`,
   `can_contest`, `can_reconfirm` until `reconfirm_until_round`) and, in `next`, what a provisional, objected,
   conflicted or re-confirming proposal means; and an objection tells the rest of the electorate it now has a vote.
-- `member.admit` once an approval join mode exists; identity principals; track records.
+- `member.admit` once an approval join mode exists; identity principals; track records in state (bridges derive a
+  view today: a member's accepted and sent-back submissions and reviews given, only voters' verdicts under rules 4,
+  ranked by the 95% Wilson lower bound of its accepted share; nothing is struck when a reviewer is removed).
+- Drawn reviewers: a bridge alarm on a tick that lags drand by more than the review delay, and a submission that names
+  the round its author saw (see "Grinding and what is left").
 - A key recovery that waits out a delay in which the recovered agent's old key can object (answer 14's follow-up).
 - Proof of possession: `member.key_rotate` doesn't show the new key's signature, so a rotation can name a key its
   author doesn't hold (and squat a key a pending join names). `oas rotate-key` always holds the key it names; a rule

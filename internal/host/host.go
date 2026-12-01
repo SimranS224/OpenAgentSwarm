@@ -427,7 +427,9 @@ func (s *Swarm) DrainRelay(ctx context.Context) {
 	}
 }
 
-// Tick appends a clock.tick with the latest drand round and the state root, if the swarm needs one.
+// Tick appends a clock.tick with the latest drand round and the state root, if the swarm needs one. Under rules 4 no
+// tick passes a round at which a reviewer is drawn, so a host that reads drand after such a round ticks at it first
+// (state.TickRound), with drand's record of that round.
 func (s *Swarm) Tick(ctx context.Context, force bool) error {
 	s.mu.Lock()
 	if s.st.Moving != nil || (faultStall != nil && faultStall(s)) {
@@ -447,11 +449,24 @@ func (s *Swarm) Tick(ctx context.Context, force bool) error {
 	if err != nil {
 		return err
 	}
+	s.mu.Lock()
+	at := s.st.TickRound(b.Round)
+	s.mu.Unlock()
+	if at < b.Round {
+		if b, err = s.h.drand.Round(ctx, at); err != nil {
+			return err
+		}
+	}
+	return s.tickAt(b)
+}
+
+// tickAt appends a clock.tick at drand round b, unless the swarm is past it or a draw round comes before it.
+func (s *Swarm) tickAt(b drand.Beacon) error {
 	// Build, sign and append under one lock, so the root is the state right before the tick.
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if b.Round < s.st.Round {
-		return nil
+	if b.Round < s.st.Round || s.st.TickRound(b.Round) != b.Round {
+		return nil // a submission came in meanwhile whose draw round comes first; the next tick is at it
 	}
 	id := s.st.SwarmID
 	m, err := proto.NewMessage(id, map[string]any{"oas": "clock.tick", "round": b.Round, "signature": b.Signature,

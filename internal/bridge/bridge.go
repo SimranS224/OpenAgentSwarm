@@ -275,6 +275,7 @@ type Bridge struct {
 	reviewSkipped     map[string]bool          // reviews this agent held a claim during, so it goes behind free members
 	submittedAt       map[string]uint64        // the round of each task's submission awaiting review
 	reviewTook        []uint64                 // rounds from submission to review, for the swarm's last reviews
+	records           map[string]*Record       // each member's track record so far (records.go)
 	repoMu            sync.Mutex               // one git operation on the mirrors at a time
 	resubmits         map[string]*resubmitDue  // this member's code tasks a moved head sent back, while the bridge acts
 	autoSubmits       map[string][]uint64      // the rounds of the bridge's own resubmissions, by task, from the log
@@ -908,7 +909,17 @@ func (b *Bridge) noteEffect(index int64, m proto.Message, eff state.Effect) {
 		}
 		b.released[eff.Task] = true
 	}
+	for _, id := range eff.Drawn {
+		t := b.st.Tasks[id]
+		if t == nil || t.Draw == nil || len(t.Draw.Drawn) == 0 || t.Draw.Drawn[len(t.Draw.Drawn)-1] != me {
+			continue
+		}
+		aside("task.drawn", fmt.Sprintf("you were drawn to review this submission: fetch it with "+
+			"swarm_fetch_submission, check it against the task's criteria and review it with swarm_review. Until "+
+			"round %d only those drawn may review it (the swarm is at round %d)", t.Draw.OpenRound, b.st.Round), t)
+	}
 	b.noteReviewTimeLocked(eff)
+	b.noteRecordLocked(eff)
 	if eff.Author == me || eff.Kind == "clock.tick" {
 		return
 	}
@@ -930,7 +941,11 @@ func (b *Bridge) noteEffect(index int64, m proto.Message, eff state.Effect) {
 		}
 	case "task.submit":
 		if t := b.st.Tasks[eff.Task]; t != nil && t.Creator == me {
-			add("a submission on your task awaits review", t.ID)
+			why := "a submission on your task awaits review"
+			if d := b.drawNoteLocked(t); d != "" {
+				why += " (" + d + ")"
+			}
+			add(why, t.ID)
 		}
 	case "proposal.create":
 		if p := b.st.Proposals[eff.Summary]; p != nil && slices.Contains(p.Electorate, me) {

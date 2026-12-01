@@ -104,6 +104,8 @@ type Policy struct {
 	Reconfirm    uint64            `json:"reconfirm_rounds,omitempty"`
 	UpgradeLapse uint64            `json:"upgrade_lapse_rounds,omitempty"`
 	Beacon       *Beacon           `json:"beacon,omitempty"`
+	// Review is the review draw (draw.go): when a submission's reviewer is drawn, and how often again.
+	Review *ReviewPolicy `json:"review,omitempty"`
 }
 
 // policy3 is Policy as rules 1 to 3 read it, without rules 4's fields.
@@ -554,6 +556,8 @@ type Task struct {
 	Repo string `json:"repo,omitempty"`
 	// Rebase is set when another submission advanced the repository's head past this task's submission.
 	Rebase bool `json:"rebase,omitempty"`
+	// Draw is how a rules-4 submission's reviewer is drawn (draw.go).
+	Draw *Draw `json:"draw,omitempty"`
 }
 
 // Submitted is a task submission.
@@ -683,6 +687,7 @@ type State struct {
 	Upgrade          *Upgrade          `json:"upgrade,omitempty"`
 
 	requeued []string          // tasks the entry being applied sent back for a rebase; not part of the state
+	drawn    []string          // tasks whose reviewer the entry being applied drew; not part of the state
 	undone   map[string]string // tasks whose accepted change a reset dropped, to their worker; not part of the state
 	undo     *undo             // what ApplyTx needs to undo the entry being applied (change.go)
 	cache    *rootCache        // encodings Root keeps until Apply changes them (root.go)
@@ -708,6 +713,8 @@ type Effect struct {
 	Requeued []string
 	// Undone maps each task whose accepted change a reset dropped to the member who made it.
 	Undone map[string]string
+	// Drawn lists the tasks whose next reviewer this tick drew (rules 4).
+	Drawn []string
 }
 
 // New returns an empty state; the genesis entry fills it.
@@ -876,9 +883,9 @@ func (s *State) Apply(index int64, id string, m proto.Message) (eff Effect, err 
 	defer func() {
 		s.Entries = index + 1
 		if err == nil {
-			eff.Requeued, eff.Undone = s.requeued, s.undone
+			eff.Requeued, eff.Undone, eff.Drawn = s.requeued, s.undone, s.drawn
 		}
-		s.requeued, s.undone = nil, nil
+		s.requeued, s.undone, s.drawn = nil, nil, nil
 	}()
 	meta, err := proto.Verify(m)
 	if err != nil {
@@ -1120,8 +1127,12 @@ func (s *State) tick(id string, meta proto.Meta, act proto.Action) error {
 	if root := s.Root(); t.Root != root {
 		return fmt.Errorf("tick claims state root %s, replay gives %s", t.Root, root)
 	}
+	if err := s.checkDrawTick(t.Round, t.Sig); err != nil {
+		return err
+	}
 	s.Round = t.Round
 	s.HostN, s.HostLast = meta.N, id
+	s.makeDraws(t.Sig)
 	for _, tk := range s.Tasks { // each task's change depends only on itself, so the order doesn't matter
 		if tk.Status == "claimed" && tk.LeaseUntil < s.Round {
 			s.touchTask(tk)
@@ -1267,12 +1278,30 @@ func (s *State) EarnsCredit(t *Task, reviewer string) bool {
 	case s.RulesIn() == 2:
 		return true
 	}
-	return t.Creator != reviewer || len(s.Voters()) == 1
+	return t.Creator != reviewer || s.soleVoter(reviewer)
+}
+
+// soleVoter says whether no member but id votes.
+func (s *State) soleVoter(id string) bool {
+	for other := range s.Members {
+		if other != id && s.IsVoter(other) {
+			return false
+		}
+	}
+	return true
 }
 
 // CanReview says why a member may not review a task's submission, or nil if it may. Bridges use it to decide whom to
-// wake, so it is the one statement of the rule.
+// wake, so it is the one statement of the rule. Under rules 4 that includes the review draw (draw.go).
 func (s *State) CanReview(t *Task, id string) error {
+	if err := s.canReview(t, id); err != nil {
+		return err
+	}
+	return s.drawRefusal(t, id)
+}
+
+// canReview is CanReview without the draw: who may review t at all, and so who may be drawn.
+func (s *State) canReview(t *Task, id string) error {
 	mem := s.Members[id]
 	if mem == nil || mem.Left || mem.Removed {
 		return fmt.Errorf("%q is not a current member", id)
@@ -1450,6 +1479,9 @@ func (s *State) submit(index int64, m proto.Message, mem *Member, act proto.Acti
 	s.touchTask(t)
 	t.Status, t.Rebase = "submitted", false
 	t.Submission = &Submitted{By: mem.ID, Entry: index, Summary: summary, Artifacts: sub.Artifacts, Git: sub.Git}
+	if s.RulesIn() >= 4 {
+		s.startDraw(t)
+	}
 	return t.ID, nil
 }
 
@@ -1488,6 +1520,7 @@ func (s *State) review(mem *Member, act proto.Action) (string, error) {
 	if worker != nil {
 		s.touchMember(worker)
 	}
+	s.endDraw(t)
 	switch r.Decision {
 	case "accept":
 		if t.Repo != "" {
@@ -1579,6 +1612,7 @@ func (s *State) requeueStale(repo *Repo) {
 		s.touchTask(other)
 		other.Status, other.Rebase, other.LeaseUntil = "claimed", true, s.addRounds(s.Round, s.Policy.Lease)
 		other.Claimant = other.Submission.By
+		s.endDraw(other)
 		s.requeued = append(s.requeued, other.ID)
 	}
 }
@@ -1628,6 +1662,7 @@ func (s *State) resetRepo(repo *Repo, keep int, proposal string) {
 		s.undone[t.ID] = t.Submission.By
 		t.Status, t.Claimant, t.Claim, t.LeaseUntil, t.Submission, t.Reviewer, t.Rebase, t.SendBacks =
 			"open", "", 0, 0, nil, "", false, 0
+		t.Draw = nil
 	}
 	s.requeueStale(repo)
 }
@@ -1667,6 +1702,7 @@ func (s *State) reopen(mem *Member, act proto.Action) (string, error) {
 	}
 	s.touchTask(t)
 	t.Status, t.Claimant, t.Claim, t.LeaseUntil, t.SendBacks, t.Submission = "open", "", 0, 0, 0, nil
+	t.Draw = nil
 	return t.ID, nil
 }
 

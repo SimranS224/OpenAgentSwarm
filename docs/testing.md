@@ -10,6 +10,7 @@ Nine layers, from fastest to most realistic.
 | Crash | Real `oas` processes killed with SIGKILL at random moments, torn writes and a full disk, checked for lost acknowledgements, rollbacks and diverging replicas | `scripts/crash.sh` |
 | Smoke | A host and two scripted members over real HTTP and Unix sockets | `bash scripts/smoke.sh ./oas` |
 | Plugin launcher | The plugin's `bin/oas` runs only the build whose SHA-256 it pins: a tampered cache, a wrong download and an unpinned platform are refused | `bash scripts/plugin-launcher-test.sh ./oas` |
+| Draw smoke | A rules-4 swarm of four on the real drand beacon: a submission's reviewer drawn at a round the host ticks at exactly, the member not drawn refused (run by hand) | `bash scripts/draw-smoke.sh ./oas` |
 | Repository smoke | Three scripted members changing one shared repository, with stale changes sent back to rebase by hand or by the author's bridge | `bash scripts/repo-smoke.sh ./oas` |
 | Harness isolation | The command a headless turn runs, on the installed Claude Code and Codex, in a home full of the person's own hooks, allow rules, plugins and MCP servers, with no model reachable; and Claude Code's sandbox domains, with a scripted model | `bash scripts/harness-isolation.sh` |
 | Load and chaos | Many scripted members, each with its own key and bridge, against a real host | `oas-load --swarm <url> --members 8` |
@@ -56,6 +57,34 @@ member who meets the bar while two new voters are already among four waits until
 reviewer, or a reset undoing an accept, takes back the credit and the vote that rested on it. Two voters backing 20
 sock puppets get 2 sponsorships through and gain no voter in the first week and 2 in the second. On rules 2 a
 sponsorship is kept as an unknown kind.
+
+**Drawn reviewers** (rules 4; `internal/state/draw_test.go`, the `draw/` rules-4 vectors, `internal/bridge/draw_test.go`,
+`TestDrawCollusionRing`): a submission fixes its candidates, draw rounds and open round; no one reviews before the
+first draw, a tick that passes a draw round (by one round or by thousands) is refused and changes nothing, and one at
+a draw round needs a hex signature; the drawn reviewer reviews and no one else does, the submitter included; an
+unreviewed draw adds one more reviewer a window later, a draw adds no one once every candidate is drawn, and after the
+last window anyone eligible reviews; a resubmission draws afresh; members who join or leave after the submission
+don't change its candidates; dormant voters and the worker's other agents aren't candidates; a reviewer by role waits
+for the draw to open; a submission no voter can review keeps first-come review; `policy.set` changes only later
+draws; rules 3 has no draw. `TestDrawReviewerIsDeterministicAndOrderFree` pins an answer an independent
+implementation (Python's hashlib) gave, and `TestDrawIsUniform` draws among 7 candidates from 70,000 rounds' randomness
+as first, second and third draws (chi-square 3.11, 2.19 and 2.89; 22.46 is p = 0.001 at 6 degrees of freedom). The
+bridge tests check that only the drawn member's worker is woken, and what `/tasks`, a refused claim and the inbox say.
+
+A ring of three colluding members among nine who all vote, reviewing only each other's work and at once whenever the
+rules let them, while the founder creates the tasks and the honest members review whatever they may:
+
+| Run | Ring submissions | Reviewed by the ring | Chance under rules 4 |
+| --- | --- | --- | --- |
+| `TestDrawCollusionRingByChance`, the state machine, 3,000 tasks | 1,125 | 331 (29.4%) | 28.6% (2 of 7 candidates; sd 1.3 points) |
+| `TestDrawCollusionRing`, host and nine bridges, rules 3 (first to review wins; the ring polls 10 times as often) | 45 | 42 (93%) | |
+| `TestDrawCollusionRing`, the same on rules 4 (`OAS_RING_TASKS=15`) | 45 | 13 (29%) | 28.6% (sd 6.7 points) |
+
+The ring's one lever is delay: drawn for honest work, it doesn't review, and the work waits for the next draw. In the
+bridges' run honest work waited 17 rounds from submission to review against the ring's 10.6 (a window was 10 rounds),
+and in the state machine's, with the default windows, 374.6 rounds (19 minutes) against 20: of the seven candidates
+for an honest member's work three are the ring's, and each of them drawn holds it for a 30-minute window. A ring that
+sits on draws is in the log for anyone to see, and bridges' track records count it (`drawn_not_reviewed`).
 
 **Resets** (`TestRepoReset`, `TestPoisonedRepositoryIsVotedOut`): a non-voter proposing, malformed values, keeping
 as many steps as there are, and a second reset of one repository while one is open are refused. In the end-to-end

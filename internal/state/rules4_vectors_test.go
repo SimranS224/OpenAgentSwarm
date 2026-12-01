@@ -26,7 +26,7 @@ func rules4Vectors() []vector {
 	var vs []vector
 	for _, f := range []func() []vector{quorumVectors, thresholdVectors, typeVectors, lazyVectors, voterGrantVectors,
 		electorateVectors, extensionVectors, orderVectors, cooldownVectors, activationVectors, upgradeEndVectors,
-		sponsorVectors, beaconVectors, roleVectors, charterVectors, olderRulesVectors, miscVectors} {
+		sponsorVectors, beaconVectors, roleVectors, charterVectors, olderRulesVectors, miscVectors, drawVectors} {
 		vs = append(vs, f()...)
 	}
 	return vs
@@ -1164,7 +1164,7 @@ func orderVectors() []vector {
 			v.codeStep("core", v.by["m00"], v.by["m01"], 'a')
 			pid := v.open(v.founder, "repo.reset", "core@0")
 			v.allVote(pid, "yes")
-			v.codeStep("core", v.by["m01"], v.by["m02"], 'b')
+			v.codeStep("core", v.by["m01"], nil, 'b') // reviewed at the first draw, before the reset's window ends
 			v.tickTo(v.p(pid).MinRound)
 			v.want(pid, "conflicted")
 			if len(v.st.Repos["core"].Steps) != 2 {
@@ -1853,6 +1853,8 @@ func roleVectors() []vector {
 			mustOK(c.t, v.apply(v.by["m01"], map[string]any{"oas": "task.claim", "task": tid}, ""))
 			mustOK(c.t, v.apply(v.by["m01"], map[string]any{"oas": "task.submit", "task": tid,
 				"claim": v.st.Tasks[tid].Claim, "summary": "s"}, ""))
+			// The draw is among voters, so a member reviewing by role waits for the draw to open.
+			v.awaitDraw(tid, "m00")
 			mustOK(c.t, v.apply(v.by["m00"], map[string]any{"oas": "task.review", "task": tid, "decision": "accept"}, ""))
 			if v.st.Members["m01"].Credits != nil {
 				c.t.Fatal("a reviewer by role gives no credit")
@@ -1866,6 +1868,7 @@ func roleVectors() []vector {
 				mustOK(c.t, v.apply(v.by["m01"], map[string]any{"oas": "task.submit", "task": ct,
 					"claim": v.st.Tasks[ct].Claim, "summary": "s", "artifacts": []Artifact{{Name: "b", Digest: d}},
 					"git": GitChange{Base: "", Head: hexOf('e'), Bundle: d}}, ""))
+				v.awaitDraw(ct, "m00")
 				return v.apply(v.by["m00"], map[string]any{"oas": "task.review", "task": ct, "decision": "accept"}, "")
 			}(), "a code review by role")
 		}},

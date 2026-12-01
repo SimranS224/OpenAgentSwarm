@@ -33,7 +33,8 @@ func profiles() []profile {
 			return Policy{Listed: true, Windows: ws, Tenure: DefaultTenure / 600, Dormancy: DefaultDormancy / 600,
 				SponsorEvery: DefaultSponsorEvery / 600, GoalCooldown: DefaultGoalCooldown / 600,
 				Extension: DefaultExtension / 600, Reconfirm: DefaultReconfirm / 600,
-				UpgradeLapse: DefaultUpgradeLapse / 600}
+				UpgradeLapse: DefaultUpgradeLapse / 600,
+				Review:       &ReviewPolicy{Delay: 1, Window: DefaultReviewWindow / 600}} // a minute's delay is a round
 		}},
 	}
 }
@@ -122,11 +123,15 @@ func (v *vw) joinUnder(id string, of *actor) *actor {
 
 func (v *vw) tickBy(d uint64) {
 	v.t.Helper()
-	mustOK(v.t, v.tick(v.st.Round+d))
+	v.tickTo(v.st.Round + d)
 }
 
+// tickTo moves the clock to round r, ticking on the way at each round a review is drawn at, as the host does.
 func (v *vw) tickTo(r uint64) {
 	v.t.Helper()
+	for next, task := v.st.NextDraw(); task != "" && next < r; next, task = v.st.NextDraw() {
+		mustOK(v.t, v.tick(next))
+	}
 	mustOK(v.t, v.tick(max(r, v.st.Round)))
 }
 
@@ -290,7 +295,7 @@ func (v *vw) earnAccepts(member *actor) {
 }
 
 // codeStep gives a repository one accepted step: the founder creates a code task, worker submits a change on the
-// head, reviewer accepts it.
+// head, reviewer accepts it; a nil reviewer is the first the review draw picks.
 func (v *vw) codeStep(repo string, worker, reviewer *actor, c byte) {
 	v.t.Helper()
 	mustOK(v.t, v.apply(v.founder, map[string]any{"oas": "task.create", "title": "code", "repo": repo}, ""))
@@ -300,6 +305,12 @@ func (v *vw) codeStep(repo string, worker, reviewer *actor, c byte) {
 	mustOK(v.t, v.apply(worker, map[string]any{"oas": "task.submit", "task": tid, "claim": v.st.Tasks[tid].Claim,
 		"summary": "s", "artifacts": []Artifact{{Name: "b", Digest: digest}},
 		"git": GitChange{Base: v.st.Repos[repo].Head, Head: hexOf(c), Bundle: digest}}, ""))
+	if reviewer == nil {
+		r, _ := v.drawOf(tid).Pending()
+		v.tickTo(r)
+		reviewer = v.by[v.drawOf(tid).Drawn[0]]
+	}
+	v.awaitDraw(tid, reviewer.id)
 	mustOK(v.t, v.apply(reviewer, map[string]any{"oas": "task.review", "task": tid, "decision": "accept"}, ""))
 }
 

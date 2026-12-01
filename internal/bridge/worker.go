@@ -126,6 +126,14 @@ func ReviewRank(st *state.State, t *state.Task, me string) int {
 // members with a claimed task. Call with b.mu held.
 func (b *Bridge) reviewPlaceLocked(t *state.Task, key string, busy map[string]bool) int {
 	me := b.cfg.Agent
+	if drawnLocked(b.st, t) {
+		// Under rules 4 the rules drew this review's reviewers: each drawn member is first in line, and no one else
+		// is in it until the draw opens to everyone.
+		if slices.Contains(t.Draw.Drawn, me) {
+			return 0
+		}
+		return 1
+	}
 	if busy[me] {
 		if b.reviewSkipped == nil {
 			b.reviewSkipped = map[string]bool{}
@@ -168,6 +176,11 @@ func (b *Bridge) noteReviewTimeLocked(eff state.Effect) {
 			b.reviewTook = slices.Delete(b.reviewTook, 0, n-ReviewSamples)
 		}
 	}
+}
+
+// drawnLocked says whether t's submission is reviewed by members the rules drew (rules 4), not by the first in line.
+func drawnLocked(st *state.State, t *state.Task) bool {
+	return t.Draw != nil && t.Status == "submitted" && st.Round < t.Draw.OpenRound
 }
 
 // reviewStaggerLocked is how long each next reviewer in line waits behind the one before it. Call with b.mu held.
@@ -491,6 +504,9 @@ func (b *Bridge) actionable() (ok bool, why string, offer string) {
 		}
 	}
 	if review != "" {
+		if t := b.st.Tasks[review]; drawnLocked(b.st, t) {
+			return true, "review " + review + " (you were drawn to review it)", ""
+		}
 		return true, "review " + review, ""
 	}
 	for _, p := range b.st.Proposals {

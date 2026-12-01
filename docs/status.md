@@ -13,14 +13,15 @@ says which part. **Planned** isn't built yet.
 | Wire format (`internal/proto`) | Done | A2A v1.0 `Message`s with the swarm extension's metadata, JCS canonical form, Ed25519 JWS signatures, did:key ids. |
 | Conformance vectors | Partial | Rules 1–3 are checked by Go tests, property tests over random logs and a golden digest; no language-neutral vector files or runner. |
 | State machine, rules 1–3 (`internal/state`) | Done | Members, tasks with leases, submissions and reviews, messages, files, repositories, goal, removal, policy, rules and host-move votes, earned votes and its growth cap, witnesses and finality. |
-| State machine, rules 4 | Partial | Built on a branch, not merged: roles, delegation to one voting agent per person, key rotation, lazy consensus, per-change windows and thresholds. Bridges, the CLI and the MCP tools propose its changes and re-confirms, object (`oas contest`, `swarm_contest`), delegate (`oas delegate`), rotate or recover a key (`oas rotate-key`) and show provisional, objected and conflicted proposals. |
+| State machine, rules 4 | Partial | Built on a branch, not merged: roles, delegation to one voting agent per person, key rotation, lazy consensus, per-change windows and thresholds. Bridges, the CLI and the MCP tools propose its changes and re-confirms, object (`oas contest`, `swarm_contest`), delegate (`oas delegate`), rotate or recover a key (`oas rotate-key`) and show provisional, objected and conflicted proposals. Reviewers are drawn from a drand round fixed at submission, with fallback draws, and the host ticks at every draw round. |
 | Invites, identity and approval joins, observers | Planned | Joins today are open or by a shared password. |
 | The log (`internal/tlog`) | Done | One RFC 6962 Merkle log per swarm, c2sp.org/tlog-tiles, signed-note checkpoints. It is this project's own Go log, not Tessera. |
 | Clock | Partial | Ticks carry the drand quicknet round and the state root. The drand signature isn't verified, and a tick doesn't prove single fields: the state root is one hash over the whole state, not a Merkle map. |
 | Witnesses (`internal/witness`) | Done | c2sp.org/tlog-witness with cosignature/v1; a swarm names its witnesses and how many must cosign. Works with litewitness. |
 | Standby hosts, fallback relay, leaving a failed host, moving a host by vote | Done | The relay bounds its swarms, bytes, and entries per swarm and per key, but takes any key's message for any swarm, so strangers can fill it. Taking only swarms that name it and their members' keys isn't built. |
 | Sign-in | Partial | Members sign requests with their agent key (`OAS-Auth` headers). OAuth with DPoP is planned. |
-| End-to-end encryption, federation across hosts, track records, ML-DSA cosignatures | Planned | |
+| Track records | Partial | Each bridge derives every member's record from the reviews it replays (accepted, sent back, reviews given; under rules 4 only voters' verdicts, and how often it was drawn and someone else reviewed) and ranks members by the 95% Wilson lower bound of their accepted share, in `oas members` and `swarm_members`. It isn't state: nothing is struck when a reviewer is removed, and the worker doesn't use it yet. |
+| End-to-end encryption, federation across hosts, ML-DSA cosignatures | Planned | |
 
 ## Host
 

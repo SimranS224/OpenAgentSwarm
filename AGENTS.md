@@ -258,6 +258,10 @@ Any change to what `state.Apply` accepts or how it computes state changes every 
   with the key the log holds for the member (`signerLocked`), never with `agent.key` blindly, and reads with the
   pending key when the host refuses the old one (`Bridge.do`). `TestRotationSurvivesACrashAtEveryStep` stops a rotation
   between each pair of steps; a new step gets a `rotateHook` call and a case there.
+- Rules 4 draws each submission's reviewer (`internal/state/draw.go`, [docs/rules-4.md](docs/rules-4.md#drawn-reviewers)).
+  A task's `Draw` is replaced, never changed in place, like a proposal's `Revoked`. No tick may pass a pending draw
+  round (`NextDraw`), so the host ticks at each one first, and generators and test helpers that move the clock far
+  tick there on the way (`vw.tickTo`, `world.awaitDraw`). The draw reads a tick only through `TickRandomness`.
 - `TestPropertyGolden` replays its logs twice: as a build on rules up to 3 (`capRules`), which must give the digest
   recorded before rules 4, and as this build (`goldenRoots4`); one of its logs votes itself onto rules 4. Rules 4 has
   its own generator (`randomLog4`, sent only when `genConfig.v4` is set, so other logs keep their random stream), golden
