@@ -433,6 +433,9 @@ func TestCheckpointPastTheReplicaIsChecked(t *testing.T) {
 	post := func(kind string) {
 		mu.Lock()
 		defer mu.Unlock()
+		if ctx.Err() != nil {
+			return // the test is over and the bridge, still following until its cleanup, asked once more
+		}
 		n++
 		m, _ := proto.NewMessage(id, map[string]any{"oas": kind, "harness": "none"}, "one more entry")
 		if err := proto.Sign(&m, proto.Meta{Swarm: id, Author: "poster", N: n, Prev: prev}, poster); err != nil {
@@ -440,7 +443,9 @@ func TestCheckpointPastTheReplicaIsChecked(t *testing.T) {
 			return
 		}
 		if _, err := bridge.SendMessage(ctx, http.DefaultClient, url, m); err != nil {
-			t.Error(err)
+			if ctx.Err() == nil {
+				t.Error(err)
+			}
 			return
 		}
 		prev, _, _ = proto.ID(m)
