@@ -32,7 +32,7 @@ export default async function IntegrityPage({ params }: Props) {
           <dd>{plural(i.entries, "entry", "entries")}, each signed by its author</dd>
           <dt>Checkpoint</dt>
           <dd>
-            {i.checkpoint ? `${i.checkpoint}` : "none yet"}
+            {i.checkpoint ? i.checkpoint.toLocaleString("en-US") : "none yet"}
             {i.signers?.length ? ` · signed by ${i.signers.join(", ")}` : ""}
           </dd>
           <dt>Standbys</dt>
@@ -47,8 +47,8 @@ export default async function IntegrityPage({ params }: Props) {
                       : s.error
                         ? <span title={clip(s.error, 400)}>{clip(standbyProblem(s.error).text, 60)}</span>
                         : s.behind
-                          ? `${s.behind} behind`
-                          : `holds all ${s.cosigned}`}
+                          ? `${s.behind.toLocaleString("en-US")} behind`
+                          : `holds all ${s.cosigned.toLocaleString("en-US")}`}
                     {checked(s.checked) && <span className="faint"> · checked {ago(s.checked)}</span>}
                   </div>
                 ))}
