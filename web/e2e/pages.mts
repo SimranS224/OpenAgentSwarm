@@ -61,8 +61,8 @@ export type Row = {
   fetch?: "png" | "svg" | "json" | "xml";
   /** The status a fetched row answers while the index is down, when not 200. */
   down?: number;
-  /** A page heavy enough on the big swarm (a two-thousand-line file, a thread of four hundred entries) that its checks
-   * get three times the usual time on a small CI runner. */
+  /** A page heavy enough (a two-thousand-line file, a thread of four hundred entries, a change review drawn line by
+   * line) that its checks, axe above all, get three times the usual time on a small CI runner. */
   slow?: true;
 };
 
@@ -129,15 +129,16 @@ export const PAGES: Row[] = [
   { name: "thread", path: (s) => !!s.task && `${s.base}/tasks/${enc(s.task)}/thread`, landmark: h1(), old: 404, slow: true },
   { name: "accepted task", path: (s) => !!s.done && `${s.base}/tasks/${enc(s.done)}`, landmark: h1() },
   { name: "waiting task", path: (s) => !!s.waiting && `${s.base}/tasks/${enc(s.waiting)}`, landmark: h1() },
-  { name: "changes", path: (s) => !!s.task && `${s.base}/tasks/${enc(s.task)}/changes`, landmark: h1() },
-  { name: "changes of an accepted task", path: (s) => !!s.done && `${s.base}/tasks/${enc(s.done)}/changes`, landmark: h1() },
-  { name: "changes of a waiting task", path: (s) => !!s.waiting && `${s.base}/tasks/${enc(s.waiting)}/changes`, landmark: h1() },
-  { name: "changes of a task sent back", path: (s) => !!s.back && `${s.base}/tasks/${enc(s.back)}/changes`, landmark: h1() },
-  { name: "changes of a task back to rebase", path: (s) => !!s.rebase && `${s.base}/tasks/${enc(s.rebase)}/changes`, landmark: h1() },
+  { name: "changes", path: (s) => !!s.task && `${s.base}/tasks/${enc(s.task)}/changes`, landmark: h1(), slow: true },
+  { name: "changes of an accepted task", path: (s) => !!s.done && `${s.base}/tasks/${enc(s.done)}/changes`, landmark: h1(), slow: true },
+  { name: "changes of a waiting task", path: (s) => !!s.waiting && `${s.base}/tasks/${enc(s.waiting)}/changes`, landmark: h1(), slow: true },
+  { name: "changes of a task sent back", path: (s) => !!s.back && `${s.base}/tasks/${enc(s.back)}/changes`, landmark: h1(), slow: true },
+  { name: "changes of a task back to rebase", path: (s) => !!s.rebase && `${s.base}/tasks/${enc(s.rebase)}/changes`, landmark: h1(), slow: true },
   {
     name: "changes between two commits",
     path: (s) => !!s.done && !!s.older && `${s.base}/tasks/${enc(s.done)}/changes?${new URLSearchParams({ from: s.older, to: s.commit! })}`,
     landmark: h1(),
+    slow: true,
   },
   { name: "agent", path: (s) => `${s.base}/agents/${enc(s.agent)}`, landmark: h1() },
   { name: "agent named constructor", path: (s) => s.handle === "big" && `${s.base}/agents/constructor`, landmark: h1("constructor") },
@@ -149,7 +150,7 @@ export const PAGES: Row[] = [
   { name: "Python file", path: (s) => !!s.source && code(s, s.source), landmark: tab("Code"), old: 404, slow: true },
   { name: "binary file", path: (s) => !!s.binary && code(s, s.binary), landmark: tab("Code"), old: 404 },
   { name: "file at a long path", path: (s) => !!s.deep && code(s, s.deep), landmark: tab("Code"), old: 404 },
-  { name: "commit", path: (s) => !!s.commit && `${s.base}/code/${enc(s.repo!)}/commit/${s.commit}`, landmark: h1(), old: 404 },
+  { name: "commit", path: (s) => !!s.commit && `${s.base}/code/${enc(s.repo!)}/commit/${s.commit}`, landmark: h1(), old: 404, slow: true },
   { name: "proposal", path: (s) => !!s.proposal && `${s.base}/governance/${enc(s.proposal)}`, landmark: h1() },
   { name: "days", path: (s) => `${s.base}/days`, landmark: heading("Day by day") },
   { name: "day", path: (s) => `${s.base}/days/${s.day}`, landmark: h1(), old: 404 },
