@@ -91,3 +91,27 @@ func TestPrefetchedTicksReplayTheSame(t *testing.T) {
 	t.Logf("%d ticks replayed in %s, %s with the prefetch on %d cores", n, plain.Round(time.Millisecond),
 		fetched.Round(time.Millisecond), runtime.GOMAXPROCS(0))
 }
+
+// TestLagChecksNeedTheChainsBeacon checks that ticks waiting to be measured against drand don't pile up when the drand
+// this bridge reads isn't the swarm's beacon (after a beacon.switch, say): no reading could ever measure them, and
+// each would keep the bridge asking drand every pass of its relay loop.
+func TestLagChecksNeedTheChainsBeacon(t *testing.T) {
+	other := beacon.NewSigner([]byte("another chain"))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `{"round":1300,"randomness":"00","signature":"%s"}`, hex.EncodeToString(other.Sign(1300)))
+	}))
+	defer srv.Close()
+	st := state.New()
+	st.Rules, st.Round = 4, 1000
+	st.Policy.Beacon = &state.Beacon{ChainHash: strings.Repeat("ab", 32),
+		PublicKey: beacon.NewSigner([]byte("bridge tests")).PublicKeyHex(), Period: 3, Scheme: beacon.Scheme}
+	b := &Bridge{st: st, cfg: Config{Agent: "alice", DrandURL: srv.URL}}
+	for i := int64(0); i < 3; i++ {
+		b.lagChecks = append(b.lagChecks, lagCheck{index: i, round: 1000, at: time.Now(), tasks: []string{"t-1"}})
+		b.drand = nil
+		b.pollDrand(context.Background())
+	}
+	if len(b.lagChecks) != 0 || len(b.alarms) != 0 {
+		t.Fatalf("%d checks still wait, alarms %v", len(b.lagChecks), b.alarms)
+	}
+}

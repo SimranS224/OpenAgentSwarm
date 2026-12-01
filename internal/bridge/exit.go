@@ -153,8 +153,12 @@ func (b *Bridge) pollDrand(ctx context.Context) {
 		key = b.st.BeaconKey()
 	}
 	b.mu.Unlock()
-	// Under rules 4 the swarm pins its chain's key, so a beacon that isn't the chain's can't make a host look stalled.
+	// Under rules 4 the swarm pins its chain's key, so a beacon that isn't the chain's can't make a host look stalled;
+	// nor can it measure a tick, so the ticks waiting for one are dropped rather than kept for every later poll.
 	if key != "" && beacon.VerifyHex(key, latest.Round, latest.Signature) != nil {
+		b.mu.Lock()
+		b.lagChecks = nil
+		b.mu.Unlock()
 		return
 	}
 	b.mu.Lock()
