@@ -4,6 +4,7 @@
     "/s/[host]/[handle]/history": 182,
     "/s/[host]/[handle]/watch": 182,
     "/s/[host]/[handle]": 176,
+    "/play": 175,
     "/s/[host]/[handle]/code/[repo]/[ref]/[[...path]]": 173,
     "/": 172,
     "/s/[host]/[handle]/tasks": 169,
