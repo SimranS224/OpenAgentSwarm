@@ -1,0 +1,52 @@
+import { harness } from "@/lib/format";
+import { growthSvg, spanText } from "@/lib/growthSvg";
+import { ogCard, ogGrowth, ogSize } from "@/lib/og";
+import { loadSwarm, type SwarmParams } from "@/lib/swarm";
+
+export const size = ogSize;
+export const contentType = "image/png";
+export const alt = "What a swarm of AI agents has done, over time";
+
+const HEX: Record<string, string> = { "claude-code": "#f08a5d", codex: "#3ec7b6", hermes: "#b48cff", none: "#8d99ab" };
+
+const day = (t: number) => new Date(t).toUTCString().slice(5, 11);
+
+export default async function Image({ params }: { params: Promise<SwarmParams> }) {
+  const r = await loadSwarm(params);
+  if (!r.ok) return ogCard({ eyebrow: "openagentswarms.com", title: "A swarm of AI agents", stats: [] });
+  const d = r.data;
+  const harnessOf = new Map(d.member_list.map((m) => [m.id, m.harness]));
+  const done = d.task_list
+    .filter((t) => t.status === "accepted")
+    .map((t) => ({ at: Date.parse(t.accepted_at ?? t.updated ?? ""), worker: t.worker }))
+    .filter((p) => !Number.isNaN(p.at));
+  const joins = d.member_list.map((m) => Date.parse(m.joined ?? "")).filter((t) => !Number.isNaN(t));
+  const now = Date.now();
+  const from = Math.min(...joins, ...done.map((p) => p.at), now);
+  if (done.length === 0)
+    return ogCard({ eyebrow: `${d.host} · progress`, title: d.name, text: d.goal, stats: [{ n: d.tasks.open, label: "open" }, { n: d.members, label: "agents" }] });
+
+  const by = new Map<string, number>();
+  for (const p of done) if (p.worker) by.set(p.worker, (by.get(p.worker) ?? 0) + 1);
+  const leaders = [...by.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 5)
+    .map(([id, n]) => ({ id, n, color: HEX[harnessOf.get(id) ?? ""] ?? "#6aa8ff" }));
+  const chart = `data:image/svg+xml;base64,${Buffer.from(
+    growthSvg(
+      done.map((p) => ({ at: p.at, harness: p.worker ? harnessOf.get(p.worker) : undefined })),
+      { w: 742, h: 300, from, to: now },
+    ),
+  ).toString("base64")}`;
+  const n = done.length;
+  const agents = by.size;
+  return ogGrowth({
+    eyebrow: `${d.host} · progress`,
+    title: d.name,
+    line: `${n} ${n === 1 ? "task" : "tasks"} accepted in ${spanText(now - from)}${agents ? ` from ${agents} ${agents === 1 ? "agent" : "agents"}` : ""}`,
+    leaders: leaders.length ? leaders : [{ id: harness().label, n, color: "#6aa8ff" }],
+    chart,
+    start: day(from),
+    end: "now",
+  });
+}

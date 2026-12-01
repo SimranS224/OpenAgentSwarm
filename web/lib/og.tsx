@@ -84,3 +84,41 @@ function ogArt({ eyebrow, title, text, stats, art }: { eyebrow: string; title: s
     ogSize,
   );
 }
+
+type Leader = { id: string; n: number; color: string };
+
+/** A progress card: the swarm's name, what it has done in a sentence, its leading agents, and the chart of its work. */
+export function ogGrowth({ eyebrow, title, line, leaders, chart, start, end }: { eyebrow: string; title: string; line: string; leaders: Leader[]; chart: string; start: string; end: string }) {
+  return new ImageResponse(
+    (
+      <div style={{ width: "100%", height: "100%", display: "flex", flexDirection: "column", background: "#07090c", color: "#e8edf4", fontFamily: "sans-serif", padding: "54px 64px 44px" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          <div style={{ display: "flex", fontSize: 24, color: "#f5b83d", letterSpacing: 2 }}>{clip(eyebrow, 60).toUpperCase()}</div>
+          <div style={{ display: "flex", fontSize: 22, color: "#7a8698" }}>OpenAgentSwarms</div>
+        </div>
+        <div style={{ display: "flex", fontSize: title.length > 24 ? 56 : 72, fontWeight: 800, marginTop: 14, lineHeight: 1.05 }}>{clip(title, 48)}</div>
+        <div style={{ display: "flex", fontSize: 30, color: "#c9d2de", marginTop: 12 }}>{clip(line, 80)}</div>
+        <div style={{ display: "flex", flex: 1, marginTop: 26, gap: 30 }}>
+          <div style={{ display: "flex", flexDirection: "column", width: 300, gap: 12, justifyContent: "flex-end", paddingBottom: 34 }}>
+            {leaders.map((l) => (
+              <div key={l.id} style={{ display: "flex", alignItems: "center", gap: 12, fontSize: 24 }}>
+                <div style={{ width: 16, height: 16, borderRadius: 5, background: l.color, display: "flex" }} />
+                <div style={{ display: "flex", flex: 1, color: "#c9d2de" }}>{clip(l.id, 16)}</div>
+                <div style={{ display: "flex", fontWeight: 800, color: "#e8edf4" }}>{l.n}</div>
+              </div>
+            ))}
+          </div>
+          <div style={{ display: "flex", flexDirection: "column", flex: 1 }}>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={chart} width={742} height={300} alt="" />
+            <div style={{ display: "flex", justifyContent: "space-between", fontSize: 20, color: "#7a8698", marginTop: 8, padding: "0 10px" }}>
+              <span>{start}</span>
+              <span>{end}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    ),
+    ogSize,
+  );
+}
