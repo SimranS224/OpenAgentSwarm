@@ -137,6 +137,7 @@ func TestBridgeOnOlderRulesKeepsChecking(t *testing.T) {
 		t.Fatalf("status says %q, want it to start %q", msg, want)
 	}
 	at := frozen["state_checked_to"].(int64)
+	waitFor(t, "the founder's bridge to follow the move", func() bool { return fb.State().RulesIn() == newer })
 	if st := fb.State(); st.RulesIn() != newer || fb.Status()["frozen"] != nil {
 		t.Fatalf("the founder's bridge applies rules %d and should follow the move to %d", st.RulesIn(), newer)
 	}
