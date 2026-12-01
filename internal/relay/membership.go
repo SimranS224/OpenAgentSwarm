@@ -159,7 +159,7 @@ func trustFromGenesis(swarm string, g proto.Message) (*trust, error) {
 	if err != nil {
 		return nil, err
 	}
-	t.Witnesses, t.Quorum = t.genesisRule(canonical)
+	t.Witnesses, t.Quorum = genesisRule(canonical)
 	return t, nil
 }
 
@@ -180,7 +180,8 @@ func readGenesis(canonical []byte) (*trust, error) {
 	return &trust{Genesis: canonical, rules: g.Rules, hostKey: g.HostKey, members: map[string]seenKey{}}, nil
 }
 
-func (t *trust) genesisRule(canonical []byte) ([]string, int) {
+// genesisRule is the witness rule a genesis names: its witnesses' keys and quorum.
+func genesisRule(canonical []byte) ([]string, int) {
 	var m proto.Message
 	json.Unmarshal(canonical, &m)
 	act, _ := m.Action()
@@ -208,11 +209,10 @@ func (r *Relay) check(t trust, cached *seenKey, swarm string, meta proto.Meta, p
 		}
 		// A swarm that moved onto rules 4 by vote: a proof that verifies switches it to proofs for good, and one that
 		// doesn't is ignored, as the swarm takes posts without one.
-		v, err := r.verifyProof(t, swarm, meta, p)
-		if err != nil {
-			return nil, nil
+		if v, err := r.verifyProof(t, swarm, meta, p); err == nil {
+			return v, nil
 		}
-		return v, nil
+		return nil, nil
 	}
 	if t.rules < 4 && !t.Mapped && p == nil {
 		return nil, fmt.Errorf("%w: this relay takes posts only from members who prove membership against a "+
