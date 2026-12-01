@@ -115,14 +115,14 @@ The host signs checkpoints as C2SP signed notes:
 ```
 
 The body is the origin (`<host name>/s/<swarm id>/<tenure>`), the log size, and the base64 root hash, as
-[c2sp.org/tlog-checkpoint](https://c2sp.org/tlog-checkpoint) lays them out. Under rules 4 one extension line follows
-the root hash, `oas-state <state root>`: the `smt-sha256:` root of the state map after the checkpoint's `size` entries
-(see [The state map](#the-state-map-rules-4)), where a tick's root is the state right before the tick. A checkpoint
-of a state on rules 1 to 3 has no extension line, byte for byte as before, and readers ignore extension lines they
-don't know. The host's signature and each witness's cosignature cover the whole body, the line included. The host's line is an Ed25519 note
-signature, `— <key name> base64(4-byte key ID ‖ 64-byte Ed25519 signature)`, and its verifier key (`vkey`) has the
-signed-note form `<name>+<key ID hex>+<base64(0x01 ‖ public key)>`; its key is the same Ed25519 key as the host's
-`did:key`. Each witness adds a [c2sp.org/tlog-cosignature](https://c2sp.org/tlog-cosignature) line (see Witness
+[c2sp.org/tlog-checkpoint](https://c2sp.org/tlog-checkpoint) lays them out. Under rules 4 one extension line follows the
+root hash, `oas-state <state root>`: the `smt-sha256:` root of the state map after the checkpoint's `size` entries (see
+[The state map](#the-state-map-rules-4)), where a tick's root is the state right before the tick. A checkpoint of a
+state on rules 1 to 3 has no extension line, byte for byte as before, and readers ignore extension lines they don't
+know. The host's signature and each witness's cosignature cover the whole body, the line included. The host's line is an
+Ed25519 note signature, `— <key name> base64(4-byte key ID ‖ 64-byte Ed25519 signature)`, and its verifier key (`vkey`)
+has the signed-note form `<name>+<key ID hex>+<base64(0x01 ‖ public key)>`; its key is the same Ed25519 key as the
+host's `did:key`. Each witness adds a [c2sp.org/tlog-cosignature](https://c2sp.org/tlog-cosignature) line (see Witness
 API).
 
 Tiles follow the C2SP tlog-tiles layout with tile height 8: hash tiles at `tile/<L>/<N>[.p/<W>]` and entry bundles
@@ -860,9 +860,9 @@ replica's own latest (whose root its replay checked), and a final checkpoint the
 With `size=<n>` the host proves the leaf against the state after the log's first `n` entries instead, the root its
 checkpoint of that size names: `{"key", "found", "value", "root", "size", "proof", "checkpoint"}`, with the checkpoint
 as cosigned so far. A host keeps the maps of its latest 8 signed checkpoints; a reader checks the proof against `root`
-and that the checkpoint verifies, has size `n` and names `root` in its `oas-state` line. A bridge's socket answers
-`GET /state?key=&size=` from its replica, at its own size or at the latest sizes it applied past the host's newest
-checkpoint (up to 256 of them).
+and that the checkpoint verifies, has size `n` and names `root` in its `oas-state` line. A bridge's socket answers `GET
+/state?key=&size=` from its replica, at its own size or at the latest sizes it applied past the host's newest checkpoint
+(up to 256 of them).
 
 **Snapshots.** `GET /s/{h}/snapshot?tick=<index>` streams the state map as the tick at `index` committed to it
 (`application/x-ndjson`): a header line `{"tick": {"index", "id", "round"}, "root", "leaves"}`, then `leaves` lines
@@ -1252,7 +1252,8 @@ log alone: it never asks the host, which may be the one censoring. The post carr
 
 `base` and `host`, which let the relay follow the swarm to a new host (below), come only from a bridge whose swarm
 changed host, and `moving` only with a notice of the next tenure (`host.failure` or `host.move`): the `moving` leaf of
-the state at the notice's base, absent or present, proved against the state root its base note names. The relay checks, in order:
+the state at the notice's base, absent or present, proved against the state root its base note names. The relay checks,
+in order:
 
 1. The checkpoint's origin is `<name>/s/<swarm id>/<tenure>`, and is the origin of the first proof the relay verified
    for the swarm once there is one (since a change of host, the new host's); the host signed it, under the note key
@@ -1313,15 +1314,14 @@ tenure for bridges (see Leaving a failed host): the first `host.failure` or `hos
 after the one it follows, that it can check when the notice arrives. It checks the notice as a bridge does, from what it
 holds: the author was admitted as a member (a `host.move`, as the standby its statement names, under that standby's
 key); the base note is a final checkpoint of the log the relay follows (its host's key, the pinned origin, the witness
-quorum) of the statement's size and root, past the current tenure's base; the target is a standby named by the policy
-of the newest tick the relay verified, counting the notice's own proof; and the state at the base, read from the
-post's `moving` leaf against the `oas-state` root the base note names, moves to the target for a `host.move` (its move
-took effect by the base) and to no other standby for a `host.failure` (the rules log no exit but to a passed move's
-standby). A base note that names no state root, as a host on an older release signs, decides nothing. It
-writes the decision (the tenure, the target, the base's size and root, and the notice's id) to the swarm's trust file
-before the notice's entry, and a restart that finds the notice missing from the mailbox drops it, since no bridge saw
-it. A notice it can't check decides nothing; one for a tenure already decided is kept like any message and decides
-nothing either.
+quorum) of the statement's size and root, past the current tenure's base; the target is a standby named by the policy of
+the newest tick the relay verified, counting the notice's own proof; and the state at the base, read from the post's
+`moving` leaf against the `oas-state` root the base note names, moves to the target for a `host.move` (its move took
+effect by the base) and to no other standby for a `host.failure` (the rules log no exit but to a passed move's standby).
+A base note that names no state root, as a host on an older release signs, decides nothing. It writes the decision (the
+tenure, the target, the base's size and root, and the notice's id) to the swarm's trust file before the notice's entry,
+and a restart that finds the notice missing from the mailbox drops it, since no bridge saw it. A notice it can't check
+decides nothing; one for a tenure already decided is kept like any message and decides nothing either.
 
 Until a proof shows the target's log, the relay takes the current host's proofs as before, so a notice the swarm never
 acts on (the host recovers, or too few sign) costs no member the relay. A proof shows the target's log when its
