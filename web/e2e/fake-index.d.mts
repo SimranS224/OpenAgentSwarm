@@ -4,6 +4,9 @@ export const HOST: string;
 export const XSS: string[];
 /** A newcomer of one swarm that joins a moment after it is first asked for. */
 export const ARRIVAL: { swarm: string; id: string; afterMs: number; idleMs: number };
+/** A task of one swarm resubmitted onto a change that landed in the tick it was logged, its times in minutes after the
+ * swarm started. */
+export const RESUBMITTED: { swarm: string; title: string; landed: number; resubmitted: number; accepted: number };
 
 /** A swarm as the fake builds it; `gone` holds the members who joined and left, whom the member list no longer has,
  * and `rebased` the claimed tasks whose last submission went back to rebase. */

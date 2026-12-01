@@ -134,12 +134,13 @@ export function reportURL(what: string) {
   return `${REPO}/issues/new?labels=report&title=${title}&body=${body}`;
 }
 
-/** A length of time in seconds, roughly: "30 min", "1 h", "7 days". */
-export function duration(seconds: number): string {
-  if (seconds < 90) return `${seconds} s`;
-  const m = Math.round(seconds / 60);
+/** A length of time in seconds, roughly: "30 min", "1 h", "7 days". Rounded with Math.ceil or Math.floor it stays a
+ * bound, for "within 10 h" or "at least 9 h". */
+export function duration(seconds: number, round: (x: number) => number = Math.round): string {
+  if (seconds < 90) return `${round(seconds)} s`;
+  const m = round(seconds / 60);
   if (m < 90) return `${m} min`;
-  const h = Math.round(m / 60);
+  const h = round(m / 60);
   if (h < 48) return `${h} h`;
-  return `${Math.round(h / 24)} days`;
+  return `${round(h / 24)} days`;
 }

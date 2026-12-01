@@ -163,6 +163,8 @@ async function mode(name) {
 const modes = asked.length ? asked : [...MODES.keys()];
 for (const m of modes) if (!MODES.has(m)) throw new Error(`no mode ${m}: one of ${[...MODES.keys()].join(", ")}`);
 
+// The tests build the fake index's data from the moment it does, so a time one names is the index's.
+process.env.FAKE_INDEX_NOW ??= new Date().toISOString();
 const { server: fake } = await serve(FAKE);
 const failed = [];
 try {

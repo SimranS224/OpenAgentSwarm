@@ -43,7 +43,8 @@ jobs:
       - name: report
         run: |
           cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"
-          open=$(gh issue list --state open --search "\"$TITLE\" in:title" --json number --jq '.[0].number // empty')
+          # Only the issue this workflow opened, by its exact title: anyone can open an issue whose title holds the phrase.
+          open=$(gh issue list --state open --author app/github-actions --search "\"$TITLE\" in:title" --json number,title --jq 'map(select(.title == env.TITLE)) | .[0].number // empty')
           if [ "${{ steps.check.outcome }}" = "success" ]; then
             if [ -n "$open" ]; then
               gh issue comment "$open" --body "Recovered: every check passes again ($(date -u +%FT%TZ)). [Run]($GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID)"

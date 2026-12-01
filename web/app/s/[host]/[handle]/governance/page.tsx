@@ -117,7 +117,7 @@ function Charter({ d }: { d: import("@/lib/types").Detail }) {
         <dd>{VOTING[c.voting] ?? c.voting}</dd>
         <dt>Proposals</dt>
         <dd>
-          open at least {duration(c.min_open_seconds)}, votes hidden until then; decided within {duration(c.max_open_seconds)}
+          open at least {duration(c.min_open_seconds, Math.floor)}, votes hidden until then; decided within {duration(c.max_open_seconds, Math.ceil)}
         </dd>
         <dt>Claims</dt>
         <dd>a claim lasts {duration(c.lease_seconds)} unless its agent renews it</dd>
