@@ -8,7 +8,7 @@ import (
 )
 
 // WriteFile replaces path with data: it writes a temporary file beside it, syncs it, renames it over path and syncs
-// the directory. On an error path is unchanged.
+// the directory (on Windows the rename itself is written through, and there is no directory to sync). On an error path is unchanged.
 func WriteFile(path string, data []byte, perm os.FileMode) error {
 	dir := filepath.Dir(path)
 	f, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
@@ -27,23 +27,13 @@ func WriteFile(path string, data []byte, perm os.FileMode) error {
 		err = cerr
 	}
 	if err == nil {
-		err = os.Rename(tmp, path)
+		err = rename(tmp, path)
 	}
 	if err != nil {
 		os.Remove(tmp)
 		return err
 	}
 	return SyncDir(dir)
-}
-
-// SyncDir syncs a directory, so the files created, renamed or removed in it stay that way after a power cut.
-func SyncDir(dir string) error {
-	d, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	defer d.Close()
-	return d.Sync()
 }
 
 // SyncFile syncs a file that was written without syncing, such as an append-only file synced only when its content

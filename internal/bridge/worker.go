@@ -1208,6 +1208,10 @@ func (b *Bridge) runTurn(ctx context.Context, why string) error {
 				tail = tail[len(tail)-600:]
 			}
 			b.log.Printf("turn %d output ends: %s", n, strings.TrimSpace(tail))
+			endpoint := os.Getenv("LITELLM_BASE_URL") != "" && os.Getenv("LITELLM_API_KEY") != ""
+			if hint := authHint(tail, endpoint, b.cfg.Harness); hint != "" {
+				b.log.Printf("turn %d: %s", n, hint)
+			}
 			lines := strings.Split(strings.TrimSpace(tail), "\n")
 			last = clip(strings.TrimSpace(lines[len(lines)-1]), 200)
 		}
@@ -1302,4 +1306,30 @@ func (b *Bridge) HarnessFailing() string {
 	}
 	return fmt.Sprintf("the last %d turns of %s failed to start; the last ended: %s", b.turnFails, b.cfg.Harness,
 		b.turnFailLast)
+}
+
+// authMarks are what Claude Code and Codex print when they can't reach a model: no login, or a key the endpoint
+// refused.
+var authMarks = []string{"Not logged in", "Please run /login", "401 Unauthorized", "invalid x-api-key",
+	"Missing bearer or basic authentication"}
+
+// authHint says why a failed turn couldn't reach a model and what to do, or "" when its output shows no such failure.
+// A bridge started where no model endpoint is set runs its harness on the harness's own login, so a restart from
+// another shell can leave turns failing with nothing in the log saying why.
+func authHint(output string, endpoint bool, harness string) string {
+	hit := false
+	for _, m := range authMarks {
+		if strings.Contains(output, m) {
+			hit = true
+		}
+	}
+	if !hit {
+		return ""
+	}
+	if endpoint {
+		return "the model endpoint refused the key (LITELLM_API_KEY): check the key and LITELLM_BASE_URL, then oas stop " +
+			"and oas start"
+	}
+	return fmt.Sprintf("%s has no login, and this bridge started with no model endpoint (LITELLM_BASE_URL and "+
+		"LITELLM_API_KEY): log %s in, or oas stop and oas start where both are set", harness, harness)
 }

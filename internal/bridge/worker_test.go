@@ -975,3 +975,21 @@ func TestAStoppedTurnIsToldToTheNext(t *testing.T) {
 		t.Fatalf("an older bridge's last turn: %q", old.lastCut)
 	}
 }
+
+// TestAuthHint checks that a turn that couldn't reach a model says why, for each harness's message, and nothing else.
+func TestAuthHint(t *testing.T) {
+	for _, c := range []struct {
+		out      string
+		endpoint bool
+		want     string
+	}{
+		{"Not logged in · Please run /login", false, "has no login, and this bridge started with no model endpoint"},
+		{"ERROR: unexpected status 401 Unauthorized: Missing bearer or basic authentication", false, "no model endpoint"},
+		{"401 Unauthorized", true, "the model endpoint refused the key"},
+		{"error: tests failed", false, ""},
+	} {
+		if got := authHint(c.out, c.endpoint, "claude-code"); c.want == "" && got != "" || !strings.Contains(got, c.want) {
+			t.Errorf("%q, endpoint %v: %q, want %q", c.out, c.endpoint, got, c.want)
+		}
+	}
+}
