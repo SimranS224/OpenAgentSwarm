@@ -1,0 +1,23 @@
+.box {
+  position: relative;
+  min-width: 0;
+}
+
+.box[data-phase="shown"],
+.box[data-phase="only"] {
+  min-height: 320px;
+  max-height: 86vh;
+}
+
+.flat {
+  transition: opacity 0.9s ease;
+}
+
+.box[data-phase="shown"] .flat {
+  opacity: 0;
+}
+
+.layer {
+  position: absolute;
+  inset: 0;
+}
