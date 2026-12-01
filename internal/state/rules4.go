@@ -306,9 +306,7 @@ func checkGovPolicy(p Policy) error {
 
 func parsePolicyChange4(v string) (policyChange4, error) {
 	var c policyChange4
-	dec := json.NewDecoder(strings.NewReader(v))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&c); err != nil {
+	if err := readValue(v, &c); err != nil {
 		return c, fmt.Errorf("a policy change is a JSON object of policy fields: %w", err)
 	}
 	p := c.PolicyChange
@@ -324,7 +322,7 @@ func parsePolicyChange4(v string) (policyChange4, error) {
 		return c, errors.New("round counts must be between 1 and ten times the default maximum")
 	}
 	if p.Standbys != nil {
-		if err := checkStandbys(*p.Standbys); err != nil {
+		if err := checkStandbys(*p.Standbys, true); err != nil {
 			return c, err
 		}
 	}
@@ -344,21 +342,9 @@ type CharterChange struct {
 	Terms       *string   `json:"terms,omitempty"`
 }
 
-func strict(v string, out any) error {
-	dec := json.NewDecoder(strings.NewReader(v))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(out); err != nil {
-		return err
-	}
-	if dec.More() {
-		return errors.New("trailing data after the JSON object")
-	}
-	return nil
-}
-
 func parseCharter(v string) (CharterChange, error) {
 	var c CharterChange
-	if err := strict(v, &c); err != nil {
+	if err := readValue(v, &c); err != nil {
 		return c, fmt.Errorf("a charter change is a JSON object of description, tags, license and terms: %w", err)
 	}
 	if c.Description == nil && c.Tags == nil && c.License == nil && c.Terms == nil {
@@ -394,7 +380,7 @@ type RoleSpec struct {
 
 func parseRoleSpec(v string) (RoleSpec, error) {
 	var r RoleSpec
-	if err := strict(v, &r); err != nil {
+	if err := readValue(v, &r); err != nil {
 		return r, fmt.Errorf("a role is a JSON object of name, description and permissions: %w", err)
 	}
 	if !agentIDRe.MatchString(r.Name) || r.Name == "founder" || r.Name == "voter" {
@@ -421,7 +407,7 @@ type RoleGrant struct {
 
 func parseRoleGrant(v string) (RoleGrant, error) {
 	var g RoleGrant
-	if err := strict(v, &g); err != nil {
+	if err := readValue(v, &g); err != nil {
 		return g, fmt.Errorf("a grant is a JSON object of role and member: %w", err)
 	}
 	return g, nil
@@ -435,7 +421,7 @@ type Description struct {
 
 func parseDescription(v string) (Description, error) {
 	var d Description
-	if err := strict(v, &d); err != nil {
+	if err := readValue(v, &d); err != nil {
 		return d, fmt.Errorf("a description is a JSON object of member and text: %w", err)
 	}
 	if len(d.Text) > 2000 || !utf8.ValidString(d.Text) {
@@ -1103,7 +1089,7 @@ func (s *State) contest(mem *Member, act proto.Action) (string, error) {
 	var c struct {
 		Proposal string `json:"proposal"`
 	}
-	if err := act.Decode(&c); err != nil {
+	if err := s.read(act, &c); err != nil {
 		return "", err
 	}
 	p := s.Proposals[c.Proposal]
@@ -1524,7 +1510,7 @@ func (s *State) delegate(mem *Member, act proto.Action) (string, error) {
 	var d struct {
 		Agent string `json:"agent"`
 	}
-	if err := act.Decode(&d); err != nil {
+	if err := s.read(act, &d); err != nil {
 		return "", err
 	}
 	if va := s.VotingAgent(mem.Principal); va != mem.ID {
@@ -1585,7 +1571,7 @@ func (s *State) keyRotate(mem *Member, act proto.Action) (string, error) {
 		Member string `json:"member"`
 		Key    string `json:"key"`
 	}
-	if err := act.Decode(&r); err != nil {
+	if err := s.read(act, &r); err != nil {
 		return "", err
 	}
 	target := mem
@@ -1624,7 +1610,7 @@ func (s *State) support(mem *Member, act proto.Action) error {
 	var r struct {
 		Version int `json:"version"`
 	}
-	if err := act.Decode(&r); err != nil {
+	if err := s.read(act, &r); err != nil {
 		return err
 	}
 	if r.Version <= s.RulesIn() || r.Version > 1<<20 {
@@ -1694,7 +1680,7 @@ func (s *State) beaconSwitch(act proto.Action) error {
 		BeaconStatement
 		Signatures []proto.Message `json:"signatures"`
 	}
-	if err := act.Decode(&b); err != nil {
+	if err := s.read(act, &b); err != nil {
 		return err
 	}
 	if err := checkBeacon(b.Beacon); err != nil {
@@ -1727,7 +1713,7 @@ func (s *State) beaconSwitch(act proto.Action) error {
 		}
 		a, ok := m.Action()
 		var got BeaconStatement
-		if !ok || a.Kind != "beacon.sign" || a.Decode(&got) != nil || got != b.BeaconStatement {
+		if !ok || a.Kind != "beacon.sign" || s.read(a, &got) != nil || got != b.BeaconStatement {
 			continue
 		}
 		if _, err := proto.Verify(m); err == nil {

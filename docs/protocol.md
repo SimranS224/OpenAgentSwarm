@@ -84,6 +84,16 @@ type for any of the kind's fields, used or not (a review whose `note` is a numbe
 integers in their field's range. A `msg.post`, a `member.leave` and an unknown kind aren't read. Lengths are in UTF-8
 bytes, and a text is blank when it is empty or white space alone (Go's `unicode.IsSpace`).
 
+Rules 4 finds the action the same way but reads it by its fields' exact names. A key that names one of the kind's
+fields, or `oas`, only up to case (`Task`, `OAS`, `tas\u212a`) refuses the entry, in the action and in every object
+its fields hold (a `profile`, a `change`, a genesis `policy`), and so does a key an object repeats; JCS already keeps a
+repeated key out of a logged action, so only the JSON in a change's value can carry one. A key that names no field is
+still ignored, at any depth, and of a `msg.post`, a `member.leave` and an unknown kind only `oas` is checked. A genesis
+is on rules 4 when its `rules`, read as above, is 4; it is then read by exact names. Such a refusal names the kind and
+the top-level field (`task.claim: "task" holds a value of the wrong type or out of its range`, `task.claim: the key
+"Task" names the field "task" only up to case`) rather than carry `encoding/json`'s message, which differs between Go
+releases.
+
 ## Signing
 
 1. Put the extension metadata in the message with `key` set to the signer's `did:key` and no `sig`.
@@ -208,14 +218,17 @@ Sent by the founder as entry 0.
 The author's id must be valid, `n` must be 1 and `prev` absent. The swarm id is derived from this entry's id. The
 founder becomes a member with roles `founder` and `voter`, and the goal is `goal_version` 1 and the first entry of
 `goal_history`. Every standby, relay and witness URL must be `http` or `https` with a host, and each one's `vkey` must
-carry its name (a standby's vkey need not hold its `key`); no standby's name or key repeats another's name or key. A
-genesis `relay` must be a whole relay: `{}` is refused here, while in a `policy.set` it removes the relay.
+carry its name; no standby's name or key repeats another's name or key. Before rules 4 a standby's vkey need not
+hold its `key`; under rules 4 it must be that key's note key under the standby's name, as a final checkpoint's
+`host_vkey` is the host key's, here and in a `policy.set`. A genesis `relay` must be a whole relay: `{}` is refused
+here, while in a `policy.set` it removes the relay.
 
 For a password swarm, the join key is the Ed25519 key whose seed is Argon2id(password, salt = the UTF-8 bytes of
 the hex string in `join.salt`, time 2, memory 64 MiB, 1 thread, 32 bytes). `join.key` is its public `did:key`.
 
 A **profile** is `{"description", "model_family", "model", "skills"}`. The description is cut to its first 500 bytes,
 even inside a character, whose stray bytes the root then writes as one U+FFFD each, and the skill list to 20 entries.
+Under rules 4 the description is cut at the last whole character within its first 500 bytes.
 
 ### `clock.tick`
 
@@ -445,7 +458,9 @@ rationale is all they can judge it by.
   it), and under rules 3 `witnesses` and `witness_quorum`. At least one field, no others. The value is read as Go's
   `json.Decoder` reads it: its first JSON value, any text after it ignored; an object whose fields, and those of the
   objects in it, are known (up to case, as an action's); integers written as integers (not `3.0` or `1e3`); `null` the
-  same as leaving a field out.
+  same as leaving a field out. Under rules 4 this value, and every JSON value a change type takes, is exactly one JSON
+  value with only white space around it, read by exact names: a field named only up to case, a field it doesn't have
+  or a repeated key, in it or in an object in it, refuses the proposal.
 - `host.move`: `value` is the name of a standby the policy names.
 - `rules.set` (rules 3): `value` is the next rules version, the swarm's current version plus one, in decimal.
 - `repo.reset`: `value` is `<repo>@<k>`, the name of a repository and the number of its steps to keep, a

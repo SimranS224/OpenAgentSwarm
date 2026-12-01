@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"context"
 	"crypto/ed25519"
-	crand "crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -222,7 +221,7 @@ func TestANewHostIsntFrozenBeforeItsFirstTick(t *testing.T) {
 	g := newLoadLog(t, path, 4)
 	founder := &loadActor{id: "founder", key: g.key()}
 	sbKey := g.key()
-	_, vkey, err := sumdbnote.GenerateKey(crand.Reader, "standby-a")
+	vkey, err := sumdbnote.NewEd25519VerifierKey("standby-a", sbKey.Public().(ed25519.PublicKey))
 	if err != nil {
 		t.Fatal(err)
 	}
