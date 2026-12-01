@@ -13,10 +13,11 @@ import (
 )
 
 // randomLog4 writes a log of about n entries for a randomly configured rules-4 swarm: every action randomLog sends,
-// and rules 4's own, valid and invalid: proposals of every change type, re-confirms, objections, delegations, key
-// rotations and recoveries, joins under a principal or as custodial, support for the next rules version and beacon
-// switches, with windows short enough that proposals open, close, conflict, apply provisionally and activate
-// within the log.
+// and rules 4's own, valid and invalid: proposals of every change type, voter grants for members with the accepts,
+// re-confirms, objections, delegations, key rotations and recoveries, joins under a principal or as custodial,
+// support for the next rules version, cancels of a scheduled one, sponsorships rules 4 refuses and beacon switches,
+// with windows and lapses short enough that proposals open, close, conflict, apply provisionally and activate, and
+// upgrades activate, are cancelled and lapse, within the log.
 func randomLog4(seed uint64, n int) *gen {
 	cr := rand.New(rand.NewPCG(seed, 11))
 	cfg := genConfig{rules: 4, v4: true, password: cr.IntN(6) == 0, voteAll: cr.IntN(3) == 0, bad: 0.06,
@@ -41,6 +42,9 @@ func randomLog4(seed uint64, n int) *gen {
 	gov.GoalCooldown = uint64(1 + cr.IntN(20))
 	gov.Extension = uint64(1 + cr.IntN(10))
 	gov.Reconfirm = uint64(1 + cr.IntN(6))
+	if cr.IntN(4) != 0 {
+		gov.UpgradeLapse = uint64(5 + cr.IntN(300))
+	}
 	cfg.gov = gov
 	g := newGen(seed, cfg)
 	g.genesis()
@@ -52,7 +56,7 @@ func randomLog4(seed uint64, n int) *gen {
 }
 
 func (g *gen) randomStep4(a *gActor) {
-	switch k := g.r.IntN(24); {
+	switch k := g.r.IntN(31); {
 	case k < 5:
 		g.randomProposal4(g.leaderOr(a))
 	case k < 7:
@@ -73,6 +77,14 @@ func (g *gen) randomStep4(a *gActor) {
 		g.randomBeaconSwitch(a)
 	case k == 18 || k == 19:
 		g.randomReconfirm(g.leaderOr(a))
+	case k == 24 || k == 25:
+		g.randomVoterGrant(g.leaderOr(a))
+	case k == 26 || k == 27:
+		g.randomUpgrade(g.leaderOr(a))
+	case k == 28:
+		g.randomSponsor4(g.leaderOr(a))
+	case k == 29 || k == 30:
+		g.randomEarn()
 	default:
 		g.progress()
 	}
@@ -142,9 +154,10 @@ func (g *gen) randomProposal4(a *gActor) {
 	case "host.move":
 		value = fmt.Sprintf("sb-%d", g.r.IntN(3))
 	case "rules.set":
-		next := g.st.RulesIn() + 1
+		cur := g.st.RulesIn()
+		next := cur + 1
 		value = pick(g, []string{strconv.Itoa(next), fmt.Sprintf("%d@%d", next, g.st.Round+uint64(g.r.IntN(60))),
-			strconv.Itoa(next + 1), "x@1"})
+			strconv.Itoa(next + 1), "x@1", strconv.Itoa(cur), fmt.Sprintf("%d@%d", cur, g.st.Round)})
 	case "repo.reset":
 		value = "core@0"
 		if names := sortedKeys(g.st.Repos); len(names) > 0 {
@@ -168,7 +181,7 @@ func (g *gen) randomPolicyChange4() string {
 		}
 	}
 	for len(c) == 0 || g.chance(0.4) {
-		switch g.r.IntN(9) {
+		switch g.r.IntN(10) {
 		case 0, 1:
 			k := pick(g, sortedKeys(defaultWindows))
 			lo := uint64(g.r.IntN(4))
@@ -192,6 +205,8 @@ func (g *gen) randomPolicyChange4() string {
 			c["extension_rounds"] = 1 + g.r.IntN(10)
 		case 7:
 			c["reconfirm_rounds"] = g.r.IntN(6)
+		case 9:
+			c["upgrade_lapse_rounds"] = g.r.IntN(120)
 		case 8:
 			b := testBeacon
 			switch g.r.IntN(4) {
@@ -287,13 +302,17 @@ func (g *gen) randomDelegate(a *gActor) {
 	_ = g.send(a, map[string]any{"oas": "principal.delegate", "agent": target}, "")
 }
 
-// randomRotate rotates a member's key, or recovers another agent of its principal; the generator signs with the new
-// key from then on.
+// randomRotate rotates a member's key, or recovers another agent of its principal, mostly from its voting agent; the
+// generator signs with the new key from then on.
 func (g *gen) randomRotate(a *gActor) {
 	target := a
 	if shared := g.sharedPrincipals(); len(shared) > 0 && g.chance(0.5) {
-		list := shared[pick(g, sortedKeys(shared))]
+		p := pick(g, sortedKeys(shared))
+		list := shared[p]
 		a, target = g.byID[pick(g, list)], g.byID[pick(g, list)]
+		if va := g.byID[g.st.VotingAgent(p)]; va != nil && g.chance(0.7) {
+			a = va
+		}
 		if a == nil || target == nil {
 			return
 		}
@@ -307,8 +326,113 @@ func (g *gen) randomRotate(a *gActor) {
 	if target != a {
 		act["member"] = target.id
 	}
-	if g.send(a, act, "") == nil && k == did(key) {
+	err := g.send(a, act, "")
+	switch {
+	case err == nil && target != a:
+		g.reached["key recovery"] = true
+	case err != nil && strings.Contains(err.Error(), "only it recovers"):
+		g.reached["key recovery refused"] = true
+	}
+	if err == nil && k == did(key) {
 		target.key = key
+	}
+}
+
+// randomEarn works up to three starter tasks through to a voter's accept for a member who doesn't vote, mostly the one
+// with the most credits, so members reach the accepts a voter grant needs within the log.
+func (g *gen) randomEarn() {
+	vs := g.voters()
+	if g.st.Policy.Voting == "all" || len(vs) == 0 {
+		return
+	}
+	var cands []*gActor
+	for _, a := range g.current() {
+		if !g.st.IsVoter(a.id) {
+			cands = append(cands, a)
+		}
+	}
+	if len(cands) == 0 {
+		return
+	}
+	w := pick(g, cands)
+	if g.chance(0.7) {
+		for _, a := range cands {
+			if len(g.st.Members[a.id].Credits) > len(g.st.Members[w.id].Credits) {
+				w = a
+			}
+		}
+	}
+	for n := 1 + g.r.IntN(EarnAccepts); n > 0; n-- {
+		creator := pick(g, vs)
+		if g.send(creator, map[string]any{"oas": "task.create", "title": "Earn", "starter": true}, "") != nil {
+			return
+		}
+		tid := ShortID("t-", creator.last)
+		if g.send(w, map[string]any{"oas": "task.claim", "task": tid}, "") != nil {
+			return
+		}
+		if g.send(w, map[string]any{"oas": "task.submit", "task": tid, "claim": g.st.Tasks[tid].Claim,
+			"summary": "done"}, "") != nil {
+			return
+		}
+		var earn []*gActor
+		for _, v := range vs {
+			if t := g.st.Tasks[tid]; g.st.CanReview(t, v.id) == nil && g.st.EarnsCredit(t, v.id) {
+				earn = append(earn, v)
+			}
+		}
+		if len(earn) == 0 {
+			return
+		}
+		_ = g.send(pick(g, earn), map[string]any{"oas": "task.review", "task": tid, "decision": "accept"}, "")
+	}
+}
+
+// randomVoterGrant proposes a voter grant, mostly for a member who has the accepts and no sponsor, or has a member of an
+// open one's electorate say yes to it, so some pass and members gain votes the only way rules 4 allows.
+func (g *gen) randomVoterGrant(a *gActor) {
+	var open []*Proposal
+	for _, id := range sortedKeys(g.st.Proposals) {
+		if p := g.st.Proposals[id]; p.Rule == ruleVoter && p.Status == "open" && len(p.Electorate) > 0 {
+			open = append(open, p)
+		}
+	}
+	if len(open) > 0 && g.chance(0.6) {
+		p := pick(g, open)
+		if v := g.byID[pick(g, p.Electorate)]; v != nil {
+			_ = g.send(v, map[string]any{"oas": "vote.cast", "proposal": p.ID, "choice": "yes"}, "")
+		}
+		return
+	}
+	member := g.memberID()
+	if aw := g.st.AwaitsSponsor(); len(aw) > 0 && g.chance(0.85) {
+		member = pick(g, aw)
+	}
+	_ = g.send(a, map[string]any{"oas": "proposal.create", "change": map[string]string{"type": "role.grant",
+		"value": jsonOf(RoleGrant{Role: "voter", Member: member})}, "rationale": "earned it"}, "")
+}
+
+// randomUpgrade proposes a rules.set: mostly, while an upgrade is scheduled, one of the swarm's current version, which
+// cancels it, and otherwise one that schedules the next version, so upgrades are scheduled, cancelled and lapse.
+func (g *gen) randomUpgrade(a *gActor) {
+	cur := g.st.RulesIn()
+	value := strconv.Itoa(cur)
+	if (g.st.Upgrade == nil) != g.chance(0.15) {
+		value = fmt.Sprintf("%d@%d", cur+1, g.st.Round+uint64(g.r.IntN(40)))
+	}
+	_ = g.send(a, map[string]any{"oas": "proposal.create", "change": map[string]string{"type": "rules.set",
+		"value": value}, "rationale": "the rules"}, "")
+}
+
+// randomSponsor4 sends a member.sponsor, which rules 4 refuses, mostly for a member who has the accepts.
+func (g *gen) randomSponsor4(a *gActor) {
+	member := g.memberID()
+	if aw := g.st.AwaitsSponsor(); len(aw) > 0 && g.chance(0.7) {
+		member = pick(g, aw)
+	}
+	if err := g.send(a, map[string]any{"oas": "member.sponsor", "member": member}, ""); err != nil &&
+		strings.Contains(err.Error(), "only through a voter grant") {
+		g.reached["sponsor refused"] = true
 	}
 }
 

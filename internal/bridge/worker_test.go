@@ -998,6 +998,25 @@ func TestALazyProposalDoesntWakeAVote(t *testing.T) {
 	}
 }
 
+// TestUpdateRequiredOnlyWhileScheduled checks that a bridge says an update is required, and when the upgrade would
+// lapse, only while an upgrade it can't apply is scheduled: once a cancel or the lapse clears it, it says nothing.
+func TestUpdateRequiredOnlyWhileScheduled(t *testing.T) {
+	st, _ := reviewSwarm(1)
+	b := &Bridge{Dir: t.TempDir(), st: st, cfg: Config{Agent: "a0"}}
+	st.Upgrade = &state.Upgrade{Version: state.RulesVersion + 1, Round: 10, LapseRound: 403210}
+	s := b.Status()
+	if u, _ := s["update_required"].(string); !strings.Contains(u, "lapses at round 403210") {
+		t.Fatalf("update_required: %q", u)
+	}
+	if u, _ := s["upgrade"].(map[string]any); u["lapse_round"] != uint64(403210) {
+		t.Fatalf("upgrade: %v", s["upgrade"])
+	}
+	st.Upgrade = nil
+	if s := b.Status(); s["update_required"] != nil || s["upgrade"] != nil {
+		t.Fatalf("nothing is scheduled: %v %v", s["update_required"], s["upgrade"])
+	}
+}
+
 // TestSupportDueForRulesThisBuildApplies checks when a bridge signals support for a scheduled rules version: only for
 // one this software applies, once, and only for a current member.
 func TestSupportDueForRulesThisBuildApplies(t *testing.T) {

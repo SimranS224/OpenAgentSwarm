@@ -1538,11 +1538,13 @@ func (b *Bridge) Status() map[string]any {
 	if u := st.Upgrade; u != nil {
 		yes, of := st.UpgradeSupport()
 		out["upgrade"] = map[string]any{"version": u.Version, "round": u.Round, "proposal": u.Proposal, "support": yes,
-			"of": of}
+			"of": of, "lapse_round": u.LapseRound}
 		if u.Version > state.RulesVersion {
-			// The swarm will move to rules this oas doesn't apply once its voters' bridges support them.
+			// The swarm will move to rules this oas doesn't apply once its voters' bridges support them, unless the
+			// upgrade is cancelled or lapses first; it shows only while the upgrade is scheduled.
 			out["update_required"] = fmt.Sprintf("the swarm moves to rules %d from round %d once most voters' bridges "+
-				"support them; this oas applies rules up to %d: upgrade oas", u.Version, u.Round, state.RulesVersion)
+				"support them, unless it lapses at round %d first; this oas applies rules up to %d: upgrade oas",
+				u.Version, u.Round, u.LapseRound, state.RulesVersion)
 		}
 	}
 	if len(st.Policy.Standbys) > 0 {

@@ -93,8 +93,8 @@ type Policy struct {
 	// (rules 3). A swarm that names none counts the witness its bridges are configured with, if any.
 	Witnesses     []Witness `json:"witnesses,omitempty"`
 	WitnessQuorum int       `json:"witness_quorum,omitempty"`
-	// Rules 4: each change type's window, the durations of the electorate and the goal, and the beacon; each 0 or
-	// empty for its default (rules4.go).
+	// Rules 4: each change type's window, the durations of the electorate, the goal and a scheduled upgrade, and the
+	// beacon; each 0 or empty for its default (rules4.go).
 	Windows      map[string]Window `json:"windows,omitempty"`
 	Tenure       uint64            `json:"tenure_rounds,omitempty"`
 	Dormancy     uint64            `json:"dormancy_rounds,omitempty"`
@@ -102,6 +102,7 @@ type Policy struct {
 	GoalCooldown uint64            `json:"goal_cooldown_rounds,omitempty"`
 	Extension    uint64            `json:"extension_rounds,omitempty"`
 	Reconfirm    uint64            `json:"reconfirm_rounds,omitempty"`
+	UpgradeLapse uint64            `json:"upgrade_lapse_rounds,omitempty"`
 	Beacon       *Beacon           `json:"beacon,omitempty"`
 }
 
@@ -1835,8 +1836,18 @@ func (s *State) sponsor(mem *Member, act proto.Action) (string, error) {
 	return sp.Member, nil
 }
 
-// CanSponsor says why by may not sponsor member now, or nil if it may. Bridges use it to decide whom to wake.
+// CanSponsor says why by may not send member.sponsor for member now, or nil if it may. Bridges use it to decide whom
+// to wake. Rules 4 refuses member.sponsor: a vote comes only through a voter grant, so an objection to one holds.
 func (s *State) CanSponsor(by, member string) error {
+	if s.RulesIn() >= 4 {
+		return errors.New("rules 4 gives a vote only through a voter grant (a role.grant of voter), not member.sponsor")
+	}
+	return s.sponsorable(by, member)
+}
+
+// sponsorable says why by may not sponsor member now, as member.sponsor does under rules 3 and a passed voter grant
+// under rules 4, or nil if it may.
+func (s *State) sponsorable(by, member string) error {
 	mem := s.Members[by]
 	if mem == nil || !s.IsVoter(by) {
 		return errors.New("only voters sponsor")
@@ -1865,7 +1876,8 @@ func (s *State) CanSponsor(by, member string) error {
 	return nil
 }
 
-// AwaitsSponsor lists the members, sorted, who have the accepts a vote needs under rules 3 but no sponsor yet.
+// AwaitsSponsor lists the members, sorted, who have the accepts a vote needs under rules 3 or later but no sponsor
+// yet: under rules 3 they wait for a member.sponsor, under rules 4 for a voter grant.
 func (s *State) AwaitsSponsor() []string {
 	if s.RulesIn() < 3 || s.Policy.Voting == "all" {
 		return nil

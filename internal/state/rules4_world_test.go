@@ -32,7 +32,8 @@ func profiles() []profile {
 			}
 			return Policy{Listed: true, Windows: ws, Tenure: DefaultTenure / 600, Dormancy: DefaultDormancy / 600,
 				SponsorEvery: DefaultSponsorEvery / 600, GoalCooldown: DefaultGoalCooldown / 600,
-				Extension: DefaultExtension / 600, Reconfirm: DefaultReconfirm / 600}
+				Extension: DefaultExtension / 600, Reconfirm: DefaultReconfirm / 600,
+				UpgradeLapse: DefaultUpgradeLapse / 600}
 		}},
 	}
 }
@@ -241,8 +242,9 @@ func mustFailWith(t *testing.T, err error, want string) {
 	}
 }
 
-// earned starts a rules-4 swarm where votes are earned: alice and bob earn theirs as rules 3 has it, carol has three
-// accepts from three voters but no sponsor, and the clock moves on by the tenure.
+// earned starts a rules-4 swarm where votes are earned: alice and bob earn theirs with the earned rule's accepts and a
+// voter grant the founder says yes to, a day apart, carol has three accepts from three voters but no sponsor, and the
+// clock moves on by the tenure.
 func (c *vctx) earned() (v *vw, alice, bob, carol *actor) {
 	t := c.t
 	t.Helper()
@@ -252,11 +254,11 @@ func (c *vctx) earned() (v *vw, alice, bob, carol *actor) {
 	for i := 0; i < EarnAccepts; i++ {
 		mustOK(t, accepted(t, v.world, f, alice, f))
 	}
-	mustOK(t, sponsor(v.world, f, alice))
+	v.grantVote(alice, f)
 	mustOK(t, accepted(t, v.world, f, bob, alice))
 	mustOK(t, accepted(t, v.world, alice, bob, f))
 	mustOK(t, accepted(t, v.world, f, bob, alice))
-	mustOK(t, sponsor(v.world, f, bob))
+	v.grantVote(bob, f)
 	mustOK(t, accepted(t, v.world, f, carol, alice))
 	mustOK(t, accepted(t, v.world, alice, carol, f))
 	mustOK(t, accepted(t, v.world, f, carol, bob))
@@ -265,6 +267,26 @@ func (c *vctx) earned() (v *vw, alice, bob, carol *actor) {
 	}
 	v.tickBy(c.r(DefaultTenure))
 	return v, alice, bob, carol
+}
+
+// grantVote passes a voter grant for member: the founder opens it, each of yes says yes, and the clock moves to its
+// max_round, where it applies.
+func (v *vw) grantVote(member *actor, yes ...*actor) string {
+	v.t.Helper()
+	pid := v.open(v.founder, "role.grant", jsonOf(RoleGrant{Role: "voter", Member: member.id}))
+	v.cast(pid, "yes", yes...)
+	v.tickTo(v.p(pid).MaxRound)
+	v.want(pid, "applied")
+	return pid
+}
+
+// earnAccepts gives member the earned rule's accepts, from the founder, alice and bob.
+func (v *vw) earnAccepts(member *actor) {
+	v.t.Helper()
+	f, alice, bob := v.founder, v.by["alice"], v.by["bob"]
+	mustOK(v.t, accepted(v.t, v.world, f, member, alice))
+	mustOK(v.t, accepted(v.t, v.world, alice, member, f))
+	mustOK(v.t, accepted(v.t, v.world, f, member, bob))
 }
 
 // codeStep gives a repository one accepted step: the founder creates a code task, worker submits a change on the

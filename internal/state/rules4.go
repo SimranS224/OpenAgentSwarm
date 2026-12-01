@@ -83,6 +83,7 @@ const (
 	DefaultGoalCooldown = DayRounds
 	DefaultExtension    = 6 * HourRounds
 	DefaultReconfirm    = HourRounds
+	DefaultUpgradeLapse = 14 * DayRounds
 	maxWindowRounds     = 10 * DefaultMaxOpen
 	maxDurationRounds   = 10 * WeekRounds
 )
@@ -139,11 +140,14 @@ type Revoked struct {
 // (review non-starter tasks).
 var rolePermissions = map[string]bool{"lead": true, "review": true}
 
-// Upgrade is a rules version a rules-4 rules.set scheduled: it activates from Round once most voters support it.
+// Upgrade is a rules version a rules-4 rules.set scheduled: it activates from Round once most voters support it, and
+// clears unactivated at LapseRound: Round, or the round it was scheduled at if later, plus the policy's
+// upgrade_lapse_rounds then.
 type Upgrade struct {
-	Version  int    `json:"version"`
-	Round    uint64 `json:"round"`
-	Proposal string `json:"proposal"`
+	Version    int    `json:"version"`
+	Round      uint64 `json:"round"`
+	Proposal   string `json:"proposal"`
+	LapseRound uint64 `json:"lapse_round"`
 }
 
 // PrincipalClaim joins an agent to an existing principal: By, a current agent of it, signs PrincipalStatement.
@@ -194,6 +198,7 @@ func (s *State) tenureRounds() uint64    { return orDefault(s.Policy.Tenure, Def
 func (s *State) extensionRounds() uint64 { return orDefault(s.Policy.Extension, DefaultExtension) }
 func (s *State) reconfirmRounds() uint64 { return orDefault(s.Policy.Reconfirm, DefaultReconfirm) }
 func (s *State) cooldownRounds() uint64  { return orDefault(s.Policy.GoalCooldown, DefaultGoalCooldown) }
+func (s *State) upgradeLapse() uint64    { return orDefault(s.Policy.UpgradeLapse, DefaultUpgradeLapse) }
 
 // dormancy is how long a voter may go without a logged message before it counts as dormant: 14 days, or under rules 4
 // the policy's dormancy_rounds.
@@ -241,6 +246,7 @@ type GovChange struct {
 	GoalCooldown *uint64           `json:"goal_cooldown_rounds,omitempty"`
 	Extension    *uint64           `json:"extension_rounds,omitempty"`
 	Reconfirm    *uint64           `json:"reconfirm_rounds,omitempty"`
+	UpgradeLapse *uint64           `json:"upgrade_lapse_rounds,omitempty"`
 	// Beacon sets the beacon; an empty object ({}) goes back to drand quicknet.
 	Beacon *Beacon `json:"beacon,omitempty"`
 }
@@ -252,7 +258,7 @@ type policyChange4 struct {
 
 func (c GovChange) empty() bool {
 	return c.Windows == nil && c.Tenure == nil && c.Dormancy == nil && c.SponsorEvery == nil && c.GoalCooldown == nil &&
-		c.Extension == nil && c.Reconfirm == nil && c.Beacon == nil
+		c.Extension == nil && c.Reconfirm == nil && c.UpgradeLapse == nil && c.Beacon == nil
 }
 
 func checkWindow(key string, w Window, allowZero bool) error {
@@ -274,7 +280,8 @@ func (c GovChange) check(allowZero bool) error {
 			return err
 		}
 	}
-	for _, v := range []*uint64{c.Tenure, c.Dormancy, c.SponsorEvery, c.GoalCooldown, c.Extension, c.Reconfirm} {
+	for _, v := range []*uint64{c.Tenure, c.Dormancy, c.SponsorEvery, c.GoalCooldown, c.Extension, c.Reconfirm,
+		c.UpgradeLapse} {
 		if v != nil && (*v == 0 || *v > maxDurationRounds) {
 			return fmt.Errorf("durations must be between 1 and %d rounds", maxDurationRounds)
 		}
@@ -294,7 +301,8 @@ func checkGovPolicy(p Policy) error {
 		v   uint64
 		dst **uint64
 	}{{p.Tenure, &c.Tenure}, {p.Dormancy, &c.Dormancy}, {p.SponsorEvery, &c.SponsorEvery},
-		{p.GoalCooldown, &c.GoalCooldown}, {p.Extension, &c.Extension}, {p.Reconfirm, &c.Reconfirm}} {
+		{p.GoalCooldown, &c.GoalCooldown}, {p.Extension, &c.Extension}, {p.Reconfirm, &c.Reconfirm},
+		{p.UpgradeLapse, &c.UpgradeLapse}} {
 		if f.v != 0 {
 			v := f.v
 			*f.dst = &v
@@ -816,8 +824,17 @@ func (s *State) checkChange4(typ, value string) (rule, window, subject string, e
 		if err != nil {
 			return "", "", "", err
 		}
-		if v != s.RulesIn()+1 {
-			return "", "", "", fmt.Errorf("a rules.set proposal names the next rules version, %d", s.RulesIn()+1)
+		switch {
+		case v == s.RulesIn()+1:
+		case v == s.RulesIn() && s.Upgrade == nil:
+			return "", "", "", fmt.Errorf("a rules.set of the current version, %d, cancels a scheduled upgrade, and none "+
+				"is scheduled", v)
+		case v == s.RulesIn() && strings.Contains(value, "@"):
+			return "", "", "", fmt.Errorf("a rules.set of the current version, %d, cancels the scheduled upgrade and "+
+				"takes no round", v)
+		case v != s.RulesIn():
+			return "", "", "", fmt.Errorf("a rules.set proposal names the next rules version, %d, or the current one, %d, "+
+				"to cancel a scheduled upgrade", s.RulesIn()+1, s.RulesIn())
 		}
 		return ruleMargin, typ, "", nil
 	case "repo.reset":
@@ -1338,11 +1355,15 @@ func (s *State) applyProposal4(p *Proposal) {
 		s.Moving = &moving
 	case "rules.set":
 		v, round, _ := ParseRulesSet(p.Value)
-		if v != s.RulesIn()+1 {
-			conflict = "the swarm's rules changed while it was open"
-			break
+		switch {
+		case v == s.RulesIn()+1:
+			s.Upgrade = &Upgrade{Version: v, Round: round, Proposal: p.ID,
+				LapseRound: satAdd(max(round, s.Round), s.upgradeLapse())}
+		case v == s.RulesIn() && s.Upgrade != nil:
+			s.Upgrade = nil
+		default:
+			conflict = "the swarm's rules or its scheduled upgrade changed while it was open"
 		}
-		s.Upgrade = &Upgrade{Version: v, Round: round, Proposal: p.ID}
 	case "repo.reset":
 		name, keep, _ := ParseReset(p.Value)
 		repo := s.Repos[name]
@@ -1370,7 +1391,7 @@ func (s *State) grantVote(p *Proposal, member string) string {
 		return "the member is gone"
 	}
 	for _, v := range p.Electorate {
-		if p.Votes[v] != "yes" || s.CanSponsor(v, member) != nil {
+		if p.Votes[v] != "yes" || s.sponsorable(v, member) != nil {
 			continue
 		}
 		sp := s.Members[v]
@@ -1481,7 +1502,7 @@ func (s *State) setGov(c GovChange) {
 		dst *uint64
 	}{{c.Tenure, &s.Policy.Tenure}, {c.Dormancy, &s.Policy.Dormancy}, {c.SponsorEvery, &s.Policy.SponsorEvery},
 		{c.GoalCooldown, &s.Policy.GoalCooldown}, {c.Extension, &s.Policy.Extension},
-		{c.Reconfirm, &s.Policy.Reconfirm}} {
+		{c.Reconfirm, &s.Policy.Reconfirm}, {c.UpgradeLapse, &s.Policy.UpgradeLapse}} {
 		if f.v != nil {
 			*f.dst = *f.v
 		}
@@ -1556,7 +1577,8 @@ func (s *State) seat(principal, agent string) {
 }
 
 // keyRotate replaces a member's key (rules 4): its own, or, as a key recovery, another current agent's of the same
-// principal, which strikes the principal from every open proposal since a stolen key may have voted.
+// principal, which strikes the principal from every open proposal since a stolen key may have voted. Only the
+// principal's voting agent recovers, so a stolen key of another agent can't take the principal over.
 func (s *State) keyRotate(mem *Member, act proto.Action) (string, error) {
 	var r struct {
 		Member string `json:"member"`
@@ -1570,6 +1592,9 @@ func (s *State) keyRotate(mem *Member, act proto.Action) (string, error) {
 		target = s.Members[r.Member]
 		if target == nil || target.Left || target.Removed || target.Principal != mem.Principal {
 			return r.Member, fmt.Errorf("%q is not a current agent of this principal", r.Member)
+		}
+		if va := s.VotingAgent(mem.Principal); va != mem.ID {
+			return r.Member, fmt.Errorf("%s votes for this principal; only it recovers another agent's key", va)
 		}
 	}
 	if _, err := proto.ParseDIDKey(r.Key); err != nil {
@@ -1635,10 +1660,19 @@ func (s *State) UpgradeSupport() (yes, of int) {
 	return yes, of
 }
 
-// activate switches the swarm to a scheduled rules version once its round has come and more than half of the
+// activate runs after every accepted entry and tick. A scheduled upgrade whose lapse round the swarm's round has
+// reached clears first, unactivated, so it can activate only at a round from its round to just before its lapse round.
+// Otherwise it switches the swarm to the scheduled rules version once its round has come and more than half of the
 // voters' bridges support it. The entries after it are read under the new rules.
 func (s *State) activate() {
-	if s.RulesIn() < 4 || s.Upgrade == nil || s.Round < s.Upgrade.Round {
+	if s.RulesIn() < 4 || s.Upgrade == nil {
+		return
+	}
+	if s.Round >= s.Upgrade.LapseRound {
+		s.Upgrade = nil
+		return
+	}
+	if s.Round < s.Upgrade.Round {
 		return
 	}
 	if yes, of := s.UpgradeSupport(); 2*yes > of {

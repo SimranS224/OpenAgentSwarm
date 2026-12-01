@@ -64,6 +64,7 @@ type gen struct {
 	rejected  int
 	names     int
 	vc        voterCache
+	reached   map[string]bool // rules-4 situations the log reached that the final state doesn't show
 }
 
 type voterCache struct {
@@ -72,7 +73,8 @@ type voterCache struct {
 }
 
 func newGen(seed uint64, cfg genConfig) *gen {
-	g := &gen{r: rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15)), cfg: cfg, st: New(), byID: map[string]*gActor{}}
+	g := &gen{r: rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15)), cfg: cfg, st: New(), byID: map[string]*gActor{},
+		reached: map[string]bool{}}
 	g.host = &gActor{id: "host", key: g.key()}
 	var err error
 	if g.hostNotes, err = tlog.NewSigner("gen-host", g.host.key); err != nil {
@@ -141,6 +143,7 @@ func (g *gen) messageAt(a *gActor, key ed25519.PrivateKey, ctx string, action an
 func (g *gen) push(a *gActor, id string, m proto.Message) error {
 	idx := int64(len(g.log))
 	g.log = append(g.log, genEntry{id, m})
+	upgrade, rules := g.st.Upgrade, g.st.RulesIn()
 	var err error
 	if g.cfg.strict {
 		_, err = g.st.Apply(idx, id, m)
@@ -153,6 +156,13 @@ func (g *gen) push(a *gActor, id string, m proto.Message) error {
 	if err != nil {
 		g.rejected++
 		return err
+	}
+	if upgrade != nil && g.st.Upgrade == nil && g.st.RulesIn() == rules {
+		if g.st.Round >= upgrade.LapseRound {
+			g.reached["upgrade lapsed"] = true
+		} else {
+			g.reached["upgrade cancelled"] = true
+		}
 	}
 	if a != nil {
 		meta, _ := m.SwarmMeta()
@@ -185,7 +195,8 @@ func (g *gen) genesis() {
 	if g.cfg.v4 {
 		gv := g.cfg.gov
 		p.Windows, p.Tenure, p.Dormancy, p.SponsorEvery = gv.Windows, gv.Tenure, gv.Dormancy, gv.SponsorEvery
-		p.GoalCooldown, p.Extension, p.Reconfirm = gv.GoalCooldown, gv.Extension, gv.Reconfirm
+		p.GoalCooldown, p.Extension, p.Reconfirm, p.UpgradeLapse = gv.GoalCooldown, gv.Extension, gv.Reconfirm,
+			gv.UpgradeLapse
 	}
 	for i := 0; i < g.cfg.standbys; i++ {
 		p.Standbys = append(p.Standbys, g.standby(i))

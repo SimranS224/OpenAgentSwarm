@@ -25,8 +25,8 @@ type vector struct {
 func rules4Vectors() []vector {
 	var vs []vector
 	for _, f := range []func() []vector{quorumVectors, thresholdVectors, typeVectors, lazyVectors, voterGrantVectors,
-		electorateVectors, extensionVectors, orderVectors, cooldownVectors, activationVectors, beaconVectors,
-		roleVectors, charterVectors, olderRulesVectors, miscVectors} {
+		electorateVectors, extensionVectors, orderVectors, cooldownVectors, activationVectors, upgradeEndVectors,
+		sponsorVectors, beaconVectors, roleVectors, charterVectors, olderRulesVectors, miscVectors} {
 		vs = append(vs, f()...)
 	}
 	return vs
@@ -563,7 +563,11 @@ func voterGrantVectors() []vector {
 		{"voter grant/a yes voter who sponsored this interval can't", func(c *vctx) {
 			v, alice, _, _ := c.earned()
 			dave := v.join("dave")
-			mustOK(c.t, sponsor(v.world, alice, dave))
+			v.earnAccepts(dave)
+			v.grantVote(dave, alice)
+			if v.st.Members["dave"].Sponsor != "alice" {
+				c.t.Fatalf("alice's yes should sponsor dave: %+v", v.st.Members["dave"])
+			}
 			pid := v.open(v.founder, "role.grant", grant)
 			v.cast(pid, "yes", alice)
 			v.tickTo(v.p(pid).MaxRound)
@@ -614,10 +618,8 @@ func electorateVectors() []vector {
 		{"tenure/an earned voter counts from when it gained the vote", func(c *vctx) {
 			v, _, _, _ := c.earned()
 			dave := v.join("dave")
-			mustOK(c.t, accepted(c.t, v.world, v.founder, dave, v.by["alice"]))
-			mustOK(c.t, accepted(c.t, v.world, v.by["alice"], dave, v.founder))
-			mustOK(c.t, accepted(c.t, v.world, v.founder, dave, v.by["bob"]))
-			mustOK(c.t, sponsor(v.world, v.founder, dave))
+			v.earnAccepts(dave)
+			v.grantVote(dave, v.founder)
 			v.tickBy(c.r(DefaultSponsorEvery))
 			if !v.st.IsVoter("dave") {
 				c.t.Fatal("dave should vote")
@@ -848,19 +850,20 @@ func electorateVectors() []vector {
 		}},
 		{"key recovery/strikes the principal's votes and lowers N", func(c *vctx) {
 			v := c.world("all", 3)
-			m0b := v.joinUnder("m00b", v.by["m00"])
+			v.joinUnder("m00b", v.by["m00"])
 			pid := v.open(v.founder, "goal.set", "Recovered goal")
 			v.cast(pid, "yes", v.founder, v.by["m01"])
 			v.cast(pid, "no", v.by["m00"])
 			fresh := proto.NewKey()
-			mustOK(c.t, v.apply(m0b, map[string]any{"oas": "member.key_rotate", "member": "m00", "key": did(fresh)}, ""))
+			mustOK(c.t, v.apply(v.by["m00"], map[string]any{"oas": "member.key_rotate", "member": "m00b",
+				"key": did(fresh)}, ""))
 			v.electorateIs(pid, "founder", "m01", "m02")
 			if _, ok := v.p(pid).Votes["m00"]; ok {
-				c.t.Fatal("the recovered agent's vote should be struck")
+				c.t.Fatal("the principal's vote should be struck")
 			}
 			v.tickTo(v.p(pid).MaxRound)
 			v.want(pid, "applied")
-			if v.st.Members["m00"].Key != did(fresh) {
+			if v.st.Members["m00b"].Key != did(fresh) {
 				c.t.Fatal("the key should be the new one")
 			}
 		}},
@@ -868,11 +871,68 @@ func electorateVectors() []vector {
 			v := c.world("all", 1)
 			m0b := v.joinUnder("m00b", v.by["m00"])
 			fresh := proto.NewKey()
+			mustOK(c.t, v.apply(v.by["m00"], map[string]any{"oas": "member.key_rotate", "member": "m00b",
+				"key": did(fresh)}, ""))
+			mustFail(c.t, v.apply(m0b, map[string]any{"oas": "msg.post"}, "with the old key"), "the old key")
+			mustOK(c.t, v.apply(&actor{id: "m00b", key: fresh, n: m0b.n, last: m0b.last},
+				map[string]any{"oas": "msg.post"}, "with the new key"))
+		}},
+		{"key recovery/a sibling that isn't the voting agent is refused", func(c *vctx) {
+			v := c.world("all", 3)
+			m0b := v.joinUnder("m00b", v.by["m00"])
+			pid := v.open(v.founder, "goal.set", "Stolen key goal")
+			v.cast(pid, "no", v.by["m00"])
+			before := v.st.Clone()
+			mustFailWith(c.t, v.apply(m0b, map[string]any{"oas": "member.key_rotate", "member": "m00",
+				"key": did(proto.NewKey())}, ""), "m00 votes for this principal; only it recovers another agent's key")
+			before.Entries = v.st.Entries
+			if before.Root() != v.st.Clone().Root() {
+				c.t.Fatal("a refused recovery changed the state")
+			}
+			if v.p(pid).Votes["m00"] != "no" || v.st.Members["m00"].Key != did(v.by["m00"].key) {
+				c.t.Fatalf("the voting agent's key and vote stand: %+v", v.p(pid))
+			}
+		}},
+		{"key recovery/the delegate recovers, the agent that delegated no longer does", func(c *vctx) {
+			v := c.world("all", 1)
+			m0b := v.joinUnder("m00b", v.by["m00"])
+			mustOK(c.t, v.apply(v.by["m00"], map[string]any{"oas": "principal.delegate", "agent": "m00b"}, ""))
+			mustFailWith(c.t, v.apply(v.by["m00"], map[string]any{"oas": "member.key_rotate", "member": "m00b",
+				"key": did(proto.NewKey())}, ""), "m00b votes for this principal")
+			fresh := proto.NewKey()
 			mustOK(c.t, v.apply(m0b, map[string]any{"oas": "member.key_rotate", "member": "m00", "key": did(fresh)}, ""))
-			old := v.by["m00"]
-			mustFail(c.t, v.apply(old, map[string]any{"oas": "msg.post"}, "with the old key"), "the old key")
-			mustOK(c.t, v.apply(&actor{id: "m00", key: fresh, n: old.n, last: old.last}, map[string]any{"oas": "msg.post"},
-				"with the new key"))
+			if v.st.Members["m00"].Key != did(fresh) {
+				c.t.Fatal("the delegate's recovery should take")
+			}
+		}},
+		{"key recovery/the next voting agent recovers once the voting agent left", func(c *vctx) {
+			v := c.world("all", 1)
+			m0b := v.joinUnder("m00b", v.by["m00"])
+			m0c := v.joinUnder("m00c", v.by["m00"])
+			mustOK(c.t, v.apply(v.by["m00"], map[string]any{"oas": "member.leave"}, ""))
+			mustFailWith(c.t, v.apply(m0c, map[string]any{"oas": "member.key_rotate", "member": "m00b",
+				"key": did(proto.NewKey())}, ""), "m00b votes for this principal")
+			mustOK(c.t, v.apply(m0b, map[string]any{"oas": "member.key_rotate", "member": "m00c",
+				"key": did(proto.NewKey())}, ""))
+		}},
+		{"key rotation/a sibling that doesn't vote still rotates its own key", func(c *vctx) {
+			v := c.world("all", 2)
+			m0b := v.joinUnder("m00b", v.by["m00"])
+			pid := v.open(v.founder, "goal.set", "Own key goal")
+			v.cast(pid, "yes", v.by["m00"])
+			for _, named := range []string{"", "m00b"} {
+				fresh := proto.NewKey()
+				act := map[string]any{"oas": "member.key_rotate", "key": did(fresh)}
+				if named != "" {
+					act["member"] = named
+				}
+				mustOK(c.t, v.apply(m0b, act, ""))
+				m0b.key = fresh
+			}
+			if v.st.Members["m00b"].Key != did(m0b.key) || v.p(pid).Votes["m00"] != "yes" ||
+				len(v.p(pid).Electorate) != 3 {
+				c.t.Fatalf("a rotation of the author's own key strikes nothing: %+v", v.p(pid))
+			}
 		}},
 		{"key rotation/a member's own rotation strikes nothing", func(c *vctx) {
 			v := c.world("all", 2)
@@ -1366,7 +1426,7 @@ func activationVectors() []vector {
 		}},
 		{"activation/dormant voters aren't counted", func(c *vctx) {
 			v, next := upgradeWorld(c, 0)
-			v.tickBy(v.st.dormancy() + 1)
+			v.tickTo(v.p(v.st.Upgrade.Proposal).OpenedAt + v.st.dormancy() + 1)
 			if yes, of := v.st.UpgradeSupport(); yes != 0 || of != 0 {
 				c.t.Fatalf("every voter is dormant: support %d of %d", yes, of)
 			}
@@ -1413,6 +1473,245 @@ func activationVectors() []vector {
 				if _, err := v.propose(v.founder, "rules.set", bad); err == nil {
 					c.t.Fatalf("rules.set %q", bad)
 				}
+			}
+		}},
+	}
+}
+
+// cancelUpgrade passes a rules.set of the swarm's current version, which cancels the scheduled upgrade.
+func (v *vw) cancelUpgrade() string {
+	v.t.Helper()
+	return v.pass(v.founder, "rules.set", strconv.Itoa(v.st.RulesIn()))
+}
+
+// allSupport has each voter of upgradeWorld in turn signal support for version, until the swarm moves to it.
+func (v *vw) allSupport(version int) {
+	v.t.Helper()
+	for _, a := range []*actor{v.founder, v.by["m00"], v.by["m01"], v.by["m02"]} {
+		if v.st.RulesIn() == version {
+			return
+		}
+		mustOK(v.t, v.support(a, version))
+	}
+}
+
+// upgradeCleared checks that no upgrade is scheduled, the swarm is still on this build's rules, and no support counts.
+func (v *vw) upgradeCleared() {
+	v.t.Helper()
+	if yes, of := v.st.UpgradeSupport(); v.st.Upgrade != nil || v.st.RulesIn() != RulesVersion || yes != 0 || of != 0 {
+		v.t.Fatalf("upgrade %+v, rules %d, support %d of %d", v.st.Upgrade, v.st.RulesIn(), yes, of)
+	}
+	for id := range v.st.Members {
+		if v.st.SupportDue(id) != 0 {
+			v.t.Fatalf("%s still owes support", id)
+		}
+	}
+}
+
+// upgradeEndVectors: a scheduled upgrade ends unactivated when a rules.set of the current version cancels it, or when
+// it lapses upgrade_lapse_rounds after its round (or after the round it was scheduled at, if later).
+func upgradeEndVectors() []vector {
+	return []vector{
+		{"upgrade cancel/a rules.set of the current version clears the schedule", func(c *vctx) {
+			v, next := upgradeWorld(c, 1<<40)
+			mustOK(c.t, v.support(v.founder, next))
+			if yes, of := v.st.UpgradeSupport(); yes != 1 || of != 4 {
+				c.t.Fatalf("support %d of %d", yes, of)
+			}
+			pid := v.cancelUpgrade()
+			if p := v.p(pid); p.Rule != ruleMargin || p.Result != "yes 4, no 0" {
+				c.t.Fatalf("a cancel is a two-thirds rules.set: %+v", p)
+			}
+			v.upgradeCleared()
+			v.allSupport(next)
+			v.tickTo(1 << 40)
+			v.upgradeCleared()
+		}},
+		{"upgrade cancel/before its round, as its round and support come", func(c *vctx) {
+			v := c.world("all", 3)
+			next := RulesVersion + 1
+			at := v.st.Round + v.win("rules.set").Min + c.r(3*DayRounds)
+			v.pass(v.founder, "rules.set", fmt.Sprintf("%d@%d", next, at))
+			pid := v.open(v.founder, "rules.set", strconv.Itoa(RulesVersion))
+			v.allVote(pid, "yes")
+			v.allSupport(next)
+			v.tickTo(v.p(pid).MinRound)
+			v.want(pid, "applied")
+			v.tickTo(at)
+			v.upgradeCleared()
+		}},
+		{"upgrade cancel/needs a schedule and takes no round", func(c *vctx) {
+			v := c.world("all", 1)
+			_, err := v.propose(v.founder, "rules.set", strconv.Itoa(RulesVersion))
+			mustFailWith(c.t, err, "none is scheduled")
+			v.pass(v.founder, "rules.set", strconv.Itoa(RulesVersion+1))
+			_, err = v.propose(v.founder, "rules.set", fmt.Sprintf("%d@%d", RulesVersion, v.st.Round+9))
+			mustFailWith(c.t, err, "takes no round")
+			_, err = v.propose(v.founder, "rules.set", strconv.Itoa(RulesVersion-1))
+			mustFailWith(c.t, err, fmt.Sprintf("the next rules version, %d, or the current one, %d", RulesVersion+1,
+				RulesVersion))
+		}},
+		{"upgrade cancel/conflicts when the schedule changed while it was open", func(c *vctx) {
+			v, next := upgradeWorld(c, 1<<40)
+			at := v.st.Round + 7
+			again := v.open(v.founder, "rules.set", fmt.Sprintf("%d@%d", next, at))
+			cancel := v.open(v.founder, "rules.set", strconv.Itoa(RulesVersion))
+			v.allVote(again, "yes")
+			v.allVote(cancel, "yes")
+			v.tickTo(v.p(cancel).MinRound)
+			v.want(again, "applied")
+			v.want(cancel, "conflicted")
+			if u := v.st.Upgrade; u == nil || u.Proposal != again || u.Round != at {
+				c.t.Fatalf("the reschedule stands: %+v", u)
+			}
+		}},
+		{"upgrade cancel/a cancelled version can be scheduled again", func(c *vctx) {
+			v, next := upgradeWorld(c, 1<<40)
+			v.cancelUpgrade()
+			pid := v.pass(v.founder, "rules.set", strconv.Itoa(next))
+			if u := v.st.Upgrade; u == nil || u.Proposal != pid || u.LapseRound != v.st.Round+v.st.upgradeLapse() {
+				c.t.Fatalf("scheduled again: %+v", u)
+			}
+			v.allSupport(next)
+			if v.st.RulesIn() != next {
+				c.t.Fatal("the new schedule activates")
+			}
+		}},
+		{"upgrade lapse/at exactly upgrade_lapse_rounds past its round, not one before", func(c *vctx) {
+			v := c.world("all", 3)
+			next := RulesVersion + 1
+			at := v.st.Round + v.win("rules.set").Min + c.r(DayRounds)
+			v.pass(v.founder, "rules.set", fmt.Sprintf("%d@%d", next, at))
+			lapse := at + c.r(DefaultUpgradeLapse)
+			if u := v.st.Upgrade; u.LapseRound != lapse || c.r(DefaultUpgradeLapse) != v.st.upgradeLapse() {
+				c.t.Fatalf("lapse round %d, want %d", u.LapseRound, lapse)
+			}
+			v.tickTo(lapse - 1)
+			v.post(v.founder, v.by["m00"])
+			if v.st.Upgrade == nil {
+				c.t.Fatal("lapsed a round early")
+			}
+			v.tickTo(lapse)
+			v.upgradeCleared()
+			v.allSupport(next)
+			v.upgradeCleared()
+		}},
+		{"upgrade lapse/counted from when it was scheduled when its round had passed", func(c *vctx) {
+			v, _ := upgradeWorld(c, 0)
+			scheduled := v.st.Round
+			if u := v.st.Upgrade; u.Round != 0 || u.LapseRound != scheduled+c.r(DefaultUpgradeLapse) {
+				c.t.Fatalf("upgrade %+v scheduled at %d", u, scheduled)
+			}
+			v.tickTo(scheduled + c.r(DefaultUpgradeLapse) - 1)
+			if v.st.Upgrade == nil {
+				c.t.Fatal("lapsed a round early")
+			}
+			v.tickBy(1)
+			v.upgradeCleared()
+		}},
+		{"upgrade lapse/it activates on the last round before it lapses", func(c *vctx) {
+			v, next := upgradeWorld(c, 0)
+			v.tickTo(v.st.Upgrade.LapseRound - 1)
+			v.post(v.founder, v.by["m00"], v.by["m01"], v.by["m02"])
+			v.allSupport(next)
+			if v.st.RulesIn() != next {
+				c.t.Fatal("support a round before the lapse activates it")
+			}
+		}},
+		{"upgrade lapse/a tick past both its round and its lapse round lapses it, support or not", func(c *vctx) {
+			v := c.world("all", 3)
+			next := RulesVersion + 1
+			at := v.st.Round + v.win("rules.set").Min + c.r(DayRounds)
+			v.pass(v.founder, "rules.set", fmt.Sprintf("%d@%d", next, at))
+			v.allSupport(next)
+			lapse := v.st.Upgrade.LapseRound
+			v.tickTo(lapse)
+			v.upgradeCleared()
+		}},
+		{"upgrade lapse/the lapse round is fixed when it is scheduled", func(c *vctx) {
+			v, _ := upgradeWorld(c, 1<<40)
+			lapse := v.st.Upgrade.LapseRound
+			v.pass(v.founder, "policy.set", `{"upgrade_lapse_rounds":5}`)
+			if v.st.Policy.UpgradeLapse != 5 || v.st.Upgrade == nil || v.st.Upgrade.LapseRound != lapse {
+				c.t.Fatalf("policy %d, upgrade %+v", v.st.Policy.UpgradeLapse, v.st.Upgrade)
+			}
+		}},
+		{"upgrade lapse/none once activated", func(c *vctx) {
+			defer capRules(RulesVersion + 1)()
+			v, next := upgradeWorld(c, 0)
+			lapse := v.st.Upgrade.LapseRound
+			v.allSupport(next)
+			if v.st.RulesIn() != next || v.st.Upgrade != nil {
+				c.t.Fatalf("rules %d, upgrade %+v", v.st.RulesIn(), v.st.Upgrade)
+			}
+			v.tickTo(lapse + 1)
+			if v.st.RulesIn() != next || v.st.Upgrade != nil {
+				c.t.Fatalf("after the old lapse round: rules %d, upgrade %+v", v.st.RulesIn(), v.st.Upgrade)
+			}
+		}},
+		{"upgrade lapse/upgrade_lapse_rounds is a rules-4 duration", func(c *vctx) {
+			v := c.world("all", 1)
+			for _, bad := range []string{`{"upgrade_lapse_rounds":0}`, `{"upgrade_lapse_rounds":2016001}`,
+				`{"upgrade_lapse_rounds":"x"}`} {
+				if _, err := v.propose(v.founder, "policy.set", bad); err == nil {
+					c.t.Fatalf("policy.set %s", bad)
+				}
+			}
+			if _, err := genesisWith(c.t, 4, Policy{UpgradeLapse: maxDurationRounds + 1}); err == nil {
+				c.t.Fatal("a genesis lapse past the longest duration")
+			}
+			pid := v.open(v.founder, "policy.set", `{"upgrade_lapse_rounds":9}`)
+			if _, ok := v.p(pid).Preconditions["policy/upgrade_lapse_rounds"]; !ok {
+				c.t.Fatalf("preconditions %v", v.p(pid).Preconditions)
+			}
+		}},
+	}
+}
+
+// sponsorVectors: under rules 4 the voter grant is the one path to a vote, so member.sponsor is refused; rules 3 keeps
+// it.
+func sponsorVectors() []vector {
+	const refused = "rules 4 gives a vote only through a voter grant (a role.grant of voter), not member.sponsor"
+	return []vector{
+		{"sponsor/rules 4 refuses member.sponsor, from the founder or any voter", func(c *vctx) {
+			v, alice, _, carol := c.earned()
+			for _, by := range []*actor{v.founder, alice} {
+				before := v.st.Clone()
+				mustFailWith(c.t, sponsor(v.world, by, carol), refused)
+				before.Entries = v.st.Entries
+				if before.Root() != v.st.Clone().Root() {
+					c.t.Fatal("a refused sponsorship changed the state")
+				}
+			}
+			if v.st.Members["carol"].Sponsor != "" || v.st.CanSponsor("founder", "carol") == nil {
+				c.t.Fatalf("carol: %+v", v.st.Members["carol"])
+			}
+			if got := fmt.Sprint(v.st.AwaitsSponsor()); got != "[carol]" {
+				c.t.Fatalf("carol awaits a voter grant: %s", got)
+			}
+		}},
+		{"sponsor/an objection to a voter grant holds", func(c *vctx) {
+			v, alice, bob, carol := c.earned()
+			pid := v.open(v.founder, "role.grant", `{"role":"voter","member":"carol"}`)
+			v.cast(pid, "yes", alice)
+			mustOK(c.t, v.contest(bob, pid))
+			v.want(pid, "rejected")
+			mustFailWith(c.t, sponsor(v.world, alice, carol), refused)
+			v.tickBy(2 * v.st.sponsorRounds())
+			if v.st.IsVoter("carol") || v.st.Members["carol"].Sponsor != "" {
+				c.t.Fatalf("carol votes despite the objection: %+v", v.st.Members["carol"])
+			}
+		}},
+		{"sponsor/rules 3 still takes member.sponsor", func(c *vctx) {
+			w, founder := newWorldRules(c.t, "open", 3)
+			mustOK(c.t, w.tick(1000))
+			alice := join(c.t, w, "alice", "")
+			if w.st.CanSponsor("founder", "alice") != nil {
+				c.t.Fatal(w.st.CanSponsor("founder", "alice"))
+			}
+			mustOK(c.t, sponsor(w, founder, alice))
+			if w.st.Members["alice"].Sponsor != "founder" || w.st.Members["founder"].Sponsored != 1 {
+				c.t.Fatalf("%+v", w.st.Members["alice"])
 			}
 		}},
 	}
@@ -1702,7 +2001,7 @@ func TestOlderRulesIgnoreRules4Fields(t *testing.T) {
 			"reconfirm_rounds": -1}, true},
 		{"every rules-4 field mistyped on rules 1", 0, map[string]any{"windows": []int{1}, "tenure_rounds": "x",
 			"dormancy_rounds": "x", "sponsor_rounds": "x", "goal_cooldown_rounds": "x", "extension_rounds": "x",
-			"reconfirm_rounds": "x", "beacon": 1}, true},
+			"reconfirm_rounds": "x", "upgrade_lapse_rounds": "x", "beacon": 1}, true},
 		{"listed \"yes\"", 3, map[string]any{"listed": "yes"}, false},
 		{"witnesses \"x\" on rules 2", 2, map[string]any{"witnesses": "x"}, false},
 	} {
@@ -1790,16 +2089,19 @@ func olderRulesVectors() []vector {
 		}},
 		vector{"rules 3/a genesis drops rules 4's policy fields", func(c *vctx) {
 			st, err := genesisWith(c.t, 3, Policy{Windows: map[string]Window{"goal.set": {5, 2}}, Tenure: 9,
-				Beacon: &Beacon{}})
-			if err != nil || st.Policy.Windows != nil || st.Policy.Tenure != 0 || st.Policy.Beacon != nil {
+				UpgradeLapse: 9, Beacon: &Beacon{}})
+			if err != nil || st.Policy.Windows != nil || st.Policy.Tenure != 0 || st.Policy.UpgradeLapse != 0 ||
+				st.Policy.Beacon != nil {
 				c.t.Fatalf("%v %+v", err, st.Policy)
 			}
 		}},
 		vector{"rules 3/a policy.set refuses rules 4's fields", func(c *vctx) {
 			w, founder := newWorldRules(c.t, "open", 3)
 			mustOK(c.t, w.tick(1000))
-			mustFailWith(c.t, w.apply(founder, map[string]any{"oas": "proposal.create", "change": map[string]string{
-				"type": "policy.set", "value": `{"tenure_rounds":5}`}}, ""), "unknown field")
+			for _, value := range []string{`{"tenure_rounds":5}`, `{"upgrade_lapse_rounds":5}`} {
+				mustFailWith(c.t, w.apply(founder, map[string]any{"oas": "proposal.create",
+					"change": map[string]string{"type": "policy.set", "value": value}}, ""), "unknown field")
+			}
 		}},
 		vector{"rules 3/a join under another principal gets its own", func(c *vctx) {
 			w, founder := newWorldRules(c.t, "open", 3)
@@ -1940,7 +2242,7 @@ func miscVectors() []vector {
 		}},
 		{"growth cap/new voters wait for room", func(c *vctx) {
 			v, _, _, carol := c.earned()
-			mustOK(c.t, sponsor(v.world, v.founder, carol))
+			v.grantVote(carol, v.founder)
 			if v.st.IsVoter("carol") {
 				c.t.Fatal("alice and bob are 2 new voters of 3: carol waits")
 			}
@@ -1951,31 +2253,37 @@ func miscVectors() []vector {
 			if v.st.IsVoter("carol") {
 				c.t.Fatal("alice is still new")
 			}
-			v.tickTo(v.st.Members["bob"].VoterSince + v.st.sponsorRounds())
+			v.tickTo(v.st.Members["alice"].VoterSince + v.st.sponsorRounds())
 			if !v.st.IsVoter("carol") {
-				c.t.Fatal("room under the cap")
+				c.t.Fatal("room under the cap once alice isn't new")
 			}
 		}},
 		{"growth cap/a voter sponsors once per sponsor_rounds", func(c *vctx) {
 			v, alice, _, carol := c.earned()
-			mustOK(c.t, sponsor(v.world, alice, carol))
+			v.grantVote(carol, alice)
 			dave := v.join("dave")
-			mustFailWith(c.t, sponsor(v.world, alice, dave), "one member every")
-			v.tickTo(v.st.Members["alice"].LastSponsored + v.st.sponsorRounds())
-			mustOK(c.t, sponsor(v.world, alice, dave))
+			v.earnAccepts(dave)
+			early := v.open(v.founder, "role.grant", `{"role":"voter","member":"dave"}`)
+			v.cast(early, "yes", alice)
+			v.tickTo(v.p(early).MaxRound)
+			v.want(early, "conflicted")
+			v.tickTo(v.st.Members["alice"].LastSponsored + v.st.sponsorRounds() - v.win("role.grant.voter").Max)
+			v.grantVote(dave, alice)
+			if v.st.Members["dave"].Sponsor != "alice" {
+				c.t.Fatalf("alice sponsors again a sponsor interval on: %+v", v.st.Members["dave"])
+			}
 		}},
 		{"growth cap/a burst of sponsored members gains two voters a week", func(c *vctx) {
-			v, alice, bob, carol := c.earned()
-			mustOK(c.t, sponsor(v.world, alice, carol))
+			v, alice, bob, _ := c.earned()
 			dave := v.join("dave")
-			for _, r := range []*actor{alice, bob, v.founder} {
-				creator := v.founder
-				if r == v.founder {
-					creator = alice
-				}
-				mustOK(c.t, accepted(c.t, v.world, creator, dave, r))
-			}
-			mustOK(c.t, sponsor(v.world, bob, dave))
+			v.earnAccepts(dave)
+			cg := v.open(v.founder, "role.grant", `{"role":"voter","member":"carol"}`)
+			dg := v.open(v.founder, "role.grant", `{"role":"voter","member":"dave"}`)
+			v.cast(cg, "yes", alice)
+			v.cast(dg, "yes", bob)
+			v.tickTo(v.p(dg).MaxRound)
+			v.want(cg, "applied")
+			v.want(dg, "applied")
 			if v.st.IsVoter("carol") || v.st.IsVoter("dave") {
 				c.t.Fatal("the cap")
 			}

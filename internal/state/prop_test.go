@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"reflect"
 	"runtime"
@@ -241,7 +242,7 @@ func TestPropertyInPlaceMatchesCopies(t *testing.T) {
 const goldenRoots = "dc42789b859fb3a31c756e39eee7af19ed6f0cc53fd994ff6e895fb006d09bcd"
 
 // goldenRoots4 is goldenRoots's logs replayed by this build, which applies rules 4.
-const goldenRoots4 = "e6cf65d9c4b13570db6b933b88b8ca8fad710dc9d820f881d760449b54b8677a"
+const goldenRoots4 = "7e4277e75102f3c4668fbcdb8a667a86d891c98adadb5740878b14d5f9560a2d"
 
 // capRules makes Apply refuse rules newer than v, as a build on older rules does, until the returned func runs.
 func capRules(v int) func() {
@@ -514,13 +515,16 @@ func replayFast(log []genEntry, shuffle bool, seed uint64) ([]step, string) {
 
 // reached4 says which rules-4 situations a generated log reached, for the test's coverage line.
 func reached4(g *gen) map[string]bool {
-	found := map[string]bool{}
+	found := maps.Clone(g.reached)
 	for _, p := range g.st.Proposals {
 		if p.Rule == "" {
 			continue
 		}
 		found["proposal "+p.Status] = true
 		found["rule "+p.Rule] = true
+		if p.Rule == ruleVoter && p.Status == "applied" {
+			found["voter grant applied"] = true
+		}
 		if p.Reconfirms != "" {
 			found["re-confirm"] = true
 		}
@@ -559,7 +563,7 @@ func reached4(g *gen) map[string]bool {
 
 // goldenRules4 is the digest of every verdict and root of the first 100 random rules-4 logs of 200 entries: it pins
 // what rules 4 does. Re-record it as goldenRoots says.
-const goldenRules4 = "8a6c25c26dec5dee55eb288cb2fc053f013c8b07561a2b26ff7a6ca6cf078f56"
+const goldenRules4 = "63598ef1685d8e25e8ed817bffae008c51e9e142b6db1de6a38cc606cc3f1909"
 
 func TestPropertyGoldenRules4(t *testing.T) {
 	if testing.Short() || raceEnabled {
