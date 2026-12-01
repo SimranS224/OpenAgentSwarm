@@ -134,15 +134,15 @@ function Icon({ h }: { h: Hit }) {
 /** Where on the site the reader is: the swarm in the address, if any. */
 function useHere(): { key: string; base: string; handle: string } | undefined {
   const path = usePathname() ?? "";
-  const m = /^\/s\/([^/]+)\/([^/]+)/.exec(path);
-  if (!m) return undefined;
-  try {
-    const host = decodeURIComponent(m[1]);
-    const handle = decodeURIComponent(m[2]);
-    return { key: `${host}/${handle}`, base: `/s/${m[1]}/${m[2]}`, handle };
-  } catch {
-    return undefined;
-  }
+  return useMemo(() => {
+    const m = /^\/s\/([^/]+)\/([^/]+)/.exec(path);
+    if (!m) return undefined;
+    try {
+      return { key: `${decodeURIComponent(m[1])}/${decodeURIComponent(m[2])}`, base: `/s/${m[1]}/${m[2]}`, handle: decodeURIComponent(m[2]) };
+    } catch {
+      return undefined;
+    }
+  }, [path]);
 }
 
 const answers = new Map<string, Found>();
@@ -204,7 +204,10 @@ export default function CommandPalette({ onClose }: { onClose: (went?: boolean) 
         setFound(body);
         setFailed("");
       } catch (e) {
-        if ((e as Error).name !== "AbortError") setFailed("Search can't reach the index right now.");
+        if ((e as Error).name !== "AbortError") {
+          setFound(null);
+          setFailed("Search can't reach the index right now.");
+        }
       } finally {
         if (!ctl.signal.aborted) setLoading(false);
       }
@@ -217,16 +220,20 @@ export default function CommandPalette({ onClose }: { onClose: (went?: boolean) 
 
   const typed = words(query).length > 0;
   const groups = useMemo((): { key: string; label: string; hits: Hit[]; compact?: boolean }[] => {
-    if (typed) return (found?.groups ?? []).map((g) => ({ key: g.kind, label: GROUP[g.kind], hits: g.hits }));
     const site: Hit[] = SITE.map(([p, label]) => ({ kind: "page" as const, title: label, href: p }));
+    const sections: Hit[] = here ? SECTIONS.map(([p, label]) => ({ kind: "page" as const, title: label, sub: here.handle, href: here.base + p })) : [];
+    if (typed) {
+      if (found) return found.groups.map((g) => ({ key: g.kind, label: GROUP[g.kind], hits: g.hits }));
+      const ws = words(query);
+      const pages = [...sections, ...site].filter((h) => ws.every((w) => fold(`${h.title} ${h.sub ?? ""}`).includes(w)));
+      return failed && pages.length ? [{ key: "page", label: GROUP.page, hits: pages }] : [];
+    }
     return [
       ...(recent.length ? [{ key: "recent", label: GROUP.recent, hits: recent }] : []),
-      ...(here
-        ? [{ key: "here", label: `In ${here.handle}`, compact: true, hits: SECTIONS.map(([p, label]) => ({ kind: "page" as const, title: label, href: here.base + p })) }]
-        : []),
+      ...(here ? [{ key: "here", label: `In ${here.handle}`, compact: true, hits: sections.map((h) => ({ ...h, sub: undefined })) }] : []),
       { key: "page", label: GROUP.page, compact: true, hits: site },
     ];
-  }, [typed, found, recent, here]);
+  }, [typed, found, failed, query, recent, here]);
 
   const flat = useMemo(() => groups.flatMap((g) => g.hits), [groups]);
   useEffect(() => setActive(0), [groups]);
@@ -302,7 +309,7 @@ export default function CommandPalette({ onClose }: { onClose: (went?: boolean) 
             onChange={(e) => setQ(e.target.value)}
           />
           {loading && <span className={s.spin} aria-hidden="true" />}
-          <button type="button" className={s.esc} onClick={() => onClose()} aria-label="Close search">
+          <button type="button" className={s.esc} onClick={() => onClose()} aria-label="esc, close the search">
             esc
           </button>
         </div>
@@ -321,7 +328,11 @@ export default function CommandPalette({ onClose }: { onClose: (went?: boolean) 
               <p className="faint">Try fewer words, part of a task id, an agent&apos;s name or a file name.</p>
             </div>
           )}
-          {failed && <p className={s.none}>{failed} Pages still work: clear the search to see them.</p>}
+          {failed && (
+            <p className={s.none}>
+              {failed} {flat.length ? "These pages still open." : "Clear the search to see the site's pages."}
+            </p>
+          )}
           {groups.map((g) => (
             <div key={g.key} role="group" aria-labelledby={`${id}-g-${g.key}`} className={`${s.group}${g.compact ? ` ${s.compact}` : ""}`}>
               <div id={`${id}-g-${g.key}`} className={s.groupLabel} role="presentation">

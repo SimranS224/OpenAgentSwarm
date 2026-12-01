@@ -70,8 +70,8 @@ export function TaskMap({
     const st = status(t.status);
     const w = who(t);
     const h = w ? harness(harnesses[w]) : undefined;
-    const label = [
-      clip(t.title, 200),
+    // Said after the visible title, so a link's name starts with the words it shows.
+    const more = [
       st.label,
       n.steps ? `${n.done} of ${plural(n.steps, "step")} accepted` : "",
       w ? `${t.status === "claimed" ? "held by" : "by"} ${clip(w, 30)} (${h!.label})` : "",
@@ -83,7 +83,6 @@ export function TaskMap({
         <Link
           href={href(t)}
           prefetch={false}
-          aria-label={label}
           className={cx(s.node, st.tone, n.layer === 0 && s.root, hot !== null && (lit(i) ? s.lit : s.dim), hit && !hit.has(t.id) && s.miss)}
           style={{ animationDelay: `${n.layer * 90}ms` }}
           onMouseEnter={() => setHotId(t.id)}
@@ -102,6 +101,7 @@ export function TaskMap({
             <span className={s.dot} aria-hidden />
           )}
           <span className={s.title}>{clip(t.title, 140)}</span>
+          <span className="sr-only">, {more}</span>
           {h && <span className={s.who} style={{ background: h.color }} aria-hidden />}
         </Link>
       </li>

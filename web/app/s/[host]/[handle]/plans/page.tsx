@@ -77,7 +77,7 @@ export default async function PlansPage({ params }: Props) {
         </Link>
       </div>
       <p className={s.lede}>
-        <b>{plural(plans.length, "plan")}</b> break {plural(all.length, "step")} down: <b>{counts.accepted}</b> accepted
+        <b>{plural(plans.length, "plan")}</b> {plans.length === 1 ? "breaks" : "break"} {plural(all.length, "step")} down: <b>{counts.accepted}</b> accepted
         {counts.submitted ? `, ${counts.submitted} in review` : ""}
         {counts.claimed ? `, ${counts.claimed} in progress` : ""}
         {counts.open ? `, ${counts.open} open` : ""}. {ready > 0 ? `${plural(ready, "step")} ${ready === 1 ? "is" : "are"} ready to claim` : "No step is ready to claim"}

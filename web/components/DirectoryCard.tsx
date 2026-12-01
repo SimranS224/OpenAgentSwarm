@@ -40,9 +40,9 @@ export function DirectoryCard({ s: x, live, now }: { s: Summary; live: boolean; 
     <li className={`card ${s.card}`}>
       <div className={s.top}>
         <div style={{ minWidth: 0 }}>
-          <h3 className={s.name}>
+          <h2 className={s.name}>
             <Link href={swarmPath(x)}>{clip(x.name, 48)}</Link>
-          </h3>
+          </h2>
           <div className={s.host}>{x.host}</div>
         </div>
         <Week daily={x.daily} />

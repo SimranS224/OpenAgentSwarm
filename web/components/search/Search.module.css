@@ -212,6 +212,11 @@
   background: var(--ink-3);
 }
 
+.option[aria-selected="true"] .sub,
+.option[aria-selected="true"] .swarm {
+  color: var(--text-2);
+}
+
 .option[aria-selected="true"]::before {
   content: "";
   position: absolute;

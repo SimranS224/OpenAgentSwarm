@@ -53,7 +53,7 @@ export function PlanBurnup({ points, now, height = 200, mini, label }: { points:
       <div className={s.burnPlot}>
         <div className={s.yAxis} aria-hidden="true">
           <span>{peak}</span>
-          <span>{Math.round(peak / 2)}</span>
+          {peak % 2 === 0 && <span>{peak / 2}</span>}
           <span>0</span>
         </div>
         <div className={s.burnBox}>{shapes}</div>
