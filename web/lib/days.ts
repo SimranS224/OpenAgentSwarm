@@ -56,7 +56,7 @@ export type SwarmLog = {
 };
 
 export type Step = { at: number; kind: string; actor?: string; task: string; title: string };
-/** An accept: `attempt` is its place among the task's reviewed submissions, a resubmission after a rebase being none;
+/** An accept: `attempt` is how many times its task had been submitted, as the task's own page counts its attempts;
  * `n` is its place among the swarm's accepts, and `firstFor` says it was its worker's first, where the timeline holds
  * every task. */
 export type Accept = { task: string; title: string; at: number; worker?: string; reviewer?: string; attempt: number; backs: number; n?: number; firstFor?: boolean };
@@ -164,13 +164,17 @@ export function buildDays(log: SwarmLog): Days {
     return a;
   };
   const lastSub = new Map<string, string>();
+  const subs = new Map<string, number>();
   const backs = new Map<string, number>();
   const moved = new Map<string, number>();
   const credited = new Set<string>();
   let total = 0;
   for (const s of steps) {
     const f = dayOf(s.at);
-    if (s.kind === "submitted" && s.actor) lastSub.set(s.task, s.actor);
+    if (s.kind === "submitted") {
+      subs.set(s.task, (subs.get(s.task) ?? 0) + 1);
+      if (s.actor) lastSub.set(s.task, s.actor);
+    }
     if (s.kind === "sent_back") backs.set(s.task, (backs.get(s.task) ?? 0) + 1);
     if (!f) continue;
     const h = new Date(s.at).getUTCHours();
@@ -197,7 +201,7 @@ export function buildDays(log: SwarmLog): Days {
         if (worker) credited.add(worker);
         total++;
         f.accepts.push({
-          task: s.task, title: s.title, at: s.at, worker, reviewer: s.actor, attempt: (backs.get(s.task) ?? 0) + 1, backs: backs.get(s.task) ?? 0,
+          task: s.task, title: s.title, at: s.at, worker, reviewer: s.actor, attempt: subs.get(s.task) ?? 0, backs: backs.get(s.task) ?? 0,
           ...(tl.capped ? {} : { n: total, firstFor }),
         });
         if (worker) agentOf(f, worker).accepted++;

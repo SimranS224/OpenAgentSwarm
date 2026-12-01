@@ -164,6 +164,13 @@ export const PAGES: Row[] = [
   { name: "proposal", path: (s) => !!s.proposal && `${s.base}/governance/${enc(s.proposal)}`, landmark: h1() },
   { name: "days", path: (s) => `${s.base}/days`, landmark: heading("Day by day") },
   { name: "day", path: (s) => `${s.base}/days/${s.day}`, landmark: h1(), old: 404 },
+  // Its attempts are its submissions, as its task page counts them: a resubmission after a rebase is one.
+  {
+    name: "day of a task accepted after a send-back and a rebase",
+    path: (s) => !!s.resubmitted && `${s.base}/days/${s.resubmitted.day}`,
+    landmark: (p) => p.locator("li").filter({ hasText: RESUBMITTED.title }).getByText(/on its 3rd attempt, after 1 send-back/),
+    old: 404,
+  },
   { name: "today", path: (s) => s.handle === "big" && `${s.base}/days/${s.today}`, landmark: h1(), old: 404 },
   { name: "day before the swarm", path: (s) => s.handle === "newborn" && `${s.base}/days/2000-01-01`, status: 404, landmark: notFound },
   { name: "day that isn't one", path: `/s/${HOST}/big/days/2026-02-30`, status: 404, landmark: notFound },
