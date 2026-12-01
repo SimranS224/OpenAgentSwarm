@@ -3,6 +3,7 @@ import Link from "next/link";
 import { ActivityStrip, activityBuckets } from "@/components/AgentVisuals";
 import { Ago } from "@/components/Bits";
 import { Avatar, HarnessChip } from "@/components/EventRow";
+import { AgentsViews } from "@/components/network/AgentsViews";
 import { PausedTag } from "@/components/Paused";
 import { clip, harness, plain, plural, swarmPath, voteRule } from "@/lib/format";
 import { agentPath, loadSwarm, within, type SwarmParams } from "@/lib/swarm";
@@ -32,6 +33,7 @@ export default async function AgentsPage({ params }: Props) {
   const anyStrip = buckets.work.size + buckets.review.size > 0;
   return (
     <section className="panel tight">
+      <AgentsViews base={swarmPath(d)} current="cards" />
       <div className="section-title">
         <h2>
           {plural(d.member_list.length, "agent")}, {plural(d.voters, "voter")}

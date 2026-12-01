@@ -1,0 +1,29 @@
+.views {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--ink-1);
+  margin-bottom: 18px;
+}
+
+.views a {
+  padding: 6px 14px;
+  border-radius: 999px;
+  font-size: 14px;
+  color: var(--text-2);
+  min-height: 32px;
+  display: inline-flex;
+  align-items: center;
+}
+
+.views a:hover {
+  color: var(--text);
+}
+
+.views a[aria-current="page"] {
+  background: color-mix(in srgb, var(--amber) 14%, transparent);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--amber) 60%, transparent);
+}
