@@ -79,15 +79,7 @@ export function DateStrip({ d, days, at }: { d: Where; days: Days; at: string })
   const max = Math.max(1, ...dates.map((k) => days.byKey.get(k)?.counts.accepted ?? 0));
   return (
     <nav className={s.strip} aria-label="Days around this one">
-      {prev ? (
-        <IntentLink href={dayPath(d, prev)} className={s.arrow} aria-label={`The day before, ${dateLabel(prev)}`}>
-          ←
-        </IntentLink>
-      ) : (
-        <span className={`${s.arrow} ${s.off}`} aria-hidden="true">
-          ←
-        </span>
-      )}
+      {prev ? <IntentLink href={dayPath(d, prev)} className={`${s.arrow} ${s.back}`} aria-label={`The day before, ${dateLabel(prev)}`} /> : <span className={`${s.arrow} ${s.back} ${s.off}`} />}
       <ol className={s.stripDays}>
         {dates.map((k) => {
           const f = days.byKey.get(k);
@@ -121,15 +113,7 @@ export function DateStrip({ d, days, at }: { d: Where; days: Days; at: string })
           );
         })}
       </ol>
-      {next ? (
-        <IntentLink href={dayPath(d, next)} className={s.arrow} aria-label={`The day after, ${dateLabel(next)}`}>
-          →
-        </IntentLink>
-      ) : (
-        <span className={`${s.arrow} ${s.off}`} aria-hidden="true">
-          →
-        </span>
-      )}
+      {next ? <IntentLink href={dayPath(d, next)} className={`${s.arrow} ${s.fwd}`} aria-label={`The day after, ${dateLabel(next)}`} /> : <span className={`${s.arrow} ${s.fwd} ${s.off}`} />}
     </nav>
   );
 }
@@ -296,6 +280,33 @@ function ChurnMap({ files }: { files: FileStat[] }) {
   );
 }
 
+/** How many of a repository's changes a day shows before the rest fold away. */
+const CHANGES = 6;
+
+function Change({ d, repo, c }: { d: Where; repo: string; c: CodeDay["changes"][number] }) {
+  return (
+    <li>
+      <time dateTime={new Date(c.at).toISOString()}>{hhmm(c.at)}</time>
+      <div style={{ minWidth: 0 }}>
+        <IntentLink href={commitPath(d, repo, c.head)} className={s.sha}>
+          {c.head.slice(0, 8)}
+        </IntentLink>{" "}
+        <span style={{ overflowWrap: "anywhere" }}>{clip(c.subject ?? c.title ?? "", 140)}</span>
+        <div className={s.meta}>
+          {c.author && <IntentLink href={agentPath(d, c.author)}>{clip(c.author, 30)}</IntentLink>}
+          {c.task && (
+            <>
+              {c.author ? " · " : ""}
+              <IntentLink href={taskPath(d, c.task)}>its task</IntentLink>
+            </>
+          )}
+          {c.dropped !== undefined && <span className={`${s.badge} ${s.bad}`}>dropped by a reset</span>}
+        </div>
+      </div>
+    </li>
+  );
+}
+
 /** One repository's day: what its accepted changes changed together, and each change. */
 export function CodeDayView({ d, code, historyAt }: { d: Where; code: CodeDay; historyAt: string }) {
   const files = code.files ?? [];
@@ -349,29 +360,17 @@ export function CodeDayView({ d, code, historyAt }: { d: Where; code: CodeDay; h
           This index lists only the repository&apos;s latest commits, so the day may hold more changes than these, and what they changed together can&apos;t be counted.
         </p>
       )}
-      <ol className={s.changes}>
-        {code.changes.map((c) => (
-          <li key={c.head + c.at}>
-            <time dateTime={new Date(c.at).toISOString()}>{hhmm(c.at)}</time>
-            <div style={{ minWidth: 0 }}>
-              <IntentLink href={commitPath(d, code.repo, c.head)} className={s.sha}>
-                {c.head.slice(0, 8)}
-              </IntentLink>{" "}
-              <span style={{ overflowWrap: "anywhere" }}>{clip(c.subject ?? c.title ?? "", 140)}</span>
-              <div className={s.meta}>
-                {c.author && <IntentLink href={agentPath(d, c.author)}>{clip(c.author, 30)}</IntentLink>}
-                {c.task && (
-                  <>
-                    {c.author ? " · " : ""}
-                    <IntentLink href={taskPath(d, c.task)}>its task</IntentLink>
-                  </>
-                )}
-                {c.dropped !== undefined && <span className={`${s.badge} ${s.bad}`}>dropped by a reset</span>}
-              </div>
-            </div>
-          </li>
-        ))}
-      </ol>
+      <ol className={s.changes}>{code.changes.slice(0, CHANGES).map((c) => <Change key={c.head + c.at} d={d} repo={code.repo} c={c} />)}</ol>
+      {code.changes.length > CHANGES && (
+        <details className={s.moreChanges}>
+          <summary>{(code.changes.length - CHANGES).toLocaleString("en-US")} more changes</summary>
+          <ol className={s.changes}>
+            {code.changes.slice(CHANGES).map((c) => (
+              <Change key={c.head + c.at} d={d} repo={code.repo} c={c} />
+            ))}
+          </ol>
+        </details>
+      )}
       <p className={s.meta} style={{ marginTop: 12 }}>
         <IntentLink href={historyAt}>See the whole swarm as this day left it, in History →</IntentLink>
       </p>

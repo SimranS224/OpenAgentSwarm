@@ -28,6 +28,9 @@ export type Swarm = {
   deep?: string;
   commit?: string;
   proposal?: string;
+  /** A day of its life (on big, one in the middle of it), and today, YYYY-MM-DD in UTC. */
+  day: string;
+  today: string;
 };
 
 /**
@@ -115,6 +118,12 @@ export const PAGES: Row[] = [
   { name: "file at a long path", path: (s) => !!s.deep && code(s, s.deep), landmark: tab("Code"), old: 404 },
   { name: "commit", path: (s) => !!s.commit && `${s.base}/code/${enc(s.repo!)}/commit/${s.commit}`, landmark: h1(), old: 404 },
   { name: "proposal", path: (s) => !!s.proposal && `${s.base}/governance/${enc(s.proposal)}`, landmark: h1() },
+  { name: "days", path: (s) => `${s.base}/days`, landmark: heading("Day by day") },
+  { name: "day", path: (s) => `${s.base}/days/${s.day}`, landmark: h1(), old: 404 },
+  { name: "today", path: (s) => s.handle === "big" && `${s.base}/days/${s.today}`, landmark: h1(), old: 404 },
+  { name: "day before the swarm", path: (s) => s.handle === "newborn" && `${s.base}/days/2000-01-01`, status: 404, landmark: notFound },
+  { name: "day that isn't one", path: `/s/${HOST}/big/days/2026-02-30`, status: 404, landmark: notFound },
+  { name: "this week", path: "/this-week", landmark: h1("This week in the swarms") },
 
   { name: "image of the site", path: "/opengraph-image", fetch: "png" },
   { name: "image of the bench", path: "/bench/opengraph-image", fetch: "png" },
@@ -127,6 +136,7 @@ export const PAGES: Row[] = [
   { name: "image of progress", path: (s) => `${s.base}/progress/opengraph-image`, fetch: "png" },
   { name: "image of a task", path: (s) => !!s.task && `${s.base}/tasks/${enc(s.task)}/opengraph-image`, fetch: "png" },
   { name: "image of an agent", path: (s) => `${s.base}/agents/${enc(s.agent)}/opengraph-image`, fetch: "png" },
+  { name: "image of a day", path: (s) => `${s.base}/days/${s.day}/opengraph-image`, fetch: "png" },
   { name: "badge", path: (s) => `/badge/${HOST}/${s.handle}`, fetch: "svg" },
   { name: "badge of who's live", path: (s) => `/badge/${HOST}/${s.handle}.svg?metric=live`, fetch: "svg" },
   { name: "badge of an unknown swarm", path: `/badge/${HOST}/no-such-swarm`, fetch: "svg" },
@@ -167,6 +177,7 @@ export const SWARMS: Swarm[] = ["big", "empty", "newborn"].map((handle) => {
   const odd = nested.find((p) => /[^\x20-\x7e]/.test(p)) ?? nested[0];
   const task = d.task_list[0]?.id;
   const other = (ok: (t: (typeof d.task_list)[number]) => boolean) => d.task_list.find((t) => t.id !== task && ok(t))?.id;
+  const started = Date.parse(detail.charter!.started!);
   return {
     handle,
     base: `/s/${HOST}/${handle}`,
@@ -185,6 +196,8 @@ export const SWARMS: Swarm[] = ["big", "empty", "newborn"].map((handle) => {
     deep: paths.find((p) => p.includes("very_long")),
     commit: repo?.head,
     proposal: d.proposals[0]?.id,
+    day: new Date(started + (handle === "big" ? 3 * 86_400_000 : 0)).toISOString().slice(0, 10),
+    today: data.now.toISOString().slice(0, 10),
   };
 });
 

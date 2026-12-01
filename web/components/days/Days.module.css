@@ -101,9 +101,42 @@
   color: var(--amber-2);
 }
 
-.sep {
+.also {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.also li {
+  display: inline;
+}
+
+.also li + li::before {
+  content: "·";
   color: var(--text-3);
-  padding: 0 0.45em;
+  padding: 0 0.5em;
+}
+
+@media (max-width: 640px) {
+  .also li {
+    display: block;
+    position: relative;
+    padding-left: 14px;
+    margin-top: 6px;
+  }
+
+  .also li::before,
+  .also li + li::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 0.62em;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    padding: 0;
+    background: var(--amber);
+  }
 }
 
 .numbers {
@@ -277,8 +310,14 @@ a.chip:hover {
 }
 
 .chip.none {
-  opacity: 0.35;
   border-style: dashed;
+  background: transparent;
+  color: var(--text-3);
+}
+
+.chip.none b {
+  color: var(--text-3);
+  font-weight: 500;
 }
 
 .arrow {
@@ -292,13 +331,23 @@ a.chip:hover {
   font-size: 18px;
 }
 
+.arrow.back::before {
+  content: "←";
+}
+
+.arrow.fwd::before {
+  content: "→";
+}
+
 a.arrow:hover {
   border-color: var(--line-2);
   color: var(--amber-2);
 }
 
 .arrow.off {
-  opacity: 0.3;
+  border-style: dashed;
+  background: transparent;
+  color: var(--line-2);
 }
 
 /* Sections */
@@ -783,6 +832,27 @@ a.arrow:hover {
   color: var(--amber);
 }
 
+.moreChanges > summary {
+  cursor: pointer;
+  margin-top: 10px;
+  font-size: 13.5px;
+  color: var(--text-2);
+  list-style: none;
+}
+
+.moreChanges > summary::-webkit-details-marker {
+  display: none;
+}
+
+.moreChanges > summary::before {
+  content: "+ ";
+  color: var(--amber);
+}
+
+.moreChanges[open] > summary::before {
+  content: "− ";
+}
+
 .codeHead {
   display: flex;
   flex-wrap: wrap;
@@ -972,7 +1042,7 @@ a.cell:hover {
 
 .cell.out {
   background: transparent;
-  color: color-mix(in srgb, var(--text-3) 50%, transparent);
+  color: var(--text-3);
 }
 
 .readout {

@@ -102,7 +102,7 @@ const by = (id?: string): Part[] => (id ? [", by ", who(id)] : []);
 
 /** A sentence's parts as plain text, for a title, a description, a picture or a tooltip, where a link can't go. */
 export function textOf(parts: Part[]): string {
-  return parts.map((p) => (typeof p === "string" ? p : "who" in p ? clip(p.who, 40) : p.title)).join("");
+  return parts.map((p) => (typeof p === "string" ? p : "who" in p ? clip(p.who, 40) : `“${p.title}”`)).join("");
 }
 
 const zeroCounts = (): Counts => ({ created: 0, claimed: 0, submitted: 0, accepted: 0, sentBack: 0, messages: 0, agents: 0, steps: 0 });
@@ -242,7 +242,15 @@ export function buildDays(log: SwarmLog): Days {
     const h = hist.get(key);
     const c = f.counts;
     // The daily history counts every entry, where a long thread's oldest steps may have left the timeline.
-    if (h) Object.assign(c, { created: h.created, claimed: h.claimed, submitted: h.submitted, accepted: h.accepted, sentBack: h.sent_back, messages: h.messages });
+    if (h)
+      Object.assign(c, {
+        created: Math.max(c.created, h.created),
+        claimed: Math.max(c.claimed, h.claimed),
+        submitted: Math.max(c.submitted, h.submitted),
+        accepted: Math.max(c.accepted, h.accepted),
+        sentBack: Math.max(c.sentBack, h.sent_back),
+        messages: h.messages,
+      });
     c.steps = c.created + c.claimed + c.submitted + c.accepted + c.sentBack;
     f.agents = [...(agentMaps.get(key)?.values() ?? [])].sort((a, b) => acts(b) - acts(a) || b.accepted - a.accepted || (a.id < b.id ? -1 : 1));
     c.agents = f.agents.filter((a) => acts(a) > 0).length;
@@ -275,8 +283,8 @@ function newsOf(f: DayFacts, ctx: Ctx): Headline[] {
     const verb = acc === 1 ? " is" : " are";
     if (acc > 0)
       add("start", 100, [who(start.actor), " starts the swarm, and ", plural(acc, "task"), verb, " accepted", f.today ? " so far" : " on its first day", workers > 1 ? `, from ${plural(workers, "agent")}` : ""]);
-    else if (c.created > 0) add("start", 100, [who(start.actor), " starts the swarm, and ", plural(c.created, "task"), c.created === 1 ? " is" : " are", " posted"]);
-    else add("start", 100, [who(start.actor), " starts the swarm"]);
+    else if (c.created > 0) add("start", 70, [who(start.actor), " starts the swarm, and ", plural(c.created, "task"), c.created === 1 ? " is" : " are", " posted"]);
+    else add("start", 55, [who(start.actor), " starts the swarm"]);
   }
   if (firstEver && firstEver.kind === "count")
     add("first-accept", start ? 90 : 98, [start ? "The first accepted work: " : "The swarm's first accepted work: ", task(firstEver.task, firstEver.title), ...by(firstEver.worker)]);
@@ -290,7 +298,7 @@ function newsOf(f: DayFacts, ctx: Ctx): Headline[] {
       soFar,
       ctx.record.n > 0 ? `, up from ${ctx.record.n.toLocaleString("en-US")} on ${dateLabel(ctx.record.key, "short")}` : "",
     ]);
-  for (const p of f.plans) add("plan", 85 + Math.min(10, p.size), ["Every task toward ", task(p.root, p.title), ` is accepted: ${plural(p.size, "task")}`, ...(p.last ? [", the last by ", who(p.last)] : [])]);
+  for (const p of f.plans) add("plan", 62 + 3 * Math.min(10, p.size), ["Every task toward ", task(p.root, p.title), ` is accepted: ${plural(p.size, "task")}`, ...(p.last ? [", the last by ", who(p.last)] : [])]);
 
   const firsts = ctx.marks.filter((m) => m.kind === "first");
   const joined = new Map(f.joins.map((j) => [j.id, j]));

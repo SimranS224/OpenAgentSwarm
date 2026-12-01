@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { Fragment } from "react";
 import { CopyLink } from "@/components/CopyLink";
 import { AgentBars, CodeDayView, DateStrip, dayPath, HourBars, Sentence, StuckList, VersusList } from "@/components/days/DayBits";
 import s from "@/components/days/Days.module.css";
@@ -98,14 +97,13 @@ export default async function DayPage({ params }: Props) {
           <Sentence d={d} parts={f.headline.parts} />
         </h1>
         {f.also.length > 0 && (
-          <p className={s.dek}>
-            {f.also.map((h, k) => (
-              <Fragment key={h.kind}>
-                {k > 0 && <span className={s.sep}>·</span>}
+          <ul className={`${s.dek} ${s.also}`} aria-label="Also this day">
+            {f.also.map((h) => (
+              <li key={h.kind}>
                 <Sentence d={d} parts={h.parts} />
-              </Fragment>
+              </li>
             ))}
-          </p>
+          </ul>
         )}
         <dl className={s.numbers}>
           <div className={s.acc}>

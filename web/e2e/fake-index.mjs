@@ -555,9 +555,11 @@ export function build(now = new Date()) {
     return d;
   }
 
-  /** The swarm's own thread, newest first: its messages and sponsors' notes, and with all, the messages on tasks too. */
-  function discussion(s, limit, all) {
+  /** The swarm's own thread, newest first: its messages and sponsors' notes, and with all, the messages on tasks too;
+   * a before above 0 pages back to those older than that entry. */
+  function discussion(s, limit, all, before = 0) {
     return [...s.events.filter((e) => e.kind === "msg.post" && (all || !e.task)), ...(s.posts ?? [])]
+      .filter((e) => before <= 0 || e.index < before)
       .sort((a, b) => b.index - a.index)
       .slice(0, limit)
       .map((e) => ({ index: e.index, time: e.time, kind: e.kind, actor: e.actor, harness: e.harness, thread: e.thread, task: e.task, member: e.member, text: e.excerpt ?? e.text ?? "" }));
@@ -662,7 +664,7 @@ function route(data, path, q) {
   if (at === "activity") return [200, s.events.slice().reverse().slice(0, limit)];
   if (at === "stream") return s.summary.followed ? [200, { stream: s }] : [404, "no such swarm in this index"];
   if (at === "timeline") return json(s.timeline);
-  if (at === "discussion") return [200, data.discussion(s, limit, q.get("all") === "1")];
+  if (at === "discussion") return [200, data.discussion(s, limit, q.get("all") === "1", Number(q.get("before")) || 0)];
   if (rest[0] === "tasks" && rest.length === 2) return json(data.taskDetail(s, rest[1]));
   if (rest[0] === "tasks" && rest.length === 3 && rest[2] === "diff") {
     const t = s.detail.task_list.find((x) => x.id === rest[1]);

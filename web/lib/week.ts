@@ -1,0 +1,75 @@
+import "server-only";
+import { getSwarm, getSwarms } from "./api";
+import { loadDays } from "./dayRead";
+import { acts, DAY_MS, keyOf, topDays, type Counts, type DayFacts, type Headline } from "./days";
+import type { Read } from "./types";
+
+export type SwarmRef = { id: string; host: string; handle: string; name: string };
+export type SwarmWeek = {
+  swarm: SwarmRef;
+  /** Each of the seven days' counts, zero before the swarm began. */
+  daily: Counts[];
+  accepted: number;
+  submitted: number;
+  messages: number;
+  steps: number;
+  agents: number;
+  best?: DayFacts;
+};
+export type Moment = { swarm: SwarmRef; key: string; today: boolean; headline: Headline };
+export type Week = { keys: string[]; swarms: SwarmWeek[]; moments: Moment[]; unread: number };
+
+/** The most swarms the week reads, the most recently active first. */
+const MAX_SWARMS = 24;
+const MOMENTS = 8;
+/** Headlines that only count what happened, which every busy day has: a moment is a named event. */
+const PLAIN = new Set(["accepted", "submitted", "sent-back", "created", "claimed", "talk", "quiet", "busiest-hour", "posted"]);
+
+const zero = (): Counts => ({ created: 0, claimed: 0, submitted: 0, accepted: 0, sentBack: 0, messages: 0, agents: 0, steps: 0 });
+
+/** The seven days to now across the followed swarms: each one's numbers and biggest day, and the biggest moments of all. */
+export async function weekOf(now = Date.now()): Promise<Read<Week>> {
+  const list = await getSwarms();
+  if (!list.ok) return list;
+  const keys = Array.from({ length: 7 }, (_, i) => keyOf(now - (6 - i) * DAY_MS));
+  const followed = list.data
+    .filter((x) => x.followed)
+    .sort((a, b) => String(b.last_active ?? "").localeCompare(String(a.last_active ?? "")))
+    .slice(0, MAX_SWARMS);
+  let unread = 0;
+  const reads = await Promise.all(
+    followed.map(async (x) => {
+      const d = await getSwarm(x.host, x.handle);
+      if (!d.ok) return undefined;
+      const days = await loadDays(d.data, now);
+      return days.ok ? { d: d.data, days: days.data } : undefined;
+    }),
+  );
+  const swarms: SwarmWeek[] = [];
+  const moments: (Moment & { score: number })[] = [];
+  for (const r of reads) {
+    if (!r) {
+      unread++;
+      continue;
+    }
+    const { d, days } = r;
+    const swarm = { id: d.id, host: d.host, handle: d.handle, name: d.name };
+    const facts = keys.map((k) => days.byKey.get(k));
+    const daily = facts.map((f) => f?.counts ?? zero());
+    const sum = (k: keyof Counts) => daily.reduce((n, c) => n + c[k], 0);
+    const agents = new Set(facts.flatMap((f) => (f?.agents ?? []).filter((a) => acts(a) > 0).map((a) => a.id)));
+    swarms.push({
+      swarm, daily, agents: agents.size, accepted: sum("accepted"), submitted: sum("submitted"), messages: sum("messages"), steps: sum("steps"),
+      best: topDays(days, keys, 1)[0],
+    });
+    const own: (Moment & { score: number })[] = [];
+    for (const f of facts)
+      if (f) for (const h of [f.headline, ...f.also]) if (!PLAIN.has(h.kind)) own.push({ swarm, key: f.key, today: f.today, headline: h, score: h.score });
+    moments.push(...own.sort((a, b) => b.score - a.score).slice(0, 3));
+  }
+  swarms.sort((a, b) => b.accepted - a.accepted || b.steps - a.steps || (a.swarm.name < b.swarm.name ? -1 : 1));
+  return {
+    ok: true,
+    data: { keys, swarms, unread, moments: moments.sort((a, b) => b.score - a.score || b.key.localeCompare(a.key)).slice(0, MOMENTS) },
+  };
+}
