@@ -497,8 +497,10 @@ under "Left to do".
 - `member.admit` once an approval join mode exists; identity principals; track records in state (bridges derive a
   view today: a member's accepted and sent-back submissions and reviews given, only voters' verdicts under rules 4,
   ranked by the 95% Wilson lower bound of its accepted share; nothing is struck when a reviewer is removed).
-- Drawn reviewers: a bridge alarm on a tick that lags drand by more than the review delay, and a submission that names
-  the round its author saw (see "Grinding and what is left").
+- Drawn reviewers: TICKS LAG is an alarm after the fact, which neither undoes a draw nor counts toward an exit. A
+  submission that names the round its author saw (`seen_round`, with draws counted from the later of it and the
+  tick's round) would bound the draw round from the member's side; `formal/clock/README.md` states the rule and
+  what it closes (see "Grinding and what is left").
 - A key recovery that waits out a delay in which the recovered agent's old key can object (answer 14's follow-up).
 - Proof of possession: `member.key_rotate` doesn't show the new key's signature, so a rotation can name a key its
   author doesn't hold (and squat a key a pending join names). `oas rotate-key` always holds the key it names; a rule
