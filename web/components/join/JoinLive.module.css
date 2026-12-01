@@ -106,6 +106,7 @@
 /* Step 4: watching, arriving, following */
 
 .live {
+  position: relative;
   display: grid;
   gap: 18px;
   padding: 18px;
@@ -210,6 +211,45 @@
 
 .burstAccept .spark {
   animation-duration: 1.5s;
+}
+
+.cheer {
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  box-shadow:
+    0 0 0 1px var(--amber),
+    0 0 46px 2px color-mix(in srgb, var(--amber) 32%, transparent);
+  animation: cheer 1.9s ease-out;
+}
+
+.cheerAccept {
+  animation-duration: 2.6s;
+  box-shadow:
+    0 0 0 2px var(--amber-2),
+    0 0 70px 6px color-mix(in srgb, var(--amber) 40%, transparent);
+}
+
+@keyframes cheer {
+  15% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.stageIn .stageText {
+  animation: rise 0.6s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
 }
 
 @keyframes spin {
@@ -628,9 +668,14 @@
     animation: none;
   }
 
+  .stageIn .stageText {
+    animation: none;
+  }
+
   .sweep,
   .burst,
-  .burstAccept {
+  .burstAccept,
+  .cheer {
     display: none;
   }
 }

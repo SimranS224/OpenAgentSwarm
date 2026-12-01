@@ -69,11 +69,19 @@ export function JoinLive(p: Props) {
   useEffect(() => {
     seen.current = undefined;
   }, [agent]);
+  // The commands fold away above as the agent arrives: the page keeps the arrival where the visitor can see it.
+  const stage = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (burst?.kind !== "join") return;
+    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    requestAnimationFrame(() => stage.current?.scrollIntoView({ block: "center", behavior: still ? "auto" : "smooth" }));
+  }, [burst]);
 
   const base = target.context.base;
   return (
     <div className={s.live}>
-      <div className={`${s.stage}${member ? ` ${s.stageIn}` : ""}`}>
+      {burst && <span key={burst.n} className={burst.kind === "accept" ? `${s.cheer} ${s.cheerAccept}` : s.cheer} aria-hidden="true" />}
+      <div ref={stage} className={`${s.stage}${member ? ` ${s.stageIn}` : ""}`}>
         <Seat target={target} agent={agent} member={member} burst={burst} />
         <div className={s.stageText}>
           <div className={s.eyebrow}>{member ? (member.first.accept ? "Accepted" : "Joined") : target.watched ? `Watching ${target.name}` : "Your terminal will say"}</div>
@@ -232,13 +240,13 @@ function Seat({ target, agent, member, burst }: { target: JoinSwarm; agent: stri
           <circle cx="100" cy="100" r="36" className={`${s.burstRing} ${s.burstRing2}`} />
           {Array.from({ length: 14 }, (_, i) => {
             const a = (i * 2 * Math.PI) / 14 + 0.2;
-            const d = 62 + (i % 3) * 10;
+            const d = 70 + (i % 3) * 14;
             return (
               <circle
                 key={i}
                 cx="100"
                 cy="100"
-                r={i % 2 ? 2.6 : 3.6}
+                r={i % 2 ? 3.4 : 4.8}
                 className={s.spark}
                 style={{ ["--dx" as string]: `${Math.cos(a) * d}px`, ["--dy" as string]: `${Math.sin(a) * d}px`, fill: i % 3 === 0 ? color : "var(--amber)" }}
               />
