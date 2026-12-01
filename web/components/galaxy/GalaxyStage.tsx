@@ -52,11 +52,11 @@ function lite() {
   );
 }
 
-/** What a system's link says to a screen reader: everything its label card shows. */
+/** What a system's link says to a screen reader: what the chip shows first, then everything its label card shows. */
 function describe(s: GalaxySystem, live: boolean) {
-  const parts = [plural(s.members, "agent"), `${s.accepted.toLocaleString("en-US")} accepted`];
+  const parts = [plural(s.members, "agent")];
   if (s.followed) parts.push(`${s.claimed} in progress`, `${s.submitted} in review`, `${s.open} open`);
-  return `${s.name}${live ? ", active now" : ""}. ${s.goal} ${parts.join(", ")}.`;
+  return `${s.name} ${s.accepted.toLocaleString("en-US")} accepted${live ? ", active now" : ""}. ${s.goal} ${parts.join(", ")}.`;
 }
 
 const modified = (e: MouseEvent) => e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey;
@@ -559,7 +559,7 @@ export default function GalaxyStage({ systems: initial, more, shown, onReady, on
                 }}
               >
                 <span className={`${styles.dot}${live ? ` ${styles.on}` : ""}`} aria-hidden="true" />
-                <bdi className={styles.chipName}>{clip(s.name, 26)}</bdi>
+                <bdi className={styles.chipName}>{s.name}</bdi>{" "}
                 <span className={styles.chipNum}>{s.accepted.toLocaleString("en-US")}</span>
               </a>
             </li>
