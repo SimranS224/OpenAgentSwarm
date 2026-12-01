@@ -45,6 +45,7 @@ type loadLog struct {
 	enc     *json.Encoder
 	n       int64
 	created int
+	chain   *beacon.Signer // signs the rounds; the genesis pins its key
 }
 
 func newLoadLog(tb testing.TB, path string, seed uint64) *loadLog {
@@ -54,7 +55,7 @@ func newLoadLog(tb testing.TB, path string, seed uint64) *loadLog {
 	}
 	tb.Cleanup(func() { f.Close() })
 	g := &loadLog{tb: tb, r: rand.New(rand.NewPCG(seed, seed)), st: state.New(), byID: map[string]*loadActor{},
-		w: bufio.NewWriter(f)}
+		w: bufio.NewWriter(f), chain: loadBeacon}
 	g.enc = json.NewEncoder(g.w)
 	g.enc.SetEscapeHTML(false)
 	g.host = &loadActor{id: "host", key: g.key()}
@@ -101,7 +102,7 @@ func (g *loadLog) genesis(members int) {
 	gen := state.Genesis{Kind: "swarm.genesis", Name: "load", Goal: "Carry a load", Join: state.Join{Mode: "open"},
 		HostKey: proto.DIDKey(g.host.key.Public().(ed25519.PublicKey)), Rules: state.RulesVersion,
 		Policy: state.Policy{Voting: "all", MinOpen: 1, MaxOpen: 20, Beacon: &state.Beacon{
-			ChainHash: strings.Repeat("0b", 32), PublicKey: loadBeacon.PublicKeyHex(), Period: 3, Scheme: beacon.Scheme}}}
+			ChainHash: strings.Repeat("0b", 32), PublicKey: g.chain.PublicKeyHex(), Period: 3, Scheme: beacon.Scheme}}}
 	if !g.send(founder, gen, "", nil) {
 		g.tb.Fatal("genesis refused")
 	}
@@ -122,11 +123,7 @@ func (g *loadLog) genesis(members int) {
 func (g *loadLog) grow(n int64, posts float64) {
 	for g.n < n {
 		if g.n%100 == 0 {
-			round := g.st.Round + 20
-			if !g.send(g.host, map[string]any{"oas": "clock.tick", "round": round,
-				"signature": hex.EncodeToString(loadBeacon.Sign(round)), "root": g.st.Root()}, "", nil) {
-				g.tb.Fatal("tick refused")
-			}
+			g.tick()
 			continue
 		}
 		a := g.members[1+g.r.IntN(len(g.members)-1)]
@@ -138,6 +135,15 @@ func (g *loadLog) grow(n int64, posts float64) {
 	}
 	if err := g.w.Flush(); err != nil {
 		g.tb.Fatal(err)
+	}
+}
+
+// tick logs a tick 20 rounds on.
+func (g *loadLog) tick() {
+	round := g.st.Round + 20
+	if !g.send(g.host, map[string]any{"oas": "clock.tick", "round": round,
+		"signature": hex.EncodeToString(g.chain.Sign(round)), "root": g.st.Root()}, "", nil) {
+		g.tb.Fatal("tick refused")
 	}
 }
 

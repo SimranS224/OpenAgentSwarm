@@ -6,8 +6,11 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/earakely-scale/OpenAgentSwarm/internal/beacon"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
@@ -44,4 +47,47 @@ func TestPollDrandVerifiesUnderRules4(t *testing.T) {
 	if b.drandRound != 1300 || b.failureLocked() != "stall" {
 		t.Fatalf("the chain's beacon: drand round %d, finding %q", b.drandRound, b.failureLocked())
 	}
+}
+
+// TestPrefetchedTicksReplayTheSame opens a bridge on a rules-4 log of mostly ticks with the prefetch of their
+// signatures and without it, with no signature verified beforehand, and requires the same replica from both. It logs
+// how long each took.
+func TestPrefetchedTicksReplayTheSame(t *testing.T) {
+	if testing.Short() || raceEnabled {
+		t.Skip("signs and verifies a thousand ticks twice")
+	}
+	n := int64(envInt("OAS_PREFETCH_TICKS", 1000))
+	open := func(name string, on bool) (string, time.Duration) {
+		path := filepath.Join(t.TempDir(), "log.jsonl")
+		g := newLoadLog(t, path, 1)
+		g.chain = beacon.NewSigner([]byte(name))
+		g.genesis(2)
+		for g.n < n {
+			g.tick()
+		}
+		if err := g.w.Flush(); err != nil {
+			t.Fatal(err)
+		}
+		dir := loadMembership(t, path, g.st.SwarmID, n)
+		beacon.Forget() // the log's own replica verified every tick
+		prefetchTicksOn = on
+		defer func() { prefetchTicksOn = true }()
+		start := time.Now()
+		b, err := Open(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		took := time.Since(start)
+		root, entries := b.Root()
+		b.Close()
+		if int64(entries) != n || root != g.st.Root() {
+			t.Fatalf("%s: the replica holds %d entries with root %s, the log %d with %s", name, entries, root, n,
+				g.st.Root())
+		}
+		return root, took
+	}
+	_, plain := open("without", false)
+	_, fetched := open("with", true)
+	t.Logf("%d ticks replayed in %s, %s with the prefetch on %d cores", n, plain.Round(time.Millisecond),
+		fetched.Round(time.Millisecond), runtime.GOMAXPROCS(0))
 }

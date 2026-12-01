@@ -243,7 +243,9 @@ checked against real quicknet beacons.
   remembers the rounds it verified, so a replay that checks the same tick again (tests replaying a log several ways,
   a host and bridges in one process) pays once. A replica replaying its log from the start pays it per tick, which
   is most of what a tick costs under rules 4 (its root is about 0.1 ms): 3 s of the 26 s a 100,000-entry log with
-  1,000 ticks takes to replay. Verifying the ticks ahead of the replay in parallel is left to do.
+  1,000 ticks takes to replay. So a bridge replaying its `entries.jsonl` verifies the ticks of a swarm born on rules
+  4 ahead of the replay on its other cores (`internal/bridge/prefetch.go`), and the replay finds them verified: 1,000
+  ticks replay in 0.2 s rather than 1.3 s on a 14-core M4. The host's replay of its own log at start doesn't yet.
 
 A `beacon.switch` with signatures from two-thirds of the exit electorate's principals over `{"swarm", "round",
 "beacon"}` at the swarm's current round names another beacon, for when drand has stopped and no vote can close; from

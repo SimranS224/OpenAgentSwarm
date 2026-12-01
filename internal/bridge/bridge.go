@@ -21,11 +21,13 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/earakely-scale/OpenAgentSwarm/internal/drand"
@@ -461,7 +463,14 @@ func Open(dir string) (*Bridge, error) {
 // cut short), cuts the file there, and the bridge fetches the rest from the host again, so new entries never land
 // behind a broken line.
 func (b *Bridge) loadEntries(limit int64) error {
+	var replayed atomic.Int64
+	if prefetchTicksOn && runtime.GOMAXPROCS(0) > 1 {
+		stop, done := make(chan struct{}), make(chan struct{})
+		go func() { defer close(done); prefetchTicks(b.entries.path, &replayed, stop) }()
+		defer func() { close(stop); <-done }()
+	}
 	bad, err := b.entries.scan(limit, func(e host.Entry, line int64) error {
+		replayed.Store(e.Index)
 		before := b.EntryCount()
 		if err := b.applyEntry(e, line); err != nil {
 			return err

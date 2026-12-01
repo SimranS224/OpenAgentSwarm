@@ -130,6 +130,13 @@ type verified struct {
 
 const maxSeen = 1 << 16
 
+// Forget drops what Verify remembers, so a benchmark or test measures verifying afresh.
+func Forget() {
+	seen.mu.Lock()
+	defer seen.mu.Unlock()
+	clear(seen.m)
+}
+
 func cacheKey(pub []byte, round uint64, sig []byte) [32]byte {
 	h := sha256.New()
 	h.Write(pub)
