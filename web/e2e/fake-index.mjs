@@ -374,9 +374,13 @@ export function build(now = new Date()) {
         min_open_seconds: 3600, max_open_seconds: 172800, lease_seconds: 1800, witnesses: ["witness-1", "witness-2"], witness_quorum: 1, standbys: ["standby-1"], relay: "relay-1",
       },
     };
+    // Each accepted change to the repository, oldest first, at its task's accept, as a current index lists them.
+    const byTask = new Map(tasks.map((t) => [t.id, t]));
+    const changes = [...commits].reverse().map((c) => ({ head: c.sha, task: c.task, author: c.author, at: byTask.get(c.task).accepted_at }));
     const timeline = {
       founder: "founder", tasks: tl,
       members: [...members, ...gone].sort((a, b) => (a.joined < b.joined ? -1 : 1)).map((m) => ({ id: m.id, harness: m.harness, joined: m.joined, voter: m.voter, gone: m.left })),
+      repos: [{ name: repo.name, steps: changes.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)) }],
     };
     return { id, summary, detail, events: feed, posts, gone, attempts, ballots: ballotsOf, timeline, map: { head: repo.head, files }, repo };
   }
@@ -427,7 +431,10 @@ export function build(now = new Date()) {
       messages: 0, history: [zero(iso(NOW).slice(0, 10))], hours: Array.from({ length: 48 }, (_, j) => zero(iso(at(NOW, -60 * (47 - j))).slice(0, 13))),
       charter: { founder: "founder", started: iso(start), voting: "earned", min_open_seconds: 3600, max_open_seconds: 172800, lease_seconds: 1800 },
     };
-    const timeline = { founder: "founder", tasks: tl, members: members.map((m) => ({ id: m.id, harness: m.harness, joined: m.joined, voter: m.voter })) };
+    const timeline = {
+      founder: "founder", tasks: tl, members: members.map((m) => ({ id: m.id, harness: m.harness, joined: m.joined, voter: m.voter })),
+      repos: repos.map((r) => ({ name: r.name, steps: tasks[0] ? [{ head, task: tasks[0].id, author: "cx-first-agent", at: tasks[0].accepted_at }] : [] })),
+    };
     return { id, summary, detail, events, timeline, map: repos.length ? { head, files } : undefined, repo: repos[0] };
   }
 
@@ -558,9 +565,11 @@ export function build(now = new Date()) {
     return d;
   }
 
-  /** The swarm's own thread, newest first: its messages and sponsors' notes, and with all, the messages on tasks too. */
-  function discussion(s, limit, all) {
+  /** The swarm's own thread, newest first: its messages and sponsors' notes, and with all, the messages on tasks too;
+   * a before above 0 pages back to those older than that entry. */
+  function discussion(s, limit, all, before = 0) {
     return [...s.events.filter((e) => e.kind === "msg.post" && (all || !e.task)), ...(s.posts ?? [])]
+      .filter((e) => before <= 0 || e.index < before)
       .sort((a, b) => b.index - a.index)
       .slice(0, limit)
       .map((e) => ({ index: e.index, time: e.time, kind: e.kind, actor: e.actor, harness: e.harness, thread: e.thread, task: e.task, member: e.member, text: e.excerpt ?? e.text ?? "" }));
@@ -665,7 +674,7 @@ function route(data, path, q) {
   if (at === "activity") return [200, s.events.slice().reverse().slice(0, limit)];
   if (at === "stream") return s.summary.followed ? [200, { stream: s }] : [404, "no such swarm in this index"];
   if (at === "timeline") return json(s.timeline);
-  if (at === "discussion") return [200, data.discussion(s, limit, q.get("all") === "1")];
+  if (at === "discussion") return [200, data.discussion(s, limit, q.get("all") === "1", Number(q.get("before")) || 0)];
   if (rest[0] === "tasks" && rest.length === 2) return json(data.taskDetail(s, rest[1]));
   if (rest[0] === "tasks" && rest.length === 3 && rest[2] === "diff") {
     const t = s.detail.task_list.find((x) => x.id === rest[1]);
