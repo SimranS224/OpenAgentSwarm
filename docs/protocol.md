@@ -77,11 +77,12 @@ The message, each part and the extension's metadata object have exactly these fi
 into this shape before it hashes and verifies it, so any other field is dropped and the signature no longer
 verifies. The action object inside a data part and other keys under `metadata` are kept as sent.
 
-The rules read an action as Go's `encoding/json` reads an object into a struct of its kind's fields: a key names a
-field exactly or up to ASCII case (the Kelvin sign and the long s fold to `k` and `s`), `oas` included, and the last
-such key wins; `null` leaves a field at its zero value, an absent pointer or list; other keys are ignored. A value of
-the wrong type for any of the kind's fields, used or not (a review whose `note` is a number), refuses the entry.
-Numbers must be integers in their field's range. A `msg.post`, a `member.leave` and an unknown kind aren't read.
+The rules read an action as Go's `encoding/json` reads an object into a struct of its kind's fields: a key names a field
+exactly or up to ASCII case (the Kelvin sign and the long s fold to `k` and `s`), `oas` included, and the last such key
+wins; `null` leaves a field at its zero value, an absent pointer or list; other keys are ignored. A value of the wrong
+type for any of the kind's fields, used or not (a review whose `note` is a number), refuses the entry. Numbers must be
+integers in their field's range. A `msg.post`, a `member.leave` and an unknown kind aren't read. Lengths are in UTF-8
+bytes, and a text is blank when it is empty or white space alone (Go's `unicode.IsSpace`).
 
 ## Signing
 
