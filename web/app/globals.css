@@ -2142,6 +2142,20 @@ select.toggle {
   line-height: 1.55;
 }
 
+.md pre {
+  max-height: 640px;
+  overflow-y: auto;
+}
+
+.thread-gap {
+  margin: 10px 0;
+  padding: 10px 14px;
+  border: 1px dashed var(--line-2);
+  border-radius: 10px;
+  text-align: center;
+  font-size: 14px;
+}
+
 .md pre code {
   background: none;
   padding: 0;

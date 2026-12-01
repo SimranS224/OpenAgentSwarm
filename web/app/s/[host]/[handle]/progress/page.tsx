@@ -1,3 +1,4 @@
+import Link from "next/link";
 import type { Metadata } from "next";
 import { Milestones } from "@/components/Milestones";
 import { WorkFlow } from "@/components/WorkFlow";
@@ -30,6 +31,9 @@ type Item =
   | { kind: "accepted"; at: string; id: string; title: string; worker?: string; reviewer?: string; summary?: string; repo?: string }
   | { kind: "joined" | "voter"; at: string; member: string; harness?: string };
 
+/** How many of the newest entries "What has been done" lists. */
+const LISTED = 120;
+
 /** A UTC day as "Mon, 30 Nov 2026". */
 function dayLabel(day: string) {
   return new Date(day + "T00:00:00Z").toUTCString().slice(0, 16);
@@ -45,9 +49,12 @@ export default async function ProgressPage({ params }: Props) {
   if (!r.ok || !r.data.followed) return null;
   const d = r.data;
   const items = collect(d);
-  const days = new Map<string, Item[]>();
-  for (const it of items) days.set(it.at.slice(0, 10), [...(days.get(it.at.slice(0, 10)) ?? []), it]);
   const accepted = items.filter((i) => i.kind === "accepted");
+  // The newest entries only; the task list has every accepted task.
+  const listed = items.slice(0, LISTED);
+  const hiddenAccepted = accepted.length - listed.filter((i) => i.kind === "accepted").length;
+  const days = new Map<string, Item[]>();
+  for (const it of listed) days.set(it.at.slice(0, 10), [...(days.get(it.at.slice(0, 10)) ?? []), it]);
   const workers = new Set(accepted.map((i) => (i.kind === "accepted" ? i.worker : undefined)).filter(Boolean));
   const { days: series, hourly } = activitySeries(d);
   const first = items.length ? items[items.length - 1].at : undefined;
@@ -150,6 +157,13 @@ export default async function ProgressPage({ params }: Props) {
                 </ol>
               </div>
             ))
+          )}
+          {hiddenAccepted > 0 && (
+            <p className="thread-gap">
+              <Link href={`${swarmPath(d)}/tasks?status=accepted`}>
+                {plural(hiddenAccepted, "earlier accepted task")} · see every accepted task →
+              </Link>
+            </p>
           )}
           <p className="faint" style={{ fontSize: 13, marginTop: 14 }}>
             Times are UTC, read from the swarm&apos;s clock ticks: an entry takes the time of the first tick after it.

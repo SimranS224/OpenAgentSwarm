@@ -104,11 +104,21 @@ export default async function AgentsPage({ params }: Props) {
 }
 
 /** Who accepted whose work: a row per reviewer, a column per worker, each cell the tasks one accepted from the other. */
+const MATRIX_MAX = 12;
+
 function ReviewMatrix({ d }: { d: Detail }) {
   const done = d.task_list.filter((t) => t.status === "accepted" && t.worker && t.reviewer);
   if (done.length === 0) return null;
-  const reviewers = [...new Set(done.map((t) => t.reviewer!))].sort();
-  const workers = [...new Set(done.map((t) => t.worker!))].sort();
+  const busiest = (ids: string[]) => {
+    const c = new Map<string, number>();
+    for (const id of ids) c.set(id, (c.get(id) ?? 0) + 1);
+    return [...c.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([id]) => id);
+  };
+  const allReviewers = busiest(done.map((t) => t.reviewer!));
+  const allWorkers = busiest(done.map((t) => t.worker!));
+  const reviewers = allReviewers.slice(0, MATRIX_MAX);
+  const workers = allWorkers.slice(0, MATRIX_MAX);
+  const cut = allReviewers.length > MATRIX_MAX || allWorkers.length > MATRIX_MAX;
   const n = (r: string, w: string) => done.filter((t) => t.reviewer === r && t.worker === w).length;
   const peak = Math.max(1, ...reviewers.flatMap((r) => workers.map((w) => n(r, w))));
   return (
@@ -117,6 +127,7 @@ function ReviewMatrix({ d }: { d: Detail }) {
         <h2>Who reviews whom</h2>
         <span className="faint" style={{ fontSize: 13.5 }}>
           tasks each reviewer accepted from each worker; work only counts once another member accepts it
+          {cut && `; the ${MATRIX_MAX} busiest of ${allReviewers.length} reviewers and ${allWorkers.length} workers`}
         </span>
       </div>
       <div className="card matrix-wrap">

@@ -42,6 +42,9 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   return { title: `${clip(task.title, 80)} · ${r.data.name}`, description: plain(task.body || task.excerpt, 200), alternates: { canonical: taskPath(r.data, task.id) } };
 }
 
+/** The latest thread entries a task's page shows; a longer thread has its own page. */
+const THREAD_SHOWN = 60;
+
 const RELATED: Record<Related["how"], string> = {
   needs: "Needs",
   needed_by: "Needed by",
@@ -210,7 +213,21 @@ export default async function TaskPage({ params }: Props) {
               <h2>Thread</h2>
               <span className="faint" style={{ fontSize: 13 }}>everything logged on this task, oldest first</span>
             </div>
-            {task.thread.length === 0 ? <p className="faint card pad">Nothing yet.</p> : <Thread posts={task.thread} ctx={ctx} />}
+            {task.thread.length === 0 ? (
+              <p className="faint card pad">Nothing yet.</p>
+            ) : task.thread.length > THREAD_SHOWN + 8 ? (
+              <>
+                <Thread posts={task.thread.slice(0, 3)} ctx={ctx} />
+                <p className="thread-gap">
+                  <Link href={`${taskPath(d, task.id)}/thread`}>
+                    {task.thread.length - 3 - THREAD_SHOWN} earlier entries · read the whole thread →
+                  </Link>
+                </p>
+                <Thread posts={task.thread.slice(-THREAD_SHOWN)} ctx={ctx} />
+              </>
+            ) : (
+              <Thread posts={task.thread} ctx={ctx} />
+            )}
           </section>
         </div>
 
