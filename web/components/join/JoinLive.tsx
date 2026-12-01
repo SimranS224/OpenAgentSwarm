@@ -10,7 +10,7 @@ import { claimCommand, firstAsk, type Harness, type JoinSwarm } from "@/lib/join
 import type { LiveEvent } from "@/lib/live";
 import { milestones, type Arrival, type ArrivalMember, type Milestone, type OS } from "@/lib/onboard";
 import { JoinHelp } from "./JoinHelp";
-import s from "./JoinFlow.module.css";
+import s from "./JoinLive.module.css";
 
 const BADGE: Record<LiveStatus, { label: string; means: string }> = {
   streaming: { label: "Live", means: "each entry arrives the moment the index reads it" },

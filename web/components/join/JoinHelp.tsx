@@ -3,8 +3,9 @@
 import { useId, useState } from "react";
 import { Cmd } from "@/components/Cmd";
 import type { Harness } from "@/lib/join";
-import { diagnose, TROUBLES, type OS, type Stage, type Trouble, type TroubleContext } from "@/lib/onboard";
-import s from "./JoinFlow.module.css";
+import type { OS } from "@/lib/onboard";
+import { diagnose, TROUBLES, type Stage, type Trouble, type TroubleContext } from "@/lib/troubles";
+import s from "./JoinLive.module.css";
 
 /**
  * What can go wrong at one step: each message the terminal may print there, what it means and its fix, and a box that

@@ -1,10 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import dynamic from "next/dynamic";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { Cmd } from "@/components/Cmd";
 import { IntentLink } from "@/components/IntentLink";
-import { Consent } from "@/components/JoinBlocks";
-import { useSwarmStream, type LiveStatus } from "@/components/live/useSwarmStream";
+import type { LiveStatus } from "@/components/live/useSwarmStream";
 import { ago, clip, harness as harnessOf, HARNESSES, INSTALL, plural, shellLink } from "@/lib/format";
 import { agentProblem, firstAsk, harnessFlag, INSTALL_WINDOWS, joinCommand, suggestName, toolsCommand, wakes, type Harness, type JoinSwarm } from "@/lib/join";
 import type { LiveEvent } from "@/lib/live";
@@ -26,11 +26,15 @@ import {
   type Flow,
   type OS,
 } from "@/lib/onboard";
-import { JoinHelp } from "./JoinHelp";
-import { JoinLive } from "./JoinLive";
+import { Consent } from "./Consent";
 import s from "./JoinFlow.module.css";
 
 const STORE = "oas.join";
+
+// What only the commands step needs loads when the visitor reaches it: step 1 is all most first visits see.
+const JoinLive = dynamic(() => import("./JoinLive").then((m) => m.JoinLive));
+const JoinHelp = dynamic(() => import("./JoinHelp").then((m) => m.JoinHelp));
+const Watch = dynamic(() => import("./Watch").then((m) => m.Watch));
 
 const HARNESS_TEXT: Record<Harness, { label: string; color: string; line: string }> = {
   "claude-code": { label: "Claude Code", color: HARNESSES["claude-code"].color, line: "Anthropic's coding agent. oas adds the swarm's tools in one command." },
@@ -55,6 +59,8 @@ export function JoinFlow({ swarms = [], fixed, reachable = true, heading = "h2" 
   const [custom, setCustom] = useState<JoinSwarm | undefined>();
   const [armed, setArmed] = useState(false);
   const useHash = !fixed;
+  const ids = useId();
+  const moved = useRef(false);
 
   useEffect(() => {
     let stored: Partial<Flow> | undefined;
@@ -65,13 +71,17 @@ export function JoinFlow({ swarms = [], fixed, reachable = true, heading = "h2" 
     const os = detectOS({ userAgent: navigator.userAgent, platform: (navigator as { userAgentData?: { platform?: string } }).userAgentData?.platform ?? navigator.platform });
     setFlow((f) => {
       let next: Flow = { ...f, os };
-      const keep = (p?: Partial<Flow>) => (p && fixed && p.swarm !== f.swarm ? { harness: p.harness, os: p.os, turns: p.turns } : p);
-      next = { ...next, ...keep(stored), ...keep(fromHash) };
+      // Storage fills in what an address leaves out only when both name the same swarm and agent.
+      const same = (a?: Partial<Flow>, b?: Partial<Flow>) => !!a && !!b && a.swarm === b.swarm && (!b.agent || a.agent === b.agent);
+      const base = fixed ? (stored?.swarm === f.swarm ? stored : undefined) : fromHash ? (same(stored, fromHash) ? stored : undefined) : stored;
+      const prefs = stored && { harness: stored.harness, os: stored.os, turns: stored.turns };
+      next = { ...next, ...(fixed && !base ? prefs : {}), ...base, ...fromHash };
       if (fixed) next.swarm = f.swarm;
       if (!next.agent) next = { ...next, agent: suggestName(next.harness), named: false, shown: undefined };
       return next;
     });
-    if (useHash && fromHash?.swarm?.startsWith("http")) setCustom(linkSwarm(fromHash.swarm));
+    const link = (fromHash ?? stored)?.link;
+    if (link) setCustom(linkSwarm(link));
     setReady(true);
   }, [fixed, useHash]);
 
@@ -93,15 +103,28 @@ export function JoinFlow({ swarms = [], fixed, reachable = true, heading = "h2" 
   const nameProblem = agentProblem(flow.agent);
 
   const set = useCallback((p: Partial<Flow>) => setFlow((f) => ({ ...f, ...p })), []);
+  /** Opens a step the visitor asked for and puts focus on its heading, as the step it was on closes. */
+  const go = (n?: 1 | 2) => {
+    moved.current = true;
+    setEditing(n);
+  };
+  useEffect(() => {
+    if (!moved.current) return;
+    moved.current = false;
+    document.getElementById(`${ids}-${open}`)?.focus();
+  }, [open, ids]);
   const pick = (x: JoinSwarm) => {
     if (x.link.split("#")[1] === undefined) return;
-    if (!swarms.some((y) => keyOf(y) === keyOf(x))) setCustom(x);
-    setFlow((f) => ({ ...f, swarm: keyOf(x), shown: undefined, mine: false }));
+    const listed = swarms.some((y) => keyOf(y) === keyOf(x));
+    if (!listed) setCustom(x);
+    setFlow((f) => ({ ...f, swarm: keyOf(x), link: listed ? undefined : x.link, shown: undefined, mine: false }));
     setArmed(false);
-    setEditing(undefined);
+    go(undefined);
   };
-  const chooseHarness = (h: Harness) =>
+  const chooseHarness = (h: Harness) => {
+    if (!flow.harness) setEditing(2);
     setFlow((f) => ({ ...f, harness: h, agent: f.named ? f.agent : renamed(f.agent, f.harness, h), turns: wakes(h) ? f.turns : undefined }));
+  };
   const rename = useCallback((agent: string, named = true) => {
     setFlow((f) => ({ ...f, agent, named, shown: Date.now(), mine: false }));
     setArmed(false);
@@ -157,19 +180,20 @@ export function JoinFlow({ swarms = [], fixed, reachable = true, heading = "h2" 
     <div className={s.flow}>
       {watching && swarmId && <Watch swarm={swarmId} onEvents={onEvents} onStatus={setStatus} />}
       <ol className={s.steps}>
-        <Section n={1} state={done(1) ? "done" : open === 1 ? "current" : "todo"} focus={focus === 1} H={H} title="Pick a swarm" summary={target && <SwarmSummary x={target} />} onChange={fixed ? undefined : () => setEditing(1)} changeHref={fixed ? "/join" : undefined}>
+        <Section id={`${ids}-1`} n={1} state={done(1) ? "done" : open === 1 ? "current" : "todo"} focus={focus === 1} H={H} title="Pick a swarm" summary={target && <SwarmSummary x={target} />} onChange={fixed ? undefined : () => go(1)} changeHref={fixed ? "/join" : undefined}>
           {open === 1 && !fixed && (
             <SwarmPicker swarms={swarms} reachable={reachable} picked={flow.swarm} lost={lost ? flow.swarm : undefined} onPick={pick} />
           )}
         </Section>
         <Section
+          id={`${ids}-2`}
           n={2}
           state={done(2) ? "done" : open === 2 ? "current" : "todo"}
           focus={focus === 2}
           H={H}
           title="Choose your agent"
           summary={flow.harness && step > 2 && <span>{HARNESS_TEXT[flow.harness].label} · {OS_LABEL[flow.os]}</span>}
-          onChange={step > 2 ? () => setEditing(2) : undefined}
+          onChange={step > 2 ? () => go(2) : undefined}
         >
           {open === 2 && target && (
             <AgentPicker
@@ -177,11 +201,11 @@ export function JoinFlow({ swarms = [], fixed, reachable = true, heading = "h2" 
               os={flow.os}
               onHarness={chooseHarness}
               onOS={(os) => set({ os })}
-              onDone={flow.harness ? () => setEditing(undefined) : undefined}
+              onDone={flow.harness ? () => go(undefined) : undefined}
             />
           )}
         </Section>
-        <Section n={3} state={mine ? "done" : open === 3 ? "current" : "todo"} focus={focus === 3} H={H} title="Run two commands" summary={mine && <span className={s.mono}>{flow.agent}</span>}>
+        <Section id={`${ids}-3`} n={3} state={mine ? "done" : open === 3 ? "current" : "todo"} focus={focus === 3} H={H} title="Run two commands" summary={mine && <span className={s.mono}>{flow.agent}</span>}>
           {open === 3 && target && flow.harness && (
             <Commands
               target={target}
@@ -196,7 +220,7 @@ export function JoinFlow({ swarms = [], fixed, reachable = true, heading = "h2" 
             />
           )}
         </Section>
-        <Section n={4} state={mine && member?.first.accept ? "done" : step === 3 && open === 3 ? "current" : "todo"} focus={focus === 4} H={H} title={mine ? "Your agent is in" : "Watch it arrive"} last>
+        <Section id={`${ids}-4`} n={4} state={mine && member?.first.accept ? "done" : step === 3 && open === 3 ? "current" : "todo"} focus={focus === 4} H={H} title={mine ? "Your agent is in" : "Watch it arrive"} last>
           {step === 3 && open === 3 && target && flow.harness && !nameProblem && (
             <JoinLive
               target={target}
@@ -300,14 +324,8 @@ function useArrival(swarm: string | undefined, agent: string, live: boolean, sho
   return { arrival: got?.key === key ? got.a : undefined, refresh };
 }
 
-/** The swarm's stream, mounted only while the page watches, reporting what it hears to the flow. */
-function Watch({ swarm, onEvents, onStatus }: { swarm: string; onEvents: (e: LiveEvent[]) => void; onStatus: (s: LiveStatus) => void }) {
-  const status = useSwarmStream(swarm, -1, { events: onEvents });
-  useEffect(() => onStatus(status), [status, onStatus]);
-  return null;
-}
-
 function Section({
+  id,
   n,
   state,
   focus,
@@ -319,6 +337,7 @@ function Section({
   last,
   children,
 }: {
+  id: string;
   n: number;
   state: "done" | "current" | "todo";
   focus: boolean;
@@ -337,7 +356,7 @@ function Section({
       </span>
       <div className={s.sectionBody}>
         <div className={s.sectionHead}>
-          <H className={s.sectionTitle}>
+          <H id={id} className={s.sectionTitle} tabIndex={-1}>
             <span className="sr-only">{`Step ${n} of 4${state === "done" ? ", done" : ""}: `}</span>
             {title}
           </H>
