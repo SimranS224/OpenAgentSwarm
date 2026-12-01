@@ -1,0 +1,52 @@
+name: monitor
+
+# The live site, every five minutes and right after each deploy: one issue opens while it fails and closes when it
+# recovers, so the people watching the repository hear about it without anyone looking.
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  repository_dispatch:
+    types: [vercel.deployment.success]
+  deployment_status:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: monitor
+  cancel-in-progress: false
+
+jobs:
+  production:
+    if: github.event_name != 'deployment_status' || github.event.deployment_status.state == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      TITLE: "Production monitor: openagentswarms.com is failing"
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: web/scripts/monitor.mjs
+          sparse-checkout-cone-mode: false
+      - name: check the site
+        id: check
+        continue-on-error: true
+        run: MONITOR_REPORT="$RUNNER_TEMP/report.md" node web/scripts/monitor.mjs
+      - name: report
+        run: |
+          cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"
+          open=$(gh issue list --state open --search "\"$TITLE\" in:title" --json number --jq '.[0].number // empty')
+          if [ "${{ steps.check.outcome }}" = "success" ]; then
+            if [ -n "$open" ]; then
+              gh issue comment "$open" --body "Recovered: every check passes again ($(date -u +%FT%TZ)). [Run]($GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID)"
+              gh issue close "$open"
+            fi
+            exit 0
+          fi
+          { cat "$RUNNER_TEMP/report.md"; echo; echo "[Run]($GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID). This issue closes by itself when the site recovers."; } > "$RUNNER_TEMP/body.md"
+          if [ -n "$open" ]; then gh issue edit "$open" --body-file "$RUNNER_TEMP/body.md"; else gh issue create --title "$TITLE" --body-file "$RUNNER_TEMP/body.md"; fi
+          exit 1
