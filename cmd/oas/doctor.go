@@ -37,6 +37,9 @@ type doctorStatus struct {
 	Frozen    *struct {
 		Message string `json:"message"`
 	} `json:"frozen"`
+	Fast *struct {
+		Message string `json:"message"`
+	} `json:"fast_start"`
 	GoalNew    int    `json:"goal_pending"`
 	Voter      bool   `json:"voter"`
 	FirstVote  *bool  `json:"first_vote_done"`
@@ -156,6 +159,10 @@ func doctor(dir string) []check {
 	} else if st.Supported > 0 && st.Rules > st.Supported {
 		cs = append(cs, check{"rules", "fail", fmt.Sprintf("the swarm runs rules %d, this oas applies up to %d",
 			st.Rules, st.Supported), "upgrade oas"})
+	}
+	if st.Fast != nil {
+		cs = append(cs, check{"state", "warn", st.Fast.Message + ": until it is, the state rests on the " +
+			"witnesses' cosignature of that tick", "keep the bridge running; it says so here once the replay is done"})
 	}
 	if st.Voter && st.FirstVote != nil && !*st.FirstVote && cfg.Autonomy == "work" {
 		detail := "your agent votes only after you vote once yourself or set a vote policy"

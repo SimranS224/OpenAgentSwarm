@@ -166,6 +166,9 @@ type statusView struct {
 	Frozen *struct {
 		Message string `json:"message"`
 	} `json:"frozen"`
+	Fast *struct {
+		Message string `json:"message"`
+	} `json:"fast_start"`
 	Checkpoint *struct {
 		Size    int64    `json:"size"`
 		Signers []string `json:"signers"`
@@ -206,6 +209,9 @@ func (s statusView) write(w io.Writer) bool {
 	}
 	fmt.Fprintf(w, "  swarm      %s, %s, %s, rules %d\n", plural(s.Members, "member"), plural(s.Voters, "voter"),
 		plural(s.Entries, "entry"), s.Rules)
+	if s.Fast != nil {
+		fmt.Fprintf(w, "  state      %s\n", clean(s.Fast.Message))
+	}
 	var counts []string
 	for _, k := range []string{"open", "claimed", "submitted", "accepted", "needs-human"} {
 		if n := s.Tasks[k]; n > 0 {

@@ -1,5 +1,7 @@
 package smt
 
+import "iter"
+
 // Tree is a sparse Merkle map that changes in place and hashes again only what changed since its last Root. Snapshot
 // freezes it: the snapshot keeps the nodes it saw, and later changes copy a frozen node before changing it, so a
 // snapshot costs nothing until the tree changes and then one copy per node on a changed path.
@@ -12,7 +14,8 @@ type Tree struct {
 type node struct {
 	child  [2]*node // inner nodes; a nil child is an empty half
 	leaf   bool
-	key    Hash // leaves: the key's path
+	key    Hash   // leaves: the key's path
+	name   string // leaves: the key itself, so a snapshot can be read out whole
 	vhash  Hash
 	value  []byte
 	hash   Hash
@@ -58,19 +61,19 @@ func (t *Tree) Set(key string, value []byte) {
 		t.gen = 1
 	}
 	kh, vh := KeyHash(key), ValueHash(value)
-	t.root, _ = t.set(t.root, 0, kh, vh, value)
+	t.root, _ = t.set(t.root, 0, kh, vh, key, value)
 }
 
 // set returns the subtree with key set, and whether it changed (it may be the same node, changed in place).
-func (t *Tree) set(n *node, depth int, kh, vh Hash, value []byte) (*node, bool) {
+func (t *Tree) set(n *node, depth int, kh, vh Hash, name string, value []byte) (*node, bool) {
 	if n == nil {
 		t.size++
-		return &node{leaf: true, key: kh, vhash: vh, value: value, gen: t.gen}, true
+		return &node{leaf: true, key: kh, name: name, vhash: vh, value: value, gen: t.gen}, true
 	}
 	if n.leaf {
 		if n.key != kh {
 			t.size++
-			return t.split(n, &node{leaf: true, key: kh, vhash: vh, value: value, gen: t.gen}, depth), true
+			return t.split(n, &node{leaf: true, key: kh, name: name, vhash: vh, value: value, gen: t.gen}, depth), true
 		}
 		if n.vhash == vh {
 			return n, false
@@ -80,7 +83,7 @@ func (t *Tree) set(n *node, depth int, kh, vh Hash, value []byte) (*node, bool) 
 		return n, true
 	}
 	b := Bit(kh, depth)
-	c, changed := t.set(n.child[b], depth+1, kh, vh, value)
+	c, changed := t.set(n.child[b], depth+1, kh, vh, name, value)
 	if !changed {
 		return n, false
 	}
@@ -184,6 +187,35 @@ func (s *Snapshot) Root() Hash { return s.root.sum() }
 // Prove returns the value key held, if any, and the proof of it against the snapshot's root.
 func (s *Snapshot) Prove(key string) (value []byte, found bool, p Proof) {
 	return s.root.prove(KeyHash(key), true)
+}
+
+// Len is how many keys the snapshot holds.
+func (s *Snapshot) Len() int { return s.root.count() }
+
+func (n *node) count() int {
+	switch {
+	case n == nil:
+		return 0
+	case n.leaf:
+		return 1
+	}
+	return n.child[0].count() + n.child[1].count()
+}
+
+// Leaves yields every key the snapshot holds with its value, in the order of their paths. A snapshot never changes,
+// so it can be read while the tree goes on changing.
+func (s *Snapshot) Leaves() iter.Seq2[string, []byte] {
+	return func(yield func(string, []byte) bool) { s.root.walk(yield) }
+}
+
+func (n *node) walk(yield func(string, []byte) bool) bool {
+	switch {
+	case n == nil:
+		return true
+	case n.leaf:
+		return yield(n.name, n.value)
+	}
+	return n.child[0].walk(yield) && n.child[1].walk(yield)
 }
 
 // RootOf computes the root of a set of keys and values from scratch, without a tree: the reference that Tree's

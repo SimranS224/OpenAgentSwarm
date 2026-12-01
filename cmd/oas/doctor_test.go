@@ -122,6 +122,39 @@ func TestDoctorFailsABridgeOnOlderRules(t *testing.T) {
 	t.Fatal("doctor ran no rules check")
 }
 
+// A bridge whose state came from a witnessed snapshot says so in doctor until its history is verified.
+func TestDoctorSaysTheStateIsFromASnapshot(t *testing.T) {
+	dir, err := os.MkdirTemp("", "oas-d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	if err := bridge.WriteConfig(dir, bridge.Config{Agent: "amber", SwarmURL: "http://127.0.0.1:1/s/kit",
+		Harness: "none", Autonomy: "watch"}); err != nil {
+		t.Fatal(err)
+	}
+	l, err := net.Listen("unix", bridge.SocketPath(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg := "state from a witnessed snapshot at entry 19900; history being verified (42%)"
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{"entries": 20000, "rules": 4, "rules_supported": 4,
+			"fast_start": map[string]any{"entry": 19900, "percent": 42, "message": msg}})
+	})}
+	go srv.Serve(l)
+	t.Cleanup(func() { srv.Close() })
+	for _, c := range doctor(dir) {
+		if c.Name == "state" {
+			if c.Status != "warn" || !strings.HasPrefix(c.Detail, msg) || !strings.Contains(c.Detail, "witnesses") {
+				t.Fatalf("state: %+v", c)
+			}
+			return
+		}
+	}
+	t.Fatal("doctor said nothing of the snapshot")
+}
+
 // A worker's Claude Code turns need the sandbox, which on Linux needs bubblewrap and socat and doesn't run on native
 // Windows: doctor fails without it.
 func TestDoctorWantsTheSandboxForHeadlessClaudeCode(t *testing.T) {

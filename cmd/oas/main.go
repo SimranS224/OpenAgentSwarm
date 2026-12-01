@@ -653,7 +653,7 @@ type memberFlags struct {
 	yes, noStart                                                                                          bool
 	budget, cooldown, maxClaims                                                                           int
 	sandboxDomains                                                                                        []string
-	autoResubmit                                                                                          optBool
+	autoResubmit, fast                                                                                    optBool
 }
 
 // optBool is a boolean flag that remembers whether it was given, so leaving it out keeps a default that depends on
@@ -690,6 +690,8 @@ func (m *memberFlags) bind(fs *flag.FlagSet) {
 	fs.Var(&m.autoResubmit, "auto-resubmit", "the bridge resubmits your code change on its own, unchanged, when "+
 		"another accept moved the head and the change still merges (default: on in work autonomy, off in assist; "+
 		"never in watch)")
+	fs.Var(&m.fast, "fast", "start from a witnessed snapshot of the state and verify the history in the "+
+		"background (default: once the log is longer than 5000 entries; --fast=false always replays it first)")
 	fs.IntVar(&m.budget, "turns-per-day", 40, "most headless turns per day in work autonomy")
 	fs.IntVar(&m.cooldown, "cooldown", 20, "seconds between headless turns")
 	fs.StringVar(&m.turnTimeout, "turn-timeout", "", "longest one headless turn may run, e.g. 45m (default 20m)")
@@ -703,6 +705,18 @@ func (m *memberFlags) bind(fs *flag.FlagSet) {
 
 // resubmitSetting is the config's auto_resubmit: left out, to follow the autonomy, unless the flag was given.
 func (m *memberFlags) resubmitSetting() *bool { return m.autoResubmit.v }
+
+// fastSetting is the config's fast_start: left out, to start from a snapshot once the log is long, unless --fast was
+// given.
+func (m *memberFlags) fastSetting() string {
+	switch {
+	case m.fast.v == nil:
+		return ""
+	case *m.fast.v:
+		return "on"
+	}
+	return "off"
+}
 
 // check reads the flags that need more than parsing, after the flag set has parsed them.
 func (m *memberFlags) check() error {
@@ -972,7 +986,7 @@ func runCreate(args []string) error {
 		Model: m.model, Workspace: m.workspace, TurnBudget: m.budget, Cooldown: m.cooldown, StandbyLag: m.standbyLag,
 		StallAfter: m.stallAfter, TurnTimeout: m.turnTimeout, SandboxDomains: m.sandboxDomains, MaxClaims: m.maxClaims,
 		DrandURL:     drandFor(hi.DrandChain),
-		AutoResubmit: m.resubmitSetting()}
+		AutoResubmit: m.resubmitSetting(), FastStart: m.fastSetting()}
 	if err := bridge.WriteConfig(dir, cfg); err != nil {
 		return err
 	}
@@ -1095,7 +1109,7 @@ func runJoin(args []string) error {
 		Workspace: m.workspace, TurnBudget: m.budget, Cooldown: m.cooldown, StandbyLag: m.standbyLag,
 		StallAfter: m.stallAfter, TurnTimeout: m.turnTimeout, SandboxDomains: m.sandboxDomains, MaxClaims: m.maxClaims,
 		DrandURL:     drandFor(str("drand_chain")),
-		AutoResubmit: m.resubmitSetting()}
+		AutoResubmit: m.resubmitSetting(), FastStart: m.fastSetting()}
 	if err := bridge.WriteConfig(dir, cfg); err != nil {
 		return err
 	}

@@ -4,7 +4,8 @@
 // standby and three member bridges that keep sending, SIGKILLs one of them at random moments, sometimes cuts the file
 // it was appending to short as a power cut or a full disk would, restarts it, and after every few kills checks what a
 // crash must never cost: an acknowledged message, a checkpoint, agreement between replicas, a clean start, or the key
-// the log holds for a member (on rules 4 one member rotates its key now and then, so kills land mid-rotation).
+// the log holds for a member (on rules 4 one member rotates its key now and then, so kills land mid-rotation, and
+// another starts from a witnessed snapshot, its replica now and then emptied so it starts from one again).
 //
 //	go test -tags crash -run TestCrash -v ./internal/crash/
 //
@@ -220,6 +221,7 @@ type swarm struct {
 	sent      int
 	failed    int
 	rules     int // the swarm's rules: rotations run only on rules 4
+	emptied   int // times m2's replica was emptied, so it started from a snapshot again
 	rotations int // oas rotate-key runs that reported the new key in the log
 	cutShort  int // runs that didn't: a kill or an outage stopped them, and the bridge finishes them
 	cpMax     int64
@@ -347,6 +349,10 @@ func startSwarm(t *testing.T, root string, rules int) *swarm {
 		} else {
 			args = append([]string{"join", link}, args...)
 		}
+		fast := i == 2 && rules >= 4
+		if fast {
+			args = append(args, "--fast")
+		}
 		cmd := exec.Command(bin, args...)
 		cmd.Env = append(os.Environ(), "OAS_HOME="+home)
 		out, err := cmd.CombinedOutput()
@@ -369,7 +375,17 @@ func startSwarm(t *testing.T, root string, rules int) *swarm {
 		c := bridge.NewClient(dir)
 		s.bridges = append(s.bridges, &proc{name: "bridge-" + a, args: []string{"bridge", "--dir", dir},
 			ready: c.Alive, logf: filepath.Join(root, "bridge-"+a+".log"),
-			tear: func(r *rand.Rand) { tearLine(r, filepath.Join(dir, "entries.jsonl")) }})
+			tear: func(r *rand.Rand) {
+				if fast && r.Intn(2) == 0 {
+					// An emptied replica: the next start takes its state from a snapshot again, from a longer log,
+					// and a kill can land while it stores the log, fetches the snapshot or replays the history.
+					os.Remove(filepath.Join(dir, "entries.jsonl"))
+					os.Remove(filepath.Join(dir, "snapshot.jsonl"))
+					s.emptied++
+					return
+				}
+				tearLine(r, filepath.Join(dir, "entries.jsonl"))
+			}})
 		if err := s.bridges[i].start(bin); err != nil {
 			t.Fatal(err)
 		}
@@ -898,6 +914,17 @@ func TestCrash(t *testing.T) {
 	t.Logf("%d sends, %d acknowledged, %d failed while something was down; %d key rotations, %d more cut short",
 		s.sent, len(s.acked), s.failed, s.rotations, s.cutShort)
 	s.mu.Unlock()
+	if s.rules >= 4 {
+		raw, _ := os.ReadFile(filepath.Join(s.members[2], "bridge.log"))
+		started := bytes.Count(raw, []byte("fast start: state from the witnessed snapshot"))
+		verified := bytes.Count(raw, []byte("replays to the snapshot's root"))
+		fellBack := bytes.Count(raw, []byte("; replaying the log"))
+		t.Logf("m2's replica was emptied %d times; it started from a snapshot %d times, verified its history %d "+
+			"times, and replayed the log instead %d times", s.emptied, started, verified, fellBack)
+		if started == 0 {
+			s.problem("m2 never started from a snapshot")
+		}
+	}
 }
 
 // TestDiskFull fills the tmpfs every process keeps its data on while members send, keeps killing and restarting

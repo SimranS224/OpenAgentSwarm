@@ -1020,6 +1020,9 @@ func (b *Bridge) turnsToday() int {
 func Files(cfg Config) []string {
 	f := []string{"entries.jsonl", "read-index", "pending.json", "exit-signed.json", "fetched.json", "repos/", "bridge.lock",
 		"bridge.pid", "bridge.log", "agent.key.next"}
+	if cfg.FastStart != "off" {
+		f = append(f, snapshotFile)
+	}
 	if cfg.Autonomy == "work" && cfg.Harness != "" && cfg.Harness != "none" {
 		f = append(f, "worker-offered.json", "mcp.json", "turns/")
 		if cfg.Harness == "claude-code" {

@@ -321,6 +321,25 @@ fail once their value, key, a sibling or their other leaf is tampered with. CI r
 logs (601,653 roots, 64,305 ticks, 2,306,654 proofs) took 169 s on 16 cores. `internal/smt`'s own test does the same
 for the bare map, with snapshots, and `internal/beacon`'s checks real quicknet beacons.
 
+`TestSnapshotStartsAReplica` starts a second replica from each kept tick's snapshot of random rules-4 logs: it must
+hold the state the full replay held right before the tick, and reach the same verdict and root at every entry after
+it; `TestSnapshotRefusesChangedLeaves` changes, adds, repeats and drops leaves, and cuts the stream short, and each is
+refused. The fast start's tests (`internal/bridge/fast_test.go`) run a real host and witness over a generated
+rules-4 log written into the host's folder: a newcomer joins a 3,000-entry swarm from a snapshot, holds a full
+replay's root, sends at once, and ends its background replay with the state and derived views of a full replay; a
+snapshot with one leaf changed in transit is refused with a `SNAPSHOT` alarm and the log replayed in full; a tick
+whose root is a lie (the host's own replica refuses it, but the witnesses cosign the log) served with the lie's state
+as its snapshot is taken, and the background replay raises `FRAUD` and leaves the full replay's state; and a restart
+mid-way checks the kept snapshot again, or refuses one changed on disk. `TestFastJoinThroughTheSocket`
+(`internal/e2e`) does it through a bridge's socket, with a standby serving snapshots of its own copy, and the crash
+harness's rules-4 runs start one member from a snapshot, emptying its replica now and then so a kill lands in a fast
+start. `OAS_FASTJOIN_ENTRIES=20000 go test -run TestFastStartTimeToFirstAction -v ./internal/bridge/` measures a
+newcomer's time from opening its membership to its first logged message. On the dev VM (16 cores, the host and
+bridge in one process), from a generated swarm with a tick every 100 entries: at 20,000 entries 3.6 s replaying the
+log first against 0.8 s from a snapshot (its history verified 2.8 s later, in the background); at 100,000 entries
+19.0 s against 3.7 s (16.0 s). A fast start's time is mostly fetching and checking the entries, which it does as a
+full replay does.
+
 ## The chaos suite
 
 `TestChaos` (`internal/e2e/chaos_test.go`) starts, for each fault, a full swarm in one process: a host with a witness,

@@ -150,6 +150,7 @@ func (h *Host) HostKey() string { return proto.DIDKey(h.cfg.Key.Public().(ed2551
 // newState is an empty replica that applies the rules this host does.
 func (h *Host) newState() *state.State {
 	st := state.New()
+	st.KeepTicks(state.KeptTicks)
 	if h.cfg.Rules != 0 {
 		st.SupportRules(h.cfg.Rules)
 	}
@@ -746,6 +747,7 @@ func (h *Host) Handler() http.Handler {
 	mux.HandleFunc("GET /s/{h}/files/{digest}", h.withSwarm(h.member(h.download)))
 	mux.HandleFunc("GET /s/{h}/summary", h.withSwarm(h.summary))
 	mux.HandleFunc("GET /s/{h}/state", h.withSwarm(h.member(h.stateLeaf)))
+	mux.HandleFunc("GET /s/{h}/snapshot", h.withSwarm(h.member(h.snapshot)))
 	return mux
 }
 
@@ -1530,6 +1532,49 @@ func (h *Host) stateLeaf(w http.ResponseWriter, r *http.Request, s *Swarm) {
 		return
 	}
 	writeJSON(w, StateLeaf{LeafProof: lp, TickMessage: e.Message})
+}
+
+// snapshot streams the state map at a rules-4 tick this host keeps (state.KeptTicks of the latest), the newest
+// without a tick index, as state.WriteSnapshot writes it. The map is frozen, so it is written without the lock.
+func (h *Host) snapshot(w http.ResponseWriter, r *http.Request, s *Swarm) {
+	s.mu.Lock()
+	kept := s.st.TickMaps()
+	s.mu.Unlock()
+	ServeSnapshot(w, r, kept)
+}
+
+// ServeSnapshot answers a snapshot request from the kept tick maps, for a host or a standby: the tick the query's
+// tick index names, or the newest; 404 naming the kept ticks when it isn't kept.
+func ServeSnapshot(w http.ResponseWriter, r *http.Request, kept []state.TickMap) {
+	var tm state.TickMap
+	found := false
+	if q := r.URL.Query().Get("tick"); q != "" {
+		i, err := strconv.ParseInt(q, 10, 64)
+		if err != nil {
+			http.Error(w, "tick: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		for _, k := range kept {
+			if k.Tick.Index == i {
+				tm, found = k, true
+			}
+		}
+	} else if len(kept) > 0 {
+		tm, found = kept[len(kept)-1], true
+	}
+	if !found {
+		idx := make([]string, len(kept))
+		for i, k := range kept {
+			idx[i] = strconv.FormatInt(k.Tick.Index, 10)
+		}
+		http.Error(w, "no snapshot of that tick is kept; the kept ticks are at entries "+strings.Join(idx, ", "),
+			http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Type", "application/x-ndjson")
+	if err := state.WriteSnapshot(w, tm); err != nil {
+		log.Printf("snapshot of tick %d: %v", tm.Tick.Index, err)
+	}
 }
 
 func (h *Host) summary(w http.ResponseWriter, r *http.Request, s *Swarm) {
