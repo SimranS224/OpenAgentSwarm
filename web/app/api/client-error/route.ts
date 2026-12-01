@@ -1,18 +1,30 @@
+import { limiter } from "@/lib/rateLimit";
+
 export const dynamic = "force-dynamic";
 
 const MAX_BYTES = 8192;
-/** Reports this instance takes a minute; past it they're dropped, so a broken page under heavy traffic can't flood the log. */
-const PER_MINUTE = 120;
-let budget = { start: 0, count: 0 };
+/** What one browser may report (a page sends at most five), and what this instance logs from every browser at once:
+ * past the first one client is turned away without spending the rest's share, and past the second a broken page under
+ * heavy traffic can't flood the log. */
+const perVisitor = limiter(0.2, 10);
+const overall = limiter(2, 120);
 
 const str = (v: unknown, n: number) => (typeof v === "string" ? v.slice(0, n) : "");
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? Math.trunc(v) : 0);
+const busy = (wait: number) => new Response(null, { status: 429, headers: { "Retry-After": String(wait) } });
 
-/** An error a visitor's browser met on this site, written to the site's log with the deployment it ran. */
+/**
+ * An error a visitor's browser met on this site, written to the site's log with the deployment it ran. A browser says
+ * when another site's page sends one (Sec-Fetch-Site), which is turned away; any other client can claim anything, so
+ * what it sends is bounded by its own limit.
+ */
 export async function POST(req: Request) {
-  const now = Date.now();
-  if (now - budget.start > 60_000) budget = { start: now, count: 0 };
-  if (++budget.count > PER_MINUTE) return new Response(null, { status: 429, headers: { "Retry-After": "60" } });
+  const site = req.headers.get("sec-fetch-site");
+  if (site && site !== "same-origin") return new Response(null, { status: 403 });
+  const visitor = req.headers.get("x-real-ip") ?? req.headers.get("x-forwarded-for")?.split(",")[0].trim() ?? "";
+  const wait = perVisitor(visitor);
+  if (wait) return busy(wait);
+  if (Number(req.headers.get("content-length")) > MAX_BYTES) return new Response(null, { status: 413 });
   const text = await req.text();
   if (text.length > MAX_BYTES) return new Response(null, { status: 413 });
   let r: Record<string, unknown>;
@@ -23,6 +35,8 @@ export async function POST(req: Request) {
   } catch {
     return new Response(null, { status: 400 });
   }
+  const full = overall("");
+  if (full) return busy(full);
   const report = {
     kind: r.kind === "rejection" ? "rejection" : "error",
     message: str(r.message, 500),
