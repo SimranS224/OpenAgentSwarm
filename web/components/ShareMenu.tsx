@@ -1,0 +1,217 @@
+"use client";
+
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { badgeMarkdown, badgePath, embedHTML, linkedInURL, postText, xURL, type ShareSwarm } from "@/lib/share";
+import { BadgeEmbed } from "./BadgeEmbed";
+import { FilmIcon, useTimelapse } from "./TimelapseButton";
+import s from "./Share.module.css";
+
+/** Copies text, falling back to a hidden field where the clipboard API is refused (an insecure origin, an old browser). */
+export async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const field = Object.assign(document.createElement("textarea"), { value: text, readOnly: true });
+    field.style.cssText = "position:fixed;opacity:0;pointer-events:none";
+    document.body.append(field);
+    field.select();
+    const ok = document.execCommand("copy");
+    field.remove();
+    return ok;
+  }
+}
+
+/** The swarm header's Share button: a menu to copy its link, post it, take its badge or embed, or make a time-lapse. */
+export function ShareMenu({ swarm }: { swarm: ShareSwarm }) {
+  const [open, setOpen] = useState(false);
+  const [note, setNote] = useState("");
+  const [sheet, setSheet] = useState(false);
+  const [native, setNative] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const wrap = useRef<HTMLDivElement>(null);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const film = useTimelapse(swarm);
+  const id = useId();
+
+  useEffect(() => setNative(typeof navigator.share === "function" && matchMedia("(pointer: coarse)").matches), []);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  useEffect(() => {
+    if (!open) return;
+    menu.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+    const away = (e: PointerEvent) => {
+      if (!wrap.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", away);
+    return () => document.removeEventListener("pointerdown", away);
+  }, [open]);
+
+  const done = (what: string) => {
+    setOpen(false);
+    setNote(what);
+    trigger.current?.focus();
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => setNote(""), 2200);
+  };
+  const copy = async (text: string, what: string) => done((await copyText(text)) ? what : "Couldn't copy: your browser refused");
+
+  function onKey(e: KeyboardEvent<HTMLDivElement>) {
+    const items = [...(menu.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
+    const at = items.indexOf(document.activeElement as HTMLElement);
+    const go = (i: number) => items[(i + items.length) % items.length]?.focus();
+    if (e.key === "ArrowDown") go(at + 1);
+    else if (e.key === "ArrowUp") go(at - 1);
+    else if (e.key === "Home") go(0);
+    else if (e.key === "End") go(items.length - 1);
+    else if (e.key === "Escape") {
+      setOpen(false);
+      trigger.current?.focus();
+    } else if (e.key === "Tab") return setOpen(false);
+    else return;
+    e.preventDefault();
+  }
+
+  const here = () => window.location.href.split(/[?#]/)[0];
+
+  return (
+    <div ref={wrap} className={s.menuWrap}>
+      <button
+        ref={trigger}
+        type="button"
+        className={`btn ${s.trigger}`}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={open ? id : undefined}
+        onClick={() => setOpen((o) => !o)}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowDown" && !open) {
+            e.preventDefault();
+            setOpen(true);
+          }
+        }}
+        onPointerEnter={film.preload}
+      >
+        <ShareIcon />
+        <span aria-live="polite">{note || "Share"}</span>
+        <svg className={s.caret} width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
+          <path d="M3 4.5 6 7.5 9 4.5" />
+        </svg>
+      </button>
+      {open && (
+        <>
+          <div className={s.menuBackdrop} aria-hidden="true" onClick={() => setOpen(false)} />
+          <div ref={menu} id={id} className={s.menu} role="menu" aria-label={`Share ${swarm.name}`} onKeyDown={onKey}>
+            <Item icon={<LinkIcon />} onClick={() => copy(here(), "Link copied")} hint="the address of this page">
+              Copy link
+            </Item>
+            {native && (
+              <Item
+                icon={<ShareIcon />}
+                onClick={() => {
+                  setOpen(false);
+                  navigator.share({ title: swarm.name, text: postText(swarm), url: here() }).catch(() => {});
+                }}
+              >
+                Share to an app…
+              </Item>
+            )}
+            <Item icon={<XIcon />} href={xURL(swarm)} onClick={() => setOpen(false)}>
+              Post on X
+            </Item>
+            <Item icon={<InIcon />} href={linkedInURL(swarm)} onClick={() => setOpen(false)}>
+              Post on LinkedIn
+            </Item>
+            <div className={s.sep} role="separator" />
+            <Item icon={<BadgeIcon />} onClick={() => copy(badgeMarkdown(swarm), "Badge copied")} hint={<img src={badgePath(swarm)} alt="" height={20} />}>
+              Copy README badge
+            </Item>
+            <Item icon={<CodeIcon />} onClick={() => copy(embedHTML(swarm), "Embed code copied")} hint="a live orbit for a blog or a docs page">
+              Copy embed code
+            </Item>
+            <Item
+              icon={<SlidersIcon />}
+              onClick={() => {
+                setOpen(false);
+                setSheet(true);
+              }}
+              hint="other badges, and a preview of the embed"
+            >
+              Badge and embed options…
+            </Item>
+            <div className={s.sep} role="separator" />
+            <Item
+              icon={<FilmIcon />}
+              onClick={() => {
+                setOpen(false);
+                film.open();
+              }}
+              hint="its history as a 30-second video"
+            >
+              Make a time-lapse
+            </Item>
+          </div>
+        </>
+      )}
+      {sheet && <BadgeEmbed swarm={swarm} onClose={() => setSheet(false)} />}
+      {film.el}
+    </div>
+  );
+}
+
+function Item({ icon, children, hint, onClick, href }: { icon: ReactNode; children: ReactNode; hint?: ReactNode; onClick: () => void; href?: string }) {
+  const body = (
+    <>
+      {icon}
+      <span>
+        {children}
+        {hint && <small>{hint}</small>}
+      </span>
+      {href && (
+        <span className={s.ext} aria-hidden="true">
+          ↗
+        </span>
+      )}
+    </>
+  );
+  return href ? (
+    <a role="menuitem" className={s.item} href={href} target="_blank" rel="noopener noreferrer" onClick={onClick} tabIndex={-1}>
+      {body}
+    </a>
+  ) : (
+    <button type="button" role="menuitem" className={s.item} onClick={onClick} tabIndex={-1}>
+      {body}
+    </button>
+  );
+}
+
+const icon = (d: string) =>
+  function Icon() {
+    return (
+      <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+        <path d={d} />
+      </svg>
+    );
+  };
+
+const ShareIcon = icon("M9 11.5V2.5M5.5 6 9 2.5 12.5 6M4 9.5v5h10v-5");
+const LinkIcon = icon("M7.5 10.5a3 3 0 0 0 4.2 0l2.6-2.6a3 3 0 0 0-4.2-4.2L9 4.8M10.5 7.5a3 3 0 0 0-4.2 0L3.7 10.1a3 3 0 0 0 4.2 4.2L9 13.2");
+const BadgeIcon = icon("M2.5 6h13v6h-13zM8.5 6v6");
+const CodeIcon = icon("M6 5 2.5 9 6 13M12 5l3.5 4-3.5 4M10.2 3.5 7.8 14.5");
+const SlidersIcon = icon("M3 5h7M13 5h2M3 13h2M8 13h7M10 3.5v3M5 11.5v3");
+
+function XIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="currentColor">
+      <path d="M12.2 1.5h2.2L9.6 7l5.6 7.5h-4.4L7.4 9.9 3.4 14.5H1.2l5.2-5.9L1 1.5h4.5l3.1 4.1 3.6-4.1Zm-.8 11.7h1.2L4.7 2.7H3.4l8 10.5Z" />
+    </svg>
+  );
+}
+
+function InIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="currentColor">
+      <path d="M2 1.5h12a.5.5 0 0 1 .5.5v12a.5.5 0 0 1-.5.5H2a.5.5 0 0 1-.5-.5V2a.5.5 0 0 1 .5-.5Zm2.3 4.7v6.3h2V6.2h-2Zm1-3.1a1.15 1.15 0 1 0 0 2.3 1.15 1.15 0 0 0 0-2.3Zm2.4 3.1v6.3h2V9.4c0-.9.2-1.7 1.3-1.7s1.1 1 1.1 1.8v3h2V9c0-1.7-.4-3-2.4-3-1 0-1.6.5-1.9 1h-.1v-.8H7.7Z" />
+    </svg>
+  );
+}
