@@ -113,7 +113,7 @@ func (b *Bridge) fastJoin(ctx context.Context) {
 func (b *Bridge) tryFastJoin(ctx context.Context) error {
 	// The genesis first, replayed as usual: it names the witnesses whose cosignature makes a checkpoint final, when
 	// the config names none.
-	page, err := b.fetchEntries(ctx, 0)
+	page, err := b.fetchEntries(ctx, 0, 1)
 	if err != nil || len(page) == 0 {
 		return errors.Join(errNotFast, err)
 	}
@@ -133,7 +133,7 @@ func (b *Bridge) tryFastJoin(ctx context.Context) error {
 		if from >= cp.Size {
 			break
 		}
-		page, err := b.fetchEntries(ctx, from)
+		page, err := b.fetchEntries(ctx, from, 0)
 		if err != nil {
 			return err
 		}
@@ -167,9 +167,13 @@ func (b *Bridge) tryFastJoin(ctx context.Context) error {
 	return b.startFromLocked(h, st)
 }
 
-// fetchEntries reads a page of the host's log.
-func (b *Bridge) fetchEntries(ctx context.Context, from int64) ([]host.Entry, error) {
-	resp, err := b.get(ctx, "/entries?from="+strconv.FormatInt(from, 10))
+// fetchEntries reads a page of the host's log, of at most limit entries if limit is set.
+func (b *Bridge) fetchEntries(ctx context.Context, from int64, limit int) ([]host.Entry, error) {
+	path := "/entries?from=" + strconv.FormatInt(from, 10)
+	if limit > 0 {
+		path += "&limit=" + strconv.Itoa(limit)
+	}
+	resp, err := b.get(ctx, path)
 	if err != nil {
 		return nil, err
 	}

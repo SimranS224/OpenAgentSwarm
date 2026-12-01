@@ -387,6 +387,13 @@ checks the host's against its replica and a witnessed checkpoint. Choices, and w
 - **A keyed map that is `null` or empty has no leaves**, so the map doesn't tell them apart. Apply makes neither
   distinction matter: `members`, `keys`, `tasks` and `proposals` are never null after the genesis, and `repos`, `roles`
   and `delegates` are omitted when empty.
+- **Snapshots.** A host keeps the maps of its latest 8 ticks and serves one whole (`GET /s/{h}/snapshot`), so a bridge
+  joining a long swarm takes its state at the newest tick a witnessed checkpoint covers, checks that the state its
+  leaves make has the tick's root, and replays only the entries after it, then the history in the background
+  ([protocol.md](protocol.md#what-a-bridge-checks), "Starting from a snapshot"). The map's leaves are the state's
+  objects, so the state is rebuilt from them as a copy of it is from its JSON, and nothing in the stream is taken
+  but what that root vouches for. Each kept map holds the leaves that changed after it, so a member's replica keeps
+  only the latest.
 - **A swarm moving onto rules 4** by `rules.set` needs nothing derived: its first tick after the activation carries the
   map root. A build replaying a log as an older one would (`capRules` in the tests) keeps the flat root.
 - **Cost.** The map follows Apply's marks as the flat root's cache does; only the small leaves (top-level fields,
