@@ -6,6 +6,7 @@ import {
   BufferGeometry,
   Color,
   LineSegments,
+  Mesh,
   NoToneMapping,
   PerspectiveCamera,
   Points,
@@ -15,7 +16,9 @@ import {
   Vector3,
   WebGLRenderer,
   type IUniform,
+  type Material,
   type Object3D,
+  type WebGLRenderTarget,
 } from "three";
 import type { GalaxySystem } from "@/lib/galaxy";
 import { armAngle, gauss, GALAXY_R, hash, MAX_SYSTEMS, planSystems, rng, type SystemPlan } from "./plan";
@@ -102,6 +105,8 @@ function geometry(attrs: Record<string, [Float32Array, number]>) {
  */
 const raw = (hex: string, c = new Color()) => c.setStyle(hex, LinearSRGBColorSpace);
 
+const nextTask = () => new Promise<void>((done) => setTimeout(done, 0));
+
 const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 const lerpAngle = (a: number, b: number, t: number) => a + (((((b - a) % (2 * Math.PI)) + 3 * Math.PI) % (2 * Math.PI)) - Math.PI) * t;
 
@@ -125,6 +130,7 @@ export class GalaxyEngine {
   private clock = 0;
   private running = false;
   private disposed = false;
+  private primed = false;
   private slow = 0;
   private frames = 0;
 
@@ -159,7 +165,18 @@ export class GalaxyEngine {
     this.palette = opts.palette;
     this.onLost = opts.onLost;
     this.dpr = Math.min(window.devicePixelRatio || 1, this.lite ? 1.5 : 1.75);
-    this.renderer = new WebGLRenderer({ canvas, antialias: false, alpha: false, stencil: false, depth: false, powerPreference: "high-performance" });
+    // Asked for first, so a browser without WebGL 2, or one that would draw it in software at a few frames a second,
+    // keeps the flat hero without three.js logging an error.
+    const context = canvas.getContext("webgl2", {
+      antialias: false,
+      alpha: false,
+      stencil: false,
+      depth: false,
+      powerPreference: "high-performance",
+      failIfMajorPerformanceCaveat: true,
+    });
+    if (!context) throw new Error("no hardware WebGL 2");
+    this.renderer = new WebGLRenderer({ canvas, context });
     this.renderer.setPixelRatio(this.dpr);
     this.renderer.setClearColor(new Color(this.palette.ink), 1);
     canvas.addEventListener("webglcontextlost", this.lost);
@@ -175,7 +192,6 @@ export class GalaxyEngine {
       uSpin: { value: 0.0022 },
       uGlow: { value: 1.7 },
     };
-    this.buildBackdrop();
     this.selection = this.buildSelection();
     this.selection.frustumCulled = false;
     this.scene.add(this.selection);
@@ -187,20 +203,44 @@ export class GalaxyEngine {
     this.onLost?.();
   };
 
-  /** Compiles every shader off the main thread where the browser can, then draws the first frame. */
+  /**
+   * Builds the sky and compiles every shader, where the browser can off the main thread, then draws the first frame. Each
+   * step is a task of its own, so loading the galaxy never holds up a tap or a scroll for long.
+   */
   async ready(): Promise<void> {
-    await this.renderer.compileAsync(this.scene, this.camera);
-    if (!this.lite) await this.enableBloom();
+    await nextTask();
+    this.buildBackdrop();
+    await nextTask();
+    if (this.lite) await this.precompile(this.drawn(), null);
+    else await this.enableBloom();
+    if (this.disposed) return;
+    this.primed = true;
     this.updateCamera(0);
     this.draw();
   }
 
+  private drawn(): Object3D[] {
+    return [...this.layers, ...this.systemLayers, this.selection];
+  }
+
+  /** Compiles each object's program for the target it will be drawn into, one task apiece. */
+  private async precompile(objects: Object3D[], target: WebGLRenderTarget | null) {
+    for (const o of objects) {
+      if (this.disposed) return;
+      this.renderer.setRenderTarget(target);
+      await this.renderer.compileAsync(o, this.camera, this.scene);
+      this.renderer.setRenderTarget(null);
+      await nextTask();
+    }
+  }
+
   private async enableBloom() {
-    const [{ EffectComposer }, { RenderPass }, { UnrealBloomPass }, { OutputPass }] = await Promise.all([
+    const [{ EffectComposer }, { RenderPass }, { UnrealBloomPass }, { ShaderPass }, { CopyShader }] = await Promise.all([
       import("three/addons/postprocessing/EffectComposer.js"),
       import("three/addons/postprocessing/RenderPass.js"),
       import("three/addons/postprocessing/UnrealBloomPass.js"),
-      import("three/addons/postprocessing/OutputPass.js"),
+      import("three/addons/postprocessing/ShaderPass.js"),
+      import("three/addons/shaders/CopyShader.js"),
     ]);
     if (this.disposed) return;
     // The composer's buffers hold display-space numbers, so they are cleared to the page's ink as is and shown unconverted.
@@ -213,9 +253,23 @@ export class GalaxyEngine {
     const bloom = new UnrealBloomPass(new Vector2(this.size.w, this.size.h), 0.7, 0, 0.52);
     // A tight glow round what is bright, without the widest blurs that would haze the whole sky.
     bloom.compositeMaterial.uniforms.bloomFactors.value = [1, 0.65, 0.3, 0.08, 0];
-    this.uniforms.uGlow.value = 1;
     composer.addPass(bloom);
-    composer.addPass(new OutputPass());
+    const copy = new ShaderPass(CopyShader);
+    composer.addPass(copy);
+    // Every program the composer draws with, compiled before its first frame: otherwise that frame compiles them all at
+    // once, and on a GPU-less machine that is half a second of a frozen page.
+    const quad = new BufferGeometry().setAttribute("position", new BufferAttribute(new Float32Array(9), 3));
+    const pass = (m: Material) => Object.assign(new Mesh(quad, m), { frustumCulled: false });
+    const stages = [bloom.materialHighPassFilter, ...bloom.separableBlurMaterials, bloom.compositeMaterial, bloom.blendMaterial];
+    await this.precompile([...this.drawn(), ...stages.map(pass)], composer.renderTarget1);
+    await this.precompile([pass(copy.material)], null);
+    quad.dispose();
+    if (this.disposed) {
+      bloom.dispose();
+      composer.dispose();
+      return;
+    }
+    this.uniforms.uGlow.value = 1;
     this.composer = {
       render: () => composer.render(),
       setSize: (w, h) => {
@@ -225,6 +279,7 @@ export class GalaxyEngine {
       setPixelRatio: (r) => composer.setPixelRatio(r),
       dispose: () => {
         bloom.dispose();
+        copy.dispose();
         composer.dispose();
       },
     };
@@ -297,10 +352,10 @@ export class GalaxyEngine {
       ndat.push(16 + r() * 22, r());
     }
     for (const [size, tint, k] of [
-      [70, "#ffb347", 0.05],
-      [40, "#ffd27a", 0.08],
-      [20, "#fff1d6", 0.14],
-      [8, "#ffffff", 0.3],
+      [70, "#ffb347", 0.08],
+      [40, "#ffc46b", 0.11],
+      [20, "#ffe2b0", 0.16],
+      [8, "#fff4e0", 0.22],
     ] as const) {
       npos.push(0, 0, 0);
       raw(tint, c).multiplyScalar(k);
@@ -352,14 +407,14 @@ export class GalaxyEngine {
     for (let i = 0; i < ns; i++) {
       const k = r();
       let x: number, y: number, z: number, size: number;
-      if (k < 0.16) {
-        const rad = Math.abs(gauss(r)) * 8.5;
+      if (k < 0.11) {
+        const rad = Math.abs(gauss(r)) * 9.5;
         const th = r() * Math.PI * 2;
         x = Math.cos(th) * rad;
         z = Math.sin(th) * rad;
         y = gauss(r) * 3.2 * Math.max(0.25, 1 - rad / 22);
-        c.copy(warm).lerp(white, r() * 0.5).multiplyScalar(0.5 + r() * 0.5);
-        size = 0.35 + r() * 0.6;
+        c.copy(warm).lerp(white, r() * 0.4).multiplyScalar(0.22 + r() * 0.3);
+        size = 0.3 + r() * 0.5;
       } else if (k < 0.86) {
         const rad = 7 + Math.pow(r(), 0.85) * 96;
         const spread = 0.16 + 0.32 * (rad / GALAXY_R);
@@ -510,8 +565,10 @@ export class GalaxyEngine {
           }
       };
       plans.forEach((pl, si) => {
+        // Many rings together read as one: each is fainter the more there are, so a crowded system never whites out.
+        const share = Math.min(1, 2.2 / Math.sqrt(Math.max(1, pl.agents.length)));
         pl.agents.forEach((a) => {
-          col(this.palette.harness(a.harness));
+          col(this.palette.harness(a.harness), share);
           ring(si, a.r, a.incl, a.node);
         });
         if (pl.belt > 0) {
@@ -667,7 +724,7 @@ export class GalaxyEngine {
               vec4 mv = modelViewMatrix * vec4(wp, 1.0);
               gl_Position = projectionMatrix * mv;
               float head = 1.0 - aExtra.x / ${TRAIL.toFixed(1)};
-              float sz = (0.17 + 0.17 * head) * pow(uSysScale, 0.6) * uScale / max(0.5, -mv.z);
+              float sz = (aFlow.x > 1.5 ? 0.11 + 0.11 * head : 0.15 + 0.17 * head) * pow(uSysScale, 0.6) * uScale / max(0.5, -mv.z);
               float px = clamp(sz, 1.7 * uDpr, 24.0 * uDpr);
               gl_PointSize = px;
               vColor = aColor;
@@ -712,7 +769,7 @@ export class GalaxyEngine {
               vec3 p = P.xyz + orbit(aOrbit, aW, A.x) * uSysScale * P.w;
               vec4 mv = modelViewMatrix * vec4(p, 1.0);
               gl_Position = projectionMatrix * mv;
-              float sz = aSize * 3.4 * pow(uSysScale, 0.6) * (1.0 + 0.3 * A.y) * uScale / max(0.5, -mv.z);
+              float sz = aSize * 3.9 * pow(uSysScale, 0.6) * (1.0 + 0.3 * A.y) * uScale / max(0.5, -mv.z);
               gl_PointSize = clamp(sz, 9.0 * uDpr, 110.0 * uDpr);
               vColor = aColor;
               vAlpha = P.w;
@@ -744,7 +801,7 @@ export class GalaxyEngine {
       plans.forEach((pl, si) => {
         sys[si] = si;
         size[si] = pl.coreR * 9;
-        raw(this.palette.amber, c).lerp(hot, Math.min(1, pl.coreR / 2.2)).multiplyScalar(pl.live ? 1.2 : 0.85);
+        raw(this.palette.amber, c).lerp(hot, Math.min(0.6, pl.coreR / 3.5)).multiplyScalar(pl.live ? 1 : 0.75);
         clr.set([c.r, c.g, c.b], si * 3);
       });
       add(
@@ -776,13 +833,13 @@ export class GalaxyEngine {
               float d2 = dot(p, p);
               if (d2 > 1.0) discard;
               float d = sqrt(d2);
-              float hot = exp(-d2 * 160.0);
+              float hot = exp(-d2 * 220.0);
               float glow = (exp(-d * 9.0) * 0.9 + exp(-d2 * 5.0) * 0.1) * vGlow;
               vec2 q = mat2(0.96, -0.28, 0.28, 0.96) * p;
               float spikes = (exp(-abs(q.x) * 70.0) * exp(-abs(q.y) * 3.2) + exp(-abs(q.y) * 70.0) * exp(-abs(q.x) * 3.2)) * 0.5;
               float edge = 1.0 - smoothstep(0.7, 1.0, d);
               vec3 col = mix(vColor, vec3(1.0, 0.97, 0.9), clamp(hot * 1.6 + vFlash * 0.4, 0.0, 1.0));
-              float a = (hot * 2.2 + glow + spikes) * edge * vAlpha * (1.0 + vFlash);
+              float a = (hot * 1.5 + glow * 0.75 + spikes * 0.8) * edge * vAlpha * (1.0 + vFlash);
               gl_FragColor = vec4(col * a, a);
             }`,
           ),
@@ -801,7 +858,7 @@ export class GalaxyEngine {
     this.camera.updateProjectionMatrix();
     this.uniforms.uScale.value = (this.size.h * this.dpr) / 2 / Math.tan((FOV * Math.PI) / 360);
     this.frame(true);
-    if (!this.running) this.draw();
+    if (this.primed && !this.running) this.draw();
   }
 
   private focal() {
@@ -826,10 +883,12 @@ export class GalaxyEngine {
       const cz = plans.reduce((s, p) => s + p.z, 0) / plans.length;
       const maxBelt = Math.max(...plans.map((p) => p.beltR));
       const spread = Math.max(...plans.map((p) => Math.hypot(p.x - cx, p.z - cz)));
-      const R = plans.length === 1 ? maxBelt * 1.5 : spread + maxBelt * 2.6;
+      const R = plans.length === 1 ? maxBelt * 1.75 : spread + maxBelt * 2.6;
       const off = Math.hypot(cx, cz);
       const outward = Math.atan2(cx, cz) + 0.2;
-      goal.target.set(cx, 0, cz);
+      // A lone system sits a little low in the frame, the galaxy's core rising behind it.
+      const lone = plans.length === 1 ? (maxBelt * 1.3) / Math.max(1, off) : 0;
+      goal.target.set(cx * (1 - lone), 0, cz * (1 - lone));
       goal.yaw = lerpAngle(0.55, outward, Math.min(1, Math.max(0, (off / R - 0.12) / 0.4)));
       goal.pitch = 0.38 + 0.6 * Math.min(1, Math.max(0, (R - 10) / 60));
       goal.dist = this.fit(R, goal.pitch);
@@ -883,7 +942,7 @@ export class GalaxyEngine {
       const to: View = {
         target: new Vector3(p.x, p.y, p.z),
         dist: (p.beltR * 0.9 * this.focal()) / (0.5 * Math.min(this.size.fw, this.size.fh)),
-        yaw: this.view.yaw + 0.55,
+        yaw: this.view.yaw + 0.4,
         pitch: 0.62,
       };
       this.flight = { from: { ...this.view, target: this.view.target.clone() }, to, start: this.clock, dur: 1.25, done };
@@ -927,7 +986,7 @@ export class GalaxyEngine {
   private tick = (now: number) => {
     if (!this.running) return;
     this.raf = requestAnimationFrame(this.tick);
-    if (this.last && now - this.last < MAX_FPS_GAP) return;
+    if (!this.primed || (this.last && now - this.last < MAX_FPS_GAP)) return;
     const gap = this.last ? now - this.last : 16.7;
     const dt = Math.min(0.05, gap / 1000);
     this.last = now;
@@ -996,8 +1055,10 @@ export class GalaxyEngine {
     };
     const f = this.flight;
     if (f) {
-      const e = ease(Math.min(1, (t - f.start) / f.dur));
-      this.view.target.copy(f.from.target).lerp(f.to.target, e);
+      const k = Math.min(1, (t - f.start) / f.dur);
+      const e = ease(k);
+      // The camera turns to the system first and closes in after, so it stays in the middle of the frame.
+      this.view.target.copy(f.from.target).lerp(f.to.target, ease(Math.min(1, k * 1.8)));
       this.view.dist = Math.exp(Math.log(f.from.dist) + (Math.log(f.to.dist) - Math.log(f.from.dist)) * e);
       this.view.yaw = lerpAngle(f.from.yaw, f.to.yaw, e);
       this.view.pitch = f.from.pitch + (f.to.pitch - f.from.pitch) * e;
