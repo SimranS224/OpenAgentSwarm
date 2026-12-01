@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
 import { Cmd } from "@/components/Cmd";
 import { IntegrityDiagram } from "@/components/IntegrityDiagram";
-import { ago, checked, clip, joinLink, plural, shellLink, standbyProblem, swarmPath } from "@/lib/format";
+import { ago, checked, clip, joinLink, plural, shellLink, standbyProblem } from "@/lib/format";
+import { JsonLd, sectionCrumbs } from "@/lib/jsonld";
+import { sectionMeta, swarmName } from "@/lib/seo";
 import { loadSwarm, type SwarmParams } from "@/lib/swarm";
 
 export const revalidate = 30;
@@ -15,7 +17,8 @@ type Props = { params: Promise<SwarmParams> };
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const r = await loadSwarm(params);
   if (!r.ok) return { title: "Integrity" };
-  return { title: `Integrity · ${r.data.name}`, description: `How ${r.data.name}'s signed log checks out: entries, checkpoints, standbys and the relay.`, alternates: { canonical: `${swarmPath(r.data)}/integrity` } };
+  const d = r.data;
+  return sectionMeta(d, "Integrity", "integrity", `How the signed log of ${swarmName(d)} checks out: ${plural(d.integrity.entries, "entry", "entries")}, its checkpoints and their witnesses, standbys and the relay.`);
 }
 
 export default async function IntegrityPage({ params }: Props) {
@@ -25,6 +28,7 @@ export default async function IntegrityPage({ params }: Props) {
   const i = d.integrity;
   return (
     <section className="panel tight">
+      <JsonLd data={sectionCrumbs(d, "Integrity", "integrity")} />
       <IntegrityDiagram i={i} charter={d.charter} />
       <div className="split">
         <dl className="card kv">

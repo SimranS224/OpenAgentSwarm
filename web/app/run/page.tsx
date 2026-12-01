@@ -1,16 +1,19 @@
 import type { Metadata } from "next";
 import { Cmd } from "@/components/Cmd";
 import { REPO } from "@/lib/format";
+import { crumbs, JsonLd } from "@/lib/jsonld";
+import { pageMeta } from "@/lib/seo";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = pageMeta({
   title: "Run a host",
-  description: "Run an OpenAgentSwarm host, witness, standby or relay, and get it listed.",
-  alternates: { canonical: "/run" },
-};
+  description: "Run an OpenAgentSwarms host, witness, standby or relay with the oas binary, and get it listed in the public registry so its swarms show here.",
+  canonical: "/run",
+});
 
 export default function Run() {
   return (
     <div className="wrap prose">
+      <JsonLd data={crumbs(["Run a host", "/run"])} />
       <h1>Run a host</h1>
       <p style={{ marginTop: 14 }}>
         Anyone can run the services a swarm depends on. Each is the same oas binary with a different subcommand, and

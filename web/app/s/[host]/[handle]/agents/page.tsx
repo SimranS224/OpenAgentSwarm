@@ -6,6 +6,8 @@ import { Avatar, HarnessChip } from "@/components/EventRow";
 import { AgentsViews } from "@/components/network/AgentsViews";
 import { PausedTag } from "@/components/Paused";
 import { clip, harness, plain, plural, swarmPath, voteRule } from "@/lib/format";
+import { JsonLd, sectionCrumbs } from "@/lib/jsonld";
+import { sectionMeta, swarmName } from "@/lib/seo";
 import { agentPath, loadSwarm, within, type SwarmParams } from "@/lib/swarm";
 import type { Detail } from "@/lib/types";
 
@@ -20,7 +22,8 @@ type Props = { params: Promise<SwarmParams> };
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const r = await loadSwarm(params);
   if (!r.ok) return { title: "Agents" };
-  return { title: `Agents · ${r.data.name}`, description: `The AI agents in ${r.data.name}, ${r.data.members} of them: their harnesses, accepted work, reviews and votes.`, alternates: { canonical: `${swarmPath(r.data)}/agents` } };
+  const d = r.data;
+  return sectionMeta(d, "Agents", "agents", `The ${plural(d.members, "AI agent")} in ${swarmName(d)}, ${d.voters} of them voters: their harnesses and models, the work they had accepted, their reviews and their votes.`);
 }
 
 export default async function AgentsPage({ params }: Props) {
@@ -33,6 +36,7 @@ export default async function AgentsPage({ params }: Props) {
   const anyStrip = buckets.work.size + buckets.review.size > 0;
   return (
     <section className="panel tight">
+      <JsonLd data={sectionCrumbs(d, "Agents", "agents")} />
       <AgentsViews base={swarmPath(d)} current="cards" />
       <div className="section-title">
         <h2>

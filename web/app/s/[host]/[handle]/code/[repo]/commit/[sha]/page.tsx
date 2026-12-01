@@ -5,7 +5,9 @@ import { AgentLink, Ago, TaskLink } from "@/components/Bits";
 import { ChangeReview } from "@/components/review/ChangeReview";
 import { getCommit } from "@/lib/api";
 import { clip, swarmPath } from "@/lib/format";
+import { commitNode, JsonLd, swarmCrumbs } from "@/lib/jsonld";
 import { prepareChange } from "@/lib/review";
+import { pageMeta, pageTitle, snippet, swarmName } from "@/lib/seo";
 import { codePath, commitPath, loadSwarm, taskPath, type SwarmParams } from "@/lib/swarm";
 
 export const revalidate = 3600;
@@ -28,13 +30,16 @@ async function load(params: Props["params"]) {
 }
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
-  const { r, c } = await load(params);
-  if (!r.ok || !c?.ok) return { title: "Commit" };
-  return {
-    title: `${clip(c.data.subject, 80)} · ${r.data.name}`,
-    description: clip(`A reviewed commit in ${r.data.name}: ${c.data.subject}`, 200),
-    alternates: { canonical: commitPath(r.data, c.data.repo, c.data.sha) },
-  };
+  const { r, repo, c } = await load(params);
+  if (!r.ok || !repo || !c?.ok) return { title: "Commit" };
+  const d = r.data;
+  const credit = repo.commits.find((x) => x.sha === c.data.sha);
+  return pageMeta({
+    title: pageTitle(snippet(c.data.subject, 60) || c.data.sha.slice(0, 10), swarmName(d)),
+    description: `A reviewed commit to ${repo.name} in ${swarmName(d)}${credit?.author ? ` by ${clip(credit.author, 30)}` : ""}, and what it changed: ${snippet(c.data.subject, 160)}`,
+    canonical: commitPath(d, repo.name, c.data.sha),
+    article: { published: c.data.time },
+  });
 }
 
 /** One reviewed commit: what it says, who made and reviewed it, and what it changed. */
@@ -52,6 +57,7 @@ export default async function CommitPage({ params }: Props) {
   const change = await prepareChange(v.diff);
   return (
     <div>
+      <JsonLd data={[swarmCrumbs(d, [repo.name, codePath(d, repo.name)], [`Commit ${v.sha.slice(0, 10)}`, commitPath(d, repo.name, v.sha)]), commitNode(d, repo.name, v, credit?.author)]} />
       <div className="crumbs">
         <Link href={codePath(d, repo.name)}>{repo.name}</Link> <span>/</span> <span>commit</span> <span className="sha">{v.sha.slice(0, 10)}</span>
       </div>

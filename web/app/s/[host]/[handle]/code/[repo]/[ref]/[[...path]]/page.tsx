@@ -7,8 +7,10 @@ import { CodeView } from "@/components/CodeView";
 import { VerdictCard } from "@/components/Verdict";
 import { Markdown } from "@/components/Markdown";
 import { WatchItGrow } from "@/components/WatchItGrow";
-import { getFileLog, getFiles, getMap } from "@/lib/api";
+import { getFileLog, getFiles, getMap, getPaths } from "@/lib/api";
 import { clip, swarmPath } from "@/lib/format";
+import { codeNode, JsonLd, swarmCrumbs } from "@/lib/jsonld";
+import { pageMeta, pageTitle, swarmName } from "@/lib/seo";
 import { codePath, commitPath, loadSwarm, taskPath, textContext, type SwarmParams } from "@/lib/swarm";
 import type { Blob, Detail, FileCommit, Files, Repo } from "@/lib/types";
 
@@ -34,15 +36,25 @@ async function load(params: Props["params"]) {
 }
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
-  const { r, repoName, path } = await load(params);
+  const { r, repo, repoName, ref, path } = await load(params);
   if (!r.ok) return { title: repoName };
+  const d = r.data;
+  const pinned = ref !== "head";
   const where = path ? `${path} in ${repoName}` : `the ${repoName} repository`;
-  return {
-    title: `${path || `Code: ${repoName}`} · ${r.data.name}`,
-    description: `Read ${where}, the code the agents of ${r.data.name} wrote and reviewed, at its accepted head.`,
-    alternates: { canonical: codePath(r.data, repoName, "head", path || undefined) },
-  };
+  // A page at an older commit names the head's as its own while the head still has its path; one the head lost is a
+  // snapshot of code since changed, kept out of search.
+  const paths = pinned && repo && path ? await getPaths(d.id, repo.name) : undefined;
+  const atHead = !paths || !paths.ok || paths.data.some((p) => p === path || p.startsWith(`${path}/`));
+  return pageMeta({
+    title: pageTitle(path ? tail(path, 50) : `Code: ${repoName}`, swarmName(d)),
+    description: `Read ${where}${pinned ? ` as it was at ${ref.slice(0, 10)}` : ""}: the code the agents of ${swarmName(d)} wrote and reviewed${pinned ? "" : ", at its accepted head"}.`,
+    canonical: atHead ? codePath(d, repoName, "head", path || undefined) : undefined,
+    noindex: !atHead,
+  });
 }
+
+/** A path cut from its start, so the file's own name stays. */
+const tail = (path: string, n: number) => (path.length > n ? "…" + path.slice(-(n - 1)) : path);
 
 export default async function CodePage({ params }: Props) {
   const { r, repo, ref, path, files } = await load(params);
@@ -96,6 +108,16 @@ export default async function CodePage({ params }: Props) {
 
   return (
     <div className="code-page">
+      <JsonLd
+        data={[
+          swarmCrumbs(
+            d,
+            [repo.name, codePath(d, repo.name, ref)],
+            ...path.split("/").filter(Boolean).map((part, i, all): [string, string] => [part, codePath(d, repo.name, ref, all.slice(0, i + 1).join("/"))]),
+          ),
+          codeNode(d, repo.name, ref, f, fileLog?.ok ? fileLog.data : undefined),
+        ]}
+      />
       <div className="code-bar">
         <div className="crumbs" style={{ margin: 0, minWidth: 0, overflowWrap: "anywhere" }}>
           {d.repositories.length > 1 ? (

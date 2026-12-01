@@ -9,6 +9,8 @@ import s from "@/components/plans/Plans.module.css";
 import { TaskMap } from "@/components/TaskMap";
 import { getTimeline } from "@/lib/api";
 import { clip, plural, swarmPath } from "@/lib/format";
+import { abs, JsonLd, swarmCrumbs } from "@/lib/jsonld";
+import { pageMeta, pageTitle, snippet, swarmName } from "@/lib/seo";
 import { burnup, findPlan, planState } from "@/lib/planmap";
 import { loadSwarm, taskPath, taskStatus, type SwarmParams } from "@/lib/swarm";
 import type { Task } from "@/lib/types";
@@ -31,11 +33,12 @@ async function load(params: Props["params"]) {
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const x = await load(params);
   if (!x) return { title: "Plan" };
-  return {
-    title: `${clip(x.p.root.title, 70)} · Plans · ${x.d.name}`,
-    description: `${x.p.counts.accepted} of ${plural(x.p.steps.length, "step")} accepted: what is ready to claim, what waits on what, and who is on it.`,
-    alternates: { canonical: `${swarmPath(x.d)}/plans/${encodeURIComponent(x.p.root.id)}` },
-  };
+  const { d, p } = x;
+  return pageMeta({
+    title: pageTitle(`Plan: ${snippet(p.root.title, 60) || p.root.id}`, swarmName(d)),
+    description: `A plan in ${swarmName(d)}, ${p.counts.accepted} of its ${plural(p.steps.length, "step")} accepted: what is ready to claim, what waits on what, and who is on it. ${snippet(p.root.title, 120)}`,
+    canonical: `${swarmPath(d)}/plans/${encodeURIComponent(p.root.id)}`,
+  });
 }
 
 export default async function PlanPage({ params }: Props) {
@@ -67,8 +70,21 @@ export default async function PlanPage({ params }: Props) {
     refs: t.refs?.filter((x) => mapped.has(x)),
   }));
 
+  const url = `${base}/plans/${encodeURIComponent(p.root.id)}`;
   return (
     <section className="panel tight">
+      <JsonLd
+        data={[
+          swarmCrumbs(d, ["Plans", `${base}/plans`], [snippet(p.root.title, 80) || p.root.id, url]),
+          {
+            "@type": "ItemList",
+            "@id": `${abs(url)}#steps`,
+            name: `The steps of ${snippet(p.root.title, 80) || p.root.id}`,
+            numberOfItems: n,
+            itemListElement: p.steps.slice(0, 100).map((t, i) => ({ "@type": "ListItem", position: i + 1, name: snippet(t.title, 110) || t.id, url: abs(taskPath(d, t.id)) })),
+          },
+        ]}
+      />
       <p className={s.crumbs}>
         <Link href={`${base}/plans`}>← Every plan</Link>
       </p>

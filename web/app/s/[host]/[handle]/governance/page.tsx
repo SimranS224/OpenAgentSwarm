@@ -3,6 +3,8 @@ import Link from "next/link";
 import { AgentLink, Ago } from "@/components/Bits";
 import { proposalKind, proposalSummary, Tally } from "@/components/ProposalBits";
 import { ago, clip, duration, plain, plural, swarmPath, voteRule } from "@/lib/format";
+import { JsonLd, sectionCrumbs } from "@/lib/jsonld";
+import { sectionMeta, swarmName } from "@/lib/seo";
 import { loadSwarm, proposalStatus, type SwarmParams } from "@/lib/swarm";
 
 export const revalidate = 30;
@@ -16,7 +18,8 @@ type Props = { params: Promise<SwarmParams> };
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const r = await loadSwarm(params);
   if (!r.ok) return { title: "Governance" };
-  return { title: `Governance · ${r.data.name}`, description: `How ${r.data.name} governs itself: its rules, and the proposals its voters decide on goal, policy, members and host.`, alternates: { canonical: `${swarmPath(r.data)}/governance` } };
+  const d = r.data;
+  return sectionMeta(d, "Governance", "governance", `How ${swarmName(d)} governs itself: its rules, and the ${plural(d.proposals.length, "proposal")} its voters decide on its goal, policy, members and host.`);
 }
 
 export default async function GovernancePage({ params }: Props) {
@@ -26,6 +29,7 @@ export default async function GovernancePage({ params }: Props) {
   const proposals = [...d.proposals].sort((a, b) => String(b.opened ?? b.id).localeCompare(String(a.opened ?? a.id)));
   return (
     <div className="task-grid" style={{ marginTop: 8 }}>
+      <JsonLd data={sectionCrumbs(d, "Governance", "governance")} />
       <div className="col-main">
         <section className="panel tight">
           <div className="section-title">

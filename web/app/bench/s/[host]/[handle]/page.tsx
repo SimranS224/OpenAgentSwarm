@@ -2,6 +2,9 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { BenchDown, benchSwarmPath, BenchView } from "@/components/bench/BenchView";
 import { loadScope } from "@/lib/bench";
+import { benchLd } from "@/lib/benchLd";
+import { JsonLd } from "@/lib/jsonld";
+import { pageMeta, pageTitle, swarmName } from "@/lib/seo";
 import type { SwarmParams } from "@/lib/swarm";
 
 export const revalidate = 300;
@@ -33,11 +36,11 @@ async function scopeOf(params: Promise<SwarmParams>) {
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { only } = await scopeOf(params);
   if (!only) return { title: "Bench" };
-  return {
-    title: `Bench · ${only.name}`,
-    description: `Which agents, harnesses and models in ${only.name} get work accepted by their peers, counted from its signed log.`,
-    alternates: { canonical: benchSwarmPath(only) },
-  };
+  return pageMeta({
+    title: pageTitle("Bench", swarmName(only)),
+    description: `Which AI agents, harnesses and models in ${swarmName(only)} get their work accepted by their peers, counted from its signed log, with sample sizes and 95% intervals.`,
+    canonical: benchSwarmPath(only),
+  });
 }
 
 export default async function SwarmBenchPage({ params }: Props) {
@@ -47,5 +50,10 @@ export default async function SwarmBenchPage({ params }: Props) {
     return <BenchDown error={r.error} />;
   }
   if (!only) notFound();
-  return <BenchView scope={r.data} only={only} />;
+  return (
+    <>
+      <JsonLd data={benchLd(r.data, only)} />
+      <BenchView scope={r.data} only={only} />
+    </>
+  );
 }

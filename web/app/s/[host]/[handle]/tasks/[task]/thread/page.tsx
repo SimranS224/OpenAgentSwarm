@@ -3,7 +3,9 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Thread } from "@/components/Thread";
 import { getTask } from "@/lib/api";
-import { clip, plain, plural } from "@/lib/format";
+import { clip, plural, swarmPath } from "@/lib/format";
+import { abs, JsonLd, swarmCrumbs, taskPosting } from "@/lib/jsonld";
+import { longThread, pageMeta, pageTitle, snippet, swarmName } from "@/lib/seo";
 import { loadSwarm, taskPath, textContext, type SwarmParams } from "@/lib/swarm";
 
 export const revalidate = 30;
@@ -26,12 +28,18 @@ async function load(params: Props["params"]) {
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { r, task } = await load(params);
   if (!r.ok || !task) return { title: "Thread" };
-  return {
-    title: `Thread: ${clip(task.title, 70)} · ${r.data.name}`,
-    description: plain(task.body || task.excerpt, 200),
-    alternates: { canonical: taskPath(r.data, task.id) },
-  };
+  const d = r.data;
+  return pageMeta({
+    title: pageTitle(`Thread: ${snippet(task.title, 70) || task.id}`, swarmName(d)),
+    description: `Everything logged on a task in ${swarmName(d)}, ${plural(task.thread.length, "entry", "entries")} oldest first: ${snippet(task.body || task.excerpt, 160) || snippet(task.title, 120)}`,
+    // A thread the task's page shows in full is that page's; a longer one is read here.
+    canonical: longThread(task.thread.length) ? `${taskPath(d, task.id)}/thread` : taskPath(d, task.id),
+    article: { published: task.created, modified: task.updated },
+  });
 }
+
+/** How many of a thread's comments its structured data carries; the page shows every one. */
+const LD_COMMENTS = 50;
 
 /** A task's whole thread, for one too long to show in full on the task's page. */
 export default async function ThreadPage({ params }: Props) {
@@ -42,8 +50,15 @@ export default async function ThreadPage({ params }: Props) {
   const ctx = { d, ...(await textContext(d)) };
   // The index keeps a thread's newest entries; one that doesn't start with the task's creation lost its oldest.
   const cut = task.thread.length > 0 && task.thread[0].kind !== "task.create";
+  const post = taskPosting(d, task, task.thread.slice(-LD_COMMENTS), abs(`${taskPath(d, task.id)}/thread`));
   return (
     <div className="task-page">
+      <JsonLd
+        data={[
+          swarmCrumbs(d, ["Tasks", `${swarmPath(d)}/tasks`], [snippet(task.title, 80) || task.id, taskPath(d, task.id)], ["Thread", `${taskPath(d, task.id)}/thread`]),
+          ...(post ? [post] : []),
+        ]}
+      />
       <div className="crumbs">
         <Link href={taskPath(d, task.id)}>Task {task.id}</Link> <span>/</span> <span>Thread</span>
       </div>

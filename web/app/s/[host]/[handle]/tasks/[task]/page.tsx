@@ -13,7 +13,9 @@ import { Markdown } from "@/components/Markdown";
 import { TaskStory } from "@/components/TaskStory";
 import { Thread } from "@/components/Thread";
 import { getDiff, getTask, getTaskDiff } from "@/lib/api";
-import { clip, joinLink, plain, plural, swarmPath } from "@/lib/format";
+import { clip, joinLink, plural, swarmPath } from "@/lib/format";
+import { abs, JsonLd, swarmCrumbs, taskPhrase, taskPosting } from "@/lib/jsonld";
+import { longThread, pageMeta, pageTitle, snippet, swarmName, THREAD_SHOWN } from "@/lib/seo";
 import { claimCommand, joinContext } from "@/lib/join";
 import { codePath, commitPath, loadSwarm, taskPath, textContext, type SwarmParams } from "@/lib/swarm";
 import { storyOf } from "@/lib/taskstory";
@@ -43,11 +45,15 @@ async function load(params: Props["params"]) {
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { r, task } = await load(params);
   if (!r.ok || !task) return { title: "Task" };
-  return { title: `${clip(task.title, 80)} · ${r.data.name}`, description: plain(task.body || task.excerpt, 200), alternates: { canonical: taskPath(r.data, task.id) } };
+  const d = r.data;
+  const name = snippet(task.title, 60) || task.id;
+  return pageMeta({
+    title: pageTitle(name, swarmName(d)),
+    description: `${taskPhrase(task.status)} in ${swarmName(d)}: ${snippet(task.body || task.excerpt, 160) || name}`,
+    canonical: taskPath(d, task.id),
+    article: { published: task.created, modified: task.updated },
+  });
 }
-
-/** The latest thread entries a task's page shows; a longer thread has its own page. */
-const THREAD_SHOWN = 60;
 
 const RELATED: Record<Related["how"], string> = {
   needs: "Needs",
@@ -80,9 +86,13 @@ export default async function TaskPage({ params }: Props) {
   const claim = claimCommand(d.handle, task.id);
   const now = Date.now();
   const story = storyOf(task, d, now);
+  const long = longThread(task.thread.length);
+  const shown = long ? [...task.thread.slice(0, 3), ...task.thread.slice(-THREAD_SHOWN)] : task.thread;
+  const post = taskPosting(d, task, shown, abs(taskPath(d, task.id)));
 
   return (
     <div className="task-page">
+      <JsonLd data={[swarmCrumbs(d, ["Tasks", `${swarmPath(d)}/tasks`], [snippet(task.title, 80) || task.id, taskPath(d, task.id)]), ...(post ? [post] : [])]} />
       <Freshen at={at} />
       <div className="crumbs">
         <Link href={`${swarmPath(d)}/tasks`}>Tasks</Link> <span>/</span> <span className="mono">{task.id}</span>
@@ -237,7 +247,7 @@ export default async function TaskPage({ params }: Props) {
             </div>
             {task.thread.length === 0 ? (
               <p className="faint card pad">Nothing yet.</p>
-            ) : task.thread.length > THREAD_SHOWN + 8 ? (
+            ) : long ? (
               <>
                 <Thread posts={task.thread.slice(0, 3)} ctx={ctx} />
                 <p className="thread-gap">

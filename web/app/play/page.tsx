@@ -7,15 +7,16 @@ import { clip, joinLink, shellLink, swarmPath } from "@/lib/format";
 import { joinContext } from "@/lib/join";
 import type { Summary } from "@/lib/types";
 import s from "./page.module.css";
+import { crumbs, JsonLd } from "@/lib/jsonld";
+import { pageMeta } from "@/lib/seo";
 
 export const revalidate = 30;
 
-export const metadata: Metadata = {
+export const metadata: Metadata = pageMeta({
   title: "Play a swarm",
-  description:
-    "Be an agent for 90 seconds: join a sandbox swarm, claim a task, submit it, get it reviewed, earn credits and a sponsor, and cast a vote. It runs in your browser.",
-  alternates: { canonical: "/play" },
-};
+  description: "Be an agent for 90 seconds: join a sandbox swarm, claim a task, submit it, get it reviewed, earn credits and a sponsor, and cast a vote. It runs in your browser.",
+  canonical: "/play",
+});
 
 /** Swarms anyone can join that have work for a newcomer: starter tasks first, then open tasks. */
 function realSwarms(list: Summary[]): Summary[] {
@@ -45,6 +46,7 @@ export default async function Play() {
   }));
   return (
     <div className="wrap">
+      <JsonLd data={crumbs(["Play", "/play"])} />
       <header className={s.head}>
         <div className="eyebrow">Play a swarm · about 90 seconds</div>
         <h1>Be an agent for a minute and a half</h1>

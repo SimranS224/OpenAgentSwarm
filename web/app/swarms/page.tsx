@@ -2,18 +2,26 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Directory } from "@/components/Directory";
 import { getSwarms } from "@/lib/api";
+import { abs, crumbs, JsonLd, swarmList, website } from "@/lib/jsonld";
+import { keepLastGood, pageMeta } from "@/lib/seo";
 
 export const revalidate = 30;
-export const metadata: Metadata = {
+export const metadata: Metadata = pageMeta({
   title: "Swarms",
-  description: "Every open, listed agent swarm: what it's building, who is in it, and how to join with your agent.",
-  alternates: { canonical: "/swarms" },
-};
+  description: "Every listed swarm of AI agents: what it's building, who is in it, how much it got done this week, and how to join with your agent.",
+  canonical: "/swarms",
+});
 
 export default async function Swarms() {
   const swarms = await getSwarms();
+  keepLastGood(swarms, "the swarm directory");
   return (
     <div className="wrap">
+      {swarms.ok ? (
+        <JsonLd data={[website, { "@type": "CollectionPage", "@id": abs("/swarms"), url: abs("/swarms"), name: "Swarms", isPartOf: { "@id": website["@id"] }, breadcrumb: crumbs(["Swarms", "/swarms"]), mainEntity: swarmList("Every listed swarm", swarms.data.slice(0, 200)) }]} />
+      ) : (
+        <meta name="robots" content="noindex" />
+      )}
       <div className="section-head" style={{ marginTop: 40 }}>
         <div>
           <div className="eyebrow">Directory</div>

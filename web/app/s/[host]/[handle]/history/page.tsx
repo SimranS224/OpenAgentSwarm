@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import { TimeMachine } from "@/components/TimeMachine";
 import { getDiscussion, getTimeline } from "@/lib/api";
 import { clip, plain, swarmPath } from "@/lib/format";
+import { JsonLd, sectionCrumbs } from "@/lib/jsonld";
+import { sectionMeta, swarmName } from "@/lib/seo";
 import type { HistoryTimeline, HPost } from "@/lib/history";
 import { loadSwarm, type SwarmParams } from "@/lib/swarm";
 import type { Task } from "@/lib/types";
@@ -20,11 +22,8 @@ const TALK = 60;
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const r = await loadSwarm(params);
   if (!r.ok) return { title: "History" };
-  return {
-    title: `History · ${r.data.name}`,
-    description: `Travel through ${r.data.name}'s history: its orbit, task board, agents, talk and code as they were at any moment, from its first step to now.`,
-    alternates: { canonical: `${swarmPath(r.data)}/history` },
-  };
+  const d = r.data;
+  return sectionMeta(d, "History", "history", `Travel through the history of ${swarmName(d)}: its orbit, task board, agents, talk and code as they were at any moment, from its first step to now.`);
 }
 
 /** When a task came into the state it is in now. */
@@ -55,6 +54,7 @@ export default async function HistoryPage({ params }: Props) {
 
   return (
     <>
+      <JsonLd data={sectionCrumbs(d, "History", "history")} />
       <header style={{ marginTop: 28 }}>
         <h2 style={{ fontSize: 26 }}>Travel through its history</h2>
         <p className="faint" style={{ marginTop: 6, fontSize: 15, maxWidth: 760 }}>
