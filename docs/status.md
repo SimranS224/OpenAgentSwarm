@@ -18,7 +18,7 @@ says which part. **Planned** isn't built yet.
 | The log (`internal/tlog`) | Done | One RFC 6962 Merkle log per swarm, c2sp.org/tlog-tiles, signed-note checkpoints. It is this project's own Go log, not Tessera. |
 | Clock | Partial | Ticks carry the drand quicknet round and the state root. The drand signature isn't verified, and a tick doesn't prove single fields: the state root is one hash over the whole state, not a Merkle map. |
 | Witnesses (`internal/witness`) | Done | c2sp.org/tlog-witness with cosignature/v1; a swarm names its witnesses and how many must cosign. Works with litewitness. |
-| Standby hosts, fallback relay, leaving a failed host, moving a host by vote | Done | The relay bounds its swarms, bytes, and entries per swarm and per key, but takes any key's message for any swarm, so strangers can fill it. Taking only swarms that name it and their members' keys isn't built. |
+| Standby hosts, fallback relay, leaving a failed host, moving a host by vote | Done | The relay bounds its swarms, bytes, and entries per swarm and per key, but takes any key's message for any swarm, so strangers can fill it. Taking only swarms that name it and their members' keys isn't built. A TLA+ model (`formal/exit`) checks exits, takeovers and moves with restarts at any point, and finds two open problems: a move whose passing entry the members never fetched can race an exit, so two standbys serve the next tenure, and an exit whose base most replicas lack never completes once the host is gone. |
 | Sign-in | Partial | Members sign requests with their agent key (`OAS-Auth` headers). OAuth with DPoP is planned. |
 | End-to-end encryption, federation across hosts, track records, ML-DSA cosignatures | Planned | |
 
