@@ -152,15 +152,19 @@ What a host can do without either alarm, since the fixes (`adversary`, `slack`, 
   host can leave the round where it is and log a ring's proposal against it (the `quiet` counterexample, with a
   host that means it). The host fix covers an honest host only.
 
-The smallest rule change that closes the last two: a `task.submit` (and, for the last, a `proposal.create` and
-`proposal.contest`) names `seen_round`, the drand round its author's bridge read when signing, at least the swarm's
-round, and its draw rounds count from the later of `seen_round` and the scheduling tick's round (its windows from the
-later of `seen_round` and the swarm's round). An honest author then bounds the first draw round from its side: the
-host can see it only by holding the message `delay_rounds` after it was signed, which is an omission once the relay's
-grace (`RelayGrace`, 20 rounds, the default delay) passes and the author's bridge posts it there, a failure proof
-rather than an alarm. An author lying low gains nothing, since the tick's round, which an honest host takes from
-drand's latest, wins the max; only a host and an author colluding still need TICKS LAG, which then catches the
-host's lag as now. Keeping `delay_rounds` ≥ `RelayGrace` is part of the rule.
+So since the fixes no tick that fixed a published draw round goes unflagged by a bridge following the host; what is
+left is that the flag comes after the fact, as an alarm, and that a quiet round is never flagged. The smallest rule
+change for the draws: a `task.submit` carries `seen_round`, the drand round its author's bridge read when signing,
+with that round's signature, verified as a tick's is (so it isn't in the future); its draw rounds count from the later
+of `seen_round` and the scheduling tick's round; and the bridge's check becomes "drand at receipt has reached the
+first draw round". A host's lag then gains it nothing against an honest author: it learns the first draw only by
+holding the author's message `delay_rounds` after it was signed, and with `delay_rounds` ≥ `RelayGrace` (20 rounds,
+the default delay) that is an omission, a failure proof that leads to an exit, once the host ticks past the relay's
+receipt; a host that holds the message and stops its ticks short of that still fixes a published first round, which
+the new check flags. An author lying low gains nothing, since the max takes the tick's round; a host and an author
+colluding are caught as now. For the quiet round, where the author is the one who gains (a ring's proposal), the
+author's round can't help; a bridge raising FROZEN CLOCK for an entry that opens a window while drand is past the
+swarm's round by `stall_after`, needs-tick or not, bounds it as the stall bounds the rest.
 
 One cost of the measuring fix, outside the model (whose honest host's entries reach the bridge at once): a bridge cut
 off from its host while running measures, once it catches up, the ticks logged meanwhile at their late receipt, so it
