@@ -2,7 +2,8 @@ import type { Metadata } from "next";
 import { AgentsViews } from "@/components/network/AgentsViews";
 import { NetworkExplorer } from "@/components/network/NetworkExplorer";
 import { getTimeline } from "@/lib/api";
-import { collabOf } from "@/lib/collab";
+import { collabOf, lonely } from "@/lib/collab";
+import { timelineNote } from "@/lib/collabStory";
 import { clip, swarmPath } from "@/lib/format";
 import { loadSwarm, type SwarmParams } from "@/lib/swarm";
 
@@ -34,11 +35,7 @@ export default async function NetworkPage({ params }: Props) {
   const d = r.data;
   const tl = await getTimeline(d.id);
   const c = collabOf(d, tl.ok ? tl.data : undefined);
-  const note = tl.ok
-    ? undefined
-    : tl.error === "not found"
-      ? "The index serving this page is older than the page: send-backs aren't shown, and when each tie formed comes from its tasks."
-      : "The swarm's timeline can't be read right now, so send-backs aren't shown and when each tie formed comes from its tasks.";
+  const note = tl.ok ? undefined : timelineNote(tl.error);
   return (
     <section className="panel tight">
       <AgentsViews base={swarmPath(d)} current="network" />
@@ -47,8 +44,8 @@ export default async function NetworkPage({ params }: Props) {
       </div>
       <p className="faint" style={{ fontSize: 14, marginBottom: 16, maxWidth: 820 }}>
         Each agent is a circle, sized by its accepted work and coloured by its harness. A tie joins two agents when one accepted or sent back the
-        other&apos;s work, when one built on a task the other did, or when both worked steps of the same plan. Replay the slider to watch the network
-        form.
+        other&apos;s work, when one built on a task the other did, or when both built directly on the same task, working side by side.
+        {lonely(c) ? "" : " Move the slider to see how the network formed."}
       </p>
       <NetworkExplorer c={c} base={swarmPath(d)} name={clip(d.name, 60)} note={note} />
     </section>

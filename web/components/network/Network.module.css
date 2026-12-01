@@ -25,6 +25,10 @@
   --c: var(--k-side);
 }
 
+.groupsKind {
+  --c: var(--text-2);
+}
+
 /* At a glance */
 
 .facts {
@@ -496,7 +500,7 @@
 .num small {
   color: var(--text-3);
   font-size: 12.5px;
-  margin-left: 6px;
+  margin-left: 3px;
 }
 
 .bar2 {
@@ -574,6 +578,14 @@
   }
 
   .rel .relText {
-    display: none;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
   }
 }

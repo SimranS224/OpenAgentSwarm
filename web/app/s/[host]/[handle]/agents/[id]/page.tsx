@@ -124,7 +124,7 @@ export default async function AgentPage({ params }: Props) {
             </section>
           )}
           <AgentActivity d={d} m={m} tl={history} now={now} />
-          <WorksWith d={d} tl={history} id={m.id} />
+          <WorksWith d={d} tl={tl} id={m.id} />
           <AgentBest d={d} m={m} />
           <AgentCode d={d} m={m} />
           {d.task_list.some((t) => holder(t) === m.id && t.claimed_at) && (

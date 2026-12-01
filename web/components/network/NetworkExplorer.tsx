@@ -3,10 +3,10 @@
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { ACCEPT, aggregate, BUILD, cut, KIND_INFO, partnersOf, SENDBACK, SIDE, whenOf, type Agg, type Collab } from "@/lib/collab";
+import { ACCEPT, aggregate, BUILD, cut, KIND_INFO, lonely, partnersOf, SENDBACK, shownTies, SIDE, whenOf, type Agg, type Collab } from "@/lib/collab";
 import { GROUP_MIN, groupsOf, type Groups } from "@/lib/collabGroups";
-import { factsOf, type Seg } from "@/lib/collabStory";
-import { clip, harness, HARNESSES, initials, plural } from "@/lib/format";
+import { factsOf, sameTasks, type Seg } from "@/lib/collabStory";
+import { clip, harness, initials, plural } from "@/lib/format";
 import type { Bin } from "@/lib/history";
 import { IntentLink } from "../IntentLink";
 import { Scrubber, type ScrubMark, type Tick } from "../Scrubber";
@@ -49,10 +49,10 @@ function interp(from: number[], to: number[], x: number) {
 }
 
 /** Side by side is on when it doesn't swamp the rest; the weakest ties are hidden while there are many per agent. */
-function defaults(c: Collab, now: Agg) {
+function defaults(now: Agg) {
   let active = 0;
   for (const a of now.active) active += a;
-  const per = (k: boolean[], m: number) => now.ties.filter((t) => k[t.kind] && t.n >= m).length;
+  const per = (k: boolean[], m: number) => shownTies(now, k, m).length;
   const budget = Math.max(40, active * 5);
   const kinds = [true, true, true, per([false, false, false, true], 1) <= budget / 2];
   const min = MINS.find((m) => per(kinds, m) <= budget) ?? MINS[MINS.length - 1];
@@ -69,7 +69,7 @@ export function NetworkExplorer({ c, base, name, note }: { c: Collab; base: stri
   const router = useRouter();
   const clock = useMemo(() => clockOf(c), [c]);
   const now = useMemo(() => aggregate(c), [c]);
-  const first = useMemo(() => defaults(c, now), [c, now]);
+  const first = useMemo(() => defaults(now), [now]);
   /** The replay's position, or null to follow now: a refresh that brings newer ties moves now along with it. */
   const [at, setAt] = useState<number | null>(null);
   const v = at ?? clock.total;
@@ -90,7 +90,7 @@ export function NetworkExplorer({ c, base, name, note }: { c: Collab; base: stri
   const atEnd = v >= clock.total;
   const upto = atEnd ? c.end : Math.round(interp(clock.v, clock.at, v));
   const agg = useMemo(() => (atEnd ? now : aggregate(c, upto)), [c, upto, atEnd, now]);
-  const ties = useMemo(() => agg.ties.filter((t) => kinds[t.kind] && t.n >= min), [agg, kinds, min]);
+  const ties = useMemo(() => shownTies(agg, kinds, min), [agg, kinds, min]);
   // Groups and what a screen reader hears follow the moment once it holds still, and every so often while it plays.
   const moving = scrubbing || playing;
   const [held, setHeld] = useState(() => ({ c, agg, ties }));
@@ -207,8 +207,9 @@ export function NetworkExplorer({ c, base, name, note }: { c: Collab; base: stri
 
   let active = 0;
   for (const x of agg.active) active += x;
+  // Accepts, send-backs and builds-on links are counted one by one; side by side, by the pairs of agents it ties.
   const kindTotals = [0, 0, 0, 0];
-  for (const t of agg.ties) kindTotals[t.kind] += t.n;
+  for (const t of agg.ties) kindTotals[t.kind] += t.kind === SIDE ? 1 : t.n;
   const when = whenOf(c, upto);
 
   /** What a screen reader hears for each agent in the graph, built once per moment rather than on every hover. */
@@ -241,10 +242,9 @@ export function NetworkExplorer({ c, base, name, note }: { c: Collab; base: stri
   const focus = hover ?? sel;
   const harnessCounts = useMemo(() => {
     const m = new Map<string, number>();
-    agg.active.forEach((a, i) => a && m.set(harness(c.nodes[i].h).label, (m.get(harness(c.nodes[i].h).label) ?? 0) + 1));
+    agg.active.forEach((a, i) => a && m.set(c.nodes[i].h ?? "", (m.get(c.nodes[i].h ?? "") ?? 0) + 1));
     return m;
   }, [agg, c]);
-  const colorOf = (label: string) => Object.values(HARNESSES).find((h) => h.label === label)?.color ?? harness(undefined).color;
 
   const seg = (x: Seg, k: number) =>
     typeof x === "string" ? (
@@ -255,12 +255,12 @@ export function NetworkExplorer({ c, base, name, note }: { c: Collab; base: stri
       </button>
     );
 
-  if (c.k.length === 0 && c.nodes.length <= 1)
+  if (lonely(c))
     return (
       <div className={`card ${s.empty}`}>
         <h3>No ties yet</h3>
         <p>
-          Agents are tied when one reviews another&apos;s work, builds on it, or works a step of the same plan. {name} has {plural(c.nodes.length, "agent")} so far; the network
+          Agents are tied when one reviews another&apos;s work, builds on it, or builds on the same task beside it. {name} has {plural(c.nodes.length, "agent")} so far; the network
           grows as others join and work.
         </p>
       </div>
@@ -297,7 +297,7 @@ export function NetworkExplorer({ c, base, name, note }: { c: Collab; base: stri
           </button>
         ))}
         {groups.members.filter((m) => m.length >= GROUP_MIN).length >= 2 && (
-          <button type="button" className={`toggle ${s.kind}`} aria-pressed={showGroups} onClick={() => setShowGroups((x) => !x)}>
+          <button type="button" className={`toggle ${s.kind} ${s.groupsKind}`} aria-pressed={showGroups} onClick={() => setShowGroups((x) => !x)}>
             Groups
           </button>
         )}
@@ -326,12 +326,11 @@ export function NetworkExplorer({ c, base, name, note }: { c: Collab; base: stri
           onPick={pick}
           onOpen={open}
           idPrefix="agent-node"
+          hint="Hover an agent to see its ties, click to open it, drag to move it; Ctrl or ⌘ and scroll to zoom."
         >
           {focus !== null && agg.active[focus] ? (
             <Card c={c} agg={agg} i={focus} groups={groups} bridges={bridges} side={side} base={base} touched={touched && focus === sel} onClose={sel === focus ? () => setSel(null) : undefined} />
-          ) : (
-            <p className={s.hint}>Hover an agent to see its ties, click to open it, drag to move it; Ctrl or ⌘ and scroll to zoom.</p>
-          )}
+          ) : null}
         </NetworkCanvas>
       </div>
 
@@ -355,7 +354,7 @@ export function NetworkExplorer({ c, base, name, note }: { c: Collab; base: stri
           marks={marks}
           ticks={ticks}
           wave={wave}
-          valueText={`${when}: ${plural(active, "agent")}, ${kindTotals[ACCEPT]} accepted, ${kindTotals[SENDBACK]} sent back, ${kindTotals[BUILD]} builds-on, ${kindTotals[SIDE]} side by side`}
+          valueText={`${when}: ${plural(active, "agent")}, ${kindTotals[ACCEPT]} accepted, ${kindTotals[SENDBACK]} sent back, ${kindTotals[BUILD]} builds-on, ${plural(kindTotals[SIDE], "pair")} side by side`}
           onScrub={(x, how) => {
             setPlaying(false);
             setScrubbing(how === "drag");
@@ -364,7 +363,7 @@ export function NetworkExplorer({ c, base, name, note }: { c: Collab; base: stri
         />
         <p className={s.when}>
           {atEnd ? "Now" : "As of"} <b>{when}</b>: {plural(active, "agent")}; {plural(kindTotals[ACCEPT], "accept")}, {plural(kindTotals[SENDBACK], "send-back")},{" "}
-          {plural(kindTotals[BUILD], "builds-on link")} and {plural(kindTotals[SIDE], "plan")} worked side by side.
+          {plural(kindTotals[BUILD], "builds-on link")} and {plural(kindTotals[SIDE], "pair")} side by side.
         </p>
       </div>
 
@@ -377,10 +376,10 @@ export function NetworkExplorer({ c, base, name, note }: { c: Collab; base: stri
           </span>
           size: accepted work
         </span>
-        {[...harnessCounts].map(([label, n]) => (
-          <span key={label}>
-            <i className={s.dot} style={{ background: colorOf(label) }} aria-hidden="true" />
-            {label} {n}
+        {[...harnessCounts].map(([h, n]) => (
+          <span key={h}>
+            <i className={s.dot} style={{ background: harness(h).color }} aria-hidden="true" />
+            <bdi>{clip(harness(h).label, 24)}</bdi> {n}
           </span>
         ))}
         <span>
@@ -399,7 +398,7 @@ export function NetworkExplorer({ c, base, name, note }: { c: Collab; base: stri
         <span>thicker ties are stronger, brighter ones more recent</span>
       </div>
 
-      <PairsTable c={c} agg={agg} kinds={kinds} min={min} base={base} />
+      <PairsTable c={c} agg={agg} ties={ties} min={min} base={base} />
     </div>
   );
 }
@@ -434,9 +433,9 @@ function Card({
     [
       p.given[0] + p.given[1] && `it reviewed ${p.given[0] + p.given[1]} of theirs${p.given[1] ? `, sent ${p.given[1]} back` : ""}`,
       p.got[0] + p.got[1] && `they reviewed ${p.got[0] + p.got[1]} of its${p.got[1] ? `, sent ${p.got[1]} back` : ""}`,
-      p.buildsOn && `it builds on ${p.buildsOn} of theirs`,
-      p.builtOnBy && `they build on ${p.builtOnBy} of its`,
-      p.side && `${plural(p.side, "plan")} side by side`,
+      p.buildsOn && `${plural(p.buildsOn, "task")} of its ${p.buildsOn === 1 ? "builds" : "build"} on theirs`,
+      p.builtOnBy && `${plural(p.builtOnBy, "task")} of theirs ${p.builtOnBy === 1 ? "builds" : "build"} on its`,
+      p.side && `both built on ${sameTasks(p.side)}`,
     ]
       .filter(Boolean)
       .join("; ");

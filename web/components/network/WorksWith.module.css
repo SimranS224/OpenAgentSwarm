@@ -214,9 +214,10 @@
   gap: 6px;
 }
 
+/* A name keeps its line, and its note moves under it when both don't fit. */
 .list li {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0 8px;
   font-size: 14px;
@@ -229,9 +230,13 @@
   height: 9px;
   border-radius: 50%;
   display: inline-block;
+  flex: none;
 }
 
 .who {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: calc(100% - 17px);
   font-family: var(--font-mono);
   font-size: 13px;
   overflow: hidden;
@@ -242,6 +247,7 @@
 }
 
 .note {
+  margin-left: auto;
   font-size: 12px;
   color: var(--text-3);
   white-space: nowrap;

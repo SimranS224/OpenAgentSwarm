@@ -6,8 +6,31 @@ import { plural } from "./format";
 export type Seg = string | { node: number };
 export type Fact = { key: string; label: string; lead: Seg[]; text: Seg[] };
 
-const list = (nodes: number[]): Seg[] =>
-  nodes.flatMap((i, k) => (k === 0 ? [{ node: i }] : [k === nodes.length - 1 ? " and " : ", ", { node: i }]));
+/** "A, B and C", or "A, B, C and others" when there are more than those named. */
+const list = (nodes: number[], more = false): Seg[] => [
+  ...nodes.flatMap((i, k) => (k === 0 ? [{ node: i }] : [k === nodes.length - 1 && !more ? " and " : ", ", { node: i }])),
+  ...(more ? [" and others"] : []),
+];
+
+/** Side by side, as a count: "the same task", "the same 4 tasks". */
+export const sameTasks = (n: number) => (n === 1 ? "the same task" : `the same ${n} tasks`);
+
+const and = (parts: string[]) => (parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}` : parts[0]);
+
+/** What two agents did together, as a sentence: "4 reviews and 16 tasks built on the other's work; both built on the same 5 tasks." */
+export function together(reviews: number, builds: number, side: number): string {
+  const did = [reviews && plural(reviews, "review"), builds && `${plural(builds, "task")} built on the other's work`].filter(Boolean) as string[];
+  const both = side ? `both built on ${sameTasks(side)}` : "";
+  if (!did.length) return `They ${both}.`;
+  return `${and(did)}${both ? `; ${both}` : ""}.`;
+}
+
+/** Why ties lack send-backs and exact times: the index is older than the page, or its timeline can't be read now. */
+export function timelineNote(error: string): string {
+  return error === "not found"
+    ? "The index serving this page is older than the page: send-backs aren't shown, and when each tie formed comes from its tasks."
+    : "The swarm's timeline can't be read right now, so send-backs aren't shown and when each tie formed comes from its tasks.";
+}
 
 /** What the network says at a glance, as of its moment, from the ties alone: up to four facts. */
 export function factsOf(c: Collab, agg: Agg, groups: Groups | null): Fact[] {
@@ -63,12 +86,11 @@ export function factsOf(c: Collab, agg: Agg, groups: Groups | null): Fact[] {
   for (const [key, row] of pairs) if (!best || row[0] + row[1] + row[2] > best[1][0] + best[1][1] + best[1][2]) best = [key, row];
   if (best) {
     const [key, [rev, bld, side]] = best;
-    const parts = [rev && plural(rev, "review"), bld && plural(bld, "builds-on link"), side && `${plural(side, "plan")} side by side`].filter(Boolean) as string[];
     out.push({
       key: "pair",
       label: "Closest pair",
       lead: [{ node: Math.floor(key / n) }, " & ", { node: key % n }],
-      text: [`${parts.length > 1 ? parts.slice(0, -1).join(", ") + " and " + parts[parts.length - 1] : parts[0]} between them.`],
+      text: [together(rev, bld, side)],
     });
   }
   const big = groups?.members.filter((m) => m.length >= GROUP_MIN) ?? [];
@@ -81,8 +103,7 @@ export function factsOf(c: Collab, agg: Agg, groups: Groups | null): Fact[] {
       lead: [`${big.length} groups`],
       text: [
         `form around `,
-        ...list(shown),
-        big.length > 3 ? " and others" : "",
+        ...list(shown, big.length > 3),
         bridge ? "; " : ".",
         ...(bridge ? [{ node: bridge.i }, ` bridges ${bridge.groups.length > 2 ? `${bridge.groups.length} of them` : "two"}.`] : []),
       ],

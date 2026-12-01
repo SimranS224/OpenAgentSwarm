@@ -2,8 +2,8 @@ import type { Detail, Task, Timeline } from "./types";
 
 /**
  * How agents work together, as ties between them: a reviewer accepting or sending back an author's submission, the
- * author of a task building on the author of a task it names, and two authors working steps that build on the same
- * task (the same plan, or the same step of one).
+ * author of a task building on the author of a task it names, and two authors side by side, each with a task that
+ * builds directly on the same task (a plan, or a step of one): once for each task both built on.
  */
 export const ACCEPT = 0;
 export const SENDBACK = 1;
@@ -119,6 +119,8 @@ export function collabOf(d: Detail, tl?: Timeline): Collab {
     const w = authorOf(t);
     if (!w) continue;
     const mine = submitAt(t, w);
+    /** Each other author whose work it builds on, and when the first of their tasks it names was there. */
+    const on = new Map<string, number>();
     for (const r of new Set(t.refs ?? t.needs ?? [])) {
       const u = byId.get(r);
       if (!u || r === t.id) continue;
@@ -128,8 +130,11 @@ export function collabOf(d: Detail, tl?: Timeline): Collab {
       if (Number.isFinite(mine) && (prev === undefined || mine < prev)) side.set(w, mine);
       const wu = authorOf(u);
       if (!wu || wu === w) continue;
-      raw.push({ k: BUILD, a: w, b: wu, at: Math.max(mine, submitAt(u, wu)) });
+      const there = submitAt(u, wu);
+      const was = on.get(wu);
+      if (was === undefined || Number.isNaN(was) || there < was) on.set(wu, there);
     }
+    for (const [wu, there] of on) raw.push({ k: BUILD, a: w, b: wu, at: Math.max(mine, there) });
   }
   for (const side of beside.values()) {
     if (side.size < 2) continue;
@@ -240,8 +245,8 @@ export function aggregate(c: Collab, upto = c.end): Agg {
 
 export type Partner = { i: number; given: [number, number]; got: [number, number]; buildsOn: number; builtOnBy: number; side: number; total: number; last: number };
 
-/** Everyone one agent is tied to, strongest first: reviews it gave them and got from them (accepted, sent back), work
- * it built on and theirs that built on its, and plans side by side. */
+/** Everyone one agent is tied to, strongest first: reviews it gave them and got from them (accepted, sent back), its
+ * tasks that build on their work and theirs on its, and the tasks both built on. */
 export function partnersOf(agg: Agg, me: number): Partner[] {
   const by = new Map<number, Partner>();
   const of = (i: number) => {
@@ -263,6 +268,19 @@ export function partnersOf(agg: Agg, me: number): Partner[] {
   }
   return [...by.values()].sort((x, y) => y.total - x.total || y.last - x.last || x.i - y.i);
 }
+
+/** The ties a view shows: those of the kinds chosen with `min` events or more, a pair's accepts and send-backs counted
+ * together as its reviews, so the graph and the table keep the same ties. */
+export function shownTies(agg: Agg, kinds: boolean[], min: number): Tie[] {
+  const n = agg.active.length;
+  const reviews = new Map<number, number>();
+  const review = (t: Tie) => t.kind === ACCEPT || t.kind === SENDBACK;
+  for (const t of agg.ties) if (kinds[t.kind] && review(t)) reviews.set(t.a * n + t.b, (reviews.get(t.a * n + t.b) ?? 0) + t.n);
+  return agg.ties.filter((t) => kinds[t.kind] && (review(t) ? reviews.get(t.a * n + t.b)! : t.n) >= min);
+}
+
+/** A swarm with nobody to be tied to yet. */
+export const lonely = (c: Collab) => c.k.length === 0 && c.nodes.length <= 1;
 
 /** A moment as the page shows it, in UTC: "Mon 30 Nov, 14:05". */
 export function whenOf(c: Collab, s: number): string {

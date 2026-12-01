@@ -1,7 +1,8 @@
 import type { CSSProperties } from "react";
 import { aggregate, collabOf, partnersOf, whenOf, type Partner } from "@/lib/collab";
+import { sameTasks, timelineNote, together } from "@/lib/collabStory";
 import { clip, harness, initials, plural, swarmPath } from "@/lib/format";
-import type { Detail, Timeline } from "@/lib/types";
+import type { Detail, Read, Timeline } from "@/lib/types";
 import { IntentLink } from "../IntentLink";
 import s from "./WorksWith.module.css";
 
@@ -36,10 +37,10 @@ type Row = { p: Partner; n: number; note?: string };
 
 /**
  * Who an agent works with, as a small graph around it and lists: who reviews its work and whose it reviews, who builds
- * on its work and whose it builds on, and who works the same plans beside it.
+ * on its work and whose it builds on, and who builds on the same tasks beside it.
  */
-export function WorksWith({ d, tl, id }: { d: Detail; tl?: Timeline; id: string }) {
-  const c = collabOf(d, tl);
+export function WorksWith({ d, tl, id }: { d: Detail; tl: Read<Timeline>; id: string }) {
+  const c = collabOf(d, tl.ok ? tl.data : undefined);
   const me = c.nodes.findIndex((n) => n.id === id);
   if (me < 0) return null;
   const agg = aggregate(c);
@@ -78,7 +79,7 @@ export function WorksWith({ d, tl, id }: { d: Detail; tl?: Timeline; id: string 
     },
     { key: "builtOn", title: "Builds on its work", cls: s.build, rows: ps.filter((p) => p.builtOnBy).map((p) => ({ p, n: p.builtOnBy, note: plural(p.builtOnBy, "task") })) },
     { key: "buildsOn", title: "Whose work it builds on", cls: s.build, rows: ps.filter((p) => p.buildsOn).map((p) => ({ p, n: p.buildsOn, note: plural(p.buildsOn, "task") })) },
-    { key: "side", title: "Side by side with", cls: s.side, rows: ps.filter((p) => p.side).map((p) => ({ p, n: p.side, note: plural(p.side, "plan") })) },
+    { key: "side", title: "Side by side with", cls: s.side, rows: ps.filter((p) => p.side).map((p) => ({ p, n: p.side, note: `${plural(p.side, "task")} in common` })) },
   ].filter((l) => l.rows.length > 0);
   for (const l of lists) l.rows.sort((x, y) => y.n - x.n || y.p.last - x.p.last || x.p.i - y.p.i);
   const name = (i: number) => (
@@ -88,7 +89,6 @@ export function WorksWith({ d, tl, id }: { d: Detail; tl?: Timeline; id: string 
   );
   const top = ps[0];
   const reviews = top.given[0] + top.given[1] + top.got[0] + top.got[1];
-  const parts = [reviews && plural(reviews, "review"), top.buildsOn + top.builtOnBy && plural(top.buildsOn + top.builtOnBy, "builds-on link"), top.side && `${plural(top.side, "plan")} side by side`].filter(Boolean) as string[];
   const byList = new Map(lists.map((l) => [l.key, l.rows]));
   const reviewer = byList.get("got")?.[0];
   const builders = byList.get("builtOn");
@@ -146,7 +146,7 @@ export function WorksWith({ d, tl, id }: { d: Detail; tl?: Timeline; id: string 
                   )}
                   {p.side > 0 && (
                     <path d={strand(center, q, 0, rMe, rq)} className={s.sSide} strokeWidth={Math.min(3, width(p.side))}>
-                      <title>{`Side by side: ${plural(p.side, "plan")}`}</title>
+                      <title>{`Side by side: both built on ${sameTasks(p.side)}`}</title>
                     </path>
                   )}
                 </g>
@@ -192,7 +192,7 @@ export function WorksWith({ d, tl, id }: { d: Detail; tl?: Timeline; id: string 
         </figure>
         <div className={s.say}>
           <p>
-            Works most with {name(top.i)}: {parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}` : parts[0]}.
+            Works most with {name(top.i)}: {together(reviews, top.buildsOn + top.builtOnBy, top.side)}
           </p>
           {reviewer && (
             <p>
@@ -237,8 +237,9 @@ export function WorksWith({ d, tl, id }: { d: Detail; tl?: Timeline; id: string 
         </div>
       </div>
       <p className="faint" style={{ fontSize: 13, marginTop: 10 }}>
-        From the swarm&apos;s log up to {whenOf(c, c.end)}: reviews it gave and got, tasks that build on tasks another agent did, and steps of the same plan.
-        {c.partial ? " This index is older than the page, so send-backs aren't counted." : ""}
+        From the swarm&apos;s log up to {whenOf(c, c.end)}: reviews it gave and got, tasks that build on tasks another agent did, and tasks it and
+        another agent both built on directly.
+        {tl.ok ? "" : ` ${timelineNote(tl.error)}`}
       </p>
     </section>
   );

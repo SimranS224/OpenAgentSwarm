@@ -27,8 +27,9 @@ type Props = {
   onOpen: (i: number) => void;
   /** Ids for the options, unique on the page. */
   idPrefix: string;
-  /** What sits over the stage: the card of the agent in focus. */
+  /** What sits over the stage: the card of the agent in focus, or else this hint, which names keep clear of. */
   children?: ReactNode;
+  hint: string;
 };
 
 type Colors = { kind: string[]; text: string; text2: string; text3: string; ink0: string; ink2: string; line: string; line2: string; amber: string; harness: (h?: string) => string };
@@ -160,7 +161,7 @@ export default function NetworkCanvas(props: Props) {
           </button>
         </div>
       </div>
-      {props.children}
+      {props.children ?? <p className={s.hint}>{props.hint}</p>}
     </div>
   );
 }
@@ -208,6 +209,8 @@ class Engine {
   reduced = false;
   /** A phone-sized stage: fewer names, a tighter margin. */
   compact = false;
+  /** The page shows the hint over the stage's top left while no agent is in focus. */
+  hinted = false;
 
   constructor(
     readonly el: HTMLCanvasElement,
@@ -312,6 +315,7 @@ class Engine {
     this.w = Math.max(1, r.width);
     this.h = Math.max(1, r.height);
     this.compact = this.w < 560;
+    this.hinted = !matchMedia("(max-width: 640px)").matches;
     this.lay.aspect = Math.max(0.6, Math.min(2.4, this.w / this.h));
     this.el.width = Math.round(this.w * this.dpr);
     this.el.height = Math.round(this.h * this.dpr);
@@ -507,10 +511,22 @@ class Engine {
     }
     this.dock();
     const pad = this.compact ? 34 : 56;
+    // The groups' names above the network keep clear of the hint.
+    const top = Math.max(0, (this.hintBox()?.[3] ?? 0) - 14);
     const room = Math.min(this.h, this.dockTop + (this.docked ? 18 : 0));
-    const k = Math.max(0.06, Math.min(2.2, (this.w - 2 * pad) / Math.max(1, x1 - x0), (room - 2 * pad - 14) / Math.max(1, y1 - y0)));
-    this.goal = { k, x: this.w / 2 - ((x0 + x1) / 2) * k, y: room / 2 - ((y0 + y1) / 2) * k - 4 };
+    const k = Math.max(0.06, Math.min(2.2, (this.w - 2 * pad) / Math.max(1, x1 - x0), (room - top - 2 * pad - 14) / Math.max(1, y1 - y0)));
+    this.goal = { k, x: this.w / 2 - ((x0 + x1) / 2) * k, y: top + (room - top) / 2 - ((y0 + y1) / 2) * k - 4 };
     if (now || this.reduced) this.view = { ...this.goal };
+  }
+
+  /** Where the hint sits over the stage, as its CSS sets it: 14px in, 12px down, 12.5px text in lines of about 17px, at
+   * most the stage less 190px wide. */
+  hintBox(): [number, number, number, number] | null {
+    if (!this.hinted) return null;
+    this.ctx.font = `12.5px ${this.fonts.body}`;
+    const tw = this.ctx.measureText(this.p.hint).width;
+    const room = Math.max(1, this.w - 190);
+    return [0, 0, 14 + Math.min(tw, room) + 8, 12 + Math.ceil(tw / room) * 17 + 6];
   }
 
   /** Back to the whole network, and following it again as it settles. */
@@ -957,6 +973,8 @@ class Engine {
     }
     const taken: [number, number, number, number][] = [];
     const overlaps = (box: number[]) => taken.some((b) => b[0] < box[2] && b[2] > box[0] && b[1] < box[3] && b[3] > box[1]);
+    const hint = focus === null || !agg.active[focus] ? this.hintBox() : null;
+    if (hint) taken.push(hint);
     ctx.font = `700 10.5px ${this.fonts.body}`;
     const titles: { text: string; x: number; y: number }[] = [];
     for (const g of groupLabels) {
