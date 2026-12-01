@@ -99,12 +99,15 @@ export function AttemptStepper({ metas, panels }: { metas: AttemptMeta[]; panels
                   aria-selected={i === right}
                   aria-controls={`attempt-${m.n}`}
                   tabIndex={i === right ? 0 : -1}
-                  aria-label={`Attempt ${m.n}, ${m.label}`}
                   className={`${s.tab} ${m.tone ? s[m.tone] : ""}${i === left ? ` ${s.paired}` : ""}`}
                   onClick={() => go(pair && i === 0 && last > 0 ? 1 : i)}
                 >
+                  <span className="sr-only">Attempt </span>
                   <span className={s.bead}>{m.n}</span>
-                  <span className={s.tabLabel}>{m.short}</span>
+                  <span className="sr-only">, </span>
+                  <span className={s.tabLabel} title={m.label}>
+                    {m.short}
+                  </span>
                 </button>
               </div>
             ))}

@@ -17,8 +17,8 @@ const MAX_ROWS = 48;
  * A task's life at a glance: a few numbers, then a swimlane per member (posted, claimed, working, waiting for review,
  * reviewed), its renewals folded into ticks on the bar, and the thread's talk below; on a phone, the same as rows.
  */
-export function TaskStory({ task, attempts, now }: { task: TaskDetail; attempts: Attempt[]; now: number }) {
-  const lane = swimlane(task, now);
+export function TaskStory({ task, attempts, now, members }: { task: TaskDetail; attempts: Attempt[]; now: number; members: { id: string; harness?: string }[] }) {
+  const lane = swimlane(task, now, members);
   if (!lane || (lane.marks.length < 2 && !lane.live)) return null;
   const facts = storyFacts(task, attempts, now);
   const rows = rowsOf(task);
@@ -301,20 +301,12 @@ function Rows({ rows, lane }: { rows: Row[]; lane: Swimlane }) {
   const others = lane.lanes.findIndex((l) => l.kind === "others");
   const laneFor = (id: string) => laneOf.get(id) ?? others;
   const hidden = rows.length > MAX_ROWS ? rows.length - MAX_ROWS + 1 : 0;
-  const shown: (Row | null)[] = hidden ? [...rows.slice(0, 8), null, ...rows.slice(-(MAX_ROWS - 9))] : rows;
-  const times = rows.map((r) => r.at);
-  const after = (r: Row) => {
-    const i = rows.indexOf(r);
-    return i + 1 < rows.length ? times[i + 1] : lane.live ? lane.end : undefined;
-  };
-  const before = (r: Row) => {
-    const i = rows.indexOf(r);
-    return i > 0 ? times[i - 1] : undefined;
-  };
+  const all = rows.map((_, i) => i);
+  const shown: (number | null)[] = hidden ? [...all.slice(0, 8), null, ...all.slice(-(MAX_ROWS - 9))] : all;
   return (
     <ol className={s.rows}>
-      {shown.map((r, k) => {
-        if (!r) {
+      {shown.map((i, k) => {
+        if (i === null) {
           return (
             <li key="fold" className={`${s.row} ${s.fold}`}>
               <span className={s.rail} style={{ width: actorLanes * 14 }} aria-hidden="true" />
@@ -323,8 +315,9 @@ function Rows({ rows, lane }: { rows: Row[]; lane: Swimlane }) {
             </li>
           );
         }
-        const prev = before(r);
-        const next = after(r);
+        const r = rows[i];
+        const prev = i > 0 ? rows[i - 1].at : undefined;
+        const next = i + 1 < rows.length ? rows[i + 1].at : lane.live ? lane.end : undefined;
         const gap = prev !== undefined ? Math.round((r.at - prev) / 1000) : undefined;
         const who = r.type === "act" ? r.p.actor : r.type === "renew" ? r.actor : undefined;
         const at = who !== undefined ? laneFor(who) : -1;

@@ -107,7 +107,7 @@ export default async function TaskPage({ params }: Props) {
         </div>
       </header>
 
-      <TaskStory task={task} attempts={attempts} now={now} />
+      <TaskStory task={task} attempts={attempts} now={now} members={d.member_list} />
       {partial && (
         <p className="notice" style={{ marginTop: 16 }}>
           The index serving this page is older than the page, so the task&apos;s full text, thread and code aren&apos;t shown yet.

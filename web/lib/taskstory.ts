@@ -3,7 +3,7 @@ import type { Post, TaskDetail } from "./types";
 
 /** A task's life read from its thread: each submission as an attempt, and the lanes, bars and marks of its swimlane. */
 
-export type Outcome = "accepted" | "sent_back" | "replaced" | "waiting" | "withdrawn" | "unreviewed";
+type Outcome = "accepted" | "sent_back" | "replaced" | "waiting" | "withdrawn" | "unreviewed";
 
 export type Attempt = {
   n: number;
@@ -40,8 +40,25 @@ export function span(seconds: number | undefined): string {
 }
 
 /** The thread in log order. */
-export function ordered(thread: Post[]): Post[] {
+function ordered(thread: Post[]): Post[] {
   return [...thread].sort((a, b) => a.index - b.index);
+}
+
+/**
+ * The thread's timed posts, oldest first, with the steps the task's own fields record but the thread lacks: an index
+ * older than the task view sends no thread, and still says when the task was made, claimed, submitted and accepted.
+ */
+function storyPosts(task: TaskDetail): Post[] {
+  const posts = ordered(task.thread).filter((p) => ms(p.time) !== undefined);
+  const has = (kind: string) => posts.some((p) => p.kind === kind);
+  const add = (time: string | undefined, kind: string, actor: string | undefined, decision?: string) => {
+    if (ms(time) !== undefined && actor) posts.push({ index: -1, time, kind, actor, decision });
+  };
+  if (!has("task.create")) add(task.created, "task.create", task.creator);
+  if (!has("task.claim")) add(task.claimed_at, "task.claim", task.claimant ?? task.worker);
+  if (!has("task.submit")) add(task.submitted_at, "task.submit", task.worker);
+  if (!has("task.review") && task.status === "accepted") add(task.accepted_at, "task.review", task.reviewer, "accept");
+  return posts.sort((a, b) => ms(a.time)! - ms(b.time)! || a.index - b.index);
 }
 
 /** Each submission in the thread as an attempt, with the review that answered it and how it ended. */
@@ -114,13 +131,13 @@ export const OUTCOME: Record<Outcome, { label: string; short: string; tone: stri
 
 // The swimlane.
 
-export type LaneKind = "actor" | "others" | "talk";
-export type Lane = { key: string; label: string; harness?: string; role: string; kind: LaneKind };
-export type BarState = "working" | "waiting";
+type LaneKind = "actor" | "others" | "talk";
+type Lane = { key: string; label: string; harness?: string; role: string; kind: LaneKind };
+type BarState = "working" | "waiting";
 export type Bar = { lane: number; from: number; to: number; state: BarState; open: boolean };
-export type MarkKind = "create" | "claim" | "renew" | "submit" | "accept" | "sendback" | "release" | "reopen" | "msg" | "done";
+type MarkKind = "create" | "claim" | "renew" | "submit" | "accept" | "sendback" | "release" | "reopen" | "msg" | "done";
 export type Mark = { lane: number; at: number; kind: MarkKind; actor: string; harness?: string; attempt?: number; text?: string };
-export type Arc = { from: { lane: number; at: number }; to: { lane: number; at: number }; tone: "ok" | "bad" };
+type Arc = { from: { lane: number; at: number }; to: { lane: number; at: number }; tone: "ok" | "bad" };
 
 export type Swimlane = {
   lanes: Lane[];
@@ -136,20 +153,18 @@ export type Swimlane = {
 };
 
 /** Lanes of their own for at most this many members; the rest share one. */
-export const MAX_LANES = 6;
+const MAX_LANES = 6;
 
 const ACTIONS = new Set(["task.create", "task.claim", "task.renew", "task.release", "task.reopen", "task.submit", "task.review"]);
 
-/** The lanes, bars and marks of a task's life. `now` ends the bars of a task still going. */
-export function swimlane(task: TaskDetail, now: number): Swimlane | undefined {
-  const posts = ordered(task.thread).filter((p) => ms(p.time) !== undefined);
-  if (task.created && !posts.some((p) => p.kind === "task.create") && task.creator)
-    posts.unshift({ index: -1, time: task.created, kind: "task.create", actor: task.creator });
+/** The lanes, bars and marks of a task's life. `now` ends the bars of a task still going; `members` names harnesses. */
+export function swimlane(task: TaskDetail, now: number, members: { id: string; harness?: string }[] = []): Swimlane | undefined {
+  const posts = storyPosts(task);
   const acts = posts.filter((p) => ACTIONS.has(p.kind));
   if (acts.length === 0) return undefined;
 
-  const harnessOf = new Map<string, string | undefined>();
-  for (const p of posts) if (!harnessOf.has(p.actor) || p.harness) harnessOf.set(p.actor, p.harness);
+  const harnessOf = new Map<string, string | undefined>(members.map((m) => [m.id, m.harness]));
+  for (const p of posts) if (p.harness) harnessOf.set(p.actor, p.harness);
   // Members by how much the story needs them: who made it, who worked on it, who reviewed it.
   const weight = new Map<string, number>();
   const role = new Map<string, Set<string>>();
@@ -208,7 +223,7 @@ export function swimlane(task: TaskDetail, now: number): Swimlane | undefined {
   let pending: number[] = [];
   for (const p of posts) {
     const at = ms(p.time)!;
-    const base = { at, actor: p.actor, harness: p.harness, lane: lane(p.actor) };
+    const base = { at, actor: p.actor, harness: harnessOf.get(p.actor), lane: lane(p.actor) };
     switch (p.kind) {
       case "task.create":
         marks.push({ ...base, kind: "create" });
@@ -308,9 +323,7 @@ export type Row =
 
 /** The thread as rows: each task action, with runs of renewals and of messages folded into one row each. */
 export function rowsOf(task: TaskDetail): Row[] {
-  const posts = ordered(task.thread).filter((p) => ms(p.time) !== undefined);
-  if (task.created && !posts.some((p) => p.kind === "task.create") && task.creator)
-    posts.unshift({ index: -1, time: task.created, kind: "task.create", actor: task.creator });
+  const posts = storyPosts(task);
   const rows: Row[] = [];
   let n = 0;
   let pending: number[] = [];
@@ -344,7 +357,7 @@ export function rowsOf(task: TaskDetail): Row[] {
 
 /** The task's life in a few numbers: how long it waited for a claim, its attempts and send-backs, how long it took. */
 export function storyFacts(task: TaskDetail, attempts: Attempt[], now: number): { value: string; label: string }[] {
-  const posts = ordered(task.thread);
+  const posts = storyPosts(task);
   const created = task.created ?? posts.find((p) => p.kind === "task.create")?.time;
   const firstClaim = posts.find((p) => p.kind === "task.claim")?.time ?? task.claimed_at;
   const accept = [...posts].reverse().find((p) => p.kind === "task.review" && p.decision === "accept")?.time ?? task.accepted_at;

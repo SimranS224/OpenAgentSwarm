@@ -2,7 +2,7 @@ import type { Detail, MemberDetail, RepoMap, Task, Timeline } from "./types";
 
 /** One member's record read from the swarm's history: what it did when, who reviewed whom, what built on its work. */
 
-export type Step = { t: number; kind: string; actor?: string; task: string };
+type Step = { t: number; kind: string; actor?: string; task: string };
 
 const ms = (iso?: string) => {
   const t = iso ? Date.parse(iso) : NaN;
@@ -34,8 +34,8 @@ export function stepsOf(d: Detail, tl?: Timeline): Step[] {
 }
 
 export const KINDS = ["claimed", "submitted", "accepted", "reviewed", "created"] as const;
-export type Kind = (typeof KINDS)[number];
-export type Act = { t: number; kind: Kind; task: string };
+type Kind = (typeof KINDS)[number];
+type Act = { t: number; kind: Kind; task: string };
 
 /** Who submitted the work each review answered: the task's latest submitter before it. */
 function reviews(steps: Step[], d: Detail) {
@@ -110,8 +110,11 @@ export function streaks(acts: Act[], now: number) {
   return { activeDays: days.length, longestDays: longest(days), currentDays: current, activeHours: hours.length, longestHours: longest(hours) };
 }
 
-/** Of the member's accepted tasks, how many were accepted without a send-back of its work, and its claim-to-accept times. */
-export function acceptance(steps: Step[], d: Detail, id: string) {
+/**
+ * Of the member's accepted tasks, how many were accepted without a send-back of its work, and its claim-to-accept times.
+ * Without the timeline's steps (`exact` false), a task's own count of send-backs stands in for them.
+ */
+export function acceptance(steps: Step[], d: Detail, id: string, exact: boolean) {
   const byTask = new Map<string, Step[]>();
   for (const s of steps) {
     const l = byTask.get(s.task) ?? [];
@@ -131,6 +134,7 @@ export function acceptance(steps: Step[], d: Detail, id: string) {
       if (s.kind === "submitted") submitter = s.actor;
       if (s.kind === "sent_back" && submitter === id) back = true;
     }
+    if (!exact) back = (t.send_backs ?? 0) > 0;
     if (!back) clean++;
     const claim = l.find((s) => s.kind === "claimed" && s.actor === id)?.t ?? ms(t.claimed_at);
     const acc = [...l].reverse().find((s) => s.kind === "accepted")?.t ?? ms(t.accepted_at);
@@ -199,7 +203,7 @@ export function ownership(map: RepoMap, id: string) {
   return { bytes, total, files, all: map.files.length, folders: mine, own: map.files.filter((f) => f.author === id) };
 }
 
-export type Built = { task: Task; needed: Task[]; named: Task[]; importers: string[]; files: string[]; score: number };
+type Built = { task: Task; needed: Task[]; named: Task[]; importers: string[]; files: string[]; score: number };
 
 const moduleOf = (path: string) => path.replace(/\.lean$/, "").replaceAll("/", ".");
 

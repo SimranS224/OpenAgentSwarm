@@ -1,4 +1,4 @@
-export type Piece = { op: "same" | "add" | "del"; text: string };
+type Piece = { op: "same" | "add" | "del"; text: string };
 
 /** Words a side may have at most; longer texts aren't compared word by word, as the table grows with both. */
 const MAX_WORDS = 900;

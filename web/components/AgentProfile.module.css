@@ -109,6 +109,10 @@
   min-width: 0;
 }
 
+.calendar :global(.seg-tabs) button span {
+  color: var(--text-2);
+}
+
 .calScroll {
   overflow-x: auto;
   scrollbar-width: thin;
@@ -522,7 +526,13 @@
   }
 
   .tiles {
-    gap: 10px 24px;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px 16px;
+  }
+
+  .tile {
+    justify-content: flex-end;
   }
 
   .tile dt {

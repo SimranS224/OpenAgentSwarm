@@ -38,7 +38,7 @@ export function AgentStrip({ d, m, tl, now }: P) {
   const lastAct = acts[acts.length - 1]?.t;
   const latest = Math.max(...[ms(m.last_active), lastAct].filter((t): t is number => t !== undefined));
   const run = streaks(acts, now);
-  const acc = acceptance(steps, d, m.id);
+  const acc = acceptance(steps, d, m.id, !!tl);
   const models = modelsOf(d, m);
   const since = Number.isFinite(first) ? Math.floor(now / 86_400_000) - Math.floor(first / 86_400_000) + 1 : 0;
   const tiles: { value: ReactNode; label: ReactNode; key: string }[] = [];
@@ -188,7 +188,8 @@ function bytes(n: number) {
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
 
-const SHADES = [0, 26, -22, 44, -38, 60];
+/** Lighter steps of the agent's colour for its folders: never darker, so the dark labels on them stay legible. */
+const SHADES = [0, 24, 44, 12, 34, 56];
 
 /** The code the member last changed, by repository: a treemap of its files in their folders, and its share of each folder. */
 export async function AgentCode({ d, m }: { d: Detail; m: MemberDetail }) {
@@ -210,7 +211,7 @@ export async function AgentCode({ d, m }: { d: Detail; m: MemberDetail }) {
         const order = new Map(own.folders.map((f, i) => [f.path, i]));
         const shade = (folder: string) => {
           const v = SHADES[(order.get(folder) ?? 0) % SHADES.length];
-          return v === 0 ? color : `color-mix(in srgb, ${color} ${100 - Math.abs(v)}%, ${v > 0 ? "#ffffff" : "#000000"})`;
+          return v === 0 ? color : `color-mix(in srgb, ${color} ${100 - v}%, #ffffff)`;
         };
         const base = codePath(d, repo);
         const pct = (n: number, of: number) => `${((100 * n) / of).toFixed(3)}%`;
