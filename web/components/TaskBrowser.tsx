@@ -87,8 +87,19 @@ export function TaskBrowser({ tasks, base, harnesses }: { tasks: Task[]; base: s
   const [page, setPage] = useState({ at, n: PAGE });
   const shown = page.at === at ? page.n : PAGE;
   const rows = useRef<HTMLUListElement>(null);
+  // How far the reader got is kept for this tab's visit, so Back from a task lands where they were.
+  const saved = `tasks-shown:${base}:${at}`;
+  useLayoutEffect(() => {
+    try {
+      const n = Number(sessionStorage.getItem(saved));
+      if (n > PAGE) setPage({ at, n });
+    } catch {}
+  }, [saved, at]);
   const more = () => {
     flushSync(() => setPage({ at, n: shown + PAGE }));
+    try {
+      sessionStorage.setItem(saved, String(shown + PAGE));
+    } catch {}
     rows.current?.children[shown]?.querySelector("a")?.focus();
   };
 

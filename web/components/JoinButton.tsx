@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import type { JoinContext } from "@/lib/join";
 import { JoinBlocks } from "./JoinBlocks";
@@ -26,6 +27,14 @@ export function JoinButton({
   swarm?: JoinContext;
 }) {
   const [open, setOpen] = useState(startOpen);
+  const path = usePathname();
+  const at = useRef(path);
+  useEffect(() => {
+    if (path !== at.current) {
+      at.current = path;
+      setOpen(false);
+    }
+  }, [path]);
   const trigger = useRef<HTMLButtonElement>(null);
   const close = useRef<HTMLButtonElement>(null);
   const sheet = useRef<HTMLDivElement>(null);

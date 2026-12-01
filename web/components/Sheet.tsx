@@ -1,5 +1,6 @@
 "use client";
 
+import { usePathname } from "next/navigation";
 import { useEffect, useId, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import s from "./Share.module.css";
@@ -32,6 +33,12 @@ export function Sheet({
   const busy = useRef(cancel);
   busy.current = cancel;
   const id = useId();
+  // A page change from outside the sheet (the command palette, Back) ends it, as leaving the page would.
+  const path = usePathname();
+  const at = useRef(path);
+  useEffect(() => {
+    if (path !== at.current) (busy.current ?? done.current)();
+  }, [path]);
   useEffect(() => {
     const back = document.activeElement as HTMLElement | null;
     const onKey = (e: KeyboardEvent) => {

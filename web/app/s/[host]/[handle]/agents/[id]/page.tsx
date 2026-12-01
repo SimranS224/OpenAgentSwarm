@@ -289,7 +289,7 @@ function Work({ d, title, list, empty, hideEmpty, reviews }: { d: Detail; title:
           {list.slice(0, 30).map((t) => (
             <li key={`${t.id}-${t.time}`}>
               {reviews ? (
-                <span className={`pill sm ${t.decision === "accept" ? "ok" : "bad"}`}>
+                <span className={`pill sm ${t.decision === "accept" ? "st-accepted" : "bad"}`}>
                   <span className="dot" />
                   {t.decision === "accept" ? "accepted" : "sent back"}
                 </span>

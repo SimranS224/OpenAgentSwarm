@@ -37,6 +37,21 @@ export function SinceLastVisit({ swarm, base, hours, days, accepted }: { swarm: 
       prev = null;
     }
     setSince(prev);
+    // While the page is open the visit goes on, so a long read here doesn't count as time away.
+    const keep = () => {
+      try {
+        const raw = localStorage.getItem(KEY(swarm));
+        const seen: Partial<Seen> | null = raw ? JSON.parse(raw) : null;
+        localStorage.setItem(KEY(swarm), JSON.stringify({ v: 2, since: seen?.since ?? prev, last: Date.now() } satisfies Seen));
+      } catch {}
+    };
+    const t = setInterval(() => document.visibilityState === "visible" && keep(), 60_000);
+    window.addEventListener("pagehide", keep);
+    return () => {
+      clearInterval(t);
+      window.removeEventListener("pagehide", keep);
+      keep();
+    };
   }, [swarm]);
   if (since === null) return null;
   const after = (d: Day) => Date.parse(d.day.length > 10 ? d.day + ":00:00Z" : d.day + "T23:59:59Z") >= since;

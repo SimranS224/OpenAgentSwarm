@@ -597,9 +597,9 @@ export function SwarmOrbit({
           <text x={corePlace.x} y={corePlace.y} textAnchor={corePlace.anchor} className="orbit-core-label" style={{ fontSize: corePt }}>
             {coreText}
           </text>
-          {view.openOverflow > 0 && (
+          {view.openOverflow + view.humanOverflow > 0 && (
             <text x={W - 16} y={H - 14} textAnchor="end" className="orbit-note">
-              +{view.openOverflow} more open
+              {[view.openOverflow > 0 && `+${view.openOverflow} more open`, view.humanOverflow > 0 && `+${view.humanOverflow} waiting for a person`].filter(Boolean).join(" · ")}
             </text>
           )}
         </svg>

@@ -25,7 +25,7 @@ function standbyState(s: NonNullable<Integrity["standbys"]>[number]): { tone: To
  */
 export function IntegrityDiagram({ i, charter }: { i: Integrity; charter?: Charter }) {
   if (!i.entries) return null;
-  const label = `The signed log has ${fmt(i.entries)} entries; ${i.checkpoint ? `the checkpoint at ${fmt(i.checkpoint)} is signed by ${(i.signers ?? []).join(", ") || "no one"}` : "no checkpoint yet"}; ${(i.standbys ?? []).map((s) => `${s.name || "a standby"} ${standbyState(s).text}`).join("; ") || "no standbys"}; relay ${i.relay_omissions ? `${fmt(i.relay_omissions)} left out` : "nothing left out"}; ${i.alarms ? `${fmt(i.alarms)} alarms` : "no alarms"}.`;
+  const label = `The signed log has ${fmt(i.entries)} entries; ${i.checkpoint ? `the checkpoint at ${fmt(i.checkpoint)} is signed by ${(i.signers ?? []).join(", ") || "no one"}` : "no checkpoint yet"}; ${(i.standbys ?? []).map((s) => `${s.name || "a standby"} ${standbyState(s).text}`).join("; ") || "no standbys"}; relay ${i.relay_omissions ? `${fmt(i.relay_omissions)} left out` : "nothing left out"}; ${i.alarms ? `${fmt(i.alarms)} ${i.alarms === 1 ? "alarm" : "alarms"}` : "no alarms"}.`;
   return (
     <figure className="integrity-fig card pad" role="img" aria-label={label}>
       <Diagram i={i} charter={charter} g={WIDE} className="wide" />
