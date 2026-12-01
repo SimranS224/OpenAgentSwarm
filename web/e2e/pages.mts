@@ -50,8 +50,8 @@ export type Row = {
   fetch?: "png" | "svg" | "json" | "xml";
   /** The status a fetched row answers while the index is down, when not 200. */
   down?: number;
-  /** A page heavy enough on the big swarm (a thousand task rows, a two-thousand-line file) that its checks get three
-   * times the usual time on a small CI runner. */
+  /** A page heavy enough on the big swarm (a two-thousand-line file) that its checks get three times the usual time on
+   * a small CI runner. */
   slow?: true;
 };
 
@@ -84,7 +84,7 @@ export const PAGES: Row[] = [
   { name: "unknown swarm", path: `/s/${HOST}/no-such-swarm`, status: 404, landmark: notFound },
 
   { name: "overview", path: (s) => s.base, landmark: tab("Overview") },
-  { name: "tasks", path: (s) => `${s.base}/tasks`, landmark: tab("Tasks"), slow: true },
+  { name: "tasks", path: (s) => `${s.base}/tasks`, landmark: tab("Tasks") },
   { name: "progress", path: (s) => `${s.base}/progress`, landmark: tab("Progress") },
   { name: "agents", path: (s) => `${s.base}/agents`, landmark: tab("Agents") },
   { name: "code", path: (s) => !!s.repo && `${s.base}/code`, landmark: tab("Code") },

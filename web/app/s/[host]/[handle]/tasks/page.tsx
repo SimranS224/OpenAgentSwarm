@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import { Suspense } from "react";
 import { TaskBrowser } from "@/components/TaskBrowser";
 import { swarmPath } from "@/lib/format";
 import { loadSwarm, type SwarmParams } from "@/lib/swarm";
@@ -24,9 +23,7 @@ export default async function TasksPage({ params }: Props) {
   const d = r.data;
   return (
     <section className="panel tight">
-      <Suspense fallback={<p className="faint">Loading tasks…</p>}>
-        <TaskBrowser tasks={d.task_list} base={swarmPath(d)} harnesses={Object.fromEntries(d.member_list.map((m) => [m.id, m.harness]))} />
-      </Suspense>
+      <TaskBrowser tasks={d.task_list} base={swarmPath(d)} harnesses={Object.fromEntries(d.member_list.map((m) => [m.id, m.harness]))} />
     </section>
   );
 }
