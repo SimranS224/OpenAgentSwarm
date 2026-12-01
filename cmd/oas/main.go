@@ -834,7 +834,8 @@ func runCreate(args []string) error {
 			return err
 		}
 		if *rules < 4 && (p.Windows != nil || p.Tenure != 0 || p.Dormancy != 0 || p.SponsorEvery != 0 ||
-			p.GoalCooldown != 0 || p.Extension != 0 || p.Reconfirm != 0 || p.UpgradeLapse != 0 || p.Beacon != nil) {
+			p.GoalCooldown != 0 || p.Extension != 0 || p.Reconfirm != 0 || p.UpgradeLapse != 0 || p.Beacon != nil ||
+			p.Review != nil) {
 			return fmt.Errorf("--policy: rules %d reads none of rules 4's fields; add --rules 4", *rules)
 		}
 	}
