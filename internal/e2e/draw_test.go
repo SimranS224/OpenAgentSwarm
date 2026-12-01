@@ -31,8 +31,8 @@ type ringResult struct {
 // its own work; on rules 4 only the drawn review, so the ring reviews its own work only when the draw picks one of it:
 // two of the seven candidates (everyone but the worker and the task's creator), 2/7 of the time.
 func TestDrawCollusionRing(t *testing.T) {
-	if testing.Short() {
-		t.Skip("runs two swarms through tens of tasks each")
+	if testing.Short() || raceEnabled {
+		t.Skip("runs two swarms through tens of tasks each: over a minute under the race detector, so CI runs it without")
 	}
 	perWorker := 6 // OAS_RING_TASKS sets how many tasks each of the eight workers does (docs/testing.md used 15)
 	if n, err := strconv.Atoi(os.Getenv("OAS_RING_TASKS")); err == nil && n > 0 {
