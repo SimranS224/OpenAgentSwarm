@@ -124,9 +124,6 @@ func (b *Bridge) tryFastJoin(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if b.cfg.FastStart != "on" && cp.Size <= b.fastAfter() {
-		return fmt.Errorf("%w: the log holds %d entries", errNotFast, cp.Size)
-	}
 	// Every entry is stored and added to the tree as usual, so the checkpoint, consistency and fork checks are as
 	// they always are; only the rules wait.
 	for {
@@ -186,7 +183,7 @@ func (b *Bridge) fetchEntries(ctx context.Context, from int64) ([]host.Entry, er
 }
 
 // fetchFinal fetches the host's checkpoint until the witnesses have cosigned one, waiting a little for a checkpoint
-// the witnesses haven't reached yet.
+// the witnesses haven't reached yet; a log too short to start from a snapshot needs none.
 func (b *Bridge) fetchFinal(ctx context.Context) ([]byte, *tlog.Checkpoint, error) {
 	b.mu.Lock()
 	base, hostVKey := b.cfg.SwarmURL, b.cfg.HostVKey
@@ -222,6 +219,9 @@ func (b *Bridge) fetchFinal(ctx context.Context) ([]byte, *tlog.Checkpoint, erro
 		cp, err := tlog.ParseCheckpoint(raw, hostVKey, witnesses...)
 		if err != nil {
 			return nil, nil, fmt.Errorf("checkpoint: %w", err)
+		}
+		if b.cfg.FastStart != "on" && cp.Size <= b.fastAfter() {
+			return nil, nil, fmt.Errorf("%w: the log holds %d entries", errNotFast, cp.Size)
 		}
 		if tlog.Cosigners(raw, witnesses) >= quorum {
 			return raw, cp, nil

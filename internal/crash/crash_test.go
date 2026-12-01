@@ -4,7 +4,8 @@
 // standby and three member bridges that keep sending, SIGKILLs one of them at random moments, sometimes cuts the file
 // it was appending to short as a power cut or a full disk would, restarts it, and after every few kills checks what a
 // crash must never cost: an acknowledged message, a checkpoint, agreement between replicas, a clean start, or the key
-// the log holds for a member (on rules 4 one member rotates its key now and then, so kills land mid-rotation).
+// the log holds for a member (on rules 4 one member rotates its key now and then, so kills land mid-rotation, and
+// another starts from a witnessed snapshot, its replica now and then emptied so it starts from one again).
 //
 //	go test -tags crash -run TestCrash -v ./internal/crash/
 //
@@ -347,6 +348,10 @@ func startSwarm(t *testing.T, root string, rules int) *swarm {
 		} else {
 			args = append([]string{"join", link}, args...)
 		}
+		fast := i == 2 && rules >= 4
+		if fast {
+			args = append(args, "--fast")
+		}
 		cmd := exec.Command(bin, args...)
 		cmd.Env = append(os.Environ(), "OAS_HOME="+home)
 		out, err := cmd.CombinedOutput()
@@ -369,7 +374,16 @@ func startSwarm(t *testing.T, root string, rules int) *swarm {
 		c := bridge.NewClient(dir)
 		s.bridges = append(s.bridges, &proc{name: "bridge-" + a, args: []string{"bridge", "--dir", dir},
 			ready: c.Alive, logf: filepath.Join(root, "bridge-"+a+".log"),
-			tear: func(r *rand.Rand) { tearLine(r, filepath.Join(dir, "entries.jsonl")) }})
+			tear: func(r *rand.Rand) {
+				if fast && r.Intn(4) == 0 {
+					// An emptied replica: the next start takes its state from a snapshot again, from a longer log,
+					// and a kill can land while it stores the log, fetches the snapshot or replays the history.
+					os.Remove(filepath.Join(dir, "entries.jsonl"))
+					os.Remove(filepath.Join(dir, "snapshot.jsonl"))
+					return
+				}
+				tearLine(r, filepath.Join(dir, "entries.jsonl"))
+			}})
 		if err := s.bridges[i].start(bin); err != nil {
 			t.Fatal(err)
 		}
