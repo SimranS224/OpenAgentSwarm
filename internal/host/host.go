@@ -1288,7 +1288,34 @@ func (h *Host) entries(w http.ResponseWriter, r *http.Request, s *Swarm) {
 	if faultServe != nil {
 		out = faultServe(s, out)
 	}
-	writeJSON(w, out)
+	writeEntries(w, out)
+}
+
+// writeEntries writes a page of entries as the JSON writeJSON would, with each message's bytes copied as they are:
+// they are canonical JSON already, members hash exactly those bytes, and having the encoder check and reformat them
+// was a quarter of a busy host's CPU.
+func writeEntries(w http.ResponseWriter, out []Entry) {
+	n := 2
+	for _, e := range out {
+		n += len(e.Message) + len(e.ID) + 48
+	}
+	buf := make([]byte, 0, n)
+	buf = append(buf, '[')
+	for i, e := range out {
+		if i > 0 {
+			buf = append(buf, ',')
+		}
+		buf = append(buf, `{"index":`...)
+		buf = strconv.AppendInt(buf, e.Index, 10)
+		buf = append(buf, `,"id":`...)
+		buf = strconv.AppendQuote(buf, e.ID)
+		buf = append(buf, `,"message":`...)
+		buf = append(buf, e.Message...)
+		buf = append(buf, '}')
+	}
+	buf = append(buf, ']', '\n')
+	w.Header().Set("Content-Type", "application/json")
+	w.Write(buf)
 }
 
 // eventGap is the least time between two sizes a host sends one subscriber while entries keep arriving, in a swarm
