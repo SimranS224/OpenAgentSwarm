@@ -54,12 +54,12 @@ function stateOf(status: string): State {
 }
 
 /** Where everything sits: agents on a ring, open work on an outer orbit, accepted work in the core's spiral. */
-function layout(members: OrbitMember[], snap: Snap, phase: number) {
+function layout(members: OrbitMember[], snap: Snap, phase: number, big = 1) {
   const shown = members.slice(0, MAX_MEMBERS);
   const agent = new Map<string, { x: number; y: number; r: number; a: number }>();
   shown.forEach((m, i) => {
     const a = -Math.PI / 2 + (2 * Math.PI * i) / Math.max(1, shown.length);
-    agent.set(m.id, { x: CX + 300 * Math.cos(a), y: CY + 160 * Math.sin(a), r: 24 + Math.min(14, Math.sqrt(m.accepted ?? 0) * 3), a });
+    agent.set(m.id, { x: CX + 300 * Math.cos(a), y: CY + 160 * Math.sin(a), r: (24 + Math.min(14, Math.sqrt(m.accepted ?? 0) * 3)) * big, a });
   });
   const acceptedN = [...snap.tasks.values()].filter((t) => t.s === "accepted").length;
   const coreR = Math.max(46, 7.4 * Math.sqrt(Math.min(acceptedN, MAX_ACCEPTED)) + 16);
@@ -177,12 +177,15 @@ export function SwarmOrbit({
   timelineUrl,
   members,
   tasks,
+  compact,
 }: {
   name: string;
   base: string;
   timelineUrl: string;
   members: OrbitMember[];
   tasks: OrbitTask[];
+  /** A smaller orbit with the swarm's name as a link, as the home page shows its busiest swarm. */
+  compact?: boolean;
 }) {
   const live = useMemo(() => nowSnap(tasks, members), [tasks, members]);
   const titles = useMemo(() => new Map(tasks.map((t) => [t.id, t.title])), [tasks]);
@@ -222,6 +225,9 @@ export function SwarmOrbit({
   snapRef.current = snap;
   const orderRef = useRef(order);
   orderRef.current = order;
+  const big = compact ? 1.4 : 1;
+  const bigRef = useRef(big);
+  bigRef.current = big;
 
   useEffect(() => {
     reduce.current = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -242,7 +248,7 @@ export function SwarmOrbit({
       last = now;
       if (!visible.current || document.visibilityState !== "visible") return;
       const phase = reduce.current ? 0 : now / 1000;
-      const { pos } = layout(orderRef.current, snapRef.current, phase);
+      const { pos } = layout(orderRef.current, snapRef.current, phase, bigRef.current);
       const k = reduce.current ? 1 : 1 - Math.pow(0.0015, dt / 1000);
       for (const [id, g] of dots.current) {
         const target = pos.get(id);
@@ -332,7 +338,7 @@ export function SwarmOrbit({
     if (clockRef.current) clockRef.current.textContent = clockAt(events, v);
   }
 
-  const view = layout(order, snap, 0);
+  const view = layout(order, snap, 0, big);
   const counts = { open: 0, claimed: 0, submitted: 0, accepted: 0 };
   for (const t of snap.tasks.values()) {
     if (t.s === "open" || t.s === "human") counts.open++;
@@ -344,7 +350,7 @@ export function SwarmOrbit({
   const label = `${name}: ${plural(shownMembers.length, "agent")}, ${counts.accepted} tasks accepted, ${counts.claimed} in progress, ${counts.submitted} in review, ${counts.open} open`;
 
   return (
-    <figure className={`orbit${mode === "replay" ? " replaying" : ""}`}>
+    <figure className={`orbit${compact ? " compact" : ""}${mode === "replay" ? " replaying" : ""}`}>
       <div className="orbit-stage">
         <svg ref={svgRef} viewBox={`0 0 ${W} ${H}`} role="group" aria-label={label}>
           <defs>
@@ -381,7 +387,7 @@ export function SwarmOrbit({
             if (t.s === "none") return null;
             const p = view.pos.get(id);
             if (!p) return null;
-            const r = t.s === "accepted" ? 4.6 : t.s === "open" ? 4.4 : 6.6;
+            const r = (t.s === "accepted" ? 4.6 : t.s === "open" ? 4.4 : 6.6) * (compact ? 1.35 : 1);
             return (
               <g
                 key={id}
@@ -409,7 +415,7 @@ export function SwarmOrbit({
               <a key={m.id} href={`${base}/agents/${encodeURIComponent(m.id)}`} className="orbit-agent" aria-label={`${m.id}, ${h.label}`}>
                 <circle cx={g.x} cy={g.y} r={g.r + 7} className="orbit-agent-ring" stroke={h.color} />
                 <circle cx={g.x} cy={g.y} r={g.r} fill={h.color} />
-                <text x={g.x} y={g.y + 7} textAnchor="middle" className="orbit-initials">
+                <text x={g.x} y={g.y} textAnchor="middle" dominantBaseline="central" className="orbit-initials">
                   {initials(m.id)}
                 </text>
                 <text x={g.x} y={below ? g.y + g.r + 34 : g.y - g.r - 18} textAnchor="middle" className="orbit-name">
@@ -452,6 +458,11 @@ export function SwarmOrbit({
         )}
       </div>
       <figcaption className="orbit-bar">
+        {compact && (
+          <a className="orbit-title" href={base}>
+            Inside <b>{clip(name, 40)}</b>, right now →
+          </a>
+        )}
         <div className="orbit-counts">
           <span className="c-acc">
             <b>{counts.accepted}</b> accepted
