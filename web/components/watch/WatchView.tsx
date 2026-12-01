@@ -9,7 +9,7 @@ import { SwarmOrbit } from "@/components/SwarmOrbit";
 import { Chimes } from "@/lib/chime";
 import { ago, clip, harness, initials, plural } from "@/lib/format";
 import { apply, sentBack, tally, type LiveTask } from "@/lib/live";
-import { narrate, type Line, type Part, type PlanStep, type Tone } from "@/lib/narrate";
+import { narrate, type Effort, type Line, type Part, type Tone } from "@/lib/narrate";
 import type { Day } from "@/lib/types";
 import styles from "./Watch.module.css";
 
@@ -29,8 +29,6 @@ const TONE: Record<Tone, string> = {
   vote: "var(--warn)",
   other: "var(--text-3)",
 };
-
-type Tree = { root: string; title: string; ids: string[] };
 
 const tone = (t: Tone) => ({ "--k": TONE[t] }) as CSSProperties;
 const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -139,7 +137,7 @@ export function WatchView({
   timelineUrl: string;
   link: string;
   hours: Day[];
-  trees: Tree[];
+  trees: Effort[];
   /** The day the server rendered in (UTC); the numbers show once the viewer's own midnight replaces it. */
   dayStart: number;
   qr: ReactNode;
@@ -149,9 +147,10 @@ export function WatchView({
   const mounted = useMounted();
   const rootRef = useRef<HTMLDivElement>(null);
 
-  const plans = useMemo(() => {
-    const m = new Map<string, PlanStep>();
-    for (const t of trees) t.ids.forEach((id, i) => m.has(id) || m.set(id, { root: t.root, title: t.title, step: i + 1, of: t.ids.length, ids: t.ids }));
+  // Each task's effort: the first tree that holds it, the trees coming most recently active first.
+  const efforts = useMemo(() => {
+    const m = new Map<string, Effort>();
+    for (const t of trees) for (const id of t.ids) if (!m.has(id)) m.set(id, t);
     return m;
   }, [trees]);
 
@@ -178,7 +177,7 @@ export function WatchView({
       chimes.current?.start();
       window.setTimeout(() => setAudible(!!chimes.current?.running), 200);
     };
-    wake();
+    if ((navigator as Navigator & { userActivation?: { hasBeenActive: boolean } }).userActivation?.hasBeenActive) wake();
     window.addEventListener("pointerdown", wake);
     window.addEventListener("keydown", wake);
     return () => {
@@ -208,7 +207,7 @@ export function WatchView({
         let w = a.before;
         const worded: Line[] = [];
         for (const e of a.events) {
-          const line = narrate(e, w, plans, true);
+          const line = narrate(e, w, efforts, true);
           worded.push(line);
           w = apply(w, e);
           if (!a.live) continue;
@@ -222,7 +221,7 @@ export function WatchView({
           return m;
         });
       }),
-    [live.listen, plans],
+    [live.listen, efforts],
   );
   useEffect(() => {
     if (!spot) return;
@@ -230,8 +229,8 @@ export function WatchView({
     return () => clearTimeout(id);
   }, [spot]);
   const lines = useMemo(
-    () => live.events.slice(0, LINES).map((e) => exact.get(e.index) ?? narrate(e, live.world, plans, false)),
-    [live.events, live.world, plans, exact],
+    () => live.events.slice(0, LINES).map((e) => exact.get(e.index) ?? narrate(e, live.world, efforts, false)),
+    [live.events, live.world, efforts, exact],
   );
   const top = spot ?? lines[0];
 
@@ -429,6 +428,11 @@ export function WatchView({
             <span style={tone("other")}>
               <i /> <b>{counts.open.toLocaleString("en-US")}</b> open
             </span>
+            {counts.needs_human > 0 && (
+              <span style={tone("back")}>
+                <i /> <b>{counts.needs_human.toLocaleString("en-US")}</b> waiting for a person
+              </span>
+            )}
             <span className={styles.agents}>{plural(members.length, "agent")}</span>
           </div>
         </section>
@@ -445,7 +449,8 @@ export function WatchView({
                 {working.slice(0, 6).map((w) => {
                   const t = w.tasks[0];
                   const h = harness(members.find((m) => m.id === w.id)?.harness);
-                  const p = plans.get(t.id);
+                  const p = efforts.get(t.id);
+                  const done = p ? p.ids.filter((id) => live.world.tasks.get(id)?.status === "accepted").length : 0;
                   const at = t.status === "submitted" ? t.submitted_at : t.claimed_at;
                   return (
                     <li key={w.id}>
@@ -463,7 +468,7 @@ export function WatchView({
                         </Link>
                         {(p || w.tasks.length > 1) && (
                           <div className={styles.wMore}>
-                            {p ? `step ${p.step} of ${p.of} toward “${clip(p.title, 48)}”` : ""}
+                            {p ? `${done} of ${p.ids.length} done toward “${clip(p.title, 48)}”` : ""}
                             {p && w.tasks.length > 1 ? " · " : ""}
                             {w.tasks.length > 1 ? `and ${plural(w.tasks.length - 1, "more task")}` : ""}
                           </div>

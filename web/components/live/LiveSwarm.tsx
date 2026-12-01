@@ -32,8 +32,8 @@ const KEEP = 500;
 const SHOWN = 80;
 /** How soon after new events the page reads the index again, so what it doesn't stream (leases, counts) catches up. */
 const REFRESH_AFTER_MS = 2500;
-/** A refresh can come back from a cache older than the stream: try again a few times, further apart each. */
-const REFRESH_TRIES = 5;
+/** A refresh can come back from a cache older than the stream: while the page is still behind, it tries this many more times, each twice as late. */
+const RETRIES = 4;
 
 /**
  * A swarm's page, live: it follows the swarm's events and applies each to the snapshot the server rendered, so counts,
@@ -85,28 +85,29 @@ export function LiveSwarm({
     };
   }, []);
 
+  // One chain of refreshes at a time: it ends once a read has every event the page has seen, or after its retries.
   const timer = useRef<number | undefined>(undefined);
   const tries = useRef(0);
-  const refreshIn = useCallback(
-    (ms: number) => {
-      if (timer.current !== undefined) return;
-      timer.current = window.setTimeout(() => {
-        timer.current = undefined;
-        if (document.visibilityState === "visible") router.refresh();
-      }, ms);
-    },
-    [router],
-  );
+  const behind = useRef(0);
+  behind.current = since.length;
+  const routerRef = useRef(router);
+  routerRef.current = router;
+  const refreshIn = useCallback((ms: number, always = false) => {
+    if (timer.current !== undefined) return;
+    const tick = () => {
+      timer.current = undefined;
+      if (!always && behind.current === 0) {
+        tries.current = 0;
+        return;
+      }
+      always = false;
+      if (document.visibilityState === "visible") routerRef.current.refresh();
+      if (tries.current < RETRIES) timer.current = window.setTimeout(tick, REFRESH_AFTER_MS * 2 ** ++tries.current);
+      else tries.current = 0;
+    };
+    timer.current = window.setTimeout(tick, ms);
+  }, []);
   useEffect(() => () => window.clearTimeout(timer.current), []);
-
-  // Each new snapshot that still lacks streamed events is followed by another read, a few times.
-  useEffect(() => {
-    if (since.length === 0) {
-      tries.current = 0;
-      return;
-    }
-    if (tries.current < REFRESH_TRIES) refreshIn(REFRESH_AFTER_MS * 2 ** tries.current++);
-  }, [entries, since.length, refreshIn]);
 
   const onEvents = useCallback(
     (list: LiveEvent[], live: boolean) => {
@@ -119,10 +120,14 @@ export function LiveSwarm({
     },
     [refreshIn],
   );
-  // More was missed than a stream replays: only a fresh read has it all.
+  // More was missed than a stream replays: only a fresh read has it all, though the page can't tell it's behind.
   const onHello = useCallback(
     (h: Hello) => {
-      if (h.gap) refreshIn(1200);
+      if (!h.gap) return;
+      window.clearTimeout(timer.current);
+      timer.current = undefined;
+      tries.current = 0;
+      refreshIn(1200, true);
     },
     [refreshIn],
   );

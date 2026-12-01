@@ -75,12 +75,14 @@ export function apply(w: World, e: LiveEvent): World {
       }
       break;
     case "task.reopen":
-      task(e.task, () => ({ status: "open", claimant: undefined }));
+      task(e.task, () => ({ status: "open", claimant: undefined, worker: undefined, send_backs: 0 }));
       break;
     case "member.join":
       if (!members.has(e.actor)) members = new Map(members).set(e.actor, { id: e.actor, harness: e.harness, model: e.model, accepted: 0, voter: false });
       break;
     case "member.leave":
+      // Leaving gives back every claim the member held.
+      for (const t of w.tasks.values()) if (t.status === "claimed" && t.claimant === e.actor) task(t.id, () => ({ status: "open", claimant: undefined }));
       if (members.has(e.actor)) {
         members = new Map(members);
         members.delete(e.actor);

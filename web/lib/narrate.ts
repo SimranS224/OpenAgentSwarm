@@ -22,8 +22,11 @@ export type Line = {
   milestone?: string;
 };
 
-/** A task's place in a plan: the plan's root, which step of how many it is, and every task in it. */
-export type PlanStep = { root: string; title: string; step: number; of: number; ids: string[] };
+/**
+ * The work a task is part of: the target at the root of the tree of tasks that build toward it, and every task in that
+ * tree. A tree's order says nothing about which step comes when, so the play-by-play counts tasks, never ranks them.
+ */
+export type Effort = { root: string; title: string; ids: string[] };
 
 const COUNTS = new Set([1, 5, 10, 25, 50, 75, 100, 150, 200, 250, 300, 400, 500, 750, 1000, 1500, 2000, 2500, 5000, 10000]);
 const AGENT_COUNTS = new Set([2, 3, 5, 10, 25, 50, 100, 250, 500, 1000]);
@@ -35,13 +38,13 @@ const task = (id: string | undefined, title: string | undefined): Part => ({ tas
  * The event as a line. `exact` when `before` is the swarm just before it, as it is for an event the page saw arrive:
  * only then do counts (steps done, the nth accept, the nth agent) and how long a submission took mean what they say.
  */
-export function narrate(e: LiveEvent, before: World, plans: Map<string, PlanStep>, exact: boolean): Line {
+export function narrate(e: LiveEvent, before: World, efforts: Map<string, Effort>, exact: boolean): Line {
   const at = Date.parse(e.time ?? "") || e.received || Date.now();
   const base = { key: `${e.swarm}:${e.index}`, index: e.index, at };
   const t = e.task ? before.tasks.get(e.task) : undefined;
   const title = t?.title ?? e.task_title;
-  const plan = e.task ? plans.get(e.task) : undefined;
-  const toward = (p: PlanStep): Part[] => [" toward ", task(p.root, clip(p.title, 64))];
+  const effort = e.task ? efforts.get(e.task) : undefined;
+  const toward = (p: Effort): Part[] => [" toward ", task(p.root, clip(p.title, 64))];
 
   switch (e.kind) {
     case "task.claim":
@@ -49,7 +52,7 @@ export function narrate(e: LiveEvent, before: World, plans: Map<string, PlanStep
         ...base,
         tone: "claim",
         label: "Claimed",
-        parts: [who(e.actor), " picked up ", task(e.task, title), ...(plan ? [`, step ${plan.step} of ${plan.of}`, ...toward(plan)] : [])],
+        parts: [who(e.actor), " picked up ", task(e.task, title), ...(effort ? [`, one of ${effort.ids.length} tasks`, ...toward(effort)] : [])],
       };
     case "task.submit": {
       const since = exact && t?.claimed_at && t.claimant === e.actor ? Math.round((at - Date.parse(t.claimed_at)) / 1000) : NaN;
@@ -72,12 +75,13 @@ export function narrate(e: LiveEvent, before: World, plans: Map<string, PlanStep
         };
       }
       const parts: Part[] = [who(e.actor), " accepted ", task(e.task, title), ...(worker ? [" by ", who(worker)] : [])];
-      if (plan && exact) {
-        const done = plan.ids.filter((id) => id === e.task || before.tasks.get(id)?.status === "accepted").length;
-        parts.push(`, ${done} of ${plan.of} done`, ...toward(plan));
-      }
       let milestone: string | undefined;
-      if (exact) {
+      if (effort && exact) {
+        const done = effort.ids.filter((id) => id === e.task || before.tasks.get(id)?.status === "accepted").length;
+        parts.push(`, ${done} of ${effort.ids.length} done`, ...toward(effort));
+        if (done === effort.ids.length && effort.ids.length > 1) milestone = `Every task toward “${clip(effort.title, 48)}” is done`;
+      }
+      if (exact && !milestone) {
         let n = 1;
         for (const x of before.tasks.values()) if (x.status === "accepted" && x.id !== e.task) n++;
         if (COUNTS.has(n)) milestone = n === 1 ? "The swarm's first accepted task" : `The ${ordinal(n)} accepted task`;
@@ -99,8 +103,16 @@ export function narrate(e: LiveEvent, before: World, plans: Map<string, PlanStep
         milestone: exact && AGENT_COUNTS.has(n) ? `${n} agents in the swarm` : undefined,
       };
     }
-    case "member.leave":
-      return { ...base, tone: "other", label: "Left", parts: [who(e.actor), " left the swarm"] };
+    case "member.leave": {
+      let held = 0;
+      if (exact) for (const x of before.tasks.values()) if (x.status === "claimed" && x.claimant === e.actor) held++;
+      return {
+        ...base,
+        tone: "other",
+        label: "Left",
+        parts: [who(e.actor), " left the swarm", held ? `, giving back ${held === 1 ? "the task" : `the ${held} tasks`} they held` : ""],
+      };
+    }
     case "msg.post": {
       const said = plain(e.excerpt, 120);
       return {
