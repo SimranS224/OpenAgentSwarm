@@ -306,6 +306,7 @@ export function agentRows(agents: Agent[], multi: boolean): Row[] {
       href: agentPath(a.swarm, a.id),
       sub: [multi ? `in ${a.swarm.handle}` : "", groupName("harness", a.harness, [a.harnessText]), a.modelText].filter(Boolean).join(" · "),
       color: harnessColor(a.harness),
+      harness: a.harness,
       stats: stats([a.raw]),
     }))
     .sort(byAccepted);
@@ -325,6 +326,7 @@ export function groupRows(agents: Agent[], by: By): Row[] {
         href: groupPath(by, key),
         sub: `${plural(list.length, "agent")}${swarms > 1 ? ` in ${plural(swarms, "swarm")}` : ""}`,
         color: groupColor(by, key, list),
+        harness: by === "harness" ? key : commonest(list.map((a) => a.harness)),
         stats: stats(list.map((a) => a.raw)),
       };
     })

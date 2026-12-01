@@ -17,7 +17,7 @@ export type Stats = {
   held: Rate;
 };
 
-export type Row = { key: string; name: string; href?: string; sub?: string; color: string; stats: Stats };
+export type Row = { key: string; name: string; href?: string; sub?: string; color: string; stats: Stats; /** The harness its colour is: its own, or most of its agents'. */ harness?: string };
 
 /** Fewer than this many observations behind a number, and it is shown but not ranked. */
 export const MIN_SAMPLE = 5;

@@ -50,7 +50,8 @@ export function GroupView({ scope, by, groupKey }: { scope: Scope; by: By; group
   const tabs: Tab[] = [{ id: "agents", label: "Agents", noun: "Agent", rows: agentRows(g.agents, multi) }];
   if (g.swarms > 1) tabs.push({ id: "swarms", label: "Swarms", noun: "Swarm", rows: swarmRows(g.agents) });
   if (g.within.length > 1) tabs.push({ id: "within", label: other, noun: by === "harness" ? "Model" : "Harness", rows: g.within });
-  const statesIt = groupKey ? (by === "harness" ? "run on it" : "state it") : `state no ${noun}`;
+  const one = g.agents.length === 1;
+  const statesIt = groupKey ? (by === "harness" ? (one ? "runs on it" : "run on it") : one ? "states it" : "state it") : `${one ? "states" : "state"} no ${noun}`;
   return (
     <div className="wrap">
       <nav className={s.crumbs} aria-label="Breadcrumb">
