@@ -3,7 +3,8 @@
 // Package crash is a process-level crash harness. It runs the real oas binary as a host with a witness, a relay, a
 // standby and three member bridges that keep sending, SIGKILLs one of them at random moments, sometimes cuts the file
 // it was appending to short as a power cut or a full disk would, restarts it, and after every few kills checks what a
-// crash must never cost: an acknowledged message, a checkpoint, agreement between replicas, or a clean start.
+// crash must never cost: an acknowledged message, a checkpoint, agreement between replicas, a clean start, or the key
+// the log holds for a member (one member rotates its key now and then, so kills land mid-rotation).
 //
 //	go test -tags crash -run TestCrash -v ./internal/crash/
 //
@@ -16,7 +17,9 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -39,7 +42,9 @@ import (
 
 	"github.com/earakely-scale/OpenAgentSwarm/internal/bridge"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/host"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/relay"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/tlog"
 )
 
@@ -212,6 +217,7 @@ type swarm struct {
 	acked     map[string]int64 // message id -> the log index its sender was told
 	sent      int
 	failed    int
+	rotations int // oas rotate-key runs that reported the new key in the log
 	cpMax     int64
 	cpSeen    map[int64]string // checkpoint size -> root, every one the host signed that the harness saw
 	sbMax     int64
@@ -325,7 +331,7 @@ func startSwarm(t *testing.T, root string) *swarm {
 			"--no-start"}
 		if i == 0 {
 			args = append([]string{"create", "--host", s.hostURL, "--name", "crash", "--goal", "Survive crashes",
-				"--standby", s.sbURL, "--relay", s.relayURL}, args...)
+				"--standby", s.sbURL, "--relay", s.relayURL, "--rules", "4"}, args...)
 		} else {
 			args = append([]string{"join", link}, args...)
 		}
@@ -367,9 +373,12 @@ func startSwarm(t *testing.T, root string) *swarm {
 }
 
 // send runs one member's scripted agent: a post at a time through the real CLI, with now and then an idle spell, as
-// a real agent has.
+// a real agent has. The first member's person now and then rotates its key.
 func (s *swarm) send(ctx context.Context, i int, r *rand.Rand) {
 	for seq := 0; ctx.Err() == nil; seq++ {
+		if i == 0 && r.Intn(25) == 0 {
+			s.rotate(ctx)
+		}
 		s.gate.RLock()
 		pctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		out, err := exec.CommandContext(pctx, s.bin, "post", "--dir", s.members[i],
@@ -402,6 +411,69 @@ func (s *swarm) send(ctx context.Context, i int, r *rand.Rand) {
 		case <-time.After(pause):
 		}
 	}
+}
+
+// rotate runs oas rotate-key for the first member, as its person would.
+func (s *swarm) rotate(ctx context.Context) {
+	s.gate.RLock()
+	defer s.gate.RUnlock()
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, s.bin, "rotate-key", "--dir", s.members[0])
+	cmd.Env = append(os.Environ(), "OAS_PERSON=1")
+	out, err := cmd.Output()
+	var res struct {
+		Done bool `json:"done"`
+	}
+	if err == nil && json.Unmarshal(out, &res) == nil && res.Done {
+		s.mu.Lock()
+		s.rotations++
+		s.mu.Unlock()
+	}
+}
+
+// keysHeld checks that each member's folder holds the key the log gives it, in agent.key or, while a rotation to it
+// is being finished, agent.key.next: a crash at any moment must never leave a member unable to sign.
+func (s *swarm) keysHeld(label string, entries []host.Entry, final bool) {
+	st := state.New()
+	for _, e := range entries {
+		var m proto.Message
+		if json.Unmarshal(e.Message, &m) != nil {
+			s.problem("%s: entry %d doesn't decode", label, e.Index)
+			return
+		}
+		st.ApplyTx(e.Index, e.ID, m)
+	}
+	for i, dir := range s.members {
+		agent := fmt.Sprintf("m%d", i)
+		mem := st.Members[agent]
+		if mem == nil {
+			s.problem("%s: the log has no member %s", label, agent)
+			continue
+		}
+		key, kerr := keyFile(filepath.Join(dir, "agent.key"))
+		next, _ := keyFile(filepath.Join(dir, "agent.key.next"))
+		if kerr != nil || (key != mem.Key && next != mem.Key) {
+			s.problem("%s: %s's folder holds agent.key %s (%v) and agent.key.next %s, the log gives it %s", label,
+				agent, key, kerr, next, mem.Key)
+		}
+		if cfg, _ := bridge.ReadConfig(dir); final && (cfg.Rotation != nil || key != mem.Key) {
+			s.problem("%s: %s's rotation never finished: recorded %+v, agent.key %s, the log %s", label, agent,
+				cfg.Rotation, key, mem.Key)
+		}
+	}
+}
+
+func keyFile(path string) (string, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	seed, err := hex.DecodeString(strings.TrimSpace(string(raw)))
+	if err != nil || len(seed) != ed25519.SeedSize {
+		return "", fmt.Errorf("%s is corrupt", filepath.Base(path))
+	}
+	return proto.DIDKey(ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)), nil
 }
 
 // watch reads the host's and the standby's checkpoints while the harness kills things: neither may ever go back.
@@ -551,6 +623,7 @@ func (s *swarm) check(label string) {
 	if size > 0 && int64(len(entries)) != size {
 		s.problem("%s: the host serves %d entries but summarizes %d", label, len(entries), size)
 	}
+	s.keysHeld(label, entries, false)
 	ids := make([]string, len(entries))
 	leaves := make([][]byte, len(entries))
 	for i, e := range entries {
@@ -783,8 +856,26 @@ func TestCrash(t *testing.T) {
 		}
 	}
 	t.Logf("kills by process: %v; %d left a torn write", counts, torn)
+	cancel()
+	wg.Wait()
+	// With nothing killed any more, every rotation a kill cut short finishes.
+	for i := 0; i < 60; i++ {
+		if cfg, _ := bridge.ReadConfig(s.members[0]); cfg.Rotation == nil {
+			break
+		}
+		time.Sleep(time.Second)
+	}
+	if _, _, err := s.settle(); err != nil {
+		s.problem("at the end: %v", err)
+	}
+	if entries, err := s.hostEntries(); err == nil {
+		s.keysHeld("at the end", entries, true)
+	} else {
+		s.problem("at the end: host entries: %v", err)
+	}
 	s.mu.Lock()
-	t.Logf("%d sends, %d acknowledged, %d failed while something was down", s.sent, len(s.acked), s.failed)
+	t.Logf("%d sends, %d acknowledged, %d failed while something was down; %d key rotations", s.sent, len(s.acked),
+		s.failed, s.rotations)
 	s.mu.Unlock()
 }
 
