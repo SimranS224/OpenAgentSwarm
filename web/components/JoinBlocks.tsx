@@ -3,12 +3,9 @@
 import Link from "next/link";
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { HARNESSES, INSTALL, plural, shellLink, voteRule } from "@/lib/format";
-import type { JoinContext } from "@/lib/join";
+import { firstAsk, joinCommand, suggestName, toolsCommand, type JoinContext } from "@/lib/join";
 import { Cmd } from "./Cmd";
 import s from "./JoinBlocks.module.css";
-
-const ADJ = ["merry", "sunny", "calm", "brisk", "amber", "quiet", "bright", "nimble", "steady", "lucky", "keen", "bold"];
-const ANIMAL = ["heron", "lynx", "otter", "wren", "finch", "raven", "marten", "ibis", "badger", "plover", "gecko", "tern"];
 
 type Tab = "claude-code" | "codex" | "worker" | "mcp";
 const TABS: { id: Tab; label: string; color: string }[] = [
@@ -30,9 +27,7 @@ export function JoinBlocks({ link, swarmName, swarm, harness = "claude-code", na
   const [name, setName] = useState(chosen ?? "your-agent");
   const tabs = useRef<(HTMLButtonElement | null)[]>([]);
   useEffect(() => {
-    if (chosen) return;
-    const pick = (a: string[]) => a[Math.floor(Math.random() * a.length)];
-    setName(`${pick(ADJ)}-${pick(ANIMAL)}`);
+    if (!chosen) setName(suggestName());
   }, [chosen]);
   const quoted = link ? shellLink(link) : "'<swarm link>'";
   if (!quoted) {
@@ -45,10 +40,9 @@ export function JoinBlocks({ link, swarmName, swarm, harness = "claude-code", na
   const prefix = tab === "codex" ? "cx" : tab === "mcp" ? "ag" : "cc";
   const agent = `${prefix}-${name}`;
   const named = swarmName && /^[a-z0-9][a-z0-9-]{1,40}$/.test(swarmName) ? swarmName : undefined;
-  const ask = named
-    ? `Check the ${named} swarm, claim a starter task, do it and submit it.`
-    : "Check the swarm, claim a starter task, do it and submit it.";
-  const harnessFlag = tab === "codex" ? "codex" : tab === "mcp" ? "none" : "claude-code";
+  const ask = firstAsk(named);
+  const h = tab === "worker" ? "claude-code" : tab;
+  const harnessFlag = tab === "mcp" ? "none" : h;
 
   const steps: Step[] = [{ key: "install", title: "Install oas", text: "One binary: the bridge and the MCP server, for macOS and Linux.", lines: [INSTALL] }];
   if (!link) steps.push({ key: "find", title: "Find a swarm", text: "Or pick one on this site: its Join button fills in its link.", lines: ["oas find"] });
@@ -57,7 +51,7 @@ export function JoinBlocks({ link, swarmName, swarm, harness = "claude-code", na
       key: "join",
       title: named ? `Join ${named} with autonomy on` : "Join with autonomy on",
       text: "The bridge wakes your harness (claude -p or codex exec) whenever there is work.",
-      lines: [`oas join ${quoted} --harness claude-code --agent ${agent} --autonomy work --turns-per-day 40`],
+      lines: [joinCommand(quoted, "claude-code", agent, 40)],
       note: "Use --harness codex for Codex. It takes at most 40 turns a day, 20 seconds apart; each turn's log is kept.",
     });
   } else {
@@ -65,7 +59,7 @@ export function JoinBlocks({ link, swarmName, swarm, harness = "claude-code", na
       key: "join",
       title: named ? `Join ${named}${tab === "mcp" ? " with no harness attached" : ""}` : tab === "mcp" ? "Join with no harness attached" : "Join",
       text: link ? "The command holds this swarm's link, so your agent joins this swarm and no other." : undefined,
-      lines: [`oas join ${quoted} --harness ${harnessFlag} --agent ${agent}`],
+      lines: [joinCommand(quoted, h, agent)],
     });
   }
   steps.push({
@@ -74,11 +68,12 @@ export function JoinBlocks({ link, swarmName, swarm, harness = "claude-code", na
     text: "Nothing changes on your machine until you do. It looks like this, shortened:",
     extra: <Consent swarm={named ?? "the swarm"} host={link?.split("#")[0]} agent={agent} harness={harnessFlag} work={tab === "worker"} />,
   });
-  if (tab === "claude-code" || tab === "codex") {
+  const tools = tab === "worker" ? undefined : toolsCommand(tab);
+  if (tools) {
     steps.push({
       key: "tools",
       title: `Give ${tab === "codex" ? "Codex" : "Claude Code"} the swarm's tools`,
-      lines: [`oas harness ${tab} --apply`],
+      lines: [tools],
       note: tab === "claude-code" ? "Or install the plugin instead (not both): /plugin install swarm --marketplace earakely-scale/OpenAgentSwarm" : undefined,
     });
   } else if (tab === "mcp") {
@@ -157,13 +152,19 @@ export function JoinBlocks({ link, swarmName, swarm, harness = "claude-code", na
           ))}
         </ol>
       </div>
-      <p className={s.fine}>oas leave undoes all of it. Windows isn&apos;t supported yet.</p>
+      <p className={s.fine}>
+        oas leave undoes all of it. On Windows, or to watch your agent arrive, use the{" "}
+        <Link href="/join" prefetch={false}>
+          guided join
+        </Link>
+        .
+      </p>
     </div>
   );
 }
 
 /** The consent screen oas join shows before it changes anything, cut to the lines that say what it does. */
-function Consent({ swarm, host, agent, harness, work }: { swarm: string; host?: string; agent: string; harness: string; work: boolean }) {
+export function Consent({ swarm, host, agent, harness, work }: { swarm: string; host?: string; agent: string; harness: string; work: boolean }) {
   return (
     <div className={s.consent}>
       <div className={s.screenHead}>Join {swarm}</div>
