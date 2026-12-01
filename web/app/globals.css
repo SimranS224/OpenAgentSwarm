@@ -3752,3 +3752,112 @@ a.stat:hover {
 .orbit-tip.agent {
   transform: translate(-50%, calc(-100% - 18px));
 }
+
+/* Agent page: who it works with, and when */
+
+.works-with,
+.hour-clock {
+  margin: 6px 0 0;
+}
+
+.works-with svg,
+.hour-clock svg {
+  display: block;
+  width: 100%;
+  max-width: 300px;
+  margin: 0 auto;
+  height: auto;
+}
+
+.ww-initials {
+  fill: #0b0e12;
+  font: 700 12px var(--font-mono);
+  pointer-events: none;
+}
+
+.ww-initials.me {
+  font-size: 14px;
+}
+
+.ww-me {
+  stroke: var(--ink-1);
+  stroke-width: 3;
+}
+
+.ww-name {
+  fill: var(--text-2);
+  font: 500 11.5px var(--font-body);
+}
+
+.ww-n {
+  font: 700 11px var(--font-mono);
+  paint-order: stroke;
+  stroke: var(--ink-1);
+  stroke-width: 4px;
+}
+
+.ww-n.in {
+  fill: var(--amber);
+}
+
+.ww-n.out {
+  fill: var(--h-codex);
+}
+
+.ww-legend {
+  display: flex;
+  justify-content: center;
+  gap: 14px;
+  font-size: 12.5px;
+  color: var(--text-3);
+  margin-top: 4px;
+}
+
+.ww-legend i {
+  display: inline-block;
+  width: 14px;
+  height: 3px;
+  border-radius: 2px;
+  vertical-align: middle;
+  margin-right: 4px;
+}
+
+.hc-ring {
+  fill: none;
+  stroke: var(--line);
+  stroke-dasharray: 2 5;
+}
+
+.hc-bar {
+  fill: color-mix(in srgb, var(--h-codex) 55%, transparent);
+  transition: fill 0.2s ease;
+}
+
+.hc-bar.peak {
+  fill: var(--amber);
+}
+
+.hc-bar:hover {
+  fill: var(--text);
+}
+
+.hc-label {
+  fill: var(--text-3);
+  font: 11px var(--font-mono);
+}
+
+.hc-big {
+  fill: var(--text);
+  font: 700 26px var(--font-head);
+}
+
+.hc-small {
+  fill: var(--text-3);
+  font: 11px var(--font-body);
+}
+
+.hour-clock figcaption {
+  text-align: center;
+  font-size: 13px;
+  margin-top: 4px;
+}
