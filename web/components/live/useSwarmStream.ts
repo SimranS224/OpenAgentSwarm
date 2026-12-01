@@ -39,6 +39,9 @@ export function useSwarmStream(swarm: string, after: number, on: StreamHandlers)
     let last = afterRef.current;
     let replay = 0;
     let fails = 0;
+    // While the index doesn't answer, polls space out, up to every 30 seconds.
+    let down = 0;
+    let skip = 0;
 
     const deliver = (list: Event[], live: boolean) => {
       const fresh = list.filter((e) => e.index > last);
@@ -53,14 +56,20 @@ export function useSwarmStream(swarm: string, after: number, on: StreamHandlers)
 
     const pollOnce = async () => {
       if (document.visibilityState !== "visible") return;
+      if (skip > 0) {
+        skip--;
+        return;
+      }
       try {
         const res = await fetch(`/api/events?${new URLSearchParams({ swarm, limit: "20" })}`, { cache: "no-store" });
         if (!res.ok) throw new Error(String(res.status));
         const list = (await res.json()) as Event[];
         if (stopped || streaming) return;
         deliver(list.filter((e) => e.swarm === swarm).sort((a, b) => a.index - b.index), true);
+        down = 0;
         setStatus("polling");
       } catch {
+        skip = Math.min(5, down++);
         if (!stopped && !streaming) setStatus("offline");
       }
     };

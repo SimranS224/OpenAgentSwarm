@@ -40,7 +40,12 @@
 
 .title {
   min-width: 0;
-  flex: 1 1 320px;
+  flex: 1 1 100%;
+}
+
+.todayPanel {
+  flex: 1 1 100%;
+  order: 2;
 }
 
 .eyebrow {
@@ -58,6 +63,10 @@
   font-size: clamp(30px, 4.6vh, 58px);
   letter-spacing: -0.03em;
   overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .goal {
@@ -74,6 +83,7 @@
   display: grid;
   justify-items: end;
   gap: 10px;
+  order: 1;
 }
 
 .clock {
@@ -345,8 +355,7 @@
   white-space: nowrap;
 }
 
-.wMore,
-.wRest {
+.wMore {
   color: var(--text-3);
   font-size: clamp(12px, 1.35vh, 15.5px);
   overflow: hidden;
@@ -548,6 +557,38 @@
     overflow: hidden;
   }
 
+  .top {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: end;
+    gap: clamp(16px, 2vw, 40px);
+  }
+
+  .todayPanel {
+    order: 0;
+    padding: clamp(10px, 1.3vh, 16px) clamp(16px, 1.4vw, 24px);
+  }
+
+  .todayPanel h2 {
+    margin-bottom: 4px;
+  }
+
+  .today {
+    gap: clamp(14px, 1.6vw, 30px);
+  }
+
+  .today b {
+    font-size: clamp(24px, 3.6vh, 46px);
+  }
+
+  .todayMore {
+    margin-top: 2px;
+  }
+
+  .right {
+    order: 0;
+  }
+
   .goal {
     -webkit-line-clamp: 1;
   }
@@ -580,8 +621,14 @@
   }
 
   .side {
-    grid-template-rows: auto auto minmax(0, 1fr);
+    grid-template-rows: fit-content(52%) minmax(0, 1fr);
     min-height: 0;
+  }
+
+  .onItPanel {
+    min-height: 0;
+    overflow: hidden;
+    mask-image: linear-gradient(to bottom, #000 calc(100% - 20px), transparent);
   }
 
   .tickerPanel {

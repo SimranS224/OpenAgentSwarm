@@ -115,10 +115,15 @@
   }
 }
 
+/* On a phone the orbit's top holds an agent's name: the badges sit just above the frame instead. */
 @media (max-width: 560px) {
+  .orbitWrap {
+    margin-top: 52px;
+  }
+
   .corner {
-    top: 10px;
-    right: 10px;
+    top: -36px;
+    right: 0;
   }
 }
 

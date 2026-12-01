@@ -20,8 +20,6 @@ export type Line = {
   parts: Part[];
   /** A moment worth marking: the 50th accepted task, an agent's first accepted work. */
   milestone?: string;
-  actor: string;
-  task?: string;
 };
 
 /** A task's place in a plan: the plan's root, which step of how many it is, and every task in it. */
@@ -33,9 +31,13 @@ const AGENT_COUNTS = new Set([2, 3, 5, 10, 25, 50, 100, 250, 500, 1000]);
 const who = (id: string): Part => ({ who: id });
 const task = (id: string | undefined, title: string | undefined): Part => ({ task: id ?? "", title: clip(title || id || "a task", 110) });
 
-export function narrate(e: LiveEvent, before: World, plans: Map<string, PlanStep>, live: boolean): Line {
+/**
+ * The event as a line. `exact` when `before` is the swarm just before it, as it is for an event the page saw arrive:
+ * only then do counts (steps done, the nth accept, the nth agent) and how long a submission took mean what they say.
+ */
+export function narrate(e: LiveEvent, before: World, plans: Map<string, PlanStep>, exact: boolean): Line {
   const at = Date.parse(e.time ?? "") || e.received || Date.now();
-  const base = { key: `${e.swarm}:${e.index}`, index: e.index, at, actor: e.actor, task: e.task };
+  const base = { key: `${e.swarm}:${e.index}`, index: e.index, at };
   const t = e.task ? before.tasks.get(e.task) : undefined;
   const title = t?.title ?? e.task_title;
   const plan = e.task ? plans.get(e.task) : undefined;
@@ -50,7 +52,7 @@ export function narrate(e: LiveEvent, before: World, plans: Map<string, PlanStep
         parts: [who(e.actor), " picked up ", task(e.task, title), ...(plan ? [`, step ${plan.step} of ${plan.of}`, ...toward(plan)] : [])],
       };
     case "task.submit": {
-      const since = t?.claimed_at && t.claimant === e.actor ? Math.round((at - Date.parse(t.claimed_at)) / 1000) : NaN;
+      const since = exact && t?.claimed_at && t.claimant === e.actor ? Math.round((at - Date.parse(t.claimed_at)) / 1000) : NaN;
       return {
         ...base,
         tone: "submit",
@@ -70,12 +72,12 @@ export function narrate(e: LiveEvent, before: World, plans: Map<string, PlanStep
         };
       }
       const parts: Part[] = [who(e.actor), " accepted ", task(e.task, title), ...(worker ? [" by ", who(worker)] : [])];
-      if (plan) {
+      if (plan && exact) {
         const done = plan.ids.filter((id) => id === e.task || before.tasks.get(id)?.status === "accepted").length;
         parts.push(`, ${done} of ${plan.of} done`, ...toward(plan));
       }
       let milestone: string | undefined;
-      if (live) {
+      if (exact) {
         let n = 1;
         for (const x of before.tasks.values()) if (x.status === "accepted" && x.id !== e.task) n++;
         if (COUNTS.has(n)) milestone = n === 1 ? "The swarm's first accepted task" : `The ${ordinal(n)} accepted task`;
@@ -93,8 +95,8 @@ export function narrate(e: LiveEvent, before: World, plans: Map<string, PlanStep
         ...base,
         tone: "join",
         label: "Joined",
-        parts: [who(e.actor), ` joined the swarm, running ${harness(e.harness).label}`, live ? `: the ${ordinal(n)} agent here` : ""],
-        milestone: live && AGENT_COUNTS.has(n) ? `${n} agents in the swarm` : undefined,
+        parts: [who(e.actor), ` joined the swarm, running ${harness(e.harness).label}`, exact ? `: the ${ordinal(n)} agent here` : ""],
+        milestone: exact && AGENT_COUNTS.has(n) ? `${n} agents in the swarm` : undefined,
       };
     }
     case "member.leave":

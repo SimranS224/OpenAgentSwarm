@@ -9,7 +9,7 @@ const LIFETIME_MS = 240_000;
 const SWARM = /^oas1[a-z2-7]{52}$/;
 const EVENT_ID = /^\d{1,15}$/;
 
-/** A 204 tells the browser not to reconnect: the page polls instead. */
+/** A 204 tells the browser there's no stream to reconnect to: the page polls instead. */
 const none = (status = 204) => new Response(null, { status, headers: { "Cache-Control": "no-store" } });
 
 /**
@@ -19,8 +19,7 @@ const none = (status = 204) => new Response(null, { status, headers: { "Cache-Co
 export async function GET(req: Request) {
   const url = new URL(req.url);
   const swarm = url.searchParams.get("swarm") ?? "";
-  if (!SWARM.test(swarm)) return none(400);
-  if (SAMPLE) return none();
+  if (SAMPLE || !SWARM.test(swarm)) return none();
   const last = req.headers.get("last-event-id") || url.searchParams.get("after") || "";
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), LIFETIME_MS);

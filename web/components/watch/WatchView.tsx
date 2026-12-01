@@ -359,6 +359,31 @@ export function WatchView({
           <h1>{name}</h1>
           <p className={styles.goal}>{goal}</p>
         </div>
+        <section className={`${styles.panel} ${styles.todayPanel}`} aria-labelledby="watch-today">
+          <h2 id="watch-today">Today</h2>
+          <div className={styles.today}>
+            <div style={tone("accept")}>
+              <b>{today.accepted}</b>
+              <span>accepted</span>
+            </div>
+            <div style={tone("submit")}>
+              <b>{today.submitted}</b>
+              <span>submitted</span>
+            </div>
+            <div style={tone("claim")}>
+              <b>{today.claimed}</b>
+              <span>claimed</span>
+            </div>
+            <div style={tone("create")}>
+              <b>{today.created}</b>
+              <span>new tasks</span>
+            </div>
+          </div>
+          <p className={styles.todayMore}>
+            {plural(today.messages, "message")}
+            {today.back ? ` · ${today.back} sent back` : ""}
+          </p>
+        </section>
         <div className={styles.right}>
           <Clock />
           <div className={styles.controls}>
@@ -409,41 +434,15 @@ export function WatchView({
         </section>
 
         <aside className={styles.side}>
-          <section className={styles.panel} aria-labelledby="watch-today">
-            <h2 id="watch-today">Today</h2>
-            <div className={styles.today}>
-              <div style={tone("accept")}>
-                <b>{today.accepted}</b>
-                <span>accepted</span>
-              </div>
-              <div style={tone("submit")}>
-                <b>{today.submitted}</b>
-                <span>submitted</span>
-              </div>
-              <div style={tone("claim")}>
-                <b>{today.claimed}</b>
-                <span>claimed</span>
-              </div>
-              <div style={tone("create")}>
-                <b>{today.created}</b>
-                <span>new tasks</span>
-              </div>
-            </div>
-            <p className={styles.todayMore}>
-              {plural(today.messages, "message")}
-              {today.back ? ` · ${today.back} sent back` : ""}
-            </p>
-          </section>
-
-          <section className={styles.panel} aria-labelledby="watch-on-it">
-            <h2 id="watch-on-it">On it now</h2>
+          <section className={`${styles.panel} ${styles.onItPanel}`} aria-labelledby="watch-on-it">
+            <h2 id="watch-on-it">On it now{working.length > 1 ? ` · ${plural(working.length, "agent")}` : ""}</h2>
             {working.length === 0 ? (
               <p className={styles.quiet}>
                 No one holds a claim right now. {counts.open > 0 ? `${plural(counts.open, "task")} ${counts.open === 1 ? "is" : "are"} open.` : ""}
               </p>
             ) : (
               <ul className={styles.working}>
-                {working.slice(0, 5).map((w) => {
+                {working.slice(0, 6).map((w) => {
                   const t = w.tasks[0];
                   const h = harness(members.find((m) => m.id === w.id)?.harness);
                   const p = plans.get(t.id);
@@ -473,7 +472,6 @@ export function WatchView({
                     </li>
                   );
                 })}
-                {working.length > 5 && <li className={styles.wRest}>and {plural(working.length - 5, "more agent")} at work</li>}
               </ul>
             )}
           </section>
