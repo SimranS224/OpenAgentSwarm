@@ -310,8 +310,9 @@ type Bridge struct {
 
 	sendMu       sync.Mutex
 	catchMu      sync.Mutex
-	rotMu        sync.Mutex // one key rotation step at a time
-	keyRotatedAt int64      // the last entry that rotated this member's key, and its author
+	rotMu        sync.Mutex    // one key rotation step at a time
+	rotateKick   chan struct{} // wakes keyLoop for a rotation RotateKey left pending
+	keyRotatedAt int64         // the last entry that rotated this member's key, and its author
 	keyRotatedBy string
 	turnMu       sync.Mutex
 	turns        []time.Time // when each turn that counts against the day's budget started
@@ -439,8 +440,8 @@ func Open(dir string) (*Bridge, error) {
 	}
 	b := &Bridge{Dir: dir, cfg: cfg, key: key, next: next, lock: lock, client: &http.Client{Timeout: 60 * time.Second},
 		st: state.New(), entries: entryFile{path: filepath.Join(dir, "entries.jsonl")}, readIdx: -1,
-		changed: make(chan struct{}),
-		log:     log.New(io.MultiWriter(lf, os.Stderr), "bridge "+cfg.Agent+" ", log.LstdFlags)}
+		changed: make(chan struct{}), rotateKick: make(chan struct{}, 1),
+		log: log.New(io.MultiWriter(lf, os.Stderr), "bridge "+cfg.Agent+" ", log.LstdFlags)}
 	if nextErr != nil {
 		b.log.Printf("key: %v (a rotation to it can't finish)", nextErr)
 	}

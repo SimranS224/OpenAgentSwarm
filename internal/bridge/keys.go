@@ -244,6 +244,7 @@ func (b *Bridge) RotateKey(ctx context.Context) (RotateResult, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, rotateWait)
 	defer cancel()
+	defer b.kickRotation()
 	for {
 		done, err := b.finishRotation(ctx)
 		b.mu.Lock()
@@ -266,7 +267,7 @@ func (b *Bridge) RotateKey(ctx context.Context) (RotateResult, error) {
 		var unreachable *url.Error
 		again := err == nil || errors.Is(err, errUnreachable) || errors.As(err, &unreachable)
 		switch {
-		case errors.Is(err, errRotationWaits):
+		case errors.Is(err, errRotationWaits) || ctx.Err() != nil:
 			return res, nil
 		case !again:
 			return res, fmt.Errorf("%v (the rotation stays pending, and the bridge tries it again: oas status shows it)",
@@ -412,37 +413,47 @@ func (b *Bridge) abandonRotationLocked() {
 	b.clearRotationLocked()
 }
 
-// keyLoop finishes, after a restart, a rotation the bridge recorded. An agent.key.next no rotation records is left
-// alone: one written just before a crash, before it was recorded, so nothing was signed with it (the next oas
-// rotate-key replaces it), or a key the principal's voting agent recovered for this agent, which settleKeysLocked
-// takes up once the log names it.
+// keyLoop finishes a rotation the bridge recorded and didn't see through: one a restart cut short, or one oas
+// rotate-key stopped waiting for. It runs for the bridge's life, woken by RotateKey. An agent.key.next no rotation
+// records is left alone: one written just before a crash, before it was recorded, so nothing was signed with it (the
+// next oas rotate-key replaces it), or a key the principal's voting agent recovered for this agent, which
+// settleKeysLocked takes up once the log names it.
 func (b *Bridge) keyLoop(ctx context.Context) {
 	backoff := 2 * time.Second
 	for ctx.Err() == nil {
 		b.mu.Lock()
 		pending := b.cfg.Rotation != nil
 		b.mu.Unlock()
-		if !pending {
-			return
-		}
-		b.rotMu.Lock()
-		done, err := b.finishRotation(ctx)
-		b.rotMu.Unlock()
-		if done || errors.Is(err, errRotationEnded) {
-			if err != nil {
-				b.logf("key: %v", unwrapEnded(err))
+		wait := time.Hour
+		if pending {
+			b.rotMu.Lock()
+			done, err := b.finishRotation(ctx)
+			b.rotMu.Unlock()
+			switch {
+			case done || errors.Is(err, errRotationEnded):
+				if err != nil {
+					b.logf("key: %v", unwrapEnded(err))
+				}
+				backoff = 2 * time.Second
+				continue
+			case err != nil && ctx.Err() == nil:
+				b.logf("key: rotation pending: %v (trying again in %s)", err, backoff)
 			}
-			return
-		}
-		if err != nil && ctx.Err() == nil {
-			b.logf("key: rotation pending: %v (retrying in %s)", err, backoff)
+			wait, backoff = backoff, min(2*backoff, 2*time.Minute)
 		}
 		select {
 		case <-ctx.Done():
-			return
-		case <-time.After(backoff):
+		case <-b.rotateKick:
+		case <-time.After(wait):
 		}
-		backoff = min(2*backoff, 2*time.Minute)
+	}
+}
+
+// kickRotation has keyLoop take up a rotation RotateKey leaves pending.
+func (b *Bridge) kickRotation() {
+	select {
+	case b.rotateKick <- struct{}{}:
+	default:
 	}
 }
 

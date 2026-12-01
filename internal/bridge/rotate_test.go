@@ -144,6 +144,18 @@ func onDisk(t *testing.T, dir string) (key, next ed25519.PrivateKey, rot *Rotati
 
 var errKilled = errors.New("killed")
 
+// finish runs b's keyLoop, as a started bridge does, until no rotation is recorded.
+func finish(t *testing.T, ctx context.Context, b *Bridge) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { defer close(done); b.keyLoop(ctx) }()
+	defer func() { cancel(); <-done }()
+	for i := 0; i < 400 && b.Config().Rotation != nil; i++ {
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
 // TestRotationSurvivesACrashAtEveryStep stops a rotation between each pair of its steps, as a crash would, and
 // restarts the bridge: the restart finishes it from what the log shows, or, stopped before anything was recorded,
 // leaves the key as it was. Either way agent.key holds the key the log has for the member, which then keeps working,
@@ -182,7 +194,7 @@ func TestRotationSurvivesACrashAtEveryStep(t *testing.T) {
 			r.refused.Store(0)
 			b = r.open()
 			defer b.Close()
-			b.keyLoop(ctx)
+			finish(t, ctx, b)
 			if step == "unseen" && r.refused.Load() == 0 {
 				t.Fatal("the restarted bridge never read with the old key the host no longer takes")
 			}
@@ -311,5 +323,41 @@ func TestKeyFileIsAHexSeed(t *testing.T) {
 	}
 	if fi, _ := os.Stat(filepath.Join(dir, "k")); fi.Mode().Perm() != 0o600 {
 		t.Fatalf("mode %v", fi.Mode())
+	}
+}
+
+// TestAPendingRotationFinishesWithoutARestart has oas rotate-key give up waiting while the host doesn't show the
+// rotation: the running bridge's keyLoop finishes it once the host does.
+func TestAPendingRotationFinishesWithoutARestart(t *testing.T) {
+	defer func(w time.Duration) { rotateWait = w }(rotateWait)
+	rotateWait = time.Second
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	r := newRotateRig(t, true)
+	b := r.open()
+	defer b.Close()
+	lctx, stop := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { defer close(done); b.keyLoop(lctx) }()
+	defer func() { stop(); <-done }()
+	rotateHook = func(s string) error {
+		if s == "signed" {
+			r.blind.Store(true)
+		}
+		return nil
+	}
+	defer func() { rotateHook = func(string) error { return nil } }()
+	res, err := b.RotateKey(ctx)
+	if err != nil || res.Done || res.Note == "" {
+		t.Fatalf("a rotation the host doesn't show yet: %+v %v", res, err)
+	}
+	r.blind.Store(false)
+	for i := 0; i < 400 && b.Config().Rotation != nil; i++ {
+		time.Sleep(50 * time.Millisecond)
+	}
+	key, next, rot := onDisk(t, r.dir)
+	if rot != nil || next != nil || b.State().Members["founder"].Key != didOf(key) || didOf(key) == res.Key {
+		t.Fatalf("after the host showed it: record %+v, agent.key.next %v, agent.key %s, log %s", rot, next != nil,
+			didOf(key), b.State().Members["founder"].Key)
 	}
 }
