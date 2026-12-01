@@ -16,7 +16,9 @@ export type Tab = { href: string; label: string; count?: number; live?: keyof Om
  */
 export function SwarmNav({ base, tabs, swarm, entries }: { base: string; tabs: Tab[]; swarm: string; entries: number }) {
   const path = decodeURIComponent(usePathname() ?? "");
-  const here = (href: string) => (href === base ? path === base : path === href || path.startsWith(href + "/"));
+  // The network of a swarm's agents is a view of its Agents, at a path of its own since any word may be an agent's id.
+  const here = (href: string) =>
+    href === base ? path === base : path === href || path.startsWith(href + "/") || (href.endsWith("/agents") && path === `${href.slice(0, -7)}/network`);
   const ref = useRef<HTMLElement>(null);
   const [edges, setEdges] = useState("");
   useShowTabs(base, tabs.map((t) => t.href));

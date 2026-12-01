@@ -76,6 +76,7 @@ export default async function HistoryPage({ params }: Props) {
           claimant: t.status === "claimed" ? t.claimant : undefined,
           worker: t.worker,
           since: sinceOf(t),
+          repo: t.repo,
         }))}
         members={d.member_list.map((m) => ({ id: m.id, harness: m.harness, voter: m.voter, accepted: m.accepted, last_active: m.last_active, joined: m.joined, founder: m.founder }))}
         repos={d.repositories.map((x) => ({

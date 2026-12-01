@@ -1,0 +1,124 @@
+import "server-only";
+import { get, getMember, SAMPLE } from "./api";
+import { clip } from "./format";
+import { agentProblem } from "./join";
+import type { Arrival, ArrivalMember, Step } from "./onboard";
+import type { Detail, Event, Member, MemberDetail, TaskDetail, TaskRef } from "./types";
+
+const swarmPath = (id: string) => `/v1/swarms/${encodeURIComponent(id)}`;
+const step = (task: string, title?: string, time?: string): Step => ({ task, title: clip(title || task, 140), time });
+const fromRef = (r?: TaskRef) => (r ? step(r.id, r.title, r.time) : undefined);
+
+/** A waiting page's reads aren't cached: the member it waits for may join any second, and each read is small. */
+const FRESH = 0;
+
+/**
+ * Whether a swarm has a member of this name and, if so, how far it has come. A "not found" from the per-member endpoint
+ * is checked against the swarm's member list, which an older index without that endpoint still serves.
+ */
+export async function getArrival(swarm: string, agent: string): Promise<Arrival> {
+  if (agentProblem(agent)) return { state: "invalid" };
+  const r = SAMPLE ? await getMember(swarm, agent) : await get<MemberDetail>(`${swarmPath(swarm)}/members/${encodeURIComponent(agent)}`, FRESH);
+  if (r.ok) return { state: "member", member: await fromDetail(swarm, r.data) };
+  if (r.error !== "not found") return { state: "down" };
+  if (SAMPLE) return { state: "free" };
+  const d = await get<Detail>(swarmPath(swarm));
+  if (!d.ok) return { state: d.error === "not found" ? "unknown" : "down" };
+  if (!d.data.followed) return { state: "unknown" };
+  const m = d.data.member_list.find((x) => x.id === agent);
+  return m ? { state: "member", member: fromList(d.data, m) } : { state: "free" };
+}
+
+function base(m: Member): Omit<ArrivalMember, "first" | "did" | "recent"> {
+  return {
+    id: m.id,
+    harness: m.harness,
+    joined: m.joined,
+    founder: m.founder,
+    voter: m.voter,
+    accepted: m.accepted,
+    sentBack: m.sent_back,
+    credits: m.credits,
+    sponsor: m.sponsor,
+    waiting: m.waiting,
+  };
+}
+
+/** The index keeps a member's newest 150 entries: a shorter list holds all of them. */
+const KEPT = 150;
+
+/**
+ * A member as the per-member endpoint gives it: its own entries, oldest first, say when it did each thing first, as
+ * long as they reach back to its join. Its accepted tasks are all there, whatever the entries keep.
+ */
+async function fromDetail(swarm: string, m: MemberDetail): Promise<ArrivalMember> {
+  const mine = [...m.activity].reverse();
+  const whole = mine.length < KEPT || mine[0]?.kind === "member.join";
+  const oldest = (kind: string) => mine.find((e) => e.kind === kind && e.task);
+  const claimed = oldest("task.claim");
+  const sent = oldest("task.submit");
+  const claim = whole ? claimed : undefined;
+  const submit = whole ? sent : undefined;
+  const waiting = m.submitted[0];
+  const [submitted, current] = await Promise.all([submit && readTask(swarm, submit.task!), waiting && waiting.id !== submit?.task ? readTask(swarm, waiting.id) : undefined]);
+  const review = submitted && submit ? reviewAfter(submitted, submit.index) : undefined;
+  const accepted = [...m.done].sort((a, b) => (a.time ?? "").localeCompare(b.time ?? ""))[0];
+  const forWaiting = waiting && (waiting.id === submit?.task ? submitted : current);
+  return {
+    ...base(m),
+    fresh: !m.joined || undefined,
+    left: m.left,
+    removed: m.removed,
+    claimed: fromRef(m.claimed[0]),
+    submitted: waiting && { ...step(waiting.id, waiting.title, waiting.time), reviewers: forWaiting?.reviewers?.slice(0, 4).map((x) => clip(x.id, 40)) },
+    first: {
+      claim: claim && fromEvent(claim),
+      submit: submit && fromEvent(submit),
+      review,
+      accept: accepted ? step(accepted.id, accepted.title, accepted.time) : review?.accepted ? review : undefined,
+    },
+    did: {
+      claim: !!claimed || m.claimed.length > 0,
+      submit: !!sent || m.submitted.length > 0 || m.done.length > 0,
+      review: !!review || m.sent_back > 0 || m.done.length > 0,
+    },
+    recent: m.activity.slice(0, 6).map((e) => ({ index: e.index, kind: e.kind, text: e.text, task: e.task, title: e.task_title && clip(e.task_title, 140), time: e.time })),
+  };
+}
+
+const fromEvent = (e: Event) => step(e.task!, e.task_title, e.time);
+
+function readTask(swarm: string, task: string) {
+  return get<TaskDetail>(`${swarmPath(swarm)}/tasks/${encodeURIComponent(task)}`, 5).then((r) => (r.ok ? r.data : undefined));
+}
+
+/** The first review a submission got: the task's first review after the entry that submitted it, while the thread, which
+ * keeps its newest posts, still reaches back to that entry. */
+function reviewAfter(t: TaskDetail, after: number): ArrivalMember["first"]["review"] {
+  if (!t.thread.length || t.thread[0].index > after) return undefined;
+  const r = t.thread.find((p) => p.kind === "task.review" && p.index > after && (p.decision === "accept" || p.decision === "send_back"));
+  if (!r) return undefined;
+  return { ...step(t.id, t.title, r.time), by: clip(r.actor, 40), accepted: r.decision === "accept", note: r.text ? clip(r.text, 280) : undefined };
+}
+
+/** A member as an older index's member list gives it: what its tasks' claimants, workers and reviewers say. */
+function fromList(d: Detail, m: Member): ArrivalMember {
+  const tasks = d.task_list;
+  const claimed = tasks.find((t) => t.status === "claimed" && t.claimant === m.id);
+  const submitted = tasks.find((t) => t.status === "submitted" && t.worker === m.id);
+  const done = tasks.find((t) => t.status === "accepted" && t.worker === m.id);
+  const any = claimed ?? submitted ?? done;
+  return {
+    ...base(m),
+    claimed: claimed && step(claimed.id, claimed.title, claimed.claimed_at),
+    submitted: submitted && step(submitted.id, submitted.title, submitted.submitted_at),
+    first: {
+      claim: any && step(any.id, any.title, any.claimed_at),
+      submit: (submitted ?? done) && step((submitted ?? done)!.id, (submitted ?? done)!.title, (submitted ?? done)!.submitted_at),
+      review: done && { ...step(done.id, done.title, done.accepted_at), by: clip(done.reviewer ?? "a reviewer", 40), accepted: true },
+      accept: done && step(done.id, done.title, done.accepted_at),
+    },
+    did: { claim: !!any, submit: !!(submitted ?? done), review: !!done || m.sent_back > 0 },
+    recent: [],
+  };
+}

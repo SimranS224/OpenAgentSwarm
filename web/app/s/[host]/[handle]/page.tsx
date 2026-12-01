@@ -73,7 +73,7 @@ export default async function SwarmOverview({ params }: Props) {
 
       <LiveOrbit name={d.name} base={base} timelineUrl={`/v1/swarms/${encodeURIComponent(d.id)}/timeline`} />
       <TimelapseBar swarm={shareOf(d)} />
-      {tasks.length > 0 && <TravelBack base={base} />}
+      {tasks.length > 0 && <TravelBack base={base} today={new Date().toISOString().slice(0, 10)} />}
 
       <div className="overview-grid">
         <div className="col-main">

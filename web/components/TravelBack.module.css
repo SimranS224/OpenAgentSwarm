@@ -1,8 +1,20 @@
+.row {
+  display: grid;
+  grid-template-columns: 1.6fr 1fr;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+@media (max-width: 760px) {
+  .row {
+    grid-template-columns: 1fr;
+  }
+}
+
 .link {
   display: flex;
   align-items: center;
   gap: 10px;
-  margin-top: 10px;
   padding: 10px 14px;
   border: 1px solid var(--line);
   border-radius: 12px;

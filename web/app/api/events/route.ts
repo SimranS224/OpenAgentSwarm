@@ -1,20 +1,16 @@
-import { getEvents } from "@/lib/api";
+import { LIVE_CACHE, liveEvents, SWARM_ID } from "@/lib/liveFeed";
 
 /**
- * The latest events. `live=1` is a live page's own poll: it skips the server's cache of index reads, so an index that
- * stops answering shows as down rather than as the last list it gave.
+ * The latest events, as an array: ?swarm=<id> for one swarm's, ?limit= how many (20, at most 100). Live pages poll
+ * /api/live now; this stays for pages still open from before, whose polls send live=1, and for anyone reading it. It is
+ * cached as /api/live is, so its polls cost the index one read per swarm and limit every two seconds.
  */
 export async function GET(req: Request) {
   const url = new URL(req.url);
-  const limit = Math.min(Math.max(Number(url.searchParams.get("limit")) || 20, 1), 100);
+  const limit = Math.min(Math.max(Math.trunc(Number(url.searchParams.get("limit"))) || 20, 1), 100);
   const swarm = url.searchParams.get("swarm") || undefined;
-  const live = url.searchParams.get("live") === "1";
-  const r = await getEvents(limit, swarm, live ? 0 : 4);
-  // A 200 that names the error: the live pages poll this every few seconds, and a 5xx would log each poll as an error.
-  if (!r.ok) return Response.json({ error: r.error }, { headers: { "Cache-Control": "no-store" } });
-  return Response.json(r.data, {
-    headers: {
-      "Cache-Control": live ? "public, max-age=0, s-maxage=4, stale-while-revalidate=10" : "public, max-age=2, s-maxage=4, stale-while-revalidate=30",
-    },
-  });
+  if (swarm !== undefined && !SWARM_ID.test(swarm)) return Response.json({ error: "not a swarm id" }, { status: 400 });
+  const r = await liveEvents(limit, swarm);
+  // A 200 that names the error: a 5xx would log each poll as an error, and the CDN keeps no 5xx.
+  return Response.json(r.ok ? r.data : { error: r.error }, { headers: LIVE_CACHE });
 }

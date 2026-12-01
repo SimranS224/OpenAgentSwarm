@@ -244,13 +244,49 @@ export type Ev = { at: number; v: number; kind: string; task?: string; actor?: s
 
 const IDLE_CAP_MS = 8 * 60_000;
 
+const DECIDED = new Set(["accepted", "sent_back"]);
+
+/**
+ * When an accept moved a repository's head, every other submission waiting on it went back to its author to rebase. The
+ * log shows it only in what the submission did next: a claim or a new submission rather than a review. So each such
+ * submission goes back at the first accept on its repository after it, a `rebased` event.
+ */
+function rebases(tl: Timeline, repoOf: Map<string, string>): Omit<Ev, "v">[] {
+  type Waiting = { task: string; actor?: string; from: number; to: number; repo: string };
+  const waiting: Waiting[] = [];
+  const accepts: { at: number; task: string; repo: string }[] = [];
+  for (const t of tl.tasks) {
+    const repo = repoOf.get(t.id);
+    if (!repo) continue;
+    t.steps.forEach((s, i) => {
+      const at = Date.parse(s.at);
+      if (!Number.isFinite(at)) return;
+      if (s.kind === "accepted") accepts.push({ at, task: t.id, repo });
+      if (s.kind !== "submitted") return;
+      const next = t.steps[i + 1];
+      if (next ? DECIDED.has(next.kind) : t.status === "submitted") return;
+      const to = next ? Date.parse(next.at) : Infinity;
+      waiting.push({ task: t.id, actor: s.actor, from: at, to: Number.isFinite(to) ? to : Infinity, repo });
+    });
+  }
+  accepts.sort((a, b) => a.at - b.at);
+  const out: Omit<Ev, "v">[] = [];
+  for (const w of waiting) {
+    const a = accepts.find((x) => x.repo === w.repo && x.task !== w.task && x.at >= w.from && x.at <= w.to);
+    if (a) out.push({ at: a.at, kind: "rebased", task: w.task, actor: w.actor });
+  }
+  return out;
+}
+
+const tie = (kind: string) => (kind === "joined" ? -1 : kind === "rebased" ? 1 : 0);
+
 /**
  * The replay's events, each with a virtual time in which long idle stretches are cut short. Each task's last event also
- * sets its status now, for what its steps can't say (a lapsed lease, a person's call, a rebase), with its holder as `now`
- * has it.
+ * sets its status now, for what its steps can't say (a lapsed lease, a person's call), with its holder as `now` has it.
+ * Given each task's repository, submissions an accept sent back to rebase go back when it did.
  */
-export function eventsOf(tl: Timeline, now?: Snap): Ev[] {
-  const raw: Omit<Ev, "v">[] = [];
+export function eventsOf(tl: Timeline, now?: Snap, repoOf?: Map<string, string>): Ev[] {
+  const raw: Omit<Ev, "v">[] = repoOf?.size ? rebases(tl, repoOf) : [];
   for (const m of tl.members) {
     const at = m.joined ? Date.parse(m.joined) : NaN;
     if (Number.isFinite(at)) raw.push({ at, kind: "joined", member: m.id, actor: m.id });
@@ -260,7 +296,7 @@ export function eventsOf(tl: Timeline, now?: Snap): Ev[] {
       const at = Date.parse(s.at);
       if (Number.isFinite(at)) raw.push({ at, kind: s.kind, task: t.id, actor: s.actor });
     }
-  raw.sort((a, b) => a.at - b.at || (a.kind === "joined" ? -1 : 0));
+  raw.sort((a, b) => a.at - b.at || tie(a.kind) - tie(b.kind));
   let v = 0;
   const events: Ev[] = raw.map((e, i) => {
     if (i > 0) v += Math.min(e.at - raw[i - 1].at, IDLE_CAP_MS);
@@ -306,6 +342,9 @@ function play(r: Replay, e: Ev) {
       break;
     case "submitted":
       tasks.set(e.task, { s: "submitted", who: e.actor });
+      break;
+    case "rebased":
+      if (cur?.s === "submitted") tasks.set(e.task, { s: "claimed", who: cur.who });
       break;
     case "accepted":
       tasks.set(e.task, { s: "accepted", who: cur?.who, order: r.order++ });

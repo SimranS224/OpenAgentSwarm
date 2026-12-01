@@ -89,6 +89,7 @@ const VERB: Record<string, string> = {
   sent_back: "sent back",
   reopened: "reopened",
   released: "let go of",
+  rebased: "went back to rebase",
 };
 
 function milestoneText(m: Milestone): string {

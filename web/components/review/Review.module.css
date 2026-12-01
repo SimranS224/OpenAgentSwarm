@@ -1,0 +1,1110 @@
+/* A change read as a pull request: the bar, the file tree, the files, the review beside them, and a dock on a phone. */
+
+.root {
+  --rv-top: 109px;
+  --rv-stick: 109px;
+  --rv-head: 44px;
+  margin-top: 18px;
+}
+
+@media (min-width: 1000px) {
+  .root {
+    --rv-stick: 159px;
+  }
+}
+
+/* A review wants room: on a wide screen it reaches past the swarm's column evenly on both sides, up to 1584px, while
+   the site's header, the swarm's and the page's own head keep the column. 16px spares a scrollbar. */
+@media (min-width: 1440px) {
+  .root {
+    margin-inline: min(0px, (100% - min(100vw - 2 * var(--gutter) - 16px, 1584px)) / 2);
+  }
+}
+
+/* Past the bar, Tab reaches the tree's files one by one; this takes a keyboard straight to the first file. */
+.skip:not(:focus) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.skip:focus {
+  display: block;
+  margin-bottom: 8px;
+  outline-offset: -3px;
+  padding: 7px 10px;
+  border: 1px solid var(--line-2);
+  border-radius: 9px;
+  background: var(--ink-2);
+  color: var(--amber-2);
+  font-size: 13px;
+}
+
+.faint {
+  color: var(--text-3);
+}
+
+/* The bar */
+
+.bar {
+  position: relative;
+  z-index: 6;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 8px 0;
+  background: var(--ink-0);
+  border-bottom: 1px solid var(--line);
+}
+
+.barLeft,
+.barRight {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.tool,
+.seg button {
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--line-2);
+  border-radius: 9px;
+  background: var(--ink-2);
+  color: var(--text-2);
+  font: inherit;
+  font-size: 13.5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.tool:hover,
+.seg button:hover {
+  color: var(--text);
+  border-color: var(--text-3);
+}
+
+.tool b {
+  color: var(--text-3);
+  font-weight: 500;
+  margin-left: 2px;
+}
+
+.tool[aria-pressed="true"] {
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--h-other) 55%, var(--line-2));
+  background: color-mix(in srgb, var(--h-other) 10%, var(--ink-2));
+}
+
+.seg {
+  display: inline-flex;
+}
+
+.seg button:first-child {
+  border-radius: 9px 0 0 9px;
+}
+
+.seg button:last-child {
+  border-radius: 0 9px 9px 0;
+  margin-left: -1px;
+}
+
+.seg button[aria-pressed="true"] {
+  position: relative;
+  color: var(--text);
+  background: var(--ink-3);
+  border-color: var(--text-3);
+}
+
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13.5px;
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.check input,
+.viewed input {
+  accent-color: var(--ok);
+  margin: 0;
+  width: 15px;
+  height: 15px;
+}
+
+.range select {
+  height: 32px;
+  max-width: min(320px, 70vw);
+  padding: 0 28px 0 12px;
+  border: 1px solid var(--line-2);
+  border-radius: 9px;
+  background:
+    linear-gradient(45deg, transparent 50%, var(--text-3) 50%) right 14px top 14px / 5px 5px no-repeat,
+    linear-gradient(135deg, var(--text-3) 50%, transparent 50%) right 9px top 14px / 5px 5px no-repeat,
+    var(--ink-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 13.5px;
+  text-overflow: ellipsis;
+  appearance: none;
+  cursor: pointer;
+}
+
+.sum {
+  font-size: 13.5px;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+.meter {
+  width: 64px;
+  height: 6px;
+  border-radius: 6px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.meter i {
+  display: block;
+  height: 100%;
+  background: var(--ok);
+  border-radius: 6px;
+  transition: width 200ms ease;
+}
+
+.keys {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 8;
+  width: 280px;
+  padding: 12px 14px;
+  border: 1px solid var(--line-2);
+  border-radius: 12px;
+  background: var(--ink-2);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
+  font-size: 13px;
+}
+
+.keys[hidden] {
+  display: none;
+}
+
+.keysHead {
+  font-size: 11.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-3);
+  margin-bottom: 6px;
+}
+
+.keys dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 12px;
+  margin: 0;
+}
+
+.keys dd {
+  margin: 0;
+  color: var(--text-2);
+}
+
+.keys kbd {
+  display: inline-block;
+  min-width: 20px;
+  padding: 0 5px;
+  border: 1px solid var(--line-2);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  background: var(--ink-1);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  text-align: center;
+  color: var(--text);
+}
+
+.banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 14px;
+  margin-top: 12px;
+  padding: 10px 14px;
+  border: 1px dashed color-mix(in srgb, var(--h-other) 45%, var(--line-2));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--h-other) 6%, transparent);
+  font-size: 14px;
+  color: var(--text-2);
+}
+
+.banner b {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.back {
+  margin-left: auto;
+  color: var(--amber-2);
+  font-size: 13.5px;
+  white-space: nowrap;
+}
+
+/* The columns */
+
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  margin-top: 14px;
+  align-items: start;
+}
+
+.treeCol,
+.rail,
+.treeTool,
+.treeSheetTool {
+  display: none;
+}
+
+.files {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  min-width: 0;
+}
+
+.treeCol,
+.rail {
+  position: sticky;
+  top: calc(var(--rv-stick) + 12px);
+  max-height: calc(100vh - var(--rv-stick) - 24px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  min-width: 0;
+}
+
+@media (min-width: 1000px) {
+  .bar {
+    position: sticky;
+    top: var(--rv-top);
+  }
+
+  .withRail .layout {
+    grid-template-columns: minmax(0, 1fr) 300px;
+  }
+
+  .rail {
+    display: block;
+  }
+
+  .treeSheetTool {
+    display: inline-block;
+  }
+}
+
+@media (min-width: 1180px) {
+  .treeTool {
+    display: inline-block;
+  }
+
+  .treeSheetTool {
+    display: none;
+  }
+
+  .withTree .treeCol {
+    display: block;
+  }
+
+  .withTree .layout {
+    grid-template-columns: 232px minmax(0, 1fr);
+  }
+
+  .withTree.withRail .layout {
+    grid-template-columns: 232px minmax(0, 1fr) 300px;
+  }
+}
+
+/* Until the reader picks, the tree shows where the review has room for it beside the files and the rail. */
+@media (min-width: 1440px) {
+  .withRail .layout {
+    grid-template-columns: minmax(0, 1fr) 340px;
+  }
+
+  .treeAuto .treeCol {
+    display: block;
+  }
+
+  .withTree .layout,
+  .treeAuto .layout {
+    grid-template-columns: 256px minmax(0, 1fr);
+  }
+
+  .withTree.withRail .layout,
+  .treeAuto.withRail .layout {
+    grid-template-columns: 256px minmax(0, 1fr) 340px;
+  }
+}
+
+/* A file */
+
+.file {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--ink-0);
+  overflow: clip;
+  scroll-margin-top: var(--rv-stick);
+}
+
+.fileHead {
+  position: sticky;
+  top: var(--rv-stick);
+  z-index: 3;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-height: 44px;
+  padding: 6px 10px 6px 6px;
+  background: var(--ink-2);
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+
+.fileBody[hidden] {
+  display: none;
+}
+
+.file:has(.fileBody[hidden]) .fileHead {
+  border-bottom-color: transparent;
+}
+
+.fold {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--text-3);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.fold:hover {
+  color: var(--text);
+  background: var(--ink-3);
+}
+
+.st {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--text-2);
+  border: 1px solid var(--line-2);
+}
+
+.st_added {
+  color: var(--ok);
+  border-color: color-mix(in srgb, var(--ok) 50%, var(--line-2));
+  background: color-mix(in srgb, var(--ok) 10%, transparent);
+}
+
+.st_deleted {
+  color: var(--bad);
+  border-color: color-mix(in srgb, var(--bad) 50%, var(--line-2));
+  background: color-mix(in srgb, var(--bad) 10%, transparent);
+}
+
+.st_renamed {
+  color: var(--h-other);
+  border-color: color-mix(in srgb, var(--h-other) 50%, var(--line-2));
+  background: color-mix(in srgb, var(--h-other) 10%, transparent);
+}
+
+.stMissing {
+  color: var(--text-3);
+  border-style: dashed;
+}
+
+.path {
+  flex: 1 1 260px;
+  min-width: 0;
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.path:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--amber) 55%, transparent);
+  outline-offset: 3px;
+}
+
+.dir,
+.fromPath {
+  color: var(--text-3);
+}
+
+.name {
+  color: var(--text);
+}
+
+.arrow {
+  color: var(--h-other);
+}
+
+.counts {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.blocks {
+  display: inline-flex;
+  gap: 2px;
+}
+
+.blocks i {
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  background: var(--line-2);
+}
+
+.blocks i.bAdd {
+  background: var(--ok);
+}
+
+.blocks i.bDel {
+  background: var(--bad);
+}
+
+.viewed {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--line-2);
+  border-radius: 999px;
+  font-size: 12.5px;
+  color: var(--text-2);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.viewed:hover {
+  color: var(--text);
+  border-color: var(--text-3);
+}
+
+.viewed:has(input:checked) {
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--ok) 50%, var(--line-2));
+  background: color-mix(in srgb, var(--ok) 9%, transparent);
+}
+
+.isViewed .fileHead {
+  background: color-mix(in srgb, var(--ok) 3%, var(--ink-2));
+}
+
+.isViewed .name {
+  color: var(--text-2);
+}
+
+.browse {
+  font-size: 12.5px;
+  color: var(--text-3);
+  padding: 4px 6px;
+  border-radius: 6px;
+}
+
+.browse:hover {
+  color: var(--amber-2);
+}
+
+.note,
+.modeNote {
+  padding: 14px 16px;
+  font-size: 13.5px;
+  color: var(--text-3);
+}
+
+.modeNote {
+  padding: 6px 14px;
+  font-size: 12.5px;
+  border-bottom: 1px solid var(--line);
+}
+
+.note a {
+  color: var(--amber-2);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.stub {
+  scroll-margin-top: calc(var(--rv-stick) + var(--rv-head));
+  background: repeating-linear-gradient(to bottom, transparent 0 19px, color-mix(in srgb, var(--line) 45%, transparent) 19px 20px);
+}
+
+/* The lines */
+
+.scroll {
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.scroll:focus-visible {
+  outline-offset: -2px;
+  border-radius: 0 0 12px 12px;
+}
+
+.table {
+  border-collapse: collapse;
+  width: max-content;
+  min-width: 100%;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 20px;
+  tab-size: 4;
+}
+
+.lnCol {
+  width: 52px;
+}
+
+.ln {
+  padding: 0 8px;
+  text-align: right;
+  vertical-align: top;
+  color: var(--text-3);
+  font-size: 11.5px;
+  white-space: nowrap;
+  user-select: none;
+}
+
+.code {
+  padding: 0 14px 0 0;
+  vertical-align: top;
+  white-space: pre;
+  color: var(--text);
+}
+
+.mk {
+  display: inline-block;
+  width: 1.5em;
+  text-indent: 0;
+  text-align: center;
+  color: var(--text-3);
+  user-select: none;
+}
+
+.wrap .table,
+.split .table {
+  width: 100%;
+  table-layout: fixed;
+}
+
+/* A wrapped line hangs past its mark, so its rest lines up with its start. */
+.wrap .code,
+.split .code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding-left: 1.5em;
+  text-indent: -1.5em;
+}
+
+.split .code {
+  border-left: 1px solid transparent;
+}
+
+.split td.ln:nth-child(3) {
+  border-left: 1px solid var(--line);
+}
+
+tr.add > td,
+td.add {
+  background: color-mix(in srgb, var(--ok) 10%, transparent);
+}
+
+tr.del > td,
+td.del {
+  background: color-mix(in srgb, var(--bad) 10%, transparent);
+}
+
+tr.add > td.ln,
+td.ln.add {
+  background: color-mix(in srgb, var(--ok) 15%, transparent);
+  color: color-mix(in srgb, var(--ok) 55%, var(--text-3));
+}
+
+tr.del > td.ln,
+td.ln.del {
+  background: color-mix(in srgb, var(--bad) 15%, transparent);
+  color: color-mix(in srgb, var(--bad) 55%, var(--text-3));
+}
+
+tr.add .mk,
+td.add .mk {
+  color: var(--ok);
+}
+
+tr.del .mk,
+td.del .mk {
+  color: var(--bad);
+}
+
+/* A changed word takes the text's own colour: a theme's greys and reds don't hold their contrast on the mark. */
+.hlAdd,
+.hlDel {
+  border-radius: 3px;
+  color: var(--text) !important;
+}
+
+.hlAdd {
+  background: color-mix(in srgb, var(--ok) 34%, transparent);
+}
+
+.hlDel {
+  background: color-mix(in srgb, var(--bad) 34%, transparent);
+}
+
+td.none {
+  background: repeating-linear-gradient(135deg, transparent 0 6px, color-mix(in srgb, var(--line) 55%, transparent) 6px 7px);
+}
+
+.eof {
+  margin-left: 8px;
+  padding: 0 6px;
+  border: 1px solid var(--line-2);
+  border-radius: 999px;
+  font-family: var(--font-body);
+  font-size: 10.5px;
+  color: var(--text-3);
+  user-select: none;
+  white-space: nowrap;
+}
+
+.hunkRow {
+  scroll-margin-top: calc(var(--rv-stick) + var(--rv-head));
+}
+
+.hunkRow td {
+  padding: 3px 12px;
+  background: color-mix(in srgb, var(--h-other) 8%, transparent);
+  color: var(--text-3);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hunkAt {
+  color: color-mix(in srgb, var(--h-other) 75%, var(--text-2));
+}
+
+.hunkHead {
+  margin-left: 12px;
+  color: var(--text-2);
+}
+
+.gapRow td,
+.moreRow td {
+  padding: 0;
+  background: var(--ink-1);
+  border-block: 1px dashed var(--line);
+}
+
+.gapBar {
+  position: sticky;
+  left: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  width: fit-content;
+  max-width: 100%;
+}
+
+.gapBar button,
+.moreRow button {
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--line-2);
+  border-radius: 7px;
+  background: var(--ink-2);
+  color: var(--text-2);
+  font-family: var(--font-body);
+  font-size: 12.5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.gapBar button:hover:not(:disabled),
+.moreRow button:hover {
+  color: var(--text);
+  border-color: var(--text-3);
+}
+
+.gapBar button:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+.gapNote {
+  font-family: var(--font-body);
+  font-size: 12px;
+  color: var(--text-3);
+  white-space: normal;
+}
+
+.moreRow td {
+  padding: 8px;
+}
+
+.moreRow button {
+  position: sticky;
+  left: 8px;
+  height: 32px;
+  padding: 0 14px;
+  font-size: 13px;
+}
+
+.loading {
+  padding: 44px 20px;
+  text-align: center;
+  color: var(--text-3);
+  border: 1px dashed var(--line-2);
+  border-radius: 12px;
+  font-size: 14.5px;
+}
+
+.endNote {
+  font-size: 13.5px;
+  color: var(--text-3);
+  padding: 4px 2px;
+}
+
+/* The file tree */
+
+.tree {
+  font-size: 13px;
+  padding: 0 2px 8px;
+}
+
+.tFilter {
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--line-2);
+  border-radius: 9px;
+  background: var(--ink-1);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+}
+
+.tFilter::placeholder {
+  color: var(--text-3);
+}
+
+.tSaid {
+  margin: 6px 2px 0;
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+.tList {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+}
+
+.tList .tList {
+  margin: 0 0 0 8px;
+  padding-left: 6px;
+  border-left: 1px solid var(--line);
+}
+
+.tDir,
+.tFile {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 28px;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--text-2);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tDir:hover,
+.tFile:hover {
+  background: var(--ink-2);
+  color: var(--text);
+}
+
+.tFile.tNow {
+  background: color-mix(in srgb, var(--h-other) 13%, var(--ink-2));
+  color: var(--text);
+  box-shadow: inset 2px 0 0 var(--h-other);
+}
+
+.tSeen .tName {
+  color: var(--text-3);
+}
+
+.tName {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tDir .tName {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.tFile .tName {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.tChev {
+  width: 12px;
+  flex: none;
+  color: var(--text-3);
+  font-size: 11px;
+}
+
+.tCount,
+.tStat {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+.tTick {
+  flex: none;
+  color: var(--ok);
+  font-size: 12px;
+}
+
+/* The review beside the files */
+
+.rail {
+  padding-right: 2px;
+}
+
+.railSheet {
+  margin-top: 16px;
+}
+
+/* The dock: on a phone, the tree and the review are a press away from wherever the reader is */
+
+.dock {
+  display: none;
+}
+
+@media (max-width: 999px) {
+  .dock {
+    position: sticky;
+    bottom: 0;
+    z-index: 12;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 16px -16px 0;
+    padding: 8px 12px calc(8px + env(safe-area-inset-bottom));
+    background: color-mix(in srgb, var(--ink-1) 94%, transparent);
+    backdrop-filter: blur(10px);
+    border-top: 1px solid var(--line);
+  }
+}
+
+@media (min-width: 720px) and (max-width: 999px) {
+  .dock {
+    margin-inline: -28px;
+    padding-inline: 28px;
+  }
+}
+
+.dockBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 40px;
+  padding: 0 14px;
+  border: 1px solid var(--line-2);
+  border-radius: 11px;
+  background: var(--ink-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.dockBtn b {
+  color: var(--text-3);
+  font-weight: 500;
+}
+
+.dockNav {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.dockArrow {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--line-2);
+  border-radius: 11px;
+  background: var(--ink-2);
+  color: var(--text);
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.dockNow {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-3);
+}
+
+.toneOk {
+  background: var(--amber);
+}
+
+.toneBad {
+  background: var(--bad);
+}
+
+.toneWait {
+  background: var(--h-hermes);
+}
+
+/* A phone */
+
+@media (max-width: 719px) {
+  .seg,
+  .check,
+  .keysTool {
+    display: none;
+  }
+
+  .table {
+    width: 100%;
+    table-layout: fixed;
+  }
+
+  .code {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    padding-left: 1.5em;
+    text-indent: -1.5em;
+  }
+
+  .lnCol {
+    width: 38px;
+  }
+
+  .ln {
+    padding: 0 5px;
+    font-size: 10.5px;
+  }
+
+  .split .table col:nth-child(2n + 1) {
+    width: 32px;
+  }
+
+  .fileHead {
+    gap: 4px 8px;
+  }
+
+  .path {
+    flex: 1 1 calc(100% - 90px);
+    font-size: 12.5px;
+  }
+
+  .counts {
+    margin-left: 34px;
+  }
+
+  .viewed {
+    margin-left: auto;
+  }
+}
+
+@media (max-width: 999px) {
+  .keysTool {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .meter i {
+    transition: none;
+  }
+}

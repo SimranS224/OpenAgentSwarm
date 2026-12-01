@@ -30,6 +30,18 @@ const config: NextConfig = {
         missing: [{ type: "host", value: "openagentswarms.com" }],
         headers: [{ key: "X-Robots-Tag", value: "noindex" }],
       },
+      // The public Index API the site passes through: Vercel's CDN keeps each answer five seconds and serves it while
+      // it fetches the next, so what browsers read from it (a sandboxed embed's refresh, a replay's timeline) costs the
+      // index one read per address every five seconds however many ask. A rule can't tell an answer named by a commit
+      // from the 404 the index gives a commit no accepted change holds yet, which the CDN keeps too, so those get no
+      // longer here; browsers keep them the hour the index says. A swarm's event stream is passed through as it comes.
+      {
+        source: "/v1/:path((?!swarms/[^/]+/stream$).*)",
+        headers: [
+          { key: "x-vercel-enable-rewrite-caching", value: "1" },
+          { key: "Vercel-CDN-Cache-Control", value: "max-age=5, stale-while-revalidate=30" },
+        ],
+      },
     ];
   },
 };

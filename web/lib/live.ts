@@ -1,4 +1,4 @@
-/** A swarm as its pages hold it between reads of the index, and how each streamed event changes it. */
+/** A swarm as its pages hold it between reads of the index, and how each event the live feed brings changes it. */
 
 import type { Event } from "./types";
 
@@ -21,8 +21,15 @@ export type LiveMember = { id: string; harness?: string; model?: string; voter?:
 /** An event as a page received it: `received` is when, and a time the index hasn't given it yet (its tick is still to come) is that. */
 export type LiveEvent = Event & { received: number };
 
-/** The first event of a stream: the entries the index has read of the log, the newest event, and how many missed ones follow. */
-export type Hello = { size: number; latest: number; replay: number; gap?: boolean };
+/** How many of a swarm's newest events each answer of /api/live holds. */
+export const LIVE_WINDOW = 30;
+
+/**
+ * /api/live's answer, the same for every viewer: a swarm's newest events, newest first, at most `window` of them, or
+ * every swarm's without ?swarm=. A page keeps those it hasn't seen; a full answer whose oldest event is still newer than
+ * the page's newest means it missed some. `error` says the index isn't answering.
+ */
+export type LiveSnapshot = { events: Event[]; window: number; error?: string };
 
 export type World = { tasks: Map<string, LiveTask>; members: Map<string, LiveMember> };
 

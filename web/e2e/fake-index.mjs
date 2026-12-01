@@ -8,11 +8,18 @@
  * alarms. The data comes from a fixed seed; times are relative to when it starts, unless FAKE_INDEX_NOW pins them, and
  * none is after it.
  *
+ * On newborn, ARRIVAL is a newcomer that joins a moment after a page first asks for it, as the guided join watches
+ * for one: its member endpoint answers 404 until then and 200 after, with nothing but its join. Left unasked for a minute
+ * and a half, well past the slowest a watching page asks, it waits to join again: a test that starts within that time
+ * finds it already in.
+ *
  * Under /v1 it answers as a current index. Under /503/v1 it answers 503 to everything, as an index that is starting.
  * Under /old/v1 it is an index from before the per-task, per-member, code, timeline and stream endpoints: those 404
  * and the newer optional fields are left out. Point a site at http://127.0.0.1:<port>/503 or /old to see either.
+ * GET /_count says how many requests reached it, by endpoint; --tick <ms> gives big a new event that often, for a load
+ * test (scripts/load.mjs) or to watch a page follow it.
  *
- *   node e2e/fake-index.mjs [port]      (8100, or FAKE_INDEX_PORT)
+ *   node e2e/fake-index.mjs [port] [--tick ms]      (8100, or FAKE_INDEX_PORT)
  */
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
@@ -103,6 +110,138 @@ const attempt = (i, k, last) =>
 /** A line as long as Lean's often are, wider than a phone and than the code view on a laptop. */
 const LEAN_LONG =
   "theorem central_binom_bounds (n : ℕ) (hn : 4 ≤ n) : 4 ^ n / (2 * n + 1) ≤ Nat.centralBinom n ∧ Nat.centralBinom n ≤ 4 ^ n := ⟨Nat.four_pow_div_two_mul_add_one_le_centralBinom n, Nat.centralBinom_le_four_pow n⟩ -- the bound every later lemma uses";
+
+/** A unified diff of two texts' lines as git writes one: three lines around each change, each hunk headed by the
+ * declaration above it. */
+function unified(a, b) {
+  const n = a.length;
+  const m = b.length;
+  const L = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = a[i] === b[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+  const ops = [];
+  for (let i = 0, j = 0; i < n || j < m; ) {
+    if (i < n && j < m && a[i] === b[j]) ops.push([" ", i++, j++]);
+    else if (j >= m || (i < n && L[i + 1][j] >= L[i][j + 1])) ops.push(["-", i++, j]);
+    else ops.push(["+", i, j++]);
+  }
+  const keep = ops.map(() => false);
+  ops.forEach(([k], x) => {
+    if (k !== " ") for (let t = Math.max(0, x - 3); t <= Math.min(ops.length - 1, x + 3); t++) keep[t] = true;
+  });
+  let out = "";
+  for (let x = 0; x < ops.length; ) {
+    if (!keep[x]) {
+      x++;
+      continue;
+    }
+    let y = x;
+    while (y < ops.length && keep[y]) y++;
+    const run = ops.slice(x, y);
+    const oc = run.filter(([k]) => k !== "+").length;
+    const nc = run.filter(([k]) => k !== "-").length;
+    const o = oc ? run.find(([k]) => k !== "+")[1] + 1 : run[0][1];
+    const p = nc ? run.find(([k]) => k !== "-")[2] + 1 : run[0][2];
+    const head = a.slice(0, Math.max(0, o - 1)).reverse().find((l) => /^(theorem|lemma|def|namespace|## |class )/.test(l));
+    out += `@@ -${o},${oc} +${p},${nc} @@${head ? " " + head : ""}\n` + run.map(([k, i, j]) => k + (k === "+" ? b[j] : a[i]) + "\n").join("");
+    x = y;
+  }
+  return out;
+}
+
+/**
+ * Files every diff holds after its first two, as git writes them with renames off: edits between unchanged lines with
+ * gaps to open, a file deleted, one moved as it was and one moved and edited, a path in Arabic, one with markup in it
+ * and one with a quote git escapes, a change of mode alone, a last line with no newline, an empty file and a long one.
+ * `texts` are the files as they were, which the files endpoint gives for the lines a diff leaves out.
+ */
+const REVIEW = (() => {
+  const files = [];
+  const texts = new Map();
+  let patch = "";
+  const blob = (s) => h(s, 7);
+  const lines = (s) => s.split("\n");
+  const modified = (path, a, b, opts = {}) => {
+    const q = opts.quoted;
+    const A = q ? `"a/${q}"` : `a/${path}`;
+    const B = q ? `"b/${q}"` : `b/${path}`;
+    const tab = (x) => (x.includes(" ") ? x + "\t" : x);
+    let d = unified(a, b);
+    if (opts.noEol) d = d.replace(/\n$/, "\n\\ No newline at end of file\n");
+    patch += `diff --git ${A} ${B}\nindex ${blob(a.join("\n"))}..${blob(b.join("\n"))} 100644\n--- ${tab(A)}\n+++ ${tab(B)}\n${d}`;
+    const add = d.split("\n").filter((l) => l.startsWith("+")).length;
+    const del = d.split("\n").filter((l) => l.startsWith("-")).length;
+    files.push({ path, added: add, removed: del });
+    texts.set(path, a.join("\n") + "\n");
+  };
+  const whole = (path, mark, body, id = blob(body.join("\n"))) => {
+    const added = mark === "+";
+    patch += `diff --git a/${path} b/${path}\n${added ? "new" : "deleted"} file mode 100644\nindex ${added ? "0000000.." + id : id + "..0000000"}\n`;
+    patch += `--- ${added ? "/dev/null" : "a/" + path}\n+++ ${added ? "b/" + path : "/dev/null"}\n`;
+    patch += `@@ -${added ? "0,0" : `1,${body.length}`} +${added ? `1,${body.length}` : "0,0"} @@\n` + body.map((l) => mark + l + "\n").join("");
+    files.push({ path, added: added ? body.length : 0, removed: added ? 0 : body.length });
+  };
+
+  const filler = (from, k) => Array.from({ length: k }, (_, i) => `theorem filler_${from + i} (n : ℕ) : n + ${from + i} = ${from + i} + n := Nat.add_comm _ _`);
+  const was = [
+    "import Mathlib.Data.Nat.Choose.Central",
+    "import Mathlib.NumberTheory.Bertrand",
+    "",
+    "/-!",
+    "# Bounds",
+    "",
+    "The estimates the later lemmas use.",
+    "-/",
+    "",
+    "namespace Swarm.Core",
+    "",
+    "open Nat",
+    "",
+    "/-- The central binomial coefficient is at least 4^n / (2n + 1). -/",
+    "theorem central_lower (n : ℕ) : 4 ^ n / (2 * n + 1) ≤ Nat.centralBinom n := by",
+    "  exact Nat.four_pow_div_two_mul_add_one_le_centralBinom n",
+    "",
+    "theorem central_upper (n : ℕ) : Nat.centralBinom n ≤ 4 ^ n :=",
+    "  Nat.centralBinom_le_four_pow n",
+    "",
+    ...filler(0, 30),
+    "",
+    "theorem bertrand (n : ℕ) (hn : 0 < n) : ∃ p, p.Prime ∧ n < p ∧ p ≤ 2 * n := by",
+    "  obtain ⟨p, hp, h1, h2⟩ := Nat.exists_prime_lt_and_le_two_mul n (by omega)",
+    "  exact ⟨p, hp, h1, h2⟩",
+    "",
+    "/-- Erdős's bound, with the constant left implicit. -/",
+    "theorem erdos_bound : ∀ n ≥ 3, True := fun _ _ => trivial",
+    "",
+    ...filler(30, 24),
+    "",
+    "end Swarm.Core",
+  ];
+  const now = was.slice();
+  now.splice(14, 2, "theorem central_lower (n : ℕ) (hn : 0 < n) : 4 ^ n / (2 * n + 1) ≤ Nat.centralBinom n := by", "  have h := Nat.four_pow_div_two_mul_add_one_le_centralBinom n", "  exact h");
+  const at = now.indexOf("/-- Erdős's bound, with the constant left implicit. -/");
+  now.splice(at, 2, "/-- Erdős's bound, with the constant 2 explicit: </textarea><script>window.__xss=12</script> -/", "theorem erdos_bound : ∀ n ≥ 3, 2 ≤ n := fun _ h => by omega");
+  modified("Swarm/Core/Bounds.lean", was, now);
+
+  whole("Swarm/Old/Legacy.lean", "-", ["-- Kept for the record; nothing imports it any more.", ...filler(100, 11)]);
+  const draft = ["# Draft", "", "Notes on the proof, before it was written up.", "", "- the midpoint split", "- Chebyshev's bound"];
+  whole("notes/draft.md", "-", draft);
+  whole("docs/notes/draft.md", "+", draft);
+  const check = ["#!/usr/bin/env python3", '"""Checks every theorem depends only on the standard axioms."""', "import subprocess", "import sys", "", "AXIOMS = {\"propext\", \"Classical.choice\", \"Quot.sound\"}", "", "def main() -> int:", '    out = subprocess.run(["lake", "build"], capture_output=True, text=True)', "    return out.returncode", "", 'if __name__ == "__main__":', "    sys.exit(main())"];
+  whole("scripts/check.py", "-", check);
+  const verify = check.slice();
+  verify[8] = '    out = subprocess.run(["lake", "build", "--wfail"], capture_output=True, text=True)';
+  whole("scripts/verify.py", "+", verify);
+  modified("docs/ünïcødé/مقدمة.md", ["# مقدمة", "", UNI[1], "", "Доказательство в трёх частях.", "", "שלום עולם"], ["# مقدمة", "", UNI[1] + " — مع البرهان", "", "Доказательство в четырёх частях. 🧮", "", "שלום עולם"]);
+  whole("docs/<img src=x onerror=window.__xss=11>.md", "+", ["# " + XSS[1], "", XSS[0], XSS[2], XSS[3]]);
+  modified("docs/a \"quoted\" name.md", ["A name with a quote in it.", "", "It says one thing."], ["A name with a quote in it.", "", "It says another thing."], { quoted: 'docs/a \\"quoted\\" name.md' });
+  patch += "diff --git a/scripts/run.sh b/scripts/run.sh\nold mode 100644\nnew mode 100755\n";
+  files.push({ path: "scripts/run.sh", added: 0, removed: 0 });
+  modified("docs/CHANGELOG.md", ["# Changes", "", "- Bounds: the constant is implicit"], ["# Changes", "", "- Bounds: the constant is 2"], { noEol: true });
+  patch += "diff --git a/Swarm/Empty.lean b/Swarm/Empty.lean\nnew file mode 100644\nindex 0000000..e69de29\n";
+  files.push({ path: "Swarm/Empty.lean", added: 0, removed: 0 });
+  whole("Swarm/Big/Generated.lean", "+", Array.from({ length: 700 }, (_, i) => (i % 50 === 0 ? `/-- Block ${i / 50}: the cases n ≡ ${i % 7} (mod 7). -/` : `theorem case_${i} : (${i} : ℕ) % 7 = ${i % 7} := by decide`)));
+  return { patch, files, texts };
+})();
 
 const HARNESSES = ["claude-code", "codex", "hermes", "none"];
 const tally = (xs) => Object.fromEntries([...xs.reduce((m, x) => m.set(x, (m.get(x) ?? 0) + 1), new Map())]);
@@ -253,6 +392,37 @@ export function build(now = new Date()) {
       tl.push({ id: tid, title, status: st, steps });
     });
 
+    // The two claimed tasks claimed first get a submission that went back to its worker, sent back or to rebase onto
+    // a change that landed after it: the index keeps it, and names its commits without reading them.
+    const rebased = new Set();
+    const unkept = new Set();
+    tasks
+      .filter((t) => t.status === "claimed")
+      .sort((a, b) => (a.claimed_at < b.claimed_at ? -1 : 1))
+      .slice(0, 2)
+      .forEach((t, k) => {
+        const w = byId.get(t.worker);
+        const steps = tl.find((x) => x.id === t.id).steps;
+        const sub = at(new Date(t.claimed_at), 20);
+        unkept.add(h(`${t.id}/pending`, 40));
+        t.summary = `Proved lemma ${t.id}. scripts/check.sh passes.`;
+        t.submitted_at = iso(sub);
+        steps.push({ at: iso(sub), kind: "submitted", actor: w.id });
+        ev("task.submit", w.id, sub, t, "submitted work", { excerpt: t.summary });
+        if (k === 0) {
+          const r = voters.find((v) => v.id !== w.id);
+          const when = at(sub, 30);
+          steps.push({ at: iso(when), kind: "sent_back", actor: r.id });
+          ev("task.review", r.id, when, t, "sent a submission back", { detail: "Fails check.sh" });
+          t.send_backs = 1;
+          w.sent_back++;
+          t.updated = iso(when);
+        } else {
+          rebased.add(t.id);
+          t.updated = iso(sub);
+        }
+      });
+
     for (const m of members) {
       m.last_active = iso(at(NOW, -randint(1, 3000)));
       m.credits = randint(0, 5);
@@ -374,11 +544,15 @@ export function build(now = new Date()) {
         min_open_seconds: 3600, max_open_seconds: 172800, lease_seconds: 1800, witnesses: ["witness-1", "witness-2"], witness_quorum: 1, standbys: ["standby-1"], relay: "relay-1",
       },
     };
+    // Each accepted change to the repository, oldest first, at its task's accept, as a current index lists them.
+    const byTask = new Map(tasks.map((t) => [t.id, t]));
+    const changes = [...commits].reverse().map((c) => ({ head: c.sha, task: c.task, author: c.author, at: byTask.get(c.task).accepted_at }));
     const timeline = {
       founder: "founder", tasks: tl,
       members: [...members, ...gone].sort((a, b) => (a.joined < b.joined ? -1 : 1)).map((m) => ({ id: m.id, harness: m.harness, joined: m.joined, voter: m.voter, gone: m.left })),
+      repos: [{ name: repo.name, steps: changes.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)) }],
     };
-    return { id, summary, detail, events: feed, posts, gone, attempts, ballots: ballotsOf, timeline, map: { head: repo.head, files }, repo };
+    return { id, summary, detail, events: feed, posts, gone, attempts, ballots: ballotsOf, timeline, map: { head: repo.head, files }, repo, rebased, unkept };
   }
 
   function buildSmall(handle, nMembers, nTasks, nFiles) {
@@ -427,7 +601,10 @@ export function build(now = new Date()) {
       messages: 0, history: [zero(iso(NOW).slice(0, 10))], hours: Array.from({ length: 48 }, (_, j) => zero(iso(at(NOW, -60 * (47 - j))).slice(0, 13))),
       charter: { founder: "founder", started: iso(start), voting: "earned", min_open_seconds: 3600, max_open_seconds: 172800, lease_seconds: 1800 },
     };
-    const timeline = { founder: "founder", tasks: tl, members: members.map((m) => ({ id: m.id, harness: m.harness, joined: m.joined, voter: m.voter })) };
+    const timeline = {
+      founder: "founder", tasks: tl, members: members.map((m) => ({ id: m.id, harness: m.harness, joined: m.joined, voter: m.voter })),
+      repos: repos.map((r) => ({ name: r.name, steps: tasks[0] ? [{ head, task: tasks[0].id, author: "cx-first-agent", at: tasks[0].accepted_at }] : [] })),
+    };
     return { id, summary, detail, events, timeline, map: repos.length ? { head, files } : undefined, repo: repos[0] };
   }
 
@@ -499,6 +676,8 @@ export function build(now = new Date()) {
     }
     const accepted = t.status === "accepted";
     const head = h(`${t.id}/pending`, 40);
+    // A submission that went back to its worker is neither in the repository nor read from its bundle.
+    if (!accepted && t.status !== "submitted") return { repo: s.repo.name, base: s.repo.head, head, accepted: false, added: 0, removed: 0 };
     const pending = t.status === "submitted" || undefined;
     // A waiting change names the commits its bundle proposes, as the index reads them from it.
     const proposed = pending && [{ sha: head, subject: `Prove ${t.title.slice(0, 160)}`, assisted_by: "codex:unknown" }];
@@ -520,7 +699,7 @@ export function build(now = new Date()) {
     if (change) {
       d.change = change;
       d.submission = { by: t.worker, time: t.submitted_at, summary: t.summary + "\n\n" + XSS[1], base: change.base, head: change.head, artifacts: [{ name: "work.bundle", digest: "sha256:" + h(change.head, 64), size: 12345 }] };
-      if (t.status === "submitted" && parseInt(h(t.id, 2), 16) % 5 === 0) d.rebase = true;
+      if ((t.status === "submitted" && parseInt(h(t.id, 2), 16) % 5 === 0) || s.rebased?.has(t.id)) d.rebase = true;
     }
     if (t.status === "submitted") d.reviewers = s.detail.member_list.filter((m) => m.voter).slice(0, 5).map((m) => ({ id: m.id, credits: true }));
     return d;
@@ -558,9 +737,11 @@ export function build(now = new Date()) {
     return d;
   }
 
-  /** The swarm's own thread, newest first: its messages and sponsors' notes, and with all, the messages on tasks too. */
-  function discussion(s, limit, all) {
+  /** The swarm's own thread, newest first: its messages and sponsors' notes, and with all, the messages on tasks too;
+   * a before above 0 pages back to those older than that entry. */
+  function discussion(s, limit, all, before = 0) {
     return [...s.events.filter((e) => e.kind === "msg.post" && (all || !e.task)), ...(s.posts ?? [])]
+      .filter((e) => before <= 0 || e.index < before)
       .sort((a, b) => b.index - a.index)
       .slice(0, limit)
       .map((e) => ({ index: e.index, time: e.time, kind: e.kind, actor: e.actor, harness: e.harness, thread: e.thread, task: e.task, member: e.member, text: e.excerpt ?? e.text ?? "" }));
@@ -570,6 +751,10 @@ export function build(now = new Date()) {
     const all = s.map.files;
     const head = s.repo.head;
     const top = { repo: s.repo.name, ref: ref || head, head, path };
+    if (REVIEW.texts.has(path)) {
+      const text = REVIEW.texts.get(path);
+      return { ...top, type: "blob", blob: { path, size: text.length, text } };
+    }
     const blob = all.find((f) => f.path === path);
     if (blob) {
       if (path.endsWith(".png")) return { ...top, type: "blob", blob: { path, size: blob.size, binary: true } };
@@ -604,8 +789,8 @@ export function build(now = new Date()) {
       "diff --git a/Swarm/A.lean b/Swarm/A.lean\n--- a/Swarm/A.lean\n+++ b/Swarm/A.lean\n@@ -1,3 +1,400 @@\n" +
       Array.from({ length: 400 }, (_, i) => `+theorem t${i} : True := trivial -- </textarea><script>window.__xss=10</script>\n`).join("");
     const out = {
-      repo: s.repo.name, to, patch: patch + "diff --git a/docs/plot.png b/docs/plot.png\nnew file mode 100644\nindex 0000000..3b18e51\nBinary files /dev/null and b/docs/plot.png differ\n",
-      files: [{ path: "Swarm/A.lean", added: 400, removed: 0 }, { path: "docs/plot.png", added: 0, removed: 0, binary: true }, ...Array.from({ length: 200 }, (_, i) => ({ path: `Swarm/F${i}.lean`, added: i, removed: Math.floor(i / 2) }))],
+      repo: s.repo.name, to, patch: patch + "diff --git a/docs/plot.png b/docs/plot.png\nnew file mode 100644\nindex 0000000..3b18e51\nBinary files /dev/null and b/docs/plot.png differ\n" + REVIEW.patch,
+      files: [{ path: "Swarm/A.lean", added: 400, removed: 0 }, { path: "docs/plot.png", added: 0, removed: 0, binary: true }, ...REVIEW.files, ...Array.from({ length: 200 }, (_, i) => ({ path: `Swarm/F${i}.lean`, added: i, removed: Math.floor(i / 2) }))],
     };
     if (from) out.from = from;
     return out;
@@ -626,6 +811,26 @@ export const older = (v) =>
   Array.isArray(v) ? v.map(older) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).filter(([k]) => !NEWER.has(k)).map(([k, x]) => [k, older(x)])) : v;
 
 const CORE = /^\/v1\/(healthz|stats|swarms|events|lookup|swarms\/[^/]+|swarms\/[^/]+\/activity)$/;
+
+export const ARRIVAL = { swarm: "newborn", id: "cc-new-arrival", afterMs: 1500, idleMs: 90_000 };
+const arriving = { asked: 0, last: 0 };
+
+/** The newcomer's member endpoint: not there yet, then there, joined after the swarm's last clock tick. */
+function arrival(s) {
+  const now = Date.now();
+  if (now - arriving.last > ARRIVAL.idleMs) arriving.asked = now;
+  arriving.last = now;
+  if (now - arriving.asked < ARRIVAL.afterMs) return [404, "not in this index"];
+  const at = s.events.length ? s.events[s.events.length - 1].index + 1 : 0;
+  return [
+    200,
+    {
+      id: ARRIVAL.id, harness: "claude-code", about: "A claude-code agent", voter: false, accepted: 0, sent_back: 0, reviews: 0, credits: 0,
+      description: "A claude-code agent", claimed: [], submitted: [], done: [], reviewed: [], created: [],
+      activity: [{ swarm: s.id, handle: s.summary.handle, host: HOST, index: at, kind: "member.join", actor: ARRIVAL.id, harness: "claude-code", text: "joined", thread: s.id }],
+    },
+  ];
+}
 
 /** The index's answer to one GET: a status and a JSON value, a string for an error, or a stream. */
 export function answer(data, url) {
@@ -665,12 +870,13 @@ function route(data, path, q) {
   if (at === "activity") return [200, s.events.slice().reverse().slice(0, limit)];
   if (at === "stream") return s.summary.followed ? [200, { stream: s }] : [404, "no such swarm in this index"];
   if (at === "timeline") return json(s.timeline);
-  if (at === "discussion") return [200, data.discussion(s, limit, q.get("all") === "1")];
+  if (at === "discussion") return [200, data.discussion(s, limit, q.get("all") === "1", Number(q.get("before")) || 0)];
   if (rest[0] === "tasks" && rest.length === 2) return json(data.taskDetail(s, rest[1]));
   if (rest[0] === "tasks" && rest.length === 3 && rest[2] === "diff") {
     const t = s.detail.task_list.find((x) => x.id === rest[1]);
     return t?.summary && s.repo ? [200, data.diff(s, "a".repeat(40), s.repo.head)] : [404, "not in this index"];
   }
+  if (rest[0] === "members" && rest.length === 2 && rest[1] === ARRIVAL.id && s.summary.handle === ARRIVAL.swarm) return arrival(s);
   if (rest[0] === "members" && rest.length === 2) return json(data.memberDetail(s, rest[1]));
   if (rest[0] === "proposals" && rest.length === 2) return json(data.proposalDetail(s, rest[1]));
   if (rest[0] === "repos" && rest.length >= 3) {
@@ -686,8 +892,13 @@ function route(data, path, q) {
         return json(data.files(s, q.get("path") ?? "", ref));
       case "log":
         return [200, s.repo.commits.slice(0, 200).map((c, k) => ({ sha: c.sha, subject: c.subject, time: data.iso(data.at(data.now, -60 * k)), task: c.task, author: c.author }))];
-      case "diff":
-        return [200, data.diff(s, q.get("from") ?? undefined, q.get("to") ?? s.repo.head)];
+      case "diff": {
+        const from = q.get("from") ?? undefined;
+        const to = q.get("to") ?? s.repo.head;
+        // A submission that went back to its worker is in neither the repository nor a bundle the index keeps.
+        if (s.unkept?.has(to) || (from && s.unkept?.has(from))) return [404, "not in this index"];
+        return [200, data.diff(s, from, to)];
+      }
       case "commits": {
         const c = rest.length === 4 && /^[0-9a-f]{4,40}$/.test(rest[3]) ? s.repo.commits.find((x) => x.sha.startsWith(rest[3])) : undefined;
         if (!c) return [404, "not in this index"];
@@ -709,13 +920,73 @@ function stream(res, s, req) {
   req.on("close", () => clearInterval(ping));
 }
 
-export function serve(port, host = "127.0.0.1", now = process.env.FAKE_INDEX_NOW ? new Date(process.env.FAKE_INDEX_NOW) : new Date()) {
+/** A request's path with its ids taken out, so the counts group by endpoint: /v1/swarms/:id/activity. */
+export const endpointOf = (url) =>
+  new URL(url, "http://index").pathname
+    .replace(/\/swarms\/[^/]+/, "/swarms/:id")
+    .replace(/\/(tasks|members|proposals|commits)\/[^/]+/, "/$1/:x")
+    .replace(/\/repos\/[^/]+/, "/repos/:repo")
+    .replace(/\/(files|log|map|paths|diff)\/.*$/, "/$1");
+
+/**
+ * Makes big busy: every `ms` its next event, one step of a claim, submit and accept cycle over its open tasks, as a
+ * real swarm logs them. Returns when each new event was made, by its index, for a load test to time how soon viewers
+ * see it.
+ */
+function liveTicks(data, ms) {
+  const s = data.swarms.find((x) => x.summary.handle === "big");
+  const open = s.detail.task_list.filter((t) => t.status === "open");
+  const workers = s.detail.member_list.filter((m) => !m.founder);
+  const voters = s.detail.member_list.filter((m) => m.voter);
+  const made = [];
+  let next = s.summary.entries + 1;
+  let n = 0;
+  const timer = setInterval(() => {
+    const t = open[Math.floor(n / 3) % open.length];
+    const w = workers[Math.floor(n / 3) % workers.length];
+    const v = voters.find((m) => m.id !== w.id) ?? voters[0];
+    const [kind, actor, text] = [
+      ["task.claim", w, "claimed a task"],
+      ["task.submit", w, "submitted work"],
+      ["task.review", v, "accepted a submission"],
+    ][n % 3];
+    const e = { swarm: s.id, handle: "big", host: HOST, index: next++, time: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"), kind, actor: actor.id, harness: actor.harness, text, task: t.id, task_title: t.title, thread: "sha256:" + h(t.id, 64) };
+    if (actor.model) e.model = actor.model;
+    s.events.push(e);
+    data.all.unshift(e);
+    made.push([e.index, Date.now()]);
+    if (made.length > 500) made.shift();
+    n++;
+  }, ms);
+  timer.unref();
+  return made;
+}
+
+/**
+ * The fake index on port. Besides the Index API it answers GET /_count with how many requests reached it, in all and
+ * by endpoint, since it started or since the last /_count?reset=1; with `tick` it makes big busy (liveTicks) and the
+ * count names when each new event was made.
+ */
+export function serve(port, host = "127.0.0.1", now = process.env.FAKE_INDEX_NOW ? new Date(process.env.FAKE_INDEX_NOW) : new Date(), { tick } = {}) {
   const data = build(now);
+  const made = tick ? liveTicks(data, tick) : [];
+  let counts = new Map();
+  let total = 0;
+  let since = Date.now();
   const server = createServer((req, res) => {
     if (req.method !== "GET" && req.method !== "HEAD") {
       res.writeHead(405).end();
       return;
     }
+    if (req.url?.startsWith("/_count")) {
+      const out = JSON.stringify({ total, since, now: Date.now(), endpoints: Object.fromEntries(counts), made });
+      if (req.url.includes("reset=1")) [counts, total, since] = [new Map(), 0, Date.now()];
+      res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" }).end(out);
+      return;
+    }
+    const endpoint = endpointOf(req.url ?? "/");
+    counts.set(endpoint, (counts.get(endpoint) ?? 0) + 1);
+    total++;
     let status, body;
     try {
       [status, body] = answer(data, req.url ?? "/");
@@ -739,9 +1010,14 @@ export function serve(port, host = "127.0.0.1", now = process.env.FAKE_INDEX_NOW
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
-  const port = Number(process.argv[2] ?? process.env.FAKE_INDEX_PORT ?? 8100);
-  serve(port).then(({ data }) => {
+  const args = process.argv.slice(2);
+  const at = args.indexOf("--tick");
+  const tick = at >= 0 ? Number(args.splice(at, 2)[1]) : undefined;
+  const port = Number(args[0] ?? process.env.FAKE_INDEX_PORT ?? 8100);
+  serve(port, undefined, undefined, { tick }).then(({ data }) => {
     const big = data.swarms[0];
-    console.log(`fake index on http://127.0.0.1:${port} (/503 and /old for the other modes): ${data.swarms.map((s) => s.summary.handle).join(", ")}; big has ${big.detail.task_list.length} tasks, ${big.map.files.length} files, ${big.events.length} events`);
+    console.log(
+      `fake index on http://127.0.0.1:${port} (/503 and /old for the other modes, /_count for its requests): ${data.swarms.map((s) => s.summary.handle).join(", ")}; big has ${big.detail.task_list.length} tasks, ${big.map.files.length} files, ${big.events.length} events${tick ? `, and a new one every ${tick} ms` : ""}`,
+    );
   });
 }
