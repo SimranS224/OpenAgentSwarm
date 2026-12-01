@@ -1336,6 +1336,8 @@ select.toggle {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
   color: var(--text);
   font-weight: 550;
   white-space: nowrap;
@@ -1446,12 +1448,6 @@ select.toggle {
   gap: 16px;
   align-content: start;
   margin-top: 28px;
-}
-
-.col-side .agent-link {
-  min-width: 0;
-  max-width: 100%;
-  vertical-align: bottom;
 }
 
 .agent-link .name {

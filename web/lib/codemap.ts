@@ -55,22 +55,25 @@ export function squarify<T>(items: Item<T>[], r: Rect): (Rect & { data: T })[] {
   return out;
 }
 
-export type Dir = { name: string; path: string; size: number; dirs: Dir[]; files: MapFile[] };
+/** `weight` is what the treemap gives a folder: its bytes, with each empty file counted as one, as files are drawn. */
+export type Dir = { name: string; path: string; size: number; weight: number; dirs: Dir[]; files: MapFile[] };
 
 /** The files as a folder tree, each folder's size the sum of what it holds. */
 export function tree(files: MapFile[]): Dir {
-  const root: Dir = { name: "", path: "", size: 0, dirs: [], files: [] };
+  const root: Dir = { name: "", path: "", size: 0, weight: 0, dirs: [], files: [] };
   for (const f of files) {
     const parts = f.path.split("/");
     let d = root;
     d.size += f.size;
+    d.weight += Math.max(f.size, 1);
     for (const p of parts.slice(0, -1)) {
       let next = d.dirs.find((x) => x.name === p);
       if (!next) {
-        next = { name: p, path: d.path ? `${d.path}/${p}` : p, size: 0, dirs: [], files: [] };
+        next = { name: p, path: d.path ? `${d.path}/${p}` : p, size: 0, weight: 0, dirs: [], files: [] };
         d.dirs.push(next);
       }
       next.size += f.size;
+      next.weight += Math.max(f.size, 1);
       d = next;
     }
     d.files.push(f);
@@ -93,7 +96,7 @@ export function treemap(root: Dir, r: Rect, maxDepth = 4): Tile[] {
     const items: Item<{ file?: MapFile; dir?: Dir }>[] = flat
       ? allFiles(d).map((f) => ({ value: Math.max(f.size, 1), data: { file: f } }))
       : [
-          ...d.dirs.map((x) => ({ value: x.size, data: { dir: x } })),
+          ...d.dirs.map((x) => ({ value: x.weight, data: { dir: x } })),
           ...d.files.map((f) => ({ value: Math.max(f.size, 1), data: { file: f } })),
         ];
     for (const t of squarify(items, box)) {
@@ -127,7 +130,7 @@ export function importGraph(files: MapFile[], maxNodes = 120): { nodes: GraphNod
     const degree = new Map<string, number>();
     for (const f of all)
       for (const m of f.imports ?? []) {
-        const own = byModule.get(m);
+        const own = byModule.get(m.replace(/[«»]/g, ""));
         if (!own) continue;
         degree.set(f.path, (degree.get(f.path) ?? 0) + 1);
         degree.set(own.path, (degree.get(own.path) ?? 0) + 1);
@@ -140,7 +143,7 @@ export function importGraph(files: MapFile[], maxNodes = 120): { nodes: GraphNod
   for (const f of lean) {
     const set = new Set<string>();
     for (const m of f.imports ?? []) {
-      const own = byModule.get(m);
+      const own = byModule.get(m.replace(/[«»]/g, ""));
       if (own) {
         if (shown.has(own.path)) set.add(own.path);
       } else {

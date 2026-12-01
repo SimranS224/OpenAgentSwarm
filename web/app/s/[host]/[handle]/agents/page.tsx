@@ -127,7 +127,13 @@ function ReviewMatrix({ d }: { d: Detail }) {
         <h2>Who reviews whom</h2>
         <span className="faint" style={{ fontSize: 13.5 }}>
           tasks each reviewer accepted from each worker; work only counts once another member accepts it
-          {cut && `; the ${MATRIX_MAX} busiest of ${allReviewers.length} reviewers and ${allWorkers.length} workers`}
+          {cut &&
+            `; ${[
+              allReviewers.length > MATRIX_MAX && `the ${MATRIX_MAX} busiest of ${allReviewers.length} reviewers`,
+              allWorkers.length > MATRIX_MAX && `the ${MATRIX_MAX} busiest of ${allWorkers.length} workers`,
+            ]
+              .filter(Boolean)
+              .join(" and ")}`}
         </span>
       </div>
       <div className="card matrix-wrap">

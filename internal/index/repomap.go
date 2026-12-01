@@ -76,7 +76,6 @@ func (x *Index) Map(ctx context.Context, id, repo string) (RepoMap, error) {
 	// Credit each file to the accepted change that last touched it. On the first-parent line, newest first, the
 	// commits after a step's head and before the next one belong to that step.
 	st := x.state(id)
-	type credit struct{ task, author string }
 	byHead := map[string]credit{}
 	if st != nil {
 		if rr := st.Repos[repo]; rr != nil {
@@ -89,50 +88,78 @@ func (x *Index) Map(ctx context.Context, id, repo string) (RepoMap, error) {
 			}
 		}
 	}
-	logRaw, _, err := c.git(ctx, r.mirror, maxMapLog, "log", "--first-parent", "-n", strconv.Itoa(MaxMapCommits),
+	// -z keeps names raw: without it git quotes a path holding a quote, backslash or control character.
+	logRaw, _, err := c.git(ctx, r.mirror, maxMapLog, "log", "-z", "--first-parent", "-n", strconv.Itoa(MaxMapCommits),
 		"--format=%x01%H", "--name-only", sha)
 	if err != nil {
 		return RepoMap{}, err
 	}
-	var cur credit
-	left := len(out.Files)
-	for _, line := range strings.Split(string(logRaw), "\n") {
-		if left == 0 {
-			break
-		}
-		if strings.HasPrefix(line, "\x01") {
-			if cr, ok := byHead[strings.TrimSpace(line[1:])]; ok {
-				cur = cr
-			}
-			continue
-		}
-		if i, ok := at[line]; ok && out.Files[i].Task == "" && cur.task != "" {
-			out.Files[i].Task, out.Files[i].Author = cur.task, cur.author
-			left--
+	for path, cr := range credits(logRaw, byHead) {
+		if i, ok := at[path]; ok {
+			out.Files[i].Task, out.Files[i].Author = cr.task, cr.author
 		}
 	}
 
 	// The modules each Lean file imports, from its import lines.
 	// git grep answers 1 when no line matches, which leaves the map without imports.
-	imports, _, gerr := c.git(ctx, r.mirror, maxMapImports, "grep", "-I", "--no-color", "-E", "-e",
-		`^import[[:space:]]+[A-Za-z0-9_.']+`, sha)
+	imports, _, gerr := c.git(ctx, r.mirror, maxMapImports, "grep", "-z", "-I", "--no-color", "-E", "-e",
+		`^import[[:space:]]+[A-Za-z0-9_.'«]+`, sha)
 	if gerr == nil || len(imports) > 0 {
-		prefix := []byte(sha + ":")
-		for _, line := range bytes.Split(imports, []byte("\n")) {
-			line = bytes.TrimPrefix(line, prefix)
-			path, rest, ok := strings.Cut(string(line), ":import")
-			if !ok || !strings.HasSuffix(path, ".lean") {
-				continue
-			}
-			i, ok := at[path]
-			if !ok || len(out.Files[i].Imports) >= 64 {
-				continue
-			}
-			for _, m := range strings.Fields(rest) {
-				out.Files[i].Imports = append(out.Files[i].Imports, clip(m, 120))
+		for path, mods := range leanImports(imports, sha) {
+			if i, ok := at[path]; ok {
+				out.Files[i].Imports = mods
 			}
 		}
 	}
 	c.put(key, out)
 	return out, nil
+}
+
+type credit struct{ task, author string }
+
+// credits reads `git log -z --first-parent --format=%x01%H --name-only`: on that line, newest first, the commits
+// after a step's head and before the next one belong to that step, so a path's first mention names the step that
+// last touched it.
+func credits(raw []byte, byHead map[string]credit) map[string]credit {
+	out := map[string]credit{}
+	var cur credit
+	for _, tok := range strings.Split(string(raw), "\x00") {
+		tok = strings.TrimPrefix(tok, "\n")
+		if strings.HasPrefix(tok, "\x01") {
+			if cr, ok := byHead[tok[1:]]; ok {
+				cur = cr
+			}
+			continue
+		}
+		if _, seen := out[tok]; !seen && tok != "" && cur.task != "" {
+			out[tok] = cur
+		}
+	}
+	return out
+}
+
+// leanImports reads `git grep -z` of import lines at a commit: each Lean file's modules, at most 64, without a
+// comment that follows them on the line.
+func leanImports(raw []byte, sha string) map[string][]string {
+	out := map[string][]string{}
+	prefix := []byte(sha + ":")
+	for _, line := range bytes.Split(raw, []byte("\n")) {
+		name, text, ok := bytes.Cut(bytes.TrimPrefix(line, prefix), []byte("\x00"))
+		path := string(name)
+		rest, isImport := strings.CutPrefix(string(text), "import")
+		if !ok || !isImport || !strings.HasSuffix(path, ".lean") {
+			continue
+		}
+		for _, cut := range []string{"--", "/-"} {
+			if k := strings.Index(rest, cut); k >= 0 {
+				rest = rest[:k]
+			}
+		}
+		for _, m := range strings.Fields(rest) {
+			if len(out[path]) < 64 {
+				out[path] = append(out[path], clip(m, 120))
+			}
+		}
+	}
+	return out
 }

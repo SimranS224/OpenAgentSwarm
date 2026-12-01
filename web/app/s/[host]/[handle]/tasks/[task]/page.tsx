@@ -220,7 +220,7 @@ export default async function TaskPage({ params }: Props) {
                 <Thread posts={task.thread.slice(0, 3)} ctx={ctx} />
                 <p className="thread-gap">
                   <Link href={`${taskPath(d, task.id)}/thread`}>
-                    {task.thread.length - 3 - THREAD_SHOWN} earlier entries · read the whole thread →
+                    {task.thread.length - 3 - THREAD_SHOWN} more entries · read the thread →
                   </Link>
                 </p>
                 <Thread posts={task.thread.slice(-THREAD_SHOWN)} ctx={ctx} />

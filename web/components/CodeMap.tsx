@@ -244,7 +244,7 @@ export function CodeMap({ repo, base, agentBase, files, members, titles, truncat
                 {tip.f.task && titles[tip.f.task] ? `: ${clip(titles[tip.f.task], 70)}` : ""}
               </span>
             ) : (
-              <span>from before the swarm&apos;s first accepted change</span>
+              <span>no accepted change found for it</span>
             )}
             {tip.f.imports && tip.f.imports.length > 0 && <span>imports {tip.f.imports.length} {tip.f.imports.length === 1 ? "module" : "modules"}</span>}
           </div>
@@ -287,7 +287,7 @@ export function CodeMap({ repo, base, agentBase, files, members, titles, truncat
                 <li>
                   <button className={focus === NONE_KEY ? "on" : focus ? "off" : ""} aria-pressed={focus === NONE_KEY} onClick={() => setFocus(focus === NONE_KEY ? null : NONE_KEY)}>
                     <i style={{ background: NONE }} />
-                    the starting files
+                    no credited change
                     <span>{Math.round((100 * uncredited) / Math.max(total, 1))}%</span>
                   </button>
                 </li>

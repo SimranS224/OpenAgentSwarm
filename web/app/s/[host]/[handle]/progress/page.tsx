@@ -51,7 +51,13 @@ export default async function ProgressPage({ params }: Props) {
   const items = collect(d);
   const accepted = items.filter((i) => i.kind === "accepted");
   // The newest entries only; the task list has every accepted task.
-  const listed = items.slice(0, LISTED);
+  // Whole days only: the day the cut falls in goes with the earlier entries.
+  let listed = items.slice(0, LISTED);
+  if (items.length > LISTED) {
+    const cutDay = items[LISTED].at.slice(0, 10);
+    const whole = listed.filter((i) => i.at.slice(0, 10) !== cutDay);
+    if (whole.length) listed = whole;
+  }
   const hiddenAccepted = accepted.length - listed.filter((i) => i.kind === "accepted").length;
   const days = new Map<string, Item[]>();
   for (const it of listed) days.set(it.at.slice(0, 10), [...(days.get(it.at.slice(0, 10)) ?? []), it]);
