@@ -1772,6 +1772,12 @@ func (b *Bridge) Status() map[string]any {
 		if b.pending != nil {
 			rs["your_pending_entry"] = b.pending.relayIndex
 		}
+		if st.RulesIn() >= 4 {
+			rs["membership_proof"] = int64(-1) // the tick the proof the relay asks of a rules-4 member is against
+			if p := b.relayProofLocked(); p != nil {
+				rs["membership_proof"] = p.Tick.Index
+			}
+		}
 		out["relay"] = rs
 	}
 	if len(b.disputed) > 0 {
