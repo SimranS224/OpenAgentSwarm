@@ -30,9 +30,12 @@ type world struct {
 	tenure  int
 	base    int64  // where the tenure began, once the swarm changed host: its host.exit's index
 	claims  string // the host key the ticks' state names, if not the key that signs them
-	keys    map[string]ed25519.PrivateKey
-	members map[string]map[string]any
-	policy  map[string]any
+	// proposals are the map's proposal leaves by id, and announce the one a proof carries as a host.move's move.
+	proposals map[string]map[string]any
+	announce  string
+	keys      map[string]ed25519.PrivateKey
+	members   map[string]map[string]any
+	policy    map[string]any
 }
 
 func newWorld(t *testing.T, relayVKey string) *world { return newWorldOn(t, relayVKey, 4, true) }
@@ -115,6 +118,10 @@ func (w *world) tick(round uint64, author string) *Proof {
 	}
 	pol, _ := proto.Canonical(w.policy)
 	m.Set("policy", pol)
+	for id, v := range w.proposals {
+		b, _ := proto.Canonical(v)
+		m.Set("proposals/"+id, b)
+	}
 	claimed := w.claims
 	if claimed == "" {
 		claimed = w.hostKey()
@@ -149,6 +156,10 @@ func (w *world) tick(round uint64, author string) *Proof {
 		}
 		host := leaf("host_key")
 		p.Base, p.Host = &BaseProof{Size: w.base, Consistency: cons}, &host
+	}
+	if w.announce != "" {
+		move := leaf("proposals/" + w.announce)
+		p.Move = &move
 	}
 	return p
 }

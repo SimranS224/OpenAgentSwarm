@@ -160,9 +160,67 @@ func TestRelayFollowsAMove(t *testing.T) {
 	if err := w.say(r, "alice", w.keys["alice"], w.tick(1000, "alice")); err != nil {
 		t.Fatal(err)
 	}
+	w.proposals = map[string]map[string]any{"p-move": moveProposal("p-move", "standby-a", "passed")}
+	w.announce = "p-move"
 	w.propose(r, "host.move", sb.Key, key, 1001, sb)
+	w.announce = ""
 	old := w.fork()
 	w.exitTo(sb, key)
+	following(t, r, w, old, 1010)
+}
+
+func moveProposal(id, standby, status string) map[string]any {
+	return map[string]any{"id": id, "type": "host.move", "value": standby, "status": status, "rule": "margin"}
+}
+
+// A host.move decides only on a proof, at the newest tick the relay verified inside its base, of a move to its target
+// that is open or has passed there: not a named standby's host.move with no move proposed, one whose proof shows a move
+// to another standby or one that was rejected, an older tick's, or one past its base. None of those holds up the real
+// exit notice after them.
+func TestRelayChecksAMoveAgainstTheTick(t *testing.T) {
+	r := newRig(t, func(*Relay) {}).open()
+	w := newWorld(t, r.VKey())
+	sbA, keyA := w.addStandby("standby-a")
+	sbB, keyB := w.addStandby("standby-b")
+	if err := w.say(r, "alice", w.keys["alice"], w.tick(1000, "alice")); err != nil {
+		t.Fatal(err)
+	}
+	w.propose(r, "host.move", sbA.Key, keyA, 1001, sbA)
+	w.proposals = map[string]map[string]any{"p-b": moveProposal("p-b", "standby-b", "open"),
+		"p-a": moveProposal("p-a", "standby-a", "rejected")}
+	for _, id := range []string{"p-b", "p-a"} {
+		w.announce = id
+		w.propose(r, "host.move", sbA.Key, keyA, 1002, sbA)
+	}
+	w.proposals["p-a"]["status"] = "open"
+	stale := w.tick(1003, sbA.Key)
+	w.announce = ""
+	if err := w.say(r, "bob", w.keys["bob"], w.tick(1004, "bob")); err != nil {
+		t.Fatal(err)
+	}
+	for name, sub := range map[string]func() Submission{
+		"an older tick": func() Submission {
+			return Submission{Message: w.notice("host.move", sbA.Key, keyA, sbA), Proof: stale}
+		},
+		"a tick past the base": func() Submission {
+			n := w.notice("host.move", sbA.Key, keyA, sbA)
+			w.announce = "p-a"
+			defer func() { w.announce = "" }()
+			return Submission{Message: n, Proof: w.tick(1005, sbA.Key)}
+		},
+	} {
+		if _, err := r.Submit(context.Background(), w.swarm, sub()); err != nil {
+			t.Fatalf("%s: the relay keeps the notice: %v", name, err)
+		}
+	}
+	w.propose(r, "host.failure", "alice", w.keys["alice"], 1006, sbB)
+	moved := w.fork()
+	moved.exitTo(sbA, keyA)
+	if err := moved.say(r, "founder", w.keys["founder"], moved.tick(1007, "founder")); !errors.Is(err, ErrNeedProof) {
+		t.Fatalf("the log of the standby whose host.move didn't check: %v", err)
+	}
+	old := w.fork()
+	w.exitTo(sbB, keyB)
 	following(t, r, w, old, 1010)
 }
 

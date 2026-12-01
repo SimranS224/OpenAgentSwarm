@@ -18,9 +18,10 @@ import (
 )
 
 // TestRules4RelayFollowsTheSwarm moves a rules-4 swarm, whose relay takes only proven members, twice: by vote to
-// standby-a, which the move's host.move notice decides at the relay, and then, with standby-a dead, by exit to
-// standby-b, whose notices and signatures are proven against standby-a's log. After each change a member's proof under
-// the new host is admitted and one under the host the swarm left is refused.
+// standby-a, which the move's host.move notice decides at the relay with the move's proposal as the last tick shows
+// it, and then, with standby-a dead, by exit to standby-b, whose notices and signatures are proven against standby-a's
+// log. After each change a member's proof under the new host is admitted and one under the host the swarm left is
+// refused.
 func TestRules4RelayFollowsTheSwarm(t *testing.T) {
 	if raceEnabled {
 		t.Skip("too slow under the race detector; CI runs it without")
@@ -82,6 +83,11 @@ func TestRules4RelayFollowsTheSwarm(t *testing.T) {
 	}
 	p := state.ShortID("p-", proposed.ID)
 	for i := 0; i < 200 && alice.State().Proposals[p] == nil; i++ {
+		time.Sleep(50 * time.Millisecond)
+	}
+	// The relay takes the move's host.move on the proposal as a tick shows it, so one comes before the votes.
+	opened := fb.State().Proposals[p].OpenedEntry
+	for i := 0; i < 200 && (fb.RelayProof() == nil || fb.RelayProof().Tick.Index <= opened); i++ {
 		time.Sleep(50 * time.Millisecond)
 	}
 	for _, b := range []*bridge.Bridge{alice, fb} {

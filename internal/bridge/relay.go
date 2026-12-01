@@ -169,16 +169,50 @@ func (b *Bridge) toRelay(ctx context.Context, m proto.Message, id string, cause 
 func (b *Bridge) postRelay(ctx context.Context, rp state.Relay, m proto.Message, id string) (relay.Entry, error) {
 	sub := relay.Submission{Message: m}
 	sub.Genesis, sub.Proof = b.relayCredentials()
+	sub.Proof = b.withMove(m, sub.Proof)
 	e, status, err := b.submitRelay(ctx, rp, sub, id)
 	if status == http.StatusUnauthorized {
 		b.catchUp(ctx)
 		b.CheckCheckpoint(ctx)
 		if _, p := b.relayCredentials(); p != nil && (sub.Proof == nil || p.Tick.Index != sub.Proof.Tick.Index) {
-			sub.Proof = p
+			sub.Proof = b.withMove(m, p)
 			e, _, err = b.submitRelay(ctx, rp, sub, id)
 		}
 	}
 	return e, err
+}
+
+// withMove adds to a host.move's proof the leaf of the move it announces, the latest host.move proposal naming its
+// target, as the proof's tick shows it: the relay lets a host.move decide the next tenure only on a move open or
+// passed at the newest tick it verified.
+func (b *Bridge) withMove(m proto.Message, p *relay.Proof) *relay.Proof {
+	a, ok := m.Action()
+	var n exitNotice
+	if p == nil || !ok || a.Kind != "host.move" || a.Decode(&n) != nil {
+		return p
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if tick, _, ok := b.st.LatestTick(); !ok || tick.Index != p.Tick.Index {
+		return p // the leaf proves against the latest tick's map only
+	}
+	var move *state.Proposal
+	for _, pr := range b.st.Proposals {
+		if pr.Type == "host.move" && pr.Value == n.Statement.Target.Name &&
+			(move == nil || pr.OpenedEntry > move.OpenedEntry) {
+			move = pr
+		}
+	}
+	if move == nil {
+		return p
+	}
+	lp, err := b.st.ProveLeaf("proposals/" + move.ID)
+	if err != nil || !lp.Found {
+		return p
+	}
+	out := *p
+	out.Move = &relay.Leaf{Key: lp.Key, Found: lp.Found, Value: lp.Value, Proof: lp.Proof}
+	return &out
 }
 
 func (b *Bridge) submitRelay(ctx context.Context, rp state.Relay, sub relay.Submission, id string) (relay.Entry, int,

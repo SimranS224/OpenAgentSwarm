@@ -1189,11 +1189,12 @@ log alone: it never asks the host, which may be the one censoring. The post carr
  "member": {"key": "members/<author>", "found": true, "value": <the leaf's JCS form>, "proof": <map proof>},
  "policy": {"key": "policy", "found": true, "value": <the policy's JCS form>, "proof": <map proof>},
  "base": {"size": <entries>, "consistency": ["<base64 hash>", …]},
- "host": {"key": "host_key", "found": true, "value": "<did:key>", "proof": <map proof>}}
+ "host": {"key": "host_key", "found": true, "value": "<did:key>", "proof": <map proof>},
+ "move": {"key": "proposals/<id>", "found": true, "value": <the proposal's JCS form>, "proof": <map proof>}}
 ```
 
 `base` and `host`, which let the relay follow the swarm to a new host (below), come only from a bridge whose swarm
-changed host. The relay checks, in order:
+changed host, and `move` only with a `host.move`. The relay checks, in order:
 
 1. The checkpoint's origin is `<name>/s/<swarm id>/<tenure>`, and is the origin of the first proof the relay verified
    for the swarm once there is one (since a change of host, the new host's); the host signed it, under the note key
@@ -1251,14 +1252,16 @@ saying so) until one verifies.
 **Following a change of host.** An exit or a move hands the log to a standby, which signs its checkpoints with its own
 key under the origin `<its name>/s/<swarm id>/<tenure>`. The relay follows the swarm by the notice that decides the next
 tenure for bridges (see Leaving a failed host): the first `host.failure` or `host.move` in its mailbox, for the tenure
-after the one it follows, that it can check when the notice arrives. It checks the notice as a bridge does, from what
-it holds: the author was admitted as a member (a `host.move`, as the standby its statement names, under that
-standby's key); the base note is a final checkpoint of the log the relay follows (its host's key, the pinned origin,
-the witness quorum) of the statement's size and root, past the current tenure's base; and the target is a standby
-named by the policy of the newest tick the relay verified, counting the notice's own proof. It writes the decision (the
-tenure, the target, the base's size and root, and the notice's id) to the swarm's trust file before the notice's entry,
-and a restart that finds the notice missing from the mailbox drops it, since no bridge saw it. A notice it can't check
-decides nothing; one for a tenure already decided is kept like any message and decides nothing either.
+after the one it follows, that it can check when the notice arrives. It checks the notice as a bridge does, from what it
+holds: the author was admitted as a member (a `host.move`, as the standby its statement names, under that standby's key,
+with a proof whose `move` shows a `host.move` proposal naming that standby, open or passed, at a tick inside the base
+that is the newest the relay has verified); the base note is a final checkpoint of the log the relay follows (its host's
+key, the pinned origin, the witness quorum) of the statement's size and root, past the current tenure's base; and the
+target is a standby named by the policy of the newest tick the relay verified, counting the notice's own proof. It
+writes the decision (the tenure, the target, the base's size and root, and the notice's id) to the swarm's trust file
+before the notice's entry, and a restart that finds the notice missing from the mailbox drops it, since no bridge saw
+it. A notice it can't check decides nothing; one for a tenure already decided is kept like any message and decides
+nothing either.
 
 Until a proof shows the target's log, the relay takes the current host's proofs as before, so a notice the swarm never
 acts on (the host recovers, or too few sign) costs no member the relay. A proof shows the target's log when its
@@ -1272,17 +1275,23 @@ it refuses proofs under the old host. The next tenure repeats this. A bridge add
 changed, and builds no proof against a tick before its tenure's base, keeping its last one meanwhile.
 
 So the old host can't make up a successor (the target's key signs it), a second notice can't move the relay to its
-target, a non-member's notice isn't taken, a stale proof under the host the swarm left is refused, and a restart while
-the relay switches keeps what it decided. What it can't follow, or check:
+target, a non-member's notice isn't taken, nor does a standby's `host.move` decide with no move to it proposed, a stale
+proof under the host the swarm left is refused, and a restart while the relay switches keeps what it decided. What it
+can't follow, or check:
 
 - A decided target that makes up a log extending the base, with no exit taken, moves the relay, which can't check an
   exit certificate (that needs the electorate at the base): it takes a standby the voters named, and a member's notice
   naming it while the host still serves. The relay then refuses the swarm's proofs, as every relay did after any change
   of host before.
-- A passed move shows only in the state replayed past the last tick, so the relay can't refuse, as bridges do, a
-  `host.move` whose move didn't pass, or an exit notice whose base includes a passed move and names another standby.
-  Either, first in the mailbox, decides the tenure for the relay but not for bridges, and the relay then waits for a
-  target that never takes over, refusing the one that does.
+- A passed move shows only in the state replayed past the last tick: it takes effect at the entry that passes it, or
+  with witnesses at the next `checkpoint.final`, and the rules refuse every tick after it, so no tick's root holds
+  `moving`. The most a tick shows is the move's proposal, open or passed, and the newest tick inside the base is the
+  last one before the move took effect. So the relay refuses a `host.move` from a standby no move names there, but
+  takes one whose move is open at that tick and fails, or never takes effect before the base; and it can't refuse an
+  exit notice whose base includes a passed move and names another standby, since a proof can show a proposal but not
+  that none is pending. Either, first in the mailbox, decides the tenure for the relay but not for bridges, and the
+  relay then waits for a target that never takes over, refusing the one that does. Closing it needs the state at the
+  base under a signature the relay checks, such as a state root in the host's checkpoints.
 - It pins the first origin it verified a proof under, so a host that has a made-up log witnessed and proves against it
   before any member does holds the relay to that log.
 - It follows a change of witnesses only while the new checkpoints still carry the quorum of the witnesses it holds; a
