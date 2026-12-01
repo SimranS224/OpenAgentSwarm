@@ -72,8 +72,9 @@ export function useSwarmStream(swarm: string, after: number, on: StreamHandlers)
       }
       try {
         const res = await fetch(`/api/events?${new URLSearchParams({ swarm, limit: "20", live: "1" })}`, { cache: "no-store" });
-        if (!res.ok) throw new Error(String(res.status));
-        const list = (await res.json()) as Event[];
+        const body: unknown = res.ok ? await res.json() : undefined;
+        if (!Array.isArray(body)) throw new Error(String(res.status));
+        const list = body as Event[];
         if (stopped || streaming || poll === undefined) return;
         deliver(list.filter((e) => e.swarm === swarm).sort((a, b) => a.index - b.index), true);
         down = 0;

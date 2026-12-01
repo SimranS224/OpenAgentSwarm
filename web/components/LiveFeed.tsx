@@ -52,8 +52,9 @@ export function LiveFeed({
         const q = new URLSearchParams({ limit: String(limit) });
         if (swarm) q.set("swarm", swarm);
         const res = await fetch(`/api/events?${q}`, { cache: "no-store" });
-        if (!res.ok) throw new Error(String(res.status));
-        const next = (await res.json()) as Event[];
+        const body: unknown = res.ok ? await res.json() : undefined;
+        if (!Array.isArray(body)) throw new Error(String(res.status));
+        const next = body as Event[];
         if (stop) return;
         const added = new Set(next.map(key).filter((k) => !seen.current.has(k)));
         added.forEach((k) => seen.current.add(k));

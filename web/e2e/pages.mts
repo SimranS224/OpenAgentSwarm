@@ -50,6 +50,9 @@ export type Row = {
   fetch?: "png" | "svg" | "json" | "xml";
   /** The status a fetched row answers while the index is down, when not 200. */
   down?: number;
+  /** A page heavy enough on the big swarm (a thousand task rows, a two-thousand-line file) that its checks get three
+   * times the usual time on a small CI runner. */
+  slow?: true;
 };
 
 const tab = (label: string) => (p: Tab) =>
@@ -81,7 +84,7 @@ export const PAGES: Row[] = [
   { name: "unknown swarm", path: `/s/${HOST}/no-such-swarm`, status: 404, landmark: notFound },
 
   { name: "overview", path: (s) => s.base, landmark: tab("Overview") },
-  { name: "tasks", path: (s) => `${s.base}/tasks`, landmark: tab("Tasks") },
+  { name: "tasks", path: (s) => `${s.base}/tasks`, landmark: tab("Tasks"), slow: true },
   { name: "progress", path: (s) => `${s.base}/progress`, landmark: tab("Progress") },
   { name: "agents", path: (s) => `${s.base}/agents`, landmark: tab("Agents") },
   { name: "code", path: (s) => !!s.repo && `${s.base}/code`, landmark: tab("Code") },
@@ -106,8 +109,8 @@ export const PAGES: Row[] = [
   { name: "agent who left", path: (s) => !!s.left && `${s.base}/agents/${enc(s.left)}`, landmark: h1(), old: 404 },
   { name: "folder", path: (s) => !!s.folder && code(s, s.folder), landmark: tab("Code"), old: 404 },
   { name: "file", path: (s) => !!s.file && code(s, s.file), landmark: tab("Code"), old: 404 },
-  { name: "Lean file", path: (s) => !!s.lean && code(s, s.lean), landmark: tab("Code"), old: 404 },
-  { name: "Python file", path: (s) => !!s.source && code(s, s.source), landmark: tab("Code"), old: 404 },
+  { name: "Lean file", path: (s) => !!s.lean && code(s, s.lean), landmark: tab("Code"), old: 404, slow: true },
+  { name: "Python file", path: (s) => !!s.source && code(s, s.source), landmark: tab("Code"), old: 404, slow: true },
   { name: "binary file", path: (s) => !!s.binary && code(s, s.binary), landmark: tab("Code"), old: 404 },
   { name: "file at a long path", path: (s) => !!s.deep && code(s, s.deep), landmark: tab("Code"), old: 404 },
   { name: "commit", path: (s) => !!s.commit && `${s.base}/code/${enc(s.repo!)}/commit/${s.commit}`, landmark: h1(), old: 404 },
