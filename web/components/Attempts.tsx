@@ -2,12 +2,13 @@ import "server-only";
 import Link from "next/link";
 import { AgentLink, TaskLink } from "@/components/Bits";
 import { DiffView } from "@/components/DiffView";
+import { IntentLink } from "@/components/IntentLink";
 import { Markdown } from "@/components/Markdown";
 import { getDiff, getTaskDiff } from "@/lib/api";
 import { clip, plain, plural } from "@/lib/format";
 import { ordinal } from "@/lib/milestones";
 import type { Refs } from "@/lib/refs";
-import { codePath, commitPath } from "@/lib/swarm";
+import { codePath, commitPath, taskPath } from "@/lib/swarm";
 import { clock, day, OUTCOME, secondsBetween, span, type Attempt } from "@/lib/taskstory";
 import type { Detail, Diff, Read, TaskDetail } from "@/lib/types";
 import { changed, wordDiff } from "@/lib/worddiff";
@@ -29,6 +30,7 @@ export async function Attempts({ d, task, attempts, ctx, now }: { d: Detail; tas
   const at = new Map(commits.map((c, i) => [c.sha, i]));
   const titles = new Map(d.task_list.map((t) => [t.id, t.title]));
   const main = task.change && !task.change.error ? task.change : undefined;
+  const review = `${taskPath(d, task.id)}/changes`;
   const isMain = (a: Attempt) => !!main && a.head === main.head && (a.base ?? "") === (main.base ?? "");
 
   const read = (a: Attempt): Promise<Read<Diff>> | undefined => {
@@ -207,7 +209,10 @@ export async function Attempts({ d, task, attempts, ctx, now }: { d: Detail; tas
               {told && <li>{told}</li>}
               {since && (
                 <li>
-                  {plural(since.files.length, "file")} differ, <span className="add">+{sum(since, "added")}</span> <span className="del">−{sum(since, "removed")}</span>
+                  {plural(since.files.length, "file")} differ, <span className="add">+{sum(since, "added")}</span> <span className="del">−{sum(since, "removed")}</span>{" "}
+                  <IntentLink href={`${review}${range(prev.head, a.head!)}`} className={s.more}>
+                    compare them in the review →
+                  </IntentLink>
                 </li>
               )}
             </ul>
@@ -225,7 +230,7 @@ export async function Attempts({ d, task, attempts, ctx, now }: { d: Detail; tas
           </section>
         )}
 
-        <Code d={d} repo={repo} a={a} diff={diff} main={isMain(a)} accepted={!!main?.accepted && isMain(a)} read={i >= first} draw={draw} />
+        <Code d={d} repo={repo} a={a} diff={diff} main={isMain(a)} accepted={!!main?.accepted && isMain(a)} read={i >= first} draw={draw} review={review} />
       </article>
     );
   });
@@ -275,6 +280,7 @@ function Code({
   accepted,
   read,
   draw,
+  review,
 }: {
   d: Detail;
   repo?: string;
@@ -284,6 +290,7 @@ function Code({
   accepted: boolean;
   read: boolean;
   draw: (diff: Diff) => boolean;
+  review: string;
 }) {
   if (!a.head || !repo) return null;
   if (!diff) {
@@ -306,6 +313,9 @@ function Code({
             line by line below ↓
           </a>
         ) : null}
+        <IntentLink href={main ? review : `${review}${range(a.base, a.head)}`} className={s.more}>
+          read it as a review →
+        </IntentLink>
         {accepted && (
           <Link href={codePath(d, repo, a.head)} className={s.more}>
             browse at {a.head.slice(0, 7)} →
@@ -383,6 +393,9 @@ function Piece({ op, text }: { op: "same" | "add" | "del"; text: string }) {
     </>
   );
 }
+
+/** The review page's address for a range of commits, `?from=&to=`; from left out means from nothing. */
+const range = (from: string | undefined, to: string) => `?${new URLSearchParams(from ? { from, to } : { to })}`;
 
 const sum = (d: Diff, k: "added" | "removed") => d.files.reduce((n, f) => n + (f[k] ?? 0), 0);
 

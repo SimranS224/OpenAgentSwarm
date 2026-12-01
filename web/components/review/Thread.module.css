@@ -1,0 +1,410 @@
+/* The review beside a change, the page's head, and text cut to a few lines. */
+
+.faint {
+  color: var(--text-3);
+}
+
+/* The head */
+
+.head h1 {
+  margin-top: 10px;
+}
+
+.line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin-top: 12px;
+  font-size: 15px;
+  color: var(--text-2);
+}
+
+.line :global(.avatar) {
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  font-size: 10.5px;
+}
+
+.line :global(.agent-link) {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 18px;
+  margin-top: 14px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background:
+    radial-gradient(700px 120px at 0% 0%, color-mix(in srgb, var(--h-other) 6%, transparent), transparent 70%),
+    var(--ink-1);
+  font-size: 13.5px;
+  color: var(--text-2);
+}
+
+.range {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+}
+
+.ref {
+  padding: 2px 8px;
+  border: 1px solid var(--line-2);
+  border-radius: 7px;
+  background: var(--ink-2);
+  color: var(--text);
+}
+
+a.ref:hover {
+  border-color: var(--text-3);
+  color: var(--amber-2);
+}
+
+.dots {
+  color: var(--text-3);
+}
+
+.stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+}
+
+.taskLink {
+  margin-left: auto;
+  color: var(--amber-2);
+  font-size: 13.5px;
+}
+
+.empty {
+  margin-top: 24px;
+  padding: 32px 28px;
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+}
+
+.empty h2 {
+  font-size: 22px;
+}
+
+.empty p {
+  color: var(--text-2);
+  max-width: 62ch;
+}
+
+.empty a {
+  color: var(--amber-2);
+}
+
+.notice {
+  margin-top: 18px;
+}
+
+.plainThread {
+  margin-top: 24px;
+  max-width: 760px;
+}
+
+/* The review */
+
+.thread {
+  display: grid;
+  gap: 18px;
+  font-size: 14px;
+  min-width: 0;
+}
+
+.verdict {
+  --c: var(--text-3);
+  padding: 14px 16px;
+  border: 1px solid color-mix(in srgb, var(--c) 40%, var(--line));
+  border-radius: 14px;
+  background:
+    radial-gradient(260px 110px at 100% 0%, color-mix(in srgb, var(--c) 14%, transparent), transparent 75%),
+    var(--ink-1);
+  display: grid;
+  gap: 8px;
+}
+
+.verdict.ok {
+  --c: var(--amber);
+}
+
+.verdict.bad {
+  --c: var(--bad);
+}
+
+.verdict.wait {
+  --c: var(--h-hermes);
+}
+
+.eyebrow {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+
+.vTitle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 21px;
+  font-weight: 700;
+}
+
+.glyph {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--c) 22%, var(--ink-2));
+  border: 1.5px solid var(--c);
+  color: var(--text);
+  font-size: 14px;
+  font-family: var(--font-body);
+}
+
+.vBy {
+  font-size: 13.5px;
+  color: var(--text-2);
+}
+
+.vBy :global(.agent-link) {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.vText {
+  padding: 8px 12px;
+  border-left: 3px solid var(--c);
+  border-radius: 0 10px 10px 0;
+  background: color-mix(in srgb, var(--c) 6%, var(--ink-2));
+  font-size: 13.5px;
+  min-width: 0;
+}
+
+.convoTitle {
+  font-family: var(--font-body);
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.convoTitle span {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-3);
+}
+
+.convo {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 0 14px;
+  border-left: 2px solid var(--line);
+  display: grid;
+  gap: 16px;
+}
+
+.round {
+  display: grid;
+  gap: 8px;
+  scroll-margin-top: 180px;
+}
+
+.entry {
+  position: relative;
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--ink-1);
+  min-width: 0;
+}
+
+.entry::before {
+  content: "";
+  position: absolute;
+  left: -21px;
+  top: 18px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--ink-0);
+  border: 2px solid var(--h-hermes);
+}
+
+.reply {
+  margin-left: 14px;
+}
+
+.reply::before {
+  left: -35px;
+}
+
+.reply.ok {
+  border-color: color-mix(in srgb, var(--amber) 40%, var(--line));
+  background: color-mix(in srgb, var(--amber) 5%, var(--ink-1));
+}
+
+.reply.ok::before {
+  border-color: var(--amber);
+  background: var(--amber);
+}
+
+.reply.bad {
+  border-color: color-mix(in srgb, var(--bad) 40%, var(--line));
+  background: color-mix(in srgb, var(--bad) 5%, var(--ink-1));
+}
+
+.reply.bad::before {
+  border-color: var(--bad);
+  background: var(--bad);
+}
+
+.eHead {
+  display: flex;
+  gap: 9px;
+  align-items: flex-start;
+  min-width: 0;
+}
+
+.eHead :global(.avatar) {
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  font-size: 10.5px;
+}
+
+.eWho {
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.eWho :global(.agent-link) {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.eWho time,
+.after {
+  display: block;
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+
+.verb {
+  color: var(--text-2);
+}
+
+.okText {
+  color: var(--amber-2);
+}
+
+.badText {
+  color: color-mix(in srgb, var(--bad) 80%, var(--text));
+}
+
+.eBody {
+  font-size: 13.5px;
+  min-width: 0;
+}
+
+.refs {
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  font-size: 13px;
+}
+
+.links:empty {
+  display: none;
+}
+
+.links a {
+  color: var(--amber-2);
+}
+
+.links a:hover {
+  text-decoration: underline;
+}
+
+.quiet {
+  font-size: 12.5px;
+  color: var(--text-3);
+  padding-left: 2px;
+}
+
+.rq {
+  color: color-mix(in srgb, var(--h-other) 70%, var(--text-2));
+}
+
+.waitText {
+  color: color-mix(in srgb, var(--h-hermes) 70%, var(--text-2));
+}
+
+.foot {
+  font-size: 13.5px;
+}
+
+.foot a {
+  color: var(--amber-2);
+}
+
+/* Text cut to a few lines */
+
+.clampBox {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.clamp {
+  max-height: calc(var(--lines) * 1.6em);
+  overflow: hidden;
+}
+
+.faded {
+  mask-image: linear-gradient(to bottom, #000 60%, transparent);
+}
+
+.clampBtn {
+  justify-self: start;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--amber-2);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.clampBtn:hover {
+  text-decoration: underline;
+}

@@ -7,6 +7,7 @@ import { AgentLink, Ago, Names, StatusPill, TaskLink, Until } from "@/components
 import { Cmd } from "@/components/Cmd";
 import { DiffView } from "@/components/DiffView";
 import { Avatar } from "@/components/EventRow";
+import { IntentLink } from "@/components/IntentLink";
 import { JoinButton } from "@/components/JoinButton";
 import { Markdown } from "@/components/Markdown";
 import { TaskStory } from "@/components/TaskStory";
@@ -105,6 +106,13 @@ export default async function TaskPage({ params }: Props) {
             </span>
           )}
         </div>
+        {ch && !ch.error && (
+          <p style={{ marginTop: 14 }}>
+            <IntentLink href={`${taskPath(d, task.id)}/changes`} className="btn btn-sm">
+              Read the change{ch.files ? ` · ${plural(ch.files.length, "file")}` : ""}
+            </IntentLink>
+          </p>
+        )}
       </header>
 
       <TaskStory d={d} task={task} story={story} now={now} />
@@ -149,6 +157,11 @@ export default async function TaskPage({ params }: Props) {
                       <span className="faint">
                         {plural(ch.files.length, "file")} · <span className="add">+{ch.added}</span> <span className="del">−{ch.removed}</span>
                       </span>
+                    )}
+                    {!ch.error && (
+                      <IntentLink href={`${taskPath(d, task.id)}/changes`} className="more">
+                        review it file by file →
+                      </IntentLink>
                     )}
                     {ch.accepted && (
                       <Link href={codePath(d, ch.repo, ch.head)} className="more">
