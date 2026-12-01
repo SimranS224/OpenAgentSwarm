@@ -372,6 +372,19 @@ func (b *Bridge) finishRotation(ctx context.Context) (bool, error) {
 	}
 	if mem != nil && mem.Key != didOf(b.key) {
 		err := b.keyLostLocked()
+		if settled {
+			// The log gave the member another key, and the chain passed where any rotation to rot.Key was signed:
+			// none can be logged, so drop it and leave agent.key.next to a recovery, keeping one put there already.
+			if k, _ := readKeyFile(filepath.Join(b.Dir, nextKeyFile)); k != nil && didOf(k) != rot.Key {
+				b.next = nil
+				b.clearRotationLocked()
+			} else {
+				b.abandonRotationLocked()
+			}
+			b.mu.Unlock()
+			return false, fmt.Errorf("%v; the rotation to %s can't be logged any more and was dropped: %w", err,
+				rot.Key, errRotationEnded)
+		}
 		b.mu.Unlock()
 		return false, err
 	}
