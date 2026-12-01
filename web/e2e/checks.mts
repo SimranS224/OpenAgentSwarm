@@ -1,6 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 import { DEBT } from "./pages.mts";
+import { ldProblems } from "./structured.mts";
 
 /** What a page shows when part of it failed to render. */
 export const BROKEN = /This part of the page couldn.t be shown|Application error|Internal Server Error/;
@@ -149,8 +150,8 @@ export type Expect = {
 };
 
 /** Opens path and checks what every page must hold to: its status, its landmark, no broken part, no member's script
- * run, stillness when the reader asks for less motion, nothing wider than the screen, no serious accessibility
- * problem, and a quiet console. */
+ * run, well-formed structured data, stillness when the reader asks for less motion, nothing wider than the screen, no
+ * serious accessibility problem, and a quiet console. */
 export async function check(page: Page, path: string, row: Expect) {
   const statuses = [row.status ?? 200].flat();
   const { problems, dialogs } = listen(page, () => page.url(), row.allow);
@@ -164,6 +165,7 @@ export async function check(page: Page, path: string, row: Expect) {
   if (row.says) await expect(page.locator("main"), "the page says what it must").toContainText(row.says);
   await expect(page.locator("body"), "no part of the page failed to render").not.toContainText(BROKEN);
   expect(await page.evaluate(() => (window as { __xss?: unknown }).__xss), "no member's script ran").toBeUndefined();
+  expect(ldProblems(await page.locator('script[type="application/ld+json"]').allTextContents()), "its structured data parses and holds what its types need").toEqual([]);
   expect(dialogs, "no member's script opened a dialog").toEqual([]);
   await settle(page);
   expect(await motion(page), "nothing moves for a reader who asked for less motion").toEqual([]);

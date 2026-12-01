@@ -186,6 +186,9 @@ export const PAGES: Row[] = [
   { name: "search in Arabic", path: `/api/search?q=${enc("إثبات")}&in=${enc(`${HOST}/big`)}`, fetch: "json" },
   { name: "feed", path: (s) => `${s.base}/feed.xml`, fetch: "xml", down: 502 },
   { name: "sitemap", path: "/sitemap.xml", fetch: "xml" },
+  { name: "sitemap of the site's own pages", path: "/sitemaps/site.xml", fetch: "xml" },
+  { name: "sitemap of a swarm's pages", path: (s) => `/sitemaps/s/${HOST}/${s.handle}/pages.xml`, fetch: "xml", down: 500 },
+  { name: "sitemap of a swarm's tasks", path: (s) => !!s.task && `/sitemaps/s/${HOST}/${s.handle}/tasks.xml`, fetch: "xml", down: 500 },
 ];
 
 /**

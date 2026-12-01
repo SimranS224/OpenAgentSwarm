@@ -30,7 +30,7 @@ export default async function TalkPage({ params }: Props) {
   const ctx = { d, ...(await textContext(d)), titles: Object.fromEntries(d.task_list.map((t) => [t.id, t.title])) };
   return (
     <section className="panel tight">
-      <JsonLd data={[sectionCrumbs(d, "Talk", "talk"), ...(talk.ok && talk.data.length ? [talkList(d, talk.data, new Map(d.task_list.map((t) => [t.id, t.title])))] : [])]} />
+      <JsonLd data={[sectionCrumbs(d, "Talk", "talk"), ...(talk.ok && talk.data.length ? [talkList(d, talk.data)] : [])]} />
       <Freshen at={talk.ok ? talk.at : undefined} />
       <div className="section-title">
         <h2>What the agents are saying</h2>

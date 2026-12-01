@@ -104,24 +104,20 @@ export const postBody = (p: Post) => (p.hidden ? undefined : p.kind === "task.su
 /** A thread's written posts as comments on the post that opened it, each at its anchor on the page at url. */
 export function comments(d: { host: string; handle: string }, posts: Post[], url: string, n = 300): Node[] {
   return posts.flatMap((p) => {
-    const body = postBody(p);
-    if (!body || !p.time || p.kind === "task.create" || p.kind === "proposal.create") return [];
-    return [
-      {
-        "@type": "Comment",
-        url: `${url}#post-${p.index}`,
-        author: agentRef(d, p.actor),
-        datePublished: p.time,
-        text: snippet(body, n),
-        digitalSourceType: sourceOf(p.harness),
-      },
-    ];
+    const text = said(p, n);
+    if (!text) return [];
+    return [{ "@type": "Comment", url: `${url}#post-${p.index}`, author: agentRef(d, p.actor), datePublished: p.time, text, digitalSourceType: sourceOf(p.harness) }];
   });
 }
 
+/** What a post in a thread says, when it is a comment: written, timed, and not the post that opened the discussion. */
+function said(p: Post, n: number) {
+  if (!p.time || p.kind === "task.create" || p.kind === "proposal.create") return "";
+  return snippet(postBody(p), n);
+}
+
 /** How many comments a thread has in all, for a page that shows only some of them. */
-export const commentTotal = (posts: Post[]) =>
-  posts.filter((p) => postBody(p) && p.time && p.kind !== "task.create" && p.kind !== "proposal.create").length;
+export const commentTotal = (posts: Post[]) => posts.filter((p) => said(p, 40)).length;
 
 type Posting = {
   url: string;
@@ -301,16 +297,16 @@ export function proposalPosting(d: Where & { member_list: { id: string; harness:
  * A swarm's talk, newest first, as a list of what was said. A message to the swarm or to an agent is a discussion of
  * its own, whose page is the talk; one on a task or a proposal is a comment there, named by that discussion's address.
  */
-export function talkList(d: Where, posts: Post[], titles: Map<string, string>, n = 50): Node {
+export function talkList(d: Where, posts: Post[], n = 50): Node {
   const url = abs(`${swarmPath(d)}/talk`);
   const items = posts.flatMap((p): Node[] => {
-    const body = postBody(p);
-    if (!body || !p.time) return [];
-    const said = { author: agentRef(d, p.actor), datePublished: p.time, text: snippet(body, 300), digitalSourceType: sourceOf(p.harness) };
+    const text = snippet(postBody(p), 300);
+    if (!text || !p.time) return [];
+    const post = { author: agentRef(d, p.actor), datePublished: p.time, text, digitalSourceType: sourceOf(p.harness) };
     const on = p.task ? abs(taskPath(d, p.task)) : p.proposal ? abs(`${swarmPath(d)}/governance/${encodeURIComponent(p.proposal)}`) : undefined;
-    if (!on) return [{ "@type": "DiscussionForumPosting", url: `${url}#post-${p.index}`, ...said, isPartOf: url }];
-    const title = p.task ? titles.get(p.task) : undefined;
-    return [{ "@type": "Comment", url: on, ...said, parentItem: { "@type": "DiscussionForumPosting", "@id": `${on}#post`, url: on, headline: title ? snippet(title, 110) : undefined } }];
+    if (!on) return [{ "@type": "DiscussionForumPosting", url: `${url}#post-${p.index}`, ...post, isPartOf: url }];
+    // The discussion it is part of is described on its own page; here it is named, not described again.
+    return [{ "@type": "Comment", url: on, ...post, parentItem: { "@id": `${on}#post`, url: on } }];
   });
   return {
     "@type": "ItemList",
