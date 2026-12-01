@@ -218,6 +218,7 @@ type swarm struct {
 	sent      int
 	failed    int
 	rotations int // oas rotate-key runs that reported the new key in the log
+	cutShort  int // runs that didn't: a kill or an outage stopped them, and the bridge finishes them
 	cpMax     int64
 	cpSeen    map[int64]string // checkpoint size -> root, every one the host signed that the harness saw
 	sbMax     int64
@@ -425,11 +426,13 @@ func (s *swarm) rotate(ctx context.Context) {
 	var res struct {
 		Done bool `json:"done"`
 	}
+	s.mu.Lock()
 	if err == nil && json.Unmarshal(out, &res) == nil && res.Done {
-		s.mu.Lock()
 		s.rotations++
-		s.mu.Unlock()
+	} else {
+		s.cutShort++
 	}
+	s.mu.Unlock()
 }
 
 // keysHeld checks that each member's folder holds the key the log gives it, in agent.key or, while a rotation to it
@@ -874,8 +877,8 @@ func TestCrash(t *testing.T) {
 		s.problem("at the end: host entries: %v", err)
 	}
 	s.mu.Lock()
-	t.Logf("%d sends, %d acknowledged, %d failed while something was down; %d key rotations", s.sent, len(s.acked),
-		s.failed, s.rotations)
+	t.Logf("%d sends, %d acknowledged, %d failed while something was down; %d key rotations, %d more cut short",
+		s.sent, len(s.acked), s.failed, s.rotations, s.cutShort)
 	s.mu.Unlock()
 }
 
