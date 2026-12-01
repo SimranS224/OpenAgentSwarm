@@ -323,8 +323,9 @@ round's randomness then.
   submission, and could then hold the submission until a tick gives it a round it likes, or log a join, a leave or a
   tick before it to move its candidates or its entry. The delay is the margin: a host that ticks every 30 seconds lags
   10 rounds at most, half the default delay. A bridge reading drand itself raises `TICKS LAG` for a tick that fixed
-  draws while drand was more than the delay (plus 10 rounds of slack) past its round. A submission doesn't yet carry
-  the round its author saw, which would bound the draw round from the member's side; that is left to do.
+  draws while drand was more than the delay (plus 10 rounds of slack) past its round, and measures every such tick
+  logged after its replica last held the host's whole log. A submission doesn't yet carry the round its author saw,
+  which would bound the draw round from the member's side; that is left to do.
 - **Forged signatures.** The randomness is only as good as the check of the tick's signature, and under rules 4 every
   tick's signature must verify under the swarm's beacon key (see "The beacon and tick signatures"): a BLS signature
   is unique for its round, and only the compressed form is taken, so the host can't choose a draw round's randomness.

@@ -641,7 +641,9 @@ next tick fixes them:
 
 A bridge that reads drand itself (see "Leaving a failed host") checks each tick that fixes draws' rounds, as it
 receives it: when drand was more than `delay_rounds` (plus a slack of 10 rounds) past the tick's round, it raises
-`TICKS LAG`, since the host could already see the randomness of the rounds it fixed.
+`TICKS LAG`, since the host could already see the randomness of the rounds it fixed. It checks every such tick logged
+after its replica last held the host's whole log, not only the host's newest entry, so a host can't hide a tick behind
+the entry it logs next.
 
 **At a tick whose round is a pending draw round** (`rounds[made]`, for a `submitted` task), the draw is made: `made`
 goes up by one and the drawn member is appended to `drawn`. The k-th draw (k = `made` after the increment) takes the

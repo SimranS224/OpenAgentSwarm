@@ -567,7 +567,7 @@ func (b *Bridge) tryRepoint(ctx context.Context, cert ExitCert) {
 	b.mu.Lock()
 	b.cfg.SwarmURL, b.cfg.HostKey, b.cfg.HostVKey, b.cfg.WitnessVKey = newURL, str("host_key"), str("host_vkey"),
 		str("witness_vkey")
-	b.cp, b.cpRaw, b.hostSize, b.cpSeen, b.lastAdvance = nil, "", 0, nil, time.Now()
+	b.cp, b.cpRaw, b.hostSize, b.followFrom, b.cpSeen, b.lastAdvance = nil, "", 0, 0, nil, time.Now()
 	b.omissions, b.forkSeen, b.noticePosted, b.exitCert, b.exitSigned = nil, false, false, nil, nil
 	b.fraud, b.tenureBase = nil, cert.Statement.BaseSize // the new host answers only for what it logs
 	b.standbys, b.unwitSince, b.unwitWarned = nil, time.Time{}, false

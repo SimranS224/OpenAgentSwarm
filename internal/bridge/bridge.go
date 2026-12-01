@@ -315,6 +315,7 @@ type Bridge struct {
 	// CheckpointEvery is how often the bridge checks the host's checkpoint; zero means every 5 seconds.
 	CheckpointEvery time.Duration
 	hostSize        int64 // the largest checkpoint size the host has signed that this bridge has seen
+	followFrom      int64 // the replica's size when it last held every entry of the host's checkpoint, 0 before
 	drand           *drand.Client
 	drandAt         time.Time  // when pollDrand last asked drand
 	drandRound      uint64     // drand's latest round as this bridge last read it
@@ -818,10 +819,12 @@ func (b *Bridge) replayLocked(e host.Entry, m proto.Message, leaf []byte, line i
 		if eff.Kind == "clock.tick" {
 			b.untickedTenure = false
 			b.tickRounds = append(b.tickRounds, tickAt{e.Index, b.st.Round})
-			// Only a tick fetched as the host's newest is measured, and only once a checkpoint said which that is: a
-			// replay or a catch-up meets ticks logged long before this bridge received them.
+			// Only a tick fetched as the host's newest, or logged after the replica last held the host's whole log,
+			// is measured, and only once a checkpoint said which that is: a replay or a catch-up meets ticks logged
+			// long before this bridge received them, while a host that follows a tick with another entry before this
+			// bridge looks mustn't hide it.
 			if len(eff.Scheduled) > 0 && b.cfg.DrandURL != "" && line == 0 && b.hostSize > 0 &&
-				e.Index+1 >= b.hostSize {
+				(e.Index+1 >= b.hostSize || (b.followFrom > 0 && e.Index >= b.followFrom)) {
 				b.lagChecks = append(b.lagChecks, lagCheck{index: e.Index, round: b.st.Round, at: time.Now(),
 					tasks: eff.Scheduled})
 			}
@@ -1315,6 +1318,9 @@ func (b *Bridge) CheckCheckpoint(ctx context.Context) error {
 	if err != nil {
 		b.alarm("checkpoint doesn't verify: " + err.Error())
 		return err
+	}
+	if b.hostSize > 0 && b.entries.len() >= b.hostSize {
+		b.followFrom = b.entries.len()
 	}
 	b.hostSize = max(b.hostSize, cp.Size)
 	if cp.Size > b.tree.Size() {
