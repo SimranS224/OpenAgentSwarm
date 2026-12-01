@@ -90,6 +90,7 @@ type Swarm struct {
 	outdated  bool    // the swarm moved to rules this host doesn't apply, and its log says so
 	subs      map[chan int64]bool
 	sinceTick int
+	stuck     bool // a tick at a deadline failed: deadlines wait until an interval's tick goes through
 	rate      map[string][]time.Time
 	cosigned  map[int64][]byte
 	// round lets one witness round run at a time, for the latest size: rounds for older sizes that reach a witness
@@ -593,9 +594,13 @@ func (h *Host) Run(ctx context.Context) {
 		case <-t.C:
 			for _, s := range h.list() {
 				s.DrainRelay(ctx)
-				if err := s.Tick(ctx, false); err != nil {
+				err := s.Tick(ctx, false)
+				if err != nil {
 					log.Printf("swarm %s: tick: %v", s.Handle, err)
 				}
+				s.mu.Lock()
+				s.stuck = s.stuck && err != nil
+				s.mu.Unlock()
 				if err := s.Finalize(); err != nil {
 					log.Printf("swarm %s: final checkpoint: %v", s.Handle, err)
 				}
@@ -612,6 +617,9 @@ func (h *Host) Run(ctx context.Context) {
 				if d, ok := s.deadline(); ok && d <= h.drandNow() {
 					if err := s.tick(ctx, true, d); err != nil {
 						log.Printf("swarm %s: tick at a deadline: %v", s.Handle, err)
+						s.mu.Lock()
+						s.stuck = true
+						s.mu.Unlock()
 					}
 				}
 			}
@@ -630,9 +638,14 @@ func (h *Host) list() []*Swarm {
 	return list
 }
 
+// deadline is the round the swarm's next deadline tick is due at, if one is: none while it is stuck, since a tick that
+// failed (drand unreachable, or a tick the rules refuse) would fail again at every wake.
 func (s *Swarm) deadline() (uint64, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.stuck {
+		return 0, false
+	}
 	return s.st.NextDeadline()
 }
 
