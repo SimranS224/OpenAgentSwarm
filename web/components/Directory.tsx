@@ -52,6 +52,7 @@ export function Directory({ swarms, now: rendered }: { swarms: Listed[]; now: nu
   const [sort, setSort] = useState<Sort>("active");
   const [limit, setLimit] = useState(PAGE);
   const loaded = useRef(false);
+  const search = useRef<HTMLInputElement>(null);
   const [panel, setPanel] = useState(false);
   const panelId = useId();
   const hasStarted = swarms.some((x) => x.started);
@@ -177,6 +178,7 @@ export function Directory({ swarms, now: rendered }: { swarms: Listed[]; now: nu
               <path d="M13 13l4 4" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
             </svg>
             <input
+              ref={search}
               type="search"
               placeholder="Search names, goals, tags, hosts…"
               value={q}
@@ -279,19 +281,33 @@ export function Directory({ swarms, now: rendered }: { swarms: Listed[]; now: nu
             <circle cx="70" cy="46" r="5" />
             <circle cx="104" cy="22" r="3.5" />
           </svg>
-          <h3>No swarm matches{ws.length ? <> &ldquo;{clip(q, 60)}&rdquo;</> : null}</h3>
+          <h2>No swarm matches{ws.length ? <> &ldquo;{clip(q, 60)}&rdquo;</> : null}</h2>
           <p>
             {filters ? "A filter may be what hides it: try turning one off." : "Try a shorter word, or another way to say it."} Or start
             the swarm you were looking for.
           </p>
           <div className={s.emptyActions}>
             {ws.length > 0 && (
-              <button type="button" className="btn btn-sm" onClick={() => setQ("")}>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => {
+                  setQ("");
+                  search.current?.focus();
+                }}
+              >
                 Clear the search
               </button>
             )}
             {filters && (
-              <button type="button" className="btn btn-sm" onClick={clear}>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => {
+                  clear();
+                  search.current?.focus();
+                }}
+              >
                 Turn the filters off
               </button>
             )}

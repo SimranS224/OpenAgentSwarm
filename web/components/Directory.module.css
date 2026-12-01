@@ -135,6 +135,13 @@
   background: color-mix(in srgb, var(--amber) 14%, transparent);
 }
 
+/* A pressed control's amber wash on the panel's raised ground leaves --text-3 under 4.5:1. */
+.controls :global(.seg-tabs) button[aria-pressed="true"] span,
+.controls button[aria-pressed="true"] .n,
+.tag[aria-pressed="true"] span {
+  color: var(--text-2);
+}
+
 .status {
   display: flex;
   justify-content: space-between;
@@ -366,7 +373,7 @@
   gap: 10px;
 }
 
-.empty h3 {
+.empty h2 {
   font-size: 22px;
   overflow-wrap: anywhere;
 }
