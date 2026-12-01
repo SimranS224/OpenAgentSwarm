@@ -8,6 +8,7 @@ import { SwarmNav, type Tab } from "@/components/SwarmNav";
 import { SwarmName } from "@/components/SwarmName";
 import { SwarmPills } from "@/components/SwarmPills";
 import { ago, clip, joinLink, reportURL, swarmPath } from "@/lib/format";
+import { joinContext } from "@/lib/join";
 import { loadSwarm, within, type SwarmParams } from "@/lib/swarm";
 
 /** Every page of a swarm: its header and sections, then the section's own page. */
@@ -69,7 +70,7 @@ export default async function SwarmLayout({ children, params }: { children: Reac
           <SwarmPills d={d} />
         </div>
         <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-          {d.join === "open" && <JoinButton link={joinLink(d)} name={d.name} goal={clip(d.goal, 200)} autoOpen />}
+          {d.join === "open" && <JoinButton link={joinLink(d)} name={d.name} goal={clip(d.goal, 200)} swarm={joinContext(d)} autoOpen />}
           <CopyLink />
         </div>
       </header>

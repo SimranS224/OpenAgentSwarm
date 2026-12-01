@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { HourClock, WorksWith } from "@/components/AgentVisuals";
+import { AgentWelcome, isNew } from "@/components/AgentWelcome";
 import { Freshen } from "@/components/AutoRefresh";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -95,6 +96,7 @@ export default async function AgentPage({ params }: Props) {
           The index serving this page is older than the page, so this agent&apos;s history isn&apos;t shown in full yet.
         </p>
       )}
+      {isNew(m) && <AgentWelcome d={d} m={m} />}
 
       <div className="task-grid" style={{ marginTop: 24 }}>
         <div className="col-main">

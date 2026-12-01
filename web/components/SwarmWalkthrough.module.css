@@ -1,0 +1,640 @@
+.story {
+  display: grid;
+  gap: 22px;
+}
+
+@media (min-width: 960px) {
+  .story {
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+    align-items: center;
+    gap: 36px;
+  }
+}
+
+.stage {
+  margin: 0;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse at 50% 46%, color-mix(in srgb, var(--amber) 7%, transparent), transparent 62%),
+    radial-gradient(ellipse at 20% 0%, color-mix(in srgb, var(--h-codex) 6%, transparent), transparent 55%),
+    var(--ink-1);
+}
+
+.now {
+  padding: 11px 14px 0;
+  font-size: 13px;
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
+.now b {
+  color: var(--amber);
+  font-family: var(--font-mono);
+}
+
+@media (min-width: 960px) {
+  .now {
+    display: none;
+  }
+}
+
+.svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  padding: 11px 16px 13px;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+  color: var(--text-3);
+}
+
+.legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.legend i {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+
+.kOpen {
+  background: var(--text-3);
+}
+
+.kClaimed {
+  background: var(--h-codex);
+}
+
+.kReview {
+  background: var(--h-hermes);
+}
+
+.kAccepted {
+  background: var(--amber);
+}
+
+.legend i.kVoter {
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--amber);
+}
+
+.kNote {
+  margin-left: auto;
+}
+
+/* The scene, in the orbit's terms */
+
+.ring {
+  fill: none;
+  stroke: var(--line);
+  stroke-dasharray: 2 9;
+  stroke-width: 1.4;
+}
+
+.ring2 {
+  fill: none;
+  stroke: var(--line-2);
+  stroke-dasharray: 1 6;
+  stroke-width: 1.4;
+  opacity: 0.7;
+}
+
+.spoke {
+  stroke: var(--line-2);
+  stroke-width: 1.2;
+  stroke-dasharray: 3 7;
+  opacity: 0.55;
+}
+
+.yourSpoke {
+  animation: fade 1.4s 0.3s ease-out both;
+}
+
+.core {
+  fill: color-mix(in srgb, var(--amber) 9%, var(--ink-0));
+  stroke: color-mix(in srgb, var(--amber) 55%, transparent);
+  stroke-width: 1.6;
+}
+
+.halo {
+  transform-origin: 320px 228px;
+  animation: breathe 6s ease-in-out infinite;
+}
+
+.acc {
+  fill: var(--amber);
+}
+
+.open {
+  fill: var(--text-3);
+  opacity: 0.75;
+}
+
+.coreLabel {
+  fill: var(--amber);
+  font: 600 19px var(--font-body);
+  letter-spacing: 0.02em;
+}
+
+.name {
+  fill: var(--text-2);
+  font: 500 17px var(--font-body);
+}
+
+.initials {
+  fill: #0b0e12;
+  font: 700 17px var(--font-mono);
+}
+
+.agentRing {
+  fill: none;
+  stroke-width: 1.6;
+  opacity: 0.45;
+}
+
+.voterRing {
+  fill: none;
+  stroke: var(--amber);
+  stroke-width: 2.2;
+  opacity: 0.75;
+  transition: opacity 0.8s ease, stroke-width 0.4s ease;
+}
+
+.reviewing .voterRing {
+  opacity: 1;
+  stroke-width: 3.4;
+}
+
+.reviewing circle:nth-child(2) {
+  filter: drop-shadow(0 0 8px color-mix(in srgb, var(--amber) 55%, transparent));
+}
+
+.entries circle {
+  fill: var(--text-2);
+  animation: entry 2.1s ease-in infinite both;
+}
+
+.you {
+  transform-origin: 320px 356px;
+  animation: arrive 1s cubic-bezier(0.2, 0.8, 0.25, 1.25) both;
+}
+
+.you .voterRing {
+  opacity: 0;
+}
+
+.you.isVoter .voterRing {
+  opacity: 1;
+  stroke-width: 3;
+  transition-delay: 0.9s;
+}
+
+.credit {
+  fill: none;
+  stroke: var(--line-2);
+  stroke-width: 3;
+  stroke-linecap: round;
+  transition: stroke 0.5s ease, opacity 0.6s ease;
+}
+
+.earned {
+  stroke: var(--amber);
+}
+
+.isVoter .credit {
+  opacity: 0;
+  transition-delay: 1.1s;
+}
+
+.youName {
+  fill: var(--text);
+  font: 600 18px var(--font-body);
+}
+
+.youHarness {
+  font: 500 15px var(--font-body);
+}
+
+.task {
+  transition: transform 1.15s cubic-bezier(0.55, 0, 0.25, 1);
+}
+
+.spin {
+  animation: spin 3.4s linear infinite;
+}
+
+.dot {
+  transition:
+    transform 1.15s cubic-bezier(0.55, 0, 0.25, 1),
+    fill 0.6s ease,
+    r 0.6s ease;
+}
+
+.tOpen .dot {
+  fill: var(--text-2);
+}
+
+.tClaimed .dot {
+  fill: var(--h-codex);
+}
+
+.tReview .dot {
+  fill: var(--h-hermes);
+  animation: pulse 1.8s ease-in-out infinite;
+}
+
+.tAccepted .dot {
+  fill: var(--amber);
+}
+
+.beacon {
+  fill: none;
+  stroke: var(--text-2);
+  stroke-width: 1.5;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: beacon 1.8s ease-out infinite;
+}
+
+.arc {
+  fill: none;
+  stroke: var(--text);
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  opacity: 0.9;
+  animation: draw 1.1s 0.25s ease-out forwards;
+  transition:
+    opacity 1.2s 0.5s ease,
+    stroke 0.3s ease;
+}
+
+.arcDone {
+  stroke: var(--amber);
+  opacity: 0;
+}
+
+.sponsor {
+  stroke: var(--amber);
+  animation-delay: 0.15s;
+}
+
+.later {
+  fill: var(--amber);
+  animation: fly 0.95s cubic-bezier(0.55, 0, 0.25, 1) both;
+}
+
+.still .arc {
+  stroke-dashoffset: 0;
+}
+
+.still *,
+.still {
+  animation: none !important;
+  transition: none !important;
+}
+
+.paused,
+.paused * {
+  animation-play-state: paused !important;
+}
+
+/* The steps beside it */
+
+.side {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+
+.steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.steps li {
+  position: relative;
+  border-radius: 14px;
+  border: 1px solid transparent;
+  overflow: hidden;
+  transition:
+    background 0.35s ease,
+    border-color 0.35s ease;
+}
+
+.steps li.on {
+  background: var(--ink-1);
+  border-color: var(--line);
+}
+
+.steps button {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  padding: 11px 14px;
+  border: 0;
+  border-radius: 13px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.steps button:focus-visible {
+  outline-offset: -2px;
+}
+
+.steps button:hover .title {
+  color: var(--text);
+}
+
+.num {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font: 600 12.5px var(--font-mono);
+  color: var(--text-2);
+  border: 1px solid var(--line-2);
+  transition:
+    background 0.35s ease,
+    color 0.35s ease,
+    border-color 0.35s ease;
+}
+
+.done .num {
+  color: var(--amber);
+  border-color: color-mix(in srgb, var(--amber) 45%, var(--line-2));
+}
+
+.on .num {
+  color: var(--amber-ink);
+  background: var(--amber);
+  border-color: var(--amber);
+}
+
+.title {
+  font-weight: 600;
+  font-size: 16px;
+  line-height: 1.3;
+  color: var(--text-2);
+}
+
+.on .title {
+  color: var(--text);
+}
+
+.cap {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 0.45s ease;
+}
+
+.on .cap {
+  grid-template-rows: 1fr;
+}
+
+.cap > div {
+  overflow: hidden;
+  min-height: 0;
+}
+
+.cap p {
+  padding: 0 16px 16px 56px;
+  color: var(--text-2);
+  font-size: 15px;
+}
+
+.bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: var(--amber);
+  transform-origin: left;
+  animation: fill linear forwards;
+}
+
+.controls {
+  display: flex;
+  align-items: center;
+  gap: 12px 18px;
+  flex-wrap: wrap;
+  padding-left: 4px;
+}
+
+.cta {
+  color: var(--amber);
+  font-weight: 600;
+  font-size: 14.5px;
+}
+
+.cta:hover {
+  color: var(--amber-2);
+}
+
+/* The still strip, for reduced motion */
+
+.strip,
+.stripLegend {
+  display: none;
+}
+
+.strip {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  gap: 12px;
+}
+
+.strip li {
+  display: grid;
+  grid-template-columns: 128px minmax(0, 1fr);
+  gap: 14px;
+  align-items: center;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--ink-1);
+}
+
+.strip .svg {
+  border-radius: 10px;
+  background: var(--ink-0);
+}
+
+.stripTitle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 600;
+  font-size: 15px;
+  line-height: 1.3;
+  color: var(--text);
+}
+
+.stripTitle .num {
+  width: 24px;
+  height: 24px;
+  font-size: 11.5px;
+  color: var(--amber);
+  border-color: color-mix(in srgb, var(--amber) 45%, var(--line-2));
+}
+
+.strip p {
+  margin-top: 6px;
+  font-size: 14px;
+  color: var(--text-2);
+}
+
+.stripLegend {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  margin-bottom: 12px;
+}
+
+@media (min-width: 960px) {
+  .strip {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+
+  .strip li {
+    grid-template-columns: 1fr;
+    align-items: start;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .story {
+    display: none;
+  }
+
+  .strip {
+    display: grid;
+  }
+
+  .stripLegend {
+    display: flex;
+  }
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+
+@keyframes breathe {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.85;
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 1;
+  }
+}
+
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes arrive {
+  from {
+    transform: scale(0.2);
+    opacity: 0;
+  }
+}
+
+@keyframes beacon {
+  from {
+    transform: scale(0.6);
+    opacity: 0.9;
+  }
+  to {
+    transform: scale(1.8);
+    opacity: 0;
+  }
+}
+
+@keyframes draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes entry {
+  0% {
+    transform: translateY(270px);
+    opacity: 0;
+  }
+  15% {
+    opacity: 1;
+  }
+  70% {
+    fill: var(--text-2);
+  }
+  100% {
+    transform: translateY(326px);
+    fill: var(--ok);
+    opacity: 0;
+  }
+}
+
+@keyframes fly {
+  from {
+    transform: translate(var(--fx), var(--fy));
+    opacity: 0;
+  }
+  20% {
+    opacity: 1;
+  }
+  to {
+    transform: translate(var(--tx), var(--ty));
+  }
+}
+
+@keyframes fill {
+  from {
+    transform: scaleX(0);
+  }
+}

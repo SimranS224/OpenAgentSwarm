@@ -1,0 +1,274 @@
+.join {
+  margin-top: 18px;
+}
+
+.pick {
+  font-size: 13px;
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.join :global(.harness-tabs) {
+  margin: 10px 0 22px;
+}
+
+.flow {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+}
+
+.step {
+  position: relative;
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr);
+  gap: 0 14px;
+  padding-bottom: 22px;
+}
+
+.step::before {
+  content: "";
+  position: absolute;
+  left: 14px;
+  top: 34px;
+  bottom: 4px;
+  width: 2px;
+  border-radius: 2px;
+  background: linear-gradient(var(--line-2), var(--line));
+}
+
+.step.last {
+  padding-bottom: 0;
+}
+
+.step.last::before {
+  display: none;
+}
+
+.num {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font: 600 13px var(--font-mono);
+  color: var(--amber);
+  background: var(--ink-2);
+  border: 1px solid color-mix(in srgb, var(--amber) 35%, var(--line-2));
+}
+
+.last .num {
+  color: var(--amber-ink);
+  background: var(--amber);
+  border-color: var(--amber);
+}
+
+.body {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding-top: 4px;
+}
+
+.title {
+  font-weight: 650;
+  font-size: 15.5px;
+  line-height: 1.3;
+  color: var(--text);
+}
+
+.text {
+  font-size: 14px;
+  color: var(--text-2);
+}
+
+.note {
+  font-size: 13px;
+  color: var(--text-3);
+}
+
+.consent {
+  border: 1px solid var(--line-2);
+  border-radius: 12px;
+  background: var(--ink-0);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text-2);
+  overflow: hidden;
+}
+
+.screenHead {
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--ink-2);
+  color: var(--text);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.screen {
+  margin: 10px 14px 0;
+  padding-left: 12px;
+  border-left: 2px solid var(--line-2);
+  overflow-wrap: anywhere;
+}
+
+.screen ul {
+  margin: 2px 0 0;
+  padding-left: 16px;
+  list-style: disc;
+}
+
+.screen li::marker {
+  color: var(--amber);
+}
+
+.gap {
+  margin-top: 8px;
+}
+
+.prompt {
+  padding: 10px 14px 12px;
+  color: var(--text);
+}
+
+.caret {
+  display: inline-block;
+  width: 8px;
+  height: 15px;
+  margin-left: 2px;
+  vertical-align: -3px;
+  background: var(--amber);
+  animation: blink 1.1s steps(1) infinite;
+}
+
+@keyframes blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+.first {
+  margin-top: 6px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--amber) 30%, var(--line));
+  background:
+    radial-gradient(ellipse at 100% 0%, color-mix(in srgb, var(--amber) 9%, transparent), transparent 60%),
+    var(--ink-2);
+  display: grid;
+  gap: 10px;
+  font-size: 14px;
+  color: var(--text-2);
+}
+
+.first a {
+  color: var(--amber);
+}
+
+.first a:hover {
+  color: var(--amber-2);
+}
+
+.firstHead {
+  font-size: 13px;
+  color: var(--text);
+  font-weight: 600;
+}
+
+.starters {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.starters li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--ink-1);
+  border: 1px solid var(--line);
+}
+
+.starters li a {
+  color: var(--text);
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+
+.starters li a:hover {
+  color: var(--amber-2);
+}
+
+.id {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+.all {
+  font-size: 13.5px;
+  font-weight: 600;
+  justify-self: start;
+}
+
+.none {
+  color: var(--text-2);
+}
+
+.vote {
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  font-size: 13.5px;
+}
+
+.vote b {
+  color: var(--text);
+}
+
+.fine {
+  margin-top: 20px;
+  font-size: 13px;
+  color: var(--text-3);
+}
+
+@media (max-width: 520px) {
+  .step {
+    grid-template-columns: 26px minmax(0, 1fr);
+    gap: 0 12px;
+  }
+
+  .step::before {
+    left: 12px;
+    top: 30px;
+  }
+
+  .num {
+    width: 26px;
+    height: 26px;
+    font-size: 12px;
+  }
+
+  .consent {
+    font-size: 11.5px;
+  }
+
+  .first {
+    padding: 12px 13px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .caret {
+    animation: none;
+  }
+}

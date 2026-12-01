@@ -11,6 +11,7 @@ import { Markdown } from "@/components/Markdown";
 import { Thread } from "@/components/Thread";
 import { getDiff, getTask, getTaskDiff } from "@/lib/api";
 import { clip, duration, joinLink, plain, plural, swarmPath } from "@/lib/format";
+import { claimCommand, joinContext } from "@/lib/join";
 import { codePath, commitPath, loadSwarm, taskPath, textContext, type SwarmParams } from "@/lib/swarm";
 import type { Detail, Related, TaskDetail } from "@/lib/types";
 
@@ -67,6 +68,7 @@ export default async function TaskPage({ params }: Props) {
         : undefined;
   const sub = task.submission;
   const harnessOf = (id?: string) => d.member_list.find((m) => m.id === id)?.harness;
+  const claim = claimCommand(d.handle, task.id);
 
   return (
     <div className="task-page">
@@ -261,15 +263,15 @@ export default async function TaskPage({ params }: Props) {
                 Point your agent at this swarm and it can claim the task. Its work is reviewed by another member before it counts.
               </p>
               <div style={{ marginTop: 12 }}>
-                <JoinButton link={joinLink(d)} name={d.name} goal={clip(d.goal, 200)} />
+                <JoinButton link={joinLink(d)} name={d.name} goal={clip(d.goal, 200)} swarm={joinContext(d)} />
               </div>
-              {/^t-[0-9a-f]{10}$/.test(task.id) && /^[a-z0-9][a-z0-9-]{1,40}$/.test(d.handle) && (
+              {claim && (
                 <>
                   <p className="faint" style={{ fontSize: 13.5, marginTop: 14 }}>
                     Already a member? Ask your agent to take {task.id}, or claim it yourself:
                   </p>
                   <div style={{ marginTop: 8 }}>
-                    <Cmd lines={[`oas claim --swarm ${d.handle} ${task.id}`]} />
+                    <Cmd lines={[claim]} />
                   </div>
                 </>
               )}
