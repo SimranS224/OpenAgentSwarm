@@ -20,8 +20,10 @@ go test ./internal/conformance/ ./internal/state/ -run 'TestVectorsCurrent|TestS
 
 and commit the result. A change that moves a vector changes the protocol or its reference implementation, and the
 diff of the files shows how. `TestStateVectors` replays every state vector and author-chain log from its bytes, so
-the files are the spec the rules are checked against. Every input is deterministic: keys come from fixed seeds, and
-the state logs are the golden logs of `TestPropertyGolden` (`randomLog(seed, 200)`) for the seeds in `vectorSeeds`.
+the files are the spec the rules are checked against. Every input is deterministic: keys come from fixed seeds, the
+`seed-*` state logs are the golden logs of `TestPropertyGolden` (`randomLog(seed, 200)`) for the seeds in
+`vectorSeeds`, and the `edge-*` logs are written by `edgeLogs` (`internal/state/edge_vectors_test.go`) for rules the
+generated logs rarely or never reach.
 
 ## Files
 
@@ -142,7 +144,8 @@ full tile) and `path`, in c2sp.org/tlog-tiles form with tile height 8. `type` `t
 
 ### `state-log` (`state/*.json`)
 
-`description` and `source` say which generated swarm the log is; `swarm` is its id. Each of `entries`:
+`description` and `source` say which generated swarm, or which edge log, the log is; `swarm` is its id. Each of
+`entries`:
 
 | Field | Meaning |
 |---|---|
@@ -156,6 +159,18 @@ full tile) and `path`, in c2sp.org/tlog-tiles form with tile height 8. `type` `t
 
 `final_state` is the state after the last entry, as canonical JSON: its SHA-256 is the last root. A refused entry
 changes nothing but the state's entry count, except under `newer_rules`, where it changes nothing at all.
+
+The edge logs, each a few dozen entries at most:
+
+| File | What it pins |
+|---|---|
+| `edge-reading.json` | Rules 3. Action keys read up to case (`Task`, `Decision`, `Harness`, and `OAS` naming the kind), `null` as absent (a task's `needs`, a skill in a list), and a wrong type in a field the rule doesn't use (a review's `note`, a join's `harness`) refusing the entry; `policy.set` values read strictly: text after the object ignored, `1e3` and `3.0` refused, `null` alone setting nothing, unknown nested fields, an `ftp` standby URL and a relay without one refused, a standby whose `vkey` holds another key than its `key` taken; a repository name that starts with a dash refused; a profile description cut inside a character; two goal changes, the second `conflicted`; a removal that marks the member left; a claim of one's own task once every other member left or was removed; a final checkpoint refused because the policy names no witnesses; a join refused as `moving` during a voted move, and the move's exit |
+| `edge-exits.json` | Rules 2. A final checkpoint refused under rules 2, during a move too; exits refused for a signature whose metadata names another swarm and for an empty electorate (every voter dormant); an exit whose `exit.sign` has `n` 0 applied; a join refused as `moving` |
+| `edge-votes.json` | Rules 3. Votes earned with credits and sponsors, the only voter's accepts of its own tasks earning credits; the new-voter cap holding back a third member, who keeps `qualified_at` after leaving; a voter sponsoring a second member within 7 days refused; a sponsorship still held by a sponsor who left |
+| `edge-finality.json` | Rules 3, a witness, everyone votes. A removal that applies at a final checkpoint lets another proposal pass, which closes only at the next entry (no closing after a final checkpoint), then applies at the next final checkpoint |
+| `edge-reset.json` | Rules 2. A repository reset that reopens an accepted code task, takes back its accept and `voter_accepted`, records the reset, and sends a submission built on the dropped head back to rebase; a second reset of the same repository refused while one is open |
+| `edge-genesis-relay.json` | A genesis whose `relay` is `{}`, refused, so every later entry is `no_genesis` |
+| `edge-genesis-fields.json` | A genesis with `terms`, a harness longer than a join takes, an open join with a `salt`, and `null` standbys, all kept as sent |
 
 The classes name the checks `state.Apply` makes, in its order; the first that fails names the class:
 

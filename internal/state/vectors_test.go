@@ -250,6 +250,10 @@ func vectorFiles() map[string][]byte {
 		name, data := stateFile(seed)
 		files[name] = data
 	}
+	for _, e := range edgeLogs() {
+		name, data := edgeFile(e)
+		files[name] = data
+	}
 	files["wire/author-chain.json"] = conformance.Encode(conformance.File{Format: conformance.Format,
 		Kind: "author-chain", Description: "Logs whose verdicts follow from signatures, joins, membership and the " +
 			"author and host chains alone, with the state root after each entry.", Vectors: chainLogs()})
