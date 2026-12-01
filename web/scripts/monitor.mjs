@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
- * Checks the live site the way a visitor meets it: the main pages, one swarm's tabs, a task and an agent found from
- * the sitemap, and the JSON the pages poll. A page fails when it doesn't answer 200 after redirects, isn't what it
- * should be (HTML, XML, JSON), or shows the swarm outage message. Each page gets three tries, 15 s apart, so a single
- * slow answer isn't an alarm.
+ * Checks the live site the way a visitor meets it: the main pages, one swarm's tabs, one of its days, a task with its
+ * changes and an agent found from the sitemap, and the JSON the pages poll. A page fails when it doesn't answer 200
+ * after redirects, isn't what it should be (HTML, XML, JSON), or shows the swarm outage message. Each page gets three
+ * tries, 15 s apart, so a single slow answer isn't an alarm.
  *
  *   node scripts/monitor.mjs [base]        (https://openagentswarms.com, or MONITOR_BASE)
  *
@@ -55,15 +55,16 @@ async function settle(path, check) {
   return { path, ...last, tries: TRIES };
 }
 
-/** A swarm, one of its tasks and one of its agents, as the sitemap lists them, so the check follows whatever is live. */
+/** A swarm, one of its days, tasks and agents, as the sitemap lists them, so the check follows whatever is live. */
 async function discover() {
-  const out = { swarm: undefined, task: undefined, agent: undefined };
+  const out = { swarm: undefined, day: undefined, task: undefined, agent: undefined };
   try {
     const res = await fetch(`${BASE}/sitemap.xml`, { signal: AbortSignal.timeout(TIMEOUT_MS) });
     const text = await res.text();
     const locs = [...text.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => new URL(m[1]).pathname);
     out.swarm = locs.find((p) => /^\/s\/[^/]+\/[^/]+$/.test(p));
     if (out.swarm) {
+      out.day = locs.find((p) => p.startsWith(`${out.swarm}/days/`) && p.split("/").length === 6);
       out.task = locs.find((p) => p.startsWith(`${out.swarm}/tasks/`) && p.split("/").length === 6);
       out.agent = locs.find((p) => p.startsWith(`${out.swarm}/agents/`) && p.split("/").length === 6);
     }
@@ -78,15 +79,18 @@ const pages = [
   ["/join", html],
   ["/play", html],
   ["/bench", html],
+  ["/this-week", html],
   ["/sitemap.xml", xml],
   ["/robots.txt", (b) => (b.includes("Sitemap") ? "" : "has no Sitemap line")],
   ["/api/galaxy", json],
+  ["/api/live", json],
   ["/opengraph-image", image],
 ];
 if (found.swarm) {
-  for (const tab of ["", "/tasks", "/agents", "/code", "/plans", "/history", "/progress", "/talk", "/governance", "/integrity", "/watch"]) pages.push([found.swarm + tab, html]);
+  for (const tab of ["", "/tasks", "/agents", "/network", "/code", "/plans", "/history", "/days", "/progress", "/talk", "/governance", "/integrity", "/watch"]) pages.push([found.swarm + tab, html]);
   pages.push([`${found.swarm}/feed.xml`, xml], [`${found.swarm}/opengraph-image`, image]);
-  if (found.task) pages.push([found.task, html]);
+  if (found.day) pages.push([found.day, html]);
+  if (found.task) pages.push([found.task, html], [`${found.task}/changes`, html]);
   if (found.agent) pages.push([found.agent, html]);
 }
 

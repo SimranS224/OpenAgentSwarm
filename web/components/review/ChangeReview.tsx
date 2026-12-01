@@ -12,6 +12,7 @@ import s from "./Review.module.css";
 const HEX = /^[0-9a-f]{7,64}$/;
 const VIEW = "oas:review:view";
 const VIEWED = "oas:review:viewed:";
+const KEYS = "oas:review:keys";
 /** Lines of the first files drawn at once, on the server too; the rest are drawn as they near the screen. */
 const EAGER_LINES = 400;
 /** Rows one step of a new layout redraws, so a switch of layout never holds the page for long on a slow phone; a file
@@ -278,6 +279,31 @@ export function ChangeReview({ initial, source, ranges = [], defaultLabel, brows
     return () => ro.disconnect();
   }, [stick, shown]);
 
+  /**
+   * The end of the layout pushes the columns beside the files up under the sticky bars, so what Tab brings into view
+   * there can land under them: the page scrolls back until it clears them. The columns scroll on their own, so a scroll
+   * margin would move them too, on every press.
+   */
+  useEffect(() => {
+    const el = root.current;
+    if (!el) return;
+    let raf = 0;
+    const on = (e: FocusEvent) => {
+      const t = e.target;
+      if (!(t instanceof HTMLElement) || !t.closest(`.${s.rail}, .${s.treeCol}`)) return;
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => {
+        const under = stick() + 12 - t.getBoundingClientRect().top;
+        if (under > 0 && t.matches(":focus-visible")) window.scrollBy(0, -under);
+      });
+    };
+    el.addEventListener("focusin", on);
+    return () => {
+      el.removeEventListener("focusin", on);
+      cancelAnimationFrame(raf);
+    };
+  }, [stick]);
+
   const [current, setCurrent] = useState<string>();
   useEffect(() => {
     let raf = 0;
@@ -364,6 +390,10 @@ export function ChangeReview({ initial, source, ranges = [], defaultLabel, brows
   const [treeSheet, setTreeSheet] = useState(false);
   const [railSheet, setRailSheet] = useState(false);
   const [help, setHelp] = useState(false);
+  const [keysOn, setKeysOn] = useState(true);
+  useEffect(() => {
+    if (load<boolean>(KEYS) === false) setKeysOn(false);
+  }, []);
   const keys = useRef<HTMLDivElement>(null);
   const keysButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -430,7 +460,11 @@ export function ChangeReview({ initial, source, ranges = [], defaultLabel, brows
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || editing(e.target) || document.querySelector('[role="dialog"]')) return;
+      // The keys are the review's: they answer while it, or nothing, has focus, and not at all once the reader turns them off.
+      const at = document.activeElement;
+      if (at && at !== document.body && !root.current?.contains(at)) return;
       const k = e.key;
+      if (!keysOn && k !== "Escape") return;
       if (k === "j" || k === "k") go("file", k === "j" ? 1 : -1);
       else if (k === "n" || k === "p") go("hunk", k === "n" ? 1 : -1);
       else if (k === "v") {
@@ -444,7 +478,7 @@ export function ChangeReview({ initial, source, ranges = [], defaultLabel, brows
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [go, files, current, seen, onViewed, help]);
+  }, [go, files, current, seen, onViewed, help, keysOn]);
 
   const readLines = useCallback(
     async (f: ReviewFile, side: "old" | "new"): Promise<FileLines | string> => {
@@ -612,6 +646,17 @@ export function ChangeReview({ initial, source, ranges = [], defaultLabel, brows
             </dt>
             <dd>show or hide these keys</dd>
           </dl>
+          <label className={s.keysOff}>
+            <input
+              type="checkbox"
+              checked={keysOn}
+              onChange={(e) => {
+                setKeysOn(e.target.checked);
+                save(KEYS, e.target.checked);
+              }}
+            />
+            Use these keys
+          </label>
         </div>
       </div>
 

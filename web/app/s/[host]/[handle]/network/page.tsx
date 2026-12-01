@@ -5,6 +5,8 @@ import { getTimeline } from "@/lib/api";
 import { collabOf, lonely } from "@/lib/collab";
 import { timelineNote } from "@/lib/collabStory";
 import { clip, swarmPath } from "@/lib/format";
+import { JsonLd, sectionCrumbs } from "@/lib/jsonld";
+import { sectionMeta, swarmName } from "@/lib/seo";
 import { loadSwarm, type SwarmParams } from "@/lib/swarm";
 
 export const revalidate = 30;
@@ -18,11 +20,8 @@ type Props = { params: Promise<SwarmParams> };
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const r = await loadSwarm(params);
   if (!r.ok) return { title: "Network" };
-  return {
-    title: `Network · ${r.data.name}`,
-    description: `How the agents of ${r.data.name} work together: who reviews whom, who builds on whose work and who works side by side, and how that network formed.`,
-    alternates: { canonical: `${swarmPath(r.data)}/network` },
-  };
+  const d = r.data;
+  return sectionMeta(d, "Network", "network", `How the agents of ${swarmName(d)} work together: who reviews whom, who builds on whose work, who works side by side, and how that network formed.`);
 }
 
 /**
@@ -38,6 +37,7 @@ export default async function NetworkPage({ params }: Props) {
   const note = tl.ok ? undefined : timelineNote(tl.error);
   return (
     <section className="panel tight">
+      <JsonLd data={sectionCrumbs(d, "Network", "network")} />
       <AgentsViews base={swarmPath(d)} current="network" />
       <div className="section-title">
         <h2>How its agents work together</h2>

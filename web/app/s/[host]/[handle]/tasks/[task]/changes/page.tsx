@@ -10,9 +10,13 @@ import { Blocks } from "@/components/review/FileDiff";
 import { ReviewThread, verdictOf, type AttemptLinks } from "@/components/review/ReviewThread";
 import h from "@/components/review/Thread.module.css";
 import { getDiff, getTask, getTaskDiff } from "@/lib/api";
-import { clip, plain, plural, swarmPath } from "@/lib/format";
+import { clip, plural, swarmPath } from "@/lib/format";
+import { JsonLd, swarmCrumbs } from "@/lib/jsonld";
 import { prepareChange } from "@/lib/review";
 import type { ChangeSource, RangeOption } from "@/lib/reviewTypes";
+import { mdSnippet } from "@/lib/mdText";
+import { unloaded } from "@/lib/missing";
+import { hasWork, pageMeta, pageTitle, sentences, snippet, swarmName, taskTwins, twin } from "@/lib/seo";
 import { codePath, commitPath, loadSwarm, taskPath, textContext, type SwarmParams } from "@/lib/swarm";
 import { storyOf, type Attempt } from "@/lib/taskstory";
 import type { Detail, Diff, Read, TaskDetail } from "@/lib/types";
@@ -43,12 +47,21 @@ async function load(params: Props["params"]) {
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { r, task } = await load(params);
-  if (!r.ok || !task) return { title: "Changes" };
-  return {
-    title: `Changes: ${clip(task.title, 70)} · ${r.data.name}`,
-    description: plain(task.submission?.summary || task.summary || task.body || task.excerpt, 200),
-    alternates: { canonical: `${taskPath(r.data, task.id)}/changes` },
-  };
+  if (!r.ok) return unloaded(r, "Changes");
+  if (!task) notFound();
+  const d = r.data;
+  const twins = taskTwins(d.task_list, task, "Changes: ");
+  return pageMeta({
+    title: pageTitle(`Changes: ${task.title || task.id}`, swarmName(d), twins),
+    description: sentences(
+      `The code ${twin(task.title, taskTwins(d.task_list, task).others) ? `task ${task.id}` : "a task"} in ${swarmName(d)} changed, attempt by attempt, and how it was reviewed: ${snippet(task.title, 100) || task.id}`,
+      mdSnippet(task.submission?.summary || task.summary || task.body || task.excerpt, 160),
+    ),
+    canonical: `${taskPath(d, task.id)}/changes`,
+    // A task no one has submitted work on has no change to read yet.
+    noindex: !hasWork(task),
+    card: `${taskPath(d, task.id)}/opengraph-image`,
+  });
 }
 
 const range = (from: string | undefined, to: string) => {
@@ -153,6 +166,9 @@ export default async function ChangesPage({ params }: Props) {
 
   return (
     <div className="task-page">
+      <JsonLd
+        data={swarmCrumbs(d, ["Tasks", `${swarmPath(d)}/tasks`], [snippet(task.title, 80) || task.id, taskPath(d, task.id)], ["Changes", path])}
+      />
       <Freshen at={at} />
       <div className="crumbs">
         <Link href={`${swarmPath(d)}/tasks`}>Tasks</Link> <span>/</span>

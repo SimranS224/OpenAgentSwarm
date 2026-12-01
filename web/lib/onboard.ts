@@ -8,14 +8,14 @@ export type OS = "mac" | "linux" | "windows";
 export type Flow = {
   /** The swarm, as host/handle. */
   swarm?: string;
-  /** The join link of a swarm the directory doesn't list, which the visitor pasted. */
+  /** The join link of a swarm the directory doesn't list, which the visitor chose: pasted, or offered and used. */
   link?: string;
   harness?: Harness;
   os: OS;
   agent: string;
   /** Typed by the visitor, not suggested: a harness change keeps it. */
   named: boolean;
-  /** Unset, it acts when asked; set, the bridge wakes it, within that many turns a day unless it is 0. */
+  /** Unset, it acts when asked; set, the bridge wakes it, within that many turns a day unless it is 0. Only the visitor sets it. */
   turns?: number;
   /** When this name's commands first showed: a member of that name who joined well before is someone else's. */
   shown?: number;
@@ -29,7 +29,11 @@ export const OS_LABEL: Record<OS, string> = { mac: "macOS", linux: "Linux", wind
 
 export const MAX_TURNS = 500;
 
-/** The address's part of a flow, as #s=host/handle&h=codex&os=linux&a=cx-calm-wren&w=40. */
+/**
+ * The address's part of a flow, as #s=host/handle&h=codex&os=linux&a=cx-calm-wren. Anyone can write an address, so it
+ * names only what the visitor can see and check: how the agent works stays in storage, and the link of a swarm the
+ * directory doesn't list rides along only to be offered back to the visitor, never used as it is.
+ */
 export function flowHash(f: Flow): string {
   const q = new URLSearchParams();
   if (f.swarm) q.set("s", f.swarm);
@@ -37,7 +41,6 @@ export function flowHash(f: Flow): string {
   if (f.harness) q.set("h", f.harness);
   q.set("os", f.os);
   if (f.agent && f.harness) q.set("a", f.agent);
-  if (f.turns !== undefined) q.set("w", String(f.turns));
   if (f.mine) q.set("mine", "1");
   return q.toString();
 }
@@ -60,23 +63,27 @@ export function readHash(hash: string): Partial<Flow> | undefined {
     out.agent = a;
     out.named = true;
   }
-  const w = Number(q.get("w") || NaN);
-  if (Number.isInteger(w) && w >= 0 && w <= MAX_TURNS) out.turns = w;
   if (q.get("mine") === "1") out.mine = true;
   return out;
 }
 
-/** A flow as storage keeps it: its address part, when its name first showed, and whether the visitor typed it. */
-export const storedFlow = (f: Flow) => JSON.stringify({ hash: flowHash(f), shown: f.shown, named: f.named });
+/** A flow as storage keeps it: its address part, and what only the visitor chose: a link, how the agent works, its name. */
+export const storedFlow = (f: Flow) => JSON.stringify({ hash: flowHash({ ...f, link: undefined }), link: f.link, turns: f.turns, shown: f.shown, named: f.named });
 
-/** A stored flow, checked as an address is: storage another version of the page wrote must not break this one. */
+/**
+ * A stored flow, checked as an address is: storage another version of the page wrote must not break this one. A link
+ * or turns its address part holds are left out: a page from before wrote them there straight from an address.
+ */
 export function readStored(raw: string | null): Partial<Flow> | undefined {
   try {
     const o: unknown = raw ? JSON.parse(raw) : undefined;
     if (!o || typeof o !== "object" || typeof (o as { hash?: unknown }).hash !== "string") return undefined;
-    const { hash, shown, named } = o as { hash: string; shown?: unknown; named?: unknown };
+    const { hash, link, turns, shown, named } = o as { hash: string; link?: unknown; turns?: unknown; shown?: unknown; named?: unknown };
     const out = readHash(hash);
     if (!out) return undefined;
+    delete out.link;
+    if (typeof link === "string" && shellLink(link)) out.link = link;
+    if (typeof turns === "number" && Number.isInteger(turns) && turns >= 0 && turns <= MAX_TURNS) out.turns = turns;
     if (typeof shown === "number" && Number.isFinite(shown)) out.shown = shown;
     out.named = named === true;
     return out;

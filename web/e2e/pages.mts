@@ -1,5 +1,5 @@
-import type { Locator, Page as Tab } from "@playwright/test";
-import { ARRIVAL, build, HOST, older } from "./fake-index.mjs";
+import { expect, type Locator, type Page as Tab } from "@playwright/test";
+import { ARRIVAL, build, HOST, older, RESUBMITTED } from "./fake-index.mjs";
 
 /** What the tests know of a swarm in the fake index, to name its pages. */
 export type Swarm = {
@@ -17,10 +17,14 @@ export type Swarm = {
    * each submission but not its code. */
   back?: string;
   rebase?: string;
+  /** A waiting task its worker's bridge resubmitted onto a new head on its own. */
+  resent?: string;
   /** The root of one of its plans, where tasks build on others. */
   plan?: string;
   /** On big, the member whose id is an HTML tag. */
   agent: string;
+  /** How many members it has now. */
+  members: number;
   /** A member who joined and left, so the timeline and the log know them but the member list doesn't. */
   left?: string;
   repo?: string;
@@ -39,6 +43,9 @@ export type Swarm = {
   /** A day of its life (on big, one in the middle of it), and today, YYYY-MM-DD in UTC. */
   day: string;
   today: string;
+  /** On newborn, the task resubmitted onto a change that landed in the tick it was logged (RESUBMITTED): a moment it
+   * was in review, and the day it was accepted. */
+  resubmitted?: { title: string; at: string; day: string };
 };
 
 /**
@@ -61,9 +68,16 @@ export type Row = {
   fetch?: "png" | "svg" | "json" | "xml";
   /** The status a fetched row answers while the index is down, when not 200. */
   down?: number;
-  /** A page heavy enough on the big swarm (a two-thousand-line file, a thread of four hundred entries) that its checks
-   * get three times the usual time on a small CI runner. */
+  /** A page heavy enough (a two-thousand-line file, a thread of four hundred entries, a change review drawn line by
+   * line) that its checks, axe above all, get three times the usual time on a small CI runner. */
   slow?: true;
+  /** Text it must show. */
+  says?: RegExp;
+  lacks?: RegExp;
+  url?: RegExp;
+  storage?: Record<string, string>;
+  /** What it must do when used, tried after the other checks. */
+  act?: (page: Tab) => Promise<void>;
 };
 
 const tab = (label: string) => (p: Tab) =>
@@ -74,7 +88,106 @@ const heading = (name: string | RegExp) => (p: Tab) => p.getByRole("heading", { 
 /** What a page that answers 404 shows. */
 export const notFound = heading("Not in the directory");
 
+const old = process.env.E2E_MODE === "old";
+const wide = (p: Tab) => (p.viewportSize()?.width ?? 0) >= 1000;
+
+/** Whether the focused element shows, not under a sticky bar or the dock; `within` names where it must be. */
+const focusShows = (p: Tab, within: string) =>
+  p.evaluate((within) => {
+    const a = document.activeElement;
+    if (!a || !a.closest(within)) return false;
+    const r = a.getBoundingClientRect();
+    const at = document.elementFromPoint(r.left + Math.min(6, r.width / 2), r.top + r.height / 2);
+    return !!at && a.contains(at);
+  }, within);
+
+/**
+ * The review used by keyboard: an expander keeps focus, or hands it to the lines it opened when it goes with them; the
+ * review's keys don't answer from outside it; and on a wide screen the rail beside the files, pushed up under the
+ * sticky bars at the end of the page, comes back for what Tab brings into view in it and for a scroll over it.
+ */
+async function reviewByKeyboard(p: Tab) {
+  const file = (name: string) => p.locator("[data-file]").filter({ has: p.locator("h3", { hasText: name }) });
+  const press = async (box: Locator, name: string | RegExp, lands: "BUTTON" | "TR") => {
+    const rows = box.locator("tbody tr");
+    const before = await rows.count();
+    await box.getByRole("button", { name }).first().focus();
+    await p.keyboard.press("Enter");
+    await expect.poll(() => rows.count(), `${name} opens lines`).toBeGreaterThan(before);
+    const id = await box.getAttribute("id");
+    const at = () => p.evaluate(() => ({ tag: document.activeElement?.tagName, file: document.activeElement?.closest("[data-file]")?.id }));
+    await expect.poll(at, `after ${name}, focus is on a ${lands} of its file`).toEqual({ tag: lands, file: id });
+  };
+  const bounds = file("Bounds.lean");
+  await press(bounds, "Show 20 more unchanged lines below the hunk before", "BUTTON");
+  await press(bounds, /^Show \d+ unchanged lines$/, "TR");
+  await press(file("Generated.lean"), /^Show the other \d+ lines$/, "TR");
+
+  const viewed = p.locator("[data-file] header input[type=checkbox]:checked");
+  const marked = await viewed.count();
+  await p.getByRole("link", { name: "OpenAgentSwarms home" }).focus();
+  const y = await p.evaluate(() => scrollY);
+  await p.keyboard.press("v");
+  await p.keyboard.press("j");
+  await p.waitForTimeout(300);
+  expect(await viewed.count(), "v with the site's header focused marks no file viewed").toBe(marked);
+  expect(await p.evaluate(() => scrollY), "j with the site's header focused moves nothing").toBe(y);
+  await p.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await p.keyboard.press("v");
+  await expect.poll(() => viewed.count(), "v with nothing focused marks the file in view").toBe(marked + 1);
+
+  if (!wide(p)) return;
+  await p.evaluate(() => {
+    scrollTo(0, document.documentElement.scrollHeight);
+    scrollBy(0, document.querySelector("aside a[href]")!.getBoundingClientRect().top - 70);
+    const own = [...document.querySelector('[id$="-files"]')!.querySelectorAll<HTMLElement>("a[href], button, input")].filter((e) => e.offsetParent);
+    own[own.length - 1].focus({ preventScroll: true });
+  });
+  await p.keyboard.press("Tab");
+  await expect.poll(() => focusShows(p, "aside"), "Tab into the rail at the end of the page lands clear of the sticky bars").toBe(true);
+  await p.evaluate(() => {
+    (document.activeElement as HTMLElement | null)?.blur();
+    document.querySelector("aside")!.scrollTop = 0;
+    scrollTo(0, document.documentElement.scrollHeight);
+  });
+  const rail = p.locator("aside");
+  const box = (await rail.boundingBox())!;
+  await p.mouse.move(box.x + box.width / 2, Math.min(860, Math.max(200, box.y + box.height - 60)));
+  for (let k = 0; k < 8; k++) {
+    await p.mouse.wheel(0, -150);
+    await p.waitForTimeout(50);
+  }
+  await expect.poll(() => rail.evaluate((r) => r.getBoundingClientRect().top), "a scroll over the rail at its own top brings it out from under the bars").toBeGreaterThan(150);
+}
+
+/** The agent the address picks, by a link or straight, shows with its card clear of the site's and the swarm's bars,
+ * and the count of agents is of those still in the swarm, beside the one who left. */
+async function agentPicked(p: Tab) {
+  const shows = () =>
+    p.evaluate(() => {
+      const stage = document.getElementById("network-stage")!.getBoundingClientRect();
+      const card = document.querySelector('[role="group"][aria-label^="About"]');
+      const r = card?.getBoundingClientRect();
+      const at = r && document.elementFromPoint(r.left + 24, r.top + 16);
+      return stage.top >= 110 && stage.top <= 200 && !!at && card!.contains(at);
+    });
+  await expect.poll(shows, "the agent the address picks is in view, its card clear of the bars").toBe(true);
+  const big = SWARMS.find((s) => s.handle === "big")!;
+  await expect(p.getByText(new RegExp(`^Now: ${big.members} agents${old ? "" : " and 1 who left"};`))).toBeVisible();
+  if (old) return;
+  await p.goto(`${big.base}/agents/founder`);
+  await p.getByRole("link", { name: /See it in the swarm.s network/ }).click();
+  await p.waitForURL(/\/network#a=founder$/);
+  await expect.poll(shows, "the agent's link to the network brings its card into view").toBe(true);
+}
+
 const enc = encodeURIComponent;
+
+/** The guided join's storage after a visit that chose what only a visitor may: a link, how the agent works. */
+const joined = (hash: string, chose: { link?: string; turns?: number } = {}) => ({ "oas.join": JSON.stringify({ hash, named: true, ...chose }) });
+/** A swarm the directory doesn't list, on a host named to pass for the directory's. */
+const LURE = { host: "host.openagentswarms.com.example", link: `https://host.openagentswarms.com.example/s/erdos#oas1${"a".repeat(52)}` };
+const lured = `s=${enc(`${LURE.host}/erdos`)}&l=${enc(LURE.link)}&h=claude-code&os=mac&a=cc-e2e-lured`;
 const code = (s: Swarm, path = "") => `${s.base}/code/${enc(s.repo!)}/head${path ? "/" + path.split("/").map(enc).join("/") : ""}`;
 
 export const PAGES: Row[] = [
@@ -83,8 +196,29 @@ export const PAGES: Row[] = [
   { name: "swarms, searched", path: `/swarms?q=${enc("إثبات")}`, landmark: h1("Swarms") },
   { name: "join", path: "/join", landmark: h1("Join a swarm with your agent"), static: true },
   { name: "join, a swarm picked", path: `/join#s=${HOST}/newborn`, landmark: (p) => p.getByText("Your agent runs in") },
-  { name: "join, the commands on Windows", path: `/join#s=${HOST}/big&h=codex&os=windows&a=cx-e2e-wren&w=40`, landmark: heading(/Waiting for cx-e2e-wren/) },
-  { name: "join, on its own with no daily limit", path: `/join#s=${HOST}/big&h=claude-code&os=linux&a=cc-e2e-free&w=0`, landmark: heading(/Waiting for cc-e2e-free/) },
+  // How the agent works is the visitor's own choice, kept in storage: an address never sets it.
+  {
+    name: "join, the commands on Windows",
+    path: `/join#s=${HOST}/big&h=codex&os=windows&a=cx-e2e-wren`,
+    storage: joined(`s=${HOST}/big&h=codex&os=windows&a=cx-e2e-wren`, { turns: 40 }),
+    landmark: heading(/Waiting for cx-e2e-wren/),
+    says: /--autonomy work --turns-per-day 40/,
+  },
+  {
+    name: "join, on its own with no daily limit",
+    path: `/join#s=${HOST}/big&h=claude-code&os=linux&a=cc-e2e-free`,
+    storage: joined(`s=${HOST}/big&h=claude-code&os=linux&a=cc-e2e-free`, { turns: 0 }),
+    landmark: heading(/Waiting for cc-e2e-free/),
+    says: /--agent cc-e2e-free --autonomy work(?! --turns)/,
+  },
+  { name: "join, an address that asks for autonomy", path: `/join#s=${HOST}/big&h=claude-code&os=linux&a=cc-e2e-asked&w=0`, landmark: heading(/Waiting for cc-e2e-asked/), says: /--agent cc-e2e-asked/, lacks: /--autonomy/ },
+  // A link the directory doesn't list is offered, its host named, never picked for the visitor; one they chose before is.
+  { name: "join, a link from someone else", path: `/join#${lured}&w=0`, landmark: (p) => p.getByText(/a swarm the directory doesn.t list/), says: new RegExp(`Its host is ${LURE.host.replaceAll(".", "\\.")}`), lacks: /oas join '/ },
+  { name: "join, a link an older page stored", path: "/join", storage: joined(`${lured}&w=0`), landmark: (p) => p.getByText(/isn.t among the open swarms this page lists/), lacks: /oas join '/ },
+  { name: "join, a link the visitor chose", path: `/join#${lured}`, storage: joined(lured, { link: LURE.link }), landmark: (p) => p.getByText(`Join erdos on ${LURE.host}`), says: /oas join 'https:\/\/host\.openagentswarms\.com\.example\/s\/erdos#oas1a{52}' --harness claude-code --agent cc-e2e-lured(?! --autonomy)/ },
+  // A swarm's Join sheet links here for another swarm: what the visitor picked there gives way to the cards.
+  { name: "join, another swarm", path: "/join#pick", storage: joined(`s=${HOST}/big&h=codex&os=linux`), landmark: (p) => p.getByText(/^Open swarms anyone can join/), url: /\/join$/, lacks: /Step 1 of 4, done/ },
+  { name: "join, a swarm past the cards", path: `/join#s=${HOST}/empty&h=codex&os=linux&a=cx-e2e-late`, landmark: heading(/Waiting for cx-e2e-late/) },
   { name: "join, a hostile name", path: `/join#s=${HOST}/big&h=mcp&a=${enc("<img src=x onerror=alert(1)>")}`, landmark: (p) => p.getByText("A name starts with a lowercase letter.") },
   // The fake's newcomer joins a moment after the page first asks for it; an older index has no per-member endpoint.
   {
@@ -107,17 +241,35 @@ export const PAGES: Row[] = [
   { name: "bench of agents that name no model", path: "/bench/models/~", landmark: h1(), old: 404 },
   { name: "password swarm", path: `/s/${HOST}/locked`, landmark: heading("Only the catalog entry is public") },
   { name: "unknown swarm", path: `/s/${HOST}/no-such-swarm`, status: 404, landmark: notFound },
+  // A swarm the index doesn't follow shows its catalog entry on its sections, but has no items under them.
+  { name: "task of a password swarm", path: `/s/${HOST}/locked/tasks/t-0000000000`, status: 404, landmark: notFound },
+  { name: "agent of a password swarm", path: `/s/${HOST}/locked/agents/founder`, status: 404, landmark: notFound },
+  { name: "day of a password swarm", path: `/s/${HOST}/locked/days/2026-11-30`, status: 404, landmark: notFound },
+  { name: "code of a password swarm", path: `/s/${HOST}/locked/code`, status: 404, landmark: notFound },
+  { name: "unknown task", path: `/s/${HOST}/big/tasks/t-0000000000`, status: 404, landmark: notFound },
+  { name: "unknown agent", path: `/s/${HOST}/big/agents/no-such-agent`, status: 404, landmark: notFound },
+  { name: "unknown proposal", path: `/s/${HOST}/big/governance/p-0000000000`, status: 404, landmark: notFound },
+  { name: "unknown file", path: `/s/${HOST}/big/code/mathlib-swarm/head/no/such/file.lean`, status: 404, landmark: notFound },
 
   { name: "overview", path: (s) => s.base, landmark: tab("Overview") },
   { name: "tasks", path: (s) => `${s.base}/tasks`, landmark: tab("Tasks") },
   { name: "progress", path: (s) => `${s.base}/progress`, landmark: tab("Progress") },
   { name: "agents", path: (s) => `${s.base}/agents`, landmark: tab("Agents") },
   { name: "agents network", path: (s) => `${s.base}/network`, landmark: heading("How its agents work together") },
+  { name: "agents network, an agent picked", path: (s) => s.handle === "big" && `${s.base}/network#a=founder`, landmark: heading("How its agents work together"), act: agentPicked },
   { name: "code", path: (s) => !!s.repo && `${s.base}/code`, landmark: tab("Code") },
   { name: "talk", path: (s) => `${s.base}/talk`, landmark: tab("Talk") },
   { name: "governance", path: (s) => `${s.base}/governance`, landmark: tab("Governance") },
   { name: "integrity", path: (s) => `${s.base}/integrity`, landmark: tab("Integrity") },
   { name: "history", path: (s) => `${s.base}/history`, landmark: tab("History") },
+  // The history at a moment a resubmission waits for review: a submission an accept sent back to rebase goes back
+  // before its resubmission logged in the same tick, not after it.
+  {
+    name: "history",
+    path: (s) => !!s.resubmitted && process.env.E2E_MODE !== "old" && `${s.base}/history#t=${s.resubmitted.at}`,
+    landmark: (p) =>
+      p.getByLabel("The task board at this moment").locator("div.card").filter({ has: p.getByRole("heading", { level: 3, name: /^In review/ }) }).getByRole("link", { name: RESUBMITTED.title }),
+  },
   { name: "plans", path: (s) => !!s.plan && `${s.base}/plans`, landmark: tab("Plans") },
   { name: "plans, none yet", path: (s) => !s.plan && `${s.base}/plans`, landmark: heading("No plans yet") },
   { name: "plan", path: (s) => !!s.plan && `${s.base}/plans/${enc(s.plan)}`, landmark: h1() },
@@ -129,15 +281,23 @@ export const PAGES: Row[] = [
   { name: "thread", path: (s) => !!s.task && `${s.base}/tasks/${enc(s.task)}/thread`, landmark: h1(), old: 404, slow: true },
   { name: "accepted task", path: (s) => !!s.done && `${s.base}/tasks/${enc(s.done)}`, landmark: h1() },
   { name: "waiting task", path: (s) => !!s.waiting && `${s.base}/tasks/${enc(s.waiting)}`, landmark: h1() },
-  { name: "changes", path: (s) => !!s.task && `${s.base}/tasks/${enc(s.task)}/changes`, landmark: h1() },
-  { name: "changes of an accepted task", path: (s) => !!s.done && `${s.base}/tasks/${enc(s.done)}/changes`, landmark: h1() },
-  { name: "changes of a waiting task", path: (s) => !!s.waiting && `${s.base}/tasks/${enc(s.waiting)}/changes`, landmark: h1() },
-  { name: "changes of a task sent back", path: (s) => !!s.back && `${s.base}/tasks/${enc(s.back)}/changes`, landmark: h1() },
-  { name: "changes of a task back to rebase", path: (s) => !!s.rebase && `${s.base}/tasks/${enc(s.rebase)}/changes`, landmark: h1() },
+  { name: "changes", path: (s) => !!s.task && `${s.base}/tasks/${enc(s.task)}/changes`, landmark: h1(), slow: true },
+  { name: "changes of an accepted task", path: (s) => !!s.done && `${s.base}/tasks/${enc(s.done)}/changes`, landmark: h1(), act: old ? undefined : reviewByKeyboard, slow: true },
+  { name: "changes of a waiting task", path: (s) => !!s.waiting && `${s.base}/tasks/${enc(s.waiting)}/changes`, landmark: h1(), slow: true },
+  { name: "changes of a task sent back", path: (s) => !!s.back && `${s.base}/tasks/${enc(s.back)}/changes`, landmark: h1(), slow: true },
+  { name: "changes of a task back to rebase", path: (s) => !!s.rebase && `${s.base}/tasks/${enc(s.rebase)}/changes`, landmark: h1(), slow: true },
+  {
+    name: "changes of a task its bridge resubmitted",
+    path: (s) => !!s.resent && `${s.base}/tasks/${enc(s.resent)}/changes`,
+    landmark: h1(),
+    says: old ? undefined : /Since attempt 1: on a newer base, the same summary, with the bridge's note that it was resubmitted unchanged\./,
+    slow: true,
+  },
   {
     name: "changes between two commits",
     path: (s) => !!s.done && !!s.older && `${s.base}/tasks/${enc(s.done)}/changes?${new URLSearchParams({ from: s.older, to: s.commit! })}`,
     landmark: h1(),
+    slow: true,
   },
   { name: "agent", path: (s) => `${s.base}/agents/${enc(s.agent)}`, landmark: h1() },
   { name: "agent named constructor", path: (s) => s.handle === "big" && `${s.base}/agents/constructor`, landmark: h1("constructor") },
@@ -149,10 +309,17 @@ export const PAGES: Row[] = [
   { name: "Python file", path: (s) => !!s.source && code(s, s.source), landmark: tab("Code"), old: 404, slow: true },
   { name: "binary file", path: (s) => !!s.binary && code(s, s.binary), landmark: tab("Code"), old: 404 },
   { name: "file at a long path", path: (s) => !!s.deep && code(s, s.deep), landmark: tab("Code"), old: 404 },
-  { name: "commit", path: (s) => !!s.commit && `${s.base}/code/${enc(s.repo!)}/commit/${s.commit}`, landmark: h1(), old: 404 },
+  { name: "commit", path: (s) => !!s.commit && `${s.base}/code/${enc(s.repo!)}/commit/${s.commit}`, landmark: h1(), old: 404, slow: true },
   { name: "proposal", path: (s) => !!s.proposal && `${s.base}/governance/${enc(s.proposal)}`, landmark: h1() },
   { name: "days", path: (s) => `${s.base}/days`, landmark: heading("Day by day") },
   { name: "day", path: (s) => `${s.base}/days/${s.day}`, landmark: h1(), old: 404 },
+  // Its attempts are its submissions, as its task page counts them: a resubmission after a rebase is one.
+  {
+    name: "day of a task accepted after a send-back and a rebase",
+    path: (s) => !!s.resubmitted && `${s.base}/days/${s.resubmitted.day}`,
+    landmark: (p) => p.locator("li").filter({ hasText: RESUBMITTED.title }).getByText(/on its 3rd attempt, after 1 send-back/),
+    old: 404,
+  },
   { name: "today", path: (s) => s.handle === "big" && `${s.base}/days/${s.today}`, landmark: h1(), old: 404 },
   { name: "day before the swarm", path: (s) => s.handle === "newborn" && `${s.base}/days/2000-01-01`, status: 404, landmark: notFound },
   { name: "day that isn't one", path: `/s/${HOST}/big/days/2026-02-30`, status: 404, landmark: notFound },
@@ -185,6 +352,9 @@ export const PAGES: Row[] = [
   { name: "search in Arabic", path: `/api/search?q=${enc("إثبات")}&in=${enc(`${HOST}/big`)}`, fetch: "json" },
   { name: "feed", path: (s) => `${s.base}/feed.xml`, fetch: "xml", down: 502 },
   { name: "sitemap", path: "/sitemap.xml", fetch: "xml" },
+  { name: "sitemap of the site's own pages", path: "/sitemaps/site.xml", fetch: "xml" },
+  { name: "sitemap of a swarm's pages", path: (s) => `/sitemaps/s/${HOST}/${s.handle}/pages.xml`, fetch: "xml", down: 500 },
+  { name: "sitemap of a swarm's tasks", path: (s) => !!s.task && `/sitemaps/s/${HOST}/${s.handle}/tasks.xml`, fetch: "xml", down: 500 },
 ];
 
 /**
@@ -205,11 +375,11 @@ export const DEBT: { pages: string[]; rule: string; within: string; why: string 
   { pages: ["accepted task"], rule: "scrollable-region-focusable", within: 'article[aria-label^="Attempt "] > [class*="summary"]', why: "an attempt's long summary scrolls but can't take focus" },
 ];
 
-const data = build();
+const data = build(process.env.FAKE_INDEX_NOW ? new Date(process.env.FAKE_INDEX_NOW) : undefined);
 
 /** Each swarm as the index of this run's mode gives it: an older index leaves out what tasks build on, so no plans. */
 export const SWARMS: Swarm[] = ["big", "empty", "newborn"].map((handle) => {
-  const { id, detail, map, repo, gone, rebased } = data.swarms.find((s) => s.summary.handle === handle)!;
+  const { id, detail, map, repo, gone, rebased, bridged } = data.swarms.find((s) => s.summary.handle === handle)!;
   const d = process.env.E2E_MODE === "old" ? older(detail) : detail;
   const paths = (map?.files ?? []).map((f) => f.path);
   const nested = paths.filter((p) => p.includes("/"));
@@ -226,8 +396,10 @@ export const SWARMS: Swarm[] = ["big", "empty", "newborn"].map((handle) => {
     waiting: other((t) => t.status === "submitted"),
     back: other((t) => t.status === "claimed" && (t.send_backs ?? 0) > 0),
     rebase: rebased && [...rebased][0],
+    resent: bridged && [...bridged.keys()][0],
     plan: d.task_list.find((t) => !(t.refs ?? []).some((r) => r !== t.id) && d.task_list.some((u) => u.id !== t.id && u.refs?.includes(t.id)))?.id,
     agent: (d.member_list.find((m) => /[<>]/.test(m.id)) ?? d.member_list.at(-1)!).id,
+    members: d.member_list.length,
     left: gone?.[0]?.id,
     repo: repo?.name,
     folder: odd?.slice(0, odd.lastIndexOf("/")),
@@ -241,6 +413,14 @@ export const SWARMS: Swarm[] = ["big", "empty", "newborn"].map((handle) => {
     proposal: d.proposals[0]?.id,
     day: new Date(started + (handle === "big" ? 3 * 86_400_000 : 0)).toISOString().slice(0, 10),
     today: data.now.toISOString().slice(0, 10),
+    resubmitted:
+      handle === RESUBMITTED.swarm
+        ? {
+            title: RESUBMITTED.title,
+            at: new Date(started + ((RESUBMITTED.resubmitted + RESUBMITTED.accepted) / 2) * 60_000).toISOString().replace(".000Z", "Z"),
+            day: new Date(started + RESUBMITTED.accepted * 60_000).toISOString().slice(0, 10),
+          }
+        : undefined,
   };
 });
 

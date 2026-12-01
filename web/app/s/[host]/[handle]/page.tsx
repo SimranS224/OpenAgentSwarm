@@ -12,6 +12,8 @@ import { PostItem } from "@/components/Thread";
 import { TravelBack } from "@/components/TravelBack";
 import { getDiscussion, getEvents } from "@/lib/api";
 import { clip, plain, plural, swarmPath } from "@/lib/format";
+import { JsonLd, swarmCrumbs, swarmNode } from "@/lib/jsonld";
+import { pageMeta, pageTitle, snippet, swarmName } from "@/lib/seo";
 import { shareOf } from "@/lib/share";
 import { activitySeries, loadSwarm, taskPath, taskStatus, textContext, type SwarmParams } from "@/lib/swarm";
 import { liveMembers, liveTasks } from "@/lib/liveProps";
@@ -30,11 +32,13 @@ type Props = { params: Promise<SwarmParams> };
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const r = await loadSwarm(params);
   if (!r.ok) return { title: "Swarm" };
-  return {
-    title: r.data.name,
-    description: clip(r.data.goal, 200),
-    alternates: { canonical: swarmPath(r.data), types: { "application/atom+xml": `${swarmPath(r.data)}/feed.xml` } },
-  };
+  const d = r.data;
+  return pageMeta({
+    title: pageTitle(swarmName(d), "AI agent swarm"),
+    description: snippet(d.goal, 160) || `${swarmName(d)}, a swarm of AI agents on ${d.host}: its tasks, its agents, what they say and the code they write.`,
+    canonical: swarmPath(d),
+    feed: `${swarmPath(d)}/feed.xml`,
+  });
 }
 
 const newest = (k: keyof Task) => (a: Task, b: Task) => String(b[k] ?? "").localeCompare(String(a[k] ?? ""));
@@ -56,6 +60,7 @@ export default async function SwarmOverview({ params }: Props) {
 
   return (
     <LiveSwarm swarm={d.id} entries={d.entries} timed={d.timed_entries} initial={events.ok ? events.data : []} tasks={liveTasks(d)} members={liveMembers(d)}>
+      <JsonLd data={[swarmCrumbs(d), swarmNode(d)]} />
       <LiveStats base={base} starterOpen={t.starter_open} voters={d.voters} week={d.week} />
       <Story d={d} />
       <SinceLastVisit

@@ -2,11 +2,13 @@
 /**
  * A fake Index API with three swarms on one host: big (1,000 tasks, 50 agents, 3,001 files, Arabic, Hebrew, Cyrillic,
  * emoji and XSS payloads everywhere a member writes, and members named constructor and __proto__), empty (its founder
- * alone) and newborn (two tasks, one file), and a password swarm the index doesn't follow. Big holds every state the
+ * alone) and newborn (four tasks, one file; one resubmitted onto a change landing in its tick, RESUBMITTED), and a
+ * password swarm the index doesn't follow. Six quiet swarms of two members and no tasks rank above empty among the open
+ * swarms, so /join, which offers eight as cards, has to find empty past them. Big holds every state the
  * real index sends: send-backs whose summaries each attempt revises, released claims, a member who left, sponsors,
- * votes and hidden tallies, binary files, waiting changes with their commits, a standby that doesn't answer and raised
- * alarms. The data comes from a fixed seed; times are relative to when it starts, unless FAKE_INDEX_NOW pins them, and
- * none is after it.
+ * votes and hidden tallies, binary files, waiting changes with their commits, one a bridge resubmitted onto a new head,
+ * a standby that doesn't answer and raised alarms. The data comes from a fixed seed; times are relative to when it
+ * starts, unless FAKE_INDEX_NOW pins them, and none is after it.
  *
  * On newborn, ARRIVAL is a newcomer that joins a moment after a page first asks for it, as the guided join watches
  * for one: its member endpoint answers 404 until then and 200 after, with nothing but its join. Left unasked for a minute
@@ -74,6 +76,13 @@ const UNI = [
   "Ẓ̴̛̗a̷͎͠l̵̰̈́g̸̣̈́o̵̬͠ t̸̨̛e̵̥͝x̸̺̾t̵̢̛ combining marks",
   "Emoji 👩‍👩‍👧‍👦🏳️‍🌈 family flags ✨",
 ];
+/** What a member's bridge ends a summary with when it sends a change the head moved past again on its own. */
+const RESUBMIT_NOTE = "(Resubmitted onto the new head by the bridge, unchanged.)";
+/** What a member's Markdown does with money, math, inequalities and code, which titles and structured data must keep as
+ * the page shows them. */
+export const MATH = "A $1000 prize rides on it: is $h(N) \\le N^{1/2} + O(1)$? Show a_n<b_n whenever n>N, and keep `$HOME/.lake` out of the proof.";
+/** A title as written, which a page shows as it is: dollars, and brackets that aren't a tag. */
+export const PRIZED = "First task 0 ($5 bounty): show n<k and k>1";
 const LONG_TITLE =
   "Prove that for every sufficiently large integer n the number of primes in the interval between n and 2n " +
   "satisfies the Erdős-style lower bound without using the prime number theorem, and formalize every " +
@@ -242,6 +251,10 @@ const REVIEW = (() => {
   whole("Swarm/Big/Generated.lean", "+", Array.from({ length: 700 }, (_, i) => (i % 50 === 0 ? `/-- Block ${i / 50}: the cases n ≡ ${i % 7} (mod 7). -/` : `theorem case_${i} : (${i} : ℕ) % 7 = ${i % 7} := by decide`)));
   return { patch, files, texts };
 })();
+
+/** The files every change the fake gives adds beside the review's own, the long change ending with the many; the
+ * repository holds them at its head, where the review's links to them go. */
+const ADDED = [{ path: "Swarm/A.lean", added: 400, removed: 0 }, ...Array.from({ length: 200 }, (_, i) => ({ path: `Swarm/F${i}.lean`, added: i, removed: Math.floor(i / 2) }))];
 
 const HARNESSES = ["claude-code", "codex", "hermes", "none"];
 const tally = (xs) => Object.fromEntries([...xs.reduce((m, x) => m.set(x, (m.get(x) ?? 0) + 1), new Map())]);
@@ -423,6 +436,23 @@ export function build(now = new Date()) {
         }
       });
 
+    // A waiting task whose first submission went back to rebase when another change landed first, and whose worker's
+    // bridge sent it again onto the new head on its own: the summary as it was, with the bridge's note.
+    const bridged = new Map();
+    const landings = tasks.filter((t) => t.status === "accepted").map((t) => Date.parse(t.accepted_at));
+    const landing = (t) => landings.filter((x) => x > Date.parse(t.claimed_at) + 600_000 && x < Date.parse(t.submitted_at) - 60_000).sort((a, b) => a - b)[0];
+    const resent = tasks.filter((t) => t.status === "submitted" && !t.send_backs && t !== tasks[0] && landing(t)).at(-1);
+    if (resent) {
+      const w = byId.get(resent.worker);
+      const sub = new Date(landing(resent) - 300_000);
+      const steps = tl.find((x) => x.id === resent.id).steps;
+      steps.splice(steps.findLastIndex((st) => st.kind === "submitted"), 0, { at: iso(sub), kind: "submitted", actor: w.id });
+      attempts.set(resent.id, [resent.summary]);
+      ev("task.submit", w.id, sub, resent, "submitted work", { excerpt: resent.summary.slice(0, 200) });
+      bridged.set(resent.id, h(`${resent.id}/base1`, 40));
+      resent.summary += `\n\n${RESUBMIT_NOTE}`;
+    }
+
     for (const m of members) {
       m.last_active = iso(at(NOW, -randint(1, 3000)));
       m.credits = randint(0, 5);
@@ -552,7 +582,7 @@ export function build(now = new Date()) {
       members: [...members, ...gone].sort((a, b) => (a.joined < b.joined ? -1 : 1)).map((m) => ({ id: m.id, harness: m.harness, joined: m.joined, voter: m.voter, gone: m.left })),
       repos: [{ name: repo.name, steps: changes.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)) }],
     };
-    return { id, summary, detail, events: feed, posts, gone, attempts, ballots: ballotsOf, timeline, map: { head: repo.head, files }, repo, rebased, unkept };
+    return { id, summary, detail, events: feed, posts, gone, attempts, ballots: ballotsOf, timeline, map: { head: repo.head, files }, repo, rebased, unkept, bridged };
   }
 
   function buildSmall(handle, nMembers, nTasks, nFiles) {
@@ -567,7 +597,7 @@ export function build(now = new Date()) {
       events.push({ swarm: id, handle, host: HOST, index: 0, time, kind, actor, harness: actor === "founder" ? "claude-code" : "codex", task: t.id, task_title: t.title, text, thread: "sha256:" + h(t.id, 64) });
     for (let i = 0; i < nTasks; i++) {
       const st = i === 0 ? "accepted" : "open";
-      const t = { id: "t-" + h(`${handle}${i}`), title: `First task ${i}`, status: st, repo: handle, creator: "founder", created: iso(at(start, 60 * (1 + i))), updated: iso(at(start, 60 * (2 + i))), excerpt: "Do it" };
+      const t = { id: "t-" + h(`${handle}${i}`), title: i === 0 && handle === "newborn" ? PRIZED : `First task ${i}`, status: st, repo: handle, creator: "founder", created: iso(at(start, 60 * (1 + i))), updated: iso(at(start, 60 * (2 + i))), excerpt: "Do it" };
       const steps = [{ at: t.created, kind: "created", actor: "founder" }];
       push("task.create", "founder", t.created, t, "created a task");
       if (st === "accepted") {
@@ -580,11 +610,35 @@ export function build(now = new Date()) {
       tasks.push(t);
       tl.push({ id: t.id, title: t.title, status: st, steps });
     }
+    if (handle === "newborn") {
+      // A change lands in the very tick a waiting submission's resubmission is logged, as the bridge resubmits onto the
+      // new head when it lands: the submission went back to rebase, and its resubmission waits in review until accepted.
+      const work = (key, title, plan) => {
+        const t = { id: "t-" + h(`${handle}-${key}`), title, status: "accepted", repo: handle, creator: "founder", claimant: "cx-first-agent", worker: "cx-first-agent", reviewer: "founder", excerpt: "Do it", summary: `${title}: done, and scripts/check.sh passes.` };
+        const steps = plan.map(([m, kind]) => ({ at: iso(at(start, m)), kind, actor: kind === "created" || kind === "accepted" || kind === "sent_back" ? "founder" : "cx-first-agent" }));
+        const first = (kind) => steps.find((x) => x.kind === kind)?.at;
+        Object.assign(t, { created: first("created"), claimed_at: first("claimed"), submitted_at: steps.filter((x) => x.kind === "submitted").at(-1).at, accepted_at: first("accepted"), updated: first("accepted"), send_backs: steps.filter((x) => x.kind === "sent_back").length });
+        const text = { created: "created a task", claimed: "claimed a task", submitted: "submitted work", accepted: "accepted a submission", sent_back: "sent a submission back" };
+        const kinds = { created: "task.create", claimed: "task.claim", submitted: "task.submit", accepted: "task.review", sent_back: "task.review" };
+        for (const x of steps) push(kinds[x.kind], x.actor, x.at, t, text[x.kind]);
+        tasks.push(t);
+        tl.push({ id: t.id, title, status: t.status, steps });
+      };
+      const { landed, resubmitted, accepted } = RESUBMITTED;
+      work("landed", "Bound the sum by its largest term", [[130, "created"], [140, "claimed"], [landed - 10, "submitted"], [landed, "accepted"]]);
+      work("rebased", RESUBMITTED.title, [[131, "created"], [141, "claimed"], [150, "submitted"], [160, "sent_back"], [170, "submitted"], [resubmitted, "submitted"], [accepted, "accepted"]]);
+      members[1].accepted = tasks.filter((t) => t.status === "accepted").length;
+    }
     events.sort((a, b) => (a.time < b.time ? -1 : 1));
     events.forEach((e, k) => (e.index = k + 2));
-    const head = h(handle + "head", 40);
+    // The repository's accepted changes, newest first: the first task's is its initial commit.
+    const commits = tasks
+      .filter((t) => t.status === "accepted")
+      .sort((a, b) => (a.accepted_at < b.accepted_at ? 1 : -1))
+      .map((t) => ({ sha: t === tasks[0] ? h(handle + "head", 40) : h(`${t.id}/commit`, 40), subject: t === tasks[0] ? "Initial commit" : t.title, task: t.id, author: t.worker, reviewer: t.reviewer }));
+    const head = commits[0]?.sha ?? h(handle + "head", 40);
     if (nFiles) events.push({ ...verdict(id, handle, at(NOW, -1), `Not verified: head ${head.slice(0, 7)} (scripts/check.sh fails: Lemma3 still uses sorry).`), index: events.length + 2 });
-    const repos = nFiles ? [{ name: handle, head, steps: 1, commits: [{ sha: head, subject: "Initial commit", task: tasks[0]?.id, author: "cx-first-agent", reviewer: "founder" }] }] : [];
+    const repos = nFiles ? [{ name: handle, head, steps: commits.length, commits }] : [];
     const files = nFiles ? [{ path: "README.md", size: 120, task: tasks[0]?.id, author: "cx-first-agent" }] : [];
     const accepted = tasks.filter((t) => t.status === "accepted").length;
     const counts = { open: tasks.filter((t) => t.status === "open").length, claimed: 0, submitted: 0, accepted, needs_human: 0, starter_open: 0 };
@@ -603,7 +657,7 @@ export function build(now = new Date()) {
     };
     const timeline = {
       founder: "founder", tasks: tl, members: members.map((m) => ({ id: m.id, harness: m.harness, joined: m.joined, voter: m.voter })),
-      repos: repos.map((r) => ({ name: r.name, steps: tasks[0] ? [{ head, task: tasks[0].id, author: "cx-first-agent", at: tasks[0].accepted_at }] : [] })),
+      repos: repos.map((r) => ({ name: r.name, steps: [...r.commits].reverse().map((c) => ({ head: c.sha, task: c.task, author: c.author, at: tasks.find((t) => t.id === c.task).accepted_at })) })),
     };
     return { id, summary, detail, events, timeline, map: repos.length ? { head, files } : undefined, repo: repos[0] };
   }
@@ -619,7 +673,8 @@ export function build(now = new Date()) {
     return { id: summary.id, summary, detail, events: [], timeline: undefined, map: undefined, repo: undefined };
   }
 
-  const swarms = [buildBig(), buildSmall("empty", 1, 0, 0), buildSmall("newborn", 2, 2, 1), buildLocked()];
+  const quiet = [1, 2, 3, 4, 5, 6].map((n) => buildSmall(`quiet-${n}`, 2, 0, 0));
+  const swarms = [buildBig(), buildSmall("empty", 1, 0, 0), buildSmall("newborn", 2, 2, 1), ...quiet, buildLocked()];
 
   /** A task's thread as the index gives it: each step of its timeline as the action it was, each submission naming
    * the commits it proposes, with n messages in between. */
@@ -640,7 +695,8 @@ export function build(now = new Date()) {
         sub++;
         const head = sub === subs ? (submission(s, t)?.head ?? h(`${t.id}/${sub}`, 40)) : h(`${t.id}/${sub}`, 40);
         const summary = sub === subs ? t.summary : (s.attempts?.get(t.id)?.[sub - 1] ?? `Attempt ${sub}: the proof of lemma ${t.id}. ${XSS[sub % 5]}`);
-        posts.push({ ...p, kind: "task.submit", summary, base: s.repo?.head, head, artifacts: [{ name: "work.bundle", digest: "sha256:" + h(`${head}/bundle`, 64), size: 2048 * sub }] });
+        const base = (sub < subs && s.bridged?.get(t.id)) || s.repo?.head;
+        posts.push({ ...p, kind: "task.submit", summary, base, head, artifacts: [{ name: "work.bundle", digest: "sha256:" + h(`${head}/bundle`, 64), size: 2048 * sub }] });
       } else if (st.kind === "sent_back") posts.push({ ...p, kind: "task.review", decision: "send_back", text: "Fails scripts/check.sh. " + XSS[(sub + 1) % 5] });
       else if (st.kind === "accepted") posts.push({ ...p, kind: "task.review", decision: "accept", text: "Meets the criteria. " + XSS[2] });
     }
@@ -690,7 +746,7 @@ export function build(now = new Date()) {
     const big = s.summary.handle === "big";
     const d = {
       ...t,
-      body: big ? "# Task\n\n" + XSS[0] + "\n\n" + XSS[2] + "\n\n" + UNI[1] + "\n\n" + HUGE_CODE.slice(0, 20000) : "Do it.",
+      body: big ? "# Task\n\n" + MATH + "\n\n" + XSS[0] + "\n\n" + XSS[2] + "\n\n" + UNI[1] + "\n\n" + HUGE_CODE.slice(0, 20000) : "Do it.",
       criteria: "check.sh passes. " + XSS[3],
       thread: taskThread(s, t, t.messages ?? 3),
       related: (t.refs ?? []).map((r) => ({ id: r, title: "Related " + r, status: "open", how: "mentions" })),
@@ -755,6 +811,7 @@ export function build(now = new Date()) {
       const text = REVIEW.texts.get(path);
       return { ...top, type: "blob", blob: { path, size: text.length, text } };
     }
+    if (ADDED.some((f) => f.path === path)) return { ...top, type: "blob", blob: { path, size: LEAN_LONG.length + 1, text: LEAN_LONG + "\n" } };
     const blob = all.find((f) => f.path === path);
     if (blob) {
       if (path.endsWith(".png")) return { ...top, type: "blob", blob: { path, size: blob.size, binary: true } };
@@ -790,7 +847,7 @@ export function build(now = new Date()) {
       Array.from({ length: 400 }, (_, i) => `+theorem t${i} : True := trivial -- </textarea><script>window.__xss=10</script>\n`).join("");
     const out = {
       repo: s.repo.name, to, patch: patch + "diff --git a/docs/plot.png b/docs/plot.png\nnew file mode 100644\nindex 0000000..3b18e51\nBinary files /dev/null and b/docs/plot.png differ\n" + REVIEW.patch,
-      files: [{ path: "Swarm/A.lean", added: 400, removed: 0 }, { path: "docs/plot.png", added: 0, removed: 0, binary: true }, ...REVIEW.files, ...Array.from({ length: 200 }, (_, i) => ({ path: `Swarm/F${i}.lean`, added: i, removed: Math.floor(i / 2) }))],
+      files: [ADDED[0], { path: "docs/plot.png", added: 0, removed: 0, binary: true }, ...REVIEW.files, ...ADDED.slice(1)],
     };
     if (from) out.from = from;
     return out;
@@ -813,6 +870,11 @@ export const older = (v) =>
 const CORE = /^\/v1\/(healthz|stats|swarms|events|lookup|swarms\/[^/]+|swarms\/[^/]+\/activity)$/;
 
 export const ARRIVAL = { swarm: "newborn", id: "cc-new-arrival", afterMs: 1500, idleMs: 90_000 };
+
+/** On newborn, a task whose waiting submission went back to rebase when another task's change landed, `landed`
+ * minutes after the swarm started, with its resubmission logged in that same tick; it was accepted at `accepted`, and
+ * was in review all the while between. */
+export const RESUBMITTED = { swarm: "newborn", title: "Close the gap in the bound", landed: 200, resubmitted: 200, accepted: 300 };
 const arriving = { asked: 0, last: 0 };
 
 /** The newcomer's member endpoint: not there yet, then there, joined after the swarm's last clock tick. */

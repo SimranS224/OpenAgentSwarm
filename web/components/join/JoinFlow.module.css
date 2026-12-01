@@ -346,6 +346,25 @@
   color: var(--text);
 }
 
+.offer {
+  display: grid;
+  gap: 12px;
+}
+
+.offerHost {
+  display: block;
+  margin: 6px 0;
+  font-family: var(--font-mono);
+  font-size: 15px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.offer .paste {
+  background: transparent;
+  border-style: solid;
+}
+
 .pasteRow {
   display: flex;
   gap: 8px;
@@ -496,6 +515,8 @@
 
 .own a {
   color: var(--amber);
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 @media (max-width: 520px) {

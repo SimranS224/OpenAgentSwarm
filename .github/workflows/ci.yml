@@ -138,7 +138,7 @@ jobs:
     # runner; then, beside the current one, the JavaScript and CSS budgets. The report, traces and server logs are kept when
     # it fails, a run past the pages step's own timeout included.
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -166,7 +166,7 @@ jobs:
       - name: Playwright's Chromium
         run: npx playwright install --with-deps --only-shell chromium
       - name: pages
-        timeout-minutes: 10
+        timeout-minutes: 18
         run: node e2e/run.mjs ${{ matrix.modes }}
       - name: budgets
         if: matrix.modes == 'current' && (success() || failure())

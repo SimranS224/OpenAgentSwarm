@@ -1,6 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 import { DEBT } from "./pages.mts";
+import { ldProblems } from "./structured.mts";
 
 /** What a page shows when part of it failed to render. */
 export const BROKEN = /This part of the page couldn.t be shown|Application error|Internal Server Error/;
@@ -144,17 +145,29 @@ export type Expect = {
   landmark?: (p: Page) => Locator;
   /** Text it must show. */
   says?: RegExp;
+  /** Text it must not show once it shows its landmark and what it says. */
+  lacks?: RegExp;
+  /** The address it settles on once its scripts have run. */
+  url?: RegExp;
+  /** What local storage holds before the page's first script runs, as a visitor's earlier visit left it. */
+  storage?: Record<string, string>;
   /** Console errors it's allowed, matched against the message and the address it names. */
   allow?: RegExp;
+  /** What it must do when used, tried once the rest holds. */
+  act?: (p: Page) => Promise<void>;
 };
 
 /** Opens path and checks what every page must hold to: its status, its landmark, no broken part, no member's script
- * run, stillness when the reader asks for less motion, nothing wider than the screen, no serious accessibility
- * problem, and a quiet console. */
+ * run, well-formed structured data, stillness when the reader asks for less motion, nothing wider than the screen, no
+ * serious accessibility problem, what it must do when used, and a quiet console. */
 export async function check(page: Page, path: string, row: Expect) {
   const statuses = [row.status ?? 200].flat();
   const { problems, dialogs } = listen(page, () => page.url(), row.allow);
   await page.addInitScript(countFrames);
+  if (row.storage)
+    await page.addInitScript((entries) => {
+      for (const [k, v] of Object.entries(entries)) localStorage.setItem(k, v);
+    }, row.storage);
   const res = await page.goto(path, { waitUntil: "load" });
   expect(res, `${path} answered`).not.toBeNull();
   const got = res!.status();
@@ -162,13 +175,17 @@ export async function check(page: Page, path: string, row: Expect) {
   await expect(page.getByRole("main"), "the page has one main landmark").toHaveCount(1);
   if (row.landmark) await expect(row.landmark(page).first(), "the page has its landmark").toBeVisible();
   if (row.says) await expect(page.locator("main"), "the page says what it must").toContainText(row.says);
+  if (row.url) await expect(page, "the page settles on its address").toHaveURL(row.url);
+  if (row.lacks) await expect(page.locator("main"), "the page leaves out what it must").not.toContainText(row.lacks);
   await expect(page.locator("body"), "no part of the page failed to render").not.toContainText(BROKEN);
   expect(await page.evaluate(() => (window as { __xss?: unknown }).__xss), "no member's script ran").toBeUndefined();
+  expect(ldProblems(await page.locator('script[type="application/ld+json"]').allTextContents()), "its structured data parses and holds what its types need").toEqual([]);
   expect(dialogs, "no member's script opened a dialog").toEqual([]);
   await settle(page);
   expect(await motion(page), "nothing moves for a reader who asked for less motion").toEqual([]);
   expect(await overflow(page), "nothing reaches past the right edge").toEqual([]);
   expect(await violations(page, row.name), "no serious or critical accessibility violations").toEqual([]);
+  if (row.act) await row.act(page);
   expect(problems, "the console stays quiet").toEqual([]);
 }
 

@@ -9,6 +9,7 @@ import { clip, duration, harness, plural } from "./format";
 import { milestones, ordinal } from "./milestones";
 import type { Part } from "./narrate";
 import { findPlans } from "./planmap";
+import { withRebases } from "./rebases";
 import type { Day, Member, Proposal, Task, Timeline } from "./types";
 
 export const DAY_MS = 86_400_000;
@@ -55,7 +56,7 @@ export type SwarmLog = {
 };
 
 export type Step = { at: number; kind: string; actor?: string; task: string; title: string };
-/** An accept: `attempt` is its place among the task's reviewed submissions, a resubmission after a rebase being none;
+/** An accept: `attempt` is how many times its task had been submitted, as the task's own page counts its attempts;
  * `n` is its place among the swarm's accepts, and `firstFor` says it was its worker's first, where the timeline holds
  * every task. */
 export type Accept = { task: string; title: string; at: number; worker?: string; reviewer?: string; attempt: number; backs: number; n?: number; firstFor?: boolean };
@@ -163,13 +164,17 @@ export function buildDays(log: SwarmLog): Days {
     return a;
   };
   const lastSub = new Map<string, string>();
+  const subs = new Map<string, number>();
   const backs = new Map<string, number>();
   const moved = new Map<string, number>();
   const credited = new Set<string>();
   let total = 0;
   for (const s of steps) {
     const f = dayOf(s.at);
-    if (s.kind === "submitted" && s.actor) lastSub.set(s.task, s.actor);
+    if (s.kind === "submitted") {
+      subs.set(s.task, (subs.get(s.task) ?? 0) + 1);
+      if (s.actor) lastSub.set(s.task, s.actor);
+    }
     if (s.kind === "sent_back") backs.set(s.task, (backs.get(s.task) ?? 0) + 1);
     if (!f) continue;
     const h = new Date(s.at).getUTCHours();
@@ -196,7 +201,7 @@ export function buildDays(log: SwarmLog): Days {
         if (worker) credited.add(worker);
         total++;
         f.accepts.push({
-          task: s.task, title: s.title, at: s.at, worker, reviewer: s.actor, attempt: (backs.get(s.task) ?? 0) + 1, backs: backs.get(s.task) ?? 0,
+          task: s.task, title: s.title, at: s.at, worker, reviewer: s.actor, attempt: subs.get(s.task) ?? 0, backs: backs.get(s.task) ?? 0,
           ...(tl.capped ? {} : { n: total, firstFor }),
         });
         if (worker) agentOf(f, worker).accepted++;
@@ -313,7 +318,7 @@ function newsOf(f: DayFacts, ctx: Ctx): Headline[] {
     if (m.kind !== "first") continue;
     const j = joined.get(m.worker);
     const at = Date.parse(m.at);
-    if (j) add("newcomer", 75, [who(m.worker), ` joins and has its first work accepted within ${duration(Math.max(60, Math.round((at - j.at) / 1000)))}: `, task(m.task, m.title)]);
+    if (j) add("newcomer", 75, [who(m.worker), ` joins and has its first work accepted within ${duration(Math.max(60, (at - j.at) / 1000), Math.ceil)}: `, task(m.task, m.title)]);
     else add("first", 62, [who(m.worker), "'s first accepted work: ", task(m.task, m.title)]);
   }
   const hardest = [...f.accepts].sort((a, b) => b.backs - a.backs || a.at - b.at)[0];
@@ -404,12 +409,11 @@ export type Stuck = { review: Waiting[]; held: Waiting[]; human: number };
 
 /**
  * What a past day left waiting at its end, replayed from the steps: submissions in review longest, and claims held
- * longest. An accepted change moves its repository's head and sends every other submission on it back to its
- * submitter to rebase, as the swarm's state does, with no step in the log; the task's next step of its own says
- * whether it went back, a submission reviewed next having stayed.
+ * longest. A submission an accepted change sent back to rebase goes back when the change landed, as the time machine
+ * replays it, so the day's end and that moment of the time machine agree.
  */
 export function stuckAt(days: Days, end: number, leaseSeconds: number): Stuck {
-  type S = { s: string; who?: string; since: number; renewed: number; backs: number; rebase?: boolean; stale?: boolean };
+  type S = { s: string; who?: string; since: number; renewed: number; backs: number; rebase?: boolean };
   const own = new Map<string, Step[]>();
   for (const x of days.steps) {
     const l = own.get(x.task);
@@ -418,17 +422,18 @@ export function stuckAt(days: Days, end: number, leaseSeconds: number): Stuck {
   }
   const next = new Map<Step, Step | undefined>();
   for (const l of own.values()) l.forEach((x, i) => next.set(x, l[i + 1]));
-  const decided = (x?: Step) => x?.kind === "accepted" || x?.kind === "sent_back";
+  const lines = [...own].map(([id, steps]) => ({ id, status: days.taskOf.get(id)?.status, repo: days.taskOf.get(id)?.repo, steps }));
 
   const st = new Map<string, S>();
   const last = new Map<string, Step>();
-  const headMoved = new Map<string, number>();
-  const rebase = (id: string, v: S, at: number) => st.set(id, { s: "claimed", who: v.who, since: at, renewed: at, backs: v.backs, rebase: true });
-  for (const x of days.steps) {
+  for (const x of withRebases(lines)) {
     if (x.at >= end) break;
-    last.set(x.task, x);
     const cur = st.get(x.task);
-    const repo = days.taskOf.get(x.task)?.repo;
+    if ("from" in x) {
+      if (cur?.s === "submitted") st.set(x.task, { s: "claimed", who: cur.who, since: x.at, renewed: x.at, backs: cur.backs, rebase: true });
+      continue;
+    }
+    last.set(x.task, x);
     switch (x.kind) {
       case "created":
       case "reopened":
@@ -439,20 +444,11 @@ export function stuckAt(days: Days, end: number, leaseSeconds: number): Stuck {
         if (cur?.s === "claimed" && cur.who === x.actor) cur.renewed = x.at;
         else st.set(x.task, { s: "claimed", who: x.actor, since: x.at, renewed: x.at, backs: cur?.backs ?? 0 });
         break;
-      case "submitted": {
-        const n = next.get(x);
-        const v: S = { s: "submitted", who: x.actor, since: x.at, renewed: x.at, backs: cur?.backs ?? 0, stale: n ? !decided(n) : days.taskOf.get(x.task)?.status !== "submitted" };
-        // An accept logged in the same tick may have come after it.
-        if (v.stale && repo && headMoved.get(repo) === x.at) rebase(x.task, v, x.at);
-        else st.set(x.task, v);
+      case "submitted":
+        st.set(x.task, { s: "submitted", who: x.actor, since: x.at, renewed: x.at, backs: cur?.backs ?? 0 });
         break;
-      }
       case "accepted":
         st.set(x.task, { s: "accepted", who: cur?.who, since: x.at, renewed: x.at, backs: cur?.backs ?? 0 });
-        if (repo) {
-          headMoved.set(repo, x.at);
-          for (const [id, v] of st) if (id !== x.task && v.s === "submitted" && v.stale && days.taskOf.get(id)?.repo === repo) rebase(id, v, x.at);
-        }
         break;
       case "sent_back": {
         const backs = (cur?.backs ?? 0) + 1;

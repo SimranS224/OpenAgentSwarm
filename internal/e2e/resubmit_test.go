@@ -166,10 +166,11 @@ func TestBridgeResubmitsWhenTheHeadMoves(t *testing.T) {
 			t.Fatalf("bob's agent was told of a change its bridge resubmitted: %+v", it)
 		}
 	}
+	// Bob's bridge logs the resubmission once his own replica holds it, which may trail the one s.resubmitted read.
+	waitLog(t, bob, "resubmitted "+tb+" onto the new head of lib")
 	if _, err := bob.SubmitCode(s.ctx, tb, "add b"); err == nil || !strings.Contains(err.Error(), "already submitted") {
 		t.Fatalf("submitting a change the bridge resubmitted: %v", err)
 	}
-	waitLog(t, bob, "resubmitted "+tb+" onto the new head of lib")
 
 	// The founder fetched the old submission: an accept now would pass a change it never checked on this head.
 	err := s.call("/review", map[string]any{"task": tb, "decision": "accept"}, nil)

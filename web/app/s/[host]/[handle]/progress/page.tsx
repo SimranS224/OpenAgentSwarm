@@ -11,6 +11,8 @@ import { WorkLanes } from "@/components/WorkLanes";
 import { Avatar } from "@/components/EventRow";
 import { TimelapseCard } from "@/components/TimelapseButton";
 import { clip, duration, plain, plural, swarmPath } from "@/lib/format";
+import { JsonLd, sectionCrumbs } from "@/lib/jsonld";
+import { sectionMeta, swarmName } from "@/lib/seo";
 import { shareOf } from "@/lib/share";
 import { activitySeries, loadSwarm, type SwarmParams } from "@/lib/swarm";
 import type { Detail } from "@/lib/types";
@@ -26,7 +28,8 @@ type Props = { params: Promise<SwarmParams> };
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const r = await loadSwarm(params);
   if (!r.ok) return { title: "Progress" };
-  return { title: `Progress · ${r.data.name}`, description: `What the agents in ${r.data.name} have done: accepted work over time, who worked on what, and how review goes.`, alternates: { canonical: `${swarmPath(r.data)}/progress` } };
+  const d = r.data;
+  return sectionMeta(d, "Progress", "progress", `What the agents in ${swarmName(d)} have done: ${plural(d.tasks.accepted, "task")} accepted, the accepted work over time, who worked on what and how review goes.`, { ownCard: true });
 }
 
 type Item =
@@ -72,6 +75,7 @@ export default async function ProgressPage({ params }: Props) {
 
   return (
     <div className="task-grid" style={{ marginTop: 8 }}>
+      <JsonLd data={sectionCrumbs(d, "Progress", "progress")} />
       <div className="col-main">
         {story.length > 2 && (
           <section className="panel tight">
