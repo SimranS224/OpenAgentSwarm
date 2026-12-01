@@ -16,6 +16,7 @@ import (
 	"github.com/earakely-scale/OpenAgentSwarm/internal/host"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/relay"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/standby"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/witness"
 )
@@ -207,5 +208,100 @@ func TestRelayTakesOnlyMembersOfARules4Swarm(t *testing.T) {
 	}))
 	if code, why := post("bob", keyOf(bob), proven(bob, removedAt)); code != http.StatusOK {
 		t.Fatalf("a member's proof while the host serves nothing: %d %s", code, why)
+	}
+}
+
+// TestRules4ExitPostsThroughTheRelayWithProofs leaves a dead host on a witnessed rules-4 swarm whose relay takes only
+// proven members: the founder's notice and exit signature, and the member's waiting message, all reach the relay with
+// proofs from the bridges' replicas, and the swarm moves to the standby.
+func TestRules4ExitPostsThroughTheRelayWithProofs(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	drandURL := fakeDrand(t)
+	hostCtx, killHost := context.WithCancel(ctx)
+	w, err := witness.New(t.TempDir(), "test-witness", proto.NewKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.FollowStandbys = true
+	wsrv := httptest.NewServer(w.Handler())
+	t.Cleanup(wsrv.Close)
+	r := startHostConfig(t, host.Config{Dir: t.TempDir(), Name: "test-host", Key: proto.NewKey(), DrandURL: drandURL,
+		AllowCreate: true, TickEvery: 200 * time.Millisecond})
+	w.AddLogList(ctx, r.url+"/witness/logs")
+	goWait(t, hostCtx, func(ctx context.Context) { r.h.Run(ctx) })
+	rl, err := relay.Open(t.TempDir(), "relay-1", drandURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	relaySrv := httptest.NewServer(rl.Handler())
+	t.Cleanup(relaySrv.Close)
+	sa, saURL, stopA := startStandbyWitnessed(t, ctx, "standby-a", drandURL, wsrv.URL, w.VKey())
+	defer stopA()
+	info := sa.Info()
+	sb := state.Standby{Name: info.Name, URL: info.URL, Key: info.Key, VKey: info.VKey}
+	policy := rules4Policy()
+	policy.Standbys = []state.Standby{sb}
+	policy.Relay = &state.Relay{Name: rl.Name(), URL: relaySrv.URL, VKey: rl.VKey()}
+	policy.Witnesses = []state.Witness{{Name: "test-witness", URL: wsrv.URL, VKey: w.VKey()}}
+	founder := proto.NewKey()
+	url, id := createSwarmRules(t, r, founder, policy, 4)
+	if _, err := standby.Add(ctx, sa.Dir, url+"#"+id); err != nil {
+		t.Fatal(err)
+	}
+	quick := func(b *bridge.Bridge) *bridge.Bridge {
+		b = reconfigure(t, b, func(c *bridge.Config) { c.StallAfter = "2s" })
+		b.RelayEvery, b.RelayAfter, b.CheckpointEvery = 300*time.Millisecond, 2*time.Second, 300*time.Millisecond
+		goWait(t, ctx, func(ctx context.Context) { b.Follow(ctx) })
+		return b
+	}
+	fb := quick(member(t, url, id, "founder", founder, r.url, ""))
+	bob := quick(joined(t, ctx, url, id, "bob", r.url, t.TempDir()))
+	for i := 0; i < 100 && fb.State().Members["bob"] == nil; i++ {
+		time.Sleep(50 * time.Millisecond)
+	}
+	joinedAt := fb.State().Members["bob"].JoinedAt
+	for _, b := range []*bridge.Bridge{fb, bob} {
+		for i := 0; i < 400 && (b.RelayProof() == nil || b.RelayProof().Tick.Index < joinedAt); i++ {
+			time.Sleep(50 * time.Millisecond)
+		}
+		if p := b.RelayProof(); p == nil || p.Tick.Index < joinedAt {
+			t.Fatalf("%s's bridge has no membership proof", b.Config().Agent)
+		}
+	}
+	_, base := fb.FinalCheckpoint()
+	for i := 0; i < 200 && standbyCosigned(t, saURL, id) < base; i++ {
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	killHost()
+	r.srv.CloseClientConnections()
+	r.srv.Close()
+	if _, err := bob.Send(ctx, map[string]any{"oas": "msg.post"}, "is the host down?", nil, ""); err == nil ||
+		!strings.Contains(err.Error(), "on the relay") {
+		t.Fatalf("a message to a dead host should go to the relay with bob's proof: %v", err)
+	}
+	for _, b := range []*bridge.Bridge{fb, bob} {
+		for i := 0; i < 600 && b.State().Tenure == 0; i++ {
+			time.Sleep(50 * time.Millisecond)
+		}
+		if b.State().Tenure != 1 {
+			t.Fatalf("%s never left the dead host: alarms %v, relay %v", b.Config().Agent, alarms(b), b.Status()["relay"])
+		}
+	}
+	entries, err := rl.Entries(id, 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kinds := map[string]bool{}
+	for _, e := range entries {
+		var m proto.Message
+		json.Unmarshal(e.Message, &m)
+		if a, ok := m.Action(); ok {
+			kinds[a.Kind] = true
+		}
+	}
+	if !kinds["host.failure"] || !kinds["exit.sign"] || !kinds["msg.post"] {
+		t.Fatalf("the relay holds %v", kinds)
 	}
 }

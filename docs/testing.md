@@ -146,7 +146,8 @@ stranger's key is refused without a proof (401) and with a member's (403). The f
 final checkpoint covers a tick after it and the relay verifies a proof that new, her cached key and her old proof get
 401 and her own current proof 403. A member whose proof fell behind the relay's is asked for a newer one, and its
 bridge catches up and posts again; and with the host serving nothing, a member the relay never saw is admitted on his
-proof alone. In `internal/relay`, proofs built by hand from a log and a map, with no state machine, check each field
+proof alone. `TestRules4ExitPostsThroughTheRelayWithProofs` leaves a dead host on such a swarm: the notice, the exit
+signature and the waiting message all reach the relay with their proofs, and the swarm moves to the standby. In `internal/relay`, proofs built by hand from a log and a map, with no state machine, check each field
 tampered with, another swarm's proof, a stale proof and cache, removed and departed members, strangers, a policy
 naming another relay, a newer policy's witness rule, a restart, and `RequireProofs` refusing a rules-1 swarm.
 
