@@ -188,8 +188,9 @@ func TestRelayAdmitsOnlyProvenMembers(t *testing.T) {
 	if err := w.post(r, "alice", good); err != nil {
 		t.Fatalf("a member's proven post: %v", err)
 	}
-	if err := w.post(r, "alice", nil); err != nil {
-		t.Fatalf("the relay's cache of a proven key: %v", err)
+	if _, err := r.Submit(context.Background(), w.swarm, Submission{Message: w.msg("alice", w.keys["alice"],
+		"cached")}); err != nil {
+		t.Fatalf("the relay's cache of a proven key, and the genesis it keeps: %v", err)
 	}
 
 	// A stranger, with no leaf, or posting as alice with her proof, is a non-member.
