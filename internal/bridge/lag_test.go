@@ -140,7 +140,8 @@ func TestTicksLagFromTheDelay(t *testing.T) {
 	now := time.Now()
 	for lag := delay - 1; lag <= delay+10; lag++ {
 		b := &Bridge{st: st, cfg: Config{Agent: "alice"}}
-		b.lagChecks = []lagCheck{{index: 7, round: 1000, at: now, tasks: []string{"t-1"}}}
+		b.lagChecks = []lagCheck{{index: 7, round: 1000, at: now, tasks: []string{"t-1"},
+			first: []uint64{1000 + delay}}}
 		b.checkLagLocked(1000+lag, now)
 		raised := len(b.alarms) == 1 && strings.Contains(b.alarms[0], "TICKS LAG")
 		if raised != (lag >= delay) {

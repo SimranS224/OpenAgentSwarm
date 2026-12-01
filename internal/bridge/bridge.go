@@ -320,13 +320,14 @@ type Bridge struct {
 	ahead           *aheadCheckpoint // a checkpoint past the replica, checked once it catches up
 	followFrom      int64            // the replica's size when it last held every entry of the host's checkpoint, 0 before
 	drand           *drand.Client
-	drandAt         time.Time  // when pollDrand last asked drand
-	drandRound      uint64     // drand's latest round as this bridge last read it
-	frozenSaid      bool       // the FROZEN CLOCK alarm is raised for the current stall
-	untickedTenure  bool       // the host hasn't ticked in its tenure yet (from the genesis or its host.exit)
-	tenureDrand     uint64     // drand's round when this bridge first read it in such a tenure
-	lagChecks       []lagCheck // ticks that fixed review draws, to check against drand's own round
-	checkErr        string     // why the last periodic check of the host's checkpoint failed, if it did
+	drandAt         time.Time    // when pollDrand last asked drand
+	drandRound      uint64       // drand's latest round as this bridge last read it
+	frozenSaid      bool         // the FROZEN CLOCK alarm is raised for the current stall
+	untickedTenure  bool         // the host hasn't ticked in its tenure yet (from the genesis or its host.exit)
+	tenureDrand     uint64       // drand's round when this bridge first read it in such a tenure
+	lagChecks       []lagCheck   // ticks that fixed review draws, to check against drand's own round
+	seenDrand       drandReading // drand's latest round as last read and verified under the swarm's beacon
+	checkErr        string       // why the last periodic check of the host's checkpoint failed, if it did
 	// UnwitnessedAfter is how long the host may keep publishing checkpoints the witness hasn't cosigned before
 	// the bridge raises an alarm: a sign of a split view, or of a witness that is down.
 	UnwitnessedAfter time.Duration
@@ -829,8 +830,11 @@ func (b *Bridge) replayLocked(e host.Entry, m proto.Message, leaf []byte, line i
 			// bridge looks mustn't hide it.
 			if len(eff.Scheduled) > 0 && b.cfg.DrandURL != "" && line == 0 && b.hostSize > 0 &&
 				(e.Index+1 >= b.hostSize || (b.followFrom > 0 && e.Index >= b.followFrom)) {
-				b.lagChecks = append(b.lagChecks, lagCheck{index: e.Index, round: b.st.Round, at: time.Now(),
-					tasks: eff.Scheduled})
+				c := lagCheck{index: e.Index, round: b.st.Round, at: time.Now(), tasks: eff.Scheduled}
+				for _, id := range eff.Scheduled {
+					c.first = append(c.first, b.st.Tasks[id].Draw.Rounds[0])
+				}
+				b.lagChecks = append(b.lagChecks, c)
 			}
 		}
 		if eff.Kind == "checkpoint.final" {
@@ -1727,6 +1731,9 @@ func (b *Bridge) send(ctx context.Context, action map[string]any, text string, t
 		if !errors.As(err, &unreachable) {
 			return Result{}, fmt.Errorf("can't catch up with the swarm before sending: %w", err)
 		}
+	}
+	if kind == "task.submit" {
+		action = b.seenRound(ctx, action)
 	}
 	b.mu.Lock()
 	if err := b.refuseFrozenLocked(kind); err != nil {
