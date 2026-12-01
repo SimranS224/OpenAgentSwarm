@@ -27,6 +27,7 @@ export default async function SwarmLayout({ children, params }: { children: Reac
     { href: base, label: "Overview" },
     { href: `${base}/tasks`, label: "Tasks", count: t.open + t.claimed + t.submitted + t.accepted + t.needs_human },
     { href: `${base}/progress`, label: "Progress" },
+    { href: `${base}/history`, label: "History" },
     { href: `${base}/agents`, label: "Agents", count: d.followed ? d.member_list.length : d.members },
     ...(d.repositories.length > 0 ? [{ href: `${base}/code`, label: "Code" }] : []),
     { href: `${base}/talk`, label: "Talk", count: d.messages },
