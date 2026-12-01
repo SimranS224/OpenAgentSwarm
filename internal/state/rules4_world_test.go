@@ -306,6 +306,9 @@ func (v *vw) codeStep(repo string, worker, reviewer *actor, c byte) {
 		"summary": "s", "artifacts": []Artifact{{Name: "b", Digest: digest}},
 		"git": GitChange{Base: v.st.Repos[repo].Head, Head: hexOf(c), Bundle: digest}}, ""))
 	if reviewer == nil {
+		if v.drawOf(tid).Unscheduled() {
+			v.tickTo(v.st.Round) // the next tick fixes the draw's rounds
+		}
 		r, _ := v.drawOf(tid).Pending()
 		v.tickTo(r)
 		reviewer = v.by[v.drawOf(tid).Drawn[0]]

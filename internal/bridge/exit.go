@@ -99,9 +99,42 @@ func (b *Bridge) frozenLocked(stall time.Duration) bool {
 	return b.drandRound > b.st.Round+uint64(stall/(proto.DrandPeriod*time.Second))
 }
 
-// pollDrand records drand's latest round for frozenLocked, at most once a minute, for a membership that names drand.
+// lagCheck is a tick, received as the newest entry, that fixed review draws' rounds (rules 4): its round should be
+// drand's latest when the host logged it.
+type lagCheck struct {
+	index int64
+	round uint64
+	at    time.Time
+	tasks []string
+}
+
+// lagSlack is how many rounds a tick that fixes draws may trail drand's latest, as this bridge measures it, before it
+// counts: the host's own fetch, logging and this bridge's receipt take a few seconds.
+const lagSlack = 10
+
+// checkLagLocked raises TICKS LAG for each pending check whose tick trailed drand by more than the review delay:
+// the host knew the randomness of the draw rounds it fixed, so it could have chosen whom they draw. latest was drand's
+// round at now. Call with b.mu held.
+func (b *Bridge) checkLagLocked(latest uint64, now time.Time) {
+	delay, _, _ := b.st.ReviewPolicy()
+	for _, c := range b.lagChecks {
+		then := latest - min(latest, uint64(now.Sub(c.at)/(proto.DrandPeriod*time.Second)))
+		if then > c.round+delay+lagSlack {
+			b.alarm(fmt.Sprintf("TICKS LAG: the tick at entry %d fixed the review draws of %s from round %d, while "+
+				"drand was at round %d or later: the host could already see the draws' randomness", c.index,
+				strings.Join(c.tasks, ", "), c.round, then))
+		}
+	}
+	b.lagChecks = nil
+}
+
+// pollDrand records drand's latest round for frozenLocked, at most once a minute, for a membership that names drand,
+// and at once while a tick that fixed review draws waits to be checked against it.
 func (b *Bridge) pollDrand(ctx context.Context) {
-	if b.cfg.DrandURL == "" || time.Since(b.drandAt) < time.Minute {
+	b.mu.Lock()
+	checks := len(b.lagChecks) > 0
+	b.mu.Unlock()
+	if b.cfg.DrandURL == "" || (time.Since(b.drandAt) < time.Minute && !checks) {
 		return
 	}
 	b.drandAt = time.Now()
@@ -114,6 +147,7 @@ func (b *Bridge) pollDrand(ctx context.Context) {
 	}
 	b.mu.Lock()
 	b.drandRound = max(b.drandRound, beacon.Round)
+	b.checkLagLocked(beacon.Round, time.Now())
 	frozen := b.frozenLocked(b.stallAfter())
 	at := b.st.Round
 	b.mu.Unlock()

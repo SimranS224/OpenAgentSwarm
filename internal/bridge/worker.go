@@ -180,7 +180,7 @@ func (b *Bridge) noteReviewTimeLocked(eff state.Effect) {
 
 // drawnLocked says whether t's submission is reviewed by members the rules drew (rules 4), not by the first in line.
 func drawnLocked(st *state.State, t *state.Task) bool {
-	return t.Draw != nil && t.Status == "submitted" && st.Round < t.Draw.OpenRound
+	return t.Draw != nil && t.Status == "submitted" && (t.Draw.Unscheduled() || st.Round < t.Draw.OpenRound)
 }
 
 // reviewStaggerLocked is how long each next reviewer in line waits behind the one before it. Call with b.mu held.

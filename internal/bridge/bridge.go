@@ -307,10 +307,11 @@ type Bridge struct {
 	CheckpointEvery time.Duration
 	hostSize        int64 // the largest checkpoint size the host has signed that this bridge has seen
 	drand           *drand.Client
-	drandAt         time.Time // when pollDrand last asked drand
-	drandRound      uint64    // drand's latest round as this bridge last read it
-	frozenSaid      bool      // the FROZEN CLOCK alarm is raised for the current stall
-	checkErr        string    // why the last periodic check of the host's checkpoint failed, if it did
+	drandAt         time.Time  // when pollDrand last asked drand
+	drandRound      uint64     // drand's latest round as this bridge last read it
+	frozenSaid      bool       // the FROZEN CLOCK alarm is raised for the current stall
+	lagChecks       []lagCheck // ticks that fixed review draws, to check against drand's own round
+	checkErr        string     // why the last periodic check of the host's checkpoint failed, if it did
 	// UnwitnessedAfter is how long the host may keep publishing checkpoints the witness hasn't cosigned before
 	// the bridge raises an alarm: a sign of a split view, or of a witness that is down.
 	UnwitnessedAfter time.Duration
@@ -766,6 +767,10 @@ func (b *Bridge) applyEntry(e host.Entry, line int64) error {
 		}
 		if eff.Kind == "clock.tick" {
 			b.tickRounds = append(b.tickRounds, tickAt{e.Index, b.st.Round})
+			if len(eff.Scheduled) > 0 && b.cfg.DrandURL != "" && e.Index+1 >= b.hostSize {
+				b.lagChecks = append(b.lagChecks, lagCheck{index: e.Index, round: b.st.Round, at: time.Now(),
+					tasks: eff.Scheduled})
+			}
 		}
 		if eff.Kind == "checkpoint.final" {
 			// The rules check who signed it; only a replica holding the entries can check what it commits to.

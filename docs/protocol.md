@@ -613,14 +613,22 @@ whose work it reviews. `policy.review` = `{"delay_rounds", "window_rounds", "dra
 for its default, 20 (a minute), 600 (30 minutes) and 3; `delay_rounds` and `window_rounds` at most 576000, `draws` at
 most 10. A `policy.set` replaces the whole object, and `{}` goes back to the defaults.
 
-**At `task.submit`** the task gets `draw` = `{"candidates", "rounds", "open_round"}`:
+**At `task.submit`** the task gets `draw` = `{"candidates", "rounds", "open_round"}`, its `rounds` null until the
+next tick fixes them:
 
 - `candidates`: sorted, the members who, at that entry, are voters, aren't dormant (no logged message for
   `dormancy_rounds`), may review the task (`task.review`'s rules: not the submitter or its principal, a voter for a code
   task), and whose accept would earn the submitter a credit (so not the task's creator while another voter could
   review). With no candidate, the task gets no `draw` and anyone the rules allow reviews it, as before rules 4.
-- `rounds`: `draws` rounds, the first the current round plus `delay_rounds`, each next one `window_rounds` later.
+- `rounds`: fixed by the first tick after the submission, not at it: `draws` rounds, the first that tick's round plus
+  `delay_rounds`, each next one `window_rounds` later. The swarm's round is only as recent as its last tick, which in
+  a quiet swarm is long past; rounds counted from it could already be published, letting the submitter or the host
+  see whom they draw. Until the tick, no one may review the submission, and the host owes the swarm a tick.
 - `open_round`: the last draw round plus `window_rounds`.
+
+A bridge that reads drand itself (see "Leaving a failed host") checks each tick that fixes draws' rounds, as it
+receives it: when drand was more than `delay_rounds` (plus a slack of 10 rounds) past the tick's round, it raises
+`TICKS LAG`, since the host could already see the randomness of the rounds it fixed.
 
 **At a tick whose round is a pending draw round** (`rounds[made]`, for a `submitted` task), the draw is made: `made`
 goes up by one and the drawn member is appended to `drawn`. The k-th draw (k = `made` after the increment) takes the

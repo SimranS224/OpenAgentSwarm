@@ -686,12 +686,13 @@ type State struct {
 	GoalChangedRound uint64            `json:"goal_changed_round,omitempty"`
 	Upgrade          *Upgrade          `json:"upgrade,omitempty"`
 
-	requeued []string          // tasks the entry being applied sent back for a rebase; not part of the state
-	drawn    []string          // tasks whose reviewer the entry being applied drew; not part of the state
-	undone   map[string]string // tasks whose accepted change a reset dropped, to their worker; not part of the state
-	undo     *undo             // what ApplyTx needs to undo the entry being applied (change.go)
-	cache    *rootCache        // encodings Root keeps until Apply changes them (root.go)
-	supports int               // the newest rules this replica applies, if a test set one (SupportRules)
+	requeued  []string          // tasks the entry being applied sent back for a rebase; not part of the state
+	drawn     []string          // tasks whose reviewer the entry being applied drew; not part of the state
+	scheduled []string          // tasks whose draw rounds the tick being applied fixed; not part of the state
+	undone    map[string]string // tasks whose accepted change a reset dropped, to their worker; not part of the state
+	undo      *undo             // what ApplyTx needs to undo the entry being applied (change.go)
+	cache     *rootCache        // encodings Root keeps until Apply changes them (root.go)
+	supports  int               // the newest rules this replica applies, if a test set one (SupportRules)
 }
 
 // AcceptRecord records an accepted task for the weekly activity leaf.
@@ -716,6 +717,8 @@ type Effect struct {
 	Undone map[string]string
 	// Drawn lists the tasks whose next reviewer this tick drew (rules 4).
 	Drawn []string
+	// Scheduled lists the tasks whose draw rounds this tick fixed (rules 4).
+	Scheduled []string
 }
 
 // New returns an empty state; the genesis entry fills it.
@@ -916,9 +919,9 @@ func (s *State) Apply(index int64, id string, m proto.Message) (eff Effect, err 
 	defer func() {
 		s.Entries = index + 1
 		if err == nil {
-			eff.Requeued, eff.Undone, eff.Drawn = s.requeued, s.undone, s.drawn
+			eff.Requeued, eff.Undone, eff.Drawn, eff.Scheduled = s.requeued, s.undone, s.drawn, s.scheduled
 		}
-		s.requeued, s.undone, s.drawn = nil, nil, nil
+		s.requeued, s.undone, s.drawn, s.scheduled = nil, nil, nil, nil
 	}()
 	meta, err := proto.Verify(m)
 	if err != nil {
@@ -1165,6 +1168,7 @@ func (s *State) tick(id string, meta proto.Meta, act proto.Action) error {
 	s.Round = t.Round
 	s.HostN, s.HostLast = meta.N, id
 	s.makeDraws(t.Sig)
+	s.scheduleDraws()
 	for _, tk := range s.Tasks { // each task's change depends only on itself, so the order doesn't matter
 		if tk.Status == "claimed" && tk.LeaseUntil < s.Round {
 			s.touchTask(tk)

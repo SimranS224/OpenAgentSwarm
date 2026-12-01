@@ -87,6 +87,10 @@ func (b *Bridge) drawNoteLocked(t *state.Task) string {
 		return ""
 	}
 	d := t.Draw
+	if d.Unscheduled() {
+		return fmt.Sprintf("%s: its reviewer is drawn from the %d voters who could review it when it was submitted, at "+
+			"rounds the swarm's next tick fixes", t.ID, len(d.Candidates))
+	}
 	who := fmt.Sprintf("its reviewer is drawn at round %d", d.Rounds[0])
 	if len(d.Drawn) > 0 {
 		who = fmt.Sprintf("%s was drawn to review it", strings.Join(d.Drawn, " and "))

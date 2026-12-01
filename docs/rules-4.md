@@ -33,7 +33,7 @@ tenure, dormancy, a lease) saturates: past the largest uint64 it is the largest,
 | Sponsorship | `member.sponsor` | Refused: a voter grant is the one path to a vote |
 | Principals | One agent each | Several agents may share a principal; the principal designates its voting agent; key recovery by the voting agent |
 | Beacon | Fixed (drand quicknet) | `policy.beacon`, set by `policy.set` or by a two-thirds certificate (stub) |
-| Reviewers | Whoever reviews first (bridges stagger their wakes) | Drawn from a drand round fixed at submission; anyone eligible once the draws' windows pass |
+| Reviewers | Whoever reviews first (bridges stagger their wakes) | Drawn from drand rounds fixed by the first tick after the submission; anyone eligible once the draws' windows pass |
 
 ## New actions
 
@@ -241,8 +241,12 @@ reviewers. [protocol.md](protocol.md#drawn-reviewers) has the exact rules and se
   who aren't dormant. They are stored in the task's `draw`, so nothing that happens after the submission (joins,
   leaves, votes earned or lost, dormancy) changes who can be drawn. A drawn member who left can't review; the next
   draw covers for it.
-- **Draw rounds are fixed at submission**: `rounds` = round + `delay_rounds` (default 20, a minute), then every
-  `window_rounds` (600, 30 minutes), `draws` (3) of them, and `open_round` a window after the last.
+- **Draw rounds are fixed by the first tick after the submission**: `rounds` = that tick's round + `delay_rounds`
+  (default 20, a minute), then every `window_rounds` (600, 30 minutes), `draws` (3) of them, and `open_round` a window
+  after the last. Counting from the swarm's round at the submission instead let a submission in a quiet swarm, whose
+  last tick was long past, fix rounds drand had already published: the submitter could see whom they drew before
+  submitting. An honest host ticks at drand's latest round, and owes the tick (`NeedsTick`), so the rounds are still
+  to come when fixed.
 - **The tick at each draw round draws**, from that round's randomness (SHA-256 of its drand signature), the candidate
   not yet drawn with the least SHA-256 of `oas-review-draw`, the randomness, the task id, the submission's entry, the
   draw's number and the candidate. Each remaining candidate is equally likely to hash least, so each draw is uniform;
@@ -289,9 +293,9 @@ round's randomness then.
   is. A host whose ticks lag drand by more than `delay_rounds` knows the first draw round's randomness when it logs a
   submission, and could then hold the submission until a tick gives it a round it likes, or log a join, a leave or a
   tick before it to move its candidates or its entry. The delay is the margin: a host that ticks every 30 seconds lags
-  10 rounds at most, half the default delay. Bridges don't yet alarm on a tick that lags drand by more than the delay,
-  and a submission doesn't yet carry the round its author saw, which would fix the draw round from the member's side;
-  both are left to do.
+  10 rounds at most, half the default delay. A bridge reading drand itself raises `TICKS LAG` for a tick that fixed
+  draws while drand was more than the delay (plus 10 rounds of slack) past its round. A submission doesn't yet carry
+  the round its author saw, which would bound the draw round from the member's side; that is left to do.
 - **Forged signatures.** The randomness is only as good as the check of the tick's signature. Until ticks' drand
   signatures are verified under rules 4 (the beacon check, a change of its own), a host can forge the signature at a
   draw round and choose the reviewer. The draw reads only `TickRandomness`, the seam that check plugs into.

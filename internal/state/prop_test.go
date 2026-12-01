@@ -578,7 +578,7 @@ func reached4(g *gen) map[string]bool {
 
 // goldenRules4 is the digest of every verdict and root of the first 100 random rules-4 logs of 200 entries: it pins
 // what rules 4 does. Re-record it as goldenRoots says.
-const goldenRules4 = "1c40117d47265a9301014a8e5f8f166ba412490cbec714c42d11b411863a4eff"
+const goldenRules4 = "7c0026fb3f7411e140252aa1465bb7aba58b1c2c6e09f43fefd3a22662a9922b"
 
 func TestPropertyGoldenRules4(t *testing.T) {
 	if testing.Short() || raceEnabled {

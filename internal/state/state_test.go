@@ -466,7 +466,9 @@ func (w *world) awaitDraw(tid, reviewer string) {
 			return
 		}
 		next, _ := w.st.NextDraw()
-		if next == 0 || next > t.Draw.OpenRound {
+		if t.Draw.Unscheduled() {
+			next = w.st.Round // the next tick fixes the draw's rounds
+		} else if next == 0 || next > t.Draw.OpenRound {
 			next = t.Draw.OpenRound
 		}
 		if err := w.tick(next); err != nil {

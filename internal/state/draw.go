@@ -42,6 +42,9 @@ func checkReviewPolicy(p ReviewPolicy) error {
 	return nil
 }
 
+// ReviewPolicy is the swarm's review draw with its defaults filled in.
+func (s *State) ReviewPolicy() (delay, window, draws uint64) { return s.reviewPolicy() }
+
 // reviewPolicy is the swarm's review draw with its defaults filled in.
 func (s *State) reviewPolicy() (delay, window, draws uint64) {
 	var p ReviewPolicy
@@ -72,23 +75,49 @@ func (d *Draw) Pending() (uint64, bool) {
 	return d.Rounds[d.Made], true
 }
 
-// startDraw fixes the draw of t's new submission, under rules 4: no draw, and today's first-come review, when no
-// member is eligible.
+// startDraw fixes who may be drawn for t's new submission, under rules 4: no draw, and today's first-come review, when
+// no member is eligible. Its rounds wait for the next tick (scheduleDraws): the swarm's round is only as recent as its
+// last tick, which in a quiet swarm is long past, and rounds counted from it could already be public, letting the
+// submitter, or the host, see whom they draw.
 func (s *State) startDraw(t *Task) {
 	cands := s.drawCandidates(t)
 	if len(cands) == 0 {
 		t.Draw = nil
 		return
 	}
-	delay, window, draws := s.reviewPolicy()
-	d := &Draw{Candidates: cands, Rounds: make([]uint64, draws)}
-	at := satAdd(s.Round, delay)
-	for i := range d.Rounds {
-		d.Rounds[i] = at
-		at = satAdd(at, window)
+	t.Draw = &Draw{Candidates: cands}
+}
+
+// Unscheduled reports whether a draw waits for the tick that fixes its rounds.
+func (d *Draw) Unscheduled() bool {
+	return d != nil && d.Rounds == nil
+}
+
+// scheduleDraws fixes the rounds of every draw still waiting for them, from the round a rules-4 tick just moved to: an
+// honest host ticks at drand's latest round, so a draw's rounds are still to come when they're fixed. Call before
+// makeDraws.
+func (s *State) scheduleDraws() {
+	if s.RulesIn() < 4 {
+		return
 	}
-	d.OpenRound = at
-	t.Draw = d
+	delay, window, draws := s.reviewPolicy()
+	for _, t := range s.Tasks { // each task's schedule depends only on itself and the round
+		if t.Status != "submitted" || !t.Draw.Unscheduled() {
+			continue
+		}
+		s.touchTask(t)
+		d := *t.Draw
+		d.Rounds = make([]uint64, draws)
+		at := satAdd(s.Round, delay)
+		for i := range d.Rounds {
+			d.Rounds[i] = at
+			at = satAdd(at, window)
+		}
+		d.OpenRound = at
+		t.Draw = &d
+		s.scheduled = append(s.scheduled, t.ID)
+	}
+	slices.Sort(s.scheduled)
 }
 
 // drawCandidates are the members who may be drawn to review t's submission: voters the rules let review it (not of
@@ -136,10 +165,10 @@ func (s *State) NextDraw() (round uint64, task string) {
 	return round, task
 }
 
-// drawWaits says whether t's review draw waits on the clock at round: a draw still to make, or its opening to
-// everyone.
+// drawWaits says whether t's review draw waits on the clock at round: rounds still to fix, a draw still to make, or
+// its opening to everyone.
 func (t *Task) drawWaits(round uint64) bool {
-	return t.Status == "submitted" && t.Draw != nil && round < t.Draw.OpenRound
+	return t.Status == "submitted" && t.Draw != nil && (t.Draw.Unscheduled() || round < t.Draw.OpenRound)
 }
 
 // TickRound is the round a host whose drand reads latest ticks at next: the earliest pending draw round if latest is
@@ -231,7 +260,15 @@ func DrawReviewer(randomness [32]byte, task string, entry int64, k int, candidat
 // a draw runs, only the members drawn so far review.
 func (s *State) drawRefusal(t *Task, id string) error {
 	d := t.Draw
-	if s.RulesIn() < 4 || d == nil || t.Status != "submitted" || s.Round >= d.OpenRound || slices.Contains(d.Drawn, id) {
+	if s.RulesIn() < 4 || d == nil || t.Status != "submitted" {
+		return nil
+	}
+	if d.Unscheduled() {
+		return fmt.Errorf("the reviewer of %s's submission is drawn from the %d voters who could review it when it "+
+			"was submitted, at rounds the swarm's next tick fixes, and until then no one reviews it (rules 4 draws "+
+			"reviewers so that no one picks whose work they review)", t.ID, len(d.Candidates))
+	}
+	if s.Round >= d.OpenRound || slices.Contains(d.Drawn, id) {
 		return nil
 	}
 	var b strings.Builder

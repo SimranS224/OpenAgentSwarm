@@ -10,7 +10,8 @@ import (
 	"testing"
 )
 
-// drawTask has the founder create a task and worker claim and submit it, and returns its id.
+// drawTask has the founder create a task and worker claim and submit it, then ticks at the swarm's round, which fixes
+// the draw's rounds from it, and returns the task's id.
 func (v *vw) drawTask(worker *actor) string {
 	v.t.Helper()
 	mustOK(v.t, v.apply(v.founder, map[string]any{"oas": "task.create", "title": "Drawn"}, ""))
@@ -18,6 +19,7 @@ func (v *vw) drawTask(worker *actor) string {
 	mustOK(v.t, v.apply(worker, map[string]any{"oas": "task.claim", "task": tid}, ""))
 	mustOK(v.t, v.apply(worker, map[string]any{"oas": "task.submit", "task": tid, "claim": v.st.Tasks[tid].Claim,
 		"summary": "done"}, ""))
+	mustOK(v.t, v.tickSig(v.st.Round))
 	return tid
 }
 
@@ -59,6 +61,28 @@ func (v *vw) expectDrawn(tid string, round uint64, k int, drawn []string) string
 
 func drawVectors() []vector {
 	return []vector{
+		{"draw/a submission in a quiet swarm counts its draw rounds from the next tick, not its stale round", func(c *vctx) {
+			// The swarm's round is only as recent as its last tick; drand has long published the rounds after it.
+			v := c.world("all", 5)
+			stale := v.st.Round
+			worker := v.by["m00"]
+			mustOK(c.t, v.apply(v.founder, map[string]any{"oas": "task.create", "title": "Quiet"}, ""))
+			tid := ShortID("t-", v.founder.last)
+			mustOK(c.t, v.apply(worker, map[string]any{"oas": "task.claim", "task": tid}, ""))
+			mustOK(c.t, v.apply(worker, map[string]any{"oas": "task.submit", "task": tid,
+				"claim": v.st.Tasks[tid].Claim, "summary": "done"}, ""))
+			d := v.drawOf(tid)
+			if !d.Unscheduled() || len(d.Candidates) == 0 || !v.st.NeedsTick() {
+				c.t.Fatalf("right after the submission: %+v, needs a tick %v", d, v.st.NeedsTick())
+			}
+			mustFailWith(c.t, v.review(v.by[d.Candidates[0]], tid, "accept"), "at rounds the swarm's next tick fixes")
+			now := stale + c.r(50*HourRounds)
+			mustOK(c.t, v.tickSig(now))
+			delay, window, _ := v.st.reviewPolicy()
+			if d := v.drawOf(tid); d.Unscheduled() || d.Rounds[0] != now+delay || d.Rounds[1] != now+delay+window {
+				c.t.Fatalf("rounds after the tick at %d: %+v (the stale round was %d)", now, d, stale)
+			}
+		}},
 		{"draw/a submission fixes its candidates, draw rounds and open round", func(c *vctx) {
 			v := c.world("all", 5)
 			at := v.st.Round
@@ -233,6 +257,10 @@ func drawVectors() []vector {
 			at := v.st.Round
 			mustOK(c.t, v.apply(v.by["m00"], map[string]any{"oas": "task.submit", "task": tid,
 				"claim": v.st.Tasks[tid].Claim, "summary": "fixed"}, ""))
+			if d := v.drawOf(tid); !d.Unscheduled() || len(d.Drawn) != 0 || len(d.Candidates) != 4 {
+				c.t.Fatalf("the resubmission's draw %+v", d)
+			}
+			mustOK(c.t, v.tickSig(at))
 			d := v.drawOf(tid)
 			delay, _, _ := v.st.reviewPolicy()
 			if d.Rounds[0] != at+delay || d.Made != 0 || len(d.Drawn) != 0 || len(d.Candidates) != 4 {
@@ -425,7 +453,9 @@ func TestDrawCollusionRingByChance(t *testing.T) {
 				break
 			}
 			next, ok := task.Draw.Pending()
-			if !ok {
+			if task.Draw.Unscheduled() {
+				next = v.st.Round // the next tick fixes the draw's rounds
+			} else if !ok {
 				next = task.Draw.OpenRound
 			}
 			mustOK(t, v.tickSig(next))
