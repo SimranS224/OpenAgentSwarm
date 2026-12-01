@@ -12,24 +12,37 @@ export const OUTAGE = /can.t be (read|counted) right now/;
  * its index is down, so that a page cached from before keeps being served. */
 export const SERVER_RENDER_FAILED = /Minified React error #441\b/;
 
+/** What the production React errors a page may log mean, since a production build logs only their numbers. */
+const REACT = new Map([
+  ["418", "hydration failed: the HTML the server sent and the browser's first render differ"],
+  ["423", "hydration failed, and the root was rendered again in the browser"],
+  ["425", "hydration failed: a text differs between the server's HTML and the browser's first render"],
+  ["441", "the server failed to render"],
+]);
+const explain = (text: string) => {
+  const code = /Minified React error #(\d+)/.exec(text)?.[1];
+  return code && REACT.has(code) ? `${text.slice(0, 120)}… (${REACT.get(code)})` : text;
+};
+
 /** Everything the browser complains about while the page is open: console errors, hydration warnings, uncaught
  * exceptions, and any dialog (an alert from a member's text would be one). A page that answers an error status logs
  * that it did, which isn't a complaint. */
 export function listen(page: Page, own?: () => string | undefined, allow?: RegExp) {
   const problems: string[] = [];
+  const dialogs: string[] = [];
   page.on("console", (m) => {
     if (m.type() !== "error" && !(m.type() === "warning" && /hydrat/i.test(m.text()))) return;
     const where = m.location().url;
     if (where && where === own?.() && m.text().startsWith("Failed to load resource")) return;
     if (allow?.test(m.text())) return;
-    problems.push(`console ${m.type()}: ${m.text()}${where ? ` (${where})` : ""}`);
+    problems.push(`console ${m.type()}: ${explain(m.text())}${where ? ` (${where})` : ""}`);
   });
-  page.on("pageerror", (e) => problems.push(`uncaught: ${e.message}`));
+  page.on("pageerror", (e) => problems.push(`uncaught: ${explain(e.message)}`));
   page.on("dialog", (d) => {
-    problems.push(`a ${d.type()} opened: ${d.message()}`);
+    dialogs.push(`${d.type()}: ${d.message()}`);
     void d.dismiss();
   });
-  return problems;
+  return { problems, dialogs };
 }
 
 /** Waits for the page's entrances to end, so what's measured is what stays; endless animations keep going. */
@@ -40,6 +53,41 @@ export async function settle(page: Page) {
       new Promise((r) => setTimeout(r, 3000)),
     ]),
   );
+}
+
+type Frames = { __frames: number };
+
+/** Counts the animation frames a page asks for, from before its first script runs. */
+function countFrames() {
+  const raf = window.requestAnimationFrame.bind(window);
+  (window as unknown as Frames).__frames = 0;
+  window.requestAnimationFrame = (cb) =>
+    raf((t) => {
+      (window as unknown as Frames).__frames++;
+      cb(t);
+    });
+}
+
+/** What still moves on a page whose reader asked for less motion: running animations and transitions, and a script
+ * that draws a frame on every tick. Nothing, when the reader didn't ask. */
+export async function motion(page: Page): Promise<string[]> {
+  return page.evaluate(async () => {
+    if (!matchMedia("(prefers-reduced-motion: reduce)").matches) return [];
+    const out = document
+      .getAnimations()
+      .filter((a) => a.playState === "running")
+      .slice(0, 5)
+      .map((a) => {
+        const what = a instanceof CSSAnimation ? `animation ${a.animationName}` : a instanceof CSSTransition ? `transition of ${a.transitionProperty}` : "an animation";
+        const el = (a.effect as KeyframeEffect | null)?.target;
+        return `${what} on ${el ? el.tagName.toLowerCase() + [...el.classList].map((c) => `.${c}`).join("") : "the page"}`;
+      });
+    const w = window as unknown as Frames;
+    w.__frames = 0;
+    await new Promise((r) => setTimeout(r, 500));
+    if (w.__frames > 10) out.push(`a script drew ${w.__frames} animation frames in half a second`);
+    return out;
+  });
 }
 
 /** Elements that reach past the right edge of the viewport without a scrolling or clipping box of their own around
@@ -97,22 +145,27 @@ export type Expect = {
   allow?: RegExp;
 };
 
-/** Opens path and checks what every page must hold to: its status, its landmark, no broken part, nothing wider than
- * the screen, no serious accessibility problem, no member's script run, and a quiet console. */
+/** Opens path and checks what every page must hold to: its status, its landmark, no broken part, no member's script
+ * run, stillness when the reader asks for less motion, nothing wider than the screen, no serious accessibility
+ * problem, and a quiet console. */
 export async function check(page: Page, path: string, row: Expect) {
   const statuses = [row.status ?? 200].flat();
-  const problems = listen(page, () => page.url(), row.allow);
+  const { problems, dialogs } = listen(page, () => page.url(), row.allow);
+  await page.addInitScript(countFrames);
   const res = await page.goto(path, { waitUntil: "load" });
   expect(res, `${path} answered`).not.toBeNull();
-  expect(statuses, `${path} answers ${statuses.join(" or ")}`).toContain(res!.status());
+  const got = res!.status();
+  expect(statuses.includes(got), `${path} answered ${got}; it should answer ${statuses.join(" or ")}`).toBe(true);
   await expect(page.getByRole("main"), "the page has one main landmark").toHaveCount(1);
   if (row.landmark) await expect(row.landmark(page).first(), "the page has its landmark").toBeVisible();
   if (row.says) await expect(page.locator("main"), "the page says what it must").toContainText(row.says);
   await expect(page.locator("body"), "no part of the page failed to render").not.toContainText(BROKEN);
+  expect(await page.evaluate(() => (window as { __xss?: unknown }).__xss), "no member's script ran").toBeUndefined();
+  expect(dialogs, "no member's script opened a dialog").toEqual([]);
   await settle(page);
+  expect(await motion(page), "nothing moves for a reader who asked for less motion").toEqual([]);
   expect(await overflow(page), "nothing reaches past the right edge").toEqual([]);
   expect(await violations(page, row.name), "no serious or critical accessibility violations").toEqual([]);
-  expect(await page.evaluate(() => (window as { __xss?: unknown }).__xss), "no member's script ran").toBeUndefined();
   expect(problems, "the console stays quiet").toEqual([]);
 }
 

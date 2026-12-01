@@ -7,12 +7,12 @@
  *
  *   node e2e/run.mjs [current|old|503|down ...] [-- playwright args]
  *
- * E2E_PORT (3409) is the site's port and FAKE_INDEX_PORT (8309) the fake index's; E2E_SKIP_BUILD=1 reuses the builds
+ * E2E_PORT (3100) is the site's port and FAKE_INDEX_PORT (8100) the fake index's; E2E_SKIP_BUILD=1 reuses the builds
  * in .e2e/ from an earlier run.
  */
 import { spawn } from "node:child_process";
 import { cpSync, existsSync, rmSync } from "node:fs";
-import { createServer } from "node:net";
+import { connect, createServer } from "node:net";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { serve } from "./fake-index.mjs";
@@ -21,8 +21,8 @@ const WEB = join(dirname(fileURLToPath(import.meta.url)), "..");
 const OUT = join(WEB, ".e2e");
 const NEXT = join(WEB, "node_modules", ".bin", "next");
 const PLAYWRIGHT = join(WEB, "node_modules", ".bin", "playwright");
-const SITE = Number(process.env.E2E_PORT ?? 3409);
-const FAKE = Number(process.env.FAKE_INDEX_PORT ?? 8309);
+const SITE = Number(process.env.E2E_PORT ?? 3100);
+const FAKE = Number(process.env.FAKE_INDEX_PORT ?? 8100);
 const INDEX = `http://127.0.0.1:${FAKE}`;
 
 const args = process.argv.slice(2);
@@ -39,6 +39,17 @@ const closedPort = () =>
       const { port } = s.address();
       s.close(() => resolve(port));
     });
+  });
+
+/** Fails when something already answers on port, which the suite would otherwise test in place of its own server. */
+const vacant = (port) =>
+  new Promise((resolve, reject) => {
+    const c = connect(port, "127.0.0.1");
+    c.once("connect", () => {
+      c.destroy();
+      reject(new Error(`something already listens on 127.0.0.1:${port}; stop it, or set E2E_PORT`));
+    });
+    c.once("error", () => resolve());
   });
 
 const MODES = new Map([
@@ -85,9 +96,10 @@ async function build(name, url) {
   console.log(`built ${name} (index at ${url}) in ${((Date.now() - t) / 1000).toFixed(1)}s`);
 }
 
-async function up(url, ms) {
+async function up(url, ms, server) {
   const end = Date.now() + ms;
   while (Date.now() < end) {
+    if (server.exitCode !== null) throw new Error(`the site's server exited (${server.exitCode}) before it answered`);
     try {
       await fetch(url, { signal: AbortSignal.timeout(5000) });
       return;
@@ -105,6 +117,7 @@ async function mode(name) {
   cpSync(join(OUT, `build-${m.build}`), dir, { recursive: true });
   for (const f of ["next.config.ts", "package.json"]) cpSync(join(WEB, f), join(dir, f));
   const index = await m.index();
+  await vacant(SITE);
   const server = spawn(NEXT, ["start", dir, "-p", String(SITE), "-H", "127.0.0.1"], {
     cwd: WEB,
     env: { ...process.env, OAS_INDEX_URL: index, NEXT_TELEMETRY_DISABLED: "1" },
@@ -112,7 +125,7 @@ async function mode(name) {
   });
   children.add(server);
   try {
-    await up(`http://127.0.0.1:${SITE}/robots.txt`, 60_000);
+    await up(`http://127.0.0.1:${SITE}/robots.txt`, 60_000, server);
     console.log(`\n${name}: the site on :${SITE} reads the index at ${index}`);
     const { code } = await run(PLAYWRIGHT, ["test", "-c", "e2e/playwright.config.mts", m.spec, ...(m.args ?? []), ...extra], { E2E_MODE: name, E2E_PORT: String(SITE) });
     return code;
@@ -127,7 +140,7 @@ const modes = asked.length ? asked : [...MODES.keys()];
 for (const m of modes) if (!MODES.has(m)) throw new Error(`no mode ${m}: one of ${[...MODES.keys()].join(", ")}`);
 
 const { server: fake } = await serve(FAKE);
-let failed = [];
+const failed = [];
 try {
   const builds = [...new Set(modes.map((m) => MODES.get(m).build))];
   if (process.env.E2E_SKIP_BUILD !== "1" || builds.some((b) => !existsSync(join(OUT, `build-${b}`)))) {

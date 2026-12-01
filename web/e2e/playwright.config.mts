@@ -14,11 +14,12 @@ export default defineConfig({
   expect: { timeout: 10_000 },
   reporter: [[process.env.CI ? "github" : "line"], ["html", { open: "never", outputFolder: `../playwright-report/${mode}` }]],
   use: {
-    baseURL: `http://127.0.0.1:${process.env.E2E_PORT ?? 3409}`,
+    baseURL: `http://127.0.0.1:${process.env.E2E_PORT ?? 3100}`,
     browserName: "chromium",
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
   },
+  // The phone asks for less motion too, so the suite checks that pages honour it.
   projects: [
     { name: "desktop", use: { viewport: { width: 1280, height: 900 } } },
     { name: "phone", use: { viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true, reducedMotion: "reduce" } },

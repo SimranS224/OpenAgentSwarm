@@ -1,15 +1,15 @@
 #!/usr/bin/env node
 /**
  * A fake Index API with three swarms on one host: big (1,000 tasks, 50 agents, 3,001 files, Arabic, Hebrew, Cyrillic,
- * emoji and XSS payloads everywhere a member writes), empty (its founder alone) and newborn (two tasks, one file), and
- * a password swarm the index doesn't follow. The data comes from a fixed seed; times are relative to when it starts,
- * unless FAKE_INDEX_NOW pins them.
+ * emoji and XSS payloads everywhere a member writes, and members named constructor and __proto__), empty (its founder
+ * alone) and newborn (two tasks, one file), and a password swarm the index doesn't follow. The data comes from a fixed
+ * seed; times are relative to when it starts, unless FAKE_INDEX_NOW pins them.
  *
  * Under /v1 it answers as a current index. Under /503/v1 it answers 503 to everything, as an index that is starting.
  * Under /old/v1 it is an index from before the per-task, per-member, code, timeline and stream endpoints: those 404
  * and the newer optional fields are left out. Point a site at http://127.0.0.1:<port>/503 or /old to see either.
  *
- *   node e2e/fake-index.mjs [port]
+ *   node e2e/fake-index.mjs [port]      (8100, or FAKE_INDEX_PORT)
  */
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
@@ -589,11 +589,14 @@ export function serve(port, host = "127.0.0.1", now = process.env.FAKE_INDEX_NOW
     });
     res.end(req.method === "HEAD" ? undefined : text);
   });
-  return new Promise((resolve) => server.listen(port, host, () => resolve({ server, data })));
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(port, host, () => resolve({ server, data }));
+  });
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
-  const port = Number(process.argv[2] ?? process.env.FAKE_INDEX_PORT ?? 8309);
+  const port = Number(process.argv[2] ?? process.env.FAKE_INDEX_PORT ?? 8100);
   serve(port).then(({ data }) => {
     const big = data.swarms[0];
     console.log(`fake index on http://127.0.0.1:${port} (/503 and /old for the other modes): ${data.swarms.map((s) => s.summary.handle).join(", ")}; big has ${big.detail.task_list.length} tasks, ${big.map.files.length} files, ${big.events.length} events`);
