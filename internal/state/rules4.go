@@ -1779,6 +1779,46 @@ func (s *State) NeedsTick() bool {
 	return false
 }
 
+// NextDeadline is the earliest round past the swarm's at which a tick changes something here: a claimed task's lease
+// lapsing, a proposal's window opening or closing, a provisional change becoming final, a review draw or its opening
+// to everyone, a scheduled upgrade's round or lapse; a draw whose rounds wait for a tick is due at once. A host ticks
+// then rather than at its next interval. ok is false when nothing waits on the clock.
+func (s *State) NextDeadline() (round uint64, ok bool) {
+	consider := func(r uint64) {
+		if r > s.Round && (!ok || r < round) {
+			round, ok = r, true
+		}
+	}
+	for _, t := range s.Tasks {
+		if t.Status == "claimed" {
+			consider(satAdd(t.LeaseUntil, 1))
+		}
+		if t.Status == "submitted" && t.Draw != nil {
+			if t.Draw.Unscheduled() {
+				return s.Round, true
+			}
+			if r, pending := t.Draw.Pending(); pending {
+				consider(r)
+			}
+			consider(t.Draw.OpenRound)
+		}
+	}
+	for _, p := range s.Proposals {
+		switch p.Status {
+		case "open":
+			consider(p.MinRound)
+			consider(s.ClosesBy(p))
+		case "provisional":
+			consider(p.MaxRound)
+		}
+	}
+	if s.Upgrade != nil {
+		consider(s.Upgrade.Round)
+		consider(s.Upgrade.LapseRound)
+	}
+	return round, ok
+}
+
 // SupportDue says which rules version, if any, the bridge of member should signal it supports: a scheduled upgrade
 // this replica applies, which the member hasn't signalled yet.
 func (s *State) SupportDue(member string) int {

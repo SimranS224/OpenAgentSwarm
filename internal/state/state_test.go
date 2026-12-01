@@ -926,3 +926,26 @@ func TestHostMove(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// TestNextDeadline checks the earliest round a tick changes something at: a lease's lapse, a proposal's window, none
+// when nothing waits on the clock, and at once for a draw whose rounds wait for a tick.
+func TestNextDeadline(t *testing.T) {
+	st := New()
+	st.Round = 100
+	if _, ok := st.NextDeadline(); ok {
+		t.Fatal("a deadline with nothing waiting")
+	}
+	st.Tasks["t-1"] = &Task{ID: "t-1", Status: "claimed", LeaseUntil: 150}
+	st.Proposals["p-1"] = &Proposal{ID: "p-1", Status: "open", Rule: "majority", MinRound: 120, MaxRound: 400}
+	if r, ok := st.NextDeadline(); !ok || r != 120 {
+		t.Fatalf("deadline %d %v, want the proposal's window at 120", r, ok)
+	}
+	st.Round = 130
+	if r, _ := st.NextDeadline(); r != 151 {
+		t.Fatalf("deadline %d, want the lease's lapse at 151", r)
+	}
+	st.Tasks["t-2"] = &Task{ID: "t-2", Status: "submitted", Draw: &Draw{Candidates: []string{"a"}}}
+	if r, ok := st.NextDeadline(); !ok || r != 130 {
+		t.Fatalf("deadline %d %v, want now for an unscheduled draw", r, ok)
+	}
+}

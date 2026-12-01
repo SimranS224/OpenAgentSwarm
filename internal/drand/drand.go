@@ -36,6 +36,13 @@ func New(url string) *Client {
 	return &Client{URL: url, HTTP: &http.Client{Timeout: 10 * time.Second}}
 }
 
+// Last is the newest round this client fetched and when, with no request; a zero Beacon before the first fetch.
+func (c *Client) Last() (Beacon, time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.last, c.at
+}
+
 // Latest returns the latest round.
 func (c *Client) Latest(ctx context.Context) (Beacon, error) {
 	c.mu.Lock()

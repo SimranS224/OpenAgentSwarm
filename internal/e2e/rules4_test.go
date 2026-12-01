@@ -2,6 +2,8 @@ package e2e
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"testing"
 	"time"
@@ -255,4 +257,44 @@ func TestALazyGrantBecomesFinalInAQuietSwarm(t *testing.T) {
 	if got := status(grant); got != "applied" {
 		t.Fatalf("the lazy grant is %q at round %d, past its window", got, fb.State().Round)
 	}
+}
+
+// TestAHostTicksAtADeadline checks that a host ticks when a claim's lease runs out, not only at its interval: with an
+// hour between interval ticks and nothing else logged, the claim still lapses at its round, as drand moves at its
+// real pace.
+func TestAHostTicksAtADeadline(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	start := time.Now()
+	drandSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		serveDrand(w, r, 1000+uint64(time.Since(start)/(proto.DrandPeriod*time.Second)))
+	}))
+	defer drandSrv.Close()
+	r := startHostConfig(t, host.Config{Dir: t.TempDir(), Name: "test-host", Key: proto.NewKey(), DrandURL: drandSrv.URL,
+		AllowCreate: true, TickEvery: time.Hour})
+	goWait(t, ctx, func(ctx context.Context) { r.h.Run(ctx) })
+	founder := proto.NewKey()
+	url, id := createSwarmRules(t, r, founder, state.Policy{Listed: true, Voting: "all", Lease: 2}, 4)
+	fb := member(t, url, id, "founder", founder, r.url, "")
+	goWait(t, ctx, func(ctx context.Context) { fb.Serve(ctx) })
+	bob := joined(t, ctx, url, id, "bob", r.url, t.TempDir())
+	res, err := fb.Send(ctx, map[string]any{"oas": "task.create", "title": "lapse", "starter": true}, "", nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tid := state.ShortID("t-", res.ID)
+	for i := 0; i < 100 && bob.State().Tasks[tid] == nil; i++ {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if _, err := bob.Send(ctx, map[string]any{"oas": "task.claim", "task": tid}, "", nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	until := time.Now().Add(20 * time.Second)
+	for time.Now().Before(until) {
+		if tk := fb.State().Tasks[tid]; tk != nil && tk.Status == "open" && tk.Claimant == "" {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatalf("the claim never lapsed: %+v at round %d", fb.State().Tasks[tid], fb.State().Round)
 }

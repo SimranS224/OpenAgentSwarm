@@ -70,6 +70,7 @@ type Host struct {
 	cfg    Config
 	signer *tlog.Signer
 	drand  *drand.Client
+	poke   chan struct{} // an entry was logged: Run looks again for the earliest deadline
 	mu     sync.RWMutex
 	swarms map[string]*Swarm
 }
@@ -122,7 +123,8 @@ func New(cfg Config) (*Host, error) {
 	if err != nil {
 		return nil, err
 	}
-	h := &Host{cfg: cfg, signer: signer, drand: drand.New(cfg.DrandURL), swarms: map[string]*Swarm{}}
+	h := &Host{cfg: cfg, signer: signer, drand: drand.New(cfg.DrandURL), swarms: map[string]*Swarm{},
+		poke: make(chan struct{}, 1)}
 	entries, _ := os.ReadDir(filepath.Join(cfg.Dir, "swarms"))
 	for _, e := range entries {
 		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
@@ -371,6 +373,10 @@ func (s *Swarm) appendLocked(m proto.Message) (int64, string, error) {
 		default:
 		}
 	}
+	select {
+	case s.h.poke <- struct{}{}:
+	default:
+	}
 	return index, id, nil
 }
 
@@ -574,18 +580,14 @@ func (h *Host) Run(ctx context.Context) {
 	}
 	t := time.NewTicker(h.cfg.TickEvery)
 	defer t.Stop()
+	wake := time.NewTimer(h.cfg.TickEvery)
+	defer wake.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			h.mu.RLock()
-			list := make([]*Swarm, 0, len(h.swarms))
-			for _, s := range h.swarms {
-				list = append(list, s)
-			}
-			h.mu.RUnlock()
-			for _, s := range list {
+			for _, s := range h.list() {
 				s.DrainRelay(ctx)
 				if err := s.Tick(ctx, false); err != nil {
 					log.Printf("swarm %s: tick: %v", s.Handle, err)
@@ -594,8 +596,72 @@ func (h *Host) Run(ctx context.Context) {
 					log.Printf("swarm %s: final checkpoint: %v", s.Handle, err)
 				}
 			}
+		case <-h.poke:
+			if !wake.Stop() {
+				select {
+				case <-wake.C:
+				default:
+				}
+			}
+		case <-wake.C:
+			for _, s := range h.list() {
+				if d, ok := s.deadline(); ok && d <= h.drandNow() {
+					if err := s.Tick(ctx, true); err != nil {
+						log.Printf("swarm %s: tick at a deadline: %v", s.Handle, err)
+					}
+				}
+			}
 		}
+		wake.Reset(h.nextWake())
 	}
+}
+
+func (h *Host) list() []*Swarm {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	list := make([]*Swarm, 0, len(h.swarms))
+	for _, s := range h.swarms {
+		list = append(list, s)
+	}
+	return list
+}
+
+func (s *Swarm) deadline() (uint64, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.st.NextDeadline()
+}
+
+// drandNow is the drand round now, as the newest beacon this host fetched and the time since; 0 before any.
+func (h *Host) drandNow() uint64 {
+	b, at := h.drand.Last()
+	if b.Round == 0 {
+		return 0
+	}
+	return b.Round + uint64(time.Since(at)/(proto.DrandPeriod*time.Second))
+}
+
+// nextWake is how long until the earliest swarm deadline's round is published, so a lease lapses, a proposal closes
+// or a reviewer is drawn at its round rather than at the next interval; between a quarter second, so a deadline the
+// host can't meet yet doesn't spin it, and the interval, which ticks anyway.
+func (h *Host) nextWake() time.Duration {
+	wait := h.cfg.TickEvery
+	now := h.drandNow()
+	if now == 0 {
+		return wait
+	}
+	for _, s := range h.list() {
+		d, ok := s.deadline()
+		if !ok {
+			continue
+		}
+		w := time.Duration(0)
+		if d > now {
+			w = time.Duration(d-now)*proto.DrandPeriod*time.Second + 500*time.Millisecond
+		}
+		wait = min(wait, w)
+	}
+	return max(wait, 250*time.Millisecond)
 }
 
 // Create starts a swarm from a signed genesis message.
