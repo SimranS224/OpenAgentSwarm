@@ -302,6 +302,14 @@ CI runs 300 logs (about 40 seconds on a laptop; 6 under the race detector), and 
 26,234 of those after a vote moved the swarm to rules 4, which this build doesn't apply) all matched it on the dev
 VM, in 20 minutes on 16 cores.
 
+`TestPropertyStateMap` checks the rules-4 state map: it replays random rules-4 logs (half of them also applying and
+undoing each entry, and swapping in a JSON copy of the state at random entries) and requires, after every entry, the
+map root Root keeps up to date to equal a map built from scratch from the leaves of the state's JSON; after every
+tick, every leaf the tick's root committed to, and keys it doesn't hold, are proved and the proofs must verify, and
+fail once their value, key, a sibling or their other leaf is tampered with. CI runs 300 logs; on the dev VM 5,000
+logs (601,653 roots, 64,305 ticks, 2,306,654 proofs) took 169 s on 16 cores. `internal/smt`'s own test does the same
+for the bare map, with snapshots, and `internal/beacon`'s checks real quicknet beacons.
+
 ## The chaos suite
 
 `TestChaos` (`internal/e2e/chaos_test.go`) starts, for each fault, a full swarm in one process: a host with a witness,

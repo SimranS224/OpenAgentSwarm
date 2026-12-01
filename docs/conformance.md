@@ -10,12 +10,15 @@ same files.
 | `wire/` | JCS, did:key, Ed25519, message ids, swarm ids, message signatures, author and host chains | `internal/conformance`, and `internal/state` for `author-chain.json` |
 | `log/` | RFC 6962 hashes, inclusion and consistency proofs, checkpoints, cosignatures, tiles | `internal/conformance` |
 | `state/` | Logs of rules 1–3 swarms: each entry's verdict, the class of check that refused it, and the state root after it | `internal/state` |
+| `map/` | Rules 4's state map: roots of sets of leaves, and proofs that a key holds a value or nothing | `internal/smt` |
+| `beacon/` | drand beacons (`bls-unchained-g1-rfc9380`, quicknet's scheme): real quicknet rounds and a test chain's, valid and not | `internal/beacon` |
 
 Every expected value in a file is what the Go code computes. The tests that write them fail when a file differs from
 what the code would write, so CI fails on stale vectors; regenerate them with
 
 ```sh
-go test ./internal/conformance/ ./internal/state/ -run 'TestVectorsCurrent|TestStateVectorsCurrent' -update
+go test ./internal/conformance/ ./internal/state/ ./internal/smt/ ./internal/beacon/ \
+  -run 'TestVectorsCurrent|TestStateVectorsCurrent|TestMapVectorsCurrent|TestBeaconVectorsCurrent' -update
 ```
 
 and commit the result. A change that moves a vector changes the protocol or its reference implementation, and the
@@ -140,6 +143,24 @@ full tile) and `path`, in c2sp.org/tlog-tiles form with tile height 8. `type` `t
 `data` (base64), the tile's bytes read from that log: a hash tile at level L holds the hashes of the 256 subtrees of
 2^(8L) entries each it covers, an entry bundle holds each entry as a 2-byte big-endian length and its bytes.
 
+### `state-map` (`map/state-map.json`)
+
+Rules 4's sparse Merkle map ([protocol.md](protocol.md#the-state-map-rules-4)). Each vector has a `name`, a `type` and
+the map's `root` (`smt-sha256:` and hex). A `root` vector gives the map's `leaves`, each a `key` and its `value` (the
+value's bytes as text: a leaf's JCS form), and the root they make, the empty map's being 32 zero bytes. A `proof`
+vector gives a `key`, `found` (absent is false), the `value` when found, the `proof` (`siblings`, root first, and
+`other`, the leaf of another key a proof of absence ends at, as `key_hash` and `value_hash`), and `valid`, whether
+the proof shows the key holding that value, or nothing, under the root. The invalid ones change the value, claim a
+present key absent or an absent one present, change or drop a sibling, name another key, or change the other leaf.
+
+### `drand-beacon` (`beacon/drand.json`)
+
+drand beacons of the `bls-unchained-g1-rfc9380` scheme that rules-4 ticks carry: the chain's `public_key` (a
+compressed G2 point, hex), the `round`, the `message` its signature signs (SHA-256 of the round as 8 bytes,
+big-endian), the `signature` (a compressed G1 point), `valid` (whether it verifies: BLS over the message, hashed to
+G1 per RFC 9380 with the DST `BLS_SIG_BLS12381G1_XMD:SHA-256_SSWU_RO_NUL_`), and, for a valid one, its `randomness`,
+the SHA-256 of the signature's bytes. The quicknet rounds are drand's own, read from its API.
+
 ### `state-log` (`state/*.json`)
 
 `description` and `source` say which generated swarm the log is; `swarm` is its id. Each of `entries`:
@@ -186,7 +207,8 @@ python3 conformance/python/check.py conformance
 ```
 
 It prints a line per file and a line per vector it disagrees with, and exits non-zero on any. It checks every wire
-and log vector. It does not implement the state machine, so it computes no state roots and decides no verdict the
+and log vector, and every state-map root and proof. Of a drand beacon it checks the message and the randomness; the
+pairing check needs a BLS12-381 library, which the standard library doesn't have. It does not implement the state machine, so it computes no state roots and decides no verdict the
 rules decide; for each state log it checks what needs only signatures and chains:
 
 - each entry is canonical JSON and its id is its SHA-256; its `kind` is its action's;

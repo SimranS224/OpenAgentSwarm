@@ -679,6 +679,7 @@ func (h *Host) Handler() http.Handler {
 	mux.HandleFunc("POST /s/{h}/files", h.withSwarm(h.member(h.upload)))
 	mux.HandleFunc("GET /s/{h}/files/{digest}", h.withSwarm(h.member(h.download)))
 	mux.HandleFunc("GET /s/{h}/summary", h.withSwarm(h.summary))
+	mux.HandleFunc("GET /s/{h}/state", h.withSwarm(h.member(h.stateLeaf)))
 	return mux
 }
 
@@ -1439,6 +1440,30 @@ func (h *Host) download(w http.ResponseWriter, r *http.Request, s *Swarm) {
 		return
 	}
 	http.ServeFile(w, r, filepath.Join(s.dir, "files", d))
+}
+
+// StateLeaf is a leaf of a rules-4 swarm's state map with its proof against the latest tick's root, and that tick's
+// message as logged, so a reader without the log can check the tick carries the root.
+type StateLeaf struct {
+	state.LeafProof
+	TickMessage json.RawMessage `json:"tick_message"`
+}
+
+// stateLeaf serves one leaf of the state map, by key, proved against the root of the latest tick.
+func (h *Host) stateLeaf(w http.ResponseWriter, r *http.Request, s *Swarm) {
+	s.mu.Lock()
+	lp, err := s.st.ProveLeaf(r.URL.Query().Get("key"))
+	s.mu.Unlock()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	e, err := s.entry(lp.Tick.Index)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, StateLeaf{LeafProof: lp, TickMessage: e.Message})
 }
 
 func (h *Host) summary(w http.ResponseWriter, r *http.Request, s *Swarm) {

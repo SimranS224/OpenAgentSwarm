@@ -96,19 +96,7 @@ type Beacon struct {
 	Scheme    string `json:"scheme"`
 }
 
-var (
-	hex64Re  = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	hexRe    = regexp.MustCompile(`^[0-9a-f]{2,512}$`)
-	schemeRe = regexp.MustCompile(`^[a-z0-9-]{1,64}$`)
-)
-
-func checkBeacon(b Beacon) error {
-	if !hex64Re.MatchString(b.ChainHash) || !hexRe.MatchString(b.PublicKey) || len(b.PublicKey)%2 != 0 ||
-		b.Period == 0 || b.Period > 3600 || !schemeRe.MatchString(b.Scheme) {
-		return errors.New("a beacon is a 64-hex chain_hash, a hex public_key, a period of 1 to 3600 seconds and a scheme")
-	}
-	return nil
-}
+var hex64Re = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // Role is a named set of permissions and the members who hold it.
 type Role struct {

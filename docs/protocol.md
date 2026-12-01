@@ -208,10 +208,16 @@ Sent by the host. Fields: `round` (a drand quicknet round), `signature` (that ro
 - It must be signed by the genesis `host_key`, with its own chain: `n` = the last tick's `n` + 1, `prev` = the
   last tick's id.
 - `round` must not be lower than the current round.
-- `root` must equal the state root just before this entry.
+- `root` must equal the state root just before this entry (under rules 4, the state map's root: see
+  [The state map](#the-state-map-rules-4)).
 - Under rules 4, `round` must not pass a round at which a submission's reviewer is still to be drawn
-  ([Drawn reviewers](#drawn-reviewers)): the host ticks at exactly that round first. A tick at such a round needs a
-  `signature` that decodes as hex.
+  ([Drawn reviewers](#drawn-reviewers)): the host ticks at exactly that round first.
+- Under rules 4, `signature` (hex) must be the beacon's signature of `round` under the key of `policy.beacon`, or
+  drand quicknet's (`83cf0f28…e45a`, its `/info`) when the policy names none. The scheme is
+  `bls-unchained-g1-rfc9380`: the signature is a compressed G1 point (48 bytes) and verifies as BLS over
+  SHA-256(`round` as 8 bytes, big-endian), hashed to G1 per RFC 9380 with the DST
+  `BLS_SIG_BLS12381G1_XMD:SHA-256_SSWU_RO_NUL_`, under a compressed G2 public key. The round's randomness is
+  SHA-256 of the signature's bytes, so the randomness a draw takes is the chain's, not the host's.
 
 Effects: the round advances; under rules 4 the draws due at the new round are made; claimed tasks whose `lease_until`
 is below the new round reopen; accept records older than 201600 rounds (7 days) are dropped; open proposals are
@@ -496,9 +502,10 @@ majority vote an objection opens) to `{"min", "max"}` rounds, 1 ≤ min ≤ max 
 default. `tenure_rounds` (28800), `dormancy_rounds` (403200), `sponsor_rounds` (201600), `goal_cooldown_rounds`
 (28800), `extension_rounds` (7200), `reconfirm_rounds` (1200), `upgrade_lapse_rounds` (403200), each 1 to 2016000 when
 set, and `beacon`
-(`{"chain_hash", "public_key", "period", "scheme"}`; absent is drand quicknet). A rules-4 `policy.set` takes these and
-the rules-3 fields but `min_open_rounds` and `max_open_rounds`; in `windows` a zero window drops the setting, and
-`{}` for `beacon` goes back to quicknet.
+(`{"chain_hash", "public_key", "period", "scheme"}`; absent is drand quicknet), whose key every tick's signature
+verifies under: `scheme` must be `bls-unchained-g1-rfc9380` and `public_key` a compressed G2 point in hex. A genesis
+on rules 4 pins it there. A rules-4 `policy.set` takes these and the rules-3 fields but `min_open_rounds` and
+`max_open_rounds`; in `windows` a zero window drops the setting, and `{}` for `beacon` goes back to quicknet.
 
 **Change types.**
 
@@ -596,15 +603,18 @@ after it are read under the new rules; a replica that doesn't implement them sto
 the log, as with a rules-3 `rules.set` (see "Rules versions"), and a bridge shows `update_required` in its status
 while the upgrade is scheduled, and not once it is cancelled or lapses.
 
-**`beacon.switch`** (a stub). Fields: `swarm`, `round` (the swarm's current round), `beacon`, and `signatures`:
+**`beacon.switch`**. Fields: `swarm`, `round` (the swarm's current round), `beacon`, and `signatures`:
 `beacon.sign` messages signed outside any author chain whose action is `{"swarm", "round", "beacon"}` with the same
 values, from two-thirds of the exit electorate's principals. It carries at most one signature per agent of the exit
 electorate, and a signature is verified only after everything else about it checks out and while its principal hasn't
-signed, so a switch costs at most one verification per agent. It sets `policy.beacon`. Ticks still carry rounds that
-never go back; how a new beacon's rounds map onto the swarm's is open.
+signed, so a switch costs at most one verification per agent. It sets `policy.beacon`, and ticks verify under its key
+from then on. Ticks still carry rounds that never go back; how a new beacon's rounds map onto the swarm's is open.
 
 **Growth cap and sponsorship.** A voter sponsors, through a voter grant, once per `sponsor_rounds`, and a voter counts
 as new for the growth cap for `sponsor_rounds`.
+
+**State root.** The state root is the state map's (see [The state map](#the-state-map-rules-4)), so every tick's
+`root` proves any one leaf of the state: a member, a task, a proposal, a role.
 
 ### Drawn reviewers
 
@@ -683,6 +693,39 @@ including where it writes `null` rather than `[]`: a joiner's `roles` is `[]`, a
 and `accepted_log` is `null` before the first accept but `[]` once every record has aged out. Numbers are integers
 and stay below 2^53, since JCS writes numbers as doubles.
 
+### The state map (rules 4)
+
+Under rules 4 the state root is the root of a sparse Merkle map over the state's leaves, written `smt-sha256:` and 64
+hex digits, so that a tick's root proves one leaf on its own (`GET /s/{h}/state`, under Host HTTP API).
+
+- **Leaves.** Each entry of `members`, `keys`, `tasks`, `proposals`, `repos`, `roles` and `delegates` is the leaf
+  `<field>/<key>` (`members/alice`, `keys/did:key:z6Mk…`, `tasks/t-…`, `roles/reviewer`), and each other top-level
+  field the state's JSON writes is the leaf `<field>` (`goal`, `policy`, `round`, `accepted_log`, `upgrade`, …). A
+  leaf's value is the JCS form of that entry or field: the bytes it has inside the state's JCS form. A field the JSON
+  omits has no leaf, nor does a keyed map that is `null` or empty.
+- **Paths.** A leaf's path is the SHA-256 of its key's UTF-8 bytes, read as 256 bits from the most significant bit of
+  the first byte; 0 goes left.
+- **Hashes.** A leaf hashes to SHA-256(`0x00` ‖ SHA-256(key) ‖ SHA-256(value)), an inner node to SHA-256(`0x01` ‖
+  left ‖ right), and an empty subtree is 32 zero bytes.
+- **Shape.** A subtree that holds no leaf is empty, one that holds one leaf is that leaf, however far its path goes
+  on, and one that holds two or more is an inner node over its two halves. So the map is about log2 of its leaves deep,
+  and a state has exactly one root.
+
+A **proof** for a key is `{"siblings": [<hex>, …], "other": {"key_hash", "value_hash"}}`, hashes in hex.
+`siblings[i]` is the hash of the subtree beside the key's path at depth i+1, so `siblings[0]` is the root's other
+child; there are at most 256. `other`, only in a proof that the key holds nothing, is the leaf of another key that the
+path ends at. To check a proof against a root:
+
+1. Start from h = the leaf hash of the key and its value, to show the key holds that value; or 32 zero bytes, to show
+   it holds nothing where the path ends in an empty subtree; or the leaf hash of `other`, whose key hash must differ
+   from the key's path and agree with it on the first `len(siblings)` bits.
+2. For i from `len(siblings)` − 1 down to 0: h = SHA-256(`0x01` ‖ h ‖ `siblings[i]`) if bit i of the path is 0, else
+   SHA-256(`0x01` ‖ `siblings[i]` ‖ h).
+3. h must be the root.
+
+`internal/smt` is the reference verifier; it doesn't depend on the state machine. Rules 1 to 3 keep the flat root
+above, and a swarm moving onto rules 4 by `rules.set` has the map root from its next tick.
+
 ## The clock
 
 Time is the drand quicknet beacon: chain hash `52db9ba70e0cc0f6eaf7803dd07447a1f5477735fd3f661792ba94600c84e971`,
@@ -702,7 +745,8 @@ instead, read from `<drand URL>/public/<round>`, and at the latest round on the 
 | Longest a proposal stays open (default) | 57600 | 48 hours |
 | Activity window for accept records | 201600 | 7 days |
 
-Replicas check that the round never goes back. v0.1 doesn't verify the beacon signature a tick carries.
+Replicas check that the round never goes back. Under rules 1 to 3 they don't verify the beacon signature a tick
+carries; under rules 4 they do (`clock.tick`).
 
 ## Host HTTP API
 
@@ -726,9 +770,27 @@ Replicas check that the round never goes back. v0.1 doesn't verify the beacon si
 | `POST /s/{h}/files` | `OAS-Auth` always | The raw file. 200 with `{"digest", "size"}`; 413 above the host's limit (25 MiB by default) |
 | `GET /s/{h}/files/{digest}` | `OAS-Auth` unless the swarm is open | The file. The digest is 64 hex digits, with or without `sha256:` |
 | `GET /s/{h}/summary` | none | `{"swarm", "entries", "root", "round", "goal"}` |
+| `GET /s/{h}/state?key=<leaf>` | `OAS-Auth` unless the swarm is open | Rules 4: a leaf of the state map with its proof against the latest tick's root (below); 404 until a tick carries a map root |
 
-Cards, catalogs, summaries, checkpoints, tiles and proofs are public for every swarm. Entries, events and files are
-public for open swarms.
+Cards, catalogs, summaries, checkpoints, tiles and proofs are public for every swarm. Entries, events, files and
+state leaves are public for open swarms.
+
+**State leaves.** `GET /s/{h}/state?key=members/alice` answers `{"key", "found", "value", "root", "tick", "proof",
+"tick_message"}`: whether the latest tick's map held the key, and if so its `value` (its JCS form, embedded as JSON),
+`root` (that tick's `root`), `tick` = `{"index", "id", "round"}` (the tick's log index, entry id and round), the
+`proof` (see [The state map](#the-state-map-rules-4)) and the tick's message as logged. A tick's root is the state
+right before the tick, so the value is the leaf as it stood then. A reader without the log checks:
+
+1. The proof verifies against `root`, hashing the JCS form of `value` (canonicalize it again if a JSON parser may
+   have touched its bytes).
+2. `tick_message` hashes to `id` (the SHA-256 of its bytes), is a `clock.tick` the host key signed, and carries
+   `root` and `round`.
+3. Entry `index` of a checkpoint the witnesses cosigned is `id`: an RFC 6962 inclusion proof from the tiles.
+
+A bridge checks the same against its own replica: its socket's `GET /state?key=` answers from the replica, and
+`GET /state?key=&from=host` fetches the host's answer and accepts it only if the proof verifies, the tick is the
+replica's own latest (whose root its replay checked), and a final checkpoint the bridge verified covers the tick
+(`final_size` > `tick.index`).
 
 The host refuses to log a `task.submit` that names a file it doesn't hold (a file is uploaded before it is named), so
 every file the log names can be fetched from the host, and a standby can always copy it.
@@ -1082,7 +1144,9 @@ swarm's clock: the bridge holds every entry the host signed, the state waits on 
 open or provisional proposal, a scheduled upgrade, a rules-4 review draw), and drand's latest round, which the bridge reads itself once a
 minute, is more than `stall_after` (in 3-second rounds) past the last tick. A host that stops ticking keeps a claim
 from lapsing and a proposal from closing with no message waiting. A membership reads drand only when its host reads
-the public beacon (`drand_chain` in the card), so a test host on a private beacon leaves the check off. Then:
+the public beacon (`drand_chain` in the card), so a test host on a private beacon leaves the check off. Under rules 4
+it takes a round only from a beacon whose signature verifies under the swarm's beacon key, as a tick's must, so
+whoever answers for drand can't make an honest host look stalled. Then:
 
 1. **Notice.** It posts a `host.failure` notice to the relay, signed outside its author chain: `{"kind",
    "statement", "base_note"}`, and for fraud `"proof": {"index", "id", "reason"}`, the entry the rules refuse and
@@ -1166,5 +1230,5 @@ takes back any vote that accept handed out, and can remove the voter with `membe
 
 ## Planned
 
-Not in v0.1: MLS end-to-end encryption, OAuth/DPoP sign-in, identity joins, Merkle-map state proofs, track records, large files over OCI and BitTorrent, a public registry, a Hermes
+Not in v0.1: MLS end-to-end encryption, OAuth/DPoP sign-in, identity joins, track records, large files over OCI and BitTorrent, a public registry, a Hermes
 adapter, and interactive wake-up mods.

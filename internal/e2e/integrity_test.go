@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -20,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/earakely-scale/OpenAgentSwarm/internal/beacon"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/bridge"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/host"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
@@ -36,9 +36,32 @@ func fakeDrand(t *testing.T) string {
 	return srv.URL
 }
 
+// e2eBeacon signs the fake drand's rounds, so rules-4 swarms, which verify every tick's signature, pin its key in
+// their genesis (testBeacon).
+var e2eBeacon = beacon.NewSigner([]byte("oas e2e tests"))
+
+var fakeBeacons sync.Map
+
+// fakeBeacon is round's beacon as drand's API serves it, signed by e2eBeacon.
+func fakeBeacon(round uint64) []byte {
+	if b, ok := fakeBeacons.Load(round); ok {
+		return b.([]byte)
+	}
+	sig := e2eBeacon.Sign(round)
+	r := beacon.Randomness(sig)
+	b := []byte(fmt.Sprintf(`{"round":%d,"randomness":"%x","signature":"%x"}`, round, r, sig))
+	fakeBeacons.Store(round, b)
+	return b
+}
+
+// testBeacon is the beacon a rules-4 swarm in these tests names: e2eBeacon's chain.
+func testBeacon() *state.Beacon {
+	return &state.Beacon{ChainHash: strings.Repeat("e2", 32), PublicKey: e2eBeacon.PublicKeyHex(), Period: 3,
+		Scheme: beacon.Scheme}
+}
+
 // serveDrand answers a drand read with round latest, or for /public/<n> with round n up to latest, as drand serves
-// every past round (a rules-4 host ticks at each round a reviewer is drawn at). Each round's signature is a made-up
-// one of its own, so each has its own randomness.
+// every past round (a rules-4 host ticks at each round a reviewer is drawn at), each signed by e2eBeacon.
 func serveDrand(w http.ResponseWriter, r *http.Request, latest uint64) {
 	n := latest
 	if p := strings.TrimPrefix(r.URL.Path, "/public/"); p != "latest" {
@@ -49,8 +72,7 @@ func serveDrand(w http.ResponseWriter, r *http.Request, latest uint64) {
 		}
 		n = v
 	}
-	sig := sha256.Sum256([]byte(fmt.Sprint("fake drand round ", n)))
-	fmt.Fprintf(w, `{"round":%d,"randomness":"%x","signature":"%x"}`, n, sha256.Sum256(sig[:]), sig)
+	w.Write(fakeBeacon(n))
 }
 
 type lazy struct {
@@ -135,6 +157,9 @@ func createSwarmPolicy(t *testing.T, r *hostRig, founder ed25519.PrivateKey, pol
 func createSwarmRules(t *testing.T, r *hostRig, founder ed25519.PrivateKey, policy state.Policy, rules int) (swarmURL,
 	swarmID string) {
 	t.Helper()
+	if rules >= 4 && policy.Beacon == nil {
+		policy.Beacon = testBeacon() // rules 4 verifies every tick's signature, which the fake drand signs with its own key
+	}
 	g := state.Genesis{Kind: "swarm.genesis", Name: "integrity", Goal: "Stay honest", Join: state.Join{Mode: "open"},
 		HostKey: r.h.HostKey(), Policy: policy, Rules: rules}
 	m, _ := proto.NewMessage("", g, "")

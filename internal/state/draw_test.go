@@ -3,7 +3,6 @@ package state
 import (
 	"crypto/sha256"
 	"encoding/binary"
-	"encoding/hex"
 	"fmt"
 	"math"
 	"slices"
@@ -23,11 +22,9 @@ func (v *vw) drawTask(worker *actor) string {
 	return tid
 }
 
-// sigFor is a made-up drand signature for a round, so each round has its own randomness.
-func sigFor(round uint64) string {
-	h := sha256.Sum256(binary.BigEndian.AppendUint64([]byte("sig"), round))
-	return hex.EncodeToString(h[:])
-}
+// sigFor is the test beacon's signature of a round (testSig), so each round has its own randomness and the tick
+// verifies.
+func sigFor(round uint64) string { return testSig(round) }
 
 // tickSig ticks to round with sigFor's signature.
 func (v *vw) tickSig(round uint64) error {
@@ -181,7 +178,7 @@ func drawVectors() []vector {
 			t1 := v.drawTask(v.by["m00"])
 			t2 := v.drawTask(v.by["m01"])
 			id, m := v.host.msg(c.t, v.st.SwarmID, map[string]any{"oas": "clock.tick",
-				"round": v.drawOf(t1).Rounds[0], "signature": sigFor(1), "root": v.st.Root()}, "")
+				"round": v.drawOf(t1).Rounds[0], "signature": sigFor(v.drawOf(t1).Rounds[0]), "root": v.st.Root()}, "")
 			eff, err := v.st.ApplyTx(v.index, id, m)
 			mustOK(c.t, err)
 			v.index++

@@ -41,6 +41,7 @@ import (
 
 	sumtlog "golang.org/x/mod/sumdb/tlog"
 
+	"github.com/earakely-scale/OpenAgentSwarm/internal/beacon"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/bridge"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/host"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
@@ -245,11 +246,15 @@ func (s *swarm) problem(format string, args ...any) {
 func fakeDrand(t *testing.T) string {
 	start := time.Now()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprintf(w, `{"round":%d,"randomness":"00","signature":"00"}`, 1000+uint64(time.Since(start)/time.Second))
+		round := 1000 + uint64(time.Since(start)/time.Second)
+		fmt.Fprintf(w, `{"round":%d,"randomness":"00","signature":"%x"}`, round, crashBeacon.Sign(round))
 	}))
 	t.Cleanup(srv.Close)
 	return srv.URL
 }
+
+// crashBeacon signs the fake drand's rounds; a rules-4 swarm, which verifies every tick's signature, pins its key.
+var crashBeacon = beacon.NewSigner([]byte("oas crash harness"))
 
 // tearAppend appends a cut-off record to path: what a write the process didn't finish leaves behind.
 func tearAppend(path string, partial []byte) {
@@ -335,6 +340,10 @@ func startSwarm(t *testing.T, root string, rules int) *swarm {
 		if i == 0 {
 			args = append([]string{"create", "--host", s.hostURL, "--name", "crash", "--goal", "Survive crashes",
 				"--standby", s.sbURL, "--relay", s.relayURL, "--rules", strconv.Itoa(rules)}, args...)
+			if rules >= 4 {
+				args = append(args, "--policy", fmt.Sprintf(`{"beacon":{"chain_hash":"%s","public_key":"%s",`+
+					`"period":3,"scheme":"%s"}}`, strings.Repeat("0c", 32), crashBeacon.PublicKeyHex(), beacon.Scheme))
+			}
 		} else {
 			args = append([]string{"join", link}, args...)
 		}

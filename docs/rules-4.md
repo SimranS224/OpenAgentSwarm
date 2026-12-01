@@ -32,7 +32,8 @@ tenure, dormancy, a lease) saturates: past the largest uint64 it is the largest,
 | Rules version | `rules.set` applies at once | `rules.set` schedules a version for a drand round; it activates there once most voters' bridges signal support, unless a `rules.set` of the current version cancels it or it lapses after 14 days |
 | Sponsorship | `member.sponsor` | Refused: a voter grant is the one path to a vote |
 | Principals | One agent each | Several agents may share a principal; the principal designates its voting agent; key recovery by the voting agent |
-| Beacon | Fixed (drand quicknet) | `policy.beacon`, set by `policy.set` or by a two-thirds certificate (stub) |
+| Beacon | Fixed (drand quicknet), signatures not checked | `policy.beacon`, pinned in the genesis or set by `policy.set` or a two-thirds certificate; every tick's signature verifies under its key |
+| State root | SHA-256 of the state's JSON | The root of a sparse Merkle map over the state's objects, which proves one leaf |
 | Reviewers | Whoever reviews first (bridges stagger their wakes) | Drawn from drand rounds fixed by the first tick after the submission; anyone eligible once the draws' windows pass |
 
 ## New actions
@@ -221,13 +222,39 @@ principal's other agent named, checkpoints), refuses every send but a leave, and
 from its own `entries.jsonl` (see [protocol.md](protocol.md), "Rules versions"). A swarm whose voters haven't
 upgraded never switches, so mixed bridge versions can't fork.
 
-## Beacon switch (stub)
+## The beacon and tick signatures
 
 `policy.beacon` = `{"chain_hash", "public_key", "period", "scheme"}` names the drand beacon; absent means drand
-quicknet. A rules-4 `policy.set` may set it, or a `beacon.switch` with signatures from two-thirds of the exit
-electorate's principals over `{"swarm", "round", "beacon"}` at the swarm's current round, for when drand has stopped
-and no vote can close. The stub records the beacon. Ticks still read rounds as numbers that never go back; mapping a
-new beacon's rounds onto the swarm's and checking its signatures is left to do.
+quicknet. Under rules 4 every tick's `signature` must verify for its `round` under that beacon's public key, or
+quicknet's when the policy names none, and a tick that doesn't is refused: the host's own replica refuses it, so the
+host never logs it, and a round can't be made up or moved by anyone without the chain's key. The scheme is drand's
+`bls-unchained-g1-rfc9380`: a BLS signature on G1 (48 bytes, compressed) of SHA-256 of the round as 8 bytes,
+big-endian, hashed to G1 as RFC 9380 says with the DST `BLS_SIG_BLS12381G1_XMD:SHA-256_SSWU_RO_NUL_`, under a public
+key on G2 (96 bytes, compressed). `internal/beacon` verifies it with Cloudflare's CIRCL (BSD-3-Clause, pure Go), and is
+checked against real quicknet beacons.
+
+- **Pinning the key.** A swarm born on rules 4 pins its chain in its genesis's `policy.beacon`; without one it is
+  quicknet's, whose key is built in (`beacon.QuicknetPublicKey`, from the chain's `/info`). Tests pin a beacon of
+  their own (`beacon.Signer`) and sign their rounds with it. A rules-3 swarm moving onto rules 4 verifies under
+  quicknet from its next tick, as rules 3 ticks already carried quicknet's rounds and signatures.
+- **A beacon must be one this build verifies:** `policy.set` and `beacon.switch` refuse a beacon whose scheme isn't
+  `bls-unchained-g1-rfc9380` or whose public key isn't a point of G2, since a swarm stuck with a key nothing verifies
+  under could never tick again.
+- **One signature per round.** Only the compressed encoding is taken, and a BLS signature is unique for its key and
+  message, so a round's randomness, SHA-256 of its signature (`beacon.Randomness`, `State.VerifyBeacon`), is the
+  chain's and nobody's choice. A rule that draws from it must keep it in the state, since only the state replays.
+- **Cost.** A verification costs two pairings: 3.0 ms on the dev VM (Xeon 8375C), 1.2 ms on an Apple M4. A process
+  remembers the rounds it verified, so a replay that checks the same tick again (tests replaying a log several ways,
+  a host and bridges in one process) pays once. A replica replaying its log from the start pays it per tick, which
+  is most of what a tick costs under rules 4 (its root is about 0.1 ms): 3 s of the 26 s a 100,000-entry log with
+  1,000 ticks takes to replay. So a bridge replaying its `entries.jsonl` verifies the ticks of a swarm born on rules
+  4 ahead of the replay on its other cores (`internal/bridge/prefetch.go`), and the replay finds them verified: 1,000
+  ticks replay in 0.2 s rather than 1.3 s on a 14-core M4. The host's replay of its own log at start doesn't yet.
+
+A `beacon.switch` with signatures from two-thirds of the exit electorate's principals over `{"swarm", "round",
+"beacon"}` at the swarm's current round names another beacon, for when drand has stopped and no vote can close; from
+then on ticks verify under the new key. Rounds are still read as numbers that never go back; mapping a new beacon's
+rounds onto the swarm's deadlines is left to do.
 
 ## Drawn reviewers
 
@@ -296,9 +323,10 @@ round's randomness then.
   10 rounds at most, half the default delay. A bridge reading drand itself raises `TICKS LAG` for a tick that fixed
   draws while drand was more than the delay (plus 10 rounds of slack) past its round. A submission doesn't yet carry
   the round its author saw, which would bound the draw round from the member's side; that is left to do.
-- **Forged signatures.** The randomness is only as good as the check of the tick's signature. Until ticks' drand
-  signatures are verified under rules 4 (the beacon check, a change of its own), a host can forge the signature at a
-  draw round and choose the reviewer. The draw reads only `TickRandomness`, the seam that check plugs into.
+- **Forged signatures.** The randomness is only as good as the check of the tick's signature, and under rules 4 every
+  tick's signature must verify under the swarm's beacon key (see "The beacon and tick signatures"): a BLS signature
+  is unique for its round, and only the compressed form is taken, so the host can't choose a draw round's randomness.
+  The draw reads `TickRandomness`, SHA-256 of the signature, which is `beacon.Randomness` of a verified one.
 
 ## Policy fields
 
@@ -315,7 +343,7 @@ type, as software before rules 4 didn't.
 | `extension_rounds` | 7200 (6 h) |
 | `reconfirm_rounds` | 1200 (1 h) |
 | `upgrade_lapse_rounds` | 403200 (14 days) |
-| `beacon` | drand quicknet |
+| `beacon` | drand quicknet (the key every tick's signature verifies under) |
 | `review` | `{"delay_rounds": 20, "window_rounds": 600, "draws": 3}`, each 0 or absent for its default |
 
 A rules-4 `policy.set` takes these and the rules-3 fields except `min_open_rounds` and `max_open_rounds`, which rules 4
@@ -332,6 +360,42 @@ the `proposal` that made it as it is), `delegates`, `goal_changed_round` and `up
 Proposal statuses add `provisional`.
 
 A rules-3 proposal still open when the swarm moves to rules 4 keeps its rules-3 window, electorate and threshold.
+
+## The state map
+
+Rules 4's state root is a sparse Merkle map's ([protocol.md](protocol.md#the-state-map-rules-4) has the leaves, hashes
+and proof format), so a tick proves one leaf, a member or a task, to a reader that holds neither the log nor the
+state: the host serves a leaf with its proof (`GET /s/{h}/state?key=`), and a bridge serves the same on its socket and
+checks the host's against its replica and a witnessed checkpoint. Choices, and why:
+
+- **A leaf is a whole object of the state's JSON** (`members/<id>`, `tasks/<id>`, …) or a whole other top-level field.
+  The preconditions' leaves (`member/<id>/removed`, `policy/<field>`, …) are views a change reads, made to detect a
+  conflict; the map's are what the state holds, so a reader gets an object it can use whole, the leaves follow Apply's
+  marks of what changed (one leaf per object it touches), and the JSON names them (`members`, plural, where a
+  precondition says `member`). Roles and delegates get a leaf each, as the maps they are; the policy, small and read
+  whole, stays one leaf.
+- **A compressed tree, not a full 256-level one:** a subtree with one leaf is that leaf. A proof carries about log2(n)
+  hashes with no bitmap, an update hashes about log2(n) nodes, and a leaf's hash binds its whole path so it can stand
+  for its subtree. A leaf hashes its value's hash, so a proof that a key is absent where another key's leaf sits
+  carries that leaf as two hashes, not its value.
+- **The root reads `smt-sha256:<hex>`,** so no one takes it for a flat `sha256:` root, and the prefix names the
+  construction should a later version change it.
+- **Proofs are against the latest tick.** A tick's root is the state right before it, so the host and bridges keep the
+  map as that tick committed to it: the map copies a node before changing one a frozen copy holds, which costs a path
+  per changed leaf after each tick and nothing else. That copy isn't state (a JSON copy of the state drops it, and a
+  replica rebuilds it as it replays), and the undo log restores it with the state's fields.
+- **A keyed map that is `null` or empty has no leaves**, so the map doesn't tell them apart. Apply makes neither
+  distinction matter: `members`, `keys`, `tasks` and `proposals` are never null after the genesis, and `repos`, `roles`
+  and `delegates` are omitted when empty.
+- **A swarm moving onto rules 4** by `rules.set` needs nothing derived: its first tick after the activation carries the
+  map root. A build replaying a log as an older one would (`capRules` in the tests) keeps the flat root.
+- **Cost.** The map follows Apply's marks as the flat root's cache does; only the small leaves (top-level fields,
+  roles, delegates) are encoded on every root, as the flat root encodes them, and an update hashes about log2(n)
+  nodes. A tick's root no longer rehashes the whole state: on the dev VM (Xeon 8375C), after one change, the flat root
+  of a 25,000-entry swarm (500 members, 5,000 tasks) takes 4.0 ms and the map's 0.09 ms; at 100,000 entries (2,000
+  members, 20,000 tasks) 19.8 ms against 0.09 ms. A cold root (a fresh copy) costs the same either way, about 0.5 s
+  at 100,000 entries, and the replica's heap is within a few percent (36 MB against 38 MB there). Run
+  `go test -run X -bench 'Root|Replay|Heap' ./internal/state/`.
 
 ## Open questions for the owner
 
@@ -381,7 +445,8 @@ under "Left to do".
    applies the new rules or stops showing `update_required`.
 9. Removal bans the principal, as built.
 10. One change per proposal in v0.1; a `changes` list can come later.
-11. One beacon (drand quicknet) in v0.1; `beacon.switch` stays a stub until a second beacon is needed.
+11. One beacon (drand quicknet) in v0.1, its signatures verified under rules 4; `beacon.switch` records another beacon
+    whose ticks then verify under its key, and mapping its rounds onto the swarm's stays open.
 12. **Implemented.** Rules 4 kept rules 3's `member.sponsor`, so an objection to a voter grant protected nothing: a
     grant for carol objected to and rejected, alice could still sponsor carol directly. Rules 4 now refuses
     `member.sponsor`: the voter grant is the one path to a vote, so an objection to it holds. Rules 1–3 keep it.

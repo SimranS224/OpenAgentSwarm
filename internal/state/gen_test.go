@@ -234,8 +234,17 @@ func (g *gen) standby(i int) Standby {
 }
 
 func (g *gen) tick(advance uint64) error {
-	return g.send(g.host, map[string]any{"oas": "clock.tick", "round": g.st.Round + advance, "signature": "00",
+	round := g.st.Round + advance
+	return g.send(g.host, map[string]any{"oas": "clock.tick", "round": round, "signature": g.tickSig(round),
 		"root": g.st.Root()}, "")
+}
+
+// tickSig is a tick's signature: the test beacon's under rules 4, which verify it, and a placeholder before.
+func (g *gen) tickSig(round uint64) string {
+	if g.st.RulesIn() < 4 {
+		return "00"
+	}
+	return testSig(round)
 }
 
 func (g *gen) newName() string {
@@ -295,8 +304,14 @@ func (g *gen) commit() string { return fmt.Sprintf("%040x", g.r.Uint64()) }
 // bigLog writes a rules-3 swarm in which every entry is accepted: members join, earn votes and sponsorships, and
 // work through tasks, with posts, proposals, votes and ticks between.
 func bigLog(seed uint64, members, tasks, entries int) *gen {
-	g := newGen(seed, genConfig{rules: 3, tickEvery: 100, roundStep: WeekRounds / 10, lease: 10 * DefaultMaxOpen,
-		minOpen: 1, maxOpen: 20, strict: true})
+	return bigLogRules(seed, 3, members, tasks, entries)
+}
+
+// bigLogRules is bigLog on a given rules version. Under rules 4 the founder stays the only voter (a vote comes only
+// through a voter grant, which bigLog doesn't send) and the goal may change at every tick.
+func bigLogRules(seed uint64, rules, members, tasks, entries int) *gen {
+	g := newGen(seed, genConfig{rules: rules, tickEvery: 100, roundStep: WeekRounds / 10, lease: 10 * DefaultMaxOpen,
+		minOpen: 1, maxOpen: 20, strict: true, v4: rules >= 4, gov: Policy{GoalCooldown: 1}})
 	g.genesis()
 	must := func(err error) {
 		if err != nil {
@@ -326,7 +341,7 @@ func bigLog(seed uint64, members, tasks, entries int) *gen {
 		case x < 0.16:
 			g.bigVote()
 		case x < 0.17:
-			if aw := g.st.AwaitsSponsor(); len(aw) > 0 {
+			if aw := g.st.AwaitsSponsor(); len(aw) > 0 && rules < 4 {
 				must(g.send(g.members[0], map[string]any{"oas": "member.sponsor", "member": aw[0]}, ""))
 			}
 		default:
@@ -959,6 +974,9 @@ func (g *gen) randomTick() {
 		return
 	}
 	switch {
+	case g.st.RulesIn() >= 4 && g.msgs%23 == 0: // not drawn, so logs that reach rules 4 keep their random stream
+		_ = g.send(g.host, map[string]any{"oas": "clock.tick", "round": g.st.Round + advance,
+			"signature": g.tickSig(g.st.Round + advance + 1), "root": g.st.Root()}, "")
 	case g.chance(0.04):
 		_ = g.send(g.host, map[string]any{"oas": "clock.tick", "round": g.st.Round + 1, "root": "sha256:00"}, "")
 	case g.chance(0.04) && g.st.Round > 0:

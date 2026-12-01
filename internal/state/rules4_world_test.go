@@ -317,7 +317,7 @@ func (v *vw) codeStep(repo string, worker, reviewer *actor, c byte) {
 	mustOK(v.t, v.apply(reviewer, map[string]any{"oas": "task.review", "task": tid, "decision": "accept"}, ""))
 }
 
-var testBeacon = Beacon{ChainHash: strings.Repeat("ab", 32), PublicKey: strings.Repeat("cd", 48), Period: 3,
+var testBeacon = Beacon{ChainHash: strings.Repeat("ab", 32), PublicKey: testSigner.PublicKeyHex(), Period: 3,
 	Scheme: "bls-unchained-g1-rfc9380"}
 
 // beaconSig is a voter's beacon.sign for a switch at round.

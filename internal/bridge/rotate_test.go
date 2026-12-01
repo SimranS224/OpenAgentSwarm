@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/earakely-scale/OpenAgentSwarm/internal/beacon"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/host"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
@@ -48,7 +49,8 @@ func newRotateRig(t *testing.T, password bool) *rotateRig {
 	r := &rotateRig{t: t, dir: t.TempDir()}
 	start := time.Now()
 	drand := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		fmt.Fprintf(w, `{"round":%d,"randomness":"00","signature":"00"}`, 1000+uint64(time.Since(start)/(100*time.Millisecond)))
+		round := 1000 + uint64(time.Since(start)/(100*time.Millisecond))
+		fmt.Fprintf(w, `{"round":%d,"randomness":"00","signature":"%x"}`, round, loadBeacon.Sign(round))
 	}))
 	t.Cleanup(drand.Close)
 	var h *host.Host
@@ -77,7 +79,8 @@ func newRotateRig(t *testing.T, password bool) *rotateRig {
 		join = state.Join{Mode: "password", Salt: "00", Key: didOf(proto.NewKey())}
 	}
 	g := state.Genesis{Kind: "swarm.genesis", Name: "keys", Goal: "Keep keys fresh", Rules: 4, HostKey: h.HostKey(),
-		Join: join, Policy: state.Policy{Listed: true}}
+		Join: join, Policy: state.Policy{Listed: true, Beacon: &state.Beacon{ChainHash: strings.Repeat("0b", 32),
+			PublicKey: loadBeacon.PublicKeyHex(), Period: 3, Scheme: beacon.Scheme}}}
 	m, _ := proto.NewMessage("", g, "")
 	if err := proto.Sign(&m, proto.Meta{Author: "founder", N: 1}, founder); err != nil {
 		t.Fatal(err)

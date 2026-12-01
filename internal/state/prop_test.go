@@ -18,6 +18,7 @@ import (
 	"testing"
 
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/smt"
 )
 
 // The property test replays random logs two ways with this package's rules and requires the same verdict, error,
@@ -137,11 +138,15 @@ func kindOf(e genEntry) string {
 	return a.Kind
 }
 
-// freshRoot is the root computed the slow, obviously correct way.
+// freshRoot is the root computed the slow, obviously correct way: from the state's JSON, and under rules 4 from the
+// leaves read off that JSON into a map built from scratch.
 func freshRoot(s *State) string {
 	c, err := proto.Canonical(s)
 	if err != nil {
 		panic(err)
+	}
+	if s.mapped() {
+		return smt.FormatRoot(smt.RootOf(jsonLeaves(c)))
 	}
 	sum := sha256.Sum256(c)
 	return "sha256:" + hex.EncodeToString(sum[:])
@@ -243,7 +248,7 @@ func TestPropertyInPlaceMatchesCopies(t *testing.T) {
 const goldenRoots = "dc42789b859fb3a31c756e39eee7af19ed6f0cc53fd994ff6e895fb006d09bcd"
 
 // goldenRoots4 is goldenRoots's logs replayed by this build, which applies rules 4.
-const goldenRoots4 = "7e4277e75102f3c4668fbcdb8a667a86d891c98adadb5740878b14d5f9560a2d"
+const goldenRoots4 = "b88fab99c3c3476986e463c99d8912527e3c373a79a89e8a9379c0a899a62ae1"
 
 // capRules makes Apply refuse rules newer than v, as a build on older rules does, until the returned func runs.
 func capRules(v int) func() {
@@ -578,7 +583,7 @@ func reached4(g *gen) map[string]bool {
 
 // goldenRules4 is the digest of every verdict and root of the first 100 random rules-4 logs of 200 entries: it pins
 // what rules 4 does. Re-record it as goldenRoots says.
-const goldenRules4 = "7c0026fb3f7411e140252aa1465bb7aba58b1c2c6e09f43fefd3a22662a9922b"
+const goldenRules4 = "4f92b2017eeb0167202e84544158ce0c975be5279c2d1fa6f63bbf1aca1144d5"
 
 func TestPropertyGoldenRules4(t *testing.T) {
 	if testing.Short() || raceEnabled {
