@@ -103,7 +103,7 @@ export function PlanCard({ d, p, tl, members, now }: { d: Where; p: Plan; tl?: T
   const st = planState(p);
   const n = p.steps.length;
   return (
-    <li className={s.card}>
+    <li className={s.card} id={`plan-${p.root.id}`}>
       <div className={s.cardHead}>
         <h3 className={s.cardTitle}>
           <Link href={planPath(d, p.root.id)}>{clip(p.root.title, 140)}</Link>

@@ -56,9 +56,9 @@ export default async function PlanPage({ params }: Props) {
 
   return (
     <section className="panel tight">
-      <nav className={s.crumbs} aria-label="Breadcrumb">
-        <Link href={`${base}/plans`}>Plans</Link> / <span>{clip(p.root.title, 60)}</span>
-      </nav>
+      <p className={s.crumbs}>
+        <Link href={`${base}/plans`}>← Every plan</Link>
+      </p>
       <header className={s.planHead}>
         <h2>{clip(p.root.title, 220)}</h2>
         <div className={s.goalLine}>
