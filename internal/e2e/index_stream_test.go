@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -212,17 +213,32 @@ func TestIndexStreamsEntriesAsTheyLand(t *testing.T) {
 		t.Fatalf("the replay: %+v then %+v", j, c)
 	}
 
+	// The stream sends each event as /activity lists it, but for its time, which /activity may already know.
 	var activity []index.Event
-	ar, err := http.Get(api.URL + "/v1/swarms/" + id + "/activity?limit=5")
+	ar, err := http.Get(api.URL + "/v1/swarms/" + id + "/activity?limit=20")
 	if err != nil {
 		t.Fatal(err)
 	}
 	body, _ := io.ReadAll(ar.Body)
 	ar.Body.Close()
-	json.Unmarshal(body, &activity)
-	for _, a := range activity {
-		if a.Index == claim.Index && (a.Kind != claim.Kind || a.Text != claim.Text || a.TaskTitle != claim.TaskTitle) {
-			t.Fatalf("the stream and /activity word the claim alike: %+v and %+v", claim, a)
+	if ar.StatusCode != http.StatusOK {
+		t.Fatalf("/activity: %s %s", ar.Status, body)
+	}
+	if err := json.Unmarshal(body, &activity); err != nil {
+		t.Fatalf("/activity: %v: %s", err, body)
+	}
+	var listed *index.Event
+	for i := range activity {
+		if activity[i].Index == claim.Index {
+			listed = &activity[i]
 		}
+	}
+	if listed == nil {
+		t.Fatalf("/activity doesn't list the claim %d: %s", claim.Index, body)
+	}
+	streamed, a := claim, *listed
+	streamed.Time, a.Time = "", ""
+	if !reflect.DeepEqual(streamed, a) {
+		t.Fatalf("the stream and /activity word the claim alike: %+v and %+v", claim, *listed)
 	}
 }
