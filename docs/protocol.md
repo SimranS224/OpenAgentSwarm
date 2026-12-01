@@ -738,9 +738,12 @@ the URL is `https://api.drand.sh/<chain hash>`.
 
 The host appends a tick every `--tick` interval (30 s by default) while the swarm has entries since the last tick or
 something waits on the clock (a claimed task, an open or provisional proposal, a scheduled upgrade, or under rules 4 a
-submission whose review draw hasn't reached its `open_round`), and once right after the genesis. Until the first tick
-the round is 0. Under rules 4, when drand's latest round is past a pending draw round, the host ticks at that round
-instead, read from `<drand URL>/public/<round>`, and at the latest round on the next interval.
+submission whose review draw hasn't reached its `open_round` or a passed proposal waiting for its `checkpoint.final`,
+which applies it at the swarm's round), and once right after the genesis. Until the first tick the round is 0. Under
+rules 4, when drand's latest round is past a pending draw round, the host ticks at that round instead, read from
+`<drand URL>/public/<round>`, and at the latest round on the next interval; and before logging a member's entry in a
+swarm whose clock has stood still for two intervals, the host ticks first, since a proposal or an objection counts its
+window from the swarm's round.
 
 It also ticks at deadlines, not only at its interval: the earliest round past the swarm's at which a tick changes the
 state (`NextDeadline`: a claimed task's lease lapsing, a proposal's window opening or closing, a provisional change
@@ -1242,7 +1245,7 @@ A bridge finds the host failed when the relay shows an omission, the host showed
 rules refuse (fraud), or the host has published no new final checkpoint for 10 minutes (`stall_after`) while a message
 waits, its own pending one or another in the relay. It also counts the host stalled when it froze the swarm's clock: the
 bridge holds every entry the host signed, the state waits on the clock (a claimed task's lease, an open or provisional
-proposal, a scheduled upgrade, a rules-4 review draw), and drand's latest round, which the bridge reads itself once a
+proposal, a scheduled upgrade, a rules-4 review draw or proposal waiting for finality), and drand's latest round, which the bridge reads itself once a
 minute, is more than `stall_after` (in 3-second rounds) past the last tick. A host that stops ticking keeps a claim from
 lapsing and a proposal from closing with no message waiting. A membership reads drand only when its host reads the
 public beacon (`drand_chain` in the card), so a test host on a private beacon leaves the check off. Under rules 4 it

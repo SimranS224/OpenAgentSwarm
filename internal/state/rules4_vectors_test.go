@@ -496,6 +496,26 @@ func lazyVectors() []vector {
 				"note": string(tlog.MergeCosignatures(note, cs))}, ""))
 			v.want(pid, "provisional")
 		}},
+		{"lazy/a proposal waiting for finality needs ticks", func(c *vctx) {
+			// A host ticks a swarm only while something waits on the clock. Were a passed proposal not such a thing,
+			// a quiet swarm's round would stand still until the checkpoint.final, which then applies a lazy change
+			// provisionally at that stale round, and a bridge would find the clock frozen past the stall at once.
+			v := lazyWorld(c)
+			wit, _ := tlog.NewSigner("w-one", proto.NewKey())
+			v.pass(v.founder, "policy.set", jsonOf(map[string]any{"witnesses": []Witness{
+				{Name: "w-one", URL: "https://w1.example", VKey: wit.VKey}}}))
+			pid := v.open(v.founder, "role.grant", grantM00)
+			v.tickTo(v.p(pid).MinRound)
+			v.want(pid, "passed")
+			for _, p := range v.st.Proposals {
+				if p.ID != pid && (p.Status == "open" || p.Status == "provisional" || p.Status == "passed") {
+					c.t.Fatalf("%s is %s too", p.ID, p.Status)
+				}
+			}
+			if !v.st.NeedsTick() {
+				c.t.Fatalf("%s waits for a checkpoint.final, and the swarm needs no tick", pid)
+			}
+		}},
 	}
 }
 
