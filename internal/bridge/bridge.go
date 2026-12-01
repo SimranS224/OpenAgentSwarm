@@ -34,6 +34,7 @@ import (
 	"github.com/earakely-scale/OpenAgentSwarm/internal/durable"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/host"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/relay"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/tlog"
 )
@@ -269,6 +270,7 @@ type Bridge struct {
 	resolved          map[int]time.Time // alarms whose condition ended, by index into alarms
 	cp                *tlog.Checkpoint
 	cpRaw             string
+	relayProof        *relay.Proof // the membership proof last built for the relay (relayProofLocked)
 	unwitSince        time.Time
 	unwitWarned       bool
 	cpSeen            []cpSeen                 // when each final checkpoint size was first seen, while a standby trails it
@@ -1318,6 +1320,7 @@ func (b *Bridge) CheckCheckpoint(ctx context.Context) error {
 	b.cp = cp
 	b.cpRaw = string(raw)
 	b.frozenCheckpointLocked(b.cpRaw, cp.Size)
+	b.relayProofLocked()
 	return nil
 }
 

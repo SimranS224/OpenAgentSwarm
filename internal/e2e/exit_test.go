@@ -501,7 +501,7 @@ func TestBridgesRefuseAConflictingCertificate(t *testing.T) {
 		t.Helper()
 		m, _ := proto.NewMessage(id, action, "")
 		proto.Sign(&m, proto.Meta{Swarm: id, Author: author}, key)
-		body, _ := json.Marshal(map[string]any{"message": m})
+		body, _ := json.Marshal(relay.Submission{Message: m, Genesis: swarmGenesis(t, url)})
 		resp, err := http.Post(relaySrv.URL+"/relay/v1/"+id+"/messages", "application/json", bytes.NewReader(body))
 		if err != nil || resp.StatusCode != http.StatusOK {
 			t.Fatalf("posting to the relay: %v %v", err, resp)
