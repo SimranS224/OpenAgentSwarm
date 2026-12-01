@@ -290,6 +290,7 @@ func (b *Bridge) relayLoop(ctx context.Context) {
 		if err := b.ReadRelay(ctx); err != nil {
 			b.log.Printf("relay: %v", err)
 		}
+		b.pollDrand(ctx)
 		b.progressExit(ctx)
 		b.waitOn(ctx, nil, every)
 	}

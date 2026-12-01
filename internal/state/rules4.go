@@ -1746,6 +1746,26 @@ func (s *State) TallyHiddenUntil(p *Proposal) uint64 {
 // (proposal.contest) until someone objects.
 func (p *Proposal) TakesVotes() bool { return p.Status == "open" && p.Rule != ruleLazy }
 
+// NeedsTick reports whether something in the state waits on the clock: a claimed task's lease, a proposal open or
+// applied provisionally, or a scheduled rules upgrade. A host ticks such a swarm even when no entry arrives, or a
+// provisional change would never become final in a quiet swarm.
+func (s *State) NeedsTick() bool {
+	if s.Upgrade != nil {
+		return true
+	}
+	for _, t := range s.Tasks {
+		if t.Status == "claimed" {
+			return true
+		}
+	}
+	for _, p := range s.Proposals {
+		if p.Status == "open" || p.Status == "provisional" {
+			return true
+		}
+	}
+	return false
+}
+
 // SupportDue says which rules version, if any, the bridge of member should signal it supports: a scheduled upgrade
 // this software applies, which the member hasn't signalled yet.
 func (s *State) SupportDue(member string) int {

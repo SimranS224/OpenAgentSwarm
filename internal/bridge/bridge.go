@@ -28,6 +28,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/earakely-scale/OpenAgentSwarm/internal/drand"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/durable"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/host"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
@@ -56,6 +57,9 @@ type Config struct {
 	// StallAfter is how long the host may go without a new final checkpoint while messages wait before this bridge
 	// counts it as failed, as a Go duration; empty means DefaultStallAfter.
 	StallAfter string `json:"stall_after,omitempty"`
+	// DrandURL is where the bridge reads drand's latest round, to see a host that stopped the swarm's clock; join
+	// sets drand's public API, and empty leaves the check off.
+	DrandURL string `json:"drand_url,omitempty"`
 	// TurnTimeout is the longest one headless turn may run, as a Go duration; empty means DefaultTurnTimeout.
 	TurnTimeout string `json:"turn_timeout,omitempty"`
 	// InboxDebounce is how long the worker waits after the newest unread inbox item for more before it wakes the
@@ -295,8 +299,12 @@ type Bridge struct {
 	exitStateAt            int64
 	// CheckpointEvery is how often the bridge checks the host's checkpoint; zero means every 5 seconds.
 	CheckpointEvery time.Duration
-	hostSize        int64  // the largest checkpoint size the host has signed that this bridge has seen
-	checkErr        string // why the last periodic check of the host's checkpoint failed, if it did
+	hostSize        int64 // the largest checkpoint size the host has signed that this bridge has seen
+	drand           *drand.Client
+	drandAt         time.Time // when pollDrand last asked drand
+	drandRound      uint64    // drand's latest round as this bridge last read it
+	frozenSaid      bool      // the FROZEN CLOCK alarm is raised for the current stall
+	checkErr        string    // why the last periodic check of the host's checkpoint failed, if it did
 	// UnwitnessedAfter is how long the host may keep publishing checkpoints the witness hasn't cosigned before
 	// the bridge raises an alarm: a sign of a split view, or of a witness that is down.
 	UnwitnessedAfter time.Duration
@@ -320,6 +328,8 @@ type Bridge struct {
 	offeredTasks string
 	// offeredSponsors are the members this agent was asked to consider sponsoring.
 	offeredSponsors map[string]bool
+	// offeredLazy are the rules-4 changes that apply unless someone objects which this agent was asked to check.
+	offeredLazy map[string]bool
 	// tree holds the log's hashes, for the root at any size and to check an entry id against the log; tenureBase is
 	// where the current host's tenure began, and splitBy the authors whose seen didn't match this log.
 	tree       tlog.Tree

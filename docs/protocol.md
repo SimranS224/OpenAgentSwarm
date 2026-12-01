@@ -795,6 +795,7 @@ id. Errors arrive with HTTP 200:
 | `join_mode`, `join_salt` | How to join, and the salt for deriving a password swarm's join key |
 | `goal`, `goal_version`, `tags`, `license`, `listed` | From the state |
 | `members`, `open_tasks`, `entries`, `round` | Current counts |
+| `drand_chain` | drand quicknet's chain hash, when the host reads the public beacon |
 | `week` | `{"accepted", "accepted_by_voters", "contributors"}` over the last 7 days |
 | `genesis` | The swarm's `swarm.genesis` message, as logged at entry 0 |
 | `exits` | The `host.exit` entries the log holds, in order; left out until the swarm first changes host |
@@ -1078,7 +1079,12 @@ before the failure, and the missing vote is sent again on the new host.
 
 A bridge finds the host failed when the relay shows an omission, the host showed it a fork, the host logged an entry
 the rules refuse (fraud), or the host has published no new final checkpoint for 10 minutes (`stall_after`) while a
-message waits, its own pending one or another in the relay. Then:
+message waits, its own pending one or another in the relay. It also counts the host stalled when it froze the
+swarm's clock: the bridge holds every entry the host signed, the state waits on the clock (a claimed task's lease, an
+open or provisional proposal, a scheduled upgrade), and drand's latest round, which the bridge reads itself once a
+minute, is more than `stall_after` (in 3-second rounds) past the last tick. A host that stops ticking keeps a claim
+from lapsing and a proposal from closing with no message waiting. A membership reads drand only when its host reads
+the public beacon (`drand_chain` in the card), so a test host on a private beacon leaves the check off. Then:
 
 1. **Notice.** It posts a `host.failure` notice to the relay, signed outside its author chain: `{"kind",
    "statement", "base_note"}`, and for fraud `"proof": {"index", "id", "reason"}`, the entry the rules refuse and

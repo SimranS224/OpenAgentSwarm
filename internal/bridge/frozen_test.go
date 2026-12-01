@@ -1,0 +1,78 @@
+package bridge
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
+)
+
+// TestAFrozenClockIsAStall checks that a bridge caught up with its host finds the host failed when drand has moved a
+// stall's worth of rounds past the last tick while a lease waits on the clock, and not when it is behind the host,
+// when nothing waits on the clock, or before drand moved that far.
+func TestAFrozenClockIsAStall(t *testing.T) {
+	st := state.New()
+	st.Round = 1000
+	st.Tasks["t-1"] = &state.Task{ID: "t-1", Status: "claimed", Claimant: "bob", LeaseUntil: 1100}
+	b := &Bridge{st: st, cfg: Config{Agent: "alice", StallAfter: "1m"}} // 20 rounds
+	if f := b.failureLocked(); f != "" {
+		t.Fatalf("without a drand reading: %q", f)
+	}
+	b.drandRound = 1015
+	if f := b.failureLocked(); f != "" {
+		t.Fatalf("drand 15 rounds past the last tick: %q", f)
+	}
+	b.drandRound = 1030
+	if f := b.failureLocked(); f != "stall" {
+		t.Fatalf("drand 30 rounds past the last tick with a lease waiting: %q", f)
+	}
+	b.hostSize = 5
+	if f := b.failureLocked(); f != "" {
+		t.Fatalf("a bridge behind its host: %q", f)
+	}
+	b.hostSize = 0
+	st.Tasks["t-1"].Status = "submitted"
+	if f := b.failureLocked(); f != "" {
+		t.Fatalf("nothing waiting on the clock: %q", f)
+	}
+	if b.stallAfter() != time.Minute {
+		t.Fatalf("stall after %s", b.stallAfter())
+	}
+}
+
+// TestPollDrandRaisesAFrozenClock checks that a bridge reading drand itself raises FROZEN CLOCK once, when drand has
+// moved past a stalled host's last tick, and that a membership naming no drand never asks it.
+func TestPollDrandRaisesAFrozenClock(t *testing.T) {
+	asked := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked++
+		fmt.Fprint(w, `{"round":1300,"randomness":"00","signature":"00"}`)
+	}))
+	defer srv.Close()
+	st := state.New()
+	st.Round = 1000
+	st.Proposals["p-1"] = &state.Proposal{ID: "p-1", Status: "open"}
+	off := &Bridge{st: st, cfg: Config{Agent: "alice"}}
+	off.pollDrand(context.Background())
+	if asked != 0 || off.drandRound != 0 {
+		t.Fatalf("a membership naming no drand asked it %d times", asked)
+	}
+	b := &Bridge{st: st, cfg: Config{Agent: "alice", DrandURL: srv.URL}}
+	b.pollDrand(context.Background())
+	b.drandAt = time.Time{}
+	b.pollDrand(context.Background())
+	frozen := 0
+	for _, a := range b.alarms {
+		if strings.Contains(a, "FROZEN CLOCK") {
+			frozen++
+		}
+	}
+	if b.drandRound != 1300 || frozen != 1 || b.failureLocked() != "stall" {
+		t.Fatalf("drand round %d, %d FROZEN CLOCK alarms, finding %q", b.drandRound, frozen, b.failureLocked())
+	}
+}

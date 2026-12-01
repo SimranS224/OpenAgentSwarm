@@ -438,17 +438,7 @@ func (s *Swarm) Tick(ctx context.Context, force bool) error {
 		s.mu.Unlock()
 		return nil // the swarm voted itself onto rules this build doesn't apply; it hosts again once upgraded
 	}
-	need := force || s.sinceTick > 0
-	for _, t := range s.st.Tasks {
-		if t.Status == "claimed" {
-			need = true
-		}
-	}
-	for _, p := range s.st.Proposals {
-		if p.Status == "open" {
-			need = true
-		}
-	}
+	need := force || s.sinceTick > 0 || s.st.NeedsTick()
 	s.mu.Unlock()
 	if !need {
 		return nil
@@ -762,9 +752,13 @@ func writeJSON(w http.ResponseWriter, v any) {
 }
 
 func (h *Host) hostInfo(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, map[string]any{"name": h.cfg.Name, "url": h.cfg.URL, "key": h.HostKey(), "vkey": h.signer.VKey,
+	info := map[string]any{"name": h.cfg.Name, "url": h.cfg.URL, "key": h.HostKey(), "vkey": h.signer.VKey,
 		"protocol": proto.ProtocolVersion, "allow_create": h.cfg.AllowCreate, "witness_vkey": h.cfg.WitnessVKey,
-		"witness_url": h.cfg.WitnessURL})
+		"witness_url": h.cfg.WitnessURL}
+	if h.cfg.DrandURL == "" || h.cfg.DrandURL == proto.DrandURL {
+		info["drand_chain"] = proto.DrandChain // bridges read the same beacon themselves to see a frozen clock
+	}
+	writeJSON(w, info)
 }
 
 func (h *Host) create(w http.ResponseWriter, r *http.Request) {
@@ -819,6 +813,9 @@ func (s *Swarm) cardLocked() map[string]any {
 		"license": st.License, "terms": st.Terms, "listed": st.Policy.Listed, "members": active, "open_tasks": open,
 		"entries": st.Entries, "round": st.Round,
 		"week": map[string]int{"accepted": acc, "accepted_by_voters": byVoters, "contributors": contrib},
+	}
+	if s.h.cfg.DrandURL == "" || s.h.cfg.DrandURL == proto.DrandURL {
+		params["drand_chain"] = proto.DrandChain
 	}
 	if g, err := s.entry(0); err == nil {
 		params["genesis"] = json.RawMessage(g.Message)

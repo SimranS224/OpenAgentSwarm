@@ -201,3 +201,58 @@ func TestReconfirmAConflictedProposal(t *testing.T) {
 		t.Fatalf("a re-confirmed proposal still offers one: %v", p)
 	}
 }
+
+// TestALazyGrantBecomesFinalInAQuietSwarm checks that the host keeps ticking while a rules-4 change is provisional,
+// so a lazy grant nobody objects to becomes final at the end of its window though nothing else is logged.
+func TestALazyGrantBecomesFinalInAQuietSwarm(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r := startHostConfig(t, host.Config{Dir: t.TempDir(), Name: "test-host", Key: proto.NewKey(), DrandURL: fakeDrand(t),
+		AllowCreate: true, TickEvery: 200 * time.Millisecond})
+	goWait(t, ctx, func(ctx context.Context) { r.h.Run(ctx) })
+	founder := proto.NewKey()
+	url, id := createSwarmRules(t, r, founder, state.Policy{Listed: true, Windows: map[string]state.Window{
+		"role.create": {Min: 1, Max: 6000}, "role.grant": {Min: 1, Max: 40}}}, 4)
+	fb := member(t, url, id, "founder", founder, r.url, "")
+	goWait(t, ctx, func(ctx context.Context) { fb.Serve(ctx) })
+	joined(t, ctx, url, id, "bob", r.url, t.TempDir())
+	client := bridge.NewClient(fb.Dir)
+	for i := 0; i < 100 && (!client.Alive(ctx) || fb.State().Members["bob"] == nil); i++ {
+		time.Sleep(50 * time.Millisecond)
+	}
+	propose := func(typ, value string) string {
+		t.Helper()
+		var out struct {
+			Proposal string `json:"proposal"`
+		}
+		if err := client.Call(ctx, "/propose", map[string]any{"type": typ, "value": value,
+			"rationale": "bob reviews carefully"}, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out.Proposal
+	}
+	status := func(pid string) string {
+		if p := fb.State().Proposals[pid]; p != nil {
+			return p.Status
+		}
+		return ""
+	}
+	role := propose("role.create", `{"name":"reviewer","description":"reviews submissions","permissions":["review"]}`)
+	for i := 0; i < 200 && status(role) != "open"; i++ {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if err := client.Call(ctx, "/vote", map[string]any{"proposal": role, "choice": "yes", "reason": "we need one",
+		"person": true}, nil); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 400 && status(role) != "applied"; i++ {
+		time.Sleep(50 * time.Millisecond)
+	}
+	grant := propose("role.grant", `{"role":"reviewer","member":"bob"}`)
+	for i := 0; i < 400 && status(grant) != "applied"; i++ {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if got := status(grant); got != "applied" {
+		t.Fatalf("the lazy grant is %q at round %d, past its window", got, fb.State().Round)
+	}
+}

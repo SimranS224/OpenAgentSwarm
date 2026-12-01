@@ -495,7 +495,7 @@ func (b *Bridge) actionable() (ok bool, why string, offer string) {
 	}
 	for _, p := range b.st.Proposals {
 		if !p.TakesVotes() || b.cfg.VoteMode(p.Type) != "auto" {
-			continue // a vote its person decides, one the agent sits out, or a lazy proposal doesn't wake the agent
+			continue // a vote its person decides or one the agent sits out; a lazy proposal is checked below instead
 		}
 		if _, voted := p.Votes[me]; voted {
 			continue
@@ -505,6 +505,11 @@ func (b *Bridge) actionable() (ok bool, why string, offer string) {
 				return true, "vote on " + p.ID, ""
 			}
 		}
+	}
+	if lazy := b.lazyDueLocked(); lazy != "" {
+		return true, fmt.Sprintf("check %s, a change that applies unless someone objects: read it with swarm_proposal, "+
+			"and if the change or its rationale is wrong on the evidence, object with swarm_contest and a reason; "+
+			"otherwise leave it", lazy), "lazy:" + lazy
 	}
 	if reset != "" {
 		return true, reset, ""
@@ -556,6 +561,11 @@ func (b *Bridge) takeTurn(ctx context.Context, why, offer string) error {
 			b.offeredSponsors = map[string]bool{}
 		}
 		b.offeredSponsors[m] = true
+	} else if pid, ok := strings.CutPrefix(offer, "lazy:"); ok {
+		if b.offeredLazy == nil {
+			b.offeredLazy = map[string]bool{}
+		}
+		b.offeredLazy[pid] = true
 	} else {
 		b.offeredTasks = offer
 	}
@@ -778,6 +788,7 @@ type offered struct {
 	GoalReview string   `json:"goal_review,omitempty"`
 	Tasks      string   `json:"tasks,omitempty"`
 	Sponsors   []string `json:"sponsors,omitempty"`
+	Lazy       []string `json:"lazy,omitempty"`
 }
 
 // saveOfferedLocked records what has been offered. Call with b.mu held.
@@ -787,6 +798,10 @@ func (b *Bridge) saveOfferedLocked() {
 		o.Sponsors = append(o.Sponsors, m)
 	}
 	sort.Strings(o.Sponsors)
+	for pid := range b.offeredLazy {
+		o.Lazy = append(o.Lazy, pid)
+	}
+	sort.Strings(o.Lazy)
 	if raw, err := json.Marshal(o); err == nil {
 		os.WriteFile(filepath.Join(b.Dir, "worker-offered.json"), raw, 0o600)
 	}
@@ -807,6 +822,30 @@ func (b *Bridge) loadOffered() {
 		}
 		b.offeredSponsors[m] = true
 	}
+	for _, pid := range o.Lazy {
+		if b.offeredLazy == nil {
+			b.offeredLazy = map[string]bool{}
+		}
+		b.offeredLazy[pid] = true
+	}
+}
+
+// lazyDueLocked is a rules-4 change that applies unless someone objects (a lazy role change, or a voter grant) which
+// this agent could object to and hasn't been woken for, or "". It wakes the agent once per change, as a vote does:
+// nothing else would have it read the change before it applies. Call with b.mu held.
+func (b *Bridge) lazyDueLocked() string {
+	var ids []string
+	for id, p := range b.st.Proposals {
+		if (p.Rule == "lazy" || p.Rule == "voter") && !b.offeredLazy[id] && b.cfg.VoteMode(p.Type) == "auto" &&
+			b.contestRefusalLocked(p) == nil {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return ""
+	}
+	sort.Strings(ids)
+	return ids[0]
 }
 
 // loadTurns reads earlier turns from their logs, so turn numbers, the day's budget and the note on a last turn
