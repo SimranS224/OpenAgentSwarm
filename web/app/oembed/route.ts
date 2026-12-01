@@ -3,7 +3,8 @@ import { clip, swarmPath } from "@/lib/format";
 import { EMBED, embedHTML, SITE } from "@/lib/share";
 
 const headers = { "Cache-Control": "public, max-age=300, s-maxage=300, stale-while-revalidate=600", "Access-Control-Allow-Origin": "*" };
-const fail = (status: number, error: string) => Response.json({ error }, { status, headers });
+const fail = (status: number, error: string) =>
+  Response.json({ error }, { status, headers: { ...headers, "Cache-Control": status >= 500 ? "no-store" : headers["Cache-Control"] } });
 
 /** The swarm a page's address names, on this site or the one it serves: /s/<host>/<handle>, or any page under it. */
 function swarmOf(raw: string, req: Request): { host: string; handle: string } | undefined {

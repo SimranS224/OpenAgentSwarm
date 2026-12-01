@@ -13,15 +13,15 @@ export type Job = {
 
 export class Cancelled extends Error {}
 
-/** Whether this browser can encode H.264 at this size, the MP4 that X, LinkedIn and phones all play. */
+/**
+ * Whether this browser can encode H.264 at this size, the MP4 that X, LinkedIn and phones all play. It asks WebCodecs
+ * directly, so the muxer loads only when a video is made.
+ */
 export async function canMakeMp4(w: number, h: number): Promise<boolean> {
   if (typeof VideoEncoder === "undefined" || typeof VideoFrame === "undefined") return false;
-  try {
-    const { canEncodeVideo } = await import("mediabunny");
-    return await canEncodeVideo("avc", { width: w, height: h, frameRate: 30 });
-  } catch {
-    return false;
-  }
+  for (const codec of ["avc1.640028", "avc1.4d0028", "avc1.42e028"])
+    if ((await VideoEncoder.isConfigSupported({ codec, width: w, height: h, framerate: 30, bitrate: 8_000_000 })).supported) return true;
+  return false;
 }
 
 /** The type MediaRecorder records a canvas in here: WebM where it can, else the MP4 Safari makes. */

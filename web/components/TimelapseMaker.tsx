@@ -278,7 +278,16 @@ export default function TimelapseMaker({ swarm, onClose }: { swarm: ShareSwarm; 
               <div className={s.choiceRow}>
                 {(["wide", "square"] as const).map((x) => (
                   <label key={x} className={s.choiceItem}>
-                    <input type="radio" name="tl-shape" value={x} checked={shape === x} onChange={() => setShape(x)} />
+                    <input
+                      type="radio"
+                      name="tl-shape"
+                      value={x}
+                      checked={shape === x}
+                      onChange={() => {
+                        stopPreview.current();
+                        setShape(x);
+                      }}
+                    />
                     <span>
                       {x === "wide" ? "Wide" : "Square"} <small>{SIZE[x].w}×{SIZE[x].h}</small>
                     </span>

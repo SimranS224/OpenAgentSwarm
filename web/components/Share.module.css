@@ -121,6 +121,10 @@
   background: color-mix(in srgb, var(--amber) 8%, var(--ink-2));
 }
 
+.choiceItem:has(input:checked) small {
+  color: var(--text-2);
+}
+
 .choiceItem:has(input:disabled) {
   opacity: 0.55;
   cursor: not-allowed;

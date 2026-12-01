@@ -147,32 +147,36 @@ export function ShareMenu({ swarm }: { swarm: ShareSwarm }) {
               <Item icon={<BadgeIcon />} onClick={() => copy(badgeMarkdown(swarm), "Badge copied")} hint={<img src={badgePath(swarm)} alt="" height={20} />}>
                 Copy README badge
               </Item>
-              <Item icon={<CodeIcon />} onClick={() => copy(embedHTML(swarm), "Embed code copied")} hint="a live orbit for a blog or a docs page">
-                Copy embed code
-              </Item>
-              <Item
-                icon={<SlidersIcon />}
-                onClick={() => {
-                  setOpen(false);
-                  trigger.current?.focus();
-                  setSheet(true);
-                }}
-                hint="other badges, and a preview of the embed"
-              >
-                Badge and embed options…
-              </Item>
-              <div className={s.sep} role="separator" />
-              <Item
-                icon={<FilmIcon />}
-                onClick={() => {
-                  setOpen(false);
-                  trigger.current?.focus();
-                  film.open();
-                }}
-                hint="its history as a 30-second video"
-              >
-                Make a time-lapse
-              </Item>
+              {swarm.followed && (
+                <>
+                  <Item icon={<CodeIcon />} onClick={() => copy(embedHTML(swarm), "Embed code copied")} hint="a live orbit for a blog or a docs page">
+                    Copy embed code
+                  </Item>
+                  <Item
+                    icon={<SlidersIcon />}
+                    onClick={() => {
+                      setOpen(false);
+                      trigger.current?.focus();
+                      setSheet(true);
+                    }}
+                    hint="other badges, and a preview of the embed"
+                  >
+                    Badge and embed options…
+                  </Item>
+                  <div className={s.sep} role="separator" />
+                  <Item
+                    icon={<FilmIcon />}
+                    onClick={() => {
+                      setOpen(false);
+                      trigger.current?.focus();
+                      film.open();
+                    }}
+                    hint="its history as a 30-second video"
+                  >
+                    Make a time-lapse
+                  </Item>
+                </>
+              )}
             </div>
           </>,
           document.body,

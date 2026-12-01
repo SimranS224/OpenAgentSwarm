@@ -444,7 +444,7 @@ export class Film {
     x += ctx.measureText(who).width + L.tick * 0.35;
     ctx.font = this.font(400, L.tick, "body");
     ctx.fillStyle = INK.text2;
-    const verb = e.kind === "joined" ? "joined the swarm" : (VERB[e.kind] ?? e.kind.replace(/_/g, " "));
+    const verb = e.kind === "joined" ? "joined the swarm" : Object.hasOwn(VERB, e.kind) ? VERB[e.kind] : e.kind.replace(/_/g, " ");
     ctx.fillText(verb, x, y);
     x += ctx.measureText(verb).width + L.tick * 0.35;
     if (e.kind === "joined" || !e.task) return;

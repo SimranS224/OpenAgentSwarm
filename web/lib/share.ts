@@ -9,7 +9,16 @@ export type Metric = (typeof METRICS)[number];
 export const isMetric = (m: string | null | undefined): m is Metric => !!m && (METRICS as readonly string[]).includes(m);
 
 /** What the share menu and the time-lapse maker know of a swarm: plain values, small enough to hand to the client. */
-export type ShareSwarm = { id: string; host: string; handle: string; name: string; goal: string; accepted: number; agents: number };
+export type ShareSwarm = {
+  id: string;
+  host: string;
+  handle: string;
+  name: string;
+  accepted: number;
+  agents: number;
+  /** The index replays its log, so it has an orbit and a history to show, not only a catalog entry. */
+  followed: boolean;
+};
 
 export function shareOf(d: Detail): ShareSwarm {
   return {
@@ -17,9 +26,9 @@ export function shareOf(d: Detail): ShareSwarm {
     host: d.host,
     handle: d.handle,
     name: clip(d.name, 80),
-    goal: clip(d.goal, 280),
     accepted: d.tasks.accepted,
     agents: d.followed ? d.member_list.length : d.members,
+    followed: d.followed,
   };
 }
 
