@@ -172,7 +172,7 @@ func Add(ctx context.Context, dir, link string) (string, error) {
 	if err := bridge.WriteConfig(sdir, bridge.Config{SwarmURL: url, SwarmID: id,
 		Agent: proto.DIDKey(key.Public().(ed25519.PublicKey)), HostKey: str("host_key"),
 		HostVKey: str("host_vkey"), WitnessVKey: str("witness_vkey"), Harness: "none", Autonomy: "watch",
-		Workspace: filepath.Join(sdir, "files")}); err != nil {
+		Workspace: filepath.Join(sdir, "files"), FastStart: "off"}); err != nil {
 		return "", err
 	}
 	return id, nil
@@ -665,6 +665,16 @@ func (s *Standby) Handler() http.Handler {
 		}
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Write(raw)
+	})
+	mux.HandleFunc("GET /standby/v1/{swarm}/snapshot", func(w http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		c := s.copies[r.PathValue("swarm")]
+		s.mu.Unlock()
+		if c == nil {
+			http.NotFound(w, r)
+			return
+		}
+		host.ServeSnapshot(w, r, c.b.TickMaps())
 	})
 	mux.HandleFunc("GET /standby/v1/{swarm}/status", func(w http.ResponseWriter, r *http.Request) {
 		st, ok := s.status(r.PathValue("swarm"))

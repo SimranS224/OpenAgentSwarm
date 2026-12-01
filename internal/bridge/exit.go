@@ -608,6 +608,10 @@ func (b *Bridge) truncate(n int64) []proto.Message {
 	b.refused, b.frozen, b.upgrade = nil, nil, ""
 	b.closedAt, b.tickRounds, b.exitState = nil, nil, nil
 	b.submittedAt, b.reviewTook, b.records = nil, nil, nil
+	if b.fast != nil {
+		b.fast = nil // the rebuild replays the whole log kept
+		os.Remove(filepath.Join(b.Dir, snapshotFile))
+	}
 	b.mu.Unlock()
 	if err := b.loadEntries(n); err != nil {
 		b.log.Printf("exit: rebuilding the replica: %v", err)

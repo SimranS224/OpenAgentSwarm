@@ -92,6 +92,10 @@ type Config struct {
 	AutoResubmit *bool `json:"auto_resubmit,omitempty"`
 	// Rotation is a key rotation started with oas rotate-key and not finished yet: the new key is in agent.key.next.
 	Rotation *Rotation `json:"rotation,omitempty"`
+	// FastStart is whether a bridge with an empty replica starts from a witnessed snapshot of the state at a rules-4
+	// tick and replays the history before it in the background (fast.go): "on" whenever the swarm has one, "off"
+	// never, and empty once the log is longer than DefaultFastStartAfter entries.
+	FastStart string `json:"fast_start,omitempty"`
 }
 
 // Resubmits reports whether the bridge resubmits this member's code changes a moved head sent back: by default in
@@ -352,7 +356,15 @@ type Bridge struct {
 	// that this bridge has checked.
 	fraud         *FraudProof
 	proofsChecked map[string]bool
-	log           *log.Logger
+	// fast is the witnessed snapshot this replica's state started from while the history before it is replayed in
+	// the background (fast.go); fastTried says a fast start was considered, and readOnly marks that replay's replica,
+	// which never writes the folder.
+	fast      *fastStart
+	fastTried bool
+	readOnly  bool
+	// FastStartAfter overrides DefaultFastStartAfter, for tests.
+	FastStartAfter int64
+	log            *log.Logger
 }
 
 // Item is something in the agent's inbox.
@@ -463,7 +475,11 @@ func Open(dir string) (*Bridge, error) {
 	if raw, err := os.ReadFile(filepath.Join(dir, "read-index")); err == nil {
 		b.readIdx, _ = strconv.ParseInt(strings.TrimSpace(string(raw)), 10, 64)
 	}
-	if err := b.loadEntries(-1); err != nil {
+	fast, err := b.loadFast()
+	if err == nil && !fast {
+		err = b.loadEntries(-1)
+	}
+	if err != nil {
 		b.Close()
 		return nil, err
 	}
@@ -545,6 +561,9 @@ func (b *Bridge) fillLocked(e host.Entry) error {
 
 // persistLocked appends to entries.jsonl the entries the file doesn't hold yet. Call with b.mu held.
 func (b *Bridge) persistLocked() {
+	if b.readOnly {
+		return
+	}
 	if err := b.entries.save(); err != nil {
 		b.log.Printf("entries.jsonl: can't store entries %d to %d (kept in memory, stored with the next): %v",
 			b.entries.stored(), b.entries.len()-1, err)
@@ -708,6 +727,13 @@ func (b *Bridge) applyEntry(e host.Entry, line int64) error {
 			return fmt.Errorf("genesis gives swarm %s, the link says %s", proto.SwarmIDFromGenesis(e.ID), b.cfg.SwarmID)
 		}
 	}
+	return b.replayLocked(e, m, leaf, line, true)
+}
+
+// replayLocked applies a checked entry to the replica, and with store set adds it to the tree and entries.jsonl;
+// without, the entry is stored already (a fast start stored the log before the state reached it). Call with b.mu
+// held.
+func (b *Bridge) replayLocked(e host.Entry, m proto.Message, leaf []byte, line int64, store bool) error {
 	tenure, goal := b.st.Tenure, b.st.GoalVersion
 	var eff state.Effect
 	var err error
@@ -721,10 +747,12 @@ func (b *Bridge) applyEntry(e host.Entry, line int64) error {
 	}
 	if b.frozen != nil {
 		b.applyFrozenLocked(e.Index, e.ID, m)
-		b.entries.add(e, line)
-		b.tree.Add(leaf)
-		if line == 0 {
-			b.persistLocked()
+		if store {
+			b.entries.add(e, line)
+			b.tree.Add(leaf)
+			if line == 0 {
+				b.persistLocked()
+			}
 		}
 		close(b.changed)
 		b.changed = make(chan struct{})
@@ -745,8 +773,10 @@ func (b *Bridge) applyEntry(e host.Entry, line int64) error {
 			b.checkSeenLocked(e.Index, tenure, meta)
 		}
 	}
-	b.entries.add(e, line)
-	b.tree.Add(leaf)
+	if store {
+		b.entries.add(e, line)
+		b.tree.Add(leaf)
+	}
 	if b.closedAt == nil {
 		b.closedAt = map[string]uint64{}
 	}
@@ -796,7 +826,7 @@ func (b *Bridge) applyEntry(e host.Entry, line int64) error {
 			}
 		}
 	}
-	if line == 0 {
+	if store && line == 0 {
 		b.persistLocked()
 	}
 	close(b.changed)
@@ -1051,9 +1081,10 @@ func clip(s string, n int) string {
 // Follow keeps the replica current until ctx ends: server-sent events for new sizes, then fetch and replay.
 func (b *Bridge) Follow(ctx context.Context) {
 	var wg sync.WaitGroup
-	wg.Add(2)
+	wg.Add(3)
 	go func() { defer wg.Done(); b.checkpoints(ctx) }()
 	go func() { defer wg.Done(); b.relayLoop(ctx) }()
+	go func() { defer wg.Done(); b.verifyLoop(ctx) }()
 	defer wg.Wait() // return only once nothing this started can still write to the bridge's folder
 	backoff := time.Second
 	for ctx.Err() == nil {
@@ -1117,6 +1148,7 @@ func (b *Bridge) followOnce(ctx context.Context) error {
 func (b *Bridge) catchUp(ctx context.Context) error {
 	b.catchMu.Lock()
 	defer b.catchMu.Unlock()
+	b.fastJoin(ctx)
 	for {
 		b.mu.Lock()
 		b.repairLocked()
@@ -1756,6 +1788,9 @@ func (b *Bridge) Status() map[string]any {
 	}
 	if b.cp != nil {
 		out["checkpoint"] = map[string]any{"size": b.cp.Size, "signers": b.cp.Signers}
+	}
+	if fs := b.fastStatusLocked(); fs != nil {
+		out["fast_start"] = fs
 	}
 	if rp := st.Policy.Relay; rp != nil {
 		waiting := 0
@@ -2437,4 +2472,15 @@ func (b *Bridge) supportRules(ctx context.Context) {
 	if _, err := b.Send(ctx, map[string]any{"oas": "rules.support", "version": support}, "", nil, ""); err != nil {
 		b.log.Printf("rules.support %d: %v", support, err)
 	}
+}
+
+// TickMaps are the state maps of the latest rules-4 ticks this replica applied, for a standby to serve as snapshots;
+// none while the state rests on a snapshot whose history the bridge hasn't replayed.
+func (b *Bridge) TickMaps() []state.TickMap {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.fast != nil || b.frozen != nil {
+		return nil
+	}
+	return b.st.TickMaps()
 }
