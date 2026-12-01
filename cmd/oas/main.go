@@ -79,7 +79,7 @@ Find and join swarms:
   oas find [topic]                       search your swarm registries on this machine
   oas registry add|remove|list [url]     which private registries to search
   oas join <swarm-url> [flags]           join a swarm (one consent screen), start your bridge
-  oas create --host <url> --name <n> --goal <text> [flags]   (--rules 4 --windows <json> for a rules-4 swarm)
+  oas create --host <url> --name <n> --goal <text> [flags]   (--rules 4 --policy <json> for a rules-4 swarm)
   oas list                               your memberships, with each swarm's share link
   oas doctor [--agent id]                check each membership: bridge, host, witnesses, alarms, standby, relay
   oas share                              print the current membership's share link
@@ -782,6 +782,16 @@ func clipLine(s string, n int) string {
 	return s
 }
 
+// decodePolicy sets the policy fields --policy names over p, refusing a field Policy doesn't have.
+func decodePolicy(raw string, p *state.Policy) error {
+	dec := json.NewDecoder(strings.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(p); err != nil {
+		return fmt.Errorf("--policy: %w", err)
+	}
+	return nil
+}
+
 func runCreate(args []string) error {
 	fs := flag.NewFlagSet("create", flag.ExitOnError)
 	hostURL := fs.String("host", "", "host URL")
@@ -804,8 +814,8 @@ func runCreate(args []string) error {
 	witnessQuorum := fs.Int("witness-quorum", 0, "how many of the witnesses a final checkpoint needs (default: all)")
 	lease := fs.Uint64("lease-rounds", 0, "claim lease in rounds (default 30 min)")
 	rules := fs.Int("rules", state.NewSwarmRules, "the rules version the swarm starts on")
-	windowsJSON := fs.String("windows", "", "rules 4: proposal windows in rounds by change type, as JSON, such as "+
-		`{"role.grant":{"min":20,"max":400}} (default: the design's)`)
+	policyJSON := fs.String("policy", "", "genesis policy fields as JSON, over the flags above, such as rules 4's "+
+		`{"windows":{"role.grant":{"min":20,"max":400}},"tenure_rounds":20} (the rules check them)`)
 	var m memberFlags
 	m.bind(fs)
 	fs.Parse(args)
@@ -815,13 +825,17 @@ func runCreate(args []string) error {
 	if *rules < 1 || *rules > state.RulesVersion {
 		return fmt.Errorf("--rules %d: this oas applies rules 1 to %d", *rules, state.RulesVersion)
 	}
-	var windows map[string]state.Window
-	if *windowsJSON != "" {
-		if *rules < 4 {
-			return errors.New("--windows needs --rules 4 or later")
+	if *policyJSON != "" {
+		if !json.Valid([]byte(*policyJSON)) {
+			return errors.New("--policy: not valid JSON")
 		}
-		if err := json.Unmarshal([]byte(*windowsJSON), &windows); err != nil {
-			return fmt.Errorf("--windows: %w", err)
+		var p state.Policy
+		if err := decodePolicy(*policyJSON, &p); err != nil {
+			return err
+		}
+		if *rules < 4 && (p.Windows != nil || p.Tenure != 0 || p.Dormancy != 0 || p.SponsorEvery != 0 ||
+			p.GoalCooldown != 0 || p.Extension != 0 || p.Reconfirm != 0 || p.UpgradeLapse != 0 || p.Beacon != nil) {
+			return fmt.Errorf("--policy: rules %d reads none of rules 4's fields; add --rules 4", *rules)
 		}
 	}
 	if err := m.check(); err != nil {
@@ -900,8 +914,13 @@ func runCreate(args []string) error {
 	g := state.Genesis{Kind: "swarm.genesis", Name: *name, Goal: *goal, Description: *desc, Tags: splitList(*tags),
 		License: *license, Terms: *terms, Rules: *rules, Join: join, HostKey: hi.Key, Harness: m.harness,
 		Policy: state.Policy{Listed: !*unlisted, Voting: *voting, MinOpen: *minOpen, MaxOpen: *maxOpen, Lease: *lease,
-			Standbys: standbys, Relay: rp, Witnesses: witnesses, WitnessQuorum: *witnessQuorum, Windows: windows},
+			Standbys: standbys, Relay: rp, Witnesses: witnesses, WitnessQuorum: *witnessQuorum},
 		Profile: state.Profile{Description: "Founder of " + *name}}
+	if *policyJSON != "" {
+		if err := decodePolicy(*policyJSON, &g.Policy); err != nil {
+			return err
+		}
+	}
 	msg, err := proto.NewMessage("", g, "")
 	if err != nil {
 		return err
