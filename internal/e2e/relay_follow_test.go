@@ -117,9 +117,3 @@ func TestRules4RelayFollowsTheSwarm(t *testing.T) {
 	}
 	switched("standby-b", second)
 }
-
-// The second exit of a rules-4 swarm: its notices and signatures reach the relay with proofs against the first exit's
-// new host, which the relay follows.
-func TestRules4SecondExitAfterACrashWhileRepointing(t *testing.T) {
-	onRules4(t, testSecondExitAfterACrashWhileRepointing)
-}

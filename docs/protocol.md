@@ -1187,20 +1187,24 @@ log alone: it never asks the host, which may be the one censoring. The post carr
 {"checkpoint": "<signed checkpoint note>",
  "tick": {"index": <log index>, "message": <the tick's message as logged>, "inclusion": ["<base64 hash>", …]},
  "member": {"key": "members/<author>", "found": true, "value": <the leaf's JCS form>, "proof": <map proof>},
- "policy": {"key": "policy", "found": true, "value": <the policy's JCS form>, "proof": <map proof>}}
+ "policy": {"key": "policy", "found": true, "value": <the policy's JCS form>, "proof": <map proof>},
+ "base": {"size": <entries>, "consistency": ["<base64 hash>", …]},
+ "host": {"key": "host_key", "found": true, "value": "<did:key>", "proof": <map proof>}}
 ```
 
-The relay checks, in order:
+`base` and `host`, which let the relay follow the swarm to a new host (below), come only from a bridge whose swarm
+changed host. The relay checks, in order:
 
 1. The checkpoint's origin is `<name>/s/<swarm id>/<tenure>`, and is the origin of the first proof the relay verified
-   for the swarm once there is one; the host signed it, under the note key `<name>` with the genesis's `host_key`; and
-   it carries cosignatures from the quorum of the witnesses the relay holds for the swarm (the genesis's, or those of
-   the newest policy it verified; none needed when the swarm names none). A witness cosigns the first checkpoint of any
-   log a host lists, under any note name for its key, so without the pinned origin a host could have a log it made up
-   witnessed, and with it admit members of its own and move the relay's newest tick and witnesses.
+   for the swarm once there is one (since a change of host, the new host's); the host signed it, under the note key
+   `<name>` with the genesis's `host_key` (since a change of host, the new host's key); and it carries cosignatures
+   from the quorum of the witnesses the relay holds for the swarm (the genesis's, or those of the newest policy it
+   verified; none needed when the swarm names none). A witness cosigns the first checkpoint of any log a host lists,
+   under any note name for its key, so without the pinned origin a host could have a log it made up witnessed, and
+   with it admit members of its own and move the relay's newest tick and witnesses.
 2. `tick.message` is entry `tick.index` of that checkpoint's tree, by its RFC 6962 inclusion proof (at most 63 hashes)
-   over the leaf SHA-256(canonical bytes), is a `clock.tick` for this swarm signed by the genesis's host key, and
-   carries an `smt-sha256:` root.
+   over the leaf SHA-256(canonical bytes), is a `clock.tick` for this swarm signed by that host's key, comes after the
+   tenure's base once the swarm changed host, and carries an `smt-sha256:` root.
 3. The policy leaf verifies against that root (see [The state map](#the-state-map-rules-4)) and its `relay.vkey` is
    this relay's.
 4. The member leaf verifies against that root, holds the author (absent: not a member), isn't `left` or `removed`, and
@@ -1213,15 +1217,18 @@ it never admits that key's other posts as a member's, and a standby's later `hos
 
 A checkpoint's signatures vouch for every entry in the log, so the relay needs no BLS check of the tick's drand
 signature, which every replica made when it applied the tick. A proof costs the relay one host signature and one per
-witness, the tick's signature, an inclusion proof and two map proofs (at most 256 hashes each); a post's body, proof
-and genesis included, is at most 388 KiB. The relay checks a proof after its room and rate limits, and before it reads
+witness, the tick's signature, an inclusion proof and two map proofs (at most 256 hashes each), and the proof that
+moves it to a new host a consistency proof (at most 126 hashes) and a third map proof; a post's body, proof and
+genesis included, is at most 388 KiB. The relay checks a proof after its room and rate limits, and before it reads
 drand or writes.
 
 **What it keeps.** Per swarm: the origin it follows, the newest tick it verified (the checkpoint size, the tick's index
-and round) and the witness rule that tick's policy names, all on disk; and in memory each member key it verified, with
-the round of the tick that showed it. A key it holds is admitted without a proof while that round is fresh; a post with
-a proof is checked when the relay holds no fresh entry for the key, or when its tick claims to be newer than the newest
-the relay verified, which moves the relay forward.
+and round) and the witness rule and standbys that tick's policy names, the tenure it follows with that tenure's host
+and base once the swarm changed host, and the next tenure once a notice decided it, all on disk; and in memory each
+member key it verified, with the round of the tick that showed it. A key it holds is admitted without a proof while
+that round is fresh; a post with a proof is checked when the relay holds no fresh entry for the key, when its tick
+claims to be newer than the newest the relay verified, which moves the relay forward, or when it carries `base` while
+a notice has decided the next tenure.
 
 **Freshness.** A proof, or a cached key, is fresh while its tick's round is at most `max_proof_lag` rounds (200, ten
 minutes, by default) behind the newest tick the relay verified for the swarm; an older one is refused with 401 naming
@@ -1241,11 +1248,46 @@ origin where it names some, and a relay that switched such a swarm to proofs wou
 A relay run with `--require-proofs` takes only posts with a proof, and refuses a swarm that began on older rules (403,
 saying so) until one verifies.
 
-**What it can't follow yet.** The relay checks checkpoints against the genesis's host key, so after an exit or a move to
-another host it refuses the swarm's proofs (401). It pins the first origin it verified a proof under, so a host that has
-a made-up log witnessed and proves against it before any member does holds the relay to that log. It follows a change of
-witnesses only while the new checkpoints still carry the quorum of the witnesses it holds; a swarm that replaces its
-witnesses outright leaves the relay refusing its proofs.
+**Following a change of host.** An exit or a move hands the log to a standby, which signs its checkpoints with its own
+key under the origin `<its name>/s/<swarm id>/<tenure>`. The relay follows the swarm by the notice that decides the next
+tenure for bridges (see Leaving a failed host): the first `host.failure` or `host.move` in its mailbox, for the tenure
+after the one it follows, that it can check when the notice arrives. It checks the notice as a bridge does, from what
+it holds: the author was admitted as a member (a `host.move`, as the standby its statement names, under that
+standby's key); the base note is a final checkpoint of the log the relay follows (its host's key, the pinned origin,
+the witness quorum) of the statement's size and root, past the current tenure's base; and the target is a standby
+named by the policy of the newest tick the relay verified, counting the notice's own proof. It writes the decision (the
+tenure, the target, the base's size and root, and the notice's id) to the swarm's trust file before the notice's entry,
+and a restart that finds the notice missing from the mailbox drops it, since no bridge saw it. A notice it can't check
+decides nothing; one for a tenure already decided is kept like any message and decides nothing either.
+
+Until a proof shows the target's log, the relay takes the current host's proofs as before, so a notice the swarm never
+acts on (the host recovers, or too few sign) costs no member the relay. A proof shows the target's log when its
+checkpoint is under the decided tenure's origin, signed by the target's key with the witness quorum, and `base` names
+the base's size with the RFC 6962 consistency proof from the base to the checkpoint; its tick comes after the base
+(entry `base_size` is the `host.exit`) and is signed by the target's key; and `host`, the tick's `host_key` leaf, names
+the target, as the state does after the `host.exit` of an exit or a passed move. The first such proof moves the relay:
+the target is the host it follows, under that origin, with the decided base as the tenure's and the proof's tick as its
+newest; it forgets the keys it cached, which it may have verified on the old host's log past the base; and from then on
+it refuses proofs under the old host. The next tenure repeats this. A bridge adds `base` and `host` once its tenure has
+changed, and builds no proof against a tick before its tenure's base, keeping its last one meanwhile.
+
+So the old host can't make up a successor (the target's key signs it), a second notice can't move the relay to its
+target, a non-member's notice isn't taken, a stale proof under the host the swarm left is refused, and a restart while
+the relay switches keeps what it decided. What it can't follow, or check:
+
+- A decided target that makes up a log extending the base, with no exit taken, moves the relay, which can't check an
+  exit certificate (that needs the electorate at the base): it takes a standby the voters named, and a member's notice
+  naming it while the host still serves. The relay then refuses the swarm's proofs, as every relay did after any change
+  of host before.
+- A passed move shows only in the state replayed past the last tick, so the relay can't refuse, as bridges do, a
+  `host.move` whose move didn't pass, or an exit notice whose base includes a passed move and names another standby.
+  Either, first in the mailbox, decides the tenure for the relay but not for bridges, and the relay then waits for a
+  target that never takes over, refusing the one that does.
+- It pins the first origin it verified a proof under, so a host that has a made-up log witnessed and proves against it
+  before any member does holds the relay to that log.
+- It follows a change of witnesses only while the new checkpoints still carry the quorum of the witnesses it holds; a
+  swarm that replaces its witnesses outright leaves the relay refusing its proofs.
+- A relay a policy names only after a change of host holds the genesis's host key and refuses the swarm's proofs.
 
 ## Leaving a failed host
 

@@ -81,8 +81,10 @@ are bounded by `MaxRestarts`, so they are finitely many.
 - The relay admits every notice and signature. On rules 4 it admits a post only with a proof from the log: a member's
   (a checkpoint, a tick in it and the member's and the policy's state-map leaves), or for a `host.move` the move's
   standby's (the policy leaf naming its key). The proofs need a checkpoint the poster verified: a bridge keeps its last
-  on disk across restarts and takes a notice's base note as one, so a proof is at hand wherever the model posts. A
-  relay that pins the first log origin can't follow a second change of host, which the model doesn't have.
+  on disk across restarts and takes a notice's base note as one, so a proof is at hand wherever the model posts. The
+  relay follows each change of host by the first notice in its mailbox it can check, the order the model's relay
+  already stands for, and takes the new host's proofs once one shows its log extends the base; the model's one change
+  of host needs nothing more of it.
 - The relay is honest: one order of notices that every reader sees a prefix of. A relay that shows readers different
   first notices could split an exit before these fixes too.
 - A stale `exit-signed.json` after a crash between `tryRepoint`'s config write and the file's removal: it matters only

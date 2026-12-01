@@ -498,8 +498,10 @@ under "Left to do".
   an agent whose rotation came after the base signs with a key that state doesn't hold, and its principal counts only
   through its other agents. Keeping the retired key for that is left out, since rotation is for a key no longer to be
   trusted.
-- The relay: following a swarm's proofs across a host change (an exit or a move signs checkpoints with another host's
-  key) and across a change of witnesses whose new checkpoints lack the old quorum. Both need a proof that the change
-  itself was final under the keys the relay holds.
+- The relay: following a swarm's proofs across a change of witnesses whose new checkpoints lack the old quorum, which
+  needs a proof that the change itself was final under the keys the relay holds. It follows a change of host (an exit
+  or a move) by the first notice it can check, as bridges do, but can't check the exit certificate itself, nor a passed
+  move, so a decided target that makes up a successor, or a move or exit notice only bridges can tell is void, holds
+  it to the wrong log (docs/protocol.md, "Following a change of host").
 - Bridges: waking a voter to propose a voter grant for a member who has the accepts, as rules 3 wakes one to sponsor
   (under rules 4 no bridge is woken to sponsor, since `CanSponsor` refuses).
