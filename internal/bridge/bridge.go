@@ -2149,6 +2149,10 @@ func (b *Bridge) Root() (string, int) {
 // Wait blocks until the replica changes or the timeout passes.
 func (b *Bridge) Wait(ctx context.Context, d time.Duration) { b.waitOn(ctx, b.changes(), d) }
 
+// Changes is closed at the replica's next change: a follower takes it before reading new entries and waits on it
+// after, as the worker's loops do with changes.
+func (b *Bridge) Changes() <-chan struct{} { return b.changes() }
+
 // changes is closed at the next state change. A loop takes it before looking at the state and waits on it after, so
 // a change that lands while it looks still wakes it.
 func (b *Bridge) changes() <-chan struct{} {

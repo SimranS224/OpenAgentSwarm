@@ -1,0 +1,31 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { startTransition, useEffect } from "react";
+
+/** A swarm page with no good render to fall back on while its index isn't answering: it says so and tries again. */
+export default function SwarmUnavailable({ reset }: { error: Error; reset: () => void }) {
+  const router = useRouter();
+  useEffect(() => {
+    const t = setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      startTransition(() => {
+        router.refresh();
+        reset();
+      });
+    }, 20_000);
+    return () => clearInterval(t);
+  }, [router, reset]);
+  return (
+    <div className="wrap">
+      <meta name="robots" content="noindex" />
+      <div className="card empty-state" style={{ marginTop: 48 }}>
+        <h3>This swarm can&apos;t be read right now</h3>
+        <p>The index that feeds this page isn&apos;t answering. The swarm itself keeps working, and this page tries again every 20 seconds.</p>
+        <button className="btn btn-sm" style={{ marginTop: 14 }} onClick={() => startTransition(() => { router.refresh(); reset(); })}>
+          Try again now
+        </button>
+      </div>
+    </div>
+  );
+}

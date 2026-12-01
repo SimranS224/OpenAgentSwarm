@@ -111,9 +111,9 @@ def check_consistency(v):
 
 
 def check_checkpoint(v):
+    raw = base64.b64decode(v["note_base64"]) if "note_base64" in v else v["note"].encode("utf-8")
     try:
-        origin, size, root, signers = note.parse_checkpoint(v["note"].encode("utf-8"), v["host_vkey"],
-                                                            v["witness_vkeys"])
+        origin, size, root, signers = note.parse_checkpoint(raw, v["host_vkey"], v["witness_vkeys"])
     except note.NoteError as e:
         return None if not v["valid"] else "refused: %s" % e
     if not v["valid"]:

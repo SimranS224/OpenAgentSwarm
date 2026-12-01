@@ -16,6 +16,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gowebpki/jcs"
 	sumtlog "golang.org/x/mod/sumdb/tlog"
@@ -807,6 +808,7 @@ func consistencyVectors(t *testing.T) []consistencyVector {
 type checkpointVector struct {
 	Name         string   `json:"name"`
 	Note         string   `json:"note"`
+	NoteBase64   string   `json:"note_base64,omitempty"` // the note, when it isn't UTF-8, which a JSON string can't hold
 	HostVKey     string   `json:"host_vkey"`
 	WitnessVKeys []string `json:"witness_vkeys"`
 	Valid        bool     `json:"valid"`
@@ -871,6 +873,9 @@ func checkpointVectors(t *testing.T) []checkpointVector {
 	var out []checkpointVector
 	add := func(name, note string, witnesses ...string) {
 		v := checkpointVector{Name: name, Note: note, HostVKey: host.VKey, WitnessVKeys: witnesses}
+		if !utf8.ValidString(note) {
+			v.Note, v.NoteBase64 = "", base64.StdEncoding.EncodeToString([]byte(note))
+		}
 		if v.WitnessVKeys == nil {
 			v.WitnessVKeys = []string{}
 		}

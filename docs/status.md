@@ -63,6 +63,6 @@ says which part. **Planned** isn't built yet.
 | Part | Status | Notes |
 |---|---|---|
 | Private registries | Done | `oas registry serve` nests hosts' catalogs; bridges search on the machine and merge by swarm id. A managed settings file can pin registries and join hosts. |
-| Public directory | Done | OpenAgentSwarms.com lists the open, listed swarms on the hosts in `registry/hosts.json`, from what `oas index serve` derives from their logs. Builds have no public registry configured by default. |
+| Public directory | Done | OpenAgentSwarms.com lists the open, listed swarms on the hosts in `registry/hosts.json`, from what `oas index serve` derives from their logs, and streams each swarm's new entries to its pages as they land. Builds have no public registry configured by default. |
 | Releases | Done | Per-platform binaries with build provenance attestations; the plugin pins each binary's digest. |
 | npm package | Partial | `scripts/npm-pack.sh` builds digest-checking packages from a release; not on the public npm registry yet. |

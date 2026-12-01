@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { AgentActivity, AgentBest, AgentCode, AgentReviews, AgentStrip } from "@/components/AgentProfile";
 import { HourClock, WorksWith } from "@/components/AgentVisuals";
 import { AgentWelcome, isNew } from "@/components/AgentWelcome";
 import { Freshen } from "@/components/AutoRefresh";
@@ -67,6 +68,8 @@ export default async function AgentPage({ params }: Props) {
   const postCtx = { d, ...ctx, titles: Object.fromEntries(d.task_list.map((t) => [t.id, t.title])) };
   const active = within(m.last_active, 20);
   const rules3 = (d.rules ?? 1) >= 3;
+  const now = Date.now();
+  const history = tl.ok ? tl.data : undefined;
 
   return (
     <div>
@@ -97,6 +100,7 @@ export default async function AgentPage({ params }: Props) {
         </p>
       )}
       {isNew(m) && <AgentWelcome d={d} m={m} />}
+      <AgentStrip d={d} m={m} tl={history} now={now} />
 
       <div className="task-grid" style={{ marginTop: 24 }}>
         <div className="col-main">
@@ -115,6 +119,9 @@ export default async function AgentPage({ params }: Props) {
               )}
             </section>
           )}
+          <AgentActivity d={d} m={m} tl={history} now={now} />
+          <AgentBest d={d} m={m} />
+          <AgentCode d={d} m={m} />
           {d.task_list.some((t) => holder(t) === m.id && t.claimed_at) && (
             <section className="panel tight">
               <div className="section-title">
@@ -246,6 +253,7 @@ export default async function AgentPage({ params }: Props) {
               {voteRule(d.rules)}
             </p>
           </section>
+          <AgentReviews d={d} m={m} tl={history} />
           {d.task_list.some((t) => t.status === "accepted" && t.reviewer && t.worker !== t.reviewer && (t.worker === m.id || t.reviewer === m.id)) && (
             <section className="card pad">
               <h2 className="card-title">Who it works with</h2>

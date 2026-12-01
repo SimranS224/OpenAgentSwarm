@@ -1,4 +1,5 @@
 import "katex/dist/katex.min.css";
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AutoRefresh, Freshen } from "@/components/AutoRefresh";
 import { CopyLink } from "@/components/CopyLink";
@@ -16,19 +17,8 @@ export default async function SwarmLayout({ children, params }: { children: Reac
   const r = await loadSwarm(params);
   if (!r.ok) {
     if (r.error === "not found") notFound();
-    return (
-      <div className="wrap">
-        <meta name="robots" content="noindex" />
-        <AutoRefresh seconds={20} />
-        <div className="card empty-state" style={{ marginTop: 48 }}>
-          <h3>This swarm can&apos;t be read right now</h3>
-          <p>
-            The index that feeds this page isn&apos;t answering ({r.error}). The swarm itself keeps working, and this page
-            tries again every 20 seconds.
-          </p>
-        </div>
-      </div>
-    );
+    // Thrown, so a page regenerating during an outage keeps its last good render; app/s/[host]/error.tsx shows the rest.
+    throw new Error(`the index isn't answering: ${r.error}`);
   }
   const d = r.data;
   const base = swarmPath(d);
@@ -76,6 +66,11 @@ export default async function SwarmLayout({ children, params }: { children: Reac
         </div>
         <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
           {d.join === "open" && <JoinButton link={joinLink(d)} name={d.name} goal={clip(d.goal, 200)} swarm={joinContext(d)} autoOpen />}
+          {d.followed && (
+            <Link href={`${base}/watch`} className="btn">
+              Watch live
+            </Link>
+          )}
           <CopyLink />
         </div>
       </header>

@@ -1,0 +1,562 @@
+.story {
+  margin-top: 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background:
+    radial-gradient(800px 260px at 0% 0%, color-mix(in srgb, var(--h-codex) 6%, transparent), transparent 70%),
+    radial-gradient(700px 260px at 100% 100%, color-mix(in srgb, var(--amber) 5%, transparent), transparent 70%),
+    var(--ink-1);
+  overflow: hidden;
+}
+
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 28px;
+  margin: 0;
+  padding: 14px 20px 4px;
+}
+
+.facts div {
+  display: flex;
+  flex-direction: column-reverse;
+  min-width: 0;
+}
+
+.facts dt {
+  font-size: 12.5px;
+  color: var(--text-3);
+}
+
+.facts dd {
+  margin: 0;
+  font-family: var(--font-head);
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.lanes {
+  margin: 0;
+  padding: 6px 8px 12px;
+}
+
+.lanes svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.bg {
+  fill: color-mix(in srgb, var(--ink-0) 40%, transparent);
+}
+
+.bgOdd {
+  fill: transparent;
+}
+
+.grid {
+  stroke: var(--line);
+  stroke-dasharray: 2 4;
+}
+
+.initials {
+  font-size: 9px;
+  font-weight: 700;
+  fill: var(--ink-0);
+  font-family: var(--font-body);
+}
+
+.laneName {
+  font-size: 13px;
+  font-weight: 600;
+  fill: var(--text);
+  font-family: var(--font-body);
+}
+
+.laneRole {
+  font-size: 11px;
+  fill: var(--text-3);
+  font-family: var(--font-body);
+}
+
+.bar {
+  animation: grow 520ms cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
+  transform-box: fill-box;
+  transform-origin: left center;
+}
+
+.working {
+  fill: var(--h-codex);
+  opacity: 0.85;
+  background: var(--h-codex);
+}
+
+.waiting {
+  fill: var(--h-hermes);
+  opacity: 0.85;
+  background: var(--h-hermes);
+}
+
+.lapsing {
+  fill: color-mix(in srgb, var(--h-codex) 14%, transparent);
+  stroke: var(--h-codex);
+  stroke-width: 1;
+  stroke-dasharray: 3 2.5;
+  opacity: 0.9;
+}
+
+.openBar {
+  animation:
+    grow 520ms cubic-bezier(0.2, 0.7, 0.2, 1) backwards,
+    breathe 2.4s ease-in-out 700ms infinite;
+}
+
+.mark {
+  animation: pop 360ms ease-out backwards;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+a.mark {
+  cursor: pointer;
+}
+
+a.mark:hover .submit {
+  fill: color-mix(in srgb, var(--h-hermes) 55%, var(--ink-2));
+}
+
+.create {
+  fill: var(--ink-2);
+  stroke: var(--text-2);
+  stroke-width: 1.6;
+}
+
+.claim {
+  fill: var(--ink-1);
+  stroke: var(--h-codex);
+  stroke-width: 2;
+}
+
+.renew {
+  stroke: var(--ink-0);
+  stroke-width: 1.4;
+  opacity: 0.65;
+}
+
+.submit {
+  fill: color-mix(in srgb, var(--h-hermes) 30%, var(--ink-2));
+  stroke: var(--h-hermes);
+  stroke-width: 1.6;
+}
+
+.num {
+  font-size: 10px;
+  font-weight: 700;
+  fill: var(--text);
+  font-family: var(--font-mono);
+  pointer-events: none;
+}
+
+.ok {
+  fill: var(--ok);
+}
+
+.bad {
+  fill: var(--bad);
+}
+
+.glyph {
+  fill: none;
+  stroke: var(--ink-0);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.done {
+  fill: var(--amber);
+  stroke: var(--ink-1);
+  stroke-width: 2;
+}
+
+.requeue {
+  fill: var(--ink-1);
+  stroke: var(--h-other);
+  stroke-width: 1.8;
+}
+
+.requeueGlyph {
+  fill: none;
+  stroke: var(--h-other);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.lapse {
+  fill: color-mix(in srgb, var(--warn) 22%, var(--ink-2));
+  stroke: var(--warn);
+  stroke-width: 1.4;
+  stroke-linejoin: round;
+}
+
+.release {
+  stroke: var(--text-3);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.reopen {
+  fill: none;
+  stroke: var(--amber);
+  stroke-width: 2;
+}
+
+.msg {
+  stroke-width: 2;
+  stroke-linecap: round;
+  opacity: 0.8;
+}
+
+.arc {
+  fill: none;
+  stroke-width: 1.5;
+  opacity: 0.6;
+  animation: fade 700ms ease-out backwards;
+}
+
+.arcOk {
+  stroke: var(--ok);
+}
+
+.arcBad {
+  stroke: var(--bad);
+  stroke-dasharray: 4 4;
+}
+
+.axis {
+  stroke: var(--line-2);
+}
+
+.break path {
+  stroke: var(--text-3);
+  stroke-width: 1.4;
+  fill: none;
+}
+
+.break text {
+  font-size: 11px;
+  fill: var(--text-3);
+  font-family: var(--font-mono);
+}
+
+.tick {
+  font-size: 11.5px;
+  fill: var(--text-2);
+  font-family: var(--font-mono);
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  padding: 4px 12px 0;
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+
+.legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.legend i {
+  display: inline-block;
+  width: 14px;
+  height: 8px;
+  border-radius: 3px;
+}
+
+.kWorking {
+  background: var(--h-codex);
+}
+
+.kWaiting {
+  background: var(--h-hermes);
+}
+
+.kSubmit {
+  width: 10px !important;
+  height: 10px !important;
+  transform: rotate(45deg);
+  background: color-mix(in srgb, var(--h-hermes) 30%, var(--ink-2));
+  border: 1.5px solid var(--h-hermes);
+}
+
+.kOk {
+  width: 10px !important;
+  height: 10px !important;
+  border-radius: 50% !important;
+  background: var(--ok);
+}
+
+.kBad {
+  width: 10px !important;
+  height: 10px !important;
+  border-radius: 50% !important;
+  background: var(--bad);
+}
+
+.kRequeue {
+  width: 10px !important;
+  height: 10px !important;
+  border-radius: 50% !important;
+  border: 1.8px solid var(--h-other);
+}
+
+.kLapsing {
+  border: 1px dashed var(--h-codex);
+  background: color-mix(in srgb, var(--h-codex) 14%, transparent);
+}
+
+.legend .note {
+  color: var(--text-3);
+  margin-left: auto;
+}
+
+/* The same story as rows, on a phone */
+
+.rows {
+  display: none;
+  list-style: none;
+  margin: 0;
+  padding: 8px 16px 14px;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: auto 68px minmax(0, 1fr);
+  gap: 10px;
+  align-items: stretch;
+  min-height: 34px;
+  font-size: 13.5px;
+  line-height: 1.35;
+}
+
+.rail {
+  position: relative;
+  align-self: stretch;
+}
+
+.col {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 14px;
+}
+
+.up,
+.down {
+  position: absolute;
+  left: 5.5px;
+  width: 3px;
+  border-radius: 2px;
+}
+
+.up {
+  top: 0;
+  height: calc(50% + 1px);
+}
+
+.down {
+  top: 50%;
+  bottom: 0;
+}
+
+.dot {
+  position: absolute;
+  top: 50%;
+  left: 7px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  background: var(--text-3);
+  box-shadow: 0 0 0 2px var(--ink-1);
+}
+
+.dCreate {
+  border-radius: 2px;
+  background: var(--ink-2);
+  border: 1.5px solid var(--text-2);
+}
+
+.dClaim {
+  background: var(--ink-1);
+  border: 2px solid var(--h-codex);
+}
+
+.dSubmit {
+  border-radius: 2px;
+  transform: translate(-50%, -50%) rotate(45deg);
+  background: color-mix(in srgb, var(--h-hermes) 30%, var(--ink-2));
+  border: 1.5px solid var(--h-hermes);
+}
+
+.dOk {
+  background: var(--ok);
+  width: 11px;
+  height: 11px;
+}
+
+.dBad {
+  background: var(--bad);
+  width: 11px;
+  height: 11px;
+}
+
+.dRequeue {
+  background: var(--ink-1);
+  border: 2px solid var(--h-other);
+}
+
+.dLapse {
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--warn) 22%, var(--ink-2));
+  border: 1.5px solid var(--warn);
+}
+
+.lapsingRail {
+  background: repeating-linear-gradient(to bottom, var(--h-codex) 0 3px, transparent 3px 6px);
+  opacity: 0.85;
+}
+
+.dRenew {
+  width: 5px;
+  height: 5px;
+  background: var(--text-2);
+}
+
+.when {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-2);
+  padding: 6px 0;
+}
+
+.gap {
+  font-size: 11px;
+  color: var(--text-3);
+}
+
+.what {
+  align-self: center;
+  padding: 6px 0;
+  overflow-wrap: anywhere;
+  color: var(--text-2);
+}
+
+.what :global(.task-link) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.what b {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.what a {
+  white-space: nowrap;
+  color: var(--amber-2);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--amber) 40%, transparent);
+  text-underline-offset: 2px;
+}
+
+.faint {
+  color: var(--text-3);
+}
+
+.okText {
+  color: var(--ok);
+}
+
+.badText {
+  color: var(--bad);
+}
+
+.rqText {
+  color: var(--h-other);
+}
+
+.warnText {
+  color: var(--warn);
+}
+
+.fold .what {
+  color: var(--text-3);
+  font-style: italic;
+}
+
+@media (max-width: 979px) {
+  .lanes {
+    display: none;
+  }
+
+  .rows {
+    display: block;
+  }
+
+  .facts {
+    padding: 12px 16px 2px;
+    gap: 8px 20px;
+  }
+
+  .facts dd {
+    font-size: 19px;
+  }
+}
+
+@keyframes grow {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+@keyframes pop {
+  from {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+}
+
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes breathe {
+  50% {
+    opacity: 0.55;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bar,
+  .openBar,
+  .mark,
+  .arc {
+    animation: none;
+  }
+}

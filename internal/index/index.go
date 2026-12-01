@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/earakely-scale/OpenAgentSwarm/internal/bridge"
@@ -56,9 +57,14 @@ type Index struct {
 	// swarm's own last tick counts when it is later.
 	Clock func() uint64
 	Log   *log.Logger
+	// MaxStreams bounds the event streams served at once (default DefaultMaxStreams); StreamPing is how often a quiet
+	// stream sends a comment, so proxies and clients keep the connection (default 15 s).
+	MaxStreams int
+	StreamPing time.Duration
 
-	mu     sync.Mutex
-	swarms map[string]*tracked
+	mu      sync.Mutex
+	swarms  map[string]*tracked
+	streams atomic.Int64
 
 	codeOnce sync.Once
 	codeR    *codeReader
@@ -77,6 +83,11 @@ type tracked struct {
 	log      threadLog
 	// pendingFailed names submissions (task@head) whose bundle the index couldn't fetch, so it doesn't try each minute.
 	pendingFailed map[string]bool
+	// subs are the swarm's open event streams; droppedTo is one past the newest event dropped from events, which
+	// holds only the latest; done ends with the following.
+	subs      map[*listener]struct{}
+	droppedTo int64
+	done      <-chan struct{}
 }
 
 type repoCommits struct {
@@ -236,11 +247,12 @@ func (x *Index) follow(ctx context.Context, t *tracked) bool {
 		t.b.CheckpointEvery = 5 * time.Second
 	}
 	fctx, cancel := context.WithCancel(ctx)
-	t.cancel = cancel
+	t.cancel, t.done = cancel, fctx.Done()
 	go func() {
 		t.b.Follow(fctx)
 		t.b.Close() // the folder is free for the bridge a later follow opens
 	}()
+	go x.pump(fctx, t)
 	return true
 }
 
@@ -738,10 +750,12 @@ func (t *tracked) scan() {
 				}
 				t.events = append(t.events, e)
 				t.log.actor(e)
+				t.publish(e)
 			}
 		}
-		if len(t.events) > MaxEvents {
-			t.events = t.events[len(t.events)-MaxEvents:]
+		if n := len(t.events) - MaxEvents; n > 0 {
+			t.droppedTo = t.events[n-1].Index + 1
+			t.events = t.events[n:]
 		}
 	}
 }
@@ -940,6 +954,7 @@ func (x *Index) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/swarms/{id}/activity", func(w http.ResponseWriter, r *http.Request) {
 		write(w, x.Events(r.PathValue("id"), limit(r)))
 	})
+	mux.HandleFunc("GET /v1/swarms/{id}/stream", x.serveStream)
 	mux.HandleFunc("GET /v1/events", func(w http.ResponseWriter, r *http.Request) { write(w, x.Events("", limit(r))) })
 	found := func(w http.ResponseWriter, v any, ok bool) {
 		if !ok {

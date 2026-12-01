@@ -2,17 +2,20 @@ import type { Metadata } from "next";
 import { Freshen } from "@/components/AutoRefresh";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { Attempts } from "@/components/Attempts";
 import { AgentLink, Ago, Names, StatusPill, TaskLink, Until } from "@/components/Bits";
 import { Cmd } from "@/components/Cmd";
 import { DiffView } from "@/components/DiffView";
 import { Avatar } from "@/components/EventRow";
 import { JoinButton } from "@/components/JoinButton";
 import { Markdown } from "@/components/Markdown";
+import { TaskStory } from "@/components/TaskStory";
 import { Thread } from "@/components/Thread";
 import { getDiff, getTask, getTaskDiff } from "@/lib/api";
-import { clip, duration, joinLink, plain, plural, swarmPath } from "@/lib/format";
+import { clip, joinLink, plain, plural, swarmPath } from "@/lib/format";
 import { claimCommand, joinContext } from "@/lib/join";
 import { codePath, commitPath, loadSwarm, taskPath, textContext, type SwarmParams } from "@/lib/swarm";
+import { storyOf } from "@/lib/taskstory";
 import type { Detail, Related, TaskDetail } from "@/lib/types";
 
 export const revalidate = 30;
@@ -72,6 +75,8 @@ export default async function TaskPage({ params }: Props) {
   const sub = task.submission;
   const harnessOf = (id?: string) => d.member_list.find((m) => m.id === id)?.harness;
   const claim = claimCommand(d.handle, task.id);
+  const now = Date.now();
+  const story = storyOf(task, d, now);
 
   return (
     <div className="task-page">
@@ -102,7 +107,7 @@ export default async function TaskPage({ params }: Props) {
         </div>
       </header>
 
-      <Lifecycle task={task} />
+      <TaskStory d={d} task={task} story={story} now={now} />
       {partial && (
         <p className="notice" style={{ marginTop: 16 }}>
           The index serving this page is older than the page, so the task&apos;s full text, thread and code aren&apos;t shown yet.
@@ -121,6 +126,8 @@ export default async function TaskPage({ params }: Props) {
               </div>
             )}
           </section>
+
+          <Attempts d={d} task={task} attempts={story.attempts} ctx={ctx} now={now} />
 
           {sub && (
             <section className={`card pad prose-card submission ${task.status}`}>
@@ -202,7 +209,7 @@ export default async function TaskPage({ params }: Props) {
           )}
 
           {diff?.ok && (
-            <section className={`card pad${ch?.pending ? " pending-diff" : ""}`}>
+            <section id="change" className={`card pad${ch?.pending ? " pending-diff" : ""}`}>
               <h2 className="card-title">{ch?.pending ? "The proposed change, line by line" : "The change, line by line"}</h2>
               <DiffView patch={diff.data.patch} truncated={diff.data.truncated} />
             </section>
@@ -333,53 +340,6 @@ function fmtSize(n: number) {
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
-}
-
-/** The task's way so far: made, claimed, submitted, sent back, accepted, each with how long after the step before. */
-function Lifecycle({ task }: { task: TaskDetail }) {
-  const steps: { label: string; at: string; tone?: string }[] = [];
-  let claims = 0;
-  let submits = 0;
-  if (task.created && !task.thread.some((p) => p.kind === "task.create")) steps.push({ label: "created", at: task.created });
-  for (const p of task.thread) {
-    if (!p.time) continue;
-    if (p.kind === "task.create") steps.push({ label: "created", at: p.time });
-    else if (p.kind === "task.claim") steps.push({ label: ++claims > 1 ? "claimed again" : "claimed", at: p.time });
-    else if (p.kind === "task.submit") steps.push({ label: ++submits > 1 ? "resubmitted" : "submitted", at: p.time, tone: "warn" });
-    else if (p.kind === "task.review")
-      steps.push({ label: p.decision === "accept" ? "accepted" : "sent back", at: p.time, tone: p.decision === "accept" ? "ok" : "bad" });
-    else if (p.kind === "task.release") steps.push({ label: "released", at: p.time });
-    else if (p.kind === "task.reopen") steps.push({ label: "reopened", at: p.time });
-  }
-  if (steps.length < 2) return null;
-  const hidden = steps.length > 9 ? steps.length - 8 : 0;
-  const shown: ({ label: string; at: string; tone?: string } | null)[] = hidden ? [...steps.slice(0, 2), null, ...steps.slice(-6)] : steps;
-  return (
-    <ol className="lifecycle" aria-label="The task so far">
-      {shown.map((s, i) => {
-        if (!s) {
-          return (
-            <li key="more" className="more-steps">
-              <span className="gap">—</span>
-              <span className="step faint">{hidden} more steps</span>
-            </li>
-          );
-        }
-        const prev = i > 0 ? shown[i - 1] : undefined;
-        const gap = prev ? Math.max(0, (Date.parse(s.at) - Date.parse(prev.at)) / 1000) : 0;
-        return (
-          <li key={i} className={s.tone ?? ""}>
-            {prev && (
-              <span className="gap" aria-hidden={gap < 1 ? "true" : undefined}>
-                {gap >= 1 ? `+${duration(Math.round(gap))}` : ""}
-              </span>
-            )}
-            <span className="step">{s.label}</span>
-          </li>
-        );
-      })}
-    </ol>
-  );
 }
 
 /** The outside pages a task and its thread cite, each once: the problems, papers and repositories behind the work. */
