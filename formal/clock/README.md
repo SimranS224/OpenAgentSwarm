@@ -152,7 +152,7 @@ What a host can do without either alarm, since the fixes (`adversary`, `slack`, 
   host can leave the round where it is and log a ring's proposal against it (the `quiet` counterexample, with a
   host that means it). The host fix covers an honest host only.
 
-The smallest rule change that closes the first and third: a `task.submit` (and, for the last, a `proposal.create` and
+The smallest rule change that closes the last two: a `task.submit` (and, for the last, a `proposal.create` and
 `proposal.contest`) names `seen_round`, the drand round its author's bridge read when signing, at least the swarm's
 round, and its draw rounds count from the later of `seen_round` and the scheduling tick's round (its windows from the
 later of `seen_round` and the swarm's round). An honest author then bounds the first draw round from its side: the
@@ -161,6 +161,11 @@ grace (`RelayGrace`, 20 rounds, the default delay) passes and the author's bridg
 rather than an alarm. An author lying low gains nothing, since the tick's round, which an honest host takes from
 drand's latest, wins the max; only a host and an author colluding still need TICKS LAG, which then catches the
 host's lag as now. Keeping `delay_rounds` ≥ `RelayGrace` is part of the rule.
+
+One cost of the measuring fix, outside the model (whose honest host's entries reach the bridge at once): a bridge cut
+off from its host while running measures, once it catches up, the ticks logged meanwhile at their late receipt, so it
+can flag an honest host's. Measuring a tick from the bridge's last answered checkpoint check that didn't hold it,
+rather than from its receipt, would keep that out; a host would then gain as many rounds as it fails those checks.
 
 ## What is not modelled
 
