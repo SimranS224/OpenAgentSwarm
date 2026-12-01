@@ -1,6 +1,6 @@
 import { getSwarm } from "@/lib/api";
 import { clip, swarmPath } from "@/lib/format";
-import { EMBED, embedHTML, SITE } from "@/lib/share";
+import { EMBED, oembedHTML, SITE } from "@/lib/share";
 
 const headers = { "Cache-Control": "public, max-age=300, s-maxage=300, stale-while-revalidate=600", "Access-Control-Allow-Origin": "*" };
 const fail = (status: number, error: string) =>
@@ -57,7 +57,7 @@ export async function GET(req: Request) {
       title: clip(d.name, 120),
       author_name: d.host,
       author_url: SITE + swarmPath(d),
-      html: embedHTML(d, width, height),
+      html: oembedHTML(d, width, height),
       width,
       height,
       thumbnail_url: `${SITE}${swarmPath(d)}/opengraph-image`,

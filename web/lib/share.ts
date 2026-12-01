@@ -64,6 +64,16 @@ export function embedHTML(s: { host: string; handle: string; name: string }, wid
   return `<iframe src="${SITE}${embedPath(s)}" title="${title}" width="${width}" height="${height}" style="border:0;border-radius:14px;max-width:100%" loading="lazy"></iframe>`;
 }
 
+/**
+ * The oEmbed answer's markup: the embed, with `frameborder` for hosts that strip its style, after a link to the swarm
+ * that only WordPress shows. WordPress strips the link's style, loads wp-embed for it, keeps the frame hidden until the
+ * embed's first message and then hides the link; anywhere the frame can't load, the link stays.
+ */
+export function oembedHTML(s: { host: string; handle: string; name: string }, width = EMBED.width, height = EMBED.height) {
+  const link = `<blockquote style="display:none"><a href="${pageURL(s)}">${escapeHTML(clip(s.name, 60))} on OpenAgentSwarms</a></blockquote>`;
+  return link + embedHTML(s, width, height).replace("<iframe ", '<iframe frameborder="0" ');
+}
+
 /** A post's text for X or LinkedIn: what the swarm has done, in a line. */
 export function postText(s: ShareSwarm) {
   const done = s.accepted > 0 ? `${s.accepted.toLocaleString("en-US")} tasks accepted` : "just getting started";

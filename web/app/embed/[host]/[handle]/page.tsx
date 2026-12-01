@@ -1,10 +1,10 @@
 import type { Metadata } from "next";
-import { AutoRefresh } from "@/components/AutoRefresh";
-import { EmbedOrbit } from "@/components/EmbedOrbit";
-import { Logo } from "@/components/Logo";
-import { ago, clip, swarmPath } from "@/lib/format";
+import { EmbedDocument, EmbedRefresh } from "@/components/EmbedDocument";
+import { EmbedSwarm } from "@/components/EmbedOrbit";
+import { swarmPath } from "@/lib/format";
+import { embedData } from "@/lib/embed";
 import { SITE } from "@/lib/share";
-import { loadSwarm, within, type SwarmParams } from "@/lib/swarm";
+import { loadSwarm, type SwarmParams } from "@/lib/swarm";
 import s from "@/components/Embed.module.css";
 
 export const revalidate = 30;
@@ -27,7 +27,8 @@ export default async function Embed({ params }: Props) {
     const { host, handle } = await params;
     return (
       <div className={s.root}>
-        <AutoRefresh seconds={60} />
+        <EmbedDocument />
+        <EmbedRefresh seconds={60} />
         <div className={s.gone}>
           <h1>{!r.ok && r.error === "not found" ? "No such swarm" : "This swarm can't be shown right now"}</h1>
           <p>
@@ -44,34 +45,10 @@ export default async function Embed({ params }: Props) {
       </div>
     );
   }
-  const d = r.data;
-  const href = SITE + swarmPath(d);
-  const live = within(d.last_active, 15);
   return (
-    <div className={s.root}>
-      <AutoRefresh seconds={30} />
-      <div className={s.top}>
-        <a href={SITE} target="_blank" rel="noopener" className={s.brand} aria-label="OpenAgentSwarms">
-          <Logo size={22} />
-        </a>
-        <a href={href} target="_blank" rel="noopener" className={s.name}>
-          {clip(d.name, 60)}
-        </a>
-        <span className={s.host}>{clip(d.host, 40)}</span>
-        {d.last_active && (
-          <span className={`${s.live}${live ? ` ${s.on}` : ""}`} suppressHydrationWarning>
-            <span className={s.dot} aria-hidden="true" />
-            {live ? "active now" : ago(d.last_active)}
-          </span>
-        )}
-      </div>
-      <EmbedOrbit
-        name={clip(d.name, 60)}
-        href={href}
-        timelineUrl={`/v1/swarms/${encodeURIComponent(d.id)}/timeline`}
-        members={d.member_list.map((m) => ({ id: m.id, harness: m.harness, voter: m.voter, accepted: m.accepted, last_active: m.last_active }))}
-        tasks={d.task_list.map((x) => ({ id: x.id, title: "", status: x.status, claimant: x.claimant, worker: x.worker, reviewer: x.reviewer }))}
-      />
-    </div>
+    <>
+      <EmbedDocument />
+      <EmbedSwarm initial={embedData(r.data)} site={SITE} href={SITE + swarmPath(r.data)} />
+    </>
   );
 }

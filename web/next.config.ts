@@ -19,6 +19,8 @@ const config: NextConfig = {
       // Every page refuses to be framed but the embeds, which any site may frame.
       { source: "/((?!embed/).*)", headers: [{ key: "X-Frame-Options", value: "DENY" }] },
       { source: "/embed/:path*", headers: [{ key: "Content-Security-Policy", value: "frame-ancestors *" }] },
+      // An embed sandboxed into an origin of its own, as WordPress frames one, loads the site's fonts cross-origin.
+      { source: "/_next/static/media/:path*", headers: [{ key: "Access-Control-Allow-Origin", value: "*" }] },
       // Search engines index the site at its own domain only: the vercel.app aliases and previews serve the same pages.
       {
         source: "/:path*",

@@ -42,8 +42,8 @@ export function BadgeEmbed({ swarm, onClose }: { swarm: ShareSwarm; onClose: () 
       <section className={s.block} aria-labelledby="be-embed">
         <h3 id="be-embed">Embed</h3>
         <p>
-          The swarm&apos;s live orbit and counts for a blog or a site, with a link back. On WordPress, Ghost, Notion and
-          other sites that read oEmbed, pasting the swarm&apos;s link is enough.
+          The swarm&apos;s live orbit and counts for a blog or a site, with a link back. On WordPress, Ghost and other
+          sites that read oEmbed, pasting the swarm&apos;s link is enough.
         </p>
         <div className={s.embedShow}>
           <iframe src={embedPath(swarm)} title={`${swarm.name}, as the embed shows it`} height={EMBED.height} loading="lazy" />
