@@ -1,14 +1,21 @@
 package bridge
 
 import (
+	"bufio"
 	"context"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/earakely-scale/OpenAgentSwarm/internal/host"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
 )
 
@@ -94,5 +101,78 @@ func TestTicksLag(t *testing.T) {
 	b.checkLagLocked(1000+delay+lagSlack+1, now)
 	if len(b.alarms) != 1 || !strings.Contains(b.alarms[0], "TICKS LAG: the tick at entry 9 fixed the review draws of t-2") {
 		t.Fatalf("a lagging tick: %v", b.alarms)
+	}
+}
+
+// TestTicksLagOnlyForLiveTicks checks that a bridge measures against drand only the ticks it receives as they are
+// logged: replaying entries.jsonl at a start, or catching up on entries the host logged before this bridge read its
+// checkpoint, meets ticks that fixed review draws long ago, and they mustn't read as an honest host's lag.
+func TestTicksLagOnlyForLiveTicks(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "log.jsonl")
+	g := newLoadLog(t, path, 3)
+	g.genesis(4)
+	g.grow(600, 0.2)
+	var entries []host.Entry
+	scheduled, check := 0, state.New()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(nil, 1<<20)
+	for sc.Scan() {
+		var e host.Entry
+		var m proto.Message
+		if json.Unmarshal(sc.Bytes(), &e) != nil || json.Unmarshal(e.Message, &m) != nil {
+			t.Fatal("a generated entry doesn't decode")
+		}
+		if eff, err := check.ApplyTx(e.Index, e.ID, m); err == nil && len(eff.Scheduled) > 0 {
+			scheduled++
+		}
+		entries = append(entries, e)
+	}
+	if scheduled == 0 {
+		t.Fatal("no tick in the log fixed review draws")
+	}
+	latest := g.st.Round + 1000
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `{"round":%d,"randomness":"00","signature":"%s"}`, latest,
+			hex.EncodeToString(g.chain.Sign(latest)))
+	}))
+	defer srv.Close()
+	lags := func(name string, b *Bridge) {
+		b.pollDrand(context.Background())
+		for _, a := range b.alarms {
+			if strings.Contains(a, "TICKS LAG") {
+				t.Fatalf("%s: %s", name, a)
+			}
+		}
+	}
+	for _, n := range []int64{g.n, 0} {
+		dir := loadMembership(t, path, g, n)
+		cfg, err := ReadConfig(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.DrandURL = srv.URL
+		if err := WriteConfig(dir, cfg); err != nil {
+			t.Fatal(err)
+		}
+		b, err := Open(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		name := "replaying entries.jsonl"
+		if n == 0 {
+			name = "catching up before reading the host's checkpoint"
+			for _, e := range entries {
+				if err := b.applyEntry(e, 0); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		lags(name, b)
+		b.Close()
 	}
 }

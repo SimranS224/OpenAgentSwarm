@@ -778,7 +778,10 @@ func (b *Bridge) applyEntry(e host.Entry, line int64) error {
 		}
 		if eff.Kind == "clock.tick" {
 			b.tickRounds = append(b.tickRounds, tickAt{e.Index, b.st.Round})
-			if len(eff.Scheduled) > 0 && b.cfg.DrandURL != "" && e.Index+1 >= b.hostSize {
+			// Only a tick fetched as the host's newest is measured, and only once a checkpoint said which that is: a
+			// replay or a catch-up meets ticks logged long before this bridge received them.
+			if len(eff.Scheduled) > 0 && b.cfg.DrandURL != "" && line == 0 && b.hostSize > 0 &&
+				e.Index+1 >= b.hostSize {
 				b.lagChecks = append(b.lagChecks, lagCheck{index: e.Index, round: b.st.Round, at: time.Now(),
 					tasks: eff.Scheduled})
 			}
