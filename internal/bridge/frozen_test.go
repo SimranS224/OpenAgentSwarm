@@ -98,12 +98,12 @@ func TestTicksLag(t *testing.T) {
 	delay, _, _ := st.ReviewPolicy()
 	now := time.Now()
 	b.lagChecks = []lagCheck{{index: 7, round: 1000, at: now.Add(-30 * time.Second), tasks: []string{"t-1"}}}
-	b.checkLagLocked(1000+10+delay+lagSlack, now) // 10 rounds of that is the 30 s since: drand was at 1000+delay+slack
+	b.checkLagLocked(1000+10+delay-1, now) // 10 rounds of that is the 30 s since: drand was at 1000+delay-1
 	if len(b.alarms) != 0 || len(b.lagChecks) != 0 {
-		t.Fatalf("a tick within the delay and slack: alarms %v, checks %d", b.alarms, len(b.lagChecks))
+		t.Fatalf("a tick within the delay: alarms %v, checks %d", b.alarms, len(b.lagChecks))
 	}
 	b.lagChecks = []lagCheck{{index: 9, round: 1000, at: now, tasks: []string{"t-2"}}}
-	b.checkLagLocked(1000+delay+lagSlack+1, now)
+	b.checkLagLocked(1000+delay, now)
 	if len(b.alarms) != 1 || !strings.Contains(b.alarms[0], "TICKS LAG: the tick at entry 9 fixed the review draws of t-2") {
 		t.Fatalf("a lagging tick: %v", b.alarms)
 	}

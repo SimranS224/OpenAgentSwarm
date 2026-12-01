@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/earakely-scale/OpenAgentSwarm/internal/host"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
@@ -126,5 +127,25 @@ func TestTicksLagSeesATickTheHostFollowedAtOnce(t *testing.T) {
 	if !lag {
 		t.Fatalf("the tick at entry %d fixed draws from round %d with drand at %d, and the host logged entry %d "+
 			"after it before the bridge looked: alarms %v", at, tick.Round, latest, at+1, b.alarms)
+	}
+}
+
+// TestTicksLagFromTheDelay checks that a tick which fixed review draws while drand was already at its first draw
+// round raises TICKS LAG, however little past the delay drand was: the host could see that round's randomness when it
+// fixed the round. One within the delay doesn't.
+func TestTicksLagFromTheDelay(t *testing.T) {
+	st := state.New()
+	st.Rules = 4
+	delay, _, _ := st.ReviewPolicy()
+	now := time.Now()
+	for lag := delay - 1; lag <= delay+10; lag++ {
+		b := &Bridge{st: st, cfg: Config{Agent: "alice"}}
+		b.lagChecks = []lagCheck{{index: 7, round: 1000, at: now, tasks: []string{"t-1"}}}
+		b.checkLagLocked(1000+lag, now)
+		raised := len(b.alarms) == 1 && strings.Contains(b.alarms[0], "TICKS LAG")
+		if raised != (lag >= delay) {
+			t.Fatalf("drand %d rounds past a tick whose first draw is %d rounds after it: alarms %v", lag, delay,
+				b.alarms)
+		}
 	}
 }

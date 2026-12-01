@@ -119,18 +119,15 @@ type lagCheck struct {
 	tasks []string
 }
 
-// lagSlack is how many rounds a tick that fixes draws may trail drand's latest, as this bridge measures it, before it
-// counts: the host's own fetch, logging and this bridge's receipt take a few seconds.
-const lagSlack = 10
-
-// checkLagLocked raises TICKS LAG for each pending check whose tick trailed drand by more than the review delay:
-// the host knew the randomness of the draw rounds it fixed, so it could have chosen whom they draw. latest was drand's
-// round at now. Call with b.mu held.
+// checkLagLocked raises TICKS LAG for each pending check whose tick trailed drand by the review delay or more: the host
+// knew the randomness of the first draw round it fixed, so it could have chosen whom it draws. drand is measured at
+// the tick's receipt, which only overstates the lag, so an honest host's tick at drand's latest round stays within the
+// delay unless it takes a delay's time to arrive. latest was drand's round at now. Call with b.mu held.
 func (b *Bridge) checkLagLocked(latest uint64, now time.Time) {
 	delay, _, _ := b.st.ReviewPolicy()
 	for _, c := range b.lagChecks {
 		then := latest - min(latest, uint64(now.Sub(c.at)/(proto.DrandPeriod*time.Second)))
-		if then > c.round+delay+lagSlack {
+		if then >= c.round+delay {
 			b.alarm(fmt.Sprintf("TICKS LAG: the tick at entry %d fixed the review draws of %s from round %d, while "+
 				"drand was at round %d or later: the host could already see the draws' randomness", c.index,
 				strings.Join(c.tasks, ", "), c.round, then))
