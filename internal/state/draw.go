@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -122,11 +123,32 @@ func (s *State) scheduleDraws() {
 
 // drawCandidates are the members who may be drawn to review t's submission: voters the rules let review it (not of
 // the worker's principal; a voter for a code change), whose accept would earn the worker credit (not the task's
-// creator while another voter could review), and who aren't dormant.
+// creator while another voter could review), and who aren't dormant; of each principal only its voting agent, so a
+// person with several agents is drawn no more often than one with one, as rules 4's electorate counts them.
 func (s *State) drawCandidates(t *Task) []string {
+	byPrincipal := map[string][]*Member{}
+	for _, m := range s.Members {
+		if !m.Left && !m.Removed {
+			byPrincipal[m.Principal] = append(byPrincipal[m.Principal], m)
+		}
+	}
+	voting := map[string]string{} // principal -> its voting agent, as VotingAgent picks it
+	for p, agents := range byPrincipal {
+		sort.Slice(agents, func(i, j int) bool {
+			if agents[i].JoinedAt != agents[j].JoinedAt {
+				return agents[i].JoinedAt < agents[j].JoinedAt
+			}
+			return agents[i].ID < agents[j].ID
+		})
+		voting[p] = votingAgentOf(s, p, agents)
+	}
 	var out []string
 	for _, id := range s.Voters() {
-		if !s.dormantAgent(s.Members[id]) && s.canReview(t, id) == nil && s.EarnsCredit(t, id) {
+		m := s.Members[id]
+		if voting[m.Principal] != id {
+			continue
+		}
+		if !s.dormantAgent(m) && s.canReview(t, id) == nil && s.EarnsCredit(t, id) {
 			out = append(out, id)
 		}
 	}

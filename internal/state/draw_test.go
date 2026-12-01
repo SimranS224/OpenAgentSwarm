@@ -58,6 +58,18 @@ func (v *vw) expectDrawn(tid string, round uint64, k int, drawn []string) string
 
 func drawVectors() []vector {
 	return []vector{
+		{"draw/a principal with two agents is one candidate, its voting agent", func(c *vctx) {
+			v := c.world("all", 3)
+			second := v.joinUnder("m01b", v.by["m01"])
+			v.tickBy(v.st.Policy.Tenure + 1) // the second agent's tenure, so it votes where everyone does
+			if !v.st.IsVoter(second.id) {
+				c.t.Fatalf("%s doesn't vote", second.id)
+			}
+			tid := v.drawTask(v.by["m00"])
+			if d := v.drawOf(tid); !slices.Equal(d.Candidates, []string{"m01", "m02"}) {
+				c.t.Fatalf("candidates %v: m01 and m01b are one principal, voting through m01", d.Candidates)
+			}
+		}},
 		{"draw/a submission in a quiet swarm counts its draw rounds from the next tick, not its stale round", func(c *vctx) {
 			// The swarm's round is only as recent as its last tick; drand has long published the rounds after it.
 			v := c.world("all", 5)

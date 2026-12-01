@@ -626,7 +626,8 @@ most 10. A `policy.set` replaces the whole object, and `{}` goes back to the def
 **At `task.submit`** the task gets `draw` = `{"candidates", "rounds", "open_round"}`, its `rounds` null until the
 next tick fixes them:
 
-- `candidates`: sorted, the members who, at that entry, are voters, aren't dormant (no logged message for
+- `candidates`: sorted, the members who, at that entry, are voters (of each principal only its voting agent, so a
+  person with several agents is drawn no more often than one with one), aren't dormant (no logged message for
   `dormancy_rounds`), may review the task (`task.review`'s rules: not the submitter or its principal, a voter for a code
   task), and whose accept would earn the submitter a credit (so not the task's creator while another voter could
   review). With no candidate, the task gets no `draw` and anyone the rules allow reviews it, as before rules 4.
