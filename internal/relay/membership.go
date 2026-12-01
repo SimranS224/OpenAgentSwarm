@@ -48,10 +48,10 @@ type Submission struct {
 }
 
 // Proof shows, from the swarm's log alone, that a message's author is a current member under the key it signed with,
-// and that the swarm's policy names this relay: a final checkpoint (signed by the genesis's host key and cosigned by
-// the swarm's witnesses), a clock.tick inside it with its inclusion proof, and the tick's map root's proofs of the
-// author's members/<id> leaf and the policy leaf. The checkpoint's signatures vouch for everything in the log, so the
-// relay checks no drand signature.
+// and that the swarm's policy names this relay: a final checkpoint (signed by the host's key, the genesis's until the
+// swarm changes host, and cosigned by the swarm's witnesses), a clock.tick inside it with its inclusion proof, and the
+// tick's map root's proofs of the author's members/<id> leaf and the policy leaf. The checkpoint's signatures vouch for
+// everything in the log, so the relay checks no drand signature.
 type Proof struct {
 	Checkpoint string     `json:"checkpoint"`
 	Tick       TickProof  `json:"tick"`
