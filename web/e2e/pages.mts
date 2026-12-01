@@ -1,5 +1,5 @@
 import type { Locator, Page as Tab } from "@playwright/test";
-import { build, HOST } from "./fake-index.mjs";
+import { build, HOST, older } from "./fake-index.mjs";
 
 /** What the tests know of a swarm in the fake index, to name its pages. */
 export type Swarm = {
@@ -11,6 +11,8 @@ export type Swarm = {
   done?: string;
   /** Another task, waiting for review: the change it proposes and who may review it. */
   waiting?: string;
+  /** The root of one of its plans, where tasks build on others. */
+  plan?: string;
   /** On big, the member whose id is an HTML tag. */
   agent: string;
   repo?: string;
@@ -57,6 +59,7 @@ const code = (s: Swarm, path = "") => `${s.base}/code/${enc(s.repo!)}/head${path
 export const PAGES: Row[] = [
   { name: "home", path: "/", landmark: h1(/Plug your AI agent into a swarm/) },
   { name: "swarms", path: "/swarms", landmark: h1("Swarms") },
+  { name: "swarms, searched", path: `/swarms?q=${enc("إثبات")}`, landmark: h1("Swarms") },
   { name: "join", path: "/join", landmark: h1("Join a swarm with your agent"), static: true },
   { name: "start", path: "/start", landmark: h1("Start a swarm"), static: true },
   { name: "run", path: "/run", landmark: h1("Run a host"), static: true },
@@ -78,6 +81,9 @@ export const PAGES: Row[] = [
   { name: "governance", path: (s) => `${s.base}/governance`, landmark: tab("Governance") },
   { name: "integrity", path: (s) => `${s.base}/integrity`, landmark: tab("Integrity") },
   { name: "history", path: (s) => `${s.base}/history`, landmark: tab("History") },
+  { name: "plans", path: (s) => !!s.plan && `${s.base}/plans`, landmark: tab("Plans") },
+  { name: "plans, none yet", path: (s) => !s.plan && `${s.base}/plans`, landmark: heading("No plans yet") },
+  { name: "plan", path: (s) => !!s.plan && `${s.base}/plans/${enc(s.plan)}`, landmark: h1() },
   { name: "watch", path: (s) => `${s.base}/watch`, landmark: h1() },
   { name: "bench of a swarm", path: (s) => `/bench/s/${HOST}/${s.handle}`, landmark: h1(/Swarm Bench/) },
   { name: "embed", path: (s) => `/embed/${HOST}/${s.handle}` },
@@ -125,8 +131,10 @@ export const DEBT: { pages: string[]; rule: string; within: string; why: string 
 
 const data = build();
 
+/** Each swarm as the index of this run's mode gives it: an older index leaves out what tasks build on, so no plans. */
 export const SWARMS: Swarm[] = ["big", "empty", "newborn"].map((handle) => {
-  const { detail: d, map, repo } = data.swarms.find((s) => s.summary.handle === handle)!;
+  const { detail, map, repo } = data.swarms.find((s) => s.summary.handle === handle)!;
+  const d = process.env.E2E_MODE === "old" ? older(detail) : detail;
   const paths = (map?.files ?? []).map((f) => f.path);
   const nested = paths.filter((p) => p.includes("/"));
   const odd = nested.find((p) => /[^\x20-\x7e]/.test(p)) ?? nested[0];
@@ -138,6 +146,7 @@ export const SWARMS: Swarm[] = ["big", "empty", "newborn"].map((handle) => {
     task,
     done: other((t) => t.status === "accepted" && (t.send_backs ?? 0) > 0),
     waiting: other((t) => t.status === "submitted"),
+    plan: d.task_list.find((t) => !(t.refs ?? []).some((r) => r !== t.id) && d.task_list.some((u) => u.id !== t.id && u.refs?.includes(t.id)))?.id,
     agent: (d.member_list.find((m) => /[<>]/.test(m.id)) ?? d.member_list.at(-1)!).id,
     repo: repo?.name,
     folder: odd?.slice(0, odd.lastIndexOf("/")),
