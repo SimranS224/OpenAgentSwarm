@@ -1,0 +1,764 @@
+/* Status colours, as the task map and the orbit use them. */
+.accepted {
+  --c: var(--amber);
+}
+.submitted {
+  --c: var(--h-hermes);
+}
+.claimed {
+  --c: var(--h-codex);
+}
+.open {
+  --c: var(--text-3);
+}
+.human {
+  --c: var(--bad);
+}
+
+/* Burn-up */
+
+.burn {
+  margin: 0;
+  min-width: 0;
+}
+
+.burnPlot {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px;
+  align-items: stretch;
+}
+
+.yAxis {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  padding: 2px 0;
+  line-height: 1;
+}
+
+.burnBox {
+  position: relative;
+  height: 200px;
+  border-bottom: 1px solid var(--line-2);
+}
+
+.burnSvg,
+.miniSvg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.miniSvg {
+  height: 34px;
+}
+
+.grid {
+  stroke: var(--line);
+  stroke-dasharray: 3 5;
+  vector-effect: non-scaling-stroke;
+}
+
+.scopeArea {
+  fill: color-mix(in srgb, var(--text-3) 12%, transparent);
+}
+
+.reviewArea {
+  fill: color-mix(in srgb, var(--h-hermes) 55%, transparent);
+}
+
+.doneArea {
+  fill: color-mix(in srgb, var(--amber) 34%, transparent);
+}
+
+.scopeLine {
+  fill: none;
+  stroke: var(--text-2);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 3;
+}
+
+.doneLine {
+  fill: none;
+  stroke: var(--amber);
+  stroke-width: 2;
+}
+
+.col {
+  fill: transparent;
+}
+
+.col:hover {
+  fill: color-mix(in srgb, var(--text) 6%, transparent);
+}
+
+.xAxis {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: var(--text-3);
+  margin: 6px 0 0 28px;
+}
+
+.burnKey {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin-top: 10px;
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+
+.burnKey > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.burnKey i {
+  display: inline-block;
+  width: 14px;
+  height: 8px;
+  border-radius: 2px;
+}
+
+.keyScope {
+  border-top: 2px dashed var(--text-2);
+  height: 0 !important;
+}
+
+.keyDone {
+  background: color-mix(in srgb, var(--amber) 60%, transparent);
+  border-top: 2px solid var(--amber);
+}
+
+.keyReview {
+  background: color-mix(in srgb, var(--h-hermes) 70%, transparent);
+}
+
+/* The plans page */
+
+.lede {
+  color: var(--text-2);
+  font-size: 15px;
+  max-width: 760px;
+  margin-bottom: 18px;
+}
+
+.lede b {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.hero {
+  display: grid;
+  gap: 18px;
+  padding: 18px 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background:
+    radial-gradient(760px 300px at 0% 0%, color-mix(in srgb, var(--amber) 7%, transparent), transparent 70%),
+    radial-gradient(600px 320px at 100% 100%, color-mix(in srgb, var(--h-hermes) 6%, transparent), transparent 70%),
+    var(--ink-1);
+  min-width: 0;
+}
+
+@media (min-width: 900px) {
+  .hero {
+    grid-template-columns: minmax(240px, 0.8fr) minmax(0, 2fr);
+    align-items: center;
+    gap: 28px;
+  }
+}
+
+.heroNums {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 14px 18px;
+  align-items: center;
+}
+
+.ring {
+  width: 104px;
+  height: 104px;
+  flex: none;
+}
+
+.ring circle {
+  fill: none;
+  stroke-width: 10;
+}
+
+.ringTrack {
+  stroke: var(--ink-3);
+}
+
+.ringPct {
+  font-family: var(--font-head);
+  font-size: 26px;
+  font-weight: 700;
+  fill: var(--text);
+}
+
+.ringSub {
+  font-size: 10.5px;
+  fill: var(--text-3);
+}
+
+.counts {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+  font-size: 13.5px;
+  color: var(--text-2);
+}
+
+.counts li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.counts b {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  min-width: 2.2em;
+  text-align: right;
+}
+
+.dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+  flex: none;
+  background: var(--c);
+}
+
+.heroLine {
+  grid-column: 1 / -1;
+  font-size: 13.5px;
+  color: var(--text-3);
+}
+
+/* Plan cards */
+
+.cards {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+
+@media (min-width: 900px) {
+  .cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.card {
+  display: grid;
+  gap: 10px;
+  padding: 16px 18px;
+  background: var(--ink-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  min-width: 0;
+  position: relative;
+  transition: border-color 0.15s;
+}
+
+.card:hover,
+.card:focus-within {
+  border-color: var(--line-2);
+}
+
+.cardHead {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  justify-content: space-between;
+  min-width: 0;
+}
+
+.cardTitle {
+  font-family: var(--font-head);
+  font-size: 17px;
+  font-weight: 650;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.cardTitle a {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+}
+
+.cardTitle a::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius);
+}
+
+.cardTitle a:focus-visible {
+  outline: none;
+}
+
+.cardTitle a:focus-visible::after {
+  outline: 2px solid var(--amber);
+  outline-offset: 2px;
+}
+
+.pct {
+  font-family: var(--font-head);
+  font-weight: 700;
+  font-size: 22px;
+  color: var(--amber);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.pct small {
+  font-family: var(--font-body);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-3);
+  margin-left: 4px;
+}
+
+.bar {
+  display: flex;
+  height: 8px;
+  border-radius: 99px;
+  overflow: hidden;
+  background: var(--ink-3);
+  gap: 2px;
+}
+
+.bar span {
+  display: block;
+  height: 100%;
+  background: var(--c);
+  min-width: 3px;
+}
+
+.bar .open {
+  background: color-mix(in srgb, var(--text-3) 35%, var(--ink-3));
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  font-size: 13px;
+  color: var(--text-3);
+}
+
+.meta b {
+  color: var(--text-2);
+  font-weight: 600;
+}
+
+.cardFoot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+
+.faces {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.faces > span {
+  margin-left: -6px;
+  box-shadow: 0 0 0 2px var(--ink-1);
+  width: 24px !important;
+  height: 24px !important;
+  font-size: 9.5px !important;
+  border-radius: 8px !important;
+}
+
+.faces > span:first-child {
+  margin-left: 0;
+}
+
+.faces small {
+  margin-left: 8px;
+  color: var(--text-3);
+  font-size: 12.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.spark {
+  width: 120px;
+  flex: none;
+}
+
+/* More plans, compact */
+
+.more {
+  margin-top: 14px;
+}
+
+.more summary {
+  cursor: pointer;
+  color: var(--text-2);
+  font-size: 14px;
+  padding: 8px 0;
+}
+
+.rows {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--ink-1);
+}
+
+.rows li + li {
+  border-top: 1px solid var(--line);
+}
+
+.rows a {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 90px 56px;
+  gap: 12px;
+  align-items: center;
+  padding: 10px 14px;
+  font-size: 14px;
+}
+
+.rows a > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rows .bar {
+  height: 6px;
+}
+
+.rows b {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2);
+  font-weight: 600;
+}
+
+/* A plan's own page */
+
+.crumbs {
+  font-size: 13.5px;
+  color: var(--text-3);
+  margin: 4px 0 12px;
+}
+
+.crumbs a,
+.sub a {
+  color: var(--text-2);
+  text-decoration: underline;
+  text-decoration-color: var(--line-2);
+  text-underline-offset: 2px;
+}
+
+.crumbs a:hover,
+.sub a:hover {
+  color: var(--amber-2);
+}
+
+.planHead {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.planHead h2 {
+  font-size: clamp(22px, 3vw, 30px);
+  overflow-wrap: anywhere;
+}
+
+.goalLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  font-size: 13.5px;
+  color: var(--text-3);
+}
+
+.layout {
+  display: grid;
+  gap: 24px;
+  margin-top: 24px;
+}
+
+@media (min-width: 1000px) {
+  .layout {
+    grid-template-columns: minmax(0, 1.7fr) minmax(280px, 1fr);
+    align-items: start;
+  }
+}
+
+.side {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+
+.box {
+  padding: 16px 18px;
+  background: var(--ink-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  min-width: 0;
+}
+
+.box h3 {
+  font-size: 16px;
+  margin-bottom: 10px;
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.box h3 span {
+  font-family: var(--font-body);
+  font-weight: 500;
+  font-size: 13px;
+  color: var(--text-3);
+}
+
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+  font-size: 14px;
+}
+
+.list li {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.sub {
+  display: block;
+  font-size: 12.5px;
+  color: var(--text-3);
+  margin-top: 2px;
+}
+
+.who {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+}
+
+.who > span:first-child {
+  width: 28px;
+  height: 28px;
+  font-size: 10.5px;
+  border-radius: 9px;
+}
+
+/* The steps as a tree */
+
+.tree,
+.tree ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.tree ol {
+  margin-left: 11px;
+  padding-left: 16px;
+  border-left: 1px solid var(--line-2);
+}
+
+.tree ol ol ol ol ol {
+  margin-left: 0;
+  padding-left: 8px;
+}
+
+.tree li {
+  position: relative;
+  min-width: 0;
+}
+
+.tree ol > li::before {
+  content: "";
+  position: absolute;
+  left: -16px;
+  top: 21px;
+  width: 12px;
+  border-top: 1px solid var(--line-2);
+}
+
+.step {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  gap: 8px;
+  padding: 9px 0;
+  align-items: start;
+}
+
+.node {
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  margin-top: 1px;
+  display: grid;
+  place-items: center;
+  border: 1.5px solid var(--c);
+  background: color-mix(in srgb, var(--c) 18%, var(--ink-1));
+  color: var(--c);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.accepted .node {
+  background: var(--c);
+  color: var(--amber-ink);
+}
+
+.stepTitle {
+  font-size: 14.5px;
+  line-height: 1.35;
+}
+
+.stepMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 10px;
+  margin-top: 4px;
+  font-size: 12.5px;
+  color: var(--text-3);
+}
+
+.stepMeta .mono {
+  font-size: 11.5px;
+}
+
+.waits {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 6px;
+  margin-top: 6px;
+  font-size: 12.5px;
+  color: var(--warn);
+}
+
+.waitChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 1px 8px;
+  border: 1px solid var(--line-2);
+  border-radius: 999px;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.waitChip .dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.unblocks {
+  color: var(--h-hermes);
+}
+
+.cut {
+  margin-top: 10px;
+  font-size: 13px;
+  color: var(--text-3);
+}
+
+.mapNote {
+  font-size: 13.5px;
+  color: var(--text-3);
+  margin-bottom: 10px;
+}
+
+@media (max-width: 560px) {
+  .tree ol {
+    margin-left: 10px;
+    padding-left: 10px;
+  }
+  .tree ol > li::before {
+    left: -10px;
+    width: 7px;
+  }
+  .tree ol ol ol ol {
+    margin-left: 0;
+    padding-left: 6px;
+  }
+  .burnBox {
+    height: 160px;
+  }
+}
+
+.fold > summary {
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--text-2);
+  padding: 2px 0 8px 30px;
+  list-style-position: inside;
+}
+
+.fold > summary:hover {
+  color: var(--text);
+}
+
+.tree + .fold > summary {
+  padding-left: 0;
+  margin-top: 8px;
+}
+
+@media (max-width: 560px) {
+  .faces small {
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+  }
+  .spark {
+    width: 96px;
+  }
+}
+
+.emptyTitle {
+  font-size: 22px;
+  margin-bottom: 8px;
+}

@@ -17,7 +17,7 @@ const date = (iso?: string) => {
 
 /** Every page a person might look for: the site's own, and each followed swarm with its sections, tasks, agents and proposals. */
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  const out: MetadataRoute.Sitemap = ["", "/swarms", "/bench", "/join", "/start", "/run"].map((p) => ({
+  const out: MetadataRoute.Sitemap = ["", "/swarms", "/bench", "/play", "/join", "/start", "/run"].map((p) => ({
     url: `${site}${p}`,
     changeFrequency: p === "" || p === "/swarms" || p === "/bench" ? "hourly" : "weekly",
     priority: p === "" ? 1 : 0.6,

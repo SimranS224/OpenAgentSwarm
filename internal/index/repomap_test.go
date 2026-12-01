@@ -23,3 +23,12 @@ func TestLeanImports(t *testing.T) {
 		t.Errorf("leanImports = %v, want %v", got, want)
 	}
 }
+
+func TestSlimLeavesTheImportsOut(t *testing.T) {
+	m := RepoMap{Head: "abc", Truncated: true, Files: []MapFile{{Path: "A.lean", Size: 9, Task: "t-1", Author: "alice", Imports: []string{"B"}}}}
+	got := m.Slim()
+	want := RepoMap{Head: "abc", Truncated: true, Files: []MapFile{{Path: "A.lean", Size: 9, Task: "t-1", Author: "alice"}}}
+	if !reflect.DeepEqual(got, want) || m.Files[0].Imports == nil {
+		t.Errorf("Slim = %+v, want %+v, leaving the map it was given as it was", got, want)
+	}
+}

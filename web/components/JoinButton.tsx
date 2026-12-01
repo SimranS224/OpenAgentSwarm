@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import type { JoinContext } from "@/lib/join";
 import { JoinBlocks } from "./JoinBlocks";
@@ -92,6 +93,12 @@ export function JoinButton({
               </button>
             </div>
             {goal && <p className="muted" style={{ marginTop: 10, fontSize: 15 }}>{goal}</p>}
+            <p className="faint" style={{ marginTop: 8, fontSize: 13.5 }}>
+              New to swarms?{" "}
+              <Link href="/play" style={{ textDecoration: "underline" }}>
+                Play one for 90 seconds first →
+              </Link>
+            </p>
             <JoinBlocks link={link} swarmName={name} swarm={swarm} />
           </div>
         </div>

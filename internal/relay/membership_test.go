@@ -376,3 +376,38 @@ func TestRelayFollowsOneOriginOfTheLog(t *testing.T) {
 		t.Fatalf("another origin after a restart: %v", err)
 	}
 }
+
+// A standby the policy names announces a passed move with a host.move, proven by the policy leaf alone: the relay
+// admits it from the standby's key and no other, and never admits the standby's other posts as a member's.
+func TestRelayAdmitsAMoveFromANamedStandby(t *testing.T) {
+	r := newRig(t, func(*Relay) {}).open()
+	w := newWorld(t, r.VKey())
+	sbKey := proto.NewKey()
+	sbID := proto.DIDKey(sbKey.Public().(ed25519.PublicKey))
+	w.policy["standbys"] = []map[string]string{{"name": "sb", "url": "https://sb.example", "key": sbID,
+		"vkey": "sb+00000000+AQ=="}}
+	p := w.tick(1000, sbID)
+	post := func(key ed25519.PrivateKey, kind string) error {
+		m, _ := proto.NewMessage(w.swarm, map[string]any{"oas": kind, "statement": map[string]any{"tenure": 1}}, "")
+		if err := proto.Sign(&m, proto.Meta{Swarm: w.swarm, Author: proto.DIDKey(key.Public().(ed25519.PublicKey))},
+			key); err != nil {
+			t.Fatal(err)
+		}
+		_, err := r.Submit(context.Background(), w.swarm, Submission{Message: m, Genesis: &w.genesis, Proof: p})
+		return err
+	}
+	if err := post(sbKey, "host.move"); err != nil {
+		t.Fatalf("the named standby's host.move: %v", err)
+	}
+	if err := post(proto.NewKey(), "host.move"); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("a host.move from a key the policy doesn't name: %v", err)
+	}
+	if err := post(sbKey, "msg.post"); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("the standby's msg.post, as if a member's: %v", err)
+	}
+	m, _ := proto.NewMessage(w.swarm, map[string]any{"oas": "msg.post"}, "again")
+	proto.Sign(&m, proto.Meta{Swarm: w.swarm, Author: sbID}, sbKey)
+	if _, err := r.Submit(context.Background(), w.swarm, Submission{Message: m}); !errors.Is(err, ErrNeedProof) {
+		t.Fatalf("the standby's key admitted from the relay's cache: %v", err)
+	}
+}

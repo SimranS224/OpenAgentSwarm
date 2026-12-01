@@ -335,7 +335,11 @@ func (r *Relay) Submit(ctx context.Context, swarm string, sub Submission) (Entry
 	if err != nil {
 		return Entry{}, err
 	}
-	v, err := r.check(t, cached, swarm, meta, sub.Proof)
+	kind := ""
+	if a, ok := m.Action(); ok {
+		kind = a.Kind
+	}
+	v, err := r.check(t, cached, swarm, meta, kind, sub.Proof)
 	if err != nil {
 		return Entry{}, err
 	}

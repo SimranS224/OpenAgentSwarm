@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -334,7 +335,7 @@ func (s *Standby) keep(ctx context.Context, c *copyOf) {
 			s.mu.Unlock()
 		}
 		if !c.promoted {
-			if err := s.promote(c); err != nil {
+			if err := s.promote(ctx, c); err != nil {
 				s.log.Printf("taking over %s: %v", c.b.Config().SwarmID, err)
 			}
 		}
@@ -410,22 +411,22 @@ func (s *Standby) step(ctx context.Context, c *copyOf) {
 	s.mu.Unlock()
 }
 
-// promote takes a swarm over once an exit certificate names this standby, or a passed move does and its cosigned copy
-// holds the whole frozen log, and hands its host the copy's files. A takeover stopped after the import finishes from
-// the disk alone: the host's log holds the certificate by then, and the copy's bridge, which may have followed this
-// standby's own host since, no longer does.
-func (s *Standby) promote(c *copyOf) error {
+// promote takes a swarm over once an exit certificate names this standby, or a passed move does, its cosigned copy
+// holds the whole frozen log and the relay's first notice of the next tenure is its own (ClaimMove), and hands its host
+// the copy's files. A takeover stopped after the import finishes from the disk alone: the host's log holds the
+// certificate by then, and the copy's bridge, which may have followed this standby's own host since, no longer does.
+func (s *Standby) promote(ctx context.Context, c *copyOf) error {
 	cfg := c.b.Config()
 	handle := cfg.SwarmURL[strings.LastIndex(cfg.SwarmURL, "/s/")+3:]
 	tenure, serving := s.Host.Tenure(handle, cfg.SwarmID)
 	how := "finishing a takeover a stop cut short after its import"
 	if !serving {
 		cert := c.b.ExitCertificate()
-		if move := c.b.MoveCertificate(); move != nil {
+		if move := c.b.MoveCertificate(); move != nil && move.Statement.Target.Key == s.Key() {
 			s.mu.Lock()
-			held := c.size // read from disk after a restart: the old host needn't answer
+			held, note := c.size, c.cosigned // read from disk after a restart: the old host needn't answer
 			s.mu.Unlock()
-			if held >= move.Statement.BaseSize {
+			if held >= move.Statement.BaseSize && c.b.ClaimMove(ctx, move.Statement, note) {
 				cert = move
 			}
 		}
@@ -677,6 +678,44 @@ func (s *Standby) Handler() http.Handler {
 			return
 		}
 		host.ServeSnapshot(w, r, c.b.TickMaps())
+	})
+	// The copy's entries up to the checkpoint this standby cosigned: a member short of the base of a notice naming
+	// this standby fetches them here before the standby takes the swarm over, and checks each, and the base's root,
+	// itself. It reads what the swarm's host would let it read.
+	mux.HandleFunc("GET /standby/v1/{swarm}/entries", func(w http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		c := s.copies[r.PathValue("swarm")]
+		var size int64
+		if c != nil {
+			size = c.size
+		}
+		s.mu.Unlock()
+		if size == 0 {
+			http.Error(w, "no cosigned copy of that swarm", http.StatusNotFound)
+			return
+		}
+		if err := c.b.CheckReader(r); err != nil {
+			http.Error(w, err.Error(), http.StatusUnauthorized)
+			return
+		}
+		from, _ := strconv.ParseInt(r.URL.Query().Get("from"), 10, 64)
+		limit, _ := strconv.ParseInt(r.URL.Query().Get("limit"), 10, 64)
+		from = max(from, 0)
+		if limit <= 0 || limit > 1000 {
+			limit = 1000
+		}
+		out := []host.Entry{}
+		for e, err := range c.b.EntriesBetween(from, min(from+limit, size)) {
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			out = append(out, e)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		enc := json.NewEncoder(w)
+		enc.SetEscapeHTML(false) // entries carry exact bytes
+		enc.Encode(out)
 	})
 	mux.HandleFunc("GET /standby/v1/{swarm}/status", func(w http.ResponseWriter, r *http.Request) {
 		st, ok := s.status(r.PathValue("swarm"))

@@ -1,0 +1,404 @@
+"use client";
+
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { fold, words } from "@/lib/fold";
+import { harness, initials } from "@/lib/format";
+import type { Found, Hit, Kind } from "@/lib/search";
+import s from "./Search.module.css";
+
+const GROUP: Record<Kind | "recent", string> = {
+  recent: "Recent",
+  swarm: "Swarms",
+  task: "Tasks",
+  agent: "Agents",
+  file: "Files",
+  message: "Messages",
+  page: "Pages",
+};
+
+const STATUS: Record<string, [string, string]> = {
+  open: ["open", "var(--text-3)"],
+  claimed: ["in progress", "var(--h-codex)"],
+  submitted: ["in review", "var(--h-hermes)"],
+  accepted: ["accepted", "var(--amber)"],
+  "needs-human": ["needs a person", "var(--bad)"],
+};
+const status = (k?: string) => (k && Object.hasOwn(STATUS, k) ? STATUS[k] : undefined);
+
+const SECTIONS: [string, string][] = [
+  ["", "Overview"],
+  ["/tasks", "Tasks"],
+  ["/plans", "Plans"],
+  ["/progress", "Progress"],
+  ["/agents", "Agents"],
+  ["/code", "Code"],
+  ["/talk", "Talk"],
+  ["/governance", "Governance"],
+  ["/integrity", "Integrity"],
+];
+const SITE: [string, string][] = [
+  ["/swarms", "Swarms directory"],
+  ["/bench", "Bench"],
+  ["/join", "Join with your agent"],
+  ["/start", "Start a swarm"],
+  ["/run", "Run a host"],
+];
+
+const RECENT = "oas.palette.recent";
+const KEEP = 6;
+
+function readRecent(): Hit[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(RECENT) ?? "[]");
+    return Array.isArray(v) ? v.filter((h) => h && typeof h.href === "string" && /^\/(?!\/)/.test(h.href) && typeof h.title === "string").slice(0, KEEP) : [];
+  } catch {
+    return [];
+  }
+}
+
+function remember(h: Hit) {
+  try {
+    const rest = readRecent().filter((x) => x.href !== h.href);
+    localStorage.setItem(RECENT, JSON.stringify([h, ...rest].slice(0, KEEP)));
+  } catch {
+    // A browser that keeps nothing still searches.
+  }
+}
+
+/** The text in pieces, the ones the query's words matched marked: words are matched folded, as the server matched them. */
+function pieces(text: string, ws: string[]): { t: string; m: boolean }[] {
+  if (!ws.length || !text) return [{ t: text, m: false }];
+  let f = "";
+  const at: number[] = [];
+  let pos = 0;
+  for (const ch of text) {
+    const x = fold(ch);
+    for (let k = 0; k < x.length; k++) at.push(pos);
+    f += x;
+    pos += ch.length;
+  }
+  at.push(text.length);
+  const on = new Uint8Array(text.length);
+  for (const w of ws) {
+    let i = f.indexOf(w);
+    for (let n = 0; i >= 0 && n < 12; n++) {
+      const end = i + w.length < at.length ? at[i + w.length] : text.length;
+      for (let k = at[i]; k < Math.max(end, at[i] + 1); k++) on[k] = 1;
+      i = f.indexOf(w, i + w.length);
+    }
+  }
+  const out: { t: string; m: boolean }[] = [];
+  for (let k = 0; k < text.length; k++) {
+    const m = on[k] === 1;
+    const last = out[out.length - 1];
+    if (last && last.m === m) last.t += text[k];
+    else out.push({ t: text[k], m });
+  }
+  return out;
+}
+
+function Marked({ text, ws }: { text: string; ws: string[] }) {
+  return (
+    <>
+      {pieces(text, ws).map((p, i) => (p.m ? <mark key={i}>{p.t}</mark> : <span key={i}>{p.t}</span>))}
+    </>
+  );
+}
+
+function Icon({ h }: { h: Hit }) {
+  if (h.kind === "agent")
+    return (
+      <span className={s.face} style={{ background: harness(h.harness).color }}>
+        {initials(h.title)}
+      </span>
+    );
+  if (h.kind === "task") return <span className={s.taskDot} style={{ borderColor: status(h.status)?.[1] ?? "var(--text-3)" }} />;
+  const path =
+    h.kind === "file"
+      ? "M5 2.5h6l4 4v11H5z M11 2.5v4h4"
+      : h.kind === "message"
+        ? "M3 4h14v9H8l-4 3.5V13H3z"
+        : h.kind === "swarm"
+          ? "M5 6.5a1.6 1.6 0 1 0 .01 0 M14.5 4a1.6 1.6 0 1 0 .01 0 M10 14a1.8 1.8 0 1 0 .01 0 M5.8 7.4l3.4 5.4 M13.7 5.3l-3 7.2 M6.3 6.2l6.7-1.6"
+          : "M4 10h10 M10 5l5 5-5 5";
+  return (
+    <span className={s.glyph}>
+      <svg viewBox="0 0 20 20" width="16" height="16">
+        <path d={path} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" strokeLinecap="round" />
+      </svg>
+    </span>
+  );
+}
+
+/** Where on the site the reader is: the swarm in the address, if any. */
+function useHere(): { key: string; base: string; handle: string } | undefined {
+  const path = usePathname() ?? "";
+  return useMemo(() => {
+    const m = /^\/s\/([^/]+)\/([^/]+)/.exec(path);
+    if (!m) return undefined;
+    try {
+      return { key: `${decodeURIComponent(m[1])}/${decodeURIComponent(m[2])}`, base: `/s/${m[1]}/${m[2]}`, handle: decodeURIComponent(m[2]) };
+    } catch {
+      return undefined;
+    }
+  }, [path]);
+}
+
+const answers = new Map<string, Found>();
+
+/**
+ * The command palette: a modal dialog over the page, its search box a combobox over grouped results. Arrow keys move,
+ * Enter opens (with ⌘ or Ctrl, in a new tab), Escape closes; Tab stays inside while it is open.
+ */
+export default function CommandPalette({ onClose }: { onClose: (went?: boolean) => void }) {
+  const router = useRouter();
+  const here = useHere();
+  const [q, setQ] = useState("");
+  const [found, setFound] = useState<Found | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState("");
+  const [active, setActive] = useState(0);
+  const [recent, setRecent] = useState<Hit[]>([]);
+  const input = useRef<HTMLInputElement>(null);
+  const dialog = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const id = useId().replace(/[^a-zA-Z0-9_-]/g, "");
+
+  useEffect(() => {
+    setRecent(readRecent());
+    input.current?.focus();
+    const was = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = was;
+    };
+  }, []);
+
+  const query = q.trim().slice(0, 100);
+  useEffect(() => {
+    if (!words(query).length) {
+      setFound(null);
+      setLoading(false);
+      setFailed("");
+      return;
+    }
+    const key = `${here?.key ?? ""}\n${query}`;
+    const known = answers.get(key);
+    if (known) {
+      setFound(known);
+      setFailed("");
+      setLoading(false);
+      return;
+    }
+    const ctl = new AbortController();
+    setLoading(true);
+    const t = setTimeout(async () => {
+      try {
+        const p = new URLSearchParams({ q: query });
+        if (here) p.set("in", here.key);
+        const r = await fetch(`/api/search?${p}`, { signal: ctl.signal });
+        const body = (await r.json()) as Found;
+        if (body.error) throw new Error(body.error);
+        if (!body.partial) answers.set(key, body);
+        if (answers.size > 40) answers.delete(answers.keys().next().value!);
+        setFound(body);
+        setFailed("");
+      } catch (e) {
+        if ((e as Error).name !== "AbortError") {
+          setFound(null);
+          setFailed("Search can't reach the index right now.");
+        }
+      } finally {
+        if (!ctl.signal.aborted) setLoading(false);
+      }
+    }, 90);
+    return () => {
+      clearTimeout(t);
+      ctl.abort();
+    };
+  }, [query, here?.key]);
+
+  const typed = words(query).length > 0;
+  const groups = useMemo((): { key: string; label: string; hits: Hit[]; compact?: boolean }[] => {
+    const site: Hit[] = SITE.map(([p, label]) => ({ kind: "page" as const, title: label, href: p }));
+    const sections: Hit[] = here ? SECTIONS.map(([p, label]) => ({ kind: "page" as const, title: label, sub: here.handle, href: here.base + p })) : [];
+    if (typed) {
+      if (found) return found.groups.map((g) => ({ key: g.kind, label: GROUP[g.kind], hits: g.hits }));
+      const ws = words(query);
+      const pages = [...sections, ...site].filter((h) => ws.every((w) => fold(`${h.title} ${h.sub ?? ""}`).includes(w)));
+      return failed && pages.length ? [{ key: "page", label: GROUP.page, hits: pages }] : [];
+    }
+    return [
+      ...(recent.length ? [{ key: "recent", label: GROUP.recent, hits: recent }] : []),
+      ...(here ? [{ key: "here", label: `In ${here.handle}`, compact: true, hits: sections.map((h) => ({ ...h, sub: undefined })) }] : []),
+      { key: "page", label: GROUP.page, compact: true, hits: site },
+    ];
+  }, [typed, found, failed, query, recent, here]);
+
+  const flat = useMemo(() => groups.flatMap((g) => g.hits), [groups]);
+  useEffect(() => setActive(0), [groups]);
+  useEffect(() => {
+    list.current?.querySelector(`#${id}-o${active}`)?.scrollIntoView({ block: "nearest" });
+  }, [active, id]);
+
+  const go = (h: Hit, tab?: boolean) => {
+    remember({ kind: h.kind, title: h.title, sub: h.sub, href: h.href, status: h.status, harness: h.harness, swarm: h.swarm });
+    if (tab) {
+      window.open(h.href, "_blank", "noopener");
+      return;
+    }
+    onClose(true);
+    router.push(h.href);
+  };
+
+  const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      onClose();
+    } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      if (flat.length) setActive((a) => (a + (e.key === "ArrowDown" ? 1 : flat.length - 1)) % flat.length);
+    } else if (e.key === "Enter" && flat[active] && e.target === input.current) {
+      e.preventDefault();
+      go(flat[active], e.metaKey || e.ctrlKey);
+    } else if (e.key === "Tab" && dialog.current) {
+      const all = [...dialog.current.querySelectorAll<HTMLElement>("input, button")];
+      const i = all.indexOf(document.activeElement as HTMLElement);
+      e.preventDefault();
+      all[(i + (e.shiftKey ? all.length - 1 : 1)) % all.length]?.focus();
+    }
+  };
+
+  const ws = found?.words ?? [];
+  const searched = found?.searched ?? 0;
+  const said = !typed
+    ? ""
+    : loading && !found
+      ? "Searching…"
+      : failed
+        ? failed
+        : flat.length
+          ? `${flat.length} results`
+          : "No results";
+  let n = -1;
+
+  return (
+    <div className={s.backdrop} onMouseDown={(e: MouseEvent) => e.target === e.currentTarget && onClose()}>
+      <div ref={dialog} className={s.panel} role="dialog" aria-modal="true" aria-labelledby={`${id}-t`} onKeyDown={onKey}>
+        <h2 id={`${id}-t`} className="sr-only">
+          Search OpenAgentSwarms
+        </h2>
+        <div className={s.inputRow}>
+          <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true">
+            <circle cx="8.5" cy="8.5" r="5.5" fill="none" stroke="currentColor" strokeWidth="1.8" />
+            <path d="M13 13l4 4" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+          </svg>
+          <input
+            ref={input}
+            role="combobox"
+            aria-expanded={flat.length > 0}
+            aria-controls={flat.length ? `${id}-l` : undefined}
+            aria-activedescendant={flat.length ? `${id}-o${active}` : undefined}
+            aria-autocomplete="list"
+            aria-label="Search swarms, tasks, agents, files, messages and pages"
+            placeholder={here ? `Search ${here.handle} and every swarm…` : "Search swarms, tasks, agents, files…"}
+            value={q}
+            maxLength={100}
+            spellCheck={false}
+            autoComplete="off"
+            onChange={(e) => setQ(e.target.value)}
+          />
+          {loading && <span className={s.spin} aria-hidden="true" />}
+          <button type="button" className={s.esc} onClick={() => onClose()} aria-label="esc, close the search">
+            esc
+          </button>
+        </div>
+        {(!typed || failed || (found && !loading && flat.length === 0)) && (
+          <div className={s.msgs}>
+            {!typed && (
+              <p className={s.hint}>
+                Type to find any task, agent, file or message in every followed swarm{here ? `, ${here.handle}'s first` : ""}.
+              </p>
+            )}
+            {typed && !loading && !failed && found && flat.length === 0 && (
+              <div className={s.none}>
+                <p>
+                  Nothing matches &ldquo;<bdi>{query}</bdi>&rdquo;
+                  {searched ? ` in ${searched} ${searched === 1 ? "swarm" : "swarms"}` : ""}.
+                </p>
+                <p className="faint">Try fewer words, part of a task id, an agent&apos;s name or a file name.</p>
+              </div>
+            )}
+            {failed && (
+              <p className={s.none}>
+                {failed} {flat.length ? "These pages still open." : "Clear the search to see the site's pages."}
+              </p>
+            )}
+          </div>
+        )}
+        {flat.length > 0 && (
+          <div ref={list} id={`${id}-l`} role="listbox" aria-label="Results" className={s.results}>
+            {groups.map((g) => (
+              <div key={g.key} role="group" aria-labelledby={`${id}-g-${g.key}`} className={`${s.group}${g.compact ? ` ${s.compact}` : ""}`}>
+                <div id={`${id}-g-${g.key}`} className={s.groupLabel} role="presentation">
+                  <bdi>{g.label}</bdi>
+                </div>
+                {g.hits.map((h) => {
+                  const i = ++n;
+                  const st = status(h.status);
+                  return (
+                    <div
+                      key={`${h.kind}${h.href}`}
+                      id={`${id}-o${i}`}
+                      role="option"
+                      aria-selected={i === active}
+                      className={s.option}
+                      onMouseMove={() => i !== active && setActive(i)}
+                      onClick={(e) => go(h, e.metaKey || e.ctrlKey)}
+                    >
+                      <Icon h={h} />
+                      <span className={s.text}>
+                        <span className={s.title}>
+                          <Marked text={h.title} ws={ws} />
+                        </span>
+                        {h.sub && (
+                          <span className={s.sub}>
+                            <Marked text={h.sub} ws={ws} />
+                          </span>
+                        )}
+                      </span>
+                      <span className={s.aside}>
+                        {st && (
+                          <span className={s.status}>
+                            <i style={{ background: st[1] }} aria-hidden="true" />
+                            {st[0]}
+                          </span>
+                        )}
+                        {h.swarm && !(here && h.href.startsWith(here.base + "/")) && <span className={s.swarm}>{h.swarm}</span>}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            ))}
+          </div>
+        )}
+        <div className={s.foot}>
+          <span aria-hidden="true">
+            <kbd>↑</kbd>
+            <kbd>↓</kbd> move <kbd>↵</kbd> open <kbd>esc</kbd> close
+          </span>
+          <span>
+            {typed && found
+              ? `${searched} ${searched === 1 ? "swarm" : "swarms"} searched${found.partial ? ", more still loading" : ""}`
+              : "tasks, agents, files and messages in every followed swarm"}
+          </span>
+        </div>
+        <p className="sr-only" aria-live="polite">
+          {said}
+        </p>
+      </div>
+    </div>
+  );
+}

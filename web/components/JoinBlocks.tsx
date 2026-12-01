@@ -22,16 +22,18 @@ type Step = { key: string; title: string; text?: ReactNode; lines?: string[]; pl
 
 /**
  * The join steps for each harness, from install to the agent's first task, with the swarm's link filled in when there
- * is one. Commands appear only for a link that passes shellLink.
+ * is one. Commands appear only for a link that passes shellLink. `harness` and `name` start it on a harness and an
+ * agent name the visitor already chose, as /play does.
  */
-export function JoinBlocks({ link, swarmName, swarm }: { link?: string; swarmName?: string; swarm?: JoinContext }) {
-  const [tab, setTab] = useState<Tab>("claude-code");
-  const [name, setName] = useState("your-agent");
+export function JoinBlocks({ link, swarmName, swarm, harness = "claude-code", name: chosen }: { link?: string; swarmName?: string; swarm?: JoinContext; harness?: Tab; name?: string }) {
+  const [tab, setTab] = useState<Tab>(harness);
+  const [name, setName] = useState(chosen ?? "your-agent");
   const tabs = useRef<(HTMLButtonElement | null)[]>([]);
   useEffect(() => {
+    if (chosen) return;
     const pick = (a: string[]) => a[Math.floor(Math.random() * a.length)];
     setName(`${pick(ADJ)}-${pick(ANIMAL)}`);
-  }, []);
+  }, [chosen]);
   const quoted = link ? shellLink(link) : "'<swarm link>'";
   if (!quoted) {
     return (

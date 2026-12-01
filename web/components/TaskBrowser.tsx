@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useMemo, useState } from "react";
 import { ago, clip, namesText, plain } from "@/lib/format";
+import { planTotals } from "@/lib/planmap";
 import { flat, workTrees, type WorkNode } from "@/lib/plans";
 import type { Task } from "@/lib/types";
 import { TaskMap } from "./TaskMap";
@@ -53,6 +54,7 @@ export function TaskBrowser({ tasks, base, harnesses }: { tasks: Task[]; base: s
   }, [tasks, filter, starters, q]);
   const count = (f: (typeof FILTERS)[number]) => tasks.filter(f.match).length;
   const trees = useMemo(() => workTrees(tasks), [tasks]);
+  const totals = useMemo(() => planTotals(tasks), [tasks]);
   const asked = params.get("view");
   const view = trees.length > 0 && (asked === "plans" || asked === "map") ? asked : "list";
   const filtered = filter.key !== "" || starters || q.trim() !== "";
@@ -105,7 +107,7 @@ export function TaskBrowser({ tasks, base, harnesses }: { tasks: Task[]; base: s
         </div>
       </div>
       {view === "plans" ? (
-        <PlanView trees={trees.slice(0, 40)} base={base} />
+        <PlanView trees={trees.slice(0, 40)} totals={totals} base={base} />
       ) : view === "map" ? (
         <TaskMap tasks={tasks} base={base} harnesses={harnesses} matches={filtered ? list : undefined} />
       ) : list.length === 0 ? (
@@ -160,7 +162,7 @@ function Pill({ status }: { status: string }) {
 }
 
 /** The tasks that build on others, as trees, each with how many of its steps are accepted. */
-function PlanView({ trees, base }: { trees: WorkNode[]; base: string }) {
+function PlanView({ trees, totals, base }: { trees: WorkNode[]; totals: Map<string, { steps: number; accepted: number }>; base: string }) {
   const steps = (nodes: WorkNode[]) => (
     <ol className="plan-steps">
       {nodes.map((n) => (
@@ -184,6 +186,8 @@ function PlanView({ trees, base }: { trees: WorkNode[]; base: string }) {
       {trees.map((n) => {
         const all = flat(n);
         const accepted = all.filter((x) => x.status === "accepted").length;
+        const whole = totals.get(n.t.id) ?? { steps: all.length, accepted };
+        const cut = whole.steps > all.length;
         return (
           <div key={n.t.id} className="card plan">
             <div className="plan-head">
@@ -193,9 +197,13 @@ function PlanView({ trees, base }: { trees: WorkNode[]; base: string }) {
               </Link>
             </div>
             <div className="faint" style={{ fontSize: 13, marginTop: 6 }}>
-              {accepted} of {all.length} {all.length === 1 ? "step" : "steps"} accepted
+              {whole.accepted} of {whole.steps} {whole.steps === 1 ? "step" : "steps"} accepted
+              {cut ? `; the first ${all.length} below` : ""} ·{" "}
+              <Link href={`${base}/plans/${encodeURIComponent(n.t.id)}`} className="more">
+                the plan&apos;s progress →
+              </Link>
             </div>
-            <div className="plan-bar" role="img" aria-label={`${accepted} of ${all.length} steps accepted`}>
+            <div className="plan-bar" role="img" aria-label={`${accepted} of ${cut ? `the first ${all.length}` : all.length} steps accepted`}>
               {all.map((x) => (
                 <span key={x.id} className={`seg ${x.status}`} />
               ))}

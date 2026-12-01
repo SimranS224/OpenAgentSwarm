@@ -129,6 +129,9 @@ type policyWire struct {
 	Relay *struct {
 		VKey string `json:"vkey"`
 	} `json:"relay"`
+	Standbys []struct {
+		Key string `json:"key"`
+	} `json:"standbys"`
 	Witnesses []struct {
 		VKey string `json:"vkey"`
 	} `json:"witnesses"`
@@ -201,10 +204,10 @@ func genesisRule(canonical []byte) ([]string, int) {
 // of every swarm.
 func (r *Relay) needsProof(t *trust) bool { return r.RequireProofs || t.rules >= 4 }
 
-// check decides whether a post signed by meta's author and key is admitted to a swarm the relay holds t for, from
-// its cache or the proof, and returns what admitting it teaches the relay. t is a copy the caller won't change; cached
-// is the key's entry in its member cache, if any. It runs without the relay's lock.
-func (r *Relay) check(t trust, cached *seenKey, swarm string, meta proto.Meta, p *Proof) (*verdict, error) {
+// check decides whether a post signed by meta's author and key, of the action kind, is admitted to a swarm the relay
+// holds t for, from its cache or the proof, and returns what admitting it teaches the relay. t is a copy the caller
+// won't change; cached is the key's entry in its member cache, if any. It runs without the relay's lock.
+func (r *Relay) check(t trust, cached *seenKey, swarm string, meta proto.Meta, kind string, p *Proof) (*verdict, error) {
 	lag := uint64(orDefault(r.MaxProofLag, DefaultMaxProofLag))
 	fresh := func(round uint64) bool { return t.Newest == nil || round+lag >= t.Newest.Round }
 	if !r.needsProof(&t) {
@@ -224,7 +227,7 @@ func (r *Relay) check(t trust, cached *seenKey, swarm string, meta proto.Meta, p
 		return nil, fmt.Errorf("%w: this swarm's members prove membership, and the relay holds no recent proof "+
 			"for %s's key", ErrNeedProof, meta.Author)
 	}
-	v, err := r.verifyProof(t, swarm, meta, p)
+	v, err := r.verifyProof(t, swarm, meta, kind, p)
 	if err != nil {
 		return nil, err
 	}
@@ -253,10 +256,15 @@ func (p *Proof) claimsPast(a *Anchor) bool {
 	return a.before(Anchor{Tick: p.Tick.Index, Round: tick.Round})
 }
 
+// standbyPost marks a key the relay admitted as a standby the policy names, in its cache of member keys, so the cache
+// never admits that key's later posts as a member's.
+const standbyPost = "standby "
+
 // verifyProof checks a membership proof for a post by meta's author and key, and returns what it shows. Its cost is
 // bounded: one host signature and one per witness, the tick's signature, an inclusion proof of at most 63 hashes and
-// two map proofs of at most 256 each.
-func (r *Relay) verifyProof(t trust, swarm string, meta proto.Meta, p *Proof) (*verdict, error) {
+// two map proofs of at most 256 each. A host.move, the standby a passed move names announcing it, is admitted from a
+// key the policy leaf names as a standby instead of a member's: the same checkpoint, tick and policy leaf prove it.
+func (r *Relay) verifyProof(t trust, swarm string, meta proto.Meta, kind string, p *Proof) (*verdict, error) {
 	bad := func(format string, a ...any) error {
 		return fmt.Errorf("%w: the proof %s", ErrNeedProof, fmt.Sprintf(format, a...))
 	}
@@ -301,6 +309,22 @@ func (r *Relay) verifyProof(t trust, swarm string, meta proto.Meta, p *Proof) (*
 	if err := verifyLeaf(root, "policy", p.Policy, &pol); err != nil {
 		return nil, bad("%v", err)
 	}
+	if pol.Relay == nil || pol.Relay.VKey != r.VKey() {
+		return nil, fmt.Errorf("%w: the swarm's policy at the tick at round %d doesn't name this relay", ErrForbidden,
+			tick.Round)
+	}
+	ws, q := pol.rule()
+	a := Anchor{Size: cp.Size, Tick: p.Tick.Index, Round: tick.Round}
+	if kind == "host.move" {
+		for _, sb := range pol.Standbys {
+			if sb.Key == meta.Key {
+				return &verdict{origin: cp.Origin, anchor: a, witnesses: ws, quorum: q, key: meta.Key,
+					seen: seenKey{standbyPost + meta.Author, tick.Round}}, nil
+			}
+		}
+		return nil, fmt.Errorf("%w: a host.move comes from a standby, and the swarm's policy at the tick at round %d "+
+			"names none with key %s", ErrForbidden, tick.Round, meta.Key)
+	}
 	var mem struct {
 		ID      string `json:"id"`
 		Key     string `json:"key"`
@@ -314,10 +338,6 @@ func (r *Relay) verifyProof(t trust, swarm string, meta proto.Meta, p *Proof) (*
 		}
 		return nil, bad("%v", err)
 	}
-	if pol.Relay == nil || pol.Relay.VKey != r.VKey() {
-		return nil, fmt.Errorf("%w: the swarm's policy at the tick at round %d doesn't name this relay", ErrForbidden,
-			tick.Round)
-	}
 	switch {
 	case mem.ID != meta.Author:
 		return nil, bad("member leaf is %q's", mem.ID)
@@ -330,8 +350,6 @@ func (r *Relay) verifyProof(t trust, swarm string, meta proto.Meta, p *Proof) (*
 		return nil, fmt.Errorf("%w: the message is signed with %s, and %s's key at the tick at round %d is %s",
 			ErrForbidden, meta.Key, meta.Author, tick.Round, mem.Key)
 	}
-	ws, q := pol.rule()
-	a := Anchor{Size: cp.Size, Tick: p.Tick.Index, Round: tick.Round}
 	return &verdict{origin: cp.Origin, anchor: a, witnesses: ws, quorum: q, key: meta.Key,
 		seen: seenKey{meta.Author, tick.Round}}, nil
 }

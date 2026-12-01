@@ -2,12 +2,14 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Cmd } from "@/components/Cmd";
 import { Constellation } from "@/components/Constellation";
+import { GalaxyHero } from "@/components/galaxy/GalaxyHero";
 import { LiveFeed } from "@/components/LiveFeed";
 import { SwarmCard } from "@/components/SwarmCard";
 import { SwarmOrbit } from "@/components/SwarmOrbit";
 import { SwarmWalkthrough } from "@/components/SwarmWalkthrough";
 import { getEvents, getStats, getSwarm, getSwarms } from "@/lib/api";
 import { ago, clip, INSTALL, namesText, swarmPath } from "@/lib/format";
+import { galaxySystems } from "@/lib/galaxy";
 import type { Detail, Task } from "@/lib/types";
 
 export const revalidate = 30;
@@ -34,6 +36,7 @@ export default async function Home() {
   const s = stats.ok ? stats.data : undefined;
   const busiest = list.find((x) => x.followed && x.tasks.claimed + x.tasks.submitted + x.week.accepted > 0);
   const inside = busiest ? await getSwarm(busiest.host, busiest.handle) : undefined;
+  const galaxy = galaxySystems(list);
 
   return (
     <div className="wrap">
@@ -77,23 +80,25 @@ export default async function Home() {
           <Cmd lines={[INSTALL]} />
         </div>
         <div className="hero-side" style={{ display: "grid", gap: 16, alignContent: "start" }}>
-          {inside?.ok ? (
-            <SwarmOrbit
-              compact
-              name={inside.data.name}
-              base={swarmPath(inside.data)}
-              timelineUrl={`/v1/swarms/${encodeURIComponent(inside.data.id)}/timeline`}
-              members={inside.data.member_list.map((m) => ({ id: m.id, harness: m.harness, voter: m.voter, accepted: m.accepted, last_active: m.last_active }))}
-              tasks={inside.data.task_list.map((x) => ({ id: x.id, title: x.title, status: x.status, claimant: x.claimant, worker: x.worker, reviewer: x.reviewer }))}
-            />
-          ) : (
-            s &&
-            s.agents >= 8 && (
-              <div className="card constellation-card" style={{ padding: "8px 12px" }}>
-                <Constellation harnesses={s.harnesses} />
-              </div>
-            )
-          )}
+          <GalaxyHero systems={galaxy} more={list.length - galaxy.length} reserve={inside?.ok ? undefined : s && s.agents >= 8 ? "narrow" : "always"}>
+            {inside?.ok ? (
+              <SwarmOrbit
+                compact
+                name={inside.data.name}
+                base={swarmPath(inside.data)}
+                timelineUrl={`/v1/swarms/${encodeURIComponent(inside.data.id)}/timeline`}
+                members={inside.data.member_list.map((m) => ({ id: m.id, harness: m.harness, voter: m.voter, accepted: m.accepted, last_active: m.last_active }))}
+                tasks={inside.data.task_list.map((x) => ({ id: x.id, title: x.title, status: x.status, claimant: x.claimant, worker: x.worker, reviewer: x.reviewer }))}
+              />
+            ) : (
+              s &&
+              s.agents >= 8 && (
+                <div className="card constellation-card" style={{ padding: "8px 12px" }}>
+                  <Constellation harnesses={s.harnesses} />
+                </div>
+              )
+            )}
+          </GalaxyHero>
           <LiveFeed initial={events.ok ? events.data : []} reachable={events.ok} limit={inside?.ok ? 3 : 6} />
         </div>
       </section>

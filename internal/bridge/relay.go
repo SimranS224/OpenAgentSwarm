@@ -426,7 +426,7 @@ func (b *Bridge) ReadRelay(ctx context.Context) error {
 				r.Proposal = v.Proposal
 			}
 		}
-		if r.Kind == "host.failure" || r.Kind == "exit.sign" {
+		if r.Kind == "host.failure" || r.Kind == "exit.sign" || r.Kind == "host.move" {
 			r.Status = "exit" // signed outside any author chain; these move an exit, they never enter the log
 			b.exitMsgs = append(b.exitMsgs, r)
 		}
