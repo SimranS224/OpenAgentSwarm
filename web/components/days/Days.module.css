@@ -1064,6 +1064,33 @@ a.cell:hover {
   font-weight: 700;
 }
 
+.news {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text);
+  box-shadow: 0 0 0 1.5px var(--ink-1);
+}
+
+.scale .news {
+  position: static;
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  box-shadow: none;
+}
+
+.newsKey {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 8px;
+}
+
 .cell.today::after {
   content: "";
   position: absolute;

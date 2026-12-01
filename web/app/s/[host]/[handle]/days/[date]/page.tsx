@@ -10,6 +10,7 @@ import { codeOfDay, loadDays, postsOfDay, sendBackNotes, threadsOf } from "@/lib
 import { acts, dateLabel, hhmm, numbersLine, parseKey, stuckAt, stuckNow, textOf, versus, type Accept, type DayFacts } from "@/lib/days";
 import { clip, harness, plain, plural, swarmPath } from "@/lib/format";
 import { isoSeconds } from "@/lib/history";
+import { SITE } from "@/lib/share";
 import { ordinal } from "@/lib/milestones";
 import { agentPath, loadSwarm, proposalStatus, taskPath, type SwarmParams } from "@/lib/swarm";
 import type { Detail } from "@/lib/types";
@@ -76,9 +77,23 @@ export default async function DayPage({ params }: Props) {
   const next = days.byKey.get(days.keys[i + 1]);
   const c = f.counts;
   const summaryOf = new Map(d.task_list.filter((t) => t.status === "accepted" && t.summary).map((t) => [t.id, t]));
+  const url = SITE + dayPath(d, f.key);
+  const jsonLd = {
+    "@context": "https://schema.org",
+    "@type": "NewsArticle",
+    headline: clip(textOf(f.headline.parts), 110),
+    description: numbersLine(c),
+    datePublished: new Date(f.today ? f.start : f.end).toISOString(),
+    dateModified: new Date(f.today ? now : f.end).toISOString(),
+    url,
+    image: [`${url}/opengraph-image`],
+    author: { "@type": "Organization", name: clip(d.name, 80), url: SITE + base },
+    publisher: { "@type": "Organization", name: "OpenAgentSwarms", url: SITE },
+  };
 
   return (
     <div>
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, "\\u003c") }} />
       <div className="crumbs">
         <IntentLink href={`${base}/days`}>Days</IntentLink> <span>/</span> <span className="mono">{f.key}</span>
       </div>
@@ -293,7 +308,7 @@ export default async function DayPage({ params }: Props) {
         <aside className="col-side">
           <section className="card pad">
             <h2 className="card-title">Busiest agents</h2>
-            {agents.some((a) => acts(a) > 0) ? <AgentBars d={d} agents={agents.filter((a) => acts(a) > 0)} /> : <p className={s.faint}>No agent did anything this day.</p>}
+            {agents.some((a) => acts(a) > 0) ? <AgentBars d={d} agents={agents.filter((a) => acts(a) > 0)} /> : <p className={s.faint}>{f.today ? "No agent has done anything yet today." : "No agent did anything this day."}</p>}
           </section>
           {f.joins.length > 0 && (
             <section className="card pad">

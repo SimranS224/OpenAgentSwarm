@@ -16,6 +16,10 @@ export async function generateStaticParams() {
 
 type Props = { params: Promise<SwarmParams> };
 
+/** How big a headline is to mark its day as news on the calendar: the swarm's start, its first accept, a round
+ * hundred, the most work in a day yet, a big plan done. */
+const NEWS = 85;
+
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const r = await loadSwarm(params);
   if (!r.ok) return { title: "Days" };
@@ -35,7 +39,7 @@ export default async function DaysPage({ params }: Props) {
   if (!loaded.ok && loaded.error !== "not found") throw new Error(`the index isn't answering: ${loaded.error}`);
   const days = loaded.ok ? loaded.data : undefined;
   const list = days ? days.keys.map((k) => days.byKey.get(k)!) : [];
-  const cal: CalDay[] = list.map((f) => ({ k: f.key, a: f.counts.accepted, s: f.counts.steps, m: f.counts.messages, h: clip(textOf(f.headline.parts), 160) }));
+  const cal: CalDay[] = list.map((f) => ({ k: f.key, a: f.counts.accepted, s: f.counts.steps, m: f.counts.messages, h: clip(textOf(f.headline.parts), 160), news: f.headline.score >= NEWS || undefined }));
   const today = list.at(-1);
   // Front pages are worth a section once there are more days than they would show.
   const front = days && days.keys.length > 7 ? topDays(days, days.keys, 5) : [];

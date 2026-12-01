@@ -17,7 +17,8 @@ export type SwarmWeek = {
   best?: DayFacts;
 };
 export type Moment = { swarm: SwarmRef; key: string; today: boolean; headline: Headline };
-export type Week = { keys: string[]; swarms: SwarmWeek[]; moments: Moment[]; unread: number };
+/** `unread` swarms failed to read just now; `untold` ones the index gives no timeline for, as an older index doesn't. */
+export type Week = { keys: string[]; swarms: SwarmWeek[]; moments: Moment[]; unread: number; untold: number };
 
 /** The most swarms the week reads, the most recently active first. */
 const MAX_SWARMS = 24;
@@ -37,19 +38,21 @@ export async function weekOf(now = Date.now()): Promise<Read<Week>> {
     .sort((a, b) => String(b.last_active ?? "").localeCompare(String(a.last_active ?? "")))
     .slice(0, MAX_SWARMS);
   let unread = 0;
+  let untold = 0;
   const reads = await Promise.all(
     followed.map(async (x) => {
       const d = await getSwarm(x.host, x.handle);
-      if (!d.ok) return undefined;
+      if (!d.ok) return "unread";
       const days = await loadDays(d.data, now);
-      return days.ok ? { d: d.data, days: days.data } : undefined;
+      return days.ok ? { d: d.data, days: days.data } : days.error === "not found" ? "untold" : "unread";
     }),
   );
   const swarms: SwarmWeek[] = [];
   const moments: (Moment & { score: number })[] = [];
   for (const r of reads) {
-    if (!r) {
-      unread++;
+    if (r === "unread" || r === "untold") {
+      if (r === "unread") unread++;
+      else untold++;
       continue;
     }
     const { d, days } = r;
@@ -70,6 +73,6 @@ export async function weekOf(now = Date.now()): Promise<Read<Week>> {
   swarms.sort((a, b) => b.accepted - a.accepted || b.steps - a.steps || (a.swarm.name < b.swarm.name ? -1 : 1));
   return {
     ok: true,
-    data: { keys, swarms, unread, moments: moments.sort((a, b) => b.score - a.score || b.key.localeCompare(a.key)).slice(0, MOMENTS) },
+    data: { keys, swarms, unread, untold, moments: moments.sort((a, b) => b.score - a.score || b.key.localeCompare(a.key)).slice(0, MOMENTS) },
   };
 }

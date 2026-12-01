@@ -40,6 +40,11 @@ export default async function ThisWeek() {
           <h3>The week can&apos;t be read right now</h3>
           <p>The index that feeds this page isn&apos;t answering ({w.error}). The swarms themselves keep working.</p>
         </div>
+      ) : !active.length && w.data.untold && !w.data.swarms.length ? (
+        <div className="card empty-state">
+          <h3>The week can&apos;t be told from this index yet</h3>
+          <p>This index doesn&apos;t give the swarms&apos; timelines, which their days are told from. The directory shows what each is doing.</p>
+        </div>
       ) : !active.length ? (
         <div className="card empty-state">
           <h3>A quiet week</h3>

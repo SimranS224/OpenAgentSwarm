@@ -4,8 +4,9 @@ import { useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { IntentLink } from "@/components/IntentLink";
 import s from "./Days.module.css";
 
-/** A day as the calendar draws it: its date, accepts, task steps and messages, and its headline as text. */
-export type CalDay = { k: string; a: number; s: number; m: number; h: string };
+/** A day as the calendar draws it: its date, accepts, task steps and messages, its headline as text, and whether
+ * that headline is big news rather than a count. */
+export type CalDay = { k: string; a: number; s: number; m: number; h: string; news?: boolean };
 
 const DAY = 86_400_000;
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
@@ -116,6 +117,7 @@ export function DayCalendar({ base, days, today }: { base: string; days: CalDay[
                               onFocus={() => setFocus(k)}
                             >
                               {n}
+                              {d.news && <i className={s.news} aria-hidden="true" />}
                             </IntentLink>
                           </td>
                         );
@@ -147,6 +149,9 @@ export function DayCalendar({ base, days, today }: { base: string; days: CalDay[
           <i className={`${s.cell} ${s.l2}`} />
           <i className={`${s.cell} ${s.l3}`} />
           <i className={`${s.cell} ${s.l4}`} /> most
+          <span className={s.newsKey}>
+            <i className={s.news} /> news
+          </span>
         </div>
       </div>
     </div>
