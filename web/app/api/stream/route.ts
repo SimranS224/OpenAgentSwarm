@@ -8,13 +8,31 @@ const INDEX = (process.env.OAS_INDEX_URL || "http://localhost:8094").replace(/\/
 const LIFETIME_MS = 240_000;
 const SWARM = /^oas1[a-z2-7]{52}$/;
 const EVENT_ID = /^\d{1,15}$/;
+/** How soon the browser tries again when the index can't be reached, and when it already streams to as many as it can. */
+const DOWN_RETRY_MS = 5000;
+const BUSY_RETRY_MS = 30_000;
+
+const SSE = {
+  "Content-Type": "text/event-stream; charset=utf-8",
+  "Cache-Control": "no-cache, no-transform",
+  "X-Accel-Buffering": "no",
+};
 
 /** A 204 tells the browser there's no stream to reconnect to: the page polls instead. */
-const none = (status = 204) => new Response(null, { status, headers: { "Cache-Control": "no-store" } });
+const none = () => new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
+
+/**
+ * The index can't stream right now: one `down` event, then the browser tries again by itself, keeping the last event it
+ * saw. `busy` is an index at its limit of streams, which still answers the page's polls.
+ */
+const down = (busy: boolean) =>
+  new Response(`retry: ${busy ? BUSY_RETRY_MS : DOWN_RETRY_MS}\nevent: down\ndata: ${JSON.stringify({ busy })}\n\n`, {
+    headers: { ...SSE, "Cache-Control": "no-store, no-transform" },
+  });
 
 /**
  * A swarm's events as the index streams them, through the site's own origin. An index without the stream (an older
- * release) or sample data answers 204, and the page falls back to polling.
+ * release) or sample data answers 204, and the page falls back to polling; an index that is down or full answers `down`.
  */
 export async function GET(req: Request) {
   const url = new URL(req.url);
@@ -37,11 +55,11 @@ export async function GET(req: Request) {
     });
   } catch {
     end();
-    return none(502);
+    return down(false);
   }
   if (!up.ok || !up.body) {
     end();
-    return none(up.status === 404 ? 204 : up.status === 503 ? 503 : 502);
+    return up.status === 404 ? none() : down(up.status === 503);
   }
   const reader = up.body.getReader();
   const body = new ReadableStream<Uint8Array>({
@@ -55,11 +73,5 @@ export async function GET(req: Request) {
     },
     cancel: end,
   });
-  return new Response(body, {
-    headers: {
-      "Content-Type": "text/event-stream; charset=utf-8",
-      "Cache-Control": "no-cache, no-transform",
-      "X-Accel-Buffering": "no",
-    },
-  });
+  return new Response(body, { headers: SSE });
 }

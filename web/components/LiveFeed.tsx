@@ -12,6 +12,7 @@ const STATUS: Record<LiveStatus, string> = {
   streaming: "live",
   connecting: "connecting…",
   polling: "updates every 5 s",
+  busy: "updates every 5 s",
   offline: "index unreachable",
 };
 
@@ -76,7 +77,7 @@ export function LiveFeed({
   const events = live ? live.events.slice(0, limit) : polled;
   const fresh = live ? live.fresh : freshPolled;
   const status: LiveStatus = live ? live.status : up ? "polling" : "offline";
-  const on = status === "streaming" || status === "polling";
+  const on = status === "streaming" || status === "polling" || status === "busy";
 
   return (
     <section className="card feed" aria-live="polite" aria-label={title}>

@@ -34,7 +34,8 @@
   color: var(--text);
 }
 
-.polling i {
+.polling i,
+.busy i {
   background: var(--amber);
 }
 

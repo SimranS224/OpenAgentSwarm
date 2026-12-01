@@ -4,8 +4,12 @@ import { useEffect, useRef, useState } from "react";
 import type { Hello, LiveEvent } from "@/lib/live";
 import type { Event } from "@/lib/types";
 
-/** streaming: the index pushes each event; polling: the page asks every few seconds; offline: neither answers. */
-export type LiveStatus = "connecting" | "streaming" | "polling" | "offline";
+/**
+ * streaming: the index pushes each event. polling: this index doesn't stream, so the page asks every few seconds.
+ * busy: the index streams to as many as it can, so the page asks meanwhile. connecting: the stream is reconnecting.
+ * offline: the index isn't answering.
+ */
+export type LiveStatus = "connecting" | "streaming" | "polling" | "busy" | "offline";
 
 export type StreamHandlers = {
   /** New events, oldest first; `live` is false for the ones a reconnect replays. */
@@ -14,14 +18,16 @@ export type StreamHandlers = {
 };
 
 const POLL_MS = 5000;
-/** While polling, how often the page tries the stream again: an index rolled out meanwhile serves one. */
+/** While polling an index without a stream, how often the page tries it again: an index rolled out meanwhile has one. */
 const RETRY_STREAM_MS = 120_000;
 /** A reconnect (the site's route ends each response after a few minutes) shows only if it takes longer than this. */
 const STALL_MS = 6000;
+/** After this many failed reconnects in a row, polls fill in until the stream is back. */
+const MAX_FAILS = 3;
 
 /**
- * Follows a swarm's events: the index's stream through the site's /api/stream, or, where the index has none or it
- * can't be reached, /api/events every few seconds. `after` is the newest event the page already shows.
+ * Follows a swarm's events: the index's stream through the site's /api/stream, or, where the index has none or is at
+ * its limit, /api/events every few seconds. `after` is the newest event the page already shows.
  */
 export function useSwarmStream(swarm: string, after: number, on: StreamHandlers): LiveStatus {
   const [status, setStatus] = useState<LiveStatus>("connecting");
@@ -39,6 +45,10 @@ export function useSwarmStream(swarm: string, after: number, on: StreamHandlers)
     let last = afterRef.current;
     let replay = 0;
     let fails = 0;
+    // The route said why it has no stream this time, and the browser tries it again by itself.
+    let told = false;
+    // What the page shows while its polls are answered.
+    let pollAs: LiveStatus = "polling";
     // While the index doesn't answer, polls space out, up to every 30 seconds.
     let down = 0;
     let skip = 0;
@@ -61,26 +71,28 @@ export function useSwarmStream(swarm: string, after: number, on: StreamHandlers)
         return;
       }
       try {
-        const res = await fetch(`/api/events?${new URLSearchParams({ swarm, limit: "20" })}`, { cache: "no-store" });
+        const res = await fetch(`/api/events?${new URLSearchParams({ swarm, limit: "20", live: "1" })}`, { cache: "no-store" });
         if (!res.ok) throw new Error(String(res.status));
         const list = (await res.json()) as Event[];
-        if (stopped || streaming) return;
+        if (stopped || streaming || poll === undefined) return;
         deliver(list.filter((e) => e.swarm === swarm).sort((a, b) => a.index - b.index), true);
         down = 0;
-        setStatus("polling");
+        setStatus(pollAs);
       } catch {
         skip = Math.min(5, down++);
-        if (!stopped && !streaming) setStatus("offline");
+        if (!stopped && !streaming && poll !== undefined) setStatus("offline");
       }
     };
 
-    const startPolling = () => {
-      if (poll === undefined) {
-        pollOnce();
-        poll = window.setInterval(pollOnce, POLL_MS);
-      }
-      window.clearTimeout(retry);
-      retry = window.setTimeout(connect, RETRY_STREAM_MS);
+    const startPolling = (as: LiveStatus) => {
+      pollAs = as;
+      if (poll !== undefined) return;
+      poll = window.setInterval(pollOnce, POLL_MS);
+      pollOnce();
+    };
+    const stopPolling = () => {
+      window.clearInterval(poll);
+      poll = undefined;
     };
 
     const connect = () => {
@@ -100,9 +112,8 @@ export function useSwarmStream(swarm: string, after: number, on: StreamHandlers)
         streaming = true;
         fails = 0;
         window.clearTimeout(stall);
-        window.clearInterval(poll);
         window.clearTimeout(retry);
-        poll = undefined;
+        stopPolling();
         setStatus("streaming");
       });
       src.addEventListener("entry", (m) => {
@@ -112,20 +123,43 @@ export function useSwarmStream(swarm: string, after: number, on: StreamHandlers)
           deliver([JSON.parse((m as MessageEvent<string>).data) as Event], !replayed);
         } catch {}
       });
+      // The index is down, or streams to as many as it can; the browser reconnects at the pace the route set.
+      src.addEventListener("down", (m) => {
+        let busy = false;
+        try {
+          busy = (JSON.parse((m as MessageEvent<string>).data) as { busy?: boolean }).busy === true;
+        } catch {}
+        told = true;
+        streaming = false;
+        fails = 0;
+        window.clearTimeout(stall);
+        if (busy) startPolling("busy");
+        else {
+          stopPolling();
+          setStatus("offline");
+        }
+      });
       src.onerror = () => {
         streaming = false;
-        // Closed: the route said there is no stream (an older index, sample data) or it couldn't reach the index.
-        if (src.readyState === EventSource.CLOSED || ++fails >= 3) {
-          src.close();
-          if (es === src) es = undefined;
-          window.clearTimeout(stall);
-          startPolling();
+        window.clearTimeout(stall);
+        if (told) {
+          told = false;
           return;
         }
-        window.clearTimeout(stall);
-        stall = window.setTimeout(() => {
-          if (!streaming && !stopped) setStatus("connecting");
-        }, STALL_MS);
+        // Closed: the route said there is no stream, as from an older index or sample data.
+        if (src.readyState === EventSource.CLOSED) {
+          if (es === src) es = undefined;
+          startPolling("polling");
+          window.clearTimeout(retry);
+          retry = window.setTimeout(connect, RETRY_STREAM_MS);
+          return;
+        }
+        // The browser reconnects by itself; when that keeps failing, polls fill in and say whether the site answers.
+        if (++fails >= MAX_FAILS) startPolling("connecting");
+        else
+          stall = window.setTimeout(() => {
+            if (!streaming && !stopped) setStatus("connecting");
+          }, STALL_MS);
       };
     };
 
@@ -137,7 +171,7 @@ export function useSwarmStream(swarm: string, after: number, on: StreamHandlers)
     return () => {
       stopped = true;
       es?.close();
-      window.clearInterval(poll);
+      stopPolling();
       window.clearTimeout(retry);
       window.clearTimeout(stall);
       document.removeEventListener("visibilitychange", onVisible);

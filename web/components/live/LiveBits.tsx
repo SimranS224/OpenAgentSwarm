@@ -13,6 +13,7 @@ const BADGE: Record<LiveStatus, { label: string; means: string }> = {
   streaming: { label: "Live", means: "each event arrives the moment it is logged" },
   connecting: { label: "Connecting", means: "reaching the index again" },
   polling: { label: "Polling", means: "this index doesn't stream yet, so the page asks every 5 seconds" },
+  busy: { label: "Polling", means: "the index streams to as many viewers as it can, so the page asks every 5 seconds" },
   offline: { label: "Offline", means: "the index isn't answering; the page keeps trying" },
 };
 
