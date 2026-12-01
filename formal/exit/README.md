@@ -84,7 +84,10 @@ are bounded by `MaxRestarts`, so they are finitely many.
   on disk across restarts and takes a notice's base note as one, so a proof is at hand wherever the model posts. The
   relay follows each change of host by the first notice in its mailbox it can check, the order the model's relay
   already stands for, and takes the new host's proofs once one shows its log extends the base; the model's one change
-  of host needs nothing more of it.
+  of host needs nothing more of it. It checks a notice against the state at its base as a bridge does, by the `moving`
+  leaf proved against the state root the base checkpoint names, so the first notice it can check is the bridges'
+  first: an exit notice past a passed move to another standby, or a `host.move` whose move hadn't taken effect by its
+  base, decides for neither, as the model's bridges skip it.
 - The relay is honest: one order of notices that every reader sees a prefix of. A relay that shows readers different
   first notices could split an exit before these fixes too.
 - A stale `exit-signed.json` after a crash between `tryRepoint`'s config write and the file's removal: it matters only

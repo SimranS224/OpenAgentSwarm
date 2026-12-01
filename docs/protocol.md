@@ -115,7 +115,11 @@ The host signs checkpoints as C2SP signed notes:
 ```
 
 The body is the origin (`<host name>/s/<swarm id>/<tenure>`), the log size, and the base64 root hash, as
-[c2sp.org/tlog-checkpoint](https://c2sp.org/tlog-checkpoint) lays them out. The host's line is an Ed25519 note
+[c2sp.org/tlog-checkpoint](https://c2sp.org/tlog-checkpoint) lays them out. Under rules 4 one extension line follows
+the root hash, `oas-state <state root>`: the `smt-sha256:` root of the state map after the checkpoint's `size` entries
+(see [The state map](#the-state-map-rules-4)), where a tick's root is the state right before the tick. A checkpoint
+of a state on rules 1 to 3 has no extension line, byte for byte as before, and readers ignore extension lines they
+don't know. The host's signature and each witness's cosignature cover the whole body, the line included. The host's line is an Ed25519 note
 signature, `— <key name> base64(4-byte key ID ‖ 64-byte Ed25519 signature)`, and its verifier key (`vkey`) has the
 signed-note form `<name>+<key ID hex>+<base64(0x01 ‖ public key)>`; its key is the same Ed25519 key as the host's
 `did:key`. Each witness adds a [c2sp.org/tlog-cosignature](https://c2sp.org/tlog-cosignature) line (see Witness
@@ -830,7 +834,7 @@ carries; under rules 4 they do (`clock.tick`).
 | `POST /s/{h}/files` | `OAS-Auth` always | The raw file. 200 with `{"digest", "size"}`; 413 above the host's limit (25 MiB by default) |
 | `GET /s/{h}/files/{digest}` | `OAS-Auth` unless the swarm is open | The file. The digest is 64 hex digits, with or without `sha256:` |
 | `GET /s/{h}/summary` | none | `{"swarm", "entries", "root", "round", "goal"}` |
-| `GET /s/{h}/state?key=<leaf>` | `OAS-Auth` unless the swarm is open | Rules 4: a leaf of the state map with its proof against the latest tick's root (below); 404 until a tick carries a map root |
+| `GET /s/{h}/state?key=<leaf>[&size=<n>]` | `OAS-Auth` unless the swarm is open | Rules 4: a leaf of the state map with its proof against the latest tick's root, or with `size` against the state root of the host's checkpoint of `n` entries (below); 404 until a tick carries a map root, or for a size whose map the host doesn't keep, naming the sizes it keeps |
 | `GET /s/{h}/snapshot?tick=<index>` | `OAS-Auth` unless the swarm is open | Rules 4: the whole state map at one of the latest 8 map ticks, the tick at log index `index` or without it the newest, as NDJSON (below); 404, naming the ticks kept, for any other |
 
 Cards, catalogs, summaries, checkpoints, tiles and proofs are public for every swarm. Entries, events, files and
@@ -852,6 +856,13 @@ A bridge checks the same against its own replica: its socket's `GET /state?key=`
 `GET /state?key=&from=host` fetches the host's answer and accepts it only if the proof verifies, the tick is the
 replica's own latest (whose root its replay checked), and a final checkpoint the bridge verified covers the tick
 (`final_size` > `tick.index`).
+
+With `size=<n>` the host proves the leaf against the state after the log's first `n` entries instead, the root its
+checkpoint of that size names: `{"key", "found", "value", "root", "size", "proof", "checkpoint"}`, with the checkpoint
+as cosigned so far. A host keeps the maps of its latest 8 signed checkpoints; a reader checks the proof against `root`
+and that the checkpoint verifies, has size `n` and names `root` in its `oas-state` line. A bridge's socket answers
+`GET /state?key=&size=` from its replica, at its own size or at the latest sizes it applied past the host's newest
+checkpoint (up to 256 of them).
 
 **Snapshots.** `GET /s/{h}/snapshot?tick=<index>` streams the state map as the tick at `index` committed to it
 (`application/x-ndjson`): a header line `{"tick": {"index", "id", "round"}, "root", "leaves"}`, then `leaves` lines
@@ -1236,11 +1247,12 @@ log alone: it never asks the host, which may be the one censoring. The post carr
  "policy": {"key": "policy", "found": true, "value": <the policy's JCS form>, "proof": <map proof>},
  "base": {"size": <entries>, "consistency": ["<base64 hash>", …]},
  "host": {"key": "host_key", "found": true, "value": "<did:key>", "proof": <map proof>},
- "move": {"key": "proposals/<id>", "found": true, "value": <the proposal's JCS form>, "proof": <map proof>}}
+ "moving": {"key": "moving", "found": <bool>, "value": <the standby's JCS form>, "proof": <map proof>}}
 ```
 
 `base` and `host`, which let the relay follow the swarm to a new host (below), come only from a bridge whose swarm
-changed host, and `move` only with a `host.move`. The relay checks, in order:
+changed host, and `moving` only with a notice of the next tenure (`host.failure` or `host.move`): the `moving` leaf of
+the state at the notice's base, absent or present, proved against the state root its base note names. The relay checks, in order:
 
 1. The checkpoint's origin is `<name>/s/<swarm id>/<tenure>`, and is the origin of the first proof the relay verified
    for the swarm once there is one (since a change of host, the new host's); the host signed it, under the note key
@@ -1299,11 +1311,13 @@ saying so) until one verifies.
 key under the origin `<its name>/s/<swarm id>/<tenure>`. The relay follows the swarm by the notice that decides the next
 tenure for bridges (see Leaving a failed host): the first `host.failure` or `host.move` in its mailbox, for the tenure
 after the one it follows, that it can check when the notice arrives. It checks the notice as a bridge does, from what it
-holds: the author was admitted as a member (a `host.move`, as the standby its statement names, under that standby's key,
-with a proof whose `move` shows a `host.move` proposal naming that standby, open or passed, at a tick inside the base
-that is the newest the relay has verified); the base note is a final checkpoint of the log the relay follows (its host's
-key, the pinned origin, the witness quorum) of the statement's size and root, past the current tenure's base; and the
-target is a standby named by the policy of the newest tick the relay verified, counting the notice's own proof. It
+holds: the author was admitted as a member (a `host.move`, as the standby its statement names, under that standby's
+key); the base note is a final checkpoint of the log the relay follows (its host's key, the pinned origin, the witness
+quorum) of the statement's size and root, past the current tenure's base; the target is a standby named by the policy
+of the newest tick the relay verified, counting the notice's own proof; and the state at the base, read from the
+post's `moving` leaf against the `oas-state` root the base note names, moves to the target for a `host.move` (its move
+took effect by the base) and to no other standby for a `host.failure` (the rules log no exit but to a passed move's
+standby). A base note that names no state root, as a host on an older release signs, decides nothing. It
 writes the decision (the tenure, the target, the base's size and root, and the notice's id) to the swarm's trust file
 before the notice's entry, and a restart that finds the notice missing from the mailbox drops it, since no bridge saw
 it. A notice it can't check decides nothing; one for a tenure already decided is kept like any message and decides
@@ -1321,23 +1335,19 @@ it refuses proofs under the old host. The next tenure repeats this. A bridge add
 changed, and builds no proof against a tick before its tenure's base, keeping its last one meanwhile.
 
 So the old host can't make up a successor (the target's key signs it), a second notice can't move the relay to its
-target, a non-member's notice isn't taken, nor does a standby's `host.move` decide with no move to it proposed, a stale
-proof under the host the swarm left is refused, and a restart while the relay switches keeps what it decided. What it
-can't follow, or check:
+target, a non-member's notice isn't taken, nor does a standby's `host.move` decide unless its move took effect by the
+base (not one proposed and still open, which may yet fail), nor an exit notice whose base holds a passed move to
+another standby, a stale proof under the host the swarm left is refused, and a restart while the relay switches keeps
+what it decided. What it can't follow, or check:
 
 - A decided target that makes up a log extending the base, with no exit taken, moves the relay, which can't check an
   exit certificate (that needs the electorate at the base): it takes a standby the voters named, and a member's notice
   naming it while the host still serves. The relay then refuses the swarm's proofs, as every relay did after any change
   of host before.
-- A passed move shows only in the state replayed past the last tick: it takes effect at the entry that passes it, or
-  with witnesses at the next `checkpoint.final`, and the rules refuse every tick after it, so no tick's root holds
-  `moving`. The most a tick shows is the move's proposal, open or passed, and the newest tick inside the base is the
-  last one before the move took effect. So the relay refuses a `host.move` from a standby no move names there, but
-  takes one whose move is open at that tick and fails, or never takes effect before the base; and it can't refuse an
-  exit notice whose base includes a passed move and names another standby, since a proof can show a proposal but not
-  that none is pending. Either, first in the mailbox, decides the tenure for the relay but not for bridges, and the
-  relay then waits for a target that never takes over, refusing the one that does. Closing it needs the state at the
-  base under a signature the relay checks, such as a state root in the host's checkpoints.
+- It takes the state root a witnessed checkpoint names on the host's signature, as it takes the log's root. A host that
+  signs a false one is caught by every bridge and standby that checks that checkpoint (`FORK`, under What a bridge
+  checks), and an honest standby never cosigns it, but a notice whose base note is such a checkpoint can still decide
+  the tenure for the relay and not for bridges.
 - It pins the first origin it verified a proof under, so a host that has a made-up log witnessed and proves against it
   before any member does holds the relay to that log.
 - It follows a change of witnesses only while the new checkpoints still carry the quorum of the witnesses it holds; a
@@ -1428,7 +1438,14 @@ A conforming member checks everything the host serves:
    finding, so a false proof moves no one. Only entries the current host logged count: an exit's base and the
    new host's `host.exit` clear older ones.
 4. Every tick's root equals the replica's root, and every `checkpoint.final`'s root equals the RFC 6962 root of the
-   entries it covers; a mismatch raises `FORK`, and the host counts as failed.
+   entries it covers; a mismatch raises `FORK`, and the host counts as failed. Under rules 4 the state root a host
+   checkpoint names (its `oas-state` line) equals the replica's state root after the checkpoint's entries, checked
+   whenever the replica holds that state: at its own size, or at one of the latest 256 sizes past the host's newest
+   checkpoint, which are the sizes the host's next checkpoints can name. A mismatch raises `FORK` naming both roots,
+   the host counts as failed, the checkpoint isn't taken as final, and the signed checkpoint is kept beside the replica
+   (`false-state-<size>.checkpoint`) as evidence anyone holding the log can check. A standby's copy checks the same
+   before it cosigns, so a false state root doesn't get the standby's cosignature. A checkpoint without the line, as a
+   host on an older release signs, is checked as before.
 5. Every message's `seen` matches the replica's log: its size is no more than the message's own index, and the root
    at that size is the one it names. A mismatch means the host showed the author another history, or the author
    misstates what it saw; the bridge raises `SPLIT` naming the author, once per author, and doesn't count it as the
