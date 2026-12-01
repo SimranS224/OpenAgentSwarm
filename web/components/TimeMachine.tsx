@@ -257,7 +257,6 @@ export function TimeMachine({ id, name, base, timeline, missing, tasks, members,
     if (vRef.current >= total) {
       vRef.current = 0;
       setV(0);
-      lastCursor.current = 0;
     }
     setPlaying(true);
   };
@@ -271,8 +270,8 @@ export function TimeMachine({ id, name, base, timeline, missing, tasks, members,
   const atNow = !travel || v >= total;
   const when = whenLabel(story ? atOf(story.events, v) : NaN);
   const valueText = atNow ? "now" : `${when.day} ${when.time} UTC`;
-  const story_ = story && !atNow ? [...story.marks].reverse().find((x) => x.v <= v + 1e-6) : undefined;
-  const caption = atNow ? "The swarm as it is now. Press play, or drag back through its history." : story_ ? milestoneText(story_.m) : "Before its first milestone.";
+  const latest = story && !atNow ? [...story.marks].reverse().find((x) => x.v <= v + 1e-6) : undefined;
+  const caption = atNow ? "The swarm as it is now. Press play, or drag back through its history." : latest ? milestoneText(latest.m) : "Before its first milestone.";
 
   const jumpMark = (dir: 1 | -1) => {
     const list = dir > 0 ? markStops.filter((x) => x > v + 1e-6) : markStops.filter((x) => x < v - 1e-6);
