@@ -5,3 +5,4 @@
 /npm-bins/
 /npm-out/
 /npm-dist/
+__pycache__/

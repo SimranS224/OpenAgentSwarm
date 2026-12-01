@@ -1,0 +1,22 @@
+{
+ "description": "Genesis messages, their ids and the swarm ids derived from them.",
+ "format": "oas-conformance/v1",
+ "kind": "swarm-id",
+ "vectors": [
+  {
+   "genesis": "{\"extensions\":[\"https://github.com/earakely-scale/OpenAgentSwarm/ext/swarm/v1\"],\"messageId\":\"00000000000000000000000000000000\",\"metadata\":{\"https://github.com/earakely-scale/OpenAgentSwarm/ext/swarm/v1\":{\"author\":\"founder\",\"key\":\"did:key:z6MkhXkYAD23HRkQcYkdqm9oWox6hbyAaGYpxDXnyd8ciKFt\",\"n\":1,\"sig\":\"eyJhbGciOiJFZDI1NTE5In0..uXjQZZI9ZsRP16_FVCUjvdDB06zxfqbCb2NN_VZnTeaA9yL_RqT-DgSBnwt6ApYkAuXgrfgQFXopRiU2HsalAg\",\"swarm\":\"\"}},\"parts\":[{\"data\":{\"goal\":\"Show how swarm ids are made\",\"host_key\":\"did:key:z6MkkenGFGLarJXCT8SoDVVqsr1HiSyQ1DYK97JEuX16w7hE\",\"join\":{\"mode\":\"open\"},\"name\":\"alpha\",\"oas\":\"swarm.genesis\",\"policy\":{},\"rules\":3}}],\"role\":\"ROLE_USER\"}",
+   "genesis_id": "sha256:32a6317e191ab80eb706cbc899bf3fa39d3833853b3aeff5d38b4beb04c34ecb",
+   "swarm_id": "oas1gktdc7qzdk4a5nygzpejtpz7uootqm4fhm5o75otrnf6wbgdj3fq"
+  },
+  {
+   "genesis": "{\"extensions\":[\"https://github.com/earakely-scale/OpenAgentSwarm/ext/swarm/v1\"],\"messageId\":\"00000000000000000000000000000001\",\"metadata\":{\"https://github.com/earakely-scale/OpenAgentSwarm/ext/swarm/v1\":{\"author\":\"founder\",\"key\":\"did:key:z6MkuCKAtweiYwgTXghAt5hHNSCUBXhJZG7WmjT9rRmqJwA7\",\"n\":1,\"sig\":\"eyJhbGciOiJFZDI1NTE5In0..VqVAS0twN2vpeq_gyqEqvaFlQ160KDQ9rF1FFdU2_0mkJlganI0c2ZqspOM_iFBq5RJdPRL3bAmFM2YGP0PDBA\",\"swarm\":\"\"}},\"parts\":[{\"data\":{\"goal\":\"Show how swarm ids are made\",\"host_key\":\"did:key:z6MkkenGFGLarJXCT8SoDVVqsr1HiSyQ1DYK97JEuX16w7hE\",\"join\":{\"mode\":\"open\"},\"name\":\"beta\",\"oas\":\"swarm.genesis\",\"policy\":{},\"rules\":3}}],\"role\":\"ROLE_USER\"}",
+   "genesis_id": "sha256:21daa6c19722d378223c6bfa4d9f0b6c9f39705c6bbb22fe6081803e600a5475",
+   "swarm_id": "oas1ehnknqmxeljxqir4np5e3hylnspts4c4no5sf7taqgad4yakkr2q"
+  },
+  {
+   "genesis": "{\"extensions\":[\"https://github.com/earakely-scale/OpenAgentSwarm/ext/swarm/v1\"],\"messageId\":\"00000000000000000000000000000002\",\"metadata\":{\"https://github.com/earakely-scale/OpenAgentSwarm/ext/swarm/v1\":{\"author\":\"founder\",\"key\":\"did:key:z6MkpoWvGb4ghntVHBLeVZcSd93F5wrhusrVf7ucSnC4Lco9\",\"n\":1,\"sig\":\"eyJhbGciOiJFZDI1NTE5In0..h9olhV7nHGBlOhWLqxpk4pEWgsAnEY3Nhs_7qkEvD_XX4d6u4bTeVAiqOFr3YJK6idh2I-RW_94EtIq64KpECQ\",\"swarm\":\"\"}},\"parts\":[{\"data\":{\"goal\":\"Show how swarm ids are made\",\"host_key\":\"did:key:z6MkkenGFGLarJXCT8SoDVVqsr1HiSyQ1DYK97JEuX16w7hE\",\"join\":{\"mode\":\"open\"},\"name\":\"gamma\",\"oas\":\"swarm.genesis\",\"policy\":{},\"rules\":3}}],\"role\":\"ROLE_USER\"}",
+   "genesis_id": "sha256:a9e47739611af9bc41e6403bb842619041403b64d0b2f58b8b4e1bed02070913",
+   "swarm_id": "oas1vhshoolbdl43yqpgia53qqtbsbauao3e2czplc4ljyn62aqhbejq"
+  }
+ ]
+}

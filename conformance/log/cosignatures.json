@@ -1,0 +1,182 @@
+{
+ "description": "Verifier keys, cosignature/v1 signed messages, and how many of a list of witness keys cosigned a checkpoint.",
+ "format": "oas-conformance/v1",
+ "kind": "cosignature",
+ "vectors": [
+  {
+   "type": "vkey",
+   "name": "witness1.example",
+   "key_type": 4,
+   "public_key": "96502f08d55cf5b803f3b7371f9c66c3193474621af512d0385e6f5f438b5a52",
+   "vkey": "witness1.example+654dde2a+BJZQLwjVXPW4A/O3Nx+cZsMZNHRiGvUS0Dheb19Di1pS"
+  },
+  {
+   "type": "vkey",
+   "name": "witness1.example",
+   "key_type": 1,
+   "public_key": "96502f08d55cf5b803f3b7371f9c66c3193474621af512d0385e6f5f438b5a52",
+   "vkey": "witness1.example+9d61e054+AZZQLwjVXPW4A/O3Nx+cZsMZNHRiGvUS0Dheb19Di1pS"
+  },
+  {
+   "type": "vkey",
+   "name": "witness2.example",
+   "key_type": 4,
+   "public_key": "9e4e9f9cb726e8999c450f4823592548dd00e2495f8c7558e689d15be0ae9aa8",
+   "vkey": "witness2.example+c8069f9d+BJ5On5y3JuiZnEUPSCNZJUjdAOJJX4x1WOaJ0Vvgrpqo"
+  },
+  {
+   "type": "vkey",
+   "name": "witness2.example",
+   "key_type": 1,
+   "public_key": "9e4e9f9cb726e8999c450f4823592548dd00e2495f8c7558e689d15be0ae9aa8",
+   "vkey": "witness2.example+05588ea2+AZ5On5y3JuiZnEUPSCNZJUjdAOJJX4x1WOaJ0Vvgrpqo"
+  },
+  {
+   "type": "vkey",
+   "name": "w",
+   "key_type": 4,
+   "public_key": "cb63b20ca1a54b7d0d114aa0bd31928eb0f33a02dfe6a58843ce7875c3f09eb0",
+   "vkey": "w+477a1b9b+BMtjsgyhpUt9DRFKoL0xko6w8zoC3+aliEPOeHXD8J6w"
+  },
+  {
+   "type": "vkey",
+   "name": "w",
+   "key_type": 1,
+   "public_key": "cb63b20ca1a54b7d0d114aa0bd31928eb0f33a02dfe6a58843ce7875c3f09eb0",
+   "vkey": "w+5a32125a+ActjsgyhpUt9DRFKoL0xko6w8zoC3+aliEPOeHXD8J6w"
+  },
+  {
+   "type": "message",
+   "timestamp": 1764547200,
+   "text": "host.example/s/oas1examplexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/1\n42\nAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n",
+   "message": "cosignature/v1\ntime 1764547200\nhost.example/s/oas1examplexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/1\n42\nAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n"
+  },
+  {
+   "type": "count",
+   "name": "no cosignatures",
+   "note": "host.example/s/oas1examplexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/0\n64\naGZafnVnqdW9M7MzlqBXonUBreuuphTbYSvauWtC/iM=\n\n— host.example Jo9EEAhLsrTfLDaG9vFgCinn4PPMeWYzgipfLlZ92wLrdiikH13KTqcUFEVPJ2spJUec03DFls2IMhzxj77al4LodAI=\n",
+   "vkeys": [
+    "witness1.example+654dde2a+BJZQLwjVXPW4A/O3Nx+cZsMZNHRiGvUS0Dheb19Di1pS",
+    "witness2.example+c8069f9d+BJ5On5y3JuiZnEUPSCNZJUjdAOJJX4x1WOaJ0Vvgrpqo"
+   ],
+   "count": 0
+  },
+  {
+   "type": "count",
+   "name": "one of two",
+   "note": "host.example/s/oas1examplexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/0\n64\naGZafnVnqdW9M7MzlqBXonUBreuuphTbYSvauWtC/iM=\n\n— host.example Jo9EEAhLsrTfLDaG9vFgCinn4PPMeWYzgipfLlZ92wLrdiikH13KTqcUFEVPJ2spJUec03DFls2IMhzxj77al4LodAI=\n— witness1.example ZU3eKgAAAABpLNqA2tp4Ry1DANbdcujuFSKI54vsHrScNt/g1Fv60T14bqocS56IORpxE0opfTXqoVjOUXvN9Yyr1euK9//+mCJUAA==\n",
+   "vkeys": [
+    "witness1.example+654dde2a+BJZQLwjVXPW4A/O3Nx+cZsMZNHRiGvUS0Dheb19Di1pS",
+    "witness2.example+c8069f9d+BJ5On5y3JuiZnEUPSCNZJUjdAOJJX4x1WOaJ0Vvgrpqo"
+   ],
+   "count": 1
+  },
+  {
+   "type": "count",
+   "name": "two of two",
+   "note": "host.example/s/oas1examplexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/0\n64\naGZafnVnqdW9M7MzlqBXonUBreuuphTbYSvauWtC/iM=\n\n— host.example Jo9EEAhLsrTfLDaG9vFgCinn4PPMeWYzgipfLlZ92wLrdiikH13KTqcUFEVPJ2spJUec03DFls2IMhzxj77al4LodAI=\n— witness1.example ZU3eKgAAAABpLNqA2tp4Ry1DANbdcujuFSKI54vsHrScNt/g1Fv60T14bqocS56IORpxE0opfTXqoVjOUXvN9Yyr1euK9//+mCJUAA==\n— witness2.example yAafnQAAAABpLNqAI4rvej+QhMr6Tboavxl2XxqFjMicyoRLmmBL/MfLvUvzYIhOtx+18Lbvl7C+pMzv4bKrfuU9pVu3TzcBYR0sDw==\n",
+   "vkeys": [
+    "witness1.example+654dde2a+BJZQLwjVXPW4A/O3Nx+cZsMZNHRiGvUS0Dheb19Di1pS",
+    "witness2.example+c8069f9d+BJ5On5y3JuiZnEUPSCNZJUjdAOJJX4x1WOaJ0Vvgrpqo"
+   ],
+   "count": 2
+  },
+  {
+   "type": "count",
+   "name": "two of three",
+   "note": "host.example/s/oas1examplexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/0\n64\naGZafnVnqdW9M7MzlqBXonUBreuuphTbYSvauWtC/iM=\n\n— host.example Jo9EEAhLsrTfLDaG9vFgCinn4PPMeWYzgipfLlZ92wLrdiikH13KTqcUFEVPJ2spJUec03DFls2IMhzxj77al4LodAI=\n— witness2.example yAafnQAAAABpLNqAI4rvej+QhMr6Tboavxl2XxqFjMicyoRLmmBL/MfLvUvzYIhOtx+18Lbvl7C+pMzv4bKrfuU9pVu3TzcBYR0sDw==\n— witness1.example ZU3eKgAAAABpLNqA2tp4Ry1DANbdcujuFSKI54vsHrScNt/g1Fv60T14bqocS56IORpxE0opfTXqoVjOUXvN9Yyr1euK9//+mCJUAA==\n",
+   "vkeys": [
+    "witness1.example+654dde2a+BJZQLwjVXPW4A/O3Nx+cZsMZNHRiGvUS0Dheb19Di1pS",
+    "witness2.example+c8069f9d+BJ5On5y3JuiZnEUPSCNZJUjdAOJJX4x1WOaJ0Vvgrpqo",
+    "witness3.example+c988d79f+BHLCwdCshk5I8dvSSOrN//tSWsnIFq6o13X4Uqg0Tvwt"
+   ],
+   "count": 2
+  },
+  {
+   "type": "count",
+   "name": "a key listed twice counts once per listing",
+   "note": "host.example/s/oas1examplexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/0\n64\naGZafnVnqdW9M7MzlqBXonUBreuuphTbYSvauWtC/iM=\n\n— host.example Jo9EEAhLsrTfLDaG9vFgCinn4PPMeWYzgipfLlZ92wLrdiikH13KTqcUFEVPJ2spJUec03DFls2IMhzxj77al4LodAI=\n— witness1.example ZU3eKgAAAABpLNqA2tp4Ry1DANbdcujuFSKI54vsHrScNt/g1Fv60T14bqocS56IORpxE0opfTXqoVjOUXvN9Yyr1euK9//+mCJUAA==\n",
+   "vkeys": [
+    "witness1.example+654dde2a+BJZQLwjVXPW4A/O3Nx+cZsMZNHRiGvUS0Dheb19Di1pS",
+    "witness1.example+654dde2a+BJZQLwjVXPW4A/O3Nx+cZsMZNHRiGvUS0Dheb19Di1pS"
+   ],
+   "count": 2
+  },
+  {
+   "type": "count",
+   "name": "the host's own signature isn't a witness's",
+   "note": "host.example/s/oas1examplexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/0\n64\naGZafnVnqdW9M7MzlqBXonUBreuuphTbYSvauWtC/iM=\n\n— host.example Jo9EEAhLsrTfLDaG9vFgCinn4PPMeWYzgipfLlZ92wLrdiikH13KTqcUFEVPJ2spJUec03DFls2IMhzxj77al4LodAI=\n— witness1.example ZU3eKgAAAABpLNqA2tp4Ry1DANbdcujuFSKI54vsHrScNt/g1Fv60T14bqocS56IORpxE0opfTXqoVjOUXvN9Yyr1euK9//+mCJUAA==\n",
+   "vkeys": [
+    "host.example+268f4410+AU6KHpbglezmBkfL8UxX5HTljF/sUrnFYEYCMO2XUt6D",
+    "witness1.example+654dde2a+BJZQLwjVXPW4A/O3Nx+cZsMZNHRiGvUS0Dheb19Di1pS"
+   ],
+   "count": 2
+  },
+  {
+   "type": "count",
+   "name": "a timestamp changed",
+   "note": "host.example/s/oas1examplexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/0\n64\naGZafnVnqdW9M7MzlqBXonUBreuuphTbYSvauWtC/iM=\n\n— host.example Jo9EEAhLsrTfLDaG9vFgCinn4PPMeWYzgipfLlZ92wLrdiikH13KTqcUFEVPJ2spJUec03DFls2IMhzxj77al4LodAI=\n— witness1.example ZU3eKgEAAABpLNqA2tp4Ry1DANbdcujuFSKI54vsHrScNt/g1Fv60T14bqocS56IORpxE0opfTXqoVjOUXvN9Yyr1euK9//+mCJUAA==\n",
+   "vkeys": [
+    "witness1.example+654dde2a+BJZQLwjVXPW4A/O3Nx+cZsMZNHRiGvUS0Dheb19Di1pS",
+    "witness2.example+c8069f9d+BJ5On5y3JuiZnEUPSCNZJUjdAOJJX4x1WOaJ0Vvgrpqo"
+   ],
+   "count": 0
+  },
+  {
+   "type": "count",
+   "name": "a signature byte changed",
+   "note": "host.example/s/oas1examplexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/0\n64\naGZafnVnqdW9M7MzlqBXonUBreuuphTbYSvauWtC/iM=\n\n— host.example Jo9EEAhLsrTfLDaG9vFgCinn4PPMeWYzgipfLlZ92wLrdiikH13KTqcUFEVPJ2spJUec03DFls2IMhzxj77al4LodAI=\n— witness1.example ZU3eKgAAAABpLNqA2tp4Ry1DANbdcujuFCKI54vsHrScNt/g1Fv60T14bqocS56IORpxE0opfTXqoVjOUXvN9Yyr1euK9//+mCJUAA==\n",
+   "vkeys": [
+    "witness1.example+654dde2a+BJZQLwjVXPW4A/O3Nx+cZsMZNHRiGvUS0Dheb19Di1pS",
+    "witness2.example+c8069f9d+BJ5On5y3JuiZnEUPSCNZJUjdAOJJX4x1WOaJ0Vvgrpqo"
+   ],
+   "count": 0
+  },
+  {
+   "type": "count",
+   "name": "over another checkpoint",
+   "note": "host.example/s/oas1examplexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/0\n64\naGZafnVnqdW9M7MzlqBXonUBreuuphTbYSvauWtC/iM=\n\n— host.example Jo9EEAhLsrTfLDaG9vFgCinn4PPMeWYzgipfLlZ92wLrdiikH13KTqcUFEVPJ2spJUec03DFls2IMhzxj77al4LodAI=\n— witness1.example ZU3eKgAAAABpLNqAc5uAjvM/hpbfsW6X2WBbWsohMv4tiL0fRzL+dcQurfpYMLvssIil3EMeXQTGmfqhkydZ4/z7JZCyfgWlWp9NDg==\n",
+   "vkeys": [
+    "witness1.example+654dde2a+BJZQLwjVXPW4A/O3Nx+cZsMZNHRiGvUS0Dheb19Di1pS"
+   ],
+   "count": 0
+  },
+  {
+   "type": "count",
+   "name": "a witness's name with another key",
+   "note": "host.example/s/oas1examplexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/0\n64\naGZafnVnqdW9M7MzlqBXonUBreuuphTbYSvauWtC/iM=\n\n— host.example Jo9EEAhLsrTfLDaG9vFgCinn4PPMeWYzgipfLlZ92wLrdiikH13KTqcUFEVPJ2spJUec03DFls2IMhzxj77al4LodAI=\n— witness1.example 7BLLVQAAAABpLNqAQBNco2kkHw1xsVbIwqt8cAmNIiJ9WKNPH3gvmwMdZEIa3jzut/ao3DbzIa+Du43HRim3aFJfweIh+u3u9U7pDg==\n",
+   "vkeys": [
+    "witness1.example+654dde2a+BJZQLwjVXPW4A/O3Nx+cZsMZNHRiGvUS0Dheb19Di1pS"
+   ],
+   "count": 0
+  },
+  {
+   "type": "count",
+   "name": "a plain key counts its own cosignature/v1 line",
+   "note": "host.example/s/oas1examplexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/0\n64\naGZafnVnqdW9M7MzlqBXonUBreuuphTbYSvauWtC/iM=\n\n— host.example Jo9EEAhLsrTfLDaG9vFgCinn4PPMeWYzgipfLlZ92wLrdiikH13KTqcUFEVPJ2spJUec03DFls2IMhzxj77al4LodAI=\n— legacy.example zbSOMgAAAABpLNqA3WA1dZkCcPSAm8pveujh2wdytoQk7MMnmZOs8TMyXUF6UF6WhZnnH6s5dT0VBGHmWIBZZHwS6bJdPYVMIiTOCw==\n",
+   "vkeys": [
+    "legacy.example+4f58e3c4+AfMy3T713b+1BMb2Ko1TTz+W/0sUW5Y20t/1KRzIUZKH"
+   ],
+   "count": 1
+  },
+  {
+   "type": "count",
+   "name": "a cosignature/v1 key doesn't count a plain signature",
+   "note": "host.example/s/oas1examplexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/0\n64\naGZafnVnqdW9M7MzlqBXonUBreuuphTbYSvauWtC/iM=\n\n— host.example Jo9EEAhLsrTfLDaG9vFgCinn4PPMeWYzgipfLlZ92wLrdiikH13KTqcUFEVPJ2spJUec03DFls2IMhzxj77al4LodAI=\n— legacy.example zbSOMs1ZgX1xV0FBEnNDYHIErBlmjuuh3AYM3FPeY+ShuYjh+Mc1G7k5HA5DbwEfB1swCuT7kg/igzbbLFVNCKqqvgc=\n",
+   "vkeys": [
+    "legacy.example+cdb48e32+BPMy3T713b+1BMb2Ko1TTz+W/0sUW5Y20t/1KRzIUZKH"
+   ],
+   "count": 0
+  },
+  {
+   "type": "count",
+   "name": "a bad key is skipped",
+   "note": "host.example/s/oas1examplexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/0\n64\naGZafnVnqdW9M7MzlqBXonUBreuuphTbYSvauWtC/iM=\n\n— host.example Jo9EEAhLsrTfLDaG9vFgCinn4PPMeWYzgipfLlZ92wLrdiikH13KTqcUFEVPJ2spJUec03DFls2IMhzxj77al4LodAI=\n— witness1.example ZU3eKgAAAABpLNqA2tp4Ry1DANbdcujuFSKI54vsHrScNt/g1Fv60T14bqocS56IORpxE0opfTXqoVjOUXvN9Yyr1euK9//+mCJUAA==\n",
+   "vkeys": [
+    "not a key",
+    "witness1.example+654dde2a+BJZQLwjVXPW4A/O3Nx+cZsMZNHRiGvUS0Dheb19Di1pS"
+   ],
+   "count": 1
+  }
+ ]
+}
