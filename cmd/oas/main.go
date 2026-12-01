@@ -151,8 +151,8 @@ Run infrastructure:
                                         follow the listed hosts' open swarms and serve them as JSON
   oas registry serve --hosts-file F | check [--online] F   serve or check a curated host list
   oas relay serve --dir D --name N [--listen :8093] [--drand-url U] [--max-swarms N] [--max-bytes B]
-                  [--max-swarm-bytes B] [--max-swarm-entries N] [--max-author-entries N]
-                                        the fallback relay members post to when the host won't log a message
+                  [--max-swarm-bytes B] [--max-swarm-entries N] [--max-author-entries N] [--max-proof-lag R]
+                  [--require-proofs]    the fallback relay members post to when the host won't log a message
 `
 
 func main() {
@@ -398,8 +398,13 @@ func runRelay(args []string) error {
 		"may hold (0: the default)")
 	maxAuthorEntries := fs.Int("max-author-entries", relay.DefaultMaxAuthorEntries, "most entries one key may have "+
 		"in a swarm's mailbox (0: the default)")
+	maxProofLag := fs.Int("max-proof-lag", relay.DefaultMaxProofLag, "most rounds a rules-4 membership proof's tick "+
+		"may trail the newest the relay verified for the swarm (0: the default)")
+	requireProofs := fs.Bool("require-proofs", false, "take posts only with a membership proof, refusing swarms on "+
+		"rules 1 to 3")
 	fs.Parse(args[1:])
-	if *maxSwarms < 0 || *maxBytes < 0 || *maxSwarmBytes < 0 || *maxSwarmEntries < 0 || *maxAuthorEntries < 0 {
+	if *maxSwarms < 0 || *maxBytes < 0 || *maxSwarmBytes < 0 || *maxSwarmEntries < 0 || *maxAuthorEntries < 0 ||
+		*maxProofLag < 0 {
 		return errors.New("a relay's limits can't be negative; 0 means the default")
 	}
 	r, err := relay.Open(*dir, *name, *drandURL)
@@ -408,6 +413,7 @@ func runRelay(args []string) error {
 	}
 	r.MaxSwarms, r.MaxBytes, r.MaxSwarmBytes = *maxSwarms, *maxBytes, *maxSwarmBytes
 	r.MaxSwarmEntries, r.MaxAuthorEntries = *maxSwarmEntries, *maxAuthorEntries
+	r.MaxProofLag, r.RequireProofs = *maxProofLag, *requireProofs
 	log.Printf("relay %s: vkey %s", r.Name(), r.VKey())
 	return http.ListenAndServe(*listen, r.Handler())
 }

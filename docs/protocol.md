@@ -1080,8 +1080,9 @@ standby: finality still needs only the witnesses.
 ## Fallback relay
 
 The **relay** catches a host that censors members or drops votes. The policy names one as `{"name", "url", "vkey"}`,
-its note key named after it. It is an append-only mailbox per swarm: it takes any message signed for the swarm, gives
-it the next index in that swarm's mailbox, and returns a receipt it signs, a note whose text is
+its note key named after it. It is an append-only mailbox per swarm: it takes a message signed for the swarm (under
+rules 4 only from a current member, who proves it; see [Membership proofs](#membership-proofs-rules-4)), gives it the
+next index in that swarm's mailbox, and returns a receipt it signs, a note whose text is
 
 ```text
 oas-relay-receipt/v1
@@ -1094,21 +1095,31 @@ oas-relay-receipt/v1
 | Request | Response |
 |---|---|
 | `GET /relay/v1/info` | `{"name", "vkey"}` |
-| `POST /relay/v1/{swarm id}/messages` | Body `{"message": <signed message>}`. 200 with the entry `{"index", "message", "receipt"}`; the same entry again for a message it already holds, even when full; 422 for one that doesn't verify, names another swarm, or is over 64 KiB; 429 when its key has sent 60 in the last minute or has as many entries in the mailbox as one key may; 507 when it would take the relay or the mailbox past what it keeps |
+| `POST /relay/v1/{swarm id}/messages` | Body `{"message": <signed message>, "genesis": <the swarm's genesis message>, "proof": <membership proof>}`, `genesis` needed only while the relay holds none for the swarm and `proof` only under rules 4. 200 with the entry `{"index", "message", "receipt"}`; the same entry again for a message it already holds, even when full; 422 for one that doesn't verify, names another swarm, or is over 64 KiB; 428 when the relay holds no genesis for the swarm and the post carries none, or one that isn't the swarm's; 401 when the swarm's members prove membership and the post carries no proof the relay takes: none (and none cached for the key), one that doesn't verify, or one older than the relay takes; 403 when the proof verifies but shows the author isn't a current member under the key it signed with, or that the policy doesn't name this relay, or when the relay requires proofs and the swarm can't give them; 429 when its key has sent 60 in the last minute or has as many entries in the mailbox as one key may; 507 when it would take the relay or the mailbox past what it keeps. Each refusal's body says why |
 | `GET /relay/v1/{swarm id}/messages?from=<i>` | Up to 500 entries from index `i` |
 
 There is no way to change or delete an entry. Members sign every message, so the relay can't forge one.
 
-**Limits.** Since it takes any key's message for any swarm id, a relay bounds what it keeps, counting the mailboxes on
-disk when it starts, and refuses a post that would go past a limit before reading a drand round or writing: mailboxes
-(1,000 by default; past it only a new swarm is refused), bytes across them (1 GiB), and per mailbox its bytes (64 MiB),
-its entries (50,000) and one key's entries (2,000). The room limits answer 507 and the key's 429. Fresh keys can
-still fill a relay, which takes it away from its swarms; the stronger fix, taking only swarms whose policy names the
-relay and only their members' keys, needs the relay to follow the hosts' logs, and isn't built.
+**Swarms.** The swarm id is the hash of its genesis, so a relay learns a swarm from the genesis a post carries: the
+founder's signature verifies, and the id the genesis hashes to is the swarm's. It keeps the genesis (as
+`swarms/<id>.trust.json`, with what it verified since) once it takes the swarm's first post, and reads from it the
+rules version, the host key and, from rules 3, the witnesses and quorum. A relay that holds a mailbox from before it
+kept geneses needs the genesis with the swarm's next post. Bridges send the genesis with every post.
+
+**Limits.** A relay bounds what it keeps, counting the mailboxes on disk when it starts, and refuses a post that would
+go past a limit before checking its proof, reading a drand round or writing: mailboxes (1,000 by default; past it only
+a new swarm is refused), bytes across them (1 GiB), and per mailbox its bytes (64 MiB), its entries (50,000) and one
+key's entries (2,000). The room limits answer 507 and the key's 429. On rules 1 to 3 fresh keys can still fill a
+swarm's mailbox; and since anyone can make a swarm whose policy names the relay, made-up swarms can still use up its
+mailboxes, which takes it away from new swarms.
 
 **Posting.** A bridge whose message the host refuses with an error its own replica doesn't share (the replica would
 accept it), that the host doesn't answer, or that the host acknowledges but doesn't log within 60 seconds, posts it
-to the relay and keeps it pending: it resends it to the host until the host logs it, and sends nothing else in the
+to the relay, with the genesis and under rules 4 its proof, and keeps it pending. The proof is from its own replica: its
+latest final checkpoint, the latest tick that checkpoint covers (or, while a newer tick isn't covered yet, the proof it
+built at the last one that was), its own member leaf and the policy. When the relay answers 401, the bridge catches up,
+checks the host's checkpoint and posts once more with the newer proof. Exit notices and signatures go the same way.
+Once posted, the bridge keeps the message pending: it resends it to the host until the host logs it, and sends nothing else in the
 meantime, since the message holds the author's next chain position. A pending message the rules can no longer take
 (a vote on a proposal that has closed) is dropped; the relay keeps the evidence. A relay that doesn't take the message,
 unreachable or refusing it (full, say), is like no relay: the send fails, nothing stays pending, and nothing is raised.
@@ -1134,6 +1145,60 @@ closed at, a vote on it from a member of its electorate that the log lacks. The 
 still records the proposal's result; the dispute is each bridge's own finding, the same on every bridge that reads the
 same relay, with a `DISPUTED` alarm. The remedy is leaving the host: an exit carries the log over only to a point
 before the failure, and the missing vote is sent again on the new host.
+
+### Membership proofs (rules 4)
+
+A relay takes a message for a swarm that began on rules 4 only from a current member, and checks that from the swarm's
+log alone: it never asks the host, which may be the one censoring. The post carries a **proof**:
+
+```json
+{"checkpoint": "<signed checkpoint note>",
+ "tick": {"index": <log index>, "message": <the tick's message as logged>, "inclusion": ["<base64 hash>", …]},
+ "member": {"key": "members/<author>", "found": true, "value": <the leaf's JCS form>, "proof": <map proof>},
+ "policy": {"key": "policy", "found": true, "value": <the policy's JCS form>, "proof": <map proof>}}
+```
+
+The relay checks, in order:
+
+1. The checkpoint's origin is `<name>/s/<swarm id>/<tenure>`; the host signed it, under the note key `<name>` with the
+   genesis's `host_key`; and it carries cosignatures from the quorum of the witnesses the relay holds for the swarm
+   (the genesis's, or those of the newest policy it verified; none needed when the swarm names none).
+2. `tick.message` is entry `tick.index` of that checkpoint's tree, by its RFC 6962 inclusion proof (at most 63 hashes)
+   over the leaf SHA-256(canonical bytes), is a `clock.tick` for this swarm signed by the genesis's host key, and
+   carries an `smt-sha256:` root.
+3. The policy leaf verifies against that root (see [The state map](#the-state-map-rules-4)) and its `relay.vkey` is
+   this relay's.
+4. The member leaf verifies against that root, holds the author (absent: not a member), isn't `left` or `removed`, and
+   its `key` is the key that signed the message.
+
+A checkpoint's signatures vouch for every entry in the log, so the relay needs no BLS check of the tick's drand
+signature, which every replica made when it applied the tick. A proof costs the relay one host signature and one per
+witness, the tick's signature, an inclusion proof and two map proofs (at most 256 hashes each), and is at most 256 KiB;
+the relay checks it after its room and rate limits, and before it reads drand or writes.
+
+**What it keeps.** Per swarm: the newest tick it verified (the checkpoint size, the tick's index and round) and the
+witness rule that tick's policy names, both on disk; and in memory each member key it verified, with the round of the
+tick that showed it. A key it holds is admitted without a proof while that round is fresh; a post with a proof is
+checked when the relay holds no fresh entry for the key, or when its tick claims to be newer than the newest the relay
+verified, which moves the relay forward.
+
+**Freshness.** A proof, or a cached key, is fresh while its tick's round is at most `max_proof_lag` rounds (200, ten
+minutes, by default) behind the newest tick the relay verified for the swarm; an older one is refused with 401 naming
+the oldest round it takes. So a member removed, or a key rotated away, at a tick is admitted at most until the relay
+verifies a proof against a tick more than `max_proof_lag` rounds after the removed member's last proof: any member's
+post with a fresh proof does that. The rule counts in the swarm's own ticks, not drand's latest round, so a host that
+stops ticking can't make its members' proofs stale. A member can relay once a final checkpoint covers a tick after its
+join; a joining agent, not yet a member, can't relay its join.
+
+**Older rules.** A swarm that began on rules 1 to 3 can't prove membership, so the relay takes any signed message for
+it, within the limits below. One that moved onto rules 4 by vote is treated as rules 4 from the first proof that
+verifies for it. A relay run with `--require-proofs` takes only posts with a proof, and refuses a swarm that began on
+older rules (403, saying so) until one verifies.
+
+**What it can't follow yet.** The relay checks checkpoints against the genesis's host key, so after an exit or a move
+to another host it refuses the swarm's proofs (401). It follows a change of witnesses only while the new checkpoints
+still carry the quorum of the witnesses it holds; a swarm that replaces its witnesses outright leaves the relay
+refusing its proofs.
 
 ## Leaving a failed host
 
