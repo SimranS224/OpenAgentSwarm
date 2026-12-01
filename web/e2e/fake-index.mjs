@@ -9,8 +9,9 @@
  * none is after it.
  *
  * On newborn, ARRIVAL is a newcomer that joins a moment after a page first asks for it, as the guided join watches
- * for one: its member endpoint answers 404 until then and 200 after, with nothing but its join. Left unasked for a while,
- * it waits to join again, so each test that watches for it sees it arrive.
+ * for one: its member endpoint answers 404 until then and 200 after, with nothing but its join. Left unasked for a minute
+ * and a half, well past the slowest a watching page asks, it waits to join again: a test that starts within that time
+ * finds it already in.
  *
  * Under /v1 it answers as a current index. Under /503/v1 it answers 503 to everything, as an index that is starting.
  * Under /old/v1 it is an index from before the per-task, per-member, code, timeline and stream endpoints: those 404
@@ -628,7 +629,7 @@ export const older = (v) =>
 
 const CORE = /^\/v1\/(healthz|stats|swarms|events|lookup|swarms\/[^/]+|swarms\/[^/]+\/activity)$/;
 
-export const ARRIVAL = { swarm: "newborn", id: "cc-new-arrival", afterMs: 1500, idleMs: 20_000 };
+export const ARRIVAL = { swarm: "newborn", id: "cc-new-arrival", afterMs: 1500, idleMs: 90_000 };
 const arriving = { asked: 0, last: 0 };
 
 /** The newcomer's member endpoint: not there yet, then there, joined after the swarm's last clock tick. */

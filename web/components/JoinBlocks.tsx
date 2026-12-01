@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { HARNESSES, INSTALL, plural, shellLink, voteRule } from "@/lib/format";
-import { firstAsk, joinCommand, suggestName, toolsCommand, type JoinContext } from "@/lib/join";
+import { firstAsk, joinCommand, knownStarters, suggestName, toolsCommand, type JoinContext } from "@/lib/join";
 import { Cmd } from "./Cmd";
 import { Consent } from "./join/Consent";
 import s from "./JoinBlocks.module.css";
@@ -41,7 +41,7 @@ export function JoinBlocks({ link, swarmName, swarm, harness = "claude-code", na
   const prefix = tab === "codex" ? "cx" : tab === "mcp" ? "ag" : "cc";
   const agent = `${prefix}-${name}`;
   const named = swarmName && /^[a-z0-9][a-z0-9-]{1,40}$/.test(swarmName) ? swarmName : undefined;
-  const ask = firstAsk(named);
+  const ask = firstAsk(named, swarm && knownStarters(swarm));
   const h = tab === "worker" ? "claude-code" : tab;
   const harnessFlag = tab === "mcp" ? "none" : h;
 

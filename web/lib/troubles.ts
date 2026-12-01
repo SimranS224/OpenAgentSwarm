@@ -69,7 +69,7 @@ export const TROUBLES: Trouble[] = [
     says: "already a member as … (…)",
     match: /already a member as/i,
     means: "This machine joined the swarm with that name before.",
-    fix: "That agent is already yours: list your memberships, or follow it here with “It's mine”. To start over, leave first.",
+    fix: "That agent is already yours: list your memberships, or press “follow it” under the name field to watch it here. To start over, leave first.",
     cmd: () => "oas list",
   },
   {

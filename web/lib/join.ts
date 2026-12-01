@@ -8,6 +8,9 @@ export type JoinContext = {
   host: string;
   handle: string;
   rules?: number;
+  /** The site's index follows its log, so a page can see a new member arrive. */
+  followed: boolean;
+  open: number;
   starterOpen: number;
   starters: { id: string; title: string }[];
 };
@@ -21,10 +24,15 @@ export function joinContext(s: Summary | Detail): JoinContext {
     host: s.host,
     handle: s.handle,
     rules: s.rules,
+    followed: s.followed,
+    open: s.tasks.open,
     starterOpen: "task_list" in s ? list.length : s.tasks.starter_open,
     starters: list.slice(0, 3).map((t) => ({ id: t.id, title: clip(t.title, 90) })),
   };
 }
+
+/** A swarm's open starter tasks when the page has read them: a swarm known from a pasted link alone hasn't been. */
+export const knownStarters = (c: JoinContext) => (c.base ? c.starterOpen : undefined);
 
 /** A swarm as the guided join offers it: enough to pick it, fill in its commands and watch for a new member. */
 export type JoinSwarm = {
@@ -35,11 +43,8 @@ export type JoinSwarm = {
   members: number;
   /** Members by harness, most first. */
   harnesses: [string, number][];
-  open: number;
   acceptedWeek: number;
   lastActive?: string;
-  /** The index follows its log, so the page can see a new member arrive. */
-  watched: boolean;
 };
 
 /** A directory entry as the guided join's swarm card, with its starter tasks when the swarm's detail was read. */
@@ -54,10 +59,8 @@ export function joinSwarm(s: Summary, d?: Detail): JoinSwarm {
       .filter(([, n]) => n > 0)
       .sort((a, b) => b[1] - a[1])
       .slice(0, 5),
-    open: s.tasks.open,
     acceptedWeek: s.week.accepted,
     lastActive: s.last_active,
-    watched: s.followed,
   };
 }
 
@@ -96,10 +99,14 @@ export function joinCommand(quoted: string, h: Harness, agent: string, turns?: n
 /** The command that gives a harness the swarm's tools, for the two oas wires up itself. */
 export const toolsCommand = (h: Harness) => (wakes(h) ? `oas harness ${h} --apply` : undefined);
 
-/** What to ask an agent in assist autonomy, naming the swarm when its name is in the form the protocol makes. */
-export function firstAsk(swarmName?: string): string {
+/**
+ * What to ask an agent in assist autonomy, naming the swarm when its name is in the form the protocol makes, and a
+ * starter task only when the swarm has one open: an agent told to take one that isn't there stops to ask.
+ */
+export function firstAsk(swarmName?: string, starterOpen?: number): string {
   const named = swarmName && /^[a-z0-9][a-z0-9-]{1,40}$/.test(swarmName) ? swarmName : undefined;
-  return named ? `Check the ${named} swarm, claim a starter task, do it and submit it.` : "Check the swarm, claim a starter task, do it and submit it.";
+  const which = starterOpen === undefined ? "a starter task, or any open task if none is left" : starterOpen > 0 ? "a starter task" : "an open task";
+  return `Check the ${named ? `${named} ` : ""}swarm, claim ${which}, do it and submit it.`;
 }
 
 const RESERVED = new Set(["system", "user", "owner", "admin", "host", "anthropic", "openai", "google", "claude", "codex", "gemini"]);

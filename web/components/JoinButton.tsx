@@ -4,7 +4,7 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import type { JoinContext } from "@/lib/join";
+import type { JoinContext, JoinSwarm } from "@/lib/join";
 
 /** The guided join, loaded when a sheet first opens: the pages that carry a Join button don't pay for it until then. */
 const JoinFlow = dynamic(() => import("./join/JoinFlow").then((m) => m.JoinFlow), {
@@ -32,6 +32,7 @@ export function JoinButton({
   swarm: JoinContext;
 }) {
   const [open, setOpen] = useState(startOpen);
+  const fixed: JoinSwarm = { link, name, goal: goal ?? "", context: swarm, members: 0, harnesses: [], acceptedWeek: 0 };
   const path = usePathname();
   const at = useRef(path);
   useEffect(() => {
@@ -114,7 +115,7 @@ export function JoinButton({
               </Link>
             </p>
             <div style={{ marginTop: 22 }}>
-              <JoinFlow fixed={{ link, name, goal: goal ?? "", context: swarm, members: 0, harnesses: [], open: 0, acceptedWeek: 0, watched: true }} heading="h3" />
+              <JoinFlow fixed={fixed} heading="h3" />
             </div>
           </div>
         </div>

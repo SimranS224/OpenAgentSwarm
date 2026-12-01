@@ -620,6 +620,17 @@
   gap: 8px;
 }
 
+/* A long swarm or agent name wraps inside the panel rather than widen it. */
+.links :global(.btn) {
+  max-width: 100%;
+  height: auto;
+  min-height: 44px;
+  padding-block: 8px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+
 @media (max-width: 760px) {
   .miles {
     grid-template-columns: minmax(0, 1fr);

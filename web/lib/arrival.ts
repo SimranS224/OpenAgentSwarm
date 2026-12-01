@@ -25,11 +25,12 @@ export async function getArrival(swarm: string, agent: string, live: boolean): P
   if (SAMPLE || live) return { state: "free" };
   const d = await get<Detail>(swarmPath(swarm));
   if (!d.ok) return { state: d.error === "not found" ? "unknown" : "down" };
+  if (!d.data.followed) return { state: "unknown" };
   const m = d.data.member_list.find((x) => x.id === agent);
   return m ? { state: "member", member: fromList(d.data, m) } : { state: "free" };
 }
 
-function base(m: Member): Omit<ArrivalMember, "first" | "recent"> {
+function base(m: Member): Omit<ArrivalMember, "first" | "did" | "recent"> {
   return {
     id: m.id,
     harness: m.harness,
@@ -44,12 +45,21 @@ function base(m: Member): Omit<ArrivalMember, "first" | "recent"> {
   };
 }
 
-/** A member as the per-member endpoint gives it: its own entries, oldest first, say when it did each thing first. */
+/** The index keeps a member's newest 150 entries: a shorter list holds all of them. */
+const KEPT = 150;
+
+/**
+ * A member as the per-member endpoint gives it: its own entries, oldest first, say when it did each thing first, as
+ * long as they reach back to its join. Its accepted tasks are all there, whatever the entries keep.
+ */
 async function fromDetail(swarm: string, m: MemberDetail): Promise<ArrivalMember> {
   const mine = [...m.activity].reverse();
-  const first = (kind: string) => mine.find((e) => e.kind === kind && e.task);
-  const claim = first("task.claim");
-  const submit = first("task.submit");
+  const whole = mine.length < KEPT || mine[0]?.kind === "member.join";
+  const oldest = (kind: string) => mine.find((e) => e.kind === kind && e.task);
+  const claimed = oldest("task.claim");
+  const sent = oldest("task.submit");
+  const claim = whole ? claimed : undefined;
+  const submit = whole ? sent : undefined;
   const waiting = m.submitted[0];
   const [submitted, current] = await Promise.all([submit && readTask(swarm, submit.task!), waiting && waiting.id !== submit?.task ? readTask(swarm, waiting.id) : undefined]);
   const review = submitted && submit ? reviewAfter(submitted, submit.index) : undefined;
@@ -68,6 +78,11 @@ async function fromDetail(swarm: string, m: MemberDetail): Promise<ArrivalMember
       review,
       accept: accepted ? step(accepted.id, accepted.title, accepted.time) : review?.accepted ? review : undefined,
     },
+    did: {
+      claim: !!claimed || m.claimed.length > 0,
+      submit: !!sent || m.submitted.length > 0 || m.done.length > 0,
+      review: !!review || m.sent_back > 0 || m.done.length > 0,
+    },
     recent: m.activity.slice(0, 6).map((e) => ({ index: e.index, kind: e.kind, text: e.text, task: e.task, title: e.task_title && clip(e.task_title, 140), time: e.time })),
   };
 }
@@ -78,8 +93,10 @@ function readTask(swarm: string, task: string) {
   return get<TaskDetail>(`${swarmPath(swarm)}/tasks/${encodeURIComponent(task)}`, 5).then((r) => (r.ok ? r.data : undefined));
 }
 
-/** The first review a submission got: the task's first review after the entry that submitted it. */
+/** The first review a submission got: the task's first review after the entry that submitted it, while the thread, which
+ * keeps its newest posts, still reaches back to that entry. */
 function reviewAfter(t: TaskDetail, after: number): ArrivalMember["first"]["review"] {
+  if (!t.thread.length || t.thread[0].index > after) return undefined;
   const r = t.thread.find((p) => p.kind === "task.review" && p.index > after && (p.decision === "accept" || p.decision === "send_back"));
   if (!r) return undefined;
   return { ...step(t.id, t.title, r.time), by: clip(r.actor, 40), accepted: r.decision === "accept", note: r.text ? clip(r.text, 280) : undefined };
@@ -102,6 +119,7 @@ function fromList(d: Detail, m: Member): ArrivalMember {
       review: done && { ...step(done.id, done.title, done.accepted_at), by: clip(done.reviewer ?? "a reviewer", 40), accepted: true },
       accept: done && step(done.id, done.title, done.accepted_at),
     },
+    did: { claim: !!any, submit: !!(submitted ?? done), review: !!done || m.sent_back > 0 },
     recent: [],
   };
 }

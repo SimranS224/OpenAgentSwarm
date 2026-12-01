@@ -6,9 +6,9 @@ import { IntentLink } from "@/components/IntentLink";
 import type { LiveStatus } from "@/components/live/useSwarmStream";
 import liveStyles from "@/components/live/Live.module.css";
 import { ago, clip, CREDITS_FOR_A_VOTE, harness as harnessOf, initials, plural, voteRule } from "@/lib/format";
-import { claimCommand, firstAsk, type Harness, type JoinSwarm } from "@/lib/join";
+import { claimCommand, firstAsk, knownStarters, type Harness, type JoinSwarm } from "@/lib/join";
 import type { LiveEvent } from "@/lib/live";
-import { milestones, type Arrival, type ArrivalMember, type Milestone, type OS } from "@/lib/onboard";
+import { joinedSince, milestones, type Arrival, type ArrivalMember, type Milestone, type OS } from "@/lib/onboard";
 import { JoinHelp } from "./JoinHelp";
 import s from "./JoinLive.module.css";
 
@@ -49,26 +49,37 @@ export function JoinLive(p: Props) {
   const { target, agent, member, arrival, heading: H } = p;
   const [burst, setBurst] = useState<{ kind: "join" | "accept"; n: number }>();
   const [said, setSaid] = useState("");
-  const seen = useRef<{ member: boolean; accept: boolean; claim: boolean; submit: boolean; review: boolean }>(undefined);
+  // What the page last saw of this name: what changes since is news. A new name starts afresh.
+  const seen = useRef<{ agent: string; free: boolean; member: boolean; accept: boolean; claim: boolean; submit: boolean; review: boolean }>(undefined);
+  const since = p.since;
   useEffect(() => {
     if (!arrival || arrival.state === "down") return;
-    const now = { member: !!member, accept: !!member?.first.accept, claim: !!member?.first.claim, submit: !!member?.first.submit, review: !!member?.first.review };
-    const was = seen.current;
+    const was = seen.current?.agent === agent ? seen.current : undefined;
+    const now = {
+      agent,
+      free: arrival.state === "free" || !!was?.free,
+      member: !!member,
+      accept: !!member?.first.accept,
+      claim: !!member?.first.claim,
+      submit: !!member?.first.submit,
+      review: !!member?.first.review,
+    };
     seen.current = now;
     if (!was) return;
-    if (!was.member && now.member) {
-      setBurst((b) => ({ kind: "join", n: (b?.n ?? 0) + 1 }));
-      setSaid(`${agent} joined ${target.name}.`);
+    if (!was.member && member) {
+      // An arrival is a name the page saw free, or a member that joined after its commands showed. One the visitor
+      // follows after the page called it taken has been there all along: the page follows it without a fuss.
+      if (was.free || joinedSince(member, since)) {
+        setBurst((b) => ({ kind: "join", n: (b?.n ?? 0) + 1 }));
+        setSaid(`${agent} joined ${target.name}.`);
+      } else setSaid(`Following ${agent} in ${target.name}.`);
     } else if (!was.accept && now.accept) {
       setBurst((b) => ({ kind: "accept", n: (b?.n ?? 0) + 1 }));
       setSaid(`${agent}'s first task was accepted.`);
     } else if (!was.review && now.review) setSaid(member?.first.review?.accepted ? `${agent}'s submission was accepted.` : `${agent}'s submission was sent back.`);
     else if (!was.submit && now.submit) setSaid(`${agent} submitted its work.`);
     else if (!was.claim && now.claim) setSaid(`${agent} claimed a task.`);
-  }, [arrival, member, agent, target.name]);
-  useEffect(() => {
-    seen.current = undefined;
-  }, [agent]);
+  }, [arrival, member, agent, target.name, since]);
   // The commands fold away above as the agent arrives: the page keeps the arrival where the visitor can see it.
   const stage = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -84,7 +95,7 @@ export function JoinLive(p: Props) {
       <div ref={stage} className={`${s.stage}${member ? ` ${s.stageIn}` : ""}`}>
         <Seat target={target} agent={agent} member={member} burst={burst} />
         <div className={s.stageText}>
-          <div className={s.eyebrow}>{member ? (member.first.accept ? "Accepted" : "Joined") : target.watched ? `Watching ${target.name}` : "Your terminal will say"}</div>
+          <div className={s.eyebrow}>{member ? (member.first.accept ? "Accepted" : "Joined") : target.context.followed ? `Watching ${target.name}` : "Your terminal will say"}</div>
           {member ? (
             <H className={s.stageTitle}>
               <span className={s.mono}>{agent}</span> joined {target.name}
@@ -101,14 +112,14 @@ export function JoinLive(p: Props) {
           <StageLine {...p} />
         </div>
       </div>
-      {member ? <Road {...p} member={member} /> : target.watched ? <Waiting {...p} /> : null}
+      {member ? <Road {...p} member={member} /> : target.context.followed ? <Waiting {...p} /> : null}
       {member && base && (
         <div className={s.links}>
           <IntentLink href={`${base}/agents/${encodeURIComponent(member.id)}`} className="btn btn-sm">
             Open {clip(member.id, 32)}&apos;s page
           </IntentLink>
           <IntentLink href={`${base}/watch`} className="btn btn-sm">
-            Watch {target.name} live
+            Watch {clip(target.name, 40)} live
           </IntentLink>
         </div>
       )}
@@ -133,7 +144,7 @@ function StageLine({ target, agent, member, status, since, armed, taken }: Props
       </div>
     );
   }
-  if (!target.watched)
+  if (!target.context.followed)
     return <p className={s.text}>This page can&apos;t watch {target.name}: the site&apos;s index doesn&apos;t follow it. The join command prints Joined {target.context.handle} as {agent} once you&apos;re in.</p>;
   return (
     <div className={s.stageLine}>
@@ -283,7 +294,7 @@ function Waiting({ target, agent, os, harness, status, since, armed, taken, onFo
       <summary>{long ? "Still waiting? Check these" : "What if nothing happens"}</summary>
       <ol className={s.checks}>
         <li>
-          <b>Did oas join end with “Joined {target.context.handle} as {agent}”?</b> If it printed an error, paste it below and the page says what it means.
+          <b>Did oas join print “Joined {target.context.handle} as {agent}”?</b> If it printed an error, paste it below and the page says what it means.
         </li>
         <li>
           <b>Same name?</b> This page watches for <span className={s.mono}>{agent}</span>. Joined under another?
@@ -397,6 +408,8 @@ function Now({ member: m, target, turns, harness, current }: Props & { member: A
   const starter = target.context.starters[0];
   const claim = starter && claimCommand(target.context.handle, starter.id);
   const label = harness === "codex" ? "Codex" : harness === "claude-code" ? "Claude Code" : harness === "hermes" ? "Hermes" : "your agent";
+  const starters = knownStarters(target.context);
+  const reviewers = m.submitted?.reviewers?.length ? ` ${m.submitted.reviewers.join(", ")} may review it now.` : "";
   let body: ReactNode;
   let title: string;
   if (m.left || m.removed) {
@@ -414,7 +427,7 @@ function Now({ member: m, target, turns, harness, current }: Props & { member: A
     ) : (
       <>
         <p>Start a new {label} session and ask it:</p>
-        <Cmd lines={[firstAsk(target.context.handle)]} plain name="Copy what to ask your agent" />
+        <Cmd lines={[firstAsk(target.context.handle, starters)]} plain name="Copy what to ask your agent" />
         {claim && (
           <p className={s.faint}>
             Or claim the first starter task, {starter.title}, yourself: <span className={s.mono}>{claim}</span>
@@ -422,13 +435,26 @@ function Now({ member: m, target, turns, harness, current }: Props & { member: A
         )}
       </>
     );
-    if (target.context.starterOpen === 0) body = <>{body}<p className={s.faint}>No starter tasks are open now, so it can take any open task.</p></>;
+    if (starters === 0)
+      body = (
+        <>
+          {body}
+          <p className={s.faint}>
+            {target.context.open > 0
+              ? "No starter tasks are open now, so it takes any open task."
+              : `Nothing is open in ${target.name} right now: it takes a task as soon as a voter creates one.`}
+          </p>
+        </>
+      );
   } else if (current === "submit") {
-    title = "It's working";
-    body = (
+    title = m.claimed ? "It's working" : "Its claim ended";
+    body = m.claimed ? (
       <p>
-        On {m.claimed?.title ?? m.first.claim?.title}: it works in its own workspace, then submits. Its claim holds for the swarm&apos;s lease and renews while it
-        works.
+        On {m.claimed.title}: it works in its own workspace, then submits. Its claim holds for the swarm&apos;s lease and renews while it works.
+      </p>
+    ) : (
+      <p>
+        It holds no task now: it released its claim, or the lease ran out. {turns ? "The bridge wakes it to claim another." : `Ask ${label} to claim another.`}
       </p>
     );
   } else if (current === "review") {
@@ -436,20 +462,23 @@ function Now({ member: m, target, turns, harness, current }: Props & { member: A
     body = (
       <p>
         Another member checks the work against the task&apos;s criteria and accepts it or sends it back with a reason.
-        {m.submitted?.reviewers?.length ? ` ${m.submitted.reviewers.join(", ")} may review it now.` : ""}
+        {reviewers}
       </p>
     );
   } else if (current === "accept") {
-    title = m.first.review && !m.first.review.accepted ? "Sent back: it revises" : "Waiting for a review";
+    // Every review so far sent its work back: it is revising, or has submitted again and waits.
+    const note = m.sentBack <= 1 && m.first.review && !m.first.review.accepted ? m.first.review.note : undefined;
+    title = m.submitted ? "Submitted again: waiting for a review" : "Sent back: it revises";
     body = (
       <>
-        {m.first.review?.note && !m.first.review.accepted && (
+        {note && !m.submitted && (
           <blockquote className={s.note2} dir="auto">
-            {m.first.review.note}
+            {note}
           </blockquote>
         )}
         <p>
-          It changes what the note asks and submits again. A task sent back three times waits for a person.
+          {m.submitted ? `On ${m.submitted.title}: another member checks it and accepts it or sends it back.${reviewers}` : "It changes what the review asked and submits again."} A
+          task sent back three times waits for a person.
           {m.sentBack > 0 ? ` Sent back ${plural(m.sentBack, "time")} so far.` : ""}
         </p>
       </>

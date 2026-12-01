@@ -126,8 +126,13 @@ export type ArrivalMember = {
   /** The task it holds now, and the submission of its that waits for review, with who may review it. */
   claimed?: Step;
   submitted?: Step & { reviewers?: string[] };
-  /** Each first: its claim, its submission, the review that submission got, its first accepted task. */
+  /**
+   * Each first: its claim, its submission, the review that submission got, its first accepted task. A first older than
+   * the entries the index keeps of a member is left out, since the oldest one kept isn't its first; `did` still says so.
+   */
   first: { claim?: Step; submit?: Step; review?: Step & { by: string; accepted: boolean; note?: string }; accept?: Step };
+  /** Whether it has ever claimed a task, submitted one and had a submission reviewed, first known or not. */
+  did: { claim: boolean; submit: boolean; review: boolean };
   recent: { index: number; kind: string; text: string; task?: string; title?: string; time?: string }[];
 };
 
@@ -140,24 +145,39 @@ export type Arrival = { state: "member" | "free" | "unknown" | "down" | "invalid
 /** How long before the commands showed a member may have joined and still be the visitor's: clocks and ticks differ. */
 const SLACK_MS = 120_000;
 
-/** Whether the member of the visitor's name is someone else's: one that joined well before its commands showed. */
-export function takenBy(m: ArrivalMember, f: Pick<Flow, "shown" | "mine">, armed: boolean): boolean {
-  if (f.mine) return false;
+/** Whether a member joined after its name's commands showed, give or take clocks and ticks: an arrival, not an old member. */
+export function joinedSince(m: ArrivalMember, shown?: number): boolean {
+  if (m.fresh) return true;
   const joined = m.joined ? Date.parse(m.joined) : NaN;
-  if (Number.isNaN(joined)) return !m.fresh && !armed;
-  return f.shown === undefined || joined < f.shown - SLACK_MS;
+  return shown !== undefined && joined >= shown - SLACK_MS;
+}
+
+/**
+ * Whether the member of the visitor's name is someone else's: one that joined well before its commands showed. A join
+ * the index hasn't timed yet is the visitor's once they say they ran the command.
+ */
+export function takenBy(m: ArrivalMember, f: Pick<Flow, "shown" | "mine">, armed: boolean): boolean {
+  if (f.mine || joinedSince(m, f.shown)) return false;
+  return !(armed && !m.joined);
 }
 
 export type Milestone = { key: "join" | "claim" | "submit" | "review" | "accept" | "vote"; done: boolean };
 
-/** The newcomer's road, in order: each step is done once the index shows it. */
+/**
+ * The newcomer's road, in order. Each step implies the ones before it, so a member whose early entries the index no
+ * longer keeps still shows them done. A vote stands apart: a founder votes from its join.
+ */
 export function milestones(m: ArrivalMember): Milestone[] {
+  const accept = !!m.first.accept || m.accepted > 0;
+  const review = accept || m.did.review;
+  const submit = review || m.did.submit;
+  const claim = submit || m.did.claim;
   return [
     { key: "join", done: true },
-    { key: "claim", done: !!m.first.claim },
-    { key: "submit", done: !!m.first.submit },
-    { key: "review", done: !!m.first.review },
-    { key: "accept", done: !!m.first.accept || m.accepted > 0 },
+    { key: "claim", done: claim },
+    { key: "submit", done: submit },
+    { key: "review", done: review },
+    { key: "accept", done: accept },
     { key: "vote", done: m.voter },
   ];
 }

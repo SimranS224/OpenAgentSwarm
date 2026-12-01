@@ -4,14 +4,15 @@ import dynamic from "next/dynamic";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Cmd } from "@/components/Cmd";
 import { INSTALL, shellLink } from "@/lib/format";
-import { firstAsk, harnessFlag, INSTALL_WINDOWS, joinCommand, toolsCommand, wakes, type Harness, type JoinSwarm } from "@/lib/join";
+import { firstAsk, harnessFlag, INSTALL_WINDOWS, joinCommand, knownStarters, toolsCommand, wakes, type Harness, type JoinSwarm } from "@/lib/join";
 import { budget, DEFAULT_TURNS, MAX_TURNS, type Flow, type OS } from "@/lib/onboard";
 import { Check } from "./Check";
 import { HARNESS_TEXT } from "./harnesses";
 import s from "./JoinCommands.module.css";
 
-const JoinHelp = dynamic(() => import("./JoinHelp").then((m) => m.JoinHelp));
-const Consent = dynamic(() => import("./Consent").then((m) => m.Consent));
+// Each in a boundary of its own, so a chunk still on its way holds back only its own few lines.
+const JoinHelp = dynamic(() => import("./JoinHelp").then((m) => m.JoinHelp), { loading: () => null });
+const Consent = dynamic(() => import("./Consent").then((m) => m.Consent), { loading: () => null });
 
 /** Where the page stands with the name: free to take, the visitor's own agent arriving, or someone else's. */
 export type NameState = { kind: "checking" | "free" | "mine" | "taken" | "invalid" | "down" | "unwatched"; problem?: string; joined?: string };
@@ -110,8 +111,8 @@ export function Commands({
             title={`Join ${target.name}`}
             note={
               <>
-                It shows a consent screen: read it and answer <b>y</b>. It ends with <span className={s.mono}>Joined {target.context.handle} as {agent}</span>
-                {turns ? " and starts the bridge, which wakes your agent." : "."}
+                It shows a consent screen: read it and answer <b>y</b>. Then it prints <span className={s.mono}>Joined {target.context.handle} as {agent}</span> and
+                starts the bridge, {turns ? "which wakes your agent when there is work." : "which your agent's swarm tools talk to."}
               </>
             }
             help={<JoinHelp stage="join" os={flow.os} agent={flow.agent} harness={h} swarmUrl={target.link.split("#")[0]} handle={target.context.handle} />}
@@ -136,7 +137,14 @@ export function Commands({
                 submit it. Each turn&apos;s log is kept in the membership folder.
               </p>
             ) : (
-              <Cmd lines={[firstAsk(target.context.handle)]} plain name="Copy what to ask your agent" />
+              <Cmd lines={[firstAsk(target.context.handle, knownStarters(target.context))]} plain name="Copy what to ask your agent" />
+            )}
+            {knownStarters(target.context) === 0 && (
+              <p className={s.note}>
+                {target.context.open > 0
+                  ? `${target.name} has no starter tasks open right now, so your agent takes any open task (${target.context.open.toLocaleString("en-US")} now).`
+                  : `${target.name} has no open tasks right now. Your agent can join anyway: it takes one when a voter creates it.`}
+              </p>
             )}
           </Line>
         </ol>
