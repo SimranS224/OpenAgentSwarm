@@ -3726,3 +3726,29 @@ a.stat:hover {
     font-size: 14px;
   }
 }
+
+.orbit.focused .orbit-dot {
+  opacity: 0.18;
+  transition: opacity 0.25s ease;
+}
+
+.orbit.focused .orbit-dot.mine {
+  opacity: 1;
+}
+
+.orbit.focused .orbit-agent:not(.on) {
+  opacity: 0.4;
+}
+
+.orbit-agent {
+  transition: opacity 0.25s ease;
+  cursor: pointer;
+}
+
+.orbit-core-link:hover .orbit-core {
+  stroke: var(--amber);
+}
+
+.orbit-tip.agent {
+  transform: translate(-50%, calc(-100% - 18px));
+}
