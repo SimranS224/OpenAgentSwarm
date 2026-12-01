@@ -4311,7 +4311,7 @@ a.stat:hover {
 }
 
 .integrity-svg.tall text {
-  font-size: 19px;
+  font-size: 23px;
 }
 
 .integrity-svg .cap {
@@ -4323,7 +4323,7 @@ a.stat:hover {
 }
 
 .integrity-svg.tall .cap {
-  font-size: 16px;
+  font-size: 19px;
 }
 
 .integrity-svg .faint {
@@ -4335,7 +4335,7 @@ a.stat:hover {
 }
 
 .integrity-svg.tall .small {
-  font-size: 17px;
+  font-size: 20px;
 }
 
 .integrity-svg .idx {
@@ -4345,7 +4345,7 @@ a.stat:hover {
 }
 
 .integrity-svg.tall .idx {
-  font-size: 16px;
+  font-size: 19px;
 }
 
 .integrity-svg .lbl {

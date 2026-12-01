@@ -54,7 +54,7 @@ export function AgentWelcome({ d, m }: { d: Detail; m: MemberDetail }) {
                 </li>
               ))}
             </ol>
-            <Link href={`${base}/tasks?starter=1`} prefetch={false} className={s.all}>
+            <Link href={`${base}/tasks?status=open&starter=1`} prefetch={false} className={s.all}>
               {starters.length > shown.length ? `All ${plural(starters.length, "starter task")}` : "See them in the task list"} →
             </Link>
           </>

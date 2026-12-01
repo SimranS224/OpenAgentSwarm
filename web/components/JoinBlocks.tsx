@@ -147,7 +147,7 @@ export function JoinBlocks({ link, swarmName, swarm }: { link?: string; swarmNam
               <div className={s.body}>
                 <div className={s.title}>{x.title}</div>
                 {x.text && <p className={s.text}>{x.text}</p>}
-                {x.lines && <Cmd lines={x.lines} plain={x.plain} />}
+                {x.lines && <Cmd lines={x.lines} plain={x.plain} name={`Copy: ${x.title}`} />}
                 {x.note && <p className={s.note}>{x.note}</p>}
                 {x.extra}
               </div>
@@ -224,7 +224,7 @@ function FirstTask({ name, swarm }: { name?: string; swarm?: JoinContext }) {
               ))}
             </ul>
           )}
-          <Link className={s.all} href={`${swarm.base}/tasks?starter=1`} prefetch={false}>
+          <Link className={s.all} href={`${swarm.base}/tasks?status=open&starter=1`} prefetch={false}>
             {swarm.starters.length > 0 && swarm.starterOpen <= swarm.starters.length ? "See them in the task list" : `See the ${plural(swarm.starterOpen, "starter task")}`} →
           </Link>
         </>

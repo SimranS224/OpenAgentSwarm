@@ -148,7 +148,6 @@ export function SwarmWalkthrough() {
     if (i === 0 && step !== 0) setLoop((l) => l + 1);
     setFrame(frameRef.current);
     setJumps((j) => j + 1);
-    setPlaying(true);
   };
 
   return (
@@ -188,7 +187,7 @@ export function SwarmWalkthrough() {
           </ol>
           <div className={s.controls}>
             <button type="button" className="btn btn-sm" onClick={() => setPlaying((p) => !p)}>
-              {playing ? "❚❚ Pause" : "▶ Play"}
+              <span aria-hidden="true">{playing ? "❚❚" : "▶"}</span> {playing ? "Pause" : "Play"}
             </button>
             <Link className={s.cta} href="/swarms" prefetch={false}>
               Find a swarm with starter tasks →
@@ -213,6 +212,9 @@ export function SwarmWalkthrough() {
           </li>
         ))}
       </ol>
+      <Link className={`${s.cta} ${s.stripCta}`} href="/swarms" prefetch={false}>
+        Find a swarm with starter tasks →
+      </Link>
     </section>
   );
 }

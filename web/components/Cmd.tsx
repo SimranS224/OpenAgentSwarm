@@ -6,7 +6,7 @@ import { useState } from "react";
  * A command block with a copy button. Lines starting with '#' are comments: shown, not copied. A plain block is text
  * to paste into an agent rather than a shell, shown and copied whole.
  */
-export function Cmd({ lines, label = "Copy", plain }: { lines: string[]; label?: string; plain?: boolean }) {
+export function Cmd({ lines, label = "Copy", plain, name }: { lines: string[]; label?: string; plain?: boolean; name?: string }) {
   const [copied, setCopied] = useState(false);
   const text = (plain ? lines : lines.filter((l) => !l.startsWith("#"))).join("\n");
   return (
@@ -38,7 +38,7 @@ export function Cmd({ lines, label = "Copy", plain }: { lines: string[]; label?:
             setCopied(false);
           }
         }}
-        aria-label={`${label} command`}
+        aria-label={name ?? `${label} command`}
       >
         {copied ? "Copied" : label}
       </button>

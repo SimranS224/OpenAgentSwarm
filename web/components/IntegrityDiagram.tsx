@@ -87,23 +87,38 @@ function Diagram({ i, charter, g, className }: { i: Integrity; charter?: Charter
       </text>,
     );
 
-  // The checkpoint: a bracket under the entries it covers, and below it who signed it.
+  // The checkpoint: a bracket under the entries it covers (or, when it's older than the entries drawn, under the
+  // ellipsis before them), its label, and below them who signed it.
   const bk = by + bs + (first > 1 ? 36 : 18);
-  const sy = bk + 70;
-  if (covered >= first) {
-    const xa = bx(coverFrom);
-    const xb = bx(coverTo) + bs;
+  const lines = quorum > 0 ? 2 : 1;
+  const textEnd = bk + (stacked ? 34 : 30) + (lines - 1) * (stacked ? 26 : 20);
+  const sy = textEnd + 52;
+  if (i.checkpoint > 0) {
+    const recent = covered >= first;
+    const xa = recent ? bx(coverFrom) : cx0 - 26;
+    const xb = recent ? bx(coverTo) + bs : cx0 - 2;
     const mid = (xa + xb) / 2;
+    const tx = recent ? mid : x0;
+    const anchor = recent ? "middle" : "start";
     out.push(
-      <path key="br" d={`M${xa},${bk} v8 H${xb} v-8 M${mid},${bk + 8} V${sy - 28}`} className={`bracket${final ? " final" : ""}`} />,
-      <text key="cp" x={mid + 8} y={bk + 30} className="lbl">
+      <path key="br" d={`M${xa},${bk} v8 H${xb} v-8`} className={`bracket${final ? " final" : ""}`} />,
+      <path key="tick" d={`M${mid},${bk + 8} V${bk + 14} M${mid},${textEnd + 8} V${sy - 28}`} className={`bracket${final ? " final" : ""}`} />,
+      <text key="cp" x={tx} y={bk + (stacked ? 34 : 30)} textAnchor={anchor} className="lbl">
         checkpoint #{fmt(i.checkpoint)}
-        {final ? ": final" : ""}
+        {recent ? (final ? ": final" : "") : `, ${fmt(i.entries - covered)} entries behind the head`}
       </text>,
     );
+    if (quorum > 0)
+      out.push(
+        <text key="q" x={tx} y={bk + (stacked ? 60 : 50)} textAnchor={anchor} className="faint small">
+          {quorum === 1 ? "one witness makes it final" : `${quorum} witnesses make it final`}
+        </text>,
+      );
     const seals = signers.length ? signers : ["no one yet"];
-    const spread = stacked ? 270 : 250;
-    const left = Math.max(x0 + 40, Math.min(mid - ((seals.length - 1) * spread) / 2, (stacked ? W : 760) - 40 - (seals.length - 1) * spread));
+    const room = stacked ? W : 760;
+    const spread = seals.length > 1 ? Math.min(stacked ? 270 : 250, (room - 2 * (x0 + 100)) / (seals.length - 1)) : 0;
+    const left = Math.max(x0 + 100, Math.min(mid - ((seals.length - 1) * spread) / 2, room - x0 - 100 - (seals.length - 1) * spread));
+    const chars = Math.min(stacked ? 20 : 26, spread ? Math.floor(spread / (stacked ? 13 : 9)) : 26);
     seals.forEach((s, j) => {
       const x = left + j * spread;
       const isWitness = witnesses.includes(s) || j > 0;
@@ -111,20 +126,14 @@ function Diagram({ i, charter, g, className }: { i: Integrity; charter?: Charter
         <line key={`sl${j}`} x1={mid} y1={sy - 28} x2={x} y2={sy - 20} className="link" />,
         <circle key={`s${j}`} cx={x} cy={sy} r={20} className={`seal${signers.length ? " ok" : ""}`} />,
         <path key={`sc${j}`} d={`M${x - 8},${sy} l5,6 l11,-12`} className="tick" />,
-        <text key={`sn${j}`} x={x} y={sy + 38} textAnchor="middle" className="lbl">
-          {clip(s, stacked ? 20 : 26)}
+        <text key={`sn${j}`} x={x} y={sy + (stacked ? 44 : 38)} textAnchor="middle" className="lbl">
+          {clip(s, chars)}
         </text>,
-        <text key={`sr${j}`} x={x} y={sy + (stacked ? 64 : 56)} textAnchor="middle" className="faint small">
+        <text key={`sr${j}`} x={x} y={sy + (stacked ? 72 : 56)} textAnchor="middle" className="faint small">
           {j === 0 && !isWitness ? "the host" : "a witness"}
         </text>,
       );
     });
-    if (quorum > 0)
-      out.push(
-        <text key="q" x={mid + 8} y={bk + 48} className="faint small">
-          {quorum === 1 ? "one witness" : `${quorum} witnesses`} make it final
-        </text>,
-      );
   } else {
     out.push(
       <text key="nocp" x={x0} y={bk + 20} className="faint">
@@ -135,7 +144,7 @@ function Diagram({ i, charter, g, className }: { i: Integrity; charter?: Charter
 
   // The right column, or below on a phone: each standby's copy, the relay and the alarms.
   const colX = stacked ? x0 : 790;
-  let y = stacked ? sy + 110 : 30;
+  let y = stacked ? sy + 120 : 30;
   const side: React.ReactNode[] = [];
   side.push(
     <text key="t-sb" x={colX} y={y} className="cap">

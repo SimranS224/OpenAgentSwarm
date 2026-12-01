@@ -526,7 +526,33 @@
 
   .strip li {
     grid-template-columns: 1fr;
+    grid-template-rows: auto 1fr;
     align-items: start;
+    align-content: start;
+  }
+}
+
+.stripCta {
+  display: none;
+}
+
+@media (max-width: 959px) {
+  .on .cap > div {
+    min-height: 100px;
+  }
+}
+
+@media (max-width: 640px) {
+  .name {
+    font-size: 22px;
+  }
+
+  .youName {
+    font-size: 22px;
+  }
+
+  .youHarness {
+    font-size: 21px;
   }
 }
 
@@ -541,6 +567,11 @@
 
   .stripLegend {
     display: flex;
+  }
+
+  .stripCta {
+    display: inline-block;
+    margin-top: 14px;
   }
 }
 
