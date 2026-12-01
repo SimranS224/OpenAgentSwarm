@@ -62,6 +62,9 @@ func writeReport(w io.Writer, r standby.Report, now time.Time) {
 			fmt.Fprintf(w, "  entries   %d, the host's checkpoint %d: %d behind, %s\n", k.Entries, k.HostCheckpoint,
 				k.Behind, last)
 		}
+		if k.Frozen != "" {
+			fmt.Fprintf(w, "  rules     %s\n", oneLine(k.Frozen))
+		}
 		if k.Cosigned > 0 {
 			fmt.Fprintf(w, "  cosigned  %d, %s\n", k.Cosigned, ago(now, k.CosignedAt))
 		} else {

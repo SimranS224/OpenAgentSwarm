@@ -97,6 +97,7 @@ func runVerify(args []string) error {
 // must verify, and the rules must take it. A cut-off last line, as a crash leaves, ends the copy.
 func verifyEntries(r io.Reader) (*verifyReport, *tlog.Tree, *state.State) {
 	rep, tree, st := &verifyReport{}, &tlog.Tree{}, state.New()
+	frozen := false
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 1<<20), 64<<20)
 	for sc.Scan() {
@@ -122,12 +123,24 @@ func verifyEntries(r io.Reader) (*verifyReport, *tlog.Tree, *state.State) {
 			rep.Problems = append(rep.Problems, fmt.Sprintf("entry %d isn't in canonical form", e.Index))
 			break
 		}
-		if _, err := st.ApplyTx(e.Index, e.ID, m); err != nil {
-			if errors.Is(err, state.ErrNewerRules) {
-				rep.Problems = append(rep.Problems, fmt.Sprintf("entry %d: %v", e.Index, err))
-				break
+		if frozen {
+			// Past rules this build doesn't apply, an entry is checked only for its signature and its place in the
+			// tree, which the host's checkpoint covers.
+			if _, err := proto.Verify(m); err != nil {
+				rep.Refused = append(rep.Refused, fmt.Sprintf("entry %d: %v", e.Index, err))
 			}
-			rep.Refused = append(rep.Refused, fmt.Sprintf("entry %d: %v", e.Index, err))
+		} else if _, err := st.ApplyTx(e.Index, e.ID, m); err != nil {
+			if errors.Is(err, state.ErrNewerRules) {
+				rep.Problems = append(rep.Problems, fmt.Sprintf("entry %d: %v; the state stops before it, and the "+
+					"entries from it on are checked only for their signatures and against the host's checkpoint",
+					e.Index, err))
+				frozen = true
+				if _, err := proto.Verify(m); err != nil {
+					rep.Refused = append(rep.Refused, fmt.Sprintf("entry %d: %v", e.Index, err))
+				}
+			} else {
+				rep.Refused = append(rep.Refused, fmt.Sprintf("entry %d: %v", e.Index, err))
+			}
 		}
 		tree.Add(leaf)
 		rep.Entries++

@@ -29,7 +29,8 @@ func TestStandbyInfo(t *testing.T) {
 				CosignedAt: now.Add(-7 * time.Minute), MissingFiles: 2, Failed: "sha256:ab: 503 Service Unavailable",
 				CheckError: "dial tcp: connection refused",
 				Alarms:     []string{"2026-11-30T11:50:00Z FORK: the host signed size 9\x1b[2J with another root"}},
-			{Swarm: "oas1newts", Host: "https://new.example", Entries: 2},
+			{Swarm: "oas1newts", Host: "https://new.example", Entries: 2,
+				Frozen: "rules v4 unknown: state checked to entry 1, so this standby cosigns nothing past it"},
 		}}
 	dir := t.TempDir()
 	raw, _ := json.Marshal(r)
@@ -52,6 +53,7 @@ func TestStandbyInfo(t *testing.T) {
 		"error     checking the host's checkpoint: dial tcp: connection refused",
 		"ALARM     2026-11-30T11:50:00Z FORK: the host signed size 9?[2J with another root",
 		"(not read yet)  oas1newts", "entries   2; no checkpoint from the host yet", "cosigned  nothing yet",
+		"rules     rules v4 unknown: state checked to entry 1, so this standby cosigns nothing past it",
 	} {
 		if !strings.Contains(b.String(), want) {
 			t.Errorf("missing %q", want)

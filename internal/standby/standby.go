@@ -513,6 +513,9 @@ type Status struct {
 	Cosigned int64  `json:"cosigned"`
 	Missing  int    `json:"missing_files"`
 	Failed   string `json:"failed,omitempty"`
+	// FrozenRules is the rules version the swarm moved to that this standby's oas doesn't apply, if it did: it
+	// cosigns nothing past the entries it checked until upgraded.
+	FrozenRules int `json:"frozen_rules,omitempty"`
 }
 
 func (s *Standby) status(id string) (Status, bool) {
@@ -522,10 +525,11 @@ func (s *Standby) status(id string) (Status, bool) {
 	if c == nil {
 		return Status{}, false
 	}
-	entries := c.b.State().Entries
+	p := c.b.Progress()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return Status{Swarm: id, Entries: entries, Cosigned: c.size, Missing: len(c.need), Failed: c.failed}, true
+	return Status{Swarm: id, Entries: p.Entries, Cosigned: c.size, Missing: len(c.need), Failed: c.failed,
+		FrozenRules: p.FrozenRules}, true
 }
 
 // ReportFile is where a running standby writes its Report, in its folder.
@@ -559,6 +563,9 @@ type Kept struct {
 	CheckError     string    `json:"checkpoint_error,omitempty"`
 	Alarms         []string  `json:"alarms,omitempty"` // the copy's open alarms
 	Hosting        bool      `json:"hosting,omitempty"`
+	// Frozen says the swarm moved to rules this standby's oas doesn't apply: it still holds, checks and serves the
+	// log, but cosigns nothing past the entries it could check.
+	Frozen string `json:"frozen,omitempty"`
 }
 
 // Report says what the standby keeps: for each swarm, its host, how far the copy trails the host's checkpoint, what
@@ -575,6 +582,10 @@ func (s *Standby) Report() Report {
 		cfg, p := c.b.Config(), c.b.Progress()
 		k := Kept{Swarm: cfg.SwarmID, Name: p.Name, Host: cfg.SwarmURL, Entries: p.Entries, HostCheckpoint: p.HostSize,
 			Behind: max(0, p.HostSize-p.Entries), CheckError: p.Error, Alarms: p.Alarms}
+		if p.FrozenRules > 0 {
+			k.Frozen = fmt.Sprintf("rules v%d unknown: state checked to entry %d, so this standby cosigns nothing "+
+				"past it; upgrade its oas and restart it", p.FrozenRules, p.FrozenAt)
+		}
 		if i := strings.LastIndex(cfg.SwarmURL, "/s/"); i >= 0 {
 			k.Host, k.Handle = cfg.SwarmURL[:i], cfg.SwarmURL[i+3:]
 		}
