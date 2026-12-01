@@ -2,6 +2,7 @@
 // refused or didn't log in time, and which every member's bridge reads. The relay stamps each message with the drand
 // round it arrived at in a signed receipt, so a host that leaves an on-time message out of its log is caught by
 // anyone holding the log. It can't forge messages, which members sign, and has no way to change or delete an entry.
+// For a rules-4 swarm it takes a message only from a current member, proven from the swarm's log (membership.go).
 package relay
 
 import (
