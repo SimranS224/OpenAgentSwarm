@@ -10,6 +10,7 @@ import (
 	"os"
 	"reflect"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -558,12 +559,26 @@ func reached4(g *gen) map[string]bool {
 			found["custodial member"] = true
 		}
 	}
+	for _, t := range g.st.Tasks {
+		if d := t.Draw; d != nil && len(d.Drawn) > 0 {
+			found["reviewer drawn"] = true
+			if t.Status == "accepted" && slices.Contains(d.Drawn, t.Reviewer) {
+				found["drawn reviewer accepted"] = true
+			}
+			if d.Made > 1 {
+				found["second draw"] = true
+			}
+			if d.Made == len(d.Rounds) && t.Status == "accepted" && !slices.Contains(d.Drawn, t.Reviewer) {
+				found["review after the draw opened"] = true
+			}
+		}
+	}
 	return found
 }
 
 // goldenRules4 is the digest of every verdict and root of the first 100 random rules-4 logs of 200 entries: it pins
 // what rules 4 does. Re-record it as goldenRoots says.
-const goldenRules4 = "63598ef1685d8e25e8ed817bffae008c51e9e142b6db1de6a38cc606cc3f1909"
+const goldenRules4 = "1c40117d47265a9301014a8e5f8f166ba412490cbec714c42d11b411863a4eff"
 
 func TestPropertyGoldenRules4(t *testing.T) {
 	if testing.Short() || raceEnabled {

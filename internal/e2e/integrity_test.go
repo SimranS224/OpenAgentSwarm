@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -13,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -28,11 +30,27 @@ import (
 func fakeDrand(t *testing.T) string {
 	start := time.Now()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		round := 1000 + uint64(time.Since(start)/(100*time.Millisecond))
-		fmt.Fprintf(w, `{"round":%d,"randomness":"00","signature":"00"}`, round)
+		serveDrand(w, r, 1000+uint64(time.Since(start)/(100*time.Millisecond)))
 	}))
 	t.Cleanup(srv.Close)
 	return srv.URL
+}
+
+// serveDrand answers a drand read with round latest, or for /public/<n> with round n up to latest, as drand serves
+// every past round (a rules-4 host ticks at each round a reviewer is drawn at). Each round's signature is a made-up
+// one of its own, so each has its own randomness.
+func serveDrand(w http.ResponseWriter, r *http.Request, latest uint64) {
+	n := latest
+	if p := strings.TrimPrefix(r.URL.Path, "/public/"); p != "latest" {
+		v, err := strconv.ParseUint(p, 10, 64)
+		if err != nil || v > latest {
+			http.NotFound(w, r)
+			return
+		}
+		n = v
+	}
+	sig := sha256.Sum256([]byte(fmt.Sprint("fake drand round ", n)))
+	fmt.Fprintf(w, `{"round":%d,"randomness":"%x","signature":"%x"}`, n, sha256.Sum256(sig[:]), sig)
 }
 
 type lazy struct {

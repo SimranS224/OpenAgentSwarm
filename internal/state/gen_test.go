@@ -930,6 +930,11 @@ func (g *gen) randomPolicyChange() string {
 }
 
 func (g *gen) randomTick() {
+	// Under rules 4 a tick may not pass a review draw's round: mostly tick at it, sometimes try to pass it.
+	if next, _ := g.st.NextDraw(); next > 0 && g.chance(0.7) {
+		_ = g.tick(next - g.st.Round)
+		return
+	}
 	advance := uint64(1)
 	switch x := g.r.Float64(); {
 	case x < 0.2:

@@ -249,6 +249,8 @@ type GovChange struct {
 	UpgradeLapse *uint64           `json:"upgrade_lapse_rounds,omitempty"`
 	// Beacon sets the beacon; an empty object ({}) goes back to drand quicknet.
 	Beacon *Beacon `json:"beacon,omitempty"`
+	// Review replaces the review draw (draw.go); an empty object ({}) goes back to its defaults.
+	Review *ReviewPolicy `json:"review,omitempty"`
 }
 
 type policyChange4 struct {
@@ -258,7 +260,7 @@ type policyChange4 struct {
 
 func (c GovChange) empty() bool {
 	return c.Windows == nil && c.Tenure == nil && c.Dormancy == nil && c.SponsorEvery == nil && c.GoalCooldown == nil &&
-		c.Extension == nil && c.Reconfirm == nil && c.UpgradeLapse == nil && c.Beacon == nil
+		c.Extension == nil && c.Reconfirm == nil && c.UpgradeLapse == nil && c.Beacon == nil && c.Review == nil
 }
 
 func checkWindow(key string, w Window, allowZero bool) error {
@@ -291,12 +293,15 @@ func (c GovChange) check(allowZero bool) error {
 			return err
 		}
 	}
+	if c.Review != nil {
+		return checkReviewPolicy(*c.Review)
+	}
 	return nil
 }
 
 // checkGovPolicy checks a rules-4 genesis policy's fields.
 func checkGovPolicy(p Policy) error {
-	c := GovChange{Windows: p.Windows, Beacon: p.Beacon}
+	c := GovChange{Windows: p.Windows, Beacon: p.Beacon, Review: p.Review}
 	for _, f := range []struct {
 		v   uint64
 		dst **uint64
@@ -1513,6 +1518,14 @@ func (s *State) setGov(c GovChange) {
 		} else {
 			b := *c.Beacon
 			s.Policy.Beacon = &b
+		}
+	}
+	if c.Review != nil {
+		if *c.Review == (ReviewPolicy{}) {
+			s.Policy.Review = nil
+		} else {
+			r := *c.Review
+			s.Policy.Review = &r
 		}
 	}
 }

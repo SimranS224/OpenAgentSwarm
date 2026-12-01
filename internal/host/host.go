@@ -427,7 +427,9 @@ func (s *Swarm) DrainRelay(ctx context.Context) {
 	}
 }
 
-// Tick appends a clock.tick with the latest drand round and the state root, if the swarm needs one.
+// Tick appends a clock.tick with the latest drand round and the state root, if the swarm needs one. Under rules 4 no
+// tick passes a round at which a reviewer is drawn (state.NextDraw), so a host that reads drand after such a round
+// ticks at it first, with drand's record of that round.
 func (s *Swarm) Tick(ctx context.Context, force bool) error {
 	s.mu.Lock()
 	if s.st.Moving != nil || (faultStall != nil && faultStall(s)) {
@@ -441,6 +443,10 @@ func (s *Swarm) Tick(ctx context.Context, force bool) error {
 	need := force || s.sinceTick > 0
 	for _, t := range s.st.Tasks {
 		if t.Status == "claimed" {
+			need = true
+		}
+		// A drawn review waits for the ticks at its draw rounds and at the round it opens to every reviewer.
+		if t.Status == "submitted" && t.Draw != nil && s.st.Round < t.Draw.OpenRound {
 			need = true
 		}
 	}
@@ -457,11 +463,34 @@ func (s *Swarm) Tick(ctx context.Context, force bool) error {
 	if err != nil {
 		return err
 	}
+	for i := 0; i < 16; i++ {
+		s.mu.Lock()
+		next, task := s.st.NextDraw()
+		s.mu.Unlock()
+		if task == "" || next >= b.Round {
+			break
+		}
+		at, err := s.h.drand.Round(ctx, next)
+		if err != nil {
+			return err
+		}
+		if err := s.tickAt(at); err != nil {
+			return err
+		}
+	}
+	return s.tickAt(b)
+}
+
+// tickAt appends a clock.tick at drand round b, unless the swarm is past it or a draw round comes before it.
+func (s *Swarm) tickAt(b drand.Beacon) error {
 	// Build, sign and append under one lock, so the root is the state right before the tick.
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if b.Round < s.st.Round {
 		return nil
+	}
+	if next, task := s.st.NextDraw(); task != "" && next < b.Round {
+		return nil // a submission came in meanwhile; the next tick starts at its draw round
 	}
 	id := s.st.SwarmID
 	m, err := proto.NewMessage(id, map[string]any{"oas": "clock.tick", "round": b.Round, "signature": b.Signature,
