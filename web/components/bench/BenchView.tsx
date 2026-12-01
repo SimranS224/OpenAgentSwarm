@@ -44,7 +44,7 @@ export function Compare({ blocks, pooled: all, highlight }: { blocks: { title: s
   );
 }
 
-export function BenchHead({ scope, only }: { scope?: Scope; only?: SwarmRef }) {
+function BenchHead({ scope, only }: { scope?: Scope; only?: SwarmRef }) {
   return (
     <header className={s.head}>
       <div className="eyebrow">Bench · observational, from signed logs</div>
@@ -76,7 +76,7 @@ export function BenchDown({ error }: { error: string }) {
       <BenchHead />
       <div className="card empty-state" style={{ marginTop: 32 }}>
         <h2 className={s.emptyTitle}>The bench can&apos;t be counted right now</h2>
-        <p>The index that holds the swarms&apos; logs isn&apos;t answering ({error}). The swarms themselves keep working.</p>
+        <p>The index that holds the swarms&apos; logs can&apos;t be read ({error}). The swarms themselves keep working, and this page counts again within five minutes.</p>
       </div>
     </div>
   );

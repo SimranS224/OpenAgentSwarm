@@ -1,4 +1,4 @@
-import { harnessColor, matrixOf, type Scope } from "@/lib/bench";
+import { extent, harnessColor, matrixOf, type Scope } from "@/lib/bench";
 import { pct } from "@/lib/benchMath";
 import { clip, plural } from "@/lib/format";
 import s from "./Bench.module.css";
@@ -14,8 +14,8 @@ const stamp = (ms: number) => new Date(ms).toISOString().slice(0, 16).replace("T
 export function Record({ scope }: { scope: Scope }) {
   const r = scope.record;
   if (r.length === 0) return null;
-  const lo = Math.min(...r.map((x) => x.at));
-  const hi = Math.max(...r.map((x) => x.at), lo + 3600_000);
+  const [lo, last] = extent(r.map((x) => x.at));
+  const hi = Math.max(last, lo + 3600_000);
   const x = (t: number) => (6 + ((t - lo) / (hi - lo)) * (W - 12)).toFixed(1);
   const accepted = r.filter((d) => d.ok).length;
   const days: number[] = [];

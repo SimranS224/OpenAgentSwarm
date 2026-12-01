@@ -4,12 +4,12 @@ import { dur, interval, MIN_SAMPLE, nOf, perHourText, show, value, words, type M
 import { clip } from "@/lib/format";
 import s from "./Bench.module.css";
 
-export type Axis = { at: (v: number) => number; ticks: { v: number; label: string }[] };
+type Axis = { at: (v: number) => number; ticks: { v: number; label: string }[] };
 
 const LOG_STEPS = [10, 60, 300, 900, 3600, 3 * 3600, 6 * 3600, 86400, 3 * 86400, 7 * 86400, 30 * 86400];
 
 /** The axis a metric's values sit on: shares from 0 to 100%, times on a log scale, rates from 0 to a round number. */
-export function axisFor(m: Metric, xs: (Rate | Mid)[]): Axis {
+function axisFor(m: Metric, xs: (Rate | Mid)[]): Axis {
   if (m.kind === "share") return { at: (v) => v, ticks: [0, 0.25, 0.5, 0.75, 1].map((v) => ({ v, label: `${v * 100}%` })) };
   const vals = xs.flatMap((x) => [x.lo, value(x), x.hi]).filter((v): v is number => v !== undefined && v > 0);
   if (m.kind === "time") {
@@ -32,7 +32,7 @@ export function axisFor(m: Metric, xs: (Rate | Mid)[]): Axis {
 const left = (f: number) => `${(f * 100).toFixed(2)}%`;
 
 /** A dot at the value with a bar across its 95% interval on one track, and the dashed line of every agent together. */
-export function Marks({ x, axis, refAt }: { x: Rate | Mid; axis: Axis; refAt?: number }) {
+function Marks({ x, axis, refAt }: { x: Rate | Mid; axis: Axis; refAt?: number }) {
   const v = value(x);
   return (
     <>

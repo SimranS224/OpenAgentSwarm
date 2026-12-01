@@ -1,12 +1,12 @@
 import "server-only";
 import { get, getSwarm, getSwarms, getTimeline, SAMPLE } from "./api";
-import { median, poisson, wilson, type Rate, type Row, type Stats } from "./benchMath";
+import { median, poisson, wilson, type Row, type Stats } from "./benchMath";
 import { harness, HARNESSES, plural } from "./format";
 import { agentPath } from "./swarm";
 import type { Detail, Read, Summary, Timeline } from "./types";
 
 /** The bench reads every followed swarm in full, so it reads them at most this often. */
-export const BENCH_REVALIDATE = 300;
+const BENCH_REVALIDATE = 300;
 
 export type SwarmRef = { id: string; host: string; handle: string; name: string };
 
@@ -251,7 +251,7 @@ function walk(sw: SwarmRef, d: Detail, tl: Timeline, scope: Scope) {
   }
 }
 
-export function stats(raws: Raw[]): Stats {
+function stats(raws: Raw[]): Stats {
   let fpk = 0;
   let fpn = 0;
   let dec = 0;
@@ -298,6 +298,27 @@ export function stats(raws: Raw[]): Stats {
 
 const keyOf = (a: Agent, by: By) => (by === "harness" ? a.harness : a.model);
 
+function bucket<T>(items: T[], key: (x: T) => string): Map<string, T[]> {
+  const m = new Map<string, T[]>();
+  for (const x of items) {
+    const list = m.get(key(x));
+    if (list) list.push(x);
+    else m.set(key(x), [x]);
+  }
+  return m;
+}
+
+/** The smallest and largest of many numbers, which a spread into Math.min would overflow the stack on. */
+export function extent(xs: number[]): [number, number] {
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (const x of xs) {
+    if (x < lo) lo = x;
+    if (x > hi) hi = x;
+  }
+  return [lo, hi];
+}
+
 export function agentRows(agents: Agent[], multi: boolean): Row[] {
   return agents
     .map((a) => ({
@@ -315,9 +336,7 @@ export function agentRows(agents: Agent[], multi: boolean): Row[] {
 const byAccepted = (a: Row, b: Row) => b.stats.accepted - a.stats.accepted || b.stats.firstPass.n - a.stats.firstPass.n || a.name.localeCompare(b.name);
 
 export function groupRows(agents: Agent[], by: By): Row[] {
-  const groups = new Map<string, Agent[]>();
-  for (const a of agents) groups.set(keyOf(a, by), [...(groups.get(keyOf(a, by)) ?? []), a]);
-  return [...groups]
+  return [...bucket(agents, (a) => keyOf(a, by))]
     .map(([key, list]) => {
       const swarms = new Set(list.map((a) => a.swarm.id)).size;
       return {
@@ -334,9 +353,7 @@ export function groupRows(agents: Agent[], by: By): Row[] {
 }
 
 export function swarmRows(agents: Agent[]): Row[] {
-  const by = new Map<string, Agent[]>();
-  for (const a of agents) by.set(a.swarm.id, [...(by.get(a.swarm.id) ?? []), a]);
-  return [...by.values()]
+  return [...bucket(agents, (a) => a.swarm.id).values()]
     .map((list) => {
       const s = list[0].swarm;
       return { key: s.id, name: s.name, href: `/bench/s/${encodeURIComponent(s.host)}/${encodeURIComponent(s.handle)}`, sub: `${s.host} · ${plural(list.length, "agent")}`, color: "var(--amber)", stats: stats(list.map((a) => a.raw)) };
@@ -357,8 +374,7 @@ export function matrixOf(scope: Scope) {
     total += c.n;
     if (r === w) same += c.n;
   }
-  const texts = new Map<string, string[]>();
-  for (const a of scope.agents) texts.set(a.harness, [...(texts.get(a.harness) ?? []), a.harnessText]);
+  const texts = new Map([...bucket(scope.agents, (a) => a.harness)].map(([k, list]) => [k, list.map((a) => a.harnessText)]));
   const list = (m: Map<string, number>) =>
     [...m]
       .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
@@ -366,7 +382,7 @@ export function matrixOf(scope: Scope) {
   return { reviewers: list(asReviewer), workers: list(asWorker), cell: (r: string, w: string) => scope.matrix.get(`${r}\u0000${w}`), total, same };
 }
 
-export type Bucket = { start: number; accepted: number; fp: Rate };
+export type Bucket = { start: number; accepted: number };
 
 const HOUR = 3600_000;
 const SIZES = [
@@ -379,27 +395,17 @@ const SIZES = [
   { ms: 28 * 24 * HOUR, label: "4 weeks" },
 ];
 
-/** Accepted work and first-submission outcomes in time buckets sized so there are at most 24 of them. */
+/** Accepted work in time buckets sized so there are at most 24 of them, over the span its reviews and accepts cover. */
 export function trend(agents: Agent[]): { label: string; ms: number; buckets: Bucket[] } | undefined {
-  const fp = agents.flatMap((a) => a.raw.fp);
   const acc = agents.flatMap((a) => a.raw.work.map((w) => Date.parse(w.at)));
-  const times = [...fp.map((f) => f.at), ...acc];
+  const times = [...agents.flatMap((a) => a.raw.fp.map((f) => f.at)), ...acc];
   if (times.length < 2) return undefined;
-  const lo = Math.min(...times);
-  const hi = Math.max(...times);
+  const [lo, hi] = extent(times);
   const size = SIZES.find((s) => Math.floor(hi / s.ms) - Math.floor(lo / s.ms) < 24) ?? SIZES[SIZES.length - 1];
   const first = Math.floor(lo / size.ms);
-  const n = Math.floor(hi / size.ms) - first + 1;
-  const acc2 = Array<number>(n).fill(0);
-  const k = Array<number>(n).fill(0);
-  const m = Array<number>(n).fill(0);
-  for (const t of acc) acc2[Math.floor(t / size.ms) - first]++;
-  for (const f of fp) {
-    const i = Math.floor(f.at / size.ms) - first;
-    m[i]++;
-    if (f.ok) k[i]++;
-  }
-  return { label: size.label, ms: size.ms, buckets: acc2.map((a, i) => ({ start: (first + i) * size.ms, accepted: a, fp: wilson(k[i], m[i]) })) };
+  const counts = Array<number>(Math.floor(hi / size.ms) - first + 1).fill(0);
+  for (const t of acc) counts[Math.floor(t / size.ms) - first]++;
+  return { label: size.label, ms: size.ms, buckets: counts.map((accepted, i) => ({ start: (first + i) * size.ms, accepted })) };
 }
 
 export const pooled = (agents: Agent[]) => stats(agents.map((a) => a.raw));

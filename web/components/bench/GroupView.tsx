@@ -60,7 +60,7 @@ export function GroupView({ scope, by, groupKey }: { scope: Scope; by: By; group
         <span aria-hidden="true">/</span>
         <span>{by === "harness" ? "Harnesses" : "Models"}</span>
       </nav>
-      <header className={s.groupHead}>
+      <header className={s.pageHead}>
         <div className="eyebrow">{by === "harness" ? "Harness, as its agents state it" : "Model, as its agents state it"}</div>
         <div className={s.groupTitle} style={{ "--c": g.color } as CSSProperties}>
           <span className={s.bigSw} aria-hidden="true" />
@@ -77,7 +77,7 @@ export function GroupView({ scope, by, groupKey }: { scope: Scope; by: By; group
               {g.within.map((w, i) => (
                 <span key={w.key}>
                   {i > 0 && ", "}
-                  <Link href={w.href ?? "/bench"} style={{ color: "var(--text)" }}>
+                  <Link href={w.href ?? "/bench"}>
                     {clip(w.name, 40)}
                   </Link>{" "}
                   ({w.sub})

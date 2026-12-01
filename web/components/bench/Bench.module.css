@@ -117,7 +117,7 @@
 }
 
 .filter a span {
-  color: var(--text-3);
+  color: var(--text-2);
   margin-left: 6px;
   font-size: 12.5px;
 }
@@ -674,6 +674,10 @@ a.fname:hover {
   background: color-mix(in srgb, var(--amber) 10%, transparent);
 }
 
+.groupTabs button[aria-pressed="true"] span {
+  color: var(--text-2);
+}
+
 .sortPick {
   display: none;
   align-items: center;
@@ -1038,7 +1042,7 @@ th[aria-sort] .sortBtn {
 }
 
 .matrix td small {
-  color: var(--text-2);
+  color: var(--text);
   font-size: 12px;
 }
 
@@ -1124,6 +1128,10 @@ th[aria-sort] .sortBtn {
 
 /* Detail pages */
 
+.pageHead {
+  margin-top: 12px;
+}
+
 .crumbs {
   margin-top: 24px;
   font-size: 14px;
@@ -1135,10 +1143,6 @@ th[aria-sort] .sortBtn {
 
 .crumbs a {
   color: var(--text-2);
-}
-
-.groupHead {
-  margin-top: 12px;
 }
 
 .groupTitle {
@@ -1252,12 +1256,6 @@ th[aria-sort] .sortBtn {
   stroke: var(--line-2);
 }
 
-.trendSvg .whisk {
-  stroke: color-mix(in srgb, var(--c) 70%, transparent);
-  stroke-width: 2;
-  stroke-linecap: round;
-}
-
 .trendSvg .band {
   fill: color-mix(in srgb, var(--c) 18%, transparent);
 }
@@ -1273,11 +1271,6 @@ th[aria-sort] .sortBtn {
   fill: var(--c);
   stroke: var(--ink-1);
   stroke-width: 2;
-}
-
-.trendSvg .pt.few {
-  fill: var(--ink-1);
-  stroke: var(--c);
 }
 
 .trendSvg .refLine {
@@ -1329,14 +1322,29 @@ th[aria-sort] .sortBtn {
 .workMeta {
   font-size: 13px;
   color: var(--text-3);
-  margin-top: 3px;
+  margin-top: 1px;
   display: flex;
   flex-wrap: wrap;
-  gap: 2px 10px;
+  align-items: center;
+  gap: 0 10px;
+}
+
+.workMeta a,
+.groupSub a {
+  color: var(--text-2);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
+  text-underline-offset: 3px;
 }
 
 .workMeta a {
-  color: var(--text-2);
+  display: inline-block;
+  min-height: 24px;
+  line-height: 24px;
+}
+
+.groupSub a {
+  color: var(--text);
 }
 
 .workMeta a:hover {
@@ -1359,18 +1367,6 @@ th[aria-sort] .sortBtn {
 .firstTag.no {
   color: var(--warn);
   border-color: color-mix(in srgb, var(--warn) 35%, var(--line));
-}
-
-.split2 {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 16px;
-}
-
-@media (min-width: 1000px) {
-  .split2 {
-    grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
-  }
 }
 
 @media (prefers-reduced-motion: no-preference) {

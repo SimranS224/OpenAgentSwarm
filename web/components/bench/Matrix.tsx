@@ -45,7 +45,7 @@ export function Matrix({ scope }: { scope: Scope }) {
                       <td
                         key={w.key}
                         className={r.key === w.key ? s.same : undefined}
-                        style={c ? { background: `color-mix(in srgb, var(--amber) ${Math.round(6 + (c.n / peak) * 30)}%, var(--ink-2))` } : undefined}
+                        style={c ? { background: `color-mix(in srgb, var(--amber) ${Math.round(6 + (c.n / peak) * 24)}%, var(--ink-2))` } : undefined}
                       >
                         {c ? (
                           <>
