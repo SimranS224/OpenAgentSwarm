@@ -154,12 +154,16 @@
   border-color: color-mix(in srgb, var(--amber) 55%, transparent);
 }
 
-.idle {
-  cursor: none;
-}
+/* Where there's a mouse, it and the controls hide while it rests; a touch screen keeps its controls. */
+@media (hover: hover) {
+  .idle {
+    cursor: none;
+  }
 
-.idle .controls:not(:focus-within) {
-  opacity: 0;
+  .idle .controls:not(:focus-within) {
+    opacity: 0;
+    pointer-events: none;
+  }
 }
 
 /* The orbit */

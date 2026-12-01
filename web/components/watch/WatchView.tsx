@@ -140,7 +140,7 @@ export function WatchView({
   link: string;
   hours: Day[];
   trees: Tree[];
-  /** The day the server rendered in (UTC): the numbers start there and move to the viewer's own day once it shows. */
+  /** The day the server rendered in (UTC); the numbers show once the viewer's own midnight replaces it. */
   dayStart: number;
   qr: ReactNode;
 }) {
@@ -361,7 +361,7 @@ export function WatchView({
         </div>
         <section className={`${styles.panel} ${styles.todayPanel}`} aria-labelledby="watch-today">
           <h2 id="watch-today">Today</h2>
-          <div className={styles.today}>
+          <div className={`${styles.today}${mounted ? "" : ` ${styles.blank}`}`}>
             <div style={tone("accept")}>
               <b>{today.accepted}</b>
               <span>accepted</span>
@@ -379,7 +379,7 @@ export function WatchView({
               <span>new tasks</span>
             </div>
           </div>
-          <p className={styles.todayMore}>
+          <p className={`${styles.todayMore}${mounted ? "" : ` ${styles.blank}`}`}>
             {plural(today.messages, "message")}
             {today.back ? ` · ${today.back} sent back` : ""}
           </p>
