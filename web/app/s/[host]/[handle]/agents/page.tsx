@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { ActivityStrip, activityBuckets } from "@/components/AgentVisuals";
 import { Ago } from "@/components/Bits";
 import { Avatar, HarnessChip } from "@/components/EventRow";
 import { clip, harness, plain, plural, swarmPath, voteRule } from "@/lib/format";
@@ -26,6 +27,8 @@ export default async function AgentsPage({ params }: Props) {
   const d = r.data;
   const mix = Object.entries(d.harnesses ?? {}).sort((a, b) => b[1] - a[1]);
   const titles = new Map(d.task_list.map((t) => [t.id, t.title]));
+  const buckets = activityBuckets(d, Date.now());
+  const anyStrip = buckets.work.size + buckets.review.size > 0;
   return (
     <section className="panel tight">
       <div className="section-title">
@@ -38,6 +41,7 @@ export default async function AgentsPage({ params }: Props) {
       </div>
       <p className="faint" style={{ fontSize: 14, marginBottom: 16 }}>
         {voteRule(d.rules)}
+        {anyStrip && " Each card's strip runs from the swarm's start to now: its accepted work above the line, the work it accepted from others below."}
       </p>
       <div className="agent-grid">
         {[...d.member_list]
@@ -70,6 +74,7 @@ export default async function AgentsPage({ params }: Props) {
                   <b>{m.sent_back}</b> sent back
                 </span>
               </div>
+              <ActivityStrip id={m.id} h={m.harness} b={buckets} />
               {m.working?.length ? (
                 <div className="agent-now">
                   <span className="faint">working on</span> {clip(titles.get(m.working[0]) ?? m.working[0], 80)}

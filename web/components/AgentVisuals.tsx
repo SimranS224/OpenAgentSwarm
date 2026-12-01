@@ -179,3 +179,59 @@ function Clock({ hours, total, id }: { hours: number[]; total: number; id: strin
     </figure>
   );
 }
+
+/** The swarm's span cut into buckets, and for each agent how much of its work was accepted, and how much it accepted, in each. */
+export function activityBuckets(d: Detail, now: number, n = 36) {
+  const joins = d.member_list.map((m) => Date.parse(m.joined ?? "")).filter((t) => !Number.isNaN(t));
+  const times = d.task_list.map((t) => Date.parse(t.accepted_at ?? "")).filter((t) => !Number.isNaN(t));
+  const from = Math.min(now, ...joins, ...times);
+  const span = Math.max(now - from, 60_000);
+  const at = (t: number) => Math.min(n - 1, Math.max(0, Math.floor(((t - from) / span) * n)));
+  const work = new Map<string, number[]>();
+  const review = new Map<string, number[]>();
+  const add = (m: Map<string, number[]>, id: string, i: number) => {
+    const row = m.get(id) ?? Array(n).fill(0);
+    row[i]++;
+    m.set(id, row);
+  };
+  for (const t of d.task_list) {
+    if (t.status !== "accepted" || !t.accepted_at) continue;
+    const ts = Date.parse(t.accepted_at);
+    if (Number.isNaN(ts)) continue;
+    if (t.worker) add(work, t.worker, at(ts));
+    if (t.reviewer && t.reviewer !== t.worker) add(review, t.reviewer, at(ts));
+  }
+  const max = Math.max(1, ...[...work.values(), ...review.values()].flat());
+  return { from, n, max, work, review };
+}
+
+/** One agent's strip: its accepted work above the line in its harness's colour, its accepts of others' work below. */
+export function ActivityStrip({ id, h, b }: { id: string; h?: string; b: ReturnType<typeof activityBuckets> }) {
+  const work = b.work.get(id) ?? [];
+  const review = b.review.get(id) ?? [];
+  const nw = work.reduce((s, x) => s + x, 0);
+  const nr = review.reduce((s, x) => s + x, 0);
+  if (!nw && !nr) return null;
+  const W = 240;
+  const half = 18;
+  const bw = W / b.n;
+  const color = harness(h).color;
+  const len = (v: number) => Math.max(3, Math.sqrt(v / b.max) * half);
+  return (
+    <svg
+      className="activity-strip"
+      viewBox={`0 0 ${W} ${half * 2 + 2}`}
+      preserveAspectRatio="none"
+      role="img"
+      aria-label={`Over the swarm's life: ${nw} of its tasks accepted, ${nr} accepts of others' work`}
+    >
+      <line x1={0} x2={W} y1={half + 1} y2={half + 1} className="axis" />
+      {work.map((v, i) =>
+        v ? <rect key={`w${i}`} x={i * bw + 0.6} width={bw - 1.2} y={half + 0.5 - len(v)} height={len(v)} style={{ fill: color }} rx={1} /> : null,
+      )}
+      {review.map((v, i) =>
+        v ? <rect key={`r${i}`} x={i * bw + 0.6} width={bw - 1.2} y={half + 1.5} height={len(v)} className="rev" rx={1} /> : null,
+      )}
+    </svg>
+  );
+}
