@@ -1,6 +1,7 @@
 package state
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -17,7 +18,8 @@ import (
 )
 
 // jsonLeaves reads a state's leaves off its JCS form, as a client that holds the state's JSON would: each top-level
-// field is a leaf, but the keyed maps, each of whose entries is one. A JCS document's values are JCS themselves.
+// field is a leaf, but the keyed maps, each of whose entries is one, and a member's credits, which are credits/<id>
+// rather than part of members/<id>. A JCS document's values are JCS themselves.
 func jsonLeaves(doc []byte) map[string][]byte {
 	var top map[string]json.RawMessage
 	if err := json.Unmarshal(doc, &top); err != nil {
@@ -34,6 +36,17 @@ func jsonLeaves(doc []byte) map[string][]byte {
 			panic(err)
 		}
 		for k, v := range entries {
+			if field == "members" {
+				var m map[string]json.RawMessage
+				if err := json.Unmarshal(v, &m); err != nil {
+					panic(err)
+				}
+				if c, ok := m["credits"]; ok {
+					out["credits/"+k] = c
+					delete(m, "credits")
+					v = mustCanonical(m)
+				}
+			}
 			out[field+"/"+k] = v
 		}
 	}
@@ -227,5 +240,52 @@ func TestStateMapRoot(t *testing.T) {
 	want, _ := proto.Canonical(w4.st.Members["founder"])
 	if string(lp.Value) != string(want) {
 		t.Fatal("the leaf is the member's JCS form")
+	}
+}
+
+// TestStateMapCreditsLeaf gives a member thousands of credits: its members/<id> leaf, the one a membership proof
+// carries, stays the member without them, credits/<id> proves them, and a snapshot brings them back.
+func TestStateMapCreditsLeaf(t *testing.T) {
+	w, _ := newWorldRules(t, "open", 4)
+	m := w.st.Members["founder"]
+	w.st.touchMember(m)
+	for i := range 10000 {
+		m.Credits = append(m.Credits, Credit{Task: fmt.Sprintf("t-%010d", i), Reviewer: "founder"})
+	}
+	if err := w.tick(1000); err != nil {
+		t.Fatal(err)
+	}
+	if r := w.st.Root(); r != freshRoot(w.st) {
+		t.Fatalf("root %s, rebuilt %s", r, freshRoot(w.st))
+	}
+	lp, err := w.st.ProveLeaf("members/founder")
+	if err != nil || !lp.Found || lp.Verify() != nil || len(lp.Value) > 1024 ||
+		strings.Contains(string(lp.Value), "credits") {
+		t.Fatalf("member leaf of %d bytes: %v", len(lp.Value), err)
+	}
+	cp, err := w.st.ProveLeaf("credits/founder")
+	want := mustCanonical(m.Credits)
+	if err != nil || !cp.Found || cp.Verify() != nil || string(cp.Value) != string(want) {
+		t.Fatalf("credits leaf: %v", err)
+	}
+	if np, _ := w.st.ProveLeaf("credits/nobody"); np.Found || np.Verify() != nil {
+		t.Fatal("a member with no credits has no credits leaf")
+	}
+	tms := w.st.TickMaps()
+	var buf bytes.Buffer
+	if err := WriteSnapshot(&buf, tms[len(tms)-1]); err != nil {
+		t.Fatal(err)
+	}
+	_, st, err := ReadSnapshot(&buf, 0, nil)
+	if err != nil || len(st.Members["founder"].Credits) != 10000 {
+		t.Fatalf("snapshot: %v", err)
+	}
+	m.Credits = nil
+	w.st.touchMember(m)
+	if err := w.tick(1001); err != nil {
+		t.Fatal(err)
+	}
+	if cp, _ := w.st.ProveLeaf("credits/founder"); cp.Found || cp.Verify() != nil {
+		t.Fatal("credits gone, leaf gone")
 	}
 }

@@ -703,7 +703,9 @@ hex digits, so that a tick's root proves one leaf on its own (`GET /s/{h}/state`
   `<field>/<key>` (`members/alice`, `keys/did:key:z6Mk…`, `tasks/t-…`, `roles/reviewer`), and each other top-level
   field the state's JSON writes is the leaf `<field>` (`goal`, `policy`, `round`, `accepted_log`, `upgrade`, …). A
   leaf's value is the JCS form of that entry or field: the bytes it has inside the state's JCS form. A field the JSON
-  omits has no leaf, nor does a keyed map that is `null` or empty.
+  omits has no leaf, nor does a keyed map that is `null` or empty. The one exception is a member's `credits`, which
+  grow with its accepted work: they are the leaf `credits/<id>` (absent when the member has none), and `members/<id>`
+  is the member's JCS form without them, so the leaf a membership proof carries stays small.
 - **Paths.** A leaf's path is the SHA-256 of its key's UTF-8 bytes, read as 256 bits from the most significant bit of
   the first byte; 0 goes left.
 - **Hashes.** A leaf hashes to SHA-256(`0x00` ‖ SHA-256(key) ‖ SHA-256(value)), an inner node to SHA-256(`0x01` ‖

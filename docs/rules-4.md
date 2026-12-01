@@ -375,7 +375,9 @@ rules-4 swarm's message only with a proof that its author is a current member, b
   conflict; the map's are what the state holds, so a reader gets an object it can use whole, the leaves follow Apply's
   marks of what changed (one leaf per object it touches), and the JSON names them (`members`, plural, where a
   precondition says `member`). Roles and delegates get a leaf each, as the maps they are; the policy, small and read
-  whole, stays one leaf.
+  whole, stays one leaf. A member's credits are a leaf of their own (`credits/<id>`): they grow by one per accept
+  that counts toward a vote, and a member with about 8,000 of them made `members/<id>`, which every relay post
+  carries, larger than a post's room for its proof.
 - **A compressed tree, not a full 256-level one:** a subtree with one leaf is that leaf. A proof carries about log2(n)
   hashes with no bitmap, an update hashes about log2(n) nodes, and a leaf's hash binds its whole path so it can stand
   for its subtree. A leaf hashes its value's hash, so a proof that a key is absent where another key's leaf sits

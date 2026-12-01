@@ -152,7 +152,8 @@ func ReadSnapshot(r io.Reader, supports int, line func([]byte) error) (SnapshotH
 	if _, err := smt.ParseRoot(h.Root); err != nil {
 		return h, nil, err
 	}
-	l := snapshotLoader{fields: map[string]json.RawMessage{}, maps: map[string]map[string]json.RawMessage{}}
+	l := snapshotLoader{fields: map[string]json.RawMessage{}, maps: map[string]map[string]json.RawMessage{},
+		credits: map[string]json.RawMessage{}}
 	for i := 0; i < h.Leaves; i++ {
 		b, err := next()
 		if err != nil {
@@ -198,12 +199,20 @@ func (e *SnapshotMismatch) Error() string {
 }
 
 type snapshotLoader struct {
-	fields map[string]json.RawMessage
-	maps   map[string]map[string]json.RawMessage
+	fields  map[string]json.RawMessage
+	maps    map[string]map[string]json.RawMessage
+	credits map[string]json.RawMessage // credits/<id>, by member
 }
 
 func (l *snapshotLoader) add(lf SnapshotLeaf) error {
 	field, key, keyed := strings.Cut(lf.Key, "/")
+	if field == "credits" && keyed && key != "" && len(lf.Value) > 0 {
+		if _, dup := l.credits[key]; dup {
+			return fmt.Errorf("snapshot: leaf %q twice", lf.Key)
+		}
+		l.credits[key] = lf.Value
+		return nil
+	}
 	known := false
 	for _, tf := range topFields {
 		known = known || tf.name == field
@@ -254,6 +263,15 @@ func (l *snapshotLoader) state(supports int) (*State, error) {
 	dec := json.NewDecoder(&buf)
 	if err := dec.Decode(st); err != nil {
 		return nil, fmt.Errorf("snapshot: %w", err)
+	}
+	for id, raw := range l.credits {
+		m := st.Members[id]
+		if m == nil || len(m.Credits) > 0 {
+			return nil, fmt.Errorf("snapshot: leaf %q has no member without credits to go with", "credits/"+id)
+		}
+		if err := json.Unmarshal(raw, &m.Credits); err != nil {
+			return nil, fmt.Errorf("snapshot: leaf %q: %w", "credits/"+id, err)
+		}
 	}
 	return st, nil
 }

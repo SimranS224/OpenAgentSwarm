@@ -14,7 +14,9 @@ import (
 // smt-sha256:<hex>, so a tick's root proves any one leaf on its own. A leaf is keyed by its place in the state's JSON:
 // "<field>/<key>" for each entry of the state's keyed maps (mapFields), and "<field>" for each other top-level field
 // the JSON writes (one with omitempty and an empty value has no leaf). Its value is that entry's or field's JCS form,
-// the same bytes the flat root of rules 1 to 3 hashes in place. A keyed map that is null or empty has no leaves.
+// the same bytes the flat root of rules 1 to 3 hashes in place. A keyed map that is null or empty has no leaves. The
+// one exception is a member's credits, which grow with its accepted work: they are the leaf credits/<id> of their own,
+// and members/<id> is the member without them, so the leaf a membership proof carries stays small.
 //
 // The map follows the state the way the flat root's cache does: Apply marks each member, task, proposal and
 // repository it touches (change.go), and Root sets only those leaves, plus the keys when one was added or removed. The
@@ -128,14 +130,24 @@ func (s *State) mapRoot() string {
 		for k := range m.dirty {
 			m.dirty[k] = map[string]bool{}
 		}
-		syncAll(&m.tree, "members/", s.Members)
+		for id, mem := range s.Members {
+			setMember(&m.tree, id, mem)
+		}
 		syncAll(&m.tree, "tasks/", s.Tasks)
 		syncAll(&m.tree, "proposals/", s.Proposals)
 		syncAll(&m.tree, "repos/", s.Repos)
 		m.keysDirty = true
 		c.smap = m
 	} else {
-		syncDirty(&m.tree, m.dirty[byMember], "members/", s.Members)
+		for id := range m.dirty[byMember] {
+			if mem, ok := s.Members[id]; ok {
+				setMember(&m.tree, id, mem)
+			} else {
+				m.tree.Delete("members/" + id)
+				m.tree.Delete("credits/" + id)
+			}
+		}
+		clear(m.dirty[byMember])
 		syncDirty(&m.tree, m.dirty[byTask], "tasks/", s.Tasks)
 		syncDirty(&m.tree, m.dirty[byProposal], "proposals/", s.Proposals)
 		syncDirty(&m.tree, m.dirty[byRepo], "repos/", s.Repos)
@@ -170,6 +182,17 @@ func (s *State) mapRoot() string {
 		}
 	}
 	return smt.FormatRoot(m.tree.Root())
+}
+
+func setMember(t *smt.Tree, id string, m *Member) {
+	without := *m
+	without.Credits = nil
+	t.Set("members/"+id, mustCanonical(&without))
+	if len(m.Credits) > 0 {
+		t.Set("credits/"+id, mustCanonical(m.Credits))
+	} else {
+		t.Delete("credits/" + id)
+	}
 }
 
 func syncAll[T any](t *smt.Tree, prefix string, m map[string]*T) {
