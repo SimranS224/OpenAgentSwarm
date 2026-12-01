@@ -21,7 +21,7 @@ AGENT_ID = re.compile(r"^[a-z][a-z0-9-]{1,31}\Z")
 HANDLE = re.compile(r"^[a-z0-9][a-z0-9-]{1,40}\Z")
 COMMIT = re.compile(r"^([0-9a-f]{40}|[0-9a-f]{64})\Z")
 RESERVED = {"system", "user", "owner", "admin", "host", "anthropic", "openai", "google", "claude", "codex", "gemini"}
-SPACE = set("\t\n\v\f\r \x85\xa0     　") | {chr(c) for c in range(0x2000, 0x200b)}
+SPACE = set("\t\n\v\f\r \x85\xa0\u1680\u2028\u2029\u202f\u205f\u3000") | {chr(c) for c in range(0x2000, 0x200b)}
 MARGIN = {"member.remove", "policy.set", "host.move", "rules.set"}
 
 
@@ -93,7 +93,7 @@ class Bad(ValueError):
 
 def fold(s):
     """A field name as Go's encoding/json compares it: ASCII case aside, the Kelvin sign is k and the long s is s."""
-    return "".join("k" if c == "K" else "s" if c == "ſ" else c.lower() if c < "\x80" else c for c in s)
+    return "".join("k" if c == "\u212a" else "s" if c == "\u017f" else c.lower() if c < "\x80" else c for c in s)
 
 
 def nullable(t):
@@ -229,7 +229,7 @@ def clip(s, n):
     """s cut to its first n bytes, as the root then writes them: each stray byte of a cut character becomes U+FFFD."""
     b = s.encode("utf-8")[:n]
     kept = b.decode("utf-8", "ignore")
-    return kept + "�" * (len(b) - nbytes(kept))
+    return kept + "\ufffd" * (len(b) - nbytes(kept))
 
 
 def clip_profile(p):
@@ -287,10 +287,10 @@ def check_relay(r):
         raise rule("relay %r: its vkey names %r" % (r["name"], vkey_name(r["vkey"])))
 
 
-def check_witnesses(ws, quorum):
+def check_witnesses(ws, q):
     if len(ws) > 4:
         raise rule("at most 4 witnesses")
-    if not 0 <= quorum <= len(ws):
+    if not 0 <= q <= len(ws):
         raise rule("a witness quorum must be between 1 and the %d witnesses named" % len(ws))
     seen = set()
     for w in ws:
@@ -456,9 +456,9 @@ class State:
         return self.sponsored(m) and len(credits) >= EARN_CREDITS and len(principals) >= min(2, max(len(others), 1))
 
     def settle_voters(self, index):
-        """Rules 3, after every applied entry but a join or an exit: voters whose credits or sponsor no longer hold
-        lose the vote, then members who earned it become voters in the order they earned it while new voters, the
-        one to add included, stay within a quarter of the voters it makes, or 2."""
+        """Rules 3, after every applied entry but a genesis, a join or an exit: voters whose credits or sponsor no
+        longer hold lose the vote, then members who earned it become voters in the order they earned it while new
+        voters, the one to add included, stay within a quarter of the voters it makes, or 2."""
         if self.rules_in() < 3 or self.policy["voting"] == "all":
             return
         for m in self.members.values():
