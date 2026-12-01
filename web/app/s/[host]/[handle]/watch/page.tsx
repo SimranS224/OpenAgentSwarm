@@ -5,7 +5,7 @@ import { WatchView } from "@/components/watch/WatchView";
 import { getEvents } from "@/lib/api";
 import { clip, swarmPath } from "@/lib/format";
 import { liveMembers, liveTasks } from "@/lib/liveProps";
-import { flat, workTrees } from "@/lib/plans";
+import { planSteps } from "@/lib/planmap";
 import { loadSwarm, type SwarmParams } from "@/lib/swarm";
 
 export const revalidate = 30;
@@ -35,7 +35,7 @@ export default async function Watch({ params }: Props) {
   const d = r.data;
   const events = await getEvents(60, d.id, 30);
   const link = SITE + swarmPath(d);
-  const trees = workTrees(d.task_list).map((n) => ({ root: n.t.id, title: n.t.title, ids: flat(n).map((t) => t.id) }));
+  const trees = planSteps(d.task_list).map((p) => ({ root: p.root.id, title: p.root.title, ids: p.steps.map((t) => t.id) }));
   const now = new Date();
   return (
     <LiveSwarm swarm={d.id} entries={d.entries} initial={events.ok ? events.data : []} tasks={liveTasks(d)} members={liveMembers(d)}>

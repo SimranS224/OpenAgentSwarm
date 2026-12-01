@@ -5,7 +5,7 @@ import { CountList, PlanCard, Ring, StatusBar, pctOf, planPath } from "@/compone
 import s from "@/components/plans/Plans.module.css";
 import { getTimeline } from "@/lib/api";
 import { clip, plural, swarmPath } from "@/lib/format";
-import { burnup, countOf, findPlans } from "@/lib/planmap";
+import { PLAN_STATES, burnup, byProgress, countOf, findPlans, planState } from "@/lib/planmap";
 import { loadSwarm, type SwarmParams } from "@/lib/swarm";
 import type { Task } from "@/lib/types";
 
@@ -62,9 +62,12 @@ export default async function PlansPage({ params }: Props) {
   const counts = countOf(all);
   const ready = new Set(plans.flatMap((p) => p.ready.map((t) => t.id))).size;
   const active = new Set(plans.flatMap((p) => p.active)).size;
-  const under = plans.filter((p) => p.counts.accepted < p.steps.length);
-  const done = plans.filter((p) => p.counts.accepted === p.steps.length);
-  const ordered = [...under, ...done];
+  const states = new Map<string, number>();
+  for (const p of plans) {
+    const label = planState(p).label;
+    states.set(label, (states.get(label) ?? 0) + 1);
+  }
+  const ordered = byProgress(plans);
   const carded = ordered.slice(0, CARDS);
   const rest = ordered.slice(CARDS);
 
@@ -91,7 +94,9 @@ export default async function PlansPage({ params }: Props) {
           <Ring counts={counts} />
           <CountList counts={counts} />
           <p className={s.heroLine}>
-            {under.length} under way · {done.length} with every step accepted
+            {PLAN_STATES.filter((x) => states.has(x))
+              .map((x) => `${states.get(x)} ${x === "every step accepted" ? "with every step accepted" : x}`)
+              .join(" · ")}
           </p>
         </div>
         <div style={{ minWidth: 0 }}>
@@ -102,7 +107,7 @@ export default async function PlansPage({ params }: Props) {
       <div className="section-title" style={{ marginTop: 28 }}>
         <h2 style={{ fontSize: 18 }}>Each plan</h2>
         <span className="faint" style={{ fontSize: 13.5 }}>
-          under way first, then the most recently active
+          those with steps left first, then the most recently active
         </span>
       </div>
       <ul className={s.cards}>

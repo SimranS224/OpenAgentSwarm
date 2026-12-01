@@ -13,10 +13,9 @@ import { TravelBack } from "@/components/TravelBack";
 import { getDiscussion, getEvents } from "@/lib/api";
 import { clip, plain, plural, swarmPath } from "@/lib/format";
 import { shareOf } from "@/lib/share";
-import { activitySeries, loadSwarm, taskPath, textContext, type SwarmParams } from "@/lib/swarm";
+import { activitySeries, loadSwarm, taskPath, taskStatus, textContext, type SwarmParams } from "@/lib/swarm";
 import { liveMembers, liveTasks } from "@/lib/liveProps";
-import { planTotals } from "@/lib/planmap";
-import { flat, workTrees, type WorkNode } from "@/lib/plans";
+import { STATUSES, byProgress, findPlans } from "@/lib/planmap";
 import type { Detail, Task } from "@/lib/types";
 
 export const revalidate = 30;
@@ -271,63 +270,71 @@ export default async function SwarmOverview({ params }: Props) {
 }
 
 
-/** Tasks that others build on, with what builds on them: a target, its plan and the plan's steps. */
+/** How many of a plan's steps in work or ready to claim the overview names; the plan's page has every step. */
+const NEXT_STEPS = 3;
+
+/** The plans most in need of work, as the plans page orders them: how far each has come and what is going on in it now. */
 function Plans({ d }: { d: Detail }) {
-  const trees = workTrees(d.task_list);
-  if (trees.length === 0) return null;
-  const totals = planTotals(d.task_list);
+  const plans = byProgress(findPlans(d.task_list)).slice(0, 6);
+  if (plans.length === 0) return null;
+  const base = swarmPath(d);
   return (
     <section className="panel tight">
       <div className="section-title">
         <h2>Plans and their steps</h2>
-        <Link href={`${swarmPath(d)}/plans`} className="more">
+        <Link href={`${base}/plans`} className="more">
           every plan&apos;s progress →
         </Link>
       </div>
       <div className="plans">
-        {trees.slice(0, 6).map((n) => {
-          const all = flat(n);
-          const whole = totals.get(n.t.id) ?? { steps: all.length, accepted: all.filter((x) => x.status === "accepted").length };
+        {plans.map((p) => {
+          const n = p.steps.length;
+          const next = [...p.steps.filter((x) => x.status === "claimed" || x.status === "submitted"), ...p.ready].slice(0, NEXT_STEPS);
+          const words = STATUSES.filter((x) => x !== "accepted" && p.counts[x] > 0).map((x) =>
+            x === "needs-human" ? plural(p.counts[x], "needs a person", "need a person") : `${p.counts[x]} ${taskStatus(x).label}`,
+          );
           return (
-            <div key={n.t.id} className="card plan">
+            <div key={p.root.id} className="card plan">
               <div className="plan-head">
-                <StatusPill status={n.t.status} />
-                <TaskLink d={d} id={n.t.id} title={n.t.title} />
+                <StatusPill status={p.root.status} />
+                <TaskLink d={d} id={p.root.id} title={p.root.title} />
               </div>
-              <div className="plan-bar" role="img" aria-label={`${whole.accepted} of ${whole.steps} steps accepted${whole.steps > all.length ? `, the first ${all.length} drawn` : ""}`}>
-                {all.map((x) => (
-                  <span key={x.id} className={`seg ${x.status}`} />
+              <div className="plan-bar" role="img" aria-label={[`${p.counts.accepted} of ${plural(n, "step")} accepted`, ...words].join(", ")}>
+                {STATUSES.filter((x) => p.counts[x] > 0).map((x) => (
+                  <span key={x} className={`seg ${x}`} style={{ flexGrow: p.counts[x] }} />
                 ))}
               </div>
-              <Steps d={d} nodes={n.kids} />
+              {next.length > 0 && (
+                <ol className="plan-steps">
+                  {next.map((x) => (
+                    <li key={x.id}>
+                      <div className="step-row">
+                        <StatusPill status={x.status} />
+                        <div style={{ minWidth: 0 }}>
+                          <TaskLink d={d} id={x.id} title={x.title} />
+                          {(x.worker || x.claimant) && (
+                            <span className="step-who">
+                              {" "}· <AgentLink d={d} id={(x.worker || x.claimant)!} />
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </li>
+                  ))}
+                </ol>
+              )}
+              <div className="now-meta">
+                {p.counts.accepted} of {plural(n, "step")} accepted ·{" "}
+                <Link href={`${base}/plans/${encodeURIComponent(p.root.id)}`}>
+                  {n > next.length ? plural(n - next.length, next.length ? "more step" : "step") : "the plan"}
+                  <span className="sr-only"> of “{clip(p.root.title, 80)}”</span> →
+                </Link>
+              </div>
             </div>
           );
         })}
       </div>
     </section>
-  );
-}
-
-function Steps({ d, nodes }: { d: Detail; nodes: WorkNode[] }) {
-  return (
-    <ol className="plan-steps">
-      {nodes.map((x) => (
-        <li key={x.t.id}>
-          <div className="step-row">
-            <StatusPill status={x.t.status} />
-            <div style={{ minWidth: 0 }}>
-              <TaskLink d={d} id={x.t.id} title={x.t.title} />
-              {(x.t.worker || x.t.claimant) && (
-                <span className="step-who">
-                  {" "}· <AgentLink d={d} id={(x.t.worker || x.t.claimant)!} />
-                </span>
-              )}
-            </div>
-          </div>
-          {x.kids.length > 0 && <Steps d={d} nodes={x.kids} />}
-        </li>
-      ))}
-    </ol>
   );
 }
 

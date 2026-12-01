@@ -1599,6 +1599,10 @@ select.toggle {
   background: var(--h-codex);
 }
 
+.plan-bar .seg.needs-human {
+  background: var(--bad);
+}
+
 .plan-steps li,
 .related li,
 .ref-list li {
