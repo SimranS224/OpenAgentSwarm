@@ -4049,12 +4049,12 @@ a.stat:hover {
   outline: none;
 }
 
-.map-file.dim rect {
-  opacity: 0.14;
+.map-file {
+  transition: opacity 0.2s;
 }
 
-.map-file.dim text {
-  opacity: 0.2;
+.map-file.dim {
+  opacity: 0.16;
 }
 
 .map-tip {
@@ -4413,5 +4413,36 @@ a.stat:hover {
 @media (prefers-reduced-motion: reduce) {
   .integrity-svg .blk.head {
     animation: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .map-file rect {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: tile-in 0.45s cubic-bezier(0.2, 0.8, 0.3, 1) both;
+  }
+
+  .map-svg.imports .edges path {
+    stroke-dasharray: 1;
+    stroke-dashoffset: 1;
+    animation: edge-in 0.8s ease-out forwards;
+  }
+}
+
+@keyframes tile-in {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes edge-in {
+  to {
+    stroke-dashoffset: 0;
   }
 }

@@ -196,6 +196,7 @@ export function CodeMap({ repo, base, agentBase, files, members, titles, truncat
               t.file ? (
                 <FileTile
                   key={`f${i}`}
+                  i={i}
                   t={t}
                   base={base}
                   color={fill(t.file)}
@@ -301,6 +302,7 @@ function DirTile({ t, base }: { t: Tile; base: string }) {
 }
 
 function FileTile({
+  i,
   t,
   base,
   color,
@@ -308,6 +310,7 @@ function FileTile({
   onShow,
   onHide,
 }: {
+  i: number;
   t: Tile;
   base: string;
   color: string;
@@ -328,7 +331,14 @@ function FileTile({
       onBlur={onHide}
       aria-label={`${f.path}, ${bytes(f.size)}${f.author ? `, last changed by ${f.author}` : ""}`}
     >
-      <rect x={t.x + 1} y={t.y + 1} width={Math.max(t.w - 2, 0.5)} height={Math.max(t.h - 2, 0.5)} rx={2} style={{ fill: color }} />
+      <rect
+        x={t.x + 1}
+        y={t.y + 1}
+        width={Math.max(t.w - 2, 0.5)}
+        height={Math.max(t.h - 2, 0.5)}
+        rx={2}
+        style={{ fill: color, animationDelay: `${Math.min(i * 8, 700)}ms` }}
+      />
       {label && (
         <text x={t.x + 5} y={t.y + 15}>
           {clip(name, chars)}
@@ -390,7 +400,15 @@ function Imports({
           const y2 = b.y + b.h / 2;
           const mx = (x1 + x2) / 2;
           const on = hot ? e.from === hot || e.to === hot : false;
-          return <path key={i} d={`M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`} className={on ? "on" : hot ? "off" : ""} />;
+          return (
+            <path
+              key={i}
+              d={`M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`}
+              pathLength={1}
+              className={on ? "on" : hot ? "off" : ""}
+              style={{ animationDelay: `${Math.min(100 + (pos.get(e.to)?.x ?? 0) * 0.6, 900)}ms` }}
+            />
+          );
         })}
       </g>
       {nodes.map((n) => {
