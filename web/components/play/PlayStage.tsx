@@ -3,7 +3,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { harness as harnessOf, initials } from "@/lib/format";
 import { layout, TONE, type Geo, type OrbitMember, type OrbitState, type Snap } from "@/lib/orbit";
-import { BOTS, botCredits, CREDITS_NEEDED, HERON, LEASE_MS, LYNX, OTTER, type State } from "@/lib/play";
+import { BOTS, CREDITS_NEEDED, HERON, LEASE_MS, LYNX, OTTER, type State } from "@/lib/play";
 import { harnessColor } from "./playText";
 import s from "./Play.module.css";
 
@@ -253,7 +253,7 @@ export function PlayStage({
         <circle cx={CX} cy={CY} r={view.coreR} className="orbit-core" />
         <circle key={`gulp-${accepted}`} cx={CX} cy={CY} r={view.coreR} className={s.gulp} />
         {flashes.map((f) => (
-          <path key={f.key} d={f.d} stroke={f.color} className="orbit-flash" />
+          <path key={f.key} d={f.d} stroke={f.color} className={`orbit-flash ${s.flash}`} />
         ))}
         {st.tasks.map((t) => {
           const p = view.pos.get(t.id);
@@ -281,7 +281,7 @@ export function PlayStage({
           const g = view.agent.get(m.id)!;
           const me = m.id === st.me?.id;
           const color = me ? harnessColor(st.me!.harness) : harnessOf(m.harness).color;
-          const credits = me ? st.credits.length : m.voter ? 0 : botCredits(st, m.id);
+          const credits = me ? st.credits.length : 0;
           const above = g.y < CY - 40;
           const holding = me && myTask?.lease !== undefined ? Math.max(0, Math.min(1, (myTask.lease - st.t) / LEASE_MS)) : undefined;
           const style = { transform: `translate(${g.x}px, ${g.y}px)` } as CSSProperties;

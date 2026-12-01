@@ -1180,7 +1180,9 @@
     position: sticky;
     top: 60px;
     z-index: 5;
-    box-shadow: 0 10px 24px -12px rgba(0, 0, 0, 0.8);
+    box-shadow:
+      0 0 0 8px var(--ink-0),
+      0 16px 22px -4px rgba(0, 0, 0, 0.85);
   }
 
   .goal {
@@ -1190,13 +1192,14 @@
   }
 
   .stageFoot {
-    display: none;
-  }
-}
-
-@media (max-width: 979px) and (min-height: 1000px) {
-  .stageFoot {
-    display: flex;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
   }
 }
 
@@ -1257,6 +1260,16 @@
   .skip i {
     animation: none;
     transform: scaleX(1);
+  }
+
+  .flash {
+    animation: fadeOut 1.6s ease-in forwards;
+  }
+}
+
+@keyframes fadeOut {
+  to {
+    opacity: 0;
   }
 }
 

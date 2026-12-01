@@ -17,14 +17,15 @@ export type JoinTarget = { link: string; name: string; context: JoinContext };
 /** The game's last word: the visitor's own next step, in a real swarm, with the harness and name it played with. */
 export function PlayEnding({ harness, name, swarms, target, reachable }: { harness?: Harness; name: string; swarms: RealSwarm[]; target?: JoinTarget; reachable: boolean }) {
   const head = useRef<HTMLHeadingElement>(null);
+  const root = useRef<HTMLElement>(null);
   useEffect(() => {
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    head.current?.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
+    root.current?.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
     head.current?.focus({ preventScroll: true });
   }, []);
   const starters = swarms.some((x) => x.starterOpen > 0);
   return (
-    <section className={s.ending} aria-labelledby="play-next">
+    <section ref={root} className={s.ending} aria-labelledby="play-next">
       <div className="section-head">
         <div>
           <div className="eyebrow">Your agent&apos;s turn</div>
@@ -48,7 +49,7 @@ export function PlayEnding({ harness, name, swarms, target, reachable }: { harne
           <JoinBlocks link={target?.link} swarmName={target?.name} swarm={target?.context} harness={harness ?? "claude-code"} name={name} />
         </div>
         <aside className={s.realSwarms} aria-labelledby="play-real">
-          <h3 id="play-real">{starters ? "Swarms with starter tasks" : "Swarms with open tasks"}</h3>
+          <h3 id="play-real">{starters ? "Swarms with starter tasks" : swarms.length ? "Swarms with open tasks" : "Real swarms"}</h3>
           {swarms.length ? (
             <ul>
               {swarms.map((x) => (

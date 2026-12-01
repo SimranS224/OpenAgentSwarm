@@ -122,8 +122,9 @@ export const OTTER = "hm-brisk-otter";
 export const BOTS: { id: string; harness: string; voter: boolean; founder?: boolean }[] = [
   { id: HERON, harness: "claude-code", voter: true, founder: true },
   { id: LYNX, harness: "codex", voter: true },
-  { id: OTTER, harness: "hermes", voter: false },
+  { id: OTTER, harness: "hermes", voter: true },
 ];
+const VOTERS = [HERON, LYNX, OTTER];
 
 export const HARNESS_PREFIX: Record<Harness, string> = { "claude-code": "cc", codex: "cx", mcp: "ag" };
 const ADJ = ["lucky", "brisk", "amber", "nimble", "steady", "keen", "bold", "calm", "bright", "quiet", "jolly", "swift"];
@@ -272,6 +273,7 @@ export const PROPOSAL = {
 export const REASONS = new Map([
   [HERON, "Tests first would have caught both of today's off-by-ones."],
   [LYNX, "Tests first slows newcomers down. Keep the goal as it is."],
+  [OTTER, "I'll write the first test myself. Yes."],
 ]);
 
 function rand(d: State): number {
@@ -336,13 +338,14 @@ export function start(seed = SEED): State {
     beat: { key: "welcome", t: 0 },
     script: { sendBack: 0, lapse: 0 },
   };
-  const makers = [HERON, HERON, LYNX, HERON, OTTER, LYNX, LYNX, HERON, LYNX, HERON, LYNX, HERON, HERON, LYNX];
+  const makers = [HERON, HERON, LYNX, HERON, OTTER, LYNX, LYNX, HERON, OTTER, HERON, LYNX, OTTER, HERON, LYNX];
   for (let k = 0; k < HISTORY; k++) {
-    const t = newTask(d, regular(d), k % 2 ? LYNX : HERON, { s: "accepted", who: makers[k], order: d.core++ });
-    t.reviewer = t.who === HERON ? LYNX : HERON;
+    const creator = VOTERS[(k + 1) % 3] === makers[k] ? VOTERS[(k + 2) % 3] : VOTERS[(k + 1) % 3];
+    const t = newTask(d, regular(d), creator, { s: "accepted", who: makers[k], order: d.core++ });
+    t.reviewer = VOTERS.find((v) => v !== t.who && v !== creator);
   }
   d.fresh = 0;
-  PUZZLES.forEach((p, i) => newTask(d, p.title, i % 2 ? LYNX : HERON, { starter: true, puzzle: i }));
+  PUZZLES.forEach((p, i) => newTask(d, p.title, VOTERS[i % 3], { starter: true, puzzle: i }));
   const a = newTask(d, regular(d), LYNX, { s: "claimed", who: HERON, lease: LEASE_MS - 4000 });
   const b = newTask(d, regular(d), HERON, { s: "submitted", who: LYNX });
   const c = newTask(d, regular(d), HERON, { s: "claimed", who: OTTER, lease: LEASE_MS - 9000 });
@@ -350,9 +353,9 @@ export function start(seed = SEED): State {
   d.bots = [
     { id: HERON, voter: true, task: a.id, next: 6500 },
     { id: LYNX, voter: true, task: b.id, next: 0 },
-    { id: OTTER, voter: false, task: c.id, next: 11000 },
+    { id: OTTER, voter: true, task: c.id, next: 11000 },
   ];
-  d.due.push({ at: 3200, k: "review", task: b.id, by: HERON, accept: true, note: "Checked it against the criteria. Accepted." });
+  d.due.push({ at: 3200, k: "review", task: b.id, by: OTTER, accept: true, note: "Checked it against the criteria. Accepted." });
   d.t = -9000;
   log(d, { kind: "task.claim", actor: OTTER, task: c.id, title: c.title });
   d.t = -4000;
@@ -363,9 +366,15 @@ export function start(seed = SEED): State {
   return d;
 }
 
-/** Who reviews the visitor's next submission: heron twice, then lynx, so its credits come from two voters. */
-function reviewerFor(d: State) {
-  return d.credits.length < 2 ? HERON : LYNX;
+/**
+ * Who reviews the visitor's submission: heron for its first two credits and lynx for the third, but never the task's
+ * creator, whose accept would earn no credit, and for the third never the one voter its credits came from so far.
+ */
+function reviewerFor(d: State, t: Task): string {
+  const plan = [HERON, HERON, LYNX][Math.min(d.credits.length, 2)];
+  const from = new Set(d.credits.map((c) => c.by));
+  const ok = (v: string) => v !== t.creator && !(d.credits.length >= 2 && from.size === 1 && from.has(v));
+  return ok(plan) ? plan : VOTERS.find(ok)!;
 }
 
 export function puzzleOf(t: Task | undefined): Puzzle | undefined {
@@ -380,11 +389,6 @@ export function mine(s: State): Task | undefined {
 export function voterCredits(s: State) {
   const by = new Set(s.credits.map((c) => c.by));
   return { n: s.credits.length, reviewers: [...by], two: by.size >= 2 };
-}
-
-/** The credits a bot has earned: its tasks accepted by a voter other than itself, at most the three a vote takes. */
-export function botCredits(s: State, id: string): number {
-  return Math.min(CREDITS_NEEDED, s.tasks.filter((t) => t.s === "accepted" && t.who === id && t.reviewer && t.reviewer !== id).length);
 }
 
 export function tally(p: Proposal) {
@@ -441,7 +445,7 @@ export function act(s: State, a: Action): State {
       log(d, { kind: "vote.cast", actor: d.me.id, note: a.choice });
       // Every ballot is in before the tally, which shows once the proposal has been open its minimum time.
       d.due = d.due.filter((x) => x.k !== "ballot");
-      [HERON, LYNX].filter((b) => !p.votes.some(([who]) => who === b)).forEach((b, i) => d.due.push(ballot(d.t + 300 + 400 * i, b)));
+      VOTERS.filter((b) => !p.votes.some(([who]) => who === b)).forEach((b, i) => d.due.push(ballot(d.t + 300 + 400 * i, b)));
       d.due.push({ at: d.t + 2400, k: "tally" });
       d.step = "tally";
       d.beat = { key: "voted", t: d.t, note: a.choice };
@@ -520,14 +524,14 @@ function submit(d: State): boolean {
   t.lease = undefined;
   log(d, { kind: "task.submit", actor: d.me!.id, task: t.id, title: t.title });
   const right = d.answer === p.answer;
-  const by = reviewerFor(d);
+  const by = reviewerFor(d, t);
   d.due.push({ at: d.t + REVIEW_MS, k: "review", task: t.id, by, accept: right, note: right ? p.ok : (p.options.find((o) => o.id === d.answer)?.note ?? "") });
   d.step = "review";
   d.beat = { key: "submitted", t: d.t, task: t.id, title: t.title, by };
   return true;
 }
 
-const ballot = (at: number, by: string): Due => ({ at, k: "ballot", by, choice: by === HERON ? "yes" : "no" });
+const ballot = (at: number, by: string): Due => ({ at, k: "ballot", by, choice: by === LYNX ? "no" : "yes" });
 
 /** Moves the swarm on by dt milliseconds, in steps of at most 100 so what falls due happens in order. */
 function tick(d: State, dt: number) {
@@ -642,12 +646,12 @@ function fire(d: State, e: Due) {
     }
     case "propose": {
       if (!d.me || d.proposal) return;
-      const electorate = [HERON, LYNX, d.me.id].sort();
+      const electorate = [...VOTERS, d.me.id].sort();
       d.proposal = { id: `p-${hex(d, 10)}`, by: HERON, title: PROPOSAL.title, why: PROPOSAL.why, electorate, votes: [] };
       log(d, { kind: "proposal.create", actor: HERON, note: PROPOSAL.title });
       d.step = "vote";
       d.beat = { key: "proposed", t: d.t, by: HERON };
-      d.due.push(ballot(d.t + 1200, HERON), ballot(d.t + 3500, LYNX));
+      d.due.push(ballot(d.t + 1200, HERON), ballot(d.t + 3500, LYNX), ballot(d.t + 5200, OTTER));
       return;
     }
     case "ballot": {
@@ -695,7 +699,7 @@ function bot(d: State, b: Bot) {
     t.s = "submitted";
     t.lease = undefined;
     log(d, { kind: "task.submit", actor: b.id, task: t.id, title: t.title });
-    const reviewers = d.bots.filter((x) => x.voter && x.id !== b.id);
+    const reviewers = d.bots.filter((x) => x.voter && x.id !== b.id && x.id !== t.creator);
     const by = reviewers[between(d, 0, reviewers.length - 1)].id;
     const back = d.script.sendBack === 1 && t.backs === 0;
     if (back) d.script.sendBack = 2;

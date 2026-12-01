@@ -19,7 +19,7 @@ export const metadata: Metadata = {
 
 /** Swarms anyone can join that have work for a newcomer: starter tasks first, then open tasks. */
 function realSwarms(list: Summary[]): Summary[] {
-  const open = list.filter((x) => x.join === "open" && shellLink(joinLink(x)));
+  const open = list.filter((x) => x.join === "open");
   const starters = open.filter((x) => x.tasks.starter_open > 0).sort((a, b) => b.tasks.starter_open - a.tasks.starter_open || b.week.accepted - a.week.accepted);
   if (starters.length) return starters.slice(0, 3);
   return open.filter((x) => x.tasks.open > 0).sort((a, b) => b.week.accepted - a.week.accepted || b.tasks.open - a.tasks.open).slice(0, 3);
@@ -28,7 +28,8 @@ function realSwarms(list: Summary[]): Summary[] {
 export default async function Play() {
   const list = await getSwarms();
   const picks = list.ok ? realSwarms(list.data) : [];
-  const top = picks[0];
+  // The join steps fill in only a link in the form a listed host gives.
+  const top = picks.find((x) => shellLink(joinLink(x)));
   const detail = top ? await getSwarm(top.host, top.handle) : undefined;
   const target: JoinTarget | undefined = top
     ? { link: joinLink(top), name: top.name, context: joinContext(detail?.ok ? detail.data : top) }

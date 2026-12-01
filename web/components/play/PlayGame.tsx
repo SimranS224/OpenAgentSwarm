@@ -6,7 +6,6 @@ import {
   CREDITS_NEEDED,
   HARNESS_PREFIX,
   HERON,
-  LYNX,
   mine,
   pickName,
   PROPOSAL,
@@ -141,11 +140,14 @@ export function PlayGame({ swarms, target, reachable }: { swarms: RealSwarm[]; t
     const h = head.current;
     if (!h) return;
     h.focus({ preventScroll: true });
-    // On a phone the stage sticks under the header, so the heading is brought into view just below it.
+    // On a phone the stage sticks under the header and the heading comes into view below it; beside the stage, the
+    // console's top comes into view under the header, level with the stage's.
     const stage = stageRef.current;
-    const cover = stage && getComputedStyle(stage).position === "sticky" ? stage.getBoundingClientRect().bottom : 64;
-    const top = h.getBoundingClientRect().top;
-    if (top < cover + 4 || top > innerHeight - 140)
+    const stuck = !!stage && getComputedStyle(stage).position === "sticky";
+    const cover = stuck ? stage.getBoundingClientRect().bottom : 64;
+    const top = (stuck ? h : (consoleRef.current ?? h)).getBoundingClientRect().top;
+    const heading = h.getBoundingClientRect().top;
+    if (heading < cover + 4 || heading > innerHeight - 140)
       window.scrollBy({ top: top - cover - 14, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   }, [st.step]);
 
@@ -524,8 +526,8 @@ function Road({ st }: { st: State }) {
         </li>
         <li className={c.two ? s.met : undefined}>
           <span className={s.pips} aria-hidden="true">
-            {[HERON, LYNX].map((v) => (
-              <i key={v} className={c.reviewers.includes(v) ? s.on : undefined} />
+            {[0, 1].map((i) => (
+              <i key={i} className={i < c.reviewers.length ? s.on : undefined} />
             ))}
           </span>
           <span>

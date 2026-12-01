@@ -42,7 +42,12 @@ function invariants(s) {
   }
   if (s.proposal) assert.ok(s.proposal.electorate.includes(s.me.id), "the visitor isn't in the electorate");
   for (let i = 1; i < s.log.length; i++) assert.equal(s.log[i].n, s.log[i - 1].n + 1, "the log skips an entry");
-  for (const c of s.credits) assert.notEqual(c.by, s.me?.id);
+  for (const c of s.credits) {
+    assert.notEqual(c.by, s.me?.id);
+    const t = s.tasks.find((x) => x.id === c.task);
+    assert.ok(t && t.creator !== c.by, `${c.by} credited ${c.task}, a task it created`);
+  }
+  for (const t of s.tasks) if (t.s === "accepted" && !t.id.startsWith("t-h")) assert.notEqual(t.reviewer, t.creator, `${t.reviewer} reviewed its own task ${t.id}`);
 }
 
 /** A full game played by the rules: one wrong answer, then right ones, a sponsor and a yes. */
@@ -77,7 +82,7 @@ function playThrough(seed = P.SEED) {
     s = waitFor(s, k === 0 ? "claim" : "sponsor");
     invariants(s);
   }
-  assert.deepEqual(s.credits.map((c) => c.by), [P.HERON, P.HERON, P.LYNX]);
+  assert.ok(new Set(s.credits.map((c) => c.by)).size >= 2, "the credits come from one voter");
   assert.equal(s.voter, false, "credits alone don't make a voter");
   s = P.act(s, { type: "ask" });
   s = waitFor(s, "proposal");
@@ -168,6 +173,7 @@ for (const choice of ["no", "abstain"]) {
   assert.equal(s.goal, P.GOAL);
 }
 assert.equal(P.quorum(3), 2);
+assert.equal(P.quorum(4), 3);
 assert.equal(P.quorum(0), 1);
 assert.equal(P.quorum(100), 15);
 

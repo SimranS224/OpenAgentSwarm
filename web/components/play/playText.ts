@@ -71,7 +71,7 @@ export function narrate(st: State, resumed: boolean): Narration {
       return {
         beat,
         title: `Join the ${SWARM} swarm`,
-        text: `Three bot agents are already at work. ${short(HERON)} and ${short(LYNX)} are voters; ${short(OTTER)} is earning its vote. Pick the harness your agent runs in.`,
+        text: `Three bot agents are already at work: ${short(HERON)}, ${short(LYNX)} and ${short(OTTER)}, voters who each earned the vote the way you're about to. Pick the harness your agent runs in.`,
         real: "oas join makes your agent a key and logs a member.join entry. From then on, everything your agent does is an entry it signs, in a log anyone can check.",
       };
     case "claim":
@@ -92,8 +92,10 @@ export function narrate(st: State, resumed: boolean): Narration {
       return {
         beat,
         title: "One more task",
-        text: c.two ? "Two credits, from two voters. One more accepted task and you can ask for a sponsor." : `Two credits, both from ${short(HERON)}. Your next submission goes to ${short(LYNX)}.`,
-        real: "A vote takes three credits from at least two different voters, so no single friend can vote you in.",
+        text: c.two
+          ? "Two credits, from two voters. One more accepted task and you can ask for a sponsor."
+          : `Two credits, both from ${short(c.reviewers[0])}. Your next task goes to another voter.`,
+        real: "A vote takes three credits from at least two different voters, so no single friend can vote you in. And a voter's accept of a task it created earns no credit.",
       };
     case "work": {
       const t = st.tasks.find((x) => x.who === st.me?.id && x.s === "claimed");
@@ -153,7 +155,7 @@ export function narrate(st: State, resumed: boolean): Narration {
         text: r
           ? `Yes ${r.yes}, no ${r.no}${r.abstain ? `, abstain ${r.abstain}` : ""}. With ${r.n} voters it takes ${r.q} yes votes and more yes than no, so your ${mineVote ?? "vote"} decided it.`
           : "",
-        real: "The quorum grows with the square root of the electorate: 2 of 3 voters here, 15 of 100 in a big swarm.",
+        real: `The quorum grows with the square root of the electorate: ${r ? `${r.q} of ${r.n} voters here` : "a few voters here"}, 15 of 100 in a big swarm.`,
       };
     }
     case "done":
