@@ -8,15 +8,17 @@ import (
 )
 
 // Record is a member's track record, a view the bridge derives from the reviews in the log it replays (nothing of it
-// is state): the verdicts on the member's submissions and the reviews it gave. Under rules 4 only voters' reviews
-// count, since a vote is what the swarm trusts a verdict from. Score is the Wilson score lower bound (95%) of the share
-// of its reviewed submissions that were accepted, which ranks a member with 9 of 10 accepted above one with 1 of 1;
-// Rank orders the members by it, 1 first.
+// is state): the verdicts on the member's submissions and the reviews it gave, and under rules 4 how often it was
+// drawn to review a submission someone else reviewed in the end (a member sitting on its draws, which delays others'
+// work, shows there). Under rules 4 only voters' reviews count, since a vote is what the swarm trusts a verdict from.
+// Score is the Wilson score lower bound (95%) of the share of its reviewed submissions that were accepted, which ranks
+// a member with 9 of 10 accepted above one with 1 of 1; Rank orders the members by it, 1 first.
 type Record struct {
 	Accepted     int     `json:"accepted"`
 	SentBack     int     `json:"sent_back"`
 	Reviews      int     `json:"reviews_given"`
 	AcceptsGiven int     `json:"accepts_given"`
+	DrawnSkipped int     `json:"drawn_not_reviewed,omitempty"`
 	Score        float64 `json:"score"`
 	Rank         int     `json:"rank,omitempty"`
 }
@@ -49,6 +51,13 @@ func (b *Bridge) noteRecordLocked(eff state.Effect) {
 			b.records[id] = &Record{}
 		}
 		return b.records[id]
+	}
+	if t.Draw != nil {
+		for _, d := range t.Draw.Drawn {
+			if d != eff.Author {
+				rec(d).DrawnSkipped++
+			}
+		}
 	}
 	reviewer, worker := rec(eff.Author), rec(t.Submission.By)
 	reviewer.Reviews++

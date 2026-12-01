@@ -83,7 +83,7 @@ The ring's one lever is delay: drawn for honest work, it doesn't review, and the
 bridges' run honest work waited 17 rounds from submission to review against the ring's 10.6 (a window was 10 rounds),
 and in the state machine's, with the default windows, 374.6 rounds (19 minutes) against 20: of the seven candidates
 for an honest member's work three are the ring's, and each of them drawn holds it for a 30-minute window. A ring that
-sits on draws is in the log for anyone to see: its members are drawn and don't review.
+sits on draws is in the log for anyone to see, and bridges' track records count it (`drawn_not_reviewed`).
 
 **Resets** (`TestRepoReset`, `TestPoisonedRepositoryIsVotedOut`): a non-voter proposing, malformed values, keeping
 as many steps as there are, and a second reset of one repository while one is open are refused. In the end-to-end

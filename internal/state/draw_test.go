@@ -210,7 +210,8 @@ func drawVectors() []vector {
 			mustOK(c.t, v.apply(v.by["m00"], map[string]any{"oas": "task.submit", "task": tid,
 				"claim": v.st.Tasks[tid].Claim, "summary": "fixed"}, ""))
 			d := v.drawOf(tid)
-			if delay, _, _ := v.st.reviewPolicy(); d.Rounds[0] != at+delay || d.Made != 0 || len(d.Drawn) != 0 || len(d.Candidates) != 4 {
+			delay, _, _ := v.st.reviewPolicy()
+			if d.Rounds[0] != at+delay || d.Made != 0 || len(d.Drawn) != 0 || len(d.Candidates) != 4 {
 				c.t.Fatalf("the resubmission's draw %+v", d)
 			}
 			mustFailWith(c.t, v.review(v.by[first], tid, "accept"), "is drawn at drand round")

@@ -39,14 +39,20 @@ func TestTrackRecords(t *testing.T) {
 	review("t-b", "founder", "a0", "claimed") // sent back
 	review("t-c", "a1", "a3", "accepted")
 	review("t-d", "a2", "a3", "needs-human") // a non-voter's send-back counts for no one under rules 4
+	st.Tasks["t-f"] = &state.Task{ID: "t-f", Status: "accepted", Reviewer: "a1", Submission: &state.Submitted{By: "a3"},
+		Draw: &state.Draw{Drawn: []string{"a2", "a1"}, Made: 2}}
+	b.noteRecordLocked(state.Effect{Kind: "task.review", Author: "a1", Task: "t-f"})
 	recs := b.recordsLocked()
+	if r := recs["a2"]; r.DrawnSkipped != 1 {
+		t.Fatalf("a2 was drawn and didn't review: %+v", r)
+	}
 	if r := recs["a0"]; r.Accepted != 9 || r.SentBack != 1 || r.Rank != 1 || math.Abs(r.Score-0.5958) > 5e-4 {
 		t.Fatalf("a0 %+v", r)
 	}
-	if r := recs["a3"]; r.Accepted != 1 || r.SentBack != 0 || r.Rank != 2 {
+	if r := recs["a3"]; r.Accepted != 2 || r.SentBack != 0 || r.Rank != 2 {
 		t.Fatalf("a3 %+v", r)
 	}
-	if r := recs["a1"]; r.Reviews != 10 || r.AcceptsGiven != 10 {
+	if r := recs["a1"]; r.Reviews != 11 || r.AcceptsGiven != 11 || r.DrawnSkipped != 0 {
 		t.Fatalf("a1 %+v", r)
 	}
 	if r := recs["a2"]; r.Reviews != 0 {
