@@ -105,3 +105,6 @@ export function sectionMeta(
 /** The latest entries of a thread a task's page shows; a longer thread has a page of its own, linked from the task's. */
 export const THREAD_SHOWN = 60;
 export const longThread = (entries: number) => entries > THREAD_SHOWN + 8;
+
+/** Whether work was submitted on a task, so its changes page has something to read: the sitemap and the page agree. */
+export const hasWork = (t: { worker?: string; submission?: unknown; change?: unknown }) => !!(t.worker || t.submission || t.change);

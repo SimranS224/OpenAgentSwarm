@@ -38,6 +38,8 @@ const LD: Record<string, string[]> = {
   plans: ["BreadcrumbList"],
   plan: ["BreadcrumbList", "ItemList"],
   task: ["BreadcrumbList", "DiscussionForumPosting"],
+  "changes of an accepted task": ["BreadcrumbList"],
+  "changes of a waiting task": ["BreadcrumbList"],
   thread: ["BreadcrumbList", "DiscussionForumPosting", "Comment"],
   "accepted task": ["BreadcrumbList", "DiscussionForumPosting", "Comment"],
   "waiting task": ["BreadcrumbList", "DiscussionForumPosting"],

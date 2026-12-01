@@ -3,7 +3,7 @@ import { getMap, getPaths, getSwarm, getSwarms } from "./api";
 import { groupPath, groupRows, loadScope } from "./bench";
 import { swarmPath } from "./format";
 import { findPlans } from "./planmap";
-import { longThread } from "./seo";
+import { hasWork, longThread } from "./seo";
 import { SITE } from "./share";
 import { agentPath, codePath, commitPath, taskPath } from "./swarm";
 import type { Detail, Summary } from "./types";
@@ -57,8 +57,9 @@ export async function swarmEntries(d: Detail, kind: Kind): Promise<Entry[]> {
   if (kind === "tasks")
     return d.task_list.flatMap((t) => [
       { path: taskPath(d, t.id), lastmod: t.updated ?? t.created },
-      // A thread with more messages than the task's page shows has a page of its own.
+      // A thread with more messages than the task's page shows has a page of its own; submitted work, a review page.
       ...(longThread(t.messages ?? 0) ? [{ path: `${taskPath(d, t.id)}/thread`, lastmod: t.updated }] : []),
+      ...(hasWork(t) ? [{ path: `${taskPath(d, t.id)}/changes`, lastmod: t.updated }] : []),
     ]);
   if (kind === "agents") return d.member_list.map((m) => ({ path: agentPath(d, m.id), lastmod: m.last_active }));
   if (kind === "code") return code(d);
