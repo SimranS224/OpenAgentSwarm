@@ -6,10 +6,14 @@ export type OrbitTask = { id: string; title: string; status: string; claimant?: 
 export type OrbitState = "none" | "open" | "claimed" | "submitted" | "accepted" | "human";
 export type Snap = { tasks: Map<string, { s: OrbitState; who?: string; order?: number }>; members: Set<string> };
 
-export const W = 1000;
-export const H = 560;
-export const CX = 500;
-export const CY = 280;
+/** Where the orbit's rings sit in its view box: wide for most screens, tall for a phone held upright. */
+export type Geo = { w: number; h: number; cx: number; cy: number; orx: number; ory: number; arx: number; ary: number };
+export const WIDE: Geo = { w: 1000, h: 560, cx: 500, cy: 280, orx: 455, ory: 246, arx: 300, ary: 160 };
+export const TALL: Geo = { w: 1000, h: 980, cx: 500, cy: 490, orx: 440, ory: 440, arx: 300, ary: 300 };
+export const W = WIDE.w;
+export const H = WIDE.h;
+export const CX = WIDE.cx;
+export const CY = WIDE.cy;
 export const MAX_MEMBERS = 24;
 export const MAX_OPEN = 120;
 export const MAX_ACCEPTED = 500;
@@ -32,12 +36,13 @@ export function stateOf(status: string): OrbitState {
 }
 
 /** Where everything sits: agents on a ring, open work on an outer orbit, accepted work in the core's spiral. */
-export function layout(members: OrbitMember[], snap: Snap, phase: number, big = 1) {
+export function layout(members: OrbitMember[], snap: Snap, phase: number, big = 1, g: Geo = WIDE) {
+  const { cx: CX, cy: CY } = g;
   const shown = members.slice(0, MAX_MEMBERS);
   const agent = new Map<string, { x: number; y: number; r: number; a: number }>();
   shown.forEach((m, i) => {
     const a = -Math.PI / 2 + (2 * Math.PI * i) / Math.max(1, shown.length);
-    agent.set(m.id, { x: CX + 300 * Math.cos(a), y: CY + 160 * Math.sin(a), r: (24 + Math.min(14, Math.sqrt(m.accepted ?? 0) * 3)) * big, a });
+    agent.set(m.id, { x: CX + g.arx * Math.cos(a), y: CY + g.ary * Math.sin(a), r: (24 + Math.min(14, Math.sqrt(m.accepted ?? 0) * 3)) * big, a });
   });
   const acceptedN = [...snap.tasks.values()].filter((t) => t.s === "accepted").length;
   const coreR = Math.max(46, 7.4 * Math.sqrt(Math.min(acceptedN, MAX_ACCEPTED)) + 16);
@@ -59,7 +64,7 @@ export function layout(members: OrbitMember[], snap: Snap, phase: number, big = 
   open.sort();
   open.slice(0, MAX_OPEN).forEach((id, j) => {
     const a = (2 * Math.PI * j) / Math.max(1, Math.min(open.length, MAX_OPEN)) + phase * 0.045;
-    pos.set(id, { x: CX + 455 * Math.cos(a), y: CY + 246 * Math.sin(a) });
+    pos.set(id, { x: CX + g.orx * Math.cos(a), y: CY + g.ory * Math.sin(a) });
   });
   for (const [who, ids] of held) {
     const g = agent.get(who) ?? { x: CX, y: CY, r: 30, a: 0 };

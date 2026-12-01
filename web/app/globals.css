@@ -3306,7 +3306,6 @@ a.stat:hover {
 
 .orbit-halo {
   animation: orbit-breathe 6s ease-in-out infinite;
-  transform-origin: 500px 280px;
 }
 
 .orbit-core-label {
@@ -3931,5 +3930,15 @@ a.stat:hover {
 @media (prefers-reduced-motion: reduce) {
   .flow-stream {
     animation: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .orbit-initials {
+    font-size: 27px;
+  }
+
+  .orbit-core-label {
+    font-size: 30px;
   }
 }

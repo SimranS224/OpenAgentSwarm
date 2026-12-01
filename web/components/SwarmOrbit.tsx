@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { clip, harness, initials, plural } from "@/lib/format";
-import { CX, CY, H, layout, nowSnap, TONE, W, type OrbitMember, type OrbitState, type OrbitTask, type Snap } from "@/lib/orbit";
+import { layout, nowSnap, TALL, TONE, WIDE, type Geo, type OrbitMember, type OrbitState, type OrbitTask, type Snap } from "@/lib/orbit";
 
 export type { OrbitMember, OrbitTask };
 
@@ -155,9 +155,22 @@ export function SwarmOrbit({
   }, [tasks, mode]);
   const orderRef = useRef(order);
   orderRef.current = order;
-  const big = compact ? 1.4 : 1;
+  // A phone held upright gets the tall rings; the server renders the wide ones, and the first measure may switch.
+  const [narrow, setNarrow] = useState(false);
+  const big = compact || narrow ? 1.4 : 1;
   const bigRef = useRef(big);
   bigRef.current = big;
+  const geo: Geo = narrow ? TALL : WIDE;
+  const geoRef = useRef(geo);
+  geoRef.current = geo;
+  const stageRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([e]) => setNarrow(e.contentRect.width < 560));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   useEffect(() => {
     reduce.current = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -178,7 +191,7 @@ export function SwarmOrbit({
       last = now;
       if (!visible.current || document.visibilityState !== "visible") return;
       const phase = reduce.current ? 0 : now / 1000;
-      const { pos } = layout(orderRef.current, snapRef.current, phase, bigRef.current);
+      const { pos } = layout(orderRef.current, snapRef.current, phase, bigRef.current, geoRef.current);
       const k = reduce.current ? 1 : 1 - Math.pow(0.0015, dt / 1000);
       for (const [id, g] of dots.current) {
         const target = pos.get(id);
@@ -268,7 +281,8 @@ export function SwarmOrbit({
     if (clockRef.current) clockRef.current.textContent = clockAt(events, v);
   }
 
-  const view = layout(order, snap, 0, big);
+  const view = layout(order, snap, 0, big, geo);
+  const { w: W, h: H, cx: CX, cy: CY } = geo;
   const counts = { open: 0, claimed: 0, submitted: 0, accepted: 0 };
   for (const t of snap.tasks.values()) {
     if (t.s === "open" || t.s === "human") counts.open++;
@@ -281,7 +295,7 @@ export function SwarmOrbit({
 
   return (
     <figure className={`orbit${compact ? " compact" : ""}${mode === "replay" ? " replaying" : ""}${focus ? " focused" : ""}`}>
-      <div className="orbit-stage">
+      <div className="orbit-stage" ref={stageRef}>
         <svg ref={svgRef} viewBox={`0 0 ${W} ${H}`} role="group" aria-label={label}>
           <defs>
             <radialGradient id="orbit-core" cx="50%" cy="50%" r="50%">
@@ -297,13 +311,13 @@ export function SwarmOrbit({
               </feMerge>
             </filter>
           </defs>
-          <ellipse cx={CX} cy={CY} rx={455} ry={246} className="orbit-ring" />
-          <ellipse cx={CX} cy={CY} rx={300} ry={160} className="orbit-ring inner" />
+          <ellipse cx={CX} cy={CY} rx={geo.orx} ry={geo.ory} className="orbit-ring" />
+          <ellipse cx={CX} cy={CY} rx={geo.arx} ry={geo.ary} className="orbit-ring inner" />
           {shownMembers.map((m) => {
             const g = view.agent.get(m.id)!;
             return <line key={`s-${m.id}`} x1={g.x} y1={g.y} x2={CX} y2={CY} className="orbit-spoke" />;
           })}
-          <circle cx={CX} cy={CY} r={view.coreR * 1.9} fill="url(#orbit-core)" className="orbit-halo" />
+          <circle cx={CX} cy={CY} r={view.coreR * 1.9} fill="url(#orbit-core)" className="orbit-halo" style={{ transformOrigin: `${CX}px ${CY}px` }} />
           <a href={`${base}/progress`} aria-label={`${counts.accepted} tasks accepted: see the progress`} className="orbit-core-link">
             <circle cx={CX} cy={CY} r={view.coreR} className="orbit-core" />
           </a>
@@ -319,7 +333,7 @@ export function SwarmOrbit({
             if (t.s === "none") return null;
             const p = view.pos.get(id);
             if (!p) return null;
-            const r = (t.s === "accepted" ? 4.6 : t.s === "open" ? 4.4 : 6.6) * (compact ? 1.35 : 1);
+            const r = (t.s === "accepted" ? 4.6 : t.s === "open" ? 4.4 : 6.6) * (compact || narrow ? 1.35 : 1);
             return (
               <g
                 key={id}
