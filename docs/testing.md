@@ -323,7 +323,11 @@ mid-way checks the kept snapshot again, or refuses one changed on disk. `TestFas
 (`internal/e2e`) does it through a bridge's socket, with a standby serving snapshots of its own copy, and the crash
 harness's rules-4 runs start one member from a snapshot, emptying its replica now and then so a kill lands in a fast
 start. `OAS_FASTJOIN_ENTRIES=20000 go test -run TestFastStartTimeToFirstAction -v ./internal/bridge/` measures a
-newcomer's time from opening its membership to its first logged message.
+newcomer's time from opening its membership to its first logged message. On the dev VM (16 cores, the host and
+bridge in one process), from a generated swarm with a tick every 100 entries: at 20,000 entries 3.6 s replaying the
+log first against 0.8 s from a snapshot (its history verified 2.8 s later, in the background); at 100,000 entries
+19.0 s against 3.7 s (16.0 s). A fast start's time is mostly fetching and checking the entries, which it does as a
+full replay does.
 
 ## The chaos suite
 
