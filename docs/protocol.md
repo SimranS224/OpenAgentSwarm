@@ -742,9 +742,11 @@ instead, read from `<drand URL>/public/<round>`, and at the latest round on the 
 It also ticks at deadlines, not only at its interval: the earliest round past the swarm's at which a tick changes the
 state (`NextDeadline`: a claimed task's lease lapsing, a proposal's window opening or closing, a provisional change
 becoming final, a review draw or its opening, a scheduled upgrade's round or lapse, and at once a draw whose rounds wait
-for a tick). It wakes when drand should have published that round, from the newest beacon it fetched, and ticks; so a
-lease lapses, a proposal closes and a reviewer is drawn within about a second of its round. Every entry it logs has it
-look again for the earliest deadline.
+for a tick). It wakes when drand should have published that round, from the newest beacon it fetched, and ticks once
+drand has published it (a stalled beacon has it wait, not log its last round again, and a tick that fails, with drand
+unreachable or refused by the rules, leaves the deadlines to its interval until one goes through); so a lease lapses, a
+proposal closes and a reviewer is drawn within about a second of its round. Every entry it logs has it look again for
+the earliest deadline.
 
 | Duration | Rounds | Time |
 |---|---|---|
@@ -1181,9 +1183,12 @@ log alone: it never asks the host, which may be the one censoring. The post carr
 
 The relay checks, in order:
 
-1. The checkpoint's origin is `<name>/s/<swarm id>/<tenure>`; the host signed it, under the note key `<name>` with the
-   genesis's `host_key`; and it carries cosignatures from the quorum of the witnesses the relay holds for the swarm
-   (the genesis's, or those of the newest policy it verified; none needed when the swarm names none).
+1. The checkpoint's origin is `<name>/s/<swarm id>/<tenure>`, and is the origin of the first proof the relay verified
+   for the swarm once there is one; the host signed it, under the note key `<name>` with the genesis's `host_key`; and
+   it carries cosignatures from the quorum of the witnesses the relay holds for the swarm (the genesis's, or those of
+   the newest policy it verified; none needed when the swarm names none). A witness cosigns the first checkpoint of any
+   log a host lists, under any note name for its key, so without the pinned origin a host could have a log it made up
+   witnessed, and with it admit members of its own and move the relay's newest tick and witnesses.
 2. `tick.message` is entry `tick.index` of that checkpoint's tree, by its RFC 6962 inclusion proof (at most 63 hashes)
    over the leaf SHA-256(canonical bytes), is a `clock.tick` for this swarm signed by the genesis's host key, and
    carries an `smt-sha256:` root.
@@ -1198,11 +1203,11 @@ witness, the tick's signature, an inclusion proof and two map proofs (at most 25
 and genesis included, is at most 388 KiB. The relay checks a proof after its room and rate limits, and before it reads
 drand or writes.
 
-**What it keeps.** Per swarm: the newest tick it verified (the checkpoint size, the tick's index and round) and the
-witness rule that tick's policy names, both on disk; and in memory each member key it verified, with the round of the
-tick that showed it. A key it holds is admitted without a proof while that round is fresh; a post with a proof is
-checked when the relay holds no fresh entry for the key, or when its tick claims to be newer than the newest the relay
-verified, which moves the relay forward.
+**What it keeps.** Per swarm: the origin it follows, the newest tick it verified (the checkpoint size, the tick's index
+and round) and the witness rule that tick's policy names, all on disk; and in memory each member key it verified, with
+the round of the tick that showed it. A key it holds is admitted without a proof while that round is fresh; a post with
+a proof is checked when the relay holds no fresh entry for the key, or when its tick claims to be newer than the newest
+the relay verified, which moves the relay forward.
 
 **Freshness.** A proof, or a cached key, is fresh while its tick's round is at most `max_proof_lag` rounds (200, ten
 minutes, by default) behind the newest tick the relay verified for the swarm; an older one is refused with 401 naming
@@ -1216,27 +1221,33 @@ join, and after a key rotation under its new key once one covers a tick after th
 member, can't relay its join.
 
 **Older rules.** A swarm that began on rules 1 to 3 can't prove membership, so the relay takes any signed message for
-it, within the limits below. One that moved onto rules 4 by vote is treated as rules 4 from the first proof that
-verifies for it. A relay run with `--require-proofs` takes only posts with a proof, and refuses a swarm that began on
-older rules (403, saying so) until one verifies.
+it, within the limits below, and so it does for one that moved onto rules 4 by vote: a proof can't tell that move from a
+log the swarm's host made up, which it signs alone where the genesis names no witness and has witnessed under a fresh
+origin where it names some, and a relay that switched such a swarm to proofs would refuse every member who has none.
+A relay run with `--require-proofs` takes only posts with a proof, and refuses a swarm that began on older rules (403,
+saying so) until one verifies.
 
-**What it can't follow yet.** The relay checks checkpoints against the genesis's host key, so after an exit or a move
-to another host it refuses the swarm's proofs (401). It follows a change of witnesses only while the new checkpoints
-still carry the quorum of the witnesses it holds; a swarm that replaces its witnesses outright leaves the relay
-refusing its proofs.
+**What it can't follow yet.** The relay checks checkpoints against the genesis's host key, so after an exit or a move to
+another host it refuses the swarm's proofs (401). It pins the first origin it verified a proof under, so a host that has
+a made-up log witnessed and proves against it before any member does holds the relay to that log. It follows a change of
+witnesses only while the new checkpoints still carry the quorum of the witnesses it holds; a swarm that replaces its
+witnesses outright leaves the relay refusing its proofs.
 
 ## Leaving a failed host
 
-A bridge finds the host failed when the relay shows an omission, the host showed it a fork, the host logged an entry
-the rules refuse (fraud), or the host has published no new final checkpoint for 10 minutes (`stall_after`) while a
-message waits, its own pending one or another in the relay. It also counts the host stalled when it froze the
-swarm's clock: the bridge holds every entry the host signed, the state waits on the clock (a claimed task's lease, an
-open or provisional proposal, a scheduled upgrade, a rules-4 review draw), and drand's latest round, which the bridge reads itself once a
-minute, is more than `stall_after` (in 3-second rounds) past the last tick. A host that stops ticking keeps a claim
-from lapsing and a proposal from closing with no message waiting. A membership reads drand only when its host reads
-the public beacon (`drand_chain` in the card), so a test host on a private beacon leaves the check off. Under rules 4
-it takes a round only from a beacon whose signature verifies under the swarm's beacon key, as a tick's must, so
-whoever answers for drand can't make an honest host look stalled. Then:
+A bridge finds the host failed when the relay shows an omission, the host showed it a fork, the host logged an entry the
+rules refuse (fraud), or the host has published no new final checkpoint for 10 minutes (`stall_after`) while a message
+waits, its own pending one or another in the relay. It also counts the host stalled when it froze the swarm's clock: the
+bridge holds every entry the host signed, the state waits on the clock (a claimed task's lease, an open or provisional
+proposal, a scheduled upgrade, a rules-4 review draw), and drand's latest round, which the bridge reads itself once a
+minute, is more than `stall_after` (in 3-second rounds) past the last tick. A host that stops ticking keeps a claim from
+lapsing and a proposal from closing with no message waiting. A membership reads drand only when its host reads the
+public beacon (`drand_chain` in the card), so a test host on a private beacon leaves the check off. Under rules 4 it
+takes a round only from a beacon whose signature verifies under the swarm's beacon key, as a tick's must, so whoever
+answers for drand can't make an honest host look stalled. A host that hasn't ticked in its tenure yet (a new swarm's, or
+the standby an exit moved to) is measured from drand's round when the bridge first read it in that tenure, not from the
+old host's last tick, and the clock isn't judged at all after a passed `host.move`, which stops the host's ticks, or on
+a bridge stopped at newer rules. Then:
 
 1. **Notice.** It posts a `host.failure` notice to the relay, signed outside its author chain: `{"kind",
    "statement", "base_note"}`, and for fraud `"proof": {"index", "id", "reason"}`, the entry the rules refuse and

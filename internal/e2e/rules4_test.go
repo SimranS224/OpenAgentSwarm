@@ -1,10 +1,13 @@
 package e2e
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -297,4 +300,136 @@ func TestAHostTicksAtADeadline(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 	}
 	t.Fatalf("the claim never lapsed: %+v at round %d", fb.State().Tasks[tid], fb.State().Round)
+}
+
+// TestAStalledBeaconDoesntRepeatTicks checks that a host whose drand stops at a round logs no tick at that round
+// again and again while a deadline waits for a later one: the deadline's tick waits for its round to be published,
+// as the interval's tick does for its interval.
+func TestAStalledBeaconDoesntRepeatTicks(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	drandSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		serveDrand(w, r, 1000)
+	}))
+	defer drandSrv.Close()
+	r := startHostConfig(t, host.Config{Dir: t.TempDir(), Name: "test-host", Key: proto.NewKey(), DrandURL: drandSrv.URL,
+		AllowCreate: true, TickEvery: time.Hour})
+	goWait(t, ctx, func(ctx context.Context) { r.h.Run(ctx) })
+	founder := proto.NewKey()
+	url, id := createSwarmRules(t, r, founder, state.Policy{Listed: true, Voting: "all", Lease: 1}, 4)
+	fb := member(t, url, id, "founder", founder, r.url, "")
+	goWait(t, ctx, func(ctx context.Context) { fb.Serve(ctx) })
+	bob := joined(t, ctx, url, id, "bob", r.url, t.TempDir())
+	res, err := fb.Send(ctx, map[string]any{"oas": "task.create", "title": "lapse", "starter": true}, "", nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tid := state.ShortID("t-", res.ID)
+	for i := 0; i < 100 && bob.State().Tasks[tid] == nil; i++ {
+		time.Sleep(50 * time.Millisecond)
+	}
+	claim, err := bob.Send(ctx, map[string]any{"oas": "task.claim", "task": tid}, "", nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 100 && fb.State().Entries <= claim.Index; i++ {
+		time.Sleep(50 * time.Millisecond)
+	}
+	ticks := fb.State().HostN
+	time.Sleep(14 * time.Second)
+	if st := fb.State(); st.HostN != ticks {
+		t.Fatalf("drand stalled at round 1000 and the host logged %d more ticks at round %d", st.HostN-ticks, st.Round)
+	}
+}
+
+// TestAnUnreachableBeaconDoesntSpinTheHost checks that a host whose drand reads fail while a deadline is due retries at
+// its interval's pace, not at every wake: a host of many swarms must not hammer a beacon that is down.
+func TestAnUnreachableBeaconDoesntSpinTheHost(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var down atomic.Bool
+	var failed atomic.Int64
+	drandSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if down.Load() {
+			failed.Add(1)
+			http.Error(w, "down", http.StatusServiceUnavailable)
+			return
+		}
+		serveDrand(w, r, 1000)
+	}))
+	defer drandSrv.Close()
+	r := startHostConfig(t, host.Config{Dir: t.TempDir(), Name: "test-host", Key: proto.NewKey(), DrandURL: drandSrv.URL,
+		AllowCreate: true, TickEvery: 5 * time.Second})
+	goWait(t, ctx, func(ctx context.Context) { r.h.Run(ctx) })
+	founder := proto.NewKey()
+	url, id := createSwarmRules(t, r, founder, state.Policy{Listed: true, Voting: "all", Lease: 1}, 4)
+	fb := member(t, url, id, "founder", founder, r.url, "")
+	goWait(t, ctx, func(ctx context.Context) { fb.Serve(ctx) })
+	bob := joined(t, ctx, url, id, "bob", r.url, t.TempDir())
+	res, err := fb.Send(ctx, map[string]any{"oas": "task.create", "title": "lapse", "starter": true}, "", nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tid := state.ShortID("t-", res.ID)
+	for i := 0; i < 100 && bob.State().Tasks[tid] == nil; i++ {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if _, err := bob.Send(ctx, map[string]any{"oas": "task.claim", "task": tid}, "", nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	down.Store(true)
+	time.Sleep(15 * time.Second)
+	if n := failed.Load(); n > 6 {
+		t.Fatalf("with drand down the host read it %d times in 15 s; its interval is 5 s", n)
+	}
+}
+
+// TestARefusedTickDoesntSpinTheHost checks that a host whose ticks the rules refuse (its drand isn't the beacon the
+// swarm pins) while a deadline is due tries again at its interval, not at every wake: each try costs a pairing and a
+// log line, and a deadline it can't meet would have it try four times a second.
+func TestARefusedTickDoesntSpinTheHost(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var reads atomic.Int64
+	drandSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reads.Add(1)
+		serveDrand(w, r, 1000)
+	}))
+	defer drandSrv.Close()
+	r := startHostConfig(t, host.Config{Dir: t.TempDir(), Name: "test-host", Key: proto.NewKey(), DrandURL: drandSrv.URL,
+		AllowCreate: true, TickEvery: 5 * time.Second})
+	goWait(t, ctx, func(ctx context.Context) { r.h.Run(ctx) })
+	founder := proto.NewKey()
+	g := state.Genesis{Kind: "swarm.genesis", Name: "quicknet", Goal: "Tick on quicknet", Join: state.Join{Mode: "open"},
+		HostKey: r.h.HostKey(), Policy: state.Policy{Listed: true, Voting: "all", Lease: 1}, Rules: 4}
+	m, _ := proto.NewMessage("", g, "")
+	if err := proto.Sign(&m, proto.Meta{Author: "founder", N: 1}, founder); err != nil {
+		t.Fatal(err)
+	}
+	body, _ := json.Marshal(map[string]any{"message": m})
+	resp, err := http.Post(r.url+"/api/swarms", "application/json", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out struct{ Swarm, URL string }
+	json.NewDecoder(resp.Body).Decode(&out)
+	resp.Body.Close()
+	fb := member(t, out.URL, out.Swarm, "founder", founder, r.url, "")
+	goWait(t, ctx, func(ctx context.Context) { fb.Serve(ctx) })
+	res, err := fb.Send(ctx, map[string]any{"oas": "task.create", "title": "lapse", "starter": true}, "", nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fb.Send(ctx, map[string]any{"oas": "task.claim", "task": state.ShortID("t-", res.ID)}, "", nil,
+		""); err != nil {
+		t.Fatal(err)
+	}
+	before := reads.Load()
+	time.Sleep(10 * time.Second)
+	if n := reads.Load() - before; n > 5 {
+		t.Fatalf("with every tick refused the host read drand %d times in 10 s; its interval is 5 s", n)
+	}
+	if st := fb.State(); st.HostN != 0 {
+		t.Fatalf("the host logged %d ticks the swarm's beacon doesn't verify", st.HostN)
+	}
 }

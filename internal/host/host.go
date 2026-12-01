@@ -90,6 +90,7 @@ type Swarm struct {
 	outdated  bool    // the swarm moved to rules this host doesn't apply, and its log says so
 	subs      map[chan int64]bool
 	sinceTick int
+	stuck     bool // a tick at a deadline failed: deadlines wait until an interval's tick goes through
 	rate      map[string][]time.Time
 	cosigned  map[int64][]byte
 	// round lets one witness round run at a time, for the latest size: rounds for older sizes that reach a witness
@@ -477,7 +478,11 @@ func (s *Swarm) DrainRelay(ctx context.Context) {
 // Tick appends a clock.tick with the latest drand round and the state root, if the swarm needs one. Under rules 4 no
 // tick passes a round at which a reviewer is drawn, so a host that reads drand after such a round ticks at it first
 // (state.TickRound), with drand's record of that round.
-func (s *Swarm) Tick(ctx context.Context, force bool) error {
+func (s *Swarm) Tick(ctx context.Context, force bool) error { return s.tick(ctx, force, 0) }
+
+// tick is Tick for a deadline at round by: it ticks only once drand has published that round, so a beacon that stalls
+// doesn't have each wake log its last round again.
+func (s *Swarm) tick(ctx context.Context, force bool, by uint64) error {
 	s.mu.Lock()
 	if s.st.Moving != nil || (faultStall != nil && faultStall(s)) {
 		s.mu.Unlock()
@@ -497,7 +502,7 @@ func (s *Swarm) Tick(ctx context.Context, force bool) error {
 		return nil
 	}
 	b, err := s.h.drand.Latest(ctx)
-	if err != nil {
+	if err != nil || b.Round < by {
 		return err
 	}
 	s.mu.Lock()
@@ -590,9 +595,13 @@ func (h *Host) Run(ctx context.Context) {
 		case <-t.C:
 			for _, s := range h.list() {
 				s.DrainRelay(ctx)
-				if err := s.Tick(ctx, false); err != nil {
+				err := s.Tick(ctx, false)
+				if err != nil {
 					log.Printf("swarm %s: tick: %v", s.Handle, err)
 				}
+				s.mu.Lock()
+				s.stuck = s.stuck && err != nil
+				s.mu.Unlock()
 				if err := s.Finalize(); err != nil {
 					log.Printf("swarm %s: final checkpoint: %v", s.Handle, err)
 				}
@@ -607,8 +616,11 @@ func (h *Host) Run(ctx context.Context) {
 		case <-wake.C:
 			for _, s := range h.list() {
 				if d, ok := s.deadline(); ok && d <= h.drandNow() {
-					if err := s.Tick(ctx, true); err != nil {
+					if err := s.tick(ctx, true, d); err != nil {
 						log.Printf("swarm %s: tick at a deadline: %v", s.Handle, err)
+						s.mu.Lock()
+						s.stuck = true
+						s.mu.Unlock()
 					}
 				}
 			}
@@ -627,9 +639,14 @@ func (h *Host) list() []*Swarm {
 	return list
 }
 
+// deadline is the round the swarm's next deadline tick is due at, if one is: none while it is stuck, since a tick that
+// failed (drand unreachable, or a tick the rules refuse) would fail again at every wake.
 func (s *Swarm) deadline() (uint64, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.stuck {
+		return 0, false
+	}
 	return s.st.NextDeadline()
 }
 

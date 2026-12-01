@@ -253,6 +253,7 @@ type Bridge struct {
 	cfg    Config
 	key    ed25519.PrivateKey // the key the log holds for this member, as agent.key has it; guarded by mu
 	next   ed25519.PrivateKey // agent.key.next while a rotation to it is pending; guarded by mu
+	prev   ed25519.PrivateKey // agent.key.prev, the key the last switch replaced (keys.go); guarded by mu
 	lock   *os.File           // bridge.lock, held for the bridge's life: one bridge per membership folder
 	client *http.Client
 
@@ -318,6 +319,8 @@ type Bridge struct {
 	drandAt         time.Time  // when pollDrand last asked drand
 	drandRound      uint64     // drand's latest round as this bridge last read it
 	frozenSaid      bool       // the FROZEN CLOCK alarm is raised for the current stall
+	untickedTenure  bool       // the host hasn't ticked in its tenure yet (from the genesis or its host.exit)
+	tenureDrand     uint64     // drand's round when this bridge first read it in such a tenure
 	lagChecks       []lagCheck // ticks that fixed review draws, to check against drand's own round
 	checkErr        string     // why the last periodic check of the host's checkpoint failed, if it did
 	// UnwitnessedAfter is how long the host may keep publishing checkpoints the witness hasn't cosigned before
@@ -457,6 +460,7 @@ func Open(dir string) (*Bridge, error) {
 		return nil, err
 	}
 	next, nextErr := readKeyFile(filepath.Join(dir, nextKeyFile))
+	prev, _ := readKeyFile(filepath.Join(dir, prevKeyFile))
 	lock, err := lockDir(dir)
 	if err != nil {
 		return nil, err
@@ -467,7 +471,8 @@ func Open(dir string) (*Bridge, error) {
 		lock.Close()
 		return nil, err
 	}
-	b := &Bridge{Dir: dir, cfg: cfg, key: key, next: next, lock: lock, client: &http.Client{Timeout: 60 * time.Second},
+	b := &Bridge{Dir: dir, cfg: cfg, key: key, next: next, prev: prev, lock: lock,
+		client:  &http.Client{Timeout: 60 * time.Second},
 		entries: entryFile{path: filepath.Join(dir, "entries.jsonl")}, readIdx: -1, supports: int(rulesSupported.Load()),
 		changed: make(chan struct{}), rotateKick: make(chan struct{}, 1),
 		log: log.New(io.MultiWriter(lf, os.Stderr), "bridge "+cfg.Agent+" ", log.LstdFlags)}
@@ -800,6 +805,9 @@ func (b *Bridge) replayLocked(e host.Entry, m proto.Message, leaf []byte, line i
 				"person acknowledges it, when swarm_claim asks them or with oas ack-goal; finish a task you hold",
 				b.st.GoalVersion)})
 		}
+		if eff.Kind == "swarm.genesis" || eff.Kind == "host.exit" {
+			b.untickedTenure, b.tenureDrand = true, 0
+		}
 		if eff.Kind == "host.exit" {
 			b.tickRounds = nil // a new host is answerable only for what it could have logged
 			b.tenureBase = e.Index
@@ -808,8 +816,12 @@ func (b *Bridge) replayLocked(e host.Entry, m proto.Message, leaf []byte, line i
 			}
 		}
 		if eff.Kind == "clock.tick" {
+			b.untickedTenure = false
 			b.tickRounds = append(b.tickRounds, tickAt{e.Index, b.st.Round})
-			if len(eff.Scheduled) > 0 && b.cfg.DrandURL != "" && e.Index+1 >= b.hostSize {
+			// Only a tick fetched as the host's newest is measured, and only once a checkpoint said which that is: a
+			// replay or a catch-up meets ticks logged long before this bridge received them.
+			if len(eff.Scheduled) > 0 && b.cfg.DrandURL != "" && line == 0 && b.hostSize > 0 &&
+				e.Index+1 >= b.hostSize {
 				b.lagChecks = append(b.lagChecks, lagCheck{index: e.Index, round: b.st.Round, at: time.Now(),
 					tasks: eff.Scheduled})
 			}

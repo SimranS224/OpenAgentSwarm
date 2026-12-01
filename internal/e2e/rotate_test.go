@@ -1,9 +1,11 @@
 package e2e
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"encoding/hex"
+	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -155,14 +157,27 @@ func TestRotateKeyThenKeepWorking(t *testing.T) {
 // KEY alarm and sends nothing. The founder, its principal's voting agent, recovers the key into the agent's
 // membership folder beside its own, and the agent's bridge takes it up and works again. The second agent can't
 // recover the founder's key, since only the voting agent recovers.
-func TestARecoveredKeyIsTakenUp(t *testing.T) {
+func TestARecoveredKeyIsTakenUp(t *testing.T) { recoveredKeyIsTakenUp(t, false) }
+
+// TestARecoveredKeyIsTakenUpBehindAPassword recovers the key in a password swarm, where every read needs the member's
+// key: the running bridge, whose old key the host no longer takes, reads with the recovered one to learn of it.
+func TestARecoveredKeyIsTakenUpBehindAPassword(t *testing.T) { recoveredKeyIsTakenUp(t, true) }
+
+func recoveredKeyIsTakenUp(t *testing.T, password bool) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	r := startHostConfig(t, host.Config{Dir: t.TempDir(), Name: "test-host", Key: proto.NewKey(), DrandURL: fakeDrand(t),
 		AllowCreate: true, TickEvery: 200 * time.Millisecond})
 	goWait(t, ctx, func(ctx context.Context) { r.h.Run(ctx) })
 	founder := proto.NewKey()
-	url, id := createSwarmRules(t, r, founder, state.Policy{Listed: true}, 4)
+	var url, id string
+	var joinKey ed25519.PrivateKey
+	if password {
+		joinKey = proto.NewKey()
+		url, id = createPasswordSwarm(t, r, founder, joinKey)
+	} else {
+		url, id = createSwarmRules(t, r, founder, state.Policy{Listed: true}, 4)
+	}
 	parent, err := os.MkdirTemp("", "oas-k")
 	if err != nil {
 		t.Fatal(err)
@@ -193,8 +208,13 @@ func TestARecoveredKeyIsTakenUp(t *testing.T) {
 	laptop := proto.NewKey()
 	sig := ed25519.Sign(founder, []byte("oas-principal\n"+id+"\n"+principal+"\n"+
 		proto.DIDKey(laptop.Public().(ed25519.PublicKey))+"\n"))
-	m, _ := proto.NewMessage(id, map[string]any{"oas": "member.join", "harness": "none",
-		"principal": map[string]any{"id": principal, "by": "founder", "sig": hex.EncodeToString(sig)}}, "")
+	join := map[string]any{"oas": "member.join", "harness": "none",
+		"principal": map[string]any{"id": principal, "by": "founder", "sig": hex.EncodeToString(sig)}}
+	if password {
+		join["proof"] = hex.EncodeToString(ed25519.Sign(joinKey, state.JoinStatement(id,
+			proto.DIDKey(laptop.Public().(ed25519.PublicKey)))))
+	}
+	m, _ := proto.NewMessage(id, join, "")
 	if err := proto.Sign(&m, proto.Meta{Swarm: id, Author: "founder-laptop", N: 1}, laptop); err != nil {
 		t.Fatal(err)
 	}
@@ -218,14 +238,16 @@ func TestARecoveredKeyIsTakenUp(t *testing.T) {
 		"key": proto.DIDKey(thief.Public().(ed25519.PublicKey))}); err != nil {
 		t.Fatal(err)
 	}
-	waitAlarm(t, lb, "KEY:")
-	if err := lc.Call(ctx, "/post", map[string]any{"body": "still me?"}, nil); err == nil ||
-		!strings.Contains(err.Error(), "KEY:") {
-		t.Fatalf("a post with a key the swarm no longer holds: %v", err)
-	}
 	var st map[string]any
-	if err := lc.Call(ctx, "/status", nil, &st); err != nil || st["key_lost"] == nil {
-		t.Fatalf("status doesn't say the key is lost: %v %v", err, st)
+	if !password { // behind a password the host serves the old key nothing, so the bridge can't read of the theft
+		waitAlarm(t, lb, "KEY:")
+		if err := lc.Call(ctx, "/post", map[string]any{"body": "still me?"}, nil); err == nil ||
+			!strings.Contains(err.Error(), "KEY:") {
+			t.Fatalf("a post with a key the swarm no longer holds: %v", err)
+		}
+		if err := lc.Call(ctx, "/status", nil, &st); err != nil || st["key_lost"] == nil {
+			t.Fatalf("status doesn't say the key is lost: %v %v", err, st)
+		}
 	}
 
 	var rec bridge.RecoverResult
@@ -258,4 +280,27 @@ func TestARecoveredKeyIsTakenUp(t *testing.T) {
 	if err := signedBy(t, ctx, url, lb, "founder-laptop", thief, map[string]any{"oas": "msg.post"}); err == nil {
 		t.Fatal("the host took a message signed with the thief's key after the recovery")
 	}
+}
+
+// createPasswordSwarm creates a rules-4 swarm whose join needs a proof from joinKey, so every read needs a member's key.
+func createPasswordSwarm(t *testing.T, r *hostRig, founder, joinKey ed25519.PrivateKey) (swarmURL, swarmID string) {
+	t.Helper()
+	g := state.Genesis{Kind: "swarm.genesis", Name: "keys", Goal: "Keep keys", Rules: 4, HostKey: r.h.HostKey(),
+		Join:   state.Join{Mode: "password", Salt: "00", Key: proto.DIDKey(joinKey.Public().(ed25519.PublicKey))},
+		Policy: state.Policy{Listed: true, Beacon: testBeacon()}}
+	m, _ := proto.NewMessage("", g, "")
+	if err := proto.Sign(&m, proto.Meta{Author: "founder", N: 1}, founder); err != nil {
+		t.Fatal(err)
+	}
+	body, _ := json.Marshal(map[string]any{"message": m})
+	resp, err := http.Post(r.url+"/api/swarms", "application/json", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var out struct{ Swarm, URL string }
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(resp.Body).Decode(&out) != nil {
+		t.Fatalf("create: %s", resp.Status)
+	}
+	return out.URL, out.Swarm
 }

@@ -1,15 +1,27 @@
 package bridge
 
 import (
+	"bufio"
 	"context"
+	"crypto/ed25519"
+	crand "crypto/rand"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/earakely-scale/OpenAgentSwarm/internal/beacon"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/host"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
+	sumdbnote "golang.org/x/mod/sumdb/note"
 )
 
 // TestAFrozenClockIsAStall checks that a bridge caught up with its host finds the host failed when drand has moved a
@@ -94,5 +106,206 @@ func TestTicksLag(t *testing.T) {
 	b.checkLagLocked(1000+delay+lagSlack+1, now)
 	if len(b.alarms) != 1 || !strings.Contains(b.alarms[0], "TICKS LAG: the tick at entry 9 fixed the review draws of t-2") {
 		t.Fatalf("a lagging tick: %v", b.alarms)
+	}
+}
+
+// TestTicksLagOnlyForLiveTicks checks that a bridge measures against drand only the ticks it receives as they are
+// logged: replaying entries.jsonl at a start, or catching up on entries the host logged before this bridge read its
+// checkpoint, meets ticks that fixed review draws long ago, and they mustn't read as an honest host's lag.
+func TestTicksLagOnlyForLiveTicks(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "log.jsonl")
+	g := newLoadLog(t, path, 3)
+	g.genesis(4)
+	g.grow(600, 0.2)
+	var entries []host.Entry
+	scheduled, check := 0, state.New()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(nil, 1<<20)
+	for sc.Scan() {
+		var e host.Entry
+		var m proto.Message
+		if json.Unmarshal(sc.Bytes(), &e) != nil || json.Unmarshal(e.Message, &m) != nil {
+			t.Fatal("a generated entry doesn't decode")
+		}
+		if eff, err := check.ApplyTx(e.Index, e.ID, m); err == nil && len(eff.Scheduled) > 0 {
+			scheduled++
+		}
+		entries = append(entries, e)
+	}
+	if scheduled == 0 {
+		t.Fatal("no tick in the log fixed review draws")
+	}
+	latest := g.st.Round + 1000
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `{"round":%d,"randomness":"00","signature":"%s"}`, latest,
+			hex.EncodeToString(g.chain.Sign(latest)))
+	}))
+	defer srv.Close()
+	lags := func(name string, b *Bridge) {
+		b.pollDrand(context.Background())
+		for _, a := range b.alarms {
+			if strings.Contains(a, "TICKS LAG") {
+				t.Fatalf("%s: %s", name, a)
+			}
+		}
+	}
+	for _, n := range []int64{g.n, 0} {
+		dir := loadMembership(t, path, g, n)
+		cfg, err := ReadConfig(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.DrandURL = srv.URL
+		if err := WriteConfig(dir, cfg); err != nil {
+			t.Fatal(err)
+		}
+		b, err := Open(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		name := "replaying entries.jsonl"
+		if n == 0 {
+			name = "catching up before reading the host's checkpoint"
+			for _, e := range entries {
+				if err := b.applyEntry(e, 0); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		lags(name, b)
+		b.Close()
+	}
+}
+
+// TestNoFrozenClockWhenTheHostMayNotTick checks that a bridge doesn't take a clock the host has stopped as it must
+// for a stall: after a passed host.move, whose host logs nothing but the standby's host.exit, and on a bridge frozen
+// at rules it doesn't apply, whose replica's round stays where it stopped while the host goes on ticking.
+func TestNoFrozenClockWhenTheHostMayNotTick(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"round":1300,"randomness":"00","signature":"00"}`)
+	}))
+	defer srv.Close()
+	for _, name := range []string{"moving", "upgrade"} {
+		st := state.New()
+		st.Round = 1000
+		st.Tasks["t-1"] = &state.Task{ID: "t-1", Status: "claimed", Claimant: "bob", LeaseUntil: 1100}
+		b := &Bridge{st: st, cfg: Config{Agent: "alice", DrandURL: srv.URL}}
+		if name == "moving" {
+			st.Moving = &state.Standby{Name: "standby", URL: "https://standby.example", Key: "did:key:z6Mk"}
+		} else {
+			b.upgrade = "rules v5 unknown"
+		}
+		b.pollDrand(context.Background())
+		for _, a := range b.alarms {
+			if strings.Contains(a, "FROZEN CLOCK") {
+				t.Fatalf("%s: %s", name, a)
+			}
+		}
+		if f := b.failureLocked(); f != "" {
+			t.Fatalf("%s: finding %q", name, f)
+		}
+	}
+}
+
+// TestANewHostIsntFrozenBeforeItsFirstTick checks that a host is measured for a frozen clock from its first tick, or
+// from the round drand was at when this bridge first read it in the host's tenure: a swarm's first host before it
+// ticks, and the standby an exit moved the swarm to, whose replica still has the old host's last round, would
+// otherwise count as stalled at once. One that never ticks still does, a stall later.
+func TestANewHostIsntFrozenBeforeItsFirstTick(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "log.jsonl")
+	g := newLoadLog(t, path, 4)
+	founder := &loadActor{id: "founder", key: g.key()}
+	sbKey := g.key()
+	_, vkey, err := sumdbnote.GenerateKey(crand.Reader, "standby-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sb := state.Standby{Name: "standby-a", URL: "https://standby.example",
+		Key: proto.DIDKey(sbKey.Public().(ed25519.PublicKey)), VKey: vkey}
+	gen := state.Genesis{Kind: "swarm.genesis", Name: "load", Goal: "Carry a load", Join: state.Join{Mode: "open"},
+		HostKey: proto.DIDKey(g.host.key.Public().(ed25519.PublicKey)), Rules: state.RulesVersion,
+		Policy: state.Policy{Voting: "all", MinOpen: 1, MaxOpen: 20, Standbys: []state.Standby{sb},
+			Beacon: &state.Beacon{ChainHash: strings.Repeat("0b", 32), PublicKey: g.chain.PublicKeyHex(), Period: 3,
+				Scheme: beacon.Scheme}}}
+	if !g.send(founder, gen, "", nil) {
+		t.Fatal("genesis refused")
+	}
+	worker := &loadActor{id: "load-0", key: g.key()}
+	g.byID[worker.id] = worker
+	if !g.send(worker, map[string]any{"oas": "member.join", "harness": "scripted"}, "", nil) {
+		t.Fatal("join refused")
+	}
+	if !g.send(founder, map[string]any{"oas": "task.create", "title": "a starter", "starter": true}, "", nil) {
+		t.Fatal("task refused")
+	}
+	var task string
+	for id := range g.st.Tasks {
+		task = id
+	}
+	if !g.send(worker, map[string]any{"oas": "task.claim", "task": task}, "", nil) {
+		t.Fatal("claim refused")
+	}
+	untilTick := g.n
+	g.tick()
+	g.tick()
+	x := state.ExitStatement{Swarm: g.st.SwarmID, Tenure: 1, BaseSize: g.n, BaseRoot: "unchecked", Target: sb}
+	var sigs []proto.Message
+	for _, a := range []*loadActor{founder, worker} {
+		sig, _ := proto.NewMessage(g.st.SwarmID, map[string]any{"oas": "exit.sign", "swarm": x.Swarm,
+			"tenure": x.Tenure, "base_size": x.BaseSize, "base_root": x.BaseRoot, "target": x.Target}, "")
+		if err := proto.Sign(&sig, proto.Meta{Swarm: g.st.SwarmID, Author: a.id}, a.key); err != nil {
+			t.Fatal(err)
+		}
+		sigs = append(sigs, sig)
+	}
+	if !g.send(&loadActor{id: "host", key: sbKey}, map[string]any{"oas": "host.exit", "swarm": x.Swarm,
+		"tenure": x.Tenure, "base_size": x.BaseSize, "base_root": x.BaseRoot, "target": x.Target,
+		"signatures": sigs}, "", nil) {
+		t.Fatal("host.exit refused")
+	}
+	if err := g.w.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	var latest atomic.Uint64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := latest.Load()
+		fmt.Fprintf(w, `{"round":%d,"randomness":"00","signature":"%s"}`, n, hex.EncodeToString(g.chain.Sign(n)))
+	}))
+	defer srv.Close()
+	for _, c := range []struct {
+		name string
+		n    int64
+	}{{"a swarm's first host", untilTick}, {"the standby an exit moved to", g.n}} {
+		dir := loadMembership(t, path, g, c.n)
+		cfg, _ := ReadConfig(dir)
+		cfg.DrandURL, cfg.StallAfter = srv.URL, "1m" // 20 rounds
+		WriteConfig(dir, cfg)
+		b, err := Open(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st := b.State(); int64(st.Entries) != c.n || !st.NeedsTick() {
+			t.Fatalf("%s: the replica holds %d entries (needs a tick: %v)", c.name, st.Entries, st.NeedsTick())
+		}
+		b.drandRound = g.st.Round + 500 // read before the exit, while the old host stalled
+		poll := func(round uint64) string {
+			latest.Store(round)
+			b.drandAt, b.drand = time.Time{}, nil
+			b.pollDrand(context.Background())
+			b.mu.Lock()
+			defer b.mu.Unlock()
+			return b.failureLocked()
+		}
+		if f := poll(g.st.Round + 1000); f != "" || len(b.alarms) != 0 {
+			t.Errorf("%s, before its first tick: finding %q, alarms %v", c.name, f, b.alarms)
+		} else if f := poll(g.st.Round + 1021); f != "stall" {
+			t.Errorf("%s, a stall after this bridge first read drand with no tick: finding %q", c.name, f)
+		}
+		b.Close()
 	}
 }

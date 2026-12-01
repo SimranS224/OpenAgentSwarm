@@ -19,6 +19,7 @@ import (
 // log's signatures and the map's hashes alone.
 type world struct {
 	t       *testing.T
+	name    string // the host's note name, "test-host" when empty
 	swarm   string
 	genesis proto.Message
 	host    ed25519.PrivateKey
@@ -30,17 +31,23 @@ type world struct {
 	policy  map[string]any
 }
 
-func newWorld(t *testing.T, relayVKey string) *world {
+func newWorld(t *testing.T, relayVKey string) *world { return newWorldOn(t, relayVKey, 4, true) }
+
+// newWorldOn is newWorld with its genesis on the given rules, and with no witness unless witnessed.
+func newWorldOn(t *testing.T, relayVKey string, rules int, witnessed bool) *world {
 	w := &world{t: t, host: proto.NewKey(), keys: map[string]ed25519.PrivateKey{}, members: map[string]map[string]any{}}
-	var err error
-	if w.witness, err = tlog.NewCosigner("witness.example/w1", proto.NewKey()); err != nil {
-		t.Fatal(err)
-	}
 	w.policy = map[string]any{"listed": true, "voting": "earned",
-		"relay":     map[string]string{"name": "relay", "url": "https://relay.example", "vkey": relayVKey},
-		"witnesses": []map[string]string{{"name": "witness.example/w1", "url": "https://w.example", "vkey": w.witness.VKey}}}
+		"relay": map[string]string{"name": "relay", "url": "https://relay.example", "vkey": relayVKey}}
+	if witnessed {
+		var err error
+		if w.witness, err = tlog.NewCosigner("witness.example/w1", proto.NewKey()); err != nil {
+			t.Fatal(err)
+		}
+		w.policy["witnesses"] = []map[string]string{{"name": "witness.example/w1", "url": "https://w.example",
+			"vkey": w.witness.VKey}}
+	}
 	founder := proto.NewKey()
-	g, _ := proto.NewMessage("", map[string]any{"oas": "swarm.genesis", "name": "proofs", "goal": "test", "rules": 4,
+	g, _ := proto.NewMessage("", map[string]any{"oas": "swarm.genesis", "name": "proofs", "goal": "test", "rules": rules,
 		"join": map[string]string{"mode": "open"}, "host_key": proto.DIDKey(w.host.Public().(ed25519.PublicKey)),
 		"policy": w.policy}, "")
 	if err := proto.Sign(&g, proto.Meta{Author: "founder", N: 1}, founder); err != nil {
@@ -86,11 +93,17 @@ func (w *world) tick(round uint64, author string) *Proof {
 	w.tree.Add(tlog.LeafFor(canonical))
 	size := w.tree.Size()
 	root, _ := w.tree.Root(size)
-	signer, _ := tlog.NewSigner("test-host", w.host)
-	cp, _ := signer.Checkpoint(fmt.Sprintf("test-host/s/%s/0", w.swarm), size, root)
-	cp, err := w.witness.Cosign(cp)
-	if err != nil {
-		w.t.Fatal(err)
+	name := w.name
+	if name == "" {
+		name = "test-host"
+	}
+	signer, _ := tlog.NewSigner(name, w.host)
+	cp, _ := signer.Checkpoint(fmt.Sprintf("%s/s/%s/0", name, w.swarm), size, root)
+	if w.witness != nil {
+		var err error
+		if cp, err = w.witness.Cosign(cp); err != nil {
+			w.t.Fatal(err)
+		}
 	}
 	incl, err := w.tree.InclusionProof(size, index)
 	if err != nil {
@@ -294,5 +307,72 @@ func TestRelayRequiresProofsWhenAsked(t *testing.T) {
 	w := newWorld(t, r.VKey())
 	if err := w.post(r, "alice", w.tick(1000, "alice")); err != nil {
 		t.Fatalf("a rules-4 member on a relay requiring proofs: %v", err)
+	}
+}
+
+// madeUp is a log the swarm's host makes up under a note name of its own, a fresh origin its witness cosigns as it
+// would the first checkpoint of any log the host lists: the genesis, then the ticks of a map with its own member mallory
+// and a policy whose witness no one runs.
+func (w *world) madeUp() *world {
+	f := &world{t: w.t, name: "elsewhere", swarm: w.swarm, genesis: w.genesis, host: w.host, witness: w.witness,
+		keys: w.keys, members: map[string]map[string]any{}, policy: map[string]any{}}
+	_, canonical, _ := proto.ID(w.genesis)
+	f.tree.Add(tlog.LeafFor(canonical))
+	for k, v := range w.policy {
+		f.policy[k] = v
+	}
+	nobody, _ := tlog.NewCosigner("witness.example/nobody", proto.NewKey())
+	f.policy["witnesses"] = []map[string]string{{"name": "witness.example/nobody", "url": "https://n.example",
+		"vkey": nobody.VKey}}
+	f.join("mallory")
+	return f
+}
+
+// A swarm that began on rules 1 to 3 takes posts without proofs even after a proof verifies for it: the relay can't
+// tell a swarm that moved onto rules 4 from one whose host made up a log saying so, which it alone signs where the
+// genesis names no witness, and has witnessed under a fresh origin where it names one. Switched to proofs, the relay
+// would refuse every member, none of whom has a proof to give, and a refused relay post raises nothing.
+func TestRelayTakesOlderSwarmsPostsWithoutProofs(t *testing.T) {
+	g := newRig(t, func(*Relay) {})
+	r := g.open()
+	for _, witnessed := range []bool{false, true} {
+		for _, rules := range []int{2, 3} {
+			w := newWorldOn(t, r.VKey(), rules, witnessed)
+			if err := w.post(r, "alice", nil); err != nil {
+				t.Fatalf("rules %d: a post without a proof: %v", rules, err)
+			}
+			f := w.madeUp()
+			if err := f.post(r, "mallory", f.tick(1<<40, "mallory")); err != nil {
+				t.Fatalf("rules %d: the host's own post: %v", rules, err)
+			}
+			if err := w.post(r, "bob", nil); err != nil {
+				t.Errorf("rules %d, witnessed %v: a member's post without a proof, after a proof from the host's "+
+					"made-up log: %v", rules, witnessed, err)
+			}
+		}
+	}
+}
+
+// The host can have a log it makes up witnessed under an origin of its own (madeUp), so the relay follows the one
+// origin it first verified a proof under: such a log can't admit a member of its own, move the relay's newest tick past
+// every member's proofs, or change the witnesses it holds.
+func TestRelayFollowsOneOriginOfTheLog(t *testing.T) {
+	g := newRig(t, func(*Relay) {})
+	r := g.open()
+	w := newWorld(t, r.VKey())
+	if err := w.post(r, "alice", w.tick(1000, "alice")); err != nil {
+		t.Fatal(err)
+	}
+	f := w.madeUp()
+	if err := f.post(r, "mallory", f.tick(1<<40, "mallory")); !errors.Is(err, ErrNeedProof) ||
+		!strings.Contains(err.Error(), "elsewhere/s/") {
+		t.Errorf("a made-up member's proof from a log under another origin: %v", err)
+	}
+	if err := w.post(r, "bob", w.tick(1001, "bob")); err != nil {
+		t.Fatalf("a member's proof after the host's made-up log: %v", err)
+	}
+	r = g.open()
+	if err := f.post(r, "mallory", f.tick(1<<40+1, "mallory")); !errors.Is(err, ErrNeedProof) {
+		t.Fatalf("another origin after a restart: %v", err)
 	}
 }

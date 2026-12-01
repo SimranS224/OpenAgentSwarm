@@ -85,11 +85,13 @@ func (a *Anchor) before(b Anchor) bool {
 }
 
 // trust is what the relay holds about a swarm: from its genesis, the rules, host key and witnesses; whether a map root
-// has verified (proofs are needed from then on, whatever the genesis's rules); the newest tick it verified, with the
-// witness rule that tick's policy names; and each member key it verified, with the round of the tick that showed it.
+// has verified (a relay requiring proofs takes a swarm on older rules from then on), and the log origin of the first
+// proof that did, the only one it takes from then on; the newest tick it verified, with the witness rule that tick's
+// policy names; and each member key it verified, with the round of the tick that showed it.
 type trust struct {
 	Genesis   json.RawMessage `json:"genesis"`
 	Mapped    bool            `json:"mapped,omitempty"`
+	Origin    string          `json:"origin,omitempty"`
 	Newest    *Anchor         `json:"newest,omitempty"`
 	Witnesses []string        `json:"witnesses,omitempty"`
 	Quorum    int             `json:"quorum,omitempty"`
@@ -106,6 +108,7 @@ type seenKey struct {
 
 // verdict is what a checked post changes in the swarm's trust once it is kept.
 type verdict struct {
+	origin    string
 	anchor    Anchor
 	witnesses []string
 	quorum    int
@@ -194,9 +197,9 @@ func genesisRule(canonical []byte) ([]string, int) {
 	return g.Policy.rule()
 }
 
-// needsProof says whether the swarm's posts need a membership proof: it began on rules 4, or a proof against a map
-// root has verified for it, or the relay requires proofs of every swarm.
-func (r *Relay) needsProof(t *trust) bool { return r.RequireProofs || t.rules >= 4 || t.Mapped }
+// needsProof says whether the swarm's posts need a membership proof: it began on rules 4, or the relay requires proofs
+// of every swarm.
+func (r *Relay) needsProof(t *trust) bool { return r.RequireProofs || t.rules >= 4 }
 
 // check decides whether a post signed by meta's author and key is admitted to a swarm the relay holds t for, from
 // its cache or the proof, and returns what admitting it teaches the relay. t is a copy the caller won't change; cached
@@ -205,14 +208,9 @@ func (r *Relay) check(t trust, cached *seenKey, swarm string, meta proto.Meta, p
 	lag := uint64(orDefault(r.MaxProofLag, DefaultMaxProofLag))
 	fresh := func(round uint64) bool { return t.Newest == nil || round+lag >= t.Newest.Round }
 	if !r.needsProof(&t) {
-		if p == nil {
-			return nil, nil
-		}
-		// A swarm that moved onto rules 4 by vote: a proof that verifies switches it to proofs for good, and one that
-		// doesn't is ignored, as the swarm takes posts without one.
-		if v, err := r.verifyProof(t, swarm, meta, p); err == nil {
-			return v, nil
-		}
+		// Posts without proofs, even once the swarm moved onto rules 4 by vote: a proof can't tell that from a log its
+		// host made up, alone where the genesis names no witness or under a fresh origin its witnesses cosign, and
+		// switched to proofs the relay would refuse members who have none to give.
 		return nil, nil
 	}
 	if t.rules < 4 && !t.Mapped && p == nil {
@@ -334,7 +332,8 @@ func (r *Relay) verifyProof(t trust, swarm string, meta proto.Meta, p *Proof) (*
 	}
 	ws, q := pol.rule()
 	a := Anchor{Size: cp.Size, Tick: p.Tick.Index, Round: tick.Round}
-	return &verdict{anchor: a, witnesses: ws, quorum: q, key: meta.Key, seen: seenKey{meta.Author, tick.Round}}, nil
+	return &verdict{origin: cp.Origin, anchor: a, witnesses: ws, quorum: q, key: meta.Key,
+		seen: seenKey{meta.Author, tick.Round}}, nil
 }
 
 // checkCheckpoint verifies a checkpoint of the swarm's log: its origin names the swarm, the genesis's host key signed
@@ -356,6 +355,12 @@ func (r *Relay) checkCheckpoint(t trust, swarm string, raw []byte) (*tlog.Checkp
 	cp, err := tlog.ParseCheckpoint(raw, vkey, t.Witnesses...)
 	if err != nil {
 		return nil, fmt.Errorf("checkpoint doesn't verify under the genesis's host key: %w", err)
+	}
+	// A witness cosigns the first checkpoint of any log the host lists, under any note name for its key, so the host
+	// could have a log it makes up witnessed under another origin.
+	if t.Origin != "" && cp.Origin != t.Origin {
+		return nil, fmt.Errorf("checkpoint is of the log %s, and the relay follows the swarm's log %s", cp.Origin,
+			t.Origin)
 	}
 	if n := tlog.Cosigners(raw, t.Witnesses); n < t.Quorum {
 		return nil, fmt.Errorf("checkpoint has %d of the %d witness cosignatures the swarm's policy needs", n, t.Quorum)
@@ -389,11 +394,11 @@ func verifyLeaf(root smt.Hash, key string, l Leaf, v any) error {
 
 // keep records a kept post's verdict in the swarm's trust, and says whether what is saved on disk changed.
 func (t *trust) keep(v *verdict) bool {
-	if v == nil {
+	if v == nil || (t.Origin != "" && v.origin != t.Origin) {
 		return false
 	}
-	changed := !t.Mapped
-	t.Mapped = true
+	changed := !t.Mapped || t.Origin == ""
+	t.Mapped, t.Origin = true, v.origin
 	if t.Newest.before(v.anchor) {
 		a := v.anchor
 		t.Newest, t.Witnesses, t.Quorum = &a, v.witnesses, v.quorum
@@ -430,7 +435,8 @@ func (r *Relay) trustLocked(swarm string) (*trust, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", r.trustPath(swarm), err)
 	}
-	t.Mapped, t.Newest, t.Witnesses, t.Quorum = saved.Mapped, saved.Newest, saved.Witnesses, saved.Quorum
+	t.Mapped, t.Origin, t.Newest, t.Witnesses, t.Quorum = saved.Mapped, saved.Origin, saved.Newest, saved.Witnesses,
+		saved.Quorum
 	r.trusts[swarm] = t
 	return t, nil
 }
