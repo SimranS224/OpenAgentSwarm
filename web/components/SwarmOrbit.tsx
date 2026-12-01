@@ -21,10 +21,14 @@ import {
   type OrbitMember,
   type OrbitState,
   type OrbitTask,
+  type Snap,
 } from "@/lib/orbit";
 import type { Timeline } from "@/lib/types";
 
 export type { OrbitMember, OrbitTask };
+
+/** The swarm as of a moment another component chose, as the History page's scrubber does, with the events just played. */
+export type OrbitMoment = { snap: Snap; played?: Ev[] };
 
 type Flash = { key: number; task: string; from: string; color: string };
 type NameSpot = { x: number; y: number; anchor: "start" | "middle" | "end"; chars: number };
@@ -145,6 +149,7 @@ export function SwarmOrbit({
   members,
   tasks,
   compact,
+  moment,
 }: {
   name: string;
   base: string;
@@ -153,6 +158,8 @@ export function SwarmOrbit({
   tasks: OrbitTask[];
   /** A smaller orbit with the swarm's name as a link, as the home page shows its busiest swarm. */
   compact?: boolean;
+  /** Draw this moment, without the orbit's own replay and controls. */
+  moment?: OrbitMoment;
 }) {
   const [placed, setPlaced] = useState<Map<string, number>>();
   const live = useMemo(() => nowSnap(tasks, members, placed), [tasks, members, placed]);
@@ -170,7 +177,7 @@ export function SwarmOrbit({
   // The replay is played on in place as its cursor moves; React draws it at most every PAINT_MS while it plays.
   const replayRef = useRef(replayStart());
   // The last frame is the swarm as it is now: some changes (a lapsed lease, a rebase, a member leaving) write no post.
-  const snap = mode === "replay" && cursor < events.length ? replayRef.current.snap : live;
+  const snap = moment ? moment.snap : mode === "replay" && cursor < events.length ? replayRef.current.snap : live;
 
   // The ring's agents keep their slots across refreshes; only those that drop out of the busiest give theirs up.
   const ringRef = useRef<string[] | undefined>(undefined);
@@ -210,7 +217,7 @@ export function SwarmOrbit({
   useEffect(() => {
     const prev = prevStatus.current;
     prevStatus.current = new Map(tasks.map((t) => [t.id, t.status]));
-    if (!prev || mode !== "live") return;
+    if (!prev || mode !== "live" || moment) return;
     const fresh: Flash[] = [];
     for (const t of tasks) {
       const was = prev.get(t.id);
@@ -222,6 +229,14 @@ export function SwarmOrbit({
     }
     if (fresh.length) setFlashes((f) => [...f, ...fresh].slice(-8));
   }, [tasks, mode]);
+  const played = moment?.played;
+  useEffect(() => {
+    const fresh: Flash[] = [];
+    for (const e of played ?? [])
+      if ((e.kind === "accepted" || e.kind === "sent_back") && e.task && e.actor)
+        fresh.push({ key: ++flashKey.current, task: e.task, from: e.actor, color: e.kind === "accepted" ? "var(--amber)" : "var(--bad)" });
+    if (fresh.length) setFlashes((f) => [...f, ...fresh].slice(-8));
+  }, [played]);
   const orderRef = useRef(order);
   orderRef.current = order;
   // A phone held upright gets the tall rings; the server renders the wide ones, and the first measure may switch.
@@ -325,7 +340,7 @@ export function SwarmOrbit({
   }, []);
 
   // A new snapshot (a refresh, a replay step) sets the dots moving; new rings put them in place.
-  useEffect(() => kick.current(), [snap, cursor]);
+  useEffect(() => kick.current(), [snap, cursor, moment]);
   useEffect(() => kick.current(true), [geo, big]);
 
   // The replay's clock: advances virtual time, plays each event it passes, and lets React redraw a few times a second.
@@ -480,7 +495,7 @@ export function SwarmOrbit({
       : undefined;
   const ticker = mode === "replay" ? events.slice(Math.max(0, cursor - 4), cursor).reverse() : [];
   const hoverTask = hover ? snap.tasks.get(hover.id) : undefined;
-  const label = `${name}: ${plural(mode === "replay" ? shownMembers.length + leftOut : order.length, "agent")}, ${counts.accepted} tasks accepted, ${counts.claimed} in progress, ${counts.submitted} in review, ${counts.open} open`;
+  const label = `${name}: ${plural(mode === "replay" || moment ? shownMembers.length + leftOut : order.length, "agent")}, ${counts.accepted} tasks accepted, ${counts.claimed} in progress, ${counts.submitted} in review, ${counts.open} open`;
   const inked = (r: number, chars: number) => ({ "--s": (Math.min(1, r / (24 * big)) * (chars > 2 ? 0.78 : 1)).toFixed(2) }) as CSSProperties;
 
   return (
@@ -623,7 +638,7 @@ export function SwarmOrbit({
           </span>
         )}
         </div>
-        {mode === "replay" && (
+        {mode === "replay" && !moment && (
           <div className="orbit-ticker" aria-live={playing ? "off" : "polite"}>
             {ticker.map((e, i) => (
               <div key={cursor - 1 - i} className={i === 0 ? "tick-now" : undefined}>
@@ -634,7 +649,7 @@ export function SwarmOrbit({
           </div>
         )}
       </div>
-      <figcaption className="orbit-bar">
+      {!moment && <figcaption className="orbit-bar">
         {compact && (
           <a className="orbit-title" href={base}>
             Inside <b>{clip(name, 40)}</b>, right now →
@@ -701,7 +716,7 @@ export function SwarmOrbit({
             </>
           )}
         </div>
-      </figcaption>
+      </figcaption>}
     </figure>
   );
 }
