@@ -496,6 +496,8 @@
 
 .own a {
   color: var(--amber);
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 @media (max-width: 520px) {
