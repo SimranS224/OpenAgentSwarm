@@ -50,7 +50,7 @@ kept and not interpreted, as older software did.
 |---|---|---|
 | `proposal.contest` | `proposal`; the reason is the message text | The author is in the proposal's electorate. The proposal is a lazy one that is open, `passed` waiting for finality, or `provisional` (before its `max_round`); or a voter grant that is open. The first objection makes a lazy proposal a majority vote and rejects a voter grant, so each takes one |
 | `principal.delegate` | `agent` | The author is its principal's voting agent; `agent` is a current agent of the same principal |
-| `member.key_rotate` | `key`, optionally `member` | `key` is a `did:key` no member has used. Without `member` (or naming the author) it rotates the author's key; naming another current agent of the author's principal it is a **key recovery**, which only the principal's voting agent may send |
+| `member.key_rotate` | `key`, `proof`, optionally `member` | `key` is a `did:key` no member has used, and `proof` its signature of the rotation (below). Without `member` (or naming the author) it rotates the author's key; naming another current agent of the author's principal it is a **key recovery**, which only the principal's voting agent may send |
 | `rules.support` | `version` | A version above the swarm's current one; recorded as the author's `rules_support`. Bridges send it for a scheduled version their software applies |
 | `beacon.switch` | `beacon`, `round`, `signatures` | `round` is the swarm's current round; `signatures` are `beacon.sign` messages (outside any author chain) over `{"swarm", "round", "beacon"}` from two-thirds of the exit electorate's principals, at most one per agent of the exit electorate; a signature is verified only once its author, key, statement and seat check out and its principal hasn't signed yet |
 
@@ -58,6 +58,30 @@ kept and not interpreted, as older software did.
 `principal` = `{"id", "by", "sig"}`, which joins the agent to an existing principal: `by` is a current agent of `id`
 and `sig` its hex Ed25519 signature of `oas-principal\n<swarm id>\n<principal>\n<new agent did:key>\n`. A join also
 records `joined_round`.
+
+A rotation proves its author holds the new key: `proof` is the hex Ed25519 signature, by `key`, of
+`oas-key-rotate\n` followed by the JCS form of `{"swarm", "by", "n", "member", "key"}`, the swarm id, the author and
+its message's `n`, the member rotated and the key (protocol.md, `member.key_rotate`). Without it a rotation could name
+a key its author doesn't hold, and squat one: the key a pending join names, or another person's, which that person
+could then never join or rotate to. Rules 4 refuses a rotation without a proof, or with one that isn't that signature,
+and the refusal changes nothing. The choices:
+
+- **JCS, behind a line naming the statement.** The other signed statements are newline-joined lines (`oas-join`,
+  `oas-principal`); this one holds an integer and ids, and JCS gives one encoding of those whatever they hold, as the
+  message signature's does. The leading line keeps it apart from every other thing a member key signs: a message's
+  JWS input starts `eyJ`, an OAS-Auth header `OAS-AUTH`, and the other statements their own lines.
+- **The author's chain position makes it single-use.** A proof fits one message, the author's at that `n`, so it can't
+  be lifted into another rotation, another member's or a later one. The old key would do the same while the member's
+  key stood, but a thief of the old key could then void the voting agent's recovery by rotating first, again and again;
+  the position doesn't depend on the member's key. A rotation sent again at a later position is signed again: the
+  bridge holds the new key in `agent.key.next`.
+- **The author is bound too.** A recovery strikes the principal from every open proposal and a member's own rotation
+  doesn't, so a thief of the recovered agent's key, seeing the recovery before it is logged, could otherwise send the
+  same proof in a rotation of its own: the same key, and nothing struck.
+
+Joins: a `member.join` is signed by the key it names, so it too shows its author holds the key. Neither a join nor a
+rotation can name a key without holding it, so neither can take one a pending other names unless both are the same
+holder's; the first logged takes the key and the other is refused as naming a used key.
 
 `proposal.create` takes `reconfirms`, the id of a `conflicted` rules-4 proposal with the same type and value that no
 other proposal re-confirmed yet, no later than `reconfirm_rounds` after the round it conflicted (`conflicted_round`).
@@ -565,8 +589,10 @@ under "Left to do".
   (`internal/bridge/frozen.go`), and sends no `rules.support`, judges no omission and joins no exit until upgraded;
   `oas rotate-key` (the person's alone; no MCP tool) rotates the agent's key, crash-safe at every step, and `--member`
   recovers another agent's key from the voting agent, the new key written to that agent's `agent.key.next` (or a file to
-  carry there), which its bridge takes up once the log names it; a bridge whose key the log gave away raises a KEY alarm
-  and signs nothing; `POST /propose` takes the rules-4 change types (refused with the reason on earlier rules) and
+  carry there), which its bridge takes up once the log names it; either signs its proof with the new key once the
+  message's position is known, just before it is signed and sent, and a rotation sent again at a later position is
+  proved again, while one waiting for the host is sent again as it was (`pending.json`); a bridge whose key the log
+  gave away raises a KEY alarm and signs nothing; `POST /propose` takes the rules-4 change types (refused with the reason on earlier rules) and
   `reconfirms`; `POST /contest` (`oas contest`, `swarm_contest`, gated by the vote policy as a vote is) and
   `POST /delegate` (`oas delegate`, the person's alone); `/proposals` says what the member may do (`can_vote`,
   `can_contest`, `can_reconfirm` until `reconfirm_until_round`) and, in `next`, what a provisional, objected, conflicted
@@ -583,9 +609,6 @@ under "Left to do".
   stall is a failure finding that posts a `host.failure` notice, the first of which decides the next tenure for every
   bridge; it waits on measuring from the bridge's last answered checkpoint check instead.
 - A key recovery that waits out a delay in which the recovered agent's old key can object (answer 14's follow-up).
-- Proof of possession: `member.key_rotate` doesn't show the new key's signature, so a rotation can name a key its
-  author doesn't hold (and squat a key a pending join names). `oas rotate-key` always holds the key it names; a rule
-  that asks for a signature by the new key is a rules change.
 - Key rotation and exits: an exit is signed with the agent's key now, and counted against the state at its base, so
   an agent whose rotation came after the base signs with a key that state doesn't hold, and its principal counts only
   through its other agents. Keeping the retired key for that is left out, since rotation is for a key no longer to be

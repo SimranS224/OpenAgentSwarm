@@ -328,11 +328,13 @@ func (g *gen) randomRotate(a *gActor) {
 		}
 	}
 	key := g.key()
-	k := did(key)
+	signer := key
 	if g.chance(0.1) && len(g.members) > 0 {
-		k = did(pick(g, g.members).key)
+		signer = pick(g, g.members).key
 	}
-	act := map[string]any{"oas": "member.key_rotate", "key": k}
+	k := did(signer)
+	act := map[string]any{"oas": "member.key_rotate", "key": k,
+		"proof": hex.EncodeToString(ed25519.Sign(signer, KeyRotateStatement(g.st.SwarmID, a.id, a.n+1, target.id, k)))}
 	if target != a {
 		act["member"] = target.id
 	}

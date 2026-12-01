@@ -650,10 +650,23 @@ to objection) the principal's agent is replaced by the new one, whose vote, if a
 The same happens when a principal's voting agent sends `member.leave`: its next voting agent takes its place. Where
 the new agent is custodial and the proposal's type leaves custodial principals out, the principal is struck instead.
 
-**`member.key_rotate`.** Fields: `key`, a `did:key` no member has used, and `member` (optional). Without `member`, or
-naming the author, the author's key becomes `key`. Naming another current agent of the author's principal it is a key
-recovery, which only the principal's voting agent may send (another agent's is refused): that agent's key becomes
-`key`, and every agent of the principal is struck from every open proposal.
+**`member.key_rotate`.** Fields: `key`, a `did:key` no member has used, `member` (optional) and `proof`. Without
+`member`, or naming the author, the author's key becomes `key`. Naming another current agent of the author's principal
+it is a key recovery, which only the principal's voting agent may send (another agent's is refused): that agent's key
+becomes `key`, and every agent of the principal is struck from every open proposal. `proof` is the hex Ed25519
+signature, by `key`, of the ASCII line `oas-key-rotate` and a newline followed by the JCS form of the object
+`{"swarm", "by", "n", "member", "key"}`: the swarm id, the author, the message's `n`, the member rotated (the author,
+or the one named) and `key`. For alice rotating her own key at `n` 7 the signed bytes are
+
+```text
+oas-key-rotate
+{"by":"alice","key":"did:key:z6Mk…","member":"alice","n":7,"swarm":"oas1…"}
+```
+
+So a rotation shows its author holds the new key, and a proof counts once: for this swarm, this author at this
+position in its chain, this member and this key. A rotation without `proof`, or whose `proof` isn't that signature, is
+refused (class `rule`) and changes nothing. The checks run in this order: the fields' types, `member`, the voting
+agent for a recovery, `key` a `did:key`, `proof`, then `key` unused.
 
 **`member.join`** under rules 4 records `joined_round`, takes `custodial` (bool), and `principal` =
 `{"id", "by", "sig"}` to join an existing principal: `by` is a current agent of `id` and `sig` its hex Ed25519

@@ -1039,7 +1039,7 @@ func (s *State) Apply(index int64, id string, m proto.Message) (eff Effect, err 
 		}
 	case "member.key_rotate":
 		if s.RulesIn() >= 4 {
-			eff.Summary, err = s.keyRotate(mem, act)
+			eff.Summary, err = s.keyRotate(mem, act, meta.N)
 		}
 	case "rules.support":
 		if s.RulesIn() >= 4 {

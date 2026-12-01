@@ -1722,13 +1722,14 @@ type Result struct {
 
 // Send signs and sends one action and waits until the replica has replayed it.
 func (b *Bridge) Send(ctx context.Context, action map[string]any, text string, to []string, thread string) (Result, error) {
-	return b.send(ctx, action, text, to, thread, nil)
+	return b.send(ctx, action, text, to, thread, nil, nil)
 }
 
-// send is Send with signed, when not nil, run once the message is signed with its chain position n and before it is
-// posted; an error from it sends nothing.
+// send is Send with two hooks, each run when not nil: prove once the message's swarm and chain position n are known,
+// before the action is encoded, to add what binds to them; signed once the message is signed and before it is posted.
+// An error from either sends nothing.
 func (b *Bridge) send(ctx context.Context, action map[string]any, text string, to []string, thread string,
-	signed func(n uint64) error) (Result, error) {
+	prove func(swarm string, n uint64) error, signed func(n uint64) error) (Result, error) {
 	b.sendMu.Lock()
 	defer b.sendMu.Unlock()
 	kind, _ := action["oas"].(string)
@@ -1781,6 +1782,11 @@ func (b *Bridge) send(ctx context.Context, action map[string]any, text string, t
 	}
 	if thread == "" {
 		thread = swarm
+	}
+	if prove != nil {
+		if err := prove(swarm, n); err != nil {
+			return Result{}, err
+		}
 	}
 	m, err := proto.NewMessage(thread, action, text)
 	if err != nil {

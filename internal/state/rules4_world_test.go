@@ -342,3 +342,16 @@ func (v *vw) beaconSwitch(by *actor, b Beacon, round uint64, signers ...*actor) 
 	return v.apply(by, map[string]any{"oas": "beacon.switch", "swarm": v.st.SwarmID, "round": round, "beacon": b,
 		"signatures": sigs}, "")
 }
+
+// rotation is by's member.key_rotate of member (by itself when empty) to key, with the proof the new key signs at by's
+// next chain position.
+func (w *world) rotation(by *actor, member string, key ed25519.PrivateKey) map[string]any {
+	act := map[string]any{"oas": "member.key_rotate", "key": did(key)}
+	target := by.id
+	if member != "" {
+		act["member"], target = member, member
+	}
+	act["proof"] = hex.EncodeToString(ed25519.Sign(key, KeyRotateStatement(w.st.SwarmID, by.id, by.n+1, target,
+		did(key))))
+	return act
+}

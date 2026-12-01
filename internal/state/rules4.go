@@ -150,6 +150,20 @@ func PrincipalStatement(swarm, principal, agentKey string) []byte {
 	return []byte("oas-principal\n" + swarm + "\n" + principal + "\n" + agentKey + "\n")
 }
 
+// KeyRotateStatement is what a member.key_rotate's new key signs as its proof: a line naming the statement, then the
+// JCS form of the swarm, the rotating message's author and chain position, the member and the key. The position makes
+// the proof single-use, and binding the author keeps a thief of the member's old key from sending a recovery's proof
+// as its own rotation, which strikes nothing.
+func KeyRotateStatement(swarm, by string, n uint64, member, key string) []byte {
+	return append([]byte("oas-key-rotate\n"), mustCanonical(struct {
+		Swarm  string `json:"swarm"`
+		By     string `json:"by"`
+		N      uint64 `json:"n"`
+		Member string `json:"member"`
+		Key    string `json:"key"`
+	}{swarm, by, n, member, key})...)
+}
+
 func (s *State) checkPrincipalClaim(c PrincipalClaim, key string) error {
 	by := s.Members[c.By]
 	if by == nil || by.Left || by.Removed || by.Principal != c.ID {
@@ -1565,11 +1579,13 @@ func (s *State) seat(principal, agent string) {
 
 // keyRotate replaces a member's key (rules 4): its own, or, as a key recovery, another current agent's of the same
 // principal, which strikes the principal from every open proposal since a stolen key may have voted. Only the
-// principal's voting agent recovers, so a stolen key of another agent can't take the principal over.
-func (s *State) keyRotate(mem *Member, act proto.Action) (string, error) {
+// principal's voting agent recovers, so a stolen key of another agent can't take the principal over. The new key signs
+// the rotation (KeyRotateStatement at the message's position n), so no rotation names a key its author doesn't hold.
+func (s *State) keyRotate(mem *Member, act proto.Action, n uint64) (string, error) {
 	var r struct {
 		Member string `json:"member"`
 		Key    string `json:"key"`
+		Proof  string `json:"proof"`
 	}
 	if err := s.read(act, &r); err != nil {
 		return "", err
@@ -1584,8 +1600,17 @@ func (s *State) keyRotate(mem *Member, act proto.Action) (string, error) {
 			return r.Member, fmt.Errorf("%s votes for this principal; only it recovers another agent's key", va)
 		}
 	}
-	if _, err := proto.ParseDIDKey(r.Key); err != nil {
+	pub, err := proto.ParseDIDKey(r.Key)
+	if err != nil {
 		return target.ID, fmt.Errorf("key: %w", err)
+	}
+	if r.Proof == "" {
+		return target.ID, errors.New("proof: the rotation has none, so nothing shows its author holds the new key")
+	}
+	sig, err := hex.DecodeString(r.Proof)
+	if err != nil || !ed25519.Verify(pub, KeyRotateStatement(s.SwarmID, mem.ID, n, target.ID, r.Key), sig) {
+		return target.ID, errors.New("proof: not the new key's signature of this rotation (its swarm, author, " +
+			"position, member and key)")
 	}
 	if _, used := s.Keys[r.Key]; used {
 		return target.ID, errors.New("key already belongs to a member")
