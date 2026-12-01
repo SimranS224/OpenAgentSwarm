@@ -163,7 +163,9 @@ before the next append, as `tlog.Log`, the relay's mailboxes and `entries.jsonl`
 ## Bridge socket API
 
 The bridge serves HTTP on `bridge.sock`. The CLI and the MCP server are its only clients. Errors come back as
-status 400 with `{"error": "…"}`.
+status 400 with `{"error": "…"}`. A bridge frozen on newer rules (`frozen.go`) answers every `POST` that sends,
+`/leave` aside, with the upgrade error before its handler reads the state; a new endpoint that sends nothing goes in
+`localPosts`.
 
 | Endpoint | Body or query | Sends |
 |---|---|---|
