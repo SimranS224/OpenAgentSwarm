@@ -32,7 +32,7 @@
 }
 
 .section.done::before {
-  background: linear-gradient(color-mix(in srgb, var(--amber) 60%, var(--line-2)), color-mix(in srgb, var(--amber) 25%, var(--line)));
+  background: color-mix(in srgb, var(--amber) 45%, var(--line));
 }
 
 .section.last {
@@ -122,8 +122,7 @@
   color: var(--amber-2);
 }
 
-.lede,
-.text {
+.lede {
   font-size: 15px;
   color: var(--text-2);
 }
@@ -347,18 +346,13 @@
   color: var(--text);
 }
 
-.pasteRow,
-.nameRow {
+.pasteRow {
   display: flex;
   gap: 8px;
   min-width: 0;
 }
 
-.pasteRow input,
-.nameInput,
-.otherName input,
-.turns input,
-.diagnose textarea {
+.pasteRow input {
   flex: 1;
   min-width: 0;
   height: 40px;
@@ -370,11 +364,7 @@
   font: 14px var(--font-mono);
 }
 
-.pasteRow input:focus-visible,
-.nameInput:focus-visible,
-.otherName input:focus-visible,
-.turns input:focus-visible,
-.diagnose textarea:focus-visible {
+.pasteRow input:focus-visible {
   outline: 2px solid var(--amber);
   outline-offset: 1px;
   border-color: transparent;
@@ -432,8 +422,7 @@
 }
 
 .tile input,
-.segment input,
-.modeOpt input {
+.segment input {
   position: absolute;
   opacity: 0;
   width: 1px;
@@ -442,8 +431,7 @@
 }
 
 .tile:has(input:focus-visible),
-.segment:has(input:focus-visible),
-.modeOpt:has(input:focus-visible) {
+.segment:has(input:focus-visible) {
   outline: 2px solid var(--amber);
   outline-offset: 2px;
 }
@@ -501,236 +489,6 @@
   font-weight: 600;
 }
 
-/* Step 3: the name, the mode and the commands */
-
-.commands {
-  display: grid;
-  gap: 18px;
-}
-
-.nameField {
-  display: grid;
-  gap: 8px;
-}
-
-.nameInput {
-  font-size: 15.5px;
-  height: 44px;
-  color: var(--amber-2);
-}
-
-.nameBad {
-  border-color: color-mix(in srgb, var(--bad) 60%, var(--line-2));
-}
-
-.nameSaid {
-  font-size: 13.5px;
-  min-height: 20px;
-  overflow-wrap: anywhere;
-}
-
-.nameSaid svg {
-  vertical-align: -2px;
-  margin-right: 6px;
-}
-
-.said_ok {
-  color: var(--ok);
-}
-
-.said_bad {
-  color: var(--bad);
-}
-
-.said_quiet {
-  color: var(--text-3);
-}
-
-.inline {
-  border: 0;
-  background: none;
-  padding: 0;
-  font: inherit;
-  color: var(--amber);
-  text-decoration: underline;
-  text-underline-offset: 2px;
-  cursor: pointer;
-}
-
-.mode {
-  border: 0;
-  margin: 0;
-  padding: 0;
-  min-width: 0;
-  display: grid;
-  gap: 8px;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
-}
-
-.mode .legend {
-  grid-column: 1 / -1;
-  margin-bottom: 2px;
-}
-
-.modeOpt {
-  position: relative;
-  display: flex;
-  gap: 10px;
-  padding: 11px 14px;
-  border-radius: 12px;
-  border: 1px solid var(--line-2);
-  background: var(--ink-1);
-  cursor: pointer;
-}
-
-.modeOpt::before {
-  content: "";
-  flex: none;
-  width: 14px;
-  height: 14px;
-  margin-top: 3px;
-  border-radius: 50%;
-  border: 2px solid var(--text-3);
-}
-
-.modeOn {
-  border-color: color-mix(in srgb, var(--amber) 70%, var(--line-2));
-  background: var(--ink-2);
-}
-
-.modeOn::before {
-  border-color: var(--amber);
-  background: radial-gradient(circle, var(--amber) 0 3px, transparent 4px);
-}
-
-.modeOpt span {
-  display: grid;
-  gap: 2px;
-}
-
-.modeOpt b {
-  font-size: 14.5px;
-}
-
-.modeOpt small {
-  font-size: 13px;
-  color: var(--text-2);
-  line-height: 1.4;
-}
-
-.turns {
-  grid-column: 1 / -1;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  font-size: 14px;
-  color: var(--text-2);
-}
-
-.turns input {
-  flex: none;
-  width: 84px;
-  height: 36px;
-  text-align: center;
-}
-
-.cmds {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  gap: 18px;
-}
-
-.line {
-  display: grid;
-  grid-template-columns: 22px minmax(0, 1fr);
-  gap: 0 10px;
-}
-
-.lineN {
-  width: 22px;
-  height: 22px;
-  margin-top: 1px;
-  border-radius: 7px;
-  display: grid;
-  place-items: center;
-  font: 600 12px var(--font-mono);
-  color: var(--text-2);
-  background: var(--ink-2);
-  border: 1px solid var(--line-2);
-}
-
-.lineNi {
-  display: none;
-}
-
-.lineBody {
-  display: grid;
-  gap: 8px;
-  min-width: 0;
-}
-
-.lineTitle {
-  font-weight: 650;
-  font-size: 15px;
-  overflow-wrap: anywhere;
-}
-
-.note {
-  font-size: 13.5px;
-  color: var(--text-2);
-}
-
-.note b {
-  color: var(--amber-2);
-  font-family: var(--font-mono);
-}
-
-.peek > summary {
-  cursor: pointer;
-  width: fit-content;
-  font-size: 13.5px;
-  font-weight: 600;
-  color: var(--text-2);
-  list-style-position: inside;
-}
-
-.peek > summary:hover {
-  color: var(--text);
-}
-
-.peek[open] > summary {
-  margin-bottom: 10px;
-}
-
-.ran {
-  justify-self: start;
-  border: 1px solid var(--line-2);
-  border-radius: 10px;
-  background: none;
-  padding: 7px 12px;
-  font: 600 13.5px var(--font-body);
-  color: var(--text-2);
-  cursor: pointer;
-}
-
-.ran:hover {
-  color: var(--text);
-  border-color: var(--text-3);
-}
-
-.reveal {
-  justify-self: start;
-  border: 0;
-  background: none;
-  padding: 0;
-  font: 600 13.5px var(--font-body);
-  color: var(--amber);
-  cursor: pointer;
-}
-
 .own {
   font-size: 13.5px;
   color: var(--text-3);
@@ -763,28 +521,6 @@
 
   .card {
     padding: 14px 15px 12px;
-  }
-
-  .line {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .lineN {
-    display: none;
-  }
-
-  .lineNi {
-    display: inline-grid;
-    place-items: center;
-    width: 20px;
-    height: 20px;
-    margin-right: 8px;
-    vertical-align: 1px;
-    border-radius: 6px;
-    font: 600 11.5px var(--font-mono);
-    color: var(--text-2);
-    background: var(--ink-2);
-    border: 1px solid var(--line-2);
   }
 }
 

@@ -96,6 +96,26 @@
   color: var(--text-2);
 }
 
+.otherName input,
+.diagnose textarea {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line-2);
+  background: var(--ink-0);
+  color: var(--text);
+  font: 14px var(--font-mono);
+}
+
+.otherName input:focus-visible,
+.diagnose textarea:focus-visible {
+  outline: 2px solid var(--amber);
+  outline-offset: 1px;
+  border-color: transparent;
+}
+
 .diagnose textarea {
   height: auto;
   padding: 10px 12px;
