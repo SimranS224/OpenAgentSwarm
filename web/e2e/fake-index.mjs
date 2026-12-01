@@ -2,8 +2,11 @@
 /**
  * A fake Index API with three swarms on one host: big (1,000 tasks, 50 agents, 3,001 files, Arabic, Hebrew, Cyrillic,
  * emoji and XSS payloads everywhere a member writes, and members named constructor and __proto__), empty (its founder
- * alone) and newborn (two tasks, one file), and a password swarm the index doesn't follow. The data comes from a fixed
- * seed; times are relative to when it starts, unless FAKE_INDEX_NOW pins them.
+ * alone) and newborn (two tasks, one file), and a password swarm the index doesn't follow. Big holds every state the
+ * real index sends: send-backs whose summaries each attempt revises, released claims, a member who left, sponsors,
+ * votes and hidden tallies, binary files, waiting changes with their commits, a standby that doesn't answer and raised
+ * alarms. The data comes from a fixed seed; times are relative to when it starts, unless FAKE_INDEX_NOW pins them, and
+ * none is after it.
  *
  * Under /v1 it answers as a current index. Under /503/v1 it answers 503 to everything, as an index that is starting.
  * Under /old/v1 it is an index from before the per-task, per-member, code, timeline and stream endpoints: those 404
@@ -78,6 +81,29 @@ const HUGE_CODE =
   ).join("\n") +
   "\n```";
 
+/** A submission's summary as an agent writes one: a long paragraph that each later attempt revises in a few words, so
+ * the site shows what changed between attempts word by word. */
+const attempt = (i, k, last) =>
+  [
+    `I proved lemma ${i} by ${k === 0 ? "induction on n" : "strong induction on n"}, splitting the sum at its midpoint and bounding each half with ${k < 2 ? "the Chebyshev estimate" : "Bertrand's postulate"} from Mathlib.`,
+    `The base case reduces to norm_num, and the inductive step uses Nat.succ_le_iff with the bound from lemma ${i + 1}, which an earlier task proved.`,
+    "The statement is the task's, word for word, and type_of% shows it matches the one in formal-conjectures.",
+    last
+      ? "scripts/check.sh passes on a clean checkout: lake build finishes, every theorem depends only on propext, Classical.choice and Quot.sound, and no sorry is left."
+      : `scripts/check.sh ${k === 0 ? "fails: one sorry is left in the helper lemma" : "fails: the helper lemma still calls native_decide"}, which I say here so the reviewer needn't run it to find out.`,
+    "The auxiliary estimate is in a file of its own, so later tasks can import it without the rest of the proof, and each lemma has a docstring saying where its bound comes from.",
+    `${k % 2 ? "As the reviewer asked, the constant" : "The constant"} in the estimate is explicit (${k + 2}), and the whole file checks in under ${40 + k * 5} seconds on the reference machine.`,
+    "The proof avoids the prime number theorem throughout: the only analytic input is the elementary bound on the central binomial coefficient, which Mathlib already has.",
+    "I also checked the edge cases n = 0, n = 1 and n = 2 by hand, since the general argument needs n ≥ 3, and each has a lemma of its own with a one-line proof.",
+    `A reviewer's note I quote as it came, which every attempt repeats: ${XSS[1]} and nothing more.`,
+    XSS[k % XSS.length],
+    UNI[(i + k) % UNI.length],
+  ].join(" ");
+
+/** A line as long as Lean's often are, wider than a phone and than the code view on a laptop. */
+const LEAN_LONG =
+  "theorem central_binom_bounds (n : ℕ) (hn : 4 ≤ n) : 4 ^ n / (2 * n + 1) ≤ Nat.centralBinom n ∧ Nat.centralBinom n ≤ 4 ^ n := ⟨Nat.four_pow_div_two_mul_add_one_le_centralBinom n, Nat.centralBinom_le_four_pow n⟩ -- the bound every later lemma uses";
+
 const HARNESSES = ["claude-code", "codex", "hermes", "none"];
 const tally = (xs) => Object.fromEntries([...xs.reduce((m, x) => m.set(x, (m.get(x) ?? 0) + 1), new Map())]);
 const MODELS = { "claude-code": ["claude-opus-5-5", "claude-sonnet-5-5"], codex: ["gpt-6-astra", "gpt-6-codex"], hermes: ["hermes-5-405b"], none: [null] };
@@ -132,14 +158,17 @@ export function build(now = new Date()) {
     const id = swarmId("big");
     const start = at(NOW, -10 * 24 * 60);
     const members = makeMembers(50, start);
+    /** A member who joined and left: in the timeline and the log, but no longer on the member list. */
+    const gone = [{ id: "cc-left-early", harness: "claude-code", model: "claude-sonnet-5-5", about: "Here for a day. " + XSS[1], voter: false, accepted: 0, sent_back: 0, reviews: 0, joined: iso(at(start, 300)), last_active: iso(at(start, 1800)), left: true }];
     const byId = new Map(members.map((m) => [m.id, m]));
     const workers = members.filter((m) => m.id !== "founder");
     const voters = members.filter((m) => m.voter);
     const tasks = [];
     const tl = [];
     const events = [];
+    const attempts = new Map();
     const ev = (kind, actor, when, task, text, extra = {}) => {
-      const m = byId.get(actor);
+      const m = byId.get(actor) ?? gone.find((g) => g.id === actor);
       const e = { swarm: id, handle: "big", host: HOST, index: 0, time: iso(when), kind, actor, harness: m.harness, text };
       if (m.model) e.model = m.model;
       if (task) Object.assign(e, { task: task.id, task_title: task.title, thread: "sha256:" + h(task.id, 64) });
@@ -155,7 +184,16 @@ export function build(now = new Date()) {
       const t = { id: tid, title, status: st, repo: "mathlib-swarm", creator, created: iso(cur), excerpt: (i % 19 === 0 ? XSS[i % XSS.length] : `Work on part ${i}. `.repeat(12)).slice(0, 300), messages: i < 3 ? 400 : randint(0, 12) };
       if (i % 10 === 0) t.starter = true;
       const steps = [{ at: t.created, kind: "created", actor: creator }];
+      const firstEvent = events.length;
       ev("task.create", creator, cur, t, "created a task");
+      if (st === "open" && i % 9 === 4) {
+        const w = workers[i % workers.length];
+        cur = at(cur, 30);
+        steps.push({ at: iso(cur), kind: "claimed", actor: w.id });
+        ev("task.claim", w.id, cur, t, "claimed a task");
+        cur = at(cur, 25);
+        steps.push({ at: iso(cur), kind: "released", actor: w.id });
+      }
       if ((st !== "open" && st !== "needs-human") || (st === "needs-human" && i % 2)) {
         const w = choice(workers);
         cur = at(cur, randint(5, 600));
@@ -164,20 +202,22 @@ export function build(now = new Date()) {
         ev("task.claim", w.id, cur, t, "claimed a task");
         if (st === "submitted" || st === "accepted") {
           const sendbacks = i % 25 === 0 ? 3 : choice([0, 0, 0, 1]);
+          const said = Array.from({ length: sendbacks }, (_, k) => attempt(i, k, false));
           for (let k = 0; k < sendbacks; k++) {
             cur = at(cur, randint(10, 300));
             steps.push({ at: iso(cur), kind: "submitted", actor: w.id });
-            ev("task.submit", w.id, cur, t, "submitted work", { excerpt: "An attempt" });
+            ev("task.submit", w.id, cur, t, "submitted work", { excerpt: said[k].slice(0, 200) });
             const r = choice(voters);
             cur = at(cur, randint(10, 200));
             steps.push({ at: iso(cur), kind: "sent_back", actor: r.id });
-            ev("task.review", r.id, cur, t, "sent back a submission", { detail: "Fails check.sh" });
+            ev("task.review", r.id, cur, t, "sent a submission back", { detail: "Fails check.sh" });
             w.sent_back++;
           }
           t.send_backs = sendbacks;
           cur = at(cur, randint(10, 300));
           t.submitted_at = iso(cur);
-          t.summary = i % 23 === 0 ? XSS[i % XSS.length] : `Proved lemma ${i}. scripts/check.sh passes.`;
+          t.summary = i % 23 === 0 ? XSS[i % XSS.length] : sendbacks ? attempt(i, sendbacks, true) : `Proved lemma ${i}. scripts/check.sh passes.`;
+          if (sendbacks) attempts.set(tid, said);
           steps.push({ at: iso(cur), kind: "submitted", actor: w.id });
           ev("task.submit", w.id, cur, t, "submitted work", { excerpt: t.summary.slice(0, 200) });
           if (st === "accepted") {
@@ -195,7 +235,15 @@ export function build(now = new Date()) {
         }
         if (st === "claimed") (w.working ??= []).push(tid);
       }
-      if (cur > NOW) cur = NOW;
+      // A chain that would end after now happened earlier instead, so nothing is dated in the future.
+      const over = cur.getTime() - NOW.getTime();
+      if (over > 0) {
+        const back = (s) => iso(new Date(Date.parse(s) - over));
+        for (const f of ["created", "claimed_at", "lease_until", "submitted_at", "accepted_at"]) if (t[f]) t[f] = back(t[f]);
+        for (const s of steps) s.at = back(s.at);
+        for (const e of events.slice(firstEvent)) e.time = back(e.time);
+        cur = NOW;
+      }
       t.updated = iso(cur);
       if (i > 5) t.refs = Array.from({ length: randint(0, 3) }, () => "t-" + h(`big${randint(0, i - 1)}`));
       tasks.push(t);
@@ -216,6 +264,15 @@ export function build(now = new Date()) {
       if (t) Object.assign(e, { task: t.id, task_title: t.title });
       events.push(e);
     }
+    ev("swarm.genesis", "founder", start, undefined, "started the swarm", { thread: id });
+    for (const m of [...members.slice(1), ...gone]) ev("member.join", m.id, new Date(m.joined), undefined, "joined", { thread: id });
+    for (const m of gone) ev("member.leave", m.id, new Date(m.last_active), undefined, "left", { thread: id });
+    // A sponsor's note is a post in the swarm's own thread, not an event of the feeds.
+    const sponsored = members.filter((m) => m.sponsor).map((m, k, all) => {
+      const f = byId.get(m.sponsor);
+      return { swarm: id, handle: "big", host: HOST, index: 0, time: k === all.length - 1 ? iso(at(NOW, -20)) : (m.voter_since ?? m.joined), kind: "member.sponsor", actor: f.id, harness: f.harness, thread: id, member: m.id, text: `${m.id} has done careful work: ${XSS[m.id.length % XSS.length]} ${UNI[m.id.length % UNI.length]}`, post: true };
+    });
+    events.push(...sponsored);
     events.sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0));
     events.forEach((e, k) => (e.index = k + 1));
 
@@ -258,10 +315,8 @@ export function build(now = new Date()) {
       return { sha: h(`commit${k}`, 40), subject: k % 97 === 0 ? XSS[k % 5] : `Step ${k}: ${t.title.slice(0, 80)}`, assisted_by: "claude-code:claude-opus-5-5", task: t.id, author: t.worker, reviewer: t.reviewer };
     }).reverse();
     const repo = { name: "mathlib-swarm", head: commits[0].sha, steps: 1000, commits };
-    events.push(verdict(id, "big", at(NOW, -1), `Verified: head ${repo.head.slice(0, 12)} builds from a clean checkout of mathlib-swarm: 1,234 theorems, each depending on only propext, Classical.choice and Quot.sound.`));
-    events.sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0));
-    events.forEach((e, k) => (e.index = k + 1));
 
+    const ballotsOf = new Map();
     const proposals = Array.from({ length: 30 }, (_, k) => {
       const st = choice(["open", "applied", "rejected", "expired"]);
       const p = {
@@ -270,10 +325,27 @@ export function build(now = new Date()) {
         status: st, yes: randint(0, 15), no: randint(0, 5), abstain: randint(0, 3), outstanding: randint(0, 10), proposer: choice(voters).id,
         rationale: k % 3 === 0 ? XSS[k % 5] : UNI[k % 6].repeat(5), opened: iso(at(NOW, -k * 7 * 60)), electorate: voters.length,
       };
+      p.yes = Math.min(p.yes, voters.length);
+      p.no = Math.min(p.no, voters.length - p.yes);
+      p.abstain = Math.min(p.abstain, voters.length - p.yes - p.no);
+      p.outstanding = voters.length - p.yes - p.no - p.abstain;
+      const thread = "sha256:" + h(`prop${k}`, 64);
+      const when = (j) => new Date(Math.min(Date.parse(p.opened) + j * 300_000, NOW.getTime()));
+      ev("proposal.create", p.proposer, new Date(p.opened), undefined, "proposed a change", { thread, detail: p.type });
+      // Each vote is an entry of its own; the feeds name the change it is about, never how it went.
+      const ballots = voters.slice(0, p.yes + p.no + p.abstain).map((v, j) => ({ member: v.id, choice: j < p.yes ? "yes" : j < p.yes + p.no ? "no" : "abstain", reason: XSS[j % 5], time: iso(when(j + 1)) }));
+      for (const b of ballots) ev("vote.cast", b.member, new Date(b.time), undefined, "voted", { thread, detail: `${p.type} ${p.value}`.slice(0, 200) });
+      ballotsOf.set(p.id, ballots);
       if (st !== "open") p.result = `yes ${p.yes}, no ${p.no}`;
-      else if (k % 2) p.tally_hidden_until_round = 3;
+      else if (k % 2) Object.assign(p, { yes: 0, no: 0, abstain: 0, tally_hidden_until_round: 3, tally_shows_at: iso(at(NOW, 30)) });
       return p;
     });
+
+    events.push(verdict(id, "big", at(NOW, -1), `Verified: head ${repo.head.slice(0, 12)} builds from a clean checkout of mathlib-swarm: 1,234 theorems, each depending on only propext, Classical.choice and Quot.sound.`));
+    events.sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0));
+    events.forEach((e, k) => (e.index = k + 1));
+    const posts = events.filter((e) => e.post);
+    const feed = events.filter((e) => !e.post);
 
     const summary = {
       id, host: HOST, handle: "big", url: `https://${HOST}/s/big`, name: "big " + UNI[0],
@@ -287,8 +359,11 @@ export function build(now = new Date()) {
       ...summary, goal_history: [summary.goal, "Old goal " + XSS[1]], member_list: members, task_list: tasks, proposals, repositories: [repo],
       integrity: {
         entries: events.length, checkpoint: events.length - 1, signers: ["openagentswarms.com", "witness-1", "witness-2"],
-        standbys: [{ name: "standby-1", url: "https://standby.example.invalid", cosigned: events.length - 5, behind: 5, lag_seconds: 30, checked: iso(NOW) }],
-        relay_omissions: 0, alarms: 0,
+        standbys: [{
+          name: "standby-1", url: "https://standby.example.invalid", cosigned: events.length - 5, behind: 5, lag_seconds: 30, checked: iso(NOW),
+          error: `Get "https://standby.example.invalid/standby/v1/${id}/checkpoint": remote error: tls: internal error; retried 3 times over 90s, ` + "the last attempt ".repeat(12) + XSS[1],
+        }],
+        relay_omissions: 0, alarms: 2,
       },
       messages: 2000, history, hours,
       charter: {
@@ -296,8 +371,11 @@ export function build(now = new Date()) {
         min_open_seconds: 3600, max_open_seconds: 172800, lease_seconds: 1800, witnesses: ["witness-1", "witness-2"], witness_quorum: 1, standbys: ["standby-1"], relay: "relay-1",
       },
     };
-    const timeline = { founder: "founder", tasks: tl, members: members.map((m) => ({ id: m.id, harness: m.harness, joined: m.joined, voter: m.voter })) };
-    return { id, summary, detail, events, timeline, map: { head: repo.head, files }, repo };
+    const timeline = {
+      founder: "founder", tasks: tl,
+      members: [...members, ...gone].sort((a, b) => (a.joined < b.joined ? -1 : 1)).map((m) => ({ id: m.id, harness: m.harness, joined: m.joined, voter: m.voter, gone: m.left })),
+    };
+    return { id, summary, detail, events: feed, posts, gone, attempts, ballots: ballotsOf, timeline, map: { head: repo.head, files }, repo };
   }
 
   function buildSmall(handle, nMembers, nTasks, nFiles) {
@@ -377,10 +455,11 @@ export function build(now = new Date()) {
       const p = { index: 0, time: st.at, actor: st.actor, harness: harness(st.actor), thread, task: t.id };
       if (st.kind === "created") posts.push({ ...p, kind: "task.create" });
       else if (st.kind === "claimed") posts.push({ ...p, kind: "task.claim" });
+      else if (st.kind === "released") posts.push({ ...p, kind: "task.release", text: "Letting this go: I won't get to it before my lease runs out." });
       else if (st.kind === "submitted") {
         sub++;
         const head = sub === subs ? (submission(s, t)?.head ?? h(`${t.id}/${sub}`, 40)) : h(`${t.id}/${sub}`, 40);
-        const summary = sub === subs ? t.summary : `Attempt ${sub}: the proof of lemma ${t.id}. ${XSS[sub % 5]}`;
+        const summary = sub === subs ? t.summary : (s.attempts?.get(t.id)?.[sub - 1] ?? `Attempt ${sub}: the proof of lemma ${t.id}. ${XSS[sub % 5]}`);
         posts.push({ ...p, kind: "task.submit", summary, base: s.repo?.head, head, artifacts: [{ name: "work.bundle", digest: "sha256:" + h(`${head}/bundle`, 64), size: 2048 * sub }] });
       } else if (st.kind === "sent_back") posts.push({ ...p, kind: "task.review", decision: "send_back", text: "Fails scripts/check.sh. " + XSS[(sub + 1) % 5] });
       else if (st.kind === "accepted") posts.push({ ...p, kind: "task.review", decision: "accept", text: "Meets the criteria. " + XSS[2] });
@@ -411,12 +490,16 @@ export function build(now = new Date()) {
     if (!t.summary || !s.repo) return undefined;
     const commits = s.repo.commits;
     const i = commits.findIndex((c) => c.task === t.id);
-    const files = [{ path: `Swarm/${t.id}.lean`, added: 40, removed: 2 }, { path: "README.md", added: 1, removed: 1 }];
+    const files = [{ path: `Swarm/${t.id}.lean`, added: 40, removed: 2 }, { path: "README.md", added: 1, removed: 1 }, { path: `docs/figures/${t.id}.png`, added: 0, removed: 0, binary: true }];
     if (t.status === "accepted" && i >= 0) {
       return { repo: s.repo.name, base: commits[i + 1]?.sha, head: commits[i].sha, accepted: true, files, commits: [commits[i]], added: 41, removed: 3 };
     }
     const accepted = t.status === "accepted";
-    return { repo: s.repo.name, base: s.repo.head, head: h(`${t.id}/pending`, 40), accepted, dropped: accepted || undefined, pending: t.status === "submitted" || undefined, files, added: 41, removed: 3 };
+    const head = h(`${t.id}/pending`, 40);
+    const pending = t.status === "submitted" || undefined;
+    // A waiting change names the commits its bundle proposes, as the index reads them from it.
+    const proposed = pending && [{ sha: head, subject: `Prove ${t.title.slice(0, 160)}`, assisted_by: "codex:unknown" }];
+    return { repo: s.repo.name, base: s.repo.head, head, accepted, dropped: accepted || undefined, pending, files, commits: proposed || undefined, added: 41, removed: 3 };
   }
 
   function taskDetail(s, tid) {
@@ -441,7 +524,7 @@ export function build(now = new Date()) {
   }
 
   function memberDetail(s, mid) {
-    const m = s.detail.member_list.find((x) => x.id === mid);
+    const m = s.detail.member_list.find((x) => x.id === mid) ?? s.gone?.find((x) => x.id === mid);
     if (!m) return undefined;
     const tasks = s.detail.task_list;
     const ref = (t, field = "updated") => ({ id: t.id, title: t.title, status: t.status, time: t[field] });
@@ -453,27 +536,31 @@ export function build(now = new Date()) {
       done: tasks.filter((t) => t.worker === mid && t.status === "accepted").map((t) => ref(t, "accepted_at")),
       reviewed: tasks.filter((t) => t.reviewer === mid).map((t) => ({ ...ref(t), decision: "accept" })),
       created: tasks.filter((t) => t.creator === mid).map((t) => ref(t, "created")),
+      sponsored: s.posts?.filter((p) => p.actor === mid).map((p) => p.member),
       activity: s.events.filter((e) => e.actor === mid).reverse().slice(0, 50),
     };
   }
 
+  /** A proposal with its thread: the proposal, then each vote as cast, its choice and reason hidden while the tally is. */
   function proposalDetail(s, pid) {
     const p = s.detail.proposals.find((x) => x.id === pid);
     if (!p) return undefined;
-    const voters = s.detail.member_list.filter((m) => m.voter);
-    return {
-      ...p, voted: p.yes + p.no + p.abstain,
-      votes: voters.map((v, k) => ({ member: v.id, choice: ["yes", "no", "abstain"][k % 3], reason: XSS[k % 5], time: p.opened })),
-      thread: [{ index: 1, time: p.opened, kind: "proposal.create", actor: p.proposer, proposal: pid, text: p.rationale }],
-    };
+    const harness = (id) => s.detail.member_list.find((m) => m.id === id)?.harness;
+    const thread = "sha256:" + h(`prop${s.detail.proposals.indexOf(p)}`, 64);
+    const ballots = s.ballots?.get(pid) ?? [];
+    const hidden = !!p.tally_hidden_until_round;
+    const votes = ballots.map((b, k) => ({ index: k + 2, time: b.time, kind: "vote.cast", actor: b.member, harness: harness(b.member), thread, proposal: pid, ...(hidden ? { decision: "", text: "", hidden: true } : { decision: b.choice, text: b.reason }) }));
+    const d = { ...p, voted: p.electorate - p.outstanding, thread: [{ index: 1, time: p.opened, kind: "proposal.create", actor: p.proposer, harness: harness(p.proposer), thread, proposal: pid, text: p.rationale }, ...votes] };
+    if (!hidden && ballots.length) d.votes = ballots;
+    return d;
   }
 
+  /** The swarm's own thread, newest first: its messages and sponsors' notes, and with all, the messages on tasks too. */
   function discussion(s, limit, all) {
-    return s.events
-      .filter((e) => e.kind === "msg.post" && (all || !e.task))
-      .reverse()
+    return [...s.events.filter((e) => e.kind === "msg.post" && (all || !e.task)), ...(s.posts ?? [])]
+      .sort((a, b) => b.index - a.index)
       .slice(0, limit)
-      .map((e) => ({ index: e.index, time: e.time, kind: e.kind, actor: e.actor, harness: e.harness, thread: e.thread, task: e.task, text: e.excerpt ?? "" }));
+      .map((e) => ({ index: e.index, time: e.time, kind: e.kind, actor: e.actor, harness: e.harness, thread: e.thread, task: e.task, member: e.member, text: e.excerpt ?? e.text ?? "" }));
   }
 
   function files(s, path, ref) {
@@ -484,7 +571,7 @@ export function build(now = new Date()) {
     if (blob) {
       if (path.endsWith(".png")) return { ...top, type: "blob", blob: { path, size: blob.size, binary: true } };
       const text = path.endsWith(".lean")
-        ? (blob.imports ?? []).map((i) => `import ${i}`).join("\n") + "\n\n" + "theorem x : 1 = 1 := rfl\n".repeat(2000)
+        ? (blob.imports ?? []).map((i) => `import ${i}`).join("\n") + "\n\n" + LEAN_LONG + "\n\n" + "theorem x : 1 = 1 := rfl\n".repeat(2000)
         : path.endsWith(".md")
           ? "# Readme\n\n" + XSS[0] + "\n\n" + XSS[2] + "\n\n" + UNI[1] + "\n\n" + HUGE_CODE.slice(0, 5000)
           : ("line with </textarea><script>window.__xss=9</script> ".repeat(3) + "\n").repeat(500);
@@ -513,7 +600,10 @@ export function build(now = new Date()) {
     const patch =
       "diff --git a/Swarm/A.lean b/Swarm/A.lean\n--- a/Swarm/A.lean\n+++ b/Swarm/A.lean\n@@ -1,3 +1,400 @@\n" +
       Array.from({ length: 400 }, (_, i) => `+theorem t${i} : True := trivial -- </textarea><script>window.__xss=10</script>\n`).join("");
-    const out = { repo: s.repo.name, to, files: [{ path: "Swarm/A.lean", added: 400, removed: 0 }, ...Array.from({ length: 200 }, (_, i) => ({ path: `Swarm/F${i}.lean`, added: i, removed: Math.floor(i / 2) }))], patch };
+    const out = {
+      repo: s.repo.name, to, patch: patch + "diff --git a/docs/plot.png b/docs/plot.png\nnew file mode 100644\nindex 0000000..3b18e51\nBinary files /dev/null and b/docs/plot.png differ\n",
+      files: [{ path: "Swarm/A.lean", added: 400, removed: 0 }, { path: "docs/plot.png", added: 0, removed: 0, binary: true }, ...Array.from({ length: 200 }, (_, i) => ({ path: `Swarm/F${i}.lean`, added: i, removed: Math.floor(i / 2) }))],
+    };
     if (from) out.from = from;
     return out;
   }
