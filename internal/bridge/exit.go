@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/earakely-scale/OpenAgentSwarm/internal/beacon"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/discover"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/drand"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/durable"
@@ -108,19 +109,29 @@ func (b *Bridge) pollDrand(ctx context.Context) {
 	if b.drand == nil {
 		b.drand = drand.New(b.cfg.DrandURL)
 	}
-	beacon, err := b.drand.Latest(ctx)
+	latest, err := b.drand.Latest(ctx)
 	if err != nil {
 		return
 	}
 	b.mu.Lock()
-	b.drandRound = max(b.drandRound, beacon.Round)
+	key := ""
+	if b.st.RulesIn() >= 4 {
+		key = b.st.BeaconKey()
+	}
+	b.mu.Unlock()
+	// Under rules 4 the swarm pins its chain's key, so a beacon that isn't the chain's can't make a host look stalled.
+	if key != "" && beacon.VerifyHex(key, latest.Round, latest.Signature) != nil {
+		return
+	}
+	b.mu.Lock()
+	b.drandRound = max(b.drandRound, latest.Round)
 	frozen := b.frozenLocked(b.stallAfter())
 	at := b.st.Round
 	b.mu.Unlock()
 	if frozen && !b.frozenSaid {
 		b.frozenSaid = true
 		b.alarm(fmt.Sprintf("FROZEN CLOCK: the host's last tick is at drand round %d, drand is at %d, and the swarm "+
-			"has a lease, a proposal or an upgrade waiting on the clock", at, beacon.Round))
+			"has a lease, a proposal or an upgrade waiting on the clock", at, latest.Round))
 	} else if !frozen {
 		b.frozenSaid = false
 	}

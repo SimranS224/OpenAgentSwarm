@@ -1084,7 +1084,9 @@ swarm's clock: the bridge holds every entry the host signed, the state waits on 
 open or provisional proposal, a scheduled upgrade), and drand's latest round, which the bridge reads itself once a
 minute, is more than `stall_after` (in 3-second rounds) past the last tick. A host that stops ticking keeps a claim
 from lapsing and a proposal from closing with no message waiting. A membership reads drand only when its host reads
-the public beacon (`drand_chain` in the card), so a test host on a private beacon leaves the check off. Then:
+the public beacon (`drand_chain` in the card), so a test host on a private beacon leaves the check off. Under rules 4
+it takes a round only from a beacon whose signature verifies under the swarm's beacon key, as a tick's must, so
+whoever answers for drand can't make an honest host look stalled. Then:
 
 1. **Notice.** It posts a `host.failure` notice to the relay, signed outside its author chain: `{"kind",
    "statement", "base_note"}`, and for fraud `"proof": {"index", "id", "reason"}`, the entry the rules refuse and
