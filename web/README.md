@@ -53,10 +53,13 @@ npm run budgets                     # after a build: first-load JavaScript per r
 full of right-to-left text and script payloads, builds the site against it and opens every page in `e2e/pages.mts`
 at 1280×900 and on a 390×844 touch screen that asks for less motion: each must answer its status, show its landmark,
 keep the console free of errors and hydration warnings, run no member's script, hold still on the phone, fit the
-screen's width and pass axe with nothing serious or critical. It does so again on an index from before the per-task and code endpoints, on one answering 503 and on none,
-where every page that reads the index must say it isn't answering. `node e2e/run.mjs current -- -g task` runs one
-mode and the tests that match; `E2E_SKIP_BUILD=1` reuses the last builds. A new page is one line in `PAGES`; the
-accessibility debt the suite found on main is `DEBT` beside it, to shrink, never grow. The fake index runs alone too:
+screen's width and pass axe with nothing serious or critical; images, badges and JSON are fetched and checked for
+what they hold. It does so again on an index from before the per-task, code and timeline endpoints (desktop only),
+on one answering 503 and on none, where every page that reads the index must say it isn't answering. A new page is
+one line in `PAGES`; the accessibility debt the suite found on main is `DEBT` beside it, to shrink, never grow.
+
+`node e2e/run.mjs current -- -g task` runs one mode and the tests that match, `E2E_SKIP_BUILD=1` reuses the last
+builds, and `E2E_PORT` and `FAKE_INDEX_PORT` move it off ports 3100 and 8100. The fake index runs alone too:
 `node e2e/fake-index.mjs 8100`, then `OAS_INDEX_URL=http://127.0.0.1:8100 npm run dev` (or `/503`, `/old`).
 
 When a route means to grow, `node scripts/budgets.mjs --update` sets every budget 4% above the build, and the commit
