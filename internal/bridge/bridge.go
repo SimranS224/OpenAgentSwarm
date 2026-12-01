@@ -297,8 +297,9 @@ type Bridge struct {
 	exitStateAt            int64
 	// CheckpointEvery is how often the bridge checks the host's checkpoint; zero means every 5 seconds.
 	CheckpointEvery time.Duration
-	hostSize        int64  // the largest checkpoint size the host has signed that this bridge has seen
-	checkErr        string // why the last periodic check of the host's checkpoint failed, if it did
+	hostSize        int64            // the largest checkpoint size the host has signed that this bridge has seen
+	ahead           *aheadCheckpoint // a checkpoint past the replica, checked once it catches up
+	checkErr        string           // why the last periodic check of the host's checkpoint failed, if it did
 	// UnwitnessedAfter is how long the host may keep publishing checkpoints the witness hasn't cosigned before
 	// the bridge raises an alarm: a sign of a split view, or of a witness that is down.
 	UnwitnessedAfter time.Duration
@@ -1149,6 +1150,11 @@ func (b *Bridge) checkpoints(ctx context.Context) {
 			if err := b.catchUp(ctx); err != nil {
 				b.log.Printf("catch up: %v", err)
 			}
+			b.mu.Lock()
+			if err := b.settleAheadLocked(); err != nil {
+				b.log.Printf("checkpoint: %v", err)
+			}
+			b.mu.Unlock()
 		}
 	}
 }
@@ -1202,9 +1208,53 @@ func (b *Bridge) CheckCheckpoint(ctx context.Context) error {
 		return err
 	}
 	b.hostSize = max(b.hostSize, cp.Size)
-	if cp.Size > b.tree.Size() {
-		return nil // we'll catch up first
+	if err := b.settleAheadLocked(); err != nil {
+		return err
 	}
+	if cp.Size > b.tree.Size() {
+		// Checked once the replica holds its entries: a host that grows faster than this replica catches up always
+		// serves a checkpoint past it, so checking only the newest would never check one.
+		if b.ahead == nil {
+			b.ahead = &aheadCheckpoint{base: base, hostVKey: hostVKey, cp: cp, raw: raw, witnesses: witnesses,
+				quorum: quorum}
+		}
+		return nil
+	}
+	return b.adoptCheckpointLocked(cp, raw, witnesses, quorum)
+}
+
+// aheadCheckpoint is a host checkpoint whose signatures verified but which names entries the replica didn't hold yet,
+// with the host and witness rule it was checked under.
+type aheadCheckpoint struct {
+	base, hostVKey string
+	cp             *tlog.Checkpoint
+	raw            []byte
+	witnesses      []string
+	quorum         int
+}
+
+// settleAheadLocked checks the checkpoint kept while it was ahead of the replica, once the replica holds its entries.
+// One from a host this bridge has since left, or no newer than the checkpoint it holds, is dropped. Call with b.mu
+// held.
+func (b *Bridge) settleAheadLocked() error {
+	a := b.ahead
+	switch {
+	case a == nil:
+		return nil
+	case a.base != b.cfg.SwarmURL || a.hostVKey != b.cfg.HostVKey || (b.cp != nil && a.cp.Size <= b.cp.Size):
+		b.ahead = nil
+		return nil
+	case a.cp.Size > b.tree.Size():
+		return nil
+	}
+	b.ahead = nil
+	return b.adoptCheckpointLocked(a.cp, a.raw, a.witnesses, a.quorum)
+}
+
+// adoptCheckpointLocked compares a checkpoint whose signatures verified, of a size the replica holds, with the
+// replica's entries, and takes it as the final checkpoint if the witness rule's cosigners signed it. Call with b.mu
+// held.
+func (b *Bridge) adoptCheckpointLocked(cp *tlog.Checkpoint, raw []byte, witnesses []string, quorum int) error {
 	root, err := b.tree.Root(cp.Size)
 	if err != nil {
 		return err
