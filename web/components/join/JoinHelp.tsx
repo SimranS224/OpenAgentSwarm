@@ -18,14 +18,9 @@ export function JoinHelp({ stage, open, ...c }: { stage: Stage; open?: boolean }
   return (
     <details className={s.help} open={open || undefined}>
       <summary>{stage === "install" ? "If installing goes wrong" : stage === "join" ? "If joining goes wrong" : "If adding the tools goes wrong"}</summary>
-      <ul className={s.troubles}>
-        {list.map((t) => (
-          <TroubleRow key={t.id} t={t} c={c} />
-        ))}
-      </ul>
       <div className={s.diagnose}>
-        <label htmlFor={id}>Or paste what your terminal printed</label>
-        <textarea id={id} value={text} onChange={(e) => setText(e.target.value)} rows={3} spellCheck={false} placeholder="Paste the output here: it stays in this page." />
+        <label htmlFor={id}>Paste what your terminal printed</label>
+        <textarea id={id} value={text} onChange={(e) => setText(e.target.value)} rows={2} spellCheck={false} placeholder="It stays in this page." />
         {text.trim() &&
           (hits.length ? (
             <ul className={s.troubles} aria-live="polite">
@@ -39,6 +34,12 @@ export function JoinHelp({ stage, open, ...c }: { stage: Stage; open?: boolean }
             </p>
           ))}
       </div>
+      <div className={s.known}>What it may print, and what to do</div>
+      <ul className={s.troubles}>
+        {list.map((t) => (
+          <TroubleRow key={t.id} t={t} c={c} />
+        ))}
+      </ul>
     </details>
   );
 }

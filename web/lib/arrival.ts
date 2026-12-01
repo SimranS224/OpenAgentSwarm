@@ -9,8 +9,8 @@ const swarmPath = (id: string) => `/v1/swarms/${encodeURIComponent(id)}`;
 const step = (task: string, title?: string, time?: string): Step => ({ task, title: clip(title || task, 140), time });
 const fromRef = (r?: TaskRef) => (r ? step(r.id, r.title, r.time) : undefined);
 
-/** How fresh a waiting page's reads are: the member it waits for may join any second. */
-const FRESH = 2;
+/** A waiting page's reads aren't cached: the member it waits for may join any second, and each read is small. */
+const FRESH = 0;
 
 /**
  * Whether a swarm has a member of this name and, if so, how far it has come. `live` says the page's stream is up, so

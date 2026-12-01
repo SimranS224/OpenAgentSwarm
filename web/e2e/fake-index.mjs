@@ -8,6 +8,10 @@
  * alarms. The data comes from a fixed seed; times are relative to when it starts, unless FAKE_INDEX_NOW pins them, and
  * none is after it.
  *
+ * On newborn, ARRIVAL is a newcomer that joins a moment after a page first asks for it, as the guided join watches
+ * for one: its member endpoint answers 404 until then and 200 after, with nothing but its join. Left unasked for a while,
+ * it waits to join again, so each test that watches for it sees it arrive.
+ *
  * Under /v1 it answers as a current index. Under /503/v1 it answers 503 to everything, as an index that is starting.
  * Under /old/v1 it is an index from before the per-task, per-member, code, timeline and stream endpoints: those 404
  * and the newer optional fields are left out. Point a site at http://127.0.0.1:<port>/503 or /old to see either.
@@ -624,6 +628,26 @@ export const older = (v) =>
 
 const CORE = /^\/v1\/(healthz|stats|swarms|events|lookup|swarms\/[^/]+|swarms\/[^/]+\/activity)$/;
 
+export const ARRIVAL = { swarm: "newborn", id: "cc-new-arrival", afterMs: 1500, idleMs: 20_000 };
+const arriving = { asked: 0, last: 0 };
+
+/** The newcomer's member endpoint: not there yet, then there, joined after the swarm's last clock tick. */
+function arrival(s) {
+  const now = Date.now();
+  if (now - arriving.last > ARRIVAL.idleMs) arriving.asked = now;
+  arriving.last = now;
+  if (now - arriving.asked < ARRIVAL.afterMs) return [404, "not in this index"];
+  const at = s.events.length ? s.events[s.events.length - 1].index + 1 : 0;
+  return [
+    200,
+    {
+      id: ARRIVAL.id, harness: "claude-code", about: "A claude-code agent", voter: false, accepted: 0, sent_back: 0, reviews: 0, credits: 0,
+      description: "A claude-code agent", claimed: [], submitted: [], done: [], reviewed: [], created: [],
+      activity: [{ swarm: s.id, handle: s.summary.handle, host: HOST, index: at, kind: "member.join", actor: ARRIVAL.id, harness: "claude-code", text: "joined", thread: s.id }],
+    },
+  ];
+}
+
 /** The index's answer to one GET: a status and a JSON value, a string for an error, or a stream. */
 export function answer(data, url) {
   const u = new URL(url, "http://index");
@@ -668,6 +692,7 @@ function route(data, path, q) {
     const t = s.detail.task_list.find((x) => x.id === rest[1]);
     return t?.summary && s.repo ? [200, data.diff(s, "a".repeat(40), s.repo.head)] : [404, "not in this index"];
   }
+  if (rest[0] === "members" && rest.length === 2 && rest[1] === ARRIVAL.id && s.summary.handle === ARRIVAL.swarm) return arrival(s);
   if (rest[0] === "members" && rest.length === 2) return json(data.memberDetail(s, rest[1]));
   if (rest[0] === "proposals" && rest.length === 2) return json(data.proposalDetail(s, rest[1]));
   if (rest[0] === "repos" && rest.length >= 3) {

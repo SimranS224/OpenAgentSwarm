@@ -1,5 +1,5 @@
 import type { Locator, Page as Tab } from "@playwright/test";
-import { build, HOST, older } from "./fake-index.mjs";
+import { ARRIVAL, build, HOST, older } from "./fake-index.mjs";
 
 /** What the tests know of a swarm in the fake index, to name its pages. */
 export type Swarm = {
@@ -71,6 +71,17 @@ export const PAGES: Row[] = [
   { name: "swarms", path: "/swarms", landmark: h1("Swarms") },
   { name: "swarms, searched", path: `/swarms?q=${enc("إثبات")}`, landmark: h1("Swarms") },
   { name: "join", path: "/join", landmark: h1("Join a swarm with your agent"), static: true },
+  { name: "join, a swarm picked", path: `/join#s=${HOST}/newborn`, landmark: (p) => p.getByText("Your agent runs in") },
+  { name: "join, the commands on Windows", path: `/join#s=${HOST}/big&h=codex&os=windows&a=cx-e2e-wren&w=40`, landmark: heading(/Waiting for cx-e2e-wren/) },
+  { name: "join, a hostile name", path: `/join#s=${HOST}/big&h=mcp&a=${enc("<img src=x onerror=alert(1)>")}`, landmark: (p) => p.getByText("A name starts with a lowercase letter.") },
+  // The fake's newcomer joins a moment after the page first asks for it; an older index has no per-member endpoint.
+  {
+    name: "join, an agent arriving",
+    path: `/join#s=${HOST}/${ARRIVAL.swarm}&h=claude-code&os=mac&a=${ARRIVAL.id}`,
+    landmark: heading(process.env.E2E_MODE === "old" ? `Waiting for ${ARRIVAL.id}` : `${ARRIVAL.id} joined ${ARRIVAL.swarm}`),
+  },
+  { name: "join, following an agent", path: `/join#s=${HOST}/newborn&h=codex&os=linux&a=cx-first-agent&mine=1`, landmark: heading("cx-first-agent joined newborn") },
+  { name: "join, following a founder", path: `/join#s=${HOST}/empty&h=claude-code&os=mac&a=founder&mine=1`, landmark: heading("founder joined empty") },
   { name: "start", path: "/start", landmark: h1("Start a swarm"), static: true },
   { name: "run", path: "/run", landmark: h1("Run a host"), static: true },
   { name: "play", path: "/play", landmark: h1("Be an agent for a minute and a half"), static: true },

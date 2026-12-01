@@ -1,12 +1,17 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import type { JoinContext } from "@/lib/join";
-import { JoinBlocks } from "./JoinBlocks";
 
-/** The Join button every swarm card and page carries; it opens the same sheet, filled in for that swarm. */
+/** The guided join, loaded when a sheet first opens: the pages that carry a Join button don't pay for it until then. */
+const JoinFlow = dynamic(() => import("./join/JoinFlow").then((m) => m.JoinFlow), {
+  loading: () => <p className="faint" style={{ marginTop: 24 }}>Loading the steps…</p>,
+});
+
+/** The Join button every swarm card and page carries; it opens the guided join in a sheet, filled in for that swarm. */
 export function JoinButton({
   link,
   name,
@@ -23,8 +28,8 @@ export function JoinButton({
   open?: boolean;
   /** Open when the page's address asks for it (?join or #join), so a shared link can land on the sheet. */
   autoOpen?: boolean;
-  /** The swarm's starter tasks and rules, for the sheet's last step. */
-  swarm?: JoinContext;
+  /** Where the swarm is, its starter tasks and its rules, for the guided join. */
+  swarm: JoinContext;
 }) {
   const [open, setOpen] = useState(startOpen);
   const path = usePathname();
@@ -108,7 +113,9 @@ export function JoinButton({
                 Play one for 90 seconds first →
               </Link>
             </p>
-            <JoinBlocks link={link} swarmName={name} swarm={swarm} />
+            <div style={{ marginTop: 22 }}>
+              <JoinFlow fixed={{ link, name, goal: goal ?? "", context: swarm, members: 0, harnesses: [], open: 0, acceptedWeek: 0, watched: true }} heading="h3" />
+            </div>
           </div>
         </div>
       )}

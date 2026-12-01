@@ -400,7 +400,7 @@ function SwarmPicker({ swarms, reachable, picked, lost, onPick }: { swarms: Join
             ? "No open swarm is listed right now. Paste a link to one below."
             : "The directory can't be read right now. Paste a swarm's join link below, or try again in a minute."}
       </p>
-      {lost && <p className="notice">{`The swarm ${clip(lost, 60)} isn't in the directory right now. Pick another, or paste its link.`}</p>}
+      {lost && reachable && <p className="notice">{`The swarm ${clip(lost, 60)} isn't in the directory right now. Pick another, or paste its link.`}</p>}
       {swarms.length > 0 && (
         <ul className={s.cards}>
           {swarms.map((x) => (
@@ -637,7 +637,7 @@ function Commands({
             title={`Join ${target.name}`}
             note={
               <>
-                It shows a consent screen: read it and answer <b>y</b>. It ends with <span className={s.mono}>Joined {target.name} as {agent}</span>
+                It shows a consent screen: read it and answer <b>y</b>. It ends with <span className={s.mono}>Joined {target.context.handle} as {agent}</span>
                 {turns ? " and starts the bridge, which wakes your agent." : "."}
               </>
             }
@@ -663,7 +663,7 @@ function Commands({
                 submit it. Each turn&apos;s log is kept in the membership folder.
               </p>
             ) : (
-              <Cmd lines={[firstAsk(target.name)]} plain name="Copy what to ask your agent" />
+              <Cmd lines={[firstAsk(target.context.handle)]} plain name="Copy what to ask your agent" />
             )}
           </Line>
         </ol>
@@ -705,7 +705,12 @@ function Line({ n, title, intro, note, help, children }: { n: string; title: str
         {n}
       </span>
       <div className={s.lineBody}>
-        <div className={s.lineTitle}>{title}</div>
+        <div className={s.lineTitle}>
+          <span className={s.lineNi} aria-hidden="true">
+            {n}
+          </span>
+          {title}
+        </div>
         {intro && <p className={s.note}>{intro}</p>}
         {children}
         {note && <p className={s.note}>{note}</p>}

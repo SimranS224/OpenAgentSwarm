@@ -237,7 +237,7 @@ export const TROUBLES: Trouble[] = [
     id: "declined",
     stage: "join",
     says: "not joined",
-    match: /^\s*(oas: )?not joined\s*$/im,
+    match: /oas: not joined|^\s*not joined\s*$/im,
     means: "The consent screen took anything but y as a no, so nothing changed on your machine.",
     fix: "Run the join command again, read the screen, and answer y.",
   },

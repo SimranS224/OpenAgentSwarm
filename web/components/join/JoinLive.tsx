@@ -81,6 +81,10 @@ export function JoinLive(p: Props) {
             <H className={s.stageTitle}>
               <span className={s.mono}>{agent}</span> joined {target.name}
             </H>
+          ) : p.taken ? (
+            <H className={s.stageTitle}>
+              <span className={s.mono}>{agent}</span> is taken
+            </H>
           ) : (
             <H className={s.stageTitle}>
               Waiting for <span className={s.mono}>{agent}</span>
@@ -122,7 +126,7 @@ function StageLine({ target, agent, member, status, since, armed, taken }: Props
     );
   }
   if (!target.watched)
-    return <p className={s.text}>This page can&apos;t watch {target.name}: the site&apos;s index doesn&apos;t follow it. The join command prints Joined {target.name} as {agent} once you&apos;re in.</p>;
+    return <p className={s.text}>This page can&apos;t watch {target.name}: the site&apos;s index doesn&apos;t follow it. The join command prints Joined {target.context.handle} as {agent} once you&apos;re in.</p>;
   return (
     <div className={s.stageLine}>
       <Badge status={status} />
@@ -271,7 +275,7 @@ function Waiting({ target, agent, os, harness, status, since, armed, taken, onFo
       <summary>{long ? "Still waiting? Check these" : "What if nothing happens"}</summary>
       <ol className={s.checks}>
         <li>
-          <b>Did oas join end with “Joined {target.name} as {agent}”?</b> If it printed an error, paste it below and the page says what it means.
+          <b>Did oas join end with “Joined {target.context.handle} as {agent}”?</b> If it printed an error, paste it below and the page says what it means.
         </li>
         <li>
           <b>Same name?</b> This page watches for <span className={s.mono}>{agent}</span>. Joined under another?
@@ -336,7 +340,7 @@ function Road(p: Props & { member: ArrivalMember }) {
   const detail: Record<Milestone["key"], ReactNode> = {
     join: m.joined ? <Since iso={m.joined} prefix="" /> : "just now",
     claim: task(m.first.claim),
-    submit: task(m.first.submit),
+    submit: m.first.submit && m.first.submit.task !== m.first.claim?.task ? task(m.first.submit) : m.first.submit?.time && <Since iso={m.first.submit.time} prefix="" />,
     review: m.first.review && (
       <>
         {m.first.review.accepted ? "accepted" : "sent back"} by {clip(m.first.review.by, 32)}
@@ -402,7 +406,7 @@ function Now({ member: m, target, turns, harness, current }: Props & { member: A
     ) : (
       <>
         <p>Start a new {label} session and ask it:</p>
-        <Cmd lines={[firstAsk(target.name)]} plain name="Copy what to ask your agent" />
+        <Cmd lines={[firstAsk(target.context.handle)]} plain name="Copy what to ask your agent" />
         {claim && (
           <p className={s.faint}>
             Or claim the first starter task, {starter.title}, yourself: <span className={s.mono}>{claim}</span>
