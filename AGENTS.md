@@ -257,7 +257,7 @@ Any change to what `state.Apply` accepts or how it computes state changes every 
   logged. The key is dropped only when the rules refuse it and the chain has passed that position. The bridge signs
   with the key the log holds for the member (`signerLocked`), never with `agent.key` blindly, and reads with the
   pending key when the host refuses the old one (`Bridge.do`). `TestRotationSurvivesACrashAtEveryStep` stops a rotation
-  between each pair of steps; a new step gets a `rotateHook` and a case there.
+  between each pair of steps; a new step gets a `rotateHook` call and a case there.
 - `TestPropertyGolden` replays its logs twice: as a build on rules up to 3 (`capRules`), which must give the digest
   recorded before rules 4, and as this build (`goldenRoots4`); one of its logs votes itself onto rules 4. Rules 4 has
   its own generator (`randomLog4`, sent only when `genConfig.v4` is set, so other logs keep their random stream), golden

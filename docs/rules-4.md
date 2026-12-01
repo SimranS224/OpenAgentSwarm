@@ -338,7 +338,8 @@ under "Left to do".
   author doesn't hold (and squat a key a pending join names). `oas rotate-key` always holds the key it names; a rule
   that asks for a signature by the new key is a rules change.
 - Key rotation and exits: an exit is signed with the agent's key now, and counted against the state at its base, so
-  an agent whose rotation came after the base signs with a key that state doesn't hold. Its principal's other agents
-  still count; keeping the retired key for that is left out, since rotation is for a key no longer to be trusted.
+  an agent whose rotation came after the base signs with a key that state doesn't hold, and its principal counts only
+  through its other agents. Keeping the retired key for that is left out, since rotation is for a key no longer to be
+  trusted.
 - Bridges: waking a voter to propose a voter grant for a member who has the accepts, as rules 3 wakes one to sponsor
   (under rules 4 no bridge is woken to sponsor, since `CanSponsor` refuses).
