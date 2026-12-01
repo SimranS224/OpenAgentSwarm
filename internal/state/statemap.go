@@ -106,6 +106,7 @@ func (s *State) snapTick(index int64, id string, round uint64, root string) {
 		return
 	}
 	s.tickMap = &tickMap{ref: TickRef{Index: index, ID: id, Round: round}, root: root, snap: s.cache.smap.tree.Snapshot()}
+	s.keepTick(s.tickMap)
 }
 
 // mapped says the root is the state map's: under rules 4, on a replica that applies them (a test replaying as an

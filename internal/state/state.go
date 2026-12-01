@@ -694,6 +694,7 @@ type State struct {
 	cache     *rootCache        // encodings Root keeps until Apply changes them (root.go)
 	supports  int               // the newest rules this replica applies, if a test set one (SupportRules)
 	tickMap   *tickMap          // the state map the latest rules-4 tick committed to (statemap.go)
+	tickMaps  []*tickMap        // the latest KeptTicks of them, oldest first (snapshot.go)
 }
 
 // AcceptRecord records an accepted task for the weekly activity leaf.
