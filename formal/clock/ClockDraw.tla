@@ -27,7 +27,9 @@ CONSTANTS
     PreFixMeasure,  \* the bridge measures only a tick that is the host's newest entry when it applies it
     PreFixSlack,    \* TICKS LAG only for a lag past the delay plus lagSlack
     PreFixFresh,    \* the host logs a member's entry against however stale a round
-    PreFixPassed    \* a proposal waiting for finality doesn't need ticks
+    PreFixPassed,   \* a proposal waiting for finality doesn't need ticks
+    SeenRound,      \* a task.submit carries seen_round, and its draws count from the later of it and the tick's round
+    LieLow          \* the author may name any round it has read as seen_round, not only drand's latest
 
 ASSUME Worker \in Members /\ Delay >= 1 /\ Window >= 1 /\ Draws >= 1 /\ LazyMin <= LazyMax /\ ObjMin <= ObjMax
 
@@ -49,12 +51,13 @@ VARIABLES
     bHost,       \* the largest checkpoint size the bridge saw (hostSize)
     lagAlarm,    \* TICKS LAG
     frozenAlarm, \* FROZEN CLOCK
-    lagSeen      \* the largest lag a measured tick that fixed draws showed without raising TICKS LAG
+    lagSeen      \* of the measured ticks that fixed draws and raised no TICKS LAG, the most drand at receipt passed the
+                 \* first draw round they fixed less the delay (without SeenRound, the tick's lag behind drand)
 
 vars == <<drand, round, len, sinceTick, task, left, prop, sched, bSize, bHost, lagAlarm, frozenAlarm, lagSeen>>
 
-NoTask == [st |-> "idle", sent |-> 0, subR |-> 0, subD |-> 0, cands |-> {}, first |-> 0, schedD |-> 0, schedI |-> 0,
-           made |-> 0, drawn |-> {}, reviewer |-> Worker, revR |-> 0]
+NoTask == [st |-> "idle", sent |-> 0, seen |-> 0, subR |-> 0, subD |-> 0, cands |-> {}, first |-> 0, schedD |-> 0,
+           schedI |-> 0, made |-> 0, drawn |-> {}, reviewer |-> Worker, revR |-> 0]
 NoProp == [st |-> "none", rule |-> "lazy", min |-> 0, max |-> 0, obj |-> FALSE, openD |-> 0, passD |-> 0,
            finalD |-> 0, finalR |-> 0]
 
@@ -115,11 +118,13 @@ Closes(p, r, d) ==
 (* The bridge: replayLocked's lag checks and checkLagLocked, both at the drand round of the entry's receipt. *)
 
 Measured(s, hs) == IF PreFixMeasure THEN s.i >= hs ELSE TRUE
-Lags(s) == IF PreFixSlack THEN drand > s.r + Delay + Slack ELSE drand >= s.r + Delay
+\* Since the fix, a tick lags once drand at receipt has reached the earliest first draw round it fixed, s.f: the tick's
+\* round plus the delay, or with SeenRound the later of it and the submission's seen_round plus the delay.
+Lags(s) == IF PreFixSlack THEN drand > s.r + Delay + Slack ELSE drand >= s.f
 NewChecks(sch, hs) == {s \in sch : s.i > bSize /\ Measured(s, hs)}
 AlarmAfter(sch, hs) == lagAlarm \/ \E s \in NewChecks(sch, hs) : Lags(s)
 SeenAfter(sch, hs) ==
-    LET quiet == {drand - s.r : s \in {u \in NewChecks(sch, hs) : ~Lags(u)}}
+    LET quiet == {drand + Delay - s.f : s \in {u \in NewChecks(sch, hs) : ~Lags(u)}}
     IN IF quiet = {} THEN lagSeen ELSE Max(lagSeen, MaxOf(quiet))
 
 \* The bridge catches up to entry n with its hostSize at hs.
@@ -145,11 +150,15 @@ MemberEntry(p1) ==
     /\ Out(Next1, sched)
     /\ UNCHANGED <<drand, round, sched, bHost, frozenAlarm>>
 
+\* The round t's draws count from when a tick at r fixes them (scheduleDraws).
+From(t, r) == IF SeenRound THEN Max(r, task[t].seen) ELSE r
+
 DoTick(r) ==
     LET made == {t \in PendingSet : PendingRound(t) = r}
         new == IF PreFixSchedule \/ made = {} THEN {t \in Tasks : Unsched(t)} ELSE {}
         i == Next1
-        sch == IF new = {} THEN sched ELSE sched \cup {[i |-> i, r |-> r]}
+        sch == IF new = {} THEN sched
+               ELSE sched \cup {[i |-> i, r |-> r, f |-> Min({From(t, r) + Delay : t \in new})]}
     IN /\ len < MaxLog /\ TickOK(r)
        /\ \E who \in [made -> Members \cup {"none"}] :
             /\ \A t \in made : IF task[t].cands \ task[t].drawn = {} THEN who[t] = "none"
@@ -157,7 +166,8 @@ DoTick(r) ==
             /\ task' = [t \in Tasks |->
                  IF t \in made THEN [task[t] EXCEPT !.made = @ + 1,
                                                     !.drawn = IF who[t] = "none" THEN @ ELSE @ \cup {who[t]}]
-                 ELSE IF t \in new THEN [task[t] EXCEPT !.first = r + Delay, !.schedD = drand, !.schedI = i]
+                 ELSE IF t \in new THEN [task[t] EXCEPT !.first = From(t, r) + Delay, !.schedD = drand,
+                                                         !.schedI = i]
                  ELSE task[t]]
        /\ round' = r /\ len' = i /\ sinceTick' = FALSE /\ sched' = sch
        /\ prop' \in Closes(prop, r, drand)
@@ -202,9 +212,11 @@ Filler ==
 -----------------------------------------------------------------------------
 (* Members. *)
 
+\* The author signs with drand at sent, naming as seen_round drand's latest, or with LieLow any round it read before.
 Send(t) ==
     /\ task[t].st = "idle" /\ drand <= SendBy
-    /\ task' = [task EXCEPT ![t].st = "sent", ![t].sent = drand]
+    /\ \E s \in IF LieLow THEN 1..drand ELSE {drand} :
+          task' = [task EXCEPT ![t].st = "sent", ![t].sent = drand, ![t].seen = s]
     /\ UNCHANGED <<drand, round, len, sinceTick, left, prop, sched, bSize, bHost, lagAlarm, frozenAlarm, lagSeen>>
 
 LogSubmit(t) ==
@@ -341,6 +353,12 @@ LagDetected ==
 \* the draw's round only among rounds not yet published; with PreFixSlack, by up to the delay plus lagSlack.
 ChoiceBlind == lagSeen < Delay
 ChoiceSlack == lagSeen <= Delay + Slack
+
+\* A host that knew a draw's randomness when it fixed it had held the honest author's submission, or the tick that
+\* fixed it, the delay after the author signed: with the delay at least the relay's grace, an omission or a TICKS LAG.
+\* Without SeenRound a host whose round lags drand by the delay knows it at once.
+HostWaited ==
+    \A t \in Tasks : task[t].first # 0 /\ task[t].first <= task[t].schedD => task[t].schedD >= task[t].seen + Delay
 
 Safety == TypeOK /\ DrawAfterSubmission /\ OnlyDrawnBeforeOpen /\ NoTickPassesDraw /\ LazyFinal
 

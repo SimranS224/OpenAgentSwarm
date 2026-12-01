@@ -1522,11 +1522,25 @@ func (s *State) submit(index int64, m proto.Message, mem *Member, act proto.Acti
 	} else if sub.Git != nil {
 		return t.ID, errors.New("only a repository task takes a git change")
 	}
+	// Rules 4: the drand round the author last read, which bounds the draw's rounds from the author's side. Older
+	// rules don't read it, so there a submission naming it is taken or refused as before rules 4.
+	var seen struct {
+		Round uint64 `json:"seen_round"`
+		Sig   string `json:"seen_signature"`
+	}
+	if s.RulesIn() >= 4 {
+		if err := act.Decode(&seen); err != nil {
+			return t.ID, fmt.Errorf("seen_round: %w", err)
+		}
+		if err := s.checkSeenRound(seen.Round, seen.Sig); err != nil {
+			return t.ID, err
+		}
+	}
 	s.touchTask(t)
 	t.Status, t.Rebase = "submitted", false
 	t.Submission = &Submitted{By: mem.ID, Entry: index, Summary: summary, Artifacts: sub.Artifacts, Git: sub.Git}
 	if s.RulesIn() >= 4 {
-		s.startDraw(t)
+		s.startDraw(t, seen.Round)
 	}
 	return t.ID, nil
 }

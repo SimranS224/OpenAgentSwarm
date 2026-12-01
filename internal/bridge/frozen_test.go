@@ -97,12 +97,13 @@ func TestTicksLag(t *testing.T) {
 	b := &Bridge{st: st, cfg: Config{Agent: "alice"}}
 	delay, _, _ := st.ReviewPolicy()
 	now := time.Now()
-	b.lagChecks = []lagCheck{{index: 7, round: 1000, at: now.Add(-30 * time.Second), tasks: []string{"t-1"}}}
+	b.lagChecks = []lagCheck{{index: 7, round: 1000, at: now.Add(-30 * time.Second), tasks: []string{"t-1"},
+		first: []uint64{1000 + delay}}}
 	b.checkLagLocked(1000+10+delay-1, now) // 10 rounds of that is the 30 s since: drand was at 1000+delay-1
 	if len(b.alarms) != 0 || len(b.lagChecks) != 0 {
 		t.Fatalf("a tick within the delay: alarms %v, checks %d", b.alarms, len(b.lagChecks))
 	}
-	b.lagChecks = []lagCheck{{index: 9, round: 1000, at: now, tasks: []string{"t-2"}}}
+	b.lagChecks = []lagCheck{{index: 9, round: 1000, at: now, tasks: []string{"t-2"}, first: []uint64{1000 + delay}}}
 	b.checkLagLocked(1000+delay, now)
 	if len(b.alarms) != 1 || !strings.Contains(b.alarms[0], "TICKS LAG: the tick at entry 9 fixed the review draws of t-2") {
 		t.Fatalf("a lagging tick: %v", b.alarms)

@@ -107,7 +107,8 @@ func TestLagChecksNeedTheChainsBeacon(t *testing.T) {
 		PublicKey: beacon.NewSigner([]byte("bridge tests")).PublicKeyHex(), Period: 3, Scheme: beacon.Scheme}
 	b := &Bridge{st: st, cfg: Config{Agent: "alice", DrandURL: srv.URL}}
 	for i := int64(0); i < 3; i++ {
-		b.lagChecks = append(b.lagChecks, lagCheck{index: i, round: 1000, at: time.Now(), tasks: []string{"t-1"}})
+		b.lagChecks = append(b.lagChecks, lagCheck{index: i, round: 1000, at: time.Now(), tasks: []string{"t-1"},
+			first: []uint64{1020}})
 		b.drand = nil
 		b.pollDrand(context.Background())
 	}

@@ -30,6 +30,7 @@ type rotateRig struct {
 	t          *testing.T
 	dir        string
 	url, swarm string
+	drandURL   string // a drand serving loadBeacon's rounds, ten a second from round 1000
 	blind      atomic.Bool
 	refused    atomic.Int32 // reads the host refused for their OAS-Auth
 }
@@ -53,6 +54,7 @@ func newRotateRig(t *testing.T, password bool) *rotateRig {
 		fmt.Fprintf(w, `{"round":%d,"randomness":"00","signature":"%x"}`, round, loadBeacon.Sign(round))
 	}))
 	t.Cleanup(drand.Close)
+	r.drandURL = drand.URL
 	var h *host.Host
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if r.blind.Load() && req.Method == http.MethodGet && (strings.HasSuffix(req.URL.Path, "/entries") ||

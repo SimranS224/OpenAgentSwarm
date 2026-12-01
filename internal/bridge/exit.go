@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -112,30 +113,103 @@ func (b *Bridge) frozenLocked(stall time.Duration) bool {
 	return b.drandRound > last+uint64(stall/(proto.DrandPeriod*time.Second))
 }
 
-// lagCheck is a tick, received as the newest entry, that fixed review draws' rounds (rules 4): its round should be
-// drand's latest when the host logged it.
+// lagCheck is a tick, received as the newest entry, that fixed review draws' rounds (rules 4): the first draw round
+// of each submission it scheduled should still be to come when the host logged it.
 type lagCheck struct {
 	index int64
 	round uint64
 	at    time.Time
 	tasks []string
+	first []uint64 // each task's first draw round
 }
 
-// checkLagLocked raises TICKS LAG for each pending check whose tick trailed drand by the review delay or more: the host
-// knew the randomness of the first draw round it fixed, so it could have chosen whom it draws. drand is measured at
-// the tick's receipt, which only overstates the lag, so an honest host's tick at drand's latest round stays within the
-// delay unless it takes a delay's time to arrive. latest was drand's round at now. Call with b.mu held.
+// checkLagLocked raises TICKS LAG for each pending check that fixed a first draw round drand had already reached: the
+// host knew that round's randomness, so it could have chosen whom it draws. A submission's draws count from the later
+// of the tick's round and the round its author read (seen_round), so a tick that lags drand gains nothing against an
+// author who names a fresh round, and is flagged only when the host held the submission, or the tick, until drand
+// reached its first draw. drand is measured at the tick's receipt, which only overstates it. latest was drand's
+// round at now. Call with b.mu held.
 func (b *Bridge) checkLagLocked(latest uint64, now time.Time) {
-	delay, _, _ := b.st.ReviewPolicy()
 	for _, c := range b.lagChecks {
 		then := latest - min(latest, uint64(now.Sub(c.at)/(proto.DrandPeriod*time.Second)))
-		if then >= c.round+delay {
-			b.alarm(fmt.Sprintf("TICKS LAG: the tick at entry %d fixed the review draws of %s from round %d, while "+
-				"drand was at round %d or later: the host could already see the draws' randomness", c.index,
-				strings.Join(c.tasks, ", "), c.round, then))
+		var seen []string
+		for i, t := range c.tasks {
+			if then >= c.first[i] {
+				seen = append(seen, fmt.Sprintf("%s (first drawn at round %d)", t, c.first[i]))
+			}
+		}
+		if len(seen) > 0 {
+			b.alarm(fmt.Sprintf("TICKS LAG: the tick at entry %d fixed the review draws of %s at round %d, while "+
+				"drand was at round %d or later: the host could already see the first draw's randomness", c.index,
+				strings.Join(seen, ", "), c.round, then))
 		}
 	}
 	b.lagChecks = nil
+}
+
+// drandReading is a drand round and its signature, verified under key, the swarm's beacon key when read.
+type drandReading struct {
+	round uint64
+	sig   string
+	key   string
+}
+
+// drandClientLocked is this bridge's drand client, or nil for a membership that names no drand. Call with b.mu held.
+func (b *Bridge) drandClientLocked() *drand.Client {
+	if b.cfg.DrandURL == "" {
+		return nil
+	}
+	if b.drand == nil {
+		b.drand = drand.New(b.cfg.DrandURL)
+	}
+	return b.drand
+}
+
+// noteDrandLocked keeps latest as the round a rules-4 task.submit names (seen_round) if it verifies under key, the
+// swarm's beacon key, and says whether it did. Call with b.mu held.
+func (b *Bridge) noteDrandLocked(latest drand.Beacon, key string) bool {
+	if beacon.VerifyHex(key, latest.Round, latest.Signature) != nil {
+		return false
+	}
+	if b.seenDrand.key != key || latest.Round > b.seenDrand.round {
+		b.seenDrand = drandReading{round: latest.Round, sig: latest.Signature, key: key}
+	}
+	return true
+}
+
+// seenRound adds to a rules-4 task.submit the drand round this bridge read last, with its signature (seen_round and
+// seen_signature), reading drand first: the submission's draws then count from no earlier than that round, whatever
+// the round of the tick that schedules them. A bridge with no reading verified under the swarm's beacon adds nothing.
+func (b *Bridge) seenRound(ctx context.Context, action map[string]any) map[string]any {
+	if _, named := action["seen_round"]; named {
+		return action
+	}
+	b.mu.Lock()
+	if b.st.RulesIn() < 4 {
+		b.mu.Unlock()
+		return action
+	}
+	key, c := b.st.BeaconKey(), b.drandClientLocked()
+	b.mu.Unlock()
+	if c != nil {
+		rctx, cancel := context.WithTimeout(ctx, proto.DrandPeriod*time.Second)
+		latest, err := c.Latest(rctx)
+		cancel()
+		if err == nil {
+			b.mu.Lock()
+			b.noteDrandLocked(latest, key)
+			b.mu.Unlock()
+		}
+	}
+	b.mu.Lock()
+	r := b.seenDrand
+	b.mu.Unlock()
+	if r.round == 0 || r.key != key {
+		return action
+	}
+	out := maps.Clone(action)
+	out["seen_round"], out["seen_signature"] = r.round, r.sig
+	return out
 }
 
 // pollDrand records drand's latest round for frozenLocked, at most once a minute, for a membership that names drand,
@@ -143,15 +217,13 @@ func (b *Bridge) checkLagLocked(latest uint64, now time.Time) {
 func (b *Bridge) pollDrand(ctx context.Context) {
 	b.mu.Lock()
 	checks := len(b.lagChecks) > 0
+	c := b.drandClientLocked()
 	b.mu.Unlock()
-	if b.cfg.DrandURL == "" || (time.Since(b.drandAt) < time.Minute && !checks) {
+	if c == nil || (time.Since(b.drandAt) < time.Minute && !checks) {
 		return
 	}
 	b.drandAt = time.Now()
-	if b.drand == nil {
-		b.drand = drand.New(b.cfg.DrandURL)
-	}
-	latest, err := b.drand.Latest(ctx)
+	latest, err := c.Latest(ctx)
 	if err != nil {
 		return
 	}
@@ -160,16 +232,13 @@ func (b *Bridge) pollDrand(ctx context.Context) {
 	if b.st.RulesIn() >= 4 {
 		key = b.st.BeaconKey()
 	}
-	b.mu.Unlock()
 	// Under rules 4 the swarm pins its chain's key, so a beacon that isn't the chain's can't make a host look stalled;
 	// nor can it measure a tick, so the ticks waiting for one are dropped rather than kept for every later poll.
-	if key != "" && beacon.VerifyHex(key, latest.Round, latest.Signature) != nil {
-		b.mu.Lock()
+	if key != "" && !b.noteDrandLocked(latest, key) {
 		b.lagChecks = nil
 		b.mu.Unlock()
 		return
 	}
-	b.mu.Lock()
 	b.drandRound = max(b.drandRound, latest.Round)
 	if b.untickedTenure && b.tenureDrand == 0 {
 		b.tenureDrand = latest.Round
