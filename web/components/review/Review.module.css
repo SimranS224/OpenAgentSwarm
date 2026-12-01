@@ -587,6 +587,7 @@
 .mk {
   display: inline-block;
   width: 1.5em;
+  text-indent: 0;
   text-align: center;
   color: var(--text-3);
   user-select: none;
@@ -598,10 +599,13 @@
   table-layout: fixed;
 }
 
+/* A wrapped line hangs past its mark, so its rest lines up with its start. */
 .wrap .code,
 .split .code {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  padding-left: 1.5em;
+  text-indent: -1.5em;
 }
 
 .split .code {
@@ -1020,6 +1024,8 @@ td.none {
   .code {
     white-space: pre-wrap;
     overflow-wrap: anywhere;
+    padding-left: 1.5em;
+    text-indent: -1.5em;
   }
 
   .lnCol {

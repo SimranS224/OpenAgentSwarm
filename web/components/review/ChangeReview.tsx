@@ -414,6 +414,7 @@ export function ChangeReview({ initial, source, ranges = [], defaultLabel, brows
           f={f}
           palette={shown.palette}
           split={split}
+          scrolls={!split && !view.wrap && !narrow}
           viewed={seen.has(f.path)}
           folded={foldMap?.get(f.id)}
           eager={eager.has(f.id)}

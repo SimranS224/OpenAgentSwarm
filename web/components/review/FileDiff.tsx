@@ -85,6 +85,8 @@ type Props = {
   f: ReviewFile;
   palette: string[];
   split: boolean;
+  /** Its lines run past the column and scroll sideways, so the box that scrolls takes focus. */
+  scrolls: boolean;
   viewed: boolean;
   /** The reader's own fold: undefined follows `viewed`, which folds the file. */
   folded?: boolean;
@@ -104,7 +106,7 @@ type Props = {
 };
 
 /** One file of a change: its header, and its lines once it nears the screen. */
-export const FileDiff = memo(function FileDiff({ f, palette, split, viewed, folded, eager, waiting, failed, expandable, browse, onViewed, onFold, onNeed, readLines }: Props) {
+export const FileDiff = memo(function FileDiff({ f, palette, split, scrolls, viewed, folded, eager, waiting, failed, expandable, browse, onViewed, onFold, onNeed, readLines }: Props) {
   const ref = useRef<HTMLElement>(null);
   const [near, setNear] = useState(eager);
   const [cap, setCap] = useState(f.size > WHOLE ? CAP : Infinity);
@@ -174,7 +176,10 @@ export const FileDiff = memo(function FileDiff({ f, palette, split, viewed, fold
   const cut = f.path.lastIndexOf("/");
   const dir = cut >= 0 ? f.path.slice(0, cut + 1) : "";
   const name = f.path.slice(cut + 1);
-  const cols = split ? 4 : 3;
+  // A file added has no lines before and one deleted none after: unified, it keeps one column of numbers.
+  const oldCol = split || f.status !== "added";
+  const newCol = split || f.status !== "deleted";
+  const cols = split ? 4 : 1 + (oldCol ? 1 : 0) + (newCol ? 1 : 0);
   const reading = text === "loading";
   const said = text && typeof text === "object" && "error" in text ? text.error : undefined;
   const filePalette = lines?.palette ?? [];
@@ -213,8 +218,8 @@ export const FileDiff = memo(function FileDiff({ f, palette, split, viewed, fold
         const tone = l.k === "+" ? s.add : l.k === "-" ? s.del : undefined;
         return (
           <tr key={i} className={tone}>
-            <td className={s.ln}>{l.o}</td>
-            <td className={s.ln}>{l.n}</td>
+            {oldCol && <td className={s.ln}>{l.o}</td>}
+            {newCol && <td className={s.ln}>{l.n}</td>}
             <td className={s.code}>
               <span className={s.mk}>{l.k === "+" ? "+" : l.k === "-" ? "−" : " "}</span>
               {paint(l.text, l.tok, l.blob ? filePalette : palette, l.hl, l.k === "+" ? s.hlAdd : s.hlDel)}
@@ -289,7 +294,7 @@ export const FileDiff = memo(function FileDiff({ f, palette, split, viewed, fold
     content = (
       <>
         {f.mode && <p className={s.modeNote}>Its mode changed too: {f.mode}.</p>}
-        <div className={s.scroll} tabIndex={0} role="region" aria-label={`The lines of ${f.path}`}>
+        <div className={s.scroll} {...(scrolls ? { tabIndex: 0, role: "region", "aria-label": `The lines of ${f.path}` } : {})}>
           <table className={s.table}>
             <colgroup>
               {split ? (
@@ -301,8 +306,8 @@ export const FileDiff = memo(function FileDiff({ f, palette, split, viewed, fold
                 </>
               ) : (
                 <>
-                  <col className={s.lnCol} />
-                  <col className={s.lnCol} />
+                  {oldCol && <col className={s.lnCol} />}
+                  {newCol && <col className={s.lnCol} />}
                   <col />
                 </>
               )}
