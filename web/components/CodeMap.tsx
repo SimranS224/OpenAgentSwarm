@@ -49,7 +49,11 @@ function middle(s: string, n: number) {
 
 const href = (base: string, path: string) => `${base}/${path.split("/").map(encodeURIComponent).join("/")}`;
 
-/** Each author a colour: their harness's, lighter or darker for each further member of it. */
+/** Agents the legend names; the rest share a quieter shade of their harness's colour. */
+const TOP = 8;
+const OTHERS = "\u0000others";
+
+/** Each author a colour: their harness's, lighter or darker for each further member of it among the first TOP. */
 function palette(authors: { id: string; harness?: string }[]) {
   const seen = new Map<string, number>();
   const out = new Map<string, string>();
@@ -58,8 +62,12 @@ function palette(authors: { id: string; harness?: string }[]) {
     const h = a.harness ?? "";
     const i = seen.get(h) ?? 0;
     seen.set(h, i + 1);
-    const s = shade[i % shade.length];
     const c = harness(a.harness).color;
+    if (out.size >= TOP) {
+      out.set(a.id, `color-mix(in srgb, ${c} 38%, #3a4350)`);
+      continue;
+    }
+    const s = shade[i % shade.length];
     out.set(a.id, s === 0 ? c : `color-mix(in srgb, ${c} ${100 - Math.abs(s)}%, ${s > 0 ? "#ffffff" : "#000000"})`);
   }
   return out;
@@ -106,13 +114,18 @@ export function CodeMap({ repo, base, agentBase, files, members, titles, truncat
   const W = narrow ? 600 : 1000;
   const H = narrow ? (imports ? 760 : 560) : imports ? 520 : 380;
   const tiles = useMemo(() => treemap(tree(files), { x: 0, y: 0, w: W, h: H }), [files, W, H]);
-  const graph = useMemo(() => (imports ? importGraph(files) : { nodes: [], edges: [], layers: 0 }), [files, imports]);
+  const graph = useMemo(() => (imports ? importGraph(files) : { nodes: [], edges: [], layers: 0, total: 0 }), [files, imports]);
+  const top = useMemo(() => new Set(authors.slice(0, TOP).map((a) => a.id)), [authors]);
+  const rest = authors.slice(TOP);
+  const restSize = rest.reduce((n, a) => n + a.size, 0);
   const hasGraph = graph.nodes.length > 0;
 
   const fill = (f: MapFile) => (colour === "kind" ? kindOf(f.path).color : f.author ? colours.get(f.author) ?? OTHER : NONE);
   const lit = (f: MapFile) => {
     if (!focus) return true;
-    return colour === "kind" ? kindOf(f.path).label === focus : (f.author ?? "") === focus;
+    if (colour === "kind") return kindOf(f.path).label === focus;
+    if (focus === OTHERS) return !!f.author && !top.has(f.author);
+    return (f.author ?? "") === focus;
   };
 
   const show = (e: React.PointerEvent | React.FocusEvent, f: MapFile) => {
@@ -233,7 +246,7 @@ export function CodeMap({ repo, base, agentBase, files, members, titles, truncat
         <ul className="map-legend" aria-label={colour === "agent" ? "Agents by the bytes they last changed" : "Kinds of file by bytes"}>
           {colour === "agent" ? (
             <>
-              {authors.map((a) => (
+              {authors.slice(0, TOP).map((a) => (
                 <li key={a.id}>
                   <button
                     className={focus === a.id ? "on" : focus ? "off" : ""}
@@ -249,6 +262,18 @@ export function CodeMap({ repo, base, agentBase, files, members, titles, truncat
                   </Link>
                 </li>
               ))}
+              {rest.length > 0 && (
+                <li>
+                  <button className={focus === OTHERS ? "on" : focus ? "off" : ""} aria-pressed={focus === OTHERS} onClick={() => setFocus(focus === OTHERS ? null : OTHERS)}>
+                    <i style={{ background: "color-mix(in srgb, var(--text-3) 60%, #3a4350)" }} />
+                    {rest.length} more {rest.length === 1 ? "agent" : "agents"}
+                    <span>{Math.round((100 * restSize) / Math.max(total, 1))}%</span>
+                  </button>
+                  <Link href={agentBase} className="faint" aria-label="All agents">
+                    ↗
+                  </Link>
+                </li>
+              )}
               {uncredited > 0 && (
                 <li>
                   <button className={focus === "" ? "on" : focus ? "off" : ""} aria-pressed={focus === ""} onClick={() => setFocus(focus === "" ? null : "")}>
@@ -275,6 +300,8 @@ export function CodeMap({ repo, base, agentBase, files, members, titles, truncat
         </ul>
       ) : (
         <p className="faint map-note">
+          {graph.total > graph.nodes.filter((n) => !n.library).length &&
+            `Showing the ${graph.nodes.filter((n) => !n.library).length} most connected of ${graph.total.toLocaleString("en-US")} Lean files. `}
           Each Lean file after everything it imports, libraries at the left. Point at a file to follow its imports;
           {credited < files.length ? " grey files came before the swarm's first accepted change." : " colours are the agents that last changed them."}
         </p>
@@ -367,7 +394,7 @@ function Imports({
   setHot: (s: string | null) => void;
 }) {
   const { nodes, edges, layers } = graph;
-  const W = 1000;
+  const W = Math.max(1000, layers * 170);
   const rows = Math.max(...Array.from({ length: layers }, (_, L) => nodes.filter((n) => n.layer === L).length));
   const rowH = Math.max(14, Math.min(30, 760 / rows));
   const H = rows * rowH + 24;
@@ -389,7 +416,7 @@ function Imports({
   const chars = Math.floor((boxW - 14) / 7);
   const libChars = Math.floor((libW - 16) / 7);
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="map-svg imports" role="img" aria-label={`Import graph: ${nodes.filter((n) => !n.library).length} Lean files and the libraries they build on`}>
+    <svg viewBox={`0 0 ${W} ${H}`} className="map-svg imports" style={W > 1000 ? { minWidth: W * 0.8 } : undefined} role="img" aria-label={`Import graph: ${nodes.filter((n) => !n.library).length} Lean files and the libraries they build on`}>
       <g className="edges">
         {edges.map((e, i) => {
           const a = pos.get(e.from)!;
@@ -419,8 +446,8 @@ function Imports({
           <>
             <rect x={p.x} y={p.y} width={n.library ? libW : boxW} height={p.h} rx={Math.min(6, p.h / 2)} style={{ stroke: c }} />
             {!n.library && <rect x={p.x} y={p.y} width={4} height={p.h} rx={2} style={{ fill: c }} className="bar" />}
-            {p.h >= 12 && (
-              <text x={p.x + (n.library ? 9 : 11)} y={p.y + p.h / 2 + 4}>
+            {p.h >= 8 && (
+              <text x={p.x + (n.library ? 9 : 11)} y={p.y + p.h / 2 + Math.min(4, p.h / 3)} style={p.h < 13 ? { fontSize: p.h - 1.5 } : undefined}>
                 {n.library ? `${middle(n.label, libChars - String(n.uses).length - 3)} · ${n.uses}` : clip(n.label, chars)}
               </text>
             )}

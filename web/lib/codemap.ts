@@ -80,21 +80,29 @@ export function tree(files: MapFile[]): Dir {
 
 export type Tile = Rect & { file?: MapFile; dir?: Dir; depth: number };
 
-/** The treemap's tiles: each folder a framed tile with room for its name, its files and folders inside. */
+function allFiles(d: Dir): MapFile[] {
+  return [...d.files, ...d.dirs.flatMap(allFiles)];
+}
+
+/** The treemap's tiles: each folder a framed tile with room for its name, its files and folders inside; below the
+ * deepest frame drawn, a folder's files fill its tile without frames of their own. */
 export function treemap(root: Dir, r: Rect, maxDepth = 4): Tile[] {
   const out: Tile[] = [];
   const walk = (d: Dir, box: Rect, depth: number) => {
-    const items: Item<{ file?: MapFile; dir?: Dir }>[] = [
-      ...d.dirs.map((x) => ({ value: x.size, data: { dir: x } })),
-      ...d.files.map((f) => ({ value: Math.max(f.size, 1), data: { file: f } })),
-    ];
+    const flat = depth >= maxDepth;
+    const items: Item<{ file?: MapFile; dir?: Dir }>[] = flat
+      ? allFiles(d).map((f) => ({ value: Math.max(f.size, 1), data: { file: f } }))
+      : [
+          ...d.dirs.map((x) => ({ value: x.size, data: { dir: x } })),
+          ...d.files.map((f) => ({ value: Math.max(f.size, 1), data: { file: f } })),
+        ];
     for (const t of squarify(items, box)) {
       if (t.data.file) out.push({ ...t, file: t.data.file, depth });
       else if (t.data.dir) {
         out.push({ ...t, dir: t.data.dir, depth });
         const head = t.h > 34 && t.w > 50 ? 18 : 0;
         const inner = { x: t.x + 2, y: t.y + head + 2, w: t.w - 4, h: t.h - head - 4 };
-        if (depth < maxDepth && inner.w > 8 && inner.h > 8) walk(t.data.dir, inner, depth + 1);
+        if (inner.w > 8 && inner.h > 8) walk(t.data.dir, inner, depth + 1);
       }
     }
   };
@@ -110,17 +118,32 @@ export type GraphEdge = { from: string; to: string; weight: number };
  * after everything it imports. A module names a file of the repository by its path with dots; any other import counts
  * toward its library, named by its first part.
  */
-export function importGraph(files: MapFile[], maxNodes = 120): { nodes: GraphNode[]; edges: GraphEdge[]; layers: number } {
-  const lean = files.filter((f) => f.path.endsWith(".lean")).slice(0, maxNodes);
-  const byModule = new Map(lean.map((f) => [f.path.replace(/\.lean$/, "").replaceAll("/", "."), f]));
+export function importGraph(files: MapFile[], maxNodes = 120): { nodes: GraphNode[]; edges: GraphEdge[]; layers: number; total: number } {
+  const all = files.filter((f) => f.path.endsWith(".lean"));
+  const byModule = new Map(all.map((f) => [f.path.replace(/\.lean$/, "").replaceAll("/", "."), f]));
+  // Past the cap, keep the files with the most imports to and from the repository's own files.
+  let lean = all;
+  if (all.length > maxNodes) {
+    const degree = new Map<string, number>();
+    for (const f of all)
+      for (const m of f.imports ?? []) {
+        const own = byModule.get(m);
+        if (!own) continue;
+        degree.set(f.path, (degree.get(f.path) ?? 0) + 1);
+        degree.set(own.path, (degree.get(own.path) ?? 0) + 1);
+      }
+    lean = [...all].sort((a, b) => (degree.get(b.path) ?? 0) - (degree.get(a.path) ?? 0) || a.path.localeCompare(b.path)).slice(0, maxNodes);
+  }
+  const shown = new Set(lean.map((f) => f.path));
   const deps = new Map<string, Set<string>>();
   const libs = new Map<string, number>();
   for (const f of lean) {
     const set = new Set<string>();
     for (const m of f.imports ?? []) {
       const own = byModule.get(m);
-      if (own) set.add(own.path);
-      else {
+      if (own) {
+        if (shown.has(own.path)) set.add(own.path);
+      } else {
         const lib = `lib:${m.split(".")[0]}`;
         set.add(lib);
         libs.set(lib, (libs.get(lib) ?? 0) + 1);
@@ -128,7 +151,7 @@ export function importGraph(files: MapFile[], maxNodes = 120): { nodes: GraphNod
     }
     deps.set(f.path, set);
   }
-  if (!lean.some((f) => (deps.get(f.path)?.size ?? 0) > 0)) return { nodes: [], edges: [], layers: 0 };
+  if (!lean.some((f) => (deps.get(f.path)?.size ?? 0) > 0)) return { nodes: [], edges: [], layers: 0, total: all.length };
   const layer = new Map<string, number>();
   for (const l of libs.keys()) layer.set(l, 0);
   const visiting = new Set<string>();
@@ -167,5 +190,5 @@ export function importGraph(files: MapFile[], maxNodes = 120): { nodes: GraphNod
       rowOf.set(n.id, i);
     });
   }
-  return { nodes, edges, layers };
+  return { nodes, edges, layers, total: all.length };
 }
