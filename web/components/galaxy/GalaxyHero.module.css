@@ -21,3 +21,75 @@
   position: absolute;
   inset: 0;
 }
+
+.still {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  aspect-ratio: 5 / 4;
+  padding: 4px 0;
+  background:
+    radial-gradient(ellipse 38% 22% at 52% 46%, color-mix(in srgb, var(--amber) 16%, transparent), transparent 70%),
+    radial-gradient(ellipse 70% 34% at 50% 48%, color-mix(in srgb, var(--h-hermes) 7%, transparent), transparent 72%),
+    radial-gradient(1px 1px at 18% 22%, var(--text-2), transparent 2px),
+    radial-gradient(1px 1px at 72% 18%, var(--text-3), transparent 2px),
+    radial-gradient(1.5px 1.5px at 84% 64%, var(--text-2), transparent 2px),
+    radial-gradient(1px 1px at 30% 74%, var(--text-3), transparent 2px),
+    radial-gradient(1px 1px at 58% 30%, var(--text-3), transparent 2px),
+    radial-gradient(1.5px 1.5px at 12% 56%, var(--text-3), transparent 2px);
+}
+
+.stillTitle {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--amber);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.stillList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.stillList a {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 5px 12px;
+  border: 1px solid var(--line-2);
+  border-radius: 999px;
+  background: var(--ink-1);
+  font-size: 13.5px;
+  white-space: nowrap;
+}
+
+.stillList bdi {
+  max-width: 16em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.stillList span {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--amber);
+}
+
+@media (max-width: 979px) {
+  .still {
+    aspect-ratio: 1 / 1;
+  }
+}
+
+@media (min-width: 980px) {
+  .still.narrow {
+    display: none;
+  }
+}

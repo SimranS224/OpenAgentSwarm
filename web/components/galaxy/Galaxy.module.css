@@ -142,6 +142,11 @@
   text-shadow: 0 0 8px var(--ink-0);
 }
 
+.tools {
+  display: flex;
+  gap: 8px;
+}
+
 .info {
   font: 500 12.5px var(--font-body);
   color: var(--text-2);
@@ -156,6 +161,90 @@
 .info:hover {
   color: var(--text);
   border-color: var(--text-3);
+}
+
+.icon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  padding: 0;
+}
+
+.icon svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.stage.explore {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: var(--ink-0);
+}
+
+.explore .sky {
+  inset: 0 !important;
+}
+
+.explore .fadeLeft,
+.explore .fadeRight {
+  display: none;
+}
+
+.explore .fadeTop {
+  height: 90px;
+}
+
+.explore .head {
+  top: max(10px, env(safe-area-inset-top));
+  left: max(16px, env(safe-area-inset-left));
+  right: max(16px, env(safe-area-inset-right));
+}
+
+.explore .list {
+  left: max(16px, env(safe-area-inset-left));
+  right: max(16px, env(safe-area-inset-right));
+  bottom: max(10px, env(safe-area-inset-bottom));
+}
+
+.explore .legend {
+  right: max(16px, env(safe-area-inset-right));
+  top: calc(max(10px, env(safe-area-inset-top)) + 42px);
+}
+
+.hint {
+  position: absolute;
+  left: 50%;
+  bottom: calc(max(10px, env(safe-area-inset-bottom)) + 58px);
+  transform: translateX(-50%);
+  margin: 0;
+  width: max-content;
+  max-width: calc(100% - 32px);
+  font-size: 12.5px;
+  line-height: 1.4;
+  text-align: center;
+  color: var(--text-3);
+  pointer-events: none;
+  text-shadow: 0 0 6px var(--ink-0);
+}
+
+.touch {
+  display: none;
+}
+
+@media (hover: none) {
+  .mouse {
+    display: none;
+  }
+
+  .touch {
+    display: inline;
+  }
 }
 
 .legend {

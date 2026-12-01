@@ -131,6 +131,7 @@ export class GalaxyEngine {
   private running = false;
   private disposed = false;
   private primed = false;
+  private roam = false;
   private slow = 0;
   private frames = 0;
 
@@ -890,7 +891,9 @@ export class GalaxyEngine {
       const lone = plans.length === 1 ? (maxBelt * 1.3) / Math.max(1, off) : 0;
       goal.target.set(cx * (1 - lone), 0, cz * (1 - lone));
       goal.yaw = lerpAngle(0.55, outward, Math.min(1, Math.max(0, (off / R - 0.12) / 0.4)));
-      goal.pitch = 0.38 + 0.6 * Math.min(1, Math.max(0, (R - 10) / 60));
+      // On a tall box, a phone's, the disc is seen more face on, so it fills the height and not just the width.
+      const tall = Math.min(1, Math.max(0, this.size.fh / this.size.fw - 1));
+      goal.pitch = 0.38 + (0.6 + 0.25 * tall) * Math.min(1, Math.max(0, (R - 10) / 60));
       goal.dist = this.fit(R, goal.pitch);
     }
     if (first) {
@@ -910,13 +913,24 @@ export class GalaxyEngine {
     this.highlight = id;
   }
 
-  /** Drag: turn the view a little; it drifts back to rest a few seconds after the last touch. */
+  /** In the hero the view turns a little and drifts back; full screen it roams: all the way round, nearer and farther. */
+  setRoam(on: boolean) {
+    this.roam = on;
+    if (!on) this.user.zoom = Math.min(1.4, Math.max(0.6, this.user.zoom));
+  }
+
+  private limits() {
+    return this.roam ? { yaw: Infinity, low: -0.45, high: 0.95, near: 0.25, far: 1.8 } : { yaw: 0.9, low: -0.28, high: 0.55, near: 0.6, far: 1.4 };
+  }
+
+  /** Drag: turn the view; in the hero it drifts back to rest a few seconds after the last touch. */
   look(dx: number, dy: number) {
     const u = this.user;
-    u.yaw = Math.max(-0.9, Math.min(0.9, u.yaw - dx * 0.006));
-    u.pitch = Math.max(-0.28, Math.min(0.55, u.pitch + dy * 0.004));
-    u.vyaw = -dx * 0.006;
-    u.vpitch = dy * 0.004;
+    const l = this.limits();
+    u.yaw = Math.max(-l.yaw, Math.min(l.yaw, u.yaw - dx * 0.0045));
+    u.pitch = Math.max(l.low, Math.min(l.high, u.pitch + dy * 0.0035));
+    u.vyaw = -dx * 0.002;
+    u.vpitch = dy * 0.0015;
     u.idle = 0;
   }
 
@@ -925,7 +939,8 @@ export class GalaxyEngine {
   }
 
   zoom(f: number) {
-    this.user.zoom = Math.max(0.6, Math.min(1.4, this.user.zoom * f));
+    const l = this.limits();
+    this.user.zoom = Math.max(l.near, Math.min(l.far, this.user.zoom * f));
     this.user.idle = 0;
   }
 
@@ -1035,12 +1050,13 @@ export class GalaxyEngine {
     const u = this.user;
     u.idle += dt;
     if (u.idle > 0.05) {
-      u.yaw = Math.max(-0.9, Math.min(0.9, u.yaw + u.vyaw));
-      u.pitch = Math.max(-0.28, Math.min(0.55, u.pitch + u.vpitch));
-      u.vyaw *= Math.exp(-dt * 4);
-      u.vpitch *= Math.exp(-dt * 4);
+      const l = this.limits();
+      u.yaw = Math.max(-l.yaw, Math.min(l.yaw, u.yaw + u.vyaw));
+      u.pitch = Math.max(l.low, Math.min(l.high, u.pitch + u.vpitch));
+      u.vyaw *= Math.exp(-dt * 7);
+      u.vpitch *= Math.exp(-dt * 7);
     }
-    if (u.idle > 7) {
+    if (u.idle > 7 && !this.roam) {
       const back = 1 - Math.exp(-dt * 0.5);
       u.yaw -= u.yaw * back;
       u.pitch -= u.pitch * back;
@@ -1155,7 +1171,7 @@ export class GalaxyEngine {
     }
     this.composer?.dispose();
     this.renderer.dispose();
-    this.renderer.forceContextLoss();
+    if (!this.renderer.getContext().isContextLost()) this.renderer.forceContextLoss();
   }
 }
 

@@ -80,7 +80,7 @@ export default async function Home() {
           <Cmd lines={[INSTALL]} />
         </div>
         <div className="hero-side" style={{ display: "grid", gap: 16, alignContent: "start" }}>
-          <GalaxyHero systems={galaxy} more={list.length - galaxy.length}>
+          <GalaxyHero systems={galaxy} more={list.length - galaxy.length} reserve={inside?.ok ? undefined : s && s.agents >= 8 ? "narrow" : "always"}>
             {inside?.ok ? (
               <SwarmOrbit
                 compact

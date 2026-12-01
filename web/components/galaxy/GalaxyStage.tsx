@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent, type RefObject } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent as KeyEvent, type MouseEvent, type PointerEvent, type RefObject } from "react";
 import { ago, clip, harness, plural } from "@/lib/format";
 import type { GalaxySystem } from "@/lib/galaxy";
 import { GalaxyEngine, type Palette, type Projection } from "./engine";
@@ -22,7 +22,11 @@ const REFRESH_MS = 30_000;
 const NAMED = 12;
 const WIDE = 980;
 
-type Box = { left: number; top: number; right: number; w: number; h: number; head: number; foot: number };
+/**
+ * Where the stage sits in its sky: the bleed on each side, its own size, the bars above and below the systems, and
+ * `span`, how far across the systems may sit, which on a wide screen reaches into the empty margin on the right.
+ */
+type Box = { left: number; top: number; right: number; w: number; span: number; h: number; head: number; foot: number };
 
 function palette(): Palette {
   const cs = getComputedStyle(document.documentElement);
@@ -73,6 +77,11 @@ export default function GalaxyStage({ systems: initial, more, shown, onReady, on
   const [pinned, setPinned] = useState<string | null>(null);
   const [flying, setFlying] = useState<string | null>(null);
   const [legend, setLegend] = useState(false);
+  const [explore, setExplore] = useState(false);
+  const exploreRef = useRef(false);
+  exploreRef.current = explore;
+  const openRef = useRef<HTMLButtonElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
   const [, setClock] = useState(0);
   const active = flying ?? pinned ?? focus ?? hover;
   const legendId = useId();
@@ -83,9 +92,10 @@ export default function GalaxyStage({ systems: initial, more, shown, onReady, on
   const headRef = useRef<HTMLDivElement>(null);
   const footRef = useRef<HTMLUListElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
+  const namesRef = useRef<HTMLDivElement>(null);
   const labels = useRef<(HTMLSpanElement | null)[]>([]);
   const engine = useRef<GalaxyEngine | null>(null);
-  const box = useRef<Box>({ left: 0, top: 0, right: 0, w: 1, h: 1, head: 0, foot: 0 });
+  const box = useRef<Box>({ left: 0, top: 0, right: 0, w: 1, span: 1, h: 1, head: 0, foot: 0 });
   const systemsRef = useRef(systems);
   systemsRef.current = systems;
   const activeRef = useRef(active);
@@ -102,16 +112,21 @@ export default function GalaxyStage({ systems: initial, more, shown, onReady, on
     const r = stage.getBoundingClientRect();
     const vw = document.documentElement.clientWidth;
     const wide = vw >= WIDE;
+    const full = exploreRef.current;
     const b: Box = {
-      left: wide ? Math.min(48, r.left) : r.left,
-      right: Math.max(0, vw - r.right),
-      top: wide ? Math.max(0, Math.min(r.top + window.scrollY, 220)) : 0,
+      left: full ? 0 : wide ? Math.min(48, r.left) : r.left,
+      right: full ? 0 : Math.max(0, vw - r.right),
+      top: full ? 0 : wide ? Math.max(0, Math.min(r.top + window.scrollY, 220)) : 0,
       w: r.width,
+      span: r.width,
       h: r.height,
       head: headRef.current?.offsetHeight ?? 0,
       foot: footRef.current?.offsetHeight ?? 0,
     };
+    if (wide && !full && b.right > 140) b.span += Math.min(b.right - 24, r.width * 0.7);
     box.current = b;
+    hitRef.current?.style.setProperty("right", `${b.w - b.span}px`);
+    namesRef.current?.style.setProperty("right", `${b.w - b.span}px`);
     sky.style.left = `${-b.left}px`;
     sky.style.right = `${-b.right}px`;
     sky.style.top = `${-b.top}px`;
@@ -119,7 +134,7 @@ export default function GalaxyStage({ systems: initial, more, shown, onReady, on
     sky.style.setProperty("--bleed-left", `${b.left}px`);
     sky.style.setProperty("--bleed-right", `${b.right}px`);
     const fh = Math.max(120, b.h - b.head - b.foot);
-    e.setLayout(b.w + b.left + b.right, b.h + b.top, { x: b.left + b.w / 2, y: b.top + b.head + fh / 2, w: b.w, h: fh });
+    e.setLayout(b.w + b.left + b.right, b.h + b.top, { x: b.left + b.span / 2, y: b.top + b.head + fh / 2, w: b.span, h: fh });
   }, []);
 
   // Once a frame: the card beside the system it describes, on whichever side has room; then each name beside its
@@ -140,7 +155,7 @@ export default function GalaxyStage({ systems: initial, more, shown, onReady, on
       const top = b.head + 4;
       const bottom = b.h - b.foot - 4;
       const clampY = (y: number) => Math.max(top, Math.min(bottom - ch, y));
-      const clampX = (x: number) => Math.max(6, Math.min(b.w - cw - 6, x));
+      const clampX = (x: number) => Math.max(6, Math.min(b.span - cw - 6, x));
       let x = (b.w - cw) / 2;
       let y = top;
       if (b.w >= 420) {
@@ -153,7 +168,7 @@ export default function GalaxyStage({ systems: initial, more, shown, onReady, on
           { x: clampX(sx - cw / 2), y: sy + gap * 0.7 },
           { x: clampX(sx - cw / 2), y: sy - gap * 0.7 - ch },
         ];
-        const best = spots.find((c) => c.x >= 6 && c.x + cw <= b.w - 6 && c.y >= top && c.y + ch <= bottom) ?? spots[0];
+        const best = spots.find((c) => c.x >= 6 && c.x + cw <= b.span - 6 && c.y >= top && c.y + ch <= bottom) ?? spots[0];
         x = clampX(best.x);
         y = clampY(best.y);
       }
@@ -167,10 +182,10 @@ export default function GalaxyStage({ systems: initial, more, shown, onReady, on
       const cx = p.x - b.left;
       const cy = p.y - b.top;
       const gap = Math.max(9, p.r * 0.72);
-      const x = cx + gap + w < b.w - 4 ? cx + gap : cx - gap - w;
+      const x = cx + gap + w < b.span - 4 ? cx + gap : cx - gap - w;
       const y = cy - 8;
       const rect = { x0: x - 3, x1: x + w + 3, y0: y - 1, y1: y + 17 };
-      const fits = p.on && x > 4 && x + w < b.w - 4 && y > b.head && rect.y1 < b.h - b.foot;
+      const fits = p.on && x > 4 && x + w < b.span - 4 && y > b.head && rect.y1 < b.h - b.foot;
       const clear = fits && i !== at && taken.every((t) => t.x1 < rect.x0 || t.x0 > rect.x1 || t.y1 < rect.y0 || t.y0 > rect.y1);
       if (clear) taken.push(rect);
       el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
@@ -272,12 +287,13 @@ export default function GalaxyStage({ systems: initial, more, shown, onReady, on
     return () => window.clearInterval(id);
   }, []);
 
-  // A trackpad's pinch arrives as a wheel with ctrl held; a plain wheel scrolls the page as it always does.
+  // A trackpad's pinch arrives as a wheel with ctrl held; in the hero a plain wheel scrolls the page as it always does,
+  // and full screen, where there is no page to scroll, it zooms.
   useEffect(() => {
     const hit = hitRef.current;
     if (!hit) return;
     const onWheel = (ev: WheelEvent) => {
-      if (!ev.ctrlKey) return;
+      if (!ev.ctrlKey && !exploreRef.current) return;
       ev.preventDefault();
       engine.current?.zoom(Math.exp(ev.deltaY * 0.01));
     };
@@ -285,16 +301,48 @@ export default function GalaxyStage({ systems: initial, more, shown, onReady, on
     return () => hit.removeEventListener("wheel", onWheel);
   }, []);
 
+  // Escape closes what is open, the innermost first: the legend, a tapped system's card, then full screen.
   useEffect(() => {
-    if (!pinned && !legend) return;
+    if (!pinned && !legend && !explore) return;
     const onKey = (ev: KeyboardEvent) => {
       if (ev.key !== "Escape") return;
-      setPinned(null);
-      setLegend(false);
+      if (legend) setLegend(false);
+      else if (pinned) setPinned(null);
+      else setExplore(false);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [pinned, legend]);
+  }, [pinned, legend, explore]);
+
+  // Full screen: the page under it stops scrolling, the camera roams, and focus stays inside until it closes.
+  useEffect(() => {
+    if (!explore) return;
+    const html = document.documentElement;
+    const overflow = html.style.overflow;
+    html.style.overflow = "hidden";
+    engine.current?.setRoam(true);
+    engine.current?.setScroll(0);
+    closeRef.current?.focus();
+    return () => {
+      html.style.overflow = overflow;
+      engine.current?.setRoam(false);
+      openRef.current?.focus();
+    };
+  }, [explore]);
+
+  const trap = (ev: KeyEvent<HTMLDivElement>) => {
+    if (!explore || ev.key !== "Tab") return;
+    const items = [...(stageRef.current?.querySelectorAll<HTMLElement>("a[href], button") ?? [])];
+    const first = items[0];
+    const last = items[items.length - 1];
+    if (ev.shiftKey && document.activeElement === first) {
+      ev.preventDefault();
+      last?.focus();
+    } else if (!ev.shiftKey && document.activeElement === last) {
+      ev.preventDefault();
+      first?.focus();
+    }
+  };
 
   const enter = useCallback(
     (s: GalaxySystem) => {
@@ -389,9 +437,11 @@ export default function GalaxyStage({ systems: initial, more, shown, onReady, on
   return (
     <div
       ref={stageRef}
-      className={`${styles.stage}${shown ? ` ${styles.shown}` : ""}${flying ? ` ${styles.flying}` : ""}`}
-      role="group"
-      aria-label={`The galaxy: ${plural(systems.length, "swarm")} as star systems, live`}
+      className={`${styles.stage}${shown ? ` ${styles.shown}` : ""}${flying ? ` ${styles.flying}` : ""}${explore ? ` ${styles.explore}` : ""}`}
+      role={explore ? "dialog" : "group"}
+      aria-modal={explore || undefined}
+      aria-label={`The galaxy: ${plural(systems.length, "swarm")} as star systems, live${explore ? ", full screen" : ""}`}
+      onKeyDown={trap}
     >
       <div ref={skyRef} className={styles.sky} aria-hidden="true">
         <i className={styles.fadeTop} />
@@ -415,7 +465,7 @@ export default function GalaxyStage({ systems: initial, more, shown, onReady, on
           }
         }}
       />
-      <div className={styles.names} aria-hidden="true">
+      <div ref={namesRef} className={styles.names} aria-hidden="true">
         {systems.slice(0, NAMED).map((s, i) => (
           <span
             key={s.id}
@@ -434,10 +484,31 @@ export default function GalaxyStage({ systems: initial, more, shown, onReady, on
           <span className={`live-dot${totals.live ? "" : " off"}`} aria-hidden="true" />
           The galaxy, live
         </p>
-        <button type="button" className={styles.info} aria-expanded={legend} aria-controls={legendId} onClick={() => setLegend((v) => !v)}>
-          {legend ? "Close" : "What am I seeing?"}
-        </button>
+        <div className={styles.tools}>
+          <button type="button" className={styles.info} aria-expanded={legend} aria-controls={legendId} onClick={() => setLegend((v) => !v)}>
+            {legend ? "Close" : "What am I seeing?"}
+          </button>
+          {explore ? (
+            <button ref={closeRef} type="button" className={`${styles.info} ${styles.icon}`} onClick={() => setExplore(false)} aria-label="Leave full screen">
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M3.5 3.5l9 9M12.5 3.5l-9 9" />
+              </svg>
+            </button>
+          ) : (
+            <button ref={openRef} type="button" className={`${styles.info} ${styles.icon}`} onClick={() => setExplore(true)} aria-label="Explore the galaxy full screen">
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10" />
+              </svg>
+            </button>
+          )}
+        </div>
       </div>
+      {explore && (
+        <p className={styles.hint}>
+          <span className={styles.mouse}>Drag to turn it, scroll to come closer, click a star to fly in.</span>
+          <span className={styles.touch}>Swipe to turn it, pinch to come closer, tap a star twice to fly in.</span>
+        </p>
+      )}
       {legend && (
         <div id={legendId} className={styles.legend} role="region" aria-label="What the galaxy shows">
           <ul>
