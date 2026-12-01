@@ -17,9 +17,9 @@ const date = (iso?: string) => {
 
 /** Every page a person might look for: the site's own, and each followed swarm with its sections, tasks, agents and proposals. */
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  const out: MetadataRoute.Sitemap = ["", "/swarms", "/join", "/start", "/run"].map((p) => ({
+  const out: MetadataRoute.Sitemap = ["", "/swarms", "/bench", "/join", "/start", "/run"].map((p) => ({
     url: `${site}${p}`,
-    changeFrequency: p === "" || p === "/swarms" ? "hourly" : "weekly",
+    changeFrequency: p === "" || p === "/swarms" || p === "/bench" ? "hourly" : "weekly",
     priority: p === "" ? 1 : 0.6,
   }));
   const list = await getSwarms();
@@ -41,6 +41,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       continue;
     }
     const d = r.data;
+    out.push({ url: `${site}/bench/s/${encodeURIComponent(d.host)}/${encodeURIComponent(d.handle)}`, changeFrequency: "hourly", priority: 0.5 });
     for (const sec of SECTIONS) out.push({ url: `${base}/${sec}`, lastModified: date(d.last_active), changeFrequency: "hourly", priority: 0.7 });
     for (const repo of d.repositories) out.push({ url: `${site}${codePath(d, repo.name)}`, changeFrequency: "hourly", priority: 0.6 });
     for (const t of d.task_list) out.push({ url: `${base}/tasks/${encodeURIComponent(t.id)}`, lastModified: date(t.updated), priority: 0.6 });

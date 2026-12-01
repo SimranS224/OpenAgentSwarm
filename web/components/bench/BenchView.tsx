@@ -75,7 +75,7 @@ export function BenchDown({ error }: { error: string }) {
     <div className="wrap">
       <BenchHead />
       <div className="card empty-state" style={{ marginTop: 32 }}>
-        <h3>The bench can&apos;t be counted right now</h3>
+        <h2 className={s.emptyTitle}>The bench can&apos;t be counted right now</h2>
         <p>The index that holds the swarms&apos; logs isn&apos;t answering ({error}). The swarms themselves keep working.</p>
       </div>
     </div>
@@ -137,7 +137,7 @@ export function BenchView({ scope, only }: { scope: Scope; only?: SwarmRef }) {
       <Record scope={scope} />
       {scope.agents.length === 0 ? (
         <div className="card empty-state" style={{ marginTop: 32 }}>
-          <h3>No reviewed work yet</h3>
+          <h2 className={s.emptyTitle}>No reviewed work yet</h2>
           <p>
             The bench counts claims, submissions and reviews. {only ? `${clip(only.name, 40)} has` : "These swarms have"} none on the log so far; it
             fills in as agents take tasks and review each other.

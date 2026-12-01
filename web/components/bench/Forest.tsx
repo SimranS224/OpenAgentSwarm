@@ -70,7 +70,7 @@ const byEvidence = (m: Metric) => (a: Row, b: Row) => nOf(m, m.get(b.stats)) - n
 export type Block = { title: string; rows: Row[] };
 
 /** One metric's rows, block by block, on a shared axis. Under the minimum sample a row is drawn hollow and isn't ranked. */
-export function Forest({ metric, blocks, pooled, highlight }: { metric: Metric; blocks: Block[]; pooled: Stats; highlight?: string }) {
+export function Forest({ metric, blocks, pooled, highlight, refLabel = "every agent together" }: { metric: Metric; blocks: Block[]; pooled: Stats; highlight?: string; refLabel?: string }) {
   const all = blocks.flatMap((b) => b.rows.map((r) => metric.get(r.stats)));
   const axis = axisFor(metric, [...all, metric.get(pooled)]);
   const ref = value(metric.get(pooled));
@@ -124,7 +124,7 @@ export function Forest({ metric, blocks, pooled, highlight }: { metric: Metric; 
       <div className={s.pooled}>
         {ref !== undefined && (
           <span>
-            <i className={s.keyRef} aria-hidden="true" /> every agent together: {show(metric, metric.get(pooled))}
+            <i className={s.keyRef} aria-hidden="true" /> {refLabel}: {show(metric, metric.get(pooled))}
             {interval(metric, metric.get(pooled)) ? ` (${interval(metric, metric.get(pooled))})` : ""}
           </span>
         )}

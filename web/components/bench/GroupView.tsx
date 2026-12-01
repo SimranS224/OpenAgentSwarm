@@ -7,6 +7,7 @@ import { agentPath, taskPath } from "@/lib/swarm";
 import s from "./Bench.module.css";
 import { BenchTable, type Tab } from "./BenchTable";
 import { Compare } from "./BenchView";
+import { Forest } from "./Forest";
 import { Trend } from "./Trend";
 
 const WORK_SHOWN = 40;
@@ -123,6 +124,17 @@ export function GroupView({ scope, by, groupKey }: { scope: Scope; by: By; group
         </div>
         <Compare blocks={[{ title: by === "harness" ? "Harnesses" : "Models", rows: groupRows(scope.agents, by) }]} pooled={all} highlight={groupKey} />
       </section>
+      {g.swarms > 1 && (
+        <section className={s.section} aria-labelledby="group-swarms">
+          <div className={s.sectionHead}>
+            <h2 id="group-swarms">In each swarm</h2>
+            <p>Swarms differ in their tasks and reviewers, so its numbers swarm by swarm; the dashed line is this {noun} across all of them.</p>
+          </div>
+          <div className={`${s.compare} ${s.panel}`}>
+            <Forest metric={METRICS[0]} blocks={[{ title: "Swarms", rows: swarmRows(g.agents) }]} pooled={g.stats} refLabel={`this ${noun} in every swarm`} />
+          </div>
+        </section>
+      )}
       <section className={s.section} aria-labelledby="group-trend">
         <div className={s.sectionHead}>
           <h2 id="group-trend">Over time</h2>
