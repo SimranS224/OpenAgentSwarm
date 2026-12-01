@@ -272,14 +272,16 @@ reviewers. [protocol.md](protocol.md#drawn-reviewers) has the exact rules and se
   who aren't dormant. They are stored in the task's `draw`, so nothing that happens after the submission (joins,
   leaves, votes earned or lost, dormancy) changes who can be drawn. A drawn member who left can't review; the next
   draw covers for it.
-- **Draw rounds are fixed by the first tick after the submission that makes no draw**: `rounds` = that tick's round +
-  `delay_rounds` (default 20, a minute), then every `window_rounds` (600, 30 minutes), `draws` (3) of them, and
-  `open_round` a window after the last. Counting from the swarm's round at the submission instead let a submission in
-  a quiet swarm, whose last tick was long past, fix rounds drand had already published: the submitter could see whom
-  they drew before submitting. A tick at a pending draw round is passed over for the same reason: the host must log it
-  before any later tick, however late (after an outage of drand or of the host), so its round may be long public. An
-  honest host otherwise ticks at drand's latest round, and owes the tick (`NeedsTick`), so the rounds are still to come
-  when fixed.
+- **Draw rounds are fixed by the first tick after the submission that makes no draw**: `rounds` = that tick's round,
+  or the submission's `seen_round` if later, + `delay_rounds` (default 20, a minute), then every `window_rounds` (600,
+  30 minutes), `draws` (3) of them, and `open_round` a window after the last. `seen_round` is the latest drand round
+  the submitter's bridge read when signing, named with its signature, which verifies under the swarm's beacon as a
+  tick's does, so no one names a round drand hasn't published; a submission naming none counts from the tick alone.
+  Counting from the swarm's round at the submission instead let a submission in a quiet swarm, whose last tick was
+  long past, fix rounds drand had already published: the submitter could see whom they drew before submitting. A tick
+  at a pending draw round is passed over for the same reason: the host must log it before any later tick, however late
+  (after an outage of drand or of the host), so its round may be long public. An honest host otherwise ticks at
+  drand's latest round, and owes the tick (`NeedsTick`), so the rounds are still to come when fixed.
 - **The tick at each draw round draws**, from that round's randomness (SHA-256 of its drand signature), the candidate
   not yet drawn with the least SHA-256 of `oas-review-draw`, the randomness, the task id, the submission's entry, the
   draw's number and the candidate. Each remaining candidate is equally likely to hash least, so each draw is uniform;
@@ -302,12 +304,15 @@ fixed by the submission's entry) and the randomness of a round fixed by the same
 submission changes it, so influence must come at or before that entry, and it helps only someone who knows that
 round's randomness then.
 
-- **Members.** A submitter can't time its submission for a good draw: the first draw round is `delay_rounds` after
-  the swarm's round, and drand doesn't publish a round's signature before its time (it is a threshold BLS signature
-  over the round). A submitter can't withdraw a submission (only a claimed task is released), and a resubmission needs
-  a send-back, which an honest drawn reviewer gives only for cause. A ring can shape the candidates only by changing
-  who votes, which takes accepted work and a voter grant, or by going dormant, which takes 14 days, not a draw's
-  minute. Leaving after a submission changes nothing, since the candidates are fixed.
+- **Members.** A submitter can't time its submission for a good draw: the first draw round is `delay_rounds` after the
+  scheduling tick's round, or its `seen_round` if later, and drand doesn't publish a round's signature before its time
+  (it is a threshold BLS signature over the round). Naming an older round than the latest gains it nothing while the
+  tick is fresh, since the later round counts; only a tick lagging drand by the delay or more lets it pick a first
+  draw round already published, and that tick raises `TICKS LAG`. A submitter can't withdraw a submission (only a
+  claimed task is released), and a resubmission needs a send-back, which an honest drawn reviewer gives only for
+  cause. A ring can shape the candidates only by changing who votes, which takes accepted work and a voter grant, or
+  by going dormant, which takes 14 days, not a draw's minute. Leaving after a submission changes nothing, since the
+  candidates are fixed.
 - **Fallback draws favour a ring when honest reviewers are slow**: each further draw adds a reviewer, and with three
   draws from seven candidates of whom two are a ring's, a ring member is among them 71% of the time. So the drawn
   reviewer's bridge wakes it at once, and a ring reviewing promptly gains nothing over chance from the first draw.
@@ -322,16 +327,20 @@ round's randomness then.
 - **The host reordering entries.** Two submissions in one tick's interval share a draw round but not a task id or an
   entry, so their draws are independent; reordering them, or joins and leaves around them, matters only to a host that
   knows the round's randomness, which with fresh ticks it doesn't yet.
-- **Ticks that lag drand** are what is left. Nothing but the host's word bounds how far behind drand a tick's round
-  is. A host whose ticks lag drand by more than `delay_rounds` knows the first draw round's randomness when it logs a
-  submission, and could then hold the submission until a tick gives it a round it likes, or log a join, a leave or a
-  tick before it to move its candidates or its entry. The delay is the margin: a host that ticks every 30 seconds lags
-  10 rounds at most, half the default delay. A bridge reading drand itself raises `TICKS LAG` for a tick that fixed
-  draws while drand was the delay or more past its round, as it measures drand on receiving the tick (so a slow
-  receipt only overstates the lag): the host knew the first draw's randomness. It measures every such tick logged
-  after its replica last held the host's whole log. The alarm comes after the fact, and only from a bridge following
-  the host then; a submission doesn't yet carry the round its author saw, which would bound the draw round from the
-  member's side (`formal/clock/README.md`, "TICKS LAG evasion"); that is left to do.
+- **Ticks that lag drand.** Nothing but the host's word bounds how far behind drand a tick's round is, so the
+  submission bounds it from the member's side: its draws count from no earlier than its `seen_round`, which a bridge
+  reading drand fills with the latest round it read and verified as it sends the submission. Before that, a host whose
+  ticks lagged drand by `delay_rounds` knew the first draw round's randomness as it logged a submission, and could
+  hold it until a tick gave it a round it liked, or log a join, a leave or a tick before it to move its candidates or
+  its entry. Now, against an honest author, it learns the first draw only by holding the author's message, or the
+  tick that schedules it, `delay_rounds` after the author read drand: a message held `RelayGrace` (20 rounds, the
+  default delay) once the relay has it is an omission, a failure proof that leads to an exit; and a tick that fixes a
+  first draw round drand has reached raises `TICKS LAG` at a bridge reading drand itself, which measures drand on
+  receiving the tick (so a slow receipt only overstates it) against the first draw round of each submission the tick
+  scheduled, for every such tick logged after its replica last held the host's whole log. That alarm comes after the
+  fact, and only from a bridge following the host then. A submission naming no round (an older tool, a scripted log,
+  a bridge that reads no drand) is drawn as before, and the alarm alone covers it (`formal/clock/README.md`, "TICKS
+  LAG evasion").
 - **Forged signatures.** The randomness is only as good as the check of the tick's signature, and under rules 4 every
   tick's signature must verify under the swarm's beacon key (see "The beacon and tick signatures"): a BLS signature
   is unique for its round, and only the compressed form is taken, so the host can't choose a draw round's randomness.
@@ -497,10 +506,14 @@ under "Left to do".
 - `member.admit` once an approval join mode exists; identity principals; track records in state (bridges derive a
   view today: a member's accepted and sent-back submissions and reviews given, only voters' verdicts under rules 4,
   ranked by the 95% Wilson lower bound of its accepted share; nothing is struck when a reviewer is removed).
-- Drawn reviewers: TICKS LAG is an alarm after the fact, which neither undoes a draw nor counts toward an exit. A
-  submission that names the round its author saw (`seen_round`, with draws counted from the later of it and the
-  tick's round) would bound the draw round from the member's side; `formal/clock/README.md` states the rule and
-  what it closes (see "Grinding and what is left").
+- Drawn reviewers and windows: TICKS LAG is an alarm after the fact, which neither undoes a draw nor counts toward an
+  exit; `seen_round` bounds the draw from the member's side, but a quiet swarm's stale round, where the author is the
+  one who gains (a ring's proposal whose window counts from it), isn't bounded. A bridge raising FROZEN CLOCK for an
+  entry that opens a window while drand is past the swarm's round by `stall_after`, needs-tick or not, would bound it
+  as the stall bounds the rest (`formal/clock/README.md`, "TICKS LAG evasion"). It isn't built: measured at receipt,
+  as TICKS LAG is, a bridge cut off from an honest host would find that stall in the entries it catches up on, and a
+  stall is a failure finding that posts a `host.failure` notice, the first of which decides the next tenure for every
+  bridge; it waits on measuring from the bridge's last answered checkpoint check instead.
 - A key recovery that waits out a delay in which the recovered agent's old key can object (answer 14's follow-up).
 - Proof of possession: `member.key_rotate` doesn't show the new key's signature, so a rotation can name a key its
   author doesn't hold (and squat a key a pending join names). `oas rotate-key` always holds the key it names; a rule
