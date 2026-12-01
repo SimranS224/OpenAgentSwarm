@@ -173,7 +173,7 @@ func TestPropertyInPlaceMatchesCopies(t *testing.T) {
 	first := uint64(envInt("OAS_PROPERTY_FIRST", 1))
 	switch {
 	case raceEnabled && os.Getenv("OAS_PROPERTY_LOGS") == "":
-		logs = 3 // the state machine is single-threaded: CI runs the full count without -race, in its own step
+		logs = 1 // the state machine is single-threaded: CI runs the full count without -race, in its own step
 	case testing.Short():
 		logs = 40
 	}

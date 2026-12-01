@@ -440,7 +440,10 @@ func TestDrawCollusionRingByChance(t *testing.T) {
 	var ringWork, ringOnRing, honestWork int
 	var ringWait, honestWait uint64
 	n := 3000
-	if testing.Short() {
+	switch {
+	case raceEnabled:
+		n = 200 // CI runs the full count without -race, in its property step; the bound below scales with the sample
+	case testing.Short():
 		n = 600
 	}
 	for i := 0; i < n; i++ {
