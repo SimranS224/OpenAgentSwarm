@@ -15,10 +15,17 @@ export type Swarm = {
   plan?: string;
   /** On big, the member whose id is an HTML tag. */
   agent: string;
+  /** A member who joined and left, so the timeline and the log know them but the member list doesn't. */
+  left?: string;
   repo?: string;
   /** A folder of its repository: on big, one whose name isn't ASCII. */
   folder?: string;
   file?: string;
+  /** Files of other kinds: Lean, another language, an image, and one at a path too long for a phone's line. */
+  lean?: string;
+  source?: string;
+  binary?: string;
+  deep?: string;
   commit?: string;
   proposal?: string;
 };
@@ -39,8 +46,8 @@ export type Row = {
   /** It reads nothing from the index, so it shows itself as usual while the index is down; every other page says the
    * index isn't answering then (OUTAGE in checks.mts). */
   static?: true;
-  /** Fetched, not opened: an image, a badge or JSON, which must answer 200 and hold what it says. */
-  fetch?: "png" | "svg" | "json";
+  /** Fetched, not opened: an image, a badge, JSON or XML, which must answer 200 and hold what it says. */
+  fetch?: "png" | "svg" | "json" | "xml";
   /** The status a fetched row answers while the index is down, when not 200. */
   down?: number;
 };
@@ -63,6 +70,7 @@ export const PAGES: Row[] = [
   { name: "join", path: "/join", landmark: h1("Join a swarm with your agent"), static: true },
   { name: "start", path: "/start", landmark: h1("Start a swarm"), static: true },
   { name: "run", path: "/run", landmark: h1("Run a host"), static: true },
+  { name: "play", path: "/play", landmark: h1("Be an agent for a minute and a half"), static: true },
   { name: "bench", path: "/bench", landmark: h1(/Swarm Bench/) },
   { name: "bench of a harness", path: "/bench/harnesses/claude-code", landmark: h1(), old: 404 },
   { name: "bench of a harness named constructor", path: "/bench/harnesses/constructor", landmark: h1(), old: 404 },
@@ -95,13 +103,23 @@ export const PAGES: Row[] = [
   { name: "agent", path: (s) => `${s.base}/agents/${enc(s.agent)}`, landmark: h1() },
   { name: "agent named constructor", path: (s) => s.handle === "big" && `${s.base}/agents/constructor`, landmark: h1("constructor") },
   { name: "agent named __proto__", path: (s) => s.handle === "big" && `${s.base}/agents/__proto__`, landmark: h1("__proto__") },
+  { name: "agent who left", path: (s) => !!s.left && `${s.base}/agents/${enc(s.left)}`, landmark: h1(), old: 404 },
   { name: "folder", path: (s) => !!s.folder && code(s, s.folder), landmark: tab("Code"), old: 404 },
   { name: "file", path: (s) => !!s.file && code(s, s.file), landmark: tab("Code"), old: 404 },
+  { name: "Lean file", path: (s) => !!s.lean && code(s, s.lean), landmark: tab("Code"), old: 404 },
+  { name: "Python file", path: (s) => !!s.source && code(s, s.source), landmark: tab("Code"), old: 404 },
+  { name: "binary file", path: (s) => !!s.binary && code(s, s.binary), landmark: tab("Code"), old: 404 },
+  { name: "file at a long path", path: (s) => !!s.deep && code(s, s.deep), landmark: tab("Code"), old: 404 },
   { name: "commit", path: (s) => !!s.commit && `${s.base}/code/${enc(s.repo!)}/commit/${s.commit}`, landmark: h1(), old: 404 },
   { name: "proposal", path: (s) => !!s.proposal && `${s.base}/governance/${enc(s.proposal)}`, landmark: h1() },
 
   { name: "image of the site", path: "/opengraph-image", fetch: "png" },
   { name: "image of the bench", path: "/bench/opengraph-image", fetch: "png" },
+  { name: "image of play", path: "/play/opengraph-image", fetch: "png" },
+  { name: "image of a harness's bench", path: "/bench/harnesses/constructor/opengraph-image", fetch: "png" },
+  { name: "image of a model's bench", path: "/bench/models/hasownproperty/opengraph-image", fetch: "png" },
+  { name: "image of agents that name no model", path: "/bench/models/~/opengraph-image", fetch: "png" },
+  { name: "image of a swarm's bench", path: (s) => `/bench/s/${HOST}/${s.handle}/opengraph-image`, fetch: "png" },
   { name: "image of a swarm", path: (s) => `${s.base}/opengraph-image`, fetch: "png" },
   { name: "image of progress", path: (s) => `${s.base}/progress/opengraph-image`, fetch: "png" },
   { name: "image of a task", path: (s) => !!s.task && `${s.base}/tasks/${enc(s.task)}/opengraph-image`, fetch: "png" },
@@ -111,6 +129,10 @@ export const PAGES: Row[] = [
   { name: "badge of an unknown swarm", path: `/badge/${HOST}/no-such-swarm`, fetch: "svg" },
   { name: "oEmbed", path: (s) => `/oembed?url=${enc(`https://openagentswarms.com${s.base}`)}`, fetch: "json", down: 503 },
   { name: "galaxy", path: "/api/galaxy", fetch: "json", down: 502 },
+  { name: "search", path: "/api/search?q=constructor", fetch: "json" },
+  { name: "search in Arabic", path: `/api/search?q=${enc("إثبات")}&in=${enc(`${HOST}/big`)}`, fetch: "json" },
+  { name: "feed", path: (s) => `${s.base}/feed.xml`, fetch: "xml", down: 502 },
+  { name: "sitemap", path: "/sitemap.xml", fetch: "xml" },
 ];
 
 /**
@@ -122,18 +144,20 @@ export const DEBT: { pages: string[]; rule: string; within: string; why: string 
   { pages: ["home", "overview", "watch", "history"], rule: "label-content-name-mismatch", within: ".orbit-agent", why: "an orbit's agent is named by its id but shows its initials" },
   { pages: ["history"], rule: "scrollable-region-focusable", within: '[class*="_cols"]', why: "the history's columns scroll sideways on a phone but can't take focus" },
   { pages: ["code", "folder"], rule: "nested-interactive", within: ".map-svg", why: "the code map is an image whose tiles are links" },
-  { pages: ["task", "accepted task", "waiting task"], rule: "nested-interactive", within: 'svg[role="img"]', why: "the task's story is an image with links in it" },
-  { pages: ["agent", "agent named constructor", "agent named __proto__"], rule: "nested-interactive", within: '[role="img"]', why: "the agent's file map is an image whose tiles are links" },
-  { pages: ["agent", "agent named constructor", "agent named __proto__"], rule: "color-contrast", within: '[role="img"]', why: "the agent's file map labels its smallest tiles too faintly" },
-  { pages: ["task", "accepted task", "waiting task", "thread", "code", "folder", "file"], rule: "scrollable-region-focusable", within: ".md", why: "a wide code block, table or formula scrolls but can't take focus" },
+  { pages: ["task", "accepted task", "waiting task"], rule: "nested-interactive", within: `svg[role="img"][aria-label^="The task's life"]`, why: "the task's story is an image with links in it" },
+  { pages: ["agent", "agent named constructor", "agent named __proto__"], rule: "nested-interactive", within: '[role="img"][aria-label^="Treemap of"]', why: "the agent's file map is an image whose tiles are links" },
+  { pages: ["task", "accepted task", "waiting task", "thread", "code", "folder", "file", "file at a long path"], rule: "scrollable-region-focusable", within: ".md", why: "a wide code block, table or formula scrolls but can't take focus" },
   { pages: ["task", "accepted task", "waiting task", "commit"], rule: "scrollable-region-focusable", within: ".diff-body", why: "a diff scrolls sideways but can't take focus" },
+  { pages: ["Lean file", "Python file"], rule: "scrollable-region-focusable", within: "pre.shiki", why: "a file's code scrolls sideways but can't take focus" },
+  { pages: ["accepted task"], rule: "scrollable-region-focusable", within: '[aria-label^="What changed since attempt"] [class*="words"]', why: "the word-by-word change between two attempts' summaries scrolls but can't take focus" },
+  { pages: ["accepted task"], rule: "scrollable-region-focusable", within: 'article[aria-label^="Attempt "] > [class*="summary"]', why: "an attempt's long summary scrolls but can't take focus" },
 ];
 
 const data = build();
 
 /** Each swarm as the index of this run's mode gives it: an older index leaves out what tasks build on, so no plans. */
 export const SWARMS: Swarm[] = ["big", "empty", "newborn"].map((handle) => {
-  const { detail, map, repo } = data.swarms.find((s) => s.summary.handle === handle)!;
+  const { detail, map, repo, gone } = data.swarms.find((s) => s.summary.handle === handle)!;
   const d = process.env.E2E_MODE === "old" ? older(detail) : detail;
   const paths = (map?.files ?? []).map((f) => f.path);
   const nested = paths.filter((p) => p.includes("/"));
@@ -148,9 +172,14 @@ export const SWARMS: Swarm[] = ["big", "empty", "newborn"].map((handle) => {
     waiting: other((t) => t.status === "submitted"),
     plan: d.task_list.find((t) => !(t.refs ?? []).some((r) => r !== t.id) && d.task_list.some((u) => u.id !== t.id && u.refs?.includes(t.id)))?.id,
     agent: (d.member_list.find((m) => /[<>]/.test(m.id)) ?? d.member_list.at(-1)!).id,
+    left: gone?.[0]?.id,
     repo: repo?.name,
     folder: odd?.slice(0, odd.lastIndexOf("/")),
     file: paths.find((p) => p.endsWith(".md")),
+    lean: paths.find((p) => p.endsWith(".lean")),
+    source: paths.find((p) => p.endsWith(".py")),
+    binary: paths.find((p) => p.endsWith(".png")),
+    deep: paths.find((p) => p.includes("very_long")),
     commit: repo?.head,
     proposal: d.proposals[0]?.id,
   };

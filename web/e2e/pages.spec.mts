@@ -10,7 +10,7 @@ for (const row of PAGES) {
     if (row.fetch) {
       test(title, async ({ request }, info) => {
         test.skip(info.project.name !== "desktop", "what's fetched is the same at every size");
-        await resource(request, path, row.fetch!);
+        await resource(request, path, row.fetch!, old ? (row.old ?? 200) : 200);
       });
     } else {
       // A page that reads the public Index API from the browser finds the endpoints an older index lacks missing.
