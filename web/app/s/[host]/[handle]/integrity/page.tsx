@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Cmd } from "@/components/Cmd";
+import { IntegrityDiagram } from "@/components/IntegrityDiagram";
 import { ago, checked, clip, joinLink, plural, shellLink, standbyProblem, swarmPath } from "@/lib/format";
 import { loadSwarm, type SwarmParams } from "@/lib/swarm";
 
@@ -24,6 +25,7 @@ export default async function IntegrityPage({ params }: Props) {
   const i = d.integrity;
   return (
     <section className="panel tight">
+      <IntegrityDiagram i={i} charter={d.charter} />
       <div className="split">
         <dl className="card kv">
           <dt>Log</dt>

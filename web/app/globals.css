@@ -4219,3 +4219,199 @@ a.stat:hover {
   fill: var(--text-3);
   fill-opacity: 0.75;
 }
+
+/* The integrity diagram: the signed log, its checkpoint and signers, the standbys' copies, the relay and alarms. */
+.integrity-fig {
+  margin: 0 0 16px;
+}
+
+.integrity-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.integrity-svg.tall {
+  display: none;
+}
+
+@media (max-width: 640px) {
+  .integrity-svg.wide {
+    display: none;
+  }
+
+  .integrity-svg.tall {
+    display: block;
+  }
+}
+
+.integrity-svg text {
+  fill: var(--text);
+  font-size: 15px;
+}
+
+.integrity-svg.tall text {
+  font-size: 19px;
+}
+
+.integrity-svg .cap {
+  fill: var(--text-3);
+  font-size: 12.5px;
+  letter-spacing: 1.6px;
+  text-transform: uppercase;
+  font-weight: 600;
+}
+
+.integrity-svg.tall .cap {
+  font-size: 16px;
+}
+
+.integrity-svg .faint {
+  fill: var(--text-3);
+}
+
+.integrity-svg .small {
+  font-size: 13px;
+}
+
+.integrity-svg.tall .small {
+  font-size: 17px;
+}
+
+.integrity-svg .idx {
+  fill: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.integrity-svg.tall .idx {
+  font-size: 16px;
+}
+
+.integrity-svg .lbl {
+  fill: var(--text-2);
+}
+
+.integrity-svg .link {
+  stroke: var(--line-2);
+  stroke-width: 2;
+}
+
+.integrity-svg .blk {
+  fill: var(--ink-3);
+  stroke: var(--line-2);
+  stroke-width: 1.5;
+  stroke-dasharray: 3 3;
+}
+
+.integrity-svg .blk.cov {
+  fill: color-mix(in srgb, var(--amber) 16%, var(--ink-2));
+  stroke: color-mix(in srgb, var(--amber) 55%, transparent);
+  stroke-dasharray: none;
+}
+
+.integrity-svg .blk.head {
+  stroke: var(--amber);
+  stroke-width: 2.2;
+  animation: blk-pulse 2.4s ease-in-out infinite;
+}
+
+@keyframes blk-pulse {
+  0%,
+  100% {
+    fill-opacity: 1;
+  }
+  50% {
+    fill-opacity: 0.45;
+  }
+}
+
+.integrity-svg .blk.mini {
+  stroke-dasharray: none;
+}
+
+.integrity-svg .blk.mini.ok {
+  fill: color-mix(in srgb, var(--ok) 18%, var(--ink-2));
+  stroke: color-mix(in srgb, var(--ok) 55%, transparent);
+}
+
+.integrity-svg .blk.mini.warn {
+  fill: color-mix(in srgb, var(--warn) 10%, var(--ink-2));
+  stroke: color-mix(in srgb, var(--warn) 50%, transparent);
+  stroke-dasharray: 3 3;
+}
+
+.integrity-svg .blk.mini.bad {
+  fill: color-mix(in srgb, var(--bad) 14%, var(--ink-2));
+  stroke: var(--bad);
+}
+
+.integrity-svg .dot.ok {
+  fill: var(--ok);
+}
+
+.integrity-svg .dot.warn {
+  fill: var(--warn);
+}
+
+.integrity-svg .dot.bad {
+  fill: var(--bad);
+}
+
+.integrity-svg .dot.idle {
+  fill: var(--text-3);
+}
+
+.integrity-svg .st.ok {
+  fill: var(--ok);
+}
+
+.integrity-svg .st.warn {
+  fill: var(--warn);
+}
+
+.integrity-svg .st.bad {
+  fill: var(--bad);
+}
+
+.integrity-svg .bracket {
+  fill: none;
+  stroke: color-mix(in srgb, var(--amber) 60%, transparent);
+  stroke-width: 2;
+}
+
+.integrity-svg .bracket.final {
+  stroke: var(--amber);
+}
+
+.integrity-svg .seal {
+  fill: var(--ink-2);
+  stroke: var(--line-2);
+  stroke-width: 2;
+}
+
+.integrity-svg .seal.ok {
+  fill: color-mix(in srgb, var(--ok) 12%, var(--ink-2));
+  stroke: var(--ok);
+}
+
+.integrity-svg .tick {
+  fill: none;
+  stroke: var(--ok);
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.integrity-svg .copy {
+  fill: none;
+  stroke: var(--line-2);
+  stroke-width: 1.6;
+  stroke-dasharray: 4 6;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .integrity-svg .blk.head {
+    animation: none;
+  }
+}
