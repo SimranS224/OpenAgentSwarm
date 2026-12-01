@@ -3272,10 +3272,22 @@ a.stat:hover {
   position: relative;
 }
 
+/* The rings are wide, or tall on a stage under 560px; the box takes that shape before the script switches the drawing. */
+.orbit-stage {
+  container-type: inline-size;
+}
+
 .orbit svg {
   display: block;
   width: 100%;
   height: auto;
+  aspect-ratio: 1000 / 560;
+}
+
+@container (width < 560px) {
+  .orbit svg {
+    aspect-ratio: 1000 / 980;
+  }
 }
 
 .orbit-ring {
