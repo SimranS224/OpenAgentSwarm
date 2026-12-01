@@ -8,7 +8,7 @@
   top: 68px;
   z-index: 12;
   margin-top: 20px;
-  padding: 14px 18px 10px;
+  padding: 14px 18px 8px;
   border: 1px solid var(--line-2);
   border-radius: 16px;
   background:
@@ -87,8 +87,30 @@
   cursor: default;
 }
 
+/* As wide as its longest label, so the bar never changes size as it plays and pauses. */
 .playBtn {
-  min-width: 132px !important;
+  min-width: 158px !important;
+}
+
+.more {
+  display: flex;
+  align-items: center;
+  gap: 6px 16px;
+  margin-top: 2px;
+}
+
+.more :global(.btn-sm) {
+  height: 30px;
+}
+
+.more .caption {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+
+.copied {
+  color: var(--ok);
 }
 
 .narrow {
@@ -751,28 +773,78 @@
   background: var(--ink-2);
 }
 
+/* On a phone only the clock, play and the scrubber stay in view: the rest scrolls with the page. */
 @media (max-width: 640px) {
   .bar {
+    display: contents;
+  }
+
+  .core {
+    position: sticky;
     top: 64px;
-    padding: 10px 12px 8px;
+    z-index: 12;
+    margin-top: 16px;
+    padding: 8px 12px 2px;
+    border: 1px solid var(--line-2);
+    border-radius: 14px;
+    background:
+      radial-gradient(ellipse at 0% 0%, color-mix(in srgb, var(--amber) 9%, transparent), transparent 55%),
+      color-mix(in srgb, var(--ink-1) 92%, transparent);
+    backdrop-filter: blur(12px);
+    box-shadow: 0 10px 34px rgba(0, 0, 0, 0.35);
+  }
+
+  .barTop {
+    flex-wrap: nowrap;
+    gap: 8px;
+  }
+
+  .clock {
+    gap: 6px;
   }
 
   .clock b {
-    font-size: 24px;
+    font-size: 22px;
+  }
+
+  .day {
+    font-size: 11px;
+    letter-spacing: 0.03em;
+  }
+
+  .utc {
+    font-size: 10.5px;
   }
 
   .controls {
     gap: 6px;
+    flex-wrap: nowrap;
   }
 
   .controls :global(.btn-sm) {
     height: 32px;
+    min-width: 34px;
     padding: 0 10px;
     font-size: 13px;
   }
 
   .playBtn {
-    min-width: 0 !important;
+    min-width: 76px !important;
+  }
+
+  .scrubber {
+    margin-top: 6px;
+  }
+
+  .more {
+    flex-wrap: wrap;
+    margin: 10px 2px 0;
+  }
+
+  .more .caption {
+    order: 2;
+    flex-basis: 100%;
+    white-space: normal;
   }
 
   .wide {
@@ -783,15 +855,12 @@
     display: inline;
   }
 
-  .barTop {
-    gap: 8px;
-  }
-
   .caption {
     font-size: 13px;
   }
 
-  .ticks span:nth-child(even):not(.nowTick) {
+  .ticks span:nth-child(even):not(.nowTick),
+  .ticks .late {
     display: none;
   }
 

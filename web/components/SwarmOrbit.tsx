@@ -27,8 +27,11 @@ import type { Timeline } from "@/lib/types";
 
 export type { OrbitMember, OrbitTask };
 
-/** The swarm as of a moment another component chose, as the History page's scrubber does, with the events just played. */
-export type OrbitMoment = { snap: Snap; played?: Ev[] };
+/**
+ * The swarm as of a moment another component chose, as the History page's scrubber does, with the events just played;
+ * with `jump`, the dots leap there rather than ease, as while the reader drags.
+ */
+export type OrbitMoment = { snap: Snap; played?: Ev[]; jump?: boolean };
 
 type Flash = { key: number; task: string; from: string; color: string };
 type NameSpot = { x: number; y: number; anchor: "start" | "middle" | "end"; chars: number };
@@ -340,7 +343,7 @@ export function SwarmOrbit({
   }, []);
 
   // A new snapshot (a refresh, a replay step) sets the dots moving; new rings put them in place.
-  useEffect(() => kick.current(), [snap, cursor, moment]);
+  useEffect(() => kick.current(moment?.jump), [snap, cursor, moment]);
   useEffect(() => kick.current(true), [geo, big]);
 
   // The replay's clock: advances virtual time, plays each event it passes, and lets React redraw a few times a second.

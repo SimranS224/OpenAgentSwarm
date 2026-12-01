@@ -27,10 +27,6 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   };
 }
 
-/**
- * The swarm at any moment of its history. The page renders the swarm as it is now; the moment in the address
- * (#t=2026-11-30T14:05:00Z) is read in the browser, so the page stays cached like the others.
- */
 /** When a task came into the state it is in now. */
 function sinceOf(t: Task): string | undefined {
   if (t.status === "accepted") return t.accepted_at ?? t.updated;
@@ -39,6 +35,10 @@ function sinceOf(t: Task): string | undefined {
   return t.updated ?? t.created;
 }
 
+/**
+ * The swarm at any moment of its history. The page renders the swarm as it is now; the moment in the address
+ * (#t=2026-11-30T14:05:00Z) is read in the browser, so the page stays cached like the others.
+ */
 export default async function HistoryPage({ params }: Props) {
   const r = await loadSwarm(params);
   if (!r.ok || !r.data.followed) return null;
@@ -85,8 +85,9 @@ export default async function HistoryPage({ params }: Props) {
           commits: x.commits.map((c) => ({ sha: c.sha, subject: clip(c.subject, 120), task: c.task, author: c.author })),
         }))}
         talk={posts}
-        allTalk={!talk.ok || talk.data.length < TALK}
+        allTalk={talk.ok && talk.data.length < TALK}
         messages={d.messages ?? 0}
+        renderedAt={Date.now()}
       />
     </>
   );

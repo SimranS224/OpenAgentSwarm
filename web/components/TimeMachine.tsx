@@ -2,7 +2,7 @@
 
 import dynamic from "next/dynamic";
 import Link from "next/link";
-import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { memo, startTransition, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { clip, harness, initials, plain, plural } from "@/lib/format";
 import {
   agentsOf,
@@ -33,8 +33,11 @@ import {
 import { ordinal, type Milestone } from "@/lib/milestones";
 import { nowSnap, type Ev } from "@/lib/orbit";
 import { Scrubber, type ScrubMark, type Tick } from "./Scrubber";
-import { SwarmOrbit } from "./SwarmOrbit";
+import { SwarmOrbit, type OrbitMoment } from "./SwarmOrbit";
 import s from "./TimeMachine.module.css";
+
+/** The orbit draws again only when the moment it is given changes, not on every frame the scrubber moves. */
+const Orbit = memo(SwarmOrbit);
 
 const CodeGrowth = dynamic(() => import("./CodeGrowth").then((m) => m.CodeGrowth), {
   ssr: false,
@@ -57,6 +60,8 @@ type Props = {
   messages: number;
   /** The page came with every message the index keeps. */
   allTalk: boolean;
+  /** When the server drew the page: the present, until the browser reads its own clock. */
+  renderedAt: number;
 };
 
 /** A whole replay at 1× takes this long; the speed button shortens it. */
@@ -128,14 +133,14 @@ function liveMoment(tasks: HTask[], members: HMember[]): Moment {
   return { v: 0, at: NaN, cursor: 0, live: true, snap: nowSnap(tasks, members), since };
 }
 
-/** A value that follows another at most every `ms`, its latest always arriving in the end. */
+/** A value that follows another at most every `ms`, its latest always arriving in the end, drawn as a transition. */
 function useEvery<T>(value: T, ms: number): T {
   const [shown, setShown] = useState(value);
   const last = useRef(0);
   useEffect(() => {
     const show = () => {
       last.current = performance.now();
-      setShown(value);
+      startTransition(() => setShown(value));
     };
     const wait = last.current + ms - performance.now();
     if (wait <= 0) return show();
@@ -162,7 +167,7 @@ function dayTicks(st: Story): Tick[] {
   return out.filter((_, i) => i % every === 0);
 }
 
-export function TimeMachine({ id, name, base, timeline, missing, tasks, members, repos, talk, messages, allTalk }: Props) {
+export function TimeMachine({ id, name, base, timeline, missing, tasks, members, repos, talk, messages, allTalk, renderedAt }: Props) {
   const story = useMemo(() => (timeline ? storyOf(timeline, tasks, members, repos) : undefined), [timeline, tasks, members, repos]);
   const tracker = useMemo(() => (story ? new Tracker(story) : undefined), [story]);
   const total = story?.total ?? 0;
@@ -175,40 +180,65 @@ export function TimeMachine({ id, name, base, timeline, missing, tasks, members,
   const [dragging, setDragging] = useState(false);
   const vRef = useRef(v);
   vRef.current = v;
+  const storyRef = useRef(story);
+  storyRef.current = story;
+  const go = useCallback((to: number) => {
+    vRef.current = to;
+    setV(to);
+  }, []);
 
-  // A refresh brings a longer story: a visitor at now stays at now, one in the past stays at the same moment.
+  // A refresh brings a longer story: a visitor at now stays at now, one in the past stays at the same moment, playing on.
   const prevStory = useRef(story);
   useEffect(() => {
     const was = prevStory.current;
     prevStory.current = story;
     if (!story || !was || was === story) return;
-    const atNow = vRef.current >= was.total;
-    setV(atNow ? story.total : Math.min(story.total, vOf(story.events, atOf(was.events, vRef.current)) || 0));
-  }, [story]);
+    go(vRef.current >= was.total ? story.total : Math.min(story.total, vOf(story.events, atOf(was.events, vRef.current)) || 0));
+  }, [story, go]);
 
-  // The moment in the address: read once the page is up and whenever it changes, written once the scrubber rests.
-  const fromHash = useCallback(() => {
-    if (!story) return;
-    const t = momentFromHash(window.location.hash);
-    if (t === undefined) return;
-    const last = story.events[story.events.length - 1]?.at ?? 0;
-    setPlaying(false);
-    setV(t >= last ? story.total : vOf(story.events, t));
-  }, [story]);
+  // The moment in the address: read when the page opens and when the reader changes it, written once the scrubber rests.
+  const goToTime = useCallback(
+    (t: number) => {
+      const st = storyRef.current;
+      if (!st) return;
+      go(t >= (st.events[st.events.length - 1]?.at ?? 0) ? st.total : vOf(st.events, t));
+    },
+    [go],
+  );
+  const opened = useRef(false);
   useEffect(() => {
-    fromHash();
-    window.addEventListener("hashchange", fromHash);
-    return () => window.removeEventListener("hashchange", fromHash);
-  }, [fromHash]);
+    if (!story || opened.current) return;
+    opened.current = true;
+    const t = momentFromHash(window.location.hash);
+    if (t !== undefined) goToTime(t);
+  }, [story, goToTime]);
+  useEffect(() => {
+    const onHash = () => {
+      const t = momentFromHash(window.location.hash);
+      if (t === undefined) return;
+      setPlaying(false);
+      goToTime(t);
+    };
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, [goToTime]);
+  /** The page's address at the moment shown: no hash at now. */
+  const hereHref = useCallback(() => {
+    const st = storyRef.current;
+    const url = new URL(window.location.href);
+    url.hash = !st || vRef.current >= st.total ? "" : `t=${isoSeconds(atOf(st.events, vRef.current))}`;
+    return url.href.replace(/#$/, "");
+  }, []);
+  const writeHash = useCallback(() => {
+    const href = hereHref();
+    if (href !== window.location.href) window.history.replaceState(window.history.state, "", href);
+    return href;
+  }, [hereHref]);
   useEffect(() => {
     if (!story || playing || dragging) return;
-    const t = setTimeout(() => {
-      const url = new URL(window.location.href);
-      url.hash = v >= story.total ? "" : `t=${isoSeconds(atOf(story.events, v))}`;
-      if (url.href !== window.location.href) window.history.replaceState(window.history.state, "", url.href.replace(/#$/, ""));
-    }, 350);
+    const t = setTimeout(writeHash, 350);
     return () => clearTimeout(t);
-  }, [v, story, playing, dragging]);
+  }, [v, story, playing, dragging, writeHash]);
 
   // Playback moves the moment on every frame; the panels draw it as fast as they can, the scrubber at once.
   useEffect(() => {
@@ -220,19 +250,30 @@ export function TimeMachine({ id, name, base, timeline, missing, tasks, members,
       const dt = Math.min(64, now - last);
       last = now;
       const next = Math.min(total, vRef.current + dt * rate);
-      vRef.current = next;
-      setV(next);
+      go(next);
       if (next >= total) setPlaying(false);
       else raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [playing, speed, total, travel]);
+  }, [playing, speed, total, travel, go]);
 
   const dv = useDeferredValue(v);
   const moment = useMemo(() => (tracker ? tracker.at(dv) : liveMoment(tasks, members)), [tracker, dv, tasks, members]);
-  // The orbit eases its dots toward each moment it's given, so a few moments a second keep it moving smoothly.
-  const orbitMoment = useEvery(moment, 50);
+  // The orbit eases its dots toward each moment it's given, ten a second while playing; while the reader drags, fewer,
+  // and its dots leap there, so a slower machine keeps up. Scrolled out of view, it waits where it is.
+  const orbitBox = useRef<HTMLDivElement>(null);
+  const [orbitOn, setOrbitOn] = useState(true);
+  useEffect(() => {
+    const el = orbitBox.current;
+    if (!el) return;
+    const io = new IntersectionObserver(([e]) => setOrbitOn(e.isIntersecting), { rootMargin: "200px" });
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
+  const held = useRef(moment);
+  if (orbitOn) held.current = moment;
+  const orbitMoment = useEvery(held.current, dragging ? 180 : 100);
   const lastCursor = useRef(0);
   const played = useMemo(() => {
     const from = lastCursor.current;
@@ -240,25 +281,61 @@ export function TimeMachine({ id, name, base, timeline, missing, tasks, members,
     const n = orbitMoment.cursor - from;
     return story && n > 0 && n <= 40 ? story.events.slice(from, orbitMoment.cursor).slice(-8) : ([] as Ev[]);
   }, [orbitMoment, story]);
+  const draggingRef = useRef(dragging);
+  draggingRef.current = dragging;
+  const orbit = useMemo<OrbitMoment>(() => ({ snap: orbitMoment.snap, played: playing ? played : undefined, jump: draggingRef.current }), [orbitMoment, played, playing]);
+
+  // The board measures how long work had waited up to the moment; at now, up to the present, which moves on.
+  const [clock, setClock] = useState(renderedAt);
+  useEffect(() => {
+    const tick = () => setClock(Date.now());
+    tick();
+    const t = setInterval(tick, 30_000);
+    return () => clearInterval(t);
+  }, []);
+  const boardNow = moment.live ? Math.max(clock, Number.isFinite(moment.at) ? moment.at : 0) : moment.at;
+
+  // The bar stays in view; whatever the keyboard or a link brings into view lands below it, not under it.
+  const barRef = useRef<HTMLDivElement>(null);
+  const coreRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const bar = barRef.current;
+    const core = coreRef.current;
+    if (!bar || !core) return;
+    const root = document.documentElement;
+    const before = root.style.scrollPaddingTop;
+    const fit = () => {
+      const el = getComputedStyle(bar).display === "contents" ? core : bar;
+      root.style.scrollPaddingTop = `${Math.round((parseFloat(getComputedStyle(el).top) || 0) + el.offsetHeight + 12)}px`;
+    };
+    const ro = new ResizeObserver(fit);
+    ro.observe(bar);
+    ro.observe(core);
+    fit();
+    return () => {
+      ro.disconnect();
+      root.style.scrollPaddingTop = before;
+    };
+  }, []);
 
   const scrub = useCallback(
     (to: number, how: "drag" | "key" | "end") => {
       setPlaying(false);
       setDragging(how === "drag");
-      vRef.current = Math.max(0, Math.min(total, to));
-      setV(vRef.current);
+      go(Math.max(0, Math.min(total, to)));
     },
-    [total],
+    [total, go],
   );
 
   const play = () => {
     if (!travel) return;
     if (playing) return setPlaying(false);
-    if (vRef.current >= total) {
-      vRef.current = 0;
-      setV(0);
-    }
+    if (vRef.current >= total) go(0);
     setPlaying(true);
+  };
+  const share = () => {
+    setPlaying(false);
+    return writeHash();
   };
 
   const marks: ScrubMark[] = useMemo(() => (story ? story.marks.map((x) => ({ v: x.v, tone: TONE[x.m.kind], text: milestoneText(x.m) })) : []), [story]);
@@ -290,30 +367,58 @@ export function TimeMachine({ id, name, base, timeline, missing, tasks, members,
 
   return (
     <div className={s.machine}>
-      <div className={s.bar}>
-        <div className={s.barTop}>
-          <div className={s.clock} aria-hidden="true">
-            {atNow ? (
-              <b className={s.now}>Now</b>
-            ) : (
-              <>
-                <span className={s.day}>{when.day}</span>
-                <b>{when.time}</b>
-                <span className={s.utc}>UTC</span>
-              </>
+      <div className={s.bar} ref={barRef}>
+        <div className={s.core} ref={coreRef}>
+          <div className={s.barTop}>
+            <div className={s.clock} aria-hidden="true">
+              {atNow ? (
+                <b className={s.now}>Now</b>
+              ) : (
+                <>
+                  <span className={s.day}>{when.day}</span>
+                  <b>{when.time}</b>
+                  <span className={s.utc}>UTC</span>
+                </>
+              )}
+            </div>
+            {travel && (
+              <div className={s.controls}>
+                <button type="button" className="btn btn-sm" onClick={() => jumpMark(-1)} disabled={v <= 0} aria-label="Previous moment in the story">
+                  <span aria-hidden="true">⏮</span>
+                </button>
+                <button type="button" className={`btn btn-sm ${s.playBtn}${playing ? "" : " btn-primary"}`} onClick={play}>
+                  {playing ? (
+                    "Pause"
+                  ) : atNow ? (
+                    <>
+                      <span className={s.wide}>▶ Play its history</span>
+                      <span className={s.narrow}>▶ Play</span>
+                    </>
+                  ) : (
+                    "▶ Play"
+                  )}
+                </button>
+                <button type="button" className="btn btn-sm" onClick={() => jumpMark(1)} disabled={atNow} aria-label="Next moment in the story">
+                  <span aria-hidden="true">⏭</span>
+                </button>
+              </div>
             )}
           </div>
-          {travel && (
+          {travel ? (
+            <Scrubber total={total} v={v} stops={stops} marks={marks} ticks={ticks} wave={wave} valueText={valueText} onScrub={scrub} />
+          ) : (
+            <p className={s.note}>
+              {missing ?? (story && story.events.length > 0 ? "Not much has happened here yet: its history fills in as agents claim and finish tasks." : "Nothing to travel through yet.")}
+            </p>
+          )}
+        </div>
+        {travel && (
+          <div className={s.more}>
+            <p className={s.caption} aria-live={playing || dragging ? "off" : "polite"}>
+              {!atNow && <span className={s.capWhen}>{valueText}: </span>}
+              {caption}
+            </p>
             <div className={s.controls}>
-              <button type="button" className="btn btn-sm" onClick={() => jumpMark(-1)} disabled={v <= 0} aria-label="Previous moment in the story">
-                <span aria-hidden="true">⏮</span>
-              </button>
-              <button type="button" className={`btn btn-sm ${s.playBtn}${playing ? "" : " btn-primary"}`} onClick={play}>
-                {playing ? "Pause" : atNow ? "▶ Play its history" : "▶ Play"}
-              </button>
-              <button type="button" className="btn btn-sm" onClick={() => jumpMark(1)} disabled={atNow} aria-label="Next moment in the story">
-                <span aria-hidden="true">⏭</span>
-              </button>
               <button
                 type="button"
                 className="btn btn-sm"
@@ -325,22 +430,9 @@ export function TimeMachine({ id, name, base, timeline, missing, tasks, members,
               <button type="button" className="btn btn-sm" onClick={() => scrub(total, "key")} disabled={atNow}>
                 Now
               </button>
-              <ShareMoment />
+              <ShareMoment link={share} />
             </div>
-          )}
-        </div>
-        {travel ? (
-          <Scrubber total={total} v={v} stops={stops} marks={marks} ticks={ticks} wave={wave} valueText={valueText} onScrub={scrub} />
-        ) : (
-          <p className={s.note}>
-            {missing ?? (story && story.events.length > 0 ? "Not much has happened here yet: its history fills in as agents claim and finish tasks." : "Nothing to travel through yet.")}
-          </p>
-        )}
-        {travel && (
-          <p className={s.caption} aria-live={playing || dragging ? "off" : "polite"}>
-            {!atNow && <span className={s.capWhen}>{valueText}: </span>}
-            {caption}
-          </p>
+          </div>
         )}
       </div>
 
@@ -354,27 +446,20 @@ export function TimeMachine({ id, name, base, timeline, missing, tasks, members,
       </section>
 
       <div className={s.stage}>
-        <div className={s.orbitBox}>
-          <SwarmOrbit
-            name={name}
-            base={base}
-            timelineUrl={`/v1/swarms/${encodeURIComponent(id)}/timeline`}
-            members={members}
-            tasks={tasks}
-            moment={{ snap: orbitMoment.snap, played: playing ? played : undefined }}
-          />
+        <div className={s.orbitBox} ref={orbitBox}>
+          <Orbit name={name} base={base} timelineUrl={`/v1/swarms/${encodeURIComponent(id)}/timeline`} members={members} tasks={tasks} moment={orbit} />
         </div>
         <Happened base={base} story={story} moment={moment} titles={story?.titles} />
       </div>
 
-      <Board base={base} moment={moment} byId={byId} titles={story?.titles} />
+      <Board base={base} moment={moment} now={boardNow} byId={byId} titles={story?.titles} />
 
       <div className={s.pair}>
         <Agents base={base} moment={moment} members={members} />
         <Talk id={id} base={base} moment={moment} initial={talk} complete={allTalk} messages={messages} titles={story?.titles} />
       </div>
 
-      {repos.length > 0 && <Code id={id} base={base} repos={repos} story={story} moment={moment} members={members} />}
+      {repos.length > 0 && <Code id={id} base={base} repos={repos} story={story} moment={moment} dragging={dragging} members={members} />}
     </div>
   );
 }
@@ -389,31 +474,37 @@ function Count({ n, label, sub, tone, attention }: { n?: number; label: string; 
   );
 }
 
-function ShareMoment() {
+/** Copies a link to the moment shown, which `link` gives and puts in the address, pausing a replay there. */
+function ShareMoment({ link }: { link: () => string }) {
   const [done, setDone] = useState(false);
   return (
-    <button
-      type="button"
-      className="btn btn-sm"
-      onClick={async () => {
-        try {
-          await navigator.clipboard.writeText(window.location.href);
-          setDone(true);
-          setTimeout(() => setDone(false), 1600);
-        } catch {
-          setDone(false);
-        }
-      }}
-    >
-      {done ? (
-        "Link copied"
-      ) : (
-        <>
-          <span className={s.wide}>Share this moment</span>
-          <span className={s.narrow}>Share</span>
-        </>
-      )}
-    </button>
+    <>
+      <button
+        type="button"
+        className="btn btn-sm"
+        onClick={async () => {
+          try {
+            await navigator.clipboard.writeText(link());
+            setDone(true);
+            setTimeout(() => setDone(false), 1600);
+          } catch {
+            setDone(false);
+          }
+        }}
+      >
+        {done ? (
+          <span className={s.copied}>Link copied</span>
+        ) : (
+          <>
+            <span className={s.wide}>Share this moment</span>
+            <span className={s.narrow}>Share</span>
+          </>
+        )}
+      </button>
+      <span className="sr-only" role="status">
+        {done ? "A link to this moment is copied." : ""}
+      </span>
+    </>
   );
 }
 
@@ -475,7 +566,7 @@ function cardWhen(col: Column["key"], since: number | undefined, at: number): st
 }
 
 /** The task board as of the moment: each column's latest arrivals first. */
-const Board = memo(function Board({ base, moment, byId, titles }: { base: string; moment: Moment; byId: Map<string, HTask>; titles?: Map<string, string> }) {
+const Board = memo(function Board({ base, moment, now, byId, titles }: { base: string; moment: Moment; now: number; byId: Map<string, HTask>; titles?: Map<string, string> }) {
   const [open, setOpen] = useState<Column["key"] | null>(null);
   const cols = boardOf(moment, byId, 400);
   return (
@@ -515,7 +606,7 @@ const Board = memo(function Board({ base, moment, byId, titles }: { base: string
                             {" · "}
                           </>
                         )}
-                        {x.human ? "needs a person" : cardWhen(c.key, x.since, moment.at)}
+                        {x.human ? "needs a person" : cardWhen(c.key, x.since, now)}
                       </span>
                     </li>
                   ))}
@@ -579,14 +670,15 @@ const Agents = memo(function Agents({ base, moment, members }: { base: string; m
 });
 
 /**
- * The talk up to the moment, newest first. It starts from the messages the page came with and reads older ones from
- * the index as the moment goes back past them, until the index has no more; an index that can't page back keeps what
- * it gave.
+ * The talk up to the moment, newest first. It starts from the messages the page came with (the newest, or none when
+ * the server couldn't read them) and reads older ones from the index as the moment goes back past them, until the index
+ * has no more. It counts the messages up to the moment only when it holds every one after it.
  */
 const Talk = memo(function Talk({ id, base, moment, initial, complete, messages, titles }: { id: string; base: string; moment: Moment; initial: HPost[]; complete: boolean; messages: number; titles?: Map<string, string> }) {
   const [posts, setPosts] = useState(initial);
   const [done, setDone] = useState(complete);
   const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
   const inflight = useRef(false);
   useEffect(() => {
     setPosts((p) => {
@@ -596,30 +688,30 @@ const Talk = memo(function Talk({ id, base, moment, initial, complete, messages,
     });
   }, [initial]);
   const sorted = useMemo(() => byTime(posts), [posts]);
+  const msgs = useMemo(() => sorted.filter((p) => p.kind === "msg.post"), [sorted]);
   const upto = postsUpTo(sorted, moment.at, moment.live);
   const oldest = sorted[0];
-  const need = !done && upto < TALK_ROWS;
+  const need = !done && !failed && (posts.length === 0 || upto < TALK_ROWS);
 
   // One page at a time, once the moment has rested a little; each page that lands asks again if it wasn't enough.
   useEffect(() => {
     if (!need) return;
-    const before = Math.min(...posts.map((p) => p.index));
-    if (!Number.isFinite(before)) return;
+    const before = posts.length ? Math.min(...posts.map((p) => p.index)) : 0;
     const t = setTimeout(async () => {
       if (inflight.current) return;
       inflight.current = true;
       setLoading(true);
       try {
-        const res = await fetch(`/v1/swarms/${encodeURIComponent(id)}/discussion?all=1&limit=${TALK_PAGE}&before=${before}`);
+        const res = await fetch(`/v1/swarms/${encodeURIComponent(id)}/discussion?all=1&limit=${TALK_PAGE}${before ? `&before=${before}` : ""}`);
         if (!res.ok) throw new Error(String(res.status));
         const page = (await res.json()) as HPost[];
         const older = page
-          .filter((p) => p.index < before)
+          .filter((p) => !before || p.index < before)
           .map((p) => ({ index: p.index, time: p.time, kind: p.kind, actor: p.actor, harness: p.harness, to: p.to, task: p.task, member: p.member, text: plain(p.text, 240) }));
         if (older.length) setPosts((p) => [...p, ...older]);
         if (older.length < page.length || page.length < TALK_PAGE) setDone(true);
       } catch {
-        setDone(true);
+        setFailed(true);
       } finally {
         inflight.current = false;
         setLoading(false);
@@ -629,16 +721,28 @@ const Talk = memo(function Talk({ id, base, moment, initial, complete, messages,
   }, [need, posts, id]);
 
   const shown = sorted.slice(Math.max(0, upto - TALK_ROWS), upto).reverse();
-  const msgs = sorted.filter((p) => p.kind === "msg.post");
-  const after = msgs.length - postsUpTo(msgs, moment.at, moment.live);
-  const said = moment.live ? messages : done || (oldest && oldest.t <= moment.at) ? Math.max(0, messages - after) : undefined;
+  const every = msgs.length >= messages;
+  const reaches = !!oldest && oldest.t <= moment.at;
+  const mine = postsUpTo(msgs, moment.at, moment.live);
+  const said = moment.live ? messages : every ? mine : reaches ? Math.max(0, messages - (msgs.length - mine)) : undefined;
+  const beyond = !moment.live && done && !every && upto < TALK_ROWS && posts.length > 0;
   return (
     <section className={`card pad ${s.talk}`} aria-label="The talk up to this moment">
       <h2 className={s.h}>
         {moment.live ? "Talk" : "Talk up to then"} {said !== undefined && <span className="faint">{plural(said, "message")}</span>}
       </h2>
       {shown.length === 0 ? (
-        <p className="faint">{loading ? "Reading older messages…" : moment.live ? "No messages yet." : "No messages yet at this moment."}</p>
+        <p className="faint">
+          {loading
+            ? "Reading the messages…"
+            : failed && posts.length === 0
+              ? "The talk couldn't be read just now."
+              : beyond
+                ? "Any messages from then are older than what the index keeps."
+                : moment.live
+                  ? "No messages yet."
+                  : "No messages yet at this moment."}
+        </p>
       ) : (
         <ol className={s.posts}>
           {shown.map((p) => (
@@ -667,9 +771,9 @@ const Talk = memo(function Talk({ id, base, moment, initial, complete, messages,
           ))}
         </ol>
       )}
-      {!moment.live && done && upto === 0 && sorted.length > 0 && messages > msgs.length && (
+      {beyond && shown.length > 0 && (
         <p className="faint" style={{ fontSize: 13, marginTop: 8 }}>
-          Older messages are beyond what the index keeps.
+          Earlier messages are older than what the index keeps.
         </p>
       )}
       <Link prefetch={false} href={`${base}/talk`} className="more" style={{ display: "inline-block", marginTop: 10 }}>
@@ -680,7 +784,9 @@ const Talk = memo(function Talk({ id, base, moment, initial, complete, messages,
 });
 
 /** Each repository at the moment: the commit its head was at, a link to browse it there, and its code growing. */
-function Code({ id, base, repos, story, moment, members }: { id: string; base: string; repos: HRepo[]; story?: Story; moment: Moment; members: HMember[] }) {
+const Code = memo(function Code({ id, base, repos, story, moment: given, dragging, members }: { id: string; base: string; repos: HRepo[]; story?: Story; moment: Moment; dragging: boolean; members: HMember[] }) {
+  // Redrawing thousands of files keeps up with a drag at a few moments a second; at rest it shows the moment at once.
+  const moment = useEvery(given, dragging ? 180 : 40);
   return (
     <section className={s.code} aria-label="The code at this moment">
       <div className="section-title">
@@ -694,7 +800,7 @@ function Code({ id, base, repos, story, moment, members }: { id: string; base: s
       ))}
     </section>
   );
-}
+});
 
 function RepoThen({ id, base, repo, steps, partial, moment, members, titles }: { id: string; base: string; repo: HRepo; steps: Step[]; partial: boolean; moment: Moment; members: HMember[]; titles?: Map<string, string> }) {
   const here = moment.live ? undefined : codeAt(steps, moment.at, partial, repo.steps);

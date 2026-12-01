@@ -167,7 +167,7 @@ export function Scrubber({ total, v, stops, marks, ticks, wave, valueText, onScr
       </div>
       <div className={s.ticks} aria-hidden="true">
         {ticks.map((t, i) => (
-          <span key={i} style={{ left: `${(t.v / Math.max(total, 1)) * 100}%` }}>
+          <span key={i} className={t.v > total * 0.9 ? s.late : undefined} style={{ left: `${(t.v / Math.max(total, 1)) * 100}%` }}>
             {t.label}
           </span>
         ))}
