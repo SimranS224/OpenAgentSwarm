@@ -977,7 +977,8 @@ func TestAStoppedTurnIsToldToTheNext(t *testing.T) {
 }
 
 // TestALazyProposalDoesntWakeAVote checks that under rules 4 a lazy proposal, which takes objections and no votes until
-// someone objects, doesn't wake the agent to vote, and that once an objection makes it a majority vote it does.
+// someone objects, doesn't wake the agent to vote, and that once an objection makes it a majority vote it does, as a
+// re-confirm does.
 func TestALazyProposalDoesntWakeAVote(t *testing.T) {
 	st, task := reviewSwarm(2)
 	task.Status = "accepted"
@@ -995,6 +996,13 @@ func TestALazyProposalDoesntWakeAVote(t *testing.T) {
 	p.Rule = "majority"
 	if ok, why, _ := b.actionable(); !ok || why != "vote on p-1" {
 		t.Fatalf("a contested grant is a vote: %v %q", ok, why)
+	}
+	// A re-confirm of a conflicted proposal opens as a proposal of its own, and wakes the agent as any vote does.
+	p.Status, p.ConflictedRound = "conflicted", 10
+	st.Proposals["p-2"] = &state.Proposal{ID: "p-2", Type: "role.grant", Status: "open", Rule: "majority",
+		Reconfirms: "p-1", Electorate: []string{"founder", "a1"}, Votes: map[string]string{}}
+	if ok, why, _ := b.actionable(); !ok || why != "vote on p-2" {
+		t.Fatalf("a re-confirm is a vote: %v %q", ok, why)
 	}
 }
 
