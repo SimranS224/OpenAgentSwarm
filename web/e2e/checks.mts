@@ -152,11 +152,13 @@ export type Expect = {
   storage?: Record<string, string>;
   /** Console errors it's allowed, matched against the message and the address it names. */
   allow?: RegExp;
+  /** What it must do when used, tried once the rest holds. */
+  act?: (p: Page) => Promise<void>;
 };
 
 /** Opens path and checks what every page must hold to: its status, its landmark, no broken part, no member's script
  * run, stillness when the reader asks for less motion, nothing wider than the screen, no serious accessibility
- * problem, and a quiet console. */
+ * problem, what it must do when used, and a quiet console. */
 export async function check(page: Page, path: string, row: Expect) {
   const statuses = [row.status ?? 200].flat();
   const { problems, dialogs } = listen(page, () => page.url(), row.allow);
@@ -181,6 +183,7 @@ export async function check(page: Page, path: string, row: Expect) {
   expect(await motion(page), "nothing moves for a reader who asked for less motion").toEqual([]);
   expect(await overflow(page), "nothing reaches past the right edge").toEqual([]);
   expect(await violations(page, row.name), "no serious or critical accessibility violations").toEqual([]);
+  if (row.act) await row.act(page);
   expect(problems, "the console stays quiet").toEqual([]);
 }
 

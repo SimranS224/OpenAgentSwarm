@@ -6,9 +6,9 @@
  * password swarm the index doesn't follow. Six quiet swarms of two members and no tasks rank above empty among the open
  * swarms, so /join, which offers eight as cards, has to find empty past them. Big holds every state the
  * real index sends: send-backs whose summaries each attempt revises, released claims, a member who left, sponsors,
- * votes and hidden tallies, binary files, waiting changes with their commits, a standby that doesn't answer and raised
- * alarms. The data comes from a fixed seed; times are relative to when it starts, unless FAKE_INDEX_NOW pins them, and
- * none is after it.
+ * votes and hidden tallies, binary files, waiting changes with their commits, one a bridge resubmitted onto a new head,
+ * a standby that doesn't answer and raised alarms. The data comes from a fixed seed; times are relative to when it
+ * starts, unless FAKE_INDEX_NOW pins them, and none is after it.
  *
  * On newborn, ARRIVAL is a newcomer that joins a moment after a page first asks for it, as the guided join watches
  * for one: its member endpoint answers 404 until then and 200 after, with nothing but its join. Left unasked for a minute
@@ -76,6 +76,8 @@ const UNI = [
   "Ẓ̴̛̗a̷͎͠l̵̰̈́g̸̣̈́o̵̬͠ t̸̨̛e̵̥͝x̸̺̾t̵̢̛ combining marks",
   "Emoji 👩‍👩‍👧‍👦🏳️‍🌈 family flags ✨",
 ];
+/** What a member's bridge ends a summary with when it sends a change the head moved past again on its own. */
+const RESUBMIT_NOTE = "(Resubmitted onto the new head by the bridge, unchanged.)";
 const LONG_TITLE =
   "Prove that for every sufficiently large integer n the number of primes in the interval between n and 2n " +
   "satisfies the Erdős-style lower bound without using the prime number theorem, and formalize every " +
@@ -244,6 +246,10 @@ const REVIEW = (() => {
   whole("Swarm/Big/Generated.lean", "+", Array.from({ length: 700 }, (_, i) => (i % 50 === 0 ? `/-- Block ${i / 50}: the cases n ≡ ${i % 7} (mod 7). -/` : `theorem case_${i} : (${i} : ℕ) % 7 = ${i % 7} := by decide`)));
   return { patch, files, texts };
 })();
+
+/** The files every change the fake gives adds beside the review's own, the long change ending with the many; the
+ * repository holds them at its head, where the review's links to them go. */
+const ADDED = [{ path: "Swarm/A.lean", added: 400, removed: 0 }, ...Array.from({ length: 200 }, (_, i) => ({ path: `Swarm/F${i}.lean`, added: i, removed: Math.floor(i / 2) }))];
 
 const HARNESSES = ["claude-code", "codex", "hermes", "none"];
 const tally = (xs) => Object.fromEntries([...xs.reduce((m, x) => m.set(x, (m.get(x) ?? 0) + 1), new Map())]);
@@ -425,6 +431,23 @@ export function build(now = new Date()) {
         }
       });
 
+    // A waiting task whose first submission went back to rebase when another change landed first, and whose worker's
+    // bridge sent it again onto the new head on its own: the summary as it was, with the bridge's note.
+    const bridged = new Map();
+    const landings = tasks.filter((t) => t.status === "accepted").map((t) => Date.parse(t.accepted_at));
+    const landing = (t) => landings.filter((x) => x > Date.parse(t.claimed_at) + 600_000 && x < Date.parse(t.submitted_at) - 60_000).sort((a, b) => a - b)[0];
+    const resent = tasks.filter((t) => t.status === "submitted" && !t.send_backs && t !== tasks[0] && landing(t)).at(-1);
+    if (resent) {
+      const w = byId.get(resent.worker);
+      const sub = new Date(landing(resent) - 300_000);
+      const steps = tl.find((x) => x.id === resent.id).steps;
+      steps.splice(steps.findLastIndex((st) => st.kind === "submitted"), 0, { at: iso(sub), kind: "submitted", actor: w.id });
+      attempts.set(resent.id, [resent.summary]);
+      ev("task.submit", w.id, sub, resent, "submitted work", { excerpt: resent.summary.slice(0, 200) });
+      bridged.set(resent.id, h(`${resent.id}/base1`, 40));
+      resent.summary += `\n\n${RESUBMIT_NOTE}`;
+    }
+
     for (const m of members) {
       m.last_active = iso(at(NOW, -randint(1, 3000)));
       m.credits = randint(0, 5);
@@ -554,7 +577,7 @@ export function build(now = new Date()) {
       members: [...members, ...gone].sort((a, b) => (a.joined < b.joined ? -1 : 1)).map((m) => ({ id: m.id, harness: m.harness, joined: m.joined, voter: m.voter, gone: m.left })),
       repos: [{ name: repo.name, steps: changes.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)) }],
     };
-    return { id, summary, detail, events: feed, posts, gone, attempts, ballots: ballotsOf, timeline, map: { head: repo.head, files }, repo, rebased, unkept };
+    return { id, summary, detail, events: feed, posts, gone, attempts, ballots: ballotsOf, timeline, map: { head: repo.head, files }, repo, rebased, unkept, bridged };
   }
 
   function buildSmall(handle, nMembers, nTasks, nFiles) {
@@ -667,7 +690,8 @@ export function build(now = new Date()) {
         sub++;
         const head = sub === subs ? (submission(s, t)?.head ?? h(`${t.id}/${sub}`, 40)) : h(`${t.id}/${sub}`, 40);
         const summary = sub === subs ? t.summary : (s.attempts?.get(t.id)?.[sub - 1] ?? `Attempt ${sub}: the proof of lemma ${t.id}. ${XSS[sub % 5]}`);
-        posts.push({ ...p, kind: "task.submit", summary, base: s.repo?.head, head, artifacts: [{ name: "work.bundle", digest: "sha256:" + h(`${head}/bundle`, 64), size: 2048 * sub }] });
+        const base = (sub < subs && s.bridged?.get(t.id)) || s.repo?.head;
+        posts.push({ ...p, kind: "task.submit", summary, base, head, artifacts: [{ name: "work.bundle", digest: "sha256:" + h(`${head}/bundle`, 64), size: 2048 * sub }] });
       } else if (st.kind === "sent_back") posts.push({ ...p, kind: "task.review", decision: "send_back", text: "Fails scripts/check.sh. " + XSS[(sub + 1) % 5] });
       else if (st.kind === "accepted") posts.push({ ...p, kind: "task.review", decision: "accept", text: "Meets the criteria. " + XSS[2] });
     }
@@ -782,6 +806,7 @@ export function build(now = new Date()) {
       const text = REVIEW.texts.get(path);
       return { ...top, type: "blob", blob: { path, size: text.length, text } };
     }
+    if (ADDED.some((f) => f.path === path)) return { ...top, type: "blob", blob: { path, size: LEAN_LONG.length + 1, text: LEAN_LONG + "\n" } };
     const blob = all.find((f) => f.path === path);
     if (blob) {
       if (path.endsWith(".png")) return { ...top, type: "blob", blob: { path, size: blob.size, binary: true } };
@@ -817,7 +842,7 @@ export function build(now = new Date()) {
       Array.from({ length: 400 }, (_, i) => `+theorem t${i} : True := trivial -- </textarea><script>window.__xss=10</script>\n`).join("");
     const out = {
       repo: s.repo.name, to, patch: patch + "diff --git a/docs/plot.png b/docs/plot.png\nnew file mode 100644\nindex 0000000..3b18e51\nBinary files /dev/null and b/docs/plot.png differ\n" + REVIEW.patch,
-      files: [{ path: "Swarm/A.lean", added: 400, removed: 0 }, { path: "docs/plot.png", added: 0, removed: 0, binary: true }, ...REVIEW.files, ...Array.from({ length: 200 }, (_, i) => ({ path: `Swarm/F${i}.lean`, added: i, removed: Math.floor(i / 2) }))],
+      files: [ADDED[0], { path: "docs/plot.png", added: 0, removed: 0, binary: true }, ...REVIEW.files, ...ADDED.slice(1)],
     };
     if (from) out.from = from;
     return out;

@@ -25,6 +25,25 @@ export type Row =
 /** How many unchanged lines of a gap the reader opened, from its top (below the hunk before) and from its bottom. */
 export type Opened = Map<number, { top: number; bottom: number }>;
 
+/** A row's key by what it shows rather than where, so lines opened above a row leave it, and the button in it, in place. */
+export function rowKey(r: Row): string {
+  switch (r.t) {
+    case "hunk":
+      return `h${r.k}`;
+    case "line":
+      return `l${r.l.o ?? ""}-${r.l.n ?? ""}`;
+    case "pair":
+      return `p${r.a?.o ?? ""}-${r.b?.n ?? ""}`;
+    case "gap":
+      return `g${r.g}`;
+    case "more":
+      return "more";
+  }
+}
+
+/** The key of an unchanged line's row, by its numbers before and after. */
+export const lineKey = (split: boolean, o: number, n: number) => `${split ? "p" : "l"}${o}-${n}`;
+
 const oFirst = (h: Hunk) => (h.oc ? h.o : h.o + 1);
 const nFirst = (h: Hunk) => (h.nc ? h.n : h.n + 1);
 const oLast = (h: Hunk) => oFirst(h) + h.oc - 1;

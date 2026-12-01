@@ -34,6 +34,15 @@ export type Attempt = {
 
 export type Story = { posts: StoryPost[]; attempts: Attempt[] };
 
+/** What a member's bridge ends a summary with when it sends a change the head moved past again on its own. */
+const RESUBMIT_NOTE = "(Resubmitted onto the new head by the bridge, unchanged.)";
+
+/** An attempt's summary without the bridge's note, and whether it ends with one. */
+export function ownSummary(summary?: string): { text?: string; bridged: boolean } {
+  const t = summary?.trim();
+  return t?.endsWith(RESUBMIT_NOTE) ? { text: t.slice(0, -RESUBMIT_NOTE.length).trim(), bridged: true } : { text: t, bridged: false };
+}
+
 const ms = (iso?: string) => {
   const t = iso ? Date.parse(iso) : NaN;
   return Number.isFinite(t) ? t : undefined;
