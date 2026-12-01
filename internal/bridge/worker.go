@@ -193,16 +193,30 @@ func (b *Bridge) reviewStaggerLocked() time.Duration {
 	return min(max(time.Duration(median)*proto.DrandPeriod*time.Second*3/2, ReviewStagger), MaxReviewStagger)
 }
 
-// OffersTask says whether the worker offers me an open task: a starter task only to a member who doesn't vote yet,
-// since starter tasks are how newcomers earn a vote, and any other task to anyone but its creator.
+// OffersTask says whether the worker offers me an open task: a starter task to a member who doesn't vote yet, since
+// starter tasks are how newcomers earn a vote, or, once every member votes, to anyone but its creator, as any other
+// task. Kept for newcomers who don't exist, a starter task was offered to no one and stalled a swarm where all vote.
 func OffersTask(st *state.State, t *state.Task, me string) bool {
 	if t.Status != "open" {
 		return false
 	}
-	if t.Starter {
-		return !st.IsVoter(me)
+	if t.Starter && !st.IsVoter(me) {
+		return true
+	}
+	if t.Starter && newcomers(st) {
+		return false
 	}
 	return t.Creator != me
+}
+
+// newcomers reports whether a current member doesn't vote yet.
+func newcomers(st *state.State) bool {
+	for id, m := range st.Members {
+		if !m.Left && !m.Removed && !st.IsVoter(id) {
+			return true
+		}
+	}
+	return false
 }
 
 // SponsorRank is me's place among the voters who could sponsor member now.
