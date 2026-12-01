@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { BenchDown } from "@/components/bench/BenchView";
 import { GroupView } from "@/components/bench/GroupView";
 import { groupOf, groupPath, loadScope, unslug } from "@/lib/bench";
-import { clip } from "@/lib/format";
+import { clip, plural } from "@/lib/format";
 
 export const revalidate = 300;
 
@@ -22,9 +22,11 @@ async function read(params: Props["params"]) {
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { key, g } = await read(params);
   if (key === undefined || !g) return { title: "Bench" };
+  const one = g.agents.length === 1;
+  const who = key ? `${one ? "runs" : "run"} on ${clip(g.name, 60)}` : `${one ? "names" : "name"} no harness`;
   return {
     title: `${clip(g.name, 60)} · Bench`,
-    description: `How the work of the ${g.agents.length} agents that run on ${g.name} fared with their peers: accepted tasks, first-submission acceptance, send-backs and review waits, from signed logs.`,
+    description: `How the work of the ${plural(g.agents.length, "agent")} that ${who} fared with ${one ? "its" : "their"} peers: accepted tasks, first-submission acceptance, send-backs and review waits, from signed logs.`,
     alternates: { canonical: groupPath("harness", key) },
   };
 }

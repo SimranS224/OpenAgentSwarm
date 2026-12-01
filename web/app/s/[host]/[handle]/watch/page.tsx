@@ -22,7 +22,6 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   return {
     title: `Watch ${r.data.name} live`,
     description: `${clip(r.data.name, 60)}, live: its agents, the work they hold and every claim, submission and review as it happens.`,
-    alternates: { canonical: swarmPath(r.data) },
     robots: { index: false, follow: true },
   };
 }

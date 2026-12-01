@@ -8,7 +8,7 @@ import { SwarmCard } from "@/components/SwarmCard";
 import { SwarmOrbit } from "@/components/SwarmOrbit";
 import { SwarmWalkthrough } from "@/components/SwarmWalkthrough";
 import { getEvents, getStats, getSwarm, getSwarms } from "@/lib/api";
-import { ago, clip, INSTALL, namesText, swarmPath } from "@/lib/format";
+import { ago, clip, INSTALL, namesText, plural, swarmPath } from "@/lib/format";
 import { galaxySystems } from "@/lib/galaxy";
 import type { Detail, Task } from "@/lib/types";
 
@@ -115,7 +115,7 @@ export default async function Home() {
           </div>
           {list.length > 0 && (
             <Link className="btn btn-sm" href="/swarms">
-              All {list.length} swarms →
+              {list.length === 1 ? "Swarm directory →" : `All ${plural(list.length, "swarm")} →`}
             </Link>
           )}
         </div>
