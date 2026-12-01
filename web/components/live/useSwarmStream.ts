@@ -27,6 +27,8 @@ const IDLE_AFTER_MS = 15 * 60_000;
 const IDLE_POLL_MS = 15_000;
 /** While the site doesn't answer, each try waits twice as long as the one before, up to this. */
 const MAX_BACKOFF_MS = 30_000;
+/** An answer this long after the one before finds a page that wasn't following, whose events it words as catching up. */
+const LOST_MS = 45_000;
 const INPUT = ["pointerdown", "keydown", "wheel", "touchstart"];
 
 /**
@@ -45,10 +47,7 @@ export function useSwarmStream(swarm: string, after: number, on: FeedHandlers, {
     let ctl: AbortController | undefined;
     let last = afterRef.current;
     let fails = 0;
-    // When the last answer came and how long the page meant to wait for the next: an answer much later than that finds
-    // a page that wasn't following, and its events are worded as catching up.
     let answered = 0;
-    let waited = POLL_MS;
     let active = Date.now();
     const url = `/api/live?${new URLSearchParams({ swarm })}`;
 
@@ -61,7 +60,6 @@ export function useSwarmStream(swarm: string, after: number, on: FeedHandlers, {
     };
     const schedule = (ms = delay()) => {
       window.clearTimeout(timer);
-      waited = ms;
       timer = window.setTimeout(poll, ms * (0.85 + Math.random() * 0.3));
     };
 
@@ -75,7 +73,7 @@ export function useSwarmStream(swarm: string, after: number, on: FeedHandlers, {
         if (stopped) return;
         const list = body.events.filter((e) => e.swarm === swarm).sort((a, b) => a.index - b.index);
         const fresh = list.filter((e) => e.index > last);
-        const following = answered > 0 && Date.now() - answered < waited * 1.5 + 5000;
+        const following = answered > 0 && Date.now() - answered < LOST_MS;
         if (fresh.length) {
           if (last >= 0 && list.length >= body.window && list[0].index > last) onRef.current.gap?.();
           last = fresh[fresh.length - 1].index;

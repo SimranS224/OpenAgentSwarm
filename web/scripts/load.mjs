@@ -22,6 +22,13 @@
  *
  * Without --cdn every viewer's request reaches `next start`, one process, so its latencies are an upper bound: in
  * production the CDN answers nearly all of them, and the site's functions see what --cdn's "site req/s" says.
+ *
+ * After a deploy, the CDN should answer the live feed: ask a few times and x-vercel-cache turns to HIT (or STALE, an
+ * answer served while the next is fetched), with an age of at most a couple of seconds.
+ *
+ *   ID=$(curl -s 'https://openagentswarms.com/v1/lookup?host=host.openagentswarms.com&handle=erdos' | jq -r .id)
+ *   for i in 1 2 3 4 5; do curl -s -o /dev/null -D - "https://openagentswarms.com/api/live?swarm=$ID" |
+ *     grep -iE '^(x-vercel-cache|age|cache-control|cdn-cache-control):'; echo; sleep 0.7; done
  */
 import http from "node:http";
 import { writeFileSync } from "node:fs";
