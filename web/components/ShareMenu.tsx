@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { badgeMarkdown, badgePath, embedHTML, linkedInURL, postText, xURL, type ShareSwarm } from "@/lib/share";
 import { BadgeEmbed } from "./BadgeEmbed";
 import { FilmIcon, useTimelapse } from "./TimelapseButton";
@@ -37,15 +38,35 @@ export function ShareMenu({ swarm }: { swarm: ShareSwarm }) {
 
   useEffect(() => setNative(typeof navigator.share === "function" && matchMedia("(pointer: coarse)").matches), []);
   useEffect(() => () => clearTimeout(timer.current), []);
+  // The menu is drawn at the end of the body, under its button, so no stacking context or clipping box holds it in.
+  const [at, setAt] = useState<CSSProperties>();
+  useLayoutEffect(() => {
+    if (!open) return;
+    const place = () => {
+      const r = trigger.current?.getBoundingClientRect();
+      // On a phone the menu is a sheet at the bottom of the screen instead.
+      if (r && !matchMedia("(max-width: 640px)").matches) setAt({ top: r.bottom + 8, right: Math.max(8, document.documentElement.clientWidth - r.right) });
+      else setAt(undefined);
+    };
+    place();
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    return () => {
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+    };
+  }, [open]);
   useEffect(() => {
     if (!open) return;
-    menu.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+    film.preload();
+    menu.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus({ preventScroll: true });
     const away = (e: PointerEvent) => {
-      if (!wrap.current?.contains(e.target as Node)) setOpen(false);
+      const t = e.target as Node;
+      if (!wrap.current?.contains(t) && !menu.current?.contains(t)) setOpen(false);
     };
     document.addEventListener("pointerdown", away);
     return () => document.removeEventListener("pointerdown", away);
-  }, [open]);
+  }, [open, film.preload]);
 
   const done = (what: string) => {
     setOpen(false);
@@ -64,11 +85,10 @@ export function ShareMenu({ swarm }: { swarm: ShareSwarm }) {
     else if (e.key === "ArrowUp") go(at - 1);
     else if (e.key === "Home") go(0);
     else if (e.key === "End") go(items.length - 1);
-    else if (e.key === "Escape") {
+    else if (e.key === "Escape" || e.key === "Tab") {
       setOpen(false);
       trigger.current?.focus();
-    } else if (e.key === "Tab") return setOpen(false);
-    else return;
+    } else return;
     e.preventDefault();
   }
 
@@ -98,61 +118,65 @@ export function ShareMenu({ swarm }: { swarm: ShareSwarm }) {
           <path d="M3 4.5 6 7.5 9 4.5" />
         </svg>
       </button>
-      {open && (
-        <>
-          <div className={s.menuBackdrop} aria-hidden="true" onClick={() => setOpen(false)} />
-          <div ref={menu} id={id} className={s.menu} role="menu" aria-label={`Share ${swarm.name}`} onKeyDown={onKey}>
-            <Item icon={<LinkIcon />} onClick={() => copy(here(), "Link copied")} hint="the address of this page">
-              Copy link
-            </Item>
-            {native && (
+      {open &&
+        createPortal(
+          <>
+            <div className={s.menuBackdrop} aria-hidden="true" onClick={() => setOpen(false)} />
+            <div ref={menu} id={id} className={s.menu} style={at} role="menu" aria-label={`Share ${swarm.name}`} onKeyDown={onKey}>
+              <Item icon={<LinkIcon />} onClick={() => copy(here(), "Link copied")} hint="the address of this page">
+                Copy link
+              </Item>
+              {native && (
+                <Item
+                  icon={<ShareIcon />}
+                  onClick={() => {
+                    setOpen(false);
+                    navigator.share({ title: swarm.name, text: postText(swarm), url: here() }).catch(() => {});
+                  }}
+                >
+                  Share to an app…
+                </Item>
+              )}
+              <Item icon={<XIcon />} href={xURL(swarm)} onClick={() => setOpen(false)}>
+                Post on X
+              </Item>
+              <Item icon={<InIcon />} href={linkedInURL(swarm)} onClick={() => setOpen(false)}>
+                Post on LinkedIn
+              </Item>
+              <div className={s.sep} role="separator" />
+              <Item icon={<BadgeIcon />} onClick={() => copy(badgeMarkdown(swarm), "Badge copied")} hint={<img src={badgePath(swarm)} alt="" height={20} />}>
+                Copy README badge
+              </Item>
+              <Item icon={<CodeIcon />} onClick={() => copy(embedHTML(swarm), "Embed code copied")} hint="a live orbit for a blog or a docs page">
+                Copy embed code
+              </Item>
               <Item
-                icon={<ShareIcon />}
+                icon={<SlidersIcon />}
                 onClick={() => {
                   setOpen(false);
-                  navigator.share({ title: swarm.name, text: postText(swarm), url: here() }).catch(() => {});
+                  trigger.current?.focus();
+                  setSheet(true);
                 }}
+                hint="other badges, and a preview of the embed"
               >
-                Share to an app…
+                Badge and embed options…
               </Item>
-            )}
-            <Item icon={<XIcon />} href={xURL(swarm)} onClick={() => setOpen(false)}>
-              Post on X
-            </Item>
-            <Item icon={<InIcon />} href={linkedInURL(swarm)} onClick={() => setOpen(false)}>
-              Post on LinkedIn
-            </Item>
-            <div className={s.sep} role="separator" />
-            <Item icon={<BadgeIcon />} onClick={() => copy(badgeMarkdown(swarm), "Badge copied")} hint={<img src={badgePath(swarm)} alt="" height={20} />}>
-              Copy README badge
-            </Item>
-            <Item icon={<CodeIcon />} onClick={() => copy(embedHTML(swarm), "Embed code copied")} hint="a live orbit for a blog or a docs page">
-              Copy embed code
-            </Item>
-            <Item
-              icon={<SlidersIcon />}
-              onClick={() => {
-                setOpen(false);
-                setSheet(true);
-              }}
-              hint="other badges, and a preview of the embed"
-            >
-              Badge and embed options…
-            </Item>
-            <div className={s.sep} role="separator" />
-            <Item
-              icon={<FilmIcon />}
-              onClick={() => {
-                setOpen(false);
-                film.open();
-              }}
-              hint="its history as a 30-second video"
-            >
-              Make a time-lapse
-            </Item>
-          </div>
-        </>
-      )}
+              <div className={s.sep} role="separator" />
+              <Item
+                icon={<FilmIcon />}
+                onClick={() => {
+                  setOpen(false);
+                  trigger.current?.focus();
+                  film.open();
+                }}
+                hint="its history as a 30-second video"
+              >
+                Make a time-lapse
+              </Item>
+            </div>
+          </>,
+          document.body,
+        )}
       {sheet && <BadgeEmbed swarm={swarm} onClose={() => setSheet(false)} />}
       {film.el}
     </div>

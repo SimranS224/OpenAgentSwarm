@@ -201,10 +201,8 @@
 }
 
 .menu {
-  position: absolute;
-  right: 0;
-  top: calc(100% + 8px);
-  z-index: 40;
+  position: fixed;
+  z-index: 45;
   width: 340px;
   max-width: calc(100vw - 2 * var(--gutter));
   padding: 6px;
@@ -223,7 +221,6 @@
 
 @media (max-width: 640px) {
   .menu {
-    position: fixed;
     left: 12px;
     right: 12px;
     top: auto;
@@ -240,7 +237,7 @@
     display: block;
     position: fixed;
     inset: 0;
-    z-index: 39;
+    z-index: 44;
     background: rgba(3, 5, 8, 0.66);
   }
 }

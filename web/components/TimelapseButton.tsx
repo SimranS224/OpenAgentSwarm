@@ -14,7 +14,7 @@ export function useTimelapse(swarm: ShareSwarm) {
   const el = open ? (
     <Suspense
       fallback={createPortal(
-        <div className="sheet-backdrop" role="status">
+        <div className="sheet-backdrop" role="status" onClick={() => setOpen(false)}>
           <span className={s.opening}>Opening the time-lapse maker…</span>
         </div>,
         document.body,

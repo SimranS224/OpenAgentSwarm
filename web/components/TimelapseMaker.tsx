@@ -39,6 +39,7 @@ export default function TimelapseMaker({ swarm, onClose }: { swarm: ShareSwarm; 
   const [kind, setKind] = useState<Kind>("mp4");
   const [previewing, setPreviewing] = useState(false);
   const [said, setSaid] = useState("");
+  const [stopping, setStopping] = useState(false);
   const preview = useRef<HTMLCanvasElement>(null);
   const stage = useRef<HTMLCanvasElement | null>(null);
   const abort = useRef<AbortController | null>(null);
@@ -139,7 +140,9 @@ export default function TimelapseMaker({ swarm, onClose }: { swarm: ShareSwarm; 
     abort.current = ctl;
     const started = performance.now();
     let shown = 0;
+    let counted = 0;
     let told = 0;
+    setStopping(false);
     setPhase({ at: "making", done: 0, started });
     setSaid("Making the video.");
     const job = {
@@ -148,11 +151,14 @@ export default function TimelapseMaker({ swarm, onClose }: { swarm: ShareSwarm; 
       fps: FPS,
       draw: (i: number) => film.draw(ctx, i),
       progress: (done: number) => {
-        // The preview follows the film a few times a second, or every few seconds of it for a viewer who asked for less motion.
+        if (done - counted >= 3 || done === FRAMES) {
+          counted = done;
+          setPhase({ at: "making", done, started });
+        }
+        // The preview follows the film as it is made, or every few seconds of it for a viewer who asked for less motion.
         if (done - shown >= (reduce.current ? FPS * 4 : kind === "mp4" ? 3 : 1) || done === FRAMES) {
           shown = done;
           copy();
-          setPhase({ at: "making", done, started });
         }
         const quarter = Math.floor((done / FRAMES) * 4);
         if (quarter > told && quarter < 4) {
@@ -233,8 +239,16 @@ export default function TimelapseMaker({ swarm, onClose }: { swarm: ShareSwarm; 
                 ? `Encoding frame ${phase.done.toLocaleString("en-US")} of ${FRAMES} as H.264${eta(phase)}`
                 : `Recording in real time: ${Math.floor(phase.done / FPS)} s of ${SECONDS}. Keep this tab in front; it pauses while hidden.`}
             </span>
-            <button type="button" className="btn btn-sm" onClick={() => abort.current?.abort()}>
-              Cancel
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={stopping}
+              onClick={() => {
+                setStopping(true);
+                abort.current?.abort();
+              }}
+            >
+              {stopping ? "Stopping…" : "Cancel"}
             </button>
           </div>
         </div>
