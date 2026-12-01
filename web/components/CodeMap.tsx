@@ -14,6 +14,8 @@ type Props = {
   members: { id: string; harness?: string }[];
   titles: Record<string, string>;
   truncated?: boolean;
+  /** Draw the Lean import graph too: at the repository's root, where every module's file is in the map. */
+  imports?: boolean;
 };
 
 const KINDS: [RegExp, string, string][] = [
@@ -63,7 +65,7 @@ function palette(authors: { id: string; harness?: string }[]) {
   return out;
 }
 
-export function CodeMap({ repo, base, agentBase, files, members, titles, truncated }: Props) {
+export function CodeMap({ repo, base, agentBase, files, members, titles, truncated, imports = true }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const [narrow, setNarrow] = useState(false);
   const [view, setView] = useState<"files" | "imports">("files");
@@ -102,9 +104,9 @@ export function CodeMap({ repo, base, agentBase, files, members, titles, truncat
   const uncredited = useMemo(() => files.filter((f) => !f.author).reduce((s, f) => s + f.size, 0), [files]);
 
   const W = narrow ? 600 : 1000;
-  const H = narrow ? 760 : 520;
+  const H = narrow ? (imports ? 760 : 560) : imports ? 520 : 380;
   const tiles = useMemo(() => treemap(tree(files), { x: 0, y: 0, w: W, h: H }), [files, W, H]);
-  const graph = useMemo(() => importGraph(files), [files]);
+  const graph = useMemo(() => (imports ? importGraph(files) : { nodes: [], edges: [], layers: 0 }), [files, imports]);
   const hasGraph = graph.nodes.length > 0;
 
   const fill = (f: MapFile) => (colour === "kind" ? kindOf(f.path).color : f.author ? colours.get(f.author) ?? OTHER : NONE);

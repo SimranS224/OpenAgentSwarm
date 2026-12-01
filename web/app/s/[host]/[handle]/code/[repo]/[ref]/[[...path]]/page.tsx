@@ -78,13 +78,14 @@ export default async function CodePage({ params }: Props) {
   }
   const f = files.data;
   const pinned = ref !== "head";
-  const atRoot = f.type === "tree" && !f.path && !pinned;
+  const atTree = f.type === "tree" && !pinned;
   const [fileLog, map, ctx] = await Promise.all([
     f.type === "blob" && f.path ? getFileLog(d.id, repo.name, f.path) : undefined,
-    atRoot ? getMap(d.id, repo.name) : undefined,
+    atTree ? getMap(d.id, repo.name) : undefined,
     textContext(d),
   ]);
-  const mapFiles = map?.ok ? map.data.files : [];
+  const prefix = f.path ? `${f.path}/` : "";
+  const mapFiles = map?.ok ? map.data.files.filter((x) => x.path.startsWith(prefix)).map((x) => ({ ...x, path: x.path.slice(prefix.length) })) : [];
   const titles: Record<string, string> = {};
   if (mapFiles.length) {
     const used = new Set(mapFiles.map((x) => x.task).filter(Boolean));
@@ -144,8 +145,9 @@ export default async function CodePage({ params }: Props) {
 
       {mapFiles.length >= 3 && (
         <CodeMap
-          repo={repo.name}
-          base={codePath(d, repo.name)}
+          repo={f.path ? `${repo.name}/${f.path}` : repo.name}
+          base={codePath(d, repo.name, "head", f.path)}
+          imports={!f.path}
           agentBase={`${swarmPath(d)}/agents`}
           files={mapFiles}
           members={d.member_list.map((m) => ({ id: m.id, harness: m.harness }))}
