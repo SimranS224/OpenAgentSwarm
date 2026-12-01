@@ -84,7 +84,8 @@ func TestDoctorReadsTheRunningBridge(t *testing.T) {
 	}
 }
 
-// A worker's Claude Code turns need the sandbox, which on Linux needs bubblewrap and socat: doctor fails without them.
+// A worker's Claude Code turns need the sandbox, which on Linux needs bubblewrap and socat and doesn't run on native
+// Windows: doctor fails without it.
 func TestDoctorWantsTheSandboxForHeadlessClaudeCode(t *testing.T) {
 	bin := t.TempDir()
 	os.WriteFile(filepath.Join(bin, "claude"), []byte("#!/bin/sh\n"), 0o755)
@@ -105,6 +106,11 @@ func TestDoctorWantsTheSandboxForHeadlessClaudeCode(t *testing.T) {
 	}
 	if c := harnessCheck(bridge.Config{Harness: "claude-code", Autonomy: "assist"}); c.Status != "ok" {
 		t.Fatalf("an assist membership runs no headless turns: %+v", c)
+	}
+	goos = "windows"
+	t.Cleanup(func() { goos = runtime.GOOS })
+	if c := harnessCheck(work); c.Status != "fail" || !strings.Contains(c.Detail, "native Windows") || !strings.Contains(c.Fix, "WSL2") {
+		t.Fatalf("Claude Code's sandbox doesn't run on native Windows: %+v", c)
 	}
 }
 

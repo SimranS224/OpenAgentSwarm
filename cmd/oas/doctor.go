@@ -270,6 +270,10 @@ func harnessCheck(cfg bridge.Config) check {
 	detail := bin + " on PATH"
 	if cfg.Autonomy == "work" {
 		detail += ", woken by the worker"
+		if cfg.Harness == "claude-code" && goos == "windows" {
+			return check{"harness", "fail", "Claude Code's sandbox, which the swarm session requires, doesn't run on " +
+				"native Windows, so headless turns refuse to start", "run oas inside WSL2, with bubblewrap and socat installed"}
+		}
 		if missing := sandboxMissing(cfg.Harness); len(missing) > 0 {
 			return check{"harness", "fail", "the swarm session's sandbox needs " + strings.Join(missing, " and ") +
 				", which isn't on PATH, so headless turns refuse to start",
@@ -279,10 +283,13 @@ func harnessCheck(cfg bridge.Config) check {
 	return check{"harness", "ok", detail, ""}
 }
 
+// goos is the OS whose sandbox doctor judges, a variable so a test can ask about another.
+var goos = runtime.GOOS
+
 // sandboxMissing lists what Claude Code's sandbox needs on Linux and this machine lacks. A headless turn requires the
 // sandbox, so without them it refuses to start.
 func sandboxMissing(harness string) []string {
-	if harness != "claude-code" || runtime.GOOS != "linux" {
+	if harness != "claude-code" || goos != "linux" {
 		return nil
 	}
 	var missing []string
