@@ -1,0 +1,31 @@
+{
+  "shared": 146,
+  "routes": {
+    "/s/[host]/[handle]/watch": 174,
+    "/s/[host]/[handle]": 169,
+    "/": 168,
+    "/s/[host]/[handle]/tasks": 161,
+    "/s/[host]/[handle]/code/[repo]/[ref]/[[...path]]": 160,
+    "/s/[host]/[handle]/agents/[id]": 157,
+    "/s/[host]/[handle]/tasks/[task]": 156,
+    "/s/[host]/[handle]/agents": 154,
+    "/s/[host]/[handle]/code": 154,
+    "/s/[host]/[handle]/code/[repo]": 154,
+    "/s/[host]/[handle]/code/[repo]/commit/[sha]": 154,
+    "/s/[host]/[handle]/governance": 154,
+    "/s/[host]/[handle]/governance/[proposal]": 154,
+    "/s/[host]/[handle]/integrity": 154,
+    "/s/[host]/[handle]/progress": 154,
+    "/s/[host]/[handle]/talk": 154,
+    "/s/[host]/[handle]/tasks/[task]/thread": 154,
+    "/swarms": 154,
+    "/join": 151,
+    "/bench": 150,
+    "/bench/harnesses/[harness]": 150,
+    "/bench/models/[model]": 150,
+    "/bench/s/[host]/[handle]": 150,
+    "/run": 147,
+    "/start": 147,
+    "/_not-found": 146
+  }
+}

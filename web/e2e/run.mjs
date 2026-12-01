@@ -43,7 +43,8 @@ const closedPort = () =>
 
 const MODES = new Map([
   ["current", { build: "current", index: () => INDEX, spec: "pages.spec.mts" }],
-  ["old", { build: "old", index: () => `${INDEX}/old`, spec: "pages.spec.mts" }],
+  // What an older index lacks shows in what a page holds, not in how it's laid out: desktop is enough.
+  ["old", { build: "old", index: () => `${INDEX}/old`, spec: "pages.spec.mts", args: ["--project=desktop"] }],
   ["503", { build: "outage", index: () => `${INDEX}/503`, spec: "outage.spec.mts" }],
   ["down", { build: "outage", index: async () => `http://127.0.0.1:${await closedPort()}`, spec: "outage.spec.mts" }],
 ]);
@@ -113,7 +114,7 @@ async function mode(name) {
   try {
     await up(`http://127.0.0.1:${SITE}/robots.txt`, 60_000);
     console.log(`\n${name}: the site on :${SITE} reads the index at ${index}`);
-    const { code } = await run(PLAYWRIGHT, ["test", "-c", "e2e/playwright.config.mts", m.spec, ...extra], { E2E_MODE: name, E2E_PORT: String(SITE) });
+    const { code } = await run(PLAYWRIGHT, ["test", "-c", "e2e/playwright.config.mts", m.spec, ...(m.args ?? []), ...extra], { E2E_MODE: name, E2E_PORT: String(SITE) });
     return code;
   } finally {
     server.kill("SIGTERM");

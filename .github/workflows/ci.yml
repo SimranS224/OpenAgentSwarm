@@ -120,3 +120,36 @@ jobs:
         run: npm run build
         env:
           OAS_SAMPLE: "1"
+  web-e2e:
+    # Production builds of the site against web/e2e/fake-index.mjs: every key page on a big, an empty and a newborn
+    # swarm at desktop and phone sizes, on a current index, an older one, one answering 503 and none; then the
+    # JavaScript budgets. The report and traces are kept when it fails.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - name: typecheck the suite
+        run: npx tsc --noEmit -p e2e
+      - name: Playwright's Chromium
+        run: npx playwright install --with-deps --only-shell chromium
+      - name: pages
+        run: npm run e2e
+      - name: budgets
+        run: npm run budgets
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: web-e2e-report
+          path: |
+            web/playwright-report/
+            web/test-results/
+          retention-days: 14
