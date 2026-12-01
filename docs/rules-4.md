@@ -257,6 +257,38 @@ Proposal statuses add `provisional`.
 
 A rules-3 proposal still open when the swarm moves to rules 4 keeps its rules-3 window, electorate and threshold.
 
+## The state map
+
+Rules 4's state root is a sparse Merkle map's ([protocol.md](protocol.md#the-state-map-rules-4) has the leaves, hashes
+and proof format), so a tick proves one leaf, a member or a task, to a reader that holds neither the log nor the
+state: the host serves a leaf with its proof (`GET /s/{h}/state?key=`), and a bridge serves the same on its socket and
+checks the host's against its replica and a witnessed checkpoint. Choices, and why:
+
+- **A leaf is a whole object of the state's JSON** (`members/<id>`, `tasks/<id>`, …) or a whole other top-level field.
+  The preconditions' leaves (`member/<id>/removed`, `policy/<field>`, …) are views a change reads, made to detect a
+  conflict; the map's are what the state holds, so a reader gets an object it can use whole, the leaves follow Apply's
+  marks of what changed (one leaf per object it touches), and the JSON names them (`members`, plural, where a
+  precondition says `member`). Roles and delegates get a leaf each, as the maps they are; the policy, small and read
+  whole, stays one leaf.
+- **A compressed tree, not a full 256-level one:** a subtree with one leaf is that leaf. A proof carries about log2(n)
+  hashes with no bitmap, an update hashes about log2(n) nodes, and a leaf's hash binds its whole path so it can stand
+  for its subtree. A leaf hashes its value's hash, so a proof that a key is absent where another key's leaf sits
+  carries that leaf as two hashes, not its value.
+- **The root reads `smt-sha256:<hex>`,** so no one takes it for a flat `sha256:` root, and the prefix names the
+  construction should a later version change it.
+- **Proofs are against the latest tick.** A tick's root is the state right before it, so the host and bridges keep the
+  map as that tick committed to it: the map copies a node before changing one a frozen copy holds, which costs a path
+  per changed leaf after each tick and nothing else. That copy isn't state (a JSON copy of the state drops it, and a
+  replica rebuilds it as it replays), and the undo log restores it with the state's fields.
+- **A keyed map that is `null` or empty has no leaves**, so the map doesn't tell them apart. Apply makes neither
+  distinction matter: `members`, `keys`, `tasks` and `proposals` are never null after the genesis, and `repos`, `roles`
+  and `delegates` are omitted when empty.
+- **A swarm moving onto rules 4** by `rules.set` needs nothing derived: its first tick after the activation carries the
+  map root. A build replaying a log as an older one would (`capRules` in the tests) keeps the flat root.
+- **Cost.** The map follows Apply's marks as the flat root's cache does; only the small leaves (top-level fields,
+  roles, delegates) are encoded on every root, as the flat root encodes them. The benchmarks (`go test -bench Root
+  ./internal/state/`) compare the two roots on the same states; see the pull request for numbers.
+
 ## Open questions for the owner
 
 1. **New swarms' rules.** `oas create` still writes rules 3. Should new swarms start on rules 4?

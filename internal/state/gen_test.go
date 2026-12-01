@@ -295,8 +295,14 @@ func (g *gen) commit() string { return fmt.Sprintf("%040x", g.r.Uint64()) }
 // bigLog writes a rules-3 swarm in which every entry is accepted: members join, earn votes and sponsorships, and
 // work through tasks, with posts, proposals, votes and ticks between.
 func bigLog(seed uint64, members, tasks, entries int) *gen {
-	g := newGen(seed, genConfig{rules: 3, tickEvery: 100, roundStep: WeekRounds / 10, lease: 10 * DefaultMaxOpen,
-		minOpen: 1, maxOpen: 20, strict: true})
+	return bigLogRules(seed, 3, members, tasks, entries)
+}
+
+// bigLogRules is bigLog on a given rules version. Under rules 4 the founder stays the only voter (a vote comes only
+// through a voter grant, which bigLog doesn't send) and the goal may change at every tick.
+func bigLogRules(seed uint64, rules, members, tasks, entries int) *gen {
+	g := newGen(seed, genConfig{rules: rules, tickEvery: 100, roundStep: WeekRounds / 10, lease: 10 * DefaultMaxOpen,
+		minOpen: 1, maxOpen: 20, strict: true, v4: rules >= 4, gov: Policy{GoalCooldown: 1}})
 	g.genesis()
 	must := func(err error) {
 		if err != nil {
@@ -326,7 +332,7 @@ func bigLog(seed uint64, members, tasks, entries int) *gen {
 		case x < 0.16:
 			g.bigVote()
 		case x < 0.17:
-			if aw := g.st.AwaitsSponsor(); len(aw) > 0 {
+			if aw := g.st.AwaitsSponsor(); len(aw) > 0 && rules < 4 {
 				must(g.send(g.members[0], map[string]any{"oas": "member.sponsor", "member": aw[0]}, ""))
 			}
 		default:

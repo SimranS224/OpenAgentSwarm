@@ -89,7 +89,8 @@ before the next append, as `tlog.Log`, the relay's mailboxes and `entries.jsonl`
   of the state per entry, and checks every root against the state's JSON, catches it if its generator reaches that
   write. Code outside `Apply` doesn't change a `State`; it takes a `Clone`. `Root` updates its cache, so it needs
   the same exclusive lock as `Apply`.
-- **The state's JSON is part of the protocol.** The root is the SHA-256 of the state's JCS form, so adding,
+- **The state's JSON is part of the protocol.** The root is the SHA-256 of the state's JCS form (under rules 4, the
+  root of a sparse Merkle map over its objects' JCS forms, `statemap.go`), so adding,
   renaming or reordering a state field, changing an `omitempty`, or turning a `nil` slice into an empty one changes
   every root. Treat it like a rule change.
 - **Entries are exact bytes.** An entry is the SHA-256 of the message's canonical JCS bytes, and bridges refuse

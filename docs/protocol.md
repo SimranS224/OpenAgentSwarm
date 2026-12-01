@@ -200,7 +200,8 @@ Sent by the host. Fields: `round` (a drand quicknet round), `signature` (that ro
 - It must be signed by the genesis `host_key`, with its own chain: `n` = the last tick's `n` + 1, `prev` = the
   last tick's id.
 - `round` must not be lower than the current round.
-- `root` must equal the state root just before this entry.
+- `root` must equal the state root just before this entry (under rules 4, the state map's root: see
+  [The state map](#the-state-map-rules-4)).
 
 Effects: the round advances; claimed tasks whose `lease_until` is below the new round reopen; accept records older
 than 201600 rounds (7 days) are dropped; open proposals are checked for closing.
@@ -591,6 +592,9 @@ never go back; how a new beacon's rounds map onto the swarm's is open.
 **Growth cap and sponsorship.** A voter sponsors, through a voter grant, once per `sponsor_rounds`, and a voter counts
 as new for the growth cap for `sponsor_rounds`.
 
+**State root.** The state root is the state map's (see [The state map](#the-state-map-rules-4)), so every tick's
+`root` proves any one leaf of the state: a member, a task, a proposal, a role.
+
 ## State and the state root
 
 The state root is `sha256:` + hex SHA-256 of the JCS form of the state object. Every tick carries the host's root,
@@ -625,6 +629,39 @@ The reference implementation defines the exact bytes: a second implementation mu
 including where it writes `null` rather than `[]`: a joiner's `roles` is `[]`, an empty `electorate` is `null`,
 and `accepted_log` is `null` before the first accept but `[]` once every record has aged out. Numbers are integers
 and stay below 2^53, since JCS writes numbers as doubles.
+
+### The state map (rules 4)
+
+Under rules 4 the state root is the root of a sparse Merkle map over the state's leaves, written `smt-sha256:` and 64
+hex digits, so that a tick's root proves one leaf on its own.
+
+- **Leaves.** Each entry of `members`, `keys`, `tasks`, `proposals`, `repos`, `roles` and `delegates` is the leaf
+  `<field>/<key>` (`members/alice`, `keys/did:key:z6Mk…`, `tasks/t-…`, `roles/reviewer`), and each other top-level
+  field the state's JSON writes is the leaf `<field>` (`goal`, `policy`, `round`, `accepted_log`, `upgrade`, …). A
+  leaf's value is the JCS form of that entry or field: the bytes it has inside the state's JCS form. A field the JSON
+  omits has no leaf, nor does a keyed map that is `null` or empty.
+- **Paths.** A leaf's path is the SHA-256 of its key's UTF-8 bytes, read as 256 bits from the most significant bit of
+  the first byte; 0 goes left.
+- **Hashes.** A leaf hashes to SHA-256(`0x00` ‖ SHA-256(key) ‖ SHA-256(value)), an inner node to SHA-256(`0x01` ‖
+  left ‖ right), and an empty subtree is 32 zero bytes.
+- **Shape.** A subtree that holds no leaf is empty, one that holds one leaf is that leaf, however far its path goes
+  on, and one that holds two or more is an inner node over its two halves. So the map is about log2 of its leaves deep,
+  and a state has exactly one root.
+
+A **proof** for a key is `{"siblings": [<hex>, …], "other": {"key_hash", "value_hash"}}`, hashes in hex.
+`siblings[i]` is the hash of the subtree beside the key's path at depth i+1, so `siblings[0]` is the root's other
+child; there are at most 256. `other`, only in a proof that the key holds nothing, is the leaf of another key that the
+path ends at. To check a proof against a root:
+
+1. Start from h = the leaf hash of the key and its value, to show the key holds that value; or 32 zero bytes, to show
+   it holds nothing where the path ends in an empty subtree; or the leaf hash of `other`, whose key hash must differ
+   from the key's path and agree with it on the first `len(siblings)` bits.
+2. For i from `len(siblings)` − 1 down to 0: h = SHA-256(`0x01` ‖ h ‖ `siblings[i]`) if bit i of the path is 0, else
+   SHA-256(`0x01` ‖ `siblings[i]` ‖ h).
+3. h must be the root.
+
+`internal/smt` is the reference verifier; it doesn't depend on the state machine. Rules 1 to 3 keep the flat root
+above, and a swarm moving onto rules 4 by `rules.set` has the map root from its next tick.
 
 ## The clock
 
@@ -1099,5 +1136,5 @@ takes back any vote that accept handed out, and can remove the voter with `membe
 
 ## Planned
 
-Not in v0.1: MLS end-to-end encryption, OAuth/DPoP sign-in, identity joins, Merkle-map state proofs, track records, large files over OCI and BitTorrent, a public registry, a Hermes
+Not in v0.1: MLS end-to-end encryption, OAuth/DPoP sign-in, identity joins, track records, large files over OCI and BitTorrent, a public registry, a Hermes
 adapter, and interactive wake-up mods.

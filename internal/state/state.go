@@ -686,6 +686,7 @@ type State struct {
 	undone   map[string]string // tasks whose accepted change a reset dropped, to their worker; not part of the state
 	undo     *undo             // what ApplyTx needs to undo the entry being applied (change.go)
 	cache    *rootCache        // encodings Root keeps until Apply changes them (root.go)
+	tickMap  *tickMap          // the state map the latest rules-4 tick committed to (statemap.go)
 }
 
 // AcceptRecord records an accepted task for the weekly activity leaf.
@@ -903,7 +904,7 @@ func (s *State) Apply(index int64, id string, m proto.Message) (eff Effect, err 
 			appliedRules)
 	}
 	if act.Kind == "clock.tick" {
-		return eff, s.tick(id, meta, act)
+		return eff, s.tick(index, id, meta, act)
 	}
 	if act.Kind == "host.exit" {
 		return eff, s.hostExit(index, id, meta, act)
@@ -1096,7 +1097,7 @@ func clipProfile(p Profile) Profile {
 	return p
 }
 
-func (s *State) tick(id string, meta proto.Meta, act proto.Action) error {
+func (s *State) tick(index int64, id string, meta proto.Meta, act proto.Action) error {
 	if s.Moving != nil {
 		return fmt.Errorf("the swarm is moving to %s; its host no longer ticks", s.Moving.Name)
 	}
@@ -1120,6 +1121,7 @@ func (s *State) tick(id string, meta proto.Meta, act proto.Action) error {
 	if root := s.Root(); t.Root != root {
 		return fmt.Errorf("tick claims state root %s, replay gives %s", t.Root, root)
 	}
+	s.snapTick(index, id, t.Round, t.Root)
 	s.Round = t.Round
 	s.HostN, s.HostLast = meta.N, id
 	for _, tk := range s.Tasks { // each task's change depends only on itself, so the order doesn't matter
