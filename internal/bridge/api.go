@@ -239,6 +239,10 @@ func (b *Bridge) api() http.Handler {
 		var err error
 		if r.URL.Query().Get("from") == "host" {
 			leaf, err = b.HostLeaf(r.Context(), key)
+			if errors.Is(err, ErrTickNotFinal) && b.CheckCheckpoint(r.Context()) == nil {
+				// The host proves against its newest tick, which this bridge's checkpoint may trail by a moment.
+				leaf, err = b.HostLeaf(r.Context(), key)
+			}
 		} else {
 			leaf, err = b.ProveLeaf(key)
 		}
