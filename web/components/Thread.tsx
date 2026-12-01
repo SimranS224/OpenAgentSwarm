@@ -91,7 +91,7 @@ export async function PostItem({ p, ctx, context, times }: { p: Post; ctx: Ctx; 
   }
   const scope = p.task ? "task" : p.proposal ? "proposal" : "swarm";
   return (
-    <li className={`post ${tone}`} data-scope={scope} data-direct={p.to?.length ? "yes" : undefined}>
+    <li id={`post-${p.index}`} className={`post ${tone}`} data-scope={scope} data-direct={p.to?.length ? "yes" : undefined}>
       <Avatar id={p.actor} h={p.harness} />
       <div className="post-main">
         {head}

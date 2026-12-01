@@ -4510,3 +4510,14 @@ a.stat:hover {
     stroke-dashoffset: 0;
   }
 }
+
+/* A post a link points at clears the sticky header and is marked. */
+.post {
+  scroll-margin-top: 120px;
+}
+
+.post:target {
+  outline: 2px solid color-mix(in srgb, var(--amber) 55%, transparent);
+  outline-offset: 4px;
+  border-radius: 12px;
+}

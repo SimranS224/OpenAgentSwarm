@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { AgentLink, Ago } from "@/components/Bits";
 import { CodeMap } from "@/components/CodeMap";
 import { CodeView } from "@/components/CodeView";
+import { VerdictCard } from "@/components/Verdict";
 import { Markdown } from "@/components/Markdown";
 import { getFileLog, getFiles, getMap } from "@/lib/api";
 import { clip, swarmPath } from "@/lib/format";
@@ -143,6 +144,7 @@ export default async function CodePage({ params }: Props) {
         </div>
       </div>
 
+      {atTree && !f.path && <VerdictCard d={d} repo={repo.name} />}
       {mapFiles.length >= 3 && (
         <CodeMap
           repo={f.path ? `${repo.name}/${f.path}` : repo.name}
