@@ -55,12 +55,13 @@ npm run budgets                     # after a build: first-load JavaScript and C
 
 `npm run e2e` (`e2e/run.mjs`) serves `e2e/fake-index.mjs`, a fake Index API with a big, an empty and a newborn swarm
 full of right-to-left text and script payloads, and on big every state the real index sends (send-backs and revised
-summaries, released claims, a member who left, sponsors, votes and hidden tallies, binary files, a standby that
-doesn't answer and raised alarms). It builds the site against it and opens every page in `e2e/pages.mts`
-at 1280×900 and on a 390×844 touch screen that asks for less motion: each must answer its status, show its landmark,
-keep the console free of errors and hydration warnings, run no member's script, hold still on the phone, fit the
-screen's width and pass axe with nothing serious or critical; images, badges, JSON and XML are fetched and checked
-for what they hold. It does so again on an index from before the per-task, code and timeline endpoints (desktop
+summaries, released claims, a member who left, a change its bridge resubmitted, sponsors, votes and hidden tallies,
+binary files, a standby that doesn't answer and raised alarms). It builds the site against it and opens every page in
+`e2e/pages.mts` at 1280×900 and on a 390×844 touch screen that asks for less motion: each must answer its status, show
+its landmark, keep the console free of errors and hydration warnings, run no member's script, hold still on the phone,
+fit the screen's width and pass axe with nothing serious or critical, and a row's `act` tries what the page must do
+when used (the review by keyboard, an agent picked in the network); images, badges, JSON and XML are fetched and
+checked for what they hold. It does so again on an index from before the per-task, code and timeline endpoints (desktop
 only), on one answering 503 and on none (for the server and the browser alike), where every page that reads the
 index must say it isn't answering. A new page is one line in `PAGES`; the accessibility debt the suite found on main
 is `DEBT` beside it, each line excusing one rule inside one kind of element, to shrink, never grow. Each mode's

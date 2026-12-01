@@ -6,7 +6,7 @@ import { Markdown } from "@/components/Markdown";
 import { plural } from "@/lib/format";
 import type { Refs } from "@/lib/refs";
 import { taskPath } from "@/lib/swarm";
-import { clock, day, secondsBetween, span, type Attempt } from "@/lib/taskstory";
+import { clock, day, ownSummary, secondsBetween, span, type Attempt } from "@/lib/taskstory";
 import type { Detail, Post, TaskDetail } from "@/lib/types";
 import { changed, wordDiff } from "@/lib/worddiff";
 import { Clamp } from "./Clamp";
@@ -30,15 +30,20 @@ export function verdictOf(task: TaskDetail, attempts: Attempt[]): { tone?: Tone;
   return { title: "Not reviewed" };
 }
 
-/** What an attempt did differently from the one before, in a few words: its base, and how much its summary changed. */
+/**
+ * What an attempt did differently from the one before, in a few words: its base, and how much its summary changed in
+ * its worker's own words, the note a bridge adds when it resubmits a change as it was left out.
+ */
 function since(prev: Attempt, a: Attempt): string | undefined {
   const parts: string[] = [];
   if (prev.base && a.base) parts.push(prev.base === a.base ? "on the same base" : "on a newer base");
   if (prev.head && a.head && prev.head === a.head) parts.push("the same commit");
-  const was = prev.post.summary?.trim();
-  const cur = a.post.summary?.trim();
+  const was = ownSummary(prev.post.summary).text;
+  const { text: cur, bridged } = ownSummary(a.post.summary);
   if (was && cur) {
-    if (was === cur) parts.push("the same summary");
+    // A summary too long to take the note is cut, and the cut marked.
+    if (was === cur || (bridged && cur.endsWith("…") && was.startsWith(cur.slice(0, -1))))
+      parts.push(bridged ? "the same summary, with the bridge's note that it was resubmitted unchanged" : "the same summary");
     else {
       const w = wordDiff(was, cur);
       const share = w ? changed(w) : 1;

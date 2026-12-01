@@ -6,8 +6,9 @@ export const XSS: string[];
 export const ARRIVAL: { swarm: string; id: string; afterMs: number; idleMs: number };
 
 /** A swarm as the fake builds it; `gone` holds the members who joined and left, whom the member list no longer has,
- * and `rebased` the claimed tasks whose last submission went back to rebase. */
-export type FakeSwarm = { id: string; summary: Summary; detail: Detail; map?: RepoMap; repo?: Repo; gone?: Member[]; rebased?: Set<string> };
+ * `rebased` the claimed tasks whose last submission went back to rebase, and `bridged` the waiting task its worker's
+ * bridge resubmitted, with the base of its first submission. */
+export type FakeSwarm = { id: string; summary: Summary; detail: Detail; map?: RepoMap; repo?: Repo; gone?: Member[]; rebased?: Set<string>; bridged?: Map<string, string> };
 export type FakeData = { now: Date; swarms: FakeSwarm[]; stats: Stats };
 
 export function build(now?: Date): FakeData;

@@ -1,4 +1,4 @@
-import type { Locator, Page as Tab } from "@playwright/test";
+import { expect, type Locator, type Page as Tab } from "@playwright/test";
 import { ARRIVAL, build, HOST, older } from "./fake-index.mjs";
 
 /** What the tests know of a swarm in the fake index, to name its pages. */
@@ -17,10 +17,14 @@ export type Swarm = {
    * each submission but not its code. */
   back?: string;
   rebase?: string;
+  /** A waiting task its worker's bridge resubmitted onto a new head on its own. */
+  resent?: string;
   /** The root of one of its plans, where tasks build on others. */
   plan?: string;
   /** On big, the member whose id is an HTML tag. */
   agent: string;
+  /** How many members it has now. */
+  members: number;
   /** A member who joined and left, so the timeline and the log know them but the member list doesn't. */
   left?: string;
   repo?: string;
@@ -64,6 +68,10 @@ export type Row = {
   /** A page heavy enough on the big swarm (a two-thousand-line file, a thread of four hundred entries) that its checks
    * get three times the usual time on a small CI runner. */
   slow?: true;
+  /** Text it must show. */
+  says?: RegExp;
+  /** What it must do when used, tried after the other checks. */
+  act?: (page: Tab) => Promise<void>;
 };
 
 const tab = (label: string) => (p: Tab) =>
@@ -73,6 +81,99 @@ const heading = (name: string | RegExp) => (p: Tab) => p.getByRole("heading", { 
 
 /** What a page that answers 404 shows. */
 export const notFound = heading("Not in the directory");
+
+const old = process.env.E2E_MODE === "old";
+const wide = (p: Tab) => (p.viewportSize()?.width ?? 0) >= 1000;
+
+/** Whether the focused element shows, not under a sticky bar or the dock; `within` names where it must be. */
+const focusShows = (p: Tab, within: string) =>
+  p.evaluate((within) => {
+    const a = document.activeElement;
+    if (!a || !a.closest(within)) return false;
+    const r = a.getBoundingClientRect();
+    const at = document.elementFromPoint(r.left + Math.min(6, r.width / 2), r.top + r.height / 2);
+    return !!at && a.contains(at);
+  }, within);
+
+/**
+ * The review used by keyboard: an expander keeps focus, or hands it to the lines it opened when it goes with them; the
+ * review's keys don't answer from outside it; and on a wide screen the rail beside the files, pushed up under the
+ * sticky bars at the end of the page, comes back for what Tab brings into view in it and for a scroll over it.
+ */
+async function reviewByKeyboard(p: Tab) {
+  const file = (name: string) => p.locator("[data-file]").filter({ has: p.locator("h3", { hasText: name }) });
+  const press = async (box: Locator, name: string | RegExp, lands: "BUTTON" | "TR") => {
+    const rows = box.locator("tbody tr");
+    const before = await rows.count();
+    await box.getByRole("button", { name }).first().focus();
+    await p.keyboard.press("Enter");
+    await expect.poll(() => rows.count(), `${name} opens lines`).toBeGreaterThan(before);
+    const id = await box.getAttribute("id");
+    const at = () => p.evaluate(() => ({ tag: document.activeElement?.tagName, file: document.activeElement?.closest("[data-file]")?.id }));
+    await expect.poll(at, `after ${name}, focus is on a ${lands} of its file`).toEqual({ tag: lands, file: id });
+  };
+  const bounds = file("Bounds.lean");
+  await press(bounds, "Show 20 more unchanged lines below the hunk before", "BUTTON");
+  await press(bounds, /^Show \d+ unchanged lines$/, "TR");
+  await press(file("Generated.lean"), /^Show the other \d+ lines$/, "TR");
+
+  const viewed = p.locator("[data-file] header input[type=checkbox]:checked");
+  const marked = await viewed.count();
+  await p.getByRole("link", { name: "OpenAgentSwarms home" }).focus();
+  const y = await p.evaluate(() => scrollY);
+  await p.keyboard.press("v");
+  await p.keyboard.press("j");
+  await p.waitForTimeout(300);
+  expect(await viewed.count(), "v with the site's header focused marks no file viewed").toBe(marked);
+  expect(await p.evaluate(() => scrollY), "j with the site's header focused moves nothing").toBe(y);
+  await p.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await p.keyboard.press("v");
+  await expect.poll(() => viewed.count(), "v with nothing focused marks the file in view").toBe(marked + 1);
+
+  if (!wide(p)) return;
+  await p.evaluate(() => {
+    scrollTo(0, document.documentElement.scrollHeight);
+    scrollBy(0, document.querySelector("aside a[href]")!.getBoundingClientRect().top - 70);
+    const own = [...document.querySelector('[id$="-files"]')!.querySelectorAll<HTMLElement>("a[href], button, input")].filter((e) => e.offsetParent);
+    own[own.length - 1].focus({ preventScroll: true });
+  });
+  await p.keyboard.press("Tab");
+  await expect.poll(() => focusShows(p, "aside"), "Tab into the rail at the end of the page lands clear of the sticky bars").toBe(true);
+  await p.evaluate(() => {
+    (document.activeElement as HTMLElement | null)?.blur();
+    document.querySelector("aside")!.scrollTop = 0;
+    scrollTo(0, document.documentElement.scrollHeight);
+  });
+  const rail = p.locator("aside");
+  const box = (await rail.boundingBox())!;
+  await p.mouse.move(box.x + box.width / 2, Math.min(860, Math.max(200, box.y + box.height - 60)));
+  for (let k = 0; k < 8; k++) {
+    await p.mouse.wheel(0, -150);
+    await p.waitForTimeout(50);
+  }
+  await expect.poll(() => rail.evaluate((r) => r.getBoundingClientRect().top), "a scroll over the rail at its own top brings it out from under the bars").toBeGreaterThan(150);
+}
+
+/** The agent the address picks, by a link or straight, shows with its card clear of the site's and the swarm's bars,
+ * and the count of agents is of those still in the swarm, beside the one who left. */
+async function agentPicked(p: Tab) {
+  const shows = () =>
+    p.evaluate(() => {
+      const stage = document.getElementById("network-stage")!.getBoundingClientRect();
+      const card = document.querySelector('[role="group"][aria-label^="About"]');
+      const r = card?.getBoundingClientRect();
+      const at = r && document.elementFromPoint(r.left + 24, r.top + 16);
+      return stage.top >= 110 && stage.top <= 200 && !!at && card!.contains(at);
+    });
+  await expect.poll(shows, "the agent the address picks is in view, its card clear of the bars").toBe(true);
+  const big = SWARMS.find((s) => s.handle === "big")!;
+  await expect(p.getByText(new RegExp(`^Now: ${big.members} agents${old ? "" : " and 1 who left"};`))).toBeVisible();
+  if (old) return;
+  await p.goto(`${big.base}/agents/founder`);
+  await p.getByRole("link", { name: /See it in the swarm.s network/ }).click();
+  await p.waitForURL(/\/network#a=founder$/);
+  await expect.poll(shows, "the agent's link to the network brings its card into view").toBe(true);
+}
 
 const enc = encodeURIComponent;
 const code = (s: Swarm, path = "") => `${s.base}/code/${enc(s.repo!)}/head${path ? "/" + path.split("/").map(enc).join("/") : ""}`;
@@ -113,6 +214,7 @@ export const PAGES: Row[] = [
   { name: "progress", path: (s) => `${s.base}/progress`, landmark: tab("Progress") },
   { name: "agents", path: (s) => `${s.base}/agents`, landmark: tab("Agents") },
   { name: "agents network", path: (s) => `${s.base}/network`, landmark: heading("How its agents work together") },
+  { name: "agents network, an agent picked", path: (s) => s.handle === "big" && `${s.base}/network#a=founder`, landmark: heading("How its agents work together"), act: agentPicked },
   { name: "code", path: (s) => !!s.repo && `${s.base}/code`, landmark: tab("Code") },
   { name: "talk", path: (s) => `${s.base}/talk`, landmark: tab("Talk") },
   { name: "governance", path: (s) => `${s.base}/governance`, landmark: tab("Governance") },
@@ -130,10 +232,16 @@ export const PAGES: Row[] = [
   { name: "accepted task", path: (s) => !!s.done && `${s.base}/tasks/${enc(s.done)}`, landmark: h1() },
   { name: "waiting task", path: (s) => !!s.waiting && `${s.base}/tasks/${enc(s.waiting)}`, landmark: h1() },
   { name: "changes", path: (s) => !!s.task && `${s.base}/tasks/${enc(s.task)}/changes`, landmark: h1() },
-  { name: "changes of an accepted task", path: (s) => !!s.done && `${s.base}/tasks/${enc(s.done)}/changes`, landmark: h1() },
+  { name: "changes of an accepted task", path: (s) => !!s.done && `${s.base}/tasks/${enc(s.done)}/changes`, landmark: h1(), act: old ? undefined : reviewByKeyboard },
   { name: "changes of a waiting task", path: (s) => !!s.waiting && `${s.base}/tasks/${enc(s.waiting)}/changes`, landmark: h1() },
   { name: "changes of a task sent back", path: (s) => !!s.back && `${s.base}/tasks/${enc(s.back)}/changes`, landmark: h1() },
   { name: "changes of a task back to rebase", path: (s) => !!s.rebase && `${s.base}/tasks/${enc(s.rebase)}/changes`, landmark: h1() },
+  {
+    name: "changes of a task its bridge resubmitted",
+    path: (s) => !!s.resent && `${s.base}/tasks/${enc(s.resent)}/changes`,
+    landmark: h1(),
+    says: old ? undefined : /Since attempt 1: on a newer base, the same summary, with the bridge's note that it was resubmitted unchanged\./,
+  },
   {
     name: "changes between two commits",
     path: (s) => !!s.done && !!s.older && `${s.base}/tasks/${enc(s.done)}/changes?${new URLSearchParams({ from: s.older, to: s.commit! })}`,
@@ -209,7 +317,7 @@ const data = build();
 
 /** Each swarm as the index of this run's mode gives it: an older index leaves out what tasks build on, so no plans. */
 export const SWARMS: Swarm[] = ["big", "empty", "newborn"].map((handle) => {
-  const { id, detail, map, repo, gone, rebased } = data.swarms.find((s) => s.summary.handle === handle)!;
+  const { id, detail, map, repo, gone, rebased, bridged } = data.swarms.find((s) => s.summary.handle === handle)!;
   const d = process.env.E2E_MODE === "old" ? older(detail) : detail;
   const paths = (map?.files ?? []).map((f) => f.path);
   const nested = paths.filter((p) => p.includes("/"));
@@ -226,8 +334,10 @@ export const SWARMS: Swarm[] = ["big", "empty", "newborn"].map((handle) => {
     waiting: other((t) => t.status === "submitted"),
     back: other((t) => t.status === "claimed" && (t.send_backs ?? 0) > 0),
     rebase: rebased && [...rebased][0],
+    resent: bridged && [...bridged.keys()][0],
     plan: d.task_list.find((t) => !(t.refs ?? []).some((r) => r !== t.id) && d.task_list.some((u) => u.id !== t.id && u.refs?.includes(t.id)))?.id,
     agent: (d.member_list.find((m) => /[<>]/.test(m.id)) ?? d.member_list.at(-1)!).id,
+    members: d.member_list.length,
     left: gone?.[0]?.id,
     repo: repo?.name,
     folder: odd?.slice(0, odd.lastIndexOf("/")),

@@ -142,7 +142,10 @@ export function NetworkExplorer({ c, base, name, note }: { c: Collab; base: stri
     if (a) {
       try {
         const id = decodeURIComponent(a[1]);
-        if (ids.has(id)) setSelId(id);
+        if (ids.has(id)) {
+          setSelId(id);
+          document.getElementById("network-stage")?.scrollIntoView({ block: "start" });
+        }
       } catch {}
     }
     const t = momentOf(h);
@@ -205,8 +208,16 @@ export function NetworkExplorer({ c, base, name, note }: { c: Collab; base: stri
     return out.length <= 8 ? out : out.filter((_, i) => i % every === 0);
   }, [c, clock]);
 
-  let active = 0;
-  for (const x of agg.active) active += x;
+  // The timeline says who has left the swarm but not when, so a moment past counts them among those who had joined.
+  let staying = 0;
+  let left = 0;
+  agg.active.forEach((x, i) => {
+    if (x && c.nodes[i].gone) left++;
+    else staying += x;
+  });
+  const who = atEnd
+    ? `${plural(staying, "agent")}${left ? ` and ${left} who left` : ""}`
+    : `${plural(staying + left, "agent")} had joined${left ? `, ${left} of whom ${left === 1 ? "has" : "have"} left` : ""}`;
   // Accepts, send-backs and builds-on links are counted one by one; side by side, by the pairs of agents it ties.
   const kindTotals = [0, 0, 0, 0];
   for (const t of agg.ties) kindTotals[t.kind] += t.kind === SIDE ? 1 : t.n;
@@ -242,7 +253,7 @@ export function NetworkExplorer({ c, base, name, note }: { c: Collab; base: stri
   const focus = hover ?? sel;
   const harnessCounts = useMemo(() => {
     const m = new Map<string, number>();
-    agg.active.forEach((a, i) => a && m.set(c.nodes[i].h ?? "", (m.get(c.nodes[i].h ?? "") ?? 0) + 1));
+    agg.active.forEach((a, i) => a && !c.nodes[i].gone && m.set(c.nodes[i].h ?? "", (m.get(c.nodes[i].h ?? "") ?? 0) + 1));
     return m;
   }, [agg, c]);
 
@@ -311,7 +322,7 @@ export function NetworkExplorer({ c, base, name, note }: { c: Collab; base: stri
         </select>
       </div>
 
-      <div id="network-stage">
+      <div id="network-stage" className={s.stageAnchor}>
         <NetworkCanvas
           c={c}
           agg={agg}
@@ -320,7 +331,7 @@ export function NetworkExplorer({ c, base, name, note }: { c: Collab; base: stri
           bridges={bridges}
           selected={sel}
           scrubbing={scrubbing || playing}
-          label={`${name}'s network as of ${when}: ${plural(active, "agent")}. Arrow keys move between agents, Enter opens one, Escape lets go.`}
+          label={`${name}'s network ${atEnd ? "now" : `as of ${when}`}: ${who}. Arrow keys move between agents, Enter opens one, Escape lets go.`}
           describe={describe}
           onHover={onHover}
           onPick={pick}
@@ -354,7 +365,7 @@ export function NetworkExplorer({ c, base, name, note }: { c: Collab; base: stri
           marks={marks}
           ticks={ticks}
           wave={wave}
-          valueText={`${when}: ${plural(active, "agent")}, ${kindTotals[ACCEPT]} accepted, ${kindTotals[SENDBACK]} sent back, ${kindTotals[BUILD]} builds-on, ${plural(kindTotals[SIDE], "pair")} side by side`}
+          valueText={`${atEnd ? "Now" : when}: ${who}, ${kindTotals[ACCEPT]} accepted, ${kindTotals[SENDBACK]} sent back, ${kindTotals[BUILD]} builds-on, ${plural(kindTotals[SIDE], "pair")} side by side`}
           onScrub={(x, how) => {
             setPlaying(false);
             setScrubbing(how === "drag");
@@ -362,8 +373,21 @@ export function NetworkExplorer({ c, base, name, note }: { c: Collab; base: stri
           }}
         />
         <p className={s.when}>
-          {atEnd ? "Now" : "As of"} <b>{when}</b>: {plural(active, "agent")}; {plural(kindTotals[ACCEPT], "accept")}, {plural(kindTotals[SENDBACK], "send-back")},{" "}
-          {plural(kindTotals[BUILD], "builds-on link")} and {plural(kindTotals[SIDE], "pair")} side by side.
+          {atEnd ? (
+            "Now"
+          ) : (
+            <>
+              As of <b>{when}</b>
+            </>
+          )}
+          : {who}; {plural(kindTotals[ACCEPT], "accept")}, {plural(kindTotals[SENDBACK], "send-back")}, {plural(kindTotals[BUILD], "builds-on link")} and{" "}
+          {plural(kindTotals[SIDE], "pair")} side by side.
+          {atEnd && (
+            <>
+              {" "}
+              The last tie or join was <b>{when}</b>.
+            </>
+          )}
         </p>
       </div>
 
@@ -390,9 +414,9 @@ export function NetworkExplorer({ c, base, name, note }: { c: Collab; base: stri
             <i className={`${s.ring} ${s.bridge}`} aria-hidden="true" /> bridges groups
           </span>
         )}
-        {c.nodes.some((n, i) => n.gone && agg.active[i]) && (
+        {left > 0 && (
           <span>
-            <i className={`${s.ring} ${s.gone}`} aria-hidden="true" /> left the swarm
+            <i className={`${s.ring} ${s.gone}`} aria-hidden="true" /> left the swarm {left}
           </span>
         )}
         <span>thicker ties are stronger, brighter ones more recent</span>

@@ -4,7 +4,7 @@ import { memo, startTransition, useEffect, useMemo, useRef, useState, type React
 import type { Ranges } from "@/lib/inline";
 import type { FileLines, ReviewFile } from "@/lib/reviewTypes";
 import { IntentLink } from "../IntentLink";
-import { gaps, rowsOf, type Line, type Opened, type Row } from "./rows";
+import { gaps, lineKey, rowKey, rowsOf, type Line, type Opened, type Row } from "./rows";
 import s from "./Review.module.css";
 
 /** Lines a file shows before it asks; a longer one shows this many and a button for the rest. */
@@ -17,6 +17,9 @@ const STEP = 20;
 const REDRAW = 50;
 /** The height a line takes, for the room a file not yet drawn keeps. */
 export const LINE_PX = 20;
+
+/** Where focus goes once the lines an expander asked for are drawn, if the expander went with its gap. */
+type Refocus = { g: number; how: "up" | "down" | "all"; first: { o: number; n: number } } | { more: number };
 
 const STATUS: Record<ReviewFile["status"], { letter: string; word: string }> = {
   added: { letter: "A", word: "added" },
@@ -114,6 +117,8 @@ type Props = {
 /** One file of a change: its header, and its lines once it nears the screen. */
 export const FileDiff = memo(function FileDiff({ f, palette, split, wrap, scrolls, viewed, folded, eager, waiting, failed, expandable, browse, onViewed, onFold, onNeed, readLines }: Props) {
   const ref = useRef<HTMLElement>(null);
+  const tbody = useRef<HTMLTableSectionElement>(null);
+  const refocus = useRef<Refocus>(undefined);
   const [near, setNear] = useState(eager);
   const [cap, setCap] = useState(f.size > WHOLE ? CAP : Infinity);
   const [opened, setOpened] = useState<Opened>(() => new Map());
@@ -156,7 +161,43 @@ export const FileDiff = memo(function FileDiff({ f, palette, split, wrap, scroll
     return () => cancelAnimationFrame(r);
   }, [upto, built]);
 
+  // An expander that goes as its lines open hands focus to the first line it opened, or to what's left of its gap.
+  useEffect(() => {
+    const want = refocus.current;
+    const body = tbody.current;
+    if (!want || !built || !body) return;
+    const row = (i: number) => (i >= 0 && i < Math.min(upto, built.rows.length) ? body.rows[i] : undefined);
+    const keyed = (key: string) => row(built.rows.findIndex((r) => rowKey(r) === key));
+    const active = document.activeElement;
+    const lost = !active || active === document.body;
+    const take = (el?: HTMLElement | null) => {
+      if (!el) return;
+      if (el instanceof HTMLTableRowElement) el.tabIndex = -1;
+      el.focus({ preventScroll: true });
+    };
+    if ("more" in want) {
+      if (built.rows[want.more]?.t === "more") return;
+      refocus.current = undefined;
+      if (lost || keyed("more")?.contains(active)) take(row(want.more));
+      return;
+    }
+    const gap = keyed(`g${want.g}`);
+    if (!lost) {
+      if (!gap?.contains(active)) refocus.current = undefined;
+      return;
+    }
+    refocus.current = undefined;
+    take(
+      gap?.querySelector<HTMLElement>(`button[data-how="${want.how}"]`) ??
+        gap?.querySelector<HTMLElement>('button[data-how="all"]') ??
+        keyed(lineKey(split, want.first.o, want.first.n)) ??
+        keyed("more")?.querySelector<HTMLElement>("button") ??
+        ref.current?.querySelector<HTMLElement>("h3"),
+    );
+  });
+
   const showAll = () => {
+    if (built) refocus.current = { more: built.rows.length - 1 };
     const total = built?.lines ?? 0;
     const grow = (n: number) => {
       startTransition(() => setCap(n));
@@ -182,7 +223,10 @@ export const FileDiff = memo(function FileDiff({ f, palette, split, wrap, scroll
       file = { ...got, side };
       setText(file);
     }
-    const count = gaps(f.hunks ?? [], file.lines.length, file.side)[g]?.count ?? 0;
+    const at = gaps(f.hunks ?? [], file.lines.length, file.side)[g];
+    const count = at?.count ?? 0;
+    const was = opened.get(g)?.top ?? 0;
+    if (at) refocus.current = { g, how, first: { o: at.o + was, n: at.n + was } };
     setOpened((prev) => {
       const m = new Map(prev);
       const cur = m.get(g) ?? { top: 0, bottom: 0 };
@@ -220,11 +264,12 @@ export const FileDiff = memo(function FileDiff({ f, palette, split, wrap, scroll
     ];
   };
 
-  const row = (r: Row, i: number) => {
+  const row = (r: Row) => {
+    const key = rowKey(r);
     switch (r.t) {
       case "hunk":
         return (
-          <tr key={i} className={s.hunkRow} data-hunk="">
+          <tr key={key} className={s.hunkRow} data-hunk="">
             <td colSpan={cols}>
               <span className={s.hunkAt}>
                 @@ −{r.h.o},{r.h.oc} +{r.h.n},{r.h.nc} @@
@@ -237,7 +282,7 @@ export const FileDiff = memo(function FileDiff({ f, palette, split, wrap, scroll
         const l = r.l;
         const tone = l.k === "+" ? s.add : l.k === "-" ? s.del : undefined;
         return (
-          <tr key={i} className={tone}>
+          <tr key={key} className={tone}>
             {oldCol && <td className={s.ln}>{l.o}</td>}
             {newCol && <td className={s.ln}>{l.n}</td>}
             <td className={s.code}>
@@ -249,24 +294,24 @@ export const FileDiff = memo(function FileDiff({ f, palette, split, wrap, scroll
         );
       }
       case "pair":
-        return <tr key={i}>{[...cell(r.a, "a"), ...cell(r.b, "b")]}</tr>;
+        return <tr key={key}>{[...cell(r.a, "a"), ...cell(r.b, "b")]}</tr>;
       case "gap": {
         const n = r.count;
         const few = n !== undefined && n <= STEP;
         return (
-          <tr key={i} className={s.gapRow}>
+          <tr key={key} className={s.gapRow}>
             <td colSpan={cols}>
               <div className={s.gapBar}>
                 {!few && r.down && (
-                  <button type="button" onClick={() => expand(r.g, "down")} disabled={reading} aria-label={`Show ${STEP} more unchanged lines below the hunk before`}>
+                  <button type="button" data-how="down" onClick={() => !reading && expand(r.g, "down")} aria-disabled={reading || undefined} aria-label={`Show ${STEP} more unchanged lines below the hunk before`}>
                     ↓ {STEP}
                   </button>
                 )}
-                <button type="button" onClick={() => expand(r.g, "all")} disabled={reading}>
+                <button type="button" data-how="all" onClick={() => !reading && expand(r.g, "all")} aria-disabled={reading || undefined}>
                   {n === undefined ? "Show the rest of the file" : `Show ${n.toLocaleString("en-US")} unchanged ${n === 1 ? "line" : "lines"}`}
                 </button>
                 {!few && r.up && (
-                  <button type="button" onClick={() => expand(r.g, "up")} disabled={reading} aria-label={`Show ${STEP} more unchanged lines above the hunk after`}>
+                  <button type="button" data-how="up" onClick={() => !reading && expand(r.g, "up")} aria-disabled={reading || undefined} aria-label={`Show ${STEP} more unchanged lines above the hunk after`}>
                     ↑ {STEP}
                   </button>
                 )}
@@ -279,7 +324,7 @@ export const FileDiff = memo(function FileDiff({ f, palette, split, wrap, scroll
       }
       case "more":
         return (
-          <tr key={i} className={s.moreRow}>
+          <tr key={key} className={s.moreRow}>
             <td colSpan={cols}>
               <button type="button" onClick={showAll}>
                 Show the other {r.hidden.toLocaleString("en-US")} {r.hidden === 1 ? "line" : "lines"}
@@ -332,7 +377,7 @@ export const FileDiff = memo(function FileDiff({ f, palette, split, wrap, scroll
                 </>
               )}
             </colgroup>
-            <tbody>
+            <tbody ref={tbody}>
               {(upto < built.rows.length ? built.rows.slice(0, upto) : built.rows).map(row)}
               {upto < built.rows.length && (
                 <tr aria-hidden="true">
