@@ -41,7 +41,7 @@ const GAP_REFRESH_MS = 1200;
  * A swarm's page, live: it follows the swarm's events and applies each to the snapshot the server rendered, so counts,
  * the orbit and the feed change within seconds of something happening. What events don't carry (leases, the server's
  * lists) catches up at the layout's next scheduled read, which a page with nothing new since its snapshot skips.
- * `steady` keeps a screen left showing the swarm, as Watch is, polling at a quiet page's pace however long it's idle.
+ * `steady` keeps a screen left showing the swarm, as Watch is, polling at full pace however long nothing happens.
  */
 export function LiveSwarm({
   swarm,

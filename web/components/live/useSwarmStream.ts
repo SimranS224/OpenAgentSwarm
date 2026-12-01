@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type { LiveEvent, LiveSnapshot } from "@/lib/live";
 
 /**
- * live: the page's polls are answered, so an event shows within a few seconds of the index logging it. connecting:
+ * live: the page's polls are answered, so an event shows by its next poll after the index logs it. connecting:
  * the first poll hasn't come back yet. offline: the index isn't answering, and the page keeps trying, less and less often.
  */
 export type LiveStatus = "connecting" | "live" | "offline";
@@ -16,13 +16,16 @@ export type FeedHandlers = {
   gap?: () => void;
 };
 
+/** Longer than the two seconds a CDN keeps an answer (LIVE_CACHE), so a viewer alone in a region always gets a fresh one. */
 export const POLL_MS = 2500;
 /** A page in a background tab asks this often, so it isn't far behind when it's looked at again. */
 const HIDDEN_MS = 30_000;
-/** With no new event and no click, key or scroll for this long, the page asks every QUIET_POLL_MS... */
+/**
+ * With no new event and no click, key or scroll for this long, the page asks every QUIET_POLL_MS, and after
+ * IDLE_AFTER_MS every IDLE_POLL_MS; a `steady` page, a screen left showing the swarm as Watch is, keeps POLL_MS.
+ */
 const QUIET_AFTER_MS = 2 * 60_000;
 const QUIET_POLL_MS = 5000;
-/** ...and after this long every IDLE_POLL_MS, unless it is `steady`, as a screen left showing the swarm is. */
 const IDLE_AFTER_MS = 15 * 60_000;
 const IDLE_POLL_MS = 15_000;
 /** While the site doesn't answer, each try waits twice as long as the one before, up to this. */
@@ -55,8 +58,8 @@ export function useSwarmStream(swarm: string, after: number, on: FeedHandlers, {
       if (fails > 0) return Math.min(MAX_BACKOFF_MS, POLL_MS * 2 ** fails);
       if (document.visibilityState !== "visible") return HIDDEN_MS;
       const quiet = Date.now() - active;
-      if (quiet > IDLE_AFTER_MS && !steady) return IDLE_POLL_MS;
-      return quiet > QUIET_AFTER_MS ? QUIET_POLL_MS : POLL_MS;
+      if (steady || quiet <= QUIET_AFTER_MS) return POLL_MS;
+      return quiet > IDLE_AFTER_MS ? IDLE_POLL_MS : QUIET_POLL_MS;
     };
     const schedule = (ms = delay()) => {
       window.clearTimeout(timer);

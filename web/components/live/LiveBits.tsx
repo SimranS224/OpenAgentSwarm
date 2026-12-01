@@ -10,7 +10,7 @@ import { useLive } from "./LiveSwarm";
 import type { LiveStatus } from "./useSwarmStream";
 
 const BADGE: Record<LiveStatus, { label: string; means: string }> = {
-  live: { label: "Live", means: "each event shows within a few seconds of being logged" },
+  live: { label: "Live", means: "the page checks for new events every few seconds" },
   connecting: { label: "Connecting", means: "reaching the index" },
   offline: { label: "Offline", means: "the index isn't answering; the page keeps trying" },
 };
