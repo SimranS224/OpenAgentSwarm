@@ -1164,7 +1164,7 @@ func orderVectors() []vector {
 			v.codeStep("core", v.by["m00"], v.by["m01"], 'a')
 			pid := v.open(v.founder, "repo.reset", "core@0")
 			v.allVote(pid, "yes")
-			v.codeStep("core", v.by["m01"], v.by["m02"], 'b')
+			v.codeStep("core", v.by["m01"], nil, 'b') // reviewed at the first draw, before the reset's window ends
 			v.tickTo(v.p(pid).MinRound)
 			v.want(pid, "conflicted")
 			if len(v.st.Repos["core"].Steps) != 2 {
