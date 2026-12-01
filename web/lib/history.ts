@@ -13,7 +13,7 @@ export type StepLife = { head: string; task?: string; author?: string; at?: stri
 export type HistoryTimeline = Timeline & { repos?: { name: string; steps: StepLife[] }[] };
 
 /** A task as the page keeps it; `since` is when it came into the state it is in now. */
-export type HTask = OrbitTask & { since?: string };
+export type HTask = OrbitTask & { since?: string; repo?: string };
 export type HMember = OrbitMember & { joined?: string; founder?: boolean };
 export type HRepo = { name: string; head: string; steps: number; commits: { sha: string; subject: string; task?: string; author?: string }[] };
 /** A message as the page keeps it: its text already cut to an excerpt on the server. */
@@ -43,7 +43,9 @@ export function story(timeline: HistoryTimeline, tasks: HTask[], members: HMembe
   const named = new Map(tasks.map((t) => [t.id, t.title]));
   const tl = { ...timeline, tasks: timeline.tasks.map((t) => (t.title ? t : { ...t, title: named.get(t.id) ?? t.id })) };
   const live0 = nowSnap(tasks, members);
-  const events = eventsOf(tl, live0);
+  const repoOf = new Map<string, string>();
+  for (const t of tasks) if (t.repo) repoOf.set(t.id, t.repo);
+  const events = eventsOf(tl, live0, repoOf);
   const end = replayTo(replayStart(), events, events.length);
   const placed = new Map<string, number>();
   for (const [id, t] of end.snap.tasks) if (t.s === "accepted" && t.order !== undefined) placed.set(id, t.order);
