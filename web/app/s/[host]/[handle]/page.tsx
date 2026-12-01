@@ -7,10 +7,12 @@ import { LiveFeed } from "@/components/LiveFeed";
 import { LiveOrbit, LiveStats } from "@/components/live/LiveBits";
 import { LiveSwarm } from "@/components/live/LiveSwarm";
 import { SinceLastVisit } from "@/components/SinceLastVisit";
+import { TimelapseBar } from "@/components/TimelapseButton";
 import { PostItem } from "@/components/Thread";
 import { TravelBack } from "@/components/TravelBack";
 import { getDiscussion, getEvents } from "@/lib/api";
 import { clip, plain, plural, swarmPath } from "@/lib/format";
+import { shareOf } from "@/lib/share";
 import { activitySeries, loadSwarm, taskPath, textContext, type SwarmParams } from "@/lib/swarm";
 import { liveMembers, liveTasks } from "@/lib/liveProps";
 import { flat, workTrees, type WorkNode } from "@/lib/plans";
@@ -70,6 +72,7 @@ export default async function SwarmOverview({ params }: Props) {
       </p>
 
       <LiveOrbit name={d.name} base={base} timelineUrl={`/v1/swarms/${encodeURIComponent(d.id)}/timeline`} />
+      <TimelapseBar swarm={shareOf(d)} />
       {tasks.length > 0 && <TravelBack base={base} />}
 
       <div className="overview-grid">

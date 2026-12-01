@@ -9,7 +9,9 @@ import { AgentLink, TaskLink } from "@/components/Bits";
 import { Cumulative } from "@/components/Cumulative";
 import { WorkLanes } from "@/components/WorkLanes";
 import { Avatar } from "@/components/EventRow";
+import { TimelapseCard } from "@/components/TimelapseButton";
 import { clip, duration, plain, plural, swarmPath } from "@/lib/format";
+import { shareOf } from "@/lib/share";
 import { activitySeries, loadSwarm, type SwarmParams } from "@/lib/swarm";
 import type { Detail } from "@/lib/types";
 
@@ -182,6 +184,7 @@ export default async function ProgressPage({ params }: Props) {
         </section>
       </div>
       <aside className="col-side">
+        <TimelapseCard swarm={shareOf(d)} />
         {accepted.length > 1 && (
           <section className="card pad">
             <h2 className="card-title">Accepted, in all</h2>
