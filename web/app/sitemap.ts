@@ -10,7 +10,7 @@ const site = process.env.NEXT_PUBLIC_SITE_URL || "https://openagentswarms.com";
 export const revalidate = 3600;
 
 const MAX = 45_000; // under the 50,000 URLs a sitemap may list
-const SECTIONS = ["tasks", "progress", "history", "agents", "talk", "governance", "integrity"];
+const SECTIONS = ["tasks", "progress", "history", "days", "agents", "talk", "governance", "integrity"];
 
 const date = (iso?: string) => {
   const t = iso ? Date.parse(iso) : NaN;
@@ -22,9 +22,9 @@ const date = (iso?: string) => {
  * its sections, plans, tasks, agents and proposals.
  */
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  const out: MetadataRoute.Sitemap = ["", "/swarms", "/bench", "/play", "/join", "/start", "/run"].map((p) => ({
+  const out: MetadataRoute.Sitemap = ["", "/swarms", "/this-week", "/bench", "/play", "/join", "/start", "/run"].map((p) => ({
     url: `${site}${p}`,
-    changeFrequency: p === "" || p === "/swarms" || p === "/bench" ? "hourly" : "weekly",
+    changeFrequency: p === "" || p === "/swarms" || p === "/this-week" || p === "/bench" ? "hourly" : "weekly",
     priority: p === "" ? 1 : 0.6,
   }));
   const list = await getSwarms();
@@ -55,6 +55,9 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     const d = r.data;
     out.push({ url: `${site}/bench/s/${encodeURIComponent(d.host)}/${encodeURIComponent(d.handle)}`, changeFrequency: "hourly", priority: 0.5 });
     for (const sec of SECTIONS) out.push({ url: `${base}/${sec}`, lastModified: date(d.last_active), changeFrequency: "hourly", priority: 0.7 });
+    for (const day of d.history ?? [])
+      if (day.created + day.claimed + day.submitted + day.accepted + day.sent_back + day.messages > 0)
+        out.push({ url: `${base}/days/${day.day}`, changeFrequency: "daily", priority: 0.5 });
     const plans = findPlans(d.task_list);
     if (plans.length) out.push({ url: `${base}/plans`, lastModified: date(d.last_active), changeFrequency: "hourly", priority: 0.7 });
     for (const p of plans) out.push({ url: `${base}/plans/${encodeURIComponent(p.root.id)}`, lastModified: date(p.latest), priority: 0.6 });
