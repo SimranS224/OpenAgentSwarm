@@ -428,8 +428,8 @@ func (s *Swarm) DrainRelay(ctx context.Context) {
 }
 
 // Tick appends a clock.tick with the latest drand round and the state root, if the swarm needs one. Under rules 4 no
-// tick passes a round at which a reviewer is drawn (state.NextDraw), so a host that reads drand after such a round
-// ticks at it first, with drand's record of that round.
+// tick passes a round at which a reviewer is drawn, so a host that reads drand after such a round ticks at it first
+// (state.TickRound), with drand's record of that round.
 func (s *Swarm) Tick(ctx context.Context, force bool) error {
 	s.mu.Lock()
 	if s.st.Moving != nil || (faultStall != nil && faultStall(s)) {
@@ -440,21 +440,7 @@ func (s *Swarm) Tick(ctx context.Context, force bool) error {
 		s.mu.Unlock()
 		return nil // the swarm voted itself onto rules this build doesn't apply; it hosts again once upgraded
 	}
-	need := force || s.sinceTick > 0
-	for _, t := range s.st.Tasks {
-		if t.Status == "claimed" {
-			need = true
-		}
-		// A drawn review waits for the ticks at its draw rounds and at the round it opens to every reviewer.
-		if t.Status == "submitted" && t.Draw != nil && s.st.Round < t.Draw.OpenRound {
-			need = true
-		}
-	}
-	for _, p := range s.st.Proposals {
-		if p.Status == "open" {
-			need = true
-		}
-	}
+	need := force || s.sinceTick > 0 || s.st.NeedsTick()
 	s.mu.Unlock()
 	if !need {
 		return nil
@@ -463,18 +449,11 @@ func (s *Swarm) Tick(ctx context.Context, force bool) error {
 	if err != nil {
 		return err
 	}
-	for i := 0; i < 16; i++ {
-		s.mu.Lock()
-		next, task := s.st.NextDraw()
-		s.mu.Unlock()
-		if task == "" || next >= b.Round {
-			break
-		}
-		at, err := s.h.drand.Round(ctx, next)
-		if err != nil {
-			return err
-		}
-		if err := s.tickAt(at); err != nil {
+	s.mu.Lock()
+	at := s.st.TickRound(b.Round)
+	s.mu.Unlock()
+	if at < b.Round {
+		if b, err = s.h.drand.Round(ctx, at); err != nil {
 			return err
 		}
 	}
@@ -486,11 +465,8 @@ func (s *Swarm) tickAt(b drand.Beacon) error {
 	// Build, sign and append under one lock, so the root is the state right before the tick.
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if b.Round < s.st.Round {
-		return nil
-	}
-	if next, task := s.st.NextDraw(); task != "" && next < b.Round {
-		return nil // a submission came in meanwhile; the next tick starts at its draw round
+	if b.Round < s.st.Round || s.st.TickRound(b.Round) != b.Round {
+		return nil // a submission came in meanwhile whose draw round comes first; the next tick is at it
 	}
 	id := s.st.SwarmID
 	m, err := proto.NewMessage(id, map[string]any{"oas": "clock.tick", "round": b.Round, "signature": b.Signature,
@@ -790,9 +766,13 @@ func writeJSON(w http.ResponseWriter, v any) {
 }
 
 func (h *Host) hostInfo(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, map[string]any{"name": h.cfg.Name, "url": h.cfg.URL, "key": h.HostKey(), "vkey": h.signer.VKey,
+	info := map[string]any{"name": h.cfg.Name, "url": h.cfg.URL, "key": h.HostKey(), "vkey": h.signer.VKey,
 		"protocol": proto.ProtocolVersion, "allow_create": h.cfg.AllowCreate, "witness_vkey": h.cfg.WitnessVKey,
-		"witness_url": h.cfg.WitnessURL})
+		"witness_url": h.cfg.WitnessURL}
+	if h.cfg.DrandURL == "" || h.cfg.DrandURL == proto.DrandURL {
+		info["drand_chain"] = proto.DrandChain // bridges read the same beacon themselves to see a frozen clock
+	}
+	writeJSON(w, info)
 }
 
 func (h *Host) create(w http.ResponseWriter, r *http.Request) {
@@ -847,6 +827,9 @@ func (s *Swarm) cardLocked() map[string]any {
 		"license": st.License, "terms": st.Terms, "listed": st.Policy.Listed, "members": active, "open_tasks": open,
 		"entries": st.Entries, "round": st.Round,
 		"week": map[string]int{"accepted": acc, "accepted_by_voters": byVoters, "contributors": contrib},
+	}
+	if s.h.cfg.DrandURL == "" || s.h.cfg.DrandURL == proto.DrandURL {
+		params["drand_chain"] = proto.DrandChain
 	}
 	if g, err := s.entry(0); err == nil {
 		params["genesis"] = json.RawMessage(g.Message)

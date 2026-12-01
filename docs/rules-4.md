@@ -276,8 +276,9 @@ round's randomness then.
 - **The host skipping rounds.** Refused: the tick at a pending draw round must come before any later tick, and a
   second tick at the same round draws nothing more. So the host can't pick the best of several rounds.
 - **The host withholding a tick.** The host learns a draw round's randomness when drand publishes it, and could stall
-  the tick at it, but then it stalls every tick after it: leases, proposals and draws all stop, which members see. It
-  can't change the outcome, only delay it.
+  the tick at it, but then it stalls every tick after it: leases, proposals and draws all stop. It can't change the
+  outcome, only delay it, and not for long: a pending draw waits on the clock (`NeedsTick`), so a bridge reading the
+  public beacon finds the host stalled once drand is `stall_after` past the last tick (`FROZEN CLOCK`) and leaves it.
 - **The host reordering entries.** Two submissions in one tick's interval share a draw round but not a task id or an
   entry, so their draws are independent; reordering them, or joins and leaves around them, matters only to a host that
   knows the round's randomness, which with fresh ticks it doesn't yet.

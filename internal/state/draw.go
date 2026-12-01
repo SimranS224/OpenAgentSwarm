@@ -136,6 +136,21 @@ func (s *State) NextDraw() (round uint64, task string) {
 	return round, task
 }
 
+// drawWaits says whether t's review draw waits on the clock at round: a draw still to make, or its opening to
+// everyone.
+func (t *Task) drawWaits(round uint64) bool {
+	return t.Status == "submitted" && t.Draw != nil && round < t.Draw.OpenRound
+}
+
+// TickRound is the round a host whose drand reads latest ticks at next: the earliest pending draw round if latest is
+// past it, since no tick may pass one, else latest.
+func (s *State) TickRound(latest uint64) uint64 {
+	if next, task := s.NextDraw(); task != "" && next < latest {
+		return next
+	}
+	return latest
+}
+
 // TickRandomness is the randomness of the drand round a tick carries: the SHA-256 of its signature, decoded from hex,
 // as drand defines a round's randomness. It is all a draw reads of the tick.
 func TickRandomness(sig string) ([32]byte, error) {

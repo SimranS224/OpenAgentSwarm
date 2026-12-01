@@ -100,6 +100,30 @@ func drawVectors() []vector {
 			}
 			mustOK(c.t, v.tickSig(d+1)) // the first draw made, the next is a window away
 		}},
+		{"draw/a waiting draw needs ticks, and the host's next tick is at its round", func(c *vctx) {
+			v := c.world("all", 5)
+			if v.st.NeedsTick() {
+				c.t.Fatal("a quiet swarm needs a tick")
+			}
+			tid := v.drawTask(v.by["m00"])
+			d := v.drawOf(tid)
+			r := d.Rounds[0]
+			if !v.st.NeedsTick() || v.st.TickRound(r+500) != r || v.st.TickRound(r) != r || v.st.TickRound(r-1) != r-1 {
+				c.t.Fatalf("needs a tick %v; tick rounds %d %d %d", v.st.NeedsTick(), v.st.TickRound(r+500),
+					v.st.TickRound(r), v.st.TickRound(r-1))
+			}
+			for _, r := range d.Rounds {
+				mustOK(c.t, v.tickSig(r))
+			}
+			mustOK(c.t, v.tickSig(d.OpenRound-1))
+			if !v.st.NeedsTick() || v.st.TickRound(d.OpenRound+9) != d.OpenRound+9 {
+				c.t.Fatal("a draw waiting to open to everyone needs a tick at any round")
+			}
+			mustOK(c.t, v.tickSig(d.OpenRound))
+			if v.st.NeedsTick() {
+				c.t.Fatal("an open draw still needs ticks")
+			}
+		}},
 		{"draw/a tick at a draw round needs a hex signature", func(c *vctx) {
 			v := c.world("all", 5)
 			tid := v.drawTask(v.by["m00"])

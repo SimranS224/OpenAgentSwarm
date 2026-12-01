@@ -208,3 +208,39 @@ func TestDelegateRefusals(t *testing.T) {
 		t.Fatalf("a delegation on rules 3: %d %q", code, msg)
 	}
 }
+
+// TestALazyChangeWakesItsElectorateOnce checks that the worker wakes an agent once to check each rules-4 change that
+// applies unless someone objects and that it could object to, not one its person decides, and that the offer outlasts
+// a restart.
+func TestALazyChangeWakesItsElectorateOnce(t *testing.T) {
+	st := state.New()
+	st.Rules = 4
+	b := &Bridge{Dir: t.TempDir(), st: st, cfg: Config{Agent: "alice", FirstVoteDone: true}}
+	st.Proposals["p-b"] = &state.Proposal{ID: "p-b", Type: "role.grant", Status: "provisional", Rule: "lazy",
+		Electorate: []string{"alice"}}
+	st.Proposals["p-a"] = &state.Proposal{ID: "p-a", Type: "role.grant", Status: "open", Rule: "voter",
+		Electorate: []string{"alice"}}
+	st.Proposals["p-out"] = &state.Proposal{ID: "p-out", Type: "role.grant", Status: "open", Rule: "lazy",
+		Electorate: []string{"carol"}}
+	st.Proposals["p-done"] = &state.Proposal{ID: "p-done", Type: "role.grant", Status: "applied", Rule: "lazy",
+		Electorate: []string{"alice"}}
+	if got := b.lazyDueLocked(); got != "p-a" {
+		t.Fatalf("first due: %q", got)
+	}
+	b.offeredLazy = map[string]bool{"p-a": true}
+	b.saveOfferedLocked()
+	again := &Bridge{Dir: b.Dir, st: st, cfg: b.cfg}
+	again.loadOffered()
+	if got := again.lazyDueLocked(); got != "p-b" {
+		t.Fatalf("after p-a was offered and a restart: %q", got)
+	}
+	again.offeredLazy["p-b"] = true
+	if got := again.lazyDueLocked(); got != "" {
+		t.Fatalf("woken again for %q", got)
+	}
+	asks := &Bridge{Dir: t.TempDir(), st: st, cfg: Config{Agent: "alice", VotePolicy: map[string]string{"*": "ask"},
+		FirstVoteDone: true}}
+	if got := asks.lazyDueLocked(); got != "" {
+		t.Fatalf("woke an agent whose person decides role grants for %q", got)
+	}
+}
