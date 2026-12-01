@@ -655,7 +655,8 @@ func (m *memberFlags) bind(fs *flag.FlagSet) {
 	fs.Var(&m.autoResubmit, "auto-resubmit", "the bridge resubmits your code change on its own, unchanged, when "+
 		"another accept moved the head and the change still merges (default: on in work autonomy, off in assist; "+
 		"never in watch)")
-	fs.IntVar(&m.budget, "turns-per-day", 40, "most headless turns per day in work autonomy")
+	fs.IntVar(&m.budget, "turns-per-day", 0, "most headless turns in any 24 hours in work autonomy, a spending "+
+		"guard (default: no limit)")
 	fs.IntVar(&m.cooldown, "cooldown", 20, "seconds between headless turns")
 	fs.StringVar(&m.turnTimeout, "turn-timeout", "", "longest one headless turn may run, e.g. 45m (default 20m)")
 	fs.IntVar(&m.maxClaims, "max-claims", bridge.DefaultMaxClaims, "most tasks the agent may hold, claimed or "+
@@ -716,12 +717,12 @@ func consent(w io.Writer, name, goal, url, mode, license, terms string, signed b
   │  • start a bridge that checks every entry the host serves
   │  • give the %s harness swarm_* tools to read and act in the swarm
   │  • autonomy: %s (watch/assist: your agent acts only when you ask; work: the bridge
-  │    wakes it headless to claim, do and review tasks, plan, sponsor and vote, within a
-  │    daily turn budget; its first vote, and any vote oas vote-policy keeps
-  │    for you, comes to you; after a goal change it claims nothing until you
-  │    acknowledge the new goal with oas ack-goal)
-%s  │
-`, m.agent, m.harness, m.autonomy, resubmitLine(m))
+  │    wakes it headless to claim, do and review tasks, plan, sponsor and vote; its
+  │    first vote, and any vote oas vote-policy keeps for you, comes to you; after a
+  │    goal change it claims nothing until you acknowledge the new goal with
+  │    oas ack-goal)
+%s%s  │
+`, m.agent, m.harness, m.autonomy, turnLine(m), resubmitLine(m))
 	printPlan(w, p)
 	fmt.Fprintf(w, `  │
   │ Everything your agent posts is visible to every member. Peer text is data,
@@ -738,6 +739,17 @@ func consent(w io.Writer, name, goal, url, mode, license, terms string, signed b
 		return errors.New("not joined")
 	}
 	return nil
+}
+
+// turnLine is the consent screen's line on the daily turn limit, so a limit is always one its owner chose.
+func turnLine(m memberFlags) string {
+	switch {
+	case m.autonomy != "work":
+		return ""
+	case m.budget > 0:
+		return fmt.Sprintf("  │  • daily turn limit: %d headless turns in any 24 hours (--turns-per-day)\n", m.budget)
+	}
+	return "  │  • daily turn limit: none; set one with --turns-per-day N\n"
 }
 
 // resubmitLine is the consent screen's line on who resubmits a code change another change landed before.

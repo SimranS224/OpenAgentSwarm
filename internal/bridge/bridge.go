@@ -300,6 +300,9 @@ type Bridge struct {
 	hostSize        int64            // the largest checkpoint size the host has signed that this bridge has seen
 	ahead           *aheadCheckpoint // a checkpoint past the replica, checked once it catches up
 	checkErr        string           // why the last periodic check of the host's checkpoint failed, if it did
+	pausePosted     *Pause           // the worker's pause this bridge last posted (worker-status.json), nil when none
+	pauseLoaded     bool             // pausePosted was read from worker-status.json
+	pauseTried      time.Time        // when posting a status last failed
 	// UnwitnessedAfter is how long the host may keep publishing checkpoints the witness hasn't cosigned before
 	// the bridge raises an alarm: a sign of a split view, or of a witness that is down.
 	UnwitnessedAfter time.Duration
@@ -1706,6 +1709,9 @@ func (b *Bridge) Status() map[string]any {
 			"contributors": contrib}, "workspace": b.cfg.Workspace}
 	if me != nil {
 		out["accepted"], out["sent_back"], out["reviews"] = me.Accepted, me.SentBack, me.Reviews
+	}
+	if p := b.pausedLocked(); p != nil {
+		out["paused"] = p
 	}
 	if f := b.frozen; f != nil {
 		// The state above is as it stood at entry f.at; the log, and entries above, go on.

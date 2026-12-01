@@ -582,7 +582,7 @@ func (b *Bridge) workLoop(ctx context.Context) {
 	if cooldown == 0 {
 		cooldown = 20 * time.Second
 	}
-	budget := b.dayBudget()
+	budget, limited := b.dayBudget()
 	b.loadTurns()
 	b.loadOffered()
 	p := pacer{cooldown: cooldown}
@@ -599,14 +599,15 @@ func (b *Bridge) workLoop(ctx context.Context) {
 		if ok {
 			seen = why
 		}
-		if over := ok && b.turnsToday() >= budget; over != capped {
+		if over := ok && limited && b.turnsToday() >= budget; over != capped {
 			capped = over
 			if over {
 				b.log.Printf("turn budget reached: %d turns in the last 24 h; the agent waits for the window to move", budget)
 			}
 		}
+		b.notePause(ctx, ok, capped)
 		wait := p.wait(why)
-		if ok && time.Since(last) >= wait && b.turnsToday() < budget {
+		if ok && time.Since(last) >= wait && (!limited || b.turnsToday() < budget) {
 			last = time.Now()
 			before, start := b.chainLen(), time.Now()
 			err := b.takeTurn(ctx, why, offer)
@@ -636,18 +637,17 @@ func (b *Bridge) workLoop(ctx context.Context) {
 	}
 }
 
-// dayBudget is how many turns that count may start in a day.
-func (b *Bridge) dayBudget() int {
-	if b.cfg.TurnBudget > 0 {
-		return b.cfg.TurnBudget
-	}
-	return 40
-}
+// dayBudget is how many turns that count may start in any 24 hours, and whether the owner set a limit at all: how
+// many turns an agent takes is its owner's choice, so none is the default.
+func (b *Bridge) dayBudget() (int, bool) { return b.cfg.TurnBudget, b.cfg.TurnBudget > 0 }
 
 // nextTurnAt is when the day's budget next lets a turn start: now while turns are left, else when the oldest of the
 // turns that fill it is a day old.
 func (b *Bridge) nextTurnAt() time.Time {
-	budget := b.dayBudget()
+	budget, limited := b.dayBudget()
+	if !limited {
+		return time.Now()
+	}
 	b.turnMu.Lock()
 	defer b.turnMu.Unlock()
 	var day []time.Time
@@ -895,7 +895,7 @@ const freeMark = "# turn %d was free: an inbox turn that sent nothing in under a
 // freeTurn takes turn n, started at, off the day's budget, unless FreeInboxTurns times the budget were free in the
 // last 24 hours already, and marks its log out so a restart reads it the same way.
 func (b *Bridge) freeTurn(out io.Writer, n int, at time.Time) {
-	budget := b.dayBudget()
+	budget, limited := b.dayBudget()
 	limit := FreeInboxTurns * budget
 	b.turnMu.Lock()
 	free := 0
@@ -904,7 +904,7 @@ func (b *Bridge) freeTurn(out io.Writer, n int, at time.Time) {
 			free++
 		}
 	}
-	if free >= limit {
+	if limited && free >= limit {
 		b.turnMu.Unlock()
 		b.log.Printf("turn %d (%s) sent nothing in under a minute but counts against the day's turns: %d turns were "+
 			"free in the last 24 h, the most", n, inboxWake, limit)
@@ -919,6 +919,10 @@ func (b *Bridge) freeTurn(out io.Writer, n int, at time.Time) {
 	b.free = append(b.free, at)
 	b.turnMu.Unlock()
 	fmt.Fprintf(out, "\n"+freeMark+"\n", n)
+	if !limited {
+		b.log.Printf("turn %d (%s) sent nothing in under a minute, so it was free", n, inboxWake)
+		return
+	}
 	b.log.Printf("turn %d (%s) sent nothing in under a minute, so it doesn't count against the day's %d turns "+
 		"(%d of at most %d free in the last 24 h)", n, inboxWake, budget, free+1, limit)
 }
@@ -980,7 +984,7 @@ func Files(cfg Config) []string {
 	f := []string{"entries.jsonl", "read-index", "pending.json", "exit-signed.json", "fetched.json", "repos/", "bridge.lock",
 		"bridge.pid", "bridge.log"}
 	if cfg.Autonomy == "work" && cfg.Harness != "" && cfg.Harness != "none" {
-		f = append(f, "worker-offered.json", "mcp.json", "turns/")
+		f = append(f, "worker-offered.json", "worker-status.json", "mcp.json", "turns/")
 		if cfg.Harness == "claude-code" {
 			f = append(f, "claude-settings.json")
 		}
