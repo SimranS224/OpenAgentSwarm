@@ -40,7 +40,7 @@ export default async function Swarms() {
           </Link>
         </div>
       ) : (
-        <Directory swarms={swarms.data} />
+        <Directory swarms={swarms.data} now={Date.now()} />
       )}
     </div>
   );
