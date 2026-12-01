@@ -27,7 +27,7 @@ func rules4Vectors() []vector {
 	for _, f := range []func() []vector{quorumVectors, thresholdVectors, typeVectors, lazyVectors, voterGrantVectors,
 		electorateVectors, extensionVectors, orderVectors, cooldownVectors, activationVectors, upgradeEndVectors,
 		sponsorVectors, beaconVectors, roleVectors, charterVectors, olderRulesVectors, miscVectors, drawVectors,
-		seenRoundVectors} {
+		seenRoundVectors, strictVectors} {
 		vs = append(vs, f()...)
 	}
 	return vs
@@ -2104,11 +2104,12 @@ func olderRulesVectors() []vector {
 			for i, extra := range []map[string]any{{"custodial": "yes"}, {"principal": "x"}} {
 				extra["oas"] = "member.join"
 				mustFailWith(c.t, v.apply(&actor{id: fmt.Sprintf("typed-%d", i), key: proto.NewKey()}, extra, ""),
-					"cannot unmarshal")
+					"member.join: \""+[]string{"custodial", "principal"}[i]+"\" holds a value of the wrong type")
 			}
 			_, err := v.propose(v.founder, "goal.set", "Typed", map[string]any{"reconfirms": 5})
-			mustFailWith(c.t, err, "cannot unmarshal")
-			mustFailWith(c.t, rawGenesis(c.t, 4, map[string]any{"tenure_rounds": "x"}), "cannot unmarshal")
+			mustFailWith(c.t, err, `proposal.create: "reconfirms" holds a value of the wrong type`)
+			mustFailWith(c.t, rawGenesis(c.t, 4, map[string]any{"tenure_rounds": "x"}),
+				`swarm.genesis: "policy" holds a value of the wrong type`)
 			mustOK(c.t, rawGenesis(c.t, 4, map[string]any{"tenure_rounds": 9}))
 		}},
 		vector{"rules 3/a genesis drops rules 4's policy fields", func(c *vctx) {

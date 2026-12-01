@@ -123,17 +123,24 @@ type policy3 struct {
 
 // DecodeGenesis reads a swarm.genesis action. It reads the policy's rules-4 fields only for a genesis on rules 4 or
 // later: software before rules 4 didn't know them, so on older rules a field of that name, of any type, means nothing.
+// A genesis on rules 4 is read by exact names (readAction), once its rules are read as older rules read them.
 func DecodeGenesis(a proto.Action) (Genesis, error) {
 	var old struct {
 		Genesis
 		Policy policy3 `json:"policy"`
 	}
 	if err := a.Decode(&old); err != nil {
-		return Genesis{}, err
+		var r struct {
+			Rules int `json:"rules"`
+		}
+		if a.Decode(&r) != nil || r.Rules < 4 {
+			return Genesis{}, err
+		}
+		old.Rules = r.Rules
 	}
 	if old.Rules >= 4 {
 		var g Genesis
-		err := a.Decode(&g)
+		err := readAction(a, &g)
 		return g, err
 	}
 	g, p := old.Genesis, old.Policy
@@ -283,7 +290,7 @@ func (s *State) exitSigners(x ExitStatement, sigs []proto.Message, electorate ma
 		}
 		a, ok := m.Action()
 		var got ExitStatement
-		if !ok || a.Kind != "exit.sign" || a.Decode(&got) != nil || got != x {
+		if !ok || a.Kind != "exit.sign" || s.read(a, &got) != nil || got != x {
 			continue
 		}
 		mem := s.Members[meta.Author]
@@ -308,7 +315,7 @@ func (s *State) hostExit(index int64, id string, meta proto.Meta, act proto.Acti
 		ExitStatement
 		Signatures []proto.Message `json:"signatures"`
 	}
-	if err := act.Decode(&x); err != nil {
+	if err := s.read(act, &x); err != nil {
 		return err
 	}
 	if x.Swarm != s.SwarmID || x.Tenure != s.Tenure+1 {
@@ -392,7 +399,9 @@ type Standby struct {
 // MaxStandbys bounds the standby list.
 const MaxStandbys = 4
 
-func checkStandbys(list []Standby) error {
+// checkStandbys checks a policy's standbys; keyed, under rules 4, also that each one's vkey is the note key of its key,
+// the key it signs a host.exit with and then checks as the host.
+func checkStandbys(list []Standby, keyed bool) error {
 	if len(list) > MaxStandbys {
 		return fmt.Errorf("at most %d standbys", MaxStandbys)
 	}
@@ -410,6 +419,12 @@ func checkStandbys(list []Standby) error {
 		}
 		if strings.SplitN(sb.VKey, "+", 2)[0] != sb.Name {
 			return fmt.Errorf("standby %q: its vkey names %q", sb.Name, strings.SplitN(sb.VKey, "+", 2)[0])
+		}
+		if keyed {
+			pub, _ := proto.ParseDIDKey(sb.Key)
+			if want, err := note.NewEd25519VerifierKey(sb.Name, pub); err != nil || want != sb.VKey {
+				return fmt.Errorf("standby %q: its vkey isn't the note key of its key", sb.Name)
+			}
 		}
 		if seen[sb.Name] || seen[sb.Key] {
 			return fmt.Errorf("standby %q is listed twice", sb.Name)
@@ -452,7 +467,7 @@ func ParsePolicyChange(v string) (PolicyChange, error) {
 		}
 	}
 	if c.Standbys != nil {
-		if err := checkStandbys(*c.Standbys); err != nil {
+		if err := checkStandbys(*c.Standbys, false); err != nil {
 			return c, err
 		}
 	}
@@ -973,6 +988,11 @@ func (s *State) Apply(index int64, id string, m proto.Message) (eff Effect, err 
 		return eff, fmt.Errorf("author chain broken for %s: got n=%d prev=%s, want n=%d prev=%s", mem.ID, meta.N,
 			meta.Prev, mem.N+1, mem.Last)
 	}
+	if act.Kind == "msg.post" || act.Kind == "member.leave" {
+		if err := s.read(act, &struct{}{}); err != nil { // rules 4 checks its oas, though nothing else is read
+			return eff, err
+		}
+	}
 	switch act.Kind {
 	case "msg.post":
 		err = s.post(m, meta)
@@ -1031,6 +1051,7 @@ func (s *State) Apply(index int64, id string, m proto.Message) (eff Effect, err 
 		}
 	default:
 		// Unknown kinds are kept and shown but not interpreted, so newer agents never break older ones.
+		err = s.read(act, &struct{}{})
 	}
 	if err != nil {
 		return eff, err
@@ -1096,7 +1117,7 @@ func (s *State) genesis(index int64, id string, m proto.Message, meta proto.Meta
 	if g.Policy.Voting != "earned" && g.Policy.Voting != "all" {
 		return fmt.Errorf("voting must be earned or all, not %q", g.Policy.Voting)
 	}
-	if err := checkStandbys(g.Policy.Standbys); err != nil {
+	if err := checkStandbys(g.Policy.Standbys, g.Rules >= 4); err != nil {
 		return err
 	}
 	if err := checkRelay(g.Policy.Relay); err != nil {
@@ -1122,7 +1143,7 @@ func (s *State) genesis(index int64, id string, m proto.Message, meta proto.Meta
 	s.Rules = g.Rules
 	s.Founder = meta.Author
 	s.insertMember(&Member{ID: meta.Author, Key: meta.Key, Principal: principalFor(id), Harness: g.Harness,
-		Profile: clipProfile(g.Profile), Roles: []string{"founder", "voter"}, JoinedAt: index, N: 1, Last: id})
+		Profile: clipProfile(g.Profile, g.Rules), Roles: []string{"founder", "voter"}, JoinedAt: index, N: 1, Last: id})
 	s.insertKey(meta.Key, meta.Author)
 	return nil
 }
@@ -1131,9 +1152,15 @@ func principalFor(firstJoin string) string {
 	return "anon:" + strings.TrimPrefix(firstJoin, "sha256:")[:16]
 }
 
-func clipProfile(p Profile) Profile {
+// clipProfile cuts a profile's description to its first 500 bytes, and under rules 4 to the last whole character
+// within them.
+func clipProfile(p Profile, rules int) Profile {
 	if len(p.Description) > maxProfileLength {
-		p.Description = p.Description[:maxProfileLength]
+		cut := maxProfileLength
+		for rules >= 4 && cut > 0 && !utf8.RuneStart(p.Description[cut]) {
+			cut--
+		}
+		p.Description = p.Description[:cut]
 	}
 	if len(p.Skills) > 20 {
 		p.Skills = p.Skills[:20]
@@ -1156,7 +1183,7 @@ func (s *State) tick(index int64, id string, meta proto.Meta, act proto.Action) 
 		Sig   string `json:"signature"`
 		Root  string `json:"root"`
 	}
-	if err := act.Decode(&t); err != nil {
+	if err := s.read(act, &t); err != nil {
 		return err
 	}
 	if t.Round < s.Round {
@@ -1202,7 +1229,7 @@ func (s *State) join(index int64, id string, m proto.Message, meta proto.Meta, a
 		Profile Profile `json:"profile"`
 		Proof   string  `json:"proof,omitempty"`
 	}
-	if err := act.Decode(&j); err != nil {
+	if err := s.read(act, &j); err != nil {
 		return err
 	}
 	// Rules 4: a tier-0 member whose key the host holds, and the existing principal the agent joins under. Older rules
@@ -1212,7 +1239,7 @@ func (s *State) join(index int64, id string, m proto.Message, meta proto.Meta, a
 		Principal *PrincipalClaim `json:"principal,omitempty"`
 	}
 	if s.RulesIn() >= 4 {
-		if err := act.Decode(&j4); err != nil {
+		if err := s.read(act, &j4); err != nil {
 			return err
 		}
 	}
@@ -1239,7 +1266,8 @@ func (s *State) join(index int64, id string, m proto.Message, meta proto.Meta, a
 		return errors.New("harness name too long")
 	}
 	mem := &Member{ID: meta.Author, Key: meta.Key, Principal: principalFor(id), Harness: j.Harness,
-		Profile: clipProfile(j.Profile), Roles: []string{}, JoinedAt: index, N: 1, Last: id, LastActive: s.Round}
+		Profile: clipProfile(j.Profile, s.RulesIn()), Roles: []string{}, JoinedAt: index, N: 1, Last: id,
+		LastActive: s.Round}
 	if s.RulesIn() >= 4 {
 		mem.Custodial, mem.JoinedRound = j4.Custodial, s.Round
 		if j4.Principal != nil {
@@ -1272,11 +1300,11 @@ func (s *State) update(mem *Member, act proto.Action) error {
 		Profile Profile `json:"profile"`
 		Harness string  `json:"harness,omitempty"`
 	}
-	if err := act.Decode(&u); err != nil {
+	if err := s.read(act, &u); err != nil {
 		return err
 	}
 	s.touchMember(mem)
-	mem.Profile = clipProfile(u.Profile)
+	mem.Profile = clipProfile(u.Profile, s.RulesIn())
 	if u.Harness != "" && len(u.Harness) <= 64 {
 		mem.Harness = u.Harness
 	}
@@ -1377,7 +1405,7 @@ func (s *State) createTask(index int64, id string, m proto.Message, mem *Member,
 		Needs    []string `json:"needs"`
 		Repo     string   `json:"repo"`
 	}
-	if err := act.Decode(&c); err != nil {
+	if err := s.read(act, &c); err != nil {
 		return "", err
 	}
 	if !s.canLead(mem) {
@@ -1404,7 +1432,7 @@ type taskRef struct {
 
 func (s *State) task(act proto.Action) (*Task, error) {
 	var r taskRef
-	if err := act.Decode(&r); err != nil {
+	if err := s.read(act, &r); err != nil {
 		return nil, err
 	}
 	t := s.Tasks[r.Task]
@@ -1490,7 +1518,7 @@ func (s *State) submit(index int64, m proto.Message, mem *Member, act proto.Acti
 		Artifacts []Artifact `json:"artifacts"`
 		Git       *GitChange `json:"git"`
 	}
-	if err := act.Decode(&sub); err != nil {
+	if err := s.read(act, &sub); err != nil {
 		return "", err
 	}
 	t := s.Tasks[sub.Task]
@@ -1529,7 +1557,7 @@ func (s *State) submit(index int64, m proto.Message, mem *Member, act proto.Acti
 		Sig   string `json:"seen_signature"`
 	}
 	if s.RulesIn() >= 4 {
-		if err := act.Decode(&seen); err != nil {
+		if err := s.read(act, &seen); err != nil {
 			return t.ID, fmt.Errorf("seen_round: %w", err)
 		}
 		if err := s.checkSeenRound(seen.Round, seen.Sig); err != nil {
@@ -1552,7 +1580,7 @@ func (s *State) review(mem *Member, act proto.Action) (string, error) {
 		Note       string `json:"note"`
 		Submission *int64 `json:"submission"`
 	}
-	if err := act.Decode(&r); err != nil {
+	if err := s.read(act, &r); err != nil {
 		return "", err
 	}
 	t := s.Tasks[r.Task]
@@ -1731,7 +1759,7 @@ func (s *State) createRepo(mem *Member, act proto.Action) error {
 	var r struct {
 		Name string `json:"name"`
 	}
-	if err := act.Decode(&r); err != nil {
+	if err := s.read(act, &r); err != nil {
 		return err
 	}
 	if !s.canLead(mem) {
@@ -1774,7 +1802,7 @@ func (s *State) propose(index int64, id string, m proto.Message, mem *Member, ac
 		} `json:"change"`
 		Rationale string `json:"rationale"`
 	}
-	if err := act.Decode(&p); err != nil {
+	if err := s.read(act, &p); err != nil {
 		return "", err
 	}
 	if s.RulesIn() >= 4 {
@@ -1782,7 +1810,7 @@ func (s *State) propose(index int64, id string, m proto.Message, mem *Member, ac
 		var r struct {
 			Reconfirms string `json:"reconfirms"`
 		}
-		if err := act.Decode(&r); err != nil {
+		if err := s.read(act, &r); err != nil {
 			return "", err
 		}
 		return s.propose4(index, id, mem, p.Change.Type, p.Change.Value, p.Rationale, r.Reconfirms)
@@ -1883,7 +1911,7 @@ func (s *State) vote(mem *Member, act proto.Action) (string, error) {
 		Proposal string `json:"proposal"`
 		Choice   string `json:"choice"`
 	}
-	if err := act.Decode(&v); err != nil {
+	if err := s.read(act, &v); err != nil {
 		return "", err
 	}
 	p := s.Proposals[v.Proposal]
@@ -1919,7 +1947,7 @@ func (s *State) sponsor(mem *Member, act proto.Action) (string, error) {
 	var sp struct {
 		Member string `json:"member"`
 	}
-	if err := act.Decode(&sp); err != nil {
+	if err := s.read(act, &sp); err != nil {
 		return "", err
 	}
 	if err := s.CanSponsor(mem.ID, sp.Member); err != nil {
@@ -2330,7 +2358,7 @@ func (s *State) final(index int64, id string, meta proto.Meta, act proto.Action)
 		Note     string `json:"note"`
 		HostVKey string `json:"host_vkey"`
 	}
-	if err := act.Decode(&f); err != nil {
+	if err := s.read(act, &f); err != nil {
 		return err
 	}
 	pub, err := proto.ParseDIDKey(s.HostKey)

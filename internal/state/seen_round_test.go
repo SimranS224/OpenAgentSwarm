@@ -97,7 +97,7 @@ func seenRoundVectors() []vector {
 				{"a round without its signature", map[string]any{"seen_round": saw}, "or neither"},
 				{"a signature without its round", map[string]any{"seen_signature": sigFor(saw)}, "or neither"},
 				{"a round that isn't a number", map[string]any{"seen_round": "soon", "seen_signature": sigFor(saw)},
-					"cannot unmarshal"},
+					`"seen_round" holds a value of the wrong type`},
 			} {
 				err := v.resubmit(v.by["m00"], tid, bad.extra)
 				mustFailWith(c.t, err, bad.want)

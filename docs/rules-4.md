@@ -39,6 +39,7 @@ stale one the window could be over before it opened (a lazy change final at the 
 | Beacon | Fixed (drand quicknet), signatures not checked | `policy.beacon`, pinned in the genesis or set by `policy.set` or a two-thirds certificate; every tick's signature verifies under its key |
 | State root | SHA-256 of the state's JSON | The root of a sparse Merkle map over the state's objects, which proves one leaf |
 | Reviewers | Whoever reviews first (bridges stagger their wakes) | Drawn from drand rounds fixed by the first tick after the submission; anyone eligible once the draws' windows pass |
+| Reading | An action's keys match its fields up to case, the last such key winning; a change's JSON value is its first JSON value; a profile description is cut at byte 500; a standby's vkey may hold any key | Exact names, a case variant or a repeated key refused; exactly one JSON value; cut at a whole character; the standby's own key (see "Reading actions") |
 
 ## New actions
 
@@ -86,6 +87,51 @@ Rules 4 reads them by their types and refuses an entry whose field has another.
 A contested lazy proposal becomes a majority vote with the `objected` window (1 h / 48 h) from the round of the
 objection. A re-confirm runs the original rule over what is left of the original electorate (below) with a window of
 0 / `reconfirm_rounds` (1 h), and opens no later than `reconfirm_rounds` after the conflict.
+
+## Reading actions
+
+Rules 1 to 3 read an action as Go's `encoding/json` reads it into a struct, and an independent state machine
+(`conformance/python/oascheck/state.py`) has to copy that decoder's accidents to agree with them. Rules 4 is where they
+stop, gated on the rules in force like the rest of rules 4, so rules 1 to 3 read exactly as before
+(`conformance/state/edge-reading.json` pins them):
+
+- **Keys.** A key that names one of the kind's fields, or `oas`, only up to case (`strings.EqualFold`, which folds the
+  Kelvin sign and the long s to `k` and `s`, as `encoding/json` does) refuses the entry, at any depth the kind's fields
+  decode into; so does a key an object repeats. The action is still found as before, as the first data part whose
+  `oas`, read up to case, names a kind, and then refused if that key isn't exactly `oas`. A key that names no field is
+  ignored, as before. In a logged action a repeat can only be one field under two spellings, which the case rule
+  refuses, since JCS refuses a repeated key and the entry wouldn't verify; the JSON inside a change's value can repeat
+  a key, and is refused for it.
+- **Change values.** A `policy.set`, `charter.set`, `role.*` or `member.describe` value is exactly one JSON value with
+  only white space around it, where a `policy.set` value was read to its first JSON value and what followed ignored,
+  and the rules-4 types took one followed by a stray `}` or `]`. Its fields are read by exact names, and a field it
+  doesn't have is refused, as before.
+- **Profile descriptions** are cut at the last whole UTF-8 character within 500 bytes, not at byte 500, which left a
+  character's first bytes that the root then wrote as U+FFFD.
+- **Standbys.** A standby's `vkey` must be the note key of its `key` under its name, in the genesis and in a
+  `policy.set`: the standby signs its `host.exit` with that key and, as the host, checkpoints whose `host_vkey` a
+  `checkpoint.final` checks against it, so a vkey of another key named a note key the new host doesn't sign with.
+  A standby named before a move to rules 4 stays until a `policy.set` replaces the list. Witnesses and the relay keep
+  keys of their own: neither signs entries.
+- **Error texts.** A refusal of how an action or a value reads has fixed wording that names the kind and the top-level
+  field (`member.update: in "profile", the key "Description" names the field "description" only up to case`,
+  `"lease_rounds" holds a value of the wrong type or out of its range`), not `encoding/json`'s message, which differs
+  between Go releases; an entry's error is in the vectors and the golden digests, so a Go upgrade mustn't move them.
+
+The reading is a pass over the JSON's tokens beside the Go type the action decodes into (`internal/state/strict.go`),
+checking keys without decoding values, then `encoding/json` itself, which can then match only exact names; no
+dependency. Within an action, a signature message's metadata and data part (in `host.exit` and `beacon.switch`) are
+kept as raw JSON and read as that message as before; the `exit.sign` and `beacon.sign` statements inside are read by
+exact names, and one that isn't doesn't count.
+
+**Unknown keys stay ignored** in actions. The accident was never that an unknown key is ignored: it changes nothing,
+and every reader agrees on nothing. It was a key that changes the state without naming a field, which an exact reader
+ignores and Go's reads, so two implementations diverge on it; refusing case variants leaves every key either exactly a
+field's name, which every reader reads, or no field's at all, which every reader ignores. Refusing unknown keys as well
+would buy no agreement and cost forward compatibility: rules 4 itself added `custodial`, `principal`, `reconfirms` and
+`seen_round` to existing kinds, which older rules ignore, and a newer client may add an optional field before a swarm
+moves to the rules that read it. A change's value is different and keeps refusing unknown fields: voters vote on the
+value as written, and a field the rules don't apply would look like a change that isn't one.
 
 ## The rules
 
