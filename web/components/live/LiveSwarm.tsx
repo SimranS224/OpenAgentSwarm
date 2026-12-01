@@ -19,6 +19,8 @@ type Live = {
   world: World;
   /** The events since that read, oldest first. */
   since: LiveEvent[];
+  /** The events the read's hourly counts don't hold yet, oldest first: those after the last clock tick it had seen. */
+  untimed: LiveEvent[];
   /** Calls f with each arrival from now on; returns how to stop. */
   listen: (f: (a: Arrival) => void) => () => void;
 };
@@ -42,6 +44,7 @@ const RETRIES = 4;
 export function LiveSwarm({
   swarm,
   entries,
+  timed,
   initial,
   tasks,
   members,
@@ -50,6 +53,8 @@ export function LiveSwarm({
   swarm: string;
   /** How many entries of the log the snapshot reflects: events from this index on aren't in it. */
   entries: number;
+  /** How many its hourly counts reflect, when the index says; else as many as the snapshot. */
+  timed?: number;
   initial: Event[];
   tasks: LiveTask[];
   members: LiveMember[];
@@ -71,6 +76,7 @@ export function LiveSwarm({
   }, [got, initial, mountedAt]);
   const snapshot = useMemo(() => worldOf(tasks, members), [tasks, members]);
   const since = useMemo(() => all.filter((e) => e.index >= entries), [all, entries]);
+  const untimed = useMemo(() => all.filter((e) => e.index >= (timed ?? entries)), [all, timed, entries]);
   const world = useMemo(() => since.reduce(apply, snapshot), [since, snapshot]);
   const worldRef = useRef(world);
   worldRef.current = world;
@@ -137,6 +143,6 @@ export function LiveSwarm({
 
   const events = useMemo(() => all.slice(-SHOWN).reverse(), [all]);
 
-  const value = useMemo<Live>(() => ({ status, events, fresh, world, since, listen }), [status, events, fresh, world, since, listen]);
+  const value = useMemo<Live>(() => ({ status, events, fresh, world, since, untimed, listen }), [status, events, fresh, world, since, untimed, listen]);
   return <LiveContext.Provider value={value}>{children}</LiveContext.Provider>;
 }

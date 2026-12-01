@@ -55,7 +55,7 @@ export default async function SwarmOverview({ params }: Props) {
   const base = swarmPath(d);
 
   return (
-    <LiveSwarm swarm={d.id} entries={d.entries} initial={events.ok ? events.data : []} tasks={liveTasks(d)} members={liveMembers(d)}>
+    <LiveSwarm swarm={d.id} entries={d.entries} timed={d.timed_entries} initial={events.ok ? events.data : []} tasks={liveTasks(d)} members={liveMembers(d)}>
       <LiveStats base={base} starterOpen={t.starter_open} voters={d.voters} week={d.week} />
       <Story d={d} />
       <SinceLastVisit
