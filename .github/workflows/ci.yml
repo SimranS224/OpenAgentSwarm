@@ -28,7 +28,9 @@ jobs:
             GOOS=${t%/*} GOARCH=${t#*/} go build -o /dev/null ./cmd/... || { echo "$t doesn't build"; exit 1; }
             GOOS=${t%/*} GOARCH=${t#*/} go vet ./... || { echo "$t doesn't vet"; exit 1; }
           done
-      - run: go test -race -timeout 300s ./...
+      - name: tests under the race detector
+        # -short on macOS, whose runners get 15 minutes: the slowest tests do fewer rounds there, all of them on Linux.
+        run: go test -race -timeout 300s $([ "$RUNNER_OS" = macOS ] && echo -short) ./...
       - name: chaos
         run: go test -tags faults -race -timeout 600s -run TestChaos ./internal/e2e/
       - name: e2e tests the race job skips
