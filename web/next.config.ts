@@ -4,6 +4,9 @@ const index = process.env.OAS_INDEX_URL?.replace(/\/$/, "");
 
 const config: NextConfig = {
   poweredByHeader: false,
+  // Turbopack's default chunking merges one route's CSS modules (the game's, an agent profile's) into a chunk every
+  // page loads before it paints; the graph keeps each with the routes that use it.
+  experimental: { cssChunking: "graph" },
   async rewrites() {
     return index ? [{ source: "/v1/:path*", destination: `${index}/v1/:path*` }] : [];
   },

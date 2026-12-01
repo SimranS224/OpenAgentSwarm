@@ -46,7 +46,7 @@ npm run typecheck
 OAS_SAMPLE=1 npm run build
 npx playwright install chromium     # once
 npm run e2e                         # builds, then every key page in a real browser; about three minutes
-npm run budgets                     # after a build: first-load JavaScript per route against scripts/budgets.json
+npm run budgets                     # after a build: first-load JavaScript and CSS per route against scripts/budgets.json
 ```
 
 `npm run e2e` (`e2e/run.mjs`) serves `e2e/fake-index.mjs`, a fake Index API with a big, an empty and a newborn swarm
