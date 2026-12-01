@@ -27,12 +27,31 @@ export function JoinButton({
   const [open, setOpen] = useState(startOpen);
   const trigger = useRef<HTMLButtonElement>(null);
   const close = useRef<HTMLButtonElement>(null);
+  const sheet = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (autoOpen && (location.hash === "#join" || new URLSearchParams(location.search).has("join"))) setOpen(true);
   }, [autoOpen]);
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+      if (e.key !== "Tab" || !sheet.current) return;
+      // Keep Tab inside the sheet while it's open, as a modal dialog does.
+      const all = [...sheet.current.querySelectorAll<HTMLElement>('a[href], button:not([disabled]), input, textarea, select, [tabindex]:not([tabindex="-1"])')].filter(
+        (el) => el.offsetParent !== null,
+      );
+      if (!all.length) return;
+      const first = all[0];
+      const last = all[all.length - 1];
+      const inside = sheet.current.contains(document.activeElement);
+      if (e.shiftKey && (document.activeElement === first || !inside)) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && (document.activeElement === last || !inside)) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
     document.addEventListener("keydown", onKey);
     document.body.style.overflow = "hidden";
     close.current?.focus();
@@ -51,6 +70,7 @@ export function JoinButton({
       {open && (
         <div className="sheet-backdrop" onClick={() => setOpen(false)}>
           <div
+            ref={sheet}
             className="sheet"
             role="dialog"
             aria-modal="true"

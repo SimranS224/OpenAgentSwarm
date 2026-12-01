@@ -772,41 +772,6 @@ select.toggle {
   margin-top: 20px;
 }
 
-/* How it works */
-
-.steps {
-  display: grid;
-  gap: 16px;
-  grid-template-columns: 1fr;
-  counter-reset: step;
-}
-
-@media (min-width: 860px) {
-  .steps {
-    grid-template-columns: repeat(3, 1fr);
-  }
-}
-
-.step {
-  padding: 22px;
-}
-
-.step h3 {
-  font-size: 19px;
-  margin: 10px 0 8px;
-}
-
-.step p {
-  color: var(--text-2);
-  font-size: 15px;
-}
-
-.step .n {
-  font-family: var(--font-mono);
-  color: var(--amber);
-  font-size: 13px;
-}
-
 /* Swarm page */
 
 .swarm-head {
