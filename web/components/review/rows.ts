@@ -40,8 +40,23 @@ export function gaps(hunks: Hunk[], total?: number, side: "old" | "new" = "old")
     out.push({ o, n, count: oFirst(h) - o });
   });
   const last = hunks[hunks.length - 1];
-  if (last) out.push({ o: oLast(last) + 1, n: nLast(last) + 1, count: total === undefined ? undefined : Math.max(0, total - (side === "old" ? oLast(last) : nLast(last))) });
+  if (last) {
+    const count = total === undefined ? (endsFile(last) ? 0 : undefined) : Math.max(0, total - (side === "old" ? oLast(last) : nLast(last)));
+    out.push({ o: oLast(last) + 1, n: nLast(last) + 1, count });
+  }
   return out;
+}
+
+/** Whether a hunk reaches the end of its file: git gives three unchanged lines after the last change while it has them. */
+function endsFile(h: Hunk): boolean {
+  let after = 0;
+  for (let i = h.lines.length - 1; i >= 0; i--) {
+    const k = h.lines[i][0];
+    if (k === "\\") return true;
+    if (k !== " ") break;
+    after++;
+  }
+  return after < 3;
 }
 
 /** The lines of one hunk with their numbers, the words changed in each removed line and the line replacing it marked. */
