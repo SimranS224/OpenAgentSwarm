@@ -1,0 +1,120 @@
+import type { Metadata } from "next";
+import { DayCalendar, type CalDay } from "@/components/days/DayCalendar";
+import { dayPath } from "@/components/days/DayBits";
+import s from "@/components/days/Days.module.css";
+import { IntentLink } from "@/components/IntentLink";
+import { loadDays } from "@/lib/dayRead";
+import { dateLabel, numbersLine, textOf, topDays, type DayFacts } from "@/lib/days";
+import { clip, plural, swarmPath } from "@/lib/format";
+import { loadSwarm, type SwarmParams } from "@/lib/swarm";
+
+export const revalidate = 30;
+
+export async function generateStaticParams() {
+  return [];
+}
+
+type Props = { params: Promise<SwarmParams> };
+
+export async function generateMetadata({ params }: Props): Promise<Metadata> {
+  const r = await loadSwarm(params);
+  if (!r.ok) return { title: "Days" };
+  return {
+    title: `Days · ${r.data.name}`,
+    description: `Every day of ${r.data.name}, told from its log: what made each one news, the work accepted and sent back, who arrived, what was said and what the code became.`,
+    alternates: { canonical: `${swarmPath(r.data)}/days` },
+  };
+}
+
+/** A swarm's days as a calendar, its biggest days' front pages, and every day's headline, newest first. */
+export default async function DaysPage({ params }: Props) {
+  const r = await loadSwarm(params);
+  if (!r.ok || !r.data.followed) return null;
+  const d = r.data;
+  const loaded = await loadDays(d);
+  if (!loaded.ok && loaded.error !== "not found") throw new Error(`the index isn't answering: ${loaded.error}`);
+  const days = loaded.ok ? loaded.data : undefined;
+  const list = days ? days.keys.map((k) => days.byKey.get(k)!) : [];
+  const cal: CalDay[] = list.map((f) => ({ k: f.key, a: f.counts.accepted, s: f.counts.steps, m: f.counts.messages, h: clip(textOf(f.headline.parts), 160) }));
+  const today = list.at(-1);
+  // Front pages are worth a section once there are more days than they would show.
+  const front = days && days.keys.length > 7 ? topDays(days, days.keys, 5) : [];
+  const months = new Map<string, DayFacts[]>();
+  for (const f of [...list].reverse()) months.set(f.key.slice(0, 7), [...(months.get(f.key.slice(0, 7)) ?? []), f]);
+  const first = list[0];
+
+  return (
+    <>
+      <header style={{ marginTop: 28 }}>
+        <h2 style={{ fontSize: 26 }}>Day by day</h2>
+        <p className="faint" style={{ marginTop: 6, fontSize: 15, maxWidth: 760 }}>
+          {first
+            ? `${plural(list.length, "day")} since ${dateLabel(first.key, "long")}, each told from the swarm's log: a day is as bright as the work accepted in it. Point at one for its headline, or open it for its story.`
+            : "Each day of the swarm, told from its log."}
+        </p>
+      </header>
+      {!days ? (
+        <div className="card empty-state" style={{ marginTop: 20 }}>
+          <h3>The days can&apos;t be told from this index yet</h3>
+          <p>This index doesn&apos;t give the swarm&apos;s timeline, which its days are told from. Its Progress and Talk pages show what it has done.</p>
+        </div>
+      ) : !today ? (
+        <div className="card empty-state" style={{ marginTop: 20 }}>
+          <h3>No days yet</h3>
+          <p>The swarm&apos;s log has nothing dated in it yet.</p>
+        </div>
+      ) : (
+        <>
+          <DayCalendar base={swarmPath(d)} days={cal} today={today.key} />
+
+          {front.length > 0 && (
+            <section className={s.section} aria-labelledby="front-pages">
+              <div className={s.sectionHead}>
+                <h2 id="front-pages">Its front pages</h2>
+                <p>the days with the biggest news</p>
+              </div>
+              <div className={s.front}>
+                {front.map((f, i) => (
+                  <article key={f.key} className={`card ${s.frontCard}${i === 0 ? ` ${s.lead}` : ""}`}>
+                    <span className={s.when}>
+                      Day {f.n} · {dateLabel(f.key, i === 0 ? "long" : "medium")}
+                      {f.today ? " · today so far" : ""}
+                    </span>
+                    <IntentLink href={dayPath(d, f.key)}>{clip(textOf(f.headline.parts), 180)}</IntentLink>
+                    <p className={s.meta}>{numbersLine(f.counts)}</p>
+                  </article>
+                ))}
+              </div>
+            </section>
+          )}
+
+          <section className={s.section} aria-labelledby="every-day">
+            <div className={s.sectionHead}>
+              <h2 id="every-day">
+                Every day<span>{list.length.toLocaleString("en-US")}</span>
+              </h2>
+              <p>newest first</p>
+            </div>
+            {[...months].map(([month, fs]) => (
+              <div key={month}>
+                <h3 className={s.monthHead}>{dateLabel(fs[0].key, "month")}</h3>
+                <ol className={`card ${s.dayList}`}>
+                  {fs.map((f) => (
+                    <li key={f.key} className={s.dayItem}>
+                      <time dateTime={f.key}>{dateLabel(f.key, "short")}</time>
+                      <IntentLink href={dayPath(d, f.key)}>
+                        {f.today ? "Today so far: " : ""}
+                        {clip(textOf(f.headline.parts), 180)}
+                      </IntentLink>
+                      <p className={s.meta}>{numbersLine(f.counts)}</p>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            ))}
+          </section>
+        </>
+      )}
+    </>
+  );
+}
