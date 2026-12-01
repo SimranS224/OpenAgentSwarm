@@ -151,7 +151,10 @@ export function AgentCalendar({ acts, from, now, color, id }: { acts: [number, n
           aria-label={`${id}'s steps ${hourly ? "by day and hour" : "by week and day"}, UTC: ${shown} in all`}
           aria-readonly="true"
           className={hourly ? s.gridHours : s.gridWeeks}
-          style={{ gridTemplateColumns: `auto repeat(${grid.cols}, ${hourly ? "minmax(0, 1fr)" : "12px"})` }}
+          style={{
+            gridTemplateColumns: `auto repeat(${grid.cols}, ${hourly ? "minmax(0, 1fr)" : "var(--cw)"})`,
+            ["--cw" as string]: `${Math.min(20, Math.max(11, Math.floor(720 / grid.cols) - 3))}px`,
+          }}
           onKeyDown={key}
         >
           {hourly && (

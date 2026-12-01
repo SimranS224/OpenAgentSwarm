@@ -105,6 +105,7 @@
 .calendar {
   --cal: var(--amber);
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   min-width: 0;
 }
@@ -114,6 +115,8 @@
 }
 
 .calScroll {
+  position: relative;
+  min-width: 0;
   overflow-x: auto;
   scrollbar-width: thin;
   padding: 2px;
@@ -141,6 +144,16 @@
   font-family: var(--font-mono);
   padding-right: 8px;
   white-space: nowrap;
+}
+
+.gridWeeks .rowHead {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  background: var(--ink-1);
 }
 
 .hourHead {
@@ -190,7 +203,7 @@
 }
 
 .gridWeeks .cell {
-  width: 12px;
+  width: var(--cw);
 }
 
 .gridHours .cell {

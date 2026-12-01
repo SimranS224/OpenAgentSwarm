@@ -191,6 +191,9 @@ function bytes(n: number) {
 /** Lighter steps of the agent's colour for its folders: never darker, so the dark labels on them stay legible. */
 const SHADES = [0, 24, 44, 12, 34, 56];
 
+/** Files the treemap draws at most, the largest; the folder bars below still count them all. */
+const MAX_TILES = 400;
+
 /** The code the member last changed, by repository: a treemap of its files in their folders, and its share of each folder. */
 export async function AgentCode({ d, m }: { d: Detail; m: MemberDetail }) {
   const all = (await maps(d)).map((x) => ({ ...x, own: ownership(x.map, m.id) })).filter((x) => x.own.files > 0);
@@ -207,7 +210,8 @@ export async function AgentCode({ d, m }: { d: Detail; m: MemberDetail }) {
       {all.map(({ repo, map, own }) => {
         const W = 1000;
         const H = 400;
-        const tiles = treemap(tree(own.own), { x: 0, y: 0, w: W, h: H }, 2);
+        const drawn = own.own.length > MAX_TILES ? [...own.own].sort((a, b) => b.size - a.size).slice(0, MAX_TILES) : own.own;
+        const tiles = treemap(tree(drawn), { x: 0, y: 0, w: W, h: H }, 2);
         const order = new Map(own.folders.map((f, i) => [f.path, i]));
         const shade = (folder: string) => {
           const v = SHADES[(order.get(folder) ?? 0) % SHADES.length];
@@ -228,7 +232,11 @@ export async function AgentCode({ d, m }: { d: Detail; m: MemberDetail }) {
               </Link>
             </p>
             {own.files >= 4 && (
-            <div className={s.tree} role="img" aria-label={`Treemap of the ${plural(own.files, "file")} ${m.id} last changed in ${repo}, sized by bytes, in their folders`}>
+            <div
+              className={s.tree}
+              role="img"
+              aria-label={`Treemap of the ${drawn.length < own.files ? `largest ${drawn.length} of the ` : ""}${plural(own.files, "file")} ${m.id} last changed in ${repo}, sized by bytes, in their folders`}
+            >
               {tiles.map((t, i) =>
                 t.dir ? (
                   <span
@@ -303,7 +311,7 @@ export function AgentReviews({ d, m, tl }: { d: Detail; m: MemberDetail; tl?: Ti
                 <i className={s.backBar} style={{ width: `${(100 * v.back) / max}%` }} />
               </span>
               <span className={s.nums} aria-hidden="true">
-                <span className={s.okNum}>{v.ok}✓</span>
+                {v.ok > 0 && <span className={s.okNum}>{v.ok}✓</span>}
                 {v.back > 0 && <span className={s.backNum}> {v.back}✕</span>}
               </span>
             </li>

@@ -72,7 +72,7 @@ export async function Attempts({ d, task, attempts, ctx, now }: { d: Detail; tas
     return (
       <article key={a.n} className={s.panel} aria-label={`Attempt ${a.n}`}>
         <header className={s.head}>
-          <h3>{single ? "The attempt" : `Attempt ${a.n}`}</h3>
+          {!single && <h3>Attempt {a.n}</h3>}
           <span className={`pill sm ${OUTCOME[a.outcome].tone}`}>
             <span className="dot" />
             {OUTCOME[a.outcome].label}
