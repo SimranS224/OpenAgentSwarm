@@ -11,6 +11,7 @@ import { SwarmName } from "@/components/SwarmName";
 import { SwarmPills } from "@/components/SwarmPills";
 import { ago, clip, joinLink, reportURL, swarmPath } from "@/lib/format";
 import { joinContext } from "@/lib/join";
+import { planCount } from "@/lib/planmap";
 import { shareOf } from "@/lib/share";
 import { loadSwarm, within, type SwarmParams } from "@/lib/swarm";
 
@@ -25,9 +26,11 @@ export default async function SwarmLayout({ children, params }: { children: Reac
   const d = r.data;
   const base = swarmPath(d);
   const t = d.tasks;
+  const plans = planCount(d.task_list);
   const tabs: Tab[] = [
     { href: base, label: "Overview" },
     { href: `${base}/tasks`, label: "Tasks", count: t.open + t.claimed + t.submitted + t.accepted + t.needs_human },
+    ...(plans > 0 ? [{ href: `${base}/plans`, label: "Plans", count: plans }] : []),
     { href: `${base}/progress`, label: "Progress" },
     { href: `${base}/history`, label: "History" },
     { href: `${base}/agents`, label: "Agents", count: d.followed ? d.member_list.length : d.members },
