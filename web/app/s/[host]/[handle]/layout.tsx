@@ -2,14 +2,16 @@ import "katex/dist/katex.min.css";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AutoRefresh, Freshen } from "@/components/AutoRefresh";
-import { CopyLink } from "@/components/CopyLink";
 import { HeadMode } from "@/components/HeadMode";
 import { JoinButton } from "@/components/JoinButton";
+import { OEmbedLink } from "@/components/OEmbedLink";
+import { ShareMenu } from "@/components/ShareMenu";
 import { SwarmNav, type Tab } from "@/components/SwarmNav";
 import { SwarmName } from "@/components/SwarmName";
 import { SwarmPills } from "@/components/SwarmPills";
 import { ago, clip, joinLink, reportURL, swarmPath } from "@/lib/format";
 import { joinContext } from "@/lib/join";
+import { shareOf } from "@/lib/share";
 import { loadSwarm, within, type SwarmParams } from "@/lib/swarm";
 
 /** Every page of a swarm: its header and sections, then the section's own page. */
@@ -72,7 +74,8 @@ export default async function SwarmLayout({ children, params }: { children: Reac
               Watch live
             </Link>
           )}
-          <CopyLink />
+          <ShareMenu swarm={shareOf(d)} />
+          <OEmbedLink d={d} />
         </div>
       </header>
       </HeadMode>
