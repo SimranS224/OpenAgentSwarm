@@ -73,7 +73,7 @@ func runRing(t *testing.T, rules, perWorker int) ringResult {
 	founder := proto.NewKey()
 	policy := state.Policy{Listed: true, Voting: "all", Lease: 6000}
 	if rules >= 4 {
-		policy.Review = &state.ReviewPolicy{Delay: 3, Window: 10, Draws: 3}
+		policy.Review = &state.ReviewPolicy{Delay: 3, Window: 40, Draws: 3}
 	}
 	url, id := createSwarmRules(t, r, founder, policy, rules)
 	fb := member(t, url, id, "founder", founder, r.url, "")
