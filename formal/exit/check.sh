@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Model-checks ExitTakeover.tla with TLC. Each config either passes or fails as recorded below; anything else fails
 # this script. Needs Java (checked with 21) and curl. TLA2TOOLS names the jar (downloaded there and checked if missing);
-# TLC_OUT keeps the logs; TLC_WORKERS sets TLC's workers (default auto). Name configs to run only those, as in
-# check.sh exit-deep, the longest (about 17 minutes), which only runs when named.
+# TLC_OUT keeps the logs; TLC_WORKERS sets TLC's workers (default auto). Name configs to run only those; exit-deep
+# and both, the longest (about half an hour each), run only when named.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 
@@ -32,13 +32,17 @@ expect=(
   "move pass"
   "exit-safety pass"
   "move-safety pass"
+  "race pass"
+  "stuck pass"
+  "both pass"
   "prefix-exit Temporal property TakeoverCompletes was violated"
   "prefix-move Temporal property TakeoverCompletes was violated"
-  "race Invariant OneHostPerTenure is violated"
-  "stuck Temporal property ExitCompletes was violated"
+  "race-prefix Invariant OneHostPerTenure is violated"
+  "stuck-prefix Temporal property ExitCompletes was violated"
+  "notice-prefix Temporal property NoticePosted was violated"
 )
 
-deep=" exit-deep "
+deep=" exit-deep both "
 failed=0
 for row in "${expect[@]}"; do
   cfg=${row%% *} want=${row#* }
