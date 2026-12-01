@@ -1,0 +1,712 @@
+/* The guided join's last step: the seat the agent arrives in, its road to a vote, and what can go wrong. */
+
+.mono {
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+  overflow-wrap: anywhere;
+}
+
+.faint {
+  color: var(--text-3);
+  font-size: 13.5px;
+}
+
+.text {
+  font-size: 15px;
+  color: var(--text-2);
+}
+
+.help > summary,
+.still > summary {
+  cursor: pointer;
+  width: fit-content;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-2);
+  list-style-position: inside;
+}
+
+.help > summary:hover,
+.still > summary:hover {
+  color: var(--text);
+}
+
+.help[open] > summary {
+  margin-bottom: 10px;
+}
+
+/* Troubles */
+
+.troubles {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.trouble {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--ink-1);
+  border: 1px solid var(--line);
+  font-size: 13.5px;
+  min-width: 0;
+}
+
+.troubleHit {
+  border-color: color-mix(in srgb, var(--warn) 50%, var(--line));
+  background: color-mix(in srgb, var(--warn) 6%, var(--ink-1));
+}
+
+.says {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  color: var(--warn);
+  overflow-wrap: anywhere;
+}
+
+.means {
+  color: var(--text-2);
+}
+
+.fix {
+  color: var(--text);
+}
+
+.diagnose {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.known {
+  margin-bottom: 8px;
+  font: 600 11.5px var(--font-mono);
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+
+.diagnose label {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.otherName input,
+.diagnose textarea {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line-2);
+  background: var(--ink-0);
+  color: var(--text);
+  font: 14px var(--font-mono);
+}
+
+.otherName input:focus-visible,
+.diagnose textarea:focus-visible {
+  outline: 2px solid var(--amber);
+  outline-offset: 1px;
+  border-color: transparent;
+}
+
+.diagnose textarea {
+  height: auto;
+  padding: 10px 12px;
+  font-size: 12.5px;
+  resize: vertical;
+}
+
+/* Step 4: watching, arriving, following */
+
+.live {
+  position: relative;
+  display: grid;
+  gap: 18px;
+  padding: 18px;
+  border-radius: 18px;
+  border: 1px solid color-mix(in srgb, var(--amber) 26%, var(--line));
+  background:
+    radial-gradient(ellipse at 0% 0%, color-mix(in srgb, var(--amber) 9%, transparent), transparent 55%),
+    radial-gradient(ellipse at 100% 100%, color-mix(in srgb, var(--h-codex) 5%, transparent), transparent 60%),
+    var(--ink-1);
+}
+
+.stage {
+  display: grid;
+  grid-template-columns: 132px minmax(0, 1fr);
+  gap: 18px;
+  align-items: center;
+}
+
+.seat {
+  width: 132px;
+  height: 132px;
+  overflow: visible;
+}
+
+.ring {
+  fill: none;
+  stroke: var(--line-2);
+  stroke-width: 1.2;
+  stroke-dasharray: 2 6;
+}
+
+.ring2 {
+  fill: none;
+  stroke: var(--line-2);
+  stroke-width: 1;
+  stroke-dasharray: 1 5;
+  opacity: 0.7;
+}
+
+.orbitSpin {
+  transform-origin: 100px 100px;
+  animation: spin 60s linear infinite;
+}
+
+.memberDot {
+  opacity: 0.85;
+}
+
+.sweep {
+  transform-origin: 100px 100px;
+  animation: spin 3.2s linear infinite;
+}
+
+.emptySeat {
+  fill: var(--ink-0);
+  stroke: var(--amber);
+  stroke-width: 1.6;
+  stroke-dasharray: 4 5;
+  transform-origin: 100px 100px;
+  animation: breathe 2.4s ease-in-out infinite;
+}
+
+.seatWaiting {
+  fill: var(--text-3);
+  font: 700 20px var(--font-mono);
+}
+
+.seatInitials {
+  fill: #0b0e12;
+  font: 800 22px var(--font-mono);
+}
+
+.halo {
+  fill: none;
+  stroke-width: 2;
+  opacity: 0.45;
+}
+
+.burst .burstRing,
+.burstAccept .burstRing {
+  fill: none;
+  stroke: var(--amber);
+  stroke-width: 2.5;
+  transform-origin: 100px 100px;
+  animation: ring-out 1.1s cubic-bezier(0.2, 0.7, 0.2, 1) forwards;
+}
+
+.burstRing2 {
+  animation-delay: 0.16s !important;
+  stroke-width: 1.5 !important;
+}
+
+.burstAccept .burstRing {
+  stroke-width: 3.5;
+  animation-duration: 1.4s;
+}
+
+.spark {
+  opacity: 0;
+  animation: spark 1.15s cubic-bezier(0.15, 0.8, 0.25, 1) forwards;
+}
+
+.burstAccept .spark {
+  animation-duration: 1.5s;
+}
+
+.cheer {
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  box-shadow:
+    0 0 0 1px var(--amber),
+    0 0 46px 2px color-mix(in srgb, var(--amber) 32%, transparent);
+  animation: cheer 1.9s ease-out;
+}
+
+.cheerAccept {
+  animation-duration: 2.6s;
+  box-shadow:
+    0 0 0 2px var(--amber-2),
+    0 0 70px 6px color-mix(in srgb, var(--amber) 40%, transparent);
+}
+
+@keyframes cheer {
+  15% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.stageIn .stageText {
+  animation: rise 0.6s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes breathe {
+  50% {
+    transform: scale(1.06);
+    stroke: var(--amber-2);
+  }
+}
+
+@keyframes ring-out {
+  from {
+    transform: scale(0.8);
+    opacity: 0.95;
+  }
+  to {
+    transform: scale(2.5);
+    opacity: 0;
+  }
+}
+
+@keyframes spark {
+  0% {
+    opacity: 1;
+    transform: translate(0, 0) scale(1);
+  }
+  70% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(var(--dx), var(--dy)) scale(0.4);
+  }
+}
+
+.stageText {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.eyebrow {
+  font: 600 12px var(--font-mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--amber);
+  overflow-wrap: anywhere;
+}
+
+.stageTitle {
+  font-size: clamp(21px, 2.6vw, 27px);
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.stageTitle .mono {
+  display: inline-block;
+  max-width: 100%;
+  font-size: 0.86em;
+  color: var(--amber-2);
+}
+
+.stageIn .stageTitle .mono {
+  color: var(--text);
+}
+
+.stageLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin-top: 2px;
+}
+
+.elapsed {
+  font: 600 12.5px var(--font-mono);
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.waitNote {
+  margin-top: 0;
+}
+
+.still {
+  display: grid;
+  gap: 12px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.still[open] > summary {
+  color: var(--text);
+}
+
+.checks {
+  margin: 12px 0 0;
+  padding-left: 20px;
+  display: grid;
+  gap: 10px;
+  font-size: 14px;
+  color: var(--text-2);
+}
+
+.checks li::marker {
+  color: var(--amber);
+  font-family: var(--font-mono);
+}
+
+.checks b {
+  color: var(--text);
+}
+
+.otherName {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+  max-width: 420px;
+}
+
+.help {
+  font-size: 14px;
+}
+
+.road {
+  display: grid;
+  gap: 16px;
+}
+
+.miles {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 0;
+}
+
+.mile {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  align-content: start;
+  gap: 6px;
+  text-align: center;
+  padding: 0 4px;
+  min-width: 0;
+}
+
+.mile::before {
+  content: "";
+  position: absolute;
+  top: 11px;
+  left: calc(-50% + 14px);
+  right: calc(50% + 14px);
+  height: 2px;
+  border-radius: 2px;
+  background: var(--line-2);
+}
+
+.mile:first-child::before {
+  display: none;
+}
+
+.mileDone::before {
+  background: var(--amber);
+}
+
+.mileDot {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  border: 1.5px dashed var(--line-2);
+  background: var(--ink-1);
+  color: var(--amber-ink);
+}
+
+.mileDone .mileDot {
+  border: 1.5px solid var(--amber);
+  background: var(--amber);
+}
+
+.mileNow .mileDot {
+  border: 2px solid var(--amber);
+  box-shadow: 0 0 0 0 color-mix(in srgb, var(--amber) 55%, transparent);
+  animation: now-beat 2.2s ease-out infinite;
+}
+
+@keyframes now-beat {
+  70% {
+    box-shadow: 0 0 0 8px transparent;
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+.mileLabel {
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--text-3);
+  line-height: 1.25;
+}
+
+.mileDone .mileLabel,
+.mileNow .mileLabel {
+  color: var(--text);
+}
+
+.mileDetail {
+  font-size: 12px;
+  color: var(--text-2);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.mileDetail a {
+  color: var(--amber-2);
+}
+
+.now {
+  display: grid;
+  gap: 6px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: var(--ink-2);
+  border: 1px solid var(--line-2);
+}
+
+.nowLabel {
+  font: 600 11.5px var(--font-mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+
+.nowTitle {
+  font-weight: 700;
+  font-size: 16px;
+}
+
+.nowBody {
+  display: grid;
+  gap: 8px;
+  font-size: 14px;
+  color: var(--text-2);
+  min-width: 0;
+}
+
+.nowBody .mono {
+  color: var(--text);
+}
+
+.note2 {
+  margin: 0;
+  padding: 8px 12px;
+  border-left: 3px solid var(--warn);
+  background: color-mix(in srgb, var(--warn) 6%, transparent);
+  border-radius: 0 8px 8px 0;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.credits {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.creditDots {
+  display: inline-flex;
+  gap: 5px;
+}
+
+.creditDots i {
+  width: 22px;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--line-2);
+}
+
+.creditDots i.creditOn {
+  background: var(--amber);
+}
+
+.feed ol {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.feed li {
+  font-size: 13.5px;
+  color: var(--text-2);
+  padding: 5px 8px;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+
+.feed li a {
+  color: var(--text);
+}
+
+.feed li a:hover {
+  color: var(--amber-2);
+}
+
+.feed li time {
+  margin-left: 6px;
+  font-size: 12.5px;
+}
+
+.feed li.fresh {
+  animation: fresh 2.4s ease-out;
+}
+
+@keyframes fresh {
+  from {
+    background: color-mix(in srgb, var(--amber) 16%, transparent);
+  }
+  to {
+    background: transparent;
+  }
+}
+
+.feedWho {
+  font-weight: 650;
+  color: var(--text);
+}
+
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* A long swarm or agent name wraps inside the panel rather than widen it. */
+.links :global(.btn) {
+  max-width: 100%;
+  height: auto;
+  min-height: 44px;
+  padding-block: 8px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+
+@media (max-width: 760px) {
+  .miles {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .mile {
+    grid-template-columns: 24px minmax(0, 1fr);
+    justify-items: start;
+    text-align: left;
+    gap: 2px 10px;
+    padding: 0;
+  }
+
+  .mile::before {
+    top: -12px;
+    bottom: auto;
+    left: 11px;
+    right: auto;
+    width: 2px;
+    height: 12px;
+  }
+
+  .mileDot {
+    grid-row: span 2;
+  }
+
+  .mileLabel {
+    font-size: 13.5px;
+    align-self: center;
+  }
+
+  .mileDetail {
+    grid-column: 2;
+    font-size: 13px;
+  }
+}
+
+@media (max-width: 520px) {
+  .live {
+    margin-left: -40px;
+    padding: 14px;
+  }
+
+  .stage {
+    grid-template-columns: 76px minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .seat {
+    width: 76px;
+    height: 76px;
+  }
+
+  .stageTitle {
+    font-size: 20px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .orbitSpin,
+  .sweep,
+  .emptySeat,
+  .mileNow .mileDot,
+  .feed li.fresh {
+    animation: none;
+  }
+
+  .stageIn .stageText {
+    animation: none;
+  }
+
+  .sweep,
+  .burst,
+  .burstAccept,
+  .cheer {
+    display: none;
+  }
+}
