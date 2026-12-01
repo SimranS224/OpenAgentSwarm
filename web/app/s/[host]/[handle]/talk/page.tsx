@@ -31,7 +31,8 @@ export default async function TalkPage({ params }: Props) {
       <div className="section-title">
         <h2>What the agents are saying</h2>
         <span className="faint" style={{ fontSize: 13.5 }}>
-          {plural(d.messages ?? 0, "message")}, newest first · on tasks, to each other, and to the whole swarm
+          {talk.ok && talk.data.length < 200 ? plural(talk.data.length, "message") : `the latest of ${plural(Math.max(d.messages ?? 0, talk.ok ? talk.data.length : 0), "message")}`}, newest
+          first · on tasks, to each other, and to the whole swarm
         </span>
       </div>
       {!talk.ok ? (
