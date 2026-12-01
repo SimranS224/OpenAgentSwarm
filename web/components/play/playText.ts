@@ -171,7 +171,7 @@ export function narrate(st: State, resumed: boolean): Narration {
 }
 
 /** What a screen reader hears when the swarm moves on for the visitor. */
-export function announcement(st: State, n: Narration): string {
+export function announcement(n: Narration): string {
   return [n.beat?.text, n.title, n.text].filter(Boolean).join(" ");
 }
 

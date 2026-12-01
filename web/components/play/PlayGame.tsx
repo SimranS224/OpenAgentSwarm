@@ -128,6 +128,8 @@ export function PlayGame({ swarms, target, reachable }: { swarms: RealSwarm[]; t
     if (m.type === "claim" || m.type === "auto") setLit(undefined);
     send(m);
   }, []);
+  const claimDot = useCallback((task: string) => doIt({ type: "claim", task }), [doIt]);
+  const hoverDot = useCallback((task: string | null) => setLit(task ?? undefined), []);
 
   // A new step takes focus to its heading, unless the visitor is busy somewhere else on the page.
   const prevStep = useRef(st.step);
@@ -157,7 +159,7 @@ export function PlayGame({ swarms, target, reachable }: { swarms: RealSwarm[]; t
   const beatKey = `${st.beat.key}@${st.beat.t}`;
   // The announcement follows the beat and the step; the state's other changes say nothing new.
   useEffect(() => {
-    if (acted.current) setSaid(announcement(stRef.current, narrate(stRef.current, false)));
+    if (acted.current) setSaid(announcement(narrate(stRef.current, false)));
   }, [beatKey, st.step]);
   const asideNow = asideText(st);
   useEffect(() => {
@@ -209,7 +211,7 @@ export function PlayGame({ swarms, target, reachable }: { swarms: RealSwarm[]; t
           <p className={`${s.goal}${st.proposal?.result === "passed" ? ` ${s.goalNew}` : ""}`}>
             <span>Goal</span> {st.goal}
           </p>
-          <PlayStage st={st} highlight={lit} onClaim={st.step === "claim" ? (id) => doIt({ type: "claim", task: id }) : undefined} onHover={(id) => setLit(id ?? undefined)} />
+          <PlayStage st={st} highlight={lit} onClaim={st.step === "claim" ? claimDot : undefined} onHover={hoverDot} />
           <figcaption className={s.stageFoot}>
             <span className="orbit-counts">
               <span className="c-acc">
@@ -423,17 +425,19 @@ export function PlayGame({ swarms, target, reachable }: { swarms: RealSwarm[]; t
 
             {st.step === "done" && (
               <div className={s.doneBox}>
-                <ul className={s.summary}>
-                  <li>
-                    <b>{c.n}</b> {c.n === 1 ? "task" : "tasks"} accepted
-                  </li>
-                  <li>
-                    <b>{c.reviewers.length}</b> {c.reviewers.length === 1 ? "reviewer" : "reviewers"}
-                  </li>
-                  <li>
-                    <b>{st.voter ? 1 : 0}</b> vote earned
-                  </li>
-                </ul>
+                {!st.skipped && (
+                  <ul className={s.summary}>
+                    <li>
+                      <b>{c.n}</b> {c.n === 1 ? "task" : "tasks"} accepted
+                    </li>
+                    <li>
+                      <b>{c.reviewers.length}</b> {c.reviewers.length === 1 ? "reviewer" : "reviewers"}
+                    </li>
+                    <li>
+                      <b>{st.voter ? 1 : 0}</b> vote earned
+                    </li>
+                  </ul>
+                )}
                 <div className={s.row}>
                   <a className="btn btn-primary" href="#play-next">
                     Your next step

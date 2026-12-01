@@ -1,6 +1,5 @@
 "use client";
 
-import { useId } from "react";
 import { LEASE_MS, type Puzzle } from "@/lib/play";
 import s from "./Play.module.css";
 
@@ -67,7 +66,6 @@ export function PlayPuzzle({
   onSubmit: () => void;
   onRelease: () => void;
 }) {
-  const legend = useId();
   const minutes = Math.max(0, Math.ceil(lease / 1000));
   return (
     <div className={s.puzzle}>
@@ -81,8 +79,8 @@ export function PlayPuzzle({
           <span>{renewed ? "Lease renewed by your bridge" : `Lease: ${minutes} min left`}</span>
         </span>
       </div>
-      <fieldset className={s.fields} aria-describedby={legend}>
-        <legend id={legend} className={s.prompt}>
+      <fieldset className={s.fields}>
+        <legend className={s.prompt}>
           {p.prompt}
         </legend>
         <Code p={p} answer={answer} onAnswer={onAnswer} />

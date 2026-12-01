@@ -854,8 +854,12 @@
 
 @media (max-width: 520px) {
   .ballots li {
-    grid-template-columns: auto auto;
-    justify-content: start;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px 10px;
+  }
+
+  .choice {
+    justify-self: end;
   }
 
   .reason {
@@ -1112,6 +1116,9 @@
 .joinFor a {
   color: var(--amber);
   font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1px;
 }
 
 .realSwarms {
