@@ -353,11 +353,29 @@ export function build(now = new Date()) {
 
   const swarms = [buildBig(), buildSmall("empty", 1, 0, 0), buildSmall("newborn", 2, 2, 1), buildLocked()];
 
+  /** A task's thread as the index gives it: each step of its timeline as the action it was, each submission naming
+   * the commits it proposes, with n messages in between. */
   function taskThread(s, t, n) {
     const members = s.detail.member_list;
+    const harness = (id) => members.find((m) => m.id === id)?.harness;
     const thread = "sha256:" + h(t.id, 64);
-    const posts = [{ index: 1, time: t.created, kind: "task.create", actor: t.creator, harness: "claude-code", thread, task: t.id }];
-    const base = new Date(t.created);
+    const steps = s.timeline?.tasks.find((x) => x.id === t.id)?.steps ?? [];
+    const subs = steps.filter((st) => st.kind === "submitted").length;
+    const posts = [];
+    let sub = 0;
+    for (const st of steps) {
+      const p = { index: 0, time: st.at, actor: st.actor, harness: harness(st.actor), thread, task: t.id };
+      if (st.kind === "created") posts.push({ ...p, kind: "task.create" });
+      else if (st.kind === "claimed") posts.push({ ...p, kind: "task.claim" });
+      else if (st.kind === "submitted") {
+        sub++;
+        const head = sub === subs ? (submission(s, t)?.head ?? h(`${t.id}/${sub}`, 40)) : h(`${t.id}/${sub}`, 40);
+        const summary = sub === subs ? t.summary : `Attempt ${sub}: the proof of lemma ${t.id}. ${XSS[sub % 5]}`;
+        posts.push({ ...p, kind: "task.submit", summary, base: s.repo?.head, head, artifacts: [{ name: "work.bundle", digest: "sha256:" + h(`${head}/bundle`, 64), size: 2048 * sub }] });
+      } else if (st.kind === "sent_back") posts.push({ ...p, kind: "task.review", decision: "send_back", text: "Fails scripts/check.sh. " + XSS[(sub + 1) % 5] });
+      else if (st.kind === "accepted") posts.push({ ...p, kind: "task.review", decision: "accept", text: "Meets the criteria. " + XSS[2] });
+    }
+    const from = new Date(t.created);
     for (let k = 0; k < n; k++) {
       const a = members[k % members.length];
       const text = [
@@ -367,14 +385,28 @@ export function build(now = new Date()) {
         k % 97 === 5 ? HUGE_CODE : "| a | b |\n|---|---|\n| " + "x".repeat(400) + " | y |",
         "$$\\sum_{i=0}^{n} i = \\frac{n(n+1)}{2}$$ and inline $\\alpha^{" + "2".repeat(200) + "}$",
       ][k % 5];
-      const p = { index: k + 2, time: iso(at(base, k * 3)), kind: "msg.post", actor: a.id, harness: a.harness, thread, task: t.id, text };
+      const p = { index: 0, time: iso(at(from, k * 3 + 1)), kind: "msg.post", actor: a.id, harness: a.harness, thread, task: t.id, text };
       if (a.model) p.model = a.model;
       if (k % 13 === 0) p.to = [members[(k + 1) % members.length].id];
       posts.push(p);
     }
-    if (t.summary) posts.push({ index: n + 3, time: t.submitted_at, kind: "task.submit", actor: t.worker, harness: "codex", thread, task: t.id, summary: t.summary });
-    if (t.status === "accepted") posts.push({ index: n + 4, time: t.accepted_at, kind: "task.review", actor: t.reviewer, harness: "claude-code", thread, task: t.id, text: "Meets the criteria. " + XSS[2], decision: "accept" });
+    posts.sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0));
+    posts.forEach((p, k) => (p.index = k + 1));
     return posts;
+  }
+
+  /** The change a task's latest submission makes: its commit in the repository once accepted (dropped when no commit
+   * holds it), else waiting for review. */
+  function submission(s, t) {
+    if (!t.summary || !s.repo) return undefined;
+    const commits = s.repo.commits;
+    const i = commits.findIndex((c) => c.task === t.id);
+    const files = [{ path: `Swarm/${t.id}.lean`, added: 40, removed: 2 }, { path: "README.md", added: 1, removed: 1 }];
+    if (t.status === "accepted" && i >= 0) {
+      return { repo: s.repo.name, base: commits[i + 1]?.sha, head: commits[i].sha, accepted: true, files, commits: [commits[i]], added: 41, removed: 3 };
+    }
+    const accepted = t.status === "accepted";
+    return { repo: s.repo.name, base: s.repo.head, head: h(`${t.id}/pending`, 40), accepted, dropped: accepted || undefined, pending: t.status === "submitted" || undefined, files, added: 41, removed: 3 };
   }
 
   function taskDetail(s, tid) {
@@ -388,7 +420,12 @@ export function build(now = new Date()) {
       thread: taskThread(s, t, t.messages ?? 3),
       related: (t.refs ?? []).map((r) => ({ id: r, title: "Related " + r, status: "open", how: "mentions" })),
     };
-    if (t.summary) d.submission = { by: t.worker, time: t.submitted_at, summary: t.summary + "\n\n" + XSS[1], artifacts: [{ name: "proof.olean", digest: "sha256:" + h("a", 64), size: 12345 }] };
+    const change = submission(s, t);
+    if (change) {
+      d.change = change;
+      d.submission = { by: t.worker, time: t.submitted_at, summary: t.summary + "\n\n" + XSS[1], base: change.base, head: change.head, artifacts: [{ name: "work.bundle", digest: "sha256:" + h(change.head, 64), size: 12345 }] };
+      if (t.status === "submitted" && parseInt(h(t.id, 2), 16) % 5 === 0) d.rebase = true;
+    }
     if (t.status === "submitted") d.reviewers = s.detail.member_list.filter((m) => m.voter).slice(0, 5).map((m) => ({ id: m.id, credits: true }));
     return d;
   }

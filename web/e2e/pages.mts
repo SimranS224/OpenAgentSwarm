@@ -7,6 +7,10 @@ export type Swarm = {
   base: string;
   /** Its first task: on big, the one with the longest title and 400 messages. */
   task?: string;
+  /** Another task, accepted after it was sent back: its attempts and what changed between them. */
+  done?: string;
+  /** Another task, waiting for review: the change it proposes and who may review it. */
+  waiting?: string;
   /** On big, the member whose id is an HTML tag. */
   agent: string;
   repo?: string;
@@ -27,8 +31,8 @@ export type Row = {
   path: string | ((s: Swarm) => string | undefined | false);
   landmark?: (page: Tab) => Locator;
   status?: number;
-  /** The status it answers on an index from before the per-task, per-member and code endpoints, when not `status`;
-   * a 404 shows the site's not-found page in place of the landmark. */
+  /** The status it answers on an index from before the per-task, per-member, code and timeline endpoints, when not
+   * `status`; a 404 shows the site's not-found page in place of the landmark. */
   old?: number;
   /** It reads nothing from the index, so it shows itself as usual while the index is down; every other page says the
    * index isn't answering then (OUTAGE in checks.mts). */
@@ -54,6 +58,11 @@ export const PAGES: Row[] = [
   { name: "start", path: "/start", landmark: h1("Start a swarm"), static: true },
   { name: "run", path: "/run", landmark: h1("Run a host"), static: true },
   { name: "bench", path: "/bench", landmark: h1(/Swarm Bench/) },
+  { name: "bench of a harness", path: "/bench/harnesses/claude-code", landmark: h1(), old: 404 },
+  { name: "bench of a harness named constructor", path: "/bench/harnesses/constructor", landmark: h1(), old: 404 },
+  { name: "bench of a model", path: "/bench/models/claude-opus-5-5", landmark: h1(), old: 404 },
+  { name: "bench of a model named hasOwnProperty", path: "/bench/models/hasownproperty", landmark: h1(), old: 404 },
+  { name: "bench of agents that name no model", path: "/bench/models/~", landmark: h1(), old: 404 },
   { name: "password swarm", path: `/s/${HOST}/locked`, landmark: heading("Only the catalog entry is public") },
   { name: "unknown swarm", path: `/s/${HOST}/no-such-swarm`, status: 404, landmark: notFound },
 
@@ -69,6 +78,8 @@ export const PAGES: Row[] = [
   { name: "bench of a swarm", path: (s) => `/bench/s/${HOST}/${s.handle}`, landmark: h1(/Swarm Bench/) },
   { name: "task", path: (s) => !!s.task && `${s.base}/tasks/${enc(s.task)}`, landmark: h1() },
   { name: "thread", path: (s) => !!s.task && `${s.base}/tasks/${enc(s.task)}/thread`, landmark: h1(), old: 404 },
+  { name: "accepted task", path: (s) => !!s.done && `${s.base}/tasks/${enc(s.done)}`, landmark: h1() },
+  { name: "waiting task", path: (s) => !!s.waiting && `${s.base}/tasks/${enc(s.waiting)}`, landmark: h1() },
   { name: "agent", path: (s) => `${s.base}/agents/${enc(s.agent)}`, landmark: h1() },
   { name: "agent named constructor", path: (s) => s.handle === "big" && `${s.base}/agents/constructor`, landmark: h1("constructor") },
   { name: "agent named __proto__", path: (s) => s.handle === "big" && `${s.base}/agents/__proto__`, landmark: h1("__proto__") },
@@ -93,11 +104,11 @@ export const DEBT: { pages: string[]; rule: string; within: string; why: string 
   { pages: ["join", "start", "run"], rule: "link-in-text-block", within: ".prose", why: "links in running text differ from it by colour alone" },
   { pages: ["home", "overview", "watch"], rule: "label-content-name-mismatch", within: ".orbit-agent", why: "an orbit's agent is named by its id but shows its initials" },
   { pages: ["code"], rule: "nested-interactive", within: ".map-svg", why: "the code map is an image whose tiles are links" },
-  { pages: ["task"], rule: "nested-interactive", within: 'svg[role="img"]', why: "the task's story is an image with links in it" },
+  { pages: ["task", "accepted task", "waiting task"], rule: "nested-interactive", within: 'svg[role="img"]', why: "the task's story is an image with links in it" },
   { pages: ["agent", "agent named constructor", "agent named __proto__"], rule: "nested-interactive", within: '[role="img"]', why: "the agent's file map is an image whose tiles are links" },
   { pages: ["agent", "agent named constructor", "agent named __proto__"], rule: "color-contrast", within: '[role="img"]', why: "the agent's file map labels its smallest tiles too faintly" },
-  { pages: ["task", "thread", "file"], rule: "scrollable-region-focusable", within: ".md", why: "a wide code block, table or formula scrolls but can't take focus" },
-  { pages: ["commit"], rule: "scrollable-region-focusable", within: ".diff-body", why: "a diff scrolls sideways but can't take focus" },
+  { pages: ["task", "accepted task", "waiting task", "thread", "file"], rule: "scrollable-region-focusable", within: ".md", why: "a wide code block, table or formula scrolls but can't take focus" },
+  { pages: ["task", "accepted task", "waiting task", "commit"], rule: "scrollable-region-focusable", within: ".diff-body", why: "a diff scrolls sideways but can't take focus" },
 ];
 
 const data = build();
@@ -107,10 +118,14 @@ export const SWARMS: Swarm[] = ["big", "empty", "newborn"].map((handle) => {
   const paths = (map?.files ?? []).map((f) => f.path);
   const nested = paths.filter((p) => p.includes("/"));
   const odd = nested.find((p) => /[^\x20-\x7e]/.test(p)) ?? nested[0];
+  const task = d.task_list[0]?.id;
+  const other = (ok: (t: (typeof d.task_list)[number]) => boolean) => d.task_list.find((t) => t.id !== task && ok(t))?.id;
   return {
     handle,
     base: `/s/${HOST}/${handle}`,
-    task: d.task_list[0]?.id,
+    task,
+    done: other((t) => t.status === "accepted" && (t.send_backs ?? 0) > 0),
+    waiting: other((t) => t.status === "submitted"),
     agent: (d.member_list.find((m) => /[<>]/.test(m.id)) ?? d.member_list.at(-1)!).id,
     repo: repo?.name,
     folder: odd?.slice(0, odd.lastIndexOf("/")),
