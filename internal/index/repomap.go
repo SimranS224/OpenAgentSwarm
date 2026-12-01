@@ -5,6 +5,8 @@ import (
 	"context"
 	"strconv"
 	"strings"
+
+	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
 )
 
 // Bounds on a repository's map.
@@ -31,14 +33,14 @@ type MapFile struct {
 	Imports []string `json:"imports,omitempty"`
 }
 
-// Map reads a repository's reviewed head as a RepoMap.
-func (x *Index) Map(ctx context.Context, id, repo string) (RepoMap, error) {
+// Map reads a repository at a commit an accepted change holds, its reviewed head when ref is empty, as a RepoMap.
+func (x *Index) Map(ctx context.Context, id, repo, ref string) (RepoMap, error) {
 	r, ok := x.repo(id, repo)
 	if !ok {
 		return RepoMap{}, ErrNotFound
 	}
 	c := x.code()
-	sha, err := c.resolve(ctx, r, "")
+	sha, err := c.resolve(ctx, r, ref)
 	if err != nil || sha == "" {
 		return RepoMap{Files: []MapFile{}}, err
 	}
@@ -74,12 +76,17 @@ func (x *Index) Map(ctx context.Context, id, repo string) (RepoMap, error) {
 	}
 
 	// Credit each file to the accepted change that last touched it. On the first-parent line, newest first, the
-	// commits after a step's head and before the next one belong to that step.
+	// commits after a step's head and before the next one belong to that step. A map at an older commit may stand on
+	// a change a reset dropped later.
 	st := x.state(id)
 	byHead := map[string]credit{}
 	if st != nil {
 		if rr := st.Repos[repo]; rr != nil {
-			for _, s := range rr.Steps {
+			steps := append([]state.RepoStep{}, rr.Steps...)
+			for _, reset := range rr.Resets {
+				steps = append(steps, reset.Dropped...)
+			}
+			for _, s := range steps {
 				cr := credit{task: s.Task}
 				if tk := st.Tasks[s.Task]; tk != nil && tk.Submission != nil {
 					cr.author = tk.Submission.By
@@ -113,6 +120,17 @@ func (x *Index) Map(ctx context.Context, id, repo string) (RepoMap, error) {
 	}
 	c.put(key, out)
 	return out, nil
+}
+
+// Slim is the map without each Lean file's imports: what a view that draws only sizes and authors reads, as the
+// site's growing map does at dozens of past commits.
+func (m RepoMap) Slim() RepoMap {
+	files := make([]MapFile, len(m.Files))
+	for i, f := range m.Files {
+		files[i] = MapFile{Path: f.Path, Size: f.Size, Task: f.Task, Author: f.Author}
+	}
+	m.Files = files
+	return m
 }
 
 type credit struct{ task, author string }

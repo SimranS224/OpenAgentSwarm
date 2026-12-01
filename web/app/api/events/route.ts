@@ -10,7 +10,8 @@ export async function GET(req: Request) {
   const swarm = url.searchParams.get("swarm") || undefined;
   const live = url.searchParams.get("live") === "1";
   const r = await getEvents(limit, swarm, live ? 0 : 4);
-  if (!r.ok) return Response.json({ error: r.error }, { status: 502, headers: { "Cache-Control": "no-store" } });
+  // A 200 that names the error: the live pages poll this every few seconds, and a 5xx would log each poll as an error.
+  if (!r.ok) return Response.json({ error: r.error }, { headers: { "Cache-Control": "no-store" } });
   return Response.json(r.data, {
     headers: {
       "Cache-Control": live ? "public, max-age=0, s-maxage=4, stale-while-revalidate=10" : "public, max-age=2, s-maxage=4, stale-while-revalidate=30",

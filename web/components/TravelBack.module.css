@@ -1,0 +1,41 @@
+.link {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background:
+    linear-gradient(90deg, color-mix(in srgb, var(--amber) 8%, transparent), transparent 60%),
+    var(--ink-1);
+  font-size: 14px;
+  color: var(--text-2);
+  transition: border-color 0.15s;
+}
+
+.link b {
+  color: var(--amber);
+  font-weight: 600;
+}
+
+.link:hover {
+  border-color: color-mix(in srgb, var(--amber) 45%, var(--line));
+  color: var(--text);
+}
+
+.icon {
+  flex: none;
+  color: var(--amber);
+}
+
+.arrow {
+  margin-left: auto;
+  color: var(--amber);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .link {
+    transition: none;
+  }
+}

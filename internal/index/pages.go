@@ -468,12 +468,13 @@ func (x *Index) Proposal(id, proposal string) (ProposalDetail, bool) {
 }
 
 // Discussion is the swarm's messages outside task and proposal threads, newest first; with all, the messages in
-// every thread, each naming its task or proposal. It reads the latest MaxRecent messages.
-func (x *Index) Discussion(id string, n int, all bool) ([]Post, bool) {
+// every thread, each naming its task or proposal. It reads the latest MaxRecent messages; a before above 0 pages back
+// to the messages older than that log entry.
+func (x *Index) Discussion(id string, n int, all bool, before int64) ([]Post, bool) {
 	out := []Post{}
 	_, ok := x.read(id, func(t *tracked, l *threadLog, st *state.State) bool {
 		for i := len(l.recent) - 1; i >= 0 && len(out) < n; i-- {
-			if p := l.recent[i]; all || (p.Task == "" && p.Proposal == "") {
+			if p := l.recent[i]; (before <= 0 || p.Index < before) && (all || (p.Task == "" && p.Proposal == "")) {
 				out = append(out, shown(st, *p))
 			}
 		}

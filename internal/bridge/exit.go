@@ -34,13 +34,15 @@ type ExitCert struct {
 	Signatures []proto.Message     `json:"signatures"`
 }
 
-// exitNotice is the relay message that proposes an exit: why this bridge finds the host failed, and the base (its
-// last final checkpoint, as the host signed it) and target the exit would use. The first valid one fixes them.
+// exitNotice is a relay message that proposes the next tenure: a member's host.failure, why its bridge finds the host
+// failed, with the base (a final checkpoint the host signed) and target an exit would use; or the target standby's
+// host.move, announcing a passed move at the frozen log. The first one a bridge can check decides for everyone.
 type exitNotice struct {
 	Kind      string              `json:"kind"`
 	Statement state.ExitStatement `json:"statement"`
 	BaseNote  string              `json:"base_note"`
 	Proof     *FraudProof         `json:"proof,omitempty"`
+	Move      bool                `json:"-"` // a host.move: the move's standby announcing a passed move
 }
 
 // FraudProof names an entry the host logged that the rules refuse: a host that applied the rules would never have
@@ -238,76 +240,136 @@ func (b *Bridge) checkProofLocked(author string, p *FraudProof) {
 		author, p.Index, p.Reason))
 }
 
-// checkNoticeLocked validates a notice against this replica: the base is a final checkpoint the host signed (and the
-// witness cosigned, when there is one), its root matches this bridge's own entries, and the target is a standby the
-// policy names. It returns false while this bridge lacks the entries to check. Call with b.mu held.
-func (b *Bridge) checkNoticeLocked(n exitNotice) bool {
+// baseNoteLocked checks a notice's base note on its own, without entries: a final checkpoint the host signed (and its
+// witnesses cosigned, as the policy asks) of the base's size and root, naming the next tenure of this swarm. Call with
+// b.mu held.
+func (b *Bridge) baseNoteLocked(n exitNotice) (*tlog.Checkpoint, bool) {
 	x := n.Statement
-	if x.Swarm != b.cfg.SwarmID || x.Tenure != b.st.Tenure+1 || x.BaseSize < 1 || x.BaseSize > b.tree.Size() {
-		return false
+	if x.Swarm != b.cfg.SwarmID || x.Tenure != b.st.Tenure+1 || x.BaseSize < 1 {
+		return nil, false
 	}
 	witnesses, quorum := b.witnessRuleLocked()
 	cp, err := tlog.ParseCheckpoint([]byte(n.BaseNote), b.cfg.HostVKey, witnesses...)
 	if err != nil || cp.Size != x.BaseSize || base64.StdEncoding.EncodeToString(cp.Root[:]) != x.BaseRoot {
-		return false
+		return nil, false
 	}
-	if tlog.Cosigners([]byte(n.BaseNote), witnesses) < quorum {
+	return cp, tlog.Cosigners([]byte(n.BaseNote), witnesses) >= quorum
+}
+
+// checkNoticeLocked validates a notice against this replica: the base note checks out (baseNoteLocked), its root
+// matches this bridge's own entries, and the target is a standby the policy names; a move's notice needs the state at
+// the base to be moving to its target, and an exit's needs it to be moving nowhere else. It returns false while this
+// bridge lacks the entries to check. Call with b.mu held.
+func (b *Bridge) checkNoticeLocked(n exitNotice) bool {
+	x := n.Statement
+	cp, ok := b.baseNoteLocked(n)
+	if !ok || x.BaseSize > b.tree.Size() {
 		return false
 	}
 	root, err := b.tree.Root(x.BaseSize)
 	if err != nil || root != cp.Root {
 		return false
 	}
+	named := false
 	for _, sb := range b.st.Policy.Standbys {
-		if sb == x.Target {
-			return true
-		}
+		named = named || sb == x.Target
 	}
-	return false
+	if !named {
+		return false
+	}
+	if !n.Move && (b.st.Moving == nil || *b.st.Moving == x.Target) {
+		return true
+	}
+	st, err := b.stateAtLocked(x.BaseSize)
+	if err != nil {
+		return false
+	}
+	if n.Move {
+		return st.Moving != nil && *st.Moving == x.Target
+	}
+	// An exit whose base includes a passed move goes only to the move's standby, as State.hostExit checks: one to
+	// another standby could never be logged, and as the first notice it would hold the move up for good.
+	return st.Moving == nil
 }
 
-// progressExit moves an exit along: post a notice if this bridge finds the host failed and none is in the relay, sign
-// the first valid notice once per tenure, tally the signatures, and re-point to the new host once two-thirds signed.
+// progressExit moves an exit or a move along. The relay's first notice of the next tenure decides between them for
+// every bridge: a member's host.failure starts an exit, which this bridge signs once per tenure if it found the
+// failure too and follows once two-thirds signed; a standby's host.move announces a passed move, which this bridge
+// follows once it holds the frozen log. With no notice yet, it posts one if it finds the host failed. A swarm without
+// a relay can't exit, and follows a passed move alone.
 func (b *Bridge) progressExit(ctx context.Context) {
-	if cert := b.MoveCertificate(); cert != nil {
-		b.tryRepoint(ctx, *cert)
+	b.mu.Lock()
+	relayed := b.st.Policy.Relay != nil
+	b.mu.Unlock()
+	if !relayed {
+		if cert := b.MoveCertificate(); cert != nil {
+			b.tryRepoint(ctx, *cert)
+		}
 		return
 	}
 	b.mu.Lock()
+	if b.exitSigned != nil && b.exitSigned.Tenure <= b.st.Tenure {
+		// The exit it records was taken: tryRepoint stopped between writing the config and removing the record.
+		b.exitSigned = nil
+		os.Remove(filepath.Join(b.Dir, "exit-signed.json"))
+	}
 	finding := b.failureLocked()
 	var notice, behind *exitNotice
 	var sigs []proto.Message
 	for _, r := range b.exitMsgs {
 		a, _ := r.m.Action()
 		switch a.Kind {
-		case "host.failure":
+		case "host.failure", "host.move":
 			var n exitNotice
 			if a.Decode(&n) != nil {
 				continue
 			}
-			if mem := b.st.Members[r.Author]; mem == nil || mem.Left || mem.Removed || mem.Key != r.key {
+			n.Move = a.Kind == "host.move"
+			if n.Move {
+				if r.key != n.Statement.Target.Key {
+					continue // only the move's standby announces it
+				}
+			} else if mem := b.st.Members[r.Author]; mem == nil || mem.Left || mem.Removed || mem.Key != r.key {
 				continue // only a current member's notice can fix an exit's base
+			} else {
+				b.checkProofLocked(r.Author, n.Proof)
 			}
-			b.checkProofLocked(r.Author, n.Proof)
 			if notice != nil || behind != nil {
 				continue
 			}
 			if b.checkNoticeLocked(n) {
 				notice = &n
-			} else if n.Statement.Swarm == b.cfg.SwarmID && n.Statement.Tenure == b.st.Tenure+1 &&
-				n.Statement.BaseSize > b.tree.Size() {
+			} else if _, ok := b.baseNoteLocked(n); ok && n.Statement.BaseSize > b.tree.Size() {
 				behind = &n // the first notice names a base past this replica: fetch up to it, then check it
 			}
 		case "exit.sign":
 			sigs = append(sigs, r.m)
 		}
 	}
+	b.firstNotice = notice
+	if behind != nil {
+		b.firstNotice = behind
+	}
 	if behind != nil {
 		b.mu.Unlock()
 		b.fetchCarried(ctx, behind.Statement)
 		return
 	}
-	tenure, cpRaw, cpSize := b.st.Tenure, b.cpRaw, sizeOf(b.cp)
+	if notice != nil {
+		// The base note is a final checkpoint of this host, checked against these entries: one the host may no longer
+		// serve, which keeps this member's proof of membership to a rules-4 relay as fresh as the base.
+		if cp, ok := b.baseNoteLocked(*notice); ok {
+			b.keepCheckpointLocked(notice.BaseNote, cp)
+		}
+	}
+	if notice != nil && notice.Move {
+		b.mu.Unlock()
+		if cert := b.MoveCertificate(); cert != nil && cert.Statement == notice.Statement {
+			b.tryRepoint(ctx, *cert)
+		}
+		return
+	}
+	tenure := b.st.Tenure
 	cert := b.exitCert
 	b.mu.Unlock()
 	if cert != nil {
@@ -315,8 +377,8 @@ func (b *Bridge) progressExit(ctx context.Context) {
 		return
 	}
 	if notice == nil {
-		if finding != "" && !b.noticePosted && cpSize > 0 {
-			b.postNotice(ctx, finding, tenure, cpRaw, cpSize)
+		if finding != "" && !b.noticePosted {
+			b.postNotice(ctx, finding, tenure)
 		}
 		return
 	}
@@ -409,25 +471,18 @@ func (b *Bridge) ExitCertificate() *ExitCert {
 	return &c
 }
 
-// fetchCarried fills this replica up to an exit's base from the exit's target, which serves the carried log once it
-// has taken the swarm over. Every entry is checked as any entry is; the base's checkpoint then decides.
+// fetchCarried fills this replica up to a notice's base from its target: from the swarm the target serves once it has
+// taken it over, and before that from the target's cosigned copy, so a replica short of the base can check the notice
+// and sign it. Every entry is checked as any entry is; the base's checkpoint then decides.
 func (b *Bridge) fetchCarried(ctx context.Context, x state.ExitStatement) {
 	u := b.swarmURL()
 	handle := u[strings.LastIndex(u, "/s/")+3:]
-	from := b.State().Entries
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/s/%s/entries?from=%d&limit=%d",
-		strings.TrimSuffix(x.Target.URL, "/"), handle, from, x.BaseSize-from), nil)
-	if err != nil {
-		return
-	}
-	resp, err := b.do(b.client, req)
-	if err != nil {
-		return
-	}
-	defer resp.Body.Close()
-	var batch []host.Entry
-	if json.NewDecoder(io.LimitReader(resp.Body, 64<<20)).Decode(&batch) != nil {
-		return
+	from := b.EntryCount()
+	target := strings.TrimSuffix(x.Target.URL, "/")
+	batch := b.carried(ctx, fmt.Sprintf("%s/s/%s/entries?from=%d&limit=%d", target, handle, from, x.BaseSize-from))
+	if len(batch) == 0 {
+		batch = b.carried(ctx, fmt.Sprintf("%s/standby/v1/%s/entries?from=%d&limit=%d", target, b.cfg.SwarmID, from,
+			x.BaseSize-from))
 	}
 	b.catchMu.Lock()
 	defer b.catchMu.Unlock()
@@ -442,10 +497,61 @@ func (b *Bridge) fetchCarried(ctx context.Context, x state.ExitStatement) {
 	}
 }
 
+// maxCarriedPages bounds how many pages of a standby's copy postNotice fetches to reach the base it would propose.
+const maxCarriedPages = 100
+
+// carried fetches a page of entries a notice's target serves, or none.
+func (b *Bridge) carried(ctx context.Context, url string) []host.Entry {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil
+	}
+	resp, err := b.do(b.client, req)
+	if err != nil {
+		return nil
+	}
+	defer resp.Body.Close()
+	var batch []host.Entry
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 64<<20)).Decode(&batch) != nil {
+		return nil
+	}
+	return batch
+}
+
+// ClaimMove is for the standby a passed move names, once its cosigned copy holds the frozen log: it says whether the
+// move may take the swarm over. With a relay, that is when the relay's first notice of the next tenure is this
+// standby's host.move; until any notice of that tenure is there, it posts one (note is the checkpoint it cosigned).
+// An exit notice first means the move lost, and the swarm follows the exit. Without a relay no exit can start.
+func (b *Bridge) ClaimMove(ctx context.Context, x state.ExitStatement, note []byte) bool {
+	b.mu.Lock()
+	relayed, first, claimed := b.st.Policy.Relay != nil, b.firstNotice, b.moveClaimed
+	b.mu.Unlock()
+	switch {
+	case !relayed:
+		return true
+	case first != nil:
+		return first.Move && first.Statement == x
+	case claimed:
+		return false // posted; it decides once this bridge reads it back
+	}
+	m, err := b.signedOutOfChain(map[string]any{"oas": "host.move", "statement": x, "base_note": string(note)})
+	if err != nil {
+		return false
+	}
+	if _, err := b.postToRelay(ctx, m); err == nil {
+		b.mu.Lock()
+		b.moveClaimed = true
+		b.mu.Unlock()
+		b.log.Printf("move: announced taking the swarm over at base %d", x.BaseSize)
+	}
+	return false
+}
+
 // postNotice posts a failure notice naming the first standby that answers as the target and the checkpoint that
 // standby cosigned as the base: a final checkpoint the host signed, checked against this bridge's own entries, and
-// exactly what the standby can carry over.
-func (b *Bridge) postNotice(ctx context.Context, kind string, tenure int, _ string, _ int64) {
+// exactly what the standby can carry over. It needs nothing the host must serve, so a bridge restarted after the host
+// stopped answering can post one.
+func (b *Bridge) postNotice(ctx context.Context, kind string, tenure int) {
 	b.mu.Lock()
 	standbys := append([]state.Standby(nil), b.st.Policy.Standbys...)
 	b.mu.Unlock()
@@ -461,8 +567,26 @@ func (b *Bridge) postNotice(ctx context.Context, kind string, tenure int, _ stri
 		cpRaw := string(note)
 		x := state.ExitStatement{Swarm: b.cfg.SwarmID, Tenure: tenure + 1, BaseSize: size,
 			BaseRoot: base64.StdEncoding.EncodeToString(cp.Root[:]), Target: sb}
+		n := exitNotice{Statement: x, BaseNote: cpRaw}
+		// A replica that trails the standby's cosigned copy, as every replica may when the host dies, fetches up to the
+		// base from that copy first: otherwise no member could propose the exit.
+		for i := 0; i < maxCarriedPages; i++ {
+			b.mu.Lock()
+			_, noteOK := b.baseNoteLocked(n)
+			have := b.tree.Size()
+			b.mu.Unlock()
+			if !noteOK || have >= size {
+				break
+			}
+			if b.fetchCarried(ctx, x); b.EntryCount() == have {
+				break
+			}
+		}
 		b.mu.Lock()
-		ok := b.checkNoticeLocked(exitNotice{Statement: x, BaseNote: cpRaw})
+		ok := b.checkNoticeLocked(n)
+		if ok {
+			b.keepCheckpointLocked(cpRaw, cp)
+		}
 		b.mu.Unlock()
 		if !ok {
 			continue
@@ -569,6 +693,7 @@ func (b *Bridge) tryRepoint(ctx context.Context, cert ExitCert) {
 		str("witness_vkey")
 	b.cp, b.cpRaw, b.hostSize, b.cpSeen, b.lastAdvance = nil, "", 0, nil, time.Now()
 	b.omissions, b.forkSeen, b.noticePosted, b.exitCert, b.exitSigned = nil, false, false, nil, nil
+	b.firstNotice, b.moveClaimed = nil, false
 	b.fraud, b.tenureBase = nil, cert.Statement.BaseSize // the new host answers only for what it logs
 	b.standbys, b.unwitSince, b.unwitWarned = nil, time.Time{}, false
 	WriteConfig(b.Dir, b.cfg) // under b.mu, so a person's vote or acknowledgement written meanwhile isn't lost

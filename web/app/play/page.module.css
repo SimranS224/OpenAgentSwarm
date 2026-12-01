@@ -1,0 +1,33 @@
+.head {
+  padding-top: 32px;
+  max-width: 760px;
+}
+
+.head h1 {
+  margin-top: 10px;
+  font-size: clamp(30px, 4.2vw, 44px);
+  font-weight: 800;
+}
+
+.lede {
+  margin-top: 10px;
+  color: var(--text-2);
+  font-size: clamp(15.5px, 1.6vw, 17px);
+}
+
+.lede a {
+  color: var(--amber);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1px;
+}
+
+.lede a:hover {
+  color: var(--amber-2);
+}
+
+@media (max-width: 640px) {
+  .head {
+    padding-top: 20px;
+  }
+}

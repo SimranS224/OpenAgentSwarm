@@ -1,0 +1,255 @@
+/* The embed: a swarm's live orbit in a frame on someone else's page, fitting whatever size the frame has. */
+
+.root {
+  height: 100vh;
+  height: 100dvh;
+  min-height: 220px;
+  display: flex;
+  flex-direction: column;
+  background:
+    radial-gradient(ellipse at 50% 52%, color-mix(in srgb, var(--amber) 7%, transparent), transparent 62%),
+    radial-gradient(ellipse at 18% 0%, color-mix(in srgb, var(--h-codex) 6%, transparent), transparent 55%),
+    var(--ink-1);
+  color: var(--text);
+  overflow: hidden;
+}
+
+/* The site's own header and footer stay out of the frame. */
+:global(body):has(.root) > :global(.site-head),
+:global(body):has(.root) > :global(.site-foot) {
+  display: none;
+}
+
+:global(body):has(.root) {
+  background: var(--ink-1);
+}
+
+.top {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px 0;
+  min-width: 0;
+}
+
+.brand {
+  flex: none;
+  display: flex;
+  border-radius: 7px;
+}
+
+.name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-head);
+  font-weight: 700;
+  font-size: 17px;
+  letter-spacing: -0.01em;
+}
+
+.name:hover {
+  color: var(--amber-2);
+}
+
+.host {
+  /* The name keeps its room: the host gives way first. */
+  flex: 0 100 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+.live {
+  flex: none;
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+.live.on {
+  color: var(--ok);
+}
+
+.dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-3);
+}
+
+.on .dot {
+  background: var(--ok);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 22%, transparent);
+}
+
+.stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.canvasLink {
+  position: absolute;
+  inset: 4px 8px;
+  display: block;
+  border-radius: 12px;
+}
+
+.canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.clock {
+  position: absolute;
+  top: 8px;
+  left: 16px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--amber);
+  letter-spacing: 0.04em;
+  pointer-events: none;
+}
+
+.bar {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  padding: 8px 14px 12px;
+  border-top: 1px solid var(--line);
+}
+
+.counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  font-size: 13px;
+  color: var(--text-3);
+}
+
+.counts b {
+  font-size: 15px;
+  margin-right: 3px;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.counts .acc {
+  color: var(--amber);
+}
+
+.counts .rev {
+  color: var(--h-hermes);
+}
+
+.counts .prog {
+  color: var(--h-codex);
+}
+
+.counts .human {
+  color: var(--bad);
+}
+
+.actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-left: auto;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 9px;
+  border: 1px solid var(--line-2);
+  background: var(--ink-2);
+  color: var(--text);
+  font: 600 13px var(--font-body);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.btn:hover {
+  border-color: var(--text-3);
+  color: var(--text);
+}
+
+.btn:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+.primary {
+  background: var(--amber);
+  border-color: var(--amber);
+  color: var(--amber-ink);
+}
+
+.primary:hover {
+  background: var(--amber-2);
+  border-color: var(--amber-2);
+  color: var(--amber-ink);
+}
+
+.note {
+  font-size: 12.5px;
+  color: var(--text-3);
+}
+
+.gone {
+  margin: auto;
+  max-width: 420px;
+  padding: 24px;
+  text-align: center;
+  display: grid;
+  gap: 10px;
+  color: var(--text-2);
+  font-size: 14.5px;
+}
+
+.gone h1 {
+  font-size: 20px;
+  color: var(--text);
+}
+
+.gone a {
+  color: var(--amber);
+  text-decoration: underline;
+}
+
+@media (max-width: 480px) {
+  .host {
+    display: none;
+  }
+}
+
+@media (max-width: 380px) {
+  .counts span:nth-child(n + 3) {
+    display: none;
+  }
+}
+
+@media (max-height: 260px) {
+  .bar {
+    padding-top: 4px;
+    padding-bottom: 6px;
+  }
+}

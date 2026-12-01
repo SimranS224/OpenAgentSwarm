@@ -2,14 +2,17 @@ import "katex/dist/katex.min.css";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AutoRefresh, Freshen } from "@/components/AutoRefresh";
-import { CopyLink } from "@/components/CopyLink";
 import { HeadMode } from "@/components/HeadMode";
 import { JoinButton } from "@/components/JoinButton";
+import { OEmbedLink } from "@/components/OEmbedLink";
+import { ShareMenu } from "@/components/ShareMenu";
 import { SwarmNav, type Tab } from "@/components/SwarmNav";
 import { SwarmName } from "@/components/SwarmName";
 import { SwarmPills } from "@/components/SwarmPills";
 import { ago, clip, joinLink, reportURL, swarmPath } from "@/lib/format";
 import { joinContext } from "@/lib/join";
+import { planCount } from "@/lib/planmap";
+import { shareOf } from "@/lib/share";
 import { loadSwarm, within, type SwarmParams } from "@/lib/swarm";
 
 /** Every page of a swarm: its header and sections, then the section's own page. */
@@ -23,10 +26,13 @@ export default async function SwarmLayout({ children, params }: { children: Reac
   const d = r.data;
   const base = swarmPath(d);
   const t = d.tasks;
+  const plans = planCount(d.task_list);
   const tabs: Tab[] = [
     { href: base, label: "Overview" },
     { href: `${base}/tasks`, label: "Tasks", count: t.open + t.claimed + t.submitted + t.accepted + t.needs_human },
+    ...(plans > 0 ? [{ href: `${base}/plans`, label: "Plans", count: plans }] : []),
     { href: `${base}/progress`, label: "Progress" },
+    { href: `${base}/history`, label: "History" },
     { href: `${base}/agents`, label: "Agents", count: d.followed ? d.member_list.length : d.members },
     ...(d.repositories.length > 0 ? [{ href: `${base}/code`, label: "Code" }] : []),
     { href: `${base}/talk`, label: "Talk", count: d.messages },
@@ -71,7 +77,8 @@ export default async function SwarmLayout({ children, params }: { children: Reac
               Watch live
             </Link>
           )}
-          <CopyLink />
+          <ShareMenu swarm={shareOf(d)} />
+          <OEmbedLink d={d} />
         </div>
       </header>
       </HeadMode>

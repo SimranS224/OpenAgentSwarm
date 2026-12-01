@@ -479,7 +479,9 @@ When `policy.set` passes, the fields it names replace the policy's. When `rules.
 becomes its value, unless the rules changed while it was open (then it is `conflicted`); the entries after it are
 read under the new rules. When `host.move` passes, the state's `moving` names
 the standby, and from then on the rules refuse every entry, ticks included, but that standby's `host.exit`: the working
-host has ordered the move, so its log is frozen at the entry that passed it. When `repo.reset` passes, the repository keeps its first k steps, its head becomes the k-th step's head (empty for
+host has ordered the move, so its log is frozen at the entry that passed it. When the policy names a relay, the
+standby takes the swarm over only after announcing the move there, and only if its announcement is the relay's first
+notice of the next tenure (see Leaving a failed host). When `repo.reset` passes, the repository keeps its first k steps, its head becomes the k-th step's head (empty for
 k = 0), and a record `{"proposal", "round", "from", "kept", "dropped"}` is added to its `resets`, `from` being the
 head before and `dropped` the steps removed. Each dropped step's task, if still accepted, opens again with its claim,
 submission, reviewer, `rebase` and `send_backs` cleared, its submitter's `accepted` goes down by one, and the credit
@@ -1101,6 +1103,11 @@ standby: finality still needs only the witnesses.
 | `GET /standby/v1/{swarm id}/checkpoint` | The latest checkpoint it cosigned: the host's signed note with the standby's signature line added. 404 before the first |
 | `GET /standby/v1/{swarm id}/status` | `{"swarm", "entries", "cosigned", "missing_files", "failed"}` |
 | `GET /standby/v1/{swarm id}/snapshot?tick=<index>` | A snapshot of its copy's state map at a kept tick, as the host serves it (Snapshots, under Host HTTP API); a standby replays every entry before it serves one |
+| `GET /standby/v1/{swarm id}/entries?from=&limit=` | The copy's entries from `from`, up to 1000 and never past the checkpoint it cosigned, as the host's `entries` serves them, to whoever the swarm's host would let read them. 404 before the first cosignature |
+
+A standby serves its copy before it takes a swarm over so that a member whose replica is short of an exit's base,
+because the host served the last entries only to some, can fetch them, check each one and the base's root against
+the host's signed note, and sign; otherwise such an exit could wait forever on signatures that wait on the takeover.
 
 ## Fallback relay
 
@@ -1120,7 +1127,7 @@ oas-relay-receipt/v1
 | Request | Response |
 |---|---|
 | `GET /relay/v1/info` | `{"name", "vkey"}` |
-| `POST /relay/v1/{swarm id}/messages` | Body `{"message": <signed message>, "genesis": <the swarm's genesis message>, "proof": <membership proof>}`, `genesis` needed only while the relay holds none for the swarm and `proof` only under rules 4. 200 with the entry `{"index", "message", "receipt"}`; the same entry again for a message it already holds, even when full; 422 for one that doesn't verify, names another swarm, or is over 64 KiB; 428 when the relay holds no genesis for the swarm and the post carries none, or one that isn't the swarm's; 401 when the swarm's members prove membership and the post carries no proof the relay takes: none (and none cached for the key), one that doesn't verify, or one older than the relay takes; 403 when the proof verifies but shows the author isn't a current member under the key it signed with, or that the policy doesn't name this relay, or when the relay requires proofs and the swarm can't give them; 429 when its key has sent 60 in the last minute or has as many entries in the mailbox as one key may; 507 when it would take the relay or the mailbox past what it keeps. Each refusal's body says why |
+| `POST /relay/v1/{swarm id}/messages` | Body `{"message": <signed message>, "genesis": <the swarm's genesis message>, "proof": <membership proof>}`, `genesis` needed only while the relay holds none for the swarm and `proof` only under rules 4. 200 with the entry `{"index", "message", "receipt"}`; the same entry again for a message it already holds, even when full; 422 for one that doesn't verify, names another swarm, or is over 64 KiB; 428 when the relay holds no genesis for the swarm and the post carries none, or one that isn't the swarm's; 401 when the swarm's members prove membership and the post carries no proof the relay takes: none (and none cached for the key), one that doesn't verify, or one older than the relay takes; 403 when the proof verifies but shows the author isn't a current member under the key it signed with (for a `host.move`, a standby the policy names under that key), or that the policy doesn't name this relay, or when the relay requires proofs and the swarm can't give them; 429 when its key has sent 60 in the last minute or has as many entries in the mailbox as one key may; 507 when it would take the relay or the mailbox past what it keeps. Each refusal's body says why |
 | `GET /relay/v1/{swarm id}/messages?from=<i>` | Up to 500 entries from index `i` |
 
 There is no way to change or delete an entry. Members sign every message, so the relay can't forge one.
@@ -1199,6 +1206,11 @@ The relay checks, in order:
 4. The member leaf verifies against that root, holds the author (absent: not a member), isn't `left` or `removed`, and
    its `key` is the key that signed the message.
 
+A `host.move`, the announcement of a passed move (see Leaving a failed host), comes from the standby the move names,
+which isn't a member. For that kind alone the relay takes step 4 from the policy leaf: one of its `standbys` has the
+`key` that signed the message, and the member leaf isn't read. The relay caches such a key apart from members' keys, so
+it never admits that key's other posts as a member's, and a standby's later `host.move` carries its proof again.
+
 A checkpoint's signatures vouch for every entry in the log, so the relay needs no BLS check of the tick's drand
 signature, which every replica made when it applied the tick. A proof costs the relay one host signature and one per
 witness, the tick's signature, an inclusion proof and two map proofs (at most 256 hashes each); a post's body, proof
@@ -1254,15 +1266,23 @@ a bridge stopped at newer rules. Then:
 1. **Notice.** It posts a `host.failure` notice to the relay, signed outside its author chain: `{"kind",
    "statement", "base_note"}`, and for fraud `"proof": {"index", "id", "reason"}`, the entry the rules refuse and
    why, where the statement names the first standby that answers, and as the base the
-   checkpoint that standby cosigned, a final checkpoint the host signed (`base_note`). The first notice in the relay
+   checkpoint that standby cosigned, a final checkpoint the host signed (`base_note`). A bridge whose replica trails
+   that checkpoint fetches up to it from the standby's copy (below) before it posts, since every replica may trail the
+   standbys when the host dies. The first notice in the relay
    from a current member, signed with the key it joined with, that a bridge can check fixes the exit's base and target
    for everyone: the base note verifies against the host's key
    and carries the cosignatures a final checkpoint needs, its size and root match the statement, its root matches the bridge's own
-   entries, and the target is a standby the policy names. A bridge whose replica is shorter than the base fetches the
-   missing entries from the target once it serves them, checking each as usual.
+   entries, and the target is a standby the policy names. A bridge whose replica is shorter than the base, when the
+   base note alone checks out, fetches the missing entries from the target, checking each as usual: from the
+   target's cosigned copy (`/standby/v1/{swarm id}/entries`) before it takes the swarm over, and from the swarm it
+   serves after. Without the copy, a host that served its last entries to fewer than a third of the electorate and
+   then died would leave the rest unable to check the base, so unable to sign, and the exit stuck.
 2. **Signature.** A bridge whose member is in the exit electorate at the base, and which finds the host failed
-   itself, signs that statement once per tenure (`exit.sign`, to the relay). It remembers what it signed across
-   restarts and never signs a second exit in the same tenure.
+   itself, signs that statement once per tenure (`exit.sign`, to the relay). It records what it signed before posting
+   it, so a restart never signs a second exit in the same tenure; a record whose tenure its replica has since reached
+   is of an exit already taken (a stop between following the new host and removing the record leaves one) and is
+   dropped, so it never keeps the bridge from signing the next exit. Posting a notice needs nothing the host must
+   serve, so a bridge restarted after its host stopped answering can still propose the exit.
 3. **Certificate.** Once signatures from two-thirds of the exit electorate's principals are in the relay, the
    certificate is complete. The target standby checks its copy against the base's root, carries the entries up to the
    base over unchanged, and appends a `host.exit` with the signatures, which the rules check; it serves the swarm from
@@ -1276,8 +1296,22 @@ A bridge that never saw the failure, such as a member who joins later through th
 log, still holds every notice and signature in the relay: it completes the certificate the same way and follows the new
 host, sending its own messages there, its join included.
 
-A voted `host.move` takes the same path without a notice or signatures: once a bridge's replica holds the entry that
-passed the move, the base is the whole frozen log, and the standby takes over once a final checkpoint covers it.
+A voted `host.move` takes the same path without signatures: the base is the whole frozen log, and the standby the
+move names takes over once its cosigned copy covers it. When the policy names a relay, a move and an exit could both
+claim the next tenure, for instance when the host passes a move and dies having served the entry that passed it only
+to the standby: members short of that entry find the host failed and exit to another standby at an earlier base,
+while the move's standby, which needs no signatures, takes over too, and two hosts serve the tenure. So the relay
+orders them. The move's standby, its copy covering the frozen log, posts a `host.move` notice, signed with its own key
+outside any chain: `{"statement", "base_note"}`, the statement naming it at the frozen log and the base note the
+checkpoint it cosigned. The relay's first notice of the tenure that a bridge can check (a member's `host.failure`, or
+a `host.move` from the standby its statement names, which checks out when the state at the base moves to that
+standby) decides for everyone. A `host.move` first: the standby takes over, every bridge fetches the frozen log if it
+is short of it and follows the move, and nobody signs an exit. A `host.failure` first: the move's standby never takes
+over by the move, and every bridge, one that holds the move included, follows the exit. An exit notice whose base
+includes the entry that passed the move checks out only if it names the move's standby, since the rules log no other
+exit there. Without a relay no exit can
+start, and the move goes ahead alone. A standby and the bridges must run the same version for this: a standby that
+doesn't announce its move leaves bridges that wait for the announcement where they are.
 
 The relay's grace for a message counts from the receipt or, after an exit, from the new host's first tick, whichever
 is later: a new host is answerable only for what it could have logged.

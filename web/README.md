@@ -44,6 +44,31 @@ OAS_INDEX_URL=http://127.0.0.1:8094 npm run dev   # terminal 2
 ```sh
 npm run typecheck
 OAS_SAMPLE=1 npm run build
+npx playwright install chromium     # once
+npm run e2e                         # builds, then every key page in a real browser; about three minutes
+npm run budgets                     # after a build: first-load JavaScript per route against scripts/budgets.json
 ```
 
-CI runs both (`web` in `.github/workflows/ci.yml`). Deployment settings live outside this repository.
+`npm run e2e` (`e2e/run.mjs`) serves `e2e/fake-index.mjs`, a fake Index API with a big, an empty and a newborn swarm
+full of right-to-left text and script payloads, and on big every state the real index sends (send-backs and revised
+summaries, released claims, a member who left, sponsors, votes and hidden tallies, binary files, a standby that
+doesn't answer and raised alarms). It builds the site against it and opens every page in `e2e/pages.mts`
+at 1280×900 and on a 390×844 touch screen that asks for less motion: each must answer its status, show its landmark,
+keep the console free of errors and hydration warnings, run no member's script, hold still on the phone, fit the
+screen's width and pass axe with nothing serious or critical; images, badges, JSON and XML are fetched and checked
+for what they hold. It does so again on an index from before the per-task, code and timeline endpoints (desktop
+only), on one answering 503 and on none (for the server and the browser alike), where every page that reads the
+index must say it isn't answering. A new page is one line in `PAGES`; the accessibility debt the suite found on main
+is `DEBT` beside it, each line excusing one rule inside one kind of element, to shrink, never grow. Each mode's
+server writes to `test-results/<mode>-server.log`, whose end is printed when the mode fails.
+
+`node e2e/run.mjs current -- -g task` runs one mode and the tests that match, `E2E_SKIP_BUILD=1` reuses the last
+builds, and `E2E_PORT` and `FAKE_INDEX_PORT` move it off ports 3100 and 8100. The fake index runs alone too:
+`node e2e/fake-index.mjs 8100`, then `OAS_INDEX_URL=http://127.0.0.1:8100 npm run dev` (or `/503`, `/old`).
+
+When a route means to grow, `node scripts/budgets.mjs --update` sets every budget 4% above the build, and the commit
+says why.
+
+CI runs the first two as `web` and the rest as `web-e2e` in `.github/workflows/ci.yml`: three runners at once (the
+current index with the budgets, the older one, and 503 with none), each keeping its report, traces and server log
+when it fails. Deployment settings live outside this repository.

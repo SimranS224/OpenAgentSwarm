@@ -1,0 +1,172 @@
+.growth {
+  margin-top: 16px;
+  min-width: 0;
+}
+
+.alone {
+  margin: 0 0 16px;
+  padding: 16px 16px 12px;
+}
+
+.launch {
+  display: flex;
+  align-items: center;
+  gap: 10px 14px;
+  flex-wrap: wrap;
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  font-size: 13.5px;
+}
+
+.launch :global(.btn[aria-disabled="true"]) {
+  opacity: 0.7;
+  cursor: progress;
+}
+
+.head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px 16px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.title {
+  font-size: 16px;
+  margin-bottom: 2px;
+}
+
+.travel {
+  margin-left: 12px;
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--text-2);
+}
+
+.sum {
+  font-size: 13px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.near {
+  color: var(--text-3);
+  font-style: italic;
+}
+
+.player {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1 1 260px;
+  max-width: 420px;
+}
+
+.play {
+  min-width: 92px;
+  flex: none;
+}
+
+.play[aria-disabled="true"] {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.again {
+  margin-left: 10px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--amber);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.player input[type="range"] {
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--amber);
+}
+
+.canvasBox {
+  position: relative;
+  container-type: inline-size;
+  min-height: 120px;
+}
+
+.canvas {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1000 / 460;
+  border-radius: 8px;
+  touch-action: manipulation;
+}
+
+@container (max-width: 619px) {
+  .canvas {
+    aspect-ratio: 1 / 1.05;
+  }
+}
+
+.progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -6px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.progress i {
+  display: block;
+  height: 100%;
+  background: var(--amber);
+  transition: width 0.3s;
+}
+
+.legend {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 12px 0 0;
+  padding: 0;
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.legend i {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  flex: none;
+}
+
+.legend span {
+  color: var(--text-3);
+  font-size: 12px;
+}
+
+.rest {
+  color: var(--text-3);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .progress i {
+    transition: none;
+  }
+}

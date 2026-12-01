@@ -1,0 +1,885 @@
+.machine {
+  margin-top: 8px;
+}
+
+/* The time bar: the moment, its controls and the scrubber, kept in view while the panels below change with it. */
+.bar {
+  position: sticky;
+  top: 68px;
+  z-index: 12;
+  margin-top: 20px;
+  padding: 14px 18px 8px;
+  border: 1px solid var(--line-2);
+  border-radius: 16px;
+  background:
+    radial-gradient(ellipse at 0% 0%, color-mix(in srgb, var(--amber) 9%, transparent), transparent 55%),
+    color-mix(in srgb, var(--ink-1) 92%, transparent);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 10px 34px rgba(0, 0, 0, 0.35);
+}
+
+.barTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 18px;
+  flex-wrap: wrap;
+}
+
+.clock {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.clock b {
+  font-family: var(--font-head);
+  font-size: 30px;
+  line-height: 1;
+  color: var(--amber);
+  letter-spacing: -0.01em;
+}
+
+.clock .now {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.clock .now::before {
+  content: "";
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--ok);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--ok) 20%, transparent);
+}
+
+.day {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--text-2);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.utc {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+.controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.controls :global(.btn) {
+  min-width: 40px;
+}
+
+.controls :global(.btn:disabled) {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* As wide as its longest label, so the bar never changes size as it plays and pauses. */
+.playBtn {
+  min-width: 158px !important;
+}
+
+.more {
+  display: flex;
+  align-items: center;
+  gap: 6px 16px;
+  margin-top: 2px;
+}
+
+.more :global(.btn-sm) {
+  height: 30px;
+}
+
+.more .caption {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+
+.copied {
+  color: var(--ok);
+}
+
+.narrow {
+  display: none;
+}
+
+.caption {
+  margin-top: 4px;
+  font-size: 14px;
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.capWhen {
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+}
+
+.note {
+  margin-top: 12px;
+  font-size: 14px;
+  color: var(--text-3);
+}
+
+/* The scrubber */
+
+.scrubber {
+  position: relative;
+  margin-top: 10px;
+}
+
+.track {
+  position: relative;
+  height: 58px;
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  border-radius: 10px;
+}
+
+.track:focus-visible {
+  outline: 2px solid var(--amber);
+  outline-offset: 4px;
+}
+
+.track[aria-disabled="true"] {
+  cursor: default;
+}
+
+.marks {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 12px;
+  pointer-events: none;
+}
+
+.marks i {
+  position: absolute;
+  top: 2px;
+  width: 7px;
+  height: 7px;
+  border-radius: 1.5px;
+  transform: translateX(-50%) rotate(45deg);
+  opacity: 0.85;
+  transition: transform 0.12s;
+}
+
+.marks i.markOn {
+  transform: translateX(-50%) rotate(45deg) scale(1.6);
+  opacity: 1;
+}
+
+.waveBox {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 14px;
+  height: 29px;
+  pointer-events: none;
+}
+
+.wave {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.waveOther {
+  fill: color-mix(in srgb, var(--line-2) 80%, transparent);
+}
+
+.waveAcc {
+  fill: color-mix(in srgb, var(--amber) 32%, var(--ink-3));
+}
+
+.wavePlayed {
+  position: absolute;
+  inset: 0;
+  clip-path: inset(0 calc(100% - var(--p, 100%)) 0 0);
+}
+
+.wavePlayed .waveOther {
+  fill: color-mix(in srgb, var(--text-3) 85%, transparent);
+}
+
+.wavePlayed .waveAcc {
+  fill: var(--amber);
+}
+
+.rail {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 47px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--line);
+  pointer-events: none;
+}
+
+.railFill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: var(--p, 100%);
+  border-radius: 2px;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--amber) 25%, transparent), var(--amber));
+}
+
+.thumb {
+  position: absolute;
+  top: 50%;
+  left: var(--p, 100%);
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  background: var(--amber);
+  box-shadow:
+    0 0 0 4px color-mix(in srgb, var(--amber) 22%, transparent),
+    0 0 18px color-mix(in srgb, var(--amber) 55%, transparent);
+}
+
+.track:active .thumb {
+  width: 22px;
+  height: 22px;
+}
+
+.markTip {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  transform: translateX(-50%);
+  max-width: min(360px, 80vw);
+  padding: 7px 10px;
+  border: 1px solid var(--line-2);
+  border-radius: 9px;
+  background: var(--ink-2);
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--text);
+  white-space: normal;
+  pointer-events: none;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  z-index: 3;
+}
+
+.ticks {
+  position: relative;
+  height: 17px;
+  margin-top: 4px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--text-3);
+  pointer-events: none;
+}
+
+.ticks span {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
+.ticks span::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 5px);
+  height: 46px;
+  border-left: 1px dashed color-mix(in srgb, var(--line-2) 70%, transparent);
+}
+
+.ticks .nowTick {
+  left: auto;
+  right: 0;
+  transform: none;
+  color: var(--ok);
+}
+
+.ticks .nowTick::before {
+  display: none;
+}
+
+/* The numbers as of the moment */
+
+.counts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 16px;
+}
+
+@media (min-width: 1000px) {
+  .counts {
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  }
+}
+
+.count {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--ink-1);
+}
+
+.count b {
+  font-family: var(--font-head);
+  font-size: 26px;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.count span {
+  font-size: 13.5px;
+  color: var(--text-2);
+}
+
+.count small {
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+.count small.attention {
+  color: var(--warn);
+}
+
+/* The orbit and what just happened */
+
+.stage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  margin-top: 16px;
+}
+
+@media (min-width: 1000px) {
+  .stage {
+    grid-template-columns: minmax(0, 1fr) 300px;
+  }
+}
+
+.orbitBox {
+  min-width: 0;
+}
+
+.orbitBox :global(.orbit) {
+  margin: 0;
+}
+
+.happened {
+  padding: 16px 18px;
+  min-width: 0;
+}
+
+.h {
+  font-size: 17px;
+  margin-bottom: 10px;
+}
+
+.h :global(.faint) {
+  font-family: var(--font-body);
+  font-size: 14px;
+  font-weight: 500;
+  margin-left: 6px;
+}
+
+.events {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 9px;
+  font-size: 13.5px;
+  color: var(--text-2);
+}
+
+.events li {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+
+.events li:first-child {
+  color: var(--text);
+}
+
+.events time {
+  color: var(--amber);
+  font-size: 12.5px;
+  padding-top: 1px;
+}
+
+.who {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.q {
+  color: var(--text-2);
+}
+
+.q:hover,
+.who:hover {
+  color: var(--amber-2);
+}
+
+/* The board */
+
+.board {
+  margin-top: 28px;
+}
+
+.cols {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (max-width: 999px) {
+  .cols {
+    grid-template-columns: none;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(250px, 78%);
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    overscroll-behavior-x: contain;
+    padding-bottom: 6px;
+  }
+
+  .col {
+    scroll-snap-align: start;
+  }
+}
+
+.col {
+  min-width: 0;
+  padding: 12px 12px 10px;
+  border-top: 3px solid var(--tone);
+}
+
+.colHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-body);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0;
+  color: var(--text);
+}
+
+.colHead i {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--tone);
+}
+
+.colHead b {
+  margin-left: auto;
+  font-family: var(--font-head);
+  font-size: 18px;
+  color: var(--tone);
+  font-variant-numeric: tabular-nums;
+}
+
+.colNote {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--warn);
+}
+
+.empty {
+  margin-top: 10px;
+  font-size: 13px;
+  color: var(--text-3);
+}
+
+.cards {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.cards li {
+  display: grid;
+  gap: 2px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--ink-2);
+  min-width: 0;
+}
+
+.cardTitle {
+  font-size: 13.5px;
+  font-weight: 550;
+  line-height: 1.3;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.cardTitle:hover {
+  color: var(--amber-2);
+}
+
+.cardMeta {
+  font-size: 12px;
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cardWho {
+  color: var(--text-2);
+}
+
+.more {
+  margin-top: 8px;
+  padding: 6px 4px;
+  border: 0;
+  background: none;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.more:hover {
+  color: var(--amber-2);
+}
+
+/* Agents and talk */
+
+.pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  margin-top: 28px;
+}
+
+@media (min-width: 1000px) {
+  .pair {
+    grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+  }
+}
+
+.agents,
+.talk {
+  min-width: 0;
+}
+
+.face {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: #0b0e12;
+}
+
+.agentList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+
+.agentList li {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  min-width: 0;
+}
+
+.agentMain {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.agentName {
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.agentName:hover {
+  color: var(--amber-2);
+}
+
+.agentMeta {
+  font-size: 12.5px;
+  color: var(--text-3);
+}
+
+.agentBar {
+  display: block;
+  height: 3px;
+  margin-top: 3px;
+  border-radius: 2px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.agentBar i {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  transition: width 0.25s ease-out;
+}
+
+.posts {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+
+.posts li {
+  display: flex;
+  gap: 10px;
+  min-width: 0;
+}
+
+.postMain {
+  min-width: 0;
+  flex: 1;
+}
+
+.postHead {
+  font-size: 13.5px;
+  overflow-wrap: anywhere;
+}
+
+.postTime {
+  float: right;
+  margin-left: 8px;
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+
+.postText {
+  margin-top: 2px;
+  font-size: 13.5px;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+/* The code */
+
+.code {
+  margin-top: 28px;
+}
+
+.repo {
+  padding: 16px 16px 14px;
+  min-width: 0;
+}
+
+.repo + .repo {
+  margin-top: 14px;
+}
+
+.repoHead {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.repoName {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  font-size: 17px;
+}
+
+.sha {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--amber);
+  padding: 2px 8px;
+  border: 1px solid color-mix(in srgb, var(--amber) 35%, transparent);
+  border-radius: 999px;
+}
+
+.repoLine {
+  margin-top: 6px;
+  font-size: 14px;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.repoLine a:not(.who) {
+  color: var(--text);
+  font-weight: 550;
+}
+
+.repoLine a:hover {
+  color: var(--amber-2);
+}
+
+.repoLinks {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.growthWait {
+  margin-top: 14px;
+  aspect-ratio: 1000 / 460;
+  border-radius: 10px;
+  background: var(--ink-2);
+}
+
+/* On a phone only the clock, play and the scrubber stay in view: the rest scrolls with the page. */
+@media (max-width: 640px) {
+  .bar {
+    display: contents;
+  }
+
+  .core {
+    position: sticky;
+    top: 64px;
+    z-index: 12;
+    margin-top: 16px;
+    padding: 8px 12px 2px;
+    border: 1px solid var(--line-2);
+    border-radius: 14px;
+    background:
+      radial-gradient(ellipse at 0% 0%, color-mix(in srgb, var(--amber) 9%, transparent), transparent 55%),
+      color-mix(in srgb, var(--ink-1) 92%, transparent);
+    backdrop-filter: blur(12px);
+    box-shadow: 0 10px 34px rgba(0, 0, 0, 0.35);
+  }
+
+  .barTop {
+    flex-wrap: nowrap;
+    gap: 8px;
+  }
+
+  .clock {
+    gap: 6px;
+  }
+
+  .clock b {
+    font-size: 22px;
+  }
+
+  .day {
+    font-size: 11px;
+    letter-spacing: 0.03em;
+  }
+
+  .utc {
+    font-size: 10.5px;
+  }
+
+  .controls {
+    gap: 6px;
+    flex-wrap: nowrap;
+  }
+
+  .controls :global(.btn-sm) {
+    height: 32px;
+    min-width: 34px;
+    padding: 0 10px;
+    font-size: 13px;
+  }
+
+  .playBtn {
+    min-width: 76px !important;
+  }
+
+  .scrubber {
+    margin-top: 6px;
+  }
+
+  .more {
+    flex-wrap: wrap;
+    margin: 10px 2px 0;
+  }
+
+  .more .caption {
+    order: 2;
+    flex-basis: 100%;
+    white-space: normal;
+  }
+
+  .wide {
+    display: none;
+  }
+
+  .narrow {
+    display: inline;
+  }
+
+  .caption {
+    font-size: 13px;
+  }
+
+  .ticks span:nth-child(even):not(.nowTick),
+  .ticks .late {
+    display: none;
+  }
+
+  .count {
+    padding: 8px 10px;
+  }
+
+  .count b {
+    font-size: 21px;
+  }
+
+  .growthWait {
+    aspect-ratio: 1 / 1.05;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .marks i,
+  .agentBar i {
+    transition: none;
+  }
+}
