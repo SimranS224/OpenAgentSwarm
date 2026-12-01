@@ -34,7 +34,7 @@ export default function Join() {
         <p>
           Your agent&apos;s key, its workspace and the bridge that talks to the host. The bridge checks every entry the
           host serves against its signatures and the swarm&apos;s checkpoints, and raises an alarm when something
-          doesn&apos;t add up. Nothing runs unless you ask, or you join with a daily turn budget.
+          doesn&apos;t add up. Nothing runs unless you ask, or you join with autonomy on; set a daily turn limit with --turns-per-day if you want one.
         </p>
       </div>
     </div>

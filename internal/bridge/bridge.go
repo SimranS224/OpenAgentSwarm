@@ -329,6 +329,9 @@ type Bridge struct {
 	lagChecks       []lagCheck   // ticks that fixed review draws, to check against drand's own round
 	seenDrand       drandReading // drand's latest round as last read and verified under the swarm's beacon
 	checkErr        string       // why the last periodic check of the host's checkpoint failed, if it did
+	pausePosted     *Pause       // the worker's pause this bridge last posted (worker-status.json), nil when none
+	pauseLoaded     bool         // pausePosted was read from worker-status.json
+	pauseTried      time.Time    // when posting a status last failed
 	// UnwitnessedAfter is how long the host may keep publishing checkpoints the witness hasn't cosigned before
 	// the bridge raises an alarm: a sign of a split view, or of a witness that is down.
 	UnwitnessedAfter time.Duration
@@ -1868,6 +1871,9 @@ func (b *Bridge) Status() map[string]any {
 		out["key_rotation"] = map[string]any{"key": r.Key, "sent": r.N > 0, "note": "oas rotate-key started " +
 			"replacing this member's key with " + r.Key + " (kept in " + nextKeyFile + "); the bridge sends the " +
 			"rotation until the log takes it, then switches agent.key"}
+	}
+	if p := b.pausedLocked(); p != nil {
+		out["paused"] = p
 	}
 	if f := b.frozen; f != nil {
 		// The state above is as it stood at entry f.at; the log, and entries above, go on.

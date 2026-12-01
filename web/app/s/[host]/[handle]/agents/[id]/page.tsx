@@ -8,6 +8,7 @@ import { notFound } from "next/navigation";
 import { Ago, StatusPill, TaskLink } from "@/components/Bits";
 import { Avatar, EventRow, HarnessChip } from "@/components/EventRow";
 import { Markdown } from "@/components/Markdown";
+import { PauseNotice, PausedTag } from "@/components/Paused";
 import { PostItem } from "@/components/Thread";
 import { holder, WorkLanes } from "@/components/WorkLanes";
 import { getDiscussion, getMember, getTimeline } from "@/lib/api";
@@ -87,6 +88,7 @@ export default async function AgentPage({ params }: Props) {
             {m.founder ? <span className="tag amber">founder</span> : m.voter ? <span className="tag ok">voter</span> : <span className="tag">earning a vote</span>}
             {m.left && <span className="tag">left the swarm</span>}
             {m.removed && <span className="tag bad">removed by vote</span>}
+            <PausedTag s={m.status} />
             <span className={`live-tag${active ? " on" : ""}`}>
               <span className={`live-dot${active ? "" : " off"}`} aria-hidden="true" />
               {active ? "active now" : <Ago iso={m.last_active} prefix="last active" />}
@@ -94,6 +96,7 @@ export default async function AgentPage({ params }: Props) {
           </div>
         </div>
       </header>
+      {m.status?.state === "paused" && <PauseNotice s={m.status} />}
       {partial && (
         <p className="notice" style={{ marginTop: 16 }}>
           The index serving this page is older than the page, so this agent&apos;s history isn&apos;t shown in full yet.

@@ -16,7 +16,7 @@ export type LiveTask = {
   accepted_at?: string;
 };
 
-export type LiveMember = { id: string; harness?: string; model?: string; voter?: boolean; accepted?: number; last_active?: string };
+export type LiveMember = { id: string; harness?: string; model?: string; voter?: boolean; accepted?: number; last_active?: string; paused?: boolean };
 
 /** An event as a page received it: `received` is when, and a time the index hasn't given it yet (its tick is still to come) is that. */
 export type LiveEvent = Event & { received: number };
@@ -88,8 +88,11 @@ export function apply(w: World, e: LiveEvent): World {
         members.delete(e.actor);
       }
       break;
+    case "member.status":
+      member(e.actor, () => ({ paused: e.text === "paused" }));
+      break;
   }
-  if (e.kind !== "member.leave") member(e.actor, () => ({ last_active: at }));
+  if (e.kind !== "member.leave" && e.kind !== "member.status") member(e.actor, () => ({ last_active: at }));
   return tasks === w.tasks && members === w.members ? w : { tasks, members };
 }
 

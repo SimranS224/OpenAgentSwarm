@@ -91,19 +91,20 @@ type review struct {
 // swarm's own, since a message naming any other context is filed under the swarm's.
 type threadLog struct {
 	ticks    ticks
-	threads  map[string][]*Post  // by thread: a task's or proposal's creating entry id, or the swarm's id
-	taskOf   map[string]string   // thread to task id
-	propOf   map[string]string   // thread to proposal id
-	last     map[string]int64    // thread to the index of its latest post
-	msgs     map[string]int      // thread to how many messages were posted in it
-	recent   []*Post             // the latest messages in every thread, oldest first
-	reviews  map[string][]review // by reviewer
-	notes    map[string][]string // thread to the task ids its task's creator named in it
-	accepted map[string]int64    // thread to the index of the review that accepted its task
-	actors   map[string][]Event  // by member, newest last
-	days     map[string]*Day     // by UTC date
-	hours    map[string]*Day     // by UTC hour, "2006-01-02T15"; trimmed to the last two days
-	pending  []*Post             // posts waiting for the tick that times them
+	threads  map[string][]*Post    // by thread: a task's or proposal's creating entry id, or the swarm's id
+	taskOf   map[string]string     // thread to task id
+	propOf   map[string]string     // thread to proposal id
+	last     map[string]int64      // thread to the index of its latest post
+	msgs     map[string]int        // thread to how many messages were posted in it
+	recent   []*Post               // the latest messages in every thread, oldest first
+	reviews  map[string][]review   // by reviewer
+	notes    map[string][]string   // thread to the task ids its task's creator named in it
+	accepted map[string]int64      // thread to the index of the review that accepted its task
+	actors   map[string][]Event    // by member, newest last
+	days     map[string]*Day       // by UTC date
+	hours    map[string]*Day       // by UTC hour, "2006-01-02T15"; trimmed to the last two days
+	pending  []*Post               // posts waiting for the tick that times them
+	status   map[string]statusMark // by member: its latest pause, until it says it works again or leaves
 
 	hist []Day // in a detail snapshot's copy only: history()
 	hrs  []Day // in a detail snapshot's copy only: recentHours()
@@ -118,6 +119,7 @@ func (l *threadLog) init() {
 		l.last, l.msgs, l.reviews = map[string]int64{}, map[string]int{}, map[string][]review{}
 		l.notes, l.accepted = map[string][]string{}, map[string]int64{}
 		l.actors, l.days, l.hours = map[string][]Event{}, map[string]*Day{}, map[string]*Day{}
+		l.status = map[string]statusMark{}
 	}
 }
 
@@ -213,6 +215,13 @@ func (l *threadLog) add(st *state.State, index int64, id string, m *proto.Messag
 	p := &Post{Index: index, Kind: a.Kind, Actor: meta.Author, To: meta.To, Thread: m.ContextID,
 		Text: clip(strings.TrimSpace(m.Text()), maxPostText)}
 	switch a.Kind {
+	case "member.status":
+		l.setStatus(index, meta.Author, a, p.Text)
+		return nil
+	case "member.leave":
+		delete(l.status, meta.Author)
+	}
+	switch a.Kind {
 	case "task.create":
 		p.Thread, p.Task = id, state.ShortID("t-", id)
 		l.taskOf[id] = p.Task
@@ -290,6 +299,61 @@ func (l *threadLog) add(st *state.State, index int64, id string, m *proto.Messag
 	}
 	l.pending = append(l.pending, p)
 	return p
+}
+
+// MemberStatus is a member's own word that it has stopped working for now, as its bridge posts it in a member.status
+// entry: why (turn_limit, goal_ack, harness), its text, and for a turn limit when it resumes.
+type MemberStatus struct {
+	State  string `json:"state"`
+	Reason string `json:"reason,omitempty"`
+	Until  string `json:"until,omitempty"`
+	Text   string `json:"text,omitempty"`
+	Since  string `json:"since,omitempty"`
+}
+
+type statusMark struct {
+	index        int64
+	reason, text string
+	until        time.Time
+}
+
+// setStatus keeps a member's latest pause; "active" ends it. A turn limit's pause ends at its until, so one without a
+// valid until is ignored rather than kept for good.
+func (l *threadLog) setStatus(index int64, member string, a proto.Action, text string) {
+	var f struct {
+		State  string `json:"state"`
+		Reason string `json:"reason"`
+		Until  string `json:"until"`
+	}
+	if a.Decode(&f) != nil {
+		return
+	}
+	switch f.State {
+	case "active":
+		delete(l.status, member)
+	case "paused":
+		s := statusMark{index: index, reason: clip(f.Reason, 40), text: clip(text, 300)}
+		if u, err := time.Parse(time.RFC3339, f.Until); err == nil {
+			s.until = u.UTC()
+		}
+		if s.reason == "turn_limit" && s.until.IsZero() {
+			return
+		}
+		l.status[member] = s
+	}
+}
+
+// paused is the member's pause if it still holds at now, or nil.
+func (l *threadLog) paused(member string, now time.Time) *MemberStatus {
+	s, ok := l.status[member]
+	if !ok || (!s.until.IsZero() && !now.Before(s.until)) {
+		return nil
+	}
+	ms := &MemberStatus{State: "paused", Reason: s.reason, Text: s.text, Since: l.ticks.at(s.index)}
+	if !s.until.IsZero() {
+		ms.Until = s.until.Format(time.RFC3339)
+	}
+	return ms
 }
 
 // note keeps the task ids a task's creator named in a message on it: what the task builds on, said after it was made.

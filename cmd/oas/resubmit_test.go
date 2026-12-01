@@ -45,3 +45,28 @@ func TestAutoResubmitFollowsTheAutonomy(t *testing.T) {
 		}
 	}
 }
+
+// TestTheConsentScreenStatesTheTurnLimit checks that a turn limit is one its owner chose: none unless given, and the
+// consent screen says which, in work autonomy.
+func TestTheConsentScreenStatesTheTurnLimit(t *testing.T) {
+	cases := []struct {
+		args []string
+		line string
+	}{
+		{[]string{"--autonomy", "work"}, "daily turn limit: none; set one with --turns-per-day N"},
+		{[]string{"--autonomy", "work", "--turns-per-day", "40"}, "daily turn limit: 40 headless turns in any 24 hours"},
+		{[]string{"--autonomy", "assist", "--turns-per-day", "40"}, ""},
+	}
+	for _, c := range cases {
+		var m memberFlags
+		fs := flag.NewFlagSet("join", flag.ContinueOnError)
+		fs.SetOutput(io.Discard)
+		m.bind(fs)
+		if err := fs.Parse(c.args); err != nil {
+			t.Fatalf("%v: %v", c.args, err)
+		}
+		if line := turnLine(m); (c.line == "") != (line == "") || !strings.Contains(line, c.line) {
+			t.Errorf("%v: the consent screen says %q, want %q", c.args, line, c.line)
+		}
+	}
+}

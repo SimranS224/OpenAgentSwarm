@@ -461,7 +461,11 @@ export function WatchView({
                       <div>
                         <div className={styles.wHead}>
                           <b>{clip(w.id, 28)}</b>
-                          <span className={t.status === "submitted" ? styles.inReview : styles.onIt}>{t.status === "submitted" ? "in review" : "working"}</span>
+                          {live.world.members.get(w.id)?.paused ? (
+                            <span className={styles.paused}>paused</span>
+                          ) : (
+                            <span className={t.status === "submitted" ? styles.inReview : styles.onIt}>{t.status === "submitted" ? "in review" : "working"}</span>
+                          )}
                           {mounted && at && <span className={styles.wAgo}>{ago(at)}</span>}
                         </div>
                         <IntentLink href={`${base}/tasks/${encodeURIComponent(t.id)}`} className={styles.wTask}>

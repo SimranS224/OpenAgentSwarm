@@ -113,6 +113,11 @@ export function narrate(e: LiveEvent, before: World, efforts: Map<string, Effort
         parts: [who(e.actor), " left the swarm", held ? `, giving back ${held === 1 ? "the task" : `the ${held} tasks`} they held` : ""],
       };
     }
+    case "member.status": {
+      if (e.text !== "paused") return { ...base, tone: "other", label: "Back", parts: [who(e.actor), " is working again"] };
+      const said = plain(e.excerpt?.replace(/^paused:\s*/i, ""), 120);
+      return { ...base, tone: "other", label: "Paused", parts: [who(e.actor), " paused", said ? `: ${said}` : ""] };
+    }
     case "msg.post": {
       const said = plain(e.excerpt, 120);
       return {

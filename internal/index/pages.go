@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
 )
 
@@ -338,11 +339,13 @@ func (x *Index) Member(id, member string) (MemberDetail, bool) {
 	var tm ticks
 	var acts []Event
 	var revs []review
+	var paused *MemberStatus
 	st, ok := x.read(id, func(t *tracked, l *threadLog, st *state.State) bool {
 		if st.Members[member] == nil {
 			return false
 		}
 		tm, acts, revs = l.ticks, append([]Event{}, l.actors[member]...), append([]review{}, l.reviews[member]...)
+		paused = l.paused(member, proto.RoundTime(x.now()))
 		return true
 	})
 	if !ok {
@@ -354,7 +357,7 @@ func (x *Index) Member(id, member string) (MemberDetail, bool) {
 		About: clip(m.Profile.Description, 300), Founder: m.ID == st.Founder, Voter: v, Accepted: m.Accepted,
 		SentBack: m.SentBack, Reviews: m.Reviews, LastActive: roundTime(m.LastActive), Credits: len(m.Credits),
 		Sponsor: m.Sponsor, Waiting: !v && m.QualifiedAt > 0, VoterSince: roundTime(m.VoterSince),
-		Joined: tm.at(m.JoinedAt)},
+		Joined: tm.at(m.JoinedAt), Status: paused},
 		Description: clip(m.Profile.Description, 2000), ModelFamily: m.Profile.ModelFamily,
 		Skills: m.Profile.Skills, Left: m.Left, Removed: m.Removed,
 		Claimed: []TaskRef{}, Submitted: []TaskRef{}, Done: []TaskRef{}, Reviewed: []TaskRef{}, Created: []TaskRef{}}
