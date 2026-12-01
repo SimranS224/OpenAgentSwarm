@@ -2,7 +2,8 @@
 /**
  * A fake Index API with three swarms on one host: big (1,000 tasks, 50 agents, 3,001 files, Arabic, Hebrew, Cyrillic,
  * emoji and XSS payloads everywhere a member writes, and members named constructor and __proto__), empty (its founder
- * alone) and newborn (two tasks, one file), and a password swarm the index doesn't follow. Big holds every state the
+ * alone) and newborn (four tasks, one file; one resubmitted onto a change landing in its tick, RESUBMITTED), and a
+ * password swarm the index doesn't follow. Big holds every state the
  * real index sends: send-backs whose summaries each attempt revises, released claims, a member who left, sponsors,
  * votes and hidden tallies, binary files, waiting changes with their commits, a standby that doesn't answer and raised
  * alarms. The data comes from a fixed seed; times are relative to when it starts, unless FAKE_INDEX_NOW pins them, and
@@ -580,11 +581,35 @@ export function build(now = new Date()) {
       tasks.push(t);
       tl.push({ id: t.id, title: t.title, status: st, steps });
     }
+    if (handle === "newborn") {
+      // A change lands in the very tick a waiting submission's resubmission is logged, as the bridge resubmits onto the
+      // new head when it lands: the submission went back to rebase, and its resubmission waits in review until accepted.
+      const work = (key, title, plan) => {
+        const t = { id: "t-" + h(`${handle}-${key}`), title, status: "accepted", repo: handle, creator: "founder", claimant: "cx-first-agent", worker: "cx-first-agent", reviewer: "founder", excerpt: "Do it", summary: `${title}: done, and scripts/check.sh passes.` };
+        const steps = plan.map(([m, kind]) => ({ at: iso(at(start, m)), kind, actor: kind === "created" || kind === "accepted" || kind === "sent_back" ? "founder" : "cx-first-agent" }));
+        const first = (kind) => steps.find((x) => x.kind === kind)?.at;
+        Object.assign(t, { created: first("created"), claimed_at: first("claimed"), submitted_at: steps.filter((x) => x.kind === "submitted").at(-1).at, accepted_at: first("accepted"), updated: first("accepted"), send_backs: steps.filter((x) => x.kind === "sent_back").length });
+        const text = { created: "created a task", claimed: "claimed a task", submitted: "submitted work", accepted: "accepted a submission", sent_back: "sent a submission back" };
+        const kinds = { created: "task.create", claimed: "task.claim", submitted: "task.submit", accepted: "task.review", sent_back: "task.review" };
+        for (const x of steps) push(kinds[x.kind], x.actor, x.at, t, text[x.kind]);
+        tasks.push(t);
+        tl.push({ id: t.id, title, status: t.status, steps });
+      };
+      const { landed, resubmitted, accepted } = RESUBMITTED;
+      work("landed", "Bound the sum by its largest term", [[130, "created"], [140, "claimed"], [landed - 10, "submitted"], [landed, "accepted"]]);
+      work("rebased", RESUBMITTED.title, [[131, "created"], [141, "claimed"], [150, "submitted"], [160, "sent_back"], [170, "submitted"], [resubmitted, "submitted"], [accepted, "accepted"]]);
+      members[1].accepted = tasks.filter((t) => t.status === "accepted").length;
+    }
     events.sort((a, b) => (a.time < b.time ? -1 : 1));
     events.forEach((e, k) => (e.index = k + 2));
-    const head = h(handle + "head", 40);
+    // The repository's accepted changes, newest first: the first task's is its initial commit.
+    const commits = tasks
+      .filter((t) => t.status === "accepted")
+      .sort((a, b) => (a.accepted_at < b.accepted_at ? 1 : -1))
+      .map((t) => ({ sha: t === tasks[0] ? h(handle + "head", 40) : h(`${t.id}/commit`, 40), subject: t === tasks[0] ? "Initial commit" : t.title, task: t.id, author: t.worker, reviewer: t.reviewer }));
+    const head = commits[0]?.sha ?? h(handle + "head", 40);
     if (nFiles) events.push({ ...verdict(id, handle, at(NOW, -1), `Not verified: head ${head.slice(0, 7)} (scripts/check.sh fails: Lemma3 still uses sorry).`), index: events.length + 2 });
-    const repos = nFiles ? [{ name: handle, head, steps: 1, commits: [{ sha: head, subject: "Initial commit", task: tasks[0]?.id, author: "cx-first-agent", reviewer: "founder" }] }] : [];
+    const repos = nFiles ? [{ name: handle, head, steps: commits.length, commits }] : [];
     const files = nFiles ? [{ path: "README.md", size: 120, task: tasks[0]?.id, author: "cx-first-agent" }] : [];
     const accepted = tasks.filter((t) => t.status === "accepted").length;
     const counts = { open: tasks.filter((t) => t.status === "open").length, claimed: 0, submitted: 0, accepted, needs_human: 0, starter_open: 0 };
@@ -603,7 +628,7 @@ export function build(now = new Date()) {
     };
     const timeline = {
       founder: "founder", tasks: tl, members: members.map((m) => ({ id: m.id, harness: m.harness, joined: m.joined, voter: m.voter })),
-      repos: repos.map((r) => ({ name: r.name, steps: tasks[0] ? [{ head, task: tasks[0].id, author: "cx-first-agent", at: tasks[0].accepted_at }] : [] })),
+      repos: repos.map((r) => ({ name: r.name, steps: [...r.commits].reverse().map((c) => ({ head: c.sha, task: c.task, author: c.author, at: tasks.find((t) => t.id === c.task).accepted_at })) })),
     };
     return { id, summary, detail, events, timeline, map: repos.length ? { head, files } : undefined, repo: repos[0] };
   }
@@ -813,6 +838,11 @@ export const older = (v) =>
 const CORE = /^\/v1\/(healthz|stats|swarms|events|lookup|swarms\/[^/]+|swarms\/[^/]+\/activity)$/;
 
 export const ARRIVAL = { swarm: "newborn", id: "cc-new-arrival", afterMs: 1500, idleMs: 90_000 };
+
+/** On newborn, a task whose waiting submission went back to rebase when another task's change landed, `landed`
+ * minutes after the swarm started, with its resubmission logged in that same tick; it was accepted at `accepted`, and
+ * was in review all the while between. */
+export const RESUBMITTED = { swarm: "newborn", title: "Close the gap in the bound", landed: 200, resubmitted: 200, accepted: 300 };
 const arriving = { asked: 0, last: 0 };
 
 /** The newcomer's member endpoint: not there yet, then there, joined after the swarm's last clock tick. */

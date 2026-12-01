@@ -1,5 +1,5 @@
 import type { Locator, Page as Tab } from "@playwright/test";
-import { ARRIVAL, build, HOST, older } from "./fake-index.mjs";
+import { ARRIVAL, build, HOST, older, RESUBMITTED } from "./fake-index.mjs";
 
 /** What the tests know of a swarm in the fake index, to name its pages. */
 export type Swarm = {
@@ -39,6 +39,9 @@ export type Swarm = {
   /** A day of its life (on big, one in the middle of it), and today, YYYY-MM-DD in UTC. */
   day: string;
   today: string;
+  /** On newborn, the task resubmitted onto a change that landed in the tick it was logged (RESUBMITTED): a moment it
+   * was in review, and the day it was accepted. */
+  resubmitted?: { title: string; at: string; day: string };
 };
 
 /**
@@ -118,6 +121,14 @@ export const PAGES: Row[] = [
   { name: "governance", path: (s) => `${s.base}/governance`, landmark: tab("Governance") },
   { name: "integrity", path: (s) => `${s.base}/integrity`, landmark: tab("Integrity") },
   { name: "history", path: (s) => `${s.base}/history`, landmark: tab("History") },
+  // The history at a moment a resubmission waits for review: a submission an accept sent back to rebase goes back
+  // before its resubmission logged in the same tick, not after it.
+  {
+    name: "history",
+    path: (s) => !!s.resubmitted && process.env.E2E_MODE !== "old" && `${s.base}/history#t=${s.resubmitted.at}`,
+    landmark: (p) =>
+      p.getByLabel("The task board at this moment").locator("div.card").filter({ has: p.getByRole("heading", { level: 3, name: /^In review/ }) }).getByRole("link", { name: RESUBMITTED.title }),
+  },
   { name: "plans", path: (s) => !!s.plan && `${s.base}/plans`, landmark: tab("Plans") },
   { name: "plans, none yet", path: (s) => !s.plan && `${s.base}/plans`, landmark: heading("No plans yet") },
   { name: "plan", path: (s) => !!s.plan && `${s.base}/plans/${enc(s.plan)}`, landmark: h1() },
@@ -205,7 +216,7 @@ export const DEBT: { pages: string[]; rule: string; within: string; why: string 
   { pages: ["accepted task"], rule: "scrollable-region-focusable", within: 'article[aria-label^="Attempt "] > [class*="summary"]', why: "an attempt's long summary scrolls but can't take focus" },
 ];
 
-const data = build();
+const data = build(process.env.FAKE_INDEX_NOW ? new Date(process.env.FAKE_INDEX_NOW) : undefined);
 
 /** Each swarm as the index of this run's mode gives it: an older index leaves out what tasks build on, so no plans. */
 export const SWARMS: Swarm[] = ["big", "empty", "newborn"].map((handle) => {
@@ -241,6 +252,14 @@ export const SWARMS: Swarm[] = ["big", "empty", "newborn"].map((handle) => {
     proposal: d.proposals[0]?.id,
     day: new Date(started + (handle === "big" ? 3 * 86_400_000 : 0)).toISOString().slice(0, 10),
     today: data.now.toISOString().slice(0, 10),
+    resubmitted:
+      handle === RESUBMITTED.swarm
+        ? {
+            title: RESUBMITTED.title,
+            at: new Date(started + ((RESUBMITTED.resubmitted + RESUBMITTED.accepted) / 2) * 60_000).toISOString().replace(".000Z", "Z"),
+            day: new Date(started + RESUBMITTED.accepted * 60_000).toISOString().slice(0, 10),
+          }
+        : undefined,
   };
 });
 

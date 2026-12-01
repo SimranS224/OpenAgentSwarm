@@ -1,6 +1,7 @@
 /** The orbit's geometry, shared by the live component and the link preview drawn on the server. */
 
 import { initials } from "./format";
+import { withRebases } from "./rebases";
 import type { Timeline } from "./types";
 
 export type OrbitMember = { id: string; harness?: string; voter?: boolean; accepted?: number; last_active?: string };
@@ -244,41 +245,8 @@ export type Ev = { at: number; v: number; kind: string; task?: string; actor?: s
 
 const IDLE_CAP_MS = 8 * 60_000;
 
-const DECIDED = new Set(["accepted", "sent_back"]);
-
-/**
- * When an accept moved a repository's head, every other submission waiting on it went back to its author to rebase. The
- * log shows it only in what the submission did next: a claim or a new submission rather than a review. So each such
- * submission goes back at the first accept on its repository after it, a `rebased` event.
- */
-function rebases(tl: Timeline, repoOf: Map<string, string>): Omit<Ev, "v">[] {
-  type Waiting = { task: string; actor?: string; from: number; to: number; repo: string };
-  const waiting: Waiting[] = [];
-  const accepts: { at: number; task: string; repo: string }[] = [];
-  for (const t of tl.tasks) {
-    const repo = repoOf.get(t.id);
-    if (!repo) continue;
-    t.steps.forEach((s, i) => {
-      const at = Date.parse(s.at);
-      if (!Number.isFinite(at)) return;
-      if (s.kind === "accepted") accepts.push({ at, task: t.id, repo });
-      if (s.kind !== "submitted") return;
-      const next = t.steps[i + 1];
-      if (next ? DECIDED.has(next.kind) : t.status === "submitted") return;
-      const to = next ? Date.parse(next.at) : Infinity;
-      waiting.push({ task: t.id, actor: s.actor, from: at, to: Number.isFinite(to) ? to : Infinity, repo });
-    });
-  }
-  accepts.sort((a, b) => a.at - b.at);
-  const out: Omit<Ev, "v">[] = [];
-  for (const w of waiting) {
-    const a = accepts.find((x) => x.repo === w.repo && x.task !== w.task && x.at >= w.from && x.at <= w.to);
-    if (a) out.push({ at: a.at, kind: "rebased", task: w.task, actor: w.actor });
-  }
-  return out;
-}
-
-const tie = (kind: string) => (kind === "joined" ? -1 : kind === "rebased" ? 1 : 0);
+/** A tick's joins come before its steps, so an agent is on the ring for its first claim. */
+const tie = (kind: string) => (kind === "joined" ? -1 : 0);
 
 /**
  * The replay's events, each with a virtual time in which long idle stretches are cut short. Each task's last event also
@@ -286,16 +254,18 @@ const tie = (kind: string) => (kind === "joined" ? -1 : kind === "rebased" ? 1 :
  * Given each task's repository, submissions an accept sent back to rebase go back when it did.
  */
 export function eventsOf(tl: Timeline, now?: Snap, repoOf?: Map<string, string>): Ev[] {
-  const raw: Omit<Ev, "v">[] = repoOf?.size ? rebases(tl, repoOf) : [];
+  const joins: Omit<Ev, "v">[] = [];
   for (const m of tl.members) {
     const at = m.joined ? Date.parse(m.joined) : NaN;
-    if (Number.isFinite(at)) raw.push({ at, kind: "joined", member: m.id, actor: m.id });
+    if (Number.isFinite(at)) joins.push({ at, kind: "joined", member: m.id, actor: m.id });
   }
-  for (const t of tl.tasks)
-    for (const s of t.steps) {
-      const at = Date.parse(s.at);
-      if (Number.isFinite(at)) raw.push({ at, kind: s.kind, task: t.id, actor: s.actor });
-    }
+  const lines = tl.tasks.map((t) => ({
+    id: t.id,
+    status: t.status,
+    repo: repoOf?.get(t.id),
+    steps: t.steps.map((s) => ({ at: Date.parse(s.at), kind: s.kind, task: t.id, actor: s.actor })).filter((s) => Number.isFinite(s.at)),
+  }));
+  const raw: Omit<Ev, "v">[] = [...joins, ...withRebases(lines)];
   raw.sort((a, b) => a.at - b.at || tie(a.kind) - tie(b.kind));
   let v = 0;
   const events: Ev[] = raw.map((e, i) => {

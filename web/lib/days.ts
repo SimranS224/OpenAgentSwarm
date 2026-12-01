@@ -9,6 +9,7 @@ import { clip, duration, harness, plural } from "./format";
 import { milestones, ordinal } from "./milestones";
 import type { Part } from "./narrate";
 import { findPlans } from "./planmap";
+import { withRebases } from "./rebases";
 import type { Day, Member, Proposal, Task, Timeline } from "./types";
 
 export const DAY_MS = 86_400_000;
@@ -404,12 +405,11 @@ export type Stuck = { review: Waiting[]; held: Waiting[]; human: number };
 
 /**
  * What a past day left waiting at its end, replayed from the steps: submissions in review longest, and claims held
- * longest. An accepted change moves its repository's head and sends every other submission on it back to its
- * submitter to rebase, as the swarm's state does, with no step in the log; the task's next step of its own says
- * whether it went back, a submission reviewed next having stayed.
+ * longest. A submission an accepted change sent back to rebase goes back when the change landed, as the time machine
+ * replays it, so the day's end and that moment of the time machine agree.
  */
 export function stuckAt(days: Days, end: number, leaseSeconds: number): Stuck {
-  type S = { s: string; who?: string; since: number; renewed: number; backs: number; rebase?: boolean; stale?: boolean };
+  type S = { s: string; who?: string; since: number; renewed: number; backs: number; rebase?: boolean };
   const own = new Map<string, Step[]>();
   for (const x of days.steps) {
     const l = own.get(x.task);
@@ -418,17 +418,18 @@ export function stuckAt(days: Days, end: number, leaseSeconds: number): Stuck {
   }
   const next = new Map<Step, Step | undefined>();
   for (const l of own.values()) l.forEach((x, i) => next.set(x, l[i + 1]));
-  const decided = (x?: Step) => x?.kind === "accepted" || x?.kind === "sent_back";
+  const lines = [...own].map(([id, steps]) => ({ id, status: days.taskOf.get(id)?.status, repo: days.taskOf.get(id)?.repo, steps }));
 
   const st = new Map<string, S>();
   const last = new Map<string, Step>();
-  const headMoved = new Map<string, number>();
-  const rebase = (id: string, v: S, at: number) => st.set(id, { s: "claimed", who: v.who, since: at, renewed: at, backs: v.backs, rebase: true });
-  for (const x of days.steps) {
+  for (const x of withRebases(lines)) {
     if (x.at >= end) break;
-    last.set(x.task, x);
     const cur = st.get(x.task);
-    const repo = days.taskOf.get(x.task)?.repo;
+    if ("from" in x) {
+      if (cur?.s === "submitted") st.set(x.task, { s: "claimed", who: cur.who, since: x.at, renewed: x.at, backs: cur.backs, rebase: true });
+      continue;
+    }
+    last.set(x.task, x);
     switch (x.kind) {
       case "created":
       case "reopened":
@@ -439,20 +440,11 @@ export function stuckAt(days: Days, end: number, leaseSeconds: number): Stuck {
         if (cur?.s === "claimed" && cur.who === x.actor) cur.renewed = x.at;
         else st.set(x.task, { s: "claimed", who: x.actor, since: x.at, renewed: x.at, backs: cur?.backs ?? 0 });
         break;
-      case "submitted": {
-        const n = next.get(x);
-        const v: S = { s: "submitted", who: x.actor, since: x.at, renewed: x.at, backs: cur?.backs ?? 0, stale: n ? !decided(n) : days.taskOf.get(x.task)?.status !== "submitted" };
-        // An accept logged in the same tick may have come after it.
-        if (v.stale && repo && headMoved.get(repo) === x.at) rebase(x.task, v, x.at);
-        else st.set(x.task, v);
+      case "submitted":
+        st.set(x.task, { s: "submitted", who: x.actor, since: x.at, renewed: x.at, backs: cur?.backs ?? 0 });
         break;
-      }
       case "accepted":
         st.set(x.task, { s: "accepted", who: cur?.who, since: x.at, renewed: x.at, backs: cur?.backs ?? 0 });
-        if (repo) {
-          headMoved.set(repo, x.at);
-          for (const [id, v] of st) if (id !== x.task && v.s === "submitted" && v.stale && days.taskOf.get(id)?.repo === repo) rebase(id, v, x.at);
-        }
         break;
       case "sent_back": {
         const backs = (cur?.backs ?? 0) + 1;
