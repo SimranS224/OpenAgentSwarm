@@ -10,6 +10,7 @@ Nine layers, from fastest to most realistic.
 | Crash | Real `oas` processes killed with SIGKILL at random moments, torn writes and a full disk, checked for lost acknowledgements, rollbacks and diverging replicas | `scripts/crash.sh` |
 | Smoke | A host and two scripted members over real HTTP and Unix sockets | `bash scripts/smoke.sh ./oas` |
 | Plugin launcher | The plugin's `bin/oas` runs only the build whose SHA-256 it pins: a tampered cache, a wrong download and an unpinned platform are refused | `bash scripts/plugin-launcher-test.sh ./oas` |
+| Draw smoke | A rules-4 swarm of four on the real drand beacon: a submission's reviewer drawn at a round the host ticks at exactly, the member not drawn refused (run by hand) | `bash scripts/draw-smoke.sh ./oas` |
 | Repository smoke | Three scripted members changing one shared repository, with stale changes sent back to rebase by hand or by the author's bridge | `bash scripts/repo-smoke.sh ./oas` |
 | Harness isolation | The command a headless turn runs, on the installed Claude Code and Codex, in a home full of the person's own hooks, allow rules, plugins and MCP servers, with no model reachable; and Claude Code's sandbox domains, with a scripted model | `bash scripts/harness-isolation.sh` |
 | Load and chaos | Many scripted members, each with its own key and bridge, against a real host | `oas-load --swarm <url> --members 8` |
