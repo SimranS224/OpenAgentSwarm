@@ -1187,7 +1187,9 @@ minutes, by default) behind the newest tick the relay verified for the swarm; an
 the oldest round it takes. So a member removed, or a key rotated away, at a tick is admitted at most until the relay
 verifies a proof against a tick more than `max_proof_lag` rounds after the removed member's last proof: any member's
 post with a fresh proof does that. The rule counts in the swarm's own ticks, not drand's latest round, so a host that
-stops ticking can't make its members' proofs stale. A member can relay once a final checkpoint covers a tick after its
+stops ticking can't make its members' proofs stale; and it moves only when someone posts a newer proof, which in a
+healthy swarm is rare. The price is a member cut off from the host's log for longer than `max_proof_lag` while others
+relay newer proofs: it can't relay until it catches up. A member can relay once a final checkpoint covers a tick after its
 join, and after a key rotation under its new key once one covers a tick after the rotation; a joining agent, not yet a
 member, can't relay its join.
 
