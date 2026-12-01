@@ -285,7 +285,8 @@
   },
   {
    "name": "invalid UTF-8",
-   "note": "host.example/s/oas1examplexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/0�\n5\nF9Y5t11CXzNFYPQXGb7YdPfN4SJTrfNQSsh0dCthCn8=\n\n— host.example Jo9EEJQExZ2VVHG5elQtv3qhChGTVWH/dDtnWxBtEs9YFQrJqBZp8QC8a3LGWODuUO0DFPHWmeZCx/sq1JBoCw+/IQM=\n",
+   "note": "",
+   "note_base64": "aG9zdC5leGFtcGxlL3Mvb2FzMWV4YW1wbGV4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHgvMP8KNQpGOVk1dDExQ1h6TkZZUFFYR2I3WWRQZk40U0pUcmZOUVNzaDBkQ3RoQ244PQoK4oCUIGhvc3QuZXhhbXBsZSBKbzlFRUpRRXhaMlZWSEc1ZWxRdHYzcWhDaEdUVldIL2REdG5XeEJ0RXM5WUZRckpxQlpwOFFDOGEzTEdXT0R1VU8wREZQSFdtZVpDeC9zcTFKQm9DdysvSVFNPQo=",
    "host_vkey": "host.example+268f4410+AU6KHpbglezmBkfL8UxX5HTljF/sUrnFYEYCMO2XUt6D",
    "witness_vkeys": [],
    "valid": false,

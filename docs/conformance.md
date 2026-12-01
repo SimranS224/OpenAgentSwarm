@@ -108,7 +108,8 @@ size, the root, a hash dropped or added, an index past the size.
 
 ### `checkpoint` (`log/checkpoints.json`)
 
-`note`, a signed note; `host_vkey`, the host's plain Ed25519 verifier key; `witness_vkeys`, keys of either type
+`note`, a signed note (or, for a note that isn't UTF-8, which a JSON string can't hold, `note` empty and
+`note_base64` its bytes); `host_vkey`, the host's plain Ed25519 verifier key; `witness_vkeys`, keys of either type
 (below); and `valid`. A valid checkpoint carries its `origin`, `size`, `root` (base64) and `signers`, the names of
 the signatures that verified, in order. A checkpoint is valid when the note opens against the host's and the
 witnesses' keys and the host's key signed it, and its text is a C2SP checkpoint: origin, a size in decimal with no
