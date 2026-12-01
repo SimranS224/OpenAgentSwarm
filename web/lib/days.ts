@@ -318,7 +318,7 @@ function newsOf(f: DayFacts, ctx: Ctx): Headline[] {
     if (m.kind !== "first") continue;
     const j = joined.get(m.worker);
     const at = Date.parse(m.at);
-    if (j) add("newcomer", 75, [who(m.worker), ` joins and has its first work accepted within ${duration(Math.max(60, Math.round((at - j.at) / 1000)))}: `, task(m.task, m.title)]);
+    if (j) add("newcomer", 75, [who(m.worker), ` joins and has its first work accepted within ${duration(Math.max(60, (at - j.at) / 1000), Math.ceil)}: `, task(m.task, m.title)]);
     else add("first", 62, [who(m.worker), "'s first accepted work: ", task(m.task, m.title)]);
   }
   const hardest = [...f.accepts].sort((a, b) => b.backs - a.backs || a.at - b.at)[0];
