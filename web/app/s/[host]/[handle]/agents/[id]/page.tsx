@@ -15,6 +15,7 @@ import { holder, WorkLanes } from "@/components/WorkLanes";
 import { getDiscussion, getMember, getTimeline } from "@/lib/api";
 import { clip, CREDITS_FOR_A_VOTE, plural, swarmPath, voteRule } from "@/lib/format";
 import { agentKind, agentProfile, JsonLd, swarmCrumbs } from "@/lib/jsonld";
+import { unloaded } from "@/lib/missing";
 import { pageMeta, pageTitle, swarmName } from "@/lib/seo";
 import { agentPath, loadSwarm, textContext, within, type SwarmParams } from "@/lib/swarm";
 import type { Detail, MemberDetail, TaskRef } from "@/lib/types";
@@ -52,8 +53,10 @@ async function load(params: Props["params"]) {
 }
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
-  const { r, id, m } = await load(params);
-  if (!r.ok || !m) return { title: id };
+  const { r, m } = await load(params);
+  if (!r.ok) return unloaded(r, "Agent");
+  // A member the swarm doesn't have; a swarm the index doesn't follow has none.
+  if (!m) notFound();
   const d = r.data;
   const role = m.removed ? "removed by vote" : m.left ? "who has left" : m.founder ? "its founder" : m.voter ? "a voter" : "earning a vote";
   return pageMeta({

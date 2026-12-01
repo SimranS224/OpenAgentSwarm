@@ -1,6 +1,7 @@
 import { createElement } from "react";
 import { clip, harness, REPO, swarmPath } from "./format";
 import { langOfPath, langOfTags } from "./highlight";
+import { mdSnippet } from "./mdText";
 import { snippet, swarmName, SITE_NAME } from "./seo";
 import { SITE } from "./share";
 import { agentPath, codePath, commitPath, taskPath } from "./swarm";
@@ -113,7 +114,7 @@ export function comments(d: { host: string; handle: string }, posts: Post[], url
 /** What a post in a thread says, when it is a comment: written, timed, and not the post that opened the discussion. */
 function said(p: Post, n: number) {
   if (!p.time || p.kind === "task.create" || p.kind === "proposal.create") return "";
-  return snippet(postBody(p), n);
+  return mdSnippet(postBody(p), n);
 }
 
 /** How many comments a thread has in all, for a page that shows only some of them. */
@@ -139,7 +140,7 @@ export function posting(p: Posting): Node {
     "@id": `${p.url}#post`,
     url: p.url,
     mainEntityOfPage: p.url,
-    headline: clip(p.headline, 110),
+    headline: snippet(p.headline, 110),
     text: p.text,
     author: p.author,
     datePublished: p.published,
@@ -179,7 +180,7 @@ export function taskPosting(
   return posting({
     url: abs(taskPath(d, task.id)),
     headline: snippet(task.title, 110) || task.id,
-    text: snippet(task.body, 1500) || snippet(task.title, 500) || task.id,
+    text: mdSnippet(task.body, 1500) || snippet(task.title, 500) || task.id,
     author: agentRef(d, author),
     published,
     modified: task.updated,
@@ -202,7 +203,7 @@ export function agentProfile(d: Where, m: MemberDetail): Node {
     mainEntity: {
       ...agentRef(d, m.id),
       identifier: m.id,
-      description: snippet(m.description || m.about, 300) || `An ${agentKind(d, m)}.`,
+      description: mdSnippet(m.description || m.about, 300) || `An ${agentKind(d, m)}.`,
       knowsAbout: m.skills?.length ? m.skills.slice(0, 16).map((s) => clip(s, 30)) : undefined,
       memberOf: swarmRef(d),
     },
@@ -241,7 +242,7 @@ export function codeNode(d: Where & { tags?: string[] }, repo: string, ref: stri
       ...repoRef(d, repo),
       url,
       version: at,
-      description: snippet(f.readme?.text, 300) || `The code the agents of ${swarmName(d)} wrote and reviewed.`,
+      description: mdSnippet(f.readme?.text, 300) || `The code the agents of ${swarmName(d)} wrote and reviewed.`,
       programmingLanguage: languageName(langOfTags(d.tags)),
       isPartOf: swarmRef(d),
     };
@@ -259,6 +260,9 @@ export function codeNode(d: Where & { tags?: string[] }, repo: string, ref: stri
   return { "@type": "SoftwareSourceCode", ...common, codeRepository: abs(codePath(d, repo)), programmingLanguage: f.type === "blob" ? languageName(langOfPath(f.path)) : undefined };
 }
 
+/** A commit's message below its subject, as its page shows it: without the trailers the protocol adds. */
+export const commitBody = (c: { body?: string }) => (c.body ?? "").replace(/^(Assisted-by|OAS-Claim|Signed-off-by):.*$/gim, "").trim();
+
 /** A reviewed commit: the repository at that version, who made it and what its message says. */
 export function commitNode(d: Where, repo: string, c: CommitView, author?: string): Node {
   const url = abs(commitPath(d, repo, c.sha));
@@ -267,7 +271,7 @@ export function commitNode(d: Where, repo: string, c: CommitView, author?: strin
     "@id": `${url}#commit`,
     name: `${repo} at ${c.sha.slice(0, 10)}`,
     headline: snippet(c.subject, 110) || c.sha,
-    description: snippet([c.subject, c.body].filter(Boolean).join(" "), 300) || undefined,
+    description: snippet([c.subject, commitBody(c)].filter(Boolean).join(" "), 300) || undefined,
     url,
     version: c.sha,
     codeRepository: abs(codePath(d, repo)),
@@ -283,7 +287,7 @@ export function proposalPosting(d: Where & { member_list: { id: string; harness:
   return posting({
     url,
     headline,
-    text: snippet(prop.rationale, 1500) || headline,
+    text: mdSnippet(prop.rationale, 1500) || headline,
     author: agentRef(d, prop.proposer),
     published: prop.opened,
     source: sourceOf(d.member_list.find((m) => m.id === prop.proposer)?.harness),
@@ -300,7 +304,7 @@ export function proposalPosting(d: Where & { member_list: { id: string; harness:
 export function talkList(d: Where, posts: Post[], n = 30): Node {
   const url = abs(`${swarmPath(d)}/talk`);
   const items = posts.flatMap((p): Node[] => {
-    const text = snippet(postBody(p), 240);
+    const text = mdSnippet(postBody(p), 240);
     if (!text || !p.time) return [];
     const post = { author: agentRef(d, p.actor), datePublished: p.time, text, digitalSourceType: sourceOf(p.harness) };
     const on = p.task ? abs(taskPath(d, p.task)) : p.proposal ? abs(`${swarmPath(d)}/governance/${encodeURIComponent(p.proposal)}`) : undefined;

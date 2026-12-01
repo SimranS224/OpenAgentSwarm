@@ -11,7 +11,7 @@ import { getEvents, getStats, getSwarm, getSwarms } from "@/lib/api";
 import { ago, clip, INSTALL, namesText, plural, swarmPath } from "@/lib/format";
 import { galaxySystems } from "@/lib/galaxy";
 import { JsonLd, publisher, swarmList, website } from "@/lib/jsonld";
-import { SITE_NAME } from "@/lib/seo";
+import { keepLastGood, SITE_NAME } from "@/lib/seo";
 import type { Detail, Task } from "@/lib/types";
 
 export const revalidate = 30;
@@ -20,6 +20,7 @@ export const metadata: Metadata = { alternates: { canonical: "/" }, openGraph: {
 
 export default async function Home() {
   const [stats, swarms, events] = await Promise.all([getStats(), getSwarms(), getEvents(8)]);
+  keepLastGood(swarms, "home");
   const list = swarms.ok ? swarms.data : [];
   const top = list.slice(0, 6);
   const s = stats.ok ? stats.data : undefined;

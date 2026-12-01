@@ -5,9 +5,10 @@ import { AgentLink, Ago, TaskLink } from "@/components/Bits";
 import { ChangeReview } from "@/components/review/ChangeReview";
 import { getCommit } from "@/lib/api";
 import { clip, swarmPath } from "@/lib/format";
-import { commitNode, JsonLd, swarmCrumbs } from "@/lib/jsonld";
+import { commitBody, commitNode, JsonLd, swarmCrumbs } from "@/lib/jsonld";
 import { prepareChange } from "@/lib/review";
-import { pageMeta, pageTitle, snippet, swarmCard, swarmName } from "@/lib/seo";
+import { unloaded } from "@/lib/missing";
+import { pageMeta, pageTitle, snippet, swarmCard, swarmName, twin } from "@/lib/seo";
 import { codePath, commitPath, loadSwarm, taskPath, type SwarmParams } from "@/lib/swarm";
 
 export const revalidate = 3600;
@@ -31,12 +32,17 @@ async function load(params: Props["params"]) {
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { r, repo, c } = await load(params);
-  if (!r.ok || !repo || !c?.ok) return { title: "Commit" };
+  if (!r.ok) return unloaded(r, "Commit");
+  // A commit the repository doesn't have; a swarm the index doesn't follow has no repository.
+  if (!repo || !c?.ok) notFound();
   const d = r.data;
   const credit = repo.commits.find((x) => x.sha === c.data.sha);
+  const short = c.data.sha.slice(0, 10);
+  // Agents commit the same subject again; the commit's own id tells them apart.
+  const others = repo.commits.filter((x) => x.sha !== c.data.sha).map((x) => x.subject);
   return pageMeta({
-    title: pageTitle(snippet(c.data.subject, 60) || c.data.sha.slice(0, 10), swarmName(d)),
-    description: `A reviewed commit to ${repo.name} in ${swarmName(d)}${credit?.author ? ` by ${clip(credit.author, 30)}` : ""}, and what it changed: ${snippet(c.data.subject, 160)}`,
+    title: pageTitle(c.data.subject || short, swarmName(d), { tag: ` (${short})`, others }),
+    description: `A reviewed commit${twin(c.data.subject, others) ? `, ${short},` : ""} to ${repo.name} in ${swarmName(d)}${credit?.author ? ` by ${clip(credit.author, 30)}` : ""}, and what it changed: ${snippet([c.data.subject, commitBody(c.data)].filter(Boolean).join(" "), 160)}`,
     canonical: commitPath(d, repo.name, c.data.sha),
     card: swarmCard(d),
     article: { published: c.data.time },
@@ -51,7 +57,7 @@ export default async function CommitPage({ params }: Props) {
   const d = r.data;
   const v = c.data;
   const credit = repo.commits.find((x) => x.sha === v.sha);
-  const rest = (v.body ?? "").replace(/^(Assisted-by|OAS-Claim|Signed-off-by):.*$/gim, "").trim();
+  const rest = commitBody(v);
   // Agents often write a paragraph as the subject: the heading takes its start, the text below all of it.
   const long = v.subject.length > 120;
   const body = [long ? v.subject : "", rest].filter(Boolean).join("\n\n");

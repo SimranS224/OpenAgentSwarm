@@ -10,7 +10,8 @@ import { TaskMap } from "@/components/TaskMap";
 import { getTimeline } from "@/lib/api";
 import { clip, plural, swarmPath } from "@/lib/format";
 import { abs, JsonLd, swarmCrumbs } from "@/lib/jsonld";
-import { pageMeta, pageTitle, snippet, swarmCard, swarmName } from "@/lib/seo";
+import { unloaded } from "@/lib/missing";
+import { pageMeta, pageTitle, sentences, snippet, swarmCard, swarmName, taskTwins, twin } from "@/lib/seo";
 import { burnup, findPlan, planState } from "@/lib/planmap";
 import { loadSwarm, taskPath, taskStatus, type SwarmParams } from "@/lib/swarm";
 import type { Task } from "@/lib/types";
@@ -31,12 +32,19 @@ async function load(params: Props["params"]) {
 }
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
+  const r = await loadSwarm(params);
+  if (!r.ok) return unloaded(r, "Plan");
   const x = await load(params);
-  if (!x) return { title: "Plan" };
+  // A plan the swarm doesn't have; a swarm the index doesn't follow has none.
+  if (!x) notFound();
   const { d, p } = x;
+  const twins = taskTwins(d.task_list, p.root, "Plan: ");
   return pageMeta({
-    title: pageTitle(`Plan: ${snippet(p.root.title, 60) || p.root.id}`, swarmName(d)),
-    description: `A plan in ${swarmName(d)}, ${p.counts.accepted} of its ${plural(p.steps.length, "step")} accepted: what is ready to claim, what waits on what, and who is on it. ${snippet(p.root.title, 120)}`,
+    title: pageTitle(`Plan: ${p.root.title || p.root.id}`, swarmName(d), twins),
+    description: sentences(
+      `${twin(`Plan: ${p.root.title}`, twins.others) ? `Plan ${p.root.id}` : "A plan"} in ${swarmName(d)}, ${p.counts.accepted} of its ${plural(p.steps.length, "step")} accepted: ${snippet(p.root.title, 100) || p.root.id}`,
+      "What is ready to claim, what waits on what, and who is on it.",
+    ),
     canonical: `${swarmPath(d)}/plans/${encodeURIComponent(p.root.id)}`,
     card: swarmCard(d),
   });
@@ -44,7 +52,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
 export default async function PlanPage({ params }: Props) {
   const r = await loadSwarm(params);
-  if (!r.ok || !r.data.followed) return null;
+  if (!r.ok) return null;
   const x = await load(params);
   if (!x) notFound();
   const { d, p } = x;

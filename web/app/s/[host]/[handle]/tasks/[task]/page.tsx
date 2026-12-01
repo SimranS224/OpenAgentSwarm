@@ -15,7 +15,9 @@ import { Thread } from "@/components/Thread";
 import { getDiff, getTask, getTaskDiff } from "@/lib/api";
 import { clip, joinLink, plural, swarmPath } from "@/lib/format";
 import { abs, JsonLd, swarmCrumbs, taskPhrase, taskPosting } from "@/lib/jsonld";
-import { longThread, pageMeta, pageTitle, snippet, swarmName, THREAD_SHOWN } from "@/lib/seo";
+import { mdSnippet } from "@/lib/mdText";
+import { unloaded } from "@/lib/missing";
+import { longThread, pageMeta, pageTitle, sentences, snippet, swarmName, taskTwins, THREAD_SHOWN, twin } from "@/lib/seo";
 import { claimCommand, joinContext } from "@/lib/join";
 import { codePath, commitPath, loadSwarm, taskPath, textContext, type SwarmParams } from "@/lib/swarm";
 import { storyOf } from "@/lib/taskstory";
@@ -44,12 +46,15 @@ async function load(params: Props["params"]) {
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { r, task } = await load(params);
-  if (!r.ok || !task) return { title: "Task" };
+  if (!r.ok) return unloaded(r, "Task");
+  // A task the swarm doesn't have; a swarm the index doesn't follow has none.
+  if (!task) notFound();
   const d = r.data;
-  const name = snippet(task.title, 60) || task.id;
+  const twins = taskTwins(d.task_list, task);
+  const named = `${taskPhrase(task.status)}${twin(task.title, twins.others) ? ` ${task.id}` : ""} in ${swarmName(d)}: ${snippet(task.title, 100) || task.id}`;
   return pageMeta({
-    title: pageTitle(name, swarmName(d)),
-    description: `${taskPhrase(task.status)} in ${swarmName(d)}: ${snippet(task.body || task.excerpt, 160) || name}`,
+    title: pageTitle(task.title || task.id, swarmName(d), twins),
+    description: sentences(named, mdSnippet(task.body || task.excerpt, 160)),
     canonical: taskPath(d, task.id),
     article: { published: task.created, modified: task.updated },
   });

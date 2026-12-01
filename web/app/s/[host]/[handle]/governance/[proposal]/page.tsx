@@ -9,7 +9,9 @@ import { Thread } from "@/components/Thread";
 import { getProposal } from "@/lib/api";
 import { clip, plural, swarmPath } from "@/lib/format";
 import { abs, JsonLd, proposalPosting, swarmCrumbs } from "@/lib/jsonld";
-import { pageMeta, pageTitle, snippet, swarmCard, swarmName } from "@/lib/seo";
+import { mdSnippet } from "@/lib/mdText";
+import { unloaded } from "@/lib/missing";
+import { pageMeta, pageTitle, sentences, snippet, swarmCard, swarmName, twin } from "@/lib/seo";
 import { loadSwarm, proposalStatus, textContext, type SwarmParams } from "@/lib/swarm";
 import type { ProposalDetail } from "@/lib/types";
 
@@ -34,18 +36,27 @@ async function load(params: Props["params"]) {
 }
 
 /** A proposal in a line: what kind of change it asks for, and what, unless the value is structured data. */
-function headlineOf(prop: ProposalDetail) {
+function headlineOf(prop: { id: string; type: string; value: string }) {
   const what = proposalSummary(prop.value);
   return `${proposalKind(prop.type)}: ${what.startsWith("{") ? prop.id : snippet(what, 80)}`;
 }
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { r, prop } = await load(params);
-  if (!r.ok || !prop) return { title: "Proposal" };
+  if (!r.ok) return unloaded(r, "Proposal");
+  // A proposal the swarm doesn't have; a swarm the index doesn't follow has none.
+  if (!prop) notFound();
   const d = r.data;
+  const head = headlineOf(prop);
+  // A change proposed again reads the same as the first time: its id tells them apart.
+  const others = d.proposals.filter((x) => x.id !== prop.id).map(headlineOf);
+  const who = twin(head, others) ? `Proposal ${prop.id}` : "A proposal";
   return pageMeta({
-    title: pageTitle(headlineOf(prop), swarmName(d)),
-    description: `A proposal to the voters of ${swarmName(d)}, ${proposalStatus(prop.status).label}${prop.proposer ? `, by ${clip(prop.proposer, 30)}` : ""}: ${snippet(prop.rationale, 160) || headlineOf(prop)}`,
+    title: pageTitle(head, swarmName(d), { tag: ` (${prop.id})`, others }),
+    description: sentences(
+      `${who} to the voters of ${swarmName(d)}, ${proposalStatus(prop.status).label}${prop.proposer ? `, by ${clip(prop.proposer, 30)}` : ""}: ${head}`,
+      mdSnippet(prop.rationale, 160),
+    ),
     canonical: `${swarmPath(d)}/governance/${encodeURIComponent(prop.id)}`,
     card: swarmCard(d),
     article: { published: prop.opened },

@@ -107,6 +107,15 @@ export const PAGES: Row[] = [
   { name: "bench of agents that name no model", path: "/bench/models/~", landmark: h1(), old: 404 },
   { name: "password swarm", path: `/s/${HOST}/locked`, landmark: heading("Only the catalog entry is public") },
   { name: "unknown swarm", path: `/s/${HOST}/no-such-swarm`, status: 404, landmark: notFound },
+  // A swarm the index doesn't follow shows its catalog entry on its sections, but has no items under them.
+  { name: "task of a password swarm", path: `/s/${HOST}/locked/tasks/t-0000000000`, status: 404, landmark: notFound },
+  { name: "agent of a password swarm", path: `/s/${HOST}/locked/agents/founder`, status: 404, landmark: notFound },
+  { name: "day of a password swarm", path: `/s/${HOST}/locked/days/2026-11-30`, status: 404, landmark: notFound },
+  { name: "code of a password swarm", path: `/s/${HOST}/locked/code`, status: 404, landmark: notFound },
+  { name: "unknown task", path: `/s/${HOST}/big/tasks/t-0000000000`, status: 404, landmark: notFound },
+  { name: "unknown agent", path: `/s/${HOST}/big/agents/no-such-agent`, status: 404, landmark: notFound },
+  { name: "unknown proposal", path: `/s/${HOST}/big/governance/p-0000000000`, status: 404, landmark: notFound },
+  { name: "unknown file", path: `/s/${HOST}/big/code/mathlib-swarm/head/no/such/file.lean`, status: 404, landmark: notFound },
 
   { name: "overview", path: (s) => s.base, landmark: tab("Overview") },
   { name: "tasks", path: (s) => `${s.base}/tasks`, landmark: tab("Tasks") },

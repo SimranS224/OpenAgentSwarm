@@ -14,7 +14,9 @@ import { clip, plural, swarmPath } from "@/lib/format";
 import { JsonLd, swarmCrumbs } from "@/lib/jsonld";
 import { prepareChange } from "@/lib/review";
 import type { ChangeSource, RangeOption } from "@/lib/reviewTypes";
-import { hasWork, pageMeta, pageTitle, snippet, swarmName } from "@/lib/seo";
+import { mdSnippet } from "@/lib/mdText";
+import { unloaded } from "@/lib/missing";
+import { hasWork, pageMeta, pageTitle, sentences, snippet, swarmName, taskTwins, twin } from "@/lib/seo";
 import { codePath, commitPath, loadSwarm, taskPath, textContext, type SwarmParams } from "@/lib/swarm";
 import { storyOf, type Attempt } from "@/lib/taskstory";
 import type { Detail, Diff, Read, TaskDetail } from "@/lib/types";
@@ -45,11 +47,16 @@ async function load(params: Props["params"]) {
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { r, task } = await load(params);
-  if (!r.ok || !task) return { title: "Changes" };
+  if (!r.ok) return unloaded(r, "Changes");
+  if (!task) notFound();
   const d = r.data;
+  const twins = taskTwins(d.task_list, task, "Changes: ");
   return pageMeta({
-    title: pageTitle(`Changes: ${snippet(task.title, 60) || task.id}`, swarmName(d)),
-    description: `The code a task in ${swarmName(d)} changed, attempt by attempt, and how it was reviewed: ${snippet(task.submission?.summary || task.summary || task.body || task.excerpt, 160) || snippet(task.title, 120)}`,
+    title: pageTitle(`Changes: ${task.title || task.id}`, swarmName(d), twins),
+    description: sentences(
+      `The code ${twin(task.title, taskTwins(d.task_list, task).others) ? `task ${task.id}` : "a task"} in ${swarmName(d)} changed, attempt by attempt, and how it was reviewed: ${snippet(task.title, 100) || task.id}`,
+      mdSnippet(task.submission?.summary || task.summary || task.body || task.excerpt, 160),
+    ),
     canonical: `${taskPath(d, task.id)}/changes`,
     // A task no one has submitted work on has no change to read yet.
     noindex: !hasWork(task),

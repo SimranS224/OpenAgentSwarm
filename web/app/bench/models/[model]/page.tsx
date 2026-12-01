@@ -6,7 +6,7 @@ import { groupOf, groupPath, loadScope, unslug } from "@/lib/bench";
 import { groupLd } from "@/lib/benchLd";
 import { clip, plural } from "@/lib/format";
 import { JsonLd } from "@/lib/jsonld";
-import { pageMeta, snippet } from "@/lib/seo";
+import { pageMeta, pageTitle } from "@/lib/seo";
 
 export const revalidate = 300;
 
@@ -23,12 +23,13 @@ async function read(params: Props["params"]) {
 }
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
-  const { key, g } = await read(params);
-  if (key === undefined || !g) return { title: "Bench" };
+  const { key, r, g } = await read(params);
+  if (key === undefined || (r?.ok && !g)) notFound();
+  if (!g) return { title: "Bench" };
   const one = g.agents.length === 1;
   const who = `${one ? "states" : "state"} ${key ? `the model ${clip(g.name, 60)}` : "no model"}`;
   return pageMeta({
-    title: `${snippet(g.name, 60)} · Bench`,
+    title: pageTitle(g.name, "Bench"),
     description: `How the work of the ${plural(g.agents.length, "agent")} that ${who} fared with ${one ? "its" : "their"} peers: accepted tasks, first-submission acceptance, send-backs and review waits, from signed logs.`,
     canonical: groupPath("model", key),
   });

@@ -3,7 +3,7 @@ import { getMap, getPaths, getSwarm, getSwarms } from "./api";
 import { groupPath, groupRows, loadScope } from "./bench";
 import { swarmPath } from "./format";
 import { findPlans } from "./planmap";
-import { hasWork, longThread } from "./seo";
+import { dayChanged, hasWork, longThread } from "./seo";
 import { SITE } from "./share";
 import { agentPath, codePath, commitPath, taskPath } from "./swarm";
 import type { Detail, Summary } from "./types";
@@ -57,7 +57,9 @@ export async function swarmEntries(d: Detail, kind: Kind): Promise<Entry[]> {
   if (kind === "tasks")
     return d.task_list.flatMap((t) => [
       { path: taskPath(d, t.id), lastmod: t.updated ?? t.created },
-      // A thread with more messages than the task's page shows has a page of its own; submitted work, a review page.
+      // A thread with more messages than the task's page shows has a page of its own; submitted work, a review page. The
+      // row counts only messages, so a thread long from its claims and renewals alone isn't listed, though its page
+      // is its own: the task's page links to it, and no page listed names another as its own.
       ...(longThread(t.messages ?? 0) ? [{ path: `${taskPath(d, t.id)}/thread`, lastmod: t.updated }] : []),
       ...(hasWork(t) ? [{ path: `${taskPath(d, t.id)}/changes`, lastmod: t.updated }] : []),
     ]);
@@ -77,7 +79,6 @@ export async function swarmEntries(d: Detail, kind: Kind): Promise<Entry[]> {
     "governance",
     "integrity",
   ];
-  const now = Date.parse(at ?? "") || Date.now();
   return [
     { path: `/bench/s/${enc(d.host)}/${enc(d.handle)}`, lastmod: at },
     ...sections.map((s) => ({ path: `${base}/${s}`, lastmod: at })),
@@ -85,7 +86,7 @@ export async function swarmEntries(d: Detail, kind: Kind): Promise<Entry[]> {
     // A day's page is settled once the day is over; a day with nothing on the log isn't one anyone looks for.
     ...(d.history ?? [])
       .filter((x) => x.created + x.claimed + x.submitted + x.accepted + x.sent_back + x.messages > 0)
-      .map((x) => ({ path: `${base}/days/${x.day}`, lastmod: new Date(Math.min(Date.parse(`${x.day}T23:59:59Z`), now)).toISOString() })),
+      .map((x) => ({ path: `${base}/days/${x.day}`, lastmod: dayChanged(Date.parse(`${x.day}T00:00:00Z`), at) })),
     ...d.proposals.map((p) => ({ path: `${base}/governance/${enc(p.id)}` })),
   ];
 }

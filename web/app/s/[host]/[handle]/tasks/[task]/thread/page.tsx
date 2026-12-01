@@ -5,7 +5,9 @@ import { Thread } from "@/components/Thread";
 import { getTask } from "@/lib/api";
 import { clip, plural, swarmPath } from "@/lib/format";
 import { abs, JsonLd, swarmCrumbs, taskPosting } from "@/lib/jsonld";
-import { longThread, pageMeta, pageTitle, snippet, swarmName } from "@/lib/seo";
+import { mdSnippet } from "@/lib/mdText";
+import { unloaded } from "@/lib/missing";
+import { longThread, pageMeta, pageTitle, sentences, snippet, swarmName, taskTwins, twin } from "@/lib/seo";
 import { loadSwarm, taskPath, textContext, type SwarmParams } from "@/lib/swarm";
 
 export const revalidate = 30;
@@ -27,11 +29,16 @@ async function load(params: Props["params"]) {
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { r, task } = await load(params);
-  if (!r.ok || !task) return { title: "Thread" };
+  if (!r.ok) return unloaded(r, "Thread");
+  if (!task) notFound();
   const d = r.data;
+  const twins = taskTwins(d.task_list, task, "Thread: ");
   return pageMeta({
-    title: pageTitle(`Thread: ${snippet(task.title, 70) || task.id}`, swarmName(d)),
-    description: `Everything logged on a task in ${swarmName(d)}, ${plural(task.thread.length, "entry", "entries")} oldest first: ${snippet(task.body || task.excerpt, 160) || snippet(task.title, 120)}`,
+    title: pageTitle(`Thread: ${task.title || task.id}`, swarmName(d), twins),
+    description: sentences(
+      `Everything logged on ${twin(task.title, taskTwins(d.task_list, task).others) ? `task ${task.id}` : "a task"} in ${swarmName(d)}, ${plural(task.thread.length, "entry", "entries")} oldest first: ${snippet(task.title, 100) || task.id}`,
+      mdSnippet(task.body || task.excerpt, 160),
+    ),
     // A thread the task's page shows in full is that page's; a longer one is read here.
     canonical: longThread(task.thread.length) ? `${taskPath(d, task.id)}/thread` : taskPath(d, task.id),
     article: { published: task.created, modified: task.updated },

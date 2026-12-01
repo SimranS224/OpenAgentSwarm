@@ -10,7 +10,7 @@ import { dayReads, loadDays, threadsOf } from "@/lib/dayRead";
 import { acts, dateLabel, hhmm, numbersLine, parseKey, stuckAt, stuckNow, textOf, versus, type Accept, type DayFacts } from "@/lib/days";
 import { clip, harness, plain, plural, swarmPath } from "@/lib/format";
 import { JsonLd, publisher, swarmCrumbs, swarmRef, type Node } from "@/lib/jsonld";
-import { pageMeta, pageTitle, snippet, swarmName } from "@/lib/seo";
+import { dayChanged, pageMeta, pageTitle, sentences, snippet, swarmName } from "@/lib/seo";
 import { isoSeconds } from "@/lib/history";
 import { SITE } from "@/lib/share";
 import { ordinal } from "@/lib/milestones";
@@ -31,7 +31,12 @@ type Props = { params: Promise<SwarmParams & { date: string }> };
 async function load(params: Props["params"]) {
   const { date } = await params;
   const r = await loadSwarm(params);
-  if (!r.ok || !r.data.followed) return undefined;
+  if (!r.ok) {
+    if (r.error === "not found") notFound();
+    return undefined;
+  }
+  // A swarm the index doesn't follow has no days to tell.
+  if (!r.data.followed) notFound();
   const key = parseKey(date);
   if (!key) notFound();
   const now = Date.now();
@@ -50,13 +55,15 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   if (!x) return { title: "A day" };
   const { d, f } = x;
   const head = textOf(f.headline.parts);
+  // A milestone's headline opens with the swarm's name, so the title and description don't name it again.
+  const swarm = f.headline.kind === "count" ? undefined : swarmName(d);
   return pageMeta({
-    title: pageTitle(`${dateLabel(f.key)}: ${snippet(head, 60)}`, swarmName(d)),
-    description: `${f.today ? "Today so far" : dateLabel(f.key, "long")} in ${swarmName(d)}: ${snippet(head, 120)}. ${numbersLine(f.counts)}.`,
+    title: pageTitle(`${dateLabel(f.key)}: ${head}`, swarm),
+    description: sentences(`${f.today ? "Today so far" : dateLabel(f.key, "long")}${swarm ? ` in ${swarm}` : ""}: ${snippet(head, 120)}`, `${numbersLine(f.counts)}.`),
     canonical: dayPath(d, f.key),
     // A day with nothing on the log says only that; it waits out of search, as it waits out of the sitemap.
     noindex: !f.today && f.counts.steps + f.counts.messages === 0,
-    article: { published: new Date(f.start).toISOString(), modified: new Date(f.today ? x.now : f.end).toISOString() },
+    article: { published: new Date(f.start).toISOString(), modified: dayChanged(f.start, d.last_active, x.now) },
   });
 }
 
@@ -93,8 +100,8 @@ export default async function DayPage({ params }: Props) {
     "@id": `${url}#story`,
     headline: snippet(textOf(f.headline.parts), 110),
     description: numbersLine(c),
-    datePublished: new Date(f.today ? f.start : f.end).toISOString(),
-    dateModified: new Date(f.today ? now : f.end).toISOString(),
+    datePublished: new Date(f.start).toISOString(),
+    dateModified: dayChanged(f.start, d.last_active, now),
     url,
     mainEntityOfPage: url,
     image: [`${url}/opengraph-image`],

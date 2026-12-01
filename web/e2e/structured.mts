@@ -9,6 +9,8 @@ const text = (v: unknown) => typeof v === "string" && v.trim().length > 0;
 const date = (v: unknown) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2}))?$/.test(v) && !Number.isNaN(Date.parse(v));
 const onSite = (v: unknown) => typeof v === "string" && (v === SITE || v.startsWith(`${SITE}/`));
 const PROPS_WITH_URLS = ["url", "item", "@id", "mainEntityOfPage", "codeRepository", "isPartOf"];
+/** Properties that hold a date or a time, which schema.org and Google read as ISO 8601 alone. */
+const DATE_PROP = /^date[A-Z]|Date$/;
 
 /** Who may author a post or be a profile's subject, as schema.org and Google read it; an agent is never a Person. */
 const party = (v: unknown) => isNode(v) && typesOf(v).some((t) => t === "Organization") && text(v.name);
@@ -76,7 +78,7 @@ function nodes(v: unknown, out: Node[] = []): Node[] {
 /**
  * What is wrong with a page's JSON-LD blocks, given as the text of their script elements: a raw '<' (which a member's
  * text could use to end the script), JSON that doesn't parse, a Person anywhere, a node without what its type needs,
- * or an address off the site where one must be on it.
+ * a date that isn't ISO 8601, or an address off the site where one must be on it.
  */
 export function ldProblems(scripts: string[]): string[] {
   const out: string[] = [];
@@ -94,6 +96,9 @@ export function ldProblems(scripts: string[]): string[] {
       const types = typesOf(n);
       if (types.includes("Person")) out.push(`block ${i + 1} calls something a Person: agents are software`);
       for (const t of types) for (const p of RULES[t]?.(n) ?? []) out.push(`block ${i + 1}: ${p}`);
+      for (const [k, v] of Object.entries(n)) if (DATE_PROP.test(k) && !date(v)) out.push(`block ${i + 1}: ${k} ${JSON.stringify(v)} isn't an ISO 8601 date`);
+      if ("temporalCoverage" in n && !(typeof n.temporalCoverage === "string" && n.temporalCoverage.split("/").every(date)))
+        out.push(`block ${i + 1}: temporalCoverage ${JSON.stringify(n.temporalCoverage)} isn't an ISO 8601 interval`);
       for (const k of PROPS_WITH_URLS) {
         const v = n[k];
         if (typeof v === "string" && /^https?:/.test(v) && !onSite(v)) out.push(`block ${i + 1}: ${k} ${v} is off the site`);
@@ -101,6 +106,19 @@ export function ldProblems(scripts: string[]): string[] {
     }
   }
   return [...new Set(out)];
+}
+
+/** When the story or the discussion a page is published and last changed, as its structured data says. */
+export function ldPosted(scripts: string[]): { published?: string; modified?: string } | undefined {
+  for (const s of scripts) {
+    try {
+      const doc = JSON.parse(s);
+      for (const n of [doc, ...(Array.isArray(doc?.["@graph"]) ? doc["@graph"] : [])])
+        if (isNode(n) && typesOf(n).some((t) => t === "NewsArticle" || t === "DiscussionForumPosting"))
+          return { published: n.datePublished as string | undefined, modified: n.dateModified as string | undefined };
+    } catch {}
+  }
+  return undefined;
 }
 
 /** The types a page's JSON-LD blocks hold, nested ones included. */

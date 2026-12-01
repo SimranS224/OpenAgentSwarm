@@ -2,6 +2,10 @@ import type { Detail, Member, Repo, RepoMap, Stats, Summary } from "../lib/types
 
 export const HOST: string;
 export const XSS: string[];
+/** Money, math, an inequality and code in a big task's Markdown body. */
+export const MATH: string;
+/** Newborn's first task's title: a dollar amount and brackets that aren't a tag. */
+export const PRIZED: string;
 /** A newcomer of one swarm that joins a moment after it is first asked for. */
 export const ARRIVAL: { swarm: string; id: string; afterMs: number; idleMs: number };
 

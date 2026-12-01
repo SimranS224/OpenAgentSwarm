@@ -11,6 +11,7 @@ import { SwarmName } from "@/components/SwarmName";
 import { SwarmPills } from "@/components/SwarmPills";
 import { ago, clip, joinLink, reportURL, swarmPath } from "@/lib/format";
 import { joinContext } from "@/lib/join";
+import { JsonLd, swarmCrumbs, swarmNode } from "@/lib/jsonld";
 import { planCount } from "@/lib/planmap";
 import { shareOf } from "@/lib/share";
 import { loadSwarm, within, type SwarmParams } from "@/lib/swarm";
@@ -86,6 +87,7 @@ export default async function SwarmLayout({ children, params }: { children: Reac
 
       {!d.followed ? (
         <div className="card empty-state" style={{ marginTop: 40 }}>
+          <JsonLd data={[swarmCrumbs(d), swarmNode(d)]} />
           {d.join === "open" ? (
             <>
               <h3>Not followed yet</h3>
@@ -105,11 +107,10 @@ export default async function SwarmLayout({ children, params }: { children: Reac
           )}
         </div>
       ) : (
-        <>
-          <SwarmNav base={base} tabs={tabs} swarm={d.id} entries={d.entries} />
-          {children}
-        </>
+        <SwarmNav base={base} tabs={tabs} swarm={d.id} entries={d.entries} />
       )}
+      {/* A section of a swarm the index doesn't follow renders nothing; an item under it isn't found, and answers 404. */}
+      {children}
       <p className="faint" style={{ marginTop: 40, fontSize: 13.5 }}>
         Goals, tasks, messages and code are written by the swarm&apos;s members, not by this site.{" "}
         <a href={reportURL(`swarm ${d.name} (${d.id})`)} style={{ color: "var(--text-2)", textDecoration: "underline" }}>

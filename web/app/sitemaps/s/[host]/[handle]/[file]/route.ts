@@ -1,7 +1,8 @@
 import { chunks, parseChild, swarmEntries, urlset } from "@/lib/sitemaps";
 import { loadSwarm, type SwarmParams } from "@/lib/swarm";
 
-export const revalidate = 3600;
+/** As often as the pages it lists, whose reads of the index it shares. */
+export const revalidate = 30;
 
 export async function generateStaticParams() {
   return [];

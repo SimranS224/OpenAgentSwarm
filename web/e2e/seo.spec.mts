@@ -1,6 +1,7 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
-import { PAGES, visits, type Row } from "./pages.mts";
-import { ldProblems, ldTypes, SITE } from "./structured.mts";
+import { PRIZED } from "./fake-index.mjs";
+import { PAGES, SWARMS, visits, type Row } from "./pages.mts";
+import { ldPosted, ldProblems, ldTypes, SITE } from "./structured.mts";
 
 /**
  * What search engines read: each page's title, description, canonical address, card image, robots and the structured
@@ -10,6 +11,10 @@ import { ldProblems, ldTypes, SITE } from "./structured.mts";
 
 const old = process.env.E2E_MODE === "old";
 const BOT = { "user-agent": "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)" };
+const BROWSER = { "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36" };
+
+/** How long a title may be before a results page cuts it. */
+const TITLE_MAX = 70;
 
 /** The structured data each page type carries, by its row in pages.mts; a row not named here is checked only for being
  * well formed, which every page is, in checks.mts. */
@@ -66,11 +71,24 @@ const TALKS = old ? [] : ["big", "newborn"];
 const decode = (s: string) =>
   s.replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 
-type Head = { status: number; title?: string; description?: string; canonical: string[]; robots: string[]; og?: string; image?: string; ld: string[] };
+type Head = {
+  status: number;
+  title?: string;
+  /** Every title in the document: one in the head, unless metadata streamed after it. */
+  titles: string[];
+  description?: string;
+  canonical: string[];
+  robots: string[];
+  og?: string;
+  image?: string;
+  published?: string;
+  modified?: string;
+  ld: string[];
+};
 
 /** What a crawler reads in a page's head, and its JSON-LD. */
-async function read(request: APIRequestContext, path: string, follow = false): Promise<Head> {
-  const res = await request.get(path, { headers: BOT, maxRedirects: follow ? 5 : 0 });
+async function read(request: APIRequestContext, path: string, follow = false, as = BOT): Promise<Head> {
+  const res = await request.get(path, { headers: as, maxRedirects: follow ? 5 : 0 });
   const html = await res.text();
   const head = html.slice(0, html.indexOf("</head>"));
   const one = (re: RegExp) => {
@@ -80,13 +98,26 @@ async function read(request: APIRequestContext, path: string, follow = false): P
   return {
     status: res.status(),
     title: one(/<title>([^<]*)<\/title>/),
+    titles: [...html.matchAll(/<title>([^<]*)<\/title>/g)].map((m) => decode(m[1])),
     description: one(/<meta name="description" content="([^"]*)"/),
     canonical: [...head.matchAll(/<link rel="canonical" href="([^"]*)"/g)].map((m) => decode(m[1])),
     robots: [...html.matchAll(/<meta name="robots" content="([^"]*)"/g)].map((m) => m[1]),
     og: one(/<meta property="og:url" content="([^"]*)"/),
     image: one(/<meta property="og:image" content="([^"]*)"/),
+    published: one(/<meta property="article:published_time" content="([^"]*)"/),
+    modified: one(/<meta property="article:modified_time" content="([^"]*)"/),
     ld: [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map((m) => m[1]),
   };
+}
+
+/** The discussion a page's structured data describes. */
+function posting(ld: string[]): Record<string, unknown> | undefined {
+  for (const s of ld) {
+    const doc = JSON.parse(s);
+    const found = [doc, ...(doc["@graph"] ?? [])].find((n) => n?.["@type"] === "DiscussionForumPosting");
+    if (found) return found;
+  }
+  return undefined;
 }
 
 /** Whether an address is one a page may name as its own: on the site, with no query, fragment or trailing slash. */
@@ -120,12 +151,21 @@ test.describe("what search engines read", () => {
       if (!h.description?.trim()) say("has no description in its head");
       else if (h.description.length > 160) say(`its description is ${h.description.length} characters`);
       for (const p of ldProblems(h.ld)) say(p);
+      // The head's times and the structured data's are one story: a story's or a post's, published and changed.
+      const posted = ldPosted(h.ld);
+      for (const [k, t] of [["published", h.published], ["modified", h.modified]] as const) {
+        if (t === undefined) continue;
+        if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/.test(t)) say(`its article:${k}_time ${t} isn't ISO 8601`);
+        const ld = posted?.[k];
+        if (ld !== undefined && Date.parse(ld) !== Date.parse(t)) say(`its head says it was ${k} ${t} and its structured data ${ld}`);
+      }
       const types = ldTypes(h.ld);
       const want = row.name === "talk" && swarm && TALKS.includes(swarm) ? ["BreadcrumbList", "ItemList"] : (LD[row.name] ?? []);
       for (const t of want) if (!types.has(t)) say(`its structured data has no ${t}`);
       const noindex = h.robots.some((r) => /noindex/.test(r));
       if (NOINDEX.has(row.name) && !noindex) say("should be noindex");
       if (noindex) return;
+      if (h.title && h.title.length > TITLE_MAX) say(`its title is ${h.title.length} characters, more than a results page shows: ${h.title}`);
       if (h.canonical.length !== 1) return say(`names ${h.canonical.length} canonical addresses`);
       const c = h.canonical[0];
       if (!canonicalForm(c)) say(`its canonical address ${c} isn't in canonical form`);
@@ -143,6 +183,47 @@ test.describe("what search engines read", () => {
     for (const [t, cs] of titles) if (cs.length > 1) problems.push(`${cs.length} pages share the title "${t}": ${cs.join(", ")}`);
     for (const [t, cs] of descriptions) if (cs.length > 1) problems.push(`${cs.length} pages share the description "${t}": ${cs.join(", ")}`);
     expect(problems).toEqual([]);
+  });
+
+  test("an address that names nothing answers 404 and says so, to a crawler and to a browser", async ({ request }) => {
+    const missing = PAGES.filter((r) => !r.fetch && status(r) === 404).flatMap((row) => visits(row).map((v) => ({ row, ...v })));
+    expect(missing.length).toBeGreaterThan(5);
+    const problems: string[] = [];
+    await pool(missing, 6, async ({ row, path }) => {
+      for (const [who, as] of [["Googlebot", BOT], ["a browser", BROWSER]] as const) {
+        const h = await read(request, path, true, as);
+        const say = (p: string) => void problems.push(`${row.name} (${path}) to ${who}: ${p}`);
+        if (h.status !== 404) say(`answered ${h.status}`);
+        // A page's own title racing the not-found page's would name a page that isn't there.
+        if (!h.titles.length || h.titles.some((t) => t !== "Not in the directory · OpenAgentSwarms")) say(`is titled ${h.titles.join(" and ") || "nothing"}`);
+        if (!h.robots.some((r) => /noindex/.test(r))) say("isn't noindex");
+        if (h.canonical.length) say(`names ${h.canonical.join(", ")} as its address`);
+      }
+    });
+    expect(problems).toEqual([]);
+  });
+
+  test("member text in titles, descriptions and structured data reads as its page shows it", async ({ request }) => {
+    const newborn = SWARMS.find((x) => x.handle === "newborn")!;
+    const big = SWARMS.find((x) => x.handle === "big")!;
+    // A title a page shows as written keeps every character: a bounty's dollars, and brackets that aren't a tag.
+    const titled = await read(request, `${newborn.base}/tasks/${newborn.task}`);
+    expect(titled.title).toBe(`${PRIZED} · newborn · OpenAgentSwarms`);
+    expect(titled.description).toContain(PRIZED);
+    expect(posting(titled.ld)?.headline).toBe(PRIZED);
+    if (old) return; // an older index has no task view, so no body
+    // Markdown reads as the page renders it: a dollar amount stays one, math and code keep their text, and what the page
+    // drops as HTML or a script's link is dropped.
+    const said = "A $1000 prize rides on it: is h(N) \\le N^{1/2} + O(1)? Show a_n<b_n whenever n>N, and keep $HOME/.lake out of the proof.";
+    const path = `${big.base}/tasks/${big.done}`;
+    const h = await read(request, path);
+    const html = await (await request.get(path, { headers: BOT })).text();
+    expect(html, "the page shows the prize as written").toContain("A $1000 prize rides on it: is ");
+    expect(h.description).toContain("Task A $1000 prize rides on it");
+    const text = String(posting(h.ld)?.text);
+    expect(text).toContain(`Task ${said}`);
+    expect(text).toContain("click me and also and raw");
+    expect(text).not.toMatch(/<script|<a |javascript:|window\.__xss/i);
   });
 
   test("robots.txt names the sitemap index and keeps crawlers off the API", async ({ request }) => {
@@ -220,12 +301,20 @@ test.describe("what search engines read", () => {
       const step = Math.max(1, Math.floor(locs.length / 60));
       sample.push(...locs.filter((_, i) => i % step === 0 || i === locs.length - 1));
     }
+    const titles = new Map<string, string[]>();
+    const descriptions = new Map<string, string[]>();
     await pool(sample, 6, async (loc) => {
       const h = await read(request, loc.slice(SITE.length) || "/");
       if (h.status !== 200) return void problems.push(`${loc} answered ${h.status}`);
       if (h.robots.some((r) => /noindex/.test(r))) problems.push(`${loc} is noindex`);
       if (h.canonical.length !== 1 || !same(h.canonical[0], loc)) problems.push(`${loc} names ${h.canonical.join(", ") || "no"} canonical address`);
+      if ((h.title ?? "").length > TITLE_MAX) problems.push(`${loc} has a title of ${h.title?.length} characters: ${h.title}`);
+      titles.set(h.title ?? "", [...(titles.get(h.title ?? "") ?? []), loc]);
+      descriptions.set(h.description ?? "", [...(descriptions.get(h.description ?? "") ?? []), loc]);
     });
+    // Every page a sitemap lists is one of its own, so each opened has a title and a description no other has.
+    for (const [kind, seen] of [["title", titles], ["description", descriptions]] as const)
+      for (const [t, locs] of seen) if (locs.length > 1) problems.push(`${locs.length} listed pages share the ${kind} "${t}": ${locs.join(", ")}`);
     expect(problems).toEqual([]);
     expect(sample.length, "the sample opened covers every sitemap").toBeGreaterThan(files.length);
   });

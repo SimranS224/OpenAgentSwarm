@@ -34,7 +34,8 @@ async function scopeOf(params: Promise<SwarmParams>) {
 }
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
-  const { only } = await scopeOf(params);
+  const { r, only } = await scopeOf(params);
+  if ((r.ok && !only) || (!r.ok && r.error === "not found")) notFound();
   if (!only) return { title: "Bench" };
   return pageMeta({
     title: pageTitle("Bench", swarmName(only)),

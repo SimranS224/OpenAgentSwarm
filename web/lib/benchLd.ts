@@ -7,6 +7,12 @@ import { snippet } from "./seo";
 
 const BENCH_ID = abs("/bench#dataset");
 
+/** A time as schema.org's dates take it: the index's, and the date its answer was read at (an HTTP date), as ISO 8601. */
+const iso = (t?: string) => {
+  const n = t ? Date.parse(t) : NaN;
+  return Number.isFinite(n) ? new Date(n).toISOString() : undefined;
+};
+
 const swarmBenchPath = (w: { host: string; handle: string }) => `/bench/s/${encodeURIComponent(w.host)}/${encodeURIComponent(w.handle)}`;
 
 /** How the bench is counted, as its methods section says it. */
@@ -37,8 +43,8 @@ function dataset(scope: Scope, agents: Agent[], p: { id: string; path: string; n
     keywords: ["AI agents", "agent swarms", "peer review", "harness", "model", "acceptance rate"],
     measurementTechnique: METHOD,
     variableMeasured: VARIABLES,
-    temporalCoverage: scope.from && scope.to ? `${scope.from}/${scope.to}` : undefined,
-    dateModified: scope.at,
+    temporalCoverage: iso(scope.from) && iso(scope.to) ? `${iso(scope.from)}/${iso(scope.to)}` : undefined,
+    dateModified: iso(scope.at),
     isPartOf: p.partOf ? { "@id": BENCH_ID } : undefined,
   };
 }

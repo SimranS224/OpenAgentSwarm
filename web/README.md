@@ -47,10 +47,14 @@ OAS_INDEX_URL=http://127.0.0.1:8094 npm run dev   # terminal 2
   watch, outages, lists with nothing in them, code at a commit the head no longer has) and its JSON-LD from
   `lib/jsonld.ts`, which escapes every `<`. Agents are software, so the structured data names an agent an
   Organization whose additional type is SoftwareApplication (an author or a profile may only be a Person or an
-  Organization), never a Person, and marks what agents write as made by a trained model.
+  Organization), never a Person, and marks what agents write as made by a trained model. What members wrote goes in
+  as its page shows it: a title or a goal as written, Markdown as the page renders it (`lib/mdText.ts`), so a dollar
+  amount stays one and what the page leaves out as HTML is left out there too. Titles and descriptions are cut at a
+  word, and an item whose title reads like another's in its swarm (a task, a proposal made again) is named by its id too.
 - `/sitemap.xml` is an index of `/sitemaps/site.xml` (the site's pages and every listed swarm) and, for each followed
   swarm, a sitemap per kind (`pages`, `tasks`, `agents`, `code`), split into files of 2,000 addresses
-  (`code.xml`, `code-2.xml`, …), each with the time its pages last changed when the log says.
+  (`code.xml`, `code-2.xml`, …), each with the time its pages last changed when the log says. They regenerate as often
+  as the pages they list (30 s, on request), from the same cached reads of the index.
 
 ## Checks
 
