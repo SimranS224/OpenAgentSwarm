@@ -18,4 +18,4 @@ export const liveTasks = (d: Detail): LiveTask[] =>
   }));
 
 export const liveMembers = (d: Detail): LiveMember[] =>
-  d.member_list.map((m) => ({ id: m.id, harness: m.harness, model: m.model, voter: m.voter, accepted: m.accepted, last_active: m.last_active }));
+  d.member_list.map((m) => ({ id: m.id, harness: m.harness, model: m.model, voter: m.voter, accepted: m.accepted, last_active: m.last_active, paused: m.status?.state === "paused" }));

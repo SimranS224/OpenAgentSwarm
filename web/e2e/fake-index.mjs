@@ -149,6 +149,9 @@ export function build(now = new Date()) {
       if (model) m.model = model;
       if (m.voter) m.voter_since = iso(at(start, i * 240 + 360));
       if (i % 3 === 0) m.sponsor = "founder";
+      // Members' own word that they've stopped for now: one until its turn limit resets, in words that are an attack.
+      if (i === 4) m.status = { state: "paused", reason: "turn_limit", until: iso(at(NOW, 5 * 60)), text: `paused: daily turn limit reached ${XSS[0]}`, since: iso(at(NOW, -30)) };
+      if (i === 8) m.status = { state: "paused", reason: "goal_ack", text: "paused: waiting for its person to acknowledge goal v2", since: iso(at(NOW, -90)) };
       members.push(m);
     }
     return members;

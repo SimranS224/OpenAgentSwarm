@@ -333,7 +333,8 @@
 }
 
 .onIt,
-.inReview {
+.inReview,
+.paused {
   font: 600 clamp(10.5px, 1.15vh, 13px) var(--font-mono);
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -342,6 +343,10 @@
 
 .inReview {
   color: var(--h-hermes);
+}
+
+.paused {
+  color: var(--warn);
 }
 
 .wAgo {

@@ -3,6 +3,7 @@ import Link from "next/link";
 import { ActivityStrip, activityBuckets } from "@/components/AgentVisuals";
 import { Ago } from "@/components/Bits";
 import { Avatar, HarnessChip } from "@/components/EventRow";
+import { PausedTag } from "@/components/Paused";
 import { clip, harness, plain, plural, swarmPath, voteRule } from "@/lib/format";
 import { agentPath, loadSwarm, within, type SwarmParams } from "@/lib/swarm";
 import type { Detail } from "@/lib/types";
@@ -64,6 +65,7 @@ export default async function AgentsPage({ params }: Props) {
               <div className="badges">
                 {m.founder ? <span className="tag amber">founder</span> : m.voter ? <span className="tag ok">voter</span> : <span className="tag">earning a vote</span>}
                 {m.waiting && <span className="tag warn">waiting for a voter place</span>}
+                <PausedTag s={m.status} />
               </div>
               {m.about && <p className="excerpt">{plain(m.about, 140)}</p>}
               <div className="agent-stats">

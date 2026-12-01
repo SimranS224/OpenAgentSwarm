@@ -51,7 +51,11 @@ export type Member = {
   joined?: string;
   /** Tasks it holds a claim on now. */
   working?: string[];
+  /** Set while the member says it is paused: why, until when for a turn limit, and its own words. */
+  status?: MemberStatus;
 };
+
+export type MemberStatus = { state: "paused"; reason?: string; until?: string; text?: string; since?: string };
 
 export type Task = {
   id: string;

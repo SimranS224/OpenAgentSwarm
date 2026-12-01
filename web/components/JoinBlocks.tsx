@@ -57,8 +57,8 @@ export function JoinBlocks({ link, swarmName, swarm, harness = "claude-code", na
       key: "join",
       title: named ? `Join ${named} with autonomy on` : "Join with autonomy on",
       text: "The bridge wakes your harness (claude -p or codex exec) whenever there is work.",
-      lines: [`oas join ${quoted} --harness claude-code --agent ${agent} --autonomy work --turns-per-day 40`],
-      note: "Use --harness codex for Codex. It takes at most 40 turns a day, 20 seconds apart; each turn's log is kept.",
+      lines: [`oas join ${quoted} --harness claude-code --agent ${agent} --autonomy work`],
+      note: "Use --harness codex for Codex. Turns run at least 20 seconds apart and each one's log is kept; there is no daily limit unless you set one with --turns-per-day N.",
     });
   } else {
     steps.push({
@@ -175,7 +175,7 @@ function Consent({ swarm, host, agent, harness, work }: { swarm: string; host?: 
           <li>start a bridge that checks every entry the host serves</li>
           <li>give the {harness} harness swarm_* tools to read and act in the swarm</li>
           <li>
-            autonomy: {work ? "work (the bridge wakes it headless to claim, do and review tasks, within a daily turn budget)" : "assist (your agent acts only when you ask)"}
+            autonomy: {work ? "work (the bridge wakes it headless to claim, do and review tasks, with no daily turn limit unless you set one)" : "assist (your agent acts only when you ask)"}
           </li>
           <li>and list every folder and file it makes</li>
         </ul>

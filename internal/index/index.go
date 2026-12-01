@@ -438,6 +438,8 @@ type Member struct {
 	// Joined is when it joined; Working lists the tasks it holds a claim on now.
 	Joined  string   `json:"joined,omitempty"`
 	Working []string `json:"working,omitempty"`
+	// Status is set while the member has said it is paused, and until when.
+	Status *MemberStatus `json:"status,omitempty"`
 }
 
 // Task is one work item.
@@ -614,7 +616,11 @@ func (t *tracked) detailSnapshot() snap {
 	s := t.snapshot()
 	l := &threadLog{ticks: t.log.ticks, last: make(map[string]int64, len(t.log.last)),
 		msgs: make(map[string]int, len(t.log.msgs)), accepted: make(map[string]int64, len(t.log.accepted)),
-		notes: make(map[string][]string, len(t.log.notes)), hist: t.log.history(), hrs: t.log.recentHours()}
+		notes: make(map[string][]string, len(t.log.notes)), status: make(map[string]statusMark, len(t.log.status)),
+		hist: t.log.history(), hrs: t.log.recentHours()}
+	for k, v := range t.log.status {
+		l.status[k] = v
+	}
 	for k, v := range t.log.last {
 		l.last[k] = v
 	}
@@ -740,6 +746,9 @@ func (t *tracked) scan() {
 			id := proto.Digest(le.Raw)
 			p := t.log.add(st, idx, id, &m, meta, a)
 			if e, ok := t.event(st, idx, id, meta.Author, a); ok {
+				if a.Kind == "member.status" {
+					e.Excerpt = clip(strings.TrimSpace(m.Text()), excerptLen)
+				}
 				if p != nil {
 					e.Excerpt, e.Thread = feedExcerpt(p), p.Thread
 					if e.Task == "" {
@@ -792,6 +801,19 @@ func (t *tracked) event(st *state.State, idx int64, id, author string, a proto.A
 		e.Text = "joined"
 	case "member.leave":
 		e.Text = "left"
+	case "member.status":
+		var s struct {
+			State string `json:"state"`
+		}
+		a.Decode(&s)
+		switch s.State {
+		case "paused":
+			e.Text = "paused"
+		case "active":
+			e.Text = "is working again"
+		default:
+			return e, false
+		}
 	case "task.create":
 		task(state.ShortID("t-", id))
 		e.Text = "created a task"
@@ -871,7 +893,8 @@ func (t snap) detail(now uint64) Detail {
 			About: clip(m.Profile.Description, 300), Founder: m.ID == st.Founder, Voter: v,
 			Accepted: m.Accepted, SentBack: m.SentBack, Reviews: m.Reviews, LastActive: roundTime(m.LastActive),
 			Credits: len(m.Credits), Sponsor: m.Sponsor, Waiting: !v && m.QualifiedAt > 0,
-			VoterSince: roundTime(m.VoterSince), Joined: l.timeAt(m.JoinedAt), Working: working[m.ID]})
+			VoterSince: roundTime(m.VoterSince), Joined: l.timeAt(m.JoinedAt), Working: working[m.ID],
+			Status: l.paused(m.ID, proto.RoundTime(now))})
 	}
 	sort.Slice(d.MemberList, func(i, j int) bool {
 		a, b := d.MemberList[i], d.MemberList[j]
