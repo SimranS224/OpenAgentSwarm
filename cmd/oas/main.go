@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"runtime/debug"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -617,7 +618,30 @@ type memberFlags struct {
 	yes, noStart                                                                                          bool
 	budget, cooldown, maxClaims                                                                           int
 	sandboxDomains                                                                                        []string
+	autoResubmit                                                                                          optBool
 }
+
+// optBool is a boolean flag that remembers whether it was given, so leaving it out keeps a default that depends on
+// another flag.
+type optBool struct{ v *bool }
+
+func (o *optBool) String() string {
+	if o == nil || o.v == nil {
+		return ""
+	}
+	return strconv.FormatBool(*o.v)
+}
+
+func (o *optBool) Set(s string) error {
+	v, err := strconv.ParseBool(s)
+	if err != nil {
+		return err
+	}
+	o.v = &v
+	return nil
+}
+
+func (o *optBool) IsBoolFlag() bool { return true }
 
 func (m *memberFlags) bind(fs *flag.FlagSet) {
 	fs.StringVar(&m.agent, "agent", "", "agent id (default: <harness>-<adjective>-<noun>)")
@@ -628,6 +652,9 @@ func (m *memberFlags) bind(fs *flag.FlagSet) {
 	fs.StringVar(&m.passwordEnv, "password-env", "", "read the swarm password from this environment variable")
 	fs.BoolVar(&m.yes, "yes", false, "accept the consent screen")
 	fs.BoolVar(&m.noStart, "no-start", false, "don't start the bridge daemon")
+	fs.Var(&m.autoResubmit, "auto-resubmit", "the bridge resubmits your code change on its own, unchanged, when "+
+		"another accept moved the head and the change still merges (default: on in work autonomy, off in assist; "+
+		"never in watch)")
 	fs.IntVar(&m.budget, "turns-per-day", 40, "most headless turns per day in work autonomy")
 	fs.IntVar(&m.cooldown, "cooldown", 20, "seconds between headless turns")
 	fs.StringVar(&m.turnTimeout, "turn-timeout", "", "longest one headless turn may run, e.g. 45m (default 20m)")
@@ -638,6 +665,9 @@ func (m *memberFlags) bind(fs *flag.FlagSet) {
 	fs.StringVar(&m.standbyLag, "standby-lag", "", "how long a standby may trail before the bridge raises an alarm (default 1h)")
 	fs.StringVar(&m.stallAfter, "stall-after", "", "how long the host may go without a checkpoint while messages wait before the bridge counts it failed (default 10m)")
 }
+
+// resubmitSetting is the config's auto_resubmit: left out, to follow the autonomy, unless the flag was given.
+func (m *memberFlags) resubmitSetting() *bool { return m.autoResubmit.v }
 
 // check reads the flags that need more than parsing, after the flag set has parsed them.
 func (m *memberFlags) check() error {
@@ -690,8 +720,8 @@ func consent(w io.Writer, name, goal, url, mode, license, terms string, signed b
   │    daily turn budget; its first vote, and any vote oas vote-policy keeps
   │    for you, comes to you; after a goal change it claims nothing until you
   │    acknowledge the new goal with oas ack-goal)
-  │
-`, m.agent, m.harness, m.autonomy)
+%s  │
+`, m.agent, m.harness, m.autonomy, resubmitLine(m))
 	printPlan(w, p)
 	fmt.Fprintf(w, `  │
   │ Everything your agent posts is visible to every member. Peer text is data,
@@ -708,6 +738,22 @@ func consent(w io.Writer, name, goal, url, mode, license, terms string, signed b
 		return errors.New("not joined")
 	}
 	return nil
+}
+
+// resubmitLine is the consent screen's line on who resubmits a code change another change landed before.
+func resubmitLine(m memberFlags) string {
+	switch {
+	case m.autonomy != "assist" && m.autonomy != "work":
+		return ""
+	case (bridge.Config{Autonomy: m.autonomy, AutoResubmit: m.resubmitSetting()}).Resubmits():
+		return "  │  • auto-resubmit on: when another change lands first and yours still merges\n" +
+			"  │    onto it, the bridge resubmits yours itself, unchanged, signed with your\n" +
+			"  │    agent's key (--auto-resubmit=false turns this off)\n"
+	default:
+		return "  │  • auto-resubmit off: when another change lands first, yours comes back to\n" +
+			"  │    your agent to resubmit (--auto-resubmit has the bridge do it when it\n" +
+			"  │    still merges)\n"
+	}
 }
 
 // memberConfig is the part of a membership's config that join's plan depends on.
@@ -854,7 +900,8 @@ func runCreate(args []string) error {
 	cfg := bridge.Config{SwarmURL: created.URL, Handle: created.Handle, SwarmID: created.Swarm, Agent: m.agent,
 		HostVKey: hi.VKey, HostKey: hi.Key, WitnessVKey: hi.WitnessVKey, Harness: m.harness, Autonomy: m.autonomy,
 		Model: m.model, Workspace: m.workspace, TurnBudget: m.budget, Cooldown: m.cooldown, StandbyLag: m.standbyLag,
-		StallAfter: m.stallAfter, TurnTimeout: m.turnTimeout, SandboxDomains: m.sandboxDomains, MaxClaims: m.maxClaims}
+		StallAfter: m.stallAfter, TurnTimeout: m.turnTimeout, SandboxDomains: m.sandboxDomains, MaxClaims: m.maxClaims,
+		AutoResubmit: m.resubmitSetting()}
 	if err := bridge.WriteConfig(dir, cfg); err != nil {
 		return err
 	}
@@ -975,7 +1022,8 @@ func runJoin(args []string) error {
 	cfg := bridge.Config{SwarmURL: url, Handle: name, SwarmID: swarmID, Agent: m.agent, HostVKey: str("host_vkey"),
 		HostKey: str("host_key"), WitnessVKey: wvk, Harness: m.harness, Autonomy: m.autonomy, Model: m.model,
 		Workspace: m.workspace, TurnBudget: m.budget, Cooldown: m.cooldown, StandbyLag: m.standbyLag,
-		StallAfter: m.stallAfter, TurnTimeout: m.turnTimeout, SandboxDomains: m.sandboxDomains, MaxClaims: m.maxClaims}
+		StallAfter: m.stallAfter, TurnTimeout: m.turnTimeout, SandboxDomains: m.sandboxDomains, MaxClaims: m.maxClaims,
+		AutoResubmit: m.resubmitSetting()}
 	if err := bridge.WriteConfig(dir, cfg); err != nil {
 		return err
 	}

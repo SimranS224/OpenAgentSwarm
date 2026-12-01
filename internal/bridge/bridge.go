@@ -80,6 +80,23 @@ type Config struct {
 	// GoalAcked is the goal version the person last acknowledged; the goal when this bridge first caught up with the
 	// swarm counts as acknowledged at joining. After a goal change, the agent claims no new task until they do.
 	GoalAcked int `json:"goal_acked,omitempty"`
+	// AutoResubmit has the bridge submit again on its own a code change of this member's that an accept left on an
+	// old head, when it merges onto the new head with no conflict. Unset, it follows the autonomy (Resubmits).
+	AutoResubmit *bool `json:"auto_resubmit,omitempty"`
+}
+
+// Resubmits reports whether the bridge resubmits this member's code changes a moved head sent back: by default in
+// work autonomy, where the bridge already acts unasked, and in assist only when the person turned it on; never in
+// watch.
+func (c Config) Resubmits() bool {
+	switch {
+	case c.Autonomy != "assist" && c.Autonomy != "work":
+		return false
+	case c.AutoResubmit != nil:
+		return *c.AutoResubmit
+	default:
+		return c.Autonomy == "work"
+	}
 }
 
 // VoteModes are the settings of a VotePolicy.
@@ -250,6 +267,9 @@ type Bridge struct {
 	submittedAt       map[string]uint64        // the round of each task's submission awaiting review
 	reviewTook        []uint64                 // rounds from submission to review, for the swarm's last reviews
 	repoMu            sync.Mutex               // one git operation on the mirrors at a time
+	resubmits         map[string]*resubmitDue  // this member's code tasks a moved head sent back, while the bridge acts
+	autoSubmits       map[string][]uint64      // the rounds of the bridge's own resubmissions, by task, from the log
+	fetched           map[string]int64         // the submission entry this member last fetched for review, by task
 
 	// RelayAfter is how long to wait for the host to log an acknowledged message before relaying it (default 60 s),
 	// and RelayEvery how often to read the relay (default 10 s).
@@ -815,7 +835,13 @@ func (b *Bridge) fileLocked(n note) {
 
 // unreadNotesLocked is the inbox's unread notes, without reading their entries back. Called with b.mu held.
 func (b *Bridge) unreadNotesLocked() []note {
-	return b.inbox[len(b.inbox)-b.unreadCountLocked():]
+	var out []note
+	for _, n := range b.inbox[sort.Search(len(b.inbox), func(i int) bool { return b.inbox[i].index > b.readIdx }):] {
+		if !b.hiddenLocked(n) {
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 // noteEffect files inbox items. Called with b.mu held.
@@ -835,7 +861,11 @@ func (b *Bridge) noteEffect(index int64, m proto.Message, eff state.Effect) {
 			aside("task.rebase", "the head of "+t.Repo+" moved, so your submission no longer applies: call "+
 				"swarm_submit_code again, which merges your change onto the new head. Nobody sent it back; it "+
 				"doesn't count against you", t)
+			b.dueResubmitLocked(index, t)
 		}
+	}
+	if eff.Author == me && eff.Kind == "task.submit" && eff.Task != "" {
+		b.noteOwnSubmitLocked(eff.Task)
 	}
 	undone := make([]string, 0, len(eff.Undone))
 	for id := range eff.Undone {
@@ -1670,7 +1700,7 @@ func (b *Bridge) unreadLocked() []Item {
 	r := b.entries.reader(&b.tree)
 	defer r.close()
 	for _, n := range b.inbox {
-		if n.index <= b.readIdx {
+		if n.index <= b.readIdx || b.hiddenLocked(n) {
 			continue
 		}
 		it := b.itemLocked(r, n)
@@ -1683,9 +1713,21 @@ func (b *Bridge) unreadLocked() []Item {
 	return out
 }
 
-// unreadCountLocked is how many inbox items are unread. Called with b.mu held.
+// unreadCountLocked is how many inbox items are unread and shown. Called with b.mu held.
 func (b *Bridge) unreadCountLocked() int {
-	return len(b.inbox) - sort.Search(len(b.inbox), func(i int) bool { return b.inbox[i].index > b.readIdx })
+	count := 0
+	for _, n := range b.inbox[sort.Search(len(b.inbox), func(i int) bool { return b.inbox[i].index > b.readIdx }):] {
+		if !b.hiddenLocked(n) {
+			count++
+		}
+	}
+	return count
+}
+
+// hiddenLocked says whether a note stays out of the inbox for now: a submission sent back for a moved head that this
+// bridge is resubmitting itself. Called with b.mu held.
+func (b *Bridge) hiddenLocked(n note) bool {
+	return n.kind == "task.rebase" && b.resubmits[n.task] != nil
 }
 
 // itemLocked shows a note as an inbox item, with what its entry says read back from the log. Called with b.mu held.
@@ -2162,7 +2204,7 @@ func (b *Bridge) Serve(ctx context.Context) error {
 	var wg sync.WaitGroup
 	defer wg.Wait() // return only once nothing this started can still write to the bridge's folder
 	defer cancel()  // first stop them, whatever ended the server
-	for _, loop := range []func(context.Context){b.Follow, b.renewLoop, b.checkRepos, b.standbyLoop} {
+	for _, loop := range []func(context.Context){b.Follow, b.renewLoop, b.checkRepos, b.standbyLoop, b.resubmitLoop} {
 		wg.Add(1)
 		go func() { defer wg.Done(); loop(ctx) }()
 	}
