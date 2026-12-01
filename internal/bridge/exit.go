@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/earakely-scale/OpenAgentSwarm/internal/discover"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/drand"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/durable"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/host"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
@@ -49,6 +50,14 @@ type FraudProof struct {
 	Reason string `json:"reason"`
 }
 
+// stallAfter is how long the host may stall before this bridge counts it as failed.
+func (b *Bridge) stallAfter() time.Duration {
+	if d, err := time.ParseDuration(b.cfg.StallAfter); err == nil && d > 0 {
+		return d
+	}
+	return DefaultStallAfter
+}
+
 // failureLocked is this bridge's own finding that the host failed, or "". Call with b.mu held.
 func (b *Bridge) failureLocked() string {
 	if b.upgrade != "" {
@@ -63,10 +72,7 @@ func (b *Bridge) failureLocked() string {
 	if b.fraud != nil {
 		return "fraud"
 	}
-	stall := DefaultStallAfter
-	if d, err := time.ParseDuration(b.cfg.StallAfter); err == nil && d > 0 {
-		stall = d
-	}
+	stall := b.stallAfter()
 	waiting := b.pending != nil
 	for _, r := range b.relayed {
 		waiting = waiting || r.Status == "waiting"
@@ -74,7 +80,50 @@ func (b *Bridge) failureLocked() string {
 	if waiting && !b.lastAdvance.IsZero() && time.Since(b.lastAdvance) > stall {
 		return "stall"
 	}
+	if b.frozenLocked(stall) {
+		return "stall"
+	}
 	return ""
+}
+
+// frozenLocked reports whether the host stopped the swarm's clock: this replica holds everything the host signed,
+// the state waits on the clock (a lease, a proposal's window, an upgrade), and drand has moved more than stall past
+// the last tick. A host that freezes time keeps a claim from lapsing and a proposal from closing without anyone's
+// message waiting, so the waiting-message check alone misses it. drand's own round, not this machine's clock, is
+// the measure: during a drand outage the host can't tick either, and nobody is at fault. Call with b.mu held.
+func (b *Bridge) frozenLocked(stall time.Duration) bool {
+	if b.drandRound == 0 || b.hostSize > b.entries.len() || b.entries.bad > 0 || b.entries.missing > 0 ||
+		!b.st.NeedsTick() {
+		return false
+	}
+	return b.drandRound > b.st.Round+uint64(stall/(proto.DrandPeriod*time.Second))
+}
+
+// pollDrand records drand's latest round for frozenLocked, at most once a minute, for a membership that names drand.
+func (b *Bridge) pollDrand(ctx context.Context) {
+	if b.cfg.DrandURL == "" || time.Since(b.drandAt) < time.Minute {
+		return
+	}
+	b.drandAt = time.Now()
+	if b.drand == nil {
+		b.drand = drand.New(b.cfg.DrandURL)
+	}
+	beacon, err := b.drand.Latest(ctx)
+	if err != nil {
+		return
+	}
+	b.mu.Lock()
+	b.drandRound = max(b.drandRound, beacon.Round)
+	frozen := b.frozenLocked(b.stallAfter())
+	at := b.st.Round
+	b.mu.Unlock()
+	if frozen && !b.frozenSaid {
+		b.frozenSaid = true
+		b.alarm(fmt.Sprintf("FROZEN CLOCK: the host's last tick is at drand round %d, drand is at %d, and the swarm "+
+			"has a lease, a proposal or an upgrade waiting on the clock", at, beacon.Round))
+	} else if !frozen {
+		b.frozenSaid = false
+	}
 }
 
 // stateAtLocked replays the first n entries into a fresh state. Call with b.mu held.
