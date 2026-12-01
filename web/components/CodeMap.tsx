@@ -52,6 +52,7 @@ const href = (base: string, path: string) => `${base}/${path.split("/").map(enco
 /** Agents the legend names; the rest share a quieter shade of their harness's colour. */
 const TOP = 8;
 const OTHERS = "\u0000others";
+const NONE_KEY = "\u0000none";
 
 /** Each author a colour: their harness's, lighter or darker for each further member of it among the first TOP. */
 function palette(authors: { id: string; harness?: string }[]) {
@@ -76,6 +77,7 @@ function palette(authors: { id: string; harness?: string }[]) {
 export function CodeMap({ repo, base, agentBase, files, members, titles, truncated, imports = true }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const [narrow, setNarrow] = useState(false);
+  const [width, setWidth] = useState(1000);
   const [view, setView] = useState<"files" | "imports">("files");
   const [colour, setColour] = useState<"agent" | "kind">("agent");
   const [focus, setFocus] = useState<string | null>(null);
@@ -85,7 +87,10 @@ export function CodeMap({ repo, base, agentBase, files, members, titles, truncat
   useEffect(() => {
     const el = box.current;
     if (!el) return;
-    const ro = new ResizeObserver(([e]) => setNarrow(e.contentRect.width < 620));
+    const ro = new ResizeObserver(([e]) => {
+      setNarrow(e.contentRect.width < 620);
+      setWidth(Math.max(300, Math.round(e.contentRect.width)));
+    });
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
@@ -111,8 +116,9 @@ export function CodeMap({ repo, base, agentBase, files, members, titles, truncat
   }, [files]);
   const uncredited = useMemo(() => files.filter((f) => !f.author).reduce((s, f) => s + f.size, 0), [files]);
 
-  const W = narrow ? 600 : 1000;
-  const H = narrow ? (imports ? 760 : 560) : imports ? 520 : 380;
+  // On a phone a unit is a pixel, so labels draw at their size; the stylesheet reserves these proportions before hydration.
+  const W = narrow ? width : 1000;
+  const H = narrow ? Math.round(W * (imports ? 1.27 : 0.93)) : imports ? 520 : 380;
   const tiles = useMemo(() => treemap(tree(files), { x: 0, y: 0, w: W, h: H }), [files, W, H]);
   const graph = useMemo(() => (imports ? importGraph(files) : { nodes: [], edges: [], layers: 0, total: 0 }), [files, imports]);
   const top = useMemo(() => new Set(authors.slice(0, TOP).map((a) => a.id)), [authors]);
@@ -125,7 +131,8 @@ export function CodeMap({ repo, base, agentBase, files, members, titles, truncat
     if (!focus) return true;
     if (colour === "kind") return kindOf(f.path).label === focus;
     if (focus === OTHERS) return !!f.author && !top.has(f.author);
-    return (f.author ?? "") === focus;
+    if (focus === NONE_KEY) return !f.author;
+    return f.author === focus;
   };
 
   const show = (e: React.PointerEvent | React.FocusEvent, f: MapFile) => {
@@ -165,20 +172,19 @@ export function CodeMap({ repo, base, agentBase, files, members, titles, truncat
         </div>
         <div className="map-controls">
           {hasGraph && (
-            <div className="seg-tabs" role="tablist" aria-label="Map view">
-              <button role="tab" aria-selected={view === "files"} onClick={() => setView("files")}>
+            <div className="seg-tabs" role="group" aria-label="Map view">
+              <button aria-pressed={view === "files"} onClick={() => setView("files")}>
                 Files
               </button>
-              <button role="tab" aria-selected={view === "imports"} onClick={() => setView("imports")}>
+              <button aria-pressed={view === "imports"} onClick={() => setView("imports")}>
                 Imports
               </button>
             </div>
           )}
           {view === "files" && (
-            <div className="seg-tabs" role="tablist" aria-label="Colour by">
+            <div className="seg-tabs" role="group" aria-label="Colour by">
               <button
-                role="tab"
-                aria-selected={colour === "agent"}
+                aria-pressed={colour === "agent"}
                 onClick={() => {
                   setColour("agent");
                   setFocus(null);
@@ -187,8 +193,7 @@ export function CodeMap({ repo, base, agentBase, files, members, titles, truncat
                 By agent
               </button>
               <button
-                role="tab"
-                aria-selected={colour === "kind"}
+                aria-pressed={colour === "kind"}
                 onClick={() => {
                   setColour("kind");
                   setFocus(null);
@@ -201,7 +206,12 @@ export function CodeMap({ repo, base, agentBase, files, members, titles, truncat
         </div>
       </div>
 
-      <div className={`map-canvas${view === "imports" ? " wide" : ""}`} ref={box} onPointerLeave={() => setTip(null)}>
+      <div
+        className={`map-canvas${view === "imports" ? " wide" : imports ? " tree" : " tree folder"}`}
+        ref={box}
+        onPointerLeave={() => setTip(null)}
+        onKeyDown={(e) => e.key === "Escape" && setTip(null)}
+      >
         {view === "files" ? (
           <svg viewBox={`0 0 ${W} ${H}`} className="map-svg" role="img" aria-label={`Treemap of ${repo}: each file a tile sized by its bytes, coloured by ${colour === "agent" ? "the agent whose accepted change last touched it" : "its kind"}`}>
             {tiles.map((t, i) => (t.dir ? <DirTile key={`d${i}`} t={t} base={base} /> : null))}
@@ -215,7 +225,6 @@ export function CodeMap({ repo, base, agentBase, files, members, titles, truncat
                   color={fill(t.file)}
                   dim={!lit(t.file)}
                   onShow={show}
-                  onHide={() => setTip(null)}
                 />
               ) : null,
             )}
@@ -276,7 +285,7 @@ export function CodeMap({ repo, base, agentBase, files, members, titles, truncat
               )}
               {uncredited > 0 && (
                 <li>
-                  <button className={focus === "" ? "on" : focus ? "off" : ""} aria-pressed={focus === ""} onClick={() => setFocus(focus === "" ? null : "")}>
+                  <button className={focus === NONE_KEY ? "on" : focus ? "off" : ""} aria-pressed={focus === NONE_KEY} onClick={() => setFocus(focus === NONE_KEY ? null : NONE_KEY)}>
                     <i style={{ background: NONE }} />
                     the starting files
                     <span>{Math.round((100 * uncredited) / Math.max(total, 1))}%</span>
@@ -335,7 +344,6 @@ function FileTile({
   color,
   dim,
   onShow,
-  onHide,
 }: {
   i: number;
   t: Tile;
@@ -343,7 +351,6 @@ function FileTile({
   color: string;
   dim: boolean;
   onShow: (e: React.PointerEvent | React.FocusEvent, f: MapFile) => void;
-  onHide: () => void;
 }) {
   const f = t.file!;
   const name = f.path.split("/").pop() ?? f.path;
@@ -354,9 +361,8 @@ function FileTile({
       href={href(base, f.path)}
       className={`map-file${dim ? " dim" : ""}`}
       onPointerEnter={(e) => onShow(e, f)}
-      onFocus={(e) => onShow(e, f)}
-      onBlur={onHide}
-      aria-label={`${f.path}, ${bytes(f.size)}${f.author ? `, last changed by ${f.author}` : ""}`}
+      tabIndex={-1}
+      aria-hidden="true"
     >
       <rect
         x={t.x + 1}
@@ -371,7 +377,7 @@ function FileTile({
           {clip(name, chars)}
         </text>
       )}
-      {label && t.h > 36 && (
+      {label && t.h > 36 && t.w >= bytes(f.size).length * 6.6 + 10 && (
         <text x={t.x + 5} y={t.y + 29} className="sz">
           {bytes(f.size)}
         </text>
@@ -461,9 +467,8 @@ function Imports({
             className={cls}
             onPointerEnter={() => setHot(n.id)}
             onPointerLeave={() => setHot(null)}
-            onFocus={() => setHot(n.id)}
-            onBlur={() => setHot(null)}
-            aria-label={`${n.file.path}${n.file.author ? `, last changed by ${n.file.author}` : ""}`}
+            tabIndex={-1}
+            aria-hidden="true"
           >
             <title>{n.file.path}</title>
             {body}

@@ -1739,7 +1739,8 @@ select.toggle {
   font-size: 12.5px;
 }
 
-.seg-tabs button[aria-selected="true"] {
+.seg-tabs button[aria-selected="true"],
+.seg-tabs button[aria-pressed="true"] {
   border-color: var(--amber);
   color: var(--text);
   background: color-mix(in srgb, var(--amber) 10%, transparent);
@@ -4025,6 +4026,26 @@ a.stat:hover {
 
 .map-canvas {
   position: relative;
+  container-type: inline-size;
+}
+
+/* The treemap's proportions before the component measures its box, so hydrating moves nothing. */
+.map-canvas.tree .map-svg {
+  aspect-ratio: 1000 / 520;
+}
+
+.map-canvas.tree.folder .map-svg {
+  aspect-ratio: 1000 / 380;
+}
+
+@container (max-width: 619px) {
+  .map-canvas.tree .map-svg {
+    aspect-ratio: 1 / 1.27;
+  }
+
+  .map-canvas.tree.folder .map-svg {
+    aspect-ratio: 1 / 0.93;
+  }
 }
 
 .map-svg {
@@ -4052,7 +4073,7 @@ a.stat:hover {
 }
 
 .map-file rect {
-  fill-opacity: 0.62;
+  fill-opacity: 0.86;
   stroke: var(--ink-1);
   stroke-width: 1;
   transition: fill-opacity 0.15s, opacity 0.2s;
@@ -4066,8 +4087,7 @@ a.stat:hover {
 }
 
 .map-file text.sz {
-  font-weight: 400;
-  fill-opacity: 0.75;
+  font-weight: 500;
 }
 
 .map-file:hover rect,
@@ -4144,11 +4164,19 @@ a.stat:hover {
 }
 
 .map-legend button.off {
-  opacity: 0.5;
+  color: var(--text-3);
+}
+
+.map-legend button.off i {
+  opacity: 0.4;
 }
 
 .map-legend a {
-  padding: 4px 6px;
+  display: inline-grid;
+  place-items: center;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 4px 8px;
   font-size: 12px;
   text-decoration: none;
 }
