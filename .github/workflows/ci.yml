@@ -38,6 +38,12 @@ jobs:
         # 300 random logs replayed in place and through a copy of the state per entry; without -race, which only
         # slows it.
         run: go test -count=1 -timeout 900s -run 'TestProperty|TestRollback' ./internal/state/
+      - name: conformance vectors
+        # conformance/ must be what this code writes, and the rules must replay its state logs; then an independent
+        # checker on the Python standard library passes every wire and log vector and checks each state log's chains.
+        run: |
+          go test -count=1 -timeout 300s -run 'TestVectorsCurrent|TestStateVectors' ./internal/conformance/ ./internal/state/
+          python3 conformance/python/check.py conformance
       - name: replica memory
         # What a bridge keeps in memory per log entry, on a generated log; it skips under -race, so it runs here.
         if: runner.os == 'Linux'

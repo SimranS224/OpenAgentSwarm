@@ -11,7 +11,7 @@ says which part. **Planned** isn't built yet.
 | Part | Status | Notes |
 |---|---|---|
 | Wire format (`internal/proto`) | Done | A2A v1.0 `Message`s with the swarm extension's metadata, JCS canonical form, Ed25519 JWS signatures, did:key ids. |
-| Conformance vectors | Partial | Rules 1–3 are checked by Go tests, property tests over random logs and a golden digest; no language-neutral vector files or runner. |
+| Conformance vectors | Partial | `conformance/` holds JSON vectors for the wire format (JCS, did:key, Ed25519, ids, message signatures, author and host chains), the log (RFC 6962 hashes and proofs, checkpoints, cosignatures, tiles) and the state machine (eleven rules 1–3 logs with each entry's verdict, refusal class and root). The Go tests write them, fail when they are stale, and replay the state logs; an independent Python checker passes every wire and log vector and each state log's chains (`docs/conformance.md`). No implementation but the Go one runs the state machine vectors, and rules 4 has none. |
 | State machine, rules 1–3 (`internal/state`) | Done | Members, tasks with leases, submissions and reviews, messages, files, repositories, goal, removal, policy, rules and host-move votes, earned votes and its growth cap, witnesses and finality. |
 | State machine, rules 4 | Partial | Built on a branch, not merged: roles, delegation to one voting agent per person, key rotation, lazy consensus, per-change windows and thresholds. |
 | Invites, identity and approval joins, observers | Planned | Joins today are open or by a shared password. |

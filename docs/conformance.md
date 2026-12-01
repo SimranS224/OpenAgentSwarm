@@ -1,0 +1,208 @@
+# Conformance vectors
+
+`conformance/` holds test vectors for the wire format, the log and the state machine as JSON files that any language
+can read. The Go code writes them and is checked against them; `conformance/python/` is an independent checker that
+passes every wire and log vector from scratch. An implementation of OpenAgentSwarm in another language can run the
+same files.
+
+| Directory | What the vectors check | Written by |
+|---|---|---|
+| `wire/` | JCS, did:key, Ed25519, message ids, swarm ids, message signatures, author and host chains | `internal/conformance`, and `internal/state` for `author-chain.json` |
+| `log/` | RFC 6962 hashes, inclusion and consistency proofs, checkpoints, cosignatures, tiles | `internal/conformance` |
+| `state/` | Logs of rules 1–3 swarms: each entry's verdict, the class of check that refused it, and the state root after it | `internal/state` |
+
+Every expected value in a file is what the Go code computes. The tests that write them fail when a file differs from
+what the code would write, so CI fails on stale vectors; regenerate them with
+
+```sh
+go test ./internal/conformance/ ./internal/state/ -run 'TestVectorsCurrent|TestStateVectorsCurrent' -update
+```
+
+and commit the result. A change that moves a vector changes the protocol or its reference implementation, and the
+diff of the files shows how. `TestStateVectors` replays every state vector and author-chain log from its bytes, so
+the files are the spec the rules are checked against. Every input is deterministic: keys come from fixed seeds, and
+the state logs are the golden logs of `TestPropertyGolden` (`randomLog(seed, 200)`) for the seeds in `vectorSeeds`.
+
+## Files
+
+Each file is one JSON object:
+
+| Field | Meaning |
+|---|---|
+| `format` | `oas-conformance/v1` |
+| `kind` | What the vectors are; the sections below, one per kind |
+| `description` | One sentence |
+| `vectors` | The vectors, in a shape the kind sets (a state log has `entries` instead) |
+
+Hex is lowercase. `error` fields carry the Go code's message: they are informative, and another implementation only
+has to refuse where the vector does. A name in a vector is a label, not something to check.
+
+### `jcs` (`wire/jcs.json`)
+
+`name`, `input` (a JSON text) or `input_hex` (bytes that aren't UTF-8), and either `output`, the RFC 8785 canonical
+form, or `error`, for a text JCS refuses: a duplicate key (after unescaping), a lone or misplaced surrogate escape,
+invalid UTF-8, a number outside a double's range, anything that isn't strict JSON. Numbers are IEEE 754 doubles, so
+`9007199254740993` becomes `9007199254740992`. Keys sort by their UTF-16 code units. Strings escape `"`, `\` and the
+C0 controls (`\b \t \n \f \r` by name, others as `\u00xx` in lowercase hex) and write everything else as UTF-8,
+`/` and U+2028 included.
+
+### `jcs-number` (`wire/jcs-numbers.json`)
+
+`bits`, a double's 64 bits in hex, and `output`, its ECMAScript form (RFC 8785 section 3.2.2.3), or `error` for NaN
+and the infinities. The first 26 are RFC 8785's appendix B; the rest are generated.
+
+### `did-key` (`wire/did-key.json`)
+
+`public_key` (32 bytes) and `did`: `did:key:z` + base58btc(`0xed 0x01` ‖ key). Vectors with `error` and no key are
+ids to refuse: another multicodec or multibase, a key of the wrong length, characters outside the base58 alphabet.
+Only the length is checked, not that the key is a point on the curve.
+
+### `ed25519` (`wire/ed25519.json`)
+
+`public_key`, `message` (hex) and `signature`, with `valid`. Signed vectors carry the 32-byte `seed` (the first three
+are RFC 8032's test vectors 1–3). Verification is RFC 8032's with `S` required below the group order and the check
+`[S]B = R + [k]A` made by comparing encodings, as Go's `crypto/ed25519` does.
+
+### `message-id` (`wire/message-ids.json`)
+
+`input`, a message as a JSON encoder wrote it (field order, indentation and escapes of Go's `encoding/json`),
+`canonical`, its JCS form, which is the message's log entry, and `id`, `sha256:` + the hex SHA-256 of `canonical`.
+
+### `swarm-id` (`wire/swarm-ids.json`)
+
+`genesis` (canonical bytes), `genesis_id`, and `swarm_id`: `oas1` + lowercase unpadded base32 of the id's 32 bytes.
+
+### `message-signature` (`wire/message-signatures.json`)
+
+`message` (canonical bytes) and `valid`; a valid one carries `payload`, the canonical bytes it signs: the message
+with `sig` removed from the swarm metadata. The `sig` must be exactly `eyJhbGciOiJFZDI1NTE5In0` + `..` + the unpadded
+base64url of a 64-byte Ed25519 signature, over `eyJhbGciOiJFZDI1NTE5In0.` + base64url(`payload`), under the key in
+the metadata's `key`. Refused: a changed field, another key named, another JWS header, an attached payload, a
+signature that isn't base64url or is short, one over a non-canonical payload, `S` not reduced, no `sig`, no swarm
+metadata.
+
+### `author-chain` (`wire/author-chain.json`)
+
+Each vector is a log, `name`, `description` and `entries` as in a state log (below), whose every verdict follows
+from signatures, joins, membership and the chains alone: a member's `n` must be one more than its last entry's and
+its `prev` that entry's id, a join starts its chain at `n` 1 with no `prev`, the host's ticks follow the host's own
+chain, and an entry before the genesis leaves the genesis unable to be the first. A checker that knows only those
+rules predicts every verdict and class in this file.
+
+### `rfc6962-hash` (`log/hashes.json`)
+
+`type` `leaf`: `leaf` (bytes, any length) and `hash` = SHA-256(`0x00` ‖ leaf). `type` `node`: `left`, `right`
+and `hash` = SHA-256(`0x01` ‖ left ‖ right). `type` `roots`: `leaves` and `roots`, where `roots[i]` is the root of
+the first `i` leaves; the root of none is SHA-256 of nothing.
+
+### `inclusion-proof` (`log/inclusion.json`)
+
+`leaf` (the entry, 32 bytes), `index`, `size`, `root`, `proof` (hashes, leaf side first, as RFC 9162 section
+2.1.3.1 orders them) and `valid`. Tampered vectors change one input each: a proof hash, the leaf, the index, the
+size, the root, a hash dropped or added, an index past the size.
+
+### `consistency-proof` (`log/consistency.json`)
+
+`old_size`, `old_root`, `new_size`, `new_root`, `proof` (RFC 9162 section 2.1.4.1) and `valid`. Sizes are at least
+1; equal sizes need an empty proof and equal roots.
+
+### `checkpoint` (`log/checkpoints.json`)
+
+`note`, a signed note; `host_vkey`, the host's plain Ed25519 verifier key; `witness_vkeys`, keys of either type
+(below); and `valid`. A valid checkpoint carries its `origin`, `size`, `root` (base64) and `signers`, the names of
+the signatures that verified, in order. A checkpoint is valid when the note opens against the host's and the
+witnesses' keys and the host's key signed it, and its text is a C2SP checkpoint: origin, a size in decimal with no
+sign or leading zero, a root in canonical standard base64 of 32 bytes, then any non-empty extension lines.
+
+Opening a note follows `golang.org/x/mod/sumdb/note`: the note is UTF-8 with no control character but newline; the
+signatures follow the last blank line, each `— <name> <base64(4-byte key ID ‖ signature)>` and a newline, the
+signature at least one byte, the name non-empty with no space or `+`, at most 100 lines; a line whose name and key
+ID match no given key is ignored, a second line for the same key is skipped unchecked, a line for a given key that
+doesn't verify fails the note, and a note with no line that verifies fails.
+
+### `cosignature` (`log/cosignatures.json`)
+
+`type` `vkey`: `name`, `key_type` (1, a plain Ed25519 note key; 4, a cosignature/v1 key), `public_key` and
+`vkey`: `<name>+<key ID>+base64(key_type ‖ key)`, the key ID being the first 4 bytes of SHA-256(name ‖ `\n` ‖
+key_type ‖ key) in hex. `type` `message`: `timestamp`, `text` (a checkpoint's note text) and `message`, the bytes a
+cosignature/v1 signature signs: `cosignature/v1\ntime <timestamp>\n` + text. `type` `count`: a `note`, a list of
+witness `vkeys` and `count`, how many of the listed keys (in order, a key listed twice counted twice) cosigned it. A
+key counts when the note opens against it alone. A cosignature/v1 key verifies its signature lines: the 8-byte
+big-endian timestamp, then an Ed25519 signature of the message above. A plain key verifies plain Ed25519 lines and
+also cosignature/v1 lines under the cosignature/v1 key with its name and public key, as a witness pinned by an old
+plain key upgrades. A key that doesn't parse counts for nothing.
+
+### `tile` (`log/tiles.json`)
+
+The file's `leaves` are a log's entries. `type` `path`: `level` (-1 for entry bundles), `index`, `width` (256 is a
+full tile) and `path`, in c2sp.org/tlog-tiles form with tile height 8. `type` `tile`: `path`, the log `size`, and
+`data` (base64), the tile's bytes read from that log: a hash tile at level L holds the hashes of the 256 subtrees of
+2^(8L) entries each it covers, an entry bundle holds each entry as a 2-byte big-endian length and its bytes.
+
+### `state-log` (`state/*.json`)
+
+`description` and `source` say which generated swarm the log is; `swarm` is its id. Each of `entries`:
+
+| Field | Meaning |
+|---|---|
+| `entry` | The entry's exact bytes: the message's canonical JSON |
+| `id` | `sha256:` + hex SHA-256 of `entry` |
+| `kind` | The action's kind, absent for a message without one |
+| `verdict` | `applied` or `refused` |
+| `class` | For a refused entry, the check that refused it (below) |
+| `error` | For a refused entry, the Go rules' message, informative |
+| `root` | The state root after the entry |
+
+`final_state` is the state after the last entry, as canonical JSON: its SHA-256 is the last root. A refused entry
+changes nothing but the state's entry count, except under `newer_rules`, where it changes nothing at all.
+
+The classes name the checks `state.Apply` makes, in its order; the first that fails names the class:
+
+| Class | The entry |
+|---|---|
+| `signature` | doesn't verify (message signatures, above) |
+| `no_action` | has no data part with an `oas` kind |
+| `rule` | is a `swarm.genesis` the genesis rules refuse, or one that isn't the first entry |
+| `no_genesis` | comes before a genesis |
+| `wrong_swarm` | names another swarm |
+| `newer_rules` | follows the swarm onto rules newer than 3; a replica stops here |
+
+Then by kind. A `clock.tick` or `checkpoint.final` while a voted move waits for its `host.exit` is `moving`, and
+one that breaks the host's chain (`n` one more than the host's last, `prev` its id) is `host_chain`; any other
+refusal of those two, or of a `host.exit` or `member.join`, is `rule`. Any other kind is `moving` while a
+move waits, then `not_member` if it isn't from a current member with the key it names, then `author_chain` if it
+breaks its author's chain, and otherwise `rule`: its action's own rules refused it.
+
+## The Python checker
+
+`conformance/python/check.py` needs Python 3.8 or newer and nothing else: its JSON canonicalization, base58, base32,
+Ed25519 (RFC 8032), JWS, RFC 6962 proof checks (RFC 9162's algorithms, not the recursion the Go code uses), signed
+notes, checkpoints and cosignatures are its own, on the standard library's JSON parser, SHA-256 and SHA-512. It takes
+about 20 seconds, most of it Ed25519 in pure Python.
+
+```sh
+python3 conformance/python/check.py conformance
+```
+
+It prints a line per file and a line per vector it disagrees with, and exits non-zero on any. It checks every wire
+and log vector. It does not implement the state machine, so it computes no state roots and decides no verdict the
+rules decide; for each state log it checks what needs only signatures and chains:
+
+- each entry is canonical JSON and its id is its SHA-256; its `kind` is its action's;
+- the swarm id is the genesis's, and the file's;
+- every outcome its chain model predicts, the vector has: `signature` exactly when the entry's signature fails,
+  `no_action` exactly when it has no action, `no_genesis`, `wrong_swarm` exactly when it names another swarm, a
+  genesis that isn't the first entry, a join that reuses an id or a key or doesn't start at `n` 1, `not_member`,
+  `author_chain` and `host_chain` refusals, `newer_rules` for every entry after the first;
+- every applied entry keeps its author's chain, or the host's for ticks and final checkpoints, and an applied
+  `host.exit` starts the new host's chain with the standby's key;
+- what only the rules decide is accepted when the chains allow it: an applied entry, a `rule` refusal, `moving`,
+  `newer_rules`, and `not_member` for a member a vote removed, which the chains can't see;
+- the final state hashes to the last root, is canonical, names the swarm, counts the entries the rules counted, and
+  holds the chain it tracked for every member and the host.
+
+On `author-chain.json`, where the chains decide everything, it predicts every verdict and class. For each state log it
+prints how many outcomes the chains predicted, how many applied entries had their chain checked, and how many
+refusals it left to the rules.
+
+CI runs the Go tests that keep the files current and replay them, then the checker, on Linux and macOS.

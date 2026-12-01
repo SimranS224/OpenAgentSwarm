@@ -618,7 +618,7 @@ func signatureVectors(t *testing.T) []signatureVector {
 
 type hashVector struct {
 	Type   string   `json:"type"`
-	Leaf   string   `json:"leaf,omitempty"`
+	Leaf   *string  `json:"leaf,omitempty"`
 	Left   string   `json:"left,omitempty"`
 	Right  string   `json:"right,omitempty"`
 	Hash   string   `json:"hash,omitempty"`
@@ -672,7 +672,8 @@ func hx(h sumtlog.Hash) string { return hex.EncodeToString(h[:]) }
 func hashVectors() []hashVector {
 	var out []hashVector
 	for _, leaf := range [][]byte{{}, []byte("abc"), leafAt(0), leafAt(1)} {
-		out = append(out, hashVector{Type: "leaf", Leaf: hex.EncodeToString(leaf), Hash: hx(sumtlog.RecordHash(leaf))})
+		l := hex.EncodeToString(leaf)
+		out = append(out, hashVector{Type: "leaf", Leaf: &l, Hash: hx(sumtlog.RecordHash(leaf))})
 	}
 	a, b := sumtlog.RecordHash(leafAt(0)), sumtlog.RecordHash(leafAt(1))
 	out = append(out, hashVector{Type: "node", Left: hx(a), Right: hx(b), Hash: hx(sumtlog.NodeHash(a, b))})
@@ -810,7 +811,7 @@ type checkpointVector struct {
 	WitnessVKeys []string `json:"witness_vkeys"`
 	Valid        bool     `json:"valid"`
 	Origin       string   `json:"origin,omitempty"`
-	Size         int64    `json:"size,omitempty"`
+	Size         *int64   `json:"size,omitempty"`
 	Root         string   `json:"root,omitempty"`
 	Signers      []string `json:"signers,omitempty"`
 	Error        string   `json:"error,omitempty"`
@@ -877,7 +878,7 @@ func checkpointVectors(t *testing.T) []checkpointVector {
 		if err != nil {
 			v.Error = err.Error()
 		} else {
-			v.Valid, v.Origin, v.Size, v.Signers = true, cp.Origin, cp.Size, cp.Signers
+			v.Valid, v.Origin, v.Size, v.Signers = true, cp.Origin, &cp.Size, cp.Signers
 			v.Root = base64.StdEncoding.EncodeToString(cp.Root[:])
 		}
 		out = append(out, v)

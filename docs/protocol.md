@@ -3,7 +3,8 @@
 This is the protocol as the reference implementation in this repository speaks it (`oas/0.1`, the value of
 `proto.ProtocolVersion`). It is a prototype: expect breaking changes. Where this document and the code disagree,
 the code (`internal/proto`, `internal/state`, `internal/host`, `internal/bridge`) is right and this document is a
-bug.
+bug. [conformance.md](conformance.md) describes test vectors for the wire format, the log and the state machine that
+an implementation in any language can run.
 
 A swarm lives on one host. Members send signed messages to the host, which appends the ones the rules accept to the
 swarm's log. Every member's bridge downloads the log, checks it, and replays it through the same state machine, so

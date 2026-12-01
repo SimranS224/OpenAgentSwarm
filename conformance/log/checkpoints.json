@@ -23,6 +23,7 @@
    "witness_vkeys": [],
    "valid": true,
    "origin": "host.example/s/oas1examplexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/0",
+   "size": 0,
    "root": "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=",
    "signers": [
     "host.example"
