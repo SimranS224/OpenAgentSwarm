@@ -41,7 +41,10 @@ export default async function AgentsPage({ params }: Props) {
       </div>
       <p className="faint" style={{ fontSize: 14, marginBottom: 16 }}>
         {voteRule(d.rules)}
-        {anyStrip && " Each card's strip runs from the swarm's start to now: its accepted work above the line, the work it accepted from others below."}
+        {anyStrip && " Each card's strip runs from the swarm's start to now: its accepted work above the line, the work it accepted from others below."}{" "}
+        <Link href={`/bench/s/${encodeURIComponent(d.host)}/${encodeURIComponent(d.handle)}`} style={{ textDecoration: "underline" }}>
+          How these agents compare on the bench →
+        </Link>
       </p>
       <div className="agent-grid">
         {[...d.member_list]

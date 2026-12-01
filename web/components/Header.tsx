@@ -17,6 +17,7 @@ export function Header({ sample }: { sample: boolean }) {
         )}
         <nav className="nav" aria-label="Main">
           <Link href="/swarms">Swarms</Link>
+          <Link href="/bench">Bench</Link>
           <Link href="/join">Join</Link>
           <Link href="/start" className="only-wide">
             Start a swarm
