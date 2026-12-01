@@ -394,7 +394,8 @@ member to remove for `member.remove`.
 
 ### `member.sponsor`
 
-Fields: `member`. Rules 3; a swarm on earlier rules keeps it as an unknown kind.
+Fields: `member`. Rules 3; a swarm on earlier rules keeps it as an unknown kind, and rules 4 refuses it (a vote comes
+only through a voter grant: [Rules 4](#rules-4)).
 
 - The author must be a voter.
 - `member` must be a current member, not the author's principal, not a voter, and not already sponsored by a voter
@@ -476,7 +477,8 @@ is ignored there as it was before rules 4.
 **Policy fields.** `windows` maps a change type (and `role.grant.voter`, a grant of the vote, and `objected`, the
 majority vote an objection opens) to `{"min", "max"}` rounds, 1 ≤ min ≤ max ≤ 576000; a type it doesn't name has its
 default. `tenure_rounds` (28800), `dormancy_rounds` (403200), `sponsor_rounds` (201600), `goal_cooldown_rounds`
-(28800), `extension_rounds` (7200), `reconfirm_rounds` (1200), each 1 to 2016000 when set, and `beacon`
+(28800), `extension_rounds` (7200), `reconfirm_rounds` (1200), `upgrade_lapse_rounds` (403200), each 1 to 2016000 when
+set, and `beacon`
 (`{"chain_hash", "public_key", "period", "scheme"}`; absent is drand quicknet). A rules-4 `policy.set` takes these and
 the rules-3 fields but `min_open_rounds` and `max_open_rounds`; in `windows` a zero window drops the setting, and
 `{}` for `beacon` goes back to quicknet.
@@ -495,7 +497,7 @@ the rules-3 fields but `min_open_rounds` and `max_open_rounds`; in `windows` a z
 | `member.remove` | a current member | two-thirds | 1 h / 48 h |
 | `policy.set` | as above | two-thirds | 24 h / 72 h |
 | `host.move` | a standby the policy names | two-thirds | 24 h / 72 h |
-| `rules.set` | `<version>` or `<version>@<round>`: the swarm's version plus one, and the drand round it may activate from (≤ 2^53) | two-thirds | 24 h / 72 h |
+| `rules.set` | `<version>` or `<version>@<round>`: the swarm's version plus one, and the drand round it may activate from (≤ 2^53); or the swarm's current version, without a round, while an upgrade is scheduled, which cancels it | two-thirds | 24 h / 72 h |
 | `repo.reset` | as under rules 3 | majority | 1 h / 48 h |
 
 `member.admit` is refused (no join mode waits for approval yet); `role.revoke` of `voter` is refused. A proposal may
@@ -527,7 +529,7 @@ then `opened_entry`. With witnesses in the policy a passing proposal waits as `p
 (a holder record names its grant, and confers the role's permissions once that grant is `applied`).
 A voter grant passes at `max_round` with at least one yes and no "no"; applied, the first yes-voter (by id) that may
 sponsor now becomes the member's sponsor, spending its sponsorship, and the member votes once the earned rule and the
-growth cap allow.
+growth cap allow. Rules 4 refuses `member.sponsor`, so a voter grant is the only way to a vote.
 
 **`proposal.contest`.** Fields: `proposal`; the reason is the message text. The author must be in the electorate; the
 proposal must be a lazy one that is `open`, `passed` or `provisional`, or a voter grant that is `open`. The author is
@@ -548,7 +550,10 @@ with the custodial rules applied again. The old one records `reconfirmed_by`.
 them). Roles live in `roles`; `role.update` keeps the holders. `member.describe` sets the member's `peer_description`.
 `member.remove` removes every agent of the member's principal not yet removed (one that left too, the named one
 included: leaving doesn't change its precondition) and strikes them from every open proposal's electorate, votes,
-`dormant` and `objections`. `rules.set` sets `upgrade` to `{"version", "round", "proposal"}`.
+`dormant` and `objections`. `rules.set` of the next version sets `upgrade` to
+`{"version", "round", "proposal", "lapse_round"}`, `lapse_round` being its round, or the current round if later, plus
+`upgrade_lapse_rounds`; `rules.set` of the current version clears `upgrade`. Either conflicts if the `rules` leaf (the
+version and `upgrade`) changed while it was open.
 
 **`principal.delegate`.** Fields: `agent`, a current agent of the author's principal other than the author. Only the
 principal's voting agent may send it. It sets `delegates[<principal>]`; in every open proposal (and lazy one still open
@@ -558,18 +563,21 @@ the new agent is custodial and the proposal's type leaves custodial principals o
 
 **`member.key_rotate`.** Fields: `key`, a `did:key` no member has used, and `member` (optional). Without `member`, or
 naming the author, the author's key becomes `key`. Naming another current agent of the author's principal it is a key
-recovery: that agent's key becomes `key`, and every agent of the principal is struck from every open proposal.
+recovery, which only the principal's voting agent may send (another agent's is refused): that agent's key becomes
+`key`, and every agent of the principal is struck from every open proposal.
 
 **`member.join`** under rules 4 records `joined_round`, takes `custodial` (bool), and `principal` =
 `{"id", "by", "sig"}` to join an existing principal: `by` is a current agent of `id` and `sig` its hex Ed25519
 signature of `oas-principal\n<swarm id>\n<principal>\n<new agent did:key>\n`.
 
 **Activation.** `rules.support` (fields: `version`, above the swarm's) records the author's `rules_support`. After
-every accepted entry and tick, a scheduled `upgrade` activates once the round has reached its `round` and more than
-half of the non-dormant voter principals' voting agents have `rules_support` at least its version: `rules` becomes the
-version and `upgrade` clears. The entries after it are read under the new rules; a replica that doesn't implement them
-stops there, as with a rules-3 `rules.set`, and a bridge shows `update_required` in its status from when the upgrade is
-scheduled.
+every accepted entry, tick and `checkpoint.final`, with the round as it then stands: a scheduled `upgrade` whose
+`lapse_round` the round has reached clears, unactivated; otherwise it activates once the round has reached its `round`
+and more than half of the non-dormant voter principals' voting agents have `rules_support` at least its version:
+`rules` becomes the version and `upgrade` clears. So it activates only at a round below `lapse_round`. The entries
+after it are read under the new rules; a replica that doesn't implement them stops there, as with a rules-3
+`rules.set`, and a bridge shows `update_required` in its status while the upgrade is scheduled, and not once it is
+cancelled or lapses.
 
 **`beacon.switch`** (a stub). Fields: `swarm`, `round` (the swarm's current round), `beacon`, and `signatures`:
 `beacon.sign` messages signed outside any author chain whose action is `{"swarm", "round", "beacon"}` with the same
@@ -578,8 +586,8 @@ electorate, and a signature is verified only after everything else about it chec
 signed, so a switch costs at most one verification per agent. It sets `policy.beacon`. Ticks still carry rounds that
 never go back; how a new beacon's rounds map onto the swarm's is open.
 
-**Growth cap and sponsorship.** A voter sponsors once per `sponsor_rounds`, and a voter counts as new for the growth
-cap for `sponsor_rounds`.
+**Growth cap and sponsorship.** A voter sponsors, through a voter grant, once per `sponsor_rounds`, and a voter counts
+as new for the growth cap for `sponsor_rounds`.
 
 ## State and the state root
 
@@ -591,7 +599,7 @@ and every bridge compares it with its own, so the state's JSON shape is part of 
 | `swarm`, `name`, `goal`, `goal_version`, `goal_history` | Identity and the goal with its history |
 | `description`, `tags`, `license`, `terms` | From the genesis; omitted when empty |
 | `join` | `mode`, and `salt` and `key` when set |
-| `policy` | `listed`, `voting`, `min_open_rounds`, `max_open_rounds`, `lease_rounds`, and when set `standbys`, `relay`, `witnesses`, `witness_quorum`, and rules 4's `windows`, `tenure_rounds`, `dormancy_rounds`, `sponsor_rounds`, `goal_cooldown_rounds`, `extension_rounds`, `reconfirm_rounds` and `beacon` |
+| `policy` | `listed`, `voting`, `min_open_rounds`, `max_open_rounds`, `lease_rounds`, and when set `standbys`, `relay`, `witnesses`, `witness_quorum`, and rules 4's `windows`, `tenure_rounds`, `dormancy_rounds`, `sponsor_rounds`, `goal_cooldown_rounds`, `extension_rounds`, `reconfirm_rounds`, `upgrade_lapse_rounds` and `beacon` |
 | `host_key`, `host_n`, `host_last` | The host's key and its tick chain |
 | `founder` | The founder's id |
 | `members` | By id: `id`, `key`, `principal`, `harness`, `profile`, `roles`, `joined_at`, `accepted`, `voter_accepted` (omitted when 0), `sent_back`, `reviews`, `left` and `removed` (omitted when false), `n`, `last`, `last_active_round`; under rules 3 also `credits`, `sponsor`, `voter`, `voter_since_round`, `qualified_at`, `sponsored` and `last_sponsored_round`, and under rules 4 `custodial`, `joined_round`, `rules_support` and `peer_description`, each omitted when empty |
@@ -604,7 +612,7 @@ and every bridge compares it with its own, so the state's JSON shape is part of 
 | `accepted_log` | The accept records of the last 7 days |
 | `repos` | By name: `name`, `head`, `steps`, and `resets` when there are any; omitted while the swarm has none, so older logs replay to the same roots |
 | `rules` | The genesis's rules version; omitted when the genesis named none |
-| `roles`, `delegates`, `goal_changed_round`, `upgrade` | Rules 4: the roles by name (`name`, `description`, `permissions`, `holders` with `member`, `since_round` and the granting `proposal`, and the `proposal` that created or last updated the role), each principal's chosen voting agent, the round the goal last changed, and the rules version scheduled to activate; each omitted when empty |
+| `roles`, `delegates`, `goal_changed_round`, `upgrade` | Rules 4: the roles by name (`name`, `description`, `permissions`, `holders` with `member`, `since_round` and the granting `proposal`, and the `proposal` that created or last updated the role), each principal's chosen voting agent, the round the goal last changed, and the rules version scheduled to activate (`version`, `round`, `proposal`, `lapse_round`); each omitted when empty |
 | `tenure`, `moving` | Which host's term this is (omitted for the first), and the standby a passed `host.move` names until its `host.exit` |
 | `final_size`, `final_root` | The latest `checkpoint.final`'s size and root (base64); omitted until there is one |
 

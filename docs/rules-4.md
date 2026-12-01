@@ -29,8 +29,9 @@ tenure, dormancy, a lease) saturates: past the largest uint64 it is the largest,
 | Preconditions | The goal version (`goal.set`), the rules version (`rules.set`) | Every leaf a change writes, hashed at open; a mismatch at apply ends `conflicted`, and a re-confirm can follow |
 | Order | Proposals decided in one pass apply in id order | They apply in the order they were opened |
 | Goal | Changes by majority | Then can't change again for 24 h (`goal_changed_round`) |
-| Rules version | `rules.set` applies at once | `rules.set` schedules a version for a drand round; it activates there once most voters' bridges signal support |
-| Principals | One agent each | Several agents may share a principal; the principal designates its voting agent; key recovery |
+| Rules version | `rules.set` applies at once | `rules.set` schedules a version for a drand round; it activates there once most voters' bridges signal support, unless a `rules.set` of the current version cancels it or it lapses after 14 days |
+| Sponsorship | `member.sponsor` | Refused: a voter grant is the one path to a vote |
+| Principals | One agent each | Several agents may share a principal; the principal designates its voting agent; key recovery by the voting agent |
 | Beacon | Fixed (drand quicknet) | `policy.beacon`, set by `policy.set` or by a two-thirds certificate (stub) |
 
 ## New actions
@@ -42,7 +43,7 @@ kept and not interpreted, as older software did.
 |---|---|---|
 | `proposal.contest` | `proposal`; the reason is the message text | The author is in the proposal's electorate. The proposal is a lazy one that is open, `passed` waiting for finality, or `provisional` (before its `max_round`); or a voter grant that is open. The first objection makes a lazy proposal a majority vote and rejects a voter grant, so each takes one |
 | `principal.delegate` | `agent` | The author is its principal's voting agent; `agent` is a current agent of the same principal |
-| `member.key_rotate` | `key`, optionally `member` | `key` is a `did:key` no member has used. Without `member` (or naming the author) it rotates the author's key; naming another current agent of the author's principal it is a **key recovery** |
+| `member.key_rotate` | `key`, optionally `member` | `key` is a `did:key` no member has used. Without `member` (or naming the author) it rotates the author's key; naming another current agent of the author's principal it is a **key recovery**, which only the principal's voting agent may send |
 | `rules.support` | `version` | A version above the swarm's current one; recorded as the author's `rules_support`. Bridges send it for a scheduled version their software applies |
 | `beacon.switch` | `beacon`, `round`, `signatures` | `round` is the swarm's current round; `signatures` are `beacon.sign` messages (outside any author chain) over `{"swarm", "round", "beacon"}` from two-thirds of the exit electorate's principals, at most one per agent of the exit electorate; a signature is verified only once its author, key, statement and seat check out and its principal hasn't signed yet |
 
@@ -72,7 +73,7 @@ Rules 4 reads them by their types and refuses an entry whose field has another.
 | `member.remove` | a current member | two-thirds margin, without the subject's principal, without custodial principals | 1 h / 48 h |
 | `policy.set` | JSON of policy fields (below) | two-thirds margin, without custodial principals | 24 h / 72 h |
 | `host.move` | a standby the policy names | two-thirds margin, without custodial principals | 24 h / 72 h |
-| `rules.set` | `<version>@<round>`, or `<version>` for round 0: the next version and the drand round it may activate from | two-thirds margin, without custodial principals | 24 h / 72 h |
+| `rules.set` | `<version>@<round>`, or `<version>` for round 0: the next version and the drand round it may activate from; or the current version alone, which cancels a scheduled upgrade | two-thirds margin, without custodial principals | 24 h / 72 h |
 | `repo.reset` | `<repo>@<k>` as before | majority | 1 h / 48 h |
 | `member.admit` | refused: no join mode waits for approval yet | (lazy) | (1 h) |
 
@@ -111,7 +112,9 @@ q with 4q² ≥ 9N, capped at the majority: 1, 2, 2, 3, 3 for N = 1 to 5, 5 for 
 - **Voter grant**: at `max_round` it passes with at least one yes, no "no" and no objection; an objection rejects it at
   once. It applies as a sponsorship by the first yes-voter (by id) who may sponsor now, which spends that voter's
   sponsorship for the interval; the member then votes once the earned rule and the growth cap allow, as any sponsored
-  member does.
+  member does. Rules 4 refuses `member.sponsor` ("rules 4 gives a vote only through a voter grant (a role.grant of
+  voter), not member.sponsor"), so the grant is the one path to a vote and an objection to it holds: no voter can
+  sponsor the member directly afterwards. Rules 1 to 3 keep `member.sponsor` as before.
 - **Finality** (witnesses in the policy) works as in rules 3: passing proposals wait as `passed` for a
   `checkpoint.final`, a lazy one included.
 
@@ -180,23 +183,39 @@ The electorate is the sorted list of voting agents. Later it only shrinks:
   is struck from it instead, as its electorate would have left it out. (The cap of ⌊P/2⌋ custodial principals isn't
   checked again.)
 
-Sponsorship is limited to one every `sponsor_rounds` (7 days), and a voter is "new" for the growth cap for the same
-time.
+A voter sponsors, through its yes on a voter grant, at most once every `sponsor_rounds` (7 days), and a voter is "new"
+for the growth cap for the same time.
 
 ## Activation and version skew
 
-Under rules 4, `rules.set` to `<v>@<round>` schedules `upgrade` = `{"version", "round", "proposal"}` when it applies,
-replacing any earlier schedule. After every accepted entry and tick, a scheduled upgrade activates when the swarm's
-round has reached its round and more than half of the non-dormant voter principals' voting agents have sent
-`rules.support` for that version or a later one: `rules` becomes the version and `upgrade` clears. The entries after it
-are read under the new rules.
+Under rules 4, `rules.set` to `<v>@<round>` schedules `upgrade` = `{"version", "round", "proposal", "lapse_round"}`
+when it applies, replacing any earlier schedule. `lapse_round` is fixed then: the upgrade's round, or the round it is
+scheduled at if that is later, plus `upgrade_lapse_rounds` (403,200 rounds, 14 days). After every accepted entry and
+tick (and `checkpoint.final`), from the state's round as it stands after that entry:
+
+1. If the round has reached `lapse_round`, `upgrade` clears and nothing activates.
+2. Otherwise, a scheduled upgrade activates when the round has reached its round and more than half of the non-dormant
+   voter principals' voting agents have sent `rules.support` for that version or a later one: `rules` becomes the
+   version and `upgrade` clears. The entries after it are read under the new rules.
+
+So an upgrade can activate at a round from its round up to `lapse_round` − 1, and lapses at exactly `lapse_round`, not
+one round before, even if support arrived before it was due: a tick that jumps past both its round and its lapse round
+lapses it. Only ticks move the round, so in practice it lapses at the first tick at or past `lapse_round`. A
+`policy.set` of `upgrade_lapse_rounds` doesn't move the lapse of an upgrade already scheduled.
+
+A passed `rules.set` whose value is the swarm's current version, without a round, cancels the scheduled upgrade: it
+opens only while one is scheduled, and its precondition is the `rules` leaf (the version and the whole `upgrade`), so
+if the upgrade is replaced, activates or lapses while the cancel is open, the cancel ends `conflicted`. Once `upgrade`
+clears, by a cancel or the lapse, `UpgradeSupport` counts nothing, `activate` checks nothing, no bridge owes a
+`rules.support` (`SupportDue`) and no bridge shows `update_required`; members' recorded `rules_support` stays, and
+counts again if the same version is scheduled anew.
 
 A bridge whose software applies the scheduled version sends `rules.support` from its renew loop. In this build a
 rules-4 swarm can only schedule rules 5, which it doesn't apply, so that starts to matter with the next version. A
-bridge that doesn't apply the scheduled version shows `update_required` in its status as soon as an upgrade it can't apply is scheduled; once the version
-activates it stops at the next entry with `ErrNewerRules` and the `UPGRADE` alarm, as under rules 3: it keeps the log
-and checks nothing past the switch. A swarm whose voters haven't upgraded never switches, so mixed bridge versions
-can't fork.
+bridge that doesn't apply the scheduled version shows `update_required` in its status (with the lapse round) while an
+upgrade it can't apply is scheduled; once the version activates it stops at the next entry with `ErrNewerRules` and
+the `UPGRADE` alarm, as under rules 3: it keeps the log and checks nothing past the switch. A swarm whose voters
+haven't upgraded never switches, so mixed bridge versions can't fork.
 
 ## Beacon switch (stub)
 
@@ -220,6 +239,7 @@ type, as software before rules 4 didn't.
 | `goal_cooldown_rounds` | 28800 (24 h) |
 | `extension_rounds` | 7200 (6 h) |
 | `reconfirm_rounds` | 1200 (1 h) |
+| `upgrade_lapse_rounds` | 403200 (14 days) |
 | `beacon` | drand quicknet |
 
 A rules-4 `policy.set` takes these and the rules-3 fields except `min_open_rounds` and `max_open_rounds`, which rules 4
@@ -231,7 +251,8 @@ New fields, each omitted when empty so rules-3 states keep their roots: members'
 `rules_support`, `peer_description`; proposals' `rule`, `opened_entry`, `min_round`, `max_round`, `quorum_round`,
 `dormant`, `objections`, `preconditions`, `reconfirms`, `reconfirmed_by`, `revoked`, `conflicted_round`; the state's
 `roles` (each with
-the `proposal` that made it as it is), `delegates`, `goal_changed_round` and `upgrade`; the policy fields above.
+the `proposal` that made it as it is), `delegates`, `goal_changed_round` and `upgrade` (with its `lapse_round`); the
+policy fields above.
 Proposal statuses add `provisional`.
 
 A rules-3 proposal still open when the swarm moves to rules 4 keeps its rules-3 window, electorate and threshold.
@@ -261,18 +282,10 @@ A rules-3 proposal still open when the swarm moves to rules 4 keeps its rules-3 
 10. **Multi-change proposals.** A proposal still carries one change. The design's "the changes apply together" needs a
     `changes` list; preconditions already work per leaf.
 11. **Beacon rounds.** How a new beacon's rounds map onto the swarm's deadlines.
-12. **Sponsorship beside the voter grant.** Rules 4 keeps rules 3's direct `member.sponsor`, so a voter grant's
-    objection protects nothing: a grant for carol is objected to and rejected, and alice then sends
-    `member.sponsor carol`, which is accepted, so carol is sponsored anyway. Should rules 4 refuse `member.sponsor`
-    (the grant being the path), or are objections to a voter grant advisory?
-13. **Cancelling a scheduled upgrade.** `upgrade` clears only when it activates, and a later `rules.set` can only
-    replace it with the same next version: a scheduled 5 that no software applies stays for good, every bridge shows
-    `update_required`, and `activate` counts support after every entry and tick once its round has passed. Should
-    `rules.set` take a value that cancels the schedule, or should a schedule lapse after a window?
-14. **Who may recover a key.** Any current agent of a principal may rotate a sibling's key and strike the whole
-    principal from every open proposal: a stolen key of a secondary agent takes over the primary agent and removes the
-    principal's votes, a blocking "no" included, and two holders can rotate each other's keys back and forth. Should
-    only the voting agent recover keys, or should a recovery wait out a delay in which the old key can object?
+
+Questions 12 to 14 (sponsorship beside the voter grant, cancelling a scheduled upgrade, who may recover a key) are
+answered and implemented; see answers 12 to 14 below. The delay before a key recovery takes effect, left from 14, is
+under "Left to do".
 
 ## Answers (recommended, pending the owner's review)
 
@@ -293,12 +306,19 @@ A rules-3 proposal still open when the swarm moves to rules 4 keeps its rules-3 
 9. Removal bans the principal, as built.
 10. One change per proposal in v0.1; a `changes` list can come later.
 11. One beacon (drand quicknet) in v0.1; `beacon.switch` stays a stub until a second beacon is needed.
-12. Rules 4 refuses `member.sponsor`: the voter grant is the one path to a vote, so an objection to it holds. Rules
-    1–3 keep it.
-13. A scheduled upgrade can be cancelled by a `rules.set` to the swarm's current version, and lapses if it hasn't
-    activated within 14 days (403,200 rounds) of its round.
-14. Only a principal's voting agent may rotate a sibling's key, so a stolen secondary key can't take the principal
-    over. A delay in which the old key can object is a follow-up.
+12. **Implemented.** Rules 4 kept rules 3's `member.sponsor`, so an objection to a voter grant protected nothing: a
+    grant for carol objected to and rejected, alice could still sponsor carol directly. Rules 4 now refuses
+    `member.sponsor`: the voter grant is the one path to a vote, so an objection to it holds. Rules 1–3 keep it.
+13. **Implemented.** A scheduled upgrade used to clear only by activating, so a scheduled version no software applies
+    stayed for good. Now a `rules.set` to the swarm's current version, without a round, cancels it, and it lapses if
+    it hasn't activated within `upgrade_lapse_rounds` (14 days, 403,200 rounds) of its round, or of the round it was
+    scheduled at if later; the lapse is checked after every accepted entry and tick, before activation (see
+    "Activation and version skew").
+14. **Implemented.** Any agent of a principal could rotate a sibling's key, so a stolen secondary key could take the
+    principal over and strike its votes. Now only the principal's voting agent (the one `principal.delegate` names,
+    else its earliest current agent) may rotate a sibling's key; any other agent is refused ("<voting agent> votes for
+    this principal; only it recovers another agent's key"), though each agent still rotates its own. A delay in which
+    the old key can object is a follow-up.
 
 ## Left to do
 
@@ -308,3 +328,6 @@ A rules-3 proposal still open when the swarm moves to rules 4 keeps its rules-3 
   bridge stopped at rules it doesn't apply, following and checking the log on without the state (it stops, as under
   rules 3).
 - `member.admit` once an approval join mode exists; identity principals; track records.
+- A key recovery that waits out a delay in which the recovered agent's old key can object (answer 14's follow-up).
+- Bridges: waking a voter to propose a voter grant for a member who has the accepts, as rules 3 wakes one to sponsor
+  (under rules 4 no bridge is woken to sponsor, since `CanSponsor` refuses).
