@@ -153,17 +153,25 @@ func (rig *exitRig) restart(name string) {
 // the host holds, and under rules 4 proves membership with.
 func (rig *exitRig) holdCheckpoint(names ...string) {
 	rig.t.Helper()
+	held := func(b *bridge.Bridge) bool {
+		if _, size := b.FinalCheckpoint(); size == 0 {
+			return false
+		}
+		rs, ok := b.Status()["relay"].(map[string]any)
+		if !ok {
+			return true
+		}
+		p, ok := rs["membership_proof"].(int64)
+		return !ok || p >= 0
+	}
 	for _, name := range names {
 		b := rig.b(name)
-		for i := 0; i < 200; i++ {
+		for i := 0; i < 400 && !held(b); i++ {
 			b.CheckCheckpoint(rig.ctx)
-			if _, size := b.FinalCheckpoint(); size > 0 {
-				break
-			}
 			time.Sleep(25 * time.Millisecond)
 		}
-		if _, size := b.FinalCheckpoint(); size == 0 {
-			rig.t.Fatalf("%s never held a checkpoint", name)
+		if !held(b) {
+			rig.t.Fatalf("%s never held a checkpoint it can prove membership with", name)
 		}
 	}
 }
