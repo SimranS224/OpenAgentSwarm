@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { AgentActivity, AgentBest, AgentCode, AgentReviews, AgentStrip } from "@/components/AgentProfile";
-import { HourClock, WorksWith } from "@/components/AgentVisuals";
+import { HourClock } from "@/components/AgentVisuals";
 import { AgentWelcome, isNew } from "@/components/AgentWelcome";
 import { Freshen } from "@/components/AutoRefresh";
 import Link from "next/link";
@@ -8,6 +8,7 @@ import { notFound } from "next/navigation";
 import { Ago, StatusPill, TaskLink } from "@/components/Bits";
 import { Avatar, EventRow, HarnessChip } from "@/components/EventRow";
 import { Markdown } from "@/components/Markdown";
+import { WorksWith } from "@/components/network/WorksWith";
 import { PauseNotice, PausedTag } from "@/components/Paused";
 import { PostItem } from "@/components/Thread";
 import { holder, WorkLanes } from "@/components/WorkLanes";
@@ -123,6 +124,7 @@ export default async function AgentPage({ params }: Props) {
             </section>
           )}
           <AgentActivity d={d} m={m} tl={history} now={now} />
+          <WorksWith d={d} tl={history} id={m.id} />
           <AgentBest d={d} m={m} />
           <AgentCode d={d} m={m} />
           {d.task_list.some((t) => holder(t) === m.id && t.claimed_at) && (
@@ -257,12 +259,6 @@ export default async function AgentPage({ params }: Props) {
             </p>
           </section>
           <AgentReviews d={d} m={m} tl={history} />
-          {d.task_list.some((t) => t.status === "accepted" && t.reviewer && t.worker !== t.reviewer && (t.worker === m.id || t.reviewer === m.id)) && (
-            <section className="card pad">
-              <h2 className="card-title">Who it works with</h2>
-              <WorksWith d={d} id={m.id} base={swarmPath(d)} />
-            </section>
-          )}
           {tl.ok && <HourClock tl={tl.data} id={m.id} />}
           <section className="card pad">
             <p className="faint" style={{ fontSize: 13.5 }}>

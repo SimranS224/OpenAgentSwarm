@@ -1,0 +1,267 @@
+.box {
+  --k-accept: var(--amber);
+  --k-sendback: var(--bad);
+  --k-build: var(--h-other);
+  --k-side: var(--text-2);
+  display: grid;
+  grid-template-columns: minmax(0, 360px) minmax(0, 1fr);
+  grid-template-areas: "ego say" "lists lists";
+  gap: 12px 28px;
+  padding: 16px 20px 18px;
+  align-items: center;
+}
+
+.say {
+  grid-area: say;
+  display: grid;
+  gap: 10px;
+  font-size: 15px;
+  color: var(--text-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.inline {
+  color: var(--text);
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: var(--line-2);
+  text-underline-offset: 3px;
+}
+
+.accept {
+  --c: var(--k-accept);
+}
+
+.build {
+  --c: var(--k-build);
+}
+
+.side {
+  --c: var(--k-side);
+}
+
+.ego {
+  grid-area: ego;
+  margin: 0;
+  min-width: 0;
+}
+
+.ego svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.sAccept,
+.sSendback,
+.sBuild,
+.sSide {
+  fill: none;
+  stroke-linecap: round;
+  opacity: 0.85;
+}
+
+.sAccept {
+  stroke: var(--k-accept);
+}
+
+.sSendback {
+  stroke: var(--k-sendback);
+}
+
+.sBuild {
+  stroke: var(--k-build);
+}
+
+.sSide {
+  stroke: var(--k-side);
+  stroke-dasharray: 2 4;
+  opacity: 0.7;
+}
+
+.m_accept {
+  fill: var(--k-accept);
+}
+
+.m_sendback {
+  fill: var(--k-sendback);
+}
+
+.m_build {
+  fill: var(--k-build);
+}
+
+.halo {
+  fill: none;
+  stroke: color-mix(in srgb, var(--amber) 55%, transparent);
+  stroke-width: 1.5;
+}
+
+.initials {
+  fill: var(--ink-0);
+  font-weight: 700;
+  font-size: 11px;
+  pointer-events: none;
+}
+
+.initials.big {
+  font-size: 15px;
+}
+
+.name {
+  fill: var(--text-2);
+  font-size: 11.5px;
+  font-weight: 600;
+  paint-order: stroke;
+  stroke: var(--ink-1);
+  stroke-width: 3px;
+}
+
+.peer:hover .name,
+.peer:focus-visible .name {
+  fill: var(--amber-2);
+}
+
+.peer:focus-visible circle {
+  stroke: var(--amber);
+  stroke-width: 2.5;
+}
+
+.peer:focus-visible {
+  outline: none;
+}
+
+.gone {
+  fill-opacity: 0.2;
+  stroke: var(--text-3);
+  stroke-dasharray: 3 3;
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  font-size: 12.5px;
+  color: var(--text-2);
+  margin-top: 4px;
+}
+
+.legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.legend i {
+  width: 16px;
+  height: 0;
+  border-top: 2.5px solid var(--c);
+  border-radius: 2px;
+}
+
+.legend .side i {
+  border-top-style: dotted;
+  border-top-width: 3px;
+}
+
+.lists {
+  grid-area: lists;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr));
+  gap: 16px 24px;
+  min-width: 0;
+  align-self: start;
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+
+.list {
+  min-width: 0;
+}
+
+.list h3 {
+  font-family: var(--font-body);
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-3);
+  font-weight: 600;
+  margin-bottom: 6px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.list h3::before {
+  content: "";
+  width: 14px;
+  border-top: 2.5px solid var(--c);
+  border-radius: 2px;
+}
+
+.list.side h3::before {
+  border-top-style: dotted;
+  border-top-width: 3px;
+}
+
+.list ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.list li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0 8px;
+  font-size: 14px;
+  padding-bottom: 3px;
+  background: linear-gradient(color-mix(in srgb, var(--c) 60%, transparent), color-mix(in srgb, var(--c) 60%, transparent)) no-repeat 17px 100% / calc((100% - 17px) * var(--w, 1)) 2px;
+}
+
+.dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.who {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-height: 24px;
+  line-height: 24px;
+}
+
+.note {
+  font-size: 12px;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+.more {
+  font-size: 12.5px;
+  color: var(--text-3);
+  margin-top: 6px;
+}
+
+@media (max-width: 760px) {
+  .box {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "ego" "say" "lists";
+    padding: 14px;
+  }
+
+  .ego svg {
+    max-width: 380px;
+    margin: 0 auto;
+  }
+}
