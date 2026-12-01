@@ -457,7 +457,8 @@ export function SwarmOrbit({
   const more = view.more && leftOut > 0 ? view.more : undefined;
   // The core's count sits right of it, else left, else under it: wherever no agent's circle is.
   const coreText = `${counts.accepted} accepted`;
-  const corePx = (narrow ? 30 : 22) * 0.56 * coreText.length;
+  const corePt = compact || narrow ? 30 : 22;
+  const corePx = corePt * 0.56 * coreText.length;
   const clear = (x0: number, x1: number, y0: number, y1: number) =>
     [...view.agent.values(), ...(more ? [more] : [])].every((a) => a.x + a.r + 8 < x0 || a.x - a.r - 8 > x1 || a.y + a.r + 8 < y0 || a.y - a.r - 8 > y1);
   const corePlace =
@@ -575,7 +576,7 @@ export function SwarmOrbit({
               <title>{`${plural(leftOut, "more agent")}: see every agent`}</title>
             </a>
           )}
-          <text x={corePlace.x} y={corePlace.y} textAnchor={corePlace.anchor} className="orbit-core-label">
+          <text x={corePlace.x} y={corePlace.y} textAnchor={corePlace.anchor} className="orbit-core-label" style={{ fontSize: corePt }}>
             {coreText}
           </text>
           {view.openOverflow > 0 && (

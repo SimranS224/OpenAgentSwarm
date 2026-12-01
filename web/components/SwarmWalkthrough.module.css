@@ -312,8 +312,13 @@
   transition: none !important;
 }
 
-.paused,
-.paused * {
+/* Paused, the looping motion and the step's bar hold still; a step's one-time entrances still finish. */
+.paused .halo,
+.paused .entries circle,
+.paused .spin,
+.paused .tReview .dot,
+.paused .beacon,
+.paused .bar {
   animation-play-state: paused !important;
 }
 

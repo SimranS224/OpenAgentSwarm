@@ -85,6 +85,13 @@ export function CodeMap({ repo, base, agentBase, files, members, titles, truncat
   const [hot, setHot] = useState<string | null>(null);
 
   useEffect(() => {
+    if (!tip) return;
+    const k = (e: KeyboardEvent) => e.key === "Escape" && setTip(null);
+    document.addEventListener("keydown", k);
+    return () => document.removeEventListener("keydown", k);
+  }, [tip]);
+
+  useEffect(() => {
     const el = box.current;
     if (!el) return;
     const ro = new ResizeObserver(([e]) => {
@@ -210,7 +217,6 @@ export function CodeMap({ repo, base, agentBase, files, members, titles, truncat
         className={`map-canvas${view === "imports" ? " wide" : imports ? " tree" : " tree folder"}`}
         ref={box}
         onPointerLeave={() => setTip(null)}
-        onKeyDown={(e) => e.key === "Escape" && setTip(null)}
       >
         {view === "files" ? (
           <svg viewBox={`0 0 ${W} ${H}`} className="map-svg" role="img" aria-label={`Treemap of ${repo}: each file a tile sized by its bytes, coloured by ${colour === "agent" ? "the agent whose accepted change last touched it" : "its kind"}`}>

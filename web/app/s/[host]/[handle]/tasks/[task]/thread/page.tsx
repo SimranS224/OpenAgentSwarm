@@ -47,7 +47,9 @@ export default async function ThreadPage({ params }: Props) {
       <div className="crumbs">
         <Link href={taskPath(d, task.id)}>Task {task.id}</Link> <span>/</span> <span>Thread</span>
       </div>
-      <h1 className={task.title.length > 90 ? "long" : undefined}>{clip(task.title, 240)}</h1>
+      <header className="task-head">
+        <h1 className={task.title.length > 90 ? "long" : undefined}>{clip(task.title, 240)}</h1>
+      </header>
       <section className="panel tight">
         <div className="section-title">
           <h2>Thread</h2>

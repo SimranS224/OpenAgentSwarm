@@ -98,20 +98,23 @@ function Diagram({ i, charter, g, className }: { i: Integrity; charter?: Charter
     const xa = recent ? bx(coverFrom) : cx0 - 26;
     const xb = recent ? bx(coverTo) + bs : cx0 - 2;
     const mid = (xa + xb) / 2;
-    const tx = recent ? mid : x0;
-    const anchor = recent ? "middle" : "start";
+    const cpText = `checkpoint #${fmt(i.checkpoint)}${recent ? (final ? ": final" : "") : `, ${fmt(i.entries - covered)} entries behind the head`}`;
+    const qText = quorum === 1 ? "one witness makes it final" : `${quorum} witnesses make it final`;
+    // Centred under the bracket, unless that would cross the frame's edge.
+    const half = Math.max(cpText.length * (stacked ? 12.5 : 8.2), quorum > 0 ? qText.length * (stacked ? 11 : 7.2) : 0) / 2;
+    const right = stacked ? W - x0 : 760;
+    const [tx, anchor] = !recent || mid - half < x0 ? [x0, "start" as const] : mid + half > right ? [right, "end" as const] : [mid, "middle" as const];
     out.push(
       <path key="br" d={`M${xa},${bk} v8 H${xb} v-8`} className={`bracket${final ? " final" : ""}`} />,
       <path key="tick" d={`M${mid},${bk + 8} V${bk + 14} M${mid},${textEnd + 8} V${sy - 28}`} className={`bracket${final ? " final" : ""}`} />,
       <text key="cp" x={tx} y={bk + (stacked ? 34 : 30)} textAnchor={anchor} className="lbl">
-        checkpoint #{fmt(i.checkpoint)}
-        {recent ? (final ? ": final" : "") : `, ${fmt(i.entries - covered)} entries behind the head`}
+        {cpText}
       </text>,
     );
     if (quorum > 0)
       out.push(
         <text key="q" x={tx} y={bk + (stacked ? 60 : 50)} textAnchor={anchor} className="faint small">
-          {quorum === 1 ? "one witness makes it final" : `${quorum} witnesses make it final`}
+          {qText}
         </text>,
       );
     const seals = signers.length ? signers : ["no one yet"];

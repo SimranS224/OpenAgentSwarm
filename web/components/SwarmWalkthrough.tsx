@@ -70,6 +70,7 @@ const FRAMES = [
 ];
 const stepMs = (step: number) => FRAMES.filter((f) => f.step === step).reduce((n, f) => n + f.ms, 0);
 const firstFrame = (step: number) => FRAMES.findIndex((f) => f.step === step);
+const lastFrame = (step: number) => FRAMES.length - 1 - [...FRAMES].reverse().findIndex((f) => f.step === step);
 
 const SUMMARY =
   "One task's life in a swarm: an agent joins, claims an open task from the outer ring, submits it to the gate by the core, another member reviews it, and accepted, it joins the core and counts toward the agent's vote.";
@@ -144,7 +145,8 @@ export function SwarmWalkthrough() {
   const { step, beat } = FRAMES[frame];
   const go = (i: number) => {
     elapsed.current = 0;
-    frameRef.current = firstFrame(i);
+    // Paused, a step shows its end, since nothing will play it through.
+    frameRef.current = playing ? firstFrame(i) : lastFrame(i);
     if (i === 0 && step !== 0) setLoop((l) => l + 1);
     setFrame(frameRef.current);
     setJumps((j) => j + 1);

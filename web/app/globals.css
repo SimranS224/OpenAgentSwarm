@@ -3549,7 +3549,9 @@ a.stat:hover {
 }
 
 @media (max-width: 640px) {
-  .orbit-name,
+  .orbit-name {
+    font-size: 30px;
+  }
 
   .orbit-more-n {
     font-size: calc(26px * var(--s, 1));
@@ -3635,10 +3637,6 @@ a.stat:hover {
 
 .orbit.compact .orbit-name {
   font-size: 28px;
-}
-
-.orbit.compact .orbit-core-label {
-  font-size: 30px;
 }
 
 .orbit.compact .orbit-controls {
@@ -3984,9 +3982,6 @@ a.stat:hover {
     font-size: 27px;
   }
 
-  .orbit-core-label {
-    font-size: 30px;
-  }
 }
 
 .orbit-tip.below {
