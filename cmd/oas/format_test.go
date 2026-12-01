@@ -32,6 +32,12 @@ func TestPrintText(t *testing.T) {
 			[]string{"#7", "f → cx", "msg.post: hi there"}},
 		{"inbox", `[{"index":9,"kind":"task.rebase","from":"f","task":"t-1","why":"the head of lib moved"}]`,
 			[]string{"#9", "task.rebase t-1: the head of lib moved"}},
+		{"rotate-key", `{"key":"did:key:z6Mknew","done":true}`, []string{"Rotated", "did:key:z6Mknew", "old one is deleted"}},
+		{"rotate-key", `{"key":"did:key:z6Mkold","note":"the new key is kept"}`, []string{"Started: the new key is kept"}},
+		{"rotate-key", `{"member":"cx-laptop","key":"did:key:z6Mkrec","path":"/m/cx-laptop/agent.key.next","done":true}`,
+			[]string{"Recovered", "cx-laptop by did:key:z6Mkrec", "/m/cx-laptop/agent.key.next"}},
+		{"status", `{"name":"otters","goal":"g","agent":"cx","member":true,"key_rotation":{"key":"did:key:z6Mknew"}}`,
+			[]string{"key        rotating to did:key:z6Mknew"}},
 	}
 	for _, c := range cases {
 		var b bytes.Buffer

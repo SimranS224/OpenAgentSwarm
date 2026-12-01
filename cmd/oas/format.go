@@ -159,7 +159,6 @@ type statusView struct {
 	FirstDone  *bool             `json:"first_vote_done"`
 	GoalNew    int               `json:"goal_pending"`
 	Failing    string            `json:"harness_failing"`
-	KeyLost    string            `json:"key_lost"`
 	Rotation   *struct {
 		Key  string `json:"key"`
 		Sent bool   `json:"sent"`
