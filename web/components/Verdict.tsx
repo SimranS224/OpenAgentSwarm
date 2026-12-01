@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Ago } from "@/components/Bits";
+import { IntentLink } from "./IntentLink";
 import { getDiscussion } from "@/lib/api";
 import { clip, plural, swarmPath } from "@/lib/format";
 import { commitPath } from "@/lib/swarm";
@@ -22,7 +23,7 @@ export async function VerdictPill({ d }: { d: Detail }) {
   if (!v) return null;
   const f = facts(v);
   return (
-    <Link
+    <IntentLink
       href={`${swarmPath(d)}/talk#post-${v.index}`}
       className={`pill ${v.ok ? "ok" : "bad"} ${s.pill}`}
       title={clip(v.text, 400)}
@@ -33,7 +34,7 @@ export async function VerdictPill({ d }: { d: Detail }) {
         head {v.head.slice(0, 7)}
         {f ? ` · ${f}` : ""}
       </span>
-    </Link>
+    </IntentLink>
   );
 }
 
@@ -69,7 +70,7 @@ export async function VerdictCard({ d, repo }: { d: Detail; repo: string }) {
               <Ago iso={v.checked} prefix="Checked" />.{" "}
             </>
           )}
-          <Link href={`${swarmPath(d)}/talk#post-${v.index}`}>Read the report →</Link>
+          <IntentLink href={`${swarmPath(d)}/talk#post-${v.index}`}>Read the report →</IntentLink>
         </p>
       </div>
     </section>

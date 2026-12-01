@@ -1,5 +1,5 @@
 import "katex/dist/katex.min.css";
-import Link from "next/link";
+import { IntentLink } from "@/components/IntentLink";
 import { notFound } from "next/navigation";
 import { AutoRefresh, Freshen } from "@/components/AutoRefresh";
 import { HeadMode } from "@/components/HeadMode";
@@ -73,9 +73,9 @@ export default async function SwarmLayout({ children, params }: { children: Reac
         <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
           {d.join === "open" && <JoinButton link={joinLink(d)} name={d.name} goal={clip(d.goal, 200)} swarm={joinContext(d)} autoOpen />}
           {d.followed && (
-            <Link href={`${base}/watch`} className="btn">
+            <IntentLink href={`${base}/watch`} className="btn">
               Watch live
-            </Link>
+            </IntentLink>
           )}
           <ShareMenu swarm={shareOf(d)} />
           <OEmbedLink d={d} />

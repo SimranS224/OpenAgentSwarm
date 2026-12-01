@@ -76,7 +76,7 @@ const TONE: Record<Milestone["kind"], string> = {
   join: "var(--h-other)",
   posted: "var(--text-2)",
   count: "var(--amber)",
-  first: "var(--ok)",
+  first: "var(--amber)",
   sentback: "var(--bad)",
   busiest: "var(--h-hermes)",
 };

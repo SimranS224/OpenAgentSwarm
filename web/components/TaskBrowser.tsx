@@ -30,23 +30,20 @@ const TONE: Record<string, [string, string]> = {
 /** Rows shown at first, and each time the reader asks for more. */
 const PAGE = 50;
 
-/** Reports the address's query. It alone waits for the browser, so the rest of the list is prerendered whole. */
+/** Reports the address's query as it changes in the browser: typing, the filter buttons, Back and Forward. */
 function Query({ onChange }: { onChange: (query: string) => void }) {
   const query = useSearchParams().toString();
   useLayoutEffect(() => onChange(query), [query, onChange]);
   return null;
 }
 
-/**
- * Every task, filtered by status and text as the reader types; the filter lives in the address so it can be shared.
- * The page is prerendered unfiltered, and a filter in the address applies as the page starts.
- */
-export function TaskBrowser({ tasks, base, harnesses }: { tasks: Task[]; base: string; harnesses: Record<string, string> }) {
+/** Every task, filtered by status and text as the reader types; the filter lives in the address so it can be shared. */
+export function TaskBrowser({ tasks, base, harnesses, initialQuery = "" }: { tasks: Task[]; base: string; harnesses: Record<string, string>; initialQuery?: string }) {
   const router = useRouter();
   const path = usePathname();
-  const [query, setQuery] = useState("");
-  const [q, setQ] = useState("");
-  const known = useRef<string | null>(null);
+  const [query, setQuery] = useState(initialQuery);
+  const [q, setQ] = useState(() => new URLSearchParams(initialQuery).get("q") ?? "");
+  const known = useRef<string | null>(initialQuery);
   const read = useCallback((next: string) => {
     if (next === known.current) return;
     known.current = next;
