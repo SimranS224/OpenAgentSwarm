@@ -1173,8 +1173,9 @@ The relay checks, in order:
 
 A checkpoint's signatures vouch for every entry in the log, so the relay needs no BLS check of the tick's drand
 signature, which every replica made when it applied the tick. A proof costs the relay one host signature and one per
-witness, the tick's signature, an inclusion proof and two map proofs (at most 256 hashes each), and is at most 256 KiB;
-the relay checks it after its room and rate limits, and before it reads drand or writes.
+witness, the tick's signature, an inclusion proof and two map proofs (at most 256 hashes each); a post's body, proof
+and genesis included, is at most 388 KiB. The relay checks a proof after its room and rate limits, and before it reads
+drand or writes.
 
 **What it keeps.** Per swarm: the newest tick it verified (the checkpoint size, the tick's index and round) and the
 witness rule that tick's policy names, both on disk; and in memory each member key it verified, with the round of the

@@ -22,7 +22,8 @@ import (
 // admitted at most this long after on an older proof.
 const DefaultMaxProofLag = 200
 
-// MaxProof bounds a membership proof's size; a proof is a checkpoint, one tick, an inclusion proof and two map proofs.
+// MaxProof is the room a post's body has for a membership proof: a checkpoint, one tick, an inclusion proof and two
+// map proofs.
 const MaxProof = 256 << 10
 
 var (
