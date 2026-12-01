@@ -60,6 +60,14 @@ func signedBy(t *testing.T, ctx context.Context, url string, r *bridge.Bridge, a
 	return err
 }
 
+// rotationTo is agent's member.key_rotate of its own key to k, with k's proof at the position signedBy signs it at.
+func rotationTo(r *bridge.Bridge, agent string, k ed25519.PrivateKey) map[string]any {
+	st := r.State()
+	key := proto.DIDKey(k.Public().(ed25519.PublicKey))
+	return map[string]any{"oas": "member.key_rotate", "key": key, "proof": hex.EncodeToString(ed25519.Sign(k,
+		state.KeyRotateStatement(st.SwarmID, agent, st.Members[agent].N+1, agent, key)))}
+}
+
 // TestRotateKeyThenKeepWorking rotates a member's key through its bridge's socket, as oas rotate-key does: the log
 // and every replica take the new key, agent.key holds it, the member keeps posting and claiming across a restart of
 // its bridge, and the host refuses what the old key signs.
@@ -234,8 +242,7 @@ func recoveredKeyIsTakenUp(t *testing.T, password bool) {
 	}
 
 	thief := proto.NewKey()
-	if err := signedBy(t, ctx, url, lb, "founder-laptop", laptop, map[string]any{"oas": "member.key_rotate",
-		"key": proto.DIDKey(thief.Public().(ed25519.PublicKey))}); err != nil {
+	if err := signedBy(t, ctx, url, lb, "founder-laptop", laptop, rotationTo(lb, "founder-laptop", thief)); err != nil {
 		t.Fatal(err)
 	}
 	var st map[string]any

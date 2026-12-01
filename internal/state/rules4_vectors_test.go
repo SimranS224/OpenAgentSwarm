@@ -1,6 +1,8 @@
 package state
 
 import (
+	"crypto/ed25519"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"maps"
@@ -27,7 +29,7 @@ func rules4Vectors() []vector {
 	for _, f := range []func() []vector{quorumVectors, thresholdVectors, typeVectors, lazyVectors, voterGrantVectors,
 		electorateVectors, extensionVectors, orderVectors, cooldownVectors, activationVectors, upgradeEndVectors,
 		sponsorVectors, beaconVectors, roleVectors, charterVectors, olderRulesVectors, miscVectors, drawVectors,
-		seenRoundVectors} {
+		seenRoundVectors, proofVectors} {
 		vs = append(vs, f()...)
 	}
 	return vs
@@ -876,8 +878,7 @@ func electorateVectors() []vector {
 			v.cast(pid, "yes", v.founder, v.by["m01"])
 			v.cast(pid, "no", v.by["m00"])
 			fresh := proto.NewKey()
-			mustOK(c.t, v.apply(v.by["m00"], map[string]any{"oas": "member.key_rotate", "member": "m00b",
-				"key": did(fresh)}, ""))
+			mustOK(c.t, v.apply(v.by["m00"], v.rotation(v.by["m00"], "m00b", fresh), ""))
 			v.electorateIs(pid, "founder", "m01", "m02")
 			if _, ok := v.p(pid).Votes["m00"]; ok {
 				c.t.Fatal("the principal's vote should be struck")
@@ -892,8 +893,7 @@ func electorateVectors() []vector {
 			v := c.world("all", 1)
 			m0b := v.joinUnder("m00b", v.by["m00"])
 			fresh := proto.NewKey()
-			mustOK(c.t, v.apply(v.by["m00"], map[string]any{"oas": "member.key_rotate", "member": "m00b",
-				"key": did(fresh)}, ""))
+			mustOK(c.t, v.apply(v.by["m00"], v.rotation(v.by["m00"], "m00b", fresh), ""))
 			mustFail(c.t, v.apply(m0b, map[string]any{"oas": "msg.post"}, "with the old key"), "the old key")
 			mustOK(c.t, v.apply(&actor{id: "m00b", key: fresh, n: m0b.n, last: m0b.last},
 				map[string]any{"oas": "msg.post"}, "with the new key"))
@@ -904,8 +904,8 @@ func electorateVectors() []vector {
 			pid := v.open(v.founder, "goal.set", "Stolen key goal")
 			v.cast(pid, "no", v.by["m00"])
 			before := v.st.Clone()
-			mustFailWith(c.t, v.apply(m0b, map[string]any{"oas": "member.key_rotate", "member": "m00",
-				"key": did(proto.NewKey())}, ""), "m00 votes for this principal; only it recovers another agent's key")
+			mustFailWith(c.t, v.apply(m0b, v.rotation(m0b, "m00", proto.NewKey()), ""),
+				"m00 votes for this principal; only it recovers another agent's key")
 			before.Entries = v.st.Entries
 			if before.Root() != v.st.Clone().Root() {
 				c.t.Fatal("a refused recovery changed the state")
@@ -918,10 +918,10 @@ func electorateVectors() []vector {
 			v := c.world("all", 1)
 			m0b := v.joinUnder("m00b", v.by["m00"])
 			mustOK(c.t, v.apply(v.by["m00"], map[string]any{"oas": "principal.delegate", "agent": "m00b"}, ""))
-			mustFailWith(c.t, v.apply(v.by["m00"], map[string]any{"oas": "member.key_rotate", "member": "m00b",
-				"key": did(proto.NewKey())}, ""), "m00b votes for this principal")
+			mustFailWith(c.t, v.apply(v.by["m00"], v.rotation(v.by["m00"], "m00b", proto.NewKey()), ""),
+				"m00b votes for this principal")
 			fresh := proto.NewKey()
-			mustOK(c.t, v.apply(m0b, map[string]any{"oas": "member.key_rotate", "member": "m00", "key": did(fresh)}, ""))
+			mustOK(c.t, v.apply(m0b, v.rotation(m0b, "m00", fresh), ""))
 			if v.st.Members["m00"].Key != did(fresh) {
 				c.t.Fatal("the delegate's recovery should take")
 			}
@@ -931,10 +931,9 @@ func electorateVectors() []vector {
 			m0b := v.joinUnder("m00b", v.by["m00"])
 			m0c := v.joinUnder("m00c", v.by["m00"])
 			mustOK(c.t, v.apply(v.by["m00"], map[string]any{"oas": "member.leave"}, ""))
-			mustFailWith(c.t, v.apply(m0c, map[string]any{"oas": "member.key_rotate", "member": "m00b",
-				"key": did(proto.NewKey())}, ""), "m00b votes for this principal")
-			mustOK(c.t, v.apply(m0b, map[string]any{"oas": "member.key_rotate", "member": "m00c",
-				"key": did(proto.NewKey())}, ""))
+			mustFailWith(c.t, v.apply(m0c, v.rotation(m0c, "m00b", proto.NewKey()), ""),
+				"m00b votes for this principal")
+			mustOK(c.t, v.apply(m0b, v.rotation(m0b, "m00c", proto.NewKey()), ""))
 		}},
 		{"key rotation/a sibling that doesn't vote still rotates its own key", func(c *vctx) {
 			v := c.world("all", 2)
@@ -943,11 +942,7 @@ func electorateVectors() []vector {
 			v.cast(pid, "yes", v.by["m00"])
 			for _, named := range []string{"", "m00b"} {
 				fresh := proto.NewKey()
-				act := map[string]any{"oas": "member.key_rotate", "key": did(fresh)}
-				if named != "" {
-					act["member"] = named
-				}
-				mustOK(c.t, v.apply(m0b, act, ""))
+				mustOK(c.t, v.apply(m0b, v.rotation(m0b, named, fresh), ""))
 				m0b.key = fresh
 			}
 			if v.st.Members["m00b"].Key != did(m0b.key) || v.p(pid).Votes["m00"] != "yes" ||
@@ -959,22 +954,21 @@ func electorateVectors() []vector {
 			v := c.world("all", 2)
 			pid := v.open(v.founder, "goal.set", "Rotated goal")
 			v.cast(pid, "yes", v.by["m00"])
-			mustOK(c.t, v.apply(v.by["m00"], map[string]any{"oas": "member.key_rotate", "key": did(proto.NewKey())}, ""))
+			mustOK(c.t, v.apply(v.by["m00"], v.rotation(v.by["m00"], "", proto.NewKey()), ""))
 			if v.p(pid).Votes["m00"] != "yes" || len(v.p(pid).Electorate) != 3 {
 				c.t.Fatalf("a rotation by the member itself: %+v", v.p(pid))
 			}
 		}},
 		{"key rotation/a key in use is refused", func(c *vctx) {
 			v := c.world("all", 1)
-			mustFailWith(c.t, v.apply(v.by["m00"], map[string]any{"oas": "member.key_rotate",
-				"key": v.st.Members["founder"].Key}, ""), "already belongs")
+			mustFailWith(c.t, v.apply(v.by["m00"], v.rotation(v.by["m00"], "", v.founder.key), ""), "already belongs")
 			mustFail(c.t, v.apply(v.by["m00"], map[string]any{"oas": "member.key_rotate", "key": "did:key:nope"}, ""),
 				"a key that isn't one")
 		}},
 		{"key recovery/only an agent of the same principal recovers", func(c *vctx) {
 			v := c.world("all", 2)
-			mustFailWith(c.t, v.apply(v.by["m01"], map[string]any{"oas": "member.key_rotate", "member": "m00",
-				"key": did(proto.NewKey())}, ""), "not a current agent of this principal")
+			mustFailWith(c.t, v.apply(v.by["m01"], v.rotation(v.by["m01"], "m00", proto.NewKey()), ""),
+				"not a current agent of this principal")
 		}},
 		{"removal/bans every agent of the principal and strikes them", func(c *vctx) {
 			v := c.world("all", 3)
@@ -2184,6 +2178,178 @@ func olderRulesVectors() []vector {
 }
 
 // miscVectors: the rest of the rules.
+// proofVectors: a member.key_rotate carries the new key's signature of its statement (KeyRotateStatement), and a
+// rotation without one that verifies, here, for this author at this position, this member and this key, is refused
+// and changes nothing.
+func proofVectors() []vector {
+	refused := func(c *vctx, v *vw, a *actor, act map[string]any, want string) {
+		c.t.Helper()
+		before := v.st.Clone()
+		mustFailWith(c.t, v.apply(a, act, ""), want)
+		before.Entries = v.st.Entries
+		if before.Root() != v.st.Clone().Root() {
+			c.t.Fatal("a refused rotation changed the state")
+		}
+	}
+	signed := func(v *vw, signer ed25519.PrivateKey, swarm, by string, n uint64, member string, key string) string {
+		return hex.EncodeToString(ed25519.Sign(signer, KeyRotateStatement(swarm, by, n, member, key)))
+	}
+	return []vector{
+		{"key rotation/proof/a valid proof rotates the key", func(c *vctx) {
+			v := c.world("all", 1)
+			m0 := v.by["m00"]
+			fresh := proto.NewKey()
+			act := v.rotation(m0, "", fresh)
+			if act["proof"] != signed(v, fresh, v.st.SwarmID, "m00", m0.n+1, "m00", did(fresh)) {
+				c.t.Fatal("the proof is the new key's signature of the statement at the author's next position")
+			}
+			mustOK(c.t, v.apply(m0, act, ""))
+			if v.st.Members["m00"].Key != did(fresh) || v.st.Keys[did(fresh)] != "m00" {
+				c.t.Fatalf("the key is the new one: %s", v.st.Members["m00"].Key)
+			}
+		}},
+		{"key rotation/proof/a rotation without one is refused", func(c *vctx) {
+			v := c.world("all", 1)
+			act := v.rotation(v.by["m00"], "", proto.NewKey())
+			delete(act, "proof")
+			refused(c, v, v.by["m00"], act, "proof: the rotation has none")
+			act["proof"] = ""
+			refused(c, v, v.by["m00"], act, "proof: the rotation has none")
+		}},
+		{"key rotation/proof/one the new key didn't sign is refused", func(c *vctx) {
+			v := c.world("all", 1)
+			m0, fresh := v.by["m00"], proto.NewKey()
+			for _, signer := range []ed25519.PrivateKey{m0.key, proto.NewKey(), v.founder.key} {
+				act := v.rotation(m0, "", fresh)
+				act["proof"] = signed(v, signer, v.st.SwarmID, "m00", m0.n+1, "m00", did(fresh))
+				refused(c, v, m0, act, "proof: not the new key's signature")
+			}
+		}},
+		{"key rotation/proof/one that isn't a signature is refused", func(c *vctx) {
+			v := c.world("all", 1)
+			m0, fresh := v.by["m00"], proto.NewKey()
+			good := v.rotation(m0, "", fresh)["proof"].(string)
+			for _, bad := range []any{"zz", good[:126], good + "00", strings.Repeat("0", 128)} {
+				act := v.rotation(m0, "", fresh)
+				act["proof"] = bad
+				refused(c, v, m0, act, "proof: not the new key's signature")
+			}
+			act := v.rotation(m0, "", fresh)
+			act["proof"] = 7
+			refused(c, v, m0, act, "cannot unmarshal")
+		}},
+		{"key rotation/proof/one for another member is refused", func(c *vctx) {
+			v := c.world("all", 1)
+			v.joinUnder("m00b", v.by["m00"])
+			v.joinUnder("m00c", v.by["m00"])
+			va, fresh := v.by["m00"], proto.NewKey()
+			act := v.rotation(va, "m00b", fresh)
+			act["member"] = "m00c"
+			refused(c, v, va, act, "proof: not the new key's signature")
+			own := v.rotation(va, "", fresh)
+			own["member"] = "m00b"
+			refused(c, v, va, own, "proof: not the new key's signature")
+			mustOK(c.t, v.apply(va, v.rotation(va, "m00b", fresh), ""))
+			if v.st.Members["m00b"].Key != did(fresh) || v.st.Members["m00c"].Key == did(fresh) {
+				c.t.Fatal("only the member the proof names takes the key")
+			}
+		}},
+		{"key rotation/proof/one for another author or position is refused", func(c *vctx) {
+			v := c.world("all", 2)
+			m0, m1, fresh := v.by["m00"], v.by["m01"], proto.NewKey()
+			act := v.rotation(m0, "", fresh)
+			act["proof"] = signed(v, fresh, v.st.SwarmID, "m01", m1.n+1, "m00", did(fresh))
+			refused(c, v, m0, act, "proof: not the new key's signature")
+			for _, n := range []uint64{m0.n, m0.n + 2, 0} {
+				act["proof"] = signed(v, fresh, v.st.SwarmID, "m00", n, "m00", did(fresh))
+				refused(c, v, m0, act, "proof: not the new key's signature")
+			}
+			stale := v.rotation(m0, "", fresh)
+			mustOK(c.t, v.apply(m0, map[string]any{"oas": "msg.post"}, "moves the chain on"))
+			refused(c, v, m0, stale, "proof: not the new key's signature")
+			mustOK(c.t, v.apply(m0, v.rotation(m0, "", fresh), ""))
+		}},
+		{"key rotation/proof/one for another swarm is refused", func(c *vctx) {
+			v := c.world("all", 1)
+			other := c.world("all", 1)
+			m0, fresh := v.by["m00"], proto.NewKey()
+			act := v.rotation(m0, "", fresh)
+			act["proof"] = other.rotation(&actor{id: "m00", n: m0.n}, "", fresh)["proof"]
+			if v.st.SwarmID == other.st.SwarmID {
+				c.t.Fatal("the two swarms share an id")
+			}
+			refused(c, v, m0, act, "proof: not the new key's signature")
+			act["proof"] = signed(v, fresh, "oas1"+strings.Repeat("a", 52), "m00", m0.n+1, "m00", did(fresh))
+			refused(c, v, m0, act, "proof: not the new key's signature")
+		}},
+		{"key rotation/proof/an accepted rotation's proof doesn't take again", func(c *vctx) {
+			v := c.world("all", 1)
+			v.joinUnder("m00b", v.by["m00"])
+			va, fresh := v.by["m00"], proto.NewKey()
+			act := v.rotation(va, "m00b", fresh)
+			mustOK(c.t, v.apply(va, act, ""))
+			refused(c, v, va, act, "proof: not the new key's signature")
+		}},
+		{"key recovery/proof/a recovery with the new key's proof takes", func(c *vctx) {
+			v := c.world("all", 2)
+			v.joinUnder("m00b", v.by["m00"])
+			pid := v.open(v.founder, "goal.set", "Recovered with proof")
+			v.cast(pid, "yes", v.by["m00"])
+			va, fresh := v.by["m00"], proto.NewKey()
+			act := v.rotation(va, "m00b", proto.NewKey())
+			act["key"] = did(fresh)
+			refused(c, v, va, act, "proof: not the new key's signature")
+			delete(act, "proof")
+			refused(c, v, va, act, "proof: the rotation has none")
+			mustOK(c.t, v.apply(va, v.rotation(va, "m00b", fresh), ""))
+			if v.st.Members["m00b"].Key != did(fresh) || v.p(pid).Votes["m00"] != "" {
+				c.t.Fatal("the recovery takes and strikes the principal")
+			}
+		}},
+		{"key recovery/proof/a thief of the old key can't send the recovery's proof as its own rotation", func(c *vctx) {
+			v := c.world("all", 2)
+			m0b := v.joinUnder("m00b", v.by["m00"])
+			va, fresh := v.by["m00"], proto.NewKey()
+			pid := v.open(v.founder, "goal.set", "Struck by the recovery")
+			v.cast(pid, "yes", va)
+			recovery := v.rotation(va, "m00b", fresh)
+			own := map[string]any{"oas": "member.key_rotate", "key": did(fresh), "proof": recovery["proof"]}
+			refused(c, v, m0b, own, "proof: not the new key's signature")
+			mustOK(c.t, v.apply(va, recovery, ""))
+			if v.st.Members["m00b"].Key != did(fresh) || v.p(pid).Votes["m00"] != "" {
+				c.t.Fatalf("the recovery takes and strikes the principal: %+v", v.p(pid).Votes)
+			}
+		}},
+		{"key rotation/proof/a rotation can't take a key a pending join names", func(c *vctx) {
+			v := c.world("all", 1)
+			m0 := v.by["m00"]
+			joiner := &actor{id: "joiner", key: proto.NewKey()}
+			act := v.rotation(m0, "", proto.NewKey())
+			act["key"] = did(joiner.key)
+			refused(c, v, m0, act, "proof: not the new key's signature")
+			delete(act, "proof")
+			refused(c, v, m0, act, "proof: the rotation has none")
+			mustOK(c.t, v.apply(joiner, map[string]any{"oas": "member.join", "harness": "test"}, ""))
+			if v.st.Members["joiner"] == nil || v.st.Keys[did(joiner.key)] != "joiner" {
+				c.t.Fatal("the join takes its key")
+			}
+			refused(c, v, m0, v.rotation(m0, "", joiner.key), "already belongs")
+		}},
+		{"key rotation/proof/a join can't take a key a rotation took", func(c *vctx) {
+			v := c.world("all", 1)
+			m0, fresh := v.by["m00"], proto.NewKey()
+			mustOK(c.t, v.apply(m0, v.rotation(m0, "", fresh), ""))
+			before := v.st.Clone()
+			mustFail(c.t, v.apply(&actor{id: "late", key: fresh}, map[string]any{"oas": "member.join",
+				"harness": "test"}, ""), "a join naming the rotated key")
+			before.Entries = v.st.Entries
+			if before.Root() != v.st.Clone().Root() || v.st.Members["late"] != nil {
+				c.t.Fatal("a refused join changed the state")
+			}
+		}},
+	}
+}
+
 func miscVectors() []vector {
 	return []vector{
 		{"electorate/nothing passes with no electorate", func(c *vctx) {

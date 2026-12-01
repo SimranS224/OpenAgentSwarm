@@ -304,6 +304,45 @@ func TestARotationKeepsItsKeyWhileOneMayBeLogged(t *testing.T) {
 	}
 }
 
+// TestARotationShowsTheNewKey checks what oas rotate-key logs: a rotation whose proof is the new key's signature of the
+// rotation's statement at the position the message took.
+func TestARotationShowsTheNewKey(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	r := newRotateRig(t, false)
+	b := r.open()
+	defer b.Close()
+	res, err := b.RotateKey(ctx)
+	if err != nil || !res.Done {
+		t.Fatalf("rotating: %+v %v", res, err)
+	}
+	var rotations int
+	for _, e := range readLog(t, b.entries.path) {
+		var m proto.Message
+		if err := json.Unmarshal(e.Message, &m); err != nil {
+			t.Fatal(err)
+		}
+		act, _ := m.Action()
+		if act.Kind != "member.key_rotate" {
+			continue
+		}
+		rotations++
+		var rot struct{ Key, Member, Proof string }
+		if act.Decode(&rot) != nil || rot.Key != res.Key || rot.Member != "" {
+			t.Fatalf("the rotation logged: %s", act.Raw)
+		}
+		meta, _ := m.SwarmMeta()
+		pub, _ := proto.ParseDIDKey(rot.Key)
+		sig, _ := hex.DecodeString(rot.Proof)
+		if !ed25519.Verify(pub, state.KeyRotateStatement(meta.Swarm, "founder", meta.N, "founder", rot.Key), sig) {
+			t.Fatalf("the proof isn't the new key's at n %d: %s", meta.N, act.Raw)
+		}
+	}
+	if rotations != 1 {
+		t.Fatalf("%d rotations logged", rotations)
+	}
+}
+
 func TestRotationNeedsRules4(t *testing.T) {
 	st := state.New()
 	st.Rules = 3

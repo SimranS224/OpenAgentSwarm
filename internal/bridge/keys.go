@@ -17,6 +17,7 @@ import (
 	"github.com/earakely-scale/OpenAgentSwarm/internal/durable"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/host"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
 )
 
 // Rotation is a key rotation the person started with oas rotate-key that the bridge hasn't finished. The new key is
@@ -271,8 +272,8 @@ type RotateResult struct {
 var rotateWait = 2 * time.Minute
 
 // RotateKey replaces this member's key (rules 4): it writes a new key to agent.key.next and records it in config.json,
-// sends member.key_rotate signed by the old key, and switches agent.key to the new key once the log shows it. A
-// rotation already pending is resumed rather than started again.
+// sends member.key_rotate signed by the old key with the new key's proof, and switches agent.key to the new key once
+// the log shows it. A rotation already pending is resumed rather than started again.
 func (b *Bridge) RotateKey(ctx context.Context) (RotateResult, error) {
 	b.rotMu.Lock()
 	defer b.rotMu.Unlock()
@@ -455,8 +456,10 @@ func (b *Bridge) finishRotation(ctx context.Context) (bool, error) {
 		b.mu.Unlock()
 		return false, err
 	}
+	next := b.next
 	b.mu.Unlock()
-	_, err := b.send(ctx, map[string]any{"oas": "member.key_rotate", "key": rot.Key}, "", nil, "",
+	act := map[string]any{"oas": "member.key_rotate", "key": rot.Key}
+	_, err := b.send(ctx, act, "", nil, "", b.proveRotation(act, b.cfg.Agent, next),
 		func(n uint64) error {
 			b.mu.Lock()
 			defer b.mu.Unlock()
@@ -486,6 +489,16 @@ func (b *Bridge) finishRotation(ctx context.Context) (bool, error) {
 	done := b.cfg.Rotation == nil
 	b.mu.Unlock()
 	return done, nil
+}
+
+// proveRotation is send's prove hook for a member.key_rotate of member to k: k signs the rotation's statement at the
+// position the message takes, so the rules see this agent holds the key it names.
+func (b *Bridge) proveRotation(act map[string]any, member string, k ed25519.PrivateKey) func(string, uint64) error {
+	return func(swarm string, n uint64) error {
+		act["proof"] = hex.EncodeToString(ed25519.Sign(k, state.KeyRotateStatement(swarm, b.cfg.Agent, n, member,
+			didOf(k))))
+		return nil
+	}
 }
 
 // abandonRotationLocked drops a rotation no message can complete any more. Call with b.mu held.
@@ -603,9 +616,9 @@ type RecoverResult struct {
 }
 
 // RecoverKey gives member, another current agent of this agent's principal, a new key (rules 4's key recovery, which
-// only the principal's voting agent sends). The key is written before the recovery is sent: to member's
-// agent.key.next when its membership is on this machine, where its bridge takes the key up once the log names it, or
-// to out, a new file the person carries to member's folder as agent.key.next.
+// only the principal's voting agent sends). The key is written before the recovery is sent, and signs its proof: to
+// member's agent.key.next when its membership is on this machine, where its bridge takes the key up once the log names
+// it, or to out, a new file the person carries to member's folder as agent.key.next.
 func (b *Bridge) RecoverKey(ctx context.Context, member, out string) (RecoverResult, error) {
 	b.rotMu.Lock()
 	defer b.rotMu.Unlock()
@@ -642,8 +655,8 @@ func (b *Bridge) RecoverKey(ctx context.Context, member, out string) (RecoverRes
 		return RecoverResult{}, fmt.Errorf("can't store the new key, so nothing was sent: %w", err)
 	}
 	res := RecoverResult{Member: member, Key: didOf(k), Path: dest}
-	if _, err := b.Send(ctx, map[string]any{"oas": "member.key_rotate", "member": member, "key": res.Key}, "", nil,
-		""); err != nil {
+	act := map[string]any{"oas": "member.key_rotate", "member": member, "key": res.Key}
+	if _, err := b.send(ctx, act, "", nil, "", b.proveRotation(act, member, k), nil); err != nil {
 		b.mu.Lock()
 		waits := b.pending != nil
 		b.mu.Unlock()

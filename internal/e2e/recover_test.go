@@ -82,8 +82,7 @@ func TestARecoveryOutlivesADeadRotation(t *testing.T) {
 	// The agent's own rotation was signed at its chain's next position and recorded, but the thief's took it.
 	n := lb.State().Members["founder-laptop"].N
 	thief := proto.NewKey()
-	if err := signedBy(t, ctx, url, lb, "founder-laptop", laptop, map[string]any{"oas": "member.key_rotate",
-		"key": proto.DIDKey(thief.Public().(ed25519.PublicKey))}); err != nil {
+	if err := signedBy(t, ctx, url, lb, "founder-laptop", laptop, rotationTo(lb, "founder-laptop", thief)); err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < 100 && lb.State().Members["founder-laptop"].N == n; i++ {
