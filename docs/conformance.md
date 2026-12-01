@@ -2,8 +2,8 @@
 
 `conformance/` holds test vectors for the wire format, the log and the state machine as JSON files that any language
 can read. The Go code writes them and is checked against them; `conformance/python/` is an independent checker that
-passes every wire and log vector from scratch. An implementation of OpenAgentSwarm in another language can run the
-same files.
+passes every wire and log vector from scratch and replays every state log through its own state machine. An
+implementation of OpenAgentSwarm in another language can run the same files.
 
 | Directory | What the vectors check | Written by |
 |---|---|---|
@@ -23,8 +23,10 @@ go test ./internal/conformance/ ./internal/state/ ./internal/smt/ ./internal/bea
 
 and commit the result. A change that moves a vector changes the protocol or its reference implementation, and the
 diff of the files shows how. `TestStateVectors` replays every state vector and author-chain log from its bytes, so
-the files are the spec the rules are checked against. Every input is deterministic: keys come from fixed seeds, and
-the state logs are the golden logs of `TestPropertyGolden` (`randomLog(seed, 200)`) for the seeds in `vectorSeeds`.
+the files are the spec the rules are checked against. Every input is deterministic: keys come from fixed seeds, the
+`seed-*` state logs are the golden logs of `TestPropertyGolden` (`randomLog(seed, 200)`) for the seeds in
+`vectorSeeds`, and the `edge-*` logs are written by `edgeLogs` (`internal/state/edge_vectors_test.go`) for rules the
+generated logs rarely or never reach.
 
 ## Files
 
@@ -163,7 +165,8 @@ the SHA-256 of the signature's bytes. The quicknet rounds are drand's own, read 
 
 ### `state-log` (`state/*.json`)
 
-`description` and `source` say which generated swarm the log is; `swarm` is its id. Each of `entries`:
+`description` and `source` say which generated swarm, or which edge log, the log is; `swarm` is its id. Each of
+`entries`:
 
 | Field | Meaning |
 |---|---|
@@ -178,6 +181,18 @@ the SHA-256 of the signature's bytes. The quicknet rounds are drand's own, read 
 `final_state` is the state after the last entry, as canonical JSON: its SHA-256 is the last root. A refused entry
 changes nothing but the state's entry count, except under `newer_rules`, where it changes nothing at all.
 
+The edge logs, each a few dozen entries at most:
+
+| File | What it pins |
+|---|---|
+| `edge-reading.json` | Rules 3. Action keys read up to case (`Task`, `Decision`, `Harness`, and `OAS` naming the kind), `null` as absent (a task's `needs`, a skill in a list), and a wrong type in a field the rule doesn't use (a review's `note`, a join's `harness`) refusing the entry; `policy.set` values read strictly: text after the object ignored, `1e3` and `3.0` refused, `null` alone setting nothing, unknown nested fields, an `ftp` standby URL and a relay without one refused, a standby whose `vkey` holds another key than its `key` taken; a repository name that starts with a dash refused; a profile description cut inside a character; two goal changes, the second `conflicted`; a removal that marks the member left; a claim of one's own task once every other member left or was removed; a final checkpoint refused because the policy names no witnesses; a join refused as `moving` during a voted move, and the move's exit |
+| `edge-exits.json` | Rules 2. A final checkpoint refused under rules 2, during a move too; exits refused for a signature whose metadata names another swarm and for an empty electorate (every voter dormant); an exit whose `exit.sign` has `n` 0 applied; a join refused as `moving` |
+| `edge-votes.json` | Rules 3. Votes earned with credits and sponsors, the only voter's accepts of its own tasks earning credits; the new-voter cap holding back a third member, who keeps `qualified_at` after leaving; a voter sponsoring a second member within 7 days refused; a sponsorship still held by a sponsor who left |
+| `edge-finality.json` | Rules 3, a witness, everyone votes. A removal that applies at a final checkpoint lets another proposal pass, which closes only at the next entry (no closing after a final checkpoint), then applies at the next final checkpoint |
+| `edge-reset.json` | Rules 2. A repository reset that reopens an accepted code task, takes back its accept and `voter_accepted`, records the reset, and sends a submission built on the dropped head back to rebase; a second reset of the same repository refused while one is open |
+| `edge-genesis-relay.json` | A genesis whose `relay` is `{}`, refused, so every later entry is `no_genesis` |
+| `edge-genesis-fields.json` | A genesis with `terms`, a harness longer than a join takes, an open join with a `salt`, and `null` standbys, all kept as sent |
+
 The classes name the checks `state.Apply` makes, in its order; the first that fails names the class:
 
 | Class | The entry |
@@ -191,16 +206,17 @@ The classes name the checks `state.Apply` makes, in its order; the first that fa
 
 Then by kind. A `clock.tick` or `checkpoint.final` while a voted move waits for its `host.exit` is `moving`, and
 one that breaks the host's chain (`n` one more than the host's last, `prev` its id) is `host_chain`; any other
-refusal of those two, or of a `host.exit` or `member.join`, is `rule`. Any other kind is `moving` while a
-move waits, then `not_member` if it isn't from a current member with the key it names, then `author_chain` if it
-breaks its author's chain, and otherwise `rule`: its action's own rules refused it.
+refusal of those two (a `checkpoint.final` under rules 1 or 2 among them, even during a move), or of a `host.exit`,
+is `rule`. Any other kind, `member.join` included, is `moving` while a move waits; then any other refusal of a
+`member.join` is `rule`, and any other kind is `not_member` if it isn't from a current member with the key it names,
+then `author_chain` if it breaks its author's chain, and otherwise `rule`: its action's own rules refused it.
 
 ## The Python checker
 
 `conformance/python/check.py` needs Python 3.8 or newer and nothing else: its JSON canonicalization, base58, base32,
 Ed25519 (RFC 8032), JWS, RFC 6962 proof checks (RFC 9162's algorithms, not the recursion the Go code uses), signed
-notes, checkpoints and cosignatures are its own, on the standard library's JSON parser, SHA-256 and SHA-512. It takes
-about 20 seconds, most of it Ed25519 in pure Python.
+notes, checkpoints, cosignatures and the state machine are its own, on the standard library's JSON parser, SHA-256 and
+SHA-512. It takes about 20 seconds, most of it Ed25519 in pure Python.
 
 ```sh
 python3 conformance/python/check.py conformance
@@ -208,8 +224,9 @@ python3 conformance/python/check.py conformance
 
 It prints a line per file and a line per vector it disagrees with, and exits non-zero on any. It checks every wire
 and log vector, and every state-map root and proof. Of a drand beacon it checks the message and the randomness; the
-pairing check needs a BLS12-381 library, which the standard library doesn't have. It does not implement the state machine, so it computes no state roots and decides no verdict the
-rules decide; for each state log it checks what needs only signatures and chains:
+pairing check needs a BLS12-381 library, which the standard library doesn't have. It replays every state log twice.
+
+First through a model of the chains alone, which checks what needs only signatures and chains:
 
 - each entry is canonical JSON and its id is its SHA-256; its `kind` is its action's;
 - the swarm id is the genesis's, and the file's;
@@ -224,8 +241,11 @@ rules decide; for each state log it checks what needs only signatures and chains
 - the final state hashes to the last root, is canonical, names the swarm, counts the entries the rules counted, and
   holds the chain it tracked for every member and the host.
 
-On `author-chain.json`, where the chains decide everything, it predicts every verdict and class. For each state log it
-prints how many outcomes the chains predicted, how many applied entries had their chain checked, and how many
-refusals it left to the rules.
+Then through its own state machine for rules 1 to 3 (`oascheck/state.py`), written from [protocol.md](protocol.md):
+every entry's verdict, class and root, and the final state byte for byte, must be the vector's. A log that diverges
+is reported at its first divergence, after which the states differ, and the other logs are still checked. It replays
+`author-chain.json`'s logs the same way, where the chains also predict every verdict and class. For each state log
+it prints how many outcomes the chains predicted, how many applied entries had their chain checked, how many
+refusals they left to the rules, and how many entries the state machine matched.
 
 CI runs the Go tests that keep the files current and replay them, then the checker, on Linux and macOS.

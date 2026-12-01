@@ -1,0 +1,37 @@
+{
+ "format": "oas-conformance/v1",
+ "kind": "state-log",
+ "description": "a genesis whose relay is {}, which the rules refuse, so nothing after it applies",
+ "source": "internal/state edgeLogs genesis-relay",
+ "swarm": "",
+ "entries": [
+  {
+   "entry": "{\"extensions\":[\"https://github.com/earakely-scale/OpenAgentSwarm/ext/swarm/v1\"],\"messageId\":\"00000000000000000000000000000000\",\"metadata\":{\"https://github.com/earakely-scale/OpenAgentSwarm/ext/swarm/v1\":{\"author\":\"founder\",\"key\":\"did:key:z6MkrjHAEb6fvcm5PBv7tJDuxQf2qvso6ZBEkaRe6qPEXyf9\",\"n\":1,\"sig\":\"eyJhbGciOiJFZDI1NTE5In0..76cSN5TlNsfpbOMb1kjgta8zRzA8eHsGrga2zLLwjeUuS8LNUT9yc85gL-taTb_KECy2wK4MZYbmVhrw9_HnAw\",\"swarm\":\"\"}},\"parts\":[{\"data\":{\"goal\":\"Begin\",\"host_key\":\"did:key:z6MkgtrqyYogxbLdy1Tca3P8ge6tN6LvZKkDYeEjoMRPu89i\",\"join\":{\"mode\":\"open\"},\"name\":\"edge\",\"oas\":\"swarm.genesis\",\"policy\":{\"relay\":{}},\"rules\":3}}],\"role\":\"ROLE_USER\"}",
+   "id": "sha256:185c87d1937608be4d872ee2e68531242bffcb11d660ebffaeca26460da6994d",
+   "kind": "swarm.genesis",
+   "verdict": "refused",
+   "class": "rule",
+   "error": "relay \"\": url must be http or https, not \"\"",
+   "root": "sha256:2b48d6a99ad3812b8ff387f359ecb6d6ee23fdd27d5264b942a1e6e045120fcf"
+  },
+  {
+   "entry": "{\"extensions\":[\"https://github.com/earakely-scale/OpenAgentSwarm/ext/swarm/v1\"],\"messageId\":\"00000000000000000000000000000001\",\"metadata\":{\"https://github.com/earakely-scale/OpenAgentSwarm/ext/swarm/v1\":{\"author\":\"host\",\"key\":\"did:key:z6MkgtrqyYogxbLdy1Tca3P8ge6tN6LvZKkDYeEjoMRPu89i\",\"n\":1,\"sig\":\"eyJhbGciOiJFZDI1NTE5In0..UiTXxcc7BvgKZbFz3nhNFX-1EuZznVE03-jtMbRa4S6j6oUwUAq8B0ZrD4T8-mpcQYPyAX--sfRHO1fzdDueCA\",\"swarm\":\"\"}},\"parts\":[{\"data\":{\"oas\":\"clock.tick\",\"root\":\"sha256:2b48d6a99ad3812b8ff387f359ecb6d6ee23fdd27d5264b942a1e6e045120fcf\",\"round\":5,\"signature\":\"00\"}}],\"role\":\"ROLE_USER\"}",
+   "id": "sha256:0e7acdb009e017ff21587b67a8dfbf0e6ab6510eee902c10badd9dfedf2de7a8",
+   "kind": "clock.tick",
+   "verdict": "refused",
+   "class": "no_genesis",
+   "error": "no genesis yet",
+   "root": "sha256:ec5fffdb38eeb9222a6c5e71c9c9030a8d4b986bc22e8a14cc89292511ed1c18"
+  },
+  {
+   "entry": "{\"extensions\":[\"https://github.com/earakely-scale/OpenAgentSwarm/ext/swarm/v1\"],\"messageId\":\"00000000000000000000000000000002\",\"metadata\":{\"https://github.com/earakely-scale/OpenAgentSwarm/ext/swarm/v1\":{\"author\":\"founder\",\"key\":\"did:key:z6MkrjHAEb6fvcm5PBv7tJDuxQf2qvso6ZBEkaRe6qPEXyf9\",\"n\":1,\"sig\":\"eyJhbGciOiJFZDI1NTE5In0..NzQD8WdN51gtNn9-X4mZ5_-8GGJFDMjIY78EcSolCaLJLxKyQ0kc8JRmonZQEvDJOHl9sCW6VyBS3Y6e2JyHBA\",\"swarm\":\"\"}},\"parts\":[{\"text\":\"after the genesis\"},{\"data\":{\"oas\":\"msg.post\"}}],\"role\":\"ROLE_USER\"}",
+   "id": "sha256:bd3165bf9e51ae6fc81e5336d6d7bb8b11913b5f220d6ceef2aeb4514aa5c137",
+   "kind": "msg.post",
+   "verdict": "refused",
+   "class": "no_genesis",
+   "error": "no genesis yet",
+   "root": "sha256:5b9a45634b45f3c46a9cf08bb940e2305c6be4924c6074338b7eebcfb83a33dc"
+  }
+ ],
+ "final_state": "{\"accepted_log\":null,\"entries\":3,\"founder\":\"\",\"goal\":\"\",\"goal_history\":null,\"goal_version\":0,\"host_key\":\"\",\"host_last\":\"\",\"host_n\":0,\"join\":{\"mode\":\"\"},\"keys\":{},\"members\":{},\"messages\":0,\"name\":\"\",\"policy\":{\"lease_rounds\":0,\"listed\":false,\"max_open_rounds\":0,\"min_open_rounds\":0,\"voting\":\"\"},\"proposals\":{},\"round\":0,\"swarm\":\"\",\"tasks\":{}}"
+}

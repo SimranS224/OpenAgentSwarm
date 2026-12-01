@@ -45,7 +45,8 @@ jobs:
           go test -count=1 -timeout 1800s -run 'TestProperty|TestRollback|TestDrawCollusionRingByChance' ./internal/state/
       - name: conformance vectors
         # conformance/ must be what this code writes, and the rules must replay its state logs; then an independent
-        # checker on the Python standard library passes every wire and log vector and checks each state log's chains.
+        # checker on the Python standard library passes every wire and log vector, checks each state log's chains,
+        # and replays the state logs through its own state machine to the same verdicts and roots.
         run: |
           go test -count=1 -timeout 300s -run 'VectorsCurrent|TestStateVectors' ./internal/conformance/ ./internal/state/ ./internal/smt/ ./internal/beacon/
           python3 conformance/python/check.py conformance

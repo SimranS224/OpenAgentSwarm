@@ -459,3 +459,61 @@ func copyDir(t *testing.T, from, to string) {
 		t.Fatal(err)
 	}
 }
+
+// TestCheckpointPastTheReplicaIsChecked serves a host whose log grows by an entry right before each answer for its
+// checkpoint, and whose entries reach the bridge 300 ms late, so every checkpoint the bridge fetches is past its
+// replica. The bridge still comes to hold a final checkpoint: it checks the one it kept once it has caught up.
+func TestCheckpointPastTheReplicaIsChecked(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r := startHostConfig(t, host.Config{Dir: t.TempDir(), Name: "test-host", Key: proto.NewKey(), DrandURL: fakeDrand(t),
+		AllowCreate: true, DisableTicks: true, RatePerMin: 1000})
+	founder := proto.NewKey()
+	url, id := createSwarm(t, r, founder)
+	poster := proto.NewKey()
+	var mu sync.Mutex
+	n, prev := uint64(0), ""
+	post := func(kind string) {
+		mu.Lock()
+		defer mu.Unlock()
+		n++
+		m, _ := proto.NewMessage(id, map[string]any{"oas": kind, "harness": "none"}, "one more entry")
+		if err := proto.Sign(&m, proto.Meta{Swarm: id, Author: "poster", N: n, Prev: prev}, poster); err != nil {
+			t.Error(err)
+			return
+		}
+		if _, err := bridge.SendMessage(ctx, http.DefaultClient, url, m); err != nil {
+			t.Error(err)
+			return
+		}
+		prev, _, _ = proto.ID(m)
+	}
+	post("member.join")
+	hostHandler := r.h.Handler()
+	r.lazy.set(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		switch {
+		case strings.HasSuffix(req.URL.Path, "/checkpoint"):
+			post("msg.post")
+		case strings.HasSuffix(req.URL.Path, "/entries"):
+			time.Sleep(300 * time.Millisecond)
+		}
+		hostHandler.ServeHTTP(w, req)
+	}))
+	fb := member(t, url, id, "founder", founder, r.url, "")
+	fb.CheckpointEvery = 400 * time.Millisecond
+	goWait(t, ctx, func(ctx context.Context) { fb.Follow(ctx) })
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if _, size := fb.FinalCheckpoint(); size > 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			_, size := fb.FinalCheckpoint()
+			t.Fatalf("no checkpoint past size %d checked against a host always past the replica", size)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if a := alarms(fb); len(a) != 0 {
+		t.Fatalf("alarms: %v", a)
+	}
+}

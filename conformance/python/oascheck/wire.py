@@ -38,12 +38,27 @@ def meta_of(msg):
     return meta if isinstance(meta, dict) else None
 
 
+def fold(s):
+    """A field name as Go's encoding/json compares it: ASCII case aside, the Kelvin sign is k and the long s is s."""
+    return "".join("k" if c == "\u212a" else "s" if c == "\u017f" else c.lower() if c < "\x80" else c for c in s)
+
+
 def action_of(msg):
-    """The first data part that is an object with a non-empty string "oas", as the rules read the action."""
+    """The first data part that is an object with a non-empty string "oas", as the rules read the action: the key up
+    to case, the last such key winning and null ones skipped, and a part whose "oas" isn't a string no action. The
+    object is returned with its kind under "oas"."""
     for part in msg.get("parts") or []:
         data = part.get("data") if isinstance(part, dict) else None
-        if isinstance(data, dict) and isinstance(data.get("oas"), str) and data["oas"]:
-            return data
+        if not isinstance(data, dict):
+            continue
+        kind = ""
+        for k, v in data.items():
+            if fold(k) == "oas" and v is not None:
+                kind = v if isinstance(v, str) else None
+                if kind is None:
+                    break
+        if kind:
+            return dict(data, oas=kind)
     return None
 
 
