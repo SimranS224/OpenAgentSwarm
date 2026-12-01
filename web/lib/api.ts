@@ -11,7 +11,8 @@ const TIMEOUT_MS = 3500;
 /** Pages regenerate from the index at most this often; the live feed polls on its own. */
 export const REVALIDATE = 30;
 
-async function get<T>(path: string, revalidate = REVALIDATE): Promise<Read<T>> {
+/** A read of the index, cached for `revalidate` seconds; new readers in other modules build on it. */
+export async function get<T>(path: string, revalidate = REVALIDATE): Promise<Read<T>> {
   try {
     const res = await fetch(INDEX + path, { next: { revalidate }, signal: AbortSignal.timeout(TIMEOUT_MS) });
     if (res.status === 404) return { ok: false, error: "not found" };
