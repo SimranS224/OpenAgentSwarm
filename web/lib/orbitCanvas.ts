@@ -159,6 +159,8 @@ export type Paint = {
   alpha?: number;
   /** Screen pixels per unit of the geometry, where it is drawn small: text too small to read is left out. */
   px?: number;
+  /** How much of the agents' names and the core's count shows, for fading them out under a card. */
+  text?: number;
 };
 
 /** Draws the orbit in the geometry's own units; the caller's transform puts it on the canvas. */
@@ -270,7 +272,8 @@ export function paintOrbit(ctx: CanvasRenderingContext2D, p: Paint) {
 
   const fs = big > 1 ? 30 : 21;
   const px = p.px ?? 1;
-  const labels = shown.length <= MAX_NAMED && view.shown.length <= MAX_NAMED && fs * px >= 9 ? nameSpots(shown.map((m) => ({ id: m.id, ...view.agent.get(m.id)! })), g, fs) : undefined;
+  const text = p.text ?? 1;
+  const labels = text > 0 && shown.length <= MAX_NAMED && view.shown.length <= MAX_NAMED && fs * px >= 9 ? nameSpots(shown.map((m) => ({ id: m.id, ...view.agent.get(m.id)! })), g, fs) : undefined;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   for (const m of shown) {
@@ -304,7 +307,7 @@ export function paintOrbit(ctx: CanvasRenderingContext2D, p: Paint) {
     if (k > 0.3 && 20 * s * px >= 5) ctx.fillText(mark, a.x, a.y + 1);
     const spot = labels?.get(m.id);
     if (spot && k > 0.6) {
-      ctx.globalAlpha = base * Math.min(1, (k - 0.6) / 0.4);
+      ctx.globalAlpha = base * text * Math.min(1, (k - 0.6) / 0.4);
       ctx.fillStyle = INK.text2;
       ctx.font = `500 ${fs}px ${fonts.body}`;
       ctx.textAlign = spot.anchor;
@@ -329,13 +332,13 @@ export function paintOrbit(ctx: CanvasRenderingContext2D, p: Paint) {
     ctx.fillText(n, more.x, more.y + 1);
   }
 
-  if (p.coreLabel && (big > 1 ? 30 : 22) * px >= 9) {
+  if (p.coreLabel && text > 0 && (big > 1 ? 30 : 22) * px >= 9) {
     let accepted = 0;
     for (const x of snap.tasks.values()) if (x.s === "accepted") accepted++;
-    const text = `${accepted.toLocaleString("en-US")} accepted`;
+    const says = `${accepted.toLocaleString("en-US")} accepted`;
     const pt = big > 1 ? 30 : 22;
     ctx.font = `600 ${pt}px ${fonts.body}`;
-    const w = ctx.measureText(text).width;
+    const w = ctx.measureText(says).width;
     const blocks = [...view.agent.values(), ...(more ? [more] : [])];
     const clear = (x0: number, x1: number, y0: number, y1: number) => blocks.every((a) => a.x + a.r + 8 < x0 || a.x - a.r - 8 > x1 || a.y + a.r + 8 < y0 || a.y - a.r - 8 > y1);
     const right = CX + view.coreR + 14;
@@ -347,10 +350,10 @@ export function paintOrbit(ctx: CanvasRenderingContext2D, p: Paint) {
         ? [left, "right"]
         : undefined;
     if (spot) {
-      ctx.globalAlpha = base;
+      ctx.globalAlpha = base * text;
       ctx.fillStyle = INK.amber;
       ctx.textAlign = spot[1];
-      ctx.fillText(text, spot[0], CY);
+      ctx.fillText(says, spot[0], CY);
     }
   }
   ctx.restore();

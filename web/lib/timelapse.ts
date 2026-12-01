@@ -40,6 +40,8 @@ export type Story = {
   titles: Map<string, string>;
   /** Older tasks were left out of the history. */
   capped: boolean;
+  /** Some work waits for a person at some point of the film, so the counters have a place for it. */
+  human: boolean;
   agents: number;
   tasks: number;
   accepted: number;
@@ -74,10 +76,23 @@ export function storyOf(d: Detail, tl: Timeline | undefined, site: string): Stor
     events,
     titles,
     capped: !!tl?.capped,
+    human: waitsForAPerson(events, live),
     agents: members.length,
     tasks: tasks.length,
     accepted: d.tasks.accepted,
   };
+}
+
+/** Whether any work waits for a person at some point of the history or now. */
+function waitsForAPerson(events: Ev[], live: Snap): boolean {
+  for (const x of live.tasks.values()) if (x.s === "human") return true;
+  const r = replayStart();
+  for (let i = 0; i < events.length; i++) {
+    replayTo(r, events, i + 1);
+    const task = events[i].task;
+    if (task && r.snap.tasks.get(task)?.s === "human") return true;
+  }
+  return false;
 }
 
 /** How many events are at or before virtual time v, counted on from a nearby answer. */
@@ -274,11 +289,13 @@ export class Film {
     let review = 0;
     let progress = 0;
     let open = 0;
+    let human = 0;
     for (const x of snap.tasks.values()) {
       if (x.s === "accepted") accepted++;
       else if (x.s === "submitted") review++;
       else if (x.s === "claimed") progress++;
-      else if (x.s === "open" || x.s === "human") open++;
+      else if (x.s === "open") open++;
+      else if (x.s === "human") human++;
     }
     if (!jump) for (const n of WAVES) if (this.accepted < n && accepted >= n) this.waves.push(t);
     this.accepted = accepted;
@@ -293,7 +310,8 @@ export class Film {
     const orbitAlpha = rise(t, T.orbitIn, 0.6);
     if (orbitAlpha > 0) {
       ctx.setTransform(L.s, 0, 0, L.s, L.ox, L.oy);
-      paintOrbit(ctx, { view, motion: this.motion, snap, marks: this.marks, t, sparks: this.sparks, fonts: this.fonts, alpha: orbitAlpha, coreLabel: true });
+      const text = 1 - rise(t, T.endIn, 0.4);
+      paintOrbit(ctx, { view, motion: this.motion, snap, marks: this.marks, t, sparks: this.sparks, fonts: this.fonts, alpha: orbitAlpha, coreLabel: true, text });
       for (const w of this.waves) {
         const a = (t - w) / 1.4;
         ctx.globalAlpha = 0.7 * (1 - a);
@@ -306,7 +324,7 @@ export class Film {
     }
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     const hud = rise(t, T.orbitIn + 0.2) * (1 - rise(t, T.endIn - 0.2, 0.4));
-    if (hud > 0) this.hud(ctx, hud, p, { accepted, review, progress, open, agents: this.agentsIn(snap) });
+    if (hud > 0) this.hud(ctx, hud, p, { accepted, review, progress, open, human, agents: this.agentsIn(snap) });
     if (t < T.orbitIn) this.title(ctx, t);
     if (t >= T.endIn) this.end(ctx, t);
   }
@@ -341,7 +359,18 @@ export class Film {
     if ("letterSpacing" in ctx) ctx.letterSpacing = `${em}em`;
   }
 
-  private hud(ctx: CanvasRenderingContext2D, alpha: number, p: number, n: { accepted: number; review: number; progress: number; open: number; agents: number }) {
+  /** How wide the swarm's name may run at the top left before it would cross the top of the orbit's outer ring. */
+  private nameRoom(baseline: number): number {
+    const L = this.look;
+    const g = L.geo;
+    const below = baseline + L.name * 0.28 + 6 + 7 * L.s;
+    const dy = L.oy + L.s * g.cy - below;
+    const ry = L.s * g.ory;
+    if (dy >= ry) return Infinity;
+    return L.ox + L.s * (g.cx - g.orx * Math.sqrt(1 - (dy / ry) ** 2)) - L.m - L.name * 0.3;
+  }
+
+  private hud(ctx: CanvasRenderingContext2D, alpha: number, p: number, n: { accepted: number; review: number; progress: number; open: number; human: number; agents: number }) {
     const L = this.look;
     const { w, h } = this;
     const s = this.story;
@@ -371,9 +400,13 @@ export class Film {
       reserve = Math.max(reserve, ctx.measureText(date).width) + L.m * 0.6;
     }
     ctx.textAlign = "left";
-    ctx.font = this.font(700, L.name, "head");
+    const nameAt = L.m + L.eyebrow + L.name * 1.25;
+    const room = Math.min(w - 2 * L.m - reserve, this.nameRoom(nameAt));
+    let size = L.name;
+    ctx.font = this.font(700, size, "head");
+    while (size > L.name * 0.72 && ctx.measureText(s.name).width > room) ctx.font = this.font(700, (size -= 2), "head");
     ctx.fillStyle = INK.text;
-    ctx.fillText(fit(ctx, s.name, w - 2 * L.m - reserve), L.m, L.m + L.eyebrow + L.name * 1.25);
+    ctx.fillText(fit(ctx, s.name, room), L.m, nameAt);
 
     const k = this.countScale(ctx);
     const parts: [number, string, string][] = [
@@ -381,6 +414,7 @@ export class Film {
       [n.review, "in review", INK.hermes],
       [n.progress, "in progress", INK.codex],
       [n.open, "open", INK.text2],
+      ...(s.human ? [[n.human, n.human === 1 ? "needs a person" : "need a person", n.human ? INK.bad : INK.text3] as [number, string, string]] : []),
       [n.agents, n.agents === 1 ? "agent" : "agents", INK.text],
     ];
     const base = h - L.m * 0.65;
@@ -414,8 +448,9 @@ export class Film {
   private countScale(ctx: CanvasRenderingContext2D): number {
     if (this.scale !== undefined) return this.scale;
     const L = this.look;
-    const most = [this.story.tasks, this.story.tasks, this.story.tasks, this.story.tasks, this.story.agents];
-    const labels = ["accepted", "in review", "in progress", "open", "agents"];
+    const { tasks, agents, human } = this.story;
+    const most = [tasks, tasks, tasks, tasks, ...(human ? [tasks] : []), agents];
+    const labels = ["accepted", "in review", "in progress", "open", ...(human ? ["need a person"] : []), "agents"];
     let wide = 0;
     most.forEach((n, i) => {
       ctx.font = this.font(700, L.num, "head");
@@ -524,8 +559,9 @@ export class Film {
     const dim = rise(t, T.endIn, 0.6);
     ctx.save();
     const veil = ctx.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, Math.max(w, h) * 0.7);
-    veil.addColorStop(0, "rgba(7,9,12,0.94)");
-    veil.addColorStop(1, "rgba(7,9,12,0.8)");
+    veil.addColorStop(0, "rgba(7,9,12,0.97)");
+    veil.addColorStop(0.5, "rgba(7,9,12,0.93)");
+    veil.addColorStop(1, "rgba(7,9,12,0.84)");
     ctx.globalAlpha = dim;
     ctx.fillStyle = veil;
     ctx.fillRect(0, 0, w, h);
@@ -568,10 +604,12 @@ export class Film {
     const lw = ctx.measureText(s.link).width + size * 1.6;
     const ly = cy + L.endNum * 0.86 + dy;
     ctx.strokeStyle = "rgba(245,184,61,0.55)";
-    ctx.fillStyle = "rgba(245,184,61,0.08)";
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.roundRect(w / 2 - lw / 2, ly - size * 1.25, lw, size * 2.1, size * 0.5);
+    ctx.fillStyle = INK.ink0;
+    ctx.fill();
+    ctx.fillStyle = "rgba(245,184,61,0.08)";
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = INK.amber2;
