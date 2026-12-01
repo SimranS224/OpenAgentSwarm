@@ -237,6 +237,17 @@ export function headAt(steps: Step[], at: number): { step?: Step; n: number } {
   return { step: i >= 0 ? steps[i] : undefined, n };
 }
 
+/**
+ * A repository at a moment: its head and how many changes had landed. From an index that gives every change, exactly;
+ * from one that gives only the latest few, counted back from the total, and unknown before the oldest of them.
+ */
+export function codeAt(steps: Step[], at: number, partial: boolean, total: number): { step?: Step; n?: number } {
+  const h = headAt(steps, at);
+  if (!partial) return h;
+  if (!steps.length || at < steps[0].at) return {};
+  return { step: h.step, n: total - steps.filter((s) => s.at > at).length };
+}
+
 /** Messages by time, oldest first; those the index gave no time yet come last. */
 export function byTime(posts: HPost[]): (HPost & { t: number })[] {
   return posts

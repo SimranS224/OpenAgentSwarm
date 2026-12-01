@@ -335,6 +335,10 @@
 
 .count small {
   font-size: 12px;
+  color: var(--text-3);
+}
+
+.count small.attention {
   color: var(--warn);
 }
 

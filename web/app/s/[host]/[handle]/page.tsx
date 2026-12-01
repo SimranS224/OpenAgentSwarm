@@ -70,7 +70,7 @@ export default async function SwarmOverview({ params }: Props) {
       </p>
 
       <LiveOrbit name={d.name} base={base} timelineUrl={`/v1/swarms/${encodeURIComponent(d.id)}/timeline`} />
-      {tasks.length > 0 && <TravelBack base={base} accepted={t.accepted} />}
+      {tasks.length > 0 && <TravelBack base={base} />}
 
       <div className="overview-grid">
         <div className="col-main">

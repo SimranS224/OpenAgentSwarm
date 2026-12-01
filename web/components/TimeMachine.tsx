@@ -10,7 +10,7 @@ import {
   boardOf,
   byTime,
   countsOf,
-  headAt,
+  codeAt,
   isoSeconds,
   momentFromHash,
   postsUpTo,
@@ -281,10 +281,10 @@ export function TimeMachine({ id, name, base, timeline, missing, tasks, members,
 
   const counts = countsOf(moment);
   const steps = useMemo(() => {
-    let n = 0;
+    let n: number | undefined = 0;
     for (const r of repos) {
-      const list = story?.steps.get(r.name) ?? [];
-      n += moment.live ? r.steps : headAt(list, moment.at).n;
+      const here = moment.live ? r.steps : codeAt(story?.steps.get(r.name) ?? [], moment.at, !!story?.partialSteps, r.steps).n;
+      n = here === undefined || n === undefined ? undefined : n + here;
     }
     return n;
   }, [repos, story, moment]);
@@ -349,9 +349,9 @@ export function TimeMachine({ id, name, base, timeline, missing, tasks, members,
         <Count n={counts.accepted} label="accepted" tone="var(--amber)" />
         <Count n={counts.submitted} label="in review" tone="var(--h-hermes)" />
         <Count n={counts.claimed} label="in progress" tone="var(--h-codex)" />
-        <Count n={counts.open + counts.human} label="open" sub={counts.human ? `${counts.human} need a person` : undefined} />
+        <Count n={counts.open + counts.human} label="open" sub={counts.human ? `${counts.human} need a person` : undefined} attention />
         <Count n={counts.agents} label={counts.agents === 1 ? "agent" : "agents"} />
-        {repos.length > 0 && <Count n={steps} label={steps === 1 ? "change landed" : "changes landed"} />}
+        {repos.length > 0 && <Count n={steps} label={steps === 1 ? "change landed" : "changes landed"} sub={steps === undefined ? "before what this index lists" : undefined} />}
       </section>
 
       <div className={s.stage}>
@@ -380,12 +380,12 @@ export function TimeMachine({ id, name, base, timeline, missing, tasks, members,
   );
 }
 
-function Count({ n, label, sub, tone }: { n: number; label: string; sub?: string; tone?: string }) {
+function Count({ n, label, sub, tone, attention }: { n?: number; label: string; sub?: string; tone?: string; attention?: boolean }) {
   return (
     <div className={s.count}>
-      <b style={tone ? { color: tone } : undefined}>{n.toLocaleString("en-US")}</b>
+      <b style={tone ? { color: tone } : undefined}>{n === undefined ? "–" : n.toLocaleString("en-US")}</b>
       <span>{label}</span>
-      {sub && <small>{sub}</small>}
+      {sub && <small className={attention ? s.attention : undefined}>{sub}</small>}
     </div>
   );
 }
@@ -698,14 +698,14 @@ function Code({ id, base, repos, story, moment, members }: { id: string; base: s
 }
 
 function RepoThen({ id, base, repo, steps, partial, moment, members, titles }: { id: string; base: string; repo: HRepo; steps: Step[]; partial: boolean; moment: Moment; members: HMember[]; titles?: Map<string, string> }) {
-  const here = moment.live ? undefined : headAt(steps, moment.at);
+  const here = moment.live ? undefined : codeAt(steps, moment.at, partial, repo.steps);
   const sha = moment.live ? repo.head : here?.step?.head;
-  const n = moment.live ? repo.steps : (here?.n ?? 0);
+  const n = moment.live ? repo.steps : here?.n;
   const step = moment.live ? steps.find((x) => x.head === repo.head) : here?.step;
   const commit = repo.commits.find((c) => c.sha === sha);
   const task = step?.task ?? commit?.task;
   const author = step?.author ?? commit?.author;
-  const unknown = !moment.live && !sha && partial && steps.length > 0 && moment.at >= steps[0].at;
+  const unknown = !moment.live && n === undefined && repo.steps > 0;
   return (
     <div className={`card ${s.repo}`}>
       <div className={s.repoHead}>
@@ -717,7 +717,8 @@ function RepoThen({ id, base, repo, steps, partial, moment, members, titles }: {
           <p className={s.repoLine}>
             {sha ? (
               <>
-                {moment.live ? "Its head now" : "Its head then"}, after {plural(n, "accepted change")}
+                {moment.live ? "Its head now" : "Its head then"}
+                {n !== undefined && `, after ${plural(n, "accepted change")}`}
                 {task && (
                   <>
                     : <Link prefetch={false} href={taskHref(base, task)}>{clip(titles?.get(task) ?? commit?.subject ?? task, 90)}</Link>
@@ -733,7 +734,7 @@ function RepoThen({ id, base, repo, steps, partial, moment, members, titles }: {
                 )}
               </>
             ) : unknown ? (
-              "An earlier commit: this index lists only the latest changes."
+              "An earlier commit, or none yet: the index serving this page lists only the latest changes."
             ) : (
               "No change accepted yet at this moment."
             )}
