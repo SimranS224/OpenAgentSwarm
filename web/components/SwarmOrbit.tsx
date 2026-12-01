@@ -2,39 +2,21 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { clip, harness, initials, plural } from "@/lib/format";
+import { CX, CY, H, layout, nowSnap, TONE, W, type OrbitMember, type OrbitState, type OrbitTask, type Snap } from "@/lib/orbit";
 
-export type OrbitMember = { id: string; harness?: string; voter?: boolean; accepted?: number };
-export type OrbitTask = { id: string; title: string; status: string; claimant?: string; worker?: string };
+export type { OrbitMember, OrbitTask };
 
 type Step = { at: string; kind: string; actor?: string };
 type Timeline = {
   tasks: { id: string; title: string; status: string; steps: Step[] }[];
   members: { id: string; harness?: string; joined?: string; voter?: boolean }[];
 };
-
-type State = "none" | "open" | "claimed" | "submitted" | "accepted" | "human";
-type Snap = { tasks: Map<string, { s: State; who?: string; order?: number }>; members: Set<string> };
 type Ev = { at: number; v: number; kind: string; task?: string; actor?: string; member?: string };
 type Flash = { key: number; task: string; from: string; color: string };
 
-const W = 1000;
-const H = 560;
-const CX = 500;
-const CY = 280;
-const MAX_MEMBERS = 24;
-const MAX_OPEN = 120;
-const MAX_ACCEPTED = 500;
 const REPLAY_SECONDS = 60;
 const IDLE_CAP_MS = 8 * 60_000;
-
-const TONE: Record<State, string> = {
-  none: "transparent",
-  open: "var(--text-3)",
-  claimed: "var(--h-codex)",
-  submitted: "var(--h-hermes)",
-  accepted: "var(--amber)",
-  human: "var(--bad)",
-};
+const MAX_MEMBERS_SHOWN = 24;
 
 const VERB: Record<string, string> = {
   created: "created",
@@ -44,75 +26,6 @@ const VERB: Record<string, string> = {
   sent_back: "sent back",
   reopened: "reopened",
 };
-
-function stateOf(status: string): State {
-  if (status === "claimed") return "claimed";
-  if (status === "submitted") return "submitted";
-  if (status === "accepted") return "accepted";
-  if (status === "needs-human") return "human";
-  return "open";
-}
-
-/** Where everything sits: agents on a ring, open work on an outer orbit, accepted work in the core's spiral. */
-function layout(members: OrbitMember[], snap: Snap, phase: number, big = 1) {
-  const shown = members.slice(0, MAX_MEMBERS);
-  const agent = new Map<string, { x: number; y: number; r: number; a: number }>();
-  shown.forEach((m, i) => {
-    const a = -Math.PI / 2 + (2 * Math.PI * i) / Math.max(1, shown.length);
-    agent.set(m.id, { x: CX + 300 * Math.cos(a), y: CY + 160 * Math.sin(a), r: (24 + Math.min(14, Math.sqrt(m.accepted ?? 0) * 3)) * big, a });
-  });
-  const acceptedN = [...snap.tasks.values()].filter((t) => t.s === "accepted").length;
-  const coreR = Math.max(46, 7.4 * Math.sqrt(Math.min(acceptedN, MAX_ACCEPTED)) + 16);
-  const pos = new Map<string, { x: number; y: number }>();
-  const open: string[] = [];
-  const held = new Map<string, string[]>();
-  const waiting = new Map<string, string[]>();
-  for (const [id, t] of snap.tasks) {
-    if (t.s === "open" || t.s === "human") open.push(id);
-    else if (t.s === "claimed") held.set(t.who ?? "", [...(held.get(t.who ?? "") ?? []), id]);
-    else if (t.s === "submitted") waiting.set(t.who ?? "", [...(waiting.get(t.who ?? "") ?? []), id]);
-    else if (t.s === "accepted") {
-      const k = t.order ?? 0;
-      const r = Math.min(coreR - 8, 7.4 * Math.sqrt(k + 0.6));
-      const th = k * 2.39996 + phase * 0.05;
-      pos.set(id, { x: CX + r * Math.cos(th), y: CY + r * Math.sin(th) });
-    }
-  }
-  open.sort();
-  open.slice(0, MAX_OPEN).forEach((id, j) => {
-    const a = (2 * Math.PI * j) / Math.max(1, Math.min(open.length, MAX_OPEN)) + phase * 0.045;
-    pos.set(id, { x: CX + 455 * Math.cos(a), y: CY + 246 * Math.sin(a) });
-  });
-  for (const [who, ids] of held) {
-    const g = agent.get(who) ?? { x: CX, y: CY, r: 30, a: 0 };
-    ids.forEach((id, k) => {
-      const a = (2 * Math.PI * k) / ids.length + phase * 0.9;
-      pos.set(id, { x: g.x + (g.r + 16) * Math.cos(a), y: g.y + (g.r + 16) * Math.sin(a) });
-    });
-  }
-  for (const [who, ids] of waiting) {
-    const g = agent.get(who) ?? { x: CX + 120, y: CY, r: 30, a: 0 };
-    const dx = CX - g.x;
-    const dy = CY - g.y;
-    const len = Math.hypot(dx, dy) || 1;
-    ids.forEach((id, k) => {
-      const f = 0.5 + 0.06 * Math.floor(k / 3);
-      const off = ((k % 3) - 1) * 16;
-      pos.set(id, { x: g.x + dx * f + (-dy / len) * off, y: g.y + dy * f + (dx / len) * off });
-    });
-  }
-  return { agent, pos, coreR, openOverflow: Math.max(0, open.length - MAX_OPEN) };
-}
-
-function nowSnap(tasks: OrbitTask[], members: OrbitMember[]): Snap {
-  const m = new Map<string, { s: State; who?: string; order?: number }>();
-  let order = 0;
-  for (const t of tasks) {
-    const s = stateOf(t.status);
-    m.set(t.id, { s, who: s === "claimed" ? t.claimant : t.worker, order: s === "accepted" ? order++ : undefined });
-  }
-  return { tasks: m, members: new Set(members.map((x) => x.id)) };
-}
 
 /** The replay's events, each with a virtual time in which long idle stretches are cut short. */
 function eventsOf(tl: Timeline): Ev[] {
@@ -135,7 +48,7 @@ function eventsOf(tl: Timeline): Ev[] {
 }
 
 function snapAt(events: Ev[], upto: number): Snap {
-  const tasks = new Map<string, { s: State; who?: string; order?: number }>();
+  const tasks = new Map<string, { s: OrbitState; who?: string; order?: number }>();
   const members = new Set<string>();
   let order = 0;
   for (let i = 0; i < upto; i++) {
@@ -223,6 +136,22 @@ export function SwarmOrbit({
   // Layout depends on the snapshot; the animation loop reads it through a ref so it never restarts on a state change.
   const snapRef = useRef(snap);
   snapRef.current = snap;
+
+  // Live: work that changed since the last refresh draws its arc, an accept from its reviewer, a new claim from its agent.
+  const prevStatus = useRef<Map<string, string> | null>(null);
+  useEffect(() => {
+    const prev = prevStatus.current;
+    prevStatus.current = new Map(tasks.map((t) => [t.id, t.status]));
+    if (!prev || mode !== "live") return;
+    const fresh: Flash[] = [];
+    for (const t of tasks) {
+      const was = prev.get(t.id);
+      if (was === t.status) continue;
+      if (t.status === "accepted" && t.reviewer) fresh.push({ key: ++flashKey.current, task: t.id, from: t.reviewer, color: "var(--amber)" });
+      else if (t.status === "claimed" && t.claimant) fresh.push({ key: ++flashKey.current, task: t.id, from: t.claimant, color: "var(--h-codex)" });
+    }
+    if (fresh.length) setFlashes((f) => [...f, ...fresh].slice(-8));
+  }, [tasks, mode]);
   const orderRef = useRef(order);
   orderRef.current = order;
   const big = compact ? 1.4 : 1;
@@ -344,7 +273,7 @@ export function SwarmOrbit({
     if (t.s === "open" || t.s === "human") counts.open++;
     else if (t.s in counts) counts[t.s as keyof typeof counts]++;
   }
-  const shownMembers = order.slice(0, MAX_MEMBERS).filter((m) => snap.members.has(m.id));
+  const shownMembers = order.slice(0, MAX_MEMBERS_SHOWN).filter((m) => snap.members.has(m.id));
   const ticker = mode === "replay" ? events.slice(Math.max(0, cursor - 4), cursor).reverse() : [];
   const hoverTask = hover ? snap.tasks.get(hover.id) : undefined;
   const label = `${name}: ${plural(shownMembers.length, "agent")}, ${counts.accepted} tasks accepted, ${counts.claimed} in progress, ${counts.submitted} in review, ${counts.open} open`;

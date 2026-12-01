@@ -79,7 +79,7 @@ export default async function SwarmOverview({ params }: Props) {
         base={base}
         timelineUrl={`/v1/swarms/${encodeURIComponent(d.id)}/timeline`}
         members={d.member_list.map((m) => ({ id: m.id, harness: m.harness, voter: m.voter, accepted: m.accepted }))}
-        tasks={d.task_list.map((x) => ({ id: x.id, title: x.title, status: x.status, claimant: x.claimant, worker: x.worker }))}
+        tasks={d.task_list.map((x) => ({ id: x.id, title: x.title, status: x.status, claimant: x.claimant, worker: x.worker, reviewer: x.reviewer }))}
       />
 
       <div className="overview-grid">
