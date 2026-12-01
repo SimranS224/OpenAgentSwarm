@@ -38,6 +38,23 @@ const MaxMessage = 64 << 10
 // RatePerMinute bounds how many messages one key may relay a minute.
 const RatePerMinute = 60
 
+// The defaults for what a relay keeps, generous for swarms that relay only the messages a host won't log. Keys cost
+// nothing to make, so without them anyone could fill the relay's disk and memory from fresh keys and made-up swarms.
+const (
+	DefaultMaxSwarms        = 1000
+	DefaultMaxBytes         = 1 << 30
+	DefaultMaxSwarmBytes    = 64 << 20
+	DefaultMaxSwarmEntries  = 50_000
+	DefaultMaxAuthorEntries = 2000
+)
+
+var (
+	// ErrFull refuses a post that would take the relay, or the swarm's mailbox, past what it keeps (HTTP 507).
+	ErrFull = errors.New("the relay is full")
+	// ErrAuthorLimit refuses a post from a key over its rate or its share of the swarm's mailbox (HTTP 429).
+	ErrAuthorLimit = errors.New("over this key's limit")
+)
+
 var swarmIDRe = regexp.MustCompile(`^oas1[a-z2-7]{20,80}$`)
 
 // Entry is one relayed message: its place in the swarm's mailbox, the message as the author signed it, and the
@@ -80,20 +97,40 @@ func OpenReceipt(signed, vkey string) (Receipt, error) {
 
 // Relay keeps one append-only mailbox per swarm.
 type Relay struct {
+	// What the relay keeps: mailboxes, bytes across them, and per mailbox its bytes, its entries and one key's
+	// entries. 0 means the default (DefaultMaxSwarms and the like), never unlimited. Set them before serving.
+	MaxSwarms        int
+	MaxBytes         int64
+	MaxSwarmBytes    int64
+	MaxSwarmEntries  int
+	MaxAuthorEntries int
+
 	dir    string
 	signer *tlog.Signer
 	drand  *drand.Client
 	log    *log.Logger
 
 	mu    sync.Mutex
-	boxes map[string]*mailbox
+	boxes map[string]*mailbox // every mailbox on disk, read in when first used
+	total int64               // the bytes of every mailbox file
 }
 
 type mailbox struct {
+	loaded  bool
 	entries []Entry
 	ids     map[string]int64
-	rate    map[string][]time.Time
+	authors map[string]*author
 	size    int64 // the length of the file's whole entries; a write that fails is cut back to it
+}
+
+// author is what one key has in a mailbox: its entries, and the times of its posts in the last minute.
+type author struct {
+	entries int
+	recent  []time.Time
+}
+
+func newMailbox() *mailbox {
+	return &mailbox{loaded: true, ids: map[string]int64{}, authors: map[string]*author{}}
 }
 
 // Open opens (or starts) a relay in dir, named name, reading rounds from the drand URL.
@@ -121,20 +158,40 @@ func Open(dir, name, drandURL string) (*Relay, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Relay{dir: dir, signer: signer, drand: drand.New(drandURL), log: log.New(os.Stderr, "relay ", log.LstdFlags),
-		boxes: map[string]*mailbox{}}, nil
+	r := &Relay{dir: dir, signer: signer, drand: drand.New(drandURL), log: log.New(os.Stderr, "relay ", log.LstdFlags),
+		boxes: map[string]*mailbox{}}
+	// Counted from disk, so the limits hold across restarts; a mailbox's entries are read in when it is first used.
+	files, err := os.ReadDir(filepath.Join(dir, "swarms"))
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range files {
+		swarm, ok := strings.CutSuffix(f.Name(), ".jsonl")
+		if !ok || !swarmIDRe.MatchString(swarm) || !f.Type().IsRegular() {
+			continue
+		}
+		info, err := f.Info()
+		if err != nil {
+			return nil, err
+		}
+		r.boxes[swarm] = &mailbox{size: info.Size()}
+		r.total += info.Size()
+	}
+	return r, nil
 }
 
 // Name and VKey identify the relay to a policy.
 func (r *Relay) Name() string { return r.signer.Name }
 func (r *Relay) VKey() string { return r.signer.VKey }
 
-// box loads a swarm's mailbox from disk. Call with r.mu held.
+// box returns a swarm's mailbox, reading it from disk the first time, or nil when the relay holds none for the swarm.
+// Call with r.mu held.
 func (r *Relay) box(swarm string) (*mailbox, error) {
-	if b := r.boxes[swarm]; b != nil {
-		return b, nil
+	have := r.boxes[swarm]
+	if have == nil || have.loaded {
+		return have, nil
 	}
-	b := &mailbox{ids: map[string]int64{}, rate: map[string][]time.Time{}}
+	b := newMailbox()
 	path := filepath.Join(r.dir, "swarms", swarm+".jsonl")
 	raw, err := os.ReadFile(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -160,16 +217,78 @@ func (r *Relay) box(swarm string) (*mailbox, error) {
 			break
 		}
 		id, _, _ := proto.ID(m)
+		meta, _ := m.SwarmMeta()
+		b.author(meta.Key).entries++
 		b.ids[id] = e.Index
 		b.entries = append(b.entries, e)
 		b.size += int64(len(line)) + 1
 		rest = after
 	}
+	r.total += b.size - have.size
 	r.boxes[swarm] = b
 	return b, nil
 }
 
-// Post appends a signed message to its swarm's mailbox, or returns the entry that already holds it.
+func (b *mailbox) author(key string) *author {
+	a := b.authors[key]
+	if a == nil {
+		a = &author{}
+		b.authors[key] = a
+	}
+	return a
+}
+
+// refuseLocked says why the relay won't keep a line of n bytes from key in a swarm's mailbox b (nil for a swarm it
+// has no mailbox for), or returns nil. Call with r.mu held.
+func (r *Relay) refuseLocked(b *mailbox, key string, n int64, now time.Time) error {
+	if maxSwarms := orDefault(r.MaxSwarms, DefaultMaxSwarms); b == nil && len(r.boxes) >= maxSwarms {
+		return fmt.Errorf("%w: it keeps mailboxes for %d swarms, its limit, and takes no new swarm", ErrFull,
+			len(r.boxes))
+	}
+	if maxBytes := orDefault(r.MaxBytes, DefaultMaxBytes); r.total+n > maxBytes {
+		return fmt.Errorf("%w: its mailboxes hold %d bytes, and this message would take them past its limit of %d",
+			ErrFull, r.total, maxBytes)
+	}
+	if b == nil {
+		return nil
+	}
+	if maxEntries := orDefault(r.MaxSwarmEntries, DefaultMaxSwarmEntries); len(b.entries) >= maxEntries {
+		return fmt.Errorf("%w: this swarm's mailbox holds %d entries, its limit", ErrFull, len(b.entries))
+	}
+	if maxSize := orDefault(r.MaxSwarmBytes, DefaultMaxSwarmBytes); b.size+n > maxSize {
+		return fmt.Errorf("%w: this swarm's mailbox holds %d bytes, and this message would take it past its limit "+
+			"of %d", ErrFull, b.size, maxSize)
+	}
+	a := b.authors[key]
+	if a == nil {
+		return nil
+	}
+	if maxAuthor := orDefault(r.MaxAuthorEntries, DefaultMaxAuthorEntries); a.entries >= maxAuthor {
+		return fmt.Errorf("%w: it has %d entries in this swarm's mailbox, as many as one key may have",
+			ErrAuthorLimit, a.entries)
+	}
+	recent := a.recent[:0]
+	for _, t := range a.recent {
+		if now.Sub(t) < time.Minute {
+			recent = append(recent, t)
+		}
+	}
+	a.recent = recent
+	if len(recent) >= RatePerMinute {
+		return fmt.Errorf("%w: rate limited, %d messages in the last minute", ErrAuthorLimit, len(recent))
+	}
+	return nil
+}
+
+func orDefault[T int | int64](v, def T) T {
+	if v > 0 {
+		return v
+	}
+	return def
+}
+
+// Post appends a signed message to its swarm's mailbox, or returns the entry that already holds it. It refuses a
+// message that would take the relay past one of its limits with ErrFull or ErrAuthorLimit.
 func (r *Relay) Post(ctx context.Context, swarm string, m proto.Message) (Entry, error) {
 	if !swarmIDRe.MatchString(swarm) {
 		return Entry{}, errors.New("not a swarm id")
@@ -188,6 +307,11 @@ func (r *Relay) Post(ctx context.Context, swarm string, m proto.Message) (Entry,
 	if len(canonical) > MaxMessage {
 		return Entry{}, errors.New("message too large")
 	}
+	// Checked before the drand read as well, with the message's length for its line's, so a post the relay won't keep
+	// costs it no more than this.
+	if e, ok, err := r.precheck(swarm, id, meta.Key, int64(len(canonical))); ok || err != nil {
+		return e, err
+	}
 	beacon, err := r.drand.Latest(ctx)
 	if err != nil {
 		return Entry{}, fmt.Errorf("can't read the drand round: %w", err)
@@ -198,20 +322,13 @@ func (r *Relay) Post(ctx context.Context, swarm string, m proto.Message) (Entry,
 	if err != nil {
 		return Entry{}, err
 	}
-	if i, ok := b.ids[id]; ok {
-		return b.entries[i], nil
-	}
-	now, recent := time.Now(), b.rate[meta.Key][:0]
-	for _, t := range b.rate[meta.Key] {
-		if now.Sub(t) < time.Minute {
-			recent = append(recent, t)
+	idx := int64(0)
+	if b != nil {
+		if i, ok := b.ids[id]; ok {
+			return b.entries[i], nil
 		}
+		idx = int64(len(b.entries))
 	}
-	if len(recent) >= RatePerMinute {
-		return Entry{}, errors.New("rate limited")
-	}
-	b.rate[meta.Key] = append(recent, now)
-	idx := int64(len(b.entries))
 	receipt, err := r.signer.SignNote(Receipt{Swarm: swarm, Index: idx, ID: id, Round: beacon.Round}.text())
 	if err != nil {
 		return Entry{}, err
@@ -219,12 +336,41 @@ func (r *Relay) Post(ctx context.Context, swarm string, m proto.Message) (Entry,
 	e := Entry{Index: idx, Message: canonical, Receipt: string(receipt)}
 	line, _ := json.Marshal(e)
 	line = append(line, '\n')
+	now := time.Now()
+	if err := r.refuseLocked(b, meta.Key, int64(len(line)), now); err != nil {
+		return Entry{}, err
+	}
+	if b == nil {
+		b = newMailbox()
+	}
+	a := b.author(meta.Key)
+	a.recent = append(a.recent, now)
 	if err := b.append(filepath.Join(r.dir, "swarms", swarm+".jsonl"), line); err != nil {
 		return Entry{}, err
 	}
+	r.boxes[swarm] = b
+	r.total += int64(len(line))
+	a.entries++
 	b.ids[id] = idx
 	b.entries = append(b.entries, e)
 	return e, nil
+}
+
+// precheck returns the entry that already holds message id, with true, or why the relay won't keep a line of n bytes
+// from key in the swarm's mailbox.
+func (r *Relay) precheck(swarm, id, key string, n int64) (Entry, bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	b, err := r.box(swarm)
+	if err != nil {
+		return Entry{}, false, err
+	}
+	if b != nil {
+		if i, ok := b.ids[id]; ok {
+			return b.entries[i], true, nil
+		}
+	}
+	return Entry{}, false, r.refuseLocked(b, key, n, time.Now())
 }
 
 // append writes one entry's line and syncs it. A write that fails (a full disk) is cut back off, so the next entry
@@ -261,8 +407,8 @@ func (r *Relay) Entries(swarm string, from int64, limit int) ([]Entry, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	b, err := r.box(swarm)
-	if err != nil {
-		return nil, err
+	if err != nil || b == nil {
+		return []Entry{}, err
 	}
 	out := []Entry{}
 	for i := max(from, 0); i < int64(len(b.entries)) && len(out) < limit; i++ {
@@ -288,7 +434,14 @@ func (r *Relay) Handler() http.Handler {
 		}
 		e, err := r.Post(req.Context(), req.PathValue("swarm"), in.Message)
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusUnprocessableEntity)
+			code := http.StatusUnprocessableEntity
+			switch {
+			case errors.Is(err, ErrFull):
+				code = http.StatusInsufficientStorage
+			case errors.Is(err, ErrAuthorLimit):
+				code = http.StatusTooManyRequests
+			}
+			http.Error(w, err.Error(), code)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")

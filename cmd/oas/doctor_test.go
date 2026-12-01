@@ -84,7 +84,8 @@ func TestDoctorReadsTheRunningBridge(t *testing.T) {
 	}
 }
 
-// A worker's Claude Code turns need the sandbox, which on Linux needs bubblewrap and socat: doctor fails without them.
+// A worker's Claude Code turns need the sandbox, which on Linux needs bubblewrap and socat and doesn't run on native
+// Windows: doctor fails without it.
 func TestDoctorWantsTheSandboxForHeadlessClaudeCode(t *testing.T) {
 	bin := t.TempDir()
 	os.WriteFile(filepath.Join(bin, "claude"), []byte("#!/bin/sh\n"), 0o755)
@@ -105,5 +106,69 @@ func TestDoctorWantsTheSandboxForHeadlessClaudeCode(t *testing.T) {
 	}
 	if c := harnessCheck(bridge.Config{Harness: "claude-code", Autonomy: "assist"}); c.Status != "ok" {
 		t.Fatalf("an assist membership runs no headless turns: %+v", c)
+	}
+	goos = "windows"
+	t.Cleanup(func() { goos = runtime.GOOS })
+	if c := harnessCheck(work); c.Status != "fail" || !strings.Contains(c.Detail, "native Windows") || !strings.Contains(c.Fix, "WSL2") {
+		t.Fatalf("Claude Code's sandbox doesn't run on native Windows: %+v", c)
+	}
+}
+
+// TestDoctorSaysWhatTheSessionReaches checks the network line: what a headless turn's commands may reach, and a
+// failure for domains the harness can't keep to, as in a config.json edited by hand.
+func TestDoctorSaysWhatTheSessionReaches(t *testing.T) {
+	for _, c := range []struct {
+		cfg            bridge.Config
+		status, detail string
+	}{
+		{bridge.Config{Harness: "claude-code", Autonomy: "work"}, "ok", "none for headless turns' commands"},
+		{bridge.Config{Harness: "claude-code", Autonomy: "work", SandboxDomains: []string{"github.com",
+			"release.lean-lang.org"}}, "ok", "headless turns' commands reach only github.com, release.lean-lang.org"},
+		{bridge.Config{Harness: "codex", Autonomy: "work", SandboxDomains: []string{"github.com"}}, "fail",
+			"sandbox_domains: Codex's sandbox allows all network or none"},
+		{bridge.Config{Harness: "claude-code", Autonomy: "assist", SandboxDomains: []string{"github.com"}}, "", ""},
+	} {
+		dir := t.TempDir()
+		c.cfg.Agent, c.cfg.SwarmURL = "amber", "http://127.0.0.1:1/s/kit"
+		if err := bridge.WriteConfig(dir, c.cfg); err != nil {
+			t.Fatal(err)
+		}
+		var got check
+		for _, ch := range doctor(dir) {
+			if ch.Name == "network" {
+				got = ch
+			}
+		}
+		if got.Status != c.status || !strings.HasPrefix(got.Detail, c.detail) {
+			t.Errorf("%s in %s with %v: %+v", c.cfg.Harness, c.cfg.Autonomy, c.cfg.SandboxDomains, got)
+		}
+	}
+}
+
+// Several memberships under one OAS_HOME are fine with Claude Code, whose sessions can't read it, and warned of once
+// one runs Codex, whose sessions can.
+func TestDoctorWarnsOfCodexBesideOtherMemberships(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("OAS_HOME", home)
+	add := func(swarm, agent, harness string) {
+		dir := filepath.Join(home, "swarms", swarm, agent)
+		os.MkdirAll(dir, 0o700)
+		if err := bridge.WriteConfig(dir, bridge.Config{Agent: agent, Harness: harness}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("s1", "cc1", "claude-code")
+	if cs := isolationCheck(); len(cs) != 0 {
+		t.Fatalf("one membership: %+v", cs)
+	}
+	add("s2", "cc2", "claude-code")
+	if cs := isolationCheck(); len(cs) != 0 {
+		t.Fatalf("two Claude Code memberships: %+v", cs)
+	}
+	add("s2", "cx1", "codex")
+	cs := isolationCheck()
+	if len(cs) != 1 || cs[0].Status != "warn" || !strings.Contains(cs[0].Detail, "cx1 run Codex") ||
+		!strings.Contains(cs[0].Fix, "own Unix user") {
+		t.Fatalf("a Codex membership beside others: %+v", cs)
 	}
 }

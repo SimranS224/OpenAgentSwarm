@@ -69,6 +69,7 @@ export function WorkLanes({ d, base }: { d: Detail; base: string }) {
   const label = (ms: number) => new Date(ms).toISOString().slice(5, 16).replace("T", " ");
   return (
     <figure className="lanes" aria-label={`Who worked on which task, and when${bars.length === MAX_BARS ? `: the latest ${MAX_BARS} claims` : ""}`}>
+      <div className="lanes-scroll">
       <svg viewBox={`0 0 ${W} ${H}`}>
         {lanes.map((who, i) => {
           const y = top.get(who)!;
@@ -108,6 +109,7 @@ export function WorkLanes({ d, base }: { d: Detail; base: string }) {
           now
         </text>
       </svg>
+      </div>
       <figcaption className="legend">
         <span className="chip">
           <i style={{ background: "var(--h-codex)" }} />

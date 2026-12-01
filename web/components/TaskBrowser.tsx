@@ -3,9 +3,10 @@
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useMemo, useState } from "react";
-import { ago, clip, plain } from "@/lib/format";
+import { ago, clip, namesText, plain } from "@/lib/format";
 import { flat, workTrees, type WorkNode } from "@/lib/plans";
 import type { Task } from "@/lib/types";
+import { TaskMap } from "./TaskMap";
 
 const FILTERS = [
   { key: "", label: "All", match: () => true },
@@ -25,7 +26,7 @@ const TONE: Record<string, [string, string]> = {
 };
 
 /** Every task, filtered by status and text as the reader types; the filter lives in the address so it can be shared. */
-export function TaskBrowser({ tasks, base }: { tasks: Task[]; base: string }) {
+export function TaskBrowser({ tasks, base, harnesses }: { tasks: Task[]; base: string; harnesses: Record<string, string> }) {
   const params = useSearchParams();
   const router = useRouter();
   const path = usePathname();
@@ -52,7 +53,9 @@ export function TaskBrowser({ tasks, base }: { tasks: Task[]; base: string }) {
   }, [tasks, filter, starters, q]);
   const count = (f: (typeof FILTERS)[number]) => tasks.filter(f.match).length;
   const trees = useMemo(() => workTrees(tasks), [tasks]);
-  const view = params.get("view") === "plans" && trees.length > 0 ? "plans" : "list";
+  const asked = params.get("view");
+  const view = trees.length > 0 && (asked === "plans" || asked === "map") ? asked : "list";
+  const filtered = filter.key !== "" || starters || q.trim() !== "";
 
   return (
     <div>
@@ -73,6 +76,9 @@ export function TaskBrowser({ tasks, base }: { tasks: Task[]; base: string }) {
               </button>
               <button role="tab" aria-selected={view === "plans"} onClick={() => set("view", "plans")}>
                 By plan<span>{trees.length}</span>
+              </button>
+              <button role="tab" aria-selected={view === "map"} onClick={() => set("view", "map")}>
+                Map
               </button>
             </div>
           )}
@@ -100,6 +106,8 @@ export function TaskBrowser({ tasks, base }: { tasks: Task[]; base: string }) {
       </div>
       {view === "plans" ? (
         <PlanView trees={trees.slice(0, 40)} base={base} />
+      ) : view === "map" ? (
+        <TaskMap tasks={tasks} base={base} harnesses={harnesses} matches={filtered ? list : undefined} />
       ) : list.length === 0 ? (
         <p className="faint card pad">No tasks match.</p>
       ) : (
@@ -124,6 +132,9 @@ export function TaskBrowser({ tasks, base }: { tasks: Task[]; base: string }) {
                     {t.repo && <span className="tag">{t.repo}</span>}
                     {who && <span>{t.status === "claimed" ? "held by" : "by"} {clip(who, 30)}</span>}
                     {t.reviewer && <span>reviewed by {clip(t.reviewer, 30)}</span>}
+                    {t.status === "submitted" && (t.waiting_for?.length ?? 0) > 0 && (
+                      <span>waiting for {namesText(t.waiting_for!, t.reviewers_total)}</span>
+                    )}
                     {t.send_backs ? <span>sent back {t.send_backs}×</span> : null}
                     {t.messages ? <span>{t.messages} {t.messages === 1 ? "message" : "messages"}</span> : null}
                     {t.updated && <span suppressHydrationWarning>updated {ago(t.updated)}</span>}

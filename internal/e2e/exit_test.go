@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/earakely-scale/OpenAgentSwarm/internal/bridge"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/discover"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/host"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/relay"
@@ -35,6 +36,7 @@ func reconfigure(t *testing.T, b *bridge.Bridge, change func(*bridge.Config)) *b
 	if err := bridge.WriteConfig(b.Dir, cfg); err != nil {
 		t.Fatal(err)
 	}
+	b.Close()
 	nb, err := bridge.Open(b.Dir)
 	if err != nil {
 		t.Fatal(err)
@@ -159,7 +161,10 @@ func TestExitToTheStandby(t *testing.T) {
 	if base == 0 || standbyCosigned(t, saURL, id) < base {
 		t.Fatalf("the standby never caught up with %d before the outage", base)
 	}
-	before := fb.EntriesUpTo(base)
+	before, err := collect(fb.EntriesUpTo(base))
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	// The host dies. Bob's next message can't reach it and goes to the relay; the rest happens on its own.
 	killHost()
@@ -187,7 +192,10 @@ func TestExitToTheStandby(t *testing.T) {
 		if st.HostKey != sb.Key || len(st.Policy.Standbys) != 0 {
 			t.Fatalf("%s: the standby should be the host now: %+v", b.Config().Agent, st.Policy)
 		}
-		after := b.EntriesUpTo(base)
+		after, err := collect(b.EntriesUpTo(base))
+		if err != nil || len(after) != len(before) {
+			t.Fatalf("%s: reading back %d entries: %d, %v", b.Config().Agent, base, len(after), err)
+		}
 		for i := range before {
 			if after[i].ID != before[i].ID {
 				t.Fatalf("%s: entry %d changed across the exit", b.Config().Agent, i)
@@ -200,7 +208,8 @@ func TestExitToTheStandby(t *testing.T) {
 	// Bob's waiting message lands on the new host.
 	for i := 0; i < 200; i++ {
 		found := false
-		for _, e := range fb.EntriesUpTo(fb.State().Entries) {
+		entries, _ := collect(fb.EntriesUpTo(fb.State().Entries))
+		for _, e := range entries {
 			found = found || strings.Contains(string(e.Message), "is the host down?")
 		}
 		if found {
@@ -279,8 +288,12 @@ func TestHostMoveByVote(t *testing.T) {
 	r := startHostConfig(t, host.Config{Dir: t.TempDir(), Name: "test-host", Key: proto.NewKey(), DrandURL: drandURL,
 		AllowCreate: true, TickEvery: 200 * time.Millisecond})
 	goWait(t, ctx, func(ctx context.Context) { r.h.Run(ctx) })
-	sa, saURL, stopA := startStandby(t, ctx, "standby-a", drandURL)
+	l := &lazy{h: http.NotFoundHandler()}
+	srv := httptest.NewServer(l)
+	t.Cleanup(srv.Close)
+	sa, stopA := startStandbyAt(t, ctx, srv, l, t.TempDir(), "standby-a", drandURL, "", "")
 	defer stopA()
+	saURL := srv.URL
 	info := sa.Info()
 	founder := proto.NewKey()
 	url, id := createSwarmPolicy(t, r, founder, state.Policy{Listed: true, MinOpen: 1, MaxOpen: 6000,
@@ -335,9 +348,46 @@ func TestHostMoveByVote(t *testing.T) {
 	}
 	waitTask(t, fb, task, "submitted")
 
-	// Stopped after the import but before it marked the swarm promoted, with an import of another swarm half built,
-	// the standby comes back serving the swarm and finishes the takeover. It used to try the import again, which
-	// failed on the swarm it already served, every second, forever.
+	// The new host's card checks out: it carries the exit, which names the standby's key, and is signed with it. The
+	// same card without the exit names a key its genesis doesn't.
+	newURL := alice.Config().SwarmURL
+	if params, _, signed, err := discover.Card(ctx, newURL); err != nil || !signed || params["host_key"] != info.Key {
+		t.Fatalf("the new host's card: %v, host key %v", err, params["host_key"])
+	}
+	if found, errs := discover.Find(ctx, []string{saURL}, ""); len(errs) != 0 || len(found) != 1 || found[0].ID != id ||
+		found[0].URL != newURL {
+		t.Fatalf("the new host's catalog: %+v %v", found, errs)
+	}
+	resp, err := http.Get(newURL + "/.well-known/agent-card.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var card map[string]any
+	json.NewDecoder(resp.Body).Decode(&card)
+	resp.Body.Close()
+	p := card["capabilities"].(map[string]any)["extensions"].([]any)[0].(map[string]any)["params"].(map[string]any)
+	if exits, _ := p["exits"].([]any); len(exits) != 1 {
+		t.Fatalf("the card carries %d exits, want 1", len(exits))
+	}
+	delete(p, "exits")
+	raw, _ := json.Marshal(card)
+	if _, _, _, err := discover.VerifyCard(raw); err == nil || !strings.Contains(err.Error(), "leave") {
+		t.Fatalf("a card without its exit checked out: %v", err)
+	}
+
+	// The standby's own copy follows the standby as the swarm's host a moment later, which leaves it no certificate.
+	// Stopped then, after the import but before it marked the swarm promoted, with an import of another swarm half
+	// built, the standby comes back at its address and finishes the takeover from its disk, and the swarm goes on.
+	following := func(s *standby.Standby) bool {
+		rep := s.Report()
+		return len(rep.Swarms) == 1 && rep.Swarms[0].Host == saURL && rep.Swarms[0].CheckError == ""
+	}
+	for i := 0; i < 400 && !following(sa); i++ {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !following(sa) {
+		t.Fatalf("the standby's copy never followed it as the swarm's host: %+v", sa.Report().Swarms)
+	}
 	stopA()
 	promoted := filepath.Join(sa.Dir, "swarms", id, "promoted")
 	if err := os.Remove(promoted); err != nil {
@@ -346,9 +396,9 @@ func TestHostMoveByVote(t *testing.T) {
 	stray := filepath.Join(sa.Dir, "host", "swarms", ".import-other", "log")
 	os.MkdirAll(stray, 0o755)
 	os.WriteFile(filepath.Join(stray, "leaves"), []byte("a torn leaf"), 0o644)
-	again, _, stopAgain := startStandbyIn(t, ctx, sa.Dir, "standby-a", drandURL, "", "")
+	again, stopAgain := startStandbyAt(t, ctx, srv, l, sa.Dir, "standby-a", drandURL, "", "")
 	defer stopAgain()
-	for i := 0; i < 200; i++ {
+	for i := 0; i < 400; i++ {
 		if _, err := os.Stat(promoted); err == nil {
 			break
 		}
@@ -357,8 +407,20 @@ func TestHostMoveByVote(t *testing.T) {
 	if _, err := os.Stat(promoted); err != nil {
 		t.Fatal("the restarted standby never finished the takeover")
 	}
-	if tenure, ok := again.Host.Tenure("integrity"); !ok || tenure != 1 {
+	if tenure, ok := again.Host.Tenure("integrity", id); !ok || tenure != 1 {
 		t.Fatalf("the restarted standby serves the swarm at tenure %d (%v), want 1", tenure, ok)
+	}
+	if _, err := fb.Send(ctx, map[string]any{"oas": "task.review", "task": task, "decision": "accept"}, "", nil,
+		""); err != nil {
+		t.Fatalf("reviewing on the restarted standby: %v", err)
+	}
+	waitTask(t, alice, task, "accepted")
+	for i := 0; i < 400 && (!following(again) || again.Report().Swarms[0].Entries < fb.State().Entries); i++ {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if rep := again.Report(); !following(again) || rep.Swarms[0].Entries < fb.State().Entries {
+		t.Fatalf("the restarted standby's copy doesn't follow it: %+v, the founder holds %d entries", rep.Swarms,
+			fb.State().Entries)
 	}
 }
 

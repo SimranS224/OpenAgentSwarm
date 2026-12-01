@@ -77,6 +77,9 @@ export type Task = {
   refs?: string[];
   submitted_at?: string;
   accepted_at?: string;
+  /** The first members who may review a waiting submission, and how many may in all. */
+  waiting_for?: string[];
+  reviewers_total?: number;
 };
 
 export type Proposal = {
@@ -223,6 +226,8 @@ export type TaskDetail = Task & {
   change?: Change;
   thread: Post[];
   related?: Related[];
+  /** Who may review the waiting submission now, by the swarm's rule; `credits` when the accept counts toward the worker's vote. */
+  reviewers?: { id: string; credits: boolean }[];
 };
 
 export type TaskRef = { id: string; title: string; status: string; time?: string; decision?: string };
@@ -292,8 +297,8 @@ export type Stats = {
   harnesses: Record<string, number>;
 };
 
-/** What a read of the index gave: the data, or why there is none. */
-export type Read<T> = { ok: true; data: T } | { ok: false; error: string };
+/** A read of the index; `at` is when the index answered it (its Date header), which a cached read keeps. */
+export type Read<T> = { ok: true; data: T; at?: string } | { ok: false; error: string };
 
 export type CommitView = {
   repo: string;
@@ -307,3 +312,12 @@ export type CommitView = {
 };
 
 export type FileCommit = { sha: string; subject: string; time?: string; task?: string; author?: string };
+
+/** A swarm's history as the index's timeline gives it: every task's steps and each member's arrival. */
+export type Timeline = {
+  founder?: string;
+  /** Older tasks were left out, so counts over the timeline are not the swarm's. */
+  capped?: boolean;
+  tasks: { id: string; title: string; status: string; steps: { at: string; kind: string; actor?: string }[] }[];
+  members: { id: string; harness?: string; joined?: string; voter?: boolean; gone?: boolean }[];
+};

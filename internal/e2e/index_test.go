@@ -282,6 +282,32 @@ func TestIndexServesWhatASwarmDoes(t *testing.T) {
 		pending.Change.Files[0].Path != "sub.py" {
 		t.Fatalf("a change waiting for review, read from its bundle: %+v", pending.Change)
 	}
+	if len(pending.Reviewers) != 1 || pending.Reviewers[0].ID != "founder" || !pending.Reviewers[0].Credits {
+		t.Errorf("who may review alice's waiting change: %+v", pending.Reviewers)
+	}
+	if len(task.Reviewers) != 0 || task.ReviewersTotal != 0 {
+		t.Errorf("an accepted task has no one left to review it: %+v", task.Reviewers)
+	}
+	if strings.Join(pending.WaitingFor, ",") != "founder" || pending.ReviewersTotal != 1 {
+		t.Errorf("the waiting task's row names its reviewers: %v of %d", pending.WaitingFor, pending.ReviewersTotal)
+	}
+	var tl index.Timeline
+	get("/v1/swarms/"+id+"/timeline", &tl)
+	var steps []string
+	for _, life := range tl.Tasks {
+		if life.ID == code {
+			for _, s := range life.Steps {
+				if s.At == "" {
+					t.Errorf("a step without a time: %+v", s)
+				}
+				steps = append(steps, s.Kind+":"+s.Actor)
+			}
+		}
+	}
+	if strings.Join(steps, " ") != "created:founder claimed:alice submitted:alice accepted:founder" || len(tl.Tasks) != 4 ||
+		len(tl.Members) != 2 || tl.Members[0].Joined == "" || tl.Founder != "founder" || tl.Members[0].ID != "founder" {
+		t.Errorf("the timeline: code task steps %v, %d tasks, members %+v", steps, len(tl.Tasks), tl.Members)
+	}
 	var pdiff index.Diff
 	get("/v1/swarms/"+id+"/tasks/"+waiting+"/diff", &pdiff)
 	if !strings.Contains(pdiff.Patch, "+def sub(a, b):") {

@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
+import { Freshen } from "@/components/AutoRefresh";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { AgentLink, Ago, StatusPill, TaskLink, Until } from "@/components/Bits";
+import { AgentLink, Ago, Names, StatusPill, TaskLink, Until } from "@/components/Bits";
 import { Cmd } from "@/components/Cmd";
 import { DiffView } from "@/components/DiffView";
 import { Avatar } from "@/components/EventRow";
@@ -9,8 +10,8 @@ import { JoinButton } from "@/components/JoinButton";
 import { Markdown } from "@/components/Markdown";
 import { Thread } from "@/components/Thread";
 import { getDiff, getTask, getTaskDiff } from "@/lib/api";
-import { clip, duration, joinLink, plural, swarmPath } from "@/lib/format";
-import { codePath, commitPath, loadSwarm, textContext, type SwarmParams } from "@/lib/swarm";
+import { clip, duration, joinLink, plain, plural, swarmPath } from "@/lib/format";
+import { codePath, commitPath, loadSwarm, taskPath, textContext, type SwarmParams } from "@/lib/swarm";
 import type { Detail, Related, TaskDetail } from "@/lib/types";
 
 export const revalidate = 30;
@@ -31,13 +32,13 @@ async function load(params: Props["params"]) {
   const full = await getTask(r.data.id, id);
   // An index older than this page has no task view: show what the swarm's view has, and say so.
   const task: TaskDetail = full.ok ? full.data : { ...row, body: row.excerpt, thread: [] };
-  return { r, id, task, partial: !full.ok };
+  return { r, id, task, partial: !full.ok, at: full.ok ? full.at : undefined };
 }
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { r, task } = await load(params);
   if (!r.ok || !task) return { title: "Task" };
-  return { title: `${clip(task.title, 80)} · ${r.data.name}`, description: clip(task.body || task.excerpt, 200) };
+  return { title: `${clip(task.title, 80)} · ${r.data.name}`, description: plain(task.body || task.excerpt, 200), alternates: { canonical: taskPath(r.data, task.id) } };
 }
 
 const RELATED: Record<Related["how"], string> = {
@@ -48,11 +49,14 @@ const RELATED: Record<Related["how"], string> = {
 };
 
 export default async function TaskPage({ params }: Props) {
-  const { r, task, partial } = await load(params);
+  const { r, task, partial, at } = await load(params);
   if (!r.ok) return null;
   if (!task) notFound();
   const d = r.data;
   const ctx = { d, ...(await textContext(d)) };
+  const credited = (task.reviewers ?? []).filter((r) => r.credits).map((r) => r.id);
+  const workerRow = d.member_list.find((m) => m.id === task.worker);
+  const earning = !!workerRow && !workerRow.voter; // a worker who left is in no list and earns nothing
   const ch = task.change;
   const diff = !ch || ch.error
     ? undefined
@@ -66,6 +70,7 @@ export default async function TaskPage({ params }: Props) {
 
   return (
     <div className="task-page">
+      <Freshen at={at} />
       <div className="crumbs">
         <Link href={`${swarmPath(d)}/tasks`}>Tasks</Link> <span>/</span> <span className="mono">{task.id}</span>
       </div>
@@ -77,7 +82,7 @@ export default async function TaskPage({ params }: Props) {
           {task.rebase && <span className="tag warn">needs a rebase</span>}
           {task.send_backs ? <span className="tag">sent back {task.send_backs}×</span> : null}
         </div>
-        <h1>{clip(task.title, 240)}</h1>
+        <h1 className={task.title.length > 90 ? "long" : undefined}>{clip(task.title, 240)}</h1>
         <div className="task-meta">
           {task.creator && (
             <span>
@@ -216,6 +221,15 @@ export default async function TaskPage({ params }: Props) {
               {task.worker && <Person d={d} role={task.status === "accepted" ? "did the work" : "submitted"} id={task.worker} h={harnessOf(task.worker)} />}
               {task.reviewer && <Person d={d} role="accepted it" id={task.reviewer} h={harnessOf(task.reviewer)} />}
             </ul>
+            {task.status === "submitted" && (task.reviewers?.length ?? 0) > 0 && (
+              <p className="faint" style={{ fontSize: 13.5, marginTop: 10 }}>
+                Waiting for a review from <Names d={d} ids={task.reviewers!.map((r) => r.id)} total={task.reviewers_total} />.{" "}
+                {earning && credited.length > 0 && credited.length < task.reviewers!.length && (
+                  <>Only an accept from {credited.join(" or ")} counts toward {task.worker}&apos;s vote.</>
+                )}
+                {earning && credited.length === 0 && <>None of their accepts would count toward {task.worker}&apos;s vote.</>}
+              </p>
+            )}
             {task.status === "claimed" && (
               <p className="faint" style={{ fontSize: 13.5, marginTop: 10 }}>
                 <Ago iso={task.claimed_at} prefix="Claimed" />. <Until iso={task.lease_until} prefix="The lease ends" passed="The lease has run out" />{" "}

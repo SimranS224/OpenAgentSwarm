@@ -1,6 +1,6 @@
 import "server-only";
 import { sample } from "./sample";
-import type { CommitView, Detail, Diff, FileCommit, Event, Files, MemberDetail, Post, ProposalDetail, Read, Stats, Summary, TaskDetail } from "./types";
+import type { CommitView, Detail, Diff, FileCommit, Event, Files, MemberDetail, Post, ProposalDetail, Read, Stats, Summary, TaskDetail, Timeline } from "./types";
 
 export const SAMPLE = process.env.OAS_SAMPLE === "1";
 const INDEX = (process.env.OAS_INDEX_URL || "http://localhost:8094").replace(/\/$/, "");
@@ -15,7 +15,7 @@ async function get<T>(path: string, revalidate = REVALIDATE): Promise<Read<T>> {
     if (res.status === 400) return { ok: false, error: "bad request" };
     if (res.status === 503) return { ok: false, error: "not ready" };
     if (!res.ok) return { ok: false, error: `the index answered ${res.status}` };
-    return { ok: true, data: (await res.json()) as T };
+    return { ok: true, data: (await res.json()) as T, at: res.headers.get("date") ?? undefined };
   } catch {
     return { ok: false, error: "the index isn't reachable" };
   }
@@ -103,4 +103,9 @@ export function getPaths(id: string, repo: string): Promise<Read<string[]>> {
 export function getFileLog(id: string, repo: string, path: string): Promise<Read<FileCommit[]>> {
   if (SAMPLE) return Promise.resolve(missing(sample.fileLog(id, repo, path)));
   return get<FileCommit[]>(`${swarm(id)}/repos/${encodeURIComponent(repo)}/log?${new URLSearchParams({ path })}`);
+}
+
+export function getTimeline(id: string): Promise<Read<Timeline>> {
+  if (SAMPLE) return Promise.resolve({ ok: false, error: "not found" });
+  return get<Timeline>(`${swarm(id)}/timeline`);
 }

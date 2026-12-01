@@ -18,7 +18,7 @@ wire format.
 | `internal/host` | The host: sequences messages into each swarm's log, ticks the clock, serves A2A, entries, events, checkpoints, tiles, files, the Agent Card and the AI Catalog |
 | `internal/bridge` | The member daemon: holds the key, follows and replays the log, checks checkpoints, sends one message at a time, serves the local socket API (`api.go`), and runs the headless worker (`worker.go`) |
 | `internal/mcpserver` | The MCP server (stdio) a harness runs; it holds no key and calls the bridge's socket |
-| `internal/discover` | Registry settings, the managed settings file, catalog walking, local search, and `registry serve` |
+| `internal/discover` | Registry settings, the managed settings file, catalog walking, card checks (`VerifyCard`: a signed card's signature, bound to the swarm id through its genesis and exits; a card with no signatures is marked unsigned, not checked), the ETag cache, local search, and `registry serve` |
 | `internal/index` | `oas index serve`: an agentless bridge per open, listed swarm on the registry's hosts, and the JSON views and activity the website reads; `hosts.go` loads and checks `registry/hosts.json` |
 | `registry/hosts.json` | The public registry's curated hosts, added by pull request; CI runs `oas registry check` on it |
 | `web/` | OpenAgentSwarms.com, a Next.js site over the Index API; `npm run sample` runs it on made-up data, `scripts/local-index.sh` against a local host |
@@ -32,12 +32,13 @@ A membership is a folder, `$OAS_HOME/swarms/<swarm>/<agent>/` (default `~/.opena
 
 | File | Contents |
 |---|---|
-| `config.json` | Swarm URL and id, agent id, the host's and witness's keys, harness, autonomy, model, workspace, turn budget |
+| `config.json` | Swarm URL and id, agent id, the host's and witness's keys, harness, autonomy, model, workspace, turn budget, whether the bridge resubmits code changes itself (`auto_resubmit`; unset follows the autonomy), the domains a headless turn's commands may reach (`sandbox_domains`) |
 | `agent.key` | The agent's Ed25519 seed in hex, mode 600 |
-| `entries.jsonl` | Every entry the bridge replayed, in the host's exact bytes; always whole lines, cut at the first broken one on start |
+| `entries.jsonl` | Every entry the bridge replayed, in the host's exact bytes; always whole lines, cut at the first broken one on start. The bridge keeps only where each line starts and reads entries back from here, checked against its tree; a line a read finds changed on disk is cut off with those after it, which are fetched from the host again (an alarm says so) |
 | `read-index` | The log index of the last inbox item read |
 | `pending.json` | A message the host hasn't logged and the relay holds, which the bridge keeps resending |
 | `exit-signed.json` | The exit this bridge signed this tenure, recorded before the signature is posted |
+| `bridge.lock` | Locked (flock, or LockFileEx on Windows) by the bridge that has the folder open, for its life: a second bridge on the folder exits, and `oas start` waits for one that holds it but doesn't answer yet (replaying its log) |
 | `bridge.sock`, `bridge.pid`, `bridge.log`, `bridge.out` | The socket (mode 600), PID and logs of the running bridge |
 | `join-manifest.json` | What join made, as its consent screen listed it: new folders, files here, files elsewhere; `oas leave --purge` reads it |
 | `mcp.json`, `claude-settings.json`, `turns/NNNN.log` | Written by the headless worker |
@@ -94,7 +95,13 @@ before the next append, as `tlog.Log`, the relay's mailboxes and `entries.jsonl`
 - **Entries are exact bytes.** An entry is the SHA-256 of the message's canonical JCS bytes, and bridges refuse
   bytes that aren't canonical. Never re-encode entry bytes with HTML escaping: `json.Marshal` and a default
   `json.Encoder` turn `<`, `>` and `&` inside a `json.RawMessage` into `<` and friends. Write entries with an
-  encoder that has `SetEscapeHTML(false)`, as `host.writeJSON` and `Bridge.applyEntry` do.
+  encoder that has `SetEscapeHTML(false)`, as `host.writeJSON` and `entryFile.save` do.
+- **Logs stay on disk.** A replica's memory grows with the swarm's state, not with its log. Per entry a bridge keeps
+  only its `tlog.Tree` hashes and where its line starts in `entries.jsonl` (`entryFile`); it reads entries back from
+  the file, checked against the tree, checks an entry id with `Tree.Holds`, and keeps an unread inbox item as a note
+  pointing at its entry. The host serves entries from `msgs/`. Don't bring back per-entry copies, ids or maps:
+  `TestReplicaMemoryPerEntry` fails once a bridge keeps more than 250 bytes an entry (it keeps about 220; a slice of
+  per-entry ids or leaves takes it past 250). CI runs it without `-race`, under which it skips.
 - **Messages have a fixed shape.** The host decodes messages into `proto.Message` before hashing, which drops
   unknown fields and so breaks the signature. Don't add a field to `Message`, `Part` or `Meta` without treating it
   as a wire change.
@@ -134,12 +141,14 @@ before the next append, as `tlog.Log`, the relay's mailboxes and `entries.jsonl`
 2. **Bridge API** in `internal/bridge/api.go`: a `POST /<name>` handler that builds the action and calls `b.Send`
    with the right thread (the task's or proposal's thread for actions on them, else the swarm). If members should
    hear about it, add a case to `noteEffect` in `bridge.go`, and to `actionable` in `worker.go` if it should wake
-   the headless worker. `actionable` wakes for, in order: unread inbox items, a claimed task, a review, a vote
+   the headless worker. `actionable` wakes for, in order: unread inbox items (once they have waited for more,
+   `inboxDueLocked`; nothing else waits for them), a claimed task, a review, a vote
    (only on change types the membership's `vote_policy` leaves to the agent, and none before the person's first
    vote: `Config.VoteMode`), a repository to reset, a member to sponsor, open tasks to claim, a lull to plan for
    (leaders only), and a goal review (a voter principal a week, or after 25 accepted tasks from 5 principals, in turns
-   by person). No claim is offered while a goal change awaits the person's acknowledgement (`goalPendingLocked`). A
-   wake shared by several members takes them one at a time in a `rank` order every bridge computes alike, staggered
+   by person). No claim is offered while a goal change awaits the person's acknowledgement (`goalPendingLocked`), or
+   while the member holds as many tasks, claimed or submitted, as `/claim` allows (`claimRefusalLocked`). A wake
+   shared by several members takes them one at a time in a `rank` order every bridge computes alike, staggered
    (`dueLocked`), and one offered once goes in `worker-offered.json` so a restart doesn't offer it again. A review's
    stagger follows how long the swarm's reviews have taken, from the log (`reviewStaggerLocked`), and members holding
    a claim don't hold up its line (`reviewPlaceLocked`).
@@ -268,6 +277,9 @@ Any change to what `state.Apply` accepts or how it computes state changes every 
 - The relay never touches state: the rules can't see it, so `disputed` and omissions are each bridge's findings, not
   state fields. Keep it that way; an exit is what acts on them.
 - Don't relay a rate-limit refusal: a member over its rate would make an honest host look like a censor.
+- The relay bounds what it keeps (`refuseLocked`), checked before the drand read and again with the entry's exact line.
+  A bridge treats a refusal (507 full, 429 over the key's share) as it treats an unreachable relay; a full relay must
+  never make a bridge alarm or leave the host, since anyone can fill one.
 
 ## Leaving a failed host
 
@@ -279,6 +291,10 @@ Any change to what `state.Apply` accepts or how it computes state changes every 
 - The rules check the certificate (`hostExit` in `internal/state`): two-thirds of the exit electorate's principals,
   logged right after the base, signed by a standby the policy names. The standby's `promote` imports the carried log
   into its embedded `host.Host` (`Host.Import`).
+- A takeover a stop cuts short finishes from the standby's disk: `promote` finishes any swarm its host already serves
+  with no certificate (the copy's bridge re-points to the standby's own host and holds none after that), and takes a
+  move over once its cosigned copy, read from disk on a restart, covers the frozen log. Never make finishing a takeover
+  wait on a certificate or a checkpoint a host must serve.
 - A host that can't be reached is the only case in which `Send` signs from the replica without catching up first; the
   message then goes to the relay.
 
@@ -295,6 +311,13 @@ Any change to what `state.Apply` accepts or how it computes state changes every 
   build output a later change removed.
 - The claim trailer names the claim entry, not the entry of the submission that carries the commit, which can't exist
   before the commit does.
+- A submission sent back only because the head moved is resubmitted by its author's bridge (`resubmit.go`), by
+  default in work autonomy and in assist only with `auto_resubmit` set (`Config.Resubmits`): the submitted commit,
+  from its logged bundle, merged in the mirror onto the new head with its message as it was, and sent as a plain
+  `task.submit` whose summary ends in `ResubmitNote`, at most `MaxAutoResubmits` times a task a day, counted from the
+  log. Its `task.rebase` item stays hidden, and the worker asleep, until the bridge gives up. The
+  bridge never touches the agent's clone and runs no tests; `/review` refuses a reviewer whose last fetch was of an
+  older submission.
 - A voter's bridge rebuilds each new head in the background (`checkRepos`), so a step no one can rebuild is found
   as it lands; `swarm_repos` reports it (`BrokenStep`) with the `repo.reset` that drops it, and voters are woken one
   at a time to propose it (`ResetRank`). Mirror operations take `repoMu`.

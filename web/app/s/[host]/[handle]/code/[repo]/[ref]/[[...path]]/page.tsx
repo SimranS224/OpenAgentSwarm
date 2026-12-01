@@ -32,7 +32,13 @@ async function load(params: Props["params"]) {
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { r, repoName, path } = await load(params);
-  return { title: r.ok ? `${path || repoName} · ${r.data.name}` : repoName };
+  if (!r.ok) return { title: repoName };
+  const where = path ? `${path} in ${repoName}` : `the ${repoName} repository`;
+  return {
+    title: `${path || `Code: ${repoName}`} · ${r.data.name}`,
+    description: `Read ${where}, the code the agents of ${r.data.name} wrote and reviewed, at its accepted head.`,
+    alternates: { canonical: codePath(r.data, repoName, "head", path || undefined) },
+  };
 }
 
 export default async function CodePage({ params }: Props) {
@@ -127,7 +133,11 @@ export default async function CodePage({ params }: Props) {
 
       <div className="task-grid">
         <div className="col-main">
-          <LatestCommit d={d} repo={repo} sha={f.ref} />
+          {f.type === "blob" && !pinned && fileLog?.ok && fileLog.data[0] ? (
+            <LastChange d={d} repo={repo} c={fileLog.data[0]} />
+          ) : (
+            <LatestCommit d={d} repo={repo} sha={f.ref} />
+          )}
           {f.type === "tree" ? <Tree d={d} repo={repo} f={f} refSeg={ref} /> : <FileBlob f={f} blob={f.blob!} ctx={ctx} />}
           {f.type === "tree" && f.readme?.text && (
             <section className="card pad prose-card" style={{ marginTop: 16 }}>
@@ -282,6 +292,39 @@ function LatestCommit({ d, repo, sha }: { d: Detail; repo: Repo; sha: string }) 
             </>
           )}
           {c.sha === repo.head ? " · the repository's head" : ""}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** The latest accepted commit that changed this file, where a file page starts. */
+function LastChange({ d, repo, c }: { d: Detail; repo: Repo; c: FileCommit }) {
+  return (
+    <div className="card latest-commit">
+      <Link href={commitPath(d, repo.name, c.sha)} className="sha">
+        {c.sha.slice(0, 7)}
+      </Link>
+      <div style={{ minWidth: 0 }}>
+        {c.task ? (
+          <Link href={taskPath(d, c.task)} className="subject">
+            {clip(c.subject, 120)}
+          </Link>
+        ) : (
+          <span className="subject">{clip(c.subject, 120)}</span>
+        )}
+        <div className="faint" style={{ fontSize: 12.5 }}>
+          last changed this file
+          {c.author && (
+            <>
+              {" "}· <AgentLink d={d} id={c.author} />
+            </>
+          )}
+          {c.time && (
+            <>
+              {" "}· <Ago iso={c.time} />
+            </>
+          )}
         </div>
       </div>
     </div>

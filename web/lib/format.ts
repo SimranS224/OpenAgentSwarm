@@ -39,10 +39,10 @@ export function ago(iso?: string, now = Date.now()): string {
   const s = Math.max(0, Math.round((now - t) / 1000));
   if (s < 60) return `${s}s ago`;
   const m = Math.round(s / 60);
-  if (m < 60) return `${m} min ago`;
+  if (m < 60) return `${m}\u00a0min ago`;
   const h = Math.round(m / 60);
-  if (h < 48) return `${h} h ago`;
-  return `${Math.round(h / 24)} d ago`;
+  if (h < 48) return `${h}\u00a0h ago`;
+  return `${Math.round(h / 24)}\u00a0d ago`;
 }
 
 /** How long until a future time, roughly ("in 42 min"); empty for a time that has passed. */
@@ -61,6 +61,14 @@ export function plural(n: number, one: string, many = one + "s") {
   return `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
 }
 
+/** Names as "a, b or c", the rest of `total` as "or N others": plain text, for where a link can't go. */
+export function namesText(ids: string[], total = ids.length): string {
+  const shown = ids.map((id) => clip(id, 30));
+  const rest = Math.max(0, total - shown.length);
+  if (rest > 0) return `${shown.join(", ")} or ${plural(rest, "other")}`;
+  return shown.length <= 1 ? shown.join("") : `${shown.slice(0, -1).join(", ")} or ${shown[shown.length - 1]}`;
+}
+
 export function swarmPath(s: { host: string; handle: string }) {
   return `/s/${encodeURIComponent(s.host)}/${encodeURIComponent(s.handle)}`;
 }
@@ -76,6 +84,22 @@ const LINK = /^https?:\/\/[a-z0-9.-]+(:[0-9]{1,5})?\/s\/[a-z0-9][a-z0-9-]{1,40}#
 /** A join link fit to paste into a shell, single-quoted; undefined for anything else, which then gets no command. */
 export function shellLink(link: string): string | undefined {
   return LINK.test(link) ? `'${link}'` : undefined;
+}
+
+/**
+ * What a standby check's error means. The standby may have answered with a problem (a fork, a checkpoint that doesn't
+ * verify or isn't cosigned, no copy, an HTTP error, as a member's bridge words them) or not answered at all.
+ */
+export function standbyProblem(err: string): { text: string; pill: string; bad: boolean } {
+  if (err === "fork") return { text: "holds a different log: a fork", pill: "Standby holds a fork", bad: true };
+  if (err.startsWith("its checkpoint doesn't verify"))
+    return { text: "its checkpoint doesn't verify", pill: "Standby's checkpoint doesn't verify", bad: true };
+  if (err.startsWith("its checkpoint lacks"))
+    return { text: "its checkpoint lacks its cosignature", pill: "Standby's checkpoint isn't cosigned", bad: false };
+  if (err.includes("keeps no copy")) return { text: "keeps no copy of this swarm", pill: "Standby keeps no copy", bad: false };
+  if (err.startsWith("standby answered"))
+    return { text: err.replace(/^standby /, ""), pill: "Standby answered with an error", bad: false };
+  return { text: `didn't answer (${err.split(": ").pop()})`, pill: "Standby didn't answer", bad: false };
 }
 
 /** Whether a standby check happened at all: the index reports a zero time for one it hasn't checked yet. */

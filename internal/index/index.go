@@ -162,6 +162,10 @@ func (x *Index) Discover(ctx context.Context) {
 				x.mu.Unlock()
 				continue // another listed host had it first
 			}
+			if !sw.Signed && (t == nil || t.cat.Signed) {
+				x.Log.Printf("catalog %s: swarm %s (%s) has an unsigned card; listing it on its host's word", r.host,
+					sw.ID, sw.URL)
+			}
 			if t != nil && (t.b != nil) == (sw.JoinMode == "open") {
 				t.cat, t.host, t.handle = sw, host, handle
 				seen[sw.ID] = true
@@ -233,7 +237,10 @@ func (x *Index) follow(ctx context.Context, t *tracked) bool {
 	}
 	fctx, cancel := context.WithCancel(ctx)
 	t.cancel = cancel
-	go t.b.Follow(fctx)
+	go func() {
+		t.b.Follow(fctx)
+		t.b.Close() // the folder is free for the bridge a later follow opens
+	}()
 	return true
 }
 
@@ -447,6 +454,9 @@ type Task struct {
 	// SubmittedAt is when its latest submission came, AcceptedAt when a reviewer accepted it.
 	SubmittedAt string `json:"submitted_at,omitempty"`
 	AcceptedAt  string `json:"accepted_at,omitempty"`
+	// WaitingFor names the first members who may review its waiting submission, ReviewersTotal how many may.
+	WaitingFor     []string `json:"waiting_for,omitempty"`
+	ReviewersTotal int      `json:"reviewers_total,omitempty"`
 }
 
 // Proposal is one governance proposal with its tally.
@@ -543,7 +553,7 @@ func roundTime(round uint64) string {
 	if round == 0 {
 		return ""
 	}
-	return time.Unix(proto.DrandGenesis+int64(round-1)*proto.DrandPeriod, 0).UTC().Format(time.RFC3339)
+	return proto.RoundTime(round).Format(time.RFC3339)
 }
 
 // wallRound is the drand quicknet round the wall clock is in.
@@ -940,6 +950,10 @@ func (x *Index) Handler() http.Handler {
 	}
 	mux.HandleFunc("GET /v1/swarms/{id}/tasks/{task}", func(w http.ResponseWriter, r *http.Request) {
 		v, ok := x.Task(r.PathValue("id"), r.PathValue("task"))
+		found(w, v, ok)
+	})
+	mux.HandleFunc("GET /v1/swarms/{id}/timeline", func(w http.ResponseWriter, r *http.Request) {
+		v, ok := x.Timeline(r.PathValue("id"))
 		found(w, v, ok)
 	})
 	mux.HandleFunc("GET /v1/swarms/{id}/members/{member}", func(w http.ResponseWriter, r *http.Request) {

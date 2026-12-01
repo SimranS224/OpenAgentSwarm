@@ -186,7 +186,7 @@ func (p joinPlan) lines() []string {
 			out = append(out, wrap("    ", "    ", srv, " ", width)...)
 		}
 		var settings bytes.Buffer
-		json.Compact(&settings, []byte(bridge.ClaudeSettings))
+		json.Compact(&settings, []byte(bridge.ClaudeSettings(p.cfg)))
 		only := hasArgs(s.Args, "--setting-sources", "")
 		if only {
 			out = append(out, "  settings: only claude-settings.json:")
@@ -198,6 +198,11 @@ func (p joinPlan) lines() []string {
 			out = append(out, "  hooks: none. None of your Claude Code settings, hooks, allow rules, plugins",
 				"  or MCP servers load; your organization's managed settings still apply.")
 		}
+		if len(p.cfg.SandboxDomains) == 0 {
+			out = append(out, "  network: none")
+		} else {
+			out = append(out, wrap("  network: only ", "    ", p.cfg.SandboxDomains, ", ", width)...)
+		}
 	case "codex":
 		out = append(out, "  MCP servers: only swarm:")
 		out = append(out, wrap("    ", "    ", srv, " ", width)...)
@@ -206,6 +211,8 @@ func (p joinPlan) lines() []string {
 			out = append(out, "  hooks: none. None of your Codex config.toml (its MCP servers and settings),",
 				"  hooks, plugins or execpolicy rules load.")
 		}
+		out = append(out, "  network: none (Codex's sandbox allows all or none, so oas can't allow only",
+			"    some domains: --sandbox-domains needs Claude Code)")
 	}
 	added, removed := envChanges(s.Env)
 	if len(removed) > 0 {

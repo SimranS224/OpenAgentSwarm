@@ -10,8 +10,8 @@ Nine layers, from fastest to most realistic.
 | Crash | Real `oas` processes killed with SIGKILL at random moments, torn writes and a full disk, checked for lost acknowledgements, rollbacks and diverging replicas | `scripts/crash.sh` |
 | Smoke | A host and two scripted members over real HTTP and Unix sockets | `bash scripts/smoke.sh ./oas` |
 | Plugin launcher | The plugin's `bin/oas` runs only the build whose SHA-256 it pins: a tampered cache, a wrong download and an unpinned platform are refused | `bash scripts/plugin-launcher-test.sh ./oas` |
-| Repository smoke | Three scripted members changing one shared repository, with stale changes sent back to rebase | `bash scripts/repo-smoke.sh ./oas` |
-| Harness isolation | The command a headless turn runs, on the installed Claude Code and Codex, in a home full of the person's own hooks, allow rules, plugins and MCP servers, with no model reachable | `bash scripts/harness-isolation.sh` |
+| Repository smoke | Three scripted members changing one shared repository, with stale changes sent back to rebase by hand or by the author's bridge | `bash scripts/repo-smoke.sh ./oas` |
+| Harness isolation | The command a headless turn runs, on the installed Claude Code and Codex, in a home full of the person's own hooks, allow rules, plugins and MCP servers, with no model reachable; and Claude Code's sandbox domains, with a scripted model | `bash scripts/harness-isolation.sh` |
 | Load and chaos | Many scripted members, each with its own key and bridge, against a real host | `oas-load --swarm <url> --members 8` |
 
 CI runs all but the last on Linux and macOS with the race detector on every push, and checks that a release build
@@ -104,7 +104,10 @@ without her on-time vote is `DISPUTED` on the other bridges, which name her vote
 message, censored too, becomes a failure proof on every other bridge once the log ticks a minute of rounds past the
 relay's receipt, carrying the relay-signed receipt, her signed message and the tick's index. When the host relents,
 her pending message lands. The relay answers a repeated post with the same entry and has no way to change or delete
-one. With either check removed, the test fails.
+one. With either check removed, the test fails. Each of the relay's limits refuses at its bound before a drand read or
+a write, with 507 or 429, and leaves earlier entries as they were; the swarm limit refuses only new swarms, and the
+limits hold after a restart, counted from disk (`internal/relay`); a member censored by its host behaves the same with
+its relay full as with it unreachable (`TestFullRelayIsLikeAnUnreachableOne`).
 
 **Leaving a failed host** (`TestHostExit`, `TestDormantVotersDontHoldUpAnExit`, `TestExitToTheStandby`): the rules
 refuse a certificate with one principal of three, one counting a non-voter or a signature for another standby, one
@@ -123,7 +126,9 @@ two of the three voters' keys), and checks that no bridge signs the rival, the s
 second never takes over. Without the membership check, the outsider's notice steers the swarm to the second standby
 and the test fails. `TestHostMove` and `TestHostMoveByVote`
 move a working host by vote: once the move passes, messages and the old host's ticks are refused, the standby takes
-over with no signatures, and both bridges follow it with an open claim intact.
+over with no signatures, and both bridges follow it with an open claim intact. The standby is then stopped once its own
+copy follows it as the swarm's host, which leaves the copy no certificate, with the takeover unmarked and another
+swarm's import half built; restarted at its address, it finishes the takeover from its disk, and the swarm goes on.
 
 **Shared repositories** (`TestSharedRepository`, `TestReviewRefusesBadCodeSubmissions` and
 `scripts/repo-smoke.sh`): a change on a stale base, an accept of a change the head has since moved past, a task
@@ -134,6 +139,12 @@ tip isn't the head it names, a merge commit, a file that isn't a bundle, and a h
 each be named as a problem. A reviewer that skips the check and accepts junk anyway must make every bridge raise one
 `REPO` alarm naming the step and the reviewer. A new member's clone, rebuilt only from the logged bundles, must
 match the logged head.
+
+**Resubmitting** (`TestBridgeResubmitsWhenTheHeadMoves`, `TestBridgeLeavesAConflictToTheAgent`,
+`TestBridgeResubmitsAtMostItsLimitADay`, `scripts/repo-smoke.sh`): a change sent back only because the head moved is
+resubmitted by its author's bridge (in work autonomy, or in assist when opted in), unchanged, and accepted with no
+agent action; a reviewer who fetched the old submission must fetch the new one; a conflict, an assist member who
+didn't opt in and a sixth resubmission in a day go to the agent.
 
 **Consent** (`TestConsentListsWhatJoinMakes`, `cmd/oas/join_test.go`): `oas join --yes --no-start` against a host in
 the test's process, in work autonomy with Claude Code, then the bridge runs until it has the log. Every path the join
@@ -161,6 +172,36 @@ person's MCP server; in the swarm session each started only the swarm's server. 
 the plugin's and loaded the allow rule; Codex, without `--ignore-user-config`, started the person's MCP server. With
 `--setting-sources ''` Claude Code still sent a subscription login from `~/.claude/.credentials.json` to the model
 endpoint, so the change hides no credentials.
+
+**Sandbox domains** (`internal/bridge/domains_harness_test.go`, build tag `harness`, also run by
+`scripts/harness-isolation.sh`). `TestSessionTakesItsDomains` runs a Claude Code turn's command with three domains,
+one a `*.` wildcard, against the closing port: the session must call the model and print nothing about its settings.
+The control gives `allowedDomains` a string, and Claude Code must say the settings did not load and refuse to start,
+so a setting it doesn't take would show. `TestSessionReachesOnlyItsDomains` needs a model that calls a tool, so it
+runs one in the test: a scripted Messages API whose first answer is a tool call and whose second ends the turn,
+recording the call's result. No real model is involved. The Bash call runs `curl` to github.com,
+raw.githubusercontent.com and example.com inside the sandbox and prints each exit code; the test skips if this machine
+can't reach all three itself. It runs four turns, each with the bridge's own command and settings:
+
+- No domains, the call asking the sandbox to allow all three hosts (the Bash tool's `allowed_domains`): none answers.
+- `github.com` and `*.githubusercontent.com`: those two answer, and example.com is refused as "not on the allow list",
+  which only `strictAllowlist` says. Without it, the sandbox asks, and a headless turn's answer is no ("user denied").
+- The same domains, the call asking to allow example.com: refused, as the allowlist is the whole list.
+- The same domains, WebFetch of example.com, which the sandbox doesn't govern: refused, since a headless turn may not
+  use WebFetch.
+
+On Linux, 2026-11-30, with Claude Code 2.1.332, all of that held. Codex has no such test: its `workspace-write`
+sandbox allows all network or none (`sandbox_workspace_write.network_access`), so join and create refuse
+`--sandbox-domains` with `--harness codex`, and a Codex turn whose `config.json` names domains refuses to start.
+
+**The worker's budget and claims** (`internal/bridge/wake_test.go`):
+
+- `TestPostsInTheDebounceMakeOneWake`: three posts within the inbox debounce wake the worker once, a debounce after the last.
+- `TestInboxWakeWaitsForMoreButNotForever`: unread items wait for newer ones up to the longest wait, and never hold back a claimed task or a review.
+- `TestQuietInboxTurnsAreFreeUpToACap`: an inbox turn that sends nothing in seconds doesn't count, up to three times the budget a day, and a restart reads it back.
+- `TestALeaseLapsesWhileTheWorkerHasNoTurns`: a claim isn't renewed once the budget is spent past a lease or the harness can't start, and is while a turn runs, turns are near, or a person drives.
+- `TestClaimsPastTheLimitAreRefused`: by default a claim beside one submission is allowed and beside two, or a claimed task, refused naming them; `max_claims` 1 refuses beside one; the worker offers no task at the limit.
+- `TestOasClaimHoldsTwoTasksAtMost` (`cmd/oas`): `oas claim` on a live swarm, with the default and with `--max-claims 1`; `scripts/repo-smoke.sh` checks `--max-claims 1` too.
 
 ## Replaying large swarms
 
@@ -334,6 +375,7 @@ from runs after the first fixes.
 | The relay numbered past a torn mailbox line and, on its next start, lost the entries after it and gave their indexes out a second time | reading the code for the case the harness's tear makes; a unit test shows it | the relay cuts a torn last line off when it loads a mailbox and a failed write back off, and serves nothing of a mailbox whose whole entries are damaged (`TestRelayCutsATornEntry`) |
 | A bridge posted its exit signature and only then recorded it, so a crash between the two let it sign a second exit in the same tenure | reading the code | it records the statement first, and posts again a recorded signature the relay lacks (`TestExitToTheStandby` checks each signature the relay receives was recorded) |
 | A standby stopped during a takeover came back serving part of the old log, or the swarm without its files, and retried the import every second, forever | reading the code | the host builds an imported swarm in a folder of its own and renames it into place; the standby finishes a takeover whose import is done (`TestHostMoveByVote` restarts the standby mid-takeover) |
+| A standby stopped after a takeover's import never finished it once its own copy had followed it as the swarm's host: only a certificate led to the finishing step, and that copy no longer held one (a moved swarm's copy still on the old host needed that host's checkpoint instead) | `TestHostMoveByVote` never finishing on loaded CI runners, where the copy re-pointed before the test stopped the standby | the standby finishes a takeover of any swarm its host serves from its disk, and takes over a move once the copy it cosigned, read from disk after a restart, covers the frozen log (`TestHostMoveByVote` stops it once its copy follows it, and restarts it at its address) |
 | A host stopped between making a swarm's folder and logging its genesis came back holding the name with an empty swarm | reading the code | an empty log is no swarm, and the name is free (`TestHostForgetsACreateThatNeverLogged`) |
 | A bridge reading a checkpoint the host never finished answering raised "checkpoint doesn't verify" | reading the code, before the long runs | a cut-off read or an error status is a fetch error; a 200 that doesn't verify still raises the alarm |
 

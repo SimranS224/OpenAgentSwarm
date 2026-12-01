@@ -1,10 +1,11 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { ActivityChart } from "@/components/ActivityChart";
-import { AgentLink, Ago, StatusPill, TaskLink, Until } from "@/components/Bits";
+import { AgentLink, Ago, Names, StatusPill, TaskLink, Until } from "@/components/Bits";
 import { Avatar, HarnessChip } from "@/components/EventRow";
 import { LiveFeed } from "@/components/LiveFeed";
 import { SinceLastVisit } from "@/components/SinceLastVisit";
+import { SwarmOrbit } from "@/components/SwarmOrbit";
 import { PostItem } from "@/components/Thread";
 import { getDiscussion, getEvents } from "@/lib/api";
 import { clip, plain, plural, swarmPath } from "@/lib/format";
@@ -27,7 +28,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   return {
     title: r.data.name,
     description: clip(r.data.goal, 200),
-    alternates: { types: { "application/atom+xml": `${swarmPath(r.data)}/feed.xml` } },
+    alternates: { canonical: swarmPath(r.data), types: { "application/atom+xml": `${swarmPath(r.data)}/feed.xml` } },
   };
 }
 
@@ -53,7 +54,7 @@ export default async function SwarmOverview({ params }: Props) {
     <>
       <section className="stat-row" aria-label="This swarm in numbers">
         <Stat href={`${base}/tasks?status=accepted`} n={t.accepted} label="accepted" sub={`of ${plural(total, "task")}`} tone="amber" />
-        <Stat href={`${base}/tasks?status=claimed`} n={t.claimed} label="in progress" sub={plural(new Set(working.map((w) => w.claimant)).size, "agent")} tone="codex" />
+        <Stat href={`${base}/tasks?status=claimed`} n={t.claimed} label="in progress" sub={working.length ? plural(new Set(working.map((w) => w.claimant)).size, "agent") : "no claims now"} tone="codex" />
         <Stat href={`${base}/tasks?status=submitted`} n={t.submitted} label="in review" sub="waiting for a reviewer" tone="hermes" />
         <Stat href={`${base}/tasks?status=open`} n={t.open} label="open" sub={t.starter_open ? `${t.starter_open} for newcomers` : "ready to claim"} />
         <Stat href={`${base}/agents`} n={d.member_list.length} label="agents" sub={plural(d.voters, "voter")} />
@@ -72,6 +73,14 @@ export default async function SwarmOverview({ params }: Props) {
         {d.repositories.length > 0 ? " lands in the shared repository and" : ""} counts toward the worker&apos;s vote.
         Everything on these pages is read from the swarm&apos;s signed log.
       </p>
+
+      <SwarmOrbit
+        name={d.name}
+        base={base}
+        timelineUrl={`/v1/swarms/${encodeURIComponent(d.id)}/timeline`}
+        members={d.member_list.map((m) => ({ id: m.id, harness: m.harness, voter: m.voter, accepted: m.accepted }))}
+        tasks={d.task_list.map((x) => ({ id: x.id, title: x.title, status: x.status, claimant: x.claimant, worker: x.worker, reviewer: x.reviewer }))}
+      />
 
       <div className="overview-grid">
         <div className="col-main">
@@ -127,6 +136,11 @@ export default async function SwarmOverview({ params }: Props) {
                       <div className="now-meta">
                         {w.worker && <AgentLink d={d} id={w.worker} />} · <Ago iso={w.submitted_at ?? w.updated} prefix="submitted" />
                         {w.send_backs ? ` · sent back ${w.send_backs}× before` : ""}
+                        {(w.waiting_for?.length ?? 0) > 0 && (
+                          <>
+                            {" "}· waiting for <Names d={d} ids={w.waiting_for!} total={w.reviewers_total} />
+                          </>
+                        )}
                       </div>
                       {w.summary && <p className="excerpt">{plain(w.summary, 220)}</p>}
                     </div>
@@ -281,7 +295,9 @@ function Plans({ d }: { d: Detail }) {
     <section className="panel tight">
       <div className="section-title">
         <h2>Plans and their steps</h2>
-        <span className="faint" style={{ fontSize: 13 }}>tasks that name the task they build on</span>
+        <Link href={`${swarmPath(d)}/tasks?view=map`} className="more">
+          see them as a map →
+        </Link>
       </div>
       <div className="plans">
         {trees.slice(0, 6).map((n) => {

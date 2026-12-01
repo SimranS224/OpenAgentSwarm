@@ -1,10 +1,11 @@
 import "katex/dist/katex.min.css";
 import { notFound } from "next/navigation";
-import { AutoRefresh } from "@/components/AutoRefresh";
+import { AutoRefresh, Freshen } from "@/components/AutoRefresh";
 import { CopyLink } from "@/components/CopyLink";
 import { HeadMode } from "@/components/HeadMode";
 import { JoinButton } from "@/components/JoinButton";
 import { SwarmNav, type Tab } from "@/components/SwarmNav";
+import { SwarmName } from "@/components/SwarmName";
 import { SwarmPills } from "@/components/SwarmPills";
 import { ago, clip, joinLink, reportURL, swarmPath } from "@/lib/format";
 import { loadSwarm, within, type SwarmParams } from "@/lib/swarm";
@@ -41,6 +42,7 @@ export default async function SwarmLayout({ children, params }: { children: Reac
   return (
     <div className="wrap">
       <AutoRefresh seconds={30} />
+      <Freshen at={r.at} />
       <HeadMode base={base}>
       <header className="swarm-head">
         <div style={{ minWidth: 0 }}>
@@ -53,7 +55,7 @@ export default async function SwarmLayout({ children, params }: { children: Reac
               </span>
             )}
           </div>
-          <h1 style={{ marginTop: 10 }}>{clip(d.name, 60)}</h1>
+          <SwarmName base={base} name={clip(d.name, 60)} />
           <p className="goal">{clip(d.goal, 420)}</p>
           {(d.tags?.length ?? 0) > 0 && (
             <div className="tags">
