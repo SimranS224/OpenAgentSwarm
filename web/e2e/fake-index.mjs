@@ -2,7 +2,9 @@
 /**
  * A fake Index API with three swarms on one host: big (1,000 tasks, 50 agents, 3,001 files, Arabic, Hebrew, Cyrillic,
  * emoji and XSS payloads everywhere a member writes, and members named constructor and __proto__), empty (its founder
- * alone) and newborn (two tasks, one file), and a password swarm the index doesn't follow. Big holds every state the
+ * alone) and newborn (two tasks, one file), and a password swarm the index doesn't follow. Six quiet swarms of two
+ * members and no tasks rank above empty among the open swarms, so /join, which offers eight as cards, has to find empty
+ * past them. Big holds every state the
  * real index sends: send-backs whose summaries each attempt revises, released claims, a member who left, sponsors,
  * votes and hidden tallies, binary files, waiting changes with their commits, a standby that doesn't answer and raised
  * alarms. The data comes from a fixed seed; times are relative to when it starts, unless FAKE_INDEX_NOW pins them, and
@@ -619,7 +621,8 @@ export function build(now = new Date()) {
     return { id: summary.id, summary, detail, events: [], timeline: undefined, map: undefined, repo: undefined };
   }
 
-  const swarms = [buildBig(), buildSmall("empty", 1, 0, 0), buildSmall("newborn", 2, 2, 1), buildLocked()];
+  const quiet = [1, 2, 3, 4, 5, 6].map((n) => buildSmall(`quiet-${n}`, 2, 0, 0));
+  const swarms = [buildBig(), buildSmall("empty", 1, 0, 0), buildSmall("newborn", 2, 2, 1), ...quiet, buildLocked()];
 
   /** A task's thread as the index gives it: each step of its timeline as the action it was, each submission naming
    * the commits it proposes, with n messages in between. */

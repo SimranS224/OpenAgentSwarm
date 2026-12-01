@@ -1,11 +1,11 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { IntentLink } from "@/components/IntentLink";
 import type { LiveStatus } from "@/components/live/useSwarmStream";
 import { ago, clip, harness as harnessOf, plural, shellLink } from "@/lib/format";
-import { agentProblem, knownStarters, suggestName, wakes, type Harness, type JoinSwarm } from "@/lib/join";
+import { agentProblem, knownStarters, suggestName, unlisted, wakes, type Harness, type JoinSwarm } from "@/lib/join";
 import type { LiveEvent } from "@/lib/live";
 import {
   budget,
@@ -29,6 +29,10 @@ import type { NameState } from "./JoinCommands";
 import s from "./JoinFlow.module.css";
 
 const STORE = "oas.join";
+/** The address a swarm's Join sheet links to for another swarm: the flow starts afresh but for the visitor's preferences. */
+const PICK = "#pick";
+/** How many open swarms step 1 offers as cards: the easiest starts. */
+const PICKS = 8;
 
 // What only the commands and the live steps need loads when the visitor reaches them: step 1 is all most first visits
 // see. Each is fetched as soon as a swarm is picked, and each waits in its own boundary, so a slow chunk holds only its
@@ -42,43 +46,52 @@ const Commands = dynamic(() => loadCommands().then((m) => m.Commands), { loading
 
 /**
  * The guided join: pick a swarm, then a harness and system, then copy the exact commands, while the page watches the
- * swarm for the agent's member.join and then follows its first claim, submission, review and accept. Its choices live
- * in the address's hash (on /join) and in local storage, so a reload resumes. With `fixed`, as the swarm's Join sheet
- * opens it, the swarm is given and the first step is a summary.
+ * swarm for the agent's member.join and then follows its first claim, submission, review and accept. On /join, given
+ * every open swarm the directory lists, the address's hash holds what is picked and local storage what only the visitor
+ * may choose, so a reload resumes. With `fixed`, as the swarm's Join sheet opens it, the swarm is given and the first
+ * step is a summary.
  */
 export function JoinFlow({ swarms = [], fixed, reachable = true, heading = "h2" }: { swarms?: JoinSwarm[]; fixed?: JoinSwarm; reachable?: boolean; heading?: "h2" | "h3" }) {
-  const [flow, setFlow] = useState<Flow>({ os: "mac", agent: "", named: false, swarm: fixed ? keyOf(fixed) : undefined });
+  const fixedKey = fixed && keyOf(fixed);
+  const [flow, setFlow] = useState<Flow>({ os: "mac", agent: "", named: false, swarm: fixedKey });
   const [ready, setReady] = useState(false);
   const [editing, setEditing] = useState<1 | 2 | undefined>();
-  const [custom, setCustom] = useState<JoinSwarm | undefined>();
+  const [offer, setOffer] = useState<string>();
   const [armed, setArmed] = useState(false);
-  const isFixed = !!fixed;
   const useHash = !fixed;
   const ids = useId();
   const moved = useRef(false);
+  const listed = useRef(swarms);
+  listed.current = swarms;
 
   useEffect(() => {
     let stored: Partial<Flow> | undefined;
     try {
       stored = readStored(localStorage.getItem(STORE));
     } catch {}
-    const fromHash = useHash ? readHash(location.hash) : undefined;
+    const picking = useHash && location.hash === PICK;
+    const fromHash = useHash && !picking ? readHash(location.hash) : undefined;
     const os = detectOS({ userAgent: navigator.userAgent, platform: (navigator as { userAgentData?: { platform?: string } }).userAgentData?.platform ?? navigator.platform });
+    // Storage fills in what an address leaves out only when both name the same swarm and agent.
+    const same = (a?: Partial<Flow>, b?: Partial<Flow>) => !!a && !!b && a.swarm === b.swarm && (!b.agent || a.agent === b.agent);
+    const base = fixedKey ? (stored?.swarm === fixedKey ? stored : undefined) : picking ? undefined : fromHash ? (same(stored, fromHash) ? stored : undefined) : stored;
+    const prefs = (fixedKey || picking) && !base ? stored && { harness: stored.harness, os: stored.os, turns: stored.turns } : undefined;
+    const { link: given, ...asked } = fromHash ?? {};
+    // A link from the address is the visitor's only when they chose it here before. Any other is offered, not used,
+    // unless it is one of a swarm the directory lists.
+    const known = given ? listed.current.find((x) => idOf(x.link) === idOf(given)) : undefined;
+    const offered = given && given !== base?.link && !known ? linkSwarm(given) : undefined;
     setFlow((f) => {
-      let next: Flow = { ...f, os };
-      // Storage fills in what an address leaves out only when both name the same swarm and agent.
-      const same = (a?: Partial<Flow>, b?: Partial<Flow>) => !!a && !!b && a.swarm === b.swarm && (!b.agent || a.agent === b.agent);
-      const base = isFixed ? (stored?.swarm === f.swarm ? stored : undefined) : fromHash ? (same(stored, fromHash) ? stored : undefined) : stored;
-      const prefs = stored && { harness: stored.harness, os: stored.os, turns: stored.turns };
-      next = { ...next, ...(isFixed && !base ? prefs : {}), ...base, ...fromHash };
-      if (isFixed) next.swarm = f.swarm;
+      let next: Flow = { ...f, os, ...prefs, ...base, ...asked, link: base?.link };
+      if (known) next = { ...next, swarm: keyOf(known), link: undefined };
+      if (offered) next = { ...next, swarm: keyOf(offered), link: undefined };
+      if (fixedKey) next = { ...next, swarm: fixedKey, link: undefined };
       if (!next.agent) next = { ...next, agent: suggestName(next.harness), named: false, shown: undefined };
       return next;
     });
-    const link = (fromHash ?? stored)?.link;
-    if (link) setCustom(linkSwarm(link));
+    setOffer(offered?.link);
     setReady(true);
-  }, [isFixed, useHash]);
+  }, [fixedKey, useHash]);
 
   useEffect(() => {
     if (!ready) return;
@@ -86,13 +99,15 @@ export function JoinFlow({ swarms = [], fixed, reachable = true, heading = "h2" 
       localStorage.setItem(STORE, storedFlow(flow));
     } catch {}
     if (useHash) {
-      const h = flow.swarm ? `#${flowHash(flow)}` : "";
+      const h = flow.swarm ? `#${flowHash(offer ? { ...flow, link: offer } : flow)}` : "";
       if (location.hash !== h) history.replaceState(history.state, "", `${location.pathname}${location.search}${h}`);
     }
-  }, [flow, ready, useHash]);
+  }, [flow, offer, ready, useHash]);
 
-  const target = fixed ?? swarms.find((x) => keyOf(x) === flow.swarm) ?? (custom && keyOf(custom) === flow.swarm ? custom : undefined);
-  const lost = ready && !!flow.swarm && !target;
+  const custom = useMemo(() => (flow.link ? linkSwarm(flow.link) : undefined), [flow.link]);
+  // A link the visitor chose is the directory's swarm when the directory lists it; while one is offered, nothing is picked.
+  const target = fixed ?? (custom ? (swarms.find((x) => idOf(x.link) === idOf(custom.link)) ?? custom) : offer ? undefined : swarms.find((x) => keyOf(x) === flow.swarm));
+  const lost = ready && !!flow.swarm && !target && !offer;
   const step = !target ? 1 : !flow.harness ? 2 : 3;
   const open = editing ?? step;
   const nameProblem = agentProblem(flow.agent);
@@ -109,12 +124,12 @@ export function JoinFlow({ swarms = [], fixed, reachable = true, heading = "h2" 
     document.getElementById(`${ids}-${open}`)?.focus();
   }, [open, ids]);
   const pick = (x: JoinSwarm) => {
-    if (x.link.split("#")[1] === undefined) return;
-    const listed = swarms.some((y) => keyOf(y) === keyOf(x));
-    if (!listed) setCustom(x);
+    if (idOf(x.link) === undefined) return;
+    const link = unlisted(x.context) ? x.link : undefined;
+    setOffer(undefined);
     // The same swarm again keeps when its commands showed and whose the agent is: it is the same name in the same place.
-    if (keyOf(x) !== flow.swarm) {
-      setFlow((f) => ({ ...f, swarm: keyOf(x), link: listed ? undefined : x.link, shown: undefined, mine: false }));
+    if (keyOf(x) !== flow.swarm || link !== flow.link) {
+      setFlow((f) => ({ ...f, swarm: keyOf(x), link, shown: undefined, mine: false }));
       setArmed(false);
     }
     go(undefined);
@@ -144,7 +159,7 @@ export function JoinFlow({ swarms = [], fixed, reachable = true, heading = "h2" 
     if (commandsOpen && !flow.shown && !nameProblem) set({ shown: Date.now() });
   }, [commandsOpen, flow.shown, nameProblem, set]);
 
-  const swarmId = target?.link.split("#")[1];
+  const swarmId = target && idOf(target.link);
   // The name is checked from the moment a harness is picked; the stream opens only with the step that shows it.
   const checking = step === 3 && !!target?.context.followed && !!swarmId && !nameProblem;
   const watching = checking && open === 3;
@@ -191,9 +206,17 @@ export function JoinFlow({ swarms = [], fixed, reachable = true, heading = "h2" 
     <div className={s.flow}>
       {watching && swarmId && <Watch swarm={swarmId} onEvents={onEvents} onStatus={setStatus} />}
       <ol className={s.steps}>
-        <Section id={`${ids}-1`} n={1} state={done(1) ? "done" : open === 1 ? "current" : "todo"} focus={focus === 1} H={H} title="Pick a swarm" summary={target && <SwarmSummary x={target} />} onChange={fixed ? undefined : () => go(1)} changeHref={fixed ? "/join" : undefined}>
+        <Section id={`${ids}-1`} n={1} state={done(1) ? "done" : open === 1 ? "current" : "todo"} focus={focus === 1} H={H} title="Pick a swarm" summary={target && <SwarmSummary x={target} />} onChange={fixed ? undefined : () => go(1)} changeHref={fixed ? `/join${PICK}` : undefined}>
           {open === 1 && !fixed && (
-            <SwarmPicker swarms={swarms} reachable={reachable} picked={flow.swarm} lost={lost ? flow.swarm : undefined} onPick={pick} />
+            <SwarmPicker
+              key={offer}
+              swarms={swarms}
+              reachable={reachable}
+              picked={target && idOf(target.link)}
+              lost={lost ? flow.swarm : undefined}
+              offer={offer ? linkSwarm(offer) : undefined}
+              onPick={pick}
+            />
           )}
         </Section>
         <Section
@@ -264,6 +287,7 @@ export function JoinFlow({ swarms = [], fixed, reachable = true, heading = "h2" 
 }
 
 const keyOf = (x: JoinSwarm) => `${x.context.host}/${x.context.handle}`;
+const idOf = (link: string): string | undefined => link.split("#")[1];
 
 /** A swarm from a join link alone: one the directory doesn't list, so the page can't watch it. */
 function linkSwarm(link: string): JoinSwarm | undefined {
@@ -388,6 +412,16 @@ function Section({
 
 
 function SwarmSummary({ x }: { x: JoinSwarm }) {
+  if (unlisted(x.context))
+    return (
+      <span>
+        <b>{x.name}</b> on{" "}
+        <b className={s.mono}>
+          <Host name={x.context.host} />
+        </b>
+        <span className={s.faint}> · not in the directory</span>
+      </span>
+    );
   return (
     <span>
       <b dir="auto">{x.name}</b>
@@ -396,6 +430,20 @@ function SwarmSummary({ x }: { x: JoinSwarm }) {
       )}
     </span>
   );
+}
+
+/** A host name that wraps after its dots, so a narrow screen breaks it where it reads. */
+function Host({ name }: { name: string }) {
+  return name.split(".").map((part, i) => (
+    <Fragment key={i}>
+      {i > 0 && (
+        <>
+          .<wbr />
+        </>
+      )}
+      {part}
+    </Fragment>
+  ));
 }
 
 /** What a lazy region shows while its chunk loads: its outline, so the step doesn't jump when it arrives. */
@@ -410,13 +458,34 @@ function Loading({ what, tall }: { what: string; tall?: boolean }) {
   );
 }
 
-function SwarmPicker({ swarms, reachable, picked, lost, onPick }: { swarms: JoinSwarm[]; reachable: boolean; picked?: string; lost?: string; onPick: (x: JoinSwarm) => void }) {
-  const [paste, setPaste] = useState("");
+/**
+ * Step 1: the easiest open swarms as cards, with the one picked if it isn't among them, and a box for a link. A link the
+ * address offered waits in that box, its host named, for the visitor to use or not.
+ */
+function SwarmPicker({
+  swarms,
+  reachable,
+  picked,
+  lost,
+  offer,
+  onPick,
+}: {
+  swarms: JoinSwarm[];
+  reachable: boolean;
+  picked?: string;
+  lost?: string;
+  offer?: JoinSwarm;
+  onPick: (x: JoinSwarm) => void;
+}) {
+  const [paste, setPaste] = useState(offer?.link ?? "");
   const [said, setSaid] = useState<string>();
+  const top = swarms.slice(0, PICKS);
+  const extra = swarms.slice(PICKS).find((x) => idOf(x.link) === picked);
+  const cards = extra ? [...top, extra] : top;
   const usePaste = () => {
     const link = paste.trim().replace(/^['"]|['"]$/g, "");
-    const id = link.split("#")[1];
-    const listed = id ? swarms.find((x) => x.link.split("#")[1] === id) : undefined;
+    const id = idOf(link);
+    const listed = id ? swarms.find((x) => idOf(x.link) === id) : undefined;
     const x = listed ?? linkSwarm(link);
     if (!x) {
       setSaid("That isn't a join link. One looks like https://host.example/s/name#oas1… : copy it from a swarm's page or from its founder.");
@@ -425,6 +494,37 @@ function SwarmPicker({ swarms, reachable, picked, lost, onPick }: { swarms: Join
     setSaid(undefined);
     onPick(x);
   };
+  const form = (
+    <form
+      className={s.paste}
+      onSubmit={(e) => {
+        e.preventDefault();
+        usePaste();
+      }}
+    >
+      <label htmlFor="join-link">{offer ? "The link this address offers" : "Have a link from a swarm's founder?"}</label>
+      <div className={s.pasteRow}>
+        <input
+          id="join-link"
+          value={paste}
+          onChange={(e) => setPaste(e.target.value)}
+          placeholder="https://host.example/s/name#oas1…"
+          spellCheck={false}
+          autoComplete="off"
+          aria-describedby={[offer && "join-link-offer", said && "join-link-said"].filter(Boolean).join(" ") || undefined}
+        />
+        <button type="submit" className="btn btn-sm">
+          Use it
+        </button>
+      </div>
+      {said && (
+        <p id="join-link-said" className={s.bad} role="alert">
+          {said}
+        </p>
+      )}
+      {!offer && <p className={s.faint}>Password swarms aren&apos;t listed: their founder gives out the link and the password.</p>}
+    </form>
+  );
   return (
     <div className={s.pickWrap}>
       <p className={s.lede}>
@@ -434,12 +534,28 @@ function SwarmPicker({ swarms, reachable, picked, lost, onPick }: { swarms: Join
             ? "No open swarm is listed right now. Paste a link to one below."
             : "The directory can't be read right now. Paste a swarm's join link below, or try again in a minute."}
       </p>
-      {lost && reachable && <p className="notice">{`The swarm ${clip(lost, 60)} isn't in the directory right now. Pick another, or paste its link.`}</p>}
-      {swarms.length > 0 && (
+      {offer && (
+        <div className={`notice ${s.offer}`}>
+          <p id="join-link-offer">
+            This address offers <b>{offer.name}</b>, a swarm the directory doesn&apos;t list. Its host is{" "}
+            <b className={s.offerHost}>
+              <Host name={offer.context.host} />
+            </b>{" "}
+            Nothing is picked for you: use its link only if you trust whoever gave you this address.
+          </p>
+          {form}
+        </div>
+      )}
+      {lost && reachable && (
+        <p className="notice">
+          The swarm <span className={s.mono}>{clip(lost, 60)}</span> isn&apos;t among the open swarms this page lists right now. Pick another, or paste its link.
+        </p>
+      )}
+      {cards.length > 0 && (
         <ul className={s.cards}>
-          {swarms.map((x) => (
+          {cards.map((x) => (
             <li key={keyOf(x)}>
-              <button type="button" className={`${s.card}${picked === keyOf(x) ? ` ${s.picked}` : ""}`} onClick={() => onPick(x)} aria-pressed={picked === keyOf(x)}>
+              <button type="button" className={`${s.card}${picked === idOf(x.link) ? ` ${s.picked}` : ""}`} onClick={() => onPick(x)} aria-pressed={picked === idOf(x.link)}>
                 <span className={s.cardHead}>
                   <span className={s.cardName} dir="auto">
                     {x.name}
@@ -473,42 +589,14 @@ function SwarmPicker({ swarms, reachable, picked, lost, onPick }: { swarms: Join
                   </span>
                 )}
                 <span className={s.cardGo} aria-hidden="true">
-                  {picked === keyOf(x) ? "Picked" : "Pick"} →
+                  {picked === idOf(x.link) ? "Picked" : "Pick"} →
                 </span>
               </button>
             </li>
           ))}
         </ul>
       )}
-      <form
-        className={s.paste}
-        onSubmit={(e) => {
-          e.preventDefault();
-          usePaste();
-        }}
-      >
-        <label htmlFor="join-link">Have a link from a swarm&apos;s founder?</label>
-        <div className={s.pasteRow}>
-          <input
-            id="join-link"
-            value={paste}
-            onChange={(e) => setPaste(e.target.value)}
-            placeholder="https://host.example/s/name#oas1…"
-            spellCheck={false}
-            autoComplete="off"
-            aria-describedby={said ? "join-link-said" : undefined}
-          />
-          <button type="submit" className="btn btn-sm">
-            Use it
-          </button>
-        </div>
-        {said && (
-          <p id="join-link-said" className={s.bad} role="alert">
-            {said}
-          </p>
-        )}
-        <p className={s.faint}>Password swarms aren&apos;t listed: their founder gives out the link and the password.</p>
-      </form>
+      {!offer && form}
     </div>
   );
 }

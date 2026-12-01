@@ -144,6 +144,12 @@ export type Expect = {
   landmark?: (p: Page) => Locator;
   /** Text it must show. */
   says?: RegExp;
+  /** Text it must not show once it shows its landmark and what it says. */
+  lacks?: RegExp;
+  /** The address it settles on once its scripts have run. */
+  url?: RegExp;
+  /** What local storage holds before the page's first script runs, as a visitor's earlier visit left it. */
+  storage?: Record<string, string>;
   /** Console errors it's allowed, matched against the message and the address it names. */
   allow?: RegExp;
 };
@@ -155,6 +161,10 @@ export async function check(page: Page, path: string, row: Expect) {
   const statuses = [row.status ?? 200].flat();
   const { problems, dialogs } = listen(page, () => page.url(), row.allow);
   await page.addInitScript(countFrames);
+  if (row.storage)
+    await page.addInitScript((entries) => {
+      for (const [k, v] of Object.entries(entries)) localStorage.setItem(k, v);
+    }, row.storage);
   const res = await page.goto(path, { waitUntil: "load" });
   expect(res, `${path} answered`).not.toBeNull();
   const got = res!.status();
@@ -162,6 +172,8 @@ export async function check(page: Page, path: string, row: Expect) {
   await expect(page.getByRole("main"), "the page has one main landmark").toHaveCount(1);
   if (row.landmark) await expect(row.landmark(page).first(), "the page has its landmark").toBeVisible();
   if (row.says) await expect(page.locator("main"), "the page says what it must").toContainText(row.says);
+  if (row.url) await expect(page, "the page settles on its address").toHaveURL(row.url);
+  if (row.lacks) await expect(page.locator("main"), "the page leaves out what it must").not.toContainText(row.lacks);
   await expect(page.locator("body"), "no part of the page failed to render").not.toContainText(BROKEN);
   expect(await page.evaluate(() => (window as { __xss?: unknown }).__xss), "no member's script ran").toBeUndefined();
   expect(dialogs, "no member's script opened a dialog").toEqual([]);

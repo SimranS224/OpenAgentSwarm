@@ -15,20 +15,22 @@ export const metadata: Metadata = {
   alternates: { canonical: "/join" },
 };
 
-/** Swarms anyone can join, the easiest start first: starter tasks open, then work this week, then open tasks. */
+/**
+ * Every swarm anyone can join, the easiest start first: starter tasks open, then work this week, then open tasks. The
+ * flow offers the first few as cards and finds any of them an address or a swarm's Join sheet names.
+ */
 function joinable(list: Summary[]): Summary[] {
   return list
     .filter((x) => x.join === "open")
-    .sort((a, b) => b.tasks.starter_open - a.tasks.starter_open || b.week.accepted - a.week.accepted || b.tasks.open - a.tasks.open || b.members - a.members)
-    .slice(0, 8);
+    .sort((a, b) => b.tasks.starter_open - a.tasks.starter_open || b.week.accepted - a.week.accepted || b.tasks.open - a.tasks.open || b.members - a.members);
 }
 
 export default async function Join() {
   const list = await getSwarms();
-  const picks = list.ok ? joinable(list.data) : [];
+  const open = list.ok ? joinable(list.data) : [];
   // The first few with starter tasks are read whole, so their cards can name the tasks a newcomer would take.
-  const details = await Promise.all(picks.map((x, i) => (i < 4 && x.tasks.starter_open > 0 ? getSwarm(x.host, x.handle) : undefined)));
-  const swarms = picks.map((x, i) => {
+  const details = await Promise.all(open.slice(0, 4).map((x) => (x.tasks.starter_open > 0 ? getSwarm(x.host, x.handle) : undefined)));
+  const swarms = open.map((x, i) => {
     const d = details[i];
     return joinSwarm(x, d?.ok ? d.data : undefined);
   });
