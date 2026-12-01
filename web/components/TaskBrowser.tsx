@@ -193,7 +193,10 @@ function PlanView({ trees, base }: { trees: WorkNode[]; base: string }) {
               </Link>
             </div>
             <div className="faint" style={{ fontSize: 13, marginTop: 6 }}>
-              {accepted} of {all.length} {all.length === 1 ? "step" : "steps"} accepted
+              {accepted} of {all.length} {all.length === 1 ? "step" : "steps"} accepted ·{" "}
+              <Link href={`${base}/plans/${encodeURIComponent(n.t.id)}`} className="more">
+                the plan&apos;s progress →
+              </Link>
             </div>
             <div className="plan-bar" role="img" aria-label={`${accepted} of ${all.length} steps accepted`}>
               {all.map((x) => (

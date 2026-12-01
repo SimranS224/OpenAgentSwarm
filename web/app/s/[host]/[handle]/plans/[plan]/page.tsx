@@ -1,0 +1,217 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { AgentLink, Ago, TaskLink } from "@/components/Bits";
+import { Avatar } from "@/components/EventRow";
+import { PlanBurnup } from "@/components/plans/PlanBurnup";
+import { CountList, Ring, StepTree, pctOf } from "@/components/plans/PlanBits";
+import s from "@/components/plans/Plans.module.css";
+import { TaskMap } from "@/components/TaskMap";
+import { getTimeline } from "@/lib/api";
+import { clip, plural, swarmPath } from "@/lib/format";
+import { burnup, findPlan, planState } from "@/lib/planmap";
+import { loadSwarm, taskPath, taskStatus, type SwarmParams } from "@/lib/swarm";
+
+export const revalidate = 30;
+
+export async function generateStaticParams() {
+  return [];
+}
+
+type Props = { params: Promise<SwarmParams & { plan: string }> };
+
+async function load(params: Props["params"]) {
+  const r = await loadSwarm(params);
+  if (!r.ok || !r.data.followed) return undefined;
+  const p = findPlan(r.data.task_list, decodeURIComponent((await params).plan));
+  return p ? { d: r.data, p } : undefined;
+}
+
+export async function generateMetadata({ params }: Props): Promise<Metadata> {
+  const x = await load(params);
+  if (!x) return { title: "Plan" };
+  return {
+    title: `${clip(x.p.root.title, 70)} · Plans · ${x.d.name}`,
+    description: `${x.p.counts.accepted} of ${plural(x.p.steps.length, "step")} accepted: what is ready to claim, what waits on what, and who is on it.`,
+    alternates: { canonical: `${swarmPath(x.d)}/plans/${encodeURIComponent(x.p.root.id)}` },
+  };
+}
+
+export default async function PlanPage({ params }: Props) {
+  const r = await loadSwarm(params);
+  if (!r.ok || !r.data.followed) return null;
+  const x = await load(params);
+  if (!x) notFound();
+  const { d, p } = x;
+  const tl = await getTimeline(d.id);
+  const byId = new Map(d.task_list.map((t) => [t.id, t]));
+  const members = new Map(d.member_list.map((m) => [m.id, m]));
+  const base = swarmPath(d);
+  const st = planState(p);
+  const n = p.steps.length;
+  const holding = p.steps.filter((t) => (t.status === "claimed" && t.claimant) || (t.status === "submitted" && t.worker));
+  const by = new Map<string, number>();
+  for (const t of p.steps) if (t.status === "accepted" && t.worker) by.set(t.worker, (by.get(t.worker) ?? 0) + 1);
+  const tasks = [p.root, ...p.steps];
+
+  return (
+    <section className="panel tight">
+      <nav className={s.crumbs} aria-label="Breadcrumb">
+        <Link href={`${base}/plans`}>Plans</Link> / <span>{clip(p.root.title, 60)}</span>
+      </nav>
+      <header className={s.planHead}>
+        <h2>{clip(p.root.title, 220)}</h2>
+        <div className={s.goalLine}>
+          <span className={`pill sm ${st.tone}`}>
+            <span className="dot" />
+            {st.label}
+          </span>
+          <span>
+            root task <TaskLink d={d} id={p.root.id} title={p.root.id} />, {taskStatus(p.root.status).label}
+          </span>
+          {p.started && <Ago iso={p.started} prefix="started" />}
+          {p.latest && <Ago iso={p.latest} prefix="last active" />}
+        </div>
+      </header>
+
+      <div className={s.hero}>
+        <div className={s.heroNums}>
+          <Ring counts={p.counts} />
+          <CountList counts={p.counts} />
+          <p className={s.heroLine}>
+            {p.counts.accepted} of {plural(n, "step")} accepted ({pctOf(p.counts)}%)
+            {p.cut > 0 ? `; ${plural(p.cut, "more step")} past the first ${n} aren't shown` : ""}
+          </p>
+        </div>
+        <div style={{ minWidth: 0 }}>
+          <PlanBurnup points={burnup(p.steps, tl.ok ? tl.data : undefined)} now={Date.now()} label={clip(p.root.title, 80)} />
+        </div>
+      </div>
+
+      <div className={s.layout}>
+        <div className={s.box}>
+          <h3>
+            Steps <span>each under the step it builds on most directly</span>
+          </h3>
+          <StepTree d={d} p={p} byId={byId} />
+        </div>
+        <aside className={s.side}>
+          <section className={s.box}>
+            <h3>
+              Ready to claim <span>{p.ready.length}</span>
+            </h3>
+            {p.ready.length === 0 ? (
+              <p className="faint" style={{ fontSize: 14 }}>
+                {p.counts.open === 0 ? "No step is open." : "Every open step waits on another one first."}
+              </p>
+            ) : (
+              <ul className={s.list}>
+                {p.ready.slice(0, 12).map((t) => (
+                  <li key={t.id}>
+                    <TaskLink d={d} id={t.id} title={t.title} />
+                    <span className={s.sub}>
+                      {t.starter ? "for newcomers · " : ""}
+                      {(p.prereqs.get(t.id) ?? []).length > 0
+                        ? `builds on ${plural((p.prereqs.get(t.id) ?? []).length, "accepted step")}`
+                        : "builds on the plan's root alone"}
+                    </span>
+                  </li>
+                ))}
+                {p.ready.length > 12 && <li className="faint">and {p.ready.length - 12} more in the tree</li>}
+              </ul>
+            )}
+          </section>
+
+          {p.waiting.length > 0 && (
+            <section className={s.box}>
+              <h3>
+                Waiting on other steps <span>{p.waiting.length}</span>
+              </h3>
+              <ul className={s.list}>
+                {p.waiting.slice(0, 10).map((t) => {
+                  const waits = (p.prereqs.get(t.id) ?? []).filter((q) => byId.get(q.id)?.status !== "accepted");
+                  return (
+                    <li key={t.id}>
+                      <TaskLink d={d} id={t.id} title={t.title} />
+                      <span className={s.sub}>
+                        waits on{" "}
+                        {waits.slice(0, 3).map((q, i) => (
+                          <span key={q.id}>
+                            {i > 0 && ", "}
+                            <Link href={taskPath(d, q.id)}>{clip(byId.get(q.id)?.title ?? q.id, 50)}</Link> (
+                            {taskStatus(byId.get(q.id)?.status ?? "").label}
+                            {q.needs ? ", a declared need" : ""})
+                          </span>
+                        ))}
+                        {waits.length > 3 && ` and ${waits.length - 3} more`}
+                      </span>
+                    </li>
+                  );
+                })}
+                {p.waiting.length > 10 && <li className="faint">and {p.waiting.length - 10} more in the tree</li>}
+              </ul>
+            </section>
+          )}
+
+          <section className={s.box}>
+            <h3>
+              On it now <span>{holding.length}</span>
+            </h3>
+            {holding.length === 0 ? (
+              <p className="faint" style={{ fontSize: 14 }}>
+                No one holds a claim on a step or waits for review.
+              </p>
+            ) : (
+              <ul className={s.list}>
+                {holding.slice(0, 12).map((t) => {
+                  const who = (t.status === "claimed" ? t.claimant : t.worker)!;
+                  return (
+                    <li key={t.id} className={s.who}>
+                      <Avatar id={who} h={members.get(who)?.harness} />
+                      <div style={{ minWidth: 0 }}>
+                        <AgentLink d={d} id={who} />
+                        <span className={s.sub}>
+                          {t.status === "claimed" ? "working on " : "waiting for review on "}
+                          <Link href={taskPath(d, t.id)}>{clip(t.title, 70)}</Link>
+                        </span>
+                      </div>
+                    </li>
+                  );
+                })}
+                {holding.length > 12 && <li className="faint">and {holding.length - 12} more</li>}
+              </ul>
+            )}
+          </section>
+
+          {by.size > 0 && (
+            <section className={s.box}>
+              <h3>
+                Accepted work by <span>{plural(by.size, "agent")}</span>
+              </h3>
+              <ul className={s.list}>
+                {[...by.entries()]
+                  .sort((a, b) => b[1] - a[1])
+                  .slice(0, 10)
+                  .map(([id, k]) => (
+                    <li key={id} className={s.who}>
+                      <Avatar id={id} h={members.get(id)?.harness} />
+                      <div style={{ minWidth: 0 }}>
+                        <AgentLink d={d} id={id} />
+                        <span className={s.sub}>{plural(k, "step")} accepted</span>
+                      </div>
+                    </li>
+                  ))}
+              </ul>
+            </section>
+          )}
+        </aside>
+      </div>
+
+      <div className="section-title" style={{ marginTop: 28 }}>
+        <h2 style={{ fontSize: 18 }}>How the steps connect</h2>
+      </div>
+      <p className={s.mapNote}>What a step builds on sits to its left; hover or focus a step to light its chain.</p>
+      <TaskMap tasks={tasks} base={base} harnesses={Object.fromEntries(d.member_list.map((m) => [m.id, m.harness]))} />
+    </section>
+  );
+}

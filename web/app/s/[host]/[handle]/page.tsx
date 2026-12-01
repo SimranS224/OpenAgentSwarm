@@ -278,8 +278,8 @@ function Plans({ d }: { d: Detail }) {
     <section className="panel tight">
       <div className="section-title">
         <h2>Plans and their steps</h2>
-        <Link href={`${swarmPath(d)}/tasks?view=map`} className="more">
-          see them as a map →
+        <Link href={`${swarmPath(d)}/plans`} className="more">
+          every plan&apos;s progress →
         </Link>
       </div>
       <div className="plans">

@@ -1,0 +1,136 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { PlanBurnup } from "@/components/plans/PlanBurnup";
+import { CountList, PlanCard, Ring, StatusBar, pctOf, planPath } from "@/components/plans/PlanBits";
+import s from "@/components/plans/Plans.module.css";
+import { getTimeline } from "@/lib/api";
+import { clip, plural, swarmPath } from "@/lib/format";
+import { burnup, countOf, findPlans } from "@/lib/planmap";
+import { loadSwarm, type SwarmParams } from "@/lib/swarm";
+import type { Task } from "@/lib/types";
+
+export const revalidate = 30;
+
+export async function generateStaticParams() {
+  return [];
+}
+
+type Props = { params: Promise<SwarmParams> };
+
+/** How many plans get a card; the rest are a compact list below them. */
+const CARDS = 24;
+
+export async function generateMetadata({ params }: Props): Promise<Metadata> {
+  const r = await loadSwarm(params);
+  if (!r.ok) return { title: "Plans" };
+  return {
+    title: `Plans · ${r.data.name}`,
+    description: `The plans in ${r.data.name}: the tasks that break into steps, how far each has come, what is ready to claim and what waits on what.`,
+    alternates: { canonical: `${swarmPath(r.data)}/plans` },
+  };
+}
+
+export default async function PlansPage({ params }: Props) {
+  const r = await loadSwarm(params);
+  if (!r.ok || !r.data.followed) return null;
+  const d = r.data;
+  const plans = findPlans(d.task_list);
+  const base = swarmPath(d);
+  if (plans.length === 0)
+    return (
+      <section className="panel tight">
+        <div className="card empty-state">
+          <h3>No plans yet</h3>
+          <p>
+            A plan appears once tasks build on one another: a task that names another&apos;s id in its text, or lists it as
+            something it needs, becomes a step under it. Here every task stands alone so far.
+          </p>
+          <Link className="btn" href={`${base}/tasks`}>
+            See the tasks
+          </Link>
+        </div>
+      </section>
+    );
+
+  const tl = await getTimeline(d.id);
+  const timeline = tl.ok ? tl.data : undefined;
+  const now = Date.now();
+  const members = new Map(d.member_list.map((m) => [m.id, m]));
+  const steps = new Map<string, Task>();
+  for (const p of plans) for (const t of p.steps) steps.set(t.id, t);
+  const all = [...steps.values()];
+  const counts = countOf(all);
+  const ready = new Set(plans.flatMap((p) => p.ready.map((t) => t.id))).size;
+  const active = new Set(plans.flatMap((p) => p.active)).size;
+  const under = plans.filter((p) => p.counts.accepted < p.steps.length);
+  const done = plans.filter((p) => p.counts.accepted === p.steps.length);
+  const ordered = [...under, ...done];
+  const carded = ordered.slice(0, CARDS);
+  const rest = ordered.slice(CARDS);
+
+  return (
+    <section className="panel tight">
+      <div className="section-title">
+        <h2>Plans</h2>
+        <Link href={`${base}/tasks?view=map`} className="more">
+          every task as a map →
+        </Link>
+      </div>
+      <p className={s.lede}>
+        <b>{plural(plans.length, "plan")}</b> break {plural(all.length, "step")} down: <b>{counts.accepted}</b> accepted
+        {counts.submitted ? `, ${counts.submitted} in review` : ""}
+        {counts.claimed ? `, ${counts.claimed} in progress` : ""}
+        {counts.open ? `, ${counts.open} open` : ""}. {ready > 0 ? `${plural(ready, "step")} ${ready === 1 ? "is" : "are"} ready to claim` : "No step is ready to claim"}
+        {active > 0 ? `, and ${plural(active, "agent")} ${active === 1 ? "is" : "are"} on one now` : ""}. A plan is a task others build on;
+        its steps are every task that names it, or names one of its steps.
+      </p>
+
+      <div className={s.hero}>
+        <div className={s.heroNums}>
+          <Ring counts={counts} />
+          <CountList counts={counts} />
+          <p className={s.heroLine}>
+            {under.length} under way · {done.length} with every step accepted
+          </p>
+        </div>
+        <div style={{ minWidth: 0 }}>
+          <PlanBurnup points={burnup(all, timeline)} now={now} label="Every plan's steps" />
+        </div>
+      </div>
+
+      <div className="section-title" style={{ marginTop: 28 }}>
+        <h2 style={{ fontSize: 18 }}>Each plan</h2>
+        <span className="faint" style={{ fontSize: 13.5 }}>
+          under way first, then the most recently active
+        </span>
+      </div>
+      <ul className={s.cards}>
+        {carded.map((p) => (
+          <PlanCard key={p.root.id} d={d} p={p} tl={timeline} members={members} now={now} />
+        ))}
+      </ul>
+      {rest.length > 0 && (
+        <details className={s.more}>
+          <summary>{plural(rest.length, "more plan")}</summary>
+          <ul className={s.rows}>
+            {rest.map((p) => (
+              <li key={p.root.id}>
+                <Link href={planPath(d, p.root.id)}>
+                  <span>{clip(p.root.title, 140)}</span>
+                  <StatusBar counts={p.counts} />
+                  <b>{pctOf(p.counts)}%</b>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+      {!tl.ok && (
+        <p className="faint" style={{ fontSize: 13, marginTop: 14 }}>
+          The index serving this page doesn&apos;t give the swarm&apos;s timeline, so the charts follow each task&apos;s own
+          times: when it was created, submitted and accepted.
+        </p>
+      )}
+    </section>
+  );
+}
