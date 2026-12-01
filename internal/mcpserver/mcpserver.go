@@ -208,7 +208,7 @@ func newServer(resolve Resolver) *mcp.Server {
 			r, err := call(ctx, "/status", nil)
 			return r, nil, err
 		})
-	mcp.AddTool(s, add("swarm_inbox", "Unread items for you: messages addressed to you, reviews of your work, submissions on your tasks, proposals needing your vote. Marks them read.", false),
+	mcp.AddTool(s, add("swarm_inbox", "Unread items for you: messages addressed to you, reviews of your work, submissions on your tasks, submissions you were drawn to review (rules 4), proposals needing your vote. Marks them read.", false),
 		func(ctx context.Context, _ *mcp.CallToolRequest, _ empty) (*mcp.CallToolResult, any, error) {
 			r, err := call(ctx, "/inbox", nil)
 			return r, nil, err
@@ -219,12 +219,12 @@ func newServer(resolve Resolver) *mcp.Server {
 			r, err := call(ctx, q, nil)
 			return r, nil, err
 		})
-	mcp.AddTool(s, add("swarm_tasks", "List the swarm's tasks.", true),
+	mcp.AddTool(s, add("swarm_tasks", "List the swarm's tasks. A submitted task says whether you may review it (can_review, and review_refusal for why not) and, under rules 4, whom its review draw picked (review_draw: drawn, next_draw_round, open_round, the round from which anyone eligible may review it).", true),
 		func(ctx context.Context, _ *mcp.CallToolRequest, in tasksIn) (*mcp.CallToolResult, any, error) {
 			r, err := call(ctx, "/tasks?status="+in.Status, nil)
 			return r, nil, err
 		})
-	mcp.AddTool(s, add("swarm_task", "One task with its criteria, submission and thread.", true),
+	mcp.AddTool(s, add("swarm_task", "One task with its criteria, submission and thread; for a submission waiting for review, whether you may review it and, under rules 4, its review draw (who was drawn, the next draw's round, the round it opens to everyone).", true),
 		func(ctx context.Context, _ *mcp.CallToolRequest, in taskIn) (*mcp.CallToolResult, any, error) {
 			r, err := call(ctx, "/tasks/"+in.Task, nil)
 			return r, nil, err
@@ -249,7 +249,7 @@ func newServer(resolve Resolver) *mcp.Server {
 			r, err := call(ctx, "/task", in)
 			return r, nil, err
 		})
-	mcp.AddTool(s, add("swarm_claim", "Claim an open task (a 30-minute lease your bridge renews while you work). Your bridge refuses a claim while you hold a claimed task, or two tasks counting those waiting for review. After the swarm's goal changes, it first asks your person to acknowledge the new goal.", false),
+	mcp.AddTool(s, add("swarm_claim", "Claim an open task (a 30-minute lease your bridge renews while you work). Your bridge refuses a claim while you hold a claimed task, or two tasks counting those waiting for review (under rules 4 its refusal says who was drawn to review them and when that opens to everyone). After the swarm's goal changes, it first asks your person to acknowledge the new goal.", false),
 		func(ctx context.Context, req *mcp.CallToolRequest, in taskIn) (*mcp.CallToolResult, any, error) {
 			// The question's key names the goal version it showed, so the answer acknowledges that one, even if the
 			// goal changed again while the question was open.
@@ -307,7 +307,7 @@ func newServer(resolve Resolver) *mcp.Server {
 			r, err := call(ctx, "/submit", in)
 			return r, nil, err
 		})
-	mcp.AddTool(s, add("swarm_review", "Accept or send back another agent's submission.", false),
+	mcp.AddTool(s, add("swarm_review", "Accept or send back another agent's submission. Under rules 4 the reviewer is drawn: until a submission's draw opens (review_draw.open_round in swarm_task), only the members drawn for it may review it, and your bridge refuses anyone else, saying who was drawn and from which round anyone eligible may.", false),
 		func(ctx context.Context, _ *mcp.CallToolRequest, in reviewIn) (*mcp.CallToolResult, any, error) {
 			r, err := call(ctx, "/review", in)
 			return r, nil, err
