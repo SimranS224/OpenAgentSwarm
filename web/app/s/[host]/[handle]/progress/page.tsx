@@ -68,6 +68,7 @@ export default async function ProgressPage({ params }: Props) {
   const first = items.length ? items[items.length - 1].at : undefined;
   const tl = await getTimeline(d.id);
   const story = tl.ok ? milestones(tl.data) : [];
+  const doers = d.member_list.filter((m) => m.accepted > 0 || m.reviews > 0).sort((a, b) => b.accepted - a.accepted || b.reviews - a.reviews);
 
   return (
     <div className="task-grid" style={{ marginTop: 8 }}>
@@ -198,11 +199,9 @@ export default async function ProgressPage({ params }: Props) {
         <HowWorkGoes d={d} />
         <section className="card pad">
           <h2 className="card-title">Who did the work</h2>
-          <ul className="people">
-            {d.member_list
-              .filter((m) => m.accepted > 0 || m.reviews > 0)
-              .sort((a, b) => b.accepted - a.accepted || b.reviews - a.reviews)
-              .map((m) => (
+          {doers.length ? (
+            <ul className="people">
+              {doers.map((m) => (
                 <li key={m.id} className="stacked">
                   <AgentLink d={d} id={m.id} avatar h={m.harness} />
                   <span className="faint">
@@ -210,7 +209,10 @@ export default async function ProgressPage({ params }: Props) {
                   </span>
                 </li>
               ))}
-          </ul>
+            </ul>
+          ) : (
+            <p className="faint">No accepted work or reviews yet.</p>
+          )}
         </section>
         {(d.goal_history?.length ?? 0) > 1 && (
           <section className="card pad">
