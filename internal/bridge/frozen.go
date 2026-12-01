@@ -135,10 +135,11 @@ func (b *Bridge) checkFrozenLocked(index int64, id string, m proto.Message) erro
 		b.log.Printf("entry %d: an exit hands the swarm to the host with key %s; this oas can't check its signatures "+
 			"under rules %d", index, meta.Key, f.rules)
 		return nil
-	case meta.Key == f.host.key:
+	case act.Kind == "clock.tick" || act.Kind == "checkpoint.final" || meta.Author == "host":
+		if meta.Key != f.host.key {
+			return fmt.Errorf("%s must be signed by the host key", act.Kind)
+		}
 		return f.host.next(meta, id, "host chain broken")
-	case act.Kind == "clock.tick" || act.Kind == "checkpoint.final":
-		return fmt.Errorf("%s must be signed by the host key", act.Kind)
 	}
 	c := f.chains[meta.Author]
 	if c == nil {
