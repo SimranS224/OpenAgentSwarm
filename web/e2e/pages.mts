@@ -13,6 +13,10 @@ export type Swarm = {
   done?: string;
   /** Another task, waiting for review: the change it proposes and who may review it. */
   waiting?: string;
+  /** A claimed task whose last submission was sent back, and one whose last went back to rebase: the index keeps
+   * each submission but not its code. */
+  back?: string;
+  rebase?: string;
   /** The root of one of its plans, where tasks build on others. */
   plan?: string;
   /** On big, the member whose id is an HTML tag. */
@@ -110,6 +114,8 @@ export const PAGES: Row[] = [
   { name: "changes", path: (s) => !!s.task && `${s.base}/tasks/${enc(s.task)}/changes`, landmark: h1() },
   { name: "changes of an accepted task", path: (s) => !!s.done && `${s.base}/tasks/${enc(s.done)}/changes`, landmark: h1() },
   { name: "changes of a waiting task", path: (s) => !!s.waiting && `${s.base}/tasks/${enc(s.waiting)}/changes`, landmark: h1() },
+  { name: "changes of a task sent back", path: (s) => !!s.back && `${s.base}/tasks/${enc(s.back)}/changes`, landmark: h1() },
+  { name: "changes of a task back to rebase", path: (s) => !!s.rebase && `${s.base}/tasks/${enc(s.rebase)}/changes`, landmark: h1() },
   {
     name: "changes between two commits",
     path: (s) => !!s.done && !!s.older && `${s.base}/tasks/${enc(s.done)}/changes?${new URLSearchParams({ from: s.older, to: s.commit! })}`,
@@ -174,7 +180,7 @@ const data = build();
 
 /** Each swarm as the index of this run's mode gives it: an older index leaves out what tasks build on, so no plans. */
 export const SWARMS: Swarm[] = ["big", "empty", "newborn"].map((handle) => {
-  const { id, detail, map, repo, gone } = data.swarms.find((s) => s.summary.handle === handle)!;
+  const { id, detail, map, repo, gone, rebased } = data.swarms.find((s) => s.summary.handle === handle)!;
   const d = process.env.E2E_MODE === "old" ? older(detail) : detail;
   const paths = (map?.files ?? []).map((f) => f.path);
   const nested = paths.filter((p) => p.includes("/"));
@@ -188,6 +194,8 @@ export const SWARMS: Swarm[] = ["big", "empty", "newborn"].map((handle) => {
     task,
     done: other((t) => t.status === "accepted" && (t.send_backs ?? 0) > 0),
     waiting: other((t) => t.status === "submitted"),
+    back: other((t) => t.status === "claimed" && (t.send_backs ?? 0) > 0),
+    rebase: rebased && [...rebased][0],
     plan: d.task_list.find((t) => !(t.refs ?? []).some((r) => r !== t.id) && d.task_list.some((u) => u.id !== t.id && u.refs?.includes(t.id)))?.id,
     agent: (d.member_list.find((m) => /[<>]/.test(m.id)) ?? d.member_list.at(-1)!).id,
     left: gone?.[0]?.id,

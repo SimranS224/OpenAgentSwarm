@@ -153,7 +153,7 @@ export function ReviewThread({ d, task, attempts, links, ctx, now }: { d: Detail
                     <p className={s.links}>
                       {l.shown ? (
                         <a href={l.own} data-range="">
-                          This change, as shown
+                          The task&apos;s change
                         </a>
                       ) : l.own ? (
                         <a href={l.own} data-range="">

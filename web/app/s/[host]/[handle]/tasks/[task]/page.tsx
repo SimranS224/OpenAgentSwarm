@@ -66,6 +66,8 @@ export default async function TaskPage({ params }: Props) {
   const workerRow = d.member_list.find((m) => m.id === task.worker);
   const earning = !!workerRow && !workerRow.voter; // a worker who left is in no list and earns nothing
   const ch = task.change;
+  /** The review page shows this change, or says it waits for the index to fetch it; one sent back it can't show. */
+  const reviewable = !!ch && !ch.error && (ch.accepted || ch.pending || ch.dropped || task.status === "submitted");
   const diff = !ch || ch.error
     ? undefined
     : ch.pending
@@ -106,7 +108,7 @@ export default async function TaskPage({ params }: Props) {
             </span>
           )}
         </div>
-        {ch && !ch.error && (
+        {reviewable && (
           <p style={{ marginTop: 14 }}>
             <IntentLink href={`${taskPath(d, task.id)}/changes`} className="btn btn-sm">
               Read the change{ch.files ? ` · ${plural(ch.files.length, "file")}` : ""}
@@ -158,7 +160,7 @@ export default async function TaskPage({ params }: Props) {
                         {plural(ch.files.length, "file")} · <span className="add">+{ch.added}</span> <span className="del">−{ch.removed}</span>
                       </span>
                     )}
-                    {!ch.error && (
+                    {reviewable && (
                       <IntentLink href={`${taskPath(d, task.id)}/changes`} className="more">
                         review it file by file →
                       </IntentLink>

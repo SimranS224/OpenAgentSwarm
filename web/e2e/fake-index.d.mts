@@ -3,8 +3,9 @@ import type { Detail, Member, Repo, RepoMap, Stats, Summary } from "../lib/types
 export const HOST: string;
 export const XSS: string[];
 
-/** A swarm as the fake builds it; `gone` holds the members who joined and left, whom the member list no longer has. */
-export type FakeSwarm = { id: string; summary: Summary; detail: Detail; map?: RepoMap; repo?: Repo; gone?: Member[] };
+/** A swarm as the fake builds it; `gone` holds the members who joined and left, whom the member list no longer has,
+ * and `rebased` the claimed tasks whose last submission went back to rebase. */
+export type FakeSwarm = { id: string; summary: Summary; detail: Detail; map?: RepoMap; repo?: Repo; gone?: Member[]; rebased?: Set<string> };
 export type FakeData = { now: Date; swarms: FakeSwarm[]; stats: Stats };
 
 export function build(now?: Date): FakeData;

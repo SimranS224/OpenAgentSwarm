@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Freshen } from "@/components/AutoRefresh";
-import { AgentLink, Ago, StatusPill } from "@/components/Bits";
+import { AgentLink, Ago, StatusPill, TaskLink } from "@/components/Bits";
 import { Avatar } from "@/components/EventRow";
 import { IntentLink } from "@/components/IntentLink";
 import { ChangeReview } from "@/components/review/ChangeReview";
@@ -112,7 +112,10 @@ export default async function ChangesPage({ params }: Props) {
   const attempts = story.attempts;
   const ch = task.change && !task.change.error ? task.change : undefined;
   const repo = task.repo ?? task.change?.repo;
-  const diff: Read<Diff> | undefined = !ch ? undefined : ch.pending ? await getTaskDiff(d.id, task.id) : ch.accepted || ch.dropped ? await getDiff(d.id, ch.repo, ch.base, ch.head) : undefined;
+  /** The change names a submission that went back to its worker: the index keeps it, and its code only if the
+   * repository's copy happens to hold its commits. */
+  const returned = !!ch && !ch.accepted && !ch.pending && !ch.dropped && task.status !== "submitted";
+  const diff: Read<Diff> | undefined = !ch ? undefined : ch.pending ? await getTaskDiff(d.id, task.id) : ch.accepted || ch.dropped || returned ? await getDiff(d.id, ch.repo, ch.base, ch.head) : undefined;
   const isMain = (a: Attempt) => !!ch && a.head === ch.head && (a.base ?? "") === (ch.base ?? "");
   const path = `${taskPath(d, task.id)}/changes`;
   const [ctx, prepared, { links, ranges }] = await Promise.all([
@@ -121,15 +124,31 @@ export default async function ChangesPage({ params }: Props) {
     attemptRanges(d, repo, attempts, isMain, !!diff?.ok, path),
   ]);
   const verdict = verdictOf(task, attempts);
-  const worker = task.worker ?? attempts[attempts.length - 1]?.by ?? task.submission?.by;
+  const last = attempts[attempts.length - 1];
+  const worker = task.worker ?? last?.by ?? task.submission?.by;
   const harnessOf = (id?: string) => d.member_list.find((m) => m.id === id)?.harness;
-  const reviewers = [...new Set([...attempts.map((a) => a.review?.actor), task.reviewer].filter((x): x is string => !!x))].slice(0, 4);
+  const ids = (xs: (string | undefined)[]) => [...new Set(xs.filter((x): x is string => !!x))].slice(0, 4);
+  // Reviewers of earlier attempts reviewed what was sent back, not a change that waits for its review.
+  const answered = !!last?.review || verdict.tone === "accepted";
+  const reviewers = answered ? ids([...attempts.map((a) => a.review?.actor), task.reviewer]) : ids(attempts.filter((a) => a.outcome === "sent_back").map((a) => a.review?.actor));
   const source: ChangeSource | undefined = ch && { swarm: d.id, repo: ch.repo, from: ch.base, to: ch.head, task: ch.pending ? task.id : undefined };
-  const label = ch?.accepted ? "The accepted change" : ch?.pending ? "The change waiting for review" : ch?.dropped ? "The dropped change" : "The change";
+  const label = ch?.accepted
+    ? "The accepted change"
+    : ch?.pending
+      ? "The change waiting for review"
+      : ch?.dropped
+        ? "The dropped change"
+        : last?.outcome === "sent_back"
+          ? "The change sent back"
+          : last?.outcome === "requeued"
+            ? "The change sent to rebase"
+            : "The last submission";
   const thread = <ReviewThread d={d} task={task} attempts={attempts} links={links} ctx={ctx} now={now} />;
+  const counted = !!prepared || !!ch?.files;
   const files = prepared?.files.length ?? ch?.files?.length ?? 0;
   const added = prepared?.added ?? ch?.added ?? 0;
   const removed = prepared?.removed ?? ch?.removed ?? 0;
+  const verb = ch?.accepted ? "changed" : ch?.dropped ? "changed, until a reset dropped it from" : ch?.pending || task.status === "submitted" ? "proposes a change to" : "submitted a change to";
   const known = (sha?: string) => !!sha && !!d.repositories.find((x) => x.name === ch?.repo)?.commits.some((c) => c.sha === sha);
 
   return (
@@ -148,6 +167,7 @@ export default async function ChangesPage({ params }: Props) {
           {repo && <span className="tag">{repo}</span>}
           {attempts.length > 1 && <span className="tag">{attempts.length} attempts</span>}
           {task.send_backs ? <span className="tag">sent back {task.send_backs}×</span> : null}
+          {task.rebase && <span className="tag warn">needs a rebase</span>}
           {ch?.pending && <span className="tag warn">not reviewed yet</span>}
         </div>
         <h1 className={task.title.length > 90 ? "long" : undefined}>{clip(task.title, 240)}</h1>
@@ -156,12 +176,11 @@ export default async function ChangesPage({ params }: Props) {
             <Avatar id={worker} h={harnessOf(worker)} />
             <AgentLink d={d} id={worker} />
             <span>
-              {ch.accepted ? "changed" : ch.pending ? "proposes a change to" : ch.dropped ? "changed, until a reset dropped it from" : "changed"}{" "}
-              <span className="mono">{ch.repo}</span>
+              {verb} <span className="mono">{ch.repo}</span>
             </span>
             {reviewers.length > 0 && (
               <span>
-                · reviewed by{" "}
+                · {answered ? "reviewed by" : "sent back before by"}{" "}
                 {reviewers.map((id, i) => (
                   <span key={id}>
                     {i > 0 && (i === reviewers.length - 1 ? " and " : ", ")}
@@ -176,10 +195,17 @@ export default async function ChangesPage({ params }: Props) {
               </span>
             )}
             {verdict.tone === "waiting" && <span>· waiting for review</span>}
+            {verdict.tone === "bad" && (
+              <span>
+                · sent back <Ago iso={verdict.review?.time} />
+              </span>
+            )}
+            {last?.outcome === "requeued" && !verdict.tone && <span>· back to rebase</span>}
           </p>
         )}
         {ch && (
           <div className={h.strip}>
+            {returned ? <span className={`${h.stripLabel} ${h.always}`}>Its last submission</span> : <span className={h.stripLabel}>The task&apos;s change</span>}
             <span className={h.range}>
               {ch.base && known(ch.base) ? (
                 <IntentLink href={commitPath(d, ch.repo, ch.base)} className={h.ref}>
@@ -200,11 +226,15 @@ export default async function ChangesPage({ params }: Props) {
                 <span className={h.ref}>{ch.head.slice(0, 7)}</span>
               )}
             </span>
-            <span>{plural(files, "file")} changed</span>
-            <span className={h.stat}>
-              <span className="add">+{added.toLocaleString("en-US")}</span> <span className="del">−{removed.toLocaleString("en-US")}</span>
-              <Blocks added={added} removed={removed} />
-            </span>
+            {counted && (
+              <>
+                <span className={h.count}>{plural(files, "file")} changed</span>
+                <span className={h.stat}>
+                  <span className="add">+{added.toLocaleString("en-US")}</span> <span className="del">−{removed.toLocaleString("en-US")}</span>
+                  <Blocks added={added} removed={removed} />
+                </span>
+              </>
+            )}
             {(ch.commits?.length ?? 0) > 1 && <span>{plural(ch.commits!.length, "commit")}</span>}
             <IntentLink href={taskPath(d, task.id)} className={h.taskLink}>
               The task →
@@ -235,6 +265,32 @@ export default async function ChangesPage({ params }: Props) {
         </section>
       ) : task.change.error ? (
         <p className={`notice ${h.notice}`}>{task.change.error}.</p>
+      ) : returned && !diff?.ok ? (
+        <section className={`card ${h.empty}`}>
+          <h2>{task.status === "claimed" ? "Its change went back to its worker" : "No change waiting for review"}</h2>
+          <p>
+            {last?.outcome === "sent_back" && last.review ? (
+              <>
+                <AgentLink d={d} id={last.review.actor} /> sent its last submission back.{" "}
+              </>
+            ) : last?.outcome === "requeued" ? (
+              <>
+                Its last submission went back to rebase onto a newer head
+                {last.requeue?.landed ? (
+                  <>
+                    , once <TaskLink d={d} id={last.requeue.landed.id} title={last.requeue.landed.title} /> was accepted first
+                  </>
+                ) : null}
+                .{" "}
+              </>
+            ) : (
+              "Its last submission went back to its worker before a review accepted it. "
+            )}
+            The index keeps a submission&apos;s code only while it waits for review or once it&apos;s accepted, so a change shows here when
+            {task.status === "claimed" ? " it's submitted again." : " someone submits one."}
+          </p>
+          <IntentLink href={taskPath(d, task.id)}>Read the task →</IntentLink>
+        </section>
       ) : !diff ? (
         <p className={`notice ${h.notice}`}>The index hasn&apos;t fetched the submission&apos;s bundle yet, so its change isn&apos;t shown; it shows here once the index has it.</p>
       ) : !diff.ok ? (

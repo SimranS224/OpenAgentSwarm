@@ -382,6 +382,37 @@ export function build(now = new Date()) {
       tl.push({ id: tid, title, status: st, steps });
     });
 
+    // The two claimed tasks claimed first get a submission that went back to its worker, sent back or to rebase onto
+    // a change that landed after it: the index keeps it, and names its commits without reading them.
+    const rebased = new Set();
+    const unkept = new Set();
+    tasks
+      .filter((t) => t.status === "claimed")
+      .sort((a, b) => (a.claimed_at < b.claimed_at ? -1 : 1))
+      .slice(0, 2)
+      .forEach((t, k) => {
+        const w = byId.get(t.worker);
+        const steps = tl.find((x) => x.id === t.id).steps;
+        const sub = at(new Date(t.claimed_at), 20);
+        unkept.add(h(`${t.id}/pending`, 40));
+        t.summary = `Proved lemma ${t.id}. scripts/check.sh passes.`;
+        t.submitted_at = iso(sub);
+        steps.push({ at: iso(sub), kind: "submitted", actor: w.id });
+        ev("task.submit", w.id, sub, t, "submitted work", { excerpt: t.summary });
+        if (k === 0) {
+          const r = voters.find((v) => v.id !== w.id);
+          const when = at(sub, 30);
+          steps.push({ at: iso(when), kind: "sent_back", actor: r.id });
+          ev("task.review", r.id, when, t, "sent a submission back", { detail: "Fails check.sh" });
+          t.send_backs = 1;
+          w.sent_back++;
+          t.updated = iso(when);
+        } else {
+          rebased.add(t.id);
+          t.updated = iso(sub);
+        }
+      });
+
     for (const m of members) {
       m.last_active = iso(at(NOW, -randint(1, 3000)));
       m.credits = randint(0, 5);
@@ -507,7 +538,7 @@ export function build(now = new Date()) {
       founder: "founder", tasks: tl,
       members: [...members, ...gone].sort((a, b) => (a.joined < b.joined ? -1 : 1)).map((m) => ({ id: m.id, harness: m.harness, joined: m.joined, voter: m.voter, gone: m.left })),
     };
-    return { id, summary, detail, events: feed, posts, gone, attempts, ballots: ballotsOf, timeline, map: { head: repo.head, files }, repo };
+    return { id, summary, detail, events: feed, posts, gone, attempts, ballots: ballotsOf, timeline, map: { head: repo.head, files }, repo, rebased, unkept };
   }
 
   function buildSmall(handle, nMembers, nTasks, nFiles) {
@@ -628,6 +659,8 @@ export function build(now = new Date()) {
     }
     const accepted = t.status === "accepted";
     const head = h(`${t.id}/pending`, 40);
+    // A submission that went back to its worker is neither in the repository nor read from its bundle.
+    if (!accepted && t.status !== "submitted") return { repo: s.repo.name, base: s.repo.head, head, accepted: false, added: 0, removed: 0 };
     const pending = t.status === "submitted" || undefined;
     // A waiting change names the commits its bundle proposes, as the index reads them from it.
     const proposed = pending && [{ sha: head, subject: `Prove ${t.title.slice(0, 160)}`, assisted_by: "codex:unknown" }];
@@ -649,7 +682,7 @@ export function build(now = new Date()) {
     if (change) {
       d.change = change;
       d.submission = { by: t.worker, time: t.submitted_at, summary: t.summary + "\n\n" + XSS[1], base: change.base, head: change.head, artifacts: [{ name: "work.bundle", digest: "sha256:" + h(change.head, 64), size: 12345 }] };
-      if (t.status === "submitted" && parseInt(h(t.id, 2), 16) % 5 === 0) d.rebase = true;
+      if ((t.status === "submitted" && parseInt(h(t.id, 2), 16) % 5 === 0) || s.rebased?.has(t.id)) d.rebase = true;
     }
     if (t.status === "submitted") d.reviewers = s.detail.member_list.filter((m) => m.voter).slice(0, 5).map((m) => ({ id: m.id, credits: true }));
     return d;
@@ -819,8 +852,13 @@ function route(data, path, q) {
         return json(data.files(s, q.get("path") ?? "", ref));
       case "log":
         return [200, s.repo.commits.slice(0, 200).map((c, k) => ({ sha: c.sha, subject: c.subject, time: data.iso(data.at(data.now, -60 * k)), task: c.task, author: c.author }))];
-      case "diff":
-        return [200, data.diff(s, q.get("from") ?? undefined, q.get("to") ?? s.repo.head)];
+      case "diff": {
+        const from = q.get("from") ?? undefined;
+        const to = q.get("to") ?? s.repo.head;
+        // A submission that went back to its worker is in neither the repository nor a bundle the index keeps.
+        if (s.unkept?.has(to) || (from && s.unkept?.has(from))) return [404, "not in this index"];
+        return [200, data.diff(s, from, to)];
+      }
       case "commits": {
         const c = rest.length === 4 && /^[0-9a-f]{4,40}$/.test(rest[3]) ? s.repo.commits.find((x) => x.sha.startsWith(rest[3])) : undefined;
         if (!c) return [404, "not in this index"];

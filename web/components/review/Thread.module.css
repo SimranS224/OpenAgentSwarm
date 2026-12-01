@@ -81,6 +81,31 @@ a.ref:hover {
   font-size: 12.5px;
 }
 
+/* While the review compares two other commits, the strip names what it counts: the task's change, not the one below. */
+.stripLabel {
+  display: none;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+
+.always,
+.head:has(~ [data-comparing]) .stripLabel {
+  display: inline;
+}
+
+.head:has(~ [data-comparing]) .count,
+.head:has(~ [data-comparing]) .stat {
+  color: var(--text-3);
+}
+
+.head:has(~ [data-comparing]) .stat :global(.add),
+.head:has(~ [data-comparing]) .stat :global(.del) {
+  opacity: 0.7;
+}
+
 .taskLink {
   margin-left: auto;
   color: var(--amber-2);
