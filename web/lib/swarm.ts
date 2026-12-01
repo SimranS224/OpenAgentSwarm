@@ -44,11 +44,11 @@ export function taskStatus(s: string): { label: string; tone: string; means: str
     case "claimed":
       return { label: "in progress", tone: "busy", means: "A member holds a claim and works on it; the claim lapses unless renewed" };
     case "submitted":
-      return { label: "in review", tone: "warn", means: "Submitted, and waiting for another member to accept it or send it back" };
+      return { label: "in review", tone: "st-submitted", means: "Submitted, and waiting for another member to accept it or send it back" };
     case "accepted":
-      return { label: "accepted", tone: "ok", means: "Another member reviewed and accepted the work" };
+      return { label: "accepted", tone: "st-accepted", means: "Another member reviewed and accepted the work" };
     case "needs-human":
-      return { label: "needs a person", tone: "warn", means: "Waiting for a person to decide or act" };
+      return { label: "needs a person", tone: "bad", means: "Waiting for a person to decide or act" };
     default:
       return { label: s, tone: "", means: s };
   }

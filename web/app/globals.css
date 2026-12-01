@@ -281,6 +281,15 @@ code,
   background: var(--bad);
 }
 
+/* A task's status, in the colours the orbit, the task map and the plans give it. ok and warn are for checks. */
+.pill.st-submitted .dot {
+  background: var(--h-hermes);
+}
+
+.pill.st-accepted .dot {
+  background: var(--amber);
+}
+
 .chip {
   display: inline-flex;
   align-items: center;

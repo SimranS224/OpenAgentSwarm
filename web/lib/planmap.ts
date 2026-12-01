@@ -220,9 +220,9 @@ export const PLAN_STATES = ["under way", "ready for work", "waiting", "every ste
 export function planState(p: Plan): { label: (typeof PLAN_STATES)[number]; tone: string } {
   const n = p.steps.length;
   const c = p.counts;
-  if (c.accepted === n) return p.root.status === "accepted" ? { label: "done", tone: "ok" } : { label: "every step accepted", tone: "ok" };
+  if (c.accepted === n) return p.root.status === "accepted" ? { label: "done", tone: "st-accepted" } : { label: "every step accepted", tone: "st-accepted" };
   if (c.claimed + c.submitted > 0) return { label: "under way", tone: "busy" };
-  if (p.ready.length > 0) return { label: "ready for work", tone: "warn" };
+  if (p.ready.length > 0) return { label: "ready for work", tone: "" };
   return { label: "waiting", tone: "" };
 }
 

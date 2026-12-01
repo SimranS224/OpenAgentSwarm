@@ -21,9 +21,9 @@ const FILTERS = [
 const TONE: Record<string, [string, string]> = {
   open: ["open", ""],
   claimed: ["in progress", "busy"],
-  submitted: ["in review", "warn"],
-  accepted: ["accepted", "ok"],
-  "needs-human": ["needs a person", "warn"],
+  submitted: ["in review", "st-submitted"],
+  accepted: ["accepted", "st-accepted"],
+  "needs-human": ["needs a person", "bad"],
 };
 
 /** Every task, filtered by status and text as the reader types; the filter lives in the address so it can be shared. */

@@ -80,15 +80,15 @@
   width: 64px;
 }
 
-.tab.ok {
-  --c: var(--ok);
+.tab.st-accepted {
+  --c: var(--amber);
 }
 
 .tab.bad {
   --c: var(--bad);
 }
 
-.tab.warn {
+.tab.st-submitted {
   --c: var(--h-hermes);
 }
 
@@ -248,7 +248,7 @@
 }
 
 .okBeat {
-  border-color: color-mix(in srgb, var(--ok) 45%, var(--line)) !important;
+  border-color: color-mix(in srgb, var(--amber) 45%, var(--line)) !important;
 }
 
 .badBeat {
@@ -307,8 +307,8 @@
 }
 
 .review.ok {
-  border-left-color: var(--ok);
-  background: color-mix(in srgb, var(--ok) 6%, var(--ink-2));
+  border-left-color: var(--amber);
+  background: color-mix(in srgb, var(--amber) 6%, var(--ink-2));
 }
 
 .review.bad {
