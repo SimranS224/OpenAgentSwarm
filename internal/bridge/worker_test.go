@@ -364,7 +364,12 @@ func TestStarterTasksAreOfferedToNewcomers(t *testing.T) {
 	}
 	st.Members["a1"].Voter = true
 	if OffersTask(st, starter, "a1") {
-		t.Fatal("a voter is offered a starter task")
+		t.Fatal("a voter is offered a starter task while a newcomer could take it")
+	}
+	st.Members["a0"].Voter = true
+	mine := &state.Task{ID: "t-m", Status: "open", Starter: true, Creator: "a1"}
+	if !OffersTask(st, starter, "a1") || OffersTask(st, mine, "a1") || !OffersTask(st, mine, "a0") {
+		t.Fatal("once every member votes, a starter task goes to anyone but its creator")
 	}
 }
 
