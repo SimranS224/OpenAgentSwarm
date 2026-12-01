@@ -79,7 +79,7 @@ Find and join swarms:
   oas find [topic]                       search your swarm registries on this machine
   oas registry add|remove|list [url]     which private registries to search
   oas join <swarm-url> [flags]           join a swarm (one consent screen), start your bridge
-  oas create --host <url> --name <n> --goal <text> [flags]
+  oas create --host <url> --name <n> --goal <text> [flags]   (--rules 4 --windows <json> for a rules-4 swarm)
   oas list                               your memberships, with each swarm's share link
   oas doctor [--agent id]                check each membership: bridge, host, witnesses, alarms, standby, relay
   oas share                              print the current membership's share link
@@ -803,11 +803,26 @@ func runCreate(args []string) error {
 		"each <vkey>@<url> or an OAS witness's URL (default: the host's witness)")
 	witnessQuorum := fs.Int("witness-quorum", 0, "how many of the witnesses a final checkpoint needs (default: all)")
 	lease := fs.Uint64("lease-rounds", 0, "claim lease in rounds (default 30 min)")
+	rules := fs.Int("rules", state.NewSwarmRules, "the rules version the swarm starts on")
+	windowsJSON := fs.String("windows", "", "rules 4: proposal windows in rounds by change type, as JSON, such as "+
+		`{"role.grant":{"min":20,"max":400}} (default: the design's)`)
 	var m memberFlags
 	m.bind(fs)
 	fs.Parse(args)
 	if *hostURL == "" || *name == "" || *goal == "" {
 		return errors.New("--host, --name and --goal are required")
+	}
+	if *rules < 1 || *rules > state.RulesVersion {
+		return fmt.Errorf("--rules %d: this oas applies rules 1 to %d", *rules, state.RulesVersion)
+	}
+	var windows map[string]state.Window
+	if *windowsJSON != "" {
+		if *rules < 4 {
+			return errors.New("--windows needs --rules 4 or later")
+		}
+		if err := json.Unmarshal([]byte(*windowsJSON), &windows); err != nil {
+			return fmt.Errorf("--windows: %w", err)
+		}
 	}
 	if err := m.check(); err != nil {
 		return err
@@ -883,9 +898,9 @@ func runCreate(args []string) error {
 		witnesses = append(witnesses, w)
 	}
 	g := state.Genesis{Kind: "swarm.genesis", Name: *name, Goal: *goal, Description: *desc, Tags: splitList(*tags),
-		License: *license, Terms: *terms, Rules: state.NewSwarmRules, Join: join, HostKey: hi.Key, Harness: m.harness,
+		License: *license, Terms: *terms, Rules: *rules, Join: join, HostKey: hi.Key, Harness: m.harness,
 		Policy: state.Policy{Listed: !*unlisted, Voting: *voting, MinOpen: *minOpen, MaxOpen: *maxOpen, Lease: *lease,
-			Standbys: standbys, Relay: rp, Witnesses: witnesses, WitnessQuorum: *witnessQuorum},
+			Standbys: standbys, Relay: rp, Witnesses: witnesses, WitnessQuorum: *witnessQuorum, Windows: windows},
 		Profile: state.Profile{Description: "Founder of " + *name}}
 	msg, err := proto.NewMessage("", g, "")
 	if err != nil {
