@@ -14,7 +14,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from oascheck import chain, ed25519, jcs, merkle, note, wire  # noqa: E402
+from oascheck import chain, ed25519, jcs, merkle, note, state, wire  # noqa: E402
 
 FORMAT = "oas-conformance/v1"
 
@@ -186,15 +186,19 @@ def run(root):
         elif kind == "author-chain":
             n = 0
             for log in f["vectors"]:
-                p, _ = chain.check_log("%s %s" % (rel, log["name"]), log["entries"], predict_all=True)
-                problems += p
+                name = "%s %s" % (rel, log["name"])
+                p, _ = chain.check_log(name, log["entries"], predict_all=True)
+                problems += p + state.check_log(name, log["entries"])[0]
                 n += len(log["entries"])
-            note_text = ", every verdict predicted"
+            note_text = ", every verdict predicted, and every root replayed"
         elif kind == "state-log":
             problems, counts = chain.check_log(rel, f["entries"], final_state=f["final_state"], swarm=f["swarm"])
+            p, matched = state.check_log(rel, f["entries"], final_state=f["final_state"])
+            problems += p
             n = len(f["entries"])
             note_text = ": %d predicted by the chains, %d applied with their chain checked, %d refusals left " \
-                "to the rules" % (counts["confirmed"], counts["chain_checked"], counts["rules_only"])
+                "to the rules; the state machine matches %d of %d" % (
+                    counts["confirmed"], counts["chain_checked"], counts["rules_only"], matched, n)
         else:
             problems = ["%s: unknown kind %r" % (rel, kind)]
             n = 0
