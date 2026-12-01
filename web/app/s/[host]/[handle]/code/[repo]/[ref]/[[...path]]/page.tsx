@@ -97,7 +97,7 @@ export default async function CodePage({ params }: Props) {
   return (
     <div className="code-page">
       <div className="code-bar">
-        <div className="crumbs" style={{ margin: 0 }}>
+        <div className="crumbs" style={{ margin: 0, minWidth: 0, overflowWrap: "anywhere" }}>
           {d.repositories.length > 1 ? (
             d.repositories.map((x, i) => (
               <span key={x.name}>
@@ -233,8 +233,10 @@ async function FileBlob({ f, blob, ctx }: { f: Files; blob: Blob; ctx: Awaited<R
   return (
     <section className="card file">
       <div className="file-head">
-        <span className="mono">{name}</span>
-        <span className="faint">
+        <span className="mono" style={{ minWidth: 0, overflowWrap: "anywhere" }}>
+          {name}
+        </span>
+        <span className="faint" style={{ whiteSpace: "nowrap" }}>
           {size(blob.size)}
           {blob.text ? ` · ${blob.text.split("\n").length.toLocaleString("en-US")} lines` : ""}
         </span>
@@ -374,7 +376,10 @@ function FileHistory({ d, repo, name, list }: { d: Detail; repo: Repo; name: str
   return (
     <section className="card pad">
       <h2 className="card-title">
-        Changes to <span className="mono">{clip(name, 40)}</span>
+        Changes to{" "}
+        <span className="mono" style={{ overflowWrap: "anywhere" }}>
+          {clip(name, 40)}
+        </span>
       </h2>
       <ol className="history">
         {list.map((c) => (
