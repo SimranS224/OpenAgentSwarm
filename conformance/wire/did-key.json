@@ -1,0 +1,71 @@
+{
+ "description": "Ed25519 public keys and their did:key ids, and ids that aren't Ed25519 did:keys.",
+ "format": "oas-conformance/v1",
+ "kind": "did-key",
+ "vectors": [
+  {
+   "public_key": "773ff2f84a35ecfe448f5d9cbe54a96456ff5b8d128975cb444ed4e1c8d9091e",
+   "did": "did:key:z6MknUm7pdGBondB3nCRrR2mRvv4Qks2WNbp96f7d22Rcfz5"
+  },
+  {
+   "public_key": "5172cbd89f45532b543c0bb0c1582afd35009f69947004e8d356d0fbbfd360f5",
+   "did": "did:key:z6MkjwCbVCJgZsQodAwTHdjZJSSqw1RMSsEoL7mpcjhDXDba"
+  },
+  {
+   "public_key": "632f751b0dbd13e8782303e785d2805cd8de0a9cf571a3316e01a8a9beaf39ee",
+   "did": "did:key:z6Mkm8SNwkhjhuBvGZqNwFWmbygbKxYgvS4g2XFAEW4DUT8R"
+  },
+  {
+   "public_key": "5c19ada3fe2adcb6a4f17cf68cfe60bb137341a0f957c5a56e38789d51107a35",
+   "did": "did:key:z6MkkenGFGLarJXCT8SoDVVqsr1HiSyQ1DYK97JEuX16w7hE"
+  },
+  {
+   "public_key": "6e93883e81434d63a3ddd7a47f27c411f4a872c0b8795f1ff0cb575a6af2a2ca",
+   "did": "did:key:z6MkmtuNSVG5As4qHPeb56reLUFVyJ5uf687z653PDzfuVjw"
+  },
+  {
+   "public_key": "0000000000000000000000000000000000000000000000000000000000000000",
+   "did": "did:key:z6MkeTG3bFFSLYVU7VqhgZxqr6YzpaGrQtFMh1uvqGy1vDnP"
+  },
+  {
+   "did": "did:key:z2DQWniG958yNUZDFDxc5rQ4Gcn6ku5Y9vNwBSkXW1ETsgC",
+   "error": "did:key is not an Ed25519 key"
+  },
+  {
+   "did": "did:key:zQecFjXj7D42hWNfMGVSh74o72yC3rboeeLf4jyEDyXHeT4tf",
+   "error": "did:key is not an Ed25519 key"
+  },
+  {
+   "did": "did:key:z6LSjhgEkgpcZhrT2fjVhVasuRaYSL8Ho6XcL4TsHChwQpyT",
+   "error": "did:key is not an Ed25519 key"
+  },
+  {
+   "did": "did:key:z2DYSZusLAvdRtq7pwj1S9BS9TfpE6mep5s59pFn4GK6CY5",
+   "error": "did:key is not an Ed25519 key"
+  },
+  {
+   "did": "did:key:z3XbDenwGcVsWfZ8wQfAMb4xeoBneqWN6A4tC1W7saoJ3Yh",
+   "error": "did:key is not an Ed25519 key"
+  },
+  {
+   "did": "did:key:fed01773ff2f84a35ecfe448f5d9cbe54a96456ff5b8d128975cb444ed4e1c8d9091e",
+   "error": "not a base58btc did:key: \"did:key:fed01773ff2f84a35ecfe448f5d9cbe54a96456ff5b8d128975cb444ed4e1c8d9091e\""
+  },
+  {
+   "did": "did:key:z6Mk0OIl",
+   "error": "invalid base58 digit ('0')"
+  },
+  {
+   "did": "did:key:z",
+   "error": "zero length string"
+  },
+  {
+   "did": "did:web:example.com",
+   "error": "not a base58btc did:key: \"did:web:example.com\""
+  },
+  {
+   "did": "",
+   "error": "not a base58btc did:key: \"\""
+  }
+ ]
+}

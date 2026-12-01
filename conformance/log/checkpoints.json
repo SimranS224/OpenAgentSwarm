@@ -1,0 +1,318 @@
+{
+ "description": "Signed-note checkpoints, checked against the host's key and any witness keys: valid ones with what they say, others with why not.",
+ "format": "oas-conformance/v1",
+ "kind": "checkpoint",
+ "vectors": [
+  {
+   "name": "host only",
+   "note": "host.example/s/oas1examplexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/0\n600\nEJWrkveO1JoD/kUIRTMEI00I7LSGUo+rgFKgq2Cubnc=\n\n— host.example Jo9EEJloAR3Ndg0EVmVyuTdJsE7ZhvDVuuVPFJ3u7dhpkkFSO7jepp5jejQR0Aqx9g8WANgcuidlx9c6CtUq5kFpCgA=\n",
+   "host_vkey": "host.example+268f4410+AU6KHpbglezmBkfL8UxX5HTljF/sUrnFYEYCMO2XUt6D",
+   "witness_vkeys": [],
+   "valid": true,
+   "origin": "host.example/s/oas1examplexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/0",
+   "size": 600,
+   "root": "EJWrkveO1JoD/kUIRTMEI00I7LSGUo+rgFKgq2Cubnc=",
+   "signers": [
+    "host.example"
+   ]
+  },
+  {
+   "name": "size 0",
+   "note": "host.example/s/oas1examplexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/0\n0\n47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=\n\n— host.example Jo9EEMkvq4e2NGq4NYRCKlVEqDlH7Ro46lrDytQvYpVP9U0b9mukaYN6xZCNdQpkLRaVtyA8BU2PqPsqtJaY6fStFAk=\n",
+   "host_vkey": "host.example+268f4410+AU6KHpbglezmBkfL8UxX5HTljF/sUrnFYEYCMO2XUt6D",
+   "witness_vkeys": [],
+   "valid": true,
+   "origin": "host.example/s/oas1examplexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/0",
+   "root": "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=",
+   "signers": [
+    "host.example"
+   ]
+  },
+  {
+   "name": "one cosignature, its key given",
+   "note": "host.example/s/oas1examplexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/0\n300\nS0Sz2567njPjXx5mbKneIIRmx92of/z/JkNRblPD1TM=\n\n— host.example Jo9EEGcwMQ7sUSP84IuVTk/y67ayGu+Mc5wPgXxFLOcpBNHoZn7evZW1pSE40tcX48MsjV7NFMgJZunZ5JMBPWlooQw=\n— witness1.example ZU3eKgAAAABpLNqA3bq7HMiiTM5RQlK+HO+W669vdcLYbHAl/Me4Tdc3PlQ2ivBQ8T8mj90J6B9BzmwE5FQuUKuLWMVB3uYgVFniBA==\n",
+   "host_vkey": "host.example+268f4410+AU6KHpbglezmBkfL8UxX5HTljF/sUrnFYEYCMO2XUt6D",
+   "witness_vkeys": [
+    "witness1.example+654dde2a+BJZQLwjVXPW4A/O3Nx+cZsMZNHRiGvUS0Dheb19Di1pS"
+   ],
+   "valid": true,
+   "origin": "host.example/s/oas1examplexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/0",
+   "size": 300,
+   "root": "S0Sz2567njPjXx5mbKneIIRmx92of/z/JkNRblPD1TM=",
+   "signers": [
+    "host.example",
+    "witness1.example"
+   ]
+  },
+  {
+   "name": "two cosignatures, both keys given",
+   "note": "host.example/s/oas1examplexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/0\n300\nS0Sz2567njPjXx5mbKneIIRmx92of/z/JkNRblPD1TM=\n\n— host.example Jo9EEGcwMQ7sUSP84IuVTk/y67ayGu+Mc5wPgXxFLOcpBNHoZn7evZW1pSE40tcX48MsjV7NFMgJZunZ5JMBPWlooQw=\n— witness1.example ZU3eKgAAAABpLNqA3bq7HMiiTM5RQlK+HO+W669vdcLYbHAl/Me4Tdc3PlQ2ivBQ8T8mj90J6B9BzmwE5FQuUKuLWMVB3uYgVFniBA==\n— witness2.example yAafnQAAAABpLNqAqIjEXIZqqw7s7gXB1hrYKKqr5C4fvVkLlfr2OncWL68lPqU+YCujapydawyZrqPiHCvYvoHDXylP1NiJ0gAfCA==\n",
+   "host_vkey": "host.example+268f4410+AU6KHpbglezmBkfL8UxX5HTljF/sUrnFYEYCMO2XUt6D",
+   "witness_vkeys": [
+    "witness1.example+654dde2a+BJZQLwjVXPW4A/O3Nx+cZsMZNHRiGvUS0Dheb19Di1pS",
+    "witness2.example+c8069f9d+BJ5On5y3JuiZnEUPSCNZJUjdAOJJX4x1WOaJ0Vvgrpqo"
+   ],
+   "valid": true,
+   "origin": "host.example/s/oas1examplexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/0",
+   "size": 300,
+   "root": "S0Sz2567njPjXx5mbKneIIRmx92of/z/JkNRblPD1TM=",
+   "signers": [
+    "host.example",
+    "witness1.example",
+    "witness2.example"
+   ]
+  },
+  {
+   "name": "a cosignature whose key isn't given is ignored",
+   "note": "host.example/s/oas1examplexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/0\n300\nS0Sz2567njPjXx5mbKneIIRmx92of/z/JkNRblPD1TM=\n\n— host.example Jo9EEGcwMQ7sUSP84IuVTk/y67ayGu+Mc5wPgXxFLOcpBNHoZn7evZW1pSE40tcX48MsjV7NFMgJZunZ5JMBPWlooQw=\n— witness1.example ZU3eKgAAAABpLNqA3bq7HMiiTM5RQlK+HO+W669vdcLYbHAl/Me4Tdc3PlQ2ivBQ8T8mj90J6B9BzmwE5FQuUKuLWMVB3uYgVFniBA==\n",
+   "host_vkey": "host.example+268f4410+AU6KHpbglezmBkfL8UxX5HTljF/sUrnFYEYCMO2XUt6D",
+   "witness_vkeys": [
+    "witness2.example+c8069f9d+BJ5On5y3JuiZnEUPSCNZJUjdAOJJX4x1WOaJ0Vvgrpqo"
+   ],
+   "valid": true,
+   "origin": "host.example/s/oas1examplexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/0",
+   "size": 300,
+   "root": "S0Sz2567njPjXx5mbKneIIRmx92of/z/JkNRblPD1TM=",
+   "signers": [
+    "host.example"
+   ]
+  },
+  {
+   "name": "a legacy plain witness signature",
+   "note": "host.example/s/oas1examplexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/0\n17\nLSNPVDkyLkiIvoovaplfNvXJ855pmRUpRKR7sIANxgU=\n\n— host.example Jo9EELMLy13lUOGOcPuKvkEbrVfuSAxtnhVey9AUleHmUpP4tIFGJOuhgUkaB03zsUUSQq/6Qoy82expq7PAf8hUzw0=\n— legacy-witness.example 1+iv7fWShaoCKdAusUyh2s6F0voz5IgTcovThbmSraUCWOMNu6ZZdf1nZLJ0IGRFGg9SJ5lJEUrxF/dV+8FWI01vygc=\n",
+   "host_vkey": "host.example+268f4410+AU6KHpbglezmBkfL8UxX5HTljF/sUrnFYEYCMO2XUt6D",
+   "witness_vkeys": [
+    "legacy-witness.example+d7e8afed+AWgJx3dpIvrEfKLq2X5u/F2ti0K4bFNz3+qsuGrJJ224"
+   ],
+   "valid": true,
+   "origin": "host.example/s/oas1examplexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/0",
+   "size": 17,
+   "root": "LSNPVDkyLkiIvoovaplfNvXJ855pmRUpRKR7sIANxgU=",
+   "signers": [
+    "host.example",
+    "legacy-witness.example"
+   ]
+  },
+  {
+   "name": "a cosignature/v1 line from a witness pinned by its plain key",
+   "note": "host.example/s/oas1examplexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/0\n17\nLSNPVDkyLkiIvoovaplfNvXJ855pmRUpRKR7sIANxgU=\n\n— host.example Jo9EELMLy13lUOGOcPuKvkEbrVfuSAxtnhVey9AUleHmUpP4tIFGJOuhgUkaB03zsUUSQq/6Qoy82expq7PAf8hUzw0=\n— legacy-witness.example 053H+wAAAABpLNqARoGawmje9DUYqaDg8qHYHYjQpP83q37mnT5JI7Mr20Dq0Q40vzOOFYxW2U7QI4KnWWv7qSe5/jBNM4876SiLBA==\n",
+   "host_vkey": "host.example+268f4410+AU6KHpbglezmBkfL8UxX5HTljF/sUrnFYEYCMO2XUt6D",
+   "witness_vkeys": [
+    "legacy-witness.example+d7e8afed+AWgJx3dpIvrEfKLq2X5u/F2ti0K4bFNz3+qsuGrJJ224"
+   ],
+   "valid": true,
+   "origin": "host.example/s/oas1examplexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/0",
+   "size": 17,
+   "root": "LSNPVDkyLkiIvoovaplfNvXJ855pmRUpRKR7sIANxgU=",
+   "signers": [
+    "host.example",
+    "legacy-witness.example"
+   ]
+  },
+  {
+   "name": "extension lines",
+   "note": "host.example/s/oas1examplexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/0\n5\nF9Y5t11CXzNFYPQXGb7YdPfN4SJTrfNQSsh0dCthCn8=\next one\next two\n\n— host.example Jo9EEPFRxCAVFMM5M+/5F6WMgOxIBnOlS6k4CMEptfW7t69+PMxuEqUaU+po+hj1hfVXZkWqOKpYjxOLqT2hJhyEaQ8=\n",
+   "host_vkey": "host.example+268f4410+AU6KHpbglezmBkfL8UxX5HTljF/sUrnFYEYCMO2XUt6D",
+   "witness_vkeys": [],
+   "valid": true,
+   "origin": "host.example/s/oas1examplexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/0",
+   "size": 5,
+   "root": "F9Y5t11CXzNFYPQXGb7YdPfN4SJTrfNQSsh0dCthCn8=",
+   "signers": [
+    "host.example"
+   ]
+  },
+  {
+   "name": "a duplicate host line after a good one is skipped",
+   "note": "host.example/s/oas1examplexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/0\n5\nF9Y5t11CXzNFYPQXGb7YdPfN4SJTrfNQSsh0dCthCn8=\n\n— host.example Jo9EEO25QdEzV8iruDvZ0v8ws1HXKzvdkbR9l4eO91kCPreMe4vsIEv38MUAmrYBZ6viUQaMInWvcTyhPbKfGYlu7Aw=\n— host.example Jo9EEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n",
+   "host_vkey": "host.example+268f4410+AU6KHpbglezmBkfL8UxX5HTljF/sUrnFYEYCMO2XUt6D",
+   "witness_vkeys": [],
+   "valid": true,
+   "origin": "host.example/s/oas1examplexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/0",
+   "size": 5,
+   "root": "F9Y5t11CXzNFYPQXGb7YdPfN4SJTrfNQSsh0dCthCn8=",
+   "signers": [
+    "host.example"
+   ]
+  },
+  {
+   "name": "unknown signers only",
+   "note": "host.example/s/oas1examplexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/0\n5\nF9Y5t11CXzNFYPQXGb7YdPfN4SJTrfNQSsh0dCthCn8=\n\n— other.example c69rVV001X4Dcv8K7oKpjRKTEQFMHuVybL8quV/sykCNpGsXEmmRD/WOcvdKh3ZGvVtql90dq5BPA4zD3sErFzxb0Ac=\n",
+   "host_vkey": "host.example+268f4410+AU6KHpbglezmBkfL8UxX5HTljF/sUrnFYEYCMO2XUt6D",
+   "witness_vkeys": [],
+   "valid": false,
+   "error": "note has no verifiable signatures"
+  },
+  {
+   "name": "signed by another key under the host's name",
+   "note": "host.example/s/oas1examplexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/0\n5\nF9Y5t11CXzNFYPQXGb7YdPfN4SJTrfNQSsh0dCthCn8=\n\n— host.example c69rVV001X4Dcv8K7oKpjRKTEQFMHuVybL8quV/sykCNpGsXEmmRD/WOcvdKh3ZGvVtql90dq5BPA4zD3sErFzxb0Ac=\n",
+   "host_vkey": "host.example+268f4410+AU6KHpbglezmBkfL8UxX5HTljF/sUrnFYEYCMO2XUt6D",
+   "witness_vkeys": [],
+   "valid": false,
+   "error": "note has no verifiable signatures"
+  },
+  {
+   "name": "host signature with the host's key ID, wrong key",
+   "note": "host.example/s/oas1examplexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/0\n5\nF9Y5t11CXzNFYPQXGb7YdPfN4SJTrfNQSsh0dCthCn8=\n\n— host.example Jo9EEF001X4Dcv8K7oKpjRKTEQFMHuVybL8quV/sykCNpGsXEmmRD/WOcvdKh3ZGvVtql90dq5BPA4zD3sErFzxb0Ac=\n",
+   "host_vkey": "host.example+268f4410+AU6KHpbglezmBkfL8UxX5HTljF/sUrnFYEYCMO2XUt6D",
+   "witness_vkeys": [],
+   "valid": false,
+   "error": "invalid signature for key host.example+268f4410"
+  },
+  {
+   "name": "size changed after signing",
+   "note": "host.example/s/oas1examplexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/0\n601\nEJWrkveO1JoD/kUIRTMEI00I7LSGUo+rgFKgq2Cubnc=\n\n— host.example Jo9EEJloAR3Ndg0EVmVyuTdJsE7ZhvDVuuVPFJ3u7dhpkkFSO7jepp5jejQR0Aqx9g8WANgcuidlx9c6CtUq5kFpCgA=\n",
+   "host_vkey": "host.example+268f4410+AU6KHpbglezmBkfL8UxX5HTljF/sUrnFYEYCMO2XUt6D",
+   "witness_vkeys": [],
+   "valid": false,
+   "error": "invalid signature for key host.example+268f4410"
+  },
+  {
+   "name": "a line with an unknown key ID is ignored",
+   "note": "host.example/s/oas1examplexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/0\n300\nS0Sz2567njPjXx5mbKneIIRmx92of/z/JkNRblPD1TM=\n\n— host.example Jo9EEGcwMQ7sUSP84IuVTk/y67ayGu+Mc5wPgXxFLOcpBNHoZn7evZW1pSE40tcX48MsjV7NFMgJZunZ5JMBPWlooQw=\n— witness1.example AAAAZU3eKgAAAABpLNqA3bq7HMiiTM5RQlK+HO+W669vdcLYbHAl/Me4Tdc3PlQ2ivBQ8T8mj90J6B9BzmwE5FQuUKuLWMVB3uYgVFniBA==\n",
+   "host_vkey": "host.example+268f4410+AU6KHpbglezmBkfL8UxX5HTljF/sUrnFYEYCMO2XUt6D",
+   "witness_vkeys": [
+    "witness1.example+654dde2a+BJZQLwjVXPW4A/O3Nx+cZsMZNHRiGvUS0Dheb19Di1pS"
+   ],
+   "valid": true,
+   "origin": "host.example/s/oas1examplexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/0",
+   "size": 300,
+   "root": "S0Sz2567njPjXx5mbKneIIRmx92of/z/JkNRblPD1TM=",
+   "signers": [
+    "host.example"
+   ]
+  },
+  {
+   "name": "a bad cosignature from a given witness fails the checkpoint",
+   "note": "host.example/s/oas1examplexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/0\n300\nS0Sz2567njPjXx5mbKneIIRmx92of/z/JkNRblPD1TM=\n\n— host.example Jo9EEGcwMQ7sUSP84IuVTk/y67ayGu+Mc5wPgXxFLOcpBNHoZn7evZW1pSE40tcX48MsjV7NFMgJZunZ5JMBPWlooQw=\n— witness1.example ZU3eKgAAAABpLNqA3bq7HMiiTM5RQlK+He+W669vdcLYbHAl/Me4Tdc3PlQ2ivBQ8T8mj90J6B9BzmwE5FQuUKuLWMVB3uYgVFniBA==\n",
+   "host_vkey": "host.example+268f4410+AU6KHpbglezmBkfL8UxX5HTljF/sUrnFYEYCMO2XUt6D",
+   "witness_vkeys": [
+    "witness1.example+654dde2a+BJZQLwjVXPW4A/O3Nx+cZsMZNHRiGvUS0Dheb19Di1pS"
+   ],
+   "valid": false,
+   "error": "invalid signature for key witness1.example+654dde2a"
+  },
+  {
+   "name": "a cosignature over another size",
+   "note": "host.example/s/oas1examplexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/0\n300\nS0Sz2567njPjXx5mbKneIIRmx92of/z/JkNRblPD1TM=\n\n— host.example Jo9EEGcwMQ7sUSP84IuVTk/y67ayGu+Mc5wPgXxFLOcpBNHoZn7evZW1pSE40tcX48MsjV7NFMgJZunZ5JMBPWlooQw=\n— witness1.example ZU3eKgAAAABpLNqAVrbZPyueHI1nRShJ41NPxyZMvia+ZUwT77Og6oQgw40loLSHm0zlwCFv04RaO2PVAOw2I1biov1HPfMND4X6CQ==\n",
+   "host_vkey": "host.example+268f4410+AU6KHpbglezmBkfL8UxX5HTljF/sUrnFYEYCMO2XUt6D",
+   "witness_vkeys": [
+    "witness1.example+654dde2a+BJZQLwjVXPW4A/O3Nx+cZsMZNHRiGvUS0Dheb19Di1pS"
+   ],
+   "valid": false,
+   "error": "invalid signature for key witness1.example+654dde2a"
+  },
+  {
+   "name": "size with a leading zero",
+   "note": "host.example/s/oas1examplexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/0\n0600\nEJWrkveO1JoD/kUIRTMEI00I7LSGUo+rgFKgq2Cubnc=\n\n— host.example Jo9EECmYwkFfAOn5nw+T29fCUlVa5rkfy5UzZ8Y2qKfPpXnduIkG3NDBcX1t0G6VCbbt0mAMV8EVxAm9nnHlo3bg2gU=\n",
+   "host_vkey": "host.example+268f4410+AU6KHpbglezmBkfL8UxX5HTljF/sUrnFYEYCMO2XUt6D",
+   "witness_vkeys": [],
+   "valid": false,
+   "error": "malformed checkpoint size: \"0600\" isn't a tree size"
+  },
+  {
+   "name": "size with a sign",
+   "note": "host.example/s/oas1examplexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/0\n+600\nEJWrkveO1JoD/kUIRTMEI00I7LSGUo+rgFKgq2Cubnc=\n\n— host.example Jo9EEMWufRAgUlwSPLEan72Sa3zvHZUJyNuFY0ZvICSI79q+teUPGckXEd2qZwCndz6aWK2n2AYEZMRU/DM3PgO9Ww4=\n",
+   "host_vkey": "host.example+268f4410+AU6KHpbglezmBkfL8UxX5HTljF/sUrnFYEYCMO2XUt6D",
+   "witness_vkeys": [],
+   "valid": false,
+   "error": "malformed checkpoint size: \"+600\" isn't a tree size"
+  },
+  {
+   "name": "root not canonical base64",
+   "note": "host.example/s/oas1examplexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/0\n600\nEJWrkveO1JoD/kUIRTMEI00I7LSGUo+rgFKgq2Cubnc\n\n— host.example Jo9EEBB+9cU3vlkut29mxEZ6Y9iJKzqnOPSkvWegzBJ4jfDEAnC1YsuC5BbOIGZgnX952acBTVw7xI9fi4NSzs/SSgY=\n",
+   "host_vkey": "host.example+268f4410+AU6KHpbglezmBkfL8UxX5HTljF/sUrnFYEYCMO2XUt6D",
+   "witness_vkeys": [],
+   "valid": false,
+   "error": "bad checkpoint root"
+  },
+  {
+   "name": "root of 31 bytes",
+   "note": "host.example/s/oas1examplexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/0\n600\nAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\n\n— host.example Jo9EEPVxSp8oN0YLMLjOUIvdIvDT8Z0D1zODB2+iYstpwoIPbSxjI8MRtwA31x1zGng1y839TDrmJNVlRrO6KmpF1Ak=\n",
+   "host_vkey": "host.example+268f4410+AU6KHpbglezmBkfL8UxX5HTljF/sUrnFYEYCMO2XUt6D",
+   "witness_vkeys": [],
+   "valid": false,
+   "error": "bad checkpoint root"
+  },
+  {
+   "name": "two lines only",
+   "note": "host.example/s/oas1examplexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/0\n600\n\n— host.example Jo9EECkyEf69T8Io4T93cCGKdz4L29sy84l3KNAUoUP2jhxhoxJLSeFEavpEp0Kl9kdSPYpkXhk6D7IKNeWZxYLzaQU=\n",
+   "host_vkey": "host.example+268f4410+AU6KHpbglezmBkfL8UxX5HTljF/sUrnFYEYCMO2XUt6D",
+   "witness_vkeys": [],
+   "valid": false,
+   "error": "malformed checkpoint"
+  },
+  {
+   "name": "an empty extension line",
+   "note": "host.example/s/oas1examplexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/0\n5\nF9Y5t11CXzNFYPQXGb7YdPfN4SJTrfNQSsh0dCthCn8=\n\next\n\n— host.example Jo9EEFAO24yo7z2KDgq+YQeYwH+FJ5WzdCOpPg7AzwzXMCkz6LkRzuMiu28Mp7I8qrp5OZXnVKpUWwEve2wWjp9IvAc=\n",
+   "host_vkey": "host.example+268f4410+AU6KHpbglezmBkfL8UxX5HTljF/sUrnFYEYCMO2XUt6D",
+   "witness_vkeys": [],
+   "valid": false,
+   "error": "malformed checkpoint: an empty line"
+  },
+  {
+   "name": "no signature block",
+   "note": "host.example/s/oas1examplexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/0\n5\nF9Y5t11CXzNFYPQXGb7YdPfN4SJTrfNQSsh0dCthCn8=\n",
+   "host_vkey": "host.example+268f4410+AU6KHpbglezmBkfL8UxX5HTljF/sUrnFYEYCMO2XUt6D",
+   "witness_vkeys": [],
+   "valid": false,
+   "error": "malformed note"
+  },
+  {
+   "name": "no blank line before the signatures",
+   "note": "host.example/s/oas1examplexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/0\n5\nF9Y5t11CXzNFYPQXGb7YdPfN4SJTrfNQSsh0dCthCn8=\n— host.example Jo9EEO25QdEzV8iruDvZ0v8ws1HXKzvdkbR9l4eO91kCPreMe4vsIEv38MUAmrYBZ6viUQaMInWvcTyhPbKfGYlu7Aw=\n",
+   "host_vkey": "host.example+268f4410+AU6KHpbglezmBkfL8UxX5HTljF/sUrnFYEYCMO2XUt6D",
+   "witness_vkeys": [],
+   "valid": false,
+   "error": "malformed note"
+  },
+  {
+   "name": "a signature line without the em dash",
+   "note": "host.example/s/oas1examplexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/0\n5\nF9Y5t11CXzNFYPQXGb7YdPfN4SJTrfNQSsh0dCthCn8=\n\n- host.example AAAAAAAA\n",
+   "host_vkey": "host.example+268f4410+AU6KHpbglezmBkfL8UxX5HTljF/sUrnFYEYCMO2XUt6D",
+   "witness_vkeys": [],
+   "valid": false,
+   "error": "malformed note"
+  },
+  {
+   "name": "a control character",
+   "note": "host.example/s/oas1examplexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/0\u0001\n5\nF9Y5t11CXzNFYPQXGb7YdPfN4SJTrfNQSsh0dCthCn8=\n\n— host.example Jo9EEL4+GhuVnWUGOFSYa1LGToZqOmBiCkyqFAKbj5wWTqOStHWhwbizQiw1aCelVQ7ZMyvP7ZVoDGL951jGyIC5Cww=\n",
+   "host_vkey": "host.example+268f4410+AU6KHpbglezmBkfL8UxX5HTljF/sUrnFYEYCMO2XUt6D",
+   "witness_vkeys": [],
+   "valid": false,
+   "error": "malformed note"
+  },
+  {
+   "name": "invalid UTF-8",
+   "note": "host.example/s/oas1examplexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/0�\n5\nF9Y5t11CXzNFYPQXGb7YdPfN4SJTrfNQSsh0dCthCn8=\n\n— host.example Jo9EEJQExZ2VVHG5elQtv3qhChGTVWH/dDtnWxBtEs9YFQrJqBZp8QC8a3LGWODuUO0DFPHWmeZCx/sq1JBoCw+/IQM=\n",
+   "host_vkey": "host.example+268f4410+AU6KHpbglezmBkfL8UxX5HTljF/sUrnFYEYCMO2XUt6D",
+   "witness_vkeys": [],
+   "valid": false,
+   "error": "malformed note"
+  },
+  {
+   "name": "a signer name with a plus",
+   "note": "host.example/s/oas1examplexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/0\n5\nF9Y5t11CXzNFYPQXGb7YdPfN4SJTrfNQSsh0dCthCn8=\n\n— host.example Jo9EEO25QdEzV8iruDvZ0v8ws1HXKzvdkbR9l4eO91kCPreMe4vsIEv38MUAmrYBZ6viUQaMInWvcTyhPbKfGYlu7Aw=\n— a+b AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n",
+   "host_vkey": "host.example+268f4410+AU6KHpbglezmBkfL8UxX5HTljF/sUrnFYEYCMO2XUt6D",
+   "witness_vkeys": [],
+   "valid": false,
+   "error": "malformed note"
+  },
+  {
+   "name": "a signature of four bytes",
+   "note": "host.example/s/oas1examplexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/0\n5\nF9Y5t11CXzNFYPQXGb7YdPfN4SJTrfNQSsh0dCthCn8=\n\n— host.example Jo9EEO25QdEzV8iruDvZ0v8ws1HXKzvdkbR9l4eO91kCPreMe4vsIEv38MUAmrYBZ6viUQaMInWvcTyhPbKfGYlu7Aw=\n— x AAAAAA==\n",
+   "host_vkey": "host.example+268f4410+AU6KHpbglezmBkfL8UxX5HTljF/sUrnFYEYCMO2XUt6D",
+   "witness_vkeys": [],
+   "valid": false,
+   "error": "malformed note"
+  },
+  {
+   "name": "signature block not ending in a newline",
+   "note": "host.example/s/oas1examplexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/0\n5\nF9Y5t11CXzNFYPQXGb7YdPfN4SJTrfNQSsh0dCthCn8=\n\n— host.example Jo9EEO25QdEzV8iruDvZ0v8ws1HXKzvdkbR9l4eO91kCPreMe4vsIEv38MUAmrYBZ6viUQaMInWvcTyhPbKfGYlu7Aw=",
+   "host_vkey": "host.example+268f4410+AU6KHpbglezmBkfL8UxX5HTljF/sUrnFYEYCMO2XUt6D",
+   "witness_vkeys": [],
+   "valid": false,
+   "error": "malformed note"
+  }
+ ]
+}

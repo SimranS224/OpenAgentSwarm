@@ -1,0 +1,113 @@
+{
+ "description": "Ed25519 (RFC 8032) signatures from seeds, and signatures that must not verify.",
+ "format": "oas-conformance/v1",
+ "kind": "ed25519",
+ "vectors": [
+  {
+   "name": "rfc8032 test 1",
+   "seed": "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60",
+   "public_key": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+   "message": "",
+   "signature": "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b",
+   "valid": true
+  },
+  {
+   "name": "rfc8032 test 2",
+   "seed": "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb",
+   "public_key": "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+   "message": "72",
+   "signature": "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00",
+   "valid": true
+  },
+  {
+   "name": "rfc8032 test 3",
+   "seed": "c5aa8df43f9f837bedb7442f31dcb7b166d38535076f094b85ce3a2e0b4458f7",
+   "public_key": "fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025",
+   "message": "af82",
+   "signature": "6291d657deec24024827e69c3abe01a30ce548a284743a445e3680d7db5ac3ac18ff9b538d16f290ae67f760984dc6594a7c15e9716ed28dc027beceea1ec40a",
+   "valid": true
+  },
+  {
+   "name": "generated 0",
+   "seed": "6dd023f290497f561b14f7eb7b3346993ed5e9e4209252822e5e7a2f8c4e2323",
+   "public_key": "9a993e1e6bc7a65d1e1c9766b7d2a07afde5527da30202c7a5e162e29eb437cb",
+   "message": "",
+   "signature": "fb81bac449e96165c9f1ddf933d635144539fd0d2450609cdd15c62fb7a8916cf54bd7d7125f5a0e3a188111bcf6ee04f4f50df45e44a9a195f8cca8171f890e",
+   "valid": true
+  },
+  {
+   "name": "generated 1",
+   "seed": "d3567e65bab64fa70316145c89dbd721c38cd4701ac3706b59222f12429a83ed",
+   "public_key": "b8acd7c14b0680d63c0ed3cc14747918f688ab8fd85bc11a62dc952c38177e11",
+   "message": "b526aef1a341",
+   "signature": "20bbfebc549b302a72de3f4404ce8f60777c540484167bfa12b5cb366d5020cd0360d29b50571f46d8d723f2cc348935c507c0895ca26c16fc576f2b37c58b04",
+   "valid": true
+  },
+  {
+   "name": "generated 2",
+   "seed": "269cb670d124f1bdd5ad095b944899dccce5a018a962036fae3631d9bfa67a38",
+   "public_key": "9abf98e897dcaf2de1d781717d35298da4055fed8e69f251940cad524e1d0bb9",
+   "message": "84768ddee659efeafdeb972b",
+   "signature": "eb9aac7724729fbafb343311581c05ad89e5f44efa28e9efa3e643b6a564a7ba3a59929bd8dbdb07226a05c33dc903ca5126f6392396e9b5f4393ef82bdfcb0e",
+   "valid": true
+  },
+  {
+   "name": "generated 3",
+   "seed": "3951344bc5e8ed6c60cf5542adb2ae8fb34701c60c1a3d09c731b134e5020849",
+   "public_key": "1304bfc3c9385982ab291b6e1aa654d7287dc99e72a66dc77f0006737f2ab0bd",
+   "message": "fb29a8d5309d7c35b180dbd78c63a455a5d1",
+   "signature": "4aca39cfd053c065ea46a697f093c1b920ef7d94d6a7003389986a0dbab806e4e1fbc90f654619de7d5fbfa313f37feacae2cc1029849db96b0527c29e9b480b",
+   "valid": true
+  },
+  {
+   "name": "generated 4",
+   "seed": "fdd41352276372d1dca750bcbfa921962ed3bf3e645b7446453134c33530fd25",
+   "public_key": "94198e50de5e3acede3e6b073ea2505b3f443490e4f6d34f900013635ffaaafa",
+   "message": "1c5ba87422760b1457f1413aa1d3ae2f27da7a8836d002af",
+   "signature": "d8e6065f6d1c5b466b63ace853ccd47102b4975bc988cacabc7886fe0e818c5280a36dcf7faee475e61cfb2cf125de9bdff2f36c92c819e3622c66f42dab9008",
+   "valid": true
+  },
+  {
+   "name": "flipped bit in R",
+   "public_key": "9abf98e897dcaf2de1d781717d35298da4055fed8e69f251940cad524e1d0bb9",
+   "message": "84768ddee659efeafdeb972b",
+   "signature": "ea9aac7724729fbafb343311581c05ad89e5f44efa28e9efa3e643b6a564a7ba3a59929bd8dbdb07226a05c33dc903ca5126f6392396e9b5f4393ef82bdfcb0e",
+   "valid": false
+  },
+  {
+   "name": "flipped bit in S",
+   "public_key": "9abf98e897dcaf2de1d781717d35298da4055fed8e69f251940cad524e1d0bb9",
+   "message": "84768ddee659efeafdeb972b",
+   "signature": "eb9aac7724729fbafb343311581c05ad89e5f44efa28e9efa3e643b6a564a7ba3a59929bd8dbdb07236a05c33dc903ca5126f6392396e9b5f4393ef82bdfcb0e",
+   "valid": false
+  },
+  {
+   "name": "changed message",
+   "public_key": "9abf98e897dcaf2de1d781717d35298da4055fed8e69f251940cad524e1d0bb9",
+   "message": "85768ddee659efeafdeb972b",
+   "signature": "eb9aac7724729fbafb343311581c05ad89e5f44efa28e9efa3e643b6a564a7ba3a59929bd8dbdb07226a05c33dc903ca5126f6392396e9b5f4393ef82bdfcb0e",
+   "valid": false
+  },
+  {
+   "name": "another key",
+   "public_key": "5172cbd89f45532b543c0bb0c1582afd35009f69947004e8d356d0fbbfd360f5",
+   "message": "84768ddee659efeafdeb972b",
+   "signature": "eb9aac7724729fbafb343311581c05ad89e5f44efa28e9efa3e643b6a564a7ba3a59929bd8dbdb07226a05c33dc903ca5126f6392396e9b5f4393ef82bdfcb0e",
+   "valid": false
+  },
+  {
+   "name": "S plus the group order (not reduced)",
+   "public_key": "9abf98e897dcaf2de1d781717d35298da4055fed8e69f251940cad524e1d0bb9",
+   "message": "84768ddee659efeafdeb972b",
+   "signature": "eb9aac7724729fbafb343311581c05ad89e5f44efa28e9efa3e643b6a564a7ba272d88f8f23eee5ff806fd651cc3e2de5126f6392396e9b5f4393ef82bdfcb1e",
+   "valid": false
+  },
+  {
+   "name": "short signature",
+   "public_key": "9abf98e897dcaf2de1d781717d35298da4055fed8e69f251940cad524e1d0bb9",
+   "message": "84768ddee659efeafdeb972b",
+   "signature": "eb9aac7724729fbafb343311581c05ad89e5f44efa28e9efa3e643b6a564a7ba3a59929bd8dbdb07226a05c33dc903ca5126f6392396e9b5f4393ef82bdfcb",
+   "valid": false
+  }
+ ]
+}

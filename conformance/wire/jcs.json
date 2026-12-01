@@ -1,0 +1,167 @@
+{
+ "description": "JSON texts and their RFC 8785 canonical form, or an error for a text JCS refuses.",
+ "format": "oas-conformance/v1",
+ "kind": "jcs",
+ "vectors": [
+  {
+   "name": "rfc8785 3.2.2 example",
+   "input": "{\"numbers\": [333333333.33333329, 1E30, 4.50, 2e-3, 0.000000000000000000000000001], \"string\": \"\\u20ac$\\u000F\\u000aA'\\u0042\\u0022\\u005c\\\\\\\"\\/\", \"literals\": [null, true, false]}",
+   "output": "{\"literals\":[null,true,false],\"numbers\":[333333333.3333333,1e+30,4.5,0.002,1e-27],\"string\":\"€$\\u000f\\nA'B\\\"\\\\\\\\\\\"/\"}"
+  },
+  {
+   "name": "rfc8785 3.2.3 sorting",
+   "input": "{\"\\u20ac\": \"Euro Sign\", \"\\r\": \"Carriage Return\", \"\\ufb33\": \"Hebrew Letter Dalet With Dagesh\", \"1\": \"One\", \"\\ud83d\\ude00\": \"Emoji: Grinning Face\", \"\\u0080\": \"Control\", \"\\u00f6\": \"Latin Small Letter O With Diaeresis\"}",
+   "output": "{\"\\r\":\"Carriage Return\",\"1\":\"One\",\"\":\"Control\",\"ö\":\"Latin Small Letter O With Diaeresis\",\"€\":\"Euro Sign\",\"😀\":\"Emoji: Grinning Face\",\"דּ\":\"Hebrew Letter Dalet With Dagesh\"}"
+  },
+  {
+   "name": "empty object",
+   "input": "{}",
+   "output": "{}"
+  },
+  {
+   "name": "empty array",
+   "input": "[ ]",
+   "output": "[]"
+  },
+  {
+   "name": "whitespace",
+   "input": " \t\r\n{ \"b\" : [ 1 , 2 ] ,\n\"a\" : { } }\n ",
+   "output": "{\"a\":{},\"b\":[1,2]}"
+  },
+  {
+   "name": "nested",
+   "input": "{\"z\":{\"b\":[{\"d\":1,\"c\":2}],\"a\":null},\"a\":[[],[{}]]}",
+   "output": "{\"a\":[[],[{}]],\"z\":{\"a\":null,\"b\":[{\"c\":2,\"d\":1}]}}"
+  },
+  {
+   "name": "keys by UTF-16 code units, not code points",
+   "input": "{\"\\ud83d\\ude00\":1,\"\\uffff\":2,\"\\ue000\":3,\"\\u00e9\":4,\"z\":5}",
+   "output": "{\"z\":5,\"é\":4,\"😀\":1,\"\":3,\"￿\":2}"
+  },
+  {
+   "name": "string escapes",
+   "input": "[\"\\b\\f\\n\\r\\t\", \"\\u0000\\u0001\\u001f\", \"\\u007f\", \"\\/\", \"\\\"\\\\\", \"\\u0041\\u00e9\"]",
+   "output": "[\"\\b\\f\\n\\r\\t\",\"\\u0000\\u0001\\u001f\",\"\",\"/\",\"\\\"\\\\\",\"Aé\"]"
+  },
+  {
+   "name": "non-ASCII stays literal",
+   "input": "[\"é✓𝄞\", \"\\u00e9\\u2713\\ud834\\udd1e\", \"\\u2028\\u2029\", \"<>&\", \"\\u003c\\u003e\\u0026\"]",
+   "output": "[\"é✓𝄞\",\"é✓𝄞\",\"\u2028\u2029\",\"<>&\",\"<>&\"]"
+  },
+  {
+   "name": "integers",
+   "input": "[0, -0, 1, -1, 9007199254740991, 9007199254740992, 9007199254740993, 1000000, 100]",
+   "output": "[0,0,1,-1,9007199254740991,9007199254740992,9007199254740992,1000000,100]"
+  },
+  {
+   "name": "decimals and exponents",
+   "input": "[1.0, 1.5e1, 0.1, 1e21, 1e20, 1e-6, 1e-7, 123e-2, -1.5e300, 5E-324, 2.5e+5]",
+   "output": "[1,15,0.1,1e+21,100000000000000000000,0.000001,1e-7,1.23,-1.5e+300,5e-324,250000]"
+  },
+  {
+   "name": "big integer rounds as a double",
+   "input": "[123456789012345678901234567890]",
+   "output": "[1.2345678901234568e+29]"
+  },
+  {
+   "name": "literals",
+   "input": "[true,false,null]",
+   "output": "[true,false,null]"
+  },
+  {
+   "name": "top-level string",
+   "input": "\"x\"",
+   "output": "\"x\""
+  },
+  {
+   "name": "top-level number",
+   "input": "1.50",
+   "output": "1.5"
+  },
+  {
+   "name": "a message",
+   "input": "{\"role\":\"ROLE_USER\",\"messageId\":\"00\",\"parts\":[{\"text\":\"hi \\u003cb\\u003e\"}],\"extensions\":[\"https://github.com/earakely-scale/OpenAgentSwarm/ext/swarm/v1\"],\"metadata\":{}}",
+   "output": "{\"extensions\":[\"https://github.com/earakely-scale/OpenAgentSwarm/ext/swarm/v1\"],\"messageId\":\"00\",\"metadata\":{},\"parts\":[{\"text\":\"hi <b>\"}],\"role\":\"ROLE_USER\"}"
+  },
+  {
+   "name": "duplicate key",
+   "input": "{\"a\":1,\"a\":2}",
+   "error": "Duplicate key: \"a\""
+  },
+  {
+   "name": "duplicate key after unescaping",
+   "input": "{\"a\":1,\"\\u0061\":2}",
+   "error": "Duplicate key: \"a\""
+  },
+  {
+   "name": "lone high surrogate",
+   "input": "[\"\\ud800\"]",
+   "error": "Missing surrogate"
+  },
+  {
+   "name": "lone low surrogate",
+   "input": "[\"\\udc00\"]",
+   "error": "Invalid high surrogate: \\udc00"
+  },
+  {
+   "name": "high surrogate then not a low one",
+   "input": "[\"\\ud800\\u0041\"]",
+   "error": "Invalid low surrogate: \\u0041"
+  },
+  {
+   "name": "trailing comma",
+   "input": "[1,2,]",
+   "error": "Missing argument"
+  },
+  {
+   "name": "leading zero",
+   "input": "[01]",
+   "error": "Invalid literal or number: \"01\""
+  },
+  {
+   "name": "NaN",
+   "input": "[NaN]",
+   "error": "Invalid literal or number: \"NaN\""
+  },
+  {
+   "name": "number out of range",
+   "input": "[1e400]",
+   "error": "Number out of range: \"1e400\""
+  },
+  {
+   "name": "single quotes",
+   "input": "{'a':1}",
+   "error": "Expected '\"' but got '\\''"
+  },
+  {
+   "name": "unterminated",
+   "input": "{\"a\":1",
+   "error": "Unexpected EOF reached"
+  },
+  {
+   "name": "trailing data",
+   "input": "{\"a\":1}x",
+   "error": "Improperly terminated JSON object"
+  },
+  {
+   "name": "bad escape",
+   "input": "[\"\\x\"]",
+   "error": "Unexpected escape: \"\\\\x\""
+  },
+  {
+   "name": "invalid UTF-8 in a string",
+   "input_hex": "5b2261ff62225d",
+   "error": "Invalid UTF-8 sequence at byte 0xff"
+  },
+  {
+   "name": "overlong UTF-8",
+   "input_hex": "5b22c0af225d",
+   "error": "Invalid UTF-8 sequence at byte 0xc0"
+  },
+  {
+   "name": "UTF-8 surrogate",
+   "input_hex": "5b22eda080225d",
+   "error": "Invalid UTF-8 sequence at byte 0xed"
+  }
+ ]
+}
