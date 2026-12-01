@@ -38,10 +38,9 @@ export function DayCalendar({ base, days, today }: { base: string; days: CalDay[
 
   const months = useMemo(() => {
     if (!first || !last) return [];
+    const index = (k: string) => Number(k.slice(0, 4)) * 12 + Number(k.slice(5, 7)) - 1;
     const out: { y: number; m: number }[] = [];
-    const a = new Date(t0(first));
-    const b = new Date(t0(last));
-    for (let y = b.getUTCFullYear(), m = b.getUTCMonth(); y > a.getUTCFullYear() || (y === a.getUTCFullYear() && m >= a.getUTCMonth()); m === 0 ? ((m = 11), y--) : m--) out.push({ y, m });
+    for (let i = index(last); i >= index(first); i--) out.push({ y: Math.floor(i / 12), m: i % 12 });
     return out;
   }, [first, last]);
 

@@ -351,7 +351,7 @@ function newsOf(f: DayFacts, ctx: Ctx): Headline[] {
   return out
     .sort((a, b) => b.score - a.score)
     .filter((h) => {
-      // One line of a kind; a joins line says what a newcomer's own does.
+      // One line of a kind, a newcomer's first accept being a member's first.
       const k = h.kind === "newcomer" ? "first" : h.kind;
       if (seen.has(k)) return false;
       seen.add(k);
