@@ -1204,9 +1204,11 @@ join, and after a key rotation under its new key once one covers a tick after th
 member, can't relay its join.
 
 **Older rules.** A swarm that began on rules 1 to 3 can't prove membership, so the relay takes any signed message for
-it, within the limits below. One that moved onto rules 4 by vote is treated as rules 4 from the first proof that
-verifies for it. A relay run with `--require-proofs` takes only posts with a proof, and refuses a swarm that began on
-older rules (403, saying so) until one verifies.
+it, within the limits below, and so it does for one that moved onto rules 4 by vote: a proof can't tell that move from a
+log the swarm's host made up, which it signs alone where the genesis names no witness and has witnessed under a fresh
+origin where it names some, and a relay that switched such a swarm to proofs would refuse every member who has none.
+A relay run with `--require-proofs` takes only posts with a proof, and refuses a swarm that began on older rules (403,
+saying so) until one verifies.
 
 **What it can't follow yet.** The relay checks checkpoints against the genesis's host key, so after an exit or a move
 to another host it refuses the swarm's proofs (401). It follows a change of witnesses only while the new checkpoints

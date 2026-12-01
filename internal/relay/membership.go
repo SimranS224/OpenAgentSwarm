@@ -85,8 +85,9 @@ func (a *Anchor) before(b Anchor) bool {
 }
 
 // trust is what the relay holds about a swarm: from its genesis, the rules, host key and witnesses; whether a map root
-// has verified (proofs are needed from then on, whatever the genesis's rules); the newest tick it verified, with the
-// witness rule that tick's policy names; and each member key it verified, with the round of the tick that showed it.
+// has verified (a relay requiring proofs takes a swarm on older rules from then on); the newest tick it verified,
+// with the witness rule that tick's policy names; and each member key it verified, with the round of the tick that
+// showed it.
 type trust struct {
 	Genesis   json.RawMessage `json:"genesis"`
 	Mapped    bool            `json:"mapped,omitempty"`
@@ -194,9 +195,9 @@ func genesisRule(canonical []byte) ([]string, int) {
 	return g.Policy.rule()
 }
 
-// needsProof says whether the swarm's posts need a membership proof: it began on rules 4, or a proof against a map
-// root has verified for it, or the relay requires proofs of every swarm.
-func (r *Relay) needsProof(t *trust) bool { return r.RequireProofs || t.rules >= 4 || t.Mapped }
+// needsProof says whether the swarm's posts need a membership proof: it began on rules 4, or the relay requires proofs
+// of every swarm.
+func (r *Relay) needsProof(t *trust) bool { return r.RequireProofs || t.rules >= 4 }
 
 // check decides whether a post signed by meta's author and key is admitted to a swarm the relay holds t for, from
 // its cache or the proof, and returns what admitting it teaches the relay. t is a copy the caller won't change; cached
@@ -205,14 +206,9 @@ func (r *Relay) check(t trust, cached *seenKey, swarm string, meta proto.Meta, p
 	lag := uint64(orDefault(r.MaxProofLag, DefaultMaxProofLag))
 	fresh := func(round uint64) bool { return t.Newest == nil || round+lag >= t.Newest.Round }
 	if !r.needsProof(&t) {
-		if p == nil {
-			return nil, nil
-		}
-		// A swarm that moved onto rules 4 by vote: a proof that verifies switches it to proofs for good, and one that
-		// doesn't is ignored, as the swarm takes posts without one.
-		if v, err := r.verifyProof(t, swarm, meta, p); err == nil {
-			return v, nil
-		}
+		// Posts without proofs, even once the swarm moved onto rules 4 by vote: a proof can't tell that from a log its
+		// host made up, alone where the genesis names no witness or under a fresh origin its witnesses cosign, and
+		// switched to proofs the relay would refuse members who have none to give.
 		return nil, nil
 	}
 	if t.rules < 4 && !t.Mapped && p == nil {
