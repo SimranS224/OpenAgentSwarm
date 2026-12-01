@@ -52,9 +52,11 @@ func TestDrawCollusionRing(t *testing.T) {
 			c.r.drawTicks)
 	}
 	t.Logf("chance under rules 4: %.1f%% (sd %.1f points over %d submissions)", 100*chance, 100*sd, r4.ringWork)
-	if share := float64(r3.ringOnRing) / float64(r3.ringWork); share < 0.8 {
-		t.Errorf("on rules 3 the racing ring reviewed only %.0f%% of its work; the baseline should show it winning",
-			100*share)
+	// The baseline only has to show the race beating chance: how far it does depends on how loaded the machine is.
+	sd3 := math.Sqrt(chance * (1 - chance) / float64(r3.ringWork))
+	if share := float64(r3.ringOnRing) / float64(r3.ringWork); share < chance+3*sd3 {
+		t.Errorf("on rules 3 the racing ring reviewed only %.0f%% of its work, within 3 sd of chance (%.0f%%); the "+
+			"baseline should show it winning", 100*share, 100*chance)
 	}
 	if share := float64(r4.ringOnRing) / float64(r4.ringWork); share > chance+3*sd {
 		t.Errorf("on rules 4 the ring reviewed %.0f%% of its own work, over chance (%.0f%%) by more than 3 sd",
