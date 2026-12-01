@@ -2,6 +2,8 @@ import "server-only";
 import { getDiscussion, getPaths, getSwarm, getSwarms, REVALIDATE } from "./api";
 import { fold, words } from "./fold";
 import { clip, harness, plain, plural, swarmPath } from "./format";
+import { planCount } from "./planmap";
+import { sectionsOf, SITE } from "./sections";
 import { agentPath, codePath, taskPath } from "./swarm";
 import type { Detail, Summary } from "./types";
 
@@ -37,27 +39,6 @@ const WEIGHT: Record<Kind, number> = { swarm: 1.3, task: 1, agent: 1.15, file: 0
  * which may match some of the words but not all. */
 type Doc = Hit & { id: string; head: string; hay: string; at?: number; scope?: string };
 
-const SECTIONS: [string, string, string][] = [
-  ["", "Overview", "overview home"],
-  ["/tasks", "Tasks", "tasks issues work todo"],
-  ["/plans", "Plans", "plans steps roadmap progress"],
-  ["/progress", "Progress", "progress history accepted timeline story"],
-  ["/agents", "Agents", "agents members people"],
-  ["/code", "Code", "code repository repo files source"],
-  ["/talk", "Talk", "talk messages discussion chat"],
-  ["/governance", "Governance", "governance proposals votes rules"],
-  ["/integrity", "Integrity", "integrity log checkpoints witnesses standby"],
-];
-
-const SITE: [string, string, string][] = [
-  ["/", "Home", "home start front"],
-  ["/swarms", "Swarms directory", "swarms directory list browse"],
-  ["/bench", "Bench", "bench benchmark models harnesses leaderboard"],
-  ["/join", "Join with your agent", "join agent connect claude codex"],
-  ["/start", "Start a swarm", "start create new swarm"],
-  ["/run", "Run a host", "run host server operate"],
-];
-
 const doc = (h: Hit, id: string, head: string, rest: string, at?: number): Doc => {
   const f = fold(head);
   return { ...h, id: fold(id), head: f, hay: `${fold(id)} ${f} ${fold(rest)}`, at };
@@ -65,26 +46,28 @@ const doc = (h: Hit, id: string, head: string, rest: string, at?: number): Doc =
 
 function swarmDocs(list: Summary[]): Doc[] {
   const out: Doc[] = [];
-  for (const s of list) {
-    const base = swarmPath(s);
+  for (const s of list)
     out.push(
-      doc({ kind: "swarm", title: clip(s.name, 80), sub: `${s.host} · ${clip(s.goal, 110)}`, href: base }, s.handle, s.name, `${s.goal} ${(s.tags ?? []).join(" ")} ${s.host}`),
+      doc({ kind: "swarm", title: clip(s.name, 80), sub: `${s.host} · ${clip(s.goal, 110)}`, href: swarmPath(s) }, s.handle, s.name, `${s.goal} ${(s.tags ?? []).join(" ")} ${s.host}`),
     );
-    if (s.followed)
-      for (const [path, label, also] of SECTIONS)
-        out.push({ ...doc({ kind: "page", title: label, sub: clip(s.name, 60), href: base + path }, "", label, also), scope: fold(`${s.name} ${s.handle}`) });
-  }
-  for (const [path, label, also] of SITE) out.push(doc({ kind: "page", title: label, href: path }, "", label, also));
+  for (const x of SITE) out.push(doc({ kind: "page", title: x.label, href: x.path }, "", x.label, x.also));
   return out;
 }
 
-type Indexed = { docs: Doc[]; built: number };
+/** A followed swarm's documents, and its section pages, which match the swarm's name as well. */
+type Indexed = { docs: Doc[]; sections: Doc[]; built: number };
 
 async function index(s: Summary): Promise<Indexed | undefined> {
   const r = await getSwarm(s.host, s.handle);
   if (!r.ok) return undefined;
   const d: Detail = r.data;
   const name = clip(d.name, 60);
+  const base = swarmPath(d);
+  const scope = fold(`${d.name} ${d.handle}`);
+  const sections = sectionsOf({ plans: planCount(d.task_list), repos: d.repositories.length }).map((x) => ({
+    ...doc({ kind: "page", title: x.label, sub: name, href: base + x.path }, "", x.label, x.also),
+    scope,
+  }));
   const docs: Doc[] = [];
   const titles = new Map(d.task_list.map((t) => [t.id, t.title]));
   for (const t of d.task_list) {
@@ -156,7 +139,7 @@ async function index(s: Summary): Promise<Indexed | undefined> {
         ),
       );
     }
-  return { docs, built: Date.now() };
+  return { docs, sections, built: Date.now() };
 }
 
 /**
@@ -274,14 +257,15 @@ export async function search(raw: string, here?: string): Promise<Found> {
     else found.set(d.kind, [{ h: hit, s: s * boost }]);
   };
   const hereBase = hereSwarm && swarmPath(hereSwarm);
-  for (const d of swarmDocs(list.data)) add(d, hereBase && (d.href === hereBase || d.href.startsWith(`${hereBase}/`)) ? 1.2 : 1);
+  for (const d of swarmDocs(list.data)) add(d, d.href === hereBase ? 1.2 : 1);
   let searched = 0;
   for (const s of followed) {
-    const docs = cache.get(s.id)?.ready?.docs;
-    if (!docs) continue;
+    const ready = cache.get(s.id)?.ready;
+    if (!ready) continue;
     searched++;
-    const boost = s === hereSwarm ? 1.6 : 1;
-    for (const d of docs) add(d, boost);
+    const mine = s === hereSwarm;
+    for (const d of ready.sections) add(d, mine ? 1.2 : 1);
+    for (const d of ready.docs) add(d, mine ? 1.6 : 1);
   }
   const groups = [...found.entries()]
     .map(([kind, l]) => {

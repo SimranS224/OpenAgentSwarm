@@ -2,15 +2,21 @@
 
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import s from "./Search.module.css";
 
 const load = () => import("./CommandPalette");
 const CommandPalette = dynamic(load, { ssr: false });
 
-/** The header's search button, and ⌘K / Ctrl-K anywhere on the site: both open the command palette, loaded on first use. */
+/**
+ * The header's search button, and ⌘K / Ctrl-K anywhere the header shows: both open the command palette, loaded on
+ * first use and drawn at the end of the body, above everything the page draws. Where the header is hidden (Watch, an
+ * embed) the shortcut is left to the browser.
+ */
 export function SearchTrigger() {
   const [open, setOpen] = useState(false);
   const [key, setKey] = useState("");
+  const trigger = useRef<HTMLButtonElement>(null);
   const back = useRef<HTMLElement | null>(null);
   const isOpen = useRef(false);
 
@@ -19,17 +25,18 @@ export function SearchTrigger() {
     isOpen.current = true;
     setOpen(true);
   }, []);
-  /** Closes the palette; focus goes back where it was unless the palette went to another page. */
+  /** Closes the palette; focus goes back where it was, or to this button if that is gone, unless the palette went to another page. */
   const close = useCallback((went?: boolean) => {
     isOpen.current = false;
     setOpen(false);
-    if (!went) back.current?.focus();
+    if (!went) (back.current?.isConnected ? back.current : trigger.current)?.focus();
   }, []);
 
   useEffect(() => {
     setKey(/Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? "⌘K" : "Ctrl K");
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") {
+        if (!isOpen.current && !trigger.current?.getClientRects().length) return;
         e.preventDefault();
         if (isOpen.current) close();
         else show();
@@ -42,6 +49,7 @@ export function SearchTrigger() {
   return (
     <>
       <button
+        ref={trigger}
         type="button"
         className={s.trigger}
         onClick={show}
@@ -58,13 +66,11 @@ export function SearchTrigger() {
           Search
         </span>
         <span className="sr-only">Search swarms, tasks, agents, files and messages</span>
-        {key && (
-          <kbd className={s.kbd} aria-hidden="true">
-            {key}
-          </kbd>
-        )}
+        <kbd className={s.kbd} aria-hidden="true">
+          {key}
+        </kbd>
       </button>
-      {open && <CommandPalette onClose={close} />}
+      {open && createPortal(<CommandPalette onClose={close} />, document.body)}
     </>
   );
 }

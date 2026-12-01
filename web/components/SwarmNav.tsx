@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import { useShowTabs } from "./search/shownTabs";
 
 export type Tab = { href: string; label: string; count?: number };
 
@@ -12,6 +13,7 @@ export function SwarmNav({ base, tabs }: { base: string; tabs: Tab[] }) {
   const here = (href: string) => (href === base ? path === base : path === href || path.startsWith(href + "/"));
   const ref = useRef<HTMLElement>(null);
   const [edges, setEdges] = useState("");
+  useShowTabs(base, tabs.map((t) => t.href));
 
   useEffect(() => {
     const nav = ref.current;
