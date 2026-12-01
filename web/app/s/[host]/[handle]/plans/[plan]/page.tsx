@@ -11,6 +11,7 @@ import { getTimeline } from "@/lib/api";
 import { clip, plural, swarmPath } from "@/lib/format";
 import { burnup, findPlan, planState } from "@/lib/planmap";
 import { loadSwarm, taskPath, taskStatus, type SwarmParams } from "@/lib/swarm";
+import type { Task } from "@/lib/types";
 
 export const revalidate = 30;
 
@@ -52,7 +53,19 @@ export default async function PlanPage({ params }: Props) {
   const holding = p.steps.filter((t) => (t.status === "claimed" && t.claimant) || (t.status === "submitted" && t.worker));
   const by = new Map<string, number>();
   for (const t of p.steps) if (t.status === "accepted" && t.worker) by.set(t.worker, (by.get(t.worker) ?? 0) + 1);
-  const tasks = [p.root, ...p.steps];
+  // The map reads only these, and links only between the plan's own tasks; the rest would ship with the page for nothing.
+  const mapped = new Set([p.root.id, ...p.shown.map((t) => t.id)]);
+  const tasks: Task[] = [p.root, ...p.shown].map((t) => ({
+    id: t.id,
+    title: t.title,
+    status: t.status,
+    claimant: t.claimant,
+    worker: t.worker,
+    created: t.created,
+    updated: t.updated,
+    needs: t.needs?.filter((x) => mapped.has(x)),
+    refs: t.refs?.filter((x) => mapped.has(x)),
+  }));
 
   return (
     <section className="panel tight">
@@ -80,7 +93,6 @@ export default async function PlanPage({ params }: Props) {
           <CountList counts={p.counts} />
           <p className={s.heroLine}>
             {p.counts.accepted} of {plural(n, "step")} accepted ({pctOf(p.counts)}%)
-            {p.cut > 0 ? `; ${plural(p.cut, "more step")} past the first ${n} aren't shown` : ""}
           </p>
         </div>
         <div style={{ minWidth: 0 }}>
@@ -94,6 +106,12 @@ export default async function PlanPage({ params }: Props) {
             Steps <span>each under the step it builds on most directly</span>
           </h3>
           <StepTree d={d} p={p} byId={byId} />
+          {p.cut > 0 && (
+            <p className={s.cut}>
+              The tree draws the plan&apos;s first {p.shown.length} steps, nearest the root first; the other {p.cut} still count
+              in the plan&apos;s numbers and lists.
+            </p>
+          )}
         </div>
         <aside className={s.side}>
           <section className={s.box}>
@@ -117,7 +135,7 @@ export default async function PlanPage({ params }: Props) {
                     </span>
                   </li>
                 ))}
-                {p.ready.length > 12 && <li className="faint">and {p.ready.length - 12} more in the tree</li>}
+                {p.ready.length > 12 && <li className="faint">and {p.ready.length - 12} more</li>}
               </ul>
             )}
           </section>
@@ -148,7 +166,7 @@ export default async function PlanPage({ params }: Props) {
                     </li>
                   );
                 })}
-                {p.waiting.length > 10 && <li className="faint">and {p.waiting.length - 10} more in the tree</li>}
+                {p.waiting.length > 10 && <li className="faint">and {p.waiting.length - 10} more</li>}
               </ul>
             </section>
           )}

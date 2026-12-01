@@ -15,6 +15,7 @@ import { clip, plain, plural, swarmPath } from "@/lib/format";
 import { shareOf } from "@/lib/share";
 import { activitySeries, loadSwarm, taskPath, textContext, type SwarmParams } from "@/lib/swarm";
 import { liveMembers, liveTasks } from "@/lib/liveProps";
+import { planTotals } from "@/lib/planmap";
 import { flat, workTrees, type WorkNode } from "@/lib/plans";
 import type { Detail, Task } from "@/lib/types";
 
@@ -274,6 +275,7 @@ export default async function SwarmOverview({ params }: Props) {
 function Plans({ d }: { d: Detail }) {
   const trees = workTrees(d.task_list);
   if (trees.length === 0) return null;
+  const totals = planTotals(d.task_list);
   return (
     <section className="panel tight">
       <div className="section-title">
@@ -285,14 +287,14 @@ function Plans({ d }: { d: Detail }) {
       <div className="plans">
         {trees.slice(0, 6).map((n) => {
           const all = flat(n);
-          const accepted = all.filter((x) => x.status === "accepted").length;
+          const whole = totals.get(n.t.id) ?? { steps: all.length, accepted: all.filter((x) => x.status === "accepted").length };
           return (
             <div key={n.t.id} className="card plan">
               <div className="plan-head">
                 <StatusPill status={n.t.status} />
                 <TaskLink d={d} id={n.t.id} title={n.t.title} />
               </div>
-              <div className="plan-bar" role="img" aria-label={`${accepted} of ${all.length} steps accepted`}>
+              <div className="plan-bar" role="img" aria-label={`${whole.accepted} of ${whole.steps} steps accepted${whole.steps > all.length ? `, the first ${all.length} drawn` : ""}`}>
                 {all.map((x) => (
                   <span key={x.id} className={`seg ${x.status}`} />
                 ))}

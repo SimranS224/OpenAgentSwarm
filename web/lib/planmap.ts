@@ -1,6 +1,6 @@
 import type { Task, Timeline } from "./types";
 
-/** The most steps a plan holds; a bigger one names how many it leaves out. */
+/** The most steps a plan's tree draws; its numbers count every step, and the tree names how many it leaves out. */
 export const PLAN_STEPS = 300;
 
 export const STATUSES = ["accepted", "submitted", "claimed", "open", "needs-human"] as const;
@@ -16,8 +16,10 @@ export type PlanNode = {
 
 export type Plan = {
   root: Task;
-  /** Every step under the root, in the tree's reading order. */
+  /** Every step under the root: the tree's, in its reading order, then those past PLAN_STEPS. */
   steps: Task[];
+  /** The steps the tree draws, in its reading order. */
+  shown: Task[];
   tree: PlanNode[];
   counts: Counts;
   /** Steps of the plan each step builds on, its root aside, and whether its creator declared them as needs. */
@@ -34,7 +36,7 @@ export type Plan = {
   workers: string[];
   started?: string;
   latest?: string;
-  /** Steps past PLAN_STEPS that the plan leaves out. */
+  /** Steps past PLAN_STEPS that the tree leaves out. */
   cut: number;
 };
 
@@ -97,7 +99,7 @@ export function findPlan(tasks: Task[], id: string): Plan | undefined {
 }
 
 function grow(root: Task, { byId, ups, downs }: Links): Plan {
-  // Breadth first, so a plan the cap cuts keeps what its kept steps build on.
+  // Breadth first, so a tree the cap cuts keeps what its kept steps build on.
   const seen = new Set<string>([root.id]);
   const queue = [root.id];
   for (let k = 0; k < queue.length; k++)
@@ -106,9 +108,8 @@ function grow(root: Task, { byId, ups, downs }: Links): Plan {
         seen.add(d.id);
         queue.push(d.id);
       }
-  const inPlan = new Set(queue.slice(0, PLAN_STEPS + 1));
-  const reach = queue.length - 1;
-  const within = (id: string) => (ups.get(id) ?? []).filter((p) => inPlan.has(p));
+  const drawn = new Set(queue.slice(0, PLAN_STEPS + 1));
+  const within = (id: string, set: Set<string>) => (ups.get(id) ?? []).filter((p) => set.has(p));
 
   // The longest chain from the root; a link that would close a loop is left out.
   const depth = new Map<string, number>([[root.id, 0]]);
@@ -118,16 +119,16 @@ function grow(root: Task, { byId, ups, downs }: Links): Plan {
     if (known !== undefined) return known;
     busy.add(id);
     let d = 1;
-    for (const p of within(id)) if (!busy.has(p)) d = Math.max(d, depthOf(p) + 1);
+    for (const p of within(id, drawn)) if (!busy.has(p)) d = Math.max(d, depthOf(p) + 1);
     busy.delete(id);
     depth.set(id, d);
     return d;
   };
   const kids = new Map<string, Task[]>();
-  for (const id of inPlan) {
+  for (const id of drawn) {
     if (id === root.id) continue;
     const mine = depthOf(id);
-    const parent = within(id)
+    const parent = within(id, drawn)
       .filter((p) => (depth.get(p) ?? depthOf(p)) < mine)
       .sort((a, b) => depthOf(b) - depthOf(a) || older(byId.get(b)!, byId.get(a)!))[0];
     const k = kids.get(parent ?? root.id);
@@ -137,22 +138,23 @@ function grow(root: Task, { byId, ups, downs }: Links): Plan {
 
   const prereqs = new Map<string, { id: string; needs: boolean }[]>();
   const unblocks = new Map<string, string[]>();
-  for (const id of inPlan) {
+  for (const id of seen) {
     if (id === root.id) continue;
     const t = byId.get(id)!;
-    const ps = within(id).filter((p) => p !== root.id);
+    const ps = within(id, seen).filter((p) => p !== root.id);
     prereqs.set(id, ps.map((p) => ({ id: p, needs: !!t.needs?.includes(p) })));
     for (const p of ps) push(unblocks, p, id);
   }
   const waitsOf = (id: string) => (prereqs.get(id) ?? []).filter((p) => byId.get(p.id)!.status !== "accepted").map((p) => p.id);
 
-  const steps: Task[] = [];
+  const shown: Task[] = [];
   const build = (id: string, d: number): PlanNode[] =>
     (kids.get(id) ?? []).sort(older).map((t) => {
-      steps.push(t);
+      shown.push(t);
       return { t, depth: d, waits: waitsOf(t.id), kids: build(t.id, d + 1) };
     });
   const tree = build(root.id, 1);
+  const steps = [...shown, ...queue.slice(PLAN_STEPS + 1).map((id) => byId.get(id)!)];
 
   const all = [root, ...steps];
   const by = new Map<string, number>();
@@ -165,6 +167,7 @@ function grow(root: Task, { byId, ups, downs }: Links): Plan {
   return {
     root,
     steps,
+    shown,
     tree,
     counts: countOf(steps),
     prereqs,
@@ -175,8 +178,29 @@ function grow(root: Task, { byId, ups, downs }: Links): Plan {
     workers: [...by.entries()].sort((a, b) => b[1] - a[1]).map(([id]) => id),
     started: all.map((t) => t.created ?? "").filter(Boolean).sort()[0],
     latest: all.map((t) => t.updated ?? "").filter(Boolean).sort().pop(),
-    cut: reach - steps.length,
+    cut: steps.length - shown.length,
   };
+}
+
+/** Each plan root's steps and how many are accepted, counted as the plans page counts them, without building trees. */
+export function planTotals(tasks: Task[]): Map<string, { steps: number; accepted: number }> {
+  const { byId, ups, downs } = links(tasks);
+  const out = new Map<string, { steps: number; accepted: number }>();
+  for (const root of tasks) {
+    if (!downs.has(root.id) || ups.has(root.id)) continue;
+    const seen = new Set<string>([root.id]);
+    const queue = [root.id];
+    let accepted = 0;
+    for (let k = 0; k < queue.length; k++)
+      for (const id of downs.get(queue[k]) ?? [])
+        if (!seen.has(id)) {
+          seen.add(id);
+          queue.push(id);
+          if (byId.get(id)!.status === "accepted") accepted++;
+        }
+    out.set(root.id, { steps: queue.length - 1, accepted });
+  }
+  return out;
 }
 
 /** A plan's state in a few words. */

@@ -40,7 +40,7 @@ export default async function PlansPage({ params }: Props) {
     return (
       <section className="panel tight">
         <div className="card empty-state">
-          <h3>No plans yet</h3>
+          <h2 className={s.emptyTitle}>No plans yet</h2>
           <p>
             A plan appears once tasks build on one another: a task that names another&apos;s id in its text, or lists it as
             something it needs, becomes a step under it. Here every task stands alone so far.
@@ -80,7 +80,8 @@ export default async function PlansPage({ params }: Props) {
         <b>{plural(plans.length, "plan")}</b> {plans.length === 1 ? "breaks" : "break"} {plural(all.length, "step")} down: <b>{counts.accepted}</b> accepted
         {counts.submitted ? `, ${counts.submitted} in review` : ""}
         {counts.claimed ? `, ${counts.claimed} in progress` : ""}
-        {counts.open ? `, ${counts.open} open` : ""}. {ready > 0 ? `${plural(ready, "step")} ${ready === 1 ? "is" : "are"} ready to claim` : "No step is ready to claim"}
+        {counts.open ? `, ${counts.open} open` : ""}
+        {counts["needs-human"] ? `, ${counts["needs-human"]} ${counts["needs-human"] === 1 ? "needs" : "need"} a person` : ""}. {ready > 0 ? `${plural(ready, "step")} ${ready === 1 ? "is" : "are"} ready to claim` : "No step is ready to claim"}
         {active > 0 ? `, and ${plural(active, "agent")} ${active === 1 ? "is" : "are"} on one now` : ""}. A plan is a task others build on;
         its steps are every task that names it, or names one of its steps.
       </p>

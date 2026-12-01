@@ -118,7 +118,7 @@ export function PlanCard({ d, p, tl, members, now }: { d: Where; p: Plan; tl?: T
           <span className="dot" />
           {st.label}
         </span>
-        <span>{plural(n, "step")}{p.cut > 0 ? ` (+${p.cut})` : ""}</span>
+        <span>{plural(n, "step")}</span>
         {p.ready.length > 0 && (
           <span>
             <b>{p.ready.length}</b> ready to claim
@@ -181,7 +181,7 @@ const under = (n: PlanNode): Task[] => n.kids.flatMap((k) => [k.t, ...under(k)])
  * its top steps and folds what hangs under each, so it reads as an outline first.
  */
 export function StepTree({ d, p, byId }: { d: Where; p: Plan; byId: Map<string, Task> }) {
-  const fold = p.steps.length > FOLD;
+  const fold = p.shown.length > FOLD;
   const row = (n: PlanNode) => {
     const t = n.t;
     const st = taskStatus(t.status);
