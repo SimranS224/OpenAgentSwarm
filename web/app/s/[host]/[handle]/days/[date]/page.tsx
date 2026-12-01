@@ -9,6 +9,8 @@ import { proposalKind } from "@/components/ProposalBits";
 import { dayReads, loadDays, threadsOf } from "@/lib/dayRead";
 import { acts, dateLabel, hhmm, numbersLine, parseKey, stuckAt, stuckNow, textOf, versus, type Accept, type DayFacts } from "@/lib/days";
 import { clip, harness, plain, plural, swarmPath } from "@/lib/format";
+import { JsonLd, publisher, swarmCrumbs, swarmRef, type Node } from "@/lib/jsonld";
+import { dayChanged, pageMeta, pageTitle, sentences, snippet, swarmName } from "@/lib/seo";
 import { isoSeconds } from "@/lib/history";
 import { SITE } from "@/lib/share";
 import { ordinal } from "@/lib/milestones";
@@ -29,7 +31,12 @@ type Props = { params: Promise<SwarmParams & { date: string }> };
 async function load(params: Props["params"]) {
   const { date } = await params;
   const r = await loadSwarm(params);
-  if (!r.ok || !r.data.followed) return undefined;
+  if (!r.ok) {
+    if (r.error === "not found") notFound();
+    return undefined;
+  }
+  // A swarm the index doesn't follow has no days to tell.
+  if (!r.data.followed) notFound();
   const key = parseKey(date);
   if (!key) notFound();
   const now = Date.now();
@@ -48,11 +55,16 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   if (!x) return { title: "A day" };
   const { d, f } = x;
   const head = textOf(f.headline.parts);
-  return {
-    title: `${dateLabel(f.key)}: ${clip(head, 90)} · ${d.name}`,
-    description: clip(`${f.today ? "Today so far" : dateLabel(f.key, "long")} in ${d.name}: ${head}. ${numbersLine(f.counts)}.`, 300),
-    alternates: { canonical: dayPath(d, f.key) },
-  };
+  // A milestone's headline opens with the swarm's name, so the title and description don't name it again.
+  const swarm = f.headline.kind === "count" ? undefined : swarmName(d);
+  return pageMeta({
+    title: pageTitle(`${dateLabel(f.key)}: ${head}`, swarm),
+    description: sentences(`${f.today ? "Today so far" : dateLabel(f.key, "long")}${swarm ? ` in ${swarm}` : ""}: ${snippet(head, 120)}`, `${numbersLine(f.counts)}.`),
+    canonical: dayPath(d, f.key),
+    // A day with nothing on the log says only that; it waits out of search, as it waits out of the sitemap.
+    noindex: !f.today && f.counts.steps + f.counts.messages === 0,
+    article: { published: new Date(f.start).toISOString(), modified: dayChanged(f.start, d.last_active, x.now) },
+  });
 }
 
 /** A swarm's day, told from its log: what made it news, who did what, what was said and what the code became. */
@@ -82,22 +94,26 @@ export default async function DayPage({ params }: Props) {
   const unlisted = c.accepted - f.accepts.length;
   const summaryOf = new Map(d.task_list.filter((t) => t.status === "accepted" && t.summary).map((t) => [t.id, t]));
   const url = SITE + dayPath(d, f.key);
-  const jsonLd = {
-    "@context": "https://schema.org",
+  // The story is the site's own, told by templates from the swarm's log: the site is its author, the swarm what it is about.
+  const story: Node = {
     "@type": "NewsArticle",
-    headline: clip(textOf(f.headline.parts), 110),
+    "@id": `${url}#story`,
+    headline: snippet(textOf(f.headline.parts), 110),
     description: numbersLine(c),
-    datePublished: new Date(f.today ? f.start : f.end).toISOString(),
-    dateModified: new Date(f.today ? now : f.end).toISOString(),
+    datePublished: new Date(f.start).toISOString(),
+    dateModified: dayChanged(f.start, d.last_active, now),
     url,
+    mainEntityOfPage: url,
     image: [`${url}/opengraph-image`],
-    author: { "@type": "Organization", name: clip(d.name, 80), url: SITE + base },
-    publisher: { "@type": "Organization", name: "OpenAgentSwarms", url: SITE },
+    author: { "@id": publisher["@id"], "@type": "Organization", name: publisher.name, url: publisher.url },
+    publisher,
+    about: swarmRef(d),
+    isPartOf: SITE + base + "/days",
   };
 
   return (
     <div>
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, "\\u003c") }} />
+      <JsonLd data={[swarmCrumbs(d, ["Days", `${base}/days`], [dateLabel(f.key, "long"), dayPath(d, f.key)]), story]} />
       <div className="crumbs">
         <IntentLink href={`${base}/days`}>Days</IntentLink> <span>/</span> <span className="mono">{f.key}</span>
       </div>

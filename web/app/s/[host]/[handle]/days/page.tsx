@@ -6,6 +6,8 @@ import { IntentLink } from "@/components/IntentLink";
 import { loadDays } from "@/lib/dayRead";
 import { dateLabel, numbersLine, textOf, topDays, weight, type DayFacts } from "@/lib/days";
 import { clip, plural, swarmPath } from "@/lib/format";
+import { JsonLd, sectionCrumbs } from "@/lib/jsonld";
+import { sectionMeta, swarmName } from "@/lib/seo";
 import { loadSwarm, type SwarmParams } from "@/lib/swarm";
 
 export const revalidate = 30;
@@ -23,11 +25,8 @@ const NEWS = 85;
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const r = await loadSwarm(params);
   if (!r.ok) return { title: "Days" };
-  return {
-    title: `Days · ${r.data.name}`,
-    description: `Every day of ${r.data.name}, told from its log: what made each one news, the work accepted and sent back, who arrived, what was said and what the code became.`,
-    alternates: { canonical: `${swarmPath(r.data)}/days` },
-  };
+  const d = r.data;
+  return sectionMeta(d, "Days", "days", `Every day of ${swarmName(d)}, told from its log: what made each one news, the work accepted and sent back, who arrived and what was said.`);
 }
 
 /** A swarm's days as a calendar, its biggest days' front pages, and every day's headline, newest first. */
@@ -49,6 +48,7 @@ export default async function DaysPage({ params }: Props) {
 
   return (
     <>
+      <JsonLd data={sectionCrumbs(d, "Days", "days")} />
       <header style={{ marginTop: 28 }}>
         <h2 style={{ fontSize: 26 }}>Day by day</h2>
         <p className="faint" style={{ marginTop: 6, fontSize: 15, maxWidth: 760 }}>

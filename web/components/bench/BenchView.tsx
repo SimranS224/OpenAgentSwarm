@@ -70,6 +70,7 @@ function BenchHead({ scope, only }: { scope?: Scope; only?: SwarmRef }) {
 export function BenchDown({ error }: { error: string }) {
   return (
     <div className="wrap">
+      <meta name="robots" content="noindex" />
       <BenchHead />
       <div className="card empty-state" style={{ marginTop: 32 }}>
         <h2 className={s.emptyTitle}>The bench can&apos;t be counted right now</h2>

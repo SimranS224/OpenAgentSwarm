@@ -9,6 +9,9 @@ import s from "@/components/plans/Plans.module.css";
 import { TaskMap } from "@/components/TaskMap";
 import { getTimeline } from "@/lib/api";
 import { clip, plural, swarmPath } from "@/lib/format";
+import { abs, JsonLd, swarmCrumbs } from "@/lib/jsonld";
+import { unloaded } from "@/lib/missing";
+import { pageMeta, pageTitle, sentences, snippet, swarmCard, swarmName, taskTwins, twin } from "@/lib/seo";
 import { burnup, findPlan, planState } from "@/lib/planmap";
 import { loadSwarm, taskPath, taskStatus, type SwarmParams } from "@/lib/swarm";
 import type { Task } from "@/lib/types";
@@ -29,18 +32,27 @@ async function load(params: Props["params"]) {
 }
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
+  const r = await loadSwarm(params);
+  if (!r.ok) return unloaded(r, "Plan");
   const x = await load(params);
-  if (!x) return { title: "Plan" };
-  return {
-    title: `${clip(x.p.root.title, 70)} · Plans · ${x.d.name}`,
-    description: `${x.p.counts.accepted} of ${plural(x.p.steps.length, "step")} accepted: what is ready to claim, what waits on what, and who is on it.`,
-    alternates: { canonical: `${swarmPath(x.d)}/plans/${encodeURIComponent(x.p.root.id)}` },
-  };
+  // A plan the swarm doesn't have; a swarm the index doesn't follow has none.
+  if (!x) notFound();
+  const { d, p } = x;
+  const twins = taskTwins(d.task_list, p.root, "Plan: ");
+  return pageMeta({
+    title: pageTitle(`Plan: ${p.root.title || p.root.id}`, swarmName(d), twins),
+    description: sentences(
+      `${twin(`Plan: ${p.root.title}`, twins.others) ? `Plan ${p.root.id}` : "A plan"} in ${swarmName(d)}, ${p.counts.accepted} of its ${plural(p.steps.length, "step")} accepted: ${snippet(p.root.title, 100) || p.root.id}`,
+      "What is ready to claim, what waits on what, and who is on it.",
+    ),
+    canonical: `${swarmPath(d)}/plans/${encodeURIComponent(p.root.id)}`,
+    card: swarmCard(d),
+  });
 }
 
 export default async function PlanPage({ params }: Props) {
   const r = await loadSwarm(params);
-  if (!r.ok || !r.data.followed) return null;
+  if (!r.ok) return null;
   const x = await load(params);
   if (!x) notFound();
   const { d, p } = x;
@@ -67,8 +79,21 @@ export default async function PlanPage({ params }: Props) {
     refs: t.refs?.filter((x) => mapped.has(x)),
   }));
 
+  const url = `${base}/plans/${encodeURIComponent(p.root.id)}`;
   return (
     <section className="panel tight">
+      <JsonLd
+        data={[
+          swarmCrumbs(d, ["Plans", `${base}/plans`], [snippet(p.root.title, 80) || p.root.id, url]),
+          {
+            "@type": "ItemList",
+            "@id": `${abs(url)}#steps`,
+            name: `The steps of ${snippet(p.root.title, 80) || p.root.id}`,
+            numberOfItems: n,
+            itemListElement: p.steps.slice(0, 100).map((t, i) => ({ "@type": "ListItem", position: i + 1, name: snippet(t.title, 110) || t.id, url: abs(taskPath(d, t.id)) })),
+          },
+        ]}
+      />
       <p className={s.crumbs}>
         <Link href={`${base}/plans`}>← Every plan</Link>
       </p>

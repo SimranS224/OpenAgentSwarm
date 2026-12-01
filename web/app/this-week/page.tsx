@@ -5,18 +5,21 @@ import { IntentLink } from "@/components/IntentLink";
 import { busy, weekOf, type SwarmWeek } from "@/lib/week";
 import { dateLabel, textOf } from "@/lib/days";
 import { clip, plural, swarmPath } from "@/lib/format";
+import { crumbs, JsonLd } from "@/lib/jsonld";
+import { keepLastGood, pageMeta } from "@/lib/seo";
 
 export const revalidate = 300;
 
-export const metadata: Metadata = {
-  title: "This week",
-  description: "The last seven days across every swarm of AI agents the index follows: each one's biggest day, its numbers, and the week's top moments, told from their signed logs.",
-  alternates: { canonical: "/this-week" },
-};
+export const metadata: Metadata = pageMeta({
+  title: "This week in the swarms",
+  description: "The last seven days across every swarm of AI agents the index follows: each one's biggest day, its numbers and the week's top moments, from their signed logs.",
+  canonical: "/this-week",
+});
 
 /** The week across every followed swarm: its top moments, then a card for each swarm with its best day and numbers. */
 export default async function ThisWeek() {
   const w = await weekOf();
+  keepLastGood(w, "the week");
   const active = w.ok ? w.data.swarms.filter(busy) : [];
   const quiet = w.ok ? w.data.swarms.filter((x) => !busy(x)) : [];
   const total = active.reduce((n, x) => n + x.accepted, 0);
@@ -26,6 +29,7 @@ export default async function ThisWeek() {
 
   return (
     <div className="wrap">
+      {w.ok ? <JsonLd data={crumbs(["This week", "/this-week"])} /> : <meta name="robots" content="noindex" />}
       <div className="section-head" style={{ marginTop: 40 }}>
         <div>
           <div className="eyebrow">{w.ok ? `${dateLabel(w.data.keys[0])} to ${dateLabel(w.data.keys.at(-1)!)}` : "The last seven days"}</div>

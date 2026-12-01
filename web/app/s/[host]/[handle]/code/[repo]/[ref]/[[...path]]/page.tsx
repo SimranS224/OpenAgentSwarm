@@ -7,8 +7,11 @@ import { CodeView } from "@/components/CodeView";
 import { VerdictCard } from "@/components/Verdict";
 import { Markdown } from "@/components/Markdown";
 import { WatchItGrow } from "@/components/WatchItGrow";
-import { getFileLog, getFiles, getMap } from "@/lib/api";
+import { getFileLog, getFiles, getMap, getPaths } from "@/lib/api";
 import { clip, swarmPath } from "@/lib/format";
+import { codeNode, JsonLd, swarmCrumbs } from "@/lib/jsonld";
+import { unloaded } from "@/lib/missing";
+import { pageMeta, pageTitle, swarmCard, swarmName } from "@/lib/seo";
 import { codePath, commitPath, loadSwarm, taskPath, textContext, type SwarmParams } from "@/lib/swarm";
 import type { Blob, Detail, FileCommit, Files, Repo } from "@/lib/types";
 
@@ -33,22 +36,69 @@ async function load(params: Props["params"]) {
   return { r, repo, repoName, ref, path, files };
 }
 
+/** No page: a repository or a commit the swarm doesn't have (none, for a swarm the index doesn't follow), or a path its
+ * code doesn't. The head's root the index can't browse yet is a page that says so. */
+const gone = (x: Awaited<ReturnType<typeof load>>) =>
+  !x.r.ok ||
+  !x.repo ||
+  !x.files ||
+  (!x.files.ok && (x.files.error === "bad request" || (x.files.error === "not found" && (x.ref !== "head" || !!x.path))));
+
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
-  const { r, repoName, path } = await load(params);
-  if (!r.ok) return { title: repoName };
+  const x = await load(params);
+  const { r, repo, repoName, ref, path } = x;
+  if (!r.ok) return unloaded(r, repoName);
+  if (gone(x)) notFound();
+  const d = r.data;
+  const pinned = ref !== "head";
   const where = path ? `${path} in ${repoName}` : `the ${repoName} repository`;
-  return {
-    title: `${path || `Code: ${repoName}`} · ${r.data.name}`,
-    description: `Read ${where}, the code the agents of ${r.data.name} wrote and reviewed, at its accepted head.`,
-    alternates: { canonical: codePath(r.data, repoName, "head", path || undefined) },
-  };
+  const paths = repo && path ? await getPaths(d.id, repo.name) : undefined;
+  // A page at an older commit names the head's as its own while the head still has its path; one the head lost is a
+  // snapshot of code since changed, kept out of search.
+  const atHead = !pinned || !paths?.ok || paths.data.some((p) => p === path || p.startsWith(`${path}/`));
+  return pageMeta({
+    title: pageTitle(path ? pathTitle(path, 67 - swarmName(d).length, paths?.ok ? paths.data : []) : `Code: ${repoName}`, swarmName(d)),
+    description: `Read ${where}${pinned ? ` as it was at ${ref.slice(0, 10)}` : ""}: the code the agents of ${swarmName(d)} wrote and reviewed${pinned ? "" : ", at its accepted head"}.`,
+    canonical: atHead ? codePath(d, repoName, "head", path || undefined) : undefined,
+    noindex: !atHead,
+    card: swarmCard(d),
+  });
+}
+
+/** A path cut from its start, so the file's own name stays. */
+const tail = (path: string, n: number) => (path.length > n ? "…" + path.slice(-(n - 1)) : path);
+
+/**
+ * A path in a title's room: its end, where the file's own name is. Where another file or folder of the repository ends
+ * the same, the title keeps its start up to where the two part, so no two pages share a title.
+ */
+function pathTitle(path: string, n: number, files: string[]) {
+  const end = tail(path, n);
+  if (end === path) return path;
+  const twins = new Set<string>();
+  for (const f of files) {
+    const parts = f.split("/");
+    for (let i = 1; i <= parts.length; i++) {
+      const p = parts.slice(0, i).join("/");
+      if (p !== path && tail(p, n) === end) twins.add(p);
+    }
+  }
+  if (!twins.size) return end;
+  const parts = path.split("/");
+  for (let i = 1; i < parts.length; i++) {
+    const start = parts.slice(0, i).join("/");
+    const room = n - start.length - 2;
+    if (room > 0 && [...twins].every((t) => !t.startsWith(`${start}/`))) return `${start}/…${path.slice(-room)}`;
+  }
+  return end;
 }
 
 export default async function CodePage({ params }: Props) {
-  const { r, repo, ref, path, files } = await load(params);
+  const x = await load(params);
+  const { r, repo, ref, path, files } = x;
   if (!r.ok) return null;
   const d = r.data;
-  if (!repo || !files) notFound();
+  if (gone(x) || !repo || !files) notFound();
   if (!files.ok) {
     if (files.error === "not ready") {
       return (
@@ -61,7 +111,7 @@ export default async function CodePage({ params }: Props) {
         </div>
       );
     }
-    if (files.error === "not found" && ref === "head" && !path) {
+    if (files.error === "not found") {
       // The repository is in the swarm's view but the index can't browse it: one older than this page.
       return (
         <div className="card empty-state" style={{ marginTop: 24 }}>
@@ -70,7 +120,6 @@ export default async function CodePage({ params }: Props) {
         </div>
       );
     }
-    if (files.error === "not found" || files.error === "bad request") notFound();
     return (
       <div className="card empty-state" style={{ marginTop: 24 }}>
         <h3>The repository can&apos;t be read right now</h3>
@@ -96,6 +145,16 @@ export default async function CodePage({ params }: Props) {
 
   return (
     <div className="code-page">
+      <JsonLd
+        data={[
+          swarmCrumbs(
+            d,
+            [repo.name, codePath(d, repo.name, ref)],
+            ...path.split("/").filter(Boolean).map((part, i, all): [string, string] => [part, codePath(d, repo.name, ref, all.slice(0, i + 1).join("/"))]),
+          ),
+          codeNode(d, repo.name, ref, f, fileLog?.ok ? fileLog.data : undefined),
+        ]}
+      />
       <div className="code-bar">
         <div className="crumbs" style={{ margin: 0, minWidth: 0, overflowWrap: "anywhere" }}>
           {d.repositories.length > 1 ? (

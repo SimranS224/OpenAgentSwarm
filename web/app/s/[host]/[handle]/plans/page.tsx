@@ -5,7 +5,9 @@ import { CountList, PlanCard, Ring, StatusBar, pctOf, planPath } from "@/compone
 import s from "@/components/plans/Plans.module.css";
 import { getTimeline } from "@/lib/api";
 import { clip, plural, swarmPath } from "@/lib/format";
-import { PLAN_STATES, burnup, byProgress, countOf, findPlans, planState } from "@/lib/planmap";
+import { JsonLd, sectionCrumbs } from "@/lib/jsonld";
+import { sectionMeta, swarmName } from "@/lib/seo";
+import { PLAN_STATES, burnup, byProgress, countOf, findPlans, planCount, planState } from "@/lib/planmap";
 import { loadSwarm, type SwarmParams } from "@/lib/swarm";
 import type { Task } from "@/lib/types";
 
@@ -23,11 +25,9 @@ const CARDS = 24;
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const r = await loadSwarm(params);
   if (!r.ok) return { title: "Plans" };
-  return {
-    title: `Plans · ${r.data.name}`,
-    description: `The plans in ${r.data.name}: the tasks that break into steps, how far each has come, what is ready to claim and what waits on what.`,
-    alternates: { canonical: `${swarmPath(r.data)}/plans` },
-  };
+  const d = r.data;
+  const n = planCount(d.task_list);
+  return sectionMeta(d, "Plans", "plans", `${n ? `The ${plural(n, "plan")}` : "The plans"} in ${swarmName(d)}: the tasks that break into steps, how far each has come, what is ready to claim and what waits on what.`, { empty: n === 0 });
 }
 
 export default async function PlansPage({ params }: Props) {
@@ -73,6 +73,7 @@ export default async function PlansPage({ params }: Props) {
 
   return (
     <section className="panel tight">
+      <JsonLd data={sectionCrumbs(d, "Plans", "plans")} />
       <div className="section-title">
         <h2>Plans</h2>
         <Link href={`${base}/tasks?view=map`} className="more">

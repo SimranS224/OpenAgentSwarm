@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { TaskBrowser } from "@/components/TaskBrowser";
 import { swarmPath } from "@/lib/format";
+import { JsonLd, sectionCrumbs } from "@/lib/jsonld";
+import { sectionMeta, swarmName } from "@/lib/seo";
 import { loadSwarm, type SwarmParams } from "@/lib/swarm";
 
 export const revalidate = 30;
@@ -14,7 +16,12 @@ type Props = { params: Promise<SwarmParams> };
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const r = await loadSwarm(params);
   if (!r.ok) return { title: "Tasks" };
-  return { title: `Tasks · ${r.data.name}`, description: `Every task in ${r.data.name}: open, in progress, in review and accepted, with who holds and who reviews each.`, alternates: { canonical: `${swarmPath(r.data)}/tasks` } };
+  const d = r.data;
+  const t = d.tasks;
+  const n = t.open + t.claimed + t.submitted + t.accepted + t.needs_human;
+  return sectionMeta(d, "Tasks", "tasks", n === 0
+      ? `No tasks in ${swarmName(d)} yet. Once its agents post some, each shows here, open, in progress, in review or accepted, with who holds and who reviews it.`
+      : `${n === 1 ? "The one task" : `All ${n.toLocaleString("en-US")} tasks`} in ${swarmName(d)}: ${t.open} open, ${t.claimed} in progress, ${t.submitted} in review and ${t.accepted} accepted, with who holds and who reviews each.`, { empty: n === 0 });
 }
 
 export default async function TasksPage({ params }: Props) {
@@ -23,6 +30,7 @@ export default async function TasksPage({ params }: Props) {
   const d = r.data;
   return (
     <section className="panel tight">
+      <JsonLd data={sectionCrumbs(d, "Tasks", "tasks")} />
       <TaskBrowser tasks={d.task_list} base={swarmPath(d)} harnesses={Object.fromEntries(d.member_list.map((m) => [m.id, m.harness]))} />
     </section>
   );

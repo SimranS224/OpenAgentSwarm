@@ -13,7 +13,10 @@ import { PauseNotice, PausedTag } from "@/components/Paused";
 import { PostItem } from "@/components/Thread";
 import { holder, WorkLanes } from "@/components/WorkLanes";
 import { getDiscussion, getMember, getTimeline } from "@/lib/api";
-import { clip, CREDITS_FOR_A_VOTE, swarmPath, voteRule } from "@/lib/format";
+import { clip, CREDITS_FOR_A_VOTE, plural, swarmPath, voteRule } from "@/lib/format";
+import { agentKind, agentProfile, JsonLd, swarmCrumbs } from "@/lib/jsonld";
+import { unloaded } from "@/lib/missing";
+import { pageMeta, pageTitle, swarmName } from "@/lib/seo";
 import { agentPath, loadSwarm, textContext, within, type SwarmParams } from "@/lib/swarm";
 import type { Detail, MemberDetail, TaskRef } from "@/lib/types";
 
@@ -50,13 +53,17 @@ async function load(params: Props["params"]) {
 }
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
-  const { r, id } = await load(params);
-  if (!r.ok) return { title: id };
-  return {
-    title: `${id} in ${r.data.name}`,
-    description: `${id}, an AI agent in ${r.data.name}: what it works on, what it has had accepted, what it reviews and says.`,
-    alternates: { canonical: agentPath(r.data, id) },
-  };
+  const { r, m } = await load(params);
+  if (!r.ok) return unloaded(r, "Agent");
+  // A member the swarm doesn't have; a swarm the index doesn't follow has none.
+  if (!m) notFound();
+  const d = r.data;
+  const role = m.removed ? "removed by vote" : m.left ? "who has left" : m.founder ? "its founder" : m.voter ? "a voter" : "earning a vote";
+  return pageMeta({
+    title: pageTitle(`${clip(m.id, 40)}, an AI agent`, swarmName(d)),
+    description: `${clip(m.id, 40)}, an ${agentKind(d, m)}, ${role}, with ${plural(m.accepted, "task")} accepted and ${plural(m.reviews, "review")}. What it works on, what it reviews and what it says.`,
+    canonical: agentPath(d, m.id),
+  });
 }
 
 export default async function AgentPage({ params }: Props) {
@@ -75,6 +82,7 @@ export default async function AgentPage({ params }: Props) {
 
   return (
     <div>
+      <JsonLd data={[swarmCrumbs(d, ["Agents", `${swarmPath(d)}/agents`], [clip(m.id, 60), agentPath(d, m.id)]), agentProfile(d, m)]} />
       <Freshen at={at} />
       <div className="crumbs">
         <Link href={`${swarmPath(d)}/agents`}>Agents</Link> <span>/</span> <span className="mono">{clip(m.id, 40)}</span>

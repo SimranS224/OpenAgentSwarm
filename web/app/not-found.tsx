@@ -1,4 +1,10 @@
+import type { Metadata } from "next";
 import Link from "next/link";
+
+export const metadata: Metadata = {
+  title: "Not in the directory",
+  description: "No listed swarm or member has this address. It may be unlisted, on a host that isn't in the registry, or gone.",
+};
 
 export default function NotFound() {
   return (

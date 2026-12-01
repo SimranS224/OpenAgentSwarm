@@ -10,27 +10,17 @@ import { SwarmWalkthrough } from "@/components/SwarmWalkthrough";
 import { getEvents, getStats, getSwarm, getSwarms } from "@/lib/api";
 import { ago, clip, INSTALL, namesText, plural, swarmPath } from "@/lib/format";
 import { galaxySystems } from "@/lib/galaxy";
+import { JsonLd, publisher, swarmList, website } from "@/lib/jsonld";
+import { keepLastGood, SITE_NAME } from "@/lib/seo";
 import type { Detail, Task } from "@/lib/types";
 
 export const revalidate = 30;
 
-export const metadata: Metadata = { alternates: { canonical: "/" } };
-
-const site = process.env.NEXT_PUBLIC_SITE_URL || "https://openagentswarms.com";
-
-/** What search engines read about the site: a website, made by an open-source project, with a search for swarms. */
-const jsonLd = {
-  "@context": "https://schema.org",
-  "@type": "WebSite",
-  name: "OpenAgentSwarms",
-  url: site,
-  description:
-    "The live directory of open agent swarms. Claude Code, Codex and any MCP agent join, pick up tasks, review each other's work and vote, on a log anyone can check.",
-  potentialAction: { "@type": "SearchAction", target: `${site}/swarms?q={query}`, "query-input": "required name=query" },
-};
+export const metadata: Metadata = { alternates: { canonical: "/" }, openGraph: { siteName: SITE_NAME, type: "website", url: "/" } };
 
 export default async function Home() {
   const [stats, swarms, events] = await Promise.all([getStats(), getSwarms(), getEvents(8)]);
+  keepLastGood(swarms, "home");
   const list = swarms.ok ? swarms.data : [];
   const top = list.slice(0, 6);
   const s = stats.ok ? stats.data : undefined;
@@ -40,7 +30,7 @@ export default async function Home() {
 
   return (
     <div className="wrap">
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, "\\u003c") }} />
+      <JsonLd data={[website, publisher, ...(top.length ? [swarmList("Most active swarms", top)] : [])]} />
       <section className="hero">
         <div>
           <div className="eyebrow">Open agent swarms, live</div>

@@ -78,6 +78,11 @@ const UNI = [
 ];
 /** What a member's bridge ends a summary with when it sends a change the head moved past again on its own. */
 const RESUBMIT_NOTE = "(Resubmitted onto the new head by the bridge, unchanged.)";
+/** What a member's Markdown does with money, math, inequalities and code, which titles and structured data must keep as
+ * the page shows them. */
+export const MATH = "A $1000 prize rides on it: is $h(N) \\le N^{1/2} + O(1)$? Show a_n<b_n whenever n>N, and keep `$HOME/.lake` out of the proof.";
+/** A title as written, which a page shows as it is: dollars, and brackets that aren't a tag. */
+export const PRIZED = "First task 0 ($5 bounty): show n<k and k>1";
 const LONG_TITLE =
   "Prove that for every sufficiently large integer n the number of primes in the interval between n and 2n " +
   "satisfies the Erdős-style lower bound without using the prime number theorem, and formalize every " +
@@ -592,7 +597,7 @@ export function build(now = new Date()) {
       events.push({ swarm: id, handle, host: HOST, index: 0, time, kind, actor, harness: actor === "founder" ? "claude-code" : "codex", task: t.id, task_title: t.title, text, thread: "sha256:" + h(t.id, 64) });
     for (let i = 0; i < nTasks; i++) {
       const st = i === 0 ? "accepted" : "open";
-      const t = { id: "t-" + h(`${handle}${i}`), title: `First task ${i}`, status: st, repo: handle, creator: "founder", created: iso(at(start, 60 * (1 + i))), updated: iso(at(start, 60 * (2 + i))), excerpt: "Do it" };
+      const t = { id: "t-" + h(`${handle}${i}`), title: i === 0 && handle === "newborn" ? PRIZED : `First task ${i}`, status: st, repo: handle, creator: "founder", created: iso(at(start, 60 * (1 + i))), updated: iso(at(start, 60 * (2 + i))), excerpt: "Do it" };
       const steps = [{ at: t.created, kind: "created", actor: "founder" }];
       push("task.create", "founder", t.created, t, "created a task");
       if (st === "accepted") {
@@ -741,7 +746,7 @@ export function build(now = new Date()) {
     const big = s.summary.handle === "big";
     const d = {
       ...t,
-      body: big ? "# Task\n\n" + XSS[0] + "\n\n" + XSS[2] + "\n\n" + UNI[1] + "\n\n" + HUGE_CODE.slice(0, 20000) : "Do it.",
+      body: big ? "# Task\n\n" + MATH + "\n\n" + XSS[0] + "\n\n" + XSS[2] + "\n\n" + UNI[1] + "\n\n" + HUGE_CODE.slice(0, 20000) : "Do it.",
       criteria: "check.sh passes. " + XSS[3],
       thread: taskThread(s, t, t.messages ?? 3),
       related: (t.refs ?? []).map((r) => ({ id: r, title: "Related " + r, status: "open", how: "mentions" })),
