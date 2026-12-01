@@ -239,6 +239,15 @@ func (r *Relay) box(swarm string) (*mailbox, error) {
 	return b, nil
 }
 
+// lookup returns the index of the entry holding message id, if the mailbox (which may be nil) holds one.
+func (b *mailbox) lookup(id string) (int64, bool) {
+	if b == nil {
+		return 0, false
+	}
+	i, ok := b.ids[id]
+	return i, ok
+}
+
 func (b *mailbox) author(key string) *author {
 	a := b.authors[key]
 	if a == nil {
@@ -379,8 +388,25 @@ func (r *Relay) Submit(ctx context.Context, swarm string, sub Submission) (Entry
 		held = &t // the genesis this post carried, kept once the relay keeps a mailbox for the swarm
 		held.members = map[string]seenKey{}
 	}
-	if held.keep(v) || r.trusts[swarm] == nil {
+	changed := held.keep(v)
+	decided := false
+	if r.needsProof(held) && held.Decided == nil {
+		// Decided under the lock, after the post's own proof moved the relay on, so notices decide in mailbox order.
+		d, why := r.decide(*held, swarm, id, meta, m, v)
+		switch {
+		case d != nil:
+			held.Decided, decided = d, true
+			r.log.Printf("%s: tenure %d moves to %s at entry %d, by notice %s", swarm, d.Tenure, d.Target.Name,
+				d.Base.Size, id)
+		case why != nil:
+			r.log.Printf("%s: notice %s decides no tenure: %v", swarm, id, why)
+		}
+	}
+	if changed || decided || r.trusts[swarm] == nil {
 		if err := r.saveTrustLocked(swarm, held); err != nil {
+			if decided {
+				held.Decided = nil
+			}
 			return Entry{}, err
 		}
 		r.trusts[swarm] = held
@@ -391,6 +417,9 @@ func (r *Relay) Submit(ctx context.Context, swarm string, sub Submission) (Entry
 	a := b.author(meta.Key)
 	a.recent = append(a.recent, now)
 	if err := b.append(filepath.Join(r.dir, "swarms", swarm+".jsonl"), line); err != nil {
+		if decided {
+			held.Decided = nil // the trust file still names it, and a restart drops it with the notice missing
+		}
 		return Entry{}, err
 	}
 	r.boxes[swarm] = b

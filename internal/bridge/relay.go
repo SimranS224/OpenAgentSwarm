@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	sumtlog "golang.org/x/mod/sumdb/tlog"
+
 	"github.com/earakely-scale/OpenAgentSwarm/internal/durable"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/relay"
@@ -167,16 +169,50 @@ func (b *Bridge) toRelay(ctx context.Context, m proto.Message, id string, cause 
 func (b *Bridge) postRelay(ctx context.Context, rp state.Relay, m proto.Message, id string) (relay.Entry, error) {
 	sub := relay.Submission{Message: m}
 	sub.Genesis, sub.Proof = b.relayCredentials()
+	sub.Proof = b.withMove(m, sub.Proof)
 	e, status, err := b.submitRelay(ctx, rp, sub, id)
 	if status == http.StatusUnauthorized {
 		b.catchUp(ctx)
 		b.CheckCheckpoint(ctx)
 		if _, p := b.relayCredentials(); p != nil && (sub.Proof == nil || p.Tick.Index != sub.Proof.Tick.Index) {
-			sub.Proof = p
+			sub.Proof = b.withMove(m, p)
 			e, _, err = b.submitRelay(ctx, rp, sub, id)
 		}
 	}
 	return e, err
+}
+
+// withMove adds to a host.move's proof the leaf of the move it announces, the latest host.move proposal naming its
+// target, as the proof's tick shows it: the relay lets a host.move decide the next tenure only on a move open or
+// passed at the newest tick it verified.
+func (b *Bridge) withMove(m proto.Message, p *relay.Proof) *relay.Proof {
+	a, ok := m.Action()
+	var n exitNotice
+	if p == nil || !ok || a.Kind != "host.move" || a.Decode(&n) != nil {
+		return p
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if tick, _, ok := b.st.LatestTick(); !ok || tick.Index != p.Tick.Index {
+		return p // the leaf proves against the latest tick's map only
+	}
+	var move *state.Proposal
+	for _, pr := range b.st.Proposals {
+		if pr.Type == "host.move" && pr.Value == n.Statement.Target.Name &&
+			(move == nil || pr.OpenedEntry > move.OpenedEntry) {
+			move = pr
+		}
+	}
+	if move == nil {
+		return p
+	}
+	lp, err := b.st.ProveLeaf("proposals/" + move.ID)
+	if err != nil || !lp.Found {
+		return p
+	}
+	out := *p
+	out.Move = &relay.Leaf{Key: lp.Key, Found: lp.Found, Value: lp.Value, Proof: lp.Proof}
+	return &out
 }
 
 func (b *Bridge) submitRelay(ctx context.Context, rp state.Relay, sub relay.Submission, id string) (relay.Entry, int,
@@ -233,11 +269,13 @@ func (b *Bridge) RelayProof() *relay.Proof {
 // relayProofLocked builds the proof of membership from this replica: its latest final checkpoint, the latest tick it
 // covers with the tick's inclusion proof, and the map proofs of this member's leaf and the policy against the tick's
 // root. A tick past the final checkpoint can't be proven yet, so the proof built at the last tick that could is kept
-// for it. Call with b.mu held.
+// for it, as it is for a tick from before the current tenure's base, which the new host's checkpoint covers but the old
+// host signed. After an exit or a move the proof also shows the checkpoint's tree extends the tenure's base, and the
+// tick's host_key leaf, so a relay still on the old host can follow the swarm here. Call with b.mu held.
 func (b *Bridge) relayProofLocked() *relay.Proof {
 	tick, _, ok := b.st.LatestTick()
 	if !ok || b.cp == nil || tick.Index >= b.cp.Size || b.st.Policy.Relay == nil ||
-		(b.relayProof != nil && b.relayProof.Tick.Index == tick.Index) {
+		(b.relayProof != nil && b.relayProof.Tick.Index == tick.Index) || (b.st.Tenure > 0 && tick.Index <= b.tenureBase) {
 		return b.relayProof
 	}
 	mem, err1 := b.st.ProveLeaf("members/" + b.cfg.Agent)
@@ -246,7 +284,20 @@ func (b *Bridge) relayProofLocked() *relay.Proof {
 	r := b.entries.reader(&b.tree)
 	defer r.close()
 	msg, err4 := r.message(tick.Index)
-	if err := errors.Join(err1, err2, err3, err4); err != nil {
+	var base *relay.BaseProof
+	var host *relay.Leaf
+	var err5 error
+	if b.st.Tenure > 0 {
+		var cons sumtlog.TreeProof
+		var hk state.LeafProof
+		cons, err5 = b.tree.ConsistencyProof(b.cp.Size, b.tenureBase)
+		if err5 == nil {
+			hk, err5 = b.st.ProveLeaf("host_key")
+		}
+		base, host = &relay.BaseProof{Size: b.tenureBase, Consistency: cons}, &relay.Leaf{Key: hk.Key, Found: hk.Found,
+			Value: hk.Value, Proof: hk.Proof}
+	}
+	if err := errors.Join(err1, err2, err3, err4, err5); err != nil {
 		b.log.Printf("relay: can't prove membership at tick %d: %v", tick.Index, err)
 		return b.relayProof
 	}
@@ -254,7 +305,7 @@ func (b *Bridge) relayProofLocked() *relay.Proof {
 		return relay.Leaf{Key: lp.Key, Found: lp.Found, Value: lp.Value, Proof: lp.Proof}
 	}
 	b.relayProof = &relay.Proof{Checkpoint: b.cpRaw, Tick: relay.TickProof{Index: tick.Index, Message: bytes.Clone(msg),
-		Inclusion: incl}, Member: leaf(mem), Policy: leaf(pol)}
+		Inclusion: incl}, Member: leaf(mem), Policy: leaf(pol), Base: base, Host: host}
 	return b.relayProof
 }
 

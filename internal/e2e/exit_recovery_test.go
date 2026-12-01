@@ -469,14 +469,17 @@ func testSecondExitAfterACrashWhileRepointing(t *testing.T, rules int) {
 }
 
 // The same on rules 4, whose relay takes only posts with a proof of membership from the log: a member's notices and
-// signatures, and the move's standby's host.move with a proof that the policy names it. A second exit isn't among
-// them: the rules-4 relay can't follow a swarm to a new host yet.
+// signatures, and the move's standby's host.move with a proof that the policy names it. In a second exit they are
+// proven against the first exit's new host, which the relay follows.
 func TestRules4ExitAfterBridgesRestart(t *testing.T) { onRules4(t, testExitAfterBridgesRestart) }
 func TestRules4ExitWhoseBaseFewReplicasHold(t *testing.T) {
 	onRules4(t, testExitWhoseBaseFewReplicasHold)
 }
 func TestRules4MoveAndExitDontBothTakeOver(t *testing.T) {
 	onRules4(t, testMoveAndExitDontBothTakeOver)
+}
+func TestRules4SecondExitAfterACrashWhileRepointing(t *testing.T) {
+	onRules4(t, testSecondExitAfterACrashWhileRepointing)
 }
 
 func onRules4(t *testing.T, test func(*testing.T, int)) {

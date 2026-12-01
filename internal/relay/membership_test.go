@@ -26,9 +26,16 @@ type world struct {
 	hostN   uint64
 	witness *tlog.Cosigner
 	tree    tlog.Tree
-	keys    map[string]ed25519.PrivateKey
-	members map[string]map[string]any
-	policy  map[string]any
+	leaves  [][]byte // the log's entries, so a fork can rebuild its own tree
+	tenure  int
+	base    int64  // where the tenure began, once the swarm changed host: its host.exit's index
+	claims  string // the host key the ticks' state names, if not the key that signs them
+	// proposals are the map's proposal leaves by id, and announce the one a proof carries as a host.move's move.
+	proposals map[string]map[string]any
+	announce  string
+	keys      map[string]ed25519.PrivateKey
+	members   map[string]map[string]any
+	policy    map[string]any
 }
 
 func newWorld(t *testing.T, relayVKey string) *world { return newWorldOn(t, relayVKey, 4, true) }
@@ -55,7 +62,7 @@ func newWorldOn(t *testing.T, relayVKey string, rules int, witnessed bool) *worl
 	}
 	id, canonical, _ := proto.ID(g)
 	w.swarm, w.genesis = proto.SwarmIDFromGenesis(id), g
-	w.tree.Add(tlog.LeafFor(canonical))
+	w.add(canonical)
 	w.keys["founder"] = founder
 	for _, id := range []string{"founder", "alice", "bob"} {
 		w.join(id)
@@ -71,8 +78,37 @@ func (w *world) join(id string) {
 		"principal": "anon:" + id, "roles": []string{}}
 }
 
-// tick appends a clock.tick at round whose root is the map of the current members and policy, and returns a proof for
-// author against it, under a checkpoint the host signs and the witness cosigns.
+// add appends an entry's canonical bytes to the log.
+func (w *world) add(canonical []byte) {
+	w.leaves = append(w.leaves, canonical)
+	w.tree.Add(tlog.LeafFor(canonical))
+}
+
+func (w *world) hostKey() string { return proto.DIDKey(w.host.Public().(ed25519.PublicKey)) }
+
+// checkpoint is the host's checkpoint of the whole log, under its tenure's origin, cosigned by the witness.
+func (w *world) checkpoint() string {
+	w.t.Helper()
+	size := w.tree.Size()
+	root, _ := w.tree.Root(size)
+	name := w.name
+	if name == "" {
+		name = "test-host"
+	}
+	signer, _ := tlog.NewSigner(name, w.host)
+	cp, _ := signer.Checkpoint(fmt.Sprintf("%s/s/%s/%d", name, w.swarm, w.tenure), size, root)
+	if w.witness != nil {
+		var err error
+		if cp, err = w.witness.Cosign(cp); err != nil {
+			w.t.Fatal(err)
+		}
+	}
+	return string(cp)
+}
+
+// tick appends a clock.tick at round whose root is the map of the current members, policy and host key, and returns a
+// proof for author against it, under a checkpoint the host signs and the witness cosigns. After a change of host the
+// proof shows the checkpoint extends the tenure's base, and carries the host_key leaf, as a bridge's does.
 func (w *world) tick(round uint64, author string) *Proof {
 	w.t.Helper()
 	var m smt.Tree
@@ -82,6 +118,16 @@ func (w *world) tick(round uint64, author string) *Proof {
 	}
 	pol, _ := proto.Canonical(w.policy)
 	m.Set("policy", pol)
+	for id, v := range w.proposals {
+		b, _ := proto.Canonical(v)
+		m.Set("proposals/"+id, b)
+	}
+	claimed := w.claims
+	if claimed == "" {
+		claimed = w.hostKey()
+	}
+	hk, _ := proto.Canonical(claimed)
+	m.Set("host_key", hk)
 	w.hostN++
 	tm, _ := proto.NewMessage(w.swarm, map[string]any{"oas": "clock.tick", "round": round, "signature": "00",
 		"root": smt.FormatRoot(m.Root())}, "")
@@ -90,21 +136,9 @@ func (w *world) tick(round uint64, author string) *Proof {
 	}
 	_, canonical, _ := proto.ID(tm)
 	index := w.tree.Size()
-	w.tree.Add(tlog.LeafFor(canonical))
+	w.add(canonical)
 	size := w.tree.Size()
-	root, _ := w.tree.Root(size)
-	name := w.name
-	if name == "" {
-		name = "test-host"
-	}
-	signer, _ := tlog.NewSigner(name, w.host)
-	cp, _ := signer.Checkpoint(fmt.Sprintf("%s/s/%s/0", name, w.swarm), size, root)
-	if w.witness != nil {
-		var err error
-		if cp, err = w.witness.Cosign(cp); err != nil {
-			w.t.Fatal(err)
-		}
-	}
+	cp := w.checkpoint()
 	incl, err := w.tree.InclusionProof(size, index)
 	if err != nil {
 		w.t.Fatal(err)
@@ -113,8 +147,21 @@ func (w *world) tick(round uint64, author string) *Proof {
 		v, found, p := m.Prove(key)
 		return Leaf{Key: key, Found: found, Value: v, Proof: p}
 	}
-	return &Proof{Checkpoint: string(cp), Tick: TickProof{Index: index, Message: canonical, Inclusion: incl},
+	p := &Proof{Checkpoint: cp, Tick: TickProof{Index: index, Message: canonical, Inclusion: incl},
 		Member: leaf("members/" + author), Policy: leaf("policy")}
+	if w.tenure > 0 {
+		cons, err := w.tree.ConsistencyProof(size, w.base)
+		if err != nil {
+			w.t.Fatal(err)
+		}
+		host := leaf("host_key")
+		p.Base, p.Host = &BaseProof{Size: w.base, Consistency: cons}, &host
+	}
+	if w.announce != "" {
+		move := leaf("proposals/" + w.announce)
+		p.Move = &move
+	}
+	return p
 }
 
 func (w *world) msg(author string, key ed25519.PrivateKey, text string) proto.Message {
@@ -317,7 +364,7 @@ func (w *world) madeUp() *world {
 	f := &world{t: w.t, name: "elsewhere", swarm: w.swarm, genesis: w.genesis, host: w.host, witness: w.witness,
 		keys: w.keys, members: map[string]map[string]any{}, policy: map[string]any{}}
 	_, canonical, _ := proto.ID(w.genesis)
-	f.tree.Add(tlog.LeafFor(canonical))
+	f.add(canonical)
 	for k, v := range w.policy {
 		f.policy[k] = v
 	}
