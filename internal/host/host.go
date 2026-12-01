@@ -438,17 +438,7 @@ func (s *Swarm) Tick(ctx context.Context, force bool) error {
 		s.mu.Unlock()
 		return nil // the swarm voted itself onto rules this build doesn't apply; it hosts again once upgraded
 	}
-	need := force || s.sinceTick > 0
-	for _, t := range s.st.Tasks {
-		if t.Status == "claimed" {
-			need = true
-		}
-	}
-	for _, p := range s.st.Proposals {
-		if p.Status == "open" {
-			need = true
-		}
-	}
+	need := force || s.sinceTick > 0 || s.st.NeedsTick()
 	s.mu.Unlock()
 	if !need {
 		return nil
