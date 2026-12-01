@@ -13,12 +13,19 @@ import (
 // the draw's rounds from it, and returns the task's id.
 func (v *vw) drawTask(worker *actor) string {
 	v.t.Helper()
+	tid := v.submitted(worker)
+	mustOK(v.t, v.tickSig(v.st.Round))
+	return tid
+}
+
+// submitted has the founder create a task and worker claim and submit it, with no tick after, and returns its id.
+func (v *vw) submitted(worker *actor) string {
+	v.t.Helper()
 	mustOK(v.t, v.apply(v.founder, map[string]any{"oas": "task.create", "title": "Drawn"}, ""))
 	tid := ShortID("t-", v.founder.last)
 	mustOK(v.t, v.apply(worker, map[string]any{"oas": "task.claim", "task": tid}, ""))
 	mustOK(v.t, v.apply(worker, map[string]any{"oas": "task.submit", "task": tid, "claim": v.st.Tasks[tid].Claim,
 		"summary": "done"}, ""))
-	mustOK(v.t, v.tickSig(v.st.Round))
 	return tid
 }
 
@@ -155,6 +162,29 @@ func drawVectors() []vector {
 			mustOK(c.t, v.tickSig(d.OpenRound))
 			if v.st.NeedsTick() {
 				c.t.Fatal("an open draw still needs ticks")
+			}
+		}},
+		{"draw/a tick at a draw round fixes no new draw's rounds, since drand may be long past it", func(c *vctx) {
+			// The host ticks at a pending draw round before any later one, however late, so a submission whose
+			// rounds that tick fixed would count them from a round drand published long ago, and its submitter could
+			// see whom it draws before submitting. Its rounds wait for the next tick at drand's latest round.
+			v := c.world("all", 5)
+			first := v.drawTask(v.by["m00"])
+			at := v.drawOf(first).Rounds[0]
+			late := v.submitted(v.by["m01"])
+			mustOK(c.t, v.tickSig(at))
+			if d := v.drawOf(late); !d.Unscheduled() {
+				c.t.Fatalf("the tick at %d, a draw round of %s, fixed %s's draw rounds at %v", at, first, late, d.Rounds)
+			}
+			if r, ok := v.st.NextDeadline(); !ok || r != v.st.Round || !v.st.NeedsTick() {
+				c.t.Fatalf("a draw waiting for its rounds is due at once: deadline %d %v, needs a tick %v", r, ok,
+					v.st.NeedsTick())
+			}
+			latest := v.drawOf(first).OpenRound + 1
+			v.tickTo(latest)
+			delay, _, _ := v.st.reviewPolicy()
+			if d := v.drawOf(late); d.Unscheduled() || d.Rounds[0] != latest+delay {
+				c.t.Fatalf("after the tick at %d: %+v, want its first draw at %d", latest, d, latest+delay)
 			}
 		}},
 		{"draw/a tick at a draw round needs a hex signature", func(c *vctx) {

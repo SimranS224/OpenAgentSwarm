@@ -660,15 +660,18 @@ next tick fixes them:
   `dormancy_rounds`), may review the task (`task.review`'s rules: not the submitter or its principal, a voter for a code
   task), and whose accept would earn the submitter a credit (so not the task's creator while another voter could
   review). With no candidate, the task gets no `draw` and anyone the rules allow reviews it, as before rules 4.
-- `rounds`: fixed by the first tick after the submission, not at it: `draws` rounds, the first that tick's round plus
-  `delay_rounds`, each next one `window_rounds` later. The swarm's round is only as recent as its last tick, which in
-  a quiet swarm is long past; rounds counted from it could already be published, letting the submitter or the host
-  see whom they draw. Until the tick, no one may review the submission, and the host owes the swarm a tick.
+- `rounds`: fixed by the first tick after the submission that makes no draw, not at it: `draws` rounds, the first
+  that tick's round plus `delay_rounds`, each next one `window_rounds` later. The swarm's round is only as recent as
+  its last tick, which in a quiet swarm is long past; rounds counted from it could already be published, letting the
+  submitter or the host see whom they draw. A tick at a pending draw round is no better: the host logs it before any
+  later tick, however long after drand published it. Until the tick, no one may review the submission, and the host
+  owes the swarm a tick.
 - `open_round`: the last draw round plus `window_rounds`.
 
 A bridge that reads drand itself (see "Leaving a failed host") checks each tick that fixes draws' rounds, as it
-receives it: when drand was more than `delay_rounds` (plus a slack of 10 rounds) past the tick's round, it raises
-`TICKS LAG`, since the host could already see the randomness of the rounds it fixed.
+receives it: when drand was `delay_rounds` or more past the tick's round, it raises `TICKS LAG`, since the host could
+already see the randomness of the first round it fixed. It checks every such tick logged after its replica last held
+the host's whole log, not only the host's newest entry, so a host can't hide a tick behind the entry it logs next.
 
 **At a tick whose round is a pending draw round** (`rounds[made]`, for a `submitted` task), the draw is made: `made`
 goes up by one and the drawn member is appended to `drawn`. The k-th draw (k = `made` after the increment) takes the
@@ -769,9 +772,12 @@ the URL is `https://api.drand.sh/<chain hash>`.
 
 The host appends a tick every `--tick` interval (30 s by default) while the swarm has entries since the last tick or
 something waits on the clock (a claimed task, an open or provisional proposal, a scheduled upgrade, or under rules 4 a
-submission whose review draw hasn't reached its `open_round`), and once right after the genesis. Until the first tick
-the round is 0. Under rules 4, when drand's latest round is past a pending draw round, the host ticks at that round
-instead, read from `<drand URL>/public/<round>`, and at the latest round on the next interval.
+submission whose review draw hasn't reached its `open_round` or a passed proposal waiting for its `checkpoint.final`,
+which applies it at the swarm's round), and once right after the genesis. Until the first tick the round is 0. Under
+rules 4, when drand's latest round is past a pending draw round, the host ticks at that round instead, read from
+`<drand URL>/public/<round>`, and at the latest round on the next interval; and before logging a member's entry in a
+swarm whose clock has stood still for two intervals, the host ticks first, since a proposal or an objection counts its
+window from the swarm's round.
 
 It also ticks at deadlines, not only at its interval: the earliest round past the swarm's at which a tick changes the
 state (`NextDeadline`: a claimed task's lease lapsing, a proposal's window opening or closing, a provisional change
@@ -1283,7 +1289,7 @@ A bridge finds the host failed when the relay shows an omission, the host showed
 rules refuse (fraud), or the host has published no new final checkpoint for 10 minutes (`stall_after`) while a message
 waits, its own pending one or another in the relay. It also counts the host stalled when it froze the swarm's clock: the
 bridge holds every entry the host signed, the state waits on the clock (a claimed task's lease, an open or provisional
-proposal, a scheduled upgrade, a rules-4 review draw), and drand's latest round, which the bridge reads itself once a
+proposal, a scheduled upgrade, a rules-4 review draw or proposal waiting for finality), and drand's latest round, which the bridge reads itself once a
 minute, is more than `stall_after` (in 3-second rounds) past the last tick. A host that stops ticking keeps a claim from
 lapsing and a proposal from closing with no message waiting. A membership reads drand only when its host reads the
 public beacon (`drand_chain` in the card), so a test host on a private beacon leaves the check off. Under rules 4 it

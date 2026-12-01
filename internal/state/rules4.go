@@ -1761,7 +1761,8 @@ func (p *Proposal) TakesVotes() bool { return p.Status == "open" && p.Rule != ru
 
 // NeedsTick reports whether something in the state waits on the clock: a claimed task's lease, a submission's review
 // draw, a proposal open or applied provisionally, or a scheduled rules upgrade. A host ticks such a swarm even when no entry arrives, or a
-// provisional change would never become final in a quiet swarm.
+// provisional change would never become final in a quiet swarm. A rules-4 proposal waiting for finality counts too:
+// its checkpoint.final applies it at the swarm's round, so that round must keep up with drand meanwhile.
 func (s *State) NeedsTick() bool {
 	if s.Upgrade != nil {
 		return true
@@ -1772,7 +1773,7 @@ func (s *State) NeedsTick() bool {
 		}
 	}
 	for _, p := range s.Proposals {
-		if p.Status == "open" || p.Status == "provisional" {
+		if p.Status == "open" || p.Status == "provisional" || (p.Status == "passed" && p.Rule != "") {
 			return true
 		}
 	}

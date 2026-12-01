@@ -15,6 +15,10 @@ so moving the default is the owner's call. This build applies rules up to 4 (`st
 Time is drand rounds of 3 seconds: an hour is 1200 rounds, a day 28800. Rounds only go forward, and nothing but the
 host's word bounds a tick's round, so under rules 4 every round plus a duration (a window, an extension, a deadline,
 tenure, dormancy, a lease) saturates: past the largest uint64 it is the largest, never a small round already gone.
+The swarm's round is its last tick's, and a host ticks a quiet swarm (nothing waiting on the clock, nothing logged)
+only once something is, so before it logs a member's entry in a rules-4 swarm whose clock has stood still for two of
+its intervals the host ticks first: a proposal or an objection counts its window from the swarm's round, and from a
+stale one the window could be over before it opened (a lazy change final at the next tick, with no time to object).
 
 ## What changes
 
@@ -268,12 +272,14 @@ reviewers. [protocol.md](protocol.md#drawn-reviewers) has the exact rules and se
   who aren't dormant. They are stored in the task's `draw`, so nothing that happens after the submission (joins,
   leaves, votes earned or lost, dormancy) changes who can be drawn. A drawn member who left can't review; the next
   draw covers for it.
-- **Draw rounds are fixed by the first tick after the submission**: `rounds` = that tick's round + `delay_rounds`
-  (default 20, a minute), then every `window_rounds` (600, 30 minutes), `draws` (3) of them, and `open_round` a window
-  after the last. Counting from the swarm's round at the submission instead let a submission in a quiet swarm, whose
-  last tick was long past, fix rounds drand had already published: the submitter could see whom they drew before
-  submitting. An honest host ticks at drand's latest round, and owes the tick (`NeedsTick`), so the rounds are still
-  to come when fixed.
+- **Draw rounds are fixed by the first tick after the submission that makes no draw**: `rounds` = that tick's round +
+  `delay_rounds` (default 20, a minute), then every `window_rounds` (600, 30 minutes), `draws` (3) of them, and
+  `open_round` a window after the last. Counting from the swarm's round at the submission instead let a submission in
+  a quiet swarm, whose last tick was long past, fix rounds drand had already published: the submitter could see whom
+  they drew before submitting. A tick at a pending draw round is passed over for the same reason: the host must log it
+  before any later tick, however late (after an outage of drand or of the host), so its round may be long public. An
+  honest host otherwise ticks at drand's latest round, and owes the tick (`NeedsTick`), so the rounds are still to come
+  when fixed.
 - **The tick at each draw round draws**, from that round's randomness (SHA-256 of its drand signature), the candidate
   not yet drawn with the least SHA-256 of `oas-review-draw`, the randomness, the task id, the submission's entry, the
   draw's number and the candidate. Each remaining candidate is equally likely to hash least, so each draw is uniform;
@@ -321,8 +327,11 @@ round's randomness then.
   submission, and could then hold the submission until a tick gives it a round it likes, or log a join, a leave or a
   tick before it to move its candidates or its entry. The delay is the margin: a host that ticks every 30 seconds lags
   10 rounds at most, half the default delay. A bridge reading drand itself raises `TICKS LAG` for a tick that fixed
-  draws while drand was more than the delay (plus 10 rounds of slack) past its round. A submission doesn't yet carry
-  the round its author saw, which would bound the draw round from the member's side; that is left to do.
+  draws while drand was the delay or more past its round, as it measures drand on receiving the tick (so a slow
+  receipt only overstates the lag): the host knew the first draw's randomness. It measures every such tick logged
+  after its replica last held the host's whole log. The alarm comes after the fact, and only from a bridge following
+  the host then; a submission doesn't yet carry the round its author saw, which would bound the draw round from the
+  member's side (`formal/clock/README.md`, "TICKS LAG evasion"); that is left to do.
 - **Forged signatures.** The randomness is only as good as the check of the tick's signature, and under rules 4 every
   tick's signature must verify under the swarm's beacon key (see "The beacon and tick signatures"): a BLS signature
   is unique for its round, and only the compressed form is taken, so the host can't choose a draw round's randomness.
