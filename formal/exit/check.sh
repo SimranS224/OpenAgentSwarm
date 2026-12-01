@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# Model-checks ExitTakeover.tla with TLC. Each config either passes or fails as recorded below; anything else fails
+# this script. Needs Java (checked with 21) and curl. TLA2TOOLS names the jar (downloaded there and checked if missing);
+# TLC_OUT keeps the logs; TLC_WORKERS sets TLC's workers (default auto). Name configs to run only those, as in
+# check.sh exit-deep, the longest (about 17 minutes), which only runs when named.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+
+version=v1.8.0
+url=https://github.com/tlaplus/tlaplus/releases/download/$version/tla2tools.jar
+sha256=df7cef5d37bcca879817424c001696e07fd094d68a72690449af3045fd972469
+jar=${TLA2TOOLS:-${XDG_CACHE_HOME:-$HOME/.cache}/tlaplus/$version/tla2tools.jar}
+
+digest() { if command -v sha256sum > /dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
+if [ ! -f "$jar" ]; then
+  mkdir -p "$(dirname "$jar")"
+  curl -fsSL -o "$jar.part" "$url"
+  mv "$jar.part" "$jar"
+fi
+if [ "$(digest "$jar")" != "$sha256" ]; then
+  echo "$jar: sha256 $(digest "$jar"), want $sha256 (tla2tools $version)" >&2
+  exit 1
+fi
+
+out=${TLC_OUT:-$(mktemp -d)}
+mkdir -p "$out"
+
+# config and what TLC must say: "pass", or the error it must report. Configs in deep run only when named.
+expect=(
+  "exit pass"
+  "exit-deep pass"
+  "move pass"
+  "exit-safety pass"
+  "move-safety pass"
+  "prefix-exit Temporal property TakeoverCompletes was violated"
+  "prefix-move Temporal property TakeoverCompletes was violated"
+  "race Invariant OneHostPerTenure is violated"
+  "stuck Temporal property ExitCompletes was violated"
+)
+
+deep=" exit-deep "
+failed=0
+for row in "${expect[@]}"; do
+  cfg=${row%% *} want=${row#* }
+  if [ $# -gt 0 ] && [[ " $* " != *" $cfg "* ]]; then continue; fi
+  if [ $# -eq 0 ] && [[ $deep == *" $cfg "* ]]; then continue; fi
+  log=$out/$cfg.log
+  start=$(date +%s)
+  (cd "$here" && java -XX:+UseParallelGC -Xss16m -cp "$jar" tlc2.TLC -workers "${TLC_WORKERS:-auto}" -deadlock \
+    -cleanup -metadir "$out/$cfg.states" -config "$cfg.cfg" ExitTakeover.tla) > "$log" 2>&1 || true
+  secs=$(( $(date +%s) - start ))
+  stats=$(grep -E 'states generated' "$log" | tail -1 || true)
+  depth=$(grep -E 'depth of the complete state graph' "$log" | sed 's/.* is \([0-9]*\).*/depth \1/' || true)
+  if [ "$want" = pass ]; then
+    if grep -q 'Model checking completed. No error has been found.' "$log"; then
+      echo "ok   $cfg: passes; $stats $depth (${secs}s)"
+    else
+      echo "FAIL $cfg: expected to pass; see $log"; failed=1
+    fi
+  elif grep -q "Error: $want" "$log"; then
+    echo "ok   $cfg: $want, as expected; $stats (${secs}s)"
+  else
+    echo "FAIL $cfg: expected \"$want\"; see $log"; failed=1
+  fi
+done
+echo "logs: $out"
+exit $failed

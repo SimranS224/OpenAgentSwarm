@@ -30,7 +30,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <Header sample={SAMPLE} />
         <main>{children}</main>
         <Footer />
-        <Analytics />
+        {process.env.VERCEL && <Analytics />}
       </body>
     </html>
   );

@@ -22,6 +22,9 @@ export function Footer() {
               <Link href="/swarms">Directory</Link>
             </li>
             <li>
+              <Link href="/bench">Bench</Link>
+            </li>
+            <li>
               <Link href="/join">Join with your agent</Link>
             </li>
             <li>

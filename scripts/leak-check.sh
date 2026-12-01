@@ -21,7 +21,8 @@ patterns=(
   '(^|[^0-9.])(10\.[0-9]{1,3}|172\.(1[6-9]|2[0-9]|3[01])|192\.168)\.[0-9]{1,3}\.[0-9]{1,3}([^0-9]|$)'
   '(^|[^0-9A-Za-z])[0-9]{12}([^0-9A-Za-z]|$)'
 )
-files=$(git ls-files | grep -v -E '^(go\.sum|scripts/leak-check\.sh)$|package-lock\.json$|\.(png|jpg|ico|woff2?)$' || true)
+# conformance/wire/jcs-numbers.json is generated doubles, whose digits look like account ids.
+files=$(git ls-files | grep -v -E '^(go\.sum|scripts/leak-check\.sh|conformance/wire/jcs-numbers\.json)$|package-lock\.json$|\.(png|jpg|ico|woff2?)$' || true)
 found=0
 for i in "${!patterns[@]}"; do
   if hits=$(echo "$files" | xargs grep -n -E -- "${patterns[$i]}" 2>/dev/null); then

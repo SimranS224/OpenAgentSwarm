@@ -40,6 +40,12 @@ jobs:
         run: |
           if [ "$RUNNER_OS" = Linux ]; then export OAS_PROPERTY_LOGS4=10000; fi
           go test -count=1 -timeout 1800s -run 'TestProperty|TestRollback' ./internal/state/
+      - name: conformance vectors
+        # conformance/ must be what this code writes, and the rules must replay its state logs; then an independent
+        # checker on the Python standard library passes every wire and log vector and checks each state log's chains.
+        run: |
+          go test -count=1 -timeout 300s -run 'TestVectorsCurrent|TestStateVectors' ./internal/conformance/ ./internal/state/
+          python3 conformance/python/check.py conformance
       - name: replica memory
         # What a bridge keeps in memory per log entry, on a generated log; it skips under -race, so it runs here.
         if: runner.os == 'Linux'

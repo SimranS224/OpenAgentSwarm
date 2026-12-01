@@ -1,7 +1,11 @@
 package host
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
+	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -45,5 +49,30 @@ func TestRecentEntriesStaysUnderItsBytes(t *testing.T) {
 	}
 	if _, ok := r.get(9); !ok {
 		t.Fatal("dropped the newest entry")
+	}
+}
+
+// TestWriteEntriesMatchesTheEncoder checks that a page written by hand decodes to the same entries the JSON encoder
+// writes, with each message's bytes unchanged.
+func TestWriteEntriesMatchesTheEncoder(t *testing.T) {
+	out := []Entry{
+		{Index: 0, ID: "sha256:00", Message: json.RawMessage(`{"a":"x y","b":[1,2]}`)},
+		{Index: 7, ID: "sha256:ff", Message: json.RawMessage(`{"kind":"msg","text":"<p>&</p>"}`)},
+	}
+	rec := httptest.NewRecorder()
+	writeEntries(rec, out)
+	var got []Entry
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("%v: %s", err, rec.Body.String())
+	}
+	for i := range out {
+		if got[i].Index != out[i].Index || got[i].ID != out[i].ID || !bytes.Equal(got[i].Message, out[i].Message) {
+			t.Fatalf("entry %d: %+v, want %+v", i, got[i], out[i])
+		}
+	}
+	empty := httptest.NewRecorder()
+	writeEntries(empty, nil)
+	if strings.TrimSpace(empty.Body.String()) != "[]" {
+		t.Fatalf("an empty page: %q", empty.Body.String())
 	}
 }
