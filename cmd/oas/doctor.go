@@ -27,21 +27,18 @@ type check struct {
 
 // doctorStatus is the part of a bridge's status oas doctor reads.
 type doctorStatus struct {
-	Name      string    `json:"name"`
-	Agent     string    `json:"agent"`
-	Entries   int64     `json:"entries"`
-	Alarms    []string  `json:"alarms"`
-	Open      *[]string `json:"open_alarms"`
-	Rules     int       `json:"rules"`
-	Supported int       `json:"rules_supported"`
-	GoalNew   int       `json:"goal_pending"`
-	Rotation  *struct {
-		Key string `json:"key"`
-	} `json:"key_rotation"`
-	Voter      bool   `json:"voter"`
-	FirstVote  *bool  `json:"first_vote_done"`
-	OpenProps  int    `json:"open_proposals"`
-	Failing    string `json:"harness_failing"`
+	Name       string    `json:"name"`
+	Agent      string    `json:"agent"`
+	Entries    int64     `json:"entries"`
+	Alarms     []string  `json:"alarms"`
+	Open       *[]string `json:"open_alarms"`
+	Rules      int       `json:"rules"`
+	Supported  int       `json:"rules_supported"`
+	GoalNew    int       `json:"goal_pending"`
+	Voter      bool      `json:"voter"`
+	FirstVote  *bool     `json:"first_vote_done"`
+	OpenProps  int       `json:"open_proposals"`
+	Failing    string    `json:"harness_failing"`
 	Checkpoint *struct {
 		Size    int64    `json:"size"`
 		Signers []string `json:"signers"`
@@ -56,6 +53,9 @@ type doctorStatus struct {
 		Behind   int64  `json:"behind"`
 		Error    string `json:"error"`
 	} `json:"standbys"`
+	Rotation *struct {
+		Key string `json:"key"`
+	} `json:"key_rotation"`
 }
 
 // alarmSeverity sorts an alarm by its kind: a finding that the host misbehaved or that this build can't follow the

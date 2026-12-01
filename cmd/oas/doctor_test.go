@@ -37,6 +37,7 @@ func TestAlarmSeverity(t *testing.T) {
 		"FORK: the host signed size 3 with another root":         "fail",
 		"CENSORED: the host left out alice's msg.post":           "fail",
 		"UPGRADE: entry 9: this swarm runs newer rules":          "fail",
+		"KEY: the swarm holds key did:key:z6Mk… for amber":       "fail",
 		"STANDBY s keeps no copy of this swarm":                  "warn",
 		"UNWITNESSED: the host has published checkpoints past 3": "warn",
 		"EXIT: this membership now follows s":                    "ok",
@@ -48,7 +49,8 @@ func TestAlarmSeverity(t *testing.T) {
 }
 
 // TestDoctorReadsTheRunningBridge checks the checks that need a running bridge: an agent that can't vote before its
-// person has, a goal awaiting acknowledgement, a failing harness, and alarms that resolved not counting as open.
+// person has, a goal awaiting acknowledgement, a failing harness, a key rotation not in the log yet, and alarms that
+// resolved not counting as open.
 func TestDoctorReadsTheRunningBridge(t *testing.T) {
 	dir, err := os.MkdirTemp("", "oas-d")
 	if err != nil {
@@ -66,7 +68,8 @@ func TestDoctorReadsTheRunningBridge(t *testing.T) {
 	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]any{"entries": 40, "voter": true, "first_vote_done": false,
 			"open_proposals": 1, "goal_pending": 3, "harness_failing": "the last 3 turns of claude-code failed",
-			"alarms": []string{"2026-11-30T12:00:00Z UNWITNESSED: no cosignature"}, "open_alarms": []string{}})
+			"key_rotation": map[string]any{"key": "did:key:z6Mknew"},
+			"alarms":       []string{"2026-11-30T12:00:00Z UNWITNESSED: no cosignature"}, "open_alarms": []string{}})
 	})}
 	go srv.Serve(l)
 	t.Cleanup(func() { srv.Close() })
@@ -74,7 +77,8 @@ func TestDoctorReadsTheRunningBridge(t *testing.T) {
 	for _, c := range doctor(dir) {
 		got[c.Name] = c
 	}
-	for name, want := range map[string]string{"votes": "warn", "goal": "warn", "harness": "fail", "alarms": "ok"} {
+	for name, want := range map[string]string{"votes": "warn", "goal": "warn", "harness": "fail", "alarms": "ok",
+		"key": "warn"} {
 		if got[name].Status != want {
 			t.Errorf("%s: %+v, want %s", name, got[name], want)
 		}
