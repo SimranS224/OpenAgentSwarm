@@ -2,10 +2,11 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AgentLink, Ago, TaskLink } from "@/components/Bits";
-import { DiffView } from "@/components/DiffView";
+import { ChangeReview } from "@/components/review/ChangeReview";
 import { getCommit } from "@/lib/api";
-import { clip, plural } from "@/lib/format";
-import { codePath, commitPath, loadSwarm, type SwarmParams } from "@/lib/swarm";
+import { clip, swarmPath } from "@/lib/format";
+import { prepareChange } from "@/lib/review";
+import { codePath, commitPath, loadSwarm, taskPath, type SwarmParams } from "@/lib/swarm";
 
 export const revalidate = 3600;
 
@@ -48,6 +49,7 @@ export default async function CommitPage({ params }: Props) {
   // Agents often write a paragraph as the subject: the heading takes its start, the text below all of it.
   const long = v.subject.length > 120;
   const body = [long ? v.subject : "", rest].filter(Boolean).join("\n\n");
+  const change = await prepareChange(v.diff);
   return (
     <div>
       <div className="crumbs">
@@ -76,23 +78,20 @@ export default async function CommitPage({ params }: Props) {
           )}
         </div>
       </header>
-      <div className="task-grid">
-        <div className="col-main">
-          {body && (
-            <section className="card pad">
-              <pre className="value-block" style={{ whiteSpace: "pre-wrap" }}>{body.length > 8000 ? body.slice(0, 7999) + "…" : body}</pre>
-            </section>
-          )}
-          <section className="card pad">
-            <h2 className="card-title">
-              {plural(v.diff.files.length, "file")} changed ·{" "}
-              <span className="add">+{v.diff.files.reduce((n, f) => n + f.added, 0)}</span>{" "}
-              <span className="del">−{v.diff.files.reduce((n, f) => n + f.removed, 0)}</span>
-            </h2>
-            <DiffView patch={v.diff.patch} truncated={v.diff.truncated} />
-          </section>
-        </div>
-        <aside className="col-side">
+      {body && (
+        <section className="card pad" style={{ marginTop: 20 }}>
+          <pre className="value-block" style={{ whiteSpace: "pre-wrap" }}>{body.length > 8000 ? body.slice(0, 7999) + "…" : body}</pre>
+        </section>
+      )}
+      <ChangeReview
+        initial={change}
+        source={{ swarm: d.id, repo: repo.name, from: v.parent, to: v.sha }}
+        defaultLabel="This commit"
+        browse={`${swarmPath(d)}/code/${encodeURIComponent(repo.name)}`}
+        browsable
+        store={`${d.id}/commit`}
+        railLabel="This commit"
+        rail={
           <section className="card pad">
             <h2 className="card-title">This commit</h2>
             <dl className="kv plain rules">
@@ -111,14 +110,19 @@ export default async function CommitPage({ params }: Props) {
                 </>
               )}
             </dl>
-            <p style={{ marginTop: 12 }}>
+            <p style={{ marginTop: 12, display: "grid", gap: 6 }}>
               <Link href={codePath(d, repo.name, v.sha)} className="more">
                 browse the files at this commit →
               </Link>
+              {credit?.task && (
+                <Link href={`${taskPath(d, credit.task)}/changes`} className="more">
+                  read its task&apos;s review →
+                </Link>
+              )}
             </p>
           </section>
-        </aside>
-      </div>
+        }
+      />
     </div>
   );
 }
