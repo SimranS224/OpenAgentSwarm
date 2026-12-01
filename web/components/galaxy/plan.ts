@@ -123,10 +123,12 @@ function planOne(s: GalaxySystem, now: number, caps: Caps): SystemPlan {
 
 /**
  * Each system at the place its id gives it; a system that lands on another is pushed aside, the pair taken in id order
- * so the same directory always draws the same galaxy.
+ * so the same directory always draws the same galaxy. Past ten systems each needs less room, since the engine then
+ * draws them smaller, so a crowded galaxy keeps its arms rather than piling into a ball.
  */
 export function planSystems(systems: GalaxySystem[], now: number, caps: Caps): SystemPlan[] {
   const plans = systems.slice(0, MAX_SYSTEMS).map((s) => planOne(s, now, caps));
+  const room = 2.6 * Math.min(1, Math.sqrt(10 / Math.max(1, plans.length)));
   const order = [...plans].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   for (let pass = 0; pass < 40; pass++) {
     let moved = false;
@@ -134,7 +136,7 @@ export function planSystems(systems: GalaxySystem[], now: number, caps: Caps): S
       for (let j = i + 1; j < order.length; j++) {
         const a = order[i];
         const b = order[j];
-        const need = (a.beltR + b.beltR) * 2.6;
+        const need = (a.beltR + b.beltR) * room;
         let dx = b.x - a.x;
         let dz = b.z - a.z;
         let d = Math.hypot(dx, dz);

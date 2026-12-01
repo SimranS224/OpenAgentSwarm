@@ -20,6 +20,7 @@ import {
   type WebGLRenderTarget,
 } from "three";
 import type { GalaxySystem } from "@/lib/galaxy";
+import { software } from "./gpu";
 import { armAngle, gauss, GALAXY_R, hash, MAX_SYSTEMS, planSystems, rng, type SystemPlan } from "./plan";
 
 export type Palette = {
@@ -44,7 +45,7 @@ type Composer = {
 type SysState = { time: number; pace: number; glow: number; flash: number; birth: number; accepted: number };
 
 const FOV = 38;
-const MAX_FPS_GAP = 15.5;
+const FRAME_MS = 1000 / 60;
 
 const SYS_GLSL = /* glsl */ `
 #define MAXS ${MAX_SYSTEMS}
@@ -65,6 +66,10 @@ vec3 orbit(vec4 o, float w, float t) {
   float a = o.w + w * t;
   return incline(vec3(cos(a) * o.x, 0.0, sin(a) * o.x), o.y, o.z);
 }
+// A radius in the system as device pixels on screen, and how much of a system's fine detail (rings, belt, streaks,
+// halos) shows at that size: a far one is its core and a few small bodies, which would otherwise pile into a glare.
+float onScreen(float radius, float depth) { return radius * uSysScale * uScale / max(0.5, depth); }
+float detail(float px) { return smoothstep(5.0 * uDpr, 19.0 * uDpr, px); }
 `;
 
 const SOFT_FRAG = /* glsl */ `
@@ -131,8 +136,11 @@ export class GalaxyEngine {
   private disposed = false;
   private primed = false;
   private roam = false;
-  private slow = 0;
-  private frames = 0;
+  private rafAt = 0;
+  private interval = FRAME_MS;
+  private skip = 0;
+  private perf = { since: 0, n: 0, slow: 0, crawl: 0 };
+  private shape = "";
 
   private uniforms: Record<string, IUniform>;
   private sysPos = new Float32Array(MAX_SYSTEMS * 4);
@@ -158,15 +166,16 @@ export class GalaxyEngine {
   private base0 = new Float32Array(MAX_SYSTEMS);
   private tmp = new Vector3();
   private onFrame?: (p: Projection[]) => void;
-  private onLost: () => void;
+  private onFail: () => void;
 
-  constructor(canvas: HTMLCanvasElement, opts: { lite: boolean; palette: Palette; onLost: () => void }) {
+  constructor(canvas: HTMLCanvasElement, opts: { lite: boolean; palette: Palette; onFail: () => void }) {
     this.lite = opts.lite;
     this.palette = opts.palette;
-    this.onLost = opts.onLost;
+    this.onFail = opts.onFail;
     this.dpr = Math.min(window.devicePixelRatio || 1, this.lite ? 1.5 : 1.75);
     // Asked for first, so a browser without WebGL 2, or one that would draw it in software at a few frames a second,
-    // keeps the flat hero without three.js logging an error.
+    // keeps the flat hero without three.js logging an error. A browser told to use its software renderer still offers
+    // it without the caveat, so the renderer's name is checked too.
     const context = canvas.getContext("webgl2", {
       antialias: false,
       alpha: false,
@@ -176,6 +185,10 @@ export class GalaxyEngine {
       failIfMajorPerformanceCaveat: true,
     });
     if (!context) throw new Error("no hardware WebGL 2");
+    if (software(context)) {
+      context.getExtension("WEBGL_lose_context")?.loseContext();
+      throw new Error("software WebGL 2");
+    }
     this.renderer = new WebGLRenderer({ canvas, context });
     this.renderer.setPixelRatio(this.dpr);
     this.renderer.setClearColor(new Color(this.palette.ink), 1);
@@ -200,7 +213,7 @@ export class GalaxyEngine {
   private lost = (e: Event) => {
     e.preventDefault();
     this.stop();
-    this.onLost();
+    this.onFail();
   };
 
   /**
@@ -352,11 +365,11 @@ export class GalaxyEngine {
       ncol.push(c.r, c.g, c.b);
       ndat.push(16 + r() * 22, r());
     }
+    // The galaxy's own centre glows warm but stays dimmer than any swarm's core, so the brightest stars are swarms.
     for (const [size, tint, k] of [
-      [70, "#ffb347", 0.08],
-      [40, "#ffc46b", 0.11],
-      [20, "#ffe2b0", 0.16],
-      [8, "#fff4e0", 0.22],
+      [70, "#ffb347", 0.07],
+      [38, "#ffc46b", 0.07],
+      [18, "#ffe2b0", 0.05],
     ] as const) {
       npos.push(0, 0, 0);
       raw(tint, c).multiplyScalar(k);
@@ -414,8 +427,8 @@ export class GalaxyEngine {
         x = Math.cos(th) * rad;
         z = Math.sin(th) * rad;
         y = gauss(r) * 3.2 * Math.max(0.25, 1 - rad / 22);
-        c.copy(warm).lerp(white, r() * 0.4).multiplyScalar(0.22 + r() * 0.3);
-        size = 0.3 + r() * 0.5;
+        c.copy(warm).lerp(white, r() * 0.4).multiplyScalar(0.12 + r() * 0.2);
+        size = 0.3 + r() * 0.4;
       } else if (k < 0.86) {
         const rad = 7 + Math.pow(r(), 0.85) * 96;
         const spread = 0.16 + 0.32 * (rad / GALAXY_R);
@@ -502,11 +515,17 @@ export class GalaxyEngine {
     );
   }
 
-  /** The swarms to draw. Kept per id: a refresh moves nothing that didn't change, and a new swarm is born in place. */
+  /**
+   * The swarms to draw. Kept per id: a refresh moves nothing that didn't change, and a new swarm is born in place. The
+   * buffers are built again only when something they hold changed; a refresh that brings nothing new costs nothing.
+   */
   setSystems(systems: GalaxySystem[]) {
     const now = Date.now();
     const caps = this.lite ? { belt: 110, flow: 24 } : { belt: 260, flow: 48 };
     const plans = planSystems(systems, now, caps);
+    const shape = plans
+      .map((p) => [p.id, p.x, p.z, p.coreR, p.beltR, p.live, p.belt, p.human, p.claimed, p.submitted, p.infall, p.agents.map((a) => a.harness).join("+")].join(" "))
+      .join("\n");
     const fresh = this.plans.length > 0;
     const next = new Map<string, SysState>();
     systems.slice(0, MAX_SYSTEMS).forEach((s, i) => {
@@ -521,6 +540,8 @@ export class GalaxyEngine {
     });
     this.state = next;
     this.plans = plans;
+    if (shape === this.shape) return;
+    this.shape = shape;
     this.projections = plans.map(() => ({ x: 0, y: 0, r: 0, ry: 0, on: false }));
     this.buildSystems();
     this.frame(true);
@@ -589,9 +610,11 @@ export class GalaxyEngine {
               int i = int(aSys + 0.5);
               vec4 P = uSysPos[i]; vec4 A = uSysA[i];
               vec3 p = P.xyz + position * uSysScale * P.w;
-              gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+              vec4 mv = modelViewMatrix * vec4(p, 1.0);
+              gl_Position = projectionMatrix * mv;
               vColor = aColor;
-              vAlpha = (0.03 + 0.1 * uDetail + 0.45 * A.y) * P.w;
+              float fine = max(detail(onScreen(length(position), -mv.z)), A.y);
+              vAlpha = (0.03 + 0.1 * uDetail + 0.45 * A.y) * fine * P.w;
             }`,
             /* glsl */ `
             varying vec3 vColor; varying float vAlpha;
@@ -639,7 +662,8 @@ export class GalaxyEngine {
               float px = clamp(sz, 2.0 * uDpr, 16.0 * uDpr);
               gl_PointSize = px;
               vColor = aColor;
-              vAlpha = clamp(sz / px, 0.45, 1.0) * (0.45 + 0.4 * uDetail + 0.4 * A.y) * P.w;
+              float fine = max(detail(onScreen(aBelt.x, -mv.z)), A.y);
+              vAlpha = clamp(sz / px, 0.45, 1.0) * (0.45 + 0.4 * uDetail + 0.4 * A.y) * mix(0.2, 1.0, fine) * P.w;
             }`,
             SOFT_FRAG,
           ),
@@ -648,8 +672,9 @@ export class GalaxyEngine {
     }
 
     // Work moving: claims flowing from the belt to an agent, submissions from an agent to the core's gate, and
-    // accepted work spiralling into the core. Each is a head and a short trail.
-    const TRAIL = this.lite ? 3 : 5;
+    // accepted work spiralling into the core. Each is a streak, a small head and a tapering tail, in a paler tint of
+    // its status's colour than any body, so it never reads as an agent.
+    const TRAIL = this.lite ? 4 : 8;
     const nFlow = plans.reduce((n, p) => n + p.claimed + p.submitted + p.infall, 0) * TRAIL;
     if (nFlow) {
       const sys = new Float32Array(nFlow);
@@ -658,6 +683,9 @@ export class GalaxyEngine {
       const flow = new Float32Array(nFlow * 4);
       const extra = new Float32Array(nFlow * 2);
       const clr = new Float32Array(nFlow * 3);
+      const white = new Color(1, 1, 1);
+      const claimTint = `#${raw(this.palette.harness("codex")).lerp(white, 0.5).getHexString(LinearSRGBColorSpace)}`;
+      const reviewTint = `#${raw(this.palette.harness("hermes")).lerp(white, 0.5).getHexString(LinearSRGBColorSpace)}`;
       let v = 0;
       plans.forEach((pl, si) => {
         const r = rng(pl.seed + 71);
@@ -676,8 +704,8 @@ export class GalaxyEngine {
           }
         };
         const n = pl.agents.length;
-        for (let k = 0; k < pl.claimed; k++) push(0, k % n, pl.beltR, this.palette.harness("codex"), 5.5 + r() * 3);
-        for (let k = 0; k < pl.submitted; k++) push(1, (k * 7 + 3) % n, pl.coreR * 1.55, this.palette.harness("hermes"), 7 + r() * 3);
+        for (let k = 0; k < pl.claimed; k++) push(0, k % n, pl.beltR, claimTint, 5.5 + r() * 3);
+        for (let k = 0; k < pl.submitted; k++) push(1, (k * 7 + 3) % n, pl.coreR * 1.55, reviewTint, 7 + r() * 3);
         for (let k = 0; k < pl.infall; k++) push(2, 0, pl.beltR * 0.95, this.palette.amber, 4.5 + r() * 3.5);
       });
       add(
@@ -700,7 +728,7 @@ export class GalaxyEngine {
               int i = int(aSys + 0.5);
               vec4 P = uSysPos[i]; vec4 A = uSysA[i];
               float t = A.x;
-              float p = fract(t / aFlow.y + aFlow.z) - aExtra.x * ${(0.11 / 5).toFixed(4)};
+              float p = fract(t / aFlow.y + aFlow.z) - aExtra.x * (aFlow.x > 1.5 ? ${(0.07 / TRAIL).toFixed(4)} : ${(0.11 / TRAIL).toFixed(4)});
               float alpha = 0.0;
               vec3 local = vec3(0.0);
               vec3 agent = orbit(aOrbit, aW, t);
@@ -712,8 +740,8 @@ export class GalaxyEngine {
                 alpha = smoothstep(0.0, 0.12, p) * (1.0 - smoothstep(0.88, 1.0, p));
               } else if (aFlow.x < 1.5) {
                 vec3 gate = normalize(agent + vec3(0.0, 0.001, 0.0)) * aExtra.y;
-                local = mix(agent, gate, smoothstep(0.0, 1.0, min(1.0, p * 1.35)));
-                alpha = smoothstep(0.0, 0.1, p) * (1.0 - smoothstep(0.9, 1.0, p));
+                local = mix(agent, gate, smoothstep(0.0, 1.0, p));
+                alpha = smoothstep(0.0, 0.1, p) * (1.0 - smoothstep(0.78, 1.0, p));
               } else {
                 float r = aExtra.y * pow(1.0 - clamp(p, 0.0, 1.0), 0.75);
                 float ang = aFlow.w + p * 4.6 + 0.03 * t;
@@ -725,11 +753,12 @@ export class GalaxyEngine {
               vec4 mv = modelViewMatrix * vec4(wp, 1.0);
               gl_Position = projectionMatrix * mv;
               float head = 1.0 - aExtra.x / ${TRAIL.toFixed(1)};
-              float sz = (aFlow.x > 1.5 ? 0.11 + 0.11 * head : 0.15 + 0.17 * head) * pow(uSysScale, 0.6) * uScale / max(0.5, -mv.z);
-              float px = clamp(sz, 1.7 * uDpr, 24.0 * uDpr);
+              float sz = (aFlow.x > 1.5 ? 0.07 + 0.13 * head : 0.07 + 0.15 * head) * pow(uSysScale, 0.6) * uScale / max(0.5, -mv.z);
+              float px = clamp(sz, 1.6 * uDpr, 14.0 * uDpr);
               gl_PointSize = px;
-              vColor = aColor;
-              vAlpha = alpha * head * head * clamp(sz / px, 0.45, 1.0) * 1.5 * P.w;
+              vColor = mix(aColor, vec3(1.0), 0.3 * head * head);
+              float fine = max(detail(onScreen(max(aExtra.y, aOrbit.x), -mv.z)), A.y);
+              vAlpha = alpha * pow(head, 1.4) * clamp(sz / px, 0.5, 1.0) * ${(this.lite ? 2.0 : 1.5).toFixed(1)} * fine * P.w;
             }`,
             SOFT_FRAG,
           ),
@@ -763,7 +792,7 @@ export class GalaxyEngine {
             this.uniforms,
             /* glsl */ `${SYS_GLSL}
             attribute float aSys; attribute vec4 aOrbit; attribute float aW; attribute float aSize; attribute vec3 aColor;
-            varying vec3 vColor; varying float vAlpha;
+            varying vec3 vColor; varying float vAlpha; varying float vHalo;
             void main() {
               int i = int(aSys + 0.5);
               vec4 P = uSysPos[i]; vec4 A = uSysA[i];
@@ -771,18 +800,20 @@ export class GalaxyEngine {
               vec4 mv = modelViewMatrix * vec4(p, 1.0);
               gl_Position = projectionMatrix * mv;
               float sz = aSize * 3.9 * pow(uSysScale, 0.6) * (1.0 + 0.3 * A.y) * uScale / max(0.5, -mv.z);
-              gl_PointSize = clamp(sz, 9.0 * uDpr, 110.0 * uDpr);
+              float orbitPx = onScreen(aOrbit.x, -mv.z);
+              gl_PointSize = clamp(sz, clamp(orbitPx * 0.6, 3.0 * uDpr, 9.0 * uDpr), 110.0 * uDpr);
               vColor = aColor;
               vAlpha = P.w;
+              vHalo = max(detail(orbitPx), A.y);
             }`,
             /* glsl */ `
-            varying vec3 vColor; varying float vAlpha;
+            varying vec3 vColor; varying float vAlpha; varying float vHalo;
             void main() {
               vec2 p = gl_PointCoord * 2.0 - 1.0;
               float d = length(p);
               if (d > 1.0) discard;
               float disc = 1.0 - smoothstep(0.3, 0.38, d);
-              float halo = exp(-d * d * 7.0) * 0.5;
+              float halo = exp(-d * d * 7.0) * 0.5 * vHalo;
               float lit = 0.75 + 0.35 * clamp(dot(normalize(p + vec2(0.0001)), vec2(-0.6, 0.8)) * d * 3.0, -1.0, 1.0);
               vec3 col = vColor * mix(1.0, lit, disc);
               float a = (disc + halo * (1.0 - disc)) * vAlpha;
@@ -821,7 +852,7 @@ export class GalaxyEngine {
               gl_Position = projectionMatrix * mv;
               float pulse = 1.0 + 0.05 * sin(A.x * 1.9);
               float sz = aSize * pow(uSysScale, 0.5) * P.w * pulse * (1.0 + 0.22 * A.y + 0.9 * A.z) * uScale / max(0.5, -mv.z);
-              gl_PointSize = clamp(sz, 22.0 * uDpr, 900.0 * uDpr);
+              gl_PointSize = clamp(sz, 22.0 * uDpr * min(1.0, uSysScale * 1.4), 900.0 * uDpr);
               vColor = aColor;
               vAlpha = P.w;
               vFlash = A.z;
@@ -990,6 +1021,9 @@ export class GalaxyEngine {
     if (this.running || this.disposed) return;
     this.running = true;
     this.last = 0;
+    this.rafAt = 0;
+    this.skip = 0;
+    this.perf = { since: 0, n: 0, slow: 0, crawl: 0 };
     this.raf = requestAnimationFrame(this.tick);
   }
 
@@ -1001,15 +1035,24 @@ export class GalaxyEngine {
   private tick = (now: number) => {
     if (!this.running) return;
     this.raf = requestAnimationFrame(this.tick);
-    if (!this.primed || (this.last && now - this.last < MAX_FPS_GAP)) return;
-    const gap = this.last ? now - this.last : 16.7;
+    if (!this.primed) return;
+    if (this.rafAt) {
+      const d = now - this.rafAt;
+      if (d > 2 && d < 40) this.interval += (d - this.interval) * 0.1;
+    }
+    this.rafAt = now;
+    // About 60 frames a second at most, evenly spaced: a 120 or 144 Hz screen draws every other frame, while a 60, 75
+    // or 90 Hz one draws every frame rather than drop to half its rate.
+    if (++this.skip < Math.max(1, Math.floor(FRAME_MS / this.interval + 0.1))) return;
+    this.skip = 0;
+    const gap = this.last ? now - this.last : FRAME_MS;
     const dt = Math.min(0.05, gap / 1000);
     this.last = now;
     this.clock += dt;
     this.updateSystems(dt);
     this.updateCamera(dt);
     this.draw();
-    this.adapt(gap);
+    this.adapt(now, gap);
   };
 
   private updateSystems(dt: number) {
@@ -1126,10 +1169,11 @@ export class GalaxyEngine {
           const b = this.projections[j];
           room = Math.min(room, Math.hypot(a.x - b.x, (a.y - b.y) / sinP) / ((base[i] + base[j]) * 1.1));
         }
-      scale = Math.max(1, Math.min((this.lite ? 22 : 26) / mean, room, 3));
+      // Larger than life when there is room; when there isn't, as with a crowded galaxy, smaller, so none ever touch.
+      scale = Math.max(0.3, Math.min(room, Math.max(1, Math.min((this.lite ? 22 : 26) / mean, 3))));
     }
     this.uniforms.uSysScale.value = scale;
-    this.uniforms.uDetail.value = 1 / scale;
+    this.uniforms.uDetail.value = Math.min(1, 1 / scale);
     this.projections.forEach((pr, i) => {
       pr.r = base[i] * scale;
       pr.ry = pr.r * sinP;
@@ -1143,16 +1187,19 @@ export class GalaxyEngine {
   }
 
   /**
-   * Gives up sharpness, then the bloom, when frames keep running late: later than a browser's own 30 a second cap, as
-   * Chrome's energy saver sets on battery, which no drop in quality would lift.
+   * Every two seconds: when most frames ran late, later than a browser's own 30 a second cap (as Chrome's energy saver
+   * sets on battery, which no drop in quality would lift), it gives up sharpness, then the bloom; and when even the
+   * plainest picture crawls below 20 a second, it hands the hero back to the flat orbit.
    */
-  private adapt(gap: number) {
-    if (gap > 100) return;
-    this.frames++;
-    this.slow = this.slow * 0.95 + (gap > 36 ? 1 : 0) * 0.05;
-    if (this.frames < 90 || this.slow < 0.5) return;
-    this.frames = 0;
-    this.slow = 0;
+  private adapt(now: number, gap: number) {
+    const w = this.perf;
+    w.since ||= now;
+    w.n++;
+    if (gap > 36) w.slow++;
+    if (gap > 50) w.crawl++;
+    if (now - w.since < 2000) return;
+    this.perf = { since: now, n: 0, slow: 0, crawl: 0 };
+    if (w.slow * 2 <= w.n) return;
     if (this.dpr > 1) {
       this.dpr = Math.max(1, this.dpr - 0.25);
       this.renderer.setPixelRatio(this.dpr);
@@ -1160,6 +1207,10 @@ export class GalaxyEngine {
       this.uniforms.uDpr.value = this.dpr;
       this.setLayout(this.size.w, this.size.h, { x: this.size.fx, y: this.size.fy, w: this.size.fw, h: this.size.fh });
     } else if (this.composer) this.disableBloom();
+    else if (w.crawl * 2 > w.n) {
+      this.stop();
+      this.onFail();
+    }
   }
 
   dispose() {

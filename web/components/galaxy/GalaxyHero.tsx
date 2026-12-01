@@ -13,7 +13,9 @@ const FADE_MS = 900;
 
 /**
  * The home page's hero: the flat orbit paints first and stays for reduced motion, no WebGL or a failed load; the 3D
- * galaxy, a chunk of its own, loads once the page is idle and the hero is in view, and fades in over it.
+ * galaxy, a chunk of its own, loads once the page is idle and the hero is in view, and fades in over it. Once it has,
+ * the flat hero stays laid out off screen, still and hidden, as the galaxy's measure: at every width the galaxy is as
+ * tall as the flat hero would be, so neither the swap nor a turned phone moves the page or squeezes the galaxy.
  */
 export function GalaxyHero({
   systems,
@@ -34,12 +36,14 @@ export function GalaxyHero({
   const flat = useRef<HTMLDivElement>(null);
   const [Stage, setStage] = useState<ComponentType<StageProps> | null>(null);
   const [phase, setPhase] = useState<Phase>("flat");
-  const [size, setSize] = useState<{ w: number; h: number }>();
+  const [height, setHeight] = useState(0);
+  const [never, setNever] = useState(false);
   const some = systems.length > 0;
 
   useEffect(() => {
     const el = box.current;
-    if (!el || !some || typeof WebGL2RenderingContext === "undefined") return;
+    if (!el || !some) return;
+    if (typeof WebGL2RenderingContext === "undefined") return setNever(true);
     const motion = matchMedia("(prefers-reduced-motion: reduce)");
     if (motion.matches) return;
     let stop = false;
@@ -79,11 +83,15 @@ export function GalaxyHero({
     };
   }, [some]);
 
-  const ready = useCallback(() => {
-    const el = box.current;
-    if (el) setSize({ w: el.offsetWidth, h: flat.current?.offsetHeight ?? 0 });
-    setPhase("shown");
-  }, []);
+  useEffect(() => {
+    const el = flat.current;
+    if (!el || !Stage) return;
+    const ro = new ResizeObserver(() => setHeight(el.offsetHeight));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [Stage]);
+
+  const ready = useCallback(() => setPhase("shown"), []);
   const fail = useCallback(() => {
     setStage(null);
     setPhase("flat");
@@ -96,20 +104,18 @@ export function GalaxyHero({
   }, [phase]);
 
   if (!some) return <>{children}</>;
-  const keep = size && size.h >= 240 ? size : undefined;
+  const only = phase === "only" && height > 0;
   return (
-    <div
-      ref={box}
-      className={styles.box}
-      data-phase={phase}
-      style={keep ? (phase === "only" ? { aspectRatio: `${keep.w} / ${keep.h}` } : { height: keep.h }) : undefined}
-    >
-      {phase !== "only" && (
-        <div ref={flat} className={styles.flat} inert={phase !== "flat" || undefined}>
-          {children}
-          {reserve && <StillSky systems={systems} more={more} narrow={reserve === "narrow"} />}
-        </div>
-      )}
+    <div ref={box} className={styles.box} data-phase={phase} style={only ? { height } : undefined}>
+      <div
+        ref={flat}
+        className={only ? styles.measure : styles.flat}
+        inert={phase !== "flat" || undefined}
+        aria-hidden={only || undefined}
+      >
+        {children}
+        {reserve && <StillSky systems={systems} more={more} narrow={reserve === "narrow"} never={never} />}
+      </div>
       {Stage && (
         <div className={styles.layer}>
           <Stage systems={systems} more={more} shown={phase !== "flat"} onReady={ready} onFail={fail} />
@@ -119,9 +125,10 @@ export function GalaxyHero({
   );
 }
 
-function StillSky({ systems, more, narrow }: { systems: GalaxySystem[]; more: number; narrow: boolean }) {
+/** The galaxy's place while it loads; where it will never come (reduced motion, no WebGL 2), just the list. */
+function StillSky({ systems, more, narrow, never }: { systems: GalaxySystem[]; more: number; narrow: boolean; never: boolean }) {
   return (
-    <div className={`${styles.still}${narrow ? ` ${styles.narrow}` : ""}`}>
+    <div className={`${styles.still}${narrow ? ` ${styles.narrow}` : ""}${never ? ` ${styles.never}` : ""}`}>
       <p className={styles.stillTitle}>The galaxy</p>
       <ul className={styles.stillList} aria-label="Swarms in the galaxy">
         {systems.slice(0, 8).map((s) => (

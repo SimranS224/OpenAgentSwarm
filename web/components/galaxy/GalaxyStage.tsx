@@ -1,10 +1,23 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent as KeyEvent, type MouseEvent, type PointerEvent, type RefObject } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent as KeyEvent,
+  type MouseEvent,
+  type PointerEvent,
+  type RefObject,
+} from "react";
 import { ago, clip, harness, plural } from "@/lib/format";
 import type { GalaxySystem } from "@/lib/galaxy";
 import { GalaxyEngine, type Palette, type Projection } from "./engine";
+import { hardware } from "./gpu";
 import { isLive } from "./plan";
 import styles from "./Galaxy.module.css";
 
@@ -21,6 +34,12 @@ const REFRESH_MS = 30_000;
 /** Names beside the systems: the most active ones, as many as fit. */
 const NAMED = 12;
 const WIDE = 980;
+/**
+ * Rows of chips under the galaxy, one under a short stage; the swarms that don't fit stay in the list for screen
+ * readers, behind "more".
+ */
+const chipRows = (stageH: number) => (stageH < 480 ? 1 : 2);
+const CHIP_GAP = 8;
 
 /**
  * Where the stage sits in its sky: the bleed on each side, its own size, the bars above and below the systems, and
@@ -60,6 +79,10 @@ function describe(s: GalaxySystem, live: boolean) {
 }
 
 const modified = (e: MouseEvent) => e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey;
+const newTab = (s: GalaxySystem) => window.open(s.href, "_blank", "noopener");
+
+type Rect = { x0: number; x1: number; y0: number; y1: number };
+const overlap = (a: Rect, b: Rect) => Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0)) * Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0));
 
 /** The live galaxy over the hero: the canvas, a label for whichever system is pointed at, and every system as a link. */
 export default function GalaxyStage({ systems: initial, more, shown, onReady, onFail }: StageProps) {
@@ -71,6 +94,7 @@ export default function GalaxyStage({ systems: initial, more, shown, onReady, on
   const [flying, setFlying] = useState<string | null>(null);
   const [legend, setLegend] = useState(false);
   const [explore, setExplore] = useState(false);
+  const [fit, setFit] = useState(Number.POSITIVE_INFINITY);
   const exploreRef = useRef(false);
   exploreRef.current = explore;
   const openRef = useRef<HTMLButtonElement>(null);
@@ -96,6 +120,7 @@ export default function GalaxyStage({ systems: initial, more, shown, onReady, on
   const flyingRef = useRef(false);
   const ready = useRef({ onReady, onFail });
   ready.current = { onReady, onFail };
+  const sync = useRef(() => {});
 
   const layout = useCallback(() => {
     const stage = stageRef.current;
@@ -126,6 +151,7 @@ export default function GalaxyStage({ systems: initial, more, shown, onReady, on
     sky.style.setProperty("--bleed-top", `${b.top}px`);
     sky.style.setProperty("--bleed-left", `${b.left}px`);
     sky.style.setProperty("--bleed-right", `${b.right}px`);
+    stage.style.setProperty("--foot", `${b.foot}px`);
     const fh = Math.max(120, b.h - b.head - b.foot);
     e.setLayout(b.w + b.left + b.right, b.h + b.top, { x: b.left + b.span / 2, y: b.top + b.head + fh / 2, w: b.span, h: fh });
   }, []);
@@ -137,7 +163,7 @@ export default function GalaxyStage({ systems: initial, more, shown, onReady, on
   const place = useCallback((proj: Projection[]) => {
     const b = box.current;
     const list = systemsRef.current;
-    const taken: { x0: number; x1: number; y0: number; y1: number }[] = [];
+    const taken: Rect[] = [];
     const card = cardRef.current;
     const id = activeRef.current;
     const at = id ? list.findIndex((s) => s.id === id) : -1;
@@ -149,21 +175,37 @@ export default function GalaxyStage({ systems: initial, more, shown, onReady, on
       const bottom = b.h - b.foot - 4;
       const clampY = (y: number) => Math.max(top, Math.min(bottom - ch, y));
       const clampX = (x: number) => Math.max(6, Math.min(b.span - cw - 6, x));
+      // On a phone the card docks across the stage, at the top or, for a system in the top half, at the bottom.
       let x = (b.w - cw) / 2;
-      let y = top;
+      let y = p.y - b.top < (top + bottom) / 2 ? clampY(bottom - ch) : top;
       if (b.w >= 420) {
         const sx = p.x - b.left;
         const sy = p.y - b.top;
         const gap = Math.max(16, p.r * 1.05);
+        const body = { x0: sx - p.r, x1: sx + p.r, y0: sy - Math.max(12, p.ry * 1.25), y1: sy + Math.max(12, p.ry * 1.25) };
+        // Beside the system on whichever side has room, else in a corner of the sky; where nothing is clear of it, as
+        // for a lone system close up, wherever the card hides the least of it.
         const spots = [
-          { x: sx + gap, y: clampY(sy - ch / 2) },
-          { x: sx - gap - cw, y: clampY(sy - ch / 2) },
-          { x: clampX(sx - cw / 2), y: sy + gap * 0.7 },
-          { x: clampX(sx - cw / 2), y: sy - gap * 0.7 - ch },
+          [sx + gap, sy - ch / 2],
+          [sx - gap - cw, sy - ch / 2],
+          [sx - cw / 2, sy + gap * 0.7],
+          [sx - cw / 2, sy - gap * 0.7 - ch],
+          [b.span, top],
+          [b.span, bottom],
+          [0, top],
+          [0, bottom],
         ];
-        const best = spots.find((c) => c.x >= 6 && c.x + cw <= b.span - 6 && c.y >= top && c.y + ch <= bottom) ?? spots[0];
-        x = clampX(best.x);
-        y = clampY(best.y);
+        let least = Infinity;
+        for (const [cx, cy] of spots) {
+          const at = { x: clampX(cx), y: clampY(cy) };
+          const hidden = overlap(body, { x0: at.x, x1: at.x + cw, y0: at.y, y1: at.y + ch });
+          if (hidden < least - 1) {
+            least = hidden;
+            x = at.x;
+            y = at.y;
+          }
+          if (hidden === 0) break;
+        }
       }
       card.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
       taken.push({ x0: x, x1: x + cw, y0: y, y1: y + ch });
@@ -186,33 +228,81 @@ export default function GalaxyStage({ systems: initial, more, shown, onReady, on
     });
   }, []);
 
+  // The chips under the galaxy: as many as fit in their rows with the "more" link after them. Each chip's width is
+  // measured once while it is shown (a change of name or count measures it again) and the rows are worked out from
+  // those, so a resize needs no new measure.
+  const chipW = useRef(new Map<string, number>());
+  const chipKey = (s: GalaxySystem) => `${s.id}\u0000${s.name}\u0000${s.accepted}`;
+  const fitChips = useCallback(() => {
+    const ul = footRef.current;
+    if (!ul) return;
+    const list = systemsRef.current;
+    const items = ul.children;
+    list.forEach((s, i) => {
+      const li = items[i] as HTMLElement | undefined;
+      if (li && !li.hasAttribute("data-out")) chipW.current.set(chipKey(s), li.getBoundingClientRect().width);
+    });
+    const widths = list.map((s) => chipW.current.get(chipKey(s)));
+    if (widths.some((w) => w === undefined)) return setFit(Number.POSITIVE_INFINITY);
+    const moreW = (ul.querySelector<HTMLElement>("li[data-more]")?.getBoundingClientRect().width || 150) + 10;
+    const cs = getComputedStyle(ul);
+    const room = ul.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) + 0.5;
+    const rows = chipRows(stageRef.current?.offsetHeight ?? 0);
+    const fits = (k: number) => {
+      let row = 0;
+      let x = -CHIP_GAP;
+      const put = (w: number) => {
+        if (x + CHIP_GAP + w <= room) x += CHIP_GAP + w;
+        else if (++row < rows) x = w;
+        else return false;
+        return true;
+      };
+      for (let i = 0; i < k; i++) if (!put(widths[i]!)) return false;
+      return (k === list.length && more === 0) || put(moreW);
+    };
+    let k = list.length;
+    while (k > 0 && !fits(k)) k--;
+    setFit(k);
+  }, [more]);
+
+  useLayoutEffect(() => {
+    fitChips();
+    layout();
+  }, [fit, systems, explore, fitChips, layout]);
+
   // The engine lives as long as the stage: built once on a canvas of its own (a disposed engine's canvas has lost its
-  // context for good), given the systems and the layout, then shown on its first frame.
+  // context for good), given the systems and the layout, then shown on its first frame. A machine that would draw it in
+  // software is found out in a worker first, and keeps the flat hero.
   useEffect(() => {
     const sky = skyRef.current;
     if (!sky) return;
     const canvas = document.createElement("canvas");
-    sky.prepend(canvas);
-    let e: GalaxyEngine;
+    let e: GalaxyEngine | undefined;
     let alive = true;
-    try {
-      e = new GalaxyEngine(canvas, { lite: lite(), palette: palette(), onLost: () => ready.current.onFail() });
-    } catch {
-      canvas.remove();
-      ready.current.onFail();
-      return;
-    }
-    engine.current = e;
-    e.onProject(place);
-    layout();
-    e.ready().then(
-      () => alive && ready.current.onReady(),
-      () => alive && ready.current.onFail(),
-    );
+    hardware().then((ok) => {
+      if (!alive) return;
+      if (ok === false) return ready.current.onFail();
+      sky.prepend(canvas);
+      try {
+        e = new GalaxyEngine(canvas, { lite: lite(), palette: palette(), onFail: () => ready.current.onFail() });
+      } catch {
+        canvas.remove();
+        return ready.current.onFail();
+      }
+      engine.current = e;
+      e.onProject(place);
+      e.setSystems(systemsRef.current);
+      layout();
+      sync.current();
+      e.ready().then(
+        () => alive && ready.current.onReady(),
+        () => alive && ready.current.onFail(),
+      );
+    });
     return () => {
       alive = false;
       engine.current = null;
-      e.dispose();
+      e?.dispose();
       canvas.remove();
     };
   }, [layout, place]);
@@ -235,44 +325,57 @@ export default function GalaxyStage({ systems: initial, more, shown, onReady, on
     const stage = stageRef.current;
     if (!stage) return;
     let visible = false;
-    const sync = () => {
+    sync.current = () => {
       const e = engine.current;
       if (!e) return;
       if (visible && document.visibilityState === "visible") e.start();
       else e.stop();
     };
+    const run = () => sync.current();
     const io = new IntersectionObserver(([entry]) => {
       visible = entry.isIntersecting;
-      sync();
+      run();
     });
     io.observe(stage);
-    const ro = new ResizeObserver(() => layout());
+    const ro = new ResizeObserver(() => {
+      fitChips();
+      layout();
+    });
     ro.observe(stage);
     const onScroll = () => {
       const b = box.current;
       engine.current?.setScroll(window.scrollY / Math.max(1, b.top + b.h + 140));
     };
-    document.addEventListener("visibilitychange", sync);
+    document.addEventListener("visibilitychange", run);
     window.addEventListener("resize", layout);
     window.addEventListener("scroll", onScroll, { passive: true });
     return () => {
       io.disconnect();
       ro.disconnect();
-      document.removeEventListener("visibilitychange", sync);
+      document.removeEventListener("visibilitychange", run);
       window.removeEventListener("resize", layout);
       window.removeEventListener("scroll", onScroll);
     };
-  }, [layout]);
+  }, [layout, fitChips]);
 
-  // Live: the directory read again every 30 seconds while the page is in view.
+  // Live: the directory read again every 30 seconds while the page is in view. An unchanged answer changes nothing
+  // but which swarms count as active now.
+  const lastJson = useRef<string | null>(null);
   useEffect(() => {
     const id = window.setInterval(async () => {
       if (document.visibilityState !== "visible" || flyingRef.current) return;
       try {
         const res = await fetch("/api/galaxy", { cache: "no-store" });
         if (!res.ok) return;
-        const next = (await res.json()) as GalaxySystem[];
-        if (Array.isArray(next) && next.length) setSystems(next);
+        const text = await res.text();
+        const next = JSON.parse(text) as GalaxySystem[];
+        lastJson.current ??= JSON.stringify(systemsRef.current);
+        if (!Array.isArray(next) || !next.length) return;
+        if (text === lastJson.current) engine.current?.setSystems(systemsRef.current);
+        else {
+          lastJson.current = text;
+          setSystems(next);
+        }
       } catch {}
       setClock((n) => n + 1);
     }, REFRESH_MS);
@@ -306,17 +409,28 @@ export default function GalaxyStage({ systems: initial, more, shown, onReady, on
     return () => window.removeEventListener("keydown", onKey);
   }, [pinned, legend, explore]);
 
-  // Full screen: the page under it stops scrolling, the camera roams, and focus stays inside until it closes.
+  // Full screen: the page under it stops scrolling and goes inert, the camera roams, and focus stays inside until it
+  // closes. Everything beside the stage, at every level up to the body, is made inert, and put back as it was after.
   useEffect(() => {
     if (!explore) return;
     const html = document.documentElement;
     const overflow = html.style.overflow;
     html.style.overflow = "hidden";
+    const made: Element[] = [];
+    for (let el = stageRef.current as Element | null; el?.parentElement; el = el.parentElement) {
+      for (const sib of el.parentElement.children)
+        if (sib !== el && !sib.hasAttribute("inert")) {
+          sib.setAttribute("inert", "");
+          made.push(sib);
+        }
+      if (el.parentElement === document.body) break;
+    }
     engine.current?.setRoam(true);
     engine.current?.setScroll(0);
     closeRef.current?.focus();
     return () => {
       html.style.overflow = overflow;
+      for (const el of made) el.removeAttribute("inert");
       engine.current?.setRoam(false);
       openRef.current?.focus();
     };
@@ -324,13 +438,14 @@ export default function GalaxyStage({ systems: initial, more, shown, onReady, on
 
   const trap = (ev: KeyEvent<HTMLDivElement>) => {
     if (!explore || ev.key !== "Tab") return;
-    const items = [...(stageRef.current?.querySelectorAll<HTMLElement>("a[href], button") ?? [])];
+    const items = [...(stageRef.current?.querySelectorAll<HTMLElement>("a[href]:not([tabindex='-1']), button") ?? [])];
     const first = items[0];
     const last = items[items.length - 1];
-    if (ev.shiftKey && document.activeElement === first) {
+    const inside = items.includes(document.activeElement as HTMLElement);
+    if (ev.shiftKey && (document.activeElement === first || !inside)) {
       ev.preventDefault();
       last?.focus();
-    } else if (!ev.shiftKey && document.activeElement === last) {
+    } else if (!ev.shiftKey && (document.activeElement === last || !inside)) {
       ev.preventDefault();
       first?.focus();
     }
@@ -361,12 +476,23 @@ export default function GalaxyStage({ systems: initial, more, shown, onReady, on
   const gesture = useRef({ moved: false, pinch: 0, x0: 0, y0: 0 });
   const [dragging, setDragging] = useState(false);
   const [over, setOver] = useState(false);
-  const at = (ev: PointerEvent) => {
+  const at = (ev: { clientX: number; clientY: number }) => {
     const r = hitRef.current!.getBoundingClientRect();
     return { x: ev.clientX - r.left + box.current.left, y: ev.clientY - r.top + box.current.top };
   };
+  const systemAt = (ev: { clientX: number; clientY: number }) => {
+    const p = at(ev);
+    const id = engine.current?.pick(p.x, p.y) ?? null;
+    return id ? systemsRef.current.find((x) => x.id === id) : undefined;
+  };
+  // A mouse's other buttons do what they do on a link: the middle one opens the swarm in a new tab, the right one only
+  // opens the menu.
   const onPointerDown = (ev: PointerEvent) => {
     if (flyingRef.current) return;
+    if (ev.pointerType === "mouse" && ev.button !== 0) {
+      if (ev.button === 1 && systemAt(ev)) ev.preventDefault();
+      return;
+    }
     pointers.current.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
     hitRef.current?.setPointerCapture(ev.pointerId);
     if (pointers.current.size === 1) gesture.current = { moved: false, pinch: 0, x0: ev.clientX, y0: ev.clientY };
@@ -413,11 +539,11 @@ export default function GalaxyStage({ systems: initial, more, shown, onReady, on
     setDragging(false);
     engine.current?.release();
     if (cancelled || gesture.current.moved) return;
-    const p = at(ev);
-    const id = engine.current?.pick(p.x, p.y) ?? null;
-    const s = id ? systemsRef.current.find((x) => x.id === id) : undefined;
+    const s = systemAt(ev);
     if (ev.pointerType === "mouse") {
-      if (s) enter(s);
+      if (!s) return;
+      if (ev.metaKey || ev.ctrlKey || ev.shiftKey) newTab(s);
+      else enter(s);
       return;
     }
     if (!s) setPinned(null);
@@ -435,6 +561,8 @@ export default function GalaxyStage({ systems: initial, more, shown, onReady, on
       className={`${styles.stage}${shown ? ` ${styles.shown}` : ""}${flying ? ` ${styles.flying}` : ""}${explore ? ` ${styles.explore}` : ""}`}
       role={explore ? "dialog" : "group"}
       aria-modal={explore || undefined}
+      tabIndex={explore ? -1 : undefined}
+      inert={!shown || undefined}
       aria-label={`The galaxy: ${plural(systems.length, "swarm")} as star systems, live${explore ? ", full screen" : ""}`}
       onKeyDown={trap}
     >
@@ -453,6 +581,15 @@ export default function GalaxyStage({ systems: initial, more, shown, onReady, on
         onPointerMove={onPointerMove}
         onPointerUp={(ev) => endPointer(ev, false)}
         onPointerCancel={(ev) => endPointer(ev, true)}
+        onAuxClick={(ev) => {
+          const s = ev.button === 1 ? systemAt(ev) : undefined;
+          if (s) newTab(s);
+        }}
+        onContextMenu={() => {
+          pointers.current.clear();
+          gesture.current.moved = true;
+          setDragging(false);
+        }}
         onPointerLeave={(ev) => {
           if (ev.pointerType === "mouse" && !pointers.current.size) {
             setHover(null);
@@ -481,7 +618,7 @@ export default function GalaxyStage({ systems: initial, more, shown, onReady, on
         </p>
         <div className={styles.tools}>
           <button type="button" className={styles.info} aria-expanded={legend} aria-controls={legendId} onClick={() => setLegend((v) => !v)}>
-            {legend ? "Close" : "What am I seeing?"}
+            What am I seeing?
           </button>
           {explore ? (
             <button ref={closeRef} type="button" className={`${styles.info} ${styles.icon}`} onClick={() => setExplore(false)} aria-label="Leave full screen">
@@ -509,7 +646,7 @@ export default function GalaxyStage({ systems: initial, more, shown, onReady, on
           <ul>
             <li>
               <i style={{ background: "var(--amber-2)", boxShadow: "0 0 8px var(--amber)" }} />
-              Each star is a swarm. It grows with the work its voters accepted.
+              Each named star is a swarm. It grows with the work its voters accepted.
             </li>
             <li>
               <i style={{ background: "var(--h-claude)" }} />
@@ -522,30 +659,36 @@ export default function GalaxyStage({ systems: initial, more, shown, onReady, on
               The dim belt is open work; red is waiting for a person.
             </li>
             <li>
-              <i style={{ background: "var(--h-codex)" }} />
-              Teal sparks are claims travelling to an agent.
+              <i className={styles.streak} style={{ "--c": "var(--h-codex)" } as CSSProperties} />
+              Pale teal streaks are claims travelling to an agent.
             </li>
             <li>
-              <i style={{ background: "var(--h-hermes)" }} />
-              Violet ones are submissions on their way to review.
+              <i className={styles.streak} style={{ "--c": "var(--h-hermes)" } as CSSProperties} />
+              Pale violet ones are submissions on their way to review.
             </li>
             <li>
-              <i style={{ background: "var(--amber)" }} />
-              Amber sparks are this week&apos;s accepted work, falling into the core.
+              <i className={styles.streak} style={{ "--c": "var(--amber)" } as CSSProperties} />
+              Amber streaks are this week&apos;s accepted work, falling into the core.
+            </li>
+            <li>
+              <i style={{ background: "radial-gradient(circle, #ffe2b0, #ffb34755 60%, transparent)" }} />
+              The soft glow far behind is the galaxy&apos;s own centre, not a swarm.
             </li>
           </ul>
           <p>Drag to look around. Point at a star for its swarm; click it, or pick it below, to fly in.</p>
         </div>
       )}
-      {shownSystem && <Card s={shownSystem} pinned={pinned === shownSystem.id} cardRef={cardRef} onOpen={() => enter(shownSystem)} now={now} />}
+      {shownSystem && <Card key={shownSystem.id} s={shownSystem} pinned={pinned === shownSystem.id} cardRef={cardRef} onOpen={() => enter(shownSystem)} now={now} />}
       <ul ref={footRef} className={styles.list} aria-label="Swarms in the galaxy">
-        {systems.map((s) => {
+        {systems.map((s, i) => {
           const live = isLive(s.lastActive, now);
+          const out = i >= fit;
           return (
-            <li key={s.id}>
+            <li key={s.id} data-out={out || undefined}>
               <a
                 href={s.href}
                 aria-label={describe(s, live)}
+                tabIndex={out ? -1 : undefined}
                 className={styles.chip}
                 data-on={active === s.id || undefined}
                 onMouseEnter={() => setHover(s.id)}
@@ -565,10 +708,10 @@ export default function GalaxyStage({ systems: initial, more, shown, onReady, on
             </li>
           );
         })}
-        {more > 0 && (
-          <li>
+        {more + Math.max(0, systems.length - fit) > 0 && (
+          <li data-more="">
             <a href="/swarms" className={`${styles.chip} ${styles.moreChip}`}>
-              {plural(more, "more swarm")} →
+              {plural(more + Math.max(0, systems.length - fit), "more swarm")} →
             </a>
           </li>
         )}
@@ -580,11 +723,31 @@ export default function GalaxyStage({ systems: initial, more, shown, onReady, on
   );
 }
 
+/**
+ * A tapped system's card flies in when tapped itself. Only a press that began on the card counts: the tap that pinned
+ * it ends with a click the browser sends to whatever is under the finger then, which is the card that just appeared.
+ */
 function Card({ s, pinned, cardRef, onOpen, now }: { s: GalaxySystem; pinned: boolean; cardRef: RefObject<HTMLDivElement | null>; onOpen: () => void; now: number }) {
   const live = isLive(s.lastActive, now);
   const total = s.harnesses.reduce((n, [, c]) => n + c, 0);
+  const pressed = useRef(false);
   return (
-    <div ref={cardRef} className={styles.card} data-pinned={pinned || undefined} aria-hidden="true" onClick={pinned ? onOpen : undefined}>
+    <div
+      ref={cardRef}
+      className={styles.card}
+      data-pinned={pinned || undefined}
+      aria-hidden="true"
+      onPointerDown={() => {
+        pressed.current = pinned;
+      }}
+      onPointerCancel={() => {
+        pressed.current = false;
+      }}
+      onClick={() => {
+        if (pinned && pressed.current) onOpen();
+        pressed.current = false;
+      }}
+    >
       <div className={styles.cardTop}>
         <span className={`${styles.dot}${live ? ` ${styles.on}` : ""}`} />
         <span>{live ? "active now" : s.lastActive ? `last active ${ago(s.lastActive, now)}` : "quiet"}</span>

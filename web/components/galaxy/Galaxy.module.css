@@ -11,6 +11,10 @@
   pointer-events: auto;
 }
 
+.stage:focus {
+  outline: none;
+}
+
 .sky {
   position: absolute;
   bottom: 0;
@@ -163,6 +167,11 @@
   border-color: var(--text-3);
 }
 
+.info[aria-expanded="true"] {
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--amber) 70%, transparent);
+}
+
 .icon {
   display: grid;
   place-items: center;
@@ -207,9 +216,9 @@
 }
 
 .explore .list {
-  left: max(16px, env(safe-area-inset-left));
-  right: max(16px, env(safe-area-inset-right));
-  bottom: max(10px, env(safe-area-inset-bottom));
+  left: max(11px, calc(env(safe-area-inset-left) - 5px));
+  right: max(11px, calc(env(safe-area-inset-right) - 5px));
+  bottom: max(5px, calc(env(safe-area-inset-bottom) - 5px));
 }
 
 .explore .legend {
@@ -220,7 +229,7 @@
 .hint {
   position: absolute;
   left: 50%;
-  bottom: calc(max(10px, env(safe-area-inset-bottom)) + 58px);
+  bottom: calc(var(--foot, 48px) + max(5px, env(safe-area-inset-bottom)) + 6px);
   transform: translateX(-50%);
   margin: 0;
   width: max-content;
@@ -287,6 +296,14 @@
 
 .legend li i:last-of-type {
   margin-right: 4px;
+}
+
+.legend li i.streak {
+  width: 16px;
+  height: 3px;
+  border-radius: 3px;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--c) 50%, #fff));
+  transform: translateY(-3px);
 }
 
 .legend p {
@@ -444,28 +461,29 @@
 
 .list {
   position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
+  left: -5px;
+  right: -5px;
+  bottom: -5px;
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   margin: 0;
-  padding: 10px 2px 4px;
+  padding: 10px 5px 5px;
   list-style: none;
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
-  scroll-snap-type: x proximity;
-  scrollbar-width: none;
-  mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent);
-}
-
-.list::-webkit-scrollbar {
-  display: none;
 }
 
 .list li {
   flex: none;
-  scroll-snap-align: start;
+  max-width: 100%;
+}
+
+.list li[data-out] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .chip {

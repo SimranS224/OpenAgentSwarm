@@ -3,18 +3,22 @@
   min-width: 0;
 }
 
-.box[data-phase="shown"],
-.box[data-phase="only"] {
-  min-height: 320px;
-  max-height: 86vh;
-}
-
 .flat {
   transition: opacity 0.9s ease;
 }
 
 .box[data-phase="shown"] .flat {
   opacity: 0;
+}
+
+.measure {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateX(-300vw);
 }
 
 .layer {
@@ -92,4 +96,26 @@
   .still.narrow {
     display: none;
   }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .still {
+    aspect-ratio: auto;
+    padding: 0;
+    background: none;
+  }
+
+  .still .stillTitle {
+    display: none;
+  }
+}
+
+.still.never {
+  aspect-ratio: auto;
+  padding: 0;
+  background: none;
+}
+
+.still.never .stillTitle {
+  display: none;
 }
