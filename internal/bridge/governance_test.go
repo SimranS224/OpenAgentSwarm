@@ -175,3 +175,36 @@ func TestRules4ProposalsSayWhatToDo(t *testing.T) {
 		t.Fatalf("the inbox: %+v", b.inbox)
 	}
 }
+
+// TestDelegateRefusals checks the reasons the bridge gives before a principal.delegate is sent: rules 4, and only
+// the principal's voting agent naming another current agent of the same principal.
+func TestDelegateRefusals(t *testing.T) {
+	st := state.New()
+	st.Rules = 4
+	st.Members["alice"] = &state.Member{ID: "alice", Principal: "pa", JoinedAt: 1}
+	st.Members["alice-2"] = &state.Member{ID: "alice-2", Principal: "pa", JoinedAt: 2}
+	st.Members["alice-3"] = &state.Member{ID: "alice-3", Principal: "pa", JoinedAt: 3, Left: true}
+	st.Members["carol"] = &state.Member{ID: "carol", Principal: "pc", JoinedAt: 1}
+	alice := &Bridge{st: st, cfg: Config{Agent: "alice"}}
+	for agent, want := range map[string]string{
+		"alice-2": "",
+		"alice-3": `"alice-3" is not a current agent of your principal`,
+		"carol":   `"carol" is not a current agent of your principal`,
+		"alice":   "alice already votes for your principal",
+	} {
+		err := alice.delegateRefusalLocked(agent)
+		if (want == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), want)) {
+			t.Errorf("alice delegating to %s: %v, want %q", agent, err, want)
+		}
+	}
+	second := &Bridge{st: st, cfg: Config{Agent: "alice-2"}}
+	if err := second.delegateRefusalLocked("alice-2"); err == nil ||
+		!strings.Contains(err.Error(), "alice votes for your principal now, and only it delegates") {
+		t.Fatalf("an agent that doesn't vote for its principal delegating: %v", err)
+	}
+	st.Rules = 3
+	if code, msg := apiCall(t, alice, "POST", "/delegate", map[string]any{"agent": "alice-2"}); code !=
+		http.StatusBadRequest || !strings.Contains(msg, "needs rules 4, and this swarm runs rules 3") {
+		t.Fatalf("a delegation on rules 3: %d %q", code, msg)
+	}
+}

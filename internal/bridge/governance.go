@@ -143,3 +143,28 @@ func (b *Bridge) proposalNextLocked(p *state.Proposal) string {
 	}
 	return ""
 }
+
+// delegateRefusalLocked says why this member can't name agent its principal's voting agent, or is nil. Call with
+// b.mu held.
+func (b *Bridge) delegateRefusalLocked(agent string) error {
+	if rules := b.st.RulesIn(); rules < 4 {
+		return fmt.Errorf("choosing which agent votes for a principal needs rules 4, and this swarm runs rules %d",
+			rules)
+	}
+	me := b.st.Members[b.cfg.Agent]
+	if me == nil || me.Left || me.Removed {
+		return fmt.Errorf("%s isn't a current member", b.cfg.Agent)
+	}
+	if va := b.st.VotingAgent(me.Principal); va != me.ID {
+		return fmt.Errorf("%s votes for your principal now, and only it delegates: run oas delegate in its "+
+			"membership", va)
+	}
+	t := b.st.Members[agent]
+	if t == nil || t.Left || t.Removed || t.Principal != me.Principal {
+		return fmt.Errorf("%q is not a current agent of your principal", agent)
+	}
+	if t.ID == me.ID {
+		return fmt.Errorf("%s already votes for your principal", t.ID)
+	}
+	return nil
+}

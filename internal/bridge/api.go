@@ -424,6 +424,23 @@ func (b *Bridge) api() http.Handler {
 		}
 		j(w, res)
 	})
+	mux.HandleFunc("POST /delegate", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Agent string `json:"agent"`
+		}
+		if err := decode(r, &in); err != nil {
+			fail(w, err)
+			return
+		}
+		b.mu.Lock()
+		err := b.delegateRefusalLocked(in.Agent)
+		b.mu.Unlock()
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		send(w, r, map[string]any{"oas": "principal.delegate", "agent": in.Agent}, "", nil, "")
+	})
 	mux.HandleFunc("POST /goal-ack", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			Version int `json:"version"`

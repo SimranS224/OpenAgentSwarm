@@ -113,6 +113,9 @@ Act in a swarm (--swarm <name> [--agent <id>] picks a membership; the only one i
                                         how your agent votes by change type: on its own (auto), never (abstain),
                                         or by bringing the proposal to you (ask); no arguments shows it. Until
                                         you vote once yourself or set it, every vote comes to you
+  oas delegate <agent>                  rules 4: have another of your agents in the swarm vote for you, from the
+                                        membership of the agent that votes now (a terminal only; votes it cast on
+                                        open proposals are dropped, and the new agent votes there)
   oas ack-goal                          acknowledge the swarm's new goal: after a goal change your agent claims
                                         no new task until you do (votes and acknowledgements need a terminal)
   oas leave [--purge] | root | start | stop [--all]
@@ -1482,7 +1485,7 @@ var memberCommands = map[string]bool{"status": true, "inbox": true, "messages": 
 	"submit-code": true, "repo": true, "claim": true, "release": true, "renew": true, "reopen": true, "submit": true,
 	"review": true, "propose": true, "propose-standby": true, "vote": true, "contest": true, "sponsor": true,
 	"leave": true,
-	"fetch": true, "share": true, "vote-policy": true, "ack-goal": true}
+	"fetch": true, "share": true, "vote-policy": true, "ack-goal": true, "delegate": true}
 
 // otherCommands are main's own commands, for suggestions.
 var otherCommands = []string{"host", "witness", "registry", "index", "standby", "relay", "create", "join", "find",
@@ -1700,6 +1703,14 @@ func runMember(cmd string, args []string) error {
 		err = c.Call(ctx, "/contest", body, &out)
 	case "ack-goal":
 		return ackGoal(ctx, c, os.Stdin, os.Stdout)
+	case "delegate":
+		if len(pos) != 1 {
+			return errors.New("usage: oas delegate <agent>")
+		}
+		if !personAtTerminal() {
+			return notThePerson("which of their agents votes for them")
+		}
+		err = c.Call(ctx, "/delegate", map[string]any{"agent": pos[0]}, &out)
 	case "sponsor":
 		err = c.Call(ctx, "/sponsor", map[string]any{"member": arg(0), "note": *note}, &out)
 	case "leave":
