@@ -1,0 +1,115 @@
+package e2e
+
+import (
+	"context"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/earakely-scale/OpenAgentSwarm/internal/bridge"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/host"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
+)
+
+// TestContestTurnsALazyGrantIntoAVote runs rules 4's objection through a bridge's socket API, as the CLI and the MCP
+// server do: a role is created by vote, a grant of it applies provisionally once its objection window passes, the
+// founder's objection undoes it and makes it a majority vote, and that vote passing grants the role again.
+func TestContestTurnsALazyGrantIntoAVote(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r := startHostConfig(t, host.Config{Dir: t.TempDir(), Name: "test-host", Key: proto.NewKey(), DrandURL: fakeDrand(t),
+		AllowCreate: true, TickEvery: 200 * time.Millisecond})
+	goWait(t, ctx, func(ctx context.Context) { r.h.Run(ctx) })
+	founder := proto.NewKey()
+	url, id := createSwarmRules(t, r, founder, state.Policy{Listed: true, Windows: map[string]state.Window{
+		"role.create": {Min: 1, Max: 6000}, "role.grant": {Min: 1, Max: 6000}, "objected": {Min: 1, Max: 6000}}}, 4)
+	fb := member(t, url, id, "founder", founder, r.url, "")
+	goWait(t, ctx, func(ctx context.Context) { fb.Serve(ctx) })
+	joined(t, ctx, url, id, "bob", r.url, t.TempDir())
+	client := bridge.NewClient(fb.Dir)
+	for i := 0; i < 100 && !client.Alive(ctx); i++ {
+		time.Sleep(50 * time.Millisecond)
+	}
+	for i := 0; i < 100 && fb.State().Members["bob"] == nil; i++ {
+		time.Sleep(50 * time.Millisecond)
+	}
+	propose := func(typ, value string) string {
+		t.Helper()
+		var out struct {
+			Proposal string `json:"proposal"`
+		}
+		if err := client.Call(ctx, "/propose", map[string]any{"type": typ, "value": value,
+			"rationale": "bob reviews carefully"}, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out.Proposal
+	}
+	view := func(pid string) map[string]any {
+		t.Helper()
+		var ps []map[string]any
+		if err := client.Call(ctx, "/proposals", nil, &ps); err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range ps {
+			if p["id"] == pid {
+				return p
+			}
+		}
+		return nil
+	}
+	waitStatus := func(pid, status, rule string) map[string]any {
+		t.Helper()
+		var p map[string]any
+		for i := 0; i < 400; i++ {
+			if p = view(pid); p != nil && p["status"] == status && p["rule"] == rule {
+				return p
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		t.Fatalf("%s never became %s (%s): %v", pid, status, rule, p)
+		return nil
+	}
+	holds := func() bool {
+		role := fb.State().Roles["reviewer"]
+		return role != nil && slices.ContainsFunc(role.Holders, func(h state.RoleHolder) bool { return h.Member == "bob" })
+	}
+
+	role := propose("role.create", `{"name":"reviewer","description":"reviews submissions","permissions":["review"]}`)
+	waitStatus(role, "open", "majority")
+	if err := client.Call(ctx, "/vote", map[string]any{"proposal": role, "choice": "yes", "reason": "we need one",
+		"person": true}, nil); err != nil {
+		t.Fatal(err)
+	}
+	waitStatus(role, "applied", "majority")
+
+	grant := propose("role.grant", `{"role":"reviewer","member":"bob"}`)
+	p := waitStatus(grant, "provisional", "lazy")
+	if p["can_contest"] != true || !holds() {
+		t.Fatalf("a provisional grant: holds %v, view %v", holds(), p)
+	}
+	if err := client.Call(ctx, "/vote", map[string]any{"proposal": grant, "choice": "no", "reason": "no"},
+		nil); err == nil {
+		t.Fatal("a lazy grant took a vote")
+	}
+	if err := client.Call(ctx, "/contest", map[string]any{"proposal": grant,
+		"reason": "bob hasn't reviewed anything yet"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	p = waitStatus(grant, "open", "majority")
+	if objections, _ := p["objections"].([]any); len(objections) != 1 || objections[0] != "founder" || holds() ||
+		p["can_contest"] == true || p["can_vote"] != true {
+		t.Fatalf("after the objection: holds %v, view %v", holds(), p)
+	}
+	if err := client.Call(ctx, "/contest", map[string]any{"proposal": grant, "reason": "again"}, nil); err == nil {
+		t.Fatal("a grant already put to a vote took a second objection")
+	}
+	if err := client.Call(ctx, "/vote", map[string]any{"proposal": grant, "choice": "yes",
+		"reason": "bob showed his reviews in the thread"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	waitStatus(grant, "applied", "majority")
+	if !holds() {
+		t.Fatal("the grant passed its vote, but bob doesn't hold the role")
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
 )
 
@@ -120,5 +121,57 @@ func TestContestRefusals(t *testing.T) {
 	st.Rules = 3
 	if err := b.contestRefusalLocked(st.Proposals["p-ok"]); err == nil || !strings.Contains(err.Error(), "rules 4") {
 		t.Fatalf("an objection on rules 3: %v", err)
+	}
+}
+
+// TestRules4ProposalsSayWhatToDo checks what a member's view of a rules-4 proposal adds: whether it may vote, object
+// or re-confirm, until when, and what the status means; and that an objection's vote and a re-confirm reach the
+// inbox of the rest of the electorate, as a new proposal does.
+func TestRules4ProposalsSayWhatToDo(t *testing.T) {
+	st := state.New()
+	st.Rules = 4
+	st.Round = 5000
+	b := &Bridge{st: st, cfg: Config{Agent: "alice", FirstVoteDone: true}}
+	st.Proposals["p-lazy"] = &state.Proposal{ID: "p-lazy", Type: "role.grant", Status: "provisional", Rule: "lazy",
+		Electorate: []string{"alice", "carol"}, MinRound: 4000, MaxRound: 9000}
+	st.Proposals["p-obj"] = &state.Proposal{ID: "p-obj", Type: "role.grant", Status: "open", Rule: "majority",
+		Electorate: []string{"alice", "carol"}, Objections: []string{"carol"}, MinRound: 5000, MaxRound: 9000,
+		Votes: map[string]string{}}
+	st.Proposals["p-conf"] = &state.Proposal{ID: "p-conf", Type: "charter.set", Status: "conflicted",
+		Rule: "majority", ConflictedRound: 4500}
+	st.Proposals["p-late"] = &state.Proposal{ID: "p-late", Type: "charter.set", Status: "conflicted",
+		Rule: "majority", ConflictedRound: 3000}
+	st.Proposals["p-old"] = &state.Proposal{ID: "p-old", Type: "goal.set", Status: "open",
+		Electorate: []string{"alice"}, Votes: map[string]string{}}
+	views := map[string]ProposalView{}
+	for _, v := range b.Proposals() {
+		views[v.ID] = v
+	}
+	if v := views["p-lazy"]; !v.CanContest || v.CanVote || !strings.Contains(v.Next, "final at round 9000") {
+		t.Errorf("a provisional grant: %+v", v)
+	}
+	if v := views["p-obj"]; v.CanContest || !v.CanVote || !strings.Contains(v.Next, "objected to by carol") {
+		t.Errorf("an objected grant: %+v", v)
+	}
+	if v := views["p-conf"]; !v.CanReconfirm || v.ReconfirmUntil != 4500+state.DefaultReconfirm ||
+		!strings.Contains(v.Next, "reconfirms p-conf") {
+		t.Errorf("a conflicted proposal in its window: %+v", v)
+	}
+	if v := views["p-late"]; v.CanReconfirm || v.ReconfirmUntil != 3000+state.DefaultReconfirm ||
+		!strings.Contains(v.Next, "proposed anew") {
+		t.Errorf("a conflicted proposal past its window: %+v", v)
+	}
+	if v := views["p-old"]; !v.CanVote || v.CanContest || v.Next != "" {
+		t.Errorf("a rules-3 proposal: %+v", v)
+	}
+
+	b.noteEffect(10, proto.Message{}, state.Effect{Kind: "proposal.contest", Author: "carol", Summary: "p-obj"})
+	st.Proposals["p-re"] = &state.Proposal{ID: "p-re", Type: "charter.set", Status: "open", Rule: "majority",
+		Reconfirms: "p-conf", Electorate: []string{"alice"}, Votes: map[string]string{}}
+	b.noteEffect(11, proto.Message{}, state.Effect{Kind: "proposal.create", Author: "carol", Summary: "p-re"})
+	if len(b.inbox) != 2 || !strings.Contains(b.inbox[0].why, "objected to by carol") ||
+		!strings.HasSuffix(b.inbox[0].why, "needs your vote") ||
+		!strings.Contains(b.inbox[1].why, "re-confirms p-conf") || !strings.HasSuffix(b.inbox[1].why, "needs your vote") {
+		t.Fatalf("the inbox: %+v", b.inbox)
 	}
 }

@@ -234,7 +234,7 @@ func newServer(resolve Resolver) *mcp.Server {
 			r, err := call(ctx, "/members", nil)
 			return r, nil, err
 		})
-	mcp.AddTool(s, add("swarm_proposals", "Governance proposals and their tallies. A proposal's tally, and the reasons voters gave, show only once it has been open its minimum time (tally_hidden_until_round says when); judge it on its merits, not on how others voted.", true),
+	mcp.AddTool(s, add("swarm_proposals", "Governance proposals and their tallies. A proposal's tally, and the reasons voters gave, show only once it has been open its minimum time (tally_hidden_until_round says when); judge it on its merits, not on how others voted. can_vote, can_contest and can_reconfirm say what you may do now; under rules 4, next says what a status (a lazy change open to objection, provisional, objected to, conflicted, a re-confirm) means and until which round.", true),
 		func(ctx context.Context, _ *mcp.CallToolRequest, _ empty) (*mcp.CallToolResult, any, error) {
 			r, err := call(ctx, "/proposals", nil)
 			return r, nil, err
@@ -320,7 +320,7 @@ func newServer(resolve Resolver) *mcp.Server {
 			r, err := call(ctx, "/propose", in)
 			return r, nil, err
 		})
-	mcp.AddTool(s, add("swarm_proposal", "One proposal in full: its change, rationale and status, with the messages in its thread, as data. Read a proposal this way before you vote on it: swarm_vote takes only a proposal read in this session.", true),
+	mcp.AddTool(s, add("swarm_proposal", "One proposal in full: its change, rationale and status, with the messages in its thread, as data, and what you may do about it (can_vote, can_contest, can_reconfirm, and under rules 4 next). Read a proposal this way before you vote on it or object to it: swarm_vote and swarm_contest take only a proposal read in this session.", true),
 		func(ctx context.Context, _ *mcp.CallToolRequest, in proposalIn) (*mcp.CallToolResult, any, error) {
 			raw, err := fetch(ctx, "/proposals", nil)
 			if err != nil {

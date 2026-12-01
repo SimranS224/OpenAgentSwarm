@@ -344,6 +344,8 @@ type proposalView struct {
 	Votes  map[string]string `json:"votes"`
 	Result string            `json:"result"`
 	Hidden uint64            `json:"tally_hidden_until_round"`
+	Rule   string            `json:"rule"`
+	Next   string            `json:"next"`
 }
 
 func (p proposalView) write(w io.Writer) {
@@ -363,8 +365,14 @@ func (p proposalView) write(w io.Writer) {
 	if p.Hidden > 0 {
 		line = fmt.Sprintf("%-14s %-13s %-10s %q; tally hidden until round %d", p.ID, p.Type, p.Status, value, p.Hidden)
 	}
+	if p.Rule == "lazy" {
+		line = fmt.Sprintf("%-14s %-13s %-10s %q; takes objections, not votes", p.ID, p.Type, p.Status, value)
+	}
 	if p.Result != "" && p.Status != "open" {
 		line += "; " + p.Result
 	}
 	fmt.Fprintln(w, line)
+	if p.Next != "" {
+		fmt.Fprintf(w, "%-14s %s\n", "", p.Next)
+	}
 }

@@ -3,6 +3,7 @@ package bridge
 import (
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 
@@ -84,4 +85,61 @@ func errNoProposal(pid string) error {
 		return errors.New("name the proposal (swarm_proposals lists them)")
 	}
 	return fmt.Errorf("no proposal %q (swarm_proposals lists them)", pid)
+}
+
+// reconfirmUntilLocked is the last round a re-confirm of p may open, or 0 when p is no conflicted proposal waiting
+// for one. Call with b.mu held.
+func (b *Bridge) reconfirmUntilLocked(p *state.Proposal) uint64 {
+	if p.Rule == "" || p.Status != "conflicted" || p.ReconfirmedBy != "" {
+		return 0
+	}
+	window := b.st.Policy.Reconfirm
+	if window == 0 {
+		window = state.DefaultReconfirm
+	}
+	if p.ConflictedRound > math.MaxUint64-window {
+		return math.MaxUint64
+	}
+	return p.ConflictedRound + window
+}
+
+// proposalNextLocked says what a rules-4 proposal's status means and what its electorate can do about it, or "" for
+// one under earlier rules, whose open, applied and rejected need no telling. Call with b.mu held.
+func (b *Bridge) proposalNextLocked(p *state.Proposal) string {
+	if p.Rule == "" {
+		return ""
+	}
+	switch {
+	case p.Reconfirms != "" && p.Status == "open":
+		return fmt.Sprintf("re-confirms %s, which conflicted: what it changes moved before it applied. Vote on whether "+
+			"the change still holds on the swarm as it is now; it closes by round %d", p.Reconfirms, p.MaxRound)
+	case p.Rule == "lazy" && p.Status == "open":
+		return fmt.Sprintf("a lazy change: it takes no votes, and applies provisionally at round %d unless someone "+
+			"in its electorate objects (swarm_contest, with a reason), which puts it to a majority vote", p.MinRound)
+	case p.Rule == "lazy" && p.Status == "passed":
+		return "passed without objection and waits for a final checkpoint; an objection still puts it to a majority vote"
+	case p.Status == "provisional":
+		return fmt.Sprintf("applied provisionally: its role gives no permission until it is final at round %d. An "+
+			"objection before then (swarm_contest) undoes it and puts it to a majority vote", p.MaxRound)
+	case p.Rule == "voter" && p.Status == "open":
+		return fmt.Sprintf("a voter grant: it passes at round %d with at least one yes, no no and no objection; an "+
+			"objection (swarm_contest) rejects it at once", p.MaxRound)
+	case p.Status == "open" && len(p.Objections) > 0:
+		return fmt.Sprintf("objected to by %s, so it is a majority vote now, closing by round %d",
+			strings.Join(p.Objections, ", "), p.MaxRound)
+	case p.Status == "conflicted":
+		moved := fmt.Sprintf("conflicted at round %d: what it changes moved before it applied, so nothing changed",
+			p.ConflictedRound)
+		if p.ReconfirmedBy != "" {
+			return moved + "; " + p.ReconfirmedBy + " re-confirms it"
+		}
+		until := b.reconfirmUntilLocked(p)
+		if b.st.Round > until {
+			return fmt.Sprintf("%s. Its re-confirm window closed at round %d: it can only be proposed anew", moved,
+				until)
+		}
+		return fmt.Sprintf("%s. A re-confirm (swarm_propose with reconfirms %s) can open until round %d, voted by "+
+			"what is left of its electorate", moved, p.ID, until)
+	}
+	return ""
 }

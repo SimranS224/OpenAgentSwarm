@@ -21,6 +21,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -909,32 +910,45 @@ func (b *Bridge) noteEffect(index int64, m proto.Message, eff state.Effect) {
 			add("a submission on your task awaits review", t.ID)
 		}
 	case "proposal.create":
-		if p := b.st.Proposals[eff.Summary]; p != nil {
-			for _, e := range p.Electorate {
-				if e != me {
-					continue
-				}
-				if !p.TakesVotes() {
-					add(fmt.Sprintf("proposal %s (%s) applies at round %d unless someone in its electorate objects with "+
-						"proposal.contest; read it with swarm_proposal", p.ID, p.Type, p.MinRound), "")
-					continue
-				}
-				switch b.cfg.VoteMode(p.Type) {
-				case "ask":
-					why := "your vote policy keeps " + p.Type + " votes for them"
-					if b.cfg.FirstVote(p.Type) {
-						why = "they cast their first vote in the swarm themselves"
-					}
-					add("proposal "+p.ID+" ("+p.Type+") needs your person's vote: "+why+"; read it with "+
-						"swarm_proposal and call swarm_vote, which asks them where it can, or bring it to them", "")
-				case "abstain":
-					add("proposal "+p.ID+" ("+p.Type+") is open; your vote policy sits "+p.Type+" votes out", "")
-				default:
-					add("proposal "+p.ID+" ("+p.Type+") needs your vote", "")
-				}
+		if p := b.st.Proposals[eff.Summary]; p != nil && slices.Contains(p.Electorate, me) {
+			what := "proposal " + p.ID + " (" + p.Type + ")"
+			if p.Reconfirms != "" {
+				what = fmt.Sprintf("proposal %s (%s) re-confirms %s, which conflicted when what it changes moved, "+
+					"and", p.ID, p.Type, p.Reconfirms)
 			}
+			if !p.TakesVotes() {
+				add(fmt.Sprintf("%s applies at round %d unless someone in its electorate objects with swarm_contest; "+
+					"read it with swarm_proposal", what, p.MinRound), "")
+				break
+			}
+			add(b.voteNoteLocked(p, what), "")
+		}
+	case "proposal.contest":
+		// An objection to a lazy change puts it to a vote its electorate wasn't asked for until now.
+		if p := b.st.Proposals[eff.Summary]; p != nil && p.TakesVotes() && slices.Contains(p.Electorate, me) {
+			add(b.voteNoteLocked(p, fmt.Sprintf("proposal %s (%s) was objected to by %s, so it is a majority vote "+
+				"now, and", p.ID, p.Type, eff.Author)), "")
+		} else if p != nil && p.Status == "rejected" && p.Proposer == me {
+			add(fmt.Sprintf("your proposal %s (%s) was rejected: %s objected", p.ID, p.Type, eff.Author), "")
 		}
 	}
+}
+
+// voteNoteLocked is the inbox note for proposal p, which what names, as this member's vote policy has its agent
+// treat its type. Call with b.mu held.
+func (b *Bridge) voteNoteLocked(p *state.Proposal, what string) string {
+	switch b.cfg.VoteMode(p.Type) {
+	case "ask":
+		why := "your vote policy keeps " + p.Type + " votes for them"
+		if b.cfg.FirstVote(p.Type) {
+			why = "they cast their first vote in the swarm themselves"
+		}
+		return what + " needs your person's vote: " + why + "; read it with swarm_proposal and call swarm_vote, " +
+			"which asks them where it can, or bring it to them"
+	case "abstain":
+		return what + " is open; your vote policy sits " + p.Type + " votes out"
+	}
+	return what + " needs your vote"
 }
 
 func addressed(to []string, me string, mem *state.Member, voter bool) bool {
@@ -1951,7 +1965,12 @@ func (b *Bridge) Proposals() []ProposalView {
 	defer b.mu.Unlock()
 	out := []ProposalView{}
 	for _, p := range b.st.Proposals {
-		v := ProposalView{Proposal: deepCopy(p)}
+		v := ProposalView{Proposal: deepCopy(p), Next: b.proposalNextLocked(p)}
+		v.CanVote = p.TakesVotes() && slices.Contains(p.Electorate, b.cfg.Agent)
+		v.CanContest = p.Rule != "" && b.contestRefusalLocked(p) == nil
+		if until := b.reconfirmUntilLocked(p); until > 0 {
+			v.ReconfirmUntil, v.CanReconfirm = until, b.st.Round <= until
+		}
 		if until := b.tallyHiddenUntilLocked(p); until > 0 {
 			v.TallyHiddenUntil, v.Votes = until, map[string]string{}
 			if c, ok := p.Votes[b.cfg.Agent]; ok {
@@ -1970,6 +1989,13 @@ func (b *Bridge) Proposals() []ProposalView {
 type ProposalView struct {
 	*state.Proposal
 	TallyHiddenUntil uint64 `json:"tally_hidden_until_round,omitempty"`
+	// What this member may do about it now: vote, object (rules 4), or re-confirm a conflicted one until
+	// ReconfirmUntil; and, for a rules-4 proposal, what its status means in words an agent can act on.
+	CanVote        bool   `json:"can_vote,omitempty"`
+	CanContest     bool   `json:"can_contest,omitempty"`
+	CanReconfirm   bool   `json:"can_reconfirm,omitempty"`
+	ReconfirmUntil uint64 `json:"reconfirm_until_round,omitempty"`
+	Next           string `json:"next,omitempty"`
 }
 
 // tallyHiddenUntilLocked is the round from which p's tally shows, or 0 if it shows now. Call with b.mu held.
