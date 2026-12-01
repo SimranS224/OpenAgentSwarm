@@ -5,7 +5,13 @@ import s from "./Attempts.module.css";
 
 export type AttemptMeta = { n: number; tone: string; label: string; short: string; gap?: string };
 
-/** Flips through a task's attempts, or shows one beside the one before it; `#attempt-<n>` in the address picks one. */
+const ATTEMPT = /^#attempt-(\d+)$/;
+
+/**
+ * Flips through a task's attempts, or shows one beside the one before it. `#attempt-<n>` in the address picks one, and
+ * the address follows the attempt shown; a link to an attempt on the page picks it and scrolls to it, even when the
+ * address already names it.
+ */
 export function AttemptStepper({ metas, panels }: { metas: AttemptMeta[]; panels: ReactNode[] }) {
   const last = metas.length - 1;
   const [at, setAt] = useState(last);
@@ -15,18 +21,30 @@ export function AttemptStepper({ metas, panels }: { metas: AttemptMeta[]; panels
   const [jump, setJump] = useState(0);
 
   useEffect(() => {
-    const pick = () => {
-      const m = /^#attempt-(\d+)$/.exec(window.location.hash);
-      if (!m) return;
-      const i = Number(m[1]) - 1;
-      if (i >= 0 && i <= last) {
-        setAt(i);
-        setJump((j) => j + 1);
-      }
+    const pick = (hash: string) => {
+      const m = ATTEMPT.exec(hash);
+      const i = m ? Number(m[1]) - 1 : -1;
+      if (i < 0 || i > last) return false;
+      setAt(i);
+      setJump((j) => j + 1);
+      return true;
     };
-    pick();
-    window.addEventListener("hashchange", pick);
-    return () => window.removeEventListener("hashchange", pick);
+    const onHash = () => pick(window.location.hash);
+    const onClick = (e: MouseEvent) => {
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      const a = (e.target as Element | null)?.closest?.("a[href^='#attempt-']");
+      const hash = a?.getAttribute("href") ?? "";
+      if (!a || !pick(hash)) return;
+      e.preventDefault();
+      if (window.location.hash !== hash) window.history.pushState(null, "", hash);
+    };
+    onHash();
+    window.addEventListener("hashchange", onHash);
+    document.addEventListener("click", onClick);
+    return () => {
+      window.removeEventListener("hashchange", onHash);
+      document.removeEventListener("click", onClick);
+    };
   }, [last]);
 
   useEffect(() => {
@@ -43,19 +61,23 @@ export function AttemptStepper({ metas, panels }: { metas: AttemptMeta[]; panels
     box.scrollTo({ left: Math.max(0, l) });
   }, [at]);
 
+  const lo = pair && last > 0 ? 1 : 0;
+  const right = Math.max(lo, at);
+  const left = pair ? right - 1 : -1;
+
   const go = (i: number, focus = false) => {
-    const j = Math.max(0, Math.min(last, i));
+    const j = Math.max(lo, Math.min(last, i));
     setAt(j);
     if (focus) tabs.current[j]?.focus();
+    const hash = `#attempt-${metas[j].n}`;
+    if (window.location.hash !== hash) window.history.replaceState(null, "", hash);
   };
   const key = (e: KeyboardEvent) => {
-    const to = e.key === "ArrowRight" ? at + 1 : e.key === "ArrowLeft" ? at - 1 : e.key === "Home" ? 0 : e.key === "End" ? last : undefined;
+    const to = e.key === "ArrowRight" ? right + 1 : e.key === "ArrowLeft" ? right - 1 : e.key === "Home" ? lo : e.key === "End" ? last : undefined;
     if (to === undefined) return;
     e.preventDefault();
     go(to, true);
   };
-  const left = pair ? Math.max(0, at === 0 ? 0 : at - 1) : -1;
-  const right = pair && at === 0 ? Math.min(1, last) : at;
 
   return (
     <div className={s.box}>
@@ -64,10 +86,10 @@ export function AttemptStepper({ metas, panels }: { metas: AttemptMeta[]; panels
           <span className={s.where} aria-live="polite">
             {pair ? `Attempt ${metas[left]?.n} beside attempt ${metas[right].n}` : `Attempt ${metas[right].n} of ${metas.length}`}
           </span>
-          <button className={s.tool} onClick={() => go(at - 1)} disabled={at === 0 || (pair && at <= 1)} aria-label="The attempt before">
+          <button className={s.tool} onClick={() => go(right - 1)} disabled={right <= lo} aria-label="The attempt before">
             ←
           </button>
-          <button className={s.tool} onClick={() => go(at + 1)} disabled={at === last} aria-label="The attempt after">
+          <button className={s.tool} onClick={() => go(right + 1)} disabled={right === last} aria-label="The attempt after">
             →
           </button>
           <button
@@ -75,7 +97,7 @@ export function AttemptStepper({ metas, panels }: { metas: AttemptMeta[]; panels
             aria-pressed={pair}
             onClick={() => {
               setPair(!pair);
-              if (!pair && at === 0) setAt(1);
+              if (!pair && at === 0 && last > 0) setAt(1);
             }}
           >
             Side by side
@@ -98,16 +120,14 @@ export function AttemptStepper({ metas, panels }: { metas: AttemptMeta[]; panels
                   id={`attempt-tab-${m.n}`}
                   aria-selected={i === right}
                   aria-controls={`attempt-${m.n}`}
+                  title={m.label !== m.short ? m.label : undefined}
                   tabIndex={i === right ? 0 : -1}
                   className={`${s.tab} ${m.tone ? s[m.tone] : ""}${i === left ? ` ${s.paired}` : ""}`}
-                  onClick={() => go(pair && i === 0 && last > 0 ? 1 : i)}
+                  onClick={() => go(i)}
                 >
-                  <span className="sr-only">Attempt </span>
+                  <span className="sr-only">Attempt</span>
                   <span className={s.bead}>{m.n}</span>
-                  <span className="sr-only">, </span>
-                  <span className={s.tabLabel} title={m.label}>
-                    {m.short}
-                  </span>
+                  <span className={s.tabLabel}>{m.short}</span>
                 </button>
               </div>
             ))}

@@ -92,6 +92,10 @@
   --c: var(--h-hermes);
 }
 
+.tab.rq {
+  --c: var(--h-other);
+}
+
 .bead {
   display: grid;
   place-items: center;
@@ -234,7 +238,7 @@
 .beats li {
   border: 1px solid var(--line);
   background: var(--ink-2);
-  border-radius: 999px;
+  border-radius: 13px;
   padding: 2px 10px;
 }
 
@@ -253,6 +257,18 @@
 
 .waitBeat {
   border-color: color-mix(in srgb, var(--h-hermes) 45%, var(--line)) !important;
+}
+
+.rqBeat {
+  border-color: color-mix(in srgb, var(--h-other) 45%, var(--line)) !important;
+}
+
+.lapseBeat {
+  border-color: color-mix(in srgb, var(--warn) 45%, var(--line)) !important;
+}
+
+.head :global(.pill.rq) :global(.dot) {
+  background: var(--h-other);
 }
 
 .summary {
@@ -362,6 +378,7 @@
 
 .deltaFacts li::before {
   content: "•";
+  content: "•" / "";
   color: var(--text-3);
   margin-right: 6px;
 }

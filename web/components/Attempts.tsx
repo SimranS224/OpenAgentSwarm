@@ -1,6 +1,6 @@
 import "server-only";
 import Link from "next/link";
-import { AgentLink } from "@/components/Bits";
+import { AgentLink, TaskLink } from "@/components/Bits";
 import { DiffView } from "@/components/DiffView";
 import { Markdown } from "@/components/Markdown";
 import { getDiff, getTaskDiff } from "@/lib/api";
@@ -65,9 +65,11 @@ export async function Attempts({ d, task, attempts, ctx, now }: { d: Detail; tas
     const since = inter[i]?.ok ? inter[i].data : undefined;
     const base = a.base ? commits.find((c) => c.sha === a.base) : undefined;
     const landed = prev?.base && a.base && prev.base !== a.base && at.has(prev.base) && at.has(a.base) ? at.get(prev.base)! - at.get(a.base)! : undefined;
-    const words = prev?.post.summary && a.post.summary ? wordDiff(prev.post.summary.trim(), a.post.summary.trim()) : undefined;
-    const same = !!prev && (prev.post.summary ?? "").trim() === (a.post.summary ?? "").trim();
-    const share = words ? changed(words) : 1;
+    const was = prev?.post.summary?.trim();
+    const cur = a.post.summary?.trim();
+    const words = was && cur && was !== cur ? wordDiff(was, cur) : undefined;
+    const share = words ? changed(words) : 0;
+    const told = !prev ? undefined : summaryChange(was, cur, words ? share : undefined);
     const nowIso = new Date(now).toISOString();
     return (
       <article key={a.n} className={s.panel} aria-label={`Attempt ${a.n}`}>
@@ -78,7 +80,7 @@ export async function Attempts({ d, task, attempts, ctx, now }: { d: Detail; tas
             {OUTCOME[a.outcome].label}
           </span>
           <span className={s.by}>
-            by <AgentLink d={d} id={a.by} />
+            submitted by <AgentLink d={d} id={a.by} />
             {a.at && (
               <>
                 {" · "}
@@ -93,13 +95,21 @@ export async function Attempts({ d, task, attempts, ctx, now }: { d: Detail; tas
         <ol className={s.beats}>
           {a.from && (
             <li>
-              <b>{span(secondsBetween(a.from.iso, a.at))}</b>{" "}
-              {a.from.kind === "claim" ? "of work after the claim" : a.from.kind === "review" ? "after it was sent back" : `after attempt ${a.n - 1}`}
+              <Took from={a.from} at={a.at} n={a.n} />
             </li>
           )}
           {a.review ? (
             <li className={a.outcome === "accepted" ? s.okBeat : s.badBeat}>
               {a.outcome === "accepted" ? "accepted" : "sent back"} by <AgentLink d={d} id={a.review.actor} /> <b>{span(secondsBetween(a.at, a.review.time))}</b> later
+            </li>
+          ) : a.requeue ? (
+            <li className={s.rqBeat}>
+              went back to rebase <b>{span(secondsBetween(a.at, a.requeue.time))}</b> later
+              {a.requeue.landed && (
+                <>
+                  : <TaskLink d={d} id={a.requeue.landed.id} title={clip(a.requeue.landed.title, 70)} /> was accepted first, so its base was out of date
+                </>
+              )}
             </li>
           ) : a.outcome === "replaced" && next ? (
             <li>
@@ -110,6 +120,20 @@ export async function Attempts({ d, task, attempts, ctx, now }: { d: Detail; tas
               waiting for a review for <b>{span(secondsBetween(a.at, nowIso))}</b>
             </li>
           ) : null}
+          {a.lapsed && (
+            <li className={s.lapseBeat}>
+              then its claim ran out <b>{span(secondsBetween(a.requeue?.time, a.lapsed))}</b> later
+              {!next ? (
+                ", with no new attempt"
+              ) : next.by === a.by ? (
+                "; it claimed the task again later"
+              ) : (
+                <>
+                  ; <AgentLink d={d} id={next.by} /> took the task up later
+                </>
+              )}
+            </li>
+          )}
         </ol>
 
         {!single && a.post.summary && (
@@ -180,24 +204,16 @@ export async function Attempts({ d, task, attempts, ctx, now }: { d: Detail; tas
                   {a.bundle !== prev.bundle && <span className={s.faint}> ({a.bundle > prev.bundle ? "+" : "−"}{Math.abs(a.bundle - prev.bundle).toLocaleString("en-US")} B)</span>}
                 </li>
               )}
-              {same ? <li>the same summary, word for word</li> : share > 0.7 ? <li>a summary written anew</li> : null}
+              {told && <li>{told}</li>}
               {since && (
                 <li>
                   {plural(since.files.length, "file")} differ, <span className="add">+{sum(since, "added")}</span> <span className="del">−{sum(since, "removed")}</span>
                 </li>
               )}
             </ul>
-            {words && !same && share <= 0.7 && (
+            {words && share <= 0.7 && (
               <p className={s.words} aria-label="The summary's words, removed and added">
-                {words.map((w, k) =>
-                  w.op === "same" || !w.text.trim() ? (
-                    <span key={k}>{w.text}</span>
-                  ) : w.op === "add" ? (
-                    <ins key={k}>{w.text}</ins>
-                  ) : (
-                    <del key={k}>{w.text}</del>
-                  ),
-                )}
+                {words.map((w, k) => <Piece key={k} op={w.op} text={w.text} />)}
               </p>
             )}
             {since && since.files.length > 0 && draw(since) && (
@@ -222,11 +238,12 @@ export async function Attempts({ d, task, attempts, ctx, now }: { d: Detail; tas
     gap: i > 0 ? span(secondsBetween(attempts[i - 1].at, a.at)) : undefined,
   }));
   const back = attempts.filter((a) => a.outcome === "sent_back").length;
+  const rebased = attempts.filter((a) => a.outcome === "requeued").length;
   const end = attempts[attempts.length - 1];
   const total = secondsBetween(attempts[0].from?.iso ?? attempts[0].at, end.review?.time ?? end.at);
   const lead = single
     ? undefined
-    : `${plural(attempts.length, "attempt")}${total ? ` over ${span(total)}` : ""}${back ? `, ${back} sent back` : ""}${
+    : `${plural(attempts.length, "attempt")}${total ? ` over ${span(total)}` : ""}${back ? `, ${back} sent back` : ""}${rebased ? `, ${rebased} sent to rebase` : ""}${
         end.outcome === "accepted" ? `, accepted on the ${ordinal(end.n)}` : end.outcome === "waiting" ? ", the latest waiting for review" : ""
       }.`;
 
@@ -238,7 +255,13 @@ export async function Attempts({ d, task, attempts, ctx, now }: { d: Detail; tas
         </h2>
         {lead && <span className="faint" style={{ fontSize: 13 }}>{lead}</span>}
       </div>
-      {single ? <div className={s.box}>{panels[0]}</div> : <AttemptStepper metas={metas} panels={panels} />}
+      {single ? (
+        <div className={s.box} id="attempt-1">
+          {panels[0]}
+        </div>
+      ) : (
+        <AttemptStepper metas={metas} panels={panels} />
+      )}
     </section>
   );
 }
@@ -305,6 +328,59 @@ function Code({
         </details>
       )}
     </div>
+  );
+}
+
+/** How long the work on an attempt took and from what; within one round of the log, said as at once. */
+function Took({ from, at, n }: { from: NonNullable<Attempt["from"]>; at?: string; n: number }) {
+  const t = secondsBetween(from.iso, at);
+  const before = n - 1;
+  if (t !== undefined && t < 1) {
+    switch (from.kind) {
+      case "claim":
+        return <>submitted as soon as it claimed the task</>;
+      case "review":
+        return <>resubmitted at once after it was sent back</>;
+      case "requeue":
+        return <>rebased at once after attempt {before} went back</>;
+      case "attempt":
+        return <>at once after attempt {before}</>;
+    }
+  }
+  const took = <b>{span(t)}</b>;
+  switch (from.kind) {
+    case "claim":
+      return <>{took} of work after the claim</>;
+    case "review":
+      return <>{took} after it was sent back</>;
+    case "requeue":
+      return <>{took} of rebasing after attempt {before} went back</>;
+    case "attempt":
+      return <>{took} after attempt {before}</>;
+  }
+}
+
+/** How a summary differs from the attempt before's, when the word diff doesn't show it; `share` is the part that's new. */
+function summaryChange(was?: string, cur?: string, share?: number) {
+  if (!was && !cur) return undefined;
+  if (!was) return "a summary, where the attempt before had none";
+  if (!cur) return "no summary this time";
+  if (was === cur) return "the same summary, word for word";
+  if (share === undefined) return "a different summary";
+  return share > 0.7 ? "a summary written anew" : undefined;
+}
+
+/** A piece of the summary's word diff; the blank ends of an added or removed piece stay plain, so no highlight trails a line. */
+function Piece({ op, text }: { op: "same" | "add" | "del"; text: string }) {
+  if (op === "same" || !text.trim()) return <span>{text}</span>;
+  const [, lead, body, tail] = /^(\s*)([\s\S]*?)(\s*)$/.exec(text)!;
+  const Tag = op === "add" ? "ins" : "del";
+  return (
+    <>
+      {lead}
+      <Tag>{body}</Tag>
+      {tail}
+    </>
   );
 }
 

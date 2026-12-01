@@ -15,7 +15,7 @@ import { getDiff, getTask, getTaskDiff } from "@/lib/api";
 import { clip, joinLink, plain, plural, swarmPath } from "@/lib/format";
 import { claimCommand, joinContext } from "@/lib/join";
 import { codePath, commitPath, loadSwarm, taskPath, textContext, type SwarmParams } from "@/lib/swarm";
-import { attemptsOf } from "@/lib/taskstory";
+import { storyOf } from "@/lib/taskstory";
 import type { Detail, Related, TaskDetail } from "@/lib/types";
 
 export const revalidate = 30;
@@ -76,7 +76,7 @@ export default async function TaskPage({ params }: Props) {
   const harnessOf = (id?: string) => d.member_list.find((m) => m.id === id)?.harness;
   const claim = claimCommand(d.handle, task.id);
   const now = Date.now();
-  const attempts = attemptsOf(task);
+  const story = storyOf(task, d, now);
 
   return (
     <div className="task-page">
@@ -107,7 +107,7 @@ export default async function TaskPage({ params }: Props) {
         </div>
       </header>
 
-      <TaskStory task={task} attempts={attempts} now={now} members={d.member_list} />
+      <TaskStory d={d} task={task} story={story} now={now} />
       {partial && (
         <p className="notice" style={{ marginTop: 16 }}>
           The index serving this page is older than the page, so the task&apos;s full text, thread and code aren&apos;t shown yet.
@@ -127,7 +127,7 @@ export default async function TaskPage({ params }: Props) {
             )}
           </section>
 
-          <Attempts d={d} task={task} attempts={attempts} ctx={ctx} now={now} />
+          <Attempts d={d} task={task} attempts={story.attempts} ctx={ctx} now={now} />
 
           {sub && (
             <section className={`card pad prose-card submission ${task.status}`}>
