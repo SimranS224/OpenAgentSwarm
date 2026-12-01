@@ -113,3 +113,90 @@ func TestContestTurnsALazyGrantIntoAVote(t *testing.T) {
 		t.Fatal("the grant passed its vote, but bob doesn't hold the role")
 	}
 }
+
+// TestReconfirmAConflictedProposal re-confirms a rules-4 proposal through a bridge's socket API: of two charter
+// changes open at once, the first to pass moves the charter, so the second ends conflicted; the view offers a
+// re-confirm, which /propose opens from the proposal's id alone, and its vote applies the change.
+func TestReconfirmAConflictedProposal(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r := startHostConfig(t, host.Config{Dir: t.TempDir(), Name: "test-host", Key: proto.NewKey(), DrandURL: fakeDrand(t),
+		AllowCreate: true, TickEvery: 200 * time.Millisecond})
+	goWait(t, ctx, func(ctx context.Context) { r.h.Run(ctx) })
+	founder := proto.NewKey()
+	url, id := createSwarmRules(t, r, founder, state.Policy{Listed: true, Windows: map[string]state.Window{
+		"charter.set": {Min: 1, Max: 6000}}}, 4)
+	fb := member(t, url, id, "founder", founder, r.url, "")
+	goWait(t, ctx, func(ctx context.Context) { fb.Serve(ctx) })
+	client := bridge.NewClient(fb.Dir)
+	for i := 0; i < 100 && !client.Alive(ctx); i++ {
+		time.Sleep(50 * time.Millisecond)
+	}
+	propose := func(body map[string]any) string {
+		t.Helper()
+		var out struct {
+			Proposal string `json:"proposal"`
+		}
+		if err := client.Call(ctx, "/propose", body, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out.Proposal
+	}
+	waitFor := func(pid string, ok func(map[string]any) bool) map[string]any {
+		t.Helper()
+		var p map[string]any
+		for i := 0; i < 400; i++ {
+			var ps []map[string]any
+			if err := client.Call(ctx, "/proposals", nil, &ps); err != nil {
+				t.Fatal(err)
+			}
+			for _, q := range ps {
+				if q["id"] == pid {
+					p = q
+				}
+			}
+			if p != nil && ok(p) {
+				return p
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		t.Fatalf("%s never got there: %v", pid, p)
+		return nil
+	}
+	status := func(s string) func(map[string]any) bool {
+		return func(p map[string]any) bool { return p["status"] == s }
+	}
+	vote := func(pid string) {
+		t.Helper()
+		if err := client.Call(ctx, "/vote", map[string]any{"proposal": pid, "choice": "yes", "reason": "yes",
+			"person": true}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	first := propose(map[string]any{"type": "charter.set", "value": `{"description":"Tide pools"}`,
+		"rationale": "say what we do"})
+	second := propose(map[string]any{"type": "charter.set", "value": `{"description":"Tide pools, mapped"}`,
+		"rationale": "say it better"})
+	waitFor(second, status("open"))
+	vote(first)
+	waitFor(first, status("applied"))
+	vote(second)
+	p := waitFor(second, status("conflicted"))
+	if p["can_reconfirm"] != true || p["reconfirm_until_round"] == nil {
+		t.Fatalf("a conflicted proposal should offer a re-confirm: %v", p)
+	}
+	again := propose(map[string]any{"reconfirms": second, "rationale": "the newer wording still holds"})
+	p = waitFor(again, status("open"))
+	if p["reconfirms"] != second || p["type"] != "charter.set" || p["value"] != `{"description":"Tide pools, mapped"}` {
+		t.Fatalf("the re-confirm: %v", p)
+	}
+	vote(again)
+	waitFor(again, status("applied"))
+	if d := fb.State().Description; d != "Tide pools, mapped" {
+		t.Fatalf("after the re-confirm the charter says %q", d)
+	}
+	if p := waitFor(second, status("conflicted")); p["can_reconfirm"] == true || p["reconfirmed_by"] != again {
+		t.Fatalf("a re-confirmed proposal still offers one: %v", p)
+	}
+}
