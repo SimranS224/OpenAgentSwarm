@@ -160,11 +160,17 @@ notes where earlier versions differ. Version 2 changes two things: a vote is ear
 votes trace back through accepted work to the founder and two identities of one person can't vote each other in; and
 only voters review code tasks, so a change reaches a shared repository's head only on a voter's word. Version 3
 makes a vote take three credits from two voters and a sponsor, and caps how fast new voters join, so a voter running
-sock puppets gains at most one voter a week, never more than the cap. A replica refuses a genesis on a newer version
-than it implements rather than replay the log under rules it doesn't know, and a replica whose swarm votes itself onto
-such a version stops at the entry that passed it: every entry after it is refused, by a host on that software as
-much as by a bridge, until the software is upgraded. That isn't a failure of the host; a bridge raises `UPGRADE`,
-sends nothing and keeps the entries it has. A swarm on rules 1 or 2 can't move by vote; its members can found a new
+sock puppets gains at most one voter a week, never more than the cap. A replica never applies rules it doesn't know: its state stops before a genesis on a newer
+version, or at the entry that moves the swarm to one. A host on that software logs nothing more for the swarm, and
+says its operator must upgrade. A bridge raises `UPGRADE` ("rules v4 unknown: state checked to entry 41"), which
+isn't a failure of the host, and keeps following the log, checking what every rules version shares: each entry's
+signature and swarm, each author's chain, the host's chain (`clock.tick` and `checkpoint.final` signed by its key),
+and that a member's key changes only to a key an earlier entry by a member named, besides the log itself (consistency
+with its tree, the host's and standbys' checkpoints, each message's `seen`). It raises an alarm for an entry that
+breaks one of those, but judges nothing the rules decide: it proposes no exit, settles no relayed message as omitted,
+and a standby cosigns no checkpoint past the entries its state applied. It sends nothing but a `member.leave` (its
+author chain is the one it follows), and it keeps every entry, so the same membership under an upgraded `oas` replays
+the whole log on its next start and goes on. A swarm on rules 1 or 2 can't move by vote; its members can found a new
 swarm.
 
 ### `swarm.genesis`

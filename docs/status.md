@@ -13,6 +13,7 @@ says which part. **Planned** isn't built yet.
 | Wire format (`internal/proto`) | Done | A2A v1.0 `Message`s with the swarm extension's metadata, JCS canonical form, Ed25519 JWS signatures, did:key ids. |
 | Conformance vectors | Partial | Rules 1–3 are checked by Go tests, property tests over random logs and a golden digest; no language-neutral vector files or runner. |
 | State machine, rules 1–3 (`internal/state`) | Done | Members, tasks with leases, submissions and reviews, messages, files, repositories, goal, removal, policy, rules and host-move votes, earned votes and its growth cap, witnesses and finality. |
+| Following newer rules | Partial | A bridge on rules it doesn't apply freezes its state there and keeps checking the log for what every rules version shares (signatures, author and host chains, named key changes, checkpoints), reads, refuses every send but a leave, and applies the rest once upgraded; a standby cosigns nothing past that point. It doesn't settle relayed messages as omitted or take part in an exit until upgraded, and a host on older rules logs nothing more for the swarm. |
 | State machine, rules 4 | Partial | Built on a branch, not merged: roles, delegation to one voting agent per person, key rotation, lazy consensus, per-change windows and thresholds. |
 | Invites, identity and approval joins, observers | Planned | Joins today are open or by a shared password. |
 | The log (`internal/tlog`) | Done | One RFC 6962 Merkle log per swarm, c2sp.org/tlog-tiles, signed-note checkpoints. It is this project's own Go log, not Tessera. |

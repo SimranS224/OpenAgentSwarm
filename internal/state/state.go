@@ -604,6 +604,7 @@ type State struct {
 	undone   map[string]string // tasks whose accepted change a reset dropped, to their worker; not part of the state
 	undo     *undo             // what ApplyTx needs to undo the entry being applied (change.go)
 	cache    *rootCache        // encodings Root keeps until Apply changes them (root.go)
+	supports int               // the newest rules this replica applies, if a test set one (SupportRules)
 }
 
 // AcceptRecord records an accepted task for the weekly activity leaf.
@@ -656,6 +657,19 @@ func (s *State) IsVoter(id string) bool {
 	}
 	return m.Accepted >= 1
 }
+
+// Supports is the newest rules version this replica applies: RulesVersion, unless a test set another.
+func (s *State) Supports() int {
+	if s.supports != 0 {
+		return s.supports
+	}
+	return RulesVersion
+}
+
+// SupportRules makes this replica apply rules up to v rather than RulesVersion, standing for another release in a
+// test: lower for an older oas, higher for a newer one whose later versions this build reads as its newest. Only
+// tests call it.
+func (s *State) SupportRules(v int) { s.supports = v }
 
 // RulesIn is the rules version the swarm runs: its genesis's, or 1 for a genesis that names none.
 func (s *State) RulesIn() int {
@@ -745,13 +759,31 @@ func (s *State) Clone() *State {
 	if err := json.Unmarshal(raw, c); err != nil {
 		panic(err)
 	}
+	c.supports = s.supports
 	return c
 }
 
 // ErrNewerRules is the error for an entry of a swarm on newer rules than this software applies, because it began on
 // them or voted to move to them. It isn't a verdict on the entry: a replica stops there, and upgrading oas lets it go
-// on.
+// on. The error Apply returns is a *NewerRules, which names the versions.
 var ErrNewerRules = errors.New("this swarm runs newer rules than this oas applies: upgrade oas to follow it")
+
+// NewerRules is the error for an entry the rules Supported can't read: the swarm runs (or, Genesis set, began on)
+// rules Rules.
+type NewerRules struct {
+	Rules, Supported int
+	Genesis          bool
+}
+
+func (e *NewerRules) Error() string {
+	how := "it moved to"
+	if e.Genesis {
+		how = "it runs"
+	}
+	return fmt.Sprintf("%v (%s rules %d; this oas applies rules up to %d)", ErrNewerRules, how, e.Rules, e.Supported)
+}
+
+func (e *NewerRules) Unwrap() error { return ErrNewerRules }
 
 // ApplyTx applies an entry and keeps its changes only if the rules accept it: a rejected entry leaves the state as
 // it was, but for the entry count, which still advances so every replica stays in step, except on newer rules,
@@ -816,9 +848,8 @@ func (s *State) Apply(index int64, id string, m proto.Message) (eff Effect, err 
 	if meta.Swarm != s.SwarmID {
 		return eff, fmt.Errorf("message is for swarm %q", meta.Swarm)
 	}
-	if s.RulesIn() > RulesVersion {
-		return eff, fmt.Errorf("%w (it moved to rules %d; this oas applies rules up to %d)", ErrNewerRules, s.RulesIn(),
-			RulesVersion)
+	if s.RulesIn() > s.Supports() {
+		return eff, &NewerRules{Rules: s.RulesIn(), Supported: s.Supports()}
 	}
 	if act.Kind == "clock.tick" {
 		return eff, s.tick(id, meta, act)
@@ -904,8 +935,8 @@ func (s *State) genesis(index int64, id string, m proto.Message, meta proto.Meta
 	if g.Rules < 0 {
 		return fmt.Errorf("rules version %d", g.Rules)
 	}
-	if g.Rules > RulesVersion {
-		return fmt.Errorf("%w (it runs rules %d; this oas applies rules up to %d)", ErrNewerRules, g.Rules, RulesVersion)
+	if g.Rules > s.Supports() {
+		return &NewerRules{Rules: g.Rules, Supported: s.Supports(), Genesis: true}
 	}
 	if !agentIDRe.MatchString(meta.Author) || reserved[meta.Author] {
 		return fmt.Errorf("invalid founder agent id %q", meta.Author)

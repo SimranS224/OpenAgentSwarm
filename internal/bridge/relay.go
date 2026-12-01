@@ -398,8 +398,8 @@ func (b *Bridge) checkRelayedLocked(relayName string) {
 				}
 			}
 		}
-		if r.Status == "omitted" {
-			continue
+		if r.Status == "omitted" || b.frozen != nil {
+			continue // frozen on newer rules: it can't say whether the host should log it
 		}
 		c, idx := b.st.Clone(), b.entries.len()
 		_, err := c.ApplyTx(idx, r.ID, r.m)

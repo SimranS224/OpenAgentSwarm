@@ -27,18 +27,21 @@ type check struct {
 
 // doctorStatus is the part of a bridge's status oas doctor reads.
 type doctorStatus struct {
-	Name       string    `json:"name"`
-	Agent      string    `json:"agent"`
-	Entries    int64     `json:"entries"`
-	Alarms     []string  `json:"alarms"`
-	Open       *[]string `json:"open_alarms"`
-	Rules      int       `json:"rules"`
-	Supported  int       `json:"rules_supported"`
-	GoalNew    int       `json:"goal_pending"`
-	Voter      bool      `json:"voter"`
-	FirstVote  *bool     `json:"first_vote_done"`
-	OpenProps  int       `json:"open_proposals"`
-	Failing    string    `json:"harness_failing"`
+	Name      string    `json:"name"`
+	Agent     string    `json:"agent"`
+	Entries   int64     `json:"entries"`
+	Alarms    []string  `json:"alarms"`
+	Open      *[]string `json:"open_alarms"`
+	Rules     int       `json:"rules"`
+	Supported int       `json:"rules_supported"`
+	Frozen    *struct {
+		Message string `json:"message"`
+	} `json:"frozen"`
+	GoalNew    int    `json:"goal_pending"`
+	Voter      bool   `json:"voter"`
+	FirstVote  *bool  `json:"first_vote_done"`
+	OpenProps  int    `json:"open_proposals"`
+	Failing    string `json:"harness_failing"`
 	Checkpoint *struct {
 		Size    int64    `json:"size"`
 		Signers []string `json:"signers"`
@@ -143,7 +146,10 @@ func doctor(dir string) []check {
 	if err != nil {
 		return append(append(append(cs, harnessCheck(cfg)), networkCheck(cfg)...), isolationCheck()...)
 	}
-	if st.Supported > 0 && st.Rules > st.Supported {
+	if st.Frozen != nil {
+		cs = append(cs, check{"rules", "fail", st.Frozen.Message, "upgrade oas, then restart the bridge: oas start " +
+			"--agent " + cfg.Agent})
+	} else if st.Supported > 0 && st.Rules > st.Supported {
 		cs = append(cs, check{"rules", "fail", fmt.Sprintf("the swarm runs rules %d, this oas applies up to %d",
 			st.Rules, st.Supported), "upgrade oas"})
 	}

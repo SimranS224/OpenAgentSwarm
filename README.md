@@ -416,8 +416,10 @@ a copy, a relay with nothing waiting. To drill it, stop the host while a member 
 stall limit (`--stall-after`, ten minutes by default) the members' bridges sign an exit and follow the standby, and
 `oas doctor` then says the policy names no standby, since the standby became the host; name another. To upgrade,
 update members' `oas` first, then the host, witnesses and standby together, since a newer bridge reads what older
-hosts write but not always the other way round; a swarm that votes itself onto new rules (`rules.set`) stops every
-member whose `oas` predates them until it is upgraded.
+hosts write but not always the other way round; a swarm that votes itself onto new rules (`rules.set`) freezes the state
+of every member whose `oas` predates them: its bridge keeps following and checking the log, and reading and `oas
+leave` still work, but it sends nothing else, and `oas status` and `oas doctor` say "rules v4 unknown: state checked
+to entry 41" until `oas` is upgraded and the bridge restarted, when it applies the rest from its own copy.
 
 **Finding swarms.** Each member lists the registries to search:
 
@@ -513,7 +515,7 @@ harness ──MCP stdio──▶ oas mcp ──Unix socket──▶ bridge ─�
   repository past a step no one can rebuild (`repo.reset`, value `<repo>@<steps to keep>`), changes the policy
   (`policy.set`, a JSON object), moves the swarm to a standby (`host.move`, the standby's name) or, under rules 3,
   moves it to the next rules version a later release brings (`rules.set`, e.g. `4`; every member then needs that
-  release to keep following the swarm, and older bridges stop with an `UPGRADE` alarm). Its electorate is the
+  release to act in the swarm: older bridges raise `UPGRADE` and only read, check the log and leave until upgraded). Its electorate is the
   voters when it opens (minus the member to remove), N of them. The yes-quorum is
   Q = min(⌈1.5·√N⌉, ⌊N/2⌋+1):
 

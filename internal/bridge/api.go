@@ -608,8 +608,24 @@ func (b *Bridge) api() http.Handler {
 		}
 		j(w, map[string]string{"path": path})
 	})
-	return mux
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// A bridge frozen on newer rules refuses every send but a leave before a handler reads the stale state.
+		if r.Method == http.MethodPost && !localPosts[r.URL.Path] {
+			b.mu.Lock()
+			err := b.refuseFrozenLocked(strings.TrimPrefix(r.URL.Path, "/"))
+			b.mu.Unlock()
+			if err != nil {
+				fail(w, err)
+				return
+			}
+		}
+		mux.ServeHTTP(w, r)
+	})
 }
+
+// localPosts are the socket's POST endpoints that send nothing to the swarm, or send only a leave.
+var localPosts = map[string]bool{"/leave": true, "/vote-policy": true, "/goal-ack": true, "/repo/sync": true,
+	"/repo/export": true, "/fetch": true, "/fetch-submission": true, "/fetch-accepted": true}
 
 // Client talks to a running bridge over its socket.
 type Client struct {
