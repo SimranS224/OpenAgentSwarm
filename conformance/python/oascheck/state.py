@@ -91,11 +91,6 @@ class Bad(ValueError):
     pass
 
 
-def fold(s):
-    """A field name as Go's encoding/json compares it: ASCII case aside, the Kelvin sign is k and the long s is s."""
-    return "".join("k" if c == "\u212a" else "s" if c == "\u017f" else c.lower() if c < "\x80" else c for c in s)
-
-
 def nullable(t):
     """Whether null sets the field to absent, as it does a Go pointer or slice; any other field it leaves as it is."""
     return isinstance(t, tuple) and t[0] != "struct"
@@ -143,9 +138,9 @@ def decode(v, t, strict=False):
     if not isinstance(v, dict):
         raise Bad("not an object")
     out = zero(t)
-    by_fold = {fold(k): k for k in inner}
+    by_fold = {wire.fold(k): k for k in inner}
     for key, x in v.items():
-        name = key if key in inner else by_fold.get(fold(key))
+        name = key if key in inner else by_fold.get(wire.fold(key))
         if name is None:
             if strict:
                 raise Bad("unknown field %r" % key)
@@ -167,18 +162,8 @@ def read(act, kind):
 
 
 def action_of(msg):
-    """The first data part that reads as an object with a non-empty "oas" string."""
-    for part in msg.get("parts") or []:
-        data = part.get("data") if isinstance(part, dict) else None
-        if data is None:
-            continue
-        try:
-            kind = decode(data, struct(oas=STR))["oas"]
-        except Bad:
-            continue
-        if kind:
-            return data, kind
-    return None, ""
+    act = wire.action_of(msg)
+    return act, act["oas"] if act else ""
 
 
 class FloatText(str):

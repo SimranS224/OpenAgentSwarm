@@ -17,7 +17,7 @@ MAYBE = ("maybe", "")
 class Replica:
     def __init__(self):
         self.swarm = None
-        self.host_key, self.host_n, self.host_last = None, 0, ""
+        self.host_key, self.host_n, self.host_last = "", 0, ""
         self.members, self.keys = {}, set()
         self.stopped = False
 
@@ -148,7 +148,7 @@ def check_log(name, entries, final_state=None, swarm=None, predict_all=False):
             why = rep.apply(i, msg, eid)
             if why:
                 bad(i, why)
-    if swarm is not None and swarm != rep.swarm:
+    if swarm is not None and swarm != (rep.swarm or ""):
         problems.append("%s: swarm %s, the genesis gives %s" % (name, swarm, rep.swarm))
     if final_state is not None:
         problems += check_final(name, final_state, last_root, rep, counted)
@@ -166,7 +166,7 @@ def check_final(name, final_state, last_root, rep, counted):
         return problems + ["%s: the final state isn't JSON: %s" % (name, e)]
     if jcs.canonical(st) != raw:
         problems.append("%s: the final state isn't canonical" % name)
-    if st.get("swarm") != rep.swarm:
+    if st.get("swarm") != (rep.swarm or ""):
         problems.append("%s: the final state's swarm differs" % name)
     if st.get("entries") != counted:
         problems.append("%s: the final state counts %r entries, the log %d" % (name, st.get("entries"), counted))
