@@ -383,7 +383,7 @@ export function TimeMachine({ id, name, base, timeline, missing, tasks, members,
             </div>
             {travel && (
               <div className={s.controls}>
-                <button type="button" className="btn btn-sm" onClick={() => jumpMark(-1)} disabled={v <= 0} aria-label="Previous moment in the story">
+                <button type="button" className="btn btn-sm" onClick={() => v > 0 && jumpMark(-1)} aria-disabled={v <= 0 || undefined} aria-label="Previous moment in the story">
                   <span aria-hidden="true">⏮</span>
                 </button>
                 <button type="button" className={`btn btn-sm ${s.playBtn}${playing ? "" : " btn-primary"}`} onClick={play}>
@@ -398,7 +398,7 @@ export function TimeMachine({ id, name, base, timeline, missing, tasks, members,
                     "▶ Play"
                   )}
                 </button>
-                <button type="button" className="btn btn-sm" onClick={() => jumpMark(1)} disabled={atNow} aria-label="Next moment in the story">
+                <button type="button" className="btn btn-sm" onClick={() => !atNow && jumpMark(1)} aria-disabled={atNow || undefined} aria-label="Next moment in the story">
                   <span aria-hidden="true">⏭</span>
                 </button>
               </div>
@@ -427,7 +427,7 @@ export function TimeMachine({ id, name, base, timeline, missing, tasks, members,
               >
                 {speed}×
               </button>
-              <button type="button" className="btn btn-sm" onClick={() => scrub(total, "key")} disabled={atNow}>
+              <button type="button" className="btn btn-sm" onClick={() => !atNow && scrub(total, "key")} aria-disabled={atNow || undefined}>
                 Now
               </button>
               <ShareMoment link={share} />

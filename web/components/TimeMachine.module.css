@@ -82,9 +82,10 @@
   min-width: 40px;
 }
 
-.controls :global(.btn:disabled) {
+.controls :global(.btn[aria-disabled="true"]) {
   opacity: 0.45;
   cursor: default;
+  border-color: var(--line-2);
 }
 
 /* As wide as its longest label, so the bar never changes size as it plays and pauses. */

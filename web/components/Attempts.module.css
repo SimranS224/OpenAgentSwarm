@@ -172,12 +172,12 @@
   cursor: pointer;
 }
 
-.tool:hover:not(:disabled) {
+.tool:hover:not([aria-disabled="true"]) {
   color: var(--text);
   border-color: var(--text-3);
 }
 
-.tool:disabled {
+.tool[aria-disabled="true"] {
   opacity: 0.4;
   cursor: default;
 }
