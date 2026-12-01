@@ -362,6 +362,7 @@ type Bridge struct {
 	fast      *fastStart
 	fastTried bool
 	readOnly  bool
+	keepTicks int // how many tick maps the replica keeps to serve as snapshots (KeepTicks)
 	// FastStartAfter overrides DefaultFastStartAfter, for tests.
 	FastStartAfter int64
 	log            *log.Logger
@@ -2472,6 +2473,15 @@ func (b *Bridge) supportRules(ctx context.Context) {
 	if _, err := b.Send(ctx, map[string]any{"oas": "rules.support", "version": support}, "", nil, ""); err != nil {
 		b.log.Printf("rules.support %d: %v", support, err)
 	}
+}
+
+// KeepTicks makes the replica keep the maps of its latest n rules-4 ticks, for a standby that serves them as
+// snapshots; a member's bridge keeps only the latest.
+func (b *Bridge) KeepTicks(n int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.keepTicks = n
+	b.st.KeepTicks(n)
 }
 
 // TickMaps are the state maps of the latest rules-4 ticks this replica applied, for a standby to serve as snapshots;

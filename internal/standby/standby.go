@@ -26,6 +26,7 @@ import (
 	"github.com/earakely-scale/OpenAgentSwarm/internal/durable"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/host"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/tlog"
 )
 
@@ -184,6 +185,7 @@ func (s *Standby) open(dir string) error {
 		return err
 	}
 	b.CheckpointEvery = time.Second // a standby cosigns promptly; the design asks for 10 s under load
+	b.KeepTicks(state.KeptTicks)    // and serves snapshots of its copy, as a host does
 	b.RelayEvery = time.Second      // and takes a swarm over as soon as an exit names it
 	os.MkdirAll(filepath.Join(dir, "files"), 0o700)
 	c := &copyOf{b: b, dir: dir, need: map[string]bool{}}
@@ -670,7 +672,7 @@ func (s *Standby) Handler() http.Handler {
 		s.mu.Lock()
 		c := s.copies[r.PathValue("swarm")]
 		s.mu.Unlock()
-		if c == nil {
+		if c == nil || c.b == nil {
 			http.NotFound(w, r)
 			return
 		}

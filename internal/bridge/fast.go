@@ -613,9 +613,6 @@ func (b *Bridge) verifyHistory(ctx context.Context, f *fastStart) error {
 		}
 		r.close()
 		b.mu.Unlock()
-		if len(batch) == 0 {
-			break
-		}
 		for _, s := range batch {
 			check()
 			if err := sh.applyEntry(s.e, s.line); err != nil {
@@ -625,31 +622,49 @@ func (b *Bridge) verifyHistory(ctx context.Context, f *fastStart) error {
 			f.replayed.Store(next)
 		}
 		runtime.Gosched()
+		if len(batch) > 0 {
+			continue
+		}
+		// The stored entries are replayed: the rest, the few logged since and any a failed write keeps in memory,
+		// with no new entry coming in, then the swap. Entries the file lost wait for the host to serve them again.
+		if done, err := b.finishVerifyLocked(sh, f, &next, check, &held); done || err != nil {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(time.Second):
+		}
 	}
+}
+
+// finishVerifyLocked replays on sh the entries past the stored ones and takes sh's replica, unless the file lacks
+// entries it lost, which are fetched again first; done says it took it, or the fast start ended meanwhile.
+func (b *Bridge) finishVerifyLocked(sh *Bridge, f *fastStart, next *int64, check func(), held *bool) (bool, error) {
 	b.catchMu.Lock()
 	defer b.catchMu.Unlock()
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.fast != f {
-		return nil
+		return true, nil
+	}
+	if b.entries.missing > 0 || *next < b.entries.stored() {
+		return false, nil
 	}
 	r := b.entries.reader(&b.tree)
-	for ; next < b.entries.len(); next++ {
-		e, err := r.entry(next)
+	defer r.close()
+	for ; *next < b.entries.len(); *next++ {
+		e, err := r.entry(*next)
 		if err != nil {
-			r.close()
-			return err
+			return false, err
 		}
 		check()
 		if err := sh.applyEntry(e, 0); err != nil {
-			r.close()
-			return fmt.Errorf("entry %d: %w", e.Index, err)
+			return false, fmt.Errorf("entry %d: %w", e.Index, err)
 		}
 	}
-	r.close()
 	check()
-	b.takeReplicaLocked(sh, f, held)
-	return nil
+	b.takeReplicaLocked(sh, f, *held)
+	return true, nil
 }
 
 // takeReplicaLocked puts the background replay's state and what it derived from the whole log in place of the live

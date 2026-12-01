@@ -20,10 +20,14 @@ import (
 // tick's (ReadSnapshot); a leaf's value is its JCS form, but the check is on the state the leaves decode to, so no
 // byte of the stream is taken on trust.
 
-// KeptTicks is how many of the latest rules-4 ticks' maps a replica keeps, so a host can serve the state at a tick a
-// witnessed checkpoint covers while newer ticks wait for the witnesses. The maps share every node the ticks between
-// them left alone.
+// KeptTicks is how many of the latest rules-4 ticks' maps a host keeps (KeepTicks), so it can serve the state at a
+// tick a witnessed checkpoint covers while newer ticks wait for the witnesses. The maps share every node the ticks
+// between them left alone, but each keeps the leaves that changed after it, so a replica that serves none keeps only
+// the latest.
 const KeptTicks = 8
+
+// KeepTicks makes the replica keep the maps of its latest n rules-4 ticks rather than only the latest.
+func (s *State) KeepTicks(n int) { s.keepTicks = n }
 
 // TickMap is the state map as one rules-4 tick's root committed to it. It never changes, so it can be read without
 // the state's lock.
@@ -39,7 +43,7 @@ func (tm TickMap) Leaves() iter.Seq2[string, []byte] { return tm.snap.Leaves() }
 // Len is how many leaves the map holds.
 func (tm TickMap) Len() int { return tm.snap.Len() }
 
-// TickMaps are the maps of the latest rules-4 ticks this replica applied, up to KeptTicks of them, oldest first.
+// TickMaps are the maps of the latest rules-4 ticks this replica applied, as many as it keeps, oldest first.
 func (s *State) TickMaps() []TickMap {
 	out := make([]TickMap, 0, len(s.tickMaps))
 	for _, tm := range s.tickMaps {
@@ -61,9 +65,9 @@ func (s *State) TickMapAt(i int64) (TickMap, bool) {
 // keepTick adds tm to the kept maps. The slice is replaced, never changed in place, since the undo log keeps the
 // state's fields by value.
 func (s *State) keepTick(tm *tickMap) {
-	kept := s.tickMaps
-	if len(kept) >= KeptTicks {
-		kept = kept[len(kept)-KeptTicks+1:]
+	kept, n := s.tickMaps, max(1, s.keepTicks)
+	if len(kept) >= n {
+		kept = kept[len(kept)-n+1:]
 	}
 	s.tickMaps = append(slices.Clip(kept), tm)
 }

@@ -148,6 +148,7 @@ func (h *Host) HostKey() string { return proto.DIDKey(h.cfg.Key.Public().(ed2551
 // newState is an empty replica that applies the rules this host does.
 func (h *Host) newState() *state.State {
 	st := state.New()
+	st.KeepTicks(state.KeptTicks)
 	if h.cfg.Rules != 0 {
 		st.SupportRules(h.cfg.Rules)
 	}

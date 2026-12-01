@@ -20,6 +20,7 @@ func TestSnapshotStartsAReplica(t *testing.T) {
 	for seed := uint64(1); seed <= uint64(logs); seed++ {
 		g := randomLog4(seed, 150)
 		full := New()
+		full.KeepTicks(KeptTicks)
 		var states []string
 		for i, e := range g.log {
 			states = append(states, string(mustCanonical(full.Clone())))
