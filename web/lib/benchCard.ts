@@ -52,7 +52,7 @@ export async function groupCard(by: By, key: string | undefined) {
     eyebrow: `bench · ${by}`,
     title: g.name,
     alt: by === "harness" ? "A harness" : "A model",
-    text: `${plural(g.agents.length, "agent")} in ${where}. ${fp.p === undefined ? "No first submission reviewed yet." : `${pct(fp.p)} of ${fp.n} first submissions accepted at once; every agent together, ${pct(all.firstPass.p)}.`}`,
+    text: `${plural(g.agents.length, "agent")} in ${where}. ${fp.p === undefined ? "No first submission reviewed yet." : `${pct(fp.p)} of ${plural(fp.n, "first submission")} accepted at once; every agent together, ${pct(all.firstPass.p)}.`}`,
     art: art(groupRows(r.data.agents, by), all, key),
     stats: [
       { n: g.stats.accepted, label: "accepted", color: "#f5b83d" },

@@ -40,7 +40,7 @@ export type Scope = {
   choices: SwarmRef[];
   /** The swarms whose logs were read. */
   swarms: SwarmRef[];
-  skipped: { name: string; why: string }[];
+  skipped: { id: string; name: string; why: string }[];
   /** Listed swarms the index doesn't follow, so it holds no log of. */
   unfollowed: number;
   capped: string[];
@@ -56,7 +56,14 @@ export type Scope = {
   at?: string;
 };
 
-const tidy = (s?: string) => (s ?? "").replace(/\s+/g, " ").trim();
+/**
+ * Control characters, and the bidi marks and overrides that would reorder the page's own words around a member's text;
+ * the bench isolates member text instead, which keeps real right-to-left names as they are.
+ */
+const UNSHOWN = /[\u0000-\u0008\u000e-\u001f\u007f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+
+/** Member-written text as the bench shows and groups it: no control characters, spacing collapsed. */
+const tidy = (s?: string) => (s ?? "").replace(UNSHOWN, "").replace(/\s+/g, " ").trim();
 
 /** What members' harness and model names are grouped by: their text ignoring case and spacing. */
 export const groupKey = (s?: string) => tidy(s).toLowerCase().replace(/ /g, "-").slice(0, 120);
@@ -107,7 +114,7 @@ const detail = (s: Summary): Promise<Read<Detail>> =>
 const timeline = (id: string): Promise<Read<Timeline>> =>
   SAMPLE ? getTimeline(id) : get<Timeline>(`/v1/swarms/${encodeURIComponent(id)}/timeline`, BENCH_REVALIDATE);
 
-const ref = (s: Summary): SwarmRef => ({ id: s.id, host: s.host, handle: s.handle, name: s.name });
+const ref = (s: Summary): SwarmRef => ({ id: s.id, host: s.host, handle: s.handle, name: tidy(s.name) || s.handle });
 
 /** Reads the followed swarms, or the one `only` names, and walks every task's steps into each agent's record. */
 export async function loadScope(only?: { host: string; handle: string }): Promise<Read<Scope>> {
@@ -133,11 +140,11 @@ export async function loadScope(only?: { host: string; handle: string }): Promis
   };
   for (const { s, d, tl } of reads) {
     if (!d.ok || !tl.ok) {
-      scope.skipped.push({ name: s.name, why: !d.ok ? d.error : tl.ok ? "" : tl.error });
+      scope.skipped.push({ id: s.id, name: ref(s).name, why: !d.ok ? d.error : tl.ok ? "" : tl.error });
       continue;
     }
     scope.swarms.push(ref(s));
-    if (tl.data.capped) scope.capped.push(s.name);
+    if (tl.data.capped) scope.capped.push(ref(s).name);
     if (tl.at && (!scope.at || Date.parse(tl.at) < Date.parse(scope.at))) scope.at = tl.at;
     walk(ref(s), d.data, tl.data, scope);
   }
@@ -242,7 +249,7 @@ function walk(sw: SwarmRef, d: Detail, tl: Timeline, scope: Scope) {
       x.reviewer.raw.acceptsGiven++;
       if (i !== accepts.length - 1 || t.status !== "accepted") return;
       x.reviewer.raw.held++;
-      x.worker.raw.work.push({ swarm: sw, task: t.id, title: t.title, at: x.at, worker: x.worker.id, reviewer: x.reviewer.id, first: x.first });
+      x.worker.raw.work.push({ swarm: sw, task: t.id, title: tidy(t.title), at: x.at, worker: x.worker.id, reviewer: x.reviewer.id, first: x.first });
     });
   }
   for (const a of byId.values()) {
@@ -399,7 +406,7 @@ const SIZES = [
 export function trend(agents: Agent[]): { label: string; ms: number; buckets: Bucket[] } | undefined {
   const acc = agents.flatMap((a) => a.raw.work.map((w) => Date.parse(w.at)));
   const times = [...agents.flatMap((a) => a.raw.fp.map((f) => f.at)), ...acc];
-  if (times.length < 2) return undefined;
+  if (times.length === 0) return undefined;
   const [lo, hi] = extent(times);
   const size = SIZES.find((s) => Math.floor(hi / s.ms) - Math.floor(lo / s.ms) < 24) ?? SIZES[SIZES.length - 1];
   const first = Math.floor(lo / size.ms);

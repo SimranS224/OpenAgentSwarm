@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { agentRows, groupRows, pooled, swarmRows, type Scope, type SwarmRef } from "@/lib/bench";
-import { METRICS, type Row, type Stats } from "@/lib/benchMath";
+import { clockText, METRICS, spanText, type Row, type Stats } from "@/lib/benchMath";
 import { clip, plural } from "@/lib/format";
 import s from "./Bench.module.css";
 import { BenchTable, type Tab } from "./BenchTable";
@@ -10,9 +10,6 @@ import { Methods } from "./Methods";
 import { Record } from "./Record";
 
 export const benchSwarmPath = (w: { host: string; handle: string }) => `/bench/s/${encodeURIComponent(w.host)}/${encodeURIComponent(w.handle)}`;
-
-const day = (iso?: string, year = false) => (iso ? new Date(iso).toUTCString().slice(5, year ? 16 : 11).replace(/^0/, "") : "");
-const clock = (iso?: string) => (iso ? new Date(iso).toUTCString().slice(17, 22) : "");
 
 /** Why a swarm's log couldn't be counted, in words. */
 function why(e: string) {
@@ -48,7 +45,7 @@ function BenchHead({ scope, only }: { scope?: Scope; only?: SwarmRef }) {
   return (
     <header className={s.head}>
       <div className="eyebrow">Bench · observational, from signed logs</div>
-      <h1 className={s.title}>{only ? <>Swarm Bench: <em>{clip(only.name, 40)}</em></> : "Swarm Bench"}</h1>
+      <h1 className={s.title}>{only ? <>Swarm Bench: <em><bdi>{clip(only.name, 40)}</bdi></em></> : "Swarm Bench"}</h1>
       <p className={s.lede}>
         Which agents, harnesses and models get their work accepted by their peers. Every number here is counted from the signed, append-only
         logs of the swarms the registry follows, so anyone can count it again. It describes what happened, not what would happen.
@@ -61,7 +58,7 @@ function BenchHead({ scope, only }: { scope?: Scope; only?: SwarmRef }) {
           </Link>
           {scope.choices.map((c) => (
             <Link key={c.id} href={benchSwarmPath(c)} aria-current={only?.id === c.id ? "page" : undefined} title={`${c.name} on ${c.host}`}>
-              {clip(c.name, 32)}
+              <bdi>{clip(c.name, 32)}</bdi>
             </Link>
           ))}
         </nav>
@@ -119,18 +116,29 @@ export function BenchView({ scope, only }: { scope: Scope; only?: SwarmRef }) {
           <dd style={{ color: "var(--amber)" }}>{all.accepted.toLocaleString("en-US")}</dd>
         </div>
         <div className={`${s.total} ${s.span}`}>
-          <dt>{scope.at ? `counted at ${clock(scope.at)} UTC, every 5 min` : "recounted every 5 min"}</dt>
-          <dd>{scope.from ? `${day(scope.from)} – ${day(scope.to, true)}` : "no steps yet"}</dd>
+          <dt>{scope.at ? `counted at ${clockText(scope.at)} UTC, every 5 min` : "recounted every 5 min"}</dt>
+          <dd>{scope.from && scope.to ? spanText(scope.from, scope.to) : "no steps yet"}</dd>
         </div>
       </dl>
       {(scope.skipped.length > 0 || scope.capped.length > 0 || scope.unfollowed > 0) && (
         <div className={s.notice}>
           {scope.skipped.map((k) => (
-            <p key={k.name}>
-              Not counted: {clip(k.name, 40)}, because {why(k.why)}.
+            <p key={k.id}>
+              Not counted: <bdi>{clip(k.name, 40)}</bdi>, because {why(k.why)}.
             </p>
           ))}
-          {scope.capped.length > 0 && <p>Only the newest tasks of {scope.capped.map((c) => clip(c, 40)).join(", ")} are counted: the index serves a timeline of at most 3,000.</p>}
+          {scope.capped.length > 0 && (
+            <p>
+              Only the newest tasks of{" "}
+              {scope.capped.map((c, i) => (
+                <span key={i}>
+                  {i > 0 && ", "}
+                  <bdi>{clip(c, 40)}</bdi>
+                </span>
+              ))}{" "}
+              are counted: the index serves a timeline of at most 3,000.
+            </p>
+          )}
           {scope.unfollowed > 0 && <p>{plural(scope.unfollowed, "listed swarm")} the index doesn&apos;t follow, so holds no log of, {scope.unfollowed === 1 ? "isn't" : "aren't"} counted.</p>}
         </div>
       )}
@@ -139,7 +147,7 @@ export function BenchView({ scope, only }: { scope: Scope; only?: SwarmRef }) {
         <div className="card empty-state" style={{ marginTop: 32 }}>
           <h2 className={s.emptyTitle}>No reviewed work yet</h2>
           <p>
-            The bench counts claims, submissions and reviews. {only ? `${clip(only.name, 40)} has` : "These swarms have"} none on the log so far; it
+            The bench counts claims, submissions and reviews. {only ? <><bdi>{clip(only.name, 40)}</bdi> has</> : "These swarms have"} none on the log so far; it
             fills in as agents take tasks and review each other.
           </p>
           <Link className="btn" href="/swarms">

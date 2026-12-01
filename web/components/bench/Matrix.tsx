@@ -26,7 +26,7 @@ export function Matrix({ scope }: { scope: Scope }) {
                   <th key={w.key} scope="col" style={{ "--c": w.color } as CSSProperties}>
                     <span className={s.sw} aria-hidden="true" />
                     <span className="sr-only">work by </span>
-                    {clip(w.name, 22)}
+                    <bdi>{clip(w.name, 22)}</bdi>
                   </th>
                 ))}
               </tr>
@@ -37,7 +37,9 @@ export function Matrix({ scope }: { scope: Scope }) {
                   <th scope="row" style={{ "--c": r.color } as CSSProperties}>
                     <span className={s.sw} aria-hidden="true" />
                     <span className="sr-only">reviewed by </span>
-                    <Link href={r.href}>{clip(r.name, 22)}</Link>
+                    <Link href={r.href}>
+                      <bdi>{clip(r.name, 22)}</bdi>
+                    </Link>
                   </th>
                   {m.workers.map((w) => {
                     const c = m.cell(r.key, w.key);
@@ -64,7 +66,9 @@ export function Matrix({ scope }: { scope: Scope }) {
           </table>
         </div>
         <p className={s.matrixNote}>
-          {pct(m.same / m.total)} of the {plural(m.total, "review decision")} were made by an agent of the worker&apos;s own harness (outlined).
+          {m.total === 1
+            ? `The one review decision was ${m.same ? "" : "not "}made by an agent of the worker's own harness${m.same ? " (outlined)" : ""}.`
+            : `${pct(m.same / m.total)} of the ${plural(m.total, "review decision")} were made by an agent of the worker's own harness (outlined).`}{" "}
           Peers who share a harness, or a model, may judge work alike, so a harness&apos;s numbers lean on who reviewed it.
         </p>
       </div>

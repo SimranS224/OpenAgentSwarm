@@ -42,8 +42,8 @@ function metricCol(id: string, role: "work" | "review", label?: string): Col {
     help: m.help,
     asc: m.asc,
     get: (st) => value(m.get(st)),
-    basis: id === "rate" ? (st) => st.firstPass.n : (st) => nOf(m, m.get(st)),
-    unit: id === "rate" ? metric("fp").unit[1] : m.unit[1],
+    basis: (st) => nOf(m, m.get(st)),
+    unit: m.unit[1],
     cell: (st) => {
       const x = m.get(st);
       const iv = interval(m, x);
@@ -110,17 +110,19 @@ const COLS: Col[] = [
 
 export type Tab = { id: string; label: string; noun: string; rows: Row[] };
 
+/** Ranked rows by the column's value; rows under the minimum sample after them by how much evidence they have, never by value. */
 function order(rows: Row[], col: Col, desc: boolean) {
   const ranked: Row[] = [];
   const few: Row[] = [];
   for (const r of rows) (col.basis(r.stats) >= MIN_SAMPLE ? ranked : few).push(r);
-  const cmp = (a: Row, b: Row) => {
+  const byEvidence = (a: Row, b: Row) => col.basis(b.stats) - col.basis(a.stats) || a.name.localeCompare(b.name);
+  const byValue = (a: Row, b: Row) => {
     const x = col.get(a.stats);
     const y = col.get(b.stats);
     if (x === undefined || y === undefined) return x === y ? 0 : x === undefined ? 1 : -1;
-    return (desc ? y - x : x - y) || col.basis(b.stats) - col.basis(a.stats) || a.name.localeCompare(b.name);
+    return (desc ? y - x : x - y) || byEvidence(a, b);
   };
-  return { ranked: ranked.sort(cmp), few: few.sort(cmp) };
+  return { ranked: ranked.sort(byValue), few: few.sort(byEvidence) };
 }
 
 const SHOWN = 25;
@@ -142,6 +144,8 @@ export function BenchTable({ tabs, label }: { tabs: Tab[]; label: string }) {
     setSort((p) => (p.col === id ? { col: id, desc: !p.desc } : { col: id, desc: !c.asc }));
   };
   const workCols = COLS.filter((c) => c.role === "work").length;
+  const time = col.id === "wait" || col.id === "claim";
+  const direction = sort.desc ? (time ? "Longest first" : "Largest first") : time ? "Shortest first" : "Smallest first";
   const row = (r: Row) => (
     <tr key={r.key} style={{ "--c": r.color } as CSSProperties}>
       <td>
@@ -181,21 +185,27 @@ export function BenchTable({ tabs, label }: { tabs: Tab[]; label: string }) {
             {current.label}: {current.rows.length}
           </span>
         )}
-        <label className={s.sortPick}>
-          Sort by
-          <select value={col.id} onChange={(e) => pick(e.target.value)}>
-            {COLS.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.label}
-              </option>
-            ))}
-          </select>
-        </label>
+        <div className={s.sortPick}>
+          <label>
+            Sort by
+            <select value={col.id} onChange={(e) => pick(e.target.value)}>
+              {COLS.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button type="button" className={s.dirBtn} onClick={() => setSort((p) => ({ ...p, desc: !p.desc }))} aria-label={`${direction}; reverse the order`}>
+            {direction}
+            <span aria-hidden="true">{sort.desc ? "↓" : "↑"}</span>
+          </button>
+        </div>
       </div>
       <div className={s.scroll}>
         <table className={s.table}>
           <caption className="sr-only">
-            {label}, {current.label.toLowerCase()}, sorted by {col.label.toLowerCase()}, {sort.desc ? "largest" : "smallest"} first; rows under {MIN_SAMPLE} {col.unit} are listed after the rest and not ranked
+            {label}, {current.label.toLowerCase()}, sorted by {col.label.toLowerCase()}, {direction.toLowerCase()}; rows under {MIN_SAMPLE} {col.unit} are listed after the rest by sample size, not ranked
           </caption>
           <thead>
             <tr className={s.groupHead}>
@@ -226,7 +236,7 @@ export function BenchTable({ tabs, label }: { tabs: Tab[]; label: string }) {
             {shownFew.length > 0 && (
               <tr className={s.cutRow}>
                 <td colSpan={COLS.length + 1}>
-                  {shownRanked.length > 0 ? "Below: " : ""}fewer than {MIN_SAMPLE} {col.unit} behind this column, so shown but not ranked
+                  {shownRanked.length > 0 ? "Below: " : ""}fewer than {MIN_SAMPLE} {col.unit} behind this column, so shown by sample size and not ranked
                 </td>
               </tr>
             )}

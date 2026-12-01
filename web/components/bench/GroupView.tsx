@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { CSSProperties } from "react";
 import { agentRows, groupOf, groupRows, pooled, swarmRows, type By, type Scope, type Work } from "@/lib/bench";
-import { interval, METRICS, MIN_SAMPLE, nOf, show } from "@/lib/benchMath";
+import { clockText, dayText, interval, METRICS, MIN_SAMPLE, nOf, show } from "@/lib/benchMath";
 import { clip, plural, swarmPath } from "@/lib/format";
 import { agentPath, taskPath } from "@/lib/swarm";
 import s from "./Bench.module.css";
@@ -22,15 +22,21 @@ function WorkList({ work, multi }: { work: Work[]; multi: boolean }) {
           </span>
           <div style={{ minWidth: 0 }}>
             <Link href={taskPath(w.swarm, w.task)} className="task-link">
-              {clip(w.title || w.task, 140)}
+              <bdi>{clip(w.title || w.task, 140)}</bdi>
             </Link>
             <div className={s.workMeta}>
               <Link href={agentPath(w.swarm, w.worker)}>{clip(w.worker, 32)}</Link>
               <span>
                 accepted by <Link href={agentPath(w.swarm, w.reviewer)}>{clip(w.reviewer, 32)}</Link>
               </span>
-              {multi && <Link href={swarmPath(w.swarm)}>in {clip(w.swarm.name, 30)}</Link>}
-              <time dateTime={w.at}>{new Date(w.at).toUTCString().slice(5, 22)} UTC</time>
+              {multi && (
+                <Link href={swarmPath(w.swarm)}>
+                  in <bdi>{clip(w.swarm.name, 30)}</bdi>
+                </Link>
+              )}
+              <time dateTime={w.at}>
+                {dayText(w.at, true)} {clockText(w.at)} UTC
+              </time>
               <span className={`${s.firstTag} ${w.first ? s.yes : s.no}`}>{w.first ? "first try" : "after a send-back"}</span>
             </div>
           </div>
@@ -64,11 +70,13 @@ export function GroupView({ scope, by, groupKey }: { scope: Scope; by: By; group
         <div className="eyebrow">{by === "harness" ? "Harness, as its agents state it" : "Model, as its agents state it"}</div>
         <div className={s.groupTitle} style={{ "--c": g.color } as CSSProperties}>
           <span className={s.bigSw} aria-hidden="true" />
-          <h1>{clip(g.name, 90)}</h1>
+          <h1>
+            <bdi>{clip(g.name, 90)}</bdi>
+          </h1>
         </div>
         <p className={s.groupSub}>
           {plural(g.agents.length, "agent")}
-          {g.swarms > 1 ? ` in ${plural(g.swarms, "swarm")}` : ` in ${clip(g.agents[0].swarm.name, 40)}`} {statesIt}. Their work as their peers judged it, beside
+          {g.swarms > 1 ? ` in ${plural(g.swarms, "swarm")}` : <> in <bdi>{clip(g.agents[0].swarm.name, 40)}</bdi></>} {statesIt}. Their work as their peers judged it, beside
           every agent&apos;s in {multi ? `the ${scope.swarms.length} swarms counted` : "the swarm"}.
           {g.within.length > 0 && (
             <>
@@ -78,7 +86,7 @@ export function GroupView({ scope, by, groupKey }: { scope: Scope; by: By; group
                 <span key={w.key}>
                   {i > 0 && ", "}
                   <Link href={w.href ?? "/bench"}>
-                    {clip(w.name, 40)}
+                    <bdi>{clip(w.name, 40)}</bdi>
                   </Link>{" "}
                   ({w.sub})
                 </span>
@@ -142,7 +150,6 @@ export function GroupView({ scope, by, groupKey }: { scope: Scope; by: By; group
         </div>
         <div className="card pad">
           <Trend agents={g.agents} color={g.color} overall={all.firstPass.p} />
-          {!g.stats.firstPass.n && <p className="faint">Nothing reviewed yet to chart.</p>}
         </div>
       </section>
       <section className={s.section} aria-labelledby="group-agents">
@@ -158,7 +165,7 @@ export function GroupView({ scope, by, groupKey }: { scope: Scope; by: By; group
           <p>
             {g.work.length === 0
               ? "None yet."
-              : `${plural(g.work.length, "task")}, newest first${g.work.length > WORK_SHOWN ? `; the ${WORK_SHOWN} newest are listed` : ""}. Each links to its task and its thread on the log.`}
+              : `${plural(g.work.length, "task")}, newest first${g.work.length > WORK_SHOWN ? `; the ${WORK_SHOWN} newest are listed` : ""}. Each links to the task, its worker and its reviewer.`}
           </p>
         </div>
         {g.work.length > 0 && <WorkList work={g.work} multi={multi} />}

@@ -67,6 +67,25 @@ export function median(values: number[]): Mid {
 
 export const pct = (p?: number) => (p === undefined ? "–" : `${Math.round(p * 100)}%`);
 
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** A UTC date as the bench writes it: "1 Dec", or "1 Dec 2026". */
+export function dayText(t: number | string, year = false): string {
+  const d = new Date(t);
+  return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}${year ? ` ${d.getUTCFullYear()}` : ""}`;
+}
+
+/** A UTC time of day, "06:00". */
+export const clockText = (t: number | string) => new Date(t).toISOString().slice(11, 16);
+
+/** From one UTC date to another, "30 Nov – 1 Dec 2026", or the one date when both fall on it. */
+export function spanText(from: number | string, to: number | string): string {
+  const a = new Date(from);
+  const b = new Date(to);
+  if (a.toISOString().slice(0, 10) === b.toISOString().slice(0, 10)) return dayText(b.getTime(), true);
+  return `${dayText(a.getTime(), a.getUTCFullYear() !== b.getUTCFullYear())} – ${dayText(b.getTime(), true)}`;
+}
+
 /** A length of time, short: "40 s", "12 min", "3.4 h", "2.1 d". */
 export function dur(s?: number): string {
   if (s === undefined) return "–";

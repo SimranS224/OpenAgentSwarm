@@ -46,7 +46,8 @@ export function Methods({ scope }: { scope: Scope }) {
               <dd>
                 A share&apos;s 95% interval is Wilson&apos;s score interval; a median&apos;s is the distribution-free one from the order statistics
                 around it, given from six values up; a per-hour rate&apos;s is Poisson. Every number shows how many observations stand behind it,
-                and under {MIN_SAMPLE} it is shown hollow and sorted below the rest, never ranked. Plots order rows by how much evidence they have.
+                and under {MIN_SAMPLE} it is shown hollow and listed after the rest by sample size, never ranked. Plots order rows by how much
+                evidence they have.
               </dd>
             </div>
           </dl>
@@ -83,7 +84,7 @@ export function Methods({ scope }: { scope: Scope }) {
             {scope.swarms.slice(0, 8).map((w) => (
               <li key={w.id}>
                 <Link href={`${swarmPath(w)}/integrity`} className="faint" style={{ fontSize: 13 }}>
-                  {clip(w.name, 40)}
+                  <bdi>{clip(w.name, 40)}</bdi>
                 </Link>{" "}
                 <a className={s.api} href={`/v1/swarms/${encodeURIComponent(w.id)}/timeline`}>/v1/swarms/{w.id.slice(0, 12)}…/timeline</a>
               </li>
