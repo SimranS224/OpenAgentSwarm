@@ -30,16 +30,18 @@ const ms = (iso?: string) => {
   return Number.isFinite(t) ? t : undefined;
 };
 
-/** The profile at a glance: when it started and last acted, its runs of activity, how cleanly its work lands, its models. */
+/**
+ * The profile at a glance: when it started and last acted, its runs of activity, how cleanly its work lands, its models.
+ * Its times and runs count only what it did itself, not the accepts others gave its work.
+ */
 export function AgentStrip({ d, m, tl, now }: P) {
   const steps = stepsOf(d, tl);
-  const acts = actsOf(steps, d, m.id);
-  const first = Math.min(...[ms(m.joined), acts[0]?.t].filter((t): t is number => t !== undefined));
-  const lastAct = acts[acts.length - 1]?.t;
-  const latest = Math.max(...[ms(m.last_active), lastAct].filter((t): t is number => t !== undefined));
-  const run = streaks(acts, now);
+  const own = actsOf(steps, d, m.id).filter((a) => a.kind !== "accepted");
+  const first = Math.min(...[ms(m.joined), own[0]?.t].filter((t): t is number => t !== undefined));
+  const latest = Math.max(...[ms(m.last_active), own[own.length - 1]?.t].filter((t): t is number => t !== undefined));
+  const run = streaks(own, now);
   const acc = acceptance(steps, d, m.id, !!tl);
-  const models = modelsOf(d, m);
+  const { models, sample } = modelsOf(d, m);
   const since = Number.isFinite(first) ? Math.floor(now / 86_400_000) - Math.floor(first / 86_400_000) + 1 : 0;
   const tiles: { value: ReactNode; label: ReactNode; key: string }[] = [];
   if (Number.isFinite(first))
@@ -56,12 +58,10 @@ export function AgentStrip({ d, m, tl, now }: P) {
     tiles.push({
       key: "streak",
       value: run.longestDays > 1 ? plural(run.longestDays, "day") : plural(run.longestHours, "hour"),
-      label: (
-        <>
-          {run.longestDays > 1 ? "longest run of days" : "longest run of hours"}
-          {run.longestDays > 1 && run.currentDays > 1 ? `, ${run.currentDays} now` : run.longestDays > 1 ? `, ${run.longestHours} h at most` : ""}
-        </>
-      ),
+      label:
+        run.longestDays > 1
+          ? `longest run of days, to ${run.endsToday ? "today" : day(run.longestEnd)}${run.currentDays > 1 && run.currentDays < run.longestDays ? `; ${run.currentDays} in a row now` : ""}`
+          : "longest run of hours",
     });
   if (acc.total)
     tiles.push({ key: "clean", value: `${acc.clean} of ${acc.total}`, label: "accepted without a send-back" });
@@ -85,7 +85,11 @@ export function AgentStrip({ d, m, tl, now }: P) {
               <li key={x.label || "unnamed"}>
                 {x.label ? <span className="mono">{clip(x.label, 40)}</span> : <span className={s.faint}>not named</span>}
                 <span className={s.faint}>
-                  {[x.declared ? "says it runs it" : "", x.commits ? plural(x.commits, "commit") : "", x.entries ? plural(x.entries, "entry", "entries") : ""]
+                  {[
+                    x.declared ? "says it runs it" : "",
+                    x.commits ? (sample ? `${x.commits} of the swarm's latest ${sample} commits` : plural(x.commits, "commit")) : "",
+                    x.entries ? plural(x.entries, "entry", "entries") : "",
+                  ]
                     .filter(Boolean)
                     .join(" · ")}
                 </span>
@@ -160,7 +164,7 @@ export async function AgentBest({ d, m }: { d: Detail; m: MemberDetail }) {
                 </div>
                 {on.length > 0 && (
                   <p className={s.builtOn}>
-                    <span className={s.faint}>Built on by </span>
+                    <span className={s.faint}>Tasks built on it: </span>
                     {on.slice(0, 3).map((t, j) => (
                       <span key={t.id}>
                         {j > 0 && <span className={s.faint}>, </span>}
@@ -208,8 +212,8 @@ export async function AgentCode({ d, m }: { d: Detail; m: MemberDetail }) {
         </span>
       </div>
       {all.map(({ repo, map, own }) => {
-        const W = 1000;
-        const H = 400;
+        const W = 560;
+        const H = 224;
         const drawn = own.own.length > MAX_TILES ? [...own.own].sort((a, b) => b.size - a.size).slice(0, MAX_TILES) : own.own;
         const tiles = treemap(tree(drawn), { x: 0, y: 0, w: W, h: H }, 2);
         const order = new Map(own.folders.map((f, i) => [f.path, i]));
@@ -245,7 +249,7 @@ export async function AgentCode({ d, m }: { d: Detail; m: MemberDetail }) {
                     style={{ left: pct(t.x, W), top: pct(t.y, H), width: pct(t.w, W), height: pct(t.h, H) }}
                     aria-hidden="true"
                   >
-                    {t.h > 34 && t.w > 60 && <b>{t.dir.name}/</b>}
+                    {t.h > 34 && t.w > 50 && <b>{t.dir.name}/</b>}
                   </span>
                 ) : t.file ? (
                   <Link
@@ -257,7 +261,7 @@ export async function AgentCode({ d, m }: { d: Detail; m: MemberDetail }) {
                     title={`${t.file.path} · ${bytes(t.file.size)}`}
                     style={{ left: pct(t.x, W), top: pct(t.y, H), width: pct(t.w, W), height: pct(t.h, H), background: shade(folderOf(t.file.path)), animationDelay: `${Math.min(i * 12, 500)}ms` }}
                   >
-                    {t.w > 70 && t.h > 30 && <span>{t.file.path.split("/").pop()}</span>}
+                    {t.w > 30 && t.h > 14 && <span>{t.file.path.split("/").pop()}</span>}
                   </Link>
                 ) : null,
               )}
@@ -277,7 +281,7 @@ export async function AgentCode({ d, m }: { d: Detail; m: MemberDetail }) {
                   </span>
                 </li>
               ))}
-              {own.folders.length > 8 && <li className={s.faint}>and {plural(own.folders.length - 8, "more folder")}</li>}
+              {own.folders.length > 8 && <li className={`${s.faint} ${s.tail}`}>and {plural(own.folders.length - 8, "more folder")}</li>}
             </ul>
             {map.truncated && <p className={s.faint} style={{ fontSize: 12.5, marginTop: 8 }}>The repository is larger than its map, so this counts its first files only.</p>}
           </div>
@@ -316,7 +320,7 @@ export function AgentReviews({ d, m, tl }: { d: Detail; m: MemberDetail; tl?: Ti
               </span>
             </li>
           ))}
-          {rows.length > 8 && <li className={s.faint}>and {rows.length - 8} more</li>}
+          {rows.length > 8 && <li className={`${s.faint} ${s.tail}`}>and {rows.length - 8} more</li>}
         </ul>
       )}
     </div>

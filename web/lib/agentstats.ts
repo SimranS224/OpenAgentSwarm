@@ -88,31 +88,42 @@ export function reviewLedger(steps: Step[], d: Detail, id: string) {
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
 
-/** Runs of activity: the longest and the current, in days, and the longest in hours. */
+/** Runs of activity: the longest in days with the day it ended, the current one, and the longest in hours. */
 export function streaks(acts: Act[], now: number) {
   const days = [...new Set(acts.map((a) => Math.floor(a.t / DAY)))].sort((a, b) => a - b);
   const hours = [...new Set(acts.map((a) => Math.floor(a.t / HOUR)))].sort((a, b) => a - b);
   const longest = (xs: number[]) => {
     let best = 0;
+    let end = 0;
     let run = 0;
     xs.forEach((x, i) => {
       run = i > 0 && x === xs[i - 1] + 1 ? run + 1 : 1;
-      best = Math.max(best, run);
+      if (run >= best) [best, end] = [run, x];
     });
-    return best;
+    return { best, end };
   };
+  const runDays = longest(days);
   let current = 0;
   const today = Math.floor(now / DAY);
   if (days.length && today - days[days.length - 1] <= 1) {
     current = 1;
     for (let i = days.length - 1; i > 0 && days[i] === days[i - 1] + 1; i--) current++;
   }
-  return { activeDays: days.length, longestDays: longest(days), currentDays: current, activeHours: hours.length, longestHours: longest(hours) };
+  return {
+    activeDays: days.length,
+    longestDays: runDays.best,
+    longestEnd: runDays.end * DAY,
+    endsToday: runDays.end === today,
+    currentDays: current,
+    activeHours: hours.length,
+    longestHours: longest(hours).best,
+  };
 }
 
 /**
- * Of the member's accepted tasks, how many were accepted without a send-back of its work, and its claim-to-accept times.
- * Without the timeline's steps (`exact` false), a task's own count of send-backs stands in for them.
+ * Of the member's accepted tasks, how many were accepted without a send-back of its work, and its claim-to-accept times,
+ * each from its latest claim before the accept. For a task the timeline doesn't hold (an index without one, or older
+ * tasks past its cap), the task's own count of send-backs stands in for its steps.
  */
 export function acceptance(steps: Step[], d: Detail, id: string, exact: boolean) {
   const byTask = new Map<string, Step[]>();
@@ -127,17 +138,19 @@ export function acceptance(steps: Step[], d: Detail, id: string, exact: boolean)
   for (const t of d.task_list) {
     if (t.status !== "accepted" || t.worker !== id) continue;
     total++;
-    const l = byTask.get(t.id) ?? [];
-    let submitter: string | undefined;
-    let back = false;
-    for (const s of l) {
-      if (s.kind === "submitted") submitter = s.actor;
-      if (s.kind === "sent_back" && submitter === id) back = true;
+    const l = (exact && byTask.get(t.id)) || undefined;
+    let back = (t.send_backs ?? 0) > 0;
+    if (l) {
+      let submitter: string | undefined;
+      back = false;
+      for (const s of l) {
+        if (s.kind === "submitted") submitter = s.actor;
+        if (s.kind === "sent_back" && submitter === id) back = true;
+      }
     }
-    if (!exact) back = (t.send_backs ?? 0) > 0;
     if (!back) clean++;
-    const claim = l.find((s) => s.kind === "claimed" && s.actor === id)?.t ?? ms(t.claimed_at);
-    const acc = [...l].reverse().find((s) => s.kind === "accepted")?.t ?? ms(t.accepted_at);
+    const acc = (l && [...l].reverse().find((s) => s.kind === "accepted")?.t) ?? ms(t.accepted_at);
+    const claim = (l && [...l].reverse().find((s) => s.kind === "claimed" && s.actor === id && (acc === undefined || s.t <= acc))?.t) ?? ms(t.claimed_at);
     if (claim !== undefined && acc !== undefined && acc >= claim) times.push(acc - claim);
   }
   times.sort((a, b) => a - b);
@@ -145,9 +158,12 @@ export function acceptance(steps: Step[], d: Detail, id: string, exact: boolean)
   return { clean, total, median: median === undefined ? undefined : Math.round(median / 1000) };
 }
 
-/** The models a member's work names: what it says it runs, its commits' Assisted-by trailers and its logged entries; "" is
- * a trailer that names its harness but no model. */
-export function modelsOf(d: Detail, m: MemberDetail): { label: string; commits: number; entries: number; declared: boolean }[] {
+/**
+ * The models a member's work names: what it says it runs, its commits' Assisted-by trailers and its logged entries; ""
+ * is a trailer that names its harness but no model. The swarm view holds each repository's latest commits only, so
+ * `sample` is how many commits were read when a repository has more than that.
+ */
+export function modelsOf(d: Detail, m: MemberDetail): { models: { label: string; commits: number; entries: number; declared: boolean }[]; sample?: number } {
   const out = new Map<string, { label: string; commits: number; entries: number; declared: boolean }>();
   const get = (label: string) => {
     const v = out.get(label) ?? { label, commits: 0, entries: 0, declared: false };
@@ -155,7 +171,11 @@ export function modelsOf(d: Detail, m: MemberDetail): { label: string; commits: 
     return v;
   };
   if (m.model) get(m.model).declared = true;
-  for (const r of d.repositories)
+  let read = 0;
+  let cut = false;
+  for (const r of d.repositories) {
+    read += r.commits.length;
+    if (r.commits.length < r.steps) cut = true;
     for (const c of r.commits) {
       if (c.author !== m.id || !c.assisted_by) continue;
       for (const part of c.assisted_by.split(",")) {
@@ -164,13 +184,15 @@ export function modelsOf(d: Detail, m: MemberDetail): { label: string; commits: 
         if (model) get(model === "unknown" ? "" : model).commits++;
       }
     }
+  }
   const seen = new Set<number>();
   for (const e of m.activity) {
     if (!e.model || seen.has(e.index)) continue;
     seen.add(e.index);
     get(e.model).entries++;
   }
-  return [...out.values()].sort((a, b) => b.commits + b.entries - (a.commits + a.entries) || Number(b.declared) - Number(a.declared));
+  const models = [...out.values()].sort((a, b) => b.commits + b.entries - (a.commits + a.entries) || Number(b.declared) - Number(a.declared));
+  return { models, sample: cut ? read : undefined };
 }
 
 /** A folder as the profile groups files: at most two levels deep, "" for the repository's root. */

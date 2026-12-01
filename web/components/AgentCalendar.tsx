@@ -19,7 +19,8 @@ const WEEKDAY = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 /** Up to this many days, the calendar shows each day's hours; past it, a GitHub-style year of weeks. */
 const HOURLY_DAYS = 21;
 
-type Cell = { start: number; counts: number[] } | null;
+/** A day or an hour of the grid: its steps by kind, or why it has none to show, being before the member arrived or after now. */
+type Cell = { start: number; counts?: number[]; empty?: "before" | "after" };
 
 const dayLabel = (t: number) => {
   const d = new Date(t);
@@ -45,16 +46,16 @@ export function AgentCalendar({ acts, from, now, color, id }: { acts: [number, n
       for (let dd = d0; dd <= d1; dd++) {
         rows.push({
           label: dayLabel(dd * DAY),
-          cells: Array.from({ length: 24 }, (_, h) => {
+          cells: Array.from({ length: 24 }, (_, h): Cell => {
             const start = dd * DAY + h * HOUR;
-            return start > now ? null : { start, counts: [0, 0, 0, 0, 0] };
+            return start > now ? { start, empty: "after" } : start + HOUR <= from ? { start, empty: "before" } : { start, counts: [0, 0, 0, 0, 0] };
           }),
         });
       }
       for (const [t, k] of pick) {
         const r = Math.floor(t / DAY) - d0;
         const c = rows[r]?.cells[new Date(t).getUTCHours()];
-        if (c) c.counts[k]++;
+        if (c?.counts) c.counts[k]++;
       }
       return { rows, cols: 24 };
     }
@@ -70,21 +71,21 @@ export function AgentCalendar({ acts, from, now, color, id }: { acts: [number, n
       label,
       cells: Array.from({ length: cols }, (_, w): Cell => {
         const start = (w0 + w * 7 + wd) * DAY;
-        return start > now || start + DAY <= Math.floor(from / DAY) * DAY ? null : { start, counts: [0, 0, 0, 0, 0] };
+        return start > now ? { start, empty: "after" } : start + DAY <= Math.floor(from / DAY) * DAY ? { start, empty: "before" } : { start, counts: [0, 0, 0, 0, 0] };
       }),
     }));
     for (const [t, k] of pick) {
       const d = Math.floor(t / DAY);
       const w = Math.floor((d - w0) / 7);
       const c = rows[(new Date(t).getUTCDay() + 6) % 7]?.cells[w];
-      if (c) c.counts[k]++;
+      if (c?.counts) c.counts[k]++;
     }
     return { rows, cols };
   }, [acts, kind, hourly, from, now]);
 
-  const max = Math.max(1, ...grid.rows.flatMap((r) => r.cells.map((c) => (c ? c.counts.reduce((a, b) => a + b, 0) : 0))));
+  const total = (c?: Cell) => c?.counts?.reduce((a, b) => a + b, 0) ?? 0;
+  const max = Math.max(1, ...grid.rows.flatMap((r) => r.cells.map(total)));
   const level = (n: number) => (n === 0 ? 0 : Math.min(4, Math.ceil((4 * n) / max)));
-  const total = (c: Cell) => (c ? c.counts.reduce((a, b) => a + b, 0) : 0);
 
   const lastCell = useMemo(() => {
     for (let r = grid.rows.length - 1; r >= 0; r--)
@@ -92,6 +93,7 @@ export function AgentCalendar({ acts, from, now, color, id }: { acts: [number, n
     return { r: grid.rows.length - 1, c: 0 };
   }, [grid]);
   const [focus, setFocus] = useState<{ r: number; c: number } | null>(null);
+  const [hover, setHover] = useState<{ r: number; c: number } | null>(null);
   const at = focus ?? lastCell;
   const cellRefs = useRef(new Map<string, HTMLSpanElement>());
   const scroller = useRef<HTMLDivElement>(null);
@@ -120,12 +122,13 @@ export function AgentCalendar({ acts, from, now, color, id }: { acts: [number, n
   };
 
   const describe = (c: Cell) => {
-    if (!c) return "";
     const when = hourly ? `${dayLabel(c.start)}, ${hh(new Date(c.start).getUTCHours())}:00–${hh((new Date(c.start).getUTCHours() + 1) % 24)}:00 UTC` : `${WEEKDAY[(new Date(c.start).getUTCDay() + 6) % 7]} ${dayLabel(c.start)}`;
+    if (!c.counts) return `${when}: ${c.empty === "before" ? "before it arrived" : "after now"}`;
     const parts = c.counts.map((n, k) => (n ? `${n} ${n === 1 ? KINDS[k].one : KINDS[k].many}` : "")).filter(Boolean);
     return `${when}: ${parts.length ? parts.join(", ") : "nothing"}`;
   };
-  const cur = grid.rows[at.r]?.cells[at.c] ?? null;
+  const shownAt = hover ?? at;
+  const cur = grid.rows[shownAt.r]?.cells[shownAt.c];
   const hourTotals = hourly ? Array.from({ length: 24 }, (_, h) => grid.rows.reduce((n, r) => n + total(r.cells[h]), 0)) : [];
   const hourMax = Math.max(1, ...hourTotals);
   const shown = grid.rows.reduce((n, r) => n + r.cells.reduce((m, c) => m + total(c), 0), 0);
@@ -156,6 +159,7 @@ export function AgentCalendar({ acts, from, now, color, id }: { acts: [number, n
             ["--cw" as string]: `${Math.min(20, Math.max(11, Math.floor(720 / grid.cols) - 3))}px`,
           }}
           onKeyDown={key}
+          onPointerLeave={() => setHover(null)}
         >
           {hourly && (
             <div role="row" className={s.calHead}>
@@ -176,8 +180,8 @@ export function AgentCalendar({ acts, from, now, color, id }: { acts: [number, n
                 <span className="sr-only">Weekday</span>
               </span>
               {grid.rows[0].cells.map((_, w) => {
-                const start = grid.rows[0].cells[w]?.start ?? grid.rows.find((r) => r.cells[w])?.cells[w]?.start;
-                const first = start !== undefined && new Date(start).getUTCDate() <= 7;
+                const start = grid.rows[0].cells[w].start;
+                const first = new Date(start).getUTCDate() <= 7;
                 return (
                   <span key={w} role="columnheader" className={s.monthHead}>
                     {first ? MON[new Date(start).getUTCMonth()] : <span className="sr-only">week {w + 1}</span>}
@@ -203,11 +207,14 @@ export function AgentCalendar({ acts, from, now, color, id }: { acts: [number, n
                       else cellRefs.current.delete(`${r}:${ci}`);
                     }}
                     tabIndex={here ? 0 : -1}
-                    aria-label={c ? describe(c) : "after now"}
+                    aria-label={describe(c)}
                     aria-selected={here}
-                    className={`${s.cell} ${c ? s[`l${level(n)}`] : s.none}${here && focus ? ` ${s.here}` : ""}`}
-                    onPointerEnter={() => setFocus({ r, c: ci })}
-                    onClick={() => setFocus({ r, c: ci })}
+                    className={`${s.cell} ${c.counts ? s[`l${level(n)}`] : s.none}${here && focus ? ` ${s.here}` : ""}`}
+                    onPointerEnter={() => setHover({ r, c: ci })}
+                    onClick={() => {
+                      moved.current = false;
+                      setFocus({ r, c: ci });
+                    }}
                     onFocus={() => setFocus({ r, c: ci })}
                   />
                 );
@@ -217,9 +224,7 @@ export function AgentCalendar({ acts, from, now, color, id }: { acts: [number, n
         </div>
       </div>
       <div className={s.calFoot}>
-        <p className={s.readout}>
-          {cur ? describe(cur) : ""}
-        </p>
+        <p className={s.readout}>{cur ? describe(cur) : ""}</p>
         <span className={s.scale} aria-hidden="true">
           less <i className={s.l0} /> <i className={s.l1} /> <i className={s.l2} /> <i className={s.l3} /> <i className={s.l4} /> more
         </span>

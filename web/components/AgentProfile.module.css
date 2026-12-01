@@ -119,7 +119,7 @@
   min-width: 0;
   overflow-x: auto;
   scrollbar-width: thin;
-  padding: 2px;
+  padding: 2px 2px 2px 0;
 }
 
 .gridHours,
@@ -239,6 +239,10 @@
 .l4 {
   background: var(--cal);
   box-shadow: 0 0 10px -2px color-mix(in srgb, var(--cal) 70%, transparent);
+}
+
+.gridWeeks .l4 {
+  box-shadow: none;
 }
 
 .here {
@@ -369,6 +373,7 @@
 }
 
 .tree {
+  container: tree / inline-size;
   position: relative;
   aspect-ratio: 5 / 2;
   border-radius: 10px;
@@ -388,8 +393,9 @@
 
 .dir b {
   display: block;
-  padding: 2px 6px;
+  padding: 1px 6px;
   font-size: 11px;
+  line-height: 1.15;
   font-weight: 500;
   font-family: var(--font-mono);
   color: var(--text-3);
@@ -399,6 +405,7 @@
 }
 
 .file {
+  container-type: size;
   position: absolute;
   box-sizing: border-box;
   border: 1px solid var(--ink-0);
@@ -431,15 +438,16 @@
   margin: 12px 0 0;
   padding: 0;
   display: grid;
-  gap: 6px;
+  grid-template-columns: minmax(0, 1.3fr) minmax(60px, 1fr) auto;
+  gap: 6px 12px;
   font-size: 13.5px;
 }
 
 .folders li {
+  grid-column: 1 / -1;
   display: grid;
-  grid-template-columns: minmax(0, 1.3fr) minmax(60px, 1fr) auto;
+  grid-template-columns: subgrid;
   align-items: center;
-  gap: 12px;
 }
 
 .folders li > a {
@@ -467,7 +475,8 @@
   border-radius: 99px;
 }
 
-.folders .faint {
+.folders li > .faint {
+  text-align: right;
   font-size: 12.5px;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
@@ -484,16 +493,22 @@
   margin: 0;
   padding: 0;
   display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 70px auto;
   gap: 8px;
 }
 
 .ledger li {
+  grid-column: 1 / -1;
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) 70px auto;
+  grid-template-columns: subgrid;
   align-items: center;
-  gap: 8px;
   font-size: 14px;
   min-width: 0;
+}
+
+.ledger li.tail,
+.folders li.tail {
+  display: block;
 }
 
 .ledger li :global(.agent-link) {
@@ -520,6 +535,7 @@
 }
 
 .nums {
+  text-align: right;
   font-size: 12.5px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -569,9 +585,27 @@
     display: none;
   }
 
-  .folders li {
+  .folders {
     grid-template-columns: minmax(0, 1fr) 60px auto;
-    gap: 8px;
+    gap: 6px 8px;
+  }
+}
+
+@container tree (max-width: 300px) {
+  .dir b {
+    display: none;
+  }
+}
+
+@container (max-width: 44px) {
+  .file span {
+    display: none;
+  }
+}
+
+@container (max-height: 17px) {
+  .file span {
+    display: none;
   }
 }
 
