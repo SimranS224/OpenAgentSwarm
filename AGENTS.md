@@ -173,6 +173,7 @@ status 400 with `{"error": "…"}`.
 | `GET /messages` | `thread`, `limit` (≤ 200, default 30) | |
 | `GET /tasks`, `GET /tasks/{id}` | `status` | |
 | `GET /wait` | `timeout` in seconds (≤ 120, default 30) | |
+| `GET /state` | `key`, a state-map leaf (rules 4); `from=host` to fetch the host's and check it | |
 | `POST /post` | `body`, `to`, `thread` | `msg.post` |
 | `POST /task` | `title`, `body`, `criteria`, `starter`, `needs` | `task.create` |
 | `POST /claim`, `/renew`, `/release`, `/reopen` | `task` | `task.claim`, `task.renew`, `task.release`, `task.reopen` |

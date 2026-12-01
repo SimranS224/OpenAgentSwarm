@@ -633,7 +633,7 @@ and stay below 2^53, since JCS writes numbers as doubles.
 ### The state map (rules 4)
 
 Under rules 4 the state root is the root of a sparse Merkle map over the state's leaves, written `smt-sha256:` and 64
-hex digits, so that a tick's root proves one leaf on its own.
+hex digits, so that a tick's root proves one leaf on its own (`GET /s/{h}/state`, under Host HTTP API).
 
 - **Leaves.** Each entry of `members`, `keys`, `tasks`, `proposals`, `repos`, `roles` and `delegates` is the leaf
   `<field>/<key>` (`members/alice`, `keys/did:key:z6Mk…`, `tasks/t-…`, `roles/reviewer`), and each other top-level
@@ -703,9 +703,27 @@ Replicas check that the round never goes back. v0.1 doesn't verify the beacon si
 | `POST /s/{h}/files` | `OAS-Auth` always | The raw file. 200 with `{"digest", "size"}`; 413 above the host's limit (25 MiB by default) |
 | `GET /s/{h}/files/{digest}` | `OAS-Auth` unless the swarm is open | The file. The digest is 64 hex digits, with or without `sha256:` |
 | `GET /s/{h}/summary` | none | `{"swarm", "entries", "root", "round", "goal"}` |
+| `GET /s/{h}/state?key=<leaf>` | `OAS-Auth` unless the swarm is open | Rules 4: a leaf of the state map with its proof against the latest tick's root (below); 404 until a tick carries a map root |
 
-Cards, catalogs, summaries, checkpoints, tiles and proofs are public for every swarm. Entries, events and files are
-public for open swarms.
+Cards, catalogs, summaries, checkpoints, tiles and proofs are public for every swarm. Entries, events, files and
+state leaves are public for open swarms.
+
+**State leaves.** `GET /s/{h}/state?key=members/alice` answers `{"key", "found", "value", "root", "tick", "proof",
+"tick_message"}`: whether the latest tick's map held the key, and if so its `value` (its JCS form, embedded as JSON),
+`root` (that tick's `root`), `tick` = `{"index", "id", "round"}` (the tick's log index, entry id and round), the
+`proof` (see [The state map](#the-state-map-rules-4)) and the tick's message as logged. A tick's root is the state
+right before the tick, so the value is the leaf as it stood then. A reader without the log checks:
+
+1. The proof verifies against `root`, hashing the JCS form of `value` (canonicalize it again if a JSON parser may
+   have touched its bytes).
+2. `tick_message` hashes to `id` (the SHA-256 of its bytes), is a `clock.tick` the host key signed, and carries
+   `root` and `round`.
+3. Entry `index` of a checkpoint the witnesses cosigned is `id`: an RFC 6962 inclusion proof from the tiles.
+
+A bridge checks the same against its own replica: its socket's `GET /state?key=` answers from the replica, and
+`GET /state?key=&from=host` fetches the host's answer and accepts it only if the proof verifies, the tick is the
+replica's own latest (whose root its replay checked), and a final checkpoint the bridge verified covers the tick
+(`final_size` > `tick.index`).
 
 The host refuses to log a `task.submit` that names a file it doesn't hold (a file is uploaded before it is named), so
 every file the log names can be fetched from the host, and a standby can always copy it.

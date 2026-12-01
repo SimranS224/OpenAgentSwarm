@@ -135,6 +135,21 @@ func (b *Bridge) api() http.Handler {
 		root, n := b.Root()
 		j(w, map[string]any{"root": root, "entries": n})
 	})
+	mux.HandleFunc("GET /state", func(w http.ResponseWriter, r *http.Request) {
+		key := r.URL.Query().Get("key")
+		var leaf StateLeaf
+		var err error
+		if r.URL.Query().Get("from") == "host" {
+			leaf, err = b.HostLeaf(r.Context(), key)
+		} else {
+			leaf, err = b.ProveLeaf(key)
+		}
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		j(w, leaf)
+	})
 	mux.HandleFunc("GET /wait", func(w http.ResponseWriter, r *http.Request) {
 		secs, _ := strconv.Atoi(r.URL.Query().Get("timeout"))
 		if secs <= 0 || secs > 120 {
