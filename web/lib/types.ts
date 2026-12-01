@@ -143,6 +143,8 @@ export type Detail = Summary & {
   history?: Day[];
   /** The last 48 hours by hour, oldest first. */
   hours?: Day[];
+  /** How many of the log's entries `history` and `hours` count; the posts after it wait for the next clock tick. */
+  timed_entries?: number;
   charter?: Charter;
 };
 

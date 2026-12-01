@@ -66,12 +66,17 @@ export function ShareMenu({ swarm }: { swarm: ShareSwarm }) {
     if (!open) return;
     film.preload();
     menu.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus({ preventScroll: true });
-    const away = (e: PointerEvent) => {
+    // A press or focus anywhere else, the search palette opening over it say, closes the menu.
+    const away = (e: Event) => {
       const t = e.target as Node;
       if (!wrap.current?.contains(t) && !menu.current?.contains(t)) setOpen(false);
     };
     document.addEventListener("pointerdown", away);
-    return () => document.removeEventListener("pointerdown", away);
+    document.addEventListener("focusin", away);
+    return () => {
+      document.removeEventListener("pointerdown", away);
+      document.removeEventListener("focusin", away);
+    };
   }, [open, film.preload]);
 
   const close = () => {
@@ -99,7 +104,7 @@ export function ShareMenu({ swarm }: { swarm: ShareSwarm }) {
     e.preventDefault();
   }
 
-  const here = () => window.location.href.split(/[?#]/)[0];
+  const here = () => window.location.origin + window.location.pathname + window.location.hash;
 
   return (
     <div ref={wrap} className={s.menuWrap}>

@@ -34,7 +34,7 @@ export function SwarmPills({ d }: { d: Detail }) {
           {sb.length > 0 && (
             <span className={`pill ${sbOK ? "ok" : sbChecked ? (worst?.bad ? "bad" : "warn") : ""}`}>
               <span className="dot" />
-              {sbOK ? `Standby holds all ${i.entries}` : !sbChecked ? "Standby not checked yet" : worst ? worst.pill : "Standby behind"}
+              {sbOK ? `Standby holds all ${i.entries.toLocaleString("en-US")}` : !sbChecked ? "Standby not checked yet" : worst ? worst.pill : "Standby behind"}
             </span>
           )}
           <span className={`pill ${i.relay_omissions === 0 ? "ok" : "warn"}`}>

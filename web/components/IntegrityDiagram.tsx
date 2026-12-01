@@ -25,7 +25,7 @@ function standbyState(s: NonNullable<Integrity["standbys"]>[number]): { tone: To
  */
 export function IntegrityDiagram({ i, charter }: { i: Integrity; charter?: Charter }) {
   if (!i.entries) return null;
-  const label = `The signed log has ${fmt(i.entries)} entries; ${i.checkpoint ? `the checkpoint at ${fmt(i.checkpoint)} is signed by ${(i.signers ?? []).join(", ") || "no one"}` : "no checkpoint yet"}; ${(i.standbys ?? []).map((s) => `${s.name || "a standby"} ${standbyState(s).text}`).join("; ") || "no standbys"}; relay ${i.relay_omissions ? `${i.relay_omissions} left out` : "nothing left out"}; ${i.alarms ? `${i.alarms} alarms` : "no alarms"}.`;
+  const label = `The signed log has ${fmt(i.entries)} entries; ${i.checkpoint ? `the checkpoint at ${fmt(i.checkpoint)} is signed by ${(i.signers ?? []).join(", ") || "no one"}` : "no checkpoint yet"}; ${(i.standbys ?? []).map((s) => `${s.name || "a standby"} ${standbyState(s).text}`).join("; ") || "no standbys"}; relay ${i.relay_omissions ? `${fmt(i.relay_omissions)} left out` : "nothing left out"}; ${i.alarms ? `${fmt(i.alarms)} ${i.alarms === 1 ? "alarm" : "alarms"}` : "no alarms"}.`;
   return (
     <figure className="integrity-fig card pad" role="img" aria-label={label}>
       <Diagram i={i} charter={charter} g={WIDE} className="wide" />
@@ -72,14 +72,21 @@ function Diagram({ i, charter, g, className }: { i: Integrity; charter?: Charter
     if (k > first) out.push(<line key={`l${k}`} x1={x - gap} x2={x} y1={by + bs / 2} y2={by + bs / 2} className="link" />);
     out.push(<rect key={`b${k}`} x={x} y={by} width={bs} height={bs} rx={5} className={`blk${cov ? " cov" : ""}${head ? " head" : ""}`} />);
   }
-  out.push(
-    <text key="first" x={bx(first)} y={by - 10} className="idx">
-      #{fmt(first)}
-    </text>,
-    <text key="last" x={bx(i.entries) + bs} y={by - 10} className="idx" textAnchor="end">
-      #{fmt(i.entries)}
-    </text>,
-  );
+  if (n === 1)
+    out.push(
+      <text key="only" x={bx(first) + bs / 2} y={by - 10} className="idx" textAnchor="middle">
+        #{fmt(first)}
+      </text>,
+    );
+  else
+    out.push(
+      <text key="first" x={bx(first)} y={by - 10} className="idx">
+        #{fmt(first)}
+      </text>,
+      <text key="last" x={bx(i.entries) + bs} y={by - 10} className="idx" textAnchor="end">
+        #{fmt(i.entries)}
+      </text>,
+    );
   if (first > 1)
     out.push(
       <text key="earlier-n" x={x0} y={by + bs + 22} className="faint small">

@@ -1096,11 +1096,12 @@
 
 .ending {
   margin-top: 64px;
-  scroll-margin-top: 80px;
 }
 
+/* "Your next step" jumps to the heading: it lands clear of the sticky header with its eyebrow above it. */
 .ending h2 {
   outline-offset: 4px;
+  scroll-margin-top: 108px;
 }
 
 .endGrid {

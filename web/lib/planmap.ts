@@ -182,34 +182,47 @@ function grow(root: Task, { byId, ups, downs }: Links): Plan {
   };
 }
 
-/** Each plan root's steps and how many are accepted, counted as the plans page counts them, without building trees. */
-export function planTotals(tasks: Task[]): Map<string, { steps: number; accepted: number }> {
+/** Each plan's root and every step under it, in the order findPlans gives the plans, without building trees. */
+export function planSteps(tasks: Task[]): { root: Task; steps: Task[]; latest: string }[] {
   const { byId, ups, downs } = links(tasks);
-  const out = new Map<string, { steps: number; accepted: number }>();
+  const out: { root: Task; steps: Task[]; latest: string }[] = [];
   for (const root of tasks) {
     if (!downs.has(root.id) || ups.has(root.id)) continue;
     const seen = new Set<string>([root.id]);
-    const queue = [root.id];
-    let accepted = 0;
+    const queue = [root];
     for (let k = 0; k < queue.length; k++)
-      for (const id of downs.get(queue[k]) ?? [])
+      for (const id of downs.get(queue[k].id) ?? [])
         if (!seen.has(id)) {
           seen.add(id);
-          queue.push(id);
-          if (byId.get(id)!.status === "accepted") accepted++;
+          queue.push(byId.get(id)!);
         }
-    out.set(root.id, { steps: queue.length - 1, accepted });
+    const latest = queue.reduce((m, t) => ((t.updated ?? "") > m ? t.updated! : m), "");
+    out.push({ root, steps: queue.slice(1), latest });
   }
-  return out;
+  return out.sort((a, b) => b.latest.localeCompare(a.latest));
 }
 
+/** Each plan root's steps and how many are accepted, counted as the plans page counts them, without building trees. */
+export function planTotals(tasks: Task[]): Map<string, { steps: number; accepted: number }> {
+  return new Map(planSteps(tasks).map((p) => [p.root.id, { steps: p.steps.length, accepted: p.steps.filter((t) => t.status === "accepted").length }]));
+}
+
+/** Plans with steps left first, then those with every step accepted, each as findPlans orders them: the plans page's order. */
+export function byProgress(plans: Plan[]): Plan[] {
+  const left = (p: Plan) => p.counts.accepted < p.steps.length;
+  return [...plans.filter(left), ...plans.filter((p) => !left(p))];
+}
+
+/** What a plan's state can be, in the order the plans page counts them. */
+export const PLAN_STATES = ["under way", "ready for work", "waiting", "every step accepted", "done"] as const;
+
 /** A plan's state in a few words. */
-export function planState(p: Plan): { label: string; tone: string } {
+export function planState(p: Plan): { label: (typeof PLAN_STATES)[number]; tone: string } {
   const n = p.steps.length;
   const c = p.counts;
-  if (c.accepted === n) return p.root.status === "accepted" ? { label: "done", tone: "ok" } : { label: "every step accepted", tone: "ok" };
+  if (c.accepted === n) return p.root.status === "accepted" ? { label: "done", tone: "st-accepted" } : { label: "every step accepted", tone: "st-accepted" };
   if (c.claimed + c.submitted > 0) return { label: "under way", tone: "busy" };
-  if (p.ready.length > 0) return { label: "ready for work", tone: "warn" };
+  if (p.ready.length > 0) return { label: "ready for work", tone: "" };
   return { label: "waiting", tone: "" };
 }
 

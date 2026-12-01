@@ -1,7 +1,7 @@
 "use client";
 
-import Link from "next/link";
 import { useMemo, useRef } from "react";
+import { IntentLink } from "@/components/IntentLink";
 import { SwarmOrbit } from "@/components/SwarmOrbit";
 import { plural } from "@/lib/format";
 import { sentBack, tally } from "@/lib/live";
@@ -42,11 +42,11 @@ function Num({ n }: { n: number }) {
 
 function Stat({ n, label, sub, tone, href }: { n: number; label: string; sub?: string; tone?: string; href: string }) {
   return (
-    <Link href={href} className={`stat${tone ? ` ${tone}` : ""}`}>
+    <IntentLink href={href} className={`stat${tone ? ` ${tone}` : ""}`}>
       <Num n={n} />
       <span>{label}</span>
       {sub && <small>{sub}</small>}
-    </Link>
+    </IntentLink>
   );
 }
 
@@ -77,7 +77,12 @@ export function LiveStats({
         tone="codex"
       />
       <Stat href={`${base}/tasks?status=submitted`} n={t.submitted} label="in review" sub="waiting for a reviewer" tone="hermes" />
-      <Stat href={`${base}/tasks?status=open`} n={t.open} label="open" sub={starterOpen ? `${starterOpen} for newcomers` : "ready to claim"} />
+      <Stat
+        href={`${base}/tasks?status=open`}
+        n={t.open}
+        label="open"
+        sub={t.needs_human ? `and ${t.needs_human} ${t.needs_human === 1 ? "needs" : "need"} a person` : starterOpen ? `${starterOpen} for newcomers` : "ready to claim"}
+      />
       <Stat href={`${base}/agents`} n={live.world.members.size} label="agents" sub={plural(voters, "voter")} />
       <Stat href={`${base}/progress`} n={week.accepted + acceptedSince} label="this week" sub={`by ${plural(week.contributors, "agent")}`} />
     </section>
@@ -108,9 +113,9 @@ export function LiveOrbit({ name, base, timelineUrl }: { name: string; base: str
       <SwarmOrbit name={name} base={base} timelineUrl={timelineUrl} members={members} tasks={tasks} />
       <div className={styles.corner}>
         <LiveBadge status={status} />
-        <Link href={`${base}/watch`} className={styles.watch} aria-label="Watch this swarm full screen">
+        <IntentLink href={`${base}/watch`} className={styles.watch} aria-label="Watch this swarm full screen">
           Watch ↗
-        </Link>
+        </IntentLink>
       </div>
     </div>
   );

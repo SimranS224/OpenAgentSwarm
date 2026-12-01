@@ -82,19 +82,19 @@ function Line({ d, m }: { d: Where; m: Milestone }) {
 export function Milestones({ d, list }: { d: Where; list: Milestone[] }) {
   let day = "";
   return (
-    <ol className="story">
+    <ol className="milestones">
       {list.map((m, i) => {
         const today = m.at.slice(0, 10);
         const showDay = today !== day;
         day = today;
         return (
-          <li key={`${m.kind}-${m.at}-${i}`} style={{ "--tone": TONE[m.kind] } as React.CSSProperties} className={`story-${m.kind}`}>
+          <li key={`${m.kind}-${m.at}-${i}`} style={{ "--tone": TONE[m.kind] } as React.CSSProperties} className={`milestone-${m.kind}`}>
             <time dateTime={m.at} className="mono">
-              {showDay && <span className="story-day">{new Date(m.at).toUTCString().slice(5, 11)}</span>}
+              {showDay && <span className="milestone-day">{new Date(m.at).toUTCString().slice(5, 11)}</span>}
               {m.at.slice(11, 16)}
             </time>
-            <span className="story-dot" aria-hidden="true" />
-            <div className="story-text">
+            <span className="milestone-dot" aria-hidden="true" />
+            <div className="milestone-text">
               <Line d={d} m={m} />
             </div>
           </li>

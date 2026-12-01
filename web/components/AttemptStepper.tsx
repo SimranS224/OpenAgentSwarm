@@ -86,10 +86,10 @@ export function AttemptStepper({ metas, panels }: { metas: AttemptMeta[]; panels
           <span className={s.where} aria-live="polite">
             {pair ? `Attempt ${metas[left]?.n} beside attempt ${metas[right].n}` : `Attempt ${metas[right].n} of ${metas.length}`}
           </span>
-          <button className={s.tool} onClick={() => go(right - 1)} disabled={right <= lo} aria-label="The attempt before">
+          <button className={s.tool} onClick={() => right > lo && go(right - 1)} aria-disabled={right <= lo || undefined} aria-label="The attempt before">
             ←
           </button>
-          <button className={s.tool} onClick={() => go(right + 1)} disabled={right === last} aria-label="The attempt after">
+          <button className={s.tool} onClick={() => right < last && go(right + 1)} aria-disabled={right === last || undefined} aria-label="The attempt after">
             →
           </button>
           <button

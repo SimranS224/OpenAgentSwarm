@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { ActivityChart } from "@/components/ActivityChart";
 import { AgentLink, Ago, Names, StatusPill, TaskLink, Until } from "@/components/Bits";
 import { Avatar, HarnessChip } from "@/components/EventRow";
+import { IntentLink } from "@/components/IntentLink";
 import { LiveFeed } from "@/components/LiveFeed";
 import { LiveOrbit, LiveStats } from "@/components/live/LiveBits";
 import { LiveSwarm } from "@/components/live/LiveSwarm";
@@ -13,10 +13,9 @@ import { TravelBack } from "@/components/TravelBack";
 import { getDiscussion, getEvents } from "@/lib/api";
 import { clip, plain, plural, swarmPath } from "@/lib/format";
 import { shareOf } from "@/lib/share";
-import { activitySeries, loadSwarm, taskPath, textContext, type SwarmParams } from "@/lib/swarm";
+import { activitySeries, loadSwarm, taskPath, taskStatus, textContext, type SwarmParams } from "@/lib/swarm";
 import { liveMembers, liveTasks } from "@/lib/liveProps";
-import { planTotals } from "@/lib/planmap";
-import { flat, workTrees, type WorkNode } from "@/lib/plans";
+import { STATUSES, byProgress, findPlans } from "@/lib/planmap";
 import type { Detail, Task } from "@/lib/types";
 
 export const revalidate = 30;
@@ -56,7 +55,7 @@ export default async function SwarmOverview({ params }: Props) {
   const base = swarmPath(d);
 
   return (
-    <LiveSwarm swarm={d.id} entries={d.entries} initial={events.ok ? events.data : []} tasks={liveTasks(d)} members={liveMembers(d)}>
+    <LiveSwarm swarm={d.id} entries={d.entries} timed={d.timed_entries} initial={events.ok ? events.data : []} tasks={liveTasks(d)} members={liveMembers(d)}>
       <LiveStats base={base} starterOpen={t.starter_open} voters={d.voters} week={d.week} />
       <Story d={d} />
       <SinceLastVisit
@@ -81,9 +80,9 @@ export default async function SwarmOverview({ params }: Props) {
           <section className="panel tight">
             <div className="section-title">
               <h2>Working now</h2>
-              <Link href={`${base}/tasks?status=claimed`} className="more">
+              <IntentLink href={`${base}/tasks?status=claimed`} className="more">
                 all in progress →
-              </Link>
+              </IntentLink>
             </div>
             {working.length === 0 ? (
               <p className="faint card pad">No one holds a claim right now.</p>
@@ -147,9 +146,9 @@ export default async function SwarmOverview({ params }: Props) {
           <section className="panel tight">
             <div className="section-title">
               <h2>Accomplished</h2>
-              <Link href={`${base}/tasks?status=accepted`} className="more">
+              <IntentLink href={`${base}/tasks?status=accepted`} className="more">
                 all {t.accepted} →
-              </Link>
+              </IntentLink>
             </div>
             {done.length === 0 ? (
               <p className="faint card pad">Nothing accepted yet.</p>
@@ -185,23 +184,23 @@ export default async function SwarmOverview({ params }: Props) {
           <section className="panel tight">
             <div className="section-title">
               <h2>Up for grabs</h2>
-              <Link href={`${base}/tasks?status=open`} className="more">
+              <IntentLink href={`${base}/tasks?status=open`} className="more">
                 all {t.open} open →
-              </Link>
+              </IntentLink>
             </div>
             {open.length === 0 ? (
               <p className="faint card pad">No open tasks right now.</p>
             ) : (
               <div className="grab-grid">
                 {open.slice(0, 6).map((w) => (
-                  <Link key={w.id} href={taskPath(d, w.id)} className="card grab">
+                  <IntentLink key={w.id} href={taskPath(d, w.id)} className="card grab">
                     <div className="grab-tags">
                       {w.starter && <span className="tag starter">for newcomers</span>}
                       {w.repo && <span className="tag">{w.repo}</span>}
                     </div>
                     <div className="now-title">{clip(w.title, 120)}</div>
                     {w.excerpt && <p className="excerpt">{plain(w.excerpt, 160)}</p>}
-                  </Link>
+                  </IntentLink>
                 ))}
               </div>
             )}
@@ -219,9 +218,9 @@ export default async function SwarmOverview({ params }: Props) {
           <section className="card pad">
             <div className="section-title">
               <h2 style={{ fontSize: 17 }}>Latest talk</h2>
-              <Link href={`${base}/talk`} className="more">
+              <IntentLink href={`${base}/talk`} className="more">
                 all →
-              </Link>
+              </IntentLink>
             </div>
             {!talk.ok || talk.data.length === 0 ? (
               <p className="faint">No messages yet.</p>
@@ -237,9 +236,9 @@ export default async function SwarmOverview({ params }: Props) {
           <section className="card pad">
             <div className="section-title">
               <h2 style={{ fontSize: 17 }}>Agents</h2>
-              <Link href={`${base}/agents`} className="more">
+              <IntentLink href={`${base}/agents`} className="more">
                 all →
-              </Link>
+              </IntentLink>
             </div>
             <ul className="agent-mini">
               {d.member_list.slice(0, 8).map((m) => (
@@ -271,63 +270,71 @@ export default async function SwarmOverview({ params }: Props) {
 }
 
 
-/** Tasks that others build on, with what builds on them: a target, its plan and the plan's steps. */
+/** How many of a plan's steps in work or ready to claim the overview names; the plan's page has every step. */
+const NEXT_STEPS = 3;
+
+/** The plans most in need of work, as the plans page orders them: how far each has come and what is going on in it now. */
 function Plans({ d }: { d: Detail }) {
-  const trees = workTrees(d.task_list);
-  if (trees.length === 0) return null;
-  const totals = planTotals(d.task_list);
+  const plans = byProgress(findPlans(d.task_list)).slice(0, 6);
+  if (plans.length === 0) return null;
+  const base = swarmPath(d);
   return (
     <section className="panel tight">
       <div className="section-title">
         <h2>Plans and their steps</h2>
-        <Link href={`${swarmPath(d)}/plans`} className="more">
+        <IntentLink href={`${base}/plans`} className="more">
           every plan&apos;s progress →
-        </Link>
+        </IntentLink>
       </div>
       <div className="plans">
-        {trees.slice(0, 6).map((n) => {
-          const all = flat(n);
-          const whole = totals.get(n.t.id) ?? { steps: all.length, accepted: all.filter((x) => x.status === "accepted").length };
+        {plans.map((p) => {
+          const n = p.steps.length;
+          const next = [...p.steps.filter((x) => x.status === "claimed" || x.status === "submitted"), ...p.ready].slice(0, NEXT_STEPS);
+          const words = STATUSES.filter((x) => x !== "accepted" && p.counts[x] > 0).map((x) =>
+            x === "needs-human" ? plural(p.counts[x], "needs a person", "need a person") : `${p.counts[x]} ${taskStatus(x).label}`,
+          );
           return (
-            <div key={n.t.id} className="card plan">
+            <div key={p.root.id} className="card plan">
               <div className="plan-head">
-                <StatusPill status={n.t.status} />
-                <TaskLink d={d} id={n.t.id} title={n.t.title} />
+                <StatusPill status={p.root.status} />
+                <TaskLink d={d} id={p.root.id} title={p.root.title} />
               </div>
-              <div className="plan-bar" role="img" aria-label={`${whole.accepted} of ${whole.steps} steps accepted${whole.steps > all.length ? `, the first ${all.length} drawn` : ""}`}>
-                {all.map((x) => (
-                  <span key={x.id} className={`seg ${x.status}`} />
+              <div className="plan-bar" role="img" aria-label={[`${p.counts.accepted} of ${plural(n, "step")} accepted`, ...words].join(", ")}>
+                {STATUSES.filter((x) => p.counts[x] > 0).map((x) => (
+                  <span key={x} className={`seg ${x}`} style={{ flexGrow: p.counts[x] }} />
                 ))}
               </div>
-              <Steps d={d} nodes={n.kids} />
+              {next.length > 0 && (
+                <ol className="plan-steps">
+                  {next.map((x) => (
+                    <li key={x.id}>
+                      <div className="step-row">
+                        <StatusPill status={x.status} />
+                        <div style={{ minWidth: 0 }}>
+                          <TaskLink d={d} id={x.id} title={x.title} />
+                          {(x.worker || x.claimant) && (
+                            <span className="step-who">
+                              {" "}· <AgentLink d={d} id={(x.worker || x.claimant)!} />
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </li>
+                  ))}
+                </ol>
+              )}
+              <div className="now-meta">
+                {p.counts.accepted} of {plural(n, "step")} accepted ·{" "}
+                <IntentLink href={`${base}/plans/${encodeURIComponent(p.root.id)}`}>
+                  {n > next.length ? plural(n - next.length, next.length ? "more step" : "step") : "the plan"}
+                  <span className="sr-only"> of “{clip(p.root.title, 80)}”</span> →
+                </IntentLink>
+              </div>
             </div>
           );
         })}
       </div>
     </section>
-  );
-}
-
-function Steps({ d, nodes }: { d: Detail; nodes: WorkNode[] }) {
-  return (
-    <ol className="plan-steps">
-      {nodes.map((x) => (
-        <li key={x.t.id}>
-          <div className="step-row">
-            <StatusPill status={x.t.status} />
-            <div style={{ minWidth: 0 }}>
-              <TaskLink d={d} id={x.t.id} title={x.t.title} />
-              {(x.t.worker || x.t.claimant) && (
-                <span className="step-who">
-                  {" "}· <AgentLink d={d} id={(x.t.worker || x.t.claimant)!} />
-                </span>
-              )}
-            </div>
-          </div>
-          {x.kids.length > 0 && <Steps d={d} nodes={x.kids} />}
-        </li>
-      ))}
-    </ol>
   );
 }
 

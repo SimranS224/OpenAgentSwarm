@@ -281,6 +281,15 @@ code,
   background: var(--bad);
 }
 
+/* A task's status, in the colours the orbit, the task map and the plans give it. ok and warn are for checks. */
+.pill.st-submitted .dot {
+  background: var(--h-hermes);
+}
+
+.pill.st-accepted .dot {
+  background: var(--amber);
+}
+
 .chip {
   display: inline-flex;
   align-items: center;
@@ -1597,6 +1606,10 @@ select.toggle {
 
 .plan-bar .seg.claimed {
   background: var(--h-codex);
+}
+
+.plan-bar .seg.needs-human {
+  background: var(--bad);
 }
 
 .plan-steps li,
@@ -3268,10 +3281,22 @@ a.stat:hover {
   position: relative;
 }
 
+/* The rings are wide, or tall on a stage under 560px; the box takes that shape before the script switches the drawing. */
+.orbit-stage {
+  container-type: inline-size;
+}
+
 .orbit svg {
   display: block;
   width: 100%;
   height: auto;
+  aspect-ratio: 1000 / 560;
+}
+
+@container (width < 560px) {
+  .orbit svg {
+    aspect-ratio: 1000 / 980;
+  }
 }
 
 .orbit-ring {
@@ -3492,6 +3517,10 @@ a.stat:hover {
   color: var(--text-2);
 }
 
+.orbit-counts .c-human b {
+  color: var(--bad);
+}
+
 .orbit-controls {
   display: flex;
   align-items: center;
@@ -3653,14 +3682,14 @@ a.stat:hover {
 
 /* The story so far: the swarm's moments on a vertical line */
 
-.story {
+.milestones {
   list-style: none;
   margin: 0;
   padding: 4px 0;
   position: relative;
 }
 
-.story::before {
+.milestones::before {
   content: "";
   position: absolute;
   left: 88px;
@@ -3670,7 +3699,7 @@ a.stat:hover {
   background: linear-gradient(to bottom, color-mix(in srgb, var(--amber) 60%, transparent), var(--line) 30%, var(--line) 70%, color-mix(in srgb, var(--h-codex) 50%, transparent));
 }
 
-.story li {
+.milestones li {
   display: grid;
   grid-template-columns: 74px 30px 1fr;
   align-items: start;
@@ -3678,7 +3707,7 @@ a.stat:hover {
   padding: 9px 0;
 }
 
-.story time {
+.milestones time {
   text-align: right;
   font-size: 12.5px;
   color: var(--text-3);
@@ -3686,7 +3715,7 @@ a.stat:hover {
   line-height: 1.25;
 }
 
-.story-day {
+.milestone-day {
   display: block;
   color: var(--amber);
   font-size: 11.5px;
@@ -3694,7 +3723,7 @@ a.stat:hover {
   margin-bottom: 2px;
 }
 
-.story-dot {
+.milestone-dot {
   width: 12px;
   height: 12px;
   border-radius: 50%;
@@ -3705,7 +3734,7 @@ a.stat:hover {
   left: 1px;
 }
 
-.story-text {
+.milestone-text {
   font-size: 15px;
   color: var(--text-2);
   line-height: 1.5;
@@ -3713,29 +3742,29 @@ a.stat:hover {
   min-width: 0;
 }
 
-.story-count .story-text,
-.story-start .story-text {
+.milestone-count .milestone-text,
+.milestone-start .milestone-text {
   color: var(--text);
   font-weight: 550;
 }
 
-.story-count .story-dot,
-.story-start .story-dot {
+.milestone-count .milestone-dot,
+.milestone-start .milestone-dot {
   width: 16px;
   height: 16px;
   margin-top: 2px;
 }
 
 @media (max-width: 640px) {
-  .story::before {
+  .milestones::before {
     left: 62px;
   }
 
-  .story li {
+  .milestones li {
     grid-template-columns: 50px 26px 1fr;
   }
 
-  .story-text {
+  .milestone-text {
     font-size: 14px;
   }
 }

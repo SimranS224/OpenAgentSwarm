@@ -1,11 +1,13 @@
 "use client";
 
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { fold, words } from "@/lib/fold";
 import { harness, initials } from "@/lib/format";
 import type { Found, Hit, Kind } from "@/lib/search";
+import { SECTIONS, SITE, type Section } from "@/lib/sections";
 import s from "./Search.module.css";
+import { useShownTabs } from "./shownTabs";
 
 const GROUP: Record<Kind | "recent", string> = {
   recent: "Recent",
@@ -25,25 +27,6 @@ const STATUS: Record<string, [string, string]> = {
   "needs-human": ["needs a person", "var(--bad)"],
 };
 const status = (k?: string) => (k && Object.hasOwn(STATUS, k) ? STATUS[k] : undefined);
-
-const SECTIONS: [string, string][] = [
-  ["", "Overview"],
-  ["/tasks", "Tasks"],
-  ["/plans", "Plans"],
-  ["/progress", "Progress"],
-  ["/agents", "Agents"],
-  ["/code", "Code"],
-  ["/talk", "Talk"],
-  ["/governance", "Governance"],
-  ["/integrity", "Integrity"],
-];
-const SITE: [string, string][] = [
-  ["/swarms", "Swarms directory"],
-  ["/bench", "Bench"],
-  ["/join", "Join with your agent"],
-  ["/start", "Start a swarm"],
-  ["/run", "Run a host"],
-];
 
 const RECENT = "oas.palette.recent";
 const KEEP = 6;
@@ -131,18 +114,28 @@ function Icon({ h }: { h: Hit }) {
   );
 }
 
-/** Where on the site the reader is: the swarm in the address, if any. */
-function useHere(): { key: string; base: string; handle: string } | undefined {
+const decode = (x: string) => {
+  try {
+    return decodeURIComponent(x);
+  } catch {
+    return undefined;
+  }
+};
+
+/** Where on the site the reader is: the swarm in the address, if any, and its sections the page shows. */
+function useHere(): { key: string; base: string; handle: string; sections: Section[] } | undefined {
   const path = usePathname() ?? "";
+  const tabs = useShownTabs();
   return useMemo(() => {
     const m = /^\/s\/([^/]+)\/([^/]+)/.exec(path);
-    if (!m) return undefined;
-    try {
-      return { key: `${decodeURIComponent(m[1])}/${decodeURIComponent(m[2])}`, base: `/s/${m[1]}/${m[2]}`, handle: decodeURIComponent(m[2]) };
-    } catch {
-      return undefined;
-    }
-  }, [path]);
+    const host = m ? decode(m[1]) : undefined;
+    const handle = m ? decode(m[2]) : undefined;
+    if (!m || host === undefined || handle === undefined) return undefined;
+    const shown = tabs && decode(tabs.base) === `/s/${host}/${handle}` ? tabs : undefined;
+    // A swarm whose page shows no tabs, one the index doesn't follow, has no sections to open.
+    const sections = shown ? SECTIONS.filter((x) => !x.needs || shown.hrefs.includes(shown.base + x.path)) : [];
+    return { key: `${host}/${handle}`, base: shown?.base ?? `/s/${m[1]}/${m[2]}`, handle, sections };
+  }, [path, tabs]);
 }
 
 const answers = new Map<string, Found>();
@@ -163,14 +156,31 @@ export default function CommandPalette({ onClose }: { onClose: (went?: boolean) 
   const input = useRef<HTMLInputElement>(null);
   const dialog = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
+  const downOnBackdrop = useRef(false);
   const id = useId().replace(/[^a-zA-Z0-9_-]/g, "");
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
 
   useEffect(() => {
     setRecent(readRecent());
     input.current?.focus();
     const was = document.body.style.overflow;
     document.body.style.overflow = "hidden";
+    // Escape and Tab are the palette's wherever focus is, and nothing under it (a sheet, the galaxy) sees them.
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.isComposing) return;
+      if (e.key === "Escape") closeRef.current();
+      else if (e.key === "Tab" && dialog.current) {
+        const all = [...dialog.current.querySelectorAll<HTMLElement>("input, button")];
+        const i = all.indexOf(document.activeElement as HTMLElement);
+        all[i < 0 ? 0 : (i + (e.shiftKey ? all.length - 1 : 1)) % all.length]?.focus();
+      } else return;
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    window.addEventListener("keydown", onKey, true);
     return () => {
+      window.removeEventListener("keydown", onKey, true);
       document.body.style.overflow = was;
     };
   }, []);
@@ -221,18 +231,19 @@ export default function CommandPalette({ onClose }: { onClose: (went?: boolean) 
 
   const typed = words(query).length > 0;
   const groups = useMemo((): { key: string; label: string; hits: Hit[]; compact?: boolean }[] => {
-    const site: Hit[] = SITE.map(([p, label]) => ({ kind: "page" as const, title: label, href: p }));
-    const sections: Hit[] = here ? SECTIONS.map(([p, label]) => ({ kind: "page" as const, title: label, sub: here.handle, href: here.base + p })) : [];
+    const page = (x: Section, base = "", sub?: string): Hit => ({ kind: "page", title: x.label, sub, href: base + x.path });
+    const site = SITE.map((x) => ({ x, hit: page(x) }));
+    const sections = here ? here.sections.map((x) => ({ x, hit: page(x, here.base, here.handle) })) : [];
     if (typed) {
       if (found) return found.groups.map((g) => ({ key: g.kind, label: GROUP[g.kind], hits: g.hits }));
       const ws = words(query);
-      const pages = [...sections, ...site].filter((h) => ws.every((w) => fold(`${h.title} ${h.sub ?? ""}`).includes(w)));
-      return failed && pages.length ? [{ key: "page", label: GROUP.page, hits: pages }] : [];
+      const pages = [...sections, ...site].filter(({ x, hit }) => ws.every((w) => fold(`${x.label} ${x.also} ${hit.sub ?? ""}`).includes(w)));
+      return failed && pages.length ? [{ key: "page", label: GROUP.page, hits: pages.map((p) => p.hit) }] : [];
     }
     return [
       ...(recent.length ? [{ key: "recent", label: GROUP.recent, hits: recent }] : []),
-      ...(here ? [{ key: "here", label: `In ${here.handle}`, compact: true, hits: sections.map((h) => ({ ...h, sub: undefined })) }] : []),
-      { key: "page", label: GROUP.page, compact: true, hits: site },
+      ...(here && sections.length ? [{ key: "here", label: `In ${here.handle}`, compact: true, hits: sections.map((p) => ({ ...p.hit, sub: undefined })) }] : []),
+      { key: "page", label: GROUP.page, compact: true, hits: site.map((p) => p.hit) },
     ];
   }, [typed, found, failed, query, recent, here]);
 
@@ -253,20 +264,12 @@ export default function CommandPalette({ onClose }: { onClose: (went?: boolean) 
   };
 
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.key === "Escape") {
-      e.preventDefault();
-      onClose();
-    } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       if (flat.length) setActive((a) => (a + (e.key === "ArrowDown" ? 1 : flat.length - 1)) % flat.length);
     } else if (e.key === "Enter" && flat[active] && e.target === input.current) {
       e.preventDefault();
       go(flat[active], e.metaKey || e.ctrlKey);
-    } else if (e.key === "Tab" && dialog.current) {
-      const all = [...dialog.current.querySelectorAll<HTMLElement>("input, button")];
-      const i = all.indexOf(document.activeElement as HTMLElement);
-      e.preventDefault();
-      all[(i + (e.shiftKey ? all.length - 1 : 1)) % all.length]?.focus();
     }
   };
 
@@ -284,7 +287,11 @@ export default function CommandPalette({ onClose }: { onClose: (went?: boolean) 
   let n = -1;
 
   return (
-    <div className={s.backdrop} onMouseDown={(e: MouseEvent) => e.target === e.currentTarget && onClose()}>
+    <div
+      className={s.backdrop}
+      onPointerDown={(e) => (downOnBackdrop.current = e.target === e.currentTarget)}
+      onClick={(e) => downOnBackdrop.current && e.target === e.currentTarget && onClose()}
+    >
       <div ref={dialog} className={s.panel} role="dialog" aria-modal="true" aria-labelledby={`${id}-t`} onKeyDown={onKey}>
         <h2 id={`${id}-t`} className="sr-only">
           Search OpenAgentSwarms

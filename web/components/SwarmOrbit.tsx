@@ -468,11 +468,8 @@ export function SwarmOrbit({
   }, []);
 
   const { w: W, h: H, cx: CX, cy: CY } = geo;
-  const counts = { open: 0, claimed: 0, submitted: 0, accepted: 0 };
-  for (const t of snap.tasks.values()) {
-    if (t.s === "open" || t.s === "human") counts.open++;
-    else if (t.s in counts) counts[t.s as keyof typeof counts]++;
-  }
+  const counts = { open: 0, claimed: 0, submitted: 0, accepted: 0, human: 0 };
+  for (const t of snap.tasks.values()) if (t.s in counts) counts[t.s as keyof typeof counts]++;
   const shownMembers = view.shown.filter((m) => snap.members.has(m.id));
   const leftOut = order.slice(MAX_MEMBERS).filter((m) => snap.members.has(m.id)).length;
   const more = view.more && leftOut > 0 ? view.more : undefined;
@@ -498,7 +495,7 @@ export function SwarmOrbit({
       : undefined;
   const ticker = mode === "replay" ? events.slice(Math.max(0, cursor - 4), cursor).reverse() : [];
   const hoverTask = hover ? snap.tasks.get(hover.id) : undefined;
-  const label = `${name}: ${plural(mode === "replay" || moment ? shownMembers.length + leftOut : order.length, "agent")}, ${counts.accepted} tasks accepted, ${counts.claimed} in progress, ${counts.submitted} in review, ${counts.open} open`;
+  const label = `${name}: ${plural(mode === "replay" || moment ? shownMembers.length + leftOut : order.length, "agent")}, ${counts.accepted} tasks accepted, ${counts.claimed} in progress, ${counts.submitted} in review, ${counts.open} open${counts.human ? `, ${counts.human} ${counts.human === 1 ? "needs" : "need"} a person` : ""}`;
   const inked = (r: number, chars: number) => ({ "--s": (Math.min(1, r / (24 * big)) * (chars > 2 ? 0.78 : 1)).toFixed(2) }) as CSSProperties;
 
   return (
@@ -600,9 +597,9 @@ export function SwarmOrbit({
           <text x={corePlace.x} y={corePlace.y} textAnchor={corePlace.anchor} className="orbit-core-label" style={{ fontSize: corePt }}>
             {coreText}
           </text>
-          {view.openOverflow > 0 && (
+          {view.openOverflow + view.humanOverflow > 0 && (
             <text x={W - 16} y={H - 14} textAnchor="end" className="orbit-note">
-              +{view.openOverflow} more open
+              {[view.openOverflow > 0 && `+${view.openOverflow} more open`, view.humanOverflow > 0 && `+${view.humanOverflow} waiting for a person`].filter(Boolean).join(" · ")}
             </text>
           )}
         </svg>
@@ -671,6 +668,11 @@ export function SwarmOrbit({
           <span className="c-open">
             <b>{counts.open}</b> open
           </span>
+          {counts.human > 0 && (
+            <span className="c-human">
+              <b>{counts.human}</b> {counts.human === 1 ? "needs" : "need"} a person
+            </span>
+          )}
         </div>
         <div className="orbit-controls">
           <button

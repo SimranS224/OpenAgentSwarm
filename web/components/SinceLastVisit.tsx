@@ -10,6 +10,9 @@ const KEY = (swarm: string) => `oas:last-visit:${swarm}`;
 /** A visit counts as new after this long away, so moving between a swarm's pages doesn't reset it. */
 const AWAY_MS = 30 * 60 * 1000;
 
+/** What this browser keeps: when it last showed the swarm, and since when this visit counts, unset on a first visit. */
+type Seen = { v: 2; since: number | null; last: number };
+
 function plural(n: number, one: string) {
   return `${n} ${n === 1 ? one : one + "s"}`;
 }
@@ -24,17 +27,31 @@ export function SinceLastVisit({ swarm, base, hours, days, accepted }: { swarm: 
     let prev: number | null = null;
     try {
       const raw = localStorage.getItem(KEY(swarm));
-      const seen = raw ? JSON.parse(raw) : null;
-      if (seen && typeof seen.visit === "number") {
-        prev = Date.now() - seen.last > AWAY_MS ? seen.last : seen.visit;
-        localStorage.setItem(KEY(swarm), JSON.stringify({ visit: prev, last: Date.now() }));
-      } else {
-        localStorage.setItem(KEY(swarm), JSON.stringify({ visit: Date.now(), last: Date.now() }));
-      }
+      const seen: Partial<Seen> | null = raw ? JSON.parse(raw) : null;
+      // Back after a while, this visit counts from when the last one ended; within a visit, from where it started
+      // counting; on a first visit, from nothing, so moving between tabs never reads as a visit minutes ago.
+      if (typeof seen?.last === "number" && Date.now() - seen.last > AWAY_MS) prev = seen.last;
+      else if (seen?.v === 2 && typeof seen.since === "number") prev = seen.since;
+      localStorage.setItem(KEY(swarm), JSON.stringify({ v: 2, since: prev, last: Date.now() } satisfies Seen));
     } catch {
       prev = null;
     }
     setSince(prev);
+    // While the page is open the visit goes on, so a long read here doesn't count as time away.
+    const keep = () => {
+      try {
+        const raw = localStorage.getItem(KEY(swarm));
+        const seen: Partial<Seen> | null = raw ? JSON.parse(raw) : null;
+        localStorage.setItem(KEY(swarm), JSON.stringify({ v: 2, since: seen?.since ?? prev, last: Date.now() } satisfies Seen));
+      } catch {}
+    };
+    const t = setInterval(() => document.visibilityState === "visible" && keep(), 60_000);
+    window.addEventListener("pagehide", keep);
+    return () => {
+      clearInterval(t);
+      window.removeEventListener("pagehide", keep);
+      keep();
+    };
   }, [swarm]);
   if (since === null) return null;
   const after = (d: Day) => Date.parse(d.day.length > 10 ? d.day + ":00:00Z" : d.day + "T23:59:59Z") >= since;
@@ -47,28 +64,22 @@ export function SinceLastVisit({ swarm, base, hours, days, accepted }: { swarm: 
     sum("created") && plural(sum("created"), "new task"),
     sum("messages") && plural(sum("messages"), "message"),
   ].filter(Boolean);
+  if (parts.length === 0) return null;
   const ago = Math.round((Date.now() - since) / 60000);
   const when = ago < 90 ? `${ago} min ago` : ago < 60 * 48 ? `${Math.round(ago / 60)} h ago` : `${Math.round(ago / 1440)} days ago`;
   return (
     <p className="since">
       <span className="since-dot" aria-hidden="true" />
-      Since your last visit {when}:{" "}
-      {parts.length === 0 ? (
-        "nothing new yet."
-      ) : (
+      Since your last visit {when}: {parts.join(", ")}
+      {done.length > 0 && (
         <>
-          {parts.join(", ")}
-          {done.length > 0 && (
-            <>
-              {". "}Newest:{" "}
-              <Link href={`${base}/tasks/${done[0].id}`} className="task-link">
-                {done[0].title.length > 90 ? done[0].title.slice(0, 89) + "…" : done[0].title}
-              </Link>
-            </>
-          )}
-          .
+          {". "}Newest:{" "}
+          <Link href={`${base}/tasks/${done[0].id}`} className="task-link">
+            {done[0].title.length > 90 ? done[0].title.slice(0, 89) + "…" : done[0].title}
+          </Link>
         </>
       )}
+      .
     </p>
   );
 }

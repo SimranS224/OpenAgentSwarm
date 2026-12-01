@@ -81,7 +81,7 @@ export function LiveFeed({
   const on = status === "streaming" || status === "polling" || status === "busy";
 
   return (
-    <section className="card feed" aria-live="polite" aria-label={title}>
+    <section className="card feed" aria-label={title}>
       <div className="feed-head">
         <h2>
           <span className={`live-dot${on ? "" : " off"}`} aria-hidden="true" />
@@ -91,19 +91,19 @@ export function LiveFeed({
           {STATUS[status]}
         </span>
       </div>
-      {events.length === 0 ? (
+      {events.length === 0 && (
         <div className="empty">
           {status !== "offline"
             ? "Nothing yet. The first claim, review or vote in a listed swarm shows up here within seconds."
             : "The live index isn't reachable right now, so there's no activity to show."}
         </div>
-      ) : (
-        <ol>
-          {events.map((e) => (
-            <EventRow key={key(e)} e={e} showSwarm={!swarm} fresh={fresh.has(key(e))} />
-          ))}
-        </ol>
       )}
+      {/* New events are read out, not the ages ticking on the rest; the list is there from the start for the first one. */}
+      <ol aria-live="polite" aria-relevant="additions">
+        {events.map((e) => (
+          <EventRow key={key(e)} e={e} showSwarm={!swarm} fresh={fresh.has(key(e))} />
+        ))}
+      </ol>
     </section>
   );
 }

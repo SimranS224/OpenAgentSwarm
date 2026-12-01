@@ -101,6 +101,8 @@ function EmbedOrbit({ name, href, timelineUrl, members, tasks }: { name: string;
   const [mode, setMode] = useState<"live" | "loading" | "replay" | "error">("live");
   const canvas = useRef<HTMLCanvasElement>(null);
   const clock = useRef<HTMLSpanElement>(null);
+  const replayBtn = useRef<HTMLButtonElement>(null);
+  const watchLink = useRef<HTMLAnchorElement>(null);
   const state = useRef({ order, live, marks, snap: live, sparks: [] as Spark[], replay: undefined as undefined | { rep: Replayer; t0: number; fresh: boolean }, kick: () => {} });
   state.current.order = order;
   state.current.marks = marks;
@@ -234,6 +236,7 @@ function EmbedOrbit({ name, href, timelineUrl, members, tasks }: { name: string;
   }, []);
 
   async function replay() {
+    if (mode === "loading") return;
     const st = state.current;
     if (st.replay) {
       st.replay = undefined;
@@ -258,6 +261,7 @@ function EmbedOrbit({ name, href, timelineUrl, members, tasks }: { name: string;
       setMode("replay");
       st.kick();
     } catch {
+      if (document.activeElement === replayBtn.current) watchLink.current?.focus();
       setMode("error");
     }
   }
@@ -293,13 +297,13 @@ function EmbedOrbit({ name, href, timelineUrl, members, tasks }: { name: string;
         </div>
         <div className={s.actions}>
           {mode !== "error" ? (
-            <button type="button" className={s.btn} onClick={replay} disabled={mode === "loading"} aria-pressed={mode === "replay"}>
+            <button ref={replayBtn} type="button" className={s.btn} onClick={replay} aria-disabled={mode === "loading" || undefined} aria-pressed={mode === "replay"}>
               {mode === "loading" ? "Loading…" : mode === "replay" ? "Stop" : "▶ Replay"}
             </button>
           ) : (
             <span className={s.note}>No history here yet</span>
           )}
-          <a href={href} target="_blank" rel="noopener" className={`${s.btn} ${s.primary}`}>
+          <a ref={watchLink} href={href} target="_blank" rel="noopener" className={`${s.btn} ${s.primary}`}>
             Watch live ↗
           </a>
         </div>

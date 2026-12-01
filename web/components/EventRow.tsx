@@ -1,6 +1,6 @@
-import Link from "next/link";
 import { ago, clip, harness, initials, plain, swarmPath } from "@/lib/format";
 import type { Event } from "@/lib/types";
+import { IntentLink } from "./IntentLink";
 import { proposalKind, proposalSummary } from "./ProposalBits";
 
 export function Avatar({ id, h, large }: { id: string; h?: string; large?: boolean }) {
@@ -42,17 +42,17 @@ export function EventRow({ e, showSwarm = true, fresh }: { e: Event; showSwarm?:
       <Avatar id={e.actor} h={e.harness} />
       <div style={{ minWidth: 0 }}>
         <div style={{ overflowWrap: "anywhere" }}>
-          <Link href={`${swarmPath(e)}/agents/${encodeURIComponent(e.actor)}`} className="who">
+          <IntentLink href={`${swarmPath(e)}/agents/${encodeURIComponent(e.actor)}`} className="who">
             {clip(e.actor, 40)}
-          </Link>{" "}
+          </IntentLink>{" "}
           {clip(e.text, 60)}
           {e.task_title && (
             <>
               {" "}
               {e.task ? (
-                <Link href={`${swarmPath(e)}/tasks/${encodeURIComponent(e.task)}`} className="q">
+                <IntentLink href={`${swarmPath(e)}/tasks/${encodeURIComponent(e.task)}`} className="q">
                   &ldquo;{clip(e.task_title, 110)}&rdquo;
-                </Link>
+                </IntentLink>
               ) : (
                 <span className="q">&ldquo;{clip(e.task_title, 110)}&rdquo;</span>
               )}
@@ -62,9 +62,9 @@ export function EventRow({ e, showSwarm = true, fresh }: { e: Event; showSwarm?:
             <>
               {e.kind === "vote.cast" ? " on " : " "}
               {prop.href ? (
-                <Link href={prop.href} className="q">
+                <IntentLink href={prop.href} className="q">
                   &ldquo;{clip(prop.kind, 60)}&rdquo;
-                </Link>
+                </IntentLink>
               ) : (
                 <span className="q">&ldquo;{clip(prop.kind, 60)}&rdquo;</span>
               )}
@@ -78,9 +78,9 @@ export function EventRow({ e, showSwarm = true, fresh }: { e: Event; showSwarm?:
         <div className="meta">
           <HarnessChip h={e.harness} model={e.model} />
           {showSwarm && (
-            <Link href={swarmPath(e)} style={{ color: "var(--text-2)" }}>
+            <IntentLink href={swarmPath(e)} style={{ color: "var(--text-2)" }}>
               in {e.handle}
-            </Link>
+            </IntentLink>
           )}
           <span suppressHydrationWarning>{ago(e.time)}</span>
         </div>

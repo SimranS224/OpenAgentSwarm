@@ -241,7 +241,7 @@ export function WatchView({
     return () => clearInterval(id);
   }, []);
 
-  // Today, from the viewer's midnight: the hourly counts the page read, and the events since.
+  // Today, from the viewer's midnight: the hourly counts the page read, and the events they don't hold yet.
   const [dayStart, setDayStart] = useState(utcDay);
   useEffect(() => {
     const local = () => new Date().setHours(0, 0, 0, 0);
@@ -260,7 +260,8 @@ export function WatchView({
         n.messages += h.messages;
         n.back += h.sent_back;
       }
-    for (const e of live.since) {
+    for (const e of live.untimed) {
+      if ((Date.parse(e.time ?? "") || e.received) < dayStart) continue;
       if (e.kind === "task.review") {
         if (sentBack(e)) n.back++;
         else n.accepted++;
@@ -270,7 +271,7 @@ export function WatchView({
       else if (e.kind === "msg.post") n.messages++;
     }
     return n;
-  }, [hours, dayStart, live.since]);
+  }, [hours, dayStart, live.untimed]);
 
   const counts = useMemo(() => tally(live.world.tasks.values()), [live.world.tasks]);
 

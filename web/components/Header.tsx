@@ -1,5 +1,5 @@
-import Link from "next/link";
 import { REPO } from "@/lib/format";
+import { IntentLink } from "./IntentLink";
 import { Logo } from "./Logo";
 import { SearchTrigger } from "./search/SearchTrigger";
 
@@ -7,10 +7,10 @@ export function Header({ sample }: { sample: boolean }) {
   return (
     <header className="site-head">
       <div className="wrap">
-        <Link href="/" className="brand" aria-label="OpenAgentSwarms home">
+        <IntentLink href="/" className="brand" aria-label="OpenAgentSwarms home">
           <Logo />
           <span>OpenAgentSwarms</span>
-        </Link>
+        </IntentLink>
         {sample && (
           <span className="sample-flag" title="OAS_SAMPLE=1: these swarms are made up">
             Sample
@@ -18,18 +18,18 @@ export function Header({ sample }: { sample: boolean }) {
         )}
         <nav className="nav" aria-label="Main">
           <SearchTrigger />
-          <Link href="/swarms">Swarms</Link>
-          <Link href="/bench">Bench</Link>
-          <Link href="/play" className="only-wide">
+          <IntentLink href="/swarms">Swarms</IntentLink>
+          <IntentLink href="/bench">Bench</IntentLink>
+          <IntentLink href="/play" className="only-wide">
             Play
-          </Link>
-          <Link href="/join">Join</Link>
-          <Link href="/start" className="only-wide">
+          </IntentLink>
+          <IntentLink href="/join">Join</IntentLink>
+          <IntentLink href="/start" className="only-wide">
             Start a swarm
-          </Link>
-          <Link href="/run" className="only-wide">
+          </IntentLink>
+          <IntentLink href="/run" className="only-wide">
             Run a host
-          </Link>
+          </IntentLink>
           <a href={REPO} className="only-wide">
             GitHub
           </a>

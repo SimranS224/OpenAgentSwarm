@@ -2,8 +2,10 @@
 
 import { useRouter } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { refresh } from "@/components/AutoRefresh";
 import { apply, keyOf, worldOf, type Hello, type LiveEvent, type LiveMember, type LiveTask, type World } from "@/lib/live";
 import type { Event } from "@/lib/types";
+import { publishCounts } from "./liveCounts";
 import { useSwarmStream, type LiveStatus } from "./useSwarmStream";
 
 /** A batch of events as it arrived, with the swarm as it stood just before it, which a play-by-play words them against. */
@@ -19,6 +21,8 @@ type Live = {
   world: World;
   /** The events since that read, oldest first. */
   since: LiveEvent[];
+  /** The events the read's hourly counts don't hold yet, oldest first: those after the last clock tick it had seen. */
+  untimed: LiveEvent[];
   /** Calls f with each arrival from now on; returns how to stop. */
   listen: (f: (a: Arrival) => void) => () => void;
 };
@@ -42,6 +46,7 @@ const RETRIES = 4;
 export function LiveSwarm({
   swarm,
   entries,
+  timed,
   initial,
   tasks,
   members,
@@ -50,6 +55,8 @@ export function LiveSwarm({
   swarm: string;
   /** How many entries of the log the snapshot reflects: events from this index on aren't in it. */
   entries: number;
+  /** How many its hourly counts reflect, when the index says; else as many as the snapshot. */
+  timed?: number;
   initial: Event[];
   tasks: LiveTask[];
   members: LiveMember[];
@@ -71,6 +78,7 @@ export function LiveSwarm({
   }, [got, initial, mountedAt]);
   const snapshot = useMemo(() => worldOf(tasks, members), [tasks, members]);
   const since = useMemo(() => all.filter((e) => e.index >= entries), [all, entries]);
+  const untimed = useMemo(() => all.filter((e) => e.index >= (timed ?? entries)), [all, timed, entries]);
   const world = useMemo(() => since.reduce(apply, snapshot), [since, snapshot]);
   const worldRef = useRef(world);
   worldRef.current = world;
@@ -101,7 +109,7 @@ export function LiveSwarm({
         return;
       }
       always = false;
-      if (document.visibilityState === "visible") routerRef.current.refresh();
+      if (document.visibilityState === "visible") refresh(routerRef.current);
       if (tries.current < RETRIES) timer.current = window.setTimeout(tick, REFRESH_AFTER_MS * 2 ** ++tries.current);
       else tries.current = 0;
     };
@@ -116,7 +124,8 @@ export function LiveSwarm({
       setGot((g) => [...[...list].reverse(), ...g].slice(0, KEEP));
       setFresh(new Set(list.map(keyOf)));
       for (const f of listeners.current) f({ events: list, before, live });
-      refreshIn(REFRESH_AFTER_MS);
+      // Messages only add to the talk, which the stream shows as they come; the page's next scheduled read brings the rest.
+      if (list.some((e) => e.kind !== "msg.post")) refreshIn(REFRESH_AFTER_MS);
     },
     [refreshIn],
   );
@@ -137,6 +146,16 @@ export function LiveSwarm({
 
   const events = useMemo(() => all.slice(-SHOWN).reverse(), [all]);
 
-  const value = useMemo<Live>(() => ({ status, events, fresh, world, since, listen }), [status, events, fresh, world, since, listen]);
+  useEffect(() => {
+    publishCounts({
+      swarm,
+      entries,
+      tasks: world.tasks.size - snapshot.tasks.size,
+      agents: world.members.size - snapshot.members.size,
+      talk: since.filter((e) => e.kind === "msg.post").length,
+    });
+  }, [swarm, entries, world, snapshot, since]);
+
+  const value = useMemo<Live>(() => ({ status, events, fresh, world, since, untimed, listen }), [status, events, fresh, world, since, untimed, listen]);
   return <LiveContext.Provider value={value}>{children}</LiveContext.Provider>;
 }

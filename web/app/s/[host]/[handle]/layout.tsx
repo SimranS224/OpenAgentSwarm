@@ -29,13 +29,13 @@ export default async function SwarmLayout({ children, params }: { children: Reac
   const plans = planCount(d.task_list);
   const tabs: Tab[] = [
     { href: base, label: "Overview" },
-    { href: `${base}/tasks`, label: "Tasks", count: t.open + t.claimed + t.submitted + t.accepted + t.needs_human },
+    { href: `${base}/tasks`, label: "Tasks", count: t.open + t.claimed + t.submitted + t.accepted + t.needs_human, live: "tasks" },
     ...(plans > 0 ? [{ href: `${base}/plans`, label: "Plans", count: plans }] : []),
     { href: `${base}/progress`, label: "Progress" },
     { href: `${base}/history`, label: "History" },
-    { href: `${base}/agents`, label: "Agents", count: d.followed ? d.member_list.length : d.members },
+    { href: `${base}/agents`, label: "Agents", count: d.followed ? d.member_list.length : d.members, live: "agents" },
     ...(d.repositories.length > 0 ? [{ href: `${base}/code`, label: "Code" }] : []),
-    { href: `${base}/talk`, label: "Talk", count: d.messages },
+    { href: `${base}/talk`, label: "Talk", count: d.messages, live: "talk" },
     { href: `${base}/governance`, label: "Governance", count: d.proposals.filter((p) => p.status === "open").length || undefined },
     { href: `${base}/integrity`, label: "Integrity" },
   ];
@@ -105,7 +105,7 @@ export default async function SwarmLayout({ children, params }: { children: Reac
         </div>
       ) : (
         <>
-          <SwarmNav base={base} tabs={tabs} />
+          <SwarmNav base={base} tabs={tabs} swarm={d.id} entries={d.entries} />
           {children}
         </>
       )}

@@ -163,7 +163,7 @@ a.mark:hover .submit {
 }
 
 .ok {
-  fill: var(--ok);
+  fill: var(--amber);
 }
 
 .bad {
@@ -231,7 +231,7 @@ a.mark:hover .submit {
 }
 
 .arcOk {
-  stroke: var(--ok);
+  stroke: var(--amber);
 }
 
 .arcBad {
@@ -303,7 +303,7 @@ a.mark:hover .submit {
   width: 10px !important;
   height: 10px !important;
   border-radius: 50% !important;
-  background: var(--ok);
+  background: var(--amber);
 }
 
 .kBad {
@@ -410,7 +410,7 @@ a.mark:hover .submit {
 }
 
 .dOk {
-  background: var(--ok);
+  background: var(--amber);
   width: 11px;
   height: 11px;
 }
@@ -488,7 +488,7 @@ a.mark:hover .submit {
 }
 
 .okText {
-  color: var(--ok);
+  color: var(--amber);
 }
 
 .badText {

@@ -176,8 +176,10 @@ export function layout(members: OrbitMember[], snap: Snap, phase: number, big = 
     if (l) l.push(id);
     else m.set(k, [id]);
   };
+  const human: string[] = [];
   for (const [id, t] of snap.tasks) {
-    if (t.s === "open" || t.s === "human") open.push(id);
+    if (t.s === "human") human.push(id);
+    else if (t.s === "open") open.push(id);
     else if (t.s === "claimed") add(held, t.who, id);
     else if (t.s === "submitted") add(waiting, t.who, id);
     else if (t.s === "accepted") {
@@ -187,9 +189,10 @@ export function layout(members: OrbitMember[], snap: Snap, phase: number, big = 
       at(id, CX + r * Math.cos(th), CY + r * Math.sin(th));
     }
   }
-  open.sort();
-  open.slice(0, MAX_OPEN).forEach((id, j) => {
-    const a = (2 * Math.PI * j) / Math.max(1, Math.min(open.length, MAX_OPEN)) + phase * 0.045;
+  // The outer ring: work waiting for a person first, so a crowded ring leaves out open work before it.
+  const ring = [...human.sort(), ...open.sort()];
+  ring.slice(0, MAX_OPEN).forEach((id, j) => {
+    const a = (2 * Math.PI * j) / Math.max(1, Math.min(ring.length, MAX_OPEN)) + phase * 0.045;
     at(id, CX + g.orx * Math.cos(a), CY + g.ory * Math.sin(a));
   });
   // Held work circles its agent, a second ring taking what the first can't; `reach` is how far the slot's work goes.
@@ -221,7 +224,7 @@ export function layout(members: OrbitMember[], snap: Snap, phase: number, big = 
       at(id, CX + (dx / len) * d + (-dy / len) * off, CY + (dy / len) * d + (dx / len) * off);
     });
   }
-  return { agent, more: more && { ...more, reach: round(reach) }, shown, pos, coreR, openOverflow: Math.max(0, open.length - MAX_OPEN) };
+  return { agent, more: more && { ...more, reach: round(reach) }, shown, pos, coreR, openOverflow: Math.max(0, ring.length - MAX_OPEN - Math.max(0, human.length - MAX_OPEN)), humanOverflow: Math.max(0, human.length - MAX_OPEN) };
 }
 
 /** The swarm now; `accepted` gives accepted work the places a replay gave it in the core, so its last frame is this one. */

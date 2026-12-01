@@ -247,11 +247,11 @@ function attemptsOf(task: TaskDetail, implied: StoryPost[]): Attempt[] {
 }
 
 export const OUTCOME: Record<Outcome, { label: string; short: string; tone: string }> = {
-  accepted: { label: "accepted", short: "accepted", tone: "ok" },
+  accepted: { label: "accepted", short: "accepted", tone: "st-accepted" },
   sent_back: { label: "sent back", short: "sent back", tone: "bad" },
   requeued: { label: "back to rebase", short: "rebase", tone: "rq" },
   replaced: { label: "replaced before a review", short: "replaced", tone: "" },
-  waiting: { label: "waiting for review", short: "in review", tone: "warn" },
+  waiting: { label: "waiting for review", short: "in review", tone: "st-submitted" },
   withdrawn: { label: "withdrawn", short: "withdrawn", tone: "" },
   unreviewed: { label: "not reviewed", short: "unreviewed", tone: "" },
 };

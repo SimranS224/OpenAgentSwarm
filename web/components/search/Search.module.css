@@ -30,6 +30,14 @@
   border-radius: 6px;
   padding: 1px 5px;
   margin-left: 4px;
+  /* As wide as "Ctrl K" before and after the shortcut is known, so the header doesn't move when it is filled in. */
+  box-sizing: content-box;
+  min-width: 6ch;
+  text-align: center;
+}
+
+.kbd:empty {
+  visibility: hidden;
 }
 
 @media (max-width: 900px) {
