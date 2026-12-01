@@ -98,7 +98,8 @@ export class ForceLayout {
     this.stack = new Int32Array(cap);
   }
 
-  /** The springs: each link's rest length shortens and its pull grows with its weight, relative to the heaviest. */
+  /** The springs: each link's rest length shortens and its pull grows with its weight, relative to the heaviest. Set
+   * `group` first. */
   setLinks(links: Link[]) {
     const m = links.length;
     this.la = new Int32Array(m);
@@ -115,10 +116,12 @@ export class ForceLayout {
     }
     links.forEach((l, k) => {
       const f = Math.sqrt(l.w / wmax);
+      // A link between two groups is longer and slacker, so the groups stand apart and their bridges show.
+      const across = this.group[l.a] >= 0 && this.group[l.b] >= 0 && this.group[l.a] !== this.group[l.b];
       this.la[k] = l.a;
       this.lb[k] = l.b;
-      this.ldist[k] = (56 + this.r[l.a] + this.r[l.b]) * this.spacing * (1.25 - 0.55 * f);
-      this.lstr[k] = (0.25 + 0.75 * f) / Math.max(1, Math.min(deg[l.a], deg[l.b]));
+      this.ldist[k] = (56 + this.r[l.a] + this.r[l.b]) * this.spacing * (1.25 - 0.55 * f) * (across ? 1.8 : 1);
+      this.lstr[k] = ((0.25 + 0.75 * f) / Math.max(1, Math.min(deg[l.a], deg[l.b]))) * (across ? 0.12 : 1);
       this.lbias[k] = deg[l.a] / (deg[l.a] + deg[l.b]);
     });
     this.q = new Float64Array(this.n);
@@ -178,26 +181,53 @@ export class ForceLayout {
     }
   }
 
+  /** Members drift toward their group's centre, and groups whose discs overlap push apart as wholes. */
   private cohere(alpha: number) {
-    const { n, x, y, vx, vy, on, group } = this;
+    const { n, x, y, vx, vy, on, group, r } = this;
     let groups = 0;
     for (let i = 0; i < n; i++) if (on[i] && group[i] >= groups) groups = group[i] + 1;
     if (!groups || !this.cohesion) return;
     const sx = new Float64Array(groups);
     const sy = new Float64Array(groups);
     const m = new Float64Array(groups);
-    for (let i = 0; i < n; i++)
-      if (on[i] && group[i] >= 0) {
-        sx[group[i]] += x[i];
-        sy[group[i]] += y[i];
-        m[group[i]]++;
+    const area = new Float64Array(groups);
+    for (let i = 0; i < n; i++) {
+      const g = group[i];
+      if (!on[i] || g < 0) continue;
+      sx[g] += x[i];
+      sy[g] += y[i];
+      m[g]++;
+      area[g] += (r[i] + 12) * (r[i] + 12);
+    }
+    const dvx = new Float64Array(groups);
+    const dvy = new Float64Array(groups);
+    for (let g = 0; g < groups; g++) {
+      if (m[g] < 2) continue;
+      sx[g] /= m[g];
+      sy[g] /= m[g];
+      area[g] = 1.35 * Math.sqrt(area[g]) * this.spacing;
+    }
+    for (let g = 0; g < groups; g++)
+      for (let h = g + 1; h < groups; h++) {
+        if (m[g] < 2 || m[h] < 2) continue;
+        const dx = sx[h] - sx[g] || 1e-3;
+        const dy = sy[h] - sy[g];
+        const d = Math.sqrt(dx * dx + dy * dy);
+        const min = area[g] + area[h] + 24;
+        if (d >= min) continue;
+        const push = ((min - d) / d) * alpha * 0.35;
+        const share = m[h] / (m[g] + m[h]);
+        dvx[g] -= dx * push * share;
+        dvy[g] -= dy * push * share;
+        dvx[h] += dx * push * (1 - share);
+        dvy[h] += dy * push * (1 - share);
       }
     const k = this.cohesion * alpha;
     for (let i = 0; i < n; i++) {
-      const gi = group[i];
-      if (!on[i] || gi < 0 || m[gi] < 2) continue;
-      vx[i] += (sx[gi] / m[gi] - x[i]) * k;
-      vy[i] += (sy[gi] / m[gi] - y[i]) * k;
+      const g = group[i];
+      if (!on[i] || g < 0 || m[g] < 2) continue;
+      vx[i] += (sx[g] - x[i]) * k + dvx[g];
+      vy[i] += (sy[g] - y[i]) * k + dvy[g];
     }
   }
 

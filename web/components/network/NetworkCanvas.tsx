@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { SIDE, type Agg, type Collab, type Tie } from "@/lib/collab";
 import { GROUP_MIN, type Groups } from "@/lib/collabGroups";
 import { ForceLayout, type Link } from "@/lib/forceLayout";
@@ -20,7 +20,8 @@ type Props = {
   /** True while the replay moves, so the layout eases rather than jumps. */
   scrubbing: boolean;
   label: string;
-  describe: (i: number) => string;
+  /** What a screen reader hears for each agent, or null for one not in the network at the moment shown. */
+  describe: (i: number) => string | null;
   onHover: (i: number | null, side: Side) => void;
   onPick: (i: number | null, how: "mouse" | "touch" | "key", side: Side) => void;
   onOpen: (i: number) => void;
@@ -115,38 +116,46 @@ export default function NetworkCanvas(props: Props) {
   }, [props.agg, props.ties, props.groups, props.bridges, props.selected]);
 
   const key = (ev: KeyboardEvent<HTMLDivElement>) => engine.current?.key(ev);
-  const { agg, selected, idPrefix } = props;
-  const options: number[] = [];
-  for (let i = 0; i < props.c.nodes.length; i++) if (agg.active[i]) options.push(i);
+  const { selected, idPrefix, describe, c } = props;
+  const options = useMemo(
+    () =>
+      c.nodes.map((_, i) => {
+        const text = describe(i);
+        return text === null ? null : (
+          <div key={i} id={`${idPrefix}-${i}`} role="option" aria-selected={i === selected} className="sr-only">
+            {text}
+          </div>
+        );
+      }),
+    [c, describe, selected, idPrefix],
+  );
 
   return (
     <div className={s.stageWrap}>
-      <div
-        ref={stage}
-        className={s.stage}
-        role="listbox"
-        tabIndex={0}
-        aria-label={props.label}
-        aria-activedescendant={selected !== null && agg.active[selected] ? `${idPrefix}-${selected}` : undefined}
-        onKeyDown={key}
-      >
-        <canvas ref={canvas} className={s.canvas} aria-hidden="true" />
-        {options.map((i) => (
-          <div key={i} id={`${idPrefix}-${i}`} role="option" aria-selected={i === selected} className="sr-only">
-            {props.describe(i)}
-          </div>
-        ))}
-      </div>
-      <div className={s.zoom}>
-        <button type="button" onClick={() => engine.current?.zoomBy(1.35)} aria-label="Zoom in">
-          +
-        </button>
-        <button type="button" onClick={() => engine.current?.zoomBy(1 / 1.35)} aria-label="Zoom out">
-          −
-        </button>
-        <button type="button" onClick={() => engine.current?.refit()} aria-label="Fit the whole network">
-          ⤢
-        </button>
+      <div className={s.stageBox}>
+        <div
+          ref={stage}
+          className={s.stage}
+          role="listbox"
+          tabIndex={0}
+          aria-label={props.label}
+          aria-activedescendant={selected !== null && describe(selected) !== null ? `${idPrefix}-${selected}` : undefined}
+          onKeyDown={key}
+        >
+          <canvas ref={canvas} className={s.canvas} aria-hidden="true" />
+          {options}
+        </div>
+        <div className={s.zoom}>
+          <button type="button" onClick={() => engine.current?.zoomBy(1.35)} aria-label="Zoom in">
+            <span aria-hidden="true">+</span>
+          </button>
+          <button type="button" onClick={() => engine.current?.zoomBy(1 / 1.35)} aria-label="Zoom out">
+            <span aria-hidden="true">−</span>
+          </button>
+          <button type="button" onClick={() => engine.current?.refit()} aria-label="Fit the whole network">
+            <span aria-hidden="true">⤢</span>
+          </button>
+        </div>
       </div>
       {props.children}
     </div>
@@ -178,6 +187,15 @@ class Engine {
   cleanup: (() => void)[] = [];
   buckets = new Map<number, number[]>();
   first = true;
+  /** Agents in the network at the moment shown, and those of them with no tie shown, which wait in a row. */
+  shown: Uint8Array;
+  parked: Uint8Array;
+  /** The dock: where each waiting agent sits on screen, its circles' radius, and the top of its band. */
+  dockX: Float64Array;
+  dockY: Float64Array;
+  dockR = 5;
+  dockTop = 0;
+  docked = 0;
   /** The reader asked for less motion: the layout settles off screen and is drawn once. */
   reduced = false;
   /** A phone-sized stage: fewer names, a tighter margin. */
@@ -193,6 +211,10 @@ class Engine {
     this.lay = new ForceLayout(n);
     this.rd = new Float64Array(n);
     this.placed = new Uint8Array(n);
+    this.shown = new Uint8Array(n);
+    this.parked = new Uint8Array(n);
+    this.dockX = new Float64Array(n);
+    this.dockY = new Float64Array(n);
     this.colors = readColors(box);
     const motion = matchMedia("(prefers-reduced-motion: reduce)");
     this.reduced = motion.matches;
@@ -302,11 +324,20 @@ class Engine {
       near[l.a].push(l.b);
       near[l.b].push(l.a);
     }
+    // An agent with no tie shown waits in a row under the network rather than drifting at its edge.
     for (let i = 0; i < n; i++) {
-      const was = lay.on[i];
-      lay.on[i] = agg.active[i];
-      if (!lay.on[i] || was) continue;
-      if (!this.placed[i] && !this.first) {
+      const was = this.shown[i];
+      this.shown[i] = agg.active[i];
+      const docked = agg.active[i] && !near[i].length ? 1 : 0;
+      if (this.parked[i] && !docked && was) {
+        lay.x[i] = (this.dockX[i] - this.view.x) / this.view.k;
+        lay.y[i] = (this.dockY[i] - this.view.y) / this.view.k;
+        lay.vx[i] = lay.vy[i] = 0;
+      }
+      this.parked[i] = docked;
+      lay.on[i] = this.shown[i] && !this.parked[i] ? 1 : 0;
+      if (!this.shown[i] || was) continue;
+      if (!this.placed[i] && !this.first && !this.parked[i]) {
         const friends = near[i].filter((j) => lay.on[j] && this.placed[j]);
         if (friends.length) {
           lay.x[i] = friends.reduce((m, j) => m + lay.x[j], 0) / friends.length + (jitter(i, 1) - 0.5) * 40;
@@ -329,7 +360,7 @@ class Engine {
     }
     const sig = `${count}:${links.length}:${links.reduce((m, l) => m + l.w * ((l.a * 31 + l.b) % 97), 0)}`;
     if (grouped && !this.first) lay.reheat(this.p.scrubbing ? 0.12 : 0.35);
-    if (sig !== this.linksKey) {
+    if (sig !== this.linksKey || grouped) {
       lay.setLinks(links);
       lay.reheat(this.first ? 1 : this.p.scrubbing ? 0.12 : 0.3);
       this.linksKey = sig;
@@ -342,6 +373,39 @@ class Engine {
       this.fit(true);
     }
     this.kick();
+  }
+
+  /** The dock along the stage's foot for agents with no tie shown, biggest first, at a size that doesn't change with the
+   * zoom, so the network is fitted above it. Rows past the fourth shrink the circles; what still doesn't fit is counted. */
+  dock() {
+    const lay = this.lay;
+    const list: number[] = [];
+    for (let i = 0; i < lay.n; i++) if (this.parked[i]) list.push(i);
+    this.docked = list.length;
+    if (!list.length) {
+      this.dockTop = this.h;
+      return;
+    }
+    list.sort((a, b) => lay.r[b] - lay.r[a] || a - b);
+    const width = this.w - 24 - (this.compact ? 150 : 170);
+    let r = 6;
+    let cell = 2 * r + 6;
+    let cols = Math.max(1, Math.floor(width / cell));
+    while (Math.ceil(list.length / cols) > 4 && r > 2.5) {
+      r -= 0.5;
+      cell = 2 * r + 5;
+      cols = Math.max(1, Math.floor(width / cell));
+    }
+    const rows = Math.min(4, Math.ceil(list.length / cols));
+    const used = Math.min(cols, list.length);
+    this.dockR = r;
+    this.dockTop = this.h - 12 - rows * cell - 16;
+    const left = 12 + (width - used * cell) / 2 + cell / 2;
+    list.forEach((i, k) => {
+      const row = Math.floor(k / cols);
+      this.dockX[i] = row < rows ? left + (k % cols) * cell : -100;
+      this.dockY[i] = this.dockTop + 16 + row * cell + cell / 2;
+    });
   }
 
   /** Runs the loop while there's motion to show; under reduced motion, settles in chunks off the frame clock. */
@@ -408,9 +472,11 @@ class Engine {
       x0 = y0 = -50;
       x1 = y1 = 50;
     }
+    this.dock();
     const pad = this.compact ? 34 : 56;
-    const k = Math.max(0.06, Math.min(2.2, (this.w - 2 * pad) / Math.max(1, x1 - x0), (this.h - 2 * pad - 14) / Math.max(1, y1 - y0)));
-    this.goal = { k, x: this.w / 2 - ((x0 + x1) / 2) * k, y: this.h / 2 - ((y0 + y1) / 2) * k - 4 };
+    const room = Math.min(this.h, this.dockTop + (this.docked ? 18 : 0));
+    const k = Math.max(0.06, Math.min(2.2, (this.w - 2 * pad) / Math.max(1, x1 - x0), (room - 2 * pad - 14) / Math.max(1, y1 - y0)));
+    this.goal = { k, x: this.w / 2 - ((x0 + x1) / 2) * k, y: room / 2 - ((y0 + y1) / 2) * k - 4 };
     if (now || this.reduced) this.view = { ...this.goal };
   }
 
@@ -450,12 +516,18 @@ class Engine {
   }
 
   screen(i: number): [number, number] {
+    if (this.parked[i]) return [this.dockX[i], this.dockY[i]];
     const v = this.view;
     return [this.lay.x[i] * v.k + v.x, this.lay.y[i] * v.k + v.y];
   }
 
   scale() {
-    return Math.max(0.42, Math.min(1.5, Math.pow(this.view.k, 0.55)));
+    return this.scaleAt(this.view.k);
+  }
+
+  /** How much a node's circle grows or shrinks with the zoom: less than the zoom, so a far view keeps them visible. */
+  scaleAt(k: number) {
+    return Math.max(0.42, Math.min(1.5, Math.pow(k, 0.55)));
   }
 
   sideOf(i: number | null): Side {
@@ -469,10 +541,10 @@ class Engine {
     let best: number | null = null;
     let bd = Infinity;
     for (let i = 0; i < lay.n; i++) {
-      if (!lay.on[i]) continue;
+      if (!this.shown[i]) continue;
       const [x, y] = this.screen(i);
       const d = Math.hypot(x - sx, y - sy);
-      const reach = Math.max(this.rd[i] * sc + 5, 11);
+      const reach = this.parked[i] ? this.dockR + 3 : Math.max(this.rd[i] * sc + 5, 11);
       if (d <= reach && d < bd) {
         bd = d;
         best = i;
@@ -629,9 +701,10 @@ class Engine {
     ctx.clearRect(0, 0, W, H);
     const v = this.view;
     const sc = this.scale();
-    const SX = (i: number) => lay.x[i] * v.k + v.x;
-    const SY = (i: number) => lay.y[i] * v.k + v.y;
-    const R = (i: number) => Math.max(2.5, this.rd[i] * sc);
+    this.dock();
+    const SX = (i: number) => (this.parked[i] ? this.dockX[i] : lay.x[i] * v.k + v.x);
+    const SY = (i: number) => (this.parked[i] ? this.dockY[i] : lay.y[i] * v.k + v.y);
+    const R = (i: number) => (this.parked[i] ? this.dockR : Math.max(2.5, this.rd[i] * sc));
     const focus = this.hover ?? selected;
     const near = new Set<number>();
     if (focus !== null) {
@@ -667,7 +740,7 @@ class Engine {
         for (const { m, pad, pts } of shapes) {
           const top = pts.reduce((a, p) => (p[1] < a[1] ? p : a), pts[0]);
           const cx = pts.reduce((a, p) => a + p[0], 0) / pts.length;
-          groupLabels.push({ text: `GROUP OF ${m.length} · ${clip(c.nodes[m[0]].id, 18)}`, x: Math.max(70, Math.min(W - 70, cx)), y: top[1] - pad - 4 });
+          groupLabels.push({ text: `GROUP OF ${m.length} · ${clip(c.nodes[m[0]].id, 18)}`, x: cx, y: top[1] - pad - 4 });
         }
       }
     }
@@ -762,7 +835,7 @@ class Engine {
     // hollow.
     const byColor = new Map<string, number[]>();
     for (let i = 0; i < n; i++) {
-      if (!lay.on[i]) continue;
+      if (!this.shown[i]) continue;
       const col = C.harness(c.nodes[i].h);
       let l = byColor.get(col);
       if (!l) byColor.set(col, (l = []));
@@ -787,7 +860,7 @@ class Engine {
       }
     ctx.globalAlpha = 1;
     for (let i = 0; i < n; i++) {
-      if (!lay.on[i]) continue;
+      if (!this.shown[i]) continue;
       const x = SX(i);
       const y = SY(i);
       const r = R(i);
@@ -836,7 +909,7 @@ class Engine {
 
     // Names: everyone's in a small network, else the biggest and whoever is in focus with its ties, none overlapping.
     let active = 0;
-    for (let i = 0; i < n; i++) active += lay.on[i];
+    for (let i = 0; i < n; i++) active += this.shown[i];
     const want: number[] = [];
     if (focus !== null) want.push(focus, ...[...near].filter((i) => i !== focus).sort((a, b) => lay.r[b] - lay.r[a]).slice(0, 14));
     const rest: number[] = [];
@@ -844,11 +917,28 @@ class Engine {
     rest.sort((a, b) => lay.r[b] - lay.r[a] || a - b);
     const many = compact ? 7 : 16;
     want.push(...(active <= (compact ? 14 : 28) ? rest : rest.slice(0, focus === null ? many : 4)));
+    // The groups' and the waiting row's names go first, the eight biggest that don't overlap; agents' names fit around.
+    if (this.docked) {
+      const over = this.docked - [...this.dockX].filter((x, i) => this.parked[i] && x >= 0).length;
+      groupLabels.unshift({ text: `NO TIE SHOWN · ${this.docked}${over > 0 ? ` (${over} not drawn)` : ""}`, x: (W - (compact ? 150 : 170) + 24) / 2, y: this.dockTop + 12 });
+    }
+    const taken: [number, number, number, number][] = [];
+    const overlaps = (box: number[]) => taken.some((b) => b[0] < box[2] && b[2] > box[0] && b[1] < box[3] && b[3] > box[1]);
+    ctx.font = `700 10.5px ${this.fonts.body}`;
+    const titles: { text: string; x: number; y: number }[] = [];
+    for (const g of groupLabels) {
+      if (titles.length >= 9) break;
+      const tw = ctx.measureText(g.text).width;
+      const x = Math.max(tw / 2 + 6, Math.min(W - tw / 2 - 6, g.x));
+      const box: [number, number, number, number] = [x - tw / 2 - 4, g.y - 14, x + tw / 2 + 4, g.y + 1];
+      if (g.y < 14 || g.y > H || overlaps(box)) continue;
+      taken.push(box);
+      titles.push({ text: g.text, x, y: g.y });
+    }
     ctx.font = `600 12px ${this.fonts.body}`;
     ctx.textAlign = "center";
     ctx.textBaseline = "top";
     ctx.lineJoin = "round";
-    const taken: [number, number, number, number][] = [];
     for (const i of want) {
       const text = clip(c.nodes[i].id, compact ? 16 : 24);
       const tw = ctx.measureText(text).width;
@@ -856,7 +946,7 @@ class Engine {
       const y = SY(i) + R(i) + (c.nodes[i].founder || bridges.has(i) ? 9 : 5);
       if (y < 0 || y > H - 4) continue;
       const box: [number, number, number, number] = [x - tw / 2 - 3, y - 1, x + tw / 2 + 3, y + 15];
-      if (i !== focus && taken.some((b) => b[0] < box[2] && b[2] > box[0] && b[1] < box[3] && b[3] > box[1])) continue;
+      if (i !== focus && overlaps(box)) continue;
       taken.push(box);
       ctx.globalAlpha = dim(i) ? 0.35 : 1;
       ctx.lineWidth = 3.5;
@@ -868,8 +958,7 @@ class Engine {
     ctx.font = `700 10.5px ${this.fonts.body}`;
     ctx.textBaseline = "bottom";
     ctx.globalAlpha = focus === null ? 1 : 0.5;
-    for (const g of groupLabels) {
-      if (g.y < 14) continue;
+    for (const g of titles) {
       ctx.lineWidth = 4;
       ctx.strokeStyle = C.ink0;
       ctx.strokeText(g.text, g.x, g.y);

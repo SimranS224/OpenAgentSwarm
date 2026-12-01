@@ -152,6 +152,10 @@
     var(--ink-1);
 }
 
+.stageBox {
+  position: relative;
+}
+
 .stage {
   position: relative;
   height: clamp(420px, 62vh, 640px);
@@ -213,7 +217,7 @@
 .hint {
   position: absolute;
   left: 14px;
-  bottom: 22px;
+  top: 12px;
   font-size: 12.5px;
   color: var(--text-3);
   pointer-events: none;
@@ -534,12 +538,12 @@
   }
 
   .card {
-    top: auto;
-    bottom: 60px;
-    left: 8px;
-    right: 8px;
+    position: static;
     width: auto;
-    max-height: calc(100% - 72px);
+    max-height: none;
+    margin: 0 8px 8px;
+    box-shadow: none;
+    backdrop-filter: none;
   }
 
   .hint {

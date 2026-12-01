@@ -90,7 +90,20 @@ export function NetworkExplorer({ c, base, name, note }: { c: Collab; base: stri
   const upto = atEnd ? c.end : Math.round(interp(clock.v, clock.at, v));
   const agg = useMemo(() => (atEnd ? now : aggregate(c, upto)), [c, upto, atEnd, now]);
   const ties = useMemo(() => agg.ties.filter((t) => kinds[t.kind] && t.n >= min), [agg, kinds, min]);
-  const settled = useDeferredValue({ agg, ties });
+  // Groups and what a screen reader hears follow the moment once it holds still, and every so often while it plays.
+  const moving = scrubbing || playing;
+  const [held, setHeld] = useState(() => ({ agg, ties }));
+  const latest = useRef(held);
+  latest.current = { agg, ties };
+  useEffect(() => {
+    if (!moving) setHeld({ agg, ties });
+  }, [agg, ties, moving]);
+  useEffect(() => {
+    if (!moving) return;
+    const t = setInterval(() => setHeld(latest.current), 700);
+    return () => clearInterval(t);
+  }, [moving]);
+  const settled = useDeferredValue(held);
   const groups = useMemo<Groups>(() => groupsOf(c.nodes.length, settled.ties, settled.agg.accepted), [c, settled]);
   const bridges = useMemo(() => new Set(groups.bridges.map((b) => b.i)), [groups]);
   const facts = useMemo(() => factsOf(c, agg, groups), [c, agg, groups]);
@@ -193,23 +206,32 @@ export function NetworkExplorer({ c, base, name, note }: { c: Collab; base: stri
   for (const t of agg.ties) kindTotals[t.kind] += t.n;
   const when = whenOf(c, upto);
 
-  const describe = useCallback(
-    (i: number) => {
-      const n = c.nodes[i];
-      const ps = partnersOf(agg, i);
+  /** What a screen reader hears for each agent in the graph, built once per moment rather than on every hover. */
+  const described = useMemo(() => {
+    const A = settled.agg;
+    const weights = c.nodes.map(() => new Map<number, number>());
+    for (const t of A.ties) {
+      weights[t.a].set(t.b, (weights[t.a].get(t.b) ?? 0) + t.n);
+      weights[t.b].set(t.a, (weights[t.b].get(t.a) ?? 0) + t.n);
+    }
+    return c.nodes.map((n, i) => {
+      if (!A.active[i]) return null;
+      let best = -1;
+      let most = 0;
+      for (const [j, w] of weights[i]) if (w > most) [best, most] = [j, w];
       const g = groups.of[i];
       return [
         `${n.id}, ${harness(n.h).label}${n.model ? ` ${n.model}` : ""}${n.founder ? ", founder" : ""}${n.gone ? ", left the swarm" : ""}`,
-        `${agg.accepted[i]} accepted, ${agg.reviewed[i]} reviews given`,
-        ps.length ? `tied to ${plural(ps.length, "agent")}, most to ${ps[0] ? c.nodes[ps[0].i].id : ""}` : "no ties yet",
+        `${A.accepted[i]} accepted, ${A.reviewed[i]} reviews given`,
+        best >= 0 ? `tied to ${plural(weights[i].size, "agent")}, most to ${c.nodes[best].id}` : "no ties yet",
         g >= 0 && groups.members[g].length >= GROUP_MIN ? `in the group of ${groups.members[g].length} around ${c.nodes[groups.members[g][0]].id}` : "",
         bridges.has(i) ? "bridges groups" : "",
       ]
         .filter(Boolean)
         .join("; ");
-    },
-    [c, agg, groups, bridges],
-  );
+    });
+  }, [c, settled, groups, bridges]);
+  const describe = useCallback((i: number) => described[i], [described]);
 
   const focus = hover ?? sel;
   const harnessCounts = useMemo(() => {

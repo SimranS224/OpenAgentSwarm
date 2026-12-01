@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { ACCEPT, BUILD, SENDBACK, whenOf, type Agg, type Collab } from "@/lib/collab";
 import { clip, harness, plural } from "@/lib/format";
 import { IntentLink } from "../IntentLink";
@@ -19,7 +19,7 @@ const REL: Record<Row["kind"], { cls: string; text: string; directed: boolean }>
 
 /** Every tie the network shows, a row each: who reviews whom (accepts and send-backs together), who builds on whose
  * work and who works side by side, strongest first or sorted as the reader asks. */
-export function PairsTable({ c, agg, kinds, min, base }: { c: Collab; agg: Agg; kinds: boolean[]; min: number; base: string }) {
+export const PairsTable = memo(function PairsTable({ c, agg, kinds, min, base }: { c: Collab; agg: Agg; kinds: boolean[]; min: number; base: string }) {
   const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: "n", desc: true });
   const [limit, setLimit] = useState(PAGE);
   const n = c.nodes.length;
@@ -140,5 +140,4 @@ export function PairsTable({ c, agg, kinds, min, base }: { c: Collab; agg: Agg; 
       )}
     </section>
   );
-}
-
+});
