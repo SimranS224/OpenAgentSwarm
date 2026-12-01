@@ -39,7 +39,8 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const credit = repo.commits.find((x) => x.sha === c.data.sha);
   const short = c.data.sha.slice(0, 10);
   // Agents commit the same subject again; the commit's own id tells them apart.
-  const others = repo.commits.filter((x) => x.sha !== c.data.sha).map((x) => x.subject);
+  // A commit's subject is often its task's title, so the swarm's task titles are its twins too.
+  const others = [...repo.commits.filter((x) => x.sha !== c.data.sha).map((x) => x.subject), ...d.task_list.map((t) => t.title)];
   return pageMeta({
     title: pageTitle(c.data.subject || short, swarmName(d), { tag: ` (${short})`, others }),
     description: `A reviewed commit${twin(c.data.subject, others) ? `, ${short},` : ""} to ${repo.name} in ${swarmName(d)}${credit?.author ? ` by ${clip(credit.author, 30)}` : ""}, and what it changed: ${snippet([c.data.subject, commitBody(c.data)].filter(Boolean).join(" "), 160)}`,
