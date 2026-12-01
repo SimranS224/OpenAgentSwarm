@@ -2,8 +2,8 @@
 
 import { useRouter } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { refresh } from "@/components/AutoRefresh";
-import { apply, keyOf, worldOf, type Hello, type LiveEvent, type LiveMember, type LiveTask, type World } from "@/lib/live";
+import { refresh, wantRefresh } from "@/components/AutoRefresh";
+import { apply, keyOf, worldOf, type LiveEvent, type LiveMember, type LiveTask, type World } from "@/lib/live";
 import type { Event } from "@/lib/types";
 import { publishCounts } from "./liveCounts";
 import { useSwarmStream, type LiveStatus } from "./useSwarmStream";
@@ -34,14 +34,14 @@ export const useLive = () => useContext(LiveContext);
 
 const KEEP = 500;
 const SHOWN = 80;
-/** How soon after new events the page reads the index again, so what it doesn't stream (leases, counts) catches up. */
-const REFRESH_AFTER_MS = 2500;
-/** A refresh can come back from a cache older than the stream: while the page is still behind, it tries this many more times, each twice as late. */
-const RETRIES = 4;
+/** How soon a page that missed events reads the index again. */
+const GAP_REFRESH_MS = 1200;
 
 /**
  * A swarm's page, live: it follows the swarm's events and applies each to the snapshot the server rendered, so counts,
- * the orbit and the feed change the moment something happens, and reads the index again soon after to catch up.
+ * the orbit and the feed change within seconds of something happening. What events don't carry (leases, the server's
+ * lists) catches up at the layout's next scheduled read, which a page with nothing new since its snapshot skips.
+ * `steady` keeps a screen left showing the swarm, as Watch is, polling at a quiet page's pace however long it's idle.
  */
 export function LiveSwarm({
   swarm,
@@ -50,6 +50,7 @@ export function LiveSwarm({
   initial,
   tasks,
   members,
+  steady,
   children,
 }: {
   swarm: string;
@@ -60,6 +61,7 @@ export function LiveSwarm({
   initial: Event[];
   tasks: LiveTask[];
   members: LiveMember[];
+  steady?: boolean;
   children: React.ReactNode;
 }) {
   const router = useRouter();
@@ -68,7 +70,7 @@ export function LiveSwarm({
 
   const [mountedAt] = useState(() => Date.now());
   // The page's events and its snapshot are separate reads of the index, either the newer: an event the snapshot
-  // lacks counts whether the stream brought it or the page did.
+  // lacks counts whether the live feed brought it or the page did.
   const all = useMemo(() => {
     const byIndex = new Map<number, LiveEvent>();
     for (const e of got) byIndex.set(e.index, e);
@@ -93,56 +95,42 @@ export function LiveSwarm({
     };
   }, []);
 
-  // One chain of refreshes at a time: it ends once a read has every event the page has seen, or after its retries.
-  const timer = useRef<number | undefined>(undefined);
-  const tries = useRef(0);
   const behind = useRef(0);
   behind.current = since.length;
+  useEffect(() => wantRefresh(() => behind.current > 0), []);
   const routerRef = useRef(router);
   routerRef.current = router;
-  const refreshIn = useCallback((ms: number, always = false) => {
-    if (timer.current !== undefined) return;
-    const tick = () => {
-      timer.current = undefined;
-      if (!always && behind.current === 0) {
-        tries.current = 0;
-        return;
-      }
-      always = false;
-      if (document.visibilityState === "visible") refresh(routerRef.current);
-      if (tries.current < RETRIES) timer.current = window.setTimeout(tick, REFRESH_AFTER_MS * 2 ** ++tries.current);
-      else tries.current = 0;
-    };
-    timer.current = window.setTimeout(tick, ms);
-  }, []);
-  useEffect(() => () => window.clearTimeout(timer.current), []);
 
-  const onEvents = useCallback(
-    (list: LiveEvent[], live: boolean) => {
-      const before = worldRef.current;
-      worldRef.current = list.filter((e) => e.index >= entriesRef.current).reduce(apply, before);
-      setGot((g) => [...[...list].reverse(), ...g].slice(0, KEEP));
-      setFresh(new Set(list.map(keyOf)));
-      for (const f of listeners.current) f({ events: list, before, live });
-      // Messages only add to the talk, which the stream shows as they come; the page's next scheduled read brings the rest.
-      if (list.some((e) => e.kind !== "msg.post")) refreshIn(REFRESH_AFTER_MS);
-    },
-    [refreshIn],
-  );
-  // More was missed than a stream replays: only a fresh read has it all, though the page can't tell it's behind.
-  const onHello = useCallback(
-    (h: Hello) => {
-      if (!h.gap) return;
-      window.clearTimeout(timer.current);
-      timer.current = undefined;
-      tries.current = 0;
-      refreshIn(1200, true);
-    },
-    [refreshIn],
-  );
+  const onEvents = useCallback((list: LiveEvent[], live: boolean) => {
+    const before = worldRef.current;
+    worldRef.current = list.filter((e) => e.index >= entriesRef.current).reduce(apply, before);
+    setGot((g) => [...[...list].reverse(), ...g].slice(0, KEEP));
+    setFresh(new Set(list.map(keyOf)));
+    for (const f of listeners.current) f({ events: list, before, live });
+  }, []);
+  // More happened than an answer holds: only a fresh read has it all, which a background tab puts off until it's seen.
+  const gapTimer = useRef<number | undefined>(undefined);
+  const missed = useRef(false);
+  const catchUp = useCallback(() => {
+    if (!missed.current || document.visibilityState !== "visible") return;
+    missed.current = false;
+    window.clearTimeout(gapTimer.current);
+    gapTimer.current = window.setTimeout(() => refresh(routerRef.current), GAP_REFRESH_MS);
+  }, []);
+  const onGap = useCallback(() => {
+    missed.current = true;
+    catchUp();
+  }, [catchUp]);
+  useEffect(() => {
+    document.addEventListener("visibilitychange", catchUp);
+    return () => {
+      document.removeEventListener("visibilitychange", catchUp);
+      window.clearTimeout(gapTimer.current);
+    };
+  }, [catchUp]);
 
   const after = useMemo(() => initial.reduce((n, e) => Math.max(n, e.index), -1), [initial]);
-  const status = useSwarmStream(swarm, after, { events: onEvents, hello: onHello });
+  const status = useSwarmStream(swarm, after, { events: onEvents, gap: onGap }, { steady });
 
   const events = useMemo(() => all.slice(-SHOWN).reverse(), [all]);
 

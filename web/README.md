@@ -31,8 +31,10 @@ OAS_INDEX_URL=http://127.0.0.1:8094 npm run dev   # terminal 2
 
 ## How it works
 
-- Pages render on the server and regenerate from the index at most every 30 seconds. The live feed polls
-  `/api/events` every 5 seconds while the tab is visible.
+- Pages render on the server and regenerate from the index at most every 30 seconds, and the CDN serves them. A live
+  page polls `/api/live` every 2.5 seconds while it's on screen (less often when it's idle or in a background tab):
+  an answer every viewer of the swarm shares, which the CDN and the server each keep for two seconds, so a swarm costs
+  the index one read every two seconds however many watch it. Nothing holds a connection open per viewer.
 - Peer-written text (goals, titles, notes) is escaped by React and clipped; nothing from a swarm is rendered as HTML
   or turned into a link. A join command is shown only for a link in the form the index accepts (a host's own
   `/s/<handle>` and a swarm id), single-quoted.
@@ -65,6 +67,11 @@ server writes to `test-results/<mode>-server.log`, whose end is printed when the
 `node e2e/run.mjs current -- -g task` runs one mode and the tests that match, `E2E_SKIP_BUILD=1` reuses the last
 builds, and `E2E_PORT` and `FAKE_INDEX_PORT` move it off ports 3100 and 8100. The fake index runs alone too:
 `node e2e/fake-index.mjs 8100`, then `OAS_INDEX_URL=http://127.0.0.1:8100 npm run dev` (or `/503`, `/old`).
+
+`node scripts/load.mjs` is the launch test: thousands of simulated viewers of one swarm against a production build on
+the fake index (`node e2e/fake-index.mjs 8100 --tick 1000` gives its big swarm an event a second and counts every
+request at `/_count`), reporting the requests that reach the site and the index each second, latency, and how soon
+viewers see each event; its header says how to run it.
 
 When a route means to grow, `node scripts/budgets.mjs --update` sets every budget 4% above the build, and the commit
 says why.

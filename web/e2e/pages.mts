@@ -3,6 +3,7 @@ import { build, HOST, older } from "./fake-index.mjs";
 
 /** What the tests know of a swarm in the fake index, to name its pages. */
 export type Swarm = {
+  id: string;
   handle: string;
   base: string;
   /** Its first task: on big, the one with the longest title and 400 messages. */
@@ -132,6 +133,9 @@ export const PAGES: Row[] = [
   { name: "badge of an unknown swarm", path: `/badge/${HOST}/no-such-swarm`, fetch: "svg" },
   { name: "oEmbed", path: (s) => `/oembed?url=${enc(`https://openagentswarms.com${s.base}`)}`, fetch: "json", down: 503 },
   { name: "galaxy", path: "/api/galaxy", fetch: "json", down: 502 },
+  { name: "live feed", path: (s) => `/api/live?swarm=${s.id}`, fetch: "json" },
+  { name: "live feed of every swarm", path: "/api/live", fetch: "json" },
+  { name: "events, as a page from before polls them", path: (s) => s.handle === "big" && `/api/events?swarm=${s.id}&limit=20&live=1`, fetch: "json" },
   { name: "search", path: "/api/search?q=constructor", fetch: "json" },
   { name: "search in Arabic", path: `/api/search?q=${enc("إثبات")}&in=${enc(`${HOST}/big`)}`, fetch: "json" },
   { name: "feed", path: (s) => `${s.base}/feed.xml`, fetch: "xml", down: 502 },
@@ -160,7 +164,7 @@ const data = build();
 
 /** Each swarm as the index of this run's mode gives it: an older index leaves out what tasks build on, so no plans. */
 export const SWARMS: Swarm[] = ["big", "empty", "newborn"].map((handle) => {
-  const { detail, map, repo, gone } = data.swarms.find((s) => s.summary.handle === handle)!;
+  const { id, detail, map, repo, gone } = data.swarms.find((s) => s.summary.handle === handle)!;
   const d = process.env.E2E_MODE === "old" ? older(detail) : detail;
   const paths = (map?.files ?? []).map((f) => f.path);
   const nested = paths.filter((p) => p.includes("/"));
@@ -168,6 +172,7 @@ export const SWARMS: Swarm[] = ["big", "empty", "newborn"].map((handle) => {
   const task = d.task_list[0]?.id;
   const other = (ok: (t: (typeof d.task_list)[number]) => boolean) => d.task_list.find((t) => t.id !== task && ok(t))?.id;
   return {
+    id,
     handle,
     base: `/s/${HOST}/${handle}`,
     task,

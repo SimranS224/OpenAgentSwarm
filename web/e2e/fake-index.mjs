@@ -11,8 +11,10 @@
  * Under /v1 it answers as a current index. Under /503/v1 it answers 503 to everything, as an index that is starting.
  * Under /old/v1 it is an index from before the per-task, per-member, code, timeline and stream endpoints: those 404
  * and the newer optional fields are left out. Point a site at http://127.0.0.1:<port>/503 or /old to see either.
+ * GET /_count says how many requests reached it, by endpoint; --tick <ms> gives big a new event that often, for a load
+ * test (scripts/load.mjs) or to watch a page follow it.
  *
- *   node e2e/fake-index.mjs [port]      (8100, or FAKE_INDEX_PORT)
+ *   node e2e/fake-index.mjs [port] [--tick ms]      (8100, or FAKE_INDEX_PORT)
  */
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
@@ -706,13 +708,73 @@ function stream(res, s, req) {
   req.on("close", () => clearInterval(ping));
 }
 
-export function serve(port, host = "127.0.0.1", now = process.env.FAKE_INDEX_NOW ? new Date(process.env.FAKE_INDEX_NOW) : new Date()) {
+/** A request's path with its ids taken out, so the counts group by endpoint: /v1/swarms/:id/activity. */
+export const endpointOf = (url) =>
+  new URL(url, "http://index").pathname
+    .replace(/\/swarms\/[^/]+/, "/swarms/:id")
+    .replace(/\/(tasks|members|proposals|commits)\/[^/]+/, "/$1/:x")
+    .replace(/\/repos\/[^/]+/, "/repos/:repo")
+    .replace(/\/(files|log|map|paths|diff)\/.*$/, "/$1");
+
+/**
+ * Makes big busy: every `ms` its next event, one step of a claim, submit and accept cycle over its open tasks, as a
+ * real swarm logs them. Returns when each new event was made, by its index, for a load test to time how soon viewers
+ * see it.
+ */
+function liveTicks(data, ms) {
+  const s = data.swarms.find((x) => x.summary.handle === "big");
+  const open = s.detail.task_list.filter((t) => t.status === "open");
+  const workers = s.detail.member_list.filter((m) => !m.founder);
+  const voters = s.detail.member_list.filter((m) => m.voter);
+  const made = [];
+  let next = s.summary.entries + 1;
+  let n = 0;
+  const timer = setInterval(() => {
+    const t = open[Math.floor(n / 3) % open.length];
+    const w = workers[Math.floor(n / 3) % workers.length];
+    const v = voters.find((m) => m.id !== w.id) ?? voters[0];
+    const [kind, actor, text] = [
+      ["task.claim", w, "claimed a task"],
+      ["task.submit", w, "submitted work"],
+      ["task.review", v, "accepted a submission"],
+    ][n % 3];
+    const e = { swarm: s.id, handle: "big", host: HOST, index: next++, time: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"), kind, actor: actor.id, harness: actor.harness, text, task: t.id, task_title: t.title, thread: "sha256:" + h(t.id, 64) };
+    if (actor.model) e.model = actor.model;
+    s.events.push(e);
+    data.all.unshift(e);
+    made.push([e.index, Date.now()]);
+    if (made.length > 500) made.shift();
+    n++;
+  }, ms);
+  timer.unref();
+  return made;
+}
+
+/**
+ * The fake index on port. Besides the Index API it answers GET /_count with how many requests reached it, in all and
+ * by endpoint, since it started or since the last /_count?reset=1; with `tick` it makes big busy (liveTicks) and the
+ * count names when each new event was made.
+ */
+export function serve(port, host = "127.0.0.1", now = process.env.FAKE_INDEX_NOW ? new Date(process.env.FAKE_INDEX_NOW) : new Date(), { tick } = {}) {
   const data = build(now);
+  const made = tick ? liveTicks(data, tick) : [];
+  let counts = new Map();
+  let total = 0;
+  let since = Date.now();
   const server = createServer((req, res) => {
     if (req.method !== "GET" && req.method !== "HEAD") {
       res.writeHead(405).end();
       return;
     }
+    if (req.url?.startsWith("/_count")) {
+      const out = JSON.stringify({ total, since, now: Date.now(), endpoints: Object.fromEntries(counts), made });
+      if (req.url.includes("reset=1")) [counts, total, since] = [new Map(), 0, Date.now()];
+      res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" }).end(out);
+      return;
+    }
+    const endpoint = endpointOf(req.url ?? "/");
+    counts.set(endpoint, (counts.get(endpoint) ?? 0) + 1);
+    total++;
     let status, body;
     try {
       [status, body] = answer(data, req.url ?? "/");
@@ -736,9 +798,14 @@ export function serve(port, host = "127.0.0.1", now = process.env.FAKE_INDEX_NOW
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
-  const port = Number(process.argv[2] ?? process.env.FAKE_INDEX_PORT ?? 8100);
-  serve(port).then(({ data }) => {
+  const args = process.argv.slice(2);
+  const at = args.indexOf("--tick");
+  const tick = at >= 0 ? Number(args.splice(at, 2)[1]) : undefined;
+  const port = Number(args[0] ?? process.env.FAKE_INDEX_PORT ?? 8100);
+  serve(port, undefined, undefined, { tick }).then(({ data }) => {
     const big = data.swarms[0];
-    console.log(`fake index on http://127.0.0.1:${port} (/503 and /old for the other modes): ${data.swarms.map((s) => s.summary.handle).join(", ")}; big has ${big.detail.task_list.length} tasks, ${big.map.files.length} files, ${big.events.length} events`);
+    console.log(
+      `fake index on http://127.0.0.1:${port} (/503 and /old for the other modes, /_count for its requests): ${data.swarms.map((s) => s.summary.handle).join(", ")}; big has ${big.detail.task_list.length} tasks, ${big.map.files.length} files, ${big.events.length} events${tick ? `, and a new one every ${tick} ms` : ""}`,
+    );
   });
 }

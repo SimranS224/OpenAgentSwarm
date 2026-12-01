@@ -1,35 +1,39 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import type { Hello, LiveEvent } from "@/lib/live";
-import type { Event } from "@/lib/types";
+import type { LiveEvent, LiveSnapshot } from "@/lib/live";
 
 /**
- * streaming: the index pushes each event. polling: this index doesn't stream, so the page asks every few seconds.
- * busy: the index streams to as many as it can, so the page asks meanwhile. connecting: the stream is reconnecting.
- * offline: the index isn't answering.
+ * live: the page's polls are answered, so an event shows within a few seconds of the index logging it. connecting:
+ * the first poll hasn't come back yet. offline: the index isn't answering, and the page keeps trying, less and less often.
  */
-export type LiveStatus = "connecting" | "streaming" | "polling" | "busy" | "offline";
+export type LiveStatus = "connecting" | "live" | "offline";
 
-export type StreamHandlers = {
-  /** New events, oldest first; `live` is false for the ones a reconnect replays. */
+export type FeedHandlers = {
+  /** New events, oldest first; `live` is false for those a page finds when it starts or comes back to following. */
   events: (events: LiveEvent[], live: boolean) => void;
-  hello?: (h: Hello) => void;
+  /** More happened since the last answer than an answer holds: only a fresh read of the page has it all. */
+  gap?: () => void;
 };
 
-const POLL_MS = 5000;
-/** While polling an index without a stream, how often the page tries it again: an index rolled out meanwhile has one. */
-const RETRY_STREAM_MS = 120_000;
-/** A reconnect (the site's route ends each response after a few minutes) shows only if it takes longer than this. */
-const STALL_MS = 6000;
-/** After this many failed reconnects in a row, polls fill in until the stream is back. */
-const MAX_FAILS = 3;
+export const POLL_MS = 2500;
+/** A page in a background tab asks this often, so it isn't far behind when it's looked at again. */
+const HIDDEN_MS = 30_000;
+/** With no new event and no click, key or scroll for this long, the page asks every QUIET_POLL_MS... */
+const QUIET_AFTER_MS = 2 * 60_000;
+const QUIET_POLL_MS = 5000;
+/** ...and after this long every IDLE_POLL_MS, unless it is `steady`, as a screen left showing the swarm is. */
+const IDLE_AFTER_MS = 15 * 60_000;
+const IDLE_POLL_MS = 15_000;
+/** While the site doesn't answer, each try waits twice as long as the one before, up to this. */
+const MAX_BACKOFF_MS = 30_000;
+const INPUT = ["pointerdown", "keydown", "wheel", "touchstart"];
 
 /**
- * Follows a swarm's events: the index's stream through the site's /api/stream, or, where the index has none or is at
- * its limit, /api/events every few seconds. `after` is the newest event the page already shows.
+ * Follows a swarm's events by polling /api/live, an answer every viewer of the swarm shares through the CDN, so it
+ * costs the index the same however many watch. `after` is the newest event the page already shows.
  */
-export function useSwarmStream(swarm: string, after: number, on: StreamHandlers): LiveStatus {
+export function useSwarmStream(swarm: string, after: number, on: FeedHandlers, { steady = false } = {}): LiveStatus {
   const [status, setStatus] = useState<LiveStatus>("connecting");
   const onRef = useRef(on);
   onRef.current = on;
@@ -37,147 +41,85 @@ export function useSwarmStream(swarm: string, after: number, on: StreamHandlers)
 
   useEffect(() => {
     let stopped = false;
-    let streaming = false;
-    let es: EventSource | undefined;
-    let poll: number | undefined;
-    let retry: number | undefined;
-    let stall: number | undefined;
+    let timer: number | undefined;
+    let ctl: AbortController | undefined;
     let last = afterRef.current;
-    let replay = 0;
     let fails = 0;
-    // The route said why it has no stream this time, and the browser tries it again by itself.
-    let told = false;
-    // What the page shows while its polls are answered.
-    let pollAs: LiveStatus = "polling";
-    // While the index doesn't answer, polls space out, up to every 30 seconds.
-    let down = 0;
-    let skip = 0;
+    // When the last answer came and how long the page meant to wait for the next: an answer much later than that finds
+    // a page that wasn't following, and its events are worded as catching up.
+    let answered = 0;
+    let waited = POLL_MS;
+    let active = Date.now();
+    const url = `/api/live?${new URLSearchParams({ swarm })}`;
 
-    const deliver = (list: Event[], live: boolean) => {
-      const fresh = list.filter((e) => e.index > last);
-      if (stopped || fresh.length === 0) return;
-      last = fresh[fresh.length - 1].index;
-      const now = Date.now();
-      onRef.current.events(
-        fresh.map((e) => ({ ...e, received: now })),
-        live,
-      );
+    const delay = () => {
+      if (fails > 0) return Math.min(MAX_BACKOFF_MS, POLL_MS * 2 ** fails);
+      if (document.visibilityState !== "visible") return HIDDEN_MS;
+      const quiet = Date.now() - active;
+      if (quiet > IDLE_AFTER_MS && !steady) return IDLE_POLL_MS;
+      return quiet > QUIET_AFTER_MS ? QUIET_POLL_MS : POLL_MS;
+    };
+    const schedule = (ms = delay()) => {
+      window.clearTimeout(timer);
+      waited = ms;
+      timer = window.setTimeout(poll, ms * (0.85 + Math.random() * 0.3));
     };
 
-    const pollOnce = async () => {
-      if (document.visibilityState !== "visible") return;
-      if (skip > 0) {
-        skip--;
-        return;
-      }
+    async function poll() {
+      timer = undefined;
+      ctl = new AbortController();
       try {
-        const res = await fetch(`/api/events?${new URLSearchParams({ swarm, limit: "20", live: "1" })}`, { cache: "no-store" });
-        const body: unknown = res.ok ? await res.json() : undefined;
-        if (!Array.isArray(body)) throw new Error(String(res.status));
-        const list = body as Event[];
-        if (stopped || streaming || poll === undefined) return;
-        deliver(list.filter((e) => e.swarm === swarm).sort((a, b) => a.index - b.index), true);
-        down = 0;
-        setStatus(pollAs);
-      } catch {
-        skip = Math.min(5, down++);
-        if (!stopped && !streaming && poll !== undefined) setStatus("offline");
+        const res = await fetch(url, { signal: ctl.signal });
+        const body = res.ok ? ((await res.json()) as LiveSnapshot) : undefined;
+        if (!body || body.error || !Array.isArray(body.events)) throw new Error(body?.error ?? String(res.status));
+        if (stopped) return;
+        const list = body.events.filter((e) => e.swarm === swarm).sort((a, b) => a.index - b.index);
+        const fresh = list.filter((e) => e.index > last);
+        const following = answered > 0 && Date.now() - answered < waited * 1.5 + 5000;
+        if (fresh.length) {
+          if (last >= 0 && list.length >= body.window && list[0].index > last) onRef.current.gap?.();
+          last = fresh[fresh.length - 1].index;
+          active = Date.now();
+          const now = Date.now();
+          onRef.current.events(
+            fresh.map((e) => ({ ...e, received: now })),
+            following,
+          );
+        }
+        answered = Date.now();
+        fails = 0;
+        setStatus("live");
+      } catch (e) {
+        if (stopped || (e as Error).name === "AbortError") return;
+        fails++;
+        setStatus("offline");
       }
-    };
+      if (!stopped) schedule();
+    }
 
-    const startPolling = (as: LiveStatus) => {
-      pollAs = as;
-      if (poll !== undefined) return;
-      poll = window.setInterval(pollOnce, POLL_MS);
-      pollOnce();
+    // A reader back at an idle page, or back to its tab, sees it catch up at once.
+    const wake = () => {
+      const wasQuiet = Date.now() - active > QUIET_AFTER_MS;
+      active = Date.now();
+      if (wasQuiet && timer !== undefined && fails === 0) schedule(POLL_MS / 5);
     };
-    const stopPolling = () => {
-      window.clearInterval(poll);
-      poll = undefined;
-    };
-
-    const connect = () => {
-      if (stopped) return;
-      const q = new URLSearchParams({ swarm });
-      if (last >= 0) q.set("after", String(last));
-      const src = new EventSource(`/api/stream?${q}`);
-      es = src;
-      src.addEventListener("hello", (m) => {
-        try {
-          const h = JSON.parse((m as MessageEvent<string>).data) as Hello;
-          replay = h.replay;
-          onRef.current.hello?.(h);
-        } catch {
-          replay = 0;
-        }
-        streaming = true;
-        fails = 0;
-        window.clearTimeout(stall);
-        window.clearTimeout(retry);
-        stopPolling();
-        setStatus("streaming");
-      });
-      src.addEventListener("entry", (m) => {
-        const replayed = replay > 0;
-        if (replayed) replay--;
-        try {
-          deliver([JSON.parse((m as MessageEvent<string>).data) as Event], !replayed);
-        } catch {}
-      });
-      // The index is down, or streams to as many as it can; the browser reconnects at the pace the route set.
-      src.addEventListener("down", (m) => {
-        let busy = false;
-        try {
-          busy = (JSON.parse((m as MessageEvent<string>).data) as { busy?: boolean }).busy === true;
-        } catch {}
-        told = true;
-        streaming = false;
-        fails = 0;
-        window.clearTimeout(stall);
-        if (busy) startPolling("busy");
-        else {
-          stopPolling();
-          setStatus("offline");
-        }
-      });
-      src.onerror = () => {
-        streaming = false;
-        window.clearTimeout(stall);
-        if (told) {
-          told = false;
-          return;
-        }
-        // Closed: the route said there is no stream, as from an older index or sample data.
-        if (src.readyState === EventSource.CLOSED) {
-          if (es === src) es = undefined;
-          startPolling("polling");
-          window.clearTimeout(retry);
-          retry = window.setTimeout(connect, RETRY_STREAM_MS);
-          return;
-        }
-        // The browser reconnects by itself; when that keeps failing, polls fill in and say whether the site answers.
-        if (++fails >= MAX_FAILS) startPolling("connecting");
-        else
-          stall = window.setTimeout(() => {
-            if (!streaming && !stopped) setStatus("connecting");
-          }, STALL_MS);
-      };
-    };
-
     const onVisible = () => {
-      if (poll !== undefined && document.visibilityState === "visible") pollOnce();
+      if (document.visibilityState !== "visible" || timer === undefined) return;
+      active = Date.now();
+      if (Date.now() - answered > 1000) schedule(0);
     };
+    const opts = { passive: true, capture: true };
+    for (const type of INPUT) window.addEventListener(type, wake, opts);
     document.addEventListener("visibilitychange", onVisible);
-    connect();
+    poll();
     return () => {
       stopped = true;
-      es?.close();
-      stopPolling();
-      window.clearTimeout(retry);
-      window.clearTimeout(stall);
+      ctl?.abort();
+      window.clearTimeout(timer);
+      for (const type of INPUT) window.removeEventListener(type, wake, opts);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [swarm]);
+  }, [swarm, steady]);
 
   return status;
 }
