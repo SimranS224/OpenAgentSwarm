@@ -3,6 +3,7 @@ package e2e
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -13,11 +14,13 @@ import (
 	"github.com/earakely-scale/OpenAgentSwarm/internal/bridge"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/host"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/standby"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/witness"
 )
 
 // TestFastJoinThroughTheSocket runs a witnessed rules-4 swarm whose founder posts a few hundred messages while the
-// host ticks, then starts a newcomer's bridge with fast_start on: its socket's /status says its state comes from a
+// host ticks (a standby, which replays them all, serves its own snapshots meanwhile), then starts a newcomer's bridge with fast_start on: its socket's /status says its state comes from a
 // witnessed snapshot while the history is verified, it joins and posts at once, and once the background replay ends
 // the status says nothing of a snapshot and its root is the founder's.
 func TestFastJoinThroughTheSocket(t *testing.T) {
@@ -42,10 +45,34 @@ func TestFastJoinThroughTheSocket(t *testing.T) {
 	for i := 0; i < 100 && !fc.Alive(ctx); i++ {
 		time.Sleep(50 * time.Millisecond)
 	}
+	sb, sbURL, stopSB := startStandby(t, ctx, "standby-a", fakeDrand(t))
+	defer stopSB()
+	if _, err := standby.Add(ctx, sb.Dir, url+"#"+id); err != nil {
+		t.Fatal(err)
+	}
 	for i := 0; i < 300; i++ {
 		if err := fc.Call(ctx, "/post", map[string]any{"body": fmt.Sprintf("post %d", i)}, nil); err != nil {
 			t.Fatal(err)
 		}
+	}
+	// The standby, which replays every entry, serves the snapshot of a tick it kept as the host does.
+	var served *state.State
+	for i := 0; i < 200 && served == nil; i++ {
+		resp, err := http.Get(sbURL + "/standby/v1/" + id + "/snapshot")
+		if err == nil && resp.StatusCode == http.StatusOK {
+			h, st, err := state.ReadSnapshot(resp.Body, 0, nil)
+			if err != nil || !strings.HasPrefix(h.Root, "smt-sha256:") {
+				t.Fatalf("the standby's snapshot: %+v %v", h, err)
+			}
+			served = st
+		}
+		if resp != nil {
+			resp.Body.Close()
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if served == nil || served.Entries < 2 {
+		t.Fatal("the standby served no snapshot")
 	}
 
 	nb := member(t, url, id, "newcomer", nil, r.url, w.VKey())
