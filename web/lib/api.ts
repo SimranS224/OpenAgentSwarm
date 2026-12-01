@@ -1,6 +1,6 @@
 import "server-only";
 import { sample } from "./sample";
-import type { CommitView, Detail, Diff, FileCommit, Event, Files, MemberDetail, Post, ProposalDetail, Read, Stats, Summary, TaskDetail, Timeline } from "./types";
+import type { CommitView, Detail, Diff, FileCommit, Event, Files, MemberDetail, Post, ProposalDetail, Read, RepoMap, Stats, Summary, TaskDetail, Timeline } from "./types";
 
 export const SAMPLE = process.env.OAS_SAMPLE === "1";
 const INDEX = (process.env.OAS_INDEX_URL || "http://localhost:8094").replace(/\/$/, "");
@@ -108,4 +108,10 @@ export function getFileLog(id: string, repo: string, path: string): Promise<Read
 export function getTimeline(id: string): Promise<Read<Timeline>> {
   if (SAMPLE) return Promise.resolve({ ok: false, error: "not found" });
   return get<Timeline>(`${swarm(id)}/timeline`);
+}
+
+/** A repository's map: every file at its head, who last changed it, and a Lean file's imports. */
+export function getMap(id: string, repo: string): Promise<Read<RepoMap>> {
+  if (SAMPLE) return Promise.resolve(missing(sample.map(id, repo)));
+  return get<RepoMap>(`${swarm(id)}/repos/${encodeURIComponent(repo)}/map`, 120);
 }

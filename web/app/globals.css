@@ -3960,3 +3960,244 @@ a.stat:hover {
 .orbit.offscreen .orbit-flash {
   animation-play-state: paused;
 }
+
+/* The code map: a treemap of the repository's files and the import graph of its Lean files. */
+.code-map {
+  margin: 0 0 16px;
+  padding: 16px 16px 12px;
+}
+
+.map-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.map-head .card-title {
+  margin: 0 0 2px;
+}
+
+.map-sum {
+  font-size: 13.5px;
+  margin: 0;
+}
+
+.map-controls {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.map-canvas {
+  position: relative;
+}
+
+.map-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  font-family: var(--font-mono);
+}
+
+.map-dir rect {
+  fill: rgba(255, 255, 255, 0.025);
+  stroke: var(--line-2);
+  stroke-width: 1;
+}
+
+.map-dir text {
+  fill: var(--text-2);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.map-dir a:hover text {
+  fill: var(--text);
+  text-decoration: underline;
+}
+
+.map-file rect {
+  fill-opacity: 0.62;
+  stroke: var(--ink-1);
+  stroke-width: 1;
+  transition: fill-opacity 0.15s, opacity 0.2s;
+}
+
+.map-file text {
+  fill: #0b0f14;
+  font-size: 11px;
+  font-weight: 600;
+  pointer-events: none;
+}
+
+.map-file text.sz {
+  font-weight: 400;
+  fill-opacity: 0.75;
+}
+
+.map-file:hover rect,
+.map-file:focus-visible rect {
+  fill-opacity: 0.95;
+  stroke: var(--text);
+  stroke-width: 1.5;
+}
+
+.map-file:focus-visible {
+  outline: none;
+}
+
+.map-file.dim rect {
+  opacity: 0.14;
+}
+
+.map-file.dim text {
+  opacity: 0.2;
+}
+
+.map-tip {
+  white-space: normal;
+}
+
+.map-tip b.mono {
+  font-size: 12.5px;
+  word-break: break-all;
+}
+
+.map-legend {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  margin: 12px 0 0;
+  padding: 0;
+}
+
+.map-legend li {
+  display: inline-flex;
+  align-items: center;
+}
+
+.map-legend button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--text-2);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.map-legend button i {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  display: inline-block;
+}
+
+.map-legend button span {
+  color: var(--text-3);
+  font-size: 12px;
+}
+
+.map-legend button.on {
+  border-color: var(--amber);
+  color: var(--text);
+}
+
+.map-legend button.off {
+  opacity: 0.5;
+}
+
+.map-legend a {
+  padding: 4px 6px;
+  font-size: 12px;
+  text-decoration: none;
+}
+
+.map-note {
+  font-size: 13px;
+  margin: 10px 0 0;
+}
+
+.map-svg.imports .edges path {
+  fill: none;
+  stroke: var(--line-2);
+  stroke-width: 1.2;
+  opacity: 0.7;
+  transition: opacity 0.15s, stroke 0.15s;
+}
+
+.map-svg.imports .edges path.on {
+  stroke: var(--amber);
+  stroke-width: 1.8;
+  opacity: 1;
+}
+
+.map-svg.imports .edges path.off {
+  opacity: 0.12;
+}
+
+.map-svg.imports .node rect {
+  fill: var(--ink-2);
+  stroke-width: 1.2;
+}
+
+.map-svg.imports .node rect.bar {
+  stroke: none;
+}
+
+.map-svg.imports .node.lib rect {
+  fill: color-mix(in srgb, var(--text-3) 14%, var(--ink-2));
+  stroke-dasharray: 3 2;
+}
+
+.map-svg.imports .node text {
+  fill: var(--text);
+  font-size: 11.5px;
+}
+
+.map-svg.imports .node.lib text {
+  fill: var(--text-2);
+  font-weight: 600;
+}
+
+.map-svg.imports .node.off {
+  opacity: 0.25;
+}
+
+.map-svg.imports .node.hot rect {
+  stroke: var(--amber);
+  stroke-width: 2;
+}
+
+.map-svg.imports a.node:focus-visible {
+  outline: none;
+}
+
+.map-svg.imports a.node:focus-visible rect {
+  stroke: var(--amber);
+  stroke-width: 2.4;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .map-file rect,
+  .map-svg.imports .edges path {
+    transition: none;
+  }
+}
+
+.map-canvas.wide {
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+
+.map-canvas.wide .map-svg {
+  min-width: 720px;
+}

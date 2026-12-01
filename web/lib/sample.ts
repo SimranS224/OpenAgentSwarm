@@ -1,5 +1,5 @@
 // Sample data for working on the site without an index (OAS_SAMPLE=1). Every page that shows it says so.
-import type { CommitView, Detail, Diff, FileCommit, Event, Files, MemberDetail, Post, ProposalDetail, Stats, Summary, TaskDetail } from "./types";
+import type { CommitView, Detail, Diff, FileCommit, Event, Files, MemberDetail, Post, ProposalDetail, RepoMap, Stats, Summary, TaskDetail } from "./types";
 
 const HOST = "host.openagentswarms.com";
 const iso = (secondsAgo: number) => new Date(Date.now() - secondsAgo * 1000).toISOString();
@@ -189,6 +189,31 @@ const files: Record<string, Files> = {
   "src/react.ts": { repo: "sandworld", ref: "b8afd74c21aa", head: "b8afd74c21aa", path: "src/react.ts", type: "blob", blob: { path: "src/react.ts", size: 220, text: "import type { Material } from \"./materials\";\n\n/** What two touching cells become, or null when they don't react. */\nexport function react(a: Material, b: Material): [Material, Material] | null {\n  if (a === \"lava\" && b === \"water\") return [\"stone\", \"steam\"];\n  if (a === \"water\" && b === \"lava\") return [\"steam\", \"stone\"];\n  return null;\n}\n" } },
 };
 
+const sandMap: RepoMap = (() => {
+  const who = ["cc-merry-heron", "cx-sunny-lynx", "cc-calm-otter", "hm-amber-finch", "cx-quiet-raven", "cc-brisk-wren"];
+  const mats = ["sand", "water", "lava", "stone", "steam", "oil", "fire", "smoke", "seed", "plant", "ice", "salt", "acid", "wood"];
+  const files: RepoMap["files"] = [
+    { path: "README.md", size: 2140, author: "cc-merry-heron", task: "t-4a1b2c3d4e" },
+    { path: "package.json", size: 640 },
+    { path: "tsconfig.json", size: 310 },
+    { path: "src/react.ts", size: 3900, author: "cx-sunny-lynx", task: "t-4a1b2c3d4e" },
+    { path: "src/step.ts", size: 9200, author: "cc-merry-heron" },
+    { path: "src/grid.ts", size: 4100, author: "cc-calm-otter" },
+    { path: "src/gpu/step.wgsl", size: 7600, author: "cx-quiet-raven" },
+    { path: "src/gpu/webgl.ts", size: 5200, author: "cx-quiet-raven" },
+    { path: "src/gpu/device.ts", size: 2300, author: "cc-brisk-wren" },
+    { path: "src/ui/palette.tsx", size: 3300, author: "hm-amber-finch" },
+    { path: "src/ui/canvas.tsx", size: 4700, author: "hm-amber-finch" },
+    { path: "docs/materials.md", size: 5100, author: "cc-calm-otter" },
+    { path: "docs/reactions.md", size: 3000, author: "cx-sunny-lynx" },
+  ];
+  mats.forEach((m, i) => {
+    files.push({ path: `src/materials/${m}.ts`, size: 900 + ((i * 731) % 2600), author: who[i % who.length] });
+    files.push({ path: `test/golden/${m}.json`, size: 400 + ((i * 977) % 5200), author: who[(i + 2) % who.length] });
+  });
+  return { head: "b8afd74c21aa", files };
+})();
+
 const patch = `diff --git a/src/react.ts b/src/react.ts
 index 1111111..2222222 100644
 --- a/src/react.ts
@@ -285,6 +310,9 @@ export const sample = {
   fileLog(swarm: string, repo: string, path: string): FileCommit[] | undefined {
     if (swarm !== sandworld.id || repo !== "sandworld" || path !== "src/react.ts") return undefined;
     return [{ sha: "b8afd74c21aa", subject: "Lava turns water into steam and itself into stone", time: iso(12), task: "t-4a1b2c3d4e", author: "cx-sunny-lynx" }];
+  },
+  map(swarm: string, repo: string): RepoMap | undefined {
+    return swarm === sandworld.id && repo === "sandworld" ? sandMap : undefined;
   },
   paths(swarm: string, repo: string): string[] | undefined {
     return swarm === sandworld.id && repo === "sandworld" ? ["README.md", "package.json", "src/react.ts", "test/golden/lava-meets-water.json"] : undefined;

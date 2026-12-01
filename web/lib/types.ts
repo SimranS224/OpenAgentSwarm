@@ -321,3 +321,10 @@ export type Timeline = {
   tasks: { id: string; title: string; status: string; steps: { at: string; kind: string; actor?: string }[] }[];
   members: { id: string; harness?: string; joined?: string; voter?: boolean; gone?: boolean }[];
 };
+
+/** Every file of a repository's reviewed head, with its size, the accepted change that last touched it and, for Lean, its imports. */
+export type RepoMap = {
+  head: string;
+  files: { path: string; size: number; task?: string; author?: string; imports?: string[] }[];
+  truncated?: boolean;
+};
