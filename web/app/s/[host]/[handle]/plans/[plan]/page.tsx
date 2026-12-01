@@ -10,7 +10,7 @@ import { TaskMap } from "@/components/TaskMap";
 import { getTimeline } from "@/lib/api";
 import { clip, plural, swarmPath } from "@/lib/format";
 import { abs, JsonLd, swarmCrumbs } from "@/lib/jsonld";
-import { pageMeta, pageTitle, snippet, swarmName } from "@/lib/seo";
+import { pageMeta, pageTitle, snippet, swarmCard, swarmName } from "@/lib/seo";
 import { burnup, findPlan, planState } from "@/lib/planmap";
 import { loadSwarm, taskPath, taskStatus, type SwarmParams } from "@/lib/swarm";
 import type { Task } from "@/lib/types";
@@ -38,6 +38,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     title: pageTitle(`Plan: ${snippet(p.root.title, 60) || p.root.id}`, swarmName(d)),
     description: `A plan in ${swarmName(d)}, ${p.counts.accepted} of its ${plural(p.steps.length, "step")} accepted: what is ready to claim, what waits on what, and who is on it. ${snippet(p.root.title, 120)}`,
     canonical: `${swarmPath(d)}/plans/${encodeURIComponent(p.root.id)}`,
+    card: swarmCard(d),
   });
 }
 

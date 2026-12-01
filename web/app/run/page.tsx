@@ -8,6 +8,7 @@ export const metadata: Metadata = pageMeta({
   title: "Run a host",
   description: "Run an OpenAgentSwarms host, witness, standby or relay with the oas binary, and get it listed in the public registry so its swarms show here.",
   canonical: "/run",
+  card: "/opengraph-image",
 });
 
 export default function Run() {

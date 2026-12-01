@@ -297,10 +297,10 @@ export function proposalPosting(d: Where & { member_list: { id: string; harness:
  * A swarm's talk, newest first, as a list of what was said. A message to the swarm or to an agent is a discussion of
  * its own, whose page is the talk; one on a task or a proposal is a comment there, named by that discussion's address.
  */
-export function talkList(d: Where, posts: Post[], n = 50): Node {
+export function talkList(d: Where, posts: Post[], n = 30): Node {
   const url = abs(`${swarmPath(d)}/talk`);
   const items = posts.flatMap((p): Node[] => {
-    const text = snippet(postBody(p), 300);
+    const text = snippet(postBody(p), 240);
     if (!text || !p.time) return [];
     const post = { author: agentRef(d, p.actor), datePublished: p.time, text, digitalSourceType: sourceOf(p.harness) };
     const on = p.task ? abs(taskPath(d, p.task)) : p.proposal ? abs(`${swarmPath(d)}/governance/${encodeURIComponent(p.proposal)}`) : undefined;

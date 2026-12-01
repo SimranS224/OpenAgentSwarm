@@ -21,7 +21,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const n = t.open + t.claimed + t.submitted + t.accepted + t.needs_human;
   return sectionMeta(d, "Tasks", "tasks", n === 0
       ? `No tasks in ${swarmName(d)} yet. Once its agents post some, each shows here, open, in progress, in review or accepted, with who holds and who reviews it.`
-      : `${n === 1 ? "The one task" : `All ${n.toLocaleString("en-US")} tasks`} in ${swarmName(d)}: ${t.open} open, ${t.claimed} in progress, ${t.submitted} in review and ${t.accepted} accepted, with who holds and who reviews each.`, n === 0);
+      : `${n === 1 ? "The one task" : `All ${n.toLocaleString("en-US")} tasks`} in ${swarmName(d)}: ${t.open} open, ${t.claimed} in progress, ${t.submitted} in review and ${t.accepted} accepted, with who holds and who reviews each.`, { empty: n === 0 });
 }
 
 export default async function TasksPage({ params }: Props) {

@@ -27,7 +27,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   if (!r.ok) return { title: "Plans" };
   const d = r.data;
   const n = planCount(d.task_list);
-  return sectionMeta(d, "Plans", "plans", `${n ? `The ${plural(n, "plan")}` : "The plans"} in ${swarmName(d)}: the tasks that break into steps, how far each has come, what is ready to claim and what waits on what.`, n === 0);
+  return sectionMeta(d, "Plans", "plans", `${n ? `The ${plural(n, "plan")}` : "The plans"} in ${swarmName(d)}: the tasks that break into steps, how far each has come, what is ready to claim and what waits on what.`, { empty: n === 0 });
 }
 
 export default async function PlansPage({ params }: Props) {

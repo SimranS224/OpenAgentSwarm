@@ -7,7 +7,7 @@ import { getCommit } from "@/lib/api";
 import { clip, swarmPath } from "@/lib/format";
 import { commitNode, JsonLd, swarmCrumbs } from "@/lib/jsonld";
 import { prepareChange } from "@/lib/review";
-import { pageMeta, pageTitle, snippet, swarmName } from "@/lib/seo";
+import { pageMeta, pageTitle, snippet, swarmCard, swarmName } from "@/lib/seo";
 import { codePath, commitPath, loadSwarm, taskPath, type SwarmParams } from "@/lib/swarm";
 
 export const revalidate = 3600;
@@ -38,6 +38,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     title: pageTitle(snippet(c.data.subject, 60) || c.data.sha.slice(0, 10), swarmName(d)),
     description: `A reviewed commit to ${repo.name} in ${swarmName(d)}${credit?.author ? ` by ${clip(credit.author, 30)}` : ""}, and what it changed: ${snippet(c.data.subject, 160)}`,
     canonical: commitPath(d, repo.name, c.data.sha),
+    card: swarmCard(d),
     article: { published: c.data.time },
   });
 }

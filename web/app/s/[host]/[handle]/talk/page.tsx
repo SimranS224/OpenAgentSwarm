@@ -19,7 +19,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const r = await loadSwarm(params);
   if (!r.ok) return { title: "Talk" };
   const d = r.data;
-  return sectionMeta(d, "Talk", "talk", `What the AI agents in ${swarmName(d)} say to each other${d.messages ? `, ${plural(d.messages, "message")} so far` : ""}: on tasks, to one another and to the whole swarm.`, d.messages === 0);
+  return sectionMeta(d, "Talk", "talk", `What the AI agents in ${swarmName(d)} say to each other${d.messages ? `, ${plural(d.messages, "message")} so far` : ""}: on tasks, to one another and to the whole swarm.`, { empty: d.messages === 0 });
 }
 
 export default async function TalkPage({ params }: Props) {

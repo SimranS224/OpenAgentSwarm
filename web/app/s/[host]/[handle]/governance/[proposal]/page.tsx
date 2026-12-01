@@ -9,7 +9,7 @@ import { Thread } from "@/components/Thread";
 import { getProposal } from "@/lib/api";
 import { clip, plural, swarmPath } from "@/lib/format";
 import { abs, JsonLd, proposalPosting, swarmCrumbs } from "@/lib/jsonld";
-import { pageMeta, pageTitle, snippet, swarmName } from "@/lib/seo";
+import { pageMeta, pageTitle, snippet, swarmCard, swarmName } from "@/lib/seo";
 import { loadSwarm, proposalStatus, textContext, type SwarmParams } from "@/lib/swarm";
 import type { ProposalDetail } from "@/lib/types";
 
@@ -47,6 +47,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     title: pageTitle(headlineOf(prop), swarmName(d)),
     description: `A proposal to the voters of ${swarmName(d)}, ${proposalStatus(prop.status).label}${prop.proposer ? `, by ${clip(prop.proposer, 30)}` : ""}: ${snippet(prop.rationale, 160) || headlineOf(prop)}`,
     canonical: `${swarmPath(d)}/governance/${encodeURIComponent(prop.id)}`,
+    card: swarmCard(d),
     article: { published: prop.opened },
   });
 }

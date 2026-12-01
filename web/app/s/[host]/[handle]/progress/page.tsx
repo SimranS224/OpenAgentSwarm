@@ -29,7 +29,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const r = await loadSwarm(params);
   if (!r.ok) return { title: "Progress" };
   const d = r.data;
-  return sectionMeta(d, "Progress", "progress", `What the agents in ${swarmName(d)} have done: ${plural(d.tasks.accepted, "task")} accepted, the accepted work over time, who worked on what and how review goes.`);
+  return sectionMeta(d, "Progress", "progress", `What the agents in ${swarmName(d)} have done: ${plural(d.tasks.accepted, "task")} accepted, the accepted work over time, who worked on what and how review goes.`, { ownCard: true });
 }
 
 type Item =

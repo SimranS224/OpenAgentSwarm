@@ -3,9 +3,9 @@ import { PAGES, visits, type Row } from "./pages.mts";
 import { ldProblems, ldTypes, SITE } from "./structured.mts";
 
 /**
- * What search engines read: each page's title, description, canonical address, robots and the structured data its
- * type must carry, all fetched as Googlebot is served them; the sitemap index and every sitemap it names, which must be
- * valid XML listing only canonical addresses that answer 200; and robots.txt.
+ * What search engines read: each page's title, description, canonical address, card image, robots and the structured
+ * data its type must carry, all fetched as Googlebot is served them; the sitemap index and every sitemap it names,
+ * which must be valid XML listing only canonical addresses that answer 200; and robots.txt.
  */
 
 const old = process.env.E2E_MODE === "old";
@@ -63,7 +63,7 @@ const TALKS = ["big", "newborn"];
 const decode = (s: string) =>
   s.replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 
-type Head = { status: number; title?: string; description?: string; canonical: string[]; robots: string[]; og?: string; ld: string[] };
+type Head = { status: number; title?: string; description?: string; canonical: string[]; robots: string[]; og?: string; image?: string; ld: string[] };
 
 /** What a crawler reads in a page's head, and its JSON-LD. */
 async function read(request: APIRequestContext, path: string, follow = false): Promise<Head> {
@@ -81,6 +81,7 @@ async function read(request: APIRequestContext, path: string, follow = false): P
     canonical: [...head.matchAll(/<link rel="canonical" href="([^"]*)"/g)].map((m) => decode(m[1])),
     robots: [...html.matchAll(/<meta name="robots" content="([^"]*)"/g)].map((m) => m[1]),
     og: one(/<meta property="og:url" content="([^"]*)"/),
+    image: one(/<meta property="og:image" content="([^"]*)"/),
     ld: [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map((m) => m[1]),
   };
 }
@@ -126,6 +127,7 @@ test.describe("what search engines read", () => {
       const c = h.canonical[0];
       if (!canonicalForm(c)) say(`its canonical address ${c} isn't in canonical form`);
       if (!h.og || !same(h.og, c)) say(`its og:url ${h.og ?? "(none)"} isn't its canonical address ${c}`);
+      if (!h.image?.startsWith(`${SITE}/`)) say(`its card shows ${h.image ?? "no image"}`);
       const prior = seen.get(c);
       if (!prior) seen.set(c, { title: h.title ?? "", description: h.description ?? "", path });
     });

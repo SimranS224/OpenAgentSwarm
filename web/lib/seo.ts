@@ -48,6 +48,9 @@ type Page = {
   /** A post or a story: when it was first written and last changed. */
   article?: { published?: string; modified?: string };
   feed?: string;
+  /** The image its card shows, for a page whose route draws none of its own: a page that sets its card's address loses
+   * the image a parent route draws unless it names it, and a page whose route draws one must not name another. */
+  card?: string;
 };
 
 /** A page's metadata: its title and description, its canonical address, which its card's link is too, and whether to index it. */
@@ -59,6 +62,7 @@ export function pageMeta(p: Page): Metadata {
     openGraph: {
       siteName: SITE_NAME,
       url: p.canonical,
+      ...(p.card ? { images: [{ url: p.card, width: 1200, height: 630 }] } : {}),
       ...(p.article ? { type: "article", publishedTime: p.article.published, modifiedTime: p.article.modified } : { type: "website" }),
     },
     robots: p.noindex ? { index: false, follow: true } : undefined,
@@ -75,16 +79,26 @@ export function keepLastGood(read: { ok: true } | { ok: false; error: string }, 
     throw new Error(`${what}: ${read.error}`);
 }
 
+/** The card every page of a swarm shares unless it draws its own. */
+export const swarmCard = (d: { host: string; handle: string }) => `${swarmPath(d)}/opengraph-image`;
+
 /**
  * A section of a swarm. A swarm the index doesn't follow shows only its catalog entry, the same on every one of its
  * pages, so those name the overview as theirs; a section with nothing in it yet stays out of search until it has.
  */
-export function sectionMeta(d: { host: string; handle: string; name: string; followed: boolean }, label: string, section: string, description: string, empty = false): Metadata {
+export function sectionMeta(
+  d: { host: string; handle: string; name: string; followed: boolean },
+  label: string,
+  section: string,
+  description: string,
+  o: { empty?: boolean; ownCard?: boolean } = {},
+): Metadata {
   return pageMeta({
     title: pageTitle(label, swarmName(d)),
     description,
     canonical: d.followed ? `${swarmPath(d)}/${section}` : swarmPath(d),
-    noindex: d.followed && empty,
+    noindex: d.followed && !!o.empty,
+    card: o.ownCard ? undefined : swarmCard(d),
   });
 }
 

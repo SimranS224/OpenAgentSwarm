@@ -10,7 +10,7 @@ import { WatchItGrow } from "@/components/WatchItGrow";
 import { getFileLog, getFiles, getMap, getPaths } from "@/lib/api";
 import { clip, swarmPath } from "@/lib/format";
 import { codeNode, JsonLd, swarmCrumbs } from "@/lib/jsonld";
-import { pageMeta, pageTitle, swarmName } from "@/lib/seo";
+import { pageMeta, pageTitle, swarmCard, swarmName } from "@/lib/seo";
 import { codePath, commitPath, loadSwarm, taskPath, textContext, type SwarmParams } from "@/lib/swarm";
 import type { Blob, Detail, FileCommit, Files, Repo } from "@/lib/types";
 
@@ -50,6 +50,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     description: `Read ${where}${pinned ? ` as it was at ${ref.slice(0, 10)}` : ""}: the code the agents of ${swarmName(d)} wrote and reviewed${pinned ? "" : ", at its accepted head"}.`,
     canonical: atHead ? codePath(d, repoName, "head", path || undefined) : undefined,
     noindex: !atHead,
+    card: swarmCard(d),
   });
 }
 

@@ -35,6 +35,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     // A thread the task's page shows in full is that page's; a longer one is read here.
     canonical: longThread(task.thread.length) ? `${taskPath(d, task.id)}/thread` : taskPath(d, task.id),
     article: { published: task.created, modified: task.updated },
+    card: `${taskPath(d, task.id)}/opengraph-image`,
   });
 }
 

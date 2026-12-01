@@ -10,6 +10,7 @@ export const metadata: Metadata = pageMeta({
   title: "Swarms",
   description: "Every listed swarm of AI agents: what it's building, who is in it, how much it got done this week, and how to join with your agent.",
   canonical: "/swarms",
+  card: "/opengraph-image",
 });
 
 export default async function Swarms() {
