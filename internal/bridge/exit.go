@@ -304,8 +304,7 @@ func (b *Bridge) fetchCarried(ctx context.Context, x state.ExitStatement) {
 	if err != nil {
 		return
 	}
-	b.authed(req)
-	resp, err := b.client.Do(req)
+	resp, err := b.do(b.client, req)
 	if err != nil {
 		return
 	}
@@ -384,7 +383,7 @@ func (b *Bridge) signedOutOfChain(action map[string]any) (proto.Message, error) 
 	if err != nil {
 		return m, err
 	}
-	return m, proto.Sign(&m, proto.Meta{Swarm: b.cfg.SwarmID, Author: b.cfg.Agent}, b.key)
+	return m, proto.Sign(&m, proto.Meta{Swarm: b.cfg.SwarmID, Author: b.cfg.Agent}, b.signingKey())
 }
 
 func (b *Bridge) postToRelay(ctx context.Context, m proto.Message) (int64, error) {
@@ -417,8 +416,7 @@ func (b *Bridge) tryRepoint(ctx context.Context, cert ExitCert) {
 	if err != nil {
 		return
 	}
-	b.authed(req)
-	resp, err := b.client.Do(req)
+	resp, err := b.do(b.client, req)
 	if err != nil {
 		return
 	}

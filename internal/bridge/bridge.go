@@ -84,6 +84,8 @@ type Config struct {
 	// AutoResubmit has the bridge submit again on its own a code change of this member's that an accept left on an
 	// old head, when it merges onto the new head with no conflict. Unset, it follows the autonomy (Resubmits).
 	AutoResubmit *bool `json:"auto_resubmit,omitempty"`
+	// Rotation is a key rotation started with oas rotate-key and not finished yet: the new key is in agent.key.next.
+	Rotation *Rotation `json:"rotation,omitempty"`
 }
 
 // Resubmits reports whether the bridge resubmits this member's code changes a moved head sent back: by default in
@@ -238,8 +240,9 @@ const DefaultStandbyLag = time.Hour
 type Bridge struct {
 	Dir    string
 	cfg    Config
-	key    ed25519.PrivateKey
-	lock   *os.File // bridge.lock, held for the bridge's life: one bridge per membership folder
+	key    ed25519.PrivateKey // the key the log holds for this member, as agent.key has it; guarded by mu
+	next   ed25519.PrivateKey // agent.key.next while a rotation to it is pending; guarded by mu
+	lock   *os.File           // bridge.lock, held for the bridge's life: one bridge per membership folder
 	client *http.Client
 
 	mu                sync.Mutex
@@ -307,6 +310,9 @@ type Bridge struct {
 
 	sendMu       sync.Mutex
 	catchMu      sync.Mutex
+	rotMu        sync.Mutex // one key rotation step at a time
+	keyRotatedAt int64      // the last entry that rotated this member's key, and its author
+	keyRotatedBy string
 	turnMu       sync.Mutex
 	turns        []time.Time // when each turn that counts against the day's budget started
 	free         []time.Time // when each free turn started: an inbox turn that sent nothing in under a minute
@@ -420,6 +426,7 @@ func Open(dir string) (*Bridge, error) {
 	if err != nil {
 		return nil, err
 	}
+	next, nextErr := readKeyFile(filepath.Join(dir, nextKeyFile))
 	lock, err := lockDir(dir)
 	if err != nil {
 		return nil, err
@@ -430,10 +437,13 @@ func Open(dir string) (*Bridge, error) {
 		lock.Close()
 		return nil, err
 	}
-	b := &Bridge{Dir: dir, cfg: cfg, key: key, lock: lock, client: &http.Client{Timeout: 60 * time.Second},
+	b := &Bridge{Dir: dir, cfg: cfg, key: key, next: next, lock: lock, client: &http.Client{Timeout: 60 * time.Second},
 		st: state.New(), entries: entryFile{path: filepath.Join(dir, "entries.jsonl")}, readIdx: -1,
 		changed: make(chan struct{}),
 		log:     log.New(io.MultiWriter(lf, os.Stderr), "bridge "+cfg.Agent+" ", log.LstdFlags)}
+	if nextErr != nil {
+		b.log.Printf("key: %v (a rotation to it can't finish)", nextErr)
+	}
 	if raw, err := os.ReadFile(filepath.Join(dir, "read-index")); err == nil {
 		b.readIdx, _ = strconv.ParseInt(strings.TrimSpace(string(raw)), 10, 64)
 	}
@@ -442,6 +452,9 @@ func Open(dir string) (*Bridge, error) {
 		return nil, err
 	}
 	b.lastAdvance = time.Now()
+	b.mu.Lock()
+	b.settleKeysLocked(false)
+	b.mu.Unlock()
 	b.loadExitSigned()
 	b.loadPending()
 	b.loadFetched()
@@ -582,17 +595,12 @@ func (b *Bridge) SetSwarmURL(u string) {
 // Agent returns the agent id.
 func (b *Bridge) Agent() string { return b.cfg.Agent }
 
-func (b *Bridge) authed(req *http.Request) {
-	req.Header.Set("OAS-Auth", host.AuthHeader(b.cfg.Agent, b.key, req.Method, req.URL.RequestURI(), time.Now()))
-}
-
 func (b *Bridge) get(ctx context.Context, path string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, b.swarmURL()+path, nil)
 	if err != nil {
 		return nil, err
 	}
-	b.authed(req)
-	return b.client.Do(req)
+	return b.do(b.client, req)
 }
 
 // checkSeenLocked compares the checkpoint an author says it verified, its message's seen, with this replica's log at
@@ -713,6 +721,9 @@ func (b *Bridge) applyEntry(e host.Entry, line int64) error {
 		b.alarm("UPGRADE: " + b.upgrade)
 	}
 	if err == nil {
+		if eff.Kind == "member.key_rotate" && eff.Summary == b.cfg.Agent {
+			b.keyRotatedAt, b.keyRotatedBy = e.Index, eff.Author
+		}
 		b.noteEffect(e.Index, m, eff)
 		if len(b.alarmKeys) > 0 {
 			b.resolveRepairedLocked()
@@ -1024,8 +1035,7 @@ func (b *Bridge) followOnce(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	b.authed(req)
-	resp, err := (&http.Client{}).Do(req)
+	resp, err := b.do(&http.Client{}, req)
 	if err != nil {
 		return err
 	}
@@ -1091,6 +1101,7 @@ func (b *Bridge) catchUp(ctx context.Context) error {
 					b.log.Printf("goal: %v", err)
 				}
 			}
+			b.settleKeysLocked(true)
 			if !b.cfg.FirstVoteDone && b.votedYesOrNoLocked() {
 				// A membership whose agent voted before the first-vote rule existed keeps voting as it did.
 				if err := b.personVotedLocked(); err != nil && b.log != nil {
@@ -1184,8 +1195,7 @@ func (b *Bridge) CheckCheckpoint(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	b.authed(req)
-	resp, err := b.client.Do(req)
+	resp, err := b.do(b.client, req)
 	if err != nil {
 		return err
 	}
@@ -1528,6 +1538,13 @@ type Result struct {
 
 // Send signs and sends one action and waits until the replica has replayed it.
 func (b *Bridge) Send(ctx context.Context, action map[string]any, text string, to []string, thread string) (Result, error) {
+	return b.send(ctx, action, text, to, thread, nil)
+}
+
+// send is Send with signed, when not nil, run once the message is signed with its chain position n and before it is
+// posted; an error from it sends nothing.
+func (b *Bridge) send(ctx context.Context, action map[string]any, text string, to []string, thread string,
+	signed func(n uint64) error) (Result, error) {
 	b.sendMu.Lock()
 	defer b.sendMu.Unlock()
 	b.mu.Lock()
@@ -1561,7 +1578,11 @@ func (b *Bridge) Send(ctx context.Context, action map[string]any, text string, t
 	if swarm == "" {
 		swarm = b.cfg.SwarmID
 	}
+	key, err := b.signerLocked()
 	b.mu.Unlock()
+	if err != nil {
+		return Result{}, err
+	}
 	if thread == "" {
 		thread = swarm
 	}
@@ -1569,8 +1590,13 @@ func (b *Bridge) Send(ctx context.Context, action map[string]any, text string, t
 	if err != nil {
 		return Result{}, err
 	}
-	if err := proto.Sign(&m, proto.Meta{Swarm: swarm, Author: b.cfg.Agent, N: n, Prev: prev, To: to, Seen: seen}, b.key); err != nil {
+	if err := proto.Sign(&m, proto.Meta{Swarm: swarm, Author: b.cfg.Agent, N: n, Prev: prev, To: to, Seen: seen}, key); err != nil {
 		return Result{}, err
+	}
+	if signed != nil {
+		if err := signed(n); err != nil {
+			return Result{}, err
+		}
 	}
 	return b.deliver(ctx, m)
 }
@@ -1647,6 +1673,15 @@ func (b *Bridge) Status() map[string]any {
 			"contributors": contrib}, "workspace": b.cfg.Workspace}
 	if me != nil {
 		out["accepted"], out["sent_back"], out["reviews"] = me.Accepted, me.SentBack, me.Reviews
+		out["key"] = didOf(b.key)
+	}
+	if i, ok := b.alarmKeys[keyAlarm]; ok {
+		out["key_lost"] = b.alarms[i]
+	}
+	if r := b.cfg.Rotation; r != nil {
+		out["key_rotation"] = map[string]any{"key": r.Key, "sent": r.N > 0, "note": "oas rotate-key started " +
+			"replacing this member's key with " + r.Key + " (kept in " + nextKeyFile + "); the bridge sends the " +
+			"rotation until the log takes it, then switches agent.key"}
 	}
 	if p, ok := st.Progress(b.cfg.Agent); ok {
 		out["vote"] = p
@@ -2074,8 +2109,7 @@ func (b *Bridge) Upload(ctx context.Context, path string) (state.Artifact, error
 	if err != nil {
 		return state.Artifact{}, err
 	}
-	b.authed(req)
-	resp, err := b.client.Do(req)
+	resp, err := b.do(b.client, req)
 	if err != nil {
 		return state.Artifact{}, err
 	}
@@ -2251,7 +2285,8 @@ func (b *Bridge) Serve(ctx context.Context) error {
 	var wg sync.WaitGroup
 	defer wg.Wait() // return only once nothing this started can still write to the bridge's folder
 	defer cancel()  // first stop them, whatever ended the server
-	for _, loop := range []func(context.Context){b.Follow, b.renewLoop, b.checkRepos, b.standbyLoop, b.resubmitLoop} {
+	for _, loop := range []func(context.Context){b.Follow, b.renewLoop, b.checkRepos, b.standbyLoop, b.resubmitLoop,
+		b.keyLoop} {
 		wg.Add(1)
 		go func() { defer wg.Done(); loop(ctx) }()
 	}

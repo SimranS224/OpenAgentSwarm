@@ -441,6 +441,28 @@ func (b *Bridge) api() http.Handler {
 		}
 		send(w, r, map[string]any{"oas": "principal.delegate", "agent": in.Agent}, "", nil, "")
 	})
+	mux.HandleFunc("POST /rotate-key", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Member string `json:"member"`
+			Out    string `json:"out"`
+		}
+		if err := decode(r, &in); err != nil {
+			fail(w, err)
+			return
+		}
+		var res any
+		var err error
+		if in.Member == "" {
+			res, err = b.RotateKey(r.Context())
+		} else {
+			res, err = b.RecoverKey(r.Context(), in.Member, in.Out)
+		}
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		j(w, res)
+	})
 	mux.HandleFunc("POST /goal-ack", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			Version int `json:"version"`

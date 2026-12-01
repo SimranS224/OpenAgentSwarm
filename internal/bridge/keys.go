@@ -1,0 +1,573 @@
+package bridge
+
+import (
+	"context"
+	"crypto/ed25519"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/earakely-scale/OpenAgentSwarm/internal/durable"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/host"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
+)
+
+// Rotation is a key rotation the person started with oas rotate-key that the bridge hasn't finished. The new key is
+// written to agent.key.next before it is recorded here, and N is recorded before each rotation to it is posted, so a
+// restart knows whether one can still be logged.
+type Rotation struct {
+	Key string `json:"key"`         // the new key's did:key
+	N   uint64 `json:"n,omitempty"` // the highest author-chain position a rotation to Key was signed at
+}
+
+const (
+	nextKeyFile = "agent.key.next"
+	keyAlarm    = "key"
+)
+
+// rotateHook runs between the steps of a rotation; a test returns an error from it to stop the bridge there, as a
+// crash would, and from then on, to keep it stopped.
+var rotateHook = func(step string) error { return nil }
+
+func (b *Bridge) logf(format string, args ...any) {
+	if b.log != nil {
+		b.log.Printf(format, args...)
+	}
+}
+
+func didOf(k ed25519.PrivateKey) string {
+	if k == nil {
+		return ""
+	}
+	return proto.DIDKey(k.Public().(ed25519.PublicKey))
+}
+
+// readKeyFile reads an Ed25519 seed in hex; a missing file is (nil, nil).
+func readKeyFile(path string) (ed25519.PrivateKey, error) {
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	seed, err := hex.DecodeString(strings.TrimSpace(string(raw)))
+	if err != nil || len(seed) != ed25519.SeedSize {
+		return nil, fmt.Errorf("%s is corrupt", filepath.Base(path))
+	}
+	return ed25519.NewKeyFromSeed(seed), nil
+}
+
+func writeKeyFile(path string, k ed25519.PrivateKey) error {
+	return durable.WriteFile(path, []byte(hex.EncodeToString(k.Seed())), 0o600)
+}
+
+// signerLocked is the key the swarm holds for this member now: agent.key, or agent.key.next once the log shows the
+// rotation to it. A member whose key the log gave to neither (rotated from another of the principal's agents, or by a
+// thief of the old key) signs nothing, since the rules would refuse it. Call with b.mu held.
+func (b *Bridge) signerLocked() (ed25519.PrivateKey, error) {
+	b.settleKeysLocked(false)
+	mem := b.st.Members[b.cfg.Agent]
+	if mem == nil || mem.Key == didOf(b.key) {
+		return b.key, nil
+	}
+	if b.next != nil && mem.Key == didOf(b.next) {
+		return b.next, nil
+	}
+	return nil, b.keyLostLocked()
+}
+
+func (b *Bridge) keyLostLocked() error {
+	mem := b.st.Members[b.cfg.Agent]
+	by := ""
+	if b.keyRotatedBy != "" && b.keyRotatedBy != b.cfg.Agent {
+		by = fmt.Sprintf(" (%s rotated it at entry %d)", b.keyRotatedBy, b.keyRotatedAt)
+	} else if b.keyRotatedAt > 0 {
+		by = fmt.Sprintf(" (rotated at entry %d)", b.keyRotatedAt)
+	}
+	return fmt.Errorf("KEY: the swarm holds key %s for %s%s, and this membership holds %s: nothing it signs is "+
+		"accepted. If the principal's voting agent recovered this agent's key, put the key it gave you in %s, where "+
+		"the bridge takes it up; otherwise someone else holds this agent's key: have the principal's voting agent "+
+		"recover it with oas rotate-key --member %s", mem.Key, b.cfg.Agent, by, didOf(b.key),
+		filepath.Join(b.Dir, nextKeyFile), b.cfg.Agent)
+}
+
+// settleKeysLocked switches the membership to agent.key.next once the log gives this member that key: agent.key is
+// replaced first, then agent.key.next removed, then the rotation's record cleared, each durably, so a crash between
+// them leaves a folder the next settle finishes. With caughtUp (the replica holds what the host served), a key the
+// membership doesn't hold raises the KEY alarm; it is resolved when the keys agree again. Call with b.mu held.
+func (b *Bridge) settleKeysLocked(caughtUp bool) {
+	if rotateHook("settle") != nil {
+		return
+	}
+	mem := b.st.Members[b.cfg.Agent]
+	if mem == nil || b.upgrade != "" || mem.Left || mem.Removed {
+		return
+	}
+	if mem.Key == didOf(b.key) {
+		if b.next != nil && didOf(b.next) == mem.Key {
+			b.removeNextLocked() // agent.key was replaced before a crash
+		}
+		if b.cfg.Rotation != nil && b.cfg.Rotation.Key == mem.Key {
+			b.clearRotationLocked()
+		}
+		b.resolve(keyAlarm)
+		return
+	}
+	if b.next == nil || didOf(b.next) != mem.Key {
+		// A key the principal's voting agent recovered for this agent arrives as agent.key.next.
+		if k, err := readKeyFile(filepath.Join(b.Dir, nextKeyFile)); err == nil && k != nil && didOf(k) == mem.Key {
+			b.next = k
+		}
+	}
+	if b.next == nil || didOf(b.next) != mem.Key {
+		if msg := b.keyLostLocked().Error(); caughtUp && !b.alarmOpenLocked(keyAlarm, msg) {
+			b.alarmFor(keyAlarm, msg)
+		}
+		return
+	}
+	if err := rotateHook("applied"); err != nil {
+		return
+	}
+	if err := writeKeyFile(filepath.Join(b.Dir, "agent.key"), b.next); err != nil {
+		b.logf("key: the log gave this member its new key, but agent.key can't take it yet (signing with "+
+			"%s meanwhile): %v", nextKeyFile, err)
+		return
+	}
+	old := didOf(b.key)
+	b.key = b.next
+	if err := rotateHook("switched"); err != nil {
+		return
+	}
+	b.removeNextLocked()
+	if err := rotateHook("removed"); err != nil {
+		return
+	}
+	b.clearRotationLocked()
+	b.resolve(keyAlarm)
+	b.logf("key: the log gave %s key %s (it was %s); agent.key holds it now", b.cfg.Agent, didOf(b.key), old)
+}
+
+// alarmOpenLocked reports whether the alarm keyed key is open and says msg. Call with b.mu held.
+func (b *Bridge) alarmOpenLocked(key, msg string) bool {
+	i, ok := b.alarmKeys[key]
+	return ok && b.alarms[i] == msg
+}
+
+// removeNextLocked removes agent.key.next once agent.key holds its key. Call with b.mu held.
+func (b *Bridge) removeNextLocked() {
+	if err := os.Remove(filepath.Join(b.Dir, nextKeyFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		b.logf("key: %s: %v", nextKeyFile, err)
+		return
+	}
+	durable.SyncDir(b.Dir)
+	b.next = nil
+}
+
+func (b *Bridge) clearRotationLocked() {
+	if b.cfg.Rotation == nil {
+		return
+	}
+	cfg := b.cfg
+	cfg.Rotation = nil
+	if err := WriteConfig(b.Dir, cfg); err != nil {
+		b.logf("key: clearing the finished rotation from config.json: %v", err)
+		return
+	}
+	b.cfg.Rotation = nil
+}
+
+// RotateResult is what oas rotate-key reports.
+type RotateResult struct {
+	Key  string `json:"key"`            // the member's key in the log now
+	Done bool   `json:"done"`           // the log took the new key, and agent.key holds it
+	Note string `json:"note,omitempty"` // what is left, when not done
+}
+
+// rotateWait is how long RotateKey waits for the log to take the new key before it leaves the rest to keyLoop.
+var rotateWait = 2 * time.Minute
+
+// RotateKey replaces this member's key (rules 4): it writes a new key to agent.key.next and records it in config.json,
+// sends member.key_rotate signed by the old key, and switches agent.key to the new key once the log shows it. A
+// rotation already pending is resumed rather than started again.
+func (b *Bridge) RotateKey(ctx context.Context) (RotateResult, error) {
+	b.rotMu.Lock()
+	defer b.rotMu.Unlock()
+	if err := b.catchUp(ctx); err != nil {
+		return RotateResult{}, fmt.Errorf("can't catch up with the swarm, so nothing was started: %w", err)
+	}
+	b.mu.Lock()
+	err := b.rotateRefusalLocked()
+	if err == nil {
+		_, err = b.signerLocked()
+	}
+	fresh := b.cfg.Rotation == nil
+	b.mu.Unlock()
+	if err != nil {
+		return RotateResult{}, err
+	}
+	if fresh {
+		k := proto.NewKey()
+		if err := rotateHook("generated"); err != nil {
+			return RotateResult{}, err
+		}
+		if err := writeKeyFile(filepath.Join(b.Dir, nextKeyFile), k); err != nil {
+			return RotateResult{}, fmt.Errorf("can't store the new key, so nothing was sent: %w", err)
+		}
+		if err := rotateHook("stored"); err != nil {
+			return RotateResult{}, err
+		}
+		b.mu.Lock()
+		cfg := b.cfg
+		cfg.Rotation = &Rotation{Key: didOf(k)}
+		err := WriteConfig(b.Dir, cfg)
+		if err == nil {
+			b.cfg.Rotation, b.next = cfg.Rotation, k
+		}
+		b.mu.Unlock()
+		if err != nil {
+			return RotateResult{}, fmt.Errorf("can't record the new key, so nothing was sent: %w", err)
+		}
+		if err := rotateHook("recorded"); err != nil {
+			return RotateResult{}, err
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, rotateWait)
+	defer cancel()
+	for {
+		done, err := b.finishRotation(ctx)
+		b.mu.Lock()
+		res, rot := RotateResult{Key: didOf(b.key), Done: done}, b.cfg.Rotation
+		b.mu.Unlock()
+		if done {
+			return res, nil
+		}
+		if errors.Is(err, errRotationEnded) {
+			return res, unwrapEnded(err)
+		}
+		if rot == nil {
+			return res, err
+		}
+		res.Note = fmt.Sprintf("the new key %s is kept in %s and recorded in config.json; the bridge keeps sending "+
+			"the rotation and switches agent.key once the log takes it (oas status shows it)", rot.Key, nextKeyFile)
+		if err != nil {
+			res.Note += ". Last: " + err.Error()
+		}
+		var unreachable *url.Error
+		again := err == nil || errors.Is(err, errUnreachable) || errors.As(err, &unreachable)
+		switch {
+		case errors.Is(err, errRotationWaits):
+			return res, nil
+		case !again:
+			return res, fmt.Errorf("%v (the rotation stays pending, and the bridge tries it again: oas status shows it)",
+				err)
+		}
+		select {
+		case <-ctx.Done():
+			return res, nil
+		case <-time.After(2 * time.Second):
+		}
+	}
+}
+
+// errRotationEnded marks a rotation the bridge gave up: the rules refuse it and no rotation to its key can still be
+// logged, so agent.key.next was removed. errRotationWaits marks one the host hasn't logged yet, held by the relay.
+var (
+	errRotationEnded = errors.New("rotation ended")
+	errRotationWaits = errors.New("rotation waits")
+	errUnreachable   = errors.New("can't reach the host")
+)
+
+func unwrapEnded(err error) error {
+	if err == nil {
+		return nil
+	}
+	return errors.New(strings.TrimSuffix(err.Error(), ": "+errRotationEnded.Error()))
+}
+
+// rotateRefusalLocked says why this member can't rotate its key now. Before rules 4 member.key_rotate is a kind the
+// rules don't read: it would be logged and change nothing. Call with b.mu held.
+func (b *Bridge) rotateRefusalLocked() error {
+	if b.upgrade != "" {
+		return errors.New(b.upgrade)
+	}
+	if r := b.st.RulesIn(); r < 4 {
+		return fmt.Errorf("rotating a key needs rules 4, and this swarm runs rules %d", r)
+	}
+	mem := b.st.Members[b.cfg.Agent]
+	if mem == nil || mem.Left || mem.Removed {
+		return fmt.Errorf("%s is not a current member of this swarm", b.cfg.Agent)
+	}
+	return nil
+}
+
+// finishRotation drives a recorded rotation one step: it catches up, switches once the log took the new key, and
+// otherwise sends the rotation (again). A rotation is sent again only signed afresh at the chain's next position, so
+// of every rotation to the key at most one is ever logged, and any one that is gives the same key. The key is dropped
+// only when the rules refuse the rotation and none signed earlier can still be logged: the chain has passed the
+// highest position one was signed at.
+func (b *Bridge) finishRotation(ctx context.Context) (bool, error) {
+	if err := rotateHook("resume"); err != nil {
+		return false, err
+	}
+	if err := b.catchUp(ctx); err != nil {
+		return false, fmt.Errorf("%w: %v", errUnreachable, err)
+	}
+	b.mu.Lock()
+	b.settleKeysLocked(true)
+	rot := b.cfg.Rotation
+	if rot == nil {
+		b.mu.Unlock()
+		return true, nil
+	}
+	mem := b.st.Members[b.cfg.Agent]
+	settled := mem != nil && rot.N <= mem.N // no rotation signed so far can still be logged
+	if b.next == nil || didOf(b.next) != rot.Key {
+		k, err := readKeyFile(filepath.Join(b.Dir, nextKeyFile))
+		if err == nil && k != nil && didOf(k) == rot.Key {
+			b.next = k
+		} else if settled {
+			b.clearRotationLocked()
+			b.mu.Unlock()
+			return false, fmt.Errorf("%s no longer holds the key config.json records (%v), and no rotation to it can "+
+				"be logged any more: the rotation was dropped and your key is unchanged; run oas rotate-key again: %w",
+				nextKeyFile, err, errRotationEnded)
+		} else {
+			b.mu.Unlock()
+			return false, fmt.Errorf("%s no longer holds the key %s that config.json records, and a rotation to it "+
+				"may still be logged: put the file back (from a backup), or this agent's key may be lost to it",
+				nextKeyFile, rot.Key)
+		}
+	}
+	if mem != nil && mem.Key == rot.Key {
+		b.mu.Unlock()
+		return false, errors.New("the log took the new key, but agent.key can't hold it yet (bridge.log says why); " +
+			"the bridge signs with agent.key.next meanwhile")
+	}
+	if mem != nil && mem.Key != didOf(b.key) {
+		err := b.keyLostLocked()
+		b.mu.Unlock()
+		return false, err
+	}
+	if err := b.rotateRefusalLocked(); err != nil {
+		if settled {
+			b.abandonRotationLocked()
+			b.mu.Unlock()
+			return false, fmt.Errorf("%v: the rotation was dropped and your key is unchanged: %w", err, errRotationEnded)
+		}
+		b.mu.Unlock()
+		return false, err
+	}
+	b.mu.Unlock()
+	_, err := b.send(ctx, map[string]any{"oas": "member.key_rotate", "key": rot.Key}, "", nil, "",
+		func(n uint64) error {
+			b.mu.Lock()
+			defer b.mu.Unlock()
+			if r := b.cfg.Rotation; r != nil && n > r.N {
+				cfg := b.cfg
+				next := *r
+				next.N = n
+				cfg.Rotation = &next
+				if err := WriteConfig(b.Dir, cfg); err != nil {
+					return fmt.Errorf("can't record the rotation before sending it: %w", err)
+				}
+				b.cfg.Rotation = &next
+			}
+			return rotateHook("signed")
+		})
+	if err != nil {
+		b.mu.Lock()
+		waits := b.pending != nil
+		b.mu.Unlock()
+		if waits {
+			return false, fmt.Errorf("%w: %v", errRotationWaits, err)
+		}
+		return false, err
+	}
+	b.mu.Lock()
+	b.settleKeysLocked(true)
+	done := b.cfg.Rotation == nil
+	b.mu.Unlock()
+	return done, nil
+}
+
+// abandonRotationLocked drops a rotation no message can complete any more. Call with b.mu held.
+func (b *Bridge) abandonRotationLocked() {
+	if err := os.Remove(filepath.Join(b.Dir, nextKeyFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		b.logf("key: %s: %v", nextKeyFile, err)
+		return
+	}
+	durable.SyncDir(b.Dir)
+	b.next = nil
+	b.clearRotationLocked()
+}
+
+// keyLoop finishes, after a restart, a rotation the bridge recorded. An agent.key.next no rotation records is left
+// alone: one written just before a crash, before it was recorded, so nothing was signed with it (the next oas
+// rotate-key replaces it), or a key the principal's voting agent recovered for this agent, which settleKeysLocked
+// takes up once the log names it.
+func (b *Bridge) keyLoop(ctx context.Context) {
+	backoff := 2 * time.Second
+	for ctx.Err() == nil {
+		b.mu.Lock()
+		pending := b.cfg.Rotation != nil
+		b.mu.Unlock()
+		if !pending {
+			return
+		}
+		b.rotMu.Lock()
+		done, err := b.finishRotation(ctx)
+		b.rotMu.Unlock()
+		if done || errors.Is(err, errRotationEnded) {
+			if err != nil {
+				b.logf("key: %v", unwrapEnded(err))
+			}
+			return
+		}
+		if err != nil && ctx.Err() == nil {
+			b.logf("key: rotation pending: %v (retrying in %s)", err, backoff)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(backoff):
+		}
+		backoff = min(2*backoff, 2*time.Minute)
+	}
+}
+
+// do sends a request with this member's OAS-Auth. Once the host logged a rotation this replica hasn't replayed yet,
+// the host knows the member only by the new key, so a refusal is tried again with it.
+func (b *Bridge) do(c *http.Client, req *http.Request) (*http.Response, error) {
+	b.mu.Lock()
+	keys := []ed25519.PrivateKey{b.key}
+	if b.next != nil {
+		keys = append(keys, b.next)
+	}
+	agent := b.cfg.Agent
+	b.mu.Unlock()
+	for i, k := range keys {
+		r := req
+		if i > 0 {
+			r = req.Clone(req.Context())
+			if req.GetBody != nil {
+				body, err := req.GetBody()
+				if err != nil {
+					return nil, err
+				}
+				r.Body = body
+			}
+		}
+		r.Header.Set("OAS-Auth", host.AuthHeader(agent, k, r.Method, r.URL.RequestURI(), time.Now()))
+		resp, err := c.Do(r)
+		if err != nil || resp.StatusCode != http.StatusUnauthorized || i == len(keys)-1 {
+			return resp, err
+		}
+		resp.Body.Close()
+	}
+	return nil, errors.New("no key")
+}
+
+// signingKey is agent.key as the bridge holds it now, for messages outside the author chain.
+func (b *Bridge) signingKey() ed25519.PrivateKey {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.key
+}
+
+// RecoverResult is what oas rotate-key --member reports.
+type RecoverResult struct {
+	Member string `json:"member"`
+	Key    string `json:"key"`            // the key the recovery gives the member
+	Path   string `json:"path"`           // where the new key is
+	Done   bool   `json:"done"`           // the log took it
+	Note   string `json:"note,omitempty"` // what is left, when not done
+}
+
+// RecoverKey gives member, another current agent of this agent's principal, a new key (rules 4's key recovery, which
+// only the principal's voting agent sends). The key is written before the recovery is sent: to member's
+// agent.key.next when its membership is on this machine, where its bridge takes the key up once the log names it, or
+// to out, a new file the person carries to member's folder as agent.key.next.
+func (b *Bridge) RecoverKey(ctx context.Context, member, out string) (RecoverResult, error) {
+	b.rotMu.Lock()
+	defer b.rotMu.Unlock()
+	if err := b.catchUp(ctx); err != nil {
+		return RecoverResult{}, fmt.Errorf("can't catch up with the swarm, so nothing was started: %w", err)
+	}
+	b.mu.Lock()
+	err := b.recoverRefusalLocked(member)
+	b.mu.Unlock()
+	if err != nil {
+		return RecoverResult{}, err
+	}
+	dest := out
+	if dest == "" {
+		sib := filepath.Join(filepath.Dir(b.Dir), member)
+		cfg, err := ReadConfig(sib)
+		if err != nil || cfg.Agent != member || cfg.SwarmID != b.cfg.SwarmID {
+			return RecoverResult{}, fmt.Errorf("%s's membership isn't on this machine (no %s): name a new file for "+
+				"its key with --out, and move that file to %s's membership folder as %s", member, sib, member,
+				nextKeyFile)
+		}
+		if cfg.Rotation != nil {
+			return RecoverResult{}, fmt.Errorf("%s has a key rotation of its own pending (oas status in its "+
+				"membership shows it)", member)
+		}
+		dest = filepath.Join(sib, nextKeyFile)
+	}
+	if _, err := os.Lstat(dest); err == nil {
+		return RecoverResult{}, fmt.Errorf("%s exists already: a rotation or recovery for %s may be pending; remove "+
+			"it only if none is (oas status in its membership)", dest, member)
+	}
+	k := proto.NewKey()
+	if err := writeKeyFile(dest, k); err != nil {
+		return RecoverResult{}, fmt.Errorf("can't store the new key, so nothing was sent: %w", err)
+	}
+	res := RecoverResult{Member: member, Key: didOf(k), Path: dest}
+	if _, err := b.Send(ctx, map[string]any{"oas": "member.key_rotate", "member": member, "key": res.Key}, "", nil,
+		""); err != nil {
+		b.mu.Lock()
+		waits := b.pending != nil
+		b.mu.Unlock()
+		if !waits {
+			return res, fmt.Errorf("the recovery may not have been logged (%v): if oas members comes to show %s "+
+				"with key %s, %s holds it; otherwise remove %s before you try again", err, member, res.Key, dest, dest)
+		}
+		res.Note = fmt.Sprintf("the recovery waits for the host (%v); once it is logged, %s's key is the one in %s",
+			err, member, dest)
+		return res, nil
+	}
+	res.Done = true
+	return res, nil
+}
+
+// recoverRefusalLocked says why this agent can't recover member's key, as the rules would. Call with b.mu held.
+func (b *Bridge) recoverRefusalLocked(member string) error {
+	if err := b.rotateRefusalLocked(); err != nil {
+		return err
+	}
+	if _, err := b.signerLocked(); err != nil {
+		return err
+	}
+	if member == b.cfg.Agent {
+		return errors.New("that is this agent: oas rotate-key without --member rotates its own key")
+	}
+	me, t := b.st.Members[b.cfg.Agent], b.st.Members[member]
+	if t == nil || t.Left || t.Removed || t.Principal != me.Principal {
+		return fmt.Errorf("%q is not a current agent of your principal", member)
+	}
+	if va := b.st.VotingAgent(me.Principal); va != b.cfg.Agent {
+		return fmt.Errorf("%s votes for your principal; only it recovers another agent's key: run oas rotate-key "+
+			"--member %s in its membership", va, member)
+	}
+	if b.pending != nil {
+		return errors.New("your previous message is still waiting for the host; recover once it is logged")
+	}
+	return nil
+}
