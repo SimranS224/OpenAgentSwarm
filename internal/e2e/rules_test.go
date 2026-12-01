@@ -24,7 +24,7 @@ func TestRulesSetStopsOlderReplicasCleanly(t *testing.T) {
 		AllowCreate: true, TickEvery: 200 * time.Millisecond})
 	goWait(t, ctx, func(ctx context.Context) { r.h.Run(ctx) })
 	founder := proto.NewKey()
-	url, id := createSwarmRules(t, r, founder, state.Policy{Listed: true, MinOpen: 1, MaxOpen: 6000,
+	url, id := createSwarmRules(t, r, founder, state.Policy{Listed: true, MinOpen: 1, MaxOpen: 6000, Beacon: testBeacon(),
 		Windows: map[string]state.Window{"rules.set": {Min: 1, Max: 6000}}}, state.RulesVersion)
 	fb := member(t, url, id, "founder", founder, r.url, "")
 	goWait(t, ctx, func(ctx context.Context) { fb.Follow(ctx) })
