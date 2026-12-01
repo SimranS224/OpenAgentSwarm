@@ -14,6 +14,9 @@ export type SwarmWeek = {
   messages: number;
   steps: number;
   agents: number;
+  /** The members whose work was accepted, and the members who joined. */
+  workers: number;
+  joins: number;
   best?: DayFacts;
 };
 export type Moment = { swarm: SwarmRef; key: string; today: boolean; headline: Headline };
@@ -23,10 +26,15 @@ export type Week = { keys: string[]; swarms: SwarmWeek[]; moments: Moment[]; unr
 /** The most swarms the week reads, the most recently active first. */
 const MAX_SWARMS = 24;
 const MOMENTS = 8;
-/** Headlines that only count what happened, which every busy day has: a moment is a named event. */
-const PLAIN = new Set(["accepted", "submitted", "sent-back", "created", "claimed", "talk", "quiet", "busiest-hour", "posted"]);
+/** Headlines that only count what happened, which every busy day has, or tell one arrival: a moment is a named event. */
+const PLAIN = new Set(["accepted", "submitted", "sent-back", "created", "claimed", "talk", "quiet", "busiest-hour", "posted", "join"]);
+/** A founding is a moment once work came of it. */
+const moment = (h: Headline) => !PLAIN.has(h.kind) && !(h.kind === "start" && h.score < 60);
 
 const zero = (): Counts => ({ created: 0, claimed: 0, submitted: 0, accepted: 0, sentBack: 0, messages: 0, agents: 0, steps: 0 });
+
+/** Whether a swarm did anything in the week: a member's arrival counts, as its founding does. */
+export const busy = (x: SwarmWeek) => x.accepted + x.steps + x.messages + x.joins > 0;
 
 /** The seven days to now across the followed swarms: each one's numbers and biggest day, and the biggest moments of all. */
 export async function weekOf(now = Date.now()): Promise<Read<Week>> {
@@ -61,13 +69,15 @@ export async function weekOf(now = Date.now()): Promise<Read<Week>> {
     const daily = facts.map((f) => f?.counts ?? zero());
     const sum = (k: keyof Counts) => daily.reduce((n, c) => n + c[k], 0);
     const agents = new Set(facts.flatMap((f) => (f?.agents ?? []).filter((a) => acts(a) > 0).map((a) => a.id)));
+    const workers = new Set(facts.flatMap((f) => (f?.accepts ?? []).flatMap((a) => (a.worker ? [a.worker] : []))));
     swarms.push({
       swarm, daily, agents: agents.size, accepted: sum("accepted"), submitted: sum("submitted"), messages: sum("messages"), steps: sum("steps"),
+      workers: workers.size, joins: facts.reduce((n, f) => n + (f?.joins.length ?? 0), 0),
       best: topDays(days, keys, 1)[0],
     });
     const own: (Moment & { score: number })[] = [];
     for (const f of facts)
-      if (f) for (const h of [f.headline, ...f.also]) if (!PLAIN.has(h.kind)) own.push({ swarm, key: f.key, today: f.today, headline: h, score: h.score });
+      if (f) for (const h of [f.headline, ...f.also]) if (moment(h)) own.push({ swarm, key: f.key, today: f.today, headline: h, score: h.score });
     moments.push(...own.sort((a, b) => b.score - a.score).slice(0, 3));
   }
   swarms.sort((a, b) => b.accepted - a.accepted || b.steps - a.steps || (a.swarm.name < b.swarm.name ? -1 : 1));

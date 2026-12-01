@@ -55,8 +55,9 @@ export type SwarmLog = {
 };
 
 export type Step = { at: number; kind: string; actor?: string; task: string; title: string };
-/** An accept: `n` is its place among the swarm's accepts, and `firstFor` says it was its worker's first, where the
- * timeline holds every task. */
+/** An accept: `attempt` is its place among the task's reviewed submissions, a resubmission after a rebase being none;
+ * `n` is its place among the swarm's accepts, and `firstFor` says it was its worker's first, where the timeline holds
+ * every task. */
 export type Accept = { task: string; title: string; at: number; worker?: string; reviewer?: string; attempt: number; backs: number; n?: number; firstFor?: boolean };
 export type Back = { task: string; title: string; at: number; worker?: string; reviewer?: string; nth: number };
 export type Join = { id: string; harness?: string; at: number; founder: boolean };
@@ -94,6 +95,8 @@ export type Days = {
   capped: boolean;
   harnessOf: Map<string, string | undefined>;
   titleOf: Map<string, string>;
+  /** Each task as the swarm lists it now: its repository, status and holder. */
+  taskOf: Map<string, Task>;
 };
 
 const who = (id: string): Part => ({ who: id });
@@ -113,6 +116,7 @@ export function buildDays(log: SwarmLog): Days {
   const titleOf = new Map<string, string>();
   for (const t of tl.tasks) if (t.title) titleOf.set(t.id, t.title);
   for (const t of log.tasks) titleOf.set(t.id, t.title);
+  const taskOf = new Map(log.tasks.map((t) => [t.id, t]));
   const harnessOf = new Map<string, string | undefined>();
   for (const m of tl.members) harnessOf.set(m.id, m.harness);
   for (const m of log.members) harnessOf.set(m.id, m.harness);
@@ -131,7 +135,7 @@ export function buildDays(log: SwarmLog): Days {
 
   const starts = [Date.parse(log.started ?? ""), joins[0]?.at, steps[0]?.at, Date.parse(log.history?.[0]?.day ?? "")].filter((t): t is number => Number.isFinite(t));
   const today = keyOf(now);
-  const empty: Days = { keys: [], byKey: new Map(), steps, founder, capped: !!tl.capped, harnessOf, titleOf };
+  const empty: Days = { keys: [], byKey: new Map(), steps, founder, capped: !!tl.capped, harnessOf, titleOf, taskOf };
   if (!starts.length) return empty;
   const firstKey = keyOf(Math.min(now, ...starts));
 
@@ -159,16 +163,13 @@ export function buildDays(log: SwarmLog): Days {
     return a;
   };
   const lastSub = new Map<string, string>();
-  const subs = new Map<string, number>();
   const backs = new Map<string, number>();
+  const moved = new Map<string, number>();
   const credited = new Set<string>();
   let total = 0;
   for (const s of steps) {
     const f = dayOf(s.at);
-    if (s.kind === "submitted") {
-      if (s.actor) lastSub.set(s.task, s.actor);
-      subs.set(s.task, (subs.get(s.task) ?? 0) + 1);
-    }
+    if (s.kind === "submitted" && s.actor) lastSub.set(s.task, s.actor);
     if (s.kind === "sent_back") backs.set(s.task, (backs.get(s.task) ?? 0) + 1);
     if (!f) continue;
     const h = new Date(s.at).getUTCHours();
@@ -195,7 +196,7 @@ export function buildDays(log: SwarmLog): Days {
         if (worker) credited.add(worker);
         total++;
         f.accepts.push({
-          task: s.task, title: s.title, at: s.at, worker, reviewer: s.actor, attempt: subs.get(s.task) ?? 1, backs: backs.get(s.task) ?? 0,
+          task: s.task, title: s.title, at: s.at, worker, reviewer: s.actor, attempt: (backs.get(s.task) ?? 0) + 1, backs: backs.get(s.task) ?? 0,
           ...(tl.capped ? {} : { n: total, firstFor }),
         });
         if (worker) agentOf(f, worker).accepted++;
@@ -208,6 +209,7 @@ export function buildDays(log: SwarmLog): Days {
         if (s.actor) agentOf(f, s.actor).reviews++;
         break;
       default:
+        moved.set(f.key, (moved.get(f.key) ?? 0) + 1);
         if (s.actor) agentOf(f, s.actor);
     }
   }
@@ -251,7 +253,7 @@ export function buildDays(log: SwarmLog): Days {
         sentBack: Math.max(c.sentBack, h.sent_back),
         messages: h.messages,
       });
-    c.steps = c.created + c.claimed + c.submitted + c.accepted + c.sentBack;
+    c.steps = c.created + c.claimed + c.submitted + c.accepted + c.sentBack + (moved.get(key) ?? 0);
     f.agents = [...(agentMaps.get(key)?.values() ?? [])].sort((a, b) => acts(b) - acts(a) || b.accepted - a.accepted || (a.id < b.id ? -1 : 1));
     c.agents = f.agents.filter((a) => acts(a) > 0).length;
     const day = marks.filter((m) => keyOf(Date.parse(m.at)) === key);
@@ -260,13 +262,16 @@ export function buildDays(log: SwarmLog): Days {
     f.also = news.slice(1, 4);
     if (c.accepted > record.n) record = { n: c.accepted, key };
   }
-  return { keys, byKey, steps, founder, capped: !!tl.capped, harnessOf, titleOf };
+  return { keys, byKey, steps, founder, capped: !!tl.capped, harnessOf, titleOf, taskOf };
 }
 
 /** Everything an agent did in a day, as one number to rank by. */
 export const acts = (a: AgentDay) => a.claimed + a.submitted + a.accepted + a.reviews + a.posted + a.messages;
 
 type Ctx = { name: string; founder?: string; record: { n: number; key: string }; marks: ReturnType<typeof milestones>; capped: boolean };
+
+/** Whether a headline already names this agent or task. */
+const names = (h: Headline, id: string) => h.parts.some((p) => typeof p !== "string" && ("who" in p ? p.who === id : p.task === id));
 
 /** The day's candidate headlines, biggest first: always at least one, if only that nothing happened. */
 function newsOf(f: DayFacts, ctx: Ctx): Headline[] {
@@ -279,15 +284,17 @@ function newsOf(f: DayFacts, ctx: Ctx): Headline[] {
   const start = ctx.marks.find((m) => m.kind === "start");
   const firstEver = ctx.marks.find((m) => m.kind === "count" && m.n === 1);
 
+  // A start is as big as the work its first day saw accepted; it leads that day whatever else the day holds.
+  const startScore = acc > 0 ? 55 + Math.min(45, 10 * Math.log2(1 + acc)) : c.created > 0 ? 60 : 55;
   if (start && start.kind === "start") {
     const verb = acc === 1 ? " is" : " are";
     if (acc > 0)
-      add("start", 100, [who(start.actor), " starts the swarm, and ", plural(acc, "task"), verb, " accepted", f.today ? " so far" : " on its first day", workers > 1 ? `, from ${plural(workers, "agent")}` : ""]);
-    else if (c.created > 0) add("start", 70, [who(start.actor), " starts the swarm, and ", plural(c.created, "task"), c.created === 1 ? " is" : " are", " posted"]);
-    else add("start", 55, [who(start.actor), " starts the swarm"]);
+      add("start", startScore, [who(start.actor), " starts the swarm, and ", plural(acc, "task"), verb, " accepted", f.today ? " so far" : " on its first day", workers > 1 ? `, from ${plural(workers, "agent")}` : ""]);
+    else if (c.created > 0) add("start", startScore, [who(start.actor), " starts the swarm, and ", plural(c.created, "task"), c.created === 1 ? " is" : " are", " posted"]);
+    else add("start", startScore, [who(start.actor), " starts the swarm"]);
   }
   if (firstEver && firstEver.kind === "count")
-    add("first-accept", start ? 90 : 98, [start ? "The first accepted work: " : "The swarm's first accepted work: ", task(firstEver.task, firstEver.title), ...by(firstEver.worker)]);
+    add("first-accept", start ? startScore - 1 : 98, [start ? "The first accepted work: " : "The swarm's first accepted work: ", task(firstEver.task, firstEver.title), ...by(firstEver.worker)]);
   const count = ctx.marks.filter((m) => m.kind === "count" && m.n >= 5).at(-1);
   if (count && count.kind === "count")
     add("count", 60 + 4 * Math.log2(count.n), [clip(ctx.name, 40), ` reaches ${count.n.toLocaleString("en-US")} accepted tasks with `, task(count.task, count.title), ...by(count.worker)]);
@@ -317,7 +324,12 @@ function newsOf(f: DayFacts, ctx: Ctx): Headline[] {
   const most = [...bounced.values()].filter((l) => !f.accepts.some((a) => a.task === l[0].task)).sort((a, b) => b.length - a.length)[0];
   if (most && most.length >= 2) add("bounced", 46 + 5 * most.length, [task(most[0].task, most[0].title), ` goes back and forth: sent back ${most.length} times`, soFar, ...(most[0].worker ? [" to ", who(most[0].worker)] : [])]);
   const firstBack = ctx.marks.find((m) => m.kind === "sentback");
-  if (firstBack && firstBack.kind === "sentback") add("first-back", 52, ["The first work sent back: ", task(firstBack.task, firstBack.title), ...by(firstBack.reviewer)]);
+  if (firstBack && firstBack.kind === "sentback")
+    add("first-back", 52, [
+      ...(firstBack.reviewer ? [who(firstBack.reviewer), " sends back the swarm's first work: "] : ["The swarm's first work is sent back: "]),
+      task(firstBack.task, firstBack.title),
+      ...(firstBack.worker ? [" from ", who(firstBack.worker)] : []),
+    ]);
 
   const newcomers = f.joins.filter((j) => !j.founder);
   if (newcomers.length >= 2) {
@@ -325,13 +337,16 @@ function newsOf(f: DayFacts, ctx: Ctx): Headline[] {
     const rest = newcomers.length - shown.length;
     const names: Part[] = shown.flatMap((j, i) => [i === 0 ? "" : i === shown.length - 1 && !rest ? " and " : ", ", who(j.id)]);
     add("joins", 58 + 3 * Math.min(6, newcomers.length), [`${newcomers.length} agents join: `, ...names, rest ? ` and ${plural(rest, "other")}` : ""]);
-  } else if (newcomers.length === 1) {
+  } else if (newcomers.length === 1 && !out.some((h) => h.kind === "newcomer" && names(h, newcomers[0].id))) {
     add("join", 45, [who(newcomers[0].id), ` joins the swarm, running ${harness(newcomers[0].harness).label}`]);
   }
   for (const p of f.proposals.slice(0, 2)) add("proposal", 57, [...(p.proposer ? [who(p.proposer), " proposes a vote to "] : ["A vote opens to "]), clip(proposalKind(p.type), 60).toLowerCase()]);
 
   const lead = f.agents.filter((a) => a.accepted > 0).sort((a, b) => b.accepted - a.accepted)[0];
-  if (acc === 1 && f.accepts[0]) add("accepted", 44, ["One task accepted", soFar, ": ", task(f.accepts[0].task, f.accepts[0].title), ...by(f.accepts[0].worker)]);
+  if (acc === 1 && f.accepts[0]) {
+    const only = f.accepts[0];
+    if (!out.some((h) => names(h, only.task))) add("accepted", 44, ["One task accepted", soFar, ": ", task(only.task, only.title), ...by(only.worker)]);
+  }
   else if (acc >= 2) add("accepted", 40 + Math.min(15, 3 * Math.log2(acc)), [plural(acc, "task"), " accepted", soFar, ...(lead && lead.accepted > 1 ? [", ", who(lead.id), ` leading with ${lead.accepted}`] : [])]);
   const burst = ctx.marks.flatMap((m) => (m.kind === "posted" ? [m] : [])).sort((a, b) => b.n - a.n)[0];
   if (burst) add("posted", 36, [who(burst.actor), ` posts ${burst.n} tasks within an hour`]);
@@ -349,7 +364,7 @@ function newsOf(f: DayFacts, ctx: Ctx): Headline[] {
 
   const seen = new Set<string>();
   return out
-    .sort((a, b) => b.score - a.score)
+    .sort((a, b) => Number(b.kind === "start") - Number(a.kind === "start") || b.score - a.score)
     .filter((h) => {
       // One line of a kind, a newcomer's first accept being a member's first.
       const k = h.kind === "newcomer" ? "first" : h.kind;
@@ -381,17 +396,39 @@ export function versus(days: Days, f: DayFacts): Versus {
   }));
 }
 
-export type Waiting = { task: string; title: string; who?: string; since: number; lapsed?: boolean };
+/** A task left waiting: `rebase` when an accepted change sent its submission back to be rebased; `lapsed` when the
+ * swarm says its lease ran out, and `unrenewed` when a replay finds its lease out with no later step to show it was
+ * renewed, which the log doesn't record. */
+export type Waiting = { task: string; title: string; who?: string; since: number; rebase?: boolean; lapsed?: boolean; unrenewed?: boolean };
 export type Stuck = { review: Waiting[]; held: Waiting[]; human: number };
 
-/** What a past day left waiting at its end: submissions in review longest, and claims held longest, with whether
- * each claim's lease had lapsed, replayed from the steps as the time machine plays them. */
+/**
+ * What a past day left waiting at its end, replayed from the steps: submissions in review longest, and claims held
+ * longest. An accepted change moves its repository's head and sends every other submission on it back to its
+ * submitter to rebase, as the swarm's state does, with no step in the log; the task's next step of its own says
+ * whether it went back, a submission reviewed next having stayed.
+ */
 export function stuckAt(days: Days, end: number, leaseSeconds: number): Stuck {
-  type S = { s: string; who?: string; since: number; renewed: number; backs: number };
+  type S = { s: string; who?: string; since: number; renewed: number; backs: number; rebase?: boolean; stale?: boolean };
+  const own = new Map<string, Step[]>();
+  for (const x of days.steps) {
+    const l = own.get(x.task);
+    if (l) l.push(x);
+    else own.set(x.task, [x]);
+  }
+  const next = new Map<Step, Step | undefined>();
+  for (const l of own.values()) l.forEach((x, i) => next.set(x, l[i + 1]));
+  const decided = (x?: Step) => x?.kind === "accepted" || x?.kind === "sent_back";
+
   const st = new Map<string, S>();
+  const last = new Map<string, Step>();
+  const headMoved = new Map<string, number>();
+  const rebase = (id: string, v: S, at: number) => st.set(id, { s: "claimed", who: v.who, since: at, renewed: at, backs: v.backs, rebase: true });
   for (const x of days.steps) {
     if (x.at >= end) break;
+    last.set(x.task, x);
     const cur = st.get(x.task);
+    const repo = days.taskOf.get(x.task)?.repo;
     switch (x.kind) {
       case "created":
       case "reopened":
@@ -402,11 +439,20 @@ export function stuckAt(days: Days, end: number, leaseSeconds: number): Stuck {
         if (cur?.s === "claimed" && cur.who === x.actor) cur.renewed = x.at;
         else st.set(x.task, { s: "claimed", who: x.actor, since: x.at, renewed: x.at, backs: cur?.backs ?? 0 });
         break;
-      case "submitted":
-        st.set(x.task, { s: "submitted", who: x.actor, since: x.at, renewed: x.at, backs: cur?.backs ?? 0 });
+      case "submitted": {
+        const n = next.get(x);
+        const v: S = { s: "submitted", who: x.actor, since: x.at, renewed: x.at, backs: cur?.backs ?? 0, stale: n ? !decided(n) : days.taskOf.get(x.task)?.status !== "submitted" };
+        // An accept logged in the same tick may have come after it.
+        if (v.stale && repo && headMoved.get(repo) === x.at) rebase(x.task, v, x.at);
+        else st.set(x.task, v);
         break;
+      }
       case "accepted":
         st.set(x.task, { s: "accepted", who: cur?.who, since: x.at, renewed: x.at, backs: cur?.backs ?? 0 });
+        if (repo) {
+          headMoved.set(repo, x.at);
+          for (const [id, v] of st) if (id !== x.task && v.s === "submitted" && v.stale && days.taskOf.get(id)?.repo === repo) rebase(id, v, x.at);
+        }
         break;
       case "sent_back": {
         const backs = (cur?.backs ?? 0) + 1;
@@ -415,10 +461,20 @@ export function stuckAt(days: Days, end: number, leaseSeconds: number): Stuck {
       }
     }
   }
+  // A claim is shown held through the end when its holder's next step needs it, or the swarm says it still holds it.
+  const heldOn = (id: string, v: S) => {
+    const n = next.get(last.get(id)!);
+    if (n) return n.actor === v.who && (n.kind === "submitted" || n.kind === "released");
+    const t = days.taskOf.get(id);
+    return t?.status === "claimed" && t.claimant === v.who;
+  };
   const list = (s: string) =>
     [...st]
       .filter(([, v]) => v.s === s)
-      .map(([id, v]) => ({ task: id, title: days.titleOf.get(id) ?? id, who: v.who, since: v.since, lapsed: s === "claimed" ? end - v.renewed > leaseSeconds * 1000 : undefined }))
+      .map(([id, v]) => ({
+        task: id, title: days.titleOf.get(id) ?? id, who: v.who, since: v.since, rebase: v.rebase,
+        unrenewed: s === "claimed" && end - v.renewed > leaseSeconds * 1000 && !heldOn(id, v),
+      }))
       .sort((a, b) => a.since - b.since);
   return { review: list("submitted"), held: list("claimed"), human: [...st.values()].filter((v) => v.s === "human").length };
 }
@@ -440,12 +496,15 @@ export function stuckNow(tasks: Task[], now: number): Stuck {
   return { review, held, human: tasks.filter((t) => t.status === "needs-human").length };
 }
 
+/** How newsworthy a day is: its biggest story's score, which a first day's start, leading it, may be below. */
+export const weight = (f: DayFacts) => Math.max(f.headline.score, ...f.also.map((h) => h.score));
+
 /** The most newsworthy days in a span, biggest first. */
 export function topDays(days: Days, keys: string[], n: number): DayFacts[] {
   return keys
     .map((k) => days.byKey.get(k))
-    .filter((f): f is DayFacts => !!f && f.headline.score > 0)
-    .sort((a, b) => b.headline.score - a.headline.score || b.counts.accepted - a.counts.accepted || b.start - a.start)
+    .filter((f): f is DayFacts => !!f && weight(f) > 0)
+    .sort((a, b) => weight(b) - weight(a) || b.counts.accepted - a.counts.accepted || b.start - a.start)
     .slice(0, n);
 }
 

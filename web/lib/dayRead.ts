@@ -1,6 +1,7 @@
 import "server-only";
+import { unstable_cache } from "next/cache";
 import { get, getDiff, getTask, getTimeline } from "./api";
-import { buildDays, type DayFacts, type Days } from "./days";
+import { buildDays, DAY_MS, HOUR, type DayFacts, type Days } from "./days";
 import { plain } from "./format";
 import { headAt, type HistoryTimeline, type Step } from "./history";
 import type { Detail, FileStat, Post, Read } from "./types";
@@ -29,16 +30,21 @@ const RECENT = 1000;
 export type DayPosts = { posts: Post[]; complete: boolean };
 
 /** The day's messages, oldest first, read back page by page from the newest until the day's start is passed.
- * `complete` unless the index's recent messages begin after the day did. */
-export async function postsOfDay(id: string, f: DayFacts): Promise<DayPosts> {
+ * `complete` unless the index's recent messages begin after the day did, or the index is one that can't page back
+ * and answers `before` with its newest messages again. With `strict`, a failed read throws. */
+export async function postsOfDay(id: string, f: DayFacts, strict = false): Promise<DayPosts> {
   const out: Post[] = [];
   let before = 0;
   let read = 0;
   for (let page = 0; page * PAGE < RECENT + PAGE; page++) {
     const q = `/v1/swarms/${encodeURIComponent(id)}/discussion?limit=${PAGE}&all=1${before ? `&before=${before}` : ""}`;
     const r = await get<Post[]>(q);
-    if (!r.ok) return { posts: out.reverse(), complete: false };
-    const list = before ? r.data.filter((p) => p.index < before) : r.data;
+    if (!r.ok) {
+      if (strict) throw new Error(r.error);
+      return { posts: out.reverse(), complete: false };
+    }
+    if (before && r.data.some((p) => p.index >= before)) return { posts: out.reverse(), complete: false };
+    const list = r.data;
     read += list.length;
     for (const p of list) {
       const t = Date.parse(p.time ?? "");
@@ -57,12 +63,15 @@ export async function postsOfDay(id: string, f: DayFacts): Promise<DayPosts> {
 const NOTES = 8;
 
 /** What each reviewer wrote when sending work back that day, by task and time, from the tasks' threads. */
-export async function sendBackNotes(id: string, f: DayFacts): Promise<Map<string, string>> {
+export async function sendBackNotes(id: string, f: DayFacts, strict = false): Promise<Map<string, string>> {
   const tasks = [...new Set([...f.backs].reverse().map((b) => b.task))].slice(0, NOTES);
   const reads = await Promise.all(tasks.map((t) => getTask(id, t)));
   const out = new Map<string, string>();
   for (const r of reads) {
-    if (!r.ok) continue;
+    if (!r.ok) {
+      if (strict) throw new Error(r.error);
+      continue;
+    }
     for (const p of r.data.thread) {
       const t = Date.parse(p.time ?? "");
       if (p.kind === "task.review" && p.decision !== "accept" && t >= f.start && t < f.end && p.text) out.set(`${r.data.id} ${t}`, plain(p.text, 260));
@@ -93,7 +102,7 @@ const LISTED = 40;
  * Each repository's accepted changes that day, and what they changed together: from the timeline's record of every
  * change when the index gives one, else from the latest commits, timed by their tasks' accepts.
  */
-export async function codeOfDay(d: Detail, tl: HistoryTimeline, f: DayFacts, days: Days): Promise<CodeDay[]> {
+export async function codeOfDay(d: Detail, tl: HistoryTimeline, f: DayFacts, days: Days, strict = false): Promise<CodeDay[]> {
   const accepted = new Map<string, number>();
   for (const s of days.steps) if (s.kind === "accepted") accepted.set(s.task, s.at);
   const out: CodeDay[] = [];
@@ -129,6 +138,7 @@ export async function codeOfDay(d: Detail, tl: HistoryTimeline, f: DayFacts, day
     if (to && known && to !== before) {
       const diff = await getDiff(d.id, repo.name, before, to);
       if (diff.ok) Object.assign(day, { files: diff.data.files, added: sum(diff.data.files, "added"), removed: sum(diff.data.files, "removed") });
+      else if (strict) throw new Error(diff.error);
     }
     out.push(day);
   }
@@ -136,6 +146,31 @@ export async function codeOfDay(d: Detail, tl: HistoryTimeline, f: DayFacts, day
 }
 
 const sum = (files: FileStat[], k: "added" | "removed") => files.reduce((n, x) => n + x[k], 0);
+
+/** What a day's page reads beyond its facts: its messages, its send-back notes and its code. */
+export type DayReads = { talk: DayPosts; notes: Map<string, string>; code: CodeDay[] };
+
+/** How long after a day ends the index may still be taking in its last entries, before its reads are kept. */
+const SETTLE_MS = HOUR;
+
+async function readsOf(d: Detail, tl: HistoryTimeline, f: DayFacts, days: Days, strict: boolean) {
+  const [talk, notes, code] = await Promise.all([postsOfDay(d.id, f, strict), sendBackNotes(d.id, f, strict), codeOfDay(d, tl, f, days, strict)]);
+  return { talk, notes: [...notes], code };
+}
+
+/**
+ * A day's reads, kept for a day once the day is over and settled, since what it said, what was sent back and what
+ * the code became don't change after; today's are read afresh. A read that fails isn't kept.
+ */
+export async function dayReads(d: Detail, tl: HistoryTimeline, f: DayFacts, days: Days, now: number): Promise<DayReads> {
+  let r: Awaited<ReturnType<typeof readsOf>> | undefined;
+  if (now >= f.end + SETTLE_MS) {
+    const kept = unstable_cache(() => readsOf(d, tl, f, days, true), ["day-reads", d.id, f.key], { revalidate: DAY_MS / 1000 });
+    r = await kept().catch(() => undefined);
+  }
+  r ??= await readsOf(d, tl, f, days, false);
+  return { talk: r.talk, notes: new Map(r.notes), code: r.code };
+}
 
 export type Thread = { key: string; task?: string; proposal?: string; posts: Post[]; people: string[] };
 

@@ -4,7 +4,7 @@ import { dayPath } from "@/components/days/DayBits";
 import s from "@/components/days/Days.module.css";
 import { IntentLink } from "@/components/IntentLink";
 import { loadDays } from "@/lib/dayRead";
-import { dateLabel, numbersLine, textOf, topDays, type DayFacts } from "@/lib/days";
+import { dateLabel, numbersLine, textOf, topDays, weight, type DayFacts } from "@/lib/days";
 import { clip, plural, swarmPath } from "@/lib/format";
 import { loadSwarm, type SwarmParams } from "@/lib/swarm";
 
@@ -16,8 +16,8 @@ export async function generateStaticParams() {
 
 type Props = { params: Promise<SwarmParams> };
 
-/** How big a headline is to mark its day as news on the calendar: the swarm's start, its first accept, a round
- * hundred, the most work in a day yet, a big plan done. */
+/** How big a day's biggest story is to mark it as news on the calendar, beside the swarm's first day: its first
+ * accept, a round hundred, the most work in a day yet, a big plan done. */
 const NEWS = 85;
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
@@ -39,7 +39,7 @@ export default async function DaysPage({ params }: Props) {
   if (!loaded.ok && loaded.error !== "not found") throw new Error(`the index isn't answering: ${loaded.error}`);
   const days = loaded.ok ? loaded.data : undefined;
   const list = days ? days.keys.map((k) => days.byKey.get(k)!) : [];
-  const cal: CalDay[] = list.map((f) => ({ k: f.key, a: f.counts.accepted, s: f.counts.steps, m: f.counts.messages, h: clip(textOf(f.headline.parts), 160), news: f.headline.score >= NEWS || undefined }));
+  const cal: CalDay[] = list.map((f) => ({ k: f.key, a: f.counts.accepted, s: f.counts.steps, m: f.counts.messages, h: clip(textOf(f.headline.parts), 160), news: f.first || weight(f) >= NEWS || undefined }));
   const today = list.at(-1);
   // Front pages are worth a section once there are more days than they would show.
   const front = days && days.keys.length > 7 ? topDays(days, days.keys, 5) : [];
@@ -52,9 +52,15 @@ export default async function DaysPage({ params }: Props) {
       <header style={{ marginTop: 28 }}>
         <h2 style={{ fontSize: 26 }}>Day by day</h2>
         <p className="faint" style={{ marginTop: 6, fontSize: 15, maxWidth: 760 }}>
-          {first
-            ? `${plural(list.length, "day")} since ${dateLabel(first.key, "long")}, each told from the swarm's log: a day is as bright as the work accepted in it. Point at one for its headline, or open it for its story.`
-            : "Each day of the swarm, told from its log."}
+          {first ? (
+            <>
+              {`${plural(list.length, "day")} since ${dateLabel(first.key, "long")}, each told from the swarm's log: a day is as bright as the work accepted in it. `}
+              <span className={s.pointer}>Point at one, or focus it, for its headline, or open it for its story.</span>
+              <span className={s.touch}>Tap one to open its story.</span>
+            </>
+          ) : (
+            "Each day of the swarm, told from its log."
+          )}
         </p>
       </header>
       {!days ? (
@@ -107,7 +113,7 @@ export default async function DaysPage({ params }: Props) {
                     <li key={f.key} className={s.dayItem}>
                       <time dateTime={f.key}>{dateLabel(f.key, "short")}</time>
                       <IntentLink href={dayPath(d, f.key)}>
-                        {f.today ? "Today so far: " : ""}
+                        {f.today && !textOf(f.headline.parts).includes("so far") ? "Today so far: " : ""}
                         {clip(textOf(f.headline.parts), 180)}
                       </IntentLink>
                       <p className={s.meta}>{numbersLine(f.counts)}</p>

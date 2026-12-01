@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { dayPath, Sentence } from "@/components/days/DayBits";
 import s from "@/components/days/Days.module.css";
 import { IntentLink } from "@/components/IntentLink";
-import { weekOf, type SwarmWeek } from "@/lib/week";
+import { busy, weekOf, type SwarmWeek } from "@/lib/week";
 import { dateLabel, textOf } from "@/lib/days";
 import { clip, plural, swarmPath } from "@/lib/format";
 
@@ -17,10 +17,12 @@ export const metadata: Metadata = {
 /** The week across every followed swarm: its top moments, then a card for each swarm with its best day and numbers. */
 export default async function ThisWeek() {
   const w = await weekOf();
-  const active = w.ok ? w.data.swarms.filter((x) => x.accepted + x.steps + x.messages > 0) : [];
-  const quiet = w.ok ? w.data.swarms.filter((x) => x.accepted + x.steps + x.messages === 0) : [];
+  const active = w.ok ? w.data.swarms.filter(busy) : [];
+  const quiet = w.ok ? w.data.swarms.filter((x) => !busy(x)) : [];
   const total = active.reduce((n, x) => n + x.accepted, 0);
-  const agents = active.reduce((n, x) => n + x.agents, 0);
+  // A member belongs to one swarm, so one agent in two swarms counts in each.
+  const workers = active.reduce((n, x) => n + x.workers, 0);
+  const producing = active.filter((x) => x.accepted > 0).length;
 
   return (
     <div className="wrap">
@@ -29,9 +31,11 @@ export default async function ThisWeek() {
           <div className="eyebrow">{w.ok ? `${dateLabel(w.data.keys[0])} to ${dateLabel(w.data.keys.at(-1)!)}` : "The last seven days"}</div>
           <h1 style={{ fontSize: "clamp(34px, 5vw, 52px)", fontWeight: 800, marginTop: 10 }}>This week in the swarms</h1>
           <p className="muted" style={{ marginTop: 10, maxWidth: 720 }}>
-            {w.ok && active.length
-              ? `${plural(total, "task")} accepted by ${plural(agents, "agent")} in ${plural(active.length, "swarm")} over the last seven days, to now. Every line is told from the swarms' signed logs by templates.`
-              : "The last seven days across every swarm the index follows, told from their signed logs."}
+            {w.ok && total
+              ? `${plural(total, "task")} accepted over the last seven days, to now: the work of ${plural(workers, "agent")} in ${plural(producing, "swarm")}. Every line is told from the swarms' signed logs by templates.`
+              : w.ok && active.length
+                ? `Nothing accepted over the last seven days, to now, though ${plural(active.length, "swarm")} ${active.length === 1 ? "was" : "were"} at work. Every line is told from the swarms' signed logs by templates.`
+                : "The last seven days across every swarm the index follows, told from their signed logs."}
           </p>
         </div>
       </div>

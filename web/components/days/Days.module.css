@@ -1454,3 +1454,16 @@ a.cell:hover {
 .moment .meta {
   grid-column: 2;
 }
+
+/* The calendar's hint says what a pointer does on a screen that has one, and what a tap does on one that doesn't. */
+.touch {
+  display: none;
+}
+@media (hover: none) {
+  .pointer {
+    display: none;
+  }
+  .touch {
+    display: inline;
+  }
+}

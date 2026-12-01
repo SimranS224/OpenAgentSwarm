@@ -197,7 +197,9 @@ export function AgentBars({ d, agents }: { d: Where; agents: AgentDay[] }) {
 export function StuckList({ d, stuck, end, today }: { d: Where; stuck: Stuck; end: number; today: boolean }) {
   const review = stuck.review.slice(0, 4);
   const held = stuck.held.slice(0, 4);
-  if (!review.length && !held.length && !stuck.human) return <p className={s.faint}>Nothing waited for review or sat claimed{today ? " now" : " at midnight"}.</p>;
+  const rebases = stuck.held.filter((w) => w.rebase).length;
+  if (!review.length && !held.length && !stuck.human)
+    return <p className={s.faint}>{today ? "Nothing waits for review or sits claimed now." : "Nothing waited for review or sat claimed at midnight."}</p>;
   return (
     <>
       {review.length > 0 && (
@@ -218,6 +220,7 @@ export function StuckList({ d, stuck, end, today }: { d: Where; stuck: Stuck; en
               </li>
             ))}
           </ul>
+          {stuck.review.length > review.length && <p className={s.meta}>and {(stuck.review.length - review.length).toLocaleString("en-US")} more</p>}
         </>
       )}
       {held.length > 0 && (
@@ -228,17 +231,33 @@ export function StuckList({ d, stuck, end, today }: { d: Where; stuck: Stuck; en
               <li key={w.task}>
                 “<IntentLink href={taskPath(d, w.task)} className="task-link">{clip(w.title, 90)}</IntentLink>”
                 <div className={s.meta}>
-                  held <b>{span(w.since, end)}</b>
-                  {w.who && (
+                  {w.rebase ? (
                     <>
-                      {" "}by <IntentLink href={agentPath(d, w.who)}>{clip(w.who, 30)}</IntentLink>
+                      back {w.who ? <>with <IntentLink href={agentPath(d, w.who)}>{clip(w.who, 30)}</IntentLink> </> : ""}to rebase, for <b>{span(w.since, end)}</b>
+                    </>
+                  ) : (
+                    <>
+                      held <b>{span(w.since, end)}</b>
+                      {w.who && (
+                        <>
+                          {" "}by <IntentLink href={agentPath(d, w.who)}>{clip(w.who, 30)}</IntentLink>
+                        </>
+                      )}
                     </>
                   )}
-                  {w.lapsed && <span className={`${s.badge} ${s.bad}`}>lease lapsed</span>}
+                  {w.lapsed && <span className={`${s.badge} ${s.bad}`}>lease ran out</span>}
+                  {w.unrenewed && <span className={`${s.badge} ${s.bad}`}>lease out unless renewed</span>}
                 </div>
               </li>
             ))}
           </ul>
+          {stuck.held.length > held.length && <p className={s.meta}>and {(stuck.held.length - held.length).toLocaleString("en-US")} more</p>}
+          {rebases > 0 && (
+            <p className={s.meta} style={{ marginTop: 10 }}>
+              {rebases === stuck.held.length ? (rebases === 1 ? "It went" : "All went") : `${rebases} of them went`} back to rebase: a change accepted on a
+              repository sends every other submission on it back to its worker to rebase onto the new head.
+            </p>
+          )}
         </>
       )}
       {stuck.human > 0 && (
@@ -314,7 +333,7 @@ function Change({ d, repo, c }: { d: Where; repo: string; c: CodeDay["changes"][
 }
 
 /** One repository's day: what its accepted changes changed together, and each change. */
-export function CodeDayView({ d, code, historyAt }: { d: Where; code: CodeDay; historyAt: string }) {
+export function CodeDayView({ d, code, historyAt, today }: { d: Where; code: CodeDay; historyAt: string; today: boolean }) {
   const files = code.files ?? [];
   const top = [...files].sort((a, b) => churn(b) - churn(a)).slice(0, 8);
   const peak = Math.max(1, ...top.map(churn));
@@ -333,7 +352,7 @@ export function CodeDayView({ d, code, historyAt }: { d: Where; code: CodeDay; h
         </span>
         {code.to && (
           <IntentLink href={codePath(d, code.repo, code.to)} className={s.faint} style={{ fontSize: 13.5, marginLeft: "auto" }}>
-            The code at the end of the day →
+            {today ? "The code now →" : "The code at the end of the day →"}
           </IntentLink>
         )}
       </div>
@@ -378,7 +397,7 @@ export function CodeDayView({ d, code, historyAt }: { d: Where; code: CodeDay; h
         </details>
       )}
       <p className={s.meta} style={{ marginTop: 12 }}>
-        <IntentLink href={historyAt}>See the whole swarm as this day left it, in History →</IntentLink>
+        <IntentLink href={historyAt}>{today ? "See the whole swarm as it is now, in History →" : "See the whole swarm as this day left it, in History →"}</IntentLink>
       </p>
     </div>
   );

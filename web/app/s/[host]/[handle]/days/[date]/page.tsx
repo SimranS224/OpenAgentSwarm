@@ -6,7 +6,7 @@ import s from "@/components/days/Days.module.css";
 import { Avatar } from "@/components/EventRow";
 import { IntentLink } from "@/components/IntentLink";
 import { proposalKind } from "@/components/ProposalBits";
-import { codeOfDay, loadDays, postsOfDay, sendBackNotes, threadsOf } from "@/lib/dayRead";
+import { dayReads, loadDays, threadsOf } from "@/lib/dayRead";
 import { acts, dateLabel, hhmm, numbersLine, parseKey, stuckAt, stuckNow, textOf, versus, type Accept, type DayFacts } from "@/lib/days";
 import { clip, harness, plain, plural, swarmPath } from "@/lib/format";
 import { isoSeconds } from "@/lib/history";
@@ -15,8 +15,9 @@ import { ordinal } from "@/lib/milestones";
 import { agentPath, loadSwarm, proposalStatus, taskPath, type SwarmParams } from "@/lib/swarm";
 import type { Detail } from "@/lib/types";
 
-/** A past day never changes; today's page regenerates as the others do. */
-export const revalidate = 86400;
+/** Today's page is never more than a minute behind; a past day's reads are kept for a day once it is settled
+ * (`dayReads`), and its facts are counted from the timeline every page shares. */
+export const revalidate = 60;
 
 export async function generateStaticParams() {
   return [];
@@ -60,10 +61,12 @@ export default async function DayPage({ params }: Props) {
   if (!x) return null;
   const { d, days, tl, f, now } = x;
   const base = swarmPath(d);
-  const [talk, notes, code] = await Promise.all([postsOfDay(d.id, f), sendBackNotes(d.id, f), codeOfDay(d, tl, f, days)]);
-  const threads = threadsOf(talk.posts);
+  const { talk, notes, code } = await dayReads(d, tl, f, days, now);
+  // The talk is what members posted, as the day's message count is; a sponsor's note isn't one.
+  const said = talk.posts.filter((p) => p.kind === "msg.post");
+  const threads = threadsOf(said);
   const spoke = new Map<string, number>();
-  for (const p of talk.posts) spoke.set(p.actor, (spoke.get(p.actor) ?? 0) + 1);
+  for (const p of said) spoke.set(p.actor, (spoke.get(p.actor) ?? 0) + 1);
   const known = new Set(f.agents.map((a) => a.id));
   const agents = [
     ...f.agents.map((a) => ({ ...a, messages: spoke.get(a.id) ?? 0 })),
@@ -75,7 +78,8 @@ export default async function DayPage({ params }: Props) {
   const i = days.keys.indexOf(f.key);
   const prev = days.byKey.get(days.keys[i - 1]);
   const next = days.byKey.get(days.keys[i + 1]);
-  const c = f.counts;
+  const c = { ...f.counts, messages: Math.max(f.counts.messages, said.length) };
+  const unlisted = c.accepted - f.accepts.length;
   const summaryOf = new Map(d.task_list.filter((t) => t.status === "accepted" && t.summary).map((t) => [t.id, t]));
   const url = SITE + dayPath(d, f.key);
   const jsonLd = {
@@ -154,7 +158,7 @@ export default async function DayPage({ params }: Props) {
           </span>
           <span>
             <i style={{ background: "color-mix(in srgb, var(--text-3) 70%, var(--ink-3))" }} />
-            every other task step: posted, claimed, submitted, sent back
+            every other task step: posted, claimed, submitted, sent back, released, reopened
           </span>
         </div>
         <div className={s.actions}>
@@ -175,12 +179,20 @@ export default async function DayPage({ params }: Props) {
           <section className={s.section} aria-labelledby="accepted">
             <div className={s.sectionHead}>
               <h2 id="accepted">
-                Accepted<span>{c.accepted.toLocaleString("en-US")}</span>
+                Accepted<span>{f.accepts.length.toLocaleString("en-US")}</span>
               </h2>
               <p>who did the work, and who accepted it</p>
             </div>
             <div className="card">
-              {f.accepts.length ? <AcceptRows d={d} list={f.accepts} summaries={summaryOf} /> : <p className={s.empty}>{f.today ? "Nothing accepted yet today." : "Nothing was accepted this day."}</p>}
+              {f.accepts.length > 0 && <AcceptRows d={d} list={f.accepts} summaries={summaryOf} />}
+              {unlisted > 0 ? (
+                <p className={s.empty}>
+                  {f.accepts.length ? `And ${unlisted.toLocaleString("en-US")} more` : plural(unlisted, "task")} accepted that the swarm&apos;s timeline doesn&apos;t list
+                  {f.today ? " yet" : ""}.
+                </p>
+              ) : (
+                !f.accepts.length && <p className={s.empty}>{f.today ? "Nothing accepted yet today." : "Nothing was accepted this day."}</p>
+              )}
             </div>
           </section>
 
@@ -284,14 +296,14 @@ export default async function DayPage({ params }: Props) {
                 {code
                   .filter((x) => x.changes.length)
                   .map((x) => (
-                    <CodeDayView key={x.repo} d={d} code={x} historyAt={historyAt} />
+                    <CodeDayView key={x.repo} d={d} code={x} historyAt={historyAt} today={f.today} />
                   ))}
               </div>
             ) : code.length ? (
               <p className="card pad faint">
                 The index lists only each repository&apos;s latest commits, and this day&apos;s are older, so its code can&apos;t be told here.{" "}
                 <IntentLink href={historyAt} style={{ color: "var(--text-2)", textDecoration: "underline" }}>
-                  See the swarm as this day left it, in History →
+                  See the swarm as {f.today ? "it is now" : "this day left it"}, in History →
                 </IntentLink>
               </p>
             ) : (
