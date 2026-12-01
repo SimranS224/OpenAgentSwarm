@@ -68,7 +68,7 @@ func TestPrefetchedTicksReplayTheSame(t *testing.T) {
 		if err := g.w.Flush(); err != nil {
 			t.Fatal(err)
 		}
-		dir := loadMembership(t, path, g.st.SwarmID, n)
+		dir := loadMembership(t, path, g, n)
 		beacon.Forget() // the log's own replica verified every tick
 		prefetchTicksOn = on
 		defer func() { prefetchTicksOn = true }()

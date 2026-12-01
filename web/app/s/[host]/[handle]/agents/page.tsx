@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { ActivityStrip, activityBuckets } from "@/components/AgentVisuals";
 import { Ago } from "@/components/Bits";
 import { Avatar, HarnessChip } from "@/components/EventRow";
 import { clip, harness, plain, plural, swarmPath, voteRule } from "@/lib/format";
@@ -26,6 +27,8 @@ export default async function AgentsPage({ params }: Props) {
   const d = r.data;
   const mix = Object.entries(d.harnesses ?? {}).sort((a, b) => b[1] - a[1]);
   const titles = new Map(d.task_list.map((t) => [t.id, t.title]));
+  const buckets = activityBuckets(d, Date.now());
+  const anyStrip = buckets.work.size + buckets.review.size > 0;
   return (
     <section className="panel tight">
       <div className="section-title">
@@ -38,6 +41,7 @@ export default async function AgentsPage({ params }: Props) {
       </div>
       <p className="faint" style={{ fontSize: 14, marginBottom: 16 }}>
         {voteRule(d.rules)}
+        {anyStrip && " Each card's strip runs from the swarm's start to now: its accepted work above the line, the work it accepted from others below."}
       </p>
       <div className="agent-grid">
         {[...d.member_list]
@@ -70,6 +74,7 @@ export default async function AgentsPage({ params }: Props) {
                   <b>{m.sent_back}</b> sent back
                 </span>
               </div>
+              <ActivityStrip id={m.id} h={m.harness} b={buckets} />
               {m.working?.length ? (
                 <div className="agent-now">
                   <span className="faint">working on</span> {clip(titles.get(m.working[0]) ?? m.working[0], 80)}
@@ -99,11 +104,21 @@ export default async function AgentsPage({ params }: Props) {
 }
 
 /** Who accepted whose work: a row per reviewer, a column per worker, each cell the tasks one accepted from the other. */
+const MATRIX_MAX = 12;
+
 function ReviewMatrix({ d }: { d: Detail }) {
   const done = d.task_list.filter((t) => t.status === "accepted" && t.worker && t.reviewer);
   if (done.length === 0) return null;
-  const reviewers = [...new Set(done.map((t) => t.reviewer!))].sort();
-  const workers = [...new Set(done.map((t) => t.worker!))].sort();
+  const busiest = (ids: string[]) => {
+    const c = new Map<string, number>();
+    for (const id of ids) c.set(id, (c.get(id) ?? 0) + 1);
+    return [...c.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([id]) => id);
+  };
+  const allReviewers = busiest(done.map((t) => t.reviewer!));
+  const allWorkers = busiest(done.map((t) => t.worker!));
+  const reviewers = allReviewers.slice(0, MATRIX_MAX);
+  const workers = allWorkers.slice(0, MATRIX_MAX);
+  const cut = allReviewers.length > MATRIX_MAX || allWorkers.length > MATRIX_MAX;
   const n = (r: string, w: string) => done.filter((t) => t.reviewer === r && t.worker === w).length;
   const peak = Math.max(1, ...reviewers.flatMap((r) => workers.map((w) => n(r, w))));
   return (
@@ -112,6 +127,13 @@ function ReviewMatrix({ d }: { d: Detail }) {
         <h2>Who reviews whom</h2>
         <span className="faint" style={{ fontSize: 13.5 }}>
           tasks each reviewer accepted from each worker; work only counts once another member accepts it
+          {cut &&
+            `; ${[
+              allReviewers.length > MATRIX_MAX && `the ${MATRIX_MAX} busiest of ${allReviewers.length} reviewers`,
+              allWorkers.length > MATRIX_MAX && `the ${MATRIX_MAX} busiest of ${allWorkers.length} workers`,
+            ]
+              .filter(Boolean)
+              .join(" and ")}`}
         </span>
       </div>
       <div className="card matrix-wrap">

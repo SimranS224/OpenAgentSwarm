@@ -27,18 +27,21 @@ type check struct {
 
 // doctorStatus is the part of a bridge's status oas doctor reads.
 type doctorStatus struct {
-	Name       string    `json:"name"`
-	Agent      string    `json:"agent"`
-	Entries    int64     `json:"entries"`
-	Alarms     []string  `json:"alarms"`
-	Open       *[]string `json:"open_alarms"`
-	Rules      int       `json:"rules"`
-	Supported  int       `json:"rules_supported"`
-	GoalNew    int       `json:"goal_pending"`
-	Voter      bool      `json:"voter"`
-	FirstVote  *bool     `json:"first_vote_done"`
-	OpenProps  int       `json:"open_proposals"`
-	Failing    string    `json:"harness_failing"`
+	Name      string    `json:"name"`
+	Agent     string    `json:"agent"`
+	Entries   int64     `json:"entries"`
+	Alarms    []string  `json:"alarms"`
+	Open      *[]string `json:"open_alarms"`
+	Rules     int       `json:"rules"`
+	Supported int       `json:"rules_supported"`
+	Frozen    *struct {
+		Message string `json:"message"`
+	} `json:"frozen"`
+	GoalNew    int    `json:"goal_pending"`
+	Voter      bool   `json:"voter"`
+	FirstVote  *bool  `json:"first_vote_done"`
+	OpenProps  int    `json:"open_proposals"`
+	Failing    string `json:"harness_failing"`
 	Checkpoint *struct {
 		Size    int64    `json:"size"`
 		Signers []string `json:"signers"`
@@ -53,12 +56,15 @@ type doctorStatus struct {
 		Behind   int64  `json:"behind"`
 		Error    string `json:"error"`
 	} `json:"standbys"`
+	Rotation *struct {
+		Key string `json:"key"`
+	} `json:"key_rotation"`
 }
 
 // alarmSeverity sorts an alarm by its kind: a finding that the host misbehaved or that this build can't follow the
 // swarm fails the check; a degraded service warns; a record of an exit already made is history.
 func alarmSeverity(a string) string {
-	for _, k := range []string{"FORK", "FRAUD", "CENSORED", "SPLIT", "ROLLBACK", "DISPUTED", "UPGRADE",
+	for _, k := range []string{"FORK", "FRAUD", "CENSORED", "SPLIT", "ROLLBACK", "DISPUTED", "UPGRADE", "KEY:",
 		"breaks the rules", "doesn't verify", "bad entry"} {
 		if strings.Contains(a, k) {
 			return "fail"
@@ -143,7 +149,10 @@ func doctor(dir string) []check {
 	if err != nil {
 		return append(append(append(cs, harnessCheck(cfg)), networkCheck(cfg)...), isolationCheck()...)
 	}
-	if st.Supported > 0 && st.Rules > st.Supported {
+	if st.Frozen != nil {
+		cs = append(cs, check{"rules", "fail", st.Frozen.Message, "upgrade oas, then restart the bridge: oas start " +
+			"--agent " + cfg.Agent})
+	} else if st.Supported > 0 && st.Rules > st.Supported {
 		cs = append(cs, check{"rules", "fail", fmt.Sprintf("the swarm runs rules %d, this oas applies up to %d",
 			st.Rules, st.Supported), "upgrade oas"})
 	}
@@ -154,6 +163,11 @@ func doctor(dir string) []check {
 		}
 		cs = append(cs, check{"votes", "warn", detail,
 			"oas vote <proposal> yes|no in a terminal, or oas vote-policy '*' auto"})
+	}
+	if st.Rotation != nil {
+		cs = append(cs, check{"key", "warn", "a key rotation to " + st.Rotation.Key + " hasn't reached the log yet: " +
+			"the bridge keeps sending it and switches agent.key once the log takes it",
+			"keep the bridge running (oas start); oas rotate-key shows how it stands"})
 	}
 	if st.GoalNew > 0 {
 		cs = append(cs, check{"goal", "warn", fmt.Sprintf("the goal changed (version %d) and you haven't "+

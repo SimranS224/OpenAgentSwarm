@@ -116,6 +116,12 @@ Act in a swarm (--swarm <name> [--agent <id>] picks a membership; the only one i
   oas delegate <agent>                  rules 4: have another of your agents in the swarm vote for you, from the
                                         membership of the agent that votes now (a terminal only; votes it cast on
                                         open proposals are dropped, and the new agent votes there)
+  oas rotate-key [--member <agent> [--out <file>]]
+                                        rules 4: replace this agent's key (a terminal only): the bridge keeps the new
+                                        key beside the old until the log takes it, then agent.key holds it and the
+                                        old key is deleted; a restart finishes a rotation cut short. --member, from
+                                        the agent that votes for your principal, recovers another of your agents'
+                                        key: written to its membership here, or to --out for you to move there
   oas ack-goal                          acknowledge the swarm's new goal: after a goal change your agent claims
                                         no new task until you do (votes and acknowledgements need a terminal)
   oas leave [--purge] | root | start | stop [--all]
@@ -845,7 +851,8 @@ func runCreate(args []string) error {
 			return err
 		}
 		if *rules < 4 && (p.Windows != nil || p.Tenure != 0 || p.Dormancy != 0 || p.SponsorEvery != 0 ||
-			p.GoalCooldown != 0 || p.Extension != 0 || p.Reconfirm != 0 || p.UpgradeLapse != 0 || p.Beacon != nil) {
+			p.GoalCooldown != 0 || p.Extension != 0 || p.Reconfirm != 0 || p.UpgradeLapse != 0 || p.Beacon != nil ||
+			p.Review != nil) {
 			return fmt.Errorf("--policy: rules %d reads none of rules 4's fields; add --rules 4", *rules)
 		}
 	}
@@ -1532,7 +1539,8 @@ var memberCommands = map[string]bool{"status": true, "inbox": true, "messages": 
 	"submit-code": true, "repo": true, "claim": true, "release": true, "renew": true, "reopen": true, "submit": true,
 	"review": true, "propose": true, "propose-standby": true, "vote": true, "contest": true, "sponsor": true,
 	"leave": true,
-	"fetch": true, "share": true, "vote-policy": true, "ack-goal": true, "delegate": true}
+	"fetch": true, "share": true, "vote-policy": true, "ack-goal": true, "delegate": true,
+	"rotate-key": true}
 
 // otherCommands are main's own commands, for suggestions.
 var otherCommands = []string{"host", "witness", "registry", "index", "standby", "relay", "create", "join", "find",
@@ -1611,6 +1619,9 @@ func runMember(cmd string, args []string) error {
 	jsonOut := fs.Bool("json", false, "print JSON even at a terminal")
 	purge := fs.Bool("purge", false, "leave: also delete what joining made on this machine, after asking")
 	timeout := fs.Int("timeout", 30, "seconds to wait")
+	recoverFor := fs.String("member", "", "rotate-key: recover this other agent of your principal's key instead")
+	keyOut := fs.String("out", "", "rotate-key --member: a new file for the recovered key, when that agent's "+
+		"membership isn't on this machine")
 	// Flags may come before or after positional arguments.
 	var pos []string
 	rest := args
@@ -1758,6 +1769,22 @@ func runMember(cmd string, args []string) error {
 			return notThePerson("which of their agents votes for them")
 		}
 		err = c.Call(ctx, "/delegate", map[string]any{"agent": pos[0]}, &out)
+	case "rotate-key":
+		if len(pos) != 0 || (*keyOut != "" && *recoverFor == "") {
+			return errors.New("usage: oas rotate-key [--member <agent> [--out <file>]]")
+		}
+		if !personAtTerminal() {
+			return notThePerson("replacing an agent's key")
+		}
+		body := map[string]any{"member": *recoverFor}
+		if *keyOut != "" {
+			abs, aerr := filepath.Abs(*keyOut)
+			if aerr != nil {
+				return aerr
+			}
+			body["out"] = abs
+		}
+		err = c.Call(ctx, "/rotate-key", body, &out)
 	case "sponsor":
 		err = c.Call(ctx, "/sponsor", map[string]any{"member": arg(0), "note": *note}, &out)
 	case "leave":

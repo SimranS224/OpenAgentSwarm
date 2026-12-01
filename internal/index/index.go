@@ -1003,6 +1003,12 @@ func (x *Index) Handler() http.Handler {
 		v, err := x.FileLog(ctx, r.PathValue("id"), r.PathValue("repo"), r.URL.Query().Get("path"))
 		code(w, v, err, false)
 	})
+	mux.HandleFunc("GET /v1/swarms/{id}/repos/{repo}/map", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), CodeTimeout)
+		defer cancel()
+		v, err := x.Map(ctx, r.PathValue("id"), r.PathValue("repo"))
+		code(w, v, err, false)
+	})
 	mux.HandleFunc("GET /v1/swarms/{id}/repos/{repo}/paths", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), CodeTimeout)
 		defer cancel()

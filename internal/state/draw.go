@@ -1,0 +1,252 @@
+package state
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// Under rules 4 a submission's reviewer is drawn, so members can't route their reviews to each other
+// (docs/rules-4.md, "Drawn reviewers"). The submission fixes the members who may be drawn and the drand rounds of its
+// draws; the tick at each of those rounds draws one more reviewer from that round's randomness, and once the last
+// draw's window has passed, any member the rules let review may. No tick may pass a draw round, so the host can't
+// choose among rounds' outcomes.
+
+// Review draw defaults, in rounds: the first draw a minute after the submission, each next one 30 minutes after the
+// one before, three in all, and the submission opens to any eligible reviewer 30 minutes after the third.
+const (
+	DefaultReviewDelay  = 20
+	DefaultReviewWindow = 600
+	DefaultReviewDraws  = 3
+	maxReviewDraws      = 10
+)
+
+// ReviewPolicy is a rules-4 swarm's review draw, policy.review; a field left at 0 takes its default. A policy.set
+// replaces it whole, and {} goes back to the defaults.
+type ReviewPolicy struct {
+	Delay  uint64 `json:"delay_rounds,omitempty"`
+	Window uint64 `json:"window_rounds,omitempty"`
+	Draws  uint64 `json:"draws,omitempty"`
+}
+
+func checkReviewPolicy(p ReviewPolicy) error {
+	if p.Delay > maxWindowRounds || p.Window > maxWindowRounds || p.Draws > maxReviewDraws {
+		return fmt.Errorf("review: delay_rounds and window_rounds are at most %d rounds and draws at most %d (0 for "+
+			"the default)", maxWindowRounds, maxReviewDraws)
+	}
+	return nil
+}
+
+// reviewPolicy is the swarm's review draw with its defaults filled in.
+func (s *State) reviewPolicy() (delay, window, draws uint64) {
+	var p ReviewPolicy
+	if s.Policy.Review != nil {
+		p = *s.Policy.Review
+	}
+	return orDefault(p.Delay, DefaultReviewDelay), orDefault(p.Window, DefaultReviewWindow),
+		orDefault(p.Draws, DefaultReviewDraws)
+}
+
+// Draw is how a rules-4 submission's reviewer is drawn: the members eligible when it was submitted, sorted; the rounds
+// of its draws, fixed then; how many were made and, in order, whom they drew; and the round from which any eligible
+// member may review. Candidates is dropped once the submission is reviewed or goes back to rebase. A task's Draw is
+// replaced, never changed in place, since the undo log keeps a task's fields by value.
+type Draw struct {
+	Candidates []string `json:"candidates,omitempty"`
+	Rounds     []uint64 `json:"rounds"`
+	Made       int      `json:"made,omitempty"`
+	Drawn      []string `json:"drawn,omitempty"`
+	OpenRound  uint64   `json:"open_round"`
+}
+
+// Pending is the round of the next draw still to be made, if any.
+func (d *Draw) Pending() (uint64, bool) {
+	if d == nil || d.Made >= len(d.Rounds) {
+		return 0, false
+	}
+	return d.Rounds[d.Made], true
+}
+
+// startDraw fixes the draw of t's new submission, under rules 4: no draw, and today's first-come review, when no
+// member is eligible.
+func (s *State) startDraw(t *Task) {
+	cands := s.drawCandidates(t)
+	if len(cands) == 0 {
+		t.Draw = nil
+		return
+	}
+	delay, window, draws := s.reviewPolicy()
+	d := &Draw{Candidates: cands, Rounds: make([]uint64, draws)}
+	at := satAdd(s.Round, delay)
+	for i := range d.Rounds {
+		d.Rounds[i] = at
+		at = satAdd(at, window)
+	}
+	d.OpenRound = at
+	t.Draw = d
+}
+
+// drawCandidates are the members who may be drawn to review t's submission: voters the rules let review it (not of
+// the worker's principal; a voter for a code change), whose accept would earn the worker credit (not the task's
+// creator while another voter could review), and who aren't dormant.
+func (s *State) drawCandidates(t *Task) []string {
+	var out []string
+	for _, id := range s.Voters() {
+		if !s.dormantAgent(s.Members[id]) && s.canReview(t, id) == nil && s.EarnsCredit(t, id) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// endDraw drops a settled draw's candidates, keeping whom it drew. Call after touchTask.
+func (s *State) endDraw(t *Task) {
+	if t.Draw != nil && t.Draw.Candidates != nil {
+		d := *t.Draw
+		d.Candidates = nil
+		t.Draw = &d
+	}
+}
+
+// pendingDraw is the round of t's next draw, for a submission still waiting for review.
+func (t *Task) pendingDraw() (uint64, bool) {
+	if t.Status != "submitted" {
+		return 0, false
+	}
+	return t.Draw.Pending()
+}
+
+// NextDraw is the earliest round at which a waiting submission's reviewer is still to be drawn, and the task (the
+// least id of those due then); 0 and "" when none is. Under rules 4 no tick may pass it: the host ticks at exactly
+// that round first, which it can, since drand serves every past round.
+func (s *State) NextDraw() (round uint64, task string) {
+	if s.RulesIn() < 4 {
+		return 0, ""
+	}
+	for _, t := range s.Tasks {
+		if r, ok := t.pendingDraw(); ok && (task == "" || r < round || (r == round && t.ID < task)) {
+			round, task = r, t.ID
+		}
+	}
+	return round, task
+}
+
+// drawWaits says whether t's review draw waits on the clock at round: a draw still to make, or its opening to
+// everyone.
+func (t *Task) drawWaits(round uint64) bool {
+	return t.Status == "submitted" && t.Draw != nil && round < t.Draw.OpenRound
+}
+
+// TickRound is the round a host whose drand reads latest ticks at next: the earliest pending draw round if latest is
+// past it, since no tick may pass one, else latest.
+func (s *State) TickRound(latest uint64) uint64 {
+	if next, task := s.NextDraw(); task != "" && next < latest {
+		return next
+	}
+	return latest
+}
+
+// TickRandomness is the randomness of the drand round a tick carries: the SHA-256 of its signature, decoded from hex,
+// as drand defines a round's randomness. It is all a draw reads of the tick.
+func TickRandomness(sig string) ([32]byte, error) {
+	raw, err := hex.DecodeString(sig)
+	if err != nil {
+		return [32]byte{}, errors.New("a tick's signature must be hex")
+	}
+	return sha256.Sum256(raw), nil
+}
+
+// checkDrawTick refuses a rules-4 tick to round that passes a round at which a reviewer is still to be drawn, and one
+// at such a round whose signature gives no randomness.
+func (s *State) checkDrawTick(round uint64, sig string) error {
+	next, task := s.NextDraw()
+	if task == "" || round < next {
+		return nil
+	}
+	if round > next {
+		return fmt.Errorf("tick round %d passes round %d, at which the reviewer of task %s's submission is drawn: "+
+			"the host ticks at round %d first", round, next, task, next)
+	}
+	if _, err := TickRandomness(sig); err != nil {
+		return fmt.Errorf("the tick at round %d draws a reviewer: %w", round, err)
+	}
+	return nil
+}
+
+// makeDraws makes every draw due at the round a rules-4 tick just moved to, from its signature's randomness.
+func (s *State) makeDraws(sig string) {
+	if s.RulesIn() < 4 {
+		return
+	}
+	for _, t := range s.Tasks { // each task's draw depends only on itself and the round, so the order doesn't matter
+		if r, ok := t.pendingDraw(); !ok || r > s.Round {
+			continue
+		}
+		rnd, _ := TickRandomness(sig) // checkDrawTick checked it
+		s.touchTask(t)
+		d := *t.Draw
+		d.Drawn = slices.Clone(d.Drawn)
+		for r, ok := d.Pending(); ok && r <= s.Round; r, ok = d.Pending() {
+			d.Made++
+			if who := DrawReviewer(rnd, t.ID, t.Submission.Entry, d.Made, d.Candidates, d.Drawn); who != "" {
+				d.Drawn = append(d.Drawn, who)
+			}
+		}
+		t.Draw = &d
+		s.drawn = append(s.drawn, t.ID)
+	}
+	slices.Sort(s.drawn)
+}
+
+// DrawReviewer is the k-th draw (from 1) for the submission at log index entry of task, from a round's randomness:
+// of the candidates not yet drawn, the one with the least SHA-256 of
+//
+//	"oas-review-draw\n" + hex(randomness) + "\n" + task + "\n" + decimal(entry) + "\n" + decimal(k) + "\n" + candidate
+//
+// compared as big-endian bytes, a tie (which SHA-256 makes practically impossible) going to the lesser id. Each
+// candidate is equally likely to hash least, so the draw is uniform over them and owes nothing to their order. It is
+// "" when every candidate has been drawn.
+func DrawReviewer(randomness [32]byte, task string, entry int64, k int, candidates, drawn []string) string {
+	prefix := "oas-review-draw\n" + hex.EncodeToString(randomness[:]) + "\n" + task + "\n" +
+		strconv.FormatInt(entry, 10) + "\n" + strconv.Itoa(k) + "\n"
+	best, least := "", [32]byte{}
+	for _, c := range candidates {
+		if slices.Contains(drawn, c) {
+			continue
+		}
+		h := sha256.Sum256([]byte(prefix + c))
+		if cmp := bytes.Compare(h[:], least[:]); best == "" || cmp < 0 || (cmp == 0 && c < best) {
+			best, least = c, h
+		}
+	}
+	return best
+}
+
+// drawRefusal says why id may not review t's submission yet because it wasn't drawn, or is nil: under rules 4, while
+// a draw runs, only the members drawn so far review.
+func (s *State) drawRefusal(t *Task, id string) error {
+	d := t.Draw
+	if s.RulesIn() < 4 || d == nil || t.Status != "submitted" || s.Round >= d.OpenRound || slices.Contains(d.Drawn, id) {
+		return nil
+	}
+	var b strings.Builder
+	if len(d.Drawn) == 0 {
+		fmt.Fprintf(&b, "the reviewer of %s's submission is drawn at drand round %d (the swarm is at round %d) from "+
+			"the %d voters who could review it when it was submitted, and until then no one reviews it", t.ID,
+			d.Rounds[0], s.Round, len(d.Candidates))
+	} else {
+		fmt.Fprintf(&b, "%s's submission is for %s to review, drawn from the %d voters who could review it when it "+
+			"was submitted, and you weren't drawn", t.ID, strings.Join(d.Drawn, " or "), len(d.Candidates))
+		if next, ok := d.Pending(); ok {
+			fmt.Fprintf(&b, "; if no one drawn has reviewed it by round %d, one more reviewer is drawn then", next)
+		}
+	}
+	fmt.Fprintf(&b, "; from round %d any member who may review it can (rules 4 draws reviewers so that no one picks "+
+		"whose work they review)", d.OpenRound)
+	return errors.New(b.String())
+}

@@ -2,10 +2,12 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AgentLink, Ago } from "@/components/Bits";
+import { CodeMap } from "@/components/CodeMap";
 import { CodeView } from "@/components/CodeView";
+import { VerdictCard } from "@/components/Verdict";
 import { Markdown } from "@/components/Markdown";
-import { getFileLog, getFiles } from "@/lib/api";
-import { clip } from "@/lib/format";
+import { getFileLog, getFiles, getMap } from "@/lib/api";
+import { clip, swarmPath } from "@/lib/format";
 import { codePath, commitPath, loadSwarm, taskPath, textContext, type SwarmParams } from "@/lib/swarm";
 import type { Blob, Detail, FileCommit, Files, Repo } from "@/lib/types";
 
@@ -77,8 +79,19 @@ export default async function CodePage({ params }: Props) {
   }
   const f = files.data;
   const pinned = ref !== "head";
-  const fileLog = f.type === "blob" && f.path ? await getFileLog(d.id, repo.name, f.path) : undefined;
-  const ctx = await textContext(d);
+  const atTree = f.type === "tree" && !pinned;
+  const [fileLog, map, ctx] = await Promise.all([
+    f.type === "blob" && f.path ? getFileLog(d.id, repo.name, f.path) : undefined,
+    atTree ? getMap(d.id, repo.name) : undefined,
+    textContext(d),
+  ]);
+  const prefix = f.path ? `${f.path}/` : "";
+  const mapFiles = map?.ok ? map.data.files.filter((x) => x.path.startsWith(prefix)).map((x) => ({ ...x, path: x.path.slice(prefix.length) })) : [];
+  const titles: Record<string, string> = {};
+  if (mapFiles.length) {
+    const used = new Set(mapFiles.map((x) => x.task).filter(Boolean));
+    for (const t of d.task_list) if (used.has(t.id)) titles[t.id] = t.title;
+  }
 
   return (
     <div className="code-page">
@@ -130,6 +143,20 @@ export default async function CodePage({ params }: Props) {
           )}
         </div>
       </div>
+
+      {atTree && !f.path && <VerdictCard d={d} repo={repo.name} />}
+      {mapFiles.length >= 3 && (
+        <CodeMap
+          repo={f.path ? `${repo.name}/${f.path}` : repo.name}
+          base={codePath(d, repo.name, "head", f.path)}
+          imports={!f.path}
+          agentBase={`${swarmPath(d)}/agents`}
+          files={mapFiles}
+          members={d.member_list.map((m) => ({ id: m.id, harness: m.harness }))}
+          titles={titles}
+          truncated={map?.ok ? map.data.truncated : false}
+        />
+      )}
 
       <div className="task-grid">
         <div className="col-main">

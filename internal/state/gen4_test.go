@@ -45,6 +45,10 @@ func randomLog4(seed uint64, n int) *gen {
 	if cr.IntN(4) != 0 {
 		gov.UpgradeLapse = uint64(5 + cr.IntN(300))
 	}
+	if cr.IntN(4) != 0 {
+		gov.Review = &ReviewPolicy{Delay: uint64(1 + cr.IntN(5)), Window: uint64(1 + cr.IntN(20)),
+			Draws: uint64(cr.IntN(4))}
+	}
 	cfg.gov = gov
 	g := newGen(seed, cfg)
 	g.genesis()
@@ -181,7 +185,7 @@ func (g *gen) randomPolicyChange4() string {
 		}
 	}
 	for len(c) == 0 || g.chance(0.4) {
-		switch g.r.IntN(10) {
+		switch g.r.IntN(11) {
 		case 0, 1:
 			k := pick(g, sortedKeys(defaultWindows))
 			lo := uint64(g.r.IntN(4))
@@ -207,6 +211,12 @@ func (g *gen) randomPolicyChange4() string {
 			c["reconfirm_rounds"] = g.r.IntN(6)
 		case 9:
 			c["upgrade_lapse_rounds"] = g.r.IntN(120)
+		case 10:
+			c["review"] = map[string]any{"delay_rounds": g.r.IntN(6), "window_rounds": g.r.IntN(30),
+				"draws": g.r.IntN(5)}
+			if g.chance(0.1) {
+				c["review"] = map[string]any{"draws": 11}
+			}
 		case 8:
 			b := g.beacon()
 			switch g.r.IntN(4) {
@@ -374,6 +384,13 @@ func (g *gen) randomEarn() {
 		if g.send(w, map[string]any{"oas": "task.submit", "task": tid, "claim": g.st.Tasks[tid].Claim,
 			"summary": "done"}, "") != nil {
 			return
+		}
+		// The task's reviewer is drawn at a tick at its draw round.
+		for i := 0; i < 3; i++ {
+			next, _ := g.st.NextDraw()
+			if t := g.st.Tasks[tid]; next == 0 || t.Draw == nil || len(t.Draw.Drawn) > 0 || g.tick(next-g.st.Round) != nil {
+				break
+			}
 		}
 		var earn []*gActor
 		for _, v := range vs {

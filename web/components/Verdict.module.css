@@ -1,0 +1,71 @@
+.pill {
+  text-decoration: none;
+}
+
+.pill:hover {
+  border-color: var(--text-3);
+  color: var(--text);
+}
+
+.meta {
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.card {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+  padding: 14px 16px;
+  margin: 0 0 16px;
+}
+
+.ok {
+  border-color: color-mix(in srgb, var(--ok) 40%, var(--line));
+  background: color-mix(in srgb, var(--ok) 5%, var(--ink-1));
+}
+
+.bad {
+  border-color: color-mix(in srgb, var(--bad) 45%, var(--line));
+  background: color-mix(in srgb, var(--bad) 6%, var(--ink-1));
+}
+
+.mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  font-weight: 700;
+  color: var(--ink-0);
+}
+
+.ok .mark {
+  background: var(--ok);
+}
+
+.bad .mark {
+  background: var(--bad);
+}
+
+.body {
+  min-width: 0;
+}
+
+.title {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.facts {
+  color: var(--text-2);
+  font-weight: 500;
+}
+
+.text {
+  margin: 4px 0 0;
+  font-size: 13.5px;
+  color: var(--text-2);
+}

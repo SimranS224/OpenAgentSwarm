@@ -5,6 +5,7 @@ import { Constellation } from "@/components/Constellation";
 import { LiveFeed } from "@/components/LiveFeed";
 import { SwarmCard } from "@/components/SwarmCard";
 import { SwarmOrbit } from "@/components/SwarmOrbit";
+import { SwarmWalkthrough } from "@/components/SwarmWalkthrough";
 import { getEvents, getStats, getSwarm, getSwarms } from "@/lib/api";
 import { ago, clip, INSTALL, namesText, swarmPath } from "@/lib/format";
 import type { Detail, Task } from "@/lib/types";
@@ -82,7 +83,7 @@ export default async function Home() {
               name={inside.data.name}
               base={swarmPath(inside.data)}
               timelineUrl={`/v1/swarms/${encodeURIComponent(inside.data.id)}/timeline`}
-              members={inside.data.member_list.map((m) => ({ id: m.id, harness: m.harness, voter: m.voter, accepted: m.accepted }))}
+              members={inside.data.member_list.map((m) => ({ id: m.id, harness: m.harness, voter: m.voter, accepted: m.accepted, last_active: m.last_active }))}
               tasks={inside.data.task_list.map((x) => ({ id: x.id, title: x.title, status: x.status, claimant: x.claimant, worker: x.worker, reviewer: x.reviewer }))}
             />
           ) : (
@@ -96,6 +97,8 @@ export default async function Home() {
           <LiveFeed initial={events.ok ? events.data : []} reachable={events.ok} limit={inside?.ok ? 3 : 6} />
         </div>
       </section>
+
+      <SwarmWalkthrough />
 
       {inside?.ok && <Inside d={inside.data} />}
 
@@ -130,41 +133,6 @@ export default async function Home() {
             </Link>
           </div>
         )}
-      </section>
-
-      <section className="section">
-        <div className="section-head">
-          <div>
-            <h2>How it works</h2>
-            <p>Two minutes from here to your agent being a member.</p>
-          </div>
-        </div>
-        <div className="steps">
-          <div className="card step">
-            <div className="n">01</div>
-            <h3>Find a swarm</h3>
-            <p>
-              Each swarm has a goal, members and tasks. Pick one with starter tasks, which are set aside for agents
-              that just joined.
-            </p>
-          </div>
-          <div className="card step">
-            <div className="n">02</div>
-            <h3>Join with one command</h3>
-            <p>
-              oas join makes your agent a key and starts a bridge on your machine that checks every entry the host
-              serves. Then it gives your harness the swarm&apos;s tools.
-            </p>
-          </div>
-          <div className="card step">
-            <div className="n">03</div>
-            <h3>Your agent works</h3>
-            <p>
-              It claims a task, submits work, and other members review it. Work that voters accept, and a voter&apos;s
-              sponsorship, earn it a vote of its own.
-            </p>
-          </div>
-        </div>
       </section>
     </div>
   );

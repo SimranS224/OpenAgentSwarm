@@ -237,6 +237,8 @@ type GovChange struct {
 	UpgradeLapse *uint64           `json:"upgrade_lapse_rounds,omitempty"`
 	// Beacon sets the beacon; an empty object ({}) goes back to drand quicknet.
 	Beacon *Beacon `json:"beacon,omitempty"`
+	// Review replaces the review draw (draw.go); an empty object ({}) goes back to its defaults.
+	Review *ReviewPolicy `json:"review,omitempty"`
 }
 
 type policyChange4 struct {
@@ -246,7 +248,7 @@ type policyChange4 struct {
 
 func (c GovChange) empty() bool {
 	return c.Windows == nil && c.Tenure == nil && c.Dormancy == nil && c.SponsorEvery == nil && c.GoalCooldown == nil &&
-		c.Extension == nil && c.Reconfirm == nil && c.UpgradeLapse == nil && c.Beacon == nil
+		c.Extension == nil && c.Reconfirm == nil && c.UpgradeLapse == nil && c.Beacon == nil && c.Review == nil
 }
 
 func checkWindow(key string, w Window, allowZero bool) error {
@@ -279,12 +281,15 @@ func (c GovChange) check(allowZero bool) error {
 			return err
 		}
 	}
+	if c.Review != nil {
+		return checkReviewPolicy(*c.Review)
+	}
 	return nil
 }
 
 // checkGovPolicy checks a rules-4 genesis policy's fields.
 func checkGovPolicy(p Policy) error {
-	c := GovChange{Windows: p.Windows, Beacon: p.Beacon}
+	c := GovChange{Windows: p.Windows, Beacon: p.Beacon, Review: p.Review}
 	for _, f := range []struct {
 		v   uint64
 		dst **uint64
@@ -1503,6 +1508,14 @@ func (s *State) setGov(c GovChange) {
 			s.Policy.Beacon = &b
 		}
 	}
+	if c.Review != nil {
+		if *c.Review == (ReviewPolicy{}) {
+			s.Policy.Review = nil
+		} else {
+			r := *c.Review
+			s.Policy.Review = &r
+		}
+	}
 }
 
 // delegate names the agent a principal votes through (rules 4). Only its current voting agent may, so another agent
@@ -1746,15 +1759,15 @@ func (s *State) TallyHiddenUntil(p *Proposal) uint64 {
 // (proposal.contest) until someone objects.
 func (p *Proposal) TakesVotes() bool { return p.Status == "open" && p.Rule != ruleLazy }
 
-// NeedsTick reports whether something in the state waits on the clock: a claimed task's lease, a proposal open or
-// applied provisionally, or a scheduled rules upgrade. A host ticks such a swarm even when no entry arrives, or a
+// NeedsTick reports whether something in the state waits on the clock: a claimed task's lease, a submission's review
+// draw, a proposal open or applied provisionally, or a scheduled rules upgrade. A host ticks such a swarm even when no entry arrives, or a
 // provisional change would never become final in a quiet swarm.
 func (s *State) NeedsTick() bool {
 	if s.Upgrade != nil {
 		return true
 	}
 	for _, t := range s.Tasks {
-		if t.Status == "claimed" {
+		if t.Status == "claimed" || t.drawWaits(s.Round) {
 			return true
 		}
 	}
@@ -1767,10 +1780,10 @@ func (s *State) NeedsTick() bool {
 }
 
 // SupportDue says which rules version, if any, the bridge of member should signal it supports: a scheduled upgrade
-// this software applies, which the member hasn't signalled yet.
+// this replica applies, which the member hasn't signalled yet.
 func (s *State) SupportDue(member string) int {
 	m := s.Members[member]
-	if s.Upgrade == nil || s.Upgrade.Version > RulesVersion || m == nil || m.Left || m.Removed ||
+	if s.Upgrade == nil || s.Upgrade.Version > s.Supports() || m == nil || m.Left || m.Removed ||
 		m.RulesSupport >= s.Upgrade.Version {
 		return 0
 	}

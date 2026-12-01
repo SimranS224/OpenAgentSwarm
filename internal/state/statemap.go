@@ -108,9 +108,9 @@ func (s *State) snapTick(index int64, id string, round uint64, root string) {
 	s.tickMap = &tickMap{ref: TickRef{Index: index, ID: id, Round: round}, root: root, snap: s.cache.smap.tree.Snapshot()}
 }
 
-// mapped says the root is the state map's: under rules 4, on a build that applies them (a test replaying as an older
-// build, capRules, gets the flat root such a build computes).
-func (s *State) mapped() bool { return s.RulesIn() >= 4 && appliedRules >= 4 }
+// mapped says the root is the state map's: under rules 4, on a replica that applies them (a test replaying as an
+// older build, capRules or SupportRules, gets the flat root such a build computes).
+func (s *State) mapped() bool { return s.RulesIn() >= 4 && s.Supports() >= 4 }
 
 // mapRoot is Root under rules 4.
 func (s *State) mapRoot() string {

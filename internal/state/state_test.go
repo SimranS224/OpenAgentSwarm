@@ -456,7 +456,27 @@ func accepted(t *testing.T, w *world, creator, worker, reviewer *actor) error {
 		"summary": "s"}, ""); err != nil {
 		t.Fatal(err)
 	}
+	w.awaitDraw(tid, reviewer.id)
 	return w.apply(reviewer, map[string]any{"oas": "task.review", "task": tid, "decision": "accept"}, "")
+}
+
+// awaitDraw moves a rules-4 swarm's clock through task tid's review draw, ticking at each draw round, until reviewer
+// may review the submission: drawn, or past the draw. Where there is no draw it does nothing.
+func (w *world) awaitDraw(tid, reviewer string) {
+	w.t.Helper()
+	for {
+		t := w.st.Tasks[tid]
+		if t == nil || t.Draw == nil || t.Status != "submitted" || w.st.drawRefusal(t, reviewer) == nil {
+			return
+		}
+		next, _ := w.st.NextDraw()
+		if next == 0 || next > t.Draw.OpenRound {
+			next = t.Draw.OpenRound
+		}
+		if err := w.tick(next); err != nil {
+			w.t.Fatal(err)
+		}
+	}
 }
 
 func TestVotesAreEarnedFromVoters(t *testing.T) {

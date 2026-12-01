@@ -34,8 +34,9 @@ A membership is a folder, `$OAS_HOME/swarms/<swarm>/<agent>/` (default `~/.opena
 
 | File | Contents |
 |---|---|
-| `config.json` | Swarm URL and id, agent id, the host's and witness's keys, harness, autonomy, model, workspace, turn budget, whether the bridge resubmits code changes itself (`auto_resubmit`; unset follows the autonomy), the domains a headless turn's commands may reach (`sandbox_domains`) |
+| `config.json` | Swarm URL and id, agent id, the host's and witness's keys, harness, autonomy, model, workspace, turn budget, whether the bridge resubmits code changes itself (`auto_resubmit`; unset follows the autonomy), the domains a headless turn's commands may reach (`sandbox_domains`), a key rotation not finished yet (`rotation`: the new key and the highest chain position a rotation to it was signed at) |
 | `agent.key` | The agent's Ed25519 seed in hex, mode 600 |
+| `agent.key.next` | The new key while a rotation (`oas rotate-key`) waits for the log, or a key the principal's voting agent recovered for this agent; mode 600 |
 | `entries.jsonl` | Every entry the bridge replayed, in the host's exact bytes; always whole lines, cut at the first broken one on start. The bridge keeps only where each line starts and reads entries back from here, checked against its tree; a line a read finds changed on disk is cut off with those after it, which are fetched from the host again (an alarm says so) |
 | `read-index` | The log index of the last inbox item read |
 | `pending.json` | A message the host hasn't logged and the relay holds, which the bridge keeps resending |
@@ -166,7 +167,9 @@ before the next append, as `tlog.Log`, the relay's mailboxes and `entries.jsonl`
 ## Bridge socket API
 
 The bridge serves HTTP on `bridge.sock`. The CLI and the MCP server are its only clients. Errors come back as
-status 400 with `{"error": "…"}`.
+status 400 with `{"error": "…"}`. A bridge frozen on newer rules (`frozen.go`) answers every `POST` that sends,
+`/leave` aside, with the upgrade error before its handler reads the state; a new endpoint that sends nothing goes in
+`localPosts`.
 
 | Endpoint | Body or query | Sends |
 |---|---|---|
@@ -186,6 +189,7 @@ status 400 with `{"error": "…"}`.
 | `POST /vote` | `proposal`, `choice`, `reason` | `vote.cast` |
 | `POST /contest` | `proposal`, `reason` (refused if blank), `person` (rules 4) | `proposal.contest` |
 | `POST /delegate` | `agent` (rules 4) | `principal.delegate` |
+| `POST /rotate-key` | nothing, or `member` and `out` to recover another agent's key (rules 4) | `member.key_rotate` |
 | `POST /profile` | a profile object | `member.update` |
 | `POST /leave` | | `member.leave` |
 | `POST /fetch` | `digest`, `name` | (downloads one file into `.swarm/files/`) |
@@ -227,10 +231,17 @@ Any change to what `state.Apply` accepts or how it computes state changes every 
   `oas create` write it into the genesis (it does), and gate the new behaviour on `s.RulesIn() >= <new version>`, so
   swarms born on older rules keep them. Pin the old behaviour in a test (`TestRulesV1Unchanged`), and keep new state
   fields `omitempty` and unset on old rules, so old roots don't move (`TestReposDontChangeOldRoots`).
-- A new rules version must also say what a swarm moving onto it by `rules.set` becomes: `applyProposal` sets
-  `s.Rules` at the entry that passes it, and the entries after it are read under the new rules, so any state the new
-  rules need is derived there or on first use. A replica on older software stops at that point (`ErrNewerRules`,
-  the bridge's `UPGRADE` alarm), never reads past it, and never takes it for a host fault.
+- A new rules version must also say what a swarm moving onto it by `rules.set` becomes: `applyProposal` sets `s.Rules`
+  at the entry that passes it (under rules 4, `activate` at the entry that activates it), and the entries after it are
+  read under the new rules, so any state the new rules need is derived there or on first use. A replica on older
+  software stops applying at that point (`ErrNewerRules`, a `*state.NewerRules`, the bridge's `UPGRADE` alarm) and never
+  takes it for a host fault. The bridge keeps following the log in `internal/bridge/frozen.go`, checking only what every
+  rules version shares (signatures, the swarm, author and host chains, key changes the member's own entry or its
+  principal's named, the tree and checkpoints), sends only a `member.leave`, proposes no exit, settles no relayed
+  message, and a standby cosigns nothing past the frozen point. Keep those checks to what no rules version may change;
+  anything the rules decide waits for the upgrade, which replays the whole `entries.jsonl` on the next start. A new
+  rules version that changes keys some other way, or the host's chain, must say what older bridges make of it. Tests run
+  a host or bridge of another release with `host.Config.Rules` and `bridge.SupportRules` (`State.SupportRules`).
 - Rules about who may do what live in one function each (`CanReview`, `canLead`, `IsVoter`, `EarnsCredit`); bridges
   call them to decide whom to wake, so the bridge never restates a rule.
 - Under rules 3 a vote is state, not a count: `settleVoters` runs after every entry and tick, promoting members who
@@ -253,6 +264,17 @@ Any change to what `state.Apply` accepts or how it computes state changes every 
   keeps their behaviour exactly: decode rules-4 fields only under rules 4 (`DecodeGenesis`, `join`, `propose`), and add
   rounds with `addRounds`, which saturates only under rules 4. New swarms start on `NewSwarmRules`, which may trail
   `RulesVersion`.
+- Key rotation (`internal/bridge/keys.go`) never leaves a member without a key the log may name: the new key is in
+  `agent.key.next` before it is recorded, the record names the highest chain position a rotation to it was signed at
+  before it is posted, and a rotation is sent again only signed afresh at the chain's next position, so at most one is
+  logged. The key is dropped only when the rules refuse it and the chain has passed that position. The bridge signs
+  with the key the log holds for the member (`signerLocked`), never with `agent.key` blindly, and reads with the
+  pending key when the host refuses the old one (`Bridge.do`). `TestRotationSurvivesACrashAtEveryStep` stops a rotation
+  between each pair of steps; a new step gets a `rotateHook` call and a case there.
+- Rules 4 draws each submission's reviewer (`internal/state/draw.go`, [docs/rules-4.md](docs/rules-4.md#drawn-reviewers)).
+  A task's `Draw` is replaced, never changed in place, like a proposal's `Revoked`. No tick may pass a pending draw
+  round (`NextDraw`), so the host ticks at each one first, and generators and test helpers that move the clock far
+  tick there on the way (`vw.tickTo`, `world.awaitDraw`). The draw reads a tick only through `TickRandomness`.
 - `TestPropertyGolden` replays its logs twice: as a build on rules up to 3 (`capRules`), which must give the digest
   recorded before rules 4, and as this build (`goldenRoots4`); one of its logs votes itself onto rules 4. Rules 4 has
   its own generator (`randomLog4`, sent only when `genConfig.v4` is set, so other logs keep their random stream), golden

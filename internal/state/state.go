@@ -104,6 +104,8 @@ type Policy struct {
 	Reconfirm    uint64            `json:"reconfirm_rounds,omitempty"`
 	UpgradeLapse uint64            `json:"upgrade_lapse_rounds,omitempty"`
 	Beacon       *Beacon           `json:"beacon,omitempty"`
+	// Review is the review draw (draw.go): when a submission's reviewer is drawn, and how often again.
+	Review *ReviewPolicy `json:"review,omitempty"`
 }
 
 // policy3 is Policy as rules 1 to 3 read it, without rules 4's fields.
@@ -554,6 +556,8 @@ type Task struct {
 	Repo string `json:"repo,omitempty"`
 	// Rebase is set when another submission advanced the repository's head past this task's submission.
 	Rebase bool `json:"rebase,omitempty"`
+	// Draw is how a rules-4 submission's reviewer is drawn (draw.go).
+	Draw *Draw `json:"draw,omitempty"`
 }
 
 // Submitted is a task submission.
@@ -683,9 +687,11 @@ type State struct {
 	Upgrade          *Upgrade          `json:"upgrade,omitempty"`
 
 	requeued []string          // tasks the entry being applied sent back for a rebase; not part of the state
+	drawn    []string          // tasks whose reviewer the entry being applied drew; not part of the state
 	undone   map[string]string // tasks whose accepted change a reset dropped, to their worker; not part of the state
 	undo     *undo             // what ApplyTx needs to undo the entry being applied (change.go)
 	cache    *rootCache        // encodings Root keeps until Apply changes them (root.go)
+	supports int               // the newest rules this replica applies, if a test set one (SupportRules)
 	tickMap  *tickMap          // the state map the latest rules-4 tick committed to (statemap.go)
 }
 
@@ -709,6 +715,8 @@ type Effect struct {
 	Requeued []string
 	// Undone maps each task whose accepted change a reset dropped to the member who made it.
 	Undone map[string]string
+	// Drawn lists the tasks whose next reviewer this tick drew (rules 4).
+	Drawn []string
 }
 
 // New returns an empty state; the genesis entry fills it.
@@ -739,6 +747,20 @@ func (s *State) IsVoter(id string) bool {
 	}
 	return m.Accepted >= 1
 }
+
+// Supports is the newest rules version this replica applies: RulesVersion, unless a test set another, for this
+// replica (SupportRules) or for every replica (capRules).
+func (s *State) Supports() int {
+	if s.supports != 0 {
+		return s.supports
+	}
+	return appliedRules
+}
+
+// SupportRules makes this replica apply rules up to v rather than RulesVersion, standing for another release in a
+// test: lower for an older oas, higher for a newer one whose later versions this build reads as its newest. Only
+// tests call it.
+func (s *State) SupportRules(v int) { s.supports = v }
 
 // RulesIn is the rules version the swarm runs: its genesis's, or 1 for a genesis that names none.
 func (s *State) RulesIn() int {
@@ -828,13 +850,31 @@ func (s *State) Clone() *State {
 	if err := json.Unmarshal(raw, c); err != nil {
 		panic(err)
 	}
+	c.supports = s.supports
 	return c
 }
 
 // ErrNewerRules is the error for an entry of a swarm on newer rules than this software applies, because it began on
 // them or voted to move to them. It isn't a verdict on the entry: a replica stops there, and upgrading oas lets it go
-// on.
+// on. The error Apply returns is a *NewerRules, which names the versions.
 var ErrNewerRules = errors.New("this swarm runs newer rules than this oas applies: upgrade oas to follow it")
+
+// NewerRules is the error for an entry the rules Supported can't read: the swarm runs (or, Genesis set, began on)
+// rules Rules.
+type NewerRules struct {
+	Rules, Supported int
+	Genesis          bool
+}
+
+func (e *NewerRules) Error() string {
+	how := "it moved to"
+	if e.Genesis {
+		how = "it runs"
+	}
+	return fmt.Sprintf("%v (%s rules %d; this oas applies rules up to %d)", ErrNewerRules, how, e.Rules, e.Supported)
+}
+
+func (e *NewerRules) Unwrap() error { return ErrNewerRules }
 
 // ApplyTx applies an entry and keeps its changes only if the rules accept it: a rejected entry leaves the state as
 // it was, but for the entry count, which still advances so every replica stays in step, except on newer rules,
@@ -877,9 +917,9 @@ func (s *State) Apply(index int64, id string, m proto.Message) (eff Effect, err 
 	defer func() {
 		s.Entries = index + 1
 		if err == nil {
-			eff.Requeued, eff.Undone = s.requeued, s.undone
+			eff.Requeued, eff.Undone, eff.Drawn = s.requeued, s.undone, s.drawn
 		}
-		s.requeued, s.undone = nil, nil
+		s.requeued, s.undone, s.drawn = nil, nil, nil
 	}()
 	meta, err := proto.Verify(m)
 	if err != nil {
@@ -899,9 +939,8 @@ func (s *State) Apply(index int64, id string, m proto.Message) (eff Effect, err 
 	if meta.Swarm != s.SwarmID {
 		return eff, fmt.Errorf("message is for swarm %q", meta.Swarm)
 	}
-	if s.RulesIn() > appliedRules {
-		return eff, fmt.Errorf("%w (it moved to rules %d; this oas applies rules up to %d)", ErrNewerRules, s.RulesIn(),
-			appliedRules)
+	if s.RulesIn() > s.Supports() {
+		return eff, &NewerRules{Rules: s.RulesIn(), Supported: s.Supports()}
 	}
 	if act.Kind == "clock.tick" {
 		return eff, s.tick(index, id, meta, act)
@@ -1013,8 +1052,8 @@ func (s *State) genesis(index int64, id string, m proto.Message, meta proto.Meta
 	if g.Rules < 0 {
 		return fmt.Errorf("rules version %d", g.Rules)
 	}
-	if g.Rules > appliedRules {
-		return fmt.Errorf("%w (it runs rules %d; this oas applies rules up to %d)", ErrNewerRules, g.Rules, appliedRules)
+	if g.Rules > s.Supports() {
+		return &NewerRules{Rules: g.Rules, Supported: s.Supports(), Genesis: true}
 	}
 	if !agentIDRe.MatchString(meta.Author) || reserved[meta.Author] {
 		return fmt.Errorf("invalid founder agent id %q", meta.Author)
@@ -1121,6 +1160,9 @@ func (s *State) tick(index int64, id string, meta proto.Meta, act proto.Action) 
 	if root := s.Root(); t.Root != root {
 		return fmt.Errorf("tick claims state root %s, replay gives %s", t.Root, root)
 	}
+	if err := s.checkDrawTick(t.Round, t.Sig); err != nil {
+		return err
+	}
 	if s.RulesIn() >= 4 {
 		if _, err := s.VerifyBeacon(t.Round, t.Sig); err != nil {
 			return err
@@ -1129,6 +1171,7 @@ func (s *State) tick(index int64, id string, meta proto.Meta, act proto.Action) 
 	s.snapTick(index, id, t.Round, t.Root)
 	s.Round = t.Round
 	s.HostN, s.HostLast = meta.N, id
+	s.makeDraws(t.Sig)
 	for _, tk := range s.Tasks { // each task's change depends only on itself, so the order doesn't matter
 		if tk.Status == "claimed" && tk.LeaseUntil < s.Round {
 			s.touchTask(tk)
@@ -1274,12 +1317,30 @@ func (s *State) EarnsCredit(t *Task, reviewer string) bool {
 	case s.RulesIn() == 2:
 		return true
 	}
-	return t.Creator != reviewer || len(s.Voters()) == 1
+	return t.Creator != reviewer || s.soleVoter(reviewer)
+}
+
+// soleVoter says whether no member but id votes.
+func (s *State) soleVoter(id string) bool {
+	for other := range s.Members {
+		if other != id && s.IsVoter(other) {
+			return false
+		}
+	}
+	return true
 }
 
 // CanReview says why a member may not review a task's submission, or nil if it may. Bridges use it to decide whom to
-// wake, so it is the one statement of the rule.
+// wake, so it is the one statement of the rule. Under rules 4 that includes the review draw (draw.go).
 func (s *State) CanReview(t *Task, id string) error {
+	if err := s.canReview(t, id); err != nil {
+		return err
+	}
+	return s.drawRefusal(t, id)
+}
+
+// canReview is CanReview without the draw: who may review t at all, and so who may be drawn.
+func (s *State) canReview(t *Task, id string) error {
 	mem := s.Members[id]
 	if mem == nil || mem.Left || mem.Removed {
 		return fmt.Errorf("%q is not a current member", id)
@@ -1457,6 +1518,9 @@ func (s *State) submit(index int64, m proto.Message, mem *Member, act proto.Acti
 	s.touchTask(t)
 	t.Status, t.Rebase = "submitted", false
 	t.Submission = &Submitted{By: mem.ID, Entry: index, Summary: summary, Artifacts: sub.Artifacts, Git: sub.Git}
+	if s.RulesIn() >= 4 {
+		s.startDraw(t)
+	}
 	return t.ID, nil
 }
 
@@ -1495,6 +1559,7 @@ func (s *State) review(mem *Member, act proto.Action) (string, error) {
 	if worker != nil {
 		s.touchMember(worker)
 	}
+	s.endDraw(t)
 	switch r.Decision {
 	case "accept":
 		if t.Repo != "" {
@@ -1586,6 +1651,7 @@ func (s *State) requeueStale(repo *Repo) {
 		s.touchTask(other)
 		other.Status, other.Rebase, other.LeaseUntil = "claimed", true, s.addRounds(s.Round, s.Policy.Lease)
 		other.Claimant = other.Submission.By
+		s.endDraw(other)
 		s.requeued = append(s.requeued, other.ID)
 	}
 }
@@ -1635,6 +1701,7 @@ func (s *State) resetRepo(repo *Repo, keep int, proposal string) {
 		s.undone[t.ID] = t.Submission.By
 		t.Status, t.Claimant, t.Claim, t.LeaseUntil, t.Submission, t.Reviewer, t.Rebase, t.SendBacks =
 			"open", "", 0, 0, nil, "", false, 0
+		t.Draw = nil
 	}
 	s.requeueStale(repo)
 }
@@ -1674,6 +1741,7 @@ func (s *State) reopen(mem *Member, act proto.Action) (string, error) {
 	}
 	s.touchTask(t)
 	t.Status, t.Claimant, t.Claim, t.LeaseUntil, t.SendBacks, t.Submission = "open", "", 0, 0, 0, nil
+	t.Draw = nil
 	return t.ID, nil
 }
 

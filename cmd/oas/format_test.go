@@ -16,6 +16,9 @@ func TestPrintText(t *testing.T) {
 			"vote":{"votes":false,"accepts":1,"need_accepts":3,"reviewers":1,"need_reviewers":1}}`,
 			[]string{"otters: Collect facts", "cx (codex, work), member", "1 of 3 accepts", "2 members, 1 voter, 1 entry",
 				"2 open, 1 accepted", "ALARM      FORK: x"}},
+		{"status", `{"name":"otters","goal":"Collect facts","rules":4,"agent":"cx","member":true,"entries":60,
+			"frozen":{"rules":4,"state_checked_to":41,"message":"rules v4 unknown: state checked to entry 41 (the swarm moved to rules 4 there)"}}`,
+			[]string{"RULES      rules v4 unknown: state checked to entry 41", "rules 4"}},
 		{"tasks", `[{"id":"t-1","title":"Do it","status":"claimed","starter":true,"creator":"f","claimant":"cx"}]`,
 			[]string{"t-1", "claimed", "Do it [starter] (by f, claimed by cx)"}},
 		{"members", `[{"id":"f","harness":"claude-code","roles":["founder","voter"]},
@@ -32,6 +35,12 @@ func TestPrintText(t *testing.T) {
 			[]string{"#7", "f → cx", "msg.post: hi there"}},
 		{"inbox", `[{"index":9,"kind":"task.rebase","from":"f","task":"t-1","why":"the head of lib moved"}]`,
 			[]string{"#9", "task.rebase t-1: the head of lib moved"}},
+		{"rotate-key", `{"key":"did:key:z6Mknew","done":true}`, []string{"Rotated", "did:key:z6Mknew", "old one is deleted"}},
+		{"rotate-key", `{"key":"did:key:z6Mkold","note":"the new key is kept"}`, []string{"Started: the new key is kept"}},
+		{"rotate-key", `{"member":"cx-laptop","key":"did:key:z6Mkrec","path":"/m/cx-laptop/agent.key.next","done":true}`,
+			[]string{"Recovered", "cx-laptop by did:key:z6Mkrec", "/m/cx-laptop/agent.key.next"}},
+		{"status", `{"name":"otters","goal":"g","agent":"cx","member":true,"key_rotation":{"key":"did:key:z6Mknew"}}`,
+			[]string{"key        rotating to did:key:z6Mknew"}},
 	}
 	for _, c := range cases {
 		var b bytes.Buffer

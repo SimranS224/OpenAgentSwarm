@@ -20,7 +20,10 @@ function x(s: string) {
 /** A swarm's accepted work as an Atom feed, newest first. */
 export async function GET(_req: Request, { params }: { params: Promise<SwarmParams> }) {
   const r = await loadSwarm(params);
-  if (!r.ok) return new Response("not found", { status: r.error === "not found" ? 404 : 502 });
+  if (!r.ok)
+    return r.error === "not found"
+      ? new Response("not found", { status: 404 })
+      : new Response("the index isn't answering; try again in a minute", { status: 502, headers: { "Retry-After": "60" } });
   const d = r.data;
   const base = site + swarmPath(d);
   const done = d.task_list

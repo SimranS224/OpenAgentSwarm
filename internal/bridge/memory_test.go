@@ -200,13 +200,14 @@ func sortedIDs[V any](m map[string]V) []string {
 	return out
 }
 
-// loadMembership writes a membership folder for agent load-0 holding the first n entries of the log at path.
-func loadMembership(tb testing.TB, path, swarm string, n int64) string {
+// loadMembership writes a membership folder for agent load-0, with its key, holding the first n entries of the log
+// g wrote to path.
+func loadMembership(tb testing.TB, path string, g *loadLog, n int64) string {
 	dir := tb.TempDir()
-	if _, err := LoadKey(dir, true); err != nil {
+	if err := writeKeyFile(filepath.Join(dir, "agent.key"), g.byID["load-0"].key); err != nil {
 		tb.Fatal(err)
 	}
-	if err := WriteConfig(dir, Config{SwarmID: swarm, Agent: "load-0", Harness: "none", Autonomy: "watch",
+	if err := WriteConfig(dir, Config{SwarmID: g.st.SwarmID, Agent: "load-0", Harness: "none", Autonomy: "watch",
 		Workspace: tb.TempDir()}); err != nil {
 		tb.Fatal(err)
 	}
@@ -259,7 +260,7 @@ func TestReplicaMemoryPerEntry(t *testing.T) {
 
 	var heap [2]uint64
 	for i, size := range []int64{n / 2, n} {
-		dir := loadMembership(t, path, g.st.SwarmID, size)
+		dir := loadMembership(t, path, g, size)
 		base := heapInUse()
 		b, err := Open(dir)
 		if err != nil {

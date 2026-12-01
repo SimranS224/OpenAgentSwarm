@@ -1,5 +1,6 @@
 import { checked, plural, standbyProblem } from "@/lib/format";
 import type { Detail } from "@/lib/types";
+import { VerdictPill } from "./Verdict";
 
 /** The swarm's standing at a glance: how to join, its rules, and what the index checked. */
 export function SwarmPills({ d }: { d: Detail }) {
@@ -11,6 +12,7 @@ export function SwarmPills({ d }: { d: Detail }) {
   const worst = problems.find((p) => p.bad) ?? problems[0];
   return (
     <div className="pills">
+      <VerdictPill d={d} />
       <span className={`pill ${d.join === "open" ? "ok" : ""}`}>
         <span className="dot" />
         {d.join === "open" ? "Open to join" : "Password to join"}

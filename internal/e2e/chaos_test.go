@@ -51,7 +51,7 @@ func freezableDrand(t *testing.T) (string, func(bool)) {
 		}
 		n := round
 		mu.Unlock()
-		w.Write(fakeBeacon(n))
+		serveDrand(w, r, n)
 	}))
 	t.Cleanup(srv.Close)
 	return srv.URL, func(on bool) {

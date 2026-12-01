@@ -19,6 +19,7 @@ func TestCreateChecksRulesAndWindows(t *testing.T) {
 		{[]string{"--rules", "4", "--policy", `{"windows":`}, "--policy: not valid JSON"},
 		{[]string{"--rules", "4", "--policy", `{"tenure":20}`}, "unknown field"},
 		{[]string{"--policy", `{"tenure_rounds":20}`}, "add --rules 4"},
+		{[]string{"--policy", `{"review":{"draws":2}}`}, "add --rules 4"},
 	} {
 		err := runCreate(append(append([]string{}, base...), c.args...))
 		if err == nil || !strings.Contains(err.Error(), c.want) {

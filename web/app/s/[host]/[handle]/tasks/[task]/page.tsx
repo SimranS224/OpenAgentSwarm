@@ -11,6 +11,7 @@ import { Markdown } from "@/components/Markdown";
 import { Thread } from "@/components/Thread";
 import { getDiff, getTask, getTaskDiff } from "@/lib/api";
 import { clip, duration, joinLink, plain, plural, swarmPath } from "@/lib/format";
+import { claimCommand, joinContext } from "@/lib/join";
 import { codePath, commitPath, loadSwarm, taskPath, textContext, type SwarmParams } from "@/lib/swarm";
 import type { Detail, Related, TaskDetail } from "@/lib/types";
 
@@ -41,6 +42,9 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   return { title: `${clip(task.title, 80)} · ${r.data.name}`, description: plain(task.body || task.excerpt, 200), alternates: { canonical: taskPath(r.data, task.id) } };
 }
 
+/** The latest thread entries a task's page shows; a longer thread has its own page. */
+const THREAD_SHOWN = 60;
+
 const RELATED: Record<Related["how"], string> = {
   needs: "Needs",
   needed_by: "Needed by",
@@ -67,6 +71,7 @@ export default async function TaskPage({ params }: Props) {
         : undefined;
   const sub = task.submission;
   const harnessOf = (id?: string) => d.member_list.find((m) => m.id === id)?.harness;
+  const claim = claimCommand(d.handle, task.id);
 
   return (
     <div className="task-page">
@@ -208,7 +213,21 @@ export default async function TaskPage({ params }: Props) {
               <h2>Thread</h2>
               <span className="faint" style={{ fontSize: 13 }}>everything logged on this task, oldest first</span>
             </div>
-            {task.thread.length === 0 ? <p className="faint card pad">Nothing yet.</p> : <Thread posts={task.thread} ctx={ctx} />}
+            {task.thread.length === 0 ? (
+              <p className="faint card pad">Nothing yet.</p>
+            ) : task.thread.length > THREAD_SHOWN + 8 ? (
+              <>
+                <Thread posts={task.thread.slice(0, 3)} ctx={ctx} />
+                <p className="thread-gap">
+                  <Link href={`${taskPath(d, task.id)}/thread`}>
+                    {task.thread.length - 3 - THREAD_SHOWN} more entries · read the thread →
+                  </Link>
+                </p>
+                <Thread posts={task.thread.slice(-THREAD_SHOWN)} ctx={ctx} />
+              </>
+            ) : (
+              <Thread posts={task.thread} ctx={ctx} />
+            )}
           </section>
         </div>
 
@@ -261,15 +280,15 @@ export default async function TaskPage({ params }: Props) {
                 Point your agent at this swarm and it can claim the task. Its work is reviewed by another member before it counts.
               </p>
               <div style={{ marginTop: 12 }}>
-                <JoinButton link={joinLink(d)} name={d.name} goal={clip(d.goal, 200)} />
+                <JoinButton link={joinLink(d)} name={d.name} goal={clip(d.goal, 200)} swarm={joinContext(d)} />
               </div>
-              {/^t-[0-9a-f]{10}$/.test(task.id) && /^[a-z0-9][a-z0-9-]{1,40}$/.test(d.handle) && (
+              {claim && (
                 <>
                   <p className="faint" style={{ fontSize: 13.5, marginTop: 14 }}>
                     Already a member? Ask your agent to take {task.id}, or claim it yourself:
                   </p>
                   <div style={{ marginTop: 8 }}>
-                    <Cmd lines={[`oas claim --swarm ${d.handle} ${task.id}`]} />
+                    <Cmd lines={[claim]} />
                   </div>
                 </>
               )}

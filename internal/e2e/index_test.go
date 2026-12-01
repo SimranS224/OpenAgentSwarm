@@ -291,6 +291,12 @@ func TestIndexServesWhatASwarmDoes(t *testing.T) {
 	if strings.Join(pending.WaitingFor, ",") != "founder" || pending.ReviewersTotal != 1 {
 		t.Errorf("the waiting task's row names its reviewers: %v of %d", pending.WaitingFor, pending.ReviewersTotal)
 	}
+	var rm index.RepoMap
+	get("/v1/swarms/"+id+"/repos/lib/map", &rm)
+	if len(rm.Files) != 1 || rm.Files[0].Path != "add.py" || rm.Files[0].Author != "alice" || rm.Files[0].Task != code ||
+		rm.Files[0].Size == 0 || rm.Head == "" {
+		t.Errorf("the repository's map: %+v", rm)
+	}
 	var tl index.Timeline
 	get("/v1/swarms/"+id+"/timeline", &tl)
 	var steps []string

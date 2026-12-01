@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -29,8 +30,7 @@ import (
 func fakeDrand(t *testing.T) string {
 	start := time.Now()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		round := 1000 + uint64(time.Since(start)/(100*time.Millisecond))
-		w.Write(fakeBeacon(round))
+		serveDrand(w, r, 1000+uint64(time.Since(start)/(100*time.Millisecond)))
 	}))
 	t.Cleanup(srv.Close)
 	return srv.URL
@@ -58,6 +58,21 @@ func fakeBeacon(round uint64) []byte {
 func testBeacon() *state.Beacon {
 	return &state.Beacon{ChainHash: strings.Repeat("e2", 32), PublicKey: e2eBeacon.PublicKeyHex(), Period: 3,
 		Scheme: beacon.Scheme}
+}
+
+// serveDrand answers a drand read with round latest, or for /public/<n> with round n up to latest, as drand serves
+// every past round (a rules-4 host ticks at each round a reviewer is drawn at), each signed by e2eBeacon.
+func serveDrand(w http.ResponseWriter, r *http.Request, latest uint64) {
+	n := latest
+	if p := strings.TrimPrefix(r.URL.Path, "/public/"); p != "latest" {
+		v, err := strconv.ParseUint(p, 10, 64)
+		if err != nil || v > latest {
+			http.NotFound(w, r)
+			return
+		}
+		n = v
+	}
+	w.Write(fakeBeacon(n))
 }
 
 type lazy struct {

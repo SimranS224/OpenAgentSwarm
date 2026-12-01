@@ -126,6 +126,14 @@ func ReviewRank(st *state.State, t *state.Task, me string) int {
 // members with a claimed task. Call with b.mu held.
 func (b *Bridge) reviewPlaceLocked(t *state.Task, key string, busy map[string]bool) int {
 	me := b.cfg.Agent
+	if drawnLocked(b.st, t) {
+		// Under rules 4 the rules drew this review's reviewers: each drawn member is first in line, and no one else
+		// is in it until the draw opens to everyone.
+		if slices.Contains(t.Draw.Drawn, me) {
+			return 0
+		}
+		return 1
+	}
 	if busy[me] {
 		if b.reviewSkipped == nil {
 			b.reviewSkipped = map[string]bool{}
@@ -168,6 +176,11 @@ func (b *Bridge) noteReviewTimeLocked(eff state.Effect) {
 			b.reviewTook = slices.Delete(b.reviewTook, 0, n-ReviewSamples)
 		}
 	}
+}
+
+// drawnLocked says whether t's submission is reviewed by members the rules drew (rules 4), not by the first in line.
+func drawnLocked(st *state.State, t *state.Task) bool {
+	return t.Draw != nil && t.Status == "submitted" && st.Round < t.Draw.OpenRound
 }
 
 // reviewStaggerLocked is how long each next reviewer in line waits behind the one before it. Call with b.mu held.
@@ -491,6 +504,9 @@ func (b *Bridge) actionable() (ok bool, why string, offer string) {
 		}
 	}
 	if review != "" {
+		if t := b.st.Tasks[review]; drawnLocked(b.st, t) {
+			return true, "review " + review + " (you were drawn to review it)", ""
+		}
 		return true, "review " + review, ""
 	}
 	for _, p := range b.st.Proposals {
@@ -1003,7 +1019,7 @@ func (b *Bridge) turnsToday() int {
 // folders end in a slash. Join's consent screen lists them. The socket is apart, at SocketPath.
 func Files(cfg Config) []string {
 	f := []string{"entries.jsonl", "read-index", "pending.json", "exit-signed.json", "fetched.json", "repos/", "bridge.lock",
-		"bridge.pid", "bridge.log"}
+		"bridge.pid", "bridge.log", "agent.key.next"}
 	if cfg.Autonomy == "work" && cfg.Harness != "" && cfg.Harness != "none" {
 		f = append(f, "worker-offered.json", "mcp.json", "turns/")
 		if cfg.Harness == "claude-code" {
@@ -1247,6 +1263,10 @@ func (b *Bridge) runTurn(ctx context.Context, why string) error {
 				tail = tail[len(tail)-600:]
 			}
 			b.log.Printf("turn %d output ends: %s", n, strings.TrimSpace(tail))
+			endpoint := os.Getenv("LITELLM_BASE_URL") != "" && os.Getenv("LITELLM_API_KEY") != ""
+			if hint := authHint(tail, endpoint, b.cfg.Harness); hint != "" {
+				b.log.Printf("turn %d: %s", n, hint)
+			}
 			lines := strings.Split(strings.TrimSpace(tail), "\n")
 			last = clip(strings.TrimSpace(lines[len(lines)-1]), 200)
 		}
@@ -1341,4 +1361,30 @@ func (b *Bridge) HarnessFailing() string {
 	}
 	return fmt.Sprintf("the last %d turns of %s failed to start; the last ended: %s", b.turnFails, b.cfg.Harness,
 		b.turnFailLast)
+}
+
+// authMarks are what Claude Code and Codex print when they can't reach a model: no login, or a key the endpoint
+// refused.
+var authMarks = []string{"Not logged in", "Please run /login", "401 Unauthorized", "invalid x-api-key",
+	"Missing bearer or basic authentication"}
+
+// authHint says why a failed turn couldn't reach a model and what to do, or "" when its output shows no such failure.
+// A bridge started where no model endpoint is set runs its harness on the harness's own login, so a restart from
+// another shell can leave turns failing with nothing in the log saying why.
+func authHint(output string, endpoint bool, harness string) string {
+	hit := false
+	for _, m := range authMarks {
+		if strings.Contains(output, m) {
+			hit = true
+		}
+	}
+	if !hit {
+		return ""
+	}
+	if endpoint {
+		return "the model endpoint refused the key (LITELLM_API_KEY): check the key and LITELLM_BASE_URL, then oas stop " +
+			"and oas start"
+	}
+	return fmt.Sprintf("%s has no login, and this bridge started with no model endpoint (LITELLM_BASE_URL and "+
+		"LITELLM_API_KEY): log %s in, or oas stop and oas start where both are set", harness, harness)
 }

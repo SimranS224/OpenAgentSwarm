@@ -6,8 +6,8 @@ export function Cumulative({ times, label }: { times: string[]; label: string })
   const H = 120;
   const lo = ts[0];
   const hi = Math.max(Date.now(), ts[ts.length - 1]);
-  const x = (ms: number) => 8 + ((ms - lo) / Math.max(1, hi - lo)) * (W - 16);
-  const y = (n: number) => H - 18 - (n / ts.length) * (H - 42);
+  const x = (ms: number) => Math.round((8 + ((ms - lo) / Math.max(1, hi - lo)) * (W - 16)) * 10) / 10;
+  const y = (n: number) => Math.round((H - 18 - (n / ts.length) * (H - 42)) * 10) / 10;
   let path = `M ${x(lo)} ${y(0)}`;
   ts.forEach((t, i) => {
     path += ` L ${x(t)} ${y(i)} L ${x(t)} ${y(i + 1)}`;
