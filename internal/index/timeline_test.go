@@ -67,3 +67,27 @@ func TestAcceptedAtFallsBackToTheLatestAccept(t *testing.T) {
 		t.Errorf("an accept before the submission isn't its accept: %q", got)
 	}
 }
+
+// TestTimedEntries counts a post in the hours only once a tick has timed it, and says how far the timed entries reach.
+func TestTimedEntries(t *testing.T) {
+	var l threadLog
+	l.init()
+	if got := l.ticks.covered(); got != 0 {
+		t.Fatalf("no tick yet times nothing: %d", got)
+	}
+	l.tick(40, 1000)
+	l.pending = append(l.pending, &Post{Index: 41, Kind: "task.claim"})
+	claimed := func() (n int) {
+		for _, d := range l.hours {
+			n += d.Claimed
+		}
+		return n
+	}
+	if got, n := l.ticks.covered(), claimed(); got != 41 || n != 0 {
+		t.Fatalf("a claim after the latest tick: timed %d, %d counted; want 41 and 0", got, n)
+	}
+	l.tick(45, 1001)
+	if got, n := l.ticks.covered(), claimed(); got != 46 || n != 1 {
+		t.Fatalf("the tick after the claim: timed %d, %d counted; want 46 and 1", got, n)
+	}
+}

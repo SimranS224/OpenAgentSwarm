@@ -72,6 +72,14 @@ func (t ticks) at(index int64) string {
 	return roundTime(t[i].round)
 }
 
+// covered is how many of the log's entries the ticks have timed: every one before the latest tick.
+func (t ticks) covered() int64 {
+	if len(t) == 0 {
+		return 0
+	}
+	return t[len(t)-1].index + 1
+}
+
 // review is one review a member gave.
 type review struct {
 	task, decision string

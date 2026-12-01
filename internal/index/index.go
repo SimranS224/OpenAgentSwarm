@@ -391,6 +391,9 @@ type Detail struct {
 	History  []Day `json:"history,omitempty"`
 	// Hours is the last two days' activity by hour, for a swarm too young for its daily history to say much.
 	Hours []Day `json:"hours,omitempty"`
+	// TimedEntries is how many of the log's entries History and Hours count: those before its latest clock tick, which
+	// times them. A post after it is counted there once the next tick comes.
+	TimedEntries int64 `json:"timed_entries"`
 	// Charter is the swarm's standing rules: what its genesis set and votes have changed since.
 	Charter *Charter `json:"charter,omitempty"`
 }
@@ -838,7 +841,7 @@ func (t snap) detail(now uint64) Detail {
 	if l == nil {
 		l = &threadLog{}
 	}
-	d.GoalHistory, d.Messages, d.History, d.Hours = st.GoalHistory, st.Messages, l.hist, l.hrs
+	d.GoalHistory, d.Messages, d.History, d.Hours, d.TimedEntries = st.GoalHistory, st.Messages, l.hist, l.hrs, l.ticks.covered()
 	pol := st.Policy
 	d.Charter = &Charter{Description: clip(st.Description, 2000), License: clip(st.License, 100),
 		Terms: clip(st.Terms, 200), Founder: st.Founder, Started: l.timeAt(0), Voting: pol.Voting,
