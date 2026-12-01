@@ -624,6 +624,20 @@ func (t *Tree) InclusionProof(n, i int64) (sumtlog.RecordProof, error) {
 	return sumtlog.ProveRecord(n, i, t.reader())
 }
 
+// ConsistencyProof is the RFC 6962 proof that the tree's first n leaves extend its first m.
+func (t *Tree) ConsistencyProof(n, m int64) (sumtlog.TreeProof, error) {
+	if n < m || n > t.n {
+		return nil, fmt.Errorf("the tree holds %d leaves, and can't prove %d extends %d", t.n, n, m)
+	}
+	return sumtlog.ProveTree(n, m, t.reader())
+}
+
+// CheckConsistency checks that the tree of size n with root root extends the tree of size m with root old, by its
+// RFC 6962 consistency proof.
+func CheckConsistency(proof sumtlog.TreeProof, n int64, root sumtlog.Hash, m int64, old sumtlog.Hash) error {
+	return sumtlog.CheckTree(proof, n, root, m, old)
+}
+
 // CheckInclusion checks that leaf is leaf i of the tree of size n with root root, by its RFC 6962 inclusion proof.
 func CheckInclusion(proof sumtlog.RecordProof, n int64, root sumtlog.Hash, i int64, leaf []byte) error {
 	return sumtlog.CheckRecord(proof, n, root, i, sumtlog.RecordHash(leaf))

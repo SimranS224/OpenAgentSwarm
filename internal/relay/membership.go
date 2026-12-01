@@ -1,11 +1,13 @@
 package relay
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"golang.org/x/mod/sumdb/note"
@@ -51,10 +53,20 @@ type Submission struct {
 // author's members/<id> leaf and the policy leaf. The checkpoint's signatures vouch for everything in the log, so the
 // relay checks no drand signature.
 type Proof struct {
-	Checkpoint string    `json:"checkpoint"`
-	Tick       TickProof `json:"tick"`
-	Member     Leaf      `json:"member"`
-	Policy     Leaf      `json:"policy"`
+	Checkpoint string     `json:"checkpoint"`
+	Tick       TickProof  `json:"tick"`
+	Member     Leaf       `json:"member"`
+	Policy     Leaf       `json:"policy"`
+	Base       *BaseProof `json:"base,omitempty"`
+	Host       *Leaf      `json:"host,omitempty"`
+}
+
+// BaseProof is what a bridge whose swarm changed host adds to a proof, so the relay can follow it to the new host: the
+// size of the base the current tenure's host carried over, and the RFC 6962 proof that the checkpoint's tree extends
+// it. The proof's Host is then the tick's host_key leaf.
+type BaseProof struct {
+	Size        int64          `json:"size"`
+	Consistency []sumtlog.Hash `json:"consistency"`
 }
 
 // TickProof is a clock.tick entry: its log index, its message as logged, and its RFC 6962 inclusion proof in the
@@ -86,8 +98,10 @@ func (a *Anchor) before(b Anchor) bool {
 
 // trust is what the relay holds about a swarm: from its genesis, the rules, host key and witnesses; whether a map root
 // has verified (a relay requiring proofs takes a swarm on older rules from then on), and the log origin of the first
-// proof that did, the only one it takes from then on; the newest tick it verified, with the witness rule that tick's
-// policy names; and each member key it verified, with the round of the tick that showed it.
+// proof that did, the only one it takes from then on; the newest tick it verified, with the witness rule and standbys
+// that tick's policy names; the tenure it follows, with that tenure's host and base once an exit or move changed host,
+// and the next tenure's target once a notice decided it; and each member key it verified, with the round of the tick
+// that showed it.
 type trust struct {
 	Genesis   json.RawMessage `json:"genesis"`
 	Mapped    bool            `json:"mapped,omitempty"`
@@ -95,10 +109,45 @@ type trust struct {
 	Newest    *Anchor         `json:"newest,omitempty"`
 	Witnesses []string        `json:"witnesses,omitempty"`
 	Quorum    int             `json:"quorum,omitempty"`
+	Standbys  []standby       `json:"standbys,omitempty"`
+	Tenure    int             `json:"tenure,omitempty"`
+	Host      *standby        `json:"host,omitempty"`
+	Base      *logBase        `json:"base,omitempty"`
+	Decided   *decision       `json:"decided,omitempty"`
 
 	rules   int
 	hostKey string
 	members map[string]seenKey
+}
+
+// standby is a standby as a swarm's policy names it, and as an exit statement names its target.
+type standby struct {
+	Name string `json:"name"`
+	URL  string `json:"url"`
+	Key  string `json:"key"`
+	VKey string `json:"vkey"`
+}
+
+// logBase is where a tenure's log begins: the size and root (base64, as an exit statement writes it) of the log its
+// host carried over.
+type logBase struct {
+	Size int64  `json:"size"`
+	Root string `json:"root"`
+}
+
+// decision is the next tenure as the first notice in the swarm's mailbox that the relay could check names it: its
+// target and base, and the notice's message id. The relay takes the target's log once a proof shows its checkpoint
+// extends the base, and the current host's until then.
+type decision struct {
+	Tenure int     `json:"tenure"`
+	Target standby `json:"target"`
+	Base   logBase `json:"base"`
+	Notice string  `json:"notice"`
+}
+
+// origin is the log origin the target signs the decided tenure under.
+func (d *decision) origin(swarm string) string {
+	return fmt.Sprintf("%s/s/%s/%d", d.Target.Name, swarm, d.Tenure)
 }
 
 type seenKey struct {
@@ -106,14 +155,17 @@ type seenKey struct {
 	round  uint64
 }
 
-// verdict is what a checked post changes in the swarm's trust once it is kept.
+// verdict is what a checked post changes in the swarm's trust once it is kept; succeeds is the decision whose
+// target's log the proof is of, which switches the relay to that log.
 type verdict struct {
 	origin    string
 	anchor    Anchor
 	witnesses []string
 	quorum    int
+	standbys  []standby
 	key       string
 	seen      seenKey
+	succeeds  *decision
 }
 
 // genesisWire is the part of a swarm.genesis the relay reads.
@@ -129,9 +181,7 @@ type policyWire struct {
 	Relay *struct {
 		VKey string `json:"vkey"`
 	} `json:"relay"`
-	Standbys []struct {
-		Key string `json:"key"`
-	} `json:"standbys"`
+	Standbys  []standby `json:"standbys"`
 	Witnesses []struct {
 		VKey string `json:"vkey"`
 	} `json:"witnesses"`
@@ -220,7 +270,10 @@ func (r *Relay) check(t trust, cached *seenKey, swarm string, meta proto.Meta, k
 		return nil, fmt.Errorf("%w: this relay takes posts only from members who prove membership against a "+
 			"rules-4 state map, and this swarm began on rules %d", ErrForbidden, max(t.rules, 1))
 	}
-	if cached != nil && cached.member == meta.Author && fresh(cached.round) && (p == nil || !p.claimsPast(t.Newest)) {
+	// A proof is worth verifying for a key the relay holds when it claims a newer tick, or may be of the log of the
+	// tenure a notice decided, which moves the relay to that log.
+	worth := p != nil && (p.claimsPast(t.Newest) || (p.Base != nil && t.Decided != nil))
+	if cached != nil && cached.member == meta.Author && fresh(cached.round) && !worth {
 		return nil, nil
 	}
 	if p == nil {
@@ -268,12 +321,26 @@ func (r *Relay) verifyProof(t trust, swarm string, meta proto.Meta, kind string,
 	bad := func(format string, a ...any) error {
 		return fmt.Errorf("%w: the proof %s", ErrNeedProof, fmt.Sprintf(format, a...))
 	}
-	cp, err := r.checkCheckpoint(t, swarm, []byte(p.Checkpoint))
+	cp, next, err := r.checkCheckpoint(t, swarm, []byte(p.Checkpoint))
 	if err != nil {
 		return nil, bad("%v", err)
 	}
+	hostKey, from := t.hostKey, int64(0)
+	if t.Base != nil {
+		from = t.Base.Size
+	}
+	if next != nil {
+		hostKey, from = next.Target.Key, next.Base.Size
+		if err := extendsBase(p.Base, cp, next.Base); err != nil {
+			return nil, bad("%v", err)
+		}
+	}
 	if p.Tick.Index < 0 || p.Tick.Index >= cp.Size {
 		return nil, bad("names tick %d, outside the checkpoint's %d entries", p.Tick.Index, cp.Size)
+	}
+	if p.Tick.Index <= from && from > 0 {
+		// Entry from is the host.exit that began the tenure: ticks before it are the previous host's.
+		return nil, bad("names tick %d, from before the tenure began at entry %d", p.Tick.Index, from)
 	}
 	if len(p.Tick.Inclusion) > 63 {
 		return nil, bad("has an inclusion proof longer than a tree's")
@@ -290,7 +357,7 @@ func (r *Relay) verifyProof(t trust, swarm string, meta proto.Meta, kind string,
 		return nil, bad("tick isn't entry %d of the checkpoint's tree", p.Tick.Index)
 	}
 	tmeta, err := proto.Verify(tm)
-	if err != nil || tmeta.Key != t.hostKey || tmeta.Swarm != swarm {
+	if err != nil || tmeta.Key != hostKey || tmeta.Swarm != swarm {
 		return nil, bad("tick isn't signed by the swarm's host key for this swarm")
 	}
 	var tick struct {
@@ -313,13 +380,25 @@ func (r *Relay) verifyProof(t trust, swarm string, meta proto.Meta, kind string,
 		return nil, fmt.Errorf("%w: the swarm's policy at the tick at round %d doesn't name this relay", ErrForbidden,
 			tick.Round)
 	}
+	if next != nil {
+		var host string
+		if p.Host == nil {
+			return nil, bad("is of the next tenure's log and carries no host_key leaf")
+		}
+		if err := verifyLeaf(root, "host_key", *p.Host, &host); err != nil {
+			return nil, bad("%v", err)
+		}
+		if host != next.Target.Key {
+			return nil, bad("tick's state names host %s, not %s, which the next tenure moves to", host, next.Target.Name)
+		}
+	}
 	ws, q := pol.rule()
 	a := Anchor{Size: cp.Size, Tick: p.Tick.Index, Round: tick.Round}
 	if kind == "host.move" {
 		for _, sb := range pol.Standbys {
 			if sb.Key == meta.Key {
-				return &verdict{origin: cp.Origin, anchor: a, witnesses: ws, quorum: q, key: meta.Key,
-					seen: seenKey{standbyPost + meta.Author, tick.Round}}, nil
+				return &verdict{origin: cp.Origin, anchor: a, witnesses: ws, quorum: q, standbys: pol.Standbys,
+					key: meta.Key, seen: seenKey{standbyPost + meta.Author, tick.Round}, succeeds: next}, nil
 			}
 		}
 		return nil, fmt.Errorf("%w: a host.move comes from a standby, and the swarm's policy at the tick at round %d "+
@@ -350,40 +429,122 @@ func (r *Relay) verifyProof(t trust, swarm string, meta proto.Meta, kind string,
 		return nil, fmt.Errorf("%w: the message is signed with %s, and %s's key at the tick at round %d is %s",
 			ErrForbidden, meta.Key, meta.Author, tick.Round, mem.Key)
 	}
-	return &verdict{origin: cp.Origin, anchor: a, witnesses: ws, quorum: q, key: meta.Key,
-		seen: seenKey{meta.Author, tick.Round}}, nil
+	return &verdict{origin: cp.Origin, anchor: a, witnesses: ws, quorum: q, standbys: pol.Standbys, key: meta.Key,
+		seen: seenKey{meta.Author, tick.Round}, succeeds: next}, nil
 }
 
-// checkCheckpoint verifies a checkpoint of the swarm's log: its origin names the swarm, the genesis's host key signed
-// it (as the note key named for the origin's host), and the witnesses the relay holds for the swarm cosigned it.
-func (r *Relay) checkCheckpoint(t trust, swarm string, raw []byte) (*tlog.Checkpoint, error) {
+// extendsBase checks that a checkpoint's tree extends a tenure's base, by the consistency proof a proof carries.
+func extendsBase(b *BaseProof, cp *tlog.Checkpoint, base logBase) error {
+	if b == nil || b.Size != base.Size {
+		return fmt.Errorf("is of the next tenure's log and doesn't show it extends the base of %d entries the "+
+			"tenure began with", base.Size)
+	}
+	raw, err := base64.StdEncoding.DecodeString(base.Root)
+	var root sumtlog.Hash
+	if err != nil || len(raw) != len(root) {
+		return errors.New("is of a tenure whose base root doesn't parse")
+	}
+	copy(root[:], raw)
+	if cp.Size <= base.Size || len(b.Consistency) > 2*63 ||
+		tlog.CheckConsistency(b.Consistency, cp.Size, cp.Root, base.Size, root) != nil {
+		return fmt.Errorf("has a checkpoint of %d entries that doesn't extend the base of %d the tenure began with",
+			cp.Size, base.Size)
+	}
+	return nil
+}
+
+// checkCheckpoint verifies a checkpoint of the swarm's log: its origin names the swarm, the host signed it (as the note
+// key named for the origin's host), and the witnesses the relay holds for the swarm cosigned it. The host is the one
+// the relay follows, under the origin it pinned; or, for a checkpoint under the origin of the tenure a notice decided,
+// that tenure's target, and then it returns the decision.
+func (r *Relay) checkCheckpoint(t trust, swarm string, raw []byte) (*tlog.Checkpoint, *decision, error) {
 	if len(raw) > 16<<10 {
-		return nil, errors.New("checkpoint is over 16 KiB")
+		return nil, nil, errors.New("checkpoint is over 16 KiB")
 	}
 	text, _, ok := strings.Cut(string(raw), "\n")
 	name, rest, found := strings.Cut(text, "/s/")
 	if !ok || !found || !strings.HasPrefix(rest, swarm+"/") {
-		return nil, errors.New("checkpoint's origin doesn't name this swarm")
+		return nil, nil, errors.New("checkpoint's origin doesn't name this swarm")
 	}
-	pub, _ := proto.ParseDIDKey(t.hostKey)
-	vkey, err := note.NewEd25519VerifierKey(name, pub)
-	if err != nil {
-		return nil, fmt.Errorf("checkpoint's origin: %w", err)
-	}
-	cp, err := tlog.ParseCheckpoint(raw, vkey, t.Witnesses...)
-	if err != nil {
-		return nil, fmt.Errorf("checkpoint doesn't verify under the genesis's host key: %w", err)
+	key, whose, next := t.hostKey, "the swarm's host key", (*decision)(nil)
+	if d := t.Decided; d != nil && text == d.origin(swarm) {
+		key, whose, next = d.Target.Key, "the key of "+d.Target.Name+", which the next tenure moves to", d
 	}
 	// A witness cosigns the first checkpoint of any log the host lists, under any note name for its key, so the host
 	// could have a log it makes up witnessed under another origin.
-	if t.Origin != "" && cp.Origin != t.Origin {
-		return nil, fmt.Errorf("checkpoint is of the log %s, and the relay follows the swarm's log %s", cp.Origin,
+	if next == nil && t.Origin != "" && text != t.Origin {
+		return nil, nil, fmt.Errorf("checkpoint is of the log %s, and the relay follows the swarm's log %s", text,
 			t.Origin)
 	}
-	if n := tlog.Cosigners(raw, t.Witnesses); n < t.Quorum {
-		return nil, fmt.Errorf("checkpoint has %d of the %d witness cosignatures the swarm's policy needs", n, t.Quorum)
+	pub, err := proto.ParseDIDKey(key)
+	if err != nil {
+		return nil, nil, fmt.Errorf("checkpoint's host key: %w", err)
 	}
-	return cp, nil
+	vkey, err := note.NewEd25519VerifierKey(name, pub)
+	if err != nil {
+		return nil, nil, fmt.Errorf("checkpoint's origin: %w", err)
+	}
+	cp, err := tlog.ParseCheckpoint(raw, vkey, t.Witnesses...)
+	if err != nil {
+		return nil, nil, fmt.Errorf("checkpoint doesn't verify under %s: %w", whose, err)
+	}
+	if n := tlog.Cosigners(raw, t.Witnesses); n < t.Quorum {
+		return nil, nil, fmt.Errorf("checkpoint has %d of the %d witness cosignatures the swarm's policy needs", n,
+			t.Quorum)
+	}
+	return cp, next, nil
+}
+
+// noticeWire is the part of a host.failure or host.move notice the relay reads.
+type noticeWire struct {
+	Statement struct {
+		Swarm    string  `json:"swarm"`
+		Tenure   int     `json:"tenure"`
+		BaseSize int64   `json:"base_size"`
+		BaseRoot string  `json:"base_root"`
+		Target   standby `json:"target"`
+	} `json:"statement"`
+	BaseNote string `json:"base_note"`
+}
+
+// decide checks a notice of the next tenure, in a post the relay admitted, against what it holds, as a bridge checks
+// the relay's notices: the base note is a final checkpoint of the log it follows (the host's key, the pinned origin,
+// the witness quorum) of the statement's size and root, past the tenure's own base; the target is a standby the policy
+// of the newest tick it verified names; and a host.move comes from its target's key. It returns nil for a post that
+// is no notice, and the reason for a notice that doesn't decide. The first notice that checks decides, as it does for
+// every bridge.
+func (r *Relay) decide(t trust, swarm, id string, meta proto.Meta, m proto.Message) (*decision, error) {
+	a, ok := m.Action()
+	if !ok || (a.Kind != "host.failure" && a.Kind != "host.move") {
+		return nil, nil
+	}
+	var n noticeWire
+	if err := a.Decode(&n); err != nil {
+		return nil, fmt.Errorf("it doesn't parse: %v", err)
+	}
+	x := n.Statement
+	switch {
+	case x.Swarm != swarm || x.Tenure != t.Tenure+1:
+		return nil, fmt.Errorf("it is for tenure %d of %s, and the relay follows tenure %d of this swarm", x.Tenure,
+			x.Swarm, t.Tenure)
+	case t.Base != nil && x.BaseSize <= t.Base.Size || x.BaseSize < 1:
+		return nil, fmt.Errorf("its base of %d entries isn't past the tenure's own", x.BaseSize)
+	case a.Kind == "host.move" && meta.Key != x.Target.Key:
+		return nil, errors.New("a host.move comes from the standby it names")
+	case !slices.Contains(t.Standbys, x.Target):
+		return nil, fmt.Errorf("the policy of the newest tick the relay verified names no standby %s", x.Target.Name)
+	case t.Origin == "":
+		return nil, errors.New("the relay has verified no checkpoint of the swarm's log yet")
+	}
+	cp, _, err := r.checkCheckpoint(t, swarm, []byte(n.BaseNote))
+	if err != nil {
+		return nil, fmt.Errorf("its base note: %v", err)
+	}
+	if cp.Size != x.BaseSize || base64.StdEncoding.EncodeToString(cp.Root[:]) != x.BaseRoot {
+		return nil, errors.New("its base note isn't of the statement's base")
+	}
+	return &decision{Tenure: x.Tenure, Target: x.Target, Base: logBase{Size: x.BaseSize, Root: x.BaseRoot},
+		Notice: id}, nil
 }
 
 var errAbsent = errors.New("the map holds no such leaf")
@@ -410,16 +571,29 @@ func verifyLeaf(root smt.Hash, key string, l Leaf, v any) error {
 	return json.Unmarshal(value, v)
 }
 
-// keep records a kept post's verdict in the swarm's trust, and says whether what is saved on disk changed.
+// keep records a kept post's verdict in the swarm's trust, and says whether what is saved on disk changed. A verdict
+// on the log of the tenure a notice decided moves the relay to that log: its host, origin, base and newest tick, with
+// the member cache emptied, since keys verified on the previous host's log may be from past the base.
 func (t *trust) keep(v *verdict) bool {
-	if v == nil || (t.Origin != "" && v.origin != t.Origin) {
+	if v == nil {
+		return false
+	}
+	if d := v.succeeds; d != nil && t.Decided != nil && *t.Decided == *d {
+		host, base, a := d.Target, d.Base, v.anchor
+		t.Tenure, t.Host, t.hostKey, t.Base, t.Decided = d.Tenure, &host, host.Key, &base, nil
+		t.Mapped, t.Origin, t.Newest = true, v.origin, &a
+		t.Witnesses, t.Quorum, t.Standbys = v.witnesses, v.quorum, v.standbys
+		t.members = map[string]seenKey{v.key: v.seen}
+		return true
+	}
+	if t.Origin != "" && v.origin != t.Origin {
 		return false
 	}
 	changed := !t.Mapped || t.Origin == ""
 	t.Mapped, t.Origin = true, v.origin
 	if t.Newest.before(v.anchor) {
 		a := v.anchor
-		t.Newest, t.Witnesses, t.Quorum = &a, v.witnesses, v.quorum
+		t.Newest, t.Witnesses, t.Quorum, t.Standbys = &a, v.witnesses, v.quorum, v.standbys
 		changed = true
 	}
 	if have, ok := t.members[v.key]; !ok || have.round < v.seen.round {
@@ -455,6 +629,22 @@ func (r *Relay) trustLocked(swarm string) (*trust, error) {
 	}
 	t.Mapped, t.Origin, t.Newest, t.Witnesses, t.Quorum = saved.Mapped, saved.Origin, saved.Newest, saved.Witnesses,
 		saved.Quorum
+	t.Standbys, t.Tenure, t.Host, t.Base, t.Decided = saved.Standbys, saved.Tenure, saved.Host, saved.Base,
+		saved.Decided
+	if t.Host != nil {
+		t.hostKey = t.Host.Key
+	}
+	if t.Decided != nil {
+		// Saved just before the notice's entry is written: after a crash between the two the mailbox lacks the notice,
+		// which no bridge then saw, so it decides nothing.
+		b, err := r.box(swarm)
+		if err != nil {
+			return nil, err
+		}
+		if _, ok := b.lookup(t.Decided.Notice); !ok {
+			t.Decided = nil
+		}
+	}
 	r.trusts[swarm] = t
 	return t, nil
 }
