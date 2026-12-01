@@ -30,9 +30,11 @@ const config: NextConfig = {
         missing: [{ type: "host", value: "openagentswarms.com" }],
         headers: [{ key: "X-Robots-Tag", value: "noindex" }],
       },
-      // The public Index API the site passes through: Vercel's CDN keeps each answer a few seconds, and one named by a
-      // commit an hour, so what browsers read from it (a sandboxed embed's refresh, a replay's timeline) costs the index
-      // one read per address however many ask. A swarm's event stream is passed through as it comes.
+      // The public Index API the site passes through: Vercel's CDN keeps each answer five seconds and serves it while
+      // it fetches the next, so what browsers read from it (a sandboxed embed's refresh, a replay's timeline) costs the
+      // index one read per address every five seconds however many ask. A rule can't tell an answer named by a commit
+      // from the 404 the index gives a commit no accepted change holds yet, which the CDN keeps too, so those get no
+      // longer here; browsers keep them the hour the index says. A swarm's event stream is passed through as it comes.
       {
         source: "/v1/:path((?!swarms/[^/]+/stream$).*)",
         headers: [
@@ -40,15 +42,6 @@ const config: NextConfig = {
           { key: "Vercel-CDN-Cache-Control", value: "max-age=5, stale-while-revalidate=30" },
         ],
       },
-      ...["/v1/swarms/:id/repos/:repo/commits/:sha", "/v1/swarms/:id/repos/:repo/diff"].map((source) => ({
-        source,
-        headers: [{ key: "Vercel-CDN-Cache-Control", value: "max-age=3600" }],
-      })),
-      ...["/v1/swarms/:id/repos/:repo/files", "/v1/swarms/:id/repos/:repo/map"].map((source) => ({
-        source,
-        has: [{ type: "query" as const, key: "ref" }],
-        headers: [{ key: "Vercel-CDN-Cache-Control", value: "max-age=3600" }],
-      })),
     ];
   },
 };
