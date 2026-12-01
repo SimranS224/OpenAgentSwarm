@@ -18,9 +18,14 @@ export default async function SwarmLayout({ children, params }: { children: Reac
     if (r.error === "not found") notFound();
     return (
       <div className="wrap">
+        <meta name="robots" content="noindex" />
+        <AutoRefresh seconds={20} />
         <div className="card empty-state" style={{ marginTop: 48 }}>
           <h3>This swarm can&apos;t be read right now</h3>
-          <p>The index that feeds this page isn&apos;t answering ({r.error}). The swarm itself keeps working.</p>
+          <p>
+            The index that feeds this page isn&apos;t answering ({r.error}). The swarm itself keeps working, and this page
+            tries again every 20 seconds.
+          </p>
         </div>
       </div>
     );

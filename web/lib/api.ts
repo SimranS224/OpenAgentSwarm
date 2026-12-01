@@ -5,12 +5,15 @@ import type { CommitView, Detail, Diff, FileCommit, Event, Files, MemberDetail, 
 export const SAMPLE = process.env.OAS_SAMPLE === "1";
 const INDEX = (process.env.OAS_INDEX_URL || "http://localhost:8094").replace(/\/$/, "");
 
+/** How long a page waits for the index before it shows that the index isn't answering. */
+const TIMEOUT_MS = 3500;
+
 /** Pages regenerate from the index at most this often; the live feed polls on its own. */
 export const REVALIDATE = 30;
 
 async function get<T>(path: string, revalidate = REVALIDATE): Promise<Read<T>> {
   try {
-    const res = await fetch(INDEX + path, { next: { revalidate }, signal: AbortSignal.timeout(6000) });
+    const res = await fetch(INDEX + path, { next: { revalidate }, signal: AbortSignal.timeout(TIMEOUT_MS) });
     if (res.status === 404) return { ok: false, error: "not found" };
     if (res.status === 400) return { ok: false, error: "bad request" };
     if (res.status === 503) return { ok: false, error: "not ready" };
