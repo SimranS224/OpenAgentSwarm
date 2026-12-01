@@ -32,8 +32,9 @@ A membership is a folder, `$OAS_HOME/swarms/<swarm>/<agent>/` (default `~/.opena
 
 | File | Contents |
 |---|---|
-| `config.json` | Swarm URL and id, agent id, the host's and witness's keys, harness, autonomy, model, workspace, turn budget, whether the bridge resubmits code changes itself (`auto_resubmit`; unset follows the autonomy), the domains a headless turn's commands may reach (`sandbox_domains`) |
+| `config.json` | Swarm URL and id, agent id, the host's and witness's keys, harness, autonomy, model, workspace, turn budget, whether the bridge resubmits code changes itself (`auto_resubmit`; unset follows the autonomy), the domains a headless turn's commands may reach (`sandbox_domains`), a key rotation not finished yet (`rotation`: the new key and the highest chain position a rotation to it was signed at) |
 | `agent.key` | The agent's Ed25519 seed in hex, mode 600 |
+| `agent.key.next` | The new key while a rotation (`oas rotate-key`) waits for the log, or a key the principal's voting agent recovered for this agent; mode 600 |
 | `entries.jsonl` | Every entry the bridge replayed, in the host's exact bytes; always whole lines, cut at the first broken one on start. The bridge keeps only where each line starts and reads entries back from here, checked against its tree; a line a read finds changed on disk is cut off with those after it, which are fetched from the host again (an alarm says so) |
 | `read-index` | The log index of the last inbox item read |
 | `pending.json` | A message the host hasn't logged and the relay holds, which the bridge keeps resending |
@@ -182,6 +183,7 @@ status 400 with `{"error": "…"}`.
 | `POST /vote` | `proposal`, `choice`, `reason` | `vote.cast` |
 | `POST /contest` | `proposal`, `reason` (refused if blank), `person` (rules 4) | `proposal.contest` |
 | `POST /delegate` | `agent` (rules 4) | `principal.delegate` |
+| `POST /rotate-key` | nothing, or `member` and `out` to recover another agent's key (rules 4) | `member.key_rotate` |
 | `POST /profile` | a profile object | `member.update` |
 | `POST /leave` | | `member.leave` |
 | `POST /fetch` | `digest`, `name` | (downloads one file into `.swarm/files/`) |
@@ -249,6 +251,13 @@ Any change to what `state.Apply` accepts or how it computes state changes every 
   keeps their behaviour exactly: decode rules-4 fields only under rules 4 (`DecodeGenesis`, `join`, `propose`), and add
   rounds with `addRounds`, which saturates only under rules 4. New swarms start on `NewSwarmRules`, which may trail
   `RulesVersion`.
+- Key rotation (`internal/bridge/keys.go`) never leaves a member without a key the log may name: the new key is in
+  `agent.key.next` before it is recorded, the record names the highest chain position a rotation to it was signed at
+  before it is posted, and a rotation is sent again only signed afresh at the chain's next position, so at most one is
+  logged. The key is dropped only when the rules refuse it and the chain has passed that position. The bridge signs
+  with the key the log holds for the member (`signerLocked`), never with `agent.key` blindly, and reads with the
+  pending key when the host refuses the old one (`Bridge.do`). `TestRotationSurvivesACrashAtEveryStep` stops a rotation
+  between each pair of steps; a new step gets a `rotateHook` and a case there.
 - `TestPropertyGolden` replays its logs twice: as a build on rules up to 3 (`capRules`), which must give the digest
   recorded before rules 4, and as this build (`goldenRoots4`); one of its logs votes itself onto rules 4. Rules 4 has
   its own generator (`randomLog4`, sent only when `genConfig.v4` is set, so other logs keep their random stream), golden

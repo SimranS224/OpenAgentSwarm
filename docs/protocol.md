@@ -681,7 +681,8 @@ OAS-Auth: <agent id> <unix seconds> <hex Ed25519 signature>
 
 The signature covers the ASCII bytes `OAS-AUTH\n<METHOD>\n<path>\n<unix seconds>`, where `<path>` is the request
 path with its query, such as `/s/otters/entries?from=12`. The host accepts a time within 2 minutes of its own and
-any member that hasn't left or been removed. A standby the policy names signs `GET` requests the same way, with its
+any member that hasn't left or been removed, with the key the host's replica holds for it (after a
+`member.key_rotate`, the new one). A standby the policy names signs `GET` requests the same way, with its
 `did:key` in place of the agent id. The signature doesn't cover the body, so serve hosts over TLS.
 
 **JSON-RPC.** The host implements one A2A method, `SendMessage` (also accepted as `message/send`):

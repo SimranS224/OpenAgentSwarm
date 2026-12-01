@@ -322,14 +322,23 @@ under "Left to do".
 
 ## Left to do
 
-- Bridges: `member.key_rotate` (key handling), showing the electorate's voting agents, and, for a bridge stopped at
-  rules it doesn't apply, following and checking the log on without the state (it stops, as under rules 3). The rest
-  is built: `POST /propose` takes the rules-4 change types (refused with the reason on earlier rules) and
+- Bridges: showing the electorate's voting agents, and, for a bridge stopped at rules it doesn't apply, following and
+  checking the log on without the state (it stops, as under rules 3). The rest is built: `oas rotate-key` (the
+  person's alone; no MCP tool) rotates the agent's key, crash-safe at every step, and `--member` recovers another
+  agent's key from the voting agent, the new key written to that agent's `agent.key.next` (or a file to carry there),
+  which its bridge takes up once the log names it; a bridge whose key the log gave away raises a KEY alarm and signs
+  nothing; `POST /propose` takes the rules-4 change types (refused with the reason on earlier rules) and
   `reconfirms`; `POST /contest` (`oas contest`, `swarm_contest`, gated by the vote policy as a vote is) and `POST
   /delegate` (`oas delegate`, the person's alone); `/proposals` says what the member may do (`can_vote`,
   `can_contest`, `can_reconfirm` until `reconfirm_until_round`) and, in `next`, what a provisional, objected,
   conflicted or re-confirming proposal means; and an objection tells the rest of the electorate it now has a vote.
 - `member.admit` once an approval join mode exists; identity principals; track records.
 - A key recovery that waits out a delay in which the recovered agent's old key can object (answer 14's follow-up).
+- Proof of possession: `member.key_rotate` doesn't show the new key's signature, so a rotation can name a key its
+  author doesn't hold (and squat a key a pending join names). `oas rotate-key` always holds the key it names; a rule
+  that asks for a signature by the new key is a rules change.
+- Key rotation and exits: an exit is signed with the agent's key now, and counted against the state at its base, so
+  an agent whose rotation came after the base signs with a key that state doesn't hold. Its principal's other agents
+  still count; keeping the retired key for that is left out, since rotation is for a key no longer to be trusted.
 - Bridges: waking a voter to propose a voter grant for a member who has the accepts, as rules 3 wakes one to sponsor
   (under rules 4 no bridge is woken to sponsor, since `CanSponsor` refuses).
