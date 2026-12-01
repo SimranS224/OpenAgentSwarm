@@ -3,7 +3,8 @@
  * The end-to-end suite: the fake index, a production build of the site for each way the index can be (current, older,
  * answering 503), since a deploy prerenders some pages from the index it finds, then each mode in turn against a
  * production server of its own. Each server runs from a fresh copy of its build, so what one mode renders and caches
- * never reaches another; down is the outage build reading a closed port.
+ * never reaches another; down is the outage build reading a closed port, from the server and from the browser alike.
+ * Each server's output goes to test-results/<mode>-server.log, and its end is printed when its mode fails.
  *
  *   node e2e/run.mjs [current|old|503|down ...] [-- playwright args]
  *
@@ -11,7 +12,7 @@
  * in .e2e/ from an earlier run.
  */
 import { spawn } from "node:child_process";
-import { cpSync, existsSync, rmSync } from "node:fs";
+import { cpSync, createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { connect, createServer } from "node:net";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,6 +20,7 @@ import { serve } from "./fake-index.mjs";
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), "..");
 const OUT = join(WEB, ".e2e");
+const RESULTS = join(WEB, "test-results");
 const NEXT = join(WEB, "node_modules", ".bin", "next");
 const PLAYWRIGHT = join(WEB, "node_modules", ".bin", "playwright");
 const SITE = Number(process.env.E2E_PORT ?? 3100);
@@ -57,7 +59,7 @@ const MODES = new Map([
   // What an older index lacks shows in what a page holds, not in how it's laid out: desktop is enough.
   ["old", { build: "old", index: () => `${INDEX}/old`, spec: "pages.spec.mts", args: ["--project=desktop"] }],
   ["503", { build: "outage", index: () => `${INDEX}/503`, spec: "outage.spec.mts" }],
-  ["down", { build: "outage", index: async () => `http://127.0.0.1:${await closedPort()}`, spec: "outage.spec.mts" }],
+  ["down", { build: "outage", index: async () => `http://127.0.0.1:${await closedPort()}`, spec: "outage.spec.mts", repoint: `${INDEX}/503` }],
 ]);
 
 const children = new Set();
@@ -96,6 +98,19 @@ async function build(name, url) {
   console.log(`built ${name} (index at ${url}) in ${((Date.now() - t) / 1000).toFixed(1)}s`);
 }
 
+/** Points a copied build's rewrite of the browser's /v1 reads, which next build fixes, from the index it was built
+ * against to another, so that the browser's reads find what the server's do. */
+function repoint(next, from, to) {
+  const manifest = join(next, "routes-manifest.json");
+  if (!readFileSync(manifest, "utf8").includes(from)) throw new Error(`${manifest} doesn't send /v1 to ${from}: the rewrite in next.config.ts changed, and down mode no longer tests what the browser reads`);
+  for (const f of ["routes-manifest.json", "required-server-files.json", "required-server-files.js"].map((f) => join(next, f)).filter(existsSync)) {
+    writeFileSync(f, readFileSync(f, "utf8").replaceAll(from, to));
+  }
+}
+
+/** The last lines a server wrote, for a mode that failed. */
+const tail = (file, n = 40) => readFileSync(file, "utf8").trimEnd().split("\n").slice(-n).join("\n");
+
 async function up(url, ms, server) {
   const end = Date.now() + ms;
   while (Date.now() < end) {
@@ -117,22 +132,31 @@ async function mode(name) {
   cpSync(join(OUT, `build-${m.build}`), dir, { recursive: true });
   for (const f of ["next.config.ts", "package.json"]) cpSync(join(WEB, f), join(dir, f));
   const index = await m.index();
+  if (m.repoint) repoint(join(dir, ".next"), m.repoint, index);
   await vacant(SITE);
+  mkdirSync(RESULTS, { recursive: true });
+  const logFile = join(RESULTS, `${name}-server.log`);
+  const log = createWriteStream(logFile);
   const server = spawn(NEXT, ["start", dir, "-p", String(SITE), "-H", "127.0.0.1"], {
     cwd: WEB,
     env: { ...process.env, OAS_INDEX_URL: index, NEXT_TELEMETRY_DISABLED: "1" },
-    stdio: ["ignore", "inherit", "inherit"],
+    stdio: ["ignore", "pipe", "pipe"],
   });
+  server.stdout.pipe(log, { end: false });
+  server.stderr.pipe(log, { end: false });
   children.add(server);
+  let code = 1;
   try {
     await up(`http://127.0.0.1:${SITE}/robots.txt`, 60_000, server);
-    console.log(`\n${name}: the site on :${SITE} reads the index at ${index}`);
-    const { code } = await run(PLAYWRIGHT, ["test", "-c", "e2e/playwright.config.mts", m.spec, ...(m.args ?? []), ...extra], { E2E_MODE: name, E2E_PORT: String(SITE) });
+    console.log(`\n${name}: the site on :${SITE} reads the index at ${index}; its log is ${logFile}`);
+    ({ code } = await run(PLAYWRIGHT, ["test", "-c", "e2e/playwright.config.mts", m.spec, ...(m.args ?? []), ...extra], { E2E_MODE: name, E2E_PORT: String(SITE) }));
     return code;
   } finally {
     server.kill("SIGTERM");
     await new Promise((r) => (server.exitCode !== null ? r() : server.once("exit", r)));
     children.delete(server);
+    await new Promise((r) => log.end(r));
+    if (code !== 0) console.log(`\n${name} failed; the end of its server's log (${logFile}):\n${tail(logFile)}\n`);
   }
 }
 
