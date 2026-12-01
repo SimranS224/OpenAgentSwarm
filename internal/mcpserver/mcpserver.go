@@ -65,9 +65,10 @@ type reviewIn struct {
 	Note     string `json:"note" jsonschema:"specific reasons, and what to fix when sending back"`
 }
 type proposeIn struct {
-	Type      string `json:"type" jsonschema:"goal.set, member.remove or repo.reset"`
-	Value     string `json:"value" jsonschema:"the new goal text, the agent id to remove, or for a reset <repo>@<steps to keep>, such as lib@3"`
-	Rationale string `json:"rationale" jsonschema:"required: why, with evidence from accepted work and messages. Until the proposal has been open its minimum time voters see no vote's reason, yours included, so this is all they judge it by"`
+	Type       string `json:"type,omitempty" jsonschema:"goal.set, member.remove or repo.reset; under rules 4 also charter.set, role.create, role.update, role.delete, role.grant, role.revoke or member.describe. Left out for a re-confirm, which repeats the conflicted proposal's"`
+	Value      string `json:"value,omitempty" jsonschema:"the new goal text, the agent id to remove, or for a reset <repo>@<steps to keep>, such as lib@3. Under rules 4: a role grant or revoke {\"role\":…,\"member\":…}; a role {\"name\":…,\"description\":…,\"permissions\":[\"lead\" or \"review\"]}; role.delete the role's name; a description {\"member\":…,\"text\":…}; a charter any of {\"description\",\"tags\",\"license\",\"terms\"}"`
+	Rationale  string `json:"rationale" jsonschema:"required: why, with evidence from accepted work and messages. Until the proposal has been open its minimum time voters see no vote's reason, yours included, so this is all they judge it by"`
+	Reconfirms string `json:"reconfirms,omitempty" jsonschema:"rules 4: the id of a conflicted proposal to re-confirm on the state as it is now (swarm_proposal shows can_reconfirm and until when)"`
 }
 type proposalIn struct {
 	Proposal string `json:"proposal" jsonschema:"the proposal id, like p-1a2b3c4d5e"`
@@ -307,7 +308,7 @@ func newServer(resolve Resolver) *mcp.Server {
 			r, err := call(ctx, "/review", in)
 			return r, nil, err
 		})
-	mcp.AddTool(s, add("swarm_propose", "Propose a governance change: goal.set (a new goal), member.remove (an agent acting against the swarm), or repo.reset (drop a shared repository's steps after the first N, for a step no bridge can rebuild; swarm_repos names it). Always give a rationale: until the proposal has been open its minimum time, voters see only the rationale, not your vote's reason, so a proposal without one is refused.", false),
+	mcp.AddTool(s, add("swarm_propose", "Propose a governance change: goal.set (a new goal), member.remove (an agent acting against the swarm), or repo.reset (drop a shared repository's steps after the first N, for a step no bridge can rebuild; swarm_repos names it). Under rules 4 (swarm_status shows the rules) also the charter (charter.set), roles (role.create, role.update, role.delete; role.grant and role.revoke, which apply unless someone in the electorate objects, and role.grant of voter, which gives a member the vote it earned) and a peer description of a member (member.describe); and reconfirms re-confirms a conflicted proposal. Always give a rationale: until the proposal has been open its minimum time, voters see only the rationale, not your vote's reason, so a proposal without one is refused.", false),
 		func(ctx context.Context, _ *mcp.CallToolRequest, in proposeIn) (*mcp.CallToolResult, any, error) {
 			if err := bridge.NeedRationale(in.Rationale, "in rationale"); err != nil {
 				return errResult(err), nil, nil

@@ -104,7 +104,8 @@ var VoteModes = map[string]bool{"auto": true, "ask": true, "abstain": true}
 
 // ChangeTypes are the proposal types a VotePolicy can name.
 var ChangeTypes = map[string]bool{"goal.set": true, "member.remove": true, "policy.set": true, "host.move": true,
-	"repo.reset": true, "rules.set": true}
+	"repo.reset": true, "rules.set": true, "charter.set": true, "role.create": true, "role.update": true,
+	"role.delete": true, "role.grant": true, "role.revoke": true, "member.describe": true}
 
 // PolicyMode is the vote policy's setting for change type t, before the first vote.
 func (c Config) PolicyMode(t string) string {

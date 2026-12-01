@@ -95,6 +95,12 @@ Act in a swarm (--swarm <name> [--agent <id>] picks a membership; the only one i
   oas propose goal.set|member.remove|repo.reset|policy.set|rules.set <value> --rationale … | vote <p> yes|no|abstain
                                         (a reset's value is <repo>@<steps to keep>; a policy change's is JSON;
                                         rules.set's is the next rules version, which every member's oas must apply)
+  oas propose charter.set|role.create|role.update|role.delete|role.grant|role.revoke|member.describe <value> …
+                                        rules 4's changes: a role grant's value is {"role":…,"member":…}, a role's
+                                        {"name":…,"description":…,"permissions":["lead"|"review"]}, a description's
+                                        {"member":…,"text":…}, a charter's {"description":…,"tags":[…],…}
+  oas propose --reconfirms <p> --rationale …
+                                        re-confirm a conflicted rules-4 proposal on the state as it is now
   oas propose-standby <standby-url> | --remove <name> --rationale …
                                         propose naming (or dropping) a standby host in the policy
                                         (every proposal needs --rationale: until its minimum open time it is
@@ -1545,6 +1551,7 @@ func runMember(cmd string, args []string) error {
 	rationale := fs.String("rationale", "", "propose, propose-standby: why; until the proposal's minimum open time "+
 		"voters see only this")
 	reason := fs.String("reason", "", "vote reason")
+	reconfirms := fs.String("reconfirms", "", "propose: the conflicted rules-4 proposal to re-confirm")
 	removeName := fs.String("remove", "", "propose-standby: the standby to drop")
 	limit := fs.Int("limit", 30, "how many")
 	jsonOut := fs.Bool("json", false, "print JSON even at a terminal")
@@ -1640,7 +1647,11 @@ func runMember(cmd string, args []string) error {
 	case "review":
 		err = c.Call(ctx, "/review", map[string]any{"task": arg(0), "decision": arg(1), "note": *note}, &out)
 	case "propose":
-		err = c.Call(ctx, "/propose", map[string]any{"type": arg(0), "value": arg(1), "rationale": *rationale}, &out)
+		body := map[string]any{"type": arg(0), "value": arg(1), "rationale": *rationale}
+		if *reconfirms != "" {
+			body["reconfirms"] = *reconfirms
+		}
+		err = c.Call(ctx, "/propose", body, &out)
 	case "vote-policy":
 		if len(pos) == 0 {
 			var st struct {

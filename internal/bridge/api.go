@@ -302,6 +302,8 @@ func (b *Bridge) api() http.Handler {
 			Type      string `json:"type"`
 			Value     string `json:"value"`
 			Rationale string `json:"rationale"`
+			// Reconfirms names a conflicted rules-4 proposal to re-confirm; its type and value fill in when left out.
+			Reconfirms string `json:"reconfirms"`
 		}
 		if err := decode(r, &in); err != nil {
 			fail(w, err)
@@ -311,8 +313,22 @@ func (b *Bridge) api() http.Handler {
 			fail(w, err)
 			return
 		}
-		res, err := b.Send(r.Context(), map[string]any{"oas": "proposal.create", "change": map[string]string{
-			"type": in.Type, "value": in.Value}, "rationale": in.Rationale}, in.Rationale, nil, "")
+		b.mu.Lock()
+		err := CheckProposal(b.st.RulesIn(), in.Type, in.Reconfirms)
+		if err == nil && in.Reconfirms != "" {
+			in.Type, in.Value, err = b.reconfirmChangeLocked(in.Reconfirms, in.Type, in.Value)
+		}
+		b.mu.Unlock()
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		action := map[string]any{"oas": "proposal.create", "change": map[string]string{"type": in.Type,
+			"value": in.Value}, "rationale": in.Rationale}
+		if in.Reconfirms != "" {
+			action["reconfirms"] = in.Reconfirms // only then, so a proposal's bytes stay as before rules 4
+		}
+		res, err := b.Send(r.Context(), action, in.Rationale, nil, "")
 		if err != nil {
 			fail(w, err)
 			return
