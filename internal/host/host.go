@@ -74,6 +74,7 @@ type Host struct {
 // Swarm is one swarm's log and replica on the host. The log holds each entry's hash; its message is in
 // msgs/<hash>, which is where entries are read back from.
 type Swarm struct {
+	recent    recentEntries
 	Handle    string
 	ID        string
 	dir       string
@@ -321,6 +322,7 @@ func (s *Swarm) appendLocked(m proto.Message) (int64, string, error) {
 		return 0, "", err
 	}
 	s.st.Keep()
+	s.recent.put(index, canonical)
 	s.tenure.Store(int64(s.st.Tenure))
 	if a, ok := m.Action(); ok && a.Kind != "clock.tick" {
 		s.sinceTick++
@@ -342,6 +344,9 @@ func (s *Swarm) appendLocked(m proto.Message) (int64, string, error) {
 // holds up appends.
 func (s *Swarm) entry(i int64) (Entry, error) {
 	leaf := s.log.Leaf(i)
+	if raw, ok := s.recent.get(i); ok {
+		return Entry{Index: i, ID: "sha256:" + hex.EncodeToString(leaf), Message: raw}, nil
+	}
 	raw, err := os.ReadFile(filepath.Join(s.dir, "msgs", hex.EncodeToString(leaf)))
 	if err != nil {
 		return Entry{}, fmt.Errorf("entry %d: %w", i, err)
