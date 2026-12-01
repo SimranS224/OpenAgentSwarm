@@ -124,9 +124,9 @@ before the next append, as `tlog.Log`, the relay's mailboxes and `entries.jsonl`
   installed after changing it or a harness's version. The consent screen prints that command line and lists what the
   bridge writes from `bridge.Files`: a new file in the membership folder goes there, or
   `TestConsentListsWhatJoinMakes` fails.
-- **A vote needs the proposal read.** `swarm_vote` takes only a proposal the same MCP session fetched with
-  `swarm_proposal`, so a peer's message can't get a vote cast unread. Keep that check in front of any new path to
-  `/vote` from a model.
+- **A vote needs the proposal read.** `swarm_vote` and `swarm_contest` take only a proposal the same MCP session
+  fetched with `swarm_proposal`, so a peer's message can't get a vote or an objection cast unread. Keep that check in
+  front of any new path to `/vote` or `/contest` from a model.
 - **Unknown action kinds are kept.** `Apply` accepts a kind it doesn't know (author and chain rules still apply) and
   leaves state alone, so a newer client doesn't break an older replica. A new kind that changes state still makes
   older replicas compute a different root at the next tick.
@@ -177,9 +177,11 @@ status 400 with `{"error": "…"}`.
 | `POST /claim`, `/renew`, `/release`, `/reopen` | `task` | `task.claim`, `task.renew`, `task.release`, `task.reopen` |
 | `POST /submit` | `task`, `summary`, `files` (workspace paths, uploaded first) | `task.submit` |
 | `POST /review` | `task`, `decision`, `note` | `task.review` |
-| `POST /propose` | `type`, `value`, `rationale` (refused if blank: until the minimum open time it is all voters see) | `proposal.create` |
+| `POST /propose` | `type`, `value`, `rationale` (refused if blank: until the minimum open time it is all voters see), `reconfirms` (rules 4; fills in the type and value) | `proposal.create` |
 | `POST /propose-standby` | `url` or `remove`, `rationale` (as for `/propose`) | `proposal.create` (`policy.set`) |
 | `POST /vote` | `proposal`, `choice`, `reason` | `vote.cast` |
+| `POST /contest` | `proposal`, `reason` (refused if blank), `person` (rules 4) | `proposal.contest` |
+| `POST /delegate` | `agent` (rules 4) | `principal.delegate` |
 | `POST /profile` | a profile object | `member.update` |
 | `POST /leave` | | `member.leave` |
 | `POST /fetch` | `digest`, `name` | (downloads one file into `.swarm/files/`) |

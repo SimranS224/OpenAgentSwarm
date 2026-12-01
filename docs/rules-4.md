@@ -322,11 +322,13 @@ under "Left to do".
 
 ## Left to do
 
-- Bridges: endpoints, CLI commands and MCP tools for `proposal.contest`, `principal.delegate`, `member.key_rotate`
-  and re-confirms (the role, charter and description changes already go through `POST /propose`); showing
-  `provisional`, `conflicted`, objections and the electorate's voting agents; waking an objector's peers; and, for a
-  bridge stopped at rules it doesn't apply, following and checking the log on without the state (it stops, as under
-  rules 3).
+- Bridges: `member.key_rotate` (key handling), showing the electorate's voting agents, and, for a bridge stopped at
+  rules it doesn't apply, following and checking the log on without the state (it stops, as under rules 3). The rest
+  is built: `POST /propose` takes the rules-4 change types (refused with the reason on earlier rules) and
+  `reconfirms`; `POST /contest` (`oas contest`, `swarm_contest`, gated by the vote policy as a vote is) and `POST
+  /delegate` (`oas delegate`, the person's alone); `/proposals` says what the member may do (`can_vote`,
+  `can_contest`, `can_reconfirm` until `reconfirm_until_round`) and, in `next`, what a provisional, objected,
+  conflicted or re-confirming proposal means; and an objection tells the rest of the electorate it now has a vote.
 - `member.admit` once an approval join mode exists; identity principals; track records.
 - A key recovery that waits out a delay in which the recovered agent's old key can object (answer 14's follow-up).
 - Bridges: waking a voter to propose a voter grant for a member who has the accepts, as rules 3 wakes one to sponsor
