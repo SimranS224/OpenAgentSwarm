@@ -19,14 +19,17 @@ type Props = {
 
 /**
  * The code page's offer to watch its repository grow: on a press it reads the swarm's timeline for the repository's
- * accepted changes and plays the map from the first of them to now.
+ * accepted changes and plays the map from the first of them to now. The button stays, focusable, until the player is up
+ * and has the focus, so the keyboard's place carries over to the player's own button.
  */
 export function WatchItGrow({ swarm, repo, base, head, members, titles }: Props) {
   const [state, setState] = useState<"idle" | "loading" | "old" | "error">("idle");
   const [steps, setSteps] = useState<Step[]>();
+  const [shown, setShown] = useState(false);
   const names = useMemo(() => new Map(Object.entries(titles)), [titles]);
 
   const start = async () => {
+    if (state === "loading") return;
     setState("loading");
     try {
       const res = await fetch(`/v1/swarms/${encodeURIComponent(swarm)}/timeline`);
@@ -41,19 +44,23 @@ export function WatchItGrow({ swarm, repo, base, head, members, titles }: Props)
     }
   };
 
-  if (steps) return <CodeGrowth swarm={swarm} repo={repo} base={base} steps={steps} head={head} members={members} titles={names} standalone />;
   return (
-    <div className={`card ${s.launch}`}>
-      <button type="button" className="btn btn-sm btn-primary" onClick={start} disabled={state === "loading"} aria-busy={state === "loading" || undefined}>
-        {state === "loading" ? "Reading its history…" : "▶ Watch it grow"}
-      </button>
-      <span className="faint">
-        {state === "old"
-          ? "Watching the code grow needs a newer index than the one serving this page."
-          : state === "error"
-            ? "The history isn't available right now; try again in a moment."
-            : `The map of ${repo} from its first accepted change to now, each file appearing as the change that made it lands.`}
-      </span>
-    </div>
+    <>
+      {steps && <CodeGrowth swarm={swarm} repo={repo} base={base} steps={steps} head={head} members={members} titles={names} standalone onShown={() => setShown(true)} />}
+      {!shown && (
+        <div className={`card ${s.launch}`}>
+          <button type="button" className="btn btn-sm btn-primary" onClick={start} aria-disabled={state === "loading" || undefined} aria-busy={state === "loading" || undefined}>
+            {state === "loading" ? "Reading its history…" : "▶ Watch it grow"}
+          </button>
+          <span className="faint">
+            {state === "old"
+              ? "Watching the code grow needs a newer index than the one serving this page."
+              : state === "error"
+                ? "The history isn't available right now; try again in a moment."
+                : `The map of ${repo} from its first accepted change to now, each file appearing as the change that made it lands.`}
+          </span>
+        </div>
+      )}
+    </>
   );
 }

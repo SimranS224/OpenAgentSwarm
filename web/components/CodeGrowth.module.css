@@ -18,6 +18,11 @@
   font-size: 13.5px;
 }
 
+.launch :global(.btn[aria-disabled="true"]) {
+  opacity: 0.7;
+  cursor: progress;
+}
+
 .head {
   display: flex;
   justify-content: space-between;
@@ -58,6 +63,28 @@
   gap: 10px;
   flex: 1 1 260px;
   max-width: 420px;
+}
+
+.play {
+  min-width: 92px;
+  flex: none;
+}
+
+.play[aria-disabled="true"] {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.again {
+  margin-left: 10px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--amber);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
 }
 
 .player input[type="range"] {

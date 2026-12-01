@@ -1,18 +1,20 @@
 /**
- * The code growing: a repository's map at a sample of its accepted changes, laid out as the code map's treemap, with
- * every file keeping its place in the order it has at the end, so tiles appear and grow where they will stay rather
- * than jumping around as sizes change.
+ * The code growing: a repository's map at a sample of its accepted changes. Every file has one place, laid out once
+ * from all the maps read, each file at its largest size; a map at a change draws the files it holds in their places,
+ * each filling its own by the share of that size it had then, so the map fills up as changes land and nothing moves.
  */
 
 import type { Rect } from "./codemap";
 import type { Step } from "./history";
 
 export type GFile = { path: string; size: number; task?: string; author?: string };
-export type Frame = { step: Step; files: GFile[] };
+/** A repository's map at a change; `exact` when it was read for one moment rather than as one of the samples. */
+export type Frame = { step: Step; files: GFile[]; exact?: boolean };
 
-/** At most this many maps are read for one repository, fewer for a large one. */
+/** At most this many maps are read for one repository's samples, fewer for a large one. */
 export const MAX_FRAMES = 40;
-const FILE_BUDGET = 60_000;
+/** The file entries a visit's samples read at most; the maps read for single moments get as many again. */
+export const FILE_BUDGET = 60_000;
 
 /** How many changes to read a map at, for a repository whose head has `files` files. */
 export function frameBudget(files: number, steps: number): number {
@@ -50,28 +52,24 @@ export function frameAt(frames: Frame[], at: number): Frame | undefined {
   return best;
 }
 
+/**
+ * Every path the frames hold, each at its largest size: the whole map the growth fills. The samples set the sizes; a
+ * frame read for one moment adds only the paths none of them hold, so resting on a moment never moves a tile.
+ */
+export function unionOf(frames: Frame[]): GFile[] {
+  const most = new Map<string, GFile>();
+  for (const fr of frames)
+    if (!fr.exact)
+      for (const f of fr.files) {
+        const was = most.get(f.path);
+        if (!was || f.size > was.size) most.set(f.path, f);
+      }
+  for (const fr of frames) if (fr.exact) for (const f of fr.files) if (!most.has(f.path)) most.set(f.path, f);
+  return [...most.values()];
+}
+
 export type Box = Rect & { path: string; name: string; depth: number };
 export type Layout = { files: Map<string, Box & { f: GFile }>; dirs: Map<string, Box> };
-
-/** Each path's weight in the order layouts keep: its largest size across the frames, a folder's the sum of its files'. */
-export function weights(frames: Frame[]): Map<string, number> {
-  const w = new Map<string, number>();
-  for (const fr of frames)
-    for (const f of fr.files) {
-      const v = Math.max(1, f.size);
-      if ((w.get(f.path) ?? 0) < v) w.set(f.path, v);
-    }
-  const dirs = new Map<string, number>();
-  for (const [p, v] of w) {
-    const parts = p.split("/");
-    for (let i = 1; i < parts.length; i++) {
-      const d = "\u0000" + parts.slice(0, i).join("/");
-      dirs.set(d, (dirs.get(d) ?? 0) + v);
-    }
-  }
-  for (const [d, v] of dirs) w.set(d, v);
-  return w;
-}
 
 type Node = { name: string; path: string; weight: number; dirs: Map<string, Node>; files: GFile[] };
 
@@ -95,7 +93,7 @@ function treeOf(files: GFile[]): Node {
   return root;
 }
 
-/** Squarified tiles (Bruls, Huizing, van Wijk) of items in the order given, which the caller keeps fixed. */
+/** Squarified tiles (Bruls, Huizing, van Wijk) of items in the order given. */
 function squarify<T>(items: { value: number; data: T }[], r: Rect): (Rect & { data: T })[] {
   const out: (Rect & { data: T })[] = [];
   const total = items.reduce((s, i) => s + i.value, 0);
@@ -151,28 +149,27 @@ function squarify<T>(items: { value: number; data: T }[], r: Rect): (Rect & { da
   return out;
 }
 
-/** A frame's treemap: folders framed with room for their names down to `maxDepth`, files inside, each in the fixed order. */
-export function layoutOf(files: GFile[], r: Rect, order: Map<string, number>, maxDepth = 4): Layout {
+/** The treemap of a set of files: folders framed with room for their names down to `maxDepth`, files inside, largest first. */
+export function layoutOf(files: GFile[], r: Rect, maxDepth = 4): Layout {
   const out: Layout = { files: new Map(), dirs: new Map() };
-  const rank = (key: string) => order.get(key) ?? 0;
   const walk = (d: Node, box: Rect, depth: number) => {
-    const flat = depth >= maxDepth;
-    type It = { value: number; data: { file?: GFile; dir?: Node }; key: number };
+    type It = { value: number; data: { file?: GFile; dir?: Node } };
     let items: It[];
-    if (flat) {
+    if (depth >= maxDepth) {
       const all: GFile[] = [];
       const gather = (n: Node) => {
         all.push(...n.files);
         for (const x of n.dirs.values()) gather(x);
       };
       gather(d);
-      items = all.map((f) => ({ value: Math.max(f.size, 1), data: { file: f }, key: rank(f.path) }));
+      items = all.map((f) => ({ value: Math.max(f.size, 1), data: { file: f } }));
     } else
       items = [
-        ...[...d.dirs.values()].map((x) => ({ value: x.weight, data: { dir: x }, key: rank("\u0000" + x.path) })),
-        ...d.files.map((f) => ({ value: Math.max(f.size, 1), data: { file: f }, key: rank(f.path) })),
+        ...[...d.dirs.values()].map((x) => ({ value: x.weight, data: { dir: x } })),
+        ...d.files.map((f) => ({ value: Math.max(f.size, 1), data: { file: f } })),
       ];
-    items.sort((a, b) => b.key - a.key || (a.data.file?.path ?? a.data.dir!.path).localeCompare(b.data.file?.path ?? b.data.dir!.path));
+    const key = (i: It) => i.data.file?.path ?? i.data.dir!.path;
+    items.sort((a, b) => b.value - a.value || (key(a) < key(b) ? -1 : 1));
     for (const t of squarify(items, box)) {
       if (t.data.file) {
         const f = t.data.file;
@@ -187,6 +184,27 @@ export function layoutOf(files: GFile[], r: Rect, order: Map<string, number>, ma
     }
   };
   walk(treeOf(files), r, 0);
+  return out;
+}
+
+/**
+ * A frame on the whole map: each file it holds in its own place, from that place's corner, its area the share of its
+ * largest size it has then; and the folders that hold any of them, whole.
+ */
+export function placeFrame(frame: Frame | undefined, map: Layout): Layout {
+  const out: Layout = { files: new Map(), dirs: new Map() };
+  if (!frame) return out;
+  for (const f of frame.files) {
+    const cell = map.files.get(f.path);
+    if (!cell) continue;
+    const k = Math.sqrt(Math.min(1, Math.max(f.size, 1) / Math.max(cell.f.size, 1)));
+    out.files.set(f.path, { ...cell, w: cell.w * k, h: cell.h * k, f });
+    for (let i = f.path.indexOf("/"); i > 0; i = f.path.indexOf("/", i + 1)) {
+      const d = f.path.slice(0, i);
+      const box = map.dirs.get(d);
+      if (box) out.dirs.set(d, box);
+    }
+  }
   return out;
 }
 
