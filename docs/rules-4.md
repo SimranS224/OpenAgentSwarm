@@ -268,12 +268,14 @@ reviewers. [protocol.md](protocol.md#drawn-reviewers) has the exact rules and se
   who aren't dormant. They are stored in the task's `draw`, so nothing that happens after the submission (joins,
   leaves, votes earned or lost, dormancy) changes who can be drawn. A drawn member who left can't review; the next
   draw covers for it.
-- **Draw rounds are fixed by the first tick after the submission**: `rounds` = that tick's round + `delay_rounds`
-  (default 20, a minute), then every `window_rounds` (600, 30 minutes), `draws` (3) of them, and `open_round` a window
-  after the last. Counting from the swarm's round at the submission instead let a submission in a quiet swarm, whose
-  last tick was long past, fix rounds drand had already published: the submitter could see whom they drew before
-  submitting. An honest host ticks at drand's latest round, and owes the tick (`NeedsTick`), so the rounds are still
-  to come when fixed.
+- **Draw rounds are fixed by the first tick after the submission that makes no draw**: `rounds` = that tick's round +
+  `delay_rounds` (default 20, a minute), then every `window_rounds` (600, 30 minutes), `draws` (3) of them, and
+  `open_round` a window after the last. Counting from the swarm's round at the submission instead let a submission in
+  a quiet swarm, whose last tick was long past, fix rounds drand had already published: the submitter could see whom
+  they drew before submitting. A tick at a pending draw round is passed over for the same reason: the host must log it
+  before any later tick, however late (after an outage of drand or of the host), so its round may be long public. An
+  honest host otherwise ticks at drand's latest round, and owes the tick (`NeedsTick`), so the rounds are still to come
+  when fixed.
 - **The tick at each draw round draws**, from that round's randomness (SHA-256 of its drand signature), the candidate
   not yet drawn with the least SHA-256 of `oas-review-draw`, the randomness, the task id, the submission's entry, the
   draw's number and the candidate. Each remaining candidate is equally likely to hash least, so each draw is uniform;

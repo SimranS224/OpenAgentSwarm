@@ -1176,8 +1176,9 @@ func (s *State) tick(index int64, id string, meta proto.Meta, act proto.Action) 
 	s.snapTick(index, id, t.Round, t.Root)
 	s.Round = t.Round
 	s.HostN, s.HostLast = meta.N, id
-	s.makeDraws(t.Sig)
-	s.scheduleDraws()
+	if !s.makeDraws(t.Sig) {
+		s.scheduleDraws()
+	}
 	for _, tk := range s.Tasks { // each task's change depends only on itself, so the order doesn't matter
 		if tk.Status == "claimed" && tk.LeaseUntil < s.Round {
 			s.touchTask(tk)

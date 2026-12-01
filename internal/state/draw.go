@@ -95,8 +95,9 @@ func (d *Draw) Unscheduled() bool {
 }
 
 // scheduleDraws fixes the rounds of every draw still waiting for them, from the round a rules-4 tick just moved to: an
-// honest host ticks at drand's latest round, so a draw's rounds are still to come when they're fixed. Call before
-// makeDraws.
+// honest host ticks at drand's latest round, so a draw's rounds are still to come when they're fixed. Call after
+// makeDraws, and not for a tick that made a draw: the host ticks at a draw round however long after drand published
+// it, so counting from that round could fix rounds already public.
 func (s *State) scheduleDraws() {
 	if s.RulesIn() < 4 {
 		return
@@ -229,15 +230,18 @@ func (s *State) checkDrawTick(round uint64, sig string) error {
 	return nil
 }
 
-// makeDraws makes every draw due at the round a rules-4 tick just moved to, from its signature's randomness.
-func (s *State) makeDraws(sig string) {
+// makeDraws makes every draw due at the round a rules-4 tick just moved to, from its signature's randomness, and says
+// whether it made any.
+func (s *State) makeDraws(sig string) bool {
 	if s.RulesIn() < 4 {
-		return
+		return false
 	}
+	made := false
 	for _, t := range s.Tasks { // each task's draw depends only on itself and the round, so the order doesn't matter
 		if r, ok := t.pendingDraw(); !ok || r > s.Round {
 			continue
 		}
+		made = true
 		rnd, _ := TickRandomness(sig) // checkDrawTick checked it
 		s.touchTask(t)
 		d := *t.Draw
@@ -252,6 +256,7 @@ func (s *State) makeDraws(sig string) {
 		s.drawn = append(s.drawn, t.ID)
 	}
 	slices.Sort(s.drawn)
+	return made
 }
 
 // DrawReviewer is the k-th draw (from 1) for the submission at log index entry of task, from a round's randomness:

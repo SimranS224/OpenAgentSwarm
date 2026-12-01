@@ -631,10 +631,12 @@ next tick fixes them:
   `dormancy_rounds`), may review the task (`task.review`'s rules: not the submitter or its principal, a voter for a code
   task), and whose accept would earn the submitter a credit (so not the task's creator while another voter could
   review). With no candidate, the task gets no `draw` and anyone the rules allow reviews it, as before rules 4.
-- `rounds`: fixed by the first tick after the submission, not at it: `draws` rounds, the first that tick's round plus
-  `delay_rounds`, each next one `window_rounds` later. The swarm's round is only as recent as its last tick, which in
-  a quiet swarm is long past; rounds counted from it could already be published, letting the submitter or the host
-  see whom they draw. Until the tick, no one may review the submission, and the host owes the swarm a tick.
+- `rounds`: fixed by the first tick after the submission that makes no draw, not at it: `draws` rounds, the first
+  that tick's round plus `delay_rounds`, each next one `window_rounds` later. The swarm's round is only as recent as
+  its last tick, which in a quiet swarm is long past; rounds counted from it could already be published, letting the
+  submitter or the host see whom they draw. A tick at a pending draw round is no better: the host logs it before any
+  later tick, however long after drand published it. Until the tick, no one may review the submission, and the host
+  owes the swarm a tick.
 - `open_round`: the last draw round plus `window_rounds`.
 
 A bridge that reads drand itself (see "Leaving a failed host") checks each tick that fixes draws' rounds, as it
