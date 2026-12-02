@@ -1,0 +1,270 @@
+# A rotating host committee (rules 5)
+
+Today one host orders a swarm's entries until it fails or the voters move it. Members leave a failed host by an exit
+(two-thirds of the exit electorate sign, the relay's first notice decides the next tenure), and a host that censors
+some messages while serving the rest is caught only once a relayed message is omitted, and then costs an exit. Under
+rules 5 a **committee** of hosts, the policy's standbys made peers, takes turns: one leader per drand epoch, each
+handing the log to the next at a witnessed checkpoint through the planned move's machinery. No host orders a swarm's
+clock past its epoch, and the messages a withholding leader held back are the next leader's first entries, so it
+costs the swarm at most an epoch, not an exit.
+
+Everything here applies only to a swarm on rules 5 whose policy sets `committee`. Rules 1 to 4, and a rules-5 swarm
+without a committee, behave exactly as before. [protocol.md](../protocol.md) is the reference for the wire format; the
+model is [formal/committee](../../formal/committee/README.md), which changed this design in four places (listed under
+"What the model changed").
+
+## What changes
+
+| Area | Rules 4 | Rules 5 with a committee |
+|---|---|---|
+| Who hosts | One host until it fails or a move passes | The standbys in turn, a leader per epoch of `epoch_rounds` drand rounds |
+| A host's term | Unbounded | From the epoch it took over in (`epoch`) to the first later epoch another member leads |
+| A tick | Any round from the current one on | Not at or past its term's end |
+| End of a term | An exit or a voted `host.move` | `epoch.end`: a drand round past the term, which freezes the log for that round's leader; the clock doesn't move |
+| Takeover | `host.exit`; the new host leaves the standby list | The same entry; a handoff's needs no signatures; the committee keeps every member; an exit's carries the drand round it takes over at |
+| Messages the old host left out | Omitted once a tick 20 rounds past their receipt, counted from the new host's first tick | The new host logs every one the relay received by the base's round before any other entry; one it leaves out is omitted at once |
+| Failure findings | Omission, fork, fraud, stall | Also a host `handoff_rounds` past its term's end, a handoff that stalls, and a member that won the relay and never served |
+| Skipping a member | n/a | An exit during a handoff may name another member; one may skip a silent winner's tenure |
+
+## Policy
+
+`policy.committee` = `{"epoch_rounds", "handoff_rounds"}`. Its members are the policy's `standbys`, in their listed
+order; a committee needs at least two. `epoch_rounds` (0 or absent: 1200, an hour) is 20 to 201,600 (a minute to a
+week); `handoff_rounds` (0 or absent: 200, ten minutes) is 1 to `epoch_rounds`. A genesis on rules 5 may set it; a
+rules-5 `policy.set` sets it (`{}` removes it) or changes the standbys under it, and is refused if it would leave a
+committee with fewer than two standbys. Rules 1 to 4 ignore a field of that name, of any type, as they ignore every
+later field. It is part of the policy leaf, so a membership proof carries it to the relay.
+
+*Why the standbys.* They already keep a cosigned copy of every entry and file, so any of them can take over at any
+moment; that is what a leader needs. A separate list would duplicate the standbys' keys, URLs and checks, and a member
+in one list but not the other would either lead without a copy or keep a copy it can never use.
+
+*Why their listed order.* Voters already reorder and replace standbys with `policy.set`; the rotation follows the list,
+so separating two members one operator runs is a vote like any other.
+
+## The schedule
+
+Epoch *e* is drand rounds [*e*·E, (*e*+1)·E), E = `epoch_rounds`, so `epoch(r)` = ⌊r / E⌋, and its leader is
+`standbys[e mod n]`. A host "is" a member when its key is that member's `key`.
+
+**Round robin, not a drand draw.** A draw seeded by a boundary round's randomness would hide the next leader until the
+boundary. We chose round robin:
+
+- *A bound that doesn't depend on luck.* With one faulty member among n ≥ 2, round robin never gives it two epochs in
+  a row, so a censored message waits at most two epochs (below). A draw can pick it again; excluding the outgoing
+  leader repairs that for one faulty member but not for f > 1, where round robin still bounds the run of bad epochs by
+  the longest run of faulty members in the list.
+- *Unpredictability buys little.* The committee is at most four hosts whose URLs the policy publishes, and the current
+  leader is always known (it serves). An attacker who can stop a host can stop the next one once drand names it, during
+  the handoff, as easily as days ahead. What bounds a denial of service is the skip rule, whichever member it hits.
+- *Nothing to grind.* Since no randomness picks the leader, an `epoch.end` may name any round past the term (below)
+  without letting the outgoing host choose its successor.
+
+## Terms
+
+The state gains `epoch` (rules 5, a committee set): the epoch the current host's term began in. A handoff's takeover
+sets it to the handoff's epoch; an exit's takeover to the epoch of the drand round its `host.exit` carries. A genesis,
+or a `policy.set` that adds a committee, leaves it at 0 (or as it was), so the host hands off at its next clock entry
+unless it leads that epoch.
+
+The term **ends** at `TermEnd` = the first boundary after epoch `epoch` whose epoch another member leads: (`epoch`+1)·E
+when the next epoch is another's, else (`epoch`+2)·E. With round robin and n ≥ 2 it is never later.
+
+- **The tick rule.** A `clock.tick` whose round is at or past `TermEnd` is refused. A `checkpoint.final` carries no
+  round and is unaffected; member entries are what the rules can't time, and the bridges' deadline covers them.
+- **`epoch.end`.** A host action on the host chain with `round` and `signature` (verified under the swarm's beacon, as
+  a tick's), accepted only while nothing is moving, when `round` ≥ `TermEnd` and the leader of `epoch(round)` isn't
+  the host. It sets `moving` to that leader and `handoff` = `{"epoch", "round", "from"}` (the epoch, the round and the
+  outgoing host key). **The clock doesn't move**: `epoch.end` applies none of a tick's effects. From then on, as after a
+  passed move, the rules refuse every entry but the `host.exit` that starts the next tenure.
+
+An honest host logs `epoch.end` as soon as drand reaches `TermEnd`, at drand's latest round when the leader of its
+epoch isn't the host, and at `TermEnd` itself when it is (drand serves every past round). It reads the relay and logs
+what the relay holds first, as it does before every tick.
+
+*Why a term, not "the leader of the tick's epoch".* A rule that only asked whether the host leads the epoch of each
+tick would let a host that let other members' epochs pass tick again when its own came round, moving the clock over a
+message it withheld two epochs back. The model's `tickgate-prefix` is that host. Since the term is fixed when the host
+takes over, a host can't move the clock past it however long it stays.
+
+*Why `epoch.end` doesn't tick.* If it did, a withholding host could log it at a late round and close, at that round,
+the window of a vote it held back, before its successor could log the vote. Not moving the clock, the forced messages
+land at the clock the faulty host left (the model's `forced-prefix` shows the vote lost when the successor ticks first).
+The successor's first tick then brings the clock up to drand, as a quiet swarm's first tick does.
+
+*Why any round past the term.* A quiet swarm ticks only when something waits on the clock, so its next clock entry can
+come epochs after `TermEnd`. Ending at drand's round hands the log straight to today's leader rather than to the leader
+of an epoch long gone.
+
+## The handoff
+
+1. The outgoing host logs `epoch.end`, which freezes the log; it keeps publishing checkpoints, and the witnesses
+   cosign the one covering `epoch.end`.
+2. Every standby cosigns that checkpoint once it holds it. The member `moving` names, once its cosigned copy covers the
+   frozen log, posts a `host.move` notice to the relay (statement at the frozen log, base note the checkpoint it
+   cosigned), exactly as a voted move's standby does.
+3. If its notice is the relay's first of the next tenure, it imports the log and appends `host.exit` (target itself,
+   `n` 1, no signatures) as entry `base_size`, then the forced entries (below), and serves. Its term is the handoff's
+   epoch.
+4. Bridges follow the relay's first notice as for a move, and repoint once the new leader serves the swarm with the
+   `host.exit` at the base and a card naming its key. A replica that holds exactly the frozen log keeps its state rather
+   than replaying from the genesis: the state at the base is the state it holds.
+5. The outgoing host stops serving the frozen tenure once its own standby copy follows the new leader, and keeps a copy
+   as a standby until its next turn, when it imports again under that tenure's origin.
+
+`host.exit` under rules 5 with a committee: its target must not be the current host and stays in `standbys` (rules 4
+drops it). During a handoff the target `moving` names needs no signatures; any other member needs the exit quorum (a
+skip). An exit's (not a handoff's) `host.exit` carries `round` and `signature`, a drand round from the state's round
+on, verified under the beacon, whose epoch is the new term. `moving` and `handoff` clear.
+
+*Why reuse the move.* A passed move already freezes the log at an entry every replica agrees on, needs no signatures
+because the log says who comes next, carries the log over at a witnessed checkpoint the incoming standby cosigned, is
+ordered against a rival exit by the relay's first notice, and is followed by the relay's membership proofs through the
+`moving` leaf. `epoch.end` is a move whose vote is the schedule. Reusing it, the relay, the standby's `promote` and the
+bridges' re-pointing need no new protocol for the common case, and the exit model
+([formal/exit](../../formal/exit/README.md)) already covers its crash and race cases.
+
+*Why a handoff's term is the handoff's epoch, not the takeover's.* A faulty incoming member could otherwise import
+late, take a later term and tick across the forced messages before anyone saw it skip them. With the handoff's epoch,
+an incoming member that takes over late hands on at once (after logging the forced messages); a late handoff can
+cascade through the epochs it was late for, one handoff each, which only a stalled handoff causes and which every
+member that is up takes in turn. An exit's term is the exit's round because its target was chosen by the members, not
+the schedule, and must lead the rest of the epoch it took over in rather than hand back to the host it replaced.
+
+## Forced inclusion
+
+Under rules 5 every takeover, a handoff's, a move's or an exit's, owes the swarm the messages the old host left out.
+Let R be the base's `handoff.round` when the base is a handoff's frozen log, else the round of the state at the base.
+The **forced set** is every relay entry whose receipt verifies, whose receipt round is at most R, and whose message the
+log doesn't hold through the base. The new host logs those the rules take, in the relay's order, right after its
+`host.exit`, before any other member entry and before any clock entry of its own (tick, `epoch.end`,
+`checkpoint.final`); one the rules refuse by then (its author's chain moved on, a decisive vote closed its proposal) is
+skipped. An honest host logs everything else the relay holds right after, before its first tick.
+
+A bridge checks this as it reads the relay: a forced message the rules would still take, missing when the new host
+logs its first entry outside the forced set, is **omitted** at that entry with no grace (`CENSORED`, the receipt and
+that entry's index its proof), and the host counts as failed, as for any omission. A message received after R keeps
+today's grace, counted from the new host's first tick.
+
+*Why before its first clock entry.* So the censored messages land at the clock the old term ended at, and a deadline
+that passed only because the term changed (a vote whose proposal the new leader's first tick would close, a claim its
+first tick would lapse) doesn't cost them. Rules 4's host ticks a stale clock before a member's entry; after a takeover
+that tick would close those windows over the forced messages.
+
+*Why the relay's order.* Two forced messages can compete (two claims of one task); the relay's order is the one order
+every bridge sees, so the new leader can't pick the winner.
+
+*Why the receipt round, not the relay's size.* The relay doesn't sign its mailbox's size, so "everything the relay
+held at the handoff" can't be proved; its signed receipt round can. A message the relay received by R was there before
+the frozen log existed, so any new leader that reads the relay after taking over sees it. An honest host that can't
+read the relay doesn't take over yet.
+
+*What it can't do.* A message the old leader held back until its own clock closed the window (a vote on a proposal
+that closed within its term) is superseded before the handoff; forced inclusion can't revive it. That is `DISPUTED`
+today and stays so. The bound below is for messages the rules still take at the handoff: a vote sent at least an epoch
+before its proposal closes.
+
+## Deadlines and failure findings
+
+Each bridge reads drand itself (rules 4 verifies the beacon) and, besides today's findings, counts the swarm's host
+failed:
+
+- **`handoff` (overstay)**: drand is `handoff_rounds` past the later of `TermEnd` and the round the bridge first saw
+  the tenure, and the log holds no `epoch.end`. The later of the two keeps an incoming leader that took over late from
+  being failed the moment it serves.
+- **`handoff` (stalled)**: the log is frozen by `epoch.end`, drand is `handoff_rounds` past the round the bridge first
+  saw it, and the relay holds no notice of the next tenure that checks out.
+- **`handoff` (silent winner)**: the relay's first notice of the next tenure checks out, and the member it names hasn't
+  served that tenure with a witnessed checkpoint `handoff_rounds` after the notice's receipt round.
+- **Stall**: as today, but a relayed message counts as waiting until a witnessed checkpoint covers it, not merely once
+  the host logs it, so a host that logs messages and never has them witnessed stalls.
+
+Each leads to an exit. Its target is the first member, in rotation order from the leader of drand's current epoch,
+that answers with a cosigned copy holding the base and isn't the host being left, the incoming member of a stalled
+handoff, or the silent winner. Its base is that copy's checkpoint.
+
+*Why the later of the boundary and the tenure's start.* The model found the honest incoming member of a late handoff
+failed at once and exited, sometimes to the faulty member, until the deadlines were measured this way.
+
+*Why witnessed, for a stall.* The model found a faulty leader that logs a message and never has it witnessed held the
+swarm for good: today's bridge settles a relayed message once it is in the log, and doesn't count a host that never
+finalizes as failed (only `UNWITNESSED`, an alarm).
+
+## Skipping a member that is down or silent
+
+**Down at its turn.** The handoff stalls; members exit from the frozen log (the `epoch.end` included) to the next
+member in rotation that answers. The rules accept it: during a handoff an exit with the quorum's signatures may name
+any committee member but the outgoing host. The relay orders it against the incoming member's own notice should that
+come late: whichever is first decides, as a move races an exit today.
+
+**Silent after winning.** An incoming member that posts its notice, is the relay's first, and never serves would hold
+the swarm for good: no notice behind it can decide that tenure, and a move's standby has this property today. So an
+exit from a frozen handoff log may start the tenure **after** the next one, skipping the winner's: its statement names
+tenure `t`+2, and the rules accept a `host.exit` of `tenure` = the state's `tenure` + 2 when the state at its base is
+a handoff's frozen log, with the quorum's signatures, naming a member other than the outgoing host. It is the first
+notice of tenure `t`+2, ordered by the relay like any other. If the winner serves after all, the members that followed
+it see an exit from its tenure at a base before its `host.exit`, follow it as any exit, and resend their own entries
+from after the base. Tenures form a chain either way: a skipped tenure is one nobody ends on.
+
+So, precisely: **member M is skipped for the epoch it was handed when, `handoff_rounds` after the bridges saw the
+handoff (or M's own notice), it hasn't served with a witnessed checkpoint, and an exit notice naming another member is
+the relay's first of the tenure it would start and gathers the exit quorum.** It keeps its place and is tried again at
+its next turn. Voters drop a member that stays down with `policy.set`; every bridge's `STANDBY` alarm names it first.
+
+*Why signatures for a skip, when a handoff needs none.* Without them the rules would take a `host.exit` from any
+member during a handoff, and only the relay's order would say which one serves: a member that posted at once rather
+than after the deadline it should wait would take every epoch, and the rules would accept two logs for one tenure. The
+exit quorum certifies one statement per tenure (two would need more than a third of the electorate to sign twice), and
+skips are rare. A signature-free skip by rank, checked against relay receipt rounds, would make skips cheaper and is
+left as a refinement.
+
+## Threats
+
+| Threat | What happens |
+|---|---|
+| **A withholding leader** (logs some members' messages, not others') | It can't move the clock past its term. Its successor logs every held message first, at the clock it left. Members who catch an omission earlier exit as today; a successor that also withholds is caught at its first entry. |
+| **A forking leader** (two histories) | Witnesses cosign one checkpoint per size and origin, and every takeover's base is a witnessed checkpoint its target cosigned, so only one history is handed on. Bridges shown the other raise `FORK` and exit. An `epoch.end` in the unwitnessed history moves nothing. |
+| **A leader that won't hand off** | Its ticks at or past its term's end are refused (fraud if logged). Stopped, or logging member entries at its stale clock, it is failed `handoff_rounds` past `TermEnd` and left by an exit. |
+| **A leader that ends late** | `epoch.end` doesn't move the clock, so a late one gains nothing over the forced messages; past `handoff_rounds` the members have exited. |
+| **A leader that hands off early** | The rules refuse `epoch.end` before `TermEnd`. |
+| **Two members claiming one epoch** | Without signatures only the member `moving` names may log the `host.exit`, and only it can post a `host.move` notice the relay and bridges accept (the `moving` leaf at the base names it). A skip needs the exit quorum. A move notice racing a skip is ordered by the relay, first decides. A member that imports anyway serves a log no bridge follows. The model's `order-prefix` shows two members on one tenure when the relay doesn't order them. |
+| **An incoming member down, partitioned or silent** | Skipped after `handoff_rounds` by an exit (above); the frozen log loses nothing. The model's `skip-prefix` and `silent-prefix` show the swarm stuck without each skip. |
+| **Network splits** | Outgoing leader cut off from its witnesses: `epoch.end` never becomes final, the incoming member can't take over, and members exit at the last witnessed checkpoint before it (no handoff there, so any member). Incoming member cut off from the relay: skipped. A minority of members cut off: they can't reach two-thirds and follow once they reconnect, as today. Relay unreachable by everyone: no handoff or exit can be decided, and the swarm stays frozen at `epoch.end` until it returns, as a voted move waits today. |
+| **Consecutive faulty members** | Censorship lasts at most as many epochs as the longest run of faulty members in the list, plus one; voters reorder or replace standbys. |
+| **A relay that lies** | Trusted for order, as today: one that shows bridges different first notices could split a tenure. Its receipts are signed, so it can't forge a message or the round a bridge holds against an honest leader. |
+
+**The bound.** With round robin, at most one faulty committee member, honest members that meet their deadlines, and a
+relay and witnesses that work, a relayed message the rules take is logged before the swarm's clock moves more than one
+epoch past the epoch the relay received it in. The model checks this as an invariant (`Bounded`).
+
+## What the model changed
+
+Writing the model first changed the design before any run: `epoch.end` stopped moving the clock (a late one would
+close windows over the votes its host withheld), a handoff's term became its epoch rather than the takeover's (a late
+faulty importer would tick across the forced messages), and the tenure-skipping exit appeared (a winner that never
+serves held the swarm, as `silent-prefix` shows). TLC then found, in order:
+
+1. the faulty member, the incoming member of a stalled handoff, named as the target of the exit that skipped a silent
+   winner's tenure, took over with a term of drand's epoch and ticked across a forced message (`Bounded`): a skip's
+   target now excludes the incoming member of the handoff it follows as well as the winner it skips;
+2. an honest leader that took over late was found failed the moment it served, and the exit that followed could hand
+   the next term to the faulty member: overstay is now measured from the later of `TermEnd` and the tenure's start;
+3. the same for a stalled handoff whose `epoch.end` came late: it is measured from when the bridges saw `epoch.end`;
+4. a faulty leader that logged a message and never had it witnessed held the swarm for good: a relayed message now
+   counts as waiting until a witnessed checkpoint covers it.
+
+## Cost
+
+Each handoff adds two entries (`epoch.end`, `host.exit`), one import on the incoming member (it streams its copy into
+its host), and on every bridge one re-point that keeps its replica. At the default hour a quiet swarm grows by 48
+entries a day and every member reconnects 24 times a day. A message sent while the log is frozen goes to the relay
+after `RelayAfter` and is forced in at the takeover.
+
+## The model
+
+[formal/committee/Committee.tla](../../formal/committee/Committee.tla): three or four members through several epochs,
+one of which may do anything a member can (withhold, overstay, end late, claim and stall, forge notices, import with a
+term of its choosing) or be down; the relay ordering notices; witnesses cosigning one history; exits and both skips.
+TLC checks one host per tenure, handoffs to the scheduled leader, witnessed handoff bases, no clock past a term, the
+two-epoch bound, and that the swarm settles with every message logged under one faulty member. Its README has the
+results and the counterexamples each `*-prefix` config keeps.
