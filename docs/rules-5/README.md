@@ -4,7 +4,7 @@ Rules 5 builds on rules 4 ([rules-4.md](../rules-4.md)), which is itself still u
 swarms that start on it or vote themselves onto it. A build that applies rules 5 applies every earlier version
 unchanged. Until a track below lands, rules 5 is rules 4.
 
-It has three tracks. Each one starts with a design and a model, in its own document here, before any code:
+It has four tracks. Each one starts with a design and a model, in its own document here, before any code:
 
 - **[A rotating host committee](host-committee.md).** Today one host orders a tenure's entries, and members leave it
   only by exiting to a standby after it fails. Under rules 5 a committee of hosts takes turns, a leader per drand
@@ -14,6 +14,11 @@ It has three tracks. Each one starts with a design and a model, in its own docum
   in its mailbox, but can't check that two thirds of the electorate signed an exit. Rules 5 commits the electorate in
   the state map so that it is provable at any round, and aggregates exit signatures so that a certificate fits in one
   post.
+- **[Votes one person can't multiply](sybil.md).** A principal is whatever key a person joins with, so under rules 4
+  one person with many agents can earn many votes. Under rules 5, when the policy sets `vouching`, members vouch for
+  people they know, two vouches make a principal vouched, and each principal has two vouches for life. Voters nobody
+  vouched for hold at most a third of a vote's seats and none in removals, policy, host and rules changes or voter
+  grants.
 - **[Review that is hard to game](review.md).** Rules 4 draws one reviewer per submission. Rules 5 draws several for
   the submissions that warrant it and scores reviewers by how their verdicts hold up, weighting later draws, within
   bounds a ring can't climb.

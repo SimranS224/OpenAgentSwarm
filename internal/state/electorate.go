@@ -29,14 +29,15 @@ type electorate struct {
 	queue    deadlines
 	round    uint64 // the round the electorate was settled at
 	dormancy uint64
-	settled  int // principals the last settle or build looked at again
+	vouching bool // whether vouching applied, which leaves unvouched principals out
+	settled  int  // principals the last settle or build looked at again
 }
 
 // eligibility is whether an agent is in the exit electorate, and whether only the second count holds it (its last
 // message came before the first tick, which the first count takes as round 0).
 func (s *State) eligibility(id string) (in, early bool) {
 	m := s.Members[id]
-	if m == nil || !s.IsVoter(id) || (s.RulesIn() >= 4 && m.Custodial) {
+	if m == nil || !s.IsVoter(id) || (s.RulesIn() >= 4 && m.Custodial) || s.unvouched(m) {
 		return false, false
 	}
 	if s.addRounds(m.LastActive, s.dormancy()) < s.Round {
@@ -74,7 +75,7 @@ func (s *State) electorateLeaf(ids []string) []exitcert.Agent {
 // followed, else the principals of the members marked since the last root and of the agents whose deadline came.
 // dirty is the members marked; the caller clears it.
 func (s *State) settleElectorate(e *electorate, dirty map[string]bool) *electorate {
-	if e == nil || e.dormancy != s.dormancy() || s.Round < e.round {
+	if e == nil || e.dormancy != s.dormancy() || s.Round < e.round || e.vouching != (s.VouchingOn() != nil) {
 		return s.buildElectorate()
 	}
 	touched := map[string]bool{}
@@ -112,7 +113,7 @@ func (s *State) settleElectorate(e *electorate, dirty map[string]bool) *electora
 
 func (s *State) buildElectorate() *electorate {
 	e := &electorate{active: map[string]bool{}, agents: map[string][]string{}, of: map[string]string{},
-		queue: deadlines{at: map[string]int{}}, round: s.Round, dormancy: s.dormancy()}
+		queue: deadlines{at: map[string]int{}}, round: s.Round, dormancy: s.dormancy(), vouching: s.VouchingOn() != nil}
 	for id, m := range s.Members {
 		e.agents[m.Principal] = append(e.agents[m.Principal], id)
 		e.of[id] = m.Principal
