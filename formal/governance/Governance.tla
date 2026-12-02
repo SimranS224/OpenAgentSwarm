@@ -16,7 +16,7 @@ CONSTANTS
     PreFixStrike,   \* a removal or key recovery strikes only open proposals, not lazy ones still open to objection
     PreFixRelease,  \* passed proposals wait for a final checkpoint even after the policy stops naming witnesses
     PreFixMove,     \* a host.move applies though another already set the swarm moving
-    PreFixSponsor   \* a voter grant's yes sponsors only from an agent that is itself a voter, not its principal's delegate
+    PreFixSponsor   \* a voter grant's yes sponsors only from an agent that is a voter itself
 
 None == "none"
 Agents == {"a1", "a2", "b1", "c1"}
@@ -101,8 +101,9 @@ NoProp == [st |-> "none", k |-> K("none", None, 0), rule |-> "", min |-> 0, max 
            dorm |-> {}, votes |-> [a \in Agents |-> None], obj |-> {}, pre |-> [x \in {} |-> 0], oe |-> 0, dec |-> 0,
            rv |-> NoRevoked, cr |-> 0, recof |-> None, recby |-> None,
            \* ghosts: the electorate's principals as docs/rules-4.md fixes them, the change's semantic preconditions,
-           \* whether anyone ever objected, the rule it took effect under, and the rounds it took effect and became final
-           spec |-> {}, sem |-> [x \in {} |-> 0], objd |-> FALSE, how |-> "", effR |-> 0, finR |-> 0]
+           \* whether anyone ever objected, whether it was ever provisional, the rule it took effect under, and the
+           \* rounds it took effect and became final
+           spec |-> {}, sem |-> [x \in {} |-> 0], objd |-> FALSE, prov |-> FALSE, how |-> "", effR |-> 0, finR |-> 0]
 
 -----------------------------------------------------------------------------
 (* The state's view: rules4.go and state.go. *)
@@ -235,7 +236,8 @@ Strike(t, gone) ==
 \* ban: a removal marks every agent of the principal removed (and gone) and strikes them.
 Ban(t, q) ==
     LET gone == {a \in Agents : Prin[a] = q /\ t.present[a] /\ ~t.removed[a]}
-        t2 == [t EXCEPT !.removed = [a \in Agents |-> @[a] \/ a \in gone], !.left = [a \in Agents |-> @[a] \/ a \in gone]]
+        t2 == [t EXCEPT !.removed = [a \in Agents |-> @[a] \/ a \in gone],
+                        !.left = [a \in Agents |-> @[a] \/ a \in gone]]
     IN Strike(t2, gone)
 
 \* seat: the principal's new voting agent takes its place in every proposal it can still act on, dropping the old
@@ -264,7 +266,8 @@ Revert(t, id) ==
 \* sponsorable, for a voter grant's yes: since the fix, from any current agent of a voting principal, as votes and
 \* leading belong to principals; PrinSponsorable is that reading, which the ghost checks.
 PrinSponsorable(t, v, m) ==
-    Current(t, v) /\ PrincipalVotes(t, Prin[v]) /\ Current(t, m) /\ Prin[m] # Prin[v] /\ ~IsVoter(t, m) /\ ~Sponsored(t, m)
+    /\ Current(t, v) /\ PrincipalVotes(t, Prin[v])
+    /\ Current(t, m) /\ Prin[m] # Prin[v] /\ ~IsVoter(t, m) /\ ~Sponsored(t, m)
 Sponsorable(t, v, m) ==
     IF PreFixSponsor THEN IsVoter(t, v) /\ Current(t, m) /\ Prin[m] # Prin[v] /\ ~IsVoter(t, m) /\ ~Sponsored(t, m)
     ELSE PrinSponsorable(t, v, m)
@@ -308,6 +311,7 @@ Apply4(t, id) ==
             IF e.c THEN SetP(t2, id, [q EXCEPT !.st = "conflicted", !.cr = t.round])
             ELSE LET st == IF q.rule = "lazy" /\ t.round < q.max THEN "provisional" ELSE "applied"
                      t3 == SetP(t2, id, [q EXCEPT !.st = st, !.how = q.rule, !.effR = t.round,
+                                                  !.prov = @ \/ st = "provisional",
                                                   !.finR = IF st = "applied" THEN t.round ELSE 0])
                  IN IF semOK THEN t3 ELSE [t3 EXCEPT !.err = @ \cup {<<"Conflict", id>>}]
 
@@ -571,15 +575,16 @@ Liveness == ProposalCloses /\ ProvisionalSettles /\ UpgradeSettles
 
 \* Things a scenario can reach, each checked as an invariant TLC must find violated, so the passing configs aren't
 \* passing for want of the behavior they are about.
-NoStrikeThenVote == ~(s.removed["b1"] /\ s.p["p1"].objd /\ s.p["p1"].st = "applied")   \* remove-lazy
+NoStrikeThenVote == ~(s.removed["b1"] /\ s.p["p1"].prov /\ s.p["p1"].objd /\ s.p["p1"].st = "applied") \* remove-lazy
 NoReconfirm == \A id \in ReIds : s.p[id].st # "applied"                                \* reconfirm
 NoActivation == s.rules = 4                                                             \* upgrade
 NoLapse == ~(s.p["p1"].st = "applied" /\ s.up.r = 0 /\ s.rules = 4 /\ s.p["p2"].st # "applied")
-NoRevertRestore == ~(s.p["p2"].objd /\ s.p["p2"].st = "open" /\ s.holder["c1"] # None)  \* grant-revoke
+NoRevertRestore == ~(s.p["p2"].prov /\ s.p["p2"].objd /\ s.p["p2"].st = "open" /\ s.holder["c1"] # None)
 NoDelegateSponsor == s.sponsor["c1"] # "a2"                                              \* electorate
 
 \* The temporal forms, for TLC's liveness checker (slower).
-ProposalClosesT == \A id \in Ids : s.p[id].st \in {"open", "passed"} ~> (s.p[id].st \in Terminal \cup {"provisional"} \/ Done)
+ProposalClosesT ==
+    \A id \in Ids : s.p[id].st \in {"open", "passed"} ~> (s.p[id].st \in Terminal \cup {"provisional"} \/ Done)
 ProvisionalSettlesT == \A id \in Ids : s.p[id].st = "provisional" ~> (s.p[id].st \in Terminal \/ Done)
 UpgradeSettlesT == s.up.r # 0 ~> (s.up.r = 0 \/ Done)
 =============================================================================

@@ -51,6 +51,18 @@ expect=(
   "tenure pass"
 )
 
+# TLC 1.7 reports a broken temporal property without naming it. A config that expects one checks it alone, so its
+# generic report is that property's. (The liveness properties here are invariants of the states where the host is idle,
+# which TLC names; this is for a config that checks a temporal property.)
+liveness_violated() {
+  local prop
+  [[ $2 == "Temporal property "*" was violated" ]] || return 1
+  prop=${2#Temporal property }; prop=${prop% was violated}
+  grep -q 'Error: Temporal properties were violated.' "$3" || return 1
+  [ "$(awk '/^PROPERT/{f=1; sub(/^PROPERT[A-Z]*/, "")} f && /^[A-Z_]+([ \t]|$)/ && !/^PROPERT/{f=0} f' "$here/$1.cfg" |
+    tr -s ' \t\n' ' ' | sed 's/^ //; s/ $//')" = "$prop" ]
+}
+
 failed=0
 for row in "${expect[@]}"; do
   cfg=${row%% *} want=${row#* }
@@ -68,7 +80,7 @@ for row in "${expect[@]}"; do
     else
       echo "FAIL $cfg: expected to pass; see $log"; failed=1
     fi
-  elif grep -q "Error: $want" "$log"; then
+  elif grep -q "Error: $want" "$log" || liveness_violated "$cfg" "$want" "$log"; then
     echo "ok   $cfg: $want, as expected; $stats (${secs}s)"
   else
     echo "FAIL $cfg: expected \"$want\"; see $log"; failed=1
