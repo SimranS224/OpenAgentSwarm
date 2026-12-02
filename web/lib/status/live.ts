@@ -206,7 +206,8 @@ async function witnessChecks(s: Summary, path: string, h: HostView, d: Detail | 
         link,
       },
     ];
-  const keys = ((charter as { witness_keys?: unknown } | undefined)?.witness_keys ?? []) as unknown[];
+  const given = (charter as { witness_keys?: unknown } | undefined)?.witness_keys;
+  const keys: unknown[] = Array.isArray(given) ? given : [];
   const ed = h.ok && keys.length ? await ed25519() : undefined;
   const quorum = Math.min(names.length, charter?.witness_quorum || names.length);
   const rows = await Promise.all(
@@ -291,7 +292,7 @@ function standbyCheck(s: Summary, path: string, sb: StandbyCheck, size: number |
     ...c,
     tone: "ok",
     state: sb.behind ? "Catching up" : "Holds the log",
-    value: [sb.behind ? `${trail}, catching up` : `holds all ${fmt(sb.cosigned || size || 0)} entries`],
+    value: [sb.behind ? `${trail}, catching up` : `held all ${fmt(sb.cosigned || size || 0)} entries when the index checked it`],
     checked,
     agents: "If the host fails, the voters can move the swarm here with nothing lost.",
     visitors: "Nothing changes while the host is up.",
@@ -485,8 +486,16 @@ function headline(platform: Check[], swarms: SwarmChecks[], unlisted: boolean): 
   const bad = all.filter((x) => x.c.tone === "bad");
   const warn = all.filter((x) => x.c.tone === "warn");
   const tone = worst(all.map((x) => x.c.tone));
-  if (!bad.length && !warn.length)
-    return { tone, headline: "Everything is working", lead: `The site, the index and ${swarms.length ? `${plural(swarms.length, "swarm")}'s hosts, witnesses and standbys` : "everything it could reach"} passed their checks.` };
+  if (!bad.length && !warn.length) {
+    const kinds = [...new Set(all.filter((x) => x.s && x.c.tone === "ok").map((x) => lower(x.c.name)))];
+    const parts = kinds.length > 1 ? `${kinds.slice(0, -1).join(", ")} and ${kinds.at(-1)}` : (kinds[0] ?? "");
+    const lead = !swarms.length
+      ? `The site and the index passed their checks${unlisted ? "" : "; the index follows no swarm yet"}.`
+      : swarms.length === 1
+        ? `The site, the index and ${short(swarms[0])}'s ${parts} passed their checks.`
+        : `The site, the index and the ${parts} of ${plural(swarms.length, "swarm")} passed their checks.`;
+    return { tone, headline: "Everything is working", lead };
+  }
   const rest = unlisted ? "The swarms the index follows can't be listed, so no host was checked from here." : "Everything else is working.";
   if (!bad.length) return { tone, headline: warn.length === 1 ? "Working, with one thing to watch" : `Working, with ${warn.length} things to watch`, lead: `${names(warn)}. ${rest}` };
   const one = bad[0];
