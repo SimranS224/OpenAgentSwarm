@@ -32,7 +32,7 @@ the swarm's rules being 5 or more; rules 1 to 4 replay exactly as before.
   the bounds cap how far any record tilts a draw: a factor of 4 between the best and the worst.
 
 The defaults come from an agent-based simulation, `internal/sim/review`, whose tables are below. Against a ring of three
-among nine members, with two of the six honest reviewers careless, rules 5 halves the bad changes accepted (34.8% to
+among nine members, with two of the five honest workers careless, rules 5 halves the bad changes accepted (34.8% to
 16.9%), cuts the share of its own work the ring decides from chance (28.6%) to 8.5%, and costs 0.39 extra reviews per
 submission (0.21 in a swarm with no ring), with verdicts settling about three minutes later on average.
 
@@ -110,7 +110,8 @@ the worker's `work`. A late verdict is always audited (1000).
 ### Policy
 
 `policy.audit` = `{"rate_permille", "low_rate_permille", "score_down", "score_bound", "min_weight_permille",
-"max_weight_permille"}`, each 0 or absent for its default (200, 600, 24, 48, 500, 2000), refused before rules 5. A
+"max_weight_permille"}`, each 0 or absent for its default (200, 600, 24, 48, 500, 2000), which rules 4 neither reads
+nor sets (protocol.md, "Rules 5"). A
 `policy.set` replaces it whole. `rate_permille` and `low_rate_permille` are at most 1000, `score_bound` at most 1000,
 `score_down` at most `score_bound`, and `min_weight_permille` ≤ 1000 ≤ `max_weight_permille` ≤ 10,000, so a weight is
 never 0 and a new member's is always 1. The draw's timing stays `policy.review`.
