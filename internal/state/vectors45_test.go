@@ -86,8 +86,10 @@ func vectorGroups() []vectorGroup {
 		{"vouch-action", 5, vouchActionVectors, "member.vouch"},
 		{"vouch-seat", 5, vouchSeatVectors, "the seats unvouched voters take"},
 		{"vouch-lifecycle", 5, vouchLifecycleVectors, "vouches through leaves, removals and rotations"},
+		{"review", 5, review5Vectors, "rules 5's review: verdicts, audits, a third review, lapses, records, weighted " +
+			"draws and the policy"},
 		{"edge", 5, edgeVectors5, "rules no other rules-5 log reaches: exit.sign in another form, a voted move " +
-			"under a committee"},
+			"under a committee, a record back at zero"},
 	}
 }
 

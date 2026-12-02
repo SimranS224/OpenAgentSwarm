@@ -97,6 +97,30 @@ func edgeVectors4() []vector {
 
 func edgeVectors5() []vector {
 	return []vector{
+		{"edge/a record back at zero stays", func(c *vctx) {
+			v := c.review5World(1)
+			f, m := v.founder, v.by["m00"]
+			work := func(decision string) {
+				mustOK(c.t, v.apply(f, map[string]any{"oas": "task.create", "title": "work"}, ""))
+				tid := ShortID("t-", f.last)
+				mustOK(c.t, v.apply(m, map[string]any{"oas": "task.claim", "task": tid}, ""))
+				mustOK(c.t, v.apply(m, map[string]any{"oas": "task.submit", "task": tid, "claim": v.st.Tasks[tid].Claim,
+					"summary": "s"}, ""))
+				if d := v.st.Tasks[tid].Draw; d != nil {
+					c.t.Fatalf("the founder's task, which no one may review for credit, has a draw: %+v", d)
+				}
+				mustOK(c.t, v.apply(f, map[string]any{"oas": "task.review", "task": tid, "decision": decision}, ""))
+				if decision == "send_back" {
+					mustOK(c.t, v.apply(m, map[string]any{"oas": "task.release", "task": tid}, ""))
+				}
+			}
+			for _, d := range []string{"accept", "send_back", "accept", "accept", "accept"} {
+				work(d)
+			}
+			if r := v.st.Records[v.st.Members["m00"].Principal]; r == nil || *r != (ReviewRecord{}) {
+				c.t.Fatalf("m00's record after work 1, -4 and 3: %+v", r)
+			}
+		}},
 		{"edge/an exit counts no exit.sign but the certificate's form", func(c *vctx) {
 			v, sb := c.world5("all", 2)
 			exit := func(x ExitStatement, sigs []proto.Message) error {
