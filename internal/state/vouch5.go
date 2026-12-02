@@ -207,6 +207,11 @@ func (s *State) CanVouch(by, member string) error {
 	if s.VouchingOn() == nil {
 		return errors.New("member.vouch needs a policy that sets vouching (rules 5)")
 	}
+	if s.Round == 0 {
+		// vouched_round 0 means vouched from before vouching, and established at once.
+		return errors.New("member.vouch waits for the swarm's first tick: until then it has no round to count " +
+			"established_rounds from")
+	}
 	mem := s.Members[by]
 	if mem == nil || mem.Left || mem.Removed {
 		return fmt.Errorf("%q is not a current member", by)

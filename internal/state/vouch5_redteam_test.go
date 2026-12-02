@@ -13,6 +13,40 @@ import (
 
 func vouchRedTeamVectors() []vector {
 	return []vector{
+		{"redteam/no-vouch-before-the-first-tick", func(c *vctx) {
+			v := c.untickedVouchWorld(8)
+			// At round 0 a vouch would be recorded at vouched_round 0, which means "from before vouching": a principal
+			// established at once. Two of the founder's vouchees could then vouch each other's sybils in a chain, each
+			// new one established and vouching in turn, without end, before the first tick.
+			_ = v.vouch(v.founder, v.m[0])
+			_ = v.vouch(v.founder, v.m[1])
+			_ = v.vouch(v.m[0], v.m[1])
+			for i := 2; i < len(v.m); i++ {
+				_ = v.vouch(v.m[i-2], v.m[i])
+				_ = v.vouch(v.m[i-1], v.m[i])
+			}
+			n := 0
+			for _, a := range v.m {
+				if v.st.Members[a.id].Vouched {
+					n++
+				}
+			}
+			if n > 0 {
+				c.t.Fatalf("%d members vouched before the first tick, by a chain that started from the founder's two", n)
+			}
+			mustFailWith(c.t, v.vouch(v.founder, v.m[0]), "waits for the swarm's first tick")
+			mustOK(c.t, v.tick(1000))
+			mustOK(c.t, v.vouch(v.founder, v.m[0]))
+			mustOK(c.t, v.vouch(v.founder, v.m[1])) // still the only established principal: its vouch alone
+			v.vouched(true, v.m[0], v.m[1])
+			e := v.st.VouchingOn().EstablishedRounds()
+			mustFailWith(c.t, v.vouch(v.m[0], v.m[2]), "a principal vouches once it votes and was vouched")
+			v.tickTo(1000 + e - 1)
+			mustFailWith(c.t, v.vouch(v.m[0], v.m[2]), "a principal vouches once it votes and was vouched")
+			v.tickTo(1000 + e)
+			mustOK(c.t, v.vouch(v.m[0], v.m[2]))
+			v.vouched(false, v.m[2]) // three are established now: it takes two
+		}},
 		{"redteam/a-ring-grows-in-a-straight-line", func(c *vctx) {
 			v := c.vouchedCore(8, 2)
 			ring, sybils := v.m[:2], v.m[2:]
@@ -172,4 +206,29 @@ func vouchRedTeamVectors() []vector {
 			}
 		}},
 	}
+}
+
+// untickedVouchWorld is vouchWorld before the swarm's first tick: the genesis turns vouching on, every member votes
+// from its join, and the round is 0.
+func (c *vctx) untickedVouchWorld(n int) *vw {
+	t := c.t
+	t.Helper()
+	host := &actor{id: "host", key: proto.NewKey()}
+	founder := &actor{id: "founder", key: proto.NewKey()}
+	pol := c.p.policy()
+	pol.Voting = "all"
+	pol.Vouching = c.vouching()
+	g := Genesis{Kind: "swarm.genesis", Name: "v5", Goal: "Start", Join: Join{Mode: "open"}, Rules: 5,
+		HostKey: did(host.key), Policy: pol}
+	w := &world{t: t, st: New(), host: host}
+	id, m := founder.msg(t, "", g, "")
+	if _, err := w.st.ApplyTx(0, id, m); err != nil {
+		t.Fatal(err)
+	}
+	founder.n, founder.last, w.index = 1, id, 1
+	v := &vw{world: w, c: c, t: t, founder: founder, by: map[string]*actor{"founder": founder}}
+	for i := range n {
+		v.join(fmt.Sprintf("m%02d", i))
+	}
+	return v
 }
