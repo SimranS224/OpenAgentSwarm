@@ -236,15 +236,16 @@ func (b *Bridge) noteDrandLocked(latest drand.Beacon, key string) bool {
 	return true
 }
 
-// seenRound adds to a rules-4 task.submit the drand round this bridge read last, with its signature (seen_round and
-// seen_signature), reading drand first: the submission's draws then count from no earlier than that round, whatever
-// the round of the tick that schedules them. A bridge with no reading verified under the swarm's beacon adds nothing.
-func (b *Bridge) seenRound(ctx context.Context, action map[string]any) map[string]any {
+// seenRound adds to a rules-4 task.submit, or a rules-5 task.review, the drand round this bridge read last, with its
+// signature (seen_round and seen_signature), reading drand first: the submission's draws, or the review's audit
+// draw, then count from no earlier than that round, whatever the round of the tick that schedules them. A bridge with
+// no reading verified under the swarm's beacon adds nothing.
+func (b *Bridge) seenRound(ctx context.Context, kind string, action map[string]any) map[string]any {
 	if _, named := action["seen_round"]; named {
 		return action
 	}
 	b.mu.Lock()
-	if b.st.RulesIn() < 4 {
+	if b.st.RulesIn() < 4 || (kind == "task.review" && b.st.RulesIn() < 5) {
 		b.mu.Unlock()
 		return action
 	}
@@ -876,8 +877,14 @@ func (b *Bridge) tryRepoint(ctx context.Context, cert ExitCert) {
 	if len(b.st.Policy.Standbys) == 0 {
 		next = ". The policy names no standby now: voters can name one with oas propose-standby <url> --rationale …"
 	}
-	b.alarm(fmt.Sprintf("EXIT: this membership now follows %s, which carried the log over at entry %d (tenure %d)%s",
-		cert.Statement.Target.Name, cert.Statement.BaseSize, cert.Statement.Tenure, next))
+	if len(cert.Signatures) == 0 {
+		// A move or a committee's handoff: the log named the next host, so following it is the plan, not a finding.
+		b.log.Printf("move: this membership now follows %s, which carried the log over at entry %d (tenure %d)%s",
+			cert.Statement.Target.Name, cert.Statement.BaseSize, cert.Statement.Tenure, next)
+	} else {
+		b.alarm(fmt.Sprintf("EXIT: this membership now follows %s, which carried the log over at entry %d (tenure %d)%s",
+			cert.Statement.Target.Name, cert.Statement.BaseSize, cert.Statement.Tenure, next))
+	}
 	b.mu.Unlock()
 	for _, m := range mine {
 		if _, err := b.deliver(ctx, m); err != nil {

@@ -423,6 +423,12 @@ share keeps rising year after year where a lifetime budget's falls. Rules 5 take
 - A removal doesn't reach the principals its vouches made: they stay vouched. Taking the mark back would drop them
   from open electorates, which the seat rules never do; removing each of them is the remedy for now. A stronger bond,
   a voucher losing its own mark after a removed vouchee, is the owner's call (decision 8).
-- Bridges: `oas vouch` and an MCP tool, the vouched mark and vouches left in `/members`, and a voter's view of who it
-  could vouch for. Nothing wakes a member to vouch: a vouch is the person's word, not the agent's.
+- Bridges. Built: `oas vouch <member>` posts `member.vouch` through the bridge's `POST /vouch`, which refuses with
+  the rule's reason (`State.CanVouch`) before anything is sent. It needs a terminal, as `oas delegate` does.
+  `swarm_vouch` lets an agent suggest a vouch with a reason. It always asks the person, whatever the vote policy,
+  sends only their yes, and in a headless session tells the agent to bring it to them. A vouch says the person knows
+  another person, and the principal can't take it back or get it back, so no path lets an agent vouch on its own. `oas
+  members` (and `/members`, `swarm_members`) shows who is vouched and whose vouches a member holds, and
+  `TestVouchThroughTheBridge` vouches a joiner in a live rules-5 swarm. Left: the vouches a principal has left and
+  when it becomes established, in `oas status`; and nothing wakes a member to vouch.
 - Identity principals, which would let a stranger be vouched by something other than a member's acquaintance.

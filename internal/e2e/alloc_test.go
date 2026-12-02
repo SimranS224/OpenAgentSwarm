@@ -125,22 +125,27 @@ func TestAllocWorksTheGraph(t *testing.T) {
 	close(done)
 	wg.Wait()
 
+	// Replay the log to find where each task became accepted: under rules 5 an accept settles at its audit draw's
+	// round, or at the audit's verdict or lapse, after the review that gave it.
 	st := fb.State()
 	acceptedAt, sigAt := map[string]int64{}, map[uint64]string{}
+	replay := state.New()
 	for i, le := range fb.Entries(0, 1<<30) {
 		var m proto.Message
 		if err := json.Unmarshal(le.Raw, &m); err != nil {
 			t.Fatal(err)
 		}
-		act, _ := m.Action()
-		switch act.Kind {
-		case "task.review":
-			var rv struct{ Task, Decision string }
-			act.Decode(&rv)
-			if !le.Refused && rv.Decision == "accept" {
-				acceptedAt[rv.Task] = int64(i)
+		eid, _, err := proto.ID(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		replay.ApplyTx(int64(i), eid, m)
+		for tid, tk := range replay.Tasks {
+			if _, ok := acceptedAt[tid]; !ok && tk.Status == "accepted" {
+				acceptedAt[tid] = int64(i)
 			}
-		case "clock.tick":
+		}
+		if act, _ := m.Action(); act.Kind == "clock.tick" {
 			var tk struct {
 				Round     uint64
 				Signature string
@@ -148,6 +153,9 @@ func TestAllocWorksTheGraph(t *testing.T) {
 			act.Decode(&tk)
 			sigAt[tk.Round] = tk.Signature
 		}
+	}
+	if replay.Root() != st.Root() && replay.Entries == st.Entries {
+		t.Fatalf("the replay ends on %s, the founder's replica on %s", replay.Root(), st.Root())
 	}
 	for _, tk := range st.SortedTasks() {
 		for _, n := range tk.Needs {

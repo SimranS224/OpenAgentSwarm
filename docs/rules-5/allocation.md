@@ -125,6 +125,18 @@ reset applies, each task that names one of those tasks among its needs:
 
 The entry's effects name those tasks (`Blocked`), so their claimants' bridges tell them.
 
+### With audited review
+
+Under rules 5 a verdict on a drawn submission waits for its audit draw ([review.md](review.md)), so a task is
+`accepted` only when its verdicts settle: at its audit round when no audit is drawn, at the audit's verdict, at a third
+reviewer's, or at the audit's lapse. A need counts as met only then. A dependent can't be claimed while the accept of a
+task it needs waits for its audit, and an audit that overturns that accept leaves the need claimed again by its worker,
+so no dependent ever starts on an accept an audit could still overturn. The two kinds of rounds no tick passes, a
+review stage's and a claim window's, are both forced rounds: a tick at either fixes no new rounds of either kind, and
+`TickRound` stops at the earlier. A reset that reopens a need while a dependent's verdicts wait for their audit sends
+the dependent back as any submitted dependent: its verdicts settle nothing and move no record, and its resubmission is
+reviewed from a fresh draw.
+
 ### What the worker offers
 
 This part is the bridge's and isn't a rule; a member may claim whatever the rules let it.
@@ -219,7 +231,8 @@ This part is the bridge's and isn't a rule; a member may claim whatever the rule
 of 3 seconds. Each member has a speed (log-uniform from half to twice the base, a task taking an hour at speed 1, give
 or take half) and a reaction time (how long it takes to claim once work appears: exponential, with a mean log-uniform
 from 1 to 10 minutes for honest members, 15 seconds for the ring). A fifth of the tasks are worth five times the rest.
-Reviews take 15 minutes on average and send back 10% of honest work and 30% of the ring's.
+Reviews take 15 minutes on average and send back 10% of honest work and 30% of the ring's; rules 5's audits add about
+three minutes to a verdict on average ([review.md](review.md)), which this mean absorbs.
 
 When a member is free, or the task list changes, it reads the tasks after its reaction time and chooses:
 
@@ -437,6 +450,10 @@ ordinary tasks to waste honest time, which costs it as much as its target (below
   through copies and JSON round trips, and requires them to reach claims refused for a need, contests, windows ended
   uncontested and contested claims drawn. The generator keeps its rules-4 logs as they were, so rules 1 to 4's golden
   digests don't move; no rules-5 digest is pinned yet.
+- With review's audits (`alloc_review_test.go`): a dependent waits for its need's accept to settle, through an audit
+  that disagrees and a third reviewer who sends the need back; a claim window's close and an audit's first round, and
+  another window's close and an audit's lapse, on one tick; a reset that drops a dependent's pending audit. The
+  property test also requires its logs to claim a task whose need settled after its audit draw.
 - `TestAllocWorksTheGraph` (`internal/e2e/alloc_test.go`) runs a swarm on rules 5 whose four workers work a graph of
   five tasks through their bridges, each claiming the task the schedule matches it to: a claim of a blocked task is
   refused, every task is claimed after the tasks it needs were accepted, and a contested task goes to the bid the

@@ -133,12 +133,43 @@ func (v *vw) reviewer(tid string) *actor {
 	}
 }
 
-// acceptTask settles tid's claim, has its claimant submit it and its drawn reviewer accept it.
+// acceptTask settles tid's claim, has its claimant submit it and its drawn reviewer accept it, and moves the clock
+// until the accept settles: under rules 5 a verdict waits for its audit draw, and an audit no one gives lapses.
 func (v *vw) acceptTask(tid string) {
 	v.t.Helper()
 	v.settle(tid)
 	mustOK(v.t, v.submitBy(v.by[v.st.Tasks[tid].Claimant], tid))
+	v.acceptNow(tid)
+}
+
+// acceptNow has tid's drawn reviewer accept its submission and moves the clock until the verdict settles.
+func (v *vw) acceptNow(tid string) {
+	v.t.Helper()
 	mustOK(v.t, v.apply(v.reviewer(tid), map[string]any{"oas": "task.review", "task": tid, "decision": "accept"}, ""))
+	v.awaitSettle(tid)
+	if v.st.Tasks[tid].Status != "accepted" {
+		v.t.Fatalf("%s settled %s", tid, v.st.Tasks[tid].Status)
+	}
+}
+
+// awaitSettle moves the clock, as the host does, until tid's submission settles: through its audit stage's rounds,
+// and to its lapse if no one drawn gives the audit.
+func (v *vw) awaitSettle(tid string) {
+	v.t.Helper()
+	for t := v.st.Tasks[tid]; t.Status == "submitted"; t = v.st.Tasks[tid] {
+		d := t.Draw
+		if d == nil {
+			v.t.Fatalf("%s waits with no draw", tid)
+		}
+		next, ok := d.Pending()
+		switch {
+		case d.Unscheduled():
+			next = v.st.Round
+		case !ok:
+			next = d.OpenRound
+		}
+		v.forced(next)
+	}
 }
 
 // codeTask has the founder create a code task on repo that needs needs, worker claim it, settle its window and submit
@@ -408,8 +439,7 @@ func allocVectors() []vector {
 			v := c.allocWorld(4, func(g *Genesis) { g.Policy.Lease = 10 * HourRounds }) // past the reset's window
 			mustOK(c.t, v.apply(v.founder, map[string]any{"oas": "repo.create", "name": "core"}, ""))
 			a := v.codeTask("core", v.by["m00"], 'a')
-			mustOK(c.t, v.apply(v.reviewer(a), map[string]any{"oas": "task.review", "task": a, "decision": "accept"},
-				""))
+			v.acceptNow(a)
 			b, d := v.newTask(a), v.newTask(a)
 			mustOK(c.t, v.claimBy(v.by["m01"], b))
 			v.settle(b)
@@ -445,8 +475,7 @@ func allocVectors() []vector {
 			mustOK(c.t, v.apply(v.by["m03"], map[string]any{"oas": "task.submit", "task": a,
 				"claim": v.st.Tasks[a].Claim, "summary": "s", "artifacts": []Artifact{{Name: "b", Digest: digest}},
 				"git": GitChange{Base: "", Head: hexOf('c'), Bundle: digest}}, ""))
-			mustOK(c.t, v.apply(v.reviewer(a), map[string]any{"oas": "task.review", "task": a, "decision": "accept"},
-				""))
+			v.acceptNow(a)
 			mustOK(c.t, v.submitBy(v.by["m01"], b))
 			mustOK(c.t, v.submitBy(v.by["m02"], d))
 		}},
@@ -486,7 +515,7 @@ func TestPropertyAlloc(t *testing.T) {
 		}
 	}
 	for _, k := range []string{"task with needs", "claim refused for a need", "claim window", "contest",
-		"contest drawn", "window ended uncontested"} {
+		"contest drawn", "window ended uncontested", "claim of a task whose need settled after its audit draw"} {
 		if seen[k] == 0 && !raceEnabled {
 			t.Errorf("no log reached %q: %v", k, seen)
 		}
@@ -509,14 +538,17 @@ func reachedAlloc(g *gen, steps []step) map[string]bool {
 		}
 	}
 	st := New()
+	audited := map[string]bool{} // tasks accepted when their verdicts settled after waiting for an audit draw
 	for i, e := range g.log {
 		before := map[string]*ClaimWindow{}
 		for id, t := range st.Tasks {
 			before[id] = t.Window
 		}
-		if _, err := st.ApplyTx(int64(i), e.id, e.m); err != nil {
+		eff, err := st.ApplyTx(int64(i), e.id, e.m)
+		if err != nil {
 			continue
 		}
+		windowSettled := false
 		for id, w := range before {
 			if t := st.Tasks[id]; w != nil && t.Window != nil && len(t.Window.Bids) > len(w.Bids) {
 				found["contest"] = true
@@ -525,6 +557,23 @@ func reachedAlloc(g *gen, steps []step) map[string]bool {
 				t.Status == "claimed" && kindOf(e) == "clock.tick" {
 				found["window ended uncontested"] = true
 			}
+			if t := st.Tasks[id]; w != nil && w.Close != 0 && (t.Window == nil || len(t.Window.Bids) < len(w.Bids)) &&
+				kindOf(e) == "clock.tick" {
+				windowSettled = true
+			}
+		}
+		for _, id := range eff.Settled {
+			if st.Tasks[id].Status == "accepted" {
+				audited[id] = true
+			}
+		}
+		if windowSettled && (len(eff.Settled) > 0 || len(eff.Drawn) > 0) {
+			found["a window and a review draw or settle on one tick"] = true
+		}
+		if kindOf(e) == "task.claim" && slices.ContainsFunc(st.Tasks[eff.Task].Needs, func(n string) bool {
+			return audited[n]
+		}) {
+			found["claim of a task whose need settled after its audit draw"] = true
 		}
 	}
 	for _, t := range g.st.Tasks {
