@@ -93,6 +93,7 @@ func (s *State) touchProposal(p *Proposal) {
 		was := *p
 		was.Votes, was.Electorate = maps.Clone(p.Votes), slices.Clone(p.Electorate)
 		was.Dormant, was.Objections = slices.Clone(p.Dormant), slices.Clone(p.Objections)
+		was.Third = slices.Clone(p.Third)
 		was.Preconditions = maps.Clone(p.Preconditions)
 		s.undo.proposals = append(s.undo.proposals, savedProposal{p: p, was: was})
 	}

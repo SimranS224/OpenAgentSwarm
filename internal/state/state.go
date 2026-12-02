@@ -720,6 +720,10 @@ type Proposal struct {
 	// ConflictedRound is the round a rules-4 proposal ended conflicted, from which a re-confirm may open for
 	// reconfirm_rounds.
 	ConflictedRound uint64 `json:"conflicted_round,omitempty"`
+	// Third is the agents of a rules-5 electorate under vouching seated for principals nobody vouched for, sorted. A
+	// vote with a third passes only if the yes of the others, the vouched, also meets the quorum their seats alone
+	// would need (sybil.md, "Seats").
+	Third []string `json:"third,omitempty"`
 }
 
 // State is the swarm state. Every field is derived from the log.
@@ -2386,7 +2390,13 @@ func (s *State) Progress(id string) (p VoteProgress, ok bool) {
 
 // Tally counts a proposal's votes. Under rules 4 a dormant agent who hasn't voted isn't outstanding: it counts once it
 // votes or objects. The dormant list is read into a set first, so a tally is linear in the electorate.
-func (p *Proposal) Tally() (yes, no, abstain, outstanding int) {
+func (p *Proposal) Tally() (yes, no, abstain, outstanding int) { return p.tally(nil) }
+
+// VouchedTally is Tally over the electorate less its third (rules 5's vouching): the vouched seats' votes.
+func (p *Proposal) VouchedTally() (yes, no, abstain, outstanding int) { return p.tally(p.Third) }
+
+// tally is Tally over the electorate less the agents in skip, which is sorted.
+func (p *Proposal) tally(skip []string) (yes, no, abstain, outstanding int) {
 	var dormant map[string]bool
 	if len(p.Dormant) > 0 {
 		dormant = make(map[string]bool, len(p.Dormant))
@@ -2395,6 +2405,9 @@ func (p *Proposal) Tally() (yes, no, abstain, outstanding int) {
 		}
 	}
 	for _, e := range p.Electorate {
+		if _, in := slices.BinarySearch(skip, e); in {
+			continue
+		}
 		switch p.Votes[e] {
 		case "yes":
 			yes++

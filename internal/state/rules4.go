@@ -556,8 +556,9 @@ func excludesCustodial(typ string) bool {
 }
 
 // electorate4 is a rules-4 proposal's electorate: the voting agent of each voter principal with tenure by minRound,
-// without the subject's principal, with custodial principals left out or capped, and which of them are dormant.
-func (s *State) electorate4(typ, subject string, minRound uint64) (agents, dormant []string) {
+// without the subject's principal, with custodial principals left out or capped, which of them are dormant, and
+// under rules 5's vouching which are its third.
+func (s *State) electorate4(typ, subject string, minRound uint64) (agents, dormant, third []string) {
 	since := map[string]uint64{}
 	for id, m := range s.Members {
 		if !s.IsVoter(id) {
@@ -581,8 +582,8 @@ func (s *State) electorate4(typ, subject string, minRound uint64) (agents, dorma
 // seats is the electorate of a sorted list of principals: each one's voting agent now, custodial principals left out
 // of the types they don't vote on and elsewhere capped at half the others, the earliest joined first, and which of
 // the agents are dormant. Under rules 5's vouching, unvouched principals, custodial ones included, are seated as
-// seatUnvouched says, and the others counted are the vouched.
-func (s *State) seats(typ string, principals []string) (agents, dormant []string) {
+// seatUnvouched says, as the electorate's third, and the others counted are the vouched.
+func (s *State) seats(typ string, principals []string) (agents, dormant, third []string) {
 	byPrincipal := s.principalAgents()
 	var plain []string
 	var custodial, unvouched []*Member
@@ -608,6 +609,7 @@ func (s *State) seats(typ string, principals []string) (agents, dormant []string
 			}
 		}
 		agents = s.seatUnvouched(typ, unvouched, awake)
+		third = slices.Sorted(slices.Values(agents))
 	}
 	if !excludesCustodial(typ) {
 		sort.Slice(custodial, func(i, j int) bool {
@@ -627,7 +629,7 @@ func (s *State) seats(typ string, principals []string) (agents, dormant []string
 			dormant = append(dormant, a)
 		}
 	}
-	return agents, dormant
+	return agents, dormant, third
 }
 
 // holdsRole says whether a member holds a role, provisionally or not.
@@ -1046,13 +1048,13 @@ func (s *State) propose4(index int64, id string, mem *Member, typ, value, ration
 			}
 		}
 		p.MinRound, p.MaxRound = s.Round, satAdd(s.Round, s.reconfirmRounds())
-		p.Electorate, p.Dormant = s.seats(seatType(typ, p.Rule), s.stillVoting(old.Electorate))
+		p.Electorate, p.Dormant, p.Third = s.seats(seatType(typ, p.Rule), s.stillVoting(old.Electorate))
 		s.touchProposal(old)
 		old.ReconfirmedBy = pid
 	} else {
 		w := s.window(window)
 		p.MinRound, p.MaxRound = satAdd(s.Round, w.Min), satAdd(s.Round, w.Max)
-		p.Electorate, p.Dormant = s.electorate4(seatType(typ, rule), subject, p.MinRound)
+		p.Electorate, p.Dormant, p.Third = s.electorate4(seatType(typ, rule), subject, p.MinRound)
 	}
 	if _, dup := s.Proposals[pid]; dup {
 		return "", errors.New("proposal id collision")
@@ -1109,7 +1111,8 @@ func (s *State) vote4(mem *Member, p *Proposal, choice string) (string, error) {
 	p.Votes[mem.ID] = choice
 	if p.QuorumRound == 0 && p.Rule != ruleVoter {
 		yes, no, abstain, out := p.Tally()
-		if n := yes + no + abstain + out; n > 0 && yes >= Quorum(n) {
+		vYes, vNo, vAbstain, vOut := p.VouchedTally()
+		if n := yes + no + abstain + out; n > 0 && yes >= Quorum(n) && vYes >= Quorum(vYes+vNo+vAbstain+vOut) {
 			p.QuorumRound = s.Round
 			if end := satAdd(s.Round, s.extensionRounds()); end > p.MaxRound {
 				p.MaxRound = end
@@ -1213,16 +1216,25 @@ func (s *State) decide4(p *Proposal) string {
 	yes, no, abstain, out := p.Tally()
 	full := len(p.Electorate)
 	rest := full - yes - no - abstain // outstanding and dormant: every vote that could still come
+	// With a third (rules 5's vouching), the vouched seats' yes must also meet the quorum of their own N, at each point
+	// as the whole vote's does, so the third adds to a decision but never makes one. Without one these add nothing.
+	vYes, vFull, vRest, vClose := yes, full, rest, yes+no+abstain+out
+	if len(p.Third) > 0 {
+		var vNo, vAbstain, vOut int
+		vYes, vNo, vAbstain, vOut = p.VouchedTally()
+		vFull = full - len(p.Third)
+		vRest, vClose = vFull-vYes-vNo-vAbstain, vYes+vNo+vAbstain+vOut
+	}
 	if s.Round >= p.MinRound {
-		if passes4(p.Rule, yes, no+rest, full) {
+		if passes4(p.Rule, yes, no+rest, full) && vYes >= Quorum(vFull) {
 			return "pass"
 		}
-		if !passes4(p.Rule, yes+rest, no, full) {
+		if !passes4(p.Rule, yes+rest, no, full) || vYes+vRest < Quorum(vFull) {
 			return "fail"
 		}
 	}
 	if s.Round >= p.MaxRound {
-		if passes4(p.Rule, yes, no, yes+no+abstain+out) {
+		if passes4(p.Rule, yes, no, yes+no+abstain+out) && vYes >= Quorum(vClose) {
 			return "pass"
 		}
 		return "fail"
@@ -1451,7 +1463,8 @@ func (s *State) ban(principal string) {
 }
 
 // strike takes agents out of every open proposal, and every lazy one still open to objection, whose electorate is the
-// vote's an objection turns it into: its electorate, votes, dormant list and objections, so its N goes down by them.
+// vote's an objection turns it into: its electorate, votes, dormant list, objections and third, so its N goes down by
+// them.
 func (s *State) strike(agents []string) {
 	for _, p := range s.Proposals { // each proposal's change depends only on itself
 		if p.Status != "open" && !p.objectable() {
@@ -1470,6 +1483,7 @@ func (s *State) strike(agents []string) {
 			delete(p.Votes, a)
 			p.Dormant = without(p.Dormant, a)
 			p.Objections = without(p.Objections, a)
+			p.Third = without(p.Third, a)
 		}
 	}
 }
@@ -1604,11 +1618,16 @@ func (s *State) seat(principal, agent string) {
 				if custodial && excludesCustodial(p.Type) {
 					p.Electorate = without(p.Electorate, e)
 					p.Objections = without(p.Objections, e)
+					p.Third = without(p.Third, e)
 					break
 				}
 				p.Electorate = slices.Clone(p.Electorate)
 				p.Electorate[i] = agent
 				sort.Strings(p.Electorate)
+				if slices.Contains(p.Third, e) { // the principal keeps its place in the third
+					p.Third = append(without(p.Third, e), agent)
+					sort.Strings(p.Third)
+				}
 				break
 			}
 		}
