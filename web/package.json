@@ -10,9 +10,11 @@
     "sample": "OAS_SAMPLE=1 next dev",
     "play-check": "node scripts/play-check.mjs",
     "e2e": "node e2e/run.mjs",
-    "budgets": "node scripts/budgets.mjs"
+    "budgets": "node scripts/budgets.mjs",
+    "verify-check": "node scripts/verify-check.mjs"
   },
   "dependencies": {
+    "@noble/ed25519": "3.2.0",
     "@vercel/analytics": "2.0.1",
     "hast-util-to-jsx-runtime": "2.3.7",
     "hast-util-to-text": "4.0.5",

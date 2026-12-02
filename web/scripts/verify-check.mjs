@@ -1,0 +1,359 @@
+#!/usr/bin/env node
+/**
+ * Checks the in-browser verifier (lib/verify) in Node: SHA-256 against node:crypto, a fake host's whole log verifying
+ * with both Ed25519 engines, a later run checking only what's new, and every tamper a host could try failing with the
+ * reason it should. Given a host's swarm (`--host https://host/s/<handle> --swarm oas1…`), it also verifies that live
+ * log; given a folder of a host's saved answers (`--dir`), that copy: checkpoint, entries-<from>.json pages, tiles/.
+ *
+ *   node scripts/verify-check.mjs [--host URL --swarm ID] [--dir DIR --swarm ID]      (from web/)
+ */
+import assert from "node:assert/strict";
+import { createHash, createPrivateKey, randomBytes, sign } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import ts from "typescript";
+import { canonical, EXT, fakeLog, keyOf } from "../e2e/fake-host.mjs";
+
+const WEB = join(dirname(fileURLToPath(import.meta.url)), "..");
+const SRC = join(WEB, "lib", "verify");
+const OUT = join(WEB, "node_modules", ".cache", "verify-check");
+
+rmSync(OUT, { recursive: true, force: true });
+mkdirSync(OUT, { recursive: true });
+for (const f of readdirSync(SRC).filter((f) => f.endsWith(".ts"))) {
+  const js = ts.transpileModule(readFileSync(join(SRC, f), "utf8"), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
+  writeFileSync(join(OUT, f.replace(/\.ts$/, ".mjs")), js.replace(/from "(\.\/[^"]+)"/g, 'from "$1.mjs"'));
+}
+const V = await import(pathToFileURL(join(OUT, "run.mjs")).href);
+const { sha256 } = await import(pathToFileURL(join(OUT, "sha256.mjs")).href);
+const { Tree, consistent } = await import(pathToFileURL(join(OUT, "merkle.mjs")).href);
+const { parseEntries } = await import(pathToFileURL(join(OUT, "page.mjs")).href);
+
+const args = process.argv.slice(2);
+const opt = (k) => (args.includes(k) ? args[args.indexOf(k) + 1] : undefined);
+let failed = 0;
+async function check(name, f) {
+  const t = Date.now();
+  try {
+    await f();
+    console.log(`ok   ${name} (${Date.now() - t} ms)`);
+  } catch (e) {
+    failed++;
+    console.log(`FAIL ${name}\n     ${e instanceof Error ? (e.stack ?? e.message).split("\n").slice(0, 12).join("\n     ") : e}`);
+  }
+}
+
+/** A source over a fake log, as its host would serve it at size `size`, each answer passed through `edit`. */
+function fakeSource(log, { size = log.size, edit = {} } = {}) {
+  const pass = (k, b, ...more) => (edit[k] ? edit[k](b, ...more) : b);
+  return {
+    checkpoint: async () => pass("checkpoint", log.checkpoint(size)),
+    entries: async (from, limit) => pass("entries", log.page(from, Math.min(limit, size - from))),
+    tile: async (path) => {
+      const t = log.tile(path);
+      if (!t) throw new Error(`404 ${path}`);
+      return pass("tile", t, path);
+    },
+    proof: async (from, to) => Buffer.from(JSON.stringify(log.proof(from, to))),
+  };
+}
+
+const reasons = (v) => [...new Set(v.issues.map((i) => i.reason))].sort();
+const TEXTS = ["<script>window.__xss=1</script>", "Доказать гипотезу Эрдёша", "إثبات حدسية", "Emoji 👩‍👩‍👧‍👦", "plain words"];
+const LOG = fakeLog("check", { size: 1100, members: 7, texts: TEXTS, names: ["constructor", "__proto__"] });
+const opts = { swarm: LOG.id };
+
+/** An entry's bytes replaced, as a host serving a rewritten message would; `rehash` gives it its new bytes' id too. */
+function rewrite(index, f, rehash = false) {
+  return (page) => {
+    const list = parseEntries(new Uint8Array(page));
+    const parts = list.map((e) => {
+      let msg = Buffer.from(e.message);
+      let id = e.id;
+      if (e.index === index) {
+        msg = f(msg);
+        if (rehash) id = "sha256:" + createHash("sha256").update(msg).digest("hex");
+      }
+      return Buffer.concat([Buffer.from(`{"index":${e.index},"id":"${id}","message":`), msg, Buffer.from("}")]);
+    });
+    return Buffer.concat([Buffer.from("["), ...parts.flatMap((p, i) => (i ? [Buffer.from(","), p] : [p])), Buffer.from("]\n")]);
+  };
+}
+const firstPost = LOG.entries.find((e) => e.kind === "msg.post" && e.index > 300).index;
+const flipText = (msg) => {
+  const at = msg.indexOf('"text":"') + 8;
+  const out = Buffer.from(msg);
+  out[at] ^= 0x20;
+  return out;
+};
+
+await check("SHA-256 matches node:crypto", () => {
+  for (let n = 0; n < 300; n++) {
+    const b = randomBytes(n);
+    assert.equal(Buffer.from(sha256(b)).toString("hex"), createHash("sha256").update(b).digest("hex"), `length ${n}`);
+  }
+  const big = randomBytes(1 << 20);
+  assert.equal(Buffer.from(sha256(big.subarray(0, 77), big.subarray(77))).toString("hex"), createHash("sha256").update(big).digest("hex"));
+});
+
+await check("a fake host's whole log verifies (WebCrypto)", async () => {
+  const events = [];
+  const v = await V.verify(fakeSource(LOG), { ...opts, emit: (e) => events.push(e.t) });
+  assert.deepEqual(v.issues, []);
+  assert.ok(v.ok && v.final && !v.incomplete);
+  assert.equal(v.engine, "webcrypto");
+  assert.equal(v.checked, LOG.size);
+  assert.equal(v.root, LOG.root());
+  assert.equal(v.witnessesFrom, "genesis");
+  assert.equal(v.finals, 1);
+  assert.ok(v.vouches > 500, `${v.vouches} vouches`);
+  assert.ok(v.saved && v.saved.size === LOG.size);
+  for (const t of ["checkpoint", "tile", "entries", "root", "seal", "done"]) assert.ok(events.includes(t), `no ${t} event`);
+});
+
+await check("the same log verifies with the pure-JS fallback", async () => {
+  const v = await V.verify(fakeSource(LOG), { ...opts, engine: "noble" });
+  assert.equal(v.engine, "noble");
+  assert.deepEqual(v.issues, []);
+});
+
+await check("a log under 256 entries, a single partial tile, verifies", async () => {
+  const small = fakeLog("small", { size: 40, members: 2, texts: TEXTS });
+  const v = await V.verify(fakeSource(small), { swarm: small.id });
+  assert.deepEqual(v.issues, []);
+});
+
+await check("a later visit checks only what's new and proves consistency", async () => {
+  const first = await V.verify(fakeSource(LOG, { size: 700 }), opts);
+  assert.ok(first.ok && first.saved.size === 700, JSON.stringify(first.issues));
+  const events = [];
+  const v = await V.verify(fakeSource(LOG), { ...opts, prior: first.saved, emit: (e) => events.push(e) });
+  assert.deepEqual(v.issues, []);
+  assert.equal(v.checked, LOG.size - 700);
+  assert.equal(v.from, 700);
+  assert.ok(events.some((e) => e.t === "consistency" && e.ok));
+  const again = await V.verify(fakeSource(LOG), { ...opts, prior: v.saved });
+  assert.ok(again.ok && again.checked === 0);
+  const fromTileEdge = await V.verify(fakeSource(LOG, { size: 768 }), opts);
+  const next = await V.verify(fakeSource(LOG), { ...opts, prior: fromTileEdge.saved });
+  assert.deepEqual(next.issues, []);
+  assert.equal(next.checked, LOG.size - 768);
+});
+
+await check("a byte flipped in an entry: its hash, signature, tile, the root and the final checkpoint logged after it", async () => {
+  const v = await V.verify(fakeSource(LOG, { edit: { entries: rewrite(firstPost, flipText) } }), opts);
+  assert.deepEqual(reasons(v), ["final", "hash", "root", "signature", "tile"]);
+  assert.ok(v.issues.filter((i) => i.reason !== "final").every((i) => i.entry === undefined || i.entry === firstPost));
+  assert.ok(!v.ok && !v.saved);
+});
+
+await check("an entry rewritten with its id recomputed: its signature, its tile, its author's next entry and the root", async () => {
+  const v = await V.verify(fakeSource(LOG, { edit: { entries: rewrite(firstPost, flipText, true) } }), opts);
+  assert.deepEqual(reasons(v), ["chain", "final", "root", "signature", "tile"]);
+});
+
+await check("a message the host leaves out breaks its author's chain", async () => {
+  const dropped = fakeLog("check", { size: 1100, members: 7, texts: TEXTS, names: ["constructor", "__proto__"], omit: 500 });
+  const v = await V.verify(fakeSource(dropped), { swarm: dropped.id });
+  assert.deepEqual(reasons(v), ["chain"]);
+  assert.match(v.issues[0].detail, /chain is broken/);
+});
+
+await check("an entry signed by another member's key isn't that author's", async () => {
+  const other = keyOf("check/cc-member-2");
+  const forge = (msg) => {
+    const m = JSON.parse(msg.toString());
+    const meta = m.metadata[EXT];
+    meta.key = other.did;
+    delete meta.sig;
+    const jws = Buffer.from('{"alg":"Ed25519"}').toString("base64url");
+    const sig = sign(null, Buffer.from(`${jws}.${Buffer.from(canonical(m)).toString("base64url")}`), other.priv);
+    meta.sig = `${jws}..${sig.toString("base64url")}`;
+    return Buffer.from(canonical(m));
+  };
+  const target = LOG.entries.find((e) => e.index > 300 && e.author === "cc-member-3").index;
+  const v = await V.verify(fakeSource(LOG, { edit: { entries: rewrite(target, forge, true) } }), opts);
+  assert.ok(reasons(v).includes("chain"), reasons(v).join());
+  assert.ok(!reasons(v).includes("signature"));
+});
+
+await check("a message that isn't in canonical form is refused as such", async () => {
+  const loose = (msg) => Buffer.from(JSON.stringify(JSON.parse(msg.toString()), null, 1));
+  const v = await V.verify(fakeSource(LOG, { edit: { entries: rewrite(firstPost, loose, true) } }), opts);
+  assert.ok(reasons(v).includes("canonical"), reasons(v).join());
+});
+
+await check("a forged hash in the host's tile is caught at the tile", async () => {
+  const forged = (t, path) => {
+    if (path !== "0/001") return t;
+    const out = Buffer.from(t);
+    out[5 * 32] ^= 1;
+    return out;
+  };
+  const v = await V.verify(fakeSource(LOG, { edit: { tile: forged } }), opts);
+  assert.deepEqual(reasons(v), ["tile"]);
+  assert.equal(v.issues[0].entry, 256 + 5);
+});
+
+await check("a forged hash in an upper tile is caught there", async () => {
+  const forged = (t, path) => (path.startsWith("1/") ? Buffer.from(t).fill(7, 0, 1) : t);
+  const v = await V.verify(fakeSource(LOG, { edit: { tile: forged } }), opts);
+  assert.deepEqual(reasons(v), ["tile"]);
+  assert.match(v.issues[0].tile, /^1\//);
+});
+
+/** A signed checkpoint with one base64 character of the line naming `who` changed. */
+const breakLine = (who) => (cp) =>
+  Buffer.from(
+    cp
+      .toString()
+      .split("\n")
+      .map((l) => (l.startsWith(`— ${who} `) ? l.slice(0, -10) + (l.at(-10) === "A" ? "B" : "A") + l.slice(-9) : l))
+      .join("\n"),
+  );
+
+await check("a forged host signature on the checkpoint", async () => {
+  const v = await V.verify(fakeSource(LOG, { edit: { checkpoint: breakLine("host.openagentswarms.com") } }), opts);
+  assert.deepEqual(reasons(v), ["checkpoint"]);
+  assert.equal(v.seals.find((s) => s.role === "host").ok, false);
+});
+
+await check("a forged witness cosignature: caught, and the checkpoint isn't final", async () => {
+  const v = await V.verify(fakeSource(LOG, { edit: { checkpoint: breakLine("fake-witness") } }), opts);
+  assert.deepEqual(reasons(v), ["witness"]);
+  assert.equal(v.final, false);
+});
+
+await check("a checkpoint the witness hasn't cosigned yet verifies, but isn't final", async () => {
+  const unwitnessed = (cp) => Buffer.from(cp.toString().split("\n").filter((l) => !l.startsWith("— fake-witness")).join("\n"));
+  const v = await V.verify(fakeSource(LOG, { edit: { checkpoint: unwitnessed } }), opts);
+  assert.deepEqual(v.issues, []);
+  assert.ok(v.ok && !v.final);
+});
+
+await check("a checkpoint for another tree: the root doesn't match", async () => {
+  const other = (cp) => Buffer.from(cp.toString().replace(LOG.root(), LOG.root(LOG.size - 1)));
+  const v = await V.verify(fakeSource(LOG, { edit: { checkpoint: other } }), opts);
+  assert.ok(reasons(v).includes("root") && reasons(v).includes("checkpoint"), reasons(v).join());
+});
+
+await check("the genesis of another swarm", async () => {
+  const v = await V.verify(fakeSource(LOG), { swarm: "oas1" + "a".repeat(52) });
+  assert.ok(reasons(v).includes("genesis"), reasons(v).join());
+});
+
+await check("a host that shows another history than this browser verified", async () => {
+  const fork = fakeLog("check", { size: 1100, members: 7, texts: ["another history"], names: ["constructor", "__proto__"] });
+  const first = await V.verify(fakeSource(LOG, { size: 700 }), opts);
+  const v = await V.verify(fakeSource(fork), { swarm: fork.id, prior: { ...first.saved, swarm: fork.id } });
+  assert.deepEqual(reasons(v), ["chain", "consistency", "root"]);
+  const same = await V.verify(fakeSource(fork, { size: 700 }), { swarm: fork.id, prior: { ...first.saved, swarm: fork.id } });
+  assert.deepEqual(reasons(same), ["consistency"]);
+});
+
+await check("a host that rolls its checkpoint back", async () => {
+  const full = await V.verify(fakeSource(LOG), opts);
+  const v = await V.verify(fakeSource(LOG, { size: 900 }), { ...opts, prior: full.saved });
+  assert.deepEqual(reasons(v), ["rollback"]);
+});
+
+await check("a host that stops answering: incomplete, nothing found wrong", async () => {
+  const src = fakeSource(LOG);
+  src.tile = async () => {
+    throw new Error("the host isn't answering");
+  };
+  const v = await V.verify(src, opts);
+  assert.ok(v.incomplete && !v.ok);
+  assert.deepEqual(reasons(v), ["fetch"]);
+});
+
+await check("consistency proofs between any two sizes check, and fail for another old root or a cut proof", () => {
+  const root = (n) => Buffer.from(LOG.root(n), "base64");
+  for (const m of [1, 2, 3, 255, 256, 257, 700, 1024, 1099, 1100]) {
+    for (const n of [m, m + 1, 1024, 1100].filter((n) => n >= m && n <= LOG.size)) {
+      const p = LOG.proof(m, n).map((h) => Buffer.from(h, "base64"));
+      assert.ok(consistent(m, n, root(m), root(n), p), `${m} to ${n}`);
+      if (m > 1) assert.ok(!consistent(m, n, root(m - 1), root(n), p), `${m} to ${n} from another root`);
+      if (p.length) assert.ok(!consistent(m, n, root(m), root(n), p.slice(1)), `${m} to ${n} cut`);
+    }
+  }
+});
+
+await check("an inclusion proof from the tree leads to its root", async () => {
+  const { rootFromInclusion } = await import(pathToFileURL(join(OUT, "merkle.mjs")).href);
+  const tree = new Tree();
+  for (const e of LOG.entries) tree.addHash(sha256(new Uint8Array([0]), sha256(e.message)));
+  for (const i of [0, 1, 255, 256, 700, 1099]) {
+    for (const n of [i + 1, 1024, 1100].filter((n) => n > i)) {
+      const path = tree.inclusion(i, n).map((s) => s.hash);
+      const r = rootFromInclusion(i, n, tree.record(i), path);
+      assert.equal(Buffer.from(r).toString("base64"), LOG.root(n), `leaf ${i} in ${n}`);
+      const cut = path.length ? rootFromInclusion(i, n, tree.record(i), path.slice(1)) : undefined;
+      assert.ok(!cut || Buffer.from(cut).toString("base64") !== LOG.root(n), `leaf ${i} in ${n} from a cut path`);
+    }
+  }
+});
+
+/** A source reading a host's public GETs over HTTP. */
+function httpSource(base) {
+  const get = async (path) => {
+    const r = await fetch(`${base}/${path}`, { signal: AbortSignal.timeout(20_000) });
+    if (!r.ok) throw new Error(`${r.status} ${path}`);
+    return new Uint8Array(await r.arrayBuffer());
+  };
+  return {
+    checkpoint: () => get("checkpoint"),
+    entries: (from, limit) => get(`entries?from=${from}&limit=${limit}`),
+    tile: (path) => get(`tile/${path}`),
+    proof: (from, to) => get(`proof?from=${from}&to=${to}`),
+  };
+}
+
+/** A source over a folder of a host's saved answers: checkpoint, entries-<from>.json pages, tiles/<path>, proof-<from>.json. */
+function dirSource(dir) {
+  const all = readdirSync(dir)
+    .filter((f) => /^entries-\d+\.json$/.test(f))
+    .flatMap((f) => parseEntries(new Uint8Array(readFileSync(join(dir, f)))));
+  const byIndex = new Map(all.map((e) => [e.index, e]));
+  return {
+    checkpoint: async () => readFileSync(join(dir, "checkpoint")),
+    entries: async (from, limit) => {
+      const list = Array.from({ length: limit }, (_, i) => byIndex.get(from + i)).filter(Boolean);
+      return Buffer.concat([
+        Buffer.from("["),
+        ...list.flatMap((e, i) => [Buffer.from(`${i ? "," : ""}{"index":${e.index},"id":"${e.id}","message":`), Buffer.from(e.message), Buffer.from("}")]),
+        Buffer.from("]\n"),
+      ]);
+    },
+    tile: async (path) => readFileSync(join(dir, "tiles", path)),
+    proof: async (from) => readFileSync(join(dir, `proof-${from}.json`)),
+  };
+}
+
+for (const [flag, make] of [["--host", httpSource], ["--dir", dirSource]]) {
+  const where = opt(flag);
+  if (!where) continue;
+  const swarm = opt("--swarm");
+  await check(`${where} verifies`, async () => {
+    const t = Date.now();
+    const v = await V.verify(make(where), { swarm });
+    console.log(`     ${v.checked} entries, ${(v.bytes / 1e6).toFixed(2)} MB, ${Date.now() - t} ms, ${v.engine}; final ${v.final}, ${v.vouches} vouches, ${v.finals} final checkpoints logged; seals ${v.seals.map((s) => `${s.name} ${s.ok ? "ok" : "BAD"}`).join(", ")}`);
+    assert.deepEqual(v.issues.filter((i) => i.reason !== "seen"), []);
+    assert.ok(v.ok);
+    if (flag === "--dir" && existsSync(join(where, "proof-4000.json"))) {
+      const tree = new Tree();
+      const all = await make(where).entries(0, v.size);
+      for (const e of parseEntries(new Uint8Array(all))) tree.addHash(createHash("sha256").update(Buffer.concat([Buffer.from([0]), createHash("sha256").update(e.message).digest()])).digest());
+      const proof = JSON.parse(readFileSync(join(where, "proof-4000.json"), "utf8")).map((h) => Buffer.from(h, "base64"));
+      assert.ok(consistent(4000, v.size, tree.root(4000), tree.root(), proof), "the host's consistency proof from 4000");
+    }
+  });
+}
+
+rmSync(OUT, { recursive: true, force: true });
+if (failed) {
+  console.log(`${failed} failed`);
+  process.exit(1);
+}
+console.log("all passed");
