@@ -958,7 +958,13 @@ func (x *Index) Handler() http.Handler {
 		json.NewEncoder(w).Encode(v)
 	}
 	write := func(w http.ResponseWriter, v any) { writeAge(w, v, 5) }
-	mux.HandleFunc("GET /v1/healthz", func(w http.ResponseWriter, r *http.Request) { write(w, map[string]string{"ok": "yes"}) })
+	mux.HandleFunc("GET /v1/healthz", func(w http.ResponseWriter, r *http.Request) { write(w, Health{OK: "yes"}) })
+	mux.HandleFunc("GET /v1/openapi.json", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Cache-Control", "public, max-age=3600")
+		w.Write(OpenAPI())
+	})
 	mux.HandleFunc("GET /v1/stats", func(w http.ResponseWriter, r *http.Request) { write(w, x.Stats()) })
 	mux.HandleFunc("GET /v1/swarms", func(w http.ResponseWriter, r *http.Request) { write(w, x.Swarms()) })
 	mux.HandleFunc("GET /v1/swarms/{id}", func(w http.ResponseWriter, r *http.Request) {
