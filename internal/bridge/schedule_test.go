@@ -230,8 +230,9 @@ func TestAHeldClaimWaitsWithoutWakes(t *testing.T) {
 // that the first hundred links need, is ordered and scheduled in well under two seconds. Counting every task waiting
 // on every task took 91 seconds for it, and the worker's offer counts three times.
 func TestCriticalPathCostsLinearTime(t *testing.T) {
+	bound := 2 * time.Second
 	if raceEnabled {
-		t.Skip("a timing: the race detector slows it tenfold")
+		bound = 20 * time.Second // the race detector slows it tenfold; the square of the tasks took over a minute
 	}
 	st := graphSwarm(4)
 	prev := ""
@@ -255,7 +256,7 @@ func TestCriticalPathCostsLinearTime(t *testing.T) {
 	start := time.Now()
 	chain, waiting := CriticalPath(st)
 	Schedule(st)
-	if took := time.Since(start); took > 2*time.Second {
+	if took := time.Since(start); took > bound {
 		t.Fatalf("ordering and scheduling 22,000 tasks took %v", took)
 	}
 	if chain["t-root00000"] != 20001 || waiting["t-root00000"] != maxWaiting {
