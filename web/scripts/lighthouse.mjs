@@ -190,8 +190,8 @@ if (opt.from) {
   } finally {
     server?.close();
   }
-  writeFileSync(join(opt.out, "summary.json"), JSON.stringify(rows, null, 2) + "\n");
 }
+writeFileSync(join(opt.from ?? opt.out, "summary.json"), JSON.stringify(rows, null, 2) + "\n");
 console.log(`| page | perf | a11y | best practices | SEO | ${METRICS.map(([k]) => k).join(" | ")} | HTML kB | JS kB |`);
 console.log(`|---|---|---|---|---|${METRICS.map(() => "---").join("|")}|---|---|`);
 for (const r of rows) console.log(`| ${r.name} | ${CATS.map((c) => r.scores[c]).join(" | ")} | ${METRICS.map(([k, , f]) => f(r.metrics[k])).join(" | ")} | ${r.html} | ${r.js} |`);
