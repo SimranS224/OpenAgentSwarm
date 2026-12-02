@@ -9,12 +9,7 @@ import json
 import re
 from urllib.parse import urlsplit
 
-from . import ed25519, exitcert, jcs, note, smt, wire
-
-try:
-    from . import bls
-except ImportError:  # pragma: no cover
-    bls = None
+from . import bls, ed25519, exitcert, jcs, note, smt, wire
 
 SUPPORTED = 3
 WEEK = 201600
@@ -476,16 +471,10 @@ def check_witnesses(ws, q):
         seen.add(w["name"])
 
 
-def g2_key_ok(pub):
-    if bls is None:
-        return bool(re.match(r"^[0-9a-f]{192}\Z", pub or ""))
-    return bls.check_public_key(pub)
-
-
 def check_beacon(b):
     if not HEX64.match(b["chain_hash"]) or not 1 <= b["period"] <= 3600 or b["scheme"] != SCHEME:
         raise rule("a beacon is a 64-hex chain_hash, a period of 1 to 3600 seconds and the scheme " + SCHEME)
-    if not g2_key_ok(b["public_key"]):
+    if not bls.check_public_key(b["public_key"]):
         raise rule("a beacon's public_key is a compressed G2 point, in hex")
 
 
@@ -549,7 +538,8 @@ def check_audit(a):
         return
     v = audit_values(a)
     if v["rate_permille"] > 1000 or v["low_rate_permille"] > 1000 or v["score_bound"] > 1000 or \
-            v["score_down"] > v["score_bound"] or not v["min_weight_permille"] <= 1000 <= v["max_weight_permille"] <= 10000:
+            v["score_down"] > v["score_bound"] or \
+            not v["min_weight_permille"] <= 1000 <= v["max_weight_permille"] <= 10000:
         raise rule("audit: rates at most 1000, score_down at most score_bound at most 1000, min weight at most 1000 "
                    "at most max weight at most 10000")
 
@@ -782,8 +772,6 @@ class State:
     def verify_beacon(self, rnd, sig):
         """Whether sig (hex) is the beacon's signature of rnd under the swarm's key: BLS on BLS12-381, drand's
         bls-unchained-g1-rfc9380."""
-        if bls is None:
-            raise RuntimeError("no BLS verifier")
         return bls.verify(self.beacon_key(), rnd, sig)
 
     def committee_on(self):
@@ -1790,8 +1778,8 @@ class State:
             self.settle(t, r["decision"], True)
 
     def settle(self, t, outcome, by_verdict):
-        """Settles a rules-5 submission: the outcome applied as a rules-4 review applies it, by the earliest member whose
-        verdict it is, and the records moved."""
+        """Settles a rules-5 submission: the outcome applied as a rules-4 review applies it, by the earliest member
+        whose verdict it is, and the records moved."""
         d, sub = t["draw"], t["submission"]
         verdicts = d["verdicts"] or []
         by = next(v["by"] for v in verdicts if v["decision"] == outcome)
