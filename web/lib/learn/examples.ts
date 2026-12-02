@@ -2,6 +2,8 @@ import "server-only";
 import { getEvents, getSwarm, getSwarms, getTask, getTimeline } from "@/lib/api";
 import type { Detail, Timeline } from "@/lib/types";
 import * as FIXED from "./fixed";
+import { messageBefore } from "./reads";
+import { isFinal } from "./rules";
 import type {
   AgentsExample,
   Attempt,
@@ -11,6 +13,7 @@ import type {
   FailuresExample,
   Lapse,
   LogExample,
+  PolicyView,
   ProposalRow,
   Rebased,
   Release,
@@ -31,9 +34,11 @@ type Loaded = { source: Source; d?: Detail };
 
 const where = (d: Detail): Where => ({ host: d.host, handle: d.handle, name: d.name });
 
+const fixedSource = (why: Source["why"]): Source => ({ live: false, swarm: FIXED.ERDOS, at: FIXED.AS_OF, why });
+
 /** The swarm's detail, or the fixed copy's source when the index can't be read. */
 export async function loadExampleSwarm(): Promise<Loaded> {
-  const fixed: Loaded = { source: { live: false, swarm: FIXED.ERDOS, at: FIXED.AS_OF } };
+  const fixed: Loaded = { source: fixedSource("down") };
   const list = await getSwarms();
   if (!list.ok) return fixed;
   const followed = list.data.filter((x) => x.followed);
@@ -45,6 +50,19 @@ export async function loadExampleSwarm(): Promise<Loaded> {
   if (!r.ok || !r.data.followed) return fixed;
   return { source: { live: true, swarm: where(r.data), at: r.at }, d: r.data };
 }
+
+/**
+ * The swarm's witnesses and relay, which an index reports in the charter; an older index reports no charter, and then
+ * they are unknown, not absent.
+ */
+function policyOf(d: Detail): PolicyView | undefined {
+  const c = d.charter;
+  if (!c) return undefined;
+  return { witnesses: c.witnesses ?? [], quorum: c.witness_quorum || (c.witnesses?.length ?? 0), relay: c.relay };
+}
+
+/** A list the index leaves out when it is empty: one new enough to report the charter reports it, so then it is empty. */
+const reported = <T>(d: Detail, v: T[] | undefined): T[] | undefined => v ?? (d.charter ? [] : undefined);
 
 async function timelineOf(d: Detail): Promise<Timeline | undefined> {
   const r = await getTimeline(d.id);
@@ -74,7 +92,7 @@ function finishedClaims(t: Timeline) {
  * A claim that ended without a release, submission, leave or removal: the next step on its task was another claim.
  * Only a lease running out reopens a claimed task any other way, so that is what happened between the two.
  */
-function lapseOf(d: Detail, t: Timeline): Lapse | undefined {
+function lapseOf(d: Detail, t: Timeline, leaseSeconds: number): Lapse | undefined {
   const gone = new Set(t.members.filter((m) => m.gone).map((m) => m.id));
   const steps = t.tasks.flatMap((x) => x.steps.map((s) => s.at)).sort();
   let best: Lapse | undefined;
@@ -84,8 +102,8 @@ function lapseOf(d: Detail, t: Timeline): Lapse | undefined {
       const b = x.steps[i];
       if (a.kind !== "claimed" || b.kind !== "claimed" || !a.actor || !b.actor || gone.has(a.actor)) continue;
       const before = steps.filter((s) => s < a.at).pop();
-      const quiet = before && Date.parse(a.at) - Date.parse(before) > d.charter!.lease_seconds * 1000 ? before : undefined;
-      const l: Lapse = { swarm: where(d), task: x.id, title: x.title, first: a.actor, firstAt: a.at, next: b.actor, nextAt: b.at, quietSince: quiet };
+      const quiet = before && Date.parse(a.at) - Date.parse(before) > leaseSeconds * 1000 ? before : undefined;
+      const l: Lapse = { swarm: where(d), leaseSeconds, task: x.id, title: x.title, first: a.actor, firstAt: a.at, next: b.actor, nextAt: b.at, quietSince: quiet };
       // One another member then took is the clearest; among those, the latest.
       const rank = (y: Lapse) => (y.first !== y.next ? 2 : 1) * 1e13 + Date.parse(y.firstAt);
       if (!best || rank(l) > rank(best)) best = l;
@@ -94,9 +112,30 @@ function lapseOf(d: Detail, t: Timeline): Lapse | undefined {
   return best;
 }
 
+/** A lapse within a lease of its claim, after a quiet stretch: the one the swarm's stopped clock explains. */
+const quick = (l: Lapse) => !!l.quietSince && Date.parse(l.nextAt) - Date.parse(l.firstAt) < l.leaseSeconds * 1000;
+
+/**
+ * Where the swarm's clock stood when a claim was made: the latest time the index gives an entry before it, among task
+ * steps, joins and messages. The index times an entry by the tick after it, so that is the last tick before the claim
+ * when nothing was claimed or open meanwhile. Undefined when the index can't say what came before the claim.
+ */
+async function clockAt(d: Detail, t: Timeline, l: Lapse): Promise<string | undefined> {
+  const r = await getTask(d.id, l.task);
+  if (!r.ok) return undefined;
+  const claim = r.data.thread.filter((p) => p.kind === "task.claim" && p.actor === l.first && !!p.time && p.time <= l.firstAt).pop();
+  if (!claim) return undefined;
+  const msg = await messageBefore(d.id, claim.index);
+  if (msg === undefined) return undefined;
+  const times = [...t.tasks.flatMap((x) => x.steps.map((s) => s.at)), ...t.members.map((m) => m.joined ?? ""), msg?.time ?? ""];
+  return times.filter((x) => x && x < l.firstAt).sort().pop();
+}
+
 export async function claimsExample(): Promise<{ source: Source; ex: ClaimsExample }> {
   const { source, d } = await loadExampleSwarm();
-  if (!d?.charter) return { source, ex: FIXED.CLAIMS };
+  if (!d) return { source, ex: FIXED.CLAIMS };
+  if (!d.charter) return { source: fixedSource("older"), ex: FIXED.CLAIMS };
+  const lease = d.charter.lease_seconds;
   const t = await timelineOf(d);
   let renewed: RenewedClaim | undefined;
   let release: Release | undefined;
@@ -111,12 +150,16 @@ export async function claimsExample(): Promise<{ source: Source; ex: ClaimsExamp
           .filter((p) => p.kind === "task.renew" && p.actor === long.claim.actor && p.time && p.time > long.claim.at && p.time <= long.end.at)
           .map((p) => p.time!);
         if (renewals.length)
-          renewed = { swarm: where(d), task: long.task, title: long.title, actor: long.claim.actor!, claimed: long.claim.at, renewals, ended: long.end.at, how: "submitted" };
+          renewed = { swarm: where(d), leaseSeconds: lease, task: long.task, title: long.title, actor: long.claim.actor!, claimed: long.claim.at, renewals, ended: long.end.at, how: "submitted" };
       }
     }
     const rel = claims.filter((c) => c.end.kind === "released" && c.claim.actor).sort((a, b) => b.end.at.localeCompare(a.end.at))[0];
     if (rel) release = { swarm: where(d), task: rel.task, title: rel.title, actor: rel.claim.actor!, claimed: rel.claim.at, released: rel.end.at };
-    lapse = lapseOf(d, t);
+    lapse = lapseOf(d, t, lease);
+    if (lapse && quick(lapse)) {
+      const c = await clockAt(d, t, lapse);
+      lapse = c ? { ...lapse, clockAt: c } : FIXED.CLAIMS.lapse;
+    }
   }
   const holding = d.task_list
     .filter((x) => x.status === "claimed" && x.claimant)
@@ -125,7 +168,7 @@ export async function claimsExample(): Promise<{ source: Source; ex: ClaimsExamp
   return {
     source,
     ex: {
-      leaseSeconds: d.charter.lease_seconds,
+      leaseSeconds: lease,
       renewed: renewed ?? FIXED.CLAIMS.renewed,
       lapse: lapse ?? FIXED.CLAIMS.lapse,
       release: release ?? FIXED.CLAIMS.release,
@@ -135,13 +178,52 @@ export async function claimsExample(): Promise<{ source: Source; ex: ClaimsExamp
   };
 }
 
+/** The repository of each task that has one. */
+const reposOf = (d: Detail) => new Map(d.task_list.filter((x) => x.repo !== undefined).map((x) => [x.id, x.repo!]));
+
+/** Each repository's accepts, each of which moved its head, from the timeline: by repository, with their tasks. */
+function headMoves(repo: Map<string, string>, t: Timeline): Map<string, { task: string; at: string }[]> {
+  const out = new Map<string, { task: string; at: string }[]>();
+  for (const x of t.tasks) {
+    const r = repo.get(x.id);
+    if (r === undefined) continue;
+    for (const s of x.steps) if (s.kind === "accepted") out.set(r, [...(out.get(r) ?? []), { task: x.id, at: s.at }]);
+  }
+  return out;
+}
+
+const isAttempt = (s: Step): s is Step & { kind: "submitted" | "sent_back" | "accepted" } => s.kind === "submitted" || s.kind === "sent_back" || s.kind === "accepted";
+
+/**
+ * A task's submissions and reviews, with a rebase put in between two submissions in a row: only an accept that moved
+ * its repository's head hands a submission back without a send-back. The rebase is timed by the first accept on the
+ * same repository between the two, when the timeline shows one.
+ */
+function attempts(x: Timeline["tasks"][number], moves: { task: string; at: string }[]): Attempt[] {
+  const out: Attempt[] = [];
+  let prev: Attempt | undefined;
+  for (const s of x.steps.filter(isAttempt)) {
+    if (s.kind === "submitted" && prev?.kind === "submitted") {
+      const from = prev.at;
+      const m = moves.filter((y) => y.task !== x.id && y.at > from && y.at <= s.at).sort((a, b) => a.at.localeCompare(b.at))[0];
+      out.push({ kind: "rebase", at: m?.at ?? "" });
+    }
+    prev = { kind: s.kind, at: s.at, actor: s.actor };
+    out.push(prev);
+  }
+  return out;
+}
+
 /** The task whose submissions went back and forth the most, ending in an accept if one did. */
 function backAndForth(d: Detail, t: Timeline): BackAndForth | undefined {
+  const repo = reposOf(d);
+  const heads = headMoves(repo, t);
   let best: BackAndForth | undefined;
   for (const x of t.tasks) {
-    const steps: Attempt[] = x.steps.filter((s): s is Step & { kind: Attempt["kind"] } => ["submitted", "sent_back", "accepted"].includes(s.kind)).map((s) => ({ kind: s.kind, at: s.at, actor: s.actor }));
-    const backs = steps.filter((s) => s.kind === "sent_back").length;
+    const backs = x.steps.filter((s) => s.kind === "sent_back").length;
     if (!backs) continue;
+    const r = repo.get(x.id);
+    const steps = attempts(x, (r !== undefined && heads.get(r)) || []);
     const c: BackAndForth = { swarm: where(d), task: x.id, title: x.title, worker: steps.find((s) => s.kind === "submitted")?.actor, status: x.status, steps, sendBacks: backs };
     const score = (y: BackAndForth) => y.sendBacks * 10 + (y.status === "accepted" ? 5 : 0) + (y.status === "needs-human" ? 8 : 0);
     if (!best || score(c) > score(best)) best = c;
@@ -236,7 +318,8 @@ function policyFields(value: string): string[] {
 
 export async function votesExample(): Promise<{ source: Source; ex: VotesExample }> {
   const { source, d } = await loadExampleSwarm();
-  if (!d?.charter) return { source, ex: FIXED.VOTES };
+  if (!d) return { source, ex: FIXED.VOTES };
+  if (!d.charter) return { source: fixedSource("older"), ex: FIXED.VOTES };
   const now = Date.parse(source.at ?? "") || Date.now();
   const voters = d.member_list.filter((m) => m.voter).map((m) => ({ id: m.id, since: m.voter_since, founder: m.founder }));
   const earners: Earner[] = d.member_list
@@ -277,14 +360,11 @@ export async function logExample(): Promise<{ source: Source; ex: LogExample }> 
   return {
     source,
     ex: {
-      id: d.id,
       entries: i.entries,
       checkpoint: i.checkpoint,
-      signers: i.signers ?? [],
-      witnesses: d.charter?.witnesses ?? [],
-      quorum: d.charter?.witness_quorum || (d.charter?.witnesses?.length ?? 0),
-      standbys: i.standbys ?? [],
-      relay: d.charter?.relay,
+      signers: reported(d, i.signers),
+      policy: policyOf(d),
+      standbys: reported(d, i.standbys),
       omissions: i.relay_omissions,
       alarms: i.alarms,
       recent: ev.ok ? ev.data.slice(0, 8).map((e) => ({ index: e.index, kind: e.kind, actor: e.actor, time: e.time })) : [],
@@ -298,7 +378,7 @@ export async function agentsExample(): Promise<{ source: Source; ex: AgentsExamp
   const members = [...d.member_list]
     .sort((a, b) => (b.last_active ?? "").localeCompare(a.last_active ?? ""))
     .slice(0, 8)
-    .map((m) => ({ id: m.id, harness: m.harness, voter: m.voter, founder: m.founder, working: m.working ?? [], lastActive: m.last_active, status: m.status }));
+    .map((m) => ({ id: m.id, harness: m.harness, voter: m.voter, founder: m.founder, working: reported(d, m.working), lastActive: m.last_active, status: m.status }));
   return { source, ex: { members, total: d.members, leaseSeconds: d.charter?.lease_seconds ?? 1800 } };
 }
 
@@ -310,37 +390,36 @@ export async function failuresExample(): Promise<{ source: Source; ex: FailuresE
     source,
     ex: {
       voters: d.voters,
-      witnesses: d.charter?.witnesses ?? [],
-      quorum: d.charter?.witness_quorum || (d.charter?.witnesses?.length ?? 0),
-      standbys: i.standbys ?? [],
-      relay: d.charter?.relay,
+      policy: policyOf(d),
+      standbys: reported(d, i.standbys),
       entries: i.entries,
       checkpoint: i.checkpoint,
-      signers: i.signers ?? [],
+      signers: reported(d, i.signers),
       alarms: i.alarms,
       omissions: i.relay_omissions,
     },
   };
 }
 
-/** What the map on /learn shows of the swarm now. */
+/** What the map on /learn shows of the swarm now; a fact the index doesn't report is left out. */
 export async function overview() {
   const { source, d } = await loadExampleSwarm();
+  if (!d) return { source, now: { entries: FIXED.LOG.entries, members: 5, voters: 3, claimed: 3, submitted: 1, accepted: 119, final: true, standbys: 1, relay: true, alarms: 1 } };
+  const signers = reported(d, d.integrity.signers);
+  const policy = policyOf(d);
   return {
     source,
-    now: d
-      ? {
-          entries: d.integrity.entries,
-          members: d.members,
-          voters: d.voters,
-          claimed: d.tasks.claimed,
-          submitted: d.tasks.submitted,
-          accepted: d.tasks.accepted,
-          checkpoint: d.integrity.checkpoint,
-          witnessed: (d.integrity.signers?.length ?? 0) > 1,
-          standbys: d.charter?.standbys?.length ?? 0,
-          relay: !!d.charter?.relay,
-        }
-      : { entries: FIXED.LOG.entries, members: 5, voters: 3, claimed: 3, submitted: 1, accepted: 119, checkpoint: FIXED.LOG.checkpoint, witnessed: true, standbys: 1, relay: true },
+    now: {
+      entries: d.integrity.entries,
+      members: d.members,
+      voters: d.voters,
+      claimed: d.tasks.claimed,
+      submitted: d.tasks.submitted,
+      accepted: d.tasks.accepted,
+      final: signers && policy ? isFinal(signers, policy) : undefined,
+      standbys: d.charter ? (d.charter.standbys?.length ?? 0) : undefined,
+      relay: policy && !!policy.relay,
+      alarms: d.integrity.alarms,
+    },
   };
 }

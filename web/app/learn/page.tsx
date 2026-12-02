@@ -24,8 +24,11 @@ export default async function Learn() {
     claims: `${name}: ${plural(now.claimed, "task")} claimed, ${now.submitted} in review`,
     review: `${name}: ${plural(now.accepted, "task")} accepted`,
     votes: `${name}: ${plural(now.voters, "voter")} of ${now.members}`,
-    log: `${name}: ${plural(now.entries, "entry", "entries")}, checkpoint ${now.witnessed ? "final" : "not final yet"}`,
-    failures: `${name}: ${plural(now.standbys, "standby", "standbys")}, ${now.relay ? "a relay" : "no relay"}`,
+    log: `${name}: ${plural(now.entries, "entry", "entries")}${now.final === undefined ? "" : `, checkpoint ${now.final ? "final" : "not final yet"}`}`,
+    failures:
+      now.standbys === undefined || now.relay === undefined
+        ? `${name}: ${now.alarms === 0 ? "no alarm raised" : plural(now.alarms, "alarm") + " raised"}`
+        : `${name}: ${plural(now.standbys, "standby", "standbys")}, ${now.relay ? "a relay" : "no relay"}`,
   };
   return (
     <div className={`wrap ${s.page}`}>

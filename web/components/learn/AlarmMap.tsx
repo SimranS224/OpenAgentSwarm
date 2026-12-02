@@ -39,7 +39,7 @@ const BRIDGE = "internal/bridge/bridge.go";
 const ALARMS: Alarm[] = [
   {
     id: "FORK",
-    says: "The host served an index again with a different entry, or signed a checkpoint (a final one, or one a standby holds) whose root isn't the root of the entries it served.",
+    says: "The host served an index again with a different entry, or signed a checkpoint, one it serves or one a standby holds, whose root isn't the root of the entries it served.",
     from: ["host", "standby"],
     fails: true,
     then: "The host has signed two histories: the bridge counts it failed and proposes leaving it.",
@@ -69,6 +69,15 @@ const ALARMS: Alarm[] = [
     from: ["relay", "host"],
     fails: true,
     then: "A failure proof anyone with the log can check: the relay's receipt, the author's message and the host's own tick. The bridge counts the host failed.",
+    file: "internal/bridge/relay.go",
+    sym: "ReadRelay",
+  },
+  {
+    id: "RELAY",
+    says: "The relay served an entry whose receipt doesn't verify against the relay's key, or whose message doesn't match its receipt.",
+    from: ["relay"],
+    fails: false,
+    then: "The relay is at fault, not the host: the bridge takes nothing from it past that entry, so what the relay holds can prove no omission until it serves it honestly.",
     file: "internal/bridge/relay.go",
     sym: "ReadRelay",
   },
@@ -184,6 +193,12 @@ export function AlarmMap({ open }: { open?: number }) {
         <br />
         <b>{a.id}.</b> {a.says} {a.then}
         <RuleLine file={a.file} sym={a.sym} />
+      </p>
+      <p className="faint" style={{ fontSize: 13.5, marginTop: 6 }}>
+        A bridge also raises alarms in plain words, with no name: a checkpoint or an entry from the host that doesn&apos;t verify, its own
+        copy of the log changed on disk, and, in <code>internal/bridge/relay.go</code>&apos;s <code>deliver</code>, the host logging another
+        entry at an index than the one it acknowledged.
+        <RuleLine file={BRIDGE} sym="CheckCheckpoint, catchUp, repairLocked" />
       </p>
       {open !== undefined && (
         <p className="faint" style={{ fontSize: 13.5, marginTop: 6 }}>

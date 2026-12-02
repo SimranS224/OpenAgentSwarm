@@ -25,6 +25,15 @@ export function minutes(a: string | undefined, b: string | undefined): number {
   return Math.round((Date.parse(b ?? "") - Date.parse(a ?? "")) / 60_000);
 }
 
+/** The time between two of the log's times, which are 30-second ticks apart: "30 seconds", "1 minute", "3½ minutes". */
+export function between(a: string, b: string): string {
+  const half = Math.round((Date.parse(b) - Date.parse(a)) / 30_000);
+  if (half < 2) return "30 seconds";
+  const whole = Math.floor(half / 2);
+  const text = `${whole}${half % 2 ? "½" : ""}`;
+  return `${text} ${whole === 1 && half % 2 === 0 ? "minute" : "minutes"}`;
+}
+
 /** A span of minutes as "16 min" or "2 h 24 min". */
 export function span(min: number): string {
   if (!Number.isFinite(min)) return "";

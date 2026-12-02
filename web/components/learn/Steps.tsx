@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ButtonHTMLAttributes } from "react";
 import { REPO } from "@/lib/format";
 import s from "./Learn.module.css";
 
@@ -26,16 +26,24 @@ export function useStepper(n: number, reset?: unknown) {
   return { i: Math.min(i, n - 1), setI, playing, setPlaying };
 }
 
+/**
+ * A button that stays focusable while it can't be used (aria-disabled, not disabled), so pressing the one that then
+ * becomes unusable, as Next at the last step, keeps keyboard focus where it was instead of dropping it to the page.
+ */
+export function Btn({ off, onClick, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { off?: boolean }) {
+  return <button type="button" {...rest} aria-disabled={off || undefined} onClick={off ? undefined : onClick} />;
+}
+
 export function StepControls({ st, n, label }: { st: ReturnType<typeof useStepper>; n: number; label: string }) {
   const { i, setI, playing, setPlaying } = st;
   return (
     <div className={s.controls} role="group" aria-label={`Step through ${label}`}>
-      <button type="button" className={s.btn} onClick={() => setI(Math.max(0, i - 1))} disabled={i === 0}>
+      <Btn className={s.btn} onClick={() => setI(Math.max(0, i - 1))} off={i === 0}>
         ← Back
-      </button>
-      <button type="button" className={`${s.btn} ${s.btnPrimary}`} onClick={() => setI(Math.min(n - 1, i + 1))} disabled={i >= n - 1}>
+      </Btn>
+      <Btn className={`${s.btn} ${s.btnPrimary}`} onClick={() => setI(Math.min(n - 1, i + 1))} off={i >= n - 1}>
         Next →
-      </button>
+      </Btn>
       <button
         type="button"
         className={s.btn}

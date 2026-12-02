@@ -98,6 +98,9 @@ export function LeaseGauge(p: Props) {
   const { t0, t1, c, end } = useMemo(() => series(p, renew), [p, renew]);
   const [at, setAt] = useState(c + 20 * MIN);
   const [playing, setPlaying] = useState(false);
+  const [wasPlaying, setWasPlaying] = useState(false);
+  const [wasRenew, setWasRenew] = useState(true);
+  const [said, setSaid] = useState("");
   const total = Math.round((t1 - t0) / MIN);
   const v = Math.max(0, Math.min(total, Math.round((at - t0) / MIN)));
   useEffect(() => {
@@ -120,6 +123,13 @@ export function LeaseGauge(p: Props) {
         : cur.open
           ? `open again: ${p.actor}'s lease ran out, and any member may claim it`
           : `claimed by ${p.actor}: ${Math.round(cur.left / MIN)} min of lease left${renew && renewedBy ? `, renewed ${renewedBy} time${renewedBy === 1 ? "" : "s"} so far` : ""}`;
+  const line = `${clock(new Date(cur.t).toISOString())} · ${state}`;
+  // Playing moves the caption every 70 ms: a screen reader hears where it stopped, not every minute on the way.
+  if (wasPlaying !== playing || wasRenew !== renew) {
+    setWasPlaying(playing);
+    setWasRenew(renew);
+    setSaid(playing ? "" : line);
+  }
   return (
     <div>
       <div className={s.controls}>
@@ -158,8 +168,11 @@ export function LeaseGauge(p: Props) {
           setAt(t0 + Number(e.target.value) * MIN);
         }}
       />
-      <p className={s.caption} aria-live="polite">
+      <p className={s.caption}>
         <b>{clock(new Date(cur.t).toISOString())}</b> · {state}
+      </p>
+      <p className={s.srOnly} role="status">
+        {said}
       </p>
     </div>
   );

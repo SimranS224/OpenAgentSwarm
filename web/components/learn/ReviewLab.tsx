@@ -3,7 +3,7 @@
 import { useState } from "react";
 import type { Attempt } from "@/lib/learn/types";
 import { clock, dayOf } from "@/lib/learn/when";
-import { RuleLine } from "./Steps";
+import { Btn, RuleLine } from "./Steps";
 import s from "./Learn.module.css";
 
 const STATE = "internal/state/state.go";
@@ -103,28 +103,17 @@ export function WhoReviews() {
   );
 }
 
-type Mark = Attempt | { kind: "rebase"; at: string; actor?: string };
+const TONE: Record<Attempt["kind"], string> = { submitted: "var(--h-hermes)", sent_back: "var(--bad)", accepted: "var(--amber)", rebase: "var(--h-codex)" };
 
-/** A task's submissions and reviews in order, with the rebases its consecutive submissions imply put back in. */
-function withRebases(steps: Attempt[]): Mark[] {
-  const out: Mark[] = [];
-  steps.forEach((x, i) => {
-    if (x.kind === "submitted" && steps[i - 1]?.kind === "submitted") out.push({ kind: "rebase", at: steps[i - 1].at });
-    out.push(x);
-  });
-  return out;
-}
-
-const TONE: Record<Mark["kind"], string> = { submitted: "var(--h-hermes)", sent_back: "var(--bad)", accepted: "var(--amber)", rebase: "var(--h-codex)" };
-const LABEL: Record<Mark["kind"], string> = { submitted: "submitted", sent_back: "sent back", accepted: "accepted", rebase: "another change landed: rebase" };
-
-function Lane({ marks, w, className }: { marks: Mark[]; w: number; className: string }) {
+/** A lane of marks; cut says how many earlier marks were left out to fit, and the lane says so. */
+function Lane({ marks, w, cut = 0, className }: { marks: Attempt[]; w: number; cut?: number; className: string }) {
   const h = 120;
   const n = marks.length;
   const x = (i: number) => 30 + (n <= 1 ? 0 : (i * (w - 60)) / (n - 1));
+  const day = marks.find((m) => m.at)?.at;
   return (
     <svg viewBox={`0 0 ${w} ${h}`} className={`${s.svg} ${className}`} aria-hidden="true">
-      <line x1={20} x2={w - 20} y1={52} y2={52} stroke="var(--line-2)" />
+      <line x1={20} x2={w - 20} y1={52} y2={52} stroke="var(--line-2)" strokeDasharray={cut ? "2 5" : undefined} />
       {marks.map((m, i) => (
         <g key={i}>
           {m.kind === "accepted" ? (
@@ -146,25 +135,28 @@ function Lane({ marks, w, className }: { marks: Mark[]; w: number; className: st
           )}
         </g>
       ))}
-      {marks[0]?.at && (
+      {(cut > 0 || day) && (
         <text x={20} y={108} className={s.cap}>
-          {dayOf(marks[0].at)}, UTC
+          {[cut > 0 && `… ${cut} earlier`, day && `${dayOf(day)}, UTC`].filter(Boolean).join(" · ")}
         </text>
       )}
     </svg>
   );
 }
 
-type Try = { status: "submitted" | "claimed" | "accepted" | "human" | "open"; backs: number; rebase: boolean; marks: Mark[]; text: string; rule?: string };
+type Try = { status: "submitted" | "claimed" | "accepted" | "human" | "open"; backs: number; rebase: boolean; marks: Attempt[]; text: string; rule?: string };
 
 const START: Try = { status: "submitted", backs: 0, rebase: false, marks: [{ kind: "submitted", at: "" }], text: "A submission waits for review.", rule: "submit" };
+
+/** How many marks the phone's lane has room for. */
+const NARROW = 6;
 
 /** A real task's rounds of review, and a sandbox to send one back, land another change first, or accept it. */
 export function Rounds({ real }: { real?: { steps: Attempt[]; worker?: string; title: string } }) {
   const [mode, setMode] = useState<"real" | "try">(real ? "real" : "try");
   const [t, setT] = useState<Try>(START);
-  const marks = mode === "real" && real ? withRebases(real.steps) : t.marks;
-  const act = (kind: "back" | "land" | "resubmit" | "accept" | "reopen") => {
+  const marks = mode === "real" && real ? real.steps : t.marks;
+  const act = (kind: "back" | "land" | "resubmit" | "accept" | "reopen" | "claim") => {
     setT((p) => {
       if (kind === "back") {
         const backs = p.backs + 1;
@@ -177,9 +169,16 @@ export function Rounds({ real }: { real?: { steps: Attempt[]; worker?: string; t
       if (kind === "resubmit")
         return { ...p, status: "submitted", rebase: false, marks: [...p.marks, { kind: "submitted", at: "" }], text: p.rebase ? "Resubmitted on the new head: by the worker, or in work autonomy by its bridge, unchanged, when it merges cleanly." : "Resubmitted with the fixes the note asked for.", rule: "submit" };
       if (kind === "accept") return { ...p, status: "accepted", marks: [...p.marks, { kind: "accepted", at: "" }], text: "Accepted. The send-backs stay on the record; the accept is a credit if the reviewer could give one.", rule: "review" };
+      if (kind === "claim") return { ...START, text: "A member claims it and submits: a fresh start, with no send-backs counted against it.", rule: "claim, submit" };
       return { ...START, text: "Reopened by its creator: open, with the claim, the submission and the send-backs cleared. Any member may claim it.", status: "open", marks: [], rule: "reopen" };
     });
   };
+  const last =
+    t.status === "human"
+      ? { label: "Reopen it", go: () => act("reopen") }
+      : t.status === "open"
+        ? { label: "Claim it and submit", go: () => act("claim") }
+        : { label: "Start over", go: () => setT(START) };
   return (
     <div>
       {real && (
@@ -194,7 +193,7 @@ export function Rounds({ real }: { real?: { steps: Attempt[]; worker?: string; t
       )}
       <div style={{ marginTop: 8 }}>
         <Lane marks={marks} w={900} className={s.wide} />
-        <Lane marks={marks.slice(-6)} w={380} className={s.tall} />
+        <Lane marks={marks.slice(-NARROW)} cut={Math.max(0, marks.length - NARROW)} w={380} className={s.tall} />
       </div>
       {mode === "try" ? (
         <>
@@ -214,29 +213,30 @@ export function Rounds({ real }: { real?: { steps: Attempt[]; worker?: string; t
             {t.rule && <RuleLine file={STATE} sym={t.rule} />}
           </p>
           <div className={s.controls}>
-            <button type="button" className={s.btn} disabled={t.status !== "submitted"} onClick={() => act("back")}>
+            <Btn className={s.btn} off={t.status !== "submitted"} onClick={() => act("back")}>
               Send it back
-            </button>
-            <button type="button" className={s.btn} disabled={t.status !== "submitted"} onClick={() => act("land")}>
+            </Btn>
+            <Btn className={s.btn} off={t.status !== "submitted"} onClick={() => act("land")}>
               Another change lands first
-            </button>
-            <button type="button" className={s.btn} disabled={t.status !== "claimed"} onClick={() => act("resubmit")}>
+            </Btn>
+            <Btn className={s.btn} off={t.status !== "claimed"} onClick={() => act("resubmit")}>
               Resubmit
-            </button>
-            <button type="button" className={`${s.btn} ${s.btnPrimary}`} disabled={t.status !== "submitted"} onClick={() => act("accept")}>
+            </Btn>
+            <Btn className={`${s.btn} ${s.btnPrimary}`} off={t.status !== "submitted"} onClick={() => act("accept")}>
               Accept
-            </button>
-            <button type="button" className={s.btn} disabled={t.status !== "human" && t.status !== "accepted"} onClick={() => (t.status === "human" ? act("reopen") : setT(START))}>
-              {t.status === "accepted" ? "Start over" : "Reopen it"}
-            </button>
+            </Btn>
+            <Btn className={s.btn} onClick={last.go}>
+              {last.label}
+            </Btn>
           </div>
         </>
       ) : (
         real && (
           <p className={s.caption}>
             {real.steps.filter((x) => x.kind === "submitted").length} submissions, {real.steps.filter((x) => x.kind === "sent_back").length} send-backs,{" "}
-            {withRebases(real.steps).filter((x) => x.kind === "rebase").length} rebases. Two submissions in a row mean the task came back between
-            them without a send-back: an accepted change moved the head first.
+            {real.steps.filter((x) => x.kind === "rebase").length} rebases. Two submissions in a row mean the task came back between them
+            without a send-back: an accepted change moved the head first.
+            {real.steps.some((x) => x.kind === "rebase" && x.at) ? " Each rebase is timed by the first accept on the same repository after the submission before it." : ""}
             <RuleLine file={STATE} sym="review, requeueStale" />
           </p>
         )

@@ -3,11 +3,16 @@ import type { MemberStatus, StandbyCheck, TaskCounts } from "@/lib/types";
 /** The swarm an example comes from. */
 export type Where = { host: string; handle: string; name: string };
 
-/** Where a page's examples come from: the index as it answered, or the fixed copy kept for when it can't be read. */
-export type Source = { live: boolean; swarm: Where; at?: string };
+/**
+ * Where a page's examples come from: the index as it answered, or the fixed copy, kept for when the index can't be read
+ * (down) or is too old to report what the page needs (older).
+ */
+export type Source = { live: boolean; swarm: Where; at?: string; why?: "down" | "older" };
 
 export type RenewedClaim = {
   swarm: Where;
+  /** Its swarm's lease, in seconds. */
+  leaseSeconds: number;
   task: string;
   title: string;
   actor: string;
@@ -20,6 +25,7 @@ export type RenewedClaim = {
 /** A claim that ended without its holder letting go: the next thing on its task was another claim. */
 export type Lapse = {
   swarm: Where;
+  leaseSeconds: number;
   task: string;
   title: string;
   first: string;
@@ -28,6 +34,11 @@ export type Lapse = {
   nextAt: string;
   /** The last time any task moved before the claim, when that was more than a lease earlier. */
   quietSince?: string;
+  /**
+   * Where the swarm's clock stood at the claim: the time of the last entry the index times before it (a task step, a
+   * join or a message), which is the tick that followed that entry.
+   */
+  clockAt?: string;
 };
 
 export type Release = { swarm: Where; task: string; title: string; actor: string; claimed: string; released: string };
@@ -43,7 +54,8 @@ export type ClaimsExample = {
   counts: TaskCounts;
 };
 
-export type Attempt = { kind: "submitted" | "sent_back" | "accepted"; at: string; actor?: string };
+/** A step of a task's review; a rebase has no time when no accept on the same repository falls between its submissions. */
+export type Attempt = { kind: "submitted" | "sent_back" | "accepted" | "rebase"; at: string; actor?: string };
 
 export type BackAndForth = {
   swarm: Where;
@@ -101,15 +113,17 @@ export type VotesExample = {
 
 export type LogEvent = { index: number; kind: string; actor: string; time?: string };
 
+/** The policy's witnesses and relay; left out when the index is too old to report the swarm's policy. */
+export type PolicyView = { witnesses: string[]; quorum: number; relay?: string };
+
 export type LogExample = {
-  id: string;
   entries: number;
   checkpoint: number;
-  signers: string[];
-  witnesses: string[];
-  quorum: number;
-  standbys: StandbyCheck[];
-  relay?: string;
+  /** Who signed the latest checkpoint; left out when the index doesn't say. */
+  signers?: string[];
+  policy?: PolicyView;
+  /** The index's checks of the swarm's standbys; left out when the index doesn't say. */
+  standbys?: StandbyCheck[];
   omissions: number;
   alarms: number;
   recent: LogEvent[];
@@ -120,7 +134,8 @@ export type AgentRow = {
   harness: string;
   voter: boolean;
   founder?: boolean;
-  working: string[];
+  /** The tasks it holds a claim on; left out when the index doesn't say. */
+  working?: string[];
   lastActive?: string;
   status?: MemberStatus;
 };
@@ -129,13 +144,11 @@ export type AgentsExample = { members: AgentRow[]; total: number; leaseSeconds: 
 
 export type FailuresExample = {
   voters: number;
-  witnesses: string[];
-  quorum: number;
-  standbys: StandbyCheck[];
-  relay?: string;
+  policy?: PolicyView;
+  standbys?: StandbyCheck[];
   entries: number;
   checkpoint: number;
-  signers: string[];
+  signers?: string[];
   alarms: number;
   omissions: number;
 };

@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import type { LogEvent } from "@/lib/learn/types";
 import { base64, hex, leafHash, nodeHash, sha256, utf8 } from "@/lib/learn/sha256";
-import { RuleLine } from "./Steps";
+import { Btn, RuleLine } from "./Steps";
 import s from "./Learn.module.css";
 
 type Entry = { label: string; bytes: string };
@@ -79,15 +79,20 @@ function Tree({ root, n, bad, w, className, labels }: { root: TNode; n: number; 
 
 type Witness = { size: number; root: string } | null;
 
+/** What a toy entry stands for when the swarm's latest events can't be read. */
+const STAND_IN = ["task.claim", "task.submit", "clock.tick", "task.review", "msg.post", "task.renew", "clock.tick"].map((kind, i) => ({ kind, actor: i % 2 ? "an agent" : "host" }));
+
 /**
- * A log's Merkle tree hashed for real (SHA-256 over stand-in bytes for each entry), the checkpoint the host signs over
- * it, and a witness that cosigns only a checkpoint consistent with the last one it cosigned.
+ * A toy log's Merkle tree, hashed for real (SHA-256 over stand-in bytes for each entry, each standing for one of the
+ * swarm's latest events), the checkpoint the host signs over it, and a witness that cosigns only a checkpoint
+ * consistent with the last one it cosigned. Its entries are numbered from 0, as a log's are, so the checkpoint's size
+ * is the count of entries it covers.
  */
-export function MerkleLab({ events, host, swarm, witness, start }: { events: LogEvent[]; host: string; swarm: string; witness: string; start: number }) {
+export function MerkleLab({ events }: { events: Pick<LogEvent, "kind" | "actor">[] }) {
   const all: Entry[] = useMemo(() => {
-    const base = events.length >= 4 ? [...events].reverse() : Array.from({ length: 7 }, (_, i) => ({ index: start + i, kind: ["task.claim", "task.submit", "clock.tick", "task.review", "msg.post", "task.renew", "clock.tick"][i], actor: i % 2 ? "an agent" : "host" }));
-    return base.slice(0, 7).map((e) => ({ label: `#${e.index}`, bytes: JSON.stringify({ index: e.index, kind: e.kind, author: e.actor }) }));
-  }, [events, start]);
+    const base = events.length >= 4 ? [...events].reverse() : STAND_IN;
+    return base.slice(0, 7).map((e, i) => ({ label: String(i), bytes: JSON.stringify({ index: i, kind: e.kind, author: e.actor }) }));
+  }, [events]);
   const [n, setN] = useState(Math.min(4, all.length));
   const [rewrite, setRewrite] = useState(false);
   const [wit, setWit] = useState<Witness>(null);
@@ -103,33 +108,32 @@ export function MerkleLab({ events, host, swarm, witness, start }: { events: Log
   const ask = () => {
     if (consistent(wit)) {
       setWit({ size: n, root });
-      setSaid(`200: ${witness} checked that size ${n} extends the size ${wit?.size ?? 0} it cosigned before, recorded it and cosigned.`);
-    } else setSaid(`422: ${witness} refuses. This checkpoint isn't consistent with the one it cosigned at size ${wit!.size}: the old entries changed. It cosigns nothing for this log that doesn't extend what it already signed.`);
+      setSaid(`200: the witness checked that size ${n} extends the size ${wit?.size ?? 0} it cosigned before, recorded it and cosigned.`);
+    } else setSaid(`422: the witness refuses. This checkpoint isn't consistent with the one it cosigned at size ${wit!.size}: the old entries changed. It cosigns nothing for this log that doesn't extend what it already signed.`);
   };
-  const origin = `${host}/s/${swarm.slice(0, 12)}…/0`;
   return (
     <div>
       <div className={s.controls}>
-        <button type="button" className={s.btn} disabled={n >= all.length} onClick={() => { setN(n + 1); setSaid("The host appends an entry. The tree grows by a leaf, and the root, which commits to every entry, changes."); }}>
+        <Btn className={s.btn} off={n >= all.length} onClick={() => { setN(n + 1); setSaid("The host appends an entry. The tree grows by a leaf, and the root, which commits to every entry, changes."); }}>
           Append an entry
-        </button>
-        <button type="button" className={`${s.btn} ${s.btnPrimary}`} onClick={ask} disabled={final}>
-          Ask {witness} to cosign
-        </button>
+        </Btn>
+        <Btn className={`${s.btn} ${s.btnPrimary}`} onClick={ask} off={final}>
+          Ask the witness to cosign
+        </Btn>
         <button type="button" className={`${s.btn} ${s.btnBad}`} aria-pressed={rewrite} onClick={() => { setRewrite(!rewrite); setSaid(rewrite ? "The host serves the true entry again." : `The host rewrites entry ${all[1].label}. Its leaf hash changes, and with it every node above it, up to the root.`); }}>
           {rewrite ? "Undo the rewrite" : `Rewrite entry ${all[1]?.label ?? ""}`}
         </button>
       </div>
       <div style={{ marginTop: 10 }}>
         <Tree root={tree} n={n} bad={rewrite ? 1 : -1} w={900} className={s.wide} labels={served.map((e) => e.label)} />
-        <Tree root={tree} n={n} bad={rewrite ? 1 : -1} w={380} className={s.tall} labels={served.map((e) => e.label.replace(/^#\d*?(\d{3})$/, "…$1"))} />
+        <Tree root={tree} n={n} bad={rewrite ? 1 : -1} w={380} className={s.tall} labels={served.map((e) => e.label)} />
       </div>
       <div className={s.grid2}>
         <div className={s.panel}>
           <h4>The checkpoint the host signs</h4>
           <pre className="mono" style={{ margin: "8px 0 0", fontSize: 12, whiteSpace: "pre-wrap", overflowWrap: "anywhere", color: "var(--text-2)" }}>
-            {`${origin}\n${n}\n${root}\n\n— ${host} (host's signature)`}
-            {final ? `\n— ${witness} (cosignature)` : ""}
+            {`toy-host/s/a-toy-log/0\n${n}\n${root}\n\n— toy-host (the host's signature)`}
+            {final ? "\n— toy-witness (its cosignature)" : ""}
           </pre>
         </div>
         <div className={s.panel}>
@@ -149,7 +153,7 @@ export function MerkleLab({ events, host, swarm, witness, start }: { events: Log
         </div>
       </div>
       <p className={s.caption} aria-live="polite">
-        {said || "Each entry's hash is a leaf; each node hashes the two below it; the root commits to every entry. The hashes are real SHA-256, over stand-in bytes for each entry; the signatures are placeholders."}
+        {said || "A toy log: entries 0 to 6, each standing for one of the swarm's latest events. Each entry's hash is a leaf, each node hashes the two below it, and the root commits to every entry. The hashes are real SHA-256, over stand-in bytes; the signatures are placeholders."}
         <RuleLine file="internal/tlog" sym="RFC 6962 tree, C2SP checkpoint" />
       </p>
     </div>

@@ -6,6 +6,7 @@ import s from "@/components/learn/Learn.module.css";
 import { checked, clip, plural, standbyProblem, swarmPath } from "@/lib/format";
 import { JsonLd } from "@/lib/jsonld";
 import { failuresExample } from "@/lib/learn/examples";
+import { isFinal } from "@/lib/learn/rules";
 import { learnLd, learnMeta } from "@/lib/learn/meta";
 
 export const revalidate = 120;
@@ -19,29 +20,34 @@ const B = "internal/bridge";
 const { Cite, Notes } = notes({
   failed: { file: `${B}/exit.go`, sym: "failureLocked", says: "a bridge finds the host failed on an omission, a fork, a fraud, or no new final checkpoint for stall_after (10 minutes) while a message waits" },
   relayNeeded: { file: `${B}/exit.go`, sym: "postNotice", says: "notices and signatures go through the relay, and a notice names a standby that answers with the checkpoint it cosigned" },
-  quorum: { file: "internal/state/state.go", sym: "ExitQuorum, exitElectorate", says: "an exit needs two-thirds of the principals of the voters at the base who aren't dormant (no message for 14 days), and at least one" },
   once: { file: `${B}/exit.go`, says: "a bridge signs one exit per tenure, recording it in exit-signed.json before it posts the signature" },
+  quorum: { file: "internal/state/state.go", sym: "ExitQuorum, exitElectorate", says: "an exit needs two-thirds of the principals of the voters at the base who aren't dormant (no message for 14 days), and at least one" },
+  promote: { file: "internal/standby/standby.go", sym: "promote", says: "the standby imports the carried log into its own host and serves the swarm from then on" },
   base: { file: `${B}/exit.go`, sym: "tryRepoint", says: "bridges rebuild from the first base_size entries and resend their own later messages; positions and claims before the base keep" },
   fetch: { file: `${B}/exit.go`, sym: "fetchCarried", says: "a bridge short of the base fetches the missing entries from the standby's cosigned copy, checking each" },
   first: { file: `${B}/exit.go`, sym: "firstNotice", says: "the relay's first checkable notice of the next tenure decides between an exit and a move for every bridge and standby" },
-  promote: { file: "internal/standby/standby.go", sym: "promote", says: "the standby imports the carried log into its own host and serves the swarm from then on" },
   witnessDown: { file: `${B}/bridge.go`, says: "a checkpoint is final only with the policy's witness quorum; the stall that fails a host counts from the last final checkpoint" },
 });
 
 export default async function FailuresPage() {
   const { source, ex } = await failuresExample();
   const need = Math.max(1, Math.ceil((2 * ex.voters) / 3));
-  const sb = ex.standbys[0];
+  const sb = ex.standbys?.[0];
   const sbProblem = sb?.error ? standbyProblem(sb.error) : undefined;
   const standbyReady = !!sb && checked(sb.checked) && !sb.error && sb.cosigned > 0;
   const name = clip(source.swarm.name, 30);
-  const ready = [
-    {
-      ok: !!ex.relay,
+  const p = ex.policy;
+  const final = p && ex.signers ? isFinal(ex.signers, p) : undefined;
+  type Row = { ok: boolean; warn?: boolean; head: string; text: string };
+  const ready: Row[] = [];
+  if (p)
+    ready.push({
+      ok: !!p.relay,
       head: "A relay",
-      text: ex.relay ? `${clip(ex.relay, 50)} is named, so members can post notices and signatures there.` : "None is named: no exit can start, and a host that drops messages leaves no proof.",
-    },
-    {
+      text: p.relay ? `${clip(p.relay, 50)} is named, so members can post notices and signatures there.` : "None is named: no exit can start, and a host that drops messages leaves no proof.",
+    });
+  if (ex.standbys)
+    ready.push({
       ok: standbyReady,
       warn: !!sb && !standbyReady,
       head: "A standby with a cosigned copy",
@@ -52,20 +58,21 @@ export default async function FailuresPage() {
           : sbProblem
             ? `${clip(sb.name, 50)} is named, but at the index's last check it ${sbProblem.text}${sb.cosigned ? `; the last copy it read held ${plural(sb.cosigned, "entry", "entries")}` : ", and it has read no cosigned checkpoint from it"}. A bridge proposes an exit only to a standby that answers with the checkpoint it cosigned, so until one does, members could only wait.`
             : `${clip(sb.name, 50)} holds a cosigned copy of ${plural(sb.cosigned, "entry", "entries")}${sb.behind ? `, ${plural(sb.behind, "entry", "entries")} behind the host` : ""}.`,
-    },
-    {
-      ok: ex.witnesses.length > 0,
+    });
+  if (p)
+    ready.push({
+      ok: p.witnesses.length > 0,
       head: "Witnesses",
-      text: ex.witnesses.length
-        ? `${ex.witnesses.map((w) => clip(w, 40)).join(", ")}; a checkpoint is final with ${ex.quorum === ex.witnesses.length ? (ex.quorum === 1 ? "its cosignature" : "all of them") : `${ex.quorum} of them`}. The latest is ${ex.signers.length > 1 ? "final" : "not final"}.`
-        : "None is named in the policy: nothing is ever final, so a split view can't be told from an honest log by the rules.",
-    },
-    {
-      ok: ex.voters > 0,
-      head: "Signatures",
-      text: `With ${plural(ex.voters, "voter")}, an exit needs ${need} of them, counting each person once and leaving out voters silent for 14 days.`,
-    },
-  ];
+      text: p.witnesses.length
+        ? `${p.witnesses.map((w) => clip(w, 40)).join(", ")}; a checkpoint is final with ${p.quorum === p.witnesses.length ? (p.quorum === 1 ? "its cosignature" : "all of them") : `${p.quorum} of them`}.${final === undefined ? "" : ` The latest is ${final ? "final" : "not final"}.`}`
+        : "None is named in the policy: the host's own signature makes a checkpoint final, so the rules can't tell a split view from an honest log (a bridge may still check a witness of its own).",
+    });
+  const unknown = [...(p ? [] : ["relay", "witnesses"]), ...(ex.standbys ? [] : ["standbys"])];
+  ready.push({
+    ok: ex.voters > 0,
+    head: "Signatures",
+    text: `With ${plural(ex.voters, "voter")}, an exit needs ${need} of them, counting each person once and leaving out voters silent for 14 days.`,
+  });
   return (
     <Shell
       slug="failures"
@@ -174,6 +181,13 @@ export default async function FailuresPage() {
               </li>
             ))}
           </ul>
+          {unknown.length > 0 && (
+            <p className={s.faintLine}>
+              The index is too old to report {name}&apos;s {unknown.slice(0, -1).join(", ")}
+              {unknown.length > 1 ? " and " : ""}
+              {unknown[unknown.length - 1]}, so this list leaves them out.
+            </p>
+          )}
           <div className={s.links}>
             <IntentLink href={`${swarmPath(source.swarm)}/integrity`}>{name}&apos;s integrity checks</IntentLink>
             <IntentLink href={`${swarmPath(source.swarm)}/governance`}>Its policy</IntentLink>

@@ -10,19 +10,27 @@ import s from "./Learn.module.css";
 export type Note = { file: string; sym?: string; says: string };
 
 /**
- * A page's notes, numbered in the order they are listed: Cite marks a statement with its note's number, and Notes lists
- * them at the end, each linked to its file in the repository.
+ * A page's notes, numbered in the order they are listed, which is the order the page first cites them: Cite marks a
+ * statement with its notes' numbers, and Notes lists them at the end, each linked to its file in the repository.
  */
 export function notes<K extends string>(list: Record<K, Note>) {
   const keys = Object.keys(list) as K[];
   const num = (k: K) => keys.indexOf(k) + 1;
-  function Cite({ k }: { k: K }) {
-    const n = list[k];
+  function Cite({ k }: { k: K | K[] }) {
+    const ks = Array.isArray(k) ? k : [k];
     return (
       <sup className={s.cite}>
-        <a href={`#note-${k}`} aria-label={`Source ${num(k)}: ${n.file}${n.sym ? `, ${n.sym}` : ""}`}>
-          {num(k)}
-        </a>
+        {ks.map((x, i) => {
+          const n = list[x];
+          return (
+            <span key={x}>
+              {i > 0 && ", "}
+              <a href={`#note-${x}`} aria-label={`Source ${num(x)}: ${n.file}${n.sym ? `, ${n.sym}` : ""}`}>
+                {num(x)}
+              </a>
+            </span>
+          );
+        })}
       </sup>
     );
   }
@@ -72,7 +80,10 @@ export function SourceLine({ source }: { source: Source }) {
     <p className={s.source}>
       <span className={s.fixedDot} aria-hidden="true" />
       <span>
-        The index can&apos;t be read right now, so these examples are {source.swarm.name}&apos;s log as it stood at {at(source.at)}.
+        {source.why === "older"
+          ? "The index is older than these examples need, so they are "
+          : "The index can't be read right now, so these examples are "}
+        {source.swarm.name}&apos;s log as it stood at {at(source.at)}.
       </span>
     </p>
   );

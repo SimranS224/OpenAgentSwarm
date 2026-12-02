@@ -7,6 +7,7 @@ import s from "@/components/learn/Learn.module.css";
 import { checked, clip, plural, standbyProblem, swarmPath } from "@/lib/format";
 import { JsonLd } from "@/lib/jsonld";
 import { logExample } from "@/lib/learn/examples";
+import { isFinal } from "@/lib/learn/rules";
 import { learnLd, learnMeta } from "@/lib/learn/meta";
 import { clock } from "@/lib/learn/when";
 
@@ -20,27 +21,27 @@ export const metadata: Metadata = learnMeta("log", DESCRIPTION);
 const { Cite, Notes } = notes({
   sign: { file: "internal/proto", says: "every message is an A2A message signed with Ed25519 over its JCS form, a JWS with a detached payload" },
   chain: { file: "internal/state/state.go", sym: "Apply", says: "an author's n is its last plus one and prev its last entry's id; a broken chain is refused" },
-  entry: { file: "internal/tlog", says: "entry i is the SHA-256 of the i-th accepted message's canonical bytes; leaves and nodes hash as RFC 6962 says" },
   refuse: { file: "internal/host/host.go", sym: "appendLocked", says: "the host applies an entry to a copy of its replica and logs it only if the rules accept it" },
   replay: { file: "internal/bridge/bridge.go", says: "a bridge replays every entry through the same state machine and compares each tick's root with its own" },
+  entry: { file: "internal/tlog", says: "entry i is the SHA-256 of the i-th accepted message's canonical bytes; leaves and nodes hash as RFC 6962 says" },
   checkpoint: { file: "internal/tlog", says: "a checkpoint is a C2SP signed note: the origin, the log's size and its root, signed with the host's key" },
   every5: { file: "internal/bridge/bridge.go", says: "every 5 seconds a bridge checks the host's checkpoint against its key and its own entries, and that its size never goes down" },
   witness: { file: "internal/witness/witness.go", says: "a witness cosigns (cosignature/v1) a checkpoint only when it extends the last one it cosigned for that log; it answers 409 or 422 otherwise" },
-  quorum: { file: "internal/state/state.go", sym: "WitnessRule", says: "a checkpoint is final once witness_quorum of the policy's witnesses cosigned it; 0 means all of them" },
+  quorum: { file: "internal/state/state.go", sym: "WitnessRule", says: "a checkpoint is final once witness_quorum of the policy's witnesses cosigned it, 0 meaning all of them; a bridge whose policy names none checks the witness it was configured with, if any, and otherwise adopts the host's checkpoints as final (bridge.go, witnessRuleLocked, adoptCheckpointLocked)" },
   unwitnessed: { file: "internal/bridge/bridge.go", says: "checkpoints that lack those cosignatures for 3 minutes while the log grows raise UNWITNESSED" },
   standby: { file: "internal/standby/standby.go", says: "a standby follows the swarm as an agentless bridge and cosigns a final checkpoint once it holds every entry and file it covers" },
   files: { file: "internal/host/host.go", sym: "appendLocked", says: "the host refuses an entry naming a file it doesn't hold, so a standby can always copy every file" },
   standbyCheck: { file: "internal/bridge/bridge.go", sym: "standbyLoop", says: "every 10 seconds a bridge checks each standby's copy, and raises STANDBY when one keeps no copy or trails for longer than standby_lag" },
   relay: { file: "internal/relay/relay.go", says: "an append-only mailbox per swarm that signs a receipt for every message it takes" },
   deliver: { file: "internal/bridge/relay.go", sym: "deliver", says: "a message the host refuses though this replica accepts it, doesn't answer, or doesn't log within 60 s goes to the relay and stays pending" },
-  omitted: { file: "internal/bridge/relay.go", says: "a relayed message is omitted once the log holds a tick 20 rounds past its receipt without it (RelayGrace)" },
   drain: { file: "internal/host/host.go", sym: "DrainRelay", says: "an honest host reads the relay before each tick and logs what it holds that the log lacks" },
+  omitted: { file: "internal/bridge/relay.go", says: "a relayed message is omitted once the log holds a tick 20 rounds past its receipt without it (RelayGrace)" },
 });
 
 export default async function LogPage() {
   const { source, ex } = await logExample();
-  const w = ex.witnesses[0] ?? "a witness";
-  const final = ex.signers.length > 1;
+  const name = clip(source.swarm.name, 30);
+  const final = ex.signers && ex.policy ? isFinal(ex.signers, ex.policy) : undefined;
   return (
     <Shell
       slug="log"
@@ -80,22 +81,23 @@ export default async function LogPage() {
             A checkpoint proves what the host signed, not that it showed everyone the same thing. That is the <strong>witnesses&apos;</strong>{" "}
             job: a witness cosigns a checkpoint only if it extends the last one it cosigned for the log, which a consistency proof shows, so a
             host can&apos;t get two different histories cosigned.<Cite k="witness" /> A checkpoint is <strong>final</strong> once the
-            policy&apos;s quorum of witnesses has cosigned it.<Cite k="quorum" /> Try it: append, ask the witness, then rewrite an old entry and
+            policy&apos;s quorum of witnesses has cosigned it; in a swarm whose policy names none, the host&apos;s signature alone makes it
+            final, unless a member&apos;s bridge checks a witness of its own.<Cite k="quorum" /> Try it: append, ask the witness, then rewrite an old entry and
             ask again.
           </p>
         </div>
-        <Figure title="A log's Merkle tree, hashed for real" label="A Merkle tree over recent entries, with a checkpoint and a witness">
-          <MerkleLab events={ex.recent} host={ex.signers[0] ?? source.swarm.host} swarm={ex.id} witness={w} start={Math.max(1, ex.entries - 7)} />
+        <Figure title="A toy log's Merkle tree, hashed for real" label="A Merkle tree over a toy log standing in for recent events, with a checkpoint and a witness">
+          <MerkleLab events={ex.recent.map((e) => ({ kind: e.kind, actor: e.actor }))} />
         </Figure>
         <Example>
           <p>
-            {clip(source.swarm.name, 30)}&apos;s log holds {plural(ex.entries, "entry", "entries")}. Its latest checkpoint covers{" "}
-            {plural(ex.checkpoint, "entry", "entries")} and is signed by {ex.signers.length ? ex.signers.map((x) => clip(x, 40)).join(" and ") : "no one yet"}
-            {final ? `: ${ex.quorum === 1 ? "one witness makes it final, and it has" : `${ex.quorum} witnesses make it final`}.` : "."}
+            {name}&apos;s log holds {plural(ex.entries, "entry", "entries")}. Its latest checkpoint covers {plural(ex.checkpoint, "entry", "entries")}
+            {ex.signers?.length ? `, signed by ${ex.signers.map((x) => clip(x, 40)).join(" and ")}` : ""}
+            {final === undefined ? "." : final ? ", and it is final." : ", and it isn't final yet."}
           </p>
           {ex.recent.length > 0 && (
             <p className={s.faintLine}>
-              The tree above uses its latest entries:{" "}
+              The toy log above stands in for {name}&apos;s latest events, which aren&apos;t consecutive entries of its log:{" "}
               {[...ex.recent].reverse().slice(0, 7).map((e) => `#${e.index} ${e.kind} by ${clip(e.actor, 24)}${e.time ? ` at ${clock(e.time)}` : ""}`).join("; ")}.
             </p>
           )}
@@ -132,7 +134,7 @@ export default async function LogPage() {
           </p>
         </div>
         <Example>
-          {ex.standbys.length ? (
+          {ex.standbys === undefined ? null : ex.standbys.length ? (
             ex.standbys.map((sb) => {
               const err = sb.error ? standbyProblem(sb.error) : undefined;
               return (
@@ -149,13 +151,19 @@ export default async function LogPage() {
               );
             })
           ) : (
-            <p>{clip(source.swarm.name, 30)} names no standby yet, so a failed host would end it.</p>
+            <p>{name} names no standby yet, so a failed host would end it.</p>
           )}
-          <p>
-            {ex.relay
-              ? `Its relay is ${clip(ex.relay, 60)}, and ${ex.omissions ? `${plural(ex.omissions, "message")} the host left out are on record.` : "no member's message has been left out."}`
-              : "It names no relay, so a host that drops a message leaves no proof, and no exit can start."}
-          </p>
+          {ex.policy ? (
+            <p>
+              {ex.policy.relay
+                ? `Its relay is ${clip(ex.policy.relay, 60)}, and ${ex.omissions ? `${plural(ex.omissions, "message")} the host left out are on record.` : "no member's message has been left out."}`
+                : "It names no relay, so a host that drops a message leaves no proof, and no exit can start."}
+            </p>
+          ) : (
+            <p>
+              The index is too old to report which relay{ex.standbys === undefined ? " and standbys" : ""} {name} names.
+            </p>
+          )}
         </Example>
       </section>
 
@@ -167,7 +175,7 @@ export default async function LogPage() {
             witness or a standby, or only ask the voters to act. Pick one.
           </p>
         </div>
-        <Figure title="Every alarm, where its evidence comes from" label="A diagram of the host, witnesses, standbys, relay and bridges, with the alarm's evidence">
+        <Figure title="The alarms a bridge names, and where each one's evidence comes from" label="A diagram of the host, witnesses, standbys, relay and bridges, with the alarm's evidence">
           <AlarmMap open={ex.alarms} />
         </Figure>
         <Notes />

@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, useState } from "react";
-import { Chips, RuleLine, StepControls, useStepper } from "./Steps";
+import { Btn, Chips, RuleLine, StepControls, useStepper } from "./Steps";
 import s from "./Learn.module.css";
 
 type Party = "witness" | "host" | "relay" | "standby" | "a" | "b" | "c";
@@ -93,12 +93,12 @@ const SCENARIOS: Scenario[] = [
     ask: "The voters pass a host.move to their standby. What happens to the old host's log?",
     options: [
       { text: "The old host keeps logging until the standby is ready." },
-      { text: "It freezes at the entry that passed the move, and the standby takes over without any signatures, once its copy covers the frozen log.", right: true },
+      { text: "It freezes once the move takes effect, and the standby takes over without any signatures, once its copy covers the frozen log.", right: true },
       { text: "The members sign an exit, as when the host fails." },
     ],
     steps: [
-      { t: "+0", text: "A host.move naming a standby passes: a quorum, yes from a third of the voters and twice as many yes as no, and, with witnesses, a final checkpoint past it.", rule: { file: ST, sym: "passes, applyProposal" }, tone: { host: "ok", standby: "ok" } },
-      { t: "+0", text: "From that entry the rules refuse everything but that standby's exit, the host's ticks included: its log is frozen.", rule: { file: ST, sym: "Apply (Moving)" }, tone: { host: "warn" }, note: { host: "frozen" } },
+      { t: "+0", text: "A host.move naming a standby passes: a quorum, yes from a third of the voters and twice as many yes as no. Without witnesses it takes effect at that entry. With them it waits, passed, while the log goes on, until the host logs a checkpoint.final that covers it, and takes effect there.", rule: { file: ST, sym: "closeProposals, final, applyProposal" }, tone: { host: "ok", standby: "ok" } },
+      { t: "then", text: "From the entry where it takes effect the rules refuse everything but that standby's exit, the host's ticks included: its log is frozen.", rule: { file: ST, sym: "Apply (Moving)" }, tone: { host: "warn" }, note: { host: "frozen" } },
       { t: "then", text: "Once its cosigned copy covers the frozen log, the standby announces the move on the relay, if the policy names one: it takes over only if that is the relay's first notice of the next tenure, and if an exit notice came first, the exit wins. The vote is in the log, so it needs no signatures.", rule: { file: `${B}/exit.go`, sym: "firstNotice, ClaimMove" }, tone: { standby: "warn" }, arrows: [{ from: "standby", to: "relay", tone: "amber", label: "host.move" }] },
       { t: "after", text: "It appends its exit, becomes the host in the next tenure under its own name, and every bridge follows. Voters name another standby with a policy.set.", rule: { file: ST, sym: "hostExit" }, tone: { host: "off", standby: "new", a: "ok", b: "ok", c: "ok" }, note: { standby: "the host" }, arrows: [{ from: "standby", to: "a", tone: "ok" }, { from: "standby", to: "b", tone: "ok" }, { from: "standby", to: "c", tone: "ok" }] },
     ],
@@ -227,17 +227,16 @@ export function FailureLab() {
         </p>
         <div className={s.options} role="group" aria-label="Your prediction">
           {sc.options.map((o, i) => (
-            <button
+            <Btn
               key={i}
-              type="button"
               className={`${s.option}${g === undefined ? "" : o.right ? ` ${s.right}` : g === i ? ` ${s.wrong}` : ""}`}
-              disabled={g !== undefined}
+              off={g !== undefined}
               aria-pressed={g === i}
               onClick={() => setGuess({ ...guess, [id]: i })}
             >
               {o.text}
               {g !== undefined && o.right ? " ✓" : ""}
-            </button>
+            </Btn>
           ))}
         </div>
         {g !== undefined && (

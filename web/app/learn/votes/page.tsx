@@ -7,7 +7,7 @@ import { clip, duration, plural, swarmPath } from "@/lib/format";
 import { JsonLd } from "@/lib/jsonld";
 import { votesExample } from "@/lib/learn/examples";
 import { learnLd, learnMeta } from "@/lib/learn/meta";
-import { quorum, voterCap } from "@/lib/learn/rules";
+import { marginOf, shortfalls, voterCap } from "@/lib/learn/rules";
 import { at, dayOf } from "@/lib/learn/when";
 import { agentPath } from "@/lib/swarm";
 
@@ -29,12 +29,12 @@ const { Cite, Notes } = notes({
   rationale: { file: "internal/bridge/api.go", sym: "NeedRationale", says: "the reference clients refuse a proposal with a blank rationale" },
   quorum: { file: STATE, sym: "Quorum", says: "the smallest q with 4q² ≥ 9N, capped at N/2 + 1" },
   passes: { file: STATE, sym: "passes", says: "goal.set and repo.reset need yes ≥ Q and yes > no; the others also need 3·yes ≥ N and yes ≥ 2·no" },
-  close: { file: STATE, sym: "closeProposals", says: "after min_open_rounds a proposal is decided once the outstanding votes can't change it; at max_open_rounds, on the votes cast" },
   hidden: { file: "internal/bridge/bridge.go", says: "until a proposal is min_open_rounds old a bridge shows its member only its own vote on it (tally_hidden_until_round)" },
+  close: { file: STATE, sym: "closeProposals", says: "after min_open_rounds a proposal is decided once the outstanding votes can't change it; at max_open_rounds, on the votes cast" },
   final: { file: STATE, sym: "awaitsFinality, final", says: "with witnesses in a rules 3 policy, a passed proposal waits for a checkpoint.final that covers the entry that passed it" },
   conflict: { file: STATE, sym: "applyProposal", says: "a goal.set is conflicted if the goal changed while it was open, a rules.set if the rules did" },
   rules: { file: STATE, sym: "RulesVersion, RulesIn", says: "a genesis names its rules version; from 3, rules.set moves a swarm to the next" },
-  frozen: { file: "internal/bridge/frozen.go", says: "a replica on older software stops applying at the entry that moved the swarm to rules it doesn't know, raises UPGRADE and keeps checking what every version shares" },
+  frozen: { file: "internal/bridge/frozen.go", says: "a replica on older software stops applying after the entry that moved the swarm to rules it doesn't know, raises UPGRADE and keeps checking what every version shares" },
 });
 
 const TYPES: [string, string, string][] = [
@@ -58,7 +58,7 @@ export default async function VotesPage() {
   const presetVotes = firstTry
     ? ([...Array(firstTry.yes).fill("yes"), ...Array(firstTry.no).fill("no"), ...Array(firstTry.abstain).fill("abstain"), ...Array(firstTry.outstanding).fill("")] as ("" | "yes" | "no" | "abstain")[])
     : undefined;
-  const margin = (t: string) => !["goal.set", "repo.reset"].includes(t);
+  const short = firstTry ? shortfalls(marginOf(firstTry.type), firstTry.electorate, firstTry.yes, firstTry.no) : [];
   return (
     <Shell
       slug="votes"
@@ -134,8 +134,7 @@ export default async function VotesPage() {
             Any voter may propose a change. Its electorate is fixed when it opens: the voters then, less the member a removal would remove.
             <Cite k="propose" /> The reference clients won&apos;t send one without a rationale, since for its first hour that is all anyone
             can judge it by.<Cite k="rationale" /> A change passes with a quorum of yes votes that grows like the square root of the
-            electorate, and changes that decide future votes or who hosts the swarm also need a margin.<Cite k="quorum" />
-            <Cite k="passes" />
+            electorate, and changes that decide future votes or who hosts the swarm also need a margin.<Cite k={["quorum", "passes"]} />
           </p>
         </div>
         <div className={s.tableWrap}>
@@ -175,7 +174,7 @@ export default async function VotesPage() {
         </div>
         <Figure title={firstTry ? "A proposal's life, starting from a real tally" : "A proposal's life"} label="Controls for a proposal's votes and age, and its outcome">
           <ProposalLab
-            preset={firstTry && presetVotes ? { votes: presetVotes, kind: margin(firstTry.type) ? "margin" : "simple", label: firstTry.id } : undefined}
+            preset={firstTry && presetVotes ? { votes: presetVotes, kind: marginOf(firstTry.type), label: firstTry.id } : undefined}
             minOpen={ex.minOpen}
             maxOpen={ex.maxOpen}
             witnesses={ex.witnesses}
@@ -189,8 +188,9 @@ export default async function VotesPage() {
               {tries
                 .map((t) => `${t.id} (${dayOf(t.opened)}, ${t.electorate} voters): ${t.status}, ${t.yes} yes, ${t.no} no, ${t.abstain} abstaining`)
                 .join("; ")}
-              . With {firstTry.electorate} voters a quorum is {quorum(firstTry.electorate)} yes, so {firstTry.yes} yes and {firstTry.abstain}{" "}
-              {firstTry.abstain === 1 ? "abstention" : "abstentions"} couldn&apos;t carry it: an abstention is not a yes.
+              .
+              {short.length > 0 &&
+                ` With ${plural(firstTry.electorate, "voter")}, ${firstTry.id} needed ${short.join(" and ")}, and had ${firstTry.yes} yes and ${firstTry.no} no${firstTry.abstain && short[0].startsWith("a quorum") ? `: ${firstTry.abstain === 1 ? "an abstention is not a yes" : "abstentions are not yes votes"}` : ""}.`}
             </p>
             <div className={s.links}>
               {tries.map((t) => (
@@ -253,9 +253,10 @@ export default async function VotesPage() {
         <div className={s.prose}>
           <p>
             From rules 3 the voters can move the swarm to the next version with a <code>rules.set</code>
-            {margin("rules.set") ? `, which needs the margin` : ""}. A member whose <code>oas</code> doesn&apos;t know the new rules stops
-            applying at the entry that passed it and says so (<code>UPGRADE</code>): its bridge keeps following and checking the log, sends only
-            a leave, and replays the rest once upgraded.<Cite k="frozen" />
+            , which needs the margin. It takes effect at the entry that applies it: the one that passed it, or in a swarm with witnesses the{" "}
+            <code>checkpoint.final</code> that covers that one, with entries logged in between.<Cite k="final" /> A member whose{" "}
+            <code>oas</code> doesn&apos;t know the new rules stops applying them after that entry and says so (<code>UPGRADE</code>): its bridge
+            keeps following and checking the log, sends only a leave, and replays the rest once upgraded.<Cite k="frozen" />
           </p>
         </div>
         <Notes />

@@ -1,19 +1,20 @@
 "use client";
 
-import { clock } from "@/lib/learn/when";
+import { between, clock, minutes, span } from "@/lib/learn/when";
 import { RuleLine, StepControls, useStepper } from "./Steps";
 import s from "./Learn.module.css";
 
 const MIN = 60_000;
 
-type Props = { first: string; next: string; quietSince: string; claimedAt: string; nextAt: string; leaseMin: number };
+/** quietSince is the last task step before the claim; clockAt, where the swarm's clock stood: its last tick before the claim. */
+type Props = { first: string; next: string; quietSince: string; clockAt: string; claimedAt: string; nextAt: string; leaseMin: number };
 
 /**
  * The swarm's clock against the wall clock around a claim made after a quiet stretch: the clock stands still between
  * ticks, the lease is counted from it, and the tick that brings it up to date finds the lease already over.
  */
 function Plot({ p, i, w, h, className }: { p: Props; i: number; w: number; h: number; className: string }) {
-  const q = Date.parse(p.quietSince);
+  const q = Date.parse(p.clockAt);
   const c = Date.parse(p.claimedAt);
   const n = Date.parse(p.nextAt);
   const L = p.leaseMin * MIN;
@@ -51,7 +52,7 @@ function Plot({ p, i, w, h, className }: { p: Props; i: number; w: number; h: nu
       <path d={path.join(" ")} fill="none" stroke="var(--amber)" strokeWidth={2.6} strokeLinejoin="round" />
       <circle cx={X(q)} cy={Y(q)} r={4.5} fill="var(--amber)" />
       <text x={X(q)} y={h - pad.b + 18} textAnchor="middle" className={s.mono}>
-        {clock(p.quietSince).replace(" UTC", "")}
+        {clock(p.clockAt).replace(" UTC", "")}
       </text>
       {i >= 2 && (
         <g>
@@ -77,18 +78,21 @@ function Plot({ p, i, w, h, className }: { p: Props; i: number; w: number; h: nu
 }
 
 export function QuietClock(p: Props) {
-  const gap = Math.round((Date.parse(p.nextAt) - Date.parse(p.claimedAt)) / MIN);
+  const gap = between(p.claimedAt, p.nextAt);
+  const stop = clock(p.clockAt);
+  const behind = minutes(p.clockAt, p.claimedAt);
+  const ends = clock(new Date(Date.parse(p.clockAt) + p.leaseMin * MIN).toISOString());
   const steps = [
     {
-      text: `While anything is going on, the host ticks every 30 seconds with the latest drand round, so the swarm's clock keeps up with the wall clock. The last task step before this claim was at ${clock(p.quietSince)}.`,
+      text: `While anything is going on, the host ticks every 30 seconds with the latest drand round, so the swarm's clock keeps up with the wall clock. The last task step before this claim was at ${clock(p.quietSince)}${p.clockAt > p.quietSince ? `, and the last entry at ${stop}` : ""}.`,
       rule: { file: "internal/host/host.go", sym: "Tick" },
     },
     {
-      text: "Then nothing moves. The host ticks only while there's something to time (an entry since the last tick, a claimed task or an open proposal), so the swarm's clock stops at its last tick.",
+      text: `Then nothing is logged. The host ticks only while there's something to time (an entry since the last tick, a claimed task or an open proposal), so after the tick that followed the last entry the swarm's clock stops, at ${stop}.`,
       rule: { file: "internal/host/host.go", sym: "Tick" },
     },
     {
-      text: `At ${clock(p.claimedAt)} ${p.first} claims the task. Its lease is counted from the swarm's clock, which still stands at its last tick, so it ends ${p.leaseMin} minutes after that tick, not after the claim. Its bridge reads the same clock, sees a full lease and doesn't renew.`,
+      text: `At ${clock(p.claimedAt)} ${p.first} claims the task. Its lease is counted from the swarm's clock, which still stands at ${stop}, so it ends ${p.leaseMin} minutes after that, at ${ends} on the swarm's clock, not ${p.leaseMin} minutes after the claim. Its bridge reads the same clock, sees a full lease and doesn't renew.`,
       rule: { file: "internal/state/state.go", sym: "claim" },
     },
     {
@@ -96,7 +100,7 @@ export function QuietClock(p: Props) {
       rule: { file: "internal/state/state.go", sym: "tick" },
     },
     {
-      text: `${gap} minutes later ${p.next} claims the open task, on a clock that is up to date again. A lease that ran out ${gap < p.leaseMin ? `within ${gap} minutes of a ${p.leaseMin}-minute lease means the swarm's clock was at least ${p.leaseMin - gap} minutes behind when the first claim was logged` : "this way is the price of a clock that only ticks move"}.`,
+      text: `${gap[0].toUpperCase()}${gap.slice(1)} later ${p.next} claims the open task, on a clock that is up to date again. The first claim was logged on a clock ${span(behind)} behind, so ${behind >= p.leaseMin ? "its whole lease was over before it began" : `its lease ended ${span(p.leaseMin - behind)} after it began`}.`,
     },
   ];
   const st = useStepper(steps.length);

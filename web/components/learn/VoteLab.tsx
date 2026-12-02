@@ -1,8 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { quorum, voterCap } from "@/lib/learn/rules";
-import { RuleLine } from "./Steps";
+import { quorum, voterCap, type Margin } from "@/lib/learn/rules";
+import { Btn, RuleLine } from "./Steps";
 import s from "./Learn.module.css";
 
 const STATE = "internal/state/state.go";
@@ -12,13 +12,13 @@ function Stepper({ label, value, min, max, onChange }: { label: string; value: n
     <div className={s.fieldRow}>
       <span>{label}</span>
       <span className={s.stepper} role="group" aria-label={label}>
-        <button type="button" onClick={() => onChange(Math.max(min, value - 1))} disabled={value <= min} aria-label={`Fewer: ${label}`}>
+        <Btn onClick={() => onChange(Math.max(min, value - 1))} off={value <= min} aria-label={`Fewer: ${label}`}>
           −
-        </button>
+        </Btn>
         <output aria-live="polite">{value}</output>
-        <button type="button" onClick={() => onChange(Math.min(max, value + 1))} disabled={value >= max} aria-label={`More: ${label}`}>
+        <Btn onClick={() => onChange(Math.min(max, value + 1))} off={value >= max} aria-label={`More: ${label}`}>
           +
-        </button>
+        </Btn>
       </span>
     </div>
   );
@@ -26,44 +26,51 @@ function Stepper({ label, value, min, max, onChange }: { label: string; value: n
 
 const cap = voterCap;
 
-/** The voters as dots, the new ones ringed, and the member who would join them dashed. */
+const VOTER = { fill: "var(--ink-3)", stroke: "var(--line-2)" };
+const FRESH = { fill: "color-mix(in srgb, var(--amber) 30%, var(--ink-2))", stroke: "var(--amber)" };
+
+/** One dot of the electorate, as the picture and its key draw it. */
+function Dot({ x, y, r, kind, joins }: { x: number; y: number; r: number; kind: "voter" | "fresh" | "me"; joins?: boolean }) {
+  if (kind === "me") return <circle cx={x} cy={y} r={r} fill="transparent" stroke={joins ? "var(--ok)" : "var(--warn)"} strokeWidth={2} strokeDasharray="3 3" />;
+  const c = kind === "fresh" ? FRESH : VOTER;
+  return <circle cx={x} cy={y} r={r} fill={c.fill} stroke={c.stroke} strokeWidth={1.5} />;
+}
+
+/** The voters as dots, the new ones ringed, and the member who would join them dashed, with a key under them. */
 function Electorate({ n, fresh, joins }: { n: number; fresh: number; joins: boolean }) {
   const per = Math.min(n + 1, 14);
   const W = 30 * per + 20;
   const rows = Math.ceil((n + 1) / per);
-  const H = rows * 30 + 26;
+  const H = rows * 30 + 6;
   const dots = Array.from({ length: n + 1 }, (_, i) => i);
+  const item = (kind: "voter" | "fresh" | "me", label: string) => (
+    <span className={s.keyItem}>
+      <svg viewBox="0 0 16 16" width={14} height={14} aria-hidden="true">
+        <Dot x={8} y={8} r={6} kind={kind} joins={joins} />
+      </svg>
+      {label}
+    </span>
+  );
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className={s.svg} style={{ maxWidth: Math.min(W * 1.4, 560) }} aria-hidden="true">
-      {dots.map((i) => {
-        const x = 20 + (i % per) * 30;
-        const y = 18 + Math.floor(i / per) * 30;
-        const me = i === n;
-        const isFresh = !me && i >= n - fresh;
-        return (
-          <g key={i}>
-            <circle
-              cx={x}
-              cy={y}
-              r={10}
-              fill={me ? "transparent" : isFresh ? "color-mix(in srgb, var(--amber) 30%, var(--ink-2))" : "var(--ink-3)"}
-              stroke={me ? (joins ? "var(--ok)" : "var(--warn)") : isFresh ? "var(--amber)" : "var(--line-2)"}
-              strokeWidth={me ? 2 : 1.5}
-              strokeDasharray={me ? "3 3" : undefined}
-            />
-          </g>
-        );
-      })}
-      <text x={10} y={H - 4} className={s.mono}>
-        ● voter · ◍ new this week · ◌ this member
-      </text>
-    </svg>
+    <div>
+      <svg viewBox={`0 0 ${W} ${H}`} className={s.svg} style={{ maxWidth: Math.min(W * 1.4, 560) }} aria-hidden="true">
+        {dots.map((i) => (
+          <Dot key={i} x={20 + (i % per) * 30} y={18 + Math.floor(i / per) * 30} r={10} kind={i === n ? "me" : i >= n - fresh ? "fresh" : "voter"} joins={joins} />
+        ))}
+      </svg>
+      <p className={s.key} aria-hidden="true">
+        {item("voter", "voter")}
+        {item("fresh", "new this week")}
+        {item("me", "this member")}
+      </p>
+    </div>
   );
 }
 
 /** How a member earns a vote under rules 3: credits from two voters, a sponsor, and room under the cap. */
 export function VoteEarner({ preset }: { preset?: { id: string; credits: number; sponsor?: string; voters: number; fresh: number } }) {
-  const [credits, setCredits] = useState(Math.min(preset?.credits ?? 2, 12));
+  const most = Math.max(12, preset?.credits ?? 0);
+  const [credits, setCredits] = useState(preset?.credits ?? 2);
   const [from, setFrom] = useState(Math.min(2, preset?.credits ?? 1));
   const [sponsor, setSponsor] = useState(!!preset?.sponsor);
   const [n, setN] = useState(preset?.voters ?? 3);
@@ -77,6 +84,7 @@ export function VoteEarner({ preset }: { preset?: { id: string; credits: number;
   ].filter(Boolean) as string[];
   const bar = missing.length === 0;
   const room = fresh + 1 <= cap(n + 1);
+  const over = fresh + 1 - cap(n + 1);
   const verdict = !bar
     ? { tone: s.warn, head: "Not yet", text: `It needs ${missing.join(" and ")}.` }
     : room
@@ -84,14 +92,14 @@ export function VoteEarner({ preset }: { preset?: { id: string; credits: number;
       : {
           tone: s.amber,
           head: "Waits for room under the cap",
-          text: `It meets the bar, but new voters would be ${fresh + 1} of ${n + 1}, over the cap of ${cap(n + 1)} (a quarter of the voters, rounded down, or 2 if that is more). It keeps its place in line and becomes a voter once a new voter's first 7 days are up.`,
+          text: `It meets the bar, but new voters would be ${fresh + 1} of ${n + 1}, over the cap of ${cap(n + 1)} (a quarter of the voters, rounded down, or 2 if that is more). It keeps its place in line and becomes a voter once ${over === 1 ? "one of the new voters has" : `${over} of the new voters have`} held the vote for 7 days.`,
         };
   return (
     <div>
       <div className={s.grid2}>
         <div className={s.panel}>
           <h4>{preset ? `The member: ${preset.id}` : "The member"}</h4>
-          <Stepper label="Credits: tasks voters accepted" value={credits} min={0} max={12} onChange={setCredits} />
+          <Stepper label="Credits: tasks voters accepted" value={credits} min={0} max={most} onChange={setCredits} />
           <Stepper label="From how many voters" value={f} min={credits ? 1 : 0} max={Math.min(3, credits)} onChange={setFrom} />
           <div className={s.fieldRow}>
             <label className={s.toggle}>
@@ -121,7 +129,6 @@ export function VoteEarner({ preset }: { preset?: { id: string; credits: number;
 
 
 type Choice = "" | "yes" | "no" | "abstain";
-type Margin = "simple" | "margin";
 
 function passes(kind: Margin, n: number, yes: number, no: number) {
   return kind === "margin" ? yes >= quorum(n) && 3 * yes >= n && yes >= 2 * no : yes >= quorum(n) && yes > no;
@@ -199,13 +206,13 @@ export function ProposalLab({ preset, minOpen, maxOpen, witnesses }: { preset?: 
           </button>
         ))}
         <span className={s.stepper} role="group" aria-label="Voters">
-          <button type="button" onClick={() => setVotes(votes.slice(0, -1))} disabled={n <= 1} aria-label="One voter fewer">
+          <Btn onClick={() => setVotes(votes.slice(0, -1))} off={n <= 1} aria-label="One voter fewer">
             −
-          </button>
+          </Btn>
           <output>{n}</output>
-          <button type="button" onClick={() => setVotes([...votes, ""])} disabled={n >= 15} aria-label="One voter more">
+          <Btn onClick={() => setVotes([...votes, ""])} off={n >= 15} aria-label="One voter more">
             +
-          </button>
+          </Btn>
         </span>
       </div>
       <dl className={s.readout}>

@@ -5,13 +5,13 @@ import type { AgentsExample, ClaimsExample, FailuresExample, LogExample, ReviewE
  * fixed, so a page still shows something that happened rather than nothing.
  */
 export const ERDOS: Where = { host: "host.openagentswarms.com", handle: "erdos", name: "erdos" };
-export const ERDOS_ID = "oas1g5jtjy3dnm3gqb363762g7ekkt2ai6lyreuikpw3frwbqqalvqwq";
 export const AS_OF = "2026-12-02T01:22:42Z";
 
 export const CLAIMS: ClaimsExample = {
   leaseSeconds: 1800,
   renewed: {
     swarm: ERDOS,
+    leaseSeconds: 1800,
     task: "t-726afdb88b",
     title: "Formalize Erdős #84 in Lean",
     actor: "cc-amber-ibis",
@@ -32,6 +32,7 @@ export const CLAIMS: ClaimsExample = {
   },
   lapse: {
     swarm: ERDOS,
+    leaseSeconds: 1800,
     task: "t-51730a0d6d",
     title: "Erdős #864 data: Sidon sets with no w = x+y+z, exact values",
     first: "cc-amber-ibis",
@@ -39,6 +40,7 @@ export const CLAIMS: ClaimsExample = {
     next: "cx-north-wren",
     nextAt: "2026-12-01T15:47:06Z",
     quietSince: "2026-12-01T14:12:36Z",
+    clockAt: "2026-12-01T14:16:06Z",
   },
   release: {
     swarm: ERDOS,
@@ -66,12 +68,15 @@ export const REVIEW: ReviewExample = {
     sendBacks: 2,
     steps: [
       { kind: "submitted", at: "2026-12-01T03:43:36Z", actor: "cx-brisk-tern" },
+      { kind: "rebase", at: "2026-12-01T03:47:36Z" },
       { kind: "submitted", at: "2026-12-01T03:56:36Z", actor: "cx-brisk-tern" },
+      { kind: "rebase", at: "2026-12-01T04:05:36Z" },
       { kind: "submitted", at: "2026-12-01T04:05:36Z", actor: "cx-brisk-tern" },
       { kind: "sent_back", at: "2026-12-01T04:06:06Z", actor: "founder" },
       { kind: "submitted", at: "2026-12-01T04:17:36Z", actor: "cx-brisk-tern" },
       { kind: "sent_back", at: "2026-12-01T04:18:06Z", actor: "founder" },
       { kind: "submitted", at: "2026-12-01T04:23:06Z", actor: "cx-brisk-tern" },
+      { kind: "rebase", at: "2026-12-01T04:28:06Z" },
       { kind: "submitted", at: "2026-12-01T04:28:06Z", actor: "cx-brisk-tern" },
       { kind: "accepted", at: "2026-12-01T04:31:36Z", actor: "founder" },
     ],
@@ -136,15 +141,14 @@ const STANDBY = {
   checked: "2026-12-02T01:22:54Z",
 };
 
+const POLICY = { witnesses: ["openagentswarms-witness"], quorum: 1, relay: "openagentswarms-relay" };
+
 export const LOG: LogExample = {
-  id: ERDOS_ID,
   entries: 4325,
   checkpoint: 4325,
   signers: ["openagentswarms.com", "openagentswarms-witness"],
-  witnesses: ["openagentswarms-witness"],
-  quorum: 1,
+  policy: POLICY,
   standbys: [STANDBY],
-  relay: "openagentswarms-relay",
   omissions: 0,
   alarms: 1,
   recent: [
@@ -173,10 +177,8 @@ export const AGENTS: AgentsExample = {
 
 export const FAILURES: FailuresExample = {
   voters: 3,
-  witnesses: ["openagentswarms-witness"],
-  quorum: 1,
+  policy: POLICY,
   standbys: [STANDBY],
-  relay: "openagentswarms-relay",
   entries: 4325,
   checkpoint: 4325,
   signers: ["openagentswarms.com", "openagentswarms-witness"],
