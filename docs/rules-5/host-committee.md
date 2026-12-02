@@ -231,6 +231,13 @@ holds it to that term, and its next `epoch.end` hands the log on again). Bridges
 member answers, so a committee with a third member up still rotates. A host that withheld messages in the term it
 ended owes them again as the new tenure's forced entries, and is caught at once if it skips them.
 
+*Why the hand-back waits on finality.* The incoming member can claim the frozen log only once a final checkpoint covers
+it. A faulty host that has its `epoch.end` witnessed late would have an honest incoming member found stalled, counted
+from the `epoch.end`, and with two members get the log straight back, then tick past a message it withheld: the
+model's `two-early-prefix`. So bridges name the outgoing host, and sign an exit naming it, only `handoff_rounds` after
+they first read drand once a final checkpoint covered the frozen log; a silent winner's skip may go back at once, since
+the winner's notice shows it could claim.
+
 **Every bridge says who didn't take over.** Once a handoff has stalled past `handoff_rounds` (or its winner is silent),
 every bridge raises a `STANDBY` alarm naming the member that didn't take the swarm over, whether or not an exit can
 skip it, and resolves it once a host serves a later tenure. Voters drop a member that stays down with `policy.set`
@@ -347,7 +354,10 @@ serves held the swarm, as `silent-prefix` shows). TLC then found, in order:
 4. a faulty leader that logged a message and never had it witnessed held the swarm for good: a relayed message now
    counts as waiting until a witnessed checkpoint covers it.
 
-`LateWinner.tla` then found the three rules a skip needs when a winner serves some members and not others (under "How
+Covering two members, `two-early-prefix` then found that the hand-back to the outgoing host must wait for the incoming
+member's claim window counted from finality, not from the `epoch.end` (above).
+
+`LateWinner.tla` found the three rules a skip needs when a winner serves some members and not others (under "How
 bridges and the relay skip a silent winner"): stop at evidence posted by others, fetch the winner's log on it, and let a
 follower fall back to the skip from the frozen log.
 
@@ -398,7 +408,8 @@ Built, under `RulesIn() >= 5` (rules 1 to 4 replay exactly as before: their vect
   out of the relay's order.
 - A handoff that no other member answers goes back to the outgoing host: the rules take a quorum-signed exit to it
   during a handoff (vectors `handoff/the outgoing host …`), bridges name it last (`exitTargetsLocked`), the relay
-  takes it (`movingAtBase`), and its standby retires the frozen tenure and imports the next (`promote`). Every bridge
+  takes it (`movingAtBase`), and its standby retires the frozen tenure and imports the next (`promote`); bridges name
+  and sign it only once the claim window counted from finality passed (`backToHostLocked`). Every bridge
   raises a `STANDBY` alarm naming the member that didn't take over once a handoff stalls, resolved once a host serves
   (`handoffAlarmLocked`). `TestCommitteeOfTwoHandsTheLogBack` stops the incoming member of a two-member committee: the
   alarm is raised, the log goes back to the host in about six seconds (`handoff_rounds` is four), and the alarm is
