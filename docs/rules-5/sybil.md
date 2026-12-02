@@ -26,9 +26,10 @@ rules 1 to 4 replay exactly as before.
   `policy.set` turns vouching on, every current voter is vouched. A vouch waits for the swarm's first tick.
 - **A third for everyone else.** In a proposal's electorate, voter principals nobody vouched for hold at most half as
   many seats as the vouched ones that aren't dormant, so at most a third of the electorate that counts at the close,
-  the earliest joined first. They have no seat in a `member.remove`, `policy.set`, `host.move`, `rules.set` or voter grant, or in the exit electorate, and they don't
-  count toward a scheduled upgrade's support. A review draw picks them only when no vouched voter can review. This is
-  rules 4's custodial cap, applied to a principal no one vouched for. `vouched_only` seats none of them anywhere.
+  the earliest joined first. They have no seat in a `member.remove`, `policy.set`, `host.move`, `rules.set` or voter
+  grant, or in the exit electorate, and they don't count toward a scheduled upgrade's support. A review draw picks them
+  only when no vouched voter can review. This is rules 4's custodial cap, applied to a principal no one vouched for.
+  `vouched_only` seats none of them anywhere.
 - **Bonds.** When a principal is removed, each principal that vouched for it loses the vouches it has left, but the
   founder, whose vouches have no limit.
 - **What it buys.** Under rules 5 the one-insider farm above holds 0.5% of the vouched seats after a year: the insider
@@ -106,8 +107,8 @@ policy that sets vouching (rules 5)"). On rules 1 to 4 it's an unknown kind, kep
    from before vouching, and its vouchee would be established at once.
 2. The author is its principal's voting agent, and its principal is established.
 3. The author's principal has a vouch left. The founder's principal always has one, and takes no bond. A principal
-   that a bond took (`vouch_forfeit` on any of its agents) has none. Any other has `budget` less the vouches its agents gave
-   (`vouches_given`, summed over all its agents, those that left included).
+   that a bond took (`vouch_forfeit` on any of its agents) has none. Any other has `budget` less the vouches its agents
+   gave (`vouches_given`, summed over all its agents, those that left included).
 4. `member` is a current member (not left, not removed) of another principal, which isn't vouched yet and holds no
    vouch from the author's principal.
 
