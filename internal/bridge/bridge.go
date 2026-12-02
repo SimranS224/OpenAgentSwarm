@@ -274,6 +274,7 @@ type Bridge struct {
 	alarms            []string
 	alarmKeys         map[string]int    // the alarm each ongoing condition raised, by condition, until it ends
 	released          map[string]bool   // tasks this agent released, which the worker doesn't offer it again
+	bids              map[string]bool   // tasks whose claim this agent made or contested in a rules-5 claim window
 	resolved          map[int]time.Time // alarms whose condition ended, by index into alarms
 	cp                *tlog.Checkpoint
 	cpRaw             string
@@ -345,6 +346,20 @@ type Bridge struct {
 	pausePosted  *Pause       // the worker's pause this bridge last posted (worker-status.json), nil when none
 	pauseLoaded  bool         // pausePosted was read from worker-status.json
 	pauseTried   time.Time    // when posting a status last failed
+	// While the relay's first notice of the next tenure is the incoming member's host.move: its receipt round, from
+	// which the winner has handoff_rounds to serve, and whether a notice before any skip of its tenure shows it served.
+	winnerRound  uint64
+	winnerServed bool
+	// Under a rules-5 committee: drand's round when this bridge first read it after a final checkpoint covered the
+	// frozen log, from which the incoming member can claim it; the outgoing host is an exit's target only handoff_rounds
+	// after that.
+	finalDrand uint64
+	// Under rules 5, after a takeover's host.exit fetched from the host: the state right after it and the index after
+	// it, where the relay's held messages must follow in the relay's order (checkForcedLocked), and whether this bridge
+	// has read the relay since.
+	forcedState *state.State
+	forcedFrom  int64
+	forcedRead  bool
 	// UnwitnessedAfter is how long the host may keep publishing checkpoints the witness hasn't cosigned before
 	// the bridge raises an alarm: a sign of a split view, or of a witness that is down.
 	UnwitnessedAfter time.Duration
@@ -832,14 +847,17 @@ func (b *Bridge) replayLocked(e host.Entry, m proto.Message, leaf []byte, line i
 			b.untickedTenure, b.tenureDrand = true, 0
 		}
 		if eff.Kind == "host.exit" {
-			b.forcedBelow = 0
+			b.forcedBelow, b.forcedState, b.forcedRead = 0, nil, false
 			if b.st.RulesIn() >= 5 {
 				b.forcedBelow = b.st.Round + 1 // the round of the state at the base, the clock the old host left
 				if b.frozenAt > 0 {
 					b.forcedBelow = b.frozenAt + 1
 				}
+				if line == 0 && b.st.Policy.Relay != nil {
+					b.forcedState, b.forcedFrom = b.st.Clone(), e.Index+1
+				}
 			}
-			b.frozenAt, b.handoffDrand = 0, 0
+			b.frozenAt, b.handoffDrand, b.finalDrand = 0, 0, 0
 			b.tickRounds = nil // a new host is answerable only for what it could have logged
 			b.tenureBase = e.Index
 			if b.fraud != nil && b.fraud.Index < e.Index {
@@ -847,7 +865,7 @@ func (b *Bridge) replayLocked(e host.Entry, m proto.Message, leaf []byte, line i
 			}
 		}
 		if eff.Kind == "epoch.end" && b.st.Handoff != nil {
-			b.frozenAt, b.handoffDrand = b.st.Handoff.Round, 0
+			b.frozenAt, b.handoffDrand, b.finalDrand = b.st.Handoff.Round, 0, 0
 			b.tickRounds = append(b.tickRounds, tickAt{e.Index, b.st.Handoff.Round})
 		}
 		if eff.Kind == "clock.tick" {
@@ -857,12 +875,16 @@ func (b *Bridge) replayLocked(e host.Entry, m proto.Message, leaf []byte, line i
 			// is measured, and only once a checkpoint said which that is: a replay or a catch-up meets ticks logged
 			// long before this bridge received them, while a host that follows a tick with another entry before this
 			// bridge looks mustn't hide it.
-			if len(eff.Scheduled) > 0 && b.cfg.DrandURL != "" && line == 0 && b.hostSize > 0 &&
-				(e.Index+1 >= b.hostSize || (b.followFrom > 0 && e.Index >= b.followFrom)) {
+			measured := b.cfg.DrandURL != "" && line == 0 && b.hostSize > 0 &&
+				(e.Index+1 >= b.hostSize || (b.followFrom > 0 && e.Index >= b.followFrom))
+			if len(eff.Scheduled) > 0 && measured {
 				c := lagCheck{index: e.Index, round: b.st.Round, at: time.Now(), tasks: eff.Scheduled}
 				for _, id := range eff.Scheduled {
 					c.first = append(c.first, b.st.Tasks[id].Draw.Rounds[0])
 				}
+				b.lagChecks = append(b.lagChecks, c)
+			}
+			if c, ok := windowLagCheck(b.st, e.Index, eff.Windows); ok && measured {
 				b.lagChecks = append(b.lagChecks, c)
 			}
 		}
@@ -1048,6 +1070,7 @@ func (b *Bridge) noteEffect(index int64, m proto.Message, eff state.Effect) {
 				b.st.Round), t)
 		}
 	}
+	b.noteClaimsLocked(eff, aside)
 	b.noteReviewTimeLocked(eff)
 	b.noteRecordLocked(eff)
 	if eff.Author == me || eff.Kind == "clock.tick" {
