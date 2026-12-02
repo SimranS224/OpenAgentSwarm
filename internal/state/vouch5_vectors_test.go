@@ -13,7 +13,7 @@ import (
 func vouchVectors() []vector {
 	var vs []vector
 	for _, f := range []func() []vector{vouchPolicyVectors, vouchActionVectors, vouchSeatVectors,
-		vouchLifecycleVectors} {
+		vouchLifecycleVectors, vouchRedTeamVectors} {
 		vs = append(vs, f()...)
 	}
 	return vs
