@@ -84,7 +84,8 @@ Temporal:
 
 ## Results
 
-TLC 2.19 (TLA+ v1.7.4) on a 16-core Linux VM, 12 to 14 workers. `y` is on; the flags are `TickGate`, `Forced`, `Skip`,
+TLC 2.19 (TLA+ v1.7.4) on a 16-core Linux VM, 4 to 14 workers. The prefix configs' counts when found vary from run
+to run with several workers. `y` is on; the flags are `TickGate`, `Forced`, `Skip`,
 `Order`, `SkipSilent`.
 
 | Config | N | Faulty | Epochs | Messages | Flags | Checks | Result | Distinct states (generated) | Depth | Time |
@@ -104,7 +105,7 @@ The deep configs run only when named:
 |---|---|---|---|---|---|---|---|---|---|
 | `two-msgs` | 3 | 2, arbitrary | 4 | 2 | invariants | pass | 3,047,805 (7,202,416) | 38 | 17 s |
 | `four` | 4 | 2, arbitrary | 5 | 1 | all | pass | 768,271 (1,665,926) | 41 | 145 s (4 workers) |
-| `committee-deep` | 3 | 2, arbitrary | 6 | 1 | all | RESULT | | | |
+| `committee-deep` | 3 | 2, arbitrary | 6 | 1 | all | pass | 4,998,585 (11,028,407) | 42 | 428 s (14 workers) |
 
 With two messages and six epochs TLC explored 22,229,060 distinct states (51,220,014 generated) without breaking an
 invariant before its liveness check, over 66,746,058 states of the tableau, outlasted an hour; that config was cut to
