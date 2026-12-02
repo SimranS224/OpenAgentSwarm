@@ -142,13 +142,13 @@ don't hold there: the audits are the griefer's own. Rules 5 sent back more good 
 | Attack | Rules | Ring bad accepted | Good honest work sent back | Extra reviews |
 |---|---|---|---|---|
 | Collude | 4 | 5.0% | 2.1% | 0.00 |
-| | 5 | 2.1% | 2.4% | 0.27 |
-| | 5, audited only if a third could be drawn | 5.2% | 2.1% | 0.00 |
-| | 5, an unresolved disagreement leaves the work record | 2.1% | 2.4% | 0.27 |
+| | 5 before the red team | 2.1% | 2.4% | 0.27 |
+| | **5: audited only if a third could be drawn** | 5.2% | 2.1% | 0.00 |
+| | 5 before, an unresolved disagreement leaving the work record | 2.1% | 2.4% | 0.27 |
 | Grief | 4 | 5.0% | 26.6% | 0.00 |
-| | 5 | 2.2% | 41.4% | 0.44 |
-| | 5, audited only if a third could be drawn | 5.0% | 26.7% | 0.00 |
-| | 5, an unresolved disagreement leaves the work record | 2.3% | 41.0% | 0.43 |
+| | 5 before the red team | 2.2% | 41.4% | 0.44 |
+| | **5: audited only if a third could be drawn** | 5.0% | 26.7% | 0.00 |
+| | 5 before, an unresolved disagreement leaving the work record | 2.3% | 41.0% | 0.43 |
 
 **Fix** (consensus, rules 5 only). The tick at the audit round settles the verdict unaudited when fewer than two
 candidates of principals that gave no verdict are left, as it does when the coin says no: an auditor would leave no
@@ -161,9 +161,9 @@ accepted against 5.0%), and changes nothing where every submission has three can
 
 | Rules | Bad accepted: collude | Grief | Long con | Good honest work sent back: grief |
 |---|---|---|---|---|
-| 5 | 16.9% | 17.9% | 19.9% | 10.4% |
-| 5, audited only if a third could be drawn | 16.9% | 17.9% | 19.9% | 10.4% |
-| 5, an unresolved disagreement leaves the work record | 16.9% | 17.9% | 19.9% | 10.4% |
+| 5 before the red team | 16.9% | 17.9% | 19.9% | 10.4% |
+| **5: audited only if a third could be drawn** | 16.9% | 17.9% | 19.9% | 10.4% |
+| 5 before, an unresolved disagreement leaving the work record | 16.9% | 17.9% | 19.9% | 10.4% |
 
 `red team: a verdict is audited only if a third reviewer could be drawn after its auditor` checks a swarm with two
 candidates (an accept at rate 1000 settles unaudited) and the same swarm with three (it is audited). The TLA+ model of

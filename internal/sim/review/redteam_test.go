@@ -46,15 +46,16 @@ func pairTable(b *strings.Builder, seeds int) {
 	}
 }
 
-// pairVariants are rules 4, rules 5, and rules 5 with each option for a disagreement no third reviewer can settle.
+// pairVariants are rules 4, rules 5 as it was, rules 5 as the red team left it, and the option it left out, for a
+// disagreement no third reviewer can settle.
 func pairVariants() []variant {
 	return []variant{
 		{"4", func(c *Config) { c.Rules = 4 }},
-		{"5", func(c *Config) { *c = rules5(*c) }},
-		{"5, audited only if a third could be drawn", func(c *Config) { *c = rules5(*c); c.NeedThird = true }},
-		{"5, an unresolved disagreement leaves the work record", func(c *Config) {
+		{"5 before the red team", func(c *Config) { *c = rules5(*c); c.NeedThird = false }},
+		{"5: audited only if a third could be drawn", func(c *Config) { *c = rules5(*c) }},
+		{"5 before, an unresolved disagreement leaving the work record", func(c *Config) {
 			*c = rules5(*c)
-			c.UnresolvedNoWork = true
+			c.NeedThird, c.UnresolvedNoWork = false, true
 		}},
 	}
 }
