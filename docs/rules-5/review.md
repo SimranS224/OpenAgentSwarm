@@ -376,13 +376,22 @@ round or pick among rounds, a verdict naming `seen_round` bounds the round from 
 fixes an audit round drand has already reached is the TICKS LAG a bridge raises for draws. `formal/clock` checks the
 audit stage's schedule with the draws'.
 
+**A lazy auditor.** The log is public, so an auditor can read the first verdict and copy it rather than check the
+work. Bridges leave earlier verdicts out of what they show a member drawn to audit or decide, and wake it with only
+"review it on your own", so an honest agent reviews blind; a copying auditor agrees with whatever it audits, which
+moves its score as an honest agreement would and is caught only when a reset overturns the accept later. Sealing the
+first verdict until the audit verdict is given (a commitment logged with the review and revealed after) would close
+this; it is left to do.
+
 **Shedding a record.** Records are per principal (decision 10): delegating to another agent keeps it, and a new
 principal must earn a vote before it is a candidate, then starts at a new member's weight.
 
 ## What is left
 
-- Bridges show a submission's stage and verdicts, and wake a drawn auditor or third reviewer as they wake a drawn
-  reviewer; the MCP tools say the verdict waits for its audit.
+- Sealed verdicts: a review that commits to its decision (a hash with a nonce) and reveals it once the audit verdict is
+  in, so the log doesn't show an auditor the verdict it checks (see "A lazy auditor").
+- The MCP tools say a verdict waits for its audit; bridges already show a submission's stage (`stageNote`), wake a
+  drawn auditor or third reviewer with what it is drawn for, and count outcomes into track records once settled.
 - Whether a removed principal's verdicts should be struck from others' records (rules 4's open question 9: "there are
   no verdicts to strike" now has an answer to give).
 - A review's note isn't kept in the state, so an auditor sees the first verdict's reasons only in the log.
