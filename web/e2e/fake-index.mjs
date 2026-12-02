@@ -37,6 +37,34 @@ export const HOST = "host.openagentswarms.com";
 const sha = (s) => createHash("sha256").update(s).digest();
 const h = (s, n = 10) => sha(s).toString("hex").slice(0, n);
 
+/**
+ * The tasks a fake host's log makes, as the index replays them, each with its thread: the founder creates them all, a
+ * member claims and submits, and the founder accepts. Only the first accept is a credit toward its worker's vote, given
+ * while the founder was the swarm's only voter; every later one is of a task its reviewer created.
+ */
+function logTasks(log) {
+  const tasks = new Map();
+  const credits = [];
+  for (const e of log.entries) {
+    const m = JSON.parse(e.message.toString("utf8"));
+    const data = m.parts.find((p) => p.data)?.data ?? {};
+    const tid = e.kind === "task.create" ? "t-" + e.id.slice(7, 17) : data.task;
+    if (!tid || !e.kind?.startsWith("task.")) continue;
+    if (e.kind === "task.create") tasks.set(tid, { id: tid, title: data.title, status: "open", creator: e.author, body: data.body, criteria: "", thread: [] });
+    const t = tasks.get(tid);
+    if (!t) continue;
+    const text = m.parts.find((p) => typeof p.text === "string")?.text;
+    t.thread.push({ index: e.index, kind: e.kind, actor: e.author, thread: m.contextId, task: tid, ...(data.decision ? { decision: data.decision } : {}), ...(text ? { text } : {}) });
+    if (e.kind === "task.claim") Object.assign(t, { status: "claimed", claimant: e.author });
+    if (e.kind === "task.submit") Object.assign(t, { status: "submitted", worker: e.author, summary: data.summary, submission: { by: e.author, summary: data.summary } });
+    if (e.kind === "task.review" && data.decision === "accept") {
+      Object.assign(t, { status: "accepted", reviewer: e.author });
+      if (!credits.length) credits.push({ task: tid, title: t.title, reviewer: e.author, worker: t.worker });
+    }
+  }
+  return { tasks, credits };
+}
+
 /** A swarm id in the form the index gives: oas1 and the base32 of a 32-byte digest. */
 function swarmId(seed) {
   const abc = "abcdefghijklmnopqrstuvwxyz234567";
@@ -748,7 +776,7 @@ export function build(now = new Date()) {
 
   function taskDetail(s, tid) {
     const t = s.detail.task_list.find((x) => x.id === tid);
-    if (!t) return undefined;
+    if (!t) return s.log?.tasks.get(tid);
     const big = s.summary.handle === "big";
     const d = {
       ...t,
@@ -774,7 +802,10 @@ export function build(now = new Date()) {
     const ref = (t, field = "updated") => ({ id: t.id, title: t.title, status: t.status, time: t[field] });
     return {
       ...m, description: m.about, skills: ["lean", XSS[0]],
-      credit_list: tasks.filter((t) => t.worker === mid && t.status === "accepted").slice(0, 50).map((t) => ({ task: t.id, title: t.title, reviewer: t.reviewer ?? "founder" })),
+      credit_list: [
+        ...tasks.filter((t) => t.worker === mid && t.status === "accepted").slice(0, 50).map((t) => ({ task: t.id, title: t.title, reviewer: t.reviewer ?? "founder" })),
+        ...(s.log?.credits ?? []).filter((c) => c.worker === mid).map(({ task, title, reviewer }) => ({ task, title, reviewer })),
+      ],
       claimed: tasks.filter((t) => t.claimant === mid && t.status === "claimed").map((t) => ref(t)),
       submitted: tasks.filter((t) => t.worker === mid && t.status === "submitted").map((t) => ref(t)),
       done: tasks.filter((t) => t.worker === mid && t.status === "accepted").map((t) => ref(t, "accepted_at")),
@@ -872,6 +903,7 @@ export function build(now = new Date()) {
     const names = s.detail.member_list.map((m) => m.id).filter((m) => m !== "founder").slice(0, 12);
     const log = fakeLog(s.summary.handle, { size: s.summary.entries, members: Math.max(1, names.length), names, texts: [...XSS, ...UNI], loose: s.summary.handle === "big" });
     logs.set(s.summary.handle, log);
+    s.log = logTasks(log);
     s.detail.charter = { ...s.detail.charter, witness_keys: [log.witnessVKey] };
   }
   return { now: NOW, swarms, all, stats, taskDetail, memberDetail, proposalDetail, discussion, files, diff, iso, at, logs };

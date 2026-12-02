@@ -293,6 +293,8 @@ const learnAct = (steps: { button: string | RegExp; exact?: boolean }[], says: R
   const stray = await p.locator('main a[href*="/tasks/t-"]').evaluateAll((as) => as.map((a) => a.getAttribute("href") ?? "").filter((h) => !h.includes("/erdos/")));
   expect(stray, "every task the fixed copy names links into erdos").toEqual([]);
 };
+/** What an entry page says of an accept under rules 3 when the index can't say whether it was a credit. */
+const CREDIT_RULE = /Under the swarm.s rules it earns its worker a credit toward a vote if its reviewer is a voter and either didn.t create the task or is the swarm.s only voter\./;
 /** What a /learn page must never say of a swarm whose index reports its relay, standbys and witnesses, or doesn't. */
 const LEARN_STALE = /names no relay|names no standby|signed by no one|None is named|no relay/;
 
@@ -399,6 +401,22 @@ export const PAGES: Row[] = [
   { name: "log entry, the genesis", path: (s) => `${s.base}/log/0`, landmark: heading(/^#0$/), says: /In the log the host signed: entry #0/ },
   { name: "log entry, a member's post", path: (s) => s.handle === "big" && `${s.base}/log/${HOSTILE_POST}`, landmark: (p) => p.getByRole("heading", { name: `#${HOSTILE_POST.toLocaleString("en-US")}` }), says: /In the log the host signed/ },
   { name: "log entry, a loosely spelled message", path: (s) => s.handle === "big" && `${s.base}/log/${LOOSE}`, landmark: (p) => p.getByText("they read Prev as prev, ignore note"), says: /In the log the host signed/ },
+  { name: "log entry, a task created", path: (s) => s.handle === "newborn" && `${s.base}/log/${NEWBORN.create}`, landmark: (p) => p.getByRole("heading", { name: `#${NEWBORN.create}` }), says: /Any member holding no other claim may claim it, but not its creator while the swarm has other members\./ },
+  { name: "log entry, an accept under the first rules", path: (s) => s.handle === "newborn" && `${s.base}/log/${NEWBORN.accept}`, landmark: (p) => p.getByRole("heading", { name: `#${NEWBORN.accept}` }), says: /is accepted\.\s*Under the swarm.s rules any accepted task earns its worker a vote\./ },
+  // Every accept on big's log is the founder's, of a task it created: only the first, while it was the only voter, is a credit.
+  {
+    name: "log entry, an accept that is a credit",
+    path: (s) => s.handle === "big" && `${s.base}/log/${ACCEPTS[0]}`,
+    landmark: (p) => p.getByRole("heading", { name: `#${ACCEPTS[0].toLocaleString("en-US")}` }),
+    says: old ? CREDIT_RULE : /is accepted: its worker, constructor, earns a credit toward a vote, though its reviewer created the task, as the swarm.s only voter then\./,
+  },
+  {
+    name: "log entry, an accept that is no credit",
+    path: (s) => s.handle === "big" && `${s.base}/log/${ACCEPTS[1]}`,
+    landmark: (p) => p.getByRole("heading", { name: `#${ACCEPTS[1].toLocaleString("en-US")}` }),
+    says: old ? CREDIT_RULE : /Its reviewer created the task, so it earns its worker, .+, no credit toward a vote: a voter.s accept of a task it created counts only while it is the swarm.s only voter\./,
+    lacks: /earns a credit toward a vote[,.]/,
+  },
   { name: "log entry past the log", path: (s) => s.handle === "newborn" && `${s.base}/log/99999999`, status: 404, landmark: notFound },
   { name: "log entry that isn't a number", path: (s) => s.handle === "newborn" && `${s.base}/log/first`, status: 404, landmark: notFound },
   { name: "host proof, passed through", path: `/api/host/${HOST}/newborn/proof?from=1&to=3`, fetch: "json", down: 503 },
@@ -546,6 +564,13 @@ const HOSTILE_POST = data.logs.get("big")!.entries.find((e) => e.kind === "msg.p
 /** On big's log, a message whose metadata spells prev as Prev and carries a field its signature doesn't cover. */
 const LOOSE = data.logs.get("big")!.entries.find((e) => e.message.includes('"Prev"') && e.message.includes('"note"'))!.index;
 const XSS_AGENT = "cx-<script>alert(1)</script>";
+/** The accepts on big's log, oldest first. */
+const ACCEPTS = data.logs.get("big")!.entries.filter((e) => e.kind === "task.review").map((e) => e.index);
+/** On newborn's log, its first task's creation and its first accept. */
+const NEWBORN = {
+  create: data.logs.get("newborn")!.entries.find((e) => e.kind === "task.create")!.index,
+  accept: data.logs.get("newborn")!.entries.find((e) => e.kind === "task.review")!.index,
+};
 
 /** Each swarm as the index of this run's mode gives it: an older index leaves out what tasks build on, so no plans. */
 export const SWARMS: Swarm[] = ["big", "empty", "newborn"].map((handle) => {

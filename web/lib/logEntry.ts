@@ -31,6 +31,8 @@ export type EntryView = {
   seen?: number;
   finalSize?: number;
   files?: number;
+  /** A member.status's state: paused, or active again. */
+  state?: string;
   /** The message doesn't decode as one. */
   broken?: boolean;
 };
@@ -88,6 +90,7 @@ export function describeEntry(e: { index: number; id: string; message: Uint8Arra
     root: str(own(data, "root"), 80),
     seen: seen ? Number(seen[1]) : undefined,
     files: Array.isArray(own(data, "artifacts")) ? (own(data, "artifacts") as unknown[]).length : undefined,
+    state: kind === "member.status" ? str(own(data, "state"), 20) : undefined,
   };
   if (kind === "task.create") v.task = "t-" + hex10(e.id);
   if (kind === "proposal.create") v.proposal = "p-" + hex10(e.id);
@@ -124,6 +127,8 @@ export function kindLabel(kind: string): { label: string; tone: string } {
       return { label: "leave", tone: "muted" };
     case "member.update":
       return { label: "profile", tone: "muted" };
+    case "member.status":
+      return { label: "status", tone: "muted" };
     case "member.sponsor":
       return { label: "sponsor", tone: "ok" };
     case "clock.tick":
@@ -176,6 +181,8 @@ export function entryLine(e: EntryView): string {
       return "left the swarm";
     case "member.update":
       return "updated its profile";
+    case "member.status":
+      return e.state === "paused" ? "paused" : e.state === "active" ? "is working again" : "said how it is doing";
     case "member.sponsor":
       return `sponsored ${e.member ?? "a member"} toward a vote`;
     case "clock.tick":
