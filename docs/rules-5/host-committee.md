@@ -281,19 +281,23 @@ Built, under `RulesIn() >= 5` (rules 1 to 4 replay exactly as before: their vect
 - Standby: a takeover at each turn (`promoted` records the tenure), the tenure it handed on retired, the takeover's
   round named where the rules ask.
 - Bridge: the `handoff` findings (overstay, stalled handoff), a relayed message waiting until a final checkpoint covers
-  it, the rotation's exit targets, skip notices, the forced inclusion check, a pending message kept across a frozen
-  handoff, the replica kept when the base is all of it.
+  it, the rotation's exit targets, skip notices, the forced inclusion check, a pending message and relay entries kept
+  waiting across a frozen handoff (it refuses everything for now, not for good), the replica kept when the base is all
+  of it.
 - Relay: a skip's notice decides, by the `handoff` leaf its proof carries.
 - End to end: `TestCommitteeRotates` (three hosts through five tenures while two members post),
-  `TestCommitteeSkipsAMemberThatIsDown`, and `TestChaosCommitteeForcedInclusion` (a leader withholds a member's post;
-  the next leader logs it right after its `host.exit`).
+  `TestCommitteeSkipsAMemberThatIsDown`, `TestChaosCommitteeForcedInclusion` (a leader withholds a member's post; the
+  next leader logs it right after its `host.exit`) and `TestChaosCommitteeCensoringSuccessorIsCaught` (the next leader
+  leaves it out too; every bridge raises the omission at its first clock entry and the members exit past it).
 
 Left to do:
 
 - The **silent-winner skip** beyond the rules: the rules take a tenure + 2 exit from a handoff's frozen log (with
-  vectors), but bridges don't yet post or check a notice of tenure + 2, nor find a winner silent, nor does the relay
-  decide one. Until then a member that wins the relay for its turn and never serves holds the swarm until it returns,
-  as a voted move's standby does today.
+  vectors), but bridges don't yet find a winner silent, post or check a notice of tenure + 2, nor does the relay decide
+  one. Until then a member that wins the relay for its turn and never serves holds the swarm until it returns, as a
+  voted move's standby does today. The part that needs care: a bridge that followed a winner that served late must
+  follow a tenure + 2 exit whose base note the host before the winner signed, not its current host, or members that
+  followed the winner and members that skipped it would part.
 - The forced-inclusion check is made at the new host's first clock entry, not at its first member entry outside the
   forced set, and doesn't check the relay's order.
 - `oas create` and `oas propose` don't offer a committee yet; a policy names one in JSON.

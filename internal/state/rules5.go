@@ -48,8 +48,11 @@ func (c Committee) check() error {
 // Epoch is the committee's epoch length in rounds.
 func (c Committee) Epoch() uint64 { return orDefault(c.EpochRounds, DefaultEpochRounds) }
 
-// Handoff is how long, in rounds, a bridge waits on a term's end or a handoff before it counts the host failed.
-func (c Committee) Handoff() uint64 { return orDefault(c.HandoffRounds, DefaultHandoffRounds) }
+// Handoff is how long, in rounds, a bridge waits on a term's end or a handoff before it counts the host failed: never
+// more than an epoch.
+func (c Committee) Handoff() uint64 {
+	return orDefault(c.HandoffRounds, min(DefaultHandoffRounds, c.Epoch()))
+}
 
 // CommitteeOn is the swarm's committee while one hosts it: rules 5, a policy that sets one and at least two standbys.
 func (s *State) CommitteeOn() *Committee {

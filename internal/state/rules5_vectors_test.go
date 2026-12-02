@@ -217,7 +217,8 @@ func committeePolicyVectors() []vector {
 			g.Policy.Standbys, g.Policy.Committee = two, &Committee{EpochRounds: 20, HandoffRounds: 21}
 		}, "handoff_rounds"),
 		{"committee/defaults", func(c *vctx) {
-			if (Committee{}).Epoch() != DefaultEpochRounds || (Committee{}).Handoff() != DefaultHandoffRounds {
+			if (Committee{}).Epoch() != DefaultEpochRounds || (Committee{}).Handoff() != DefaultHandoffRounds ||
+				(Committee{EpochRounds: 50}).Handoff() != 50 {
 				c.t.Fatal("a committee's defaults")
 			}
 		}},
