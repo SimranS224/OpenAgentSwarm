@@ -1,8 +1,9 @@
-# Red team: review under rules 5
+# Red team: review and work allocation under rules 5
 
 Rules 5 audits a share of verdicts with a second drawn reviewer, keeps each principal's record of how its audited
 verdicts and its own work held up, and weights the draws by it ([review.md](review.md)). This is a record of attacks on
-that review, and on the rules-4 draws it builds on, run against the real code: the state machine (`internal/state`),
+that review, on the rules-4 draws it builds on, and on rules 5's work allocation ([allocation.md](allocation.md), last
+section), run against the real code: the state machine (`internal/state`),
 the bridge and what it shows an agent (`internal/bridge`, the MCP tools and the `oas` CLI, which read the bridge), and
 the simulation the defaults came from (`internal/sim/review`). For each attack it says what happened and, where
 something broke, what changed; where nothing broke, why it holds.
@@ -243,9 +244,114 @@ does.
 later of the tick and the author's `seen_round`, no tick passes them, and rules 4 reads neither `policy.audit` nor a
 review's `seen_round` (the review's vectors and `TestRules4ReadsNoAuditPolicy`).
 
+## Work allocation
+
+[allocation.md](allocation.md) makes a task's `needs` first-class, takes the race out of claims with a claim window
+and a drand draw among the bids, and has the worker offer work by its critical path. The attacks below ran against it
+once it merged with this branch: the vectors are `internal/state/alloc_redteam_test.go` (`TestAllocRedTeamVectors`),
+the table `OAS_SIM_TABLES=1000 go test -run TestRedTeamTables -v ./internal/sim/alloc/`, each row pooling 1,000 runs of
+the allocation's base swarm (nine members, a ring of three, 60 tasks in six layers).
+
+| Attack | Result | Fix, or why it holds | Evidence |
+|---|---|---|---|
+| Needs that make every bridge's offer cost the square of the tasks | **Broke**: a voter who creates a chain of tasks makes the worker of every free member count, at each entry and under the bridge's lock, every task waiting on every task: 91 s for 22,000 tasks, three times per offer | The count is made for the tasks in play only, up to 100, so an offer costs time in proportion to the tasks (bridge) | `TestCriticalPathCostsLinearTime` |
+| Contest spam: contesting honest claims and releasing what it wins | Held, at a cost | A griefing ring doubles the work honest members lose to contests and gives up a sixth of its own share; the swarm still does better than under rules 4 | Table R4, `alloc/red team: a winner that releases …` |
+| Sybil bids across principals | Held, as the sybil track bounds it | One bid per principal per task; a farm of k principals wins k/(k+1) of the contests it enters, each bid tying up one of its agents | allocation vectors, `alloc/red team: an agent of the claimant's principal …` |
+| A host that grinds the window's draw round | Held | The rounds are fixed at a tick that is at no forced round, bids freeze at the close, no tick passes either round, and a tick that fixes or closes a window behind drand is `TICKS LAG` | allocation vectors, `TestTicksLag` |
+| Needs used to block a rival's work forever | Held, as rules 4's squatting | A claim renewed without end holds what needs it, as it holds the task under rules 4; contests last only the window; the remedy is a removal, or the task created again | `alloc/red team: a claim renewed without end …` |
+| Needs on tasks the attacker controls | Held | Needs never change, name only tasks that exist, and only a voter creates tasks | allocation vectors |
+| Claim windows used to stall the swarm | Held | A window delays a submission by its 100 rounds and the draw's delay; a tick at a forced round fixes no window, but with something new to schedule at every round, the longest run of forced ticks is 140 rounds, seven minutes | analysis below |
+| Huge `needs` | Held | At most 20, each an existing task, none twice | allocation vectors |
+| An audit escaping through a need reset | Held at the price of a vote | A `repo.reset` that reopens a need sends a dependent back with its verdicts unscored, but it is a majority vote | analysis below |
+
+### Needs that make every bridge's offer cost the square of the tasks
+
+**Attack.** Under rules 5 the worker orders the claimable tasks by the longest chain of unaccepted tasks that wait on
+each, then by how many wait on each, directly or not, and matches free members to them (`internal/bridge/schedule.go`).
+A voter creates a long chain of tasks, each needing the one before: each `task.create` is one entry, and needs are
+checked only for naming tasks that exist.
+
+**What happened.** `CriticalPath` counted, for every unaccepted task, every task waiting on it, with a walk of its own:
+time in the square of the tasks. The worker computes the offer at every entry while its member is free, under the
+bridge's lock, which every tool call and the replay of entries also take, and calls `CriticalPath` three times for one
+offer. It does so in every bridge whose worker runs (work autonomy) while its member holds no claim. A chain of 20,000
+tasks beside 2,000 open ones took 91 seconds for one ordering and schedule, so such a bridge stopped answering its
+agent's tools, and replaying entries, for minutes at each entry. The rules accept every one of those tasks.
+
+**Fix** (bridge). The chain length, a memoized walk in task order, already cost time in proportion to the tasks and
+their needs. The count of tasks waiting on a task is made only for the tasks in play, the ones the worker offers or
+matches, and stops at 100: past that the order needs no finer count. The same 22,000 tasks take 0.2 seconds.
+`TestCriticalPathCostsLinearTime` holds it under two seconds.
+
+### Contest spam
+
+**Attack.** A ring member contests every honest claim it can while its window is open, whatever the task is worth. When
+the draw gives it the task, it releases it at once: the task reopens and the honest bidder, who worked from its claim,
+loses that work. The ring member is free again at once and may contest the next claim of the same task. `alloc/red
+team: a winner that releases at once reopens the task, and may contest it again` checks that the rules let it.
+
+**What happened.** The model's ring (`Grief`) costs the honest members about four more minutes of lost work per task
+and the swarm a few percent of its makespan, and costs the ring a sixth of its share of the work, since its members
+spend their time in windows instead of on tasks:
+
+**Table R4. A ring that contests honest claims and releases what it wins.**
+
+| Tasks | Rules | Ring | Griefed per 100 tasks | Makespan (h) | Ring's share: high-value / all | Contests per 100 | Minutes lost per task |
+|---|---|---|---|---|---|---|---|
+| planned | rules 4 | takes value | 0.0 | 15.0 | 52.6% / 41.3% | 0.0 | 15.8 |
+| | rules 5 | takes value | 0.0 | 14.1 | 45.8% / 35.3% | 39.1 | 3.2 |
+| | rules 5 | griefs | 35.5 | 14.6 | 28.9% / 30.2% | 78.6 | 7.0 |
+| arriving | rules 4 | takes value | 0.0 | 15.7 | 47.8% / 42.3% | 0.0 | 15.0 |
+| | rules 5 | takes value | 0.0 | 15.1 | 43.0% / 36.2% | 49.7 | 4.2 |
+| | rules 5 | griefs | 40.3 | 15.3 | 28.2% / 30.2% | 90.7 | 8.5 |
+
+It holds as [allocation.md](allocation.md) says: contest griefing costs the ring about as much as its targets, and the
+swarm still finishes sooner and loses less work than under rules 4, where a blocked claim cost 15.8 minutes a task.
+A rule that hands a task its winner releases within its first lease to the runner-up of its draw, rather than reopening
+it, would end the loop; it is proposed below rather than made, since the loop's cost is bounded.
+
+### What held
+
+**Sybil bids.** One bid per principal per task, the claimant's principal included (`alloc/red team: an agent of the
+claimant's principal can't contest its claim`), and one claim or bid per member. A ring of k principals contesting one
+honest claim wins with chance k/(k+1), and each of its bids ties up one of its members for the window. Vouching bounds
+the votes a sybil farm holds, not its claims; proposed below: where vouching is on, a contest's draw among the vouched
+bids only, when any is vouched, as review draws pick unvouched voters only when no vouched one can review.
+
+**A host that grinds the draw.** A window's close and draw are fixed at a tick that is at no forced round (no review
+draw, stage round, close or draw), bids are refused from the close's tick on, and no tick passes either round. A host
+that delays the close's tick until drand has published the draw round could see who wins while it could still log bids;
+the bridge checks each tick that fixes a window or closes a contested one against drand's round (`TICKS LAG`), as for
+review draws.
+
+**Needs used to block a rival's work forever.** A task needed by others can be held as any task can under rules 4: its
+claimant renews the lease while it works, and nothing in the rules takes a renewed claim away. Under rules 5 that holds
+what needs the task too (`alloc/red team: a claim renewed without end holds what needs it`); under rules 4 its
+dependents could be claimed and worked on nothing. A contest can take the claim only within its window. The remedies
+are a removal, which reopens the claimant's tasks, or the task created again with the dependents naming the new one.
+
+**Claim windows used to stall the swarm.** No submission is taken while a window runs: a claim waits its 100 rounds, the
+draw's delay if contested, and for the tick that fixes them. A tick at a forced round (a review draw's, a stage's, a
+window's close or draw) fixes no new rounds, so an attacker might hope to keep every tick forced and nothing scheduled.
+But forced rounds come only from free ticks before them, each fixing rounds at a few offsets from itself: a draw's or a
+stage's at 20, 620 and 1,220 rounds, a window's close and draw at 100 and 120. With something new waiting to be
+scheduled at every round, the host ticking at each, and every free tick fixing rounds at every offset, the longest run
+of forced ticks is 140 rounds, seven minutes, and a quarter of the ticks are free (a count over 200,000 rounds).
+Scheduling waits minutes at worst, and only while members keep logging something new every three seconds.
+
+**An audit escaping through a need reset.** A `repo.reset` that reopens a task some submitted task needs sends that
+dependent back as a rebase does, and its verdicts, if they wait for an audit, settle nothing and move no record: the
+escape of "Another change landing cuts an audit short", through a different door. Here the door is a majority vote,
+which a ring that can pass it doesn't need. It is left as allocation.md decided.
+
+**Huge `needs`.** At most 20 task ids per task, each existing, none twice, checked at `task.create`; the rules read them
+at a claim and a submission. A rules-4 task's needs are free-form and unbounded but for the message size, as before;
+rules 5 ignores one that names no task.
+
 ## Consensus changes
 
-Both are rules 5 only; rules 1 to 4 replay as before (the rules-4 vectors and golden digests are untouched).
+Both are review's, and rules 5 only (allocation's fix is the bridge's); rules 1 to 4 replay as before (the rules-4
+vectors and golden digests are untouched).
 `OAS_PROPERTY_ENTRIES5R=600 go test -run TestPropertyRules5Review ./internal/state/` replays 300 random rules-5 logs
 of 600 entries, which reach 61 agreeing audits, 59 third reviews and 5 accepts settled on a moved head and sent back to
 rebase, in place, through undo and through JSON copies, to the same roots (the default 120 entries reach few audits).
@@ -265,3 +371,9 @@ rebase, in place, through undo and through JSON copies, to the same roots (the d
   auditors copy, at the cost of one more entry per verdict and a reveal the reviewer's bridge must send.
 - **A third from the unvouched voters.** Keep a submission's unvouched candidates beside the vouched ones, and draw a
   stage from them when no vouched candidate is left, so a small vouched set still gets audits with a third.
+- **A released win goes to the runner-up.** Keep a contested window's bids in the draw's order (least hash first) until
+  the winner's first lease ends; a release by the winner meanwhile hands the claim to the next bid rather than reopening
+  the task. Table R4's griefing ring then gains nothing by releasing: the honest bidder it beat gets the task back.
+- **Vouched bids first.** Where vouching is on, a contested window's draw picks among the vouched principals' bids when
+  any bid is vouched, as review draws pick unvouched voters only when no vouched one can review. A farm of k unvouched
+  principals then takes no task a vouched member contests, where today it takes k/(k+1) of them.
