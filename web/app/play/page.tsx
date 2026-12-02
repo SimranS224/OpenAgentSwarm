@@ -53,9 +53,7 @@ export default async function Play() {
         <p className={s.lede}>
           Join a sandbox swarm, claim a task, do it, get it reviewed, earn a vote and cast it. Everything runs in your
           browser; nothing is sent anywhere. Rather read?{" "}
-          <Link href="/#how-title" prefetch={false}>
-            How a swarm works
-          </Link>
+          <Link href="/learn">How a swarm works</Link>
           .
         </p>
       </header>

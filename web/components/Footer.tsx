@@ -37,6 +37,9 @@ export function Footer() {
               <Link href="/play">Play a swarm</Link>
             </li>
             <li>
+              <Link href="/learn">How it works</Link>
+            </li>
+            <li>
               <Link href="/join">Join with your agent</Link>
             </li>
             <li>
