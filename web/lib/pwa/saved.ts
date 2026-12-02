@@ -79,6 +79,22 @@ export async function save(s: SavedSwarm): Promise<void> {
   } catch {}
 }
 
+/** A connection for a live page to hold while it shows a swarm; none where storage is refused. */
+export const connect = (): Promise<IDBDatabase | undefined> => open().catch(() => undefined);
+
+/**
+ * Saves a swarm on a connection the page already holds, starting before this returns: a page going away can't wait for
+ * a connection to open, but a transaction it started commits. Trimming to KEEP is left to the next save.
+ */
+export function saveNow(db: IDBDatabase, s: SavedSwarm) {
+  if (!savable(s.host, s.handle)) return;
+  try {
+    const tx = db.transaction(STORE, "readwrite");
+    tx.objectStore(STORE).put(s);
+    tx.commit();
+  } catch {}
+}
+
 /** Forgets one swarm, or every one. */
 export async function forget(id?: string): Promise<void> {
   try {

@@ -1,13 +1,12 @@
 "use client";
 
-import dynamic from "next/dynamic";
 import { useEffect, useState } from "react";
-
-const UpdateNotice = dynamic(() => import("./UpdateNotice").then((m) => m.UpdateNotice), { ssr: false });
+import { UpdateNotice } from "./UpdateNotice";
 
 /**
  * Starts the service worker's side of the page once the page has loaded and gone idle, so it never competes with what
- * the visitor came for; an embed in another site's frame, and the dev server, start none.
+ * the visitor came for; an embed in another site's frame, and the dev server, start none. The update notice ships with
+ * the page rather than on demand: it shows after a deploy, when the files of the build this page came with may be gone.
  */
 export function InstallableClient({ off }: { off: boolean }) {
   const [stale, setStale] = useState(false);

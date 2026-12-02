@@ -62,6 +62,11 @@
   margin-top: 6px;
 }
 
+/* Held in place, unseen, until the page knows whether it's online. */
+.pending {
+  visibility: hidden;
+}
+
 .hint {
   color: var(--text-3);
   font-size: 14px;
@@ -204,7 +209,9 @@
 
 @media (min-width: 720px) {
   .numbers {
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: none;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
   }
 }
 
@@ -491,7 +498,8 @@
 }
 
 .forgetBtn {
-  padding: 0;
+  padding: 8px 2px;
+  margin: -8px 0;
   border: 0;
   background: none;
   font: inherit;
@@ -503,6 +511,10 @@
 
 .forgetBtn:hover {
   color: var(--amber-2);
+}
+
+.forgetBtn + .forgetBtn {
+  margin-left: 10px;
 }
 
 @media (max-width: 719px) {
@@ -517,4 +529,26 @@
   .asOf {
     justify-items: start;
   }
+}
+
+/* The moment the app's "Last watched" shortcut takes to find the swarm */
+
+.going {
+  display: grid;
+  gap: 10px;
+  padding: 96px 0;
+  text-align: center;
+  color: var(--text-2);
+}
+
+.going h1 {
+  font-size: clamp(22px, 3vw, 28px);
+  font-weight: 700;
+  color: var(--text);
+}
+
+.going a {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }

@@ -1,4 +1,6 @@
-.notice {
+/* The pill a page shows at the bottom of the screen: the offer to reload after a deploy, and that search needs the network. */
+
+.pill {
   position: fixed;
   z-index: 40;
   left: 50%;
@@ -18,6 +20,10 @@
   font-size: 14px;
   color: var(--text-2);
   animation: rise 0.35s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.text {
+  padding: 10px 16px;
 }
 
 .reload {
@@ -64,7 +70,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .notice {
+  .pill {
     animation: none;
   }
 }

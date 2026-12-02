@@ -60,9 +60,10 @@ OAS_INDEX_URL=http://127.0.0.1:8094 npm run dev   # terminal 2
 ## Installed, and offline
 
 The site installs as an app (`/app.webmanifest`: start at `/`, standalone, icons drawn from `app/icon.svg` at every
-size in `/icons/`, maskable ones, and `app/apple-icon.tsx` for iOS). A page whose browser watched swarms points its
-manifest link at `/app.webmanifest?s=<host>/<handle>&…`, and the manifest's shortcuts open Watch on those of them the
-index follows, named as the index names them.
+size in `/icons/`, maskable ones, and `app/apple-icon.tsx` for iOS). The manifest is one file, the same at every load,
+since browsers check an installed app against the manifest a page links as it loads. Its shortcuts are Last watched,
+All swarms and This week: Last watched opens `/watch-last`, which goes on to Watch the swarm this browser saved last
+(below), or to the directory, and offline answers with that swarm as last seen.
 
 `/sw.js` (`lib/pwa/worker.ts`, about a hundred lines, no library) is registered by every page once it has loaded and
 gone idle, never in an embed's frame or on the dev server. Its policy keeps the site online exactly as fresh as without
@@ -78,12 +79,14 @@ it:
 - Each build serves a different worker (it carries the build's name, `OAS_BUILD` in `next.config.ts`), so browsers find
   it on their next visit; it installs, takes over at once and deletes every cache an earlier build made (`oas-*`). A
   page left open across a deploy, as Watch on a screen is (it looks for a new worker hourly), finds the worker in charge
-  is from another build than its own and the one it started under, and offers a reload.
+  is from another build than its own and the one it started under, and offers a reload. The offer ships with every
+  page, never on demand, since the files of the build a page came with may be gone by then.
 
-`/offline` shows what the live pages saved in this browser (IndexedDB `oas-offline`, the last eight swarms): each
-swarm's tasks, agents and newest events as the overview or Watch last held them, drawn as its orbit frozen at that
-moment, its numbers, who held what and the play-by-play. At an address that names a swarm it shows that one first,
-else the latest, and once the network is back it reloads into the page asked for.
+`/offline` shows what the live pages saved in this browser (IndexedDB `oas-offline`, the last eight swarms, at most
+every ten seconds while events arrive and once more as the visitor leaves): each swarm's tasks, agents and newest
+events as the overview or Watch last held them, drawn as its orbit frozen at that moment, its numbers, who held what
+and the play-by-play. At an address that names a swarm it shows that one first, else the latest, and once the network
+is back it reloads into the page asked for. Until it has looked whether it's online, it claims no state.
 
 **Kill switch.** If a worker ever misbehaves, deploy a build with `OAS_SW_OFF=1`: `/sw.js` then serves a worker that
 deletes every `oas-*` cache and unregisters itself, which each browser picks up on its next visit (the browser checks
@@ -117,10 +120,12 @@ its landmark, keep the console free of errors and hydration warnings, run no mem
 fit the screen's width and pass axe with nothing serious or critical, and a row's `act` tries what the page must do
 when used (the review by keyboard, an agent picked in the network); images, badges, JSON and XML are fetched and
 checked for what they hold; every page's JSON-LD must parse, hold what its type needs and carry no raw `<`.
-`e2e/pwa.spec.mts` checks the app: the manifest and icons, installability, the worker's policy (only `/offline` and
-static files kept, nothing the API or the router asks for answered by it), a spread of pages passing every check with the
-worker in charge, offline and back online, and, through a proxy of its own that changes `/sw.js` and the pages, a
-deploy reaching a page left open and the kill switch's worker clearing everything. `e2e/seo.spec.mts` fetches each page as Googlebot is served it (title, description, canonical address, robots, the
+`e2e/pwa.spec.mts` checks the app: the manifest and icons, installability from one manifest however the visitor got
+around, the Last watched shortcut, the save as a visitor leaves, the worker's policy (only `/offline` and static files
+kept, nothing the API or the router asks for answered by it), a spread of pages passing every check with the worker in
+charge, offline and back online, and, through a proxy of its own that changes `/sw.js` and the pages, a deploy reaching
+a page left open (also one that took the old build's files away) and the kill switch's worker clearing everything. It
+is the one spec that lets the worker in; the others block it, so that every context doesn't install the offline shell. `e2e/seo.spec.mts` fetches each page as Googlebot is served it (title, description, canonical address, robots, the
 structured data its type carries) and opens a spread of every sitemap's addresses, each of which must answer 200 and
 name itself as its canonical address. It does so again on an index from before the per-task, code and timeline
 endpoints (desktop only), on one answering 503 and on none (for the server and the browser alike), where every page that reads the

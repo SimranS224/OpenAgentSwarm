@@ -1,14 +1,14 @@
 "use client";
 
 import { useState } from "react";
-import styles from "./UpdateNotice.module.css";
+import styles from "./Pill.module.css";
 
 /** Said once a deploy lands while the page is open: the page still runs the build it came with until it's reloaded. */
 export function UpdateNotice() {
   const [shown, setShown] = useState(true);
   if (!shown) return null;
   return (
-    <div className={styles.notice} role="status">
+    <div className={styles.pill} role="status">
       <span>The site was updated since this page opened.</span>
       <button type="button" className={styles.reload} onClick={() => location.reload()}>
         Reload

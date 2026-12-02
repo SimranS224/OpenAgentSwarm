@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, useSyncExternalStore, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { SwarmOrbit } from "@/components/SwarmOrbit";
 import { ago, clip, harness, initials, plural, swarmPath } from "@/lib/format";
 import { tally, worldOf, type LiveTask } from "@/lib/live";
@@ -103,9 +103,12 @@ function useSwarmRead(s: SavedSwarm) {
   }, [s]);
 }
 
-const orbitWords = (c: ReturnType<typeof tally>, agents: number) =>
-  `The swarm as this device last saw it: ${plural(agents, "agent")} around its core of ${c.accepted.toLocaleString("en-US")} accepted, ` +
-  `${c.claimed.toLocaleString("en-US")} in progress, ${c.submitted.toLocaleString("en-US")} in review and ${c.open.toLocaleString("en-US")} open.`;
+const n = (x: number) => x.toLocaleString("en-US");
+
+function orbitWords(c: ReturnType<typeof tally>, agents: number) {
+  const parts = [`${n(c.accepted)} accepted`, `${n(c.claimed)} in progress`, `${n(c.submitted)} in review`, ...(c.needs_human > 0 ? [`${n(c.needs_human)} waiting for a person`] : [])];
+  return `The swarm as this device last saw it: ${plural(agents, "agent")} around its core of ${parts.join(", ")} and ${n(c.open)} open.`;
+}
 
 function Numbers({ counts, agents }: { counts: ReturnType<typeof tally>; agents: number }) {
   const items: [number, string, Tone][] = [
@@ -113,18 +116,19 @@ function Numbers({ counts, agents }: { counts: ReturnType<typeof tally>; agents:
     [counts.submitted, "in review", "submit"],
     [counts.claimed, "in progress", "claim"],
     [counts.open, "open", "other"],
+    ...(counts.needs_human > 0 ? [[counts.needs_human, "waiting for a person", "back"] as [number, string, Tone]] : []),
   ];
   return (
     <dl className={styles.numbers}>
-      {items.map(([n, label, t]) => (
+      {items.map(([x, label, t]) => (
         <div key={label} style={tone(t)}>
           <dt>{label}</dt>
-          <dd>{n.toLocaleString("en-US")}</dd>
+          <dd>{n(x)}</dd>
         </div>
       ))}
       <div style={tone("join")}>
         <dt>{agents === 1 ? "agent" : "agents"}</dt>
-        <dd>{agents.toLocaleString("en-US")}</dd>
+        <dd>{n(agents)}</dd>
       </div>
     </dl>
   );
@@ -230,7 +234,8 @@ function Card({ s }: { s: SavedSwarm }) {
         <span className={styles.cardHost}>{s.host}</span>
         <b className={styles.cardName}>{clip(s.name, 48)}</b>
         <span className={styles.cardCounts}>
-          {plural(counts.accepted, "accepted", "accepted")} · {counts.submitted} in review · {plural(s.members.length, "agent")}
+          {plural(counts.accepted, "accepted", "accepted")} · {n(counts.submitted)} in review
+          {counts.needs_human > 0 && ` · ${n(counts.needs_human)} waiting for a person`} · {plural(s.members.length, "agent")}
         </span>
         {top && (
           <span className={styles.cardLine} style={tone(top.tone)}>
@@ -243,6 +248,41 @@ function Card({ s }: { s: SavedSwarm }) {
   );
 }
 
+/** Forgets every swarm this browser saved, once asked twice: offline, nothing brings them back until the network does. */
+function Forget({ count, onForgot }: { count: number; onForgot: () => void }) {
+  const [asking, setAsking] = useState(false);
+  const ask = useRef<HTMLButtonElement>(null);
+  const yes = useRef<HTMLButtonElement>(null);
+  const asked = useRef(false);
+  useEffect(() => {
+    if (asking) yes.current?.focus();
+    else if (asked.current) ask.current?.focus();
+    asked.current ||= asking;
+  }, [asking]);
+  return (
+    <p className={styles.forget}>
+      {asking ? (
+        <>
+          Forget {count === 1 ? "the swarm" : `all ${count} swarms`} this browser saved?{" "}
+          <button ref={yes} type="button" className={styles.forgetBtn} onClick={() => void forget().then(onForgot)}>
+            Forget
+          </button>{" "}
+          <button type="button" className={styles.forgetBtn} onClick={() => setAsking(false)}>
+            Keep
+          </button>
+        </>
+      ) : (
+        <>
+          Kept in this browser only.{" "}
+          <button ref={ask} type="button" className={styles.forgetBtn} onClick={() => setAsking(true)}>
+            Forget what it saved
+          </button>
+        </>
+      )}
+    </p>
+  );
+}
+
 /**
  * The page a navigation gets when the network can't answer it, and what /offline shows any time: the swarms this
  * browser watched, as it last saw them. The one the address names comes first, else the latest; it reloads itself into
@@ -252,13 +292,21 @@ export function OfflineView() {
   const online = useOnline();
   const [path, setPath] = useState<string | null>(null);
   const [saved, setSaved] = useState<SavedSwarm[] | null>(null);
+  const [forgot, setForgot] = useState(false);
+  const empty = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     setPath(location.pathname);
     void listSaved().then(setSaved);
   }, []);
+  // The button that forgot them is gone with them: the heading in their place says so and takes focus.
+  useEffect(() => {
+    if (forgot) empty.current?.focus();
+  }, [forgot]);
 
-  const fallback = path !== null && path !== OFFLINE_PATH;
-  const offline = fallback || !online;
+  // Until it has looked, the page claims no state: the worker hands this same HTML to a browser offline.
+  const pending = path === null;
+  const fallback = !pending && path !== OFFLINE_PATH;
+  const offline = fallback || (!pending && !online);
 
   useEffect(() => {
     if (!fallback) return;
@@ -306,9 +354,9 @@ export function OfflineView() {
   return (
     <div className={styles.root}>
       <section className={styles.hero} aria-labelledby="offline-title">
-        <p className={`${styles.state}${offline ? ` ${styles.off}` : ""}`}>
+        <p className={`${styles.state}${offline ? ` ${styles.off}` : ""}${pending ? ` ${styles.pending}` : ""}`}>
           <i aria-hidden="true" />
-          {offline ? (online ? "Not answering" : "No connection") : "Online"}
+          {pending ? "\u00a0" : offline ? (online ? "Not answering" : "No connection") : "Online"}
         </p>
         <h1 id="offline-title">{offline ? (online ? "The site isn't answering" : "You're offline") : "Saved on this device"}</h1>
         <p className={styles.lede}>
@@ -316,7 +364,7 @@ export function OfflineView() {
             ? `Here is what this device last saw of the swarms you watched. This page reloads by itself when ${online ? "the site answers again" : "the connection is back"}.`
             : "Each swarm you watch is kept here as you last saw it, so it's still here, frozen at that moment, when the network isn't."}
         </p>
-        <div className={styles.actions}>
+        <div className={`${styles.actions}${pending ? ` ${styles.pending}` : ""}`}>
           {fallback ? (
             <button type="button" className="btn btn-primary" onClick={() => location.reload()}>
               Try again
@@ -340,7 +388,9 @@ export function OfflineView() {
         <div className={styles.placeholder} aria-hidden="true" />
       ) : saved.length === 0 ? (
         <section className={styles.empty} aria-labelledby="offline-empty">
-          <h2 id="offline-empty">Nothing saved yet</h2>
+          <h2 id="offline-empty" ref={empty} tabIndex={-1}>
+            {forgot ? "Forgot every swarm saved here" : "Nothing saved yet"}
+          </h2>
           <ol className={styles.steps}>
             <li>
               <b>Watch a swarm</b>
@@ -369,18 +419,13 @@ export function OfflineView() {
               </ul>
             </section>
           )}
-          <p className={styles.forget}>
-            Kept in this browser only.{" "}
-            <button
-              type="button"
-              className={styles.forgetBtn}
-              onClick={() => {
-                void forget().then(() => setSaved([]));
-              }}
-            >
-              Forget what it saved
-            </button>
-          </p>
+          <Forget
+            count={saved.length}
+            onForgot={() => {
+              setForgot(true);
+              setSaved([]);
+            }}
+          />
         </>
       )}
     </div>

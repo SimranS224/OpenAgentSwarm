@@ -1,18 +1,16 @@
 /**
  * The page's side of the service worker, loaded once the page is idle. It registers /sw.js, asks how often a page left
  * open should look for a new one, tells the page when the worker in charge is from a build that is neither the page's
- * nor the one it started under (a deploy happened while it was open), and points the manifest's shortcuts at the
- * swarms this browser watched. With the kill switch on, it removes the worker and its caches instead.
+ * nor the one it started under (a deploy happened while it was open). With the kill switch on, it removes the worker
+ * and its caches instead.
  */
 
 import { CACHE_PREFIX } from "./names";
-import { listSaved } from "./saved";
 
 /** A page left open, as Watch on a screen is, looks for a newer build this often. */
 const CHECK_MS = 60 * 60_000;
 /** A page brought back to after this long looks at once. */
 const STALE_MS = 30 * 60_000;
-const SHORTCUTS = 3;
 
 /** This page's build, as next.config.ts names it. */
 const BUILD = process.env.OAS_BUILD ?? "dev";
@@ -55,7 +53,6 @@ export function start({ off, onStale }: { off: boolean; onStale: () => void }): 
     (r) => (reg = r),
     () => {},
   );
-  void shortcuts();
 
   return () => {
     sw.removeEventListener("message", onMessage);
@@ -64,16 +61,4 @@ export function start({ off, onStale }: { off: boolean; onStale: () => void }): 
     document.removeEventListener("visibilitychange", onVisible);
     window.clearInterval(timer);
   };
-}
-
-/** Points the page's manifest at one whose shortcuts open Watch on the swarms this browser watched most recently. */
-async function shortcuts() {
-  const link = document.querySelector<HTMLLinkElement>('link[rel="manifest"]');
-  if (!link) return;
-  const saved = (await listSaved()).slice(0, SHORTCUTS);
-  if (!saved.length) return;
-  const q = new URLSearchParams();
-  for (const s of saved) q.append("s", `${s.host}/${s.handle}`);
-  const href = `/app.webmanifest?${q}`;
-  if (link.getAttribute("href") !== href) link.setAttribute("href", href);
 }

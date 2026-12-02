@@ -17,6 +17,9 @@ import { PAGES, SWARMS, visits } from "./pages.mts";
 // The site's lib is CommonJS to Node, whose named exports an ES module can't import.
 const { killSource } = createRequire(import.meta.url)("../lib/pwa/worker.ts") as typeof import("../lib/pwa/worker.ts");
 
+// Every other spec blocks the worker, so that each of their contexts doesn't install it and its offline shell.
+test.use({ serviceWorkers: "allow" });
+
 const big = SWARMS.find((s) => s.handle === "big")!;
 const newborn = SWARMS.find((s) => s.handle === "newborn")!;
 const enc = encodeURIComponent;
@@ -34,21 +37,22 @@ const cached = (page: Page) =>
     return out;
   });
 
-/** The swarms this browser saved for the offline page, by handle. */
+/** The swarms this browser saved for the offline page, by handle. It never creates the database, which would leave the
+ * page's own first open without the upgrade that makes its store. */
 const saved = (page: Page) =>
-  page.evaluate(
-    () =>
-      new Promise<string[]>((resolve) => {
-        const req = indexedDB.open("oas-offline");
-        req.onerror = () => resolve([]);
-        req.onsuccess = () => {
-          const db = req.result;
-          if (!db.objectStoreNames.contains("swarms")) return resolve([]);
-          const all = db.transaction("swarms").objectStore("swarms").getAll();
-          all.onsuccess = () => resolve((all.result as { handle: string }[]).map((s) => s.handle));
-        };
-      }),
-  );
+  page.evaluate(async () => {
+    if (!(await indexedDB.databases()).some((d) => d.name === "oas-offline")) return [];
+    return new Promise<string[]>((resolve) => {
+      const req = indexedDB.open("oas-offline");
+      req.onerror = () => resolve([]);
+      req.onsuccess = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains("swarms")) return (db.close(), resolve([]));
+        const all = db.transaction("swarms").objectStore("swarms").getAll();
+        all.onsuccess = () => (db.close(), resolve((all.result as { handle: string }[]).map((s) => s.handle)));
+      };
+    });
+  });
 
 const update = (page: Page) => page.evaluate(() => navigator.serviceWorker.getRegistration().then((r) => r?.update()));
 
@@ -57,9 +61,11 @@ const update = (page: Page) => page.evaluate(() => navigator.serviceWorker.getRe
  * a new deploy as a browser meets it, since nothing on the way to a worker's script can be intercepted otherwise.
  */
 async function deployable(target: string) {
-  const rules: { sw?: (body: string) => string; html?: (body: string) => string } = {};
+  const rules: { sw?: (body: string) => string; html?: (body: string) => string; gone?: boolean } = {};
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? "/", target);
+    // The files of the build a page came with, gone, as a host no longer serves an old deployment's.
+    if (rules.gone && url.pathname.startsWith("/_next/static/")) return void res.writeHead(404).end();
     // Whole bodies, so they can be rewritten, and never a 304 for what a deploy changed.
     const headers = { ...req.headers };
     for (const h of ["accept-encoding", "if-none-match", "if-modified-since"]) delete headers[h];
@@ -94,20 +100,20 @@ async function deployable(target: string) {
 test.describe("the site as an app", () => {
   test.beforeEach(({}, info) => test.skip(info.project.name !== "desktop" && !info.title.includes("offline"), "the worker is the same at every size"));
 
-  test("the worker is served fresh, and the manifest names the app, its icons and Watch on the swarms watched", async ({ request }) => {
+  test("the worker is served fresh, and the manifest names the app, its icons and its shortcuts", async ({ request }) => {
     const sw = await request.get("/sw.js");
     expect(sw.status()).toBe(200);
     expect(sw.headers()["content-type"]).toMatch(/^text\/javascript/);
     expect(sw.headers()["cache-control"]).toBe("no-cache");
     expect(await sw.text()).toMatch(/^\/\/ OpenAgentSwarms service worker, build \w+\./);
 
-    const res = await request.get(`/app.webmanifest?s=${enc(`${HOST}/newborn`)}&s=${enc(`${HOST}/locked`)}&s=${enc(`${HOST}/__proto__`)}&s=${enc("<script>/x")}`);
+    const res = await request.get("/app.webmanifest");
     expect(res.headers()["content-type"]).toMatch(/^application\/manifest\+json/);
     const text = await res.text();
-    expect(text, "nothing the address says comes back").not.toMatch(/<script>|__proto__|locked/);
+    expect(await (await request.get(`/app.webmanifest?s=${enc("<script>/x")}`)).text(), "the same for every address").toBe(text);
     const m = JSON.parse(text);
     expect(m).toMatchObject({ id: "/", start_url: "/", scope: "/", display: "standalone", theme_color: "#07090c" });
-    expect(m.shortcuts.map((s: { url: string }) => s.url), "a followed swarm watched, then the directory").toEqual([`${newborn.base}/watch`, "/swarms"]);
+    expect(m.shortcuts.map((s: { url: string }) => s.url), "the swarm watched last, then the directory and the week").toEqual(["/watch-last", "/swarms", "/this-week"]);
     for (const [size, purpose] of [[192, "any"], [512, "any"], [192, "maskable"], [512, "maskable"]] as const) {
       const icon = m.icons.find((i: { sizes: string; purpose: string }) => i.sizes === `${size}x${size}` && i.purpose === purpose);
       expect(icon, `a ${purpose} icon ${size} wide`).toBeTruthy();
@@ -116,17 +122,47 @@ test.describe("the site as an app", () => {
     }
   });
 
-  test("the browser finds it installable, and a page points its manifest at the swarms this browser watched", async ({ page, context }) => {
+  test("the browser finds it installable, from one manifest however the visitor got around", async ({ page, context }) => {
     await page.goto(newborn.base);
     await controlled(page);
-    await expect.poll(() => saved(page)).toEqual(["newborn"]);
-    await page.goto("/");
-    await expect(page.locator('link[rel="manifest"]')).toHaveAttribute("href", `/app.webmanifest?s=${enc(`${HOST}/newborn`)}`);
     const cdp = await context.newCDPSession(page);
+    const manifestUrl = async () => {
+      const { errors, url } = await cdp.send("Page.getAppManifest");
+      expect(errors).toEqual([]);
+      return new URL(url).pathname + new URL(url).search;
+    };
     expect((await cdp.send("Page.getInstallabilityErrors")).installabilityErrors).toEqual([]);
-    const { errors, url } = await cdp.send("Page.getAppManifest");
-    expect(errors).toEqual([]);
-    expect(url).toContain("/app.webmanifest?s=");
+    expect(await manifestUrl()).toBe("/app.webmanifest");
+    await page.getByRole("link", { name: "OpenAgentSwarms home" }).click();
+    await expect(page).toHaveURL(/\/$/);
+    await expect(page.locator('link[rel="manifest"]'), "after a move the router made").toHaveAttribute("href", "/app.webmanifest");
+    expect(await manifestUrl()).toBe("/app.webmanifest");
+  });
+
+  test("the app's first shortcut opens Watch on the swarm this browser watched last, and offline shows it as last seen", async ({ page, context }) => {
+    await page.goto(big.base);
+    await expect.poll(() => saved(page), { timeout: 15_000 }).toEqual(["big"]);
+    await page.goto(newborn.base);
+    await controlled(page);
+    await expect.poll(async () => (await saved(page)).sort(), { timeout: 15_000 }).toEqual(["big", "newborn"]);
+    await page.goto("/watch-last");
+    await expect(page).toHaveURL(new RegExp(`${newborn.base}/watch$`));
+    await page.goBack();
+    await expect(page, "the shortcut's page leaves no step in the history").toHaveURL(new RegExp(`${newborn.base}$`));
+
+    await context.setOffline(true);
+    await page.goto("/watch-last");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("You're offline");
+    await expect(page.getByRole("heading", { level: 2, name: /^newborn/ })).toBeVisible();
+  });
+
+  test("a swarm watched for a moment is saved as the visitor leaves", async ({ page }) => {
+    await page.goto(newborn.base);
+    // The page holds its store open from the start; it leaves well before its first save.
+    await expect.poll(() => page.evaluate(async () => (await indexedDB.databases()).some((d) => d.name === "oas-offline"))).toBe(true);
+    await page.waitForTimeout(200);
+    await page.goto("/swarms");
+    await expect.poll(() => saved(page)).toEqual(["newborn"]);
   });
 
   test("online, pages, the API and the router's requests come from the network, and only static files are kept", async ({ page }) => {
@@ -169,6 +205,14 @@ test.describe("the site as an app", () => {
     expect(await overflow(page), "nothing reaches past the right edge").toEqual([]);
     expect(await violations(page, "offline"), "no serious or critical accessibility violations").toEqual([]);
 
+    // Search fetches nothing offline, even on its way to a click, and says why it doesn't open.
+    const search = page.getByRole("button", { name: /^Search swarms/ });
+    await search.hover();
+    await search.focus();
+    await search.click();
+    await expect(page.getByRole("status").filter({ hasText: "Search needs a connection to the site." })).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+
     // A link the router follows fails to reach the network, so the router loads the page in full: the offline page again.
     await page.getByRole("link", { name: "OpenAgentSwarms home" }).click();
     await expect(page).toHaveURL(/\/$/);
@@ -198,12 +242,33 @@ test.describe("the site as an app", () => {
       await update(page);
       const notice = page.getByRole("status").filter({ hasText: "The site was updated since this page opened." });
       await expect(notice).toBeVisible();
-      await expect.poll(async () => Object.keys(await cached(page)).sort()).toEqual(["oas-shell-e2e-next", "oas-static-e2e-next"]);
+      await expect.poll(async () => Object.keys(await cached(page)).filter((n) => !n.endsWith("-e2e-next")), "no earlier build's caches").toEqual([]);
+      expect(Object.keys(await cached(page)), "the new build's offline shell").toContain("oas-shell-e2e-next");
 
       await notice.getByRole("button", { name: "Reload" }).click();
       await expect(page.locator('meta[name="e2e-deploy"]'), "the reloaded page is the new deploy's").toHaveCount(1);
       await page.waitForTimeout(1500);
       await expect(notice, "and offers nothing more").toHaveCount(0);
+    } finally {
+      await site.close();
+    }
+  });
+
+  test("after a deploy that took the old files away, a page left open stays up and offers the reload", async ({ page, baseURL }) => {
+    const site = await deployable(baseURL!);
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    try {
+      await page.goto(`${site.origin}${big.base}/watch`);
+      await controlled(page);
+      await page.waitForTimeout(500);
+      site.rules.sw = (b) => b.replace(/const BUILD = "[^"]+";/, 'const BUILD = "e2e-next";');
+      site.rules.gone = true;
+      await update(page);
+      await expect(page.getByRole("status").filter({ hasText: "The site was updated since this page opened." })).toBeVisible();
+      await page.waitForTimeout(1500);
+      await expect(page.getByText("This page couldn't load")).toHaveCount(0);
+      expect(errors, "nothing the page needs had to be fetched").toEqual([]);
     } finally {
       await site.close();
     }
