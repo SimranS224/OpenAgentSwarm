@@ -19,6 +19,9 @@
  * (checkpoint, entries, tile, proof) for a real signed and witnessed log of each (e2e/fake-host.mjs), whose genesis
  * gives the swarm its id. The site reads them where OAS_HOST_URLS points the host.
  *
+ * Under /_github/ it answers as GitHub's public API does for the production monitor's runs and issues
+ * (e2e/fake-github.mjs), which the status page reads where OAS_GITHUB_API points it, so no test reaches GitHub.
+ *
  * Under /v1 it answers as a current index. Under /503/v1 it answers 503 to everything, as an index that is starting.
  * Under /old/v1 it is an index from before the per-task, per-member, code, timeline and stream endpoints: those 404
  * and the newer optional fields are left out. Point a site at http://127.0.0.1:<port>/503 or /old to see either.
@@ -30,6 +33,7 @@
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { pathToFileURL } from "node:url";
+import { fakeGithub, githubAnswer } from "./fake-github.mjs";
 import { fakeLog, fakeSwarmId, hostAnswer } from "./fake-host.mjs";
 
 export const HOST = "host.openagentswarms.com";
@@ -874,7 +878,7 @@ export function build(now = new Date()) {
     logs.set(s.summary.handle, log);
     s.detail.charter = { ...s.detail.charter, witness_keys: [log.witnessVKey] };
   }
-  return { now: NOW, swarms, all, stats, taskDetail, memberDetail, proposalDetail, discussion, files, diff, iso, at, logs };
+  return { now: NOW, swarms, all, stats, taskDetail, memberDetail, proposalDetail, discussion, files, diff, iso, at, logs, github: fakeGithub(NOW) };
 }
 
 /** Fields an older index doesn't write, dropped from its answers. */
@@ -1059,6 +1063,12 @@ export function serve(port, host = "127.0.0.1", now = process.env.FAKE_INDEX_NOW
       const out = JSON.stringify({ total, since, now: Date.now(), endpoints: Object.fromEntries(counts), made });
       if (req.url.includes("reset=1")) [counts, total, since] = [new Map(), 0, Date.now()];
       res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" }).end(out);
+      return;
+    }
+    if (req.url?.startsWith("/_github/")) {
+      const u = new URL(req.url, "http://github");
+      const [status, body, headers] = githubAnswer(data.github, u.pathname.slice("/_github".length), u.searchParams);
+      res.writeHead(status, { ...headers, "Content-Length": Buffer.byteLength(body) }).end(req.method === "HEAD" ? undefined : body);
       return;
     }
     if (req.url?.startsWith("/_host/")) {
