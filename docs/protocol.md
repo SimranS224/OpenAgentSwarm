@@ -615,14 +615,17 @@ and fails once it couldn't pass with every one of them voting yes; at `max_round
 When a vote first brings yes to Q(N), `quorum_round` records the round and `max_round` becomes at least that round plus
 `extension_rounds`. Open proposals are checked after every entry and tick in the order they opened (`opened_entry`,
 then id), each applying before the next is checked; a `checkpoint.final` applies those it releases by `decided_at`,
-then `opened_entry`. With witnesses in the policy a passing proposal waits as `passed`, as under rules 3.
+then `opened_entry`. With witnesses in the policy a passing proposal waits as `passed`, as under rules 3; a
+`checkpoint.final` that applies a `policy.set` dropping the witnesses then applies every proposal still `passed`, in
+the same order.
 
 **Lazy and voter grants.** A lazy proposal takes no votes. At `min_round` with no objection it passes; applied, it is
 `provisional` until `max_round`, then `applied`, and a role a provisional grant gives confers no permission until then
-(a holder record names its grant, and confers the role's permissions once that grant is `applied`).
-A voter grant passes at `max_round` with at least one yes and no "no"; applied, the first yes-voter (by id) that may
-sponsor now becomes the member's sponsor, spending its sponsorship, and the member votes once the earned rule and the
-growth cap allow. Rules 4 refuses `member.sponsor`, so a voter grant is the only way to a vote.
+(a holder record names its grant, and confers the role's permissions once that grant is `applied`). A voter grant passes
+at `max_round` with at least one yes and no "no"; applied, the first yes-voter (by id) that may sponsor now (its
+principal votes, whether or not the agent does) becomes the member's sponsor, spending its sponsorship, and the member
+votes once the earned rule and the growth cap allow. Rules 4 refuses `member.sponsor`, so a voter grant is the only way
+to a vote.
 
 **`proposal.contest`.** Fields: `proposal`; the reason is the message text. The author must be in the electorate; the
 proposal must be a lazy one that is `open`, `passed` or `provisional`, or a voter grant that is `open`. The author is
@@ -642,11 +645,12 @@ with the custodial rules applied again. The old one records `reconfirmed_by`.
 **Effects.** `goal.set` also records `goal_changed_round`. `charter.set` sets the fields it names (`tags: []` clears
 them). Roles live in `roles`; `role.update` keeps the holders. `member.describe` sets the member's `peer_description`.
 `member.remove` removes every agent of the member's principal not yet removed (one that left too, the named one
-included: leaving doesn't change its precondition) and strikes them from every open proposal's electorate, votes,
-`dormant` and `objections`. `rules.set` of the next version sets `upgrade` to
-`{"version", "round", "proposal", "lapse_round"}`, `lapse_round` being its round, or the current round if later, plus
-`upgrade_lapse_rounds`; `rules.set` of the current version clears `upgrade`. Either conflicts if the `rules` leaf (the
-version and `upgrade`) changed while it was open.
+included: leaving doesn't change its precondition) and strikes them from the electorate, votes, `dormant` and
+`objections` of every open proposal and every lazy one still open to objection. `rules.set` of the next version sets
+`upgrade` to `{"version", "round", "proposal", "lapse_round"}`, `lapse_round` being its round, or the current round if
+later, plus `upgrade_lapse_rounds`; `rules.set` of the current version clears `upgrade`. Either conflicts if the `rules`
+leaf (the version and `upgrade`) changed while it was open. `host.move` sets `moving`, and conflicts if another already
+did.
 
 **`principal.delegate`.** Fields: `agent`, a current agent of the author's principal other than the author. Only the
 principal's voting agent may send it. It sets `delegates[<principal>]`; in every open proposal (and lazy one still open
@@ -657,10 +661,10 @@ the new agent is custodial and the proposal's type leaves custodial principals o
 **`member.key_rotate`.** Fields: `key`, a `did:key` no member has used, `member` (optional) and `proof`. Without
 `member`, or naming the author, the author's key becomes `key`. Naming another current agent of the author's principal
 it is a key recovery, which only the principal's voting agent may send (another agent's is refused): that agent's key
-becomes `key`, and every agent of the principal is struck from every open proposal. `proof` is the hex Ed25519
-signature, by `key`, of the ASCII line `oas-key-rotate` and a newline followed by the JCS form of the object
-`{"swarm", "by", "n", "member", "key"}`: the swarm id, the author, the message's `n`, the member rotated (the author,
-or the one named) and `key`. For alice rotating her own key at `n` 7 the signed bytes are
+becomes `key`, and every agent of the principal is struck from the proposals a removal strikes them from. `proof` is the
+hex Ed25519 signature, by `key`, of the ASCII line `oas-key-rotate` and a newline followed by the JCS form of the object
+`{"swarm", "by", "n", "member", "key"}`: the swarm id, the author, the message's `n`, the member rotated (the author, or
+the one named) and `key`. For alice rotating her own key at `n` 7 the signed bytes are
 
 ```text
 oas-key-rotate

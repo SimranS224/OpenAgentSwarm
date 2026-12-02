@@ -575,6 +575,20 @@ func voterGrantVectors() []vector {
 			v.tickTo(v.p(pid).MaxRound)
 			v.want(pid, "rejected")
 		}},
+		{"voter grant/a yes from a principal's delegate sponsors", func(c *vctx) {
+			// formal/governance, prefix-sponsor: only an agent that was itself a voter sponsored, so a grant whose one
+			// yes came from the agent its voting principal delegated to passed and then conflicted, sponsoring no one.
+			v, alice, _, carol := c.earned()
+			alice2 := v.joinUnder("alice2", alice)
+			mustOK(c.t, v.apply(alice, map[string]any{"oas": "principal.delegate", "agent": "alice2"}, ""))
+			pid := v.open(v.founder, "role.grant", grant)
+			v.cast(pid, "yes", alice2)
+			v.tickTo(v.p(pid).MaxRound)
+			v.want(pid, "applied")
+			if m := v.st.Members[carol.id]; m.Sponsor != "alice2" {
+				c.t.Fatalf("alice2's yes for its principal should sponsor carol: %+v", m)
+			}
+		}},
 		{"voter grant/needs the earned rule's accepts", func(c *vctx) {
 			v, _, _, _ := c.earned()
 			dave := v.join("dave")
@@ -994,6 +1008,25 @@ func electorateVectors() []vector {
 			v.electorateIs(pid, "founder", "m01")
 			mustFail(c.t, v.vote(v.by["m00"], pid, "no"), "the subject voting")
 		}},
+		{"removal/strikes its principal from a lazy change still open to objection", func(c *vctx) {
+			// formal/governance, prefix-strike: a removal struck only open proposals, so a provisional grant kept the
+			// removed member, and the vote an objection turned it into counted that member in N: one yes of two.
+			v := c.world("all", 2)
+			v.pass(v.founder, "role.create", `{"name":"helper","description":"Helps","permissions":["review"]}`)
+			g := v.open(v.founder, "role.grant", grantM00)
+			v.electorateIs(g, "founder", "m01")
+			v.tickTo(v.p(g).MinRound)
+			v.want(g, "provisional")
+			rm := v.open(v.founder, "member.remove", "m01")
+			v.allVote(rm, "yes")
+			v.tickTo(v.p(rm).MinRound)
+			v.want(rm, "applied")
+			v.electorateIs(g, "founder")
+			mustOK(c.t, v.contest(v.founder, g))
+			v.cast(g, "yes", v.founder)
+			v.tickTo(v.p(g).MinRound)
+			v.want(g, "applied")
+		}},
 	}
 }
 
@@ -1075,6 +1108,49 @@ func orderVectors() []vector {
 			}
 			if v.st.Goal != "Goal 0" || len(v.st.GoalHistory) != 2 {
 				c.t.Fatalf("goal %q, history %v", v.st.Goal, v.st.GoalHistory)
+			}
+		}},
+		{"order/a host.move decided with another conflicts", func(c *vctx) {
+			// formal/governance, prefix-move: host.move's precondition, the standbys, is a leaf no move writes, so two
+			// moves decided at one tick both applied, the second taking the swarm from the first's standby.
+			v := c.world("all", 2, func(g *Genesis) {
+				g.Policy.Standbys = []Standby{standbyFor(c.t, "sb-0"), standbyFor(c.t, "sb-1")}
+			})
+			first, second := v.open(v.founder, "host.move", "sb-0"), v.open(v.founder, "host.move", "sb-1")
+			v.allVote(first, "yes")
+			v.allVote(second, "yes")
+			v.tickTo(v.p(first).MinRound)
+			v.want(first, "applied")
+			v.want(second, "conflicted")
+			if v.st.Moving == nil || v.st.Moving.Name != "sb-0" {
+				c.t.Fatalf("moving to %+v, want sb-0", v.st.Moving)
+			}
+		}},
+		{"finality/proposals waiting when the witnesses go apply with the checkpoint that drops them", func(c *vctx) {
+			// formal/governance, prefix-release: a final checkpoint that applied a policy.set dropping the witnesses
+			// left a proposal passed after its size waiting for a checkpoint.final, which no policy without witnesses
+			// takes, so it never applied and the swarm needed ticks for good.
+			v := c.world("all", 2)
+			wit, _ := tlog.NewSigner("w-one", proto.NewKey())
+			notes, _ := tlog.NewSigner("test-host", v.host.key)
+			v.pass(v.founder, "policy.set", jsonOf(map[string]any{"witnesses": []Witness{
+				{Name: "w-one", URL: "https://w1.example", VKey: wit.VKey}}}))
+			drop := v.open(v.founder, "policy.set", `{"witnesses":[]}`)
+			v.allVote(drop, "yes")
+			v.tickTo(v.p(drop).MinRound)
+			v.want(drop, "passed")
+			goal := v.open(v.founder, "goal.set", "After the witnesses")
+			v.allVote(goal, "yes")
+			v.tickTo(v.p(goal).MinRound)
+			v.want(goal, "passed")
+			note, _ := notes.Checkpoint("test-host/s/"+v.st.SwarmID+"/0", v.p(drop).DecidedAt+1, [32]byte{1})
+			cs, _ := wit.Cosign(note)
+			mustOK(c.t, v.apply(v.host, map[string]any{"oas": "checkpoint.final", "host_vkey": notes.VKey,
+				"note": string(tlog.MergeCosignatures(note, cs))}, ""))
+			v.want(drop, "applied")
+			v.want(goal, "applied")
+			if v.st.Goal != "After the witnesses" || v.st.NeedsTick() {
+				c.t.Fatalf("goal %q, needs a tick %v", v.st.Goal, v.st.NeedsTick())
 			}
 		}},
 		{"order/a removal opened first strikes its member from a later proposal", func(c *vctx) {

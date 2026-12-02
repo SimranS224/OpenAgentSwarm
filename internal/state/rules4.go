@@ -1344,6 +1344,11 @@ func (s *State) applyProposal4(p *Proposal) {
 			conflict = "the policy no longer names " + p.Value
 			break
 		}
+		if s.Moving != nil {
+			// No move writes its precondition, the standbys: another move decided with it applied first.
+			conflict = "the swarm is already moving to " + s.Moving.Name
+			break
+		}
 		moving := *sb
 		s.Moving = &moving
 	case "rules.set":
@@ -1411,11 +1416,11 @@ func (s *State) ban(principal string) {
 	s.strike(gone)
 }
 
-// strike takes agents out of every open proposal: its electorate, votes, dormant list and objections, so its N goes
-// down by them.
+// strike takes agents out of every open proposal, and every lazy one still open to objection, whose electorate is the
+// vote's an objection turns it into: its electorate, votes, dormant list and objections, so its N goes down by them.
 func (s *State) strike(agents []string) {
 	for _, p := range s.Proposals { // each proposal's change depends only on itself
-		if p.Status != "open" {
+		if p.Status != "open" && !p.objectable() {
 			continue
 		}
 		hit := false
@@ -1554,8 +1559,7 @@ func (s *State) delegate(mem *Member, act proto.Action) (string, error) {
 func (s *State) seat(principal, agent string) {
 	custodial := s.Members[agent].Custodial
 	for _, p := range s.Proposals { // each proposal's change depends only on itself
-		lazyOpen := p.Rule == ruleLazy && (p.Status == "passed" || p.Status == "provisional")
-		if p.Rule == "" || (p.Status != "open" && !lazyOpen) {
+		if p.Rule == "" || (p.Status != "open" && !p.objectable()) {
 			continue
 		}
 		for i, e := range p.Electorate {
@@ -1769,6 +1773,12 @@ func (s *State) TallyHiddenUntil(p *Proposal) uint64 {
 // TakesVotes says whether a proposal takes votes now: it is open, and not a lazy one, which takes objections
 // (proposal.contest) until someone objects.
 func (p *Proposal) TakesVotes() bool { return p.Status == "open" && p.Rule != ruleLazy }
+
+// objectable says whether a proposal is a lazy one past open that still takes an objection: passed, waiting for
+// finality, or provisional.
+func (p *Proposal) objectable() bool {
+	return p.Rule == ruleLazy && (p.Status == "passed" || p.Status == "provisional")
+}
 
 // NeedsTick reports whether something in the state waits on the clock: a claimed task's lease, a submission's review
 // draw, a proposal open or applied provisionally, or a scheduled rules upgrade. A host ticks such a swarm even when no entry arrives, or a

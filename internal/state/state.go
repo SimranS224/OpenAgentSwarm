@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/url"
 	"regexp"
 	"slices"
@@ -1966,10 +1967,12 @@ func (s *State) CanSponsor(by, member string) error {
 }
 
 // sponsorable says why by may not sponsor member now, as member.sponsor does under rules 3 and a passed voter grant
-// under rules 4, or nil if it may.
+// under rules 4, or nil if it may. Under rules 4 votes belong to principals, so the agent a voting principal votes
+// through sponsors with its yes whether or not it is a voter itself.
 func (s *State) sponsorable(by, member string) error {
 	mem := s.Members[by]
-	if mem == nil || !s.IsVoter(by) {
+	if mem == nil || !(s.IsVoter(by) ||
+		(s.RulesIn() >= 4 && !mem.Left && !mem.Removed && s.principalVotes(mem.Principal))) {
 		return errors.New("only voters sponsor")
 	}
 	t := s.Members[member]
@@ -2384,9 +2387,26 @@ func (s *State) final(index int64, id string, meta proto.Meta, act proto.Action)
 	}
 	s.FinalSize, s.FinalRoot = cp.Size, base64.StdEncoding.EncodeToString(cp.Root[:])
 	s.HostN, s.HostLast = meta.N, id
+	for _, p := range s.released(s.FinalSize) {
+		s.applyProposal(p)
+	}
+	if s.RulesIn() >= 4 && !s.awaitsFinality() {
+		// This checkpoint applied a policy.set that drops the witnesses, so no checkpoint.final follows it: the
+		// proposals passed after its size apply now, in the same order.
+		for _, p := range s.released(math.MaxInt64) {
+			s.applyProposal(p)
+		}
+	}
+	s.settleVoters(index)
+	s.activate()
+	return nil
+}
+
+// released lists the passed proposals decided before entry size, in the order a final checkpoint applies them.
+func (s *State) released(size int64) []*Proposal {
 	var ready []*Proposal
 	for _, p := range s.Proposals {
-		if p.Status == "passed" && p.DecidedAt < s.FinalSize {
+		if p.Status == "passed" && p.DecidedAt < size {
 			ready = append(ready, p)
 		}
 	}
@@ -2399,12 +2419,7 @@ func (s *State) final(index int64, id string, meta proto.Meta, act proto.Action)
 		}
 		return ready[i].ID < ready[j].ID
 	})
-	for _, p := range ready {
-		s.applyProposal(p)
-	}
-	s.settleVoters(index)
-	s.activate()
-	return nil
+	return ready
 }
 
 func (s *State) applyProposal(p *Proposal) {

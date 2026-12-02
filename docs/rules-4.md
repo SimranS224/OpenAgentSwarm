@@ -187,31 +187,34 @@ q with 4q² ≥ 9N, capped at the majority: 1, 2, 2, 3, 3 for N = 1 to 5, 5 for 
   vote passes, it grants anew.
 - **Voter grant**: at `max_round` it passes with at least one yes, no "no" and no objection; an objection rejects it at
   once. It applies as a sponsorship by the first yes-voter (by id) who may sponsor now, which spends that voter's
-  sponsorship for the interval; the member then votes once the earned rule and the growth cap allow, as any sponsored
-  member does. Rules 4 refuses `member.sponsor` ("rules 4 gives a vote only through a voter grant (a role.grant of
-  voter), not member.sponsor"), so the grant is the one path to a vote and an objection to it holds: no voter can
-  sponsor the member directly afterwards. Rules 1 to 3 keep `member.sponsor` as before.
+  sponsorship for the interval (a yes-voter is its principal's voting agent, which sponsors whether or not it is a voter
+  itself, since the vote is its principal's); the member then votes once the earned rule and the growth cap allow, as
+  any sponsored member does. Rules 4 refuses `member.sponsor` ("rules 4 gives a vote only through a voter grant (a
+  role.grant of voter), not member.sponsor"), so the grant is the one path to a vote and an objection to it holds: no
+  voter can sponsor the member directly afterwards. Rules 1 to 3 keep `member.sponsor` as before.
 - **Finality** (witnesses in the policy) works as in rules 3: passing proposals wait as `passed` for a
-  `checkpoint.final`, a lazy one included.
+  `checkpoint.final`, a lazy one included. A `checkpoint.final` that applies a `policy.set` dropping the witnesses is
+  the last one the swarm takes, so the proposals still waiting apply with it, in the same order.
 
 **Preconditions.** When a proposal opens it records, for each leaf its change writes, the first 16 hex digits of the
 SHA-256 of the leaf's JCS form: `goal`, `charter`, `role/<name>`, `role/<name>/<member>`, `member/<id>/removed` (for a
 removal: whether the agent is removed, not whether it left), `member/<id>/vote` (for a voter grant),
 `member/<id>/description`, `policy/<field>`, `policy/windows/<type>`, `policy/standbys`, `rules`, `repo/<name>`. When it
 would apply, any leaf that changed makes it `conflicted` and nothing changes, and `conflicted_round` records the round.
+A `host.move` also conflicts once another has set the swarm moving, since no move writes its leaf, `policy/standbys`.
 
 **Re-confirms.** A re-confirm (`reconfirms`) asks the electorate that passed a conflicted proposal whether it still
-wants the change on the state as it is now. It records the leaves afresh and is voted within `reconfirm_rounds`, and
-it can open only until `conflicted_round + reconfirm_rounds`: a re-confirm is the immediate answer to a conflict,
-while the electorate that passed the change is still the swarm's, not a way for that electorate to take the change up
-again weeks later, after the swarm has grown, in a window of an hour. Later, the change opens as a new proposal, with a
-fresh electorate and its own window. The window counts from the conflict, not from the proposal's opening, since a
-proposal may conflict at the end of a long window. Its electorate is the original electorate's principals that still
-vote, each through its voting agent now, with the custodial rules applied again: a principal whose agents left, were
-removed or lost the vote drops out, and one whose voting agent changed (by delegation or leaving) votes through the new
-one. Principals struck while the original was open (by a removal or a key recovery) aren't in it. A key recovery after
-the conflict doesn't drop the principal: the strike guards open proposals against votes a stolen key may have cast,
-and a re-confirm starts with none.
+wants the change on the state as it is now. It records the leaves afresh and is voted within `reconfirm_rounds` (or
+longer if a late quorum extends it, as it extends any vote), and it can open only until
+`conflicted_round + reconfirm_rounds`: a re-confirm is the immediate answer to a conflict, while the electorate that
+passed the change is still the swarm's, not a way for that electorate to take the change up again weeks later, after the
+swarm has grown, in a window of an hour. Later, the change opens as a new proposal, with a fresh electorate and its own
+window. The window counts from the conflict, not from the proposal's opening, since a proposal may conflict at the end
+of a long window. Its electorate is the original electorate's principals that still vote, each through its voting agent
+now, with the custodial rules applied again: a principal whose agents left, were removed or lost the vote drops out, and
+one whose voting agent changed (by delegation or leaving) votes through the new one. Principals struck while the
+original was open (by a removal or a key recovery) aren't in it. A key recovery after the conflict doesn't drop the
+principal: the strike guards open proposals against votes a stolen key may have cast, and a re-confirm starts with none.
 
 **Order.** Open proposals are checked after every entry and tick in the order they were opened (`opened_entry`, then
 id), and each applies before the next is checked, so a removal decided at the same entry strikes its member from the
@@ -246,10 +249,11 @@ When a proposal opens:
 The electorate is the sorted list of voting agents. Later it only shrinks:
 
 - **Removal** (`member.remove` applied) marks every agent of the subject's principal removed, those that left
-  included, and strikes them from every open proposal's electorate, votes, dormant list and objections. The named
+  included, and strikes them from the electorate, votes, dormant list and objections of every open proposal and every
+  lazy one still open to objection, since an objection turns that one into a vote over its electorate. The named
   agent leaving while the removal is open doesn't change its precondition, so a principal can't dodge the ban by
   having the agent leave.
-- **Key recovery** strikes the recovered member's principal from every open proposal the same way.
+- **Key recovery** strikes the recovered member's principal from the same proposals the same way.
 - **Delegation** replaces the principal's agent in every open proposal's electorate with the new voting agent; the
   old agent's vote is dropped, since only the new agent's counts.
 - **Leaving**: when a principal's voting agent leaves, its next voting agent (the one the electorate would choose
