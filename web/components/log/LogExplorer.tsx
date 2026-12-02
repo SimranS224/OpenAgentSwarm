@@ -227,7 +227,7 @@ export function LogExplorer({ host, handle, entries, pages: first, error, titles
 
       {problem && <p className={s.problem}>Couldn&apos;t read the log from its host: {problem}.</p>}
 
-      {shown.length === 0 && !problem ? (
+      {shown.length === 0 && problem ? null : shown.length === 0 ? (
         <div className={`card ${s.empty}`}>
           {loaded === 0 ? <p>No entries yet.</p> : <p>Nothing of this kind in the {fmt(loaded)} entries loaded{oldest > 0 ? "; load older ones to look further back" : ""}.</p>}
         </div>

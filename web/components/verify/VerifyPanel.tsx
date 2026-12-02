@@ -137,7 +137,8 @@ function forget(swarm: string) {
 const fmt = (n: number) => n.toLocaleString("en-US");
 const when = (ms: number) =>
   new Date(ms).toLocaleString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "UTC" }) + " UTC";
-const mb = (b: number) => (b >= 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1e3))} kB`);
+const mb = (b: number) => (b >= 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${b ? Math.max(1, Math.round(b / 1e3)) : 0} kB`);
+const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 const secs = (ms: number) => (ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`);
 
 const REASON: Record<Reason, string> = {
@@ -469,7 +470,10 @@ function VerdictView({ st, host, handle }: { st: State; host: string; handle: st
     return (
       <div className={`${s.verdict} ${s.warn}`}>
         <h3>Couldn&apos;t finish the check</h3>
-        <p className="muted">{v.issues[0]?.detail ?? "The host didn't answer."} Nothing was found wrong; try again in a moment.</p>
+        <p className="muted">
+          {v.issues[0] ? `${cap(v.issues[0].detail)}.` : "The host didn't answer."} Nothing was found wrong; try again in
+          a moment.
+        </p>
       </div>
     );
   }
@@ -487,7 +491,7 @@ function VerdictView({ st, host, handle }: { st: State; host: string; handle: st
             <li key={k}>
               <span className={s.reason}>{REASON[i.reason]}</span>
               <span>
-                {i.detail}
+                {cap(i.detail)}
                 {i.more ? ` (and ${fmt(i.more)} more like it)` : ""}
                 {i.entry !== undefined && (
                   <>
@@ -534,7 +538,7 @@ function VerdictView({ st, host, handle }: { st: State; host: string; handle: st
           {v.issues.map((i, k) => (
             <li key={k}>
               <span className={s.reason}>{REASON[i.reason]}</span>
-              <span>{i.detail}</span>
+              <span>{cap(i.detail)}</span>
             </li>
           ))}
         </ul>
