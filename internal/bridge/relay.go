@@ -494,6 +494,9 @@ func (b *Bridge) checkRelayedLocked(relayName string) {
 		if r.Status == "omitted" || b.frozen != nil {
 			continue // frozen on newer rules: it can't say whether the host should log it
 		}
+		if b.st.Moving != nil && b.st.RulesIn() >= 5 {
+			continue // a log frozen for a change of host takes nothing now; the next host owes it
+		}
 		c, idx := b.st.Clone(), b.entries.len()
 		_, err := c.ApplyTx(idx, r.ID, r.m)
 		if errors.Is(err, state.ErrNewerRules) {

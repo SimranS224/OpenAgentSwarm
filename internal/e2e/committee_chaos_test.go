@@ -163,3 +163,86 @@ func TestChaosCommitteeForcedInclusion(t *testing.T) {
 	t.Logf("withheld at %s (tenure %d); logged at entry %d, right after %s's host.exit at %d", c.members[withholder].
 		Info().Name, tenure, at, entries[exit].target, exit)
 }
+
+// TestChaosCommitteeCensoringSuccessorIsCaught has both the leader and the member whose epoch comes next refuse one
+// member's messages, the next one also leaving them out when it takes the swarm over. Her post waits on the relay
+// through the handoff; the successor's first clock entry without it is an omission every bridge raises at once, and the
+// swarm goes on to a host that logs it.
+func TestChaosCommitteeCensoringSuccessorIsCaught(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	c := startCommittee(t, ctx, true)
+	start := func(b *bridge.Bridge) *bridge.Bridge {
+		b.RelayEvery, b.CheckpointEvery, b.DrandEvery = 300*time.Millisecond, 300*time.Millisecond, 500*time.Millisecond
+		goWait(t, ctx, func(ctx context.Context) { b.Follow(ctx) })
+		return b
+	}
+	fb := start(c.founderMember(t))
+	until := func(what string, d time.Duration, ok func() bool) {
+		t.Helper()
+		for end := time.Now().Add(d); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+			if ok() {
+				return
+			}
+		}
+		t.Fatalf("timed out waiting for %s; founder's alarms %v", what, alarms(fb))
+	}
+	until("the first leader", 60*time.Second, func() bool { st := fb.State(); return st.Tenure >= 1 && st.Moving == nil })
+	alice := start(joinThrough(t, ctx, fb, c.id, "alice"))
+	sendThrough(t, ctx, alice, map[string]any{"oas": "msg.post"}, "alice is here")
+	handle := c.url[strings.LastIndex(c.url, "/s/")+3:]
+	var leader, next int
+	for attempt := 0; ; attempt++ {
+		until("a settled tenure", 60*time.Second, func() bool {
+			st := fb.State()
+			return st.Moving == nil && strings.HasPrefix(alice.Config().SwarmURL, hostOf(fb))
+		})
+		st := fb.State()
+		end, _ := st.TermEnd()
+		nextSb := st.LeaderOf(st.EpochOf(end))
+		for i, s := range c.members {
+			if s.Info().Key == st.HostKey {
+				leader = i
+			}
+			if s.Info().Key == nextSb.Key {
+				next = i
+			}
+		}
+		c.members[next].Host.RefuseEverywhere("alice", true)
+		sw := c.members[leader].Host.FaultSwarm(handle)
+		sw.Refuse("alice", true)
+		_, err := alice.Send(ctx, map[string]any{"oas": "msg.post"}, "censored twice", nil, "")
+		if err != nil && strings.Contains(err.Error(), "on the relay as entry") {
+			break
+		}
+		sw.Refuse("alice", false)
+		c.members[next].Host.RefuseEverywhere("alice", false)
+		if attempt == 20 {
+			t.Fatalf("alice's post didn't reach the relay: %v", err)
+		}
+		sendThrough(t, ctx, fb, map[string]any{"oas": "msg.post"}, "a tick, please")
+	}
+	successor := c.members[next].Info().Name
+	until("the bridges to catch the successor", 90*time.Second, func() bool {
+		for _, a := range alarms(fb) {
+			if strings.Contains(a, "took the swarm over without logging alice's msg.post") {
+				return true
+			}
+		}
+		return false
+	})
+	until("alice's post logged by another host", 120*time.Second, func() bool {
+		var by string
+		for _, l := range loggedEntries(fb) {
+			if l.kind == "host.exit" {
+				by = l.target
+			}
+			if l.text == "censored twice" {
+				return by != successor
+			}
+		}
+		return false
+	})
+	t.Logf("%s and then %s left alice's post out; the bridges raised it at %s's first clock entry", c.members[leader].
+		Info().Name, successor, successor)
+}

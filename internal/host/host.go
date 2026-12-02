@@ -672,7 +672,8 @@ func (s *Swarm) drainForced(ctx context.Context) error {
 			if json.Unmarshal(e.Message, &m) == nil {
 				meta, verr := proto.Verify(m)
 				a, _ := m.Action()
-				if verr == nil && meta.Swarm == s.st.SwarmID && meta.N > 0 && !exitKind(a.Kind) {
+				refused := faultRefuse != nil && faultRefuse(s, meta.Author)
+				if verr == nil && meta.Swarm == s.st.SwarmID && meta.N > 0 && !exitKind(a.Kind) && !refused {
 					s.appendLocked(m)
 				}
 			}
