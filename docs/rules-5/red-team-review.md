@@ -30,7 +30,7 @@ submissions on the review's base swarm unless it says otherwise.
 | Weights that concentrate draws | Held, within 4 to 1 | Weights are 0.5 to 2, fixed at the submission | review Table 4 |
 | A third stage that never resolves, or lapses into the ring's outcome | Held | It lapses at `open_round` as a send back, unscored; only a host that censors the verdict can steer a lapse | review vectors |
 | Griefing by audit: overturning honest verdicts | Held, at chance squared where a third can be drawn | The third decides; a ring auditor and third are both needed | review Tables 2, 4 |
-| Vouching: drawn candidates are the vouched ones | Held, with a cost | With two vouched candidates a submission is now reviewed as under rules 4 | analysis below |
+| Vouching: drawn candidates are the vouched ones | Held, with a cost | With two vouched candidates a submission is now reviewed as under rules 4 | `red team: with two vouched candidates …` |
 | Huge stages or verdict lists | Held | Three verdicts at most, `draws` ≤ 10 per stage, one candidate per voter principal | analysis below |
 
 ## What broke
@@ -227,7 +227,8 @@ reviewers of an accepted change (−24 each) is a majority vote.
 
 **Vouching.** When the policy sets vouching, a draw's candidates are the vouched voters who may review, if any. A small
 vouched set is a small candidate list, so the two-candidate case above is common while a swarm's vouching is young:
-under the fix such submissions are reviewed as under rules 4, audits starting once three vouched candidates can review.
+under the fix such submissions are reviewed as under rules 4, audits starting once three vouched candidates can review
+(`red team: with two vouched candidates, unvouched voters aren't drawn and no verdict is audited`).
 A ring inside a small vouched set is also drawn as auditor and third more often than its share of all voters. The
 proposal below draws the third from the unvouched voters when the vouched ones run out.
 
