@@ -280,6 +280,22 @@ func vouchRedTeamVectors() []vector {
 				c.t.Fatal(why)
 			}
 		}},
+		{"redteam/a-draw-falls-to-the-third-only-without-a-vouched-candidate", func(c *vctx) {
+			v := c.vouchWorld(4)
+			mustOK(c.t, v.vouch(v.founder, v.m[0]))
+			v.establish()
+			v.post(append([]*actor{v.founder}, v.m...)...)
+			farm := ids(v.m[1:])
+			// A farm member's work is drawn to the one vouched voter who isn't the task's creator.
+			if got := v.drawOf(v.submitted(v.m[1])).Candidates; !slices.Equal(got, []string{v.m[0].id}) {
+				c.t.Fatalf("candidates %v, want the vouched m00", got)
+			}
+			// The vouched member's own work: the founder created the task, so its accept earns no credit while others
+			// vote (rules 3), and no vouched candidate is left. The draw is the third's, as under rules 4.
+			if got := v.drawOf(v.submitted(v.m[0])).Candidates; !slices.Equal(got, farm) {
+				c.t.Fatalf("candidates %v, want the farm %v", got, farm)
+			}
+		}},
 		{"redteam/a-silent-electorate-lets-the-third-pass", func(c *vctx) {
 			v := c.vouchWorld(24)
 			vouched := append([]*actor{v.founder}, v.m[:16]...)

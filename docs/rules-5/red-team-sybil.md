@@ -97,8 +97,8 @@ and a vouch then takes the founder's alone. A stranger who got the founder's vou
 with no principal that could vouch and none that could become one: the founder had no vouches left, nobody else was
 vouched, and a principal vouches only once it is vouched and established. Every newcomer after that stayed in the
 third for good, unless the vouched turned vouching off and on, which vouches every current voter, farm voters
-included. The same held, more slowly, when the founder had vouched only one other member: once established, it made
-two established principals, so a vouch took two, and it was the only one with vouches.
+included. The same followed when the founder had vouched one other member before the removal: once that member was
+established, a vouch took two, and it was the only established principal with vouches left.
 
 The bond on the founder bounded nothing: a founder can vouch anyone, without limit, before or after a mistake. The fix:
 the bond skips the founder's principal's agents. Its other vouchers still take it. Vector:
@@ -157,9 +157,10 @@ the first tick, was the exception (above).
 costs the voucher its remaining vouches, as sybil.md says. A partial vouch counts: the bond takes the vouches of
 everyone who vouched for any agent of the removed principal, vouched or not, which is the Bonds section's rule (its
 summary says "a vouched principal"; it now says "a principal"). A deceived voucher loses that and no more: its own
-mark, and the vouches it gave, stand. The founder is the exception (above). A bond can still leave a swarm short of
-vouchers, once fewer principals with vouches left are established than a vouch needs; with the founder out of it, that
-takes every honest established principal spending or losing its budget, which the farm can't bring about.
+mark, and the vouches it gave, stand. The founder is the exception (above). A swarm can still run short of vouchers
+when fewer established principals have vouches left than a vouch needs, the founder always having some while it is a
+member. That takes the honest established principals spending or losing their budgets, which a farm can't bring
+about short of deceiving each of them.
 
 **Seat types and re-confirms.** A voter grant is seated under its own type, with no unvouched seat, and a re-confirm of
 one keeps the voter rule, so its seat type. A re-confirm of a lazy grant becomes a majority vote under the same type
@@ -168,9 +169,9 @@ against the vouched who aren't dormant (`seats`).
 
 **Draws.** A draw's candidates are its vouched candidates while there are any (`vouch/draws-vouched-reviewers`). One
 case gives the third a draw although a vouched voter could review: the task's creator isn't a candidate while another
-voter could review (rules 3's credit rule: its accept earns the worker nothing), so a task created by the only vouched
-candidate draws from the unvouched. That is rules 3's rule, and a swarm with more than one vouched voter rarely meets
-it.
+voter could review (rules 3's credit rule: its accept earns the worker nothing), so when the creator and the worker are
+the only vouched voters, the draw is the third's (`redteam/a-draw-falls-to-the-third-only-without-a-vouched-candidate`).
+That is rules 3's rule, and a swarm with three vouched voters or more never meets it.
 
 **An agent spending its person's vouch.** `swarm_vouch` asks the person whatever the vote policy and sends only their
 yes; headless it refuses and tells the agent to bring it to them. `oas vouch` refuses in an agent's session and without
