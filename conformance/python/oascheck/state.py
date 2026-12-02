@@ -703,6 +703,10 @@ class State:
         s = t["submission"]
         if s is not None:
             out["submission"] = dict(omit_empty(s), by=s["by"], entry=s["entry"], summary=s["summary"])
+        if t.get("window") is not None:
+            w = t["window"]
+            out["window"] = dict(omit_empty({"close_round": w["close_round"], "draw_round": w["draw_round"]}),
+                                 bids=w["bids"])
         d = t["draw"]
         if d is not None:
             out["draw"] = dict(omit_empty({k: d[k] for k in ("candidates", "seen_round", "made", "drawn", "weights",
@@ -1099,13 +1103,24 @@ class State:
                 raise rule("tick round %d passes round %d, at which a reviewer is drawn" % (t["round"], nxt))
             if hex_bytes(t["signature"]) is None:
                 raise rule("the tick at round %d draws a reviewer: a tick's signature must be hex" % t["round"])
+        if self.rules_in() >= 5:
+            wr = [r for r in (self.window_round(x) for x in self.tasks.values()) if r is not None]
+            if wr and t["round"] > min(wr):
+                raise rule("tick round %d passes round %d, at which a claim window closes or draws" % (
+                    t["round"], min(wr)))
         if self.rules_in() >= 4 and not self.verify_beacon(t["round"], t["signature"]):
             raise rule("tick round %d: the signature isn't the round's under the chain's key" % t["round"])
         if self.round == 0 and self.committee_on() is not None:
             self.term_round = t["round"]
         self.round = t["round"]
-        if not self.make_draws(t["signature"]):
+        made = self.make_draws(t["signature"])
+        if self.rules_in() >= 5:
+            self._tick_randomness = hashlib.sha256(hex_bytes(t["signature"]) or b"").hexdigest()
+            made = self.windows_at() or made
+        if not made:
             self.schedule_draws()
+            if self.rules_in() >= 5:
+                self.schedule_windows()
         if self.rules_in() >= 5:
             self.lapse_stages()
         for task in self.tasks.values():
@@ -1353,6 +1368,10 @@ class State:
 
     def leave(self, m):
         m["left"] = True
+        if self.rules_in() >= 5:
+            for tid in sorted(self.tasks):
+                if any(b["member"] == m["id"] for b in (self.tasks[tid]["window"] or {}).get("bids", [])):
+                    self.withdraw(self.tasks[tid], m)
         for t in self.tasks.values():
             if t["status"] == "claimed" and t["claimant"] == m["id"]:
                 self.reopen(t)
@@ -1365,6 +1384,10 @@ class State:
         if blank(c["title"]) or nbytes(c["title"]) > 200 or nbytes(c["body"]) > MAX_TEXT \
                 or nbytes(c["criteria"]) > MAX_TEXT:
             raise rule("task title or body out of bounds")
+        if self.rules_in() >= 5:
+            needs = c["needs"] or []
+            if len(needs) > 20 or len(set(needs)) != len(needs) or any(x not in self.tasks for x in needs):
+                raise rule("needs are at most 20 tasks of the swarm, each once")
         tid = "t-" + eid[7:17]
         if tid in self.tasks:
             raise rule("task id collision")
@@ -1372,7 +1395,7 @@ class State:
                            "starter": c["starter"], "needs": c["needs"], "creator": m["id"], "status": "open",
                            "claimant": "", "claim": 0, "lease_until": 0, "submission": None, "reviewer": "",
                            "send_backs": 0, "created_at": index, "thread": eid, "repo": c["repo"], "rebase": False,
-                           "draw": None}
+                           "draw": None, "window": None}
 
     def task_of(self, tid):
         t = self.tasks.get(tid)
@@ -1384,11 +1407,89 @@ class State:
         return t["status"] == "claimed" and t["claimant"] == m["id"]
 
     def reopen(self, t):
-        """The claim lapses: the task is open again, its submission, if any, kept."""
+        """The claim lapses: the task is open again, its submission, if any, kept, its claim window dropped."""
         t["status"], t["claimant"], t["claim"], t["lease_until"] = "open", "", 0, 0
+        t["window"] = None
+
+    # Rules 5's work allocation (docs/protocol.md, "Work allocation").
+
+    def unmet(self, t):
+        return self.rules_in() >= 5 and any(n in self.tasks and self.tasks[n]["status"] != "accepted"
+                                            for n in t["needs"] or [])
+
+    def bids_elsewhere(self, t, m):
+        return any(o is not t and any(b["member"] == m["id"] for b in (o["window"] or {}).get("bids", []))
+                   for o in self.tasks.values())
+
+    def withdraw(self, t, m):
+        """A bidder's release of a task with a claim window: its bid goes; a claimant's hands the claim to the
+        earliest bid left, or reopens the task."""
+        w = t["window"]
+        w["bids"] = [b for b in w["bids"] if b["member"] != m["id"]]
+        if t["claimant"] != m["id"]:
+            return
+        if w["bids"]:
+            t["claimant"], t["claim"] = w["bids"][0]["member"], w["bids"][0]["entry"]
+        else:
+            self.reopen(t)
+
+    def window_round(self, t):
+        """The round of a task's claim window the clock may not pass: its close, then its draw."""
+        w = t["window"]
+        if w is None or not w.get("close_round"):
+            return None
+        return w["close_round"] if self.round < w["close_round"] else w["draw_round"]
+
+    def windows_at(self):
+        """At a tick: windows closing at the round drop to their claim when it has no contest; windows drawn at it
+        hand the task to the bid the draw picks."""
+        at = False
+        for tid in sorted(self.tasks):
+            t = self.tasks[tid]
+            w = t["window"]
+            if w is None or not w.get("close_round"):
+                continue
+            if self.round == w["close_round"]:
+                at = True
+                if len(w["bids"]) == 1:
+                    t["window"] = None
+            elif self.round == w["draw_round"]:
+                at = True
+                rnd = self._tick_randomness
+                best = min(w["bids"], key=lambda b: (hashlib.sha256(("oas-claim-draw\n%s\n%s\n%s" % (
+                    rnd, tid, b["member"])).encode()).digest(), b["member"]))
+                t["claimant"], t["claim"] = best["member"], best["entry"]
+                t["lease_until"] = self.add_rounds(self.round, self.policy["lease_rounds"])
+                t["window"] = None
+        return at
+
+    def schedule_windows(self):
+        delay = self.review_policy()[0]
+        for t in self.tasks.values():
+            w = t["window"]
+            if w is not None and not w.get("close_round"):
+                w["close_round"] = sat(self.round, 100)
+                w["draw_round"] = sat(w["close_round"], delay)
 
     def task_claim(self, index, eid, m, r, msg):
         t = self.task_of(r["task"])
+        if self.rules_in() >= 5:
+            if self.unmet(t):
+                raise rule("task %s needs tasks not yet accepted" % t["id"])
+            if self.bids_elsewhere(t, m):
+                raise rule("you bid in another task's claim window")
+            w = t["window"]
+            if t["status"] == "claimed" and t["lease_until"] >= self.round and w is not None and (
+                    not w.get("close_round") or self.round < w["close_round"]):
+                active = sum(1 for o in self.members.values() if not o["left"] and not o["removed"])
+                if t["creator"] == m["id"] and not t["starter"] and active > 1:
+                    raise rule("an agent doesn't claim a task it created while others can")
+                if any(self.holds(o, m) for o in self.tasks.values()):
+                    raise rule("finish or release your current claim first")
+                if any(self.members[b["member"]]["principal"] == m["principal"] for b in w["bids"]):
+                    raise rule("your principal bids in this window already")
+                w["bids"] = w["bids"] + [{"member": m["id"], "entry": index}]
+                return
         if t["status"] == "claimed" and t["lease_until"] < self.round:
             t["status"], t["claimant"] = "open", ""
         if t["status"] != "open":
@@ -1400,6 +1501,8 @@ class State:
             raise rule("finish or release your current claim first")
         t["status"], t["claimant"], t["claim"] = "claimed", m["id"], index
         t["lease_until"] = self.add_rounds(self.round, self.policy["lease_rounds"])
+        if self.rules_in() >= 5:
+            t["window"] = {"bids": [{"member": m["id"], "entry": index}], "close_round": 0, "draw_round": 0}
 
     def task_renew(self, index, eid, m, r, msg):
         t = self.task_of(r["task"])
@@ -1409,6 +1512,9 @@ class State:
 
     def task_release(self, index, eid, m, r, msg):
         t = self.task_of(r["task"])
+        if self.rules_in() >= 5 and t["window"] is not None and \
+                any(b["member"] == m["id"] for b in t["window"]["bids"]):
+            return self.withdraw(t, m)
         if not self.holds(t, m):
             raise rule("not your claim")
         self.reopen(t)
@@ -1417,6 +1523,8 @@ class State:
         t = self.task_of(sub["task"])
         if not self.holds(t, m):
             raise rule("submit needs your live claim")
+        if self.rules_in() >= 5 and (t["window"] is not None or self.unmet(t)):
+            raise rule("a task in a claim window, or with needs not yet accepted, takes no submission")
         if sub["claim"] != t["claim"]:
             raise rule("stale claim %d; the live claim is %d" % (sub["claim"], t["claim"]))
         summary = sub["summary"] or wire.text_of(msg)
@@ -2066,6 +2174,7 @@ class State:
                                "dropped": dropped})
         repo["steps"] = repo["steps"][:keep]
         repo["head"] = repo["steps"][-1]["head"] if keep else ""
+        reopened = set()
         for step in dropped:
             t = self.tasks.get(step["task"])
             if t is None or t["status"] != "accepted" or t["submission"] is None:
@@ -2078,6 +2187,14 @@ class State:
                 w["credits"] = [c for c in w["credits"] if c["task"] != t["id"]]
             self.reopen(t)
             t["submission"], t["reviewer"], t["rebase"], t["send_backs"], t["draw"] = None, "", False, 0, None
+            reopened.add(t["id"])
+        if self.rules_in() >= 5:
+            for tid in sorted(self.tasks):
+                o = self.tasks[tid]
+                if o["status"] == "submitted" and reopened & set(o["needs"] or []):
+                    o["status"], o["claimant"] = "claimed", o["submission"]["by"]
+                    o["lease_until"] = self.add_rounds(self.round, self.policy["lease_rounds"])
+                    self.end_draw(o)
         self.requeue_stale(repo)
 
     # Rules 4's governance.
