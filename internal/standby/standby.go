@@ -33,6 +33,10 @@ import (
 
 var hexDigestRe = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
+// faultSilent, set only in a build with the faults tag (faults.go), makes a standby that wins the relay for its turn
+// never take the swarm over: a committee's silent winner, for the chaos suite.
+var faultSilent func(s *Standby) bool
+
 // Standby keeps copies of the swarms in its folder.
 type Standby struct {
 	Dir    string
@@ -451,6 +455,9 @@ func (s *Standby) promote(ctx context.Context, c *copyOf) error {
 			held, note := c.size, c.cosigned // read from disk after a restart: the old host needn't answer
 			s.mu.Unlock()
 			if held >= move.Statement.BaseSize && c.b.ClaimMove(ctx, move.Statement, note) {
+				if faultSilent != nil && faultSilent(s) {
+					return nil
+				}
 				cert = move
 			}
 		}

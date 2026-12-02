@@ -344,6 +344,10 @@ type Bridge struct {
 	pausePosted  *Pause       // the worker's pause this bridge last posted (worker-status.json), nil when none
 	pauseLoaded  bool         // pausePosted was read from worker-status.json
 	pauseTried   time.Time    // when posting a status last failed
+	// While the relay's first notice of the next tenure is the incoming member's host.move: its receipt round, from
+	// which the winner has handoff_rounds to serve, and whether a notice before any skip of its tenure shows it served.
+	winnerRound  uint64
+	winnerServed bool
 	// UnwitnessedAfter is how long the host may keep publishing checkpoints the witness hasn't cosigned before
 	// the bridge raises an alarm: a sign of a split view, or of a witness that is down.
 	UnwitnessedAfter time.Duration
