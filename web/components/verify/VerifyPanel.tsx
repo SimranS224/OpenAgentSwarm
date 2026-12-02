@@ -290,7 +290,7 @@ export function VerifyPanel({ host, handle, swarm, entries, witnessKeys, quorum,
         <p className={s.legend}>
           {st.tiles.filter((t) => t.level === 0).length === 1 ? "One tile" : `${fmt(st.tiles.filter((t) => t.level === 0).length)} tiles`} of up to 256 entries
           each, the host&apos;s own hashes of the log{st.tiles.some((t) => t.level > 0) ? "; the bar above holds the hashes of whole tiles" : ""}. Each lights as its
-          entries, signatures and hashes check out.
+          entries, signatures and hashes check out{st.tiles.some((t) => t.state === "before") ? "; the dim ones this browser verified on an earlier visit" : ""}.
         </p>
         <div className={s.ticker}>
           <span>
@@ -498,7 +498,9 @@ function VerdictView({ st, host, handle }: { st: State; host: string; handle: st
         Verified in your browser: {fmt(v.size)} {v.size === 1 ? "entry" : "entries"}
       </h3>
       <p>
-        {v.from > 0
+        {v.from > 0 && v.checked === 0
+          ? `Nothing new since ${v.priorAt ? when(v.priorAt) : "this browser's last check"}: the host's checkpoint is the one this browser verified then. `
+          : v.from > 0
           ? `This browser checked the ${fmt(v.checked)} new ${v.checked === 1 ? "entry" : "entries"} since ${v.priorAt ? when(v.priorAt) : "its last check"}, and the host's proof that its log of ${fmt(v.size)} extends the ${fmt(v.from)} verified then. `
           : `Every entry carries its author's signature and follows its author's chain, and the ${fmt(v.size)} make the tree whose root the host signed. `}
         {witnesses.length

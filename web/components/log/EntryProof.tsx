@@ -25,7 +25,7 @@ const when = (t: number) =>
   new Date(t * 1000).toLocaleString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false, timeZone: "UTC" }) + " UTC";
 
 function Mark({ ok, pending }: { ok?: boolean; pending?: boolean }) {
-  return <span className={`${s.mark} ${pending ? s.wait : ok ? s.yes : s.no}`} aria-label={pending ? "checking" : ok ? "checks out" : "fails"} />;
+  return <span className={`${s.mark} ${pending ? s.wait : ok ? s.yes : s.no}`} role="img" aria-label={pending ? "checking" : ok ? "checks out" : "fails"} />;
 }
 
 /**

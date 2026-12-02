@@ -275,7 +275,7 @@ function EntryRow({ e, d, title, fresh }: { e: EntryView; d: { host: string; han
   const taskTitle = e.task ? (e.kind === "task.create" ? e.title : title.get(e.task)) : undefined;
   return (
     <li className={`${s.row}${fresh ? ` ${s.fresh}` : ""}`}>
-      <IntentLink href={entryPath(d, e.index)} className={s.idx} aria-label={`Entry ${e.index}`}>
+      <IntentLink href={entryPath(d, e.index)} className={s.idx}>
         #{fmt(e.index)}
       </IntentLink>
       <span className={`${s.kind} ${s[k.tone] ?? ""}`}>{k.label}</span>

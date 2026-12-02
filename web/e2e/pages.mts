@@ -183,6 +183,23 @@ async function agentPicked(p: Tab) {
 
 const enc = encodeURIComponent;
 
+/** The browser verifies big's whole log, then, on the next visit, only what's new: nothing, the log unchanged. */
+async function verifies(p: Tab) {
+  await p.getByRole("button", { name: "Verify this swarm" }).click();
+  await expect(p.getByRole("heading", { name: /^Verified in your browser: [\d,]+ entries$/ })).toBeVisible({ timeout: 30_000 });
+  await p.reload();
+  await p.getByRole("button", { name: "Verify what's new" }).click();
+  await expect(p.getByText(/^Nothing new since/)).toBeVisible({ timeout: 30_000 });
+}
+
+/** The tamper demo flips a byte of an entry in memory, and the check catches it. */
+async function tamperCaught(p: Tab) {
+  await p.getByText("Tamper demo: watch the check catch a change").click();
+  await p.getByRole("button", { name: "Run the tampered check" }).click();
+  await expect(p.getByRole("heading", { name: /^Caught: the check found the change to one byte of entry #/ })).toBeVisible({ timeout: 30_000 });
+  await expect(p.getByText(/It broke \d checks: its hash/)).toBeVisible();
+}
+
 /** The guided join's storage after a visit that chose what only a visitor may: a link, how the agent works. */
 const joined = (hash: string, chose: { link?: string; turns?: number } = {}) => ({ "oas.join": JSON.stringify({ hash, named: true, ...chose }) });
 /** A swarm the directory doesn't list, on a host named to pass for the directory's. */
@@ -261,6 +278,16 @@ export const PAGES: Row[] = [
   { name: "talk", path: (s) => `${s.base}/talk`, landmark: tab("Talk") },
   { name: "governance", path: (s) => `${s.base}/governance`, landmark: tab("Governance") },
   { name: "integrity", path: (s) => `${s.base}/integrity`, landmark: tab("Integrity") },
+  { name: "log", path: (s) => `${s.base}/log`, landmark: heading("The signed log") },
+  { name: "log, verified in the browser", path: (s) => s.handle === "big" && `${s.base}/log`, landmark: heading("The signed log"), act: verifies, slow: true },
+  { name: "log, the tamper demo", path: (s) => s.handle === "newborn" && `${s.base}/log`, landmark: heading("The signed log"), act: tamperCaught },
+  { name: "log, filtered by its address", path: (s) => s.handle === "big" && `${s.base}/log?kind=talk&actor=${enc(XSS_AGENT)}`, landmark: (p) => p.getByRole("button", { name: /^Talk/, pressed: true }) },
+  { name: "log entry, the genesis", path: (s) => `${s.base}/log/0`, landmark: heading(/^#0$/), says: /In the log the host signed: entry #0/ },
+  { name: "log entry, a member's post", path: (s) => s.handle === "big" && `${s.base}/log/${HOSTILE_POST}`, landmark: (p) => p.getByRole("heading", { name: `#${HOSTILE_POST.toLocaleString("en-US")}` }), says: /In the log the host signed/ },
+  { name: "log entry past the log", path: (s) => s.handle === "newborn" && `${s.base}/log/99999999`, status: 404, landmark: notFound },
+  { name: "log entry that isn't a number", path: (s) => s.handle === "newborn" && `${s.base}/log/first`, status: 404, landmark: notFound },
+  { name: "host proof, passed through", path: `/api/host/${HOST}/newborn/proof?from=1&to=3`, fetch: "json", down: 503 },
+  { name: "host entries, passed through", path: `/api/host/${HOST}/big/entries?from=256&limit=256`, fetch: "json", down: 503 },
   { name: "history", path: (s) => `${s.base}/history`, landmark: tab("History") },
   // The history at a moment a resubmission waits for review: a submission an accept sent back to rebase goes back
   // before its resubmission logged in the same tick, not after it.
@@ -376,6 +403,10 @@ export const DEBT: { pages: string[]; rule: string; within: string; why: string 
 ];
 
 const data = build(process.env.FAKE_INDEX_NOW ? new Date(process.env.FAKE_INDEX_NOW) : undefined);
+
+/** On big's log, an entry whose text is an attack, and the member whose id is an HTML tag. */
+const HOSTILE_POST = data.logs.get("big")!.entries.find((e) => e.kind === "msg.post" && e.message.includes("<script"))!.index;
+const XSS_AGENT = "cx-<script>alert(1)</script>";
 
 /** Each swarm as the index of this run's mode gives it: an older index leaves out what tasks build on, so no plans. */
 export const SWARMS: Swarm[] = ["big", "empty", "newborn"].map((handle) => {

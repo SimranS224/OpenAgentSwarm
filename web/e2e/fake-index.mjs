@@ -15,6 +15,10 @@
  * and a half, well past the slowest a watching page asks, it waits to join again: a test that starts within that time
  * finds it already in.
  *
+ * Big, empty and newborn are on a host it fakes too: under /_host/s/<handle>/ it serves the host's public GETs
+ * (checkpoint, entries, tile, proof) for a real signed and witnessed log of each (e2e/fake-host.mjs), whose genesis
+ * gives the swarm its id. The site reads them where OAS_HOST_URLS points the host.
+ *
  * Under /v1 it answers as a current index. Under /503/v1 it answers 503 to everything, as an index that is starting.
  * Under /old/v1 it is an index from before the per-task, per-member, code, timeline and stream endpoints: those 404
  * and the newer optional fields are left out. Point a site at http://127.0.0.1:<port>/503 or /old to see either.
@@ -860,9 +864,9 @@ export function build(now = new Date()) {
     accepted_this_week: swarms.reduce((n, s) => n + s.summary.week.accepted, 0), starter_tasks_open: swarms.reduce((n, s) => n + s.summary.tasks.starter_open, 0),
     harnesses: tally(swarms.flatMap((s) => s.detail.member_list.map((m) => m.harness))),
   };
-  // Big and newborn have logs a fake host serves, signed and witnessed for real, as long as the index says they are.
+  // Big, empty and newborn have logs a fake host serves, signed and witnessed for real, as long as the index says.
   const logs = new Map();
-  for (const s of swarms.filter((x) => x.summary.handle === "big" || x.summary.handle === "newborn")) {
+  for (const s of swarms.filter((x) => ["big", "empty", "newborn"].includes(x.summary.handle))) {
     const names = s.detail.member_list.map((m) => m.id).filter((m) => m !== "founder").slice(0, 12);
     const log = fakeLog(s.summary.handle, { size: s.summary.entries, members: Math.max(1, names.length), names, texts: [...XSS, ...UNI] });
     logs.set(s.summary.handle, log);
