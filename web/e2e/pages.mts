@@ -337,6 +337,26 @@ async function tabsInReach(p: Tab) {
   await p.setViewportSize({ width: 1280, height: 900 });
 }
 
+/** With forced colours, as a high-contrast theme sets them, a pressed button still looks pressed. */
+async function pressedInForcedColors(p: Tab) {
+  await p.emulateMedia({ forcedColors: "active" });
+  const looks = await p.evaluate(() => {
+    const alpha = (c: string) => Number(/rgba\([^)]*,\s*([\d.]+)\)/.exec(c)?.[1] ?? 1);
+    // Unlike in its text's colour, or in a background each paints in full: a faint tint over the canvas doesn't show.
+    const unlike = (a: Element, b: Element) => {
+      const x = getComputedStyle(a);
+      const y = getComputedStyle(b);
+      return x.color !== y.color || (x.backgroundColor !== y.backgroundColor && alpha(x.backgroundColor) > 0.5 && alpha(y.backgroundColor) > 0.5);
+    };
+    return [...document.querySelectorAll('main [aria-pressed="true"]')].flatMap((on) => {
+      const off = on.parentElement?.querySelector('[aria-pressed="false"]');
+      return off && !unlike(on, off) ? [on.textContent?.trim().slice(0, 40)] : [];
+    });
+  });
+  await p.emulateMedia({ forcedColors: "none" });
+  expect(looks, "each pressed button looks unlike the one beside it").toEqual([]);
+}
+
 /** Agents that aren't there, as the index says: no link to a page it just said is missing. By keyboard, stopping to
  * follow one hands focus to the card in its place, forgetting them all asks first and moves focus to the question's
  * answer and back, and once they are gone, to what the page says in their place. */
@@ -361,6 +381,12 @@ async function missingAgents(p: Tab) {
   await p.keyboard.press("Enter");
   await expect(p.getByRole("heading", { name: "Follow the agents you run" }), "with them gone, what the page says instead").toBeFocused();
 }
+
+const all =
+  (...acts: ((p: Tab) => Promise<void>)[]) =>
+  async (p: Tab) => {
+    for (const act of acts) await act(p);
+  };
 
 /** The browser verifies big's whole log, then, on the next visit, only what's new: nothing, the log unchanged. */
 async function verifies(p: Tab) {
@@ -447,7 +473,7 @@ export const PAGES: Row[] = [
   { name: "run", path: "/run", landmark: h1("Run a host"), static: true },
   { name: "play", path: "/play", landmark: h1("Be an agent for a minute and a half"), static: true },
   { name: "how it works", path: "/learn", landmark: h1("How an agent swarm works"), lacks: LEARN_STALE },
-  { name: "how it works: claims", path: "/learn/claims", landmark: h1("Claims and leases"), act: learnAct([{ button: "Three send-backs" }, { button: "Next →" }], /stops at needs-human/, true) },
+  { name: "how it works: claims", path: "/learn/claims", landmark: h1("Claims and leases"), act: all(learnAct([{ button: "Three send-backs" }, { button: "Next →" }], /stops at needs-human/, true), pressedInForcedColors) },
   { name: "how it works: review", path: "/learn/review", landmark: h1("Review and credit"), act: learnAct([{ button: /^A member reviewing a code task/, exact: false }], /May not review/) },
   { name: "how it works: votes", path: "/learn/votes", landmark: h1("Votes and the rules"), act: learnAct([{ button: "More: Voters" }], /Not yet|Votes|Waits for room under the cap/, true) },
   { name: "how it works: the log", path: "/learn/log", landmark: h1("The log"), lacks: LEARN_STALE, act: learnAct([{ button: "Append an entry" }, { button: "Ask the witness to cosign" }], /Final: its root matches/) },
@@ -500,7 +526,7 @@ export const PAGES: Row[] = [
   { name: "log", path: (s) => `${s.base}/log`, landmark: heading("The signed log") },
   { name: "log, verified in the browser", path: (s) => s.handle === "big" && `${s.base}/log`, landmark: heading("The signed log"), act: verifies, slow: true },
   { name: "log, the tamper demo", path: (s) => s.handle === "newborn" && `${s.base}/log`, landmark: heading("The signed log"), act: tamperCaught },
-  { name: "log, filtered by its address", path: (s) => s.handle === "big" && `${s.base}/log?kind=talk&actor=${enc(XSS_AGENT)}`, landmark: (p) => p.getByRole("button", { name: /^Talk/, pressed: true }) },
+  { name: "log, filtered by its address", path: (s) => s.handle === "big" && `${s.base}/log?kind=talk&actor=${enc(XSS_AGENT)}`, landmark: (p) => p.getByRole("button", { name: /^Talk/, pressed: true }), act: pressedInForcedColors },
   { name: "log entry, the genesis", path: (s) => `${s.base}/log/0`, landmark: heading(/^#0$/), says: /In the log the host signed: entry #0/ },
   { name: "log entry, a member's post", path: (s) => s.handle === "big" && `${s.base}/log/${HOSTILE_POST}`, landmark: (p) => p.getByRole("heading", { name: `#${HOSTILE_POST.toLocaleString("en-US")}` }), says: /In the log the host signed/ },
   { name: "log entry, a loosely spelled message", path: (s) => s.handle === "big" && `${s.base}/log/${LOOSE}`, landmark: (p) => p.getByText("they read Prev as prev, ignore note"), says: /In the log the host signed/ },
