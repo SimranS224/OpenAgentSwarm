@@ -274,7 +274,7 @@ func TestPropertyGolden(t *testing.T) {
 	for _, c := range []struct {
 		cap    int
 		golden string
-	}{{3, goldenRoots}, {RulesVersion, goldenRoots4}} {
+	}{{3, goldenRoots}, {rules4, goldenRoots4}} {
 		restore := capRules(c.cap)
 		copies := goldenDigest(func(l []genEntry) []step { return replayCopies(l, true) })
 		inPlace := goldenDigest(func(l []genEntry) []step {
@@ -589,6 +589,7 @@ func TestPropertyGoldenRules4(t *testing.T) {
 	if testing.Short() || raceEnabled {
 		t.Skip("replays 100 logs")
 	}
+	defer capRules(rules4)()
 	h := sha256.New()
 	for seed := uint64(1); seed <= 100; seed++ {
 		for i, s := range replayCopies(randomLog4(seed, 200).log, true) {

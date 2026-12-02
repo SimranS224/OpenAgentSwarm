@@ -36,7 +36,11 @@ func rules4Vectors() []vector {
 }
 
 // TestRules4Vectors runs every rules-4 vector under the default and the test profile.
+// rules4 is the version these vectors are about, applied as a build whose newest rules are 4 would apply them.
+const rules4 = 4
+
 func TestRules4Vectors(t *testing.T) {
+	defer capRules(rules4)()
 	vs := rules4Vectors()
 	seen := map[string]bool{}
 	for _, v := range vs {
@@ -162,8 +166,8 @@ func typeCases() []typeCase {
 			func(v *vw) bool { return !v.st.Policy.Listed && v.st.Policy.Tenure == 7 }},
 		{"host.move", nil, func(*vw) string { return "sb-0" },
 			func(v *vw) bool { return v.st.Moving != nil && v.st.Moving.Name == "sb-0" }},
-		{"rules.set", nil, func(*vw) string { return strconv.Itoa(RulesVersion + 1) },
-			func(v *vw) bool { return v.st.Upgrade != nil && v.st.Upgrade.Version == RulesVersion+1 }},
+		{"rules.set", nil, func(*vw) string { return strconv.Itoa(rules4 + 1) },
+			func(v *vw) bool { return v.st.Upgrade != nil && v.st.Upgrade.Version == rules4+1 }},
 		{"repo.reset", func(v *vw) {
 			mustOK(v.t, v.apply(v.founder, map[string]any{"oas": "repo.create", "name": "core"}, ""))
 			v.codeStep("core", v.by["m01"], v.by["m02"], 'a')
@@ -836,7 +840,7 @@ func electorateVectors() []vector {
 			v.join("cust", map[string]any{"custodial": true})
 			v.tickBy(c.r(DefaultTenure))
 			for typ, value := range map[string]string{"member.remove": "m01", "policy.set": `{"listed":false}`,
-				"host.move": "sb-0", "rules.set": strconv.Itoa(RulesVersion + 1)} {
+				"host.move": "sb-0", "rules.set": strconv.Itoa(rules4 + 1)} {
 				if pid := v.open(v.founder, typ, value); slices.Contains(v.p(pid).Electorate, "cust") {
 					c.t.Fatalf("a custodial voter in the %s electorate", typ)
 				}
@@ -1188,8 +1192,8 @@ func orderVectors() []vector {
 		}},
 		{"conflicted/a rules.set after another scheduled an upgrade", func(c *vctx) {
 			v := c.world("all", 2)
-			a := v.open(v.founder, "rules.set", fmt.Sprintf("%d@5", RulesVersion+1))
-			b := v.open(v.founder, "rules.set", fmt.Sprintf("%d@6", RulesVersion+1))
+			a := v.open(v.founder, "rules.set", fmt.Sprintf("%d@5", rules4+1))
+			b := v.open(v.founder, "rules.set", fmt.Sprintf("%d@6", rules4+1))
 			v.allVote(a, "yes")
 			v.allVote(b, "yes")
 			v.tickTo(v.p(a).MinRound)
@@ -1377,7 +1381,7 @@ func cooldownVectors() []vector {
 // upgradeWorld is a swarm of four voters that scheduled the next rules version for round at.
 func upgradeWorld(c *vctx, at uint64) (*vw, int) {
 	v := c.world("all", 3)
-	next := RulesVersion + 1
+	next := rules4 + 1
 	v.pass(v.founder, "rules.set", fmt.Sprintf("%d@%d", next, at))
 	if v.st.Upgrade == nil || v.st.Upgrade.Version != next {
 		c.t.Fatalf("upgrade %+v", v.st.Upgrade)
@@ -1397,7 +1401,7 @@ func activationVectors() []vector {
 			for _, a := range []*actor{v.founder, v.by["m00"], v.by["m01"], v.by["m02"]} {
 				mustOK(c.t, v.support(a, next))
 			}
-			if v.st.RulesIn() != RulesVersion {
+			if v.st.RulesIn() != rules4 {
 				c.t.Fatal("activated before its round")
 			}
 		}},
@@ -1405,7 +1409,7 @@ func activationVectors() []vector {
 			v, next := upgradeWorld(c, 0)
 			mustOK(c.t, v.support(v.founder, next))
 			mustOK(c.t, v.support(v.by["m00"], next))
-			if v.st.RulesIn() != RulesVersion {
+			if v.st.RulesIn() != rules4 {
 				c.t.Fatal("half the voters activated it")
 			}
 			mustOK(c.t, v.support(v.by["m01"], next))
@@ -1415,13 +1419,13 @@ func activationVectors() []vector {
 		}},
 		{"activation/at the tick that reaches its round", func(c *vctx) {
 			v := c.world("all", 3)
-			next := RulesVersion + 1
+			next := rules4 + 1
 			at := v.st.Round + v.win("rules.set").Min + c.r(DayRounds)
 			v.pass(v.founder, "rules.set", fmt.Sprintf("%d@%d", next, at))
 			for _, a := range []*actor{v.founder, v.by["m00"], v.by["m01"]} {
 				mustOK(c.t, v.support(a, next))
 			}
-			if v.st.RulesIn() != RulesVersion {
+			if v.st.RulesIn() != rules4 {
 				c.t.Fatal("activated early")
 			}
 			mustOK(c.t, v.tick(at))
@@ -1452,12 +1456,12 @@ func activationVectors() []vector {
 		}},
 		{"activation/members who don't vote aren't counted", func(c *vctx) {
 			v := c.world("", 3)
-			next := RulesVersion + 1
+			next := rules4 + 1
 			v.pass(v.founder, "rules.set", strconv.Itoa(next))
 			for _, a := range v.m {
 				mustOK(c.t, v.support(a, next))
 			}
-			if v.st.RulesIn() != RulesVersion {
+			if v.st.RulesIn() != rules4 {
 				c.t.Fatal("non-voters activated the rules")
 			}
 			mustOK(c.t, v.support(v.founder, next))
@@ -1475,16 +1479,16 @@ func activationVectors() []vector {
 		}},
 		{"activation/support names a version above the swarm's", func(c *vctx) {
 			v := c.world("all", 1)
-			mustFail(c.t, v.support(v.founder, RulesVersion), "support for the current rules")
-			mustOK(c.t, v.support(v.founder, RulesVersion+1))
-			if v.st.Members["founder"].RulesSupport != RulesVersion+1 {
+			mustFail(c.t, v.support(v.founder, rules4), "support for the current rules")
+			mustOK(c.t, v.support(v.founder, rules4+1))
+			if v.st.Members["founder"].RulesSupport != rules4+1 {
 				c.t.Fatal("support is recorded")
 			}
 		}},
 		{"activation/a rules.set names the next version and a valid round", func(c *vctx) {
 			v := c.world("all", 1)
-			for _, bad := range []string{strconv.Itoa(RulesVersion + 2), strconv.Itoa(RulesVersion), "5@x", "5@-1",
-				"05", "5@1@2", fmt.Sprintf("%d@%d", RulesVersion+1, uint64(1)<<60)} {
+			for _, bad := range []string{strconv.Itoa(rules4 + 2), strconv.Itoa(rules4), "5@x", "5@-1",
+				"05", "5@1@2", fmt.Sprintf("%d@%d", rules4+1, uint64(1)<<60)} {
 				if _, err := v.propose(v.founder, "rules.set", bad); err == nil {
 					c.t.Fatalf("rules.set %q", bad)
 				}
@@ -1513,7 +1517,7 @@ func (v *vw) allSupport(version int) {
 // upgradeCleared checks that no upgrade is scheduled, the swarm is still on this build's rules, and no support counts.
 func (v *vw) upgradeCleared() {
 	v.t.Helper()
-	if yes, of := v.st.UpgradeSupport(); v.st.Upgrade != nil || v.st.RulesIn() != RulesVersion || yes != 0 || of != 0 {
+	if yes, of := v.st.UpgradeSupport(); v.st.Upgrade != nil || v.st.RulesIn() != rules4 || yes != 0 || of != 0 {
 		v.t.Fatalf("upgrade %+v, rules %d, support %d of %d", v.st.Upgrade, v.st.RulesIn(), yes, of)
 	}
 	for id := range v.st.Members {
@@ -1544,10 +1548,10 @@ func upgradeEndVectors() []vector {
 		}},
 		{"upgrade cancel/before its round, as its round and support come", func(c *vctx) {
 			v := c.world("all", 3)
-			next := RulesVersion + 1
+			next := rules4 + 1
 			at := v.st.Round + v.win("rules.set").Min + c.r(3*DayRounds)
 			v.pass(v.founder, "rules.set", fmt.Sprintf("%d@%d", next, at))
-			pid := v.open(v.founder, "rules.set", strconv.Itoa(RulesVersion))
+			pid := v.open(v.founder, "rules.set", strconv.Itoa(rules4))
 			v.allVote(pid, "yes")
 			v.allSupport(next)
 			v.tickTo(v.p(pid).MinRound)
@@ -1557,20 +1561,20 @@ func upgradeEndVectors() []vector {
 		}},
 		{"upgrade cancel/needs a schedule and takes no round", func(c *vctx) {
 			v := c.world("all", 1)
-			_, err := v.propose(v.founder, "rules.set", strconv.Itoa(RulesVersion))
+			_, err := v.propose(v.founder, "rules.set", strconv.Itoa(rules4))
 			mustFailWith(c.t, err, "none is scheduled")
-			v.pass(v.founder, "rules.set", strconv.Itoa(RulesVersion+1))
-			_, err = v.propose(v.founder, "rules.set", fmt.Sprintf("%d@%d", RulesVersion, v.st.Round+9))
+			v.pass(v.founder, "rules.set", strconv.Itoa(rules4+1))
+			_, err = v.propose(v.founder, "rules.set", fmt.Sprintf("%d@%d", rules4, v.st.Round+9))
 			mustFailWith(c.t, err, "takes no round")
-			_, err = v.propose(v.founder, "rules.set", strconv.Itoa(RulesVersion-1))
-			mustFailWith(c.t, err, fmt.Sprintf("the next rules version, %d, or the current one, %d", RulesVersion+1,
-				RulesVersion))
+			_, err = v.propose(v.founder, "rules.set", strconv.Itoa(rules4-1))
+			mustFailWith(c.t, err, fmt.Sprintf("the next rules version, %d, or the current one, %d", rules4+1,
+				rules4))
 		}},
 		{"upgrade cancel/conflicts when the schedule changed while it was open", func(c *vctx) {
 			v, next := upgradeWorld(c, 1<<40)
 			at := v.st.Round + 7
 			again := v.open(v.founder, "rules.set", fmt.Sprintf("%d@%d", next, at))
-			cancel := v.open(v.founder, "rules.set", strconv.Itoa(RulesVersion))
+			cancel := v.open(v.founder, "rules.set", strconv.Itoa(rules4))
 			v.allVote(again, "yes")
 			v.allVote(cancel, "yes")
 			v.tickTo(v.p(cancel).MinRound)
@@ -1594,7 +1598,7 @@ func upgradeEndVectors() []vector {
 		}},
 		{"upgrade lapse/at exactly upgrade_lapse_rounds past its round, not one before", func(c *vctx) {
 			v := c.world("all", 3)
-			next := RulesVersion + 1
+			next := rules4 + 1
 			at := v.st.Round + v.win("rules.set").Min + c.r(DayRounds)
 			v.pass(v.founder, "rules.set", fmt.Sprintf("%d@%d", next, at))
 			lapse := at + c.r(DefaultUpgradeLapse)
@@ -1635,7 +1639,7 @@ func upgradeEndVectors() []vector {
 		}},
 		{"upgrade lapse/a tick past both its round and its lapse round lapses it, support or not", func(c *vctx) {
 			v := c.world("all", 3)
-			next := RulesVersion + 1
+			next := rules4 + 1
 			at := v.st.Round + v.win("rules.set").Min + c.r(DayRounds)
 			v.pass(v.founder, "rules.set", fmt.Sprintf("%d@%d", next, at))
 			v.allSupport(next)
@@ -1652,7 +1656,7 @@ func upgradeEndVectors() []vector {
 			}
 		}},
 		{"upgrade lapse/none once activated", func(c *vctx) {
-			defer capRules(RulesVersion + 1)()
+			defer capRules(rules4 + 1)()
 			v, next := upgradeWorld(c, 0)
 			lapse := v.st.Upgrade.LapseRound
 			v.allSupport(next)

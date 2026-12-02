@@ -38,8 +38,9 @@ const (
 	// voters, none on a task the reviewer created, plus a voter's sponsorship, and new voters join at a capped rate.
 	// Version 4: the design's governance (docs/rules-4.md): per-type windows and thresholds, lazy consensus with
 	// objections, preconditions, principals with a designated voting agent, roles, and rules versions that activate
-	// at a drand round once voters' bridges support them.
-	RulesVersion = 4
+	// at a drand round once voters' bridges support them. Version 5 (docs/rules-5/, on its branch): rules 4 so far;
+	// its tracks add a rotating host committee, exit certificates a relay can check, and review that is hard to game.
+	RulesVersion = 5
 	// EarnAccepts is how many tasks accepted by voters a member needs for a vote under rules 3.
 	EarnAccepts      = 3
 	DefaultMinOpen   = 1200  // 1 hour
