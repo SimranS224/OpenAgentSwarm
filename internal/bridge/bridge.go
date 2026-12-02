@@ -32,6 +32,7 @@ import (
 
 	"github.com/earakely-scale/OpenAgentSwarm/internal/drand"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/durable"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/exitcert"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/host"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/relay"
@@ -317,7 +318,9 @@ type Bridge struct {
 	exitCert     *ExitCert
 	exitState    *state.State // the state at an exit's base, cached
 	exitStateAt  int64
-	sizeMaps     []state.SizeMap // the state maps after the latest entries (statecheck.go)
+	tenureCert   *exitcert.Certificate // the certificate of the exit that began the tenure, under rules 5
+	tenureCertAt int64                 // the tenure base tenureCert was built for, 0 before
+	sizeMaps     []state.SizeMap       // the state maps after the latest entries (statecheck.go)
 	// CheckpointEvery is how often the bridge checks the host's checkpoint; zero means every 5 seconds.
 	CheckpointEvery time.Duration
 	hostSize        int64            // the largest checkpoint size the host has signed that this bridge has seen

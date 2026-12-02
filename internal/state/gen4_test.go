@@ -18,9 +18,21 @@ import (
 // support for the next rules version, cancels of a scheduled one, sponsorships rules 4 refuses and beacon switches,
 // with windows and lapses short enough that proposals open, close, conflict, apply provisionally and activate, and
 // upgrades activate, are cancelled and lapse, within the log.
-func randomLog4(seed uint64, n int) *gen {
+func randomLog4(seed uint64, n int) *gen { return randomLogRules(seed, n, 4) }
+
+// randomLogRules is randomLog4's log on a genesis of the rules given, 4 or later.
+func randomLogRules(seed uint64, n, rules int) *gen {
+	g := newGen4(seed, rules)
+	for len(g.log) < n {
+		g.randomStep()
+	}
+	return g
+}
+
+// newGen4 is randomLog4's generator, after its genesis and first tick.
+func newGen4(seed uint64, rules int) *gen {
 	cr := rand.New(rand.NewPCG(seed, 11))
-	cfg := genConfig{rules: 4, v4: true, password: cr.IntN(6) == 0, voteAll: cr.IntN(3) == 0, bad: 0.06,
+	cfg := genConfig{rules: rules, v4: true, password: cr.IntN(6) == 0, voteAll: cr.IntN(3) == 0, bad: 0.06,
 		tickEvery: 3 + cr.IntN(8), lease: uint64(3 + cr.IntN(30)), minOpen: 1, maxOpen: uint64(4 + cr.IntN(24)),
 		standbys: cr.IntN(3), relay: cr.IntN(4) == 0}
 	if cr.IntN(3) == 0 {
@@ -53,9 +65,6 @@ func randomLog4(seed uint64, n int) *gen {
 	g := newGen(seed, cfg)
 	g.genesis()
 	_ = g.tick(1000)
-	for len(g.log) < n {
-		g.randomStep()
-	}
 	return g
 }
 

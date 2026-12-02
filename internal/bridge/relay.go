@@ -276,6 +276,9 @@ func (b *Bridge) relayProofLocked() *relay.Proof {
 	}
 	b.relayProof = &relay.Proof{Checkpoint: b.cpRaw, Tick: relay.TickProof{Index: tick.Index, Message: bytes.Clone(msg),
 		Inclusion: incl}, Member: leaf(mem), Policy: leaf(pol), Base: base, Host: host}
+	if base != nil {
+		b.relayProof.Exit = b.tenureCertLocked()
+	}
 	return b.relayProof
 }
 

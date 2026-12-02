@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/earakely-scale/OpenAgentSwarm/internal/exitcert"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/tlog"
 )
@@ -1037,6 +1038,15 @@ func (g *gen) randomExit() {
 	if g.st.Moving == nil {
 		for _, v := range g.voters() {
 			if g.chance(0.8) {
+				if g.st.RulesIn() >= 5 && g.st.Supports() >= 5 {
+					g.msgs++                                // as messageAt does, so later messages keep their ids
+					m, err := exitcert.Sign(x, v.id, v.key) // the one form rules 5 counts
+					if err != nil {
+						panic(err)
+					}
+					sigs = append(sigs, m)
+					continue
+				}
 				act := map[string]any{"oas": "exit.sign", "swarm": x.Swarm, "tenure": x.Tenure, "base_size": x.BaseSize,
 					"base_root": x.BaseRoot, "target": x.Target}
 				_, m := g.messageAt(v, v.key, x.Swarm, act, "", 1, "")

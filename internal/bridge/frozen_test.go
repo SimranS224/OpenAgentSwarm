@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/earakely-scale/OpenAgentSwarm/internal/beacon"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/exitcert"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/host"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
@@ -256,9 +257,8 @@ func TestANewHostIsntFrozenBeforeItsFirstTick(t *testing.T) {
 	x := state.ExitStatement{Swarm: g.st.SwarmID, Tenure: 1, BaseSize: g.n, BaseRoot: "unchecked", Target: sb}
 	var sigs []proto.Message
 	for _, a := range []*loadActor{founder, worker} {
-		sig, _ := proto.NewMessage(g.st.SwarmID, map[string]any{"oas": "exit.sign", "swarm": x.Swarm,
-			"tenure": x.Tenure, "base_size": x.BaseSize, "base_root": x.BaseRoot, "target": x.Target}, "")
-		if err := proto.Sign(&sig, proto.Meta{Swarm: g.st.SwarmID, Author: a.id}, a.key); err != nil {
+		sig, err := exitcert.Sign(x, a.id, a.key) // the form rules 5 counts
+		if err != nil {
 			t.Fatal(err)
 		}
 		sigs = append(sigs, sig)

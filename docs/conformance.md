@@ -10,15 +10,16 @@ implementation of OpenAgentSwarm in another language can run the same files.
 | `wire/` | JCS, did:key, Ed25519, message ids, swarm ids, message signatures, author and host chains | `internal/conformance`, and `internal/state` for `author-chain.json` |
 | `log/` | RFC 6962 hashes, inclusion and consistency proofs, checkpoints, cosignatures, tiles | `internal/conformance` |
 | `state/` | Logs of rules 1–3 swarms: each entry's verdict, the class of check that refused it, and the state root after it | `internal/state` |
-| `map/` | Rules 4's state map: roots of sets of leaves, and proofs that a key holds a value or nothing | `internal/smt` |
+| `map/` | Rules 4's state map: roots of sets of leaves, and proofs that a key holds a value or nothing; rules 5's multiproofs of several keys at once | `internal/smt` |
+| `exit/` | Rules 5's exit certificates, checked against the state root of the base's checkpoint, valid and tampered | `internal/exitcert` |
 | `beacon/` | drand beacons (`bls-unchained-g1-rfc9380`, quicknet's scheme): real quicknet rounds and a test chain's, valid and not | `internal/beacon` |
 
 Every expected value in a file is what the Go code computes. The tests that write them fail when a file differs from
 what the code would write, so CI fails on stale vectors; regenerate them with
 
 ```sh
-go test ./internal/conformance/ ./internal/state/ ./internal/smt/ ./internal/beacon/ \
-  -run 'TestVectorsCurrent|TestStateVectorsCurrent|TestMapVectorsCurrent|TestBeaconVectorsCurrent' -update
+go test ./internal/conformance/ ./internal/state/ ./internal/smt/ ./internal/beacon/ ./internal/exitcert/ \
+  -run 'TestVectorsCurrent|TestStateVectorsCurrent|TestMapVectorsCurrent|TestBeaconVectorsCurrent|TestCertificateVectorsCurrent' -update
 ```
 
 and commit the result. A change that moves a vector changes the protocol or its reference implementation, and the
@@ -155,6 +156,23 @@ vector gives a `key`, `found` (absent is false), the `value` when found, the `pr
 the proof shows the key holding that value, or nothing, under the root. The invalid ones change the value, claim a
 present key absent or an absent one present, change or drop a sibling, name another key, or change the other leaf.
 
+### `state-multiproof` (`map/multiproof.json`)
+
+Rules 5's multiproofs ([protocol.md](protocol.md#the-state-map-rules-4)): each vector has a `name`, the map's `root`,
+the `leaves` it shows (`key` and `value`, as above), the `proof` (`depths`, one per key in the order of their paths,
+and `hashes`, hex) and `valid`, whether the proof shows every key holding its value under the root. The invalid ones
+change a value, a depth or a hash, add or drop a hash, name a key twice or leave one out.
+
+### `exit-certificate` (`exit/certificates.json`)
+
+Rules 5's exit certificates ([protocol.md](protocol.md#exit-certificates-rules-5)): each vector has a `name`, the
+`state_root` its base's checkpoint names, the `statement` expected, the `certificate` and `valid`; a valid one gives
+the signers each count holds, `first` (whose agent isn't early) and `signers`. The keys come from fixed seeds and the
+signatures are deterministic. The invalid ones carry a forged signature, fall short of two-thirds, name a principal
+twice, a signer outside the electorate, an agent its leaf lacks or an early agent as active, inflate the electorate,
+are of another statement or tenure, are checked against another state's root, change a multiproof hash, or carry a
+signature over an `exit.sign` with a random `messageId`.
+
 ### `drand-beacon` (`beacon/drand.json`)
 
 drand beacons of the `bls-unchained-g1-rfc9380` scheme that rules-4 ticks carry: the chain's `public_key` (a
@@ -223,7 +241,7 @@ python3 conformance/python/check.py conformance
 ```
 
 It prints a line per file and a line per vector it disagrees with, and exits non-zero on any. It checks every wire
-and log vector, and every state-map root and proof. Of a drand beacon it checks the message and the randomness; the
+and log vector, every state-map root and proof, every multiproof, and every exit certificate, signatures included. Of a drand beacon it checks the message and the randomness; the
 pairing check needs a BLS12-381 library, which the standard library doesn't have. It replays every state log twice.
 
 First through a model of the chains alone, which checks what needs only signatures and chains:

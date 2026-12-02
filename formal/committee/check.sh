@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Model-checks Committee.tla with TLC. Each config either passes or fails as recorded below; anything else fails this
 # script. Needs Java (checked with 21) and curl. TLA2TOOLS names the jar (downloaded there and checked if missing);
-# TLC_OUT keeps the logs; TLC_WORKERS sets TLC's workers (default: the cores). Name configs to run only those; the
-# configs in deep run only when named. The jar is TLA+ v1.7.4's, the last full release: v1.8.0 is a pre-release whose
-# jar GitHub replaces with each build, so no digest of it stays pinned.
+# TLC_OUT keeps the logs; TLC_WORKERS sets TLC's workers (default auto). Name configs to run only those; the configs in
+# deep run only when named. The jar is TLA+ v1.7.4's, the last full release: v1.8.0 is a pre-release whose jar GitHub
+# replaces with each build, so no digest of it stays pinned.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 
@@ -36,12 +36,22 @@ expect=(
   "four pass"
   "tickgate-prefix Invariant InTerm is violated"
   "forced-prefix Invariant Bounded is violated"
-  "skip-prefix Temporal properties were violated"
+  "skip-prefix Temporal property Settles was violated"
   "order-prefix Invariant OneHostPerTenure is violated"
-  "silent-prefix Temporal properties were violated"
+  "silent-prefix Temporal property Settles was violated"
 )
 
 deep=" two-msgs committee-deep four "
+# TLC 1.7 reports a broken temporal property without naming it. A config that expects one checks it alone, so its
+# generic report is that property's.
+liveness_violated() {
+  local prop
+  [[ $2 == "Temporal property "*" was violated" ]] || return 1
+  prop=${2#Temporal property }; prop=${prop% was violated}
+  grep -q 'Error: Temporal properties were violated.' "$3" || return 1
+  [ "$(awk '/^PROPERT/{f=1; sub(/^PROPERT[A-Z]*/, "")} f && /^[A-Z_]+([ \t]|$)/ && !/^PROPERT/{f=0} f' "$here/$1.cfg" |
+    tr -s ' \t\n' ' ' | sed 's/^ //; s/ $//')" = "$prop" ]
+}
 failed=0
 for row in "${expect[@]}"; do
   cfg=${row%% *} want=${row#* }
@@ -49,7 +59,7 @@ for row in "${expect[@]}"; do
   if [ $# -eq 0 ] && [[ $deep == *" $cfg "* ]]; then continue; fi
   log=$out/$cfg.log
   start=$(date +%s)
-  (cd "$here" && java -XX:+UseParallelGC -Xss16m -cp "$jar" tlc2.TLC -workers "${TLC_WORKERS:-$(getconf _NPROCESSORS_ONLN)}" -deadlock \
+  (cd "$here" && java -XX:+UseParallelGC -Xss16m -cp "$jar" tlc2.TLC -workers "${TLC_WORKERS:-auto}" -deadlock \
     -cleanup -metadir "$out/$cfg.states" -config "$cfg.cfg" Committee.tla) > "$log" 2>&1 || true
   secs=$(( $(date +%s) - start ))
   stats=$(grep -E 'states generated' "$log" | tail -1 || true)
@@ -60,7 +70,7 @@ for row in "${expect[@]}"; do
     else
       echo "FAIL $cfg: expected to pass; see $log"; failed=1
     fi
-  elif grep -q "Error: $want" "$log"; then
+  elif grep -q "Error: $want" "$log" || liveness_violated "$cfg" "$want" "$log"; then
     echo "ok   $cfg: $want, as expected; $stats (${secs}s)"
   else
     echo "FAIL $cfg: expected \"$want\"; see $log"; failed=1

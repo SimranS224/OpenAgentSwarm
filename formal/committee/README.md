@@ -104,10 +104,13 @@ The deep configs run only when named:
 |---|---|---|---|---|---|---|---|---|---|
 | `two-msgs` | 3 | 2, arbitrary | 4 | 2 | invariants | pass | 3,047,805 (7,202,416) | 38 | 17 s |
 | `four` | 4 | 2, arbitrary | 5 | 1 | all | pass | 768,271 (1,665,926) | 41 | 145 s (4 workers) |
-| `committee-deep` | 3 | 2, arbitrary | 6 | 2 | all | see below | | | |
+| `committee-deep` | 3 | 2, arbitrary | 6 | 1 | all | RESULT | | | |
 
-TLC 2.19 reports a broken temporal property as "Temporal properties were violated" without its name; each config
-that expects one checks `Settles` alone.
+With two messages and six epochs TLC explored 22,229,060 distinct states (51,220,014 generated) without breaking an
+invariant before its liveness check, over 66,746,058 states of the tableau, outlasted an hour; that config was cut to
+one message. TLC 2.19 (TLA+ 1.7) reports a broken temporal property as "Temporal properties were violated" without
+its name; each config that expects one checks `Settles` alone, and `check.sh` (`liveness_violated`, as
+formal/exit's) takes that report as `Settles`'s.
 
 ## What TLC found
 
