@@ -528,7 +528,6 @@ export const PAGES: Row[] = [
  */
 export const DEBT: { pages: string[]; rule: string; within: string; why: string }[] = [
   { pages: ["join", "start", "run"], rule: "link-in-text-block", within: ".prose", why: "links in running text differ from it by colour alone" },
-  { pages: ["home", "overview", "watch", "history"], rule: "label-content-name-mismatch", within: ".orbit-agent", why: "an orbit's agent is named by its id but shows its initials" },
   { pages: ["history"], rule: "scrollable-region-focusable", within: '[class*="_cols"]', why: "the history's columns scroll sideways on a phone but can't take focus" },
   { pages: ["code", "folder"], rule: "nested-interactive", within: ".map-svg", why: "the code map is an image whose tiles are links" },
   { pages: ["task", "accepted task", "waiting task"], rule: "nested-interactive", within: `svg[role="img"][aria-label^="The task's life"]`, why: "the task's story is an image with links in it" },

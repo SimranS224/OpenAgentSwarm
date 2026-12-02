@@ -165,6 +165,21 @@ node scripts/load.mjs --steps 1,10,100,1000,10000 --cdn
 When a route means to grow, `node scripts/budgets.mjs --update` sets every budget 4% above the build, and the commit
 says why.
 
+`node scripts/lighthouse.mjs` (Node 22.19 or later) runs pinned Lighthouse as a phone on a slow network over the pages
+visitors land on, against a production server (`--site`, http://localhost:3706) and one of its swarms (`--swarm
+host/handle`), and prints each page's scores, metrics and what cost it a point. It reaches the server through a proxy
+that names the site's domain as the host, as production's visitors do, since any other host is sent noindex.
+
+## Real visitors
+
+One page load in four, never an automated browser's, measures its Core Web Vitals (`lib/vitals.ts`, on web-vitals) and
+sends them to `/api/vitals` when the page is hidden, which logs a `web-vital {...}` line a metric: the path without its
+query, the value, its rating, how the page was reached, the window's width (CSS pixels, not the screen's) and the
+connection's speed, and what explains it (the LCP element and where its time went, the element of the slowest
+interaction, the one that shifted most). `node scripts/vitals.mjs <log export> [--day YYYY-MM-DD]` reads a log export
+in any of its forms and gives each route's 75th percentile and share rated good for every metric, as Chrome's field data
+does, and what the slow loads had in common.
+
 CI runs the first two as `web` and the rest as `web-e2e` in `.github/workflows/ci.yml`: three runners at once (the
 current index with the budgets, the older one, and 503 with none), each keeping its report, traces and server log
 when it fails. Deployment settings live outside this repository.
