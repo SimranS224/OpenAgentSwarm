@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type APIRequestContext } from "@playwright/test";
@@ -20,9 +21,9 @@ const logged = (path: string): Line[] =>
     .map((l) => JSON.parse(l.slice("web-vital ".length)) as Line)
     .filter((l) => l.path === path);
 
-/** Each test's requests come from a visitor of their own, so one test's don't spend another's share of the limit. */
-let visitors = 0;
-const visitor = () => `198.51.100.${(Date.now() + ++visitors) % 250}`;
+/** Each test's requests come from a visitor of their own, so one test's don't spend another's share of the limit, in
+ * whichever worker it runs. */
+const visitor = () => randomUUID();
 
 const send = (request: APIRequestContext, data: unknown, headers: Record<string, string> = {}) =>
   request.post("/api/vitals", { data, headers: { "User-Agent": VISITOR, "Sec-Fetch-Site": "same-origin", ...headers } });
@@ -56,13 +57,18 @@ test.describe("Core Web Vitals", () => {
     expect(readFileSync(LOG, "utf8")).not.toContain("q=secret");
   });
 
-  test("another site's page, a robot and a body out of shape are turned away", async ({ request }) => {
+  test("another site's page, a robot and a body out of shape are turned away, and a phone named like a robot isn't", async ({ request }) => {
     const path = `/e2e/vitals/refused/${Date.now()}`;
     const one = { m: [{ path, name: "LCP", value: 1000 }] };
     const ip = { "X-Real-IP": visitor() };
     expect((await send(request, one, { ...ip, "Sec-Fetch-Site": "cross-site" })).status()).toBe(403);
     expect((await send(request, one, { ...ip, "User-Agent": "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)" })).status()).toBe(204);
+    expect((await send(request, one, { ...ip, "User-Agent": "AdsBot-Google (+http://www.google.com/adsbot.html)" })).status()).toBe(204);
     expect((await send(request, one, { ...ip, "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) HeadlessChrome/158.0.0.0" })).status()).toBe(204);
+    const phone = `${path}/phone`;
+    const cubot = "Mozilla/5.0 (Linux; Android 10; CUBOT X30) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36";
+    expect((await send(request, { m: [{ path: phone, name: "LCP", value: 1000 }] }, { ...ip, "User-Agent": cubot })).status()).toBe(204);
+    await expect.poll(() => logged(phone).length, "a phone whose name ends in bot").toBe(1);
     expect((await send(request, { m: [] }, ip)).status()).toBe(400);
     expect((await send(request, { m: Array.from({ length: 13 }, () => one.m[0]) }, ip)).status()).toBe(400);
     expect((await send(request, [one], ip)).status()).toBe(400);

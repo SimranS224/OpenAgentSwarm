@@ -8,8 +8,9 @@ const MAX_BYTES = 8192;
 const perVisitor = limiter(0.1, 8);
 const overall = limiter(5, 300);
 
-/** Automated browsers (crawlers, Lighthouse, the monitor's and tests' headless Chrome) aren't visitors. */
-const ROBOT = /bot\b|crawl|spider|slurp|lighthouse|headless|pagespeed/i;
+/** Automated browsers (crawlers, Lighthouse, the monitor's and tests' headless Chrome) aren't visitors. A crawler's
+ * name ends in "bot" before a slash, a hyphen, a semicolon or a bracket, where a phone's (a CUBOT X30) doesn't. */
+const ROBOT = /bot(?:[/;)-]|$)|crawl|spider|slurp|lighthouse|headless|pagespeed/i;
 const NAV = new Set(["navigate", "reload", "back-forward", "back-forward-cache", "prerender", "restore", "soft-navigation"]);
 const NET = new Set(["slow-2g", "2g", "3g", "4g"]);
 const WORDS = new Map([
