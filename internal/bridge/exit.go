@@ -315,6 +315,12 @@ func (b *Bridge) stateAtLocked(n int64) (*state.State, error) {
 	if b.exitState != nil && b.exitStateAt == n {
 		return b.exitState, nil
 	}
+	if b.st.RulesIn() >= 5 && n == b.entries.len() && b.entries.bad == 0 && b.frozen == nil {
+		// The base is the whole replica, as a committee's handoff's is every epoch: its state is the replica's, which a
+		// copy gives without replaying the log.
+		b.exitState, b.exitStateAt = b.st.Clone(), n
+		return b.exitState, nil
+	}
 	st := b.newState()
 	r := b.entries.reader(&b.tree)
 	defer r.close()

@@ -183,7 +183,8 @@ failed:
 - **`handoff` (stalled)**: the log is frozen by `epoch.end`, drand is `handoff_rounds` past the round the bridge first
   saw it, and the relay holds no notice of the next tenure that checks out.
 - **`handoff` (silent winner)**: the relay's first notice of the next tenure checks out, and the member it names hasn't
-  served that tenure with a witnessed checkpoint `handoff_rounds` after the notice's receipt round.
+  served that tenure with a witnessed checkpoint `handoff_rounds` after the notice's receipt round. (Designed and
+  modelled; the bridges don't find it yet: see Implementation.)
 - **Stall**: as today, but a relayed message counts as waiting until a witnessed checkpoint covers it, not merely once
   the host logs it, so a host that logs messages and never has them witnessed stalls.
 
@@ -264,7 +265,9 @@ serves held the swarm, as `silent-prefix` shows). TLC then found, in order:
 ## Cost
 
 Each handoff adds two entries (`epoch.end`, `host.exit`), one import on the incoming member (it streams its copy into
-its host), and on every bridge one re-point that keeps its replica. At the default hour a quiet swarm grows by 48
+its host), and on every bridge one re-point that keeps its replica, checking the incoming member's notice against a
+copy of its state rather than a replay of the log (a voted move's re-point replays it; once a week that is fine, once
+an hour on a long log it isn't). At the default hour a quiet swarm grows by 48
 entries a day and every member reconnects 24 times a day. A message sent while the log is frozen goes to the relay
 after `RelayAfter` and is forced in at the takeover.
 
@@ -287,8 +290,9 @@ Built, under `RulesIn() >= 5` (rules 1 to 4 replay exactly as before: their vect
 - Relay: a skip's notice decides, by the `handoff` leaf its proof carries.
 - End to end: `TestCommitteeRotates` (three hosts through five tenures while two members post),
   `TestCommitteeSkipsAMemberThatIsDown`, `TestChaosCommitteeForcedInclusion` (a leader withholds a member's post; the
-  next leader logs it right after its `host.exit`) and `TestChaosCommitteeCensoringSuccessorIsCaught` (the next leader
-  leaves it out too; every bridge raises the omission at its first clock entry and the members exit past it).
+  next leader logs it right after its `host.exit`), `TestChaosCommitteeCensoringSuccessorIsCaught` (the next leader
+  leaves it out too; every bridge raises the omission at its first clock entry and the members exit past it) and
+  `TestChaosCommitteeLeaderThatWontHandOff` (a stalled leader is left by an exit to the next member in rotation).
 
 Left to do:
 

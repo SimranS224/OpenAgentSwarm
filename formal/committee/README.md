@@ -32,17 +32,18 @@ or exit completes, members follow, a restart loses nothing) are what a single ha
   to drand's epoch when it imports by an exit, and, with `TickGate` off, tick past its term. In mode `down` it never
   answers or acts.
 
-| Action | Go (to be, under rules 5) |
+| Action | Go, under rules 5 |
 |---|---|
-| `Tick(h)` | `Swarm.tick`, refused by `State.tick` at or past `TermEnd` |
-| `EndEpoch(h, x)` | the host's `epoch.end` at its deadline (`NextDeadline` includes `TermEnd`), after `DrainRelay` |
-| `Witness(h)` | `Swarm.Checkpoint` and the witnesses; the standbys' `step` |
-| `Claim(m)` | `Bridge.ClaimMove` on the incoming member's copy |
-| `Forge` | any `host.move` post; the relay and bridges check it (`movingAtBase`, `checkNoticeLocked`) |
-| `Import(m, i)` | `Standby.promote` -> `importSwarm` -> `Host.Import`, then the forced entries |
-| `RivalImport(m, i)` | the same on a second machine, which `Order` rules out |
-| `PostExit` | `progressExit` -> `postNotice`, with the committee's target order and the tenure-skipping exit |
-| `Log(m)` | `Swarm.DrainRelay` |
+| `Tick(h)` | `Swarm.tick`; `State.tick` refuses one at or past `TermEnd` (`committeeTick`) |
+| `EndEpoch(h, x)` | `Swarm.endTerm` once drand passes `TermEnd` (after `DrainRelay`, at `EpochEndRound`); `State.epochEnd` |
+| `Witness(h)` | `Swarm.Checkpoint` and the witnesses; each standby's `step` cosigns once final |
+| `Claim(m)` | `Bridge.ClaimMove` on the incoming member's copy, from `Standby.promote` |
+| `Forge` | any `host.move` post; the relay (`movingAtBase`) and bridges (`checkNoticeLocked`) check it |
+| `Import(m, i)` | `Standby.promote` -> `importSwarm` -> `Host.Import`, then `Swarm.drainForced`; `State.committeeExit` |
+| `RivalImport(m, i)` | the same on a second machine, which the relay's first notice (`ClaimMove`, `progressExit`) rules out |
+| `PostExit` | `progressExit` -> `postNotice` with `exitTargetsLocked`, on `committeeFailureLocked`'s finding; the skip of a silent winner (tenure + 2) is in the rules only |
+| `Log(m)` | `Swarm.DrainRelay`, and at a takeover `drainForced` |
+| `Omission` with `owed` | `checkRelayedLocked`'s forced check (`forcedBelow`) at the new tenure's first clock entry |
 
 **Timeliness.** Honest members are timely: drand doesn't move to the next epoch while an honest member owes something
 due within the epoch (log what the relay holds, hand off once its term ends, have its checkpoints witnessed, take over
