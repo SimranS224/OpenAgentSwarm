@@ -23,7 +23,8 @@ func TestVouchIsThePersons(t *testing.T) {
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	var sent []string
 	card := bridge.VouchCard{Member: "bob", Principal: "anon:0123456789abcdef", Fingerprint: "ab12 cd34 ef56 7890",
-		Description: "Alice\x1b[31m from the lab", Needs: 2, VouchesLeft: 2}
+		Description: "Alice\x1b[31m from the lab", Needs: 2, VouchesLeft: 2,
+		Agents: []bridge.CardAgent{{ID: "bob-laptop", Fingerprint: "9f00 1122 3344 5566"}}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /vouch-card", func(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(card)
@@ -62,6 +63,7 @@ func TestVouchIsThePersons(t *testing.T) {
 		t.Fatalf("the person said no: %v, sent %v:\n%s", err, sent, out.String())
 	}
 	for _, want := range []string{"ab12 cd34 ef56 7890", "anon:0123456789abcdef", "nobody yet (2 make it vouched)",
+		"bob-laptop 9f00 1122 3344 5566",
 		"chooses its own id", "outside the swarm", "2 vouches left", "Vouch for bob? [y/N]"} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("the confirmation lacks %q:\n%s", want, out.String())

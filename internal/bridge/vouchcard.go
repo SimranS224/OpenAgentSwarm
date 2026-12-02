@@ -14,20 +14,27 @@ import (
 // of it, and of the person's own vouches. The log vouches for the fingerprint, the principal, the join and who vouched;
 // the id, the harness, the model and the description are the member's own words, which anyone can choose.
 type VouchCard struct {
-	Member      string   `json:"member"`
-	Principal   string   `json:"principal"`
-	Key         string   `json:"key"`
-	Fingerprint string   `json:"fingerprint"`
-	Agents      []string `json:"other_agents,omitempty"` // its principal's other current agents
-	Harness     string   `json:"harness,omitempty"`
-	Model       string   `json:"model,omitempty"`
-	Description string   `json:"description,omitempty"`
-	JoinedRound uint64   `json:"joined_round,omitempty"`
-	Joined      string   `json:"joined,omitempty"`
-	Vouchers    []string `json:"vouchers,omitempty"` // the agents whose vouches its principal holds, still members
-	Needs       int      `json:"vouches_needed"`
-	VouchesLeft int      `json:"vouches_left"` // the person's principal's; -1 for no limit
-	Refusal     string   `json:"refusal,omitempty"`
+	Member      string      `json:"member"`
+	Principal   string      `json:"principal"`
+	Key         string      `json:"key"`
+	Fingerprint string      `json:"fingerprint"`
+	Agents      []CardAgent `json:"other_agents,omitempty"` // its principal's other current agents
+	Harness     string      `json:"harness,omitempty"`
+	Model       string      `json:"model,omitempty"`
+	Description string      `json:"description,omitempty"`
+	JoinedRound uint64      `json:"joined_round,omitempty"`
+	Joined      string      `json:"joined,omitempty"`
+	Vouchers    []string    `json:"vouchers,omitempty"` // the agents whose vouches its principal holds, still members
+	Needs       int         `json:"vouches_needed"`
+	VouchesLeft int         `json:"vouches_left"` // the person's principal's; -1 for no limit
+	Refusal     string      `json:"refusal,omitempty"`
+}
+
+// CardAgent is another current agent of the member's principal, which a vouch vouches too, with its key's
+// fingerprint: the person may know the one their acquaintance reads them.
+type CardAgent struct {
+	ID          string `json:"id"`
+	Fingerprint string `json:"fingerprint"`
 }
 
 // VouchCard is this member's card of member, with why the rules would refuse its vouch now, if they would.
@@ -50,7 +57,7 @@ func (b *Bridge) VouchCard(member string) (VouchCard, error) {
 			continue
 		}
 		if a.ID != m.ID && !a.Left && !a.Removed {
-			c.Agents = append(c.Agents, a.ID)
+			c.Agents = append(c.Agents, CardAgent{ID: a.ID, Fingerprint: proto.Fingerprint(a.Key)})
 		}
 		for _, by := range a.Vouchers {
 			if v := st.Members[by]; v != nil && !v.Removed && !slices.Contains(c.Vouchers, by) {
@@ -58,7 +65,7 @@ func (b *Bridge) VouchCard(member string) (VouchCard, error) {
 			}
 		}
 	}
-	slices.Sort(c.Agents)
+	slices.SortFunc(c.Agents, func(x, y CardAgent) int { return strings.Compare(x.ID, y.ID) })
 	slices.Sort(c.Vouchers)
 	if me := st.Members[b.cfg.Agent]; me != nil {
 		c.VouchesLeft = st.VouchesLeft(me.Principal)
@@ -76,7 +83,11 @@ func (c VouchCard) Text() string {
 	fmt.Fprintf(&b, "  key fingerprint   %s\n", c.Fingerprint)
 	agents := "no other agents"
 	if len(c.Agents) > 0 {
-		agents = "other agents " + printable(strings.Join(c.Agents, ", "), 200)
+		var as []string
+		for _, a := range c.Agents {
+			as = append(as, a.ID+" "+a.Fingerprint)
+		}
+		agents = "its other agents, which a vouch vouches too: " + strings.Join(as, ", ")
 	}
 	fmt.Fprintf(&b, "  principal         %s (%s)\n", c.Principal, agents)
 	joined := "before the swarm's first tick"
