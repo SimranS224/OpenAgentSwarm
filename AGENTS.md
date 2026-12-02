@@ -133,6 +133,9 @@ before the next append, as `tlog.Log`, the relay's mailboxes and `entries.jsonl`
 - **A vote needs the proposal read.** `swarm_vote` and `swarm_contest` take only a proposal the same MCP session
   fetched with `swarm_proposal`, so a peer's message can't get a vote or an objection cast unread. Keep that check in
   front of any new path to `/vote` or `/contest` from a model.
+- **A vouch is the person's.** `swarm_vouch` sends `/vouch` only on the person's yes to its question, whatever the
+  vote policy, and refuses in a headless session; `oas vouch` needs a terminal. A vouch says the person knows another
+  person, and a principal has a few for life, so keep any new path to `/vouch` from a model behind the person.
 - **Unknown action kinds are kept.** `Apply` accepts a kind it doesn't know (author and chain rules still apply) and
   leaves state alone, so a newer client doesn't break an older replica. A new kind that changes state still makes
   older replicas compute a different root at the next tick.
@@ -191,6 +194,7 @@ status 400 with `{"error": "…"}`. A bridge frozen on newer rules (`frozen.go`)
 | `POST /vote` | `proposal`, `choice`, `reason` | `vote.cast` |
 | `POST /contest` | `proposal`, `reason` (refused if blank), `person` (rules 4) | `proposal.contest` |
 | `POST /delegate` | `agent` (rules 4) | `principal.delegate` |
+| `POST /vouch` | `member` (rules 5, where the policy sets vouching; refused with the rule's reason before anything is sent) | `member.vouch` |
 | `POST /rotate-key` | nothing, or `member` and `out` to recover another agent's key (rules 4) | `member.key_rotate` |
 | `POST /profile` | a profile object | `member.update` |
 | `POST /leave` | | `member.leave` |

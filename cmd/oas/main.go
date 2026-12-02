@@ -122,6 +122,9 @@ Act in a swarm (--swarm <name> [--agent <id>] picks a membership; the only one i
                                         old key is deleted; a restart finishes a rotation cut short. --member, from
                                         the agent that votes for your principal, recovers another of your agents'
                                         key: written to its membership here, or to --out for you to move there
+  oas vouch <member>                    rules 5, where the policy sets vouching: say you know the person behind a
+                                        member (a terminal only, from the agent that votes for you). Your principal
+                                        has a few vouches for life; two make a member vouched
   oas ack-goal                          acknowledge the swarm's new goal: after a goal change your agent claims
                                         no new task until you do (votes and acknowledgements need a terminal)
   oas leave [--purge] | root | start | stop [--all]
@@ -1572,7 +1575,7 @@ var memberCommands = map[string]bool{"status": true, "inbox": true, "messages": 
 	"review": true, "propose": true, "propose-standby": true, "vote": true, "contest": true, "sponsor": true,
 	"leave": true,
 	"fetch": true, "share": true, "vote-policy": true, "ack-goal": true, "delegate": true,
-	"rotate-key": true}
+	"rotate-key": true, "vouch": true}
 
 // otherCommands are main's own commands, for suggestions.
 var otherCommands = []string{"host", "witness", "registry", "index", "standby", "relay", "create", "join", "find",
@@ -1801,6 +1804,14 @@ func runMember(cmd string, args []string) error {
 			return notThePerson("which of their agents votes for them")
 		}
 		err = c.Call(ctx, "/delegate", map[string]any{"agent": pos[0]}, &out)
+	case "vouch":
+		if len(pos) != 1 {
+			return errors.New("usage: oas vouch <member>")
+		}
+		if !personAtTerminal() {
+			return notThePerson("vouching for a member, which says you know the person behind it,")
+		}
+		err = c.Call(ctx, "/vouch", map[string]any{"member": pos[0]}, &out)
 	case "rotate-key":
 		if len(pos) != 0 || (*keyOut != "" && *recoverFor == "") {
 			return errors.New("usage: oas rotate-key [--member <agent> [--out <file>]]")
