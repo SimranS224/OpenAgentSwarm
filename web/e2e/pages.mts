@@ -1,5 +1,5 @@
 import { expect, type Locator, type Page as Tab } from "@playwright/test";
-import { ARRIVAL, build, HOST, older, RESUBMITTED } from "./fake-index.mjs";
+import { ARRIVAL, build, HOST, older, PAUSED_REVIEW, RESUBMITTED } from "./fake-index.mjs";
 
 /** What the tests know of a swarm in the fake index, to name its pages. */
 export type Swarm = {
@@ -258,6 +258,14 @@ async function liveExample(p: Tab) {
   await expect(card.locator("pre[tabindex]"), "and shows it").toContainText('"swarms":');
 }
 
+/** On big, the waiting submission only two paused voters may review: the page names them as paused, among what to do
+ * first, since nothing reviews it until one works again. */
+async function pausedReviewers(p: Tab) {
+  const [a, b] = PAUSED_REVIEW.by;
+  await expect(p.locator("main")).toContainText(`${a} and ${b} may review it, and both are paused.`);
+  await expect(p.locator("main")).toContainText("waits for review, and every member who may review it is paused.");
+}
+
 /** The browser verifies big's whole log, then, on the next visit, only what's new: nothing, the log unchanged. */
 async function verifies(p: Tab) {
   await p.getByRole("button", { name: "Verify this swarm" }).click();
@@ -388,6 +396,7 @@ export const PAGES: Row[] = [
     path: (s) => s.handle === "big" && `${s.base}/health`,
     landmark: heading("What to do"),
     says: old ? /sent back three times and wait for a person/ : /tasks were sent back three times and wait for a person.*oas reopen t-[0-9a-f]{10}/s,
+    act: old ? undefined : pausedReviewers,
     slow: true,
   },
   { name: "health of a swarm with no tasks", path: (s) => s.handle === "empty" && `${s.base}/health`, landmark: heading("What to do"), says: /The swarm has no tasks yet/ },

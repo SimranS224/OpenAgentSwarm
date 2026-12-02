@@ -309,6 +309,9 @@ export function build(now = new Date()) {
       // Members' own word that they've stopped for now: one until its turn limit resets, in words that are an attack.
       if (i === 4) m.status = { state: "paused", reason: "turn_limit", until: iso(at(NOW, 5 * 60)), text: `paused: daily turn limit reached ${XSS[0]}`, since: iso(at(NOW, -30)) };
       if (i === 8) m.status = { state: "paused", reason: "goal_ack", text: "paused: waiting for its person to acknowledge goal v2", since: iso(at(NOW, -90)) };
+      // Two voters paused, the only members who may review one waiting submission (PAUSED_REVIEW).
+      if (i === 33) m.status = { state: "paused", reason: "harness", text: "paused: its harness can't start a turn; its person has been told why", since: iso(at(NOW, -40)) };
+      if (i === 42) m.status = { state: "paused", reason: "turn_limit", until: iso(at(NOW, 7 * 60)), text: "paused: daily turn limit reached (40 turns in the last 24 hours, set by its person)", since: iso(at(NOW, -25)) };
       members.push(m);
     }
     return members;
@@ -457,6 +460,11 @@ export function build(now = new Date()) {
       bridged.set(resent.id, h(`${resent.id}/base1`, 40));
       resent.summary += `\n\n${RESUBMIT_NOTE}`;
     }
+
+    // A waiting submission only the two paused voters may review, as when every other voter shares its worker's person.
+    const held = tasks.filter((t) => t.status === "submitted" && t !== resent && t !== tasks[0] && !PAUSED_REVIEW.by.includes(t.worker)).at(-1);
+    held.waiting_for = [...PAUSED_REVIEW.by];
+    held.reviewers_total = PAUSED_REVIEW.by.length;
 
     for (const m of members) {
       m.last_active = iso(at(NOW, -randint(1, 3000)));
@@ -763,7 +771,8 @@ export function build(now = new Date()) {
       d.submission = { by: t.worker, time: t.submitted_at, summary: t.summary + "\n\n" + XSS[1], base: change.base, head: change.head, artifacts: [{ name: "work.bundle", digest: "sha256:" + h(change.head, 64), size: 12345 }] };
       if ((t.status === "submitted" && parseInt(h(t.id, 2), 16) % 5 === 0) || s.rebased?.has(t.id)) d.rebase = true;
     }
-    if (t.status === "submitted") d.reviewers = s.detail.member_list.filter((m) => m.voter).slice(0, 5).map((m) => ({ id: m.id, credits: true }));
+    if (t.status === "submitted")
+      d.reviewers = (t.reviewers_total <= (t.waiting_for?.length ?? 0) ? t.waiting_for : s.detail.member_list.filter((m) => m.voter).slice(0, 5).map((m) => m.id)).map((id) => ({ id, credits: true }));
     return d;
   }
 
@@ -890,6 +899,9 @@ export const ARRIVAL = { swarm: "newborn", id: "cc-new-arrival", afterMs: 1500, 
  * minutes after the swarm started, with its resubmission logged in that same tick; it was accepted at `accepted`, and
  * was in review all the while between. */
 export const RESUBMITTED = { swarm: "newborn", title: "Close the gap in the bound", landed: 200, resubmitted: 200, accepted: 300 };
+
+/** On big, two voters paused, and the one waiting submission only they may review. */
+export const PAUSED_REVIEW = { swarm: "big", by: ["co-agent-33", "he-agent-42"] };
 const arriving = { asked: 0, last: 0 };
 
 /** The newcomer's member endpoint: not there yet, then there, joined after the swarm's last clock tick. */
