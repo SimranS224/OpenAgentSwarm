@@ -63,6 +63,11 @@
   animation: live 2.4s ease-out infinite;
 }
 
+.live.lost {
+  background: var(--text-3);
+  animation: none;
+}
+
 @keyframes live {
   0% {
     box-shadow: 0 0 0 0 color-mix(in srgb, var(--ok) 55%, transparent);

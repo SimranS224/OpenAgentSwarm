@@ -185,7 +185,7 @@ export function StatusBoard({ initial }: { initial: Snapshot }) {
     <div className={`${s.board} ${s[snap.tone]}`}>
       <header className={s.hero}>
         <p className={s.kicker}>
-          <span className={s.live} aria-hidden="true" />
+          <span className={`${s.live}${unreachable ? ` ${s.lost}` : ""}`} aria-hidden="true" />
           Status · checked <Ago at={snap.at} now={now} /> · every 30 s
         </p>
         <h1 className={s.verdict}>
