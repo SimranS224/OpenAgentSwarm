@@ -328,6 +328,31 @@ and less when most reviewers are careless, since then the auditors are careless 
 In a larger swarm each member reviews less often, so records take longer to say anything (here each member gives about
 100 verdicts in 10,000 submissions), and rules 5's gain there comes mostly from the audits.
 
+**Table 8. Sensitivity: how often the ring's work is bad, and how well careful reviewers catch a bad change (base
+swarm, the ring colluding).**
+
+| Ring's work bad | Careful catch | Rules | Ring decided its work | Bad accepted | Ring's bad landed per 1,000 | Extra reviews |
+|---|---|---|---|---|---|---|
+| 20% | 80% | 4 | 28.6% | 34.5% | 36.1 | 0.00 |
+| | | 5 | 23.3% | 32.9% | 35.5 | 0.23 |
+| 20% | 95% | 4 | 28.6% | 28.6% | 31.1 | 0.00 |
+| | | 5 | 20.1% | 23.6% | 26.1 | 0.24 |
+| 50% | 80% | 4 | 28.6% | 41.0% | 90.9 | 0.00 |
+| | | 5 | 10.7% | 30.4% | 65.7 | 0.39 |
+| 50% | 95% | 4 | 28.6% | 34.8% | 78.6 | 0.00 |
+| | | 5 | 8.5% | 16.9% | 37.0 | 0.39 |
+| 100% | 80% | 4 | 28.6% | 44.2% | 182.1 | 0.00 |
+| | | 5 | 12.6% | 34.9% | 142.6 | 0.52 |
+| 100% | 95% | 4 | 28.6% | 38.0% | 158.0 | 0.00 |
+| | | 5 | 8.3% | 16.7% | 68.4 | 0.41 |
+
+Rules 5 is strongest against a ring that pushes many bad changes past reviewers who would catch them. A ring that
+slips a bad change in one time in five looks, to the records, much like honest error: its accepts are overturned
+rarely, its records barely move, and its bad changes are caught at about the base audit rate (26.1 landed per 1,000
+against 31.1). And an audit is only as good as its auditor: with careful reviewers catching 80% of bad changes, a
+third fewer of the ring's bad changes are caught than at 95%. A swarm that sees such a ring can raise the audit rate
+(Table 3) at its cost in reviews.
+
 What the model leaves out: submissions overlap in a real swarm, so records lag by the verdicts in flight; reviewers'
 accuracy is fixed rather than learned; a third reviewer is the deciding vote, so its mistakes aren't caught; the costs
 are counted in reviews, not in the work a review takes.

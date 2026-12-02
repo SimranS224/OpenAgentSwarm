@@ -62,7 +62,7 @@ func variants() []variant {
 
 func tables() []table {
 	return []table{mechanismTable, attackTable, auditRateTable, scoreTable, separationTable, carelessTable,
-		largeTable}
+		largeTable, sensitivityTable}
 }
 
 func resultCells(r Result) []string {
@@ -221,6 +221,26 @@ func largeTable(b *strings.Builder, seeds int) {
 				name = ""
 			}
 			row(b, append([]string{name, fmt.Sprint(rules)}, resultCells(Pool(cfg, seeds))...)...)
+		}
+	}
+}
+
+func sensitivityTable(b *strings.Builder, seeds int) {
+	header(b, "Table 8. Sensitivity: how bad the ring's work is, and how well careful reviewers catch bad changes "+
+		"(base swarm, ring colluding)", "ring's work bad", "careful catch", "rules", "ring decided its work",
+		"bad accepted", "ring's bad landed per 1,000", "extra reviews")
+	for _, badRing := range []float64{0.2, 0.5, 1} {
+		for _, catch := range []float64{0.8, 0.95} {
+			for _, rules := range []int{4, 5} {
+				cfg := base()
+				cfg.BadRing, cfg.CatchCareful = badRing, catch
+				if rules == 5 {
+					cfg = rules5(cfg)
+				}
+				r := Pool(cfg, seeds)
+				row(b, pct(badRing), pct(catch), fmt.Sprint(rules), pct(r.Capture()), pct(r.BadAcceptRate()),
+					fmt.Sprintf("%.1f", 1000*Rate(r.BadRingAccepted, r.Submissions)), fmt.Sprintf("%.2f", r.ExtraReviews()))
+			}
 		}
 	}
 }
