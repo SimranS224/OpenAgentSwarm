@@ -4,3 +4,15 @@
   font-size: 13.5px;
   color: var(--text-2);
 }
+
+.later a {
+  color: var(--text);
+  text-decoration: underline;
+  text-decoration-color: var(--line-2);
+  text-underline-offset: 2px;
+}
+
+.later a:hover {
+  color: var(--amber-2);
+  text-decoration-color: currentColor;
+}
