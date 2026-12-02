@@ -96,9 +96,11 @@ const rewritePage = (list) =>
     Buffer.from("]\n"),
   ]);
 const firstPost = LOG.entries.find((e) => e.kind === "msg.post" && e.index > 300).index;
+/** The text's first letter in the other case: the message changes and stays JSON. */
 const flipText = (msg) => {
-  const at = msg.indexOf('"text":"') + 8;
   const out = Buffer.from(msg);
+  let at = out.indexOf('"text":"') + 8;
+  while (!/[A-Za-z]/.test(String.fromCharCode(out[at]))) at++;
   out[at] ^= 0x20;
   return out;
 };
@@ -610,11 +612,12 @@ await check("the log's pages read an action's fields as the rules decode them: a
   const vote = view({ oas: "vote.cast", proposal: "p-1", PROPOSAL: "p-2", choice: "yes", Choice: "no" });
   assert.deepEqual([vote.v.proposal, vote.v.choice], ["p-1", "yes"], "canonical order puts PROPOSAL first, so proposal wins");
   const genesis = view({ oas: "swarm.genesis", Host_Key: "did:key:zMallory", host_key: "did:key:zHost", policy: { witnesses: [1], "witne\u017f\u017fes": [1, 2] } });
-  const said = entryEffects({ ...genesis.v, kind: "swarm.genesis" }, genesis.p.action, { host: "h", handle: "s" }).map((f) => f.text).join(" ");
+  const sentence = (f) => f.map((x) => (typeof x === "string" ? x : x.label)).join("");
+  const said = entryEffects({ ...genesis.v, kind: "swarm.genesis" }, genesis.p.action, { host: "h", handle: "s" }).map(sentence).join(" ");
   assert.match(said, /did:key:zHost/);
   assert.match(said, /2 witnesses are named/);
   const change = view({ oas: "proposal.create", CHANGE: { Type: "host" } });
-  assert.match(entryEffects(change.v, change.p.action, { host: "h", handle: "s" })[0].text, /\(host\)/);
+  assert.match(sentence(entryEffects(change.v, change.p.action, { host: "h", handle: "s" })[0]), /\(host\)/);
 });
 
 /** A source reading a host's public GETs over HTTP. */
