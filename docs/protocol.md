@@ -642,7 +642,8 @@ included: leaving doesn't change its precondition) and strikes them from the ele
 `objections` of every open proposal and every lazy one still open to objection. `rules.set` of the next version sets
 `upgrade` to `{"version", "round", "proposal", "lapse_round"}`, `lapse_round` being its round, or the current round if
 later, plus `upgrade_lapse_rounds`; `rules.set` of the current version clears `upgrade`. Either conflicts if the `rules`
-leaf (the version and `upgrade`) changed while it was open.
+leaf (the version and `upgrade`) changed while it was open. `host.move` sets `moving`, and conflicts if another already
+did.
 
 **`principal.delegate`.** Fields: `agent`, a current agent of the author's principal other than the author. Only the
 principal's voting agent may send it. It sets `delegates[<principal>]`; in every open proposal (and lazy one still open

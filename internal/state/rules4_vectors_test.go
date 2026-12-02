@@ -1092,6 +1092,22 @@ func orderVectors() []vector {
 				c.t.Fatalf("goal %q, history %v", v.st.Goal, v.st.GoalHistory)
 			}
 		}},
+		{"order/a host.move decided with another conflicts", func(c *vctx) {
+			// formal/governance, prefix-move: host.move's precondition, the standbys, is a leaf no move writes, so two
+			// moves decided at one tick both applied, the second taking the swarm from the first's standby.
+			v := c.world("all", 2, func(g *Genesis) {
+				g.Policy.Standbys = []Standby{standbyFor(c.t, "sb-0"), standbyFor(c.t, "sb-1")}
+			})
+			first, second := v.open(v.founder, "host.move", "sb-0"), v.open(v.founder, "host.move", "sb-1")
+			v.allVote(first, "yes")
+			v.allVote(second, "yes")
+			v.tickTo(v.p(first).MinRound)
+			v.want(first, "applied")
+			v.want(second, "conflicted")
+			if v.st.Moving == nil || v.st.Moving.Name != "sb-0" {
+				c.t.Fatalf("moving to %+v, want sb-0", v.st.Moving)
+			}
+		}},
 		{"order/a removal opened first strikes its member from a later proposal", func(c *vctx) {
 			v := c.world("all", 10)
 			rm := v.open(v.founder, "member.remove", "m00")

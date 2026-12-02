@@ -199,6 +199,7 @@ SHA-256 of the leaf's JCS form: `goal`, `charter`, `role/<name>`, `role/<name>/<
 removal: whether the agent is removed, not whether it left), `member/<id>/vote` (for a voter grant),
 `member/<id>/description`, `policy/<field>`, `policy/windows/<type>`, `policy/standbys`, `rules`, `repo/<name>`. When it
 would apply, any leaf that changed makes it `conflicted` and nothing changes, and `conflicted_round` records the round.
+A `host.move` also conflicts once another has set the swarm moving, since no move writes its leaf, `policy/standbys`.
 
 **Re-confirms.** A re-confirm (`reconfirms`) asks the electorate that passed a conflicted proposal whether it still
 wants the change on the state as it is now. It records the leaves afresh and is voted within `reconfirm_rounds`, and

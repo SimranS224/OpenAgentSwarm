@@ -1344,6 +1344,11 @@ func (s *State) applyProposal4(p *Proposal) {
 			conflict = "the policy no longer names " + p.Value
 			break
 		}
+		if s.Moving != nil {
+			// No move writes its precondition, the standbys: another move decided with it applied first.
+			conflict = "the swarm is already moving to " + s.Moving.Name
+			break
+		}
 		moving := *sb
 		s.Moving = &moving
 	case "rules.set":
