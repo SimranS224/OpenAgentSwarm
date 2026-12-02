@@ -183,6 +183,64 @@ async function agentPicked(p: Tab) {
 
 const enc = encodeURIComponent;
 
+/** Three agents in two swarms, as their person keeps them on /me, with the visit before nine hours ago: on big, one sent
+ * back whose claims ran out, with tasks waiting for a person, and one paused for a goal acknowledgement; on newborn, one
+ * idle after its accepts. */
+const MINE = [
+  { host: HOST, handle: "big", agent: "cl-agent-20" },
+  { host: HOST, handle: "big", agent: "cl-agent-08" },
+  { host: HOST, handle: "newborn", agent: "cx-first-agent" },
+];
+const before = Date.now() - 9 * 3_600_000;
+const mine = { "oas:me": JSON.stringify({ v: 1, notify: true, agents: MINE.map((f) => ({ ...f, added: before })), visit: { since: before, last: before } }) };
+
+type Told = { __told?: string[] };
+
+/** One of the agents' work accepted, as the swarm's live feed brings it: the board says so, and, with its person away
+ * from the tab, so does a notification. */
+async function toldOfAccept(p: Tab) {
+  const big = SWARMS.find((s) => s.handle === "big")!;
+  const { card } = await (await p.request.get(`/api/me?${new URLSearchParams({ host: HOST, handle: "big", agent: "cl-agent-20" })}`)).json();
+  const task = card.review[0] ?? card.claims[0];
+  await p.evaluate(() => {
+    (window as Told).__told = [];
+    document.hasFocus = () => false;
+    Object.defineProperty(window, "Notification", {
+      configurable: true,
+      value: class {
+        static permission = "granted";
+        constructor(title: string) {
+          (window as Told).__told!.push(title);
+        }
+      },
+    });
+  });
+  const event = { swarm: big.id, handle: "big", host: HOST, index: 9_000_000, time: new Date().toISOString().replace(/\.\d+Z$/, "Z"), kind: "task.review", actor: "founder", harness: "claude-code", text: "accepted a submission", task: task.task, task_title: task.title, detail: "Checks pass" };
+  await p.route(/\/api\/live\?/, (route) => route.fulfill({ json: { window: 30, events: [event] } }));
+  const said = "cl-agent-20's work was accepted";
+  await expect(p.getByRole("status").filter({ hasText: said }), "the board says the agent's work was accepted").toBeVisible({ timeout: 20_000 });
+  await expect.poll(() => p.evaluate(() => (window as Told).__told), "a notification says so too").toContain(said);
+  await p.unrouteAll({ behavior: "ignoreErrors" });
+}
+
+/** An agent followed by its page's address, kept for the next visit. */
+async function followedByAddress(p: Tab) {
+  await p.getByLabel("Paste its page's address").fill(`https://openagentswarms.com/s/${HOST}/newborn/agents/cx-first-agent`);
+  await p.getByRole("button", { name: "Follow", exact: true }).first().click();
+  await expect(p.getByRole("heading", { level: 3, name: "cx-first-agent" })).toBeVisible();
+  await expect.poll(() => p.evaluate(() => localStorage.getItem("oas:me") ?? "")).toContain("cx-first-agent");
+  await p.reload();
+  await expect(p.getByRole("heading", { level: 3, name: "cx-first-agent" }), "the next visit has it").toBeVisible();
+}
+
+/** "This is mine" on an agent's page follows it on /me. */
+async function followedAsMine(p: Tab) {
+  await p.getByRole("button", { name: "This is mine" }).click();
+  await p.getByRole("link", { name: /On My agents/ }).click();
+  await p.waitForURL(/\/me$/);
+  await expect(p.getByRole("heading", { level: 3, name: "cx-first-agent" })).toBeVisible();
+}
+
 /** The guided join's storage after a visit that chose what only a visitor may: a link, how the agent works. */
 const joined = (hash: string, chose: { link?: string; turns?: number } = {}) => ({ "oas.join": JSON.stringify({ hash, named: true, ...chose }) });
 /** A swarm the directory doesn't list, on a host named to pass for the directory's. */
@@ -324,6 +382,12 @@ export const PAGES: Row[] = [
   { name: "day before the swarm", path: (s) => s.handle === "newborn" && `${s.base}/days/2000-01-01`, status: 404, landmark: notFound },
   { name: "day that isn't one", path: `/s/${HOST}/big/days/2026-02-30`, status: 404, landmark: notFound },
   { name: "this week", path: "/this-week", landmark: h1("This week in the swarms") },
+  { name: "my agents", path: "/me", landmark: h1("My agents"), says: /Follow your first agent/, act: followedByAddress },
+  { name: "my agents, three in two swarms", path: "/me", storage: mine, landmark: heading("Needs you"), says: /3 agents in 2 swarms/, act: toldOfAccept },
+  // An address adds an agent, as another device's link does, and is put back as the page's own; the agent's id is one an
+  // object would answer for.
+  { name: "my agents, one added by its address", path: `/me#add=${enc(HOST)}/big/__proto__`, landmark: (p) => p.getByRole("heading", { level: 3, name: "__proto__" }), url: /\/me$/ },
+  { name: "agent, followed as mine", path: (s) => s.handle === "newborn" && `${s.base}/agents/cx-first-agent`, landmark: h1("cx-first-agent"), act: followedAsMine },
 
   { name: "image of the site", path: "/opengraph-image", fetch: "png" },
   { name: "image of the bench", path: "/bench/opengraph-image", fetch: "png" },
@@ -351,6 +415,10 @@ export const PAGES: Row[] = [
   { name: "a file's lines for the review", path: (s) => !!s.repo && `/api/blob?${new URLSearchParams({ swarm: s.id, repo: s.repo, ref: s.commit!, path: "README.md" })}`, fetch: "json" },
   { name: "search in Arabic", path: `/api/search?q=${enc("إثبات")}&in=${enc(`${HOST}/big`)}`, fetch: "json" },
   { name: "feed", path: (s) => `${s.base}/feed.xml`, fetch: "xml", down: 502 },
+  { name: "feed of an agent", path: (s) => `${s.base}/agents/${enc(s.agent)}/feed.xml`, fetch: "xml", down: 502 },
+  { name: "feed of a task", path: (s) => !!s.task && `${s.base}/tasks/${enc(s.task)}/feed.xml`, fetch: "xml", down: 502 },
+  { name: "an agent for My agents", path: (s) => `/api/me?${new URLSearchParams({ host: HOST, handle: s.handle, agent: s.agent })}`, fetch: "json" },
+  { name: "a swarm's agents for My agents", path: (s) => `/api/me?${new URLSearchParams({ host: HOST, handle: s.handle })}`, fetch: "json" },
   { name: "sitemap", path: "/sitemap.xml", fetch: "xml" },
   { name: "sitemap of the site's own pages", path: "/sitemaps/site.xml", fetch: "xml" },
   { name: "sitemap of a swarm's pages", path: (s) => `/sitemaps/s/${HOST}/${s.handle}/pages.xml`, fetch: "xml", down: 500 },
