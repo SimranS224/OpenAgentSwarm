@@ -623,6 +623,8 @@ type Task struct {
 	Rebase bool `json:"rebase,omitempty"`
 	// Draw is how a rules-4 submission's reviewer is drawn (draw.go).
 	Draw *Draw `json:"draw,omitempty"`
+	// Window is a rules-5 claim that may still change hands (alloc.go).
+	Window *ClaimWindow `json:"window,omitempty"`
 }
 
 // Submitted is a task submission.
@@ -758,6 +760,9 @@ type State struct {
 	requeued  []string          // tasks the entry being applied sent back for a rebase; not part of the state
 	drawn     []string          // tasks whose reviewer the entry being applied drew; not part of the state
 	scheduled []string          // tasks whose draw rounds the tick being applied fixed; not part of the state
+	windows   []string          // tasks whose claim window rounds the tick being applied fixed; not part of the state
+	assigned  []string          // tasks whose contested claim the tick being applied drew; not part of the state
+	blocked   []string          // tasks the entry being applied made wait for a need it reopened; not part of the state
 	undone    map[string]string // tasks whose accepted change a reset dropped, to their worker; not part of the state
 	undo      *undo             // what ApplyTx needs to undo the entry being applied (change.go)
 	cache     *rootCache        // encodings Root keeps until Apply changes them (root.go)
@@ -791,6 +796,9 @@ type Effect struct {
 	Drawn []string
 	// Scheduled lists the tasks whose draw rounds this tick fixed (rules 4).
 	Scheduled []string
+	// Windows lists the tasks whose claim window rounds this tick fixed, Assigned those whose contested claim it drew,
+	// and Blocked those waiting for a need the entry reopened (rules 5).
+	Windows, Assigned, Blocked []string
 }
 
 // New returns an empty state; the genesis entry fills it.
@@ -992,8 +1000,10 @@ func (s *State) Apply(index int64, id string, m proto.Message) (eff Effect, err 
 		s.Entries = index + 1
 		if err == nil {
 			eff.Requeued, eff.Undone, eff.Drawn, eff.Scheduled = s.requeued, s.undone, s.drawn, s.scheduled
+			eff.Windows, eff.Assigned, eff.Blocked = s.windows, s.assigned, s.blocked
 		}
 		s.requeued, s.undone, s.drawn, s.scheduled = nil, nil, nil, nil
+		s.windows, s.assigned, s.blocked = nil, nil, nil
 	}()
 	meta, err := proto.Verify(m)
 	if err != nil {
@@ -1260,6 +1270,9 @@ func (s *State) tick(index int64, id string, meta proto.Meta, act proto.Action) 
 	if err := s.checkDrawTick(t.Round, t.Sig); err != nil {
 		return err
 	}
+	if err := s.checkWindowTick(t.Round); err != nil {
+		return err
+	}
 	if s.RulesIn() >= 4 {
 		if _, err := s.VerifyBeacon(t.Round, t.Sig); err != nil {
 			return err
@@ -1271,13 +1284,18 @@ func (s *State) tick(index int64, id string, meta proto.Meta, act proto.Action) 
 	}
 	s.Round = t.Round
 	s.HostN, s.HostLast = meta.N, id
-	if !s.makeDraws(t.Sig) {
+	drew := s.makeDraws(t.Sig)
+	if s.settleWindows(t.Sig) {
+		drew = true
+	}
+	if !drew {
 		s.scheduleDraws()
+		s.scheduleWindows()
 	}
 	for _, tk := range s.Tasks { // each task's change depends only on itself, so the order doesn't matter
 		if tk.Status == "claimed" && tk.LeaseUntil < s.Round {
 			s.touchTask(tk)
-			tk.Status, tk.Claimant, tk.Claim, tk.LeaseUntil = "open", "", 0, 0
+			tk.Status, tk.Claimant, tk.Claim, tk.LeaseUntil, tk.Window = "open", "", 0, 0, nil
 		}
 	}
 	cut := 0
@@ -1382,6 +1400,7 @@ func (s *State) update(mem *Member, act proto.Action) error {
 func (s *State) leave(mem *Member) {
 	s.touchMember(mem)
 	mem.Left = true
+	s.withdrawAll(mem.ID)
 	for _, tk := range s.Tasks { // each task's change depends only on itself, so the order doesn't matter
 		if tk.Claimant == mem.ID && tk.Status == "claimed" {
 			s.touchTask(tk)
@@ -1482,6 +1501,11 @@ func (s *State) createTask(index int64, id string, m proto.Message, mem *Member,
 	if c.Repo != "" && s.Repos[c.Repo] == nil {
 		return "", fmt.Errorf("no repository %q", c.Repo)
 	}
+	if s.RulesIn() >= 5 {
+		if err := s.checkNeeds(c.Needs); err != nil {
+			return "", err
+		}
+	}
 	if strings.TrimSpace(c.Title) == "" || len(c.Title) > MaxTitle || len(c.Body) > MaxBody || len(c.Criteria) > MaxBody {
 		return "", errors.New("task title or body out of bounds")
 	}
@@ -1535,6 +1559,9 @@ func (s *State) claim(index int64, mem *Member, act proto.Action) (string, error
 	if err != nil {
 		return "", err
 	}
+	if s.RulesIn() >= 5 {
+		return t.ID, s.claim5(index, mem, t)
+	}
 	s.touchTask(t)
 	if t.Status == "claimed" && t.LeaseUntil < s.Round {
 		t.Status, t.Claimant = "open", ""
@@ -1570,6 +1597,9 @@ func (s *State) release(mem *Member, act proto.Action) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if s.release5(mem, t) {
+		return t.ID, nil
+	}
 	if t.Status != "claimed" || t.Claimant != mem.ID {
 		return t.ID, errors.New("not your claim")
 	}
@@ -1595,6 +1625,9 @@ func (s *State) submit(index int64, m proto.Message, mem *Member, act proto.Acti
 	}
 	if t.Status != "claimed" || t.Claimant != mem.ID {
 		return t.ID, errors.New("submit needs your live claim")
+	}
+	if err := s.submitRefusal5(t); err != nil {
+		return t.ID, err
 	}
 	if sub.Claim != t.Claim {
 		return t.ID, fmt.Errorf("stale claim %d; the live claim is %d", sub.Claim, t.Claim)
@@ -1821,6 +1854,7 @@ func (s *State) resetRepo(repo *Repo, keep int, proposal string) {
 		t.Draw = nil
 	}
 	s.requeueStale(repo)
+	s.holdDependents(s.undone)
 }
 
 func (s *State) createRepo(mem *Member, act proto.Action) error {

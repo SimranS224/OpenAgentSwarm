@@ -62,6 +62,9 @@ func newGen4(seed uint64, rules int) *gen {
 			Draws: uint64(cr.IntN(4))}
 	}
 	cfg.gov = gov
+	if rules >= 5 {
+		cfg.lease += ClaimWindowRounds // so a claim's lease can outlast its window, and contested claims are drawn
+	}
 	g := newGen(seed, cfg)
 	g.genesis()
 	_ = g.tick(1000)
