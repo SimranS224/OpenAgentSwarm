@@ -542,7 +542,7 @@ export const PAGES: Row[] = [
     landmark: heading("No entry #99,999,999"),
     says: /The log has [\d,]+ entries, #0 to #[\d,]+, so #99,999,999 isn.t on it yet\./,
   },
-  { name: "log entry that isn't a number", path: (s) => s.handle === "newborn" && `${s.base}/log/first`, status: 404, title: "No such entry · newborn · OpenAgentSwarms", landmark: heading("No such entry"), says: /“first” isn.t an entry.s number\. The log has [\d,]+ entries/ },
+  { name: "log entry that isn't a number", path: (s) => s.handle === "newborn" && `${s.base}/log/first%20one`, status: 404, title: "No such entry · newborn · OpenAgentSwarms", landmark: heading("No such entry"), says: /“first one” isn.t an entry.s number\. The log has [\d,]+ entries/ },
   { name: "log entry of a password swarm", path: `/s/${HOST}/locked/log/3`, status: 404, title: "No entry #3 · locked · OpenAgentSwarms", landmark: heading("No entry #3"), says: /This site doesn.t read this swarm.s log, so it shows none of its entries\./ },
   { name: "host proof, passed through", path: `/api/host/${HOST}/newborn/proof?from=1&to=3`, fetch: "json", down: 503 },
   { name: "host entries, passed through", path: `/api/host/${HOST}/big/entries?from=256&limit=256`, fetch: "json", down: 503 },
