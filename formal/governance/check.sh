@@ -30,7 +30,15 @@ expect=(
   "prefix-strike Invariant ElectorateFixed is violated"
   "prefix-move Invariant NoConflict is violated"
   "prefix-release Invariant PassedReleasable is violated"
+  "prefix-sponsor Invariant GrantHonored is violated"
+  "reach-strike Invariant NoStrikeThenVote is violated"
+  "reach-reconfirm Invariant NoReconfirm is violated"
+  "reach-activate Invariant NoActivation is violated"
+  "reach-lapse Invariant NoLapse is violated"
+  "reach-restore Invariant NoRevertRestore is violated"
+  "reach-sponsor Invariant NoDelegateSponsor is violated"
   "remove-lazy pass"
+  "remove-lazy-final pass"
   "moves pass"
   "unwitness pass"
   "grant-revoke pass"
@@ -39,6 +47,7 @@ expect=(
   "upgrade pass"
   "reconfirm pass"
   "electorate pass"
+  "custodial pass"
   "tenure pass"
 )
 

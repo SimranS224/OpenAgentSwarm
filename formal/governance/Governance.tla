@@ -15,7 +15,8 @@ CONSTANTS
     MaxJump,        \* a tick moves the round on by 1 to MaxJump
     PreFixStrike,   \* a removal or key recovery strikes only open proposals, not lazy ones still open to objection
     PreFixRelease,  \* passed proposals wait for a final checkpoint even after the policy stops naming witnesses
-    PreFixMove      \* a host.move applies though another already set the swarm moving
+    PreFixMove,     \* a host.move applies though another already set the swarm moving
+    PreFixSponsor   \* a voter grant's yes sponsors only from an agent that is itself a voter, not its principal's delegate
 
 None == "none"
 Agents == {"a1", "a2", "b1", "c1"}
@@ -49,7 +50,7 @@ K(kind, m, v) == [kind |-> kind, m |-> m, v |-> v]
 Base == [props |-> [p \in Props |-> K("goal", None, 1)], re |-> FALSE, voters |-> {"a1", "b1"},
          present |-> {"a1", "a2", "b1", "c1"}, custodial |-> {}, since |-> [a \in Agents |-> 0], holders |-> {},
          roleOn |-> TRUE, leave |-> {}, deleg |-> {}, recover |-> {}, sleep |-> {}, join |-> {}, support |-> {},
-         choices |-> Choices]
+         dormant |-> {}, choices |-> Choices]
 
 Sc ==
   CASE Scenario = "remove-lazy" ->      \* a removal decided while a lazy grant is provisional, then an objection
@@ -74,11 +75,14 @@ Sc ==
     [] Scenario = "reconfirm" ->        \* two role.updates that conflict, a re-confirm, and the electorate changing
          [Base EXCEPT !.props = [p \in Props |-> K("update", None, IF p = "p1" THEN 2 ELSE 3)], !.re = TRUE,
                       !.voters = {"a1", "a2", "b1", "c1"}, !.custodial = {"c1"}, !.leave = {"a1"},
-                      !.deleg = {"a1"}, !.choices = {"yes", "no"}]
+                      !.deleg = {"a1"}, !.dormant = {"b1", "c1"}, !.choices = {"yes"}]
     [] Scenario = "electorate" ->       \* a voter grant and a removal while agents delegate, leave, join and sleep
          [Base EXCEPT !.props = [p \in Props |-> IF p = "p1" THEN K("vgrant", "c1", 0) ELSE K("remove", "b1", 0)],
                       !.present = {"a1", "b1", "c1"}, !.join = {"a2"}, !.deleg = {"a1", "a2"}, !.leave = {"a1"},
                       !.sleep = {"b1"}, !.recover = {"a1", "a2"}, !.choices = {"yes", "no"}]
+    [] Scenario = "custodial" ->        \* A's voting agent delegating to its custodial agent and back, or leaving
+         [Base EXCEPT !.props = [p \in Props |-> IF p = "p1" THEN K("remove", "c1", 0) ELSE K("goal", None, 1)],
+                      !.custodial = {"a2"}, !.deleg = {"a1", "a2"}, !.leave = {"a1"}, !.choices = {"yes", "no"}]
     [] Scenario = "tenure" ->           \* a voter without tenure at a goal.set's min round, and a custodial voter
          [Base EXCEPT !.props = [p \in Props |-> IF p = "p1" THEN K("goal", None, 1) ELSE K("remove", "a1", 0)],
                       !.voters = {"a1", "b1", "c1"}, !.since = [a \in Agents |-> IF a = "b1" THEN 1 ELSE 0],
@@ -257,7 +261,13 @@ Revert(t, id) ==
               THEN t ELSE [t EXCEPT !.holder[m] = gp, !.hsince[m] = rv.since]
       [] OTHER -> t
 
-Sponsorable(t, v, m) == IsVoter(t, v) /\ Current(t, m) /\ Prin[m] # Prin[v] /\ ~IsVoter(t, m) /\ ~Sponsored(t, m)
+\* sponsorable, for a voter grant's yes: since the fix, from any current agent of a voting principal, as votes and
+\* leading belong to principals; PrinSponsorable is that reading, which the ghost checks.
+PrinSponsorable(t, v, m) ==
+    Current(t, v) /\ PrincipalVotes(t, Prin[v]) /\ Current(t, m) /\ Prin[m] # Prin[v] /\ ~IsVoter(t, m) /\ ~Sponsored(t, m)
+Sponsorable(t, v, m) ==
+    IF PreFixSponsor THEN IsVoter(t, v) /\ Current(t, m) /\ Prin[m] # Prin[v] /\ ~IsVoter(t, m) /\ ~Sponsored(t, m)
+    ELSE PrinSponsorable(t, v, m)
 
 \* The effect of a change that passed with its preconditions holding: the new state, and why it conflicts if it does.
 Effect(t, id) ==
@@ -275,9 +285,11 @@ Effect(t, id) ==
                  c |-> FALSE]
       [] k.kind = "remove" -> [t |-> Ban(t, Prin[m]), c |-> FALSE]
       [] k.kind = "vgrant" ->
-           LET ys == {v \in p.elect : p.votes[v] = "yes" /\ Sponsorable(t, v, m)} IN
-           IF ~Current(t, m) \/ ys = {} THEN [t |-> t, c |-> TRUE]
-           ELSE [t |-> [t EXCEPT !.sponsor[m] = First(ys)], c |-> FALSE]
+           LET ys == {v \in p.elect : p.votes[v] = "yes" /\ Sponsorable(t, v, m)}
+               yp == {v \in p.elect : p.votes[v] = "yes" /\ PrinSponsorable(t, v, m)}
+           IN IF ~Current(t, m) \/ ys = {}
+              THEN [t |-> IF yp # {} THEN [t EXCEPT !.err = @ \cup {<<"Grant", id>>}] ELSE t, c |-> TRUE]
+              ELSE [t |-> [t EXCEPT !.sponsor[m] = First(ys)], c |-> FALSE]
       [] k.kind = "sched" -> [t |-> [t EXCEPT !.up = [r |-> k.v, lapse |-> Max2(k.v, t.round) + Lapse, prop |-> id]],
                               c |-> FALSE]
       [] k.kind = "cancel" -> IF t.up.r # 0 THEN [t |-> [t EXCEPT !.up = NoUp], c |-> FALSE] ELSE [t |-> t, c |-> TRUE]
@@ -475,7 +487,7 @@ Init ==
     /\ s = [round |-> 1, entries |-> 1, present |-> [a \in Agents |-> a \in Sc.present],
             left |-> [a \in Agents |-> FALSE], removed |-> [a \in Agents |-> FALSE],
             voter |-> [a \in Agents |-> a \in Sc.voters], since |-> Sc.since, sponsor |-> [a \in Agents |-> None],
-            dormant |-> [a \in Agents |-> FALSE], support |-> [a \in Agents |-> FALSE],
+            dormant |-> [a \in Agents |-> a \in Sc.dormant], support |-> [a \in Agents |-> FALSE],
             deleg |-> [q \in Principals |-> None], rules |-> 4, up |-> NoUp,
             role |-> [on |-> Sc.roleOn, def |-> 1, ver |-> "pre"],
             holder |-> [a \in Agents |-> IF a \in Sc.holders THEN "pre" ELSE None], hsince |-> [a \in Agents |-> 0],
@@ -523,7 +535,10 @@ LazyFinal == \A id \in Ids : s.p[id].st = "applied" /\ s.p[id].how = "lazy" =>
                  ~s.p[id].objd /\ s.p[id].finR >= s.p[id].max /\ s.p[id].effR >= s.p[id].min
 
 \* Two conflicting changes never both apply: nothing took effect over a value it writes that changed since it opened.
-NoConflict == s.err = {}
+NoConflict == \A e \in s.err : e[1] # "Conflict"
+
+\* A voter grant that passed sponsors its member when a principal that said yes may sponsor it.
+GrantHonored == \A e \in s.err : e[1] # "Grant"
 
 \* An upgrade activates only from its round, before its lapse, with more than half the support, and only one a
 \* rules.set scheduled.
@@ -535,13 +550,36 @@ UpgradeRight == s.rules = 5 =>
 PassedReleasable == \A id \in Ids : s.p[id].st = "passed" => s.witnessed
 
 Safety == ElectorateFixed /\ PrincipalOnce /\ RuleRight /\ ObjectedVoted /\ HolderBacked /\ LazyFinal /\ NoConflict /\
-          UpgradeRight /\ PassedReleasable
+          GrantHonored /\ UpgradeRight /\ PassedReleasable
 
 \* No proposal both applies and is rejected: a decided proposal stays decided.
 Settled == [][\A id \in Ids : s.p[id].st \in Terminal => s'.p[id].st = s.p[id].st]_vars
 
+\* Liveness. Every behavior is finite (members act MaxActs times before ActBy, ticks stop at Horizon, and each final
+\* releases something), so under weak fairness for the host's ticks and finals a behavior ends in a state where the host
+\* has nothing left to do. Each property below is its temporal form's check there: it holds in every such state iff
+\* the temporal form holds of every fair behavior.
 Done == s.rules # 4 \/ s.moving # 0
-ProposalCloses == \A id \in Ids : s.p[id].st \in {"open", "passed"} ~> (s.p[id].st \in Terminal \cup {"provisional"} \/ Done)
-ProvisionalSettles == \A id \in Ids : s.p[id].st = "provisional" ~> (s.p[id].st \in Terminal \/ Done)
-UpgradeSettles == s.up.r # 0 ~> (s.up.r = 0)
+\* When the host may tick or log a final checkpoint (the guards of Tick and Final, whose effects are always defined).
+TickEnabled == Live /\ s.round < Horizon /\ (NeedsTick(s) \/ s.round < ActBy)
+FinalEnabled == Live /\ s.witnessed /\ \E id \in Ids : s.p[id].st = "passed" /\ s.p[id].dec < s.entries
+HostIdle == ~TickEnabled /\ ~FinalEnabled
+ProposalCloses == HostIdle => Done \/ \A id \in Ids : s.p[id].st \notin {"open", "passed"}
+ProvisionalSettles == HostIdle => Done \/ \A id \in Ids : s.p[id].st # "provisional"
+UpgradeSettles == HostIdle => Done \/ s.up.r = 0
+Liveness == ProposalCloses /\ ProvisionalSettles /\ UpgradeSettles
+
+\* Things a scenario can reach, each checked as an invariant TLC must find violated, so the passing configs aren't
+\* passing for want of the behavior they are about.
+NoStrikeThenVote == ~(s.removed["b1"] /\ s.p["p1"].objd /\ s.p["p1"].st = "applied")   \* remove-lazy
+NoReconfirm == \A id \in ReIds : s.p[id].st # "applied"                                \* reconfirm
+NoActivation == s.rules = 4                                                             \* upgrade
+NoLapse == ~(s.p["p1"].st = "applied" /\ s.up.r = 0 /\ s.rules = 4 /\ s.p["p2"].st # "applied")
+NoRevertRestore == ~(s.p["p2"].objd /\ s.p["p2"].st = "open" /\ s.holder["c1"] # None)  \* grant-revoke
+NoDelegateSponsor == s.sponsor["c1"] # "a2"                                              \* electorate
+
+\* The temporal forms, for TLC's liveness checker (slower).
+ProposalClosesT == \A id \in Ids : s.p[id].st \in {"open", "passed"} ~> (s.p[id].st \in Terminal \cup {"provisional"} \/ Done)
+ProvisionalSettlesT == \A id \in Ids : s.p[id].st = "provisional" ~> (s.p[id].st \in Terminal \/ Done)
+UpgradeSettlesT == s.up.r # 0 ~> (s.up.r = 0 \/ Done)
 =============================================================================
