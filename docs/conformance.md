@@ -30,7 +30,8 @@ the files are the spec the rules are checked against. Every input is determinist
 `vectorSeeds`, and the `edge-*` logs are written by `edgeLogs` (`internal/state/edge_vectors_test.go`) for rules the
 generated logs rarely or never reach. In `state4/` and `state5/`, the `seed-*` logs are `randomLog4(seed, 240)` and
 `randomLogRules(seed, 240, 5)` for the seeds in `vectorSeeds4` and `vectorSeeds5`, picked so that together they reach
-every situation the rules-4 property test counts, every kind applied and every class of refusal; each `vectors-*` file
+every situation the rules-4 and rules-5 property tests count (`reached4`, `reached5`), every kind applied and every
+class of refusal; each `vectors-*` file
 is the logs one group of hand-written vectors (`rules4Vectors`, `rules5Vectors`, `committeeVectors`, `vouchVectors`,
 `vectorGroups` names the groups) drives, recorded entry by entry as each vector runs under the default profile, with
 keys and message ids derived from the vector's name (`newKey`, `newMessage`) and each entry replayed from its

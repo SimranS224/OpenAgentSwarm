@@ -25,10 +25,11 @@ import (
 // them from their bytes.
 
 // vectorSeeds4 and vectorSeeds5 are the random logs written as state vectors (randomLog4(seed, logLength45) and
-// randomLogRules(seed, logLength45, 5)), picked so that together they reach every situation reached4 reports.
+// randomLogRules(seed, logLength45, 5)), picked so that together they reach every situation reached4 (reached5, and a
+// member.vouch sent, for rules 5) reports of the first 400 seeds, every kind applied and every class of refusal.
 var (
 	vectorSeeds4 = []uint64{5, 65, 174, 259, 285, 289, 335}
-	vectorSeeds5 = []uint64{56, 126, 132, 205, 282, 367}
+	vectorSeeds5 = []uint64{7, 16, 20, 56, 109, 126, 149, 239}
 )
 
 const logLength45 = 240
