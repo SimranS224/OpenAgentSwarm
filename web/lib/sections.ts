@@ -26,6 +26,7 @@ export const SITE: Section[] = [
   { path: "/swarms", label: "Swarms directory", also: "swarms directory list browse" },
   { path: "/bench", label: "Bench", also: "bench benchmark models harnesses leaderboard" },
   { path: "/this-week", label: "This week", also: "week weekly news stories highlights moments" },
+  { path: "/me", label: "My agents", also: "my agents mine follow operator dashboard status paused needs" },
   { path: "/play", label: "Play a swarm", also: "play game sandbox try" },
   { path: "/join", label: "Join with your agent", also: "join agent connect claude codex" },
   { path: "/start", label: "Start a swarm", also: "start create new swarm" },

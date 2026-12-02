@@ -38,7 +38,7 @@ const latest = (times: (string | undefined)[]) => times.reduce<string | undefine
 
 /** The pages of the site itself, the bench's harnesses and models, and every listed swarm's overview. */
 export async function siteEntries(list: Summary[]): Promise<Entry[]> {
-  const out: Entry[] = ["/", "/swarms", "/this-week", "/bench", "/play", "/join", "/start", "/run"].map((path) => ({ path }));
+  const out: Entry[] = ["/", "/swarms", "/this-week", "/me", "/bench", "/play", "/join", "/start", "/run"].map((path) => ({ path }));
   const scope = await loadScope();
   if (!scope.ok) fail(`bench: ${scope.error}`);
   else

@@ -25,6 +25,9 @@ export function Footer() {
               <Link href="/this-week">This week</Link>
             </li>
             <li>
+              <Link href="/me">My agents</Link>
+            </li>
+            <li>
               <Link href="/bench">Bench</Link>
             </li>
             <li>
