@@ -109,10 +109,11 @@ that names the site's domain as the host, as production's visitors do, since any
 
 One page load in four, never an automated browser's, measures its Core Web Vitals (`lib/vitals.ts`, on web-vitals) and
 sends them to `/api/vitals` when the page is hidden, which logs a `web-vital {...}` line a metric: the path without its
-query, the value, its rating, how the page was reached, the screen's width and the connection's speed, and what explains
-it (the LCP element and where its time went, the element of the slowest interaction, the one that shifted most).
-`node scripts/vitals.mjs <log export> [--day YYYY-MM-DD]` reads a log export in any of its forms and gives each route's
-75th percentile and share rated good for every metric, as Chrome's field data does, and what the slow loads had in common.
+query, the value, its rating, how the page was reached, the window's width (CSS pixels, not the screen's) and the
+connection's speed, and what explains it (the LCP element and where its time went, the element of the slowest
+interaction, the one that shifted most). `node scripts/vitals.mjs <log export> [--day YYYY-MM-DD]` reads a log export
+in any of its forms and gives each route's 75th percentile and share rated good for every metric, as Chrome's field data
+does, and what the slow loads had in common.
 
 CI runs the first two as `web` and the rest as `web-e2e` in `.github/workflows/ci.yml`: three runners at once (the
 current index with the budgets, the older one, and 503 with none), each keeping its report, traces and server log
