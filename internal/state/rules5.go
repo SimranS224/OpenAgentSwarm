@@ -89,11 +89,19 @@ func (s *State) TermEnd() (uint64, bool) {
 	return e * c.Epoch(), true
 }
 
+// EndsTerm says whether a tick at round would reach the host's term's end, so that the host logs epoch.end instead. A
+// swarm's first tick never does: it starts the term (a genesis host's first clock entry carries a state root, which
+// relays and members prove against).
+func (s *State) EndsTerm(round uint64) bool {
+	end, ok := s.TermEnd()
+	return ok && s.Round > 0 && round >= end
+}
+
 // EpochEndRound is the round an honest host ends its term at once drand's latest round reaches TermEnd: the latest
 // round when another member leads its epoch, else TermEnd itself, whose epoch another leads.
 func (s *State) EpochEndRound(latest uint64) (uint64, bool) {
-	end, ok := s.TermEnd()
-	if !ok || latest < end || s.Moving != nil {
+	end, _ := s.TermEnd()
+	if !s.EndsTerm(latest) || s.Moving != nil {
 		return 0, false
 	}
 	if s.LeaderOf(s.EpochOf(latest)).Key != s.HostKey {
@@ -124,7 +132,7 @@ func (s *State) epochEnd(id string, meta proto.Meta, act proto.Action) error {
 	if err := s.read(act, &e); err != nil {
 		return err
 	}
-	if end, _ := s.TermEnd(); e.Round < end {
+	if end, _ := s.TermEnd(); !s.EndsTerm(e.Round) {
 		return fmt.Errorf("the host's term runs until round %d, not %d", end, e.Round)
 	}
 	if _, err := s.VerifyBeacon(e.Round, e.Sig); err != nil {
@@ -139,9 +147,10 @@ func (s *State) epochEnd(id string, meta proto.Meta, act proto.Action) error {
 	return nil
 }
 
-// committeeTick refuses a tick at or past the host's term's end.
+// committeeTick refuses a tick at or past the host's term's end, but a swarm's first, which starts the term.
 func (s *State) committeeTick(round uint64) error {
-	if end, ok := s.TermEnd(); ok && round >= end {
+	if s.EndsTerm(round) {
+		end, _ := s.TermEnd()
 		return fmt.Errorf("the host's term ends at round %d: it logs epoch.end, not a tick at %d", end, round)
 	}
 	return nil

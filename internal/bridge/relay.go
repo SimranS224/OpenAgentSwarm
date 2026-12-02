@@ -342,8 +342,11 @@ func (b *Bridge) flushPending(ctx context.Context) error {
 	b.catchUp(ctx)
 	b.mu.Lock()
 	_, logged := b.loggedLocked(p.id, &p.searched)
+	// Under rules 5 a log frozen for a change of host refuses every member's entry for now, not for good: the next
+	// host takes the message, from the relay first.
+	frozen := b.st.Moving != nil && b.st.RulesIn() >= 5
 	b.mu.Unlock()
-	if !logged && b.replicaRejects(p.m) {
+	if !logged && !frozen && b.replicaRejects(p.m) {
 		b.setPending(nil)
 		b.log.Printf("relay: dropping %s, which the rules can no longer take; relay entry %d keeps it", p.id,
 			p.relayIndex)

@@ -1270,6 +1270,9 @@ func (s *State) tick(index int64, id string, meta proto.Meta, act proto.Action) 
 		}
 	}
 	s.snapTick(index, id, t.Round, t.Root)
+	if s.Round == 0 && s.CommitteeOn() != nil {
+		s.TermRound = t.Round // the swarm's first tick starts its host's term
+	}
 	s.Round = t.Round
 	s.HostN, s.HostLast = meta.N, id
 	if !s.makeDraws(t.Sig) {

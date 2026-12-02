@@ -529,20 +529,26 @@ func (s *Swarm) tick(ctx context.Context, force bool, by uint64) error {
 		return nil // the swarm voted itself onto rules this build doesn't apply; it hosts again once upgraded
 	}
 	need := force || s.sinceTick > 0 || s.st.NeedsTick()
+	_, committee := s.st.TermEnd()
 	s.mu.Unlock()
-	if !need {
+	if !need && !committee {
 		return nil
 	}
+	// A committee host reads drand every interval even with nothing to tick for: its term ends at a round, quiet or
+	// not.
 	b, err := s.h.drand.Latest(ctx)
 	if err != nil || b.Round < by {
 		return err
 	}
 	s.mu.Lock()
 	at := s.st.TickRound(b.Round)
-	end, committee := s.st.TermEnd()
+	ends := s.st.EndsTerm(at)
 	s.mu.Unlock()
-	if committee && at >= end {
+	if ends {
 		return s.endTerm(ctx, b)
+	}
+	if !need {
+		return nil
 	}
 	if at < b.Round {
 		if b, err = s.h.drand.Round(ctx, at); err != nil {

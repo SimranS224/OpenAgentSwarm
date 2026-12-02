@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/earakely-scale/OpenAgentSwarm/internal/bridge"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/host"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/relay"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/standby"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
 )
@@ -21,6 +23,7 @@ import (
 type committeeRig struct {
 	url, id  string
 	founder  []byte
+	relay    *relay.Relay
 	genesis  *hostRig
 	members  []*standby.Standby
 	urls     []string
@@ -30,9 +33,20 @@ type committeeRig struct {
 
 const committeeEpoch = 80
 
-func startCommittee(t *testing.T, ctx context.Context, relay *state.Relay) *committeeRig {
+// startCommittee starts the rig, with a relay the policy names if withRelay.
+func startCommittee(t *testing.T, ctx context.Context, withRelay bool) *committeeRig {
 	t.Helper()
 	c := &committeeRig{drandURL: fakeDrand(t)}
+	var named *state.Relay
+	if withRelay {
+		rl, err := relay.Open(t.TempDir(), "relay-1", c.drandURL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv := httptest.NewServer(rl.Handler())
+		t.Cleanup(srv.Close)
+		c.relay, named = rl, &state.Relay{Name: rl.Name(), URL: srv.URL, VKey: rl.VKey()}
+	}
 	c.genesis = startHostConfig(t, host.Config{Dir: t.TempDir(), Name: "test-host", Key: proto.NewKey(),
 		DrandURL: c.drandURL, AllowCreate: true, TickEvery: 200 * time.Millisecond})
 	goWait(t, ctx, func(ctx context.Context) { c.genesis.h.Run(ctx) })
@@ -47,7 +61,7 @@ func startCommittee(t *testing.T, ctx context.Context, relay *state.Relay) *comm
 	founder := proto.NewKey()
 	c.founder = founder
 	c.url, c.id = createSwarmRules(t, c.genesis, founder, state.Policy{Listed: true, Voting: "all",
-		Standbys: sbs, Relay: relay, Committee: &state.Committee{EpochRounds: committeeEpoch, HandoffRounds: 40}}, 5)
+		Standbys: sbs, Relay: named, Committee: &state.Committee{EpochRounds: committeeEpoch, HandoffRounds: 40}}, 5)
 	for _, s := range c.members {
 		if _, err := standby.Add(ctx, s.Dir, c.url+"#"+c.id); err != nil {
 			t.Fatal(err)
@@ -116,7 +130,7 @@ func joinThrough(t *testing.T, ctx context.Context, b *bridge.Bridge, id, agent 
 func TestCommitteeRotates(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	c := startCommittee(t, ctx, nil)
+	c := startCommittee(t, ctx, false)
 	start := func(b *bridge.Bridge) *bridge.Bridge {
 		b.RelayEvery, b.CheckpointEvery = 300*time.Millisecond, 300*time.Millisecond
 		goWait(t, ctx, func(ctx context.Context) { b.Follow(ctx) })

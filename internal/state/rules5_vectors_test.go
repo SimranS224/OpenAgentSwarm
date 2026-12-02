@@ -295,6 +295,31 @@ func termVectors() []vector {
 			mustFail(c.t, w.tickAt(testEpoch), "a tick at the term's end")
 			mustFail(c.t, w.tickAt(5*testEpoch), "a tick past the term's end")
 		}},
+		{"term/a swarm's first tick starts its host's term", func(c *vctx) {
+			w := committeeWorld(c.t, func(g *Genesis) {})
+			fresh := &cw{world: &world{t: c.t, st: New(), host: w.host}, sbs: w.sbs, members: w.members}
+			founder := &actor{id: "founder", key: proto.NewKey()}
+			g := Genesis{Kind: "swarm.genesis", Name: "v5", Goal: "Rotate", Join: Join{Mode: "open"}, Rules: 5,
+				HostKey: did(w.host.key), Policy: Policy{Listed: true, Standbys: w.sbs,
+					Committee: &Committee{EpochRounds: testEpoch}}}
+			id, m := founder.msg(c.t, "", g, "")
+			if _, err := fresh.st.ApplyTx(0, id, m); err != nil {
+				c.t.Fatal(err)
+			}
+			fresh.index = 1
+			if fresh.st.EndsTerm(550) {
+				c.t.Fatal("a swarm that never ticked ends its term")
+			}
+			if _, ok := fresh.st.NextDeadline(); ok {
+				c.t.Fatal("a swarm that never ticked has a term deadline")
+			}
+			mustFail(c.t, fresh.end(550), "an epoch.end before the first tick")
+			mustOK(c.t, fresh.tickAt(550))
+			if fresh.st.TermRound != 550 || fresh.termEnd() != 600 {
+				c.t.Fatalf("term round %d, ends at %d", fresh.st.TermRound, fresh.termEnd())
+			}
+			mustFail(c.t, fresh.tickAt(600), "a second tick at the term's end")
+		}},
 		{"term/a deadline at the term's end", func(c *vctx) {
 			w := committeeWorld(c.t)
 			if d, ok := w.st.NextDeadline(); !ok || d != testEpoch {

@@ -1840,7 +1840,7 @@ func (s *State) NextDeadline() (round uint64, ok bool) {
 		consider(s.Upgrade.Round)
 		consider(s.Upgrade.LapseRound)
 	}
-	if end, on := s.TermEnd(); on && s.Moving == nil {
+	if end, on := s.TermEnd(); on && s.Moving == nil && s.Round > 0 {
 		if end <= s.Round {
 			return s.Round, true
 		}
