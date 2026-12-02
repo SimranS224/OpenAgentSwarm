@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
 )
 
 // The red team's table (docs/rules-5/red-team-review.md): a ring that contests every honest claim it can and releases
@@ -44,4 +46,32 @@ func TestRedTeamTables(t *testing.T) {
 	var b strings.Builder
 	griefTable(&b, seeds)
 	t.Log(b.String())
+}
+
+// TestForcedTicksLeaveRoomToSchedule bounds how long scheduling can wait under rules 5, where a tick at a forced round (a
+// review draw's or stage's round, a claim window's close or draw) fixes no new rounds: with something new to schedule
+// at every round, the host ticking at each, and every free tick fixing rounds at each default offset, it counts the
+// longest run of forced ticks over 200,000 rounds (docs/rules-5/red-team-review.md, "Claim windows used to stall the
+// swarm").
+func TestForcedTicksLeaveRoomToSchedule(t *testing.T) {
+	delay, window := uint64(state.DefaultReviewDelay), uint64(state.DefaultReviewWindow)
+	offsets := []uint64{delay, delay + window, delay + 2*window, state.ClaimWindowRounds, state.ClaimWindowRounds + delay}
+	const n = 200000
+	forced := make([]bool, n+delay+2*window+state.ClaimWindowRounds+1)
+	run, longest, free := 0, 0, 0
+	for r := uint64(0); r < n; r++ {
+		if forced[r] {
+			run++
+			longest = max(longest, run)
+			continue
+		}
+		run, free = 0, free+1
+		for _, o := range offsets {
+			forced[r+o] = true
+		}
+	}
+	t.Logf("longest run of forced ticks %d rounds; free ticks %.1f%%", longest, 100*float64(free)/n)
+	if longest > 140 || free < n/5 {
+		t.Fatalf("longest run of forced ticks %d rounds, free ticks %d of %d", longest, free, n)
+	}
 }

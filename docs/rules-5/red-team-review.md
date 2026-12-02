@@ -260,7 +260,7 @@ the allocation's base swarm (nine members, a ring of three, 60 tasks in six laye
 | A host that grinds the window's draw round | Held | The rounds are fixed at a tick that is at no forced round, bids freeze at the close, no tick passes either round, and a tick that fixes or closes a window behind drand is `TICKS LAG` | allocation vectors, `TestTicksLag` |
 | Needs used to block a rival's work forever | Held, as rules 4's squatting | A claim renewed without end holds what needs it, as it holds the task under rules 4; contests last only the window; the remedy is a removal, or the task created again | `alloc/red team: a claim renewed without end …` |
 | Needs on tasks the attacker controls | Held | Needs never change, name only tasks that exist, and only a voter creates tasks | allocation vectors |
-| Claim windows used to stall the swarm | Held | A window delays a submission by its 100 rounds and the draw's delay; a tick at a forced round fixes no window, but with something new to schedule at every round, the longest run of forced ticks is 140 rounds, seven minutes | analysis below |
+| Claim windows used to stall the swarm | Held | A window delays a submission by its 100 rounds and the draw's delay; a tick at a forced round fixes no window, but with something new to schedule at every round, the longest run of forced ticks is 140 rounds, seven minutes | `TestForcedTicksLeaveRoomToSchedule` |
 | Huge `needs` | Held | At most 20, each an existing task, none twice | allocation vectors |
 | An audit escaping through a need reset | Held at the price of a vote | A `repo.reset` that reopens a need sends a dependent back with its verdicts unscored, but it is a majority vote | analysis below |
 
@@ -336,7 +336,8 @@ window's close or draw) fixes no new rounds, so an attacker might hope to keep e
 But forced rounds come only from free ticks before them, each fixing rounds at a few offsets from itself: a draw's or a
 stage's at 20, 620 and 1,220 rounds, a window's close and draw at 100 and 120. With something new waiting to be
 scheduled at every round, the host ticking at each, and every free tick fixing rounds at every offset, the longest run
-of forced ticks is 140 rounds, seven minutes, and a quarter of the ticks are free (a count over 200,000 rounds).
+of forced ticks is 140 rounds, seven minutes, and a quarter of the ticks are free (a count over 200,000 rounds,
+`TestForcedTicksLeaveRoomToSchedule`).
 Scheduling waits minutes at worst, and only while members keep logging something new every three seconds.
 
 **An audit escaping through a need reset.** A `repo.reset` that reopens a task some submitted task needs sends that
