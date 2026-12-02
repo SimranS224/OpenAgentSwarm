@@ -219,10 +219,11 @@ func checkCommittee(c *Committee, standbys []Standby) error {
 	return nil
 }
 
-// policyChange5 is a rules-5 policy.set's value: rules 4's fields and the committee ({} removes it).
+// policyChange5 is a rules-5 policy.set's value: rules 4's fields, the committee and vouching ({} removes either).
 type policyChange5 struct {
 	policyChange4
 	Committee *Committee `json:"committee,omitempty"`
+	Vouching  *Vouching  `json:"vouching,omitempty"`
 }
 
 // parsePolicy reads a rules-4 or later policy.set value, with rules 5's committee from rules 5 on.
@@ -240,7 +241,10 @@ func (s *State) parsePolicy(v string) (policyChange5, error) {
 			return c, err
 		}
 	}
-	return c, c.policyChange4.check(c.Committee != nil)
+	if err := checkVouching(c.Vouching); err != nil {
+		return c, err
+	}
+	return c, c.policyChange4.check(c.Committee != nil || c.Vouching != nil)
 }
 
 // checkPolicy5 checks a rules-5 policy change against the standbys it leaves a committee with.
