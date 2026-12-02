@@ -244,9 +244,10 @@ formal/exit/check.sh cert cert-live cert-wide cert-wide-live cert-prefix cert-op
 ```
 
 It needs Java (checked with OpenJDK 21) and curl. It uses tla2tools.jar from TLA+ v1.7.4
-(`https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar`, a release whose jar doesn't change, unlike
-the rolling v1.8.0), whose SHA-256 the GitHub release
-publishes as `df7cef5d37bcca879817424c001696e07fd094d68a72690449af3045fd972469`; v1.7.4, the last release not marked
-pre-release, publishes no digest. The script downloads the jar to `TLA2TOOLS` (default
+(`https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar`), the last release not marked pre-release,
+whose jar doesn't change; v1.8.0's is rolling and changed under the digest it was pinned by. The release publishes no
+digest, so the script pins the one it was checked with, `936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88`.
+TLC 1.7 reports a broken temporal property without naming it; a config that expects one checks it alone, so the script
+takes that report as its property's. The script downloads the jar to `TLA2TOOLS` (default
 `~/.cache/tlaplus/v1.7.4/tla2tools.jar`) if it is missing and refuses one whose digest differs. Each config must pass,
 or fail with the error the script names; `TLC_OUT` keeps TLC's logs and traces.
