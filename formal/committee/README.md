@@ -98,9 +98,16 @@ TLC 2.19 (TLA+ v1.7.4) on a 16-core Linux VM, 12 to 14 workers. `y` is on; the f
 | `order-prefix` | 3 | 2, arbitrary | 4 | 1 | y y y n y | invariants | `OneHostPerTenure` violated | 670 when found | | 1 s |
 | `silent-prefix` | 3 | 2, arbitrary | 4 | 1 | y y y y n | invariants, `Settles` | `Settles` violated | 150,068 when found | | 4 s |
 
-The deep configs (`two-msgs`, `committee-deep`, `four`) are in the next table once run. TLC 2.19 reports a broken
-temporal property as "Temporal properties were violated" without its name; each config that expects one checks
-`Settles` alone.
+The deep configs run only when named:
+
+| Config | N | Faulty | Epochs | Messages | Checks | Result | Distinct states (generated) | Depth | Time |
+|---|---|---|---|---|---|---|---|---|---|
+| `two-msgs` | 3 | 2, arbitrary | 4 | 2 | invariants | pass | 3,047,805 (7,202,416) | 38 | 17 s |
+| `four` | 4 | 2, arbitrary | 5 | 1 | all | pass | 768,271 (1,665,926) | 41 | 145 s (4 workers) |
+| `committee-deep` | 3 | 2, arbitrary | 6 | 2 | all | see below | | | |
+
+TLC 2.19 reports a broken temporal property as "Temporal properties were violated" without its name; each config
+that expects one checks `Settles` alone.
 
 ## What TLC found
 
