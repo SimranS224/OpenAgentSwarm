@@ -11,6 +11,8 @@ export const ARRIVAL: { swarm: string; id: string; afterMs: number; idleMs: numb
 /** A task of one swarm resubmitted onto a change that landed in the tick it was logged, its times in minutes after the
  * swarm started. */
 export const RESUBMITTED: { swarm: string; title: string; landed: number; resubmitted: number; accepted: number };
+/** On big, two voters paused, and the one waiting submission only they may review. */
+export const PAUSED_REVIEW: { swarm: string; by: string[] };
 
 /** A swarm as the fake builds it; `gone` holds the members who joined and left, whom the member list no longer has,
  * `rebased` the claimed tasks whose last submission went back to rebase, and `bridged` the waiting task its worker's

@@ -32,9 +32,9 @@ export default function LogUnavailable({ error, reset }: { error: Error & { dige
     <>
       <meta name="robots" content="noindex" />
       <div className="card empty-state" style={{ marginTop: 32 }}>
-        <h3>
+        <h2 style={{ fontSize: 22, marginBottom: 8 }}>
           {what} can&apos;t be {host ? "read" : "shown"} right now
-        </h3>
+        </h2>
         <p>{why} This page tries again every 20 seconds.</p>
         <button className="btn btn-sm" style={{ marginTop: 14 }} onClick={() => startTransition(() => { router.refresh(); reset(); })}>
           Try again now

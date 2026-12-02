@@ -1,5 +1,5 @@
 import { expect, type Locator, type Page as Tab } from "@playwright/test";
-import { ARRIVAL, build, HOST, older, RESUBMITTED } from "./fake-index.mjs";
+import { ARRIVAL, build, HOST, older, PAUSED_REVIEW, RESUBMITTED } from "./fake-index.mjs";
 
 /** What the tests know of a swarm in the fake index, to name its pages. */
 export type Swarm = {
@@ -242,21 +242,167 @@ async function followedByAddress(p: Tab) {
   await expect(p.getByRole("heading", { level: 3, name: "cx-first-agent" }), "the next visit has it").toBeVisible();
 }
 
-/** "This is mine" on an agent's page follows it on /me. */
+/** "This is mine" on an agent's page follows it on /me, the link that takes the button's place taking its focus. */
 async function followedAsMine(p: Tab) {
-  await p.getByRole("button", { name: "This is mine" }).click();
+  await p.getByRole("button", { name: "This is mine" }).focus();
+  await p.keyboard.press("Enter");
+  await expect(p.getByRole("link", { name: /On My agents/ }), "the link in the button's place has its focus").toBeFocused();
   await p.getByRole("link", { name: /On My agents/ }).click();
   await p.waitForURL(/\/me$/);
   await expect(p.getByRole("heading", { level: 3, name: "cx-first-agent" })).toBeVisible();
 }
 
-/** The reference's live example fetches what the endpoint answers now, through the site, and shows it. */
+/** The reference's live example fetches what the endpoint answers now, through the site, and shows it; by keyboard,
+ * the button keeps focus while it fetches, and asking for every line hands focus to the answer. */
 async function liveExample(p: Tab) {
   const card = p.locator("#op-stats");
   await card.getByRole("button", { name: "Fetch a live example" }).click();
   await expect(card.getByRole("status"), "the live example says what the index answered").toContainText(/^200 OK/);
   await expect(card.locator("pre[tabindex]"), "and shows it").toContainText('"swarms":');
+  const list = p.locator("#op-swarms");
+  const fetch = list.getByRole("button", { name: /^Fetch (a live example|again)$/ });
+  let answer!: () => void;
+  const held = new Promise<void>((r) => (answer = r));
+  const asked = (url: URL) => url.pathname === "/v1/swarms";
+  await p.route(asked, async (route) => {
+    await held;
+    await route.continue();
+  });
+  await fetch.focus();
+  await p.keyboard.press("Enter");
+  await expect(list.getByRole("status")).toContainText("Fetching");
+  await expect(fetch, "the button keeps focus while it fetches").toBeFocused();
+  answer();
+  await expect(list.getByRole("status")).toContainText(/^200 OK/);
+  await expect(fetch, "and once it has").toBeFocused();
+  await p.unroute(asked);
+  await list.getByRole("button", { name: /^Show all \d+ lines$/ }).focus();
+  await p.keyboard.press("Enter");
+  await expect(list.locator("pre[tabindex]"), "every line asked for, the answer has focus").toBeFocused();
 }
+
+/** On big, the waiting submission only two paused voters may review: the page names them as paused, among what to do
+ * first, since nothing reviews it until one works again. */
+async function pausedReviewers(p: Tab) {
+  const [a, b] = PAUSED_REVIEW.by;
+  await expect(p.locator("main")).toContainText(`${a} and ${b} may review it, and both are paused.`);
+  await expect(p.locator("main")).toContainText("waits for review, and every member who may review it is paused.");
+}
+
+/**
+ * Where the search box shows, at a laptop's width and a wide screen's: every section is a tab in full view or under
+ * More, the one this page is in shows, nothing scrolls out of sight, and the search box is in the bar. On the
+ * section's last tab and on the overview, of a swarm with many tabs and long counts and of one with few.
+ */
+async function tabsInReach(p: Tab) {
+  if (!wide(p)) return;
+  const nav = p.getByRole("navigation", { name: "Swarm sections" });
+  const reach = () =>
+    p.evaluate(() => {
+      const bar = document.querySelector(".swarm-tabs-bar")!.getBoundingClientRect();
+      const nav = document.querySelector('nav[aria-label="Swarm sections"]')!;
+      const tabs = nav.querySelector<HTMLElement>(".swarm-tabs")!;
+      const box = tabs.getBoundingClientRect();
+      const menu = new Set([...nav.querySelectorAll("ul a")].map((a) => a.getAttribute("href")));
+      const out: string[] = [];
+      if (tabs.scrollWidth > tabs.clientWidth + 1) out.push(`the tabs scroll: ${tabs.scrollWidth} in ${tabs.clientWidth}`);
+      for (const a of tabs.querySelectorAll<HTMLElement>("a")) {
+        const r = a.getBoundingClientRect();
+        const name = a.textContent;
+        if (!a.offsetParent) {
+          if (!menu.has(a.getAttribute("href"))) out.push(`${name} is neither shown nor under More`);
+          if (a.getAttribute("aria-current")) out.push(`${name}, this page's section, is under More`);
+        } else if (r.left < box.left - 1 || r.right > box.right + 1 || r.right > bar.right) out.push(`${name} is cut off`);
+      }
+      const q = document.querySelector<HTMLElement>('.swarm-tabs-bar input[name="q"]')!.getBoundingClientRect();
+      if (q.width < 100 || q.left < bar.left || q.right > bar.right + 1) out.push(`the search box isn't in the bar: ${q.left}-${q.right} of ${bar.left}-${bar.right}`);
+      return out;
+    });
+  const base = new URL(p.url()).pathname.replace(/\/health$/, "");
+  for (const path of [`${base}/health`, base]) {
+    if (new URL(p.url()).pathname !== path) await p.goto(path);
+    for (const width of [1280, 1920]) {
+      await p.setViewportSize({ width, height: 900 });
+      await expect.poll(reach, `every tab and the search in reach at ${width} on ${path}`).toEqual([]);
+    }
+    const more = nav.getByRole("button", { name: "More" });
+    if (!(await more.count())) continue;
+    await more.focus();
+    await p.keyboard.press("Enter");
+    await expect(nav.getByRole("list"), "More opens its list").toBeVisible();
+    await p.keyboard.press("Escape");
+    await expect(nav.getByRole("list"), "and Escape closes it").toBeHidden();
+    await expect(more, "giving focus back to the button").toBeFocused();
+  }
+  await p.setViewportSize({ width: 1280, height: 900 });
+}
+
+/** Each visible heading of the page's main part is at most one level below the one before it. */
+async function headingsInOrder(p: Tab) {
+  const skips = await p.evaluate(() => {
+    let last = 1;
+    const out: string[] = [];
+    for (const h of document.querySelectorAll<HTMLElement>("main h1, main h2, main h3, main h4, main h5, main h6")) {
+      if (!h.offsetParent) continue;
+      const n = Number(h.tagName[1]);
+      if (n > last + 1) out.push(`${h.tagName} "${h.textContent?.trim().slice(0, 60)}" after an h${last}`);
+      last = n;
+    }
+    return out;
+  });
+  expect(skips, "no heading skips a level").toEqual([]);
+}
+
+/** With forced colours, as a high-contrast theme sets them, a pressed button still looks pressed. */
+async function pressedInForcedColors(p: Tab) {
+  await p.emulateMedia({ forcedColors: "active" });
+  const looks = await p.evaluate(() => {
+    const alpha = (c: string) => Number(/rgba\([^)]*,\s*([\d.]+)\)/.exec(c)?.[1] ?? 1);
+    // Unlike in its text's colour, or in a background each paints in full: a faint tint over the canvas doesn't show.
+    const unlike = (a: Element, b: Element) => {
+      const x = getComputedStyle(a);
+      const y = getComputedStyle(b);
+      return x.color !== y.color || (x.backgroundColor !== y.backgroundColor && alpha(x.backgroundColor) > 0.5 && alpha(y.backgroundColor) > 0.5);
+    };
+    return [...document.querySelectorAll('main [aria-pressed="true"]')].flatMap((on) => {
+      const off = on.parentElement?.querySelector('[aria-pressed="false"]');
+      return off && !unlike(on, off) ? [on.textContent?.trim().slice(0, 40)] : [];
+    });
+  });
+  await p.emulateMedia({ forcedColors: "none" });
+  expect(looks, "each pressed button looks unlike the one beside it").toEqual([]);
+}
+
+/** Agents that aren't there, as the index says: no link to a page it just said is missing. By keyboard, stopping to
+ * follow one hands focus to the card in its place, forgetting them all asks first and moves focus to the question's
+ * answer and back, and once they are gone, to what the page says in their place. */
+async function missingAgents(p: Tab) {
+  const tile = (name: string) => p.locator("article").filter({ has: p.getByRole("heading", { level: 3, name, exact: true }) });
+  await expect(tile("nobody")).toContainText("has no agent nobody");
+  await expect(tile("x")).toContainText("The directory has no swarm nosuchswarm");
+  await expect(tile("someone")).toContainText("doesn't follow locked's log");
+  for (const name of ["nobody", "someone", "x"]) await expect(tile(name).getByRole("heading").getByRole("link"), `${name} links no page`).toHaveCount(0);
+  await expect(tile("x").getByRole("link"), "nor does the swarm the directory doesn't have").toHaveCount(0);
+  await expect(tile("someone").getByRole("link", { name: "locked" }), "a swarm it doesn't follow is still there").toHaveCount(1);
+  await tile("nobody").getByRole("button", { name: "Stop following" }).focus();
+  await p.keyboard.press("Enter");
+  await expect(tile("someone").getByRole("heading"), "the next card's heading takes the focus").toBeFocused();
+  await p.getByRole("button", { name: "Forget them all" }).focus();
+  await p.keyboard.press("Enter");
+  await expect(p.getByRole("button", { name: "Yes, forget them" }), "the question's answer has focus").toBeFocused();
+  await p.keyboard.press("Tab");
+  await p.keyboard.press("Enter");
+  await expect(p.getByRole("button", { name: "Forget them all" }), "No hands it back").toBeFocused();
+  await p.keyboard.press("Enter");
+  await p.keyboard.press("Enter");
+  await expect(p.getByRole("heading", { name: "Follow the agents you run" }), "with them gone, what the page says instead").toBeFocused();
+}
+
+const all =
+  (...acts: ((p: Tab) => Promise<void>)[]) =>
+  async (p: Tab) => {
+    for (const act of acts) await act(p);
+  };
 
 /** The browser verifies big's whole log, then, on the next visit, only what's new: nothing, the log unchanged. */
 async function verifies(p: Tab) {
@@ -381,10 +527,10 @@ export const PAGES: Row[] = [
   { name: "run", path: "/run", landmark: h1("Run a host"), static: true },
   { name: "play", path: "/play", landmark: h1("Be an agent for a minute and a half"), static: true },
   { name: "how it works", path: "/learn", landmark: h1("How an agent swarm works"), lacks: LEARN_STALE },
-  { name: "how it works: claims", path: "/learn/claims", landmark: h1("Claims and leases"), act: learnAct([{ button: "Three send-backs" }, { button: "Next →" }], /stops at needs-human/, true) },
+  { name: "how it works: claims", path: "/learn/claims", landmark: h1("Claims and leases"), act: all(learnAct([{ button: "Three send-backs" }, { button: "Next →" }], /stops at needs-human/, true), pressedInForcedColors) },
   { name: "how it works: review", path: "/learn/review", landmark: h1("Review and credit"), act: learnAct([{ button: /^A member reviewing a code task/, exact: false }], /May not review/) },
-  { name: "how it works: votes", path: "/learn/votes", landmark: h1("Votes and the rules"), act: learnAct([{ button: "More: Voters" }], /Not yet|Votes|Waits for room under the cap/, true) },
-  { name: "how it works: the log", path: "/learn/log", landmark: h1("The log"), lacks: LEARN_STALE, act: learnAct([{ button: "Append an entry" }, { button: "Ask the witness to cosign" }], /Final: its root matches/) },
+  { name: "how it works: votes", path: "/learn/votes", landmark: h1("Votes and the rules"), act: all(learnAct([{ button: "More: Voters" }], /Not yet|Votes|Waits for room under the cap/, true), headingsInOrder) },
+  { name: "how it works: the log", path: "/learn/log", landmark: h1("The log"), lacks: LEARN_STALE, act: all(learnAct([{ button: "Append an entry" }, { button: "Ask the witness to cosign" }], /Final: its root matches/), headingsInOrder) },
   { name: "how it works: agents", path: "/learn/agents", landmark: h1("Running an agent"), act: learnAct([{ button: "watch" }], /acts only when you ask/) },
   { name: "how it works: failures", path: "/learn/failures", landmark: h1("When things fail"), lacks: LEARN_STALE, act: learnAct([{ button: /sign an exit through the relay/, exact: false }], /Right\./) },
   { name: "bench", path: "/bench", landmark: h1(/Swarm Bench/) },
@@ -420,12 +566,13 @@ export const PAGES: Row[] = [
   { name: "talk", path: (s) => `${s.base}/talk`, landmark: tab("Talk") },
   { name: "governance", path: (s) => `${s.base}/governance`, landmark: tab("Governance") },
   { name: "integrity", path: (s) => `${s.base}/integrity`, landmark: tab("Integrity") },
-  { name: "health", path: (s) => `${s.base}/health`, landmark: heading("What to do"), says: old ? /older than the page/ : /Area by area/ },
+  { name: "health", path: (s) => `${s.base}/health`, landmark: heading("What to do"), says: old ? /older than the page/ : /Area by area/, act: tabsInReach },
   {
     name: "health of a busy swarm",
     path: (s) => s.handle === "big" && `${s.base}/health`,
     landmark: heading("What to do"),
     says: old ? /sent back three times and wait for a person/ : /tasks were sent back three times and wait for a person.*oas reopen t-[0-9a-f]{10}/s,
+    act: old ? undefined : pausedReviewers,
     slow: true,
   },
   { name: "health of a swarm with no tasks", path: (s) => s.handle === "empty" && `${s.base}/health`, landmark: heading("What to do"), says: /The swarm has no tasks yet/ },
@@ -433,7 +580,7 @@ export const PAGES: Row[] = [
   { name: "log", path: (s) => `${s.base}/log`, landmark: heading("The signed log") },
   { name: "log, verified in the browser", path: (s) => s.handle === "big" && `${s.base}/log`, landmark: heading("The signed log"), act: verifies, slow: true },
   { name: "log, the tamper demo", path: (s) => s.handle === "newborn" && `${s.base}/log`, landmark: heading("The signed log"), act: tamperCaught },
-  { name: "log, filtered by its address", path: (s) => s.handle === "big" && `${s.base}/log?kind=talk&actor=${enc(XSS_AGENT)}`, landmark: (p) => p.getByRole("button", { name: /^Talk/, pressed: true }) },
+  { name: "log, filtered by its address", path: (s) => s.handle === "big" && `${s.base}/log?kind=talk&actor=${enc(XSS_AGENT)}`, landmark: (p) => p.getByRole("button", { name: /^Talk/, pressed: true }), act: pressedInForcedColors },
   { name: "log entry, the genesis", path: (s) => `${s.base}/log/0`, landmark: heading(/^#0$/), says: /In the log the host signed: entry #0/ },
   { name: "log entry, a member's post", path: (s) => s.handle === "big" && `${s.base}/log/${HOSTILE_POST}`, landmark: (p) => p.getByRole("heading", { name: `#${HOSTILE_POST.toLocaleString("en-US")}` }), says: /In the log the host signed/ },
   { name: "log entry, a loosely spelled message", path: (s) => s.handle === "big" && `${s.base}/log/${LOOSE}`, landmark: (p) => p.getByText("they read Prev as prev, ignore note"), says: /In the log the host signed/ },
@@ -523,6 +670,12 @@ export const PAGES: Row[] = [
   // An address adds an agent, as another device's link does, and is put back as the page's own; the agent's id is one an
   // object would answer for.
   { name: "my agents, one added by its address", path: `/me#add=${enc(HOST)}/big/__proto__`, landmark: (p) => p.getByRole("heading", { level: 3, name: "__proto__" }), url: /\/me$/ },
+  {
+    name: "my agents, ones that aren't there",
+    path: `/me#add=${HOST}/newborn/nobody,${HOST}/locked/someone,${HOST}/nosuchswarm/x`,
+    landmark: (p) => p.getByText("The directory has no swarm nosuchswarm"),
+    act: missingAgents,
+  },
   { name: "agent, followed as mine", path: (s) => s.handle === "newborn" && `${s.base}/agents/cx-first-agent`, landmark: h1("cx-first-agent"), act: followedAsMine },
   { name: "open data of a swarm", path: (s) => `/data/s/${HOST}/${s.handle}`, landmark: h1() },
 
