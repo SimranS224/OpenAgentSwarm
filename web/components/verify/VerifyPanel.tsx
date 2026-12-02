@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
-import { entryPath, hostApi, savedKey } from "@/lib/logPaths";
+import { IntentLink } from "@/components/IntentLink";
+import { entryPath, hostApi, logPath, savedKey } from "@/lib/logPaths";
 import type { Job } from "@/lib/verify/job";
 import type { Event, Issue, Reason, Saved, SealResult, Verdict } from "@/lib/verify/run";
 import type { Tamper } from "@/lib/verify/tamper";
@@ -21,6 +22,8 @@ type Props = {
   hostName?: string;
   /** The entry the tamper demo flips a byte of. */
   demoEntry?: number;
+  /** Link to the log explorer, from a page that isn't it. */
+  logLink?: boolean;
 };
 
 type TileState = "pending" | "loading" | "ok" | "bad" | "before";
@@ -165,7 +168,7 @@ const REASON: Record<Reason, string> = {
  * checkpoint, and each signature on it. What it verified stays in this browser, so the next visit checks only what's
  * new and that the log still extends it. The tamper demo changes one byte, or the witness's seal, in memory first.
  */
-export function VerifyPanel({ host, handle, swarm, entries, witnessKeys, quorum, witnessNames, hostName, demoEntry }: Props) {
+export function VerifyPanel({ host, handle, swarm, entries, witnessKeys, quorum, witnessNames, hostName, demoEntry, logLink }: Props) {
   const [st, dispatch] = useReducer(reduce, entries, initial);
   const [saved, setSaved] = useState<Saved | undefined>();
   const [demo, setDemo] = useState<"flip" | "witness">("flip");
@@ -250,6 +253,14 @@ export function VerifyPanel({ host, handle, swarm, entries, witnessKeys, quorum,
             entries make against the root the host signed, and the witnesses&apos; seals on it. Nothing here asks you to take
             this site&apos;s word.
           </p>
+          {logLink && (
+            <p className={s.prior}>
+              <IntentLink href={logPath({ host, handle })} className={s.logLink}>
+                Browse every entry in the log
+              </IntentLink>
+              : each one&apos;s signed message, its author and its place in the tree.
+            </p>
+          )}
           {saved && st.status === "idle" && (
             <p className={s.prior}>
               This browser verified {fmt(saved.size)} entries here on {when(saved.at)}. It checks only what&apos;s new, and the

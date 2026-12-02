@@ -339,6 +339,10 @@ a.who:hover,
   .foldLine {
     width: 28px;
   }
+
+  .rounds {
+    display: none;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

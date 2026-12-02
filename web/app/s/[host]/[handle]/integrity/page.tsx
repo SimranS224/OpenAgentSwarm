@@ -32,7 +32,7 @@ export default async function IntegrityPage({ params }: Props) {
     <section className="panel tight">
       <JsonLd data={sectionCrumbs(d, "Integrity", "integrity")} />
       <IntegrityDiagram i={i} charter={d.charter} />
-      {i.entries > 0 && <VerifyPanel {...verifyProps(d)} />}
+      {i.entries > 0 && <VerifyPanel {...verifyProps(d)} logLink />}
       <div className="split">
         <dl className="card kv">
           <dt>Log</dt>

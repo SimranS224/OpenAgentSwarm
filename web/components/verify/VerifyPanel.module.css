@@ -41,6 +41,12 @@
   padding-left: 10px;
 }
 
+.logLink {
+  color: var(--amber-2);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 .actions {
   display: flex;
   flex-direction: column;

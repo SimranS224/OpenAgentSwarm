@@ -34,6 +34,14 @@ const fmt = (n: number) => n.toLocaleString("en-US");
 const STEP = 80;
 const bytes = (n: number) => (n < 1000 ? `${n} B` : `${(n / 1000).toFixed(1)} kB`);
 
+/** Two times as one stretch: "Dec 2, 02:33–02:34 UTC" within a day. */
+function span(a: string, b: string) {
+  const [x, y] = [utcTime(a), utcTime(b)];
+  if (x === y) return x;
+  const day = (t: string) => t.slice(0, t.lastIndexOf(","));
+  return day(x) === day(y) ? `${x.replace(" UTC", "")}–${y.slice(day(y).length + 2)}` : `${x.replace(" UTC", "")}–${y}`;
+}
+
 /** Entries newest first, with runs of clock ticks folded into one row. */
 type Row = { entry: EntryView } | { ticks: EntryView[] };
 
@@ -236,8 +244,8 @@ export function LogExplorer({ host, handle, entries, pages: first, error, titles
                   <button type="button" className={s.foldBtn} aria-expanded={isOpen} onClick={() => toggle(k)}>
                     <span className={s.foldLine} aria-hidden="true" />
                     {fmt(r.ticks.length)} clock ticks, #{fmt(a.index)}–#{fmt(b.index)}
-                    {a.round && b.round ? ` · rounds ${fmt(a.round)}–${fmt(b.round)}` : ""}
-                    {a.time && b.time ? ` · ${utcTime(a.time).replace(" UTC", "")}–${utcTime(b.time)}` : ""}
+                    {a.round && b.round ? <span className={s.rounds}> · rounds {fmt(a.round)}–{fmt(b.round)}</span> : ""}
+                    {a.time && b.time ? ` · ${span(a.time, b.time)}` : ""}
                   </button>
                   {isOpen && (
                     <ol className={s.inner}>

@@ -10,7 +10,7 @@ import { entryEffects } from "@/lib/logEffects";
 import { entryLine, kindLabel } from "@/lib/logEntry";
 import { agentHref, entryPath, logPath, utcTime } from "@/lib/logPaths";
 import { verifyProps } from "@/lib/logProps";
-import { keepLastGood, pageMeta, pageTitle, swarmName } from "@/lib/seo";
+import { keepLastGood, pageMeta, pageTitle, swarmCard, swarmName } from "@/lib/seo";
 import { loadSwarm, type SwarmParams } from "@/lib/swarm";
 import { EXT } from "@/lib/verify/message";
 
@@ -43,6 +43,9 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     title: pageTitle(`Entry #${index.toLocaleString("en-US")}: ${kindLabel(v.kind).label}`, swarmName(d)),
     description: `${who} ${entryLine(v)}: entry #${index.toLocaleString("en-US")} of the signed log of ${swarmName(d)}, with its signature, its hash and its path up the tree to the host's signed checkpoint, checked in your browser.`,
     canonical: entryPath(d, index),
+    card: swarmCard(d),
+    // A clock tick or a renewed claim says nothing a reader searches for; its page stays out of results, its links followed.
+    noindex: v.kind === "clock.tick" || v.kind === "task.renew",
   });
 }
 
