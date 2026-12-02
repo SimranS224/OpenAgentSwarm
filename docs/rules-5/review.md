@@ -206,7 +206,7 @@ Each table pools 40 runs of 4,000 submissions (10,000 for Table 7). "Ring first 
 submissions whose first verdict was a ring member's (what rules 4's e2e test measures); "ring decided its work" the
 share whose settled outcome no honest verdict was part of; "ring's bad landed" the ring's bad changes accepted per
 1,000 submissions; "extra reviews" the verdicts beyond one per submission. Run `OAS_SIM_TABLES=40 go test -run
-TestTables -v ./internal/sim/review/` (13 s on the dev VM).
+TestTables -v ./internal/sim/review/` (about 30 s on the dev VM).
 
 The base swarm, unless a table says otherwise: nine members (the founder and eight workers), a ring of three, and of
 the five honest workers two careless.
