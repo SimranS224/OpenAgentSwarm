@@ -24,7 +24,7 @@ model is [formal/committee](../../formal/committee/README.md), which changed thi
 | Takeover | `host.exit`; the new host leaves the standby list | The same entry; a handoff's needs no signatures; the committee keeps every member; an exit's carries the drand round it takes over at |
 | Messages the old host left out | Omitted once a tick 20 rounds past their receipt, counted from the new host's first tick | The new host logs every one the relay received by the base's round before any other entry; one it leaves out is omitted at once |
 | Failure findings | Omission, fork, fraud, stall | Also a host `handoff_rounds` past its term's end, a handoff that stalls, and a member that won the relay and never served |
-| Skipping a member | n/a | An exit during a handoff may name another member; one may skip a silent winner's tenure |
+| Skipping a member | n/a | An exit during a handoff may name another member, or back to the outgoing host when none answers; one may skip a silent winner's tenure |
 
 ## Policy
 
@@ -120,9 +120,9 @@ of an epoch long gone.
 5. The outgoing host stops serving the frozen tenure once its own standby copy follows the new leader, and keeps a copy
    as a standby until its next turn, when it imports again under that tenure's origin.
 
-`host.exit` under rules 5 with a committee: its target must not be the current host and stays in `standbys` (rules 4
-drops it). During a handoff the target `moving` names needs no signatures; any other member needs the exit quorum (a
-skip). An exit's (not a handoff's) `host.exit` carries `round` and `signature`, a drand round from the state's round
+`host.exit` under rules 5 with a committee: its target stays in `standbys` (rules 4 drops it), and must not be the
+current host but during a handoff. During a handoff the target `moving` names needs no signatures; any other member,
+the outgoing host among them, needs the exit quorum (a skip). An exit's (not a handoff's) `host.exit` carries `round` and `signature`, a drand round from the state's round
 on, verified under the beacon, whose epoch is the new term. `moving` and `handoff` clear.
 
 *Why reuse the move.* A passed move already freezes the log at an entry every replica agrees on, needs no signatures
@@ -217,9 +217,24 @@ finalizes as failed (only `UNWITNESSED`, an alarm).
 ## Skipping a member that is down or silent
 
 **Down at its turn.** The handoff stalls; members exit from the frozen log (the `epoch.end` included) to the next
-member in rotation that answers. The rules accept it: during a handoff an exit with the quorum's signatures may name
-any committee member but the outgoing host. The relay orders it against the incoming member's own notice should that
-come late: whichever is first decides, as a move races an exit today.
+member in rotation that answers, and, when none does, back to the outgoing host. The rules accept it: during a handoff
+an exit with the quorum's signatures may name any committee member, the outgoing host among them. The relay orders it
+against the incoming member's own notice should that come late: whichever is first decides, as a move races an exit
+today. The outgoing host, named by such an exit, stops serving the frozen tenure and takes the next one over from the
+same log, its term starting at the exit's drand round.
+
+*Why the outgoing host may take the log back.* A committee of two whose other member is down had no member an exit
+could name: the live run that found it froze for good at the up member's `epoch.end`, with members and a quorum up. Its
+term over, the outgoing host is still a member the electorate trusts with the log: two-thirds of it sign the exit, as
+for any target, and the exit's round starts a fresh term, so the host gains no clock it didn't have (the tick rule
+holds it to that term, and its next `epoch.end` hands the log on again). Bridges name it last, only when no other
+member answers, so a committee with a third member up still rotates. A host that withheld messages in the term it
+ended owes them again as the new tenure's forced entries, and is caught at once if it skips them.
+
+**Every bridge says who didn't take over.** Once a handoff has stalled past `handoff_rounds` (or its winner is silent),
+every bridge raises a `STANDBY` alarm naming the member that didn't take the swarm over, whether or not an exit can
+skip it, and resolves it once a host serves a later tenure. Voters drop a member that stays down with `policy.set`
+(`oas propose-standby --remove`).
 
 **Silent after winning.** An incoming member that posts its notice, is the relay's first, and never serves would hold
 the swarm for good: no notice behind it can decide that tenure, and a move's standby has this property today. So an
@@ -381,6 +396,13 @@ Built, under `RulesIn() >= 5` (rules 1 to 4 replay exactly as before: their vect
 - Forced inclusion in the relay's order (`checkForcedLocked`), at the run's first wrong entry rather than the new
   host's first clock entry; `TestForcedInclusionFollowsTheRelaysOrder` has a log that holds two forced messages in and
   out of the relay's order.
+- A handoff that no other member answers goes back to the outgoing host: the rules take a quorum-signed exit to it
+  during a handoff (vectors `handoff/the outgoing host …`), bridges name it last (`exitTargetsLocked`), the relay
+  takes it (`movingAtBase`), and its standby retires the frozen tenure and imports the next (`promote`). Every bridge
+  raises a `STANDBY` alarm naming the member that didn't take over once a handoff stalls, resolved once a host serves
+  (`handoffAlarmLocked`). `TestCommitteeOfTwoHandsTheLogBack` stops the incoming member of a two-member committee: the
+  alarm is raised, the log goes back to the host in about six seconds (`handoff_rounds` is four), and the alarm is
+  resolved; `TestRelayFollowsAHandoffBackToTheHostItLeaves` checks the relay.
 - `oas create --committee <epoch_rounds>[,<handoff_rounds>]` (with `--rules 5` and two or more `--standby`); a
   `committee` in `--policy` below rules 5 is refused rather than ignored. `oas propose policy.set '{"committee":…}'`
   starts, changes or (`{}`) stops one.
