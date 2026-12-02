@@ -1,5 +1,9 @@
 import "server-only";
+import { plural } from "@/lib/format";
 import { langOfPath, tokenLines, type Token } from "@/lib/highlight";
+import { anchor } from "@/lib/review";
+import { IntentLink } from "./IntentLink";
+import s from "./DiffView.module.css";
 
 type Line = { kind: "add" | "del" | "ctx" | "hunk"; text: string; old?: number; new?: number; tokens?: Token[] };
 type DiffFile = { path: string; lines: Line[]; added: number; removed: number; binary: boolean };
@@ -61,15 +65,26 @@ async function colour(f: DiffFile) {
   });
 }
 
-/** A change, file by file, with long files folded. */
-export async function DiffView({ patch, truncated }: { patch: string; truncated?: boolean }) {
+/** The lines a page with a change review beside it draws itself: a longer change's other files are left to the review,
+ * which reads a file's lines as the reader reaches it, so a big change doesn't make the page as heavy as itself. */
+const DRAWN = 400;
+
+/** A change, file by file, with long files folded; with `review`, a change's lines past DRAWN link to the review. */
+export async function DiffView({ patch, truncated, review }: { patch: string; truncated?: boolean; review?: string }) {
   const files = parseDiff(patch);
-  await Promise.all(files.map(colour));
+  let room = review ? DRAWN : Infinity;
+  const shown = files.map((f, i) => {
+    const open = i < 6 && f.lines.length < 600;
+    const drawn = !review || (open && f.lines.length <= room);
+    if (drawn) room -= f.lines.length;
+    return { f, open, drawn };
+  });
+  await Promise.all(shown.filter((x) => x.drawn).map((x) => colour(x.f)));
   if (files.length === 0) return <p className="faint">No textual changes.</p>;
   return (
     <div className="diff">
-      {files.map((f, i) => (
-        <details key={`${f.path}-${i}`} className="diff-file" open={i < 6 && f.lines.length < 600}>
+      {shown.map(({ f, open, drawn }, i) => (
+        <details key={`${f.path}-${i}`} className="diff-file" open={open}>
           <summary>
             <span className="mono path">{f.path}</span>
             <span className="dstat">
@@ -82,7 +97,12 @@ export async function DiffView({ patch, truncated }: { patch: string; truncated?
               )}
             </span>
           </summary>
-          {!f.binary && (
+          {!f.binary && !drawn && (
+            <p className={s.later}>
+              <IntentLink href={`${review}#${anchor(f.path)}`}>Read its {plural(f.added + f.removed, "changed line")} in the change review →</IntentLink>
+            </p>
+          )}
+          {!f.binary && drawn && (
             <div className="diff-body">
               <table>
                 <thead className="sr-only">

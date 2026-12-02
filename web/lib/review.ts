@@ -163,7 +163,7 @@ const ext = (p: string) => {
 };
 
 /** A short stable anchor for a file's section, from its path. */
-function anchor(path: string): string {
+export function anchor(path: string): string {
   let x = 0x811c9dc5;
   for (let i = 0; i < path.length; i++) {
     x ^= path.charCodeAt(i);
