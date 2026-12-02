@@ -225,10 +225,14 @@ func TestChaosCommitteeCensoringSuccessorIsCaught(t *testing.T) {
 		}
 		sendThrough(t, ctx, fb, map[string]any{"oas": "msg.post"}, "a tick, please")
 	}
+	// Sent before the leader's epoch.end, her post is forced, and missing at the successor's first clock entry; one the
+	// relay took after it is owed with the usual grace, and missing at a clock entry past that. Which, the test's
+	// timing decides.
 	successor := c.members[next].Info().Name
 	until("the bridges to catch the successor", 90*time.Second, func() bool {
 		for _, a := range alarms(fb) {
-			if strings.Contains(a, "took the swarm over without logging alice's msg.post") {
+			if strings.Contains(a, "took the swarm over without logging alice's msg.post") ||
+				strings.Contains(a, "left out alice's msg.post") {
 				return true
 			}
 		}
