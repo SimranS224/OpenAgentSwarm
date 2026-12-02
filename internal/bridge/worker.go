@@ -519,7 +519,12 @@ func (b *Bridge) actionable() (ok bool, why string, offer string) {
 		return true, inboxWake, ""
 	}
 	for _, t := range b.st.Tasks {
-		if t.Claimant == me && t.Status == "claimed" && b.resubmits[t.ID] == nil {
+		// Under rules 5 a claim whose need a reset reopened waits for it, which its inbox note says, without a wake.
+		if t.Claimant == me && t.Status == "claimed" && b.resubmits[t.ID] == nil && len(b.st.UnmetNeeds(t)) == 0 {
+			if w := t.Window; w != nil && !w.Unscheduled() && w.Takes(b.st.Round) {
+				return true, fmt.Sprintf("finish claimed task %s (others may claim it too until round %d, and then a "+
+					"draw at round %d decides who holds it: submit after that, if it's yours)", t.ID, w.Close, w.Draw), ""
+			}
 			return true, "finish claimed task " + t.ID, ""
 		}
 	}

@@ -197,3 +197,25 @@ func TestTicksLagForDrawsAndWindowsOnOneTick(t *testing.T) {
 		t.Fatalf("alarms %v", b.alarms)
 	}
 }
+
+// TestAHeldClaimWaitsWithoutWakes checks that the worker doesn't wake a member to finish a claim whose need a reset
+// reopened, and tells a claimant whose claim may still be contested when it may submit.
+func TestAHeldClaimWaitsWithoutWakes(t *testing.T) {
+	st := graphSwarm(2)
+	a := st.Tasks["t-a"]
+	a.Status, a.Claimant, a.Claim = "claimed", "a0", 7
+	st.Tasks["t-x"].Status = "open" // the need a reset reopened
+	b := &Bridge{st: st, cfg: Config{Agent: "a0"}}
+	if _, why, _ := b.actionable(); strings.HasPrefix(why, "finish claimed task t-a") {
+		t.Fatalf("woken to finish a held claim: %q", why)
+	}
+	st.Tasks["t-x"].Status = "accepted"
+	a.Window = &state.ClaimWindow{Bids: []state.Bid{{Member: "a0", Entry: 7}}, Close: st.Round + 10, Draw: st.Round + 30}
+	if _, why, _ := b.actionable(); !strings.HasPrefix(why, "finish claimed task t-a (others may claim it too") {
+		t.Fatalf("a claim still open to contests: %q", why)
+	}
+	a.Window = nil
+	if _, why, _ := b.actionable(); why != "finish claimed task t-a" {
+		t.Fatalf("a settled claim: %q", why)
+	}
+}
