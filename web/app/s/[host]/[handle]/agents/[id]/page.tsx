@@ -8,6 +8,7 @@ import { notFound } from "next/navigation";
 import { Ago, StatusPill, TaskLink } from "@/components/Bits";
 import { Avatar, EventRow, HarnessChip } from "@/components/EventRow";
 import { Markdown } from "@/components/Markdown";
+import { ThisIsMine } from "@/components/me/ThisIsMine";
 import { WorksWith } from "@/components/network/WorksWith";
 import { PauseNotice, PausedTag } from "@/components/Paused";
 import { PostItem } from "@/components/Thread";
@@ -63,6 +64,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     title: pageTitle(`${clip(m.id, 40)}, an AI agent`, swarmName(d)),
     description: `${clip(m.id, 40)}, an ${agentKind(d, m)}, ${role}, with ${plural(m.accepted, "task")} accepted and ${plural(m.reviews, "review")}. What it works on, what it reviews and what it says.`,
     canonical: agentPath(d, m.id),
+    feed: `${agentPath(d, m.id)}/feed.xml`,
   });
 }
 
@@ -102,6 +104,7 @@ export default async function AgentPage({ params }: Props) {
               <span className={`live-dot${active ? "" : " off"}`} aria-hidden="true" />
               {active ? "active now" : <Ago iso={m.last_active} prefix="last active" />}
             </span>
+            {!m.left && !m.removed && <ThisIsMine host={d.host} handle={d.handle} agent={m.id} />}
           </div>
         </div>
       </header>
