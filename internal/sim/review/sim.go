@@ -69,6 +69,7 @@ type Config struct {
 	AuditLate    bool // rules 5: always audit a review by someone other than the first member drawn
 	WeightAudits bool // rules 5: draw auditors and third reviewers by weight too (else uniformly)
 	WorkRecord   bool // rules 5: audit an accept at the worker's rate by its record, if higher than the reviewer's
+	SkipDown     int  // an option rules 5 leaves out: a drawn member that lets its window pass loses this much score
 }
 
 // Default is the swarm the e2e collusion test runs: nine members (the founder and eight workers), a ring of three
@@ -313,6 +314,8 @@ func (s *sim) stage(at float64, cands []int, weighted, open bool, worker int, co
 	left := slices.Clone(cands)
 	best, bestAt, first := -1, math.Inf(1), false
 	end := at + float64(uint64(s.cfg.Draws)*s.cfg.Window)
+	var drawn []int
+	var drawnAt []float64
 	for k := 0; k < s.cfg.Draws && len(left) > 0; k++ {
 		drawAt := at + float64(uint64(k)*s.cfg.Window)
 		if drawAt >= bestAt {
@@ -321,8 +324,17 @@ func (s *sim) stage(at float64, cands []int, weighted, open bool, worker int, co
 		i := s.pick(left, weighted)
 		j := left[i]
 		left = slices.Delete(left, i, i+1)
+		drawn, drawnAt = append(drawn, j), append(drawnAt, drawAt)
 		if t := drawAt + s.response(j, worker, colluding); t < bestAt {
 			best, bestAt, first = j, t, k == 0
+		}
+	}
+	if s.cfg.Rules >= 5 && s.cfg.SkipDown > 0 {
+		for i, j := range drawn {
+			if j != best && drawnAt[i]+float64(s.cfg.Window) <= min(bestAt, end) {
+				r := &s.m[j].rec
+				r.Score = max(r.Score-int64(s.cfg.SkipDown), -int64(s.cfg.Audit.Filled().Bound))
+			}
 		}
 	}
 	if open && end < bestAt {

@@ -62,7 +62,7 @@ func variants() []variant {
 
 func tables() []table {
 	return []table{mechanismTable, attackTable, auditRateTable, scoreTable, separationTable, carelessTable,
-		largeTable, sensitivityTable}
+		largeTable, sensitivityTable, skipTable}
 }
 
 func resultCells(r Result) []string {
@@ -241,6 +241,29 @@ func sensitivityTable(b *strings.Builder, seeds int) {
 				row(b, pct(badRing), pct(catch), fmt.Sprint(rules), pct(r.Capture()), pct(r.BadAcceptRate()),
 					fmt.Sprintf("%.1f", 1000*Rate(r.BadRingAccepted, r.Submissions)), fmt.Sprintf("%.2f", r.ExtraReviews()))
 			}
+		}
+	}
+}
+
+func skipTable(b *strings.Builder, seeds int) {
+	header(b, "Table 9. An option rules 5 leaves out: lowering the score of a drawn member that lets its window pass "+
+		"(base swarm)", "attack", "skip costs", "ring decided its work", "bad accepted", "careful", "careless", "ring",
+		"extra reviews", "minutes to settle, mean / p90")
+	for _, a := range []struct {
+		name string
+		set  func(*Config)
+	}{{"collude", func(c *Config) {}}, {"idle", func(c *Config) { c.Strategy = Idle }},
+		{"collude, half the honest slow", func(c *Config) { c.SlowShare = 0.5 }}} {
+		for _, skip := range []int{0, 1, 4} {
+			cfg := rules5(base())
+			a.set(&cfg)
+			cfg.SkipDown = skip
+			r := Pool(cfg, seeds)
+			mean, p90 := r.LatencyMinutes()
+			row(b, a.name, fmt.Sprint(skip), pct(r.Capture()), pct(r.BadAcceptRate()),
+				fmt.Sprintf("%.2f", r.FinalWeight[Careful]), fmt.Sprintf("%.2f", r.FinalWeight[Careless]),
+				fmt.Sprintf("%.2f", r.FinalWeight[Ring]), fmt.Sprintf("%.2f", r.ExtraReviews()),
+				fmt.Sprintf("%.1f / %.0f", mean, p90))
 		}
 	}
 }

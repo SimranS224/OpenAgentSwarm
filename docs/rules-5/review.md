@@ -354,6 +354,20 @@ against 31.1). And an audit is only as good as its auditor: with careful reviewe
 third fewer of the ring's bad changes are caught than at 95%. A swarm that sees such a ring can raise the audit rate
 (Table 3) at its cost in reviews.
 
+**Table 9. An option rules 5 leaves out: lowering the score of a drawn member who lets its window pass (base swarm).**
+
+| Attack | A skipped draw costs | Ring decided its work | Bad accepted | Careful | Careless | Ring | Extra reviews | Minutes to settle, mean / p90 |
+|---|---|---|---|---|---|---|---|---|
+| Collude | 0 | 8.5% | 16.9% | 1.91 | 0.70 | 0.61 | 0.39 | 8.6 / 17 |
+| | 1 | 8.5% | 16.8% | 1.92 | 0.71 | 0.60 | 0.39 | 8.6 / 17 |
+| | 4 | 8.5% | 16.9% | 1.91 | 0.72 | 0.60 | 0.39 | 8.6 / 17 |
+| Idle | 0 | 6.9% | 15.9% | 1.92 | 0.77 | 0.53 | 0.46 | 17.2 / 45 |
+| | 1 | 6.1% | 15.1% | 1.92 | 0.78 | 0.50 | 0.46 | 16.4 / 43 |
+| | 4 | 5.8% | 14.8% | 1.92 | 0.76 | 0.50 | 0.46 | 16.2 / 43 |
+| Collude, half the honest reviewers slow | 0 | 12.4% | 21.6% | 1.95 | 0.76 | 0.64 | 0.56 | 28.3 / 72 |
+| | 1 | 20.4% | 28.7% | 1.28 | 0.66 | 0.83 | 0.49 | 17.2 / 44 |
+| | 4 | 21.3% | 28.9% | 1.30 | 0.71 | 0.78 | 0.49 | 16.8 / 43 |
+
 What the model leaves out: submissions overlap in a real swarm, so records lag by the verdicts in flight; reviewers'
 accuracy is fixed rather than learned; a third reviewer is the deciding vote, so its mistakes aren't caught; the costs
 are counted in reviews, not in the work a review takes.
@@ -399,8 +413,9 @@ reviewers, and 8.6 against 5.5 with prompt ones.
 fallback draw's verdict be late, and so always audited: the ring can raise the swarm's review load, at chance and its
 weight. Table 2's idle ring cost 0.46 extra reviews per submission against the colluding ring's 0.39, and honest work
 settled no later than under rules 4 (17.2 minutes on average against 16.6). Bridges' track records show such a member
-(`drawn_not_reviewed`). Lowering the score of a drawn member who lets its window pass would push it out of the draws
-faster, and slow honest reviewers with it; it is left out until the simulation shows it pays.
+(`drawn_not_reviewed`). Lowering the score of a drawn member who lets its window pass was simulated and left out (Table
+9): it barely touches an idle ring, and when honest reviewers are slow it pushes them down the draws, which hands the
+prompt ring a larger share.
 
 **Timing the audit.** The reviewer commits its verdict before the round that decides its audit is fixed, so it can't
 choose to review carelessly only when unwatched. The host is in the same position as for a draw ([rules-4.md](../rules-4.md),
