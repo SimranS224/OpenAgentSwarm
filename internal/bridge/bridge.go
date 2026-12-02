@@ -322,17 +322,23 @@ type Bridge struct {
 	ahead           *aheadCheckpoint // a checkpoint past the replica, checked once it catches up
 	followFrom      int64            // the replica's size when it last held every entry of the host's checkpoint, 0 before
 	drand           *drand.Client
-	drandAt         time.Time    // when pollDrand last asked drand
-	drandRound      uint64       // drand's latest round as this bridge last read it
-	frozenSaid      bool         // the FROZEN CLOCK alarm is raised for the current stall
-	untickedTenure  bool         // the host hasn't ticked in its tenure yet (from the genesis or its host.exit)
-	tenureDrand     uint64       // drand's round when this bridge first read it in such a tenure
-	lagChecks       []lagCheck   // ticks that fixed review draws, to check against drand's own round
-	seenDrand       drandReading // drand's latest round as last read and verified under the swarm's beacon
-	checkErr        string       // why the last periodic check of the host's checkpoint failed, if it did
-	pausePosted     *Pause       // the worker's pause this bridge last posted (worker-status.json), nil when none
-	pauseLoaded     bool         // pausePosted was read from worker-status.json
-	pauseTried      time.Time    // when posting a status last failed
+	drandAt         time.Time // when pollDrand last asked drand
+	drandRound      uint64    // drand's latest round as this bridge last read it
+	frozenSaid      bool      // the FROZEN CLOCK alarm is raised for the current stall
+	untickedTenure  bool      // the host hasn't ticked in its tenure yet (from the genesis or its host.exit)
+	tenureDrand     uint64    // drand's round when this bridge first read it in such a tenure
+	// Under a rules-5 committee: drand's round when this bridge first read it after an epoch.end froze the log, the
+	// round that epoch.end named, and, once the next host took over, one past the latest receipt round of the relay
+	// messages it must log before its first clock entry (0: none owed).
+	handoffDrand uint64
+	frozenAt     uint64
+	forcedBelow  uint64
+	lagChecks    []lagCheck   // ticks that fixed review draws, to check against drand's own round
+	seenDrand    drandReading // drand's latest round as last read and verified under the swarm's beacon
+	checkErr     string       // why the last periodic check of the host's checkpoint failed, if it did
+	pausePosted  *Pause       // the worker's pause this bridge last posted (worker-status.json), nil when none
+	pauseLoaded  bool         // pausePosted was read from worker-status.json
+	pauseTried   time.Time    // when posting a status last failed
 	// UnwitnessedAfter is how long the host may keep publishing checkpoints the witness hasn't cosigned before
 	// the bridge raises an alarm: a sign of a split view, or of a witness that is down.
 	UnwitnessedAfter time.Duration
@@ -820,11 +826,23 @@ func (b *Bridge) replayLocked(e host.Entry, m proto.Message, leaf []byte, line i
 			b.untickedTenure, b.tenureDrand = true, 0
 		}
 		if eff.Kind == "host.exit" {
+			b.forcedBelow = 0
+			if b.st.RulesIn() >= 5 {
+				b.forcedBelow = b.st.Round + 1 // the round of the state at the base, the clock the old host left
+				if b.frozenAt > 0 {
+					b.forcedBelow = b.frozenAt + 1
+				}
+			}
+			b.frozenAt, b.handoffDrand = 0, 0
 			b.tickRounds = nil // a new host is answerable only for what it could have logged
 			b.tenureBase = e.Index
 			if b.fraud != nil && b.fraud.Index < e.Index {
 				b.fraud = nil
 			}
+		}
+		if eff.Kind == "epoch.end" && b.st.Handoff != nil {
+			b.frozenAt, b.handoffDrand = b.st.Handoff.Round, 0
+			b.tickRounds = append(b.tickRounds, tickAt{e.Index, b.st.Handoff.Round})
 		}
 		if eff.Kind == "clock.tick" {
 			b.untickedTenure = false
@@ -2226,6 +2244,14 @@ func (b *Bridge) CheckReader(r *http.Request) error {
 }
 
 // State returns a copy of the replicated state.
+// Hosting is what a standby's copy needs to take a swarm over, without copying the state: the replica's tenure and
+// rules, whether a rules-5 committee hosts the swarm, and the handoff the log is frozen for and the member it names.
+func (b *Bridge) Hosting() (tenure, rules int, committee bool, handoff *state.Handoff, moving *state.Standby) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.st.Tenure, b.st.RulesIn(), b.st.CommitteeOn() != nil, b.st.Handoff, b.st.Moving
+}
+
 func (b *Bridge) State() *state.State {
 	b.mu.Lock()
 	defer b.mu.Unlock()

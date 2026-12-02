@@ -500,6 +500,18 @@ func (b *Bridge) checkRelayedLocked(relayName string) {
 			r.Status = "superseded" // the author's chain moved on, or the action no longer applies
 			continue
 		}
+		// Under rules 5 a host that took the swarm over owes, before its first clock entry, every message the relay
+		// held by the base's round: one missing there is omitted at once.
+		if b.forcedBelow > 0 && r.Round < b.forcedBelow && len(b.tickRounds) > 0 {
+			t := b.tickRounds[0]
+			r.Status = "omitted"
+			b.omissions = append(b.omissions, Omission{Relay: relayName, Entry: r.entry, Author: r.Author,
+				Kind: r.Kind, Round: r.Round, TickIndex: t.index, TickRound: t.round})
+			b.alarm(fmt.Sprintf("CENSORED: the host took the swarm over without logging %s's %s first, which relay "+
+				"%s has held since round %d (relay entry %d); its first clock entry is entry %d", r.Author, r.Kind,
+				relayName, r.Round, r.Index, t.index))
+			continue
+		}
 		// Count the grace from the receipt, or from the current host's first tick if the message reached the relay
 		// before that host took over: it could only have logged the message from then on.
 		from := r.Round

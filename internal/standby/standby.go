@@ -66,7 +66,8 @@ type copyOf struct {
 	caughtUp time.Time // when the copy last held every entry of the host's latest checkpoint
 	failed   string    // why the last file fetch failed
 	running  bool
-	promoted bool // this standby took the swarm over
+	promoted int64 // the tenure this standby last took the swarm over for, 0 for none
+	hosting  bool  // its host serves the swarm
 }
 
 // Info is what a standby tells a founder or voter who wants to name it in a swarm's policy.
@@ -190,8 +191,11 @@ func (s *Standby) open(dir string) error {
 	b.RelayEvery = time.Second      // and takes a swarm over as soon as an exit names it
 	os.MkdirAll(filepath.Join(dir, "files"), 0o700)
 	c := &copyOf{b: b, dir: dir, need: map[string]bool{}}
-	if _, err := os.Stat(filepath.Join(dir, "promoted")); err == nil {
-		c.promoted = true
+	if raw, err := os.ReadFile(filepath.Join(dir, "promoted")); err == nil {
+		c.promoted, c.hosting = 1, true
+		if t, err := strconv.ParseInt(strings.TrimSpace(string(raw)), 10, 64); err == nil && t > 0 {
+			c.promoted = t
+		}
 	}
 	if raw, err := os.ReadFile(filepath.Join(dir, "cosigned")); err == nil {
 		if cp, err := tlog.ParseCheckpoint(raw, b.Config().HostVKey); err == nil {
@@ -334,10 +338,8 @@ func (s *Standby) keep(ctx context.Context, c *copyOf) {
 			c.caughtUp = time.Now()
 			s.mu.Unlock()
 		}
-		if !c.promoted {
-			if err := s.promote(ctx, c); err != nil {
-				s.log.Printf("taking over %s: %v", c.b.Config().SwarmID, err)
-			}
+		if err := s.promote(ctx, c); err != nil {
+			s.log.Printf("taking over %s: %v", c.b.Config().SwarmID, err)
 		}
 		select {
 		case <-ctx.Done():
@@ -419,6 +421,28 @@ func (s *Standby) promote(ctx context.Context, c *copyOf) error {
 	cfg := c.b.Config()
 	handle := cfg.SwarmURL[strings.LastIndex(cfg.SwarmURL, "/s/")+3:]
 	tenure, serving := s.Host.Tenure(handle, cfg.SwarmID)
+	s.mu.Lock()
+	done := c.promoted
+	s.mu.Unlock()
+	if serving && tenure <= done {
+		// Taken over earlier. Under a rules-5 committee this host hands the swarm on at its term's end; once the copy
+		// follows a later tenure, it stops serving its own, and may take the swarm over again at a later turn.
+		if now, rules, _, _, _ := c.b.Hosting(); rules >= 5 && now > int(tenure) {
+			if err := s.Host.Retire(handle); err != nil {
+				return err
+			}
+			s.mu.Lock()
+			c.hosting = false
+			s.mu.Unlock()
+			s.log.Printf("handed %s on after tenure %d; it follows tenure %d", cfg.SwarmID, tenure, now)
+		}
+		return nil
+	}
+	if !serving && done > 0 {
+		if now, rules, _, _, _ := c.b.Hosting(); rules < 5 || int64(now) <= done {
+			return nil // a takeover this standby made, before a later one moved the swarm away
+		}
+	}
 	how := "finishing a takeover a stop cut short after its import"
 	if !serving {
 		cert := c.b.ExitCertificate()
@@ -433,13 +457,16 @@ func (s *Standby) promote(ctx context.Context, c *copyOf) error {
 		if cert == nil || cert.Statement.Target.Key != s.Key() {
 			return nil
 		}
+		_, _, _, handoff, _ := c.b.Hosting()
 		if err := s.importSwarm(c, *cert, handle); err != nil {
 			return err
 		}
 		tenure = int64(cert.Statement.Tenure)
 		how = fmt.Sprintf("after an exit signed by %d voters at entry %d", len(cert.Signatures),
 			cert.Statement.BaseSize)
-		if len(cert.Signatures) == 0 {
+		if len(cert.Signatures) == 0 && handoff != nil {
+			how = fmt.Sprintf("for its epoch, from an epoch.end at round %d", handoff.Round)
+		} else if len(cert.Signatures) == 0 {
 			how = fmt.Sprintf("after a voted move at entry %d", cert.Statement.BaseSize)
 		}
 	}
@@ -464,7 +491,7 @@ func (s *Standby) promote(ctx context.Context, c *copyOf) error {
 		return err
 	}
 	s.mu.Lock()
-	c.promoted = true
+	c.promoted, c.hosting = tenure, true
 	s.mu.Unlock()
 	s.log.Printf("took over %s for tenure %d %s", cfg.SwarmID, tenure, how)
 	return nil
@@ -480,8 +507,21 @@ func (s *Standby) importSwarm(c *copyOf, cert bridge.ExitCert, handle string) er
 		raw, _ := json.Marshal(m)
 		sigs = append(sigs, raw)
 	}
-	m, err := proto.NewMessage(x.Swarm, map[string]any{"oas": "host.exit", "swarm": x.Swarm, "tenure": x.Tenure,
-		"base_size": x.BaseSize, "base_root": x.BaseRoot, "target": x.Target, "signatures": sigs}, "")
+	act := map[string]any{"oas": "host.exit", "swarm": x.Swarm, "tenure": x.Tenure, "base_size": x.BaseSize,
+		"base_root": x.BaseRoot, "target": x.Target, "signatures": sigs}
+	// Under a rules-5 committee a takeover other than a handoff's incoming member's names the drand round it is taken
+	// at, which starts the new host's term.
+	if _, _, committee, handoff, moving := c.b.Hosting(); committee &&
+		!(handoff != nil && moving != nil && *moving == x.Target && len(cert.Signatures) == 0) {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		b, err := s.Host.Beacon(ctx)
+		cancel()
+		if err != nil {
+			return fmt.Errorf("reading drand for the takeover's round: %w", err)
+		}
+		act["round"], act["signature"] = b.Round, b.Signature
+	}
+	m, err := proto.NewMessage(x.Swarm, act, "")
 	if err != nil {
 		return err
 	}
@@ -594,7 +634,7 @@ func (s *Standby) Report() Report {
 		}
 		s.mu.Lock()
 		k.CaughtUpAt, k.CosignedAt = c.caughtUp.UTC(), c.signedAt.UTC()
-		k.Cosigned, k.MissingFiles, k.Failed, k.Hosting = c.size, len(c.need), c.failed, c.promoted
+		k.Cosigned, k.MissingFiles, k.Failed, k.Hosting = c.size, len(c.need), c.failed, c.hosting
 		s.mu.Unlock()
 		r.Swarms = append(r.Swarms, k)
 	}

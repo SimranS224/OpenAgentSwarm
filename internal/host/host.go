@@ -107,6 +107,7 @@ type Swarm struct {
 	relayNext int64
 	relayAt   string
 	relayDown time.Time
+	retired   atomic.Bool // the host handed the swarm on (Retire): its event streams end
 }
 
 var handleRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,40}$`)
@@ -285,6 +286,11 @@ func (h *Host) Import(handle string, entries iter.Seq2[Entry, error], exit proto
 	s.ID = s.st.SwarmID
 	s.mu.Lock()
 	_, _, err = s.appendLocked(exit)
+	if err == nil && s.st.RulesIn() >= 5 {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		err = s.drainForced(ctx)
+		cancel()
+	}
 	s.mu.Unlock()
 	if err != nil {
 		return fail(fmt.Errorf("the exit certificate: %w", err))
@@ -533,7 +539,11 @@ func (s *Swarm) tick(ctx context.Context, force bool, by uint64) error {
 	}
 	s.mu.Lock()
 	at := s.st.TickRound(b.Round)
+	end, committee := s.st.TermEnd()
 	s.mu.Unlock()
+	if committee && at >= end {
+		return s.endTerm(ctx, b)
+	}
 	if at < b.Round {
 		if b, err = s.h.drand.Round(ctx, at); err != nil {
 			return err
@@ -564,6 +574,137 @@ func (s *Swarm) tickAt(b drand.Beacon) error {
 	}
 	s.sinceTick, s.tickTry = 0, time.Now()
 	return nil
+}
+
+// endTerm logs epoch.end once drand passes the host's term under a rules-5 committee: at drand's latest round when
+// another member leads its epoch, else at the term's end. The relay's messages go in first, as before a tick: the log
+// is frozen after it.
+func (s *Swarm) endTerm(ctx context.Context, latest drand.Beacon) error {
+	s.DrainRelay(ctx)
+	s.mu.Lock()
+	round, ok := s.st.EpochEndRound(latest.Round)
+	s.mu.Unlock()
+	if !ok {
+		return nil
+	}
+	b := latest
+	if round != latest.Round {
+		var err error
+		if b, err = s.h.drand.Round(ctx, round); err != nil {
+			return err
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if r, ok := s.st.EpochEndRound(latest.Round); !ok || r != round {
+		return nil // the swarm moved on meanwhile
+	}
+	id := s.st.SwarmID
+	m, err := proto.NewMessage(id, map[string]any{"oas": "epoch.end", "round": b.Round, "signature": b.Signature}, "")
+	if err != nil {
+		return err
+	}
+	if err := proto.Sign(&m, proto.Meta{Swarm: id, Author: "host", N: s.st.HostN + 1, Prev: s.st.HostLast}, s.h.cfg.Key); err != nil {
+		return err
+	}
+	if _, _, err := s.appendLocked(m); err != nil {
+		return err
+	}
+	s.sinceTick, s.tickTry = 0, time.Now()
+	log.Printf("swarm %s: term over at round %d; handing the log to %s", s.Handle, b.Round, s.st.Moving.Name)
+	return nil
+}
+
+// Beacon is drand's latest beacon as this host reads it, for a standby that names the round it takes a swarm over at.
+func (h *Host) Beacon(ctx context.Context) (drand.Beacon, error) { return h.drand.Latest(ctx) }
+
+// Retire stops serving a swarm this host handed on to another committee member: it leaves the host's list and its
+// folder is kept aside as .retired-<handle> (replacing an older one), so the host can take it over again at a later
+// turn. Its event streams end at their next keepalive, and its log closes a minute later, after reads in flight.
+func (h *Host) Retire(handle string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	s := h.swarms[handle]
+	if s == nil {
+		return nil
+	}
+	swarms := filepath.Join(h.cfg.Dir, "swarms")
+	aside := filepath.Join(swarms, ".retired-"+handle)
+	os.RemoveAll(aside)
+	if err := os.Rename(s.dir, aside); err != nil {
+		return err
+	}
+	if err := durable.SyncDir(swarms); err != nil {
+		return err
+	}
+	delete(h.swarms, handle)
+	s.retired.Store(true)
+	time.AfterFunc(time.Minute, func() { s.log.Close() })
+	return nil
+}
+
+// drainForced logs, right after a rules-5 takeover's host.exit and before anything else, the members' messages the
+// swarm's relay holds that the log lacks and the rules take, in the relay's order: the messages the old host left out
+// land at the clock it left, and bridges hold a new host that skips one as a censor. A host that can't read the relay
+// doesn't take the swarm over yet. Call with s.mu held, before the swarm is served.
+func (s *Swarm) drainForced(ctx context.Context) error {
+	rel := s.st.Policy.Relay
+	if rel == nil || rel.URL == "" {
+		return nil
+	}
+	from := int64(0)
+	for {
+		entries, err := readRelay(ctx, *rel, s.st.SwarmID, from)
+		if err != nil {
+			return fmt.Errorf("reading relay %s before the first entry: %w", rel.Name, err)
+		}
+		if len(entries) == 0 {
+			break
+		}
+		for _, e := range entries {
+			var m proto.Message
+			if json.Unmarshal(e.Message, &m) == nil {
+				meta, verr := proto.Verify(m)
+				a, _ := m.Action()
+				if verr == nil && meta.Swarm == s.st.SwarmID && meta.N > 0 && !exitKind(a.Kind) {
+					s.appendLocked(m)
+				}
+			}
+			from = max(from, e.Index+1)
+		}
+	}
+	s.relayAt, s.relayNext = rel.Name+" "+rel.URL, from
+	return nil
+}
+
+func exitKind(kind string) bool {
+	return kind == "host.failure" || kind == "exit.sign" || kind == "host.move"
+}
+
+type relayEntry struct {
+	Index   int64           `json:"index"`
+	Message json.RawMessage `json:"message"`
+}
+
+// readRelay reads a page of a swarm's relay mailbox from index from.
+func readRelay(ctx context.Context, rel state.Relay, swarm string, from int64) ([]relayEntry, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/relay/v1/%s/messages?from=%d",
+		strings.TrimSuffix(rel.URL, "/"), swarm, from), nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "oas-host")
+	resp, err := relayClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, errors.New(resp.Status)
+	}
+	var entries []relayEntry
+	err = json.NewDecoder(io.LimitReader(resp.Body, 64<<20)).Decode(&entries)
+	return entries, err
 }
 
 // Finalize logs a checkpoint.final once a passed proposal waits for one and the policy's witnesses have cosigned the
@@ -1550,6 +1691,9 @@ func (h *Host) events(w http.ResponseWriter, r *http.Request, s *Swarm) {
 				last, pending = time.Now(), 0
 			}
 		case <-keepalive.C:
+			if s.retired.Load() {
+				return
+			}
 			if _, err := fmt.Fprint(w, ": keepalive\n\n"); err != nil {
 				return
 			}
