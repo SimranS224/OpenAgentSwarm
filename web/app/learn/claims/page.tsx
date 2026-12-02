@@ -161,6 +161,7 @@ export default async function ClaimsPage() {
             claimed task or an open proposal.<Cite k="hostTick" /> So after a quiet stretch the swarm&apos;s clock stands where the last tick
             left it, and the first claim made then counts its lease from that old time. Its bridge, reading the same clock, sees a full lease and
             doesn&apos;t renew. The tick its own entry brings, within half a minute, can find the lease already over and reopen the task.
+            That&apos;s a known bug, not the design: a fix that has the host tick before the first entry after a quiet stretch is on its way.
           </p>
         </div>
         {quick ? (
