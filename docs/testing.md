@@ -335,6 +335,12 @@ statement or tenure, an earlier state's root, short of two-thirds). `internal/sm
 random subsets of random maps at once and refuses every tampering of each multiproof. The rules-5 vectors
 (`TestRules5Vectors`) pin the electorate leaf, the exit signature's form and certificates case by case.
 
+Half of the random rules-5 logs set the policy's `vouching` ([rules-5/sybil.md](rules-5/sybil.md)) and send
+`member.vouch` among their steps, so both property tests also check the electorate with unvouched voters left out.
+`TestVouchVectors` pins vouching case by case, `TestSybilFarmStaysUnderItsCap` grows a farm of 30 voting sybils behind
+one vouched insider and checks it never holds more than its third, and `internal/sim/sybil` measures over a year what
+vouching bounds and what it costs honest newcomers.
+
 Rules 5's work allocation ([rules-5/allocation.md](rules-5/allocation.md)) is measured by `internal/sim/alloc`, whose
 tables its parameters come from (`OAS_SIM_TABLES=1000 go test -run TestTables -v ./internal/sim/alloc/`, about 50 s on
 the dev VM) and whose tests check the design's claims. `TestAllocVectors` pins needs, claim windows, their draws and a

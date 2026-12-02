@@ -175,7 +175,7 @@ func (s *State) drawCandidates(t *Task) []string {
 			out = append(out, id)
 		}
 	}
-	return out
+	return s.vouchedCandidates(out)
 }
 
 // endDraw drops a settled draw's candidates, keeping whom it drew. Call after touchTask.
