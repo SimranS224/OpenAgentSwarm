@@ -17,7 +17,7 @@ const DAY = 86_400_000;
 /** The record's newest part is read again at most every five minutes; a day that has ended never changes. */
 const RECENT_S = 300;
 const ENDED_S = 7 * 86_400;
-/** Days whose run count one read may ask for, past the newest hundred runs; the rest come with later reads. */
+/** Days whose run count one read may ask for, past the newest hundred runs; the next read asks for the next ones. */
 const DAY_READS = 12;
 /** The run that opens an incident starts before its issue does: by up to its job's limit. */
 const OPENER_MS = 10 * 60_000;
@@ -26,6 +26,8 @@ type GH<T> = { ok: true; data: T } | { ok: false; error: string };
 
 /** Until when GitHub turned this process away: no call goes out before then. */
 let blockedUntil = 0;
+/** The run counts of days that have ended, as GitHub gave them: each is asked for once by this process. */
+const endedDays = new Map<string, number>();
 
 const headers = { Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "openagentswarms-site" };
 
@@ -56,7 +58,9 @@ async function gh<T>(path: string, revalidate: number): Promise<GH<T>> {
   }
 }
 
-type Run = { id: number; event: string; done: boolean; passed: boolean; failed: boolean; at: string };
+/** A run as the record counts it. `ran` is a finished run that checked the site: GitHub also finishes runs it skipped
+ * (a deployment that isn't live yet) or cancelled (a newer run took its place). */
+type Run = { id: number; event: string; done: boolean; ran: boolean; passed: boolean; failed: boolean; at: string };
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const iso = (v: unknown) => (typeof v === "string" && !Number.isNaN(Date.parse(v)) ? new Date(v).toISOString().replace(/\.000Z$/, "Z") : undefined);
@@ -67,7 +71,8 @@ function runOf(v: unknown): Run | undefined {
   const at = iso(v.run_started_at) ?? iso(v.created_at);
   if (!at) return undefined;
   const done = v.status === "completed";
-  return { id: v.id as number, event: v.event, done, passed: done && v.conclusion === "success", failed: done && v.conclusion === "failure", at };
+  const ran = done && v.conclusion !== "skipped" && v.conclusion !== "cancelled";
+  return { id: v.id as number, event: v.event, done, ran, passed: done && v.conclusion === "success", failed: done && v.conclusion === "failure", at };
 }
 
 /** A page of runs: how many the query matches in all, and the ones on the page. */
@@ -126,7 +131,8 @@ function dayTone(d: Omit<MonitorDay, "tone">): MonitorDay["tone"] {
 /**
  * The production monitor's last 30 days, from its runs and the issues it opens: a bar per UTC day, every incident with
  * what failed, and the newest runs. The newest hundred runs come in one read; when the window holds more, the days
- * past them are counted one read each (an ended day is read once a week), a few per read of the record.
+ * past them are counted one read each, a few per read of the record and each ended day once, so every read of the
+ * record counts the next days until all are.
  */
 async function read(now: number): Promise<MonitorHistory> {
   const first = Date.parse(dayOf(now - (HISTORY_DAYS - 1) * DAY));
@@ -146,17 +152,25 @@ async function read(now: number): Promise<MonitorHistory> {
   const counted = new Map<string, number>();
   const complete = got.total <= runs.length;
   if (!complete) {
-    const f = runsOf(await gh<unknown>(runsPath(`status=failure&${window}`), RECENT_S));
-    if (f) failures = [...new Map([...failures, ...f.runs].map((r) => [r.id, r])).values()];
-    else missing.push("the failed runs past the newest hundred");
+    const today = dayOf(now);
+    for (const d of endedDays.keys()) if (d < since) endedDays.delete(d);
     const days: string[] = [];
     for (let t = Date.parse(dayOf(runs.at(-1)?.at ?? now)); t >= first; t -= DAY) days.push(dayOf(t));
-    const asked = days.slice(0, DAY_READS);
-    const counts = await Promise.all(asked.map((d) => gh<unknown>(runsPath(`created=${d}`, 1), d < dayOf(now) ? ENDED_S : RECENT_S)));
+    const asked = days.filter((d) => d === today || !endedDays.has(d)).slice(0, DAY_READS);
+    const [failedPage, counts] = await Promise.all([
+      gh<unknown>(runsPath(`status=failure&${window}`), RECENT_S),
+      Promise.all(asked.map((d) => gh<unknown>(runsPath(`created=${d}`, 1), d < today ? ENDED_S : RECENT_S))),
+    ]);
+    const f = runsOf(failedPage);
+    if (f) failures = [...new Map([...failures, ...f.runs].map((r) => [r.id, r])).values()];
+    else missing.push("the failed runs past the newest hundred");
     asked.forEach((d, i) => {
       const c = runsOf(counts[i]);
-      if (c) counted.set(d, c.total);
+      if (!c) return;
+      counted.set(d, c.total);
+      if (d < today) endedDays.set(d, c.total);
     });
+    for (const d of days) if (!counted.has(d) && endedDays.has(d)) counted.set(d, endedDays.get(d)!);
     const unread = days.length - counted.size;
     if (unread > 0) missing.push(`how many runs ${unread === 1 ? "one earlier day" : `${unread} earlier days`} had`);
   }
@@ -177,7 +191,7 @@ async function read(now: number): Promise<MonitorHistory> {
     const spans = incidents.map((i) => overlap(Date.parse(i.opened), i.closed ? Date.parse(i.closed) : now, t));
     const d = {
       day: key,
-      runs: inFull ? runs.filter((r) => r.done && dayOf(r.at) === key).length : counted.get(key),
+      runs: inFull ? runs.filter((r) => r.ran && dayOf(r.at) === key).length : counted.get(key),
       failed: failures.filter((r) => dayOf(r.at) === key).length,
       failingMin: Math.round(spans.reduce((a, b) => a + b, 0)),
       incidents: incidents.filter((_, k) => spans[k] > 0).map((i) => i.number),
@@ -185,11 +199,11 @@ async function read(now: number): Promise<MonitorHistory> {
     days.push({ ...d, tone: dayTone(d) });
   }
 
-  const done = runs.filter((r) => r.done);
+  const ran = runs.filter((r) => r.ran);
   const byEvent: Record<RunDot["event"], number> = { deploy: 0, schedule: 0, hand: 0, other: 0 };
   for (const r of runs) byEvent[eventOf(r.event)]++;
   const open = incidents.find((i) => !i.closed);
-  const last = done[0];
+  const last = ran[0];
   const monitor: MonitorLatest = {
     run: last ? { at: last.at, passed: last.passed, event: eventOf(last.event), url: runUrl(last.id) } : undefined,
     open: open ? { number: open.number, url: open.url, since: open.opened } : undefined,
@@ -201,7 +215,7 @@ async function read(now: number): Promise<MonitorHistory> {
     since,
     days,
     incidents,
-    latest: done
+    latest: ran
       .slice(0, 60)
       .reverse()
       .map((r) => ({ at: r.at, passed: r.passed, event: eventOf(r.event), url: runUrl(r.id) })),
@@ -217,14 +231,21 @@ async function read(now: number): Promise<MonitorHistory> {
 
 let lastGood: Extract<MonitorHistory, { ok: true }> | undefined;
 
+/** Whether a record still lacks some days' counts, which the next read asks for. */
+export const unreadDays = (h: MonitorHistory) => h.ok && h.days.some((d) => d.tone === "unread");
+
 /**
- * The record, shared by every caller in this process for a minute (half that after a failure). While GitHub doesn't
- * answer, or turns this site away, the last record this process read stands, saying why and from when.
+ * The record, shared by every caller in this process for a minute, 15 s while some days' counts are still to come and
+ * half a minute after a failure. While GitHub doesn't answer, or turns this site away, the last record this process
+ * read stands, saying why and from when.
  */
 export function readHistory(): Promise<MonitorHistory> {
-  return coalesce("status history", (h: MonitorHistory) => (h.ok && !h.stale ? 60_000 : 30_000), async () => {
+  return coalesce("status history", (h: MonitorHistory) => (!h.ok || h.stale ? 30_000 : unreadDays(h) ? 15_000 : 60_000), async () => {
     const h = await read(Date.now());
     if (h.ok) lastGood = h;
     return h.ok || !lastGood ? h : { ...lastGood, stale: h.error };
   });
 }
+
+/** The record as this process last read it whole, for a reader that can't wait on GitHub. */
+export const lastHistory = () => lastGood;

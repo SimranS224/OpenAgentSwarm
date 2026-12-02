@@ -1,12 +1,13 @@
 /**
  * A fake of the part of GitHub's public API the status page reads: the production monitor workflow's runs and the
  * issues the monitor opens, over the 30 days before `now`, as the fake index serves them under /_github/. The monitor
- * starts 24 days back; it runs after deploys three times a day, on its schedule every four hours for a few days, and
- * not at all on one day. Three incidents each have their issue: one of 40 minutes, one of 100 that crosses midnight
- * and names a page with a member's script in its report, and one of 12 whose report says the sitemap listed no swarm.
- * Beside them are issues the page must leave out: one with the monitor's title by someone else, still open, a pull
- * request by the monitor's account, and another title. A run is going on at `now`. More runs than one page of a
- * hundred, so the page counts the earliest days a read each.
+ * starts 24 days back; it runs after deploys three times a day, on its schedule every four hours for a few days and
+ * every ten minutes for the last day, and not at all on one day. Three incidents each have their issue: one of 40
+ * minutes, one of 100 that crosses midnight and names a page with a member's script in its report, and one of 12 whose
+ * report says the sitemap listed no swarm. Beside them are issues the page must leave out: one with the monitor's title
+ * by someone else, still open, a pull request by the monitor's account, and another title. A run is going on at `now`,
+ * and the newest finished ones checked nothing: GitHub skipped one and cancelled another. The last day alone holds more
+ * runs than one page of a hundred, so the page counts every earlier day a read each, a few per read of the record.
  *
  *   fakeGithub(now) -> { runs, issues };  githubAnswer(gh, path, query) -> [status, body, headers]
  */
@@ -49,6 +50,9 @@ export function fakeGithub(now) {
   run(at(4, 1, 10), "workflow_run");
   run(at(2, 9, 10), "deployment_status", "failure");
   run(at(2, 9, 22), "workflow_dispatch");
+  for (let t = end - DAY + 3 * M; t < end - 30 * M; t += 10 * M) run(t, "schedule");
+  run(end - 25 * M, "workflow_run", "cancelled");
+  run(end - 5 * M, "deployment_status", "skipped");
   list.push({ t: end - M, event: "workflow_run", status: "in_progress", conclusion: null });
   list.sort((a, b) => a.t - b.t);
   const runs = list
