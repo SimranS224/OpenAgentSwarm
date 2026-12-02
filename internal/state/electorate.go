@@ -84,7 +84,8 @@ func (s *State) settleElectorate(e *electorate, dirty map[string]bool) *electora
 			e.queue.remove(id)
 			if p, ok := e.of[id]; ok {
 				ids := e.agents[p]
-				e.agents[p] = slices.Delete(ids, slices.Index(ids, id), slices.Index(ids, id)+1)
+				i := slices.Index(ids, id)
+				e.agents[p] = slices.Delete(ids, i, i+1)
 				delete(e.of, id)
 				touched[p] = true
 			}

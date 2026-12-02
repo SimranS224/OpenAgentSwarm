@@ -6,7 +6,7 @@ Eleven layers, from fastest to most realistic.
 | --- | --- | --- |
 | Rules | The state machine against honest and adversarial message sequences | `go test ./internal/state/` |
 | Conformance | The language-neutral vectors in `conformance/` ([conformance.md](conformance.md)): the Go code writes them and replays the state logs, and an independent Python checker passes the wire and log vectors, checks the state logs' chains and replays them through its own state machine | `go test -run Vectors ./internal/conformance/ ./internal/state/ && python3 conformance/python/check.py conformance` |
-| Model | TLC checks a TLA+ model of leaving a failed host, standby takeovers and host moves, with restarts at any point ([formal/exit](../formal/exit/README.md)) | `formal/exit/check.sh` |
+| Model | TLC checks a TLA+ model of leaving a failed host, standby takeovers and host moves, with restarts at any point, and one of the relay following a rules-5 exit only with its certificate, against faulty members and standbys ([formal/exit](../formal/exit/README.md)) | `formal/exit/check.sh` |
 | Model | TLC checks a TLA+ model of rules 4's clock and drawn reviewers: ticks from an honest, a late or an adversarial host, draws and their open round with and without a submission's `seen_round`, a lazy proposal with an objection and finality, and a bridge's FROZEN CLOCK and TICKS LAG ([formal/clock](../formal/clock/README.md)) | `formal/clock/check.sh` |
 | Integrity | Hosts, a witness and bridges in one process, with a host that cheats | `go test ./internal/e2e/` |
 | Chaos | Every fault the threat model names, injected into a full swarm, with a report of who caught it and how it recovered | `go test -tags faults -run TestChaos ./internal/e2e/` |
@@ -321,6 +321,19 @@ tick, every leaf the tick's root committed to, and keys it doesn't hold, are pro
 fail once their value, key, a sibling or their other leaf is tampered with. CI runs 300 logs; on the dev VM 5,000
 logs (601,653 roots, 64,305 ticks, 2,306,654 proofs) took 169 s on 16 cores. `internal/smt`'s own test does the same
 for the bare map, with snapshots, and `internal/beacon`'s checks real quicknet beacons.
+
+Rules 5's exit certificates ([rules-5/exit-certificates.md](rules-5/exit-certificates.md)) have three property tests.
+`TestPropertyRules5` replays random logs on rules 5 as `TestPropertyRules4` does, and after every entry requires the
+electorate leaf the map follows by its deadline queue to be the one `exitElectorate`, the exit rule's own code, gives
+from scratch: the same principals, agents, keys, early agents and both counts (`freshRoot` builds the leaf that way
+too, so every root the replays compare checks it). `TestExitCertificateMatchesExitQuorum` signs random exits at random
+points of random rules-5 logs, from voters, dormant and early agents, non-voters, foreign keys and other statements,
+in the form rules 5 counts and in others, and requires a certificate to be built exactly when `ExitQuorum` passes, to
+verify against the state's root with its counts, and to fail under every tampering (a forged signature, a principal
+twice, a signer outside the electorate, a flag, a key or a leaf changed, an electorate inflated or deflated, another
+statement or tenure, an earlier state's root, short of two-thirds). `internal/smt`'s `TestMultiProof` proves 3,600
+random subsets of random maps at once and refuses every tampering of each multiproof. The rules-5 vectors
+(`TestRules5Vectors`) pin the electorate leaf, the exit signature's form and certificates case by case.
 
 `TestSnapshotStartsAReplica` starts a second replica from each kept tick's snapshot of random rules-4 logs: it must
 hold the state the full replay held right before the tick, and reach the same verdict and root at every entry after

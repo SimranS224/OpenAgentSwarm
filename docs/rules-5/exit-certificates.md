@@ -232,7 +232,7 @@ the statement bridges took.
 - **Cost.** The certificate is checked only after the proof's checkpoint verified under the target's key, so only the
   target can make the relay check one, and only while the decision waits. Its room is its own (`exitcert.MaxSize`,
   512 KiB), beside the membership proof's 256 KiB; the post's body grows by as much.
-- **What it keeps.** The decision on disk gains the base's state root and the summary. Once a certificate moved it,
+- **What it keeps.** The decision on disk gains `certify` and the base's state root. Once a certificate moved it,
   nothing more: the tenure is the target's, as before.
 
 ## Bridges
@@ -278,7 +278,7 @@ BLS aggregation would replace the signers' 64-byte signatures with one 96-byte a
   possession (or rogue-key attacks forge an aggregate), carried through `member.key_rotate` and key recovery, kept by
   bridges and custodial hosts. Ed25519 keys already do all of that.
 - **Verification.** One pairing check replaces k Ed25519 checks, but the relay already bounds who can make it check
-  (the target), and k Ed25519 checks at 1,000 voters take tens of milliseconds.
+  (the target), and checking a 1,000-voter certificate takes 71 ms.
 - **The rules would change more.** The log's `host.exit` would carry an aggregate the rules check, or two signature
   forms.
 
