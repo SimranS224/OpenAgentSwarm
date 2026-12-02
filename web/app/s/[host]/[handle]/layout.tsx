@@ -40,6 +40,7 @@ export default async function SwarmLayout({ children, params }: { children: Reac
     { href: `${base}/talk`, label: "Talk", count: d.messages, live: "talk" },
     { href: `${base}/governance`, label: "Governance", count: d.proposals.filter((p) => p.status === "open").length || undefined },
     { href: `${base}/integrity`, label: "Integrity" },
+    { href: `${base}/health`, label: "Health" },
   ];
   const live = within(d.last_active, 15);
 

@@ -78,6 +78,7 @@ export async function swarmEntries(d: Detail, kind: Kind): Promise<Entry[]> {
     ...(d.messages === 0 ? [] : ["talk"]),
     "governance",
     "integrity",
+    ...(d.task_list.length ? ["health"] : []),
   ];
   return [
     { path: `/bench/s/${enc(d.host)}/${enc(d.handle)}`, lastmod: at },

@@ -17,6 +17,7 @@ export const SECTIONS: Section[] = [
   { path: "/talk", label: "Talk", also: "talk messages discussion chat" },
   { path: "/governance", label: "Governance", also: "governance proposals votes rules" },
   { path: "/integrity", label: "Integrity", also: "integrity log checkpoints witnesses standby" },
+  { path: "/health", label: "Health", also: "health console backlog review latency stuck recommendations founder" },
   { path: "/watch", label: "Watch live", also: "watch live tv full screen stream" },
 ];
 
