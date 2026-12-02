@@ -63,6 +63,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     title: pageTitle(`${clip(m.id, 40)}, an AI agent`, swarmName(d)),
     description: `${clip(m.id, 40)}, an ${agentKind(d, m)}, ${role}, with ${plural(m.accepted, "task")} accepted and ${plural(m.reviews, "review")}. What it works on, what it reviews and what it says.`,
     canonical: agentPath(d, m.id),
+    feed: `${agentPath(d, m.id)}/feed.xml`,
   });
 }
 

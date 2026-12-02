@@ -57,6 +57,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     description: sentences(named, mdSnippet(task.body || task.excerpt, 160)),
     canonical: taskPath(d, task.id),
     article: { published: task.created, modified: task.updated },
+    feed: `${taskPath(d, task.id)}/feed.xml`,
   });
 }
 
