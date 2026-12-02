@@ -200,15 +200,25 @@ func TestCommitteeRotates(t *testing.T) {
 			}
 		}
 	}
-	// Each member that led and handed on serves the swarm no more; the current leader does.
-	for i, s := range c.members {
-		serving := false
-		for _, k := range s.Report().Swarms {
-			serving = serving || k.Hosting
+	// Each member that led and handed on serves the swarm no more, once its copy follows the next host; the current
+	// leader does.
+	settled := func() string {
+		for i, s := range c.members {
+			serving := false
+			for _, k := range s.Report().Swarms {
+				serving = serving || k.Hosting
+			}
+			if want := strings.HasPrefix(fb.Config().SwarmURL, c.urls[i]); serving != want {
+				return fmt.Sprintf("%s hosting %v, the swarm's host is %s", s.Info().Name, serving, hostOf(fb))
+			}
 		}
-		if want := strings.HasPrefix(fb.Config().SwarmURL, c.urls[i]); serving != want {
-			t.Fatalf("%s hosting %v, the swarm's host is %s", s.Info().Name, serving, hostOf(fb))
-		}
+		return ""
+	}
+	for end := time.Now().Add(20 * time.Second); settled() != "" && time.Now().Before(end); {
+		time.Sleep(200 * time.Millisecond)
+	}
+	if why := settled(); why != "" {
+		t.Fatal(why)
 	}
 	t.Logf("tenure %d after %d posts; leaders %v", st.Tenure, sent, leaders)
 }
