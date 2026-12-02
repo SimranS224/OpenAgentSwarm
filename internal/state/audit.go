@@ -340,16 +340,14 @@ func (s *State) stageRefusal(t *Task, id string) error {
 	var b strings.Builder
 	switch {
 	case d.Stage == 1 && d.Unscheduled():
-		fmt.Fprintf(&b, "%s's verdict on %s's submission (%s) waits for the drand round the swarm's next tick fixes, "+
-			"whose randomness decides whether a second drawn reviewer audits it", first.By, t.ID, first.Decision)
+		fmt.Fprintf(&b, "%s's verdict on %s's submission waits for the drand round the swarm's next tick fixes, "+
+			"whose randomness decides whether a second drawn reviewer audits it", first.By, t.ID)
 	case d.Stage == 1 && d.Made == 0:
-		fmt.Fprintf(&b, "%s's verdict on %s's submission (%s) waits for drand round %d (the swarm is at round %d), "+
-			"whose randomness decides whether a second drawn reviewer audits it", first.By, t.ID, first.Decision,
-			d.Rounds[0], s.Round)
+		fmt.Fprintf(&b, "%s's verdict on %s's submission waits for drand round %d (the swarm is at round %d), "+
+			"whose randomness decides whether a second drawn reviewer audits it", first.By, t.ID, d.Rounds[0], s.Round)
 	case d.Stage == 1:
-		fmt.Fprintf(&b, "%s's verdict on %s's submission (%s) is audited by %s, drawn from the voters who could "+
-			"review it when it was submitted, and you weren't drawn", first.By, t.ID, first.Decision,
-			strings.Join(d.Drawn, " or "))
+		fmt.Fprintf(&b, "%s's verdict on %s's submission is audited by %s, drawn from the voters who could review it "+
+			"when it was submitted, and you weren't drawn", first.By, t.ID, strings.Join(d.Drawn, " or "))
 	case d.Unscheduled() || d.Made == 0:
 		fmt.Fprintf(&b, "the verdicts on %s's submission disagree, and a third reviewer, who decides, is drawn at a "+
 			"round the swarm's next tick fixes", t.ID)
