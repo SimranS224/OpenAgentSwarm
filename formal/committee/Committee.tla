@@ -19,8 +19,8 @@
 (* members are honest and act as one, since the relay shows them one      *)
 (* order; an exit gets its signatures whenever they find a failure.        *)
 (*                                                                         *)
-(* TickGate, Forced, Skip, Order and SkipSilent switch on the design's     *)
-(* rules; with one off the *-prefix configs keep what TLC finds.           *)
+(* TickGate, Forced, Skip, Order, SkipSilent and WrapHost switch on the    *)
+(* design's rules; with one off the *-prefix configs keep what TLC finds.  *)
 (***************************************************************************)
 EXTENDS Integers, FiniteSets, Sequences, TLC
 
@@ -38,11 +38,14 @@ CONSTANTS
     Forced,     \* a takeover logs the relay's held messages before its first clock entry
     Skip,       \* an exit during a handoff may name a member other than the incoming one
     Order,      \* a member takes over only once its notice is the relay's first of its tenure
-    SkipSilent  \* an exit may skip the tenure of an incoming member that won the relay and never served
+    SkipSilent, \* an exit may skip the tenure of an incoming member that won the relay and never served
+    WrapHost    \* "on": during a handoff an exit may go back to the host it leaves, which bridges try last, once
+                \* the incoming member had its deadline after the frozen log was witnessed; "early": as soon as
+                \* the handoff is found stalled; "off": never
 
 ASSUME N >= 2 /\ Bad \in 0..N /\ BadMode \in {"arbitrary", "down", "silent", "late"} /\ MaxEpoch >= 1
 ASSUME MaxNotices >= 1
-ASSUME {TickGate, Forced, Skip, Order, SkipSilent} \subseteq BOOLEAN
+ASSUME {TickGate, Forced, Skip, Order, SkipSilent} \subseteq BOOLEAN /\ WrapHost \in {"on", "early", "off"}
 
 Members == 1..N
 \* Late stands for any time after MaxEpoch: every deadline has passed by then, and no new term or message begins.
@@ -79,9 +82,10 @@ VARIABLES
     owed,     \* the forced messages the current host didn't log at its takeover
     served,   \* every takeover, on whichever machine: [t, m, how, x], how "move" or "exit", x the handoff's epoch
     since,    \* drand's epoch when the current tenure began, which bridges measure a late host from
-    endAt     \* drand's epoch when the host logged epoch.end, which bridges measure a late handoff from
+    endAt,    \* drand's epoch when the host logged epoch.end, which bridges measure a late handoff from
+    wAt       \* drand's epoch when a witnessed checkpoint first covered the frozen log
 
-vars == <<now, st, inlog, wst, winlog, rcv, notices, ticked, owed, served, since, endAt>>
+vars == <<now, st, inlog, wst, winlog, rcv, notices, ticked, owed, served, since, endAt, wAt>>
 
 Takeable(m, s) == rcv[m] # None /\ s.clock <= rcv[m] + 1
 Pending(m) == Takeable(m, st) /\ m \notin inlog
@@ -90,7 +94,7 @@ Followed == wst.tenure = st.tenure
 Witnessed == wst = st /\ winlog = inlog
 
 TypeOK ==
-    /\ now \in Epochs /\ since \in Epochs /\ endAt \in Epochs
+    /\ now \in Epochs /\ since \in Epochs /\ endAt \in Epochs /\ wAt \in Epochs
     /\ st \in St /\ wst \in St /\ inlog \subseteq Msgs /\ winlog \subseteq Msgs
     /\ rcv \in [Msgs -> Epochs \cup {None}]
     /\ notices \in Seq(Notice) /\ Len(notices) <= MaxNotices
@@ -101,18 +105,18 @@ S0 == [tenure |-> 0, host |-> Leader(0), term |-> 0, clock |-> 0, frozen |-> 0, 
 Init ==
     /\ now = 0 /\ st = S0 /\ wst = S0 /\ inlog = {} /\ winlog = {}
     /\ rcv = [m \in Msgs |-> None] /\ notices = <<>> /\ ticked = FALSE /\ owed = {}
-    /\ served = {[t |-> 0, m |-> Leader(0), how |-> "move", x |-> 0]} /\ since = 0 /\ endAt = 0
+    /\ served = {[t |-> 0, m |-> Leader(0), how |-> "move", x |-> 0]} /\ since = 0 /\ endAt = 0 /\ wAt = 0
 
 (****************************** Validity ************************************)
 
 \* What a bridge (and the relay) checks of a notice against the state at its base: a move's names the member moving
-\* names; an exit's names a member other than the host it leaves, and during a handoff the incoming member, or with
-\* Skip any other. With SkipSilent an exit may start the tenure after next, skipping a member that won the relay for
-\* the next one and never served it.
+\* names; an exit's names a member other than the host it leaves (with WrapHost, during a handoff, that host too),
+\* and during a handoff the incoming member, or with Skip any other. With SkipSilent an exit may start the tenure after
+\* next, skipping a member that won the relay for the next one and never served it.
 Valid(n) ==
     IF n.kind = "move"
     THEN n.base.frozen = n.target /\ n.tenure = n.base.tenure + 1
-    ELSE /\ n.target # n.base.host
+    ELSE /\ n.target # n.base.host \/ (WrapHost # "off" /\ n.base.frozen # 0)
          /\ \/ /\ n.tenure = n.base.tenure + 1
                /\ n.base.frozen = 0 \/ n.base.frozen = n.target \/ Skip
             \/ SkipSilent /\ n.tenure = n.base.tenure + 2 /\ n.target # n.skips
@@ -142,13 +146,13 @@ HonestOwes ==
 Advance ==
     /\ now < Late /\ ~HonestOwes
     /\ now' = now + 1
-    /\ UNCHANGED <<st, inlog, wst, winlog, rcv, notices, ticked, owed, served, since, endAt>>
+    /\ UNCHANGED <<st, inlog, wst, winlog, rcv, notices, ticked, owed, served, since, endAt, wAt>>
 
 \* A member sends m; it reaches the relay.
 Send(m) ==
     /\ rcv[m] = None /\ now <= MaxEpoch
     /\ rcv' = [rcv EXCEPT ![m] = now]
-    /\ UNCHANGED <<now, st, inlog, wst, winlog, notices, ticked, owed, served, since, endAt>>
+    /\ UNCHANGED <<now, st, inlog, wst, winlog, notices, ticked, owed, served, since, endAt, wAt>>
 
 \* A deadline after epoch x has passed. At Late time no longer moves but deadlines still pass; an honest member meets
 \* its own (it is timely), so only a faulty one is found past one there.
@@ -175,12 +179,22 @@ Failed ==
 
 \* The exit's target: the first member in rotation from drand's leader that answers and isn't the host left; during a
 \* handoff not the incoming member either (without Skip the rules take only that one), and for an exit that skips a
-\* silent winner's tenure, neither the winner nor the incoming member of the handoff before it.
+\* silent winner's tenure, neither the winner nor the incoming member of the handoff before it. With WrapHost, during a
+\* handoff no other member answers, the rotation wraps around to the host left (exitTargetsLocked tries it last): for a
+\* stalled handoff only once the incoming member has had its whole deadline since a witnessed checkpoint covered the
+\* frozen log, since an outgoing host that delays that checkpoint could otherwise have an honest incoming member found
+\* stalled and the exit hand the log back to itself; for the skip of a silent winner, whose own notice shows it
+\* silent, at once.
 Candidates(b, skips) ==
     {m \in Members : Answers(m) /\ m # b.host /\ m # skips /\
         (b.frozen # 0 => IF Skip \/ skips # 0 THEN m # b.frozen ELSE m = b.frozen)}
+Eligible(b, skips) ==
+    IF /\ Candidates(b, skips) = {} /\ WrapHost # "off" /\ b.frozen # 0 /\ Answers(b.host)
+       /\ (skips # 0 \/ WrapHost = "early" \/ Due(wAt, b.frozen))
+    THEN {b.host}
+    ELSE Candidates(b, skips)
 Rank(m) == (m - Leader(now) + N) % N
-Target(b, skips) == CHOOSE m \in Candidates(b, skips) : \A k \in Candidates(b, skips) : Rank(m) <= Rank(k)
+Target(b, skips) == CHOOSE m \in Eligible(b, skips) : \A k \in Eligible(b, skips) : Rank(m) <= Rank(k)
 
 \* progressExit -> postNotice: a host.failure at the witnessed base once no valid notice decides the tenure it would
 \* start (the next one, or with a silent winner the one after); then two-thirds sign it.
@@ -188,10 +202,10 @@ PostExit ==
     /\ Failed /\ Len(notices) < MaxNotices
     /\ LET skips == IF Silent THEN First(wst.tenure + 1).target ELSE 0
            t == IF Silent THEN wst.tenure + 2 ELSE wst.tenure + 1
-       IN /\ ~HasFirst(t) /\ Candidates(wst, skips) # {}
+       IN /\ ~HasFirst(t) /\ Eligible(wst, skips) # {}
           /\ notices' = Append(notices, [kind |-> "exit", tenure |-> t, target |-> Target(wst, skips), base |-> wst,
                                          blog |-> winlog, at |-> now, skips |-> skips])
-    /\ UNCHANGED <<now, st, inlog, wst, winlog, rcv, ticked, owed, served, since, endAt>>
+    /\ UNCHANGED <<now, st, inlog, wst, winlog, rcv, ticked, owed, served, since, endAt, wAt>>
 
 (****************************** The host **********************************)
 
@@ -201,7 +215,7 @@ Log(m) ==
     /\ st.frozen = 0 /\ Pending(m)
     /\ inlog' = inlog \cup {m}
     /\ owed' = owed \ {m}
-    /\ UNCHANGED <<now, st, wst, winlog, rcv, notices, ticked, served, since, endAt>>
+    /\ UNCHANGED <<now, st, wst, winlog, rcv, notices, ticked, served, since, endAt, wAt>>
 
 \* clock.tick at drand's epoch: not past the term (TickGate). An honest host reads the relay first; without Forced its
 \* first tick of a tenure may come before (Swarm.freshen ticks a stale clock before a member's entry).
@@ -211,7 +225,7 @@ Tick(h) ==
     /\ Behaves(h) /\ (Forced \/ ticked) => ~\E m \in Msgs : Pending(m)
     /\ st' = [st EXCEPT !.clock = now]
     /\ ticked' = TRUE
-    /\ UNCHANGED <<now, inlog, wst, winlog, rcv, notices, owed, served, since, endAt>>
+    /\ UNCHANGED <<now, inlog, wst, winlog, rcv, notices, owed, served, since, endAt, wAt>>
 
 \* epoch.end at drand round x past the term, whose epoch another member leads: moving names that member. The clock
 \* doesn't move. An honest host ends at drand's epoch, or at its term's end when it leads drand's epoch again, and
@@ -224,7 +238,7 @@ EndEpoch(h, x) ==
     /\ st' = [st EXCEPT !.frozen = Leader(x), !.ho = x]
     /\ ticked' = TRUE
     /\ endAt' = now
-    /\ UNCHANGED <<now, inlog, wst, winlog, rcv, notices, owed, served, since>>
+    /\ UNCHANGED <<now, inlog, wst, winlog, rcv, notices, owed, served, since, wAt>>
 
 \* The witnesses cosign the host's checkpoint, and every standby once it holds it. The members follow a new host
 \* once its tenure is witnessed; notices of tenures up to it are spent.
@@ -232,6 +246,7 @@ Witness(h) ==
     /\ st.host = h /\ ~Witnessed
     /\ wst' = st /\ winlog' = inlog
     /\ notices' = IF st.tenure > wst.tenure THEN SelectSeq(notices, LAMBDA k : k.tenure > st.tenure) ELSE notices
+    /\ wAt' = IF st.frozen # 0 THEN now ELSE wAt
     /\ UNCHANGED <<now, st, inlog, rcv, ticked, owed, served, since, endAt>>
 
 (****************************** Takeover ************************************)
@@ -242,7 +257,7 @@ Claim(m) ==
     /\ ~Claimed(m, st.tenure + 1)
     /\ notices' = Append(notices, [kind |-> "move", tenure |-> st.tenure + 1, target |-> m, base |-> wst,
                                    blog |-> winlog, at |-> now, skips |-> 0])
-    /\ UNCHANGED <<now, st, inlog, wst, winlog, rcv, ticked, owed, served, since, endAt>>
+    /\ UNCHANGED <<now, st, inlog, wst, winlog, rcv, ticked, owed, served, since, endAt, wAt>>
 
 \* A faulty member posts a host.move naming itself at the witnessed base, whatever that base says; once a tenure, as
 \* the relay keeps one key's posts within its limits.
@@ -251,7 +266,7 @@ Forge ==
     /\ ~Claimed(Bad, wst.tenure + 1)
     /\ notices' = Append(notices, [kind |-> "move", tenure |-> wst.tenure + 1, target |-> Bad, base |-> wst,
                                    blog |-> winlog, at |-> now, skips |-> 0])
-    /\ UNCHANGED <<now, st, inlog, wst, winlog, rcv, ticked, owed, served, since, endAt>>
+    /\ UNCHANGED <<now, st, inlog, wst, winlog, rcv, ticked, owed, served, since, endAt, wAt>>
 
 \* promote -> importSwarm: member m takes tenure n.tenure over at n's base, with Order only when n is the relay's first
 \* valid notice of that tenure. Its term is the handoff's epoch for a move, and drand's epoch (a faulty member: any
@@ -268,7 +283,7 @@ TakeOver(m, n, logged, term) ==
        /\ ticked' = FALSE
        /\ served' = served \cup {[t |-> n.tenure, m |-> m, how |-> n.kind, x |-> b.ho]}
        /\ since' = now
-       /\ UNCHANGED <<now, wst, winlog, rcv, notices, endAt>>
+       /\ UNCHANGED <<now, wst, winlog, rcv, notices, endAt, wAt>>
 
 Visible(n) == {k \in Msgs : rcv[k] # None /\ k \notin n.blog /\ Takeable(k, n.base)}
 
@@ -292,7 +307,7 @@ RivalImport(m, i) ==
     /\ ~Order /\ n.target = m /\ Valid(n) /\ n.tenure = st.tenure /\ st.host # m
     /\ Honest(m) \/ BadMode = "arbitrary"
     /\ served' = served \cup {[t |-> n.tenure, m |-> m, how |-> n.kind, x |-> n.base.ho]}
-    /\ UNCHANGED <<now, st, inlog, wst, winlog, rcv, notices, ticked, owed, since, endAt>>
+    /\ UNCHANGED <<now, st, inlog, wst, winlog, rcv, notices, ticked, owed, since, endAt, wAt>>
 
 (****************************** Spec **************************************)
 
