@@ -204,17 +204,17 @@ would apply, any leaf that changed makes it `conflicted` and nothing changes, an
 A `host.move` also conflicts once another has set the swarm moving, since no move writes its leaf, `policy/standbys`.
 
 **Re-confirms.** A re-confirm (`reconfirms`) asks the electorate that passed a conflicted proposal whether it still
-wants the change on the state as it is now. It records the leaves afresh and is voted within `reconfirm_rounds`, and
-it can open only until `conflicted_round + reconfirm_rounds`: a re-confirm is the immediate answer to a conflict,
-while the electorate that passed the change is still the swarm's, not a way for that electorate to take the change up
-again weeks later, after the swarm has grown, in a window of an hour. Later, the change opens as a new proposal, with a
-fresh electorate and its own window. The window counts from the conflict, not from the proposal's opening, since a
-proposal may conflict at the end of a long window. Its electorate is the original electorate's principals that still
-vote, each through its voting agent now, with the custodial rules applied again: a principal whose agents left, were
-removed or lost the vote drops out, and one whose voting agent changed (by delegation or leaving) votes through the new
-one. Principals struck while the original was open (by a removal or a key recovery) aren't in it. A key recovery after
-the conflict doesn't drop the principal: the strike guards open proposals against votes a stolen key may have cast,
-and a re-confirm starts with none.
+wants the change on the state as it is now. It records the leaves afresh and is voted within `reconfirm_rounds` (or
+longer if a late quorum extends it, as it extends any vote), and it can open only until
+`conflicted_round + reconfirm_rounds`: a re-confirm is the immediate answer to a conflict, while the electorate that
+passed the change is still the swarm's, not a way for that electorate to take the change up again weeks later, after the
+swarm has grown, in a window of an hour. Later, the change opens as a new proposal, with a fresh electorate and its own
+window. The window counts from the conflict, not from the proposal's opening, since a proposal may conflict at the end
+of a long window. Its electorate is the original electorate's principals that still vote, each through its voting agent
+now, with the custodial rules applied again: a principal whose agents left, were removed or lost the vote drops out, and
+one whose voting agent changed (by delegation or leaving) votes through the new one. Principals struck while the
+original was open (by a removal or a key recovery) aren't in it. A key recovery after the conflict doesn't drop the
+principal: the strike guards open proposals against votes a stolen key may have cast, and a re-confirm starts with none.
 
 **Order.** Open proposals are checked after every entry and tick in the order they were opened (`opened_entry`, then
 id), and each applies before the next is checked, so a removal decided at the same entry strikes its member from the
