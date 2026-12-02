@@ -151,3 +151,49 @@ func TestTicksLagForClaimWindows(t *testing.T) {
 		t.Fatalf("drand at t-a's draw round: %v", b.alarms)
 	}
 }
+
+// TestOffersWaitForAnAuditToSettle checks the offers while a need's accept waits for its rules-5 audit: the need is
+// still unaccepted, so what needs it isn't offered or scheduled, and it still counts on the critical path.
+func TestOffersWaitForAnAuditToSettle(t *testing.T) {
+	st := graphSwarm(3)
+	x := st.Tasks["t-x"]
+	x.Status, x.Submission = "submitted", &state.Submitted{By: "a0", Entry: 3}
+	x.Draw = &state.Draw{Stage: 1, Verdicts: []state.Verdict{{By: "a1", Decision: "accept"}}}
+	if OffersTask(st, st.Tasks["t-a"], "a2") {
+		t.Fatal("t-a is offered while the accept of t-x, which it needs, waits for its audit")
+	}
+	if chain, waiting := CriticalPath(st); chain["t-x"] != 4 || waiting["t-x"] != 4 {
+		t.Fatalf("t-x, its accept waiting: chain %d, waiting %d", chain["t-x"], waiting["t-x"])
+	}
+	for m, id := range Schedule(st) {
+		if id != "t-e" {
+			t.Fatalf("%s matched to %s, which waits on t-x", m, id)
+		}
+	}
+}
+
+// TestTicksLagForDrawsAndWindowsOnOneTick checks that a tick that fixed both an audit stage's rounds and a claim
+// window's is measured for each: drand at the window's draw but short of the stage's first round raises one alarm,
+// for the window, and drand at the stage's first round one for the stage.
+func TestTicksLagForDrawsAndWindowsOnOneTick(t *testing.T) {
+	st := graphSwarm(3)
+	st.Tasks["t-e"].Status, st.Tasks["t-e"].Claimant = "claimed", "a2"
+	st.Tasks["t-e"].Window = &state.ClaimWindow{Bids: []state.Bid{{Member: "a2", Entry: 11}}, Close: st.Round + 100,
+		Draw: st.Round + 120}
+	c, ok := windowLagCheck(st, 12, []string{"t-e"})
+	if !ok {
+		t.Fatal("no window check")
+	}
+	review := lagCheck{index: 12, round: st.Round, at: c.at, tasks: []string{"t-x"}, first: []uint64{st.Round + 200}}
+	b := &Bridge{st: st}
+	b.lagChecks = []lagCheck{review, c}
+	b.checkLagLocked(st.Round+150, c.at)
+	if len(b.alarms) != 1 || !strings.Contains(b.alarms[0], "claim windows of t-e") {
+		t.Fatalf("alarms %v", b.alarms)
+	}
+	b.lagChecks = []lagCheck{review}
+	b.checkLagLocked(st.Round+200, c.at)
+	if len(b.alarms) != 2 || !strings.Contains(b.alarms[1], "review draws of t-x") {
+		t.Fatalf("alarms %v", b.alarms)
+	}
+}
