@@ -2,6 +2,8 @@ package e2e
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -28,8 +30,10 @@ func TestReview5AuditOutlivesAMovedHead(t *testing.T) {
 	}
 	waitFor(t, "every member", func() bool { return len(s.fb.State().Members) == 6 })
 	first, second := s.task("first"), s.task("second")
-	s.change(w1, first, "a.py", "A = 1\n", "add a")
-	s.change(w2, second, "b.py", "B = 2\n", "add b")
+	s.claim5(w1, first)
+	s.claim5(w2, second) // both claim windows run at once
+	s.submit5(w1, first, "a.py", "A = 1\n", "add a")
+	s.submit5(w2, second, "b.py", "B = 2\n", "add b")
 	review := func(task string, stage int) string {
 		t.Helper()
 		var who string
@@ -104,6 +108,29 @@ func newCodeSwarm5(t *testing.T) *codeSwarm {
 		t.Fatal(err)
 	}
 	return &codeSwarm{t: t, ctx: ctx, url: url, id: id, host: r.url, fb: fb}
+}
+
+// claim5 has b claim task.
+func (s *codeSwarm) claim5(b *bridge.Bridge, task string) {
+	s.t.Helper()
+	if _, err := b.Send(s.ctx, map[string]any{"oas": "task.claim", "task": task}, "", nil, ""); err != nil {
+		s.t.Fatal(err)
+	}
+}
+
+// submit5 has b, once its claim window on task has closed (rules 5 takes no submission before), submit a change that
+// writes file.
+func (s *codeSwarm) submit5(b *bridge.Bridge, task, file, body, summary string) *state.Task {
+	s.t.Helper()
+	waitWindow(s.t, task+"'s claim, its window closed", func() bool {
+		tk := b.State().Tasks[task]
+		return tk.Status == "claimed" && tk.Window == nil
+	})
+	os.WriteFile(filepath.Join(synced(s.t, s.ctx, b, task).Dir, file), []byte(body), 0o644)
+	if _, err := b.SubmitCode(s.ctx, task, summary); err != nil {
+		s.t.Fatal(err)
+	}
+	return waitTask(s.t, s.fb, task, "submitted")
 }
 
 // waitAuditor waits for task's audit to draw its auditor, and returns it.

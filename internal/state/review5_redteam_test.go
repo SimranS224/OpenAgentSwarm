@@ -26,8 +26,11 @@ func (v *vw) coinAt(tid string, at uint64) bool {
 func (v *vw) raceOnRepo() (string, *actor, *actor) {
 	v.t.Helper()
 	mustOK(v.t, v.apply(v.founder, map[string]any{"oas": "repo.create", "name": "core"}, ""))
-	bad := v.codeSubmit("core", v.by["m00"], 'a')
-	good := v.codeSubmit("core", v.by["m01"], 'b')
+	bad, good := v.codeClaim("core", v.by["m00"], 'a'), v.codeClaim("core", v.by["m01"], 'b')
+	v.settle(bad) // both claim windows open and close together
+	v.settle(good)
+	v.codeSubmitClaimed("core", bad, v.by["m00"], 'a')
+	v.codeSubmitClaimed("core", good, v.by["m01"], 'b')
 	mustOK(v.t, v.tickSig(v.st.Round))
 	mustOK(v.t, v.tickSig(v.drawOf(bad).Rounds[0]))
 	first := v.by[v.drawOf(bad).Drawn[0]]
@@ -100,8 +103,14 @@ func review5RedTeamVectors() []vector {
 		{"review5/red team: a submission no one has given a verdict on still goes back to rebase at once", func(c *vctx) {
 			v := c.review5World(6)
 			mustOK(c.t, v.apply(v.founder, map[string]any{"oas": "repo.create", "name": "core"}, ""))
-			landing, _ := v.codeVerdict("core", v.by["m01"], 'b')
-			waiting := v.codeSubmit("core", v.by["m00"], 'a')
+			landing, waiting := v.codeClaim("core", v.by["m01"], 'b'), v.codeClaim("core", v.by["m00"], 'a')
+			v.settle(landing) // both claim windows open and close together
+			v.settle(waiting)
+			v.codeSubmitClaimed("core", landing, v.by["m01"], 'b')
+			mustOK(c.t, v.tickSig(v.st.Round))
+			mustOK(c.t, v.tickSig(v.drawOf(landing).Rounds[0]))
+			mustOK(c.t, v.review(v.by[v.drawOf(landing).Drawn[0]], landing, "accept"))
+			v.codeSubmitClaimed("core", waiting, v.by["m00"], 'a')
 			v.toStage(landing, false)
 			if tk := v.st.Tasks[waiting]; tk.Status != "claimed" || !tk.Rebase || v.st.Tasks[landing].Status != "accepted" {
 				c.t.Fatalf("waiting %+v landing %+v", tk, v.st.Tasks[landing])
