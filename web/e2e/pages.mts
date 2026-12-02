@@ -266,6 +266,7 @@ async function liveExample(p: Tab) {
 async function verifies(p: Tab) {
   await p.getByRole("button", { name: "Verify this swarm" }).click();
   await expect(p.getByRole("heading", { name: /^Verified in your browser: [\d,]+ entries$/ })).toBeVisible({ timeout: 30_000 });
+  await expect(p.locator('[aria-live="polite"]').filter({ hasText: /Checked [\d,]+ of/ }), "no count of the check is left beside its verdict").toHaveCount(0);
   await p.reload();
   await p.getByRole("button", { name: "Verify what's new" }).click();
   await expect(p.getByText(/^Nothing new since/)).toBeVisible({ timeout: 30_000 });
