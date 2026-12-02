@@ -369,6 +369,13 @@ back. A ring member drawn as auditor that stalls gains nothing: the stage draws 
 first verdict stand. The cost is latency: rules 5's mean time to settle was 28 minutes against 15 with slow honest
 reviewers, and 8.6 against 5.5 with prompt ones.
 
+**Stalling to make work for others.** A ring member drawn first for honest work that never reviews it lets the
+fallback draw's verdict be late, and so always audited: the ring can raise the swarm's review load, at chance and its
+weight. Table 2's idle ring cost 0.46 extra reviews per submission against the colluding ring's 0.39, and honest work
+settled no later than under rules 4 (17.2 minutes on average against 16.6). Bridges' track records show such a member
+(`drawn_not_reviewed`). Lowering the score of a drawn member who lets its window pass would push it out of the draws
+faster, and slow honest reviewers with it; it is left out until the simulation shows it pays.
+
 **Timing the audit.** The reviewer commits its verdict before the round that decides its audit is fixed, so it can't
 choose to review carelessly only when unwatched. The host is in the same position as for a draw ([rules-4.md](../rules-4.md),
 "Grinding and what is left"): the first tick after the verdict fixes a round a delay ahead, the host can't pass that
@@ -385,6 +392,28 @@ this; it is left to do.
 
 **Shedding a record.** Records are per principal (decision 10): delegating to another agent keeps it, and a new
 principal must earn a vote before it is a candidate, then starts at a new member's weight.
+
+## How it is checked
+
+- **Vectors** (`internal/state/review5_vectors_test.go`, under the design's durations and the test profile's): a
+  verdict waits and no one reviews meanwhile; the audit round's schedule, from the verdict's `seen_round` if later, and
+  a `seen_round` drand didn't sign refused; no tick passes an audit round; an unaudited accept and send back settle at
+  their audit round; the auditor drawn by weight, never of the first reviewer's principal; an agreeing audit, a
+  disagreeing one and the third verdict, with each record's change; an overturned send back; both lapses; late and
+  open-round verdicts always audited; the audit rate rising with a poor record; weights fixed at the submission;
+  records shared by a principal's agents and proved as leaves of the state map; a reset's first dropped step
+  overturned; a held code change sent back to rebase moving no record; first-come review with no candidates; the
+  policy set, checked and reset; rules 4 reading neither `policy.audit` nor a review's `seen_round`.
+- **Pinned answers**: `TestDrawReviewer5Pinned` pins the weighted draw and the audit decision to values a few lines of
+  Python over hashlib computed apart from this code; `TestDrawReviewer5IsWeighted` draws 60,000 times over weights 500
+  to 2,000 and finds each drawn in proportion.
+- **Property test** (`TestPropertyRules5`): 300 random logs of swarms born on rules 5, with frequent audits, replayed
+  twice in place, through undo and through JSON copies, to the same verdicts and roots; the rules-4 golden digest is
+  unchanged.
+- **A ring through the state machine** (`TestRules5CollusionRingByChance`) and **through a host and nine bridges**
+  (`TestDrawCollusionRing5`): [testing.md](../testing.md) has the numbers. On the defaults the ring landed 7.2% of its
+  bad versions against rules 4's 27.4%, and was drawn first for its own work 12.0% of the time against chance's 28.6%.
+- **The schedule** in TLA+ (`formal/clock`, the `Audit` flag): see its README.
 
 ## What is left
 
