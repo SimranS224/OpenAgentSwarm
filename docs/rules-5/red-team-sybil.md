@@ -171,7 +171,7 @@ against the vouched who aren't dormant (`seats`).
 case gives the third a draw although a vouched voter could review: the task's creator isn't a candidate while another
 voter could review (rules 3's credit rule: its accept earns the worker nothing), so when the creator and the worker are
 the only vouched voters, the draw is the third's (`redteam/a-draw-falls-to-the-third-only-without-a-vouched-candidate`).
-That is rules 3's rule, and a swarm with three vouched voters or more never meets it.
+That is rules 3's rule, and a swarm with a third vouched voter that isn't dormant doesn't meet it.
 
 **An agent spending its person's vouch.** `swarm_vouch` asks the person whatever the vote policy and sends only their
 yes; headless it refuses and tells the agent to bring it to them. `oas vouch` refuses in an agent's session and without
