@@ -15,57 +15,6 @@ import (
 	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
 )
 
-// logged is an entry of a bridge's log: its index, kind, author and text.
-type logged struct {
-	index        int64
-	kind, author string
-	text         string
-	target       string // a host.exit's
-}
-
-func loggedEntries(b *bridge.Bridge) []logged {
-	var out []logged
-	for i, e := range b.Entries(0, 1<<20) {
-		var m proto.Message
-		if json.Unmarshal(e.Raw, &m) != nil {
-			continue
-		}
-		a, _ := m.Action()
-		meta, _ := m.SwarmMeta()
-		l := logged{index: int64(i), kind: a.Kind, author: meta.Author, text: m.Text()}
-		if a.Kind == "host.exit" {
-			var x struct {
-				Target struct{ Name string } `json:"target"`
-			}
-			a.Decode(&x)
-			l.target = x.Target.Name
-		}
-		out = append(out, l)
-	}
-	return out
-}
-
-// provable says whether b's member can prove its membership to the relay now: the swarm isn't frozen, b follows the
-// host fb does, and a final checkpoint covers a tick of this tenure after b's join.
-func provable(fb, b *bridge.Bridge) bool {
-	if fb.State().Moving != nil || !strings.HasPrefix(b.Config().SwarmURL, hostOf(fb)) {
-		return false
-	}
-	_, final := b.FinalCheckpoint()
-	joined, exit := int64(-1), int64(-1)
-	for _, l := range loggedEntries(b) {
-		switch {
-		case l.kind == "member.join" && l.author == b.Config().Agent:
-			joined = l.index
-		case l.kind == "host.exit":
-			exit = l.index
-		case l.kind == "clock.tick" && joined >= 0 && l.index > exit && l.index > joined && final > l.index:
-			return true
-		}
-	}
-	return false
-}
-
 // TestChaosCommitteeForcedInclusion has the committee's current leader refuse one member's messages, and not log them
 // from the relay either. Her post goes to the relay. The next leader, taking the swarm over, logs it before anything
 // of its own: right after its host.exit, before its first clock entry. No bridge holds the new leader a censor.

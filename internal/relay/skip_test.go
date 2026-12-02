@@ -230,3 +230,35 @@ func TestRelaySkipsAWinnerThatOnlyVouchesForItself(t *testing.T) {
 	}
 	following(t, r, c, own, 1011)
 }
+
+// A handoff whose incoming member never answers, in a committee with no third member: the electorate may hand the
+// frozen log back to the host it leaves. The relay decides that exit and follows the host's log of the next tenure
+// with its certificate.
+func TestRelayFollowsAHandoffBackToTheHostItLeaves(t *testing.T) {
+	r := newRig(t, func(*Relay) {}).open()
+	w := newWorldOn(t, r.VKey(), 5, true)
+	w.certified = true
+	back, backKey := w.addStandby("member-a")
+	down, _ := w.addStandby("member-b")
+	if err := w.say(r, "alice", w.keys["alice"], w.tick(1000, "alice")); err != nil {
+		t.Fatal(err)
+	}
+	w.moving, w.handoff = &down, map[string]any{"round": 1001, "from": back.Key}
+	if err := w.say(r, "alice", w.keys["alice"], w.tick(1001, "alice")); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.announce(r, w.frozenNotice("host.failure", "bob", w.keys["bob"], w.tenure+1, back),
+		w.withLeaves(w.fork().tick(1002, "bob"))); err != nil {
+		t.Fatalf("an exit from the frozen log back to the host it leaves: %v", err)
+	}
+	cert := w.certify(back, []string{"founder", "alice"}, nil)
+	old := w.fork()
+	w.exitTo(back, backKey)
+	w.moving, w.handoff = nil, nil
+	p := w.tick(1010, "alice")
+	p.Exit = cert
+	if err := w.say(r, "alice", w.keys["alice"], p); err != nil {
+		t.Fatalf("the host's log of the next tenure with the exit's certificate: %v", err)
+	}
+	following(t, r, w, old, 1011)
+}

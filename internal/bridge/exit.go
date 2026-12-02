@@ -126,6 +126,40 @@ func (b *Bridge) committeeFailureLocked() string {
 	return ""
 }
 
+// handoffAlarmLocked raises, once a rules-5 handoff has stalled past handoff_rounds (no member took the frozen log over
+// handoff_rounds after this bridge first read drand since, or the winner is silent), a STANDBY alarm naming the member
+// that didn't take over, whether or not an exit can skip it, and resolves it once a host serves a later tenure. Call
+// with b.mu held.
+func (b *Bridge) handoffAlarmLocked() {
+	key := "handoff\x00" + strconv.Itoa(b.st.Tenure)
+	for k := range b.alarmKeys {
+		if strings.HasPrefix(k, "handoff\x00") && k != key {
+			b.resolve(k)
+		}
+	}
+	c := b.st.CommitteeOn()
+	if c == nil || b.st.Handoff == nil || b.st.Moving == nil || b.upgrade != "" {
+		b.resolve(key)
+		return
+	}
+	if _, raised := b.alarmKeys[key]; raised || b.drandRound == 0 {
+		return
+	}
+	who, size := b.st.Moving.Name, b.entries.len()
+	switch {
+	case b.silentWinnerLocked():
+		b.alarmFor(key, fmt.Sprintf("STANDBY %s won the relay for tenure %d at round %d and hasn't taken the swarm "+
+			"over %d rounds later (handoff_rounds %d): members skip its tenure. Voters can drop it with oas "+
+			"propose-standby --remove %s", who, b.st.Tenure+1, b.winnerRound, b.drandRound-b.winnerRound, c.Handoff(),
+			who))
+	case b.handoffDrand > 0 && b.drandRound > satAdd(b.handoffDrand, c.Handoff()):
+		b.alarmFor(key, fmt.Sprintf("STANDBY %s hasn't taken the swarm over: the log froze for it at entry %d (round "+
+			"%d), and drand is %d rounds past this bridge's first reading since (handoff_rounds %d). Members exit to "+
+			"another member, or back to the host it leaves when none answers; voters can drop it with oas "+
+			"propose-standby --remove %s", who, size, b.st.Handoff.Round, b.drandRound-b.handoffDrand, c.Handoff(), who))
+	}
+}
+
 // silentWinnerLocked says whether the member that won the relay for a handoff (its host.move is the relay's first
 // notice of the next tenure) is silent: drand is handoff_rounds past the notice's receipt round, this replica still
 // holds the frozen log, and no notice before any skip of the winner's tenure carries a checkpoint the winner signed.
@@ -456,10 +490,10 @@ func (b *Bridge) checkNoticeLocked(n exitNotice) bool {
 	}
 	// An exit whose base includes a passed move goes only to the move's standby, as State.hostExit checks: one to
 	// another standby could never be logged, and as the first notice it would hold the move up for good. Under a
-	// rules-5 committee an exit from a handoff's frozen log may skip the incoming member, to any other but the host it
-	// leaves, and one that skips the tenure of a winner that never served goes to neither.
+	// rules-5 committee an exit from a handoff's frozen log may skip the incoming member, to any other, the host it
+	// leaves among them, and one that skips the tenure of a winner that never served goes to any but the winner.
 	if st.Handoff != nil && st.CommitteeOn() != nil {
-		return x.Target.Key != st.HostKey && (x.Tenure != st.Tenure+2 || x.Target != *st.Moving)
+		return x.Tenure != st.Tenure+2 || x.Target != *st.Moving
 	}
 	return st.Moving == nil
 }
@@ -510,6 +544,7 @@ func (b *Bridge) servedNoteLocked(n exitNotice, won state.ExitStatement) bool {
 func (b *Bridge) progressExit(ctx context.Context) {
 	b.mu.Lock()
 	relayed := b.st.Policy.Relay != nil
+	b.handoffAlarmLocked()
 	b.mu.Unlock()
 	if !relayed {
 		if cert := b.MoveCertificate(); cert != nil {
@@ -864,7 +899,8 @@ func (b *Bridge) postNotice(ctx context.Context, kind string, tenure int) {
 
 // exitTargetsLocked is the standbys an exit notice may name, in the order it tries them: the policy's, or under a
 // rules-5 committee the rotation from the leader of drand's current epoch, without the host being left or the
-// incoming member of a stalled handoff. Call with b.mu held.
+// incoming member of a stalled handoff; from a handoff's frozen log, the host being left comes last, for when no other
+// member answers. Call with b.mu held.
 func (b *Bridge) exitTargetsLocked() []state.Standby {
 	list := b.st.Policy.Standbys
 	if b.st.CommitteeOn() == nil {
@@ -872,15 +908,18 @@ func (b *Bridge) exitTargetsLocked() []state.Standby {
 	}
 	n := uint64(len(list))
 	start := b.st.EpochOf(max(b.drandRound, b.st.Round)) % n
-	var out []state.Standby
+	var out, host []state.Standby
 	for i := uint64(0); i < n; i++ {
 		sb := list[(start+i)%n]
-		if sb.Key == b.st.HostKey || (b.st.Handoff != nil && b.st.Moving != nil && sb == *b.st.Moving) {
-			continue
+		switch {
+		case b.st.Handoff != nil && b.st.Moving != nil && sb == *b.st.Moving:
+		case sb.Key == b.st.HostKey && b.st.Handoff != nil:
+			host = append(host, sb)
+		case sb.Key != b.st.HostKey:
+			out = append(out, sb)
 		}
-		out = append(out, sb)
 	}
-	return out
+	return append(out, host...)
 }
 
 // targetHolds asks the standby whether its cosigned copy reaches the base.
