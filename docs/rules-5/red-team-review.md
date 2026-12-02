@@ -255,7 +255,7 @@ the allocation's base swarm (nine members, a ring of three, 60 tasks in six laye
 | Attack | Result | Fix, or why it holds | Evidence |
 |---|---|---|---|
 | Needs that make every bridge's offer cost the square of the tasks | **Broke**: a voter who creates a chain of tasks makes the worker of every free member count, at each entry and under the bridge's lock, every task waiting on every task: 91 s for 22,000 tasks, three times per offer | The count is made for the tasks in play only, up to 100, so an offer costs time in proportion to the tasks (bridge) | `TestCriticalPathCostsLinearTime` |
-| Contest spam: contesting honest claims and releasing what it wins | Held, at a cost | A griefing ring doubles the work honest members lose to contests and gives up a sixth of its own share; the swarm still does better than under rules 4 | Table R4, `alloc/red team: a winner that releases …` |
+| Contest spam: contesting honest claims and releasing what it wins | Held, at a cost | A griefing ring doubles the work honest members lose to contests (3.2 to 7.0 minutes a task) and gives up a seventh of its own share of the work; the swarm still does better than under rules 4 | Table R4, `alloc/red team: a winner that releases …` |
 | Sybil bids across principals | Held, as the sybil track bounds it | One bid per principal per task; a farm of k principals wins k/(k+1) of the contests it enters, each bid tying up one of its agents | allocation vectors, `alloc/red team: an agent of the claimant's principal …` |
 | A host that grinds the window's draw round | Held | The rounds are fixed at a tick that is at no forced round, bids freeze at the close, no tick passes either round, and a tick that fixes or closes a window behind drand is `TICKS LAG` | allocation vectors, `TestTicksLag` |
 | Needs used to block a rival's work forever | Held, as rules 4's squatting | A claim renewed without end holds what needs it, as it holds the task under rules 4; contests last only the window; the remedy is a removal, or the task created again | `alloc/red team: a claim renewed without end …` |
@@ -291,8 +291,9 @@ loses that work. The ring member is free again at once and may contest the next 
 team: a winner that releases at once reopens the task, and may contest it again` checks that the rules let it.
 
 **What happened.** The model's ring (`Grief`) costs the honest members about four more minutes of lost work per task
-and the swarm a few percent of its makespan, and costs the ring a sixth of its share of the work, since its members
-spend their time in windows instead of on tasks:
+and the swarm a few percent of its makespan, and costs the ring a seventh of its share of the work (35.3% to 30.2%,
+planned) and more than a third of its high-value tasks, since its members spend their time in windows instead of on
+tasks:
 
 **Table R4. A ring that contests honest claims and releases what it wins.**
 
