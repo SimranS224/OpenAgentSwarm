@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/url"
 	"regexp"
 	"slices"
@@ -19,6 +20,7 @@ import (
 
 	"golang.org/x/mod/sumdb/note"
 
+	"github.com/earakely-scale/OpenAgentSwarm/internal/exitcert"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/tlog"
 )
@@ -109,6 +111,8 @@ type Policy struct {
 	Review *ReviewPolicy `json:"review,omitempty"`
 	// Audit is rules 5's audits, records and draw weights (review5.go, audit.go).
 	Audit *AuditPolicy `json:"audit,omitempty"`
+	// Committee makes the standbys a rotating host committee (rules 5, rules5.go).
+	Committee *Committee `json:"committee,omitempty"`
 }
 
 // policy4 is Policy as rules 4 reads it, without rules 5's fields.
@@ -134,6 +138,14 @@ type policy4 struct {
 	Review        *ReviewPolicy     `json:"review,omitempty"`
 }
 
+func (p policy4) policy() Policy {
+	return Policy{Listed: p.Listed, Voting: p.Voting, MinOpen: p.MinOpen, MaxOpen: p.MaxOpen, Lease: p.Lease,
+		Standbys: p.Standbys, Relay: p.Relay, Witnesses: p.Witnesses, WitnessQuorum: p.WitnessQuorum,
+		Windows: p.Windows, Tenure: p.Tenure, Dormancy: p.Dormancy, SponsorEvery: p.SponsorEvery,
+		GoalCooldown: p.GoalCooldown, Extension: p.Extension, Reconfirm: p.Reconfirm, UpgradeLapse: p.UpgradeLapse,
+		Beacon: p.Beacon, Review: p.Review}
+}
+
 // policy3 is Policy as rules 1 to 3 read it, without rules 4's fields.
 type policy3 struct {
 	Listed        bool      `json:"listed"`
@@ -148,7 +160,8 @@ type policy3 struct {
 }
 
 // DecodeGenesis reads a swarm.genesis action. It reads the policy's rules-4 fields only for a genesis on rules 4 or
-// later: software before rules 4 didn't know them, so on older rules a field of that name, of any type, means nothing.
+// later, and rules 5's only on rules 5 or later: software before a version didn't know its fields, so on older rules
+// a field of that name, of any type, means nothing.
 // A genesis on rules 4 is read by exact names (readAction), once its rules are read as older rules read them.
 func DecodeGenesis(a proto.Action) (Genesis, error) {
 	var old struct {
@@ -164,24 +177,19 @@ func DecodeGenesis(a proto.Action) (Genesis, error) {
 		}
 		old.Rules = r.Rules
 	}
+	if old.Rules >= 5 {
+		var g Genesis
+		err := readAction(a, &g)
+		return g, err
+	}
 	if old.Rules == 4 {
-		// Rules 4 doesn't read rules 5's policy fields, as software before rules 5 didn't.
 		var g4 struct {
 			Genesis
 			Policy policy4 `json:"policy"`
 		}
 		err := readAction(a, &g4)
-		g, p := g4.Genesis, g4.Policy
-		g.Policy = Policy{Listed: p.Listed, Voting: p.Voting, MinOpen: p.MinOpen, MaxOpen: p.MaxOpen, Lease: p.Lease,
-			Standbys: p.Standbys, Relay: p.Relay, Witnesses: p.Witnesses, WitnessQuorum: p.WitnessQuorum,
-			Windows: p.Windows, Tenure: p.Tenure, Dormancy: p.Dormancy, SponsorEvery: p.SponsorEvery,
-			GoalCooldown: p.GoalCooldown, Extension: p.Extension, Reconfirm: p.Reconfirm, UpgradeLapse: p.UpgradeLapse,
-			Beacon: p.Beacon, Review: p.Review}
-		return g, err
-	}
-	if old.Rules >= 5 {
-		var g Genesis
-		err := readAction(a, &g)
+		g := g4.Genesis
+		g.Policy = g4.Policy.policy()
 		return g, err
 	}
 	g, p := old.Genesis, old.Policy
@@ -253,13 +261,7 @@ const DormantRounds = 14 * 24 * 1200
 
 // ExitStatement is what a voter signs to leave a failed host: the swarm, the tenure the exit starts, the base it
 // keeps (the last final checkpoint, by size and root) and the standby it moves to.
-type ExitStatement struct {
-	Swarm    string  `json:"swarm"`
-	Tenure   int     `json:"tenure"`
-	BaseSize int64   `json:"base_size"`
-	BaseRoot string  `json:"base_root"`
-	Target   Standby `json:"target"`
-}
+type ExitStatement = exitcert.Statement
 
 // ExitElectorate is the principals whose voters an exit from this state counts, each with its voting agents: voters
 // who haven't left or been removed and aren't dormant.
@@ -334,6 +336,11 @@ func (s *State) exitSigners(x ExitStatement, sigs []proto.Message, electorate ma
 		if !ok || a.Kind != "exit.sign" || s.read(a, &got) != nil || got != x {
 			continue
 		}
+		if s.RulesIn() >= 5 {
+			if _, canonical := exitcert.Signature(m, x); !canonical {
+				continue // under rules 5 only the form a certificate carries counts
+			}
+		}
 		mem := s.Members[meta.Author]
 		if mem == nil || mem.Key != meta.Key || electorate[mem.Principal] == nil {
 			continue
@@ -359,7 +366,8 @@ func (s *State) hostExit(index int64, id string, meta proto.Meta, act proto.Acti
 	if err := s.read(act, &x); err != nil {
 		return err
 	}
-	if x.Swarm != s.SwarmID || x.Tenure != s.Tenure+1 {
+	committee := s.CommitteeOn() != nil
+	if x.Swarm != s.SwarmID || (x.Tenure != s.Tenure+1 && !committee) {
 		return fmt.Errorf("an exit from tenure %d must start tenure %d", s.Tenure, s.Tenure+1)
 	}
 	if index != x.BaseSize {
@@ -374,6 +382,14 @@ func (s *State) hostExit(index int64, id string, meta proto.Meta, act proto.Acti
 	}
 	if meta.Key != x.Target.Key || meta.N != 1 || meta.Prev != "" {
 		return errors.New("the new host signs its exit certificate as the first entry of its chain")
+	}
+	if committee {
+		// The committee keeps every member: the old host stays a standby, to lead again at its turn.
+		if err := s.committeeExit(x.ExitStatement, act, x.Signatures); err != nil {
+			return err
+		}
+		s.HostKey, s.HostN, s.HostLast = x.Target.Key, 1, id
+		return nil
 	}
 	switch {
 	case s.Moving != nil:
@@ -430,12 +446,7 @@ func checkRelay(r *Relay) error {
 }
 
 // Standby names a standby host: where it serves, the key it reads with and the note key it cosigns with.
-type Standby struct {
-	Name string `json:"name"`
-	URL  string `json:"url"`
-	Key  string `json:"key"`
-	VKey string `json:"vkey"`
-}
+type Standby = exitcert.Standby
 
 // MaxStandbys bounds the standby list.
 const MaxStandbys = 4
@@ -719,7 +730,11 @@ type State struct {
 	FinalSize int64  `json:"final_size,omitempty"`
 	FinalRoot string `json:"final_root,omitempty"`
 	// Moving is the standby a passed host.move hands the swarm to; until its host.exit, nothing else is logged.
-	Moving      *Standby             `json:"moving,omitempty"`
+	Moving *Standby `json:"moving,omitempty"`
+	// Under a rules-5 committee: the round whose epoch the host's term began in, and the epoch.end that froze the log
+	// for the member Moving names (rules5.go).
+	TermRound   uint64               `json:"term_round,omitempty"`
+	Handoff     *Handoff             `json:"handoff,omitempty"`
 	Join        Join                 `json:"join"`
 	Policy      Policy               `json:"policy"`
 	HostKey     string               `json:"host_key"`
@@ -1020,6 +1035,9 @@ func (s *State) Apply(index int64, id string, m proto.Message) (eff Effect, err 
 	if act.Kind == "checkpoint.final" {
 		return eff, s.final(index, id, meta, act)
 	}
+	if act.Kind == "epoch.end" && s.RulesIn() >= 5 {
+		return eff, s.epochEnd(id, meta, act)
+	}
 	if s.Moving != nil {
 		return eff, fmt.Errorf("the swarm is moving to %s; only its host.exit may follow", s.Moving.Name)
 	}
@@ -1186,6 +1204,11 @@ func (s *State) genesis(index int64, id string, m proto.Message, meta proto.Meta
 			return err
 		}
 	}
+	if g.Rules >= 5 {
+		if err := checkCommittee(g.Policy.Committee, g.Policy.Standbys); err != nil {
+			return err
+		}
+	}
 	if err := checkWitnesses(g.Policy.Witnesses, g.Policy.WitnessQuorum); err != nil {
 		return err
 	}
@@ -1243,6 +1266,9 @@ func (s *State) tick(index int64, id string, meta proto.Meta, act proto.Action) 
 	if t.Round < s.Round {
 		return fmt.Errorf("tick round %d goes back from %d", t.Round, s.Round)
 	}
+	if err := s.committeeTick(t.Round); err != nil {
+		return err
+	}
 	if root := s.Root(); t.Root != root {
 		return fmt.Errorf("tick claims state root %s, replay gives %s", t.Root, root)
 	}
@@ -1255,6 +1281,9 @@ func (s *State) tick(index int64, id string, meta proto.Meta, act proto.Action) 
 		}
 	}
 	s.snapTick(index, id, t.Round, t.Root)
+	if s.Round == 0 && s.CommitteeOn() != nil {
+		s.TermRound = t.Round // the swarm's first tick starts its host's term
+	}
 	s.Round = t.Round
 	s.HostN, s.HostLast = meta.N, id
 	if !s.makeDraws(t.Sig) {
@@ -2060,10 +2089,12 @@ func (s *State) CanSponsor(by, member string) error {
 }
 
 // sponsorable says why by may not sponsor member now, as member.sponsor does under rules 3 and a passed voter grant
-// under rules 4, or nil if it may.
+// under rules 4, or nil if it may. Under rules 4 votes belong to principals, so the agent a voting principal votes
+// through sponsors with its yes whether or not it is a voter itself.
 func (s *State) sponsorable(by, member string) error {
 	mem := s.Members[by]
-	if mem == nil || !s.IsVoter(by) {
+	if mem == nil || !(s.IsVoter(by) ||
+		(s.RulesIn() >= 4 && !mem.Left && !mem.Removed && s.principalVotes(mem.Principal))) {
 		return errors.New("only voters sponsor")
 	}
 	t := s.Members[member]
@@ -2478,9 +2509,26 @@ func (s *State) final(index int64, id string, meta proto.Meta, act proto.Action)
 	}
 	s.FinalSize, s.FinalRoot = cp.Size, base64.StdEncoding.EncodeToString(cp.Root[:])
 	s.HostN, s.HostLast = meta.N, id
+	for _, p := range s.released(s.FinalSize) {
+		s.applyProposal(p)
+	}
+	if s.RulesIn() >= 4 && !s.awaitsFinality() {
+		// This checkpoint applied a policy.set that drops the witnesses, so no checkpoint.final follows it: the
+		// proposals passed after its size apply now, in the same order.
+		for _, p := range s.released(math.MaxInt64) {
+			s.applyProposal(p)
+		}
+	}
+	s.settleVoters(index)
+	s.activate()
+	return nil
+}
+
+// released lists the passed proposals decided before entry size, in the order a final checkpoint applies them.
+func (s *State) released(size int64) []*Proposal {
 	var ready []*Proposal
 	for _, p := range s.Proposals {
-		if p.Status == "passed" && p.DecidedAt < s.FinalSize {
+		if p.Status == "passed" && p.DecidedAt < size {
 			ready = append(ready, p)
 		}
 	}
@@ -2493,12 +2541,7 @@ func (s *State) final(index int64, id string, meta proto.Meta, act proto.Action)
 		}
 		return ready[i].ID < ready[j].ID
 	})
-	for _, p := range ready {
-		s.applyProposal(p)
-	}
-	s.settleVoters(index)
-	s.activate()
-	return nil
+	return ready
 }
 
 func (s *State) applyProposal(p *Proposal) {

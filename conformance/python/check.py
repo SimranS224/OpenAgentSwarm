@@ -14,7 +14,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from oascheck import chain, ed25519, jcs, merkle, note, smt, state, wire  # noqa: E402
+from oascheck import chain, ed25519, exitcert, jcs, merkle, note, smt, state, wire  # noqa: E402
 
 FORMAT = "oas-conformance/v1"
 
@@ -164,6 +164,24 @@ def check_state_map(v):
     return None if ok == v["valid"] else "verify says %s" % ok
 
 
+def check_multiproof(v):
+    if not v["root"].startswith(smt.PREFIX):
+        return "a map root starts with %s" % smt.PREFIX
+    root = h(v["root"][len(smt.PREFIX):])
+    leaves = [(x["key"], x["value"].encode("utf-8")) for x in v["leaves"]]
+    ok = smt.verify_multi(root, leaves, v["proof"]["depths"], [h(x) for x in v["proof"]["hashes"]])
+    return None if ok == v["valid"] else "verify says %s" % ok
+
+
+def check_exit_certificate(v):
+    why, n1, n2 = exitcert.verify(v["certificate"], v["statement"], v["state_root"])
+    if (why is None) != v["valid"]:
+        return "verify says %s" % (why or "valid")
+    if why is None and (n1, n2) != (v.get("first", 0), v.get("signers", 0)):
+        return "counted %d/%d signers" % (n1, n2)
+    return None
+
+
 def check_beacon(v):
     """The message a round's signature signs and a valid round's randomness; the BLS pairing check itself is left to
     an implementation with a pairing library."""
@@ -178,6 +196,7 @@ CHECKS = {"jcs": check_jcs, "jcs-number": check_number, "did-key": check_did, "e
           "message-id": check_message_id, "swarm-id": check_swarm_id, "message-signature": check_signature,
           "rfc6962-hash": check_hash, "inclusion-proof": check_inclusion, "consistency-proof": check_consistency,
           "checkpoint": check_checkpoint, "cosignature": check_cosignature, "state-map": check_state_map,
+          "state-multiproof": check_multiproof, "exit-certificate": check_exit_certificate,
           "drand-beacon": check_beacon}
 
 

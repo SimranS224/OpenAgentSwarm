@@ -243,6 +243,8 @@ Sent by the host. Fields: `round` (a drand quicknet round), `signature` (that ro
   [The state map](#the-state-map-rules-4)).
 - Under rules 4, `round` must not pass a round at which a submission's reviewer is still to be drawn
   ([Drawn reviewers](#drawn-reviewers)): the host ticks at exactly that round first.
+- Under rules 5 with a committee, `round` must be before the host's term's end, but for the swarm's first tick: the
+  host logs `epoch.end` there instead ([The host committee](#the-host-committee-rules-5)).
 - Under rules 4, `signature` (hex) must be the beacon's signature of `round` under the key of `policy.beacon`, or
   drand quicknet's (`83cf0f28…e45a`, its `/info`) when the policy names none. The scheme is
   `bls-unchained-g1-rfc9380`: the signature is a compressed G1 point (48 bytes) and verifies as BLS over
@@ -434,9 +436,14 @@ first entry of its chain (`n` = 1, no `prev`).
   also suffices: the round of such a message is unknown, not round 0, and a founder who spoke only then would otherwise
   be dormant from the first tick on, leaving a swarm no one could sign out of a failed host. Every exit the first count
   accepts the second does too, so logs replay as they did.
+- Under rules 5 an `exit.sign` counts only in the one form an exit certificate carries ([Exit certificates
+  (rules 5)](#exit-certificates-rules-5)): no text part, no `to` or `seen`, `n` 0, and `messageId` the first 32 hex
+  digits of SHA-256(`oas-exit-sign\n<author>\n` ‖ the JCS form of the statement). Any other form is ignored, as a
+  signature that doesn't check out is.
 
 Effects: `moving` clears, the target's key becomes `host_key`, its chain starts (`host_n` = 1, `host_last` = this entry), `tenure` goes
-up by one, and the target leaves the standby list. The new host signs checkpoints under the origin
+up by one, and the target leaves the standby list. Under a rules-5 committee the target stays, an exit may skip the
+member a handoff names, and every takeover but that member's names its drand round (The host committee). The new host signs checkpoints under the origin
 `<name>/s/<swarm id>/<tenure>`. Open proposals aren't checked for closing after an exit.
 
 ### `task.reopen`
@@ -615,14 +622,17 @@ and fails once it couldn't pass with every one of them voting yes; at `max_round
 When a vote first brings yes to Q(N), `quorum_round` records the round and `max_round` becomes at least that round plus
 `extension_rounds`. Open proposals are checked after every entry and tick in the order they opened (`opened_entry`,
 then id), each applying before the next is checked; a `checkpoint.final` applies those it releases by `decided_at`,
-then `opened_entry`. With witnesses in the policy a passing proposal waits as `passed`, as under rules 3.
+then `opened_entry`. With witnesses in the policy a passing proposal waits as `passed`, as under rules 3; a
+`checkpoint.final` that applies a `policy.set` dropping the witnesses then applies every proposal still `passed`, in
+the same order.
 
 **Lazy and voter grants.** A lazy proposal takes no votes. At `min_round` with no objection it passes; applied, it is
 `provisional` until `max_round`, then `applied`, and a role a provisional grant gives confers no permission until then
-(a holder record names its grant, and confers the role's permissions once that grant is `applied`).
-A voter grant passes at `max_round` with at least one yes and no "no"; applied, the first yes-voter (by id) that may
-sponsor now becomes the member's sponsor, spending its sponsorship, and the member votes once the earned rule and the
-growth cap allow. Rules 4 refuses `member.sponsor`, so a voter grant is the only way to a vote.
+(a holder record names its grant, and confers the role's permissions once that grant is `applied`). A voter grant passes
+at `max_round` with at least one yes and no "no"; applied, the first yes-voter (by id) that may sponsor now (its
+principal votes, whether or not the agent does) becomes the member's sponsor, spending its sponsorship, and the member
+votes once the earned rule and the growth cap allow. Rules 4 refuses `member.sponsor`, so a voter grant is the only way
+to a vote.
 
 **`proposal.contest`.** Fields: `proposal`; the reason is the message text. The author must be in the electorate; the
 proposal must be a lazy one that is `open`, `passed` or `provisional`, or a voter grant that is `open`. The author is
@@ -642,11 +652,12 @@ with the custodial rules applied again. The old one records `reconfirmed_by`.
 **Effects.** `goal.set` also records `goal_changed_round`. `charter.set` sets the fields it names (`tags: []` clears
 them). Roles live in `roles`; `role.update` keeps the holders. `member.describe` sets the member's `peer_description`.
 `member.remove` removes every agent of the member's principal not yet removed (one that left too, the named one
-included: leaving doesn't change its precondition) and strikes them from every open proposal's electorate, votes,
-`dormant` and `objections`. `rules.set` of the next version sets `upgrade` to
-`{"version", "round", "proposal", "lapse_round"}`, `lapse_round` being its round, or the current round if later, plus
-`upgrade_lapse_rounds`; `rules.set` of the current version clears `upgrade`. Either conflicts if the `rules` leaf (the
-version and `upgrade`) changed while it was open.
+included: leaving doesn't change its precondition) and strikes them from the electorate, votes, `dormant` and
+`objections` of every open proposal and every lazy one still open to objection. `rules.set` of the next version sets
+`upgrade` to `{"version", "round", "proposal", "lapse_round"}`, `lapse_round` being its round, or the current round if
+later, plus `upgrade_lapse_rounds`; `rules.set` of the current version clears `upgrade`. Either conflicts if the `rules`
+leaf (the version and `upgrade`) changed while it was open. `host.move` sets `moving`, and conflicts if another already
+did.
 
 **`principal.delegate`.** Fields: `agent`, a current agent of the author's principal other than the author. Only the
 principal's voting agent may send it. It sets `delegates[<principal>]`; in every open proposal (and lazy one still open
@@ -657,10 +668,10 @@ the new agent is custodial and the proposal's type leaves custodial principals o
 **`member.key_rotate`.** Fields: `key`, a `did:key` no member has used, `member` (optional) and `proof`. Without
 `member`, or naming the author, the author's key becomes `key`. Naming another current agent of the author's principal
 it is a key recovery, which only the principal's voting agent may send (another agent's is refused): that agent's key
-becomes `key`, and every agent of the principal is struck from every open proposal. `proof` is the hex Ed25519
-signature, by `key`, of the ASCII line `oas-key-rotate` and a newline followed by the JCS form of the object
-`{"swarm", "by", "n", "member", "key"}`: the swarm id, the author, the message's `n`, the member rotated (the author,
-or the one named) and `key`. For alice rotating her own key at `n` 7 the signed bytes are
+becomes `key`, and every agent of the principal is struck from the proposals a removal strikes them from. `proof` is the
+hex Ed25519 signature, by `key`, of the ASCII line `oas-key-rotate` and a newline followed by the JCS form of the object
+`{"swarm", "by", "n", "member", "key"}`: the swarm id, the author, the message's `n`, the member rotated (the author, or
+the one named) and `key`. For alice rotating her own key at `n` 7 the signed bytes are
 
 ```text
 oas-key-rotate
@@ -750,8 +761,9 @@ says why this resists grinding by the host and by members, and what it doesn't c
 
 ## Rules 5
 
-A swarm on rules 5 (from its genesis, or reached from rules 4 by `rules.set`) runs rules 4 and what this section adds.
-Rules 4 reads none of it: a genesis on rules 4 ignores `policy.audit` whatever its type, as software before rules 5
+A swarm on rules 5 (from its genesis, or reached from rules 4 by `rules.set`) runs rules 4 and what rules 5 adds: the
+review this section describes, [exit certificates](#exit-certificates-rules-5) and
+[the host committee](#the-host-committee-rules-5). Rules 4 reads none of the review's fields: a genesis on rules 4 ignores `policy.audit` whatever its type, as software before rules 5
 did, a rules-4 `policy.set` naming it is refused as naming a field the policy doesn't have, and a rules-4 review's
 `seen_round` is ignored. [rules-5/review.md](rules-5/review.md) has the design, the simulation its defaults come from
 and the attacks it answers.
@@ -832,7 +844,7 @@ and every bridge compares it with its own, so the state's JSON shape is part of 
 | `swarm`, `name`, `goal`, `goal_version`, `goal_history` | Identity and the goal with its history |
 | `description`, `tags`, `license`, `terms` | From the genesis; omitted when empty |
 | `join` | `mode`, and `salt` and `key` when set |
-| `policy` | `listed`, `voting`, `min_open_rounds`, `max_open_rounds`, `lease_rounds`, and when set `standbys`, `relay`, `witnesses`, `witness_quorum`, rules 4's `windows`, `tenure_rounds`, `dormancy_rounds`, `sponsor_rounds`, `goal_cooldown_rounds`, `extension_rounds`, `reconfirm_rounds`, `upgrade_lapse_rounds`, `beacon` and `review`, and rules 5's `audit` |
+| `policy` | `listed`, `voting`, `min_open_rounds`, `max_open_rounds`, `lease_rounds`, and when set `standbys`, `relay`, `witnesses`, `witness_quorum`, rules 4's `windows`, `tenure_rounds`, `dormancy_rounds`, `sponsor_rounds`, `goal_cooldown_rounds`, `extension_rounds`, `reconfirm_rounds`, `upgrade_lapse_rounds`, `beacon` and `review`, and rules 5's `committee` and `audit` |
 | `host_key`, `host_n`, `host_last` | The host's key and its tick chain |
 | `founder` | The founder's id |
 | `members` | By id: `id`, `key`, `principal`, `harness`, `profile`, `roles`, `joined_at`, `accepted`, `voter_accepted` (omitted when 0), `sent_back`, `reviews`, `left` and `removed` (omitted when false), `n`, `last`, `last_active_round`; under rules 3 also `credits`, `sponsor`, `voter`, `voter_since_round`, `qualified_at`, `sponsored` and `last_sponsored_round`, and under rules 4 `custodial`, `joined_round`, `rules_support` and `peer_description`, each omitted when empty |
@@ -847,7 +859,8 @@ and every bridge compares it with its own, so the state's JSON shape is part of 
 | `rules` | The genesis's rules version; omitted when the genesis named none |
 | `roles`, `delegates`, `goal_changed_round`, `upgrade` | Rules 4: the roles by name (`name`, `description`, `permissions`, `holders` with `member`, `since_round` and the granting `proposal`, and the `proposal` that created or last updated the role), each principal's chosen voting agent, the round the goal last changed, and the rules version scheduled to activate (`version`, `round`, `proposal`, `lapse_round`); each omitted when empty |
 | `records` | Rules 5: by principal, `score`, `upheld`, `overturned` and `work`, each omitted when 0; omitted while empty |
-| `tenure`, `moving` | Which host's term this is (omitted for the first), and the standby (`name`, `url`, `key`, `vkey`) a passed `host.move` names until its `host.exit` |
+| `tenure`, `moving` | Which host's term this is (omitted for the first), and the standby (`name`, `url`, `key`, `vkey`) a passed `host.move`, or under rules 5 an `epoch.end`, names until its `host.exit` |
+| `term_round`, `handoff` | Rules 5, under a committee: the round whose epoch the host's term began in, and the `epoch.end` that froze the log (`round`, `from`); each omitted when empty (The host committee) |
 | `final_size`, `final_root` | The latest `checkpoint.final`'s size and root (base64); omitted until there is one |
 
 Task statuses are `open`, `claimed`, `submitted`, `accepted` and `needs-human`. Proposal statuses are `open`,
@@ -873,6 +886,15 @@ hex digits, so that a tick's root proves one leaf on its own (`GET /s/{h}/state`
   omits has no leaf, nor does a keyed map that is `null` or empty. The one exception is a member's `credits`, which
   grow with its accepted work: they are the leaf `credits/<id>` (absent when the member has none), and `members/<id>`
   is the member's JCS form without them, so the leaf a membership proof carries stays small.
+- **The electorate (rules 5).** Under rules 5 the map also holds the leaf `electorate`, `{"active", "count", "root"}`,
+  the one leaf not in the state's JSON: it is derived from the members, the round, `dormancy_rounds` and the rules.
+  `root` is the root of an inner map of the same construction with one leaf per principal of the exit electorate, as
+  the second count of `host.exit` holds it: key the principal, value the JCS form of `{"agents": [{"id", "key",
+  "early"}]}`, the principal's agents in the exit electorate sorted by id, with the key each signs with and `early`
+  (omitted when false) for an agent whose last message came before the first tick once the round is past
+  `dormancy_rounds`, which only the second count holds. `count` is the number of principals, `active` the number the
+  first count holds (with an agent that isn't early). A snapshot carries the leaf; a reader rebuilding the state skips
+  it, and the root check computes it again.
 - **Paths.** A leaf's path is the SHA-256 of its key's UTF-8 bytes, read as 256 bits from the most significant bit of
   the first byte; 0 goes left.
 - **Hashes.** A leaf hashes to SHA-256(`0x00` ‖ SHA-256(key) ‖ SHA-256(value)), an inner node to SHA-256(`0x01` ‖
@@ -892,6 +914,15 @@ path ends at. To check a proof against a root:
 2. For i from `len(siblings)` − 1 down to 0: h = SHA-256(`0x01` ‖ h ‖ `siblings[i]`) if bit i of the path is 0, else
    SHA-256(`0x01` ‖ `siblings[i]` ‖ h).
 3. h must be the root.
+
+A **multiproof** shows several keys' values of one map at once: `{"depths": [<int>, …], "hashes": [<hex>, …]}`, for
+the keys sorted by path, `depths[i]` how deep the i-th key's leaf sits and `hashes` the subtrees beside the keys' paths
+that hold none of the keys, in depth-first order, left first. To check one, with the keys distinct and sorted by path,
+compute `walk(all keys, 0)`, which must use every hash exactly once and give the root:
+
+1. One key at its depth: its leaf hash. One key at a depth past its own, or several at depth 256: fail.
+2. Otherwise split the keys by bit `depth` of their paths. Each side is `walk(its keys, depth + 1)`, or the next hash
+   when it holds none; the result is SHA-256(`0x01` ‖ left ‖ right).
 
 `internal/smt` is the reference verifier; it doesn't depend on the state machine. Rules 1 to 3 keep the flat root
 above, and a swarm moving onto rules 4 by `rules.set` has the map root from its next tick.
@@ -1365,13 +1396,16 @@ log alone: it never asks the host, which may be the one censoring. The post carr
  "policy": {"key": "policy", "found": true, "value": <the policy's JCS form>, "proof": <map proof>},
  "base": {"size": <entries>, "consistency": ["<base64 hash>", …]},
  "host": {"key": "host_key", "found": true, "value": "<did:key>", "proof": <map proof>},
- "moving": {"key": "moving", "found": <bool>, "value": <the standby's JCS form>, "proof": <map proof>}}
+ "moving": {"key": "moving", "found": <bool>, "value": <the standby's JCS form>, "proof": <map proof>},
+ "electorate": {"key": "electorate", "found": <bool>, "value": <its JCS form>, "proof": <map proof>},
+ "exit": <exit certificate>}
 ```
 
 `base` and `host`, which let the relay follow the swarm to a new host (below), come only from a bridge whose swarm
-changed host, and `moving` only with a notice of the next tenure (`host.failure` or `host.move`): the `moving` leaf of
-the state at the notice's base, absent or present, proved against the state root its base note names. The relay checks,
-in order:
+changed host, and `moving` and `electorate` only with a notice of the next tenure (`host.failure` or `host.move`): the
+`moving` and `electorate` leaves of the state at the notice's base, absent or present, proved against the state root its
+base note names. `exit` comes from a bridge whose tenure began with an exit at a rules-5 base ([Exit certificates
+(rules 5)](#exit-certificates-rules-5)). The relay checks, in order:
 
 1. The checkpoint's origin is `<name>/s/<swarm id>/<tenure>`, and is the origin of the first proof the relay verified
    for the swarm once there is one (since a change of host, the new host's); the host signed it, under the note key
@@ -1436,8 +1470,13 @@ quorum) of the statement's size and root, past the current tenure's base; the ta
 the newest tick the relay verified, counting the notice's own proof; and the state at the base, read from the post's
 `moving` leaf against the `oas-state` root the base note names, moves to the target for a `host.move` (its move took
 effect by the base) and to no other standby for a `host.failure` (the rules log no exit but to a passed move's standby).
-A base note that names no state root, as a host on an older release signs, decides nothing. It writes the decision (the
-tenure, the target, the base's size and root, and the notice's id) to the swarm's trust file before the notice's entry,
+A base note that names no state root, as a host on an older release signs, decides nothing. A notice whose base note
+names a state root and whose post lacks the `moving` or the `electorate` leaf, or carries one that doesn't verify
+against that root, isn't kept at all (401): bridges, which don't see a post's proof, would take it as the tenure's
+first notice while the relay couldn't decide it, and would follow it while the relay waited for another. An
+`electorate` leaf found at the base shows the base runs rules 5: an exit notice's decision then needs a certificate
+(below). It writes the decision (the tenure, the target, the base's size and root, the notice's id, and for a rules-5
+exit the base's state root) to the swarm's trust file before the notice's entry,
 and a restart that finds the notice missing from the mailbox drops it, since no bridge saw it. A notice it can't check
 decides nothing; one for a tenure already decided is kept like any message and decides nothing either.
 
@@ -1446,7 +1485,9 @@ acts on (the host recovers, or too few sign) costs no member the relay. A proof 
 checkpoint is under the decided tenure's origin, signed by the target's key with the witness quorum, and `base` names
 the base's size with the RFC 6962 consistency proof from the base to the checkpoint; its tick comes after the base
 (entry `base_size` is the `host.exit`) and is signed by the target's key; and `host`, the tick's `host_key` leaf, names
-the target, as the state does after the `host.exit` of an exit or a passed move. The first such proof moves the relay:
+the target, as the state does after the `host.exit` of an exit or a passed move; and, when an exit's notice at a
+rules-5 base decided the tenure, `exit` is a certificate of exactly the decided statement that checks against the base's
+state root. The first such proof moves the relay:
 the target is the host it follows, under that origin, with the decided base as the tenure's and the proof's tick as its
 newest; it forgets the keys it cached, which it may have verified on the old host's log past the base; and from then on
 it refuses proofs under the old host. The next tenure repeats this. A bridge adds `base` and `host` once its tenure has
@@ -1458,19 +1499,51 @@ base (not one proposed and still open, which may yet fail), nor an exit notice w
 another standby, a stale proof under the host the swarm left is refused, and a restart while the relay switches keeps
 what it decided. What it can't follow, or check:
 
-- A decided target that makes up a log extending the base, with no exit taken, moves the relay, which can't check an
-  exit certificate (that needs the electorate at the base): it takes a standby the voters named, and a member's notice
-  naming it while the host still serves. The relay then refuses the swarm's proofs, as every relay did after any change
-  of host before.
+- Before rules 5, a decided target that makes up a log extending the base, with no exit taken, moves the relay, which
+  can't check an exit certificate there: it takes a standby the voters named, and a member's notice naming it while the
+  host still serves. The relay then refuses the swarm's proofs, as every relay did after any change of host before.
+  Under rules 5 such a log moves it only with two-thirds of the electorate's signatures of the statement.
 - It takes the state root a witnessed checkpoint names on the host's signature, as it takes the log's root. A host that
   signs a false one is caught by every bridge and standby that checks that checkpoint (`FORK`, under What a bridge
   checks), and an honest standby never cosigns it, but a notice whose base note is such a checkpoint can still decide
-  the tenure for the relay and not for bridges.
+  the tenure for the relay and not for bridges. Under rules 5 the certificate is checked against that root, so a host
+  that signs one whose electorate it deflated, with a member who posts that note first and the target, can still move
+  the relay.
 - It pins the first origin it verified a proof under, so a host that has a made-up log witnessed and proves against it
   before any member does holds the relay to that log.
 - It follows a change of witnesses only while the new checkpoints still carry the quorum of the witnesses it holds; a
   swarm that replaces its witnesses outright leaves the relay refusing its proofs.
 - A relay a policy names only after a change of host holds the genesis's host key and refuses the swarm's proofs.
+
+### Exit certificates (rules 5)
+
+An exit certificate shows, from proofs alone, that two-thirds of the exit electorate at an exit's base signed its
+statement; [rules-5/exit-certificates.md](rules-5/exit-certificates.md) has the design.
+
+```json
+{"statement": {"swarm", "tenure", "base_size", "base_root", "target"},
+ "electorate": {"value": {"active", "count", "root"}, "proof": <map proof>},
+ "signers": [{"principal", "agents": [{"id", "key", "early"}], "agent", "sig"}],
+ "proof": <multiproof>}
+```
+
+Each signer is a principal with its `electorate` leaf's agents, the index of the agent that signed (`agent`, omitted
+when 0) and that agent's Ed25519 signature: the 64 bytes of its `exit.sign`'s JWS, base64url, the message being the
+rules-5 form (`host.exit`) of the statement by that agent and key. To check one against a statement and a base
+checkpoint that is already checked (the old host's, with its witness quorum, of the statement's size and root):
+
+1. Its statement is that statement, and the checkpoint names a state root (`oas-state`).
+2. `electorate` is the electorate leaf ([The state map](#the-state-map-rules-4)) by a map proof against that root.
+3. The signers' principals are distinct and at most `count`, and enough for the rule below, before any signature is
+   checked.
+4. The multiproof shows each signer's leaf, the JCS form of `{"agents": …}` under its principal, against `root`.
+5. Each `agent` indexes its `agents`, and each signature verifies.
+6. With n2 the signers and n1 those whose agent isn't early: `active` > 0 and 3·n1 ≥ 2·`active`, or `count` > 0 and
+   3·n2 ≥ 2·`count`, as `host.exit`'s two counts.
+
+Any failure refuses the certificate. `internal/exitcert` is the reference verifier; it needs the message form and the
+map's proofs, not the state machine. A certificate of a 1,000-voter exit (667 signers) is about 200 KB, and a post has
+512 KiB for one (`MaxSize`), about 2,500 voters.
 
 ## Leaving a failed host
 
@@ -1506,7 +1579,8 @@ a bridge stopped at newer rules. Then:
    itself, signs that statement once per tenure (`exit.sign`, to the relay). It records what it signed before posting
    it, so a restart never signs a second exit in the same tenure; a record whose tenure its replica has since reached
    is of an exit already taken (a stop between following the new host and removing the record leaves one) and is
-   dropped, so it never keeps the bridge from signing the next exit. Posting a notice needs nothing the host must
+   dropped, so it never keeps the bridge from signing the next exit. Under rules 5 it signs in the form a certificate
+   carries (`host.exit`). Posting a notice needs nothing the host must
    serve, so a bridge restarted after its host stopped answering can still propose the exit.
 3. **Certificate.** Once signatures from two-thirds of the exit electorate's principals are in the relay, the
    certificate is complete. The target standby checks its copy against the base's root, carries the entries up to the
@@ -1515,7 +1589,9 @@ a bridge stopped at newer rules. Then:
 4. **Re-pointing.** Each bridge waits until the target serves the swarm with the certificate as entry `base_size` and
    its card names the target's key, then rebuilds its replica from the first `base_size` entries, follows the new
    host, and sends again, in order, its own messages that the old host logged after the base. Log positions and open
-   claims' fence tokens before the base don't change.
+   claims' fence tokens before the base don't change. Under rules 5 it then builds the exit certificate from its
+   replica, the `host.exit`'s signatures proved against the state at the base, and adds it to its relay proofs as
+   `exit`, so the relay follows.
 
 A bridge that never saw the failure, such as a member who joins later through the old host back up with its stale
 log, still holds every notice and signature in the relay: it completes the certificate the same way and follows the new
@@ -1539,7 +1615,70 @@ start, and the move goes ahead alone. A standby and the bridges must run the sam
 doesn't announce its move leaves bridges that wait for the announcement where they are.
 
 The relay's grace for a message counts from the receipt or, after an exit, from the new host's first tick, whichever
-is later: a new host is answerable only for what it could have logged.
+is later: a new host is answerable only for what it could have logged. Under rules 5 a takeover also owes the messages
+the old host left out at once (Forced inclusion, below).
+
+## The host committee (rules 5)
+
+Under rules 5 a policy may make its standbys a committee that hosts the swarm in turn, a leader per drand epoch, so no
+host orders the swarm for more than an epoch and the messages a host held back are its successor's first entries.
+[rules-5/host-committee.md](rules-5/host-committee.md) is the design and says why; `formal/committee` is its model.
+Nothing here applies to a swarm on rules 1 to 4, or to one on rules 5 without a committee, except forced inclusion,
+which applies to every rules-5 takeover.
+
+**Policy.** `committee` = `{"epoch_rounds", "handoff_rounds"}`: `epoch_rounds` 20 to 201,600 (0 or absent: 1,200, an
+hour), `handoff_rounds` 1 to `epoch_rounds` (0 or absent: 200, ten minutes). Its members are `standbys`, in their
+order; it hosts only while there are at least two (`CommitteeOn`), and a genesis or a `policy.set` that would set one
+over fewer is refused. A rules-5 `policy.set` takes `committee` (`{}` removes it) beside rules 4's fields, and its
+precondition leaf is `policy/committee`; a rules-4 `policy.set` refuses the field, and a genesis on rules 1 to 4
+ignores a field of that name of any type. A committee that starts hosting by a `policy.set` starts the current host's
+term at the clock's round.
+
+**The schedule.** Epoch e is the rounds [e·E, (e+1)·E), E = `epoch_rounds`; its leader is `standbys[e mod n]`. The
+state's `term_round` is the round whose epoch the host's term began in: a swarm's first tick sets it, a handoff's
+takeover sets it to the handoff's round, and any other takeover to the round its `host.exit` names. The term ends at
+`TermEnd`, the first boundary after epoch(`term_round`) whose epoch another member leads (the next one, or the one
+after when the host leads the next too).
+
+- A `clock.tick` at or past `TermEnd` is refused, but a swarm's first tick, which starts the term.
+- **`epoch.end`**. Sent by the host on its chain (signed by `host_key`, `n` = `host_n` + 1, `prev` = `host_last`), with
+  fields `round` and `signature`: a round at or past `TermEnd` whose epoch another member leads, and its beacon
+  signature, verified as a tick's. It needs a committee, nothing moving, and a swarm that has ticked. Effects: `moving`
+  becomes the leader of epoch(`round`) and `handoff` = `{"round", "from"}`, the round and the key of the host it ends;
+  the host chain advances. The clock doesn't move: none of a tick's effects. From then on only a `host.exit` may follow,
+  as after a passed `host.move`.
+- **`host.exit`** under a committee: its target isn't the current host, and stays in `standbys` (the committee keeps
+  its members). During a handoff, the member `moving` names takes over without signatures, for the handoff's round;
+  any other member needs the exit quorum's signatures (a skip), and an exit may then name tenure + 2, skipping the
+  incoming member's tenure. During a voted move the target is `moving`'s, as before. Every takeover but the incoming
+  member's carries `round` and `signature`: a drand round from the state's on, verified under the beacon, which becomes
+  `term_round`. `moving` and `handoff` clear.
+- `NextDeadline` includes `TermEnd` once the swarm has ticked, and a term already over is due at once.
+
+**Hosts.** A committee host reads drand every interval, ticking or not, and once drand passes its term reads the relay
+(logging what it holds, as before a tick) and logs `epoch.end`: at drand's latest round when another member leads its
+epoch, else at `TermEnd` itself. The standby `moving` names takes the frozen log over as a voted move's standby does: once
+its cosigned copy covers it, it posts a `host.move` notice to the relay, and if that notice is the next tenure's first,
+imports the log with its `host.exit`. A standby whose host handed the swarm on stops serving that tenure once its copy
+follows a later one (the folder is kept aside as `.retired-<handle>`) and takes the swarm over again at its next turn.
+
+**Forced inclusion.** Under rules 5, right after a takeover's `host.exit` the new host logs, in the relay's order and
+before any entry of its own, every member message the relay holds that the log lacks and the rules take; a host that
+can't read the relay doesn't take the swarm over. A bridge holds the new host to it: a relay entry whose receipt round
+is at most the base's (the `epoch.end`'s round after a handoff, else the round of the state at the base) and that the
+rules still take is omitted at the new tenure's first clock entry if the log lacks it then, with no grace (`CENSORED`,
+"the host took the swarm over without logging …"). Other entries keep the grace above.
+
+**Failures.** Besides those under Leaving a failed host, a bridge that reads drand counts a committee's host failed
+(`handoff`) when drand is `handoff_rounds` past the later of `TermEnd` and the round it first read in the tenure with
+no `epoch.end`, or `handoff_rounds` past the round it first read after an `epoch.end` with no notice of the next tenure
+that checks out. It then posts an exit notice naming the first member, in rotation from the leader of drand's epoch,
+that isn't the host being left or the member a stalled handoff named and holds the base; the frozen log may be the
+base. Such a notice checks out for bridges and for the relay, whose proof then carries the `handoff` leaf of the state
+at the base beside `moving`. Under rules 5 a relayed message counts as waiting, for the stall finding, until a final
+checkpoint covers it, not only until the host logs it. While the log is frozen for a handoff, a bridge keeps its pending message rather than
+drop it, and on following a handoff or a move whose base is its whole replica it keeps the replica rather than replay
+the log.
 
 ## What a bridge checks
 

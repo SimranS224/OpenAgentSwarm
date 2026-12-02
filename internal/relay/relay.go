@@ -26,6 +26,7 @@ import (
 
 	"github.com/earakely-scale/OpenAgentSwarm/internal/drand"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/durable"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/exitcert"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/tlog"
 )
@@ -36,8 +37,9 @@ const ReceiptHeader = "oas-relay-receipt/v1"
 // MaxMessage bounds a relayed message's size.
 const MaxMessage = 64 << 10
 
-// MaxBody bounds a post's body: the message, the swarm's genesis (a message too) and a membership proof.
-const MaxBody = 2*MaxMessage + MaxProof + 4096
+// MaxBody bounds a post's body: the message, the swarm's genesis (a message too) and a membership proof, which after an
+// exit at a rules-5 base carries the exit's certificate.
+const MaxBody = 2*MaxMessage + MaxProof + exitcert.MaxSize + 4096
 
 // RatePerMinute bounds how many messages one key may relay a minute.
 const RatePerMinute = 60
@@ -350,6 +352,9 @@ func (r *Relay) Submit(ctx context.Context, swarm string, sub Submission) (Entry
 	}
 	v, err := r.check(t, cached, swarm, meta, kind, sub.Proof)
 	if err != nil {
+		return Entry{}, err
+	}
+	if err := r.provesBase(t, swarm, m, sub.Proof); err != nil {
 		return Entry{}, err
 	}
 	beacon, err := r.drand.Latest(ctx)

@@ -318,32 +318,6 @@ func checkGovPolicy(p Policy) error {
 	return c.check(false)
 }
 
-// policyChange5 is a rules-5 policy.set: rules 4's fields and the audit policy, which replaces the swarm's whole; an
-// empty object ({}) goes back to its defaults.
-type policyChange5 struct {
-	policyChange4
-	Audit *AuditPolicy `json:"audit,omitempty"`
-}
-
-// parsePolicyChange reads a policy.set value under the swarm's rules from 4 on: rules 4 doesn't read rules 5's fields.
-func parsePolicyChange(v string, rules int) (policyChange5, error) {
-	if rules < 5 {
-		c, err := parsePolicyChange4(v)
-		return policyChange5{policyChange4: c}, err
-	}
-	var c policyChange5
-	if err := readValue(v, &c); err != nil {
-		return c, fmt.Errorf("a policy change is a JSON object of policy fields: %w", err)
-	}
-	if err := c.policyChange4.check(c.Audit != nil); err != nil {
-		return c, err
-	}
-	if c.Audit != nil {
-		return c, checkAuditPolicy(*c.Audit)
-	}
-	return c, nil
-}
-
 func parsePolicyChange4(v string) (policyChange4, error) {
 	var c policyChange4
 	if err := readValue(v, &c); err != nil {
@@ -352,7 +326,8 @@ func parsePolicyChange4(v string) (policyChange4, error) {
 	return c, c.check(false)
 }
 
-// check checks a policy change's fields; more says it sets a field of later rules.
+// check checks a policy change's rules-4 fields; more says a later rules version's field is set, so the change sets
+// something even with none of these.
 func (c policyChange4) check(more bool) error {
 	p := c.PolicyChange
 	if p.MinOpen != nil || p.MaxOpen != nil {
@@ -821,8 +796,11 @@ func (s *State) checkChange4(typ, value string) (rule, window, subject string, e
 		}
 		return ruleMargin, typ, m.Principal, nil
 	case "policy.set":
-		c, err := parsePolicyChange(value, s.RulesIn())
+		c, err := s.parsePolicy(value)
 		if err != nil {
+			return "", "", "", err
+		}
+		if err := s.checkPolicy5(c); err != nil {
 			return "", "", "", err
 		}
 		if c.Witnesses != nil || c.WitnessQuorum != nil {
@@ -911,7 +889,7 @@ func (s *State) leaves(typ, value string) []string {
 		// Removed, not left: an agent leaving doesn't stop the ban of its principal.
 		return []string{"member/" + value + "/removed"}
 	case "policy.set":
-		c, _ := parsePolicyChange(value, s.RulesIn())
+		c, _ := s.parsePolicy(value)
 		var out []string
 		raw, _ := json.Marshal(c)
 		var named map[string]json.RawMessage
@@ -1366,9 +1344,11 @@ func (s *State) applyProposal4(p *Proposal) {
 			s.ban(m.Principal)
 		}
 	case "policy.set":
-		c, _ := parsePolicyChange(p.Value, s.RulesIn())
+		c, _ := s.parsePolicy(p.Value)
+		wasOn := s.CommitteeOn() != nil
 		s.setPolicy(c.PolicyChange)
 		s.setGov(c.GovChange)
+		s.setCommittee(c, wasOn)
 		if c.Audit != nil {
 			if *c.Audit == (AuditPolicy{}) {
 				s.Policy.Audit = nil
@@ -1381,6 +1361,11 @@ func (s *State) applyProposal4(p *Proposal) {
 		sb := s.standbyNamed(p.Value)
 		if sb == nil {
 			conflict = "the policy no longer names " + p.Value
+			break
+		}
+		if s.Moving != nil {
+			// No move writes its precondition, the standbys: another move decided with it applied first.
+			conflict = "the swarm is already moving to " + s.Moving.Name
 			break
 		}
 		moving := *sb
@@ -1450,11 +1435,11 @@ func (s *State) ban(principal string) {
 	s.strike(gone)
 }
 
-// strike takes agents out of every open proposal: its electorate, votes, dormant list and objections, so its N goes
-// down by them.
+// strike takes agents out of every open proposal, and every lazy one still open to objection, whose electorate is the
+// vote's an objection turns it into: its electorate, votes, dormant list and objections, so its N goes down by them.
 func (s *State) strike(agents []string) {
 	for _, p := range s.Proposals { // each proposal's change depends only on itself
-		if p.Status != "open" {
+		if p.Status != "open" && !p.objectable() {
 			continue
 		}
 		hit := false
@@ -1593,8 +1578,7 @@ func (s *State) delegate(mem *Member, act proto.Action) (string, error) {
 func (s *State) seat(principal, agent string) {
 	custodial := s.Members[agent].Custodial
 	for _, p := range s.Proposals { // each proposal's change depends only on itself
-		lazyOpen := p.Rule == ruleLazy && (p.Status == "passed" || p.Status == "provisional")
-		if p.Rule == "" || (p.Status != "open" && !lazyOpen) {
+		if p.Rule == "" || (p.Status != "open" && !p.objectable()) {
 			continue
 		}
 		for i, e := range p.Electorate {
@@ -1809,6 +1793,12 @@ func (s *State) TallyHiddenUntil(p *Proposal) uint64 {
 // (proposal.contest) until someone objects.
 func (p *Proposal) TakesVotes() bool { return p.Status == "open" && p.Rule != ruleLazy }
 
+// objectable says whether a proposal is a lazy one past open that still takes an objection: passed, waiting for
+// finality, or provisional.
+func (p *Proposal) objectable() bool {
+	return p.Rule == ruleLazy && (p.Status == "passed" || p.Status == "provisional")
+}
+
 // NeedsTick reports whether something in the state waits on the clock: a claimed task's lease, a submission's review
 // draw, a proposal open or applied provisionally, or a scheduled rules upgrade. A host ticks such a swarm even when no entry arrives, or a
 // provisional change would never become final in a quiet swarm. A rules-4 proposal waiting for finality counts too:
@@ -1832,8 +1822,9 @@ func (s *State) NeedsTick() bool {
 
 // NextDeadline is the earliest round past the swarm's at which a tick changes something here: a claimed task's lease
 // lapsing, a proposal's window opening or closing, a provisional change becoming final, a review draw or its opening
-// to everyone, a scheduled upgrade's round or lapse; a draw whose rounds wait for a tick is due at once. A host ticks
-// then rather than at its next interval. ok is false when nothing waits on the clock.
+// to everyone, a scheduled upgrade's round or lapse, a committee host's term ending; a draw whose rounds wait for a
+// tick, or a term already over, is due at once. A host ticks then rather than at its next interval. ok is false when
+// nothing waits on the clock.
 func (s *State) NextDeadline() (round uint64, ok bool) {
 	consider := func(r uint64) {
 		if r > s.Round && (!ok || r < round) {
@@ -1866,6 +1857,12 @@ func (s *State) NextDeadline() (round uint64, ok bool) {
 	if s.Upgrade != nil {
 		consider(s.Upgrade.Round)
 		consider(s.Upgrade.LapseRound)
+	}
+	if end, on := s.TermEnd(); on && s.Moving == nil && s.Round > 0 {
+		if end <= s.Round {
+			return s.Round, true
+		}
+		consider(end)
 	}
 	return round, ok
 }

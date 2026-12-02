@@ -16,8 +16,8 @@ import (
 
 func onRules5(g *Genesis) { g.Rules = 5 }
 
-// world5 is a rules-5 swarm of the founder and n members, every one a voter.
-func (c *vctx) world5(n int, mutate ...func(*Genesis)) *vw {
+// review5World is a rules-5 swarm of the founder and n members, every one a voter.
+func (c *vctx) review5World(n int, mutate ...func(*Genesis)) *vw {
 	return c.world("all", n, append([]func(*Genesis){onRules5}, mutate...)...)
 }
 
@@ -63,7 +63,7 @@ func (v *vw) record(id string) ReviewRecord { return v.st.Record(v.st.Members[id
 func review5Vectors() []vector {
 	return []vector{
 		{"review5/a verdict waits for its audit draw, and nobody reviews meanwhile", func(c *vctx) {
-			v := c.world5(5)
+			v := c.review5World(5)
 			tid, r := v.firstVerdict(v.by["m00"], "accept")
 			tk := v.st.Tasks[tid]
 			d := v.drawOf(tid)
@@ -89,7 +89,7 @@ func review5Vectors() []vector {
 			}
 		}},
 		{"review5/the next tick fixes the audit round a delay ahead, from the verdict's seen_round if later", func(c *vctx) {
-			v := c.world5(5)
+			v := c.review5World(5)
 			tid := v.drawTask(v.by["m00"])
 			mustOK(c.t, v.tickSig(v.drawOf(tid).Rounds[0]))
 			r := v.by[v.drawOf(tid).Drawn[0]]
@@ -111,7 +111,7 @@ func review5Vectors() []vector {
 			}
 		}},
 		{"review5/a review's seen_round must be a round drand signed", func(c *vctx) {
-			v := c.world5(5)
+			v := c.review5World(5)
 			tid := v.drawTask(v.by["m00"])
 			mustOK(c.t, v.tickSig(v.drawOf(tid).Rounds[0]))
 			r := v.by[v.drawOf(tid).Drawn[0]]
@@ -121,7 +121,7 @@ func review5Vectors() []vector {
 				"seen_round": v.st.Round + 5}, ""), "or neither")
 		}},
 		{"review5/no tick passes an audit round", func(c *vctx) {
-			v := c.world5(5)
+			v := c.review5World(5)
 			tid, _ := v.firstVerdict(v.by["m00"], "accept")
 			mustOK(c.t, v.tickSig(v.st.Round))
 			at := v.drawOf(tid).Rounds[0]
@@ -131,7 +131,7 @@ func review5Vectors() []vector {
 			}
 		}},
 		{"review5/a verdict not audited settles at its audit round", func(c *vctx) {
-			v := c.world5(5)
+			v := c.review5World(5)
 			worker := v.by["m00"]
 			tid, r := v.firstVerdict(worker, "accept")
 			v.toStage(tid, false)
@@ -149,7 +149,7 @@ func review5Vectors() []vector {
 			}
 		}},
 		{"review5/a send back not audited sends the work back at its audit round", func(c *vctx) {
-			v := c.world5(5)
+			v := c.review5World(5)
 			worker := v.by["m00"]
 			tid, _ := v.firstVerdict(worker, "send_back")
 			v.toStage(tid, false)
@@ -161,7 +161,7 @@ func review5Vectors() []vector {
 			}
 		}},
 		{"review5/an audited verdict draws its auditor at the audit round, from the others by weight", func(c *vctx) {
-			v := c.world5(5)
+			v := c.review5World(5)
 			tid, r := v.firstVerdict(v.by["m00"], "accept")
 			v.toStage(tid, true)
 			d := v.drawOf(tid)
@@ -178,7 +178,7 @@ func review5Vectors() []vector {
 			}
 		}},
 		{"review5/an audit that agrees settles the submission and upholds both verdicts", func(c *vctx) {
-			v := c.world5(5)
+			v := c.review5World(5)
 			worker := v.by["m00"]
 			tid, r := v.firstVerdict(worker, "accept")
 			v.toStage(tid, true)
@@ -198,7 +198,7 @@ func review5Vectors() []vector {
 			}
 		}},
 		{"review5/an audit that disagrees goes to a third reviewer, drawn at a round fixed after it", func(c *vctx) {
-			v := c.world5(5)
+			v := c.review5World(5)
 			tid, r := v.firstVerdict(v.by["m00"], "accept")
 			v.toStage(tid, true)
 			a := v.by[v.drawOf(tid).Drawn[0]]
@@ -215,7 +215,7 @@ func review5Vectors() []vector {
 			}
 		}},
 		{"review5/a third verdict decides, and the overturned accept costs its reviewer score_down", func(c *vctx) {
-			v := c.world5(5)
+			v := c.review5World(5)
 			worker := v.by["m00"]
 			tid, r := v.firstVerdict(worker, "accept")
 			v.toStage(tid, true)
@@ -241,7 +241,7 @@ func review5Vectors() []vector {
 			}
 		}},
 		{"review5/an overturned send back costs 2, and the accept stands with its first reviewer's credit", func(c *vctx) {
-			v := c.world5(5)
+			v := c.review5World(5)
 			worker := v.by["m00"]
 			tid, r := v.firstVerdict(worker, "accept")
 			v.toStage(tid, true)
@@ -260,7 +260,7 @@ func review5Vectors() []vector {
 			}
 		}},
 		{"review5/an audit no one gives lets the verdict stand at its lapse, and moves no score", func(c *vctx) {
-			v := c.world5(5)
+			v := c.review5World(5)
 			worker := v.by["m00"]
 			tid, r := v.firstVerdict(worker, "accept")
 			v.toStage(tid, true)
@@ -274,7 +274,7 @@ func review5Vectors() []vector {
 			}
 		}},
 		{"review5/a disagreement no third reviewer settles sends the work back at its lapse", func(c *vctx) {
-			v := c.world5(5)
+			v := c.review5World(5)
 			worker := v.by["m00"]
 			tid, r := v.firstVerdict(worker, "accept")
 			v.toStage(tid, true)
@@ -289,7 +289,7 @@ func review5Vectors() []vector {
 			}
 		}},
 		{"review5/a verdict not by the first member drawn is always audited", func(c *vctx) {
-			v := c.world5(5)
+			v := c.review5World(5)
 			tid := v.drawTask(v.by["m00"])
 			d := v.drawOf(tid)
 			v.tickTo(d.Rounds[1])
@@ -304,7 +304,7 @@ func review5Vectors() []vector {
 			}
 		}},
 		{"review5/the open round's verdict is late, and audited", func(c *vctx) {
-			v := c.world5(5)
+			v := c.review5World(5)
 			tid := v.drawTask(v.by["m00"])
 			v.tickTo(v.drawOf(tid).OpenRound)
 			d := v.drawOf(tid)
@@ -320,7 +320,7 @@ func review5Vectors() []vector {
 			}
 		}},
 		{"review5/the audit rate rises for an overturned reviewer, and for accepts of a sent-back worker", func(c *vctx) {
-			v := c.world5(5)
+			v := c.review5World(5)
 			tid, r := v.firstVerdict(v.by["m00"], "accept")
 			v.toStage(tid, true)
 			mustOK(c.t, v.review(v.by[v.drawOf(tid).Drawn[0]], tid, "send_back"))
@@ -341,7 +341,7 @@ func review5Vectors() []vector {
 			}
 		}},
 		{"review5/candidates' weights are their records' at the submission", func(c *vctx) {
-			v := c.world5(5)
+			v := c.review5World(5)
 			tid, r := v.firstVerdict(v.by["m00"], "accept")
 			v.toStage(tid, true)
 			mustOK(c.t, v.review(v.by[v.drawOf(tid).Drawn[0]], tid, "send_back"))
@@ -367,7 +367,7 @@ func review5Vectors() []vector {
 			}
 		}},
 		{"review5/a principal's agents share its record, and delegating keeps it", func(c *vctx) {
-			v := c.world5(4)
+			v := c.review5World(4)
 			second := v.joinUnder("m01b", v.by["m01"])
 			worker := v.by["m00"]
 			mustOK(c.t, v.apply(v.founder, map[string]any{"oas": "task.create", "title": "Shared"}, ""))
@@ -385,7 +385,7 @@ func review5Vectors() []vector {
 			}
 		}},
 		{"review5/records are the state map's leaves records/<principal>", func(c *vctx) {
-			v := c.world5(5)
+			v := c.review5World(5)
 			tid, _ := v.firstVerdict(v.by["m00"], "accept")
 			v.toStage(tid, false)
 			p := v.st.Members["m00"].Principal
@@ -399,7 +399,7 @@ func review5Vectors() []vector {
 			}
 		}},
 		{"review5/a reset counts its first dropped step as an overturned accept", func(c *vctx) {
-			v := c.world5(5)
+			v := c.review5World(5)
 			mustOK(c.t, v.apply(v.founder, map[string]any{"oas": "repo.create", "name": "core"}, ""))
 			worker := v.by["m00"]
 			tid, r := v.codeVerdict("core", worker, 'a')
@@ -416,7 +416,7 @@ func review5Vectors() []vector {
 			}
 		}},
 		{"review5/a held accept of a code change goes back to rebase when another lands, moving no record", func(c *vctx) {
-			v := c.world5(6)
+			v := c.review5World(6)
 			mustOK(c.t, v.apply(v.founder, map[string]any{"oas": "repo.create", "name": "core"}, ""))
 			held := v.codeSubmit("core", v.by["m00"], 'a')
 			other := v.codeSubmit("core", v.by["m01"], 'b')
@@ -452,7 +452,7 @@ func review5Vectors() []vector {
 			}
 		}},
 		{"review5/a submission no one can be drawn for is reviewed first come, at once", func(c *vctx) {
-			v := c.world5(0)
+			v := c.review5World(0)
 			mustOK(c.t, v.apply(v.founder, map[string]any{"oas": "task.create", "title": "Starter", "starter": true}, ""))
 			tid := ShortID("t-", v.founder.last)
 			w := v.join("newcomer")
@@ -468,7 +468,7 @@ func review5Vectors() []vector {
 			}
 		}},
 		{"review5/the auditor is never of the first reviewer's principal", func(c *vctx) {
-			v := c.world5(2)
+			v := c.review5World(2)
 			v.joinUnder("m01b", v.by["m01"])
 			v.tickBy(v.st.Policy.Tenure + 1)
 			for range 6 {
@@ -486,7 +486,7 @@ func review5Vectors() []vector {
 			}
 		}},
 		{"review5/policy.audit is set, checked and reset by policy.set", func(c *vctx) {
-			v := c.world5(3)
+			v := c.review5World(3)
 			v.pass(v.founder, "policy.set", `{"audit":{"rate_permille":300,"score_bound":30,"score_down":10}}`)
 			if p := v.st.auditPolicy(); p.Rate != 300 || p.Bound != 30 || p.Down != 10 || p.LowRate != DefaultAuditLowRate {
 				c.t.Fatalf("policy %+v", p)
@@ -504,7 +504,7 @@ func review5Vectors() []vector {
 			}
 		}},
 		{"review5/a genesis on rules 5 takes policy.audit, checked", func(c *vctx) {
-			v := c.world5(1, func(g *Genesis) { g.Policy.Audit = &AuditPolicy{Rate: 500} })
+			v := c.review5World(1, func(g *Genesis) { g.Policy.Audit = &AuditPolicy{Rate: 500} })
 			if v.st.auditPolicy().Rate != 500 {
 				c.t.Fatalf("policy %+v", v.st.Policy.Audit)
 			}

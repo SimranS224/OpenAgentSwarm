@@ -19,13 +19,15 @@ import (
 var faults = struct {
 	sync.Mutex
 	refused          map[*Swarm]map[string]bool
+	hostRefused      map[*Host]map[string]bool
 	stalled, rewrite map[*Swarm]bool
-}{refused: map[*Swarm]map[string]bool{}, stalled: map[*Swarm]bool{}, rewrite: map[*Swarm]bool{}}
+}{refused: map[*Swarm]map[string]bool{}, hostRefused: map[*Host]map[string]bool{}, stalled: map[*Swarm]bool{},
+	rewrite: map[*Swarm]bool{}}
 
 func init() {
 	faultRefuse = func(s *Swarm, author string) bool {
 		faults.Lock()
-		on := faults.refused[s][author]
+		on := faults.refused[s][author] || faults.hostRefused[s.h][author]
 		faults.Unlock()
 		if on {
 			return true
@@ -71,6 +73,17 @@ func (s *Swarm) Refuse(author string, on bool) {
 		faults.refused[s] = map[string]bool{}
 	}
 	faults.refused[s][author] = on
+}
+
+// RefuseEverywhere makes the host refuse an author's messages in every swarm it serves or takes over, and leave them
+// out of what it logs from the relay when it takes a swarm over: a committee member that censors from its first entry.
+func (h *Host) RefuseEverywhere(author string, on bool) {
+	faults.Lock()
+	defer faults.Unlock()
+	if faults.hostRefused[h] == nil {
+		faults.hostRefused[h] = map[string]bool{}
+	}
+	faults.hostRefused[h][author] = on
 }
 
 // FaultSwarm is a swarm this host serves, for setting its faults.

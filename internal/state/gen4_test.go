@@ -24,7 +24,17 @@ func randomLog4(seed uint64, n int) *gen { return randomLogRules(seed, n, 4) }
 // weighted, verdicts audited, disagreements decided by a third reviewer and stages lapse within the log.
 func randomLog5(seed uint64, n int) *gen { return randomLogRules(seed, n, 5) }
 
+// randomLogRules is randomLog4's log on a genesis of the rules given, 4 or later.
 func randomLogRules(seed uint64, n, rules int) *gen {
+	g := newGen4(seed, rules)
+	for len(g.log) < n {
+		g.randomStep()
+	}
+	return g
+}
+
+// newGen4 is randomLog4's generator, after its genesis and first tick.
+func newGen4(seed uint64, rules int) *gen {
 	cr := rand.New(rand.NewPCG(seed, 11))
 	cfg := genConfig{rules: rules, v4: true, password: cr.IntN(6) == 0, voteAll: cr.IntN(3) == 0, bad: 0.06,
 		tickEvery: 3 + cr.IntN(8), lease: uint64(3 + cr.IntN(30)), minOpen: 1, maxOpen: uint64(4 + cr.IntN(24)),
@@ -66,9 +76,6 @@ func randomLogRules(seed uint64, n, rules int) *gen {
 	g := newGen(seed, cfg)
 	g.genesis()
 	_ = g.tick(1000)
-	for len(g.log) < n {
-		g.randomStep()
-	}
 	return g
 }
 
