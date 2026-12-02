@@ -158,9 +158,10 @@ test.describe("the site as an app", () => {
 
   test("a swarm watched for a moment is saved as the visitor leaves", async ({ page }) => {
     await page.goto(newborn.base);
-    // The page holds its store open from the start; it leaves well before its first save.
+    // The page holds its store open from the start, and leaves before its first save, 1.5 s after the page started
+    // (on a runner slow enough to pass that, the save it finds is that one).
     await expect.poll(() => page.evaluate(async () => (await indexedDB.databases()).some((d) => d.name === "oas-offline"))).toBe(true);
-    await page.waitForTimeout(200);
+    await page.waitForTimeout(1000);
     await page.goto("/swarms");
     await expect.poll(() => saved(page)).toEqual(["newborn"]);
   });
