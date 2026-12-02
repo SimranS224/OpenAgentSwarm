@@ -537,8 +537,8 @@ func (b *Bridge) checkRelayedLocked(relayName string) {
 // checkForcedLocked holds a rules-5 host that took the swarm over to forced inclusion: right after its host.exit it
 // logs the relay's messages in the relay's order, each the rules take at its turn, through the last one the relay
 // received by the base's round (forcedBelow). A message received later may be left out of that run, or logged in its
-// place in the order; a forced one the rules take at its turn and the log doesn't hold there is omitted at once, with
-// no grace, and the entry in its place names where (TickIndex). It runs once the log has the run, or more, and this
+// place in the order, as may one that names files; a forced one the rules take at its turn and the log doesn't hold
+// there is omitted at once, with no grace, and the entry in its place names where (TickIndex). It runs once the log has the run, or more, and this
 // bridge has read the relay since the takeover. Call with b.mu held.
 func (b *Bridge) checkForcedLocked(relayName string) {
 	if b.forcedState == nil || !b.forcedRead || b.frozen != nil {
@@ -580,8 +580,10 @@ func (b *Bridge) checkForcedLocked(relayName string) {
 			st, at = next, at+1
 			continue
 		}
-		if r.Round >= b.forcedBelow {
-			continue // received after the base's round: the new host owes it only within the grace
+		if r.Round >= b.forcedBelow || len(state.NamedFiles(r.m)) > 0 {
+			// Received after the base's round, the new host owes it only within the grace; one naming files it may not
+			// hold, since the relay carries no files.
+			continue
 		}
 		r.Status = "omitted"
 		b.omissions = append(b.omissions, Omission{Relay: relayName, Entry: r.entry, Author: r.Author, Kind: r.Kind,
