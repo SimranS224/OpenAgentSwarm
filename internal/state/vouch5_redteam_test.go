@@ -268,6 +268,32 @@ func vouchRedTeamVectors() []vector {
 				c.t.Fatal(why)
 			}
 		}},
+		{"redteam/a-silent-electorate-lets-the-third-pass", func(c *vctx) {
+			v := c.vouchWorld(24)
+			vouched := append([]*actor{v.founder}, v.m[:16]...)
+			for _, a := range v.m[:16] {
+				mustOK(c.t, v.vouch(v.founder, a))
+			}
+			v.establish()
+			v.post(append([]*actor{v.founder}, v.m...)...)
+			farm := v.m[16:]
+			gid := v.open(farm[0], "goal.set", "Serve the farm")
+			seated := 0
+			for _, a := range farm {
+				if slices.Contains(v.p(gid).Electorate, a.id) {
+					mustOK(c.t, v.vote(a, gid, "yes"))
+					seated++
+				}
+			}
+			if seated != len(vouched)/2 {
+				c.t.Fatalf("%d of the farm seated beside %d vouched", seated, len(vouched))
+			}
+			// No vouched principal votes. Rules 4's quorum passes a majority vote at its close on a quorum of yes and
+			// more yes than no, and a full third reaches the quorum once 16 or more vouched are seated: the third can't
+			// outvote the vouched who vote, but silence lets it through, as it lets any third through.
+			v.tickTo(v.p(gid).MaxRound)
+			v.want(gid, "applied")
+		}},
 	}
 }
 
