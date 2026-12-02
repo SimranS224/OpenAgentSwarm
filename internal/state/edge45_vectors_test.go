@@ -2,6 +2,8 @@ package state
 
 import (
 	"encoding/json"
+	"fmt"
+	"maps"
 	"slices"
 
 	"github.com/earakely-scale/OpenAgentSwarm/internal/exitcert"
@@ -68,6 +70,80 @@ func edgeVectors4() []vector {
 			v.cast(g, "yes", v.by["m00b"])
 			v.tickTo(v.p(g).MinRound)
 			v.want(g, "applied")
+		}},
+		{"edge/an upgrade counts its support after the voters settle", func(c *vctx) {
+			v, alice, bob, carol := c.earned()
+			v.grantVote(carol, alice) // sponsored, carol waits for room under the growth cap
+			if v.st.IsVoter(carol.id) {
+				c.t.Fatal("carol votes before the cap lets her")
+			}
+			release := satAdd(v.st.Members[alice.id].VoterSince, v.st.sponsorRounds())
+			pid := v.open(v.founder, "rules.set", fmt.Sprintf("5@%d", release))
+			v.allVote(pid, "yes")
+			v.tickTo(v.p(pid).MinRound)
+			v.want(pid, "applied")
+			for _, a := range []*actor{v.founder, alice} {
+				mustOK(c.t, v.apply(a, map[string]any{"oas": "rules.support", "version": 5}, ""))
+			}
+			v.tickTo(release) // carol votes from this tick, so 2 of 4 support it, not 2 of 3
+			if !v.st.IsVoter(carol.id) || v.st.RulesIn() != 4 || v.st.Upgrade == nil {
+				c.t.Fatalf("carol votes %v, rules %d, upgrade %+v", v.st.IsVoter(carol.id), v.st.RulesIn(),
+					v.st.Upgrade)
+			}
+			mustOK(c.t, v.apply(bob, map[string]any{"oas": "rules.support", "version": 5}, ""))
+			if v.st.RulesIn() != 5 {
+				c.t.Fatalf("rules %d with 3 of 4 supporting", v.st.RulesIn())
+			}
+		}},
+		{"edge/a reopened task loses its draw", func(c *vctx) {
+			v := c.world("all", 3)
+			m00 := v.by["m00"]
+			mustOK(c.t, v.apply(v.founder, map[string]any{"oas": "task.create", "title": "work"}, ""))
+			tid := ShortID("t-", v.founder.last)
+			mustOK(c.t, v.apply(m00, map[string]any{"oas": "task.claim", "task": tid}, ""))
+			for i := 0; i < MaxSendBacks; i++ {
+				mustOK(c.t, v.apply(m00, map[string]any{"oas": "task.submit", "task": tid,
+					"claim": v.st.Tasks[tid].Claim, "summary": "s"}, ""))
+				if v.drawOf(tid).Unscheduled() {
+					v.tickTo(v.st.Round) // the next tick fixes the draw's rounds
+				}
+				r, _ := v.drawOf(tid).Pending()
+				v.tickTo(r)
+				reviewer := v.by[v.drawOf(tid).Drawn[0]]
+				mustOK(c.t, v.apply(reviewer, map[string]any{"oas": "task.review", "task": tid,
+					"decision": "send_back"}, ""))
+			}
+			if tk := v.st.Tasks[tid]; tk.Status != "needs-human" || tk.Draw == nil {
+				c.t.Fatalf("status %s, draw %+v", tk.Status, tk.Draw)
+			}
+			mustOK(c.t, v.apply(v.founder, map[string]any{"oas": "task.reopen", "task": tid}, ""))
+			if tk := v.st.Tasks[tid]; tk.Status != "open" || tk.Draw != nil {
+				c.t.Fatalf("after the reopen: status %s, draw %+v", tk.Status, tk.Draw)
+			}
+		}},
+		{"edge/rules.support names at most rules 2^20, and windows {} sets something", func(c *vctx) {
+			v := c.world("all", 1)
+			mustFailWith(c.t, v.apply(v.founder, map[string]any{"oas": "rules.support", "version": 1<<20 + 1}, ""),
+				"above the swarm's")
+			mustOK(c.t, v.apply(v.founder, map[string]any{"oas": "rules.support", "version": 1 << 20}, ""))
+			before := maps.Clone(v.st.Policy.Windows)
+			pid := v.pass(v.founder, "policy.set", `{"windows":{}}`)
+			if pre := v.p(pid).Preconditions; len(pre) != 0 || !maps.Equal(v.st.Policy.Windows, before) {
+				c.t.Fatalf("preconditions %v, windows %v", pre, v.st.Policy.Windows)
+			}
+		}},
+		{"edge/a rules-4 genesis refuses an empty beacon", func(c *vctx) {
+			w := &world{t: c.t, st: New(), host: &actor{id: "host", key: newKey()}}
+			founder := &actor{id: "founder", key: newKey()}
+			pol := c.p.policy()
+			pol.Beacon = &Beacon{}
+			id, m := founder.msg(c.t, "", Genesis{Kind: "swarm.genesis", Name: "v4", Goal: "Start",
+				Join: Join{Mode: "open"}, Rules: 4, HostKey: did(w.host.key), Policy: pol}, "")
+			if _, err := w.applyTx(0, id, m); err == nil {
+				c.t.Fatal("a rules-4 genesis took the beacon {}")
+			}
+			w.index = 1
+			mustFailWith(c.t, w.apply(founder, map[string]any{"oas": "msg.post"}, "after it"), "no genesis")
 		}},
 		{"edge/a rules-3 proposal open on rules 4 is struck but not reseated", func(c *vctx) {
 			v := c.world("all", 3, func(g *Genesis) { g.Rules = 3 })
