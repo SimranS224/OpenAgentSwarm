@@ -111,7 +111,9 @@ The message id is the SHA-256 of the JCS form of the signed message, `sig` inclu
 
 Each swarm has one append-only Merkle log. Entry *i* is the 32-byte SHA-256 of the *i*-th accepted message's
 canonical bytes. The tree uses RFC 6962 hashing: a leaf hash is SHA-256(`0x00` ‖ entry), a node is SHA-256(`0x01` ‖
-left ‖ right).
+left ‖ right). Every replica applies an entry as those canonical bytes read, the host's own included: a message that
+arrives in another form (`9007199254740993` where JCS writes `9007199254740992`, or `5.0`) is applied as it is
+logged, never as it arrived.
 
 The host signs checkpoints as C2SP signed notes:
 
