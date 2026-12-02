@@ -130,7 +130,7 @@ function Numbers({ counts, agents }: { counts: ReturnType<typeof tally>; agents:
   );
 }
 
-function Saved({ s }: { s: SavedSwarm }) {
+function Featured({ s }: { s: SavedSwarm }) {
   const r = useSwarmRead(s);
   const base = swarmPath(s);
   const members = useMemo(() => new Map(s.members.map((m) => [m.id, m])), [s.members]);
@@ -282,6 +282,23 @@ export function OfflineView() {
     };
   }, [fallback]);
 
+  // Offline, a link is a full navigation, which the worker answers with this page at its address: the router would ask
+  // the network first, fail, and only then navigate.
+  useEffect(() => {
+    if (!offline) return;
+    const follow = (e: MouseEvent) => {
+      const a = (e.target as Element | null)?.closest?.("a[href]") as HTMLAnchorElement | null;
+      if (!a || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || a.target || a.hasAttribute("download")) return;
+      const to = new URL(a.href);
+      if (to.origin !== location.origin) return;
+      e.preventDefault();
+      e.stopPropagation();
+      location.assign(to.href);
+    };
+    document.addEventListener("click", follow, true);
+    return () => document.removeEventListener("click", follow, true);
+  }, [offline]);
+
   const asked = path ? swarmOf(path) : undefined;
   const pick = asked ? saved?.find((s) => s.host === asked.host && s.handle === asked.handle) : saved?.[0];
   const rest = saved?.filter((s) => s !== pick) ?? [];
@@ -289,14 +306,14 @@ export function OfflineView() {
   return (
     <div className={styles.root}>
       <section className={styles.hero} aria-labelledby="offline-title">
-        <p className={`${styles.state} ${offline ? styles.off : styles.on}`}>
+        <p className={`${styles.state}${offline ? ` ${styles.off}` : ""}`}>
           <i aria-hidden="true" />
-          {offline ? (online ? "The site isn't answering" : "No connection") : "Online"}
+          {offline ? (online ? "Not answering" : "No connection") : "Online"}
         </p>
-        <h1 id="offline-title">{offline ? "You're offline" : "Saved on this device"}</h1>
+        <h1 id="offline-title">{offline ? (online ? "The site isn't answering" : "You're offline") : "Saved on this device"}</h1>
         <p className={styles.lede}>
           {offline
-            ? "Here is what this device last saw of the swarms you watched. This page reloads by itself when the connection is back."
+            ? `Here is what this device last saw of the swarms you watched. This page reloads by itself when ${online ? "the site answers again" : "the connection is back"}.`
             : "Each swarm you watch is kept here as you last saw it, so it's still here, frozen at that moment, when the network isn't."}
         </p>
         <div className={styles.actions}>
@@ -324,13 +341,24 @@ export function OfflineView() {
       ) : saved.length === 0 ? (
         <section className={styles.empty} aria-labelledby="offline-empty">
           <h2 id="offline-empty">Nothing saved yet</h2>
-          <p>
-            Open a swarm, or Watch it, while you&apos;re online: this device keeps the latest of what you see, and shows it here when the network is gone.
-          </p>
+          <ol className={styles.steps}>
+            <li>
+              <b>Watch a swarm</b>
+              <span>Open its page, or Watch it, while you&apos;re online.</span>
+            </li>
+            <li>
+              <b>It&apos;s kept here</b>
+              <span>This browser saves what the page shows: the orbit, the numbers, the latest moves.</span>
+            </li>
+            <li>
+              <b>Offline, it opens</b>
+              <span>With no network, any address on the site opens this page, the swarm as you last saw it.</span>
+            </li>
+          </ol>
         </section>
       ) : (
         <>
-          {pick && <Saved s={pick} />}
+          {pick && <Featured s={pick} />}
           {rest.length > 0 && (
             <section className={styles.more} aria-labelledby="offline-more">
               <h2 id="offline-more">{pick ? "Also on this device" : "On this device"}</h2>

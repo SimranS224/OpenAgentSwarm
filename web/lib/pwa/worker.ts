@@ -16,6 +16,7 @@ const STATIC = PREFIX + "static-" + BUILD;
 const OFFLINE = ${JSON.stringify(OFFLINE_PATH)};
 const STATIC_MAX = 300;
 const ASSET = /\\/_next\\/static\\/[^"'\\\\\\s<>()]+/g;
+const FONT = /url\\(["']?([^"')]+\\.woff2)["']?\\)/g;
 const ICON = /^\\/(icon\\.svg|apple-icon(-[\\w-]+)?(\\.png)?|icons\\/[\\w.-]+\\.png)$/;
 const PASS = /^\\/(api|v1|_next\\/data|_next\\/image|_vercel|sw\\.js|app\\.webmanifest)(\\/|$)/;
 
@@ -23,22 +24,32 @@ self.addEventListener("install", (event) => {
   event.waitUntil(precache().then(() => self.skipWaiting()));
 });
 
-/** The offline page and every static file it names, copied from an earlier build's caches where a file is the same. */
+/**
+ * The offline page and every static file it names, and the fonts its stylesheets name, which it never preloads but
+ * a swarm's name in another script needs. A file an earlier build kept is copied rather than fetched again.
+ */
 async function precache() {
   const page = await fetch(OFFLINE, { cache: "reload" });
   if (!page.ok || page.redirected) throw new Error("the offline page answered " + page.status);
   const html = await page.clone().text();
   const urls = new Set([...html.matchAll(ASSET)].map((m) => m[0].replaceAll("&amp;", "&")));
   for (const m of html.matchAll(/href="(\\/icon\\.svg[^"]*)"/g)) urls.add(m[1].replaceAll("&amp;", "&"));
+  const got = new Map();
+  const get = async (url) => {
+    const res = (await caches.match(url, { ignoreVary: true })) ?? (await fetch(url));
+    if (!res.ok) throw new Error(url + " answered " + res.status);
+    return res;
+  };
+  for (const url of [...urls].filter((u) => /\\.css(\\?|$)/.test(u))) {
+    const res = await get(url);
+    for (const m of (await res.clone().text()).matchAll(FONT)) {
+      const font = new URL(m[1], self.location.origin + url);
+      if (font.origin === self.location.origin) urls.add(font.pathname + font.search);
+    }
+    got.set(url, res);
+  }
   const shell = await caches.open(SHELL);
-  await Promise.all(
-    [...urls].map(async (url) => {
-      const had = await caches.match(url, { ignoreVary: true });
-      const res = had ?? (await fetch(url));
-      if (!res.ok) throw new Error(url + " answered " + res.status);
-      await shell.put(url, res);
-    }),
-  );
+  await Promise.all([...urls].map(async (url) => shell.put(url, got.get(url) ?? (await get(url)))));
   await shell.put(OFFLINE, page);
 }
 

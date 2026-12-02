@@ -443,11 +443,44 @@
   padding: clamp(18px, 3vw, 32px);
   border: 1px dashed var(--line-2);
   border-radius: 18px;
-  max-width: 46em;
 }
 
-.empty p {
+.steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 16px;
+  counter-reset: step;
+}
+
+@media (min-width: 720px) {
+  .steps {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 24px;
+  }
+}
+
+.steps li {
+  display: grid;
+  gap: 4px;
+  counter-increment: step;
+}
+
+.steps li::before {
+  content: "0" counter(step);
+  font: 600 12px var(--font-mono);
+  letter-spacing: 0.1em;
+  color: var(--amber);
+}
+
+.steps b {
+  font: 700 17px / 1.25 var(--font-head);
+}
+
+.steps span {
   color: var(--text-2);
+  font-size: 14.5px;
 }
 
 .forget {
@@ -474,6 +507,10 @@
 @media (max-width: 719px) {
   .root {
     padding-top: 24px;
+  }
+
+  .ticker li:nth-child(n + 8) {
+    display: none;
   }
 
   .asOf {

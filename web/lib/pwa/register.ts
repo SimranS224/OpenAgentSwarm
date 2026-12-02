@@ -21,7 +21,7 @@ export function start({ off, onStale }: { off: boolean; onStale: () => void }): 
   const sw = navigator.serviceWorker;
   if (off) {
     void sw.getRegistrations().then((rs) => Promise.all(rs.map((r) => r.unregister())));
-    void self.caches?.keys().then((names) => Promise.all(names.filter((n) => n.startsWith(CACHE_PREFIX)).map((n) => caches.delete(n))));
+    void caches.keys().then((names) => Promise.all(names.filter((n) => n.startsWith(CACHE_PREFIX)).map((n) => caches.delete(n))));
     return () => {};
   }
 

@@ -5,7 +5,14 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import s from "./Search.module.css";
 
-const load = () => import("./CommandPalette");
+/** Offline, where the service worker's page has no copy of the palette, it can't load: the button then closes again
+ * rather than take the page down with it. */
+function Unloaded({ onClose }: { onClose: () => void }) {
+  useEffect(() => onClose(), [onClose]);
+  return null;
+}
+
+const load = () => import("./CommandPalette").catch(() => ({ default: Unloaded }));
 const CommandPalette = dynamic(load, { ssr: false });
 
 /**
