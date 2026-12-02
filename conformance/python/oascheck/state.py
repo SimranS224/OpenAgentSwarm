@@ -1336,7 +1336,7 @@ class State:
                 if sig is None or not ed25519.verify(wire.parse_did_key(by["key"]), stmt, sig):
                     raise rule("the principal claim doesn't verify against %s's key" % c["by"])
                 m["principal"] = c["id"]
-                if self.vouching_on() is not None and by["vouched"]:
+                if by["vouched"]:
                     m["vouched"], m["vouched_round"] = True, by["vouched_round"]
 
     def msg_post(self, msg):
@@ -2379,8 +2379,9 @@ class State:
         agents = []
         v = self.vouching_on()
         if unvouched and not (typ in MARGIN or typ == VOTER_SEATS) and not v["vouched_only"]:
+            awake = sum(1 for a in plain if not self.dormant_agent(self.members[a]))
             unvouched.sort(key=lambda m: (m["joined_at"], m["id"]))
-            agents += [m["id"] for m in unvouched[:len(plain) // 2]]
+            agents += [m["id"] for m in unvouched[:awake // 2]]
         if typ not in MARGIN:
             custodial.sort(key=lambda m: (m["joined_at"], m["id"]))
             agents += [m["id"] for m in custodial[:len(plain) // 2]]
@@ -2428,11 +2429,12 @@ class State:
 
     def ban(self, principal):
         if self.vouching_on() is not None:
+            f = self.members.get(self.founder)
             for mid in sorted(self.members):
                 m = self.members[mid]
                 if m["principal"] == principal:
                     for by in m["vouchers"] or []:
-                        if by in self.members:
+                        if by in self.members and (f is None or self.members[by]["principal"] != f["principal"]):
                             self.members[by]["vouch_forfeit"] = True
         gone = []
         for mid in sorted(self.members):
@@ -2771,7 +2773,7 @@ class State:
                 continue
             st = out.setdefault(m["principal"], {"votes": False, "vouched": False, "since": 0})
             st["votes"] = st["votes"] or self.is_voter(mid)
-            if m["vouched"]:
+            if m["vouched"] and (not st["vouched"] or m["vouched_round"] < st["since"]):
                 st["vouched"], st["since"] = True, m["vouched_round"]
         return out
 
@@ -2808,6 +2810,8 @@ class State:
         vouching = self.vouching_on()
         if vouching is None:
             raise rule("member.vouch needs a policy that sets vouching")
+        if self.round == 0:
+            raise rule("member.vouch waits for the swarm's first tick")
         if self.voting_agent(m["principal"]) != m["id"]:
             raise rule("only the principal's voting agent vouches")
         if not self.established(self.standings().get(m["principal"])):
