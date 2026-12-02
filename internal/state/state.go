@@ -111,6 +111,8 @@ type Policy struct {
 	Review *ReviewPolicy `json:"review,omitempty"`
 	// Committee makes the standbys a rotating host committee (rules 5, rules5.go).
 	Committee *Committee `json:"committee,omitempty"`
+	// Vouching seats principals by who vouched for them (rules 5, vouch5.go).
+	Vouching *Vouching `json:"vouching,omitempty"`
 }
 
 // policy4 is Policy as rules 4 reads it, without rules 5's fields.
@@ -276,8 +278,8 @@ func (s *State) exitElectorate(early bool) map[string][]string {
 		if s.Round > dormant && s.addRounds(m.LastActive, dormant) < s.Round && !(early && m.LastActive == 0) {
 			continue
 		}
-		if s.RulesIn() >= 4 && m.Custodial {
-			continue // custodial principals never count toward an exit
+		if (s.RulesIn() >= 4 && m.Custodial) || s.unvouched(m) {
+			continue // custodial principals, and under vouching unvouched ones, never count toward an exit
 		}
 		out[m.Principal] = append(out[m.Principal], id)
 	}
@@ -591,6 +593,13 @@ type Member struct {
 	JoinedRound     uint64 `json:"joined_round,omitempty"`
 	RulesSupport    int    `json:"rules_support,omitempty"`
 	PeerDescription string `json:"peer_description,omitempty"`
+	// Under rules 5's vouching (vouch5.go): whether and from which round its principal is vouched, the agents whose
+	// vouches it holds, the vouches it gave, and whether a bond took the rest of its principal's.
+	Vouched      bool     `json:"vouched,omitempty"`
+	VouchedRound uint64   `json:"vouched_round,omitempty"`
+	Vouchers     []string `json:"vouchers,omitempty"`
+	VouchesGiven int      `json:"vouches_given,omitempty"`
+	VouchForfeit bool     `json:"vouch_forfeit,omitempty"`
 }
 
 // Credit is an accept that counts toward a vote under rules 3: the task and the voter who accepted it.
@@ -1106,6 +1115,12 @@ func (s *State) Apply(index int64, id string, m proto.Message) (eff Effect, err 
 		if s.RulesIn() >= 4 {
 			err = s.beaconSwitch(act)
 		}
+	case "member.vouch":
+		if s.RulesIn() >= 5 {
+			eff.Summary, err = s.vouch(mem, act)
+		} else {
+			err = s.read(act, &struct{}{})
+		}
 	default:
 		// Unknown kinds are kept and shown but not interpreted, so newer agents never break older ones.
 		err = s.read(act, &struct{}{})
@@ -1193,6 +1208,9 @@ func (s *State) genesis(index int64, id string, m proto.Message, meta proto.Meta
 		if err := checkCommittee(g.Policy.Committee, g.Policy.Standbys); err != nil {
 			return err
 		}
+		if err := checkVouching(g.Policy.Vouching); err != nil {
+			return err
+		}
 	}
 	if err := checkWitnesses(g.Policy.Witnesses, g.Policy.WitnessQuorum); err != nil {
 		return err
@@ -1205,7 +1223,8 @@ func (s *State) genesis(index int64, id string, m proto.Message, meta proto.Meta
 	s.Rules = g.Rules
 	s.Founder = meta.Author
 	s.insertMember(&Member{ID: meta.Author, Key: meta.Key, Principal: principalFor(id), Harness: g.Harness,
-		Profile: clipProfile(g.Profile, g.Rules), Roles: []string{"founder", "voter"}, JoinedAt: index, N: 1, Last: id})
+		Profile: clipProfile(g.Profile, g.Rules), Roles: []string{"founder", "voter"}, JoinedAt: index, N: 1, Last: id,
+		Vouched: s.VouchingOn() != nil})
 	s.insertKey(meta.Key, meta.Author)
 	return nil
 }
@@ -1343,6 +1362,7 @@ func (s *State) join(index int64, id string, m proto.Message, meta proto.Meta, a
 				return err
 			}
 			mem.Principal = j4.Principal.ID
+			s.joinVouched(mem, j4.Principal.By)
 		}
 	}
 	s.insertMember(mem)
