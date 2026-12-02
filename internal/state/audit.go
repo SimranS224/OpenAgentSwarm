@@ -260,7 +260,9 @@ func (s *State) lapseStages() {
 
 // settle applies the outcome of t's rules-5 submission: the decision as rules 1 to 4 apply a review, by the
 // earliest member whose verdict it is; the worker's record; and, when an audit verdict was given and a verdict
-// decided, the first two verdicts' scores against the outcome.
+// decided, the first two verdicts' scores against the outcome. An accept of a code change whose repository's head
+// moved while its verdicts waited goes back to its worker to rebase instead, and moves the scores but not the
+// worker's record, since nothing landed.
 func (s *State) settle(t *Task, decision string, scored bool) {
 	s.touchTask(t)
 	d := t.Draw
@@ -272,8 +274,9 @@ func (s *State) settle(t *Task, decision string, scored bool) {
 			break
 		}
 	}
+	rebase := decision == "accept" && t.Repo != "" && s.staleBase(t)
 	worker := s.Members[t.Submission.By]
-	if worker != nil {
+	if worker != nil && !rebase {
 		s.touchMember(worker)
 		s.setRecord(worker.Principal, p.Worked(s.Record(worker.Principal), decision == "accept"))
 	}
@@ -284,8 +287,12 @@ func (s *State) settle(t *Task, decision string, scored bool) {
 			}
 		}
 	}
-	s.endDraw(t)
-	s.decide(t, rev, decision)
+	if rebase {
+		s.toRebase(t)
+	} else {
+		s.endDraw(t)
+		s.decide(t, rev, decision)
+	}
 	s.settled = append(s.settled, t.ID)
 }
 
