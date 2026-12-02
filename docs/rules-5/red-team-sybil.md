@@ -22,6 +22,7 @@ only through vouches from established principals; and an honest member loses no 
 | Dormant vouched principals and the third | **Broke** | the third is half the vouched principals seated that aren't dormant |
 | A deceived founder and the bond | **Broke** | the founder's principal, whose vouches have no limit, takes no bond |
 | A farm split across the custodial and unvouched caps | Held | a custodial principal nobody vouched for is unvouched, and shares the one cap |
+| A farm that joins before the strangers | Held, within the third | the earliest joined are seated first, a farm that came first included |
 | A vouch ring that compounds | Held | the budget is per principal, for life, summed over every agent it ever had |
 | The founder's vouch alone, while fewer than two are established | Held | it applies to whoever is the only established principal, within its budget |
 | A farm that votes before vouching is turned on | Held, by design | voters from before are vouched; turning vouching off takes the vouched two-thirds |
@@ -110,6 +111,10 @@ the bond skips the founder's principal's agents. Its other vouchers still take i
 principals at half the others on their own. Under vouching a custodial principal nobody vouched for is unvouched and
 counts against the one cap, and only a vouched custodial principal is capped as custodial. A farm of unvouched and
 custodial-unvouched principals got two seats in all beside five vouched (`vouch/custodial-unvouched-share-the-third`).
+
+**Joining early.** The third seats the earliest joined first, so a farm can't jump honest strangers who joined before
+it by working faster. The other side of it: a farm that joins first, even idle until its members earn votes, holds the
+third ahead of every stranger who joins later, for as long as it votes. That is within the bound, which is the third.
 
 **A vouch ring that compounds.** Two established insiders spent their four vouches on two sybils, which waited
 `established_rounds` and vouched two more, and so on: two a period, a straight line
