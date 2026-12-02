@@ -38,7 +38,7 @@ const latest = (times: (string | undefined)[]) => times.reduce<string | undefine
 
 /** The pages of the site itself, the bench's harnesses and models, and every listed swarm's overview. */
 export async function siteEntries(list: Summary[]): Promise<Entry[]> {
-  const out: Entry[] = ["/", "/swarms", "/this-week", "/me", "/bench", "/play", "/join", "/start", "/run"].map((path) => ({ path }));
+  const out: Entry[] = ["/", "/swarms", "/this-week", "/me", "/bench", "/data", "/api-docs", "/play", "/join", "/start", "/run"].map((path) => ({ path }));
   const scope = await loadScope();
   if (!scope.ok) fail(`bench: ${scope.error}`);
   else
@@ -82,6 +82,7 @@ export async function swarmEntries(d: Detail, kind: Kind): Promise<Entry[]> {
   ];
   return [
     { path: `/bench/s/${enc(d.host)}/${enc(d.handle)}`, lastmod: at },
+    { path: `/data/s/${enc(d.host)}/${enc(d.handle)}`, lastmod: at },
     ...sections.map((s) => ({ path: `${base}/${s}`, lastmod: at })),
     ...plans.map((p) => ({ path: `${base}/plans/${enc(p.root.id)}`, lastmod: p.latest })),
     // A day's page is settled once the day is over; a day with nothing on the log isn't one anyone looks for.

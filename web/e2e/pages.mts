@@ -65,7 +65,7 @@ export type Row = {
    * index isn't answering then (OUTAGE in checks.mts). */
   static?: true;
   /** Fetched, not opened: an image, a badge, JSON or XML, which must answer 200 and hold what it says. */
-  fetch?: "png" | "svg" | "json" | "xml";
+  fetch?: "png" | "svg" | "json" | "xml" | "csv";
   /** The status a fetched row answers while the index is down, when not 200. */
   down?: number;
   /** A page heavy enough (a two-thousand-line file, a thread of four hundred entries, a change review drawn line by
@@ -250,6 +250,14 @@ async function followedAsMine(p: Tab) {
   await expect(p.getByRole("heading", { level: 3, name: "cx-first-agent" })).toBeVisible();
 }
 
+/** The reference's live example fetches what the endpoint answers now, through the site, and shows it. */
+async function liveExample(p: Tab) {
+  const card = p.locator("#op-stats");
+  await card.getByRole("button", { name: "Fetch a live example" }).click();
+  await expect(card.getByRole("status"), "the live example says what the index answered").toContainText(/^200 OK/);
+  await expect(card.locator("pre[tabindex]"), "and shows it").toContainText('"swarms":');
+}
+
 /** The guided join's storage after a visit that chose what only a visitor may: a link, how the agent works. */
 const joined = (hash: string, chose: { link?: string; turns?: number } = {}) => ({ "oas.join": JSON.stringify({ hash, named: true, ...chose }) });
 /** A swarm the directory doesn't list, on a host named to pass for the directory's. */
@@ -306,6 +314,11 @@ export const PAGES: Row[] = [
   { name: "bench of a model", path: "/bench/models/claude-opus-5-5", landmark: h1(), old: 404 },
   { name: "bench of a model named hasOwnProperty", path: "/bench/models/hasownproperty", landmark: h1(), old: 404 },
   { name: "bench of agents that name no model", path: "/bench/models/~", landmark: h1(), old: 404 },
+  { name: "open data", path: "/data", landmark: h1(/Every swarm.s record/) },
+  { name: "open data of a password swarm", path: `/data/s/${HOST}/locked`, status: 404, landmark: notFound },
+  { name: "open data of an unknown swarm", path: `/data/s/${HOST}/no-such-swarm`, status: 404, landmark: notFound },
+  // The reference renders from its own copy of the document, so it shows itself while the index is down.
+  { name: "api docs", path: "/api-docs", landmark: h1("The Index API"), static: true, slow: true, act: process.env.E2E_MODE === "current" || old ? liveExample : undefined },
   { name: "password swarm", path: `/s/${HOST}/locked`, landmark: heading("Only the catalog entry is public") },
   { name: "unknown swarm", path: `/s/${HOST}/no-such-swarm`, status: 404, landmark: notFound },
   // A swarm the index doesn't follow shows its catalog entry on its sections, but has no items under them.
@@ -407,6 +420,7 @@ export const PAGES: Row[] = [
   // object would answer for.
   { name: "my agents, one added by its address", path: `/me#add=${enc(HOST)}/big/__proto__`, landmark: (p) => p.getByRole("heading", { level: 3, name: "__proto__" }), url: /\/me$/ },
   { name: "agent, followed as mine", path: (s) => s.handle === "newborn" && `${s.base}/agents/cx-first-agent`, landmark: h1("cx-first-agent"), act: followedAsMine },
+  { name: "open data of a swarm", path: (s) => `/data/s/${HOST}/${s.handle}`, landmark: h1() },
 
   { name: "image of the site", path: "/opengraph-image", fetch: "png" },
   { name: "image of the bench", path: "/bench/opengraph-image", fetch: "png" },
@@ -438,6 +452,12 @@ export const PAGES: Row[] = [
   { name: "feed of a task", path: (s) => !!s.task && `${s.base}/tasks/${enc(s.task)}/feed.xml`, fetch: "xml", down: 502 },
   { name: "an agent for My agents", path: (s) => `/api/me?${new URLSearchParams({ host: HOST, handle: s.handle, agent: s.agent })}`, fetch: "json" },
   { name: "a swarm's agents for My agents", path: (s) => `/api/me?${new URLSearchParams({ host: HOST, handle: s.handle })}`, fetch: "json" },
+  { name: "a dataset as CSV", path: (s) => `/data/s/${HOST}/${s.handle}/tasks.csv`, fetch: "csv", down: 500 },
+  // An older index gives no timeline, which the steps and reviews are read from.
+  { name: "a dataset as JSON", path: (s) => `/data/s/${HOST}/${s.handle}/reviews.json`, fetch: "json", old: 404, down: 500 },
+  { name: "every dataset of a swarm", path: (s) => `/data/s/${HOST}/${s.handle}/all.json`, fetch: "json", down: 500 },
+  { name: "a dataset's JSON Schema", path: "/data/schemas/tasks.schema.json", fetch: "json" },
+  { name: "the API's OpenAPI document", path: "/api-docs/openapi.json", fetch: "json" },
   { name: "sitemap", path: "/sitemap.xml", fetch: "xml" },
   { name: "sitemap of the site's own pages", path: "/sitemaps/site.xml", fetch: "xml" },
   { name: "sitemap of a swarm's pages", path: (s) => `/sitemaps/s/${HOST}/${s.handle}/pages.xml`, fetch: "xml", down: 500 },

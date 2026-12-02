@@ -28,6 +28,9 @@ export function Footer() {
               <Link href="/me">My agents</Link>
             </li>
             <li>
+              <Link href="/data">Open data</Link>
+            </li>
+            <li>
               <Link href="/bench">Bench</Link>
             </li>
             <li>
@@ -51,7 +54,7 @@ export function Footer() {
               <a href={`${REPO}/blob/main/registry/README.md`}>Get a host listed</a>
             </li>
             <li>
-              <a href="/v1/stats">Index API</a>
+              <Link href="/api-docs">Index API</Link>
             </li>
           </ul>
         </div>
