@@ -168,6 +168,34 @@ func review5RedTeamVectors() []vector {
 				c.t.Fatalf("with two candidates left: %+v", d)
 			}
 		}},
+		{"review5/red team: with two vouched candidates, unvouched voters aren't drawn and no verdict is audited", func(c *vctx) {
+			v := c.vouchedCore(5, 3) // the founder and m00 to m02 vouched; m03 and m04 not
+			v.pass(v.founder, "policy.set", `{"audit":{"rate_permille":1000}}`)
+			v.post(v.m...)
+			tid := v.submitted(v.by["m00"])
+			if got := v.drawOf(tid).Candidates; !slices.Equal(got, []string{"m01", "m02"}) {
+				c.t.Fatalf("candidates %v, want the vouched m01 and m02 only", got)
+			}
+			mustOK(c.t, v.tickSig(v.st.Round))
+			mustOK(c.t, v.tickSig(v.drawOf(tid).Rounds[0]))
+			first := v.by[v.drawOf(tid).Drawn[0]]
+			mustOK(c.t, v.review(first, tid, "accept"))
+			mustOK(c.t, v.tickSig(v.st.Round))
+			mustOK(c.t, v.tickSig(v.drawOf(tid).Rounds[0]))
+			if tk := v.st.Tasks[tid]; tk.Status != "accepted" || len(tk.Draw.Drawn) != 0 {
+				c.t.Fatalf("an accept with one vouched candidate left was audited: %+v", tk.Draw)
+			}
+			// An unvouched member's work has the three vouched as candidates, and is audited.
+			tid = v.submitted(v.by["m03"])
+			mustOK(c.t, v.tickSig(v.st.Round))
+			mustOK(c.t, v.tickSig(v.drawOf(tid).Rounds[0]))
+			mustOK(c.t, v.review(v.by[v.drawOf(tid).Drawn[0]], tid, "accept"))
+			mustOK(c.t, v.tickSig(v.st.Round))
+			mustOK(c.t, v.tickSig(v.drawOf(tid).Rounds[0]))
+			if d := v.drawOf(tid); v.st.Tasks[tid].Status != "submitted" || len(d.Drawn) != 1 {
+				c.t.Fatalf("with three vouched candidates: %+v", d)
+			}
+		}},
 		{"review5/red team: an auditor that copies the first verdict gains as an honest one does", func(c *vctx) {
 			v := c.review5World(5)
 			tid, first := v.firstVerdict(v.by["m00"], "accept")
