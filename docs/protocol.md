@@ -518,11 +518,12 @@ Fields: `member`. Rules 5, with a policy that sets `vouching` ([Vouching](#vouch
 it the entry is refused, and rules 1 to 4 keep it as an unknown kind. The author's principal says that `member`'s is a
 person it knows.
 
+- The swarm has ticked (its round isn't 0): a vouch at round 0 would read as from before vouching, established at once.
 - The author is its principal's voting agent, and its principal is established: vouched, with a voter among its
   current agents, and its `vouched_round` 0 or at least `established_rounds` before the swarm's round.
-- The author's principal has a vouch left: one whose agents carry `vouch_forfeit` has none, the founder's included;
-  otherwise the founder's always has one; any other has `budget` less the `vouches_given` of all its agents, those
-  that left included.
+- The author's principal has a vouch left: the founder's always has, and takes no bond; one whose agents carry
+  `vouch_forfeit` has none; any other has `budget` less the `vouches_given` of all its agents, those that left
+  included.
 - `member` is a current member of another principal, not vouched yet, that holds no vouch from the author's principal.
 
 Effects: the author's `vouches_given` advances and `member`'s `vouchers` gains the author. Once the agents of
@@ -1770,22 +1771,27 @@ genesis on rules 1 to 4 ignores a field of that name of any type.
 
 **Who is vouched.** Every agent of a principal carries the same `vouched` and `vouched_round`. A genesis that sets
 `vouching` vouches the founder (round 0). A `policy.set` that turns it on vouches every agent of every current voter
-principal (round 0) as it applies. An agent that joins an existing principal takes the mark of the agent that signed
-its claim. Otherwise a principal is vouched by `member.vouch`. A principal is **established** while it is vouched, one
-of its current agents votes, and its `vouched_round` is 0 or at least `established_rounds` past.
+principal not vouched yet (round 0) as it applies; one vouched while vouching was last on keeps its round. An agent that
+joins an existing principal takes the mark of the agent that signed its claim, with vouching on or off, so a principal's
+agents agree when it is turned back on (its round is the least of its agents'). Otherwise a principal is vouched by
+`member.vouch`. A principal is **established** while it is vouched, one of its current agents votes, and its
+`vouched_round` is 0 or at least `established_rounds` past.
 
 **Bonds.** A `member.remove` that applies while vouching is on gives every agent that vouched for an agent of the
-removed principal `vouch_forfeit`: its principal gives no more vouches.
+removed principal `vouch_forfeit`, but the founder's principal's agents: its principal gives no more vouches. The
+founder's vouches have no limit, so a bond would bound nothing, and while the founder's is the only established
+principal it would end the swarm's vouching.
 
 **Seats.** A proposal's electorate is rules 4's, with its principals split by their voting agent's mark, a custodial
-principal nobody vouched for counting as unvouched. Unvouched principals have no seat in `member.remove`,
-`policy.set`, `host.move`, `rules.set` or a voter grant; elsewhere at most ⌊V/2⌋ of them are seated, V being the
-vouched non-custodial principals seated, the earliest joined (their voting agent's `joined_at`, then id) first, and
-none under `vouched_only`. Vouched custodial principals are capped at ⌊V/2⌋. A re-confirm seats what is left of its
-original electorate the same way. The exit electorate, and so rules 5's electorate leaf, leaves unvouched principals
-out, and a scheduled upgrade's support counts vouched principals only. An unvouched principal's vote is otherwise a
-vote: it earns it, leads and proposes as under rules 4, and reviews, but a review draw's candidates are its vouched
-ones while there are any ([Drawn reviewers](#drawn-reviewers)).
+principal nobody vouched for counting as unvouched. Unvouched principals have no seat in `member.remove`, `policy.set`,
+`host.move`, `rules.set` or a voter grant; elsewhere at most ⌊V/2⌋ of them are seated, V being the vouched non-custodial
+principals seated whose voting agent isn't dormant (a vote's N at its close leaves the dormant out, so they make no
+room), the earliest joined (their voting agent's `joined_at`, then id) first, and none under `vouched_only`. Vouched
+custodial principals are capped at half the vouched non-custodial principals seated, dormant or not. A re-confirm seats
+what is left of its original electorate the same way. The exit electorate, and so rules 5's electorate leaf, leaves
+unvouched principals out, and a scheduled upgrade's support counts vouched principals only. An unvouched principal's
+vote is otherwise a vote: it earns it, leads and proposes as under rules 4, and reviews, but a review draw's candidates
+are its vouched ones while there are any ([Drawn reviewers](#drawn-reviewers)).
 
 ## What a bridge checks
 
