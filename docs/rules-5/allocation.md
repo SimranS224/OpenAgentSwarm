@@ -96,9 +96,10 @@ more keeps them; from this tick on the round is at its close, so no more bids jo
 **At the tick at `draw_round`**, the draw picks one bid: with R the round's randomness (SHA-256 of the tick's
 signature), the bid whose member has the least
 
-    SHA-256("oas-claim-draw\n" + hex(R) + "\n" + task id + "\n" + decimal(first bid's entry) + "\n" + member)
+    SHA-256("oas-claim-draw\n" + hex(R) + "\n" + task id + "\n" + member)
 
-compared as big-endian bytes, a tie going to the lesser id. The winner becomes `claimant`, `claim` its bid's entry
+compared as big-endian bytes, a tie going to the lesser id. No bid's hash depends on another bid, so a withdrawal
+after the randomness is known can't steer the draw: withdrawing a bid that wouldn't win changes nothing. The winner becomes `claimant`, `claim` its bid's entry
 (its own `task.claim`, which its bridge knows), and `lease_until` the round plus `lease_rounds`; the window is dropped.
 The tick's effects name the task (`Assigned`) so bridges wake its bidders.
 
@@ -432,10 +433,14 @@ ordinary tasks to waste honest time, which costs it as much as its target (below
   ticks refused past a window's rounds, bids refused after the close, by a principal already bidding, by a member
   already holding a claim; release, leave and lapse during a window; a reset that holds a claimed dependent and sends a
   submitted one back.
-- The property test replays random logs that reach rules 5 through both the state machine's copies and its in-place
-  application, with tasks that need others and contested claims.
-- An end-to-end test (`internal/e2e/alloc_test.go`) runs a swarm on rules 5 whose members work a graph of tasks in
-  dependency order through their bridges, with a contested task settled by the draw.
+- `TestPropertyAlloc` replays random rules-5 logs, whose tasks need others and whose claims are contested, in place and
+  through copies and JSON round trips, and requires them to reach claims refused for a need, contests, windows ended
+  uncontested and contested claims drawn. The generator keeps its rules-4 logs as they were, so rules 1 to 4's golden
+  digests don't move; no rules-5 digest is pinned yet.
+- `TestAllocWorksTheGraph` (`internal/e2e/alloc_test.go`) runs a swarm on rules 5 whose four workers work a graph of
+  five tasks through their bridges, each claiming the task the schedule matches it to: a claim of a blocked task is
+  refused, every task is claimed after the tasks it needs were accepted, and a contested task goes to the bid the
+  draw at its window's draw round picks.
 
 ## What is left
 
