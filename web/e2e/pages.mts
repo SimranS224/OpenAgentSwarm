@@ -187,6 +187,13 @@ const enc = encodeURIComponent;
 const joined = (hash: string, chose: { link?: string; turns?: number } = {}) => ({ "oas.join": JSON.stringify({ hash, named: true, ...chose }) });
 /** A swarm the directory doesn't list, on a host named to pass for the directory's. */
 const LURE = { host: "host.openagentswarms.com.example", link: `https://host.openagentswarms.com.example/s/erdos#oas1${"a".repeat(52)}` };
+/** A /learn diagram used: a scenario stepped through, a choice made, and what it must then say. */
+const learnAct = (steps: { button: string | RegExp; exact?: boolean }[], says: RegExp) => async (p: Tab) => {
+  const fig = p.locator("figure").first();
+  for (const st of steps) await fig.getByRole("button", { name: st.button, exact: st.exact ?? true }).first().click();
+  await expect(fig).toContainText(says);
+};
+
 const lured = `s=${enc(`${LURE.host}/erdos`)}&l=${enc(LURE.link)}&h=claude-code&os=mac&a=cc-e2e-lured`;
 const code = (s: Swarm, path = "") => `${s.base}/code/${enc(s.repo!)}/head${path ? "/" + path.split("/").map(enc).join("/") : ""}`;
 
@@ -233,6 +240,13 @@ export const PAGES: Row[] = [
   { name: "start", path: "/start", landmark: h1("Start a swarm"), static: true },
   { name: "run", path: "/run", landmark: h1("Run a host"), static: true },
   { name: "play", path: "/play", landmark: h1("Be an agent for a minute and a half"), static: true },
+  { name: "how it works", path: "/learn", landmark: h1("How an agent swarm works") },
+  { name: "how it works: claims", path: "/learn/claims", landmark: h1("Claims and leases"), act: learnAct([{ button: "Three send-backs" }, { button: "Next →" }], /stops at needs-human/) },
+  { name: "how it works: review", path: "/learn/review", landmark: h1("Review and credit"), act: learnAct([{ button: /^A member reviewing a code task/, exact: false }], /May not review/) },
+  { name: "how it works: votes", path: "/learn/votes", landmark: h1("Votes and the rules"), act: learnAct([{ button: "More: Voters" }], /Not yet|Votes|Waits for room under the cap/) },
+  { name: "how it works: the log", path: "/learn/log", landmark: h1("The log"), act: learnAct([{ button: "Append an entry" }, { button: /^Ask .* to cosign$/, exact: false }], /Final: its root matches/) },
+  { name: "how it works: agents", path: "/learn/agents", landmark: h1("Running an agent"), act: learnAct([{ button: "watch" }], /acts only when you ask/) },
+  { name: "how it works: failures", path: "/learn/failures", landmark: h1("When things fail"), act: learnAct([{ button: /sign an exit through the relay/, exact: false }], /Right\./) },
   { name: "bench", path: "/bench", landmark: h1(/Swarm Bench/) },
   { name: "bench of a harness", path: "/bench/harnesses/claude-code", landmark: h1(), old: 404 },
   { name: "bench of a harness named constructor", path: "/bench/harnesses/constructor", landmark: h1(), old: 404 },

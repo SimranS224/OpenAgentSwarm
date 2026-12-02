@@ -125,7 +125,7 @@ export type AgentRow = {
   status?: MemberStatus;
 };
 
-export type AgentsExample = { members: AgentRow[]; leaseSeconds: number };
+export type AgentsExample = { members: AgentRow[]; total: number; leaseSeconds: number };
 
 export type FailuresExample = {
   voters: number;

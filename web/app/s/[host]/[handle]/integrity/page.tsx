@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Cmd } from "@/components/Cmd";
 import { IntegrityDiagram } from "@/components/IntegrityDiagram";
+import { IntentLink } from "@/components/IntentLink";
 import { ago, checked, clip, joinLink, plural, shellLink, standbyProblem } from "@/lib/format";
 import { JsonLd, sectionCrumbs } from "@/lib/jsonld";
 import { sectionMeta, swarmName } from "@/lib/seo";
@@ -105,6 +106,10 @@ export default async function IntegrityPage({ params }: Props) {
           <dt>Alarms</dt>
           <dd>Anything a bridge found wrong: a bad signature, a history that forked, a repository step that doesn&apos;t rebuild.</dd>
         </dl>
+        <p className="more" style={{ marginTop: 12 }}>
+          <IntentLink href="/learn/log">How the log, its witnesses, standbys and relay work</IntentLink> ·{" "}
+          <IntentLink href="/learn/failures">what happens when a host fails</IntentLink>
+        </p>
       </div>
     </section>
   );

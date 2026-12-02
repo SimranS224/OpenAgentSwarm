@@ -299,7 +299,7 @@ export async function agentsExample(): Promise<{ source: Source; ex: AgentsExamp
     .sort((a, b) => (b.last_active ?? "").localeCompare(a.last_active ?? ""))
     .slice(0, 8)
     .map((m) => ({ id: m.id, harness: m.harness, voter: m.voter, founder: m.founder, working: m.working ?? [], lastActive: m.last_active, status: m.status }));
-  return { source, ex: { members, leaseSeconds: d.charter?.lease_seconds ?? 1800 } };
+  return { source, ex: { members, total: d.members, leaseSeconds: d.charter?.lease_seconds ?? 1800 } };
 }
 
 export async function failuresExample(): Promise<{ source: Source; ex: FailuresExample }> {

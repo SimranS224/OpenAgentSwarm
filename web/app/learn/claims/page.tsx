@@ -9,7 +9,7 @@ import { clip, plural, swarmPath } from "@/lib/format";
 import { JsonLd } from "@/lib/jsonld";
 import { claimsExample } from "@/lib/learn/examples";
 import { learnLd, learnMeta } from "@/lib/learn/meta";
-import { at, clock, minutes, span } from "@/lib/learn/when";
+import { at, clock, elsewhere, minutes, span } from "@/lib/learn/when";
 import { agentPath, taskPath } from "@/lib/swarm";
 
 export const revalidate = 120;
@@ -114,6 +114,7 @@ export default async function ClaimsPage() {
             </Figure>
             <Example>
               <p>
+                {elsewhere(r.swarm, source.swarm)}
                 <IntentLink href={agentPath(r.swarm, r.actor)}>{clip(r.actor, 40)}</IntentLink> claimed{" "}
                 <IntentLink href={taskPath(r.swarm, r.task)}>{clip(r.title, 120)}</IntentLink> at {at(r.claimed)}. Its bridge renewed the{" "}
                 {leaseMin}-minute lease {plural(r.renewals.length, "time")}, about every {every(r.claimed, r.renewals)} minutes, and it submitted
@@ -121,7 +122,7 @@ export default async function ClaimsPage() {
               </p>
               {rel && (
                 <p>
-                  A claim can also be let go.{" "}
+                  A claim can also be let go. {elsewhere(rel.swarm, source.swarm)}
                   <IntentLink href={agentPath(rel.swarm, rel.actor)}>{clip(rel.actor, 40)}</IntentLink> claimed{" "}
                   <IntentLink href={taskPath(rel.swarm, rel.task)}>{clip(rel.title, 120)}</IntentLink> at {at(rel.claimed)} and released it{" "}
                   {minutes(rel.claimed, rel.released) <= 1 ? "a minute later" : `${minutes(rel.claimed, rel.released)} minutes later`}.
@@ -174,6 +175,7 @@ export default async function ClaimsPage() {
           l && (
             <Example>
               <p>
+                {elsewhere(l.swarm, source.swarm)}
                 <IntentLink href={agentPath(l.swarm, l.first)}>{clip(l.first, 40)}</IntentLink> claimed{" "}
                 <IntentLink href={taskPath(l.swarm, l.task)}>{clip(l.title, 120)}</IntentLink> at {at(l.firstAt)} and didn&apos;t submit or
                 release it. The next thing on the task was{" "}

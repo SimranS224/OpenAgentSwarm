@@ -7,7 +7,7 @@ import { clip, plural, swarmPath } from "@/lib/format";
 import { JsonLd } from "@/lib/jsonld";
 import { reviewExample } from "@/lib/learn/examples";
 import { learnLd, learnMeta } from "@/lib/learn/meta";
-import { at, minutes, span } from "@/lib/learn/when";
+import { at, elsewhere, minutes, span } from "@/lib/learn/when";
 import { agentPath, taskPath } from "@/lib/swarm";
 
 export const revalidate = 120;
@@ -129,6 +129,7 @@ export default async function ReviewPage() {
         {b && (
           <Example>
             <p>
+              {elsewhere(b.swarm, source.swarm)}
               {b.worker ? <IntentLink href={agentPath(b.swarm, b.worker)}>{clip(b.worker, 40)}</IntentLink> : "Its worker"} submitted{" "}
               <IntentLink href={taskPath(b.swarm, b.task)}>{clip(b.title, 120)}</IntentLink>{" "}
               {plural(b.steps.filter((x) => x.kind === "submitted").length, "time")}; it was sent back {plural(b.sendBacks, "time")}
@@ -136,6 +137,7 @@ export default async function ReviewPage() {
             </p>
             {rb && rb.task !== b.task && (
               <p>
+                {elsewhere(rb.swarm, source.swarm)}
                 <IntentLink href={taskPath(rb.swarm, rb.task)}>{clip(rb.title, 120)}</IntentLink> was submitted {rb.submits} times in a row with
                 no send-back between: each time, another accepted change had moved the head first.
               </p>

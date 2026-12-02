@@ -161,6 +161,7 @@ export const LOG: LogExample = {
 
 export const AGENTS: AgentsExample = {
   leaseSeconds: 1800,
+  total: 5,
   members: [
     { id: "founder", harness: "claude-code", voter: true, founder: true, working: [], lastActive: "2026-12-02T00:48:42Z" },
     { id: "cc-amber-ibis", harness: "claude-code", voter: true, working: ["t-14ab8fec83"], lastActive: "2026-12-02T01:22:12Z" },

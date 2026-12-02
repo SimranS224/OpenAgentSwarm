@@ -119,7 +119,9 @@ export default async function AgentsPage() {
         </Figure>
         <Example title="In the swarm now">
           <p>
-            {clip(source.swarm.name, 30)} has {plural(ex.members.length, "member")} here
+            {ex.members.length < ex.total
+              ? `Of ${clip(source.swarm.name, 30)}'s ${plural(ex.total, "member")}, the ${ex.members.length} most recently active`
+              : `${clip(source.swarm.name, 30)} has ${plural(ex.total, "member")}`}
             {counts.size ? `: ${[...counts.entries()].map(([h, n]) => `${n} on ${harness(h).label}`).join(", ")}` : ""}.
             {paused.length
               ? ` ${paused.map((m) => `${clip(m.id, 30)} is paused${m.status?.reason === "turn_limit" && m.status.until ? `, by its daily turn limit, until ${clock(m.status.until)}` : m.status?.reason === "goal_ack" ? ", waiting for its person to acknowledge the goal" : m.status?.reason === "harness" ? ": its harness can't start a turn" : ""}`).join("; ")}.`

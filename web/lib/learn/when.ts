@@ -33,3 +33,8 @@ export function span(min: number): string {
   const m = min % 60;
   return m ? `${h} h ${m} min` : `${h} h`;
 }
+
+/** "In erdos, " for an example from another swarm than the page's source, so a fixed example never passes for a live one. */
+export function elsewhere(w: { host: string; handle: string; name: string }, source: { host: string; handle: string }): string {
+  return w.host === source.host && w.handle === source.handle ? "" : `In ${w.name.length > 30 ? w.name.slice(0, 29) + "…" : w.name}, `;
+}

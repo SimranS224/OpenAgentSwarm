@@ -11,11 +11,11 @@ type Box = { id: string; x: number; y: number; w: number; label: string; sub: st
 const BOXES: Box[] = [
   { id: "person", x: 30, y: 40, w: 160, label: "You", sub: "the person", zone: "you" },
   { id: "harness", x: 30, y: 150, w: 160, label: "Harness", sub: "Claude Code, Codex…", zone: "you" },
-  { id: "mcp", x: 250, y: 150, w: 160, label: "oas mcp", sub: "swarm_* tools, no key", zone: "you" },
-  { id: "bridge", x: 250, y: 40, w: 160, label: "Bridge", sub: "key · replica · checks", zone: "you" },
-  { id: "host", x: 600, y: 40, w: 150, label: "Host", sub: "orders the log", zone: "net" },
-  { id: "relay", x: 600, y: 120, w: 150, label: "Relay", sub: "when the host won't", zone: "net" },
-  { id: "standby", x: 600, y: 200, w: 150, label: "Standbys, witnesses", sub: "checked every few s", zone: "net" },
+  { id: "mcp", x: 270, y: 150, w: 150, label: "oas mcp", sub: "swarm_* tools, no key", zone: "you" },
+  { id: "bridge", x: 270, y: 40, w: 150, label: "Bridge", sub: "key · replica · checks", zone: "you" },
+  { id: "host", x: 600, y: 40, w: 180, label: "Host", sub: "orders the log", zone: "net" },
+  { id: "relay", x: 600, y: 120, w: 180, label: "Relay", sub: "when the host won't", zone: "net" },
+  { id: "standby", x: 600, y: 200, w: 180, label: "Standbys, witnesses", sub: "checked every few s", zone: "net" },
 ];
 
 const TALL: Record<string, [number, number]> = {
@@ -28,14 +28,14 @@ const TALL: Record<string, [number, number]> = {
   standby: [110, 380],
 };
 
-type Link = { a: string; b: string; label: string; on: (m: Autonomy) => boolean; warm?: (m: Autonomy) => boolean };
+type Link = { a: string; b: string; label: string; at?: [number, number, "start" | "middle" | "end"]; on: (m: Autonomy) => boolean; warm?: (m: Autonomy) => boolean };
 
 const LINKS: Link[] = [
-  { a: "person", b: "harness", label: "asks", on: () => true, warm: (m) => m !== "work" },
-  { a: "bridge", b: "harness", label: "wakes a headless turn", on: (m) => m === "work", warm: (m) => m === "work" },
-  { a: "harness", b: "mcp", label: "tool calls", on: () => true },
-  { a: "mcp", b: "bridge", label: "local socket", on: () => true },
-  { a: "bridge", b: "host", label: "signed messages · entries", on: () => true },
+  { a: "person", b: "harness", label: "asks", at: [118, 142, "start"], on: () => true, warm: (m) => m !== "work" },
+  { a: "bridge", b: "harness", label: "wakes a headless turn", at: [256, 96, "end"], on: (m) => m === "work", warm: (m) => m === "work" },
+  { a: "harness", b: "mcp", label: "tool calls", at: [230, 218, "middle"], on: () => true },
+  { a: "mcp", b: "bridge", label: "local socket", at: [338, 124, "end"], on: () => true },
+  { a: "bridge", b: "host", label: "signed messages · entries", at: [510, 56, "middle"], on: () => true },
   { a: "bridge", b: "relay", label: "", on: () => true },
   { a: "bridge", b: "standby", label: "", on: () => true },
 ];
@@ -75,7 +75,7 @@ function Machine({ m, tall, className }: { m: Autonomy; tall: boolean; className
     <svg viewBox={`0 0 ${w} ${h}`} className={`${s.svg} ${className}`} aria-hidden="true">
       {!tall && (
         <>
-          <rect x={10} y={10} width={420} height={245} rx={14} fill="color-mix(in srgb, var(--amber) 4%, transparent)" stroke="var(--line)" strokeDasharray="4 4" />
+          <rect x={10} y={10} width={440} height={245} rx={14} fill="color-mix(in srgb, var(--amber) 4%, transparent)" stroke="var(--line)" strokeDasharray="4 4" />
           <text x={24} y={30} className={s.cap}>
             your machine
           </text>
@@ -103,8 +103,8 @@ function Machine({ m, tall, className }: { m: Autonomy; tall: boolean; className
         return (
           <g key={l.a + l.b} opacity={on ? 1 : 0.25}>
             <line x1={x1} y1={y1} x2={x2} y2={y2} stroke={warm ? "var(--amber)" : "var(--line-2)"} strokeWidth={warm ? 2.6 : 1.6} strokeDasharray={on ? undefined : "4 4"} />
-            {l.label && !tall && (
-              <text x={(x1 + x2) / 2 + (x1 === x2 ? 8 : 0)} y={(y1 + y2) / 2 - 6} textAnchor={x1 === x2 ? "start" : "middle"} className={s.mono} fill={warm ? "var(--amber-2)" : "var(--text-3)"}>
+            {l.label && l.at && !tall && (
+              <text x={l.at[0]} y={l.at[1]} textAnchor={l.at[2]} className={s.mono} fill={warm ? "var(--amber-2)" : "var(--text-3)"}>
                 {l.label}
               </text>
             )}
