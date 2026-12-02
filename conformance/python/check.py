@@ -274,16 +274,24 @@ def run(root):
         elif kind in ("state-log", "state-logs"):
             logs = [dict(f, name=rel)] if kind == "state-log" else f["vectors"]
             n = matched = 0
+            counts = {"confirmed": 0, "chain_checked": 0, "rules_only": 0}
             for log in logs:
                 name = rel if kind == "state-log" else "%s %s" % (rel, log["name"])
                 problems += check_bytes(name, log["entries"], log["final_state"])
+                p, c = chain.check_log(name, log["entries"], final_state=log["final_state"], swarm=log["swarm"],
+                                       later=True)
+                problems += p
+                for k in counts:
+                    counts[k] += c[k]
                 p, m = state.check_log(name, log["entries"], final_state=log["final_state"],
                                        supports=log.get("applies", f["applies"]),
                                        default_beacon=log.get("default_beacon", f["default_beacon"]))
                 problems += p
                 n, matched = n + len(log["entries"]), matched + m
-            note_text = ": rules up to %d, %d logs; the state machine matches %d of %d" % (
-                f["applies"], len(logs), matched, n)
+            note_text = ": rules up to %d, %d logs; %d predicted by the chains, %d applied with their chain " \
+                "checked, %d refusals left to the rules; the state machine matches %d of %d" % (
+                    f["applies"], len(logs), counts["confirmed"], counts["chain_checked"], counts["rules_only"],
+                    matched, n)
         else:
             problems = ["%s: unknown kind %r" % (rel, kind)]
             n = 0

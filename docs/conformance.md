@@ -295,14 +295,16 @@ First through a model of the chains alone, which checks what needs only signatur
 
 Then through its own state machine for rules 1 to 5 (`oascheck/state.py`), written from [protocol.md](protocol.md),
 [rules-4.md](rules-4.md) and [rules-5/](rules-5/README.md): every entry's verdict, class and root, and the final state
-byte for byte, must be the vector's. It replays the rules-4 and rules-5 logs in `state4/` and `state5/` through the
-state machine alone, as a replica applying rules up to each log's `applies` with its `default_beacon` for a policy that
-names no beacon, after checking each entry is canonical JSON whose id is its SHA-256 and whose kind is its action's: the
-chain model knows neither key rotations nor a committee's hosts. Every tick's, `epoch.end`'s and takeover's signature,
-and a submission's `seen_signature`, is verified under the beacon in force, as the Go rules verify it. A log that
-diverges is reported at its first divergence, after which the states differ, and the other logs are still checked. It
-replays `author-chain.json`'s logs the same way, where the chains also predict every verdict and class. For each state
-log it prints how many outcomes the chains predicted, how many applied entries had their chain checked, how many
-refusals they left to the rules, and how many entries the state machine matched.
+byte for byte, must be the vector's. It replays the rules-4 and rules-5 logs in `state4/` and `state5/` both ways too,
+the state machine as a replica applying rules up to each log's `applies`, with its `default_beacon` for a policy that
+names no beacon. There the chain model takes a member's key to change only to one a `member.key_rotate` of its own
+named, as an older bridge does past rules it doesn't apply, leaves an entry signed with such a key, and a rules-5
+`epoch.end`, to the rules, and checks the final state's chains but not its hash, which under rules 4 is the state map's
+root. Every tick's, `epoch.end`'s and takeover's signature, and a submission's `seen_signature`, is verified under the
+beacon in force, as the Go rules verify it. A log that diverges is reported at its first divergence, after which the
+states differ, and the other logs are still checked. It replays `author-chain.json`'s logs the same way, where the
+chains also predict every verdict and class. For each state log it prints how many outcomes the chains predicted, how
+many applied entries had their chain checked, how many refusals they left to the rules, and how many entries the state
+machine matched.
 
 CI runs the Go tests that keep the files current and replay them, then the checker, on Linux and macOS.
