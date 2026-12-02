@@ -90,6 +90,7 @@ func vectorGroups() []vectorGroup {
 		{"vouch-red-team", 5, vouchRedTeamVectors, "attacks on vouches and seats, and the rules that hold"},
 		{"review", 5, review5Vectors, "rules 5's review: verdicts, audits, a third review, lapses, records, weighted " +
 			"draws and the policy"},
+		{"alloc", 5, allocVectors, "rules 5's work allocation: needs, claim windows, contests and their draws"},
 		{"edge", 5, edgeVectors5, "rules no other rules-5 log reaches: exit.sign in another form, a voted move " +
 			"under a committee, a record back at zero"},
 	}

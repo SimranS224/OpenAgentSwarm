@@ -173,6 +173,25 @@ func edgeVectors4() []vector {
 
 func edgeVectors5() []vector {
 	return []vector{
+		{"edge/a reset sends a dependent's submission back to wait for its need", func(c *vctx) {
+			v := c.allocWorld(6, func(g *Genesis) { g.Policy.Lease = 10 * HourRounds })
+			mustOK(c.t, v.apply(v.founder, map[string]any{"oas": "repo.create", "name": "core"}, ""))
+			a := v.codeTask("core", v.by["m00"], 'a')
+			v.acceptNow(a)
+			b := v.newTask(a)
+			v.submitFresh(v.by["m01"], b)
+			pid := v.open(v.founder, "repo.reset", "core@0")
+			v.allVote(pid, "yes")
+			v.firstReview(b, "accept")
+			v.toStage(b, true)
+			v.forced(v.p(pid).MinRound)
+			v.want(pid, "applied")
+			if tb := v.st.Tasks[b]; tb.Status != "claimed" || tb.Claimant != "m01" || tb.Draw.Candidates != nil {
+				c.t.Fatalf("b after the reset: %+v", tb)
+			}
+			v.forced(v.st.Round + c.r(2*HourRounds))
+			v.wantRefused(v.submitBy(v.by["m01"], b), a+" (open)")
+		}},
 		{"edge/a record back at zero stays", func(c *vctx) {
 			v := c.review5World(1)
 			f, m := v.founder, v.by["m00"]
@@ -180,6 +199,9 @@ func edgeVectors5() []vector {
 				mustOK(c.t, v.apply(f, map[string]any{"oas": "task.create", "title": "work"}, ""))
 				tid := ShortID("t-", f.last)
 				mustOK(c.t, v.apply(m, map[string]any{"oas": "task.claim", "task": tid}, ""))
+				if v.st.Tasks[tid].Window != nil {
+					v.settle(tid) // rules 5 holds a submission until its claim window closes
+				}
 				mustOK(c.t, v.apply(m, map[string]any{"oas": "task.submit", "task": tid, "claim": v.st.Tasks[tid].Claim,
 					"summary": "s"}, ""))
 				if d := v.st.Tasks[tid].Draw; d != nil {
