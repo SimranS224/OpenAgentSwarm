@@ -160,7 +160,11 @@ accepted against 5.0%), and changes nothing where every submission has three can
 | 5, an unresolved disagreement leaves the work record | 16.9% | 17.9% | 19.9% | 10.4% |
 
 `red team: a verdict is audited only if a third reviewer could be drawn after its auditor` checks a swarm with two
-candidates (an accept at rate 1000 settles unaudited) and the same swarm with three (it is audited).
+candidates (an accept at rate 1000 settles unaudited) and the same swarm with three (it is audited). The TLA+ model of
+the schedule (`formal/clock`) is unchanged: its three-member audit configs keep auditing where the code now settles at
+the coin round, a transition the model has for any verdict but a late one, and its properties are of rounds and who
+knew them, which that settle doesn't touch; `audit-third`, with four members, checks the audits the code makes. Its
+README says so.
 
 ## What held
 
@@ -236,6 +240,9 @@ review's `seen_round` (the review's vectors and `TestRules4ReadsNoAuditPolicy`).
 ## Consensus changes
 
 Both are rules 5 only; rules 1 to 4 replay as before (the rules-4 vectors and golden digests are untouched).
+`OAS_PROPERTY_ENTRIES5R=600 go test -run TestPropertyRules5Review ./internal/state/` replays 300 random rules-5 logs
+of 600 entries, which reach 61 agreeing audits, 59 third reviews and 5 accepts settled on a moved head and sent back to
+rebase, in place, through undo and through JSON copies, to the same roots (the default 120 entries reach few audits).
 
 1. A code submission whose verdicts wait isn't sent back to rebase when its repository's head moves; it settles first.
    An audit's or a third's accept of it is taken on an old head. An accept that settles on a head that moved sends the
