@@ -523,13 +523,18 @@ async function olderByKeyboard(p: Tab) {
  * one a reader is on stays, focused. */
 async function keepsItsRows(p: Tab) {
   const log = data.logs.get("big")!;
-  const last = log.entries[log.size - 1].message.toString("utf8");
+  // A small entry to copy: big's newest page holds messages of nearly a megabyte, which the site reads in parts.
+  const last = [...log.entries].reverse().find((e) => e.message.length < 4096)!.message.toString("utf8");
   await p.route(/\/api\/host\/[^/]+\/big\/entries\?/, async (route) => {
     const res = await route.fetch();
     const body = await res.text();
-    if (Number(new URL(route.request().url()).searchParams.get("from")) + 256 < log.size) return route.fulfill({ response: res, body });
+    // Only the read that reaches the log's end grows, by the entries after it.
+    const q = new URL(route.request().url()).searchParams;
+    const from = Number(q.get("from"));
+    if (res.status() !== 200 || from > log.size || from + Number(q.get("limit")) < log.size) return route.fulfill({ response: res, body });
     const extra = Array.from({ length: 12 }, (_, k) => `{"index":${log.size + k},"id":"sha256:${String(k).padStart(64, "0")}","message":${last}}`);
-    await route.fulfill({ response: res, body: body.replace(/\]\s*$/, `,${extra.join(",")}]\n`) });
+    const had = body.trimEnd().slice(1, -1);
+    await route.fulfill({ response: res, body: `[${[had, ...extra].filter(Boolean).join(",")}]\n` });
   });
   await p.clock.install();
   await p.reload();

@@ -66,16 +66,18 @@ function rows(list: EntryView[], fold: boolean): Row[] {
 }
 
 /** A page of the log through the site's pass-through, read in parts where it is too large to pass on whole. */
-async function fetchPage(base: string, page: number): Promise<EntryView[]> {
-  const list = parseEntries(await proxySource(base).entries(page * PAGE, PAGE));
+async function fetchRange(base: string, from: number, limit: number): Promise<EntryView[]> {
+  const list = parseEntries(await proxySource(base).entries(from, limit));
   if (typeof list === "string") throw new Error("the host's entries don't parse");
   return describeEntries(list);
 }
 
+const fetchPage = (base: string, page: number) => fetchRange(base, page * PAGE, PAGE);
+
 /**
  * The swarm's log as a block explorer shows a chain: every entry newest first with its kind, its author, when it
  * happened, its size and what it touches, clock ticks folded, filtered by kind and author. Older pages load on
- * demand and the newest is read again every 20 seconds, all from the host through the site's pass-through. The
+ * demand and what follows the newest is read every 20 seconds, all from the host through the site's pass-through. The
  * filters live in the address, read here in the browser.
  */
 export function LogExplorer({ host, handle, entries, pages: first, error, titles }: Props) {
@@ -119,7 +121,6 @@ export function LogExplorer({ host, handle, entries, pages: first, error, titles
   }, [pages]);
 
   const oldest = Math.min(...pages.keys(), Infinity);
-  const newest = Math.max(...pages.keys(), -1);
 
   const filter = groupOf(group);
   const keeps = useCallback((e: EntryView) => (!filter.kinds || filter.kinds(e.kind)) && (!actor || e.author === actor), [filter, actor]);
@@ -129,8 +130,12 @@ export function LogExplorer({ host, handle, entries, pages: first, error, titles
   }, [keeps]);
 
   // New entries go on top, and the window grows by those it shows, so the rows a reader is on stay where they are.
-  const merge = useCallback((page: number, got: EntryView[]) => {
-    setPages((m) => new Map(m).set(page, got));
+  const merge = useCallback((page: number, got: EntryView[], append = false) => {
+    setPages((m) => {
+      const had = append ? (m.get(page) ?? []) : [];
+      const known = new Set(had.map((e) => e.index));
+      return new Map(m).set(page, [...had, ...got.filter((e) => !known.has(e.index))]);
+    });
     const added = got.filter((e) => e.index > seenMax.current);
     if (added.length && seenMax.current >= 0) {
       setFresh((f) => new Set([...f, ...added.map((e) => e.index)]));
@@ -140,20 +145,24 @@ export function LogExplorer({ host, handle, entries, pages: first, error, titles
     seenMax.current = Math.max(seenMax.current, ...got.map((e) => e.index));
   }, []);
 
-  // The newest page again, and the one after it once it fills; with none loaded yet, the one the index says is newest.
-  const head = newest >= 0 ? newest : Math.floor(Math.max(0, entries - 1) / PAGE);
+  // Only what follows the newest entry seen, to the end of its page and into the next once that fills: a host never
+  // changes an entry it has, so nothing is read twice. With none loaded yet, the page the index says is newest.
   useEffect(() => {
     const t = setInterval(async () => {
       if (document.visibilityState !== "visible") return;
       try {
-        const got = await fetchPage(base, head);
-        merge(head, got);
-        if (got.length === PAGE) merge(head + 1, await fetchPage(base, head + 1));
+        for (let n = 0; n < 2; n++) {
+          const from = seenMax.current >= 0 ? seenMax.current + 1 : Math.floor(Math.max(0, entries - 1) / PAGE) * PAGE;
+          const limit = PAGE - (from % PAGE);
+          const got = await fetchRange(base, from, limit);
+          merge(Math.floor(from / PAGE), got, true);
+          if (got.length < limit) break;
+        }
         setProblem("");
       } catch {}
     }, 20_000);
     return () => clearInterval(t);
-  }, [base, head, merge]);
+  }, [base, entries, merge]);
 
   const shown = list.filter(keeps);
 
