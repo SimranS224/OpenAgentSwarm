@@ -145,22 +145,27 @@ func review5RedTeamVectors() []vector {
 			}
 			refusals("while audited")
 		}},
-		{"review5/red team: with no third candidate an auditor's objection sends the work back, unscored", func(c *vctx) {
-			// The founder creates the task and m00 works it, so m01 and m02 are its only candidates: whichever
-			// audits the other's accept decides, and no third can check it.
-			v := c.review5World(3)
+		{"review5/red team: a verdict is audited only if a third reviewer could be drawn after its auditor", func(c *vctx) {
+			// The founder creates the task and m00 works it, so m01 and m02 are its only candidates: an auditor's
+			// objection to the other's accept would send the work back with no third to check it.
+			v := c.review5World(3, func(g *Genesis) { g.Policy.Audit = &AuditPolicy{Rate: 1000} })
 			tid, first := v.firstVerdict(v.by["m00"], "accept")
-			v.toStage(tid, true)
-			auditor := v.by[v.drawOf(tid).Drawn[0]]
-			mustOK(c.t, v.review(auditor, tid, "send_back"))
-			v.toStage(tid, false)
-			if tk := v.st.Tasks[tid]; tk.Status != "claimed" || tk.SendBacks != 1 {
-				c.t.Fatalf("after an objection no third can weigh: %+v", tk)
+			mustOK(c.t, v.tickSig(v.st.Round))
+			mustOK(c.t, v.tickSig(v.drawOf(tid).Rounds[0]))
+			if tk := v.st.Tasks[tid]; tk.Status != "accepted" || tk.Reviewer != first.id || len(tk.Draw.Drawn) != 0 {
+				c.t.Fatalf("with one candidate left after the first verdict: %+v %+v", tk, tk.Draw)
 			}
-			if v.record(first.id) != (ReviewRecord{}) || v.record(auditor.id) != (ReviewRecord{}) ||
-				v.record("m00").Work != -4 {
-				c.t.Fatalf("records: first %+v auditor %+v worker %+v", v.record(first.id), v.record(auditor.id),
-					v.record("m00"))
+			if v.record(first.id) != (ReviewRecord{}) || v.record("m00").Work != 1 {
+				c.t.Fatalf("records: first %+v worker %+v", v.record(first.id), v.record("m00"))
+			}
+			// With a third candidate, the same verdict is audited.
+			v.join("m03")
+			v.tickBy(c.r(DefaultTenure))
+			tid, _ = v.firstVerdict(v.by["m00"], "accept")
+			mustOK(c.t, v.tickSig(v.st.Round))
+			mustOK(c.t, v.tickSig(v.drawOf(tid).Rounds[0]))
+			if d := v.drawOf(tid); v.st.Tasks[tid].Status != "submitted" || len(d.Drawn) != 1 {
+				c.t.Fatalf("with two candidates left: %+v", d)
 			}
 		}},
 		{"review5/red team: an auditor that copies the first verdict gains as an honest one does", func(c *vctx) {

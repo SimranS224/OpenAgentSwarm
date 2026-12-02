@@ -212,7 +212,7 @@ func (s *State) drawStage(t *Task, rnd [32]byte) bool {
 	d := *t.Draw
 	d.Drawn = slices.Clone(d.Drawn)
 	for r, ok := d.Pending(); ok && r <= s.Round; r, ok = d.Pending() {
-		if d.Stage == 1 && d.Made == 0 && AuditCoin(rnd, t.ID, t.Submission.Entry) >= d.AuditRate {
+		if d.Stage == 1 && d.Made == 0 && (AuditCoin(rnd, t.ID, t.Submission.Entry) >= d.AuditRate || !s.thirdLeft(&d)) {
 			t.Draw = &d
 			s.settle(t, d.Verdicts[0].Decision, false)
 			return false
@@ -229,6 +229,19 @@ func (s *State) drawStage(t *Task, rnd [32]byte) bool {
 	}
 	t.Draw = &d
 	return true
+}
+
+// thirdLeft says whether, after an auditor, a third reviewer could still be drawn for d: at least two candidates of
+// principals that gave no verdict. With fewer, an auditor's objection would settle the submission unchecked, a veto
+// over honest accepts that rules 4's single draw never gave anyone, so the verdict isn't audited.
+func (s *State) thirdLeft(d *Draw) bool {
+	out, left := s.out(d), 0
+	for _, c := range d.Candidates {
+		if !slices.Contains(out, c) {
+			left++
+		}
+	}
+	return left >= 2
 }
 
 // unresolved is how a stage that ends without a verdict settles its submission: an audit no one gave lets the
