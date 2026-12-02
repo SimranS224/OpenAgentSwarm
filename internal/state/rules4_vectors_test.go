@@ -990,6 +990,25 @@ func electorateVectors() []vector {
 			v.electorateIs(pid, "founder", "m01")
 			mustFail(c.t, v.vote(v.by["m00"], pid, "no"), "the subject voting")
 		}},
+		{"removal/strikes its principal from a lazy change still open to objection", func(c *vctx) {
+			// formal/governance, prefix-strike: a removal struck only open proposals, so a provisional grant kept the
+			// removed member, and the vote an objection turned it into counted that member in N: one yes of two.
+			v := c.world("all", 2)
+			v.pass(v.founder, "role.create", `{"name":"helper","description":"Helps","permissions":["review"]}`)
+			g := v.open(v.founder, "role.grant", grantM00)
+			v.electorateIs(g, "founder", "m01")
+			v.tickTo(v.p(g).MinRound)
+			v.want(g, "provisional")
+			rm := v.open(v.founder, "member.remove", "m01")
+			v.allVote(rm, "yes")
+			v.tickTo(v.p(rm).MinRound)
+			v.want(rm, "applied")
+			v.electorateIs(g, "founder")
+			mustOK(c.t, v.contest(v.founder, g))
+			v.cast(g, "yes", v.founder)
+			v.tickTo(v.p(g).MinRound)
+			v.want(g, "applied")
+		}},
 	}
 }
 

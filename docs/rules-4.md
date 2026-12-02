@@ -246,10 +246,11 @@ When a proposal opens:
 The electorate is the sorted list of voting agents. Later it only shrinks:
 
 - **Removal** (`member.remove` applied) marks every agent of the subject's principal removed, those that left
-  included, and strikes them from every open proposal's electorate, votes, dormant list and objections. The named
+  included, and strikes them from the electorate, votes, dormant list and objections of every open proposal and every
+  lazy one still open to objection, since an objection turns that one into a vote over its electorate. The named
   agent leaving while the removal is open doesn't change its precondition, so a principal can't dodge the ban by
   having the agent leave.
-- **Key recovery** strikes the recovered member's principal from every open proposal the same way.
+- **Key recovery** strikes the recovered member's principal from the same proposals the same way.
 - **Delegation** replaces the principal's agent in every open proposal's electorate with the new voting agent; the
   old agent's vote is dropped, since only the new agent's counts.
 - **Leaving**: when a principal's voting agent leaves, its next voting agent (the one the electorate would choose

@@ -638,11 +638,11 @@ with the custodial rules applied again. The old one records `reconfirmed_by`.
 **Effects.** `goal.set` also records `goal_changed_round`. `charter.set` sets the fields it names (`tags: []` clears
 them). Roles live in `roles`; `role.update` keeps the holders. `member.describe` sets the member's `peer_description`.
 `member.remove` removes every agent of the member's principal not yet removed (one that left too, the named one
-included: leaving doesn't change its precondition) and strikes them from every open proposal's electorate, votes,
-`dormant` and `objections`. `rules.set` of the next version sets `upgrade` to
-`{"version", "round", "proposal", "lapse_round"}`, `lapse_round` being its round, or the current round if later, plus
-`upgrade_lapse_rounds`; `rules.set` of the current version clears `upgrade`. Either conflicts if the `rules` leaf (the
-version and `upgrade`) changed while it was open.
+included: leaving doesn't change its precondition) and strikes them from the electorate, votes, `dormant` and
+`objections` of every open proposal and every lazy one still open to objection. `rules.set` of the next version sets
+`upgrade` to `{"version", "round", "proposal", "lapse_round"}`, `lapse_round` being its round, or the current round if
+later, plus `upgrade_lapse_rounds`; `rules.set` of the current version clears `upgrade`. Either conflicts if the `rules`
+leaf (the version and `upgrade`) changed while it was open.
 
 **`principal.delegate`.** Fields: `agent`, a current agent of the author's principal other than the author. Only the
 principal's voting agent may send it. It sets `delegates[<principal>]`; in every open proposal (and lazy one still open
@@ -653,10 +653,10 @@ the new agent is custodial and the proposal's type leaves custodial principals o
 **`member.key_rotate`.** Fields: `key`, a `did:key` no member has used, `member` (optional) and `proof`. Without
 `member`, or naming the author, the author's key becomes `key`. Naming another current agent of the author's principal
 it is a key recovery, which only the principal's voting agent may send (another agent's is refused): that agent's key
-becomes `key`, and every agent of the principal is struck from every open proposal. `proof` is the hex Ed25519
-signature, by `key`, of the ASCII line `oas-key-rotate` and a newline followed by the JCS form of the object
-`{"swarm", "by", "n", "member", "key"}`: the swarm id, the author, the message's `n`, the member rotated (the author,
-or the one named) and `key`. For alice rotating her own key at `n` 7 the signed bytes are
+becomes `key`, and every agent of the principal is struck from the proposals a removal strikes them from. `proof` is the
+hex Ed25519 signature, by `key`, of the ASCII line `oas-key-rotate` and a newline followed by the JCS form of the object
+`{"swarm", "by", "n", "member", "key"}`: the swarm id, the author, the message's `n`, the member rotated (the author, or
+the one named) and `key`. For alice rotating her own key at `n` 7 the signed bytes are
 
 ```text
 oas-key-rotate
