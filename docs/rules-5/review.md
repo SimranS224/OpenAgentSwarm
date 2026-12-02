@@ -454,7 +454,10 @@ principal must earn a vote before it is a candidate, then starts at a new member
 - **A ring through the state machine** (`TestRules5CollusionRingByChance`) and **through a host and nine bridges**
   (`TestDrawCollusionRing5`): [testing.md](../testing.md) has the numbers. On the defaults the ring landed 7.2% of its
   bad versions against rules 4's 27.4%, and was drawn first for its own work 12.0% of the time against chance's 28.6%.
-- **The schedule** in TLA+ (`formal/clock`, the `Audit` flag): see its README.
+- **The schedule** in TLA+ (`formal/clock/ClockDraw.tla` with `Audit`, seven configs; its README has the table): every
+  stage's coin round comes after its verdict, no tick passes a stage's round, only members drawn in a stage give its
+  verdict, and every stage settles; with `seen_round` on the verdict neither the reviewer nor a host ticking on time
+  knew the coin round's randomness when it acted, and a host that ticked late is caught by TICKS LAG, as for draws.
 
 ## What is left
 
