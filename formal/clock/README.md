@@ -72,8 +72,8 @@ objected one 1 to 2; drand to round 12 (an adversary's to 8, `frozen`'s to 7, wi
 audit configs take the settings of the config they extend: `audit-honest` and `audit-seen` `honest`'s, `audit-third`
 too but with four members, drand to 14 and no proposal, `audit-late` `late`'s with drand to 9 and submissions by
 round 3, and the adversary ones `adversary`'s with drand to 7 and at most 8 log entries (`audit-collude`'s drand to 6,
-the task sent at round 1). TLC v1.8.0 on a 16-core Linux VM, 8 workers (the audit rows: TLC's v1.8.0 build of
-2026-12-01, 16 workers), shared with other jobs, so the times are rough.
+the task sent at round 1). TLC v1.8.0 on a 16-core Linux VM, 8 workers (the audit rows: TLC
+v1.7.4, 16 workers), shared with other jobs, so the times are rough.
 
 | Config | Host | What runs | Flag | Checks | Result | Distinct states (generated) | Depth | Time |
 |---|---|---|---|---|---|---|---|---|
@@ -93,13 +93,13 @@ the task sent at round 1). TLC v1.8.0 on a 16-core Linux VM, 8 workers (the audi
 | `seen-adversary` | adversary | a task | `SeenRound` | `Safety`, `LagDetected`, `ChoiceBlind`, `HostWaited` | pass | 11,644,450 (54,549,428) | 20 | 73 s |
 | `seen-collude` | adversary, the author naming any round it read | a task | `SeenRound`, `LieLow` | `Safety`, `LagDetected`, `ChoiceBlind` | pass | 16,931,596 (79,180,187) | 20 | 119 s |
 | `unseen` | adversary | a task | | `HostWaited` | violated, 6 steps | 1,562 when found | | 0 s |
-| `audit-honest` | on time | a task, the proposal and an objection, a member leaving; audits | `Audit` | `Safety`, `SubmitterBlind`, `HostBlind`, `LazyWindowReal`, `HonestNoAlarm`, `ChoiceBlind`, `ReviewerBlind`, `HostBlindAudit`; `OnlyDrawnAudit`; `ReviewOpens`, `ProposalSettles`, `QuietEventually`, `AuditSettles` | pass | 236,335 (398,804) | 28 | 19 s |
-| `audit-seen` | on time | as `audit-honest`; authors name any round they read | `Audit`, `SeenRound`, `LieLow` | as `audit-honest` | pass | 926,612 (2,139,206) | 28 | 111 s |
-| `audit-late` | a round late | two tasks; audits | `Audit` | `Safety`, `SubmitterBlind`, `HostBlind`, `HonestNoAlarm`, `ReviewerBlind`, `HostBlindAudit`; `OnlyDrawnAudit`; `ReviewOpens`, `QuietEventually`, `AuditSettles` | pass | 2,570,815 (6,872,572) | 29 | 675 s |
-| `audit-third` | on time | four members, a task, a member leaving; audits and the third stage | `Audit` | `Safety`, `SubmitterBlind`, `HostBlind`, `HonestNoAlarm`, `ChoiceBlind`, `ReviewerBlind`, `HostBlindAudit`; `OnlyDrawnAudit`; `ReviewOpens`, `QuietEventually`, `AuditSettles` | pass | 89,549 (167,759) | 29 | 8 s |
-| `audit-adversary` | adversary | a task; audits | `Audit` | `Safety`, `LagDetected`, `ChoiceBlind`; `OnlyDrawnAudit` | pass | 30,327,891 (130,744,517) | 20 | 207 s |
-| `audit-seen-adversary` | adversary | a task; audits, the authors naming drand's latest | `Audit`, `SeenRound` | `Safety`, `LagDetected`, `ChoiceBlind`, `HostWaited`, `ReviewerBlind`; `OnlyDrawnAudit` | pass | 29,694,458 (126,175,412) | 20 | 198 s |
-| `audit-collude` | adversary, the authors naming any round they read | a task; audits | `Audit`, `SeenRound`, `LieLow` | `Safety`, `LagDetected`, `ChoiceBlind`; `OnlyDrawnAudit` | pass | 20,656,857 (88,007,160) | 19 | 132 s |
+| `audit-honest` | on time | a task, the proposal and an objection, a member leaving; audits | `Audit` | `Safety`, `SubmitterBlind`, `HostBlind`, `LazyWindowReal`, `HonestNoAlarm`, `ChoiceBlind`, `ReviewerBlind`, `HostBlindAudit`; `OnlyDrawnAudit`; `ReviewOpens`, `ProposalSettles`, `QuietEventually`, `AuditSettles` | pass | 236,335 (398,804) | 28 | 24 s |
+| `audit-seen` | on time | as `audit-honest`; authors name any round they read | `Audit`, `SeenRound`, `LieLow` | as `audit-honest` | pass | 926,612 (2,139,206) | 28 | 162 s |
+| `audit-late` | a round late | two tasks; audits | `Audit` | `Safety`, `SubmitterBlind`, `HostBlind`, `HonestNoAlarm`, `ReviewerBlind`, `HostBlindAudit`; `OnlyDrawnAudit`; `ReviewOpens`, `QuietEventually`, `AuditSettles` | pass | 2,570,815 (6,872,572) | 29 | 1,545 s |
+| `audit-third` | on time | four members, a task, a member leaving; audits and the third stage | `Audit` | `Safety`, `SubmitterBlind`, `HostBlind`, `HonestNoAlarm`, `ChoiceBlind`, `ReviewerBlind`, `HostBlindAudit`; `OnlyDrawnAudit`; `ReviewOpens`, `QuietEventually`, `AuditSettles` | pass | 89,549 (167,759) | 29 | 9 s |
+| `audit-adversary` | adversary | a task; audits | `Audit` | `Safety`, `LagDetected`, `ChoiceBlind`; `OnlyDrawnAudit` | pass | 30,327,891 (130,744,517) | 20 | 161 s |
+| `audit-seen-adversary` | adversary | a task; audits, the authors naming drand's latest | `Audit`, `SeenRound` | `Safety`, `LagDetected`, `ChoiceBlind`, `HostWaited`, `ReviewerBlind`; `OnlyDrawnAudit` | pass | 29,694,458 (126,175,412) | 20 | 160 s |
+| `audit-collude` | adversary, the authors naming any round they read | a task; audits | `Audit`, `SeenRound`, `LieLow` | `Safety`, `LagDetected`, `ChoiceBlind`; `OnlyDrawnAudit` | pass | 20,656,857 (88,007,160) | 19 | 105 s |
 
 `Safety` is `TypeOK`, `DrawAfterSubmission`, `OnlyDrawnBeforeOpen`, `NoTickPassesDraw`, `LazyFinal`,
 `AuditAfterVerdict` and `NoTickPassesAudit` (the last two say nothing with `Audit` off); they hold in every config that
