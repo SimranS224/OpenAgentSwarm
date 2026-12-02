@@ -81,12 +81,12 @@ export function SourceLine({ source }: { source: Source }) {
 /** A real thing that happened, set apart from the explanation. */
 export function Example({ title = "In the log", children }: { title?: string; children: ReactNode }) {
   return (
-    <aside className={s.example} aria-label={title}>
+    <div className={s.example}>
       <div className={s.exampleHead}>
         <span aria-hidden="true">◆</span> {title}
       </div>
       {children}
-    </aside>
+    </div>
   );
 }
 

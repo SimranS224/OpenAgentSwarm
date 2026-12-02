@@ -164,9 +164,9 @@ export function ProposalLab({ preset, minOpen, maxOpen, witnesses }: { preset?: 
   let text: string;
   if (d === "pass")
     text = finality
-      ? `It passes${age >= maxH ? " at its deadline, on the votes cast" : ", since it would pass even if every outstanding voter voted no"}. With witnesses in the policy it is "passed" first, and takes effect once the host logs a checkpoint the witnesses cosigned past it, usually seconds later.`
-      : `It passes${age >= maxH ? " at its deadline, on the votes cast" : ", since it would pass even if every outstanding voter voted no"}, and takes effect at once.`;
-  else if (d === "fail") text = age >= maxH && out > 0 ? "At its deadline it is decided on the votes cast, and they don't carry it: rejected." : "It can't pass even if every outstanding voter voted yes: rejected.";
+      ? `It passes${age >= maxH ? " at its deadline, on the votes cast" : out ? ", since it would pass even if every outstanding voter voted no" : ": every vote is in, and they carry it"}. With witnesses in the policy it is "passed" first, and takes effect once the host logs a checkpoint the witnesses cosigned past it, usually seconds later.`
+      : `It passes${age >= maxH ? " at its deadline, on the votes cast" : out ? ", since it would pass even if every outstanding voter voted no" : ": every vote is in, and they carry it"}, and takes effect at once.`;
+  else if (d === "fail") text = age >= maxH && out > 0 ? "At its deadline it is decided on the votes cast, and they don't carry it: rejected." : out ? "It can't pass even if every outstanding voter voted yes: rejected." : "Every vote is in, and they don't carry it: rejected.";
   else if (hidden) text = `For its first ${minH >= 1 ? `${minH} h` : `${Math.round(minH * 60)} min`} no proposal is decided, and each voter's bridge shows it only its own vote, so the first votes don't sway the rest. The votes are in the log all the same.`;
   else text = "Open: the outstanding votes could still go either way. It is checked again after every entry and every clock tick.";
   return (
