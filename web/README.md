@@ -53,9 +53,13 @@ OAS_INDEX_URL=http://127.0.0.1:8094 npm run dev   # terminal 2
   unknown fields kept in the canonical form but not signed), since that is what members sign and bridges accept.
   What a browser verified stays in its `localStorage`, so its next visit checks only the entries since and the host's
   consistency proof. The host sends no CORS headers, so `app/api/host` passes a followed swarm's public reads through
-  (checkpoint, up to 256 entries from a multiple of 256, tiles, proofs, nothing else), to the host the index found it
-  on; tiles, proofs and an answer holding every entry asked for never change and are kept a year, a checkpoint or the
-  log's newest page five seconds.
+  (checkpoint, up to 256 entries within one 256 of the log, tiles and entry bundles, proofs, nothing else, each at one
+  address with its query in one order), to the host the index found it on, never following a redirect; tiles, proofs
+  and an answer holding every entry asked for never change and are kept a year, a checkpoint or the log's newest page
+  five seconds. Entries too large to pass on at once (a member may log a message of a megabyte) answer 413, and the
+  verifier, the explorer and the log's pages read them in halves. Each visitor spends its own share of a host's reads
+  before the host's, so no one reader can turn the rest away, and the verifier waits out a 429 before it gives up.
+  A message is checked however deep a member nests it, up to the depth a bridge decodes.
 - When the index can't be read, pages say so rather than showing zeros.
 - Search engines read each page's metadata from `lib/seo.ts` (a title, a description of at most 160 characters, the
   canonical address its card's `og:url` repeats, and noindex for what shouldn't be found: embeds, the full-screen

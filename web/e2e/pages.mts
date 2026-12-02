@@ -64,8 +64,8 @@ export type Row = {
   /** It reads nothing from the index, so it shows itself as usual while the index is down; every other page says the
    * index isn't answering then (OUTAGE in checks.mts). */
   static?: true;
-  /** Fetched, not opened: an image, a badge, JSON or XML, which must answer 200 and hold what it says. */
-  fetch?: "png" | "svg" | "json" | "xml" | "csv";
+  /** Fetched, not opened: an image, a badge, JSON, XML or bytes, which must answer `status` (200) and hold what it says. */
+  fetch?: "png" | "svg" | "json" | "xml" | "csv" | "bin";
   /** The status a fetched row answers while the index is down, when not 200. */
   down?: number;
   /** A page heavy enough (a two-thousand-line file, a thread of four hundred entries, a change review drawn line by
@@ -267,6 +267,44 @@ async function verifies(p: Tab) {
   await expect(p.getByText(/^Nothing new since/)).toBeVisible({ timeout: 30_000 });
 }
 
+/** A page of a message nested thousands of levels deep lays it out only so deep, so its HTML stays small. */
+async function deepShown(p: Tab) {
+  const html = await (await p.request.get(p.url())).text();
+  expect(html.length, "the page's HTML doesn't grow with the message's depth").toBeLessThan(400_000);
+  await expect(p.locator("pre[aria-label^='The signed message'] code"), "and the depth past its layout is shown as logged").toContainText("[[[[[[[[[[]]]]]]]]]]");
+}
+
+/**
+ * The entry's proof against its host's own checkpoint signed and cosigned for another log, as a host could have its
+ * witness cosign a fork under a fresh origin: the page says the checkpoint isn't this swarm's, not that it's signed.
+ */
+async function otherLog(p: Tab) {
+  const log = data.logs.get("big")!;
+  const cp = log.checkpoint(log.size, `${HOST}/s/oas1${"b".repeat(52)}/0`);
+  await p.route("**/api/host/*/big/checkpoint", (r) => r.fulfill({ body: cp, contentType: "text/plain; charset=utf-8" }));
+  await p.reload();
+  const said = p.getByRole("status").filter({ hasText: /^The host's checkpoint is for another log, .*, not this swarm's\.$/ });
+  await expect(said).toBeVisible({ timeout: 20_000 });
+  expect(await said.evaluate((el) => el.scrollWidth <= el.clientWidth), "the other log's name wraps within the headline").toBe(true);
+  await expect(p.getByText("Cosigned by the witness"), "and claims no witness's cosignature for it").toHaveCount(0);
+}
+
+/**
+ * One visitor reading hosts as fast as it can runs out of its own reads, not of everyone's: past its share it is
+ * turned away with a wait to try again after, while another visitor still reads the host. The flood reads a swarm
+ * whose log isn't public, which spends only the visitor's own reads, so the host's are left for the rest of the suite.
+ */
+async function onesShare(p: Tab) {
+  const ip = (n: number) => ({ "X-Real-IP": `198.51.100.${n}` });
+  const flooder = ip(1 + (Date.now() % 200));
+  const flood = await Promise.all(Array.from({ length: 200 }, () => p.request.get(`/api/host/${HOST}/locked/checkpoint`, { headers: flooder })));
+  const away = flood.filter((r) => r.status() === 429);
+  expect(away.length, "the flood runs out of its own reads").toBeGreaterThan(0);
+  expect(Number(away[0].headers()["retry-after"]), "and is told how long to wait").toBeGreaterThan(0);
+  const other = await p.request.get(`/api/host/${HOST}/newborn/checkpoint`, { headers: ip(201 + (Date.now() % 50)) });
+  expect(other.status(), "while another visitor reads the host").toBe(200);
+}
+
 /** The tamper demo flips a byte of an entry in memory, and the check catches it. */
 async function tamperCaught(p: Tab) {
   await p.getByText("Tamper demo: watch the check catch a change").click();
@@ -401,8 +439,19 @@ export const PAGES: Row[] = [
   { name: "log entry, a loosely spelled message", path: (s) => s.handle === "big" && `${s.base}/log/${LOOSE}`, landmark: (p) => p.getByText("they read Prev as prev, ignore note"), says: /In the log the host signed/ },
   { name: "log entry past the log", path: (s) => s.handle === "newborn" && `${s.base}/log/99999999`, status: 404, landmark: notFound },
   { name: "log entry that isn't a number", path: (s) => s.handle === "newborn" && `${s.base}/log/first`, status: 404, landmark: notFound },
+  { name: "log entry, a message nested 3,000 levels deep", path: (s) => s.handle === "big" && `${s.base}/log/${DEEP}`, landmark: (p) => p.getByRole("heading", { name: `#${DEEP.toLocaleString("en-US")}` }), says: /In the log the host signed/, act: deepShown },
+  { name: "log entry, beside messages of nearly a megabyte", path: (s) => s.handle === "big" && `${s.base}/log/${NEAR_LARGE}`, landmark: (p) => p.getByRole("heading", { name: `#${NEAR_LARGE.toLocaleString("en-US")}` }), says: /In the log the host signed/ },
+  { name: "log entry, against a checkpoint of another log", path: (s) => s.handle === "big" && `${s.base}/log/40`, landmark: heading(/^#40$/), says: /In the log the host signed/, act: otherLog },
+  { name: "log, one visitor's reads of its host don't turn another away", path: (s) => s.handle === "newborn" && `${s.base}/log`, landmark: heading("The signed log"), act: onesShare },
   { name: "host proof, passed through", path: `/api/host/${HOST}/newborn/proof?from=1&to=3`, fetch: "json", down: 503 },
   { name: "host entries, passed through", path: `/api/host/${HOST}/big/entries?from=256&limit=256`, fetch: "json", down: 503 },
+  { name: "host entries from within a page", path: `/api/host/${HOST}/newborn/entries?from=1&limit=2`, fetch: "json", down: 503 },
+  { name: "host entries across two pages", path: `/api/host/${HOST}/big/entries?from=250&limit=10`, fetch: "json", status: 400, down: 400 },
+  { name: "host entries, their query out of order", path: `/api/host/${HOST}/newborn/entries?limit=2&from=0`, fetch: "json", status: 400, down: 400 },
+  { name: "host checkpoint, with a query it doesn't take", path: `/api/host/${HOST}/newborn/checkpoint?r=1`, fetch: "json", status: 400, down: 400 },
+  { name: "host page too large to pass on at once", path: `/api/host/${HOST}/big/entries?from=5120&limit=256`, fetch: "json", status: 413, down: 503 },
+  { name: "host entry bundle, passed through", path: `/api/host/${HOST}/big/tile/entries/000`, fetch: "bin", down: 503 },
+  { name: "host redirect, not followed", path: `/api/host/${HOST}/newborn/tile/9/000`, fetch: "json", status: 502, down: 503 },
   { name: "history", path: (s) => `${s.base}/history`, landmark: tab("History") },
   // The history at a moment a resubmission waits for review: a submission an accept sent back to rebase goes back
   // before its resubmission logged in the same tick, not after it.
@@ -546,6 +595,9 @@ const HOSTILE_POST = data.logs.get("big")!.entries.find((e) => e.kind === "msg.p
 /** On big's log, a message whose metadata spells prev as Prev and carries a field its signature doesn't cover. */
 const LOOSE = data.logs.get("big")!.entries.find((e) => e.message.includes('"Prev"') && e.message.includes('"note"'))!.index;
 const XSS_AGENT = "cx-<script>alert(1)</script>";
+/** On big's log, a member's message nested 3,000 levels deep, and its newest entry, in a page of near-megabyte ones. */
+const DEEP = data.logs.get("big")!.entries.find((e) => e.message.includes('"nest"'))!.index;
+const NEAR_LARGE = data.logs.get("big")!.entries.at(-1)!.index;
 
 /** Each swarm as the index of this run's mode gives it: an older index leaves out what tasks build on, so no plans. */
 export const SWARMS: Swarm[] = ["big", "empty", "newborn"].map((handle) => {

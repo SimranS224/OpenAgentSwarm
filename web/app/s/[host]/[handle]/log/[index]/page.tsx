@@ -8,7 +8,7 @@ import { getLogEntry } from "@/lib/hostlog";
 import { JsonLd, swarmCrumbs } from "@/lib/jsonld";
 import { entryEffects } from "@/lib/logEffects";
 import { entryLine, kindName } from "@/lib/logEntry";
-import { agentHref, entryPath, logPath, utcTime } from "@/lib/logPaths";
+import { agentHref, entryPath, HOST_FAILED, logPath, utcTime } from "@/lib/logPaths";
 import { verifyProps } from "@/lib/logProps";
 import { keepLastGood, pageMeta, pageTitle, swarmCard, swarmName } from "@/lib/seo";
 import { loadSwarm, type SwarmParams } from "@/lib/swarm";
@@ -54,8 +54,13 @@ export default async function EntryPage({ params }: Props) {
   if (!r.ok) return null;
   const d = r.data;
   if (!e?.ok) {
-    keepLastGood({ ok: false, error: e?.error ?? "unknown" }, "the swarm's host");
-    return <p className="faint card pad">The swarm&apos;s host isn&apos;t answering ({e?.error}), so this entry can&apos;t be shown right now.</p>;
+    keepLastGood({ ok: false, error: e?.error ?? "unknown" }, "the swarm's host", e?.down ? HOST_FAILED.down : HOST_FAILED.unread);
+    return (
+      <p className="faint card pad">
+        {e?.down ? "The swarm's host isn't answering" : "The swarm's host answered with nothing this site can read as its log"} ({e?.error}), so this
+        entry can&apos;t be shown right now.
+      </p>
+    );
   }
   const v = e.entry;
   let action: Record<string, unknown> = {};
