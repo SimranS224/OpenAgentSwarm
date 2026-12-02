@@ -89,6 +89,7 @@ type Swarm struct {
 	outdated  bool    // the swarm moved to rules this host doesn't apply, and its log says so
 	subs      map[chan int64]bool
 	sinceTick int
+	tickTry   time.Time // when this host last ticked the swarm, or tried to before a member's entry
 	rate      map[string][]time.Time
 	cosigned  map[int64][]byte
 	// round lets one witness round run at a time, for the latest size: rounds for older sizes that reach a witness
@@ -319,9 +320,33 @@ func (s *Swarm) Origin() string {
 
 // append validates m against the replica and appends it. It is the only way into the log.
 func (s *Swarm) append(m proto.Message) (int64, string, error) {
+	s.freshen()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.appendLocked(m)
+}
+
+// freshen ticks a swarm whose clock has stood still for two intervals before a member's entry is logged: the host
+// ticks a quiet swarm only once something waits on the clock, and an entry that starts a lease or a window counts it
+// from the swarm's round, so a claim made after a quiet half hour would lapse at the very next tick.
+func (s *Swarm) freshen() {
+	if s.h.cfg.DisableTicks {
+		return
+	}
+	s.mu.Lock()
+	stale := s.st.SwarmID != "" && time.Since(s.tickTry) > 2*s.h.cfg.TickEvery
+	if stale {
+		s.tickTry = time.Now() // once per two intervals, so a drand that doesn't answer doesn't hold up every entry
+	}
+	s.mu.Unlock()
+	if !stale {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := s.Tick(ctx, true); err != nil {
+		log.Printf("swarm %s: tick before an entry: %v", s.Handle, err)
+	}
 }
 
 func (s *Swarm) appendLocked(m proto.Message) (int64, string, error) {
@@ -519,7 +544,7 @@ func (s *Swarm) Tick(ctx context.Context, force bool) error {
 	if _, _, err := s.appendLocked(m); err != nil {
 		return err
 	}
-	s.sinceTick = 0
+	s.sinceTick, s.tickTry = 0, time.Now()
 	return nil
 }
 
