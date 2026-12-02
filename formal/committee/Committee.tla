@@ -28,7 +28,9 @@ CONSTANTS
     N,          \* committee members 1..N, in rotation order
     Bad,        \* the faulty member, or 0 for none
     BadMode,    \* "arbitrary": any subset of a member's steps, none of them fair, plus forged notices;
-                \* "down": never answers and never acts
+                \* "down": never answers and never acts; "silent": acts as an honest member but never takes
+                \* over a tenure whose relay it won; "late": the same, but may take it over once the members
+                \* posted the exit that skips it
     MaxEpoch,   \* drand runs from epoch 0 to MaxEpoch
     Msgs,       \* the messages members send
     MaxNotices, \* bound on the relay's notices
@@ -38,7 +40,8 @@ CONSTANTS
     Order,      \* a member takes over only once its notice is the relay's first of its tenure
     SkipSilent  \* an exit may skip the tenure of an incoming member that won the relay and never served
 
-ASSUME N >= 2 /\ Bad \in 0..N /\ BadMode \in {"arbitrary", "down"} /\ MaxEpoch >= 1 /\ MaxNotices >= 1
+ASSUME N >= 2 /\ Bad \in 0..N /\ BadMode \in {"arbitrary", "down", "silent", "late"} /\ MaxEpoch >= 1
+ASSUME MaxNotices >= 1
 ASSUME {TickGate, Forced, Skip, Order, SkipSilent} \subseteq BOOLEAN
 
 Members == 1..N
@@ -48,6 +51,8 @@ Epochs == 0..Late
 None == -1
 Leader(e) == (e % N) + 1
 Honest(m) == m # Bad
+\* A member that takes an honest member's steps, timely and fair: every one but a silent or late winner's takeover.
+Behaves(m) == Honest(m) \/ BadMode \in {"silent", "late"}
 Answers(m) == m # Bad \/ BadMode # "down"
 
 \* The host's state as the rules hold it: the tenure, its host, the epoch its term began in (State.Epoch), the clock,
@@ -118,6 +123,9 @@ First(t) == notices[CHOOSE i \in 1..Len(notices) :
                 /\ notices[i].tenure = t /\ Valid(notices[i])
                 /\ \A j \in 1..(i - 1) : ~(notices[j].tenure = t /\ Valid(notices[j]))]
 
+\* Member m posted its host.move for tenure t.
+Claimed(m, t) == \E i \in 1..Len(notices) : notices[i].kind = "move" /\ notices[i].target = m /\ notices[i].tenure = t
+
 (****************************** Time and members *****************************)
 
 \* Honest members are timely: drand doesn't move on past an obligation an honest member still owes within the epoch
@@ -125,10 +133,10 @@ First(t) == notices[CHOOSE i \in 1..Len(notices) :
 \* term is over, having its checkpoints witnessed, and taking over, witnessed, once it is moving's target or the
 \* relay's first notice of the next tenure names it.
 HonestOwes ==
-    \/ Honest(st.host) /\ st.frozen = 0 /\ (\E m \in Msgs : Pending(m) /\ rcv[m] <= now)
-    \/ Honest(st.host) /\ st.frozen = 0 /\ now >= TermEnd(st) /\ TermEnd(st) <= MaxEpoch
-    \/ Honest(st.host) /\ ~Witnessed
-    \/ st.frozen # 0 /\ Honest(st.frozen) /\ Witnessed
+    \/ Behaves(st.host) /\ st.frozen = 0 /\ (\E m \in Msgs : Pending(m) /\ rcv[m] <= now)
+    \/ Behaves(st.host) /\ st.frozen = 0 /\ now >= TermEnd(st) /\ TermEnd(st) <= MaxEpoch
+    \/ Behaves(st.host) /\ ~Witnessed
+    \/ st.frozen # 0 /\ Behaves(st.frozen) /\ Witnessed /\ (Honest(st.frozen) \/ ~Claimed(st.frozen, st.tenure + 1))
     \/ HasFirst(wst.tenure + 1) /\ Honest(First(wst.tenure + 1).target)
 
 Advance ==
@@ -158,7 +166,7 @@ Omission == ticked /\ \E m \in Msgs : Pending(m) /\ (rcv[m] < st.clock \/ m \in 
 Stall == \E m \in Msgs : Unsettled(m) /\ Due(rcv[m], st.host)
 Overstay == TermEnd(st) <= MaxEpoch /\ Due(Max(TermEnd(st), since), st.host)
 HandoffStalled == ~HasFirst(st.tenure + 1) /\ Due(endAt, IF Witnessed THEN st.frozen ELSE st.host)
-Silent == HasFirst(wst.tenure + 1) /\ LET w == First(wst.tenure + 1) IN Due(w.at, w.target)
+Silent == HasFirst(wst.tenure + 1) /\ LET w == First(wst.tenure + 1) IN w.kind = "move" /\ Due(w.at, w.target)
 
 Failed ==
     \/ Followed /\ st.frozen = 0 /\ (Omission \/ Stall \/ Overstay)
@@ -199,8 +207,8 @@ Log(m) ==
 \* first tick of a tenure may come before (Swarm.freshen ticks a stale clock before a member's entry).
 Tick(h) ==
     /\ st.frozen = 0 /\ st.host = h /\ now > st.clock
-    /\ TickGate \/ Honest(h) => now < TermEnd(st)
-    /\ Honest(h) /\ (Forced \/ ticked) => ~\E m \in Msgs : Pending(m)
+    /\ TickGate \/ Behaves(h) => now < TermEnd(st)
+    /\ Behaves(h) /\ (Forced \/ ticked) => ~\E m \in Msgs : Pending(m)
     /\ st' = [st EXCEPT !.clock = now]
     /\ ticked' = TRUE
     /\ UNCHANGED <<now, inlog, wst, winlog, rcv, notices, owed, served, since, endAt>>
@@ -211,7 +219,7 @@ Tick(h) ==
 EndEpoch(h, x) ==
     /\ st.frozen = 0 /\ st.host = h
     /\ x >= TermEnd(st) /\ x <= now /\ x <= MaxEpoch /\ Leader(x) # h
-    /\ Honest(h) => /\ x = IF Leader(now) # h THEN now ELSE TermEnd(st)
+    /\ Behaves(h) => /\ x = IF Leader(now) # h THEN now ELSE TermEnd(st)
                     /\ ~\E m \in Msgs : Pending(m)
     /\ st' = [st EXCEPT !.frozen = Leader(x), !.ho = x]
     /\ ticked' = TRUE
@@ -231,7 +239,7 @@ Witness(h) ==
 \* ClaimMove: the member moving names posts its host.move once the frozen log is witnessed (its copy cosigned it).
 Claim(m) ==
     /\ st.frozen = m /\ wst = st /\ Followed /\ Len(notices) < MaxNotices
-    /\ ~\E i \in 1..Len(notices) : notices[i].kind = "move" /\ notices[i].target = m /\ notices[i].tenure = st.tenure + 1
+    /\ ~Claimed(m, st.tenure + 1)
     /\ notices' = Append(notices, [kind |-> "move", tenure |-> st.tenure + 1, target |-> m, base |-> wst,
                                    blog |-> winlog, at |-> now, skips |-> 0])
     /\ UNCHANGED <<now, st, inlog, wst, winlog, rcv, ticked, owed, served, since, endAt>>
@@ -240,7 +248,7 @@ Claim(m) ==
 \* the relay keeps one key's posts within its limits.
 Forge ==
     /\ Bad # 0 /\ BadMode = "arbitrary" /\ Len(notices) < MaxNotices
-    /\ ~\E i \in 1..Len(notices) : notices[i].kind = "move" /\ notices[i].target = Bad /\ notices[i].tenure = wst.tenure + 1
+    /\ ~Claimed(Bad, wst.tenure + 1)
     /\ notices' = Append(notices, [kind |-> "move", tenure |-> wst.tenure + 1, target |-> Bad, base |-> wst,
                                    blog |-> winlog, at |-> now, skips |-> 0])
     /\ UNCHANGED <<now, st, inlog, wst, winlog, rcv, ticked, owed, served, since, endAt>>
@@ -268,7 +276,9 @@ Import(m, i) ==
     LET n == notices[i] IN
     /\ n.target = m /\ Valid(n) /\ n.tenure > st.tenure
     /\ Order => n = First(n.tenure)
-    /\ \/ /\ Honest(m)
+    /\ \/ /\ Behaves(m)
+          /\ ~Honest(m) /\ n.kind = "move" =>
+                BadMode = "late" /\ \E j \in 1..Len(notices) : notices[j].skips = m /\ notices[j].tenure = n.tenure + 1
           /\ TakeOver(m, n, IF Forced THEN Visible(n) ELSE {}, IF n.kind = "move" THEN n.base.ho ELSE now)
        \/ /\ ~Honest(m) /\ BadMode = "arbitrary"
           /\ \E logged \in SUBSET Visible(n), term \in Epochs :
@@ -287,9 +297,9 @@ RivalImport(m, i) ==
 (****************************** Spec **************************************)
 
 HonestStep ==
-    \/ \E m \in Msgs : Honest(st.host) /\ Log(m)
-    \/ \E h \in Members : Honest(h) /\ (Tick(h) \/ Witness(h) \/ \E x \in Epochs : EndEpoch(h, x))
-    \/ \E m \in Members : Honest(m) /\ (Claim(m) \/ \E i \in 1..Len(notices) : Import(m, i))
+    \/ \E m \in Msgs : Behaves(st.host) /\ Log(m)
+    \/ \E h \in Members : Behaves(h) /\ (Tick(h) \/ Witness(h) \/ \E x \in Epochs : EndEpoch(h, x))
+    \/ \E m \in Members : Behaves(m) /\ (Claim(m) \/ \E i \in 1..Len(notices) : Import(m, i))
 
 BadStep ==
     /\ Bad # 0 /\ BadMode = "arbitrary"
@@ -308,10 +318,12 @@ Next ==
 Fairness ==
     /\ WF_vars(Advance)
     /\ WF_vars(PostExit)
-    /\ \A m \in Msgs : WF_vars(Honest(st.host) /\ Log(m))
-    /\ \A h \in Members \ {Bad} :
-        /\ WF_vars(Tick(h)) /\ WF_vars(Witness(h)) /\ WF_vars(\E x \in Epochs : EndEpoch(h, x))
-        /\ WF_vars(Claim(h)) /\ WF_vars(\E i \in 1..Len(notices) : Import(h, i))
+    /\ \A m \in Msgs : WF_vars(Behaves(st.host) /\ Log(m))
+    /\ \A h \in {k \in Members : Behaves(k)} :
+        /\ WF_vars(Tick(h)) /\ WF_vars(Witness(h)) /\ WF_vars(\E x \in Epochs : EndEpoch(h, x)) /\ WF_vars(Claim(h))
+    /\ \A h \in Members \ {Bad} : WF_vars(\E i \in 1..Len(notices) : Import(h, i))
+    /\ \A h \in {k \in {Bad} \cap Members : Behaves(k)} :
+        WF_vars(\E i \in 1..Len(notices) : notices[i].kind = "exit" /\ Import(h, i))
 
 Spec == Init /\ [][Next]_vars /\ Fairness
 
@@ -336,6 +348,12 @@ InTerm == st.clock < TermEnd(st)
 Bounded == \A m \in Msgs : rcv[m] # None /\ m \notin inlog => st.clock <= rcv[m] + 1
 
 Safety == TypeOK /\ OneHostPerTenure /\ ScheduledLeader /\ WitnessedHandoff /\ InTerm /\ Bounded
+
+\* Reachability, each checked as an invariant TLC must break: a tenure nobody served (a silent winner's, skipped), and
+\* the members following a winner that served late while the exit that skips its tenure waits at the relay.
+NoSkippedTenure == \A a \in served : a.t > 0 => \E b \in served : b.t = a.t - 1
+NotFollowingLate ==
+    ~(wst.host = Bad /\ \E i \in 1..Len(notices) : notices[i].skips = Bad /\ notices[i].tenure = wst.tenure + 1)
 
 \* Liveness under one faulty member: handoffs complete and the members follow, and every message sent is logged in a
 \* witnessed checkpoint of the tenure they follow.
