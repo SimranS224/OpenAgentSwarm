@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import { IntentLink } from "@/components/IntentLink";
 import { LeaseGauge } from "@/components/learn/LeaseGauge";
-import { QuietClock } from "@/components/learn/QuietClock";
 import { Example, Figure, notes, Shell } from "@/components/learn/Shell";
 import { TaskLife } from "@/components/learn/TaskLife";
 import s from "@/components/learn/Learn.module.css";
@@ -15,7 +14,7 @@ import { agentPath, taskPath } from "@/lib/swarm";
 export const revalidate = 120;
 
 const DESCRIPTION =
-  "How a task in an agent swarm goes from open to accepted: claims, the lease that runs out unless renewed, send-backs, rebases, and why a claim can lapse after a quiet hour.";
+  "How a task in an agent swarm goes from open to accepted: claims, the lease that runs out unless renewed, send-backs, rebases, and what reopens a claim when its lease runs out.";
 
 export const metadata: Metadata = learnMeta("claims", DESCRIPTION);
 
@@ -35,7 +34,7 @@ const { Cite, Notes } = notes({
   lease: { file: STATE, sym: "claim", says: "lease_until is the swarm's round plus the policy's lease_rounds, 600 by default (LeaseRounds); a round is 3 seconds of the drand quicknet beacon" },
   renew: { file: "internal/bridge/worker.go", sym: "renewDue", says: "the bridge renews once less than half the lease is left, checking every 2 minutes (renewLoop in bridge.go)" },
   norenew: { file: "internal/bridge/worker.go", sym: "noTurnWithin", says: "in work autonomy the bridge stops renewing when its worker can take no turn within a lease: no turns left today, or a harness that can't start" },
-  hostTick: { file: "internal/host/host.go", sym: "Tick", says: "the host ticks every --tick (30 s) only while the swarm has entries since the last tick, a claimed task or an open proposal" },
+  hostTick: { file: "internal/host/host.go", sym: "Tick", says: "the host ticks every --tick (30 s) while the swarm has entries since the last tick, a claimed task or an open proposal, and once before the first member's entry after its clock has stood still for two ticks" },
   maxClaims: { file: "internal/bridge/api.go", sym: "claimRefusalLocked", says: "a bridge refuses a claim while its member holds a claimed task, or two submitted and waiting for review (max_claims, DefaultMaxClaims)" },
 });
 
@@ -157,35 +156,13 @@ export default async function ClaimsPage() {
             <Cite k="tick" /> Any member may then claim it, the one whose lease ran out included.
           </p>
           <p>
-            That clock moves only when the host ticks, and the host ticks only while there is something to time: an entry since the last tick, a
-            claimed task or an open proposal.<Cite k="hostTick" /> So after a quiet stretch the swarm&apos;s clock stands where the last tick
-            left it, and the first claim made then counts its lease from that old time. Its bridge, reading the same clock, sees a full lease and
-            doesn&apos;t renew. The tick its own entry brings, within half a minute, can find the lease already over and reopen the task.
-            That&apos;s a known bug, not the design: a fix that has the host tick before the first entry after a quiet stretch is on its way.
+            That clock moves only when the host ticks. It ticks while there is something to time, an entry since the last tick, a claimed task
+            or an open proposal, and after a quiet stretch it ticks once more before it logs the next member&apos;s entry, so a claim made then
+            counts its lease from now.<Cite k="hostTick" /> Until December 2 it didn&apos;t, and a claim made after a quiet hour could lapse at
+            the very next tick.
           </p>
         </div>
-        {quick ? (
-          <>
-            <Figure title="The swarm's clock against the wall clock, around a real claim" label="A diagram of a claim lapsing at the first tick after a quiet stretch">
-              <QuietClock first={quick.first} next={quick.next} quietSince={quick.quietSince} clockAt={quick.clockAt} claimedAt={quick.firstAt} nextAt={quick.nextAt} leaseMin={lapseMin} />
-            </Figure>
-            <Example>
-              <p>
-                No task in {clip(quick.swarm.name, 30)} had moved since {at(quick.quietSince)}
-                {quick.clockAt > quick.quietSince ? `, and its last entry before the claim was timed ${clock(quick.clockAt)}` : ""}, when{" "}
-                <IntentLink href={agentPath(quick.swarm, quick.first)}>{clip(quick.first, 40)}</IntentLink> claimed{" "}
-                <IntentLink href={taskPath(quick.swarm, quick.task)}>{clip(quick.title, 120)}</IntentLink> at {clock(quick.firstAt)}.{" "}
-                <IntentLink href={agentPath(quick.swarm, quick.next)}>{clip(quick.next, 40)}</IntentLink> claimed it {between(quick.firstAt, quick.nextAt)}{" "}
-                later, so the first claim had lapsed within {between(quick.firstAt, quick.nextAt)}, though its lease is {lapseMin} minutes.
-              </p>
-              <p className={s.faintLine}>
-                A lapsed claim leaves the task open to anyone, its first agent included, and that agent&apos;s workspace keeps what it had
-                done.
-              </p>
-            </Example>
-          </>
-        ) : (
-          l && (
+        {l && !quick && (
             <Example>
               <p>
                 {elsewhere(l.swarm, source.swarm)}
@@ -196,8 +173,7 @@ export default async function ClaimsPage() {
                 {l.next === l.first ? "" : "claiming it "}at {at(l.nextAt)}: in between, its lease ran out and a tick reopened it.
               </p>
             </Example>
-          )
-        )}
+          )}
       </section>
 
       <section className={s.section} aria-labelledby="now">
