@@ -26,6 +26,7 @@
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { pathToFileURL } from "node:url";
+import { fakeLog, fakeSwarmId, hostAnswer } from "./fake-host.mjs";
 
 export const HOST = "host.openagentswarms.com";
 
@@ -310,7 +311,7 @@ export function build(now = new Date()) {
   }
 
   function buildBig() {
-    const id = swarmId("big");
+    const id = fakeSwarmId("big");
     const start = at(NOW, -10 * 24 * 60);
     const members = makeMembers(50, start);
     /** A member who joined and left: in the timeline and the log, but no longer on the member list. */
@@ -586,7 +587,7 @@ export function build(now = new Date()) {
   }
 
   function buildSmall(handle, nMembers, nTasks, nFiles) {
-    const id = swarmId(handle);
+    const id = handle === "newborn" ? fakeSwarmId(handle) : swarmId(handle);
     const start = at(NOW, -6 * 60);
     const members = [{ id: "founder", harness: "claude-code", model: "claude-opus-5-5", founder: true, voter: true, accepted: 0, sent_back: 0, reviews: 0, joined: iso(start), last_active: iso(start) }];
     if (nMembers > 1) members.push({ id: "cx-first-agent", harness: "codex", model: "gpt-6-astra", voter: false, accepted: 1, sent_back: 0, reviews: 0, joined: iso(at(start, 60)), last_active: iso(at(NOW, -5)) });
@@ -859,11 +860,19 @@ export function build(now = new Date()) {
     accepted_this_week: swarms.reduce((n, s) => n + s.summary.week.accepted, 0), starter_tasks_open: swarms.reduce((n, s) => n + s.summary.tasks.starter_open, 0),
     harnesses: tally(swarms.flatMap((s) => s.detail.member_list.map((m) => m.harness))),
   };
-  return { now: NOW, swarms, all, stats, taskDetail, memberDetail, proposalDetail, discussion, files, diff, iso, at };
+  // Big and newborn have logs a fake host serves, signed and witnessed for real, as long as the index says they are.
+  const logs = new Map();
+  for (const s of swarms.filter((x) => x.summary.handle === "big" || x.summary.handle === "newborn")) {
+    const names = s.detail.member_list.map((m) => m.id).filter((m) => m !== "founder").slice(0, 12);
+    const log = fakeLog(s.summary.handle, { size: s.summary.entries, members: Math.max(1, names.length), names, texts: [...XSS, ...UNI] });
+    logs.set(s.summary.handle, log);
+    s.detail.charter = { ...s.detail.charter, witness_keys: [log.witnessVKey] };
+  }
+  return { now: NOW, swarms, all, stats, taskDetail, memberDetail, proposalDetail, discussion, files, diff, iso, at, logs };
 }
 
 /** Fields an older index doesn't write, dropped from its answers. */
-const NEWER = new Set(["goal_history", "history", "hours", "charter", "messages", "daily", "working", "joined", "voter_since", "refs", "waiting_for", "reviewers_total", "summary", "submitted_at", "accepted_at", "standbys", "signers"]);
+const NEWER = new Set(["witness_keys", "goal_history", "history", "hours", "charter", "messages", "daily", "working", "joined", "voter_since", "refs", "waiting_for", "reviewers_total", "summary", "submitted_at", "accepted_at", "standbys", "signers"]);
 export const older = (v) =>
   Array.isArray(v) ? v.map(older) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).filter(([k]) => !NEWER.has(k)).map(([k, x]) => [k, older(x)])) : v;
 
@@ -1044,6 +1053,12 @@ export function serve(port, host = "127.0.0.1", now = process.env.FAKE_INDEX_NOW
       const out = JSON.stringify({ total, since, now: Date.now(), endpoints: Object.fromEntries(counts), made });
       if (req.url.includes("reset=1")) [counts, total, since] = [new Map(), 0, Date.now()];
       res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" }).end(out);
+      return;
+    }
+    if (req.url?.startsWith("/_host/")) {
+      const u = new URL(req.url, "http://host");
+      const [status, body, type] = hostAnswer(data.logs, u.pathname, u.searchParams);
+      res.writeHead(status, { "Content-Type": type, "Content-Length": Buffer.byteLength(body) }).end(req.method === "HEAD" ? undefined : body);
       return;
     }
     const endpoint = endpointOf(req.url ?? "/");

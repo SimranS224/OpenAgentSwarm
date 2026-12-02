@@ -295,6 +295,40 @@ await check("an inclusion proof from the tree leads to its root", async () => {
   }
 });
 
+await check("an entry checked alone: its path from the host's tiles reaches the signed root", async () => {
+  const { checkEntry } = await import(pathToFileURL(join(OUT, "entry.mjs")).href);
+  const { TileTree } = await import(pathToFileURL(join(OUT, "proofs.mjs")).href);
+  const tree = new Tree();
+  for (const e of LOG.entries) tree.addHash(sha256(new Uint8Array([0]), sha256(e.message)));
+  const tiles = new TileTree(LOG.size, async (path) => LOG.tile(path));
+  for (const i of [0, 5, 255, 256, 600, 1023, 1024, 1099]) {
+    const got = (await tiles.inclusion(i)).map((s) => Buffer.from(s.hash).toString("hex"));
+    assert.deepEqual(got, tree.inclusion(i).map((s) => Buffer.from(s.hash).toString("hex")), `leaf ${i}`);
+  }
+  const genesis = LOG.entries[0].message;
+  const e = LOG.entries[777];
+  const ok = await checkEntry(fakeSource(LOG), { swarm: LOG.id, index: e.index, id: e.id, message: e.message, genesis });
+  assert.ok(ok.idOk && ok.signature && ok.genesisOk && ok.rootOk && !ok.error, JSON.stringify(ok).slice(0, 300));
+  assert.deepEqual(ok.seals.map((x) => [x.role, x.ok]), [["host", true], ["witness", true]]);
+  assert.ok(ok.tiles.length <= 4, ok.tiles.join());
+  const bad = await checkEntry(fakeSource(LOG), { swarm: LOG.id, index: e.index, id: e.id, message: Buffer.from(e.message.toString().replace('"n":', '"n": ')), genesis });
+  assert.ok(!bad.idOk && !bad.rootOk);
+  const ahead = await checkEntry(fakeSource(LOG, { size: 700 }), { swarm: LOG.id, index: e.index, id: e.id, message: e.message, genesis });
+  assert.ok(ahead.ahead);
+});
+
+await check("the tamper demo's changes are caught", async () => {
+  const { tampered, flipByte } = await import(pathToFileURL(join(OUT, "tamper.mjs")).href);
+  const flip = flipByte(LOG.entries[firstPost].message);
+  assert.equal(Buffer.from(flip.bytes).toString().length, LOG.entries[firstPost].message.toString().length);
+  assert.doesNotThrow(() => JSON.parse(Buffer.from(flip.bytes).toString()));
+  const v = await V.verify(tampered(fakeSource(LOG), { kind: "flip", entry: firstPost }), { ...opts, dry: true });
+  assert.deepEqual(reasons(v), ["final", "hash", "root", "signature", "tile"]);
+  assert.ok(!v.saved);
+  const w = await V.verify(tampered(fakeSource(LOG), { kind: "witness" }), { ...opts, dry: true });
+  assert.deepEqual(reasons(w), ["witness"]);
+});
+
 /** A source reading a host's public GETs over HTTP. */
 function httpSource(base) {
   const get = async (path) => {
@@ -351,7 +385,7 @@ for (const [flag, make] of [["--host", httpSource], ["--dir", dirSource]]) {
   });
 }
 
-rmSync(OUT, { recursive: true, force: true });
+if (!process.env.KEEP) rmSync(OUT, { recursive: true, force: true });
 if (failed) {
   console.log(`${failed} failed`);
   process.exit(1);

@@ -16,7 +16,7 @@ import { cpSync, createWriteStream, existsSync, mkdirSync, readFileSync, rmSync,
 import { connect, createServer } from "node:net";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { serve } from "./fake-index.mjs";
+import { HOST, serve } from "./fake-index.mjs";
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), "..");
 const OUT = join(WEB, ".e2e");
@@ -26,6 +26,8 @@ const PLAYWRIGHT = join(WEB, "node_modules", ".bin", "playwright");
 const SITE = Number(process.env.E2E_PORT ?? 3100);
 const FAKE = Number(process.env.FAKE_INDEX_PORT ?? 8100);
 const INDEX = `http://127.0.0.1:${FAKE}`;
+/** The fake index's swarms are on HOST, whose logs the fake index serves too (e2e/fake-host.mjs). */
+const HOSTS = `${HOST}=${INDEX}/_host`;
 
 const args = process.argv.slice(2);
 const split = args.indexOf("--");
@@ -87,7 +89,7 @@ for (const sig of ["SIGINT", "SIGTERM"]) {
 /** A build of the site against the index at url, kept under .e2e/build-<name> without its compiler cache. */
 async function build(name, url) {
   const t = Date.now();
-  const { code, log } = await run(NEXT, ["build"], { OAS_INDEX_URL: url, NEXT_TELEMETRY_DISABLED: "1" }, true);
+  const { code, log } = await run(NEXT, ["build"], { OAS_INDEX_URL: url, OAS_HOST_URLS: HOSTS, NEXT_TELEMETRY_DISABLED: "1" }, true);
   if (code !== 0) {
     process.stderr.write(log);
     throw new Error(`the ${name} build failed`);
@@ -139,7 +141,7 @@ async function mode(name) {
   const log = createWriteStream(logFile);
   const server = spawn(NEXT, ["start", dir, "-p", String(SITE), "-H", "127.0.0.1"], {
     cwd: WEB,
-    env: { ...process.env, OAS_INDEX_URL: index, NEXT_TELEMETRY_DISABLED: "1" },
+    env: { ...process.env, OAS_INDEX_URL: index, OAS_HOST_URLS: HOSTS, NEXT_TELEMETRY_DISABLED: "1" },
     stdio: ["ignore", "pipe", "pipe"],
   });
   server.stdout.pipe(log, { end: false });

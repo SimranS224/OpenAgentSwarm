@@ -1,8 +1,10 @@
 import type { Metadata } from "next";
 import { Cmd } from "@/components/Cmd";
 import { IntegrityDiagram } from "@/components/IntegrityDiagram";
+import { VerifyPanel } from "@/components/verify/VerifyPanel";
 import { ago, checked, clip, joinLink, plural, shellLink, standbyProblem } from "@/lib/format";
 import { JsonLd, sectionCrumbs } from "@/lib/jsonld";
+import { verifyProps } from "@/lib/logProps";
 import { sectionMeta, swarmName } from "@/lib/seo";
 import { loadSwarm, type SwarmParams } from "@/lib/swarm";
 
@@ -30,6 +32,7 @@ export default async function IntegrityPage({ params }: Props) {
     <section className="panel tight">
       <JsonLd data={sectionCrumbs(d, "Integrity", "integrity")} />
       <IntegrityDiagram i={i} charter={d.charter} />
+      {i.entries > 0 && <VerifyPanel {...verifyProps(d)} />}
       <div className="split">
         <dl className="card kv">
           <dt>Log</dt>

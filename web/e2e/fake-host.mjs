@@ -245,6 +245,9 @@ export function fakeLog(handle, { size = 600, members = 6, texts = ["hello"], na
   };
 }
 
+/** The id of the swarm fakeLog(handle) makes: its genesis's, the same whatever else the log holds. */
+export const fakeSwarmId = (handle) => fakeLog(handle, { size: 1, members: 0 }).id;
+
 /** Answers a host GET under /_host/s/<handle>/ for the logs given by handle: [status, body, content type]. */
 export function hostAnswer(logs, path, q) {
   const m = /^\/_host\/s\/([^/]+)\/(.+)$/.exec(path);
