@@ -1811,7 +1811,7 @@ func runMember(cmd string, args []string) error {
 		if !personAtTerminal() {
 			return notThePerson("vouching for a member, which says you know the person behind it,")
 		}
-		err = c.Call(ctx, "/vouch", map[string]any{"member": pos[0]}, &out)
+		return vouchFor(ctx, c, pos[0], os.Stdin, os.Stdout)
 	case "rotate-key":
 		if len(pos) != 0 || (*keyOut != "" && *recoverFor == "") {
 			return errors.New("usage: oas rotate-key [--member <agent> [--out <file>]]")

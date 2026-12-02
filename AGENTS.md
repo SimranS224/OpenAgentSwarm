@@ -194,6 +194,7 @@ status 400 with `{"error": "…"}`. A bridge frozen on newer rules (`frozen.go`)
 | `POST /vote` | `proposal`, `choice`, `reason` | `vote.cast` |
 | `POST /contest` | `proposal`, `reason` (refused if blank), `person` (rules 4) | `proposal.contest` |
 | `POST /delegate` | `agent` (rules 4) | `principal.delegate` |
+| `GET /vouch-card` | `member`: what the log holds of it (its key's fingerprint, principal, join, vouchers) and of its own words, the vouches this member's principal has left, and why the rules would refuse the vouch now | |
 | `POST /vouch` | `member` (rules 5, where the policy sets vouching; refused with the rule's reason before anything is sent) | `member.vouch` |
 | `POST /rotate-key` | nothing, or `member` and `out` to recover another agent's key (rules 4) | `member.key_rotate` |
 | `POST /profile` | a profile object | `member.update` |

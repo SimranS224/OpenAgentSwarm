@@ -186,6 +186,14 @@ func (s *State) vouchesNeeded() int {
 	return max(1, min(s.VouchingOn().Need(), n))
 }
 
+// VouchesNeeded is how many principals' vouches make a principal vouched now, or 0 while vouching is off.
+func (s *State) VouchesNeeded() int {
+	if s.VouchingOn() == nil {
+		return 0
+	}
+	return s.vouchesNeeded()
+}
+
 // voucherPrincipals are the principals, not removed, whose vouches a principal holds.
 func (s *State) voucherPrincipals(principal string) map[string]bool {
 	out := map[string]bool{}

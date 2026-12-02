@@ -1915,6 +1915,7 @@ func (b *Bridge) Status() map[string]any {
 	if me != nil {
 		out["accepted"], out["sent_back"], out["reviews"] = me.Accepted, me.SentBack, me.Reviews
 		out["key"] = didOf(b.key)
+		out["fingerprint"] = proto.Fingerprint(didOf(b.key)) // what this member reads to someone vouching for it
 	}
 	if i, ok := b.alarmKeys[keyAlarm]; ok {
 		out["key_lost"] = b.alarms[i]

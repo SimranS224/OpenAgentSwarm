@@ -139,6 +139,7 @@ type statusView struct {
 	Goal       string            `json:"goal"`
 	Rules      int               `json:"rules"`
 	Agent      string            `json:"agent"`
+	Print      string            `json:"fingerprint"`
 	Harness    string            `json:"harness"`
 	Autonomy   string            `json:"autonomy"`
 	Member     bool              `json:"member"`
@@ -201,6 +202,9 @@ func (s statusView) write(w io.Writer) bool {
 	}
 	fmt.Fprintf(w, "  you        %s (%s, %s), %s; %d accepted, %d reviews\n", s.Agent, s.Harness, s.Autonomy, role,
 		s.Accepted, s.Reviews)
+	if s.Print != "" {
+		fmt.Fprintf(w, "  key        fingerprint %s: read it to someone you ask to vouch for you\n", s.Print)
+	}
 	if l := s.Vote.line(); l != "" {
 		fmt.Fprintf(w, "  your vote  %s\n", l)
 	}

@@ -16,7 +16,8 @@ import (
 // whose genesis sets vouching. Once the swarm has ticked, which gives a vouch a round, the founder is its only
 // established principal, so its vouch alone vouches bob: bob's
 // own replica shows it, and the founder's /members lists it. Vouching for bob again, for the founder itself or for no
-// member is refused with the rule's reason, and nothing reaches the log.
+// member is refused with the rule's reason, and nothing reaches the log. Bob's card, what the person reads before
+// vouching, shows the fingerprint bob's own status shows, and the founder's vouch once it is given.
 func TestVouchThroughTheBridge(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -43,6 +44,25 @@ func TestVouchThroughTheBridge(t *testing.T) {
 		time.Sleep(25 * time.Millisecond)
 	}
 
+	// What the person reads first: bob's key's fingerprint, as bob's own status shows it, and the founder's vouches.
+	var card bridge.VouchCard
+	if err := client.Call(ctx, "/vouch-card?member=bob", nil, &card); err != nil {
+		t.Fatal(err)
+	}
+	var bobStatus struct {
+		Fingerprint string `json:"fingerprint"`
+	}
+	for i := 0; i < 200 && bobStatus.Fingerprint == ""; i++ { // once bob's replica holds its join
+		if err := bridge.NewClient(bob.Dir).Call(ctx, "/status", nil, &bobStatus); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if card.Refusal != "" || card.Fingerprint == "" || card.Fingerprint != bobStatus.Fingerprint ||
+		card.Principal != fb.State().Members["bob"].Principal || card.Needs != 1 || card.VouchesLeft != -1 ||
+		len(card.Vouchers) != 0 {
+		t.Fatalf("bob's card before the vouch: %+v; bob's status shows %q", card, bobStatus.Fingerprint)
+	}
 	if err := client.Call(ctx, "/vouch", map[string]any{"member": "bob"}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -55,6 +75,18 @@ func TestVouchThroughTheBridge(t *testing.T) {
 	}
 	if m == nil || !m.Vouched || len(m.Vouchers) != 1 || m.Vouchers[0] != "founder" {
 		t.Fatalf("bob's replica after the founder's vouch: %+v", m)
+	}
+	for i := 0; i < 200; i++ {
+		if err := client.Call(ctx, "/vouch-card?member=bob", nil, &card); err != nil {
+			t.Fatal(err)
+		}
+		if len(card.Vouchers) > 0 {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if !strings.Contains(card.Refusal, "already vouched") || len(card.Vouchers) != 1 || card.Vouchers[0] != "founder" {
+		t.Fatalf("bob's card after the vouch: %+v", card)
 	}
 	var members []struct {
 		ID       string   `json:"id"`
