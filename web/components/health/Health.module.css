@@ -854,7 +854,7 @@ a.score:hover {
   }
 }
 
-@media (prefers-reduced-motion: no-preference) {
+@media screen and (prefers-reduced-motion: no-preference) {
   a.score {
     transition: background-color 0.15s, border-color 0.15s;
   }

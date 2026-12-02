@@ -766,6 +766,16 @@ export function healthOf(
         ...(STANDBY.test(s.name) ? [{ label: "Or propose dropping this one", cmd: `oas propose-standby --remove ${s.name} --rationale "why"` }] : []),
       ],
     });
+  if (d.charter && standbys.length === 0 && !d.charter.standbys?.length)
+    recs.push({
+      key: "no-standby",
+      area: "integrity",
+      tone: "warn",
+      impact: 35,
+      title: ["No standby is named, so if the host fails the swarm has nowhere to move."],
+      why: ["A standby keeps a checked copy of the log and cosigns its checkpoints; voters can move the swarm there with nothing lost."],
+      steps: [{ label: "Propose one", cmd: `oas propose-standby https://standby.example.org --rationale "why"` }],
+    });
   if (ig.signers !== undefined && witnesses.length && cosigned < quorum)
     recs.push({
       key: "witnesses",
