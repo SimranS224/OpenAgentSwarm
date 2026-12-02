@@ -6,6 +6,7 @@ import { IntentLink } from "@/components/IntentLink";
 import { describeEntries, entryLine, kindLabel, timeEntries, type EntryView } from "@/lib/logEntry";
 import { agentHref, entryPath, hostApi, PAGE, proposalHref, taskHref, utcTime } from "@/lib/logPaths";
 import { parseEntries } from "@/lib/verify/page";
+import { proxySource } from "@/lib/verify/source";
 import s from "./Log.module.css";
 
 type Props = {
@@ -64,10 +65,9 @@ function rows(list: EntryView[], fold: boolean): Row[] {
   return out;
 }
 
+/** A page of the log through the site's pass-through, read in parts where it is too large to pass on whole. */
 async function fetchPage(base: string, page: number): Promise<EntryView[]> {
-  const res = await fetch(`${base}/entries?from=${page * PAGE}&limit=${PAGE}`);
-  if (!res.ok) throw new Error(res.status === 504 ? "the host isn't answering" : `the host answered ${res.status}`);
-  const list = parseEntries(new Uint8Array(await res.arrayBuffer()));
+  const list = parseEntries(await proxySource(base).entries(page * PAGE, PAGE));
   if (typeof list === "string") throw new Error("the host's entries don't parse");
   return describeEntries(list);
 }

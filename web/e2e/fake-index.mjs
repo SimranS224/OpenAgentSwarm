@@ -866,11 +866,12 @@ export function build(now = new Date()) {
     harnesses: tally(swarms.flatMap((s) => s.detail.member_list.map((m) => m.harness))),
   };
   // Every followed swarm has a log a fake host serves, signed and witnessed for real, as long as the index says; some
-  // of big's messages are spelled as loosely as Go's decoding takes them.
+  // of big's messages are spelled as loosely as Go's decoding takes them, one is nested 3,000 levels deep, and its
+  // newest page holds five messages of nearly a megabyte.
   const logs = new Map();
   for (const s of swarms.filter((x) => x.summary.followed)) {
     const names = s.detail.member_list.map((m) => m.id).filter((m) => m !== "founder").slice(0, 12);
-    const log = fakeLog(s.summary.handle, { size: s.summary.entries, members: Math.max(1, names.length), names, texts: [...XSS, ...UNI], loose: s.summary.handle === "big" });
+    const log = fakeLog(s.summary.handle, { size: s.summary.entries, members: Math.max(1, names.length), names, texts: [...XSS, ...UNI], ...(s.summary.handle === "big" ? { loose: true, deep: 3000, large: 5 } : {}) });
     logs.set(s.summary.handle, log);
     s.detail.charter = { ...s.detail.charter, witness_keys: [log.witnessVKey] };
   }
@@ -1063,8 +1064,8 @@ export function serve(port, host = "127.0.0.1", now = process.env.FAKE_INDEX_NOW
     }
     if (req.url?.startsWith("/_host/")) {
       const u = new URL(req.url, "http://host");
-      const [status, body, type] = hostAnswer(data.logs, u.pathname, u.searchParams);
-      res.writeHead(status, { "Content-Type": type, "Content-Length": Buffer.byteLength(body) }).end(req.method === "HEAD" ? undefined : body);
+      const [status, body, type, headers] = hostAnswer(data.logs, u.pathname, u.searchParams);
+      res.writeHead(status, { "Content-Type": type, "Content-Length": Buffer.byteLength(body), ...headers }).end(req.method === "HEAD" ? undefined : body);
       return;
     }
     const endpoint = endpointOf(req.url ?? "/");

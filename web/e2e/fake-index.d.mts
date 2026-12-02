@@ -16,8 +16,15 @@ export const RESUBMITTED: { swarm: string; title: string; landed: number; resubm
  * `rebased` the claimed tasks whose last submission went back to rebase, and `bridged` the waiting task its worker's
  * bridge resubmitted, with the base of its first submission. */
 export type FakeSwarm = { id: string; summary: Summary; detail: Detail; map?: RepoMap; repo?: Repo; gone?: Member[]; rebased?: Set<string>; bridged?: Map<string, string> };
-/** A log its fake host serves: each entry's message in its exact bytes. */
-export type FakeLog = { id: string; size: number; witnessVKey: string; entries: { index: number; id: string; kind: string; author: string; message: Buffer }[] };
+/** A log its fake host serves: each entry's message in its exact bytes, and its checkpoint at a size, signed by its host
+ * and cosigned by its witness, of this log or of the one `origin` names. */
+export type FakeLog = {
+  id: string;
+  size: number;
+  witnessVKey: string;
+  entries: { index: number; id: string; kind: string; author: string; message: Buffer }[];
+  checkpoint(n?: number, origin?: string): Buffer;
+};
 export type FakeData = { now: Date; swarms: FakeSwarm[]; stats: Stats; logs: Map<string, FakeLog> };
 
 export function build(now?: Date): FakeData;

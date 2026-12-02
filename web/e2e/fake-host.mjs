@@ -25,14 +25,33 @@ const sha = (...parts) => {
 const b64 = (b) => Buffer.from(b).toString("base64");
 const b64url = (b) => Buffer.from(b).toString("base64url");
 
-/** RFC 8785 for the plain JSON the generator builds. */
+class Lit {
+  constructor(s) {
+    this.s = s;
+  }
+}
+
+/** RFC 8785 for the plain JSON the generator builds, from a stack of what's left to write: a message may nest deep. */
 export function canonical(v) {
-  if (v === null || typeof v !== "object") return JSON.stringify(v);
-  if (Array.isArray(v)) return `[${v.map(canonical).join(",")}]`;
-  return `{${Object.keys(v)
-    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
-    .map((k) => `${JSON.stringify(k)}:${canonical(v[k])}`)
-    .join(",")}}`;
+  const out = [];
+  const todo = [v];
+  while (todo.length) {
+    const x = todo.pop();
+    if (x instanceof Lit) out.push(x.s);
+    else if (x === null || typeof x !== "object") out.push(JSON.stringify(x));
+    else {
+      const keys = Array.isArray(x) ? undefined : Object.keys(x).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+      const vals = keys ? keys.map((k) => x[k]) : x;
+      todo.push(new Lit(keys ? "}" : "]"));
+      for (let i = vals.length - 1; i >= 0; i--) {
+        todo.push(vals[i]);
+        if (keys) todo.push(new Lit(`${JSON.stringify(keys[i])}:`));
+        if (i) todo.push(new Lit(","));
+      }
+      todo.push(new Lit(keys ? "{" : "["));
+    }
+  }
+  return out.join("");
 }
 
 const B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
@@ -108,8 +127,12 @@ const JWS = b64url(Buffer.from('{"alg":"Ed25519"}'));
  * with; the checkpoint covers them all. `omit` leaves out the message that would have been that entry, as a host that drops
  * one would, its author's next message still naming it. `loose` has some members' messages name their prev as "Prev"
  * and carry a metadata field the signature doesn't cover, as Go's decoding lets any member sign and the host logs.
+ * `deep` has a member post a message nested that many levels in all, as deep as Go decodes (Go refuses past 10,000 in
+ * a page of entries, two levels of which are the page's), in an action field the rules don't read; `large` has that many
+ * members post a message of nearly a megabyte, as large as a host takes, among the log's newest entries, so its newest
+ * page is more than a serverless function answers at once.
  */
-export function fakeLog(handle, { size = 600, members = 6, texts = ["hello"], names = [], omit = -1, loose = false } = {}) {
+export function fakeLog(handle, { size = 600, members = 6, texts = ["hello"], names = [], omit = -1, loose = false, deep = 0, large = 0 } = {}) {
   const host = keyOf(`${handle}/host`);
   // The first witness key from the handle's seed whose base64 holds a "+", as about half of real keys do.
   let witness = keyOf(`${handle}/witness`);
@@ -179,11 +202,22 @@ export function fakeLog(handle, { size = 600, members = 6, texts = ["hello"], na
 
   const open = [];
   let finalAt = 0;
+  let deepLeft = deep ? 1 : 0;
+  let largeLeft = large;
   for (let k = 0; entries.length < size; k++) {
     const who = ids[1 + (k % (ids.length - 1))];
     const key = keys.get(who);
     const text = texts[k % texts.length];
     if (k % 3 === 0) tick();
+    else if (deepLeft && entries.length > size / 4) {
+      deepLeft--;
+      let nest = [];
+      for (let d = 5; d < deep; d++) nest = [nest];
+      append(who, key, { oas: "msg.post", nest }, { context: swarm, text });
+    } else if (largeLeft && entries.length >= size - 4 * large) {
+      largeLeft--;
+      append(who, key, { oas: "msg.post", attachment: "0123456789abcdef".repeat(56_000) }, { context: swarm, text });
+    }
     else if (k % 7 === 1) {
       const id = append("founder", keys.get("founder"), { oas: "task.create", title: `Lemma ${k}: ${Array.from(text).slice(0, 60).join("")}`, body: text }, { context: swarm });
       open.push({ id: "t-" + id.slice(7, 17), thread: id, step: 0 });
@@ -202,14 +236,14 @@ export function fakeLog(handle, { size = 600, members = 6, texts = ["hello"], na
     } else append(who, key, { oas: "msg.post" }, { context: swarm, text });
   }
 
-  function signedCheckpoint(n) {
-    const text = `${NAME}/s/${swarm}/0\n${n}\n${b64(roots[n])}\n`;
+  function signedCheckpoint(n, origin = `${NAME}/s/${swarm}/0`) {
+    const text = `${origin}\n${n}\n${b64(roots[n])}\n`;
     const line = (name, id, sig) => `— ${name} ${b64(Buffer.concat([id, sig]))}\n`;
     return { text, host: line(NAME, keyId(NAME, 0x01, host.pub), sign(null, Buffer.from(text), host.priv)), line };
   }
-  /** The checkpoint at size n, signed by the host and cosigned by the witness. */
-  function cosigned(n) {
-    const { text, host: h, line } = signedCheckpoint(n);
+  /** The checkpoint at size n, signed by the host and cosigned by the witness, of this log or of the one `origin` names. */
+  function cosigned(n, origin) {
+    const { text, host: h, line } = signedCheckpoint(n, origin);
     const ts = Buffer.alloc(8);
     ts.writeBigUInt64BE(BigInt(COSIGNED_AT));
     const sig = sign(null, Buffer.from(`cosignature/v1\ntime ${COSIGNED_AT}\n${text}`), witness.priv);
@@ -247,7 +281,7 @@ export function fakeLog(handle, { size = 600, members = 6, texts = ["hello"], na
     entries,
     size: entries.length,
     root: (n = entries.length) => b64(roots[n]),
-    checkpoint: (n = entries.length) => cosigned(n),
+    checkpoint: (n = entries.length, origin) => cosigned(n, origin),
     page,
     tile,
     proof: (from, to) => (from > 0 && from <= to && to <= entries.length ? subproof(records, from, 0, to, true, memo).map(b64) : undefined),
@@ -257,7 +291,11 @@ export function fakeLog(handle, { size = 600, members = 6, texts = ["hello"], na
 /** The id of the swarm fakeLog(handle) makes: its genesis's, the same whatever else the log holds. */
 export const fakeSwarmId = (handle) => fakeLog(handle, { size: 1, members: 0 }).id;
 
-/** Answers a host GET under /_host/s/<handle>/ for the logs given by handle: [status, body, content type]. */
+/**
+ * Answers a host GET under /_host/s/<handle>/ for the logs given by handle: [status, body, content type, headers]. A
+ * tile of level 9, past any log, redirects to the fake index's own request count, as a host might send the site's
+ * server to an address only it reaches.
+ */
 export function hostAnswer(logs, path, q) {
   const m = /^\/_host\/s\/([^/]+)\/(.+)$/.exec(path);
   const log = m && logs.get(decodeURIComponent(m[1]));
@@ -273,6 +311,7 @@ export function hostAnswer(logs, path, q) {
     const p = log.proof(int("from"), int("to"));
     return p ? [200, JSON.stringify(p) + "\n", "application/json"] : [400, "bad range\n", "text/plain"];
   }
+  if (rest.startsWith("tile/9/")) return [302, "", "text/plain", { Location: "/_count" }];
   if (rest.startsWith("tile/")) {
     const t = log.tile(rest.slice(5));
     return t ? [200, t, "application/octet-stream"] : [404, "tile beyond the log\n", "text/plain"];
