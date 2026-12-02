@@ -7,7 +7,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 
 version=v1.8.0
 url=https://github.com/tlaplus/tlaplus/releases/download/$version/tla2tools.jar
-sha256=df7cef5d37bcca879817424c001696e07fd094d68a72690449af3045fd972469
+sha256=71c10e61d3ffe3b55549a9915142f5e2da106449d83119ee5418524ac719aae7
 jar=${TLA2TOOLS:-${XDG_CACHE_HOME:-$HOME/.cache}/tlaplus/$version/tla2tools.jar}
 
 digest() { if command -v sha256sum > /dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
@@ -42,6 +42,13 @@ expect=(
   "seen-late pass"
   "seen-adversary pass"
   "seen-collude pass"
+  "audit-honest pass"
+  "audit-seen pass"
+  "audit-late pass"
+  "audit-third pass"
+  "audit-adversary pass"
+  "audit-seen-adversary pass"
+  "audit-collude pass"
 )
 
 failed=0
