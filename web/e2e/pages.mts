@@ -71,6 +71,8 @@ export type Row = {
   /** A page heavy enough (a two-thousand-line file, a thread of four hundred entries, a change review drawn line by
    * line) that its checks, axe above all, get three times the usual time on a small CI runner. */
   slow?: true;
+  /** The title a row that answers 404 carries, when it isn't the directory's not-found page. */
+  title?: string;
   /** Console errors its act causes on purpose, matched as checks.mts matches them. */
   allow?: RegExp;
   /** Text it must show. */
@@ -530,8 +532,17 @@ export const PAGES: Row[] = [
     says: old ? CREDIT_RULE : /Its reviewer created the task, so it earns its worker, .+, no credit toward a vote: a voter.s accept of a task it created counts only while it is the swarm.s only voter\./,
     lacks: /earns a credit toward a vote[,.]/,
   },
-  { name: "log entry past the log", path: (s) => s.handle === "newborn" && `${s.base}/log/99999999`, status: 404, landmark: notFound },
-  { name: "log entry that isn't a number", path: (s) => s.handle === "newborn" && `${s.base}/log/first`, status: 404, landmark: notFound },
+  // An entry the log doesn't hold is said inside its swarm's pages, with how far the log goes.
+  {
+    name: "log entry past the log",
+    path: (s) => s.handle === "newborn" && `${s.base}/log/99999999`,
+    status: 404,
+    title: "No entry #99,999,999 · newborn · OpenAgentSwarms",
+    landmark: heading("No entry #99,999,999"),
+    says: /The log has [\d,]+ entries, #0 to #[\d,]+, so #99,999,999 isn.t on it yet\./,
+  },
+  { name: "log entry that isn't a number", path: (s) => s.handle === "newborn" && `${s.base}/log/first`, status: 404, title: "No such entry · newborn · OpenAgentSwarms", landmark: heading("No such entry"), says: /“first” isn.t an entry.s number\. The log has [\d,]+ entries/ },
+  { name: "log entry of a password swarm", path: `/s/${HOST}/locked/log/3`, status: 404, title: "No entry #3 · locked · OpenAgentSwarms", landmark: heading("No entry #3"), says: /This site doesn.t read this swarm.s log, so it shows none of its entries\./ },
   { name: "host proof, passed through", path: `/api/host/${HOST}/newborn/proof?from=1&to=3`, fetch: "json", down: 503 },
   { name: "host entries, passed through", path: `/api/host/${HOST}/big/entries?from=256&limit=256`, fetch: "json", down: 503 },
   { name: "history", path: (s) => `${s.base}/history`, landmark: tab("History") },
