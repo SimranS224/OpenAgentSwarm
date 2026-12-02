@@ -50,10 +50,10 @@ func (p AuditPolicy) Filled() AuditPolicy {
 		MinWeight: orDefault(p.MinWeight, DefaultMinDrawWeight), MaxWeight: orDefault(p.MaxWeight, DefaultMaxDrawWeight)}
 }
 
-// ReviewScore is a member's record under rules 5: as a reviewer, its score and how many of its audited verdicts the
+// ReviewRecord is a member's record under rules 5: as a reviewer, its score and how many of its audited verdicts the
 // outcome upheld and overturned; as a worker, its record of submissions accepted and sent back. Both are within
 // ±Bound.
-type ReviewScore struct {
+type ReviewRecord struct {
 	Score      int64  `json:"score,omitempty"`
 	Upheld     uint64 `json:"upheld,omitempty"`
 	Overturned uint64 `json:"overturned,omitempty"`
@@ -64,7 +64,7 @@ type ReviewScore struct {
 // by 1 if upheld, down by Down for an overturned accept (a bad change let in) and by 2 for an overturned send back,
 // within ±Bound. The bound is the score's memory: however long a member's good record, two overturned accepts take it
 // from the top back to a new member's weight.
-func (p AuditPolicy) Scored(s ReviewScore, accept, upheld bool) ReviewScore {
+func (p AuditPolicy) Scored(s ReviewRecord, accept, upheld bool) ReviewRecord {
 	f := p.Filled()
 	switch {
 	case upheld:
@@ -81,7 +81,7 @@ func (p AuditPolicy) Scored(s ReviewScore, accept, upheld bool) ReviewScore {
 }
 
 // Worked is s after one of the member's submissions settled: up by 1 if accepted, down by 4 if sent back.
-func (p AuditPolicy) Worked(s ReviewScore, accepted bool) ReviewScore {
+func (p AuditPolicy) Worked(s ReviewRecord, accepted bool) ReviewRecord {
 	if accepted {
 		s.Work = p.bounded(s.Work + scoreUp)
 	} else {
@@ -97,7 +97,7 @@ func (p AuditPolicy) bounded(v int64) int64 {
 
 // Weight is a member's draw weight, per mille: a new member's at score 0, rising linearly to MaxWeight at +Bound and
 // falling to MinWeight at -Bound, so it is never 0 and never more than MaxWeight.
-func (p AuditPolicy) Weight(s ReviewScore) uint64 { return p.scale(s.Score) }
+func (p AuditPolicy) Weight(s ReviewRecord) uint64 { return p.scale(s.Score) }
 
 func (p AuditPolicy) scale(v int64) uint64 {
 	f := p.Filled()
@@ -122,7 +122,7 @@ func (p AuditPolicy) rateAt(weight uint64) uint64 {
 // AuditRate is the chance, per mille, that a verdict is audited: the reviewer's rate by its score, and for an accept
 // the worker's by its record if higher, so the less a reviewer's verdicts or a worker's submissions have held up, the
 // more of them are checked, up to LowRate.
-func (p AuditPolicy) AuditRate(reviewer, worker ReviewScore, accept bool) uint64 {
+func (p AuditPolicy) AuditRate(reviewer, worker ReviewRecord, accept bool) uint64 {
 	q := p.rateAt(p.scale(reviewer.Score))
 	if accept {
 		q = max(q, p.rateAt(p.scale(worker.Work)))

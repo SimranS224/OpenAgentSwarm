@@ -36,6 +36,9 @@ func wilsonLower(k, n int) float64 {
 // noteRecordLocked counts a task.review into the reviewer's and the worker's records. Call with b.mu held, after the
 // entry applied.
 func (b *Bridge) noteRecordLocked(eff state.Effect) {
+	for _, id := range eff.Settled {
+		b.noteOutcomeLocked(id)
+	}
 	if eff.Kind != "task.review" {
 		return
 	}
@@ -61,6 +64,9 @@ func (b *Bridge) noteRecordLocked(eff state.Effect) {
 	}
 	reviewer, worker := rec(eff.Author), rec(t.Submission.By)
 	reviewer.Reviews++
+	if t.Draw != nil && len(t.Draw.Verdicts) > 0 {
+		return // rules 5: the outcome counts once the verdicts settle it (noteOutcomeLocked)
+	}
 	if t.Status == "accepted" && t.Reviewer == eff.Author {
 		reviewer.AcceptsGiven++
 		worker.Accepted++
@@ -105,4 +111,28 @@ func (b *Bridge) Records() map[string]Record {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.recordsLocked()
+}
+
+// noteOutcomeLocked counts the outcome of a rules-5 submission whose verdicts settled it into its worker's record, and
+// an accept into the record of the member whose verdict it was. Call with b.mu held, after the entry applied.
+func (b *Bridge) noteOutcomeLocked(id string) {
+	t := b.st.Tasks[id]
+	if t == nil || t.Submission == nil {
+		return
+	}
+	if b.records == nil {
+		b.records = map[string]*Record{}
+	}
+	rec := func(id string) *Record {
+		if b.records[id] == nil {
+			b.records[id] = &Record{}
+		}
+		return b.records[id]
+	}
+	if t.Status == "accepted" {
+		rec(t.Submission.By).Accepted++
+		rec(t.Reviewer).AcceptsGiven++
+	} else {
+		rec(t.Submission.By).SentBack++
+	}
 }

@@ -318,34 +318,65 @@ func checkGovPolicy(p Policy) error {
 	return c.check(false)
 }
 
+// policyChange5 is a rules-5 policy.set: rules 4's fields and the audit policy, which replaces the swarm's whole; an
+// empty object ({}) goes back to its defaults.
+type policyChange5 struct {
+	policyChange4
+	Audit *AuditPolicy `json:"audit,omitempty"`
+}
+
+// parsePolicyChange reads a policy.set value under the swarm's rules from 4 on: rules 4 doesn't read rules 5's fields.
+func parsePolicyChange(v string, rules int) (policyChange5, error) {
+	if rules < 5 {
+		c, err := parsePolicyChange4(v)
+		return policyChange5{policyChange4: c}, err
+	}
+	var c policyChange5
+	if err := readValue(v, &c); err != nil {
+		return c, fmt.Errorf("a policy change is a JSON object of policy fields: %w", err)
+	}
+	if err := c.policyChange4.check(c.Audit != nil); err != nil {
+		return c, err
+	}
+	if c.Audit != nil {
+		return c, checkAuditPolicy(*c.Audit)
+	}
+	return c, nil
+}
+
 func parsePolicyChange4(v string) (policyChange4, error) {
 	var c policyChange4
 	if err := readValue(v, &c); err != nil {
 		return c, fmt.Errorf("a policy change is a JSON object of policy fields: %w", err)
 	}
+	return c, c.check(false)
+}
+
+// check checks a policy change's fields; more says it sets a field of later rules.
+func (c policyChange4) check(more bool) error {
 	p := c.PolicyChange
 	if p.MinOpen != nil || p.MaxOpen != nil {
-		return c, errors.New("rules 4 opens each change type for its own window: set windows, not min_open_rounds or " +
+		return errors.New("rules 4 opens each change type for its own window: set windows, not min_open_rounds or " +
 			"max_open_rounds")
 	}
 	if p.Listed == nil && p.Lease == nil && p.Standbys == nil && p.Relay == nil && p.Witnesses == nil &&
-		p.WitnessQuorum == nil && c.GovChange.empty() {
-		return c, errors.New("a policy change must set something")
+		p.WitnessQuorum == nil && c.GovChange.empty() && !more {
+		return errors.New("a policy change must set something")
 	}
 	if p.Lease != nil && (*p.Lease == 0 || *p.Lease > maxWindowRounds) {
-		return c, errors.New("round counts must be between 1 and ten times the default maximum")
+		return errors.New("round counts must be between 1 and ten times the default maximum")
 	}
 	if p.Standbys != nil {
 		if err := checkStandbys(*p.Standbys, true); err != nil {
-			return c, err
+			return err
 		}
 	}
 	if p.Relay != nil && *p.Relay != (Relay{}) {
 		if err := checkRelay(p.Relay); err != nil {
-			return c, err
+			return err
 		}
 	}
-	return c, c.GovChange.check(true)
+	return c.GovChange.check(true)
 }
 
 // CharterChange is a charter.set value: the charter fields it sets, each left out to keep it.
@@ -790,7 +821,7 @@ func (s *State) checkChange4(typ, value string) (rule, window, subject string, e
 		}
 		return ruleMargin, typ, m.Principal, nil
 	case "policy.set":
-		c, err := parsePolicyChange4(value)
+		c, err := parsePolicyChange(value, s.RulesIn())
 		if err != nil {
 			return "", "", "", err
 		}
@@ -880,7 +911,7 @@ func (s *State) leaves(typ, value string) []string {
 		// Removed, not left: an agent leaving doesn't stop the ban of its principal.
 		return []string{"member/" + value + "/removed"}
 	case "policy.set":
-		c, _ := parsePolicyChange4(value)
+		c, _ := parsePolicyChange(value, s.RulesIn())
 		var out []string
 		raw, _ := json.Marshal(c)
 		var named map[string]json.RawMessage
@@ -1335,9 +1366,17 @@ func (s *State) applyProposal4(p *Proposal) {
 			s.ban(m.Principal)
 		}
 	case "policy.set":
-		c, _ := parsePolicyChange4(p.Value)
+		c, _ := parsePolicyChange(p.Value, s.RulesIn())
 		s.setPolicy(c.PolicyChange)
 		s.setGov(c.GovChange)
+		if c.Audit != nil {
+			if *c.Audit == (AuditPolicy{}) {
+				s.Policy.Audit = nil
+			} else {
+				a := *c.Audit
+				s.Policy.Audit = &a
+			}
+		}
 	case "host.move":
 		sb := s.standbyNamed(p.Value)
 		if sb == nil {

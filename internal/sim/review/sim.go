@@ -188,7 +188,7 @@ type member struct {
 	kind  Kind
 	mean  float64
 	catch float64
-	rec   state.ReviewScore
+	rec   state.ReviewRecord
 }
 
 type sim struct {
@@ -386,7 +386,7 @@ func (s *sim) submission() {
 		settled = check
 		q := p.Filled().Rate
 		if cfg.ScoreAudits {
-			var work state.ReviewScore
+			var work state.ReviewRecord
 			if cfg.WorkRecord {
 				work = s.m[worker].rec
 			}

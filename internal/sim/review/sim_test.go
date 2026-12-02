@@ -54,12 +54,12 @@ func TestRules5Gains(t *testing.T) {
 func TestScoreBounds(t *testing.T) {
 	p := state.DefaultAudit()
 	for s := int64(-100); s <= 100; s++ {
-		w := p.Weight(state.ReviewScore{Score: s})
+		w := p.Weight(state.ReviewRecord{Score: s})
 		if w < p.MinWeight || w > p.MaxWeight || (s == 0 && w != 1000) {
 			t.Fatalf("score %d: weight %d", s, w)
 		}
 		for _, accept := range []bool{false, true} {
-			if q := p.AuditRate(state.ReviewScore{Score: s}, state.ReviewScore{Work: -s}, accept); q < p.Rate ||
+			if q := p.AuditRate(state.ReviewRecord{Score: s}, state.ReviewRecord{Work: -s}, accept); q < p.Rate ||
 				q > p.LowRate {
 				t.Fatalf("score %d: audit rate %d", s, q)
 			}
