@@ -238,7 +238,7 @@ The edge logs, each a few dozen entries at most:
 | `edge-genesis-relay.json` | A genesis whose `relay` is `{}`, refused, so every later entry is `no_genesis` |
 | `edge-genesis-fields.json` | A genesis with `terms`, a harness longer than a join takes, an open join with a `salt`, and `null` standbys, all kept as sent |
 | `state4/vectors-edge.json` | Rules 4. A voter losing its vote once its sponsor, and the reviewer of two of another's credits, is removed; a role grant whose member a removal decided at the same tick removes, conflicted (`the role or the member is gone`); a voter grant whose member left, conflicted (`the member is gone`); a delegation that keeps the old agent's objection; a rules-3 proposal still open on rules 4, struck by a removal and not reseated by a leave |
-| `state5/vectors-edge.json` | Rules 5. An exit refused for `exit.sign` messages with random ids, then for ones over another statement, then taken with the certificate's form; a voted move under a committee, refused for a member it didn't name and for a takeover without its round, then taken at a round of its own |
+| `state5/vectors-edge.json` | Rules 5. An exit refused for `exit.sign` messages with random ids, then for ones over another statement, then taken with the certificate's form; a voted move under a committee, refused for a member it didn't name and for a takeover without its round, then taken at a round of its own; a worker's record back at zero after an accept, a send back and three accepts, kept as `{}` |
 
 The classes name the checks `state.Apply` makes, in its order; the first that fails names the class:
 
