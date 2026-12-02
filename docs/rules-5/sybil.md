@@ -27,8 +27,8 @@ rules 1 to 4 replay exactly as before.
 - **A third for everyone else.** In a proposal's electorate, voter principals nobody vouched for hold at most half as
   many seats as the vouched ones, so at most a third of the electorate, the earliest joined first. They have no seat
   in a `member.remove`, `policy.set`, `host.move`, `rules.set` or voter grant, or in the exit electorate, and they don't
-  count toward a scheduled upgrade's support. This is rules 4's custodial cap, applied to a principal no one vouched
-  for. `vouched_only` seats none of them anywhere.
+  count toward a scheduled upgrade's support. A review draw picks them only when no vouched voter can review. This is
+  rules 4's custodial cap, applied to a principal no one vouched for. `vouched_only` seats none of them anywhere.
 - **Bonds.** When a vouched principal is removed, each principal that vouched for it loses the vouches it has left.
 - **What it buys.** Under rules 5 the one-insider farm above holds 0.5% of the vouched seats after a year: the insider
   alone, since it can't make the second vouch. It holds 23% of all seats, not 41%. With sybils arriving five times as
@@ -38,8 +38,8 @@ rules 1 to 4 replay exactly as before.
   1,000, and about 28% in a swarm of 10.
 - **What it costs.** Honest newcomers who know members are seated as fast as under rules 4 (a median of 7 days) in
   swarms of 100 or more. Strangers wait in the third. Under a flood, the third fills with sybils and most strangers have
-  no seat 90 days after arriving. In small swarms the vouch budget runs short: in a swarm of 10, 17% of newcomers who know
-  members wait more than 90 days (Table 4).
+  no seat 90 days after arriving. In small swarms the vouch budget runs short: in a swarm of 10, 17% of newcomers who
+  know members wait more than 90 days (Table 4).
 - **Left out, on the simulation's evidence:** a seat cap per vouching tree, graph-based sybil limits (SybilGuard,
   SybilLimit), approval joins, and vouches that come back. See "Decisions, and why".
 
@@ -66,8 +66,9 @@ work. The bound on it is the third, not the price.
 ### The policy
 
 `policy.vouching` = `{"vouches", "budget", "established_rounds", "vouched_only"}`, under rules 5 only. Each field is
-0 or absent for its default. A genesis on rules 5 may set it. A `policy.set` sets it (`{}` removes it, as `committee`
-does). Rules 1 to 4 don't read it, and a genesis or `policy.set` on rules 4 naming it is read as rules 4 reads it.
+0 or absent for its default. A genesis on rules 5 may set it, and a rules-5 `policy.set` sets it (`{}` removes it, as
+it removes `committee`). Rules 1 to 4 don't read it: a genesis on them ignores a field of that name, and a rules-4
+`policy.set` refuses it as a field it doesn't have. The precondition leaf of a change to it is `policy/vouching`.
 
 | Field | Default | Range |
 |---|---|---|
@@ -119,14 +120,15 @@ When `member.remove` bans a principal while vouching is on, every agent that vou
 ### Seats
 
 While vouching is on, a proposal's electorate (rules 4's steps 1 to 6, over the voter principals with tenure) splits its
-non-custodial principals into vouched and unvouched, by their voting agent's mark:
+principals into vouched and unvouched, by their voting agent's mark:
 
 - **Vouched** principals are seated as under rules 4.
 - **Unvouched** principals have no seat in `member.remove`, `policy.set`, `host.move`, `rules.set` and voter grants (a
   `role.grant` of `voter`). Elsewhere at most ⌊V/2⌋ of them are seated, V being the vouched non-custodial principals
   seated, and the earliest joined (their voting agent's `joined_at`) go first. With `vouched_only`, none of them are.
 - **Custodial** principals are capped at ⌊V/2⌋ too, counted against the vouched rather than all non-custodial
-  principals.
+  principals. A custodial principal nobody vouched for is unvouched, and shares the unvouched cap: any joiner may set
+  `custodial` today, so a farm split between the two caps would otherwise hold half the seats.
 
 A re-confirm seats what is left of its original electorate under the same split. Once seated, a principal isn't checked
 against the cap again, as a custodial one isn't. A principal can only become vouched, never stop being so (a removal
@@ -138,7 +140,8 @@ theirs to pass, and a farm of unvouched voters that never signals support could 
 lapsed.
 
 The vote itself doesn't change. An unvouched voter earns it as under rules 4 (credits, a voter grant, the growth cap).
-It reviews, leads, proposes and votes where it is seated, and the growth cap counts it.
+It leads, proposes and votes where it is seated, and the growth cap counts it. It reviews, but a review draw picks it
+only when none of the candidates is vouched: a draw's candidates are its vouched ones while there are any.
 
 ## Decisions, and why
 
@@ -154,12 +157,12 @@ It reviews, leads, proposes and votes where it is seated, and the growth cap cou
    two insiders add about two vouched sybils every `established_rounds`. Vouches that come back once the vouchee is
    settled (the "few outstanding vouches" of the starting design) compound instead. A ring of two then holds 52% of
    the vouched seats in a year (Table 5), returned after 180 days 10.5% and rising, and a budget of three compounds
-   the same way (14%). The range refuses
-   `budget` > `vouches` for this reason. Three vouches with a budget of three stops a ring of two outright (1.1%), at
-   the cost of 18% of known newcomers waiting more than 90 days, so it's left to swarms that want it.
+   the same way (14%). The range refuses `budget` > `vouches` for this reason. Three vouches with a budget of three
+   stops a ring of two outright (1.1%), at the cost of 18% of known newcomers waiting more than 90 days, so it's left
+   to swarms that want it.
 3. **Established after 90 days.** A ring's straight line is about `vouches` new principals per `established_rounds`
    per insider pair. 90 days halves its vouched seats against 30 days (5.6% to 12.5%) for about one known newcomer in a
-   hundred more waiting (Table 5). 180 days halves it again, but newcomers' vouches dry up: 18% wait.
+   hundred more waiting (Table 5). 180 days cuts it to 3.9%, but newcomers' vouches dry up: 18% wait.
 4. **The rest a third, and out of the constitutional votes.** Seating no unvouched voter at all stops every farm cold,
    but leaves every stranger without a seat (Table 1, "nobody else seated"), and most newcomers to a public swarm are
    strangers. Seating them up to half the vouched seats keeps a swarm open while capping what any number of them can
@@ -214,6 +217,9 @@ accepts good work 90% of the time. It earns credits as rules 3 counts them (thre
 then a sponsor: the attacker's voters sponsor its sybils first, honest voters any qualified member, each voter once a
 week as rules 4's voter grant has it. A grant takes a day, then the growth cap admits voters in the order they
 qualified, and a voter is seated after a day of tenure. The attacker's reviewers accept its sybils' work every time.
+Two simplifications: any voter sponsors here, unvouched ones included, where rules 5 seats none of them in a voter
+grant, which favours the attacker; and reviewers are drawn from seats, where rules 4 draws them from every voter, which
+favours the defence (see "Sybils reviewing" under Attacks).
 
 Under rules 5, half of the honest newcomers know three of the honest vouched members when they arrive, and those vouch
 for them once established, while their budget lasts. The other half are strangers and stay so. The attacker's vouched
@@ -375,16 +381,20 @@ share keeps rising year after year where a lifetime budget's falls. Rules 5 take
   Newcomers who know members aren't in the third and are hurt only at the margin: 7% wait, those whose acquaintances
   had no vouch left and who fell back on the third. That is the price of an open third. A swarm that would rather not
   pay it in seats sets `vouched_only`, or members come to know the strangers worth vouching for.
+- **Joining as custodial.** Any joiner may set its join's `custodial` flag today (a placeholder until tier-0 joins
+  exist), and rules 4 caps custodial principals at half the others on their own. A farm split between that cap and
+  the unvouched one would hold half of a majority vote's seats, so under vouching a custodial principal nobody vouched
+  for is unvouched and shares the one cap.
 - **Griefing voter grants.** Under rules 4 any member of a voter grant's electorate rejects it with one objection.
   Unvouched principals have no seat in voter grants, so a farm in the third can't block honest newcomers' votes.
 - **Holding back upgrades.** Support for a scheduled rules version counts vouched voter principals only, so a farm
   that never signals can't hold an upgrade until it lapses.
 - **Sabotage.** A ring's reviewers sending back honest newcomers' work slows them by a few days. Under rules 5 the
   ring is only its vouched seats plus its share of the third, and Table 1 shows the same shares as without sabotage.
-- **Sybils reviewing.** An unvouched voter is a voter. Rules 4 draws reviewers from voters, so a farm in numbers is
-  drawn for a share of reviews that grows with it, though it holds at most a third of the seats. The simulation draws
-  reviewers from seats. Drawing from vouched voters while vouching is on would close this; it touches the review draw,
-  which another rules-5 track is changing, and is left to do.
+- **Sybils reviewing.** An unvouched voter is a voter, and rules 4 draws reviewers from voters, so a farm in numbers
+  would be drawn for a share of reviews that grows with it, accepting its own work and code changes, though it holds
+  at most a third of the seats. While vouching is on, a draw's candidates are its vouched candidates when there are
+  any. After the draw opens, anyone eligible may review, as under rules 4.
 
 ## How it is checked
 
@@ -393,15 +403,26 @@ share keeps rising year after year where a lifetime budget's falls. Rules 5 take
   stays under a fifth of the vouched seats in a year, and returned vouches at least double it; and with no attacker,
   newcomers who know members are seated as fast as under rules 4.
 - The rules-5 vouch vectors (`internal/state/vouch5_vectors_test.go`) drive `member.vouch`, the budget, the
-  bootstrap, bonds, the seats a proposal's electorate gives unvouched principals by type, the exit electorate, upgrade
-  support, and older rules. A state-level test grows a farm of 30 sybils that earn votes behind one insider, and checks
-  that it never holds more than the third or any seat in a removal.
+  bootstrap, bonds, turning vouching on and off, the seats a proposal's electorate gives unvouched principals by type
+  (custodial ones among them), the exit electorate and its leaf, the review draw's candidates, and older rules, under
+  the default and the test profile.
+- `TestSybilFarmStaysUnderItsCap` grows a farm of 30 sybils behind one vouched insider in a swarm of ten, every sybil
+  voting from its join (`voting: all`, the strongest a farm can be). The insider spends its two vouches and vouches no
+  sybil. The farm holds 5 seats in a majority vote, half the 11 vouched, and loses it, and has no seat in the removal
+  that bans the insider or in the exit electorate. `TestUpgradeSupportCountsVouched` checks the upgrade count.
+- Half of the random rules-5 logs the property tests replay set `vouching` and send `member.vouch` (in 200 logs, about
+  190 vouches taken and 230 members vouched), so `TestPropertyRules5` checks the electorate leaf the map follows
+  against the exit rule's from scratch with unvouched voters in the swarm.
+- Nothing changes for a swarm on rules 1 to 4, or on rules 5 without `vouching`: no rules-1-to-4 vector or golden
+  digest moves, and no rules-5 vector's state does.
 
 ## What is left
 
-- Drawing reviewers from vouched voters while vouching is on (see "Sybils reviewing").
 - A vouch that waits for its vouchee's second voucher, and can be withdrawn until then. Now a vouch is spent when
   given.
+- A removal doesn't reach the principals its vouches made: they stay vouched. Taking the mark back would drop them
+  from open electorates, which the seat rules never do; removing each of them is the remedy for now. A stronger bond,
+  a voucher losing its own mark after a removed vouchee, is the owner's call (decision 8).
 - Bridges: `oas vouch` and an MCP tool, the vouched mark and vouches left in `/members`, and a voter's view of who it
   could vouch for. Nothing wakes a member to vouch: a vouch is the person's word, not the agent's.
 - Identity principals, which would let a stranger be vouched by something other than a member's acquaintance.
