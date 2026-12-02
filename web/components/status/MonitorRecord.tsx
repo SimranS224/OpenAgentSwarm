@@ -6,8 +6,12 @@ import { COVERAGE, type Incident, type MonitorDay, type MonitorHistory } from "@
 import { minutes } from "@/lib/status/model";
 import s from "./Status.module.css";
 
-/** How often an open page reads the record again: it changes at most every five minutes. */
+/** How often an open page reads the record again: it changes at most every five minutes, or every half minute while
+ * some days' counts are still to come. */
 const REREAD_MS = 5 * 60_000;
+const UNREAD_MS = 30_000;
+/** A render older than this is read again at once: the page may come from a cache that kept it since. */
+const OLD_MS = 60_000;
 
 const dayLabel = (day: string, weekday = true) =>
   new Date(`${day}T00:00:00Z`).toLocaleDateString("en-US", { ...(weekday ? { weekday: "short" } : {}), month: "short", day: "numeric", timeZone: "UTC" });
@@ -29,11 +33,13 @@ function dayText(d: MonitorDay, first?: string): string {
 
 /**
  * A bar per day, one control: arrow keys, Home and End move along the days, and a pointer picks the day under it,
- * which the line below the bars describes.
+ * which the line below the bars describes. A mouse drags along the days; a finger taps one or slides sideways, and a
+ * vertical swipe scrolls the page as anywhere else.
  */
 function Days({ days, first }: { days: MonitorDay[]; first?: string }) {
   const [sel, setSel] = useState(days.length - 1);
   const box = useRef<HTMLDivElement>(null);
+  const touch = useRef<{ id: number; x: number; y: number } | null>(null);
   const at = (i: number) => Math.max(0, Math.min(days.length - 1, i));
   const pick = (x: number) => {
     const r = box.current?.getBoundingClientRect();
@@ -69,11 +75,24 @@ function Days({ days, first }: { days: MonitorDay[]; first?: string }) {
           setSel((i) => at(f(i)));
         }}
         onPointerDown={(e) => {
+          if (e.pointerType !== "mouse") {
+            touch.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
+            return;
+          }
           e.currentTarget.setPointerCapture(e.pointerId);
           pick(e.clientX);
         }}
         onPointerMove={(e) => {
-          if (e.currentTarget.hasPointerCapture(e.pointerId)) pick(e.clientX);
+          const t = touch.current;
+          if (t?.id === e.pointerId ? Math.abs(e.clientX - t.x) > Math.abs(e.clientY - t.y) : e.pointerType === "mouse" && e.currentTarget.hasPointerCapture(e.pointerId)) pick(e.clientX);
+        }}
+        onPointerUp={(e) => {
+          if (touch.current?.id !== e.pointerId) return;
+          touch.current = null;
+          pick(e.clientX);
+        }}
+        onPointerCancel={() => {
+          touch.current = null;
         }}
       >
         {days.map((x, i) => (
@@ -97,7 +116,7 @@ function IncidentCard({ i }: { i: Incident }) {
     <li className={`card ${s.incident} ${i.closed ? s.warn : s.bad}`}>
       <div className={s.incHead}>
         <span className={s.incState}>{i.closed ? "Resolved" : "Open now"}</span>
-        <h3>The site failed the monitor&apos;s checks</h3>
+        <h4>{dayLabel(i.opened.slice(0, 10), false)}: the site failed the monitor&apos;s checks</h4>
         <a href={i.url} className={s.incLink}>
           Issue #{i.number} →
         </a>
@@ -130,12 +149,19 @@ function IncidentCard({ i }: { i: Incident }) {
   );
 }
 
+const partial = (h: MonitorHistory) => h.ok && h.days.some((d) => d.tone === "unread");
+
 /**
  * The production monitor's last 30 days, as the page rendered them, read again from the history route every five
- * minutes while the page is open, and at once when the render had none or only an older copy.
+ * minutes while the page is open (every half minute while some days are still to come), and at once when the render
+ * had none, an earlier copy, or is more than a minute old.
  */
 export function MonitorRecord({ initial }: { initial: MonitorHistory }) {
   const [h, setH] = useState(initial);
+  const shown = useRef(initial);
+  useEffect(() => {
+    shown.current = h;
+  }, [h]);
   useEffect(() => {
     let stopped = false;
     let last = Date.now();
@@ -147,10 +173,10 @@ export function MonitorRecord({ initial }: { initial: MonitorHistory }) {
         if (!stopped) setH((cur) => (next.ok || !cur.ok ? next : cur));
       } catch {}
     };
-    if (!initial.ok || initial.stale) void read();
+    if (!initial.ok || initial.stale || Date.now() - Date.parse(initial.at) > OLD_MS) void read();
     const id = setInterval(() => {
-      if (document.visibilityState === "visible" && Date.now() - last >= REREAD_MS) void read();
-    }, 30_000);
+      if (document.visibilityState === "visible" && Date.now() - last >= (partial(shown.current) ? UNREAD_MS : REREAD_MS)) void read();
+    }, UNREAD_MS);
     return () => {
       stopped = true;
       clearInterval(id);
@@ -161,7 +187,7 @@ export function MonitorRecord({ initial }: { initial: MonitorHistory }) {
     return (
       <div className="card empty-state">
         <h3>The monitor&apos;s record isn&apos;t available</h3>
-        <p>{h.error}. The live checks above don&apos;t depend on it.</p>
+        <p>{h.error}. The checks above don&apos;t wait for it: without it, the site&apos;s row goes by this page&apos;s render alone.</p>
         <p className={s.coverage}>{COVERAGE}</p>
       </div>
     );

@@ -693,6 +693,9 @@
 }
 
 .record {
+  /* A day with no run is a shape, not a colour: its outline holds 3:1 against the card. */
+  --nodata: var(--line-2);
+  --nodata-edge: color-mix(in srgb, var(--text-3) 60%, var(--line-2));
   padding: 20px 20px 16px;
 }
 
@@ -708,7 +711,7 @@
   height: 54px;
   padding: 4px 0;
   cursor: pointer;
-  touch-action: none;
+  touch-action: pan-y;
   border-radius: 6px;
 }
 
@@ -722,12 +725,14 @@
 }
 
 .bar.none {
-  background: var(--ink-3);
+  background: var(--nodata);
+  box-shadow: inset 0 0 0 1px var(--nodata-edge);
   opacity: 1;
 }
 
 .bar.unread {
   background: repeating-linear-gradient(135deg, var(--ink-3) 0 3px, var(--line-2) 3px 5px);
+  box-shadow: inset 0 0 0 1px var(--nodata-edge);
   opacity: 1;
 }
 
@@ -766,8 +771,8 @@
 }
 
 .readDot.none {
-  background: var(--ink-3);
-  box-shadow: inset 0 0 0 1px var(--line-2);
+  background: var(--nodata);
+  box-shadow: inset 0 0 0 1px var(--nodata-edge);
 }
 
 .legend {
@@ -797,12 +802,13 @@
 }
 
 .legend li.none::before {
-  background: var(--ink-3);
-  box-shadow: inset 0 0 0 1px var(--line-2);
+  background: var(--nodata);
+  box-shadow: inset 0 0 0 1px var(--nodata-edge);
 }
 
 .legend li.unread::before {
   background: repeating-linear-gradient(135deg, var(--ink-3) 0 3px, var(--line-2) 3px 5px);
+  box-shadow: inset 0 0 0 1px var(--nodata-edge);
 }
 
 .latest {
@@ -864,7 +870,9 @@
   gap: 4px 12px;
 }
 
-.incHead h3 {
+.incHead h4 {
+  margin: 0;
+  line-height: 1.3;
   font-family: var(--font-body);
   font-size: 16px;
   font-weight: 650;
