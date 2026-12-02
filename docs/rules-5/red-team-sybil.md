@@ -34,6 +34,8 @@ only through vouches from established principals; and an honest member loses no 
 | Framing a voucher with a bond | Held, as the doc says | a deceived voucher loses its remaining vouches, and no more |
 | Seats in a proposal whose type is reclassified, and re-confirms | Held | a voter grant keeps its seat type through a re-confirm; a re-confirm re-splits its seats |
 | Draws that pick unvouched reviewers | Held | candidates are the vouched while any is; the task's creator is out by rules 3's credit rule |
+| A farm's late verdict, and the review track's audits | Held | audits and third reviews draw from the same vouched candidates |
+| Review records through rotation, delegation or a rejoin | Held | a record is its principal's; a rejoin sheds it with the vouched mark |
 | An agent spending its person's vouch | Held, as the bridge's trust model has it | the tool and the command ask the person; the socket is the person's |
 | DoS by many vouches or a long `vouchers` list | Held | each entry is O(n log n), and a list holds one vouch per principal at most |
 | Undo and the state root | Held | a vouch's changes go through the touch functions, and an undone one leaves the root as it was |
@@ -177,6 +179,18 @@ case gives the third a draw although a vouched voter could review: the task's cr
 voter could review (rules 3's credit rule: its accept earns the worker nothing), so when the creator and the worker are
 the only vouched voters, the draw is the third's (`redteam/a-draw-falls-to-the-third-only-without-a-vouched-candidate`).
 That is rules 3's rule, and a swarm with a third vouched voter that isn't dormant doesn't meet it.
+
+**The review track's audits.** Rules 5's review ([review.md](review.md)) weights a draw's candidates by their records
+after vouching has picked them, and draws an audit and a third reviewer from the same candidates, so while a vouched
+voter can review, every drawn review is a vouched one. A farm member's accept of its peer's work, given once the draw
+opened to everyone, is late and always audited: a vouched auditor sent it back, a vouched third decided, the work went
+back, and the farm reviewer's record fell (`redteam/a-farms-late-verdict-is-audited-and-decided-by-the-vouched`). A
+vouched auditor that lets its windows pass lets the late verdict stand, as review.md says of a slow auditor.
+
+**Review records.** A record is its principal's (review.md, decision 10). A key rotation, an agent added to the
+principal and a delegation to it keep the principal's low draw weight (the same vector). Rejoining sheds it: a new
+principal starts at a new member's weight. Under vouching that fresh start costs the vouched mark, so the new principal
+is no draw candidate while a vouched one is, and under earned votes it costs the vote and the credits too.
 
 **An agent spending its person's vouch.** `swarm_vouch` asks the person whatever the vote policy and sends only their
 yes; headless it refuses and tells the agent to bring it to them. `oas vouch` refuses in an agent's session and without

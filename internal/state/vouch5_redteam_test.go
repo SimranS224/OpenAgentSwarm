@@ -296,6 +296,67 @@ func vouchRedTeamVectors() []vector {
 				c.t.Fatalf("candidates %v, want the farm %v", got, farm)
 			}
 		}},
+		{"redteam/a-farms-late-verdict-is-audited-and-decided-by-the-vouched", func(c *vctx) {
+			v := c.vouchWorld(6)
+			for _, a := range v.m[:3] {
+				mustOK(c.t, v.vouch(v.founder, a))
+			}
+			v.establish()
+			v.post(append([]*actor{v.founder}, v.m...)...)
+			vouched, farm := ids(v.m[:3]), v.m[3:]
+			only := func(stage string, got []string) {
+				for _, id := range got {
+					if !slices.Contains(vouched, id) {
+						c.t.Fatalf("%s: %s, not vouched, in %v", stage, id, got)
+					}
+				}
+			}
+			tid := v.drawTask(farm[0])
+			only("candidates", v.drawOf(tid).Candidates)
+			// The vouched reviewer drawn lets its windows pass, and a farm member accepts its peer's work once the draw
+			// opens to everyone: a late verdict, always audited, by a vouched auditor and a vouched third.
+			v.tickTo(v.drawOf(tid).OpenRound)
+			mustOK(c.t, v.review(farm[1], tid, "accept"))
+			if d := v.drawOf(tid); d.Stage != 1 || d.AuditRate != maxAuditRate || !d.Verdicts[0].Late {
+				c.t.Fatalf("a late verdict: %+v", d)
+			}
+			v.toStage(tid, true)
+			auditor := v.drawOf(tid).Drawn
+			only("auditor", auditor)
+			mustOK(c.t, v.review(v.by[auditor[0]], tid, "send_back"))
+			v.toStage(tid, false)
+			third := v.drawOf(tid).Drawn
+			only("third reviewer", third)
+			if third[0] == auditor[0] {
+				c.t.Fatal("the auditor was drawn to decide")
+			}
+			mustOK(c.t, v.review(v.by[third[0]], tid, "send_back"))
+			if tk := v.st.Tasks[tid]; tk.Status == "accepted" || tk.Status == "submitted" {
+				c.t.Fatalf("the farm's accept stood: %s", tk.Status)
+			}
+			if r := v.record(farm[1].id); r.Overturned != 1 || r.Score >= 0 {
+				c.t.Fatalf("the farm reviewer's record %+v", r)
+			}
+
+			// The record is its principal's: a new key, a new agent and a delegation keep it.
+			low := v.st.DrawWeight(farm[1].id)
+			fresh := proto.NewKey()
+			mustOK(c.t, v.apply(farm[1], v.rotation(farm[1], "", fresh), ""))
+			farm[1].key = fresh
+			second := v.joinUnder("m04-b", farm[1])
+			mustOK(c.t, v.apply(farm[1], map[string]any{"oas": "principal.delegate", "agent": second.id}, ""))
+			if got := v.st.DrawWeight(second.id); got != low || low >= newMemberWeight {
+				c.t.Fatalf("draw weight %d after a rotation and a delegation, was %d", got, low)
+			}
+			// Rejoining sheds it, as a new principal, which nobody vouched for: no candidate while a vouched one is.
+			again := v.join("m04-again")
+			v.tickBy(c.r(DefaultTenure))
+			v.post(append([]*actor{v.founder, again}, v.m[:3]...)...)
+			if v.st.DrawWeight(again.id) != newMemberWeight {
+				c.t.Fatal("a new principal doesn't start at a new member's weight")
+			}
+			only("candidates after a rejoin", v.drawOf(v.drawTask(farm[2])).Candidates)
+		}},
 		{"redteam/a-silent-electorate-lets-the-third-pass", func(c *vctx) {
 			v := c.vouchWorld(24)
 			vouched := append([]*actor{v.founder}, v.m[:16]...)
