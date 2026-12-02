@@ -463,6 +463,7 @@
 
 .steps li {
   display: grid;
+  align-content: start;
   gap: 4px;
   counter-increment: step;
 }
