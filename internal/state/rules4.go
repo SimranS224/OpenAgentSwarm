@@ -323,29 +323,35 @@ func parsePolicyChange4(v string) (policyChange4, error) {
 	if err := readValue(v, &c); err != nil {
 		return c, fmt.Errorf("a policy change is a JSON object of policy fields: %w", err)
 	}
+	return c, c.check(false)
+}
+
+// check checks a policy change's rules-4 fields; more says a later rules version's field is set, so the change sets
+// something even with none of these.
+func (c policyChange4) check(more bool) error {
 	p := c.PolicyChange
 	if p.MinOpen != nil || p.MaxOpen != nil {
-		return c, errors.New("rules 4 opens each change type for its own window: set windows, not min_open_rounds or " +
+		return errors.New("rules 4 opens each change type for its own window: set windows, not min_open_rounds or " +
 			"max_open_rounds")
 	}
 	if p.Listed == nil && p.Lease == nil && p.Standbys == nil && p.Relay == nil && p.Witnesses == nil &&
-		p.WitnessQuorum == nil && c.GovChange.empty() {
-		return c, errors.New("a policy change must set something")
+		p.WitnessQuorum == nil && c.GovChange.empty() && !more {
+		return errors.New("a policy change must set something")
 	}
 	if p.Lease != nil && (*p.Lease == 0 || *p.Lease > maxWindowRounds) {
-		return c, errors.New("round counts must be between 1 and ten times the default maximum")
+		return errors.New("round counts must be between 1 and ten times the default maximum")
 	}
 	if p.Standbys != nil {
 		if err := checkStandbys(*p.Standbys, true); err != nil {
-			return c, err
+			return err
 		}
 	}
 	if p.Relay != nil && *p.Relay != (Relay{}) {
 		if err := checkRelay(p.Relay); err != nil {
-			return c, err
+			return err
 		}
 	}
-	return c, c.GovChange.check(true)
+	return c.GovChange.check(true)
 }
 
 // CharterChange is a charter.set value: the charter fields it sets, each left out to keep it.
@@ -790,8 +796,11 @@ func (s *State) checkChange4(typ, value string) (rule, window, subject string, e
 		}
 		return ruleMargin, typ, m.Principal, nil
 	case "policy.set":
-		c, err := parsePolicyChange4(value)
+		c, err := s.parsePolicy(value)
 		if err != nil {
+			return "", "", "", err
+		}
+		if err := s.checkPolicy5(c); err != nil {
 			return "", "", "", err
 		}
 		if c.Witnesses != nil || c.WitnessQuorum != nil {
@@ -880,7 +889,7 @@ func (s *State) leaves(typ, value string) []string {
 		// Removed, not left: an agent leaving doesn't stop the ban of its principal.
 		return []string{"member/" + value + "/removed"}
 	case "policy.set":
-		c, _ := parsePolicyChange4(value)
+		c, _ := s.parsePolicy(value)
 		var out []string
 		raw, _ := json.Marshal(c)
 		var named map[string]json.RawMessage
@@ -1335,9 +1344,11 @@ func (s *State) applyProposal4(p *Proposal) {
 			s.ban(m.Principal)
 		}
 	case "policy.set":
-		c, _ := parsePolicyChange4(p.Value)
+		c, _ := s.parsePolicy(p.Value)
+		wasOn := s.CommitteeOn() != nil
 		s.setPolicy(c.PolicyChange)
 		s.setGov(c.GovChange)
+		s.setCommittee(c, wasOn)
 	case "host.move":
 		sb := s.standbyNamed(p.Value)
 		if sb == nil {
@@ -1793,8 +1804,9 @@ func (s *State) NeedsTick() bool {
 
 // NextDeadline is the earliest round past the swarm's at which a tick changes something here: a claimed task's lease
 // lapsing, a proposal's window opening or closing, a provisional change becoming final, a review draw or its opening
-// to everyone, a scheduled upgrade's round or lapse; a draw whose rounds wait for a tick is due at once. A host ticks
-// then rather than at its next interval. ok is false when nothing waits on the clock.
+// to everyone, a scheduled upgrade's round or lapse, a committee host's term ending; a draw whose rounds wait for a
+// tick, or a term already over, is due at once. A host ticks then rather than at its next interval. ok is false when
+// nothing waits on the clock.
 func (s *State) NextDeadline() (round uint64, ok bool) {
 	consider := func(r uint64) {
 		if r > s.Round && (!ok || r < round) {
@@ -1827,6 +1839,12 @@ func (s *State) NextDeadline() (round uint64, ok bool) {
 	if s.Upgrade != nil {
 		consider(s.Upgrade.Round)
 		consider(s.Upgrade.LapseRound)
+	}
+	if end, on := s.TermEnd(); on && s.Moving == nil {
+		if end <= s.Round {
+			return s.Round, true
+		}
+		consider(end)
 	}
 	return round, ok
 }
