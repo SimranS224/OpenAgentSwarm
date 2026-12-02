@@ -731,11 +731,11 @@ func ringByChance(t *testing.T, rules, n int) ringRun {
 // the audits overturn its accepts, which lowers its members' draw weights, so it is drawn for its own work less often
 // than chance and lands far fewer bad versions.
 func TestRules5CollusionRingByChance(t *testing.T) {
+	if raceEnabled {
+		t.Skip("drives thousands of tasks through two swarms: CI runs it without -race, in its property step")
+	}
 	n := 1200
-	switch {
-	case raceEnabled:
-		n = 240
-	case testing.Short():
+	if testing.Short() {
 		n = 600
 	}
 	r4, r5 := ringByChance(t, 4, n), ringByChance(t, 5, n)

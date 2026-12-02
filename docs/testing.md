@@ -88,7 +88,7 @@ tasks, which honest reviewers send back and the ring accepts:
 
 | Run | Ring tasks | Ring gave the first verdict | Ring's bad version accepted |
 | --- | --- | --- | --- |
-| `TestRules5CollusionRingByChance`, the state machine, rules 4, 2,400 tasks | 900 | 247 (27.4%) | 247 (27.4%) |
+| `TestRules5CollusionRingByChance`, the state machine, rules 4, 2,400 tasks (its default is 1,200) | 900 | 247 (27.4%) | 247 (27.4%) |
 | The same on rules 5, the default audit policy | 900 | 108 (12.0%) | 65 (7.2%) |
 | `TestDrawCollusionRing5`, host and nine bridges, rules 4 (`OAS_RING_TASKS5=10`) | 30 | | 10 (33%) |
 | The same on rules 5, every verdict audited | 30 | | 1 (3%) |
