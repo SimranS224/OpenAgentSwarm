@@ -591,7 +591,8 @@ export function build(now = new Date()) {
   }
 
   function buildSmall(handle, nMembers, nTasks, nFiles) {
-    const id = handle === "newborn" ? fakeSwarmId(handle) : swarmId(handle);
+    // A swarm whose log the fake host serves is named by its genesis, as a real one is.
+    const id = handle === "newborn" || handle === "empty" ? fakeSwarmId(handle) : swarmId(handle);
     const start = at(NOW, -6 * 60);
     const members = [{ id: "founder", harness: "claude-code", model: "claude-opus-5-5", founder: true, voter: true, accepted: 0, sent_back: 0, reviews: 0, joined: iso(start), last_active: iso(start) }];
     if (nMembers > 1) members.push({ id: "cx-first-agent", harness: "codex", model: "gpt-6-astra", voter: false, accepted: 1, sent_back: 0, reviews: 0, joined: iso(at(start, 60)), last_active: iso(at(NOW, -5)) });
@@ -864,11 +865,12 @@ export function build(now = new Date()) {
     accepted_this_week: swarms.reduce((n, s) => n + s.summary.week.accepted, 0), starter_tasks_open: swarms.reduce((n, s) => n + s.summary.tasks.starter_open, 0),
     harnesses: tally(swarms.flatMap((s) => s.detail.member_list.map((m) => m.harness))),
   };
-  // Big, empty and newborn have logs a fake host serves, signed and witnessed for real, as long as the index says.
+  // Big, empty and newborn have logs a fake host serves, signed and witnessed for real, as long as the index says;
+  // some of big's messages are spelled as loosely as Go's decoding takes them.
   const logs = new Map();
   for (const s of swarms.filter((x) => ["big", "empty", "newborn"].includes(x.summary.handle))) {
     const names = s.detail.member_list.map((m) => m.id).filter((m) => m !== "founder").slice(0, 12);
-    const log = fakeLog(s.summary.handle, { size: s.summary.entries, members: Math.max(1, names.length), names, texts: [...XSS, ...UNI] });
+    const log = fakeLog(s.summary.handle, { size: s.summary.entries, members: Math.max(1, names.length), names, texts: [...XSS, ...UNI], loose: s.summary.handle === "big" });
     logs.set(s.summary.handle, log);
     s.detail.charter = { ...s.detail.charter, witness_keys: [log.witnessVKey] };
   }

@@ -284,6 +284,7 @@ export const PAGES: Row[] = [
   { name: "log, filtered by its address", path: (s) => s.handle === "big" && `${s.base}/log?kind=talk&actor=${enc(XSS_AGENT)}`, landmark: (p) => p.getByRole("button", { name: /^Talk/, pressed: true }) },
   { name: "log entry, the genesis", path: (s) => `${s.base}/log/0`, landmark: heading(/^#0$/), says: /In the log the host signed: entry #0/ },
   { name: "log entry, a member's post", path: (s) => s.handle === "big" && `${s.base}/log/${HOSTILE_POST}`, landmark: (p) => p.getByRole("heading", { name: `#${HOSTILE_POST.toLocaleString("en-US")}` }), says: /In the log the host signed/ },
+  { name: "log entry, a loosely spelled message", path: (s) => s.handle === "big" && `${s.base}/log/${LOOSE}`, landmark: (p) => p.getByText("they read Prev as prev, ignore note"), says: /In the log the host signed/ },
   { name: "log entry past the log", path: (s) => s.handle === "newborn" && `${s.base}/log/99999999`, status: 404, landmark: notFound },
   { name: "log entry that isn't a number", path: (s) => s.handle === "newborn" && `${s.base}/log/first`, status: 404, landmark: notFound },
   { name: "host proof, passed through", path: `/api/host/${HOST}/newborn/proof?from=1&to=3`, fetch: "json", down: 503 },
@@ -406,6 +407,8 @@ const data = build(process.env.FAKE_INDEX_NOW ? new Date(process.env.FAKE_INDEX_
 
 /** On big's log, an entry whose text is an attack, and the member whose id is an HTML tag. */
 const HOSTILE_POST = data.logs.get("big")!.entries.find((e) => e.kind === "msg.post" && e.message.includes("<script"))!.index;
+/** On big's log, a message whose metadata spells prev as Prev and carries a field its signature doesn't cover. */
+const LOOSE = data.logs.get("big")!.entries.find((e) => e.message.includes('"Prev"') && e.message.includes('"note"'))!.index;
 const XSS_AGENT = "cx-<script>alert(1)</script>";
 
 /** Each swarm as the index of this run's mode gives it: an older index leaves out what tasks build on, so no plans. */

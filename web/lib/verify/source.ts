@@ -1,7 +1,4 @@
-import { parseEntries } from "./page";
 import type { Source } from "./run";
-import { TILE } from "./tiles";
-import { writeEntries } from "./tamper";
 
 async function get(url: string): Promise<Uint8Array> {
   const res = await fetch(url, { signal: AbortSignal.timeout(20_000) });
@@ -16,20 +13,13 @@ async function get(url: string): Promise<Uint8Array> {
 }
 
 /**
- * The swarm's log through the site's pass-through of its host (app/api/host), which reads entries in whole pages of
- * TILE, each cached for good once full: a shorter read is cut from its page here.
+ * The swarm's log through the site's pass-through of its host (app/api/host). Entries are read as the verifier reads
+ * them, a tile's worth from a multiple of 256: a read the host answers in full never changes, so the CDN keeps it.
  */
 export function proxySource(base: string): Source {
   return {
     checkpoint: () => get(`${base}/checkpoint`),
-    entries: async (from, limit) => {
-      const start = from - (from % TILE);
-      const page = await get(`${base}/entries?from=${start}&limit=${TILE}`);
-      if (start === from && limit === TILE) return page;
-      const list = parseEntries(page);
-      if (typeof list === "string") return page;
-      return writeEntries(list.slice(from - start, from - start + limit));
-    },
+    entries: (from, limit) => get(`${base}/entries?from=${from}&limit=${limit}`),
     tile: (path) => get(`${base}/tile/${path}`),
     proof: (from, to) => get(`${base}/proof?from=${from}&to=${to}`),
   };

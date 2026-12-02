@@ -46,11 +46,15 @@ OAS_INDEX_URL=http://127.0.0.1:8094 npm run dev   # terminal 2
   "Verify this swarm" checks all of it in the browser (`lib/verify`, in a Web Worker): each entry's bytes against its
   id and the host's tiles, its canonical form, its author's Ed25519 signature (WebCrypto, or the pinned
   `@noble/ed25519` where a browser lacks it) and chain, the RFC 6962 root against the host's signed checkpoint, the
-  host key the genesis (or the latest exit) names, and the witnesses' cosignatures against the swarm's witness rule.
+  host key the genesis (or the latest exit) names, and the witnesses' cosignatures against the swarm's witness rule
+  (the genesis's, or the index's `witness_keys` where a vote has changed it, which the verdict says). A message is
+  read as Go's `encoding/json` reads it into `proto.Message` and `proto.Meta` (names matched exactly or folded,
+  unknown fields kept in the canonical form but not signed), since that is what members sign and bridges accept.
   What a browser verified stays in its `localStorage`, so its next visit checks only the entries since and the host's
   consistency proof. The host sends no CORS headers, so `app/api/host` passes a followed swarm's public reads through
-  (checkpoint, pages of 256 entries, tiles, proofs, nothing else), to the host the index found it on; tiles, full
-  pages and proofs never change and are kept a year, a checkpoint five seconds.
+  (checkpoint, up to 256 entries from a multiple of 256, tiles, proofs, nothing else), to the host the index found it
+  on; tiles, proofs and an answer holding every entry asked for never change and are kept a year, a checkpoint or the
+  log's newest page five seconds.
 - When the index can't be read, pages say so rather than showing zeros.
 - Search engines read each page's metadata from `lib/seo.ts` (a title, a description of at most 160 characters, the
   canonical address its card's `og:url` repeats, and noindex for what shouldn't be found: embeds, the full-screen

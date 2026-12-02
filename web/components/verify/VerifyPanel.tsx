@@ -1,12 +1,17 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { IntentLink } from "@/components/IntentLink";
-import { entryPath, hostApi, logPath, savedKey } from "@/lib/logPaths";
-import type { Job } from "@/lib/verify/job";
-import type { Event, Issue, Reason, Saved, SealResult, Verdict } from "@/lib/verify/run";
+import { hostApi, logPath, savedKey } from "@/lib/logPaths";
+import type { Job, JobEvent } from "@/lib/verify/job";
+import type { Issue, Saved, SealResult, Verdict } from "@/lib/verify/run";
 import type { Tamper } from "@/lib/verify/tamper";
+import { fmt, mb, secs, when } from "./format";
 import s from "./VerifyPanel.module.css";
+
+const loadVerdict = () => import("./Verdict");
+const VerdictView = dynamic(loadVerdict, { ssr: false });
 
 type Props = {
   host: string;
@@ -32,6 +37,8 @@ type Tile = { level: number; n: number; w: number; state: TileState };
 type State = {
   status: "idle" | "running" | "done";
   tamper?: Tamper;
+  /** What the tamper demo did change, once it has: nothing, for a checkpoint with nothing of that kind to change. */
+  changed?: Tamper;
   size: number;
   from: number;
   origin?: string;
@@ -62,7 +69,7 @@ function previewTiles(size: number): Tile[] {
 
 const initial = (entries: number): State => ({ status: "idle", size: entries, from: 0, tiles: previewTiles(entries), done: 0, total: 0, bytes: 0, seals: [], issues: [], started: 0 });
 
-type Action = { type: "start"; tamper?: Tamper } | { type: "events"; events: (Event | { t: "crash"; error: string })[] } | { type: "reset"; entries: number };
+type Action = { type: "start"; tamper?: Tamper } | { type: "events"; events: JobEvent[] } | { type: "reset"; entries: number };
 
 function reduce(st: State, a: Action): State {
   if (a.type === "reset") return initial(a.entries);
@@ -105,6 +112,9 @@ function reduce(st: State, a: Action): State {
       case "done":
         next = { ...next, status: "done", verdict: e.verdict, issues: e.verdict.issues };
         break;
+      case "tampered":
+        next.changed = e.changed;
+        break;
       case "crash":
         next = { ...next, status: "done", crash: e.error };
         break;
@@ -134,35 +144,6 @@ function forget(swarm: string) {
   } catch {}
 }
 
-const fmt = (n: number) => n.toLocaleString("en-US");
-const when = (ms: number) =>
-  new Date(ms).toLocaleString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "UTC" }) + " UTC";
-const mb = (b: number) => (b >= 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${b ? Math.max(1, Math.round(b / 1e3)) : 0} kB`);
-const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
-const secs = (ms: number) => (ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`);
-
-const REASON: Record<Reason, string> = {
-  fetch: "Couldn't read",
-  page: "Page",
-  hash: "Hash",
-  tile: "Tile",
-  decode: "Message",
-  canonical: "Form",
-  jws: "Signature",
-  key: "Key",
-  signature: "Signature",
-  swarm: "Swarm",
-  genesis: "Genesis",
-  chain: "Author chain",
-  root: "Root",
-  checkpoint: "Checkpoint",
-  witness: "Witness",
-  consistency: "Consistency",
-  rollback: "Rollback",
-  final: "Final checkpoint",
-  seen: "Vouch",
-};
-
 /**
  * "Verify this swarm": the browser checks the whole log itself, in a worker, from the swarm id alone, and draws the
  * check as it goes: each tile of 256 entries filling in, the tiles above them, the root against the host's signed
@@ -173,9 +154,11 @@ export function VerifyPanel({ host, handle, swarm, entries, witnessKeys, quorum,
   const [st, dispatch] = useReducer(reduce, entries, initial);
   const [saved, setSaved] = useState<Saved | undefined>();
   const [demo, setDemo] = useState<"flip" | "witness">("flip");
-  const queue = useRef<(Event | { t: "crash"; error: string })[]>([]);
+  const queue = useRef<JobEvent[]>([]);
   const frame = useRef(0);
   const worker = useRef<Worker | null>(null);
+  /** A check is under way: its buttons stay focusable, so a keyboard keeps its place, but start nothing more. */
+  const busy = useRef(false);
   const [said, setSaid] = useState("");
 
   useEffect(() => setSaved(loadSaved(swarm)), [swarm]);
@@ -189,8 +172,9 @@ export function VerifyPanel({ host, handle, swarm, entries, witnessKeys, quorum,
   }, []);
 
   const onEvent = useCallback(
-    (e: Event | { t: "crash"; error: string }) => {
+    (e: JobEvent) => {
       queue.current.push(e);
+      if (e.t === "done" || e.t === "crash") busy.current = false;
       if (e.t === "done") {
         if (e.verdict.saved) {
           keep(e.verdict.saved);
@@ -204,6 +188,9 @@ export function VerifyPanel({ host, handle, swarm, entries, witnessKeys, quorum,
 
   const start = useCallback(
     (tamper?: Tamper, fresh = false) => {
+      if (busy.current) return;
+      busy.current = true;
+      loadVerdict();
       worker.current?.terminate();
       if (fresh) {
         forget(swarm);
@@ -237,10 +224,13 @@ export function VerifyPanel({ host, handle, swarm, entries, witnessKeys, quorum,
   const v = st.verdict;
   const running = st.status === "running";
   const elapsed = v ? v.ms : running ? Date.now() - st.started : 0;
-  const demoAt = demoEntry ?? Math.max(0, entries - 1);
   const witnesses = st.seals.filter((x) => x.role === "witness");
   const hostSeal = st.seals.find((x) => x.role === "host");
   const expected = witnessNames?.length ? witnessNames : witnessKeys?.map((k) => k.split("+")[0]) ?? [];
+  const hasWitness = expected.length > 0 || witnesses.length > 0;
+  // Once a check has read the host's checkpoint, the demo's entry is one it covers: the check reads no other.
+  const wanted = demoEntry ?? Math.max(0, entries - 1);
+  const demoAt = st.origin && st.size > 0 ? Math.min(wanted, st.size - 1) : wanted;
 
   return (
     <section className={`card ${s.panel}`} aria-labelledby="verify-title">
@@ -252,7 +242,7 @@ export function VerifyPanel({ host, handle, swarm, entries, witnessKeys, quorum,
           <p className="muted">
             Your browser checks this swarm&apos;s whole log from its id alone: every entry&apos;s author signature, the tree its
             entries make against the root the host signed, and the witnesses&apos; seals on it. Nothing here asks you to take
-            this site&apos;s word.
+            this site&apos;s word for the log.
           </p>
           {logLink && (
             <p className={s.prior}>
@@ -270,7 +260,7 @@ export function VerifyPanel({ host, handle, swarm, entries, witnessKeys, quorum,
           )}
         </div>
         <div className={s.actions}>
-          <button type="button" className="btn btn-primary" onClick={() => start()} disabled={running}>
+          <button type="button" className={`btn btn-primary${running ? ` ${s.busy}` : ""}`} onClick={() => start()} aria-disabled={running}>
             {running ? "Verifying…" : saved ? "Verify what's new" : "Verify this swarm"}
           </button>
           {saved && !running && (
@@ -298,7 +288,7 @@ export function VerifyPanel({ host, handle, swarm, entries, witnessKeys, quorum,
             ))}
           </div>
         </div>
-        <Tree tiles={st.tiles} demoTile={st.tamper?.kind === "flip" ? Math.floor(st.tamper.entry / TILE) : undefined} />
+        <Tree tiles={st.tiles} demoTile={st.changed?.kind === "flip" ? Math.floor(st.changed.entry / TILE) : undefined} />
         <p className={s.legend}>
           {st.tiles.filter((t) => t.level === 0).length === 1 ? "One tile" : `${fmt(st.tiles.filter((t) => t.level === 0).length)} tiles`} of up to 256 entries
           each, the host&apos;s own hashes of the log{st.tiles.some((t) => t.level > 0) ? "; the bar above holds the hashes of whole tiles" : ""}. Each lights as its
@@ -326,7 +316,7 @@ export function VerifyPanel({ host, handle, swarm, entries, witnessKeys, quorum,
       <div className="sr-only" aria-live="polite">
         {said}
       </div>
-      <div role="status">{(v || st.crash) && <VerdictView st={st} host={host} handle={handle} />}</div>
+      <div role="status">{(v || st.crash) && <VerdictView v={v} crash={st.crash} tamper={st.tamper} changed={st.changed} host={host} handle={handle} />}</div>
 
       <details className={s.demo}>
         <summary>Tamper demo: watch the check catch a change</summary>
@@ -340,12 +330,19 @@ export function VerifyPanel({ host, handle, swarm, entries, witnessKeys, quorum,
             <input type="radio" name="tamper" checked={demo === "flip"} onChange={() => setDemo("flip")} /> Flip one byte in entry #
             {fmt(demoAt)}
           </label>
-          <label>
-            <input type="radio" name="tamper" checked={demo === "witness"} onChange={() => setDemo("witness")} /> Forge the
-            witness&apos;s seal on the checkpoint
-          </label>
+          {hasWitness && (
+            <label>
+              <input type="radio" name="tamper" checked={demo === "witness"} onChange={() => setDemo("witness")} /> Forge the
+              witness&apos;s seal on the checkpoint
+            </label>
+          )}
         </fieldset>
-        <button type="button" className="btn" disabled={running} onClick={() => start(demo === "flip" ? { kind: "flip", entry: demoAt } : { kind: "witness" })}>
+        <button
+          type="button"
+          className={`btn${running ? ` ${s.busy}` : ""}`}
+          aria-disabled={running}
+          onClick={() => start(demo === "flip" || !hasWitness ? { kind: "flip", entry: demoAt } : { kind: "witness" })}
+        >
           Run the tampered check
         </button>
       </details>
@@ -395,7 +392,9 @@ function Tree({ tiles, demoTile }: { tiles: Tile[]; demoTile?: number }) {
   const barH = 10;
   const top = 26 + levels.length * (barH + 14);
   const H = top + rows * (ch + gap);
-  const xOf = (n: number) => (n % cols) * (cell + gap);
+  /** A log of one tile draws it under the stem, wide enough to see however few entries it holds. */
+  const alone = base.length === 1 ? Math.max((cell * base[0].w) / TILE, 3 * ch) : 0;
+  const xOf = (n: number) => (alone ? (W - alone) / 2 : (n % cols) * (cell + gap));
   const yOf = (n: number) => top + Math.floor(n / cols) * (ch + gap);
   /** A tile above the base, as its share of its level's row: each holds the hashes of up to 256 tiles below it. */
   const span = (t: Tile) => {
@@ -426,123 +425,12 @@ function Tree({ tiles, demoTile }: { tiles: Tile[]; demoTile?: number }) {
           key={t.n}
           x={xOf(t.n)}
           y={yOf(t.n)}
-          width={(cell * t.w) / TILE}
+          width={alone || (cell * t.w) / TILE}
           height={ch}
           rx={Math.min(5, ch / 4)}
           className={`${s.cell} ${s[t.state] ?? ""}${t.n === demoTile ? ` ${s.demoTile}` : ""}`}
         />
       ))}
     </svg>
-  );
-}
-
-const CAUGHT: Partial<Record<Reason, string>> = {
-  hash: "its hash",
-  tile: "the host's tile",
-  signature: "its author's signature",
-  chain: "its author's chain",
-  root: "the root the host signed",
-  final: "a final checkpoint logged after it",
-  witness: "the witness's cosignature",
-  checkpoint: "the host's signature",
-};
-
-/** Which checks a tamper broke, in the order they ran. */
-function caught(issues: Issue[]): string {
-  const hit = [...new Set(issues.map((i) => i.reason))].map((r) => CAUGHT[r]).filter(Boolean) as string[];
-  if (!hit.length) return "";
-  const list = hit.length === 1 ? hit[0] : `${hit.slice(0, -1).join(", ")} and ${hit[hit.length - 1]}`;
-  return `It broke ${hit.length === 1 ? "one check" : `${hit.length} checks`}: ${list}.`;
-}
-
-function VerdictView({ st, host, handle }: { st: State; host: string; handle: string }) {
-  const v = st.verdict;
-  if (!v)
-    return (
-      <div className={`${s.verdict} ${s.warn}`}>
-        <h3>The check stopped</h3>
-        <p className="muted">{st.crash}</p>
-      </div>
-    );
-  const witnesses = v.seals.filter((x) => x.role === "witness" && x.ok);
-  const demo = st.tamper && (st.tamper.kind === "flip" ? `one byte of entry #${fmt(st.tamper.entry)}` : "the witness's seal");
-  if (v.incomplete) {
-    return (
-      <div className={`${s.verdict} ${s.warn}`}>
-        <h3>Couldn&apos;t finish the check</h3>
-        <p className="muted">
-          {v.issues[0] ? `${cap(v.issues[0].detail)}.` : "The host didn't answer."} Nothing was found wrong; try again in
-          a moment.
-        </p>
-      </div>
-    );
-  }
-  if (!v.ok) {
-    return (
-      <div className={`${s.verdict} ${s.bad}`}>
-        <h3>{demo ? `Caught: the check found the change to ${demo}` : "This log doesn't check out"}</h3>
-        {demo && (
-          <p className="muted">
-            {caught(v.issues)} Changed in this browser&apos;s memory only; the swarm&apos;s log on its host is as it was.
-          </p>
-        )}
-        <ul className={s.issues}>
-          {v.issues.map((i, k) => (
-            <li key={k}>
-              <span className={s.reason}>{REASON[i.reason]}</span>
-              <span>
-                {cap(i.detail)}
-                {i.more ? ` (and ${fmt(i.more)} more like it)` : ""}
-                {i.entry !== undefined && (
-                  <>
-                    {" "}
-                    <a href={entryPath({ host, handle }, i.entry)}>See entry #{fmt(i.entry)}</a>
-                  </>
-                )}
-              </span>
-            </li>
-          ))}
-        </ul>
-      </div>
-    );
-  }
-  const notFinal = v.quorum > 0 && !v.final;
-  return (
-    <div className={`${s.verdict} ${s.good}`}>
-      <h3>
-        Verified in your browser: {fmt(v.size)} {v.size === 1 ? "entry" : "entries"}
-      </h3>
-      <p>
-        {v.from > 0 && v.checked === 0
-          ? `Nothing new since ${v.priorAt ? when(v.priorAt) : "this browser's last check"}: the host's checkpoint is the one this browser verified then. `
-          : v.from > 0
-          ? `This browser checked the ${fmt(v.checked)} new ${v.checked === 1 ? "entry" : "entries"} since ${v.priorAt ? when(v.priorAt) : "its last check"}, and the host's proof that its log of ${fmt(v.size)} extends the ${fmt(v.from)} verified then. `
-          : `Every entry carries its author's signature and follows its author's chain, and the ${fmt(v.size)} make the tree whose root the host signed. `}
-        {witnesses.length
-          ? `${witnesses.map((w) => w.name).join(" and ")} cosigned the checkpoint${witnesses[0].time ? ` at ${when(witnesses[0].time * 1000)}` : ""}${v.final ? ", which makes it final: the host can't show anyone another history up to it." : "."}`
-          : v.quorum === 0
-            ? "The swarm names no witnesses, so the checkpoint is its host's word."
-            : ""}
-      </p>
-      {notFinal && <p className="muted">The witnesses haven&apos;t all cosigned this checkpoint yet: until they do, it is the host&apos;s word alone.</p>}
-      <ul className={s.facts}>
-        <li>{fmt(v.checked)} signatures</li>
-        {v.vouches > 0 && <li>{fmt(v.vouches)} members&apos; vouches for the history they saw, all matching</li>}
-        {v.finals > 0 && <li>{v.finals === 1 ? "the final checkpoint in the log matching" : `${fmt(v.finals)} final checkpoints in the log, each matching`}</li>}
-        <li>
-          {v.engine === "webcrypto" ? "WebCrypto" : "pure-JS Ed25519"} · {mb(v.bytes)} · {secs(v.ms)}
-        </li>
-      </ul>
-      {v.issues.length > 0 && (
-        <ul className={s.issues}>
-          {v.issues.map((i, k) => (
-            <li key={k}>
-              <span className={s.reason}>{REASON[i.reason]}</span>
-              <span>{cap(i.detail)}</span>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
   );
 }

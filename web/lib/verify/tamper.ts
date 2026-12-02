@@ -1,3 +1,4 @@
+import { parseCheckpoint, parseNote } from "./note";
 import { parseEntries, type RawEntry } from "./page";
 import type { Source } from "./run";
 
@@ -56,17 +57,45 @@ export function forgeWitness(checkpoint: Uint8Array): Uint8Array {
   return enc.encode(lines.join("\n"));
 }
 
-/** A source that hands the verifier what the tamper demo changed and the rest as the host served it. */
-export function tampered(src: Source, t: Tamper): Source {
-  if (t.kind === "witness") return { ...src, checkpoint: async () => forgeWitness(await src.checkpoint()) };
+/** The size of the log a checkpoint note covers, if it reads as one. */
+function signedSize(raw: Uint8Array): number | undefined {
+  const note = parseNote(raw);
+  const cp = typeof note === "string" ? note : parseCheckpoint(note.text);
+  return typeof cp === "string" ? undefined : cp.size;
+}
+
+/**
+ * A source that hands the verifier what the tamper demo changed and the rest as the host served it, and says what it
+ * changed: an entry past the host's checkpoint, which the check doesn't read, gives way to the newest one it covers,
+ * and a checkpoint no witness has cosigned yet has no seal to forge.
+ */
+export function tampered(src: Source, t: Tamper, changed: (c: Tamper) => void): Source {
+  if (t.kind === "witness")
+    return {
+      ...src,
+      checkpoint: async () => {
+        const raw = await src.checkpoint();
+        const out = forgeWitness(raw);
+        if (out !== raw) changed(t);
+        return out;
+      },
+    };
+  let target = t.entry;
   return {
     ...src,
+    checkpoint: async () => {
+      const raw = await src.checkpoint();
+      const size = signedSize(raw);
+      if (size !== undefined) target = Math.min(target, size - 1);
+      return raw;
+    },
     entries: async (from, limit) => {
       const page = await src.entries(from, limit);
-      if (t.entry < from || t.entry >= from + limit) return page;
+      if (target < from || target >= from + limit) return page;
       const list = parseEntries(page);
-      if (typeof list === "string") return page;
-      return writeEntries(list.map((e) => (e.index === t.entry ? { ...e, message: flipByte(e.message).bytes } : e)));
+      if (typeof list === "string" || !list.some((e) => e.index === target)) return page;
+      changed({ kind: "flip", entry: target });
+      return writeEntries(list.map((e) => (e.index === target ? { ...e, message: flipByte(e.message).bytes } : e)));
     },
   };
 }

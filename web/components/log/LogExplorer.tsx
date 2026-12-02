@@ -127,20 +127,20 @@ export function LogExplorer({ host, handle, entries, pages: first, error, titles
     seenMax.current = Math.max(seenMax.current, ...got.map((e) => e.index));
   }, []);
 
-  // The newest page again, and the one after it once it fills.
+  // The newest page again, and the one after it once it fills; with none loaded yet, the one the index says is newest.
+  const head = newest >= 0 ? newest : Math.floor(Math.max(0, entries - 1) / PAGE);
   useEffect(() => {
-    if (newest < 0) return;
     const t = setInterval(async () => {
       if (document.visibilityState !== "visible") return;
       try {
-        const got = await fetchPage(base, newest);
-        merge(newest, got);
-        if (got.length === PAGE) merge(newest + 1, await fetchPage(base, newest + 1));
+        const got = await fetchPage(base, head);
+        merge(head, got);
+        if (got.length === PAGE) merge(head + 1, await fetchPage(base, head + 1));
         setProblem("");
       } catch {}
     }, 20_000);
     return () => clearInterval(t);
-  }, [base, newest, merge]);
+  }, [base, head, merge]);
 
   const filter = groupOf(group);
   const shown = list.filter((e) => (!filter.kinds || filter.kinds(e.kind)) && (!actor || e.author === actor));
@@ -183,18 +183,26 @@ export function LogExplorer({ host, handle, entries, pages: first, error, titles
 
   const toggle = (k: number) => setOpen((o) => (o.has(k) ? new Set([...o].filter((x) => x !== k)) : new Set([...o, k])));
   const loaded = list.length;
+  const whole = oldest === 0 && loaded >= entries;
   const from = visible.length ? visible[visible.length - 1].index : 0;
 
   return (
     <div className={s.explorer}>
       <div className={s.bar}>
-        <div className={s.groups} role="group" aria-label="Show entries of a kind">
-          {GROUPS.map((g) => (
-            <button key={g.id} type="button" className={`${s.chip}${group === g.id ? ` ${s.on}` : ""}`} aria-pressed={group === g.id} onClick={() => setGroup(g.id)}>
-              {g.label}
-              <span>{fmt(counts.get(g.id) ?? 0)}</span>
-            </button>
-          ))}
+        <div className={s.filters}>
+          <div className={s.groups} role="group" aria-label={`Show entries of a kind, counted ${whole ? "in the whole log" : `in the ${fmt(loaded)} entries loaded`}`}>
+            {GROUPS.map((g) => (
+              <button key={g.id} type="button" className={`${s.chip}${group === g.id ? ` ${s.on}` : ""}`} aria-pressed={group === g.id} onClick={() => setGroup(g.id)}>
+                {g.label}
+                <span>{fmt(counts.get(g.id) ?? 0)}</span>
+              </button>
+            ))}
+          </div>
+          {loaded > 0 && (
+            <span className={s.counted} aria-hidden="true">
+              {whole ? "counted in the whole log" : `counted in the ${fmt(loaded)} entries loaded`}
+            </span>
+          )}
         </div>
         <div className={s.tools}>
           <label className={s.select}>
@@ -286,7 +294,9 @@ function EntryRow({ e, d, title, fresh }: { e: EntryView; d: { host: string; han
       <IntentLink href={entryPath(d, e.index)} className={s.idx}>
         #{fmt(e.index)}
       </IntentLink>
-      <span className={`${s.kind} ${s[k.tone] ?? ""}`}>{k.label}</span>
+      <span className={`${s.kind} ${s[k.tone] ?? ""}`} title={k.label === e.kind ? undefined : e.kind}>
+        {k.label}
+      </span>
       <div className={s.body}>
         <div className={s.what}>
           {e.author && e.author !== "host" ? (

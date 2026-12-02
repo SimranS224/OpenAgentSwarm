@@ -33,8 +33,8 @@ export default async function IntegrityPage({ params }: Props) {
       <JsonLd data={sectionCrumbs(d, "Integrity", "integrity")} />
       <IntegrityDiagram i={i} charter={d.charter} />
       {i.entries > 0 && <VerifyPanel {...verifyProps(d)} logLink />}
-      <div className="split">
-        <dl className="card kv">
+      <div className="split" style={{ marginTop: 16 }}>
+        <dl className="card kv" style={{ margin: 0 }}>
           <dt>Log</dt>
           <dd>{plural(i.entries, "entry", "entries")}, each signed by its author</dd>
           <dt>Checkpoint</dt>

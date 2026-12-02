@@ -1,4 +1,4 @@
-import type { Parsed } from "./message";
+import { goField, type Parsed } from "./message";
 
 /** One author's chain: the key it signs with, and its last entry's number and id. */
 export type Link = { key: string; n: number; last: string; at: number; left?: boolean };
@@ -30,7 +30,8 @@ export class Chains {
     if (kind === "swarm.genesis") {
       if (index !== 0) return "a genesis can only be the first entry";
       if (meta.n !== 1 || meta.prev) return "the founder's chain must start at number 1";
-      const hostKey = typeof action.host_key === "string" ? action.host_key : "";
+      const named = goField(action, "host_key");
+      const hostKey = typeof named === "string" ? named : "";
       if (!hostKey.startsWith("did:key:")) return "the genesis names no host key";
       this.host = { key: hostKey, n: 0, last: "", at: -1 };
       this.authors.set(meta.author, { key: meta.key, n: 1, last: id, at: 0 });
@@ -46,8 +47,8 @@ export class Chains {
       return "";
     }
     if (kind === "host.exit") {
-      const target = action.target as { key?: unknown } | undefined;
-      const key = typeof target?.key === "string" ? target.key : "";
+      const named = goField(goField(action, "target"), "key");
+      const key = typeof named === "string" ? named : "";
       if (meta.key !== key || meta.n !== 1 || meta.prev) return "an exit must be the first entry of the new host's chain, signed by the standby it names";
       this.host = { key, n: 1, last: id, at: index };
       this.tenure++;

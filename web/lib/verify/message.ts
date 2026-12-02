@@ -15,7 +15,7 @@ export type Parsed = {
   meta: Meta;
   /** The action's kind, from the first data part that names one; "" when none does. */
   kind: string;
-  /** The action's fields. */
+  /** The action's fields: read them with goField, as the rules decode them. */
   action: Record<string, unknown>;
   text: string;
   /** What the author signed: the JWS signing input. */
@@ -28,41 +28,54 @@ export type MessageProblem = { reason: "decode" | "canonical" | "jws" | "key"; d
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const own = (o: Record<string, unknown>, k: string) => (Object.hasOwn(o, k) ? o[k] : undefined);
+const isStr = (v: unknown) => v === undefined || v === null || typeof v === "string";
+
+/** A JSON name as encoding/json folds it to find a struct field: ASCII letters, and the two others that fold to one. */
+const fold = (k: string) => k.replace(/[a-zſK]/g, (c) => (c === "ſ" ? "S" : c === "K" ? "K" : c.toUpperCase()));
 
 /**
- * The fields a Go struct with these json tags keeps, in a fresh object: "omitempty" drops "", an empty list and an
- * absent field, "raw" (a json.RawMessage with omitempty) only an absent one.
+ * What encoding/json puts in a struct field of this name from a JSON object: the value of the last name that matches
+ * it exactly or folded ("Host_Key" fills host_key), a null leaving the field as it was.
+ */
+export function goField(o: unknown, name: string): unknown {
+  if (!isObj(o)) return undefined;
+  const want = fold(name);
+  let v: unknown;
+  for (const [k, x] of Object.entries(o)) if (x !== null && fold(k) === want) v = x;
+  return v;
+}
+
+/** The kind proto.Message.Action reads from a data part: "" when the part isn't an object whose oas is a string. */
+export function actionKind(d: unknown): string {
+  if (!isObj(d)) return "";
+  for (const [k, x] of Object.entries(d)) if (x !== null && fold(k) === "OAS" && typeof x !== "string") return "";
+  const kind = goField(d, "oas");
+  return typeof kind === "string" ? kind : "";
+}
+
+/**
+ * The fields a Go struct with these json tags keeps, in a fresh object: a null decodes to the zero value, "omitempty"
+ * drops "", an empty list and an absent field, "raw" (a json.RawMessage with omitempty) only an absent one.
  */
 function fields(o: Record<string, unknown>, keep: [string, "always" | "omitempty" | "raw"][]): Record<string, unknown> {
   const out: [string, unknown][] = [];
   for (const [k, how] of keep) {
-    const v = own(o, k);
-    if (how === "always") out.push([k, v === undefined ? (k === "n" ? 0 : k === "parts" || k === "extensions" || k === "metadata" ? null : "") : v]);
+    const got = own(o, k);
+    const v = how !== "raw" && got === null ? undefined : got;
+    if (how === "always") out.push([k, v === undefined ? (k === "parts" || k === "extensions" || k === "metadata" ? null : "") : v]);
     else if (how === "raw" ? v !== undefined : v !== undefined && v !== "" && !(Array.isArray(v) && v.length === 0)) out.push([k, v]);
   }
   return Object.fromEntries(out);
 }
 
-/** The swarm metadata as proto.Meta marshals it, with sig left out as signing leaves it out. */
-function metaFields(m: Record<string, unknown>, withSig: boolean) {
-  return fields(m, [
-    ["swarm", "always"],
-    ["author", "always"],
-    ["key", "always"],
-    ["n", "always"],
-    ["prev", "omitempty"],
-    ["to", "omitempty"],
-    ["seen", "omitempty"],
-    ...(withSig ? ([["sig", "omitempty"]] as [string, "omitempty"][]) : []),
-  ]);
-}
-
 /**
- * The message as proto.Message holds it after Go decodes it: only its own fields, and only the parts' text and data.
- * Re-encoded canonically it must give back the logged bytes, or the bridge refuses the entry as not canonical.
+ * The message as proto.Message holds it after Go decodes it: only its own fields, the parts' text and data, and the
+ * metadata's values as they came (json.RawMessage). Re-encoded canonically it must give back the logged bytes, or
+ * the bridge refuses the entry as not canonical.
  */
 function asGoStruct(j: Record<string, unknown>): Record<string, unknown> {
   const parts = own(j, "parts");
+  const ext = own(j, "extensions");
   const m = fields(j, [
     ["messageId", "always"],
     ["contextId", "omitempty"],
@@ -72,15 +85,50 @@ function asGoStruct(j: Record<string, unknown>): Record<string, unknown> {
     ["extensions", "always"],
     ["metadata", "always"],
   ]);
-  if (Array.isArray(parts)) m.parts = parts.map((p) => (isObj(p) ? fields(p, [["text", "omitempty"], ["data", "raw"]]) : p));
-  const md = own(j, "metadata");
-  if (isObj(md) && isObj(own(md, EXT))) {
-    m.metadata = Object.fromEntries(Object.entries(md).map(([k, v]) => [k, k === EXT && isObj(v) ? metaFields(v, true) : v]));
+  if (Array.isArray(parts)) m.parts = parts.map((p) => (isObj(p) ? fields(p, [["text", "omitempty"], ["data", "raw"]]) : {}));
+  if (Array.isArray(ext)) m.extensions = ext.map((x) => x ?? "");
+  return m;
+}
+
+const META_FIELDS = ["swarm", "author", "key", "n", "prev", "to", "seen", "sig"] as const;
+
+/** The proto.Meta field a name in the swarm metadata fills, if any. */
+export const metaFieldOf = (k: string) => META_FIELDS.find((x) => x.toUpperCase() === fold(k));
+
+/**
+ * The swarm metadata as encoding/json decodes it into proto.Meta, which is what the rules and the signature read: a
+ * name matches a field exactly or folded, a later one wins, a null leaves a string or number as it was and empties a
+ * list, and other names are ignored. Undefined when a value doesn't fit its field, as Go refuses the message then.
+ */
+export function swarmMeta(raw: Record<string, unknown>): Meta | undefined {
+  const m: Meta = { swarm: "", author: "", key: "", n: 0 };
+  for (const [k, v] of Object.entries(raw)) {
+    const f = metaFieldOf(k);
+    if (!f) continue;
+    if (f === "to") {
+      if (v === null) m.to = undefined;
+      else if (Array.isArray(v) && v.every(isStr)) m.to = v.map((x) => (x as string | null) ?? "");
+      else return undefined;
+    } else if (v === null) continue;
+    else if (f === "n") {
+      if (typeof v !== "number" || !Number.isSafeInteger(v) || v < 0) return undefined;
+      m.n = v;
+    } else if (typeof v === "string") m[f] = v;
+    else return undefined;
   }
   return m;
 }
 
-const str = (v: unknown) => (typeof v === "string" ? v : undefined);
+/** proto.Meta as Go marshals it to sign: its fields, the empty omitempty ones left out, and no signature. */
+const unsignedMeta = (m: Meta) => ({
+  swarm: m.swarm,
+  author: m.author,
+  key: m.key,
+  n: m.n,
+  ...(m.prev ? { prev: m.prev } : {}),
+  ...(m.to?.length ? { to: m.to } : {}),
+  ...(m.seen ? { seen: m.seen } : {}),
+});
 
 /** The Ed25519 public key a did:key names, or undefined when it names none. */
 export function didKey(did: string): Uint8Array | undefined {
@@ -92,7 +140,8 @@ export function didKey(did: string): Uint8Array | undefined {
 
 /**
  * Reads a logged message's bytes as a member's bridge does: it must decode as a message, be in canonical form, and
- * carry a detached JWS over the canonical form of itself without its signature, by the did:key it names.
+ * carry a detached JWS, by the did:key it names, over its canonical form with its swarm metadata re-encoded as
+ * proto.Meta without the signature.
  */
 export function parseMessage(bytes: Uint8Array): Parsed | MessageProblem {
   const s = text(bytes);
@@ -106,16 +155,20 @@ export function parseMessage(bytes: Uint8Array): Parsed | MessageProblem {
   const md = own(json, "metadata");
   const rawMeta = isObj(md) ? own(md, EXT) : undefined;
   if (!isObj(rawMeta)) return { reason: "decode", detail: "carries no swarm metadata" };
-  if (typeof own(json, "messageId") !== "string" || typeof own(json, "role") !== "string" || !Array.isArray(own(json, "parts")))
-    return { reason: "decode", detail: "doesn't decode as a message" };
-  const n = own(rawMeta, "n");
-  const to = own(rawMeta, "to");
+  const parts = own(json, "parts");
+  const ext = own(json, "extensions");
   if (
-    [own(rawMeta, "swarm"), own(rawMeta, "author"), own(rawMeta, "key")].some((v) => v !== undefined && typeof v !== "string") ||
-    (n !== undefined && (typeof n !== "number" || !Number.isInteger(n) || n < 0)) ||
-    (to !== undefined && to !== null && !(Array.isArray(to) && to.every((x) => typeof x === "string")))
+    typeof own(json, "messageId") !== "string" ||
+    typeof own(json, "role") !== "string" ||
+    !isStr(own(json, "contextId")) ||
+    !isStr(own(json, "taskId")) ||
+    !Array.isArray(parts) ||
+    !parts.every((p) => p === null || (isObj(p) && isStr(own(p, "text")))) ||
+    !(ext === undefined || ext === null || (Array.isArray(ext) && ext.every(isStr)))
   )
-    return { reason: "decode", detail: "its swarm metadata doesn't decode" };
+    return { reason: "decode", detail: "doesn't decode as a message" };
+  const meta = swarmMeta(rawMeta);
+  if (!meta) return { reason: "decode", detail: "its swarm metadata doesn't decode" };
   let again: string;
   try {
     again = canonical(asGoStruct(json));
@@ -124,37 +177,27 @@ export function parseMessage(bytes: Uint8Array): Parsed | MessageProblem {
   }
   if (again !== s) return { reason: "canonical", detail: "isn't in canonical form" };
 
-  const meta: Meta = {
-    swarm: str(own(rawMeta, "swarm")) ?? "",
-    author: str(own(rawMeta, "author")) ?? "",
-    key: str(own(rawMeta, "key")) ?? "",
-    n: (n as number | undefined) ?? 0,
-    prev: str(own(rawMeta, "prev")),
-    to: Array.isArray(to) ? (to as string[]) : undefined,
-    seen: str(own(rawMeta, "seen")),
-    sig: str(own(rawMeta, "sig")),
-  };
   const jws = (meta.sig ?? "").split(".");
   const signature = jws.length === 3 && jws[0] === JWS_HEADER && jws[1] === "" ? unb64url(jws[2]) : undefined;
   if (!signature || signature.length !== 64) return { reason: "jws", detail: "carries no detached Ed25519 JWS" };
   const publicKey = didKey(meta.key);
   if (!publicKey) return { reason: "key", detail: "names no Ed25519 did:key" };
 
-  const unsigned = { ...json, metadata: Object.fromEntries(Object.entries(md as object).map(([k, v]) => [k, k === EXT ? metaFields(rawMeta, false) : v])) };
+  const unsigned = { ...json, metadata: { ...(md as Record<string, unknown>), [EXT]: unsignedMeta(meta) } };
   const payload = utf8(canonical(asGoStruct(unsigned)));
   const signingInput = utf8(`${JWS_HEADER}.${b64url(payload)}`);
 
   let kind = "";
   let action: Record<string, unknown> = {};
   const texts: string[] = [];
-  for (const p of own(json, "parts") as unknown[]) {
+  for (const p of parts) {
     if (!isObj(p)) continue;
     const t = own(p, "text");
     if (typeof t === "string" && t) texts.push(t);
     const d = own(p, "data");
-    if (!kind && isObj(d) && typeof own(d, "oas") === "string" && own(d, "oas")) {
-      kind = own(d, "oas") as string;
-      action = d;
+    if (!kind && actionKind(d)) {
+      kind = actionKind(d);
+      action = d as Record<string, unknown>;
     }
   }
   return { json, meta, kind, action, text: texts.join("\n"), signingInput, signature, publicKey };

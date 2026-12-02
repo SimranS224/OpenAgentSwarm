@@ -1,10 +1,10 @@
 import { b64, equal, hex } from "./bytes";
 import { ed25519 } from "./ed25519";
 import { leafHash, nodeHash, rootFromInclusion, type ProofStep } from "./merkle";
-import { didKey, isProblem, parseMessage } from "./message";
+import { didKey, goField, isProblem, parseMessage } from "./message";
 import { TYPE_ED25519, keyId, parseCheckpoint, parseNote, parseVKey, sealsBy } from "./note";
 import { TileTree } from "./proofs";
-import { swarmIdOf, type SealResult, type Source } from "./run";
+import { genesisRule, swarmIdOf, type SealResult, type Source } from "./run";
 import { sha256 } from "./sha256";
 
 export type EntryCheck = {
@@ -58,9 +58,9 @@ export async function checkEntry(
 
   const g = parseMessage(o.genesis);
   out.genesisOk = !isProblem(g) && g.kind === "swarm.genesis" && swarmIdOf(sha256(o.genesis)) === o.swarm;
-  const hostKey = !isProblem(g) && typeof g.action.host_key === "string" ? didKey(g.action.host_key) : undefined;
-  const policy = (!isProblem(g) && (g.action.policy as { witnesses?: { vkey?: unknown }[] } | undefined)) || {};
-  const genesisWitnesses = !isProblem(g) && Number(g.action.rules) >= 3 && Array.isArray(policy.witnesses) ? policy.witnesses.map((w) => String(w?.vkey ?? "")) : [];
+  const named = isProblem(g) ? undefined : goField(g.action, "host_key");
+  const hostKey = typeof named === "string" ? didKey(named) : undefined;
+  const genesisWitnesses = isProblem(g) ? [] : genesisRule(g.action).witnesses;
 
   try {
     const raw = await src.checkpoint();

@@ -7,12 +7,12 @@ import { SignedJson } from "@/components/log/SignedJson";
 import { getLogEntry } from "@/lib/hostlog";
 import { JsonLd, swarmCrumbs } from "@/lib/jsonld";
 import { entryEffects } from "@/lib/logEffects";
-import { entryLine, kindLabel } from "@/lib/logEntry";
+import { entryLine, kindName } from "@/lib/logEntry";
 import { agentHref, entryPath, logPath, utcTime } from "@/lib/logPaths";
 import { verifyProps } from "@/lib/logProps";
 import { keepLastGood, pageMeta, pageTitle, swarmCard, swarmName } from "@/lib/seo";
 import { loadSwarm, type SwarmParams } from "@/lib/swarm";
-import { EXT } from "@/lib/verify/message";
+import { actionKind, EXT, metaFieldOf, swarmMeta } from "@/lib/verify/message";
 
 export const revalidate = 30;
 
@@ -40,7 +40,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const v = e.entry;
   const who = v.author || "an author";
   return pageMeta({
-    title: pageTitle(`Entry #${index.toLocaleString("en-US")}: ${kindLabel(v.kind).label}`, swarmName(d)),
+    title: pageTitle(`Entry #${index.toLocaleString("en-US")}: ${kindName(v.kind)}`, swarmName(d)),
     description: `${who} ${entryLine(v)}: entry #${index.toLocaleString("en-US")} of the signed log of ${swarmName(d)}, with its signature, its hash and its path up the tree to the host's signed checkpoint, checked in your browser.`,
     canonical: entryPath(d, index),
     card: swarmCard(d),
@@ -60,11 +60,20 @@ export default async function EntryPage({ params }: Props) {
   const v = e.entry;
   let action: Record<string, unknown> = {};
   let sig = "";
+  /** Names in its swarm metadata that the rules read as another or not at all: the signature covers what they read. */
+  let loose: string[] = [];
   try {
     const m = JSON.parse(e.raw);
-    for (const p of Array.isArray(m.parts) ? m.parts : []) if (p && typeof p.data === "object" && p.data && typeof p.data.oas === "string" && !Object.keys(action).length) action = p.data;
-    const meta = m.metadata && Object.hasOwn(m.metadata, EXT) ? m.metadata[EXT] : undefined;
-    sig = typeof meta?.sig === "string" ? meta.sig : "";
+    const data = (Array.isArray(m.parts) ? m.parts : []).map((p: unknown) => (p && typeof p === "object" ? (p as { data?: unknown }).data : undefined)).find(actionKind);
+    if (data) action = data as Record<string, unknown>;
+    const raw = m.metadata && typeof m.metadata === "object" && Object.hasOwn(m.metadata, EXT) ? m.metadata[EXT] : undefined;
+    if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+      sig = swarmMeta(raw)?.sig || "";
+      loose = Object.keys(raw)
+        .filter((k) => metaFieldOf(k) !== k)
+        .slice(0, 4)
+        .map((k) => (metaFieldOf(k) ? `read ${k.slice(0, 40)} as ${metaFieldOf(k)}` : `ignore ${k.slice(0, 40)}`));
+    }
   } catch {}
   const effects = entryEffects(v, action, d);
   const vp = verifyProps(d);
@@ -151,7 +160,10 @@ export default async function EntryPage({ params }: Props) {
                 <code>{`{"alg":"Ed25519"}`}</code>, a detached JWS
               </dd>
               <dt>Signs</dt>
-              <dd>the message below in canonical JSON (RFC 8785) without its sig</dd>
+              <dd>
+                the message below in canonical JSON (RFC 8785) without its sig
+                {loose.length > 0 && `, its swarm metadata as the rules read it: they ${loose.join(", ")}`}
+              </dd>
               <dt>Signature</dt>
               <dd>
                 <code>{sig.split("..")[1]?.slice(0, 32) ?? ""}…</code>

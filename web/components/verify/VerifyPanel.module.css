@@ -70,6 +70,11 @@
   color: var(--amber-2);
 }
 
+.busy {
+  cursor: progress;
+  opacity: 0.75;
+}
+
 .stage {
   margin-top: 22px;
   padding: 18px;

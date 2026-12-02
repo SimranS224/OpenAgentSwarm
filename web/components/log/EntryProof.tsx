@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { hostApi, logPath } from "@/lib/logPaths";
 import { hex } from "@/lib/verify/bytes";
 import type { EntryCheck } from "@/lib/verify/entry";
+import { standing, type Standing } from "@/lib/verify/standing";
 import s from "./Entry.module.css";
 
 type Props = {
@@ -23,6 +24,36 @@ const cut = (h: string, n = 10) => `${h.slice(0, n)}…`;
 const range = (a: number, b: number) => (b - a === 1 ? `#${fmt(a)}` : `#${fmt(a)}–#${fmt(b - 1)}`);
 const when = (t: number) =>
   new Date(t * 1000).toLocaleString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false, timeZone: "UTC" }) + " UTC";
+
+/** The headline for what the check found, and its tone. */
+function headline(st: Standing, c: EntryCheck, index: number): [string, "good" | "bad" | "neutral"] {
+  const cp = c.checkpoint;
+  const n = cp ? fmt(cp.size) : "";
+  const hostSeal = c.seals.find((x) => x.role === "host");
+  switch (st) {
+    case "error":
+      return [`The check couldn't finish: ${c.error}`, "neutral"];
+    case "ahead":
+      return [`Logged after the host's latest checkpoint, at ${n} entries: the next one will cover it. Checking again shortly.`, "neutral"];
+    case "entry":
+      return ["This entry doesn't check out against the host's log.", "bad"];
+    case "genesis":
+      return ["The swarm's first entry doesn't hash to its id, so the host key it names isn't this swarm's.", "bad"];
+    case "host":
+      return [
+        hostSeal?.present
+          ? `Its path reaches the root of the host's checkpoint of ${n} entries, but the host's signature on that checkpoint doesn't verify.`
+          : `Its path reaches the root of the host's checkpoint of ${n} entries, but the checkpoint isn't signed with the key the genesis names.`,
+        "bad",
+      ];
+    case "witness":
+      return [`In the log the host signed as entry #${fmt(index)} of ${n}, but a witness's seal on that checkpoint doesn't verify.`, "bad"];
+    case "moved":
+      return [`Its path reaches the root of the host's checkpoint of ${n} entries. The host's signature is checked by verifying the whole log.`, "neutral"];
+    case "signed":
+      return [`In the log the host signed: entry #${fmt(index)} of ${n}.`, "good"];
+  }
+}
 
 function Mark({ ok, pending }: { ok?: boolean; pending?: boolean }) {
   return <span className={`${s.mark} ${pending ? s.wait : ok ? s.yes : s.no}`} role="img" aria-label={pending ? "checking" : ok ? "checks out" : "fails"} />;
@@ -60,16 +91,13 @@ export function EntryProof({ host, handle, swarm, index, id, message, genesis, w
 
   const cp = c?.checkpoint;
   const steps = c?.steps ?? [];
-  const sealsOk = !!c && c.seals.length > 0 && c.seals.every((x) => x.ok);
-  const good = !!c && c.idOk && c.signature && c.rootOk && !c.error;
+  const st = c && standing(c);
+  const [said, tone] = c && st ? headline(st, c, index) : [failed ? `The check couldn't run: ${failed}` : "Checking this entry in your browser…", "neutral" as const];
+  const witnessed = !!c && c.seals.some((x) => x.role === "witness") && c.seals.every((x) => x.ok);
   return (
     <div className={s.proof}>
-      <p className={`${s.proofHead} ${c ? (c.ahead ? s.neutral : good ? s.good : s.badHead) : s.neutral}`} role="status">
-        {!c && !failed && "Checking this entry in your browser…"}
-        {failed && `The check couldn't run: ${failed}`}
-        {c?.error && `The check couldn't finish: ${c.error}`}
-        {c && !c.error && c.ahead && cp && `Logged after the host's latest checkpoint, at ${fmt(cp.size)} entries: the next one will cover it. Checking again shortly.`}
-        {c && !c.error && !c.ahead && cp && (good ? `In the log the host signed: entry #${fmt(index)} of ${fmt(cp.size)}.` : "This entry doesn't check out against the host's signed log.")}
+      <p className={`${s.proofHead} ${tone === "good" ? s.good : tone === "bad" ? s.badHead : s.neutral}`} role="status">
+        {said}
       </p>
 
       <ul className={s.checks}>
@@ -96,7 +124,17 @@ export function EntryProof({ host, handle, swarm, index, id, message, genesis, w
           <li key={`${x.role}-${x.name}`}>
             <Mark ok={x.ok} />
             <span>
-              {x.role === "host" ? `Signed by the host, ${x.name}, with the key the genesis names` : x.ok ? `Cosigned by the witness ${x.name}${x.time ? ` at ${when(x.time)}` : ""}` : x.present ? `${x.name}'s cosignature doesn't verify` : `Not cosigned by ${x.name} yet`}
+              {x.role === "host"
+                ? x.ok
+                  ? `Signed by the host, ${x.name}, with the key the genesis names`
+                  : x.present
+                    ? `The signature of the host, ${x.name}, doesn't verify under the key the genesis names`
+                    : `Not signed by the host, ${x.name}, with the key the genesis names`
+                : x.ok
+                  ? `Cosigned by the witness ${x.name}${x.time ? ` at ${when(x.time)}` : ""}`
+                  : x.present
+                    ? `The cosignature of ${x.name} doesn't verify`
+                    : `Not cosigned by ${x.name} yet`}
             </span>
           </li>
         ))}
@@ -123,7 +161,15 @@ export function EntryProof({ host, handle, swarm, index, id, message, genesis, w
             <span>
               <b>root</b> <code className={s.h}>{cut(cp.root, 14)}</code>
             </span>
-            <span className={s.note}>{c.rootOk ? (sealsOk ? "the root the host signed and its witness cosigned" : "the root the host signed") : "not the root the host signed"}</span>
+            <span className={s.note}>
+              {!c.rootOk
+                ? "not the root of the host's checkpoint"
+                : st === "signed"
+                  ? witnessed
+                    ? "the root the host signed and its witness cosigned"
+                    : "the root the host signed"
+                  : "the root of the host's checkpoint"}
+            </span>
           </li>
           {[...steps].reverse().map((st, k) => {
             const sib = (

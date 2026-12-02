@@ -6,7 +6,7 @@ import { getLogPage, type LogPage } from "@/lib/hostlog";
 import { JsonLd, sectionCrumbs } from "@/lib/jsonld";
 import { verifyProps } from "@/lib/logProps";
 import { PAGE } from "@/lib/logPaths";
-import { sectionMeta, swarmName } from "@/lib/seo";
+import { keepLastGood, sectionMeta, swarmName } from "@/lib/seo";
 import { loadSwarm, type SwarmParams } from "@/lib/swarm";
 
 export const revalidate = 30;
@@ -37,6 +37,7 @@ export default async function LogPage({ params }: Props) {
   const last = Math.floor(Math.max(0, d.entries - 1) / PAGE);
   const pages: LogPage[] = [await getLogPage(d, last)];
   const head = pages[0];
+  if (!head.ok) keepLastGood(head, "the swarm's host");
   if (head.ok && head.entries.length < 40 && last > 0) pages.unshift(await getLogPage(d, last - 1));
   const got = pages.filter((p): p is Extract<LogPage, { ok: true }> => p.ok);
   const seen = new Set(got.flatMap((p) => p.entries.map((e) => e.task).filter(Boolean)));

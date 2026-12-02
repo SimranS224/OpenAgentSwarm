@@ -61,7 +61,8 @@ function fakeSource(log, { size = log.size, edit = {} } = {}) {
 
 const reasons = (v) => [...new Set(v.issues.map((i) => i.reason))].sort();
 const TEXTS = ["<script>window.__xss=1</script>", "Доказать гипотезу Эрдёша", "إثبات حدسية", "Emoji 👩‍👩‍👧‍👦", "plain words"];
-const LOG = fakeLog("check", { size: 1100, members: 7, texts: TEXTS, names: ["constructor", "__proto__"] });
+const SHAPE = { size: 1100, members: 7, names: ["constructor", "__proto__"], loose: true };
+const LOG = fakeLog("check", { ...SHAPE, texts: TEXTS });
 const opts = { swarm: LOG.id };
 
 /** An entry's bytes replaced, as a host serving a rewritten message would; `rehash` gives it its new bytes' id too. */
@@ -80,6 +81,13 @@ function rewrite(index, f, rehash = false) {
     return Buffer.concat([Buffer.from("["), ...parts.flatMap((p, i) => (i ? [Buffer.from(","), p] : [p])), Buffer.from("]\n")]);
   };
 }
+/** A page of entries in the host's layout. */
+const rewritePage = (list) =>
+  Buffer.concat([
+    Buffer.from("["),
+    ...list.flatMap((e, i) => [Buffer.from(`${i ? "," : ""}{"index":${e.index},"id":"${e.id}","message":`), Buffer.from(e.message), Buffer.from("}")]),
+    Buffer.from("]\n"),
+  ]);
 const firstPost = LOG.entries.find((e) => e.kind === "msg.post" && e.index > 300).index;
 const flipText = (msg) => {
   const at = msg.indexOf('"text":"') + 8;
@@ -98,6 +106,8 @@ await check("SHA-256 matches node:crypto", () => {
 });
 
 await check("a fake host's whole log verifies (WebCrypto)", async () => {
+  assert.ok(LOG.witnessVKey.split("+").length > 3, "the witness's key has a + in its base64");
+  assert.ok(LOG.entries.filter((e) => e.message.includes('"Prev"') && e.message.includes('"note"')).length > 20, "loose messages in the log");
   const events = [];
   const v = await V.verify(fakeSource(LOG), { ...opts, emit: (e) => events.push(e.t) });
   assert.deepEqual(v.issues, []);
@@ -154,7 +164,7 @@ await check("an entry rewritten with its id recomputed: its signature, its tile,
 });
 
 await check("a message the host leaves out breaks its author's chain", async () => {
-  const dropped = fakeLog("check", { size: 1100, members: 7, texts: TEXTS, names: ["constructor", "__proto__"], omit: 500 });
+  const dropped = fakeLog("check", { ...SHAPE, texts: TEXTS, omit: 500 });
   const v = await V.verify(fakeSource(dropped), { swarm: dropped.id });
   assert.deepEqual(reasons(v), ["chain"]);
   assert.match(v.issues[0].detail, /chain is broken/);
@@ -172,7 +182,7 @@ await check("an entry signed by another member's key isn't that author's", async
     meta.sig = `${jws}..${sig.toString("base64url")}`;
     return Buffer.from(canonical(m));
   };
-  const target = LOG.entries.find((e) => e.index > 300 && e.author === "cc-member-3").index;
+  const target = LOG.entries.find((e) => e.index > 300 && e.author === "cc-member-3" && !e.message.includes('"Prev"')).index;
   const v = await V.verify(fakeSource(LOG, { edit: { entries: rewrite(target, forge, true) } }), opts);
   assert.ok(reasons(v).includes("chain"), reasons(v).join());
   assert.ok(!reasons(v).includes("signature"));
@@ -182,6 +192,94 @@ await check("a message that isn't in canonical form is refused as such", async (
   const loose = (msg) => Buffer.from(JSON.stringify(JSON.parse(msg.toString()), null, 1));
   const v = await V.verify(fakeSource(LOG, { edit: { entries: rewrite(firstPost, loose, true) } }), opts);
   assert.ok(reasons(v).includes("canonical"), reasons(v).join());
+});
+
+await check("messages Go's decoding accepts verify, and those it refuses fail as it does", async () => {
+  const M = await import(pathToFileURL(join(OUT, "message.mjs")).href);
+  const { ed25519 } = await import(pathToFileURL(join(OUT, "ed25519.mjs")).href);
+  const ed = await ed25519();
+  const alice = keyOf("variants/alice");
+  const jws = Buffer.from('{"alg":"Ed25519"}').toString("base64url");
+  /** A message alice signed as proto.Sign does, then changed by `f`, as its bytes would be logged. */
+  const variant = (f = () => {}) => {
+    const meta = { swarm: "oas1x", author: "alice", key: alice.did, n: 2, prev: "sha256:aa", seen: "3 abc 0" };
+    const msg = { messageId: "00112233445566778899aabbccddeeff", contextId: "ctx", role: "ROLE_USER", parts: [{ text: "hello" }, { data: { oas: "msg.post" } }], extensions: [EXT], metadata: { [EXT]: meta } };
+    meta.sig = `${jws}..${sign(null, Buffer.from(`${jws}.${Buffer.from(canonical(msg)).toString("base64url")}`), alice.priv).toString("base64url")}`;
+    f(meta, msg);
+    return Buffer.from(canonical(msg));
+  };
+  const rename = (a, b) => (m) => {
+    m[b] = m[a];
+    delete m[a];
+  };
+  // What a Go bridge (json.Unmarshal, the canonical round trip, proto.Verify) said of each, run once against internal/proto.
+  const cases = [
+    ["plain", () => {}, "ok"],
+    ["an unknown field", (m) => (m.note = "unsigned"), "ok"],
+    ["an unknown object", (m) => (m.x = { b: 1, a: [1, 2] }), "ok"],
+    ["an empty to", (m) => (m.to = []), "ok"],
+    ["a null to", (m) => (m.to = null), "ok"],
+    ["Prev for prev", rename("prev", "Prev"), "ok"],
+    ["a long s in seen", rename("seen", "ſeen"), "ok"],
+    ["a Kelvin sign in key", rename("key", "\u212aey"), "ok"],
+    ["an Author beside author", (m) => (m.Author = "mallory"), "ok"],
+    ["AUTHOR alone", rename("author", "AUTHOR"), "ok"],
+    ["N, then a null n", (m) => ((m.N = m.n), (m.n = null)), "ok"],
+    ["prev emptied", (m) => (m.prev = ""), "signature"],
+    ["a null seen", (m) => (m.seen = null), "signature"],
+    ["a null prev", (m) => (m.prev = null), "signature"],
+    ["a null in to", (m) => (m.to = ["bob", null]), "signature"],
+    ["a dotless i in sig", rename("sig", "sıg"), "jws"],
+    ["a dotted I in SIG", rename("sig", "SİG"), "jws"],
+    ["a number for swarm", (m) => (m.swarm = 5), "decode"],
+    ["a fraction for n", (m) => (m.n = 2.5), "decode"],
+    ["a number for contextId", (m, msg) => (msg.contextId = 5), "decode"],
+    ["a null contextId", (m, msg) => (msg.contextId = null), "canonical"],
+    ["a null part", (m, msg) => msg.parts.push(null), "canonical"],
+    ["a null text", (m, msg) => (msg.parts[0].text = null), "canonical"],
+    ["a null extension", (m, msg) => msg.extensions.push(null), "canonical"],
+  ];
+  for (const [name, f, want] of cases) {
+    const p = M.parseMessage(variant(f));
+    const got = "reason" in p ? p.reason : (await ed.verify(p.publicKey, p.signingInput, p.signature)) ? "ok" : "signature";
+    assert.equal(got, want, name);
+    if (got === "ok") assert.equal(p.meta.author, "alice", name);
+  }
+  const joining = M.parseMessage(variant((m, msg) => (msg.parts[1].data = { OAS: "member.join" })));
+  assert.equal(joining.kind, "member.join", "an action's kind is read as Go reads it");
+});
+
+await check("verifier keys parse with a + in their base64, and a wrong key ID doesn't", async () => {
+  const { parseVKey } = await import(pathToFileURL(join(OUT, "note.mjs")).href);
+  const k = parseVKey(LOG.witnessVKey);
+  assert.ok(k && k.name === "fake-witness" && k.type === 4, LOG.witnessVKey);
+  const [name, id, key] = [LOG.witnessVKey.slice(0, 12), LOG.witnessVKey.slice(13, 21), LOG.witnessVKey.slice(22)];
+  assert.ok(parseVKey(`${name}+${id.toUpperCase()}+${key}`), "an upper-case key ID");
+  assert.equal(parseVKey(`${name}+${id.replace(/./, (c) => (c === "0" ? "1" : "0"))}+${key}`), undefined);
+  assert.equal(parseVKey(`${name}+${id}`), undefined);
+  assert.ok(parseVKey(LOG.hostVKey));
+});
+
+await check("the index's witness rule counts only where it differs from the genesis's", async () => {
+  const same = await V.verify(fakeSource(LOG), { ...opts, witnesses: [LOG.witnessVKey], quorum: 1 });
+  assert.ok(same.ok && same.final && same.witnessesFrom === "genesis");
+  const other = keyOf("check/another-witness");
+  const { vkey } = await import("../e2e/fake-host.mjs");
+  const changed = await V.verify(fakeSource(LOG), { ...opts, witnesses: [vkey("another-witness", 4, other.pub)], quorum: 1 });
+  assert.ok(changed.ok && !changed.final && changed.witnessesFrom === "index");
+});
+
+await check("a host whose newest page is behind its checkpoint: incomplete, nothing found wrong", async () => {
+  const last = Math.floor((LOG.size - 1) / 256) * 256;
+  const behind = (page) => {
+    const list = parseEntries(new Uint8Array(page));
+    if (list[0]?.index !== last) return page;
+    return rewritePage(list.slice(0, -2));
+  };
+  const v = await V.verify(fakeSource(LOG, { edit: { entries: behind } }), opts);
+  assert.ok(v.incomplete && !v.ok && !v.saved);
+  assert.deepEqual(reasons(v), ["fetch"]);
+  assert.match(v.issues[0].detail, /served 74 of the 76 entries/);
 });
 
 await check("a forged hash in the host's tile is caught at the tile", async () => {
@@ -225,8 +323,10 @@ await check("a forged witness cosignature: caught, and the checkpoint isn't fina
   assert.equal(v.final, false);
 });
 
+/** The checkpoint without the witness's cosignature. */
+const unwitnessed = (cp) => Buffer.from(cp.toString().split("\n").filter((l) => !l.startsWith("— fake-witness")).join("\n"));
+
 await check("a checkpoint the witness hasn't cosigned yet verifies, but isn't final", async () => {
-  const unwitnessed = (cp) => Buffer.from(cp.toString().split("\n").filter((l) => !l.startsWith("— fake-witness")).join("\n"));
   const v = await V.verify(fakeSource(LOG, { edit: { checkpoint: unwitnessed } }), opts);
   assert.deepEqual(v.issues, []);
   assert.ok(v.ok && !v.final);
@@ -244,7 +344,7 @@ await check("the genesis of another swarm", async () => {
 });
 
 await check("a host that shows another history than this browser verified", async () => {
-  const fork = fakeLog("check", { size: 1100, members: 7, texts: ["another history"], names: ["constructor", "__proto__"] });
+  const fork = fakeLog("check", { ...SHAPE, texts: ["another history"] });
   const first = await V.verify(fakeSource(LOG, { size: 700 }), opts);
   const v = await V.verify(fakeSource(fork), { swarm: fork.id, prior: { ...first.saved, swarm: fork.id } });
   assert.deepEqual(reasons(v), ["chain", "consistency", "root"]);
@@ -315,6 +415,15 @@ await check("an entry checked alone: its path from the host's tiles reaches the 
   assert.ok(!bad.idOk && !bad.rootOk);
   const ahead = await checkEntry(fakeSource(LOG, { size: 700 }), { swarm: LOG.id, index: e.index, id: e.id, message: e.message, genesis });
   assert.ok(ahead.ahead);
+  const { standing } = await import(pathToFileURL(join(OUT, "standing.mjs")).href);
+  const at = (src, swarm = LOG.id) => checkEntry(src, { swarm, index: e.index, id: e.id, message: e.message, genesis });
+  assert.equal(standing(ok), "signed");
+  assert.equal(standing(bad), "entry");
+  assert.equal(standing(ahead), "ahead");
+  assert.equal(standing(await at(fakeSource(LOG, { edit: { checkpoint: breakLine("host.openagentswarms.com") } }))), "host");
+  assert.equal(standing(await at(fakeSource(LOG, { edit: { checkpoint: breakLine("fake-witness") } }))), "witness");
+  assert.equal(standing(await at(fakeSource(LOG, { edit: { checkpoint: unwitnessed } }))), "signed");
+  assert.equal(standing(await at(fakeSource(LOG), "oas1" + "a".repeat(52))), "genesis");
 });
 
 await check("the tamper demo's changes are caught", async () => {
@@ -322,11 +431,24 @@ await check("the tamper demo's changes are caught", async () => {
   const flip = flipByte(LOG.entries[firstPost].message);
   assert.equal(Buffer.from(flip.bytes).toString().length, LOG.entries[firstPost].message.toString().length);
   assert.doesNotThrow(() => JSON.parse(Buffer.from(flip.bytes).toString()));
-  const v = await V.verify(tampered(fakeSource(LOG), { kind: "flip", entry: firstPost }), { ...opts, dry: true });
-  assert.deepEqual(reasons(v), ["final", "hash", "root", "signature", "tile"]);
-  assert.ok(!v.saved);
-  const w = await V.verify(tampered(fakeSource(LOG), { kind: "witness" }), { ...opts, dry: true });
-  assert.deepEqual(reasons(w), ["witness"]);
+  const run = async (src, t) => {
+    const changed = [];
+    const v = await V.verify(tampered(src, t, (c) => changed.push(c)), { ...opts, dry: true });
+    return { v, changed };
+  };
+  const flipped = await run(fakeSource(LOG), { kind: "flip", entry: firstPost });
+  assert.deepEqual(reasons(flipped.v), ["final", "hash", "root", "signature", "tile"]);
+  assert.deepEqual(flipped.changed, [{ kind: "flip", entry: firstPost }]);
+  assert.ok(!flipped.v.saved);
+  const forged = await run(fakeSource(LOG), { kind: "witness" });
+  assert.deepEqual(reasons(forged.v), ["witness"]);
+  assert.deepEqual(forged.changed, [{ kind: "witness" }]);
+  const past = await run(fakeSource(LOG, { size: 700 }), { kind: "flip", entry: 900 });
+  assert.deepEqual(past.changed, [{ kind: "flip", entry: 699 }], "an entry past the checkpoint gives way to the newest it covers");
+  assert.ok(!past.v.ok && reasons(past.v).includes("hash"));
+  const nothing = await run(fakeSource(LOG, { edit: { checkpoint: unwitnessed } }), { kind: "witness" });
+  assert.deepEqual(nothing.changed, [], "no seal to forge");
+  assert.ok(nothing.v.ok);
 });
 
 /** A source reading a host's public GETs over HTTP. */

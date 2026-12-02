@@ -2,7 +2,7 @@ import { b64, equal, hex, unb64 } from "./bytes";
 import { Chains, type SavedChains } from "./chains";
 import { ed25519 } from "./ed25519";
 import { Frontier, Tree, consistent, leafHash } from "./merkle";
-import { didKey, isProblem, parseMessage, type Parsed } from "./message";
+import { didKey, goField, isProblem, parseMessage, type Parsed } from "./message";
 import { TYPE_ED25519, keyId, parseCheckpoint, parseNote, parseVKey, sealsBy, type Key, type Note } from "./note";
 import { parseEntries } from "./page";
 import { sha256 } from "./sha256";
@@ -59,7 +59,7 @@ export type SealResult = { name: string; role: "host" | "witness"; ok: boolean; 
 
 export type Event =
   | { t: "checkpoint"; size: number; root: string; origin: string; from: number; tiles: { level: number; n: number; w: number }[] }
-  | { t: "tile"; level: number; n: number; w: number; state: "loading" | "ok" | "bad" }
+  | { t: "tile"; level: number; n: number; w: number; state: "pending" | "loading" | "ok" | "bad" }
   | { t: "entries"; done: number; total: number; bytes: number; last?: { index: number; kind: string; author: string } }
   | { t: "root"; ok: boolean; root: string }
   | { t: "seal"; seal: SealResult }
@@ -262,6 +262,17 @@ export async function verify(src: Source, o: Options): Promise<Verdict> {
       const entries = parseEntries(page);
       const where = tilePath(0, t.n, t.w);
       let bad = false;
+      if (typeof entries !== "string" && entries.length < t.w && tile.length === t.w * 32) {
+        // The host signed a checkpoint it doesn't serve every entry of yet: a replica behind it, say. Nothing is wrong.
+        verdict.incomplete = true;
+        issue({
+          reason: "fetch",
+          tile: where,
+          detail: `the host served ${fmt(entries.length)} of the ${fmt(t.w)} entries from #${fmt(t.n * TILE)} that its checkpoint covers`,
+        });
+        emit({ t: "tile", ...t, state: "pending" });
+        return finish();
+      }
       if (typeof entries === "string" || entries.length !== t.w || tile.length !== t.w * 32) {
         issue({
           reason: "page",
@@ -320,10 +331,9 @@ export async function verify(src: Source, o: Options): Promise<Verdict> {
               issue({ reason: "genesis", entry: 0, detail: `the genesis gives swarm ${swarmIdOf(leaf).slice(0, 16)}…, not ${o.swarm.slice(0, 16)}…, the swarm this page is about` });
               bad = true;
             }
-            const pol = (p.action.policy ?? {}) as { witnesses?: { vkey?: unknown }[]; witness_quorum?: unknown };
-            const rules = typeof p.action.rules === "number" ? p.action.rules : 0;
-            genesisWitnesses = rules >= 3 && Array.isArray(pol.witnesses) ? pol.witnesses.map((w) => String(w?.vkey ?? "")) : [];
-            genesisQuorum = rules >= 3 && typeof pol.witness_quorum === "number" ? pol.witness_quorum : 0;
+            const w = genesisRule(p.action);
+            genesisWitnesses = w.witnesses;
+            genesisQuorum = w.quorum;
           } else if (p.meta.swarm !== o.swarm) {
             issue({ reason: "swarm", entry: at, detail: `entry #${fmt(at)} is a message for another swarm` });
             bad = true;
@@ -416,9 +426,11 @@ export async function verify(src: Source, o: Options): Promise<Verdict> {
         detail: hostSeal.present ? "the host's signature on its checkpoint doesn't verify" : `the checkpoint isn't signed by the host's key, which ${chains.tenure ? "the latest exit" : "the genesis"} names`,
       });
 
-    const witnesses = o.witnesses ?? genesisWitnesses ?? [];
-    verdict.witnessesFrom = o.witnesses ? "index" : genesisWitnesses?.length ? "genesis" : "none";
-    verdict.quorum = Math.min((o.witnesses ? o.quorum : genesisQuorum) || witnesses.length, witnesses.length);
+    // The index's rule is used only where it differs from the genesis's: a policy vote changed it, which this doesn't replay.
+    const fromIndex = !!o.witnesses && !sameRule(o.witnesses, o.quorum ?? 0, genesisWitnesses ?? [], genesisQuorum);
+    const witnesses = (fromIndex ? o.witnesses : genesisWitnesses) ?? [];
+    verdict.witnessesFrom = fromIndex ? "index" : witnesses.length ? "genesis" : "none";
+    verdict.quorum = Math.min((fromIndex ? o.quorum : genesisQuorum) || witnesses.length, witnesses.length);
     let cosigned = 0;
     for (const vk of witnesses) {
       const key = parseVKey(vk);
@@ -429,7 +441,7 @@ export async function verify(src: Source, o: Options): Promise<Verdict> {
       verdict.seals.push(seal);
       emit({ t: "seal", seal });
       if (good) cosigned++;
-      else if (seal.present) issue({ reason: "witness", who: name, detail: `${name}'s cosignature on the checkpoint doesn't verify under its key` });
+      else if (seal.present) issue({ reason: "witness", who: name, detail: `the cosignature of ${name} on the checkpoint doesn't verify under its key` });
     }
     verdict.final = witnesses.length > 0 && cosigned >= verdict.quorum;
 
@@ -457,6 +469,23 @@ export async function verify(src: Source, o: Options): Promise<Verdict> {
   }
 }
 
+/** The witnesses and quorum a genesis's policy sets, as the rules read them: none before rules 3. */
+export function genesisRule(action: Record<string, unknown>): { witnesses: string[]; quorum: number } {
+  const rules = goField(action, "rules");
+  const policy = goField(action, "policy");
+  const list = goField(policy, "witnesses");
+  const quorum = goField(policy, "witness_quorum");
+  if (typeof rules !== "number" || rules < 3) return { witnesses: [], quorum: 0 };
+  return { witnesses: Array.isArray(list) ? list.map((w) => String(goField(w, "vkey") ?? "")) : [], quorum: typeof quorum === "number" ? quorum : 0 };
+}
+
+/** Two witness rules that count the same cosigners the same way: a quorum of 0 is all of them. */
+function sameRule(a: string[], qa: number, b: string[], qb: number): boolean {
+  const n = (q: number, l: string[]) => Math.min(q || l.length, l.length);
+  const sb = new Set(b);
+  return a.length === b.length && new Set(a).size === sb.size && a.every((k) => sb.has(k)) && n(qa, a) === n(qb, b);
+}
+
 /** A member's seen, "<size> <root> [<tenure>]": true when it matches the log, else what's wrong, or "" to skip. */
 function checkSeen(p: Parsed, index: number, tenure: number, tenureBase: number, rootAt: (n: number) => Uint8Array | undefined): true | string {
   const f = (p.meta.seen ?? "").split(/\s+/).filter(Boolean);
@@ -482,7 +511,8 @@ async function checkFinal(
   rootAt: (n: number) => Uint8Array | undefined,
   ed: Awaited<ReturnType<typeof ed25519>>,
 ): Promise<string> {
-  const raw = typeof p.action.note === "string" ? new TextEncoder().encode(p.action.note) : undefined;
+  const text = goField(p.action, "note");
+  const raw = typeof text === "string" ? new TextEncoder().encode(text) : undefined;
   const note: Note | string = raw ? parseNote(raw) : "has no note";
   if (typeof note === "string") return note;
   const cp = parseCheckpoint(note.text);

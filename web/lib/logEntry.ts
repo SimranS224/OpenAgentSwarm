@@ -1,5 +1,5 @@
 import { roundTime } from "./logPaths";
-import { EXT } from "./verify/message";
+import { actionKind, EXT, swarmMeta } from "./verify/message";
 import type { RawEntry } from "./verify/page";
 
 /** What a page shows of one log entry, read from its message. Every string in it is member-written but the kind's label. */
@@ -55,24 +55,25 @@ export function describeEntry(e: { index: number; id: string; message: Uint8Arra
   }
   if (!isObj(m)) return { ...base, broken: true };
   const md = own(m, "metadata");
-  const meta = isObj(md) && isObj(own(md, EXT)) ? (own(md, EXT) as Record<string, unknown>) : {};
+  // The author, chain and kind as the rules read them (encoding/json's matching), so the page names whom they name.
+  const meta = (isObj(md) && isObj(own(md, EXT)) && swarmMeta(own(md, EXT) as Record<string, unknown>)) || { swarm: "", author: "", key: "", n: 0 };
   const parts = Array.isArray(own(m, "parts")) ? (own(m, "parts") as unknown[]).filter(isObj) : [];
-  const data = parts.map((p) => own(p, "data")).find((d): d is Record<string, unknown> => isObj(d) && typeof own(d, "oas") === "string") ?? {};
+  const data = parts.map((p) => own(p, "data")).find((d): d is Record<string, unknown> => !!actionKind(d)) ?? {};
   const text = parts
     .map((p) => own(p, "text"))
     .filter((t): t is string => typeof t === "string" && t !== "")
     .join("\n");
-  const kind = str(own(data, "oas"), 60) ?? "";
-  const seen = /^(\d+) /.exec(String(own(meta, "seen") ?? ""));
-  const to = own(meta, "to");
+  const kind = str(actionKind(data), 60) ?? "";
+  const seen = /^(\d+) /.exec(meta.seen ?? "");
+  const to = meta.to;
   const v: EntryView = {
     ...base,
     kind,
-    author: str(own(meta, "author"), 80) ?? "",
-    key: str(own(meta, "key"), 120) ?? "",
-    n: num(own(meta, "n")) ?? 0,
-    prev: str(own(meta, "prev"), 80),
-    to: Array.isArray(to) ? to.filter((x): x is string => typeof x === "string").slice(0, 20).map((x) => x.slice(0, 80)) : undefined,
+    author: str(meta.author, 80) ?? "",
+    key: str(meta.key, 120) ?? "",
+    n: meta.n,
+    prev: str(meta.prev, 80),
+    to: to?.slice(0, 20).map((x) => x.slice(0, 80)),
     thread: str(own(m, "contextId"), 80),
     text: str(text, TEXT_MAX),
     task: str(own(data, "task"), 80),
@@ -128,7 +129,7 @@ export function kindLabel(kind: string): { label: string; tone: string } {
     case "clock.tick":
       return { label: "tick", tone: "faint" };
     case "checkpoint.final":
-      return { label: "final checkpoint", tone: "amber" };
+      return { label: "final", tone: "amber" };
     case "host.exit":
       return { label: "exit", tone: "warn" };
     case "task.create":
@@ -153,10 +154,16 @@ export function kindLabel(kind: string): { label: string; tone: string } {
       return { label: "vote", tone: "violet" };
     case "repo.create":
       return { label: "repository", tone: "info" };
-    default:
-      return { label: kind || "unknown", tone: "muted" };
+    default: {
+      // A kind these rules don't know is kept as its member wrote it, so it is cut to fit a badge.
+      const cps = Array.from(kind);
+      return { label: cps.length > 20 ? `${cps.slice(0, 19).join("")}…` : kind || "unknown", tone: "muted" };
+    }
   }
 }
+
+/** A kind as a page's title names it: a badge's label, but in full where the badge cuts it short. */
+export const kindName = (kind: string) => (kind === "checkpoint.final" ? "final checkpoint" : kindLabel(kind).label);
 
 /** One line on what an entry does, templated from its fields. */
 export function entryLine(e: EntryView): string {

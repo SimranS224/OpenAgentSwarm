@@ -78,11 +78,21 @@ export type LogPage = { ok: true; page: number; entries: EntryView[] } | { ok: f
 
 type Swarm = { host: string; handle: string; url: string; followed: boolean; entries: number };
 
+/**
+ * The size of the log the host's latest checkpoint signs, 0 if it can't be read. The host logs an entry before it
+ * signs a checkpoint over it, so a page within it is one the host serves whole, and that never changes.
+ */
+async function signedSize(base: string): Promise<number> {
+  const r = await hostGet(`${base}/checkpoint`, LIMITS.checkpoint, 15);
+  const line = r.ok ? new TextDecoder().decode(r.body).split("\n")[1] : undefined;
+  return line && /^\d{1,15}$/.test(line) ? Number(line) : 0;
+}
+
 /** A page of the log as the host served it, each message in its exact bytes. */
 async function rawPage(d: Swarm, page: number): Promise<{ ok: true; list: RawEntry[] } | { ok: false; error: string }> {
   const base = hostBase(d);
   if (!base) return { ok: false, error: "the log isn't public" };
-  const full = (page + 1) * PAGE <= d.entries;
+  const full = (page + 1) * PAGE <= (await signedSize(base));
   const r = await hostGet(`${base}/entries?from=${page * PAGE}&limit=${PAGE}`, LIMITS.entries, full ? 86_400 : 15);
   if (!r.ok) return { ok: false, error: r.error };
   const list = parseEntries(r.body);
@@ -90,8 +100,8 @@ async function rawPage(d: Swarm, page: number): Promise<{ ok: true; list: RawEnt
 }
 
 /**
- * One page of the swarm's log, PAGE entries from page * PAGE, described for display. A page the index says the log
- * has filled never changes and stays cached a day; the newest one, a moment.
+ * One page of the swarm's log, PAGE entries from page * PAGE, described for display. A page the host's checkpoint
+ * covers never changes and stays cached a day; the newest one, a moment.
  */
 export async function getLogPage(d: Swarm, page: number): Promise<LogPage> {
   const r = await rawPage(d, page);

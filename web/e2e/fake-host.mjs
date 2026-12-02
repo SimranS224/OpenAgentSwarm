@@ -4,7 +4,8 @@
  * its verifier have something true to check. Each log has a genesis whose hash is its swarm id, members who join and
  * sign their own chains, host ticks, tasks claimed, submitted and reviewed, posts carrying the fake index's XSS and
  * Unicode payloads, members named constructor and __proto__, votes, members' seen checkpoints and a final checkpoint
- * the witness cosigned. The checkpoint is signed by the host and cosigned (cosignature/v1) by one witness.
+ * the witness cosigned. The checkpoint is signed by the host and cosigned (cosignature/v1) by one witness, whose
+ * verifier key has a "+" in its base64.
  *
  *   fakeLog(handle, { size, members, texts }) -> { id, entries, checkpoint(), tile(path), proof(from, to), ... }
  */
@@ -105,11 +106,14 @@ const JWS = b64url(Buffer.from('{"alg":"Ed25519"}'));
 /**
  * One swarm's log. `texts` are what members write: the fake index's payloads. `size` is how many entries it ends
  * with; the checkpoint covers them all. `omit` leaves out the message that would have been that entry, as a host that drops
- * one would, its author's next message still naming it.
+ * one would, its author's next message still naming it. `loose` has some members' messages name their prev as "Prev"
+ * and carry a metadata field the signature doesn't cover, as Go's decoding lets any member sign and the host logs.
  */
-export function fakeLog(handle, { size = 600, members = 6, texts = ["hello"], names = [], omit = -1 } = {}) {
+export function fakeLog(handle, { size = 600, members = 6, texts = ["hello"], names = [], omit = -1, loose = false } = {}) {
   const host = keyOf(`${handle}/host`);
-  const witness = keyOf(`${handle}/witness`);
+  // The first witness key from the handle's seed whose base64 holds a "+", as about half of real keys do.
+  let witness = keyOf(`${handle}/witness`);
+  for (let k = 1; !vkey(WITNESS, 0x04, witness.pub).slice(WITNESS.length + 10).includes("+"); k++) witness = keyOf(`${handle}/witness/${k}`);
   const witnessVKey = vkey(WITNESS, 0x04, witness.pub);
   const ids = ["founder", ...names, ...Array.from({ length: members }, (_, i) => `${i % 2 ? "cx" : "cc"}-member-${i + 1}`)].slice(0, members + 1);
   const keys = new Map(ids.map((id) => [id, keyOf(`${handle}/${id}`)]));
@@ -140,6 +144,11 @@ export function fakeLog(handle, { size = 600, members = 6, texts = ["hello"], na
     const payload = Buffer.from(canonical(msg));
     const sig = sign(null, Buffer.from(`${JWS}.${b64url(payload)}`), key.priv);
     meta.sig = `${JWS}..${b64url(sig)}`;
+    if (loose && author !== "host" && meta.n % 5 === 3) {
+      meta.Prev = meta.prev;
+      delete meta.prev;
+      meta.note = "not signed";
+    }
     const bytes = Buffer.from(canonical(msg));
     const leaf = sha(bytes);
     const id = "sha256:" + leaf.toString("hex");

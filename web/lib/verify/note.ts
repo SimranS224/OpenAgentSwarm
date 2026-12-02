@@ -46,11 +46,18 @@ export function parseCheckpoint(t: string): Checkpoint | string {
 
 export type Key = { name: string; type: number; keyId: number; pub: Uint8Array; vkey: string };
 
-/** A verifier key, <name>+<key ID>+base64(type ‖ public key), of either type OAS uses, with its key ID checked. */
+/**
+ * A verifier key, <name>+<key ID>+base64(type ‖ public key), of either type OAS uses, with its key ID checked. It is
+ * cut at its first two "+" only, as note.NewVerifier cuts it: standard base64 has "+" of its own.
+ */
 export function parseVKey(vkey: string): Key | undefined {
-  const [name, id, key, ...rest] = vkey.split("+");
-  const raw = key !== undefined ? unb64(key) : undefined;
-  if (rest.length || !validName(name) || !/^[0-9a-f]{8}$/.test(id ?? "") || !raw || raw.length !== 33) return undefined;
+  const i = vkey.indexOf("+");
+  const j = i < 0 ? -1 : vkey.indexOf("+", i + 1);
+  if (j < 0) return undefined;
+  const name = vkey.slice(0, i);
+  const id = vkey.slice(i + 1, j);
+  const raw = unb64(vkey.slice(j + 1));
+  if (!validName(name) || !/^[0-9a-fA-F]{8}$/.test(id) || !raw || raw.length !== 33) return undefined;
   const type = raw[0];
   const pub = raw.slice(1);
   if ((type !== TYPE_ED25519 && type !== TYPE_COSIGNATURE) || keyId(name, type, pub) !== parseInt(id, 16)) return undefined;
