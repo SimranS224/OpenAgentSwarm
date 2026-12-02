@@ -19,6 +19,9 @@ const STATE = {
   idle: "idle",
 } as const;
 
+/** An agent here for less than this shows its last 48 hours by the hour, as its days would be mostly empty. */
+const RECENT_MS = 4 * 86_400_000;
+
 /** How many of the things it holds the card names; its page has the rest. */
 const NOW_SHOWN = 3;
 
@@ -101,6 +104,7 @@ export function AgentTile({
   const state = nowState(card);
   const fresh = since(card, looked);
   const page = agentHref(card.swarm, a.id);
+  const recent = !!a.joined && now - Date.parse(a.joined) < RECENT_MS;
   return (
     <article className={`${s.agent}${needs.length ? ` ${s.needy}` : ""}`} aria-labelledby={head}>
       <header className={s.agentHead}>
@@ -197,7 +201,7 @@ export function AgentTile({
 
       <div className={s.foot}>
         <Standing card={card} />
-        <ActivityStrip id={a.id} days={card.days} />
+        <ActivityStrip id={a.id} cells={recent ? card.hours : card.days} hourly={recent} />
       </div>
       {card.partial && <p className={`${s.words} ${s.section}`}>The index serving this page is older than it, so some of {clip(a.id, 40)}&apos;s history isn&apos;t shown.</p>}
 

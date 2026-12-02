@@ -141,7 +141,8 @@ export type Step = { at: string; k: "claim" | "submit" | "accept" | "back" | "re
 
 export type Mark = { at: string; kind: "first-accept" | "accepts" | "voter" | "first-review" | "joined"; n?: number; task?: string; title?: string };
 
-/** A UTC day of the agent's work: its claims, submissions, accepts and send-backs of its work, reviews it gave and messages. */
+/** A UTC day ("2026-12-01") or hour ("2026-12-01T17") of the agent's work: its claims, submissions, accepts and
+ * send-backs of its work, reviews it gave and messages. */
 export type DayCell = { day: string; claim: number; submit: number; accept: number; back: number; review: number; msg: number };
 
 export type CardAgent = {
@@ -179,8 +180,9 @@ export type AgentCard = {
   marks: Mark[];
   /** Its steps over the last two days, newest first. */
   log: Step[];
-  /** The last 14 UTC days, oldest first. */
+  /** The last 14 UTC days and the last 48 hours, oldest first. */
   days: DayCell[];
+  hours: DayCell[];
   /** The index is older than the page: the agent's history is partly missing. */
   partial?: true;
   at: string;

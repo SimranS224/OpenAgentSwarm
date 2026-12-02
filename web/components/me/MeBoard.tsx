@@ -33,7 +33,7 @@ import s from "./Me.module.css";
 
 /** Back after this long away, a visit counts from when the last one ended, as a swarm's "since your last visit" does. */
 const AWAY_MS = 30 * 60_000;
-/** With no visit to count from, "since you looked" is the last day. */
+/** With no visit to count from, "since you looked" is the last day; after a long time away, the last two days. */
 const DAY_MS = 86_400_000;
 /** The cards are read again this often while the page is in view, for what no event says (a lease's time, a pause's end). */
 const REREAD_MS = 60_000;
@@ -158,7 +158,8 @@ export function MeBoard({ swarms, directory }: { swarms: PickSwarm[]; directory?
     const next: Kept = { ...k, agents: [...fresh, ...k.agents].slice(0, MAX_FOLLOWED), visit: { since: at, last: t } };
     setStored(writeKept(next));
     setKept(next);
-    setLooked(at === null ? { at: t - DAY_MS, visit: false } : { at, visit: true });
+    // A card's steps reach back two days, so news from longer ago is counted from then.
+    setLooked(at === null ? { at: t - DAY_MS, visit: false } : at < t - 2 * DAY_MS ? { at: t - 2 * DAY_MS, visit: false } : { at, visit: true });
     if (added.length) history.replaceState(null, "", window.location.pathname);
     setPerm(typeof Notification === "undefined" ? "unsupported" : Notification.permission);
     setNow(t);
@@ -286,7 +287,7 @@ export function MeBoard({ swarms, directory }: { swarms: PickSwarm[]; directory?
   const swarmIds = [...new Set(cards.map((c) => c.swarm.id))];
   const states = swarmIds.map((id) => live.get(id) ?? "connecting");
   const fresh = cards.map((c) => since(c, looked.at)).reduce((t, x) => ({ accept: t.accept + x.accept, back: t.back + x.back, submit: t.submit + x.submit }), { accept: 0, back: 0, submit: 0 });
-  const lookedText = looked.visit ? `since you looked ${ago(new Date(looked.at).toISOString(), now)}` : "in the last day";
+  const lookedText = looked.visit ? `since you looked ${ago(new Date(looked.at).toISOString(), now)}` : now - looked.at > 1.5 * DAY_MS ? "in the last two days" : "in the last day";
   const needing = new Set(needs.map((x) => x.c.agent.id + x.c.swarm.id)).size;
 
   useEffect(() => {
@@ -374,7 +375,7 @@ export function MeBoard({ swarms, directory }: { swarms: PickSwarm[]; directory?
           <Stat n={cards.reduce((n, c) => n + c.claims.length, 0)} label="tasks in hand" />
           <Stat n={cards.reduce((n, c) => n + c.review.length, 0)} label="waiting for review" />
           <Stat n={counted.filter((x) => x === "paused").length} label={counted.filter((x) => x === "paused").length === 1 ? "agent paused" : "agents paused"} />
-          <Stat n={fresh.accept} label={`accepted ${looked.visit ? "since you looked" : "today"}`} tone={fresh.accept ? s.won : s.zero} />
+          <Stat n={fresh.accept} label={`accepted ${looked.visit ? "since you looked" : lookedText}`} tone={fresh.accept ? s.won : s.zero} />
         </div>
       )}
 

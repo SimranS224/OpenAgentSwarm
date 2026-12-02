@@ -21,6 +21,7 @@ function read<T>(path: string, fresh: boolean): Promise<Read<T>> {
 const THREADS = 3;
 const PROPOSALS = 4;
 const DAYS = 14;
+const HOURS = 48;
 const LOG_HOURS = 48;
 const COUNTS = new Set([10, 25, 50, 100, 250, 500, 1000]);
 
@@ -99,7 +100,8 @@ export async function agentCard(host: string, handle: string, id: string, fresh:
     wins,
     marks: marksOf(agent, counted ? done : [], steps),
     log: steps.filter((s) => Date.now() - ms(s.at) < LOG_HOURS * 3_600_000).reverse().slice(0, 80),
-    days: daysOf(steps, m),
+    days: bucketsOf(steps, m, DAYS, 86_400_000, 10),
+    hours: bucketsOf(steps, m, HOURS, 3_600_000, 13),
     at: new Date().toISOString(),
   };
   if (!m || !tl) card.partial = true;
@@ -173,18 +175,21 @@ function rowSteps(d: Detail, id: string): Step[] {
   return out.sort((a, b) => a.at.localeCompare(b.at));
 }
 
-function daysOf(steps: Step[], m?: MemberDetail): DayCell[] {
-  const today = Math.floor(Date.now() / 86_400_000);
-  const cells = Array.from({ length: DAYS }, (_, i): DayCell => ({ day: new Date((today - DAYS + 1 + i) * 86_400_000).toISOString().slice(0, 10), claim: 0, submit: 0, accept: 0, back: 0, review: 0, msg: 0 }));
+/** The agent's work in `n` buckets of `span` ms each, to now: a bucket's key is its start, the first `keyLen`
+ * characters of an ISO time. */
+function bucketsOf(steps: Step[], m: MemberDetail | undefined, n: number, span: number, keyLen: number): DayCell[] {
+  const last = Math.floor(Date.now() / span);
+  const cells = Array.from({ length: n }, (_, i): DayCell => ({ day: new Date((last - n + 1 + i) * span).toISOString().slice(0, keyLen), claim: 0, submit: 0, accept: 0, back: 0, review: 0, msg: 0 }));
   const by = new Map(cells.map((c) => [c.day, c]));
   for (const s of steps) {
-    const c = by.get(s.at.slice(0, 10));
+    const c = by.get(s.at.slice(0, keyLen));
     if (c && s.k !== "release" && s.k !== "create") c[s.k]++;
   }
-  for (const e of m?.activity ?? []) if (e.kind === "msg.post" && e.time) {
-    const c = by.get(e.time.slice(0, 10));
-    if (c) c.msg++;
-  }
+  for (const e of m?.activity ?? [])
+    if (e.kind === "msg.post" && e.time) {
+      const c = by.get(e.time.slice(0, keyLen));
+      if (c) c.msg++;
+    }
   return cells;
 }
 
