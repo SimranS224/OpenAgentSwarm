@@ -23,19 +23,21 @@ go test ./internal/conformance/ ./internal/state/ ./internal/smt/ ./internal/bea
   -run 'TestVectorsCurrent|TestStateVectorsCurrent|TestStateVectors45Current|TestMapVectorsCurrent|TestBeaconVectorsCurrent|TestCertificateVectorsCurrent' -update
 ```
 
-and commit the result. A change that moves a vector changes the protocol or its reference implementation, and the
-diff of the files shows how. `TestStateVectors` replays every state vector and author-chain log from its bytes, so
-the files are the spec the rules are checked against. Every input is deterministic: keys come from fixed seeds, the
-`seed-*` state logs are the golden logs of `TestPropertyGolden` (`randomLog(seed, 200)`) for the seeds in
-`vectorSeeds`, and the `edge-*` logs are written by `edgeLogs` (`internal/state/edge_vectors_test.go`) for rules the
-generated logs rarely or never reach. In `state4/` and `state5/`, the `seed-*` logs are `randomLog4(seed, 240)` and
-`randomLogRules(seed, 240, 5)` for the seeds in `vectorSeeds4` and `vectorSeeds5`, picked so that together they reach
-every situation the rules-4 and rules-5 property tests count (`reached4`, `reached5`), every kind applied and every
-class of refusal; each `vectors-*` file
-is the logs one group of hand-written vectors (`rules4Vectors`, `rules5Vectors`, `committeeVectors`, `vouchVectors`,
-`vectorGroups` names the groups) drives, recorded entry by entry as each vector runs under the default profile, with
-keys and message ids derived from the vector's name (`newKey`, `newMessage`) and each entry replayed from its
-canonical bytes. A vector that changes its state other than by applying entries isn't written (`notWritten`).
+and commit the result. A change that moves a vector changes the protocol or its reference implementation, and the diff
+of the files shows how. `TestStateVectors` replays every state vector and author-chain log from its bytes, so the files
+are the spec the rules are checked against. Every input is deterministic: keys come from fixed seeds, the `seed-*` state
+logs are the golden logs of `TestPropertyGolden` (`randomLog(seed, 200)`) for the seeds in `vectorSeeds`, and the
+`edge-*` logs are written by `edgeLogs` (`internal/state/edge_vectors_test.go`) for rules the generated logs rarely or
+never reach. In `state4/` and `state5/`, the `seed-*` logs are `randomLog4(seed, 240)` and `randomLogRules(seed, 240,
+5)` for the seeds in `vectorSeeds4` and `vectorSeeds5`, picked so that together they reach every situation the rules-4
+and rules-5 property tests count (`reached4`, `reached5`), every kind applied and every class of refusal; each
+`vectors-*` file is the logs one group of hand-written vectors (`rules4Vectors`, `rules5Vectors`, `committeeVectors`,
+`vouchVectors`, `vectorGroups` names the groups) drives, recorded entry by entry as each vector runs under the default
+profile, with keys and message ids derived from the vector's name (`newKey`, `newMessage`) and each entry replayed from
+its canonical bytes. A vector that changes its state other than by applying entries isn't written (`notWritten`). A
+vector takes its keys and message ids from `newKey` and `newMessage` and applies entries through a `world`'s `applyTx`:
+one that calls `proto.NewKey` or a state's `ApplyTx` itself writes a different log on every run, which
+`TestStateVectors45Current` reports as stale.
 
 ## Files
 
