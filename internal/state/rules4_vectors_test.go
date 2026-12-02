@@ -571,6 +571,20 @@ func voterGrantVectors() []vector {
 			v.tickTo(v.p(pid).MaxRound)
 			v.want(pid, "rejected")
 		}},
+		{"voter grant/a yes from a principal's delegate sponsors", func(c *vctx) {
+			// formal/governance, prefix-sponsor: only an agent that was itself a voter sponsored, so a grant whose one
+			// yes came from the agent its voting principal delegated to passed and then conflicted, sponsoring no one.
+			v, alice, _, carol := c.earned()
+			alice2 := v.joinUnder("alice2", alice)
+			mustOK(c.t, v.apply(alice, map[string]any{"oas": "principal.delegate", "agent": "alice2"}, ""))
+			pid := v.open(v.founder, "role.grant", grant)
+			v.cast(pid, "yes", alice2)
+			v.tickTo(v.p(pid).MaxRound)
+			v.want(pid, "applied")
+			if m := v.st.Members[carol.id]; m.Sponsor != "alice2" {
+				c.t.Fatalf("alice2's yes for its principal should sponsor carol: %+v", m)
+			}
+		}},
 		{"voter grant/needs the earned rule's accepts", func(c *vctx) {
 			v, _, _, _ := c.earned()
 			dave := v.join("dave")

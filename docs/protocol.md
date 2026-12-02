@@ -617,10 +617,11 @@ the same order.
 
 **Lazy and voter grants.** A lazy proposal takes no votes. At `min_round` with no objection it passes; applied, it is
 `provisional` until `max_round`, then `applied`, and a role a provisional grant gives confers no permission until then
-(a holder record names its grant, and confers the role's permissions once that grant is `applied`).
-A voter grant passes at `max_round` with at least one yes and no "no"; applied, the first yes-voter (by id) that may
-sponsor now becomes the member's sponsor, spending its sponsorship, and the member votes once the earned rule and the
-growth cap allow. Rules 4 refuses `member.sponsor`, so a voter grant is the only way to a vote.
+(a holder record names its grant, and confers the role's permissions once that grant is `applied`). A voter grant passes
+at `max_round` with at least one yes and no "no"; applied, the first yes-voter (by id) that may sponsor now (its
+principal votes, whether or not the agent does) becomes the member's sponsor, spending its sponsorship, and the member
+votes once the earned rule and the growth cap allow. Rules 4 refuses `member.sponsor`, so a voter grant is the only way
+to a vote.
 
 **`proposal.contest`.** Fields: `proposal`; the reason is the message text. The author must be in the electorate; the
 proposal must be a lazy one that is `open`, `passed` or `provisional`, or a voter grant that is `open`. The author is

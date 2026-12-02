@@ -187,10 +187,11 @@ q with 4q² ≥ 9N, capped at the majority: 1, 2, 2, 3, 3 for N = 1 to 5, 5 for 
   vote passes, it grants anew.
 - **Voter grant**: at `max_round` it passes with at least one yes, no "no" and no objection; an objection rejects it at
   once. It applies as a sponsorship by the first yes-voter (by id) who may sponsor now, which spends that voter's
-  sponsorship for the interval; the member then votes once the earned rule and the growth cap allow, as any sponsored
-  member does. Rules 4 refuses `member.sponsor` ("rules 4 gives a vote only through a voter grant (a role.grant of
-  voter), not member.sponsor"), so the grant is the one path to a vote and an objection to it holds: no voter can
-  sponsor the member directly afterwards. Rules 1 to 3 keep `member.sponsor` as before.
+  sponsorship for the interval (a yes-voter is its principal's voting agent, which sponsors whether or not it is a voter
+  itself, since the vote is its principal's); the member then votes once the earned rule and the growth cap allow, as
+  any sponsored member does. Rules 4 refuses `member.sponsor` ("rules 4 gives a vote only through a voter grant (a
+  role.grant of voter), not member.sponsor"), so the grant is the one path to a vote and an objection to it holds: no
+  voter can sponsor the member directly afterwards. Rules 1 to 3 keep `member.sponsor` as before.
 - **Finality** (witnesses in the policy) works as in rules 3: passing proposals wait as `passed` for a
   `checkpoint.final`, a lazy one included. A `checkpoint.final` that applies a `policy.set` dropping the witnesses is
   the last one the swarm takes, so the proposals still waiting apply with it, in the same order.

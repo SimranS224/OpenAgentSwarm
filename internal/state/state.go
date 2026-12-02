@@ -1971,10 +1971,12 @@ func (s *State) CanSponsor(by, member string) error {
 }
 
 // sponsorable says why by may not sponsor member now, as member.sponsor does under rules 3 and a passed voter grant
-// under rules 4, or nil if it may.
+// under rules 4, or nil if it may. Under rules 4 votes belong to principals, so the agent a voting principal votes
+// through sponsors with its yes whether or not it is a voter itself.
 func (s *State) sponsorable(by, member string) error {
 	mem := s.Members[by]
-	if mem == nil || !s.IsVoter(by) {
+	if mem == nil || !(s.IsVoter(by) ||
+		(s.RulesIn() >= 4 && !mem.Left && !mem.Removed && s.principalVotes(mem.Principal))) {
 		return errors.New("only voters sponsor")
 	}
 	t := s.Members[member]
