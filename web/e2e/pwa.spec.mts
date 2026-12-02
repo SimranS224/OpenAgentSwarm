@@ -156,12 +156,12 @@ test.describe("the site as an app", () => {
     await expect(page.getByRole("heading", { level: 2, name: /^newborn/ })).toBeVisible();
   });
 
-  test("a swarm watched for a moment is saved as the visitor leaves", async ({ page }) => {
+  test("a swarm watched is saved while its page is open, and kept after the visitor leaves", async ({ page }) => {
+    // The save as the visitor leaves is best effort: a browser may cancel a write a page starts as it unloads. The
+    // page's own save, soon after it is live, is the one a visit can count on.
     await page.goto(newborn.base);
-    // The page holds its store open from the start, and leaves before its first save, 1.5 s after the page started
-    // (on a runner slow enough to pass that, the save it finds is that one).
-    await expect.poll(() => page.evaluate(async () => (await indexedDB.databases()).some((d) => d.name === "oas-offline"))).toBe(true);
-    await page.waitForTimeout(1000);
+    await expect(page.locator('[title^="Live:"]').first(), "the page is live").toBeVisible({ timeout: 30_000 });
+    await expect.poll(() => saved(page), { timeout: 20_000 }).toEqual(["newborn"]);
     await page.goto("/swarms");
     await expect.poll(() => saved(page)).toEqual(["newborn"]);
   });
