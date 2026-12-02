@@ -13,9 +13,10 @@ const dayLabel = (day: string, weekday = true) =>
   new Date(`${day}T00:00:00Z`).toLocaleDateString("en-US", { ...(weekday ? { weekday: "short" } : {}), month: "short", day: "numeric", timeZone: "UTC" });
 const when = (iso: string) => `${dayLabel(iso.slice(0, 10), false)}, ${iso.slice(11, 16)} UTC`;
 
-function dayText(d: MonitorDay): string {
+function dayText(d: MonitorDay, first?: string): string {
   const date = dayLabel(d.day);
   if (d.tone === "unread" && !d.failed) return `${date}: not read from GitHub yet`;
+  if (first && d.day < first.slice(0, 10) && !d.runs) return `${date}: before the monitor's first run in the record`;
   const runs =
     d.runs === undefined
       ? plural(d.failed, "failed run")
@@ -30,7 +31,7 @@ function dayText(d: MonitorDay): string {
  * A bar per day, one control: arrow keys, Home and End move along the days, and a pointer picks the day under it,
  * which the line below the bars describes.
  */
-function Days({ days }: { days: MonitorDay[] }) {
+function Days({ days, first }: { days: MonitorDay[]; first?: string }) {
   const [sel, setSel] = useState(days.length - 1);
   const box = useRef<HTMLDivElement>(null);
   const at = (i: number) => Math.max(0, Math.min(days.length - 1, i));
@@ -60,7 +61,7 @@ function Days({ days }: { days: MonitorDay[] }) {
         aria-valuemin={0}
         aria-valuemax={days.length - 1}
         aria-valuenow={at(sel)}
-        aria-valuetext={dayText(d)}
+        aria-valuetext={dayText(d, first)}
         onKeyDown={(e) => {
           const f = Object.hasOwn(keys, e.key) ? keys[e.key] : undefined;
           if (!f) return;
@@ -85,7 +86,7 @@ function Days({ days }: { days: MonitorDay[] }) {
       </div>
       <p className={s.readout} aria-hidden="true">
         <span className={`${s.readDot} ${s[d.tone]}`} />
-        {dayText(d)}
+        {dayText(d, first)}
       </p>
     </div>
   );
@@ -196,7 +197,7 @@ export function MonitorRecord({ initial }: { initial: MonitorHistory }) {
         </dl>
       </div>
       <div className={`card ${s.record}`}>
-        <Days days={h.days} />
+        <Days days={h.days} first={h.first} />
         <ul className={s.legend} aria-label="What a bar's colour means">
           <li className={s.ok}>every run passed</li>
           <li className={s.warn}>failed for under an hour</li>

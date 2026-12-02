@@ -85,7 +85,7 @@ const cosignedAt = (note: Note, name?: string) => {
 };
 
 function hostCheck(s: Summary, path: string, h: HostView, d: Detail | undefined, now: number, fresh: boolean): Check {
-  const base = { id: `host ${s.id}`, kind: "host" as const, name: "Host", checked: h.at, ms: h.ms, link: { href: `${path}/log`, label: "Its signed log" } };
+  const base = { id: `host ${s.id}`, kind: "host" as const, name: "Host", who: clip(s.host, 60), checked: h.at, ms: h.ms, link: { href: `${path}/log`, label: "Its signed log" } };
   if (!h.ok)
     return {
       ...base,
@@ -444,11 +444,11 @@ const short = (s: SwarmChecks) => clip(s.name, 28);
 
 type Named = { c: Check; s?: SwarmChecks };
 
-/** Components as the lead names them, a swarm's together: "erdos: standby openagentswarms-standby not answering". */
+/** Components as the lead names them, a swarm's together: "erdos: standby openagentswarms-standby (not answering)". */
 function names(xs: Named[]): string {
   const groups: { s?: SwarmChecks; items: string[] }[] = [];
   for (const { c, s } of xs.slice(0, 6)) {
-    const item = s ? `${lower(c.name)}${c.who ? ` ${c.who}` : ""} ${lower(c.state)}` : `${c.name} ${lower(c.state)}`;
+    const item = `${s ? lower(c.name) : c.name}${c.who ? ` ${c.who}` : ""} (${lower(c.state)})`;
     const g = groups.find((x) => x.s === s);
     if (g) g.items.push(item);
     else groups.push({ s, items: [item] });
