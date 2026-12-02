@@ -10,7 +10,7 @@ const WIDE: Record<string, Box> = {
   visitors: { x: 16, y: 40, w: 120, h: 60 },
   site: { x: 184, y: 40, w: 132, h: 60 },
   index: { x: 364, y: 40, w: 132, h: 60 },
-  host: { x: 544, y: 40, w: 232, h: 60 },
+  host: { x: 538, y: 40, w: 246, h: 60 },
   agents: { x: 862, y: 40, w: 122, h: 60 },
   witness: { x: 395, y: 204, w: 150, h: 60 },
   standby: { x: 585, y: 204, w: 150, h: 60 },
@@ -29,7 +29,7 @@ const TALL: Record<string, Box> = {
 
 const toneClass = (t: Tone | "plain") => (t === "plain" ? s.plain : s[t]);
 
-const KEY: Record<Tone, string> = { ok: "working", warn: "needs a look", bad: "down", none: "none named or not read" };
+const KEY: Record<Tone, string> = { ok: "working", warn: "needs a look", bad: "failing", none: "none named or not read" };
 
 function Diagram({ nodes, edges, box, W, H, className, tall }: { nodes: Node[]; edges: Edge[]; box: Record<string, Box>; W: number; H: number; className: string; tall: boolean }) {
   return (
@@ -116,11 +116,13 @@ export function SystemMap({ tiles, hosts, swarms }: { tiles: Tile[]; hosts: stri
   const tone = (k: string) => t.get(k)?.tone ?? "none";
   const sub = (k: string) => t.get(k)?.state ?? "";
   const hostLabel = hosts.length === 1 ? hosts[0] : hosts.length ? plural(hosts.length, "host") : "Hosts";
+  // With one swarm the host tile's detail is the host's name, which the label already gives.
+  const hostSub = !swarms ? "none listed" : swarms === 1 ? `${sub("host")} · 1 swarm` : `${sub("host")} · ${t.get("host")?.detail}`;
   const nodes: Node[] = [
     { key: "visitors", label: "Visitors", sub: "reading this", tone: "plain" },
     { key: "site", label: "Site", sub: sub("site"), tone: tone("site") },
     { key: "index", label: "Index", sub: sub("index"), tone: tone("index") },
-    { key: "host", label: hostLabel, sub: swarms ? `${sub("host")} · ${plural(swarms, "swarm")}` : "none listed", tone: tone("host") },
+    { key: "host", label: hostLabel, sub: hostSub, tone: tone("host") },
     { key: "agents", label: "Agents", sub: "in each swarm", tone: "plain" },
     { key: "witness", label: "Witness", sub: sub("witness"), tone: tone("witness") },
     { key: "standby", label: "Standby", sub: sub("standby"), tone: tone("standby") },

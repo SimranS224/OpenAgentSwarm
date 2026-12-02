@@ -372,14 +372,14 @@ export const PAGES: Row[] = [
   { name: "open data of an unknown swarm", path: `/data/s/${HOST}/no-such-swarm`, status: 404, landmark: notFound },
   // The reference renders from its own copy of the document, so it shows itself while the index is down.
   { name: "api docs", path: "/api-docs", landmark: h1("The Index API"), static: true, slow: true, act: process.env.E2E_MODE === "current" || old ? liveExample : undefined },
-  // The monitor's record comes from the fake's GitHub (e2e/fake-github.mjs): its three incidents, none of the issues
-  // that only look like one, and each failed check's text as text.
+  // The monitor's record comes from the fake's GitHub (e2e/fake-github.mjs): its latest run that checked the site, its
+  // three incidents, none of the issues that only look like one, and each failed check's text as text.
   {
     name: "status",
     path: "/status",
     landmark: heading("Right now"),
-    says: /The last 30 days[\s\S]*Issue #41[\s\S]*Issue #37[\s\S]*onerror="window.__xss=9"> \| with a pipe[\s\S]*Issue #31/,
-    lacks: /Issue #3[359]\b/,
+    says: /the monitor's latest run passed[\s\S]*The last 30 days[\s\S]*Issue #41[\s\S]*Issue #37[\s\S]*onerror="window.__xss=9"> \| with a pipe[\s\S]*Issue #31/,
+    lacks: /Issue #3[359]\b|Last run didn't pass/,
     act: statusDays,
   },
   { name: "password swarm", path: `/s/${HOST}/locked`, landmark: heading("Only the catalog entry is public") },

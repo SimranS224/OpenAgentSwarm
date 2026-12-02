@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { IntentLink } from "@/components/IntentLink";
 import { plural } from "@/lib/format";
-import { minutes, RULES, since, tiles, worst, type Bit, type Check, type Snapshot, type SwarmChecks, type Tone } from "@/lib/status/model";
+import { minutes, RULES, since, tiles, TONE_WORD, worst, type Bit, type Check, type Snapshot, type SwarmChecks } from "@/lib/status/model";
 import { SystemMap } from "./SystemMap";
 import s from "./Status.module.css";
 
@@ -108,27 +108,32 @@ function Group({ swarm, now, open }: { swarm: SwarmChecks; now: number; open: bo
 
 const day = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 
-/** What went wrong last, from the monitor's record, for the reader who wants to know whether today is unusual. */
-function Recent({ m }: { m: Snapshot["monitor"] }) {
+/** What went wrong last, from the monitor's record, for the reader who wants to know whether today is unusual. An
+ * earlier record than this moment's says when it was read. */
+function Recent({ m, now }: { m: Snapshot["monitor"]; now: number }) {
   if (m.error && !m.run) return null;
+  const asOf = m.asOf && (
+    <>
+      {" "}
+      (the record as read <Ago at={m.asOf} now={now} />)
+    </>
+  );
   return (
     <p className={s.recent}>
       {m.last ? (
         <>
-          {m.last.closed ? "Last incident" : "Incident open now"}: the site failed the monitor&apos;s checks{" "}
-          {m.last.closed ? `on ${day(m.last.opened)}, for ${minutes(m.last.minutes)}` : `since ${day(m.last.opened)}, ${m.last.opened.slice(11, 16)} UTC`} ·{" "}
-          <a href="#history">the last 30 days</a>
+          {m.last.closed ? "Last incident" : "Incident open"}: the site failed the monitor&apos;s checks{" "}
+          {m.last.closed ? `on ${day(m.last.opened)}, for ${minutes(m.last.minutes)}` : `since ${day(m.last.opened)}, ${m.last.opened.slice(11, 16)} UTC`}
+          {asOf} · <a href="#history">the last 30 days</a>
         </>
       ) : (
         <>
-          No incident in the monitor&apos;s record of the last 30 days · <a href="#history">its runs</a>
+          No incident in the monitor&apos;s record of the last 30 days{asOf} · <a href="#history">its runs</a>
         </>
       )}
     </p>
   );
 }
-
-const ORB: Record<Tone, string> = { ok: "Working", warn: "Needs a look", bad: "Down", none: "Nothing to check" };
 
 /**
  * The status as the page was rendered, then as the status route answers every 30 s while the page is on screen (and
@@ -193,7 +198,7 @@ export function StatusBoard({ initial }: { initial: Snapshot }) {
           <span>{snap.headline}</span>
         </h1>
         <p className={s.lead}>{snap.lead}</p>
-        <Recent m={snap.monitor} />
+        <Recent m={snap.monitor} now={now} />
         <p className="sr-only" aria-live="polite">
           {said}
         </p>
@@ -213,7 +218,7 @@ export function StatusBoard({ initial }: { initial: Snapshot }) {
               {t.state}
             </span>
             {t.detail && <span className={s.tileDetail}>{t.detail}</span>}
-            {t.state !== ORB[t.tone] && <span className="sr-only">({ORB[t.tone]})</span>}
+            {t.tone !== "none" && t.state !== TONE_WORD[t.tone] && <span className="sr-only">({TONE_WORD[t.tone]})</span>}
           </li>
         ))}
       </ul>
@@ -250,7 +255,10 @@ export function StatusBoard({ initial }: { initial: Snapshot }) {
           </p>
         )}
         {snap.oldIndex && (
-          <p className={s.note}>This index is older than the page: it doesn&apos;t report swarms&apos; witnesses, standbys or relays, so those show as not reported.</p>
+          <p className={s.note}>
+            This index is older than the page: it doesn&apos;t report swarms&apos; standbys or relays, which show as not reported, or which
+            cosignatures it verified, so each witness&apos;s line shows as not verified.
+          </p>
         )}
       </section>
     </div>

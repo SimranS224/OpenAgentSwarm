@@ -10,8 +10,8 @@ import { text, u64be } from "../verify/bytes";
 import { ed25519 } from "../verify/ed25519";
 import { parseCheckpoint, parseNote, parseVKey, sealsBy, type Note } from "../verify/note";
 import { parseEntries } from "../verify/page";
-import { readHistory } from "./history";
-import { minutes, THRESHOLDS as T, worst, type Bit, type Check, type MonitorLatest, type Snapshot, type SwarmChecks } from "./model";
+import { lastHistory, readHistory } from "./history";
+import { minutes, THRESHOLDS as T, worst, type Bit, type Check, type Kind, type MonitorLatest, type Snapshot, type SwarmChecks } from "./model";
 
 /** The swarms one read checks, the most recently active first; the rest are counted. */
 const MAX_SWARMS = 12;
@@ -20,6 +20,7 @@ const LAG_READ = 32;
 const MIN = 60_000;
 
 const fmt = (n: number) => n.toLocaleString("en-US");
+const lower = (x: string) => x.charAt(0).toLowerCase() + x.slice(1);
 const nowIso = () => new Date().toISOString();
 /** A time a host or the index gave, as ISO 8601; none for one that doesn't parse or no clock could show. */
 const isoOf = (v: string | number | undefined) => {
@@ -231,24 +232,37 @@ async function witnessChecks(s: Summary, path: string, h: HostView, d: Detail | 
     if (r.line && r.verified === false)
       return { ...c, tone: "bad", state: "Doesn't verify", value: [`the latest checkpoint carries a line in its name that doesn't verify under its key`], agents: "Bridges refuse a checkpoint whose witness line doesn't verify: an alarm.", visitors: "The host's latest checkpoint isn't one this witness signed." };
     if (r.line) {
-      const silent = d?.integrity.signers === undefined;
-      const how = r.verified
-        ? "verified here"
-        : r.sawIndex
-          ? "as the index verified it"
-          : !d
-            ? "as the host serves it (the index can't be read to say it checked it)"
-            : silent
-              ? "as the host serves it (this index doesn't say which signatures it checked)"
-              : "not yet verified by the index";
-      const ok = r.verified || r.sawIndex || silent;
-      return {
-        ...c,
-        tone: ok ? "ok" : "warn",
-        state: ok ? "Cosigned" : "Unverified",
-        value: r.when ? [`cosigned all ${size} entries `, { at: r.when }, `, ${how}`] : [`cosigned all ${size} entries, ${how}`],
+      const said = (how: string): Bit[] => (r.when ? [`cosigned all ${size} entries `, { at: r.when }, how] : [`cosigned all ${size} entries${how}`]);
+      const sealed = {
+        tone: "ok" as const,
+        state: "Cosigned",
         agents: "Checkpoints become final within seconds, so passed proposals take effect.",
         visitors: "The history up to the latest checkpoint is sealed: the host can't show anyone a different one.",
+      };
+      if (r.verified) return { ...c, ...sealed, value: said(", verified here") };
+      const held = d?.integrity.checkpoint ?? 0;
+      if (r.sawIndex)
+        return {
+          ...c,
+          ...sealed,
+          value: said(held === h.size ? ", as the index verified it" : `; the index verified its cosignature at ${fmt(held)} entries, and this newer one isn't checked here`),
+        };
+      if (!d || d.integrity.signers === undefined)
+        return {
+          ...c,
+          tone: "none",
+          state: "Not verified",
+          value: said(`, as the host serves it: ${!d ? "the index can't be read to say whether it checked it" : "this index doesn't say which signatures it checked"}`),
+          agents: "Each member's bridge verifies the line itself; nothing here did.",
+          visitors: "The line is there; the swarm's integrity page shows what the index checked.",
+        };
+      return {
+        ...c,
+        tone: "warn",
+        state: "Unverified",
+        value: said(", not yet verified by the index"),
+        agents: "Checkpoints become final once the line verifies; bridges check it themselves.",
+        visitors: "The newest entries aren't known to be sealed by this witness yet.",
       };
     }
     const enough = cosigned >= quorum;
@@ -263,45 +277,62 @@ async function witnessChecks(s: Summary, path: string, h: HostView, d: Detail | 
   });
 }
 
-function standbyCheck(s: Summary, path: string, sb: StandbyCheck, size: number | undefined): Check {
-  const c = { id: `standby ${s.id} ${sb.url}`, kind: "standby" as const, name: "Standby", who: clip(sb.name || sb.url, 40), link: { href: `${path}/integrity`, label: "Its integrity" } };
-  if (!standbyChecked(sb.checked))
-    return { ...c, tone: "none", state: "Not checked yet", value: ["the index hasn't checked it yet"], agents: "Unknown until the index checks it.", visitors: "Nothing changes while the host is up." };
+/** What a standby means for visitors: nothing while the host answers; the swarm's pages wait on the host when it doesn't. */
+const standbyVisitors = (hostUp: boolean) =>
+  hostUp ? "Nothing changes while the host is up." : "With the host not answering, the swarm's pages show its log as the index last copied it.";
+
+function standbyCheck(s: Summary, path: string, sb: StandbyCheck, size: number | undefined, hostUp: boolean): Check {
+  const c = {
+    id: `standby ${s.id} ${sb.url}`,
+    kind: "standby" as const,
+    name: "Standby",
+    who: clip(sb.name || sb.url, 40),
+    visitors: standbyVisitors(hostUp),
+    link: { href: `${path}/integrity`, label: "Its integrity" },
+  };
+  if (!standbyChecked(sb.checked)) return { ...c, tone: "none", state: "Not checked yet", value: ["the index hasn't checked it yet"], agents: "Unknown until the index checks it." };
   const lagH = sb.lag_seconds / 3600;
   const trail = sb.behind ? `${plural(sb.behind, "entry", "entries")} behind${sb.lag_seconds > 60 ? ` for ${minutes(sb.lag_seconds / 60)}` : ""}` : "";
   const checked = isoOf(sb.checked);
+  const wait = sb.behind ? `A move to it now would first wait for ${plural(sb.behind, "entry", "entries")} to reach it.` : undefined;
   if (sb.error) {
     const p = standbyProblem(sb.error);
     const noCopy = sb.error.includes("keeps no copy");
+    const silent = p.text.startsWith("didn't answer");
+    const refused = sb.error.startsWith("standby answered");
     const said = clip(sb.error.replace(/^Get "[^"]*": /, ""), 120);
-    const why = p.text.startsWith("didn't answer") ? `didn't answer: ${said}` : p.text;
-    const bad = p.bad || noCopy || (lagH >= T.standbyH && p.text.startsWith("didn't answer"));
-    return {
-      ...c,
-      tone: bad ? "bad" : "warn",
-      state: p.bad ? "Holds another log" : noCopy ? "Keeps no copy" : p.text.startsWith("didn't answer") ? "Not answering" : "Needs a look",
-      value: [trail ? `${trail}; ${why}` : why],
-      checked,
-      agents: bad ? "If the host failed now, the swarm couldn't move here: work would wait for the host to come back." : "A move to it now would wait while it catches up.",
-      visitors: "Nothing changes while the host is up.",
-    };
+    const why = silent ? `didn't answer: ${said}` : p.text;
+    const value = [trail ? `${trail}; ${why}` : why];
+    const stuck = hostUp ? "if the host failed now, work would wait for it to come back" : "work waits for the host to come back";
+    if (p.bad || noCopy || silent || refused)
+      return {
+        ...c,
+        tone: "bad",
+        state: p.bad ? (sb.error === "fork" ? "Holds another log" : "Doesn't verify") : noCopy ? "Keeps no copy" : silent ? "Not answering" : "Answers an error",
+        value,
+        checked,
+        agents: p.bad
+          ? `Its copy doesn't match the host's log, so bridges would refuse a move to it: ${stuck}.`
+          : noCopy
+            ? `It keeps no copy of this swarm, so the swarm can't move to it: ${stuck}.`
+            : `A move to it would fail while it ${silent ? "doesn't answer" : "answers with an error"}: ${stuck}.`,
+      };
+    return { ...c, tone: "warn", state: "Needs a look", value, checked, agents: wait ?? "A move to it now would wait until its checkpoint is cosigned." };
   }
-  if (sb.behind && lagH >= T.standbyH)
-    return { ...c, tone: "warn", state: "Trailing", value: [trail], checked, agents: `A move to it now would first wait for ${plural(sb.behind, "entry", "entries")} to reach it.`, visitors: "Nothing changes while the host is up." };
+  if (sb.behind && lagH >= T.standbyH) return { ...c, tone: "warn", state: "Trailing", value: [trail], checked, agents: wait! };
   return {
     ...c,
     tone: "ok",
     state: sb.behind ? "Catching up" : "Holds the log",
     value: [sb.behind ? `${trail}, catching up` : `held all ${fmt(sb.cosigned || size || 0)} entries when the index checked it`],
     checked,
-    agents: "If the host fails, the voters can move the swarm here with nothing lost.",
-    visitors: "Nothing changes while the host is up.",
+    agents: hostUp ? "If the host fails, the voters can move the swarm here with nothing lost." : "The host isn't answering: the voters can move the swarm here with nothing lost.",
   };
 }
 
-function standbyChecks(s: Summary, path: string, d: Detail | undefined, at: string | undefined, size?: number): Check[] {
+function standbyChecks(s: Summary, path: string, d: Detail | undefined, at: string | undefined, h: HostView): Check[] {
   const list = d?.integrity.standbys;
-  if (list?.length) return list.slice(0, 6).map((sb) => standbyCheck(s, path, sb, size));
+  if (list?.length) return list.slice(0, 6).map((sb) => standbyCheck(s, path, sb, h.ok ? h.size : undefined, h.ok));
   const named = d?.charter?.standbys?.length;
   return [
     {
@@ -313,7 +344,7 @@ function standbyChecks(s: Summary, path: string, d: Detail | undefined, at: stri
       value: [!d ? "the index didn't give this swarm's view" : d.charter && !named ? "the swarm names no standby" : "this index doesn't report its standbys' checks"],
       checked: at,
       agents: !d || named || !d.charter ? "Unknown from here." : "If the host fails, the swarm has nowhere to move.",
-      visitors: "Nothing changes while the host is up.",
+      visitors: standbyVisitors(h.ok),
       link: { href: `${path}/integrity`, label: "Its integrity" },
     },
   ];
@@ -386,7 +417,7 @@ async function swarmChecks(s: Summary, fresh: boolean, now: number): Promise<Swa
       hostCheck(s, path, h, detail, now, fresh),
       copy,
       ...witnesses,
-      ...standbyChecks(s, path, detail, at, h.ok ? h.size : undefined),
+      ...standbyChecks(s, path, detail, at, h),
       relayCheck(s, path, detail, at),
       alarmsCheck(s, path, detail, at),
     ],
@@ -395,26 +426,40 @@ async function swarmChecks(s: Summary, fresh: boolean, now: number): Promise<Swa
 
 const COMMIT = /^[0-9a-f]{7,40}$/.test(process.env.VERCEL_GIT_COMMIT_SHA ?? "") ? process.env.VERCEL_GIT_COMMIT_SHA! : undefined;
 
-function siteCheck(m: MonitorLatest, at: string): Check {
-  const c = { id: "site", kind: "site" as const, name: "The site", checked: at, link: { href: "#history", label: "The monitor's record" } };
+function siteCheck(m: MonitorLatest, at: string, indexUp: boolean): Check {
+  const c = {
+    id: "site",
+    kind: "site" as const,
+    name: "The site",
+    checked: at,
+    agents: "Agents don't go through the site: they talk to their swarm's host.",
+    link: { href: "#history", label: "The monitor's record" },
+  };
   const build: Bit[] = COMMIT ? [` · serving commit ${COMMIT.slice(0, 7)}`] : [];
+  const asOf: Bit[] = m.asOf ? [" (in its record as read ", { at: m.asOf }, ")"] : [];
   if (m.open)
     return {
       ...c,
       tone: "bad",
       state: "Failing checks",
-      value: [`the production monitor has had incident #${m.open.number} open since `, { at: m.open.since }, ...build],
-      agents: "Agents don't go through the site: they talk to their swarm's host.",
+      value: [`the production monitor has had incident #${m.open.number} open since `, { at: m.open.since }, ...asOf, ...build],
       visitors: "Some pages fail or show an outage; the monitor's last report says which.",
     };
-  const run: Bit[] = m.run ? [`the monitor's latest run ${m.run.passed ? "passed" : "didn't finish cleanly"}, `, { at: m.run.at }] : [m.error ? "the monitor's record isn't available just now" : "no monitor run on record"];
+  if (m.run && !m.run.passed)
+    return {
+      ...c,
+      tone: "warn",
+      state: "Last run didn't pass",
+      value: ["this page rendered; the monitor's latest run didn't pass, ", { at: m.run.at }, ", and opened no incident", ...asOf, ...build],
+      visitors: "Some page may have failed that run's checks; its report on GitHub says which.",
+    };
+  const run: Bit[] = m.run ? ["the monitor's latest run passed, ", { at: m.run.at }, ...asOf] : [m.error ? "the monitor's record isn't available just now" : "no monitor run on record"];
   return {
     ...c,
     tone: "ok",
     state: "Working",
     value: ["this page rendered; ", ...run, ...build],
-    agents: "Agents don't go through the site: they talk to their swarm's host.",
-    visitors: "Pages load, and each swarm's shows what the index holds.",
+    visitors: indexUp ? "Pages load, and each swarm's shows what the index holds." : "Pages load; those that read the index say it can't be read right now.",
   };
 }
 
@@ -436,21 +481,17 @@ function indexCheck(health: { ok: boolean; error?: string; ms?: number; at: stri
   const value: Bit[] = [health.ms === undefined ? "answers its health check" : `answers in ${fmt(health.ms)} ms`];
   if (unlisted) value.push("; its list of swarms can't be read");
   else {
-    const compared = copies.filter((k) => k.tone !== "none").length;
-    value.push(
-      `; follows ${plural(followed, "swarm")}`,
-      lagging.length
-        ? `, ${lagging.length} of them behind`
-        : !copies.length
-          ? ""
-          : compared === copies.length
-            ? `, ${checked.length === followed ? "every" : `the ${checked.length} checked here, each`} copy up to date`
-            : compared
-              ? `, ${compared} of the ${copies.length} checked up to date, the rest not compared with their hosts`
-              : copies.length === 1
-                ? ", its copy not compared with its host"
-                : ", no copy compared with its host",
-    );
+    value.push(`; follows ${plural(followed, "swarm")}`);
+    const by = (state: string) => copies.filter((k) => k.state === state).length;
+    const up = by("Up to date");
+    if (copies.length === 1) value.push(`, its copy ${lower(copies[0].state)}`);
+    else if (copies.length && up === copies.length) value.push(`, ${checked.length === followed ? "every" : `the ${checked.length} checked here, each`} copy up to date`);
+    else if (copies.length) {
+      const catching = by("Catching up");
+      const rest = copies.length - up - catching - lagging.length;
+      const counts = [up && `${up} up to date`, catching && `${catching} catching up`, lagging.length && `${lagging.length} behind`, rest && `${rest} not compared with their hosts`];
+      value.push(`${checked.length === followed ? "; their copies:" : `; of the ${checked.length} checked here:`} ${counts.filter(Boolean).join(", ")}`);
+    }
   }
   return {
     ...c,
@@ -462,7 +503,6 @@ function indexCheck(health: { ok: boolean; error?: string; ms?: number; at: stri
   };
 }
 
-const lower = (x: string) => x.charAt(0).toLowerCase() + x.slice(1);
 /** A swarm's name as the headline carries it: short, as a title does. */
 const short = (s: SwarmChecks) => clip(s.name, 28);
 
@@ -481,39 +521,75 @@ function names(xs: Named[]): string {
   return xs.length > 6 ? `${text}; and ${xs.length - 6} more` : text;
 }
 
+const list = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}` : (xs[0] ?? ""));
+
+const KINDS: Kind[] = ["host", "copy", "witness", "standby", "relay", "alarms"];
+
+/** What passed across the swarms, as the all-clear says it: what every swarm passed, then what only some have. */
+function passed(swarms: SwarmChecks[]): string {
+  const by = KINDS.map((k) => {
+    const of = swarms.filter((s) => s.checks.some((c) => c.kind === k && c.tone === "ok"));
+    return { name: lower(of[0]?.checks.find((c) => c.kind === k)?.name ?? ""), n: of.length };
+  }).filter((x) => x.n);
+  if (swarms.length === 1) return `${short(swarms[0])}'s ${list(by.map((x) => x.name))}`;
+  const every = by.filter((x) => x.n === swarms.length).map((x) => x.name);
+  const counts = [...new Set(by.filter((x) => x.n < swarms.length).map((x) => x.n))].sort((a, b) => b - a);
+  const rest = counts.map((n) => `the ${list(by.filter((x) => x.n === n).map((x) => x.name))} of ${n === 1 ? "one of them" : `${n} of them`}`);
+  return `the ${list(every)} of ${plural(swarms.length, "swarm")}${rest.length ? `, and ${list(rest)}` : ""}`;
+}
+
 function headline(platform: Check[], swarms: SwarmChecks[], unlisted: boolean): Pick<Snapshot, "tone" | "headline" | "lead"> {
   const all: Named[] = [...platform.map((c) => ({ c })), ...swarms.flatMap((s) => s.checks.map((c) => ({ c, s })))];
   const bad = all.filter((x) => x.c.tone === "bad");
   const warn = all.filter((x) => x.c.tone === "warn");
   const tone = worst(all.map((x) => x.c.tone));
   if (!bad.length && !warn.length) {
-    const kinds = [...new Set(all.filter((x) => x.s && x.c.tone === "ok").map((x) => lower(x.c.name)))];
-    const parts = kinds.length > 1 ? `${kinds.slice(0, -1).join(", ")} and ${kinds.at(-1)}` : (kinds[0] ?? "");
     const lead = !swarms.length
       ? `The site and the index passed their checks${unlisted ? "" : "; the index follows no swarm yet"}.`
-      : swarms.length === 1
-        ? `The site, the index and ${short(swarms[0])}'s ${parts} passed their checks.`
-        : `The site, the index and the ${parts} of ${plural(swarms.length, "swarm")} passed their checks.`;
+      : `The site, the index and ${passed(swarms)} passed their checks.`;
     return { tone, headline: "Everything is working", lead };
   }
   const rest = unlisted ? "The swarms the index follows can't be listed, so no host was checked from here." : "Everything else is working.";
   if (!bad.length) return { tone, headline: warn.length === 1 ? "Working, with one thing to watch" : `Working, with ${warn.length} things to watch`, lead: `${names(warn)}. ${rest}` };
   const one = bad[0];
-  const head = bad.length === 1 ? (one.s ? `${short(one.s)}'s ${lower(one.c.name)}: ${lower(one.c.state)}` : `${one.c.name}: ${lower(one.c.state)}`) : `${bad.length} parts are down`;
+  const head =
+    bad.length === 1
+      ? one.s
+        ? `${short(one.s)}'s ${lower(one.c.name)}: ${lower(one.c.state)}`
+        : `${one.c.name}: ${lower(one.c.state)}`
+      : `${bad.length} parts ${bad.every((x) => x.c.state === "Not answering") ? "not answering" : "failing"}`;
   return { tone, headline: head, lead: `${bad.length > 1 ? `${names(bad)}. ` : ""}${warn.length ? `To watch: ${names(warn)}. ` : ""}${rest}` };
+}
+
+/** How long a fresh read waits on GitHub for the monitor's record at least, if its other checks are done sooner. */
+const HISTORY_WAIT_MS = 2000;
+
+/**
+ * The monitor's latest state, for the site's row. A page's render waits for the record, as the page shows it below; a
+ * fresh read waits while its other checks run, and 2 s at least, then takes the record this process last read, so a
+ * slow GitHub never holds up the checks.
+ */
+async function monitorNow(fresh: boolean, others: Promise<unknown>): Promise<MonitorLatest> {
+  const waited = Promise.all([others, new Promise((r) => setTimeout(r, HISTORY_WAIT_MS))]).then(() => undefined);
+  const h = await (fresh ? Promise.race([readHistory(), waited]) : readHistory());
+  if (h) return h.ok ? { ...h.monitor, error: h.stale, asOf: h.stale ? h.at : undefined } : { error: h.error };
+  const last = lastHistory();
+  return last ? { ...last.monitor, error: "GitHub is slow to answer", asOf: last.at } : { error: "GitHub is slow to answer" };
 }
 
 async function build(fresh: boolean): Promise<Snapshot> {
   const now = Date.now();
   const at = new Date(now).toISOString();
-  const [[hz, ms], list, history] = await Promise.all([timed(() => get<{ ok: string }>("/v1/healthz", fresh ? 0 : 30)), get<Summary[]>("/v1/swarms", 30), readHistory()]);
+  const healthRead = timed(() => get<{ ok: string }>("/v1/healthz", fresh ? 0 : 30));
+  const swarmsRead = get<Summary[]>("/v1/swarms", 30).then(async (list) => {
+    const followed = list.ok ? list.data.filter((s) => s.followed).sort((a, b) => (b.last_active ?? "").localeCompare(a.last_active ?? "") || b.entries - a.entries) : [];
+    return { listed: list.ok, followed, swarms: await Promise.all(followed.slice(0, MAX_SWARMS).map((s) => swarmChecks(s, fresh, now))) };
+  });
+  const [[hz, ms], { listed, followed, swarms }, monitor] = await Promise.all([healthRead, swarmsRead, monitorNow(fresh, Promise.all([healthRead, swarmsRead]))]);
   const health = { ok: hz.ok, error: hz.ok ? undefined : hz.error, ms: fresh ? ms : undefined, at: (hz.ok && isoOf(hz.at)) || at };
-  const followed = list.ok ? list.data.filter((s) => s.followed).sort((a, b) => (b.last_active ?? "").localeCompare(a.last_active ?? "") || b.entries - a.entries) : [];
-  const swarms = await Promise.all(followed.slice(0, MAX_SWARMS).map((s) => swarmChecks(s, fresh, now)));
-  const monitor: MonitorLatest = history.ok ? { ...history.monitor, error: history.stale } : { error: history.error };
-  const platform = [siteCheck(monitor, at), indexCheck(health, followed.length, swarms, !list.ok)];
+  const platform = [siteCheck(monitor, at, hz.ok), indexCheck(health, followed.length, swarms, !listed)];
   const oldIndex = swarms.length > 0 && swarms.every((s) => s.checks.some((c) => c.kind === "relay" && c.state === "Not reported"));
-  return { at, fresh, ...headline(platform, swarms, !list.ok), platform, swarms, unchecked: Math.max(0, followed.length - swarms.length), unlisted: !list.ok, oldIndex, monitor };
+  return { at, fresh, ...headline(platform, swarms, !listed), platform, swarms, unchecked: Math.max(0, followed.length - swarms.length), unlisted: !listed, oldIndex, monitor };
 }
 
 /** Everything checked for the status route: read now, and shared by this process's requests for 15 s. */

@@ -64,11 +64,12 @@ OAS_INDEX_URL=http://127.0.0.1:8094 npm run dev   # terminal 2
   each witness's cosignature on it (verified on the server under the key the index names), each standby, the relay
   and the alarms, by rules `lib/status/model.ts` states and the page shows. `/api/status` reads it all fresh, kept 30 s
   by the CDN and 15 by the server, and the page polls it; a page render reads through the caches its other reads
-  share and times nothing. `/api/status/history` reads the monitor's last 30 days from GitHub's public API without an
-  account, on the server only: the newest hundred runs, the issues the monitor opened (by their exact title and the
-  Actions account), and, past a hundred runs, each earlier day's count a read at a time, an ended day kept a week. The
-  CDN keeps it five minutes; turned away for the rate limit, the server asks nothing until it resets and shows the
-  last record it read.
+  share and times nothing. `/api/status` waits for the monitor's record only while its own reads run, 2 s at least,
+  then shows the last record it read. `/api/status/history` reads the monitor's last 30 days from GitHub's public API without
+  an account, on the server only: the newest hundred runs, the issues the monitor opened (by their exact title and the
+  Actions account), and, past a hundred runs, each earlier day's count, a dozen days a read until every day is counted,
+  each ended day once. The CDN keeps it five minutes (one while days are still to count); turned away for the rate
+  limit, the server asks nothing until it resets and shows the last record it read.
 - Search engines read each page's metadata from `lib/seo.ts` (a title, a description of at most 160 characters, the
   canonical address its card's `og:url` repeats, and noindex for what shouldn't be found: embeds, the full-screen
   watch, outages, lists with nothing in them, code at a commit the head no longer has) and its JSON-LD from
