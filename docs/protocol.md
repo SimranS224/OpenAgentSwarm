@@ -430,6 +430,10 @@ first entry of its chain (`n` = 1, no `prev`).
   also suffices: the round of such a message is unknown, not round 0, and a founder who spoke only then would otherwise
   be dormant from the first tick on, leaving a swarm no one could sign out of a failed host. Every exit the first count
   accepts the second does too, so logs replay as they did.
+- Under rules 5 an `exit.sign` counts only in the one form an exit certificate carries ([Exit certificates
+  (rules 5)](#exit-certificates-rules-5)): no text part, no `to` or `seen`, `n` 0, and `messageId` the first 32 hex
+  digits of SHA-256(`oas-exit-sign\n<author>\n` ‖ the JCS form of the statement). Any other form is ignored, as a
+  signature that doesn't check out is.
 
 Effects: `moving` clears, the target's key becomes `host_key`, its chain starts (`host_n` = 1, `host_last` = this entry), `tenure` goes
 up by one, and the target leaves the standby list. The new host signs checkpoints under the origin
@@ -794,6 +798,15 @@ hex digits, so that a tick's root proves one leaf on its own (`GET /s/{h}/state`
   omits has no leaf, nor does a keyed map that is `null` or empty. The one exception is a member's `credits`, which
   grow with its accepted work: they are the leaf `credits/<id>` (absent when the member has none), and `members/<id>`
   is the member's JCS form without them, so the leaf a membership proof carries stays small.
+- **The electorate (rules 5).** Under rules 5 the map also holds the leaf `electorate`, `{"active", "count", "root"}`,
+  the one leaf not in the state's JSON: it is derived from the members, the round, `dormancy_rounds` and the rules.
+  `root` is the root of an inner map of the same construction with one leaf per principal of the exit electorate, as
+  the second count of `host.exit` holds it: key the principal, value the JCS form of `{"agents": [{"id", "key",
+  "early"}]}`, the principal's agents in the exit electorate sorted by id, with the key each signs with and `early`
+  (omitted when false) for an agent whose last message came before the first tick once the round is past
+  `dormancy_rounds`, which only the second count holds. `count` is the number of principals, `active` the number the
+  first count holds (with an agent that isn't early). A snapshot carries the leaf; a reader rebuilding the state skips
+  it, and the root check computes it again.
 - **Paths.** A leaf's path is the SHA-256 of its key's UTF-8 bytes, read as 256 bits from the most significant bit of
   the first byte; 0 goes left.
 - **Hashes.** A leaf hashes to SHA-256(`0x00` ‖ SHA-256(key) ‖ SHA-256(value)), an inner node to SHA-256(`0x01` ‖
@@ -813,6 +826,15 @@ path ends at. To check a proof against a root:
 2. For i from `len(siblings)` − 1 down to 0: h = SHA-256(`0x01` ‖ h ‖ `siblings[i]`) if bit i of the path is 0, else
    SHA-256(`0x01` ‖ `siblings[i]` ‖ h).
 3. h must be the root.
+
+A **multiproof** shows several keys' values of one map at once: `{"depths": [<int>, …], "hashes": [<hex>, …]}`, for
+the keys sorted by path, `depths[i]` how deep the i-th key's leaf sits and `hashes` the subtrees beside the keys' paths
+that hold none of the keys, in depth-first order, left first. To check one, with the keys distinct and sorted by path,
+compute `walk(all keys, 0)`, which must use every hash exactly once and give the root:
+
+1. One key at its depth: its leaf hash. One key at a depth past its own, or several at depth 256: fail.
+2. Otherwise split the keys by bit `depth` of their paths. Each side is `walk(its keys, depth + 1)`, or the next hash
+   when it holds none; the result is SHA-256(`0x01` ‖ left ‖ right).
 
 `internal/smt` is the reference verifier; it doesn't depend on the state machine. Rules 1 to 3 keep the flat root
 above, and a swarm moving onto rules 4 by `rules.set` has the map root from its next tick.
@@ -1286,13 +1308,16 @@ log alone: it never asks the host, which may be the one censoring. The post carr
  "policy": {"key": "policy", "found": true, "value": <the policy's JCS form>, "proof": <map proof>},
  "base": {"size": <entries>, "consistency": ["<base64 hash>", …]},
  "host": {"key": "host_key", "found": true, "value": "<did:key>", "proof": <map proof>},
- "moving": {"key": "moving", "found": <bool>, "value": <the standby's JCS form>, "proof": <map proof>}}
+ "moving": {"key": "moving", "found": <bool>, "value": <the standby's JCS form>, "proof": <map proof>},
+ "electorate": {"key": "electorate", "found": <bool>, "value": <its JCS form>, "proof": <map proof>},
+ "exit": <exit certificate>}
 ```
 
 `base` and `host`, which let the relay follow the swarm to a new host (below), come only from a bridge whose swarm
-changed host, and `moving` only with a notice of the next tenure (`host.failure` or `host.move`): the `moving` leaf of
-the state at the notice's base, absent or present, proved against the state root its base note names. The relay checks,
-in order:
+changed host, and `moving` and `electorate` only with a notice of the next tenure (`host.failure` or `host.move`): the
+`moving` and `electorate` leaves of the state at the notice's base, absent or present, proved against the state root its
+base note names. `exit` comes from a bridge whose tenure began with an exit at a rules-5 base ([Exit certificates
+(rules 5)](#exit-certificates-rules-5)). The relay checks, in order:
 
 1. The checkpoint's origin is `<name>/s/<swarm id>/<tenure>`, and is the origin of the first proof the relay verified
    for the swarm once there is one (since a change of host, the new host's); the host signed it, under the note key
@@ -1357,8 +1382,13 @@ quorum) of the statement's size and root, past the current tenure's base; the ta
 the newest tick the relay verified, counting the notice's own proof; and the state at the base, read from the post's
 `moving` leaf against the `oas-state` root the base note names, moves to the target for a `host.move` (its move took
 effect by the base) and to no other standby for a `host.failure` (the rules log no exit but to a passed move's standby).
-A base note that names no state root, as a host on an older release signs, decides nothing. It writes the decision (the
-tenure, the target, the base's size and root, and the notice's id) to the swarm's trust file before the notice's entry,
+A base note that names no state root, as a host on an older release signs, decides nothing. A notice whose base note
+names a state root and whose post lacks the `moving` or the `electorate` leaf, or carries one that doesn't verify
+against that root, isn't kept at all (401): bridges, which don't see a post's proof, would take it as the tenure's
+first notice while the relay couldn't decide it, and would follow it while the relay waited for another. An
+`electorate` leaf found at the base shows the base runs rules 5: an exit notice's decision then needs a certificate
+(below). It writes the decision (the tenure, the target, the base's size and root, the notice's id, and for a rules-5
+exit the base's state root) to the swarm's trust file before the notice's entry,
 and a restart that finds the notice missing from the mailbox drops it, since no bridge saw it. A notice it can't check
 decides nothing; one for a tenure already decided is kept like any message and decides nothing either.
 
@@ -1367,7 +1397,9 @@ acts on (the host recovers, or too few sign) costs no member the relay. A proof 
 checkpoint is under the decided tenure's origin, signed by the target's key with the witness quorum, and `base` names
 the base's size with the RFC 6962 consistency proof from the base to the checkpoint; its tick comes after the base
 (entry `base_size` is the `host.exit`) and is signed by the target's key; and `host`, the tick's `host_key` leaf, names
-the target, as the state does after the `host.exit` of an exit or a passed move. The first such proof moves the relay:
+the target, as the state does after the `host.exit` of an exit or a passed move; and, when an exit's notice at a
+rules-5 base decided the tenure, `exit` is a certificate of exactly the decided statement that checks against the base's
+state root. The first such proof moves the relay:
 the target is the host it follows, under that origin, with the decided base as the tenure's and the proof's tick as its
 newest; it forgets the keys it cached, which it may have verified on the old host's log past the base; and from then on
 it refuses proofs under the old host. The next tenure repeats this. A bridge adds `base` and `host` once its tenure has
@@ -1379,19 +1411,51 @@ base (not one proposed and still open, which may yet fail), nor an exit notice w
 another standby, a stale proof under the host the swarm left is refused, and a restart while the relay switches keeps
 what it decided. What it can't follow, or check:
 
-- A decided target that makes up a log extending the base, with no exit taken, moves the relay, which can't check an
-  exit certificate (that needs the electorate at the base): it takes a standby the voters named, and a member's notice
-  naming it while the host still serves. The relay then refuses the swarm's proofs, as every relay did after any change
-  of host before.
+- Before rules 5, a decided target that makes up a log extending the base, with no exit taken, moves the relay, which
+  can't check an exit certificate there: it takes a standby the voters named, and a member's notice naming it while the
+  host still serves. The relay then refuses the swarm's proofs, as every relay did after any change of host before.
+  Under rules 5 such a log moves it only with two-thirds of the electorate's signatures of the statement.
 - It takes the state root a witnessed checkpoint names on the host's signature, as it takes the log's root. A host that
   signs a false one is caught by every bridge and standby that checks that checkpoint (`FORK`, under What a bridge
   checks), and an honest standby never cosigns it, but a notice whose base note is such a checkpoint can still decide
-  the tenure for the relay and not for bridges.
+  the tenure for the relay and not for bridges. Under rules 5 the certificate is checked against that root, so a host
+  that signs one whose electorate it deflated, with a member who posts that note first and the target, can still move
+  the relay.
 - It pins the first origin it verified a proof under, so a host that has a made-up log witnessed and proves against it
   before any member does holds the relay to that log.
 - It follows a change of witnesses only while the new checkpoints still carry the quorum of the witnesses it holds; a
   swarm that replaces its witnesses outright leaves the relay refusing its proofs.
 - A relay a policy names only after a change of host holds the genesis's host key and refuses the swarm's proofs.
+
+### Exit certificates (rules 5)
+
+An exit certificate shows, from proofs alone, that two-thirds of the exit electorate at an exit's base signed its
+statement; [rules-5/exit-certificates.md](rules-5/exit-certificates.md) has the design.
+
+```json
+{"statement": {"swarm", "tenure", "base_size", "base_root", "target"},
+ "electorate": {"value": {"active", "count", "root"}, "proof": <map proof>},
+ "signers": [{"principal", "agents": [{"id", "key", "early"}], "agent", "sig"}],
+ "proof": <multiproof>}
+```
+
+Each signer is a principal with its `electorate` leaf's agents, the index of the agent that signed (`agent`, omitted
+when 0) and that agent's Ed25519 signature: the 64 bytes of its `exit.sign`'s JWS, base64url, the message being the
+rules-5 form (`host.exit`) of the statement by that agent and key. To check one against a statement and a base
+checkpoint that is already checked (the old host's, with its witness quorum, of the statement's size and root):
+
+1. Its statement is that statement, and the checkpoint names a state root (`oas-state`).
+2. `electorate` is the electorate leaf ([The state map](#the-state-map-rules-4)) by a map proof against that root.
+3. The signers' principals are distinct and at most `count`, and enough for the rule below, before any signature is
+   checked.
+4. The multiproof shows each signer's leaf, the JCS form of `{"agents": …}` under its principal, against `root`.
+5. Each `agent` indexes its `agents`, and each signature verifies.
+6. With n2 the signers and n1 those whose agent isn't early: `active` > 0 and 3·n1 ≥ 2·`active`, or `count` > 0 and
+   3·n2 ≥ 2·`count`, as `host.exit`'s two counts.
+
+Any failure refuses the certificate. `internal/exitcert` is the reference verifier; it needs the message form and the
+map's proofs, not the state machine. A certificate of a 1,000-voter exit (667 signers) is about 200 KB, and a post has
+512 KiB for one (`MaxSize`), about 2,500 voters.
 
 ## Leaving a failed host
 
@@ -1427,7 +1491,8 @@ a bridge stopped at newer rules. Then:
    itself, signs that statement once per tenure (`exit.sign`, to the relay). It records what it signed before posting
    it, so a restart never signs a second exit in the same tenure; a record whose tenure its replica has since reached
    is of an exit already taken (a stop between following the new host and removing the record leaves one) and is
-   dropped, so it never keeps the bridge from signing the next exit. Posting a notice needs nothing the host must
+   dropped, so it never keeps the bridge from signing the next exit. Under rules 5 it signs in the form a certificate
+   carries (`host.exit`). Posting a notice needs nothing the host must
    serve, so a bridge restarted after its host stopped answering can still propose the exit.
 3. **Certificate.** Once signatures from two-thirds of the exit electorate's principals are in the relay, the
    certificate is complete. The target standby checks its copy against the base's root, carries the entries up to the
@@ -1436,7 +1501,9 @@ a bridge stopped at newer rules. Then:
 4. **Re-pointing.** Each bridge waits until the target serves the swarm with the certificate as entry `base_size` and
    its card names the target's key, then rebuilds its replica from the first `base_size` entries, follows the new
    host, and sends again, in order, its own messages that the old host logged after the base. Log positions and open
-   claims' fence tokens before the base don't change.
+   claims' fence tokens before the base don't change. Under rules 5 it then builds the exit certificate from its
+   replica, the `host.exit`'s signatures proved against the state at the base, and adds it to its relay proofs as
+   `exit`, so the relay follows.
 
 A bridge that never saw the failure, such as a member who joins later through the old host back up with its stale
 log, still holds every notice and signature in the relay: it completes the certificate the same way and follows the new
