@@ -117,15 +117,26 @@ func TestAWindowAndAnAuditOnOneTick(t *testing.T) {
 	if lapse != v.drawOf(y).Rounds[len(v.drawOf(y).Rounds)-1]+window {
 		t.Fatalf("y's audit stage %+v", v.drawOf(y))
 	}
-	late := v.newTask()
+	late, z := v.newTask(), v.newTask()
+	v.submitFresh(v.by["m05"], z)
 	v.forced(lapse - ClaimWindowRounds - 1)
 	mustOK(t, v.claimBy(v.by["m04"], late))
 	mustOK(t, v.tickSig(lapse-ClaimWindowRounds))
 	if v.st.Tasks[late].Window.Close != lapse {
 		t.Fatalf("late's window %+v, want its close at y's lapse %d", v.st.Tasks[late].Window, lapse)
 	}
+	if r, ok := v.drawOf(z).Pending(); !ok || r >= lapse {
+		t.Fatalf("z's first draw isn't before y's lapse: %+v", v.drawOf(z))
+	} else if len(v.drawOf(z).Drawn) == 0 {
+		v.forced(r)
+	}
+	// z's verdict waits for its audit stage's rounds, which the forced tick at late's close doesn't fix.
+	mustOK(t, v.review(v.by[v.drawOf(z).Drawn[0]], z, "accept"))
 	eff, err = v.tickEff(lapse)
 	mustOK(t, err)
+	if d := v.drawOf(z); d.Stage != 1 || !d.Unscheduled() || slices.Contains(eff.Scheduled, z) {
+		t.Fatalf("the tick at a window's close fixed z's audit stage: %+v", d)
+	}
 	if v.st.Tasks[y].Status != "accepted" || !slices.Contains(eff.Settled, y) {
 		t.Fatalf("y at its lapse: %+v", v.st.Tasks[y])
 	}
