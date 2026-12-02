@@ -587,10 +587,11 @@
   min-width: 0;
 }
 
-.panel h4 {
+.panel h3 {
   margin: 0;
   font-family: var(--font-mono);
   font-size: 11.5px;
+  line-height: inherit;
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--text-3);

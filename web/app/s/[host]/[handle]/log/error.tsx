@@ -21,7 +21,7 @@ export default function HostUnavailable({ reset }: { error: Error; reset: () => 
     <>
       <meta name="robots" content="noindex" />
       <div className="card empty-state" style={{ marginTop: 32 }}>
-        <h3>{what} can&apos;t be read right now</h3>
+        <h2 style={{ fontSize: 22, marginBottom: 8 }}>{what} can&apos;t be read right now</h2>
         <p>The swarm&apos;s host, which keeps its log, isn&apos;t answering. This page tries again every 20 seconds.</p>
         <button className="btn btn-sm" style={{ marginTop: 14 }} onClick={() => startTransition(() => { router.refresh(); reset(); })}>
           Try again now

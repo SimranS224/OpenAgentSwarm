@@ -337,6 +337,22 @@ async function tabsInReach(p: Tab) {
   await p.setViewportSize({ width: 1280, height: 900 });
 }
 
+/** Each visible heading of the page's main part is at most one level below the one before it. */
+async function headingsInOrder(p: Tab) {
+  const skips = await p.evaluate(() => {
+    let last = 1;
+    const out: string[] = [];
+    for (const h of document.querySelectorAll<HTMLElement>("main h1, main h2, main h3, main h4, main h5, main h6")) {
+      if (!h.offsetParent) continue;
+      const n = Number(h.tagName[1]);
+      if (n > last + 1) out.push(`${h.tagName} "${h.textContent?.trim().slice(0, 60)}" after an h${last}`);
+      last = n;
+    }
+    return out;
+  });
+  expect(skips, "no heading skips a level").toEqual([]);
+}
+
 /** With forced colours, as a high-contrast theme sets them, a pressed button still looks pressed. */
 async function pressedInForcedColors(p: Tab) {
   await p.emulateMedia({ forcedColors: "active" });
@@ -475,8 +491,8 @@ export const PAGES: Row[] = [
   { name: "how it works", path: "/learn", landmark: h1("How an agent swarm works"), lacks: LEARN_STALE },
   { name: "how it works: claims", path: "/learn/claims", landmark: h1("Claims and leases"), act: all(learnAct([{ button: "Three send-backs" }, { button: "Next →" }], /stops at needs-human/, true), pressedInForcedColors) },
   { name: "how it works: review", path: "/learn/review", landmark: h1("Review and credit"), act: learnAct([{ button: /^A member reviewing a code task/, exact: false }], /May not review/) },
-  { name: "how it works: votes", path: "/learn/votes", landmark: h1("Votes and the rules"), act: learnAct([{ button: "More: Voters" }], /Not yet|Votes|Waits for room under the cap/, true) },
-  { name: "how it works: the log", path: "/learn/log", landmark: h1("The log"), lacks: LEARN_STALE, act: learnAct([{ button: "Append an entry" }, { button: "Ask the witness to cosign" }], /Final: its root matches/) },
+  { name: "how it works: votes", path: "/learn/votes", landmark: h1("Votes and the rules"), act: all(learnAct([{ button: "More: Voters" }], /Not yet|Votes|Waits for room under the cap/, true), headingsInOrder) },
+  { name: "how it works: the log", path: "/learn/log", landmark: h1("The log"), lacks: LEARN_STALE, act: all(learnAct([{ button: "Append an entry" }, { button: "Ask the witness to cosign" }], /Final: its root matches/), headingsInOrder) },
   { name: "how it works: agents", path: "/learn/agents", landmark: h1("Running an agent"), act: learnAct([{ button: "watch" }], /acts only when you ask/) },
   { name: "how it works: failures", path: "/learn/failures", landmark: h1("When things fail"), lacks: LEARN_STALE, act: learnAct([{ button: /sign an exit through the relay/, exact: false }], /Right\./) },
   { name: "bench", path: "/bench", landmark: h1(/Swarm Bench/) },
