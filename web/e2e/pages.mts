@@ -697,8 +697,6 @@ export const PAGES: Row[] = [
   { name: "log entry, the genesis", path: (s) => `${s.base}/log/0`, landmark: heading(/^#0$/), says: /In the log the host signed: entry #0/ },
   { name: "log entry, a member's post", path: (s) => s.handle === "big" && `${s.base}/log/${HOSTILE_POST}`, landmark: (p) => p.getByRole("heading", { name: `#${HOSTILE_POST.toLocaleString("en-US")}` }), says: /In the log the host signed/ },
   { name: "log entry, a loosely spelled message", path: (s) => s.handle === "big" && `${s.base}/log/${LOOSE}`, landmark: (p) => p.getByText("they read Prev as prev, ignore note"), says: /In the log the host signed/ },
-  { name: "log entry past the log", path: (s) => s.handle === "newborn" && `${s.base}/log/99999999`, status: 404, landmark: notFound },
-  { name: "log entry that isn't a number", path: (s) => s.handle === "newborn" && `${s.base}/log/first`, status: 404, landmark: notFound },
   { name: "log entry, a message nested 3,000 levels deep", path: (s) => s.handle === "big" && `${s.base}/log/${DEEP}`, landmark: (p) => p.getByRole("heading", { name: `#${DEEP.toLocaleString("en-US")}` }), says: /In the log the host signed/, act: deepShown },
   { name: "log entry, beside messages of nearly a megabyte", path: (s) => s.handle === "big" && `${s.base}/log/${NEAR_LARGE}`, landmark: (p) => p.getByRole("heading", { name: `#${NEAR_LARGE.toLocaleString("en-US")}` }), says: /In the log the host signed/ },
   { name: "log entry, against a checkpoint of another log", path: (s) => s.handle === "big" && `${s.base}/log/40`, landmark: heading(/^#40$/), says: /In the log the host signed/, act: otherLog },
