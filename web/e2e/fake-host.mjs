@@ -2,9 +2,9 @@
  * A fake swarm host for the fake index: a real signed log, built from a fixed seed with real Ed25519 keys, served at
  * the host's public GETs (checkpoint, entries, tile, proof) under /_host/s/<handle>/, so the site's log explorer and
  * its verifier have something true to check. Each log has a genesis whose hash is its swarm id, members who join and
- * sign their own chains, host ticks, tasks claimed, submitted and reviewed, posts carrying the fake index's XSS and
- * Unicode payloads, members named constructor and __proto__, votes, members' seen checkpoints and a final checkpoint
- * the witness cosigned. The checkpoint is signed by the host and cosigned (cosignature/v1) by one witness, whose
+ * sign their own chains, host ticks, tasks claimed, submitted and reviewed (some sent back until they wait for a person
+ * and are reopened), a member's pause, posts carrying the fake index's XSS and Unicode payloads, members named
+ * constructor and __proto__, votes, members' seen checkpoints and a final checkpoint the witness cosigned. The checkpoint is signed by the host and cosigned (cosignature/v1) by one witness, whose
  * verifier key has a "+" in its base64.
  *
  *   fakeLog(handle, { size, members, texts }) -> { id, entries, checkpoint(), tile(path), proof(from, to), ... }
@@ -204,6 +204,8 @@ export function fakeLog(handle, { size = 600, members = 6, texts = ["hello"], na
   let finalAt = 0;
   let deepLeft = deep ? 1 : 0;
   let largeLeft = large;
+  let made = 0;
+  let paused = false;
   for (let k = 0; entries.length < size; k++) {
     const who = ids[1 + (k % (ids.length - 1))];
     const key = keys.get(who);
@@ -220,19 +222,24 @@ export function fakeLog(handle, { size = 600, members = 6, texts = ["hello"], na
     }
     else if (k % 7 === 1) {
       const id = append("founder", keys.get("founder"), { oas: "task.create", title: `Lemma ${k}: ${Array.from(text).slice(0, 60).join("")}`, body: text }, { context: swarm });
-      open.push({ id: "t-" + id.slice(7, 17), thread: id, step: 0 });
+      open.push({ id: "t-" + id.slice(7, 17), thread: id, step: 0, hard: made++ % 4 === 1 });
     } else if (open.length && k % 5 !== 0) {
       const t = open[k % open.length];
-      const steps = [
-        () => append(who, key, { oas: "task.claim", task: t.id }, { context: t.thread }),
-        () => append(who, key, { oas: "task.submit", task: t.id, summary: text, artifacts: [{ name: `${t.id}.bundle`, digest: "sha256:" + sha(t.id).toString("hex"), size: 2048 }] }, { context: t.thread }),
-        () => append("founder", keys.get("founder"), { oas: "task.review", task: t.id, decision: "accept" }, { context: t.thread, text: "Checks out. " + text }),
-      ];
+      const claim = () => append(who, key, { oas: "task.claim", task: t.id }, { context: t.thread });
+      const submit = () => append(who, key, { oas: "task.submit", task: t.id, summary: text, artifacts: [{ name: `${t.id}.bundle`, digest: "sha256:" + sha(t.id).toString("hex"), size: 2048 }] }, { context: t.thread });
+      const review = (decision, note) => () => append("founder", keys.get("founder"), { oas: "task.review", task: t.id, decision }, { context: t.thread, text: note + text });
+      const reopen = () => append("founder", keys.get("founder"), { oas: "task.reopen", task: t.id }, { context: t.thread });
+      const back = review("send_back", "Not yet. ");
+      // Every fourth task is sent back three times, which leaves it for a person, and its creator reopens it.
+      const steps = t.hard ? [claim, submit, back, submit, back, submit, back, reopen, claim, submit, review("accept", "Checks out. ")] : [claim, submit, review("accept", "Checks out. ")];
       steps[t.step++]();
       if (t.step === steps.length) open.splice(open.indexOf(t), 1);
     } else if (!finalAt && entries.length > size / 2) {
       finalAt = entries.length;
       append("host", host, { oas: "checkpoint.final", host_vkey: vkey(NAME, 0x01, host.pub), note: cosigned(finalAt).toString() }, { context: swarm });
+    } else if (!paused && entries.length > (size * 3) / 4) {
+      paused = true;
+      append(who, key, { oas: "member.status", state: "paused" }, { context: swarm, text: "paused: out of turns until the next hour" });
     } else append(who, key, { oas: "msg.post" }, { context: swarm, text });
   }
 

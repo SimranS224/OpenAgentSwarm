@@ -14,7 +14,7 @@ for (const row of PAGES) {
       });
     } else {
       // A page that reads the public Index API from the browser finds the endpoints an older index lacks missing.
-      const expected = old ? { ...row, allow: MISSING_ENDPOINT } : row;
+      const expected = old ? { ...row, allow: row.allow ? new RegExp(`${MISSING_ENDPOINT.source}|${row.allow.source}`) : MISSING_ENDPOINT } : row;
       const changed = old && row.old !== undefined;
       test(title, async ({ page }) => {
         if (row.slow) test.slow();

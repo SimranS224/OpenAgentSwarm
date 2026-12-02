@@ -102,10 +102,23 @@
   font-family: var(--font-mono);
 }
 
-.problem {
-  color: var(--warn);
+.problem,
+.note {
   font-size: 14px;
   margin: 8px 0;
+}
+
+.problem {
+  color: var(--warn);
+}
+
+.note {
+  color: var(--text-2);
+}
+
+.busy {
+  cursor: progress;
+  opacity: 0.75;
 }
 
 .empty {

@@ -451,3 +451,15 @@
     animation: none;
   }
 }
+
+.missingTitle {
+  font-size: 22px;
+  margin-bottom: 8px;
+}
+
+.missingLinks {
+  display: flex;
+  gap: 8px;
+  justify-content: center;
+  flex-wrap: wrap;
+}
