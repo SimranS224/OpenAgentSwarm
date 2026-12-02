@@ -75,6 +75,41 @@ func vouchRedTeamVectors() []vector {
 				c.t.Fatalf("the vouched principal, voting through m00-b, has no seat in a removal: %v", v.p(pid).Electorate)
 			}
 		}},
+		{"redteam/dormant-vouched-make-no-room-for-the-third", func(c *vctx) {
+			v := c.vouchWorld(10)
+			for _, a := range v.m[:5] {
+				mustOK(c.t, v.vouch(v.founder, a))
+			}
+			v.establish()
+			awake, asleep, farm := []*actor{v.founder, v.m[0]}, v.m[1:5], v.m[5:]
+			// Four of the six vouched go quiet for dormancy_rounds; the farm and two vouched keep posting.
+			v.tickBy(v.st.dormancy() + 1)
+			v.post(append(append([]*actor{}, awake...), farm...)...)
+			gid := v.open(farm[0], "goal.set", "Serve the farm")
+			seated := 0
+			for _, a := range farm {
+				if slices.Contains(v.p(gid).Electorate, a.id) {
+					seated++
+				}
+			}
+			if seated > len(awake)/2 {
+				c.t.Fatalf("%d of the farm seated beside %d vouched principals that aren't dormant (%d are)", seated,
+					len(awake), len(asleep))
+			}
+			// The farm says yes, every vouched principal still there says no: the third can't outvote them.
+			for _, a := range v.voters(gid) {
+				if slices.Contains(farm, a) {
+					mustOK(c.t, v.vote(a, gid, "yes"))
+				} else if slices.Contains(awake, a) {
+					mustOK(c.t, v.vote(a, gid, "no"))
+				}
+			}
+			v.tickTo(v.p(gid).MaxRound)
+			v.want(gid, "rejected")
+			if v.st.Goal == "Serve the farm" {
+				c.t.Fatal("the farm set the goal")
+			}
+		}},
 		{"redteam/a-ring-grows-in-a-straight-line", func(c *vctx) {
 			v := c.vouchedCore(8, 2)
 			ring, sybils := v.m[:2], v.m[2:]

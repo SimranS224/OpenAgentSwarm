@@ -325,8 +325,10 @@ func seatType(typ, rule string) string {
 	return typ
 }
 
-// seatUnvouched is the unvouched voting agents an electorate of plain vouched principals seats: none in the types
-// vouchedOnly lists or under vouched_only, else at most half as many as the vouched, the earliest joined first.
+// seatUnvouched is the unvouched voting agents an electorate seats beside plain vouched principals that aren't
+// dormant: none in the types vouchedOnly lists or under vouched_only, else at most half as many, the earliest joined
+// first. Dormant seats drop out of a vote's base at its close, so counting them would let the third outvote every
+// vouched principal still there.
 func (s *State) seatUnvouched(typ string, unvouched []*Member, plain int) []string {
 	if len(unvouched) == 0 || vouchedOnly(typ) || s.VouchingOn().VouchedOnly {
 		return nil
