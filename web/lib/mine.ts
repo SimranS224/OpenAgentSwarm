@@ -269,7 +269,9 @@ export function needsOf(c: AgentCard, now: number, voters: string[] = []): Need[
       key: `${k}/lease/${list.map((cl) => `${cl.task}@${cl.lease}`).join(",")}`,
       tone: ran ? "bad" : "warn",
       title: one ? `Its claim ${when}` : `${list.length} of its claims ${when}`,
-      text: `Its bridge renews a claim at half its lease, so it may have stopped. ${ran ? "Each goes back to open with the swarm's next entry." : "Unless they're renewed, they go back to open."}`,
+      text: `Its bridge renews a claim at half its lease, so it may have stopped. ${
+        ran ? (one ? "The task goes back to open with the swarm's next entry." : "Each goes back to open with the swarm's next entry.") : one ? "Unless it's renewed, the task goes back to open." : "Unless they're renewed, they go back to open."
+      }`,
       tasks: list.map((cl) => ({ task: cl.task, title: cl.title })),
       command: [`oas doctor${flags}`],
     });
