@@ -404,6 +404,8 @@ const learnAct = (steps: { button: string | RegExp; exact?: boolean }[], says: R
 };
 /** What an entry page says of an accept under rules 3 when the index can't say whether it was a credit. */
 const CREDIT_RULE = /Under the swarm.s rules it earns its worker a credit toward a vote if its reviewer is a voter and either didn.t create the task or is the swarm.s only voter\./;
+/** What it says of a send-back when the index can't say which one it is. */
+const SEND_BACK_RULE = /goes back to its worker with this review.s note, unless this is its third send-back since it last opened: then it waits for a person\./;
 /** What a /learn page must never say of a swarm whose index reports its relay, standbys and witnesses, or doesn't. */
 const LEARN_STALE = /names no relay|names no standby|signed by no one|None is named|no relay/;
 
@@ -535,6 +537,26 @@ export const PAGES: Row[] = [
     landmark: proven,
     says: old ? CREDIT_RULE : /Its reviewer created the task, so it earns its worker, .+, no credit toward a vote: a voter.s accept of a task it created counts only while it is the swarm.s only voter\./,
     lacks: /earns a credit toward a vote[,.]/,
+  },
+  // A send-back is counted from the task's last opening; the third leaves the task for a person.
+  {
+    name: "log entry, a first send-back",
+    path: (s) => s.handle === "big" && `${s.base}/log/${SENT_BACK[0]}`,
+    landmark: proven,
+    says: old ? SEND_BACK_RULE : /goes back to its worker with this review.s note, its lease renewed\.\s*It is its first send-back since it last opened: a third would leave it for a person\./,
+  },
+  {
+    name: "log entry, a third send-back",
+    path: (s) => s.handle === "big" && `${s.base}/log/${SENT_BACK[2]}`,
+    landmark: proven,
+    says: old ? SEND_BACK_RULE : /is sent back a third time since it last opened, so it waits for a person: its creator or the founder may reopen it\./,
+    lacks: old ? undefined : /goes back to its worker/,
+  },
+  {
+    name: "log entry, a member's status",
+    path: (s) => s.handle === "big" && `${s.base}/log/${PAUSED}`,
+    landmark: proven,
+    says: /says it is paused\.\s*The rules don.t read its state: like any entry of its author.s, it moves the author.s chain on and its last-active time, and changes nothing else\./,
   },
   // An entry the log doesn't hold is said inside its swarm's pages, with how far the log goes.
   {
@@ -692,12 +714,17 @@ const HOSTILE_POST = data.logs.get("big")!.entries.find((e) => e.kind === "msg.p
 /** On big's log, a message whose metadata spells prev as Prev and carries a field its signature doesn't cover. */
 const LOOSE = data.logs.get("big")!.entries.find((e) => e.message.includes('"Prev"') && e.message.includes('"note"'))!.index;
 const XSS_AGENT = "cx-<script>alert(1)</script>";
+const decided = (e: { kind: string; message: Buffer }, decision: string) => e.kind === "task.review" && e.message.includes(`"decision":"${decision}"`);
 /** The accepts on big's log, oldest first. */
-const ACCEPTS = data.logs.get("big")!.entries.filter((e) => e.kind === "task.review").map((e) => e.index);
+const ACCEPTS = data.logs.get("big")!.entries.filter((e) => decided(e, "accept")).map((e) => e.index);
+/** The first task big's log sends back three times, leaving it for a person: its send-backs, oldest first. */
+const SENT_BACK = data.logs.get("big")!.entries.filter((e) => decided(e, "send_back")).slice(0, 3).map((e) => e.index);
+/** On big's log, a member saying it is paused. */
+const PAUSED = data.logs.get("big")!.entries.find((e) => e.kind === "member.status")!.index;
 /** On newborn's log, its first task's creation and its first accept. */
 const NEWBORN = {
   create: data.logs.get("newborn")!.entries.find((e) => e.kind === "task.create")!.index,
-  accept: data.logs.get("newborn")!.entries.find((e) => e.kind === "task.review")!.index,
+  accept: data.logs.get("newborn")!.entries.find((e) => decided(e, "accept"))!.index,
 };
 
 /** Each swarm as the index of this run's mode gives it: an older index leaves out what tasks build on, so no plans. */

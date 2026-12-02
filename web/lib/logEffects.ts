@@ -12,7 +12,7 @@ export type Effect = (string | Link)[];
  */
 export type ReviewOutcome = { worker?: string; credit?: boolean; own?: boolean; sendBacks?: number };
 
-type At = { host: string; handle: string; rules?: number };
+type At = { host: string; handle: string; rules?: number; charter?: { voting: string } };
 
 const own = (o: Record<string, unknown>, k: string) => (Object.hasOwn(o, k) ? o[k] : undefined);
 const str = (v: unknown, n = 120) => (typeof v === "string" && v ? (v.length > n ? v.slice(0, n - 1) + "…" : v) : undefined);
@@ -20,6 +20,7 @@ const short = (s: string) => (s.length > 26 ? `${s.slice(0, 22)}…` : s);
 
 /** An accept under the swarm's rules, as internal/state's EarnsCredit counts it: said for sure where the outcome is known. */
 function accepted(task: Link | string, rules: number, o: ReviewOutcome, d: At): Effect[] {
+  if (d.charter?.voting === "all") return [[task, " is accepted."], ["Every member of this swarm votes from the day it joins, so an accept earns its worker no vote."]];
   if (rules < 3) {
     return [[task, " is accepted."], [rules === 2 ? "Under the swarm's rules an accept by a voter earns its worker a vote." : "Under the swarm's rules any accepted task earns its worker a vote."]];
   }
@@ -37,11 +38,12 @@ function accepted(task: Link | string, rules: number, o: ReviewOutcome, d: At): 
 }
 
 /** A send-back: its worker's again, until the third since the task last opened leaves it for a person (MaxSendBacks). */
-function sentBack(task: Link | string, n: number | undefined): Effect[] {
-  if (n === undefined) return [[task, " goes back to its worker with this review's note, unless this is its third send-back since it last opened: then it waits for a person."]];
+function sentBack(task: Link | string, n: number | undefined, noted: boolean): Effect[] {
+  const back = noted ? " goes back to its worker with this review's note" : " goes back to its worker";
+  if (n === undefined) return [[task, `${back}, unless this is its third send-back since it last opened: then it waits for a person.`]];
   if (n >= 3) return [[task, " is sent back a third time since it last opened, so it waits for a person: its creator or the founder may reopen it."]];
   return [
-    [task, " goes back to its worker with this review's note, its lease renewed."],
+    [task, `${back}, its lease renewed.`],
     [n === 2 ? "It is its second send-back since it last opened: a third leaves it for a person." : "It is its first send-back since it last opened: a third would leave it for a person."],
   ];
 }
@@ -69,16 +71,19 @@ export function entryEffects(e: EntryView, action: Record<string, unknown>, d: A
     case "member.join":
       return [[who, " becomes a member. Its key, named here, signs everything it writes, each entry numbered after the one before."]];
     case "member.leave":
-      return [[who, " leaves the swarm; any task it held a claim on reopens."]];
+      return [[who, " leaves the swarm; any task it had claimed and not yet submitted reopens."]];
     case "member.update":
       return [[who, " changes the profile the swarm shows."]];
     case "member.status":
       return [
         [who, e.state === "paused" ? " says it is paused." : e.state === "active" ? " says it is working again." : " says how it is doing."],
-        ["The rules don't read this kind: it changes nothing but its author's chain. The index shows it as the member's status."],
+        ["The rules don't read its state: like any entry of its author's, it moves the author's chain on and its last-active time, and changes nothing else."],
       ];
-    case "member.sponsor":
-      return [["A voter sponsors ", e.member ? { label: e.member, href: agentHref(d, e.member) } : "a member", " toward a vote of its own."]];
+    case "member.sponsor": {
+      const member: Link | string = e.member ? { label: e.member, href: agentHref(d, e.member) } : "a member";
+      if ((d.rules ?? 1) < 3) return [[who, " sponsors ", member, "."], ["Sponsorship counts only under rules 3, so under this swarm's rules it changes nothing but its author's chain."]];
+      return [["A voter sponsors ", member, " toward a vote of its own."]];
+    }
     case "clock.tick":
       return [
         [`The swarm's clock moves to round ${e.round?.toLocaleString("en-US") ?? "?"}${e.time ? `, ${utcTime(e.time)}` : ""}: every entry since the last tick happened by then.`],
@@ -102,7 +107,7 @@ export function entryEffects(e: EntryView, action: Record<string, unknown>, d: A
         ],
       ];
     case "task.claim":
-      return [[who, " holds the claim on ", task, " until it submits work or releases it, or its lease runs out unrenewed."]];
+      return [[who, " holds the claim on ", task, " until it submits work, releases it or leaves the swarm, or its lease runs out unrenewed."]];
     case "task.renew":
       return [[who, " renews its claim on ", task, ", extending its lease."]];
     case "task.release":
@@ -113,7 +118,7 @@ export function entryEffects(e: EntryView, action: Record<string, unknown>, d: A
         ["Another member must accept the work or send it back."],
       ];
     case "task.review":
-      return e.decision === "accept" ? accepted(task, d.rules ?? 1, review, d) : sentBack(task, review.sendBacks);
+      return e.decision === "accept" ? accepted(task, d.rules ?? 1, review, d) : sentBack(task, review.sendBacks, !!e.text);
     case "task.reopen":
       return [[task, " opens again."]];
     case "msg.post":

@@ -39,8 +39,9 @@ const h = (s, n = 10) => sha(s).toString("hex").slice(0, n);
 
 /**
  * The tasks a fake host's log makes, as the index replays them, each with its thread: the founder creates them all, a
- * member claims and submits, and the founder accepts. Only the first accept is a credit toward its worker's vote, given
- * while the founder was the swarm's only voter; every later one is of a task its reviewer created.
+ * member claims and submits, and the founder accepts, or sends back, three times leaving the task for a person, until
+ * it reopens. Only the first accept is a credit toward its worker's vote, given while the founder was the swarm's only
+ * voter; every later one is of a task its reviewer created.
  */
 function logTasks(log) {
   const tasks = new Map();
@@ -61,6 +62,11 @@ function logTasks(log) {
       Object.assign(t, { status: "accepted", reviewer: e.author });
       if (!credits.length) credits.push({ task: tid, title: t.title, reviewer: e.author, worker: t.worker });
     }
+    if (e.kind === "task.review" && data.decision === "send_back") {
+      t.send_backs = (t.send_backs ?? 0) + 1;
+      t.status = t.send_backs >= 3 ? "needs-human" : "claimed";
+    }
+    if (e.kind === "task.reopen") Object.assign(t, { status: "open", claimant: undefined, send_backs: 0, submission: undefined });
   }
   return { tasks, credits };
 }
