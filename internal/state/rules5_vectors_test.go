@@ -1,6 +1,7 @@
 package state
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"encoding/json"
 	"fmt"
@@ -44,6 +45,13 @@ type cw struct {
 	sbs     []Standby
 	members []*actor // members[i] holds sbs[i]'s key
 	voters  []*actor
+	log     []cwEntry // what put applied, in order from its index
+}
+
+type cwEntry struct {
+	index int64
+	id    string
+	m     proto.Message
 }
 
 const testEpoch = 100
@@ -104,6 +112,7 @@ func (c *cw) put(key []byte, meta proto.Meta, act map[string]any) (string, error
 	if _, err := c.st.ApplyTx(c.index, id, m); err != nil {
 		return "", err
 	}
+	c.log = append(c.log, cwEntry{c.index, id, m})
 	c.index++
 	return id, nil
 }
@@ -459,6 +468,50 @@ func handoffVectors() []vector {
 			mustOK(c.t, w.takeOver(1, w.stmt(1, 1), nil, at(9*testEpoch)))
 			if w.st.TermRound != testEpoch {
 				c.t.Fatalf("term round %d", w.st.TermRound)
+			}
+		}},
+		{"handoff/a snapshot mid-rotation starts a replica that replays the rest alike", func(c *vctx) {
+			w := committeeWorld(c.t)
+			w.st.KeepTicks(KeptTicks)
+			start, before := w.index, w.st.Clone()
+			for e := uint64(1); e <= 3; e++ {
+				w.handTo(e * testEpoch)
+				mustOK(c.t, w.tickAt(e*testEpoch+30))
+			}
+			mustOK(c.t, w.end(4*testEpoch))
+			var maps []TickMap
+			for _, tm := range w.st.TickMaps() {
+				if tm.Tick.Index >= start { // the rotation's ticks: the log w keeps begins at start
+					maps = append(maps, tm)
+				}
+			}
+			if len(maps) < 3 {
+				c.t.Fatalf("%d tick maps in the rotation", len(maps))
+			}
+			for _, tm := range maps {
+				var buf bytes.Buffer
+				mustOK(c.t, WriteSnapshot(&buf, tm))
+				_, st, err := ReadSnapshot(&buf, 0, nil)
+				mustOK(c.t, err)
+				ref := before.Clone()
+				for _, e := range w.log {
+					if e.index < start {
+						continue
+					}
+					if e.index < tm.Tick.Index {
+						mustOK(c.t, func() error { _, err := ref.ApplyTx(e.index, e.id, e.m); return err }())
+						continue
+					}
+					_, err1 := ref.ApplyTx(e.index, e.id, e.m)
+					_, err2 := st.ApplyTx(e.index, e.id, e.m)
+					if (err1 == nil) != (err2 == nil) || ref.Root() != st.Root() {
+						c.t.Fatalf("from tick %d: entry %d differs (%v / %v)", tm.Tick.Index, e.index, err1, err2)
+					}
+				}
+				if st.Handoff == nil || st.TermRound != w.st.TermRound || st.Tenure != w.st.Tenure {
+					c.t.Fatalf("from tick %d: handoff %v term %d tenure %d", tm.Tick.Index, st.Handoff, st.TermRound,
+						st.Tenure)
+				}
 			}
 		}},
 		{"handoff/the term round and handoff are leaves of the state map", func(c *vctx) {
