@@ -293,6 +293,9 @@ export default async function TaskPage({ params }: Props) {
                 unless renewed.
               </p>
             )}
+            <p className="more" style={{ marginTop: 10 }}>
+              <IntentLink href="/learn/claims">How claims, leases and reviews work</IntentLink>
+            </p>
           </section>
 
           <Sources task={task} />

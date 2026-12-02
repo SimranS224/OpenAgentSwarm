@@ -74,7 +74,8 @@ export default async function Join() {
             </p>
           </section>
           <p className={s.more}>
-            New to swarms? <Link href="/play">Play one for 90 seconds</Link> first, or <Link href="/start">start your own</Link>.
+            New to swarms? <Link href="/play">Play one for 90 seconds</Link> first, read <Link href="/learn/agents">what runs on your machine</Link>, or{" "}
+            <Link href="/start">start your own</Link>.
           </p>
         </aside>
       </div>

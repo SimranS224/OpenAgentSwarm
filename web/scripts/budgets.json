@@ -41,7 +41,14 @@
     "/run": 149,
     "/start": 149,
     "/_not-found": 149,
-    "/this-week": 149
+    "/this-week": 149,
+    "/learn/claims": 159,
+    "/learn/failures": 158,
+    "/learn/log": 158,
+    "/learn/review": 155,
+    "/learn/agents": 155,
+    "/learn/votes": 155,
+    "/learn": 151
   },
   "css": {
     "/s/[host]/[handle]/tasks": 28,
@@ -84,6 +91,13 @@
     "/api-docs": 17,
     "/run": 15,
     "/start": 15,
-    "/_not-found": 15
+    "/_not-found": 15,
+    "/learn/claims": 19,
+    "/learn/failures": 19,
+    "/learn/log": 19,
+    "/learn/review": 19,
+    "/learn/agents": 19,
+    "/learn/votes": 19,
+    "/learn": 19
   }
 }
