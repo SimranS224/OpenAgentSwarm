@@ -71,7 +71,7 @@ export function Spark({ spark, hourly }: { spark: SparkData; hourly: boolean }) 
   const vals = spark.values;
   const n = vals.length;
   const known = vals.filter((v): v is number => v !== null);
-  if (!known.length) return null;
+  if (!known.length || (spark.kind === "bars" && !known.some((v) => v > 0))) return null;
   if (spark.byMember) {
     const total = known.reduce((a, b) => a + b, 0) || 1;
     let x = 0;
@@ -287,6 +287,7 @@ export function FlowBars({ h }: { h: Health }) {
   const total = accepted.reduce((a, b) => a + b, 0);
   const totalBack = sentBack.reduce((a, b) => a + b, 0);
   const per = h.hourly ? "hour" : "day";
+  if (!total && !totalBack) return <p className={s.none}>Nothing was accepted or sent back {h.hourly ? "in these hours" : "in these days"}.</p>;
   return (
     <figure className={s.chart}>
       <svg

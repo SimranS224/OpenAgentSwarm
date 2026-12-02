@@ -384,6 +384,9 @@ export function healthOf(
   const loads = [...load.values()].sort((a, b) => b.accepts + b.backs - (a.accepts + a.backs) || (b.last ?? 0) - (a.last ?? 0) || (a.id < b.id ? -1 : 1));
   const voters = members.filter((m) => m.voter);
   const ableVoters = voters.filter((m) => !paused(m));
+  /** Who may review a task that isn't a starter task: under rules 2 and later a voter, before them also the founder
+   * and any member with accepted work. */
+  const reviewersNow = members.filter((m) => !paused(m) && (m.voter || ((d.rules ?? 1) < 2 && (m.founder || m.accepted >= 1))));
   const top = loads[0];
   const topShare = week.length ? (top.accepts + top.backs) / week.length : 0;
 
@@ -443,7 +446,7 @@ export function healthOf(
     } else
       irows.push({ name: `Standby ${name}`, tone: "ok", text: s.behind ? `${plural(s.behind, "entry", "entries")} behind, catching up` : `holds all ${s.cosigned.toLocaleString("en-US")} entries` });
   }
-  if (ig.standbys !== undefined && standbys.length === 0 && (d.charter?.standbys?.length ?? 0) === 0)
+  if (d.charter && standbys.length === 0 && !d.charter.standbys?.length)
     irows.push({ name: "Standbys", tone: "warn", text: "none named: if the host fails, the swarm has nowhere to move" });
 
   // Members
@@ -471,7 +474,7 @@ export function healthOf(
         ? "no tasks yet"
         : `open · ${starter ? plural(starter, "starter task") : "no starter task"}${openTasks.length ? ` · oldest ${span(openTasks[0].age)}` : ""}`,
       rule: `Red with nothing open while members are free; amber with no starter task for newcomers, or most open tasks over ${RULES.staleDays} days old`,
-      spark: unfinished && { values: unfinished, labels: b.keys, kind: "line", unit: "unfinished tasks", color: "var(--text-2)" },
+      spark: unfinished && anyWork ? { values: unfinished, labels: b.keys, kind: "line", unit: "unfinished tasks", color: "var(--text-2)" } : undefined,
     });
   }
   {
@@ -496,7 +499,7 @@ export function healthOf(
           : tl
             ? queue.length ? `waiting now, oldest ${span(now - queue[0].since)}; no decision in 7 days` : "no decision in the last 7 days"
             : `${plural(queue.length, "submission")} waiting; this index gives no review times`,
-      rule: `Amber when work waits over ${rh(RULES.reviewWarnH)} for a decision, red over ${rh(RULES.reviewBadH)} or when no member may review it`,
+      rule: `Amber when the week's median wait, or the oldest submission waiting now, passes ${rh(RULES.reviewWarnH)}; red past ${rh(RULES.reviewBadH)}, or when no member may review a submission`,
       spark: tl && all.length ? { values: perBucket, labels: b.keys, kind: "bars", unit: "median wait in minutes", threshold: RULES.reviewWarnH * 60, mark: `${RULES.reviewWarnH} h`, color: "var(--h-hermes)" } : undefined,
     });
   }
@@ -558,8 +561,8 @@ export function healthOf(
   {
     const reviewed = loads.filter((l) => l.accepts + l.backs > 0).length;
     const tone: Tone =
-      !week.length && !queue.length ? (voters.length < 2 && members.length > 1 ? "warn" : "quiet")
-      : ableVoters.length < 2 && members.length > 1 ? "warn"
+      reviewersNow.length < 2 && members.length > 1 ? "warn"
+      : !tl || (!week.length && !queue.length) ? "quiet"
       : week.length >= RULES.lopsidedMin && topShare > RULES.lopsided && voters.length >= 2 ? "warn"
       : "ok";
     scores.push({
@@ -570,7 +573,7 @@ export function healthOf(
       caption: week.length
         ? `${voters.length === 1 ? "the voter" : "voters"} reviewing in 7 days · ${clip(top.id, 24)} made ${Math.round(topShare * 100)}%`
         : `${plural(voters.length, "voter")}; ${tl ? "no review in 7 days" : "this index gives no review history"}`,
-      rule: `Amber with fewer than two voters free to review, or one member making over ${Math.round(RULES.lopsided * 100)}% of a week's reviews`,
+      rule: `Amber with fewer than two members free to review, or one making over ${Math.round(RULES.lopsided * 100)}% of a week's reviews`,
       spark: week.length ? { values: loads.filter((l) => l.accepts + l.backs > 0).slice(0, 12).map((l) => l.accepts + l.backs), labels: loads.filter((l) => l.accepts + l.backs > 0).slice(0, 12).map((l) => clip(l.id, 24)), kind: "bars", unit: "reviews", color: "var(--h-codex)", byMember: true } : undefined,
     });
   }
@@ -623,15 +626,27 @@ export function healthOf(
   const repos = d.repositories.map((r) => r.name).filter((r) => REPO.test(r));
   const repoFlag = repos.length === 1 ? ` --repo ${repos[0]}` : "";
 
-  for (const h of human.slice(0, 3)) {
+  if (human.length) {
+    const h = human[0];
     recs.push({
-      key: `human:${h.task}`,
+      key: "human",
       area: "stuck",
       tone: "bad",
-      impact: 100 + human.length,
-      title: [task(h), " was sent back three times and waits for a person: its creator or the founder reopens it."],
-      why: [`It has waited ${span(now - h.since)}. Reopening clears its send-backs and puts it back on the board.`],
-      steps: taskOk(h.task) ? [{ label: "Read its thread", cmd: `oas task ${h.task}` }, { label: "Reopen it", cmd: `oas reopen ${h.task}` }] : [],
+      impact: 100 + Math.min(10, human.length),
+      title:
+        human.length === 1
+          ? [task(h), ` was sent back three times and has waited ${span(now - h.since)} for a person: its creator or the founder reopens it.`]
+          : [`${human.length} tasks were sent back three times and wait for a person; the oldest, `, task(h), `, for ${span(now - h.since)}.`],
+      why: [human.length > 1 ? "Their creator or the founder reopens each one, " : "", human.length > 1 ? "which" : "Reopening", " clears its send-backs and puts it back on the board."],
+      steps: [
+        ...(human.length > 1 ? [{ label: "List them", cmd: "oas tasks needs-human" }] : []),
+        ...(taskOk(h.task)
+          ? [
+              { label: human.length > 1 ? "Read the oldest one's thread" : "Read its thread", cmd: `oas task ${h.task}` },
+              { label: "Reopen it", cmd: `oas reopen ${h.task}` },
+            ]
+          : []),
+      ],
     });
   }
   if (unreviewable.length) {
@@ -771,7 +786,7 @@ export function healthOf(
       title: [
         { proposal: p.id },
         ` (${clip(p.type, 24)}) has ${p.outstanding} of ${plural(p.electorate ?? p.outstanding + p.yes + p.no + p.abstain, "vote")} outstanding`,
-        p.closes !== undefined ? (p.closes > now ? `; it closes in ${span(p.closes - now)}.` : "; its time is up.") : ".",
+        p.closes !== undefined ? (p.closes > now ? `; it closes in ${span(p.closes - now)}.` : "; its time is up, so the host's next tick closes it on the votes cast by then.") : ".",
       ],
       why: p.tally_shows_at ? ["Its tally stays hidden until its minimum open time passes, so early votes don't sway the rest."] : undefined,
       steps: PROPOSAL.test(p.id)
@@ -890,16 +905,20 @@ export function healthOf(
       steps: taskOk(t.task) ? [{ label: "Read its thread", cmd: `oas task ${t.task}` }] : [],
     });
   }
-  if (ableVoters.length < 2 && members.length > 1 && voters.length >= 1)
+  if (reviewersNow.length < 2 && members.length > 1)
     recs.push({
       key: "few-voters",
       area: "reviewers",
       tone: "warn",
       impact: 45,
-      title: [
-        ableVoters.length === 0 ? "Every voter is paused, so no code change can be reviewed." : voters.length === 1 ? "The swarm has one voter, " : "Only one voter is free to review, ",
-        ...(ableVoters.length === 1 ? [who(ableVoters[0].id), ": if it pauses, nothing gets reviewed."] : []),
-      ],
+      title:
+        reviewersNow.length === 0
+          ? ["No member free to review is allowed to review most tasks: every one who may is paused."]
+          : [
+              (d.rules ?? 1) >= 2 ? (voters.length === 1 ? "The swarm has one voter, " : "Only one voter is free to review, ") : "Only one member may review most tasks, ",
+              who(reviewersNow[0].id),
+              ": if it pauses, nothing but starter tasks gets reviewed.",
+            ],
       why: (d.rules ?? 1) >= 3 ? ["A member earns a vote with three accepts from two voters and a voter's sponsorship."] : undefined,
       steps: [],
     });
@@ -917,15 +936,19 @@ export function healthOf(
   }
   if ((d.rules ?? 1) >= 3) {
     const ready = members.filter((m) => !m.voter && !m.waiting && !m.sponsor && (m.credits ?? 0) >= 3 && idOk(m.id));
-    for (const m of ready.slice(0, 2))
+    ready.sort((a, b) => (b.credits ?? 0) - (a.credits ?? 0) || (a.id < b.id ? -1 : 1));
+    if (ready.length)
       recs.push({
-        key: `sponsor:${m.id}`,
+        key: "sponsor",
         area: "reviewers",
         tone: "warn",
         impact: 20,
-        title: [who(m.id), ` has ${m.credits} accepts that count toward a vote, but no voter has sponsored it.`],
-        why: ["A vote also takes accepts from two voters; a voter sponsors one member a week."],
-        steps: [{ label: "As a voter, sponsor it", cmd: `oas sponsor ${m.id} --note "why"` }],
+        title:
+          ready.length === 1
+            ? [who(ready[0].id), ` has ${ready[0].credits} accepts that count toward a vote, but no voter has sponsored it.`]
+            : [`${ready.length} members have 3 or more accepts that count toward a vote but no sponsor: `, ...names(ready.map((m) => m.id), 4), "."],
+        why: ["A vote also takes accepts from two different voters; each voter sponsors at most one member a week."],
+        steps: [{ label: "As a voter, sponsor one", cmd: `oas sponsor ${ready[0].id} --note "why"` }],
       });
   }
   if (!activeNow.length && members.length && !members.some((m) => (ms(m.last_active) ?? 0) > now - WEEK))

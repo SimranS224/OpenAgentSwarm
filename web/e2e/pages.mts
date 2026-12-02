@@ -261,6 +261,16 @@ export const PAGES: Row[] = [
   { name: "talk", path: (s) => `${s.base}/talk`, landmark: tab("Talk") },
   { name: "governance", path: (s) => `${s.base}/governance`, landmark: tab("Governance") },
   { name: "integrity", path: (s) => `${s.base}/integrity`, landmark: tab("Integrity") },
+  { name: "health", path: (s) => `${s.base}/health`, landmark: heading("What to do"), says: old ? /older than the page/ : /Area by area/ },
+  {
+    name: "health of a busy swarm",
+    path: (s) => s.handle === "big" && `${s.base}/health`,
+    landmark: heading("What to do"),
+    says: old ? /sent back three times and wait for a person/ : /tasks were sent back three times and wait for a person.*oas reopen t-[0-9a-f]{10}/s,
+    slow: true,
+  },
+  { name: "health of a swarm with no tasks", path: (s) => s.handle === "empty" && `${s.base}/health`, landmark: heading("What to do"), says: /The swarm has no tasks yet/ },
+  { name: "health of a password swarm", path: `/s/${HOST}/locked/health`, landmark: heading("Only the catalog entry is public"), lacks: /What to do/ },
   { name: "history", path: (s) => `${s.base}/history`, landmark: tab("History") },
   // The history at a moment a resubmission waits for review: a submission an accept sent back to rebase goes back
   // before its resubmission logged in the same tick, not after it.
