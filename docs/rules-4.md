@@ -192,7 +192,8 @@ q with 4q² ≥ 9N, capped at the majority: 1, 2, 2, 3, 3 for N = 1 to 5, 5 for 
   voter), not member.sponsor"), so the grant is the one path to a vote and an objection to it holds: no voter can
   sponsor the member directly afterwards. Rules 1 to 3 keep `member.sponsor` as before.
 - **Finality** (witnesses in the policy) works as in rules 3: passing proposals wait as `passed` for a
-  `checkpoint.final`, a lazy one included.
+  `checkpoint.final`, a lazy one included. A `checkpoint.final` that applies a `policy.set` dropping the witnesses is
+  the last one the swarm takes, so the proposals still waiting apply with it, in the same order.
 
 **Preconditions.** When a proposal opens it records, for each leaf its change writes, the first 16 hex digits of the
 SHA-256 of the leaf's JCS form: `goal`, `charter`, `role/<name>`, `role/<name>/<member>`, `member/<id>/removed` (for a

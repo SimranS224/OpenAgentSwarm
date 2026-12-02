@@ -1108,6 +1108,33 @@ func orderVectors() []vector {
 				c.t.Fatalf("moving to %+v, want sb-0", v.st.Moving)
 			}
 		}},
+		{"finality/proposals waiting when the witnesses go apply with the checkpoint that drops them", func(c *vctx) {
+			// formal/governance, prefix-release: a final checkpoint that applied a policy.set dropping the witnesses
+			// left a proposal passed after its size waiting for a checkpoint.final, which no policy without witnesses
+			// takes, so it never applied and the swarm needed ticks for good.
+			v := c.world("all", 2)
+			wit, _ := tlog.NewSigner("w-one", proto.NewKey())
+			notes, _ := tlog.NewSigner("test-host", v.host.key)
+			v.pass(v.founder, "policy.set", jsonOf(map[string]any{"witnesses": []Witness{
+				{Name: "w-one", URL: "https://w1.example", VKey: wit.VKey}}}))
+			drop := v.open(v.founder, "policy.set", `{"witnesses":[]}`)
+			v.allVote(drop, "yes")
+			v.tickTo(v.p(drop).MinRound)
+			v.want(drop, "passed")
+			goal := v.open(v.founder, "goal.set", "After the witnesses")
+			v.allVote(goal, "yes")
+			v.tickTo(v.p(goal).MinRound)
+			v.want(goal, "passed")
+			note, _ := notes.Checkpoint("test-host/s/"+v.st.SwarmID+"/0", v.p(drop).DecidedAt+1, [32]byte{1})
+			cs, _ := wit.Cosign(note)
+			mustOK(c.t, v.apply(v.host, map[string]any{"oas": "checkpoint.final", "host_vkey": notes.VKey,
+				"note": string(tlog.MergeCosignatures(note, cs))}, ""))
+			v.want(drop, "applied")
+			v.want(goal, "applied")
+			if v.st.Goal != "After the witnesses" || v.st.NeedsTick() {
+				c.t.Fatalf("goal %q, needs a tick %v", v.st.Goal, v.st.NeedsTick())
+			}
+		}},
 		{"order/a removal opened first strikes its member from a later proposal", func(c *vctx) {
 			v := c.world("all", 10)
 			rm := v.open(v.founder, "member.remove", "m00")

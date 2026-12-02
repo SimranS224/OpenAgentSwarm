@@ -611,7 +611,9 @@ and fails once it couldn't pass with every one of them voting yes; at `max_round
 When a vote first brings yes to Q(N), `quorum_round` records the round and `max_round` becomes at least that round plus
 `extension_rounds`. Open proposals are checked after every entry and tick in the order they opened (`opened_entry`,
 then id), each applying before the next is checked; a `checkpoint.final` applies those it releases by `decided_at`,
-then `opened_entry`. With witnesses in the policy a passing proposal waits as `passed`, as under rules 3.
+then `opened_entry`. With witnesses in the policy a passing proposal waits as `passed`, as under rules 3; a
+`checkpoint.final` that applies a `policy.set` dropping the witnesses then applies every proposal still `passed`, in
+the same order.
 
 **Lazy and voter grants.** A lazy proposal takes no votes. At `min_round` with no objection it passes; applied, it is
 `provisional` until `max_round`, then `applied`, and a role a provisional grant gives confers no permission until then
