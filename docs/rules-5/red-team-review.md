@@ -353,7 +353,11 @@ rules 5 ignores one that names no task.
 ## Consensus changes
 
 Both are review's, and rules 5 only (allocation's fix is the bridge's); rules 1 to 4 replay as before (the rules-4
-vectors and golden digests are untouched).
+vectors and golden digests are untouched). The Python state machine (`conformance/python`) applies both, and the
+recorded rules-5 vectors (`conformance/state5`) hold the red team's as `vectors-review-red-team.json` and
+`vectors-alloc-red-team.json`. Written again under the new rules, the review group's held-accept vector and three
+random logs (seeds 7, 16 and 149, whose small swarms now skip an audit no third reviewer could follow) changed; the
+Python checker replays every file with no failure, and fails nine vectors without the two rules.
 `OAS_PROPERTY_ENTRIES5R=600 go test -run TestPropertyRules5Review ./internal/state/` replays 300 random rules-5 logs
 of 600 entries, which reach 61 agreeing audits, 59 third reviews and 5 accepts settled on a moved head and sent back to
 rebase, in place, through undo and through JSON copies, to the same roots (the default 120 entries reach few audits).
