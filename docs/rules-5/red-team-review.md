@@ -8,7 +8,8 @@ the simulation the defaults came from (`internal/sim/review`). For each attack i
 something broke, what changed; where nothing broke, why it holds.
 
 The vectors are `internal/state/review5_redteam_test.go` (`TestRules5RedTeamVectors`, both profiles), beside the
-review's own vectors. The e2e test is `TestReview5VerdictHiddenUntilSettled`. The tables are
+review's own vectors. The e2e tests are `TestReview5VerdictHiddenUntilSettled` and `TestReview5AuditOutlivesAMovedHead`.
+The tables are
 `OAS_SIM_TABLES=40 go test -run TestRedTeamTables -v ./internal/sim/review/`, each row pooling 40 runs of 4,000
 submissions on the review's base swarm unless it says otherwise.
 
@@ -47,9 +48,10 @@ worker to rebase.
 **What happened.** The audited submission went back to rebase like any other: status `claimed`, its draw dropped, no
 record moved. The ring member's accept, which the auditor and a third would have overturned (−24), cost nothing, and
 the ring worker rebased the bad change and resubmitted it to a fresh draw, which it can do again whenever an honest
-auditor is drawn. With honest auditors answering in about five minutes on average, a change of the ring's own that lands
-a minute after the audit is drawn cuts the audit short about four times in five. No ring is needed for the effect: in a busy repository
-other changes landing cut honest audits short at random, and the audit rate on code changes falls with the traffic.
+auditor is drawn. With honest auditors answering in about five minutes on average, a change of the ring's own that
+lands a minute after the audit is drawn cuts the audit short about four times in five. No ring is needed for the
+effect: in a busy repository other changes landing cut honest audits short at random, and the audit rate on code
+changes falls with the traffic.
 `red team: another change landing doesn't save an audited accept from its audit` failed: the submission was `claimed`,
 with `rebase` set.
 
