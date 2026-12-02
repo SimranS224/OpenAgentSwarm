@@ -842,12 +842,13 @@ and the attacks it answers.
 on rules 5 may set it.
 
 **Records.** `records` maps each principal to `{"score", "upheld", "overturned", "work"}`, each omitted when 0; a
-principal with none has the zero record. Its **weight**, per mille, is `1000 + (max_weight_permille − 1000) × score /
-score_bound` for a score of 0 or more and `1000 − (1000 − min_weight_permille) × (−score) / score_bound` below, in
-integers (division toward zero, score taken within ±`score_bound`). The **rate** of a record's value v (its score, or
-its work) is `rate_permille` when the weight v gives is at least 1000, else `rate_permille + (low_rate_permille −
-rate_permille) × (1000 − weight) / (1000 − min_weight_permille)`; it is `rate_permille` whenever `low_rate_permille`
-isn't more than it or `min_weight_permille` is 1000.
+principal with none has the zero record, and a principal's record, once it has one, stays, as `{}` when every count is
+back at 0. Its **weight**, per mille, is `1000 + (max_weight_permille − 1000) × score / score_bound` for a score of 0 or
+more and `1000 − (1000 − min_weight_permille) × (−score) / score_bound` below, in integers (division toward zero, score
+taken within ±`score_bound`). The **rate** of a record's value v (its score, or its work) is `rate_permille` when the
+weight v gives is at least 1000, else `rate_permille + (low_rate_permille − rate_permille) × (1000 − weight) / (1000 −
+min_weight_permille)`; it is `rate_permille` whenever `low_rate_permille` isn't more than it or `min_weight_permille` is
+1000.
 
 **At `task.submit`**, a submission with candidates also gets `weights`, the weight of each candidate's principal's
 record, in the candidates' order. Nothing logged later changes them.
@@ -863,24 +864,27 @@ whose principal gave a verdict on the submission. A draw with no one left adds n
 has no `weights`, and each candidate weighs 1000.
 
 **A verdict.** A review of a submission with a `draw` appends `{"by", "decision", "seen_round", "late"}` to the draw's
-`verdicts` (`seen_round` the review's, `late` true unless the reviewer was the first member drawn; each omitted when
-empty) and counts in the reviewer's `reviews`; it doesn't change the task's status. The first verdict moves the draw
-to stage 1 and fixes `audit_rate`: 1000 for a late verdict, else the higher of the reviewer's principal's score's rate
-and, for an accept, the worker's principal's work's rate. A verdict in stage 1 that agrees with the first settles the
-submission with it; one that disagrees moves the draw to stage 2. A verdict in stage 2 settles the submission with it.
-A member who gave a verdict on the submission gives no other.
+`verdicts` (`seen_round` the review's, `late` true unless the reviewer is the first member drawn in the draw's current
+stage; each omitted when empty) and counts in the reviewer's `reviews`; it doesn't change the task's status. The first
+verdict moves the draw to stage 1 and fixes `audit_rate`: 1000 for a late verdict, else the higher of the reviewer's
+principal's score's rate and, for an accept, the worker's principal's work's rate. A verdict in stage 1 that agrees with
+the first settles the submission with it; one that disagrees moves the draw to stage 2. A verdict in stage 2 settles the
+submission with it. A member who gave a verdict on the submission gives no other.
 
 **Stages.** Moving to a stage sets `stage`, empties `rounds` (null), `made`, `drawn` and `open_round`. The first tick
 after that which makes no draw fixes the stage's `rounds` and `open_round` as a submission's: from the later of the
 tick's round and the last verdict's `seen_round`, plus `delay_rounds`, `draws` of them `window_rounds` apart, and
 `open_round` a window after the last. Effects list it among the ticks' scheduled tasks, and a bridge checks the first
 of those rounds for `TICKS LAG` as it does a draw's. In stage 1, the tick at the first round decides first: it settles
-the submission with the first verdict, unaudited, when the SHA-256 of `"oas-review-audit\n" + hex(R) + "\n" + task id
-+ "\n" + submission entry`, as a big-endian integer modulo 1000, is at least `audit_rate`; otherwise the same tick
-draws the auditor. Each later round of a stage draws one more. A stage's draw that finds no one left settles the
-submission as its lapse would. Only members in the stage's `drawn` give its verdict; a stage has no open phase. The
-first tick at or past a stage's `open_round` with its verdict not given settles the submission: with the first verdict
-in stage 1, as a send back in stage 2. A tick never passes a stage's pending round, as it never passes a draw round.
+the submission with the first verdict, unaudited, when the SHA-256 of `"oas-review-audit\n" + hex(R) + "\n" + task id +
+"\n" + submission entry`, as a big-endian integer modulo 1000, is at least `audit_rate`; otherwise the same tick draws
+the auditor. Each later round of a stage draws one more. A stage whose first draw finds no one left settles the
+submission as its lapse would; a later draw that finds no one adds no one, and the stage lapses at its `open_round`.
+Only members in the stage's `drawn` give its verdict; a stage has no open phase. The first tick at or past a stage's
+`open_round` with its verdict not given settles the submission: with the first verdict in stage 1, as a send back in
+stage 2. A tick never passes a stage's pending round, as it never passes a draw round. A tick first makes every draw
+due at its round, task by task in id order (an audit decision among them), then, if it made none, fixes the rounds of
+the stages waiting for them, then settles the stages that lapse, in id order.
 
 **Settling** applies the outcome as a rules-4 review does (status, `reviewer`, credit, accept record, repository head,
 send-back count), by the earliest member whose verdict it is, and drops the draw's `candidates` and `weights`, keeping
