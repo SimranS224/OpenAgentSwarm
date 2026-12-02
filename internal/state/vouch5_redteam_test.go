@@ -230,17 +230,29 @@ func vouchRedTeamVectors() []vector {
 				c.t.Fatalf("electorate leaf %+v, want two principals", sum)
 			}
 		}},
-		{"redteam/the-bond-takes-the-founders-vouches", func(c *vctx) {
+		{"redteam/the-bond-leaves-the-founders-vouches", func(c *vctx) {
 			v := c.vouchWorld(3)
-			mustOK(c.t, v.vouch(v.founder, v.m[0]))
+			mustOK(c.t, v.vouch(v.founder, v.m[0])) // a stranger who deceived the founder
 			v.pass(v.founder, "member.remove", v.m[0].id)
-			// A vouchee who deceived the founder and is removed takes the founder's vouches, which had no limit, and
-			// in a swarm's first established_rounds no one else vouches: newcomers wait in the third until the
-			// founder's other vouchees are established. sybil.md's bond, as built; the report proposes otherwise.
-			mustFailWith(c.t, v.vouch(v.founder, v.m[1]), "no vouches left")
-			if v.st.VouchesLeft(v.st.Members["founder"].Principal) != 0 {
-				c.t.Fatal("the founder kept its vouches")
+			// The founder is the only established principal. Had the bond taken its vouches, no one could vouch again:
+			// nobody vouched would ever be established, and a principal vouches only once it is. The founder's vouches
+			// have no limit, so a bond bounds nothing it could vouch, and ends the swarm's vouching for good.
+			v.tickBy(2 * v.st.VouchingOn().EstablishedRounds())
+			if v.st.Members["founder"].VouchForfeit || v.st.VouchesLeft(v.st.Members["founder"].Principal) != -1 {
+				c.t.Fatal("the founder took the bond")
 			}
+			mustOK(c.t, v.vouch(v.founder, v.m[1]))
+			v.vouched(true, v.m[1])
+
+			// The founder's co-voucher still takes it.
+			w := c.vouchedCore(4, 1)
+			x := w.m[1]
+			mustOK(c.t, w.vouch(w.founder, x))
+			mustOK(c.t, w.vouch(w.m[0], x))
+			w.vouched(true, x)
+			w.pass(w.founder, "member.remove", x.id)
+			mustFailWith(c.t, w.vouch(w.m[0], w.m[2]), "no vouches left")
+			mustOK(c.t, w.vouch(w.founder, w.m[2]))
 		}},
 		{"redteam/undo-a-vouch-that-marks-a-principal", func(c *vctx) {
 			v := c.vouchedCore(3, 2)

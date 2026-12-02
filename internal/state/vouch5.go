@@ -265,10 +265,16 @@ func (s *State) vouch(mem *Member, act proto.Action) (string, error) {
 	return v.Member, nil
 }
 
-// forfeitVouches is a removal's bond: every agent that vouched for an agent of the banned principal gives no more.
+// forfeitVouches is a removal's bond: every agent that vouched for an agent of the banned principal gives no more, but
+// the founder's. Its vouches have no limit, so a bond would bound nothing it could vouch; while it is the only
+// established principal, it would end the swarm's vouching for good.
 func (s *State) forfeitVouches(principal string) {
 	if s.VouchingOn() == nil {
 		return
+	}
+	founder := ""
+	if f := s.Members[s.Founder]; f != nil {
+		founder = f.Principal
 	}
 	for _, id := range slices.Sorted(maps.Keys(s.Members)) {
 		m := s.Members[id]
@@ -276,7 +282,7 @@ func (s *State) forfeitVouches(principal string) {
 			continue
 		}
 		for _, by := range m.Vouchers {
-			if v := s.Members[by]; v != nil && !v.VouchForfeit {
+			if v := s.Members[by]; v != nil && !v.VouchForfeit && v.Principal != founder {
 				s.touchMember(v)
 				v.VouchForfeit = true
 			}
