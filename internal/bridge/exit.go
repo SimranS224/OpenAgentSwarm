@@ -79,8 +79,11 @@ func (b *Bridge) failureLocked() string {
 	}
 	stall := b.stallAfter()
 	waiting := b.pending != nil
+	// Under rules 5 a relayed message waits until a final checkpoint covers it, not only until the host logs it: a host
+	// that logs messages and never has its checkpoints witnessed stalls.
+	final := sizeOf(b.cp)
 	for _, r := range b.relayed {
-		waiting = waiting || r.Status == "waiting"
+		waiting = waiting || r.Status == "waiting" || (b.st.RulesIn() >= 5 && r.Status == "logged" && r.Logged >= final)
 	}
 	if waiting && !b.lastAdvance.IsZero() && time.Since(b.lastAdvance) > stall {
 		return "stall"
@@ -88,7 +91,55 @@ func (b *Bridge) failureLocked() string {
 	if b.frozenLocked(stall) {
 		return "stall"
 	}
+	return b.committeeFailureLocked()
+}
+
+// committeeFailureLocked is a rules-5 committee's own finding against the host, as drand (read by this bridge) has
+// it: the host is handoff_rounds past the later of its term's end and the round this bridge first read in its tenure
+// without an epoch.end, or the log is frozen by an epoch.end and no notice of the next tenure decided it
+// handoff_rounds after this bridge first read drand since. Call with b.mu held.
+func (b *Bridge) committeeFailureLocked() string {
+	c := b.st.CommitteeOn()
+	if c == nil || b.drandRound == 0 || b.upgrade != "" || b.hostSize > b.entries.len() {
+		return ""
+	}
+	switch {
+	case b.st.Moving == nil:
+		end, _ := b.st.TermEnd()
+		if b.tenureDrand > 0 {
+			end = max(end, b.tenureDrand)
+		}
+		if b.drandRound > satAdd(end, c.Handoff()) {
+			return "handoff"
+		}
+	case b.st.Handoff != nil && b.firstNotice == nil && b.handoffDrand > 0:
+		if b.drandRound > satAdd(b.handoffDrand, c.Handoff()) {
+			return "handoff"
+		}
+	}
 	return ""
+}
+
+func satAdd(a, b uint64) uint64 {
+	if c := a + b; c >= a {
+		return c
+	}
+	return ^uint64(0)
+}
+
+// drandEvery is how often pollDrand reads drand: a minute, or under a rules-5 committee a quarter of handoff_rounds
+// (at least a second), so a term's end or a stalled handoff is found within that.
+func (b *Bridge) drandEvery() time.Duration {
+	if b.DrandEvery > 0 {
+		return b.DrandEvery
+	}
+	b.mu.Lock()
+	c := b.st.CommitteeOn()
+	b.mu.Unlock()
+	if c == nil {
+		return time.Minute
+	}
+	return min(time.Minute, max(time.Second, time.Duration(c.Handoff())*proto.DrandPeriod*time.Second/4))
 }
 
 // frozenLocked reports whether the host stopped the swarm's clock: this replica holds everything the host signed,
@@ -220,7 +271,7 @@ func (b *Bridge) pollDrand(ctx context.Context) {
 	checks := len(b.lagChecks) > 0
 	c := b.drandClientLocked()
 	b.mu.Unlock()
-	if c == nil || (time.Since(b.drandAt) < time.Minute && !checks) {
+	if c == nil || (time.Since(b.drandAt) < b.drandEvery() && !checks) {
 		return
 	}
 	b.drandAt = time.Now()
@@ -244,6 +295,9 @@ func (b *Bridge) pollDrand(ctx context.Context) {
 	if b.untickedTenure && b.tenureDrand == 0 {
 		b.tenureDrand = latest.Round
 	}
+	if b.frozenAt > 0 && b.handoffDrand == 0 {
+		b.handoffDrand = latest.Round
+	}
 	b.checkLagLocked(latest.Round, time.Now())
 	frozen := b.frozenLocked(b.stallAfter())
 	at := b.st.Round
@@ -260,6 +314,12 @@ func (b *Bridge) pollDrand(ctx context.Context) {
 // stateAtLocked replays the first n entries into a fresh state. Call with b.mu held.
 func (b *Bridge) stateAtLocked(n int64) (*state.State, error) {
 	if b.exitState != nil && b.exitStateAt == n {
+		return b.exitState, nil
+	}
+	if b.st.RulesIn() >= 5 && n == b.entries.len() && b.entries.bad == 0 && b.frozen == nil {
+		// The base is the whole replica, as a committee's handoff's is every epoch: its state is the replica's, which a
+		// copy gives without replaying the log.
+		b.exitState, b.exitStateAt = b.st.Clone(), n
 		return b.exitState, nil
 	}
 	st := b.newState()
@@ -356,7 +416,12 @@ func (b *Bridge) checkNoticeLocked(n exitNotice) bool {
 		return st.Moving != nil && *st.Moving == x.Target
 	}
 	// An exit whose base includes a passed move goes only to the move's standby, as State.hostExit checks: one to
-	// another standby could never be logged, and as the first notice it would hold the move up for good.
+	// another standby could never be logged, and as the first notice it would hold the move up for good. Under a
+	// rules-5 committee an exit from a handoff's frozen log may skip the incoming member, to any other but the host it
+	// leaves.
+	if st.Handoff != nil && st.CommitteeOn() != nil {
+		return x.Target.Key != st.HostKey
+	}
 	return st.Moving == nil
 }
 
@@ -619,7 +684,7 @@ func (b *Bridge) ClaimMove(ctx context.Context, x state.ExitStatement, note []by
 // stopped answering can post one.
 func (b *Bridge) postNotice(ctx context.Context, kind string, tenure int) {
 	b.mu.Lock()
-	standbys := append([]state.Standby(nil), b.st.Policy.Standbys...)
+	standbys := b.exitTargetsLocked()
 	b.mu.Unlock()
 	for _, sb := range standbys {
 		size, note, err := b.fetchStandbyNote(ctx, sb)
@@ -675,6 +740,27 @@ func (b *Bridge) postNotice(ctx context.Context, kind string, tenure int) {
 		}
 		return
 	}
+}
+
+// exitTargetsLocked is the standbys an exit notice may name, in the order it tries them: the policy's, or under a
+// rules-5 committee the rotation from the leader of drand's current epoch, without the host being left or the
+// incoming member of a stalled handoff. Call with b.mu held.
+func (b *Bridge) exitTargetsLocked() []state.Standby {
+	list := b.st.Policy.Standbys
+	if b.st.CommitteeOn() == nil {
+		return append([]state.Standby(nil), list...)
+	}
+	n := uint64(len(list))
+	start := b.st.EpochOf(max(b.drandRound, b.st.Round)) % n
+	var out []state.Standby
+	for i := uint64(0); i < n; i++ {
+		sb := list[(start+i)%n]
+		if sb.Key == b.st.HostKey || (b.st.Handoff != nil && b.st.Moving != nil && sb == *b.st.Moving) {
+			continue
+		}
+		out = append(out, sb)
+	}
+	return out
 }
 
 // targetHolds asks the standby whether its cosigned copy reaches the base.
@@ -802,6 +888,13 @@ func (b *Bridge) truncate(n int64) []proto.Message {
 	b.mu.Lock()
 	b.persistLocked() // the rebuild replays entries.jsonl
 	n = min(n, b.entries.len())
+	if b.st.RulesIn() >= 5 && n == b.entries.len() && b.entries.missing == 0 && b.entries.stored() >= n &&
+		b.fast == nil {
+		// The replica holds exactly the base, as it does for an epoch.end's or a move's frozen log: its state is the
+		// state there, so a committee's handoff every epoch costs no replay.
+		b.mu.Unlock()
+		return nil
+	}
 	inbox := b.inbox
 	var mine []proto.Message
 	r := b.entries.reader(&b.tree)

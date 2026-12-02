@@ -345,8 +345,11 @@ func (b *Bridge) flushPending(ctx context.Context) error {
 	b.catchUp(ctx)
 	b.mu.Lock()
 	_, logged := b.loggedLocked(p.id, &p.searched)
+	// Under rules 5 a log frozen for a change of host refuses every member's entry for now, not for good: the next
+	// host takes the message, from the relay first.
+	frozen := b.st.Moving != nil && b.st.RulesIn() >= 5
 	b.mu.Unlock()
-	if !logged && b.replicaRejects(p.m) {
+	if !logged && !frozen && b.replicaRejects(p.m) {
 		b.setPending(nil)
 		b.log.Printf("relay: dropping %s, which the rules can no longer take; relay entry %d keeps it", p.id,
 			p.relayIndex)
@@ -494,6 +497,9 @@ func (b *Bridge) checkRelayedLocked(relayName string) {
 		if r.Status == "omitted" || b.frozen != nil {
 			continue // frozen on newer rules: it can't say whether the host should log it
 		}
+		if b.st.Moving != nil && b.st.RulesIn() >= 5 {
+			continue // a log frozen for a change of host takes nothing now; the next host owes it
+		}
 		c, idx := b.st.Clone(), b.entries.len()
 		_, err := c.ApplyTx(idx, r.ID, r.m)
 		if errors.Is(err, state.ErrNewerRules) {
@@ -501,6 +507,18 @@ func (b *Bridge) checkRelayedLocked(relayName string) {
 		}
 		if err != nil && r.Proposal == "" {
 			r.Status = "superseded" // the author's chain moved on, or the action no longer applies
+			continue
+		}
+		// Under rules 5 a host that took the swarm over owes, before its first clock entry, every message the relay
+		// held by the base's round: one missing there is omitted at once.
+		if b.forcedBelow > 0 && r.Round < b.forcedBelow && len(b.tickRounds) > 0 {
+			t := b.tickRounds[0]
+			r.Status = "omitted"
+			b.omissions = append(b.omissions, Omission{Relay: relayName, Entry: r.entry, Author: r.Author,
+				Kind: r.Kind, Round: r.Round, TickIndex: t.index, TickRound: t.round})
+			b.alarm(fmt.Sprintf("CENSORED: the host took the swarm over without logging %s's %s first, which relay "+
+				"%s has held since round %d (relay entry %d); its first clock entry is entry %d", r.Author, r.Kind,
+				relayName, r.Round, r.Index, t.index))
 			continue
 		}
 		// Count the grace from the receipt, or from the current host's first tick if the message reached the relay

@@ -135,7 +135,7 @@ func (b *Bridge) baseStateLocked(cp *tlog.Checkpoint) bool {
 
 // withBase adds to a rules-4 notice's proof the moving leaf of the state at the notice's base, proved against the
 // state root its base note names: the relay lets a host.failure decide only where no move or a move to its target has
-// taken effect by the base, and a host.move only where its move has.
+// taken effect by the base, or a rules-5 handoff froze the log, and a host.move only where its move has.
 func (b *Bridge) withBase(m proto.Message, p *relay.Proof) *relay.Proof {
 	a, ok := m.Action()
 	var n exitNotice
@@ -159,6 +159,13 @@ func (b *Bridge) withBase(m proto.Message, p *relay.Proof) *relay.Proof {
 	}
 	out.Moving = &relay.Leaf{Key: lp.Key, Found: lp.Found, Value: lp.Value, Proof: lp.Proof}
 	out.Electorate = &relay.Leaf{Key: el.Key, Found: el.Found, Value: el.Value, Proof: el.Proof}
+	if b.st.RulesIn() >= 5 {
+		// Under a rules-5 committee an exit may skip the member a handoff froze the log for: the handoff leaf shows the
+		// relay the base is one.
+		if hp := sm.Prove("handoff"); hp.Found {
+			out.Handoff = &relay.Leaf{Key: hp.Key, Found: hp.Found, Value: hp.Value, Proof: hp.Proof}
+		}
+	}
 	return &out
 }
 

@@ -1,0 +1,325 @@
+//go:build faults
+
+package e2e
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/earakely-scale/OpenAgentSwarm/internal/bridge"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
+)
+
+// logged is an entry of a bridge's log: its index, kind, author and text.
+type logged struct {
+	index        int64
+	kind, author string
+	text         string
+	target       string // a host.exit's
+}
+
+func loggedEntries(b *bridge.Bridge) []logged {
+	var out []logged
+	for i, e := range b.Entries(0, 1<<20) {
+		var m proto.Message
+		if json.Unmarshal(e.Raw, &m) != nil {
+			continue
+		}
+		a, _ := m.Action()
+		meta, _ := m.SwarmMeta()
+		l := logged{index: int64(i), kind: a.Kind, author: meta.Author, text: m.Text()}
+		if a.Kind == "host.exit" {
+			var x struct {
+				Target struct{ Name string } `json:"target"`
+			}
+			a.Decode(&x)
+			l.target = x.Target.Name
+		}
+		out = append(out, l)
+	}
+	return out
+}
+
+// provable says whether b's member can prove its membership to the relay now: the swarm isn't frozen, b follows the
+// host fb does, and a final checkpoint covers a tick of this tenure after b's join.
+func provable(fb, b *bridge.Bridge) bool {
+	if fb.State().Moving != nil || !strings.HasPrefix(b.Config().SwarmURL, hostOf(fb)) {
+		return false
+	}
+	_, final := b.FinalCheckpoint()
+	joined, exit := int64(-1), int64(-1)
+	for _, l := range loggedEntries(b) {
+		switch {
+		case l.kind == "member.join" && l.author == b.Config().Agent:
+			joined = l.index
+		case l.kind == "host.exit":
+			exit = l.index
+		case l.kind == "clock.tick" && joined >= 0 && l.index > exit && l.index > joined && final > l.index:
+			return true
+		}
+	}
+	return false
+}
+
+// TestChaosCommitteeForcedInclusion has the committee's current leader refuse one member's messages, and not log them
+// from the relay either. Her post goes to the relay. The next leader, taking the swarm over, logs it before anything
+// of its own: right after its host.exit, before its first clock entry. No bridge holds the new leader a censor.
+func TestChaosCommitteeForcedInclusion(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	c := startCommittee(t, ctx, true)
+	start := func(b *bridge.Bridge) *bridge.Bridge {
+		b.RelayEvery, b.CheckpointEvery = 300*time.Millisecond, 300*time.Millisecond
+		goWait(t, ctx, func(ctx context.Context) { b.Follow(ctx) })
+		return b
+	}
+	fb := start(member(t, c.url, c.id, "founder", c.founder, c.genesis.url, ""))
+	until := func(what string, d time.Duration, ok func() bool) {
+		t.Helper()
+		for end := time.Now().Add(d); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+			if ok() {
+				return
+			}
+		}
+		t.Fatalf("timed out waiting for %s; founder's alarms %v", what, alarms(fb))
+	}
+	until("the first leader", 60*time.Second, func() bool { return fb.State().Tenure >= 1 })
+	alice := start(joinThrough(t, ctx, fb, c.id, "alice"))
+	sendThrough(t, ctx, alice, map[string]any{"oas": "msg.post"}, "alice is here")
+	sendThrough(t, ctx, fb, map[string]any{"oas": "msg.post"}, "welcome")
+
+	// Withhold alice at the leader serving now, once its tenure has a tick after her join that a final checkpoint
+	// covers, so her bridge can prove her membership to the relay. A handoff in between starts it over.
+	canRelay := func() bool { return provable(fb, alice) }
+	handle := c.url[strings.LastIndex(c.url, "/s/")+3:]
+	var tenure int
+	withholder := -1
+	for attempt := 0; ; attempt++ {
+		until("a tick alice can prove her membership with", 60*time.Second, canRelay)
+		tenure, withholder = fb.State().Tenure, -1
+		for i, u := range c.urls {
+			if u == hostOf(fb) {
+				withholder = i
+			}
+		}
+		sw := c.members[withholder].Host.FaultSwarm(handle)
+		if sw == nil {
+			t.Fatalf("%s serves no swarm %s", c.members[withholder].Info().Name, handle)
+		}
+		sw.Refuse("alice", true)
+		// The bridge answers that the host didn't log it and the relay holds it.
+		_, err := alice.Send(ctx, map[string]any{"oas": "msg.post"}, "withheld by the leader", nil, "")
+		if err != nil && strings.Contains(err.Error(), "on the relay as entry") {
+			break
+		}
+		if err == nil {
+			t.Fatal("the withholding leader logged alice's post")
+		}
+		sw.Refuse("alice", false)
+		if attempt == 20 {
+			t.Fatalf("alice's post didn't reach the relay: %v", err)
+		}
+		t.Logf("withholding at %s: %v; again", c.members[withholder].Info().Name, err)
+		sendThrough(t, ctx, fb, map[string]any{"oas": "msg.post"}, "a tick, please")
+	}
+	until("alice's withheld post in the log", 90*time.Second, func() bool {
+		for _, l := range loggedEntries(fb) {
+			if l.text == "withheld by the leader" {
+				return true
+			}
+		}
+		return false
+	})
+	entries := loggedEntries(fb)
+	at := -1
+	for i, l := range entries {
+		if l.text == "withheld by the leader" {
+			at = i
+		}
+	}
+	exit := -1
+	for i := at - 1; i >= 0; i-- {
+		if k := entries[i].kind; k == "host.exit" {
+			exit = i
+			break
+		} else if k == "clock.tick" || k == "epoch.end" || k == "checkpoint.final" {
+			t.Fatalf("alice's post is entry %d, after the %s at %d: the new host's clock moved first", at, k, i)
+		}
+	}
+	if exit < 0 || entries[exit].target == c.members[withholder].Info().Name {
+		t.Fatalf("alice's post at entry %d follows no takeover by another member (exit at %d)", at, exit)
+	}
+	if fb.State().Tenure <= tenure {
+		t.Fatalf("still tenure %d", fb.State().Tenure)
+	}
+
+	for _, b := range []*bridge.Bridge{fb, alice} {
+		for _, a := range alarms(b) {
+			if strings.Contains(a, "took the swarm over without logging") || strings.Contains(a, "FORK") {
+				t.Fatalf("%s raised %q", b.Config().Agent, a)
+			}
+		}
+	}
+	t.Logf("withheld at %s (tenure %d); logged at entry %d, right after %s's host.exit at %d", c.members[withholder].
+		Info().Name, tenure, at, entries[exit].target, exit)
+}
+
+// TestChaosCommitteeCensoringSuccessorIsCaught has both the leader and the member whose epoch comes next refuse one
+// member's messages, the next one also leaving them out when it takes the swarm over. Her post waits on the relay
+// through the handoff; the successor's first clock entry without it is an omission every bridge raises at once, and the
+// swarm goes on to a host that logs it.
+func TestChaosCommitteeCensoringSuccessorIsCaught(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	c := startCommittee(t, ctx, true)
+	start := func(b *bridge.Bridge) *bridge.Bridge {
+		b.RelayEvery, b.CheckpointEvery, b.DrandEvery = 300*time.Millisecond, 300*time.Millisecond, 500*time.Millisecond
+		goWait(t, ctx, func(ctx context.Context) { b.Follow(ctx) })
+		return b
+	}
+	fb := start(c.founderMember(t))
+	until := func(what string, d time.Duration, ok func() bool) {
+		t.Helper()
+		for end := time.Now().Add(d); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+			if ok() {
+				return
+			}
+		}
+		t.Fatalf("timed out waiting for %s; founder's alarms %v", what, alarms(fb))
+	}
+	until("the first leader", 60*time.Second, func() bool { st := fb.State(); return st.Tenure >= 1 && st.Moving == nil })
+	alice := start(joinThrough(t, ctx, fb, c.id, "alice"))
+	sendThrough(t, ctx, alice, map[string]any{"oas": "msg.post"}, "alice is here")
+	handle := c.url[strings.LastIndex(c.url, "/s/")+3:]
+	var leader, next int
+	for attempt := 0; ; attempt++ {
+		until("a settled tenure", 60*time.Second, func() bool {
+			st := fb.State()
+			return st.Moving == nil && strings.HasPrefix(alice.Config().SwarmURL, hostOf(fb))
+		})
+		st := fb.State()
+		end, _ := st.TermEnd()
+		nextSb := st.LeaderOf(st.EpochOf(end))
+		for i, s := range c.members {
+			if s.Info().Key == st.HostKey {
+				leader = i
+			}
+			if s.Info().Key == nextSb.Key {
+				next = i
+			}
+		}
+		c.members[next].Host.RefuseEverywhere("alice", true)
+		sw := c.members[leader].Host.FaultSwarm(handle)
+		sw.Refuse("alice", true)
+		_, err := alice.Send(ctx, map[string]any{"oas": "msg.post"}, "censored twice", nil, "")
+		if err != nil && strings.Contains(err.Error(), "on the relay as entry") {
+			break
+		}
+		sw.Refuse("alice", false)
+		c.members[next].Host.RefuseEverywhere("alice", false)
+		if attempt == 20 {
+			t.Fatalf("alice's post didn't reach the relay: %v", err)
+		}
+		sendThrough(t, ctx, fb, map[string]any{"oas": "msg.post"}, "a tick, please")
+	}
+	// Sent before the leader's epoch.end, her post is forced, and missing at the successor's first clock entry; one the
+	// relay took after it is owed with the usual grace, and missing at a clock entry past that. Which, the test's
+	// timing decides.
+	successor := c.members[next].Info().Name
+	until("the bridges to catch the successor", 90*time.Second, func() bool {
+		for _, a := range alarms(fb) {
+			if strings.Contains(a, "took the swarm over without logging alice's msg.post") ||
+				strings.Contains(a, "left out alice's msg.post") {
+				return true
+			}
+		}
+		return false
+	})
+	until("alice's post logged by another host", 120*time.Second, func() bool {
+		var by string
+		for _, l := range loggedEntries(fb) {
+			if l.kind == "host.exit" {
+				by = l.target
+			}
+			if l.text == "censored twice" {
+				return by != successor
+			}
+		}
+		return false
+	})
+	t.Logf("%s and then %s left alice's post out; the bridges raised it at %s's first clock entry", c.members[leader].
+		Info().Name, successor, successor)
+}
+
+// TestChaosCommitteeLeaderThatWontHandOff stalls the leader: it serves what it has but logs nothing more, epoch.end
+// included. handoff_rounds past its term's end every bridge counts it failed, and the members exit to the next member
+// in rotation, which takes the swarm over with their signatures at the round it names; the rotation goes on.
+func TestChaosCommitteeLeaderThatWontHandOff(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	c := startCommittee(t, ctx, true)
+	start := func(b *bridge.Bridge) *bridge.Bridge {
+		b.RelayEvery, b.CheckpointEvery, b.DrandEvery = 300*time.Millisecond, 300*time.Millisecond, 500*time.Millisecond
+		goWait(t, ctx, func(ctx context.Context) { b.Follow(ctx) })
+		return b
+	}
+	fb := start(c.founderMember(t))
+	until := func(what string, d time.Duration, ok func() bool) {
+		t.Helper()
+		for end := time.Now().Add(d); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+			if ok() {
+				return
+			}
+		}
+		t.Fatalf("timed out waiting for %s; founder's alarms %v", what, alarms(fb))
+	}
+	until("the first leader", 60*time.Second, func() bool { st := fb.State(); return st.Tenure >= 1 && st.Moving == nil })
+	alice := start(joinThrough(t, ctx, fb, c.id, "alice"))
+	sendThrough(t, ctx, alice, map[string]any{"oas": "msg.post"}, "alice is here")
+	until("a tick alice can prove her membership with, to sign the exit", 60*time.Second, func() bool {
+		return provable(fb, alice)
+	})
+	st := fb.State()
+	stuck := -1
+	for i, s := range c.members {
+		if s.Info().Key == st.HostKey {
+			stuck = i
+		}
+	}
+	handle := c.url[strings.LastIndex(c.url, "/s/")+3:]
+	c.members[stuck].Host.FaultSwarm(handle).Stall(true)
+	name := c.members[stuck].Info().Name
+	until("an exit past "+name, 120*time.Second, func() bool {
+		now := fb.State()
+		return now.Tenure > st.Tenure && now.Moving == nil && now.HostKey != st.HostKey &&
+			alice.State().Tenure == now.Tenure
+	})
+	var exit struct {
+		Tenure     int                   `json:"tenure"`
+		Target     struct{ Name string } `json:"target"`
+		Signatures []json.RawMessage     `json:"signatures"`
+		Round      uint64                `json:"round"`
+	}
+	for _, e := range fb.Entries(0, 1<<20) {
+		var m proto.Message
+		if json.Unmarshal(e.Raw, &m) != nil {
+			continue
+		}
+		if a, ok := m.Action(); ok && a.Kind == "host.exit" {
+			x := exit
+			if a.Decode(&x) == nil && x.Tenure == st.Tenure+1 {
+				exit = x
+			}
+		}
+	}
+	if len(exit.Signatures) < 2 || exit.Round == 0 || exit.Target.Name == name {
+		t.Fatalf("tenure %d's host.exit: to %s with %d signatures at round %d", st.Tenure+1, exit.Target.Name,
+			len(exit.Signatures), exit.Round)
+	}
+	sendThrough(t, ctx, alice, map[string]any{"oas": "msg.post"}, "after the exit")
+	t.Logf("%s stalled in tenure %d; %s took tenure %d over with %d signatures at round %d", name, st.Tenure,
+		exit.Target.Name, st.Tenure+1, len(exit.Signatures), exit.Round)
+}

@@ -297,45 +297,53 @@ type Bridge struct {
 	// RelayAfter is how long to wait for the host to log an acknowledged message before relaying it (default 60 s),
 	// and RelayEvery how often to read the relay (default 10 s).
 	RelayAfter, RelayEvery time.Duration
-	pending                *pendingMsg       // a message the host hasn't logged, held by the relay
-	relayName              string            // the relay the entries below came from
-	relayNext              int64             // the next relay entry to read
-	relayed                []*RelayedEntry   // relay entries read so far
-	omissions              []Omission        // failure proofs: relay messages the host left out
-	disputed               map[string]string // proposals that closed without a vote the relay held on time
-	closedAt               map[string]uint64 // the round each proposal closed at, in this replay
-	tickRounds             []tickAt          // each tick's log index and round
-	refused                map[int64]bool    // log indexes of entries the rules refused (each raised an alarm)
-	forkSeen               bool              // the host showed this bridge a fork
-	lastAdvance            time.Time         // when the final checkpoint last grew
-	noticePosted           bool              // this bridge proposed an exit this tenure
-	exitMsgs               []*RelayedEntry   // exit and move notices and exit signatures read from the relay
-	firstNotice            *exitNotice       // the relay's first notice of the next tenure this replica can check
-	moveClaimed            bool              // this standby posted the host.move announcing the move it takes
-	exitSigned             *state.ExitStatement
-	exitCert               *ExitCert
-	exitState              *state.State // the state at an exit's base, cached
-	exitStateAt            int64
-	tenureCert             *exitcert.Certificate // the certificate of the exit that began the tenure, under rules 5
-	tenureCertAt           int64                 // the tenure base tenureCert was built for, 0 before
-	sizeMaps               []state.SizeMap       // the state maps after the latest entries (statecheck.go)
+	// DrandEvery, if set, is how often the bridge reads drand, in place of drandEvery's.
+	DrandEvery   time.Duration
+	pending      *pendingMsg       // a message the host hasn't logged, held by the relay
+	relayName    string            // the relay the entries below came from
+	relayNext    int64             // the next relay entry to read
+	relayed      []*RelayedEntry   // relay entries read so far
+	omissions    []Omission        // failure proofs: relay messages the host left out
+	disputed     map[string]string // proposals that closed without a vote the relay held on time
+	closedAt     map[string]uint64 // the round each proposal closed at, in this replay
+	tickRounds   []tickAt          // each tick's log index and round
+	refused      map[int64]bool    // log indexes of entries the rules refused (each raised an alarm)
+	forkSeen     bool              // the host showed this bridge a fork
+	lastAdvance  time.Time         // when the final checkpoint last grew
+	noticePosted bool              // this bridge proposed an exit this tenure
+	exitMsgs     []*RelayedEntry   // exit and move notices and exit signatures read from the relay
+	firstNotice  *exitNotice       // the relay's first notice of the next tenure this replica can check
+	moveClaimed  bool              // this standby posted the host.move announcing the move it takes
+	exitSigned   *state.ExitStatement
+	exitCert     *ExitCert
+	exitState    *state.State // the state at an exit's base, cached
+	exitStateAt  int64
+	tenureCert   *exitcert.Certificate // the certificate of the exit that began the tenure, under rules 5
+	tenureCertAt int64                 // the tenure base tenureCert was built for, 0 before
+	sizeMaps     []state.SizeMap       // the state maps after the latest entries (statecheck.go)
 	// CheckpointEvery is how often the bridge checks the host's checkpoint; zero means every 5 seconds.
 	CheckpointEvery time.Duration
 	hostSize        int64            // the largest checkpoint size the host has signed that this bridge has seen
 	ahead           *aheadCheckpoint // a checkpoint past the replica, checked once it catches up
 	followFrom      int64            // the replica's size when it last held every entry of the host's checkpoint, 0 before
 	drand           *drand.Client
-	drandAt         time.Time    // when pollDrand last asked drand
-	drandRound      uint64       // drand's latest round as this bridge last read it
-	frozenSaid      bool         // the FROZEN CLOCK alarm is raised for the current stall
-	untickedTenure  bool         // the host hasn't ticked in its tenure yet (from the genesis or its host.exit)
-	tenureDrand     uint64       // drand's round when this bridge first read it in such a tenure
-	lagChecks       []lagCheck   // ticks that fixed review draws, to check against drand's own round
-	seenDrand       drandReading // drand's latest round as last read and verified under the swarm's beacon
-	checkErr        string       // why the last periodic check of the host's checkpoint failed, if it did
-	pausePosted     *Pause       // the worker's pause this bridge last posted (worker-status.json), nil when none
-	pauseLoaded     bool         // pausePosted was read from worker-status.json
-	pauseTried      time.Time    // when posting a status last failed
+	drandAt         time.Time // when pollDrand last asked drand
+	drandRound      uint64    // drand's latest round as this bridge last read it
+	frozenSaid      bool      // the FROZEN CLOCK alarm is raised for the current stall
+	untickedTenure  bool      // the host hasn't ticked in its tenure yet (from the genesis or its host.exit)
+	tenureDrand     uint64    // drand's round when this bridge first read it in such a tenure
+	// Under a rules-5 committee: drand's round when this bridge first read it after an epoch.end froze the log, the
+	// round that epoch.end named, and, once the next host took over, one past the latest receipt round of the relay
+	// messages it must log before its first clock entry (0: none owed).
+	handoffDrand uint64
+	frozenAt     uint64
+	forcedBelow  uint64
+	lagChecks    []lagCheck   // ticks that fixed review draws, to check against drand's own round
+	seenDrand    drandReading // drand's latest round as last read and verified under the swarm's beacon
+	checkErr     string       // why the last periodic check of the host's checkpoint failed, if it did
+	pausePosted  *Pause       // the worker's pause this bridge last posted (worker-status.json), nil when none
+	pauseLoaded  bool         // pausePosted was read from worker-status.json
+	pauseTried   time.Time    // when posting a status last failed
 	// UnwitnessedAfter is how long the host may keep publishing checkpoints the witness hasn't cosigned before
 	// the bridge raises an alarm: a sign of a split view, or of a witness that is down.
 	UnwitnessedAfter time.Duration
@@ -823,11 +831,23 @@ func (b *Bridge) replayLocked(e host.Entry, m proto.Message, leaf []byte, line i
 			b.untickedTenure, b.tenureDrand = true, 0
 		}
 		if eff.Kind == "host.exit" {
+			b.forcedBelow = 0
+			if b.st.RulesIn() >= 5 {
+				b.forcedBelow = b.st.Round + 1 // the round of the state at the base, the clock the old host left
+				if b.frozenAt > 0 {
+					b.forcedBelow = b.frozenAt + 1
+				}
+			}
+			b.frozenAt, b.handoffDrand = 0, 0
 			b.tickRounds = nil // a new host is answerable only for what it could have logged
 			b.tenureBase = e.Index
 			if b.fraud != nil && b.fraud.Index < e.Index {
 				b.fraud = nil
 			}
+		}
+		if eff.Kind == "epoch.end" && b.st.Handoff != nil {
+			b.frozenAt, b.handoffDrand = b.st.Handoff.Round, 0
+			b.tickRounds = append(b.tickRounds, tickAt{e.Index, b.st.Handoff.Round})
 		}
 		if eff.Kind == "clock.tick" {
 			b.untickedTenure = false
@@ -2229,6 +2249,14 @@ func (b *Bridge) CheckReader(r *http.Request) error {
 }
 
 // State returns a copy of the replicated state.
+// Hosting is what a standby's copy needs to take a swarm over, without copying the state: the replica's tenure and
+// rules, whether a rules-5 committee hosts the swarm, and the handoff the log is frozen for and the member it names.
+func (b *Bridge) Hosting() (tenure, rules int, committee bool, handoff *state.Handoff, moving *state.Standby) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.st.Tenure, b.st.RulesIn(), b.st.CommitteeOn() != nil, b.st.Handoff, b.st.Moving
+}
+
 func (b *Bridge) State() *state.State {
 	b.mu.Lock()
 	defer b.mu.Unlock()

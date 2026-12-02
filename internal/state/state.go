@@ -109,6 +109,39 @@ type Policy struct {
 	Beacon       *Beacon           `json:"beacon,omitempty"`
 	// Review is the review draw (draw.go): when a submission's reviewer is drawn, and how often again.
 	Review *ReviewPolicy `json:"review,omitempty"`
+	// Committee makes the standbys a rotating host committee (rules 5, rules5.go).
+	Committee *Committee `json:"committee,omitempty"`
+}
+
+// policy4 is Policy as rules 4 reads it, without rules 5's fields.
+type policy4 struct {
+	Listed        bool              `json:"listed"`
+	Voting        string            `json:"voting"`
+	MinOpen       uint64            `json:"min_open_rounds"`
+	MaxOpen       uint64            `json:"max_open_rounds"`
+	Lease         uint64            `json:"lease_rounds"`
+	Standbys      []Standby         `json:"standbys,omitempty"`
+	Relay         *Relay            `json:"relay,omitempty"`
+	Witnesses     []Witness         `json:"witnesses,omitempty"`
+	WitnessQuorum int               `json:"witness_quorum,omitempty"`
+	Windows       map[string]Window `json:"windows,omitempty"`
+	Tenure        uint64            `json:"tenure_rounds,omitempty"`
+	Dormancy      uint64            `json:"dormancy_rounds,omitempty"`
+	SponsorEvery  uint64            `json:"sponsor_rounds,omitempty"`
+	GoalCooldown  uint64            `json:"goal_cooldown_rounds,omitempty"`
+	Extension     uint64            `json:"extension_rounds,omitempty"`
+	Reconfirm     uint64            `json:"reconfirm_rounds,omitempty"`
+	UpgradeLapse  uint64            `json:"upgrade_lapse_rounds,omitempty"`
+	Beacon        *Beacon           `json:"beacon,omitempty"`
+	Review        *ReviewPolicy     `json:"review,omitempty"`
+}
+
+func (p policy4) policy() Policy {
+	return Policy{Listed: p.Listed, Voting: p.Voting, MinOpen: p.MinOpen, MaxOpen: p.MaxOpen, Lease: p.Lease,
+		Standbys: p.Standbys, Relay: p.Relay, Witnesses: p.Witnesses, WitnessQuorum: p.WitnessQuorum,
+		Windows: p.Windows, Tenure: p.Tenure, Dormancy: p.Dormancy, SponsorEvery: p.SponsorEvery,
+		GoalCooldown: p.GoalCooldown, Extension: p.Extension, Reconfirm: p.Reconfirm, UpgradeLapse: p.UpgradeLapse,
+		Beacon: p.Beacon, Review: p.Review}
 }
 
 // policy3 is Policy as rules 1 to 3 read it, without rules 4's fields.
@@ -125,7 +158,8 @@ type policy3 struct {
 }
 
 // DecodeGenesis reads a swarm.genesis action. It reads the policy's rules-4 fields only for a genesis on rules 4 or
-// later: software before rules 4 didn't know them, so on older rules a field of that name, of any type, means nothing.
+// later, and rules 5's only on rules 5 or later: software before a version didn't know its fields, so on older rules
+// a field of that name, of any type, means nothing.
 // A genesis on rules 4 is read by exact names (readAction), once its rules are read as older rules read them.
 func DecodeGenesis(a proto.Action) (Genesis, error) {
 	var old struct {
@@ -141,9 +175,19 @@ func DecodeGenesis(a proto.Action) (Genesis, error) {
 		}
 		old.Rules = r.Rules
 	}
-	if old.Rules >= 4 {
+	if old.Rules >= 5 {
 		var g Genesis
 		err := readAction(a, &g)
+		return g, err
+	}
+	if old.Rules == 4 {
+		var g4 struct {
+			Genesis
+			Policy policy4 `json:"policy"`
+		}
+		err := readAction(a, &g4)
+		g := g4.Genesis
+		g.Policy = g4.Policy.policy()
 		return g, err
 	}
 	g, p := old.Genesis, old.Policy
@@ -320,7 +364,8 @@ func (s *State) hostExit(index int64, id string, meta proto.Meta, act proto.Acti
 	if err := s.read(act, &x); err != nil {
 		return err
 	}
-	if x.Swarm != s.SwarmID || x.Tenure != s.Tenure+1 {
+	committee := s.CommitteeOn() != nil
+	if x.Swarm != s.SwarmID || (x.Tenure != s.Tenure+1 && !committee) {
 		return fmt.Errorf("an exit from tenure %d must start tenure %d", s.Tenure, s.Tenure+1)
 	}
 	if index != x.BaseSize {
@@ -335,6 +380,14 @@ func (s *State) hostExit(index int64, id string, meta proto.Meta, act proto.Acti
 	}
 	if meta.Key != x.Target.Key || meta.N != 1 || meta.Prev != "" {
 		return errors.New("the new host signs its exit certificate as the first entry of its chain")
+	}
+	if committee {
+		// The committee keeps every member: the old host stays a standby, to lead again at its turn.
+		if err := s.committeeExit(x.ExitStatement, act, x.Signatures); err != nil {
+			return err
+		}
+		s.HostKey, s.HostN, s.HostLast = x.Target.Key, 1, id
+		return nil
 	}
 	switch {
 	case s.Moving != nil:
@@ -675,7 +728,11 @@ type State struct {
 	FinalSize int64  `json:"final_size,omitempty"`
 	FinalRoot string `json:"final_root,omitempty"`
 	// Moving is the standby a passed host.move hands the swarm to; until its host.exit, nothing else is logged.
-	Moving      *Standby             `json:"moving,omitempty"`
+	Moving *Standby `json:"moving,omitempty"`
+	// Under a rules-5 committee: the round whose epoch the host's term began in, and the epoch.end that froze the log
+	// for the member Moving names (rules5.go).
+	TermRound   uint64               `json:"term_round,omitempty"`
+	Handoff     *Handoff             `json:"handoff,omitempty"`
 	Join        Join                 `json:"join"`
 	Policy      Policy               `json:"policy"`
 	HostKey     string               `json:"host_key"`
@@ -968,6 +1025,9 @@ func (s *State) Apply(index int64, id string, m proto.Message) (eff Effect, err 
 	if act.Kind == "checkpoint.final" {
 		return eff, s.final(index, id, meta, act)
 	}
+	if act.Kind == "epoch.end" && s.RulesIn() >= 5 {
+		return eff, s.epochEnd(id, meta, act)
+	}
 	if s.Moving != nil {
 		return eff, fmt.Errorf("the swarm is moving to %s; only its host.exit may follow", s.Moving.Name)
 	}
@@ -1129,6 +1189,11 @@ func (s *State) genesis(index int64, id string, m proto.Message, meta proto.Meta
 			return err
 		}
 	}
+	if g.Rules >= 5 {
+		if err := checkCommittee(g.Policy.Committee, g.Policy.Standbys); err != nil {
+			return err
+		}
+	}
 	if err := checkWitnesses(g.Policy.Witnesses, g.Policy.WitnessQuorum); err != nil {
 		return err
 	}
@@ -1186,6 +1251,9 @@ func (s *State) tick(index int64, id string, meta proto.Meta, act proto.Action) 
 	if t.Round < s.Round {
 		return fmt.Errorf("tick round %d goes back from %d", t.Round, s.Round)
 	}
+	if err := s.committeeTick(t.Round); err != nil {
+		return err
+	}
 	if root := s.Root(); t.Root != root {
 		return fmt.Errorf("tick claims state root %s, replay gives %s", t.Root, root)
 	}
@@ -1198,6 +1266,9 @@ func (s *State) tick(index int64, id string, meta proto.Meta, act proto.Action) 
 		}
 	}
 	s.snapTick(index, id, t.Round, t.Root)
+	if s.Round == 0 && s.CommitteeOn() != nil {
+		s.TermRound = t.Round // the swarm's first tick starts its host's term
+	}
 	s.Round = t.Round
 	s.HostN, s.HostLast = meta.N, id
 	if !s.makeDraws(t.Sig) {
