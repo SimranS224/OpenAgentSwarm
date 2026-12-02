@@ -222,7 +222,7 @@ formal/clock/check.sh                 # every config
 formal/clock/check.sh honest late     # some
 ```
 
-It needs Java (checked with OpenJDK 21) and curl, and uses tla2tools.jar from TLA+ v1.8.0 with the SHA-256 the GitHub
+It needs Java (checked with OpenJDK 21) and curl, and uses tla2tools.jar from TLA+ v1.7.4 with the SHA-256 the GitHub
 release publishes, `df7cef5d37bcca879817424c001696e07fd094d68a72690449af3045fd972469`, downloaded to `TLA2TOOLS`
-(default `~/.cache/tlaplus/v1.8.0/tla2tools.jar`) if missing. Each config must pass, or fail with the error the script
+(default `~/.cache/tlaplus/v1.7.4/tla2tools.jar`) if missing. Each config must pass, or fail with the error the script
 names; `TLC_OUT` keeps TLC's logs and traces, `TLC_WORKERS` sets its workers.

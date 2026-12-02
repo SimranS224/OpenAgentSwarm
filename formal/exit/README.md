@@ -187,9 +187,9 @@ formal/exit/check.sh race stuck       # some
 formal/exit/check.sh exit-deep both   # the two long ones, about half an hour each
 ```
 
-It needs Java (checked with OpenJDK 21) and curl. It uses tla2tools.jar from TLA+ v1.8.0
+It needs Java (checked with OpenJDK 21) and curl. It uses tla2tools.jar from TLA+ v1.7.4
 (`https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar`), whose SHA-256 the GitHub release
 publishes as `df7cef5d37bcca879817424c001696e07fd094d68a72690449af3045fd972469`; v1.7.4, the last release not marked
 pre-release, publishes no digest. The script downloads the jar to `TLA2TOOLS` (default
-`~/.cache/tlaplus/v1.8.0/tla2tools.jar`) if it is missing and refuses one whose digest differs. Each config must pass,
+`~/.cache/tlaplus/v1.7.4/tla2tools.jar`) if it is missing and refuses one whose digest differs. Each config must pass,
 or fail with the error the script names; `TLC_OUT` keeps TLC's logs and traces.
