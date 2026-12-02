@@ -266,6 +266,54 @@ async function pausedReviewers(p: Tab) {
   await expect(p.locator("main")).toContainText("waits for review, and every member who may review it is paused.");
 }
 
+/**
+ * Where the search box shows, at a laptop's width and a wide screen's: every section is a tab in full view or under
+ * More, the one this page is in shows, nothing scrolls out of sight, and the search box is in the bar. On the
+ * section's last tab and on the overview, of a swarm with many tabs and long counts and of one with few.
+ */
+async function tabsInReach(p: Tab) {
+  if (!wide(p)) return;
+  const nav = p.getByRole("navigation", { name: "Swarm sections" });
+  const reach = () =>
+    p.evaluate(() => {
+      const bar = document.querySelector(".swarm-tabs-bar")!.getBoundingClientRect();
+      const nav = document.querySelector('nav[aria-label="Swarm sections"]')!;
+      const tabs = nav.querySelector<HTMLElement>(".swarm-tabs")!;
+      const box = tabs.getBoundingClientRect();
+      const menu = new Set([...nav.querySelectorAll("ul a")].map((a) => a.getAttribute("href")));
+      const out: string[] = [];
+      if (tabs.scrollWidth > tabs.clientWidth + 1) out.push(`the tabs scroll: ${tabs.scrollWidth} in ${tabs.clientWidth}`);
+      for (const a of tabs.querySelectorAll<HTMLElement>("a")) {
+        const r = a.getBoundingClientRect();
+        const name = a.textContent;
+        if (!a.offsetParent) {
+          if (!menu.has(a.getAttribute("href"))) out.push(`${name} is neither shown nor under More`);
+          if (a.getAttribute("aria-current")) out.push(`${name}, this page's section, is under More`);
+        } else if (r.left < box.left - 1 || r.right > box.right + 1 || r.right > bar.right) out.push(`${name} is cut off`);
+      }
+      const q = document.querySelector<HTMLElement>('.swarm-tabs-bar input[name="q"]')!.getBoundingClientRect();
+      if (q.width < 100 || q.left < bar.left || q.right > bar.right + 1) out.push(`the search box isn't in the bar: ${q.left}-${q.right} of ${bar.left}-${bar.right}`);
+      return out;
+    });
+  const base = new URL(p.url()).pathname.replace(/\/health$/, "");
+  for (const path of [`${base}/health`, base]) {
+    if (new URL(p.url()).pathname !== path) await p.goto(path);
+    for (const width of [1280, 1920]) {
+      await p.setViewportSize({ width, height: 900 });
+      await expect.poll(reach, `every tab and the search in reach at ${width} on ${path}`).toEqual([]);
+    }
+    const more = nav.getByRole("button", { name: "More" });
+    if (!(await more.count())) continue;
+    await more.focus();
+    await p.keyboard.press("Enter");
+    await expect(nav.getByRole("list"), "More opens its list").toBeVisible();
+    await p.keyboard.press("Escape");
+    await expect(nav.getByRole("list"), "and Escape closes it").toBeHidden();
+    await expect(more, "giving focus back to the button").toBeFocused();
+  }
+  await p.setViewportSize({ width: 1280, height: 900 });
+}
+
 /** The browser verifies big's whole log, then, on the next visit, only what's new: nothing, the log unchanged. */
 async function verifies(p: Tab) {
   await p.getByRole("button", { name: "Verify this swarm" }).click();
@@ -390,7 +438,7 @@ export const PAGES: Row[] = [
   { name: "talk", path: (s) => `${s.base}/talk`, landmark: tab("Talk") },
   { name: "governance", path: (s) => `${s.base}/governance`, landmark: tab("Governance") },
   { name: "integrity", path: (s) => `${s.base}/integrity`, landmark: tab("Integrity") },
-  { name: "health", path: (s) => `${s.base}/health`, landmark: heading("What to do"), says: old ? /older than the page/ : /Area by area/ },
+  { name: "health", path: (s) => `${s.base}/health`, landmark: heading("What to do"), says: old ? /older than the page/ : /Area by area/, act: tabsInReach },
   {
     name: "health of a busy swarm",
     path: (s) => s.handle === "big" && `${s.base}/health`,
