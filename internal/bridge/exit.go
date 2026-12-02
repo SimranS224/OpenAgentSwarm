@@ -348,6 +348,9 @@ func (b *Bridge) pollDrand(ctx context.Context) {
 	if b.frozenAt > 0 && b.handoffDrand == 0 {
 		b.handoffDrand = latest.Round
 	}
+	if b.frozenAt > 0 && b.finalDrand == 0 && sizeOf(b.cp) >= b.entries.len() {
+		b.finalDrand = latest.Round
+	}
 	b.checkLagLocked(latest.Round, time.Now())
 	frozen := b.frozenLocked(b.stallAfter())
 	at := b.st.Round
@@ -686,7 +689,9 @@ func (b *Bridge) progressExit(ctx context.Context) {
 	unposted := b.exitSigned != nil && *b.exitSigned == notice.Statement && !posted
 	signing := finding != "" && (b.exitSigned == nil || unposted) && me != nil
 	if signing {
-		signing = base.ExitVoter(me.ID)
+		// An exit handing the frozen log back to the host it leaves is signed only once this bridge would name it.
+		back := b.st.Handoff != nil && notice.Statement.Target.Key == b.st.HostKey && !b.backToHostLocked()
+		signing = base.ExitVoter(me.ID) && !back
 	}
 	b.mu.Unlock()
 	if signing && b.targetHolds(ctx, notice.Statement) {
@@ -900,7 +905,9 @@ func (b *Bridge) postNotice(ctx context.Context, kind string, tenure int) {
 // exitTargetsLocked is the standbys an exit notice may name, in the order it tries them: the policy's, or under a
 // rules-5 committee the rotation from the leader of drand's current epoch, without the host being left or the
 // incoming member of a stalled handoff; from a handoff's frozen log, the host being left comes last, for when no other
-// member answers. Call with b.mu held.
+// member answers, once the incoming member has had handoff_rounds since a final checkpoint covered the frozen log (at
+// once to skip a silent winner, whose notice shows it could claim). Sooner, a host that has its epoch.end witnessed
+// late could have the incoming member found stalled and the log handed back to it. Call with b.mu held.
 func (b *Bridge) exitTargetsLocked() []state.Standby {
 	list := b.st.Policy.Standbys
 	if b.st.CommitteeOn() == nil {
@@ -914,12 +921,23 @@ func (b *Bridge) exitTargetsLocked() []state.Standby {
 		switch {
 		case b.st.Handoff != nil && b.st.Moving != nil && sb == *b.st.Moving:
 		case sb.Key == b.st.HostKey && b.st.Handoff != nil:
-			host = append(host, sb)
+			if b.backToHostLocked() {
+				host = append(host, sb)
+			}
 		case sb.Key != b.st.HostKey:
 			out = append(out, sb)
 		}
 	}
 	return append(out, host...)
+}
+
+// backToHostLocked says whether an exit from a handoff's frozen log may name the host it leaves: once the incoming
+// member has had handoff_rounds since a final checkpoint covered the frozen log, the earliest it could claim it, or at
+// once to skip a silent winner. Call with b.mu held.
+func (b *Bridge) backToHostLocked() bool {
+	c := b.st.CommitteeOn()
+	return c != nil && b.st.Handoff != nil &&
+		((b.finalDrand > 0 && b.drandRound > satAdd(b.finalDrand, c.Handoff())) || b.silentWinnerLocked())
 }
 
 // targetHolds asks the standby whether its cosigned copy reaches the base.

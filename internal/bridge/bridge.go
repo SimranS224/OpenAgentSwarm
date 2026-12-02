@@ -348,6 +348,10 @@ type Bridge struct {
 	// which the winner has handoff_rounds to serve, and whether a notice before any skip of its tenure shows it served.
 	winnerRound  uint64
 	winnerServed bool
+	// Under a rules-5 committee: drand's round when this bridge first read it after a final checkpoint covered the
+	// frozen log, from which the incoming member can claim it; the outgoing host is an exit's target only handoff_rounds
+	// after that.
+	finalDrand uint64
 	// Under rules 5, after a takeover's host.exit fetched from the host: the state right after it and the index after
 	// it, where the relay's held messages must follow in the relay's order (checkForcedLocked), and whether this bridge
 	// has read the relay since.
@@ -851,7 +855,7 @@ func (b *Bridge) replayLocked(e host.Entry, m proto.Message, leaf []byte, line i
 					b.forcedState, b.forcedFrom = b.st.Clone(), e.Index+1
 				}
 			}
-			b.frozenAt, b.handoffDrand = 0, 0
+			b.frozenAt, b.handoffDrand, b.finalDrand = 0, 0, 0
 			b.tickRounds = nil // a new host is answerable only for what it could have logged
 			b.tenureBase = e.Index
 			if b.fraud != nil && b.fraud.Index < e.Index {
@@ -859,7 +863,7 @@ func (b *Bridge) replayLocked(e host.Entry, m proto.Message, leaf []byte, line i
 			}
 		}
 		if eff.Kind == "epoch.end" && b.st.Handoff != nil {
-			b.frozenAt, b.handoffDrand = b.st.Handoff.Round, 0
+			b.frozenAt, b.handoffDrand, b.finalDrand = b.st.Handoff.Round, 0, 0
 			b.tickRounds = append(b.tickRounds, tickAt{e.Index, b.st.Handoff.Round})
 		}
 		if eff.Kind == "clock.tick" {
