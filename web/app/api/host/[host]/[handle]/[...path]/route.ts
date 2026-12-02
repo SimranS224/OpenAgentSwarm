@@ -5,7 +5,7 @@ import { limiter } from "@/lib/rateLimit";
 
 type Ctx = { params: Promise<{ host: string; handle: string; path: string[] }> };
 
-const IMMUTABLE = { "Cache-Control": "public, max-age=31536000, immutable" };
+const IMMUTABLE = { "Cache-Control": "public, max-age=31536000, immutable", "CDN-Cache-Control": "public, max-age=31536000, immutable" };
 /** A checkpoint, or the log's newest page, moves on; the CDN keeps it a few seconds and serves it while it refetches. */
 const MOMENT = { "Cache-Control": "public, max-age=0, must-revalidate", "CDN-Cache-Control": "public, max-age=5, stale-while-revalidate=10" };
 const NONE = { "Cache-Control": "no-store" };

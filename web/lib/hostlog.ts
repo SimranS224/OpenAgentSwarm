@@ -33,8 +33,8 @@ export function hostBase(d: { host: string; handle: string; url: string; followe
   return `https://${u.host}/s/${encodeURIComponent(d.handle)}`;
 }
 
-/** How long a read of the host may take, and the most it may answer, by what it reads. */
-export const LIMITS = { checkpoint: 64 << 10, entries: 8 << 20, tile: 8 << 10, proof: 8 << 10 };
+/** The most a read of the host may answer, by what it reads: a page of entries fits a serverless response. */
+export const LIMITS = { checkpoint: 64 << 10, entries: 4 << 20, tile: 8 << 10, proof: 8 << 10 };
 const TIMEOUT_MS = 8000;
 
 export type HostRead = { ok: true; body: Uint8Array } | { ok: false; status: number; error: string };
