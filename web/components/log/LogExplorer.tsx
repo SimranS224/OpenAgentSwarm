@@ -30,6 +30,8 @@ const GROUPS: { id: string; label: string; kinds?: (k: string) => boolean }[] = 
 const groupOf = (id: string) => GROUPS.find((g) => g.id === id) ?? GROUPS[0];
 
 const fmt = (n: number) => n.toLocaleString("en-US");
+/** Entries shown at first, and added by each "show older": a page of the log is 256, more than a screen needs. */
+const STEP = 80;
 const bytes = (n: number) => (n < 1000 ? `${n} B` : `${(n / 1000).toFixed(1)} kB`);
 
 /** Entries newest first, with runs of clock ticks folded into one row. */
@@ -80,6 +82,7 @@ export function LogExplorer({ host, handle, entries, pages: first, error, titles
   const [problem, setProblem] = useState(error ?? "");
   const [fresh, setFresh] = useState<Set<number>>(() => new Set());
   const [jump, setJump] = useState("");
+  const [limit, setLimit] = useState(STEP);
   const title = useMemo(() => new Map(titles), [titles]);
   const seenMax = useRef(Math.max(-1, ...first.flatMap((p) => p.entries.map((e) => e.index))));
 
@@ -164,9 +167,15 @@ export function LogExplorer({ host, handle, entries, pages: first, error, titles
     return [...m].sort((a, b) => b[1] - a[1]).slice(0, 60);
   }, [list]);
 
+  const older = async () => {
+    if (shown.length <= limit) await loadOlder();
+    setLimit((n) => n + STEP);
+  };
+  const visible = shown.slice(0, limit);
+
   const toggle = (k: number) => setOpen((o) => (o.has(k) ? new Set([...o].filter((x) => x !== k)) : new Set([...o, k])));
   const loaded = list.length;
-  const from = list.length ? list[list.length - 1].index : 0;
+  const from = visible.length ? visible[visible.length - 1].index : 0;
 
   return (
     <div className={s.explorer}>
@@ -216,7 +225,7 @@ export function LogExplorer({ host, handle, entries, pages: first, error, titles
         </div>
       ) : (
         <ol className={s.list}>
-          {rows(shown, group === "all" || group === "host").map((r) => {
+          {rows(visible, group === "all" || group === "host").map((r) => {
             if ("ticks" in r) {
               const a = r.ticks[r.ticks.length - 1];
               const b = r.ticks[0];
@@ -247,12 +256,12 @@ export function LogExplorer({ host, handle, entries, pages: first, error, titles
 
       <div className={s.more}>
         <span className="faint">
-          {loaded ? `Entries #${fmt(from)}–#${fmt(list[0].index)} loaded` : ""}
-          {entries > loaded && loaded ? ` of ${fmt(entries)}` : ""}
+          {visible.length ? `Showing #${fmt(from)} to #${fmt(visible[0].index)}` : ""}
+          {visible.length && entries > 0 ? ` of the log's ${fmt(Math.max(entries, list[0]?.index + 1 || 0))}` : ""}
         </span>
-        {oldest > 0 && oldest !== Infinity && (
-          <button type="button" className="btn btn-sm" onClick={loadOlder} disabled={busy}>
-            {busy ? "Loading…" : "Load older entries"}
+        {(shown.length > limit || (oldest > 0 && oldest !== Infinity)) && (
+          <button type="button" className="btn btn-sm" onClick={older} disabled={busy}>
+            {busy ? "Loading…" : "Show older entries"}
           </button>
         )}
       </div>

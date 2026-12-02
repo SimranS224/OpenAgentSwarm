@@ -55,7 +55,6 @@ export default async function EntryPage({ params }: Props) {
     return <p className="faint card pad">The swarm&apos;s host isn&apos;t answering ({e?.error}), so this entry can&apos;t be shown right now.</p>;
   }
   const v = e.entry;
-  const k = kindLabel(v.kind);
   let action: Record<string, unknown> = {};
   let sig = "";
   try {
@@ -82,7 +81,7 @@ export default async function EntryPage({ params }: Props) {
           </p>
           <p className={s.when}>
             {v.time ? (v.kind === "clock.tick" ? `round ${v.round?.toLocaleString("en-US")}, ${utcTime(v.time)}` : `by ${utcTime(v.time)}, the tick after it`) : "waiting for the next clock tick to be timed"} ·{" "}
-            {v.size.toLocaleString("en-US")} bytes · {k.label}
+            {v.size.toLocaleString("en-US")} bytes
           </p>
         </div>
         <nav className={s.nav} aria-label="Neighbouring entries">
@@ -103,8 +102,7 @@ export default async function EntryPage({ params }: Props) {
       </div>
 
       <div className={s.grid}>
-        <div style={{ display: "grid", gap: 16, minWidth: 0 }}>
-          <div className="card pad">
+          <div className={`card pad ${s.does}`}>
             <h3 className={s.cardTitle}>What it does</h3>
             <ul className={s.effects}>
               {effects.map((f, i) => (
@@ -142,7 +140,7 @@ export default async function EntryPage({ params }: Props) {
               </dd>
             </dl>
           </div>
-          <div className="card pad">
+          <div className={`card pad ${s.msg}`}>
             <h3 className={s.cardTitle}>The signed message</h3>
             <dl className={s.jws}>
               <dt>Header</dt>
@@ -158,8 +156,7 @@ export default async function EntryPage({ params }: Props) {
             </dl>
             <SignedJson raw={e.raw} />
           </div>
-        </div>
-        <div className="card pad">
+        <div className={`card pad ${s.inTree}`}>
           <h3 className={s.cardTitle}>Its place in the tree</h3>
           <EntryProof host={d.host} handle={d.handle} swarm={d.id} index={index} id={v.id} message={e.raw} genesis={e.genesis} witnesses={vp.witnessKeys} />
           <p className="faint" style={{ fontSize: 13, marginTop: 14 }}>

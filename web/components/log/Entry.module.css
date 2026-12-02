@@ -58,8 +58,25 @@
 .grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-areas: "does tree" "msg tree";
+  grid-template-rows: auto 1fr;
   gap: 16px;
   align-items: start;
+}
+
+.does {
+  grid-area: does;
+  min-width: 0;
+}
+
+.msg {
+  grid-area: msg;
+  min-width: 0;
+}
+
+.inTree {
+  grid-area: tree;
+  min-width: 0;
 }
 
 .cardTitle {
@@ -407,6 +424,8 @@
 @media (max-width: 760px) {
   .grid {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "does" "tree" "msg";
+    grid-template-rows: none;
   }
 }
 

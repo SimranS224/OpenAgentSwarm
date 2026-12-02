@@ -62,7 +62,7 @@ export default async function LogPage({ params }: Props) {
         host={d.host}
         handle={d.handle}
         entries={d.entries}
-        pages={got.map((p) => ({ page: p.page, entries: p.entries }))}
+        pages={got.map((p) => ({ page: p.page, entries: p.entries.map((e) => ({ ...e, text: e.text?.slice(0, 200), summary: e.summary?.slice(0, 200) })) }))}
         error={head.ok ? undefined : head.error}
         titles={titles}
       />

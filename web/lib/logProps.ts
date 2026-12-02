@@ -14,6 +14,7 @@ export function verifyProps(d: Detail) {
     entries: d.entries,
     witnessKeys: keys?.length ? keys : undefined,
     quorum: keys?.length ? c?.witness_quorum : undefined,
-    witnessNames: c?.witnesses,
+    witnessNames: keys?.length ? keys.map((k) => k.split("+")[0]) : c?.witnesses,
+    hostName: d.integrity.signers?.[0],
   };
 }
