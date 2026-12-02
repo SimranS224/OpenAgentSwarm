@@ -193,6 +193,7 @@ async function read(now: number): Promise<MonitorHistory> {
   const monitor: MonitorLatest = {
     run: last ? { at: last.at, passed: last.passed, event: eventOf(last.event), url: runUrl(last.id) } : undefined,
     open: open ? { number: open.number, url: open.url, since: open.opened } : undefined,
+    last: incidents[0] && { number: incidents[0].number, opened: incidents[0].opened, closed: incidents[0].closed, minutes: incidents[0].minutes },
   };
   return {
     ok: true,

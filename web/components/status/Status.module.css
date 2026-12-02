@@ -107,6 +107,19 @@
   overflow-wrap: anywhere;
 }
 
+.recent {
+  margin-top: 10px;
+  font-size: 14.5px;
+  color: var(--text-3);
+}
+
+.recent a {
+  color: var(--text-2);
+  text-decoration: underline;
+  text-decoration-color: var(--line-2);
+  text-underline-offset: 0.15em;
+}
+
 .banner {
   margin-top: 16px;
   padding: 10px 14px;

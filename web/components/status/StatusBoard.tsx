@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { IntentLink } from "@/components/IntentLink";
 import { plural } from "@/lib/format";
-import { RULES, since, tiles, worst, type Bit, type Check, type Snapshot, type SwarmChecks, type Tone } from "@/lib/status/model";
+import { minutes, RULES, since, tiles, worst, type Bit, type Check, type Snapshot, type SwarmChecks, type Tone } from "@/lib/status/model";
 import { SystemMap } from "./SystemMap";
 import s from "./Status.module.css";
 
@@ -106,6 +106,28 @@ function Group({ swarm, now, open }: { swarm: SwarmChecks; now: number; open: bo
   );
 }
 
+const day = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+
+/** What went wrong last, from the monitor's record, for the reader who wants to know whether today is unusual. */
+function Recent({ m }: { m: Snapshot["monitor"] }) {
+  if (m.error && !m.run) return null;
+  return (
+    <p className={s.recent}>
+      {m.last ? (
+        <>
+          {m.last.closed ? "Last incident" : "Incident open now"}: the site failed the monitor&apos;s checks{" "}
+          {m.last.closed ? `on ${day(m.last.opened)}, for ${minutes(m.last.minutes)}` : `since ${day(m.last.opened)}, ${m.last.opened.slice(11, 16)} UTC`} ·{" "}
+          <a href="#history">the last 30 days</a>
+        </>
+      ) : (
+        <>
+          No incident in the monitor&apos;s record of the last 30 days · <a href="#history">its runs</a>
+        </>
+      )}
+    </p>
+  );
+}
+
 const ORB: Record<Tone, string> = { ok: "Working", warn: "Needs a look", bad: "Down", none: "Nothing to check" };
 
 /**
@@ -171,6 +193,7 @@ export function StatusBoard({ initial }: { initial: Snapshot }) {
           <span>{snap.headline}</span>
         </h1>
         <p className={s.lead}>{snap.lead}</p>
+        <Recent m={snap.monitor} />
         <p className="sr-only" aria-live="polite">
           {said}
         </p>

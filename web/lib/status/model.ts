@@ -39,6 +39,8 @@ export type MonitorLatest = {
   run?: { at: string; passed: boolean; event: string; url: string };
   /** An incident the monitor opened and hasn't closed. */
   open?: { number: number; url: string; since: string };
+  /** The newest incident in the record, open or closed; none when the record holds none. */
+  last?: { number: number; opened: string; closed?: string; minutes: number };
   /** Why the monitor's record couldn't be read, when it couldn't. */
   error?: string;
 };
@@ -58,6 +60,7 @@ export type Snapshot = {
   unlisted?: boolean;
   /** The index's view is older than the page: it reports no standbys, witnesses or charter. */
   oldIndex?: boolean;
+  monitor: MonitorLatest;
 };
 
 /** Where each component's lines fall, in the order the page reads them. */

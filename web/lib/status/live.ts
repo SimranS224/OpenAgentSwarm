@@ -513,7 +513,7 @@ async function build(fresh: boolean): Promise<Snapshot> {
   const monitor: MonitorLatest = history.ok ? { ...history.monitor, error: history.stale } : { error: history.error };
   const platform = [siteCheck(monitor, at), indexCheck(health, followed.length, swarms, !list.ok)];
   const oldIndex = swarms.length > 0 && swarms.every((s) => s.checks.some((c) => c.kind === "relay" && c.state === "Not reported"));
-  return { at, fresh, ...headline(platform, swarms, !list.ok), platform, swarms, unchecked: Math.max(0, followed.length - swarms.length), unlisted: !list.ok, oldIndex };
+  return { at, fresh, ...headline(platform, swarms, !list.ok), platform, swarms, unchecked: Math.max(0, followed.length - swarms.length), unlisted: !list.ok, oldIndex, monitor };
 }
 
 /** Everything checked for the status route: read now, and shared by this process's requests for 15 s. */
