@@ -183,18 +183,18 @@ func vouchRedTeamVectors() []vector {
 				c.t.Fatal("the rejoined vouchee has a seat in a removal")
 			}
 		}},
-		{"redteam/a-vouchee-that-leaves-spares-its-voucher", func(c *vctx) {
+		{"redteam/a-vouchee-that-leaves-is-removed-with-its-bond", func(c *vctx) {
 			v := c.vouchedCore(4, 2)
 			a, s := v.m[0], v.m[2]
 			mustOK(c.t, v.vouch(a, s))
 			mustOK(c.t, v.apply(s, map[string]any{"oas": "member.leave"}, ""))
-			// Only a current member can be removed, so no bond follows a vouchee that left: the voucher keeps the
-			// vouch it has left. It spent the one it gave.
-			_, err := v.propose(v.founder, "member.remove", s.id)
-			mustFailWith(c.t, err, "no current member")
-			if left := v.st.VouchesLeft(v.st.Members[a.id].Principal); left != 1 {
-				c.t.Fatalf("%d vouches left, want 1", left)
+			// Under vouching a member that left is removed as one that stays is: leaving first doesn't spare its voucher
+			// the bond, which takes the vouch a has left.
+			v.pass(v.founder, "member.remove", s.id)
+			if !v.st.Members[s.id].Removed {
+				c.t.Fatal("the vouchee that left wasn't removed")
 			}
+			mustFailWith(c.t, v.vouch(a, v.m[3]), "no vouches left")
 		}},
 		{"redteam/a-lent-mark-holds-one-seat", func(c *vctx) {
 			v := c.vouchedCore(3, 1)
@@ -469,6 +469,79 @@ func thirdVectors() []vector {
 				if len(v.p(gid).Third) != 0 {
 					c.t.Fatalf("rules %d without vouching seated a third", rules)
 				}
+			}
+		}},
+	}
+}
+
+// leftRemovalVectors remove, under vouching, a member that left: its bond, a removal long after it left, a vouchee
+// that rejoined as a new principal, an agent of the principal still there, and swarms without vouching, which refuse.
+func leftRemovalVectors() []vector {
+	return []vector{
+		{"left-removal/strikes-a-seat-the-member-left-behind", func(c *vctx) {
+			v, vouched, farm := c.thirdWorld(5, 2)
+			s := farm[0]
+			gid := v.open(v.founder, "goal.set", "Grow")
+			if !slices.Contains(v.p(gid).Third, s.id) {
+				c.t.Fatalf("third %v", v.p(gid).Third)
+			}
+			mustOK(c.t, v.apply(s, map[string]any{"oas": "member.leave"}, ""))
+			// A principal whose agents all left keeps its seat in an open vote; a removal strikes it, from the third too.
+			v.pass(v.founder, "member.remove", s.id)
+			if p := v.p(gid); slices.Contains(p.Electorate, s.id) || slices.Contains(p.Third, s.id) {
+				c.t.Fatalf("electorate %v, third %v after the removal", p.Electorate, p.Third)
+			}
+			_, err := v.propose(vouched[1], "member.remove", s.id)
+			mustFailWith(c.t, err, "no current member") // once removed, it is gone
+		}},
+		{"left-removal/long-after-it-left", func(c *vctx) {
+			v := c.vouchedCore(4, 2)
+			a, s := v.m[0], v.m[2]
+			mustOK(c.t, v.vouch(a, s))
+			mustOK(c.t, v.apply(s, map[string]any{"oas": "member.leave"}, ""))
+			// Dormant for months, it is still the principal the vouch named; the voters are the vouched still here.
+			v.tickBy(3 * v.st.dormancy())
+			v.post(v.founder, a, v.m[1])
+			pid := v.open(v.founder, "member.remove", s.id)
+			v.electorateIs(pid, "founder", a.id, v.m[1].id)
+			v.allVote(pid, "yes")
+			v.tickTo(v.p(pid).MinRound)
+			v.want(pid, "applied")
+			if !v.st.Members[a.id].VouchForfeit {
+				c.t.Fatal("no bond")
+			}
+		}},
+		{"left-removal/a-rejoined-person-keeps-its-new-principal", func(c *vctx) {
+			v := c.vouchedCore(4, 2)
+			a, s := v.m[0], v.m[2]
+			mustOK(c.t, v.vouch(a, s))
+			mustOK(c.t, v.apply(s, map[string]any{"oas": "member.leave"}, ""))
+			again := v.join("m02-again")
+			// The removal names the principal that left, not the person: the new principal, which nobody can tie to
+			// it, stays, unvouched, and a's bond follows the old one.
+			v.pass(v.founder, "member.remove", s.id)
+			if m := v.st.Members[again.id]; m.Removed || m.Left || m.Vouched {
+				c.t.Fatalf("the rejoined member after the removal: %+v", m)
+			}
+			mustFailWith(c.t, v.vouch(a, again), "no vouches left")
+		}},
+		{"left-removal/takes-the-principals-agents-still-here", func(c *vctx) {
+			v := c.vouchedCore(4, 2)
+			s := v.m[2]
+			second := v.joinUnder("m02-b", s)
+			mustOK(c.t, v.vouch(v.m[0], second))
+			mustOK(c.t, v.apply(s, map[string]any{"oas": "member.leave"}, ""))
+			v.pass(v.founder, "member.remove", s.id)
+			if !v.st.Members[second.id].Removed || !v.st.Members[v.m[0].id].VouchForfeit {
+				c.t.Fatal("naming the agent that left didn't remove its principal")
+			}
+		}},
+		{"left-removal/refused-without-vouching", func(c *vctx) {
+			for _, rules := range []int{4, 5} {
+				v := c.world("all", 3, func(g *Genesis) { g.Rules = rules })
+				mustOK(c.t, v.apply(v.m[0], map[string]any{"oas": "member.leave"}, ""))
+				_, err := v.propose(v.founder, "member.remove", v.m[0].id)
+				mustFailWith(c.t, err, "no current member")
 			}
 		}},
 	}

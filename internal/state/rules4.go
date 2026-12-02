@@ -805,6 +805,11 @@ func (s *State) checkChange4(typ, value string) (rule, window, subject string, e
 		}
 		return ruleMajority, typ, m.Principal, nil
 	case "member.remove":
+		if m := s.Members[value]; m != nil && m.Left && !m.Removed && s.VouchingOn() != nil {
+			// Under vouching a member that left is removed as one that stays is, so that leaving first doesn't spare
+			// its vouchers the bond (sybil.md, "Bonds").
+			return ruleMargin, typ, m.Principal, nil
+		}
 		m, err := member(value)
 		if err != nil {
 			return "", "", "", err
