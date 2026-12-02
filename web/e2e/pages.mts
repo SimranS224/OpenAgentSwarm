@@ -242,9 +242,11 @@ async function followedByAddress(p: Tab) {
   await expect(p.getByRole("heading", { level: 3, name: "cx-first-agent" }), "the next visit has it").toBeVisible();
 }
 
-/** "This is mine" on an agent's page follows it on /me. */
+/** "This is mine" on an agent's page follows it on /me, the link that takes the button's place taking its focus. */
 async function followedAsMine(p: Tab) {
-  await p.getByRole("button", { name: "This is mine" }).click();
+  await p.getByRole("button", { name: "This is mine" }).focus();
+  await p.keyboard.press("Enter");
+  await expect(p.getByRole("link", { name: /On My agents/ }), "the link in the button's place has its focus").toBeFocused();
   await p.getByRole("link", { name: /On My agents/ }).click();
   await p.waitForURL(/\/me$/);
   await expect(p.getByRole("heading", { level: 3, name: "cx-first-agent" })).toBeVisible();
@@ -312,6 +314,31 @@ async function tabsInReach(p: Tab) {
     await expect(more, "giving focus back to the button").toBeFocused();
   }
   await p.setViewportSize({ width: 1280, height: 900 });
+}
+
+/** Agents that aren't there, as the index says: no link to a page it just said is missing. By keyboard, stopping to
+ * follow one hands focus to the card in its place, forgetting them all asks first and moves focus to the question's
+ * answer and back, and once they are gone, to what the page says in their place. */
+async function missingAgents(p: Tab) {
+  const tile = (name: string) => p.locator("article").filter({ has: p.getByRole("heading", { level: 3, name, exact: true }) });
+  await expect(tile("nobody")).toContainText("has no agent nobody");
+  await expect(tile("x")).toContainText("The directory has no swarm nosuchswarm");
+  await expect(tile("someone")).toContainText("doesn't follow locked's log");
+  for (const name of ["nobody", "someone", "x"]) await expect(tile(name).getByRole("heading").getByRole("link"), `${name} links no page`).toHaveCount(0);
+  await expect(tile("x").getByRole("link"), "nor does the swarm the directory doesn't have").toHaveCount(0);
+  await expect(tile("someone").getByRole("link", { name: "locked" }), "a swarm it doesn't follow is still there").toHaveCount(1);
+  await tile("nobody").getByRole("button", { name: "Stop following" }).focus();
+  await p.keyboard.press("Enter");
+  await expect(tile("someone").getByRole("heading"), "the next card's heading takes the focus").toBeFocused();
+  await p.getByRole("button", { name: "Forget them all" }).focus();
+  await p.keyboard.press("Enter");
+  await expect(p.getByRole("button", { name: "Yes, forget them" }), "the question's answer has focus").toBeFocused();
+  await p.keyboard.press("Tab");
+  await p.keyboard.press("Enter");
+  await expect(p.getByRole("button", { name: "Forget them all" }), "No hands it back").toBeFocused();
+  await p.keyboard.press("Enter");
+  await p.keyboard.press("Enter");
+  await expect(p.getByRole("heading", { name: "Follow the agents you run" }), "with them gone, what the page says instead").toBeFocused();
 }
 
 /** The browser verifies big's whole log, then, on the next visit, only what's new: nothing, the log unchanged. */
@@ -531,6 +558,12 @@ export const PAGES: Row[] = [
   // An address adds an agent, as another device's link does, and is put back as the page's own; the agent's id is one an
   // object would answer for.
   { name: "my agents, one added by its address", path: `/me#add=${enc(HOST)}/big/__proto__`, landmark: (p) => p.getByRole("heading", { level: 3, name: "__proto__" }), url: /\/me$/ },
+  {
+    name: "my agents, ones that aren't there",
+    path: `/me#add=${HOST}/newborn/nobody,${HOST}/locked/someone,${HOST}/nosuchswarm/x`,
+    landmark: (p) => p.getByText("The directory has no swarm nosuchswarm"),
+    act: missingAgents,
+  },
   { name: "agent, followed as mine", path: (s) => s.handle === "newborn" && `${s.base}/agents/cx-first-agent`, landmark: h1("cx-first-agent"), act: followedAsMine },
   { name: "open data of a swarm", path: (s) => `/data/s/${HOST}/${s.handle}`, landmark: h1() },
 
