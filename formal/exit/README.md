@@ -179,12 +179,68 @@ find the host failed, but none holds a checkpoint from it (the other two never f
 `postNotice` never used `b.cp`: the base is the standby's note, which `CopyServes` lets a short replica reach. With
 `NoticeFromDisk` they post.
 
+## The relay and exit certificates (rules 5)
+
+`RelayCert.tla` models what `ExitTakeover.tla` leaves out on the relay's side: faulty members and a faulty standby,
+against a relay that follows a rules-5 exit only with its certificate ([exit-certificates.md](../../docs/rules-5/exit-certificates.md)).
+The old host has failed. One change of host, tenure 0 to 1; restarts and the takeover's own steps are
+`ExitTakeover.tla`'s, whose relay is honest and whose members are.
+
+| Action | Go |
+|---|---|
+| `HonestNotice(m, t)` | `postNotice`: a member with no notice to take posts one, its base note the true one, its leaves proved (`withBase`) |
+| `FaultyNotice(m, n)` | any notice the relay keeps: any target; with `FalseRoot` a base note whose state root is false; without the electorate leaf unless the relay refuses that (`provesBase`) |
+| `HonestSign(m)`, `FaultySign(m, t)` | `progressExit`'s signing, once a tenure, of the first notice the bridge can check; a faulty member signs anything |
+| `HonestServe(s)`, `FaultyServe(s)` | `promote` on the bridges' first notice once two-thirds signed; a faulty standby serves a log it made up, extending the base, with no exit taken |
+| `BridgesFollow` | `tryRepoint` on the certificate `ExitQuorum` completes |
+| `RelayFollow` | `Relay.verifyProof` on a proof of the decided target's log: with `Certify`, and the decision's notice proving rules 5 at the base, the proof's `exit` must pass `exitcert.Verify` against the decided base's state root |
+
+Bridges take the first notice whose base note's state root their replicas hold (`baseStateLocked`); the relay takes
+the first it keeps, which it can't check that way. `LeafMode` is what the relay does with a notice whose post doesn't
+prove the electorate leaf of the state at its base: `refuse` it (the code), keep it but `skip` it when deciding, or take
+it `open`, as a base on rules 4. A certificate is two-thirds of the electorate the base note's state root commits to:
+the true one, or under `FalseRoot` the faulty members alone. The exit electorate is the members, one principal each,
+fewer than a third of them faulty.
+
+Properties: `RelayCertified` (the relay follows only a target two-thirds of the true electorate signed for),
+`OneHostPerTenure` (the relay and the bridges never follow different hosts, and no two honest standbys serve), and with
+honest standbys `BridgesExit` and `RelayFollows` (the bridges leave, and the relay follows them there). Honest actions
+are weakly fair; faulty ones are not.
+
+| Config | Members (faulty) | Standbys (faulty) | Notices | Certify, LeafMode, FalseRoot | Checks | Result | Distinct states (generated) | Depth |
+|---|---|---|---|---|---|---|---|---|
+| `cert` | 4 (1) | 2 (1) | 3 | yes, refuse, no | `Safety` | pass | 918 (3,496) | 13 |
+| `cert-live` | 4 (1) | 2 (0) | 3 | yes, refuse, no | `Safety`, `BridgesExit`, `RelayFollows` | pass | 1,012 (3,449) | 12 |
+| `cert-wide` | 7 (2) | 3 (1) | 4 | yes, refuse, no | `Safety` | pass | 189,568 (1,417,665) | 20 |
+| `cert-wide-live` | 7 (2) | 2 (0) | 3 | yes, refuse, no | `Safety`, `BridgesExit`, `RelayFollows` | pass | 13,680 (81,529) | 16 |
+| `cert-prefix` | 4 (1) | 2 (1) | 2 | no, refuse, no | `RelayCertified` | violated | | |
+| `cert-open` | 4 (1) | 2 (1) | 2 | yes, open, no | `RelayCertified` | violated | | |
+| `cert-skip` | 4 (1) | 2 (0) | 2 | yes, skip, no | `Safety`, `RelayFollows` | `RelayFollows` violated | | |
+| `cert-false-root` | 4 (1) | 2 (1) | 2 | yes, refuse, yes | `OneHostPerTenure` | violated | | |
+
+What TLC finds without each piece:
+
+- **No certificate** (`cert-prefix`, rules 4's relay): any notice names the faulty standby, which the relay decides;
+  the standby serves a log it made up, and the relay follows it with no signature behind it.
+- **A notice taken as rules 4 when it doesn't prove the electorate leaf** (`cert-open`): the faulty member's notice
+  omits the leaf, the relay decides it without needing a certificate, and the faulty standby moves it as above.
+- **A notice kept but passed over** (`cert-skip`): the faulty member's notice without the leaf is the first in the
+  mailbox; the bridges take it, sign it and follow its target, and post no other notice, while the relay waits for one
+  it can decide and never follows. So the relay refuses such a notice instead of keeping it.
+- **A false state root** (`cert-false-root`), the residual the design names: the old host signs a base note whose
+  state root commits to an electorate of the faulty member alone; the faulty member posts it first and signs, and the
+  faulty standby serves. The relay, which can't check a state root, follows the faulty standby on a certificate that
+  checks against that root, while the bridges, which find the root false, follow the honest standby.
+
+`cert-wide` takes 19 s on 6 workers; the rest take a second or two.
+
 ## Running
 
 ```sh
 formal/exit/check.sh                  # every config but exit-deep and both
 formal/exit/check.sh race stuck       # some
 formal/exit/check.sh exit-deep both   # the two long ones, about half an hour each
+formal/exit/check.sh cert cert-live cert-wide cert-wide-live cert-prefix cert-open cert-skip cert-false-root
 ```
 
 It needs Java (checked with OpenJDK 21) and curl. It uses tla2tools.jar from TLA+ v1.8.0
