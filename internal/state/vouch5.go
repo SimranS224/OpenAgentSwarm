@@ -133,7 +133,7 @@ func (s *State) standings() map[string]*standing {
 			out[m.Principal] = st
 		}
 		st.votes = st.votes || s.IsVoter(id)
-		if m.Vouched {
+		if m.Vouched && (!st.vouched || m.VouchedRound < st.since) { // agents agree; the least, so no map order decides
 			st.vouched, st.since = true, m.VouchedRound
 		}
 	}
@@ -285,8 +285,9 @@ func (s *State) forfeitVouches(principal string) {
 }
 
 // joinVouched gives an agent joining an existing principal the principal's mark, from the agent that signed its claim.
+// It does so with vouching off too, so that turning it back on finds every agent of a principal marked alike.
 func (s *State) joinVouched(m *Member, by string) {
-	if b := s.Members[by]; s.VouchingOn() != nil && b != nil && b.Vouched {
+	if b := s.Members[by]; b != nil && b.Vouched {
 		m.Vouched, m.VouchedRound = true, b.VouchedRound
 	}
 }

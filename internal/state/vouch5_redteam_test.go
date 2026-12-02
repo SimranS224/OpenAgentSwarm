@@ -47,6 +47,34 @@ func vouchRedTeamVectors() []vector {
 			mustOK(c.t, v.vouch(v.m[0], v.m[2]))
 			v.vouched(false, v.m[2]) // three are established now: it takes two
 		}},
+		{"redteam/agents-of-a-principal-share-one-mark", func(c *vctx) {
+			v := c.vouchWorld(3)
+			a := v.m[0]
+			mustOK(c.t, v.vouch(v.founder, a))
+			since := v.st.Members[a.id].VouchedRound
+			v.pass(v.founder, "policy.set", `{"vouching":{}}`)
+			// An agent joining a vouched principal while vouching is off takes its mark, or turning vouching back on
+			// would find the principal's agents marked apart: this one at round 0, as a voter from before, the first
+			// at the round it was vouched.
+			b := v.joinUnder("m00-b", a)
+			v.vouched(true, b)
+			v.pass(v.founder, "policy.set", jsonOf(map[string]any{"vouching": c.vouching()}))
+			if got := v.st.Members[b.id].VouchedRound; got != since {
+				c.t.Fatalf("m00-b vouched at round %d, its principal at %d", got, since)
+			}
+			// The principal isn't established before established_rounds from its vouch, whichever agent is read first.
+			p := v.st.Members[a.id].Principal
+			for range 64 {
+				if v.st.Established(p) {
+					c.t.Fatalf("established at round %d, vouched at %d", v.st.Round, since)
+				}
+			}
+			mustOK(c.t, v.apply(a, map[string]any{"oas": "principal.delegate", "agent": b.id}, ""))
+			pid := v.open(v.founder, "member.remove", v.m[1].id)
+			if !slices.Contains(v.p(pid).Electorate, b.id) {
+				c.t.Fatalf("the vouched principal, voting through m00-b, has no seat in a removal: %v", v.p(pid).Electorate)
+			}
+		}},
 		{"redteam/a-ring-grows-in-a-straight-line", func(c *vctx) {
 			v := c.vouchedCore(8, 2)
 			ring, sybils := v.m[:2], v.m[2:]
