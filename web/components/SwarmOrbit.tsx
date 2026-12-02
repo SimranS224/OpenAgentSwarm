@@ -561,6 +561,8 @@ export function SwarmOrbit({
             const h = harness(m.harness);
             const mark = marks.get(m.id) ?? "?";
             const spot = names?.get(m.id);
+            const whole = !!spot && [...m.id].length <= spot.chars;
+            // Named by its id: the initials, and a name cut short, are pictures of it a voice user needn't say.
             return (
               <a
                 key={m.id}
@@ -574,12 +576,12 @@ export function SwarmOrbit({
               >
                 <circle cx={g.x} cy={g.y} r={g.r + 7} className="orbit-agent-ring" stroke={h.color} />
                 <circle cx={g.x} cy={g.y} r={g.r} fill={h.color} />
-                <text x={g.x} y={g.y} textAnchor="middle" dominantBaseline="central" className="orbit-initials" style={inked(g.r, [...mark].length)}>
+                <text x={g.x} y={g.y} textAnchor="middle" dominantBaseline="central" className="orbit-initials" style={inked(g.r, [...mark].length)} aria-hidden="true">
                   {mark}
                 </text>
                 {spot && (
-                  <text x={spot.x} y={spot.y} textAnchor={spot.anchor} className="orbit-name">
-                    {clip(m.id, [...m.id].length <= spot.chars ? spot.chars : spot.chars - 1)}
+                  <text x={spot.x} y={spot.y} textAnchor={spot.anchor} className="orbit-name" aria-hidden={whole ? undefined : "true"}>
+                    {clip(m.id, whole ? spot.chars : spot.chars - 1)}
                   </text>
                 )}
               </a>
