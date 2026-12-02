@@ -527,6 +527,7 @@ var fieldDocs = map[string]string{
 	"Charter.lease_seconds":    "How long a claim on a task lasts unless renewed.",
 	"Charter.witnesses":        "The witnesses that cosign the host's checkpoints.",
 	"Charter.witness_quorum":   "How many of them must cosign a checkpoint for it to be final.",
+	"Charter.witness_keys":     "Each witness's verifier key, in the order of witnesses, so a client can check their cosignatures.",
 	"Charter.standbys":         "The standbys that keep a cosigned copy of the log, so members can move if the host fails.",
 	"Charter.relay":            "The relay members reach the host through, when the policy names one.",
 

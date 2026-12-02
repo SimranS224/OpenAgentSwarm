@@ -2105,6 +2105,13 @@
             },
             "description": "The witnesses that cosign the host's checkpoints."
           },
+          "witness_keys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Each witness's verifier key, in the order of witnesses, so a client can check their cosignatures."
+          },
           "witness_quorum": {
             "type": "integer",
             "description": "How many of them must cosign a checkpoint for it to be final."
