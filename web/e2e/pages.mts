@@ -91,6 +91,8 @@ const heading = (name: string | RegExp) => (p: Tab) => p.getByRole("heading", { 
 
 /** What a page that answers 404 shows. */
 export const notFound = heading("Not in the directory");
+/** An entry page's proof, checked in the browser: its audit path rises in with it, so a check waits for it first. */
+const proven = (p: Tab) => p.getByRole("status").filter({ hasText: /^In the log the host signed/ });
 
 const old = process.env.E2E_MODE === "old";
 const wide = (p: Tab) => (p.viewportSize()?.width ?? 0) >= 1000;
@@ -290,9 +292,10 @@ async function olderByKeyboard(p: Tab) {
   });
   const more = p.getByRole("button", { name: /^(Show older entries|Loading…)$/ });
   const focused = () => p.evaluate(() => document.activeElement?.textContent ?? "");
+  // Read in one go: the press that reaches the log's start takes the button away between two separate reads.
   const settled = async () => {
     await p.waitForTimeout(50);
-    await expect.poll(async () => (await more.count()) === 0 || (await more.getAttribute("aria-disabled")) === null, { message: "the press is done", timeout: 30_000 }).toBe(true);
+    await expect.poll(() => more.evaluateAll((bs) => bs.every((b) => !b.hasAttribute("aria-disabled"))), { message: "the press is done", timeout: 30_000 }).toBe(true);
   };
   /** Presses Enter on the button until a press fetches, checking after each that focus stayed on it. */
   const pressUntilFetched = async () => {
@@ -517,19 +520,19 @@ export const PAGES: Row[] = [
   },
   { name: "log, growing while read", path: (s) => s.handle === "big" && `${s.base}/log`, landmark: heading("The signed log"), act: keepsItsRows, slow: true },
   { name: "log, a jump past its newest entry", path: (s) => s.handle === "newborn" && `${s.base}/log`, landmark: heading("The signed log"), act: jumpsWithin },
-  { name: "log entry, a task created", path: (s) => s.handle === "newborn" && `${s.base}/log/${NEWBORN.create}`, landmark: (p) => p.getByRole("heading", { name: `#${NEWBORN.create}` }), says: /Any member holding no other claim may claim it, but not its creator while the swarm has other members\./ },
-  { name: "log entry, an accept under the first rules", path: (s) => s.handle === "newborn" && `${s.base}/log/${NEWBORN.accept}`, landmark: (p) => p.getByRole("heading", { name: `#${NEWBORN.accept}` }), says: /is accepted\.\s*Under the swarm.s rules any accepted task earns its worker a vote\./ },
+  { name: "log entry, a task created", path: (s) => s.handle === "newborn" && `${s.base}/log/${NEWBORN.create}`, landmark: proven, says: /Any member holding no other claim may claim it, but not its creator while the swarm has other members\./ },
+  { name: "log entry, an accept under the first rules", path: (s) => s.handle === "newborn" && `${s.base}/log/${NEWBORN.accept}`, landmark: proven, says: /is accepted\.\s*Under the swarm.s rules any accepted task earns its worker a vote\./ },
   // Every accept on big's log is the founder's, of a task it created: only the first, while it was the only voter, is a credit.
   {
     name: "log entry, an accept that is a credit",
     path: (s) => s.handle === "big" && `${s.base}/log/${ACCEPTS[0]}`,
-    landmark: (p) => p.getByRole("heading", { name: `#${ACCEPTS[0].toLocaleString("en-US")}` }),
+    landmark: proven,
     says: old ? CREDIT_RULE : /is accepted: its worker, constructor, earns a credit toward a vote, though its reviewer created the task, as the swarm.s only voter then\./,
   },
   {
     name: "log entry, an accept that is no credit",
     path: (s) => s.handle === "big" && `${s.base}/log/${ACCEPTS[1]}`,
-    landmark: (p) => p.getByRole("heading", { name: `#${ACCEPTS[1].toLocaleString("en-US")}` }),
+    landmark: proven,
     says: old ? CREDIT_RULE : /Its reviewer created the task, so it earns its worker, .+, no credit toward a vote: a voter.s accept of a task it created counts only while it is the swarm.s only voter\./,
     lacks: /earns a credit toward a vote[,.]/,
   },
