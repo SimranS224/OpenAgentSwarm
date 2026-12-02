@@ -146,17 +146,17 @@ brings back:
   never has a checkpoint of its tenure witnessed, so the members never follow it; no notice of that tenure can follow
   its winning one, and the swarm stays where it was.
 
-The `silent` and `late` modes show the skip itself, with the members' finding as the bridges make it (a silent winner
-is the incoming member whose `host.move` won the relay, never an exit's target). In `silent` the faulty member claims
-every turn and never serves: each of its tenures is skipped by an exit of tenure + 2 to the next member in rotation,
-and the swarm settles with every message delivered. `silent-reach` breaks `NoSkippedTenure`, so a tenure nobody served
-is reached (11 states: member 1 hands to member 2, which claims tenure 1 at epoch 1 and never serves it; epochs later
-the members post the skip and member 3 takes tenure 2 over). In `late` the faulty member may also take its tenure over once the skip is posted, and the
-members follow it there; they still end on the skip's target, since the skip is the relay's first notice of tenure +
-2 and its base, the frozen log the host before the winner signed, is valid whatever tenure they follow (`Valid`), and
-no two members serve one tenure. `late-reach` breaks `NotFollowingLate`, so that case is reached (11 states: member 2
-claims tenure 1 at epoch 1, the members post the skip at epoch 2, member 2 then takes tenure 1 over and has it
-witnessed, and the members follow it while the skip waits).
+The `silent` and `late` modes show the skip itself, with the members' finding as the bridges make it (a silent winner is
+the incoming member whose `host.move` won the relay, never an exit's target). In `silent` the faulty member claims every
+turn and never serves: each of its tenures is skipped by an exit of tenure + 2 to the next member in rotation, and the
+swarm settles with every message delivered. `silent-reach` breaks `NoSkippedTenure`, so a tenure nobody served is
+reached (11 states: member 1 hands to member 2, which claims tenure 1 at epoch 1 and never serves it; epochs later the
+members post the skip and member 3 takes tenure 2 over). In `late` the faulty member may also take its tenure over once
+the skip is posted, and the members follow it there; they still end on the skip's target, since the skip is the relay's
+first notice of tenure + 2 and its base, the frozen log the host before the winner signed, is valid whatever tenure they
+follow (`Valid`), and no two members serve one tenure. `late-reach` breaks `NotFollowingLate`, so that case is reached
+(11 states: member 2 claims tenure 1 at epoch 1, the members post the skip at epoch 2, member 2 then takes tenure 1 over
+and has it witnessed, and the members follow it while the skip waits).
 
 ## What is not modelled
 
@@ -207,8 +207,8 @@ Three rules, each a constant, keep the parties together; each `split-*-prefix` c
 | `split-fetch-prefix` | A | others n y | invariants, `Settles` | `Settles` violated | 17,429 when found | | 4 s |
 | `split-fallback-prefix` | A | others y n | invariants, `Settles` | `Settles` violated | 17,102 when found | | 4 s |
 
-TLC 2.19 on the same VM, 16 workers. `OneTakeover`: t+2 is taken over once. `Agree`: every party that follows t+2 follows the same notice's tenure;
-`RelayAgrees`: the relay too. `Settles`: every member and the relay end on t+2.
+TLC 2.19 on the same VM, 16 workers. `OneTakeover`: t+2 is taken over once. `Agree`: every party that follows t+2
+follows the same notice's tenure; `RelayAgrees`: the relay too. `Settles`: every member and the relay end on t+2.
 
 What each prefix finds:
 

@@ -1593,33 +1593,33 @@ and the log doesn't hold there, left out or out of order, is omitted at that ent
 took the swarm over without logging … in the relay's order"). Other entries keep the grace above.
 
 **Failures.** Besides those under Leaving a failed host, a bridge that reads drand counts a committee's host failed
-(`handoff`) when drand is `handoff_rounds` past the later of `TermEnd` and the round it first read in the tenure with
-no `epoch.end`, or `handoff_rounds` past the round it first read after an `epoch.end` while no member took the next
-tenure over (no notice of it checks out, or its first is an exit's, which it then signs). It then posts an exit notice
-naming the first member, in rotation from the leader of drand's epoch, that isn't the host being left or the member a
-stalled handoff named and holds the base; the frozen log may be the base. Such a notice checks out for bridges and for
-the relay, whose proof then carries the `handoff` leaf of the state at the base beside `moving`.
+(`handoff`) when drand is `handoff_rounds` past the later of `TermEnd` and the round it first read in the tenure with no
+`epoch.end`, or `handoff_rounds` past the round it first read after an `epoch.end` while no member took the next tenure
+over (no notice of it checks out, or its first is an exit's, which it then signs). It then posts an exit notice naming
+the first member, in rotation from the leader of drand's epoch, that isn't the host being left or the member a stalled
+handoff named and holds the base; the frozen log may be the base. Such a notice checks out for bridges and for the
+relay, whose proof then carries the `handoff` leaf of the state at the base beside `moving`. Under rules 5 a relayed
+message counts as waiting, for the stall finding, until a final checkpoint covers it, not only until the host logs it.
+While the log is frozen for a handoff, a bridge keeps its pending message rather than drop it, and on following a
+handoff or a move whose base is its whole replica it keeps the replica rather than replay the log.
 
-**A silent winner.** When the relay's first notice of the next tenure is the incoming member's `host.move` and drand
-is `handoff_rounds` past its receipt round while the bridge still holds the frozen log, the winner is silent, unless a
+**A silent winner.** When the relay's first notice of the next tenure is the incoming member's `host.move` and drand is
+`handoff_rounds` past its receipt round while the bridge still holds the frozen log, the winner is silent, unless a
 notice after the winner's, before any skip and not the winner's own, has a base note that is a witnessed checkpoint of
 the winner's tenure signed by the winner: then the bridge fetches the winner's log up to that notice's base from its
-target and checks the next tenure's notices under the key its state names. The bridge then signs the first `host.failure` of tenure + 2 after the winner's notice that checks
-out (base the frozen log, base note the host's checkpoint of it, target neither that host nor the winner), or posts
-one naming the first such member in rotation that holds the base, and follows its target once two-thirds signed, as
-for any exit; it still follows the winner should it serve first. A bridge that followed a winner that served late takes
-a notice of its next tenure whose base is the frozen log its tenure began at, checking the base note under the key of
-the host at the base (the origin `<name>/s/<swarm>/<tenure>` naming its note key), and follows it the same way. The
-relay keeps, beside a decided `host.move` whose post proved the `handoff` leaf found, the first such skip it can check
-(`skip`; a skip's post must prove `moving`, `electorate` and `handoff`, or it is refused), and a notice not posted by
-the winner with a base note of the winner's tenure first marks the winner served (`served`), after which no skip
-decides. It follows the
-winner's log or the skip's target's (with its certificate), whichever comes first; having followed the winner, the
-skip still decides the next tenure, and a skip posted later decides it if its base note verifies under the host and
-origin the relay followed before (`prior`). Under rules 5 a relayed message counts as waiting, for the stall finding, until a final
-checkpoint covers it, not only until the host logs it. While the log is frozen for a handoff, a bridge keeps its pending message rather than
-drop it, and on following a handoff or a move whose base is its whole replica it keeps the replica rather than replay
-the log.
+target and checks the next tenure's notices under the key its state names. The bridge then signs the first
+`host.failure` of tenure + 2 after the winner's notice that checks out (base the frozen log, base note the host's
+checkpoint of it, target neither that host nor the winner), or posts one naming the first such member in rotation that
+holds the base, and follows its target once two-thirds signed, as for any exit; it still follows the winner should it
+serve first. A bridge that followed a winner that served late takes a notice of its next tenure whose base is the frozen
+log its tenure began at, checking the base note under the key of the host at the base (the origin
+`<name>/s/<swarm>/<tenure>` naming its note key), and follows it the same way. The relay keeps, beside a decided
+`host.move` whose post proved the `handoff` leaf found, the first such skip it can check (`skip`; a skip's post must
+prove `moving`, `electorate` and `handoff`, or it is refused), and a notice not posted by the winner with a base note of
+the winner's tenure first marks the winner served (`served`), after which no skip decides. It follows the winner's log
+or the skip's target's (with its certificate), whichever comes first; having followed the winner, the skip still decides
+the next tenure, and a skip posted later decides it if its base note verifies under the host and origin the relay
+followed before (`prior`).
 
 ## What a bridge checks
 
