@@ -1282,8 +1282,8 @@ class State:
 
     def committee_exit(self, stmt, sigs):
         target = stmt["target"]
-        if target["key"] == self.host_key:
-            raise rule("an exit can't move to the host it leaves")
+        if target["key"] == self.host_key and self.handoff is None:
+            raise rule("an exit can't move to the host it leaves but during a handoff")
         skip = self.handoff is not None and stmt["tenure"] == self.tenure + 2
         if stmt["tenure"] != self.tenure + 1 and not skip:
             raise rule("an exit from tenure %d must start tenure %d" % (self.tenure, self.tenure + 1))
