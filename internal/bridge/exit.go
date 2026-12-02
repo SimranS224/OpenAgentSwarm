@@ -78,8 +78,11 @@ func (b *Bridge) failureLocked() string {
 	}
 	stall := b.stallAfter()
 	waiting := b.pending != nil
+	// Under rules 5 a relayed message waits until a final checkpoint covers it, not only until the host logs it: a host
+	// that logs messages and never has its checkpoints witnessed stalls.
+	final := sizeOf(b.cp)
 	for _, r := range b.relayed {
-		waiting = waiting || r.Status == "waiting"
+		waiting = waiting || r.Status == "waiting" || (b.st.RulesIn() >= 5 && r.Status == "logged" && r.Logged >= final)
 	}
 	if waiting && !b.lastAdvance.IsZero() && time.Since(b.lastAdvance) > stall {
 		return "stall"

@@ -147,6 +147,9 @@ func joinThrough(t *testing.T, ctx context.Context, b *bridge.Bridge, id, agent 
 // leader logs epoch.end once drand passes its term, the next takes the frozen log over without signatures, the
 // members follow, and every message either member sent is in the log on every replica.
 func TestCommitteeRotates(t *testing.T) {
+	if raceEnabled {
+		t.Skip("too slow under the race detector; CI runs it without")
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	c := startCommittee(t, ctx, false)

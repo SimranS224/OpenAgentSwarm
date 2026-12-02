@@ -1524,7 +1524,8 @@ no `epoch.end`, or `handoff_rounds` past the round it first read after an `epoch
 that checks out. It then posts an exit notice naming the first member, in rotation from the leader of drand's epoch,
 that isn't the host being left or the member a stalled handoff named and holds the base; the frozen log may be the
 base. Such a notice checks out for bridges and for the relay, whose proof then carries the `handoff` leaf of the state
-at the base beside `moving`. While the log is frozen for a handoff, a bridge keeps its pending message rather than
+at the base beside `moving`. Under rules 5 a relayed message counts as waiting, for the stall finding, until a final
+checkpoint covers it, not only until the host logs it. While the log is frozen for a handoff, a bridge keeps its pending message rather than
 drop it, and on following a handoff or a move whose base is its whole replica it keeps the replica rather than replay
 the log.
 

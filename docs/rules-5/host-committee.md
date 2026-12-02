@@ -280,8 +280,9 @@ Built, under `RulesIn() >= 5` (rules 1 to 4 replay exactly as before: their vect
   (refusing to take over without reading the relay), `Retire`.
 - Standby: a takeover at each turn (`promoted` records the tenure), the tenure it handed on retired, the takeover's
   round named where the rules ask.
-- Bridge: the `handoff` findings (overstay, stalled handoff), the rotation's exit targets, skip notices, the forced
-  inclusion check, a pending message kept across a frozen handoff, the replica kept when the base is all of it.
+- Bridge: the `handoff` findings (overstay, stalled handoff), a relayed message waiting until a final checkpoint covers
+  it, the rotation's exit targets, skip notices, the forced inclusion check, a pending message kept across a frozen
+  handoff, the replica kept when the base is all of it.
 - Relay: a skip's notice decides, by the `handoff` leaf its proof carries.
 - End to end: `TestCommitteeRotates` (three hosts through five tenures while two members post),
   `TestCommitteeSkipsAMemberThatIsDown`, and `TestChaosCommitteeForcedInclusion` (a leader withholds a member's post;
@@ -293,8 +294,6 @@ Left to do:
   vectors), but bridges don't yet post or check a notice of tenure + 2, nor find a winner silent, nor does the relay
   decide one. Until then a member that wins the relay for its turn and never serves holds the swarm until it returns,
   as a voted move's standby does today.
-- **Stall on witnessed**: a bridge still settles a relayed message once it is logged, not once a witnessed checkpoint
-  covers it, so a leader that logs and never has its checkpoints witnessed raises `UNWITNESSED` but isn't failed.
 - The forced-inclusion check is made at the new host's first clock entry, not at its first member entry outside the
   forced set, and doesn't check the relay's order.
 - `oas create` and `oas propose` don't offer a committee yet; a policy names one in JSON.
