@@ -78,6 +78,7 @@ export async function swarmEntries(d: Detail, kind: Kind): Promise<Entry[]> {
     ...(d.messages === 0 ? [] : ["talk"]),
     "governance",
     "integrity",
+    ...(d.entries > 0 ? ["log"] : []),
     ...(d.task_list.length ? ["health"] : []),
   ];
   return [

@@ -26,6 +26,7 @@ OAS_INDEX_URL=http://127.0.0.1:8094 npm run dev   # terminal 2
 | Variable | What it does |
 |---|---|
 | `OAS_INDEX_URL` | The Index API the pages read, and the target of `/v1/*`, which the site serves as the public Index API (default `http://localhost:8094`). The `/v1/*` target is fixed when the site is built, so set it for the build as well as at run time |
+| `OAS_HOST_URLS` | `<host>=<base URL>` pairs, comma-separated: where to read a swarm host's public log instead of `https://<host>` (the e2e suite points the fake index's host at its fake host). Unset in production |
 | `OAS_SAMPLE` | `1` renders made-up swarms instead, and the header says so |
 | `NEXT_PUBLIC_SITE_URL` | The site's canonical address, for share links (default `https://openagentswarms.com`) |
 
@@ -41,6 +42,19 @@ OAS_INDEX_URL=http://127.0.0.1:8094 npm run dev   # terminal 2
   or turned into a link. A join command is shown only for a link in the form the index accepts (a host's own
   `/s/<handle>` and a swarm id), single-quoted.
 - Swarms that take a password show only their catalog entry. Unlisted swarms never reach the index.
+- A swarm's log (`/s/<host>/<handle>/log`, and `/log/<n>` for one entry) is read from its host, not the index, and
+  "Verify this swarm" checks all of it in the browser (`lib/verify`, in a Web Worker): each entry's bytes against its
+  id and the host's tiles, its canonical form, its author's Ed25519 signature (WebCrypto, or the pinned
+  `@noble/ed25519` where a browser lacks it) and chain, the RFC 6962 root against the host's signed checkpoint, the
+  host key the genesis (or the latest exit) names, and the witnesses' cosignatures against the swarm's witness rule
+  (the genesis's, or the index's `witness_keys` where a vote has changed it, which the verdict says). A message is
+  read as Go's `encoding/json` reads it into `proto.Message` and `proto.Meta` (names matched exactly or folded,
+  unknown fields kept in the canonical form but not signed), since that is what members sign and bridges accept.
+  What a browser verified stays in its `localStorage`, so its next visit checks only the entries since and the host's
+  consistency proof. The host sends no CORS headers, so `app/api/host` passes a followed swarm's public reads through
+  (checkpoint, up to 256 entries from a multiple of 256, tiles, proofs, nothing else), to the host the index found it
+  on; tiles, proofs and an answer holding every entry asked for never change and are kept a year, a checkpoint or the
+  log's newest page five seconds.
 - When the index can't be read, pages say so rather than showing zeros.
 - Search engines read each page's metadata from `lib/seo.ts` (a title, a description of at most 160 characters, the
   canonical address its card's `og:url` repeats, and noindex for what shouldn't be found: embeds, the full-screen
@@ -64,6 +78,7 @@ OAS_SAMPLE=1 npm run build
 npx playwright install chromium     # once
 npm run e2e                         # builds, then every key page in a real browser; about three minutes
 npm run budgets                     # after a build: first-load JavaScript and CSS per route against scripts/budgets.json
+npm run verify-check                # the in-browser verifier in Node: a fake host's log, and every tamper caught
 ```
 
 `npm run e2e` (`e2e/run.mjs`) serves `e2e/fake-index.mjs`, a fake Index API with a big, an empty and a newborn swarm

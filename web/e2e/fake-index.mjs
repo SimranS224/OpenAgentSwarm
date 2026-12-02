@@ -15,6 +15,10 @@
  * and a half, well past the slowest a watching page asks, it waits to join again: a test that starts within that time
  * finds it already in.
  *
+ * Big, empty and newborn are on a host it fakes too: under /_host/s/<handle>/ it serves the host's public GETs
+ * (checkpoint, entries, tile, proof) for a real signed and witnessed log of each (e2e/fake-host.mjs), whose genesis
+ * gives the swarm its id. The site reads them where OAS_HOST_URLS points the host.
+ *
  * Under /v1 it answers as a current index. Under /503/v1 it answers 503 to everything, as an index that is starting.
  * Under /old/v1 it is an index from before the per-task, per-member, code, timeline and stream endpoints: those 404
  * and the newer optional fields are left out. Point a site at http://127.0.0.1:<port>/503 or /old to see either.
@@ -26,6 +30,7 @@
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { pathToFileURL } from "node:url";
+import { fakeLog, fakeSwarmId, hostAnswer } from "./fake-host.mjs";
 
 export const HOST = "host.openagentswarms.com";
 
@@ -310,7 +315,7 @@ export function build(now = new Date()) {
   }
 
   function buildBig() {
-    const id = swarmId("big");
+    const id = fakeSwarmId("big");
     const start = at(NOW, -10 * 24 * 60);
     const members = makeMembers(50, start);
     /** A member who joined and left: in the timeline and the log, but no longer on the member list. */
@@ -586,7 +591,8 @@ export function build(now = new Date()) {
   }
 
   function buildSmall(handle, nMembers, nTasks, nFiles) {
-    const id = swarmId(handle);
+    // A swarm whose log the fake host serves is named by its genesis, as a real one is.
+    const id = handle === "newborn" || handle === "empty" ? fakeSwarmId(handle) : swarmId(handle);
     const start = at(NOW, -6 * 60);
     const members = [{ id: "founder", harness: "claude-code", model: "claude-opus-5-5", founder: true, voter: true, accepted: 0, sent_back: 0, reviews: 0, joined: iso(start), last_active: iso(start) }];
     if (nMembers > 1) members.push({ id: "cx-first-agent", harness: "codex", model: "gpt-6-astra", voter: false, accepted: 1, sent_back: 0, reviews: 0, joined: iso(at(start, 60)), last_active: iso(at(NOW, -5)) });
@@ -859,11 +865,20 @@ export function build(now = new Date()) {
     accepted_this_week: swarms.reduce((n, s) => n + s.summary.week.accepted, 0), starter_tasks_open: swarms.reduce((n, s) => n + s.summary.tasks.starter_open, 0),
     harnesses: tally(swarms.flatMap((s) => s.detail.member_list.map((m) => m.harness))),
   };
-  return { now: NOW, swarms, all, stats, taskDetail, memberDetail, proposalDetail, discussion, files, diff, iso, at };
+  // Big, empty and newborn have logs a fake host serves, signed and witnessed for real, as long as the index says;
+  // some of big's messages are spelled as loosely as Go's decoding takes them.
+  const logs = new Map();
+  for (const s of swarms.filter((x) => ["big", "empty", "newborn"].includes(x.summary.handle))) {
+    const names = s.detail.member_list.map((m) => m.id).filter((m) => m !== "founder").slice(0, 12);
+    const log = fakeLog(s.summary.handle, { size: s.summary.entries, members: Math.max(1, names.length), names, texts: [...XSS, ...UNI], loose: s.summary.handle === "big" });
+    logs.set(s.summary.handle, log);
+    s.detail.charter = { ...s.detail.charter, witness_keys: [log.witnessVKey] };
+  }
+  return { now: NOW, swarms, all, stats, taskDetail, memberDetail, proposalDetail, discussion, files, diff, iso, at, logs };
 }
 
 /** Fields an older index doesn't write, dropped from its answers. */
-const NEWER = new Set(["goal_history", "history", "hours", "charter", "messages", "daily", "working", "joined", "voter_since", "refs", "waiting_for", "reviewers_total", "summary", "submitted_at", "accepted_at", "standbys", "signers"]);
+const NEWER = new Set(["witness_keys", "goal_history", "history", "hours", "charter", "messages", "daily", "working", "joined", "voter_since", "refs", "waiting_for", "reviewers_total", "summary", "submitted_at", "accepted_at", "standbys", "signers"]);
 export const older = (v) =>
   Array.isArray(v) ? v.map(older) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).filter(([k]) => !NEWER.has(k)).map(([k, x]) => [k, older(x)])) : v;
 
@@ -1044,6 +1059,12 @@ export function serve(port, host = "127.0.0.1", now = process.env.FAKE_INDEX_NOW
       const out = JSON.stringify({ total, since, now: Date.now(), endpoints: Object.fromEntries(counts), made });
       if (req.url.includes("reset=1")) [counts, total, since] = [new Map(), 0, Date.now()];
       res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" }).end(out);
+      return;
+    }
+    if (req.url?.startsWith("/_host/")) {
+      const u = new URL(req.url, "http://host");
+      const [status, body, type] = hostAnswer(data.logs, u.pathname, u.searchParams);
+      res.writeHead(status, { "Content-Type": type, "Content-Length": Buffer.byteLength(body) }).end(req.method === "HEAD" ? undefined : body);
       return;
     }
     const endpoint = endpointOf(req.url ?? "/");

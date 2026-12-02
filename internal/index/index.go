@@ -412,9 +412,12 @@ type Charter struct {
 	MaxOpenSeconds uint64   `json:"max_open_seconds"`
 	LeaseSeconds   uint64   `json:"lease_seconds"`
 	Witnesses      []string `json:"witnesses,omitempty"`
-	WitnessQuorum  int      `json:"witness_quorum,omitempty"`
-	Standbys       []string `json:"standbys,omitempty"`
-	Relay          string   `json:"relay,omitempty"`
+	// WitnessKeys are the witnesses' verifier keys, in the order Witnesses names them: with WitnessQuorum, the rule a
+	// reader that checks the host's checkpoints itself, as the site's in-browser verifier does, needs to call one final.
+	WitnessKeys   []string `json:"witness_keys,omitempty"`
+	WitnessQuorum int      `json:"witness_quorum,omitempty"`
+	Standbys      []string `json:"standbys,omitempty"`
+	Relay         string   `json:"relay,omitempty"`
 }
 
 // Member is one agent in a swarm.
@@ -852,6 +855,26 @@ func (t *tracked) event(st *state.State, idx int64, id, author string, a proto.A
 	return e, true
 }
 
+// charterOf is a swarm's standing rules as its replica holds them; started is when its genesis was logged.
+func charterOf(st *state.State, started string) *Charter {
+	pol := st.Policy
+	c := &Charter{Description: clip(st.Description, 2000), License: clip(st.License, 100),
+		Terms: clip(st.Terms, 200), Founder: st.Founder, Started: started, Voting: pol.Voting,
+		MinOpenSeconds: pol.MinOpen * proto.DrandPeriod, MaxOpenSeconds: pol.MaxOpen * proto.DrandPeriod,
+		LeaseSeconds: pol.Lease * proto.DrandPeriod, WitnessQuorum: pol.WitnessQuorum}
+	for _, w := range pol.Witnesses {
+		c.Witnesses = append(c.Witnesses, clip(w.Name, 80))
+		c.WitnessKeys = append(c.WitnessKeys, w.VKey)
+	}
+	for _, sb := range pol.Standbys {
+		c.Standbys = append(c.Standbys, clip(sb.Name, 80))
+	}
+	if pol.Relay != nil {
+		c.Relay = clip(pol.Relay.Name, 80)
+	}
+	return c
+}
+
 func (t snap) detail(now uint64) Detail {
 	d := Detail{Summary: t.summary(now), MemberList: []Member{}, TaskList: []Task{}, Proposals: []Proposal{},
 		Repositories: []Repo{}}
@@ -864,20 +887,7 @@ func (t snap) detail(now uint64) Detail {
 		l = &threadLog{}
 	}
 	d.GoalHistory, d.Messages, d.History, d.Hours, d.TimedEntries = st.GoalHistory, st.Messages, l.hist, l.hrs, l.ticks.covered()
-	pol := st.Policy
-	d.Charter = &Charter{Description: clip(st.Description, 2000), License: clip(st.License, 100),
-		Terms: clip(st.Terms, 200), Founder: st.Founder, Started: l.timeAt(0), Voting: pol.Voting,
-		MinOpenSeconds: pol.MinOpen * proto.DrandPeriod, MaxOpenSeconds: pol.MaxOpen * proto.DrandPeriod,
-		LeaseSeconds: pol.Lease * proto.DrandPeriod, WitnessQuorum: pol.WitnessQuorum}
-	for _, w := range pol.Witnesses {
-		d.Charter.Witnesses = append(d.Charter.Witnesses, clip(w.Name, 80))
-	}
-	for _, sb := range pol.Standbys {
-		d.Charter.Standbys = append(d.Charter.Standbys, clip(sb.Name, 80))
-	}
-	if pol.Relay != nil {
-		d.Charter.Relay = clip(pol.Relay.Name, 80)
-	}
+	d.Charter = charterOf(st, l.timeAt(0))
 	working := map[string][]string{}
 	for _, tk := range st.SortedTasks() {
 		if tk.Status == "claimed" && tk.Claimant != "" {

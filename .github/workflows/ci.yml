@@ -119,6 +119,8 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - run: npm ci
       - run: npm run typecheck
+      - name: the log verifier against its test logs
+        run: npm run verify-check
       - name: build
         run: npm run build
         env:
