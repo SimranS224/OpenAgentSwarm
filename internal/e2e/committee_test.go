@@ -2,6 +2,7 @@ package e2e
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -70,6 +71,23 @@ func startCommittee(t *testing.T, ctx context.Context, withRelay bool) *committe
 	return c
 }
 
+// founderMember is the founder's membership, reading drand as a member of a swarm on the public beacon does.
+func (c *committeeRig) founderMember(t *testing.T) *bridge.Bridge {
+	t.Helper()
+	dir := t.TempDir()
+	hk, vk := hostVKey(t, c.genesis.url)
+	if err := bridge.WriteConfig(dir, bridge.Config{SwarmURL: c.url, SwarmID: c.id, Agent: "founder", HostKey: hk,
+		HostVKey: vk, Harness: "none", Autonomy: "watch", Workspace: t.TempDir(), DrandURL: c.drandURL}); err != nil {
+		t.Fatal(err)
+	}
+	writeKey(t, dir, c.founder)
+	b, err := bridge.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
 // hostOf is the base URL of whoever serves the swarm a bridge follows.
 func hostOf(b *bridge.Bridge) string {
 	u := b.Config().SwarmURL
@@ -113,7 +131,8 @@ func joinThrough(t *testing.T, ctx context.Context, b *bridge.Bridge, id, agent 
 	dir := t.TempDir()
 	hk, vk := hostVKey(t, hostOf(b))
 	if err := bridge.WriteConfig(dir, bridge.Config{SwarmURL: b.Config().SwarmURL, SwarmID: id, Agent: agent,
-		HostKey: hk, HostVKey: vk, Harness: "none", Autonomy: "watch", Workspace: t.TempDir()}); err != nil {
+		HostKey: hk, HostVKey: vk, Harness: "none", Autonomy: "watch", Workspace: t.TempDir(),
+		DrandURL: b.Config().DrandURL}); err != nil {
 		t.Fatal(err)
 	}
 	writeKey(t, dir, key)
@@ -189,4 +208,83 @@ func TestCommitteeRotates(t *testing.T) {
 		}
 	}
 	t.Logf("tenure %d after %d posts; leaders %v", st.Tenure, sent, leaders)
+}
+
+// TestCommitteeSkipsAMemberThatIsDown stops the member whose epoch comes next. The leader ends its term and the log
+// freezes for that member, which never claims it. handoff_rounds later every bridge finds the handoff stalled, posts
+// an exit from the frozen log to the next member in rotation, and signs it; the relay decides it, the member takes
+// the swarm over with the electorate's signatures, and the members follow and go on.
+func TestCommitteeSkipsAMemberThatIsDown(t *testing.T) {
+	if raceEnabled {
+		t.Skip("too slow under the race detector; CI runs it without")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	c := startCommittee(t, ctx, true)
+	start := func(b *bridge.Bridge) *bridge.Bridge {
+		b.RelayEvery, b.CheckpointEvery, b.DrandEvery = 300*time.Millisecond, 300*time.Millisecond, 500*time.Millisecond
+		goWait(t, ctx, func(ctx context.Context) { b.Follow(ctx) })
+		return b
+	}
+	fb := start(c.founderMember(t))
+	until := func(what string, d time.Duration, ok func() bool) {
+		t.Helper()
+		for end := time.Now().Add(d); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+			if ok() {
+				return
+			}
+		}
+		t.Fatalf("timed out waiting for %s; founder's alarms %v", what, alarms(fb))
+	}
+	until("the first leader", 60*time.Second, func() bool { st := fb.State(); return st.Tenure >= 1 && st.Moving == nil })
+	alice := start(joinThrough(t, ctx, fb, c.id, "alice"))
+	sendThrough(t, ctx, alice, map[string]any{"oas": "msg.post"}, "alice is here")
+
+	st := fb.State()
+	end, _ := st.TermEnd()
+	next := st.LeaderOf(st.EpochOf(end))
+	down := -1
+	for i, s := range c.members {
+		if s.Info().Key == next.Key {
+			down = i
+		}
+	}
+	c.stops[down]()
+	frozen := st.Tenure
+	until("the term to end", 60*time.Second, func() bool { return fb.State().Moving != nil })
+	if got := fb.State().Moving.Name; got != next.Name {
+		t.Fatalf("the log froze for %s, not %s", got, next.Name)
+	}
+	until("a skip past "+next.Name, 120*time.Second, func() bool {
+		st := fb.State()
+		return st.Tenure > frozen && st.Moving == nil && st.HostKey != next.Key &&
+			alice.State().Tenure == st.Tenure
+	})
+	sendThrough(t, ctx, alice, map[string]any{"oas": "msg.post"}, "after the skip")
+	sendThrough(t, ctx, fb, map[string]any{"oas": "msg.post"}, "the founder too")
+
+	var exit struct {
+		Tenure     int               `json:"tenure"`
+		Target     state.Standby     `json:"target"`
+		Signatures []json.RawMessage `json:"signatures"`
+		Round      uint64            `json:"round"`
+	}
+	for _, e := range fb.Entries(0, 1<<20) {
+		var m proto.Message
+		if json.Unmarshal(e.Raw, &m) != nil {
+			continue
+		}
+		if a, ok := m.Action(); ok && a.Kind == "host.exit" {
+			var x = exit
+			if a.Decode(&x) == nil && x.Tenure == frozen+1 {
+				exit = x
+			}
+		}
+	}
+	if exit.Target.Key == next.Key || len(exit.Signatures) < 2 || exit.Round == 0 {
+		t.Fatalf("tenure %d's host.exit: to %s with %d signatures at round %d", frozen+1, exit.Target.Name,
+			len(exit.Signatures), exit.Round)
+	}
+	t.Logf("%s was down at its turn; %s took tenure %d over with %d signatures at round %d", next.Name,
+		exit.Target.Name, frozen+1, len(exit.Signatures), exit.Round)
 }

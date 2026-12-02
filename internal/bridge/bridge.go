@@ -296,26 +296,28 @@ type Bridge struct {
 	// RelayAfter is how long to wait for the host to log an acknowledged message before relaying it (default 60 s),
 	// and RelayEvery how often to read the relay (default 10 s).
 	RelayAfter, RelayEvery time.Duration
-	pending                *pendingMsg       // a message the host hasn't logged, held by the relay
-	relayName              string            // the relay the entries below came from
-	relayNext              int64             // the next relay entry to read
-	relayed                []*RelayedEntry   // relay entries read so far
-	omissions              []Omission        // failure proofs: relay messages the host left out
-	disputed               map[string]string // proposals that closed without a vote the relay held on time
-	closedAt               map[string]uint64 // the round each proposal closed at, in this replay
-	tickRounds             []tickAt          // each tick's log index and round
-	refused                map[int64]bool    // log indexes of entries the rules refused (each raised an alarm)
-	forkSeen               bool              // the host showed this bridge a fork
-	lastAdvance            time.Time         // when the final checkpoint last grew
-	noticePosted           bool              // this bridge proposed an exit this tenure
-	exitMsgs               []*RelayedEntry   // exit and move notices and exit signatures read from the relay
-	firstNotice            *exitNotice       // the relay's first notice of the next tenure this replica can check
-	moveClaimed            bool              // this standby posted the host.move announcing the move it takes
-	exitSigned             *state.ExitStatement
-	exitCert               *ExitCert
-	exitState              *state.State // the state at an exit's base, cached
-	exitStateAt            int64
-	sizeMaps               []state.SizeMap // the state maps after the latest entries (statecheck.go)
+	// DrandEvery, if set, is how often the bridge reads drand, in place of drandEvery's.
+	DrandEvery   time.Duration
+	pending      *pendingMsg       // a message the host hasn't logged, held by the relay
+	relayName    string            // the relay the entries below came from
+	relayNext    int64             // the next relay entry to read
+	relayed      []*RelayedEntry   // relay entries read so far
+	omissions    []Omission        // failure proofs: relay messages the host left out
+	disputed     map[string]string // proposals that closed without a vote the relay held on time
+	closedAt     map[string]uint64 // the round each proposal closed at, in this replay
+	tickRounds   []tickAt          // each tick's log index and round
+	refused      map[int64]bool    // log indexes of entries the rules refused (each raised an alarm)
+	forkSeen     bool              // the host showed this bridge a fork
+	lastAdvance  time.Time         // when the final checkpoint last grew
+	noticePosted bool              // this bridge proposed an exit this tenure
+	exitMsgs     []*RelayedEntry   // exit and move notices and exit signatures read from the relay
+	firstNotice  *exitNotice       // the relay's first notice of the next tenure this replica can check
+	moveClaimed  bool              // this standby posted the host.move announcing the move it takes
+	exitSigned   *state.ExitStatement
+	exitCert     *ExitCert
+	exitState    *state.State // the state at an exit's base, cached
+	exitStateAt  int64
+	sizeMaps     []state.SizeMap // the state maps after the latest entries (statecheck.go)
 	// CheckpointEvery is how often the bridge checks the host's checkpoint; zero means every 5 seconds.
 	CheckpointEvery time.Duration
 	hostSize        int64            // the largest checkpoint size the host has signed that this bridge has seen

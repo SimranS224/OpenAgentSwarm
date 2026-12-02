@@ -126,6 +126,9 @@ func satAdd(a, b uint64) uint64 {
 // drandEvery is how often pollDrand reads drand: a minute, or under a rules-5 committee a quarter of handoff_rounds
 // (at least a second), so a term's end or a stalled handoff is found within that.
 func (b *Bridge) drandEvery() time.Duration {
+	if b.DrandEvery > 0 {
+		return b.DrandEvery
+	}
 	b.mu.Lock()
 	c := b.st.CommitteeOn()
 	b.mu.Unlock()

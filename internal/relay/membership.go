@@ -54,7 +54,8 @@ type Submission struct {
 // everything in the log, so the relay checks no drand signature.
 //
 // A notice of the next tenure (host.failure or host.move) also carries Moving: the moving leaf of the state at its base,
-// proved against the state root its base note names.
+// proved against the state root its base note names, and, where a rules-5 committee's handoff froze the log there, its
+// handoff leaf.
 type Proof struct {
 	Checkpoint string     `json:"checkpoint"`
 	Tick       TickProof  `json:"tick"`
@@ -63,6 +64,7 @@ type Proof struct {
 	Base       *BaseProof `json:"base,omitempty"`
 	Host       *Leaf      `json:"host,omitempty"`
 	Moving     *Leaf      `json:"moving,omitempty"`
+	Handoff    *Leaf      `json:"handoff,omitempty"`
 }
 
 // BaseProof is what a bridge whose swarm changed host adds to a proof, so the relay can follow it to the new host: the
@@ -558,7 +560,8 @@ func (r *Relay) decide(t trust, swarm, id string, meta proto.Meta, m proto.Messa
 }
 
 // movingAtBase checks the moving leaf of the state at a notice's base against the state root its base note names: a
-// move to the target that has taken effect for a host.move, and no move, or one to the target, for a host.failure.
+// move to the target that has taken effect for a host.move, and no move, one to the target, or a rules-5 committee's
+// handoff (its handoff leaf, the host it ends not the target) for a host.failure.
 // Only the state after the base's entries shows a passed move, which takes effect after the last tick that could.
 func movingAtBase(cp *tlog.Checkpoint, p *Proof, move bool, target standby) error {
 	raw, err := cp.StateRoot()
@@ -582,6 +585,18 @@ func movingAtBase(cp *tlog.Checkpoint, p *Proof, move bool, target standby) erro
 		return nil
 	case err != nil:
 		return fmt.Errorf("its moving leaf: %v", err)
+	case moving != target && !move && p.Handoff != nil:
+		// A rules-5 committee's handoff: an exit may skip the member it froze the log for, to any member but the host
+		// it leaves.
+		var h struct {
+			From string `json:"from"`
+		}
+		if err := verifyLeaf(root, "handoff", *p.Handoff, &h); err != nil {
+			return fmt.Errorf("its handoff leaf: %v", err)
+		}
+		if h.From == target.Key {
+			return errors.New("an exit from a handoff can't go back to the host it leaves")
+		}
 	case moving != target:
 		return fmt.Errorf("the state at its base moves to %s, not %s", moving.Name, target.Name)
 	}
