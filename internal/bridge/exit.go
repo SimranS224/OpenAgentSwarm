@@ -989,8 +989,14 @@ func (b *Bridge) tryRepoint(ctx context.Context, cert ExitCert) {
 	if len(b.st.Policy.Standbys) == 0 {
 		next = ". The policy names no standby now: voters can name one with oas propose-standby <url> --rationale …"
 	}
-	b.alarm(fmt.Sprintf("EXIT: this membership now follows %s, which carried the log over at entry %d (tenure %d)%s",
-		cert.Statement.Target.Name, cert.Statement.BaseSize, cert.Statement.Tenure, next))
+	if len(cert.Signatures) == 0 {
+		// A move or a committee's handoff: the log named the next host, so following it is the plan, not a finding.
+		b.log.Printf("move: this membership now follows %s, which carried the log over at entry %d (tenure %d)%s",
+			cert.Statement.Target.Name, cert.Statement.BaseSize, cert.Statement.Tenure, next)
+	} else {
+		b.alarm(fmt.Sprintf("EXIT: this membership now follows %s, which carried the log over at entry %d (tenure %d)%s",
+			cert.Statement.Target.Name, cert.Statement.BaseSize, cert.Statement.Tenure, next))
+	}
 	b.mu.Unlock()
 	for _, m := range mine {
 		if _, err := b.deliver(ctx, m); err != nil {

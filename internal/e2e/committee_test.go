@@ -195,7 +195,8 @@ func TestCommitteeRotates(t *testing.T) {
 	})
 	for _, b := range []*bridge.Bridge{fb, alice} {
 		for _, a := range alarms(b) {
-			if strings.Contains(a, "CENSORED") || strings.Contains(a, "FORK") || strings.Contains(a, "breaks the rules") {
+			if strings.Contains(a, "CENSORED") || strings.Contains(a, "FORK") || strings.Contains(a, "breaks the rules") ||
+				strings.Contains(a, "EXIT:") {
 				t.Fatalf("%s raised %q", b.Config().Agent, a)
 			}
 		}

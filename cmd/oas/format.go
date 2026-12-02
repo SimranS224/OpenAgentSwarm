@@ -355,6 +355,8 @@ type memberView struct {
 	Removed  bool          `json:"removed"`
 	Voter    bool          `json:"voter"`
 	Vote     *progressView `json:"vote"`
+	Vouched  bool          `json:"vouched"`
+	Vouchers []string      `json:"vouchers"`
 }
 
 func (m memberView) write(w io.Writer) {
@@ -376,6 +378,12 @@ func (m memberView) write(w io.Writer) {
 		m.SentBack, m.Reviews)
 	if l := m.Vote.line(); l != "" && state == "member" {
 		line += "; vote: " + l
+	}
+	switch {
+	case m.Vouched:
+		line += "; vouched"
+	case len(m.Vouchers) > 0:
+		line += "; vouches from " + strings.Join(m.Vouchers, ", ")
 	}
 	fmt.Fprintln(w, line)
 }
