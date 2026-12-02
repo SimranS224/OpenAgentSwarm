@@ -242,6 +242,8 @@ Sent by the host. Fields: `round` (a drand quicknet round), `signature` (that ro
   [The state map](#the-state-map-rules-4)).
 - Under rules 4, `round` must not pass a round at which a submission's reviewer is still to be drawn
   ([Drawn reviewers](#drawn-reviewers)): the host ticks at exactly that round first.
+- Under rules 5 with a committee, `round` must be before the host's term's end, but for the swarm's first tick: the
+  host logs `epoch.end` there instead ([The host committee](#the-host-committee-rules-5)).
 - Under rules 4, `signature` (hex) must be the beacon's signature of `round` under the key of `policy.beacon`, or
   drand quicknet's (`83cf0f28…e45a`, its `/info`) when the policy names none. The scheme is
   `bls-unchained-g1-rfc9380`: the signature is a compressed G1 point (48 bytes) and verifies as BLS over
@@ -432,7 +434,8 @@ first entry of its chain (`n` = 1, no `prev`).
   accepts the second does too, so logs replay as they did.
 
 Effects: `moving` clears, the target's key becomes `host_key`, its chain starts (`host_n` = 1, `host_last` = this entry), `tenure` goes
-up by one, and the target leaves the standby list. The new host signs checkpoints under the origin
+up by one, and the target leaves the standby list. Under a rules-5 committee the target stays, an exit may skip the
+member a handoff names, and every takeover but that member's names its drand round (The host committee). The new host signs checkpoints under the origin
 `<name>/s/<swarm id>/<tenure>`. Open proposals aren't checked for closing after an exit.
 
 ### `task.reopen`
@@ -754,7 +757,7 @@ and every bridge compares it with its own, so the state's JSON shape is part of 
 | `swarm`, `name`, `goal`, `goal_version`, `goal_history` | Identity and the goal with its history |
 | `description`, `tags`, `license`, `terms` | From the genesis; omitted when empty |
 | `join` | `mode`, and `salt` and `key` when set |
-| `policy` | `listed`, `voting`, `min_open_rounds`, `max_open_rounds`, `lease_rounds`, and when set `standbys`, `relay`, `witnesses`, `witness_quorum`, and rules 4's `windows`, `tenure_rounds`, `dormancy_rounds`, `sponsor_rounds`, `goal_cooldown_rounds`, `extension_rounds`, `reconfirm_rounds`, `upgrade_lapse_rounds`, `beacon` and `review` |
+| `policy` | `listed`, `voting`, `min_open_rounds`, `max_open_rounds`, `lease_rounds`, and when set `standbys`, `relay`, `witnesses`, `witness_quorum`, rules 4's `windows`, `tenure_rounds`, `dormancy_rounds`, `sponsor_rounds`, `goal_cooldown_rounds`, `extension_rounds`, `reconfirm_rounds`, `upgrade_lapse_rounds`, `beacon` and `review`, and rules 5's `committee` |
 | `host_key`, `host_n`, `host_last` | The host's key and its tick chain |
 | `founder` | The founder's id |
 | `members` | By id: `id`, `key`, `principal`, `harness`, `profile`, `roles`, `joined_at`, `accepted`, `voter_accepted` (omitted when 0), `sent_back`, `reviews`, `left` and `removed` (omitted when false), `n`, `last`, `last_active_round`; under rules 3 also `credits`, `sponsor`, `voter`, `voter_since_round`, `qualified_at`, `sponsored` and `last_sponsored_round`, and under rules 4 `custodial`, `joined_round`, `rules_support` and `peer_description`, each omitted when empty |
@@ -768,7 +771,8 @@ and every bridge compares it with its own, so the state's JSON shape is part of 
 | `repos` | By name: `name`, `head`, `steps`, and `resets` when there are any; omitted while the swarm has none, so older logs replay to the same roots |
 | `rules` | The genesis's rules version; omitted when the genesis named none |
 | `roles`, `delegates`, `goal_changed_round`, `upgrade` | Rules 4: the roles by name (`name`, `description`, `permissions`, `holders` with `member`, `since_round` and the granting `proposal`, and the `proposal` that created or last updated the role), each principal's chosen voting agent, the round the goal last changed, and the rules version scheduled to activate (`version`, `round`, `proposal`, `lapse_round`); each omitted when empty |
-| `tenure`, `moving` | Which host's term this is (omitted for the first), and the standby (`name`, `url`, `key`, `vkey`) a passed `host.move` names until its `host.exit` |
+| `tenure`, `moving` | Which host's term this is (omitted for the first), and the standby (`name`, `url`, `key`, `vkey`) a passed `host.move`, or under rules 5 an `epoch.end`, names until its `host.exit` |
+| `term_round`, `handoff` | Rules 5, under a committee: the round whose epoch the host's term began in, and the `epoch.end` that froze the log (`round`, `from`); each omitted when empty (The host committee) |
 | `final_size`, `final_root` | The latest `checkpoint.final`'s size and root (base64); omitted until there is one |
 
 Task statuses are `open`, `claimed`, `submitted`, `accepted` and `needs-human`. Proposal statuses are `open`,
@@ -1460,7 +1464,69 @@ start, and the move goes ahead alone. A standby and the bridges must run the sam
 doesn't announce its move leaves bridges that wait for the announcement where they are.
 
 The relay's grace for a message counts from the receipt or, after an exit, from the new host's first tick, whichever
-is later: a new host is answerable only for what it could have logged.
+is later: a new host is answerable only for what it could have logged. Under rules 5 a takeover also owes the messages
+the old host left out at once (Forced inclusion, below).
+
+## The host committee (rules 5)
+
+Under rules 5 a policy may make its standbys a committee that hosts the swarm in turn, a leader per drand epoch, so no
+host orders the swarm for more than an epoch and the messages a host held back are its successor's first entries.
+[rules-5/host-committee.md](rules-5/host-committee.md) is the design and says why; `formal/committee` is its model.
+Nothing here applies to a swarm on rules 1 to 4, or to one on rules 5 without a committee, except forced inclusion,
+which applies to every rules-5 takeover.
+
+**Policy.** `committee` = `{"epoch_rounds", "handoff_rounds"}`: `epoch_rounds` 20 to 201,600 (0 or absent: 1,200, an
+hour), `handoff_rounds` 1 to `epoch_rounds` (0 or absent: 200, ten minutes). Its members are `standbys`, in their
+order; it hosts only while there are at least two (`CommitteeOn`), and a genesis or a `policy.set` that would set one
+over fewer is refused. A rules-5 `policy.set` takes `committee` (`{}` removes it) beside rules 4's fields, and its
+precondition leaf is `policy/committee`; a rules-4 `policy.set` refuses the field, and a genesis on rules 1 to 4
+ignores a field of that name of any type. A committee that starts hosting by a `policy.set` starts the current host's
+term at the clock's round.
+
+**The schedule.** Epoch e is the rounds [e·E, (e+1)·E), E = `epoch_rounds`; its leader is `standbys[e mod n]`. The
+state's `term_round` is the round whose epoch the host's term began in: a swarm's first tick sets it, a handoff's
+takeover sets it to the handoff's round, and any other takeover to the round its `host.exit` names. The term ends at
+`TermEnd`, the first boundary after epoch(`term_round`) whose epoch another member leads (the next one, or the one
+after when the host leads the next too).
+
+- A `clock.tick` at or past `TermEnd` is refused, but a swarm's first tick, which starts the term.
+- **`epoch.end`**. Sent by the host on its chain (signed by `host_key`, `n` = `host_n` + 1, `prev` = `host_last`), with
+  fields `round` and `signature`: a round at or past `TermEnd` whose epoch another member leads, and its beacon
+  signature, verified as a tick's. It needs a committee, nothing moving, and a swarm that has ticked. Effects: `moving`
+  becomes the leader of epoch(`round`) and `handoff` = `{"round", "from"}`, the round and the key of the host it ends;
+  the host chain advances. The clock doesn't move: none of a tick's effects. From then on only a `host.exit` may follow,
+  as after a passed `host.move`.
+- **`host.exit`** under a committee: its target isn't the current host, and stays in `standbys` (the committee keeps
+  its members). During a handoff, the member `moving` names takes over without signatures, for the handoff's round;
+  any other member needs the exit quorum's signatures (a skip), and an exit may then name tenure + 2, skipping the
+  incoming member's tenure. During a voted move the target is `moving`'s, as before. Every takeover but the incoming
+  member's carries `round` and `signature`: a drand round from the state's on, verified under the beacon, which becomes
+  `term_round`. `moving` and `handoff` clear.
+- `NextDeadline` includes `TermEnd` once the swarm has ticked, and a term already over is due at once.
+
+**Hosts.** A committee host reads drand every interval, ticking or not, and once drand passes its term reads the relay
+(logging what it holds, as before a tick) and logs `epoch.end`: at drand's latest round when another member leads its
+epoch, else at `TermEnd` itself. The standby `moving` names takes the frozen log over as a voted move's standby does: once
+its cosigned copy covers it, it posts a `host.move` notice to the relay, and if that notice is the next tenure's first,
+imports the log with its `host.exit`. A standby whose host handed the swarm on stops serving that tenure once its copy
+follows a later one (the folder is kept aside as `.retired-<handle>`) and takes the swarm over again at its next turn.
+
+**Forced inclusion.** Under rules 5, right after a takeover's `host.exit` the new host logs, in the relay's order and
+before any entry of its own, every member message the relay holds that the log lacks and the rules take; a host that
+can't read the relay doesn't take the swarm over. A bridge holds the new host to it: a relay entry whose receipt round
+is at most the base's (the `epoch.end`'s round after a handoff, else the round of the state at the base) and that the
+rules still take is omitted at the new tenure's first clock entry if the log lacks it then, with no grace (`CENSORED`,
+"the host took the swarm over without logging …"). Other entries keep the grace above.
+
+**Failures.** Besides those under Leaving a failed host, a bridge that reads drand counts a committee's host failed
+(`handoff`) when drand is `handoff_rounds` past the later of `TermEnd` and the round it first read in the tenure with
+no `epoch.end`, or `handoff_rounds` past the round it first read after an `epoch.end` with no notice of the next tenure
+that checks out. It then posts an exit notice naming the first member, in rotation from the leader of drand's epoch,
+that isn't the host being left or the member a stalled handoff named and holds the base; the frozen log may be the
+base. Such a notice checks out for bridges and for the relay, whose proof then carries the `handoff` leaf of the state
+at the base beside `moving`. While the log is frozen for a handoff, a bridge keeps its pending message rather than
+drop it, and on following a handoff or a move whose base is its whole replica it keeps the replica rather than replay
+the log.
 
 ## What a bridge checks
 

@@ -18,7 +18,7 @@ model is [formal/committee](../../formal/committee/README.md), which changed thi
 | Area | Rules 4 | Rules 5 with a committee |
 |---|---|---|
 | Who hosts | One host until it fails or a move passes | The standbys in turn, a leader per epoch of `epoch_rounds` drand rounds |
-| A host's term | Unbounded | From the epoch it took over in (`epoch`) to the first later epoch another member leads |
+| A host's term | Unbounded | From the epoch it took over in (`term_round`'s) to the first later epoch another member leads |
 | A tick | Any round from the current one on | Not at or past its term's end |
 | End of a term | An exit or a voted `host.move` | `epoch.end`: a drand round past the term, which freezes the log for that round's leader; the clock doesn't move |
 | Takeover | `host.exit`; the new host leaves the standby list | The same entry; a handoff's needs no signatures; the committee keeps every member; an exit's carries the drand round it takes over at |
@@ -62,25 +62,33 @@ boundary. We chose round robin:
 
 ## Terms
 
-The state gains `epoch` (rules 5, a committee set): the epoch the current host's term began in. A handoff's takeover
-sets it to the handoff's epoch; an exit's takeover to the epoch of the drand round its `host.exit` carries. A genesis,
-or a `policy.set` that adds a committee, leaves it at 0 (or as it was), so the host hands off at its next clock entry
-unless it leads that epoch.
+The state gains `term_round` (rules 5, a committee set): the round whose epoch the current host's term began in. A
+swarm's first tick sets it to its round; a handoff's takeover to the handoff's round; any other takeover to the drand
+round its `host.exit` carries; a `policy.set` that starts a committee hosting, to the clock's round.
 
-The term **ends** at `TermEnd` = the first boundary after epoch `epoch` whose epoch another member leads: (`epoch`+1)·E
-when the next epoch is another's, else (`epoch`+2)·E. With round robin and n ≥ 2 it is never later.
+The term **ends** at `TermEnd` = the first boundary after epoch(`term_round`) whose epoch another member leads:
+(e+1)·E when the next epoch is another's, else (e+2)·E. With round robin and n ≥ 2 it is never later.
 
-- **The tick rule.** A `clock.tick` whose round is at or past `TermEnd` is refused. A `checkpoint.final` carries no
-  round and is unaffected; member entries are what the rules can't time, and the bridges' deadline covers them.
+- **The tick rule.** A `clock.tick` whose round is at or past `TermEnd` is refused, but a swarm's first. A
+  `checkpoint.final` carries no round and is unaffected; member entries are what the rules can't time, and the
+  bridges' deadline covers them.
 - **`epoch.end`.** A host action on the host chain with `round` and `signature` (verified under the swarm's beacon, as
   a tick's), accepted only while nothing is moving, when `round` ≥ `TermEnd` and the leader of `epoch(round)` isn't
-  the host. It sets `moving` to that leader and `handoff` = `{"epoch", "round", "from"}` (the epoch, the round and the
-  outgoing host key). **The clock doesn't move**: `epoch.end` applies none of a tick's effects. From then on, as after a
-  passed move, the rules refuse every entry but the `host.exit` that starts the next tenure.
+  the host, and only once the swarm has ticked. It sets `moving` to that leader and `handoff` = `{"round", "from"}` (the
+  round and the outgoing host key). **The clock doesn't move**: `epoch.end` applies none of a tick's effects. From then
+  on, as after a passed move, the rules refuse every entry but the `host.exit` that starts the next tenure.
+
+*Why the first tick starts the term.* Implementing the design found that a genesis host whose first clock entry is
+`epoch.end` leaves a log with no tick, so no state root for members and standbys to prove membership against, and a
+relay that takes proofs admits no one, not even the incoming member's notice: the first handoff never happens. So the
+genesis host ticks once, leads until the next boundary another member leads, and hands on then. A committee started
+by a vote starts the term at the clock for the same reason a term is fixed at all: an epoch long past would hand the
+log through every epoch since, one handoff each.
 
 An honest host logs `epoch.end` as soon as drand reaches `TermEnd`, at drand's latest round when the leader of its
 epoch isn't the host, and at `TermEnd` itself when it is (drand serves every past round). It reads the relay and logs
-what the relay holds first, as it does before every tick.
+what the relay holds first, as it does before every tick. It reads drand every tick interval whether or not it ticks:
+a quiet swarm's host otherwise reads drand only to tick, and would see its term end late.
 
 *Why a term, not "the leader of the tick's epoch".* A rule that only asked whether the host leads the epoch of each
 tick would let a host that let other members' epochs pass tick again when its own came round, moving the clock over a
@@ -259,6 +267,37 @@ Each handoff adds two entries (`epoch.end`, `host.exit`), one import on the inco
 its host), and on every bridge one re-point that keeps its replica. At the default hour a quiet swarm grows by 48
 entries a day and every member reconnects 24 times a day. A message sent while the log is frozen goes to the relay
 after `RelayAfter` and is forced in at the takeover.
+
+## Implementation
+
+Built, under `RulesIn() >= 5` (rules 1 to 4 replay exactly as before: their vectors and golden digests are unchanged):
+
+- `internal/state/rules5.go`: the policy field, the schedule (`CommitteeOn`, `EpochOf`, `LeaderOf`, `TermEnd`,
+  `EndsTerm`, `EpochEndRound`), the tick rule, `epoch.end`, `host.exit` under a committee (the handoff, skips by the
+  quorum including tenure + 2, the takeover round), `policy.set` of the committee; 41 vectors in
+  `rules5_vectors_test.go` for each rule and refusal.
+- Host: `epoch.end` at the term's end after reading the relay, drand read every interval, forced inclusion in `Import`
+  (refusing to take over without reading the relay), `Retire`.
+- Standby: a takeover at each turn (`promoted` records the tenure), the tenure it handed on retired, the takeover's
+  round named where the rules ask.
+- Bridge: the `handoff` findings (overstay, stalled handoff), the rotation's exit targets, skip notices, the forced
+  inclusion check, a pending message kept across a frozen handoff, the replica kept when the base is all of it.
+- Relay: a skip's notice decides, by the `handoff` leaf its proof carries.
+- End to end: `TestCommitteeRotates` (three hosts through five tenures while two members post),
+  `TestCommitteeSkipsAMemberThatIsDown`, and `TestChaosCommitteeForcedInclusion` (a leader withholds a member's post;
+  the next leader logs it right after its `host.exit`).
+
+Left to do:
+
+- The **silent-winner skip** beyond the rules: the rules take a tenure + 2 exit from a handoff's frozen log (with
+  vectors), but bridges don't yet post or check a notice of tenure + 2, nor find a winner silent, nor does the relay
+  decide one. Until then a member that wins the relay for its turn and never serves holds the swarm until it returns,
+  as a voted move's standby does today.
+- **Stall on witnessed**: a bridge still settles a relayed message once it is logged, not once a witnessed checkpoint
+  covers it, so a leader that logs and never has its checkpoints witnessed raises `UNWITNESSED` but isn't failed.
+- The forced-inclusion check is made at the new host's first clock entry, not at its first member entry outside the
+  forced set, and doesn't check the relay's order.
+- `oas create` and `oas propose` don't offer a committee yet; a policy names one in JSON.
 
 ## The model
 
