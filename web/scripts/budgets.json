@@ -12,6 +12,7 @@
     "/": 172,
     "/s/[host]/[handle]/tasks": 169,
     "/me": 168,
+    "/offline": 168,
     "/s/[host]/[handle]/plans/[plan]": 167,
     "/s/[host]/[handle]/days": 166,
     "/embed/[host]/[handle]": 164,
@@ -82,6 +83,7 @@
     "/join": 17,
     "/embed/[host]/[handle]": 17,
     "/api-docs": 17,
+    "/offline": 17,
     "/run": 15,
     "/start": 15,
     "/_not-found": 15

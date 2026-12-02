@@ -6,6 +6,7 @@ import { IntentLink } from "@/components/IntentLink";
 import { LiveFeed } from "@/components/LiveFeed";
 import { LiveOrbit, LiveStats } from "@/components/live/LiveBits";
 import { LiveSwarm } from "@/components/live/LiveSwarm";
+import { KeepOffline } from "@/components/pwa/KeepOffline";
 import { SinceLastVisit } from "@/components/SinceLastVisit";
 import { TimelapseBar } from "@/components/TimelapseButton";
 import { PostItem } from "@/components/Thread";
@@ -61,6 +62,7 @@ export default async function SwarmOverview({ params }: Props) {
   return (
     <LiveSwarm swarm={d.id} entries={d.entries} timed={d.timed_entries} initial={events.ok ? events.data : []} tasks={liveTasks(d)} members={liveMembers(d)}>
       <JsonLd data={[swarmCrumbs(d), swarmNode(d)]} />
+      <KeepOffline swarm={{ id: d.id, host: d.host, handle: d.handle, name: clip(d.name, 60), goal: clip(d.goal, 220) }} />
       <LiveStats base={base} starterOpen={t.starter_open} voters={d.voters} week={d.week} />
       <Story d={d} />
       <SinceLastVisit
