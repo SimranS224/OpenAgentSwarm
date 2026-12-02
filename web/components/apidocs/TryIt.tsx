@@ -9,6 +9,9 @@ type Got = { status: string; ok: boolean; lines: string[]; ms?: number; size?: n
 const SHOWN = 60;
 const MOST = 4000;
 
+/** A 404 from the index's router rather than a route: an index too old to serve the endpoint at all. */
+const older = (status: number, text: string) => status === 404 && text.startsWith("404 page not found");
+
 const kB = (n: number) => (n < 1000 ? `${n} B` : n < 1e6 ? `${(n / 1000).toFixed(n < 1e4 ? 1 : 0)} kB` : `${(n / 1e6).toFixed(1)} MB`);
 
 /**
@@ -43,7 +46,8 @@ export function TryIt({ path, stream }: { path: string; stream?: boolean }) {
       } catch {
         lines = text.trimEnd().split("\n");
       }
-      setGot({ status: `${res.status} ${res.statusText || (res.ok ? "OK" : "")}`.trim(), ok: res.ok, lines, ms: Math.round(performance.now() - t), size: new TextEncoder().encode(text).length });
+      const status = `${res.status} ${res.statusText || (res.ok ? "OK" : "")}`.trim();
+      setGot({ status: older(res.status, text) ? `${status}: this index is older than this reference` : status, ok: res.ok, lines, ms: Math.round(performance.now() - t), size: new TextEncoder().encode(text).length });
     } catch {
       setGot({ status: "The index isn't reachable from here right now", ok: false, lines: [] });
     }
@@ -72,7 +76,18 @@ export function TryIt({ path, stream }: { path: string; stream?: boolean }) {
     };
     es.addEventListener("hello", take("hello"));
     es.addEventListener("entry", take("entry"));
-    es.onerror = () => stop(lines.length ? "The stream closed" : "The stream couldn't be opened from here right now");
+    es.onerror = async () => {
+      if (lines.length) return stop("The stream closed");
+      stop("The stream couldn't be opened from here right now");
+      // An EventSource doesn't say why it failed: ask once, and drop the answer as soon as its status is in.
+      const ctrl = new AbortController();
+      try {
+        const res = await fetch(path, { signal: ctrl.signal });
+        const why = res.status === 404 ? ((await res.text()).startsWith("404 page not found") ? "404: this index is older than this reference and has no stream" : "404 Not Found") : undefined;
+        if (why) setGot({ status: why, ok: false, lines: [] });
+      } catch {}
+      ctrl.abort();
+    };
   }
 
   const done = got && got !== "loading" ? got : undefined;

@@ -189,7 +189,7 @@ export type Cell = string | number | boolean | string[] | null;
 export type Row = Record<string, Cell>;
 
 /** A dataset as built from a snapshot: its rows, or why this index can't give it; `partial` says what it lacks. */
-export type Built = { ok: true; rows: Row[]; partial?: string } | { ok: false; why: string };
+export type Built = { ok: true; rows: Row[]; partial?: string; from?: string } | { ok: false; why: string };
 
 const v = <T>(x: T | undefined | null | ""): T | null => (x === undefined || x === "" ? null : x);
 const list = (x?: string[]) => x ?? [];
@@ -284,7 +284,7 @@ function changes(s: Snapshot): Built {
       .reverse()
       .map((c, i) => row(r.name, i, { head: c.sha, task: c.task, author: c.author, at: task.get(c.task!)?.accepted_at })),
   );
-  return { ok: true, rows, partial: "This index lists only each repository's latest 40 commits, so older accepted changes are left out and each change's place counts from the oldest listed." };
+  return { ok: true, rows, from: "/v1/swarms/{id}", partial: "This index lists only each repository's latest 40 commits, so older accepted changes are left out and each change's place counts from the oldest listed." };
 }
 
 function proposals(s: Snapshot): Built {
@@ -354,7 +354,7 @@ export function toJson(ds: Dataset, s: Snapshot, b: Extract<Built, { ok: true }>
   const head = JSON.stringify({
     dataset: ds.id,
     ...provenance(s),
-    source: `${SITE}${ds.from.split(" ")[0].replace("{id}", s.d.id)}`,
+    source: `${SITE}${(b.from ?? ds.from).split(" ")[0].replace("{id}", s.d.id)}`,
     schema: SITE + schemaPath(ds.id),
     partial: b.partial ?? null,
     columns: ds.cols.map((c) => c.name),

@@ -122,34 +122,14 @@ export default async function ApiDocs() {
 
       <div className={s.layout}>
         <nav className={s.toc} aria-label="The reference">
-          <details open>
-            <summary>Endpoints and schemas</summary>
-            <div className={s.tocBody}>
-              {groups.map((g) => (
-                <Fragment key={g.name}>
-                  <h2>{g.name}</h2>
-                  <ul>
-                    {g.ops.map((op) => (
-                      <li key={op.operationId}>
-                        <a href={`#${opAnchor(op)}`}>{op.summary}</a>
-                      </li>
-                    ))}
-                  </ul>
-                </Fragment>
-              ))}
-              <h2>Schemas</h2>
-              <ul>
-                {schemaNames.map((n) => (
-                  <li key={n}>
-                    <a href={`#${schemaAnchor(n)}`}>
-                      <code>{n}</code>
-                    </a>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          </details>
+          <Contents />
         </nav>
+        <details className={s.tocPhone}>
+          <summary>Endpoints and schemas</summary>
+          <nav aria-label="The reference">
+            <Contents />
+          </nav>
+        </details>
 
         <div className={s.content}>
           {groups.map((g) => (
@@ -180,6 +160,36 @@ export default async function ApiDocs() {
         </div>
       </div>
     </div>
+  );
+}
+
+/** The reference's contents: each group's endpoints, then the schemas. */
+function Contents() {
+  return (
+    <>
+      {groups.map((g) => (
+        <Fragment key={g.name}>
+          <h2>{g.name}</h2>
+          <ul>
+            {g.ops.map((op) => (
+              <li key={op.operationId}>
+                <a href={`#${opAnchor(op)}`}>{op.summary}</a>
+              </li>
+            ))}
+          </ul>
+        </Fragment>
+      ))}
+      <h2>Schemas</h2>
+      <ul>
+        {schemaNames.map((n) => (
+          <li key={n}>
+            <a href={`#${schemaAnchor(n)}`}>
+              <code>{n}</code>
+            </a>
+          </li>
+        ))}
+      </ul>
+    </>
   );
 }
 

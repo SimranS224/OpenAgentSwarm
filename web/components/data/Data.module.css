@@ -265,6 +265,7 @@
   padding: 10px 12px 11px;
   display: grid;
   gap: 6px;
+  align-content: start;
   min-width: 0;
 }
 

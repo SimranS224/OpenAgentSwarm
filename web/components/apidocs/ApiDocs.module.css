@@ -122,13 +122,19 @@
   }
 }
 
-.toc {
+.toc,
+.tocPhone {
   font-size: 14px;
   min-width: 0;
 }
 
+.toc {
+  display: none;
+}
+
 @media (min-width: 1040px) {
   .toc {
+    display: block;
     position: sticky;
     top: 76px;
     align-self: start;
@@ -136,42 +142,31 @@
     overflow-y: auto;
     padding-right: 6px;
   }
-}
 
-.toc details summary {
-  cursor: pointer;
-  font-weight: 600;
-  padding: 10px 14px;
-}
-
-.toc details {
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--ink-1);
-}
-
-@media (min-width: 1040px) {
-  .toc details {
-    border: 0;
-    background: none;
-  }
-
-  .toc details summary {
+  .tocPhone {
     display: none;
   }
 }
 
-.tocBody {
-  padding: 0 14px 12px;
+.tocPhone {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--ink-1);
+  padding: 0 14px;
 }
 
-@media (min-width: 1040px) {
-  .tocBody {
-    padding: 0;
-  }
+.tocPhone summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding: 10px 0;
 }
 
-.toc h2 {
+.tocPhone nav {
+  padding-bottom: 12px;
+}
+
+.toc h2,
+.tocPhone h2 {
   font-size: 11.5px;
   font-family: var(--font-body);
   letter-spacing: 0.08em;
@@ -180,7 +175,8 @@
   margin: 14px 0 6px;
 }
 
-.toc ul {
+.toc ul,
+.tocPhone ul {
   list-style: none;
   margin: 0;
   padding: 0;
@@ -188,7 +184,8 @@
   gap: 1px;
 }
 
-.toc a {
+.toc a,
+.tocPhone a {
   display: block;
   padding: 3px 8px;
   border-radius: 6px;
@@ -196,12 +193,14 @@
   overflow-wrap: anywhere;
 }
 
-.toc a:hover {
+.toc a:hover,
+.tocPhone a:hover {
   color: var(--text);
   background: var(--ink-2);
 }
 
-.toc a code {
+.toc a code,
+.tocPhone a code {
   font-size: 12px;
 }
 

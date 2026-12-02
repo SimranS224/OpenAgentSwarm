@@ -149,7 +149,6 @@ export function SchemaTable({ ds }: { ds: Dataset }) {
               <td>{TYPE_LABEL.get(c.type)}</td>
               <td>
                 {c.about}
-                {c.values && <span className={s.faint}> One of {c.values.join(", ")}.</span>}
                 {c.member && <span className={s.tagged}>member-written</span>}
               </td>
             </tr>
