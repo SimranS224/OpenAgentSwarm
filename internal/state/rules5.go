@@ -219,11 +219,12 @@ func checkCommittee(c *Committee, standbys []Standby) error {
 	return nil
 }
 
-// policyChange5 is a rules-5 policy.set's value: rules 4's fields, the committee ({} removes it) and the audit policy
-// (review5.go), which replaces the swarm's whole ({} goes back to its defaults).
+// policyChange5 is a rules-5 policy.set's value: rules 4's fields, the committee and vouching ({} removes either),
+// and the audit policy (review5.go), which replaces the swarm's whole ({} goes back to its defaults).
 type policyChange5 struct {
 	policyChange4
 	Committee *Committee   `json:"committee,omitempty"`
+	Vouching  *Vouching    `json:"vouching,omitempty"`
 	Audit     *AuditPolicy `json:"audit,omitempty"`
 }
 
@@ -242,12 +243,15 @@ func (s *State) parsePolicy(v string) (policyChange5, error) {
 			return c, err
 		}
 	}
+	if err := checkVouching(c.Vouching); err != nil {
+		return c, err
+	}
 	if c.Audit != nil {
 		if err := checkAuditPolicy(*c.Audit); err != nil {
 			return c, err
 		}
 	}
-	return c, c.policyChange4.check(c.Committee != nil || c.Audit != nil)
+	return c, c.policyChange4.check(c.Committee != nil || c.Vouching != nil || c.Audit != nil)
 }
 
 // checkPolicy5 checks a rules-5 policy change against the standbys it leaves a committee with.

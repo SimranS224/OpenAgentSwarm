@@ -72,7 +72,7 @@ func (s *State) touchMember(m *Member) {
 	s.cache.changed(byMember, m.ID)
 	if s.undo.first(m) {
 		was := *m
-		was.Roles, was.Credits = slices.Clone(m.Roles), slices.Clone(m.Credits)
+		was.Roles, was.Credits, was.Vouchers = slices.Clone(m.Roles), slices.Clone(m.Credits), slices.Clone(m.Vouchers)
 		was.Profile.Skills = slices.Clone(m.Profile.Skills)
 		s.undo.members = append(s.undo.members, savedMember{p: m, was: was})
 	}

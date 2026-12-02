@@ -198,6 +198,7 @@ func (g *gen) genesis() {
 		p.Windows, p.Tenure, p.Dormancy, p.SponsorEvery = gv.Windows, gv.Tenure, gv.Dormancy, gv.SponsorEvery
 		p.GoalCooldown, p.Extension, p.Reconfirm, p.UpgradeLapse = gv.GoalCooldown, gv.Extension, gv.Reconfirm,
 			gv.UpgradeLapse
+		p.Vouching = gv.Vouching
 		if g.cfg.rules >= 5 {
 			p.Audit, p.Review = gv.Audit, gv.Review
 		}

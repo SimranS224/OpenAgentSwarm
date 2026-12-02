@@ -350,6 +350,12 @@ statement or tenure, an earlier state's root, short of two-thirds). `internal/sm
 random subsets of random maps at once and refuses every tampering of each multiproof. The rules-5 vectors
 (`TestRules5Vectors`) pin the electorate leaf, the exit signature's form and certificates case by case.
 
+Half of the random rules-5 logs set the policy's `vouching` ([rules-5/sybil.md](rules-5/sybil.md)) and send
+`member.vouch` among their steps, so both property tests also check the electorate with unvouched voters left out.
+`TestVouchVectors` pins vouching case by case, `TestSybilFarmStaysUnderItsCap` grows a farm of 30 voting sybils behind
+one vouched insider and checks it never holds more than its third, and `internal/sim/sybil` measures over a year what
+vouching bounds and what it costs honest newcomers.
+
 `TestSnapshotStartsAReplica` starts a second replica from each kept tick's snapshot of random rules-4 logs: it must
 hold the state the full replay held right before the tick, and reach the same verdict and root at every entry after
 it; `TestSnapshotRefusesChangedLeaves` changes, adds, repeats and drops leaves, and cuts the stream short, and each is

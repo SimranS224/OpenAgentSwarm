@@ -65,6 +65,10 @@ func newGen4(seed uint64, rules int) *gen {
 		gov.Review = &ReviewPolicy{Delay: uint64(1 + cr.IntN(5)), Window: uint64(1 + cr.IntN(20)),
 			Draws: uint64(cr.IntN(4))}
 	}
+	if rules >= 5 && cr.IntN(2) == 0 {
+		gov.Vouching = &Vouching{Vouches: 2 + cr.IntN(2), Established: uint64(1 + cr.IntN(40)),
+			VouchedOnly: cr.IntN(5) == 0}
+	}
 	if rules >= 5 {
 		gov.Audit = &AuditPolicy{Rate: uint64(200 + cr.IntN(800)), Down: uint64(1 + cr.IntN(6)),
 			Bound: uint64(6 + cr.IntN(10)), MinWeight: uint64(100 + cr.IntN(900)),
@@ -82,6 +86,10 @@ func newGen4(seed uint64, rules int) *gen {
 func (g *gen) randomStep4(a *gActor) {
 	if g.cfg.rules >= 5 && g.chance(0.3) {
 		g.randomStageVerdict()
+		return
+	}
+	if g.st.VouchingOn() != nil && g.chance(0.15) {
+		g.randomVouch(a)
 		return
 	}
 	switch k := g.r.IntN(31); {

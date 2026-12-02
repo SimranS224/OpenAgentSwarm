@@ -189,7 +189,7 @@ func (s *State) drawCandidates(t *Task) []string {
 			out = append(out, id)
 		}
 	}
-	return out
+	return s.vouchedCandidates(out)
 }
 
 // endDraw drops a settled draw's candidates and their weights, keeping whom it drew and the verdicts. Call after

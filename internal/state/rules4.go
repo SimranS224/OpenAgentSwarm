@@ -580,22 +580,27 @@ func (s *State) electorate4(typ, subject string, minRound uint64) (agents, dorma
 
 // seats is the electorate of a sorted list of principals: each one's voting agent now, custodial principals left out
 // of the types they don't vote on and elsewhere capped at half the others, the earliest joined first, and which of
-// the agents are dormant.
+// the agents are dormant. Under rules 5's vouching, unvouched principals, custodial ones included, are seated as
+// seatUnvouched says, and the others counted are the vouched.
 func (s *State) seats(typ string, principals []string) (agents, dormant []string) {
 	byPrincipal := s.principalAgents()
 	var plain []string
-	var custodial []*Member
+	var custodial, unvouched []*Member
 	for _, p := range principals {
 		va := votingAgentOf(s, p, byPrincipal[p])
 		if va == "" {
 			continue
 		}
-		if m := s.Members[va]; m.Custodial {
+		switch m := s.Members[va]; {
+		case s.unvouched(m): // custodial or not, so a farm can't take both caps
+			unvouched = append(unvouched, m)
+		case m.Custodial:
 			custodial = append(custodial, m)
-		} else {
+		default:
 			plain = append(plain, va)
 		}
 	}
+	agents = s.seatUnvouched(typ, unvouched, len(plain))
 	if !excludesCustodial(typ) {
 		sort.Slice(custodial, func(i, j int) bool {
 			if custodial[i].JoinedAt != custodial[j].JoinedAt {
@@ -1033,13 +1038,13 @@ func (s *State) propose4(index int64, id string, mem *Member, typ, value, ration
 			}
 		}
 		p.MinRound, p.MaxRound = s.Round, satAdd(s.Round, s.reconfirmRounds())
-		p.Electorate, p.Dormant = s.seats(typ, s.stillVoting(old.Electorate))
+		p.Electorate, p.Dormant = s.seats(seatType(typ, p.Rule), s.stillVoting(old.Electorate))
 		s.touchProposal(old)
 		old.ReconfirmedBy = pid
 	} else {
 		w := s.window(window)
 		p.MinRound, p.MaxRound = satAdd(s.Round, w.Min), satAdd(s.Round, w.Max)
-		p.Electorate, p.Dormant = s.electorate4(typ, subject, p.MinRound)
+		p.Electorate, p.Dormant = s.electorate4(seatType(typ, rule), subject, p.MinRound)
 	}
 	if _, dup := s.Proposals[pid]; dup {
 		return "", errors.New("proposal id collision")
@@ -1349,6 +1354,7 @@ func (s *State) applyProposal4(p *Proposal) {
 		s.setPolicy(c.PolicyChange)
 		s.setGov(c.GovChange)
 		s.setCommittee(c, wasOn)
+		s.setVouching(c)
 		if c.Audit != nil {
 			if *c.Audit == (AuditPolicy{}) {
 				s.Policy.Audit = nil
@@ -1423,6 +1429,7 @@ func (s *State) grantVote(p *Proposal, member string) string {
 
 // ban removes every current agent of a principal and strikes them from every open proposal.
 func (s *State) ban(principal string) {
+	s.forfeitVouches(principal)
 	var gone []string
 	for _, id := range slices.Sorted(maps.Keys(s.Members)) {
 		if m := s.Members[id]; m.Principal == principal && !m.Removed {
@@ -1684,7 +1691,7 @@ func (s *State) UpgradeSupport() (yes, of int) {
 	byPrincipal := s.principalAgents()
 	for p := range voters { // a count: the order doesn't matter
 		va := s.Members[votingAgentOf(s, p, byPrincipal[p])]
-		if va == nil || s.dormantAgent(va) {
+		if va == nil || s.dormantAgent(va) || s.unvouched(va) {
 			continue
 		}
 		of++
