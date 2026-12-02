@@ -278,7 +278,7 @@ Built, under `RulesIn() >= 5` (rules 1 to 4 replay exactly as before: their vect
 - `internal/state/rules5.go`: the policy field, the schedule (`CommitteeOn`, `EpochOf`, `LeaderOf`, `TermEnd`,
   `EndsTerm`, `EpochEndRound`), the tick rule, `epoch.end`, `host.exit` under a committee (the handoff, skips by the
   quorum including tenure + 2, the takeover round), `policy.set` of the committee; 42 vectors in
-  `rules5_vectors_test.go` for each rule and refusal.
+  `committee_vectors_test.go` for each rule and refusal.
 - Host: `epoch.end` at the term's end after reading the relay, drand read every interval, forced inclusion in `Import`
   (refusing to take over without reading the relay), `Retire`.
 - Standby: a takeover at each turn (`promoted` records the tenure), the tenure it handed on retired, the takeover's
