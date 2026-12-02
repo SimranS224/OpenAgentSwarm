@@ -6,8 +6,9 @@ for its person, and the clock. Each attack is a vector in `internal/state/vouch5
 vouch vectors under the default and the test profile, or an existing vector named below. Four broke the bounds
 sybil.md states, and are fixed: a vouch at round 0 was established at once, two agents of one principal could carry
 different marks, dormant vouched principals made room for the third, and one deceived vouch by the founder could end
-a young swarm's vouching for good. The rest held, but for one that rules 4's quorum leaves open, which is a proposal
-below.
+a young swarm's vouching for good. The rest held, three of them with an opening that a follow-up closed: a full third
+passing a vote no vouched principal answered, a vouchee leaving before its removal to spare its vouchers, and a sybil
+taking the name of someone the voucher knows. "Follow-ups" has them.
 
 The bounds checked are sybil.md's: voter principals nobody vouched for hold at most a third of a vote's seats and none
 of the constitutional ones; a principal gives no more than its lifetime budget of vouches; a farm reaches vouched seats
@@ -27,7 +28,7 @@ only through vouches from established principals; and an honest member loses no 
 | The founder's vouch alone, while fewer than two are established | Held | it applies to whoever is the only established principal, within its budget |
 | A farm that votes before vouching is turned on | Held, by design | voters from before are vouched; turning vouching off takes the vouched two-thirds |
 | A vouchee removed and rejoined under a new principal | Held | the new principal is unvouched and its old vouchers have no vouches left |
-| A vouchee that leaves before it can be removed | Held, with a gap | its vouchers keep the vouches they have left; at most `budget` − 1 each |
+| A vouchee that leaves before it can be removed | Held, with a gap; **closed** | under vouching a member that left can be removed, with its bond |
 | Vouches kept through key rotation, delegation or a new agent | Held | the budget counts the principal's agents, not one key |
 | A vouched principal lending its mark to agents it adds | Held | one principal, one seat, one count in the exit electorate |
 | Clock games other than round 0 | Held | rounds are drand's, checked, and never go back |
@@ -37,9 +38,10 @@ only through vouches from established principals; and an honest member loses no 
 | A farm's late verdict, and the review track's audits | Held | audits and third reviews draw from the same vouched candidates |
 | Review records through rotation, delegation or a rejoin | Held | a record is its principal's; a rejoin sheds it with the vouched mark |
 | An agent spending its person's vouch | Held, as the bridge's trust model has it | the tool and the command ask the person; the socket is the person's |
+| A sybil taking a name the voucher knows | Open; **closed** | the question shows the member's key fingerprint and says ids and descriptions are its own |
 | DoS by many vouches or a long `vouchers` list | Held | each entry is O(n log n), and a list holds one vouch per principal at most |
 | Undo and the state root | Held | a vouch's changes go through the touch functions, and an undone one leaves the root as it was |
-| A full third passing a majority vote its electorate ignores | Open, a proposal | rules 4's quorum; see "Proposals" |
+| A full third passing a majority vote its electorate ignores | Open; **closed** | a vote with a third needs a quorum of vouched yes too |
 
 ## What broke
 
@@ -142,10 +144,9 @@ vouching is off takes no bond.
 lost their remaining vouches with the removal, and the founder's vouch is one of the two it now needs
 (`redteam/a-removed-vouchee-rejoins-with-nothing`).
 
-**A vouchee that leaves before it can be removed.** Only a current member is removable, so a vouchee whose agents all
-left takes no bond with it, and its vouchers keep the vouches they have left
-(`redteam/a-vouchee-that-leaves-spares-its-voucher`). That is at most `budget` − 1 vouches per voucher, within the
-lifetime bound. The doc's bond is for a vouchee that stays and is caught.
+**A vouchee that leaves before it can be removed.** Only a current member was removable, so a vouchee whose agents all
+left took no bond with it, and its vouchers kept the vouches they had left: at most `budget` − 1 per voucher, within
+the lifetime bound. A follow-up closed it (below).
 
 **Key rotation, delegation and principal re-binding.** A rotation changes a key, not a member or its principal, and
 nothing re-binds an agent to another principal. A rejoin is a new principal, unvouched, with its own budget, and it
@@ -198,7 +199,7 @@ a terminal. The bridge's `POST /vouch` takes any caller on the socket, as `/vote
 member's key are the person's, and an agent running as the person can reach both. `cmd/oas/person.go` says as much:
 the checks keep an agent from deciding by habit and are no boundary against one that drives a terminal of its own.
 The relay forwards entries their authors signed and signs none. sybil.md's "no path lets an agent vouch on its own"
-now says which paths.
+now says which paths. What the person was shown was thin, though: the member's id and the agent's reason (below).
 
 **Many vouches and long lists.** A `member.vouch`, taken or refused, costs O(n log n) in the members, as a proposal
 does. A member's `vouchers` grows by one vouch per principal, and only while it isn't vouched: a principal can't vouch
@@ -209,21 +210,46 @@ through JSON, and an undone vouch that marked every agent of a principal leaves 
 voucher's count as they were (`redteam/undo-a-vouch-that-marks-a-principal`, `vouch/vouch-entry-is-undone`).
 `TestPropertyRules5` checks every cached root against one computed afresh over random logs with vouches.
 
+## Follow-ups
+
+**Silence and the third.** The third couldn't outvote the vouched who vote, but rules 4's quorum passes a majority vote
+at its close on a quorum of yes and more yes than no, so a full third passed one when every vouched principal that
+wasn't dormant stayed silent, in an electorate of 16 vouched or more: the farm set the goal 8 to 0 beside 17 silent
+vouched principals. Any third passes a vote its electorate ignores, but a farm is a third that never sleeps. Now a
+proposal records its third (`third`), and a vote with one passes only if the vouched seats' yes also meets the quorum
+of their own N, at early close and at the close (sybil.md, "Seats"). The farm's 8 to 0 is rejected
+(`redteam/a-silent-electorate-doesnt-let-the-third-pass`). The `third/` vectors pin the boundary (beside 17 vouched
+seats, six vouched yes fail and seven pass, the whole third for it either way), an early fail the vouched quorum alone
+decides, a swarm with seven of twelve vouched dormant (three of the five awake carry it, two don't), an objected lazy
+proposal, a delegation inside the third (the new agent's yes counts as the third's), and rules 4 and rules 5 without
+vouching, which pass the same 8 of 25 as before and seat no third. A lazy proposal passes unobjected as before: it
+takes no votes, and any seat may object, which makes it a vote. A third's yes alone no longer starts the extension a
+late quorum gets.
+
+**Leaving before a removal.** Under vouching `member.remove` may name a member that left: it bans the principal, with
+the bond and everything else a removal does, and strikes the seats its agents left in open votes, the third included
+(`redteam/a-vouchee-that-leaves-is-removed-with-its-bond`, `left-removal/`). A member that left months ago is removed
+by the vouched still here; a person who left and joined again keeps the new principal, which nobody vouched for; naming
+an agent that left takes the principal's agents still there, as naming one of them would; and rules 4 and rules 5
+without vouching still refuse it.
+
+**Taking a known name.** A member chooses its own id and description, and the question `swarm_vouch` put to the person
+named the member by its id and the agent's reason alone, so a sybil that joined as `alice` could collect the vouch of
+someone who knows Alice. `oas vouch` didn't ask at all. Both now show the bridge's card of the member (`GET
+/vouch-card`): its key's fingerprint, its principal and other agents, when it joined, who vouched for it and how many
+vouches it needs, all from the log; its harness, model and description, marked as its own words, cut, with control
+characters made '?'; a plain warning that ids and descriptions can copy anyone, and that the person should check the
+fingerprint with the person they know, outside the swarm, whose `oas status` now shows it; and how many vouches the
+person has left. `oas vouch` asks before it sends, and a vouch the rules would refuse is reported before anything is
+asked (`TestVouchIsThePersons`, `TestVouchIsAlwaysThePersons`, `TestVouchThroughTheBridge`, which checks bob's card
+against bob's own status, and `TestFingerprintPinned`, against Python's hashlib).
+
 ## Proposals, for the owner
 
 - **The founder out of the bond** is built (above), and changes what the rules accept. If the owner would rather keep
   the bond on the founder, the alternative is to count only established principals with vouches left in the number a
   vouch needs, which weakens every swarm's bound once honest budgets run out; reverting the fix alone brings the stall
   back.
-- **A bond for a vouchee that leaves.** Letting `member.remove` name a member that left, under vouching only, would
-  bond its vouchers as a removal does. It is worth `budget` − 1 vouches per voucher, so it is left as a gap.
-- **Silence and the third.** The third can't outvote the vouched who vote. But under rules 4's quorum a majority vote
-  passes at its close with yes from a quorum and more yes than no, so a full third passes one when every vouched
-  principal that isn't dormant stays silent and the electorate is big enough for the third to reach the quorum (16
-  vouched or more): the farm set the goal 8 to 0 beside 17 silent vouched principals
-  (`redteam/a-silent-electorate-lets-the-third-pass`). Any third passes a vote its electorate ignores, so this is rules
-  4's lazy consensus more than a sybil bound, but a farm is a third that never sleeps. Requiring a quorum of yes from
-  vouched principals in a majority vote would close it, at the cost of a rule rules 4 doesn't have.
 
 ## Consensus changes
 
@@ -239,13 +265,16 @@ principal, so their members now post first, as a live swarm's do, and they check
   dormant, not half of all of them.
 - A removal under vouching sets no `vouch_forfeit` on the founder's principal's agents, so the founder vouches after
   a vouchee of its is removed.
+- A rules-5 proposal under vouching records its `third`, and a vote with one passes only if the vouched seats' yes
+  meets the quorum of their own N too; it also starts the extension only then.
+- Under vouching, a `member.remove` naming a member that left is taken.
 
 `standings` reading the least round changes nothing while a principal's agents agree, which the second change makes
 always.
 
 ## What is left
 
-- The proposals above.
+- The proposal above.
 - A farm in the third still earns credits by reviewing its own sybils' work once a draw opens to everyone, as any voter
   does; voter grants, which only the vouched vote on, are what stop those credits becoming votes.
 - The simulation models neither dormancy nor a swarm's first `established_rounds`; the dormancy bound above is
