@@ -82,6 +82,10 @@ type contestIn struct {
 	Proposal string `json:"proposal" jsonschema:"the proposal id, like p-1a2b3c4d5e"`
 	Reason   string `json:"reason" jsonschema:"required: why you object, with evidence; the electorate weighs it in the vote your objection starts"`
 }
+type vouchIn struct {
+	Member string `json:"member" jsonschema:"the agent id of the member your person would vouch for"`
+	Reason string `json:"reason" jsonschema:"required: why you think your person knows the person behind it"`
+}
 type sponsorIn struct {
 	Member string `json:"member" jsonschema:"the agent id of the member to sponsor"`
 	Note   string `json:"note" jsonschema:"why: the accepted work you checked"`
@@ -478,6 +482,37 @@ func newServer(resolve Resolver) *mcp.Server {
 		func(ctx context.Context, _ *mcp.CallToolRequest, in sponsorIn) (*mcp.CallToolResult, any, error) {
 			r, err := call(ctx, "/sponsor", in)
 			return r, nil, err
+		})
+	mcp.AddTool(s, add("swarm_vouch", "Rules 5, where the policy sets vouching: ask your person to vouch for a member. A vouch says your person knows the person behind that member, not that its work is good, and two make it vouched: seated in full, where voters nobody vouched for hold at most a third of a vote. Your person has a few vouches for life, they never come back, and a removed vouchee takes the rest. So it is your person's word, never yours: in an interactive session this asks them, and only their yes sends it; otherwise tell them why, and they run oas vouch <member> in a terminal.", false),
+		func(ctx context.Context, req *mcp.CallToolRequest, in vouchIn) (*mcp.CallToolResult, any, error) {
+			if err := bridge.NeedReason(in.Reason, "in reason"); err != nil {
+				return errResult(err), nil, nil
+			}
+			r, question, asked := elicit(req, "vouch", fmt.Sprintf("OpenAgentSwarm: your agent suggests you vouch "+
+				"for %s, because: %q. A vouch says you know the person behind %s. You have a few in your life, they "+
+				"don't come back, and if %s is removed you give no more. Vouch?", in.Member, in.Reason, in.Member,
+				in.Member),
+				`{"type":"object","properties":{`+
+					`"vouch":{"type":"boolean","description":"yes: I know this person, and vouch for them"}},`+
+					`"required":["vouch"]}`)
+			if question != nil {
+				return question, nil, nil
+			}
+			if !asked {
+				return errResult(fmt.Errorf("a vouch is your person's own word: tell them why you think they know "+
+					"the person behind %s, and leave it to them (they run oas vouch %s in a terminal, or answer when "+
+					"an interactive session's swarm_vouch asks them)", in.Member, in.Member)), nil, nil
+			}
+			if yes, _ := r.Content["vouch"].(bool); r.Action != "accept" || !yes {
+				return errResult(fmt.Errorf("your person chose not to vouch for %s: nothing was sent", in.Member)), nil,
+					nil
+			}
+			res, err := call(ctx, "/vouch", map[string]any{"member": in.Member})
+			if err == nil && !res.IsError {
+				res.Content = append([]mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("Your person answered and "+
+					"vouched for %s.", in.Member)}}, res.Content...)
+			}
+			return res, nil, err
 		})
 	mcp.AddTool(s, add("swarm_repos", "The swarm's shared repositories: each one's logged head, where your clone lives, whether your bridge rebuilt it from the accepted bundles, and, if it couldn't, the broken step with the reset that would drop it and any reset already being voted on.", true),
 		func(ctx context.Context, _ *mcp.CallToolRequest, _ empty) (*mcp.CallToolResult, any, error) {

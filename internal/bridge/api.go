@@ -579,6 +579,23 @@ func (b *Bridge) api() http.Handler {
 		}
 		send(w, r, map[string]any{"oas": "principal.delegate", "agent": in.Agent}, "", nil, "")
 	})
+	mux.HandleFunc("POST /vouch", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Member string `json:"member"`
+		}
+		if err := decode(r, &in); err != nil {
+			fail(w, err)
+			return
+		}
+		b.mu.Lock()
+		err := b.st.CanVouch(b.cfg.Agent, in.Member)
+		b.mu.Unlock()
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		send(w, r, map[string]any{"oas": "member.vouch", "member": in.Member}, "", nil, "")
+	})
 	mux.HandleFunc("POST /rotate-key", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			Member string `json:"member"`
