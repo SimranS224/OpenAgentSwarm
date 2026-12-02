@@ -14,6 +14,7 @@ import (
 	sumtlog "golang.org/x/mod/sumdb/tlog"
 
 	"github.com/earakely-scale/OpenAgentSwarm/internal/durable"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/exitcert"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/smt"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/tlog"
@@ -53,16 +54,19 @@ type Submission struct {
 // tick's map root's proofs of the author's members/<id> leaf and the policy leaf. The checkpoint's signatures vouch for
 // everything in the log, so the relay checks no drand signature.
 //
-// A notice of the next tenure (host.failure or host.move) also carries Moving: the moving leaf of the state at its base,
-// proved against the state root its base note names.
+// A notice of the next tenure (host.failure or host.move) also carries Moving and Electorate: the moving and electorate
+// leaves of the state at its base, found or absent, proved against the state root its base note names. A proof of the
+// log of a tenure that an exit at a rules-5 base began carries Exit, the exit's certificate.
 type Proof struct {
-	Checkpoint string     `json:"checkpoint"`
-	Tick       TickProof  `json:"tick"`
-	Member     Leaf       `json:"member"`
-	Policy     Leaf       `json:"policy"`
-	Base       *BaseProof `json:"base,omitempty"`
-	Host       *Leaf      `json:"host,omitempty"`
-	Moving     *Leaf      `json:"moving,omitempty"`
+	Checkpoint string                `json:"checkpoint"`
+	Tick       TickProof             `json:"tick"`
+	Member     Leaf                  `json:"member"`
+	Policy     Leaf                  `json:"policy"`
+	Base       *BaseProof            `json:"base,omitempty"`
+	Host       *Leaf                 `json:"host,omitempty"`
+	Moving     *Leaf                 `json:"moving,omitempty"`
+	Electorate *Leaf                 `json:"electorate,omitempty"`
+	Exit       *exitcert.Certificate `json:"exit,omitempty"`
 }
 
 // BaseProof is what a bridge whose swarm changed host adds to a proof, so the relay can follow it to the new host: the
@@ -142,12 +146,21 @@ type logBase struct {
 
 // decision is the next tenure as the first notice in the swarm's mailbox that the relay could check names it: its
 // target and base, and the notice's message id. The relay takes the target's log once a proof shows its checkpoint
-// extends the base, and the current host's until then.
+// extends the base, and the current host's until then. An exit's notice at a base on rules 5 sets Certify, with the
+// state root the base names: then the proof must also carry the exit's certificate, checked against that root.
 type decision struct {
-	Tenure int     `json:"tenure"`
-	Target standby `json:"target"`
-	Base   logBase `json:"base"`
-	Notice string  `json:"notice"`
+	Tenure    int     `json:"tenure"`
+	Target    standby `json:"target"`
+	Base      logBase `json:"base"`
+	Notice    string  `json:"notice"`
+	Certify   bool    `json:"certify,omitempty"`
+	StateRoot string  `json:"state_root,omitempty"`
+}
+
+// statement is the exit statement the decision stands for.
+func (d *decision) statement(swarm string) exitcert.Statement {
+	return exitcert.Statement{Swarm: swarm, Tenure: d.Tenure, BaseSize: d.Base.Size, BaseRoot: d.Base.Root,
+		Target: exitcert.Standby(d.Target)}
 }
 
 // origin is the log origin the target signs the decided tenure under.
@@ -396,6 +409,21 @@ func (r *Relay) verifyProof(t trust, swarm string, meta proto.Meta, kind string,
 		if host != next.Target.Key {
 			return nil, bad("tick's state names host %s, not %s, which the next tenure moves to", host, next.Target.Name)
 		}
+		if next.Certify {
+			// Checked last: only the target can sign this checkpoint, so only the target can make the relay check a
+			// certificate, and only while the decision waits.
+			if p.Exit == nil {
+				return nil, bad("is of the log of tenure %d, which an exit at a rules-5 base began, and carries no "+
+					"exit certificate", next.Tenure)
+			}
+			if p.Exit.Statement != next.statement(swarm) {
+				return nil, bad("carries the exit certificate of another statement than the one tenure %d was "+
+					"decided by", next.Tenure)
+			}
+			if _, _, err := exitcert.Verify(*p.Exit, next.statement(swarm), next.StateRoot); err != nil {
+				return nil, bad("carries an exit certificate that doesn't check against the state at the base: %v", err)
+			}
+		}
 	}
 	ws, q := pol.rule()
 	a := Anchor{Size: cp.Size, Tick: p.Tick.Index, Round: tick.Round}
@@ -553,8 +581,82 @@ func (r *Relay) decide(t trust, swarm, id string, meta proto.Meta, m proto.Messa
 	if err := movingAtBase(cp, p, a.Kind == "host.move", x.Target); err != nil {
 		return nil, err
 	}
-	return &decision{Tenure: x.Tenure, Target: x.Target, Base: logBase{Size: x.BaseSize, Root: x.BaseRoot},
-		Notice: id}, nil
+	certified, err := electorateAtBase(cp, p)
+	if err != nil {
+		return nil, err
+	}
+	d := &decision{Tenure: x.Tenure, Target: x.Target, Base: logBase{Size: x.BaseSize, Root: x.BaseRoot}, Notice: id}
+	if certified && a.Kind == "host.failure" {
+		d.Certify, d.StateRoot = true, mustStateRoot(cp)
+	}
+	return d, nil
+}
+
+// provesBase refuses a notice of the next tenure whose base note names a state root while its post lacks the moving or
+// the electorate leaf of the state there, or carries one that doesn't verify against that root. Such a notice is
+// refused rather than kept: bridges, which don't see a post's proof, would take it as the tenure's first notice while
+// the relay couldn't, and the two would follow different notices. One whose base note doesn't check out is kept and
+// decides nothing, for bridges as for the relay.
+func (r *Relay) provesBase(t trust, swarm string, m proto.Message, p *Proof) error {
+	a, ok := m.Action()
+	var n noticeWire
+	if !ok || (a.Kind != "host.failure" && a.Kind != "host.move") || !r.needsProof(&t) || a.Decode(&n) != nil ||
+		n.Statement.Swarm != swarm || n.Statement.Tenure != t.Tenure+1 {
+		return nil
+	}
+	cp, _, err := r.checkCheckpoint(t, swarm, []byte(n.BaseNote))
+	if err != nil {
+		return nil
+	}
+	raw, err := cp.StateRoot()
+	root, perr := smt.ParseRoot(raw)
+	if err != nil || raw == "" || perr != nil {
+		return nil
+	}
+	leaves := map[string]*Leaf{}
+	if p != nil {
+		leaves["moving"], leaves[exitcert.SummaryKey] = p.Moving, p.Electorate
+	}
+	for _, key := range []string{"moving", exitcert.SummaryKey} {
+		l := leaves[key]
+		if l == nil {
+			return fmt.Errorf("%w: a notice of the next tenure proves the %s leaf of the state at its base, found or "+
+				"absent, against the state root its base note names", ErrNeedProof, key)
+		}
+		var v json.RawMessage
+		if err := verifyLeaf(root, key, *l, &v); err != nil && !errors.Is(err, errAbsent) {
+			return fmt.Errorf("%w: the notice's %v", ErrNeedProof, err)
+		}
+	}
+	return nil
+}
+
+// electorateAtBase reads the electorate leaf of the state at a notice's base, found or absent, against the state root
+// its base note names, and says whether the base runs rules 5, where the state map always holds it. A notice that
+// doesn't prove it decides nothing, so that no notice hides an exit from the certificate rules 5 needs.
+func electorateAtBase(cp *tlog.Checkpoint, p *Proof) (bool, error) {
+	root, err := smt.ParseRoot(mustStateRoot(cp))
+	if err != nil {
+		return false, fmt.Errorf("its base note's state root: %v", err)
+	}
+	if p == nil || p.Electorate == nil {
+		return false, errors.New("its post doesn't prove the electorate leaf of the state at its base, which shows " +
+			"whether an exit there needs a certificate")
+	}
+	var sum exitcert.Summary
+	switch err := verifyLeaf(root, exitcert.SummaryKey, *p.Electorate, &sum); {
+	case errors.Is(err, errAbsent):
+		return false, nil
+	case err != nil:
+		return false, fmt.Errorf("its electorate leaf: %v", err)
+	}
+	return true, nil
+}
+
+// mustStateRoot is the state root a base note names; movingAtBase has checked it names one.
+func mustStateRoot(cp *tlog.Checkpoint) string {
+	raw, _ := cp.StateRoot()
+	return raw
 }
 
 // movingAtBase checks the moving leaf of the state at a notice's base against the state root its base note names: a
