@@ -59,7 +59,7 @@ const vacant = (port) =>
   });
 
 const MODES = new Map([
-  ["current", { build: "current", index: () => INDEX, spec: ["pages.spec.mts", "seo.spec.mts", "feeds.spec.mts", "pwa.spec.mts", "status.spec.mts"] }],
+  ["current", { build: "current", index: () => INDEX, spec: ["pages.spec.mts", "seo.spec.mts", "feeds.spec.mts", "pwa.spec.mts", "vitals.spec.mts", "status.spec.mts"] }],
   // What an older index lacks shows in what a page holds, not in how it's laid out: desktop is enough.
   ["old", { build: "old", index: () => `${INDEX}/old`, spec: ["pages.spec.mts", "seo.spec.mts", "feeds.spec.mts"], args: ["--project=desktop"] }],
   ["503", { build: "outage", index: () => `${INDEX}/503`, spec: "outage.spec.mts" }],

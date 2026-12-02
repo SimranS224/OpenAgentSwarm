@@ -54,9 +54,13 @@ OAS_INDEX_URL=http://127.0.0.1:8094 npm run dev   # terminal 2
   unknown fields kept in the canonical form but not signed), since that is what members sign and bridges accept.
   What a browser verified stays in its `localStorage`, so its next visit checks only the entries since and the host's
   consistency proof. The host sends no CORS headers, so `app/api/host` passes a followed swarm's public reads through
-  (checkpoint, up to 256 entries from a multiple of 256, tiles, proofs, nothing else), to the host the index found it
-  on; tiles, proofs and an answer holding every entry asked for never change and are kept a year, a checkpoint or the
-  log's newest page five seconds.
+  (checkpoint, up to 256 entries within one 256 of the log, tiles and entry bundles, proofs, nothing else, each at one
+  address with its query in one order), to the host the index found it on, never following a redirect; tiles, proofs
+  and an answer holding every entry asked for never change and are kept a year, a checkpoint or the log's newest page
+  five seconds. Entries too large to pass on at once (a member may log a message of a megabyte) answer 413, and the
+  verifier, the explorer and the log's pages read them in halves. Each visitor spends its own share of a host's reads
+  before the host's, so no one reader can turn the rest away, and the verifier waits out a 429 before it gives up.
+  A message is checked however deep a member nests it, up to the depth a bridge decodes.
 - When the index can't be read, pages say so rather than showing zeros.
 - `/status` says whether each part works now: the site (the production monitor's latest run and any incident it has
   open), the index (its health check), and for each followed swarm its host (a checkpoint at least as large as the one
@@ -177,6 +181,21 @@ node scripts/load.mjs --steps 1,10,100,1000,10000 --cdn
 
 When a route means to grow, `node scripts/budgets.mjs --update` sets every budget 4% above the build, and the commit
 says why.
+
+`node scripts/lighthouse.mjs` (Node 22.19 or later) runs pinned Lighthouse as a phone on a slow network over the pages
+visitors land on, against a production server (`--site`, http://localhost:3706) and one of its swarms (`--swarm
+host/handle`), and prints each page's scores, metrics and what cost it a point. It reaches the server through a proxy
+that names the site's domain as the host, as production's visitors do, since any other host is sent noindex.
+
+## Real visitors
+
+One page load in four, never an automated browser's, measures its Core Web Vitals (`lib/vitals.ts`, on web-vitals) and
+sends them to `/api/vitals` when the page is hidden, which logs a `web-vital {...}` line a metric: the path without its
+query, the value, its rating, how the page was reached, the window's width (CSS pixels, not the screen's) and the
+connection's speed, and what explains it (the LCP element and where its time went, the element of the slowest
+interaction, the one that shifted most). `node scripts/vitals.mjs <log export> [--day YYYY-MM-DD]` reads a log export
+in any of its forms and gives each route's 75th percentile and share rated good for every metric, as Chrome's field data
+does, and what the slow loads had in common.
 
 CI runs the first two as `web` and the rest as `web-e2e` in `.github/workflows/ci.yml`: three runners at once (the
 current index with the budgets, the older one, and 503 with none), each keeping its report, traces and server log
