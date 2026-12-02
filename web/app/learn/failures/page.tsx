@@ -100,7 +100,7 @@ export default async function FailuresPage() {
           <p>
             Every road out of a failed host is the same. A bridge that found the host failed posts a notice to the relay naming the first standby
             that answers and, as the base, the checkpoint that standby cosigned: a final checkpoint the host signed itself.
-            <Cite k="relayNeeded" /> Each member&apos;s bridge that found the host failed on its own signs that statement, once for the
+            <Cite k="relayNeeded" /> Each voter&apos;s bridge that found the host failed on its own signs that statement, once for the
             host&apos;s tenure, even across restarts.<Cite k="once" /> When two-thirds of the voting principals have signed, not counting voters
             silent for 14 days, the certificate is complete.<Cite k="quorum" /> The standby carries the log over up to the base, appends the
             exit, and serves the swarm.<Cite k="promote" />
