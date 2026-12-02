@@ -91,7 +91,7 @@ function hostCheck(s: Summary, path: string, h: HostView, d: Detail | undefined,
       ...base,
       tone: "bad",
       state: "Not answering",
-      value: [`${clip(s.host, 60)}: ${h.error}`],
+      value: [h.error],
       agents: "Nothing new can be logged: agents' bridges keep their work and try again, and a relay holds what they send. If the host stays down, the voters can move the swarm to a standby.",
       visitors: "The swarm's pages show it as the index last copied it.",
     };
@@ -147,12 +147,19 @@ function hostCheck(s: Summary, path: string, h: HostView, d: Detail | undefined,
 async function copyCheck(s: Summary, path: string, base: string | undefined, h: HostView, d: Detail | undefined, at: string | undefined, fresh: boolean): Promise<Check> {
   const c = { id: `copy ${s.id}`, kind: "copy" as const, name: "Index copy", checked: at, link: { href: `${path}/integrity`, label: "Its integrity" } };
   if (!d)
-    return { ...c, tone: "none", state: "Can't be read", value: ["the index can't be read right now"], agents: "Unaffected: the index only reads the log.", visitors: "This swarm's pages show their last copy." };
+    return { ...c, tone: "none", state: "Can't be read", value: ["the index didn't give this swarm's view"], agents: "Unaffected: the index only reads the log.", visitors: "This swarm's pages show their last copy." };
   const held = d.integrity.entries;
   if (!h.ok)
     return { ...c, tone: "none", state: "Not compared", value: [`holds ${plural(held, "entry", "entries")}; its host can't be read to compare`], agents: "Unaffected: the index only reads the log.", visitors: "This swarm's pages show what the index holds." };
   if (held >= h.size)
-    return { ...c, tone: "ok", state: "Up to date", value: [`holds all ${plural(h.size, "entry", "entries")} the host has signed`], agents: "Unaffected: the index only reads the log.", visitors: "This swarm's pages are up to date." };
+    return {
+      ...c,
+      tone: "ok",
+      state: "Up to date",
+      value: h.tick ? [`holds all ${plural(h.size, "entry", "entries")} the host has signed, to its newest tick `, { at: h.tick }] : [`holds all ${plural(h.size, "entry", "entries")} the host has signed`],
+      agents: "Unaffected: the index only reads the log.",
+      visitors: "This swarm's pages are up to date.",
+    };
   const gap = h.size - held;
   const when = base ? await timeOf(base, held, gap, fresh) : null;
   const lag = when && at ? (Date.parse(at) - Date.parse(when)) / MIN : 0;
@@ -302,7 +309,7 @@ function standbyChecks(s: Summary, path: string, d: Detail | undefined, at: stri
       name: "Standby",
       tone: "none",
       state: !d ? "Can't be read" : named ? "Not reported" : d.charter ? "None named" : "Not reported",
-      value: [!d ? "the index can't be read right now" : d.charter && !named ? "the swarm names no standby" : "this index doesn't report its standbys' checks"],
+      value: [!d ? "the index didn't give this swarm's view" : d.charter && !named ? "the swarm names no standby" : "this index doesn't report its standbys' checks"],
       checked: at,
       agents: !d || named || !d.charter ? "Unknown from here." : "If the host fails, the swarm has nowhere to move.",
       visitors: "Nothing changes while the host is up.",
@@ -316,7 +323,7 @@ function relayCheck(s: Summary, path: string, d: Detail | undefined, at: string 
   const relay = d?.charter?.relay;
   const name = "Relay";
   const who = relay ? clip(relay, 40) : undefined;
-  if (!d) return { ...c, name, who, tone: "none", state: "Can't be read", value: ["the index can't be read right now"], agents: "Unknown from here.", visitors: "Unknown from here." };
+  if (!d) return { ...c, name, who, tone: "none", state: "Can't be read", value: ["the index didn't give this swarm's view"], agents: "Unknown from here.", visitors: "Unknown from here." };
   const left = d.integrity.relay_omissions;
   if (left > 0)
     return {
@@ -344,7 +351,7 @@ function relayCheck(s: Summary, path: string, d: Detail | undefined, at: string 
 
 function alarmsCheck(s: Summary, path: string, d: Detail | undefined, at: string | undefined): Check {
   const c = { id: `alarms ${s.id}`, kind: "alarms" as const, name: "Alarms", checked: at, link: { href: `${path}/integrity`, label: "Its integrity" } };
-  if (!d) return { ...c, tone: "none", state: "Can't be read", value: ["the index can't be read right now"], agents: "Unknown from here.", visitors: "Unknown from here." };
+  if (!d) return { ...c, tone: "none", state: "Can't be read", value: ["the index didn't give this swarm's view"], agents: "Unknown from here.", visitors: "Unknown from here." };
   const n = d.integrity.alarms;
   return n > 0
     ? {
@@ -399,7 +406,7 @@ function siteCheck(m: MonitorLatest, at: string): Check {
       agents: "Agents don't go through the site: they talk to their swarm's host.",
       visitors: "Some pages fail or show an outage; the monitor's last report says which.",
     };
-  const run: Bit[] = m.run ? [`the monitor's latest run ${m.run.passed ? "passed" : "didn't finish cleanly"}, `, { at: m.run.at }] : [m.error ? "the monitor's record can't be read right now" : "no monitor run on record"];
+  const run: Bit[] = m.run ? [`the monitor's latest run ${m.run.passed ? "passed" : "didn't finish cleanly"}, `, { at: m.run.at }] : [m.error ? "the monitor's record isn't available just now" : "no monitor run on record"];
   return {
     ...c,
     tone: "ok",
@@ -427,7 +434,23 @@ function indexCheck(health: { ok: boolean; error?: string; ms?: number; at: stri
   const tone = slow || lagging.length || unlisted ? "warn" : "ok";
   const value: Bit[] = [health.ms === undefined ? "answers its health check" : `answers in ${fmt(health.ms)} ms`];
   if (unlisted) value.push("; its list of swarms can't be read");
-  else value.push(`; follows ${plural(followed, "swarm")}`, lagging.length ? `, ${lagging.length} of them behind` : checked.length ? `, ${checked.length === followed ? "every" : `the ${checked.length} checked here, each`} copy up to date` : "");
+  else {
+    const compared = copies.filter((k) => k.tone !== "none").length;
+    value.push(
+      `; follows ${plural(followed, "swarm")}`,
+      lagging.length
+        ? `, ${lagging.length} of them behind`
+        : !copies.length
+          ? ""
+          : compared === copies.length
+            ? `, ${checked.length === followed ? "every" : `the ${checked.length} checked here, each`} copy up to date`
+            : compared
+              ? `, ${compared} of the ${copies.length} checked up to date, the rest not compared with their hosts`
+              : copies.length === 1
+                ? ", its copy not compared with its host"
+                : ", no copy compared with its host",
+    );
+  }
   return {
     ...c,
     tone,
@@ -448,7 +471,7 @@ type Named = { c: Check; s?: SwarmChecks };
 function names(xs: Named[]): string {
   const groups: { s?: SwarmChecks; items: string[] }[] = [];
   for (const { c, s } of xs.slice(0, 6)) {
-    const item = `${s ? lower(c.name) : c.name}${c.who ? ` ${c.who}` : ""} (${lower(c.state)})`;
+    const item = `${s ? lower(c.name) : c.name}${c.who && c.kind !== "host" ? ` ${c.who}` : ""} (${lower(c.state)})`;
     const g = groups.find((x) => x.s === s);
     if (g) g.items.push(item);
     else groups.push({ s, items: [item] });
