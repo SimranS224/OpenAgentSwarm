@@ -264,10 +264,10 @@ its action's own rules refused it.
 
 `conformance/python/check.py` needs Python 3.8 or newer and nothing else: its JSON canonicalization, base58, base32,
 Ed25519 (RFC 8032), JWS, RFC 6962 proof checks (RFC 9162's algorithms, not the recursion the Go code uses), signed
-notes, checkpoints, cosignatures, BLS12-381 (`oascheck/bls.py`: RFC 9380's hash to G1 and the optimal ate pairing,
-with points decoded as circl's `SetBytes` decodes them) and the state machine are its own, on the standard library's
-JSON parser, SHA-256 and SHA-512. It takes about a minute on a laptop, most of it Ed25519 in pure Python and the
-state map's roots; a BLS verification costs about 8 ms.
+notes, checkpoints, cosignatures, BLS12-381 (`oascheck/bls.py`: RFC 9380's hash to G1 and the optimal ate pairing, with
+points decoded as circl's `SetBytes` decodes them) and the state machine are its own, on the standard library's JSON
+parser, SHA-256 and SHA-512. It takes under a minute on a laptop, most of it Ed25519 in pure Python and the state map's
+roots; a BLS verification costs about 8 ms.
 
 ```sh
 python3 conformance/python/check.py conformance
