@@ -63,12 +63,23 @@ test.describe("Atom feeds", () => {
             for (const a of kids(e, "author")) if (!kids(a, "name")[0]?.textContent) out.push(`${at}'s author has no name`);
             if (!kids(e, "link").some((l) => /^https?:\/\//.test(l.getAttribute("href") ?? ""))) out.push(`${at} links nowhere`);
             for (const name of ["title", "summary"]) for (const t of kids(e, name)) if (t.children.length) out.push(`${at}'s ${name} holds markup`);
+            const title = kids(e, "title")[0]?.textContent ?? "";
+            if (/\b(task|msg|vote|member|proposal)\.[a-z_]+/.test(title)) out.push(`${at}'s title ${title} names a protocol kind`);
           });
           return out;
         },
         { xml: await res.text(), ATOM, self: SITE + feed },
       );
       expect(problems).toEqual([]);
+    });
+
+    test(`${feed} links only to places its pages have`, async ({ request }) => {
+      const xml = await (await request.get(feed)).text();
+      const pages = new Map<string, string>();
+      for (const [, url, anchor] of xml.matchAll(/<link href="([^"#]+)#([^"]+)"\/>/g)) {
+        if (!pages.has(url)) pages.set(url, await (await request.get(url.replace(SITE, ""))).text());
+        expect(pages.get(url), `${url} has #${anchor}`).toContain(`id="${anchor}"`);
+      }
     });
 
     test(`${at} names its feed`, async ({ request }) => {

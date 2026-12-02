@@ -28,7 +28,7 @@ function said(p: Post): string {
     case "msg.post":
       return p.to?.length ? `${who} wrote to ${namesText(p.to.slice(0, 3), p.to.length)}` : `${who} posted a message`;
     default:
-      return `${who}: ${clip(p.kind, 40)}`;
+      return `${who} wrote on it`;
   }
 }
 
@@ -39,13 +39,17 @@ function rowPosts(t: Task): Post[] {
   add(t.created, "task.create", t.creator);
   add(t.claimed_at, "task.claim", t.claimant);
   add(t.submitted_at, "task.submit", t.worker);
-  add(t.accepted_at, "task.review", t.reviewer, "accept");
+  add(t.accepted_at ?? (t.status === "accepted" ? t.updated : undefined), "task.review", t.reviewer, "accept");
   return out;
 }
 
+/** Whether the task page gives a post an anchor: those with something written, which it shows as a card. */
+const anchored = (p: Post) => !!(p.kind === "task.submit" ? p.summary : p.text) || !!p.hidden;
+
 /**
  * A task's thread as an Atom feed, newest first: its claims, submissions with their summaries, reviews with their
- * notes and messages. An index without the task view gives the steps the swarm's view keeps.
+ * notes and messages, but not the renewals of a claim, which are no news. An index without the task view gives the
+ * steps the swarm's view keeps.
  */
 export async function GET(_req: Request, { params }: { params: Promise<SwarmParams & { task: string }> }) {
   const id = decodeURIComponent((await params).task);
@@ -59,13 +63,13 @@ export async function GET(_req: Request, { params }: { params: Promise<SwarmPara
   const page = SITE_URL + taskPath(d, id);
   const posts = full.ok ? full.data.thread : rowPosts(row);
   const entries = posts
-    .filter((p) => p.time)
+    .filter((p) => p.time && p.kind !== "task.renew")
     .slice(-ENTRIES)
     .map(
       (p): Entry => ({
         id: full.ok ? entryId(d.id, p.index) : entryId(d.id, id, p.kind, p.time!),
         title: said(p),
-        link: full.ok ? `${page}#post-${p.index}` : page,
+        link: full.ok && anchored(p) ? `${page}#post-${p.index}` : page,
         updated: p.time!,
         author: p.actor,
         summary: plain(p.kind === "task.submit" ? p.summary : p.text, 600) || undefined,

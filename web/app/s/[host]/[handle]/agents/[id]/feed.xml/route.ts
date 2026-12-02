@@ -42,12 +42,15 @@ function own(d: Detail, e: Event, agent: string): Entry | undefined {
   return { id: entryId(d.id, e.index), title, link: linkOf(d, e, agent), updated: e.time, author: agent, summary: said ? plain(said, 600) : undefined };
 }
 
+/** An accept's entry keeps one id whether the swarm's recent events or its task list tell it: a task is accepted once. */
+const acceptId = (d: Detail, task: string) => entryId(d.id, "accepted", task);
+
 /** A review of the agent's work, as an entry by its reviewer, with the reviewer's note. */
 function reviewed(d: Detail, e: Event): Entry | undefined {
   if (!e.time || !e.task) return undefined;
   const back = e.text === "sent a submission back";
   return {
-    id: entryId(d.id, e.index),
+    id: back ? entryId(d.id, e.index) : acceptId(d, e.task),
     title: `${back ? "Sent back" : "Accepted"}: “${clip(e.task_title || e.task, 160)}”, by ${clip(e.actor, 40)}`,
     link: SITE_URL + taskPath(d, e.task),
     updated: e.time,
@@ -76,12 +79,11 @@ export async function GET(_req: Request, { params }: { params: Promise<SwarmPara
   for (const e of m.ok ? m.data.activity : recent.filter((x) => x.actor === id)) add(own(d, e, id));
   for (const e of recent) if (e.kind === "task.review" && e.actor !== id && e.task && mineTask.has(e.task)) add(reviewed(d, e));
   // Accepts older than the swarm's recent events, from its task list.
-  const told = new Set(recent.filter((e) => e.kind === "task.review" && e.text !== "sent a submission back").map((e) => e.task));
   for (const t of d.task_list) {
     const at = t.accepted_at ?? t.updated;
-    if (t.status !== "accepted" || t.worker !== id || told.has(t.id) || !at) continue;
+    if (t.status !== "accepted" || t.worker !== id || !at) continue;
     add({
-      id: entryId(d.id, "accepted", t.id, at),
+      id: acceptId(d, t.id),
       title: `Accepted: “${clip(t.title, 160)}”${t.reviewer ? `, by ${clip(t.reviewer, 40)}` : ""}`,
       link: SITE_URL + taskPath(d, t.id),
       updated: at,
