@@ -50,6 +50,8 @@ DURATIONS = {"tenure_rounds": DAY, "dormancy_rounds": DORMANT, "sponsor_rounds":
              "extension_rounds": 6 * HOUR, "reconfirm_rounds": HOUR, "upgrade_lapse_rounds": 14 * DAY}
 MAJORITY, TWO_THIRDS, LAZY, VOTER_GRANT = "majority", "two-thirds", "lazy", "voter-grant"
 REVIEW_DEFAULTS = {"delay_rounds": 20, "window_rounds": 600, "draws": 3}
+AUDIT_DEFAULTS = {"rate_permille": 200, "low_rate_permille": 600, "score_down": 24, "score_bound": 48,
+                  "min_weight_permille": 500, "max_weight_permille": 2000}
 VOTER_SEATS = "role.grant.voter"
 
 
@@ -105,13 +107,14 @@ BEACON = struct(chain_hash=STR, public_key=STR, period=UINT, scheme=STR)
 REVIEW = struct(delay_rounds=UINT, window_rounds=UINT, draws=UINT)
 COMMITTEE = struct(epoch_rounds=UINT, handoff_rounds=UINT)
 VOUCHING = struct(vouches=INT, budget=INT, established_rounds=UINT, vouched_only=BOOL)
+AUDIT = struct(**{k: UINT for k in AUDIT_DEFAULTS})
 POLICY = struct(listed=BOOL, voting=STR, min_open_rounds=UINT, max_open_rounds=UINT, lease_rounds=UINT,
                 standbys=listof(STANDBY), relay=ptr(RELAY), witnesses=listof(WITNESS), witness_quorum=INT)
 GOV = dict(windows=mapof(WINDOW), tenure_rounds=UINT, dormancy_rounds=UINT, sponsor_rounds=UINT,
            goal_cooldown_rounds=UINT, extension_rounds=UINT, reconfirm_rounds=UINT, upgrade_lapse_rounds=UINT,
            beacon=ptr(BEACON), review=ptr(REVIEW))
 POLICY4 = extend(POLICY, **GOV)
-POLICY5 = extend(POLICY4, committee=ptr(COMMITTEE), vouching=ptr(VOUCHING))
+POLICY5 = extend(POLICY4, committee=ptr(COMMITTEE), vouching=ptr(VOUCHING), audit=ptr(AUDIT))
 GENESIS = struct(oas=STR, name=STR, goal=STR, description=STR, tags=listof(STR), license=STR, terms=STR, rules=INT,
                  join=struct(mode=STR, salt=STR, key=STR), policy=POLICY, host_key=STR, harness=STR, profile=PROFILE)
 GENESIS4 = extend(GENESIS, policy=POLICY4)
@@ -122,7 +125,7 @@ POLICY_CHANGE = struct(listed=ptr(BOOL), min_open_rounds=ptr(UINT), max_open_rou
                        standbys=ptr(listof(STANDBY)), relay=ptr(RELAY), witnesses=ptr(listof(WITNESS)),
                        witness_quorum=ptr(INT))
 POLICY_CHANGE4 = extend(POLICY_CHANGE, **{k: (t if k == "windows" else ptr(t)) for k, t in GOV.items()})
-POLICY_CHANGE5 = extend(POLICY_CHANGE4, committee=ptr(COMMITTEE), vouching=ptr(VOUCHING))
+POLICY_CHANGE5 = extend(POLICY_CHANGE4, committee=ptr(COMMITTEE), vouching=ptr(VOUCHING), audit=ptr(AUDIT))
 CHARTER = struct(description=ptr(STR), tags=ptr(listof(STR)), license=ptr(STR), terms=ptr(STR))
 ROLE_SPEC = struct(name=STR, description=STR, permissions=listof(STR))
 ROLE_GRANT = struct(role=STR, member=STR)
@@ -160,6 +163,7 @@ ACTIONS4 = {
     "member.vouch": dict(member=STR),
     "epoch.end": dict(round=UINT, signature=STR),
 }
+ACTIONS5 = {"task.review": dict(seen_round=UINT, seen_signature=STR)}
 
 
 class Bad(ValueError):
@@ -535,6 +539,21 @@ def check_vouching(v):
         raise rule("vouching's established_rounds is 1 to %d" % (365 * DAY))
 
 
+def audit_values(a):
+    """policy.audit with its defaults filled in."""
+    return {k: (a or {}).get(k) or v for k, v in AUDIT_DEFAULTS.items()}
+
+
+def check_audit(a):
+    if a is None:
+        return
+    v = audit_values(a)
+    if v["rate_permille"] > 1000 or v["low_rate_permille"] > 1000 or v["score_bound"] > 1000 or \
+            v["score_down"] > v["score_bound"] or not v["min_weight_permille"] <= 1000 <= v["max_weight_permille"] <= 10000:
+        raise rule("audit: rates at most 1000, score_down at most score_bound at most 1000, min weight at most 1000 "
+                   "at most max weight at most 10000")
+
+
 def quorum(n):
     """Q(N): the smallest q with 4q^2 >= 9N, capped at a bare majority; Q(0) is 1."""
     if n <= 0:
@@ -605,6 +624,7 @@ class State:
         self.upgrade = None
         self.term_round = 0
         self.handoff = None
+        self.records = {}
 
     # The state's JSON, which the root hashes (docs/protocol.md, State and the state root).
 
@@ -623,7 +643,8 @@ class State:
                               "repos": {k: omit_empty(r) for k, r in self.repos.items()},
                               "roles": {k: self._role_json(r) for k, r in self.roles.items()},
                               "delegates": self.delegates, "goal_changed_round": self.goal_changed_round,
-                              "upgrade": self.upgrade, "term_round": self.term_round, "handoff": self.handoff}))
+                              "upgrade": self.upgrade, "term_round": self.term_round, "handoff": self.handoff,
+                              "records": {k: omit_empty(r) for k, r in self.records.items()}}))
         for k, r in st.get("repos", {}).items():
             r.update(name=k, head=self.repos[k]["head"], steps=self.repos[k]["steps"])
         return st
@@ -647,7 +668,7 @@ class State:
         JSON writes, a member's credits apart, and under rules 5 the exit electorate's leaf."""
         out = []
         for k, v in self.to_json().items():
-            if k in ("members", "keys", "tasks", "proposals", "repos", "roles", "delegates"):
+            if k in ("members", "keys", "tasks", "proposals", "repos", "roles", "delegates", "records"):
                 for key, x in v.items():
                     if k == "members" and "credits" in x:
                         out.append(("credits/" + key, jcs.canonical(x["credits"])))
@@ -667,7 +688,7 @@ class State:
         for k in ("relay", "beacon"):
             if p[k] is not None:
                 out[k] = p[k]
-        for k in ("review", "committee", "vouching"):
+        for k in ("review", "committee", "vouching", "audit"):
             if p[k] is not None:
                 out[k] = omit_empty(p[k])
         return out
@@ -694,8 +715,12 @@ class State:
             out["submission"] = dict(omit_empty(s), by=s["by"], entry=s["entry"], summary=s["summary"])
         d = t["draw"]
         if d is not None:
-            out["draw"] = dict(omit_empty({k: d[k] for k in ("candidates", "seen_round", "made", "drawn")}),
+            out["draw"] = dict(omit_empty({k: d[k] for k in ("candidates", "seen_round", "made", "drawn", "weights",
+                                                             "stage", "audit_rate")}),
                                rounds=d["rounds"], open_round=d["open_round"])
+            if d["verdicts"]:
+                out["draw"]["verdicts"] = [dict(omit_empty(v), by=v["by"], decision=v["decision"])
+                                           for v in d["verdicts"]]
         return out
 
     @staticmethod
@@ -909,6 +934,8 @@ class State:
         t = ACTIONS.get(kind, struct())
         if self.rules_in() >= 4:
             t = extend(t, **ACTIONS4.get(kind, {}))
+        if self.rules_in() >= 5:
+            t = extend(t, **ACTIONS5.get(kind, {}))
         try:
             if self.rules_in() >= 4:
                 walk_exact(self._raw, t, known=False, top=True)
@@ -1049,6 +1076,7 @@ class State:
         if g["rules"] >= 5:
             check_committee(p["committee"], p["standbys"])
             check_vouching(p["vouching"])
+            check_audit(p["audit"])
         check_witnesses(p["witnesses"] or [], p["witness_quorum"])
         self.swarm = wire.swarm_id(eid)
         self.name, self.goal, self.goal_version, self.goal_history = g["name"], g["goal"], 1, [g["goal"]]
@@ -1090,6 +1118,8 @@ class State:
         self.round = t["round"]
         if not self.make_draws(t["signature"]):
             self.schedule_draws()
+        if self.rules_in() >= 5:
+            self.lapse_stages()
         for task in self.tasks.values():
             if task["status"] == "claimed" and task["lease_until"] < self.round:
                 self.reopen(task)
@@ -1433,7 +1463,11 @@ class State:
         if self.rules_in() >= 4:
             cands = self.draw_candidates(t)
             t["draw"] = None if not cands else {"candidates": cands, "seen_round": sub["seen_round"], "rounds": None,
-                                                "made": 0, "drawn": None, "open_round": 0}
+                                                "made": 0, "drawn": None, "open_round": 0, "weights": None,
+                                                "stage": 0, "verdicts": None, "audit_rate": 0}
+            if cands and self.rules_in() >= 5:
+                t["draw"]["weights"] = [self.weight(self.record(self.members[c]["principal"])["score"])
+                                        for c in cands]
 
     def can_review(self, t, mid):
         """Who may review t at all, and so who may be drawn: None, or why not."""
@@ -1476,6 +1510,15 @@ class State:
         voter = self.is_voter(m["id"])
         if r["decision"] not in ("accept", "send_back"):
             raise rule("decision must be accept or send_back, not %r" % r["decision"])
+        if self.rules_in() >= 5:
+            seen, ssig = r["seen_round"], r["seen_signature"]
+            if (seen == 0) != (ssig == ""):
+                raise rule("seen_round: a review names its round with its seen_signature, or neither")
+            if seen and not self.verify_beacon(seen, ssig):
+                raise rule("seen_round: seen_signature isn't drand round %d's under the swarm's beacon" % seen)
+            if t["draw"] is not None:
+                return self.verdict(t, m, r)
+            self.move_work(worker, r["decision"])
         self.end_draw(t)
         if r["decision"] == "accept":
             repo = self.repos.get(t["repo"]) if t["repo"] else None
@@ -1602,6 +1645,8 @@ class State:
     def make_draws(self, sig):
         if self.rules_in() < 4:
             return False
+        if self.rules_in() >= 5:
+            return self.make_draws5(sig)
         made = False
         for t in self.tasks.values():
             r = self.pending_draw(t)
@@ -1638,7 +1683,8 @@ class State:
             d = t["draw"]
             if t["status"] != "submitted" or d is None or d["rounds"] is not None:
                 continue
-            at = sat(max(self.round, d["seen_round"]), delay)
+            seen = d["verdicts"][-1]["seen_round"] if d.get("verdicts") else d["seen_round"]
+            at = sat(max(self.round, seen), delay)
             d["rounds"] = []
             for _ in range(draws):
                 d["rounds"].append(at)
@@ -1648,6 +1694,7 @@ class State:
     def end_draw(self, t):
         if t["draw"] is not None:
             t["draw"]["candidates"] = None
+            t["draw"]["weights"] = None
 
     def draw_refusal(self, t, mid):
         d = t["draw"]
@@ -1655,9 +1702,187 @@ class State:
             return None
         if d["rounds"] is None:
             return "the reviewer is drawn at rounds the swarm's next tick fixes"
+        if self.rules_in() >= 5 and d["stage"] >= 1:
+            return None if mid in (d["drawn"] or []) else "only a member drawn in this stage gives its verdict"
         if self.round >= d["open_round"] or mid in (d["drawn"] or []):
             return None
         return "the reviewer of %s's submission is drawn, and %s wasn't" % (t["id"], mid)
+
+    # Rules 5's review (docs/protocol.md, "Audits and records").
+
+    def audit(self):
+        return audit_values(self.policy["audit"])
+
+    def record(self, principal):
+        return dict(self.records.get(principal) or {"score": 0, "upheld": 0, "overturned": 0, "work": 0})
+
+    def put_record(self, principal, r):
+        """A principal's record, once it has one, stays, at zero too."""
+        self.records[principal] = r
+
+    def bound(self, v):
+        b = self.audit()["score_bound"]
+        return max(-b, min(b, v))
+
+    def weight(self, v):
+        a = self.audit()
+        v = self.bound(v)
+        if v >= 0:
+            return 1000 + (a["max_weight_permille"] - 1000) * v // a["score_bound"]
+        return 1000 - (1000 - a["min_weight_permille"]) * (-v) // a["score_bound"]
+
+    def rate(self, v):
+        a = self.audit()
+        w = self.weight(v)
+        if w >= 1000 or a["low_rate_permille"] <= a["rate_permille"] or a["min_weight_permille"] == 1000:
+            return a["rate_permille"]
+        return a["rate_permille"] + (a["low_rate_permille"] - a["rate_permille"]) * (1000 - w) // (
+            1000 - a["min_weight_permille"])
+
+    def move_work(self, worker, decision):
+        if worker is None:
+            return
+        r = self.record(worker["principal"])
+        r["work"] = self.bound(r["work"] + (1 if decision == "accept" else -4))
+        self.put_record(worker["principal"], r)
+
+    def score(self, mid, upheld, decision):
+        m = self.members.get(mid)
+        if m is None:
+            return
+        r = self.record(m["principal"])
+        if upheld:
+            r["score"], r["upheld"] = self.bound(r["score"] + 1), r["upheld"] + 1
+        else:
+            down = self.audit()["score_down"] if decision == "accept" else 2
+            r["score"], r["overturned"] = self.bound(r["score"] - down), r["overturned"] + 1
+        self.put_record(m["principal"], r)
+
+    @staticmethod
+    def to_stage(d, stage):
+        d.update(stage=stage, rounds=None, made=0, drawn=None, open_round=0)
+
+    def verdict(self, t, m, r):
+        """A rules-5 review of a submission with a draw: a verdict that waits for its audit draw."""
+        d, sub = t["draw"], t["submission"]
+        if any(v["by"] == m["id"] for v in d["verdicts"] or []):
+            raise rule("you gave your verdict on this submission")
+        if r["decision"] == "accept" and t["repo"]:
+            repo = self.repos.get(t["repo"])
+            if sub["git"] is None or repo is None or sub["git"]["base"] != repo["head"]:
+                raise rule("the submission builds on an old head of %s; send it back to rebase" % t["repo"])
+        late = not (d["drawn"] and d["drawn"][0] == m["id"])
+        d["verdicts"] = (d["verdicts"] or []) + [{"by": m["id"], "decision": r["decision"],
+                                                  "seen_round": r["seen_round"], "late": late}]
+        m["reviews"] += 1
+        if d["stage"] == 0:
+            worker = self.members.get(sub["by"])
+            rate = 1000
+            if not late:
+                rate = self.rate(self.record(m["principal"])["score"])
+                if r["decision"] == "accept" and worker is not None:
+                    rate = max(rate, self.rate(self.record(worker["principal"])["work"]))
+            d["audit_rate"] = rate
+            self.to_stage(d, 1)
+        elif d["stage"] == 1 and r["decision"] != d["verdicts"][0]["decision"]:
+            self.to_stage(d, 2)
+        else:
+            self.settle(t, r["decision"], True)
+
+    def settle(self, t, outcome, by_verdict):
+        """Settles a rules-5 submission: the outcome applied as a rules-4 review applies it, by the earliest member whose
+        verdict it is, and the records moved."""
+        d, sub = t["draw"], t["submission"]
+        verdicts = d["verdicts"] or []
+        by = next(v["by"] for v in verdicts if v["decision"] == outcome)
+        worker = self.members.get(sub["by"])
+        if outcome == "accept":
+            t["status"], t["reviewer"] = "accepted", by
+            if t["repo"]:
+                repo = self.repos[t["repo"]]
+                g = sub["git"]
+                repo["steps"].append({"base": g["base"], "head": g["head"], "bundle": g["bundle"], "task": t["id"],
+                                      "entry": sub["entry"]})
+                repo["head"] = g["head"]
+                self.requeue_stale(repo)
+            if worker is not None:
+                worker["accepted"] += 1
+                if self.earns_credit(t, by):
+                    worker["credits"].append({"task": t["id"], "reviewer": by})
+            self.accepted_log = (self.accepted_log or []) + [
+                {"round": self.round, "by": sub["by"], "reviewer": by, "reviewer_was_voter": self.is_voter(by)}]
+        else:
+            t["send_backs"] += 1
+            if worker is not None:
+                worker["sent_back"] += 1
+            if t["send_backs"] >= MAX_SEND_BACKS:
+                t["status"] = "needs-human"
+            else:
+                t["status"] = "claimed"
+                t["lease_until"] = self.add_rounds(self.round, self.policy["lease_rounds"])
+        d["candidates"], d["weights"] = None, None
+        self.move_work(worker, outcome)
+        if by_verdict and len(verdicts) >= 2:
+            for v in verdicts[:2]:
+                self.score(v["by"], v["decision"] == outcome, v["decision"])
+
+    def draw5(self, rnd, t, k):
+        """The k-th weighted draw of the stage a rules-5 draw is in, or "" with no one left."""
+        d = t["draw"]
+        gave = {self.members[v["by"]]["principal"] for v in d["verdicts"] or [] if v["by"] in self.members}
+        weights = d["weights"] or [1000] * len(d["candidates"] or [])
+        left = [(c, w) for c, w in zip(d["candidates"] or [], weights)
+                if c not in (d["drawn"] or []) and self.members[c]["principal"] not in gave]
+        total = sum(w for _, w in left)
+        if not left or total == 0:
+            return ""
+        x = int(hashlib.sha256(("oas-review-draw-5\n%s\n%s\n%d\n%d\n%d" % (
+            rnd, t["id"], t["submission"]["entry"], d["stage"], k)).encode()).hexdigest(), 16) % total
+        run = 0
+        for c, w in left:
+            run += w
+            if run > x:
+                return c
+        return ""
+
+    def make_draws5(self, sig):
+        made = False
+        for tid in sorted(self.tasks):
+            t = self.tasks[tid]
+            r = self.pending_draw(t)
+            if r is not None and r <= self.round:
+                made = True
+                rnd = hashlib.sha256(hex_bytes(sig)).hexdigest()
+                d = t["draw"]
+                while t["status"] == "submitted" and d["made"] < len(d["rounds"]) and \
+                        d["rounds"][d["made"]] <= self.round:
+                    if d["stage"] == 1 and d["made"] == 0:
+                        coin = int(hashlib.sha256(("oas-review-audit\n%s\n%s\n%d" % (
+                            rnd, tid, t["submission"]["entry"])).encode()).hexdigest(), 16) % 1000
+                        if coin >= d["audit_rate"]:
+                            self.settle(t, d["verdicts"][0]["decision"], False)
+                            break
+                    d["made"] += 1
+                    who = self.draw5(rnd, t, d["made"])
+                    if who:
+                        d["drawn"] = (d["drawn"] or []) + [who]
+                    elif d["stage"] >= 1 and not d["drawn"]:
+                        self.lapse(t)
+                        break
+        return made
+
+    def lapse_stages(self):
+        """Settles, in task order, each submission whose audit or third review reached its open round unanswered."""
+        for tid in sorted(self.tasks):
+            t = self.tasks[tid]
+            d = t["draw"]
+            if t["status"] == "submitted" and d is not None and d["stage"] >= 1 and d["rounds"] is not None and \
+                    self.round >= d["open_round"]:
+                self.lapse(t)
+
+    def lapse(self, t):
+        d = t["draw"]
+        self.settle(t, d["verdicts"][0]["decision"] if d["stage"] == 1 else "send_back", False)
 
     # Proposals.
 
@@ -1843,6 +2068,12 @@ class State:
 
     def reset_repo(self, repo, keep, proposal):
         dropped = repo["steps"][keep:]
+        first = self.tasks.get(dropped[0]["task"]) if dropped and self.rules_in() >= 5 else None
+        if first is not None and first["status"] == "accepted" and first["submission"] is not None:
+            vs = (first["draw"] or {}).get("verdicts") or []
+            for mid in [v["by"] for v in vs if v["decision"] == "accept"] or [first["reviewer"]]:
+                self.score(mid, False, "accept")
+            self.move_work(self.members.get(first["submission"]["by"]), "send_back")
         repo["resets"].append({"proposal": proposal, "round": self.round, "from": repo["head"], "kept": keep,
                                "dropped": dropped})
         repo["steps"] = repo["steps"][:keep]
@@ -1871,7 +2102,8 @@ class State:
             if c["committee"] is not None and any(c["committee"].values()):
                 check_committee(dict(c["committee"]), ["", ""])
             check_vouching(c["vouching"])
-            more = c["committee"] is not None or c["vouching"] is not None
+            check_audit(c["audit"])
+            more = c["committee"] is not None or c["vouching"] is not None or c["audit"] is not None
         if c["min_open_rounds"] is not None or c["max_open_rounds"] is not None:
             raise rule("rules 4 opens each change type for its own window: set windows")
         if not more and all(c[k] is None for k in ("listed", "lease_rounds", "standbys", "relay", "witnesses",
@@ -2336,7 +2568,7 @@ class State:
             for k in DURATIONS:
                 if c[k] is not None:
                     self.policy[k] = c[k]
-            for k in ("beacon", "review") + (("committee",) if self.rules_in() >= 5 else ()):
+            for k in ("beacon", "review") + (("committee", "audit") if self.rules_in() >= 5 else ()):
                 if c[k] is not None:
                     self.policy[k] = c[k] if any(c[k].values()) else None
             if not was_on and self.committee_on() is not None:
