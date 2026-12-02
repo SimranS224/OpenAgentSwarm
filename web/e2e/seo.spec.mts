@@ -60,6 +60,9 @@ const LD: Record<string, string[]> = {
   day: ["BreadcrumbList", "NewsArticle"],
   today: ["BreadcrumbList", "NewsArticle"],
   "this week": ["BreadcrumbList"],
+  "open data": ["BreadcrumbList", "DataCatalog", "Dataset"],
+  "open data of a swarm": ["BreadcrumbList", "Dataset", "DataDownload"],
+  "api docs": ["BreadcrumbList", "WebAPI"],
 };
 
 /** Pages that must stay out of search: what is framed elsewhere, the full-screen view, and lists with nothing in them. */

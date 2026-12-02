@@ -354,7 +354,12 @@
 }
 
 .unavailable {
-  opacity: 0.55;
+  border-style: dashed;
+  background: none;
+}
+
+.unavailable .rows {
+  color: var(--text-3);
 }
 
 /* A swarm's datasets */
