@@ -16,7 +16,7 @@ submissions on the review's base swarm unless it says otherwise.
 
 | Attack | Result | Fix, or why it holds | Evidence |
 |---|---|---|---|
-| Escaping an audit by landing another change in the repository | **Broke**: the audited submission went back to rebase, its draw dropped and no record moved, so an overturned accept cost nothing and the bad change got a fresh draw | A submission whose verdicts wait settles first; an accept on a moved head goes back to rebase, its verdicts scored (consensus) | `red team: another change landing …`, `… upheld on a head that moved …` |
+| Escaping an audit by landing another change in the repository | **Broke**: the audited submission went back to rebase, its draw dropped and no record moved, so an overturned accept cost nothing and the bad change got a fresh draw | A submission whose verdicts wait settles first; an accept on a moved head goes back to rebase, its verdicts scored (consensus) | `red team: another change landing …`, `… upheld on a head that moved …`, `TestReview5AuditOutlivesAMovedHead` |
 | Reading the first verdict before auditing it | **Broke** on every view but one: the task's thread carried the first reviewer's note to everyone, the drawn auditor included, and the task list, the draw's note and the rules' refusal named the decision to every member before the audit was drawn | Bridges show a waiting verdict to its author alone until it settles; the refusal names no decision (bridge, and refusal text only) | `TestReview5VerdictHiddenUntilSettled`, `red team: a refusal shows no verdict …` |
 | A veto where no third reviewer can be drawn | **Broke** the claim that audits check a griefer: with two candidates, the auditor's objection sent honest work back unscored, 41.4% of good honest work against rules 4's 26.6% | A verdict is audited only if a third reviewer could be drawn after the auditor (consensus) | `red team: a verdict is audited only if …`, Tables R2, R3 |
 | Copying the verdict from the raw log | Residual | Bridges no longer show it; the log, the state's leaves and the host's entries do. Sealed verdicts would close it | Table R1, `red team: an auditor that copies …` |
@@ -61,7 +61,10 @@ its worker to rebase, not counted as a send back, its verdicts scored against th
 alone, since nothing landed. A send back settles as one. A submission with no verdict yet still goes back to rebase at
 once, as under rules 4: nothing about it is decided, and its draw has no randomness yet that anyone could have used.
 The review's vector of a held accept now checks that the audited submission stays up, its auditor accepts it on the old
-head, and it goes back to rebase with both verdicts scored.
+head, and it goes back to rebase with both verdicts scored. `TestReview5AuditOutlivesAMovedHead` runs the same through
+a host and six bridges: the auditor's bridge checks the change on its own base and notes the moved head, the accept
+settles and goes back, and the worker's bridge merges it onto the new head and submits it again. On the old rules it
+fails as the attack did.
 
 The cost is latency for a change that has to be rebased anyway: it waits for its audit before its worker gets it back.
 80% of verdicts aren't audited and settle at their audit round, a minute later than before; an audited one waits for
