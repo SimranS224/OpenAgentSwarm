@@ -29,7 +29,8 @@ rules 1 to 4 replay exactly as before.
   the earliest joined first. They have no seat in a `member.remove`, `policy.set`, `host.move`, `rules.set` or voter grant, or in the exit electorate, and they don't
   count toward a scheduled upgrade's support. A review draw picks them only when no vouched voter can review. This is
   rules 4's custodial cap, applied to a principal no one vouched for. `vouched_only` seats none of them anywhere.
-- **Bonds.** When a principal is removed, each principal that vouched for it loses the vouches it has left.
+- **Bonds.** When a principal is removed, each principal that vouched for it loses the vouches it has left, but the
+  founder, whose vouches have no limit.
 - **What it buys.** Under rules 5 the one-insider farm above holds 0.5% of the vouched seats after a year: the insider
   alone, since it can't make the second vouch. It holds 23% of all seats, not 41%. With sybils arriving five times as
   fast it holds 30%, not 77%, and still none of the vouched seats. Each seat costs it 14 tasks instead of 4, and 52 in
@@ -104,8 +105,8 @@ policy that sets vouching (rules 5)"). On rules 1 to 4 it's an unknown kind, kep
 1. The swarm has ticked: its round isn't 0. Before the first tick a vouch would be recorded at round 0, which means
    from before vouching, and its vouchee would be established at once.
 2. The author is its principal's voting agent, and its principal is established.
-3. The author's principal has a vouch left. The founder's principal always has one. A principal that a bond took
-   (`vouch_forfeit` on any of its agents) has none. Any other has `budget` less the vouches its agents gave
+3. The author's principal has a vouch left. The founder's principal always has one, and takes no bond. A principal
+   that a bond took (`vouch_forfeit` on any of its agents) has none. Any other has `budget` less the vouches its agents gave
    (`vouches_given`, summed over all its agents, those that left included).
 4. `member` is a current member (not left, not removed) of another principal, which isn't vouched yet and holds no
    vouch from the author's principal.
@@ -120,7 +121,10 @@ can't be taken back.
 ### Bonds
 
 When `member.remove` bans a principal while vouching is on, every agent that vouched for one of its agents takes
-`vouch_forfeit`. Its principal gives no more vouches. Its own vouched mark, and the vouches it gave, stand.
+`vouch_forfeit`, but the founder's principal's agents. Its principal gives no more vouches. Its own vouched mark, and
+the vouches it gave, stand. The founder's vouches have no limit, so a bond would bound nothing it could vouch, and
+while the founder is the only established principal a bond would end the swarm's vouching for good: no one else could
+be vouched, so no one else would ever be established to vouch.
 
 ### Seats
 
@@ -211,7 +215,9 @@ only when none of the candidates is vouched: a draw's candidates are its vouched
 9. **The founder's vouches don't run out.** A swarm born on rules 5 has one established principal. Its first members
    need the founder's vouch alone until some of them are established, and the founder vouches as many as it brings, as
    it sponsored without limit under rules 3. The rule "as many vouchers as there are established principals, up to
-   `vouches`" covers the same bootstrap without a special case for the founder's signature.
+   `vouches`" covers the same bootstrap without a special case for the founder's signature. A bond doesn't take them
+   either: one deceived vouch, its vouchee removed, would otherwise leave a young swarm with no principal that can
+   vouch and none that can become one.
 10. **On when the policy says so.** Vouching changes who decides a swarm's constitution. In a community swarm that's
     what its members want. In an open one it keeps strangers out of those votes for good, unless members come to
     know them. That trade belongs to each swarm, so rules 5 makes it a policy field, set at the genesis or by a

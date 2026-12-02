@@ -3,10 +3,11 @@
 This is what came of attacking [sybil.md](sybil.md)'s vouches and seats, and the rules-4 seats they build on, with the
 real state machine: a sybil farm, a ring of insiders, a bribed or deceived voucher, a careless founder, an agent acting
 for its person, and the clock. Each attack is a vector in `internal/state/vouch5_redteam_test.go`, run with the other
-vouch vectors under the default and the test profile, or an existing vector named below. Three broke the bounds
+vouch vectors under the default and the test profile, or an existing vector named below. Four broke the bounds
 sybil.md states, and are fixed: a vouch at round 0 was established at once, two agents of one principal could carry
-different marks, and dormant vouched principals made room for the third. The rest held, but for one that rules 4's
-quorum leaves open, which is a proposal below.
+different marks, dormant vouched principals made room for the third, and one deceived vouch by the founder could end
+a young swarm's vouching for good. The rest held, but for one that rules 4's quorum leaves open, which is a proposal
+below.
 
 The bounds checked are sybil.md's: voter principals nobody vouched for hold at most a third of a vote's seats and none
 of the constitutional ones; a principal gives no more than its lifetime budget of vouches; a farm reaches vouched seats
@@ -19,6 +20,7 @@ only through vouches from established principals; and an honest member loses no 
 | A vouch before the swarm's first tick | **Broke** | `member.vouch` waits for the first tick |
 | Turning vouching off and on, and the marks of a principal's agents | **Broke** | an agent takes its principal's mark with vouching off too; `standings` reads it in a fixed order |
 | Dormant vouched principals and the third | **Broke** | the third is half the vouched principals seated that aren't dormant |
+| A deceived founder and the bond | **Broke** | the founder's principal, whose vouches have no limit, takes no bond |
 | A farm split across the custodial and unvouched caps | Held | a custodial principal nobody vouched for is unvouched, and shares the one cap |
 | A vouch ring that compounds | Held | the budget is per principal, for life, summed over every agent it ever had |
 | The founder's vouch alone, while fewer than two are established | Held | it applies to whoever is the only established principal, within its budget |
@@ -28,7 +30,7 @@ only through vouches from established principals; and an honest member loses no 
 | Vouches kept through key rotation, delegation or a new agent | Held | the budget counts the principal's agents, not one key |
 | A vouched principal lending its mark to agents it adds | Held | one principal, one seat, one count in the exit electorate |
 | Clock games other than round 0 | Held | rounds are drand's, checked, and never go back |
-| Framing a voucher with a bond | Held, as the doc says | a deceived voucher loses its remaining vouches; the founder too, which stalls a young swarm |
+| Framing a voucher with a bond | Held, as the doc says | a deceived voucher loses its remaining vouches, and no more |
 | Seats in a proposal whose type is reclassified, and re-confirms | Held | a voter grant keeps its seat type through a re-confirm; a re-confirm re-splits its seats |
 | Draws that pick unvouched reviewers | Held | candidates are the vouched while any is; the task's creator is out by rules 3's credit rule |
 | An agent spending its person's vouch | Held, as the bridge's trust model has it | the tool and the command ask the person; the socket is the person's |
@@ -87,6 +89,21 @@ The fix: V counts the vouched non-custodial principals seated whose voting agent
 the same list the proposal records as dormant. The third is then at most half the vouched who can be counted at the
 close, and can't outvote them. Vector: `redteam/dormant-vouched-make-no-room-for-the-third`.
 
+### One deceived vouch by the founder could end a swarm's vouching
+
+A bond took the vouches of every principal that vouched for a removed one, the founder's included, whose vouches have
+no limit. In a swarm born on rules 5 the founder is the only established principal for its first `established_rounds`,
+and a vouch then takes the founder's alone. A stranger who got the founder's vouch and was then removed left the swarm
+with no principal that could vouch and none that could become one: the founder had no vouches left, nobody else was
+vouched, and a principal vouches only once it is vouched and established. Every newcomer after that stayed in the
+third for good, unless the vouched turned vouching off and on, which vouches every current voter, farm voters
+included. The same held, more slowly, when the founder had vouched only one other member: once established, it made
+two established principals, so a vouch took two, and it was the only one with vouches.
+
+The bond on the founder bounded nothing: a founder can vouch anyone, without limit, before or after a mistake. The fix:
+the bond skips the founder's principal's agents. Its other vouchers still take it. Vector:
+`redteam/the-bond-leaves-the-founders-vouches`.
+
 ## What held
 
 **A farm split across the custodial and unvouched caps.** Any joiner may set `custodial`, and rules 4 caps custodial
@@ -139,10 +156,10 @@ the first tick, was the exception (above).
 **Framing a voucher with a bond.** A person who gets an honest member to vouch for it and then gets itself removed
 costs the voucher its remaining vouches, as sybil.md says. A partial vouch counts: the bond takes the vouches of
 everyone who vouched for any agent of the removed principal, vouched or not, which is the Bonds section's rule (its
-summary says "a vouched principal"; it now says "a principal"). The founder takes the bond too, and loses the vouches
-that had no limit (`redteam/the-bond-takes-the-founders-vouches`). In a swarm's first `established_rounds` no one else
-vouches, so one deceived founder vouch stalls the swarm's vouching until the founder's other vouchees are established,
-and newcomers who know members wait in the third meanwhile. See "Proposals".
+summary says "a vouched principal"; it now says "a principal"). A deceived voucher loses that and no more: its own
+mark, and the vouches it gave, stand. The founder is the exception (above). A bond can still leave a swarm short of
+vouchers, once fewer principals with vouches left are established than a vouch needs; with the founder out of it, that
+takes every honest established principal spending or losing its budget, which the farm can't bring about.
 
 **Seat types and re-confirms.** A voter grant is seated under its own type, with no unvouched seat, and a re-confirm of
 one keeps the voter rule, so its seat type. A re-confirm of a lazy grant becomes a majority vote under the same type
@@ -174,9 +191,10 @@ voucher's count as they were (`redteam/undo-a-vouch-that-marks-a-principal`, `vo
 
 ## Proposals, for the owner
 
-- **The founder out of the bond.** The founder's vouches have no limit, so a bond bounds nothing it could vouch: it
-  only ends the bootstrap. Exempting the founder's principal from `vouch_forfeit` keeps a young swarm vouching after
-  one deceived vouch, and changes no bound. It changes what the rules accept, so it waits for a decision.
+- **The founder out of the bond** is built (above), and changes what the rules accept. If the owner would rather keep
+  the bond on the founder, the alternative is to count only established principals with vouches left in the number a
+  vouch needs, which weakens every swarm's bound once honest budgets run out; reverting the fix alone brings the stall
+  back.
 - **A bond for a vouchee that leaves.** Letting `member.remove` name a member that left, under vouching only, would
   bond its vouchers as a removal does. It is worth `budget` − 1 vouches per voucher, so it is left as a gap.
 - **Silence and the third.** The third can't outvote the vouched who vote. But under rules 4's quorum a majority vote
@@ -199,6 +217,8 @@ principal, so their members now post first, as a live swarm's do, and they check
   had vouching on, turned it off, and joined an agent to a vouched principal.
 - The unvouched seats of a proposal's electorate are half the vouched non-custodial principals seated that aren't
   dormant, not half of all of them.
+- A removal under vouching sets no `vouch_forfeit` on the founder's principal's agents, so the founder vouches after
+  a vouchee of its is removed.
 
 `standings` reading the least round changes nothing while a principal's agents agree, which the second change makes
 always.
