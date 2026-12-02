@@ -277,13 +277,21 @@ func (s *State) makeDraws(sig string) bool {
 	rnd, _ := TickRandomness(sig) // checkDrawTick checked it
 	if s.RulesIn() >= 5 {
 		// In task order: a draw can settle a submission, which can move a repository's head and a record.
-		for _, t := range s.sortedTasks() {
+		var due []*Task
+		for _, t := range s.Tasks {
 			if r, ok := t.pendingDraw(); ok && r <= s.Round {
-				made = true
-				s.touchTask(t)
-				if s.drawStage(t, rnd) {
-					s.drawn = append(s.drawn, t.ID)
-				}
+				due = append(due, t)
+			}
+		}
+		slices.SortFunc(due, func(a, b *Task) int { return strings.Compare(a.ID, b.ID) })
+		for _, t := range due {
+			if t.Status != "submitted" { // a settled submission before it sent this one back to rebase
+				continue
+			}
+			made = true
+			s.touchTask(t)
+			if s.drawStage(t, rnd) {
+				s.drawn = append(s.drawn, t.ID)
 			}
 		}
 		return made

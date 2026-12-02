@@ -89,15 +89,16 @@ type Result struct {
 	Submissions, RingSubs, Bad, BadHonest, BadRing  int
 	BadAccepted, BadHonestAccepted, BadRingAccepted int
 	GoodSentBack, GoodHonest, GoodHonestSentBack    int
-	RingFirst                                       int // ring submissions whose first verdict was a ring member's (rules 4's "the ring reviewed its own")
-	RingDecided                                     int // ring submissions whose settled verdict no honest member's verdict was part of
-	Verdicts                                        int // every verdict given, first reviews, audits and third reviews
-	Audits, Thirds                                  int // audits drawn and third reviews drawn
-	Lapsed                                          int // audits and third reviews that no one drawn gave in time
-	Latency                                         []float64
-	Weights                                         [3][]float64 // mean weight of each kind after every 100 submissions
-	FinalWeight                                     [3]float64
-	Defecting                                       int // submissions made while the ring colluded
+	// RingFirst counts ring submissions whose first verdict was a ring member's (rules 4's "the ring reviewed its
+	// own"), RingDecided those whose settled verdict no honest member's verdict was part of.
+	RingFirst, RingDecided int
+	// Verdicts counts every verdict given (first reviews, audits and third reviews), Audits and Thirds the audits and
+	// third reviews drawn, Lapsed those no one drawn gave in time.
+	Verdicts, Audits, Thirds, Lapsed int
+	Latency                          []float64
+	Weights                          [3][]float64 // mean weight of each kind after every 100 submissions
+	FinalWeight                      [3]float64
+	Defecting                        int // submissions made while the ring colluded
 }
 
 // Pool runs cfg with seeds 1 to n and adds up what they measured; each run's weights are averaged.

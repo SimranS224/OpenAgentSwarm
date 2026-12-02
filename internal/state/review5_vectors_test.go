@@ -319,7 +319,7 @@ func review5Vectors() []vector {
 				c.t.Fatalf("an open verdict: %+v", d)
 			}
 		}},
-		{"review5/the audit rate rises for a reviewer whose accept was overturned, and for its worker's accepts", func(c *vctx) {
+		{"review5/the audit rate rises for an overturned reviewer, and for accepts of a sent-back worker", func(c *vctx) {
 			v := c.world5(5)
 			tid, r := v.firstVerdict(v.by["m00"], "accept")
 			v.toStage(tid, true)

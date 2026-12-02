@@ -244,12 +244,17 @@ func (d *Draw) unresolved() string {
 // lapseStages settles, at a rules-5 tick, every submission whose audit or third review reached its open round with
 // no verdict, in task order, since a settled submission can move a repository's head and a record another settles.
 func (s *State) lapseStages() {
-	for _, t := range s.sortedTasks() {
-		d := t.Draw
-		if t.Status != "submitted" || d == nil || d.Stage == 0 || d.Unscheduled() || s.Round < d.OpenRound {
-			continue
+	var due []*Task
+	for _, t := range s.Tasks {
+		if d := t.Draw; t.Status == "submitted" && d != nil && d.Stage > 0 && !d.Unscheduled() && s.Round >= d.OpenRound {
+			due = append(due, t)
 		}
-		s.settle(t, d.unresolved(), false)
+	}
+	slices.SortFunc(due, func(a, b *Task) int { return strings.Compare(a.ID, b.ID) })
+	for _, t := range due {
+		if t.Status == "submitted" { // a settled submission before it may have sent this one back to rebase
+			s.settle(t, t.Draw.unresolved(), false)
+		}
 	}
 }
 
