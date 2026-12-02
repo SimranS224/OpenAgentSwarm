@@ -71,6 +71,8 @@ export type Row = {
   /** A page heavy enough (a two-thousand-line file, a thread of four hundred entries, a change review drawn line by
    * line) that its checks, axe above all, get three times the usual time on a small CI runner. */
   slow?: true;
+  /** Console errors its act causes on purpose, matched as checks.mts matches them. */
+  allow?: RegExp;
   /** Text it must show. */
   says?: RegExp;
   lacks?: RegExp;
@@ -267,6 +269,107 @@ async function verifies(p: Tab) {
   await expect(p.getByText(/^Nothing new since/)).toBeVisible({ timeout: 30_000 });
 }
 
+/**
+ * "Show older entries" by keyboard on big's log: a press keeps focus on the button while it fetches, a failed fetch is
+ * said, every kind loaded counts under one filter (a member.status, which each older page is made to hold, under
+ * Members), and the press that reaches the log's start, taking the button away, hands focus to the first entry it
+ * revealed.
+ */
+async function olderByKeyboard(p: Tab) {
+  let fetched = 0;
+  let fail = false;
+  await p.route(/\/api\/host\/[^/]+\/big\/entries\?/, async (route) => {
+    fetched++;
+    await new Promise((r) => setTimeout(r, 150));
+    if (fail) return route.fulfill({ status: 504, json: { error: "the host isn't answering" } });
+    const res = await route.fetch();
+    await route.fulfill({ response: res, body: (await res.text()).replace('{"oas":"msg.post"}', '{"oas":"member.status","state":"paused"}') });
+  });
+  const more = p.getByRole("button", { name: /^(Show older entries|Loading…)$/ });
+  const focused = () => p.evaluate(() => document.activeElement?.textContent ?? "");
+  const settled = async () => {
+    await p.waitForTimeout(50);
+    await expect.poll(async () => (await more.count()) === 0 || (await more.getAttribute("aria-disabled")) === null, { message: "the press is done", timeout: 30_000 }).toBe(true);
+  };
+  /** Presses Enter on the button until a press fetches, checking after each that focus stayed on it. */
+  const pressUntilFetched = async () => {
+    const was = fetched;
+    for (let k = 0; k < 12 && fetched === was; k++) {
+      await p.keyboard.press("Enter");
+      await expect.poll(focused, "a press keeps focus on the button").toMatch(/^(Show older entries|Loading…)$/);
+      await settled();
+    }
+    expect(fetched, "a press fetched an older page").toBeGreaterThan(was);
+  };
+  await more.focus();
+  await pressUntilFetched();
+  await expect.poll(focused, "focus stays on the button once the page is in").toBe("Show older entries");
+
+  fail = true;
+  await pressUntilFetched();
+  await expect(p.getByRole("status").filter({ hasText: "Couldn't read the log from its host: the host isn't answering." }), "a failed fetch is said").toBeVisible();
+  await expect.poll(focused, "focus stays on the button when the fetch fails").toBe("Show older entries");
+  fail = false;
+
+  const chips = p.getByRole("group", { name: /^Show entries of a kind/ }).getByRole("button");
+  const count = async (label: string) => Number(((await chips.filter({ hasText: new RegExp(`^${label}`) }).locator("span").textContent()) ?? "").replace(/,/g, ""));
+  const kinds = await Promise.all(["Work", "Talk", "Governance", "Members", "Host"].map(count));
+  expect(kinds.reduce((a, b) => a + b, 0), "every entry loaded counts under one kind").toBe(await count("Everything"));
+  expect(kinds[3], "a member.status counts under Members").toBeGreaterThan(0);
+
+  await chips.filter({ hasText: /^Members/ }).click();
+  await expect(p.locator("main ol li").filter({ hasText: "paused" }).first(), "Members lists the status").toBeVisible();
+  await more.focus();
+  for (let k = 0; k < 12 && (await more.count()); k++) {
+    await p.keyboard.press("Enter");
+    await settled();
+  }
+  await expect(more, "the log's start is shown").toHaveCount(0);
+  await expect.poll(() => p.evaluate(() => (document.activeElement?.closest("main ol") ? document.activeElement.tagName : "elsewhere")), "focus is on the first entry revealed").toBe("A");
+  await p.unrouteAll({ behavior: "ignoreErrors" });
+}
+
+/** Big's log as it grows while read: the 20-second refresh puts new entries on top and keeps every row shown, so the
+ * one a reader is on stays, focused. */
+async function keepsItsRows(p: Tab) {
+  const log = data.logs.get("big")!;
+  const last = log.entries[log.size - 1].message.toString("utf8");
+  await p.route(/\/api\/host\/[^/]+\/big\/entries\?/, async (route) => {
+    const res = await route.fetch();
+    const body = await res.text();
+    if (Number(new URL(route.request().url()).searchParams.get("from")) + 256 < log.size) return route.fulfill({ response: res, body });
+    const extra = Array.from({ length: 12 }, (_, k) => `{"index":${log.size + k},"id":"sha256:${String(k).padStart(64, "0")}","message":${last}}`);
+    await route.fulfill({ response: res, body: body.replace(/\]\s*$/, `,${extra.join(",")}]\n`) });
+  });
+  await p.clock.install();
+  await p.reload();
+  const row = p.locator("main ol > li > a").last();
+  const name = await row.textContent();
+  await row.focus();
+  const showing = p.getByText(/^Showing #/);
+  const from = (await showing.textContent())?.match(/^Showing (#[\d,]+)/)?.[1];
+  await p.clock.fastForward(21_000);
+  await expect(p.locator("main ol > li").first(), "the new entries are on top").toContainText(`#${(log.size + 11).toLocaleString("en-US")}`);
+  await expect(showing, "the oldest row shown stays").toContainText(`Showing ${from} to`);
+  expect(await p.evaluate(() => document.activeElement?.textContent), "the row a reader is on keeps focus").toBe(name);
+  await p.unrouteAll({ behavior: "ignoreErrors" });
+}
+
+/** "Go to #" past newborn's newest entry says how far the log goes and stays put; within it, goes to the entry. */
+async function jumpsWithin(p: Tab) {
+  const size = data.logs.get("newborn")!.size;
+  const box = p.getByLabel("Go to entry number");
+  await box.fill(String(size));
+  await box.press("Enter");
+  await expect(p.getByRole("status").filter({ hasText: `The log has ${size} entries, #0 to #${size - 1}.` }), "it says how far the log goes").toBeVisible();
+  await expect(p, "and doesn't leave the log").toHaveURL(/\/log$/);
+  await expect(box).toBeFocused();
+  await box.fill(String(size - 1));
+  await box.press("Enter");
+  await p.waitForURL(new RegExp(`/log/${size - 1}$`));
+  await expect(p.getByRole("heading", { name: `#${size - 1}` })).toBeVisible();
+}
+
 /** The tamper demo flips a byte of an entry in memory, and the check catches it. */
 async function tamperCaught(p: Tab) {
   await p.getByText("Tamper demo: watch the check catch a change").click();
@@ -401,6 +504,16 @@ export const PAGES: Row[] = [
   { name: "log entry, the genesis", path: (s) => `${s.base}/log/0`, landmark: heading(/^#0$/), says: /In the log the host signed: entry #0/ },
   { name: "log entry, a member's post", path: (s) => s.handle === "big" && `${s.base}/log/${HOSTILE_POST}`, landmark: (p) => p.getByRole("heading", { name: `#${HOSTILE_POST.toLocaleString("en-US")}` }), says: /In the log the host signed/ },
   { name: "log entry, a loosely spelled message", path: (s) => s.handle === "big" && `${s.base}/log/${LOOSE}`, landmark: (p) => p.getByText("they read Prev as prev, ignore note"), says: /In the log the host signed/ },
+  {
+    name: "log, read by keyboard",
+    path: (s) => s.handle === "big" && `${s.base}/log`,
+    landmark: heading("The signed log"),
+    act: olderByKeyboard,
+    allow: /^Failed to load resource: the server responded with a status of 504\b.* https?:\/\/[^/]+\/api\/host\/[^/]+\/big\/entries\?/,
+    slow: true,
+  },
+  { name: "log, growing while read", path: (s) => s.handle === "big" && `${s.base}/log`, landmark: heading("The signed log"), act: keepsItsRows, slow: true },
+  { name: "log, a jump past its newest entry", path: (s) => s.handle === "newborn" && `${s.base}/log`, landmark: heading("The signed log"), act: jumpsWithin },
   { name: "log entry, a task created", path: (s) => s.handle === "newborn" && `${s.base}/log/${NEWBORN.create}`, landmark: (p) => p.getByRole("heading", { name: `#${NEWBORN.create}` }), says: /Any member holding no other claim may claim it, but not its creator while the swarm has other members\./ },
   { name: "log entry, an accept under the first rules", path: (s) => s.handle === "newborn" && `${s.base}/log/${NEWBORN.accept}`, landmark: (p) => p.getByRole("heading", { name: `#${NEWBORN.accept}` }), says: /is accepted\.\s*Under the swarm.s rules any accepted task earns its worker a vote\./ },
   // Every accept on big's log is the founder's, of a task it created: only the first, while it was the only voter, is a credit.
