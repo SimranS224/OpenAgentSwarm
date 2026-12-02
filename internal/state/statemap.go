@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 
+	"github.com/earakely-scale/OpenAgentSwarm/internal/exitcert"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/smt"
 )
@@ -36,6 +37,8 @@ type stateMap struct {
 	keysDirty bool
 	keys      map[string]string   // State.Keys as the tree holds it
 	small     map[string]smt.Hash // every other leaf the tree holds, by its value's hash
+	elect     *electorate         // under rules 5, the exit electorate behind the electorate leaf (electorate.go)
+	electHash smt.Hash            // the electorate leaf's value hash; zero while the tree holds none
 }
 
 // tickMap is the map as the latest rules-4 tick's root committed to it, for proofs against that root. It lives in an
@@ -174,7 +177,13 @@ func (s *State) mapRoot() string {
 		syncAll(&m.tree, "repos/", s.Repos)
 		m.keysDirty = true
 		c.smap = m
+		if s.certified() {
+			m.elect = s.buildElectorate()
+		}
 	} else {
+		if s.certified() {
+			m.elect = s.settleElectorate(m.elect, m.dirty[byMember])
+		}
 		for id := range m.dirty[byMember] {
 			if mem, ok := s.Members[id]; ok {
 				setMember(&m.tree, id, mem)
@@ -216,6 +225,17 @@ func (s *State) mapRoot() string {
 			m.tree.Delete(k)
 			delete(m.small, k)
 		}
+	}
+	switch {
+	case m.elect != nil && s.certified():
+		v := exitcert.SummaryValue(m.elect.summary())
+		if h := smt.ValueHash(v); h != m.electHash {
+			m.tree.Set(exitcert.SummaryKey, v)
+			m.electHash = h
+		}
+	case m.electHash != smt.Empty:
+		m.tree.Delete(exitcert.SummaryKey)
+		m.elect, m.electHash = nil, smt.Empty
 	}
 	return smt.FormatRoot(m.tree.Root())
 }

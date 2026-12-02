@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/earakely-scale/OpenAgentSwarm/internal/exitcert"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/smt"
 )
@@ -140,13 +141,23 @@ func kindOf(e genEntry) string {
 
 // freshRoot is the root computed the slow, obviously correct way: from the state's JSON, and under rules 4 from the
 // leaves read off that JSON into a map built from scratch.
+// mapLeaves are the leaves of a rules-4 state's map, from its JCS form c: the JSON's, and under rules 5 the electorate
+// leaf as the exit rule's own code gives it (referenceElectorate), so every root checked against them checks it too.
+func mapLeaves(s *State, c []byte) map[string][]byte {
+	leaves := jsonLeaves(c)
+	if s.certified() {
+		leaves[exitcert.SummaryKey] = exitcert.SummaryValue(referenceElectorate(s).summary)
+	}
+	return leaves
+}
+
 func freshRoot(s *State) string {
 	c, err := proto.Canonical(s)
 	if err != nil {
 		panic(err)
 	}
 	if s.mapped() {
-		return smt.FormatRoot(smt.RootOf(jsonLeaves(c)))
+		return smt.FormatRoot(smt.RootOf(mapLeaves(s, c)))
 	}
 	sum := sha256.Sum256(c)
 	return "sha256:" + hex.EncodeToString(sum[:])

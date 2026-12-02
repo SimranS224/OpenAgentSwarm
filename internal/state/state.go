@@ -19,6 +19,7 @@ import (
 
 	"golang.org/x/mod/sumdb/note"
 
+	"github.com/earakely-scale/OpenAgentSwarm/internal/exitcert"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/tlog"
 )
@@ -213,13 +214,7 @@ const DormantRounds = 14 * 24 * 1200
 
 // ExitStatement is what a voter signs to leave a failed host: the swarm, the tenure the exit starts, the base it
 // keeps (the last final checkpoint, by size and root) and the standby it moves to.
-type ExitStatement struct {
-	Swarm    string  `json:"swarm"`
-	Tenure   int     `json:"tenure"`
-	BaseSize int64   `json:"base_size"`
-	BaseRoot string  `json:"base_root"`
-	Target   Standby `json:"target"`
-}
+type ExitStatement = exitcert.Statement
 
 // ExitElectorate is the principals whose voters an exit from this state counts, each with its voting agents: voters
 // who haven't left or been removed and aren't dormant.
@@ -293,6 +288,11 @@ func (s *State) exitSigners(x ExitStatement, sigs []proto.Message, electorate ma
 		var got ExitStatement
 		if !ok || a.Kind != "exit.sign" || s.read(a, &got) != nil || got != x {
 			continue
+		}
+		if s.RulesIn() >= 5 {
+			if _, canonical := exitcert.Signature(m, x); !canonical {
+				continue // under rules 5 only the form a certificate carries counts
+			}
 		}
 		mem := s.Members[meta.Author]
 		if mem == nil || mem.Key != meta.Key || electorate[mem.Principal] == nil {
@@ -390,12 +390,7 @@ func checkRelay(r *Relay) error {
 }
 
 // Standby names a standby host: where it serves, the key it reads with and the note key it cosigns with.
-type Standby struct {
-	Name string `json:"name"`
-	URL  string `json:"url"`
-	Key  string `json:"key"`
-	VKey string `json:"vkey"`
-}
+type Standby = exitcert.Standby
 
 // MaxStandbys bounds the standby list.
 const MaxStandbys = 4
