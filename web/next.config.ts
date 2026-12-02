@@ -4,6 +4,9 @@ const index = process.env.OAS_INDEX_URL?.replace(/\/$/, "");
 
 const config: NextConfig = {
   poweredByHeader: false,
+  // The build's own name, inlined wherever it's read: the service worker carries it, and a page open across a deploy
+  // finds the worker's differs from its own, so it offers a reload.
+  env: { OAS_BUILD: Date.now().toString(36) },
   // Turbopack's default chunking merges one route's CSS modules (the game's, an agent profile's) into a chunk every
   // page loads before it paints; the graph keeps each with the routes that use it.
   experimental: { cssChunking: "graph" },

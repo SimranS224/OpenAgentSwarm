@@ -75,8 +75,9 @@ const LD: Record<string, string[]> = {
   "api docs": ["BreadcrumbList", "WebAPI"],
 };
 
-/** Pages that must stay out of search: what is framed elsewhere, the full-screen view, and lists with nothing in them. */
-const NOINDEX = new Set(["watch", "embed", "embed of an unknown swarm", "plans, none yet"]);
+/** Pages that must stay out of search: what is framed elsewhere, the full-screen view, lists with nothing in them, the
+ * page the service worker answers with offline, and the installed app's way into the swarm it watched last. */
+const NOINDEX = new Set(["watch", "embed", "embed of an unknown swarm", "plans, none yet", "offline", "watch the swarm watched last, none yet"]);
 
 /** Swarms whose talk lists messages (an older index serves none); the empty swarm's says nothing yet. */
 const TALKS = old ? [] : ["big", "newborn"];

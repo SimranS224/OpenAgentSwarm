@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { LiveSwarm } from "@/components/live/LiveSwarm";
+import { KeepOffline } from "@/components/pwa/KeepOffline";
 import { Qr } from "@/components/watch/Qr";
 import { WatchView } from "@/components/watch/WatchView";
 import { getEvents } from "@/lib/api";
@@ -39,6 +40,7 @@ export default async function Watch({ params }: Props) {
   const now = new Date();
   return (
     <LiveSwarm swarm={d.id} entries={d.entries} timed={d.timed_entries} initial={events.ok ? events.data : []} tasks={liveTasks(d)} members={liveMembers(d)} steady>
+      <KeepOffline swarm={{ id: d.id, host: d.host, handle: d.handle, name: clip(d.name, 60), goal: clip(d.goal, 220) }} />
       <WatchView
         name={clip(d.name, 60)}
         goal={clip(d.goal, 220)}

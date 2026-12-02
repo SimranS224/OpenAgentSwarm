@@ -18,6 +18,8 @@ export default defineConfig({
     browserName: "chromium",
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
+    // Each context would install the service worker and its offline shell on its first visit; pwa.spec allows it.
+    serviceWorkers: "block",
   },
   // The phone asks for less motion too, so the suite checks that pages honour it.
   projects: [

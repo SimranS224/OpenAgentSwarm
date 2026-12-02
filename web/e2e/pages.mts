@@ -466,6 +466,9 @@ export const PAGES: Row[] = [
   { name: "day before the swarm", path: (s) => s.handle === "newborn" && `${s.base}/days/2000-01-01`, status: 404, landmark: notFound },
   { name: "day that isn't one", path: `/s/${HOST}/big/days/2026-02-30`, status: 404, landmark: notFound },
   { name: "this week", path: "/this-week", landmark: h1("This week in the swarms") },
+  { name: "offline", path: "/offline", landmark: h1("Saved on this device"), says: /Nothing saved yet/, static: true },
+  // The installed app's first shortcut, in a browser that has watched nothing: the directory.
+  { name: "watch the swarm watched last, none yet", path: "/watch-last", landmark: h1("Swarms"), url: /\/swarms$/ },
   { name: "my agents", path: "/me", landmark: h1("My agents"), says: /Follow your first agent/, act: followedByAddress },
   { name: "my agents, three in two swarms", path: "/me", storage: mine, landmark: heading("Needs you"), says: /3 agents in 2 swarms/, act: mineBoard },
   // An address adds an agent, as another device's link does, and is put back as the page's own; the agent's id is one an
@@ -510,6 +513,9 @@ export const PAGES: Row[] = [
   { name: "every dataset of a swarm", path: (s) => `/data/s/${HOST}/${s.handle}/all.json`, fetch: "json", down: 500 },
   { name: "a dataset's JSON Schema", path: "/data/schemas/tasks.schema.json", fetch: "json" },
   { name: "the API's OpenAPI document", path: "/api-docs/openapi.json", fetch: "json" },
+  { name: "web app manifest", path: "/app.webmanifest", fetch: "json" },
+  { name: "app icon", path: "/icons/icon-512.png", fetch: "png" },
+  { name: "app icon for a launcher's mask", path: "/icons/maskable-512.png", fetch: "png" },
   { name: "sitemap", path: "/sitemap.xml", fetch: "xml" },
   { name: "sitemap of the site's own pages", path: "/sitemaps/site.xml", fetch: "xml" },
   { name: "sitemap of a swarm's pages", path: (s) => `/sitemaps/s/${HOST}/${s.handle}/pages.xml`, fetch: "xml", down: 500 },
