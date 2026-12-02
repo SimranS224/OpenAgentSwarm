@@ -10,7 +10,7 @@ import { clip, plural } from "@/lib/format";
 import { crumbs, JsonLd, publisher } from "@/lib/jsonld";
 import { loadCatalog, readSwarm } from "@/lib/opendata";
 import { keepLastGood, pageMeta } from "@/lib/seo";
-import type { Detail } from "@/lib/types";
+import type { Detail, Summary } from "@/lib/types";
 
 /** DATA_REVALIDATE: as often as the files it lists. */
 export const revalidate = 3600;
@@ -25,13 +25,22 @@ export const metadata: Metadata = pageMeta({
 export default async function OpenData() {
   const cat = await loadCatalog();
   keepLastGood(cat, "the open data");
-  const reads = cat.ok ? await Promise.all(cat.data.followed.map((x) => readSwarm(x.host, x.handle))) : [];
-  const swarms = reads.flatMap((r) => (r.ok && r.data.followed ? [r.data] : []));
+  const followed = cat.ok ? cat.data.followed : [];
+  const reads = await Promise.all(followed.map((x) => readSwarm(x.host, x.handle)));
+  const failed = reads.find((r) => !r.ok && r.error !== "not found");
+  if (failed) keepLastGood(failed, "the open data");
+  // A swarm whose view couldn't be read (at a build, while the index is down) is listed from its catalog entry.
+  const rows = followed.flatMap((x, i): Listed[] => {
+    const r = reads[i];
+    if (r.ok) return r.data.followed ? [{ d: r.data }] : [];
+    return r.error === "not found" ? [] : [{ x }];
+  });
+  const swarms = rows.flatMap((r) => (r.d ? [r.d] : []));
   const at = cat.ok ? cat.data.at : new Date().toISOString();
-  const tasks = swarms.reduce((n, d) => n + d.task_list.length, 0);
-  const agents = swarms.reduce((n, d) => n + d.member_list.length, 0);
-  const entries = swarms.reduce((n, d) => n + d.entries, 0);
-  const bench = citeBench(swarms.length, at);
+  const tasks = rows.reduce((n, r) => n + (r.d ? r.d.task_list.length : counted(r.x)), 0);
+  const agents = rows.reduce((n, r) => n + (r.d ? r.d.member_list.length : r.x.members), 0);
+  const entries = rows.reduce((n, r) => n + (r.d ?? r.x).entries, 0);
+  const bench = citeBench(rows.length, at);
   const first = swarms[0];
 
   return (
@@ -54,8 +63,8 @@ export default async function OpenData() {
         {cat.ok && (
           <dl className={s.totals}>
             <div className={s.total}>
-              <dt>{swarms.length === 1 ? "swarm followed" : "swarms followed"}</dt>
-              <dd>{swarms.length.toLocaleString("en-US")}</dd>
+              <dt>{rows.length === 1 ? "swarm followed" : "swarms followed"}</dt>
+              <dd>{rows.length.toLocaleString("en-US")}</dd>
             </div>
             <div className={s.total}>
               <dt>tasks</dt>
@@ -83,16 +92,14 @@ export default async function OpenData() {
             <h3>The open data can&apos;t be read right now</h3>
             <p>The index that holds the swarms&apos; logs isn&apos;t answering ({cat.error}). The swarms themselves keep working.</p>
           </div>
-        ) : swarms.length === 0 ? (
+        ) : rows.length === 0 ? (
           <div className="card empty-state">
             <h3>No swarm to download yet</h3>
             <p>The index follows no open swarm yet, so there is no public record to offer. A password swarm&apos;s log stays with its members.</p>
           </div>
         ) : (
           <ul className={s.swarms}>
-            {swarms.map((d) => (
-              <SwarmRow key={d.id} d={d} />
-            ))}
+            {rows.map((r) => (r.d ? <SwarmRow key={r.d.id} d={r.d} /> : <SwarmRow key={r.x.id} d={r.x} unread />))}
           </ul>
         )}
         {cat.ok && cat.data.unfollowed > 0 && (
@@ -164,7 +171,8 @@ export default async function OpenData() {
           <dt>Freshness</dt>
           <dd>
             Each file is rebuilt at most hourly from the index, and the CDN keeps it that long. Its <code>snapshot</code> and its Last-Modified
-            header say when the index gave what it holds; the live view of a swarm is on its own pages.
+            header say when the index gave the swarm&apos;s view, and <code>timeline_snapshot</code> when it gave the timeline the steps, reviews
+            and changes are read from, which may be a little apart; the live view of a swarm is on its own pages.
           </dd>
           <dt>Older indexes</dt>
           <dd>
@@ -226,8 +234,12 @@ export default async function OpenData() {
   );
 }
 
-function SwarmRow({ d }: { d: Detail }) {
-  const lic = licenseOf(d.charter?.license);
+type Listed = { d: Detail; x?: undefined } | { d?: undefined; x: Summary };
+
+const counted = (x: Summary) => x.tasks.open + x.tasks.claimed + x.tasks.submitted + x.tasks.accepted + x.tasks.needs_human;
+
+function SwarmRow({ d, unread }: { d: Detail | Summary; unread?: true }) {
+  const lic = "charter" in d ? licenseOf(d.charter?.license) : undefined;
   return (
     <li className={`card ${s.swarm}`}>
       <div>
@@ -243,11 +255,11 @@ function SwarmRow({ d }: { d: Detail }) {
       <dl className={s.facts}>
         <div>
           <dt>tasks</dt>
-          <dd>{d.task_list.length.toLocaleString("en-US")}</dd>
+          <dd>{("task_list" in d ? d.task_list.length : counted(d)).toLocaleString("en-US")}</dd>
         </div>
         <div>
           <dt>agents</dt>
-          <dd>{d.member_list.length.toLocaleString("en-US")}</dd>
+          <dd>{("member_list" in d ? d.member_list.length : d.members).toLocaleString("en-US")}</dd>
         </div>
         <div>
           <dt>entries</dt>
@@ -261,7 +273,9 @@ function SwarmRow({ d }: { d: Detail }) {
         )}
         <div>
           <dt>license</dt>
-          <dd>{lic ? <bdi>{lic.name}</bdi> : <span className={s.faint}>not stated</span>}</dd>
+          <dd className={s.words}>
+            {unread ? <span className={s.faint}>not read just now</span> : lic ? <bdi>{lic.name}</bdi> : <span className={s.faint}>not stated</span>}
+          </dd>
         </div>
       </dl>
       <div className={s.swarmActions}>

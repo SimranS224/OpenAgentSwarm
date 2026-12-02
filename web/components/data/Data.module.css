@@ -78,6 +78,7 @@
   font-weight: 600;
   letter-spacing: 0;
   padding-top: 6px;
+  font-variant-numeric: normal;
 }
 
 .actions {
@@ -183,6 +184,10 @@
   font-variant-numeric: tabular-nums;
   color: var(--text);
   overflow-wrap: anywhere;
+}
+
+.facts dd.words {
+  font-variant-numeric: normal;
 }
 
 .swarmActions {

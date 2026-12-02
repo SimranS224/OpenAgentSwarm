@@ -8,7 +8,7 @@ import { exampleOf, loadExample, type Example } from "@/lib/apiExamples";
 import { clip } from "@/lib/format";
 import { abs, crumbs, JsonLd, publisher } from "@/lib/jsonld";
 import { answer, errorsOf, fieldsOf, groups, kind, opAnchor, operations, refName, schemaAnchor, schemaNames, SPEC, type Operation, type Schema } from "@/lib/openapi";
-import { pageMeta } from "@/lib/seo";
+import { keepLastGood, pageMeta } from "@/lib/seo";
 import { SITE } from "@/lib/share";
 
 /** As often as the examples' values are read: the reference itself changes only with the site. */
@@ -32,6 +32,7 @@ for (const g of groups)
 
 export default async function ApiDocs() {
   const ex = await loadExample();
+  if (ex.failed) keepLastGood(ex.failed, "the API reference's examples");
   return (
     <div className="wrap">
       <JsonLd
@@ -111,7 +112,7 @@ export default async function ApiDocs() {
             so poll no faster, or open a <a href={`#${opAnchor(operations.find((o) => o.operationId === "stream")!)}`}>stream</a>.
           </p>
         </div>
-        <div className={`card ${s.basic}`}>
+        <div className={`card ${s.basic}`} id="versions">
           <h2>Versions</h2>
           <p>
             Fields are added, never renamed or retyped, within <code>/v1</code>. An index older than this document leaves out the newer fields and
@@ -147,8 +148,9 @@ export default async function ApiDocs() {
             <div className={s.groupHead}>
               <h2 id="group-schemas">Schemas</h2>
               <p>
-                Each object the endpoints answer, field by field, in the order the index writes them. A field marked required is always there; any
-                other is left out when it is empty.
+                Each object the endpoints answer, field by field, in the order the index writes them. A field marked required is always there on an
+                index as new as this document, though an older one may leave out the newer ones (see <a href="#versions">Versions</a>); any other is
+                left out when it is empty.
               </p>
             </div>
             <div className={s.schemas}>
@@ -169,7 +171,7 @@ function Contents() {
     <>
       {groups.map((g) => (
         <Fragment key={g.name}>
-          <h2>{g.name}</h2>
+          <p className={s.tocLabel}>{g.name}</p>
           <ul>
             {g.ops.map((op) => (
               <li key={op.operationId}>
@@ -179,7 +181,7 @@ function Contents() {
           </ul>
         </Fragment>
       ))}
-      <h2>Schemas</h2>
+      <p className={s.tocLabel}>Schemas</p>
       <ul>
         {schemaNames.map((n) => (
           <li key={n}>
@@ -283,7 +285,13 @@ function Endpoint({ op, ex }: { op: Operation; ex: Example }) {
         )}
       </div>
       <Cmd lines={[`curl -s${stream ? "N" : ""} '${SITE}${sample.path}'`]} name={`Copy the curl line for ${op.path}`} />
-      {sample.live ? <TryIt path={sample.path} stream={stream} /> : <p className={s.faint} style={{ fontSize: 13.5 }}>No swarm the index follows has one of these to show yet.</p>}
+      {sample.live ? (
+        <TryIt path={sample.path} stream={stream} />
+      ) : (
+        <p className={s.faint} style={{ fontSize: 13.5 }}>
+          {ex.failed ? "The index isn't answering, so this has no live values right now." : "No swarm the index follows has one of these to show yet."}
+        </p>
+      )}
     </article>
   );
 }

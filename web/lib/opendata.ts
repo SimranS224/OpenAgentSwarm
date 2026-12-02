@@ -25,7 +25,7 @@ export async function loadSnapshot(host: string, handle: string): Promise<Read<S
   if (!r.data.followed) return { ok: false, error: "not found" };
   const tl = await get<FullTimeline>(`/v1/swarms/${encodeURIComponent(r.data.id)}/timeline`, DATA_REVALIDATE);
   if (!tl.ok && tl.error !== "not found") return tl;
-  return { ok: true, data: { d: r.data, tl: tl.ok ? tl.data : undefined, at: iso(r.at) } };
+  return { ok: true, data: { d: r.data, at: iso(r.at), ...(tl.ok ? { tl: tl.data, tlAt: iso(tl.at) } : {}) } };
 }
 
 /** A dataset of a snapshot with its files' sizes, for a page that lists it. */

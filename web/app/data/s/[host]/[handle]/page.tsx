@@ -68,7 +68,7 @@ function Page({ snap }: { snap: Snapshot }) {
   const base = SITE + dataPath(d);
   return (
     <div className="wrap">
-      <JsonLd data={[crumbs(["Open data", "/data"], [name, dataPath(d)]), publisher, datasetNode(d, at)]} />
+      <JsonLd data={[crumbs(["Open data", "/data"], [name, dataPath(d)]), publisher, datasetNode(d, at, sets.flatMap((x) => (x.built.ok ? [x.ds] : [])))]} />
       <header className={s.head}>
         <div className="eyebrow">
           <Link href="/data">Open data</Link> · {d.host}
@@ -85,7 +85,7 @@ function Page({ snap }: { snap: Snapshot }) {
               and <b>{plural(reviews.rows.length, "review")}</b>
             </>
           ) : null}
-          , read from its signed log at <b>{d.entries.toLocaleString("en-US")} entries</b>. Rebuilt hourly; this snapshot is of{" "}
+          , read from its signed log at <b>{plural(d.entries, "entry", "entries")}</b>. Rebuilt hourly; this snapshot is of{" "}
           <time dateTime={at}>{utcWhen(at)}</time>.
         </p>
         <dl className={s.totals}>
@@ -125,7 +125,7 @@ function Page({ snap }: { snap: Snapshot }) {
         </p>
         <div className={s.actions}>
           <a className="btn btn-primary" href={filePath(d, "all.json")} download={`${d.handle}-all.json`}>
-            Download everything <span className={s.size}>all.json · {bytes(record)}</span>
+            Download all seven tables <span className={s.size}>all.json · {bytes(record)}</span>
           </a>
           <Link className="btn" href={`${swarmPath(d)}/integrity`}>
             Its integrity

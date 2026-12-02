@@ -1,5 +1,5 @@
 import type { CSSProperties } from "react";
-import { clip } from "@/lib/format";
+import { clip, plural } from "@/lib/format";
 import { bytes, DATASETS, filePath, schemaPath, type Cell, type Col, type Dataset, type Row } from "@/lib/datasets";
 import type { Sized } from "@/lib/opendata";
 import s from "./Data.module.css";
@@ -47,7 +47,7 @@ export function RecordMap({ sets, entries, href }: { sets?: Sized[]; entries?: n
       <figcaption id="record-map" className={s.source}>
         <span className={s.log}>
           <LogIcon />
-          {entries !== undefined ? `signed log · ${entries.toLocaleString("en-US")} entries` : "a swarm's signed log"}
+          {entries !== undefined ? `signed log · ${plural(entries, "entry", "entries")}` : "a swarm's signed log"}
         </span>
         <span className={s.arrow} aria-hidden="true">
           →

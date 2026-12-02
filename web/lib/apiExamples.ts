@@ -7,16 +7,18 @@ import type { Detail, Read, Summary } from "./types";
 /** A value for an address: escaped as a URL's part, and with no quote left, so a curl line in single quotes holds it. */
 const enc = (s: string) => encodeURIComponent(s).replace(/'/g, "%27");
 
-/** What the examples fill each parameter with: values from a swarm the index follows, read hourly. */
-export type Example = { values: Map<string, string>; swarm?: { name: string; host: string; handle: string } };
+/** What the examples fill each parameter with: values from a swarm the index follows, read hourly; `failed` is a read
+ * that failed, which leaves the values it would have given out. */
+export type Example = { values: Map<string, string>; swarm?: { name: string; host: string; handle: string }; failed?: { ok: false; error: string } };
 
 export async function loadExample(): Promise<Example> {
   const values = new Map<string, string>();
   const list: Read<Summary[]> = await get<Summary[]>("/v1/swarms", DATA_REVALIDATE);
-  const s = list.ok ? list.data.find((x) => x.followed && x.tasks.accepted > 0) ?? list.data.find((x) => x.followed) : undefined;
+  if (!list.ok) return { values, failed: list };
+  const s = list.data.find((x) => x.followed && x.tasks.accepted > 0) ?? list.data.find((x) => x.followed);
   if (!s) return { values };
   const r = await get<Detail>(`/v1/lookup?host=${enc(s.host)}&handle=${enc(s.handle)}`, DATA_REVALIDATE);
-  if (!r.ok) return { values };
+  if (!r.ok) return r.error === "not found" ? { values } : { values, failed: r };
   const d = r.data;
   values.set("id", d.id).set("host", d.host).set("handle", d.handle);
   // A stream asked from a little before the log's end replays its latest events at once.
@@ -32,6 +34,7 @@ export async function loadExample(): Promise<Example> {
     const paths = await get<string[]>(`/v1/swarms/${enc(d.id)}/repos/${enc(repo.name)}/paths`, DATA_REVALIDATE);
     const file = paths.ok ? (paths.data.find((p) => /^readme/i.test(p)) ?? paths.data[0]) : undefined;
     if (file) values.set("path", file);
+    if (!paths.ok && paths.error !== "not found") return { values, swarm: { name: d.name, host: d.host, handle: d.handle }, failed: paths };
   }
   return { values, swarm: { name: d.name, host: d.host, handle: d.handle } };
 }

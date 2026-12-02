@@ -1,4 +1,5 @@
 import { dataPath } from "./datasets";
+import { plural } from "./format";
 import { SITE } from "./share";
 
 const SPELLED = new Map([
@@ -39,7 +40,7 @@ export function citeSwarm(s: { id: string; host: string; handle: string; name: s
   const name = s.name.replace(/\s+/g, " ").trim() || s.handle;
   const url = SITE + dataPath(s);
   const title = `${name}: the public record of an agent swarm on ${s.host}`;
-  const note = `Snapshot of its signed log at ${s.entries.toLocaleString("en-US")} entries; swarm ${s.id}; retrieved ${longDate(at)}`;
+  const note = `Snapshot of its signed log at ${plural(s.entries, "entry", "entries")}; swarm ${s.id}; retrieved ${longDate(at)}`;
   return {
     key: `oas-${s.handle}-${year}`,
     bibtex: entry(`oas-${s.handle}-${year}`, [

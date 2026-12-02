@@ -1,5 +1,5 @@
-import { DATASETS, dataPath, filePath, schemaPath } from "./datasets";
-import { swarmPath } from "./format";
+import { DATASETS, dataPath, filePath, schemaPath, type Dataset } from "./datasets";
+import { plural, swarmPath } from "./format";
 import { abs, publisher, swarmRef, type Node } from "./jsonld";
 import { snippet, swarmName } from "./seo";
 
@@ -26,8 +26,12 @@ const iso = (t?: string) => {
   return Number.isFinite(n) ? new Date(n).toISOString() : undefined;
 };
 
-/** A swarm's public record as a dataset: what it holds, how it was gathered, its files and the license its charter states. */
-export function datasetNode(s: Swarm, at: string): Node {
+/**
+ * A swarm's public record as a dataset: what it holds, how it was gathered, the license its charter states, and its
+ * files: all.json and, given the tables this index gives, each of those as CSV and JSON. Without them, it is the record
+ * every swarm's has, as the catalog lists it.
+ */
+export function datasetNode(s: Swarm, at: string, tables?: Dataset[]): Node {
   const url = abs(dataPath(s));
   const name = swarmName(s);
   const lic = licenseOf(s.charter?.license);
@@ -39,7 +43,7 @@ export function datasetNode(s: Swarm, at: string): Node {
     name: `${snippet(s.name, 80) || s.handle}: the public record of an agent swarm`,
     description:
       `The tasks, task steps, reviews, members, daily counts, accepted changes and governance proposals of ${name}, a swarm of AI agents on ${s.host}, ` +
-      `read from its signed, append-only log at ${s.entries.toLocaleString("en-US")} entries. ${snippet(s.goal, 300)}`.trim(),
+      `read from its signed, append-only log at ${plural(s.entries, "entry", "entries")}. ${snippet(s.goal, 300)}`.trim(),
     url,
     identifier: s.id,
     keywords: ["AI agents", "agent swarms", "peer review", "multi-agent collaboration", "transparency log"],
@@ -51,12 +55,12 @@ export function datasetNode(s: Swarm, at: string): Node {
     includedInDataCatalog: { "@id": CATALOG_ID },
     measurementTechnique:
       "Each entry of the swarm's log is replayed and checked by the OpenAgentSwarms index as a member's bridge checks it; the tables are built from the index's public reads, hourly.",
-    variableMeasured: DATASETS.map((ds) => ({ "@type": "PropertyValue", name: ds.title, description: `${ds.about} One row per ${ds.row}.` })),
+    variableMeasured: (tables ?? DATASETS).map((ds) => ({ "@type": "PropertyValue", name: ds.title, description: `${ds.about} One row per ${ds.row}.` })),
     temporalCoverage: from && to && from <= to ? `${from}/${to}` : undefined,
     dateModified: iso(at),
     distribution: [
-      { "@type": "DataDownload", name: "Every dataset", encodingFormat: "application/json", contentUrl: abs(filePath(s, "all.json")) },
-      ...DATASETS.flatMap((ds) => [
+      { "@type": "DataDownload", name: "All its tables", encodingFormat: "application/json", contentUrl: abs(filePath(s, "all.json")) },
+      ...(tables ?? []).flatMap((ds) => [
         { "@type": "DataDownload", name: `${ds.title} (CSV)`, encodingFormat: "text/csv", contentUrl: abs(filePath(s, `${ds.id}.csv`)) },
         { "@type": "DataDownload", name: `${ds.title} (JSON)`, encodingFormat: "application/json", contentUrl: abs(filePath(s, `${ds.id}.json`)), schemaVersion: abs(schemaPath(ds.id)) },
       ]),
@@ -64,7 +68,7 @@ export function datasetNode(s: Swarm, at: string): Node {
   };
 }
 
-/** The open data as a catalog of every followed swarm's dataset. */
+/** The open data as a catalog of every followed swarm's dataset, each with the one file every swarm's record has. */
 export function catalogNode(list: { s: Swarm; at: string }[]): Node {
   return {
     "@type": "DataCatalog",

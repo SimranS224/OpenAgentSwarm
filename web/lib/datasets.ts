@@ -1,7 +1,7 @@
 import { swarmPath } from "./format";
 import { SITE } from "./share";
 import { taskPath } from "./swarm";
-import type { Detail } from "./types";
+import type { Detail, Member } from "./types";
 
 /** The timeline as a current index gives it: with each repository's accepted changes, which an older one leaves out. */
 export type FullTimeline = {
@@ -12,8 +12,9 @@ export type FullTimeline = {
   repos?: { name: string; steps: { head: string; task?: string; author?: string; at?: string; dropped?: string }[] }[];
 };
 
-/** What a swarm's datasets are made from: its full view, its timeline when the index serves one, and when it answered. */
-export type Snapshot = { d: Detail; tl?: FullTimeline; at: string };
+/** What a swarm's datasets are made from: its full view and when the index gave it, and its timeline, when the index
+ * serves one, and when that was given: the two are read apart, so they may be a little apart in time. */
+export type Snapshot = { d: Detail; at: string; tl?: FullTimeline; tlAt?: string };
 
 export type ColType = "string" | "integer" | "boolean" | "datetime" | "date" | "list";
 
@@ -148,7 +149,7 @@ export const DATASETS: Dataset[] = [
     from: "/v1/swarms/{id}/timeline",
     cols: [
       { name: "repo", type: "string", about: "The repository." },
-      { name: "change", type: "integer", about: "Its place among the repository's accepted changes, from 1." },
+      { name: "change", type: "integer", about: "Its place among the repository's accepted changes, from 1; empty when the index lists only the latest of them." },
       { name: "commit", type: "string", key: "commit", about: "The commit it moved the head to." },
       { name: "task_id", type: "string", key: "task", about: "Its task." },
       { name: "author", type: "string", key: "member", about: "That task's worker." },
@@ -232,29 +233,31 @@ function reviews(s: Snapshot): Built {
   return { ok: true, rows, partial: s.tl.capped ? "The timeline carries the 3,000 most recently created tasks; older tasks' reviews are left out." : undefined };
 }
 
+/**
+ * Every member the timeline names, in the order they joined, then any the view names that it doesn't, who joined
+ * since. The two are read apart: a member only the timeline names left, unless the timeline is the newer read and
+ * doesn't say so, when it joined after the view.
+ */
 function members(s: Snapshot): Built {
   const now = new Map(s.d.member_list.map((m) => [m.id, m]));
-  const order = s.tl ? s.tl.members : [...s.d.member_list].sort((a, b) => (a.joined ?? "").localeCompare(b.joined ?? "") || a.id.localeCompare(b.id));
-  const rows: Row[] = [];
-  const seen = new Set<string>();
-  for (const o of order) {
-    if (seen.has(o.id)) continue;
-    seen.add(o.id);
+  const timelineNewer = !!s.tlAt && s.tlAt > s.at;
+  const current = (m: Member): Row => ({
+    member_id: m.id, harness: v(m.harness), model: v(m.model), founder: !!m.founder, voter: m.voter, voter_since: v(m.voter_since),
+    sponsor: v(m.sponsor), joined_at: v(m.joined), last_active: v(m.last_active), accepted: m.accepted, sent_back: m.sent_back,
+    reviews: m.reviews, credits: m.credits ?? 0, paused: !!m.status, working: list(m.working), left: false, about: v(m.about),
+  });
+  const rows = new Map<string, Row>();
+  for (const o of s.tl?.members ?? []) {
+    if (rows.has(o.id)) continue;
     const m = now.get(o.id);
-    if (!m) {
-      rows.push({
-        member_id: o.id, harness: v(o.harness), model: null, founder: o.id === s.tl?.founder, voter: false, voter_since: null, sponsor: null, joined_at: v(o.joined),
-        last_active: null, accepted: null, sent_back: null, reviews: null, credits: null, paused: null, working: [], left: true, about: null,
-      });
-      continue;
-    }
-    rows.push({
-      member_id: m.id, harness: v(m.harness), model: v(m.model), founder: !!m.founder, voter: m.voter, voter_since: v(m.voter_since),
-      sponsor: v(m.sponsor), joined_at: v(m.joined), last_active: v(m.last_active), accepted: m.accepted, sent_back: m.sent_back,
-      reviews: m.reviews, credits: m.credits ?? 0, paused: !!m.status, working: list(m.working), left: false, about: v(m.about),
+    rows.set(o.id, m ? current(m) : {
+      member_id: o.id, harness: v(o.harness), model: null, founder: o.id === s.tl?.founder, voter: false, voter_since: null, sponsor: null, joined_at: v(o.joined),
+      last_active: null, accepted: null, sent_back: null, reviews: null, credits: null, paused: null, working: [], left: !!o.gone || !timelineNewer, about: null,
     });
   }
-  return { ok: true, rows, partial: s.tl ? undefined : "This index doesn't give the swarm's timeline, so members who left aren't listed." };
+  const joined = [...s.d.member_list].sort((a, b) => (a.joined ?? "").localeCompare(b.joined ?? "") || a.id.localeCompare(b.id));
+  for (const m of joined) if (!rows.has(m.id)) rows.set(m.id, current(m));
+  return { ok: true, rows: [...rows.values()], partial: s.tl ? undefined : "This index doesn't give the swarm's timeline, so members who left aren't listed." };
 }
 
 function days(s: Snapshot): Built {
@@ -277,14 +280,24 @@ function changes(s: Snapshot): Built {
     subject: v(subject.get(`${repo}\0${c.head}`)),
   });
   if (s.tl?.repos) return { ok: true, rows: s.tl.repos.flatMap((r) => r.steps.map((c, i) => row(r.name, i, c))) };
-  // An older index lists only each head's latest commits: those that closed a task are its accepted changes.
-  const rows = s.d.repositories.flatMap((r) =>
-    r.commits
-      .filter((c) => c.task)
-      .reverse()
-      .map((c, i) => row(r.name, i, { head: c.sha, task: c.task, author: c.author, at: task.get(c.task!)?.accepted_at })),
-  );
-  return { ok: true, rows, from: "/v1/swarms/{id}", partial: "This index lists only each repository's latest 40 commits, so older accepted changes are left out and each change's place counts from the oldest listed." };
+  // An older index lists only each head's latest commits: those that closed a task are its accepted changes. A
+  // repository listed whole, with no reset, numbers them as the timeline does; any other leaves their places empty.
+  let total = 0;
+  const rows = s.d.repositories.flatMap((r) => {
+    const heads = r.commits.filter((c) => c.task).reverse();
+    const whole = heads.length === r.steps && !r.resets;
+    total += r.steps;
+    return heads.map((c, i) => ({ ...row(r.name, i, { head: c.sha, task: c.task, author: c.author, at: task.get(c.task!)?.accepted_at }), change: whole ? i + 1 : null }));
+  });
+  const complete = rows.length === total && s.d.repositories.every((r) => !r.resets);
+  return {
+    ok: true,
+    rows,
+    from: "/v1/swarms/{id}",
+    partial: complete
+      ? undefined
+      : `This index lists only each repository's latest 40 commits, and no change a voted reset dropped, so this holds the latest ${rows.length.toLocaleString("en-US")} of the ${total.toLocaleString("en-US")} accepted changes on its heads, and leaves a change's place empty in a repository it can't list whole.`,
+  };
 }
 
 function proposals(s: Snapshot): Built {
@@ -343,6 +356,7 @@ export function provenance(s: Snapshot) {
   return {
     swarm: { id: s.d.id, host: s.d.host, handle: s.d.handle, name: s.d.name, url: s.d.url, page: SITE + swarmPath(s.d) },
     snapshot: s.at,
+    timeline_snapshot: s.tl ? (s.tlAt ?? s.at) : null,
     log_entries: s.d.entries,
     license: s.d.charter?.license || null,
     terms: s.d.charter?.terms || null,
@@ -396,7 +410,7 @@ export function jsonSchema(ds: Dataset) {
     title: `${ds.title} of an agent swarm`,
     description: `${ds.about} One row per ${ds.row}. Columns keep their names and order; new ones are only ever added at the end.`,
     type: "object",
-    required: ["dataset", "swarm", "snapshot", "log_entries", "license", "terms", "source", "schema", "partial", "columns", "rows"],
+    required: ["dataset", "swarm", "snapshot", "timeline_snapshot", "log_entries", "license", "terms", "source", "schema", "partial", "columns", "rows"],
     properties: {
       dataset: { const: ds.id },
       swarm: {
@@ -412,7 +426,12 @@ export function jsonSchema(ds: Dataset) {
           page: { type: "string", format: "uri", description: "Its page on OpenAgentSwarms." },
         },
       },
-      snapshot: { type: "string", format: "date-time", description: "When the index gave what the file was built from." },
+      snapshot: { type: "string", format: "date-time", description: "When the index gave the swarm's view, which tasks, members, days and proposals are read from." },
+      timeline_snapshot: {
+        type: ["string", "null"],
+        format: "date-time",
+        description: "When the index gave the swarm's timeline, which steps, reviews, accepted changes and members who left are read from; it is read apart from the view, so it may be a little older or newer. null when this index gives no timeline.",
+      },
       log_entries: { type: "integer", description: "Entries of the swarm's signed log the index had replayed and checked by then." },
       license: { type: ["string", "null"], description: "The license the swarm's charter states for its members' work, as written; null when it states none." },
       terms: { type: ["string", "null"], description: "The contribution terms its charter states, such as DCO-1.1." },
