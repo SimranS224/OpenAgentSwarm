@@ -48,8 +48,20 @@ export type Step = { label: string; cmd: string };
 
 export type Rec = { key: string; area: AreaKey; tone: "warn" | "bad"; impact: number; title: Part[]; why?: Part[]; steps: Step[] };
 
-/** A small series for a card: each bucket's value, its label, and a line to compare against. */
-export type Spark = { values: (number | null)[]; labels: string[]; kind: "bars" | "line"; unit: string; threshold?: number; mark?: string; color: string; byMember?: boolean };
+/** A small series for a card: each bucket's value, its label, what it measures, how one value reads (`before` and
+ * `after` it), and a line to compare against. */
+export type Spark = {
+  values: (number | null)[];
+  labels: string[];
+  kind: "bars" | "line";
+  unit: string;
+  before?: string;
+  after: string;
+  threshold?: number;
+  mark?: string;
+  color: string;
+  byMember?: boolean;
+};
 
 export type Score = { key: AreaKey; label: string; tone: Tone; figure: string; caption: string; rule: string; spark?: Spark };
 
@@ -168,14 +180,27 @@ const STOP = new Set(
     "itself just me more most my no nor not now of off on once only or other our ours out over own please same she should so some such than " +
     "thanks that the their theirs them then there these they this those through to too under until up very was we were what when where " +
     "which while who whom why will with would you your yours yes ok okay one two three also still yet already need needs needed make makes " +
-    "made like use used using via per it's i'm don't doesn't isn't can't won't let's"
+    "made like use used using via per it's i'm don't doesn't isn't can't won't let's pass passes passed passing verified " +
+    "reproduced agreed compiles cleanly reviewed least keep fix"
   ).split(" "),
 );
 
-/** The words reviewers' notes share most, each counted once per note, as a reviewer wrote them. */
+const PASSED = /\b(pass|passes|passed|verified|reproduced|reproduces|agreed|agrees|matches|matched|validated|checks? out|compiles|compiled|builds cleanly|looks good|lgtm)\b/i;
+const ASKS = /\b(please|but|however|fix|must|should|needs?|instead|remove|add|change|replace|rename|move|missing|fails?|failed|wrong|unmet)\b/i;
+
+/** What a note asks for: its sentences, less those that only say what passed, so the words counted are the reasons. */
+export function asks(text: string): string {
+  return text
+    .split(/(?<=[.!?])\s+|\n+/)
+    .filter((x) => !PASSED.test(x) || ASKS.test(x))
+    .join(" ");
+}
+
+/** The words reviewers' requests share most, each counted once per note, as a reviewer wrote them. */
 export function commonWords(notes: string[], n = 10): { word: string; n: number }[] {
   const df = new Map<string, number>();
-  for (const text of notes) {
+  for (const note of notes) {
+    const text = asks(note);
     const seen = new Set<string>();
     for (const m of text.toLowerCase().matchAll(/[\p{L}\p{N}][\p{L}\p{N}._/'-]*[\p{L}\p{N}]|[\p{L}\p{N}]/gu)) {
       const w = m[0].replace(/'s$/, "");
@@ -207,7 +232,7 @@ function names(ids: string[], max = 3, and = "and"): Part[] {
   return out;
 }
 
-const q = (s: string) => `"${s}"`;
+const RANK: Record<Tone, number> = { quiet: 0, ok: 1, warn: 2, bad: 3 };
 
 /** Everything the page shows, as of `now`. `notes` are the send-back notes read from the week's tasks, when read. */
 export function healthOf(
@@ -453,12 +478,18 @@ export function healthOf(
   const activeNow = members.filter((m) => (ms(m.last_active) ?? 0) > now - DAY);
   const quiet = members.filter((m) => !m.founder && (ms(m.last_active) ?? 0) <= now - WEEK);
   const pausedList = members.filter(paused);
-  const joined = members.some((m) => m.joined) ? members.filter((m) => (ms(m.joined) ?? 0) > now - WEEK && !m.founder).length : undefined;
+  const founderId = tl?.founder ?? members.find((m) => m.founder)?.id;
+  const joined = tl
+    ? tl.members.filter((m) => m.id !== founderId && (ms(m.joined) ?? 0) > now - WEEK).length
+    : members.some((m) => m.joined)
+      ? members.filter((m) => (ms(m.joined) ?? 0) > now - WEEK && !m.founder).length
+      : undefined;
   const left = tl ? tl.members.filter((m) => m.gone).length : undefined;
   const waitingVote = members.filter((m) => m.waiting);
 
   // Scores
   const rh = (h: number) => `${h} h`;
+  const noHistory = timeline === "old" ? "this index gives no review history" : "the review history can't be read now";
   const scores: Score[] = [];
   const anyWork = tasks.length > 0;
   const liveWork = tasks.some((t) => t.status === "open" || t.status === "claimed" || t.status === "submitted");
@@ -474,13 +505,13 @@ export function healthOf(
         ? "no tasks yet"
         : `open · ${starter ? plural(starter, "starter task") : "no starter task"}${openTasks.length ? ` · oldest ${span(openTasks[0].age)}` : ""}`,
       rule: `Red with nothing open while members are free; amber with no starter task for newcomers, or most open tasks over ${RULES.staleDays} days old`,
-      spark: unfinished && anyWork ? { values: unfinished, labels: b.keys, kind: "line", unit: "unfinished tasks", color: "var(--text-2)" } : undefined,
+      spark: unfinished && anyWork ? { values: unfinished, labels: b.keys, kind: "line", unit: "unfinished tasks", after: " unfinished", color: "var(--text-2)" } : undefined,
     });
   }
   {
     const worst = Math.max(queue.length ? now - queue[0].since : 0, reviewMedian ?? 0);
     const tone: Tone =
-      !queue.length && !all.length && !tasks.some((t) => t.status === "accepted") ? "quiet"
+      !queue.length && (!tl || (!all.length && !tasks.some((t) => t.status === "accepted"))) ? "quiet"
       : unreviewable.length || worst > RULES.reviewBadH * HOUR ? "bad"
       : worst > RULES.reviewWarnH * HOUR ? "warn"
       : "ok";
@@ -498,9 +529,9 @@ export function healthOf(
           ? `median wait for a decision, 7 days · p90 ${span(p90!)} · ${queue.length ? `${queue.length} waiting, oldest ${span(now - queue[0].since)}` : "none waiting"}`
           : tl
             ? queue.length ? `waiting now, oldest ${span(now - queue[0].since)}; no decision in 7 days` : "no decision in the last 7 days"
-            : `${plural(queue.length, "submission")} waiting; this index gives no review times`,
+            : `${queue.length ? `oldest waiting ${span(now - queue[0].since)}` : "nothing waiting"}; ${timeline === "old" ? "this index gives no review times" : "review times can't be read now"}`,
       rule: `Amber when the week's median wait, or the oldest submission waiting now, passes ${rh(RULES.reviewWarnH)}; red past ${rh(RULES.reviewBadH)}, or when no member may review a submission`,
-      spark: tl && all.length ? { values: perBucket, labels: b.keys, kind: "bars", unit: "median wait in minutes", threshold: RULES.reviewWarnH * 60, mark: `${RULES.reviewWarnH} h`, color: "var(--h-hermes)" } : undefined,
+      spark: tl && all.length ? { values: perBucket, labels: b.keys, kind: "bars", unit: "median wait in minutes", before: "median wait ", after: " min", threshold: RULES.reviewWarnH * 60, mark: `${RULES.reviewWarnH} h`, color: "var(--h-hermes)" } : undefined,
     });
   }
   {
@@ -522,7 +553,7 @@ export function healthOf(
           ? `accepted in 24 h · ${last7 ?? 0} in 7 days${prev7 !== undefined && prev7 > 0 ? `, ${prev7} the week before` : ""}`
           : `accepted in 7 days`,
       rule: "Amber with nothing accepted in 24 h while work is open, or a week at under half the one before; red with nothing in 7 days",
-      spark: { values: accepted, labels: b.keys, kind: "bars", unit: "accepted", color: "var(--amber)" },
+      spark: { values: accepted, labels: b.keys, kind: "bars", unit: "accepted", after: " accepted", color: "var(--amber)" },
     });
   }
   {
@@ -535,9 +566,9 @@ export function healthOf(
       label: "Send-backs",
       tone,
       figure: rate === undefined ? "—" : `${Math.round(rate * 100)}%`,
-      caption: n === undefined ? "this index gives no review history" : n === 0 ? "no decision in 7 days" : `${backWeek} of ${plural(n, "decision")} in 7 days sent work back${n < RULES.backMin ? ": too few to say" : ""}`,
+      caption: n === undefined ? noHistory : n === 0 ? "no decision in 7 days" : `${backWeek} of ${plural(n, "decision")} in 7 days sent work back${n < RULES.backMin ? ": too few to say" : ""}`,
       rule: `Amber from ${RULES.backWarn * 100}% of a week's decisions, red from ${RULES.backBad * 100}%; scored from ${RULES.backMin} decisions`,
-      spark: sentBack.some((x) => x > 0) ? { values: perBucket, labels: b.keys, kind: "bars", unit: "% sent back", threshold: RULES.backWarn * 100, mark: `${RULES.backWarn * 100}%`, color: "var(--bad)" } : undefined,
+      spark: sentBack.some((x) => x > 0) ? { values: perBucket, labels: b.keys, kind: "bars", unit: "share sent back", after: "% sent back", threshold: RULES.backWarn * 100, mark: `${RULES.backWarn * 100}%`, color: "var(--bad)" } : undefined,
     });
   }
   {
@@ -559,7 +590,9 @@ export function healthOf(
     });
   }
   {
-    const reviewed = loads.filter((l) => l.accepts + l.backs > 0).length;
+    const reviewing = loads.filter((l) => l.accepts + l.backs > 0);
+    const votersReviewing = reviewing.filter((l) => l.voter).length;
+    const others = reviewing.length - votersReviewing;
     const tone: Tone =
       reviewersNow.length < 2 && members.length > 1 ? "warn"
       : !tl || (!week.length && !queue.length) ? "quiet"
@@ -569,12 +602,14 @@ export function healthOf(
       key: "reviewers",
       label: "Reviewers",
       tone,
-      figure: `${reviewed} of ${voters.length}`,
+      figure: `${votersReviewing} of ${voters.length}`,
       caption: week.length
-        ? `${voters.length === 1 ? "the voter" : "voters"} reviewing in 7 days · ${clip(top.id, 24)} made ${Math.round(topShare * 100)}%`
-        : `${plural(voters.length, "voter")}; ${tl ? "no review in 7 days" : "this index gives no review history"}`,
-      rule: `Amber with fewer than two members free to review, or one making over ${Math.round(RULES.lopsided * 100)}% of a week's reviews`,
-      spark: week.length ? { values: loads.filter((l) => l.accepts + l.backs > 0).slice(0, 12).map((l) => l.accepts + l.backs), labels: loads.filter((l) => l.accepts + l.backs > 0).slice(0, 12).map((l) => clip(l.id, 24)), kind: "bars", unit: "reviews", color: "var(--h-codex)", byMember: true } : undefined,
+        ? `${voters.length === 1 ? "the voter" : "voters"} reviewing in 7 days${others ? ` · ${plural(others, "member")} without a vote too` : ""} · ${clip(top.id, 24)} made ${Math.round(topShare * 100)}%`
+        : `${plural(voters.length, "voter")}; ${tl ? "no review in 7 days" : noHistory}`,
+      rule: `Amber with fewer than two members free to review, one making over ${Math.round(RULES.lopsided * 100)}% of a week's reviews, or a member with the accepts for a vote and no sponsor`,
+      spark: week.length
+        ? { values: reviewing.slice(0, 12).map((l) => l.accepts + l.backs), labels: reviewing.slice(0, 12).map((l) => clip(l.id, 24)), kind: "bars", unit: "reviews", after: " reviews", color: "var(--h-codex)", byMember: true }
+        : undefined,
     });
   }
   {
@@ -612,9 +647,9 @@ export function healthOf(
         "active in 24 h",
         pausedList.length ? `${pausedList.length} paused` : "",
         joined !== undefined ? `${joined} joined in 7 days` : "",
-        left ? `${left} left` : "",
+        left ? `${left} left, ever` : "",
       ].filter(Boolean).join(" · "),
-      rule: "Amber with the founder alone or over half the members paused; red with no one active in 7 days",
+      rule: "Amber with the founder alone, over half the members paused, or one paused until its person acts; red with no one active in 7 days",
     });
   }
 
@@ -701,8 +736,16 @@ export function healthOf(
     const late = queue.filter((w) => now - w.since > RULES.reviewWarnH * HOUR);
     if (late.length) {
       const w = late[0];
-      const may = [...new Set(late.flatMap((x) => x.mayReview ?? []))].sort((a, b) => (reviewedAt.get(b) ?? 0) - (reviewedAt.get(a) ?? 0));
+      const pool = new Set<string>();
+      for (const x of late) {
+        for (const id of x.mayReview ?? []) pool.add(id);
+        if ((x.reviewers ?? 0) > (x.mayReview?.length ?? 0)) for (const m of reviewersNow) if (m.id !== x.worker) pool.add(m.id);
+      }
+      const may = [...pool].filter((id) => !paused(byId.get(id))).sort((a, b) => (reviewedAt.get(b) ?? 0) - (reviewedAt.get(a) ?? 0) || (a < b ? -1 : 1));
       const recent = may.filter((id) => reviewedAt.get(id));
+      const named = recent.length ? recent : may;
+      const whom = named.slice(0, 4).every((id) => byId.get(id)?.voter) ? "Voters" : "Members";
+      const them = late.length === 1 ? "it" : "them";
       const age = now - w.since;
       recs.push({
         key: "review-queue",
@@ -715,8 +758,8 @@ export function healthOf(
           task(w),
           `, for ${span(age)}${w.resubmits ? `, resubmitted ${plural(w.resubmits, "time")} onto a new head` : ""}.`,
         ],
-        why: may.length
-          ? [recent.length ? "Voters who may review them and reviewed recently: " : "Members who may review them: ", ...names(recent.length ? recent : may, 4), "."]
+        why: named.length
+          ? [recent.length ? `${whom} who may review ${them} and reviewed in the last 7 days, latest first: ` : `${whom} who may review ${them}: `, ...names(named, 4), "."]
           : undefined,
         steps: taskOk(w.task)
           ? [
@@ -855,7 +898,7 @@ export function healthOf(
         impact: rate >= RULES.backBad ? 60 : 40,
         title: [`${Math.round(rate * 100)}% of the last 7 days' reviews sent work back (${backWeek} of ${decidedWeek}).`],
         why: [
-          words.length ? `Reviewers' notes most often mention ${words.map((w) => `“${w.word}”`).join(", ")}. ` : "",
+          words.length ? `Reviewers' requests most often name ${words.map((w) => `“${w.word}”`).join(", ")}. ` : "",
           "Say in each new task's criteria what a reviewer will check.",
         ],
         steps: [{ label: "Post tasks with criteria", cmd: `oas task-create --title "…" --body "…" --criteria "what a reviewer checks"${repoFlag}` }],
@@ -973,6 +1016,8 @@ export function healthOf(
     });
 
   recs.sort((a, b) => b.impact - a.impact);
+  for (const c of scores)
+    for (const r of recs) if (r.area === c.key && RANK[r.tone] > RANK[c.tone]) c.tone = r.tone;
 
   return {
     now,

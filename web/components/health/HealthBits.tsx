@@ -64,7 +64,10 @@ export function whenLabel(t: number) {
   return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.toISOString().slice(11, 16)} UTC`;
 }
 
-/** A card's series in a strip: bars or a line over time, or each member's share; its threshold dashed across. */
+const reads = (spark: SparkData, v: number) => `${spark.before ?? ""}${v}${spark.after}`;
+
+/** A card's series in a strip: bars or a line over time, or each member's share; its threshold dashed across. Inside a
+ * card's link it is hidden from screen readers, which read the area's own chart further down. */
 export function Spark({ spark, hourly }: { spark: SparkData; hourly: boolean }) {
   const W = 240;
   const H = 34;
@@ -77,19 +80,21 @@ export function Spark({ spark, hourly }: { spark: SparkData; hourly: boolean }) 
     let x = 0;
     return (
       <span className={s.sparkWrap}>
-        <svg className={s.spark} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label={`Reviews by member: ${known.map((v, i) => `${spark.labels[i]} ${v}`).join(", ")}`}>
+        <svg className={s.spark} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden="true">
           {known.map((v, i) => {
             const w = (v / total) * W;
             const r = (
               <rect key={i} x={x} y={H / 2 - 6} width={Math.max(0.5, w - 1.5)} height={12} rx={2} fill={spark.color} opacity={Math.max(0.3, 1 - i * 0.22)}>
-                <title>{`${spark.labels[i]}: ${v} ${spark.unit}, ${Math.round((100 * v) / total)}%`}</title>
+                <title>{`${spark.labels[i]}: ${reads(spark, v)}, ${Math.round((100 * v) / total)}%`}</title>
               </rect>
             );
             x += w;
             return r;
           })}
         </svg>
-        <span className={s.sparkKey}>each member&apos;s share of the week&apos;s reviews</span>
+        <span className={s.sparkKey} aria-hidden="true">
+          each member&apos;s share of the week&apos;s reviews
+        </span>
       </span>
     );
   }
@@ -97,18 +102,16 @@ export function Spark({ spark, hourly }: { spark: SparkData; hourly: boolean }) 
   const y = (v: number) => H - (v / max) * H;
   const gap = n > 30 ? 1 : 2;
   const bw = Math.max(1, (W - gap * (n - 1)) / n);
-  const peak = Math.max(...known);
   const per = hourly ? "hour" : "day";
-  const label = `${spark.unit} by ${per}, ${bucketLabel(spark.labels[0])} to ${bucketLabel(spark.labels[n - 1])} UTC: latest ${vals[n - 1] ?? "none"}, peak ${peak}`;
   return (
     <span className={s.sparkWrap}>
-      <svg className={s.spark} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label={label}>
+      <svg className={s.spark} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden="true">
         <line x1="0" x2={W} y1={H} y2={H} stroke="var(--line)" vectorEffect="non-scaling-stroke" />
         {spark.kind === "bars" ? (
           vals.map((v, i) =>
             v === null || v === 0 ? null : (
               <rect key={i} x={i * (bw + gap)} y={y(v)} width={bw} height={H - y(v)} fill={spark.color} opacity={i === n - 1 ? 1 : 0.8}>
-                <title>{`${bucketLabel(spark.labels[i])}: ${v} ${spark.unit}`}</title>
+                <title>{`${bucketLabel(spark.labels[i])}: ${reads(spark, v)}`}</title>
               </rect>
             ),
           )
@@ -126,7 +129,7 @@ export function Spark({ spark, hourly }: { spark: SparkData; hourly: boolean }) 
           <line x1="0" x2={W} y1={y(spark.threshold)} y2={y(spark.threshold)} stroke="var(--text-3)" strokeDasharray="3 3" vectorEffect="non-scaling-stroke" />
         )}
       </svg>
-      <span className={s.sparkKey}>
+      <span className={s.sparkKey} aria-hidden="true">
         {spark.unit} by {per}
         {spark.mark ? `, dashed at ${spark.mark}` : ""}
       </span>
@@ -134,24 +137,27 @@ export function Spark({ spark, hourly }: { spark: SparkData; hourly: boolean }) 
   );
 }
 
-/** An area's score: its state in words and colour, its measure, and the line it is scored against. */
+/** An area's score: its state in words and colour, its measure, and the line it is scored against. The link holds the
+ * area, state and measure, so that is its name; the rule sits outside it and describes it, and the link covers the card. */
 export function ScoreCard({ c, hourly }: { c: Score; hourly: boolean }) {
   return (
-    <a href={`#${c.key}`} className={`${s.score} ${toneClass(c.tone)}`} aria-describedby={`rule-${c.key}`}>
-      <span className={s.scoreHead}>
-        <span className={s.label}>{c.label}</span>
-        <span className={s.state}>
-          <span className={s.dot} aria-hidden="true" />
-          {TONE_WORD[c.tone]}
+    <div className={`${s.score} ${toneClass(c.tone)}`}>
+      <a href={`#${c.key}`} className={s.scoreLink} aria-describedby={`rule-${c.key}`}>
+        <span className={s.scoreHead}>
+          <span className={s.label}>{c.label}</span>
+          <span className={s.state}>
+            <span className={s.dot} aria-hidden="true" />
+            {TONE_WORD[c.tone]}
+          </span>
         </span>
-      </span>
-      <span className={s.figure}>{c.figure}</span>
-      <span className={s.caption}>{c.caption}</span>
-      {c.spark && <Spark spark={c.spark} hourly={hourly} />}
-      <span className={s.rule} id={`rule-${c.key}`}>
+        <span className={s.figure}>{c.figure}</span>
+        <span className={s.caption}>{c.caption}</span>
+        {c.spark && <Spark spark={c.spark} hourly={hourly} />}
+      </a>
+      <p className={s.rule} id={`rule-${c.key}`}>
         {c.rule}.
-      </span>
-    </a>
+      </p>
+    </div>
   );
 }
 
@@ -162,7 +168,10 @@ export function Recs({ d, recs }: { d: Where; recs: Rec[] }) {
       {recs.map((r) => (
         <li key={r.key} className={`${s.rec} ${toneClass(r.tone)}`}>
           <p className={s.recTitle}>
-            <span className={s.recArea}>{AREA_WORD[r.area]}</span>
+            <span className={s.recArea}>
+              {AREA_WORD[r.area]}
+              <span className={s.hush}>:</span>
+            </span>{" "}
             <Sentence d={d} parts={r.title} />
           </p>
           {r.why && (

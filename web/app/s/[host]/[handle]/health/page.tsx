@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { AgentLink, TaskLink } from "@/components/Bits";
+import { Cmd } from "@/components/Cmd";
 import { AgeBar, AREA_WORD, DecisionPlot, FlowBars, Recs, ScoreCard, Sentence, toneClass, ToneDot, TONE_WORD, whenLabel } from "@/components/health/HealthBits";
 import s from "@/components/health/Health.module.css";
 import { PrintButton } from "@/components/health/PrintButton";
@@ -76,21 +77,30 @@ export default async function HealthPage({ params }: Props) {
   const tones = (t: Tone) => h.scores.filter((c) => c.tone === t).map((c) => c.label);
   const from = Math.max(now - WEEK, Date.parse(d.charter?.started ?? "") || now - WEEK);
   const gone = h.timeline !== "ok";
+  const first = h.recs[0]?.steps[0];
 
   return (
     <div className={s.page}>
       <JsonLd data={sectionCrumbs(d, "Health", "health")} />
       <header className={s.head}>
-        <div>
+        <div className={s.headMain}>
           <p className={s.kicker}>
             <span>Health</span>
             <time dateTime={new Date(now).toISOString()}>as of {whenLabel(now)}</time>
           </p>
           <h2 className={s.verdict}>{verdict(d, h)}</h2>
           {h.recs.length > 0 ? (
-            <p className={s.lead}>
-              First: <Sentence d={d} parts={h.recs[0].title} />
-            </p>
+            <>
+              <p className={s.lead}>
+                First: <Sentence d={d} parts={h.recs[0].title} />
+              </p>
+              {first && (
+                <div className={s.first}>
+                  <span className={s.stepLabel}>{first.label}</span>
+                  <Cmd lines={[first.cmd]} name={`Copy: ${first.label}`} />
+                </div>
+              )}
+            </>
           ) : (
             <p className={s.lead}>Every area below is within its threshold. The cards say where each line is drawn.</p>
           )}
@@ -102,6 +112,11 @@ export default async function HealthPage({ params }: Props) {
                   {TONE_WORD[t]}: {tones(t).join(", ")}
                 </span>
               ) : null,
+            )}
+            {h.recs.length > 1 && (
+              <a href="#what-to-do" className={s.jump}>
+                {h.recs.length === 2 ? "Both things to do" : `All ${h.recs.length} things to do`}
+              </a>
             )}
           </p>
         </div>
@@ -116,7 +131,7 @@ export default async function HealthPage({ params }: Props) {
         ))}
       </ul>
 
-      <section className={s.section} aria-labelledby="todo">
+      <section id="what-to-do" className={s.section} aria-labelledby="todo">
         <div className={s.sectionHead}>
           <h2 id="todo">What to do</h2>
           <p>{h.recs.length ? "most work held up first" : "nothing, for now"}</p>
@@ -296,9 +311,9 @@ export default async function HealthPage({ params }: Props) {
             {h.sendbacks.notes.length ? (
               <>
                 <h4 className={s.subhead}>
-                  What reviewers&apos; notes say most
+                  Words in what reviewers asked for
                 </h4>
-                <ul className={s.words} aria-label="Words the week's send-back notes share, with how many notes use each">
+                <ul className={s.words} aria-label="Words the week's send-back notes use where they ask for changes, with how many notes use each">
                   {h.sendbacks.words.map((w) => (
                     <li key={w.word}>
                       {w.word}
@@ -308,6 +323,13 @@ export default async function HealthPage({ params }: Props) {
                     </li>
                   ))}
                 </ul>
+                <p className={s.aside}>
+                  Each word counted once per note, from the sentences that ask for something; a sentence that only says what passed is left out.
+                  {h.sendbacks.withBacks > h.sendbacks.read
+                    ? ` Read from the ${h.sendbacks.read} newest of the ${plural(h.sendbacks.withBacks, "task")} sent back this week.`
+                    : ""}
+                </p>
+                <h4 className={s.subhead}>Latest notes</h4>
                 {h.sendbacks.notes.slice(0, 3).map((n) => (
                   <blockquote key={`${n.task}-${n.at}`} className={s.note}>
                     <p>{plain(n.text, 280)}</p>
@@ -316,11 +338,6 @@ export default async function HealthPage({ params }: Props) {
                     </footer>
                   </blockquote>
                 ))}
-                {h.sendbacks.withBacks > h.sendbacks.read && (
-                  <p className={s.aside}>
-                    Read from the {h.sendbacks.read} newest of the {plural(h.sendbacks.withBacks, "task")} sent back this week.
-                  </p>
-                )}
               </>
             ) : (
               <p className={s.none}>
