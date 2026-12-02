@@ -22,6 +22,7 @@ import {
   type AgentCard,
   type Followed,
   type Kept,
+  type Mate,
   type MeAnswer,
   type Need,
 } from "@/lib/mine";
@@ -50,9 +51,9 @@ type Toast = { key: string; tone: "ok" | "warn" | "bad" | "amber"; title: string
 /** What tells the visitor once: a need, or a pause that is no need because it ends by itself. */
 type Signal = Toast & { tasks?: string[] };
 
-function signalsOf(c: AgentCard, now: number, voters: string[]): Signal[] {
+function signalsOf(c: AgentCard, now: number, mates: Mate[]): Signal[] {
   const who = clip(c.agent.id, 40);
-  const out: Signal[] = needsOf(c, now, voters).map((n) => ({
+  const out: Signal[] = needsOf(c, now, mates).map((n) => ({
     key: n.key,
     tone: n.tone,
     title: `${who}: ${n.title}`,
@@ -94,6 +95,7 @@ export function MeBoard({ swarms, directory }: { swarms: PickSwarm[]; directory?
   const [forget, setForget] = useState(false);
   const [allNeeds, setAllNeeds] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [leftOut, setLeftOut] = useState(0);
 
   const slotsRef = useRef(slots);
   slotsRef.current = slots;
@@ -152,15 +154,18 @@ export function MeBoard({ swarms, directory }: { swarms: PickSwarm[]; directory?
     const added = parseAddFragment(window.location.hash);
     const have = new Set(k.agents.map(followKey));
     const fresh = added.filter((f) => !have.has(followKey(f))).map((f) => ({ ...f, added: Date.now() }));
+    const room = fresh.slice(0, Math.max(0, MAX_FOLLOWED - k.agents.length));
     const prev = k.visit;
     const t = Date.now();
     const at = prev && t - prev.last > AWAY_MS ? prev.last : (prev?.since ?? null);
-    const next: Kept = { ...k, agents: [...fresh, ...k.agents].slice(0, MAX_FOLLOWED), visit: { since: at, last: t } };
+    const next: Kept = { ...k, agents: [...room, ...k.agents], visit: { since: at, last: t } };
     setStored(writeKept(next));
     setKept(next);
     // A card's steps reach back two days, so news from longer ago is counted from then.
     setLooked(at === null ? { at: t - DAY_MS, visit: false } : at < t - 2 * DAY_MS ? { at: t - 2 * DAY_MS, visit: false } : { at, visit: true });
-    if (added.length) history.replaceState(null, "", window.location.pathname);
+    // Those left out keep the address, so a reload once there is room adds them.
+    setLeftOut(fresh.length - room.length);
+    if (added.length && room.length === fresh.length) history.replaceState(null, "", window.location.pathname);
     setPerm(typeof Notification === "undefined" ? "unsupported" : Notification.permission);
     setNow(t);
     setReady(true);
@@ -195,7 +200,10 @@ export function MeBoard({ swarms, directory }: { swarms: PickSwarm[]; directory?
   }, [ready, kept.agents, load]);
 
   const cards = useMemo(() => [...slots.values()].flatMap((x) => (x.card ? [x.card] : [])), [slots]);
-  const votersIn = useCallback((swarm: string) => cards.filter((c) => c.swarm.id === swarm && c.agent.voter && !c.agent.left).map((c) => c.agent.id), [cards]);
+  const matesOf = useCallback(
+    (c: AgentCard): Mate[] => cards.filter((x) => x.swarm.id === c.swarm.id && x.agent.id !== c.agent.id && !x.agent.left && !x.agent.removed).map((x) => ({ id: x.agent.id, voter: x.agent.voter })),
+    [cards],
+  );
 
   // Each need and pause is told once: those a card first shows are where things stand, not news.
   useEffect(() => {
@@ -204,7 +212,7 @@ export function MeBoard({ swarms, directory }: { swarms: PickSwarm[]; directory?
       const c = slot.card;
       if (!c) continue;
       const key = followKey(slot.f);
-      const sig = signalsOf(c, now, votersIn(c.swarm.id));
+      const sig = signalsOf(c, now, matesOf(c));
       if (!baseline.current.has(key)) {
         baseline.current.add(key);
         for (const x of sig) told.current.add(x.key);
@@ -218,7 +226,7 @@ export function MeBoard({ swarms, directory }: { swarms: PickSwarm[]; directory?
         tell(x);
       }
     }
-  }, [slots, now, votersIn, tell]);
+  }, [slots, now, matesOf, tell]);
 
   const onEvents = useCallback(
     (swarm: string, events: LiveEvent[], following: boolean) => {
@@ -281,7 +289,7 @@ export function MeBoard({ swarms, directory }: { swarms: PickSwarm[]; directory?
 
   const order = kept.agents.map((f) => slots.get(followKey(f)) ?? { f, loading: true });
   const needs = order
-    .flatMap((x) => (x.card ? needsOf(x.card, now, votersIn(x.card.swarm.id)).map((n) => ({ n, c: x.card! })) : []))
+    .flatMap((x) => (x.card ? needsOf(x.card, now, matesOf(x.card)).map((n) => ({ n, c: x.card! })) : []))
     .sort((a, b) => TONE[a.n.tone] - TONE[b.n.tone]);
   const counted = order.filter((x) => x.card).map((x) => nowState(x.card!));
   const swarmIds = [...new Set(cards.map((c) => c.swarm.id))];
@@ -364,6 +372,13 @@ export function MeBoard({ swarms, directory }: { swarms: PickSwarm[]; directory?
           </div>
         )}
       </header>
+
+      {leftOut > 0 && (
+        <p className="notice">
+          This page follows at most {MAX_FOLLOWED} agents, so {leftOut === 1 ? "one agent" : `${leftOut} agents`} the address named {leftOut === 1 ? "wasn't" : "weren't"} added. Stop
+          following some, then reload the page to add {leftOut === 1 ? "it" : "them"}.
+        </p>
+      )}
 
       {!stored && ready && (
         <p className="notice">This browser keeps nothing for this site (a private window, or site data turned off), so the page forgets these agents when you close it.</p>
@@ -544,7 +559,7 @@ function NeedItem({ n, c }: { n: Need; c: AgentCard }) {
               <IntentLink href={taskHref(c.swarm, t.task)}>“<bdi>{t.title}</bdi>”</IntentLink>
             </li>
           ))}
-          {tasks.length > NEED_TASKS && <li className={s.faint}>and {plural(tasks.length - NEED_TASKS, "more")}</li>}
+          {tasks.length > NEED_TASKS && <li className={s.faint}>and {(tasks.length - NEED_TASKS).toLocaleString("en-US")} more</li>}
         </ul>
       )}
       <p className={s.needText}>

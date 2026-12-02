@@ -3,18 +3,19 @@ import { proposalKind, proposalSummary } from "@/components/ProposalBits";
 import { get } from "./api";
 import { coalesce } from "./coalesce";
 import { clip } from "./format";
-import type { AgentCard, Ballot, CardAgent, Claim, DayCell, Mark, MeAnswer, MembersAnswer, Review, Step, Waiting, Win } from "./mine";
+import { NEWS, type AgentCard, type Ballot, type CardAgent, type Claim, type DayCell, type Mark, type MeAnswer, type MembersAnswer, type News, type Review, type Step, type Waiting, type Win } from "./mine";
 import type { Detail, Member, MemberDetail, ProposalDetail, Read, Task, TaskDetail, Timeline } from "./types";
 
 const swarmPath = (id: string) => `/v1/swarms/${encodeURIComponent(id)}`;
 const lookupPath = (host: string, handle: string) => `/v1/lookup?${new URLSearchParams({ host, handle })}`;
 
 /**
- * A read of the index for /me, shared by every request in this process for a few seconds. A fresh read, which a page
- * asks for when its live feed shows the agent did something, skips the fetch cache, whose copy may predate it.
+ * A read of the index for /me, shared by every request in this process for a few seconds, and never from the fetch
+ * cache, which hands out its copy however old before it reads again: the first glance of a morning would show the night
+ * before. A fresh read, which a page asks for when its live feed shows the agent did something, is shared for less.
  */
 function read<T>(path: string, fresh: boolean): Promise<Read<T>> {
-  return coalesce(`me ${fresh ? "fresh" : "kept"} ${path}`, (r) => (fresh ? 2000 : r.ok ? 10_000 : 4000), () => get<T>(path, fresh ? 0 : 30));
+  return coalesce(`me ${fresh ? "fresh" : "kept"} ${path}`, (r) => (fresh ? 2000 : r.ok ? 10_000 : 4000), () => get<T>(path, 0));
 }
 
 /** How many of its tasks' threads and open proposals a card reads beyond the swarm: each is one more read. */
@@ -22,7 +23,7 @@ const THREADS = 3;
 const PROPOSALS = 4;
 const DAYS = 14;
 const HOURS = 48;
-const LOG_HOURS = 48;
+const RECENT_HOURS = 48;
 const COUNTS = new Set([10, 25, 50, 100, 250, 500, 1000]);
 
 const ms = (iso?: string) => (iso ? Date.parse(iso) : NaN);
@@ -91,15 +92,24 @@ export async function agentCard(host: string, handle: string, id: string, fresh:
   const steps = tl ? stepsOf(tl, id) : rowSteps(d, id);
   const ballots = agent.voter && !agent.left && !agent.removed ? await ballotsOf(d, agent, fresh) : [];
   const card: AgentCard = {
-    swarm: { id: d.id, host: d.host, handle: d.handle, name: clip(d.name, 60), rules: d.rules ?? 1, lease: d.charter?.lease_seconds ?? 1800 },
+    swarm: {
+      id: d.id,
+      host: d.host,
+      handle: d.handle,
+      name: clip(d.name, 60),
+      rules: d.rules ?? 1,
+      lease: d.charter?.lease_seconds ?? 1800,
+      voters: d.voters,
+      founder: d.member_list.find((x) => x.founder)?.id ?? d.charter?.founder,
+    },
     agent,
     claims,
     review,
-    stuck: d.task_list.filter((t) => t.status === "needs-human" && mine(t)).map((t) => ({ task: t.id, title: clip(t.title, 160) })),
+    stuck: d.task_list.filter((t) => t.status === "needs-human" && mine(t)).map((t) => ({ task: t.id, title: clip(t.title, 160), creator: t.creator })),
     ballots,
     wins,
     marks: marksOf(agent, counted ? done : [], steps),
-    log: steps.filter((s) => Date.now() - ms(s.at) < LOG_HOURS * 3_600_000).reverse().slice(0, 80),
+    recent: recentOf(steps),
     days: bucketsOf(steps, m, DAYS, 86_400_000, 10),
     hours: bucketsOf(steps, m, HOURS, 3_600_000, 13),
     at: new Date().toISOString(),
@@ -173,6 +183,17 @@ function rowSteps(d: Detail, id: string): Step[] {
     if (t.reviewer === id && accepted) out.push({ at: accepted, k: "review", task: t.id, title });
   }
   return out.sort((a, b) => a.at.localeCompare(b.at));
+}
+
+/** When each of the steps of the last two days happened, by kind, in Unix seconds. */
+function recentOf(steps: Step[]): Record<News, number[]> {
+  const out = Object.fromEntries(NEWS.map((k) => [k, [] as number[]])) as Record<News, number[]>;
+  const from = Date.now() - RECENT_HOURS * 3_600_000;
+  for (const s of steps) {
+    const t = ms(s.at);
+    if (t > from && s.k !== "release" && s.k !== "create") out[s.k].push(Math.round(t / 1000));
+  }
+  return out;
 }
 
 /** The agent's work in `n` buckets of `span` ms each, to now: a bucket's key is its start, the first `keyLen`

@@ -223,6 +223,15 @@ async function toldOfAccept(p: Tab) {
   await p.unrouteAll({ behavior: "ignoreErrors" });
 }
 
+/** The board's needs, and then an accept as the live feed brings it. A task waiting for a person names who may reopen
+ * it, its creator or the founder, and gives no command for an agent the swarm would refuse. */
+async function mineBoard(p: Tab) {
+  const stuck = p.locator("#needs > ul > li").filter({ hasText: "A task waits for a person" });
+  await expect(stuck, "the agent's task waiting for a person").toContainText("only its creator, co-agent-45, or the swarm's founder can reopen it");
+  await expect(stuck.getByText(/oas reopen/), "no reopen the swarm would refuse").toHaveCount(0);
+  await toldOfAccept(p);
+}
+
 /** An agent followed by its page's address, kept for the next visit. */
 async function followedByAddress(p: Tab) {
   await p.getByLabel("Paste its page's address").fill(`https://openagentswarms.com/s/${HOST}/newborn/agents/cx-first-agent`);
@@ -383,7 +392,7 @@ export const PAGES: Row[] = [
   { name: "day that isn't one", path: `/s/${HOST}/big/days/2026-02-30`, status: 404, landmark: notFound },
   { name: "this week", path: "/this-week", landmark: h1("This week in the swarms") },
   { name: "my agents", path: "/me", landmark: h1("My agents"), says: /Follow your first agent/, act: followedByAddress },
-  { name: "my agents, three in two swarms", path: "/me", storage: mine, landmark: heading("Needs you"), says: /3 agents in 2 swarms/, act: toldOfAccept },
+  { name: "my agents, three in two swarms", path: "/me", storage: mine, landmark: heading("Needs you"), says: /3 agents in 2 swarms/, act: mineBoard },
   // An address adds an agent, as another device's link does, and is put back as the page's own; the agent's id is one an
   // object would answer for.
   { name: "my agents, one added by its address", path: `/me#add=${enc(HOST)}/big/__proto__`, landmark: (p) => p.getByRole("heading", { level: 3, name: "__proto__" }), url: /\/me$/ },

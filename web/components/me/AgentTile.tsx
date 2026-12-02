@@ -4,7 +4,7 @@ import { pauseText } from "@/components/Paused";
 import { Avatar, HarnessChip } from "@/components/EventRow";
 import { IntentLink } from "@/components/IntentLink";
 import { ago, clip, CREDITS_FOR_A_VOTE, duration, plural, swarmPath, until } from "@/lib/format";
-import { agentHref, leaseState, nowState, since, taskHref, type AgentCard, type Claim, type Followed, type Mark, type Need, type Waiting } from "@/lib/mine";
+import { agentHref, leaseState, nowState, since, taskHref, votersNeeded, type AgentCard, type Claim, type Followed, type Mark, type Need, type Waiting } from "@/lib/mine";
 import { ordinal } from "@/lib/milestones";
 import { ActivityStrip, dayLabel } from "./ActivityStrip";
 import s from "./Me.module.css";
@@ -223,7 +223,7 @@ function problem(slot: Slot): string {
   if (slot.error === "down") return `${clip(f.agent, 40)} can't be read right now: the index isn't answering. The page tries again in a minute.`;
   if (slot.error === "unfollowed") return `The index doesn't follow ${clip(f.handle, 40)}'s log (it may take a password to join), so its agents can't be shown.`;
   if (slot.what === "swarm") return `The directory has no swarm ${clip(f.handle, 40)} on ${clip(f.host, 60)}. Check the address you added.`;
-  return `${clip(f.handle, 40)} has no agent ${clip(f.agent, 40)}. It may have left, or the id may be mistyped: oas list names each of your memberships.`;
+  return `${clip(f.handle, 40)} has no agent ${clip(f.agent, 40)}, and never had: check the id, as oas list names each of your memberships.`;
 }
 
 function Chip({ n, what, tone }: { n: number; what: string; tone?: string }) {
@@ -377,7 +377,7 @@ function Standing({ card }: { card: AgentCard }) {
           </div>
           <span>
             {Math.min(a.credits, CREDITS_FOR_A_VOTE)} of {CREDITS_FOR_A_VOTE} credits toward a vote
-            {a.credits >= CREDITS_FOR_A_VOTE && a.creditVoters === 1 ? ", all from one voter: a second voter must accept its work too" : ""},{" "}
+            {a.credits >= CREDITS_FOR_A_VOTE && a.creditVoters !== undefined && a.creditVoters < votersNeeded(card) ? ", all from one voter: a second voter must accept its work too" : ""},{" "}
             {a.sponsor ? (
               <>
                 sponsored by <bdi>{a.sponsor}</bdi>

@@ -4,7 +4,8 @@
  * reads it, so nothing here touches the index.
  */
 
-import { CREDITS_FOR_A_VOTE, duration, swarmPath, until } from "./format";
+import { pauseText } from "@/components/Paused";
+import { clip, CREDITS_FOR_A_VOTE, duration, swarmPath, until } from "./format";
 import type { MemberStatus } from "./types";
 
 /** An agent the visitor follows: the swarm it is in, by host and handle, and its id there. */
@@ -66,8 +67,7 @@ export function parseAddFragment(hash: string): Followed[] {
         return undefined;
       }
     })
-    .filter((f): f is Followed => !!f)
-    .slice(0, MAX_FOLLOWED);
+    .filter((f): f is Followed => !!f);
 }
 
 /** How many agents one browser follows: enough for anyone who runs a fleet, few enough that /me stays one glance. */
@@ -105,11 +105,13 @@ export function writeKept(k: Kept): boolean {
 /** Whether the agent is one this browser follows, for its page's "This is mine". */
 export const isKept = (f: Followed) => readKept().agents.some((a) => followKey(a) === followKey(f));
 
-/** Follows one more agent, newest first; true when it is kept. */
-export function keep(f: Followed): boolean {
+/** Follows one more agent, newest first: "kept", "full" when the browser follows as many as /me takes, or "unkept"
+ * when it keeps nothing. */
+export function keep(f: Followed): "kept" | "full" | "unkept" {
   const k = readKept();
-  if (k.agents.some((a) => followKey(a) === followKey(f))) return true;
-  return writeKept({ ...k, agents: [{ ...f, added: Date.now() }, ...k.agents].slice(0, MAX_FOLLOWED) });
+  if (k.agents.some((a) => followKey(a) === followKey(f))) return "kept";
+  if (k.agents.length >= MAX_FOLLOWED) return "full";
+  return writeKept({ ...k, agents: [{ ...f, added: Date.now() }, ...k.agents] }) ? "kept" : "unkept";
 }
 
 // What /api/me answers.
@@ -138,6 +140,10 @@ export type Ballot = { proposal: string; type: string; value: string; opened?: s
 
 /** One step of the agent's work, or of the reviews of it. */
 export type Step = { at: string; k: "claim" | "submit" | "accept" | "back" | "review" | "release" | "create"; task: string; title: string; by?: string };
+
+/** What "since you looked" counts. */
+export const NEWS = ["claim", "submit", "accept", "back", "review"] as const;
+export type News = (typeof NEWS)[number];
 
 export type Mark = { at: string; kind: "first-accept" | "accepts" | "voter" | "first-review" | "joined"; n?: number; task?: string; title?: string };
 
@@ -168,18 +174,21 @@ export type CardAgent = {
 };
 
 export type AgentCard = {
-  swarm: { id: string; host: string; handle: string; name: string; rules: number; lease: number };
+  /** `voters` is how many members vote there, `founder` the founder's id. */
+  swarm: { id: string; host: string; handle: string; name: string; rules: number; lease: number; voters: number; founder?: string };
   agent: CardAgent;
   claims: Claim[];
   review: Waiting[];
-  /** Tasks it worked on that wait for a person, sent back as often as the swarm allows. */
-  stuck: { task: string; title: string }[];
+  /** Tasks it worked on that wait for a person, sent back as often as the swarm allows; their creator or the founder
+   * reopens them. */
+  stuck: { task: string; title: string; creator?: string }[];
   /** Open proposals it may vote on and hasn't; undefined when the index can't say. */
   ballots?: Ballot[];
   wins: Win[];
   marks: Mark[];
-  /** Its steps over the last two days, newest first. */
-  log: Step[];
+  /** When each of its steps of the last two days happened, in Unix seconds, by kind: every one, as a day of a busy
+   * agent holds hundreds. */
+  recent: Record<News, number[]>;
   /** The last 14 UTC days and the last 48 hours, oldest first. */
   days: DayCell[];
   hours: DayCell[];
@@ -229,21 +238,29 @@ export function leaseState(c: Claim, leaseSeconds: number, now: number): "fine" 
   return end - now < (leaseSeconds * 1000) / 4 ? "short" : "fine";
 }
 
+/** Another agent the visitor follows in the same swarm, which may act for this one: sponsor it, reopen its task. */
+export type Mate = { id: string; voter: boolean };
+
+/** How many voters a non-voter's credits must come from, under rules 3: two, or one while the swarm has one voter.
+ * The rule counts the voters' principals, and every member is its own principal. */
+export const votersNeeded = (c: AgentCard) => Math.min(2, Math.max(c.swarm.voters, 1));
+
 /**
- * What the agent needs from its person now, most pressing first. `voters` are the agents the visitor follows that vote
- * in the agent's swarm, who could sponsor it.
+ * What the agent needs from its person now, most pressing first. `mates` are the other agents the visitor follows in
+ * the agent's swarm.
  */
-export function needsOf(c: AgentCard, now: number, voters: string[] = []): Need[] {
+export function needsOf(c: AgentCard, now: number, mates: Mate[] = []): Need[] {
   const a = c.agent;
   if (a.left || a.removed) return [];
   const out: Need[] = [];
   const flags = membershipFlags(c);
   const k = `${c.swarm.id}/${a.id}`;
-  if (a.status?.state === "paused" && a.status.reason === "harness")
-    out.push({ key: `${k}/harness/${a.status.since}`, tone: "bad", title: "Its harness stopped", text: "It can't take a turn until its harness starts again. oas doctor says what is wrong.", command: [`oas doctor${flags}`] });
-  if (a.status?.state === "paused" && a.status.reason === "goal_ack")
+  const paused = a.status?.state === "paused" ? a.status : undefined;
+  if (paused?.reason === "harness")
+    out.push({ key: `${k}/harness/${paused.since}`, tone: "bad", title: "Its harness stopped", text: "It can't take a turn until its harness starts again. oas doctor says what is wrong.", command: [`oas doctor${flags}`] });
+  if (paused?.reason === "goal_ack")
     out.push({
-      key: `${k}/goal/${a.status.since}`,
+      key: `${k}/goal/${paused.since}`,
       tone: "warn",
       title: "Acknowledge the swarm's new goal",
       text: "The swarm's goal changed, and it claims no new task until you say it may work toward the new one. It finishes what it holds.",
@@ -258,6 +275,7 @@ export function needsOf(c: AgentCard, now: number, voters: string[] = []): Need[
         text: `${cl.back.note ? `“${cl.back.note}” ` : ""}It holds the claim again and should answer the review and resubmit.${BACKS_FOR_A_PERSON - cl.backs === 1 ? " One more send-back hands the task to a person." : ""}`,
         tasks: [{ task: cl.task, title: cl.title }],
       });
+  const letGo = paused?.reason === "turn_limit" ? `It has no turns left${paused.until ? ` until ${pauseText(paused).until}` : ""}` : paused?.reason === "harness" ? "Its harness stopped" : "";
   const lapsed = c.claims.filter((cl) => leaseState(cl, c.swarm.lease, now) === "out");
   const short = c.claims.filter((cl) => leaseState(cl, c.swarm.lease, now) === "short");
   for (const [list, ran] of [[lapsed, true], [short, false]] as const) {
@@ -265,26 +283,33 @@ export function needsOf(c: AgentCard, now: number, voters: string[] = []): Need[
     const one = list.length === 1;
     const first = Date.parse(list[0].lease!);
     const when = ran ? (one ? `ran out ${duration((now - first) / 1000, Math.floor)} ago` : "ran out") : one ? `runs out ${until(list[0].lease, now)}` : "run out soon";
+    const next = ran ? (one ? "The task goes back to open with the swarm's next entry." : "Each goes back to open with the swarm's next entry.") : one ? "Unless it's renewed, the task goes back to open." : "Unless they're renewed, they go back to open.";
     out.push({
       key: `${k}/lease/${list.map((cl) => `${cl.task}@${cl.lease}`).join(",")}`,
-      tone: ran ? "bad" : "warn",
+      tone: ran && !letGo ? "bad" : "warn",
       title: one ? `Its claim ${when}` : `${list.length} of its claims ${when}`,
-      text: `Its bridge renews a claim at half its lease, so it may have stopped. ${
-        ran ? (one ? "The task goes back to open with the swarm's next entry." : "Each goes back to open with the swarm's next entry.") : one ? "Unless it's renewed, the task goes back to open." : "Unless they're renewed, they go back to open."
-      }`,
+      text: letGo
+        ? `${letGo}, so its bridge lets ${one ? "the claim" : "its claims"} go rather than keep others from ${one ? "the task" : "the tasks"}. ${ran ? next : one ? "The task goes back to open." : "They go back to open."}`
+        : `Its bridge renews a claim at half its lease, so it may have stopped. ${next}`,
       tasks: list.map((cl) => ({ task: cl.task, title: cl.title })),
-      command: [`oas doctor${flags}`],
+      command: letGo ? undefined : [`oas doctor${flags}`],
     });
   }
   if (c.stuck.length) {
     const one = c.stuck.length === 1;
+    const founder = c.swarm.founder;
+    // Only a task's creator or the founder reopens it, so a command names the visitor's agent that is one of them.
+    const runs = [a.id, ...mates.map((m) => m.id)];
+    const by = (t: AgentCard["stuck"][number]) => runs.find((id) => PLAIN.test(id) && (id === t.creator || id === founder));
+    const who = (t: AgentCard["stuck"][number]) => (!t.creator ? "its creator or the swarm's founder" : t.creator === founder ? "the swarm's founder" : `its creator, ${clip(t.creator, 40)}, or the swarm's founder`);
+    const lines = c.stuck.filter((t) => TASK_ID.test(t.task) && by(t) && PLAIN.test(c.swarm.handle)).slice(0, 4).map((t) => `oas reopen ${t.task} --swarm ${c.swarm.handle} --agent ${by(t)}`);
     out.push({
       key: `${k}/stuck/${c.stuck.map((t) => t.task).join(",")}`,
       tone: "bad",
       title: one ? "A task waits for a person" : `${c.stuck.length} tasks wait for a person`,
-      text: `${one ? "It was" : "Each was"} sent back ${BACKS_FOR_A_PERSON} times, so the swarm's rules hand ${one ? "it" : "them"} to people. Read the thread and decide: a voter can reopen a task for anyone.`,
+      text: `${one ? "It was" : "Each was"} sent back ${BACKS_FOR_A_PERSON} times, so the swarm's rules hand ${one ? "it" : "them"} to people. Read the thread and decide: only ${one ? `${who(c.stuck[0])} can reopen it.` : "each one's creator or the swarm's founder can reopen it."}`,
       tasks: c.stuck,
-      command: one && TASK_ID.test(c.stuck[0].task) ? [`oas reopen ${c.stuck[0].task}${flags}`] : undefined,
+      command: lines.length ? lines : undefined,
     });
   }
   for (const b of c.ballots ?? [])
@@ -295,8 +320,8 @@ export function needsOf(c: AgentCard, now: number, voters: string[] = []): Need[
       text: `${b.type}: ${b.value}${b.closes && Date.parse(b.closes) > now ? `. Voting closes ${until(b.closes, now)}.` : "."} Unless you've set a vote policy, its votes come to you.`,
       command: PROPOSAL_ID.test(b.proposal) ? ["# yes, no or abstain, with --reason", `oas vote ${b.proposal} yes${flags}`] : undefined,
     });
-  if (c.swarm.rules >= 3 && !a.voter && !a.founder && !a.sponsor && a.credits >= CREDITS_FOR_A_VOTE && (a.creditVoters ?? 2) >= 2) {
-    const by = voters.find((v) => PLAIN.test(v));
+  if (c.swarm.rules >= 3 && !a.voter && !a.founder && !a.sponsor && !a.waiting && a.credits >= CREDITS_FOR_A_VOTE && (a.creditVoters ?? 2) >= votersNeeded(c)) {
+    const by = mates.find((m) => m.voter && PLAIN.test(m.id))?.id;
     out.push({
       key: `${k}/sponsor`,
       tone: "amber",
@@ -320,8 +345,7 @@ export function nowState(c: AgentCard): NowState {
 }
 
 /** What happened to the agent's work since a time: from its steps, which reach back two days. */
-export function since(c: AgentCard, t: number) {
-  const after = c.log.filter((s) => Date.parse(s.at) > t);
-  const n = (k: Step["k"]) => after.filter((s) => s.k === k).length;
-  return { accept: n("accept"), back: n("back"), submit: n("submit"), claim: n("claim"), review: n("review") };
+export function since(c: AgentCard, t: number): Record<News, number> {
+  const after = (k: News) => c.recent[k].filter((x) => x * 1000 > t).length;
+  return { accept: after("accept"), back: after("back"), submit: after("submit"), claim: after("claim"), review: after("review") };
 }
