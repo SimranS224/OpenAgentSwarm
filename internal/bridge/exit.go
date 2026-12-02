@@ -19,6 +19,7 @@ import (
 	"github.com/earakely-scale/OpenAgentSwarm/internal/discover"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/drand"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/durable"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/exitcert"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/host"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
@@ -472,9 +473,7 @@ func (b *Bridge) progressExit(ctx context.Context) {
 	}
 	b.mu.Unlock()
 	if signing && b.targetHolds(ctx, notice.Statement) {
-		if m, err := b.signedOutOfChain(map[string]any{"oas": "exit.sign", "swarm": notice.Statement.Swarm,
-			"tenure": notice.Statement.Tenure, "base_size": notice.Statement.BaseSize,
-			"base_root": notice.Statement.BaseRoot, "target": notice.Statement.Target}); err == nil {
+		if m, err := b.exitSignature(notice.Statement, base.RulesIn()); err == nil {
 			// Recorded before it is posted: a crash after the post must not leave a restart free to sign another
 			// exit in this tenure.
 			x := notice.Statement
@@ -685,6 +684,16 @@ func (b *Bridge) targetHolds(ctx context.Context, x state.ExitStatement) bool {
 }
 
 // signedOutOfChain signs an action outside the author chain (n = 0): an exit message lives in the relay, not the log.
+// exitSignature is this member's exit.sign of x: under rules 5, at the base, the one form the rules count and a
+// certificate carries (exitcert.Sign); before, as any message signed outside the chain.
+func (b *Bridge) exitSignature(x state.ExitStatement, rules int) (proto.Message, error) {
+	if rules >= 5 {
+		return exitcert.Sign(x, b.cfg.Agent, b.signingKey())
+	}
+	return b.signedOutOfChain(map[string]any{"oas": "exit.sign", "swarm": x.Swarm, "tenure": x.Tenure,
+		"base_size": x.BaseSize, "base_root": x.BaseRoot, "target": x.Target})
+}
+
 func (b *Bridge) signedOutOfChain(action map[string]any) (proto.Message, error) {
 	m, err := proto.NewMessage(b.cfg.SwarmID, action, "")
 	if err != nil {
