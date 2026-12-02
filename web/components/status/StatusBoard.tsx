@@ -190,7 +190,7 @@ export function StatusBoard({ initial }: { initial: Snapshot }) {
               {t.state}
             </span>
             {t.detail && <span className={s.tileDetail}>{t.detail}</span>}
-            <span className="sr-only">{ORB[t.tone]}</span>
+            {t.state !== ORB[t.tone] && <span className="sr-only">({ORB[t.tone]})</span>}
           </li>
         ))}
       </ul>

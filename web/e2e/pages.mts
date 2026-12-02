@@ -275,6 +275,18 @@ async function tamperCaught(p: Tab) {
   await expect(p.getByText(/It broke \d checks: its hash/)).toBeVisible();
 }
 
+/** The status page's days, by keyboard: End is today, a step back is another day, Home the first of the 30. */
+async function statusDays(p: Tab) {
+  const days = p.getByRole("slider", { name: "A day of the monitor's record" });
+  await days.focus();
+  await p.keyboard.press("End");
+  const today = await days.getAttribute("aria-valuetext");
+  await p.keyboard.press("ArrowLeft");
+  await expect(days, "a step back shows another day").not.toHaveAttribute("aria-valuetext", today ?? "");
+  await p.keyboard.press("Home");
+  await expect(days, "Home goes to the first day").toHaveAttribute("aria-valuenow", "0");
+}
+
 /** The guided join's storage after a visit that chose what only a visitor may: a link, how the agent works. */
 const joined = (hash: string, chose: { link?: string; turns?: number } = {}) => ({ "oas.join": JSON.stringify({ hash, named: true, ...chose }) });
 /** A swarm the directory doesn't list, on a host named to pass for the directory's. */
@@ -360,6 +372,16 @@ export const PAGES: Row[] = [
   { name: "open data of an unknown swarm", path: `/data/s/${HOST}/no-such-swarm`, status: 404, landmark: notFound },
   // The reference renders from its own copy of the document, so it shows itself while the index is down.
   { name: "api docs", path: "/api-docs", landmark: h1("The Index API"), static: true, slow: true, act: process.env.E2E_MODE === "current" || old ? liveExample : undefined },
+  // The monitor's record comes from the fake's GitHub (e2e/fake-github.mjs): its three incidents, none of the issues
+  // that only look like one, and each failed check's text as text.
+  {
+    name: "status",
+    path: "/status",
+    landmark: heading("Right now"),
+    says: /The last 30 days[\s\S]*Issue #41[\s\S]*Issue #37[\s\S]*onerror="window.__xss=9"> \| with a pipe[\s\S]*Issue #31/,
+    lacks: /Issue #3[359]\b/,
+    act: statusDays,
+  },
   { name: "password swarm", path: `/s/${HOST}/locked`, landmark: heading("Only the catalog entry is public") },
   { name: "unknown swarm", path: `/s/${HOST}/no-such-swarm`, status: 404, landmark: notFound },
   // A swarm the index doesn't follow shows its catalog entry on its sections, but has no items under them.
@@ -490,11 +512,14 @@ export const PAGES: Row[] = [
   { name: "image of an agent", path: (s) => `${s.base}/agents/${enc(s.agent)}/opengraph-image`, fetch: "png" },
   { name: "image of a day", path: (s) => `${s.base}/days/${s.day}/opengraph-image`, fetch: "png" },
   { name: "image of this week", path: "/this-week/opengraph-image", fetch: "png" },
+  { name: "image of the status", path: "/status/opengraph-image", fetch: "png" },
   { name: "badge", path: (s) => `/badge/${HOST}/${s.handle}`, fetch: "svg" },
   { name: "badge of who's live", path: (s) => `/badge/${HOST}/${s.handle}.svg?metric=live`, fetch: "svg" },
   { name: "badge of an unknown swarm", path: `/badge/${HOST}/no-such-swarm`, fetch: "svg" },
   { name: "oEmbed", path: (s) => `/oembed?url=${enc(`https://openagentswarms.com${s.base}`)}`, fetch: "json", down: 503 },
   { name: "galaxy", path: "/api/galaxy", fetch: "json", down: 502 },
+  { name: "status, checked now", path: "/api/status", fetch: "json" },
+  { name: "status, the monitor's record", path: "/api/status/history", fetch: "json" },
   { name: "live feed", path: (s) => `/api/live?swarm=${s.id}`, fetch: "json" },
   { name: "live feed of every swarm", path: "/api/live", fetch: "json" },
   { name: "events, as a page from before polls them", path: (s) => s.handle === "big" && `/api/events?swarm=${s.id}&limit=20&live=1`, fetch: "json" },

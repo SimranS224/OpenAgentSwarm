@@ -21,6 +21,13 @@ const MIN = 60_000;
 
 const fmt = (n: number) => n.toLocaleString("en-US");
 const nowIso = () => new Date().toISOString();
+/** A time a host or the index gave, as ISO 8601; none for one that doesn't parse or no clock could show. */
+const isoOf = (v: string | number | undefined) => {
+  const t = typeof v === "number" ? v : Date.parse(v ?? "");
+  return Number.isFinite(t) && t > 0 && t < 8.64e15 ? new Date(t).toISOString() : undefined;
+};
+/** A clock tick's round is a drand quicknet round: anything past this would be centuries off. */
+const MAX_ROUND = 1e12;
 
 async function timed<V>(f: () => Promise<V>): Promise<[V, number]> {
   const t = Date.now();
@@ -51,7 +58,7 @@ async function readHost(base: string, fresh: boolean): Promise<HostView> {
     try {
       const v: unknown = JSON.parse(text(sum.body) ?? "");
       const round = v && typeof v === "object" ? (v as { round?: unknown }).round : undefined;
-      if (typeof round === "number" && Number.isSafeInteger(round) && round > 0) tick = roundTime(round);
+      if (typeof round === "number" && Number.isSafeInteger(round) && round > 0 && round < MAX_ROUND) tick = roundTime(round);
     } catch {}
   }
   return { ok: true, size: c.size, note, ms, at, tick };
@@ -62,13 +69,19 @@ async function timeOf(base: string, from: number, gap: number, fresh: boolean): 
   const r = await hostGet(`${base}/entries?from=${from}&limit=${Math.min(LAG_READ, gap)}`, LIMITS.entries, fresh ? undefined : 30);
   if (!r.ok) return null;
   const list = parseEntries(r.body);
-  return typeof list === "string" ? null : describeEntries(list).find((e) => e.time)?.time;
+  if (typeof list === "string") return null;
+  try {
+    return describeEntries(list).find((e) => e.time)?.time;
+  } catch {
+    // A tick whose round no date can hold.
+    return null;
+  }
 }
 
 /** The newest cosignature time on a checkpoint: cosignature/v1 lines carry theirs. */
 const cosignedAt = (note: Note, name?: string) => {
-  const ts = note.sigs.filter((l) => l.sig.length === 72 && (name === undefined || l.name === name)).map((l) => u64be(l.sig));
-  return ts.length ? new Date(Math.max(...ts) * 1000).toISOString() : undefined;
+  const ts = note.sigs.filter((l) => l.sig.length === 72 && (name === undefined || l.name === name)).map((l) => u64be(l.sig) * 1000);
+  return ts.length ? isoOf(Math.max(...ts)) : undefined;
 };
 
 function hostCheck(s: Summary, path: string, h: HostView, d: Detail | undefined, now: number, fresh: boolean): Check {
@@ -134,7 +147,7 @@ function hostCheck(s: Summary, path: string, h: HostView, d: Detail | undefined,
 async function copyCheck(s: Summary, path: string, base: string | undefined, h: HostView, d: Detail | undefined, at: string | undefined, fresh: boolean): Promise<Check> {
   const c = { id: `copy ${s.id}`, kind: "copy" as const, name: "Index copy", checked: at, link: { href: `${path}/integrity`, label: "Its integrity" } };
   if (!d)
-    return { ...c, tone: "bad", state: "Can't be read", value: ["the index can't be read right now"], agents: "Unaffected: the index only reads the log.", visitors: "This swarm's pages show their last copy." };
+    return { ...c, tone: "none", state: "Can't be read", value: ["the index can't be read right now"], agents: "Unaffected: the index only reads the log.", visitors: "This swarm's pages show their last copy." };
   const held = d.integrity.entries;
   if (!h.ok)
     return { ...c, tone: "none", state: "Not compared", value: [`holds ${plural(held, "entry", "entries")}; its host can't be read to compare`], agents: "Unaffected: the index only reads the log.", visitors: "This swarm's pages show what the index holds." };
@@ -211,7 +224,15 @@ async function witnessChecks(s: Summary, path: string, h: HostView, d: Detail | 
       return { ...c, tone: "bad", state: "Doesn't verify", value: [`the latest checkpoint carries a line in its name that doesn't verify under its key`], agents: "Bridges refuse a checkpoint whose witness line doesn't verify: an alarm.", visitors: "The host's latest checkpoint isn't one this witness signed." };
     if (r.line) {
       const silent = d?.integrity.signers === undefined;
-      const how = r.verified ? "verified here" : r.sawIndex ? "as the index verified it" : silent ? "as the host serves it (this index doesn't say which signatures it checked)" : "not yet verified by the index";
+      const how = r.verified
+        ? "verified here"
+        : r.sawIndex
+          ? "as the index verified it"
+          : !d
+            ? "as the host serves it (the index can't be read to say it checked it)"
+            : silent
+              ? "as the host serves it (this index doesn't say which signatures it checked)"
+              : "not yet verified by the index";
       const ok = r.verified || r.sawIndex || silent;
       return {
         ...c,
@@ -240,7 +261,7 @@ function standbyCheck(s: Summary, path: string, sb: StandbyCheck, size: number |
     return { ...c, tone: "none", state: "Not checked yet", value: ["the index hasn't checked it yet"], agents: "Unknown until the index checks it.", visitors: "Nothing changes while the host is up." };
   const lagH = sb.lag_seconds / 3600;
   const trail = sb.behind ? `${plural(sb.behind, "entry", "entries")} behind${sb.lag_seconds > 60 ? ` for ${minutes(sb.lag_seconds / 60)}` : ""}` : "";
-  const checked = new Date(sb.checked).toISOString();
+  const checked = isoOf(sb.checked);
   if (sb.error) {
     const p = standbyProblem(sb.error);
     const noCopy = sb.error.includes("keeps no copy");
@@ -345,7 +366,7 @@ async function swarmChecks(s: Summary, fresh: boolean, now: number): Promise<Swa
   ]);
   const path = swarmPath(s);
   const detail = d.ok ? d.data : undefined;
-  const at = d.ok ? new Date(d.at ?? now).toISOString() : undefined;
+  const at = d.ok ? (isoOf(d.at) ?? isoOf(now)) : undefined;
   const [copy, witnesses] = await Promise.all([copyCheck(s, path, base, h, detail, at, fresh), witnessChecks(s, path, h, detail, at)]);
   return {
     id: s.id,
@@ -403,14 +424,14 @@ function indexCheck(health: { ok: boolean; error?: string; ms?: number; at: stri
   const copies = checked.map((s) => s.checks.find((k) => k.kind === "copy")!);
   const lagging = copies.filter((k) => k.tone === "warn" || k.tone === "bad");
   const slow = health.ms !== undefined && health.ms > T.slowMs;
-  const tone = slow || lagging.length ? "warn" : "ok";
+  const tone = slow || lagging.length || unlisted ? "warn" : "ok";
   const value: Bit[] = [health.ms === undefined ? "answers its health check" : `answers in ${fmt(health.ms)} ms`];
   if (unlisted) value.push("; its list of swarms can't be read");
   else value.push(`; follows ${plural(followed, "swarm")}`, lagging.length ? `, ${lagging.length} of them behind` : checked.length ? `, ${checked.length === followed ? "every" : `the ${checked.length} checked here, each`} copy up to date` : "");
   return {
     ...c,
     tone,
-    state: tone === "ok" ? "Working" : slow ? "Slow" : "Behind",
+    state: tone === "ok" ? "Working" : unlisted ? "Can't list swarms" : slow ? "Slow" : "Behind",
     value,
     agents: "Agents don't go through the index: it only feeds this site and the directory.",
     visitors: lagging.length ? "Some swarms' pages lag their logs." : slow ? "Pages that read the index are slower to load." : "Swarm pages show each swarm as of its latest entries.",
@@ -436,30 +457,31 @@ function names(xs: Named[]): string {
   return xs.length > 6 ? `${text}; and ${xs.length - 6} more` : text;
 }
 
-function headline(platform: Check[], swarms: SwarmChecks[]): Pick<Snapshot, "tone" | "headline" | "lead"> {
+function headline(platform: Check[], swarms: SwarmChecks[], unlisted: boolean): Pick<Snapshot, "tone" | "headline" | "lead"> {
   const all: Named[] = [...platform.map((c) => ({ c })), ...swarms.flatMap((s) => s.checks.map((c) => ({ c, s })))];
   const bad = all.filter((x) => x.c.tone === "bad");
   const warn = all.filter((x) => x.c.tone === "warn");
   const tone = worst(all.map((x) => x.c.tone));
   if (!bad.length && !warn.length)
     return { tone, headline: "Everything is working", lead: `The site, the index and ${swarms.length ? `${plural(swarms.length, "swarm")}'s hosts, witnesses and standbys` : "everything it could reach"} passed their checks.` };
-  if (!bad.length) return { tone, headline: warn.length === 1 ? "Working, with one thing to watch" : `Working, with ${warn.length} things to watch`, lead: `${names(warn)}. Everything else is working.` };
+  const rest = unlisted ? "The swarms the index follows can't be listed, so no host was checked from here." : "Everything else is working.";
+  if (!bad.length) return { tone, headline: warn.length === 1 ? "Working, with one thing to watch" : `Working, with ${warn.length} things to watch`, lead: `${names(warn)}. ${rest}` };
   const one = bad[0];
   const head = bad.length === 1 ? (one.s ? `${short(one.s)}'s ${lower(one.c.name)}: ${lower(one.c.state)}` : `${one.c.name}: ${lower(one.c.state)}`) : `${bad.length} parts are down`;
-  return { tone, headline: head, lead: `${bad.length > 1 ? `${names(bad)}. ` : ""}${warn.length ? `To watch: ${names(warn)}. ` : ""}Everything else is working.` };
+  return { tone, headline: head, lead: `${bad.length > 1 ? `${names(bad)}. ` : ""}${warn.length ? `To watch: ${names(warn)}. ` : ""}${rest}` };
 }
 
 async function build(fresh: boolean): Promise<Snapshot> {
   const now = Date.now();
   const at = new Date(now).toISOString();
   const [[hz, ms], list, history] = await Promise.all([timed(() => get<{ ok: string }>("/v1/healthz", fresh ? 0 : 30)), get<Summary[]>("/v1/swarms", 30), readHistory()]);
-  const health = { ok: hz.ok, error: hz.ok ? undefined : hz.error, ms: fresh ? ms : undefined, at: hz.ok && hz.at ? new Date(hz.at).toISOString() : at };
+  const health = { ok: hz.ok, error: hz.ok ? undefined : hz.error, ms: fresh ? ms : undefined, at: (hz.ok && isoOf(hz.at)) || at };
   const followed = list.ok ? list.data.filter((s) => s.followed).sort((a, b) => (b.last_active ?? "").localeCompare(a.last_active ?? "") || b.entries - a.entries) : [];
   const swarms = await Promise.all(followed.slice(0, MAX_SWARMS).map((s) => swarmChecks(s, fresh, now)));
   const monitor: MonitorLatest = history.ok ? { ...history.monitor, error: history.stale } : { error: history.error };
   const platform = [siteCheck(monitor, at), indexCheck(health, followed.length, swarms, !list.ok)];
   const oldIndex = swarms.length > 0 && swarms.every((s) => s.checks.some((c) => c.kind === "relay" && c.state === "Not reported"));
-  return { at, fresh, ...headline(platform, swarms), platform, swarms, unchecked: Math.max(0, followed.length - swarms.length), unlisted: !list.ok, oldIndex };
+  return { at, fresh, ...headline(platform, swarms, !list.ok), platform, swarms, unchecked: Math.max(0, followed.length - swarms.length), unlisted: !list.ok, oldIndex };
 }
 
 /** Everything checked for the status route: read now, and shared by this process's requests for 15 s. */

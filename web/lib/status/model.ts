@@ -126,16 +126,16 @@ export type Tile = { key: string; label: string; tone: Tone; state: string; deta
 /** The page's strip: the site and the index, then each kind of component across every swarm checked, by its worst. */
 export function tiles(s: Snapshot): Tile[] {
   const of = (k: Kind) => [...s.platform, ...s.swarms.flatMap((x) => x.checks)].filter((c) => c.kind === k);
-  const fold = (key: Kind, label: string, list: Check[], none: string): Tile => {
+  const fold = (key: Kind, label: string, list: Check[], none: string, each = true): Tile => {
     const named = list.filter((c) => c.tone !== "none");
     const tone = worst(named.map((c) => c.tone));
     const ok = named.filter((c) => c.tone === "ok").length;
     const state = named.length === 1 ? named[0].state : named.length ? (tone === "ok" ? "Working" : tone === "warn" ? "Needs a look" : "Down") : (list[0]?.state ?? none);
-    return { key, label, tone, state, detail: named.length > 1 || (named.length === 1 && s.swarms.length > 1) ? `${ok} of ${named.length} working` : named.length ? "" : list.length ? "" : none };
+    return { key, label, tone, state, detail: each && (named.length > 1 || s.swarms.length > 1) && named.length ? `${ok} of ${named.length} working` : named.length || list.length ? "" : none };
   };
   return [
-    fold("site", "Site", of("site"), ""),
-    fold("index", "Index", of("index"), ""),
+    fold("site", "Site", of("site"), "", false),
+    fold("index", "Index", of("index"), "", false),
     fold("host", s.swarms.length > 1 ? "Hosts" : "Host", of("host"), "no swarm to check"),
     fold("witness", "Witnesses", of("witness"), "no swarm to check"),
     fold("standby", "Standbys", of("standby"), "no swarm to check"),
