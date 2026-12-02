@@ -4,8 +4,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
 )
 
 // The red team's vectors against rules 5's review (docs/rules-5/red-team-review.md): each attack that broke a bound
@@ -227,7 +225,7 @@ func review5RedTeamVectors() []vector {
 			if low.Score >= 0 {
 				c.t.Fatalf("record %+v", low)
 			}
-			fresh := proto.NewKey()
+			fresh := newKey()
 			mustOK(c.t, v.apply(r, v.rotation(r, "", fresh), ""))
 			r.key = fresh
 			agent := v.joinUnder(r.id+"x", r)
