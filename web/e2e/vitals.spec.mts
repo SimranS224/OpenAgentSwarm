@@ -20,6 +20,10 @@ const logged = (path: string): Line[] =>
     .map((l) => JSON.parse(l.slice("web-vital ".length)) as Line)
     .filter((l) => l.path === path);
 
+/** Each test's requests come from a visitor of their own, so one test's don't spend another's share of the limit. */
+let visitors = 0;
+const visitor = () => `198.51.100.${(Date.now() + ++visitors) % 250}`;
+
 const send = (request: APIRequestContext, data: unknown, headers: Record<string, string> = {}) =>
   request.post("/api/vitals", { data, headers: { "User-Agent": VISITOR, "Sec-Fetch-Site": "same-origin", ...headers } });
 
@@ -28,6 +32,7 @@ test.describe("Core Web Vitals", () => {
 
   test("a page's own report is logged by path, a line a metric, rated by the site", async ({ request }) => {
     const path = `/e2e/vitals/${Date.now()}`;
+    const ip = { "X-Real-IP": visitor() };
     const res = await send(request, {
       width: 390,
       net: "4g",
@@ -39,7 +44,7 @@ test.describe("Core Web Vitals", () => {
         { path: "https://elsewhere.example/x", name: "FCP", value: 10 },
         { path, name: "toString", value: 10 },
       ],
-    });
+    }, ip);
     expect(res.status()).toBe(204);
     await expect.poll(() => logged(path).length).toBe(3);
     const [lcp, cls, inp] = logged(path);
@@ -54,14 +59,25 @@ test.describe("Core Web Vitals", () => {
   test("another site's page, a robot and a body out of shape are turned away", async ({ request }) => {
     const path = `/e2e/vitals/refused/${Date.now()}`;
     const one = { m: [{ path, name: "LCP", value: 1000 }] };
-    expect((await send(request, one, { "Sec-Fetch-Site": "cross-site" })).status()).toBe(403);
-    expect((await send(request, one, { "User-Agent": "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)" })).status()).toBe(204);
-    expect((await send(request, one, { "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) HeadlessChrome/158.0.0.0" })).status()).toBe(204);
-    expect((await send(request, { m: [] })).status()).toBe(400);
-    expect((await send(request, { m: Array.from({ length: 13 }, () => one.m[0]) })).status()).toBe(400);
-    expect((await send(request, [one])).status()).toBe(400);
-    expect((await request.post("/api/vitals", { data: "{", headers: { "User-Agent": VISITOR, "Content-Type": "application/json" } })).status()).toBe(400);
+    const ip = { "X-Real-IP": visitor() };
+    expect((await send(request, one, { ...ip, "Sec-Fetch-Site": "cross-site" })).status()).toBe(403);
+    expect((await send(request, one, { ...ip, "User-Agent": "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)" })).status()).toBe(204);
+    expect((await send(request, one, { ...ip, "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) HeadlessChrome/158.0.0.0" })).status()).toBe(204);
+    expect((await send(request, { m: [] }, ip)).status()).toBe(400);
+    expect((await send(request, { m: Array.from({ length: 13 }, () => one.m[0]) }, ip)).status()).toBe(400);
+    expect((await send(request, [one], ip)).status()).toBe(400);
+    expect((await request.post("/api/vitals", { data: "{", headers: { ...ip, "User-Agent": VISITOR, "Content-Type": "application/json" } })).status()).toBe(400);
     expect(logged(path)).toEqual([]);
+  });
+
+  test("a visitor who sends too many is told to wait", async ({ request }) => {
+    const ip = { "X-Real-IP": visitor() };
+    const path = `/e2e/vitals/many/${Date.now()}`;
+    const statuses: number[] = [];
+    for (let i = 0; i < 10; i++) statuses.push((await send(request, { m: [{ path, name: "FCP", value: 900 }] }, ip)).status());
+    expect(statuses.slice(0, 8)).toEqual(Array(8).fill(204));
+    expect(statuses.slice(8)).toEqual([429, 429]);
+    await expect.poll(() => logged(path).length, "what it sent before it was told to wait").toBe(8);
   });
 
   test("a page a visitor opens reports its load when it's hidden", async ({ browser }) => {
@@ -75,7 +91,8 @@ test.describe("Core Web Vitals", () => {
     const big = SWARMS.find((s) => s.handle === "big")!;
     const path = `${big.base}/days`;
     const before = logged(path).length;
-    await page.goto(`${path}?from=e2e`);
+    // Once the page has loaded what it loads after it starts, the vitals among it, a visitor clicks.
+    await page.goto(`${path}?from=e2e`, { waitUntil: "networkidle" });
     await page.getByRole("heading", { name: "Day by day" }).click();
     await page.waitForTimeout(1000);
     await page.evaluate(() => {
