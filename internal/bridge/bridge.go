@@ -348,6 +348,12 @@ type Bridge struct {
 	// which the winner has handoff_rounds to serve, and whether a notice before any skip of its tenure shows it served.
 	winnerRound  uint64
 	winnerServed bool
+	// Under rules 5, after a takeover's host.exit fetched from the host: the state right after it and the index after
+	// it, where the relay's held messages must follow in the relay's order (checkForcedLocked), and whether this bridge
+	// has read the relay since.
+	forcedState *state.State
+	forcedFrom  int64
+	forcedRead  bool
 	// UnwitnessedAfter is how long the host may keep publishing checkpoints the witness hasn't cosigned before
 	// the bridge raises an alarm: a sign of a split view, or of a witness that is down.
 	UnwitnessedAfter time.Duration
@@ -835,11 +841,14 @@ func (b *Bridge) replayLocked(e host.Entry, m proto.Message, leaf []byte, line i
 			b.untickedTenure, b.tenureDrand = true, 0
 		}
 		if eff.Kind == "host.exit" {
-			b.forcedBelow = 0
+			b.forcedBelow, b.forcedState, b.forcedRead = 0, nil, false
 			if b.st.RulesIn() >= 5 {
 				b.forcedBelow = b.st.Round + 1 // the round of the state at the base, the clock the old host left
 				if b.frozenAt > 0 {
 					b.forcedBelow = b.frozenAt + 1
+				}
+				if line == 0 && b.st.Policy.Relay != nil {
+					b.forcedState, b.forcedFrom = b.st.Clone(), e.Index+1
 				}
 			}
 			b.frozenAt, b.handoffDrand = 0, 0

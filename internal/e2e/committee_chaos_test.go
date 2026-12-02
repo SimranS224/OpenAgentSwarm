@@ -169,8 +169,8 @@ func TestChaosCommitteeForcedInclusion(t *testing.T) {
 
 // TestChaosCommitteeCensoringSuccessorIsCaught has both the leader and the member whose epoch comes next refuse one
 // member's messages, the next one also leaving them out when it takes the swarm over. Her post waits on the relay
-// through the handoff; the successor's first clock entry without it is an omission every bridge raises at once, and the
-// swarm goes on to a host that logs it.
+// through the handoff; the successor's first entry after its host.exit that isn't it is an omission every bridge raises
+// at once, and the swarm goes on to a host that logs it.
 func TestChaosCommitteeCensoringSuccessorIsCaught(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -225,9 +225,9 @@ func TestChaosCommitteeCensoringSuccessorIsCaught(t *testing.T) {
 		}
 		sendThrough(t, ctx, fb, map[string]any{"oas": "msg.post"}, "a tick, please")
 	}
-	// Sent before the leader's epoch.end, her post is forced, and missing at the successor's first clock entry; one the
-	// relay took after it is owed with the usual grace, and missing at a clock entry past that. Which, the test's
-	// timing decides.
+	// Sent before the leader's epoch.end, her post is forced, and missing at the successor's first entry after its
+	// host.exit; one the relay took after it is owed with the usual grace, and missing at a clock entry past that.
+	// Which, the test's timing decides.
 	successor := c.members[next].Info().Name
 	until("the bridges to catch the successor", 90*time.Second, func() bool {
 		for _, a := range alarms(fb) {
@@ -250,7 +250,7 @@ func TestChaosCommitteeCensoringSuccessorIsCaught(t *testing.T) {
 		}
 		return false
 	})
-	t.Logf("%s and then %s left alice's post out; the bridges raised it at %s's first clock entry", c.members[leader].
+	t.Logf("%s and then %s left alice's post out; the bridges raised it at %s's first entry", c.members[leader].
 		Info().Name, successor, successor)
 }
 
