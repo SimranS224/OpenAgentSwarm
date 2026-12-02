@@ -10,14 +10,36 @@ const pathOf = (url: string | undefined) => {
     return location.pathname;
   }
 };
+/** A script's address as its path, and any address in what invoked it, so a report carries no query strings. */
+const scriptOf = (url: string, fn: string) => {
+  const path = (u: string) => {
+    try {
+      return new URL(u).pathname;
+    } catch {
+      return "";
+    }
+  };
+  return clip(`${path(url)} ${fn.replace(/https?:\/\/[^\s)]+/g, path)}`.trim());
+};
 
 /** What explains a metric, by its parts: what was largest or shifted most, what was interacted with, and where the time went. */
 function why(m: MetricWithAttribution): VitalReport["why"] {
   switch (m.name) {
     case "LCP":
       return { target: clip(m.attribution.target), ttfb: ms(m.attribution.timeToFirstByte), loadDelay: ms(m.attribution.resourceLoadDelay), loadTime: ms(m.attribution.resourceLoadDuration), renderDelay: ms(m.attribution.elementRenderDelay) };
-    case "INP":
-      return { target: clip(m.attribution.interactionTarget), type: m.attribution.interactionType, inputDelay: ms(m.attribution.inputDelay), processing: ms(m.attribution.processingDuration), presentation: ms(m.attribution.presentationDelay), state: m.attribution.loadState };
+    case "INP": {
+      const long = m.attribution.longestScript;
+      return {
+        target: clip(m.attribution.interactionTarget),
+        type: m.attribution.interactionType,
+        inputDelay: ms(m.attribution.inputDelay),
+        processing: ms(m.attribution.processingDuration),
+        presentation: ms(m.attribution.presentationDelay),
+        state: m.attribution.loadState,
+        script: long && scriptOf(long.entry.sourceURL, long.entry.sourceFunctionName || long.entry.invoker),
+        scriptTime: ms(long?.intersectingDuration),
+      };
+    }
     case "CLS":
       return { target: clip(m.attribution.largestShiftTarget), at: ms(m.attribution.largestShiftTime), state: m.attribution.loadState };
     case "FCP":

@@ -18,7 +18,7 @@ import { parseArgs } from "node:util";
 
 const MARK = "web-vital ";
 const NAMES = ["LCP", "INP", "CLS", "FCP", "TTFB"];
-const CAUSE = { LCP: ["renderDelay", "loadDelay", "loadTime", "ttfb"], INP: ["inputDelay", "processing", "presentation"], CLS: ["at"] };
+const CAUSE = { LCP: ["renderDelay", "loadDelay", "loadTime", "ttfb"], INP: ["inputDelay", "processing", "presentation", "scriptTime"], CLS: ["at"] };
 
 const { values: opt, positionals } = parseArgs({
   allowPositionals: true,
@@ -138,7 +138,7 @@ for (const r of all) {
   if (!pages.has(key)) pages.set(key, new Map(NAMES.map((n) => [n, []])));
   pages.get(key).get(r.name).push(r);
 }
-const loads = (m) => Math.max(m.get("FCP").length, m.get("LCP").length, m.get("TTFB").length);
+const loads = (m) => Math.max(...NAMES.map((n) => m.get(n).length));
 const rows = [...pages].filter(([, m]) => loads(m) >= Number(opt.min)).sort((a, b) => loads(b[1]) - loads(a[1]));
 const days = [...new Set(all.map((r) => String(r.at ?? "").slice(0, 10)).filter(Boolean))].sort();
 
@@ -175,7 +175,10 @@ for (const [page, m] of rows) {
         .map(([k, vs]) => `${k} ${show("LCP", median(vs))}`);
       return `\`${t}\` ×${rs.length}${spent.length ? ` (median ${spent.join(", ")})` : ""}`;
     });
-    notes.push(`- ${page}, ${n} not good in ${slow.length} of ${m.get(n).length}: ${parts.join("; ")}`);
+    const scripts = new Map();
+    for (const r of slow) if (r.why?.script) scripts.set(r.why.script, (scripts.get(r.why.script) ?? 0) + 1);
+    const busiest = [...scripts].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([sc, k]) => `\`${sc}\` ×${k}`);
+    notes.push(`- ${page}, ${n} not good in ${slow.length} of ${m.get(n).length}: ${parts.join("; ")}${busiest.length ? `; the longest script: ${busiest.join(", ")}` : ""}`);
   }
 }
 if (notes.length) console.log(`\n## What the slow ones had in common\n\n${notes.join("\n")}`);

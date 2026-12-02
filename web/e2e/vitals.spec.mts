@@ -34,7 +34,7 @@ test.describe("Core Web Vitals", () => {
       m: [
         { path: `${path}?q=secret#t=1`, name: "LCP", value: 2600.4, nav: "navigate", why: { target: "main > h1", renderDelay: 900.2, loadDelay: -5, extra: "dropped", constructor: 1 } },
         { path, name: "CLS", value: 0.04321, nav: "navigate", why: { target: "div.card", state: "complete" } },
-        { path, name: "INP", value: 120, nav: "soft-navigation", why: { type: "pointer", state: "nonsense" } },
+        { path, name: "INP", value: 120, nav: "soft-navigation", why: { type: "pointer", state: "nonsense", script: "/_next/static/chunks/a.js onClick", scriptTime: 80.4 } },
         { path, name: "TTFB", value: 99999999 },
         { path: "https://elsewhere.example/x", name: "FCP", value: 10 },
         { path, name: "toString", value: 10 },
@@ -46,7 +46,8 @@ test.describe("Core Web Vitals", () => {
     expect(lcp).toMatchObject({ name: "LCP", value: 2600, rating: "needs-improvement", nav: "navigate", width: 390, why: { target: "main > h1", renderDelay: 900 } });
     expect(Object.keys(lcp.why!).sort()).toEqual(["renderDelay", "target"]);
     expect(cls).toMatchObject({ name: "CLS", value: 0.043, rating: "good", why: { target: "div.card", state: "complete" } });
-    expect(inp).toMatchObject({ name: "INP", value: 120, rating: "good", nav: "soft-navigation", why: { type: "pointer" } });
+    expect(inp).toMatchObject({ name: "INP", value: 120, rating: "good", nav: "soft-navigation", why: { type: "pointer", script: "/_next/static/chunks/a.js onClick", scriptTime: 80 } });
+    expect(inp.why).not.toHaveProperty("state");
     expect(readFileSync(LOG, "utf8")).not.toContain("q=secret");
   });
 

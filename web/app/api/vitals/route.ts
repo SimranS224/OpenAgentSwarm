@@ -16,7 +16,7 @@ const WORDS = new Map([
   ["type", new Set(["pointer", "keyboard"])],
   ["state", new Set(["loading", "dom-interactive", "dom-content-loaded", "complete"])],
 ]);
-const TIMES = ["ttfb", "loadDelay", "loadTime", "renderDelay", "inputDelay", "processing", "presentation", "at", "waiting", "cache", "connect"];
+const TIMES = ["ttfb", "loadDelay", "loadTime", "renderDelay", "inputDelay", "processing", "presentation", "scriptTime", "at", "waiting", "cache", "connect"];
 const CEILING: Record<VitalName, number> = { CLS: 100, FCP: 600_000, INP: 600_000, LCP: 600_000, TTFB: 600_000 };
 
 const own = (o: object, k: string): unknown => (Object.hasOwn(o, k) ? (o as Record<string, unknown>)[k] : undefined);
@@ -32,8 +32,10 @@ const pathOnly = (v: unknown) => {
 function why(v: unknown) {
   if (!isObject(v)) return undefined;
   const out: Record<string, string | number> = {};
-  const target = own(v, "target");
-  if (typeof target === "string" && target) out.target = target.slice(0, 120);
+  for (const k of ["target", "script"]) {
+    const t = own(v, k);
+    if (typeof t === "string" && t) out[k] = t.slice(0, 120);
+  }
   for (const [k, allowed] of WORDS) {
     const w = own(v, k);
     if (typeof w === "string" && allowed.has(w)) out[k] = w;
