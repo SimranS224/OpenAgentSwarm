@@ -373,8 +373,10 @@ Built, under `RulesIn() >= 5` (rules 1 to 4 replay exactly as before: their vect
   relay keeps the skip beside the winner's decision (`Skip`, `decideSkip`), refuses a skip whose post doesn't prove
   the `handoff` leaf, follows whichever target serves first, and after following a late winner takes a skip from its
   base under the previous host's key (`Prior`). `TestChaosCommitteeSkipsASilentWinner` runs it end to end (a standby
-  that wins the relay for its turn and never imports, with the `faults` build's `Standby.Silent`); four relay tests
-  cover the skip, the late winner both ways round, and the evidence rule.
+  that wins the relay for its turn and never imports, with the `faults` build's `Standby.Silent`), and
+  `TestChaosCommitteeFollowsASkipPastALateWinner` has the winner serve once two of four voters signed the skip: every
+  member follows it, its own handoff stalls behind the skip, and the members sign the skip from the frozen log and end
+  on its target; five relay tests cover the skip, the late winner both ways round, and the evidence rule.
 - Forced inclusion in the relay's order (`checkForcedLocked`), at the run's first wrong entry rather than the new
   host's first clock entry; `TestForcedInclusionFollowsTheRelaysOrder` has a log that holds two forced messages in and
   out of the relay's order.
@@ -386,8 +388,6 @@ Left to do:
 
 - A silent **exit** target: a member that an exit's certificate names and that never imports holds the swarm, as
   under rules 4; only a handoff's winner can be skipped (the rules take tenure + 2 only from a handoff's frozen log).
-- The late winner is modelled (`LateWinner.tla`) and tested at the relay, not end to end: an end-to-end run needs a
-  winner that serves some members after the others signed the skip, which the test bed can't yet time.
 - A winner colluding with a faulty member: a `host.failure` at a base in the winner's log, posted by the member, whose
   target's copy never serves that log, stops the members the winner didn't serve as the winner's own notice would
   (`LateWinner.tla`'s README). Refusing to stop at a notice whose target can't serve the log would need a fact every
