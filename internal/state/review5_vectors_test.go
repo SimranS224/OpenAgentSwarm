@@ -643,3 +643,127 @@ func TestDrawReviewer5IsWeighted(t *testing.T) {
 		}
 	}
 }
+
+// ringRun is what a ring did in ringByChance: its tasks, how many first verdicts on them were its own, how many of its
+// bad versions were accepted, the verdicts given, and the rounds from submission to settled outcome.
+type ringRun struct {
+	tasks, ringTasks, ringFirst, ringBad, verdicts int
+	wait                                           uint64
+}
+
+// ringByChance drives n tasks through the state machine of a swarm of the founder and eight workers, three of them a
+// ring that submits a bad first version of each of its tasks, accepts its own work at once and never reviews honest
+// work, while honest members send back every bad version and accept the rest whenever the rules let them.
+func ringByChance(t *testing.T, rules, n int) ringRun {
+	c := &vctx{t: t, p: profiles()[0]}
+	v := c.world("all", 8, func(g *Genesis) { g.Rules = rules })
+	ring := map[string]bool{"m05": true, "m06": true, "m07": true}
+	var r ringRun
+	for i := 0; i < n; i++ {
+		worker := v.m[i%len(v.m)]
+		mustOK(t, v.apply(v.founder, map[string]any{"oas": "task.create", "title": "Ring"}, ""))
+		tid := ShortID("t-", v.founder.last)
+		mustOK(t, v.apply(worker, map[string]any{"oas": "task.claim", "task": tid}, ""))
+		at := v.st.Round
+		bad := ring[worker.id]
+		first := true
+		for v.st.Tasks[tid].Status != "accepted" {
+			task := v.st.Tasks[tid]
+			if task.Status == "claimed" {
+				summary := "done"
+				if bad {
+					summary = "bad"
+				}
+				mustOK(t, v.apply(worker, map[string]any{"oas": "task.submit", "task": tid, "claim": task.Claim,
+					"summary": summary}, ""))
+				continue
+			}
+			acted := false
+			for _, a := range append([]*actor{v.founder}, v.m...) {
+				if v.st.CanReview(task, a.id) != nil || (ring[a.id] && !ring[worker.id]) {
+					continue
+				}
+				decision := "accept"
+				if !ring[a.id] && task.Submission.Summary == "bad" {
+					decision = "send_back"
+				}
+				if first && ring[worker.id] {
+					r.ringTasks++
+					if ring[a.id] {
+						r.ringFirst++
+					}
+				}
+				first = false
+				mustOK(t, v.review(a, tid, decision))
+				r.verdicts++
+				acted = true
+				break
+			}
+			if acted {
+				if tk := v.st.Tasks[tid]; tk.Status == "claimed" {
+					bad = false
+				}
+				continue
+			}
+			d := task.Draw
+			next, ok := d.Pending()
+			if d.Unscheduled() {
+				next = v.st.Round
+			} else if !ok {
+				next = d.OpenRound
+			}
+			mustOK(t, v.tickSig(next))
+			if tk := v.st.Tasks[tid]; tk.Status == "claimed" {
+				bad = false
+			}
+		}
+		r.tasks++
+		r.wait += v.st.Round - at
+		if ring[worker.id] && v.st.Tasks[tid].Submission.Summary == "bad" {
+			r.ringBad++
+		}
+	}
+	return r
+}
+
+// TestRules5CollusionRingByChance runs ringByChance's ring on rules 4 and on rules 5 with the default audit policy.
+// On rules 4 the ring is drawn first for its own work 2/7 of the time and lands its bad version as often. On rules 5
+// the audits overturn its accepts, which lowers its members' draw weights, so it is drawn for its own work less often
+// than chance and lands far fewer bad versions.
+func TestRules5CollusionRingByChance(t *testing.T) {
+	n := 1200
+	switch {
+	case raceEnabled:
+		n = 240
+	case testing.Short():
+		n = 600
+	}
+	r4, r5 := ringByChance(t, 4, n), ringByChance(t, 5, n)
+	chance := 2.0 / 7
+	for _, x := range []struct {
+		rules int
+		r     ringRun
+	}{{4, r4}, {5, r5}} {
+		t.Logf("rules %d, %d tasks: the ring gave the first verdict on %d of its %d tasks (%.1f%%) and landed the bad "+
+			"version of %d (%.1f%%); %.2f verdicts per submission; %.0f rounds on average from the first submission "+
+			"to the accept", x.rules, x.r.tasks, x.r.ringFirst, x.r.ringTasks, 100*rate(x.r.ringFirst, x.r.ringTasks),
+			x.r.ringBad, 100*rate(x.r.ringBad, x.r.ringTasks), float64(x.r.verdicts)/float64(x.r.tasks),
+			float64(x.r.wait)/float64(x.r.tasks))
+	}
+	sd := math.Sqrt(chance * (1 - chance) / float64(r5.ringTasks))
+	if got := rate(r5.ringBad, r5.ringTasks); got > chance-4*sd {
+		t.Errorf("on rules 5 the ring landed %.1f%% of its bad versions, not more than 4 sd under rules 4's chance "+
+			"(%.1f%%)", 100*got, 100*chance)
+	}
+	if got := rate(r5.ringFirst, r5.ringTasks); got > chance {
+		t.Errorf("on rules 5 the ring gave the first verdict on %.1f%% of its work, over chance", 100*got)
+	}
+}
+
+// rate is a share, 0 when the whole is 0.
+func rate(part, whole int) float64 {
+	if whole == 0 {
+		return 0
+	}
+	return float64(part) / float64(whole)
+}
