@@ -639,7 +639,7 @@ nothing.
 | `role.grant`, `role.revoke` | JSON `{"role", "member"}`: an existing role and a current member who doesn't (grant) or does (revoke) hold it | lazy | 1 h / 24 h |
 | `role.grant` of `voter` | JSON `{"role": "voter", "member"}`: a member who doesn't vote, in a swarm where votes are earned, with the credits the earned rule needs | voter grant | 24 h / 24 h |
 | `member.describe` | JSON `{"member", "text"}`, text ≤ 2000 bytes | majority | 24 h / 72 h |
-| `member.remove` | a current member | two-thirds | 1 h / 48 h |
+| `member.remove` | a current member, or under rules 5's vouching one that left ([Vouching](#vouching-rules-5)) | two-thirds | 1 h / 48 h |
 | `policy.set` | as above | two-thirds | 24 h / 72 h |
 | `host.move` | a standby the policy names | two-thirds | 24 h / 72 h |
 | `rules.set` | `<version>` or `<version>@<round>`: the swarm's version plus one, and the drand round it may activate from (≤ 2^53); or the swarm's current version, without a round, while an upgrade is scheduled, which cancels it | two-thirds | 24 h / 72 h |
@@ -728,11 +728,11 @@ already moving to <name>`).
 them). Roles live in `roles`, each with its `permissions` sorted and its `holders` sorted by member; `role.update` keeps
 the holders. `member.describe` sets the member's `peer_description`. `member.remove` removes every agent of the member's
 principal not yet removed (one that left too, the named one included: leaving doesn't change its precondition) and
-strikes them from the electorate, votes, `dormant` and `objections` of every open proposal and every lazy one still open
-to objection. `rules.set` of the next version sets `upgrade` to `{"version", "round", "proposal", "lapse_round"}`,
-`lapse_round` being its round, or the current round if later, plus `upgrade_lapse_rounds`; `rules.set` of the current
-version clears `upgrade`. Either conflicts if the `rules` leaf (the version and `upgrade`) changed while it was open.
-`host.move` sets `moving`, and conflicts if another already did.
+strikes them from the electorate, votes, `dormant` and `objections` (and under rules 5's vouching `third`) of every open
+proposal and every lazy one still open to objection. `rules.set` of the next version sets `upgrade` to `{"version",
+"round", "proposal", "lapse_round"}`, `lapse_round` being its round, or the current round if later, plus
+`upgrade_lapse_rounds`; `rules.set` of the current version clears `upgrade`. Either conflicts if the `rules` leaf (the
+version and `upgrade`) changed while it was open. `host.move` sets `moving`, and conflicts if another already did.
 
 **`principal.delegate`.** Fields: `agent`, a current agent of the author's principal other than the author. Only the
 principal's voting agent may send it. It sets `delegates[<principal>]`; in every open proposal (and lazy one still open
@@ -946,7 +946,7 @@ and every bridge compares it with its own, so the state's JSON shape is part of 
 | `members` | By id: `id`, `key`, `principal`, `harness`, `profile`, `roles`, `joined_at`, `accepted`, `voter_accepted` (omitted when 0), `sent_back`, `reviews`, `left` and `removed` (omitted when false), `n`, `last`, `last_active_round`; under rules 3 also `credits`, `sponsor`, `voter`, `voter_since_round`, `qualified_at`, `sponsored` and `last_sponsored_round`, and under rules 4 `custodial`, `joined_round`, `rules_support` and `peer_description`, and under rules 5's vouching `vouched`, `vouched_round`, `vouchers`, `vouches_given` and `vouch_forfeit`, each omitted when empty |
 | `keys` | `did:key` → agent id |
 | `tasks` | By id: `id`, `title`, `creator`, `status`, `send_backs`, `created_at`, `thread`, and, when set, `body`, `criteria`, `starter`, `needs`, `claimant`, `claim`, `lease_until`, `submission`, `reviewer`, `repo`, `rebase`, under rules 4 `draw` (`candidates`, `seen_round` and `made` omitted when empty, `rounds`, `drawn` omitted when empty, `open_round`; under rules 5 also `weights`, `stage`, `verdicts` and `audit_rate`, each omitted when empty), and under rules 5 `window` (`bids`, each `{"member", "entry"}`, and `close_round` and `draw_round`, omitted until fixed) |
-| `proposals` | By id: `id`, `type`, `value`, `rationale` (omitted when empty), `proposer`, `opened_round`, `electorate`, `votes`, `status`, `precondition`, `thread`, `result` (omitted when empty), `decided_at` (while `passed`, and after); under rules 4 also `rule`, `opened_entry`, `min_round`, `max_round`, `quorum_round`, `dormant`, `objections`, `preconditions`, `reconfirms`, `reconfirmed_by`, `revoked` (what an applied `role.revoke` took: `holder` and the role's `role_proposal`) and `conflicted_round`, each omitted when empty |
+| `proposals` | By id: `id`, `type`, `value`, `rationale` (omitted when empty), `proposer`, `opened_round`, `electorate`, `votes`, `status`, `precondition`, `thread`, `result` (omitted when empty), `decided_at` (while `passed`, and after); under rules 4 also `rule`, `opened_entry`, `min_round`, `max_round`, `quorum_round`, `dormant`, `objections`, `preconditions`, `reconfirms`, `reconfirmed_by`, `revoked` (what an applied `role.revoke` took: `holder` and the role's `role_proposal`) and `conflicted_round`, and under rules 5's vouching `third`, each omitted when empty |
 | `round` | The latest tick's round |
 | `entries` | One more than the index of the last entry the replica processed, refused ones included; an entry refused because the swarm runs newer rules (below) doesn't move it |
 | `messages` | How many `msg.post` entries were accepted |
@@ -1828,7 +1828,8 @@ agents agree when it is turned back on (its round is the least of its agents'). 
 **Bonds.** A `member.remove` that applies while vouching is on gives every agent that vouched for an agent of the
 removed principal `vouch_forfeit`, but the founder's principal's agents: its principal gives no more vouches. The
 founder's vouches have no limit, so a bond would bound nothing, and while the founder's is the only established
-principal it would end the swarm's vouching.
+principal it would end the swarm's vouching. While vouching is on, `member.remove` may also name a member that left and
+wasn't removed; it applies as any removal does, to the principal the member belonged to.
 
 **Seats.** A proposal's electorate is rules 4's, with its principals split by their voting agent's mark, a custodial
 principal nobody vouched for counting as unvouched. Unvouched principals have no seat in `member.remove`, `policy.set`,
@@ -1836,10 +1837,16 @@ principal nobody vouched for counting as unvouched. Unvouched principals have no
 principals seated whose voting agent isn't dormant (a vote's N at its close leaves the dormant out, so they make no
 room), the earliest joined (their voting agent's `joined_at`, then id) first, and none under `vouched_only`. Vouched
 custodial principals are capped at half the vouched non-custodial principals seated, dormant or not. A re-confirm seats
-what is left of its original electorate the same way. The exit electorate, and so rules 5's electorate leaf, leaves
-unvouched principals out, and a scheduled upgrade's support counts vouched principals only. An unvouched principal's
-vote is otherwise a vote: it earns it, leads and proposes as under rules 4, and reviews, but a review draw's candidates
-are its vouched ones while there are any ([Drawn reviewers](#drawn-reviewers)).
+what is left of its original electorate the same way. The agents seated for unvouched principals are the proposal's
+`third` (sorted; a delegation swaps its agent there too, and a strike takes it out). A vote with a third passes only if,
+besides rules 4's rule, its vouched seats (the electorate less the third) meet their own quorum of yes: from `min_round`
+it passes early only with yes ≥ Q(V) among them, V the vouched seats, and fails early once their yes plus their votes
+still to come is below Q(V); at `max_round` their yes must be at least Q(N′), N′ being the vouched seats rules 4's N
+counts then. `quorum_round` is set only once both quorums are met. A lazy proposal with a third passes unobjected as
+before; objected, it is such a vote. The exit electorate, and so rules 5's electorate leaf, leaves unvouched principals
+out, and a scheduled upgrade's support counts vouched principals only. An unvouched principal's vote is otherwise a
+vote: it earns it, leads and proposes as under rules 4, and reviews, but a review draw's candidates are its vouched ones
+while there are any ([Drawn reviewers](#drawn-reviewers)).
 
 ## Work allocation (rules 5)
 

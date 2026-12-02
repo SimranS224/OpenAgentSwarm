@@ -47,6 +47,8 @@ func TestPrintText(t *testing.T) {
 			[]string{"Recovered", "cx-laptop by did:key:z6Mkrec", "/m/cx-laptop/agent.key.next"}},
 		{"status", `{"name":"otters","goal":"g","agent":"cx","member":true,"key_rotation":{"key":"did:key:z6Mknew"}}`,
 			[]string{"key        rotating to did:key:z6Mknew"}},
+		{"status", `{"name":"otters","goal":"g","agent":"cx","member":true,"fingerprint":"ab12 cd34 ef56 7890"}`,
+			[]string{"key        fingerprint ab12 cd34 ef56 7890: read it to someone you ask to vouch for you"}},
 	}
 	for _, c := range cases {
 		var b bytes.Buffer

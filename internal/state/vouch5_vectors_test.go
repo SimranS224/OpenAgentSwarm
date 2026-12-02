@@ -13,7 +13,8 @@ import (
 func vouchVectors() []vector {
 	var vs []vector
 	for _, f := range []func() []vector{vouchPolicyVectors, vouchActionVectors, vouchSeatVectors,
-		vouchLifecycleVectors, vouchRedTeamVectors} {
+		vouchLifecycleVectors, vouchRedTeamVectors, thirdVectors,
+		leftRemovalVectors} {
 		vs = append(vs, f()...)
 	}
 	return vs
@@ -253,7 +254,7 @@ func vouchSeatVectors() []vector {
 			pid = v.open(v.founder, "member.remove", unvouched[0].id)
 			v.electorateIs(pid, ids(vouched)...)
 			// Every member votes here, so no voter grant opens; its electorate is seated as one.
-			grant, _ := v.st.electorate4(seatType("role.grant", ruleVoter), "", v.st.Round)
+			grant, _, _ := v.st.electorate4(seatType("role.grant", ruleVoter), "", v.st.Round)
 			if want := ids(vouched); !slices.Equal(grant, want) {
 				c.t.Fatalf("a voter grant seats %v, want %v", grant, want)
 			}

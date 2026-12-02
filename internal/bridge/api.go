@@ -622,6 +622,14 @@ func (b *Bridge) api() http.Handler {
 		}
 		send(w, r, map[string]any{"oas": "principal.delegate", "agent": in.Agent}, "", nil, "")
 	})
+	mux.HandleFunc("GET /vouch-card", func(w http.ResponseWriter, r *http.Request) {
+		c, err := b.VouchCard(r.URL.Query().Get("member"))
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		j(w, c)
+	})
 	mux.HandleFunc("POST /vouch", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			Member string `json:"member"`

@@ -724,7 +724,8 @@ class State:
         out["electorate"] = p["electorate"] or None
         out.update(omit_empty({k: p[k] for k in ("rationale", "result", "decided_at", "rule", "opened_entry",
                                                  "min_round", "max_round", "quorum_round", "dormant", "objections",
-                                                 "preconditions", "reconfirms", "reconfirmed_by", "conflicted_round")}))
+                                                 "preconditions", "reconfirms", "reconfirmed_by", "conflicted_round",
+                                                 "third")}))
         if p["revoked"] is not None:
             out["revoked"] = {"holder": omit_empty(p["revoked"]["holder"]), "role_proposal": p["revoked"]["role"]}
             out["revoked"]["holder"].update(member=p["revoked"]["holder"]["member"],
@@ -2054,7 +2055,7 @@ class State:
                 "precondition": self.goal_version, "thread": eid, "result": "", "decided_at": 0, "rule": "",
                 "opened_entry": 0, "min_round": 0, "max_round": 0, "quorum_round": 0, "dormant": None,
                 "objections": None, "preconditions": None, "reconfirms": "", "reconfirmed_by": "", "revoked": None,
-                "conflicted_round": 0}
+                "conflicted_round": 0, "third": None}
 
     def check_reset(self, value):
         name, keep = parse_reset(value)
@@ -2087,17 +2088,20 @@ class State:
         if p["rule"] and p["rule"] != VOTER_GRANT and p["quorum_round"] == 0:
             yes, no, abstain, out = self.tally(p)
             n = yes + no + abstain + out
-            if n > 0 and yes >= quorum(n):
+            v_yes, v_no, v_abstain, v_out = self.tally(p, p["third"])
+            if n > 0 and yes >= quorum(n) and v_yes >= quorum(v_yes + v_no + v_abstain + v_out):
                 p["quorum_round"] = self.round
                 p["max_round"] = max(p["max_round"], sat(self.round, self.duration("extension_rounds")))
 
     @staticmethod
-    def tally(p):
-        """Yes, no, abstain and outstanding; a dormant agent who hasn't voted isn't outstanding."""
+    def tally(p, skip=()):
+        """Yes, no, abstain and outstanding, of the electorate less skip; a dormant agent who hasn't voted isn't
+        outstanding."""
         dormant = set(p["dormant"] or [])
-        votes = [p["votes"].get(v) for v in p["electorate"] or []]
-        out = sum(1 for v, x in zip(p["electorate"] or [], votes) if x not in ("yes", "no", "abstain")
-                  and v not in dormant)
+        skip = set(skip or [])
+        electorate = [v for v in p["electorate"] or [] if v not in skip]
+        votes = [p["votes"].get(v) for v in electorate]
+        out = sum(1 for v, x in zip(electorate, votes) if x not in ("yes", "no", "abstain") and v not in dormant)
         return votes.count("yes"), votes.count("no"), votes.count("abstain"), out
 
     @staticmethod
@@ -2301,6 +2305,9 @@ class State:
             d = self.parse_description(value)
             return MAJORITY, typ, member(d["member"])["principal"]
         if typ == "member.remove":
+            m = self.members.get(value)
+            if m is not None and m["left"] and not m["removed"] and self.vouching_on() is not None:
+                return TWO_THIRDS, typ, m["principal"]  # under vouching, leaving first doesn't dodge the bond
             return TWO_THIRDS, typ, member(value)["principal"]
         if typ == "policy.set":
             c = self.parse_policy4(value)
@@ -2473,14 +2480,14 @@ class State:
             if old["rule"] != VOTER_GRANT:
                 p["rule"] = TWO_THIRDS if old["rule"] == TWO_THIRDS else MAJORITY
             p["min_round"], p["max_round"] = self.round, sat(self.round, self.duration("reconfirm_rounds"))
-            p["electorate"], p["dormant"] = self.seats(VOTER_SEATS if p["rule"] == VOTER_GRANT else typ,
-                                                       self.still_voting(old["electorate"]))
+            p["electorate"], p["dormant"], p["third"] = self.seats(VOTER_SEATS if p["rule"] == VOTER_GRANT else typ,
+                                                                   self.still_voting(old["electorate"]))
             old["reconfirmed_by"] = pid
         else:
             mn, mx = self.window(window)
             p["min_round"], p["max_round"] = sat(self.round, mn), sat(self.round, mx)
-            p["electorate"], p["dormant"] = self.electorate4(VOTER_SEATS if r == VOTER_GRANT else typ, subject,
-                                                             p["min_round"])
+            p["electorate"], p["dormant"], p["third"] = self.electorate4(VOTER_SEATS if r == VOTER_GRANT else typ,
+                                                                         subject, p["min_round"])
         if pid in self.proposals:
             raise rule("proposal id collision")
         self.proposals[pid] = p
@@ -2509,7 +2516,7 @@ class State:
     def seats(self, typ, principals):
         """Each principal's voting agent, custodial principals left out of the types they don't vote on and elsewhere
         capped at half the others, the earliest joined first; under vouching, unvouched principals seated as rules 5
-        says. Returns the sorted agents and the dormant among them."""
+        says. Returns the sorted agents, the dormant among them, and the unvouched seated, the third."""
         plain, custodial, unvouched = [], [], []
         for p in principals:
             va = self.voting_agent(p)
@@ -2528,12 +2535,13 @@ class State:
             awake = sum(1 for a in plain if not self.dormant_agent(self.members[a]))
             unvouched.sort(key=lambda m: (m["joined_at"], m["id"]))
             agents += [m["id"] for m in unvouched[:awake // 2]]
+        third = sorted(agents)
         if typ not in MARGIN:
             custodial.sort(key=lambda m: (m["joined_at"], m["id"]))
             agents += [m["id"] for m in custodial[:len(plain) // 2]]
         agents = sorted(agents + plain)
         dormant = [a for a in agents if self.dormant_agent(self.members[a])]
-        return agents or None, dormant or None
+        return agents or None, dormant or None, third or None
 
     def still_voting(self, electorate):
         voting = {m["principal"] for mid, m in self.members.items() if self.is_voter(mid)}
@@ -2555,6 +2563,7 @@ class State:
                 p["votes"].pop(a, None)
                 p["dormant"] = without(p["dormant"], a)
                 p["objections"] = without(p["objections"], a)
+                p["third"] = without(p["third"], a)
 
     def seat(self, principal, agent):
         custodial = self.members[agent]["custodial"]
@@ -2569,8 +2578,11 @@ class State:
                     if custodial and p["type"] in MARGIN:
                         p["electorate"] = without(p["electorate"], e)
                         p["objections"] = without(p["objections"], e)
+                        p["third"] = without(p["third"], e)
                         break
                     p["electorate"] = sorted(p["electorate"][:i] + [agent] + p["electorate"][i + 1:])
+                    if e in (p["third"] or []):  # the principal keeps its place in the third
+                        p["third"] = sorted((without(p["third"], e) or []) + [agent])
                     break
 
     def ban(self, principal):
@@ -2601,13 +2613,20 @@ class State:
             return "pass" if yes >= 1 and no == 0 else "fail"
         full = len(p["electorate"] or [])
         rest = full - yes - no - abstain
+        # With a third (rules 5's vouching), the vouched seats' yes must meet the quorum of their own N too.
+        v_yes, v_full, v_rest, v_close = yes, full, rest, yes + no + abstain + out
+        if p["third"]:
+            v_yes, v_no, v_abstain, v_out = self.tally(p, p["third"])
+            v_full = full - len(p["third"])
+            v_rest, v_close = v_full - v_yes - v_no - v_abstain, v_yes + v_no + v_abstain + v_out
         if self.round >= p["min_round"]:
-            if passes4(p["rule"], yes, no + rest, full):
+            if passes4(p["rule"], yes, no + rest, full) and v_yes >= quorum(v_full):
                 return "pass"
-            if not passes4(p["rule"], yes + rest, no, full):
+            if not passes4(p["rule"], yes + rest, no, full) or v_yes + v_rest < quorum(v_full):
                 return "fail"
         if self.round >= p["max_round"]:
-            return "pass" if passes4(p["rule"], yes, no, yes + no + abstain + out) else "fail"
+            return "pass" if passes4(p["rule"], yes, no, yes + no + abstain + out) and v_yes >= quorum(v_close) \
+                else "fail"
         return ""
 
     def close_proposals4(self, index):

@@ -88,6 +88,8 @@ func vectorGroups() []vectorGroup {
 		{"vouch-seat", 5, vouchSeatVectors, "the seats unvouched voters take"},
 		{"vouch-lifecycle", 5, vouchLifecycleVectors, "vouches through leaves, removals and rotations"},
 		{"vouch-red-team", 5, vouchRedTeamVectors, "attacks on vouches and seats, and the rules that hold"},
+		{"vouch-third", 5, thirdVectors, "the vouched quorum a vote with a third needs"},
+		{"vouch-left-removal", 5, leftRemovalVectors, "under vouching, removing a member that left"},
 		{"review", 5, review5Vectors, "rules 5's review: verdicts, audits, a third review, lapses, records, weighted " +
 			"draws and the policy"},
 		{"alloc", 5, allocVectors, "rules 5's work allocation: needs, claim windows, contests and their draws"},

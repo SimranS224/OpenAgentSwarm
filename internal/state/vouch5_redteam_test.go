@@ -181,18 +181,18 @@ func vouchRedTeamVectors() []vector {
 				c.t.Fatal("the rejoined vouchee has a seat in a removal")
 			}
 		}},
-		{"redteam/a-vouchee-that-leaves-spares-its-voucher", func(c *vctx) {
+		{"redteam/a-vouchee-that-leaves-is-removed-with-its-bond", func(c *vctx) {
 			v := c.vouchedCore(4, 2)
 			a, s := v.m[0], v.m[2]
 			mustOK(c.t, v.vouch(a, s))
 			mustOK(c.t, v.apply(s, map[string]any{"oas": "member.leave"}, ""))
-			// Only a current member can be removed, so no bond follows a vouchee that left: the voucher keeps the
-			// vouch it has left. It spent the one it gave.
-			_, err := v.propose(v.founder, "member.remove", s.id)
-			mustFailWith(c.t, err, "no current member")
-			if left := v.st.VouchesLeft(v.st.Members[a.id].Principal); left != 1 {
-				c.t.Fatalf("%d vouches left, want 1", left)
+			// Under vouching a member that left is removed as one that stays is: leaving first doesn't spare its voucher
+			// the bond, which takes the vouch a has left.
+			v.pass(v.founder, "member.remove", s.id)
+			if !v.st.Members[s.id].Removed {
+				c.t.Fatal("the vouchee that left wasn't removed")
 			}
+			mustFailWith(c.t, v.vouch(a, v.m[3]), "no vouches left")
 		}},
 		{"redteam/a-lent-mark-holds-one-seat", func(c *vctx) {
 			v := c.vouchedCore(3, 1)
@@ -355,33 +355,206 @@ func vouchRedTeamVectors() []vector {
 			}
 			only("candidates after a rejoin", v.drawOf(v.drawTask(farm[2])).Candidates)
 		}},
-		{"redteam/a-silent-electorate-lets-the-third-pass", func(c *vctx) {
-			v := c.vouchWorld(24)
-			vouched := append([]*actor{v.founder}, v.m[:16]...)
-			for _, a := range v.m[:16] {
+		{"redteam/a-silent-electorate-doesnt-let-the-third-pass", func(c *vctx) {
+			v, _, farm := c.thirdWorld(17, 8)
+			gid := v.open(farm[0], "goal.set", "Serve the farm")
+			if got := v.p(gid).Third; !slices.Equal(got, ids(farm)) {
+				c.t.Fatalf("third %v, want the farm %v", got, ids(farm))
+			}
+			v.cast(gid, "yes", farm...)
+			// No vouched principal votes. Rules 4's quorum alone would pass it, 8 of 25 at the close, but the vouched
+			// seats' yes must meet their own quorum, Quorum(17) = 7, and it is 0. Nor does the third's yes start the
+			// extension a late quorum gets.
+			if v.p(gid).QuorumRound != 0 {
+				c.t.Fatal("the third's yes alone reached the quorum")
+			}
+			v.tickTo(v.p(gid).MaxRound)
+			v.want(gid, "rejected")
+		}},
+	}
+}
+
+// thirdVectors check the vouched quorum a vote with a third needs (sybil.md, "Seats"), at its boundary, at early
+// close, with dormant vouched principals, on an objected lazy proposal, through a delegation, and that a swarm
+// without vouching, on rules 4 or 5, decides as before.
+func thirdVectors() []vector {
+	return []vector{
+		{"third/at-the-close-the-vouched-yes-meets-their-quorum", func(c *vctx) {
+			v, vouched, farm := c.thirdWorld(17, 8)
+			// Quorum(17) = 7. With the whole third for it, six vouched yes fail and seven pass; the rest of the vouched
+			// stay silent, and rules 4's own quorum, Quorum(25) = 8, is met either way.
+			for i, want := range map[int]string{6: "rejected", 7: "applied"} {
+				pid := v.open(farm[0], "role.create", jsonOf(RoleSpec{Name: fmt.Sprintf("r%d", i), Description: "d"}))
+				v.cast(pid, "yes", farm...)
+				v.cast(pid, "yes", vouched[:i]...)
+				v.tickTo(v.p(pid).MaxRound)
+				v.want(pid, want)
+			}
+		}},
+		{"third/early-close-counts-the-vouched-seats", func(c *vctx) {
+			v, vouched, farm := c.thirdWorld(17, 8)
+			// Every vouched seat votes yes: passes at the window's start, the third silent.
+			pid := v.open(v.founder, "charter.set", `{"license":"MIT"}`)
+			v.cast(pid, "yes", vouched...)
+			v.tickTo(v.p(pid).MinRound)
+			v.want(pid, "applied")
+			// Eleven vouched say no and the third yes: six vouched yes can't reach seven, so it fails at the start.
+			pid = v.open(farm[0], "charter.set", `{"license":"farm"}`)
+			v.cast(pid, "yes", farm...)
+			v.cast(pid, "no", vouched[:11]...)
+			v.tickTo(v.p(pid).MinRound)
+			v.want(pid, "rejected")
+		}},
+		{"third/the-quorum-follows-the-vouched-who-arent-dormant", func(c *vctx) {
+			v := c.vouchWorld(16)
+			for _, a := range v.m[:11] {
 				mustOK(c.t, v.vouch(v.founder, a))
 			}
 			v.establish()
-			v.post(append([]*actor{v.founder}, v.m...)...)
-			farm := v.m[16:]
-			gid := v.open(farm[0], "goal.set", "Serve the farm")
-			seated := 0
-			for _, a := range farm {
-				if slices.Contains(v.p(gid).Electorate, a.id) {
-					mustOK(c.t, v.vote(a, gid, "yes"))
-					seated++
+			awake, farm := append([]*actor{v.founder}, v.m[:4]...), v.m[11:]
+			v.tickBy(v.st.dormancy() + 1)
+			v.post(append(append([]*actor{}, awake...), farm...)...)
+			// Twelve vouched, seven dormant: five count, the third is two, and their quorum is Quorum(5) = 3.
+			for i, want := range map[int]string{2: "rejected", 3: "applied"} {
+				pid := v.open(farm[0], "role.create", jsonOf(RoleSpec{Name: fmt.Sprintf("r%d", i), Description: "d"}))
+				if got := len(v.p(pid).Third); got != 2 {
+					c.t.Fatalf("a third of %d beside five vouched that aren't dormant", got)
+				}
+				v.cast(pid, "yes", farm[:2]...)
+				v.cast(pid, "yes", awake[:i]...)
+				v.tickTo(v.p(pid).MaxRound)
+				v.want(pid, want)
+			}
+		}},
+		{"third/an-objected-lazy-proposal-needs-the-vouched", func(c *vctx) {
+			v, vouched, farm := c.thirdWorld(17, 8)
+			v.pass(v.founder, "role.create", jsonOf(RoleSpec{Name: "editor", Description: "edits",
+				Permissions: []string{"review"}}))
+			v.post(append(append([]*actor{}, vouched...), farm...)...)
+			// Unobjected, a lazy grant passes as under rules 4, whoever proposed it: any seat may object.
+			lazy := v.open(farm[0], "role.grant", jsonOf(RoleGrant{Role: "editor", Member: farm[1].id}))
+			v.tickTo(v.p(lazy).MinRound)
+			v.want(lazy, "provisional")
+			// Objected, it is a majority vote, and the third's yes alone doesn't carry it.
+			mustOK(c.t, v.contest(vouched[1], lazy))
+			v.cast(lazy, "yes", farm[2:]...)
+			v.tickTo(v.p(lazy).MaxRound)
+			v.want(lazy, "rejected")
+		}},
+		{"third/a-delegation-keeps-a-principals-place", func(c *vctx) {
+			v, vouched, farm := c.thirdWorld(17, 8)
+			pid := v.open(v.founder, "member.describe", jsonOf(Description{Member: farm[0].id, Text: "a farm"}))
+			second := v.joinUnder("farm-b", farm[1])
+			mustOK(c.t, v.apply(farm[1], map[string]any{"oas": "principal.delegate", "agent": second.id}, ""))
+			if third := v.p(pid).Third; !slices.Contains(third, second.id) || slices.Contains(third, farm[1].id) {
+				c.t.Fatalf("third %v after farm's delegation to %s", third, second.id)
+			}
+			// The third, through its new agent too, and six vouched say yes: rules 4's quorum is met, the vouched
+			// seats' (seven) isn't. Counted as vouched, the new agent's yes would have made it seven.
+			v.cast(pid, "yes", append(farm[2:], second)...)
+			v.cast(pid, "yes", vouched[1:7]...)
+			v.tickTo(v.p(pid).MaxRound)
+			v.want(pid, "rejected")
+		}},
+		{"third/rules-4-and-5-without-vouching-decide-as-before", func(c *vctx) {
+			for _, rules := range []int{4, 5} {
+				v := c.world("all", 24, func(g *Genesis) { g.Rules = rules })
+				v.post(append([]*actor{v.founder}, v.m...)...)
+				gid := v.open(v.m[16], "goal.set", "Eight of twenty-five")
+				v.cast(gid, "yes", v.m[16:]...)
+				v.tickTo(v.p(gid).MaxRound)
+				v.want(gid, "applied") // 8 ≥ Quorum(25), and no third
+				if len(v.p(gid).Third) != 0 {
+					c.t.Fatalf("rules %d without vouching seated a third", rules)
 				}
 			}
-			if seated != len(vouched)/2 {
-				c.t.Fatalf("%d of the farm seated beside %d vouched", seated, len(vouched))
-			}
-			// No vouched principal votes. Rules 4's quorum passes a majority vote at its close on a quorum of yes and
-			// more yes than no, and a full third reaches the quorum once 16 or more vouched are seated: the third can't
-			// outvote the vouched who vote, but silence lets it through, as it lets any third through.
-			v.tickTo(v.p(gid).MaxRound)
-			v.want(gid, "applied")
 		}},
 	}
+}
+
+// leftRemovalVectors remove, under vouching, a member that left: its bond, a removal long after it left, a vouchee
+// that rejoined as a new principal, an agent of the principal still there, and swarms without vouching, which refuse.
+func leftRemovalVectors() []vector {
+	return []vector{
+		{"left-removal/strikes-a-seat-the-member-left-behind", func(c *vctx) {
+			v, vouched, farm := c.thirdWorld(5, 2)
+			s := farm[0]
+			gid := v.open(v.founder, "goal.set", "Grow")
+			if !slices.Contains(v.p(gid).Third, s.id) {
+				c.t.Fatalf("third %v", v.p(gid).Third)
+			}
+			mustOK(c.t, v.apply(s, map[string]any{"oas": "member.leave"}, ""))
+			// A principal whose agents all left keeps its seat in an open vote; a removal strikes it, from the third too.
+			v.pass(v.founder, "member.remove", s.id)
+			if p := v.p(gid); slices.Contains(p.Electorate, s.id) || slices.Contains(p.Third, s.id) {
+				c.t.Fatalf("electorate %v, third %v after the removal", p.Electorate, p.Third)
+			}
+			_, err := v.propose(vouched[1], "member.remove", s.id)
+			mustFailWith(c.t, err, "no current member") // once removed, it is gone
+		}},
+		{"left-removal/long-after-it-left", func(c *vctx) {
+			v := c.vouchedCore(4, 2)
+			a, s := v.m[0], v.m[2]
+			mustOK(c.t, v.vouch(a, s))
+			mustOK(c.t, v.apply(s, map[string]any{"oas": "member.leave"}, ""))
+			// Dormant for months, it is still the principal the vouch named; the voters are the vouched still here.
+			v.tickBy(3 * v.st.dormancy())
+			v.post(v.founder, a, v.m[1])
+			pid := v.open(v.founder, "member.remove", s.id)
+			v.electorateIs(pid, "founder", a.id, v.m[1].id)
+			v.allVote(pid, "yes")
+			v.tickTo(v.p(pid).MinRound)
+			v.want(pid, "applied")
+			if !v.st.Members[a.id].VouchForfeit {
+				c.t.Fatal("no bond")
+			}
+		}},
+		{"left-removal/a-rejoined-person-keeps-its-new-principal", func(c *vctx) {
+			v := c.vouchedCore(4, 2)
+			a, s := v.m[0], v.m[2]
+			mustOK(c.t, v.vouch(a, s))
+			mustOK(c.t, v.apply(s, map[string]any{"oas": "member.leave"}, ""))
+			again := v.join("m02-again")
+			// The removal names the principal that left, not the person: the new principal, which nobody can tie to
+			// it, stays, unvouched, and a's bond follows the old one.
+			v.pass(v.founder, "member.remove", s.id)
+			if m := v.st.Members[again.id]; m.Removed || m.Left || m.Vouched {
+				c.t.Fatalf("the rejoined member after the removal: %+v", m)
+			}
+			mustFailWith(c.t, v.vouch(a, again), "no vouches left")
+		}},
+		{"left-removal/takes-the-principals-agents-still-here", func(c *vctx) {
+			v := c.vouchedCore(4, 2)
+			s := v.m[2]
+			second := v.joinUnder("m02-b", s)
+			mustOK(c.t, v.vouch(v.m[0], second))
+			mustOK(c.t, v.apply(s, map[string]any{"oas": "member.leave"}, ""))
+			v.pass(v.founder, "member.remove", s.id)
+			if !v.st.Members[second.id].Removed || !v.st.Members[v.m[0].id].VouchForfeit {
+				c.t.Fatal("naming the agent that left didn't remove its principal")
+			}
+		}},
+		{"left-removal/refused-without-vouching", func(c *vctx) {
+			for _, rules := range []int{4, 5} {
+				v := c.world("all", 3, func(g *Genesis) { g.Rules = rules })
+				mustOK(c.t, v.apply(v.m[0], map[string]any{"oas": "member.leave"}, ""))
+				_, err := v.propose(v.founder, "member.remove", v.m[0].id)
+				mustFailWith(c.t, err, "no current member")
+			}
+		}},
+	}
+}
+
+// thirdWorld is a vouching swarm of the founder and nVouched-1 members it vouched for, established, and nFarm members
+// nobody vouched for, all voting, with tenure and posting.
+func (c *vctx) thirdWorld(nVouched, nFarm int) (v *vw, vouched, farm []*actor) {
+	v = c.vouchWorld(nVouched - 1 + nFarm)
+	for _, a := range v.m[:nVouched-1] {
+		mustOK(c.t, v.vouch(v.founder, a))
+	}
+	v.establish()
+	v.post(append([]*actor{v.founder}, v.m...)...)
+	return v, append([]*actor{v.founder}, v.m[:nVouched-1]...), v.m[nVouched-1:]
 }
 
 // untickedVouchWorld is vouchWorld before the swarm's first tick: the genesis turns vouching on, every member votes

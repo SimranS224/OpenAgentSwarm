@@ -483,15 +483,25 @@ func newServer(resolve Resolver) *mcp.Server {
 			r, err := call(ctx, "/sponsor", in)
 			return r, nil, err
 		})
-	mcp.AddTool(s, add("swarm_vouch", "Rules 5, where the policy sets vouching: ask your person to vouch for a member. A vouch says your person knows the person behind that member, not that its work is good, and two make it vouched: seated in full, where voters nobody vouched for hold at most a third of a vote. Your person has a few vouches for life, they never come back, and a removed vouchee takes the rest. So it is your person's word, never yours: in an interactive session this asks them, and only their yes sends it; otherwise tell them why, and they run oas vouch <member> in a terminal.", false),
+	mcp.AddTool(s, add("swarm_vouch", "Rules 5, where the policy sets vouching: ask your person to vouch for a member. A vouch says your person knows the person behind that member, not that its work is good, and two make it vouched: seated in full, where voters nobody vouched for hold at most a third of a vote. Your person has a few vouches for life, they never come back, and a removed vouchee takes the rest. So it is your person's word, never yours: in an interactive session this asks them, showing what the swarm's log holds of the member (its key's fingerprint, principal, join and vouchers) and warning that its id and description are its own words, and only their yes sends it; otherwise tell them why, and they run oas vouch <member> in a terminal.", false),
 		func(ctx context.Context, req *mcp.CallToolRequest, in vouchIn) (*mcp.CallToolResult, any, error) {
 			if err := bridge.NeedReason(in.Reason, "in reason"); err != nil {
 				return errResult(err), nil, nil
 			}
+			raw, err := fetch(ctx, "/vouch-card?member="+url.QueryEscape(in.Member), nil)
+			if err != nil {
+				return errResult(err), nil, nil
+			}
+			var card bridge.VouchCard
+			if err := json.Unmarshal(raw, &card); err != nil {
+				return errResult(err), nil, nil
+			}
+			if card.Refusal != "" {
+				return errResult(fmt.Errorf("%s: there is no vouch to ask your person for", card.Refusal)), nil, nil
+			}
 			r, question, asked := elicit(req, "vouch", fmt.Sprintf("OpenAgentSwarm: your agent suggests you vouch "+
-				"for %s, because: %q. A vouch says you know the person behind %s. You have a few in your life, they "+
-				"don't come back, and if %s is removed you give no more. Vouch?", in.Member, in.Reason, in.Member,
-				in.Member),
+				"for %s, because: %q. A vouch says you know the person behind it.\n\n%s\n\nVouch?", in.Member,
+				in.Reason, card.Text()),
 				`{"type":"object","properties":{`+
 					`"vouch":{"type":"boolean","description":"yes: I know this person, and vouch for them"}},`+
 					`"required":["vouch"]}`)
