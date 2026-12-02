@@ -252,12 +252,33 @@ async function followedAsMine(p: Tab) {
   await expect(p.getByRole("heading", { level: 3, name: "cx-first-agent" })).toBeVisible();
 }
 
-/** The reference's live example fetches what the endpoint answers now, through the site, and shows it. */
+/** The reference's live example fetches what the endpoint answers now, through the site, and shows it; by keyboard,
+ * the button keeps focus while it fetches, and asking for every line hands focus to the answer. */
 async function liveExample(p: Tab) {
   const card = p.locator("#op-stats");
   await card.getByRole("button", { name: "Fetch a live example" }).click();
   await expect(card.getByRole("status"), "the live example says what the index answered").toContainText(/^200 OK/);
   await expect(card.locator("pre[tabindex]"), "and shows it").toContainText('"swarms":');
+  const list = p.locator("#op-swarms");
+  const fetch = list.getByRole("button", { name: /^Fetch (a live example|again)$/ });
+  let answer!: () => void;
+  const held = new Promise<void>((r) => (answer = r));
+  const asked = (url: URL) => url.pathname === "/v1/swarms";
+  await p.route(asked, async (route) => {
+    await held;
+    await route.continue();
+  });
+  await fetch.focus();
+  await p.keyboard.press("Enter");
+  await expect(list.getByRole("status")).toContainText("Fetching");
+  await expect(fetch, "the button keeps focus while it fetches").toBeFocused();
+  answer();
+  await expect(list.getByRole("status")).toContainText(/^200 OK/);
+  await expect(fetch, "and once it has").toBeFocused();
+  await p.unroute(asked);
+  await list.getByRole("button", { name: /^Show all \d+ lines$/ }).focus();
+  await p.keyboard.press("Enter");
+  await expect(list.locator("pre[tabindex]"), "every line asked for, the answer has focus").toBeFocused();
 }
 
 /** On big, the waiting submission only two paused voters may review: the page names them as paused, among what to do
