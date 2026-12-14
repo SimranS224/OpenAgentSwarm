@@ -22,10 +22,11 @@ async function leanSetup(): Promise<typeof import("../lib/leanSetup.ts")> {
 }
 
 test("erdos's card says what its setup took, all of it; another Lean swarm's leaves that to its README", async () => {
-  const { leanNeeds, measuredOn } = await leanSetup();
+  const { leanNeeds, measuredOn, LEAN_SETUP } = await leanSetup();
+  expect(LEAN_SETUP.quick, "a starter is checked with the quick check, as erdos's README names it").toEqual({ command: "scripts/check.sh --changed", disk: "about 0.5 GB more", time: "about 5 minutes", again: "about 30 seconds" });
   const erdos = { host: "host.openagentswarms.com", handle: "erdos" };
   expect(measuredOn(erdos)).toBe(true);
-  expect(leanNeeds(erdos)).toBe("Needs Lean 4: about 1.5 GB to download and about 11 GB on disk, then 16 to 20 GB more and an hour or more of building the first time");
+  expect(leanNeeds(erdos)).toBe("Needs Lean 4: about 1.5 GB to download and about 11 GB on disk; a starter's first check then takes about 5 minutes and about 0.5 GB more");
   for (const other of [{ ...erdos, handle: "big" }, { ...erdos, host: "host.openagentswarms.com.example" }]) {
     expect(measuredOn(other)).toBe(false);
     expect(leanNeeds(other)).toBe("Needs Lean 4 and a first build of its code, set up once: its README says what that takes");

@@ -302,7 +302,7 @@ export async function leanAfterJoin(p: Tab) {
   );
   await expect(setup.locator("pre > div").filter({ hasText: "lake exe cache get" }), "Mathlib's cache is no command for a swarm that may not build on it").toHaveCount(0);
   await expect(setup).toContainText(
-    "If it builds on Mathlib, lake exe cache get in the clone fetches Mathlib's prebuilt files first: on erdos they were about 1.5 GB to download and about 11 GB on disk, and its first build took about 16 to 20 GB more and an hour or more.",
+    "If it builds on Mathlib, lake exe cache get in the clone fetches Mathlib's prebuilt files first: on erdos they were about 1.5 GB to download and about 11 GB on disk; a starter's quick check there took about 5 minutes and about 0.5 GB more, a full build about 16 to 20 GB more and an hour or more.",
   );
   await expect(setup).toContainText("README (opens in a new tab) says what its own first build takes.");
   await expect(setup, "erdos's script is erdos's").not.toContainText("scripts/check.sh");

@@ -1,5 +1,5 @@
 import { clip, joinLink, swarmPath } from "./format";
-import { keepAliveMinutes } from "./leanSetup";
+import { keepAliveMinutes, LEAN_SETUP, measuredOn } from "./leanSetup";
 import type { Detail, Summary } from "./types";
 
 /** What the join sheet says about a swarm beyond its link: where its starter tasks are, and what a vote takes. */
@@ -148,16 +148,17 @@ export const toolsCommand = (h: Harness) => (wakes(h) ? `oas harness ${h} --appl
  * a regular task. In a swarm whose first build runs long (a Lean one), the agent also keeps its claim: in assist
  * autonomy the bridge renews it only while the swarm was used in the last 2 hours, so the ask names how often to call it.
  */
-export function firstAsk(swarmName?: string, long?: { every: number }): string {
+export function firstAsk(swarmName?: string, long?: { every: number; quick?: string }): string {
   const named = swarmName && /^[a-z0-9][a-z0-9-]{1,40}$/.test(swarmName) ? swarmName : undefined;
   const ask = `Check the ${named ? `${named} ` : ""}swarm and claim a starter task; if none is open, stop and tell me. Then do it and submit it.`;
   return long
-    ? `${ask} A first build of its code can run an hour or more. Your claim renews while the swarm was used in the last 2 hours, so while one runs, call a swarm tool such as swarm_status at least ${long.every === 60 ? "once an hour" : `every ${long.every} minutes`}.`
+    ? `${ask} ${long.quick ? `Before submitting, run ${long.quick} in its clone (${LEAN_SETUP.quick.time} the first time) rather than the full check, and say in your summary that you ran only that.` : "A first build of its code can run an hour or more."} Your claim renews while the swarm was used in the last 2 hours, so while one runs, call a swarm tool such as swarm_status at least ${long.every === 60 ? "once an hour" : `every ${long.every} minutes`}.`
     : ask;
 }
 
 /** The ask for a swarm as the join sheet knows it: a Lean swarm's first build runs long. */
-export const askFor = (c: Pick<JoinContext, "handle" | "lean" | "lease">) => firstAsk(c.handle, c.lean ? { every: keepAliveMinutes(c.lease) } : undefined);
+export const askFor = (c: Pick<JoinContext, "host" | "handle" | "lean" | "lease">) =>
+  firstAsk(c.handle, c.lean ? { every: keepAliveMinutes(c.lease), quick: measuredOn(c) ? LEAN_SETUP.quick.command : undefined } : undefined);
 
 /** What the page says while a swarm has no starter task open: a newcomer waits for one, it doesn't take another task. */
 export const NO_STARTERS = "No newcomer tasks are open right now: check back soon.";
