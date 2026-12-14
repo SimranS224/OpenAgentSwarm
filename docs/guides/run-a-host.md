@@ -59,18 +59,18 @@ curl -fsSL https://raw.githubusercontent.com/earakely-scale/OpenAgentSwarm/main/
 ```output sample
 note: build provenance not verified: gh isn't installed. To verify it by hand, install gh (https://cli.github.com), sign in with gh auth login, and run:
   gh attestation verify /usr/local/bin/oas --repo earakely-scale/OpenAgentSwarm
-installed oas v0.1.0-rc.12 to /usr/local/bin/oas
+installed oas v0.1.0-rc.13 to /usr/local/bin/oas
 ```
 
 Check that it runs.
 
-<!-- rehearse: learn: 0.1.0-rc.12 d97140f8fbdc -->
+<!-- rehearse: learn: 0.1.0-rc.13 2a6b3b992a8c -->
 ```sh on=server
 oas version
 ```
 
 ```output
-oas 0.1.0-rc.12 oas/0.1 commit d97140f8fbdc
+oas 0.1.0-rc.13 oas/0.1 commit 2a6b3b992a8c
 ```
 
 ### If it doesn't work
