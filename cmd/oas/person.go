@@ -31,7 +31,7 @@ func agentSession() bool {
 // notThePerson is the refusal for a decision that is the person's, run where no person is.
 func notThePerson(what string) error {
 	return fmt.Errorf("%s is the person's own decision: they run this in a terminal (a script acting for them sets "+
-		"OAS_PERSON=1). An agent tells them instead", what)
+		"OAS_PERSON=1). An agent tells them instead.", what)
 }
 
 // personsVote says why a vote on proposal pid is the person's own, or "" when the agent may cast it. An objection

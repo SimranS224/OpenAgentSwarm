@@ -197,6 +197,46 @@ func TestTasksJSONListsStartersFirstAndSaysWhatItLeftOut(t *testing.T) {
 	}
 }
 
+// TestTasksBriefLeavesOutTheText checks that oas tasks --json gives each task whole, as scripts have read it, and that
+// --brief leaves out its body, criteria and submission summary, keeping the rest, and pages on with --brief.
+func TestTasksBriefLeavesOutTheText(t *testing.T) {
+	home := shortHome(t)
+	dir := addMembership(t, home, "erdos", "cx-newcomer", "codex")
+	fakeBridge(t, dir, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set(bridge.MoreHeader, "3")
+		fmt.Fprint(w, `[{"id":"t-4","title":"Prove <it> & more","body":"the long body","criteria":"the criteria",`+
+			`"status":"accepted","submission":{"by":"cx","entry":9,"summary":"what I did","artifacts":[{"name":"a.md",`+
+			`"digest":"sha256:ab","size":3}]},"thread":"sha256:cd","voters_only":false}]`)
+	})
+	tasks := func(args ...string) (map[string]any, string) {
+		t.Helper()
+		out, said, err := captureOutput(t, func() error {
+			return runMember("tasks", append(args, "--dir", dir, "--json"))
+		})
+		var got []map[string]any
+		if err != nil || json.Unmarshal([]byte(out), &got) != nil || len(got) != 1 {
+			t.Fatalf("oas tasks %v: %v\n%s", args, err, out)
+		}
+		return got[0], said
+	}
+	whole, _ := tasks()
+	if whole["body"] != "the long body" || whole["criteria"] != "the criteria" ||
+		whole["submission"].(map[string]any)["summary"] != "what I did" {
+		t.Fatalf("oas tasks --json left out a task's text: %v", whole)
+	}
+	brief, said := tasks("--brief")
+	sub, _ := brief["submission"].(map[string]any)
+	if _, ok := brief["body"]; ok || brief["criteria"] != nil || sub == nil || sub["summary"] != nil ||
+		sub["by"] != "cx" || sub["artifacts"] == nil || brief["title"] != "Prove <it> & more" ||
+		brief["thread"] != "sha256:cd" {
+		t.Fatalf("oas tasks --brief --json: %v", brief)
+	}
+	if want := "oas: 3 more tasks match: oas tasks --brief --offset 1 --limit 1 lists the next ones; --starter lists " +
+		"only starter tasks.\n"; said != want {
+		t.Fatalf("oas tasks --brief said %q, want %q", said, want)
+	}
+}
+
 // TestLeavePurgeDecidesFirst checks oas leave --purge with the bridge running. Run where no person is, as an agent
 // runs it, it refuses before sending anything and exits with the refusal, so nothing is half done. The person is
 // asked once, to leave and delete: a no, or no answer, sends nothing; a yes posts the leave, then deletes. Run again
@@ -248,7 +288,7 @@ func TestLeavePurgeDecidesFirst(t *testing.T) {
 	out, err := leave()
 	if err == nil || err.Error() != "purging deletes this membership's key and folders, which is the person's own "+
 		"decision; run oas leave (without --purge) to leave, or have the person run oas leave --purge in a terminal "+
-		"(a script acting for them sets OAS_PERSON=1). Nothing was sent or deleted" || out != "" || leaves != 0 {
+		"(a script acting for them sets OAS_PERSON=1). Nothing was sent or deleted." || out != "" || leaves != 0 {
 		t.Fatalf("oas leave --purge without a person: %v (%d leaves sent)\n%s", err, leaves, out)
 	}
 
@@ -259,7 +299,9 @@ func TestLeavePurgeDecidesFirst(t *testing.T) {
 		t.Fatalf("oas leave --purge answered no: %v (%d leaves sent)\n%s", err, leaves, out)
 	}
 	answer("")
-	if out, err = leave(); err != nil || leaves != 0 || !strings.Contains(out, "No answer came: the input ended") {
+	if out, err = leave(); err != errSaid || leaves != 0 || !strings.Contains(out, "Nothing done: you're still in "+
+		"erdos, and nothing was deleted. oas leave leaves without deleting anything. No answer came: the input ended. "+
+		"A script answering for the person pipes y in with OAS_PERSON=1.") {
 		t.Fatalf("oas leave --purge with no answer: %v (%d leaves sent)\n%s", err, leaves, out)
 	}
 	if _, err := os.Stat(dir); err != nil {

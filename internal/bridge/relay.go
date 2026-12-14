@@ -256,7 +256,7 @@ func (b *Bridge) toRelay(ctx context.Context, m proto.Message, id string, cause 
 	}
 	return Result{ID: id, Index: -1}, fmt.Errorf("the host didn't log this message (%v). It is on the relay as entry "+
 		"%d, where every member sees it, and your bridge keeps resending it to the host; nothing else can be sent "+
-		"until the host logs it", cause, e.Index)
+		"until the host logs it.", cause, e.Index)
 }
 
 // postRelay posts m to the relay with the swarm's genesis and, under rules 4, this member's proof of membership. When

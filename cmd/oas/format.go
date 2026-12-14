@@ -620,7 +620,7 @@ func inboxMore(raw json.RawMessage, n int, all bool) string {
 
 // tasksMore says how many more tasks than a capped list, raw, holds match (n, from the more header), and the command
 // that lists the next ones, or is empty when it holds them all.
-func tasksMore(raw json.RawMessage, n int, status string, starter bool, offset int) string {
+func tasksMore(raw json.RawMessage, n int, status string, starter bool, offset int, brief bool) string {
 	var ts []json.RawMessage
 	if n <= 0 || json.Unmarshal(raw, &ts) != nil || len(ts) == 0 {
 		return ""
@@ -631,6 +631,9 @@ func tasksMore(raw json.RawMessage, n int, status string, starter bool, offset i
 	}
 	if starter {
 		next += " --starter"
+	}
+	if brief {
+		next += " --brief"
 	}
 	next += fmt.Sprintf(" --offset %d", max(offset, 0)+len(ts))
 	if len(ts) != bridge.TasksLimit {

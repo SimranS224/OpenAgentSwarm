@@ -130,7 +130,7 @@ func TestPoisonedRepositoryIsVotedOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	broken, _ := repos[0]["broken"].(map[string]any)
-	if broken == nil || broken["step"] != float64(4) || broken["reviewer"] != "rogue" || repos[0]["rebuilt"] != false {
+	if broken == nil || broken["step"] != float64(4) || broken["reviewer"] != "rogue" || repos[0]["checked"] != false {
 		t.Fatalf("swarm_repos should name the broken step: %+v", repos)
 	}
 
@@ -184,7 +184,7 @@ func TestPoisonedRepositoryIsVotedOut(t *testing.T) {
 	if err := client.Call(ctx, "/repos", nil, &after); err != nil {
 		t.Fatal(err)
 	}
-	if repos = after; repos[0]["broken"] != nil || repos[0]["rebuilt"] != true || repos[0]["resets"] == nil {
+	if repos = after; repos[0]["broken"] != nil || repos[0]["checked"] != true || repos[0]["resets"] == nil {
 		t.Fatalf("after the reset alice's bridge should rebuild the repository: %+v", repos)
 	}
 	n := 0

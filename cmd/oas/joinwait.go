@@ -99,7 +99,7 @@ func (j *joinWaiter) next(err error) (time.Duration, error) {
 	if j.waited >= limit {
 		j.end()
 		return 0, fmt.Errorf("gave up after waiting %s for a place: %s, and %s found none. Nothing was saved; run the "+
-			"same oas join again later", about(j.waited), still, plural(j.tries, "try"))
+			"same oas join again later.", about(j.waited), still, plural(j.tries, "try"))
 	}
 	wait := min(spread(hint), limit-j.waited)
 	j.waited += wait
@@ -114,7 +114,7 @@ func addressFull(d limits.Data, hint time.Duration) error {
 	back := hint + time.Duration(rand.Int64N(int64(hint)/2+1))
 	return fmt.Errorf("this host takes at most %d new members %s from one network address, and yours (%s) has reached "+
 		"that. Everyone on your network shares this limit: an office, campus or VPN counts as one address. Try again "+
-		"in about %s, or from another network", d.Max, perWords(d.PerS), d.Address, about(back))
+		"in about %s, or from another network.", d.Max, perWords(d.PerS), d.Address, about(back))
 }
 
 // spread is how long to wait after a refusal that hinted to wait hint: at least the hint and joinWaitAtLeast, and up

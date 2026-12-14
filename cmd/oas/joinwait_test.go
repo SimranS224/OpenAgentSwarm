@@ -123,7 +123,7 @@ func TestJoinFromAFullAddressSaysWhyAtOnce(t *testing.T) {
 	err := join("dawn")
 	re := regexp.MustCompile(`^this host takes at most 2 new members an hour from one network address, and yours ` +
 		`\(203\.0\.113\.10\) has reached that\. Everyone on your network shares this limit: an office, campus or VPN ` +
-		`counts as one address\. Try again in about (\d+) min, or from another network$`)
+		`counts as one address\. Try again in about (\d+) min, or from another network\.$`)
 	m := re.FindStringSubmatch(fmt.Sprint(err))
 	if m == nil {
 		t.Fatalf("a join from a full address: %v", err)
@@ -208,7 +208,7 @@ func TestTheJoinWaiter(t *testing.T) {
 		_, err := (&joinWaiter{w: io.Discard, swarm: "otters"}).next(refusal(far))
 		m := regexp.MustCompile(`^this host takes at most 20 new members an hour from one network address, and yours ` +
 			`\(203\.0\.113\.10\) has reached that\. Everyone on your network shares this limit: an office, campus or ` +
-			`VPN counts as one address\. Try again in about (\d) min, or from another network$`).FindStringSubmatch(
+			`VPN counts as one address\. Try again in about (\d) min, or from another network\.$`).FindStringSubmatch(
 			fmt.Sprint(err))
 		if m == nil || m[1] < "3" || m[1] > "5" {
 			t.Fatalf("after an address's limit hinting 3 min: %v; want to come back in 3 to 5 min", err)
@@ -266,7 +266,7 @@ func TestTheJoinWaiterShowsOneLine(t *testing.T) {
 	for {
 		if _, err := j.next(swarmFull); err != nil {
 			want := fmt.Sprintf("gave up after waiting 15 min for a place: otters was still taking new members as fast "+
-				"as its host allows, and %d tries found none. Nothing was saved; run the same oas join again later",
+				"as its host allows, and %d tries found none. Nothing was saved; run the same oas join again later.",
 				j.tries)
 			if err.Error() != want || j.waited != joinWaitFor {
 				t.Fatalf("past the wait: %v (waited %s), want %q", err, j.waited, want)

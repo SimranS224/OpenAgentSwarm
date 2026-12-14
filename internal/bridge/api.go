@@ -1,12 +1,14 @@
 package bridge
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -82,7 +84,7 @@ func (b *Bridge) claimRefusalLocked(task string) error {
 		}
 		return fmt.Errorf("you hold %s, submitted and waiting for review%s, and this membership claims nothing while "+
 			"it holds %s (its max_claims), since a send-back, or another change landing first in a repository, hands a "+
-			"submitted task back claimed. Review others' submissions meanwhile (swarm_tasks with status submitted)",
+			"submitted task back claimed. Review others' submissions meanwhile (swarm_tasks with status submitted).",
 			strings.Join(submitted, ", "), why, plural(limit, "task"))
 	}
 	return nil
@@ -245,6 +247,37 @@ func (b *Bridge) TaskList(status string, starter bool, offset, limit int) ([]Tas
 		out = append(out, b.taskViewLocked(t))
 	}
 	return out, more
+}
+
+// BriefTasks is a task list as GET /tasks answers it, without each task's body, criteria and submission summary: the
+// free text that makes a long list fill an agent's context, which GET /tasks/{id} shows for one task. It works on the
+// answer, not on TaskView, so a client trims an older bridge's answer too, and keeps the fields it doesn't know.
+func BriefTasks(raw json.RawMessage) (json.RawMessage, error) {
+	var ts []map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &ts); err != nil {
+		return nil, err
+	}
+	for _, t := range ts {
+		delete(t, "body")
+		delete(t, "criteria")
+		var sub map[string]json.RawMessage
+		if json.Unmarshal(t["submission"], &sub) == nil && sub != nil {
+			delete(sub, "summary")
+			t["submission"], _ = marshalText(sub)
+		}
+	}
+	return marshalText(ts)
+}
+
+// marshalText is json.Marshal without HTML escaping, so peer text keeps its <, > and & as written.
+func marshalText(v any) (json.RawMessage, error) {
+	var out bytes.Buffer
+	enc := json.NewEncoder(&out)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(out.Bytes(), []byte("\n")), nil
 }
 
 // MoreHeader is the header with which the bridge says how many more items than its answer holds there are, for a
@@ -459,7 +492,7 @@ func (b *Bridge) api() http.Handler {
 			if v := b.GoalPending(); kind == "claim" && v > 0 {
 				fail(w, fmt.Errorf("the swarm's goal changed (version %d, swarm_status shows it), and your person "+
 					"acknowledges a new goal before you claim work toward it: tell them, and they run oas ack-goal "+
-					"(swarm_claim asks them itself where it can). Finishing a task you already hold is fine", v))
+					"(swarm_claim asks them itself where it can). Finishing a task you already hold is fine.", v))
 				return
 			}
 			if kind == "claim" {
@@ -522,7 +555,7 @@ func (b *Bridge) api() http.Handler {
 		case t.Rebase:
 			fail(w, fmt.Errorf("nothing to review: the head of %s moved after %s submitted, so the task went back to "+
 				"them to merge onto the new head. Review it once it is submitted again, which their bridge may do "+
-				"itself if the change still merges", t.Repo, t.Claimant))
+				"itself if the change still merges.", t.Repo, t.Claimant))
 			return
 		default:
 			fail(w, fmt.Errorf("nothing to review: task %s is %s", t.ID, t.Status))
@@ -553,7 +586,7 @@ func (b *Bridge) api() http.Handler {
 				return
 			}
 			if !rev.OK {
-				fail(w, fmt.Errorf("your bridge won't accept this code: %s. Send it back with these reasons",
+				fail(w, fmt.Errorf("your bridge won't accept this code: %s. Send it back with these reasons.",
 					strings.Join(rev.Problems, "; ")))
 				return
 			}
@@ -946,6 +979,11 @@ func (b *Bridge) api() http.Handler {
 		j(w, res)
 	})
 	mux.HandleFunc("GET /repos", func(w http.ResponseWriter, r *http.Request) {
+		// rebuilt says this call applied bundles to bring a mirror to its head, itself or by waiting on a sync under
+		// way; checked, that the mirror is at the logged head and every step of it rebuilt.
+		b.mu.Lock()
+		before := maps.Clone(b.bundlesApplied)
+		b.mu.Unlock()
 		b.CheckRepos(r.Context(), true)
 		b.mu.Lock()
 		out := []map[string]any{}
@@ -957,8 +995,10 @@ func (b *Bridge) api() http.Handler {
 		for _, name := range names {
 			rp := b.st.Repos[name]
 			c, checked := b.repoChecks[name]
+			ok := checked && c.Head == rp.Head && c.Broken == nil
 			row := map[string]any{"name": rp.Name, "head": rp.Head, "steps": len(rp.Steps),
-				"worktree": b.RepoWorktree(rp.Name), "rebuilt": checked && c.Head == rp.Head && c.Broken == nil}
+				"worktree": b.RepoWorktree(rp.Name), "checked": ok,
+				"rebuilt": ok && b.bundlesApplied[name] > before[name]}
 			if e := b.brokenLocked(name); e != nil {
 				row["broken"] = e
 			}
