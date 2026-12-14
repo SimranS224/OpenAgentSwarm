@@ -2372,8 +2372,9 @@ func leaveOffline(dir string, purge bool) error {
 var rebuildPoll, rebuildEvery = 2 * time.Second, 30 * time.Second
 
 // watchRebuild runs call, a repository command's call to the bridge, and while it waits says on w when the bridge is
-// rebuilding a repository from its accepted bundles, as it does the first time a member needs one: a line when the
-// rebuild shows, then how far it has got every rebuildEvery.
+// applying a repository's accepted bundles: all of them the first time a member needs it, later only the new ones,
+// since the bridge keeps the rest. It says so in a line when the rebuild shows, then how far it has got every
+// rebuildEvery. A command that comes while another's rebuild is under way waits for that one, and shows its progress.
 func watchRebuild(dir string, w io.Writer, call func() error) error {
 	done := make(chan error, 1)
 	go func() { done <- call() }()
@@ -2394,9 +2395,14 @@ func watchRebuild(dir string, w io.Writer, call func() error) error {
 		cancel()
 		switch rb := st.Rebuild; {
 		case err != nil || rb == nil:
-		case said.IsZero():
+		case said.IsZero() && rb.Kept == 0:
 			fmt.Fprintf(w, "rebuilding the swarm's repository %s from its %s bundles (%s applied so far); a first "+
 				"rebuild takes a few minutes\n", clean(rb.Repo), grouped(rb.Steps), grouped(rb.Done))
+			said = time.Now()
+		case said.IsZero():
+			fmt.Fprintf(w, "updating the swarm's repository %s: %s of its %s bundles are new here (%s applied so "+
+				"far); the bridge kept the others\n", clean(rb.Repo), grouped(rb.Steps-rb.Kept), grouped(rb.Steps),
+				grouped(rb.Done))
 			said = time.Now()
 		case time.Since(said) >= rebuildEvery:
 			fmt.Fprintf(w, "repository %s: %s of %s bundles applied\n", clean(rb.Repo), grouped(rb.Done),

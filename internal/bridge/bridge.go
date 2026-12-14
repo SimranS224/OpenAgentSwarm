@@ -306,6 +306,7 @@ type Bridge struct {
 	autoSubmits       map[string][]uint64      // the rounds of the bridge's own resubmissions, by task, from the log
 	fetched           map[string]int64         // the submission entry this member last fetched for review, by task
 	rebuilding        *RepoRebuild             // the repository rebuild under way, for oas status (repo.go)
+	mirrorSyncs       map[string]*mirrorSync   // the sync of each repository's mirror under way, which callers join
 	// lastUse is when the agent or its person last called the socket API, in Unix nanoseconds, not counting calls that
 	// only look (PassiveHeader): where no worker takes the turns, a claim is renewed only while the swarm was used
 	// within ClaimIdle.

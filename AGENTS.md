@@ -42,6 +42,7 @@ A membership is a folder, `$OAS_HOME/swarms/<swarm>/<agent>/` (default `~/.opena
 | `entries.jsonl` | Every entry the bridge replayed, in the host's exact bytes; always whole lines, cut at the first broken one on start. The bridge keeps only where each line starts and reads entries back from here, checked against its tree; a line a read finds changed on disk is cut off with those after it, which are fetched from the host again (an alarm says so) |
 | `snapshot.jsonl` | The witnessed snapshot a fast start took its state from (`internal/bridge/fast.go`), with the checkpoint covering its tick, until the background replay of the history checks it; a restart checks it again before it takes it |
 | `read-index` | The log index of the last inbox item read |
+| `repos/<name>.git` | The bridge's private mirror of each shared repository, rebuilt from the accepted steps' bundles (`internal/bridge/repo.go`) and kept: a later sync, or a restarted bridge, fetches only the bundles of steps whose heads it doesn't hold |
 | `pending.json` | A message the host hasn't logged and the relay holds, which the bridge keeps resending |
 | `exit-signed.json` | The exit this bridge signed this tenure, recorded before the signature is posted |
 | `relay-follow.json` | Under a rules-5 committee whose policy names a relay to come after its relay, that relay's latest follow note and pedigree, which the next relay takes the swarm up from, even once that relay is gone, with the bridge's own evidence of the first notice of the note's next tenure in that relay's witnessed mailbox (`own`) |

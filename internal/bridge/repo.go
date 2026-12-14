@@ -88,39 +88,104 @@ type SyncResult struct {
 	Note        string   `json:"note,omitempty"`
 }
 
-// syncMirror fetches every accepted step's bundle in log order into the private mirror and checks the result. It
+// mirrorSync is a sync of a repository's mirror under way, which every caller that needs that repository joins.
+type mirrorSync struct {
+	head    string // the logged head it brings the mirror to
+	steps   int    // and how many accepted steps that head has
+	waiters int    // the callers waiting for it; the last to give up stops it
+	cancel  context.CancelFunc
+	done    chan struct{}
+	err     error
+}
+
+// syncMirror brings the private mirror up to r: it fetches, in log order, the bundles of the accepted steps the mirror
+// doesn't hold yet, and checks the result. A sync of the repository already under way is joined rather than started
+// again: the caller waits for it, and for a sync to the same head takes its result. It runs until it ends or every
+// caller waiting for it has given up, so a command that gives up mid-rebuild leaves it running for the next. It
 // records what it found for swarm_repos, and returns a *BrokenStep for a step that doesn't rebuild.
 func (b *Bridge) syncMirror(ctx context.Context, r state.Repo) error {
-	b.repoMu.Lock()
-	defer b.repoMu.Unlock()
-	err := b.rebuild(ctx, r)
-	var broken *BrokenStep
-	if err == nil || errors.As(err, &broken) {
+	for {
 		b.mu.Lock()
-		if b.repoChecks == nil {
-			b.repoChecks = map[string]repoCheck{}
+		f := b.mirrorSyncs[r.Name]
+		if f == nil {
+			f = b.startSyncLocked(r)
 		}
-		b.repoChecks[r.Name] = repoCheck{Head: r.Head, Broken: broken}
+		f.waiters++
 		b.mu.Unlock()
+		select {
+		case <-f.done:
+			if f.head == r.Head && f.steps == len(r.Steps) {
+				return f.err
+			}
+			// It was bringing the mirror to another head; ours applies only what that one didn't.
+		case <-ctx.Done():
+			b.mu.Lock()
+			f.waiters--
+			last := f.waiters == 0
+			if last && b.mirrorSyncs[r.Name] == f {
+				delete(b.mirrorSyncs, r.Name)
+			}
+			b.mu.Unlock()
+			if last {
+				f.cancel()
+				<-f.done
+			}
+			return ctx.Err()
+		}
 	}
-	return err
+}
+
+// startSyncLocked starts bringing the mirror up to r, one repository at a time. Call with b.mu held.
+func (b *Bridge) startSyncLocked(r state.Repo) *mirrorSync {
+	ctx, cancel := context.WithCancel(context.Background())
+	f := &mirrorSync{head: r.Head, steps: len(r.Steps), cancel: cancel, done: make(chan struct{})}
+	if b.mirrorSyncs == nil {
+		b.mirrorSyncs = map[string]*mirrorSync{}
+	}
+	b.mirrorSyncs[r.Name] = f
+	go func() {
+		defer close(f.done)
+		defer cancel()
+		b.repoMu.Lock()
+		err := b.rebuild(ctx, r)
+		b.repoMu.Unlock()
+		var broken *BrokenStep
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		if err == nil || errors.As(err, &broken) {
+			if b.repoChecks == nil {
+				b.repoChecks = map[string]repoCheck{}
+			}
+			b.repoChecks[r.Name] = repoCheck{Head: r.Head, Broken: broken}
+		}
+		if b.mirrorSyncs[r.Name] == f {
+			delete(b.mirrorSyncs, r.Name)
+		}
+		f.err = err
+	}()
+	return f
 }
 
 // RepoRebuild is a repository rebuild under way, which oas status shows as repo_rebuild, so a command waiting on it
-// can say what it waits for: the repository, how many of its accepted steps' bundles are applied, and of how many.
+// can say what it waits for: the repository, how many of its accepted steps' bundles are applied, of how many, and
+// how many the mirror already held when it began (none on a first rebuild).
 type RepoRebuild struct {
 	Repo  string `json:"repo"`
 	Done  int    `json:"done"`
 	Steps int    `json:"steps"`
+	Kept  int    `json:"kept"`
 }
 
-// rebuildAt records that the rebuild of r has applied its first done steps.
-func (b *Bridge) rebuildAt(r state.Repo, done int) {
+// rebuildAt records that the rebuild of r has applied done of its steps, kept of which the mirror held before.
+func (b *Bridge) rebuildAt(r state.Repo, done, kept int) {
 	b.mu.Lock()
-	b.rebuilding = &RepoRebuild{Repo: r.Name, Done: done, Steps: len(r.Steps)}
+	b.rebuilding = &RepoRebuild{Repo: r.Name, Done: done, Steps: len(r.Steps), Kept: kept}
 	b.mu.Unlock()
 }
 
+// rebuild fetches into the mirror the bundles of r's steps it doesn't hold, in log order, and checks each. The mirror
+// lives in the membership folder, so what a rebuild applied is kept across commands and restarts; a step already
+// there costs nothing, and a rebuild shows in the status only while it has bundles to apply.
 func (b *Bridge) rebuild(ctx context.Context, r state.Repo) error {
 	defer func() {
 		b.mu.Lock()
@@ -136,8 +201,23 @@ func (b *Bridge) rebuild(ctx context.Context, r state.Repo) error {
 			return err
 		}
 	}
+	held, err := b.heldSteps(ctx, m, r.Steps)
+	if err != nil {
+		return err
+	}
+	kept := 0
+	for _, h := range held {
+		if h {
+			kept++
+		}
+	}
+	done := kept
 	for i, step := range r.Steps {
-		b.rebuildAt(r, i)
+		if held[i] {
+			continue
+		}
+		b.rebuildAt(r, done, kept)
+		done++
 		if _, err := b.git(ctx, m, "cat-file", "-e", step.Head+"^{commit}"); err == nil {
 			continue
 		}
@@ -149,8 +229,9 @@ func (b *Bridge) rebuild(ctx context.Context, r state.Repo) error {
 		_, err = b.git(ctx, m, "fetch", "-q", file, refspec)
 		if err != nil {
 			// Only a bundle git itself finds wrong makes the step broken, since that sends voters to drop it: a
-			// fetch that failed for a local reason (a lock, a resource) is tried again, then reported as it is.
-			if _, verr := b.git(ctx, m, "bundle", "verify", "-q", file); verr != nil {
+			// fetch that failed for a local reason (a lock, a resource, a rebuild stopped) is tried again, then
+			// reported as it is.
+			if _, verr := b.git(ctx, m, "bundle", "verify", "-q", file); verr != nil && ctx.Err() == nil {
 				os.Remove(file)
 				return b.badStep(r.Name, i, step, "its bundle doesn't apply to the steps before it")
 			}
@@ -161,10 +242,16 @@ func (b *Bridge) rebuild(ctx context.Context, r state.Repo) error {
 		}
 		os.Remove(file)
 		if _, err := b.git(ctx, m, "cat-file", "-e", step.Head+"^{commit}"); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
 			return b.badStep(r.Name, i, step, "its bundle doesn't contain its head "+step.Head)
 		}
 		if step.Base != "" {
 			if _, err := b.git(ctx, m, "merge-base", "--is-ancestor", step.Base, step.Head); err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
 				return b.badStep(r.Name, i, step, "its head doesn't build on its base")
 			}
 		}
@@ -181,6 +268,30 @@ func (b *Bridge) rebuild(ctx context.Context, r state.Repo) error {
 		return fmt.Errorf("rebuilt repository is at %s, the log says %s", got, r.Head)
 	}
 	return nil
+}
+
+// heldSteps says which steps' heads the mirror holds, asking one git for all of them.
+func (b *Bridge) heldSteps(ctx context.Context, m string, steps []state.RepoStep) ([]bool, error) {
+	held := make([]bool, len(steps))
+	if len(steps) == 0 {
+		return held, nil
+	}
+	var in bytes.Buffer
+	for _, s := range steps {
+		in.WriteString(s.Head + "^{commit}\n")
+	}
+	out, err := b.gitIO(ctx, m, nil, in.Bytes(), "cat-file", "--batch-check=%(objectname)")
+	if err != nil {
+		return nil, err
+	}
+	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+	if len(lines) != len(steps) {
+		return nil, fmt.Errorf("git cat-file answered %d lines for %d steps", len(lines), len(steps))
+	}
+	for i, l := range lines {
+		held[i] = l == steps[i].Head
+	}
+	return held, nil
 }
 
 // repoCheck is what this bridge found when it last rebuilt a repository at a logged head.

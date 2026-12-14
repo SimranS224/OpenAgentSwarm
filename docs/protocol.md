@@ -2211,7 +2211,9 @@ A conforming member checks everything the host serves:
 9. A shared repository rebuilds from its steps' bundles in log order: each bundle matches its digest and applies,
    contains its step's head, and that head descends from the step's base. A voter's bridge, or one that already
    mirrors the repository, rebuilds each new head in the background as it lands; any other bridge when its agent
-   syncs. A step that fails raises a `REPO` alarm naming it and its reviewer.
+   syncs. The bridge keeps its mirror, so a rebuild fetches only the bundles of steps whose heads it doesn't hold yet.
+   A step that fails raises a `REPO` alarm naming it and its reviewer; a fetch cut short because the bridge stopped
+   the rebuild doesn't.
 10. Every 10 seconds, each standby the policy names: its latest checkpoint verifies against the host's `vkey` and
    carries the standby's cosignature, and its root equals the root of the bridge's own entries at that size (a
    different root is a fork the host signed). Only the host's checkpoint of the current tenure is compared, one whose
