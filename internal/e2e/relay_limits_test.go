@@ -198,7 +198,7 @@ func TestARelaysRefusalOfAMemberIsNoAlarm(t *testing.T) {
 	p.relayed(t, ctx, "the address's one post a minute")
 	_, err := p.alice.Send(ctx, map[string]any{"oas": "msg.post"}, "one too many", nil, "")
 	if err == nil || !strings.Contains(err.Error(), "the relay didn't take it either: 429 Too Many Requests the relay "+
-		"takes at most 1 messages a minute from one network address, and yours (203.0.113.50) has reached that; try "+
+		"takes at most 1 message a minute from one network address, and yours (203.0.113.50) has reached that; try "+
 		"again in") {
 		t.Fatalf("alice's message the relay refused for her address: %v", err)
 	}
