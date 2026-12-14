@@ -91,10 +91,8 @@ func (x *Index) memos() *memos {
 func (x *Index) memo(key string, ver memoVersion, fresh time.Duration, build func() (any, int, error)) (*memoEntry, error) {
 	key = "memo\x00" + key // apart from the code views' own keys in the cache they share
 	cache := &x.code().cache
-	if v, ok := cache.get(key); ok {
-		if e, _ := v.(*memoEntry); e != nil && e.ver == ver && (fresh <= 0 || time.Since(e.made) < fresh) {
-			return e, nil
-		}
+	if e := x.memoKept(key, ver, fresh); e != nil {
+		return e, nil
 	}
 	m := x.memos()
 	m.mu.Lock()
@@ -102,6 +100,11 @@ func (x *Index) memo(key string, ver memoVersion, fresh time.Duration, build fun
 		m.mu.Unlock()
 		<-f.done
 		return f.e, f.err
+	}
+	// A build that finished since the read above kept its answer before it left the flights, so it's in the cache now.
+	if e := x.memoKept(key, ver, fresh); e != nil {
+		m.mu.Unlock()
+		return e, nil
 	}
 	f := &memoFlight{ver: ver, done: make(chan struct{}), err: errMemoBuild}
 	m.flights[key] = f
@@ -134,6 +137,16 @@ func (x *Index) memo(key string, ver memoVersion, fresh time.Duration, build fun
 	}
 	f.e, f.err = e, nil
 	return e, nil
+}
+
+// memoKept gives the answer the cache keeps for key, when it was built at ver and, with fresh set, no longer ago.
+func (x *Index) memoKept(key string, ver memoVersion, fresh time.Duration) *memoEntry {
+	if v, ok := x.code().cache.get(key); ok {
+		if e, _ := v.(*memoEntry); e != nil && e.ver == ver && (fresh <= 0 || time.Since(e.made) < fresh) {
+			return e
+		}
+	}
+	return nil
 }
 
 // writeMemo sends a memoized answer as its route writes one, gzipped for a reader that takes gzip, with its length.
