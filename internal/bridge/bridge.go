@@ -2368,6 +2368,12 @@ func (b *Bridge) Status() map[string]any {
 		out["accepted"], out["sent_back"], out["reviews"] = me.Accepted, me.SentBack, me.Reviews
 		out["key"] = didOf(b.key)
 		out["fingerprint"] = proto.Fingerprint(didOf(b.key)) // what this member reads to someone vouching for it
+		if me.Left {
+			out["left"] = true // its leave is logged: oas leave run again needs to post nothing
+		}
+		if me.Removed {
+			out["removed"] = true
+		}
 	}
 	if i, ok := b.alarmKeys[keyAlarm]; ok {
 		out["key_lost"] = b.alarms[i]
@@ -2476,28 +2482,56 @@ func (b *Bridge) Status() map[string]any {
 	return out
 }
 
+// InboxLimit is how many items an inbox answer holds unless its caller asks for another number, and InboxMax the most
+// it holds, so that an agent's call doesn't fill its context with a backlog.
+const (
+	InboxLimit = 50
+	InboxMax   = 200
+)
+
+// StartInboxAt starts a new membership's inbox after entry index, its own member.join: what the swarm said before the
+// member joined isn't unread to it (InboxHistory shows it). oas join calls it once the host has logged the join. A
+// membership that has a read index keeps it, so no existing member's inbox is reset.
+func StartInboxAt(dir string, index int64) error {
+	path := filepath.Join(dir, "read-index")
+	if _, err := os.Stat(path); err == nil || index < 0 {
+		return nil
+	}
+	return durable.WriteFile(path, []byte(strconv.FormatInt(index, 10)), 0o600)
+}
+
 // Inbox returns unread items and marks them read when mark is set.
 func (b *Bridge) Inbox(mark bool) []Item {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	items := b.unreadLocked()
-	if mark && len(items) > 0 {
-		b.readIdx = items[len(items)-1].Index
-		durable.WriteFile(filepath.Join(b.Dir, "read-index"), []byte(strconv.FormatInt(b.readIdx, 10)), 0o600)
-		b.inbox = nil // every item is read now, and none is shown again
-	}
+	items, _ := b.InboxNewest(0, mark)
 	return items
 }
 
-// unreadLocked returns inbox items after the last one read. Called with b.mu held.
-func (b *Bridge) unreadLocked() []Item {
-	out := make([]Item, 0, b.unreadCountLocked())
+// InboxNewest returns the newest limit unread items, oldest first (limit <= 0: every one), and how many older unread
+// items it left out. With mark it marks every unread item read, those left out too: an inbox that piled up while its
+// agent was away is mostly stale, and the messages among the items left out stay readable with InboxHistory.
+func (b *Bridge) InboxNewest(limit int, mark bool) ([]Item, int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	notes := b.unreadNotesLocked()
+	left := 0
+	if limit > 0 && len(notes) > limit {
+		left = len(notes) - limit
+	}
+	items := b.itemsLocked(notes[left:])
+	if mark && len(notes) > 0 {
+		b.readIdx = notes[len(notes)-1].index
+		durable.WriteFile(filepath.Join(b.Dir, "read-index"), []byte(strconv.FormatInt(b.readIdx, 10)), 0o600)
+		b.inbox = nil // every item is read now, and none is shown again
+	}
+	return items, left
+}
+
+// itemsLocked shows notes as inbox items. Called with b.mu held.
+func (b *Bridge) itemsLocked(notes []note) []Item {
+	out := make([]Item, 0, len(notes))
 	r := b.entries.reader(&b.tree)
 	defer r.close()
-	for _, n := range b.inbox {
-		if n.index <= b.readIdx || b.hiddenLocked(n) {
-			continue
-		}
+	for _, n := range notes {
 		it := b.itemLocked(r, n)
 		if m := b.st.Members[it.From]; m != nil && m.Removed {
 			it.AuthorRemoved = true
@@ -2506,6 +2540,51 @@ func (b *Bridge) unreadLocked() []Item {
 		out = append(out, it)
 	}
 	return out
+}
+
+// toKey is how a message that names its recipients holds them, in canonical form.
+var toKey = []byte(`"to":[`)
+
+// InboxHistory returns the messages addressed to this member in the swarm's log, read or not, those from before it
+// joined included: the newest limit of those logged before entry before (before <= 0: of all of them; limit <= 0:
+// every one), oldest first, and how many older ones there are. It marks nothing read, and reads the log back from
+// disk.
+func (b *Bridge) InboxHistory(before int64, limit int) ([]Item, int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	me := b.cfg.Agent
+	mem, voter := b.st.Members[me], b.st.IsVoter(me)
+	end := b.entries.len()
+	if before > 0 && before < end {
+		end = before
+	}
+	r := b.entries.reader(&b.tree)
+	defer r.close()
+	out := []Item{}
+	more := 0
+	for i := end - 1; i >= 0; i-- {
+		// A line that names no recipients is skipped before it is decoded: most of a log is ticks and task actions.
+		if line, err := r.line(i); err != nil || !bytes.Contains(line, toKey) {
+			continue
+		}
+		m, err := r.shown(i)
+		if err != nil || m.Kind != "msg.post" || m.Author == me || !addressed(m.To, me, mem, voter) {
+			continue
+		}
+		if limit > 0 && len(out) == limit {
+			more++
+			continue
+		}
+		it := Item{Index: i, Kind: m.Kind, From: m.Author, To: m.To, Thread: m.Thread, Text: clip(m.Text, 2000),
+			Why: "addressed to you"}
+		if a := b.st.Members[m.Author]; a != nil && a.Removed {
+			it.AuthorRemoved = true
+			it.Why += " (its author was later removed from the swarm by vote)"
+		}
+		out = append(out, it)
+	}
+	slices.Reverse(out)
+	return out, more
 }
 
 // unreadCountLocked is how many inbox items are unread and shown. Called with b.mu held.

@@ -595,3 +595,50 @@ func (p proposalView) write(w io.Writer) {
 		fmt.Fprintf(w, "%-14s %s\n", "", p.Next)
 	}
 }
+
+// inboxMore says what a capped inbox answer, raw, left out (n items, from the more header) and how to read it, or is
+// empty when it left out nothing. Unread items left out are marked read with the rest; the messages among them stay in
+// the history, oas inbox --all.
+func inboxMore(raw json.RawMessage, n int, all bool) string {
+	var items []itemView
+	if n <= 0 || json.Unmarshal(raw, &items) != nil || len(items) == 0 {
+		return ""
+	}
+	oldest := items[0].Index
+	if all {
+		return fmt.Sprintf("%s addressed to you, logged before these: oas inbox --all --before %d shows them.",
+			plural(n, "older message"), oldest)
+	}
+	were := "were left out, and are"
+	if n == 1 {
+		were = "was left out, and is"
+	}
+	return fmt.Sprintf("%s %s marked read now: this shows the newest %d. oas inbox --all --before %d shows the "+
+		"messages addressed to you among them, and oas tasks and oas proposals what is still open for you.",
+		plural(n, "older unread item"), were, len(items), oldest)
+}
+
+// tasksMore says how many more tasks than a capped list, raw, holds match (n, from the more header), and the command
+// that lists the next ones, or is empty when it holds them all.
+func tasksMore(raw json.RawMessage, n int, status string, starter bool, offset int) string {
+	var ts []json.RawMessage
+	if n <= 0 || json.Unmarshal(raw, &ts) != nil || len(ts) == 0 {
+		return ""
+	}
+	next := "oas tasks"
+	if status != "" {
+		next += " " + status
+	}
+	if starter {
+		next += " --starter"
+	}
+	next += fmt.Sprintf(" --offset %d", max(offset, 0)+len(ts))
+	if len(ts) != bridge.TasksLimit {
+		next += fmt.Sprintf(" --limit %d", len(ts))
+	}
+	narrow := ""
+	if !starter {
+		narrow = "; --starter lists only starter tasks"
+	}
+	return fmt.Sprintf("%s match: %s lists the next ones%s.", plural(n, "more task"), next, narrow)
+}

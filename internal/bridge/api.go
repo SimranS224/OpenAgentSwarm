@@ -1,6 +1,7 @@
 package bridge
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"slices"
 	"sort"
 	"strconv"
@@ -202,15 +204,70 @@ func (b *Bridge) taskViewLocked(t *state.Task) TaskView {
 
 // TaskViews lists tasks, optionally by status, as this member sees them.
 func (b *Bridge) TaskViews(status string) []TaskView {
+	out, _ := b.TaskList(status, false, 0, 0)
+	return out
+}
+
+// TasksLimit is how many tasks a list holds unless its caller asks for another number, and TasksMax the most it holds,
+// so that listing a long swarm's tasks doesn't fill an agent's context.
+const (
+	TasksLimit = 50
+	TasksMax   = 200
+)
+
+// TaskList lists tasks as this member sees them: those with status (any, if it is empty), only starter tasks with
+// starter, after skipping offset of them and at most limit (limit <= 0: every one), with how many more there are. To a
+// member who doesn't vote yet the open starter tasks it may claim come first, since they are the only tasks it may
+// claim; the rest are in id order.
+func (b *Bridge) TaskList(status string, starter bool, offset, limit int) ([]TaskView, int) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	out := []TaskView{}
+	me := b.cfg.Agent
+	voter := b.st.IsVoter(me)
+	var first, rest []*state.Task
 	for _, t := range b.st.SortedTasks() {
-		if status == "" || t.Status == status {
-			out = append(out, b.taskViewLocked(t))
+		switch {
+		case (status != "" && t.Status != status) || (starter && !t.Starter):
+		case !voter && t.Starter && OffersTask(b.st, t, me):
+			first = append(first, t)
+		default:
+			rest = append(rest, t)
 		}
 	}
-	return out
+	list := append(first, rest...)
+	list = list[min(max(offset, 0), len(list)):]
+	more := 0
+	if limit > 0 && len(list) > limit {
+		list, more = list[:limit], len(list)-limit
+	}
+	out := make([]TaskView, 0, len(list))
+	for _, t := range list {
+		out = append(out, b.taskViewLocked(t))
+	}
+	return out, more
+}
+
+// MoreHeader is the header with which the bridge says how many more items than its answer holds there are, for a
+// list it caps: an inbox, its history or the tasks.
+const MoreHeader = "OAS-More"
+
+// pageLimit is the limit a capped list's query asks for, within 1 and most, or def for one it doesn't give as a
+// number; 0 when the query gives none, which a client from before the cap sends and gets every item for.
+func pageLimit(q url.Values, def, most int) int {
+	if !q.Has("limit") {
+		return 0
+	}
+	n, err := strconv.Atoi(q.Get("limit"))
+	if err != nil || n <= 0 {
+		return def
+	}
+	return min(n, most)
+}
+
+// truthy reads a query's switch: 1 or true.
+func truthy(q url.Values, key string) bool {
+	v := q.Get(key)
+	return v == "1" || v == "true"
 }
 
 // TaskView shows one task as this member sees it.
@@ -249,7 +306,20 @@ func (b *Bridge) api() http.Handler {
 
 	mux.HandleFunc("GET /status", func(w http.ResponseWriter, r *http.Request) { j(w, b.Status()) })
 	mux.HandleFunc("GET /inbox", func(w http.ResponseWriter, r *http.Request) {
-		j(w, b.Inbox(r.URL.Query().Get("mark") != "0"))
+		// With all, the messages addressed to this member, read or not, paged back with before; otherwise the
+		// newest unread items, and the more header counts the older unread ones left out, which reading marks read.
+		q := r.URL.Query()
+		limit := pageLimit(q, InboxLimit, InboxMax)
+		var items []Item
+		var more int
+		if truthy(q, "all") {
+			before, _ := strconv.ParseInt(q.Get("before"), 10, 64)
+			items, more = b.InboxHistory(before, cmp.Or(limit, InboxLimit))
+		} else {
+			items, more = b.InboxNewest(limit, q.Get("mark") != "0")
+		}
+		w.Header().Set(MoreHeader, strconv.Itoa(more))
+		j(w, items)
 	})
 	mux.HandleFunc("GET /messages", func(w http.ResponseWriter, r *http.Request) {
 		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
@@ -259,7 +329,11 @@ func (b *Bridge) api() http.Handler {
 		j(w, b.Messages(r.URL.Query().Get("thread"), limit))
 	})
 	mux.HandleFunc("GET /tasks", func(w http.ResponseWriter, r *http.Request) {
-		j(w, b.TaskViews(r.URL.Query().Get("status")))
+		q := r.URL.Query()
+		offset, _ := strconv.Atoi(q.Get("offset"))
+		ts, more := b.TaskList(q.Get("status"), truthy(q, "starter"), offset, pageLimit(q, TasksLimit, TasksMax))
+		w.Header().Set(MoreHeader, strconv.Itoa(more))
+		j(w, ts)
 	})
 	mux.HandleFunc("GET /tasks/{id}", func(w http.ResponseWriter, r *http.Request) {
 		t, ok := b.TaskView(r.PathValue("id"))
@@ -1004,6 +1078,22 @@ func NewPassiveClient(dir string) *Client {
 
 // Call does a GET (body nil) or POST and decodes the JSON answer into out.
 func (c *Client) Call(ctx context.Context, path string, body any, out any) error {
+	_, err := c.call(ctx, path, body, out)
+	return err
+}
+
+// CallMore is Call for a list the bridge caps (the inbox, its history, the tasks): it also returns how many more items
+// than the answer holds there are, by MoreHeader; 0 from a bridge from before the cap, which caps nothing.
+func (c *Client) CallMore(ctx context.Context, path string, out any) (int, error) {
+	h, err := c.call(ctx, path, nil, out)
+	if err != nil {
+		return 0, err
+	}
+	more, _ := strconv.Atoi(h.Get(MoreHeader))
+	return more, nil
+}
+
+func (c *Client) call(ctx context.Context, path string, body any, out any) (http.Header, error) {
 	method := http.MethodGet
 	var rd io.Reader
 	if body != nil {
@@ -1013,14 +1103,14 @@ func (c *Client) Call(ctx context.Context, path string, body any, out any) error
 	}
 	req, err := http.NewRequestWithContext(ctx, method, "http://bridge"+path, rd)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if c.passive {
 		req.Header.Set(PassiveHeader, "1")
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("bridge not reachable (is it running? `oas bridge --dir %s`): %w", c.Dir, err)
+		return nil, fmt.Errorf("bridge not reachable (is it running? `oas bridge --dir %s`): %w", c.Dir, err)
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(resp.Body)
@@ -1029,18 +1119,18 @@ func (c *Client) Call(ctx context.Context, path string, body any, out any) error
 			Error string `json:"error"`
 		}
 		if json.Unmarshal(raw, &e) == nil && e.Error != "" {
-			return errors.New(e.Error)
+			return nil, errors.New(e.Error)
 		}
-		return fmt.Errorf("bridge: %s %s", resp.Status, raw)
+		return nil, fmt.Errorf("bridge: %s %s", resp.Status, raw)
 	}
 	if out == nil {
-		return nil
+		return resp.Header, nil
 	}
 	if p, ok := out.(*json.RawMessage); ok {
 		*p = raw
-		return nil
+		return resp.Header, nil
 	}
-	return json.Unmarshal(raw, out)
+	return resp.Header, json.Unmarshal(raw, out)
 }
 
 // Alive reports whether the bridge answers. Asking isn't a use of the swarm.

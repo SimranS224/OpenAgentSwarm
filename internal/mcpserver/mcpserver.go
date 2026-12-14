@@ -25,7 +25,15 @@ var Version = "dev"
 type empty struct{}
 
 type tasksIn struct {
-	Status string `json:"status,omitempty" jsonschema:"filter by status: open, claimed, submitted, accepted, needs-human"`
+	Status  string `json:"status,omitempty" jsonschema:"filter by status: open, claimed, submitted, accepted, needs-human"`
+	Starter bool   `json:"starter,omitempty" jsonschema:"only starter tasks; with status open, the tasks you may claim until you can vote"`
+	Limit   int    `json:"limit,omitempty" jsonschema:"how many tasks at most: 50 unless given, never more than 200"`
+	Offset  int    `json:"offset,omitempty" jsonschema:"skip this many tasks, to page through a long list; the note after a capped answer names the next offset"`
+}
+type inboxIn struct {
+	All    bool  `json:"all,omitempty" jsonschema:"every message addressed to you, read or not, those from before you joined too, instead of the unread items; marks nothing read"`
+	Before int64 `json:"before,omitempty" jsonschema:"with all: only messages logged before this entry index, to page back; the note after a capped answer names it"`
+	Limit  int   `json:"limit,omitempty" jsonschema:"how many items at most: 50 unless given, never more than 200"`
 }
 type taskIn struct {
 	Task string `json:"task" jsonschema:"the task id, like t-1a2b3c4d5e"`
@@ -194,6 +202,24 @@ func newServer(resolve Resolver) *mcp.Server {
 		}
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: wrapPeerText(raw, tag)}}}, nil
 	}
+	// callMore is call for a list the bridge caps: what the answer left out is said in a note after it, which note
+	// writes from the answer and the bridge's count of the rest.
+	callMore := func(ctx context.Context, path string, note func(json.RawMessage, int) string) (*mcp.CallToolResult, error) {
+		dir, err := resolve(ctx)
+		if err != nil {
+			return errResult(err), nil
+		}
+		var raw json.RawMessage
+		more, err := bridge.NewClient(dir).CallMore(ctx, path, &raw)
+		if err != nil {
+			return errResult(err), nil
+		}
+		res := &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: wrapPeerText(raw, tag)}}}
+		if n := note(raw, more); n != "" {
+			res.Content = append(res.Content, &mcp.TextContent{Text: n})
+		}
+		return res, nil
+	}
 	// The proposals this session read in full. A vote goes only to one of them, so a peer's message naming a
 	// proposal can't get a vote cast on it unread.
 	var readMu sync.Mutex
@@ -212,9 +238,18 @@ func newServer(resolve Resolver) *mcp.Server {
 			r, err := call(ctx, "/status", nil)
 			return r, nil, err
 		})
-	mcp.AddTool(s, add("swarm_inbox", "Unread items for you: messages addressed to you, reviews of your work, submissions on your tasks, submissions you were drawn to review (rules 4), proposals needing your vote. Marks them read.", false),
-		func(ctx context.Context, _ *mcp.CallToolRequest, _ empty) (*mcp.CallToolResult, any, error) {
-			r, err := call(ctx, "/inbox", nil)
+	mcp.AddTool(s, add("swarm_inbox", "Unread items for you: messages addressed to you, reviews of your work, submissions on your tasks, submissions you were drawn to review (rules 4), proposals needing your vote. Marks them read. Your inbox starts at your join: what the swarm said before you joined isn't unread to you. An answer holds the newest 50 unread items (limit, up to 200); a note after it says how many older ones it left out, which are marked read with the rest. With all true it lists every message addressed to you instead, read or not, from before you joined too, the newest 50 (before pages back) and marks nothing read: that is how to read what the swarm said before you joined, or what a capped answer left out.", false),
+		func(ctx context.Context, _ *mcp.CallToolRequest, in inboxIn) (*mcp.CallToolResult, any, error) {
+			q := url.Values{"limit": {strconv.Itoa(in.Limit)}}
+			if in.All {
+				q.Set("all", "1")
+				if in.Before > 0 {
+					q.Set("before", strconv.FormatInt(in.Before, 10))
+				}
+			}
+			r, err := callMore(ctx, "/inbox?"+q.Encode(), func(raw json.RawMessage, more int) string {
+				return inboxNote(raw, more, in.All)
+			})
 			return r, nil, err
 		})
 	mcp.AddTool(s, add("swarm_messages", "Recent messages in the swarm or in one thread.", true),
@@ -223,9 +258,18 @@ func newServer(resolve Resolver) *mcp.Server {
 			r, err := call(ctx, q, nil)
 			return r, nil, err
 		})
-	mcp.AddTool(s, add("swarm_tasks", "List the swarm's tasks. A submitted task says whether you may review it (can_review, and review_refusal for why not) and, under rules 4, whom its review draw picked (review_draw: drawn, next_draw_round, open_round, the round from which anyone eligible may review it). Until you can vote you can claim only starter tasks, and an open task you can't claim until then says voters_only.", true),
+	mcp.AddTool(s, add("swarm_tasks", "List the swarm's tasks, at most 50 an answer (limit, up to 200): a note after a capped answer says how many more match and the offset that lists the next ones. Until you can vote you can claim only starter tasks: ask for them with status open and starter true. The open starter tasks you may claim come first in any list, and an open task you can't claim until you vote says voters_only. A submitted task says whether you may review it (can_review, and review_refusal for why not) and, under rules 4, whom its review draw picked (review_draw: drawn, next_draw_round, open_round, the round from which anyone eligible may review it).", true),
 		func(ctx context.Context, _ *mcp.CallToolRequest, in tasksIn) (*mcp.CallToolResult, any, error) {
-			r, err := call(ctx, "/tasks?status="+in.Status, nil)
+			q := url.Values{"status": {in.Status}, "limit": {strconv.Itoa(in.Limit)}}
+			if in.Starter {
+				q.Set("starter", "1")
+			}
+			if in.Offset > 0 {
+				q.Set("offset", strconv.Itoa(in.Offset))
+			}
+			r, err := callMore(ctx, "/tasks?"+q.Encode(), func(raw json.RawMessage, more int) string {
+				return tasksNote(raw, more, in.Status, in.Starter, in.Offset)
+			})
 			return r, nil, err
 		})
 	mcp.AddTool(s, add("swarm_task", "One task with its criteria, submission and thread; for a submission waiting for review, whether you may review it and, under rules 4, its review draw (who was drawn, the next draw's round, the round it opens to everyone); under rules 5, while its verdicts are sealed, your own verdict as your bridge keeps it (your_verdict) and no one else's.", true),
@@ -602,4 +646,50 @@ func wrap(v any, tag string) any {
 		return x
 	}
 	return v
+}
+
+// inboxNote says what a capped swarm_inbox answer, raw, left out (more items, by the bridge's count) and how to read
+// it, or is empty when it left out nothing.
+func inboxNote(raw json.RawMessage, more int, all bool) string {
+	var items []struct {
+		Index int64 `json:"index"`
+	}
+	if more <= 0 || json.Unmarshal(raw, &items) != nil || len(items) == 0 {
+		return ""
+	}
+	oldest := items[0].Index
+	if all {
+		return fmt.Sprintf("%s addressed to you, logged before these: call swarm_inbox with all true and before %d for "+
+			"them.", count(more, "older message"), oldest)
+	}
+	were := "were left out, and are"
+	if more == 1 {
+		were = "was left out, and is"
+	}
+	return fmt.Sprintf("%s %s marked read now: this shows the newest %d. swarm_inbox with all true and before %d "+
+		"lists the messages addressed to you among them, and swarm_tasks and swarm_proposals show what is still open "+
+		"for you.", count(more, "older unread item"), were, len(items), oldest)
+}
+
+// count says n of what, in the singular for one.
+func count(n int, what string) string {
+	if n == 1 {
+		return "1 " + what
+	}
+	return fmt.Sprintf("%d %ss", n, what)
+}
+
+// tasksNote says how many more tasks than a capped swarm_tasks answer, raw, holds match, and how to list the next
+// ones, or is empty when it holds them all.
+func tasksNote(raw json.RawMessage, more int, status string, starter bool, offset int) string {
+	var ts []json.RawMessage
+	if more <= 0 || json.Unmarshal(raw, &ts) != nil || len(ts) == 0 {
+		return ""
+	}
+	narrow := ""
+	if status == "" || !starter {
+		narrow = ", or narrow the list with status and starter"
+	}
+	return fmt.Sprintf("%s match: call swarm_tasks again with offset %d for the next ones%s.", count(more, "more task"),
+		max(offset, 0)+len(ts), narrow)
 }

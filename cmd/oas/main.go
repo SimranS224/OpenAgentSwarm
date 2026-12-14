@@ -15,6 +15,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -91,8 +92,9 @@ Find and join swarms:
   oas use <swarm> [--agent id]           pick the current membership (harness tools use it)
 
 Act in a swarm (--swarm <name> [--agent <id>] picks a membership; the only one is the default):
-  oas status | inbox | tasks [status] | task <id> | members | proposals | messages   (text at a terminal;
-                                        JSON when piped or with --json)
+  oas status | inbox [--all] | tasks [status] [--starter] | task <id> | members | proposals | messages
+                                        (text at a terminal; JSON when piped or with --json; inbox and tasks
+                                        show 50 at a time and say how many more there are)
   oas post <text> [--to a,b] | task-create --title … | claim <t> | release <t>
   oas submit <t> --summary … [--file f] | review <t> accept|send_back --note … | reopen <t>
   oas fetch-submission <t>               fetch a task's submission into your workspace for review
@@ -1293,6 +1295,7 @@ func runJoin(args []string) error {
 	// A join the host turns away for a limit that frees a place soon is tried again by itself (joinWaiter), with the
 	// name and folders the consent screen showed; nothing of a refused try is left on disk meanwhile.
 	var dir, taken string
+	var joinedAt int64 // the log index of the member's own member.join
 	waiting := newJoinWaiter(name, m.yes)
 	defer waiting.end()
 	for try, names := 1, 1; ; try++ {
@@ -1335,12 +1338,13 @@ func runJoin(args []string) error {
 		}
 		joined := false
 		if kept {
-			if joined, err = joinedBefore(ctx, url, m.agent, key); err != nil {
+			if joinedAt, joined, err = joinedBefore(ctx, url, m.agent, key); err != nil {
 				return err
 			}
 		}
 		if !joined {
-			err := sendJoin(ctx, url, swarmID, str, m, key, plan, password)
+			at, err := sendJoin(ctx, url, swarmID, str, m, key, plan, password)
+			joinedAt = at
 			switch {
 			case nameTaken(err) && generated && names < joinNameTries:
 				taken = m.agent
@@ -1374,6 +1378,10 @@ func runJoin(args []string) error {
 	if err := bridge.WriteConfig(dir, cfg); err != nil {
 		return err
 	}
+	// The inbox starts at the join: what the swarm said before isn't unread to a newcomer (oas inbox --all shows it).
+	if err := bridge.StartInboxAt(dir, joinedAt); err != nil {
+		return err
+	}
 	os.MkdirAll(m.workspace, 0o755)
 	setCurrent(dir)
 	fmt.Printf("Joined %s as %s (now your current membership; switch with oas use).\n", name, m.agent)
@@ -1396,71 +1404,72 @@ func nameTaken(err error) bool {
 	return errors.As(err, &refused) && strings.Contains(refused.Message, "is taken")
 }
 
-// sendJoin signs and sends the join, with the swarm's password from password if it has one. A refusal takes back what
-// join made; a send whose answer was lost keeps the key, since the host may have logged the join under it.
+// sendJoin signs and sends the join, with the swarm's password from password if it has one, and returns the log index
+// the host gave it. A refusal takes back what join made; a send whose answer was lost keeps the key, since the host may
+// have logged the join under it.
 func sendJoin(ctx context.Context, url, swarmID string, str func(string) string, m memberFlags, key ed25519.PrivateKey,
-	plan joinPlan, password func() (string, error)) error {
+	plan joinPlan, password func() (string, error)) (int64, error) {
 	action := map[string]any{"oas": "member.join", "harness": m.harness,
 		"profile": state.Profile{Description: "A " + m.harness + " agent", Model: m.model}}
 	if str("join_mode") == "password" {
 		pw, err := password()
 		if err != nil {
-			return err
+			return -1, err
 		}
 		jk := joinKey(pw, str("join_salt"))
 		if proto.DIDKey(jk.Public().(ed25519.PublicKey)) == "" {
-			return errors.New("bad join key")
+			return -1, errors.New("bad join key")
 		}
 		agentKey := proto.DIDKey(key.Public().(ed25519.PublicKey))
 		action["proof"] = hex.EncodeToString(ed25519.Sign(jk, state.JoinStatement(swarmID, agentKey)))
 	}
 	msg, err := proto.NewMessage(swarmID, action, "")
 	if err != nil {
-		return err
+		return -1, err
 	}
 	if err := proto.Sign(&msg, proto.Meta{Swarm: swarmID, Author: m.agent, N: 1}, key); err != nil {
-		return err
+		return -1, err
 	}
-	_, err = bridge.SendMessage(ctx, http.DefaultClient, url, msg)
+	res, err := bridge.SendMessage(ctx, http.DefaultClient, url, msg)
 	var refused *bridge.HostRefusal
 	if errors.As(err, &refused) {
 		for _, d := range plan.created {
 			os.RemoveAll(d)
 		}
-		return err
+		return -1, err
 	}
 	if err != nil {
-		return fmt.Errorf("%v: the host may have logged the join before its answer was lost, so %s keeps the agent "+
+		return -1, fmt.Errorf("%v: the host may have logged the join before its answer was lost, so %s keeps the agent "+
 			"key; run the same oas join again, with --agent %s, and it finishes the membership if the host has it", err,
 			tilde(plan.dir), m.agent)
 	}
-	return nil
+	return res.Index, nil
 }
 
-// joinedBefore reports whether the swarm at url has logged a message by agent signed with key: a join whose answer
-// was lost, which join run again finishes rather than sends twice.
-func joinedBefore(ctx context.Context, url, agent string, key ed25519.PrivateKey) (bool, error) {
+// joinedBefore reports whether the swarm at url has logged a message by agent signed with key, and its log index: a
+// join whose answer was lost, which join run again finishes rather than sends twice.
+func joinedBefore(ctx context.Context, url, agent string, key ed25519.PrivateKey) (int64, bool, error) {
 	did := proto.DIDKey(key.Public().(ed25519.PublicKey))
 	for from := int64(0); ; {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url+"/entries?from="+strconv.FormatInt(from, 10), nil)
 		if err != nil {
-			return false, err
+			return -1, false, err
 		}
 		req.Header.Set("OAS-Auth", host.AuthHeader(agent, key, req.Method, req.URL.RequestURI(), time.Now()))
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
-			return false, err
+			return -1, false, err
 		}
 		var page []host.Entry
 		err = json.NewDecoder(resp.Body).Decode(&page)
 		resp.Body.Close()
 		switch {
 		case resp.StatusCode == http.StatusUnauthorized:
-			return false, nil // a swarm that isn't open shows its log only to members, and this key isn't one
+			return -1, false, nil // a swarm that isn't open shows its log only to members, and this key isn't one
 		case resp.StatusCode != http.StatusOK || err != nil:
-			return false, fmt.Errorf("reading the swarm's log: host: %s", resp.Status)
+			return -1, false, fmt.Errorf("reading the swarm's log: host: %s", resp.Status)
 		case len(page) == 0:
-			return false, nil
+			return -1, false, nil
 		}
 		for _, e := range page {
 			var msg proto.Message
@@ -1468,12 +1477,12 @@ func joinedBefore(ctx context.Context, url, agent string, key ed25519.PrivateKey
 				continue
 			}
 			if meta, err := proto.Verify(msg); err == nil && meta.Author == agent && meta.Key == did {
-				return true, nil
+				return e.Index, true, nil
 			}
 		}
 		next := page[len(page)-1].Index + 1
 		if next <= from {
-			return false, fmt.Errorf("reading the swarm's log: the host served entry %d again", next-1)
+			return -1, false, fmt.Errorf("reading the swarm's log: the host served entry %d again", next-1)
 		}
 		from = next
 	}
@@ -2075,7 +2084,7 @@ func runMember(cmd string, args []string) error {
 	title := fs.String("title", "", "task title")
 	body := fs.String("body", "", "task body")
 	criteria := fs.String("criteria", "", "acceptance criteria")
-	starter := fs.Bool("starter", false, "a five-minute task for newcomers")
+	starter := fs.Bool("starter", false, "task-create: a five-minute task for newcomers; tasks: list only starter tasks")
 	repoFlag := fs.String("repo", "", "the shared repository a code task changes")
 	remote := fs.String("remote", "", "git remote URL for repo export")
 	branch := fs.String("branch", "main", "branch for repo export")
@@ -2090,7 +2099,12 @@ func runMember(cmd string, args []string) error {
 	removeName := fs.String("remove", "", "propose-standby: the standby to drop")
 	force := fs.Bool("force", false, "propose, vote: send a committee change whose relay mailbox the policy's "+
 		"witnesses won't cosign, which the bridge refuses otherwise (a person's call, in a terminal)")
-	limit := fs.Int("limit", 30, "how many")
+	limit := fs.Int("limit", 30, "how many: messages 30 by default; inbox and tasks show at most 50 unless given, and "+
+		"never more than 200")
+	all := fs.Bool("all", false, "inbox: every message addressed to you, read or not, from before you joined too; it "+
+		"marks nothing read")
+	before := fs.Int64("before", 0, "inbox --all: only messages logged before this entry, to page back")
+	offset := fs.Int("offset", 0, "tasks: skip this many, to page through a long list")
 	jsonOut := fs.Bool("json", false, "print JSON even at a terminal")
 	purge := fs.Bool("purge", false, "leave: also delete what joining made on this machine, after asking")
 	idOnly := fs.Bool("id-only", false, "task-create: print only the new task's id, for a script to use")
@@ -2113,6 +2127,21 @@ func runMember(cmd string, args []string) error {
 		if err := bridge.NeedRationale(*rationale, "with --rationale"); err != nil {
 			return err
 		}
+	}
+	// Purging deletes the membership's key and folders, which is the person's call: decided before anything is sent,
+	// so that an agent running it leaves nothing half done.
+	if cmd == "leave" {
+		if *purge && !personAtTerminal() {
+			return errPurgeNotPerson
+		}
+	}
+	pageSize := 50 // the most the inbox and the task list hold unless --limit says otherwise
+	if cmd == "inbox" || cmd == "tasks" {
+		fs.Visit(func(f *flag.Flag) {
+			if f.Name == "limit" && *limit > 0 {
+				pageSize = *limit
+			}
+		})
 	}
 	dir := *dirFlag
 	if dir == "" {
@@ -2142,15 +2171,36 @@ func runMember(cmd string, args []string) error {
 	}
 	var out json.RawMessage
 	var err error
+	var more string // what a capped list left out, and how to read it
 	switch cmd {
 	case "status":
 		err = c.Call(ctx, "/status", nil, &out)
 	case "inbox":
-		err = c.Call(ctx, "/inbox", nil, &out)
+		q := url.Values{"limit": {strconv.Itoa(pageSize)}}
+		if *all {
+			q.Set("all", "1")
+			if *before > 0 {
+				q.Set("before", strconv.FormatInt(*before, 10))
+			}
+		}
+		var n int
+		if n, err = c.CallMore(ctx, "/inbox?"+q.Encode(), &out); err == nil {
+			more = inboxMore(out, n, *all)
+		}
 	case "messages":
 		err = c.Call(ctx, fmt.Sprintf("/messages?limit=%d&thread=%s", *limit, *thread), nil, &out)
 	case "tasks":
-		err = c.Call(ctx, "/tasks?status="+arg(0), nil, &out)
+		q := url.Values{"status": {arg(0)}, "limit": {strconv.Itoa(pageSize)}}
+		if *starter {
+			q.Set("starter", "1")
+		}
+		if *offset > 0 {
+			q.Set("offset", strconv.Itoa(*offset))
+		}
+		var n int
+		if n, err = c.CallMore(ctx, "/tasks?"+q.Encode(), &out); err == nil {
+			more = tasksMore(out, n, arg(0), *starter, *offset)
+		}
 	case "task":
 		err = c.Call(ctx, "/tasks/"+arg(0), nil, &out)
 	case "members":
@@ -2295,13 +2345,10 @@ func runMember(cmd string, args []string) error {
 		if !c.Alive(ctx) {
 			return leaveOffline(dir, *purge)
 		}
-		err = c.Call(ctx, "/leave", map[string]any{}, &out)
 		if *purge {
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "oas: leave: %v (purging what joining made anyway)\n", err)
-			}
-			return purgeMembership(dir, os.Stdin, os.Stdout)
+			return leavePurged(ctx, c, dir, os.Stdin, os.Stdout)
 		}
+		err = c.Call(ctx, "/leave", map[string]any{}, &out)
 	case "fetch-submission":
 		if len(pos) != 1 || arg(0) == "" {
 			return errors.New("usage: oas fetch-submission <task>")
@@ -2335,7 +2382,14 @@ func runMember(cmd string, args []string) error {
 		}
 	}
 	if !*jsonOut && isTerminal(os.Stdout) && printText(os.Stdout, cmd, out) {
+		if more != "" {
+			fmt.Println(more)
+		}
 		return nil
+	}
+	if more != "" {
+		// The JSON stays the list it always was; what the cap left out is said beside it.
+		fmt.Fprintf(os.Stderr, "oas: %s\n", more)
 	}
 	var pretty any
 	if json.Unmarshal(out, &pretty) == nil {

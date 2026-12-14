@@ -40,10 +40,59 @@ func writeJoinManifest(dir string, m joinManifest) {
 	os.WriteFile(filepath.Join(dir, "join-manifest.json"), raw, 0o600)
 }
 
+// errPurgeNotPerson refuses oas leave --purge where no person is, before anything is sent: deleting the membership is
+// the person's decision, and an agent that ran it finds nothing half done, rather than a leave posted and an error.
+var errPurgeNotPerson = errors.New("purging deletes this membership's key and folders, which is the person's own " +
+	"decision; run oas leave (without --purge) to leave, or have the person run oas leave --purge in a terminal (a " +
+	"script acting for them sets OAS_PERSON=1). Nothing was sent or deleted")
+
+// leavePurged is oas leave --purge with the bridge answering, run by the person. It lists what purging deletes and
+// asks once, to leave and delete both, so an answer of no, or none, leaves everything as it was; on a yes it posts
+// the leave, then deletes. A membership whose leave the log already has, run again, only purges.
+func leavePurged(ctx context.Context, c *bridge.Client, dir string, in io.Reader, out io.Writer) error {
+	var st struct {
+		Name    string `json:"name"`
+		Left    bool   `json:"left"`
+		Removed bool   `json:"removed"`
+	}
+	bridge.NewPassiveClient(dir).Call(ctx, "/status", nil, &st)
+	name := st.Name
+	if name == "" {
+		cfg, _ := bridge.ReadConfig(dir)
+		name = cfg.Handle
+	}
+	switch {
+	case st.Removed:
+		fmt.Fprintf(out, "The swarm removed you from %s by vote, so there is no leave to post; purging what joining "+
+			"made.\n", name)
+		return purgeMembership(dir, in, out)
+	case st.Left:
+		fmt.Fprintf(out, "Already left %s; purging what joining made.\n", name)
+		return purgeMembership(dir, in, out)
+	}
+	return purgeThen(dir, in, out, name, func() {
+		err := c.Call(ctx, "/leave", map[string]any{}, nil)
+		switch {
+		case err != nil && strings.Contains(err.Error(), "is no longer a member"): // a bridge whose status doesn't say
+			fmt.Fprintf(out, "Already left %s.\n", name)
+		case err != nil:
+			fmt.Fprintf(os.Stderr, "oas: leave: %v (deleting what joining made anyway, as you said)\n", err)
+		default:
+			fmt.Fprintf(out, "Left %s.\n", name)
+		}
+	})
+}
+
 // purgeMembership removes what joining made: with the bridge stopped, the folders the join manifest lists (the
 // membership's, with its key, and the workspace if join made it), after the person confirms at the terminal.
 // Folders that existed before joining stay, as do the files the person added to them.
 func purgeMembership(dir string, in io.Reader, out io.Writer) error {
+	return purgeThen(dir, in, out, "", nil)
+}
+
+// purgeThen is purgeMembership that, given leave, asks to leave the swarm named swarm too, and on the person's yes
+// runs leave before it deletes anything.
+func purgeThen(dir string, in io.Reader, out io.Writer, swarm string, leave func()) error {
 	if !personAtTerminal() {
 		return notThePerson("deleting a membership and its workspace")
 	}
@@ -93,11 +142,25 @@ func purgeMembership(dir string, in io.Reader, out io.Writer) error {
 		fmt.Fprintf(out, "It keeps %s, which joining made but which hold more than this membership.\n",
 			strings.Join(kept, ", "))
 	}
-	fmt.Fprint(out, "The agent key goes with it, for good. Delete these? [y/N] ")
-	line, _ := readLineFrom(in)
+	ask, nothing := "Delete these?", "Nothing deleted."
+	if leave != nil {
+		ask = "Leave " + swarm + " and delete these?"
+		nothing = "Nothing done: you're still in " + swarm + ", and nothing was deleted. oas leave leaves without " +
+			"deleting anything."
+	}
+	fmt.Fprintf(out, "The agent key goes with it, for good. %s [y/N] ", ask)
+	line, err := readLineFrom(in)
 	if a := strings.ToLower(strings.TrimSpace(line)); a != "y" && a != "yes" {
-		fmt.Fprintln(out, "Nothing deleted.")
+		if err != nil && strings.TrimSpace(line) == "" {
+			// Under a tool such as script, piped input can arrive after an end of input the prompt reads first.
+			nothing = "\n" + nothing + " No answer came: the input ended. A script answering for the person pipes y " +
+				"in with OAS_PERSON=1."
+		}
+		fmt.Fprintln(out, nothing)
 		return nil
+	}
+	if leave != nil {
+		leave()
 	}
 	if err := stopBridgeAndWait(dir); err != nil {
 		return err

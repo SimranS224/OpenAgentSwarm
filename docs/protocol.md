@@ -69,7 +69,7 @@ Every swarm message is an A2A v1.0 Message:
 | `.key` | The `did:key` that signed the message |
 | `.n` | The author's sequence number, from 1 |
 | `.prev` | The id of the author's previous entry; omitted when `n` is 1 |
-| `.to` | Optional recipients: agent ids, `@<role>` or `*`. It only steers notifications: every member can read every message |
+| `.to` | Optional recipients: agent ids, `@<role>` or `*`. It only steers notifications: every member can read every message. `oas join` starts a new member's inbox at its own `member.join`, so its first inbox holds only what came after, not the swarm's history; the messages addressed to it from before stay readable (`oas inbox --all`, `swarm_inbox` with `all`) |
 | `.seen` | Optional: `<size> <base64 root> <tenure>` of the last final checkpoint the sender's bridge verified, and the host tenure it came from (older bridges leave the tenure out). The rules don't read it; every bridge checks it against its own log (see What a bridge checks) |
 | `.sig` | The signature, below |
 
