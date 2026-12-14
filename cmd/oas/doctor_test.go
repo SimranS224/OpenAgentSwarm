@@ -41,6 +41,10 @@ func TestAlarmSeverity(t *testing.T) {
 		"STANDBY s keeps no copy of this swarm":                  "warn",
 		"UNWITNESSED: the host has published checkpoints past 3": "warn",
 		"EXIT: this membership now follows s":                    "ok",
+		// Members reporting each other, fraud among the kinds, is the members' early warning, not a finding on the host.
+		"REPORTS: 4 members were reported in the last 24 hours, more than the 3 that raise this (3, or a tenth of the " +
+			"7 members active in the last 7 days): the swarm may not be governing itself. Read the reports in your " +
+			"inbox and the entries they name": "warn",
 		// A relay's refusal the alarm quotes doesn't make it a finding against the host.
 		`HANDOFF: the log froze for s, and relay r answers this bridge but refuses its posts: it refused the last 3 ` +
 			`with "401 Unauthorized the proof checkpoint doesn't verify \"under\" the host key" and took none since`: "warn",

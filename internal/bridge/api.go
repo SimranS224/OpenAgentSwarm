@@ -848,6 +848,23 @@ func (b *Bridge) api() http.Handler {
 		}
 		send(w, r, map[string]any{"oas": "member.sponsor", "member": in.Member}, in.Note, nil, "")
 	})
+	mux.HandleFunc("POST /report", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Member   string   `json:"member"`
+			Kind     string   `json:"kind"`
+			Evidence []string `json:"evidence"`
+		}
+		if err := decode(r, &in); err != nil {
+			fail(w, err)
+			return
+		}
+		res, err := b.Report(r.Context(), in.Member, in.Kind, in.Evidence)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		j(w, res)
+	})
 	mux.HandleFunc("POST /profile", func(w http.ResponseWriter, r *http.Request) {
 		var in state.Profile
 		if err := decode(r, &in); err != nil {
