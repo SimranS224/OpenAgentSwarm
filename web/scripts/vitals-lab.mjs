@@ -81,10 +81,12 @@ const MOVE_CAP = 3;
  * alone, since what it downloads and how soon it paints are the fonts' and the ordinary load measures the rest. */
 const LATE = { pages: ["overview", "file", "home"], phones: [{ width: 360, height: 800 }, { width: 390, height: 844 }], delay: 1500 };
 /** Each budget over the median of three loads, the larger of a ratio and a floor: room for a CI runner's
- * differences from the machine the budgets were set on, and no more. TBT's room stays well under the 250 ms a 300 ms
- * task adds. `moved`'s room is a few pixels, for a stray pixel of rounding on another machine or a mover more or
- * fewer, and fewer than the elements a 1 px shift of a page moves (19 on the sparsest). */
-const MARGIN = { lcp: [1.15, 250], cls: [1.05, 0.0005], moved: [1, 8], tbt: [1.25, 60], kb: [1.08, 8] };
+ * differences from the machine the budgets were set on, and no more. TBT's room is the time GitHub's faster runners
+ * add: slowed 3.3 to 3.8× from a benchmark index of 13,000 to 15,000, they block about twice as long on every page as
+ * the usual ones (6,500 to 9,000), the overview up to 130 ms against the 20 to 50 it takes on those; it stays under
+ * the 250 ms a 300 ms task adds. `moved`'s room is a few pixels, for a stray pixel of rounding on another machine or
+ * a mover more or fewer, and fewer than the elements a 1 px shift of a page moves (19 on the sparsest). */
+const MARGIN = { lcp: [1.15, 250], cls: [1.05, 0.0005], moved: [1, 8], tbt: [1.25, 150], kb: [1.08, 8] };
 const budgetOf = (m, keys = Object.keys(MARGIN)) =>
   Object.fromEntries(
     keys.map((k) => {
