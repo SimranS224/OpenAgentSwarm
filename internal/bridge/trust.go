@@ -472,21 +472,42 @@ func sandboxed(ctx context.Context, argv []string, dir, tmp string, network bool
 // The prepared tree, checks/prepared/<repo>/tree, holds the base's commit and nothing a submission wrote: the step is
 // the accepted head's code, run on the accepted head, so it may reach the network to fetch what the check needs; the
 // check's file rules hold otherwise. What keep names stays there from base to base, so the next base's prepare only
-// adds to it (an incremental build), and everything else untracked is cleaned away. Its git folder sits beside it,
-// out of the step's reach, since the bridge runs git there after the step.
+// adds to it (an incremental build), and everything else untracked is cleaned away; but only along main's history:
+// when the base the step last ran on isn't an ancestor of this one (main was reset past it, say), the tree starts
+// afresh, so nothing an undone step's prepare built outlives it. Its git folder sits beside it, out of the step's
+// reach, since the bridge runs git there after the step. The file prepared names the base the step last ran on, and
+// "passed" once it passed there.
 func (b *Bridge) prepareFor(ctx context.Context, repo, check string, decl CheckDecl) CheckRun {
 	failed := func(why string, err error) CheckRun {
 		return CheckRun{Status: CheckNotRun, Why: why, Output: clipText(err.Error(), checkOutput)}
 	}
 	dir := filepath.Join(b.Dir, "checks", "prepared", repo)
-	tree, tmp, marker := filepath.Join(dir, "tree"), filepath.Join(dir, "tmp"), filepath.Join(dir, "prepared")
+	tree, gitDir := filepath.Join(dir, "tree"), filepath.Join(dir, "git")
+	tmp, marker := filepath.Join(dir, "tmp"), filepath.Join(dir, "prepared")
 	base, err := b.git(ctx, check, "rev-parse", "refs/oas/base")
 	if err != nil {
 		return failed("your bridge couldn't read the base in the check's tree (output says why)", err)
 	}
-	if done, _ := os.ReadFile(marker); string(done) != base+"\n" {
-		os.Remove(marker)
-		if err := b.prepareTree(ctx, check, tree, filepath.Join(dir, "git"), decl); err != nil {
+	last, _ := os.ReadFile(marker)
+	ran, passed, _ := strings.Cut(strings.TrimSpace(string(last)), " ")
+	if ran != base || passed != "passed" {
+		if _, err := b.git(ctx, check, "merge-base", "--is-ancestor", ran, base); err != nil {
+			if ctx.Err() != nil {
+				return CheckRun{Status: CheckNotRun,
+					Why: "stopped: the bridge stopped, or the task has another submission"}
+			}
+			if err := errors.Join(os.RemoveAll(tree), os.RemoveAll(gitDir)); err != nil {
+				return failed("your bridge couldn't clear its prepared tree for a base that doesn't build on the "+
+					"last one prepared (output says why)", err)
+			}
+		}
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return failed("your bridge couldn't make its prepared tree's folder (output says why)", err)
+		}
+		if err := os.WriteFile(marker, []byte(base+"\n"), 0o600); err != nil {
+			return failed("your bridge couldn't record its prepared tree (output says why)", err)
+		}
+		if err := b.prepareTree(ctx, check, tree, gitDir, decl); err != nil {
 			return failed("your bridge couldn't bring its prepared tree to the base (output says why)", err)
 		}
 		os.RemoveAll(tmp)
@@ -509,7 +530,7 @@ func (b *Bridge) prepareFor(ctx context.Context, repo, check string, decl CheckD
 			run.Status, run.Exit = CheckNotRun, nil
 			return run
 		}
-		if err := os.WriteFile(marker, []byte(base+"\n"), 0o600); err != nil {
+		if err := os.WriteFile(marker, []byte(base+" passed\n"), 0o600); err != nil {
 			return failed("your bridge couldn't record its prepared tree (output says why)", err)
 		}
 	}

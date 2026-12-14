@@ -407,10 +407,11 @@ the first check on a new accepted head, it checks that head out there, cleans aw
 names, and runs `prepare` in it: once per head, however many submissions build on it. `prepare` runs only the accepted
 head's own code on the accepted head, never a submission's, and runs under the check's isolation but for one thing: it
 may reach the network, to fetch dependencies. Since what `keep` names stays from one head to the next, the next head's
-`prepare` only adds to it (an incremental `lake build`). Each check's copy then starts with what `keep` names, copied
-from the prepared tree, and builds only what the submission changed. A `prepare` that fails or runs past its timeout
-leaves the check unrun, says why in the report, and an accept is refused. What neither covers, a toolchain such as
-Lean's under `~/.elan`, must already be on the machine and readable.
+`prepare` only adds to it (an incremental `lake build`). What `keep` holds carries forward only along main's history: a
+head that doesn't descend from the last one prepared, after a `repo.reset` say, starts from a fresh tree. Each check's
+copy then starts with what `keep` names, copied from the prepared tree, and builds only what the submission changed. A
+`prepare` that fails or runs past its timeout leaves the check unrun, says why in the report, and an accept is refused.
+What neither covers, a toolchain such as Lean's under `~/.elan`, must already be on the machine and readable.
 
 The copy is a clone where the file system makes one (APFS on macOS, btrfs or XFS on Linux) and costs almost nothing;
 elsewhere, ext4 say, every check copies what `keep` names in full. A Lean `.lake` with Mathlib's build is several GB,

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
 )
 
 // The repository the prepare tests review changes to: its prepare step records each run in .lake, which it keeps,
@@ -86,6 +88,49 @@ func TestAPrepareStepRunsOncePerBase(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(b.Dir, "checks", "prepared", "lib", "tree", ".git")); err == nil {
 		t.Fatal("the prepared tree's git folder is in the tree")
 	}
+}
+
+// reset drops the repository's steps after the first keep, as a voted repo.reset does, and has b's swarm log it.
+func (c *codeRepo) reset(b *Bridge, keep int) {
+	c.steps = c.steps[:keep]
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	r := b.st.Repos["lib"]
+	r.Steps = append([]state.RepoStep{}, c.steps...)
+	r.Head = c.steps[keep-1].Head
+}
+
+// TestAKeptBuildDoesntOutliveAReset checks that what keep holds carries forward only along main's history: once main
+// is reset past the base prepare last ran on, the next base's prepared tree starts afresh, so a file an undone step's
+// prepare left where keep points (planted here) is gone, and the step runs again from a clean tree.
+func TestAKeptBuildDoesntOutliveAReset(t *testing.T) {
+	noSandbox(t)
+	repo := newCodeRepo(t, preparedRepo)
+	b := repo.reviewer()
+	check := func(id, log, planted string) {
+		t.Helper()
+		_, tr := verified(t, b, b.submitForTest(id, repo.change(map[string]*string{
+			"src/answer.sh": ptr("answer() { echo 42; } # " + id + "\n")}, id)))
+		if want := log + "planted: " + planted + "\n"; tr.Check.Status != CheckPassed ||
+			!strings.HasPrefix(tr.Check.Output, want) {
+			t.Fatalf("%s: check %+v; want a pass printing %q", id, tr.Check, want)
+		}
+	}
+	once := "prepared on a clean tree\n"
+	repo.advance(b, map[string]string{"src/notes.txt": "a step main will undo\n"})
+	check("t-1", once, "no")
+	lake := filepath.Join(b.Dir, "checks", "prepared", "lib", "tree", ".lake")
+	if err := os.WriteFile(filepath.Join(lake, "planted"), []byte("a build of the undone step's\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	repo.advance(b, map[string]string{"src/notes.txt": "a step on it\n"})
+	check("t-2", once+once, "yes")
+
+	repo.reset(b, 1)
+	repo.advance(b, map[string]string{"src/notes.txt": "a step in its place\n"})
+	check("t-3", once, "no")
+	repo.advance(b, map[string]string{"src/notes.txt": "a step on that\n"})
+	check("t-4", once+once, "no")
 }
 
 // TestAPrepareThatFailsRefusesTheAccept checks that a prepare step that fails or runs past its timeout leaves the
