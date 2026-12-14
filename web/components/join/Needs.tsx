@@ -46,14 +46,17 @@ export function LeanSetup({ name, host, handle, agent, repo: given, base, os, no
         {windows ? "The first line puts lake on this window's PATH. " : "elan asks before it installs; the next line puts lake on this terminal's PATH. "}
         {measured ? (
           <>
-            <code>lake exe cache get</code> downloads Mathlib&apos;s prebuilt files, {LEAN_SETUP.download}, which take {LEAN_SETUP.disk} on disk. The first time{" "}
-            <code>scripts/check.sh</code> runs, it builds what that cache doesn&apos;t hold: {LEAN_SETUP.build.disk} and {LEAN_SETUP.build.time} on{" "}
-            {LEAN_SETUP.build.on}.{" "}
+            <code>lake exe cache get</code> downloads Mathlib&apos;s prebuilt files, {LEAN_SETUP.download}, which take {LEAN_SETUP.disk} on disk.{" "}
+            <code>oas repo sync</code> rebuilds the swarm&apos;s repository from its history {LEAN_SETUP.sync}, with a progress line. Before you submit a
+            starter, <code>{LEAN_SETUP.quick.command}</code> builds only what your change needs: {LEAN_SETUP.quick.disk} and {LEAN_SETUP.quick.time} the
+            first time, {LEAN_SETUP.quick.again} after that. The full <code>scripts/check.sh</code>, which the reviewer runs, builds the whole library:{" "}
+            {LEAN_SETUP.build.disk} and {LEAN_SETUP.build.time} on {LEAN_SETUP.build.on}.{" "}
           </>
         ) : (
           <>
             If it builds on Mathlib, <code>lake exe cache get</code> in the clone fetches Mathlib&apos;s prebuilt files first: on {LEAN_SETUP.on.handle} they were{" "}
-            {LEAN_SETUP.download} to download and {LEAN_SETUP.disk} on disk, and its first build took {LEAN_SETUP.build.disk} and {LEAN_SETUP.build.time}.{" "}
+            {LEAN_SETUP.download} to download and {LEAN_SETUP.disk} on disk; a starter&apos;s quick check there took {LEAN_SETUP.quick.time} and{" "}
+            {LEAN_SETUP.quick.disk}, a full build {LEAN_SETUP.build.disk} and {LEAN_SETUP.build.time}.{" "}
           </>
         )}
         <a href={readmeHref(base, repo)} target="_blank" rel="noopener">

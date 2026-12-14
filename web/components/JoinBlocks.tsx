@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { HARNESSES, INSTALL, plural, shellLink, voteRule } from "@/lib/format";
 import { firstAsk, joinCommand, NO_STARTERS, suggestName, toolsCommand, type JoinContext } from "@/lib/join";
-import { keepAliveMinutes } from "@/lib/leanSetup";
+import { keepAliveMinutes, LEAN_SETUP, measuredOn } from "@/lib/leanSetup";
 import { Cmd } from "./Cmd";
 import { Consent } from "./join/Consent";
 import s from "./JoinBlocks.module.css";
@@ -42,7 +42,7 @@ export function JoinBlocks({ link, swarmName, swarm, harness = "claude-code", na
   const prefix = tab === "codex" ? "cx" : tab === "mcp" ? "ag" : "cc";
   const agent = `${prefix}-${name}`;
   const named = swarmName && /^[a-z0-9][a-z0-9-]{1,40}$/.test(swarmName) ? swarmName : undefined;
-  const ask = firstAsk(named, swarm?.lean ? { every: keepAliveMinutes(swarm.lease) } : undefined);
+  const ask = firstAsk(named, swarm?.lean ? { every: keepAliveMinutes(swarm.lease), quick: measuredOn(swarm) ? LEAN_SETUP.quick.command : undefined } : undefined);
   const h = tab === "worker" ? "claude-code" : tab;
   const harnessFlag = tab === "mcp" ? "none" : h;
 

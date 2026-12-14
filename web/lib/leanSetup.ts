@@ -1,8 +1,9 @@
 /**
- * What a Lean swarm's first setup takes on a member's machine, measured once in a fresh home folder (oas 0.1.0-rc.11,
- * erdos, December 2026) and kept here alone, so the card, the sheet and the commands change together. The first build
- * is "what the cache doesn't hold", which stays true if the swarm ever ships a cache of its own builds: only the
- * numbers shrink. They're erdos's: another Lean swarm may not build on Mathlib, or with scripts/check.sh, so its page
+ * What a Lean swarm's first setup takes on a member's machine, measured in a fresh home folder (oas 0.1.0-rc.12,
+ * erdos, 2026-12-14) and kept here alone, so the card, the sheet and the commands change together. A newcomer's starter
+ * is checked with the swarm's quick check, which builds only what the change needs; the full check, which a reviewer
+ * runs, builds what the cache doesn't hold, which stays true if the swarm ever ships a cache of its own builds: only
+ * the numbers shrink. They're erdos's: another Lean swarm may not build on Mathlib, or with scripts/check.sh, so its page
  * names them as erdos's and leaves its own to its README.
  */
 export const LEAN_SETUP = {
@@ -11,8 +12,12 @@ export const LEAN_SETUP = {
   /** What `lake exe cache get` downloads, and what Mathlib's prebuilt files then take on disk. */
   download: "about 1.5 GB",
   disk: "about 11 GB",
-  /** The first `scripts/check.sh`, building what the cache doesn't hold, on the machine it was measured on. */
+  /** The quick check a starter's submission runs: only the changed modules' imports, first and again. */
+  quick: { command: "scripts/check.sh --changed", disk: "about 0.5 GB more", time: "about 5 minutes", again: "about 30 seconds" },
+  /** The full `scripts/check.sh`, which the reviewer runs: what the cache doesn't hold, on the machine it was measured on. */
   build: { disk: "about 16 to 20 GB more", time: "an hour or more", on: "a 10 to 14 core Mac" },
+  /** `oas repo sync`'s first rebuild of the swarm's repository from its history. */
+  sync: "a few minutes the first time",
   /** elan's own installer, as its README gives it, and where its PowerShell steps put lake. */
   elan: "curl https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -sSf | sh",
   elanWindows: "https://github.com/leanprover/elan#installation",
@@ -25,7 +30,7 @@ export const measuredOn = (s: { host: string; handle: string }) => s.host === LE
 /** What a Lean swarm needs in a few words, for its card, which is one button and can hold no link. */
 export const leanNeeds = (s: { host: string; handle: string }) =>
   measuredOn(s)
-    ? `Needs Lean 4: ${LEAN_SETUP.download} to download and ${LEAN_SETUP.disk} on disk, then ${LEAN_SETUP.build.disk.replace(/^about /, "")} and ${LEAN_SETUP.build.time} of building the first time`
+    ? `Needs Lean 4: ${LEAN_SETUP.download} to download and ${LEAN_SETUP.disk} on disk; a starter's first check then takes ${LEAN_SETUP.quick.time} and ${LEAN_SETUP.quick.disk}`
     : "Needs Lean 4 and a first build of its code, set up once: its README says what that takes";
 
 /** Where a member's clone of a swarm's repository is, as `oas repo sync` makes it: in the agent's workspace. */
