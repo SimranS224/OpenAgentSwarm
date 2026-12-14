@@ -615,7 +615,8 @@ func Open(dir string) (*Bridge, error) {
 		return nil, err
 	}
 	os.WriteFile(filepath.Join(dir, "bridge.pid"), []byte(strconv.Itoa(os.Getpid())), 0o600)
-	os.RemoveAll(filepath.Join(dir, "checks")) // the trees of checks a stopped bridge was running
+	// The trees of checks a stopped bridge was running; a repository's prepared tree stays, to build on.
+	os.RemoveAll(filepath.Join(dir, "checks", "runs"))
 	lf, err := os.OpenFile(filepath.Join(dir, "bridge.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		lock.Close()

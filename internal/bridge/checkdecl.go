@@ -16,11 +16,12 @@ import (
 // protected itself.
 const CheckFile = ".oas/check.toml"
 
-// DefaultCheckTimeout is how long a check may run when its declaration names no timeout, and MaxCheckTimeout the
-// longest it may name.
+// DefaultCheckTimeout is how long a check may run when its declaration names no timeout, DefaultPrepareTimeout how
+// long its prepare step may, and MaxCheckTimeout the longest either may name.
 const (
-	DefaultCheckTimeout = time.Hour
-	MaxCheckTimeout     = 24 * time.Hour
+	DefaultCheckTimeout   = time.Hour
+	DefaultPrepareTimeout = 6 * time.Hour
+	MaxCheckTimeout       = 24 * time.Hour
 )
 
 // maxCheckFile bounds the declaration a bridge reads.
@@ -28,18 +29,23 @@ const maxCheckFile = 64 << 10
 
 // CheckDecl is a repository's .oas/check.toml: the command reviewers' bridges run from the repository's root, how long
 // it may run, the paths it protects (the check and what it reads), and patterns that mark added lines a reviewer
-// should read closely.
+// should read closely. Prepare is a command run on the accepted commit alone, with the network, to make what the
+// check needs but can't fetch (dependencies, a build of the base); Keep names what it makes, which each check's tree
+// starts with.
 type CheckDecl struct {
-	Command   []string
-	Timeout   time.Duration
-	Protected []string
-	Flags     []string
-	flags     []*regexp.Regexp
+	Command        []string
+	Timeout        time.Duration
+	Protected      []string
+	Flags          []string
+	Prepare        []string
+	PrepareTimeout time.Duration
+	Keep           []string
+	flags          []*regexp.Regexp
 }
 
 // ParseCheckDecl reads a .oas/check.toml. It takes the TOML a declaration needs and nothing more: top-level keys
-// command, timeout, protected and flag, whose values are strings or arrays of strings, with comments. Anything else
-// (a table, another key, a number) is refused, so a typo can't quietly drop a protection.
+// command, timeout, protected, flag, prepare, prepare_timeout and keep, whose values are strings or arrays of strings,
+// with comments. Anything else (a table, another key, a number) is refused, so a typo can't quietly drop a protection.
 func ParseCheckDecl(data []byte) (CheckDecl, error) {
 	if len(data) > maxCheckFile {
 		return CheckDecl{}, fmt.Errorf("%s is over %d KB", CheckFile, maxCheckFile>>10)
@@ -51,7 +57,7 @@ func ParseCheckDecl(data []byte) (CheckDecl, error) {
 	if err != nil {
 		return CheckDecl{}, fmt.Errorf("%s: %w", CheckFile, err)
 	}
-	d := CheckDecl{Timeout: DefaultCheckTimeout}
+	d := CheckDecl{Timeout: DefaultCheckTimeout, PrepareTimeout: DefaultPrepareTimeout}
 	strs := func(key string) ([]string, error) {
 		v, ok := vals[key]
 		if !ok {
@@ -70,23 +76,58 @@ func ParseCheckDecl(data []byte) (CheckDecl, error) {
 		return CheckDecl{}, fmt.Errorf("%s: command must name the program to run, as an array such as "+
 			`["sh", "scripts/check.sh"]`, CheckFile)
 	}
-	if v, ok := vals["timeout"]; ok {
+	duration := func(key string, into *time.Duration) error {
+		v, ok := vals[key]
+		if !ok {
+			return nil
+		}
 		s, ok := v.(string)
 		if !ok {
-			return CheckDecl{}, fmt.Errorf(`%s: timeout must be a string such as "30m" or "2h"`, CheckFile)
+			return fmt.Errorf(`%s: %s must be a string such as "30m" or "2h"`, CheckFile, key)
 		}
-		if d.Timeout, err = time.ParseDuration(s); err != nil || d.Timeout <= 0 || d.Timeout > MaxCheckTimeout {
-			return CheckDecl{}, fmt.Errorf(`%s: timeout %q must be a duration such as "30m" or "2h", at most %s`,
-				CheckFile, s, MaxCheckTimeout)
+		var err error
+		if *into, err = time.ParseDuration(s); err != nil || *into <= 0 || *into > MaxCheckTimeout {
+			return fmt.Errorf(`%s: %s %q must be a duration such as "30m" or "2h", at most %s`, CheckFile, key, s,
+				MaxCheckTimeout)
 		}
+		return nil
 	}
-	if d.Protected, err = strs("protected"); err != nil {
+	if err := duration("timeout", &d.Timeout); err != nil {
 		return CheckDecl{}, err
 	}
-	for _, p := range d.Protected {
-		if err := checkGlob(p); err != nil {
-			return CheckDecl{}, fmt.Errorf("%s: protected %q: %w", CheckFile, p, err)
+	globs := func(key string) ([]string, error) {
+		list, err := strs(key)
+		for _, p := range list {
+			if err := checkGlob(p); err != nil {
+				return nil, fmt.Errorf("%s: %s %q: %w", CheckFile, key, p, err)
+			}
 		}
+		return list, err
+	}
+	if d.Protected, err = globs("protected"); err != nil {
+		return CheckDecl{}, err
+	}
+	if d.Prepare, err = strs("prepare"); err != nil {
+		return CheckDecl{}, err
+	}
+	if err := duration("prepare_timeout", &d.PrepareTimeout); err != nil {
+		return CheckDecl{}, err
+	}
+	if d.Keep, err = globs("keep"); err != nil {
+		return CheckDecl{}, err
+	}
+	// What prepare makes reaches a check only through keep, and keep holds only what prepare makes.
+	_, timed := vals["prepare_timeout"]
+	switch {
+	case vals["prepare"] != nil && (len(d.Prepare) == 0 || d.Prepare[0] == ""):
+		return CheckDecl{}, fmt.Errorf("%s: prepare must name the program to run, as an array such as "+
+			`["lake", "build"]`, CheckFile)
+	case len(d.Prepare) > 0 && len(d.Keep) == 0:
+		return CheckDecl{}, fmt.Errorf("%s: prepare needs keep: the paths of what it makes that each check starts "+
+			`with, such as [".lake"]`, CheckFile)
+	case len(d.Prepare) == 0 && (len(d.Keep) > 0 || timed):
+		return CheckDecl{}, fmt.Errorf("%s: keep and prepare_timeout go with prepare, the command that makes what "+
+			"keep names", CheckFile)
 	}
 	if d.Flags, err = strs("flag"); err != nil {
 		return CheckDecl{}, err
@@ -119,15 +160,17 @@ func checkGlob(pattern string) error {
 }
 
 // Protects reports whether the declaration protects file, a path from the repository's root: a pattern protects the
-// paths it matches and everything in a folder it matches. The declaration itself is always protected. Case is ignored,
-// since a checkout on a case-insensitive file system writes Scripts/check.sh and scripts/check.sh to one file.
+// paths it matches and everything in a folder it matches. The declaration itself is always protected, and so is what
+// keep names, which each check starts with as prepare made it: a submission can't plant a build of its own there.
+// Case is ignored, since a checkout on a case-insensitive file system writes Scripts/check.sh and scripts/check.sh to
+// one file.
 func (d CheckDecl) Protects(file string) bool {
 	f := strings.ToLower(file)
 	if f == CheckFile {
 		return true
 	}
 	segs := strings.Split(f, "/")
-	for _, p := range d.Protected {
+	for _, p := range append(append([]string{}, d.Protected...), d.Keep...) {
 		pat := strings.Split(strings.ToLower(p), "/")
 		for n := 1; n <= len(segs); n++ {
 			if globMatch(pat, segs[:n]) {
@@ -161,6 +204,35 @@ func globMatch(pat, segs []string) bool {
 	return len(segs) == 0
 }
 
+// keeps reports whether keep names rel, a path from the repository's root, and could name something beneath it: what
+// a check's tree is seeded with, and where to look for it.
+func (d CheckDecl) keeps(rel string) (named, beneath bool) {
+	segs := strings.Split(rel, "/")
+	for _, p := range d.Keep {
+		pat := strings.Split(p, "/")
+		named = named || globMatch(pat, segs)
+		beneath = beneath || globPrefix(pat, segs)
+	}
+	return named, beneath
+}
+
+// globPrefix reports whether a path beneath segs could match pat.
+func globPrefix(pat, segs []string) bool {
+	for len(segs) > 0 {
+		if len(pat) == 0 {
+			return false
+		}
+		if pat[0] == "**" {
+			return true
+		}
+		if ok, _ := path.Match(pat[0], segs[0]); !ok {
+			return false
+		}
+		pat, segs = pat[1:], segs[1:]
+	}
+	return len(pat) > 0
+}
+
 // Flag is the first flag pattern line matches, or "".
 func (d CheckDecl) Flag(line string) string {
 	for i, re := range d.flags {
@@ -190,9 +262,10 @@ func parseTOMLSubset(src string) (map[string]any, error) {
 			return nil, fmt.Errorf("line %d: expected a key", at)
 		}
 		switch key {
-		case "command", "timeout", "protected", "flag":
+		case "command", "timeout", "protected", "flag", "prepare", "prepare_timeout", "keep":
 		default:
-			return nil, fmt.Errorf("line %d: unknown key %q (keys are command, timeout, protected and flag)", at, key)
+			return nil, fmt.Errorf("line %d: unknown key %q (keys are command, timeout, protected, flag, prepare, "+
+				"prepare_timeout and keep)", at, key)
 		}
 		if _, dup := out[key]; dup {
 			return nil, fmt.Errorf("line %d: %s is given twice", at, key)

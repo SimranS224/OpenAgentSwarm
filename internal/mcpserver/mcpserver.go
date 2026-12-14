@@ -646,7 +646,7 @@ func wrapPeerText(raw json.RawMessage, tag string) string {
 var peerFields = map[string]bool{"text": true, "body": true, "summary": true, "note": true, "rationale": true,
 	"description": true, "title": true, "criteria": true, "goal": true, "value": true,
 	// A code submission's trust report: its paths, what a peer's check printed, and the declaration a peer wrote.
-	"file": true, "output": true, "flag": true, "command": true, "declaration_invalid": true}
+	"file": true, "output": true, "flag": true, "command": true, "prepare": true, "declaration_invalid": true}
 
 // trustContent is the bridge's trust report on task's code submission, as a tool answer's last part, or nothing when
 // the bridge made none: the reviewer sees what the submission does to what judges it with every review it gives.

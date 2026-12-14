@@ -2226,10 +2226,12 @@ A conforming member checks everything the host serves:
    Before its member accepts a code submission, a bridge reads `.oas/check.toml` from the submission's base, never
    from the submission, and runs the declared command from the repository's root on the submission's tree with every
    protected path as the base has it, sandboxed with no network and writes only in that tree and a temporary folder,
-   for at most the declared timeout. It refuses the accept if the declaration doesn't parse, if the check fails, runs
-   past its timeout or can't run sandboxed, and, unless the person accepts from a terminal, if the submission adds,
-   deletes or changes a protected path. It shows the reviewer the protected paths changed, the added lines a `flag`
-   pattern matches and the check's result. A repository without the file is reviewed as before.
+   for at most the declared timeout. A declared `prepare` command runs first, once per base, on the base alone,
+   sandboxed the same way but with the network, and the check's tree starts with what `keep` names from its run;
+   `keep`'s paths are protected too. It refuses the accept if the declaration doesn't parse, if `prepare` or the check
+   fails, runs past its timeout or can't run sandboxed, and, unless the person accepts from a terminal, if the
+   submission adds, deletes or changes a protected path. It shows the reviewer the protected paths changed, the added
+   lines a `flag` pattern matches and the check's result. A repository without the file is reviewed as before.
 10. Every 10 seconds, each standby the policy names: its latest checkpoint verifies against the host's `vkey` and
    carries the standby's cosignature, and its root equals the root of the bridge's own entries at that size (a
    different root is a fork the host signed). Only the host's checkpoint of the current tenure is compared, one whose

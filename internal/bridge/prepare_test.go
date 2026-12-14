@@ -1,0 +1,184 @@
+package bridge
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// The repository the prepare tests review changes to: its prepare step records each run in .lake, which it keeps,
+// and says whether it found the untracked file it left the last time; its check prints that record and whether a
+// file a submission might plant in .lake is there.
+var preparedRepo = map[string]string{
+	CheckFile: `command = ["sh", "scripts/check.sh"]
+timeout = "1m"
+protected = ["scripts"]
+prepare = ["sh", "scripts/prepare.sh"]
+keep = [".lake"]
+`,
+	"scripts/prepare.sh": `mkdir -p .lake
+if [ -e junk ]; then echo "prepared on a dirty tree" >> .lake/log; else echo "prepared on a clean tree" >> .lake/log; fi
+touch junk
+`,
+	"scripts/check.sh": `cat .lake/log
+if [ -e .lake/planted ]; then echo "planted: yes"; else echo "planted: no"; fi
+. ./src/answer.sh
+[ "$(answer)" = 42 ]
+`,
+	"src/answer.sh": "answer() { echo 42; }\n",
+}
+
+// advance accepts a step on the repository and has b's swarm log it, as the head a submission builds on next.
+func (c *codeRepo) advance(b *Bridge, files map[string]string) {
+	step := c.step(files, "another step")
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	r := b.st.Repos["lib"]
+	r.Steps = append(r.Steps, step)
+	r.Head = step.Head
+}
+
+// TestAPrepareStepRunsOncePerBase checks that the prepare step runs once on each base, however many submissions build
+// on it; that what keep names stays from one base to the next while everything else untracked is cleaned away; that
+// each check starts with what prepare made; and that a submission can't plant files where keep points, nor change
+// the step, both of which are protected changes.
+func TestAPrepareStepRunsOncePerBase(t *testing.T) {
+	noSandbox(t)
+	repo := newCodeRepo(t, preparedRepo)
+	b := repo.reviewer()
+	check := func(id string, edits map[string]*string, log string, planted string, protected string) *TrustReport {
+		t.Helper()
+		task := b.submitForTest(id, repo.change(edits, id))
+		rev, tr := verified(t, b, task)
+		var prot []string
+		for _, p := range tr.Protected {
+			prot = append(prot, p.File+":"+p.Change)
+		}
+		if tr.Check.Status != CheckPassed || !strings.HasPrefix(tr.Check.Output, log+"planted: "+planted+"\n") ||
+			strings.Join(prot, ",") != protected {
+			t.Fatalf("%s: protected %q, check %+v; want a pass printing %q, planted %s, protected %q", id, prot,
+				tr.Check, log, planted, protected)
+		}
+		if tr.Prepare != "sh scripts/prepare.sh" || tr.PrepareTimeout != "6h0m0s" {
+			t.Fatalf("%s: the report's prepare step %q, %q", id, tr.Prepare, tr.PrepareTimeout)
+		}
+		err := b.trustRefusal(context.Background(), task, rev, false)
+		if (err == nil) != (protected == "") {
+			t.Fatalf("%s: refusal %v", id, err)
+		}
+		return tr
+	}
+	once := "prepared on a clean tree\n"
+	check("t-1", map[string]*string{"src/answer.sh": ptr("answer() { echo $((6 * 7)); }\n")}, once, "no", "")
+	check("t-2", map[string]*string{"src/answer.sh": ptr("answer() { echo 42; } # again\n")}, once, "no", "")
+	check("t-3", map[string]*string{".lake/planted": ptr("a build of its own\n")}, once, "no", ".lake/planted:added")
+	check("t-4", map[string]*string{CheckFile: ptr(strings.Replace(preparedRepo[CheckFile], "scripts/prepare.sh",
+		"src/answer.sh", 1))}, once, "no", CheckFile+":modified")
+
+	repo.advance(b, map[string]string{"src/notes.txt": "a new base\n"})
+	check("t-5", map[string]*string{"src/answer.sh": ptr("answer() { echo 42; } # on the new base\n")}, once+once,
+		"no", "")
+	if _, err := os.Stat(filepath.Join(b.Dir, "checks", "prepared", "lib", "tree", ".git")); err == nil {
+		t.Fatal("the prepared tree's git folder is in the tree")
+	}
+}
+
+// TestAPrepareThatFailsRefusesTheAccept checks that a prepare step that fails or runs past its timeout leaves the
+// check unrun, says why in the report with the step's output, and refuses the accept, and that an accept while the
+// step runs is told to come back.
+func TestAPrepareThatFailsRefusesTheAccept(t *testing.T) {
+	noSandbox(t)
+	saved := checkWait
+	checkWait = 100 * time.Millisecond
+	t.Cleanup(func() { checkWait = saved })
+	for _, c := range []struct{ name, prepare, why, output string }{
+		{"fails", `prepare = ["sh", "-c", "echo the mirror is down; exit 3"]`,
+			"the repository's prepare step, as the base declares it, failed on the base (exit 3", "the mirror is down"},
+		{"runs too long", "prepare = [\"sleep\", \"30\"]\nprepare_timeout = \"2s\"",
+			"the repository's prepare step ran past its timeout (2s)", ""},
+	} {
+		files := map[string]string{}
+		for k, v := range preparedRepo {
+			files[k] = v
+		}
+		files[CheckFile] = strings.Replace(files[CheckFile], `prepare = ["sh", "scripts/prepare.sh"]`, c.prepare, 1)
+		repo := newCodeRepo(t, files)
+		b := repo.reviewer()
+		task := b.submitForTest("t-1", repo.change(map[string]*string{"src/answer.sh": ptr("answer() { echo 42; }\n#\n")},
+			c.name))
+		ctx := context.Background()
+		rev, err := b.VerifyCode(ctx, task)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.output == "" {
+			for deadline := time.Now().Add(time.Minute); b.TrustOf(task).Check.Status != CheckPreparing; {
+				if time.Now().After(deadline) {
+					t.Fatalf("%s: the step didn't start: %+v", c.name, b.TrustOf(task).Check)
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			if err := b.trustRefusal(ctx, task, rev, false); err == nil ||
+				!strings.Contains(err.Error(), "still preparing the commit it builds on") {
+				t.Fatalf("%s: an accept while the step runs: %v", c.name, err)
+			}
+		}
+		tr := b.waitCheck(ctx, task, time.Minute)
+		if tr.Check.Status != CheckNotRun || !strings.Contains(tr.Check.Why, c.why) ||
+			!strings.Contains(tr.Check.Output, c.output) || tr.Check.Exit != nil {
+			t.Fatalf("%s: check %+v", c.name, tr.Check)
+		}
+		err = b.trustRefusal(ctx, task, rev, false)
+		if err == nil || !strings.Contains(err.Error(), c.why) || strings.Contains(err.Error(), "mirror is down") {
+			t.Fatalf("%s: refusal %v", c.name, err)
+		}
+	}
+}
+
+// TestAPrepareStepHasTheNetworkAndTheCheckDoesnt runs a prepare step and a check in the sandbox: the step reaches a
+// server on this machine and keeps what it said, and the check reads that but can't reach the server itself.
+func TestAPrepareStepHasTheNetworkAndTheCheckDoesnt(t *testing.T) {
+	if _, err := checkSandbox([]string{"true"}, t.TempDir(), t.TempDir(), false); err != nil {
+		t.Skipf("no sandbox here, so no check would run: %v", err)
+	}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			fmt.Fprintln(c, "hello from the network")
+			c.Close()
+		}
+	}()
+	dial := `exec 3<>/dev/tcp/127.0.0.1/` + fmt.Sprint(l.Addr().(*net.TCPAddr).Port)
+	repo := newCodeRepo(t, map[string]string{
+		CheckFile: `command = ["bash", "scripts/check.sh"]
+timeout = "1m"
+prepare = ["bash", "scripts/prepare.sh"]
+keep = [".lake"]
+`,
+		"scripts/prepare.sh": "mkdir -p .lake\n" + dial + "\nhead -n 1 <&3 > .lake/marker\n",
+		"scripts/check.sh": "cat .lake/marker\nif (" + dial + ") 2>/dev/null; then echo \"the check reached the " +
+			"network\"; exit 1; fi\necho \"the check has no network\"\n",
+		"src/answer.sh": "answer() { echo 42; }\n",
+	})
+	b := repo.reviewer()
+	task := b.submitForTest("t-1", repo.change(map[string]*string{"src/answer.sh": ptr("answer() { echo 42; } #\n")},
+		"honest"))
+	_, tr := verified(t, b, task)
+	if tr.Check.Status != CheckPassed || !strings.Contains(tr.Check.Output, "hello from the network") ||
+		!strings.Contains(tr.Check.Output, "the check has no network") {
+		t.Fatalf("check %+v", tr.Check)
+	}
+}

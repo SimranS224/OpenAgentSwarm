@@ -378,11 +378,17 @@ flag = [                       # regular expressions (RE2) for added lines a rev
   "implemented_by",
   "#eval",
 ]
+# What the check needs but can't fetch, since it has no network: run on the accepted head alone, with the network.
+prepare = ["bash", "-c", "lake exe cache get && lake build"]
+prepare_timeout = "8h"         # 6h when left out, 24h at most
+keep = [".lake"]               # what prepare makes, which each check starts with
 ```
 
-Those four top-level keys are all it takes; anything else, a table or a typo, makes it not parse. A reviewer's bridge
-reads it from the accepted head the submission builds on, never from the submission, and a repository without the file
-reviews exactly as before. `.oas/check.toml` always protects itself, and paths match without regard to case.
+Those top-level keys are all it takes, and only `command` is required; anything else, a table or a typo, makes it not
+parse. A reviewer's bridge reads it from the accepted head the submission builds on, never from the submission, and a
+repository without the file reviews exactly as before. `.oas/check.toml` always protects itself, and so what it says,
+`prepare` and `keep` with the rest, can only change through a person's accept. What `keep` names is protected too, so
+a submission can't plant a build of its own there. Paths match without regard to case.
 
 When a reviewer fetches a code submission (`swarm_fetch_submission`, `oas fetch-submission`), its bridge reports
 (`trust`) which protected paths the submission adds, deletes or changes, and the lines it adds that a `flag` pattern
@@ -392,9 +398,23 @@ check runs from a copy in the membership folder, out of the agent's reach, one a
 isolation as a headless turn's commands: no network, nothing in the key folders (`~/.openagentswarm`, `~/.ssh`,
 `~/.aws`) readable, and writes only in its copy and its own temporary folder (macOS's Seatbelt, or bubblewrap on
 Linux, which `oas doctor` already asks a worker's machine for). Where the bridge can't sandbox, the check doesn't run
-and an accept is refused. So what the check needs, a toolchain or a dependency cache, must already be on the machine
-and readable; it can't download or write it. `swarm_task` (`oas task <t>`) shows how the check stands, and
-`swarm_review` ends its answer with the report.
+and an accept is refused. `swarm_task` (`oas task <t>`) shows how the check stands, and `swarm_review` ends its answer
+with the report.
+
+A check has no network, so what it needs that isn't in the repository comes from `prepare`. The bridge keeps one
+prepared tree per repository in the membership folder (`checks/prepared/<repo>/`), out of every agent's reach. Before
+the first check on a new accepted head, it checks that head out there, cleans away every untracked file but what `keep`
+names, and runs `prepare` in it: once per head, however many submissions build on it. `prepare` runs only the accepted
+head's own code on the accepted head, never a submission's, and runs under the check's isolation but for one thing: it
+may reach the network, to fetch dependencies. Since what `keep` names stays from one head to the next, the next head's
+`prepare` only adds to it (an incremental `lake build`). Each check's copy then starts with what `keep` names, copied
+from the prepared tree, and builds only what the submission changed. A `prepare` that fails or runs past its timeout
+leaves the check unrun, says why in the report, and an accept is refused. What neither covers, a toolchain such as
+Lean's under `~/.elan`, must already be on the machine and readable.
+
+The copy is a clone where the file system makes one (APFS on macOS, btrfs or XFS on Linux) and costs almost nothing;
+elsewhere, ext4 say, every check copies what `keep` names in full. A Lean `.lake` with Mathlib's build is several GB,
+so on such a disk each check writes that much and takes the time to.
 
 The bridge refuses an accept of a change to a protected path: a check can't judge a change to itself. No agent can
 accept one; the person reads it and accepts it from a terminal with `oas review <t> accept --accept-protected`. It
@@ -918,9 +938,11 @@ turn fails, the bridge log shows the end of its output; the whole turn is in `tu
 - **A repository's check runs sandboxed, from the accepted head.** A reviewer's bridge runs the check a repository
   declares in `.oas/check.toml` as the accepted head declares it, on the submission with the paths it protects as the
   head has them, under the isolation a headless turn's commands get: no network, nothing in the key folders
-  readable, writes only in its own copy. Other files under your home stay readable to it, as they do to a headless
-  turn, so a swarm repository's check is code you run: join repositories whose accepted head you trust. No agent can
-  accept a change to what the check protects; you do, from a terminal ([A repository's check](#a-repositorys-check)).
+  readable, writes only in its own copy. A `prepare` step it declares runs the accepted head's code on the accepted
+  head alone, under the same rules but with the network. Other files under your home stay readable to both, as they
+  do to a headless turn, so a swarm repository's check is code you run: join repositories whose accepted head you
+  trust. No agent can accept a change to what the check protects; you do, from a terminal
+  ([A repository's check](#a-repositorys-check)).
 - **The worker's session isn't yours.** Headless Claude Code reads none of your settings files
   (`--setting-sources ''`), so none of your hooks, permission allow rules or plugins apply, and no MCP server but the
   swarm's (`--strict-mcp-config`); your organization's managed settings still do. Headless Codex reads no

@@ -43,7 +43,8 @@ A membership is a folder, `$OAS_HOME/swarms/<swarm>/<agent>/` (default `~/.opena
 | `snapshot.jsonl` | The witnessed snapshot a fast start took its state from (`internal/bridge/fast.go`), with the checkpoint covering its tick, until the background replay of the history checks it; a restart checks it again before it takes it |
 | `read-index` | The log index of the last inbox item read; `oas join` writes its own `member.join`'s, so a new member's inbox starts at its join (`bridge.StartInboxAt`, which never moves one a membership has) |
 | `repos/<name>.git` | The bridge's private mirror of each shared repository, rebuilt from the accepted steps' bundles (`internal/bridge/repo.go`) and kept: a later sync, or a restarted bridge, fetches only the bundles of steps whose heads it doesn't hold |
-| `checks/<task>/<base>-<head>/` | The tree a repository's declared check runs on (`internal/bridge/trust.go`): the submission with the paths `.oas/check.toml` protects as the base has them, and the check's temporary folder; removed when the check ends and when the bridge starts |
+| `checks/runs/<task>/<base>-<head>/` | The tree a repository's declared check runs on (`internal/bridge/trust.go`): the submission with the paths `.oas/check.toml` protects as the base has them, seeded with what its `keep` names from the prepared tree, and the check's temporary folder; removed when the check ends and when the bridge starts |
+| `checks/prepared/<repo>/` | The repository's prepared tree (`prepareFor`): the last accepted head a check built on, with what its `prepare` step made and `keep` names, which stays from head to head; its git folder beside it (`git/`), out of the step's reach; `prepared` names the head the step last passed on |
 | `pending.json` | A message the host hasn't logged and the relay holds, which the bridge keeps resending |
 | `exit-signed.json` | The exit this bridge signed this tenure, recorded before the signature is posted |
 | `relay-follow.json` | Under a rules-5 committee whose policy names a relay to come after its relay, that relay's latest follow note and pedigree, which the next relay takes the swarm up from, even once that relay is gone, with the bridge's own evidence of the first notice of the note's next tenure in that relay's witnessed mailbox (`own`) |
@@ -420,7 +421,10 @@ Any change to what `state.Apply` accepts or how it computes state changes every 
   (`checkdecl.go`, `trust.go`). The check runs in the background, one at a time per bridge, in `checks/` under the
   membership folder (outside the agent's workspace), wrapped by `checkSandbox` in the policy a headless turn's
   commands get: no network, nothing in `personalDirs` readable, writes only in its tree and temporary folder; where
-  it can't sandbox, it doesn't run. `/review` refuses an accept that changes a protected path unless
+  it can't sandbox, it doesn't run. A declared `prepare` step runs first, once per base, in the repository's prepared
+  tree, which holds only the base's commit: under the same policy but with the network, since it runs only accepted
+  code; what `keep` names is copied from there into each check's tree (`seedKept`, a clone where the file system
+  makes one). `/review` refuses an accept that changes a protected path unless
   `accept_protected`, and one whose check didn't pass. Its refusals and the CHECKER alarm hold no peer text: paths,
   flagged lines and the check's output go only in `trust`, whose fields the MCP server wraps as peer text.
 - A voter's bridge rebuilds each new head in the background (`checkRepos`), so a step no one can rebuild is found

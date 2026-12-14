@@ -180,7 +180,7 @@ func (b *Bridge) submitForTest(id string, g *state.GitChange) *state.Task {
 // (TestTheCheckSandbox), and CI's Linux runners can't make one.
 func noSandbox(t *testing.T) {
 	saved := checkSandbox
-	checkSandbox = func(argv []string, tree, tmp string) ([]string, error) { return argv, nil }
+	checkSandbox = func(argv []string, tree, tmp string, network bool) ([]string, error) { return argv, nil }
 	t.Cleanup(func() { checkSandbox = saved })
 }
 
@@ -259,8 +259,8 @@ func TestTheBasesCheckJudgesASubmission(t *testing.T) {
 		if err := own.Run(); (err == nil) != c.ownPasses {
 			t.Errorf("%s: the submission's own check on its own tree: %v, want passing %v", c.name, err, c.ownPasses)
 		}
-		if _, err := os.Stat(filepath.Join(b.Dir, "checks", id)); err == nil {
-			if entries, _ := os.ReadDir(filepath.Join(b.Dir, "checks", id)); len(entries) > 0 {
+		if _, err := os.Stat(filepath.Join(b.Dir, "checks", "runs", id)); err == nil {
+			if entries, _ := os.ReadDir(filepath.Join(b.Dir, "checks", "runs", id)); len(entries) > 0 {
 				t.Errorf("%s: the check's tree is left in the membership folder", c.name)
 			}
 		}
@@ -311,7 +311,7 @@ func TestTheReportFlagsAddedLines(t *testing.T) {
 // nothing and refuses nothing more than before.
 func TestARepositoryWithoutACheckReviewsAsBefore(t *testing.T) {
 	saved := checkSandbox
-	checkSandbox = func([]string, string, string) ([]string, error) {
+	checkSandbox = func([]string, string, string, bool) ([]string, error) {
 		t.Error("a check ran in a repository that declares none")
 		return nil, fmt.Errorf("no")
 	}

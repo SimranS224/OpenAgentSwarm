@@ -7,10 +7,14 @@ import (
 )
 
 // erdosCheck is the declaration a Lean repository like erdos would give: its check script, the axiom checker it runs,
-// and the build files that pick the toolchain and the dependencies.
+// the build files that pick the toolchain and the dependencies, and the step that fetches Mathlib's build and builds
+// the accepted head, whose .lake each check starts with.
 const erdosCheck = `# What every reviewer's bridge runs on a submission, from the repository's root.
 command = ["bash", "scripts/check.sh"]
 timeout = "2h"
+prepare = ["bash", "-c", "lake exe cache get && lake build"]
+prepare_timeout = "8h"
+keep = [".lake"]
 protected = [
   "scripts/**",         # the check and the axiom checker
   "lakefile.lean",
@@ -39,25 +43,29 @@ func TestACheckDeclarationParses(t *testing.T) {
 		t.Fatal(err)
 	}
 	if strings.Join(d.Command, " ") != "bash scripts/check.sh" || d.Timeout != 2*time.Hour || len(d.Protected) != 4 ||
-		len(d.Flags) != 10 {
+		len(d.Flags) != 10 || len(d.Prepare) != 3 || d.Prepare[2] != "lake exe cache get && lake build" ||
+		d.PrepareTimeout != 8*time.Hour || strings.Join(d.Keep, ",") != ".lake" {
 		t.Fatalf("read %+v", d)
 	}
 	for file, want := range map[string]bool{
-		"scripts/check.sh":         true,
-		"scripts/AxiomCheck.lean":  true,
-		"scripts/lib/new.lean":     true, // a file the check would import, added under a protected folder
-		"Scripts/Check.sh":         true, // the same file on a case-insensitive checkout
-		"lakefile.lean":            true,
-		"LEAN-TOOLCHAIN":           true,
-		".oas/check.toml":          true, // always, though no pattern names it
-		".OAS/Check.toml":          true,
-		"Erdos/Problem30.lean":     false,
-		"lakefile.lean.bak":        false,
-		"docs/scripts/check.sh":    false,
-		".oas/notes.md":            false,
-		"lean-toolchain/whatever":  true, // what's in a folder a pattern names
-		"scriptsx/check.sh":        false,
-		"lake-manifest.json.extra": false,
+		"scripts/check.sh":            true,
+		"scripts/AxiomCheck.lean":     true,
+		"scripts/lib/new.lean":        true, // a file the check would import, added under a protected folder
+		"Scripts/Check.sh":            true, // the same file on a case-insensitive checkout
+		"lakefile.lean":               true,
+		"LEAN-TOOLCHAIN":              true,
+		".oas/check.toml":             true, // always, though no pattern names it
+		".OAS/Check.toml":             true,
+		"Erdos/Problem30.lean":        false,
+		"lakefile.lean.bak":           false,
+		"docs/scripts/check.sh":       false,
+		".oas/notes.md":               false,
+		"lean-toolchain/whatever":     true, // what's in a folder a pattern names
+		"scriptsx/check.sh":           false,
+		"lake-manifest.json.extra":    false,
+		".lake/build/lib/Erdos.olean": true, // what keep names is what the check starts with
+		".lake":                       true,
+		"src/.lake/x":                 false,
 	} {
 		if got := d.Protects(file); got != want {
 			t.Errorf("Protects(%q) = %v, want %v", file, got, want)
@@ -76,8 +84,22 @@ func TestACheckDeclarationParses(t *testing.T) {
 		}
 	}
 	plain, err := ParseCheckDecl([]byte(`command = ["make", "check"]`))
-	if err != nil || plain.Timeout != DefaultCheckTimeout || plain.Protects("Makefile") || !plain.Protects(CheckFile) {
+	if err != nil || plain.Timeout != DefaultCheckTimeout || plain.Protects("Makefile") || !plain.Protects(CheckFile) ||
+		plain.Prepare != nil || plain.PrepareTimeout != DefaultPrepareTimeout {
 		t.Fatalf("a declaration of only a command: %+v, %v", plain, err)
+	}
+	deep, err := ParseCheckDecl([]byte("command = [\"make\"]\nprepare = [\"make\", \"deps\"]\n" +
+		`keep = [".lake", "build/**/cache"]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rel, want := range map[string][2]bool{
+		".lake": {true, false}, ".lake/packages": {false, false}, "build": {false, true},
+		"build/x/y": {false, true}, "build/x/cache": {true, true}, "src": {false, false}, ".LAKE": {false, false},
+	} {
+		if named, beneath := deep.keeps(rel); named != want[0] || beneath != want[1] {
+			t.Errorf("keeps(%q) = %v, %v, want %v", rel, named, beneath, want)
+		}
 	}
 	esc, err := ParseCheckDecl([]byte(`command = ["sh", "-c", "printf 'é\t\"x\"\\n'"]`))
 	if err != nil || esc.Command[2] != "printf 'é\t\"x\"\\n'" {
@@ -92,29 +114,36 @@ func TestACheckDeclarationRefusesWhatItDoesntTake(t *testing.T) {
 		``:                       "command must name the program",
 		`command = []`:           "command must name the program",
 		`command = "make check"`: "command must be an array of strings",
-		`command = ["make"]` + "\nprotect = [\"a\"]":        `line 2: unknown key "protect"`,
-		`command = ["make"]` + "\n[check]":                  "line 2: tables aren't part of",
-		`command = ["make"]` + "\ncommand = [\"x\"]":        "line 2: command is given twice",
-		`command = ["make"]` + "\ntimeout = 30":             `expected a string`,
-		`command = ["make"]` + "\ntimeout = \"soon\"":       `timeout "soon" must be a duration`,
-		`command = ["make"]` + "\ntimeout = \"25h\"":        "at most 24h0m0s",
-		`command = ["make"]` + "\ntimeout = \"-1m\"":        "must be a duration",
-		`command = ["make"]` + "\nprotected = [\"/etc\"]":   "from the repository's root",
-		`command = ["make"]` + "\nprotected = [\"a/../b\"]": "can't be empty, . or ..",
-		`command = ["make"]` + "\nprotected = [\"a/\"]":     "from the repository's root",
-		`command = ["make"]` + "\nprotected = [\"[a\"]":     "syntax error in pattern",
-		`command = ["make"]` + "\nflag = [\"(\"]":           "isn't a regular expression",
-		`command = ["make"]` + "\nflag = \"sorry\"":         "flag must be an array of strings",
-		`command = ["make"` + "\n":                          "expected , or ]",
-		`command = ["make] `:                                "a string isn't closed",
-		"command = [\"ma\nke\"]":                            "a string ends at the end of its line",
-		`command = ["""make"""]`:                            "multi-line strings",
-		`command = ["make"] extra`:                          "unexpected text after command's value",
-		`command = ["\q"]`:                                  `\q isn't an escape`,
-		`command = ["\u12"]`:                                `\u needs 4 hex digits`,
-		`command = ["\uD800"]`:                              "isn't a character",
-		"command = [\"\xff\"]":                              "isn't UTF-8",
-		`command = ["make"]` + strings.Repeat("\n", 65<<10): "over 64 KB",
+		`command = ["make"]` + "\nprotect = [\"a\"]":                                               `line 2: unknown key "protect"`,
+		`command = ["make"]` + "\n[check]":                                                         "line 2: tables aren't part of",
+		`command = ["make"]` + "\ncommand = [\"x\"]":                                               "line 2: command is given twice",
+		`command = ["make"]` + "\ntimeout = 30":                                                    `expected a string`,
+		`command = ["make"]` + "\ntimeout = \"soon\"":                                              `timeout "soon" must be a duration`,
+		`command = ["make"]` + "\ntimeout = \"25h\"":                                               "at most 24h0m0s",
+		`command = ["make"]` + "\ntimeout = \"-1m\"":                                               "must be a duration",
+		`command = ["make"]` + "\nprotected = [\"/etc\"]":                                          "from the repository's root",
+		`command = ["make"]` + "\nprotected = [\"a/../b\"]":                                        "can't be empty, . or ..",
+		`command = ["make"]` + "\nprotected = [\"a/\"]":                                            "from the repository's root",
+		`command = ["make"]` + "\nprotected = [\"[a\"]":                                            "syntax error in pattern",
+		`command = ["make"]` + "\nflag = [\"(\"]":                                                  "isn't a regular expression",
+		`command = ["make"]` + "\nflag = \"sorry\"":                                                "flag must be an array of strings",
+		`command = ["make"` + "\n":                                                                 "expected , or ]",
+		`command = ["make] `:                                                                       "a string isn't closed",
+		"command = [\"ma\nke\"]":                                                                   "a string ends at the end of its line",
+		`command = ["""make"""]`:                                                                   "multi-line strings",
+		`command = ["make"] extra`:                                                                 "unexpected text after command's value",
+		`command = ["\q"]`:                                                                         `\q isn't an escape`,
+		`command = ["\u12"]`:                                                                       `\u needs 4 hex digits`,
+		`command = ["\uD800"]`:                                                                     "isn't a character",
+		"command = [\"\xff\"]":                                                                     "isn't UTF-8",
+		`command = ["make"]` + strings.Repeat("\n", 65<<10):                                        "over 64 KB",
+		`command = ["make"]` + "\nprepare = []\nkeep = [\".lake\"]":                                "prepare must name the program",
+		`command = ["make"]` + "\nprepare = \"make deps\"":                                         "prepare must be an array",
+		`command = ["make"]` + "\nprepare = [\"make\"]":                                            "prepare needs keep",
+		`command = ["make"]` + "\nkeep = [\".lake\"]":                                              "keep and prepare_timeout go with prepare",
+		`command = ["make"]` + "\nprepare_timeout = \"1h\"":                                        "keep and prepare_timeout go with prepare",
+		`command = ["make"]` + "\nprepare = [\"make\"]\nkeep = [\"/x\"]":                           "keep \"/x\"",
+		`command = ["make"]` + "\nprepare = [\"make\"]\nkeep = [\"x\"]\nprepare_timeout = \"25h\"": "prepare_timeout \"25h\"",
 	} {
 		_, err := ParseCheckDecl([]byte(decl))
 		if err == nil || !strings.Contains(err.Error(), want) {

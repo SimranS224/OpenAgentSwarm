@@ -57,8 +57,9 @@ func TestCheckSandboxProbe(t *testing.T) {
 
 // TestTheCheckSandbox runs a program under the sandbox a repository's check gets, with the check's tree inside a
 // membership folder as the bridge makes it, and checks that it writes only its tree and temporary folder, can't read
-// the membership's key beside its tree, and reaches no network, not even this machine. Where this machine can't
-// sandbox (no bwrap, or user namespaces off), it says why and skips: the bridge runs no check there either.
+// the membership's key beside its tree, and reaches no network, not even this machine; and under the sandbox a
+// prepare step gets, the same but that it reaches the network. Where this machine can't sandbox (no bwrap, or user
+// namespaces off), it says why and skips: the bridge runs no check there either.
 func TestTheCheckSandbox(t *testing.T) {
 	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
 		t.Skip("a check runs sandboxed only on macOS and Linux")
@@ -78,8 +79,8 @@ func TestTheCheckSandbox(t *testing.T) {
 	home := filepath.Join(root, "oas-home")
 	t.Setenv("OAS_HOME", home)
 	member := filepath.Join(home, "swarms", "s", "a")
-	tree := filepath.Join(member, "checks", "t-1", "0123456789ab-0123456789ab", "tree")
-	tmp := filepath.Join(member, "checks", "t-1", "0123456789ab-0123456789ab", "tmp")
+	tree := filepath.Join(member, "checks", "runs", "t-1", "0123456789ab-0123456789ab", "tree")
+	tmp := filepath.Join(member, "checks", "runs", "t-1", "0123456789ab-0123456789ab", "tmp")
 	elsewhere := filepath.Join(root, "elsewhere")
 	for _, d := range []string{tree, tmp, elsewhere} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
@@ -115,35 +116,42 @@ func TestTheCheckSandbox(t *testing.T) {
 	if err := os.WriteFile(probe, self, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	argv, err := checkSandbox([]string{probe, "-test.run=^TestCheckSandboxProbe$"}, tree, tmp)
-	if err != nil {
-		t.Skipf("no sandbox here, so no check would run: %v", err)
-	}
-	cmd := exec.Command(argv[0], argv[1:]...)
-	cmd.Dir = tree
-	cmd.Env = append(checkEnv(tmp), "OAS_CHECK_PROBE=1", "PROBE_TREE="+tree, "PROBE_TMP="+tmp,
-		"PROBE_ELSEWHERE="+elsewhere, "PROBE_SECRET="+secret, "PROBE_ADDR="+l.Addr().String())
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("the probe: %v\n%s", err, out)
-	}
-	got := string(out)
-	for _, want := range []string{"write the tree: ok", "write the temporary folder: ok", "write TMPDIR: ok",
-		"write elsewhere: refused", "read the tree: ok", "read the membership's key: refused",
-		"see the membership's key in its folder: refused", "run git in the tree: ok", "reach the network: refused"} {
-		if !strings.Contains(got, want+"\n") {
-			t.Errorf("want %q; the probe printed:\n%s", want, got)
+	for _, network := range []bool{false, true} {
+		os.Remove(filepath.Join(tree, "probe"))
+		argv, err := checkSandbox([]string{probe, "-test.run=^TestCheckSandboxProbe$"}, tree, tmp, network)
+		if err != nil {
+			t.Skipf("no sandbox here, so no check would run: %v", err)
 		}
-	}
-	if _, err := os.Stat(filepath.Join(elsewhere, "probe")); err == nil {
-		t.Error("the probe wrote outside its folders")
+		cmd := exec.Command(argv[0], argv[1:]...)
+		cmd.Dir = tree
+		cmd.Env = append(checkEnv(tmp), "OAS_CHECK_PROBE=1", "PROBE_TREE="+tree, "PROBE_TMP="+tmp,
+			"PROBE_ELSEWHERE="+elsewhere, "PROBE_SECRET="+secret, "PROBE_ADDR="+l.Addr().String())
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("the probe (network %v): %v\n%s", network, err, out)
+		}
+		reach := "reach the network: refused"
+		if network {
+			reach = "reach the network: ok"
+		}
+		got := string(out)
+		for _, want := range []string{"write the tree: ok", "write the temporary folder: ok", "write TMPDIR: ok",
+			"write elsewhere: refused", "read the tree: ok", "read the membership's key: refused",
+			"see the membership's key in its folder: refused", "run git in the tree: ok", reach} {
+			if !strings.Contains(got, want+"\n") {
+				t.Errorf("network %v: want %q; the probe printed:\n%s", network, want, got)
+			}
+		}
+		if _, err := os.Stat(filepath.Join(elsewhere, "probe")); err == nil {
+			t.Errorf("network %v: the probe wrote outside its folders", network)
+		}
 	}
 }
 
 // TestACheckRunsInTheSandbox runs a repository's check as a reviewer's bridge does, in the sandbox, on an honest
 // submission and a wrong one.
 func TestACheckRunsInTheSandbox(t *testing.T) {
-	if _, err := checkSandbox([]string{"true"}, t.TempDir(), t.TempDir()); err != nil {
+	if _, err := checkSandbox([]string{"true"}, t.TempDir(), t.TempDir(), false); err != nil {
 		t.Skipf("no sandbox here, so no check would run: %v", err)
 	}
 	repo := newCodeRepo(t, checkedRepo)
