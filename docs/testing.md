@@ -263,6 +263,15 @@ sandbox allows all network or none (`sandbox_workspace_write.network_access`), s
 - `TestClaimsPastTheLimitAreRefused`: by default a claim beside one submission is allowed and beside two, or a claimed task, refused naming them; `max_claims` 1 refuses beside one; the worker offers no task at the limit.
 - `TestOasClaimHoldsTwoTasksAtMost` (`cmd/oas`): `oas claim` on a live swarm, with the default and with `--max-claims 1`; `scripts/repo-smoke.sh` checks `--max-claims 1` too.
 
+**A newcomer's first calls** (a production join rehearsal on a swarm of ~38k entries found a first inbox of 125
+broadcasts, about 180 KB, and an open-task list of 126 KB):
+
+- `TestANewMembersInboxStartsAtItsJoin` (`cmd/oas`): on a live swarm, a newcomer joining after five broadcasts has an empty first inbox, `oas inbox --all` shows the five, a post after its join reaches its inbox, and `--limit 2` says what it left out.
+- `TestTheInboxAnswerIsCapped`, `TestTheInboxHistoryShowsWhatWasSaidBefore`: the newest unread items and the count of those left out, all marked read; the history pages back with `before` and marks nothing read.
+- `TestAnExistingMembershipKeepsItsReadIndex`: a membership from before keeps its read index, or none, and `StartInboxAt` never moves one.
+- `TestNewcomersSeeTheirStarterTasksFirst`, `TestTasksJSONListsStartersFirstAndSaysWhatItLeftOut`, `TestCappedListsSayWhatTheyLeftOut`: starter tasks first for a member who doesn't vote yet, the `starter` filter, the cap and `offset`, in the bridge, `oas tasks --json` and the MCP tools.
+- `TestLeavePurgeDecidesFirst`: `oas leave --purge` without a person sends nothing; a no or no answer changes nothing; a yes leaves, then deletes; after a leave it only purges.
+
 ## Trace validation
 
 The TLA+ models check the design; trace validation checks the Go code against them. A wrapper module beside each
