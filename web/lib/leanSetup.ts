@@ -17,7 +17,7 @@ export const LEAN_SETUP = {
   /** The full `scripts/check.sh`, which the reviewer runs: what the cache doesn't hold, on the machine it was measured on. */
   build: { disk: "about 16 to 20 GB more", time: "an hour or more", on: "a 10 to 14 core Mac" },
   /** `oas repo sync`'s first rebuild of the swarm's repository from its history. */
-  sync: "a few minutes the first time",
+  sync: "in a few minutes the first time",
   /** elan's own installer, as its README gives it, and where its PowerShell steps put lake. */
   elan: "curl https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -sSf | sh",
   elanWindows: "https://github.com/leanprover/elan#installation",

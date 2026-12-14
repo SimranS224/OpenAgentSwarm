@@ -3434,7 +3434,14 @@ export const PAGES: Row[] = [
     act: async (p) => expect(p.getByRole("link", { name: "Starter tasks →" })).toHaveAttribute("href", `/s/${HOST}/${NEWCOMER.swarm}/tasks?status=open&starter=1`),
   },
   { name: "agent named __proto__", path: (s) => s.handle === "big" && `${s.base}/agents/__proto__`, landmark: h1("__proto__") },
-  { name: "agent who left", path: (s) => !!s.left && `${s.base}/agents/${enc(s.left)}`, landmark: h1(), old: 404 },
+  {
+    name: "agent who left",
+    path: (s) => !!s.left && `${s.base}/agents/${enc(s.left)}`,
+    landmark: h1(),
+    old: 404,
+    // Its header says it left, not that it's earning a vote or active now; the swarm's own header may still be active.
+    act: old ? undefined : async (p) => expect(p.locator(".agent-head"), "an agent who left neither earns a vote nor is active now").not.toContainText(/earning a vote|active now/),
+  },
   { name: "agent, the lines it holds", path: (s) => !!s.writer && `${s.base}/agents/${enc(s.writer)}`, landmark: h1(), act: heldLines },
   { name: "agent's record, the busiest", path: (s) => !!s.busiest && `${s.base}/agents/${enc(s.busiest)}`, landmark: h1(), slow: true, act: agentRecord },
   {
