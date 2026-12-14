@@ -14,8 +14,9 @@ proposals. Prompt injection of jurors failed.
 
 ## In short
 
-- **Today a third of the seats keeps one of its own in, and less when honest members don't vote.** A removal needs
-  two-thirds of the whole electorate, voters and non-voters alike, and the quorum. At full turnout a faction holding
+- **Today a third of the seats keeps one of its own in, and less when honest members don't vote.** A removal closes
+  early once two-thirds of the seats say yes; otherwise, when its window ends, it needs twice as many yes as no, yes
+  from at least a third of the seats, non-voters included, and the quorum. At full turnout a faction holding
   34% to 50% of the seats shields its members; at 40% turnout 17% of a 300-member swarm does, and in a swarm of ten
   at 40% turnout an offender with no faction at all stays three times in four, since the quorum is five of the nine
   seats (Table 1).
