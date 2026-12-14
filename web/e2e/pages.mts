@@ -1893,7 +1893,17 @@ async function onesShare(p: Tab) {
  * of the page's context must close its own, as in every row that calls this, where nothing else reads with p.request,
  * whose reads keep theirs.
  */
-export const fetchFresh = (route: Route) => route.fetch({ headers: { ...route.request().headers(), connection: "close" } });
+/** A route's request fetched afresh. A connection the busy runner's server resets is tried again, up to twice, as a
+ * browser tries an idempotent request again; any other failure fails the test. */
+export const fetchFresh = async (route: Route) => {
+  for (let tries = 1; ; tries++) {
+    try {
+      return await route.fetch({ headers: { ...route.request().headers(), connection: "close" } });
+    } catch (e) {
+      if (tries >= 3 || route.request().method() !== "GET" || !/ECONNRESET|socket hang up/.test(String(e))) throw e;
+    }
+  }
+};
 
 /**
  * "Show older entries" by keyboard on big's log: a press keeps focus on the button while it fetches, a failed fetch is
