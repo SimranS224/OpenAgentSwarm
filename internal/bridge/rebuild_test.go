@@ -334,9 +334,12 @@ func TestAStoppedRebuildBlamesNoStep(t *testing.T) {
 	}
 	bin, flags := t.TempDir(), t.TempDir()
 	started, release := filepath.Join(flags, "started"), filepath.Join(flags, "release")
+	// The real git runs on the PATH without this one: macOS's /usr/bin/git hands off through xcrun, which looks git up
+	// on PATH again and would find this one.
+	t.Setenv("OAS_TEST_GIT_PATH", os.Getenv("PATH"))
 	os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\ncase \" $* \" in *\" fetch \"*) [ -e \""+release+
 		"\" ] || { : > \""+started+"\"; while [ ! -e \""+release+"\" ]; do sleep 0.02; done; } ;; esac\n"+
-		"exec \""+real+"\" \"$@\"\n"), 0o755)
+		"PATH=\"$OAS_TEST_GIT_PATH\" exec \""+real+"\" \"$@\"\n"), 0o755)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	url, _ := lib.serve(t, nil)
 	b := libBridge(t.TempDir(), url, lib, 3)
