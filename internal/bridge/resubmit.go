@@ -254,7 +254,7 @@ func (b *Bridge) rebaseChange(ctx context.Context, t *state.Task, r state.Repo) 
 	defer os.Remove(file)
 	ref := "refs/swarm/resubmit/" + t.ID
 	defer b.git(ctx, m, "update-ref", "-d", ref)
-	if _, err := b.git(ctx, m, "fetch", "-q", file, "+refs/heads/oas-submit:"+ref); err != nil {
+	if _, err := b.git(ctx, m, "fetch", "-q", "--no-tags", file, "+refs/heads/oas-submit:"+ref); err != nil {
 		return "", "", &unmergeable{"its bundle isn't one swarm_submit_code makes: " + err.Error()}
 	}
 	if got, _ := b.git(ctx, m, "rev-parse", ref); got != g.Head {
