@@ -56,7 +56,8 @@ func (h *Host) admit(s *Swarm, key string, r *http.Request, join bool) *limits.R
 		wait := keep[0].Add(window).Sub(now)
 		_, in := limits.RetryIn(wait)
 		return &limits.Refusal{Status: http.StatusTooManyRequests, Wait: wait, Msg: fmt.Sprintf("this key sent "+
-			"%d messages in the last minute, the most the host takes from one member; try again in %s", len(keep), in),
+			"%s in the last minute, the most the host takes from one member; try again in %s",
+			limits.Plural(len(keep), "message"), in),
 			Data: limits.Data{Limit: limits.KeyMessages, Max: h.cfg.RatePerMin, PerS: 60}}
 	}
 	wants := h.cfg.Limits.Wants("host", s.Handle, s.Handle, addr, outside, join)

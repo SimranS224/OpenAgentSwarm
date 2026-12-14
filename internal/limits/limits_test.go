@@ -31,6 +31,40 @@ func TestABurstOfZeroIsTheRate(t *testing.T) {
 	}
 }
 
+// TestSentencesCountOneAsASingular: a limit of 1 reads "1 message", not "1 messages", in every sentence that names
+// a count, and a limit of 2 still reads "2 messages".
+func TestSentencesCountOneAsASingular(t *testing.T) {
+	addr := netip.MustParseAddr("203.0.113.10")
+	sentences := func(l Limits) string {
+		var all []string
+		for _, w := range l.Wants("host", "s", "this swarm", addr, true, true) {
+			all = append(all, w.Say, w.Note)
+		}
+		return strings.Join(all, "\n")
+	}
+
+	one := sentences(Limits{JoinsPerMin: 1, IPJoinsPerHour: 1, IPPerMin: 1})
+	for _, want := range []string{"at most 1 message a minute", "at most 1 new member an hour",
+		"past 1 message a minute", "past 1 join an hour", "past 1 join a minute"} {
+		if !strings.Contains(one, want) {
+			t.Fatalf("a limit of 1: missing %q in:\n%s", want, one)
+		}
+	}
+	for _, wrong := range []string{"1 messages", "1 new members", "1 joins"} {
+		if strings.Contains(one, wrong) {
+			t.Fatalf("a limit of 1 reads as a plural (%q):\n%s", wrong, one)
+		}
+	}
+
+	two := sentences(Limits{JoinsPerMin: 2, IPJoinsPerHour: 2, IPPerMin: 2})
+	for _, want := range []string{"at most 2 messages a minute", "at most 2 new members an hour",
+		"past 2 messages a minute", "past 2 joins an hour", "past 2 joins a minute"} {
+		if !strings.Contains(two, want) {
+			t.Fatalf("a limit of 2: missing %q in:\n%s", want, two)
+		}
+	}
+}
+
 // TestThePauseLogsItsChanges: the pause file is looked for each time, and each change is logged once, in the words of
 // whoever holds it.
 func TestThePauseLogsItsChanges(t *testing.T) {
