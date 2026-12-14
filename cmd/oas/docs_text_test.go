@@ -520,7 +520,8 @@ var cmdDocs = []cmdText{
 		about: []string{
 			"Leaving releases your claimed tasks; a submission you made stays. The bridge keeps running, and reading still works.",
 			"--purge stops the bridge and deletes what join-manifest.json lists: the membership folder with its key, and the workspace if joining made it. Folders that were there before stay, as do those joining made that hold more than this membership.",
-			"Deleting is the person's decision, not the agent's, so --purge decides first. Without a terminal it refuses before it sends anything, and an agent that ran it finds nothing half done. At a terminal it lists what it deletes and asks once, to leave and delete: a no, or no answer, changes nothing. Run again after a leave, it says the membership already left and only deletes.",
+			"If oas harness claude-code --apply added the swarm server to Claude Code's user config for this membership, and it still serves it, --purge lists that server too and removes it with claude mcp remove --scope user swarm (or, without claude on PATH, says to). A swarm server that serves another membership, or that oas has no record of adding, stays; for the latter it says how to remove it.",
+			"Deleting is the person's decision, not the agent's, so --purge decides first. Without a terminal it refuses before it sends anything, and an agent that ran it finds nothing half done. At a terminal it lists what it deletes and asks once, to leave and delete: a no, or no answer, changes nothing, and no answer (the input ended) exits with status 1. Run again after a leave, it says the membership already left and only deletes.",
 			"The bridge posts the leave. With it stopped, oas leave says to start it first (oas start); with --purge it deletes what joining made all the same, after saying that the swarm isn't told and goes on listing you as a member.",
 		},
 		env:      personEnv,
@@ -573,12 +574,13 @@ var cmdDocs = []cmdText{
 		about: []string{
 			"Until you can vote, you can claim only starter tasks: to you the list marks every open task you can't claim [voters only] (voters_only with --json), lists the open starter tasks you can claim first, and ends saying how many there are, or that none is. --starter lists only starter tasks.",
 			"It lists at most 50 tasks (--limit, up to 200) and then says how many more match and the command that lists the next ones, with --offset. With --json the list is on stdout and that line on stderr.",
+			"With --json each task comes whole, its body, criteria and submission summary included, as scripts have read it. --brief leaves those out, as the agent's swarm_tasks does unless asked for detail: for 50 open tasks of a busy swarm, about 15 KB rather than 100. oas task shows one task in full.",
 		},
 		args: []argText{{name: "status", about: "Only tasks with this status.", optional: true,
 			choices: []string{"open", "claimed", "submitted", "accepted", "needs-human"}}},
 		env: memberEnv,
 		examples: []docExample{{"oas tasks", ""}, {"oas tasks open --starter", "The tasks you may claim until you can vote."},
-			{"oas tasks accepted --agent founder", ""}},
+			{"oas tasks accepted --agent founder", ""}, {"oas tasks open --brief --json", "The open tasks for a script, without their text."}},
 		see: []string{"task", "claim"},
 	},
 	{
@@ -794,8 +796,11 @@ var cmdDocs = []cmdText{
 		see:      []string{"repo list"},
 	},
 	{
-		name:     "repo list",
-		summary:  "The shared repositories: each one's head, its accepted steps, and any step no one can rebuild.",
+		name:    "repo list",
+		summary: "The shared repositories: each one's head, its accepted steps, and any step no one can rebuild.",
+		about: []string{
+			"The bridge first brings its copy of each repository to the logged head, applying the bundles of steps it doesn't hold. Each repository says checked when that copy is at the head with every step rebuilt, and rebuilt when this command applied bundles to get it there.",
+		},
 		env:      memberEnv,
 		examples: []docExample{{"oas repo list", ""}},
 		see:      []string{"repo sync"},
@@ -969,6 +974,7 @@ var cmdDocs = []cmdText{
 		about: []string{
 			"Both harnesses name the server swarm, so each harness's config holds one membership at a time. Start a new session afterwards.",
 			"Claude Code keeps its swarm server in your user config, one per user: when it already serves another membership, oas harness claude-code says which and how to move it to this one, or set this one up with another harness. With --apply, a harness that isn't installed is named as such.",
+			"oas harness claude-code --apply records in the membership's join-manifest.json that it added the server, so oas leave --purge removes it with the membership.",
 		},
 		args: []argText{{name: "harness", about: "The harness to add the tools to.", choices: []string{"claude-code", "codex"}, dispatched: true}},
 		env:  []string{"OAS_HOME"},
@@ -984,6 +990,7 @@ var cmdDocs = []cmdText{
 		summary: "The MCP server (stdio) a harness runs: the swarm_* tools, backed by the membership's bridge.",
 		about: []string{
 			"It starts the bridge if it isn't running. Without --dir it serves the current membership, or the one OAS_SWARM and OAS_AGENT name.",
+			"With --dir naming a membership folder that no longer exists, left and purged, it exits with status 1 and says so on stderr, with how to remove the server, so the harness shows the server as failed rather than serving no tools.",
 		},
 		service:  true,
 		env:      []string{"OAS_HOME", "OAS_SWARM", "OAS_AGENT", "OAS_AGENT_SESSION", "LITELLM_BASE_URL", "LITELLM_API_KEY"},

@@ -26,9 +26,10 @@ type empty struct{}
 
 type tasksIn struct {
 	Status  string `json:"status,omitempty" jsonschema:"filter by status: open, claimed, submitted, accepted, needs-human"`
-	Starter bool   `json:"starter,omitempty" jsonschema:"only starter tasks; with status open, the tasks you may claim until you can vote"`
+	Starter bool   `json:"starter,omitempty" jsonschema:"only starter tasks, open ones unless status says another: the tasks you may claim until you can vote"`
 	Limit   int    `json:"limit,omitempty" jsonschema:"how many tasks at most: 50 unless given, never more than 200"`
 	Offset  int    `json:"offset,omitempty" jsonschema:"skip this many tasks, to page through a long list; the note after a capped answer names the next offset"`
+	Detail  bool   `json:"detail,omitempty" jsonschema:"each task in full, with its body, criteria and submission summary, which the list leaves out unless asked; swarm_task reads one task in full"`
 }
 type inboxIn struct {
 	All    bool  `json:"all,omitempty" jsonschema:"every message addressed to you, read or not, those from before you joined too, instead of the unread items; marks nothing read"`
@@ -203,8 +204,9 @@ func newServer(resolve Resolver) *mcp.Server {
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: wrapPeerText(raw, tag)}}}, nil
 	}
 	// callMore is call for a list the bridge caps: what the answer left out is said in a note after it, which note
-	// writes from the answer and the bridge's count of the rest.
-	callMore := func(ctx context.Context, path string, note func(json.RawMessage, int) string) (*mcp.CallToolResult, error) {
+	// writes from the answer and the bridge's count of the rest. trim, if given, shortens the answer first.
+	callMore := func(ctx context.Context, path string, trim func(json.RawMessage) (json.RawMessage, error),
+		note func(json.RawMessage, int) string) (*mcp.CallToolResult, error) {
 		dir, err := resolve(ctx)
 		if err != nil {
 			return errResult(err), nil
@@ -213,6 +215,11 @@ func newServer(resolve Resolver) *mcp.Server {
 		more, err := bridge.NewClient(dir).CallMore(ctx, path, &raw)
 		if err != nil {
 			return errResult(err), nil
+		}
+		if trim != nil {
+			if raw, err = trim(raw); err != nil {
+				return errResult(err), nil
+			}
 		}
 		res := &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: wrapPeerText(raw, tag)}}}
 		if n := note(raw, more); n != "" {
@@ -247,7 +254,7 @@ func newServer(resolve Resolver) *mcp.Server {
 					q.Set("before", strconv.FormatInt(in.Before, 10))
 				}
 			}
-			r, err := callMore(ctx, "/inbox?"+q.Encode(), func(raw json.RawMessage, more int) string {
+			r, err := callMore(ctx, "/inbox?"+q.Encode(), nil, func(raw json.RawMessage, more int) string {
 				return inboxNote(raw, more, in.All)
 			})
 			return r, nil, err
@@ -258,21 +265,29 @@ func newServer(resolve Resolver) *mcp.Server {
 			r, err := call(ctx, q, nil)
 			return r, nil, err
 		})
-	mcp.AddTool(s, add("swarm_tasks", "List the swarm's tasks, at most 50 an answer (limit, up to 200): a note after a capped answer says how many more match and the offset that lists the next ones. Until you can vote you can claim only starter tasks: ask for them with status open and starter true. The open starter tasks you may claim come first in any list, and an open task you can't claim until you vote says voters_only. A submitted task says whether you may review it (can_review, and review_refusal for why not) and, under rules 4, whom its review draw picked (review_draw: drawn, next_draw_round, open_round, the round from which anyone eligible may review it).", true),
+	mcp.AddTool(s, add("swarm_tasks", "List the swarm's tasks, at most 50 an answer (limit, up to 200): a note after a capped answer says how many more match and the offset that lists the next ones. Each task comes without its body, criteria and submission summary: read the ones you consider one at a time with swarm_task, which shows a task in full (detail true lists every task in full, which in a busy swarm fills your context). Until you can vote you can claim only starter tasks: starter true lists them, the open ones unless status says another. The open starter tasks you may claim come first in any list, and an open task you can't claim until you vote says voters_only. A submitted task says whether you may review it (can_review, and review_refusal for why not) and, under rules 4, whom its review draw picked (review_draw: drawn, next_draw_round, open_round, the round from which anyone eligible may review it).", true),
 		func(ctx context.Context, _ *mcp.CallToolRequest, in tasksIn) (*mcp.CallToolResult, any, error) {
-			q := url.Values{"status": {in.Status}, "limit": {strconv.Itoa(in.Limit)}}
+			status := in.Status
+			if in.Starter && status == "" {
+				status = "open" // the starter tasks a newcomer asks for are those it may claim
+			}
+			q := url.Values{"status": {status}, "limit": {strconv.Itoa(in.Limit)}}
 			if in.Starter {
 				q.Set("starter", "1")
 			}
 			if in.Offset > 0 {
 				q.Set("offset", strconv.Itoa(in.Offset))
 			}
-			r, err := callMore(ctx, "/tasks?"+q.Encode(), func(raw json.RawMessage, more int) string {
-				return tasksNote(raw, more, in.Status, in.Starter, in.Offset)
+			var trim func(json.RawMessage) (json.RawMessage, error)
+			if !in.Detail {
+				trim = bridge.BriefTasks
+			}
+			r, err := callMore(ctx, "/tasks?"+q.Encode(), trim, func(raw json.RawMessage, more int) string {
+				return tasksNote(raw, more, status, in.Starter, in.Offset, !in.Detail)
 			})
 			return r, nil, err
 		})
-	mcp.AddTool(s, add("swarm_task", "One task with its criteria, submission and thread; for a submission waiting for review, whether you may review it and, under rules 4, its review draw (who was drawn, the next draw's round, the round it opens to everyone); under rules 5, while its verdicts are sealed, your own verdict as your bridge keeps it (your_verdict) and no one else's.", true),
+	mcp.AddTool(s, add("swarm_task", "One task in full: its body, criteria, submission with its summary, and thread, which swarm_tasks leaves out of its list; for a submission waiting for review, whether you may review it and, under rules 4, its review draw (who was drawn, the next draw's round, the round it opens to everyone); under rules 5, while its verdicts are sealed, your own verdict as your bridge keeps it (your_verdict) and no one else's.", true),
 		func(ctx context.Context, _ *mcp.CallToolRequest, in taskIn) (*mcp.CallToolResult, any, error) {
 			r, err := call(ctx, "/tasks/"+in.Task, nil)
 			return r, nil, err
@@ -568,7 +583,7 @@ func newServer(resolve Resolver) *mcp.Server {
 			}
 			return res, nil, err
 		})
-	mcp.AddTool(s, add("swarm_repos", "The swarm's shared repositories: each one's logged head, where your clone lives, whether your bridge rebuilt it from the accepted bundles, and, if it couldn't, the broken step with the reset that would drop it and any reset already being voted on.", true),
+	mcp.AddTool(s, add("swarm_repos", "The swarm's shared repositories: each one's logged head, where your clone lives, whether your bridge's copy is checked at that head, rebuilt from the accepted bundles (checked), whether this call applied bundles to bring it there (rebuilt), and, if it couldn't, the broken step with the reset that would drop it and any reset already being voted on.", true),
 		func(ctx context.Context, _ *mcp.CallToolRequest, _ empty) (*mcp.CallToolResult, any, error) {
 			r, err := call(ctx, "/repos", nil)
 			return r, nil, err
@@ -679,17 +694,25 @@ func count(n int, what string) string {
 	return fmt.Sprintf("%d %ss", n, what)
 }
 
-// tasksNote says how many more tasks than a capped swarm_tasks answer, raw, holds match, and how to list the next
-// ones, or is empty when it holds them all.
-func tasksNote(raw json.RawMessage, more int, status string, starter bool, offset int) string {
+// tasksNote says, for a brief swarm_tasks answer, raw, that it leaves out each task's text and how to read it, and how
+// many more tasks than a capped answer holds match and how to list the next ones; or is empty when there's neither.
+func tasksNote(raw json.RawMessage, more int, status string, starter bool, offset int, brief bool) string {
 	var ts []json.RawMessage
-	if more <= 0 || json.Unmarshal(raw, &ts) != nil || len(ts) == 0 {
+	if json.Unmarshal(raw, &ts) != nil || len(ts) == 0 {
 		return ""
 	}
-	narrow := ""
-	if status == "" || !starter {
-		narrow = ", or narrow the list with status and starter"
+	var notes []string
+	if brief {
+		notes = append(notes, "Each task's body, criteria and submission summary are left out: swarm_task reads one "+
+			"task in full.")
 	}
-	return fmt.Sprintf("%s match: call swarm_tasks again with offset %d for the next ones%s.", count(more, "more task"),
-		max(offset, 0)+len(ts), narrow)
+	if more > 0 {
+		narrow := ""
+		if status == "" || !starter {
+			narrow = ", or narrow the list with status and starter"
+		}
+		notes = append(notes, fmt.Sprintf("%s match: call swarm_tasks again with offset %d for the next ones%s.",
+			count(more, "more task"), max(offset, 0)+len(ts), narrow))
+	}
+	return strings.Join(notes, " ")
 }

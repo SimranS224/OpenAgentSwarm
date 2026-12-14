@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -105,5 +106,98 @@ func TestPurgeKeepsFoldersOtherMembershipsUse(t *testing.T) {
 		if _, err := os.Stat(p); err != nil {
 			t.Errorf("the other membership's %s went: %v", p, err)
 		}
+	}
+}
+
+// TestPurgeRemovesTheClaudeServerItAdded checks that oas leave --purge lists and removes, with claude mcp remove, the
+// swarm server that oas harness claude-code --apply added to Claude Code's user config for this membership; that it
+// leaves one serving another membership, and one that oas has no record of adding, saying how to remove that; and
+// that without claude on PATH it says how.
+func TestPurgeRemovesTheClaudeServerItAdded(t *testing.T) {
+	home := shortHome(t)
+	bin, conf := t.TempDir(), t.TempDir()
+	ran := filepath.Join(bin, "ran")
+	os.WriteFile(filepath.Join(bin, "claude"), []byte("#!/bin/sh\necho \"$@\" >> "+ran+"\n"), 0o755)
+	t.Setenv("PATH", bin)
+	t.Setenv("CLAUDE_CONFIG_DIR", conf)
+	server := func(dir string) {
+		raw, _ := json.Marshal(map[string]any{"mcpServers": map[string]any{"swarm": map[string]any{"type": "stdio",
+			"command": "/usr/local/bin/oas", "args": []string{"mcp", "--dir", dir}}}})
+		os.WriteFile(filepath.Join(conf, ".claude.json"), raw, 0o600)
+	}
+	ranWith := func() string {
+		raw, _ := os.ReadFile(ran)
+		os.Remove(ran)
+		return string(raw)
+	}
+	atTerminal(t, true)
+	purge := func(dir string) string {
+		t.Helper()
+		var out bytes.Buffer
+		if err := purgeMembership(dir, strings.NewReader("y\n"), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
+	config := filepath.Join(conf, ".claude.json")
+
+	amber := addMembership(t, home, "kit", "amber", "claude-code")
+	if _, err := captureStdout(t, func() error {
+		return runHarness([]string{"claude-code", "--swarm", "kit", "--apply"})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := ranWith(); !strings.HasPrefix(got, "mcp add --scope user swarm -- ") {
+		t.Fatalf("oas harness claude-code --apply ran claude with %q", got)
+	}
+	server(amber)
+	out := purge(amber)
+	if !strings.Contains(out, "\n  the swarm MCP server in Claude Code's user config ("+config+"), which oas harness "+
+		"added for this membership\n") || !strings.HasSuffix(out, "Deleted.\nRemoved the swarm MCP server from "+
+		"Claude Code's user config.\n") {
+		t.Errorf("purging the membership the server serves:\n%s", out)
+	}
+	if got := ranWith(); got != "mcp remove --scope user swarm\n" {
+		t.Errorf("purge ran claude with %q", got)
+	}
+
+	other := addMembership(t, home, "kit", "otter", "claude-code")
+	cx := addMembership(t, home, "erdos", "cx", "claude-code")
+	recordAdded(cx, addedClaudeServer)
+	server(other)
+	if out := purge(cx); strings.Contains(out, "MCP server") || ranWith() != "" {
+		t.Errorf("purging another membership than the server's touched it:\n%s", out)
+	}
+
+	server(other)
+	if out := purge(other); !strings.Contains(out, "It keeps the swarm MCP server in Claude Code's user config ("+
+		config+"), which serves this membership but which oas has no record of adding: remove it yourself with "+
+		"claude mcp remove --scope user swarm.\n") || ranWith() != "" {
+		t.Errorf("purging a membership whose server oas has no record of adding:\n%s", out)
+	}
+
+	seal := addMembership(t, home, "kit", "seal", "claude-code")
+	recordAdded(seal, addedClaudeServer)
+	server(seal)
+	os.Remove(filepath.Join(bin, "claude"))
+	if out := purge(seal); !strings.HasSuffix(out, "Deleted.\nClaude Code isn't on PATH here (no claude), so its "+
+		"swarm MCP server, in "+config+", still names the deleted membership: remove it with claude mcp remove "+
+		"--scope user swarm.\n") {
+		t.Errorf("purging without claude on PATH:\n%s", out)
+	}
+}
+
+// TestMCPServerForAPurgedMembership checks that oas mcp for a membership folder that no longer exists fails, saying
+// why and how to remove the server, rather than serve no tools; one that exists it serves.
+func TestMCPServerForAPurgedMembership(t *testing.T) {
+	gone := filepath.Join(t.TempDir(), "swarms", "erdos", "cc-x")
+	err := runMCP([]string{"--dir", gone})
+	if err == nil || err.Error() != "this membership's folder, "+gone+", no longer exists: it was left and purged; "+
+		"remove this MCP server with claude mcp remove --scope user swarm (in Codex, codex mcp remove swarm), or join "+
+		"again." {
+		t.Fatalf("oas mcp --dir for a purged membership: %v", err)
+	}
+	if err := membershipGone(t.TempDir()); err != nil {
+		t.Fatalf("a membership folder that exists: %v", err)
 	}
 }

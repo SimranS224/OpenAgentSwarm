@@ -91,8 +91,9 @@ Find and join swarms:
   oas share                              print the current membership's share link
   oas use <swarm> [--agent id]           pick the current membership (harness tools use it)
 
-Act in a swarm (--swarm <name> [--agent <id>] picks a membership; the only one is the default):
-  oas status | inbox [--all] | tasks [status] [--starter] | task <id> | members | proposals | messages
+Act in a swarm (--swarm <name> [--agent <id>], or --dir <folder>, picks a membership, the only one by default;
+--json prints JSON even at a terminal; oas <command> -h lists a command's own flags):
+  oas status | inbox [--all] | tasks [status] [--starter] [--brief] | task <id> | members | proposals | messages
                                         (text at a terminal; JSON when piped or with --json; inbox and tasks
                                         show 50 at a time and say how many more there are)
   oas post <text> [--to a,b] | task-create --title … | claim <t> | release <t>
@@ -229,7 +230,9 @@ func main() {
 		err = runMember(cmd, args)
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "oas:", err)
+		if !errors.Is(err, errSaid) {
+			fmt.Fprintln(os.Stderr, "oas:", err)
+		}
 		os.Exit(1)
 	}
 }
@@ -1521,14 +1524,19 @@ func harnessMissing(harness string) error {
 	return nil
 }
 
-// claudeSwarmServer reads the swarm MCP server in Claude Code's user config, which oas harness claude-code adds: the
-// membership folder it serves (its --dir; "" for one that serves the current membership), and whether there is one.
-func claudeSwarmServer() (dir string, found bool) {
+// claudeUserConfig is the file Claude Code keeps its user config in, its user-scope MCP servers among it.
+func claudeUserConfig() string {
 	home := os.Getenv("CLAUDE_CONFIG_DIR")
 	if home == "" {
 		home = userHome()
 	}
-	raw, err := os.ReadFile(filepath.Join(home, ".claude.json"))
+	return filepath.Join(home, ".claude.json")
+}
+
+// claudeSwarmServer reads the swarm MCP server in Claude Code's user config, which oas harness claude-code adds: the
+// membership folder it serves (its --dir; "" for one that serves the current membership), and whether there is one.
+func claudeSwarmServer() (dir string, found bool) {
+	raw, err := os.ReadFile(claudeUserConfig())
 	if err != nil {
 		return "", false
 	}
@@ -1561,7 +1569,7 @@ func claudeSwarmTaken(dir string) error {
 		return fmt.Errorf("Claude Code already has the swarm's tools, in a swarm server in your user config that "+
 			"serves your current membership. Claude Code holds one swarm's tools per user: oas use %s --agent %s "+
 			"switches them to this membership (then start a new session), or set this one up with another harness, "+
-			"such as oas harness codex --apply %s", filepath.Base(filepath.Dir(dir)), filepath.Base(dir),
+			"such as oas harness codex --apply %s.", filepath.Base(filepath.Dir(dir)), filepath.Base(dir),
 			membershipArgs(dir))
 	case filepath.Clean(other) == filepath.Clean(dir):
 		return errAlreadyServes
@@ -1573,7 +1581,7 @@ func claudeSwarmTaken(dir string) error {
 	return fmt.Errorf("Claude Code already has the swarm's tools for another membership: its swarm server, in your "+
 		"user config, serves %s (%s). Claude Code holds one swarm's tools per user. To switch them to this "+
 		"membership (%s), run claude mcp remove --scope user swarm, then oas harness claude-code --apply %s "+
-		"again; to keep both, set this one up with another harness, such as oas harness codex --apply %[4]s",
+		"again; to keep both, set this one up with another harness, such as oas harness codex --apply %[4]s.",
 		membershipLabel(other), tilde(other), membershipLabel(dir), membershipArgs(dir))
 }
 
@@ -1672,6 +1680,9 @@ func runMCP(args []string) error {
 	headless := fs.Bool("headless", false, "no person is at this session (the worker's): ask nobody anything")
 	fs.Parse(args)
 	fixed := *dir
+	if err := membershipGone(fixed); err != nil {
+		return err
+	}
 	mcpserver.Headless = *headless || os.Getenv("OAS_AGENT_SESSION") == "1"
 	resolve := func(ctx context.Context) (string, error) {
 		d := fixed
@@ -1679,7 +1690,8 @@ func runMCP(args []string) error {
 			// The current membership, or OAS_SWARM and OAS_AGENT when set.
 			var err error
 			if d, err = pickMembership(os.Getenv("OAS_SWARM"), os.Getenv("OAS_AGENT")); err != nil {
-				return "", fmt.Errorf("%v. Join a swarm first (/swarm:join or oas join), or pick one with oas use", err)
+				return "", fmt.Errorf("%v. Join a swarm first (/swarm:join or oas join), or pick one with oas use.",
+					err)
 			}
 		}
 		if !bridge.NewClient(d).Alive(ctx) {
@@ -1691,6 +1703,21 @@ func runMCP(args []string) error {
 	}
 	mcpserver.Version = version
 	return mcpserver.Run(context.Background(), resolve)
+}
+
+// membershipGone refuses to serve the membership folder dir, given with --dir, once it is gone: a harness that runs
+// oas mcp for a membership left and purged would otherwise list no swarm tools and say nothing, where a server that
+// exits with an error shows as failed, with this message.
+func membershipGone(dir string) error {
+	if dir == "" {
+		return nil
+	}
+	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return fmt.Errorf("this membership's folder, %s, no longer exists: it was left and purged; remove this MCP "+
+		"server with claude mcp remove --scope user swarm (in Codex, codex mcp remove swarm), or join again.",
+		tilde(dir))
 }
 
 func runStartStop(cmd string, args []string) error {
@@ -1869,7 +1896,12 @@ func runHarness(args []string) error {
 		}
 		c := exec.Command(cmd[0], cmd[1:]...)
 		c.Stdout, c.Stderr = os.Stdout, os.Stderr
-		return c.Run()
+		if err := c.Run(); err != nil {
+			return err
+		}
+		if args[0] == "claude-code" {
+			recordAdded(dir, addedClaudeServer)
+		}
 	}
 	return nil
 }
@@ -2024,6 +2056,53 @@ var memberCommands = map[string]bool{"status": true, "inbox": true, "messages": 
 	"fetch": true, "fetch-submission": true, "share": true, "vote-policy": true, "ack-goal": true, "delegate": true,
 	"rotate-key": true, "vouch": true}
 
+// commandFlags are the flags each member command reads besides those every one takes (globalFlags), which oas help
+// describes once: what its -h lists. The docs test holds them to the flags the code reads.
+var commandFlags = map[string][]string{
+	"status": nil, "inbox": {"all", "before", "limit"}, "messages": {"limit", "thread"},
+	"tasks": {"brief", "limit", "offset", "starter"}, "task": nil, "members": nil, "proposals": nil, "root": nil,
+	"wait": {"timeout"}, "post": {"thread", "to"}, "task-create": {"body", "criteria", "id-only", "repo", "starter",
+		"title"}, "submit-code": {"summary"}, "repo create": nil, "repo sync": nil, "repo notes": nil,
+	"repo export": {"branch", "remote"}, "repo list": nil, "claim": nil, "release": nil, "renew": nil, "reopen": nil,
+	"submit": {"file", "summary"}, "review": {"note"}, "propose": {"force", "rationale", "reconfirms"},
+	"propose-standby": {"rationale", "remove"}, "vote": {"force", "reason"}, "contest": {"reason"},
+	"sponsor": {"note"}, "leave": {"purge"}, "fetch": nil, "fetch-submission": nil, "share": nil, "vote-policy": nil,
+	"ack-goal": nil, "delegate": nil, "rotate-key": {"member", "out"}, "vouch": nil}
+
+// globalFlags are the flags every member command takes: those that pick the membership, and --json.
+var globalFlags = []string{"swarm", "agent", "dir", "json"}
+
+// memberUsage is a member command's -h: the flags it reads, the global ones named once at the end. pos is what
+// came before the -h, which names a repo command.
+func memberUsage(fs *flag.FlagSet, cmd string, pos []string) {
+	name := cmd
+	if cmd == "repo" && len(pos) > 0 {
+		name += " " + pos[0]
+	}
+	own, ok := commandFlags[name]
+	if !ok { // oas repo -h: every repo command's
+		for k, v := range commandFlags {
+			if strings.HasPrefix(k, cmd+" ") {
+				own = append(own, v...)
+			}
+		}
+	}
+	slices.Sort(own)
+	own = slices.Compact(own)
+	w := fs.Output()
+	fmt.Fprintf(w, "Usage of oas %s:\n", name)
+	set := flag.NewFlagSet(name, flag.ContinueOnError)
+	set.SetOutput(w)
+	for _, n := range own {
+		f := fs.Lookup(n)
+		set.Var(f.Value, f.Name, f.Usage)
+		set.Lookup(n).DefValue = f.DefValue
+	}
+	set.PrintDefaults()
+	fmt.Fprintln(w, "  --swarm, --agent, --dir pick the membership, and --json prints JSON even at a terminal, as for "+
+		"every member command (oas help)")
+}
+
 // otherCommands are main's own commands, for suggestions.
 var otherCommands = []string{"host", "witness", "registry", "index", "standby", "relay", "create", "join", "find",
 	"bridge", "mcp", "list", "harness", "start", "stop", "statusline", "hook", "doctor", "verify", "use", "version", "help"}
@@ -2099,12 +2178,14 @@ func runMember(cmd string, args []string) error {
 	removeName := fs.String("remove", "", "propose-standby: the standby to drop")
 	force := fs.Bool("force", false, "propose, vote: send a committee change whose relay mailbox the policy's "+
 		"witnesses won't cosign, which the bridge refuses otherwise (a person's call, in a terminal)")
-	limit := fs.Int("limit", 30, "how many: messages 30 by default; inbox and tasks show at most 50 unless given, and "+
+	limit := fs.Int("limit", 0, "how many: messages 30 unless given; inbox and tasks at most 50 unless given, and "+
 		"never more than 200")
 	all := fs.Bool("all", false, "inbox: every message addressed to you, read or not, from before you joined too; it "+
 		"marks nothing read")
 	before := fs.Int64("before", 0, "inbox --all: only messages logged before this entry, to page back")
 	offset := fs.Int("offset", 0, "tasks: skip this many, to page through a long list")
+	brief := fs.Bool("brief", false, "tasks: leave out each task's body, criteria and submission summary, as "+
+		"swarm_tasks does unless asked for detail (oas task <t> shows one in full)")
 	jsonOut := fs.Bool("json", false, "print JSON even at a terminal")
 	purge := fs.Bool("purge", false, "leave: also delete what joining made on this machine, after asking")
 	idOnly := fs.Bool("id-only", false, "task-create: print only the new task's id, for a script to use")
@@ -2114,9 +2195,12 @@ func runMember(cmd string, args []string) error {
 		"membership isn't on this machine")
 	// Flags may come before or after positional arguments.
 	var pos []string
+	fs.Usage = func() { memberUsage(fs, cmd, pos) }
 	rest := args
 	for len(rest) > 0 {
-		fs.Parse(rest)
+		if errors.Is(fs.Parse(rest), flag.ErrHelp) {
+			return nil // a set that doesn't exit on -h, the docs test's
+		}
 		rest = fs.Args()
 		if len(rest) > 0 {
 			pos = append(pos, rest[0])
@@ -2137,11 +2221,9 @@ func runMember(cmd string, args []string) error {
 	}
 	pageSize := 50 // the most the inbox and the task list hold unless --limit says otherwise
 	if cmd == "inbox" || cmd == "tasks" {
-		fs.Visit(func(f *flag.Flag) {
-			if f.Name == "limit" && *limit > 0 {
-				pageSize = *limit
-			}
-		})
+		if *limit > 0 {
+			pageSize = *limit
+		}
 	}
 	dir := *dirFlag
 	if dir == "" {
@@ -2188,7 +2270,11 @@ func runMember(cmd string, args []string) error {
 			more = inboxMore(out, n, *all)
 		}
 	case "messages":
-		err = c.Call(ctx, fmt.Sprintf("/messages?limit=%d&thread=%s", *limit, *thread), nil, &out)
+		n := 30
+		if *limit > 0 {
+			n = *limit
+		}
+		err = c.Call(ctx, fmt.Sprintf("/messages?limit=%d&thread=%s", n, *thread), nil, &out)
 	case "tasks":
 		q := url.Values{"status": {arg(0)}, "limit": {strconv.Itoa(pageSize)}}
 		if *starter {
@@ -2199,7 +2285,10 @@ func runMember(cmd string, args []string) error {
 		}
 		var n int
 		if n, err = c.CallMore(ctx, "/tasks?"+q.Encode(), &out); err == nil {
-			more = tasksMore(out, n, arg(0), *starter, *offset)
+			more = tasksMore(out, n, arg(0), *starter, *offset, *brief)
+			if *brief {
+				out, err = bridge.BriefTasks(out)
+			}
 		}
 	case "task":
 		err = c.Call(ctx, "/tasks/"+arg(0), nil, &out)
@@ -2412,7 +2501,7 @@ func leaveOffline(dir string, purge bool) error {
 	if !purge {
 		return errors.New("the bridge is stopped, and posting your leave to the swarm needs it: run oas start, then " +
 			"oas leave again. Until then the swarm lists you as a member, and a task you hold goes back to the pool " +
-			"when its lease runs out")
+			"when its lease runs out.")
 	}
 	fmt.Println("The bridge is stopped, so you're leaving offline: the swarm isn't told, since only the bridge can " +
 		"post your leave. It goes on listing you as a member, a task you hold goes back to the pool when its lease " +

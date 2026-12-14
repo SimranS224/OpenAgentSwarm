@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -20,6 +21,23 @@ type joinManifest struct {
 	Created []string `json:"created"`           // folders join made, outermost first: the membership's, the workspace and their new parents
 	Files   []string `json:"files,omitempty"`   // what join and the bridge write in the membership folder
 	Changed []string `json:"changed,omitempty"` // files elsewhere that join or the bridge write
+	Added   []string `json:"added,omitempty"`   // what oas harness --apply added for this membership: addedClaudeServer
+}
+
+// addedClaudeServer is the join manifest's record that oas harness claude-code --apply added the swarm MCP server to
+// Claude Code's user config for this membership, which purge then removes while it still serves this membership.
+const addedClaudeServer = "claude-code:swarm"
+
+// recordAdded notes in the join manifest of the membership in dir that oas added what, for oas leave --purge.
+func recordAdded(dir, what string) {
+	var m joinManifest
+	if raw, err := os.ReadFile(filepath.Join(dir, "join-manifest.json")); err == nil {
+		json.Unmarshal(raw, &m)
+	}
+	if !contains(m.Added, what) {
+		m.Added = append(m.Added, what)
+		writeJoinManifest(dir, m)
+	}
 }
 
 // missingDirs lists the folders MkdirAll(path) would create, outermost first.
@@ -40,11 +58,15 @@ func writeJoinManifest(dir string, m joinManifest) {
 	os.WriteFile(filepath.Join(dir, "join-manifest.json"), raw, 0o600)
 }
 
+// errSaid is a command's failure that it already explained on its output, which main ends with exit status 1 and
+// nothing more.
+var errSaid = errors.New("failed, as it said")
+
 // errPurgeNotPerson refuses oas leave --purge where no person is, before anything is sent: deleting the membership is
 // the person's decision, and an agent that ran it finds nothing half done, rather than a leave posted and an error.
 var errPurgeNotPerson = errors.New("purging deletes this membership's key and folders, which is the person's own " +
 	"decision; run oas leave (without --purge) to leave, or have the person run oas leave --purge in a terminal (a " +
-	"script acting for them sets OAS_PERSON=1). Nothing was sent or deleted")
+	"script acting for them sets OAS_PERSON=1). Nothing was sent or deleted.")
 
 // leavePurged is oas leave --purge with the bridge answering, run by the person. It lists what purging deletes and
 // asks once, to leave and delete both, so an answer of no, or none, leaves everything as it was; on a yes it posts
@@ -118,6 +140,10 @@ func purgeThen(dir string, in io.Reader, out io.Writer, swarm string, leave func
 	if len(gone) == 0 {
 		gone = []string{dir} // joined before manifests: only the membership folder is surely its own
 	}
+	// Claude Code's swarm server for this membership goes with it if oas harness added it; any other stays.
+	other, found := claudeSwarmServer()
+	serves := found && other != "" && filepath.Clean(other) == dir
+	removeServer := serves && contains(m.Added, addedClaudeServer)
 	current := filepath.Join(bridge.Home(), "current")
 	going := func(q string) bool {
 		return contains(gone, q) || (q == current && filepath.Clean(currentMembership()) == dir)
@@ -131,8 +157,17 @@ func purgeThen(dir string, in io.Reader, out io.Writer, swarm string, leave func
 			kept = append(kept, p)
 		}
 	}
+	if removeServer {
+		fmt.Fprintf(out, "  the swarm MCP server in Claude Code's user config (%s), which oas harness added for "+
+			"this membership\n", tilde(claudeUserConfig()))
+	}
 	if ws != "" && !contains(gone, ws) {
 		fmt.Fprintf(out, "It keeps the workspace %s, which existed before you joined.\n", ws)
+	}
+	if serves && !removeServer {
+		fmt.Fprintf(out, "It keeps the swarm MCP server in Claude Code's user config (%s), which serves this "+
+			"membership but which oas has no record of adding: remove it yourself with claude mcp remove --scope user "+
+			"swarm.\n", tilde(claudeUserConfig()))
 	}
 	switch len(kept) {
 	case 0:
@@ -152,9 +187,11 @@ func purgeThen(dir string, in io.Reader, out io.Writer, swarm string, leave func
 	line, err := readLineFrom(in)
 	if a := strings.ToLower(strings.TrimSpace(line)); a != "y" && a != "yes" {
 		if err != nil && strings.TrimSpace(line) == "" {
-			// Under a tool such as script, piped input can arrive after an end of input the prompt reads first.
-			nothing = "\n" + nothing + " No answer came: the input ended. A script answering for the person pipes y " +
-				"in with OAS_PERSON=1."
+			// Under a tool such as script, piped input can arrive after an end of input the prompt reads first. Not an
+			// answer, so not a success: the person's no is.
+			fmt.Fprintln(out, "\n"+nothing+" No answer came: the input ended. A script answering for the person "+
+				"pipes y in with OAS_PERSON=1.")
+			return errSaid
 		}
 		fmt.Fprintln(out, nothing)
 		return nil
@@ -180,6 +217,26 @@ func purgeThen(dir string, in io.Reader, out io.Writer, swarm string, leave func
 		}
 	}
 	fmt.Fprintln(out, "Deleted.")
+	if removeServer {
+		return removeClaudeServer(out)
+	}
+	return nil
+}
+
+// removeClaudeServer removes the swarm MCP server from Claude Code's user config with Claude Code's own command,
+// never by editing its file, or says how to when claude isn't on PATH.
+func removeClaudeServer(out io.Writer) error {
+	if _, err := exec.LookPath("claude"); err != nil {
+		fmt.Fprintf(out, "Claude Code isn't on PATH here (no claude), so its swarm MCP server, in %s, still names "+
+			"the deleted membership: remove it with claude mcp remove --scope user swarm.\n", tilde(claudeUserConfig()))
+		return nil
+	}
+	said, err := exec.Command("claude", "mcp", "remove", "--scope", "user", "swarm").CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("claude mcp remove --scope user swarm failed (%v: %s), so Claude Code's swarm MCP server "+
+			"still names the deleted membership: run it yourself.", err, strings.TrimSpace(string(said)))
+	}
+	fmt.Fprintln(out, "Removed the swarm MCP server from Claude Code's user config.")
 	return nil
 }
 

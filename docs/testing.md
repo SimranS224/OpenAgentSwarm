@@ -270,7 +270,16 @@ broadcasts, about 180 KB, and an open-task list of 126 KB):
 - `TestTheInboxAnswerIsCapped`, `TestTheInboxHistoryShowsWhatWasSaidBefore`: the newest unread items and the count of those left out, all marked read; the history pages back with `before` and marks nothing read.
 - `TestAnExistingMembershipKeepsItsReadIndex`: a membership from before keeps its read index, or none, and `StartInboxAt` never moves one.
 - `TestNewcomersSeeTheirStarterTasksFirst`, `TestTasksJSONListsStartersFirstAndSaysWhatItLeftOut`, `TestCappedListsSayWhatTheyLeftOut`: starter tasks first for a member who doesn't vote yet, the `starter` filter, the cap and `offset`, in the bridge, `oas tasks --json` and the MCP tools.
-- `TestLeavePurgeDecidesFirst`: `oas leave --purge` without a person sends nothing; a no or no answer changes nothing; a yes leaves, then deletes; after a leave it only purges.
+- `TestLeavePurgeDecidesFirst`: `oas leave --purge` without a person sends nothing; a no or no answer changes nothing, and no answer (the input ended) exits 1; a yes leaves, then deletes; after a leave it only purges.
+
+A second rehearsal, of rc.13 on erdos (rules 3, ~200 tasks), found a newcomer's open-task list still 94–97 KB, 84 KB
+of it the bodies and criteria of tasks it couldn't claim, and a purge that left Claude Code's swarm server pointing at
+the deleted folder:
+
+- `TestTaskListLeavesOutTheTasksText` (`internal/mcpserver`): `swarm_tasks` lists 50 open tasks without their bodies, criteria and submission summaries in under 25 KB, and in full with `detail`; `starter` with no status asks for open tasks.
+- `TestTasksBriefLeavesOutTheText` (`cmd/oas`): `oas tasks --json` keeps each task whole; `--brief` leaves out the text and keeps the rest.
+- `TestPurgeRemovesTheClaudeServerItAdded` (`cmd/oas`): `oas harness claude-code --apply` records the server it added and purge removes it with `claude mcp remove`; a server for another membership, or one oas has no record of adding, stays; without `claude` on PATH purge says how. `TestMCPServerForAPurgedMembership`: `oas mcp --dir` for a purged folder exits 1 saying so.
+- `TestRepoListSaysWhenItRebuilt` (`internal/bridge`): `oas repo list` says `rebuilt` only when it applied bundles, and `checked` for a copy at the logged head.
 
 ## Trace validation
 

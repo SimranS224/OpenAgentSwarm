@@ -241,6 +241,12 @@ func (b *Bridge) rebuild(ctx context.Context, r state.Repo) error {
 			}
 		}
 		os.Remove(file)
+		b.mu.Lock()
+		if b.bundlesApplied == nil {
+			b.bundlesApplied = map[string]int{}
+		}
+		b.bundlesApplied[r.Name]++
+		b.mu.Unlock()
 		if _, err := b.git(ctx, m, "cat-file", "-e", step.Head+"^{commit}"); err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
@@ -750,7 +756,7 @@ func (b *Bridge) SubmitCode(ctx context.Context, taskID, summary string) (Result
 		}
 		if conflict {
 			return Result{}, fmt.Errorf("your change and the current head both changed %s. In %s run `git merge "+
-				"origin/main`, resolve the conflicts, commit, and submit again", strings.Join(out, ", "), wt)
+				"origin/main`, resolve the conflicts, commit, and submit again.", strings.Join(out, ", "), wt)
 		}
 		tree = out[0]
 		if same, _ := b.git(ctx, wt, "rev-parse", r.Head+"^{tree}"); same == tree {

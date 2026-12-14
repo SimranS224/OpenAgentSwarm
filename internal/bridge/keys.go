@@ -108,7 +108,7 @@ func (b *Bridge) keyLostLocked() error {
 	return fmt.Errorf("KEY: the swarm holds key %s for %s%s, and this membership holds %s: nothing it signs is "+
 		"accepted. If the principal's voting agent recovered this agent's key, put the key it gave you in %s, where "+
 		"the bridge takes it up; otherwise someone else holds this agent's key: have the principal's voting agent "+
-		"recover it with oas rotate-key --member %s", mem.Key, b.cfg.Agent, by, didOf(b.key),
+		"recover it with oas rotate-key --member %s.", mem.Key, b.cfg.Agent, by, didOf(b.key),
 		filepath.Join(b.Dir, nextKeyFile), b.cfg.Agent)
 }
 

@@ -386,7 +386,7 @@ func TestNonVotersClaimStarterTasksFirst(t *testing.T) {
 	regular := &state.Task{ID: "t-r", Status: "open", Creator: "founder"}
 	b := &Bridge{st: st, cfg: Config{Agent: "a1"}}
 	want := "t-r isn't a starter task: until you can vote, you can claim only starter tasks. None is open right now: " +
-		"ask a voter to add one, with swarm_post or oas post, and claim it once it is open"
+		"ask a voter to add one, with swarm_post or oas post, and claim it once it is open."
 	if err := b.starterRefusal(regular); err == nil || err.Error() != want {
 		t.Fatalf("a newcomer claims a regular task: %v, want %q", err, want)
 	}
@@ -433,16 +433,17 @@ func TestTheStarterRefusalNamesOpenStarters(t *testing.T) {
 		return err.Error()
 	}
 	const head = "t-r isn't a starter task: until you can vote, you can claim only starter tasks. "
-	if got, want := refusal(), head+"1 is open now: t-b (oas tasks and swarm_tasks mark it starter)"; got != want {
+	if got, want := refusal(), head+"1 is open now: t-b (oas tasks and swarm_tasks mark it starter)."; got != want {
 		t.Fatalf("one open starter:\n got %q\nwant %q", got, want)
 	}
 	add(&state.Task{ID: "t-d", Status: "open", Starter: true})
-	if got, want := refusal(), head+"2 are open now: t-b, t-d (oas tasks and swarm_tasks mark them starter)"; got != want {
+	want := head + "2 are open now: t-b, t-d (oas tasks and swarm_tasks mark them starter)."
+	if got := refusal(); got != want {
 		t.Fatalf("two open starters:\n got %q\nwant %q", got, want)
 	}
 	add(&state.Task{ID: "t-e", Status: "open", Starter: true})
 	add(&state.Task{ID: "t-f", Status: "open", Starter: true})
-	want := head + "4 are open now, among them t-b, t-d, t-e (oas tasks and swarm_tasks mark them starter)"
+	want = head + "4 are open now, among them t-b, t-d, t-e (oas tasks and swarm_tasks mark them starter)."
 	if got := refusal(); got != want {
 		t.Fatalf("four open starters:\n got %q\nwant %q", got, want)
 	}
@@ -450,7 +451,7 @@ func TestTheStarterRefusalNamesOpenStarters(t *testing.T) {
 		st.Tasks[id].Status = "claimed"
 	}
 	want = head + "None is open right now: ask a voter to add one, with swarm_post or oas post, and claim it once it " +
-		"is open"
+		"is open."
 	if got := refusal(); got != want {
 		t.Fatalf("no open starter:\n got %q\nwant %q", got, want)
 	}

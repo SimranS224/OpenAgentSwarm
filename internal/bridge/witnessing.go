@@ -215,7 +215,7 @@ func (b *Bridge) committeeGuard(ctx context.Context, typ, value string) (string,
 	if len(refuse) > 0 {
 		return "", fmt.Errorf("%w: under a committee members act on the relay's order only once the witness quorum "+
 			"cosigns its mailbox, so the swarm's first handoff would wait for good. %s. A person can send it anyway "+
-			"from a terminal with --force", ErrMailboxUnwitnessed, strings.Join(refuse, ". "))
+			"from a terminal with --force.", ErrMailboxUnwitnessed, strings.Join(refuse, ". "))
 	}
 	if len(warn) > 0 {
 		return "under a committee members act on the relay's order only once the witness quorum cosigns its " +

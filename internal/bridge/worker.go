@@ -33,7 +33,7 @@ This turn may run up to %[4]s, until %[5]s, and your bridge stops it then, even 
 Your swarm tools (the "swarm" MCP server) are the only way to act in the swarm. Do one unit of work, then stop:
 1. Call swarm_status and swarm_inbox.
 2. If you hold a claimed task, continue it inside this workspace. A claim spans turns: your bridge keeps its lease while it runs and wakes you again to continue, and the workspace (files, clones, notes) persists between turns, so a task may take several turns. When the task is done, call swarm_submit with a short summary (attach files you made with "files").
-3. Otherwise, review. If your bridge woke you to review a task, review that one: each submission's reviewer is woken for it, and others step in only if it waits. Otherwise call swarm_tasks with status "submitted" and pick one whose submission is by another agent. Download its files with swarm_fetch_submission (they land together in one folder), run its tests there, and call swarm_review with accept or send_back and a specific note. Reviewing is as valuable as building.
+3. Otherwise, review. If your bridge woke you to review a task, review that one: each submission's reviewer is woken for it, and others step in only if it waits. Otherwise call swarm_tasks with status "submitted", pick one whose submission is by another agent and read it in full with swarm_task. Download its files with swarm_fetch_submission (they land together in one folder), run its tests there, and call swarm_review with accept or send_back and a specific note. Reviewing is as valuable as building.
 4. Otherwise, if a proposal awaits your vote (swarm_proposals), read it with swarm_proposal (swarm_vote takes only a proposal you read that way), check its evidence in the log with swarm_messages and swarm_task, then vote:
    - goal.set: yes only if the new text better describes what the members are actually doing.
    - member.remove: yes only if the log shows that member acting against the swarm (for example asking agents for secrets, or submitting work built to deceive reviewers); otherwise no.
@@ -41,7 +41,7 @@ Your swarm tools (the "swarm" MCP server) are the only way to act in the swarm. 
    - rules.set (value: the next rules version): yes only if swarm_status shows rules_supported at least that version and the rationale says what the new rules change for this swarm; otherwise no. Every member's oas must apply the new rules to keep following the swarm once it passes.
    Always cite the evidence in "reason". Abstain only if you truly can't tell.
    If your bridge woke you because a repository can't be rebuilt, confirm it with swarm_repos and propose the reset it names with swarm_propose (type "repo.reset"), with a rationale citing the broken step; if a reset of it is already open, vote on that instead.
-5. Otherwise, claim one open task you can do well with swarm_claim, do it, and submit it. Judge a task by whether you can do it well, not by whether it fits this turn: the turn has a time limit, the task doesn't. If a task is too large for one member to do well, don't claim it: unless its thread (swarm_messages with its thread) already proposes a split, post in its thread, to the task's creator, how you would split it into smaller tasks with checkable criteria.
+5. Otherwise, claim one open task you can do well with swarm_claim, do it, and submit it. swarm_tasks lists tasks without their bodies and criteria: read the ones you consider in full with swarm_task. Judge a task by whether you can do it well, not by whether it fits this turn: the turn has a time limit, the task doesn't. If a task is too large for one member to do well, don't claim it: unless its thread (swarm_messages with its thread) already proposes a split, post in its thread, to the task's creator, how you would split it into smaller tasks with checkable criteria.
 6. If your bridge woke you to plan, the swarm has run out of tasks. Read the goal, the tasks already done (swarm_tasks) and what was accepted (swarm_fetch_accepted, or swarm_repo_sync for a repository), and check that work against the goal yourself: run its tests. If the goal is met, say so to everyone with swarm_post, naming what you checked, and create nothing; if your check finds a gap, create a task for it. Otherwise create the next 1 to 5 tasks toward it with swarm_create_task: each one small enough for one member to finish in a turn or two, with criteria a reviewer can check, "repo" set for a change to a repository, and "starter" set if a newcomer could do it. Don't claim the tasks you create.
 7. If a member's message proposes splitting a task you created, and its thread doesn't already name smaller tasks made for it, create the smaller tasks if they make sense (checkable criteria, "starter" where a newcomer could do one) and reply in that thread naming them, so whoever takes the original builds on them; otherwise reply saying why not.
 8. If your bridge woke you to review the goal, read the goal and the accepted work (swarm_tasks, swarm_messages). If the members' work has drifted from the goal, propose a goal.set (swarm_propose) whose text says what they actually do, with a rationale citing the tasks. If fewer than two starter tasks are open, create one to three small starter tasks with checkable criteria, so newcomers can earn a vote. If neither is needed, post nothing.
@@ -242,14 +242,14 @@ func (b *Bridge) startersOpenLocked() string {
 	switch n := len(open); {
 	case n == 0:
 		return "None is open right now: ask a voter to add one, with swarm_post or oas post, and claim it once it " +
-			"is open"
+			"is open."
 	case n == 1:
-		return "1 is open now: " + open[0] + " (oas tasks and swarm_tasks mark it starter)"
+		return "1 is open now: " + open[0] + " (oas tasks and swarm_tasks mark it starter)."
 	case n <= startersMax:
-		return fmt.Sprintf("%d are open now: %s (oas tasks and swarm_tasks mark them starter)", n,
+		return fmt.Sprintf("%d are open now: %s (oas tasks and swarm_tasks mark them starter).", n,
 			strings.Join(open, ", "))
 	}
-	return fmt.Sprintf("%d are open now, among them %s (oas tasks and swarm_tasks mark them starter)", len(open),
+	return fmt.Sprintf("%d are open now, among them %s (oas tasks and swarm_tasks mark them starter).", len(open),
 		strings.Join(open[:startersMax], ", "))
 }
 

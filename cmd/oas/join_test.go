@@ -371,7 +371,7 @@ func TestJoinSaysWhyTheHostTurnedItAway(t *testing.T) {
 	err = join("coral")
 	if err == nil || !strings.HasPrefix(err.Error(), "gave up after waiting 15 min for a place: otters was still "+
 		"taking new members as fast as its host allows, and ") || !strings.HasSuffix(err.Error(), " found none. "+
-		"Nothing was saved; run the same oas join again later") || waits < 7 {
+		"Nothing was saved; run the same oas join again later.") || waits < 7 {
 		t.Fatalf("a join past the swarm's join limit until the wait runs out (%d waits): %v", waits, err)
 	}
 	if _, err := os.Stat(membershipDir("otters", "coral")); err == nil {

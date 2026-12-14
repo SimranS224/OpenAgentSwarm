@@ -9,6 +9,7 @@ import (
 	"go/parser"
 	"go/token"
 	"go/types"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -440,12 +441,14 @@ func captureFlags(t *testing.T, run func() error) *flag.FlagSet {
 	t.Helper()
 	keep := newFlagSet
 	defer func() { newFlagSet = keep }()
+	var made, got *flag.FlagSet // a runner that shows its own usage returns from -h, and the set it made is its own
 	newFlagSet = func(name string, _ flag.ErrorHandling) *flag.FlagSet {
 		fs := flag.NewFlagSet(name, flag.ContinueOnError)
 		fs.Usage = func() { panic(captured{fs}) }
+		fs.SetOutput(io.Discard)
+		made = fs
 		return fs
 	}
-	var got *flag.FlagSet
 	func() {
 		defer func() {
 			if r := recover(); r != nil {
@@ -460,6 +463,9 @@ func captureFlags(t *testing.T, run func() error) *flag.FlagSet {
 			t.Errorf("reading its flags, it returned: %v", err)
 		}
 	}()
+	if got == nil {
+		return made
+	}
 	return got
 }
 
@@ -742,6 +748,29 @@ func buildDocs(t *testing.T) docRef {
 			if !ok {
 				t.Errorf("%s defines --%s, and no documented command it runs reads it", r, f)
 			}
+		}
+	}
+	// A member command's -h lists the flags it reads besides the global ones, from commandFlags.
+	for _, c := range cmdDocs {
+		if runnerOf(c.name) != "runMember" || c.subcommands != nil {
+			continue
+		}
+		var reads []string
+		for f, ok := range readsOf[c.name] {
+			if ok && !slices.Contains(globalFlags, f) {
+				reads = append(reads, f)
+			}
+		}
+		slices.Sort(reads)
+		listed, ok := commandFlags[c.name]
+		if listed = slices.Sorted(slices.Values(listed)); !ok || !slices.Equal(reads, listed) {
+			t.Errorf("oas %s reads %q besides the global flags, and commandFlags lists %q for its -h", c.name, reads,
+				listed)
+		}
+	}
+	for name := range commandFlags {
+		if c, ok := byName[name]; !ok || runnerOf(name) != "runMember" || c.subcommands != nil {
+			t.Errorf("commandFlags lists flags for oas %s, which isn't a member command", name)
 		}
 	}
 

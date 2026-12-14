@@ -212,6 +212,38 @@ func TestARebuiltRepositoryIsKept(t *testing.T) {
 	}
 }
 
+// TestRepoListSaysWhenItRebuilt checks oas repo list's rebuilt and checked: the first list applies the bundles and
+// says rebuilt, a list right after it applies none and says only checked, and one after more steps landed says rebuilt
+// again.
+func TestRepoListSaysWhenItRebuilt(t *testing.T) {
+	lib := testLib(t)
+	url, downloads := lib.serve(t, nil)
+	b := libBridge(t.TempDir(), url, lib, 50)
+	srv := httptest.NewServer(b.api())
+	t.Cleanup(srv.Close)
+	list := func() (rebuilt, checked any) {
+		t.Helper()
+		rows, _ := getList[map[string]any](t, srv, "/repos")
+		if len(rows) != 1 {
+			t.Fatalf("oas repo list listed %v", rows)
+		}
+		return rows[0]["rebuilt"], rows[0]["checked"]
+	}
+	if rebuilt, checked := list(); rebuilt != true || checked != true || downloads.Load() != 50 {
+		t.Fatalf("the first list: rebuilt %v, checked %v, %d bundles applied", rebuilt, checked, downloads.Load())
+	}
+	if rebuilt, checked := list(); rebuilt != false || checked != true || downloads.Load() != 50 {
+		t.Fatalf("a list that applied nothing: rebuilt %v, checked %v", rebuilt, checked)
+	}
+	b.mu.Lock()
+	b.st.Repos["lib"] = &state.Repo{Name: "lib", Head: lib.steps[59].Head, Steps: lib.steps}
+	b.mu.Unlock()
+	if rebuilt, checked := list(); rebuilt != true || checked != true || downloads.Load() != 60 {
+		t.Fatalf("a list after 10 more steps: rebuilt %v, checked %v, %d more bundles applied", rebuilt, checked,
+			downloads.Load()-50)
+	}
+}
+
 // TestARestartedBridgeKeepsTheRebuiltRepository checks that a bridge started again on the membership folder finds
 // the repository its last run rebuilt: oas repo list and sync fetch nothing and show no rebuild.
 func TestARestartedBridgeKeepsTheRebuiltRepository(t *testing.T) {
