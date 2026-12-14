@@ -87,10 +87,11 @@ func (j *joinWaiter) next(err error) (time.Duration, error) {
 			j.end()
 			return 0, addressFull(d, hint)
 		}
-		why = fmt.Sprintf("this host takes at most %d new members %s from one network address, and yours (%s), "+
-			"which everyone on your network shares, has reached that", d.Max, perWords(d.PerS), d.Address)
-		still = fmt.Sprintf("your network's address (%s) was still at this host's limit of %d new members %s", d.Address,
-			d.Max, perWords(d.PerS))
+		why = fmt.Sprintf("this host takes at most %s %s from one network address, and yours (%s), "+
+			"which everyone on your network shares, has reached that", plural(d.Max, "new member"),
+			perWords(d.PerS), d.Address)
+		still = fmt.Sprintf("your network's address (%s) was still at this host's limit of %s %s", d.Address,
+			plural(d.Max, "new member"), perWords(d.PerS))
 	default:
 		return 0, err
 	}
@@ -112,9 +113,9 @@ func (j *joinWaiter) next(err error) (time.Duration, error) {
 // address doesn't all come back at once.
 func addressFull(d limits.Data, hint time.Duration) error {
 	back := hint + time.Duration(rand.Int64N(int64(hint)/2+1))
-	return fmt.Errorf("this host takes at most %d new members %s from one network address, and yours (%s) has reached "+
+	return fmt.Errorf("this host takes at most %s %s from one network address, and yours (%s) has reached "+
 		"that. Everyone on your network shares this limit: an office, campus or VPN counts as one address. Try again "+
-		"in about %s, or from another network.", d.Max, perWords(d.PerS), d.Address, about(back))
+		"in about %s, or from another network.", plural(d.Max, "new member"), perWords(d.PerS), d.Address, about(back))
 }
 
 // spread is how long to wait after a refusal that hinted to wait hint: at least the hint and joinWaitAtLeast, and up

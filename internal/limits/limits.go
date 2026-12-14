@@ -161,25 +161,36 @@ func (l Limits) Wants(who, swarm, name string, addr netip.Addr, outside, join bo
 	var wants []Want
 	if a := AddrKey(addr); outside && l.IPPerMin > 0 {
 		wants = append(wants, Want{Key: "msg " + a, Lim: Limit{l.IPPerMin, l.IPPerMin, time.Minute},
-			Say: fmt.Sprintf("the %s takes at most %d messages a minute from one network address, and yours (%s) "+
-				"has reached that", who, l.IPPerMin, a),
-			Note: fmt.Sprintf("%s is past %d messages a minute: refusing its messages for now", a, l.IPPerMin),
+			Say: fmt.Sprintf("the %s takes at most %s a minute from one network address, and yours (%s) "+
+				"has reached that", who, Plural(l.IPPerMin, "message"), a),
+			Note: fmt.Sprintf("%s is past %s a minute: refusing its messages for now", a,
+				Plural(l.IPPerMin, "message")),
 			Data: Data{Limit: AddressMessages, Address: a, Max: l.IPPerMin, PerS: 60}})
 	}
 	if a := AddrKey(addr); join && outside && l.IPJoinsPerHour > 0 {
 		wants = append(wants, Want{Key: "join " + a, Lim: Limit{l.IPJoinsPerHour, l.IPJoinsPerHour, time.Hour},
-			Say: fmt.Sprintf("the %s takes at most %d new members an hour from one network address, and yours (%s) "+
-				"has reached that", who, l.IPJoinsPerHour, a),
-			Note: fmt.Sprintf("%s is past %d joins an hour: refusing its joins for now", a, l.IPJoinsPerHour),
+			Say: fmt.Sprintf("the %s takes at most %s an hour from one network address, and yours (%s) "+
+				"has reached that", who, Plural(l.IPJoinsPerHour, "new member"), a),
+			Note: fmt.Sprintf("%s is past %s an hour: refusing its joins for now", a,
+				Plural(l.IPJoinsPerHour, "join")),
 			Data: Data{Limit: AddressJoins, Address: a, Max: l.IPJoinsPerHour, PerS: 3600}})
 	}
 	if join && l.JoinsPerMin > 0 {
 		wants = append(wants, Want{Key: "swarm " + swarm, Lim: Limit{l.JoinsPerMin, l.burst(), time.Minute},
-			Say:  "the " + who + " is limiting new members of " + name + " right now",
-			Note: fmt.Sprintf("past %d joins a minute (burst %d): refusing joins for now", l.JoinsPerMin, l.burst()),
+			Say: "the " + who + " is limiting new members of " + name + " right now",
+			Note: fmt.Sprintf("past %s a minute (burst %d): refusing joins for now",
+				Plural(l.JoinsPerMin, "join"), l.burst()),
 			Data: Data{Limit: SwarmJoins, Max: l.JoinsPerMin, PerS: 60}})
 	}
 	return wants
+}
+
+// Plural is n of word as a sentence says it: "1 message", "2 messages".
+func Plural(n int, word string) string {
+	if n == 1 {
+		return "1 " + word
+	}
+	return strconv.Itoa(n) + " " + word + "s"
 }
 
 func (l Limits) burst() int {

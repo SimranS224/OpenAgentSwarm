@@ -201,6 +201,19 @@ func TestTheJoinWaiter(t *testing.T) {
 		t.Fatalf("said %q, want %q", out.String(), want)
 	}
 
+	out.Reset()
+	j = &joinWaiter{w: &out, swarm: "otters"}
+	one := limits.Data{Limit: limits.AddressJoins, RetryAfterS: 95, Address: "203.0.113.10", Max: 1, PerS: 3600}
+	if wait, err = j.next(refusal(one)); err != nil || wait < 95*time.Second || wait > 190*time.Second {
+		t.Fatalf("after an address's limit of 1 hinting 95 s: %s, %v; want 95 s to 190 s", wait, err)
+	}
+	want = fmt.Sprintf("this host takes at most 1 new member an hour from one network address, and yours "+
+		"(203.0.113.10), which everyone on your network shares, has reached that; waiting for a place (try 2 in about "+
+		"%s)… Ctrl-C to stop\n", about(wait))
+	if out.String() != want {
+		t.Fatalf("said %q, want %q", out.String(), want)
+	}
+
 	far := near
 	far.RetryAfterS = 180
 	backs := map[string]bool{}
@@ -217,6 +230,12 @@ func TestTheJoinWaiter(t *testing.T) {
 	}
 	if len(backs) < 2 {
 		t.Fatalf("everyone told to come back in the same %v min", backs)
+	}
+
+	one.RetryAfterS = 180
+	_, err = (&joinWaiter{w: io.Discard, swarm: "otters"}).next(refusal(one))
+	if !strings.HasPrefix(fmt.Sprint(err), "this host takes at most 1 new member an hour from one network address") {
+		t.Fatalf("a full address with a limit of 1: %v", err)
 	}
 
 	for _, d := range []limits.Data{{Limit: limits.PausedJoins}, {Limit: limits.AddressMessages, RetryAfterS: 1}} {
