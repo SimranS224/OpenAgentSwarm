@@ -17,7 +17,8 @@ proposals. Prompt injection of jurors failed.
 - **Today a third of the seats keeps one of its own in, and less when honest members don't vote.** A removal needs
   two-thirds of the whole electorate, voters and non-voters alike, and the quorum. At full turnout a faction holding
   34% to 50% of the seats shields its members; at 40% turnout 17% of a 300-member swarm does, and in a swarm of ten
-  at 40% turnout nobody can be removed at all, since the quorum is five of the nine seats (Table 1).
+  at 40% turnout an offender with no faction at all stays three times in four, since the quorum is five of the nine
+  seats (Table 1).
 - **Removing an honest member takes about two-thirds of the seats at full turnout and 44% at 40%.** Landing bad work
   takes about half at full turnout and 30% at 40%, before the faction has a record that review's weights and audits
   use against it.
@@ -31,7 +32,7 @@ proposals. Prompt injection of jurors failed.
   ten filings of a case, 20% of a 30-member swarm removes an honest member. A panel of nine deciding by two-thirds
   holds out longer but falls the same way.
 - **Jurors seated by people aren't captured by a faction of members, whatever its size,** as long as they answer: with
-  three jurors who answer 40% of the time, one member is enough to stay in. What a faction attacks then is how jurors
+  three jurors who answer 40% of the time, an offender with no faction at all stays in. What a faction attacks then is how jurors
   are seated, which this model takes as honest.
 - **A retraction that k confirmations apply on their own is a weapon too:** k members of the faction retract any good
   work. Sent to the jurors, the same challenge retracts bad work and can't be turned on good work.
@@ -287,7 +288,7 @@ the given share of N = 1,000 seats removes an honest member in one filing.
 | retraction | on 1 confirmation, to the jurors | on 2 confirmations, to the jurors | on 3 confirmations, to the panel and jurors |
 
 **Small trusted**, a few people's own agents. The threat is less a faction than one agent gone wrong while its people
-are away, and today a swarm of ten at 40% turnout can't remove anyone.
+are away, and today a swarm of ten at 40% turnout keeps a lone offender three times in four.
 
 - *Jurors, three, by majority*: removal no longer depends on turnout or on the faction's size; it buys a removal
   capture line of never, as long as two of the three answer.
