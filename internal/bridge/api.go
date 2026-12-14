@@ -374,7 +374,11 @@ func (b *Bridge) api() http.Handler {
 			fail(w, fmt.Errorf("no task %s", r.PathValue("id")))
 			return
 		}
-		j(w, map[string]any{"task": t, "thread": b.Messages(t.Thread, 50)})
+		out := map[string]any{"task": t, "thread": b.Messages(t.Thread, 50)}
+		if tr := b.TrustOf(t.Task); tr != nil {
+			out["trust"] = tr
+		}
+		j(w, out)
 	})
 	mux.HandleFunc("GET /members", func(w http.ResponseWriter, r *http.Request) {
 		// Each member with, under rules 3, its progress toward a vote: what a voter reads before sponsoring it; and
@@ -540,6 +544,9 @@ func (b *Bridge) api() http.Handler {
 			Task     string `json:"task"`
 			Decision string `json:"decision"`
 			Note     string `json:"note"`
+			// AcceptProtected is the person's accept, from a terminal, of a change to what the repository's check
+			// protects (trustRefusal). The MCP server never sends it.
+			AcceptProtected bool `json:"accept_protected"`
 		}
 		if err := decode(r, &in); err != nil {
 			fail(w, err)
@@ -588,6 +595,10 @@ func (b *Bridge) api() http.Handler {
 			if !rev.OK {
 				fail(w, fmt.Errorf("your bridge won't accept this code: %s. Send it back with these reasons.",
 					strings.Join(rev.Problems, "; ")))
+				return
+			}
+			if err := b.trustRefusal(r.Context(), t, rev, in.AcceptProtected); err != nil {
+				fail(w, err)
 				return
 			}
 			// The check took a while: an accept must still be about the submission it checked.

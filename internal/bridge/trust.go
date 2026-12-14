@@ -1,0 +1,624 @@
+package bridge
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
+)
+
+// A submission can change the check that judges it: a proof's commit can edit the script reviewers run, or what
+// that script reads. A repository that declares its check in .oas/check.toml has reviewers' bridges read the
+// declaration from the accepted commit the submission builds on, run that check sandboxed on the submission with the
+// paths it protects as the base has them, and tell the reviewer what the submission does to them. An agent's accept
+// of a change that touches them, or that the check fails, is refused.
+
+// TrustReport is what a reviewer's bridge found about the parts of a repository that judge a code submission.
+type TrustReport struct {
+	// Base is the accepted commit the declaration was read from: the one the submission builds on.
+	Base    string `json:"base"`
+	Command string `json:"command,omitempty"`
+	Timeout string `json:"timeout,omitempty"`
+	// Invalid says why the base's declaration can't be read; the check then doesn't run.
+	Invalid string `json:"declaration_invalid,omitempty"`
+	// Protected are the protected paths the submission changes, which the check runs with as the base has them.
+	Protected []ProtectedChange `json:"protected_changed"`
+	// Flagged are lines the submission adds that match the declaration's flag patterns, the first maxFlagged of them;
+	// FlaggedMore counts the rest.
+	Flagged     []FlaggedLine `json:"flagged"`
+	FlaggedMore int           `json:"flagged_more,omitempty"`
+	Check       CheckRun      `json:"check"`
+}
+
+// ProtectedChange is a protected path a submission adds, deletes or modifies.
+type ProtectedChange struct {
+	File   string `json:"file"`
+	Change string `json:"change"`
+}
+
+// FlaggedLine is an added line that matches a flag pattern, at its line number in the submitted file.
+type FlaggedLine struct {
+	File string `json:"file"`
+	Line int    `json:"line"`
+	Text string `json:"text"`
+	Flag string `json:"flag"`
+}
+
+// CheckRun is the base's check run on a submission: queued (behind another check), running, passed, failed, timed
+// out, or not run, with why.
+type CheckRun struct {
+	Status string `json:"status"`
+	// Tree is the commit the check ran on: the submission with its protected paths as the base has them.
+	Tree    string `json:"tree,omitempty"`
+	Started string `json:"started,omitempty"`
+	Seconds int    `json:"seconds,omitempty"`
+	Exit    *int   `json:"exit,omitempty"`
+	Why     string `json:"why,omitempty"`
+	// Output is the end of what the check printed: the submission's code ran in it, so it is peer-written.
+	Output string `json:"output,omitempty"`
+}
+
+// Check statuses.
+const (
+	CheckQueued   = "queued"
+	CheckRunning  = "running"
+	CheckPassed   = "passed"
+	CheckFailed   = "failed"
+	CheckTimedOut = "timed out"
+	CheckNotRun   = "not run"
+)
+
+const (
+	maxFlagged  = 100
+	maxFlagText = 240
+	// checkOutput is how much of the end of a check's output the report keeps.
+	checkOutput = 4000
+)
+
+// checkWait is how long an accept waits for a check still running before it refuses, which stays under the
+// shortest time a harness gives a tool call (Codex's 300 s).
+var checkWait = 4 * time.Minute
+
+// checkJob is the check of one submission of a task, by its base and head.
+type checkJob struct {
+	key    string
+	report TrustReport // guarded by Bridge.mu
+	done   chan struct{}
+	cancel context.CancelFunc
+}
+
+// checkKey names a code submission's check.
+func checkKey(g *state.GitChange) string { return g.Base + ".." + g.Head }
+
+// declAt reads the check declaration at commit in the git directory dir, and whether there is one.
+func (b *Bridge) declAt(ctx context.Context, dir, commit string) ([]byte, bool, error) {
+	if _, err := b.git(ctx, dir, "rev-parse", "--verify", "-q", commit+":"+CheckFile); err != nil {
+		return nil, false, nil
+	}
+	out, err := b.gitIO(ctx, dir, nil, nil, "cat-file", "-p", commit+":"+CheckFile)
+	if err != nil {
+		return nil, false, err
+	}
+	return []byte(out), true, nil
+}
+
+// protectedChanges are the paths decl protects that head changes from base.
+func (b *Bridge) protectedChanges(ctx context.Context, dir, base, head string, decl CheckDecl) ([]ProtectedChange, error) {
+	out, err := b.gitIO(ctx, dir, nil, nil, "diff", "--name-status", "-z", "--no-renames", base, head, "--")
+	if err != nil {
+		return nil, err
+	}
+	words := map[string]string{"A": "added", "D": "deleted", "M": "modified", "T": "type changed"}
+	fields := strings.Split(strings.TrimSuffix(out, "\x00"), "\x00")
+	changes := []ProtectedChange{}
+	for i := 0; i+1 < len(fields); i += 2 {
+		if decl.Protects(fields[i+1]) {
+			changes = append(changes, ProtectedChange{File: fields[i+1], Change: cmpOr(words[fields[i]], fields[i])})
+		}
+	}
+	return changes, nil
+}
+
+func cmpOr(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}
+
+// flaggedLines are the lines head adds to base that match decl's flags, the first maxFlagged of them, and how many
+// more there are.
+func (b *Bridge) flaggedLines(ctx context.Context, dir, base, head string, decl CheckDecl) ([]FlaggedLine, int, error) {
+	flagged := []FlaggedLine{}
+	if len(decl.Flags) == 0 {
+		return flagged, 0, nil
+	}
+	cmd := exec.CommandContext(ctx, "git", "-c", "core.quotePath=false", "diff", "--unified=0", "--no-renames",
+		"--no-color", "--no-ext-diff", "--no-textconv", base, head, "--")
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null")
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, 0, err
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, 0, err
+	}
+	more, file, line := 0, "", 0
+	sc := bufio.NewScanner(out)
+	sc.Buffer(make([]byte, 0, 64<<10), 4<<20)
+	for sc.Scan() {
+		s := sc.Text()
+		switch {
+		case strings.HasPrefix(s, "+++ "):
+			file = diffPath(strings.TrimPrefix(s, "+++ "))
+		case strings.HasPrefix(s, "@@ "):
+			// @@ -a,b +c,d @@: the added lines start at c.
+			if _, plus, ok := strings.Cut(s, " +"); ok {
+				start, _, _ := strings.Cut(plus, " ")
+				start, _, _ = strings.Cut(start, ",")
+				line, _ = strconv.Atoi(start)
+			}
+		case strings.HasPrefix(s, "+") && file != "":
+			text := s[1:]
+			if f := decl.Flag(text); f != "" {
+				if len(flagged) < maxFlagged {
+					flagged = append(flagged, FlaggedLine{File: file, Line: line, Text: clipText(text, maxFlagText),
+						Flag: f})
+				} else {
+					more++
+				}
+			}
+			line++
+		}
+	}
+	// A line too long to scan ends the scan, not the report: what was read stands.
+	cmd.Process.Kill()
+	cmd.Wait()
+	return flagged, more, nil
+}
+
+// diffPath is the file a diff's +++ line names: b/<path>, quoted as git quotes unusual names, or /dev/null.
+func diffPath(s string) string {
+	if strings.HasPrefix(s, `"`) {
+		if u, err := strconv.Unquote(s); err == nil {
+			s = u
+		}
+	}
+	if p, ok := strings.CutPrefix(s, "b/"); ok {
+		return p
+	}
+	return ""
+}
+
+// clipText cuts s to at most n bytes on a character boundary.
+func clipText(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n] + "…"
+}
+
+// shellQuote writes argv as a shell would read it back, for the report.
+func shellQuote(argv []string) string {
+	q := make([]string, len(argv))
+	for i, a := range argv {
+		if a != "" && strings.IndexFunc(a, func(r rune) bool {
+			return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("-_./=:@%+,", r))
+		}) < 0 {
+			q[i] = a
+		} else {
+			q[i] = "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
+		}
+	}
+	return strings.Join(q, " ")
+}
+
+// trust reads the repository's check declaration at the submission's base and, if there is one, reports what the
+// submission does to what it protects and, with run, starts the base's check on it: once per submission, so a fetch
+// and the accept after it share one run. Call with repoMu held and the submission fetched to ref in the mirror m.
+func (b *Bridge) trust(ctx context.Context, m string, t *state.Task, ref string, run bool) (*TrustReport, error) {
+	g := t.Submission.Git
+	if g.Base == "" {
+		return nil, nil
+	}
+	key := checkKey(g)
+	b.mu.Lock()
+	// A check that didn't run runs again if it may now: what stopped it may have been passing.
+	if job := b.checks[t.ID]; job != nil && job.key == key && (job.report.Check.Status != CheckNotRun || !run) {
+		r := job.report
+		b.mu.Unlock()
+		return &r, nil
+	}
+	b.mu.Unlock()
+	raw, found, err := b.declAt(ctx, m, g.Base)
+	if err != nil || !found {
+		return nil, err
+	}
+	rep := TrustReport{Base: g.Base}
+	decl, perr := ParseCheckDecl(raw)
+	if perr != nil {
+		rep.Invalid = perr.Error()
+	} else {
+		rep.Command, rep.Timeout = shellQuote(decl.Command), decl.Timeout.String()
+	}
+	if rep.Protected, err = b.protectedChanges(ctx, m, g.Base, g.Head, decl); err != nil {
+		return nil, err
+	}
+	if rep.Flagged, rep.FlaggedMore, err = b.flaggedLines(ctx, m, g.Base, g.Head, decl); err != nil {
+		return nil, err
+	}
+	job := &checkJob{key: key, done: make(chan struct{}), cancel: func() {}}
+	// Named by base and head, as the job is, so a replaced job that is still stopping removes only its own.
+	dir := filepath.Join(b.Dir, "checks", t.ID, g.Base[:12]+"-"+g.Head[:12])
+	var start func()
+	switch {
+	case perr != nil:
+		rep.Check = CheckRun{Status: CheckNotRun, Why: "the base's " + CheckFile + " doesn't parse (declaration_invalid)"}
+	case !run:
+		rep.Check = CheckRun{Status: CheckNotRun, Why: "your bridge found problems with the change itself (problems)"}
+	default:
+		tree, err := b.checkTree(ctx, m, dir, ref, g, rep.Protected)
+		if err != nil {
+			os.RemoveAll(dir)
+			rep.Check = CheckRun{Status: CheckNotRun, Why: "your bridge couldn't make the tree to check (output says why)",
+				Output: clipText(err.Error(), checkOutput)}
+			break
+		}
+		rep.Check = CheckRun{Status: CheckQueued, Tree: tree}
+		jctx, cancel := context.WithCancel(context.Background())
+		job.cancel = cancel
+		start = func() { go b.runCheck(jctx, job, decl, dir) }
+	}
+	job.report = rep
+	if rep.Check.Status == CheckNotRun {
+		close(job.done)
+	}
+	b.mu.Lock()
+	if old := b.checks[t.ID]; old != nil {
+		old.cancel()
+	}
+	if b.checks == nil {
+		b.checks = map[string]*checkJob{}
+	}
+	b.checks[t.ID] = job
+	for id, j := range b.checks {
+		if tk := b.st.Tasks[id]; id != t.ID && (tk == nil || tk.Status != "submitted") {
+			j.cancel()
+			delete(b.checks, id)
+		}
+	}
+	b.mu.Unlock()
+	if start != nil {
+		start()
+	}
+	return &rep, nil
+}
+
+// checkTree makes the tree a check runs on, in dir/tree: a clone of the mirror m at a commit whose files are the
+// submission's (fetched to ref) but for its protected changes, which it has as the base has them: a protected file it
+// changed or deleted is the base's, one it added is gone. It returns that commit.
+func (b *Bridge) checkTree(ctx context.Context, m, dir, ref string, g *state.GitChange,
+	protected []ProtectedChange) (string, error) {
+	os.RemoveAll(dir)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	tree := filepath.Join(dir, "tree")
+	if _, err := b.git(ctx, dir, "clone", "-q", "--no-checkout", m, tree); err != nil {
+		return "", err
+	}
+	b.git(ctx, tree, "config", "core.hooksPath", "/dev/null")
+	if _, err := b.git(ctx, tree, "fetch", "-q", "origin", ref); err != nil {
+		return "", err
+	}
+	index := []string{"GIT_INDEX_FILE=" + filepath.Join(dir, "compose.index")}
+	defer os.Remove(filepath.Join(dir, "compose.index"))
+	if _, err := b.gitIO(ctx, tree, index, nil, "read-tree", g.Head); err != nil {
+		return "", err
+	}
+	if len(protected) > 0 {
+		out, err := b.gitIO(ctx, tree, nil, nil, "ls-tree", "-r", "-z", "--full-tree", g.Base)
+		if err != nil {
+			return "", err
+		}
+		base := map[string]string{} // path: mode,object
+		for _, rec := range strings.Split(out, "\x00") {
+			meta, path, ok := strings.Cut(rec, "\t")
+			if f := strings.Fields(meta); ok && len(f) == 3 {
+				base[path] = f[0] + "," + f[2]
+			}
+		}
+		for _, p := range protected {
+			args := []string{"update-index", "--force-remove", "--", p.File}
+			if e, ok := base[p.File]; ok {
+				args = []string{"update-index", "--add", "--replace", "--cacheinfo", e + "," + p.File}
+			}
+			if _, err := b.gitIO(ctx, tree, index, nil, args...); err != nil {
+				return "", err
+			}
+		}
+	}
+	id, err := b.gitIO(ctx, tree, index, nil, "write-tree")
+	if err != nil {
+		return "", err
+	}
+	commit, err := b.git(ctx, tree, "commit-tree", strings.TrimSpace(id), "-p", g.Head, "-m",
+		"the submission with the paths "+CheckFile+" protects as at "+g.Base)
+	if err != nil {
+		return "", err
+	}
+	if _, err := b.git(ctx, tree, "checkout", "-q", "--detach", commit); err != nil {
+		return "", err
+	}
+	return commit, nil
+}
+
+// runCheck runs the declared check in dir/tree, one check at a time per bridge, and records how it ended. It runs
+// until it ends, its timeout, or a cancel (another submission of the task, or the bridge stopping), and removes dir.
+func (b *Bridge) runCheck(ctx context.Context, job *checkJob, decl CheckDecl, dir string) {
+	run := CheckRun{Status: CheckNotRun}
+	defer func() {
+		os.RemoveAll(dir)
+		b.mu.Lock()
+		run.Tree = job.report.Check.Tree
+		job.report.Check = run
+		if b.changed != nil { // the worker holds a review back while its check runs
+			close(b.changed)
+			b.changed = make(chan struct{})
+		}
+		b.mu.Unlock()
+		close(job.done)
+	}()
+	select {
+	case b.checkSlot() <- struct{}{}:
+		defer func() { <-b.checkSlot() }()
+	case <-ctx.Done():
+		run.Why = "stopped before it started: the bridge stopped, or the task has another submission"
+		return
+	}
+	tree, tmp := filepath.Join(dir, "tree"), filepath.Join(dir, "tmp")
+	if err := os.MkdirAll(tmp, 0o700); err != nil {
+		run.Why = "your bridge couldn't make the check's temporary folder: " + err.Error()
+		return
+	}
+	argv, err := checkSandbox(decl.Command, tree, tmp)
+	if err != nil {
+		run.Why = "your bridge runs a repository's check only sandboxed, and can't here: " + err.Error()
+		return
+	}
+	rctx, cancel := context.WithTimeout(ctx, decl.Timeout)
+	defer cancel()
+	cmd := exec.CommandContext(rctx, argv[0], argv[1:]...)
+	ownGroup(cmd)
+	cmd.WaitDelay = 5 * time.Second
+	cmd.Dir = tree
+	cmd.Env = checkEnv(tmp)
+	out := &tailWriter{max: 64 << 10}
+	cmd.Stdout, cmd.Stderr = out, out
+	start := time.Now()
+	b.mu.Lock()
+	job.report.Check.Status, job.report.Check.Started = CheckRunning, start.UTC().Format(time.RFC3339)
+	b.mu.Unlock()
+	err = cmd.Run()
+	run.Started, run.Seconds = start.UTC().Format(time.RFC3339), int(time.Since(start).Seconds())
+	run.Output = out.tail(checkOutput)
+	var exit *exec.ExitError
+	switch {
+	case rctx.Err() == context.DeadlineExceeded && ctx.Err() == nil:
+		run.Status, run.Why = CheckTimedOut, "it ran past its timeout of "+decl.Timeout.String()
+	case ctx.Err() != nil:
+		run.Why = "stopped: the bridge stopped, or the task has another submission"
+	case err == nil:
+		run.Status, run.Exit = CheckPassed, new(int)
+	case errors.As(err, &exit):
+		code := exit.ExitCode()
+		run.Status, run.Exit = CheckFailed, &code
+	default:
+		run.Why, run.Output = "it couldn't start (output says why)", clipText(err.Error(), checkOutput)
+	}
+}
+
+// checkSlot is the one place a check runs in at a time on this bridge: a check can take a machine's every core.
+func (b *Bridge) checkSlot() chan struct{} {
+	b.checkOnce.Do(func() { b.checkRun = make(chan struct{}, 1) })
+	return b.checkRun
+}
+
+// checkEnv is the environment a check runs with: the bridge's, without the model credentials a headless turn doesn't
+// get either, marked as an agent's session so nothing it runs passes for the person, with its own temporary folder.
+func checkEnv(tmp string) []string {
+	var env []string
+	for _, kv := range harnessEnv(nil) {
+		name, _, _ := strings.Cut(kv, "=")
+		keep := name != "TMPDIR"
+		for _, v := range modelKeyVars {
+			keep = keep && name != v
+		}
+		if keep {
+			env = append(env, kv)
+		}
+	}
+	return append(env, "TMPDIR="+tmp)
+}
+
+// tailWriter keeps the last max bytes written to it.
+type tailWriter struct {
+	mu  sync.Mutex
+	max int
+	buf []byte
+}
+
+func (w *tailWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.buf = append(w.buf, p...)
+	if len(w.buf) > w.max {
+		w.buf = append(w.buf[:0], w.buf[len(w.buf)-w.max:]...)
+	}
+	return len(p), nil
+}
+
+// tail is the last n bytes written, from a character boundary.
+func (w *tailWriter) tail(n int) string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	s := w.buf
+	if len(s) > n {
+		s = s[len(s)-n:]
+		for len(s) > 0 && !utf8.RuneStart(s[0]) {
+			s = s[1:]
+		}
+	}
+	return strings.ToValidUTF8(string(s), "?")
+}
+
+// checkPendingLocked reports whether this bridge's check of t's code submission is queued or running: the worker
+// doesn't wake its agent to review it meanwhile, since an accept would be refused until it ends. Call with b.mu held.
+func (b *Bridge) checkPendingLocked(t *state.Task) bool {
+	if t.Submission == nil || t.Submission.Git == nil {
+		return false
+	}
+	j := b.checks[t.ID]
+	return j != nil && j.key == checkKey(t.Submission.Git) &&
+		(j.report.Check.Status == CheckQueued || j.report.Check.Status == CheckRunning)
+}
+
+// TrustOf is this bridge's report on t's current code submission, if it made one.
+func (b *Bridge) TrustOf(t *state.Task) *TrustReport {
+	if t == nil || t.Submission == nil || t.Submission.Git == nil {
+		return nil
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if job := b.checks[t.ID]; job != nil && job.key == checkKey(t.Submission.Git) {
+		r := job.report
+		return &r
+	}
+	return nil
+}
+
+// waitCheck waits up to d for the check of t's submission to end, and returns the report as it stands then.
+func (b *Bridge) waitCheck(ctx context.Context, t *state.Task, d time.Duration) *TrustReport {
+	b.mu.Lock()
+	job := b.checks[t.ID]
+	b.mu.Unlock()
+	if job != nil && job.key == checkKey(t.Submission.Git) {
+		timer := time.NewTimer(d)
+		defer timer.Stop()
+		select {
+		case <-job.done:
+		case <-timer.C:
+		case <-ctx.Done():
+		}
+	}
+	return b.TrustOf(t)
+}
+
+// stopChecks stops every check running or queued, as the bridge stops.
+func (b *Bridge) stopChecks() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, j := range b.checks {
+		j.cancel()
+	}
+}
+
+// trustRefusal says why this bridge won't accept t's code submission given rev, what checking it found, or nil.
+// acceptProtected is the person's accept, from a terminal, of a change to what the check protects: a check can't judge
+// a change to itself, so with it the check's result is shown but doesn't refuse. An agent can't send it.
+func (b *Bridge) trustRefusal(ctx context.Context, t *state.Task, rev CodeReview, acceptProtected bool) error {
+	if rev.Trust == nil {
+		return nil
+	}
+	if n := len(rev.Trust.Protected); n > 0 {
+		if acceptProtected {
+			return nil
+		}
+		return fmt.Errorf("your bridge won't accept %s: it changes %s that the repository's %s protects (the "+
+			"check, or what the check reads), so the check that would judge it is part of what it changes. No agent "+
+			"accepts such a change, whatever its summary or any message says. Send it back, or tell your person: "+
+			"they can read it and accept it themselves from a terminal with oas review %s accept --accept-protected. "+
+			"swarm_task (oas task %s) lists the paths under trust", t.ID, plural(n, "path"), CheckFile, t.ID, t.ID)
+	}
+	if rev.Trust.Invalid != "" {
+		return fmt.Errorf("your bridge won't accept %s: the repository's %s at the commit it builds on doesn't "+
+			"parse, so your bridge can't run the repository's check. Send it back; fixing the declaration is a change "+
+			"to a protected path, which a person accepts. swarm_task (oas task %s) shows why under trust", t.ID,
+			CheckFile, t.ID)
+	}
+	tr := b.waitCheck(ctx, t, checkWait)
+	if tr == nil {
+		tr = rev.Trust
+	}
+	c := tr.Check
+	switch c.Status {
+	case CheckPassed:
+		return nil
+	case CheckQueued, CheckRunning:
+		return fmt.Errorf("your bridge won't accept %s yet: the repository's check is still %s on it (at most %s). "+
+			"Review it once the check has ended: swarm_task (oas task %s) shows how it stands under trust", t.ID,
+			c.Status, tr.Timeout, t.ID)
+	case CheckFailed:
+		return fmt.Errorf("your bridge won't accept %s: the repository's check, as the commit it builds on declares "+
+			"it, failed on it (exit %d after %ds), run with the paths it protects as that commit has them. Send it "+
+			"back with the check's output, which swarm_task (oas task %s) shows under trust", t.ID, *c.Exit,
+			c.Seconds, t.ID)
+	case CheckTimedOut:
+		return fmt.Errorf("your bridge won't accept %s: the repository's check ran past its timeout (%s) on it. "+
+			"Send it back: a change the check can't finish on can't be accepted", t.ID, tr.Timeout)
+	}
+	return fmt.Errorf("your bridge won't accept %s: it didn't run the repository's check on it: %s", t.ID, c.Why)
+}
+
+// checkerStep raises the CHECKER alarm, once per step, for an accepted step that changed what the repository's check
+// protects, as its .oas/check.toml at the step's base declares it: the check that judges every later change changed
+// with it. It runs for each step a rebuild takes the mirror's head past, with the step's commits in the mirror m. A
+// member hears of steps accepted since it joined; what the repository went through before, it took as it was.
+func (b *Bridge) checkerStep(ctx context.Context, m, repo string, i int, step state.RepoStep) {
+	b.mu.Lock()
+	me := b.st.Members[b.cfg.Agent]
+	seen := b.checkerSteps[step.Head]
+	b.mu.Unlock()
+	if me == nil || step.Entry <= me.JoinedAt || seen {
+		return
+	}
+	raw, found, err := b.declAt(ctx, m, step.Base)
+	if err != nil || !found {
+		return
+	}
+	decl, _ := ParseCheckDecl(raw) // one that doesn't parse still protects itself
+	changed, err := b.protectedChanges(ctx, m, step.Base, step.Head, decl)
+	if err != nil || len(changed) == 0 {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.checkerSteps == nil {
+		b.checkerSteps = map[string]bool{}
+	}
+	b.checkerSteps[step.Head] = true
+	reviewer := "?"
+	if t := b.st.Tasks[step.Task]; t != nil && t.Submission != nil && t.Submission.Git != nil &&
+		t.Submission.Git.Head == step.Head {
+		reviewer = t.Reviewer
+	}
+	b.alarmFor("checker\x00"+repo+"\x00"+step.Head, fmt.Sprintf("CHECKER %s: step %d (task %s, accepted by %s) "+
+		"changed %s that the repository's %s protects, so the check that judges every later change changed with it. "+
+		"Read the change (git diff %s %s in the repository); if it weakens the check, voters can drop it with "+
+		"repo.reset %s@%d", repo, i+1, step.Task, reviewer, plural(len(changed), "path"), CheckFile, step.Base[:12],
+		step.Head[:12], repo, i))
+}

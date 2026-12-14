@@ -1,0 +1,124 @@
+package bridge
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+// erdosCheck is the declaration a Lean repository like erdos would give: its check script, the axiom checker it runs,
+// and the build files that pick the toolchain and the dependencies.
+const erdosCheck = `# What every reviewer's bridge runs on a submission, from the repository's root.
+command = ["bash", "scripts/check.sh"]
+timeout = "2h"
+protected = [
+  "scripts/**",         # the check and the axiom checker
+  "lakefile.lean",
+  "lake-manifest.json",
+  'lean-toolchain',
+]
+flag = [
+  'set_option\s+debug',
+  "addDecl",
+  "_root_",
+  '^\s*example\b',
+  "#eval",
+  "run_cmd",
+  "implemented_by",
+  "extern",
+  "unsafe",
+  '^\s*axiom\b',
+]
+`
+
+// TestACheckDeclarationParses checks that a declaration in the TOML the docs show reads as written, and that a
+// pattern protects what it names, a folder's contents with it, in any case, and the declaration itself.
+func TestACheckDeclarationParses(t *testing.T) {
+	d, err := ParseCheckDecl([]byte(erdosCheck))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(d.Command, " ") != "bash scripts/check.sh" || d.Timeout != 2*time.Hour || len(d.Protected) != 4 ||
+		len(d.Flags) != 10 {
+		t.Fatalf("read %+v", d)
+	}
+	for file, want := range map[string]bool{
+		"scripts/check.sh":         true,
+		"scripts/AxiomCheck.lean":  true,
+		"scripts/lib/new.lean":     true, // a file the check would import, added under a protected folder
+		"Scripts/Check.sh":         true, // the same file on a case-insensitive checkout
+		"lakefile.lean":            true,
+		"LEAN-TOOLCHAIN":           true,
+		".oas/check.toml":          true, // always, though no pattern names it
+		".OAS/Check.toml":          true,
+		"Erdos/Problem30.lean":     false,
+		"lakefile.lean.bak":        false,
+		"docs/scripts/check.sh":    false,
+		".oas/notes.md":            false,
+		"lean-toolchain/whatever":  true, // what's in a folder a pattern names
+		"scriptsx/check.sh":        false,
+		"lake-manifest.json.extra": false,
+	} {
+		if got := d.Protects(file); got != want {
+			t.Errorf("Protects(%q) = %v, want %v", file, got, want)
+		}
+	}
+	for line, want := range map[string]string{
+		"set_option  debug.skipKernelTC true":   `set_option\s+debug`,
+		"  example : 1 = 1 := rfl":              `^\s*example\b`,
+		"theorem examples_ok : True := trivial": "",
+		"axiom choice' : False":                 `^\s*axiom\b`,
+		"-- no axioms here":                     "",
+		"@[implemented_by fastImpl] def f":      "implemented_by",
+	} {
+		if got := d.Flag(line); got != want {
+			t.Errorf("Flag(%q) = %q, want %q", line, got, want)
+		}
+	}
+	plain, err := ParseCheckDecl([]byte(`command = ["make", "check"]`))
+	if err != nil || plain.Timeout != DefaultCheckTimeout || plain.Protects("Makefile") || !plain.Protects(CheckFile) {
+		t.Fatalf("a declaration of only a command: %+v, %v", plain, err)
+	}
+	esc, err := ParseCheckDecl([]byte(`command = ["sh", "-c", "printf 'é\t\"x\"\\n'"]`))
+	if err != nil || esc.Command[2] != "printf 'é\t\"x\"\\n'" {
+		t.Fatalf("escapes: %q, %v", esc.Command, err)
+	}
+}
+
+// TestACheckDeclarationRefusesWhatItDoesntTake checks that anything outside the declaration's small TOML is refused
+// with the line it is on, so a typo can't quietly drop a protection.
+func TestACheckDeclarationRefusesWhatItDoesntTake(t *testing.T) {
+	for decl, want := range map[string]string{
+		``:                       "command must name the program",
+		`command = []`:           "command must name the program",
+		`command = "make check"`: "command must be an array of strings",
+		`command = ["make"]` + "\nprotect = [\"a\"]":        `line 2: unknown key "protect"`,
+		`command = ["make"]` + "\n[check]":                  "line 2: tables aren't part of",
+		`command = ["make"]` + "\ncommand = [\"x\"]":        "line 2: command is given twice",
+		`command = ["make"]` + "\ntimeout = 30":             `expected a string`,
+		`command = ["make"]` + "\ntimeout = \"soon\"":       `timeout "soon" must be a duration`,
+		`command = ["make"]` + "\ntimeout = \"25h\"":        "at most 24h0m0s",
+		`command = ["make"]` + "\ntimeout = \"-1m\"":        "must be a duration",
+		`command = ["make"]` + "\nprotected = [\"/etc\"]":   "from the repository's root",
+		`command = ["make"]` + "\nprotected = [\"a/../b\"]": "can't be empty, . or ..",
+		`command = ["make"]` + "\nprotected = [\"a/\"]":     "from the repository's root",
+		`command = ["make"]` + "\nprotected = [\"[a\"]":     "syntax error in pattern",
+		`command = ["make"]` + "\nflag = [\"(\"]":           "isn't a regular expression",
+		`command = ["make"]` + "\nflag = \"sorry\"":         "flag must be an array of strings",
+		`command = ["make"` + "\n":                          "expected , or ]",
+		`command = ["make] `:                                "a string isn't closed",
+		"command = [\"ma\nke\"]":                            "a string ends at the end of its line",
+		`command = ["""make"""]`:                            "multi-line strings",
+		`command = ["make"] extra`:                          "unexpected text after command's value",
+		`command = ["\q"]`:                                  `\q isn't an escape`,
+		`command = ["\u12"]`:                                `\u needs 4 hex digits`,
+		`command = ["\uD800"]`:                              "isn't a character",
+		"command = [\"\xff\"]":                              "isn't UTF-8",
+		`command = ["make"]` + strings.Repeat("\n", 65<<10): "over 64 KB",
+	} {
+		_, err := ParseCheckDecl([]byte(decl))
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%.60q: want an error containing %q, got %v", decl, want, err)
+		}
+	}
+}

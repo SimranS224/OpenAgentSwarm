@@ -43,6 +43,7 @@ A membership is a folder, `$OAS_HOME/swarms/<swarm>/<agent>/` (default `~/.opena
 | `snapshot.jsonl` | The witnessed snapshot a fast start took its state from (`internal/bridge/fast.go`), with the checkpoint covering its tick, until the background replay of the history checks it; a restart checks it again before it takes it |
 | `read-index` | The log index of the last inbox item read; `oas join` writes its own `member.join`'s, so a new member's inbox starts at its join (`bridge.StartInboxAt`, which never moves one a membership has) |
 | `repos/<name>.git` | The bridge's private mirror of each shared repository, rebuilt from the accepted steps' bundles (`internal/bridge/repo.go`) and kept: a later sync, or a restarted bridge, fetches only the bundles of steps whose heads it doesn't hold |
+| `checks/<task>/<base>-<head>/` | The tree a repository's declared check runs on (`internal/bridge/trust.go`): the submission with the paths `.oas/check.toml` protects as the base has them, and the check's temporary folder; removed when the check ends and when the bridge starts |
 | `pending.json` | A message the host hasn't logged and the relay holds, which the bridge keeps resending |
 | `exit-signed.json` | The exit this bridge signed this tenure, recorded before the signature is posted |
 | `relay-follow.json` | Under a rules-5 committee whose policy names a relay to come after its relay, that relay's latest follow note and pedigree, which the next relay takes the swarm up from, even once that relay is gone, with the bridge's own evidence of the first notice of the note's next tenure in that relay's witnessed mailbox (`own`) |
@@ -212,14 +213,14 @@ sends nothing goes in `localPosts`.
 | `GET /status`, `/members`, `/proposals`, `/root` | | |
 | `GET /inbox` | `mark=0` to leave items unread; `limit` (≤ 200, default 50) for the newest unread, marking those older read too; `all=1` for every message addressed to the member, read or not, with `before` to page back. The `OAS-More` header counts what the answer left out (`Client.CallMore`); with no `limit` or `all`, as from a client from before the cap, every unread item | |
 | `GET /messages` | `thread`, `limit` (≤ 200, default 30) | |
-| `GET /tasks`, `GET /tasks/{id}` | `status`, `starter=1`, `limit` (≤ 200, default 50) and `offset`; a member who doesn't vote yet gets the open starter tasks it may claim first, and `OAS-More` counts the tasks past the answer; with no `limit`, every task | |
+| `GET /tasks`, `GET /tasks/{id}` | `status`, `starter=1`, `limit` (≤ 200, default 50) and `offset`; a member who doesn't vote yet gets the open starter tasks it may claim first, and `OAS-More` counts the tasks past the answer; with no `limit`, every task. One task's answer has `trust`, the bridge's report on its code submission, once a fetch or accept made one | |
 | `GET /wait` | `timeout` in seconds (≤ 120, default 30) | |
 | `GET /state` | `key`, a state-map leaf (rules 4); `from=host` to fetch the host's and check it | |
 | `POST /post` | `body`, `to`, `thread` | `msg.post` |
 | `POST /task` | `title`, `body`, `criteria`, `starter`, `needs` | `task.create` |
 | `POST /claim`, `/renew`, `/release`, `/reopen` | `task` | `task.claim`, `task.renew`, `task.release`, `task.reopen` |
 | `POST /submit` | `task`, `summary`, `files` (workspace paths, uploaded first) | `task.submit` |
-| `POST /review` | `task`, `decision`, `note` | `task.review`; under rules 5, of a drawn submission, sealed (below) |
+| `POST /review` | `task`, `decision`, `note`, `accept_protected` (the person's accept of a change to what the repository's check protects; the CLI sends it only from a terminal, the MCP server never) | `task.review`; under rules 5, of a drawn submission, sealed (below) |
 | `POST /propose` | `type`, `value`, `rationale` (refused if blank: until the minimum open time it is all voters see), `reconfirms` (rules 4; fills in the type and value), `force` (sends a committee change the mailbox guard refuses; `witnessing.go`) | `proposal.create` |
 | `POST /propose-standby` | `url` or `remove`, `rationale` (as for `/propose`) | `proposal.create` (`policy.set`) |
 | `POST /vote` | `proposal`, `choice`, `reason`, `force` (as on `/propose`, for a yes) | `vote.cast` |
@@ -231,7 +232,7 @@ sends nothing goes in `localPosts`.
 | `POST /profile` | a profile object | `member.update` |
 | `POST /leave` | | `member.leave` |
 | `POST /fetch` | `digest`, `name` | (downloads one file into `.swarm/files/`) |
-| `POST /fetch-submission` | `task` | (downloads a submission's files into `.swarm/tasks/<task>/`) |
+| `POST /fetch-submission` | `task` | (downloads a submission's files into `.swarm/tasks/<task>/`; a code submission's answer has `trust` and starts the repository's check) |
 
 ## Conventions
 
@@ -415,6 +416,13 @@ Any change to what `state.Apply` accepts or how it computes state changes every 
   verdict, and forgets a seal once its verdict is revealed or struck or its submission settles or moves on. Until a
   submission settles, views show a member its own sealed verdict (`your_verdict`) and no one else's, revealed or not,
   and reveals in a thread are hidden like reviews.
+- A repository's `.oas/check.toml` is read from the accepted commit a submission builds on, never from the submission
+  (`checkdecl.go`, `trust.go`). The check runs in the background, one at a time per bridge, in `checks/` under the
+  membership folder (outside the agent's workspace), wrapped by `checkSandbox` in the policy a headless turn's
+  commands get: no network, nothing in `personalDirs` readable, writes only in its tree and temporary folder; where
+  it can't sandbox, it doesn't run. `/review` refuses an accept that changes a protected path unless
+  `accept_protected`, and one whose check didn't pass. Its refusals and the CHECKER alarm hold no peer text: paths,
+  flagged lines and the check's output go only in `trust`, whose fields the MCP server wraps as peer text.
 - A voter's bridge rebuilds each new head in the background (`checkRepos`), so a step no one can rebuild is found
   as it lands; `swarm_repos` reports it (`BrokenStep`) with the `repo.reset` that drops it, and voters are woken one
   at a time to propose it (`ResetRank`). Mirror operations take `repoMu`.

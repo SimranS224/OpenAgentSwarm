@@ -205,6 +205,7 @@ func (b *Bridge) rebuild(ctx context.Context, r state.Repo) error {
 	if err != nil {
 		return err
 	}
+	checked, _ := b.git(ctx, m, "rev-parse", "-q", "--verify", "refs/heads/main")
 	kept := 0
 	for _, h := range held {
 		if h {
@@ -272,6 +273,18 @@ func (b *Bridge) rebuild(ctx context.Context, r state.Repo) error {
 	got, err := b.git(ctx, m, "rev-parse", "refs/heads/main")
 	if err != nil || got != r.Head {
 		return fmt.Errorf("rebuilt repository is at %s, the log says %s", got, r.Head)
+	}
+	// The steps past the head this mirror was last checked at landed since: say which changed the check.
+	from := 0
+	for i, step := range r.Steps {
+		if step.Head == checked {
+			from = i + 1
+		}
+	}
+	for i := from; i < len(r.Steps); i++ {
+		if r.Steps[i].Base != "" {
+			b.checkerStep(ctx, m, r.Name, i, r.Steps[i])
+		}
 	}
 	return nil
 }
@@ -896,10 +909,13 @@ type CodeReview struct {
 	OK       bool     `json:"ok"`
 	Problems []string `json:"problems,omitempty"`
 	Note     string   `json:"note,omitempty"`
+	// Trust is what the repository's .oas/check.toml at the change's base says of it (trust.go), when it has one.
+	Trust *TrustReport `json:"trust,omitempty"`
 }
 
 // VerifyCode fetches a code submission's bundle into the mirror, checks it builds on the logged head with only
-// stamped commits, and checks it out in .swarm/tasks/<task>/ for review.
+// stamped commits, and checks it out in .swarm/tasks/<task>/ for review. When the repository declares a check at the
+// change's base, it reports what the change does to what the check protects and starts the check (trust).
 func (b *Bridge) VerifyCode(ctx context.Context, t *state.Task) (CodeReview, error) {
 	g := t.Submission.Git
 	rev := CodeReview{Base: g.Base, Head: g.Head, Dir: filepath.Join(b.cfg.Workspace, ".swarm", "tasks", t.ID)}
@@ -987,6 +1003,9 @@ func (b *Bridge) VerifyCode(ctx context.Context, t *state.Task) (CodeReview, err
 		return rev, fmt.Errorf("checking the change out for review: %w", err)
 	}
 	b.quarantine(ctx, rev.Dir)
+	if rev.Trust, err = b.trust(ctx, m, t, ref, rev.OK); err != nil {
+		return rev, fmt.Errorf("reading the repository's %s: %w", CheckFile, err)
+	}
 	return rev, nil
 }
 

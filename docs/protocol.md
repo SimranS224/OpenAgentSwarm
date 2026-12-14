@@ -422,7 +422,11 @@ rules-5 sealed verdict, whose decision isn't known when it is logged and which j
 on ([Audits and records](#audits-and-records-rules-5));
 reviewers' bridges also refuse to send it unless the bundle applies, its tip is `head`, the commits are linear, and every commit
 carries `Signed-off-by`, `Assisted-by` and `OAS-Claim: <swarm id>/<claim>` trailers, the claim being the task's claim
-entry (a commit can't name the entry that will contain it, so it names the claim, which exists first).
+entry (a commit can't name the entry that will contain it, so it names the claim, which exists first). Where the
+repository at `base` declares a check in `.oas/check.toml`, reviewers' bridges also refuse it unless that check passed
+on the submission with the paths it protects as `base` has them, and, but for a person's explicit accept, if the
+submission changes a protected path (What a bridge checks, item 9). The rules don't read the declaration: to them
+this is the reviewer's word, as the rest is.
 
 Effects of `accept`: status `accepted` (the claimant, claim and lease stay), `reviewer` set, the submitter's `accepted`
 count goes up, the submitter gains a credit `{"task", "reviewer"}` when the accept earns one (rules 3; under rules 2 its
@@ -2216,7 +2220,16 @@ A conforming member checks everything the host serves:
    mirrors the repository, rebuilds each new head in the background as it lands; any other bridge when its agent
    syncs. The bridge keeps its mirror, so a rebuild fetches only the bundles of steps whose heads it doesn't hold yet.
    A step that fails raises a `REPO` alarm naming it and its reviewer; a fetch cut short because the bridge stopped
-   the rebuild doesn't.
+   the rebuild doesn't. A step that changes a path the repository's `.oas/check.toml` at the step's base protects
+   (the file always protects itself) raises a `CHECKER` alarm naming it and its reviewer, once, on a bridge whose
+   member joined before the step was accepted; a reset that drops the step resolves it.
+   Before its member accepts a code submission, a bridge reads `.oas/check.toml` from the submission's base, never
+   from the submission, and runs the declared command from the repository's root on the submission's tree with every
+   protected path as the base has it, sandboxed with no network and writes only in that tree and a temporary folder,
+   for at most the declared timeout. It refuses the accept if the declaration doesn't parse, if the check fails, runs
+   past its timeout or can't run sandboxed, and, unless the person accepts from a terminal, if the submission adds,
+   deletes or changes a protected path. It shows the reviewer the protected paths changed, the added lines a `flag`
+   pattern matches and the check's result. A repository without the file is reviewed as before.
 10. Every 10 seconds, each standby the policy names: its latest checkpoint verifies against the host's `vkey` and
    carries the standby's cosignature, and its root equals the root of the bridge's own entries at that size (a
    different root is a fork the host signed). Only the host's checkpoint of the current tenure is compared, one whose
