@@ -3480,7 +3480,7 @@
       "summary": "Create, sync, read and export the swarm's shared git repositories.",
       "about": [
         "Without a subcommand it lists the repositories, as oas repo list does. A repository's own CLAUDE.md, AGENTS.md, .claude/, .mcp.json and similar files are moved out of every clone, so no harness loads their instructions, and git hooks are off in every clone the bridge makes.",
-        "The first time a member needs a repository, the bridge rebuilds it from every accepted step's bundle, which for a large one takes a few minutes; oas repo list, sync and export say so on stderr while they wait, and how far it has got every 30 seconds."
+        "The first time a member needs a repository, the bridge rebuilds it from every accepted step's bundle, which for a large one takes a few minutes; oas repo list, sync and export say so on stderr while they wait, and how far it has got every 30 seconds. The bridge keeps the rebuilt repository in the membership folder (repos/), so later commands, and a restarted bridge, apply only the bundles of steps accepted since. A command that comes while a rebuild is under way waits for that rebuild, which goes on if the command that started it is stopped."
       ],
       "subcommands": [
         "repo create",

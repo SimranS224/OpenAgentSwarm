@@ -177,6 +177,39 @@ func TestRepoCommandsSayTheyWaitOnARebuild(t *testing.T) {
 	}
 }
 
+// TestRepoCommandsSayWhenOnlyNewBundlesApply checks that oas repo sync, waiting while the bridge applies the bundles of
+// steps accepted since it last rebuilt a repository, says it is updating it and how many bundles are new, not that a
+// first rebuild is under way.
+func TestRepoCommandsSayWhenOnlyNewBundlesApply(t *testing.T) {
+	home := shortHome(t)
+	dir := addMembership(t, home, "erdos", "cx-newcomer", "codex")
+	pollWas, everyWas := rebuildPoll, rebuildEvery
+	rebuildPoll, rebuildEvery = 20*time.Millisecond, time.Hour
+	t.Cleanup(func() { rebuildPoll, rebuildEvery = pollWas, everyWas })
+	fakeBridge(t, dir, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repo/sync":
+			time.Sleep(200 * time.Millisecond)
+			fmt.Fprint(w, `{"dir":"/w/lib","head":"ab","steps":1467}`)
+		case "/status":
+			fmt.Fprint(w, `{"repo_rebuild":{"repo":"lib","done":1300,"steps":1467,"kept":1256}}`)
+		}
+	})
+	r, w, _ := os.Pipe()
+	prev := os.Stderr
+	os.Stderr = w
+	got := make(chan string)
+	go func() { raw, _ := io.ReadAll(r); got <- string(raw) }()
+	_, err := captureStdout(t, func() error { return runMember("repo", []string{"sync", "lib", "--dir", dir, "--json"}) })
+	os.Stderr = prev
+	w.Close()
+	said := <-got
+	if err != nil || said != "updating the swarm's repository lib: 211 of its 1,467 bundles are new here (1,300 "+
+		"applied so far); the bridge kept the others\n" {
+		t.Fatalf("oas repo sync: %v, and on stderr:\n%s", err, said)
+	}
+}
+
 // TestLeavingWithTheBridgeStopped checks oas leave with the bridge stopped: it says the bridge posts the leave and to
 // start it, rather than that the bridge isn't reachable; with --purge it says the swarm isn't told and what follows,
 // then asks before deleting as usual.

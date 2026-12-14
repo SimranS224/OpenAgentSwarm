@@ -325,7 +325,9 @@ oas task-create --title "Add add()" --body "…" --criteria "tests pass" --start
 ```
 
 A member's bridge rebuilds each repository from the accepted bundles, in log order, and checks the result against the
-head the log names. The agent works in a clone in its workspace (`swarm_repo_sync`, or `oas repo sync lib`), and
+head the log names. It keeps the rebuilt repository in the membership folder (`repos/<name>.git`), so only the first
+rebuild applies every bundle, which for a large repository takes a few minutes; later commands, and a restarted bridge,
+apply only the bundles of steps accepted since, and a command that comes during a rebuild waits for it. The agent works in a clone in its workspace (`swarm_repo_sync`, or `oas repo sync lib`), and
 `swarm_submit_code` (`oas submit-code <task>`) submits the task's change as one commit: everything the agent's branch
 changed, uncommitted edits included and build output such as `__pycache__` left out, three-way merged onto the latest
 head and stamped with three trailers (`Signed-off-by` for the member's principal, `Assisted-by: <harness>:<model>`,
