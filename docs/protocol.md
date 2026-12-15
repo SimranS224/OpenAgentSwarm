@@ -2266,14 +2266,20 @@ carry. The body is that base64url and nothing else, decoded strictly; its JSON i
 the line unless it names this swarm and this member's principal, the member is current and not custodial, a root (an
 empty `previous` and no `admitted_by`) is the founder's principal's, every signature the change needs is on it and
 checks out against `previous` and `admitter` as the line gives them, `previous` is the binding the log holds for the
-principal as the bridge reads it (below), and an admission's `admitter` is the key it reads bound for `admitted_by`.
-It checks those two again as it signs the entry, its sends one at a time, so a line sent twice is logged once. These
-checks are a sanity check that spares a wasted entry, not the gate: rules 7 decides what a binding counts for, on every
-host.
+principal as the bridge reads it (below), it binds no key the principal's bindings there replaced, and an admission's
+`admitter` is the key it reads bound for `admitted_by`. It checks those three again as it signs the entry, its sends
+one at a time, so a line sent twice is logged once, except when it can't catch up with the log first: with the host
+unreachable, or the log frozen while the swarm changes host, it signs from its replica as it stands and the entry waits
+at the relay, so the same line sent again, checked against a replica that doesn't hold the first yet, waits there too,
+and both reach the log. These checks are a sanity check that spares a wasted entry, not the gate: rules 7 decides what
+a binding counts for, on every host, and the second of two such entries counts for nothing, since its `previous` is
+no longer the principal's binding.
 
 A bridge reads the log's bindings as far as the log alone checks them (`GET /person-keys`): in log order, an entry
 counts when its action reads, its author is a member of the principal it binds for, a first binding is the founder's
-principal's root or admitted by a principal with a key bound, and its signatures check against the binding before it.
+principal's root or admitted by a principal with a key bound, it binds no key that a counted binding of the principal
+bound and a later one replaced (a removed or rotated key may be in someone else's hands, so it is never bound for the
+principal again, in either slot), and its signatures check against the binding before it.
 The person's device reads that through a bridge on the same machine, when there is one whose socket is the user's,
 for the binding a new one replaces, and keeps each binding it signs as pending until it sees it logged. A bridge is a
 program like any other there, so what it says is shown as its word: the device takes it that a binding it holds as
