@@ -78,9 +78,10 @@ func TestPersonKeyRefusals(t *testing.T) {
 }
 
 // TestPersonKeyFollowsTheLog checks a line against the log's bindings as PersonBindings reads them: a line goes when
-// the binding it replaces is its principal's in the log, so removing a key a second time, after binding it again,
-// goes, though its line is the first removal's byte for byte; a line the log holds already, a root for a principal
-// the log binds, and an admission whose admitting key isn't the admitting principal's in the log don't.
+// the binding it replaces is its principal's in the log and it binds no key a binding of the principal replaced. A
+// removed key bound again, in either slot, neither counts in the log nor goes; a new key in its place does. A line the
+// log holds already, a root for a principal the log binds, and an admission whose admitting key isn't the admitting
+// principal's in the log don't go.
 func TestPersonKeyFollowsTheLog(t *testing.T) {
 	st := state.New()
 	st.SwarmID = "oas1personlog"
@@ -102,6 +103,9 @@ func TestPersonKeyFollowsTheLog(t *testing.T) {
 	root := line("anon:aa", person.Binding{}, person.Action{Key: K, Recovery: R}, "", k, r)
 	remove := line("anon:aa", full, person.Action{Recovery: R, Strike: true}, "", r)
 	rebind := line("anon:aa", removed, person.Action{Key: K, Recovery: R}, "", k, r)
+	n := persontest.Ed25519(persontest.Seed("log new"))
+	N := n.Key.String()
+	fresh := line("anon:aa", removed, person.Action{Key: N, Recovery: R}, "", n, r)
 	entry := func(i int64, l person.Line) host.Entry {
 		data, _ := json.Marshal(personKeyAction(l.Action))
 		meta, _ := json.Marshal(proto.Meta{Swarm: st.SwarmID, Author: "alice"})
@@ -118,26 +122,35 @@ func TestPersonKeyFollowsTheLog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := bound["anon:aa"]; got.Key != K || got.Recovery != R || got.Entry != "sha256:entry-c" {
-		t.Fatalf("the log's binding of anon:aa: %+v", got)
+	if got := bound["anon:aa"]; got.Key != "" || got.Recovery != R || got.Entry != "sha256:entry-b" {
+		t.Fatalf("the log's binding of anon:aa, the removed key bound again: %+v", got)
 	}
-	again := line("anon:aa", full, person.Action{Recovery: R, Strike: true}, "", r)
-	if again.String() != remove.String() {
-		t.Fatal("the second removal's line isn't the first's")
+	retired := "a replaced key is never bound again"
+	if err := b.personKeyStale(rebind); err == nil || !strings.Contains(err.Error(), retired) {
+		t.Errorf("binding the key again after the removal: %v", err)
 	}
-	if err := b.personKeyStale(again); err != nil {
-		t.Errorf("removing the key the log binds again: %v", err)
+	if err := b.personKeyStale(fresh); err != nil {
+		t.Errorf("binding a new key after the removal: %v", err)
 	}
+	b.entries.unsaved = append(b.entries.unsaved, entry(3, fresh))
+	if bound, _ := b.PersonBindings(); bound["anon:aa"].Key != N || bound["anon:aa"].Entry != "sha256:entry-d" {
+		t.Fatalf("the log's binding of anon:aa, a new key bound: %+v", bound["anon:aa"])
+	}
+	now := person.Binding{Key: N, Recovery: R}
 	for _, c := range []struct {
 		name string
 		l    person.Line
 		want string
 	}{
-		{"the binding again, which the log holds", rebind, "it is logged already, or another binding came first"},
+		{"the removal again, which the log holds", remove, "it is logged already, or another binding came first"},
+		{"the removed key in place of the new", line("anon:aa", now, person.Action{Key: K, Recovery: R}, "", k, r),
+			retired},
+		{"the removed key as the recovery key", line("anon:aa", now, person.Action{Key: N, Recovery: K}, "", k, r),
+			retired},
 		{"a root for a principal the log binds", line("anon:aa", person.Binding{}, person.Action{Key: other.Key.String()},
-			"", other), "replaces no binding as anon:aa's binding, and the log's is key " + k.Key.Fingerprint()},
+			"", other), "replaces no binding as anon:aa's binding, and the log's is key " + n.Key.Fingerprint()},
 		{"an admission by a key the log doesn't bind", line("anon:bb", person.Binding{},
-			person.Action{Key: bobKey.Key.String(), AdmittedBy: "anon:aa"}, other.Key.String(), bobKey, other),
+			person.Action{Key: bobKey.Key.String(), AdmittedBy: "anon:aa"}, K, bobKey, k),
 			"the admitting key on this binding isn't anon:aa's person key in the log"},
 		{"an admission by a principal the log doesn't bind", line("anon:bb", person.Binding{},
 			person.Action{Key: bobKey.Key.String(), AdmittedBy: "anon:cc"}, other.Key.String(), bobKey, other),
@@ -148,11 +161,12 @@ func TestPersonKeyFollowsTheLog(t *testing.T) {
 		}
 	}
 	if err := b.personKeyStale(line("anon:bb", person.Binding{}, person.Action{Key: bobKey.Key.String(),
-		AdmittedBy: "anon:aa"}, K, bobKey, k)); err != nil {
+		AdmittedBy: "anon:aa"}, N, bobKey, n)); err != nil {
 		t.Errorf("an admission by the key the log binds: %v", err)
 	}
-	b.entries.unsaved = b.entries.unsaved[:2]
-	if err := b.personKeyStale(rebind); err != nil {
-		t.Errorf("binding the key again after the removal: %v", err)
+	b.entries.unsaved = append(b.entries.unsaved, entry(4, line("anon:aa", now, person.Action{Key: K, Recovery: R}, "",
+		k, r)))
+	if bound, _ := b.PersonBindings(); bound["anon:aa"].Entry != "sha256:entry-d" {
+		t.Errorf("an entry binding the removed key in place of the new counted: %+v", bound["anon:aa"])
 	}
 }

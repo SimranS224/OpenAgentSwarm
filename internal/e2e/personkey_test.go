@@ -21,8 +21,8 @@ import (
 // by it. Each binding lands as a principal.person_key that rules 5 keeps without reading, on both replicas, and
 // changes nothing else. A line for another swarm, one an agent of another principal carries, and bob's admission
 // before the root's key signs it are refused before anything is sent. The root line attached twice at once is logged
-// once, and attached again later is refused; bob removing his key, binding it again and removing it again logs three
-// entries, the last two removals' lines the same.
+// once, and attached again later is refused; bob adds a recovery key and removes his key, and binding the removed key
+// again is refused before anything is sent, while a new key in its place goes.
 func TestPersonKeyThroughTheBridge(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -136,25 +136,34 @@ func TestPersonKeyThroughTheBridge(t *testing.T) {
 	bobRec := persontest.Ed25519(persontest.Seed("e2e bob recovery"))
 	bobNow := person.Binding{Key: bobKey.Key.String()}
 	withRec := person.Binding{Key: bobKey.Key.String(), Recovery: bobRec.Key.String()}
-	removal := sign(person.Line{Swarm: id, Principal: bobPrincipal, Previous: withRec,
-		Action: person.Action{Recovery: bobRec.Key.String(), Strike: true}}, bobRec)
+	bobNew := persontest.Ed25519(persontest.Seed("e2e bob new"))
+	removed := person.Binding{Recovery: bobRec.Key.String()}
 	for i, l := range []string{
 		sign(person.Line{Swarm: id, Principal: bobPrincipal, Previous: bobNow,
 			Action: person.Action{Key: bobKey.Key.String(), Recovery: bobRec.Key.String()}}, bobRec, bobKey),
-		removal,
-		sign(person.Line{Swarm: id, Principal: bobPrincipal, Previous: person.Binding{Recovery: bobRec.Key.String()},
-			Action: person.Action{Key: bobKey.Key.String(), Recovery: bobRec.Key.String()}}, bobKey, bobRec),
-		removal,
+		sign(person.Line{Swarm: id, Principal: bobPrincipal, Previous: withRec,
+			Action: person.Action{Recovery: bobRec.Key.String(), Strike: true}}, bobRec),
 	} {
 		if err := bc.Call(ctx, "/person-key", map[string]any{"line": l}, nil); err != nil {
 			t.Fatalf("bob's change %d: %v", i, err)
 		}
 	}
+	back := sign(person.Line{Swarm: id, Principal: bobPrincipal, Previous: removed,
+		Action: person.Action{Key: bobKey.Key.String(), Recovery: bobRec.Key.String()}}, bobKey, bobRec)
+	if err := bc.Call(ctx, "/person-key", map[string]any{"line": back}, nil); err == nil ||
+		!strings.Contains(err.Error(), "a replaced key is never bound again") {
+		t.Fatalf("bob binding his removed key again: %v", err)
+	}
+	if err := bc.Call(ctx, "/person-key", map[string]any{"line": sign(person.Line{Swarm: id, Principal: bobPrincipal,
+		Previous: removed, Action: person.Action{Key: bobNew.Key.String(), Recovery: bobRec.Key.String()}}, bobNew,
+		bobRec)}, nil); err != nil {
+		t.Fatalf("bob binding a new key: %v", err)
+	}
 	logged = nil
 	if err := bc.Call(ctx, "/person-keys?principal="+bobPrincipal, nil, &logged); err != nil {
 		t.Fatal(err)
 	}
-	if b := logged[bobPrincipal]; b.Key != "" || b.Recovery != bobRec.Key.String() {
-		t.Fatalf("bob's binding after removing his key twice: %+v", b)
+	if b := logged[bobPrincipal]; b.Key != bobNew.Key.String() || b.Recovery != bobRec.Key.String() {
+		t.Fatalf("bob's binding after his new key: %+v", b)
 	}
 }
