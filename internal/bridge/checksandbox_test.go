@@ -137,11 +137,19 @@ func TestTheCheckSandbox(t *testing.T) {
 		{"a Rust toolchain", ".rustup/toolchains/stable/lib/x", true},
 		{"crates.io's token", ".cargo/credentials.toml", false}, {"a jar check.toml reads", ".m2/repository/a.jar", true},
 		{"Maven's settings", ".m2/settings.xml", false},
+		{"a Go installed under home", "sdk/go1.99/src/fmt/print.go", true},
+		{"a tool on PATH under home", "bin/tool", true}, {"Docker's login on PATH", ".docker/config.json", false},
 	}
 	var probeReads []string
 	for _, r := range reads {
 		probeReads = append(probeReads, r.name+"="+plant(r.rel))
 	}
+	// A toolchain on PATH under home is readable, the folder above its bin included; home itself, above ~/bin, and a
+	// credential folder on PATH stay closed.
+	plant("sdk/go1.99/bin/go")
+	plant(".docker/bin/docker")
+	t.Setenv("PATH", strings.Join([]string{os.Getenv("PATH"), filepath.Join(home, "sdk", "go1.99", "bin"),
+		filepath.Join(home, "bin"), filepath.Join(home, ".docker", "bin")}, string(filepath.ListSeparator)))
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -344,7 +352,8 @@ func TestACheckLeavesNothingRunning(t *testing.T) {
 }
 
 // TestACheckBuildsGo builds and tests a Go module in the sandbox with this machine's Go: the closed home folder
-// leaves a Go check what it needs (the toolchain, the module cache, a build cache in its temporary folder).
+// leaves a Go check what it needs (the toolchain, wherever PATH finds it, the module cache, a build cache in its
+// temporary folder).
 func TestACheckBuildsGo(t *testing.T) {
 	needSandbox(t)
 	if _, err := exec.LookPath("go"); err != nil {
