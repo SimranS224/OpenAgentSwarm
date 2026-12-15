@@ -2,7 +2,6 @@ package person
 
 import (
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -57,15 +56,52 @@ func ParseLine(s string) (Line, error) {
 	if err != nil {
 		return Line{}, errors.New("a binding line's body isn't base64url: was it cut when pasted?")
 	}
-	var l Line
-	if err := json.Unmarshal(raw, &l); err != nil {
+	l, err := decodeLine(raw)
+	if err != nil {
 		return Line{}, fmt.Errorf("a binding line's body doesn't read: %v", err)
-	}
-	if l.Action.Kind != KindBinding {
-		return Line{}, fmt.Errorf("a binding line carries a %s, not %q", KindBinding, l.Action.Kind)
 	}
 	if l.Swarm == "" || l.Principal == "" {
 		return Line{}, errors.New("a binding line names its swarm and principal")
+	}
+	return l, nil
+}
+
+// decodeLine reads a line's JSON by its fields' exact names, as DecodeAction reads its action.
+func decodeLine(raw []byte) (Line, error) {
+	if err := noRepeatedKeys(raw); err != nil {
+		return Line{}, err
+	}
+	m, err := exactObject(raw, "swarm", "principal", "previous", "action", "admitter")
+	if err != nil {
+		return Line{}, err
+	}
+	var l Line
+	for _, f := range []struct {
+		name string
+		to   *string
+	}{{"swarm", &l.Swarm}, {"principal", &l.Principal}, {"admitter", &l.Admitter}} {
+		if *f.to, err = stringField(m, f.name); err != nil {
+			return Line{}, err
+		}
+	}
+	if raw, ok := m["previous"]; ok && string(raw) != "null" {
+		pm, err := exactObject(raw, "key", "recovery")
+		if err != nil {
+			return Line{}, fmt.Errorf("\"previous\": %w", err)
+		}
+		if l.Previous.Key, err = stringField(pm, "key"); err != nil {
+			return Line{}, err
+		}
+		if l.Previous.Recovery, err = stringField(pm, "recovery"); err != nil {
+			return Line{}, err
+		}
+	}
+	act, ok := m["action"]
+	if !ok || string(act) == "null" {
+		return Line{}, fmt.Errorf("a binding line carries a %s action", KindBinding)
+	}
+	if l.Action, err = decodeAction(act); err != nil {
+		return Line{}, err
 	}
 	return l, nil
 }

@@ -2191,8 +2191,12 @@ can log bindings and person-signed votes, and its state and roots are what they 
 **Keys.** Two types, both Ed25519, so no replica needs a second curve: `ssh-ed25519`, a software key in a file
 encrypted with a passphrase, and `sk-ssh-ed25519@openssh.com`, a key on a FIDO security key (`ssh-keygen -t ed25519-sk
 -O verify-required`). A key's blob is SSH's wire format with nothing after it: the type, the 32-byte public key and,
-for a security key, its application, which starts with `ssh:`. Its text is the type, one space and the blob in
-standard base64 with its padding, the only encoding of those bytes; the type must be the blob's.
+for a security key, its application, which starts with `ssh:` and holds no NUL. Its text is the type, one space and
+the blob in standard base64 with its padding, the only encoding of those bytes; the type must be the blob's. The public
+key must be the one encoding of a point on Ed25519 (RFC 8032's decoding: y below 2^255-19, and not x = 0 with the sign
+bit set) whose order isn't small ([8]A isn't the identity), which leaves out Ed25519's 8 small-order points: under the
+identity, Go's `crypto/ed25519` takes a signature with R the identity and S zero for any message, and Go reads the
+encodings RFC 8032 refuses, where Python's checker and `ssh-keygen` don't.
 
 **Signatures.** A person signs with SSHSIG (OpenSSH's `PROTOCOL.sshsig`) in the namespace `oas-person`, as `ssh-keygen
 -Y sign -n oas-person` signs; an entry carries the blob in standard base64, at most 1,024 bytes. The blob is read
@@ -2231,8 +2235,10 @@ state, and checks a signature only against those bytes.
 
 **Bindings.** `principal.person_key` carries `key` and `recovery`, the principal's binding after the entry, each a key
 or empty; `admitted_by`, the admitting principal of a first binding; `strike`; and `sigs`, one to three
-`{"key": <fingerprint>, "sig": <SSHSIG>}`, each over the binding statement. A change of binding must be signed by every
-key it binds anew and by the key the binding as it stands asks for:
+`{"key": <fingerprint>, "sig": <SSHSIG>}`, each over the binding statement. The action is read by its fields' exact
+names, as rules 4 reads an action: a key given twice, a key that names a field only up to case, or a value of the
+wrong type refuses it, null is a field left out, and a lone surrogate reads as U+FFFD (`conformance/person/actions.json`).
+A change of binding must be signed by every key it binds anew and by the key the binding as it stands asks for:
 
 | Binding now | Also signed by |
 |---|---|

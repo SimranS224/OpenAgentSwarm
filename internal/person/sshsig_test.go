@@ -2,7 +2,9 @@ package person_test
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"math/rand/v2"
@@ -43,8 +45,8 @@ func TestPersonVectors(t *testing.T) {
 			t.Errorf("key %q: valid %v, the vector says %v (%v)", v.Name, err == nil, v.Valid, err)
 			continue
 		}
-		if err == nil && (k.Type != v.Type || k.App != v.Application || k.Fingerprint() != v.Fingerprint ||
-			k.String() != v.Text) {
+		if err == nil && (k.Type != v.Type || hex.EncodeToString([]byte(k.App)) != v.ApplicationHex ||
+			k.Fingerprint() != v.Fingerprint || k.String() != v.Text) {
 			t.Errorf("key %q: read as %s %q %s", v.Name, k.Type, k.App, k.Fingerprint())
 		}
 	}
@@ -53,7 +55,10 @@ func TestPersonVectors(t *testing.T) {
 	for _, v := range sigs {
 		k, err := person.ParseKey(v.Key)
 		if err != nil {
-			t.Fatal(err)
+			if v.Valid {
+				t.Errorf("signature %q: its key is refused: %v", v.Name, err)
+			}
+			continue
 		}
 		err = person.VerifyBase64(k, []byte(v.Message), v.Signature)
 		if (err == nil) != v.Valid {
@@ -80,7 +85,21 @@ func TestPersonVectors(t *testing.T) {
 			t.Errorf("binding %q: valid %v, the vector says %v (%v)", v.Name, err == nil, v.Valid, err)
 		}
 	}
-	if len(keys) < 10 || len(sigs) < 20 || len(sts) < 5 || len(binds) < 20 {
+	var acts []actionVector
+	readVectors(t, "actions.json", &acts)
+	for _, v := range acts {
+		a, err := person.DecodeAction([]byte(v.JSON))
+		if (err == nil) != v.Valid {
+			t.Errorf("action %q: valid %v, the vector says %v (%v)", v.Name, err == nil, v.Valid, err)
+			continue
+		}
+		if err == nil && (a.Kind != v.Action["oas"] || a.Key != v.Action["key"] || a.Strike != v.Action["strike"] ||
+			a.Recovery != v.Action["recovery"] || a.AdmittedBy != v.Action["admitted_by"] ||
+			len(a.Sigs) != len(v.Action["sigs"].([]any))) {
+			t.Errorf("action %q: read as %+v", v.Name, a)
+		}
+	}
+	if len(keys) < 10 || len(sigs) < 20 || len(sts) < 5 || len(binds) < 20 || len(acts) < 20 {
 		t.Fatalf("%d keys, %d signatures, %d statements, %d bindings: the files are short", len(keys), len(sigs),
 			len(sts), len(binds))
 	}
@@ -102,19 +121,19 @@ func newOpenSSH(t *testing.T) *openssh {
 	o := &openssh{t: t, path: path, dir: t.TempDir()}
 	s := persontest.SK(persontest.Seed("probe"), "ssh:")
 	o.sk = true
-	if ok, out := o.verify(s.Key, []byte("probe"), s.Sign([]byte("probe"), persontest.Opts{})); !ok {
+	if ok, out := o.verify(s.Key.String(), []byte("probe"), s.Sign([]byte("probe"), persontest.Opts{})); !ok {
 		t.Logf("this ssh-keygen doesn't verify a security key's signature, so those are checked here only: %s", out)
 		o.sk = false
 	}
 	return o
 }
 
-// verify runs ssh-keygen -Y verify -n oas-person on blob as key's signature of msg, from an allowed_signers file
-// naming key alone.
-func (o *openssh) verify(k person.Key, msg, blob []byte) (bool, string) {
+// verify runs ssh-keygen -Y verify -n oas-person on blob as the signature of msg by the key whose text is key, from an
+// allowed_signers file naming that key alone.
+func (o *openssh) verify(key string, msg, blob []byte) (bool, string) {
 	allowed := filepath.Join(o.dir, "allowed_signers")
 	sig := filepath.Join(o.dir, "msg.sig")
-	if err := os.WriteFile(allowed, []byte("person "+k.String()+"\n"), 0o644); err != nil {
+	if err := os.WriteFile(allowed, []byte("person "+key+"\n"), 0o644); err != nil {
 		o.t.Fatal(err)
 	}
 	if err := os.WriteFile(sig, []byte(person.Armor(blob)), 0o644); err != nil {
@@ -134,12 +153,11 @@ func TestOpenSSHTakesWhatPersonAccepts(t *testing.T) {
 	readVectors(t, "sshsig.json", &sigs)
 	checked := 0
 	for _, v := range sigs {
-		k, _ := person.ParseKey(v.Key)
-		if k.Type == person.TypeSKEd25519 && !o.sk {
+		if strings.HasPrefix(v.Key, person.TypeSKEd25519+" ") && !o.sk {
 			continue
 		}
 		blob, _ := base64.StdEncoding.DecodeString(v.Signature)
-		ok, out := o.verify(k, []byte(v.Message), blob)
+		ok, out := o.verify(v.Key, []byte(v.Message), blob)
 		if v.OpenSSH == nil {
 			t.Logf("%q: this ssh-keygen says %v", v.Name, ok)
 		}
@@ -199,7 +217,7 @@ func TestOpenSSHTakesRandomSignatures(t *testing.T) {
 			if person.Verify(s.Key, msg, b) != nil {
 				continue
 			}
-			if ok, out := o.verify(s.Key, msg, b); !ok {
+			if ok, out := o.verify(s.Key.String(), msg, b); !ok {
 				t.Errorf("signature %d (mutant %v): person accepts it, ssh-keygen doesn't: %s", i, j == 1, out)
 			}
 			if j == 0 {
@@ -214,6 +232,46 @@ func TestOpenSSHTakesRandomSignatures(t *testing.T) {
 	}
 	t.Logf("ssh-keygen took all %d signatures person accepted (%d of them mutants)", accepted+mutantsAccepted,
 		mutantsAccepted)
+}
+
+// TestSmallOrderKeysRefused checks that no encoding of a small-order point is a person key, as crypto/ed25519 takes a
+// signature anyone makes under one, and that no signature or binding under one verifies.
+func TestSmallOrderKeysRefused(t *testing.T) {
+	msg := []byte("oas-person\n{\"anything\":\"at all\"}")
+	identity := persontest.SmallOrder[0].Pub
+	if !ed25519.Verify(identity, msg, parts(persontest.Forged(person.Key{Type: person.TypeEd25519,
+		Pub: identity}))[4][4+len(person.TypeEd25519)+4:]) {
+		t.Fatal("crypto/ed25519 refuses the forgery under the identity, so this test checks nothing")
+	}
+	for _, w := range persontest.SmallOrder {
+		for _, typ := range []string{person.TypeEd25519, person.TypeSKEd25519} {
+			k := person.Key{Type: typ, Pub: w.Pub, App: "ssh:oas"}
+			if typ == person.TypeEd25519 {
+				k.App = ""
+			}
+			if _, err := person.ParseKey(k.String()); err == nil {
+				t.Errorf("%s, %s: the key parses", w.Name, typ)
+			}
+			if _, err := person.ParseKeyBlob(k.Blob()); err == nil {
+				t.Errorf("%s, %s: the key's blob parses", w.Name, typ)
+			}
+			if err := person.Verify(k, msg, persontest.Forged(k)); err == nil {
+				t.Errorf("%s, %s: a forged signature verifies", w.Name, typ)
+			}
+		}
+	}
+	root := person.Key{Type: person.TypeEd25519, Pub: identity}
+	a := person.Action{Kind: person.KindBinding, Key: root.String()}
+	a.Sigs = []person.Sig{{Key: root.Fingerprint(), Sig: base64.StdEncoding.EncodeToString(persontest.Forged(root))}}
+	if err := person.Check("oas1swarm", "anon:1a2b", person.Binding{}, a, ""); err == nil {
+		t.Fatal("a root binding of the identity, its signature forged, checks")
+	}
+	for i := range 64 {
+		s := persontest.Ed25519(persontest.Seed(fmt.Sprint("a key ", i)))
+		if _, err := person.ParseKey(s.Key.String()); err != nil {
+			t.Fatalf("a generated key is refused: %v", err)
+		}
+	}
 }
 
 func TestParseKeyRoundTrips(t *testing.T) {

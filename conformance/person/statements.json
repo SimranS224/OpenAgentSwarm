@@ -168,6 +168,31 @@
     "value": ""
    },
    "bytes": "oas-person\n{\"choice\":\"abstain\",\"entry\":\"sha256:3f9c0a17b2000000000000000000000000000000000000000000000000000000\",\"kind\":\"vote.cast\",\"principal\":\"anon:1a2b3c4d5e6f7a8b\",\"proposal\":\"p-3f9c0a17b2\",\"round\":5120401,\"rules\":7,\"swarm\":\"oas1qwy4vectorswarm\",\"type\":\"goal.set\"}"
+  },
+  {
+   "name": "a lone surrogate, which reads as U+FFFD",
+   "fields": {
+    "admitted_by": "anon:\ud800",
+    "choice": "",
+    "entry": "",
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+    "kind": "principal.person_key",
+    "previous": {
+     "key": "",
+     "recovery": ""
+    },
+    "principal": "anon:1a2b3c4d5e6f7a8b",
+    "proposal": "",
+    "rationale": "",
+    "recovery": "",
+    "round": 0,
+    "rules": 7,
+    "strike": false,
+    "swarm": "oas1qwy4vectorswarm",
+    "type": "",
+    "value": ""
+   },
+   "bytes": "oas-person\n{\"admitted_by\":\"anon:�\",\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"kind\":\"principal.person_key\",\"principal\":\"anon:1a2b3c4d5e6f7a8b\",\"rules\":7,\"swarm\":\"oas1qwy4vectorswarm\"}"
   }
  ]
 }

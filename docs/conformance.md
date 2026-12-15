@@ -14,7 +14,7 @@ implementation of OpenAgentSwarm in another language can run the same files.
 | `map/` | Rules 4's state map: roots of sets of leaves, and proofs that a key holds a value or nothing; rules 5's multiproofs of several keys at once | `internal/smt` |
 | `exit/` | Rules 5's exit certificates, checked against the state root of the base's checkpoint, valid and tampered | `internal/exitcert` |
 | `beacon/` | drand beacons (`bls-unchained-g1-rfc9380`, quicknet's scheme): real quicknet rounds and a test chain's, valid and not | `internal/beacon` |
-| `person/` | Person keys ([protocol.md](protocol.md#person-keys)): key texts and fingerprints, SSHSIG signatures, the statements a person signs, and bindings' signatures | `internal/person` |
+| `person/` | Person keys ([protocol.md](protocol.md#person-keys)): key texts and fingerprints, SSHSIG signatures, the statements a person signs, binding actions read from JSON, and bindings' signatures | `internal/person` |
 
 Every expected value in a file is what the Go code computes. The tests that write them fail when a file differs from
 what the code would write, so CI fails on stale vectors; regenerate them with
@@ -196,10 +196,14 @@ the SHA-256 of the signature's bytes. The quicknet rounds are drand's own, read 
 ### `person-key` (`person/keys.json`)
 
 Person key texts: `text`, `valid`, and for a valid one its `type`, `fingerprint` and, for a security key,
-`application`. The invalid ones carry a comment, a trailing newline, two spaces or a tab for the space, a type that
-isn't the blob's, base64 without its padding, with a newline inside or in the URL alphabet, a byte after the blob, a
-public key of 31 or 33 bytes, a security key's application that doesn't start with `ssh:` (a web origin, none,
-`SSH:`), a text over 256 bytes, an ECDSA key, and nothing.
+`application_hex`, its application's bytes in hex, and `application`, the same as text where it is UTF-8. A valid
+application needn't be UTF-8 and may hold a newline, as `ssh-keygen` reads it. The invalid ones carry a comment, a
+trailing newline, two spaces or a tab for the space, a type that isn't the blob's, base64 without its padding, with a
+newline inside or in the URL alphabet, a byte after the blob, a public key of 31 or 33 bytes, a security key's
+application that doesn't start with `ssh:` (a web origin, none, `SSH:`) or holds a NUL, a text over 256 bytes, an
+ECDSA key, and nothing; and public keys that aren't a point (y = 2) or are one of Ed25519's 8 points of small order,
+each in its one encoding and in the 6 encodings RFC 8032 refuses (y of 2^255-19 or more, or x = 0 with its sign bit
+set), as an `ssh-ed25519` key and the identity as a security key.
 
 ### `sshsig` (`person/sshsig.json`)
 
@@ -213,12 +217,24 @@ checks them. The invalid ones: a security key's flags without user presence and 
 application changed after signing, an `ssh-ed25519` signature inside a security key's, the namespaces `file` and
 `git`, a byte after the blob and after the signature inside it, a reserved field that isn't empty, versions 0 and 2,
 the hashes `sha384` and `SHA512`, a signature by another key than the one named, a signature of another message, the
-magic changed, a blob cut short, S not reduced, and an ECDSA key.
+magic changed, a blob cut short, S not reduced, an ECDSA key, and signatures with R the identity and S zero under
+small-order keys, which Go's `crypto/ed25519` takes for any message under the identity.
 
 ### `person-statement` (`person/statements.json`)
 
 A statement's `fields` (every field, empty ones included) and its `bytes`: `oas-person`, a newline and the JCS form of
 the fields that aren't empty, false, zero or an empty object; `kind`, `swarm`, `rules` and `principal` always.
+
+A statement's string fields read as Go's `encoding/json` reads them: a lone surrogate is U+FFFD (one vector).
+
+### `person-action` (`person/actions.json`)
+
+A `principal.person_key` action as JSON text (`json`), `valid`, and for a valid one the `action` as read, every field
+given (`oas`, `key`, `recovery`, `admitted_by`, `strike`, `sigs`). It is read by its fields' exact names: a key an
+object gives twice (anywhere in the text, compared after decoding), a key that names a field only up to case (the
+Kelvin sign and the long s included), a value of the wrong type, NaN, or text after the object refuses it; a key that
+names no field is ignored, null is the field left out, and a lone surrogate reads as U+FFFD. A binding line's JSON is
+read the same way.
 
 ### `person-binding` (`person/bindings.json`)
 

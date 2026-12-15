@@ -79,6 +79,12 @@ def decode(b):
     return (x, y, 1, x * y % P)
 
 
+def small_order(pt):
+    """Whether [8]pt is the identity."""
+    x, y, z, _ = _double(_double(_double(pt)))
+    return x % P == 0 and (y - z) % P == 0
+
+
 def encode(pt):
     x, y, z, _ = pt
     zi = pow(z, P - 2, P)

@@ -1,0 +1,299 @@
+{
+ "format": "oas-conformance/v1",
+ "kind": "person-action",
+ "description": "principal.person_key actions as JSON text, read by their fields' exact names: a key given twice, a key naming a field only up to case, a value of the wrong type or text after the object refuses one; a key naming no field is ignored, null is a field left out, and a lone surrogate reads as U+FFFD. Each valid one's action as read.",
+ "vectors": [
+  {
+   "name": "every field",
+   "json": "{\"oas\":\"principal.person_key\",\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"recovery\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbx8LOTKuLIsxrQBnoDFQo1ziCluf5gw2o1R90yzF9\",\"admitted_by\":\"anon:9e2b0c1d2e3f4a5b\",\"strike\":true,\"sigs\":[{\"key\":\"SHA256:x\",\"sig\":\"AAAA\"},{\"key\":\"SHA256:y\",\"sig\":\"BBBB\"}]}",
+   "valid": true,
+   "action": {
+    "admitted_by": "anon:9e2b0c1d2e3f4a5b",
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+    "oas": "principal.person_key",
+    "recovery": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbx8LOTKuLIsxrQBnoDFQo1ziCluf5gw2o1R90yzF9",
+    "sigs": [
+     {
+      "key": "SHA256:x",
+      "sig": "AAAA"
+     },
+     {
+      "key": "SHA256:y",
+      "sig": "BBBB"
+     }
+    ],
+    "strike": true
+   }
+  },
+  {
+   "name": "no signatures",
+   "json": "{\"oas\":\"principal.person_key\",\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"sigs\":[]}",
+   "valid": true,
+   "action": {
+    "admitted_by": "",
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+    "oas": "principal.person_key",
+    "recovery": "",
+    "sigs": [],
+    "strike": false
+   }
+  },
+  {
+   "name": "null for each field but oas",
+   "json": "{\"oas\":\"principal.person_key\",\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"recovery\":null,\"admitted_by\":null,\"strike\":null,\"sigs\":null}",
+   "valid": true,
+   "action": {
+    "admitted_by": "",
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+    "oas": "principal.person_key",
+    "recovery": "",
+    "sigs": [],
+    "strike": false
+   }
+  },
+  {
+   "name": "a key that names no field, ignored",
+   "json": "{\"oas\":\"principal.person_key\",\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"note\":{\"a\":[1,2.5e400,true,null]},\"sigs\":[]}",
+   "valid": true,
+   "action": {
+    "admitted_by": "",
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+    "oas": "principal.person_key",
+    "recovery": "",
+    "sigs": [],
+    "strike": false
+   }
+  },
+  {
+   "name": "white space around it",
+   "json": " \n\t{\"oas\":\"principal.person_key\",\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"sigs\":[]}\n ",
+   "valid": true,
+   "action": {
+    "admitted_by": "",
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+    "oas": "principal.person_key",
+    "recovery": "",
+    "sigs": [],
+    "strike": false
+   }
+  },
+  {
+   "name": "a lone surrogate, read as U+FFFD",
+   "json": "{\"oas\":\"principal.person_key\",\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"admitted_by\":\"anon:\\ud800\",\"sigs\":[]}",
+   "valid": true,
+   "action": {
+    "admitted_by": "anon:�",
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+    "oas": "principal.person_key",
+    "recovery": "",
+    "sigs": [],
+    "strike": false
+   }
+  },
+  {
+   "name": "a low surrogate before a pair",
+   "json": "{\"oas\":\"principal.person_key\",\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"admitted_by\":\"\\udc00\\ud83d\\uddf3\\ud800A\",\"sigs\":[]}",
+   "valid": true,
+   "action": {
+    "admitted_by": "�🗳�A",
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+    "oas": "principal.person_key",
+    "recovery": "",
+    "sigs": [],
+    "strike": false
+   }
+  },
+  {
+   "name": "strike 1",
+   "json": "{\"oas\":\"principal.person_key\",\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"strike\":1}",
+   "valid": false,
+   "error": "\"strike\" isn't true or false"
+  },
+  {
+   "name": "strike 0",
+   "json": "{\"oas\":\"principal.person_key\",\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"strike\":0}",
+   "valid": false,
+   "error": "\"strike\" isn't true or false"
+  },
+  {
+   "name": "strike \"true\"",
+   "json": "{\"oas\":\"principal.person_key\",\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"strike\":\"true\"}",
+   "valid": false,
+   "error": "\"strike\" isn't true or false"
+  },
+  {
+   "name": "a key that is a number",
+   "json": "{\"oas\":\"principal.person_key\",\"key\":7}",
+   "valid": false,
+   "error": "\"key\" isn't a string"
+  },
+  {
+   "name": "a key that is true",
+   "json": "{\"oas\":\"principal.person_key\",\"key\":true}",
+   "valid": false,
+   "error": "\"key\" isn't a string"
+  },
+  {
+   "name": "a key that is a list",
+   "json": "{\"oas\":\"principal.person_key\",\"key\":[\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\"]}",
+   "valid": false,
+   "error": "\"key\" isn't a string"
+  },
+  {
+   "name": "a recovery key that is an object",
+   "json": "{\"oas\":\"principal.person_key\",\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"recovery\":{}}",
+   "valid": false,
+   "error": "\"recovery\" isn't a string"
+  },
+  {
+   "name": "admitted_by a number",
+   "json": "{\"oas\":\"principal.person_key\",\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"admitted_by\":5}",
+   "valid": false,
+   "error": "\"admitted_by\" isn't a string"
+  },
+  {
+   "name": "sigs an object",
+   "json": "{\"oas\":\"principal.person_key\",\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"sigs\":{}}",
+   "valid": false,
+   "error": "\"sigs\" isn't a list"
+  },
+  {
+   "name": "a signature that is a string",
+   "json": "{\"oas\":\"principal.person_key\",\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"sigs\":[\"x\"]}",
+   "valid": false,
+   "error": "a signature in \"sigs\": not a JSON object"
+  },
+  {
+   "name": "a signature that is null",
+   "json": "{\"oas\":\"principal.person_key\",\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"sigs\":[null]}",
+   "valid": false,
+   "error": "a signature in \"sigs\": not a JSON object"
+  },
+  {
+   "name": "a signature's key a number",
+   "json": "{\"oas\":\"principal.person_key\",\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"sigs\":[{\"key\":1,\"sig\":\"AAAA\"}]}",
+   "valid": false,
+   "error": "\"key\" isn't a string"
+  },
+  {
+   "name": "a signature's sig false",
+   "json": "{\"oas\":\"principal.person_key\",\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"sigs\":[{\"key\":\"SHA256:x\",\"sig\":false}]}",
+   "valid": false,
+   "error": "\"sig\" isn't a string"
+  },
+  {
+   "name": "no oas",
+   "json": "{\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\"}",
+   "valid": false,
+   "error": "the action is a principal.person_key, not \"\""
+  },
+  {
+   "name": "oas another kind",
+   "json": "{\"oas\":\"vote.cast\",\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\"}",
+   "valid": false,
+   "error": "the action is a principal.person_key, not \"vote.cast\""
+  },
+  {
+   "name": "oas a number",
+   "json": "{\"oas\":7,\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\"}",
+   "valid": false,
+   "error": "\"oas\" isn't a string"
+  },
+  {
+   "name": "Key for key",
+   "json": "{\"oas\":\"principal.person_key\",\"Key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\"}",
+   "valid": false,
+   "error": "a principal.person_key action: the key \"Key\" names the field \"key\" only up to case"
+  },
+  {
+   "name": "STRIKE for strike",
+   "json": "{\"oas\":\"principal.person_key\",\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"STRIKE\":true}",
+   "valid": false,
+   "error": "a principal.person_key action: the key \"STRIKE\" names the field \"strike\" only up to case"
+  },
+  {
+   "name": "the Kelvin sign in key",
+   "json": "{\"oas\":\"principal.person_key\",\"\\u212aey\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\"}",
+   "valid": false,
+   "error": "a principal.person_key action: the key \"Key\" names the field \"key\" only up to case"
+  },
+  {
+   "name": "the long s in sigs",
+   "json": "{\"oas\":\"principal.person_key\",\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"\\u017figs\":[]}",
+   "valid": false,
+   "error": "a principal.person_key action: the key \"ſigs\" names the field \"sigs\" only up to case"
+  },
+  {
+   "name": "Sig in a signature",
+   "json": "{\"oas\":\"principal.person_key\",\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"sigs\":[{\"key\":\"SHA256:x\",\"Sig\":\"AAAA\"}]}",
+   "valid": false,
+   "error": "a signature in \"sigs\": the key \"Sig\" names the field \"sig\" only up to case"
+  },
+  {
+   "name": "key given twice",
+   "json": "{\"oas\":\"principal.person_key\",\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\"}",
+   "valid": false,
+   "error": "the key \"key\" is given twice"
+  },
+  {
+   "name": "a signature's key given twice",
+   "json": "{\"oas\":\"principal.person_key\",\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"sigs\":[{\"key\":\"SHA256:x\",\"key\":\"SHA256:x\",\"sig\":\"AAAA\"}]}",
+   "valid": false,
+   "error": "the key \"key\" is given twice"
+  },
+  {
+   "name": "a key given twice inside a key that names no field",
+   "json": "{\"oas\":\"principal.person_key\",\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"note\":{\"a\":1,\"a\":1}}",
+   "valid": false,
+   "error": "the key \"a\" is given twice"
+  },
+  {
+   "name": "two lone surrogates as keys, both U+FFFD",
+   "json": "{\"oas\":\"principal.person_key\",\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"note\":{\"\\ud800\":1,\"\\udbff\":1}}",
+   "valid": false,
+   "error": "the key \"�\" is given twice"
+  },
+  {
+   "name": "text after the object",
+   "json": "{\"oas\":\"principal.person_key\",\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\"} {}",
+   "valid": false,
+   "error": "text after the JSON value"
+  },
+  {
+   "name": "a letter after the object",
+   "json": "{\"oas\":\"principal.person_key\",\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\"}x",
+   "valid": false,
+   "error": "text after the JSON value"
+  },
+  {
+   "name": "NaN in a key that names no field",
+   "json": "{\"oas\":\"principal.person_key\",\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"note\":NaN}",
+   "valid": false,
+   "error": "not JSON"
+  },
+  {
+   "name": "a list",
+   "json": "[]",
+   "valid": false,
+   "error": "a principal.person_key action: not a JSON object"
+  },
+  {
+   "name": "null",
+   "json": "null",
+   "valid": false,
+   "error": "a principal.person_key action: not a JSON object"
+  },
+  {
+   "name": "a string",
+   "json": "\"principal.person_key\"",
+   "valid": false,
+   "error": "a principal.person_key action: not a JSON object"
+  },
+  {
+   "name": "nothing",
+   "json": "",
+   "valid": false,
+   "error": "not JSON"
+  }
+ ]
+}

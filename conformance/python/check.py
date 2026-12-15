@@ -203,7 +203,8 @@ def check_person_key(v):
         return None if not v["valid"] else "refused: %s" % e
     if not v["valid"]:
         return "accepted; the vector refuses it"
-    if (k.type, k.app, k.fingerprint(), k.text()) != (v["type"], v.get("application", ""), v["fingerprint"], v["text"]):
+    if (k.type, k.app.hex(), k.fingerprint(), k.text()) != (v["type"], v.get("application_hex", ""), v["fingerprint"],
+                                                             v["text"]):
         return "read as %s %r %s" % (k.type, k.app, k.fingerprint())
     return None
 
@@ -219,6 +220,16 @@ def check_sshsig(v):
 def check_person_statement(v):
     out = person.statement_bytes(v["fields"]).decode("utf-8")
     return None if out == v["bytes"] else "got %r" % out
+
+
+def check_person_action(v):
+    try:
+        a = person.decode_action(v["json"])
+    except person.Refused as e:
+        return None if not v["valid"] else "refused: %s" % e
+    if not v["valid"]:
+        return "accepted; the vector refuses it"
+    return None if a == v["action"] else "read as %r" % a
 
 
 def check_person_binding(v):
@@ -260,7 +271,8 @@ CHECKS = {"jcs": check_jcs, "jcs-number": check_number, "did-key": check_did, "e
           "checkpoint": check_checkpoint, "cosignature": check_cosignature, "state-map": check_state_map,
           "state-multiproof": check_multiproof, "exit-certificate": check_exit_certificate,
           "drand-beacon": check_beacon, "person-key": check_person_key, "sshsig": check_sshsig,
-          "person-statement": check_person_statement, "person-binding": check_person_binding}
+          "person-statement": check_person_statement, "person-binding": check_person_binding,
+          "person-action": check_person_action}
 
 
 def run(root):

@@ -12,6 +12,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math/big"
 	"strings"
 )
 
@@ -107,8 +108,94 @@ func ParseKeyBlob(blob []byte) (Key, error) {
 	if typ == TypeSKEd25519 && !strings.HasPrefix(k.App, "ssh:") {
 		return Key{}, fmt.Errorf("a security key's application starts with ssh:, not %q", k.App)
 	}
+	if strings.IndexByte(k.App, 0) >= 0 {
+		return Key{}, errors.New("a security key's application holds a NUL byte")
+	}
+	if err := checkPoint(pub); err != nil {
+		return Key{}, err
+	}
 	k.Pub = bytes.Clone(pub)
 	return k, nil
+}
+
+// Ed25519's field prime p = 2^255-19, its curve's d = -121665/121666 and a square root of -1, mod p.
+var (
+	fieldP = new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 255), big.NewInt(19))
+	curveD = new(big.Int).Mod(new(big.Int).Mul(big.NewInt(-121665),
+		new(big.Int).ModInverse(big.NewInt(121666), fieldP)), fieldP)
+	sqrtM1 = new(big.Int).Exp(big.NewInt(2), new(big.Int).Rsh(new(big.Int).Sub(fieldP, big.NewInt(1)), 2), fieldP)
+)
+
+// checkPoint refuses a public key that isn't the one encoding of a point on Ed25519 (RFC 8032, 5.1.3), or whose point
+// has small order, [8]A the identity: under such a key a signature whose R is a small-order point and S zero verifies
+// for messages anyone can find, in Go's crypto/ed25519 as in most libraries, and Go reads the encodings RFC 8032
+// refuses where other checkers don't.
+func checkPoint(pub []byte) error {
+	sign := uint(pub[31] >> 7)
+	le := bytes.Clone(pub)
+	le[31] &= 0x7f
+	y := new(big.Int).SetBytes(reverse(le))
+	if y.Cmp(fieldP) >= 0 {
+		return errors.New("a person key isn't the one encoding of its point: its y is 2^255-19 or more")
+	}
+	x, ok := recoverX(y)
+	if !ok {
+		return errors.New("a person key isn't a point on Ed25519")
+	}
+	if x.Sign() == 0 && sign == 1 {
+		return errors.New("a person key isn't the one encoding of its point: its x is 0 and its sign bit is set")
+	}
+	if x.Bit(0) != sign {
+		x.Sub(fieldP, x)
+	}
+	for range 3 {
+		x, y = double(x, y)
+	}
+	if x.Sign() == 0 && y.Cmp(big.NewInt(1)) == 0 {
+		return errors.New("a person key is one of Ed25519's 8 points of small order, under which anyone can sign")
+	}
+	return nil
+}
+
+// recoverX is the x, even or 0, of the point with y on -x^2 + y^2 = 1 + d x^2 y^2, and whether there is one.
+func recoverX(y *big.Int) (*big.Int, bool) {
+	p := fieldP
+	yy := new(big.Int).Mul(y, y)
+	u := new(big.Int).Mod(new(big.Int).Sub(yy, big.NewInt(1)), p)
+	v := new(big.Int).Mod(new(big.Int).Add(new(big.Int).Mul(curveD, yy), big.NewInt(1)), p)
+	xx := new(big.Int).Mod(new(big.Int).Mul(u, new(big.Int).ModInverse(v, p)), p)
+	x := new(big.Int).Exp(xx, new(big.Int).Rsh(new(big.Int).Add(p, big.NewInt(3)), 3), p)
+	sq := func(a *big.Int) *big.Int { return new(big.Int).Mod(new(big.Int).Mul(a, a), p) }
+	if sq(x).Cmp(xx) != 0 {
+		x.Mod(x.Mul(x, sqrtM1), p)
+		if sq(x).Cmp(xx) != 0 {
+			return nil, false
+		}
+	}
+	if x.Bit(0) == 1 {
+		x.Sub(p, x)
+	}
+	return x, true
+}
+
+// double is 2(x, y) on Ed25519 in affine coordinates; the formula is complete, as d isn't a square mod p.
+func double(x, y *big.Int) (*big.Int, *big.Int) {
+	p := fieldP
+	xy := new(big.Int).Mod(new(big.Int).Mul(x, y), p)
+	dxxyy := new(big.Int).Mod(new(big.Int).Mul(curveD, new(big.Int).Mul(xy, xy)), p)
+	x3 := new(big.Int).Mul(new(big.Int).Lsh(xy, 1), new(big.Int).ModInverse(new(big.Int).Add(dxxyy, big.NewInt(1)), p))
+	num := new(big.Int).Add(new(big.Int).Mul(x, x), new(big.Int).Mul(y, y))
+	den := new(big.Int).Mod(new(big.Int).Sub(big.NewInt(1), dxxyy), p)
+	y3 := new(big.Int).Mul(num, new(big.Int).ModInverse(den, p))
+	return x3.Mod(x3, p), y3.Mod(y3, p)
+}
+
+func reverse(b []byte) []byte {
+	out := make([]byte, len(b))
+	for i := range b {
+		out[len(b)-1-i] = b[i]
+	}
+	return out
 }
 
 // reader reads SSH's wire format: uint32 lengths and the bytes they count, big-endian. The first error sticks.

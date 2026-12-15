@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
 	"flag"
 	"math/big"
 	"os"
@@ -12,6 +14,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/earakely-scale/OpenAgentSwarm/internal/conformance"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/person"
@@ -27,13 +30,15 @@ var update = flag.Bool("update", false, "rewrite the person vectors in conforman
 const vectorRoot = "../../conformance"
 
 type keyVector struct {
-	Name        string `json:"name"`
-	Text        string `json:"text"`
-	Valid       bool   `json:"valid"`
-	Type        string `json:"type,omitempty"`
-	Application string `json:"application,omitempty"`
-	Fingerprint string `json:"fingerprint,omitempty"`
-	Error       string `json:"error,omitempty"`
+	Name  string `json:"name"`
+	Text  string `json:"text"`
+	Valid bool   `json:"valid"`
+	Type  string `json:"type,omitempty"`
+	// Application is a security key's application where it is UTF-8; ApplicationHex is its bytes, which needn't be.
+	Application    string `json:"application,omitempty"`
+	ApplicationHex string `json:"application_hex,omitempty"`
+	Fingerprint    string `json:"fingerprint,omitempty"`
+	Error          string `json:"error,omitempty"`
 }
 
 type sigVector struct {
@@ -64,6 +69,15 @@ type bindingVector struct {
 	Admitter  string         `json:"admitter,omitempty"`
 	Valid     bool           `json:"valid"`
 	Error     string         `json:"error,omitempty"`
+}
+
+type actionVector struct {
+	Name  string `json:"name"`
+	JSON  string `json:"json"`
+	Valid bool   `json:"valid"`
+	// Action is the action as read, every field given: oas, key, recovery, admitted_by, strike and sigs.
+	Action map[string]any `json:"action,omitempty"`
+	Error  string         `json:"error,omitempty"`
 }
 
 // Test-only keys, derived from fixed names; no person uses them.
@@ -114,6 +128,23 @@ func keyVectors(t *testing.T) []keyVector {
 		{"a security key longer than 256 bytes", person.TypeSKEd25519 + " " + b64(skBlob("ssh:"+strings.Repeat("a", 120)))},
 		{"an ECDSA key", "ecdsa-sha2-nistp256 " + b64(ecdsa)},
 		{"the empty text", ""},
+		{"a security key whose application isn't UTF-8", person.TypeSKEd25519 + " " + b64(skBlob("ssh:\xff"))},
+		{"a security key whose application holds a newline", person.TypeSKEd25519 + " " + b64(skBlob("ssh:a\nb"))},
+		{"a security key whose application holds a NUL", person.TypeSKEd25519 + " " + b64(skBlob("ssh:a\x00b"))},
+		{"a security key whose application is a NUL after ssh:", person.TypeSKEd25519 + " " + b64(skBlob("ssh:\x00"))},
+		{"a y with no point on the curve", person.TypeEd25519 + " " + b64(edBlob(person.TypeEd25519, y2()))},
+	}
+	for _, w := range persontest.SmallOrder {
+		enc := "its one encoding"
+		if !w.Canonical {
+			enc = "an encoding RFC 8032 refuses"
+		}
+		ins = append(ins, in{"small order: " + w.Name + ", " + enc,
+			person.TypeEd25519 + " " + b64(edBlob(person.TypeEd25519, w.Pub))})
+	}
+	for _, w := range persontest.SmallOrder[:1] {
+		sk := person.Key{Type: person.TypeSKEd25519, Pub: w.Pub, App: "ssh:"}
+		ins = append(ins, in{"small order: a security key at " + w.Name, sk.String()})
 	}
 	var out []keyVector
 	for _, x := range ins {
@@ -122,11 +153,24 @@ func keyVectors(t *testing.T) []keyVector {
 		if err != nil {
 			v.Error = err.Error()
 		} else {
-			v.Valid, v.Type, v.Application, v.Fingerprint = true, k.Type, k.App, k.Fingerprint()
+			v.Valid, v.Type, v.Fingerprint = true, k.Type, k.Fingerprint()
+			if k.App != "" {
+				v.ApplicationHex = hex.EncodeToString([]byte(k.App))
+				if utf8.ValidString(k.App) {
+					v.Application = k.App
+				}
+			}
 		}
 		out = append(out, v)
 	}
 	return out
+}
+
+// y2 is the encoding of y = 2, which no point on Ed25519 has.
+func y2() []byte {
+	b := make([]byte, 32)
+	b[0] = 2
+	return b
 }
 
 // wire is SSH strings, each a uint32 length and its bytes, after b.
@@ -220,6 +264,14 @@ func sigVectors(t *testing.T) []sigVector {
 	add("cut short", keygenSource+", its last byte cut", alice.Key, bind, edBind[:len(edBind)-1], no)
 	add("S not reduced", "persontest: the signature ssh-keygen makes, with L added to its S", alice.Key, bind,
 		unreduced(t, edBind), nil)
+	const forged = "persontest: R the identity and S zero, which crypto/ed25519 takes for any message under the identity"
+	for _, w := range []int{0, 10} {
+		k := person.Key{Type: person.TypeEd25519, Pub: persontest.SmallOrder[w].Pub}
+		add("forged under a small-order key: "+persontest.SmallOrder[w].Name, forged, k, bind, persontest.Forged(k),
+			no)
+	}
+	skWeak := person.Key{Type: person.TypeSKEd25519, Pub: persontest.SmallOrder[0].Pub, App: "ssh:"}
+	add("forged under a small-order security key: the identity", forged, skWeak, bind, persontest.Forged(skWeak), no)
 	ecKey := wire(nil, []byte("ecdsa-sha2-nistp256"), []byte("nistp256"), append([]byte{4}, bytes.Repeat([]byte{7}, 64)...))
 	add("an ECDSA key", "persontest", alice.Key, bind, persontest.Blob(ecKey, 1, person.Namespace, nil, "sha512",
 		wire(nil, []byte("ecdsa-sha2-nistp256"), bytes.Repeat([]byte{1}, 72))), no)
@@ -330,6 +382,75 @@ func statementVectors() []statementVector {
 	add("a vote", voteMessage(), nil)
 	add("a vote with no choice of words in its value", person.VoteStatement(vSwarm, vPrincipal, "p-3f9c0a17b2",
 		"sha256:3f9c0a17b2"+strings.Repeat("0", 54), "goal.set", "", "abstain", 5120401), nil)
+	add("a lone surrogate, which reads as U+FFFD", person.BindingStatement(vSwarm, vPrincipal, person.Binding{},
+		person.Action{Key: alice.Key.String(), AdmittedBy: "anon:\ufffd"}),
+		map[string]any{"admitted_by": json.RawMessage(`"anon:\ud800"`)})
+	return out
+}
+
+// actionVectors check person.DecodeAction: a principal.person_key action read from JSON by its fields' exact names.
+func actionVectors() []actionVector {
+	k, r := alice.Key.String(), aliceRec.Key.String()
+	q := func(s string) string { b, _ := json.Marshal(s); return string(b) }
+	head := `{"oas":"principal.person_key","key":` + q(k)
+	ins := []struct{ name, json string }{
+		{"every field", head + `,"recovery":` + q(r) + `,"admitted_by":"anon:9e2b0c1d2e3f4a5b","strike":true,` +
+			`"sigs":[{"key":"SHA256:x","sig":"AAAA"},{"key":"SHA256:y","sig":"BBBB"}]}`},
+		{"no signatures", head + `,"sigs":[]}`},
+		{"null for each field but oas", head + `,"recovery":null,"admitted_by":null,"strike":null,"sigs":null}`},
+		{"a key that names no field, ignored", head + `,"note":{"a":[1,2.5e400,true,null]},"sigs":[]}`},
+		{"white space around it", " \n\t" + head + `,"sigs":[]}` + "\n "},
+		{"a lone surrogate, read as U+FFFD", head + `,"admitted_by":"anon:\ud800","sigs":[]}`},
+		{"a low surrogate before a pair", head + `,"admitted_by":"\udc00\ud83d\uddf3\ud800A","sigs":[]}`},
+		{"strike 1", head + `,"strike":1}`},
+		{"strike 0", head + `,"strike":0}`},
+		{"strike \"true\"", head + `,"strike":"true"}`},
+		{"a key that is a number", `{"oas":"principal.person_key","key":7}`},
+		{"a key that is true", `{"oas":"principal.person_key","key":true}`},
+		{"a key that is a list", `{"oas":"principal.person_key","key":[` + q(k) + `]}`},
+		{"a recovery key that is an object", head + `,"recovery":{}}`},
+		{"admitted_by a number", head + `,"admitted_by":5}`},
+		{"sigs an object", head + `,"sigs":{}}`},
+		{"a signature that is a string", head + `,"sigs":["x"]}`},
+		{"a signature that is null", head + `,"sigs":[null]}`},
+		{"a signature's key a number", head + `,"sigs":[{"key":1,"sig":"AAAA"}]}`},
+		{"a signature's sig false", head + `,"sigs":[{"key":"SHA256:x","sig":false}]}`},
+		{"no oas", `{"key":` + q(k) + `}`},
+		{"oas another kind", `{"oas":"vote.cast","key":` + q(k) + `}`},
+		{"oas a number", `{"oas":7,"key":` + q(k) + `}`},
+		{"Key for key", `{"oas":"principal.person_key","Key":` + q(k) + `}`},
+		{"STRIKE for strike", head + `,"STRIKE":true}`},
+		{"the Kelvin sign in key", `{"oas":"principal.person_key","\u212aey":` + q(k) + `}`},
+		{"the long s in sigs", head + `,"\u017figs":[]}`},
+		{"Sig in a signature", head + `,"sigs":[{"key":"SHA256:x","Sig":"AAAA"}]}`},
+		{"key given twice", head + `,"key":` + q(k) + `}`},
+		{"a signature's key given twice", head + `,"sigs":[{"key":"SHA256:x","key":"SHA256:x","sig":"AAAA"}]}`},
+		{"a key given twice inside a key that names no field", head + `,"note":{"a":1,"a":1}}`},
+		{"two lone surrogates as keys, both U+FFFD", head + `,"note":{"\ud800":1,"\udbff":1}}`},
+		{"text after the object", head + `} {}`},
+		{"a letter after the object", head + `}x`},
+		{"NaN in a key that names no field", head + `,"note":NaN}`},
+		{"a list", `[]`},
+		{"null", `null`},
+		{"a string", q("principal.person_key")},
+		{"nothing", ``},
+	}
+	var out []actionVector
+	for _, x := range ins {
+		v := actionVector{Name: x.name, JSON: x.json}
+		a, err := person.DecodeAction([]byte(x.json))
+		if err != nil {
+			v.Error = err.Error()
+		} else {
+			sigs := []any{}
+			for _, s := range a.Sigs {
+				sigs = append(sigs, map[string]any{"key": s.Key, "sig": s.Sig})
+			}
+			v.Valid, v.Action = true, map[string]any{"oas": a.Kind, "key": a.Key, "recovery": a.Recovery,
+				"admitted_by": a.AdmittedBy, "strike": a.Strike, "sigs": sigs}
+		}
+		out = append(out, v)
+	}
 	return out
 }
 
@@ -427,6 +548,10 @@ func personFiles(t *testing.T) map[string][]byte {
 		"person/statements.json": file("person-statement", "The fields of a statement a person signs and its "+
 			"bytes: the line oas-person, then the JCS form of the fields that aren't empty, false, zero or an "+
 			"empty object.", statementVectors()),
+		"person/actions.json": file("person-action", "principal.person_key actions as JSON text, read by their "+
+			"fields' exact names: a key given twice, a key naming a field only up to case, a value of the wrong "+
+			"type or text after the object refuses one; a key naming no field is ignored, null is a field left "+
+			"out, and a lone surrogate reads as U+FFFD. Each valid one's action as read.", actionVectors()),
 		"person/bindings.json": file("person-binding", "principal.person_key actions on a binding as it stands, "+
 			"with the admitting principal's key, and whether their signatures are exactly the ones the change "+
 			"needs, each over its statement.", bindingVectors()),

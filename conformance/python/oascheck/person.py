@@ -4,10 +4,11 @@ and the signatures a principal.person_key needs."""
 
 import base64
 import hashlib
+import json
 import re
 import struct
 
-from . import ed25519, jcs
+from . import ed25519, jcs, wire
 
 ED25519 = "ssh-ed25519"
 SK_ED25519 = "sk-ssh-ed25519@openssh.com"
@@ -18,6 +19,7 @@ MAX_SIGS = 3
 USER_PRESENCE = 0x01
 STATEMENT_RULES = 7
 _B64 = re.compile(r"[A-Za-z0-9+/]*={0,2}")
+_SURROGATE = re.compile("[\ud800-\udfff]")
 
 
 class Refused(ValueError):
@@ -67,12 +69,14 @@ def _std_b64(text, what):
 
 
 class Key:
-    def __init__(self, typ, pub, app=""):
+    """A person key; app is a security key's application, as bytes, which needn't be UTF-8."""
+
+    def __init__(self, typ, pub, app=b""):
         self.type, self.pub, self.app = typ, pub, app
 
     def blob(self):
         b = _string(self.type.encode()) + _string(self.pub)
-        return b + _string(self.app.encode()) if self.type == SK_ED25519 else b
+        return b + _string(self.app) if self.type == SK_ED25519 else b
 
     def text(self):
         return self.type + " " + base64.b64encode(self.blob()).decode("ascii")
@@ -84,12 +88,26 @@ class Key:
         return (self.type, self.pub, self.app) == (other.type, other.pub, other.app)
 
 
+def check_point(pub):
+    """Refused unless pub is the one encoding of a point on Ed25519 (RFC 8032, 5.1.3) whose order isn't small:
+    [8]A the identity lets anyone sign under A, in libraries that don't refuse it."""
+    n = int.from_bytes(pub, "little")
+    if n & ((1 << 255) - 1) >= ed25519.P:
+        raise Refused("a person key isn't the one encoding of its point: its y is 2^255-19 or more")
+    if ed25519.decode(pub) is None:
+        if ed25519.decode(bytes(pub[:31]) + bytes([pub[31] & 0x7f])) is not None:
+            raise Refused("a person key isn't the one encoding of its point: its x is 0 and its sign bit is set")
+        raise Refused("a person key isn't a point on Ed25519")
+    if ed25519.small_order(ed25519.decode(pub)):
+        raise Refused("a person key is one of Ed25519's 8 points of small order, under which anyone can sign")
+
+
 def parse_key_blob(blob):
     r = _Reader(blob)
     try:
         typ = r.string().decode("utf-8", "replace")
         pub = r.string()
-        app = r.string().decode("utf-8") if typ == SK_ED25519 else ""
+        app = r.string() if typ == SK_ED25519 else b""
     except Refused:
         raise Refused("a person key's blob doesn't parse")
     if typ not in (ED25519, SK_ED25519):
@@ -97,8 +115,11 @@ def parse_key_blob(blob):
     r.done()
     if len(pub) != 32:
         raise Refused("an Ed25519 key is 32 bytes, not %d" % len(pub))
-    if typ == SK_ED25519 and not app.startswith("ssh:"):
+    if typ == SK_ED25519 and not app.startswith(b"ssh:"):
         raise Refused("a security key's application starts with ssh:, not %r" % app)
+    if b"\x00" in app:
+        raise Refused("a security key's application holds a NUL byte")
+    check_point(pub)
     return Key(typ, pub, app)
 
 
@@ -153,7 +174,7 @@ def signed_data(ns, hash_name, message):
 
 
 def sk_payload(app, flags, counter, data):
-    return (hashlib.sha256(app.encode()).digest() + bytes([flags]) + struct.pack(">I", counter)
+    return (hashlib.sha256(app).digest() + bytes([flags]) + struct.pack(">I", counter)
             + hashlib.sha256(data).digest())
 
 
@@ -180,6 +201,11 @@ def decode_sig(text):
     return _std_b64(text, "a person signature")
 
 
+def text(s):
+    """A JSON string as Go's encoding/json reads it: a lone surrogate, which Python's json keeps, is U+FFFD."""
+    return _SURROGATE.sub("\ufffd", s)
+
+
 def _omit_empty(v):
     if isinstance(v, dict):
         out = {k: _omit_empty(x) for k, x in v.items()}
@@ -187,21 +213,114 @@ def _omit_empty(v):
     return v
 
 
+_STATEMENT_STRINGS = ("kind", "swarm", "principal", "key", "recovery", "admitted_by", "proposal", "entry", "type",
+                      "value", "rationale", "choice")
+
+
 def statement_bytes(fields):
     """What a person signs: the line oas-person, then the JCS form of the fields that aren't empty, false, zero or an
-    object with none; kind, swarm, rules and principal always."""
+    object with none; kind, swarm, rules and principal always. A field of the wrong type is refused, as Go's typed
+    statement can't hold it."""
+    fields = dict(fields)
+    for k in _STATEMENT_STRINGS:
+        v = fields.get(k, "")
+        if not isinstance(v, str):
+            raise Refused("the statement's %s isn't a string" % k)
+        fields[k] = text(v)
+    for k in ("rules", "round"):
+        v = fields.get(k, 0)
+        if type(v) is not int or not 0 <= v < 1 << 64:
+            raise Refused("the statement's %s isn't a whole number" % k)
+    if type(fields.get("strike", False)) is not bool:
+        raise Refused("the statement's strike isn't true or false")
+    prev = fields.get("previous") or {}
+    if not isinstance(prev, dict) or not all(isinstance(prev.get(k, ""), str) for k in ("key", "recovery")):
+        raise Refused("the statement's previous isn't a binding")
+    if prev:
+        fields["previous"] = {k: text(prev.get(k, "")) for k in ("key", "recovery")}
     body = _omit_empty(fields)
     for k in ("kind", "swarm", "rules", "principal"):
         body[k] = fields[k]
     return b"oas-person\n" + jcs.canonical(body)
 
 
+_ACTION_FIELDS = ("oas", "key", "recovery", "admitted_by", "strike", "sigs")
+
+
+def _exact(obj, names, what):
+    """obj's fields by their exact names; a key that names one only up to case refuses it."""
+    if not isinstance(obj, dict):
+        raise Refused("%snot a JSON object" % what)
+    for k in obj:
+        if k not in names:
+            for n in names:
+                if wire.fold(k) == n:
+                    raise Refused("%sthe key %r names the field %r only up to case" % (what, k, n))
+    return obj
+
+
+def _string_field(obj, name):
+    v = obj.get(name)
+    if v is None:
+        return ""
+    if not isinstance(v, str):
+        raise Refused("%r isn't a string" % name)
+    return text(v)
+
+
+def action_fields(obj):
+    """A principal.person_key action read by its fields' exact names, as Go's DecodeAction reads it: every field given,
+    null the field left out; a value of the wrong type is refused."""
+    _exact(obj, _ACTION_FIELDS, "a principal.person_key action: ")
+    a = {k: _string_field(obj, k) for k in ("oas", "key", "recovery", "admitted_by")}
+    if a["oas"] != "principal.person_key":
+        raise Refused("the action is a principal.person_key, not %r" % a["oas"])
+    strike = obj.get("strike")
+    if strike is not None and type(strike) is not bool:
+        raise Refused("'strike' isn't true or false")
+    a["strike"] = bool(strike)
+    sigs = obj.get("sigs")
+    if sigs is not None and not isinstance(sigs, list):
+        raise Refused("'sigs' isn't a list")
+    a["sigs"] = []
+    for s in sigs or []:
+        _exact(s, ("key", "sig"), 'a signature in "sigs": ')
+        a["sigs"].append({"key": _string_field(s, "key"), "sig": _string_field(s, "sig")})
+    return a
+
+
+def _pairs(pairs):
+    out = {}
+    for k, v in pairs:
+        k = text(k)
+        if k in out:
+            raise Refused("the key %r is given twice" % k)
+        out[k] = v
+    return out
+
+
+def _no_constant(name):
+    raise Refused("%s isn't JSON" % name)
+
+
+def decode_action(raw):
+    """A principal.person_key action from its JSON text: one object with nothing after it and no key given twice in
+    any object, read by action_fields."""
+    try:
+        obj = json.loads(raw, object_pairs_hook=_pairs, parse_constant=_no_constant, parse_int=lambda s: 0,
+                         parse_float=lambda s: 0.0)
+    except Refused:
+        raise
+    except ValueError:
+        raise Refused("not JSON")
+    return action_fields(obj)
+
+
 def binding_statement(swarm, principal, prev, action):
     return statement_bytes({"kind": "principal.person_key", "swarm": swarm, "rules": STATEMENT_RULES,
-                            "principal": principal, "key": action.get("key", ""),
-                            "recovery": action.get("recovery", ""),
+                            "principal": principal, "key": action["key"], "recovery": action["recovery"],
                             "previous": {"key": prev.get("key", ""), "recovery": prev.get("recovery", "")},
-                            "admitted_by": action.get("admitted_by", ""), "strike": action.get("strike", False)})
+                            "admitted_by": action["admitted_by"], "strike": action["strike"]})
 
 
 def signers(prev, nxt, admitter):
@@ -235,7 +354,8 @@ def signers(prev, nxt, admitter):
 def check_binding(swarm, principal, prev, action, admitter):
     """Refused unless action's signatures are exactly one by a key of each slot signers gives, each over the
     binding's statement; what needs the swarm's state is left to the state machine of rules 7."""
-    for k in (action.get("key", ""), action.get("recovery", "")):
+    action = action_fields(action)
+    for k in (action["key"], action["recovery"]):
         if k:
             parse_key(k)
     sigs = action.get("sigs") or []

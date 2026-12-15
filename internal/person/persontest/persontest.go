@@ -11,6 +11,7 @@ import (
 	"crypto/sha512"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/pem"
 
 	"github.com/earakely-scale/OpenAgentSwarm/internal/person"
@@ -97,6 +98,51 @@ func Blob(key []byte, version uint32, ns string, reserved []byte, hash string, i
 	b = str(b, reserved)
 	b = str(b, []byte(hash))
 	return str(b, inner)
+}
+
+// SmallOrder are Ed25519's 8 points of small order, [8]A the identity, in their one encoding each, then the 6
+// encodings of them RFC 8032 refuses, which Go's crypto/ed25519 reads.
+var SmallOrder = []struct {
+	Name      string
+	Pub       []byte
+	Canonical bool
+}{
+	{"the identity", unhex("0100000000000000000000000000000000000000000000000000000000000000"), true},
+	{"the point of order 2", unhex("ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f"), true},
+	{"a point of order 4", unhex("0000000000000000000000000000000000000000000000000000000000000000"), true},
+	{"the other point of order 4", unhex("0000000000000000000000000000000000000000000000000000000000000080"), true},
+	{"a point of order 8", unhex("c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a"), true},
+	{"its negation", unhex("c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa"), true},
+	{"another point of order 8", unhex("26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05"), true},
+	{"its negation", unhex("26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc85"), true},
+	{"the identity, its sign bit set", unhex("0100000000000000000000000000000000000000000000000000000000000080"), false},
+	{"the point of order 2, its sign bit set", unhex("ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"), false},
+	{"the identity as y = p+1", unhex("eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f"), false},
+	{"the identity as y = p+1, its sign bit set", unhex("eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"), false},
+	{"a point of order 4 as y = p", unhex("edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f"), false},
+	{"the other point of order 4 as y = p", unhex("edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"), false},
+}
+
+func unhex(s string) []byte {
+	b, err := hex.DecodeString(s)
+	if err != nil {
+		panic(err)
+	}
+	return b
+}
+
+// Forged is an SSHSIG blob under k whose Ed25519 signature has R the identity and S zero, a security key's with user
+// presence: [S]B - [h]A is the identity for every h when A is, so crypto/ed25519 takes it for any message under the
+// identity, and under another small-order key for the messages whose h is a multiple of A's order.
+func Forged(k person.Key) []byte {
+	sig := make([]byte, 64)
+	sig[0] = 1
+	inner := str(str(nil, []byte(k.Type)), sig)
+	if k.Type == person.TypeSKEd25519 {
+		inner = append(inner, person.FlagUserPresence)
+		inner = binary.BigEndian.AppendUint32(inner, 1)
+	}
+	return Blob(k.Blob(), 1, person.Namespace, nil, "sha512", inner)
 }
 
 // SignStatement is s's signature of st, as an entry carries it.
