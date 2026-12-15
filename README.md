@@ -425,10 +425,10 @@ on Linux, which `oas doctor` already asks a worker's machine for):
   `oas repo export`'s push gets your SSH agent and a forge's token (`GH_TOKEN`, `GITHUB_TOKEN`), and without the
   proxy a headless turn's harness gets the variables it signs in with (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
   `CLAUDE_CODE_OAUTH_TOKEN`, Bedrock's and Vertex's). Neither runs beside a check: a push or such a turn waits until
-  no check or prepare step is alive (the bridge's last look for what one left included), and a check waits
-  until the push or the turn has ended and the bridge has ended whatever it left running with its environment (a
-  credential cache, a server the agent started). A push gives up after five minutes, saying why; a turn waits, and
-  an accept it asks for meanwhile is told the check waits for the turn. Your other programs' environments stay
+  no check, prepare step or challenge re-run is alive (the bridge's last look for what one left included), and a
+  check waits until the push or the turn has ended and the bridge has ended whatever it left running with its
+  environment (a credential cache, a server the agent started). A push gives up after five minutes, saying why; a
+  turn waits, and an accept it asks for meanwhile is told the check waits for the turn. Your other programs' environments stay
   readable: your terminal's shell is Apple's and hides it, but an agent, a dev server or a script you started with a
   key in its environment doesn't. Run a bridge whose checks you don't trust on Linux, where a check sees no other
   process, or keep no secret in the environment of a program that runs while checks do (a long-running dev process,

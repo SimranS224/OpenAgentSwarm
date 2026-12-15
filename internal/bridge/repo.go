@@ -1064,8 +1064,8 @@ func pushTo(ctx context.Context, dir, remote, refspec string) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return fmt.Errorf("push: a repository check or prepare step is running on this machine, and "+
-			"git would push with your forge's token beside it, which a check can read on macOS; waited %s, try again "+
+		return fmt.Errorf("push: a repository check, prepare step or challenge re-run is running on this machine, "+
+			"and git would push with your forge's token beside it, which a check can read on macOS; waited %s, try again "+
 			"once it has ended (oas task shows how a check stands)", pushWait)
 	}
 	mark, start := holdMark(), time.Now()
