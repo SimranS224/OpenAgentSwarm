@@ -61,8 +61,13 @@ func TestVotesAndGoalsThatAreThePersons(t *testing.T) {
 		cfg  bridge.Config
 		want string
 	}{
-		{bridge.Config{Agent: "amber"}, "the first vote in the swarm is the person's own"},
-		{bridge.Config{Agent: "amber", FirstVoteDone: true}, ""},
+		{bridge.Config{Agent: "amber", VotePolicy: map[string]string{"*": "auto"}},
+			"the first vote in the swarm is the person's own"},
+		{bridge.Config{Agent: "amber"}, "goal.set is a collective-choice change"},
+		{bridge.Config{Agent: "amber", FirstVoteDone: true}, "goal.set is a collective-choice change"},
+		{bridge.Config{Agent: "amber", FirstVoteDone: true, VotePolicy: map[string]string{"*": "auto"}}, ""},
+		{bridge.Config{Agent: "amber", FirstVoteDone: true, VotePolicy: map[string]string{"goal.set": "auto",
+			"*": "ask"}}, ""},
 		{bridge.Config{Agent: "amber", FirstVoteDone: true, VotePolicy: map[string]string{"goal.set": "ask"}},
 			"keeps goal.set votes for the person"},
 		{bridge.Config{Agent: "amber", VotePolicy: map[string]string{"*": "abstain"}}, "sit goal.set votes out"},

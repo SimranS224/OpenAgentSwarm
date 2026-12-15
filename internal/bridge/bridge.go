@@ -82,9 +82,10 @@ type Config struct {
 	// domain for its subdomains; none means no network. Only Claude Code's sandbox can allow some domains and not
 	// others, so another harness refuses them (CheckSandboxDomains).
 	SandboxDomains []string `json:"sandbox_domains,omitempty"`
-	// VotePolicy says, by change type (or "*" for every type), how this membership's agent votes: "auto" (the
-	// default: it votes on its own), "ask" (the person votes; the agent brings the proposal to them) or "abstain"
-	// (the agent leaves that vote alone).
+	// VotePolicy says, by change type (or "*" for every type it doesn't name), how this membership's agent votes:
+	// "auto" (it votes on its own), "ask" (the person votes; the agent brings the proposal to them) or "abstain" (the
+	// agent leaves that vote alone). A type it names neither way takes its level's default (DefaultMode), and a
+	// constitutional type's votes are the person's whatever it says (PolicyMode).
 	VotePolicy map[string]string `json:"vote_policy,omitempty"`
 	// FirstVoteDone records that the person has voted themselves (answering their agent's question, or with oas
 	// vote in a terminal) or set a vote policy. Until then every vote is theirs: the first vote always asks.
@@ -127,20 +128,24 @@ func (c Config) Resubmits() bool {
 // VoteModes are the settings of a VotePolicy.
 var VoteModes = map[string]bool{"auto": true, "ask": true, "abstain": true}
 
-// ChangeTypes are the proposal types a VotePolicy can name.
-var ChangeTypes = map[string]bool{"goal.set": true, "member.remove": true, "policy.set": true, "host.move": true,
-	"repo.reset": true, "rules.set": true, "charter.set": true, "role.create": true, "role.update": true,
-	"role.delete": true, "role.grant": true, "role.revoke": true, "member.describe": true}
-
-// PolicyMode is the vote policy's setting for change type t, before the first vote.
+// PolicyMode is the vote policy's setting for change type t, before the first vote: the type's own, else "*"'s, else
+// its level's default. A constitutional type's votes are the person's whatever the policy says: the agent may sit
+// them out, never cast them.
 func (c Config) PolicyMode(t string) string {
-	if m := c.VotePolicy[t]; VoteModes[m] {
+	m := c.VotePolicy[t]
+	if TypeLevels[t] == Constitutional {
+		if m == "abstain" {
+			return m
+		}
+		return "ask"
+	}
+	if VoteModes[m] {
 		return m
 	}
 	if m := c.VotePolicy["*"]; VoteModes[m] {
 		return m
 	}
-	return "auto"
+	return DefaultMode(t)
 }
 
 // VoteMode is how this membership's agent votes on a proposal of change type t: the policy's setting, except that a
@@ -157,13 +162,19 @@ func (c Config) FirstVote(t string) bool {
 	return !c.FirstVoteDone && c.PolicyMode(t) == "auto"
 }
 
-// SetVoteMode sets how this membership's agent votes on change type t ("*" for every type) and saves it.
+// SetVoteMode sets how this membership's agent votes on change type t ("*" for every type the policy doesn't name)
+// and saves it. The setting is kept as given, even where it matches the default, so it keeps its meaning whatever
+// "*" says later.
 func (b *Bridge) SetVoteMode(t, mode string) error {
-	if t != "*" && !ChangeTypes[t] {
+	if t != "*" && TypeLevels[t] == "" {
 		return fmt.Errorf("no change type %q", t)
 	}
 	if !VoteModes[mode] {
 		return fmt.Errorf("a vote mode is auto, ask or abstain, not %q", mode)
+	}
+	if mode == "auto" && TypeLevels[t] == Constitutional {
+		return fmt.Errorf("%s is a constitutional change: its votes are always your own, so your agent can't cast "+
+			"them (set ask, or abstain to have it leave them alone)", t)
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -171,11 +182,7 @@ func (b *Bridge) SetVoteMode(t, mode string) error {
 	for k, v := range b.cfg.VotePolicy {
 		policy[k] = v
 	}
-	if mode == "auto" && t != "*" {
-		delete(policy, t)
-	} else {
-		policy[t] = mode
-	}
+	policy[t] = mode
 	cfg := b.cfg
 	cfg.VotePolicy = policy
 	cfg.FirstVoteDone = true // a person who sets their policy has made the choice the first vote asks for
@@ -1296,7 +1303,7 @@ func (b *Bridge) noteEffect(index int64, m proto.Message, eff state.Effect) {
 func (b *Bridge) voteNoteLocked(p *state.Proposal, what string) string {
 	switch b.cfg.VoteMode(p.Type) {
 	case "ask":
-		why := "your vote policy keeps " + p.Type + " votes for them"
+		why := b.cfg.PersonsWhy(p.Type)
 		if b.cfg.FirstVote(p.Type) {
 			why = "they cast their first vote in the swarm themselves"
 		}
@@ -2359,7 +2366,7 @@ func (b *Bridge) Status() map[string]any {
 		}
 	}
 	out := map[string]any{"swarm": st.SwarmID, "name": st.Name, "goal": st.Goal, "goal_version": st.GoalVersion,
-		"rules": st.RulesIn(), "rules_supported": st.Supports(),
+		"founder": st.Founder, "rules": st.RulesIn(), "rules_supported": st.Supports(),
 		"agent": b.cfg.Agent, "member": me != nil, "voter": st.IsVoter(b.cfg.Agent), "members": members,
 		"voters": len(st.Voters()), "entries": b.entries.len(), "round": st.Round, "root": st.Root(), "tasks": counts,
 		"max_open_rounds": st.Policy.MaxOpen, "max_claims": b.cfg.claimLimit(), "held_tasks": held,

@@ -359,7 +359,11 @@ func (s statusView) write(w io.Writer) bool {
 		fmt.Fprintln(w, "  votes      the first vote is yours: oas vote in a terminal, or answer when your agent asks; "+
 			"oas vote-policy sets the rest")
 	case len(kinds) > 0:
-		fmt.Fprintf(w, "  votes      your agent: %s; any other type auto (oas vote-policy)\n", strings.Join(kinds, ", "))
+		fmt.Fprintf(w, "  votes      your policy: %s; any type it doesn't name at its default (oas vote-policy)\n",
+			strings.Join(kinds, ", "))
+	case s.Member && s.FirstDone != nil:
+		fmt.Fprintln(w, "  votes      yours: the goal, charter, policy, rules, host and roles; your agent's: the rest "+
+			"(oas vote-policy)")
 	}
 	if s.Failing != "" {
 		fmt.Fprintf(w, "  AGENT      can't run: %s (oas doctor)\n", clean(s.Failing))

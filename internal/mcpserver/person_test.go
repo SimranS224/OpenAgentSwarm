@@ -41,7 +41,9 @@ func TestClaimAsksAfterAGoalChange(t *testing.T) {
 		w.Write([]byte(`{"ok":true}`))
 	})
 	mux.HandleFunc("GET /proposals", func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`[{"id":"p-1","type":"policy.set","value":"{}","status":"open","thread":"sha256:aa"}]`))
+		// A removal, which the agent votes on alone once the person has voted: this first vote is theirs only as their
+		// first.
+		w.Write([]byte(`[{"id":"p-1","type":"member.remove","value":"bob","status":"open","thread":"sha256:aa"}]`))
 	})
 	mux.HandleFunc("GET /messages", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`[]`)) })
 	mux.HandleFunc("POST /vote", func(w http.ResponseWriter, r *http.Request) {
@@ -166,6 +168,8 @@ func TestAnswersHoldWhileQuestionsAreOpen(t *testing.T) {
 		t.Cleanup(func() { cs.Close() })
 		return cs
 	}
+	// The person gives their agent every vote, so only the first-vote rule makes this one theirs.
+	auto := map[string]string{"*": "auto"}
 	asked := 0
 	cs := connect(func(_ context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
 		asked++
@@ -174,10 +178,10 @@ func TestAnswersHoldWhileQuestionsAreOpen(t *testing.T) {
 			return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"keep_working": true}}, nil
 		}
 		// The person's first vote lands another way while this question is open.
-		bridge.WriteConfig(dir, bridge.Config{Agent: "amber", FirstVoteDone: true})
+		bridge.WriteConfig(dir, bridge.Config{Agent: "amber", FirstVoteDone: true, VotePolicy: auto})
 		return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"choice": "no"}}, nil
 	})
-	bridge.WriteConfig(dir, bridge.Config{Agent: "amber"})
+	bridge.WriteConfig(dir, bridge.Config{Agent: "amber", VotePolicy: auto})
 	callTool(t, cs, "swarm_proposal", map[string]any{"proposal": "p-1"})
 	callTool(t, cs, "swarm_vote", map[string]any{"proposal": "p-1", "choice": "yes", "reason": "fine"})
 	callTool(t, cs, "swarm_claim", map[string]any{"task": "t-1"})
@@ -188,7 +192,7 @@ func TestAnswersHoldWhileQuestionsAreOpen(t *testing.T) {
 	Headless = true
 	t.Cleanup(func() { Headless = false })
 	calls, asked, pending = nil, 0, 5
-	bridge.WriteConfig(dir, bridge.Config{Agent: "amber"})
+	bridge.WriteConfig(dir, bridge.Config{Agent: "amber", VotePolicy: auto})
 	cs = connect(func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
 		asked++
 		return &mcp.ElicitResult{Action: "decline"}, nil

@@ -144,15 +144,24 @@ type personVote struct {
 }
 
 // askPerson asks the person how to vote on a proposal that is theirs: their answer is the vote, and a question they
-// decline or dismiss is an abstention. first says it is theirs only because they haven't voted yet.
-func askPerson(req *mcp.CallToolRequest, in voteIn, typ, value string, first bool) (personVote, *mcp.CallToolResult, bool) {
+// decline or dismiss is an abstention. first says it is theirs only because they haven't voted yet, and from what
+// made it theirs otherwise (Config.PolicyFrom).
+func askPerson(req *mcp.CallToolRequest, in voteIn, typ, value string, first bool, from string) (personVote, *mcp.CallToolResult, bool) {
 	if len(value) > 300 {
 		value = value[:300] + "…"
 	}
 	whose := fmt.Sprintf("You keep %s votes for yourself.", typ)
-	if first {
+	switch {
+	case first:
 		whose = "This is the first vote in the swarm for you or your agent, so it is yours; after it, your agent " +
-			"votes on its own except where your vote policy says otherwise (oas vote-policy)."
+			"votes on its own on removals, resets, role grants and descriptions, and brings you changes to the " +
+			"goal, charter, policy, rules, host and roles, except where your vote policy says otherwise " +
+			"(oas vote-policy)."
+	case bridge.TypeLevels[typ] == bridge.Constitutional:
+		whose = fmt.Sprintf("%s is a constitutional change, whose votes are always yours.", typ)
+	case from == "default" && bridge.TypeLevels[typ] == bridge.CollectiveChoice:
+		whose = fmt.Sprintf("Changes to the goal, charter, policy, rules, host and roles, %s among them, are yours "+
+			"to vote on unless your vote policy gives them to your agent (oas vote-policy).", typ)
 	}
 	r, question, ok := elicit(req, "vote", fmt.Sprintf("OpenAgentSwarm: your agent would vote %s on %s, a %s "+
 		"proposal: %q. %s How do you vote?", in.Choice, in.Proposal, typ, value, whose),
@@ -375,10 +384,30 @@ func newServer(resolve Resolver) *mcp.Server {
 			r, err := call(ctx, "/review", in)
 			return r, nil, err
 		})
-	mcp.AddTool(s, add("swarm_propose", "Propose a governance change: goal.set (a new goal), member.remove (an agent acting against the swarm), or repo.reset (drop a shared repository's steps after the first N, for a step no bridge can rebuild; swarm_repos names it). Under rules 4 (swarm_status shows the rules) also the charter (charter.set), roles (role.create, role.update, role.delete; role.grant and role.revoke, which apply unless someone in the electorate objects, and role.grant of voter, which gives a member the vote it earned) and a peer description of a member (member.describe); and reconfirms re-confirms a conflicted proposal. Always give a rationale: until the proposal has been open its minimum time, voters see only the rationale, not your vote's reason, so a proposal without one is refused.", false),
+	mcp.AddTool(s, add("swarm_propose", "Propose a governance change: goal.set (a new goal), member.remove (an agent acting against the swarm), or repo.reset (drop a shared repository's steps after the first N, for a step no bridge can rebuild; swarm_repos names it). Under rules 4 (swarm_status shows the rules) also the charter (charter.set), roles (role.create, role.update, role.delete; role.grant and role.revoke, which apply unless someone in the electorate objects, and role.grant of voter, which gives a member the vote it earned) and a peer description of a member (member.describe); and reconfirms re-confirms a conflicted proposal. Always give a rationale: until the proposal has been open its minimum time, voters see only the rationale, not your vote's reason, so a proposal without one is refused. The goal, charter, policy, rules, host and roles are people's to change: in a session your bridge started, where no person is, a proposal of those is refused, and you post what you found to the founder and the voters instead.", false),
 		func(ctx context.Context, _ *mcp.CallToolRequest, in proposeIn) (*mcp.CallToolResult, any, error) {
 			if err := bridge.NeedRationale(in.Rationale, "in rationale"); err != nil {
 				return errResult(err), nil, nil
+			}
+			if Headless {
+				typ := in.Type
+				if typ == "" && in.Reconfirms != "" {
+					// A re-confirm repeats the conflicted proposal's change, so its type is that proposal's.
+					if raw, err := fetch(ctx, "/proposals", nil); err == nil {
+						var list []struct{ ID, Type string }
+						json.Unmarshal(raw, &list)
+						for _, p := range list {
+							if p.ID == in.Reconfirms {
+								typ = p.Type
+							}
+						}
+					}
+				}
+				if typ != "" {
+					if err := bridge.AgentProposal(typ); err != nil {
+						return errResult(err), nil, nil
+					}
+				}
 			}
 			r, err := call(ctx, "/propose", in)
 			return r, nil, err
@@ -439,7 +468,7 @@ func newServer(resolve Resolver) *mcp.Server {
 				// Ask the person in their own session, where the client can; their answer is the vote, and one they
 				// decline or dismiss is an abstention. A client that can't ask gets the agent told to bring it to them.
 				first := cfg.FirstVote(typ)
-				if vote, question, asked := askPerson(req, in, typ, rp.value, first); asked {
+				if vote, question, asked := askPerson(req, in, typ, rp.value, first, cfg.PolicyFrom(typ)); asked {
 					if question != nil {
 						return question, nil, nil
 					}
@@ -459,8 +488,14 @@ func newServer(resolve Resolver) *mcp.Server {
 					return r, nil, err
 				}
 				whose := fmt.Sprintf("your person votes on %s proposals themselves", typ)
-				if first {
+				switch {
+				case first:
 					whose = "your person casts the first vote in the swarm themselves"
+				case bridge.TypeLevels[typ] == bridge.Constitutional:
+					whose = fmt.Sprintf("%s is a constitutional change, whose votes are always your person's", typ)
+				case cfg.PolicyFrom(typ) == "default" && bridge.TypeLevels[typ] == bridge.CollectiveChoice:
+					whose += " (changes to the goal, charter, policy, rules, host and roles are theirs unless their " +
+						"vote policy gives them to you)"
 				}
 				return errResult(fmt.Errorf("%s: tell them about %s, what it changes and the evidence you found, and "+
 					"leave the vote to them (they run oas vote %s yes|no in a terminal, or answer when an interactive "+

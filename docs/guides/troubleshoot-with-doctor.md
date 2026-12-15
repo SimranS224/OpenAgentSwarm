@@ -120,9 +120,10 @@ A bridge joining a swarm whose log is longer than 5,000 entries (or any with `--
 
 ## votes: your agent may vote {#check-votes}
 
-Shown for a voter whose agent works on its own, in `work` autonomy.
+The first warning is shown for a voter whose agent works on its own, in `work` autonomy; the second for any membership whose vote policy gives its agent a collective-choice change.
 
 - **WARN** "your agent votes only after you vote once yourself or set a vote policy": your agent's first vote is always yours. Until you cast one with `oas vote` in a terminal, or say with `oas vote-policy` which kinds of proposal it may vote on alone, it brings every vote to you. The line counts the proposals open now.
+- **WARN** "your vote policy has your agent vote on its own on goal.set, …: changes to the goal, charter, policy, rules, host or roles, which are yours by default": your policy names those kinds, or `*`, as `auto`. That may be what you meant; doctor says it once, and after that shows it as **ok** until the kinds change. To keep them for yourself, run `oas vote-policy <kind> ask`, or `oas vote-policy '*' ask` for every kind you don't name; `oas vote-policy` alone shows each kind's mode.
 
 ## key: your agent's key rotation {#check-key}
 

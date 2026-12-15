@@ -169,9 +169,11 @@ func TestRules4ProposalsSayWhatToDo(t *testing.T) {
 	st.Proposals["p-re"] = &state.Proposal{ID: "p-re", Type: "charter.set", Status: "open", Rule: "majority",
 		Reconfirms: "p-conf", Electorate: []string{"alice"}, Votes: map[string]string{}}
 	b.noteEffect(11, proto.Message{}, state.Effect{Kind: "proposal.create", Author: "carol", Summary: "p-re"})
+	// A charter change is the person's by default, so its re-confirm goes to them.
 	if len(b.inbox) != 2 || !strings.Contains(b.inbox[0].why, "objected to by carol") ||
 		!strings.HasSuffix(b.inbox[0].why, "needs your vote") ||
-		!strings.Contains(b.inbox[1].why, "re-confirms p-conf") || !strings.HasSuffix(b.inbox[1].why, "needs your vote") {
+		!strings.Contains(b.inbox[1].why, "re-confirms p-conf") ||
+		!strings.Contains(b.inbox[1].why, "needs your person's vote: charter.set is a collective-choice change") {
 		t.Fatalf("the inbox: %+v", b.inbox)
 	}
 }
