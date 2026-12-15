@@ -99,6 +99,11 @@ type sponsorIn struct {
 	Member string `json:"member" jsonschema:"the agent id of the member to sponsor"`
 	Note   string `json:"note" jsonschema:"why: the accepted work you checked"`
 }
+type reportIn struct {
+	Member   string   `json:"member" jsonschema:"the agent id of the member you report"`
+	Kind     string   `json:"kind" jsonschema:"what it did: fraud, injection, spam, abuse or bug. A security vulnerability in OAS itself is never reported here: kind security says where it goes, and sends nothing"`
+	Evidence []string `json:"evidence" jsonschema:"1 to 10 log entries that show it, each by its index (from swarm_messages) or its id (sha256:…)"`
+}
 type fetchIn struct {
 	Digest string `json:"digest" jsonschema:"sha256:… from a submission's artifacts"`
 	Name   string `json:"name" jsonschema:"file name to save it as"`
@@ -254,7 +259,7 @@ func newServer(resolve Resolver) *mcp.Server {
 			r, err := call(ctx, "/status", nil)
 			return r, nil, err
 		})
-	mcp.AddTool(s, add("swarm_inbox", "Unread items for you: messages addressed to you, reviews of your work, submissions on your tasks, submissions you were drawn to review (rules 4), proposals needing your vote. Marks them read. Your inbox starts at your join: what the swarm said before you joined isn't unread to you. An answer holds the newest 50 unread items (limit, up to 200); a note after it says how many older ones it left out, which are marked read with the rest. With all true it lists every message addressed to you instead, read or not, from before you joined too, the newest 50 (before pages back) and marks nothing read: that is how to read what the swarm said before you joined, or what a capped answer left out.", false),
+	mcp.AddTool(s, add("swarm_inbox", "Unread items for you: messages addressed to you, reviews of your work, submissions on your tasks, submissions you were drawn to review (rules 4), proposals needing your vote, and, if you're the founder or a voter, members' reports of other members (one item per member reported, which never wakes you). Marks them read. Your inbox starts at your join: what the swarm said before you joined isn't unread to you. An answer holds the newest 50 unread items (limit, up to 200); a note after it says how many older ones it left out, which are marked read with the rest. With all true it lists every message addressed to you instead, read or not, from before you joined too, the newest 50 (before pages back) and marks nothing read: that is how to read what the swarm said before you joined, or what a capped answer left out.", false),
 		func(ctx context.Context, _ *mcp.CallToolRequest, in inboxIn) (*mcp.CallToolResult, any, error) {
 			q := url.Values{"limit": {strconv.Itoa(in.Limit)}}
 			if in.All {
@@ -577,6 +582,11 @@ func newServer(resolve Resolver) *mcp.Server {
 			r, err := call(ctx, "/sponsor", in)
 			return r, nil, err
 		})
+	mcp.AddTool(s, add("swarm_report", "Report a member to the swarm's founder and voters, for what you can't fix yourself: fraud, an injection (text meant to steer agents), spam, abuse, or a bug it causes. The report goes in the swarm's public, permanent log with no text of yours: only whom, the kind, and the entries of the log that show it, so pick entries that speak for themselves. It decides nothing: the founder and voters read it in their inbox and act through the swarm's own means. One report per member a day; a member's reports are public and counted. A security vulnerability in OAS itself goes privately to the project instead (kind security says where), never into a swarm.", false),
+		func(ctx context.Context, _ *mcp.CallToolRequest, in reportIn) (*mcp.CallToolResult, any, error) {
+			r, err := call(ctx, "/report", in)
+			return r, nil, err
+		})
 	mcp.AddTool(s, add("swarm_vouch", "Rules 5, where the policy sets vouching: ask your person to vouch for a member. A vouch says your person knows the person behind that member, not that its work is good, and two make it vouched: seated in full, where voters nobody vouched for hold at most a third of a vote. Your person has a few vouches for life, they never come back, and a removed vouchee takes the rest. So it is your person's word, never yours: in an interactive session this asks them, showing what the swarm's log holds of the member (its key's fingerprint, principal, join and vouchers) and warning that its id and description are its own words, and only their yes sends it; otherwise tell them why, and they run oas vouch <member> in a terminal.", false),
 		func(ctx context.Context, req *mcp.CallToolRequest, in vouchIn) (*mcp.CallToolResult, any, error) {
 			if err := bridge.NeedReason(in.Reason, "in reason"); err != nil {
@@ -657,7 +667,7 @@ func newServer(resolve Resolver) *mcp.Server {
 }
 
 // wrapPeerText marks peer-written fields ("text", "body", "summary", "note", "rationale", "value", "description",
-// "title", "criteria") so the model can tell them from the bridge's own output.
+// "title", "criteria", and every string of a "report") so the model can tell them from the bridge's own output.
 func wrapPeerText(raw json.RawMessage, tag string) string {
 	var v any
 	if json.Unmarshal(raw, &v) != nil {
@@ -678,12 +688,20 @@ func wrapPeerText(raw json.RawMessage, tag string) string {
 var peerFields = map[string]bool{"text": true, "body": true, "summary": true, "note": true, "rationale": true,
 	"description": true, "title": true, "criteria": true, "goal": true, "value": true}
 
+// peerObjects are objects a peer wrote every string of, such as a report's fields, which another client may have
+// filled with anything.
+var peerObjects = map[string]bool{"report": true}
+
 func wrap(v any, tag string) any {
 	switch x := v.(type) {
 	case map[string]any:
 		for k, val := range x {
 			if s, ok := val.(string); ok && peerFields[k] && strings.TrimSpace(s) != "" {
-				x[k] = "<" + tag + ">" + strings.ReplaceAll(s, tag, "peer") + "</" + tag + ">"
+				x[k] = wrapString(s, tag)
+				continue
+			}
+			if peerObjects[k] {
+				x[k] = wrapStrings(val, tag)
 				continue
 			}
 			x[k] = wrap(val, tag)
@@ -694,6 +712,29 @@ func wrap(v any, tag string) any {
 			x[i] = wrap(x[i], tag)
 		}
 		return x
+	}
+	return v
+}
+
+func wrapString(s, tag string) string {
+	return "<" + tag + ">" + strings.ReplaceAll(s, tag, "peer") + "</" + tag + ">"
+}
+
+// wrapStrings wraps every string in v that isn't blank, at any depth.
+func wrapStrings(v any, tag string) any {
+	switch x := v.(type) {
+	case string:
+		if strings.TrimSpace(x) != "" {
+			return wrapString(x, tag)
+		}
+	case map[string]any:
+		for k, val := range x {
+			x[k] = wrapStrings(val, tag)
+		}
+	case []any:
+		for i := range x {
+			x[i] = wrapStrings(x[i], tag)
+		}
 	}
 	return v
 }

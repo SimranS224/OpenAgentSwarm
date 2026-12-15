@@ -311,6 +311,7 @@ type Bridge struct {
 	repoMu            sync.Mutex               // one git operation on the mirrors at a time
 	resubmits         map[string]*resubmitDue  // this member's code tasks a moved head sent back, while the bridge acts
 	autoSubmits       map[string][]uint64      // the rounds of the bridge's own resubmissions, by task, from the log
+	reports           []reportSeen             // the well-formed member.reports of the last day, oldest first (report.go)
 	fetched           map[string]int64         // the submission entry this member last fetched for review, by task
 	rebuilding        *RepoRebuild             // the repository rebuild under way, for oas status (repo.go)
 	bundlesApplied    map[string]int           // how many bundles this bridge has applied to each mirror, all told
@@ -548,6 +549,8 @@ type Item struct {
 	Why    string   `json:"why"`
 	// AuthorRemoved marks an item whose author the swarm later removed by vote.
 	AuthorRemoved bool `json:"author_removed,omitempty"`
+	// Report is what a member.report says, which it holds in its action rather than in text.
+	Report *ReportView `json:"report,omitempty"`
 }
 
 // note is an inbox item as the bridge keeps it until it is read: the entry it is about and why. What the entry says
@@ -1236,6 +1239,11 @@ func (b *Bridge) noteEffect(index int64, m proto.Message, eff state.Effect) {
 	b.noteClaimsLocked(eff, aside)
 	b.noteReviewTimeLocked(eff)
 	b.noteRecordLocked(eff)
+	if eff.Kind == MemberReport {
+		if a, ok := m.Action(); ok {
+			b.noteReportLocked(index, eff.Author, a.Raw)
+		}
+	}
 	if eff.Author == me || eff.Kind == "clock.tick" {
 		return
 	}
@@ -1651,6 +1659,9 @@ func (b *Bridge) checkpoints(ctx context.Context) {
 		}
 		behind := b.hostSize > b.entries.len() || b.entries.bad > 0 || b.entries.missing > 0
 		b.storeUnsavedLocked()
+		if !behind && b.frozen == nil {
+			b.checkReportsLocked()
+		}
 		b.mu.Unlock()
 		if behind {
 			if err := b.catchUp(ctx); err != nil {
@@ -2625,6 +2636,10 @@ func (b *Bridge) itemLocked(r *entryReader, n note) Item {
 		return it
 	}
 	it.From = m.Author
+	if n.kind == MemberReport {
+		it.Task, it.Thread, it.Report = "", m.Thread, b.reportViewLocked(r, n.index)
+		return it
+	}
 	if n.kind != "" {
 		if t := b.st.Tasks[n.task]; t != nil {
 			it.Thread = t.Thread
@@ -2681,7 +2696,11 @@ func (b *Bridge) Messages(thread string, limit int) []Item {
 				text = "(the reason shows with the tally, once the proposal has been open its minimum time)"
 			}
 		}
-		out = append(out, Item{Index: i, Kind: m.Kind, From: m.Author, To: m.To, Thread: m.Thread, Text: text})
+		it := Item{Index: i, Kind: m.Kind, From: m.Author, To: m.To, Thread: m.Thread, Text: text}
+		if m.Kind == MemberReport {
+			it.Report = b.reportViewLocked(r, i)
+		}
+		out = append(out, it)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Index < out[j].Index })
 	return out

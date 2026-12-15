@@ -119,6 +119,11 @@ Act in a swarm (--swarm <name> [--agent <id>], or --dir <folder>, picks a member
                                         a majority vote and undoes it if it applied provisionally, or to a voter
                                         grant, which rejects it; your vote policy decides who objects, as for votes
   oas sponsor <agent> [--note …]        as a voter, sponsor a member toward a vote (rules 3: one a week)
+  oas report <member> <kind> <entry>...
+                                        report a member to the founder and voters for fraud, injection, spam,
+                                        abuse or bug, naming the log entries (by index or id) that show it; the log
+                                        gets no text of yours. One report per member a day. A security vulnerability
+                                        in OAS goes privately to the project (SECURITY.md), never into a swarm
   oas vote-policy [<type|*> auto|ask|abstain]
                                         how your agent votes by change type: on its own (auto), never (abstain),
                                         or by bringing the proposal to you (ask); no arguments shows each type's.
@@ -2057,7 +2062,7 @@ var memberCommands = map[string]bool{"status": true, "inbox": true, "messages": 
 	"review": true, "propose": true, "propose-standby": true, "vote": true, "contest": true, "sponsor": true,
 	"leave": true,
 	"fetch": true, "fetch-submission": true, "share": true, "vote-policy": true, "ack-goal": true, "delegate": true,
-	"rotate-key": true, "vouch": true}
+	"rotate-key": true, "vouch": true, "report": true}
 
 // commandFlags are the flags each member command reads besides those every one takes (globalFlags), which oas help
 // describes once: what its -h lists. The docs test holds them to the flags the code reads.
@@ -2070,7 +2075,7 @@ var commandFlags = map[string][]string{
 	"submit": {"file", "summary"}, "review": {"note"}, "propose": {"force", "rationale", "reconfirms"},
 	"propose-standby": {"rationale", "remove"}, "vote": {"force", "reason"}, "contest": {"reason"},
 	"sponsor": {"note"}, "leave": {"purge"}, "fetch": nil, "fetch-submission": nil, "share": nil, "vote-policy": nil,
-	"ack-goal": nil, "delegate": nil, "rotate-key": {"member", "out"}, "vouch": nil}
+	"ack-goal": nil, "delegate": nil, "rotate-key": {"member", "out"}, "vouch": nil, "report": nil}
 
 // globalFlags are the flags every member command takes: those that pick the membership, and --json.
 var globalFlags = []string{"swarm", "agent", "dir", "json"}
@@ -2445,6 +2450,11 @@ func runMember(cmd string, args []string) error {
 		err = c.Call(ctx, "/rotate-key", body, &out)
 	case "sponsor":
 		err = c.Call(ctx, "/sponsor", map[string]any{"member": arg(0), "note": *note}, &out)
+	case "report":
+		if len(pos) < 2 {
+			return errors.New("usage: oas report <member> <kind> <entry>...")
+		}
+		err = c.Call(ctx, "/report", map[string]any{"member": pos[0], "kind": pos[1], "evidence": pos[2:]}, &out)
 	case "leave":
 		if !c.Alive(ctx) {
 			return leaveOffline(dir, *purge)

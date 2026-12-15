@@ -434,12 +434,18 @@ func (b *Bridge) inboxDueLocked(unread []note) time.Time {
 	return due
 }
 
+// wakingNotesLocked is the unread notes that wake the worker: all but reports, which wait for a turn that something
+// else wakes, so a burst of reports never runs the harness. Call with b.mu held.
+func (b *Bridge) wakingNotesLocked() []note {
+	return slices.DeleteFunc(b.unreadNotesLocked(), func(n note) bool { return n.kind == MemberReport })
+}
+
 // inboxHeld is, while the worker holds an inbox wake back, the index of the oldest unread item, when the wake is due
 // and when it is due at the latest; otherwise -1.
 func (b *Bridge) inboxHeld(now time.Time) (oldest int64, due, latest time.Time) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	unread := b.unreadNotesLocked()
+	unread := b.wakingNotesLocked()
 	if len(unread) == 0 {
 		return -1, time.Time{}, time.Time{}
 	}
@@ -558,7 +564,7 @@ func (b *Bridge) actionable() (ok bool, why string, offer string) {
 			goalReview = key
 		}
 	}
-	if unread := b.unreadNotesLocked(); len(unread) > 0 && !now.Before(b.inboxDueLocked(unread)) {
+	if unread := b.wakingNotesLocked(); len(unread) > 0 && !now.Before(b.inboxDueLocked(unread)) {
 		return true, inboxWake, ""
 	}
 	for _, t := range b.st.Tasks {
