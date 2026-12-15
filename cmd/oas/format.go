@@ -289,6 +289,9 @@ type statusView struct {
 	Fast *struct {
 		Message string `json:"message"`
 	} `json:"fast_start"`
+	Catching *struct {
+		Message string `json:"message"`
+	} `json:"catching_up"`
 	Checkpoint *struct {
 		Size    int64    `json:"size"`
 		Signers []string `json:"signers"`
@@ -338,6 +341,10 @@ func (r *relayView) mailboxLine() string {
 func (s statusView) write(w io.Writer) bool {
 	if s.Name == "" && s.Frozen == nil {
 		return false
+	}
+	if s.Catching != nil {
+		s.writeCatching(w)
+		return true
 	}
 	fmt.Fprintf(w, "%s: %s\n", clean(s.Name), clean(s.Goal))
 	if s.Frozen != nil {
@@ -425,6 +432,30 @@ func (s statusView) write(w io.Writer) bool {
 	if s.Failing != "" {
 		fmt.Fprintf(w, "  AGENT      can't run: %s (oas doctor)\n", clean(s.Failing))
 	}
+	s.writeTail(w)
+	return true
+}
+
+// writeCatching is the status of a bridge still building its replica from the swarm's log: how far it is, and what
+// doesn't come from the swarm's state.
+func (s statusView) writeCatching(w io.Writer) {
+	fmt.Fprintf(w, "%s: %s\n", clean(s.Name), clean(s.Catching.Message))
+	if s.Frozen != nil {
+		fmt.Fprintf(w, "  RULES      %s\n", clean(s.Frozen.Message))
+	}
+	fmt.Fprintf(w, "  you        %s (%s, %s); the swarm's goal, members and tasks show here once the bridge holds "+
+		"its log\n", s.Agent, s.Harness, s.Autonomy)
+	if s.Workspace != "" {
+		fmt.Fprintf(w, "  workspace  %s\n", s.Workspace)
+	}
+	if s.Failing != "" {
+		fmt.Fprintf(w, "  AGENT      can't run: %s (oas doctor)\n", clean(s.Failing))
+	}
+	s.writeTail(w)
+}
+
+// writeTail writes a key rotation under way and the alarms.
+func (s statusView) writeTail(w io.Writer) {
 	if s.Rotation != nil {
 		fmt.Fprintf(w, "  key        rotating to %s: the bridge sends the rotation until the log takes it, then "+
 			"switches agent.key\n", s.Rotation.Key)
@@ -442,7 +473,6 @@ func (s statusView) write(w io.Writer) bool {
 	for _, a := range open {
 		fmt.Fprintf(w, "  ALARM      %s\n", clean(a))
 	}
-	return true
 }
 
 func plural(n int, word string) string {

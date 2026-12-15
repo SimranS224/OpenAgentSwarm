@@ -337,7 +337,7 @@ func (b *Bridge) api() http.Handler {
 		j(w, res)
 	}
 
-	mux.HandleFunc("GET /status", func(w http.ResponseWriter, r *http.Request) { j(w, b.Status()) })
+	mux.HandleFunc("GET /status", func(w http.ResponseWriter, r *http.Request) { j(w, b.statusShown()) })
 	mux.HandleFunc("GET /inbox", func(w http.ResponseWriter, r *http.Request) {
 		// With all, the messages addressed to this member, read or not, paged back with before; otherwise the
 		// newest unread items, and the more header counts the older unread ones left out, which reading marks read.

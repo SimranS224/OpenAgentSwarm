@@ -1079,8 +1079,8 @@ func checkDoctorGuide(t *testing.T, g guide) {
 			}
 		}
 		for _, s := range statuses {
-			if !strings.Contains(text.String(), strings.ToUpper(s)) {
-				t.Errorf("oas doctor's %s check can %s, and #check-%s doesn't say when (%s)", name, s, name, strings.ToUpper(s))
+			if mark := strings.TrimSpace(doctorMarks[s]); !strings.Contains(text.String(), mark) {
+				t.Errorf("oas doctor's %s check can %s, and #check-%s doesn't say when (%s)", name, s, name, mark)
 			}
 		}
 	}
