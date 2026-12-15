@@ -32,9 +32,16 @@ type TrustReport struct {
 	Base    string `json:"base"`
 	Command string `json:"command,omitempty"`
 	Timeout string `json:"timeout,omitempty"`
-	// Prepare is the command the bridge runs on the base alone, with the network, before the check (prepareFor).
+	// Prepare is the command the bridge runs on the base alone, with the network, before the check (prepareFor), and
+	// PrepareNetwork what of the network it reaches on this machine.
 	Prepare        string `json:"prepare,omitempty"`
 	PrepareTimeout string `json:"prepare_timeout,omitempty"`
+	PrepareNetwork string `json:"prepare_network,omitempty"`
+	// Env names the variables of the bridge's environment the check and its prepare step get, and Read the folders
+	// and files under the person's home they may read: the toolchains' and what the declaration's read names
+	// (checkSandbox).
+	Env  []string `json:"env,omitempty"`
+	Read []string `json:"read,omitempty"`
 	// Invalid says why the base's declaration can't be read; the check then doesn't run.
 	Invalid string `json:"declaration_invalid,omitempty"`
 	// Protected are the protected paths the submission changes, which the check runs with as the base has them.
@@ -263,7 +270,9 @@ func (b *Bridge) trust(ctx context.Context, m string, t *state.Task, ref string,
 		rep.Command, rep.Timeout = shellQuote(decl.Command), decl.Timeout.String()
 		if len(decl.Prepare) > 0 {
 			rep.Prepare, rep.PrepareTimeout = shellQuote(decl.Prepare), decl.PrepareTimeout.String()
+			rep.PrepareNetwork = prepareNetwork()
 		}
+		rep.Env, rep.Read = checkEnvNames(decl.Env), checkReads(decl.Read)
 	}
 	if rep.Protected, err = b.protectedChanges(ctx, m, g.Base, g.Head, decl); err != nil {
 		return nil, err
@@ -448,8 +457,12 @@ func sandboxed(ctx context.Context, argv []string, dir, tmp string, network bool
 	out := &tailWriter{max: 64 << 10}
 	cmd.Stdout, cmd.Stderr = out, out
 	start := time.Now()
-	err = cmd.Run()
-	endGroup(cmd, start, dir, tmp)
+	err = cmd.Start()
+	procs := watchCheck(cmd)
+	if err == nil {
+		err = cmd.Wait()
+	}
+	endGroup(cmd, start, procs, dir, tmp)
 	run.Started, run.Seconds = start.UTC().Format(time.RFC3339), int(time.Since(start).Seconds())
 	run.Output = out.tail(checkOutput)
 	var exit *exec.ExitError
@@ -651,14 +664,31 @@ var checkEnvVars = []string{"PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", 
 func checkEnv(tmp string, extra []string) []string {
 	var env []string
 	for _, kv := range os.Environ() {
-		name, _, _ := strings.Cut(kv, "=")
-		if slices.Contains(checkEnvVars, name) || strings.HasPrefix(name, "LC_") || slices.Contains(extra, name) {
+		if name, _, _ := strings.Cut(kv, "="); checkGets(name, extra) {
 			env = append(env, kv)
 		}
 	}
 	cache := filepath.Join(tmp, "cache")
 	return append(env, "OAS_AGENT_SESSION=1", "TMPDIR="+tmp, "XDG_CACHE_HOME="+cache,
 		"GOCACHE="+filepath.Join(cache, "go-build"), "GIT_CONFIG_GLOBAL=/dev/null")
+}
+
+// checkGets reports whether a check gets the bridge's variable name, with extra named by its declaration.
+func checkGets(name string, extra []string) bool {
+	return slices.Contains(checkEnvVars, name) || strings.HasPrefix(name, "LC_") || slices.Contains(extra, name)
+}
+
+// checkEnvNames are the names of the bridge's variables a check gets, with extra named by its declaration, as the
+// trust report lists them: those set, sorted.
+func checkEnvNames(extra []string) []string {
+	var names []string
+	for _, kv := range os.Environ() {
+		if name, _, _ := strings.Cut(kv, "="); checkGets(name, extra) && !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return names
 }
 
 // tailWriter keeps the last max bytes written to it.

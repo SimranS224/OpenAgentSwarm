@@ -402,32 +402,63 @@ on Linux, which `oas doctor` already asks a worker's machine for):
 
 - no network;
 - writes only in its copy and its own temporary folder, which holds its caches too;
+- on macOS, Seatbelt denies everything a build doesn't need. It reads the system's folders (`/usr`, `/bin`, `/sbin`,
+  `/System`, `/Library`, `/opt`, Xcode, `/private/etc`), but none of your files outside your home folder either
+  (`/Volumes`, `/private/tmp`, the temporary folders under `/private/var/folders`, `/Users/Shared`); signals and
+  inspects only its own processes; and opens no terminal. It reaches no Mach service at all: the bridge starts it
+  with no bootstrap port, so neither launchd (`launchctl`), the clipboard, preferences (`defaults write`),
+  LaunchServices (`open`) nor the keychain answers it. libc then finds no user by its id (`getpwuid`): a tool reads
+  `USER`, `LOGNAME` and `HOME` instead, and a `git commit` in a test needs its author named. One thing Seatbelt
+  doesn't gate: any program of yours reads another's arguments and the environment it started with (`ps -E`), unless
+  that one is Apple's or hardened. So before its first check the bridge blanks the values of the environment it
+  started with, which hold the model's key, in the copy macOS keeps for `ps`, all but `PATH`, `HOME`, `USER`,
+  `LOGNAME`, `SHELL`, `TERM`, `TMPDIR`, `TZ`, `LANG` and `LC_*`: a check sees their names and none of their values.
+  Your other programs' stay readable: your terminal's shell is Apple's and hides it, but an agent or a script you
+  started with a key in its environment doesn't. Run a bridge whose checks you don't trust on Linux, where a check
+  sees no other process, or where no other program holds keys;
+- on Linux, bubblewrap shows it the machine read-only with every home folder, `/root`, `/tmp`, `/var/tmp`, `/run`,
+  `/mnt` and `/media` emptied (Homebrew's `/home/linuxbrew/.linuxbrew` stays), a process namespace of its own, so it
+  sees no other process, and a `/dev` with none of your terminals;
 - nothing under your home folder readable but the usual toolchains (`~/.elan`, `~/go`, `~/.cargo`, `~/.rustup`,
   `~/.cache/go-build`, `~/.npm`, `~/.nvm`, `~/.pyenv`, `~/.local/bin` and `~/.local/lib`), the toolchain folders
   your settings move under home (Go's `GOROOT`, `GOPATH` and `GOMODCACHE` as `go env` reports them, and `ELAN_HOME`,
   `CARGO_HOME`, `RUSTUP_HOME` and `NVM_DIR` when set, but never home itself or a credential folder; a tool that reads
-  such a variable needs it in `env`), and what `read` names, and
-  never a credential, even inside those (`~/.openagentswarm`, `~/.ssh`, `~/.aws`, `~/.config/gh`, `~/.netrc`,
-  `~/.docker`, `~/.claude`, `~/.codex`, `~/.gnupg`, `~/.kube`, `~/.cargo/credentials.toml` and the like): a `read`
-  entry that reaches one doesn't parse;
+  such a variable needs it in `env`), and what `read` names, and never a credential or what you typed, even inside
+  those (`~/.openagentswarm`, `~/.ssh`, `~/.aws`, `~/.config/gh`, `~/.netrc`, `~/.docker`, `~/.claude`, `~/.codex`,
+  `~/.gemini`, `~/.copilot`, `~/.mcp-auth`, `~/.gnupg`, `~/.kube`, `~/.config/sops`, `~/.pgpass`,
+  `~/.cache/huggingface/token`, `~/.cargo/credentials.toml`, browsers' profiles, keyrings, shell histories and the
+  like): a `read` entry that reaches one doesn't parse, nor one in `~/Library` but a cache there named outright
+  (`Library/Caches/pip`). `**` may only end an entry: `.gradle/caches/**` is the folder and all it holds;
 - of your environment only `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `LANG`, `LC_*`, `TERM` and `TZ`, with what
-  `env` names: a name with `TOKEN`, `KEY`, `SECRET`, `PASSWORD` or `CREDENTIAL` in it, or starting `AWS_`, `GH_`,
-  `GITHUB_` or `OAS_`, doesn't parse;
+  `env` names: a name with `TOKEN`, `KEY`, `SECRET`, `PASSWORD`, `PASSWD`, `PGPASS`, `CREDENTIAL`, `AUTH` (but not
+  `AUTHOR`), `COOKIE`, `ASKPASS`, `NETRC`, `_DSN`, `DATABASE_URL`, `REDIS_URL`, `MONGODB_URI`, `MONGO_URL` or
+  `AMQP_URL` in it, or starting `AWS_`, `AZURE_`, `GOOGLE_`, `GCLOUD_`, `CLOUDSDK_`, `GH_`, `GITHUB_`, `VAULT_`,
+  `OAS_`, `SSH_`, `GPG_`, `KUBE` or `DOCKER_`, doesn't parse;
 - no terminal: it runs in a session of its own, so it can't type into the one a bridge started in;
-- and whatever it starts ends with it. On Linux the sandbox's own process namespace sees to that. On macOS the
-  bridge ends the check's process group, then every process still working in the check's folders; a process that
-  left the group and the folders (`setsid`, then `cd /`) can outlive the check there, still sandboxed: a known limit.
+- and whatever it starts ends with it. On Linux the sandbox's own process namespace sees to that. On macOS the bridge
+  follows the check's processes while it runs, listing them five times a second, and ends every one it saw, then
+  every process still working in the check's folders. One that leaves the check's process group and folders within a
+  fifth of a second of starting, its parent exiting at once (`setsid`, a fork, `cd /`), can outlive the check there,
+  still sandboxed: a known limit.
 
-Everything outside your home folder reads as before. Where the bridge can't sandbox, the check doesn't run
-and an accept is refused. `swarm_task` (`oas task <t>`) shows how the check stands, and `swarm_review` ends its answer
-with the report.
+Where the bridge can't sandbox, the check doesn't run and an accept is refused. `swarm_task` (`oas task <t>`) shows
+how the check stands, with the variables (`env`) and the folders under your home (`read`) it gets, and `swarm_review`
+ends its answer with the report.
 
 A check has no network, so what it needs that isn't in the repository comes from `prepare`. The bridge keeps one
 prepared tree per repository in the membership folder (`checks/prepared/<repo>/`), out of every agent's reach. Before
 the first check on a new accepted head, it checks that head out there, cleans away every untracked file but what `keep`
 names, and runs `prepare` in it: once per head, however many submissions build on it. `prepare` runs only the accepted
 head's own code on the accepted head, never a submission's, and runs under the check's isolation but for one thing: it
-may reach the network, to fetch dependencies. Since what `keep` names stays from one head to the next, the next head's
+may reach the network, to fetch dependencies. On macOS that is remote addresses only, never this machine itself,
+neither on `localhost` nor on its own addresses on the network, nor its unix sockets but mDNSResponder's, which
+resolves names. `prepare` keeps its Mach bootstrap port there, for the
+resolver's and trustd's services, which checking a TLS certificate asks: launchd then answers its queries
+(`launchctl print` lists your session's services), though Seatbelt lets it create no job and launchd lets it change
+nothing. On Linux it shares the machine's network as the bridge has it, so it also reaches what listens on
+`localhost`, abstract unix sockets (an X11 display's, say) and a cloud machine's metadata address: bubblewrap can't
+cut those off alone, so run a bridge whose repositories' `prepare` you don't trust where nothing listens there. The
+trust report says which (`prepare_network`). Since what `keep` names stays from one head to the next, the next head's
 `prepare` only adds to it (an incremental `lake build`). What `keep` holds carries forward only along main's history: a
 head that doesn't descend from the last one prepared, after a `repo.reset` say, starts from a fresh tree. Each check's
 copy then starts with what `keep` names, copied from the prepared tree, and builds only what the submission changed. A

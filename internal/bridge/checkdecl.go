@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -165,22 +166,34 @@ func ParseCheckDecl(data []byte) (CheckDecl, error) {
 // envName is what a variable's name may be: a letter or underscore, then letters, digits and underscores.
 var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
+// secretWords are what, in a variable's name, says it holds a secret or reaches one (an agent's socket, a
+// database's address with its password), and secretPrefixes the names of the credentials' families, the bridge's own
+// settings, and what reaches an SSH or GnuPG agent, a cluster or Docker.
+var (
+	secretWords = []string{"TOKEN", "KEY", "SECRET", "PASSWORD", "PASSWD", "PGPASS", "CREDENTIAL", "AUTH", "COOKIE",
+		"ASKPASS", "NETRC", "_DSN", "DATABASE_URL", "REDIS_URL", "MONGODB_URI", "MONGO_URL", "AMQP_URL"}
+	secretPrefixes = []string{"AWS_", "AZURE_", "GOOGLE_", "GCLOUD_", "CLOUDSDK_", "GH_", "GITHUB_", "VAULT_", "OAS_",
+		"SSH_", "GPG_", "KUBE", "DOCKER_"}
+)
+
 // checkEnvName says why name isn't a variable a check may be given, or nil: a check is the submitted code, so it gets
-// nothing whose name says it holds a secret, nothing of the bridge's own (OAS_), and no model endpoint or key.
+// nothing whose name says it holds a secret or reaches one (secretWords; an author, as in GIT_AUTHOR_NAME, isn't
+// one), nothing of a credential's family or the bridge's own (secretPrefixes), and no model endpoint or key.
 func checkEnvName(name string) error {
 	if !envName.MatchString(name) {
 		return errors.New("give a variable's name, such as GOFLAGS")
 	}
 	upper := strings.ToUpper(name)
-	for _, word := range []string{"TOKEN", "KEY", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL"} {
-		if strings.Contains(upper, word) {
-			return fmt.Errorf("its name says it holds a secret (%s), and a check, the submitted code, gets none", word)
+	for _, word := range secretWords {
+		if strings.Contains(strings.ReplaceAll(upper, "AUTHOR", ""), word) {
+			return fmt.Errorf("its name says it holds a secret (%s) or reaches one, and a check, the submitted code, "+
+				"gets none", word)
 		}
 	}
-	for _, prefix := range []string{"AWS_", "GH_", "GITHUB_", "OAS_"} {
+	for _, prefix := range secretPrefixes {
 		if strings.HasPrefix(upper, prefix) {
-			return fmt.Errorf("a check gets no %s variable: those hold credentials or the bridge's own settings",
-				prefix)
+			return fmt.Errorf("a check gets no %s variable: those hold credentials, reach them (an SSH or GnuPG "+
+				"agent, a cluster, Docker) or are the bridge's own settings", prefix)
 		}
 	}
 	for _, v := range modelKeyVars {
@@ -192,16 +205,26 @@ func checkEnvName(name string) error {
 }
 
 // checkHomeRead says why pattern isn't a path a check may read under the person's home, or nil: a path from the home
-// folder, as checkGlob takes them, that neither is nor holds nor lies in a credential folder (credentialPaths).
+// folder, as checkGlob takes them but with ** only as its last segment (the folder and all it holds), that neither
+// is nor holds nor lies in a credential folder (credentialPaths), and reaches into ~/Library, which holds the
+// person's data and their apps' logins, only to name a cache there: Library/Caches/<name>, its name spelled out.
 func checkHomeRead(pattern string) error {
 	if err := checkGlob(pattern); err != nil {
 		return errors.New("give a path from your home folder, such as .m2/repository or .gradle/caches/**")
 	}
 	pat := strings.Split(strings.ToLower(pattern), "/")
+	if slices.Contains(pat[:len(pat)-1], "**") {
+		return errors.New("** may only end a path, as in .gradle/caches/**: the folder and everything in it")
+	}
 	for _, c := range credentialPaths {
 		if reaches(pat, strings.Split(strings.ToLower(c), "/")) {
 			return fmt.Errorf("it reaches ~/%s, which holds credentials no check reads", c)
 		}
+	}
+	if reaches(pat, []string{"library"}) && !(len(pat) >= 3 && pat[0] == "library" && pat[1] == "caches" &&
+		!strings.ContainsAny(pat[2], `*?[\`)) {
+		return errors.New("it reaches ~/Library, which holds your data and your apps' logins: a check may read a " +
+			"cache there by its name, such as Library/Caches/pip")
 	}
 	return nil
 }

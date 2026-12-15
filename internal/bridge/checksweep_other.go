@@ -2,8 +2,17 @@
 
 package bridge
 
-import "time"
+import (
+	"os/exec"
+	"time"
+)
 
-// sweepCheck has nothing to do off macOS: on Linux the check's pid namespace ends every process in it with the first
-// (bubblewrap), and elsewhere no check runs.
+// checkProcs, watchCheck and sweepCheck have nothing to do off macOS: on Linux the check's pid namespace ends every
+// process in it with the first (bubblewrap), and elsewhere no check runs.
+type checkProcs struct{}
+
+func watchCheck(*exec.Cmd) *checkProcs { return nil }
+
+func (*checkProcs) end() {}
+
 func sweepCheck(time.Time, ...string) {}

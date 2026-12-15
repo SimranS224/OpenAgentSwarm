@@ -174,6 +174,23 @@ func TestACheckDeclarationRefusesWhatItDoesntTake(t *testing.T) {
 		`command = ["make"]` + "\nread = [\"*/hosts.yml\"]":                                        "reaches ~/.openagentswarm",
 		`command = ["make"]` + "\nread = [\".m2/**\"]":                                             "reaches ~/.m2/settings.xml",
 		`command = ["make"]` + "\nread = [\"tools/*/lib\"]":                                        "",
+		`command = ["make"]` + "\nenv = [\"SSH_AUTH_SOCK\"]":                                       "holds a secret (AUTH)",
+		`command = ["make"]` + "\nenv = [\"DATABASE_URL\"]":                                        "(DATABASE_URL) or reaches one",
+		`command = ["make"]` + "\nenv = [\"SENTRY_DSN\"]":                                          "(_DSN) or reaches one",
+		`command = ["make"]` + "\nenv = [\"OAUTH_CLIENT\"]":                                        "(AUTH) or reaches one",
+		`command = ["make"]` + "\nenv = [\"KUBECONFIG\"]":                                          "no KUBE variable",
+		`command = ["make"]` + "\nenv = [\"DOCKER_HOST\"]":                                         "no DOCKER_ variable",
+		`command = ["make"]` + "\nenv = [\"GIT_AUTHOR_NAME\"]":                                     "",
+		`command = ["make"]` + "\nread = [\"Library\"]":                                            "reaches ~/Library",
+		`command = ["make"]` + "\nread = [\"Library/Caches\"]":                                     "reaches ~/Library",
+		`command = ["make"]` + "\nread = [\"Library/Caches/*\"]":                                   "reaches ~/Library",
+		`command = ["make"]` + "\nread = [\"Library/Application Support/Code\"]":                   "reaches ~/Library",
+		`command = ["make"]` + "\nread = [\"Library/Caches/pip/**\"]":                              "",
+		`command = ["make"]` + "\nread = [\".cache/huggingface/**\"]":                              "reaches ~/.cache/huggingface/token",
+		`command = ["make"]` + "\nread = [\".cache/huggingface/hub\"]":                             "",
+		`command = ["make"]` + "\nread = [\".zsh_history\"]":                                       "reaches ~/.zsh_history",
+		`command = ["make"]` + "\nread = [\".pgpass\"]":                                            "reaches ~/.pgpass",
+		`command = ["make"]` + "\nread = [\".gradle/**/jars\"]":                                    "** may only end a path",
 	} {
 		if want == "" {
 			if _, err := ParseCheckDecl([]byte(decl)); err != nil {
