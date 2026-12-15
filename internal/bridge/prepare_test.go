@@ -68,7 +68,7 @@ func TestAPrepareStepRunsOncePerBase(t *testing.T) {
 			t.Fatalf("%s: protected %q, check %+v; want a pass printing %q, planted %s, protected %q", id, prot,
 				tr.Check, log, planted, protected)
 		}
-		if tr.Prepare != "sh scripts/prepare.sh" || tr.PrepareTimeout != "6h0m0s" || tr.PrepareNetwork != prepareNetwork() ||
+		if tr.Prepare != "sh scripts/prepare.sh" || tr.PrepareTimeout != "6h0m0s" || tr.PrepareNetwork != prepareNetwork(false) ||
 			!slices.Contains(tr.Env, "PATH") {
 			t.Fatalf("%s: the report's prepare step %q, %q, network %q, variables %q", id, tr.Prepare,
 				tr.PrepareTimeout, tr.PrepareNetwork, tr.Env)
@@ -194,7 +194,7 @@ func TestAPrepareThatFailsRefusesTheAccept(t *testing.T) {
 // where a prepare step reaches remote addresses only, the step's connection to one is let through (it times out or
 // finds no route) and the check's is refused.
 func TestAPrepareStepHasTheNetworkAndTheCheckDoesnt(t *testing.T) {
-	if _, err := checkSandbox([]string{"true"}, t.TempDir(), t.TempDir(), false, nil); err != nil {
+	if _, err := checkSandbox([]string{"true"}, t.TempDir(), t.TempDir(), "", false, nil); err != nil {
 		t.Skipf("no sandbox here, so no check would run: %v", err)
 	}
 	l, err := net.Listen("tcp", "127.0.0.1:0")
@@ -238,5 +238,91 @@ keep = [".lake"]
 		strings.Contains(tr.Check.Output, "not permitted") ||
 		!strings.Contains(tr.Check.Output, "the check has no network") {
 		t.Fatalf("check %+v", tr.Check)
+	}
+}
+
+// TestSeedKeptFollowsNoLink plants links on the way to a path keep names (packages/*/dist): in the check's tree, a
+// folder above it that a submission made a link to a folder of the person's, and in the prepared tree, one that the
+// prepare step made a link out. The bridge, which seeds the check's tree unsandboxed, refuses the first and skips the
+// second: it neither deletes nor writes the person's files, nor copies them into the tree a check reads.
+func TestSeedKeptFollowsNoLink(t *testing.T) {
+	decl := CheckDecl{Keep: []string{"packages/*/dist"}}
+	prepared, check, victim := t.TempDir(), t.TempDir(), t.TempDir()
+	write := func(p, body string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(prepared, "packages", "app", "dist", "bundle.js"), "built")
+	write(filepath.Join(victim, "dist", "the-persons-file"), "mine")
+	os.MkdirAll(filepath.Join(check, "packages"), 0o700)
+	if err := os.Symlink(victim, filepath.Join(check, "packages", "app")); err != nil {
+		t.Fatal(err)
+	}
+	err := seedKept(prepared, check, decl)
+	if err == nil || !strings.Contains(err.Error(), "link at packages/app") {
+		t.Errorf("seedKept through a link the submission planted: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(victim, "dist", "the-persons-file")); err != nil {
+		t.Errorf("seedKept deleted a file outside the check's tree: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(victim, "dist", "bundle.js")); err == nil {
+		t.Error("seedKept wrote outside the check's tree")
+	}
+
+	// A link in the prepared tree, above what keep names, is passed over; a real folder beside it is copied.
+	prepared, check = t.TempDir(), t.TempDir()
+	os.MkdirAll(filepath.Join(prepared, "packages"), 0o700)
+	if err := os.Symlink(victim, filepath.Join(prepared, "packages", "out")); err != nil {
+		t.Fatal(err)
+	}
+	write(filepath.Join(prepared, "packages", "app", "dist", "bundle.js"), "built")
+	if err := seedKept(prepared, check, decl); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(check, "packages", "out")); err == nil {
+		t.Error("seedKept followed a link in the prepared tree")
+	}
+	if got, err := os.ReadFile(filepath.Join(check, "packages", "app", "dist", "bundle.js")); string(got) != "built" {
+		t.Errorf("the kept build: %q %v", got, err)
+	}
+}
+
+// TestAPrepareStepWithItsNetworkOff runs a prepare step on a membership whose prepare_network is off: it runs as the
+// check does, reaching no network and, on macOS, no launchd (launchctl print, which a prepare step with the network
+// gets answers from), and the trust report says so.
+func TestAPrepareStepWithItsNetworkOff(t *testing.T) {
+	needSandbox(t)
+	try := `perl -MIO::Socket::INET -e 'IO::Socket::INET->new(PeerAddr => "192.0.2.1:9", Timeout => 2) or print "$!"'`
+	repo := newCodeRepo(t, map[string]string{
+		CheckFile: `command = ["bash", "scripts/check.sh"]
+timeout = "1m"
+prepare = ["bash", "scripts/prepare.sh"]
+keep = [".lake"]
+`,
+		"scripts/prepare.sh": "mkdir -p .lake\necho \"the network: $(" + try + ")\" > .lake/marker\n" +
+			"if command -v launchctl >/dev/null && launchctl print gui/$(id -u) >/dev/null 2>&1; then " +
+			"echo 'launchd answered' >> .lake/marker; else echo 'launchd silent' >> .lake/marker; fi\n",
+		"scripts/check.sh": "cat .lake/marker\n",
+		"src/answer.sh":    "answer() { echo 42; }\n",
+	})
+	b := repo.reviewer()
+	b.cfg.PrepareNetwork = "off"
+	task := b.submitForTest("t-1", repo.change(map[string]*string{"src/answer.sh": ptr("answer() { echo 42; } #\n")},
+		"honest"))
+	_, tr := verified(t, b, task)
+	if tr.Check.Status != CheckPassed || !strings.Contains(tr.Check.Output, "launchd silent") ||
+		!strings.Contains(tr.Check.Output, "the network: ") || strings.Contains(tr.Check.Output, "the network: \n") {
+		t.Fatalf("check %+v", tr.Check)
+	}
+	if runtime.GOOS == "darwin" && !strings.Contains(tr.Check.Output, "not permitted") {
+		t.Errorf("the prepare step wasn't refused the network: %q", tr.Check.Output)
+	}
+	if !strings.HasPrefix(tr.PrepareNetwork, "none: ") {
+		t.Errorf("the trust report says the prepare step reaches %q", tr.PrepareNetwork)
 	}
 }

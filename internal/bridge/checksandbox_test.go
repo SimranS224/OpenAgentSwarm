@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io/fs"
 	"net"
 	"os"
 	"os/exec"
@@ -264,7 +265,7 @@ func TestTheCheckSandbox(t *testing.T) {
 	}
 	for _, network := range []bool{false, true} {
 		os.Remove(filepath.Join(tree, "probe"))
-		argv, err := checkSandbox([]string{probe, "-test.run=^TestCheckSandboxProbe$"}, tree, tmp, network,
+		argv, err := checkSandbox([]string{probe, "-test.run=^TestCheckSandboxProbe$"}, tree, tmp, "", network,
 			[]string{".m2/repository"})
 		if err != nil {
 			t.Skipf("no sandbox here, so no check would run: %v", err)
@@ -449,7 +450,7 @@ func TestCheckReadsOpenWhatTheyName(t *testing.T) {
 // TestACheckRunsInTheSandbox runs a repository's check as a reviewer's bridge does, in the sandbox, on an honest
 // submission and a wrong one.
 func TestACheckRunsInTheSandbox(t *testing.T) {
-	if _, err := checkSandbox([]string{"true"}, t.TempDir(), t.TempDir(), false, nil); err != nil {
+	if _, err := checkSandbox([]string{"true"}, t.TempDir(), t.TempDir(), "", false, nil); err != nil {
 		t.Skipf("no sandbox here, so no check would run: %v", err)
 	}
 	repo := newCodeRepo(t, checkedRepo)
@@ -521,7 +522,7 @@ func checkDirs(t *testing.T) (tree, tmp string) {
 
 func needSandbox(t *testing.T) {
 	t.Helper()
-	if _, err := checkSandbox([]string{"true"}, t.TempDir(), t.TempDir(), false, nil); err != nil {
+	if _, err := checkSandbox([]string{"true"}, t.TempDir(), t.TempDir(), "", false, nil); err != nil {
 		t.Skipf("no sandbox here, so no check would run: %v", err)
 	}
 }
@@ -617,7 +618,8 @@ func TestACheckReachesNoMacService(t *testing.T) {
 // TestACheckLeavesNothingRunning starts a process that leaves the check's process group and session (setsid and a
 // second fork, as a daemon does), from a check that runs past its timeout and from one that exits at once, and checks
 // that it doesn't outlive the check; nor one that leaves the check's folders as well (its working folder, its files),
-// whose parent stays long enough to be seen (watchCheck).
+// whose parent stays long enough to be seen (watchCheck), nor one whose parents exit at once, which only the run's
+// sandbox tells from any other process (sweepRun).
 func TestACheckLeavesNothingRunning(t *testing.T) {
 	needSandbox(t)
 	if _, err := exec.LookPath("perl"); err != nil {
@@ -629,6 +631,7 @@ func TestACheckLeavesNothingRunning(t *testing.T) {
 		{"timed out", "sleep 30", "", ""},
 		{"exited", "sleep 1", "", ""},
 		{"left its folders", "sleep 2", "sleep 1;", `chdir "/"; close STDIN;`},
+		{"left at once", "", "", `chdir "/"; close STDIN;`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			tree, tmp := checkDirs(t)
@@ -670,5 +673,119 @@ func TestACheckBuildsGo(t *testing.T) {
 		false, 5*time.Minute, CheckDecl{})
 	if run.Status != CheckPassed || !strings.Contains(run.Output, "ok") {
 		t.Fatalf("%+v", run)
+	}
+}
+
+// TestACheckReadsNoPackageManagersData reads, as a check, a file in each package manager's var folder on this machine
+// (Homebrew's, MacPorts'), where the services it installed keep their data: a database's files, say, which the person
+// can read and so could a check under /opt or /usr. None is readable, nor on macOS can the check list the folder.
+func TestACheckReadsNoPackageManagersData(t *testing.T) {
+	needSandbox(t)
+	var files []string
+	for _, d := range packageData {
+		seen := 0
+		filepath.WalkDir(d, func(p string, e fs.DirEntry, err error) error {
+			if seen++; err != nil || seen > 5000 {
+				return filepath.SkipDir
+			}
+			if e.Type().IsRegular() {
+				if f, err := os.Open(p); err == nil {
+					f.Close()
+					files = append(files, p)
+					return fs.SkipAll
+				}
+			}
+			return nil
+		})
+	}
+	if len(files) == 0 {
+		t.Skip("no package manager's var folder here holds a file to read")
+	}
+	var script strings.Builder
+	for _, f := range files {
+		fmt.Fprintf(&script, "if head -c 1 %q >/dev/null 2>&1; then echo 'read %s'; else echo 'refused %s'; fi\n", f, f, f)
+		fmt.Fprintf(&script, "if ls %q 2>/dev/null | grep -q .; then echo 'listed %s'; fi\n", filepath.Dir(f),
+			filepath.Dir(f))
+	}
+	tree, tmp := checkDirs(t)
+	run := sandboxed(context.Background(), []string{"sh", "-c", script.String()}, tree, tmp, false, time.Minute,
+		CheckDecl{})
+	for _, f := range files {
+		if !strings.Contains(run.Output, "refused "+f+"\n") || strings.Contains(run.Output, "listed "+filepath.Dir(f)) {
+			t.Errorf("a check reads %s or lists its folder:\n%s", f, run.Output)
+		}
+	}
+	t.Logf("%s", run.Output)
+}
+
+// TestTheSweepEndsOnlyItsRunsProcesses runs a check that leaves a process behind beside three it must not touch: one
+// under another run's profile (another check's, its own mark), one under a sandbox that lets it write anywhere, and
+// one unsandboxed, each started while the check ran. Only the check's own is ended.
+func TestTheSweepEndsOnlyItsRunsProcesses(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("on Linux the check's pid namespace ends its processes")
+	}
+	needSandbox(t)
+	if _, err := exec.LookPath("perl"); err != nil {
+		t.Skip("needs perl")
+	}
+	var others []*exec.Cmd
+	start := func(argv ...string) {
+		cmd := exec.Command(argv[0], argv[1:]...)
+		if err := cmd.Start(); err != nil {
+			t.Error(err)
+			return
+		}
+		others = append(others, cmd)
+	}
+	t.Cleanup(func() {
+		for _, cmd := range others {
+			cmd.Process.Kill()
+			cmd.Wait()
+		}
+	})
+	alive := func(cmd *exec.Cmd) bool { return cmd.Process.Signal(syscall.Signal(0)) == nil }
+	otherTree, otherTmp := checkDirs(t)
+	otherMark, err := runMark()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Remove(otherMark) })
+	other, err := checkSandbox([]string{"/bin/sleep", "60"}, otherTree, otherTmp, otherMark, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree, tmp := checkDirs(t)
+	marker := "oas-sweep-" + filepath.Base(filepath.Dir(tree))
+	script := `use POSIX; if (fork) { sleep 2; exit 0 } POSIX::setsid(); if (fork) { exit 0 } chdir "/"; ` +
+		`close STDIN; close STDOUT; close STDERR; $0 = "` + marker + `"; sleep 30; exit 0`
+	started := make(chan struct{})
+	go func() { // while the check runs
+		defer close(started)
+		time.Sleep(500 * time.Millisecond)
+		start(other...)
+		start("/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)", "/bin/sleep", "60")
+		start("/bin/sleep", "60")
+	}()
+	run := sandboxed(context.Background(), []string{"perl", "-e", script}, tree, tmp, false, time.Minute, CheckDecl{})
+	<-started
+	if len(others) != 3 {
+		t.Fatal("the other processes didn't start")
+	}
+	time.Sleep(time.Second)
+	if out, _ := exec.Command("pgrep", "-f", marker).Output(); strings.TrimSpace(string(out)) != "" {
+		exec.Command("pkill", "-f", marker).Run()
+		t.Fatalf("the check %s, and what it started still runs: %s", run.Status, out)
+	}
+	for i, name := range []string{"another run's", "a broad sandbox's", "an unsandboxed"} {
+		if !alive(others[i]) {
+			t.Errorf("the sweep ended %s process", name)
+		}
+	}
+	time.Sleep(sweepAgain + time.Second)
+	for i, name := range []string{"another run's", "a broad sandbox's", "an unsandboxed"} {
+		if !alive(others[i]) {
+			t.Errorf("the second sweep ended %s process", name)
+		}
 	}
 }

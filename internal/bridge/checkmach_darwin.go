@@ -3,8 +3,9 @@ package bridge
 import (
 	"fmt"
 	"os"
+	"runtime"
 	"syscall"
-	_ "unsafe" // for go:linkname
+	"unsafe"
 )
 
 // A binary that links the bridge, given machlessArg first, drops its Mach bootstrap port and runs the rest of its
@@ -36,17 +37,48 @@ func machless(argv []string) {
 	os.Exit(126)
 }
 
-// The Mach calls come from libSystem, as golang.org/x/sys/unix calls it without cgo.
+// sandboxCheck asks Seatbelt whether process pid may do op on the file at path, an existing one: 0 if it may, 1 if
+// not or there is no such file, -1 if it can't say; with no op, whether pid runs sandboxed (1) or not (0). It asks
+// without the kernel logging a refusal.
+func sandboxCheck(pid int, op, path string) int {
+	const filterPath, noReport = 1, 0x40000000
+	var opp, pathp *byte
+	var filter uintptr
+	if op != "" {
+		var err error
+		if opp, err = syscall.BytePtrFromString(op); err != nil {
+			return -1
+		}
+		if pathp, err = syscall.BytePtrFromString(path); err != nil {
+			return -1
+		}
+		filter = filterPath | noReport
+	}
+	// sandbox_check's path is variadic, which arm64 macOS passes on the stack: syscall6 puts its fourth argument
+	// there as well as in its register, as openat's mode needs.
+	r, _, _ := syscall_syscall6(libc_sandbox_check_trampoline_addr, uintptr(pid), uintptr(unsafe.Pointer(opp)), filter,
+		uintptr(unsafe.Pointer(pathp)), 0, 0)
+	runtime.KeepAlive(opp)
+	runtime.KeepAlive(pathp)
+	return int(int32(r))
+}
+
+// The Mach calls and sandbox_check come from libSystem, as golang.org/x/sys/unix calls it without cgo.
 
 //go:cgo_import_dynamic libc_task_self_trap task_self_trap "/usr/lib/libSystem.B.dylib"
 //go:cgo_import_dynamic libc_task_set_special_port task_set_special_port "/usr/lib/libSystem.B.dylib"
 //go:cgo_import_dynamic libc_mach_ports_register mach_ports_register "/usr/lib/libSystem.B.dylib"
+//go:cgo_import_dynamic libc_sandbox_check sandbox_check "/usr/lib/libSystem.B.dylib"
 
 var (
 	libc_task_self_trap_trampoline_addr        uintptr
 	libc_task_set_special_port_trampoline_addr uintptr
 	libc_mach_ports_register_trampoline_addr   uintptr
+	libc_sandbox_check_trampoline_addr         uintptr
 )
 
 //go:linkname syscall_syscall syscall.syscall
 func syscall_syscall(fn, a1, a2, a3 uintptr) (r1, r2 uintptr, err syscall.Errno)
+
+//go:linkname syscall_syscall6 syscall.syscall6
+func syscall_syscall6(fn, a1, a2, a3, a4, a5, a6 uintptr) (r1, r2 uintptr, err syscall.Errno)

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path"
@@ -33,7 +34,7 @@ type TrustReport struct {
 	Command string `json:"command,omitempty"`
 	Timeout string `json:"timeout,omitempty"`
 	// Prepare is the command the bridge runs on the base alone, with the network, before the check (prepareFor), and
-	// PrepareNetwork what of the network it reaches on this machine.
+	// PrepareNetwork what of the network and of launchd it reaches on this machine.
 	Prepare        string `json:"prepare,omitempty"`
 	PrepareTimeout string `json:"prepare_timeout,omitempty"`
 	PrepareNetwork string `json:"prepare_network,omitempty"`
@@ -160,7 +161,7 @@ func (b *Bridge) flaggedLines(ctx context.Context, dir, base, head string, decl 
 	cmd := exec.CommandContext(ctx, "git", "-c", "core.quotePath=false", "diff", "--unified=0", "--no-renames",
 		"--no-color", "--no-ext-diff", "--no-textconv", base, head, "--")
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null")
+	cmd.Env = childEnv(nil, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null")
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, 0, err
@@ -270,7 +271,7 @@ func (b *Bridge) trust(ctx context.Context, m string, t *state.Task, ref string,
 		rep.Command, rep.Timeout = shellQuote(decl.Command), decl.Timeout.String()
 		if len(decl.Prepare) > 0 {
 			rep.Prepare, rep.PrepareTimeout = shellQuote(decl.Prepare), decl.PrepareTimeout.String()
-			rep.PrepareNetwork = prepareNetwork()
+			rep.PrepareNetwork = prepareNetwork(b.cfg.PrepareNetwork == "off")
 		}
 		rep.Env, rep.Read = checkEnvNames(decl.Env), checkReads(decl.Read)
 	}
@@ -442,8 +443,14 @@ func (b *Bridge) runCheck(ctx context.Context, job *checkJob, repo string, decl 
 func sandboxed(ctx context.Context, argv []string, dir, tmp string, network bool, timeout time.Duration,
 	decl CheckDecl) CheckRun {
 	run := CheckRun{Status: CheckNotRun}
-	argv, err := checkSandbox(argv, dir, tmp, network, decl.Read)
+	mark, err := runMark()
 	if err != nil {
+		run.Why = "your bridge couldn't make the file by which it finds what the check starts: " + err.Error()
+		return run
+	}
+	argv, err = checkSandbox(argv, dir, tmp, mark, network, decl.Read)
+	if err != nil {
+		os.Remove(mark)
 		run.Why = "your bridge runs a repository's check only sandboxed, and can't here: " + err.Error()
 		return run
 	}
@@ -462,7 +469,7 @@ func sandboxed(ctx context.Context, argv []string, dir, tmp string, network bool
 	if err == nil {
 		err = cmd.Wait()
 	}
-	endGroup(cmd, start, procs, dir, tmp)
+	endGroup(cmd, start, procs, mark, dir, tmp)
 	run.Started, run.Seconds = start.UTC().Format(time.RFC3339), int(time.Since(start).Seconds())
 	run.Output = out.tail(checkOutput)
 	var exit *exec.ExitError
@@ -531,7 +538,7 @@ func (b *Bridge) prepareFor(ctx context.Context, repo, check string, decl CheckD
 		if err := os.MkdirAll(tmp, 0o700); err != nil {
 			return failed("your bridge couldn't make the prepare step's temporary folder (output says why)", err)
 		}
-		run := sandboxed(ctx, decl.Prepare, tree, tmp, true, decl.PrepareTimeout, decl)
+		run := sandboxed(ctx, decl.Prepare, tree, tmp, b.cfg.PrepareNetwork != "off", decl.PrepareTimeout, decl)
 		switch run.Status {
 		case CheckPassed:
 		case CheckFailed:
@@ -588,11 +595,28 @@ func (b *Bridge) prepareTree(ctx context.Context, check, tree, gitDir string, de
 }
 
 // seedKept copies what keep names in the prepared tree into a check's tree, in place of what's there (the base's, as
-// a protected path), as clones where the file system makes them.
+// a protected path), as clones where the file system makes them. The bridge does it unsandboxed, so it follows no
+// link: the folders it lists in the prepared tree are real ones, and a link on the way to a kept path in the check's
+// tree, which a submission can plant above a protected path, refuses the copy rather than take it out of the tree.
 func seedKept(from, to string, decl CheckDecl) error {
+	src, err := os.OpenRoot(from)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	dst, err := os.OpenRoot(to)
+	if err != nil {
+		return err
+	}
+	defer dst.Close()
 	var walk func(rel string) error
 	walk = func(rel string) error {
-		entries, err := os.ReadDir(filepath.Join(from, filepath.FromSlash(rel)))
+		dir, err := src.Open(rel)
+		if err != nil {
+			return err
+		}
+		entries, err := dir.ReadDir(-1)
+		dir.Close()
 		if err != nil {
 			return err
 		}
@@ -601,17 +625,20 @@ func seedKept(from, to string, decl CheckDecl) error {
 			named, beneath := decl.keeps(p)
 			switch {
 			case named:
-				dst := filepath.Join(to, filepath.FromSlash(p))
-				if err := os.RemoveAll(dst); err != nil {
+				if err := noLinkAbove(dst, p); err != nil {
 					return err
 				}
-				if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+				if err := dst.RemoveAll(p); err != nil {
 					return err
 				}
-				if err := copyTree(filepath.Join(from, filepath.FromSlash(p)), dst); err != nil {
+				if err := dst.MkdirAll(path.Dir(p), 0o700); err != nil {
 					return err
 				}
-			case beneath && e.IsDir():
+				err := copyTree(filepath.Join(from, filepath.FromSlash(p)), filepath.Join(to, filepath.FromSlash(p)))
+				if err != nil {
+					return err
+				}
+			case beneath && e.IsDir(): // a link isn't one
 				if err := walk(p); err != nil {
 					return err
 				}
@@ -619,7 +646,33 @@ func seedKept(from, to string, decl CheckDecl) error {
 		}
 		return nil
 	}
-	return walk("")
+	return walk(".")
+}
+
+// noLinkAbove says why the folders above p in root can't take a copy, or nil: one of them is a link, or isn't a
+// folder. Those that don't exist yet are fine.
+func noLinkAbove(root *os.Root, p string) error {
+	dir := path.Dir(p)
+	if dir == "." {
+		return nil
+	}
+	parts := strings.Split(dir, "/")
+	for i := range parts {
+		above := path.Join(parts[:i+1]...)
+		fi, err := root.Lstat(above)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			return nil
+		case err != nil:
+			return err
+		case fi.Mode()&fs.ModeSymlink != 0:
+			return fmt.Errorf("the check's tree has a link at %s, above %s, which keep names: the bridge copies "+
+				"what keep names into the tree and follows no link out of it", above, p)
+		case !fi.IsDir():
+			return fmt.Errorf("the check's tree has a file at %s, above %s, which keep names", above, p)
+		}
+	}
+	return nil
 }
 
 // copyTree copies the file or folder src to dst, keeping links and modes: as a clone where the file system makes one
@@ -632,7 +685,9 @@ func copyTree(src, dst string) error {
 	var err error
 	for _, argv := range tries {
 		os.RemoveAll(dst)
-		out, cerr := exec.Command(argv[0], argv[1:]...).CombinedOutput()
+		cmd := exec.Command(argv[0], argv[1:]...)
+		cmd.Env = childEnv(nil)
+		out, cerr := cmd.CombinedOutput()
 		if cerr == nil {
 			return nil
 		}
@@ -658,7 +713,7 @@ var checkEnvVars = []string{"PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", 
 // git told to read no configuration of the person's, which the sandbox closes.
 func checkEnv(tmp string, extra []string) []string {
 	var env []string
-	for _, kv := range os.Environ() {
+	for _, kv := range environ() {
 		if name, _, _ := strings.Cut(kv, "="); checkGets(name, extra) {
 			env = append(env, kv)
 		}
@@ -677,7 +732,7 @@ func checkGets(name string, extra []string) bool {
 // trust report lists them: those set, sorted.
 func checkEnvNames(extra []string) []string {
 	var names []string
-	for _, kv := range os.Environ() {
+	for _, kv := range environ() {
 		if name, _, _ := strings.Cut(kv, "="); checkGets(name, extra) && !slices.Contains(names, name) {
 			names = append(names, name)
 		}

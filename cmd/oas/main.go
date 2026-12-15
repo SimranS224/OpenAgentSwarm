@@ -178,6 +178,9 @@ func main() {
 		os.Exit(2)
 	}
 	cmd, args := os.Args[1], os.Args[2:]
+	// The environment holds the person's keys, which any program of theirs reads in the copy macOS keeps for ps, a
+	// repository's check included: blank it (the bridge also takes its own into memory, runBridge).
+	bridge.HideStartingEnvironment()
 	var err error
 	switch cmd {
 	case "host":
@@ -1665,6 +1668,7 @@ func runBridge(args []string) error {
 	if *dir == "" {
 		return errors.New("--dir is required")
 	}
+	bridge.HideEnvironment()
 	b, err := bridge.Open(*dir)
 	if err != nil {
 		return err

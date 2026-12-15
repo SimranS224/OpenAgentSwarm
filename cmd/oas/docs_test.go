@@ -556,7 +556,8 @@ func synopsis(c docCommand, required []string) string {
 	return strings.Join(parts, " ")
 }
 
-// getenvNames are the variables the CLI and the packages it runs read by name, each with a file that reads it.
+// getenvNames are the variables the CLI and the packages it runs read by name (os.Getenv, os.LookupEnv, and the
+// bridge's getenv), each with a file that reads it.
 func getenvNames(t *testing.T) map[string]string {
 	t.Helper()
 	out := map[string]string{}
@@ -576,7 +577,10 @@ func getenvNames(t *testing.T) map[string]string {
 					return true
 				}
 				sel, ok := call.Fun.(*ast.SelectorExpr)
-				if ok && types.ExprString(sel.X) == "os" && (sel.Sel.Name == "Getenv" || sel.Sel.Name == "LookupEnv") {
+				// The bridge reads its environment as it started through getenv, once it has hidden it.
+				id, bare := call.Fun.(*ast.Ident)
+				if ok && types.ExprString(sel.X) == "os" && (sel.Sel.Name == "Getenv" || sel.Sel.Name == "LookupEnv") ||
+					bare && id.Name == "getenv" {
 					if s, ok := lit(call.Args[0]); ok {
 						out[s] = p
 					}

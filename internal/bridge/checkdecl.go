@@ -167,18 +167,22 @@ func ParseCheckDecl(data []byte) (CheckDecl, error) {
 var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // secretWords are what, in a variable's name, says it holds a secret or reaches one (an agent's socket, a
-// database's address with its password), and secretPrefixes the names of the credentials' families, the bridge's own
-// settings, and what reaches an SSH or GnuPG agent, a cluster or Docker.
+// database's address with its password), secretSuffixes what ends such a name (a password, an address, which may
+// hold a user and password, a proxy's, the same), and secretPrefixes the names of the credentials' families, the
+// bridge's own settings, and what reaches an SSH or GnuPG agent, a cluster or Docker.
 var (
-	secretWords = []string{"TOKEN", "KEY", "SECRET", "PASSWORD", "PASSWD", "PGPASS", "CREDENTIAL", "AUTH", "COOKIE",
-		"ASKPASS", "NETRC", "_DSN", "DATABASE_URL", "REDIS_URL", "MONGODB_URI", "MONGO_URL", "AMQP_URL"}
+	secretWords = []string{"TOKEN", "KEY", "SECRET", "PASSWORD", "PASSWD", "PASSPHRASE", "PGPASS", "CREDENTIAL",
+		"AUTH", "COOKIE", "ASKPASS", "NETRC", "_DSN", "_PASS", "_PWD", "WEBHOOK", "DATABASE_URL", "REDIS_URL",
+		"MONGODB_URI", "MONGO_URL", "AMQP_URL"}
+	secretSuffixes = []string{"_URL", "_URI", "_URLS", "_URIS", "PROXY"}
 	secretPrefixes = []string{"AWS_", "AZURE_", "GOOGLE_", "GCLOUD_", "CLOUDSDK_", "GH_", "GITHUB_", "VAULT_", "OAS_",
 		"SSH_", "GPG_", "KUBE", "DOCKER_"}
 )
 
 // checkEnvName says why name isn't a variable a check may be given, or nil: a check is the submitted code, so it gets
-// nothing whose name says it holds a secret or reaches one (secretWords; an author, as in GIT_AUTHOR_NAME, isn't
-// one), nothing of a credential's family or the bridge's own (secretPrefixes), and no model endpoint or key.
+// nothing whose name says it holds a secret or reaches one (secretWords, secretSuffixes; an author, as in
+// GIT_AUTHOR_NAME, isn't one), nothing of a credential's family or the bridge's own (secretPrefixes), and no model
+// endpoint or key.
 func checkEnvName(name string) error {
 	if !envName.MatchString(name) {
 		return errors.New("give a variable's name, such as GOFLAGS")
@@ -201,6 +205,12 @@ func checkEnvName(name string) error {
 			return errors.New("a check gets no model endpoint or key")
 		}
 	}
+	for _, suffix := range secretSuffixes {
+		if strings.HasSuffix(upper, suffix) {
+			return fmt.Errorf("a check gets no variable whose name ends %s: an address or a proxy's can hold a user "+
+				"and password, and a check has no network to use one", suffix)
+		}
+	}
 	return nil
 }
 
@@ -221,12 +231,32 @@ func checkHomeRead(pattern string) error {
 			return fmt.Errorf("it reaches ~/%s, which holds credentials no check reads", c)
 		}
 	}
+	for _, f := range personalFolders {
+		if reaches(pat, strings.Split(strings.ToLower(f), "/")) {
+			return fmt.Errorf("it reaches ~/%s, which holds your own files", f)
+		}
+	}
 	if reaches(pat, []string{"library"}) && !(len(pat) >= 3 && pat[0] == "library" && pat[1] == "caches" &&
 		!strings.ContainsAny(pat[2], `*?[\`)) {
 		return errors.New("it reaches ~/Library, which holds your data and your apps' logins: a check may read a " +
 			"cache there by its name, such as Library/Caches/pip")
 	}
+	if len(pat) >= 3 && pat[0] == "library" && pat[1] == "caches" && personalCache(pat[2]) {
+		return fmt.Errorf("~/Library/Caches/%s is a browser's or Apple's own cache, which holds what you do there",
+			pat[2])
+	}
 	return nil
+}
+
+// personalFolders are the folders under home that hold the person's own files, which a check.toml can't open either.
+var personalFolders = []string{"Documents", "Desktop", "Downloads", "Pictures", "Movies", "Music", "Public"}
+
+// personalCache reports whether name, lower-cased, is a cache in ~/Library/Caches that holds what the person does:
+// Apple's own apps' and the browsers'.
+func personalCache(name string) bool {
+	return strings.HasPrefix(name, "com.apple.") || slices.Contains([]string{"google", "firefox", "mozilla",
+		"bravesoftware", "microsoft edge", "com.google.chrome", "org.mozilla.firefox", "com.brave.browser",
+		"com.microsoft.edgemac", "com.operasoftware.opera", "company.thebrowser.browser"}, name)
 }
 
 // reaches reports whether pattern can match target, a folder that holds it, or something inside it.

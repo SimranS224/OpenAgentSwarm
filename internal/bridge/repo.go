@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -40,8 +41,8 @@ func (b *Bridge) gitIO(ctx context.Context, dir string, env []string, stdin []by
 		"-c", "gc.autoDetach=false", "-c", "maintenance.autoDetach=false",
 		"-c", "user.name=" + b.cfg.Agent, "-c", "user.email=" + b.email()}, args...)...)
 	cmd.Dir = dir
-	cmd.Env = append(append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_NOSYSTEM=1",
-		"GIT_CONFIG_GLOBAL=/dev/null", "GIT_EDITOR=true", "GIT_SEQUENCE_EDITOR=true"), env...)
+	cmd.Env = childEnv(nil, append([]string{"GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_NOSYSTEM=1",
+		"GIT_CONFIG_GLOBAL=/dev/null", "GIT_EDITOR=true", "GIT_SEQUENCE_EDITOR=true"}, env...)...)
 	if stdin != nil {
 		cmd.Stdin = bytes.NewReader(stdin)
 	}
@@ -1028,6 +1029,7 @@ func (b *Bridge) RepoExport(ctx context.Context, name, remote, branch string) (s
 	cmd := exec.CommandContext(ctx, "git", "-c", "core.hooksPath=/dev/null", "-c", "gc.autoDetach=false", "-c",
 		"maintenance.autoDetach=false", "push", remote, r.Head+":refs/heads/"+branch)
 	cmd.Dir = b.mirrorDir(name)
+	cmd.Env = childEnv(slices.Concat(forgeEnv, netEnv), "GIT_TERMINAL_PROMPT=0")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return "", fmt.Errorf("push: %v: %s", err, out)
 	}

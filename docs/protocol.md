@@ -2228,18 +2228,23 @@ A conforming member checks everything the host serves:
    protected path as the base has it, sandboxed with no network, writes only in that tree and a temporary folder,
    nothing under the person's home readable but the usual toolchains' folders, those the person's settings move there
    (`go env`'s, and those `ELAN_HOME`, `CARGO_HOME`, `RUSTUP_HOME` and `NVM_DIR` name, never home itself) and what the
-   declaration's `read` names (never a credential folder, nor in `~/Library` but a cache named outright); on macOS
-   none of the person's files outside home either and no Mach service (it starts with no bootstrap port), and since
-   Seatbelt lets it read the arguments and starting environment of the person's programs that aren't Apple's or
-   hardened, the bridge blanks its own starting environment's values but a few before its first check; on Linux no
-   other process, and every home, `/tmp`, `/var/tmp`, `/run`, `/mnt` and `/media` emptied;
+   declaration's `read` names (never a credential folder, a shell's startup or env file or the person's own folders,
+   nor in `~/Library` but a cache named outright, not a browser's or Apple's); nothing of the package managers' data
+   (Homebrew's and MacPorts' `var`); on macOS the system's and toolchains' folders (`/usr`, `/opt`, `/System`,
+   `/Library`) but no other file of the person's outside home and no Mach service (it starts with no bootstrap port);
+   on Linux no other process, and every home, `/tmp`, `/var/tmp`, `/run`, `/mnt` and `/media` emptied;
    the bridge's environment reduced to a few variables and those `env` names (never one whose name says it holds a
-   secret or reaches one), in a session of its own with no terminal, for at most the declared timeout; whatever it
-   started ends with it, but on macOS a process that leaves its group and folders within a poll of starting. A
+   secret or reaches one, an address or a proxy's), in a session of its own with no terminal, for at most the declared
+   timeout; whatever it started ends with it (on macOS, every process the run's own sandbox holds, which Seatbelt tells
+   apart, however it left the check's group and folders). Seatbelt lets a check read the arguments and starting
+   environment of the person's programs that aren't Apple's or hardened, so on macOS the bridge takes its environment
+   into memory as it starts, blanks the copy macOS keeps but for a few variables, and starts every program (git, a
+   harness, a check) with only the variables it needs, never a key it holds. A
    declared `prepare` command runs first, once per base, on the base alone, sandboxed the same way but with the
-   network (on macOS remote addresses only, keeping its bootstrap port for the resolver's and trustd's services; on
-   Linux the machine's network, its `localhost` included), and the check's tree starts with what `keep` names from its run;
-   `keep`'s paths are protected too. It refuses the accept if the declaration doesn't parse, if `prepare` or the check
+   network (on macOS remote addresses only, keeping its bootstrap port for the resolver's and trustd's services, so
+   launchd answers its queries; on Linux the machine's network, its `localhost` included), unless the member's
+   `prepare_network` is `off`, which runs it as the check runs; and the check's tree starts with what `keep` names from
+   its run, copied following no link; `keep`'s paths are protected too. It refuses the accept if the declaration doesn't parse, if `prepare` or the check
    fails, runs past its timeout or can't run sandboxed, and, unless the person accepts from a terminal, if the
    submission adds, deletes or changes a protected path. It shows the reviewer the protected paths changed, the added
    lines a `flag` pattern matches and the check's result. A repository without the file is reviewed as before.

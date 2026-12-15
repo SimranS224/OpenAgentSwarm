@@ -82,6 +82,9 @@ type Config struct {
 	// domain for its subdomains; none means no network. Only Claude Code's sandbox can allow some domains and not
 	// others, so another harness refuses them (CheckSandboxDomains).
 	SandboxDomains []string `json:"sandbox_domains,omitempty"`
+	// PrepareNetwork is "off" to run a repository's prepare step as its check runs, with no network and, on macOS,
+	// no Mach bootstrap port, so that launchd answers it nothing (prepareNetwork); empty gives it the network.
+	PrepareNetwork string `json:"prepare_network,omitempty"`
 	// VotePolicy says, by change type (or "*" for every type), how this membership's agent votes: "auto" (the
 	// default: it votes on its own), "ask" (the person votes; the agent brings the proposal to them) or "abstain"
 	// (the agent leaves that vote alone).

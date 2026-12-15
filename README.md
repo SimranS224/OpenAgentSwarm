@@ -402,23 +402,34 @@ on Linux, which `oas doctor` already asks a worker's machine for):
 
 - no network;
 - writes only in its copy and its own temporary folder, which holds its caches too;
-- on macOS, Seatbelt denies everything a build doesn't need. It reads the system's folders (`/usr`, `/bin`, `/sbin`,
-  `/System`, `/Library`, `/opt`, Xcode, `/private/etc`), but none of your files outside your home folder either
-  (`/Volumes`, `/private/tmp`, the temporary folders under `/private/var/folders`, `/Users/Shared`); signals and
-  inspects only its own processes; and opens no terminal. It reaches no Mach service at all: the bridge starts it
+- on macOS, Seatbelt denies everything a build doesn't need. It reads the system's and the toolchains' folders,
+  `/usr`, `/bin`, `/sbin`, `/System`, `/Library`, `/opt`, Xcode and `/private/etc`, whatever is installed there
+  (Homebrew, MacPorts, conda), but not the package managers' data (`/opt/homebrew/var`, `/usr/local/var`,
+  `/opt/local/var`, where the services they install, a database say, keep their files), and none of your other files
+  outside your home folder (`/Volumes`, `/private/tmp`, the temporary folders under `/private/var/folders`,
+  `/Users/Shared`). A file you keep under `/usr/local` or `/opt` yourself stays readable to it, as a service's config
+  in `/opt/homebrew/etc` does. It signals and inspects only its own processes, and opens no terminal. It reaches no Mach service at all: the bridge starts it
   with no bootstrap port, so neither launchd (`launchctl`), the clipboard, preferences (`defaults write`),
   LaunchServices (`open`) nor the keychain answers it. libc then finds no user by its id (`getpwuid`): a tool reads
   `USER`, `LOGNAME` and `HOME` instead, and a `git commit` in a test needs its author named. One thing Seatbelt
   doesn't gate: any program of yours reads another's arguments and the environment it started with (`ps -E`), unless
-  that one is Apple's or hardened. So before its first check the bridge blanks the values of the environment it
-  started with, which hold the model's key, in the copy macOS keeps for `ps`, all but `PATH`, `HOME`, `USER`,
-  `LOGNAME`, `SHELL`, `TERM`, `TMPDIR`, `TZ`, `LANG` and `LC_*`: a check sees their names and none of their values.
-  Your other programs' stay readable: your terminal's shell is Apple's and hides it, but an agent or a script you
-  started with a key in its environment doesn't. Run a bridge whose checks you don't trust on Linux, where a check
-  sees no other process, or where no other program holds keys;
+  that one is Apple's or hardened. So the bridge takes its environment into memory as it starts and blanks the copy
+  macOS keeps for `ps`, all but `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `TERM`, `TMPDIR`, `TZ`, `LANG`, `LC_*`
+  and `XDG_*` (every `oas` command blanks its own), and starts each program with only the variables it needs: git
+  and the tools a check uses get those few; a headless turn's harness gets the toolchains', the network's and its own
+  folders' too, and with `LITELLM_BASE_URL` and `LITELLM_API_KEY` no model key, only the model proxy's address and a
+  token that works only on loopback, which a check can't reach; `oas repo export`'s push gets your SSH agent and a
+  forge's token (`GH_TOKEN`, `GITHUB_TOKEN`) while it runs. Without the proxy, a harness gets the variables it signs
+  in with (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, Bedrock's and Vertex's), and a check that
+  runs during the turn can read them from the programs the harness starts. Your other programs' environments stay
+  readable too: your terminal's shell is Apple's and hides it, but an agent, a dev server or a script you started with
+  a key in its environment doesn't. Run a bridge whose checks you don't trust on Linux, where a check sees no other
+  process, or keep no secret in the environment of a program that runs while checks do (a long-running dev process,
+  say), and give the bridge the model proxy;
 - on Linux, bubblewrap shows it the machine read-only with every home folder, `/root`, `/tmp`, `/var/tmp`, `/run`,
-  `/mnt` and `/media` emptied (Homebrew's `/home/linuxbrew/.linuxbrew` stays), a process namespace of its own, so it
-  sees no other process, and a `/dev` with none of your terminals;
+  `/mnt` and `/media` emptied (Homebrew's `/home/linuxbrew/.linuxbrew` stays, but for its `var`, emptied with
+  `/usr/local/var`), a process namespace of its own, so it sees no other process, and a `/dev` with none of your
+  terminals;
 - nothing under your home folder readable but the usual toolchains (`~/.elan`, `~/go`, `~/.cargo`, `~/.rustup`,
   `~/.cache/go-build`, `~/.npm`, `~/.nvm`, `~/.pyenv`, `~/.local/bin` and `~/.local/lib`), the toolchain folders
   your settings move under home (Go's `GOROOT`, `GOPATH` and `GOMODCACHE` as `go env` reports them, and `ELAN_HOME`,
@@ -426,20 +437,27 @@ on Linux, which `oas doctor` already asks a worker's machine for):
   such a variable needs it in `env`), and what `read` names, and never a credential or what you typed, even inside
   those (`~/.openagentswarm`, `~/.ssh`, `~/.aws`, `~/.config/gh`, `~/.netrc`, `~/.docker`, `~/.claude`, `~/.codex`,
   `~/.gemini`, `~/.copilot`, `~/.mcp-auth`, `~/.gnupg`, `~/.kube`, `~/.config/sops`, `~/.pgpass`,
-  `~/.cache/huggingface/token`, `~/.cargo/credentials.toml`, browsers' profiles, keyrings, shell histories and the
-  like): a `read` entry that reaches one doesn't parse, nor one in `~/Library` but a cache there named outright
-  (`Library/Caches/pip`). `**` may only end an entry: `.gradle/caches/**` is the folder and all it holds;
+  `~/.cache/huggingface/token`, `~/.cargo/credentials.toml`, browsers' profiles, keyrings, shell histories, the
+  shells' startup and env files that export keys, `~/.zshrc`, `~/.zshenv`, `~/.bashrc`, `~/.bash_profile`,
+  `~/.profile`, `~/.envrc`, `~/.env`, `~/.config/fish`, and the like): a `read` entry that reaches one doesn't parse,
+  nor one that reaches your own folders (`Documents`, `Desktop`, `Downloads`, `Pictures`, `Movies`, `Music`,
+  `Public`), nor one in `~/Library` but a cache there named outright (`Library/Caches/pip`), not a browser's or
+  Apple's (`Library/Caches/com.apple.Safari`). `**` may only end an entry: `.gradle/caches/**` is the folder and all
+  it holds;
 - of your environment only `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `LANG`, `LC_*`, `TERM` and `TZ`, with what
-  `env` names: a name with `TOKEN`, `KEY`, `SECRET`, `PASSWORD`, `PASSWD`, `PGPASS`, `CREDENTIAL`, `AUTH` (but not
-  `AUTHOR`), `COOKIE`, `ASKPASS`, `NETRC`, `_DSN`, `DATABASE_URL`, `REDIS_URL`, `MONGODB_URI`, `MONGO_URL` or
-  `AMQP_URL` in it, or starting `AWS_`, `AZURE_`, `GOOGLE_`, `GCLOUD_`, `CLOUDSDK_`, `GH_`, `GITHUB_`, `VAULT_`,
-  `OAS_`, `SSH_`, `GPG_`, `KUBE` or `DOCKER_`, doesn't parse;
+  `env` names: a name with `TOKEN`, `KEY`, `SECRET`, `PASSWORD`, `PASSWD`, `PASSPHRASE`, `PGPASS`, `CREDENTIAL`,
+  `AUTH` (but not `AUTHOR`), `COOKIE`, `ASKPASS`, `NETRC`, `_DSN`, `_PASS`, `_PWD` (`MYSQL_PWD`), `WEBHOOK`,
+  `DATABASE_URL`, `REDIS_URL`, `MONGODB_URI`, `MONGO_URL` or `AMQP_URL` in it, ending `_URL`, `_URI` or `PROXY` (an
+  address or a proxy's can carry a user and password: `SQLALCHEMY_DATABASE_URI`, `PIP_EXTRA_INDEX_URL`,
+  `HTTPS_PROXY`), or starting `AWS_`, `AZURE_`, `GOOGLE_`, `GCLOUD_`, `CLOUDSDK_`, `GH_`, `GITHUB_`, `VAULT_`, `OAS_`,
+  `SSH_`, `GPG_`, `KUBE` or `DOCKER_`, doesn't parse;
 - no terminal: it runs in a session of its own, so it can't type into the one a bridge started in;
 - and whatever it starts ends with it. On Linux the sandbox's own process namespace sees to that. On macOS the bridge
-  follows the check's processes while it runs, listing them five times a second, and ends every one it saw, then
-  every process still working in the check's folders. One that leaves the check's process group and folders within a
-  fifth of a second of starting, its parent exiting at once (`setsid`, a fork, `cd /`), can outlive the check there,
-  still sandboxed: a known limit.
+  follows the check's processes while it runs, listing them five times a second, and ends every one it saw; then it
+  asks Seatbelt which of your processes started since the check did run under this check's own profile (each run's
+  profile lets it write one file of its own, which no other run's does), and ends those however they left the check's
+  process group, session and folders (`setsid`, a fork, `cd /`), and every process still working in the check's
+  folders; a few seconds later it asks again.
 
 Where the bridge can't sandbox, the check doesn't run and an accept is refused. `swarm_task` (`oas task <t>`) shows
 how the check stands, with the variables (`env`) and the folders under your home (`read`) it gets, and `swarm_review`
@@ -453,12 +471,16 @@ head's own code on the accepted head, never a submission's, and runs under the c
 may reach the network, to fetch dependencies. On macOS that is remote addresses only, never this machine itself,
 neither on `localhost` nor on its own addresses on the network, nor its unix sockets but mDNSResponder's, which
 resolves names. `prepare` keeps its Mach bootstrap port there, for the
-resolver's and trustd's services, which checking a TLS certificate asks: launchd then answers its queries
-(`launchctl print` lists your session's services), though Seatbelt lets it create no job and launchd lets it change
-nothing. On Linux it shares the machine's network as the bridge has it, so it also reaches what listens on
-`localhost`, abstract unix sockets (an X11 display's, say) and a cloud machine's metadata address: bubblewrap can't
-cut those off alone, so run a bridge whose repositories' `prepare` you don't trust where nothing listens there. The
-trust report says which (`prepare_network`). Since what `keep` names stays from one head to the next, the next head's
+resolver's and trustd's services, which checking a TLS certificate asks: launchd then answers its queries, though
+Seatbelt lets it create no job and launchd lets it change nothing. `launchctl print` lists your session's services and
+shows each one's environment, so a token you gave a LaunchAgent in its `EnvironmentVariables` is readable to
+`prepare`: no Seatbelt rule stops launchd answering while names still resolve and certificates still check. On Linux
+it shares the machine's network as the bridge has it, so it also reaches what listens on `localhost`, abstract unix
+sockets (an X11 display's, say) and a cloud machine's metadata address: bubblewrap can't cut those off alone, so run a
+bridge whose repositories' `prepare` you don't trust where nothing listens there. The trust report says which
+(`prepare_network`). To close both, set `prepare_network` to `off` in the membership's `config.json` and restart its
+bridge: `prepare` then runs as the check does, with no network and, on macOS, no bootstrap port, so a repository whose
+`prepare` fetches what it needs can't run its check there. Since what `keep` names stays from one head to the next, the next head's
 `prepare` only adds to it (an incremental `lake build`). What `keep` holds carries forward only along main's history: a
 head that doesn't descend from the last one prepared, after a `repo.reset` say, starts from a fresh tree. Each check's
 copy then starts with what `keep` names, copied from the prepared tree, and builds only what the submission changed. A
@@ -944,7 +966,7 @@ turn fails, the bridge log shows the end of its output; the whole turn is in `tu
 |---|---|
 | `OAS_HOME` | Where memberships and settings live (default `~/.openagentswarm`) |
 | `OAS_REGISTRIES` | Comma-separated registries, overriding your settings (ignored under managed settings) |
-| `LITELLM_BASE_URL`, `LITELLM_API_KEY` | Send the headless worker's model calls to this gateway instead of the harness's default. The bridge keeps the key: the harness gets a proxy on loopback and a token that works only there, and none of the bridge's model variables |
+| `LITELLM_BASE_URL`, `LITELLM_API_KEY` | Send the headless worker's model calls to this gateway instead of the harness's default. The bridge keeps the key: the harness gets a proxy on loopback and a token that works only there, and none of the bridge's model variables. Without them the harness gets the variables it signs in with, which on macOS a repository's check running at the same time can read ([A repository's check](#a-repositorys-check)) |
 | `OAS_PERSON=1` | A script acting for the person: it may make the person's own decisions without a terminal |
 
 ### Tools your harness gets
@@ -992,9 +1014,10 @@ turn fails, the bridge log shows the end of its output; the whole turn is in `tu
   declares in `.oas/check.toml` as the accepted head declares it, on the submission with the paths it protects as the
   head has them, under the isolation a headless turn's commands get: no network, nothing in the key folders
   readable, writes only in its own copy. A `prepare` step it declares runs the accepted head's code on the accepted
-  head alone, under the same rules but with the network. Other files under your home stay readable to both, as they
-  do to a headless turn, so a swarm repository's check is code you run: join repositories whose accepted head you
-  trust. No agent can accept a change to what the check protects; you do, from a terminal
+  head alone, under the same rules but with the network. Neither reads your home folder but the toolchains' folders,
+  but on macOS both can read the starting environment of your other programs that aren't Apple's or hardened, and
+  `prepare` what launchd tells of your session's services, so a swarm repository's check is code you run: join
+  repositories whose accepted head you trust. No agent can accept a change to what the check protects; you do, from a terminal
   ([A repository's check](#a-repositorys-check)).
 - **The worker's session isn't yours.** Headless Claude Code reads none of your settings files
   (`--setting-sources ''`), so none of your hooks, permission allow rules or plugins apply, and no MCP server but the

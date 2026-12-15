@@ -1314,7 +1314,7 @@ func sessionCommand(cfg Config, dir, prompt string, proxy *modelProxy) (Session,
 // wake prompt and, when this process's environment names a model endpoint, for the model proxy's port and token.
 func SessionPlan(cfg Config, dir string) (Session, error) {
 	var proxy *modelProxy
-	if os.Getenv("LITELLM_BASE_URL") != "" && os.Getenv("LITELLM_API_KEY") != "" {
+	if getenv("LITELLM_BASE_URL") != "" && getenv("LITELLM_API_KEY") != "" {
 		proxy = &modelProxy{URL: "http://127.0.0.1:<port>", Token: "<token>"}
 	}
 	return sessionCommand(cfg, dir, "<wake prompt>", proxy)
@@ -1403,7 +1403,7 @@ func (b *Bridge) runTurn(ctx context.Context, why string) error {
 				tail = tail[len(tail)-600:]
 			}
 			b.log.Printf("turn %d output ends: %s", n, strings.TrimSpace(tail))
-			endpoint := os.Getenv("LITELLM_BASE_URL") != "" && os.Getenv("LITELLM_API_KEY") != ""
+			endpoint := getenv("LITELLM_BASE_URL") != "" && getenv("LITELLM_API_KEY") != ""
 			if hint := authHint(tail, endpoint, b.cfg.Harness); hint != "" {
 				b.log.Printf("turn %d: %s", n, hint)
 			}
