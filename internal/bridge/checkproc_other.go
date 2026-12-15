@@ -10,5 +10,5 @@ import (
 // ownGroup leaves cmd as it is: no sandbox runs a check here, so no check runs.
 func ownGroup(*exec.Cmd) {}
 
-// endGroup does nothing here, where no check runs.
-func endGroup(*exec.Cmd, time.Time, *checkProcs, ...string) {}
+// endGroup only calls done here, where no check runs.
+func endGroup(_ *exec.Cmd, _ time.Time, _ *checkProcs, _ string, done func(), _ ...string) { done() }

@@ -284,8 +284,8 @@ const seatbeltProfile = `(version 1)
 
 // seatbeltNetwork is what a prepare step reaches beyond a check: remote addresses, never this machine's own
 // (localhost) nor its unix sockets, but mDNSResponder's, through which libc resolves names; and the services that
-// resolving names and checking a TLS certificate ask (the system configuration's DNS settings, trustd, and the
-// TrustEvaluationAgent the system's curl asks).
+// resolving names and checking a TLS certificate ask (the system configuration's DNS settings, trustd, which Go's
+// client asks, and the TrustEvaluationAgent, which the system's curl asks).
 const seatbeltNetwork = `(allow network-outbound (remote ip "*:*"))
 (deny network-outbound (remote ip "localhost:*"))
 (allow network-outbound (literal "/private/var/run/mDNSResponder"))

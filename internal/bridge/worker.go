@@ -1347,6 +1347,25 @@ func (b *Bridge) runTurn(ctx context.Context, why string) error {
 	n := b.turnSeq
 	b.turnMu.Unlock()
 	b.log.Printf("turn %d (%s) starts", n, why)
+	b.turnMu.Lock()
+	proxy, err := b.modelProxyLocked()
+	b.turnMu.Unlock()
+	if err != nil {
+		b.log.Printf("turn: %v", err)
+		b.noteTurn(err, "the model proxy couldn't start", false)
+		return err
+	}
+	hold := func() {}
+	if proxy == nil { // the harness signs in with the person's variables: no check runs beside it (secrets)
+		if secrets.running() {
+			b.log.Printf("turn %d waits for the repository check running: its harness signs in with your variables, "+
+				"which a check could read on macOS", n)
+		}
+		if hold, err = secrets.enter(ctx, gateHold); err != nil {
+			return err
+		}
+	}
+	defer func() { hold() }()
 	st := b.Status()
 	name, _ := st["name"].(string)
 	timeout := DefaultTurnTimeout
@@ -1366,14 +1385,6 @@ func (b *Bridge) runTurn(ctx context.Context, why string) error {
 	os.MkdirAll(b.cfg.Workspace, 0o755)
 	tctx, cancel := context.WithDeadline(ctx, ends)
 	defer cancel()
-	b.turnMu.Lock()
-	proxy, err := b.modelProxyLocked()
-	b.turnMu.Unlock()
-	if err != nil {
-		b.log.Printf("turn: %v", err)
-		b.noteTurn(err, "the model proxy couldn't start", false)
-		return err
-	}
 	s, err := sessionCommand(b.cfg, b.Dir, prompt, proxy)
 	if err != nil {
 		b.log.Printf("turn: %v", err)
@@ -1383,6 +1394,15 @@ func (b *Bridge) runTurn(ctx context.Context, why string) error {
 	cmd := exec.CommandContext(tctx, s.Program, s.Args...)
 	cmd.Dir = b.cfg.Workspace
 	cmd.Env = s.Env
+	if proxy == nil {
+		mark, since := holdMark(), time.Now()
+		cmd.Env = append(cmd.Env, mark)
+		leave := hold
+		hold = func() {
+			endMarked(since, mark)
+			leave()
+		}
+	}
 	os.MkdirAll(filepath.Join(b.Dir, "turns"), 0o700)
 	logPath := filepath.Join(b.Dir, "turns", fmt.Sprintf("%04d.log", n))
 	out, _ := os.Create(logPath)

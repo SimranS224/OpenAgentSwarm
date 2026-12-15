@@ -18,11 +18,12 @@ func ownGroup(cmd *exec.Cmd) {
 
 // endGroup kills what is left of cmd's process group once it has ended, as a check that exits leaving children
 // running in the background, then every process of it procs saw still running, and then whatever else sweepCheck
-// finds of the run (its sandbox may write mark) or still at work in dirs, of what started since.
-func endGroup(cmd *exec.Cmd, since time.Time, procs *checkProcs, mark string, dirs ...string) {
+// finds of the run (its sandbox may write mark) or still at work in dirs, of what started since. It calls done once
+// sweepCheck has looked for the last time.
+func endGroup(cmd *exec.Cmd, since time.Time, procs *checkProcs, mark string, done func(), dirs ...string) {
 	if cmd.Process != nil {
 		syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 	}
 	procs.end()
-	sweepCheck(since, mark, dirs...)
+	sweepCheck(since, mark, done, dirs...)
 }

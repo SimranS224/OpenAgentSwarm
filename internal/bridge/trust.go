@@ -439,18 +439,26 @@ func (b *Bridge) runCheck(ctx context.Context, job *checkJob, repo string, decl 
 
 // sandboxed runs argv in dir under checkSandbox for at most timeout, with the variables and home folders decl gives
 // a check, and says how it ended: passed, failed, timed out, or not run, with why. Whatever it started is ended
-// with it, however it ended (endGroup).
+// with it, however it ended (endGroup). It waits for no program of the bridge's to hold a secret (secrets), and none
+// starts until the bridge has looked for what the run left for the last time.
 func sandboxed(ctx context.Context, argv []string, dir, tmp string, network bool, timeout time.Duration,
 	decl CheckDecl) CheckRun {
 	run := CheckRun{Status: CheckNotRun}
+	leave, err := secrets.enter(ctx, gateRun)
+	if err != nil {
+		run.Why = "stopped: the bridge stopped, or the task has another submission"
+		return run
+	}
 	mark, err := runMark()
 	if err != nil {
+		leave()
 		run.Why = "your bridge couldn't make the file by which it finds what the check starts: " + err.Error()
 		return run
 	}
 	argv, err = checkSandbox(argv, dir, tmp, mark, network, decl.Read)
 	if err != nil {
 		os.Remove(mark)
+		leave()
 		run.Why = "your bridge runs a repository's check only sandboxed, and can't here: " + err.Error()
 		return run
 	}
@@ -469,7 +477,7 @@ func sandboxed(ctx context.Context, argv []string, dir, tmp string, network bool
 	if err == nil {
 		err = cmd.Wait()
 	}
-	endGroup(cmd, start, procs, mark, dir, tmp)
+	endGroup(cmd, start, procs, mark, leave, dir, tmp)
 	run.Started, run.Seconds = start.UTC().Format(time.RFC3339), int(time.Since(start).Seconds())
 	run.Output = out.tail(checkOutput)
 	var exit *exec.ExitError
@@ -803,12 +811,13 @@ func (b *Bridge) TrustOf(t *state.Task) *TrustReport {
 	return nil
 }
 
-// waitCheck waits up to d for the check of t's submission to end, and returns the report as it stands then.
+// waitCheck waits up to d for the check of t's submission to end, and returns the report as it stands then. It doesn't
+// wait while a program holding a secret runs, such as the headless turn that asks: no check runs until it ends.
 func (b *Bridge) waitCheck(ctx context.Context, t *state.Task, d time.Duration) *TrustReport {
 	b.mu.Lock()
 	job := b.checks[t.ID]
 	b.mu.Unlock()
-	if job != nil && job.key == checkKey(t.Submission.Git) {
+	if job != nil && job.key == checkKey(t.Submission.Git) && !secrets.held() {
 		timer := time.NewTimer(d)
 		defer timer.Stop()
 		select {
@@ -857,18 +866,23 @@ func (b *Bridge) trustRefusal(ctx context.Context, t *state.Task, rev CodeReview
 		tr = rev.Trust
 	}
 	c := tr.Check
+	waits := ""
+	if secrets.held() {
+		waits = " It waits for your turn to end: your harness signs in with variables of your person's that a check " +
+			"could read on macOS, so no check runs beside it."
+	}
 	switch c.Status {
 	case CheckPassed:
 		return nil
 	case CheckQueued, CheckRunning:
 		return fmt.Errorf("your bridge won't accept %s yet: the repository's check is still %s on it (at most %s). "+
-			"Review it once the check has ended: swarm_task (oas task %s) shows how it stands under trust", t.ID,
-			c.Status, tr.Timeout, t.ID)
+			"Review it once the check has ended: swarm_task (oas task %s) shows how it stands under trust.%s", t.ID,
+			c.Status, tr.Timeout, t.ID, waits)
 	case CheckPreparing:
 		return fmt.Errorf("your bridge won't accept %s yet: it is still preparing the commit it builds on with the "+
 			"repository's prepare step (at most %s), and the check (at most %s) runs after. Review it once the check "+
-			"has ended: swarm_task (oas task %s) shows how it stands under trust", t.ID, tr.PrepareTimeout,
-			tr.Timeout, t.ID)
+			"has ended: swarm_task (oas task %s) shows how it stands under trust.%s", t.ID, tr.PrepareTimeout,
+			tr.Timeout, t.ID, waits)
 	case CheckFailed:
 		return fmt.Errorf("your bridge won't accept %s: the repository's check, as the commit it builds on declares "+
 			"it, failed on it (exit %d after %ds), run with the paths it protects as that commit has them. Send it "+
