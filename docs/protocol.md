@@ -2212,9 +2212,10 @@ The signed data is the magic, then as strings the namespace, the empty reserved 
 message's hash. An `ssh-ed25519` signature is RFC 8032's over the signed data, with S reduced. A security key's is over
 SHA-256 of its application, the flags byte, the counter (big-endian) and SHA-256 of the signed data, and its flags
 must say the person touched it (user presence, `0x01`); user verification (`0x04`) isn't required. These rules are
-stricter than `ssh-keygen -Y verify`, which also takes another version than 1, a reserved field that isn't empty and,
-in the builds tested, a security key's signature without user presence. Everything they accept, `ssh-keygen -Y
-verify` accepts (`internal/person`'s tests check, with OpenSSH where it is installed).
+stricter than `ssh-keygen -Y verify`, which also takes another version than 1, a reserved field that isn't empty, a
+security key's signature without user presence (OpenSSH 9.6 and 10.5 both do) and, in some builds, an S not reduced.
+Everything they accept, `ssh-keygen -Y verify` accepts (`internal/person`'s tests check, with OpenSSH where it is
+installed).
 
 **Statements.** What a person signs is a statement: the ASCII line `oas-person`, a newline, and the JCS form of an
 object holding `kind`, `swarm` (the swarm id), `rules` (7: the version whose text defines the statement) and
