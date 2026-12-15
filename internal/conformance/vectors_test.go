@@ -123,6 +123,8 @@ func jcsVectors(t *testing.T) []jcsVector {
 			`"extensions":["https://github.com/earakely-scale/OpenAgentSwarm/ext/swarm/v1"],"metadata":{}}`},
 		{"duplicate key", `{"a":1,"a":2}`},
 		{"duplicate key after unescaping", `{"a":1,"%u0061":2}`},
+		{"a challenge naming its log twice", `{"oas":"task.challenge","log":{"digest":"sha256:` +
+			strings.Repeat("ab", 32) + `"},"log":{}}`},
 		{"lone high surrogate", `["%ud800"]`},
 		{"lone low surrogate", `["%udc00"]`},
 		{"high surrogate then not a low one", `["%ud800%u0041"]`},

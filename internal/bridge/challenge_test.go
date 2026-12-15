@@ -942,9 +942,9 @@ func TestATaskNamingAChallengeIsntFlaggedForTheTrailer(t *testing.T) {
 	}
 }
 
-// TestALogNamedByABareDigestIsNoFile checks a challenge kind whose log is named by a bare digest, as a host before
-// this one logged: no reader takes it as a file the log names, so no standby waits on fetching it to cosign, and no
-// bridge reads it as a verdict; the well-formed log beside it is named.
+// TestALogNamedByABareDigestIsNoFile checks a challenge kind whose log is named by a bare digest: no reader takes it as
+// a file the log names, nor the well-formed log beside it, since a challenge's log is an attachment, so no standby
+// waits on fetching either to cosign; and no bridge reads it as a verdict.
 func TestALogNamedByABareDigestIsNoFile(t *testing.T) {
 	c := newChallengeLog(t)
 	g := c.g
@@ -963,7 +963,7 @@ func TestALogNamedByABareDigestIsNoFile(t *testing.T) {
 	for _, f := range named {
 		digests = append(digests, f.Digest)
 	}
-	if !slices.Contains(digests, c.logFile.Digest) || slices.Contains(digests, bare.Digest) {
+	if slices.Contains(digests, c.logFile.Digest) || slices.Contains(digests, bare.Digest) {
 		t.Fatalf("the files the log names: %v", digests)
 	}
 	if ch := tracked(b, c.id); len(ch.verdicts) != 0 {

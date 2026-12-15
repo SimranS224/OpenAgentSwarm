@@ -94,6 +94,11 @@
    "error": "Duplicate key: \"a\""
   },
   {
+   "name": "a challenge naming its log twice",
+   "input": "{\"oas\":\"task.challenge\",\"log\":{\"digest\":\"sha256:abababababababababababababababababababababababababababababababab\"},\"log\":{}}",
+   "error": "Duplicate key: \"log\""
+  },
+  {
    "name": "lone high surrogate",
    "input": "[\"\\ud800\"]",
    "error": "Missing surrogate"

@@ -10,11 +10,12 @@ import (
 	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
 )
 
-// TestTheHostRefusesAChallengeLogNamedWithoutItsPrefix checks that the host doesn't log a challenge kind naming its
-// log by a bare digest, which no rules version reads: a reader fetching the file compares "sha256:"-prefixed digests,
-// so it could never fetch it as named, and a standby would never hold every file the log names again. The same log
-// named in full is logged once the host holds the file.
-func TestTheHostRefusesAChallengeLogNamedWithoutItsPrefix(t *testing.T) {
+// TestTheHostLogsAChallengeWhateverItsLog checks that the host logs a challenge kind, which no rules version reads,
+// whatever its log names: a file it holds, one no one uploaded, one named by a bare digest, or none. A challenge's log
+// is an attachment its readers fetch best effort, not a file the host must hold: a host that refused such an entry
+// would be reported as a censor by every member's bridge it reached through the relay, and one that waited for the
+// file would wait for ever.
+func TestTheHostLogsAChallengeWhateverItsLog(t *testing.T) {
 	h, err := New(Config{Dir: t.TempDir(), Name: "h.example", URL: "http://h.example", Key: proto.NewKey(),
 		AllowCreate: true, DisableTicks: true, DrandURL: "http://127.0.0.1:1"})
 	if err != nil {
@@ -61,15 +62,18 @@ func TestTheHostRefusesAChallengeLogNamedWithoutItsPrefix(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(s.dir, "files", bare), data, 0o644); err != nil { // as an upload stores it
 		t.Fatal(err)
 	}
+	never := "sha256:" + strings.Repeat("0f", 32)
 	for _, kind := range []string{"task.challenge", "challenge.confirm", "challenge.reject"} {
-		err := put(mallory, map[string]any{"oas": kind, "challenge": "x",
-			"log": map[string]any{"name": "a", "digest": bare, "size": len(data)}})
-		if err == nil || !strings.Contains(err.Error(), "sha256:") {
-			t.Fatalf("the host logged a %s naming its log %q (%v)", kind, bare, err)
+		for _, log := range []any{map[string]any{"name": "a", "digest": bare, "size": len(data)},
+			map[string]any{"name": "a", "digest": digest, "size": len(data)},
+			map[string]any{"name": "a", "digest": never, "size": 1}, map[string]any{}, nil} {
+			action := map[string]any{"oas": kind, "challenge": "x", "output": never}
+			if log != nil {
+				action["log"] = log
+			}
+			if err := put(mallory, action); err != nil {
+				t.Fatalf("the host refused a %s naming its log %v: %v", kind, log, err)
+			}
 		}
-	}
-	if err := put(mallory, map[string]any{"oas": "challenge.reject", "challenge": "x",
-		"log": map[string]any{"name": "a", "digest": digest, "size": len(data)}}); err != nil {
-		t.Fatalf("the host refused a verdict naming its log in full: %v", err)
 	}
 }
