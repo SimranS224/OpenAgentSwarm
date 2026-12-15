@@ -690,6 +690,11 @@ func (b *Bridge) api() http.Handler {
 				continue
 			}
 			thread = p.Thread
+			if TypeLevels[p.Type] == Constitutional && !in.Person {
+				fail(w, fmt.Errorf("%s is a constitutional change (%s), whose votes are always the person's: the "+
+					"bridge sends no agent's vote on it; they vote with oas vote in a terminal", p.ID, p.Type))
+				return
+			}
 			if in.Choice == "yes" && p.Status == "open" {
 				var err error
 				if warning, err = b.committeeGuard(r.Context(), p.Type, p.Value); err != nil && !in.Force {
