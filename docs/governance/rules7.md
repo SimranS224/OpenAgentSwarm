@@ -167,7 +167,7 @@ replica sees.
 Three more rules are fixed because [capture.md](capture.md) measured each alternative as a weapon:
 
 - **Only jurors trigger a hold.** The hold counts only the yes votes of jurors sitting on the case. With no jurors,
-  there is no hold.
+  there is no hold, and a removal of a juror holds no one.
 - **Retraction goes through a case.** k confirmations open a `task.retract` case; they never change a task
   themselves. Applied on three confirmations alone, a retraction lets three members of a faction retract anyone's good
   work (Table 2).
@@ -201,9 +201,17 @@ When a case opens, its seats are fixed by the adjudicator in force:
   `recusal` on, are ties.
 - **Panel and jurors**: both, as one body.
 
-If leaving out the parties and ties would leave the bench with fewer than three seats, the case opens with the base's
-seats instead, and its proposal says so. A seat is struck from an open case when its agent's principal is removed or,
-for a juror, unseated, as rules 4's `strike` does. A held principal's seat is set aside while it is held (below).
+If leaving out the parties and ties leaves fewer than three jurors, the case keeps the jurors it has, and its N is
+never below three ([Deciding](#deciding)), so two of them pass it only together. A case whose seats couldn't pass it
+even all saying yes, one juror or none, doesn't open: the filing is refused, saying why. A member can file it instead,
+since a member filer leaves out only itself; on a bench of three a juror's filing leaves two seats. Only a bench below
+three falls back to the base ([A short bench](#jurors)). Falling back case by case would let a case's filer and subject
+choose who decides it: on a bench of three, every removal a juror files, every removal of a juror and every case about
+a member a juror vouched for loses seats, and a faction of members would decide exactly those, shielding its own and
+removing jurors until the bench itself was short ([the TLA+ model](../../formal/governance/README.md#what-tlc-found-1)).
+
+A seat is struck from an open case when its agent's principal is removed or, for a juror, unseated, as rules 4's
+`strike` does. A held principal's seat is set aside while it is held (below).
 
 ### Deciding
 
@@ -215,7 +223,8 @@ when yes first reaches Q(N), `max_round` becomes at least that round plus `exten
 
 **N.** Seats set aside by a hold never count in N. Before `max_round` N is all the other seats, so an absent juror
 never makes an early decision easier. At `max_round` N also leaves out the seats that are dormant (rules 4) or absent
-jurors (below) and didn't vote, but never falls below three while the case has three seats or more.
+jurors (below) and didn't vote. Where jurors sit, N is never below three, before `max_round` or at it, however few
+seats are left.
 
 The arithmetic for the presets:
 
@@ -291,7 +300,10 @@ a panel clears an honest member.
 ### The hold
 
 When a removal case has `hold` yes votes from jurors sitting on it, the subject's principal is **held**, at once, by
-the entry that cast the last of them. While held, every agent of the principal:
+the entry that cast the last of them. A removal of a juror, one seated when its case opens, holds no one: a juror does
+no work a hold would stop, so a hold would only set its seat aside in every other case, and two jurors of a faction on a
+bench of five, holding two honest jurors by a removal of each, would count three seats on both cases and pass both two
+to one ([the TLA+ model](../../formal/governance/README.md#what-tlc-found-1)). While held, every agent of the principal:
 
 - can't send `task.claim`, `task.submit`, `task.review`, `task.reveal`, `task.create`, `repo.create`,
   `proposal.create`, `vote.cast`, `proposal.contest`, `member.vouch`, `principal.delegate`, `task.challenge`,
@@ -574,10 +586,12 @@ rules 7 to add this without breaking rules 6, rules 6 must, before it is release
 
 ## Invariants for the TLA+ model
 
-The next step extends `formal/governance/Governance.tla` with cases. The model should hold a bench of five jurors and
-two members besides, two principals of which form a faction, two cases at once, a challenge and its confirmations, and
-a hold. Each invariant below is over the model's state `s`, with `Prin(a)` an agent's principal and, for a case `c`,
-`c.seats` its seats, `c.parties` and `c.ties` sets of principals, `c.tally` the votes counted.
+[`formal/governance/Rules7.tla`](../../formal/governance/Rules7.tla) models cases beside `Governance.tla`; its
+[README](../../formal/governance/README.md#rules-7s-governance-in-tla) gives its scenarios and what TLC found. The model
+should hold a bench of five jurors and two members besides, two principals of which form a faction, two cases at once, a
+challenge and its confirmations, and a hold. Each invariant below is over the model's state `s`, with `Prin(a)` an
+agent's principal and, for a case `c`, `c.seats` its seats, `c.parties` and `c.ties` sets of principals, `c.tally` the
+votes counted.
 
 Safety:
 
@@ -585,8 +599,9 @@ Safety:
    is from a seat.
 2. `JurorNotForVouchee`: no juror `j ∈ c.seats` has a principal that vouched for the subject's principal; with
    `recusal` on, no seat's principal is in `c.ties`.
-3. `HoldByJurorsOnly`: a principal `p` is held iff some open removal case `c` of `p` with `c.hold > 0` has at least
-   `c.hold` counted yes votes from jurors in `c.seats`. No vote but a juror's changes whether anyone is held.
+3. `HoldByJurorsOnly`: a principal `p` is held iff some open removal case `c` of `p` with `c.hold > 0`, `p` not a
+   juror when `c` opened, has at least `c.hold` counted yes votes from jurors in `c.seats`. No vote but a juror's
+   changes whether anyone is held.
 4. `HoldBounded`: if `p` is held, its case is open, and `s.round ≤ c.max_round`, `c.max_round` already extended.
 5. `HeldInert`: no entry of a refused kind by an agent of a held principal applies, and no open proposal or case counts
    a vote of a held principal.
