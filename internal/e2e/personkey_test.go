@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"strings"
@@ -19,7 +20,9 @@ import (
 // does, in a rules-5 swarm: the founder's person binds the root key with a recovery key, and bob's person is admitted
 // by it. Each binding lands as a principal.person_key that rules 5 keeps without reading, on both replicas, and
 // changes nothing else. A line for another swarm, one an agent of another principal carries, and bob's admission
-// before the root's key signs it are refused before anything is sent.
+// before the root's key signs it are refused before anything is sent. The root line attached twice at once is logged
+// once, and attached again later is refused; bob removing his key, binding it again and removing it again logs three
+// entries, the last two removals' lines the same.
 func TestPersonKeyThroughTheBridge(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -74,13 +77,17 @@ func TestPersonKeyThroughTheBridge(t *testing.T) {
 			t.Fatalf("attaching %.60s…: %v, want %q", c.line, err, c.want)
 		}
 	}
-	for _, c := range []struct {
-		client *bridge.Client
-		line   string
-	}{{fc, rootLine}, {bc, sign(admission, bobKey, root)}} {
-		if err := c.client.Call(ctx, "/person-key", map[string]any{"line": c.line}, nil); err != nil {
-			t.Fatalf("attaching %.60s…: %v", c.line, err)
-		}
+	twice := make(chan error, 2)
+	for range 2 {
+		go func() { twice <- fc.Call(ctx, "/person-key", map[string]any{"line": rootLine}, nil) }()
+	}
+	if e1, e2 := <-twice, <-twice; (e1 == nil) == (e2 == nil) {
+		t.Fatalf("the root line attached twice at once: %v and %v, want one logged and one refused", e1, e2)
+	} else if err := cmp.Or(e1, e2); !strings.Contains(err.Error(), "it is logged already") {
+		t.Fatalf("the root line attached twice at once: %v", err)
+	}
+	if err := bc.Call(ctx, "/person-key", map[string]any{"line": sign(admission, bobKey, root)}, nil); err != nil {
+		t.Fatalf("attaching bob's admission: %v", err)
 	}
 
 	for _, b := range []*bridge.Bridge{fb, bob} {
@@ -122,7 +129,32 @@ func TestPersonKeyThroughTheBridge(t *testing.T) {
 		t.Fatalf("bob's binding alone: %v, %+v", err, logged)
 	}
 	if err := fc.Call(ctx, "/person-key", map[string]any{"line": rootLine}, nil); err == nil ||
-		!strings.Contains(err.Error(), "the log already holds this binding") {
+		!strings.Contains(err.Error(), "it is logged already") {
 		t.Fatalf("attaching the root line again: %v", err)
+	}
+
+	bobRec := persontest.Ed25519(persontest.Seed("e2e bob recovery"))
+	bobNow := person.Binding{Key: bobKey.Key.String()}
+	withRec := person.Binding{Key: bobKey.Key.String(), Recovery: bobRec.Key.String()}
+	removal := sign(person.Line{Swarm: id, Principal: bobPrincipal, Previous: withRec,
+		Action: person.Action{Recovery: bobRec.Key.String(), Strike: true}}, bobRec)
+	for i, l := range []string{
+		sign(person.Line{Swarm: id, Principal: bobPrincipal, Previous: bobNow,
+			Action: person.Action{Key: bobKey.Key.String(), Recovery: bobRec.Key.String()}}, bobRec, bobKey),
+		removal,
+		sign(person.Line{Swarm: id, Principal: bobPrincipal, Previous: person.Binding{Recovery: bobRec.Key.String()},
+			Action: person.Action{Key: bobKey.Key.String(), Recovery: bobRec.Key.String()}}, bobKey, bobRec),
+		removal,
+	} {
+		if err := bc.Call(ctx, "/person-key", map[string]any{"line": l}, nil); err != nil {
+			t.Fatalf("bob's change %d: %v", i, err)
+		}
+	}
+	logged = nil
+	if err := bc.Call(ctx, "/person-keys?principal="+bobPrincipal, nil, &logged); err != nil {
+		t.Fatal(err)
+	}
+	if b := logged[bobPrincipal]; b.Key != "" || b.Recovery != bobRec.Key.String() {
+		t.Fatalf("bob's binding after removing his key twice: %+v", b)
 	}
 }

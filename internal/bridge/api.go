@@ -787,20 +787,21 @@ func (b *Bridge) api() http.Handler {
 			err = b.personKeyRefusalLocked(l)
 			b.mu.Unlock()
 		}
-		if err == nil {
-			var seen map[string]bool
-			if _, seen, err = b.PersonBindings(); err == nil && seen[l.Principal+"\n"+canonicalAction(l.Action)] {
-				err = errors.New("the log already holds this binding: nothing to send")
-			}
-		}
 		if err != nil {
 			fail(w, err)
 			return
 		}
-		send(w, r, personKeyAction(l.Action), "", nil, "")
+		// Against the log once send has caught up with it, one send at a time, so two sends of one line log it once.
+		res, err := b.send(r.Context(), personKeyAction(l.Action), "", nil, "",
+			func(string, uint64) error { return b.personKeyStale(l) }, nil)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		j(w, res)
 	})
 	mux.HandleFunc("GET /person-keys", func(w http.ResponseWriter, r *http.Request) {
-		bound, _, err := b.PersonBindings()
+		bound, err := b.PersonBindings()
 		if err != nil {
 			fail(w, err)
 			return
