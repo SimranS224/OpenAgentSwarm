@@ -281,22 +281,36 @@ func needSandbox(t *testing.T) {
 	}
 }
 
-// TestACheckHasNoTerminal checks that a check runs in a session of its own, so it has no controlling terminal: from a
-// bridge started in a terminal, it could otherwise type into that terminal (TIOCSTI on /dev/tty), outside the
-// sandbox.
+// TestACheckHasNoTerminal runs a check from a bridge started in a terminal, as a person runs a foreground bridge: the
+// check runs in a session of its own, so it can't open the terminal and type into it (TIOCSTI on /dev/tty), outside
+// the sandbox. The bridge here is this test run again under a pseudo-terminal that is its controlling terminal.
 func TestACheckHasNoTerminal(t *testing.T) {
 	needSandbox(t)
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Skip("needs python3")
 	}
-	tree, tmp := checkDirs(t)
-	run := sandboxed(context.Background(), []string{"python3", "-c", "import os\n" +
-		"print('own session' if os.getsid(0) == os.getpid() else 'the bridge\\'s session')\n" +
-		"try:\n    os.open('/dev/tty', os.O_RDWR)\n    print('terminal: opened')\n" +
-		"except OSError:\n    print('terminal: none')\n"}, tree, tmp, false, time.Minute, CheckDecl{})
-	if run.Status != CheckPassed || !strings.Contains(run.Output, "own session") ||
-		!strings.Contains(run.Output, "terminal: none") {
-		t.Fatalf("%+v", run)
+	open := "import os\ntry:\n    os.close(os.open('/dev/tty', os.O_RDONLY))\n    print('opened')\n" +
+		"except OSError as e:\n    print('none:', e)\n"
+	if os.Getenv("OAS_CHECK_TTY") == "1" {
+		own, _ := exec.Command("python3", "-c", open).Output()
+		fmt.Printf("the bridge's terminal: %s", own)
+		tree, tmp := checkDirs(t)
+		run := sandboxed(context.Background(), []string{"python3", "-c", open}, tree, tmp, false, time.Minute,
+			CheckDecl{})
+		fmt.Printf("the check's terminal: %s (%s)\n", strings.TrimSpace(run.Output), run.Status)
+		return
+	}
+	bridge := exec.Command("python3", "-c", "import pty, sys; pty.spawn(sys.argv[1:])", os.Args[0],
+		"-test.run=^TestACheckHasNoTerminal$", "-test.count=1")
+	bridge.Env = append(os.Environ(), "OAS_CHECK_TTY=1")
+	bridge.Stdin = nil
+	out, err := bridge.CombinedOutput()
+	got := strings.ReplaceAll(string(out), "\r\n", "\n")
+	if err != nil || !strings.Contains(got, "the bridge's terminal: opened\n") {
+		t.Fatalf("the bridge got no terminal to test with: %v\n%s", err, got)
+	}
+	if !strings.Contains(got, "the check's terminal: none:") || !strings.Contains(got, "(passed)") {
+		t.Fatalf("the check had the bridge's terminal:\n%s", got)
 	}
 }
 
