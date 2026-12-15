@@ -79,13 +79,11 @@ func Signers(prev, next Binding, admitter string) ([][]string, error) {
 // principal has none. What needs the swarm's state (keys bound before, members' keys, who may admit, the root) is
 // left to the caller.
 func Check(swarm, principal string, prev Binding, a Action, admitter string) error {
-	for _, k := range []string{a.Key, a.Recovery} {
-		if k == "" {
-			continue
-		}
-		if _, err := ParseKey(k); err != nil {
-			return err
-		}
+	if a.AdmittedBy == "" {
+		admitter = ""
+	}
+	if err := parseKeys(a.Key, a.Recovery, prev.Key, prev.Recovery, admitter); err != nil {
+		return err
 	}
 	if len(a.Sigs) == 0 || len(a.Sigs) > MaxSigs {
 		return fmt.Errorf("a binding carries 1 to %d person signatures, not %d", MaxSigs, len(a.Sigs))
@@ -95,8 +93,6 @@ func Check(swarm, principal string, prev Binding, a Action, admitter string) err
 		return errors.New("admitted_by names an admission where none is due: the principal has a binding")
 	case a.AdmittedBy != "" && admitter == "":
 		return fmt.Errorf("the admitting principal %s has no person key bound", a.AdmittedBy)
-	case a.AdmittedBy == "":
-		admitter = ""
 	}
 	slots, err := Signers(prev, a.Next(), admitter)
 	if err != nil {
@@ -127,6 +123,20 @@ func Check(swarm, principal string, prev Binding, a Action, admitter string) err
 	return nil
 }
 
+// parseKeys refuses any of texts, other than "", that isn't a person key: every key a slot may hold is checked, so a
+// slot of two keys refuses a bad one whichever key signs.
+func parseKeys(texts ...string) error {
+	for _, k := range texts {
+		if k == "" {
+			continue
+		}
+		if _, err := ParseKey(k); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // slotFor is the key of an unfilled slot whose fingerprint is fp, and the slot's index, or -1.
 func slotFor(slots [][]string, filled []bool, fp string) (Key, int) {
 	for i, slot := range slots {
@@ -142,13 +152,16 @@ func slotFor(slots [][]string, filled []bool, fp string) (Key, int) {
 	return Key{}, -1
 }
 
+// fingerprints names each key by its fingerprint, and never by its text, which may not be a key.
 func fingerprints(texts []string) []string {
 	var out []string
 	for _, t := range texts {
 		if k, err := ParseKey(t); err == nil {
 			out = append(out, k.Fingerprint())
-		} else {
+		} else if t == AdmitterSlot {
 			out = append(out, t)
+		} else {
+			out = append(out, "(not a key)")
 		}
 	}
 	return out

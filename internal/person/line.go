@@ -42,9 +42,10 @@ func (l Line) String() string {
 	return LinePrefix + base64.RawURLEncoding.EncodeToString(c)
 }
 
-// ParseLine reads a binding line, with any space around it.
+// ParseLine reads a binding line, with any spaces, tabs or line ends around it. Its body is unpadded base64url and
+// nothing else; its JSON reads as DecodeAction reads an action, and its swarm and principal are printable ASCII.
 func ParseLine(s string) (Line, error) {
-	s = strings.TrimSpace(s)
+	s = strings.Trim(s, " \t\r\n")
 	b64, ok := strings.CutPrefix(s, LinePrefix)
 	if !ok {
 		return Line{}, fmt.Errorf("a binding line starts with %s", LinePrefix)
@@ -52,7 +53,10 @@ func ParseLine(s string) (Line, error) {
 	if len(s) > maxLine {
 		return Line{}, fmt.Errorf("a binding line is at most %d bytes", maxLine)
 	}
-	raw, err := base64.RawURLEncoding.DecodeString(b64)
+	if strings.Trim(b64, base64url) != "" {
+		return Line{}, errors.New("a binding line's body is unpadded base64url and nothing else: was it cut when pasted?")
+	}
+	raw, err := base64.RawURLEncoding.Strict().DecodeString(b64)
 	if err != nil {
 		return Line{}, errors.New("a binding line's body isn't base64url: was it cut when pasted?")
 	}
@@ -66,8 +70,13 @@ func ParseLine(s string) (Line, error) {
 	return l, nil
 }
 
+const base64url = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+
 // decodeLine reads a line's JSON by its fields' exact names, as DecodeAction reads its action.
 func decodeLine(raw []byte) (Line, error) {
+	if err := readable(raw); err != nil {
+		return Line{}, err
+	}
 	if err := noRepeatedKeys(raw); err != nil {
 		return Line{}, err
 	}
@@ -83,6 +92,12 @@ func decodeLine(raw []byte) (Line, error) {
 		if *f.to, err = stringField(m, f.name); err != nil {
 			return Line{}, err
 		}
+	}
+	if err := identifier("swarm", l.Swarm); err != nil {
+		return Line{}, err
+	}
+	if err := identifier("principal", l.Principal); err != nil {
+		return Line{}, err
 	}
 	if raw, ok := m["previous"]; ok && string(raw) != "null" {
 		pm, err := exactObject(raw, "key", "recovery")
@@ -115,13 +130,8 @@ func (l Line) Statement() Statement {
 // It refuses a line whose change the rules refuse whatever the state, and a signature that doesn't verify or that no
 // slot asks for.
 func (l Line) Missing() ([][]string, error) {
-	for _, k := range []string{l.Action.Key, l.Action.Recovery, l.Admitter} {
-		if k == "" {
-			continue
-		}
-		if _, err := ParseKey(k); err != nil {
-			return nil, err
-		}
+	if err := parseKeys(l.Action.Key, l.Action.Recovery, l.Previous.Key, l.Previous.Recovery, l.Admitter); err != nil {
+		return nil, err
 	}
 	if l.Action.AdmittedBy != "" && !l.Previous.Empty() {
 		return nil, errors.New("admitted_by names an admission where none is due: the principal has a binding")

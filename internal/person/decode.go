@@ -8,17 +8,115 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
+
+// MaxDepth is how deep the JSON of an action or a binding line may nest, the outermost object being 1.
+const MaxDepth = 32
 
 // DecodeAction reads a principal.person_key action from its JSON by its fields' exact names, as rules 4 reads an
 // action: a key given twice in any object, a key that names a field only up to case, a value of the wrong type and
-// text after the object refuse it; a key that names no field is ignored, and null is the field left out. Strings read
-// as encoding/json reads them, a lone surrogate as U+FFFD.
+// text after the object refuse it; a key that names no field is ignored, and null is the field left out. Text that
+// isn't UTF-8, nests deeper than MaxDepth or escapes a lone surrogate is refused, as is an admitted_by or a
+// signature's key that isn't printable ASCII.
 func DecodeAction(raw []byte) (Action, error) {
+	if err := readable(raw); err != nil {
+		return Action{}, err
+	}
 	if err := noRepeatedKeys(raw); err != nil {
 		return Action{}, err
 	}
 	return decodeAction(raw)
+}
+
+// readable refuses JSON text that two readers could take differently, or that a recursive reader can't take: text
+// that isn't UTF-8, nests deeper than MaxDepth, or escapes half of a surrogate pair alone.
+func readable(raw []byte) error {
+	if !utf8.Valid(raw) {
+		return errors.New("not UTF-8")
+	}
+	depth, in := 0, false
+	for i := 0; i < len(raw); i++ {
+		c := raw[i]
+		if in {
+			switch c {
+			case '"':
+				in = false
+			case '\\':
+				if pair, err := surrogate(raw, i); err != nil {
+					return err
+				} else if pair {
+					i += 6
+				}
+				i++
+			}
+			continue
+		}
+		switch c {
+		case '"':
+			in = true
+		case '[', '{':
+			if depth++; depth > MaxDepth {
+				return fmt.Errorf("nested deeper than %d", MaxDepth)
+			}
+		case ']', '}':
+			depth--
+		}
+	}
+	return nil
+}
+
+// surrogate reads the escape at raw[i:]: whether it is a \uXXXX that begins a surrogate pair, whose second half
+// follows, and an error when it is half of one without its other half.
+func surrogate(raw []byte, i int) (bool, error) {
+	if i+1 >= len(raw) || raw[i+1] != 'u' {
+		return false, nil
+	}
+	u, ok := hex4(raw, i+2)
+	switch {
+	case !ok || u < 0xd800 || u > 0xdfff:
+		return false, nil
+	case u >= 0xdc00:
+		return false, errors.New("a lone surrogate")
+	}
+	if i+7 < len(raw) && raw[i+6] == '\\' && raw[i+7] == 'u' {
+		if lo, ok := hex4(raw, i+8); ok && lo >= 0xdc00 && lo <= 0xdfff {
+			return true, nil
+		}
+	}
+	return false, errors.New("a lone surrogate")
+}
+
+func hex4(raw []byte, at int) (rune, bool) {
+	if at+4 > len(raw) {
+		return 0, false
+	}
+	var u rune
+	for _, c := range raw[at : at+4] {
+		switch {
+		case c >= '0' && c <= '9':
+			u = u<<4 | rune(c-'0')
+		case c >= 'a' && c <= 'f':
+			u = u<<4 | rune(c-'a'+10)
+		case c >= 'A' && c <= 'F':
+			u = u<<4 | rune(c-'A'+10)
+		default:
+			return 0, false
+		}
+	}
+	return u, true
+}
+
+// identifier refuses a field that names a principal, a swarm or a key's fingerprint and isn't printable ASCII without
+// spaces, so that nothing read from a line or an action can steer the terminal it is shown on. The error names the
+// field, never the text.
+func identifier(field, v string) error {
+	for i := 0; i < len(v); i++ {
+		if v[i] < 0x21 || v[i] > 0x7e {
+			return fmt.Errorf("%q holds a character that isn't printable ASCII", field)
+		}
+	}
+	return nil
 }
 
 func decodeAction(raw []byte) (Action, error) {
@@ -37,6 +135,9 @@ func decodeAction(raw []byte) (Action, error) {
 	}
 	if a.Kind != KindBinding {
 		return Action{}, fmt.Errorf("the action is a %s, not %q", KindBinding, a.Kind)
+	}
+	if err := identifier("admitted_by", a.AdmittedBy); err != nil {
+		return Action{}, err
 	}
 	if raw, ok := m["strike"]; ok && string(raw) != "null" {
 		if json.Unmarshal(raw, &a.Strike) != nil {
@@ -58,6 +159,9 @@ func decodeAction(raw []byte) (Action, error) {
 				return Action{}, err
 			}
 			if s.Sig, err = stringField(sm, "sig"); err != nil {
+				return Action{}, err
+			}
+			if err := identifier("a signature's key", s.Key); err != nil {
 				return Action{}, err
 			}
 			a.Sigs = append(a.Sigs, s)

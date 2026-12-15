@@ -223,13 +223,36 @@ def check_person_statement(v):
 
 
 def check_person_action(v):
+    """A json_hex vector is read as its bytes and, where they decode with an encoded surrogate let through, as that
+    text too, which a Python caller could hand over as a str: both must read alike."""
+    texts = [v["json"]] if "json" in v else [bytes.fromhex(v["json_hex"])]
+    if "json_hex" in v:
+        try:
+            texts.append(texts[0].decode("utf-8", "surrogatepass"))
+        except UnicodeDecodeError:
+            pass
+    for text in texts:
+        try:
+            a = person.decode_action(text)
+        except person.Refused as e:
+            if v["valid"]:
+                return "refused: %s" % e
+            continue
+        if not v["valid"]:
+            return "accepted as %s; the vector refuses it" % type(text).__name__
+        if a != v["action"]:
+            return "read as %r" % a
+    return None
+
+
+def check_person_line(v):
     try:
-        a = person.decode_action(v["json"])
+        line = person.parse_line(v["text"])
     except person.Refused as e:
         return None if not v["valid"] else "refused: %s" % e
     if not v["valid"]:
         return "accepted; the vector refuses it"
-    return None if a == v["action"] else "read as %r" % a
+    return None if line == v["line"] else "read as %r" % line
 
 
 def check_person_binding(v):
@@ -272,7 +295,7 @@ CHECKS = {"jcs": check_jcs, "jcs-number": check_number, "did-key": check_did, "e
           "state-multiproof": check_multiproof, "exit-certificate": check_exit_certificate,
           "drand-beacon": check_beacon, "person-key": check_person_key, "sshsig": check_sshsig,
           "person-statement": check_person_statement, "person-binding": check_person_binding,
-          "person-action": check_person_action}
+          "person-action": check_person_action, "person-line": check_person_line}
 
 
 def run(root):

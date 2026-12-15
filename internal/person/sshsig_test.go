@@ -88,7 +88,14 @@ func TestPersonVectors(t *testing.T) {
 	var acts []actionVector
 	readVectors(t, "actions.json", &acts)
 	for _, v := range acts {
-		a, err := person.DecodeAction([]byte(v.JSON))
+		raw, err := hex.DecodeString(v.JSONHex)
+		if err != nil || (v.JSON == nil) == (v.JSONHex == "") {
+			t.Fatalf("action %q: its text is json or json_hex, one of them", v.Name)
+		}
+		if v.JSON != nil {
+			raw = []byte(*v.JSON)
+		}
+		a, err := person.DecodeAction(raw)
 		if (err == nil) != v.Valid {
 			t.Errorf("action %q: valid %v, the vector says %v (%v)", v.Name, err == nil, v.Valid, err)
 			continue
@@ -99,7 +106,20 @@ func TestPersonVectors(t *testing.T) {
 			t.Errorf("action %q: read as %+v", v.Name, a)
 		}
 	}
-	if len(keys) < 10 || len(sigs) < 20 || len(sts) < 5 || len(binds) < 20 || len(acts) < 20 {
+	var lines []lineVector
+	readVectors(t, "lines.json", &lines)
+	for _, v := range lines {
+		l, err := person.ParseLine(v.Text)
+		if (err == nil) != v.Valid {
+			t.Errorf("line %q: valid %v, the vector says %v (%v)", v.Name, err == nil, v.Valid, err)
+			continue
+		}
+		if err == nil && (l.Swarm != v.Line["swarm"] || l.Principal != v.Line["principal"] ||
+			l.Admitter != v.Line["admitter"] || l.Action.Key != v.Line["action"].(map[string]any)["key"]) {
+			t.Errorf("line %q: read as %+v", v.Name, l)
+		}
+	}
+	if len(keys) < 10 || len(sigs) < 20 || len(sts) < 5 || len(binds) < 20 || len(acts) < 20 || len(lines) < 20 {
 		t.Fatalf("%d keys, %d signatures, %d statements, %d bindings: the files are short", len(keys), len(sigs),
 			len(sts), len(binds))
 	}

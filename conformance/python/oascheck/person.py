@@ -18,8 +18,13 @@ MAX_SIG = 1024
 MAX_SIGS = 3
 USER_PRESENCE = 0x01
 STATEMENT_RULES = 7
+MAX_DEPTH = 32
+MAX_LINE = 16 << 10
+LINE_PREFIX = "oas-person-bind:"
 _B64 = re.compile(r"[A-Za-z0-9+/]*={0,2}")
 _SURROGATE = re.compile("[\ud800-\udfff]")
+_IDENTIFIER = re.compile(r"[\x21-\x7e]*")
+_ESCAPE = re.compile(r"\\(u([0-9A-Fa-f]{4})|.)", re.S)
 
 
 class Refused(ValueError):
@@ -125,7 +130,7 @@ def parse_key_blob(blob):
 
 def parse_key(text):
     """A key's text: its type, one space and the standard base64 of its blob, at most 256 bytes, nothing else."""
-    if len(text.encode("utf-8")) > MAX_KEY_TEXT:
+    if len(text.encode("utf-8", "surrogatepass")) > MAX_KEY_TEXT:
         raise Refused("a person key is at most %d bytes" % MAX_KEY_TEXT)
     typ, sep, b64 = text.partition(" ")
     if not sep or not typ or not b64:
@@ -268,13 +273,22 @@ def _string_field(obj, name):
     return text(v)
 
 
+def _identifier(field, v):
+    """Refused unless v, a principal's, swarm's or fingerprint's name, is printable ASCII without spaces; the error
+    names the field, never the text."""
+    if not _IDENTIFIER.fullmatch(v):
+        raise Refused("%r holds a character that isn't printable ASCII" % field)
+
+
 def action_fields(obj):
     """A principal.person_key action read by its fields' exact names, as Go's DecodeAction reads it: every field given,
-    null the field left out; a value of the wrong type is refused."""
+    null the field left out; a value of the wrong type, or an admitted_by or signature key that isn't printable ASCII,
+    is refused."""
     _exact(obj, _ACTION_FIELDS, "a principal.person_key action: ")
     a = {k: _string_field(obj, k) for k in ("oas", "key", "recovery", "admitted_by")}
     if a["oas"] != "principal.person_key":
         raise Refused("the action is a principal.person_key, not %r" % a["oas"])
+    _identifier("admitted_by", a["admitted_by"])
     strike = obj.get("strike")
     if strike is not None and type(strike) is not bool:
         raise Refused("'strike' isn't true or false")
@@ -285,7 +299,9 @@ def action_fields(obj):
     a["sigs"] = []
     for s in sigs or []:
         _exact(s, ("key", "sig"), 'a signature in "sigs": ')
-        a["sigs"].append({"key": _string_field(s, "key"), "sig": _string_field(s, "sig")})
+        sig = {"key": _string_field(s, "key"), "sig": _string_field(s, "sig")}
+        _identifier("a signature's key", sig["key"])
+        a["sigs"].append(sig)
     return a
 
 
@@ -303,17 +319,95 @@ def _no_constant(name):
     raise Refused("%s isn't JSON" % name)
 
 
+def _readable(s):
+    """Refused for text two readers could take differently, or that a recursive reader can't take: nesting deeper
+    than MAX_DEPTH, or half of a surrogate pair alone, escaped or not."""
+    if _SURROGATE.search(s):
+        raise Refused("a lone surrogate")
+    depth, i, n = 0, 0, len(s)
+    while i < n:
+        c = s[i]
+        if c == '"':
+            i += 1
+            while i < n and s[i] != '"':
+                if s[i] == "\\":
+                    m = _ESCAPE.match(s, i)
+                    if m is None:
+                        break
+                    u = int(m.group(2), 16) if m.group(2) else -1
+                    if 0xdc00 <= u <= 0xdfff:
+                        raise Refused("a lone surrogate")
+                    if 0xd800 <= u <= 0xdbff:
+                        lo = _ESCAPE.match(s, m.end())
+                        if not (lo and lo.group(2) and 0xdc00 <= int(lo.group(2), 16) <= 0xdfff):
+                            raise Refused("a lone surrogate")
+                        m = lo
+                    i = m.end()
+                else:
+                    i += 1
+        elif c in "[{":
+            depth += 1
+            if depth > MAX_DEPTH:
+                raise Refused("nested deeper than %d" % MAX_DEPTH)
+        elif c in "]}":
+            depth -= 1
+        i += 1
+    return s
+
+
+def _loads(raw):
+    """One JSON value from text, or from bytes that are UTF-8 with no byte order mark, with no key given twice in any
+    object; numbers aren't kept."""
+    if isinstance(raw, (bytes, bytearray)):
+        try:
+            raw = bytes(raw).decode("utf-8")
+        except UnicodeDecodeError:
+            raise Refused("not UTF-8")
+    _readable(raw)
+    try:
+        return json.loads(raw, object_pairs_hook=_pairs, parse_constant=_no_constant, parse_int=lambda s: 0,
+                          parse_float=lambda s: 0.0)
+    except Refused:
+        raise
+    except (ValueError, RecursionError):
+        raise Refused("not JSON")
+
+
 def decode_action(raw):
     """A principal.person_key action from its JSON text: one object with nothing after it and no key given twice in
     any object, read by action_fields."""
+    return action_fields(_loads(raw))
+
+
+def parse_line(text):
+    """A binding line, with any spaces, tabs or line ends around it: oas-person-bind: and the unpadded base64url of
+    its JSON, nothing else; the JSON read as an action's, its swarm and principal printable ASCII."""
+    text = text.strip(" \t\r\n")
+    if not text.startswith(LINE_PREFIX):
+        raise Refused("a binding line starts with %s" % LINE_PREFIX)
+    if len(text.encode("utf-8", "surrogatepass")) > MAX_LINE:
+        raise Refused("a binding line is at most %d bytes" % MAX_LINE)
+    body = text[len(LINE_PREFIX):]
     try:
-        obj = json.loads(raw, object_pairs_hook=_pairs, parse_constant=_no_constant, parse_int=lambda s: 0,
-                         parse_float=lambda s: 0.0)
-    except Refused:
-        raise
+        raw = base64.urlsafe_b64decode(body + "=" * (-len(body) % 4))
     except ValueError:
-        raise Refused("not JSON")
-    return action_fields(obj)
+        raise Refused("a binding line's body isn't base64url")
+    if base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=") != body:
+        raise Refused("a binding line's body is unpadded base64url and nothing else")
+    obj = _exact(_loads(raw), ("swarm", "principal", "previous", "action", "admitter"), "a binding line: ")
+    line = {k: _string_field(obj, k) for k in ("swarm", "principal", "admitter")}
+    _identifier("swarm", line["swarm"])
+    _identifier("principal", line["principal"])
+    prev = obj.get("previous")
+    if prev is not None:
+        _exact(prev, ("key", "recovery"), '"previous": ')
+    line["previous"] = {k: _string_field(prev or {}, k) for k in ("key", "recovery")}
+    if obj.get("action") is None:
+        raise Refused("a binding line carries a principal.person_key action")
+    line["action"] = action_fields(obj["action"])
+    if not line["swarm"] or not line["principal"]:
+        raise Refused("a binding line names its swarm and principal")
+    return line
 
 
 def binding_statement(swarm, principal, prev, action):
@@ -355,7 +449,9 @@ def check_binding(swarm, principal, prev, action, admitter):
     """Refused unless action's signatures are exactly one by a key of each slot signers gives, each over the
     binding's statement; what needs the swarm's state is left to the state machine of rules 7."""
     action = action_fields(action)
-    for k in (action["key"], action["recovery"]):
+    if not action["admitted_by"]:
+        admitter = ""
+    for k in (action["key"], action["recovery"], prev.get("key", ""), prev.get("recovery", ""), admitter):
         if k:
             parse_key(k)
     sigs = action.get("sigs") or []

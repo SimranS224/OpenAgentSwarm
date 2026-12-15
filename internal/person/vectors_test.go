@@ -72,12 +72,24 @@ type bindingVector struct {
 }
 
 type actionVector struct {
-	Name  string `json:"name"`
-	JSON  string `json:"json"`
-	Valid bool   `json:"valid"`
+	Name string  `json:"name"`
+	JSON *string `json:"json,omitempty"`
+	// JSONHex is the action's text in hex, in place of JSON, when it isn't UTF-8.
+	JSONHex string `json:"json_hex,omitempty"`
+	Valid   bool   `json:"valid"`
 	// Action is the action as read, every field given: oas, key, recovery, admitted_by, strike and sigs.
 	Action map[string]any `json:"action,omitempty"`
 	Error  string         `json:"error,omitempty"`
+}
+
+type lineVector struct {
+	Name  string `json:"name"`
+	Text  string `json:"text"`
+	Valid bool   `json:"valid"`
+	// Line is the line as read, every field given: swarm, principal, previous, action as an action vector gives it,
+	// and admitter.
+	Line  map[string]any `json:"line,omitempty"`
+	Error string         `json:"error,omitempty"`
 }
 
 // Test-only keys, derived from fixed names; no person uses them.
@@ -401,8 +413,32 @@ func actionVectors() []actionVector {
 		{"null for each field but oas", head + `,"recovery":null,"admitted_by":null,"strike":null,"sigs":null}`},
 		{"a key that names no field, ignored", head + `,"note":{"a":[1,2.5e400,true,null]},"sigs":[]}`},
 		{"white space around it", " \n\t" + head + `,"sigs":[]}` + "\n "},
-		{"a lone surrogate, read as U+FFFD", head + `,"admitted_by":"anon:\ud800","sigs":[]}`},
-		{"a low surrogate before a pair", head + `,"admitted_by":"\udc00\ud83d\uddf3\ud800A","sigs":[]}`},
+		{"a surrogate pair", head + `,"note":"\ud83d\uddf3","sigs":[]}`},
+		{"a surrogate pair in upper-case hex", head + `,"note":"\uD83D\uDDF3","sigs":[]}`},
+		{"a lone high surrogate", head + `,"note":"\ud800","sigs":[]}`},
+		{"a lone low surrogate", head + `,"note":"\udc00","sigs":[]}`},
+		{"a low surrogate before a pair", head + `,"note":"\udc00\ud83d\uddf3","sigs":[]}`},
+		{"a high surrogate then a letter", head + `,"note":"\ud800\u0041","sigs":[]}`},
+		{"a high surrogate at the end of the text", `{"note":"\ud800`},
+		{"a surrogate pair turned around", head + `,"note":"\udc00\ud800","sigs":[]}`},
+		{"a backslash escaped before ud800, which is no surrogate", head + `,"note":"\\ud800","sigs":[]}`},
+		{"a lone surrogate in admitted_by", head + `,"admitted_by":"anon:\ud800","sigs":[]}`},
+		{"a lone surrogate as a key that names no field", head + `,"note":{"\ud800":1}}`},
+		{"nested 32 deep", head + `,"note":` + strings.Repeat("[", person.MaxDepth-1) +
+			strings.Repeat("]", person.MaxDepth-1) + `}`},
+		{"nested 33 deep", head + `,"note":` + strings.Repeat("[", person.MaxDepth) +
+			strings.Repeat("]", person.MaxDepth) + `}`},
+		{"nested 33 deep in objects", head + `,"note":` + strings.Repeat(`{"a":`, person.MaxDepth) + "1" +
+			strings.Repeat("}", person.MaxDepth) + `}`},
+		{"nested 2000 deep", head + `,"note":` + strings.Repeat("[", 2000) + strings.Repeat("]", 2000) + `}`},
+		{"brackets in a string, which nest nothing", head + `,"note":"` + strings.Repeat("[{", 40) + `\"]"}`},
+		{"a byte order mark before it", "\ufeff" + head + `,"sigs":[]}`},
+		{"admitted_by with an escape character", head + `,"admitted_by":"anon:\u001b[2K","sigs":[]}`},
+		{"admitted_by with a space", head + `,"admitted_by":"anon: 9e2b","sigs":[]}`},
+		{"admitted_by with DEL", head + `,"admitted_by":"anon:\u007f","sigs":[]}`},
+		{"admitted_by with a letter that isn't ASCII", head + `,"admitted_by":"anon:é","sigs":[]}`},
+		{"a signature's key with an escape character", head +
+			`,"sigs":[{"key":"SHA256:\u001b]52;c;eA==\u0007","sig":"AAAA"}]}`},
 		{"strike 1", head + `,"strike":1}`},
 		{"strike 0", head + `,"strike":0}`},
 		{"strike \"true\"", head + `,"strike":"true"}`},
@@ -427,7 +463,6 @@ func actionVectors() []actionVector {
 		{"key given twice", head + `,"key":` + q(k) + `}`},
 		{"a signature's key given twice", head + `,"sigs":[{"key":"SHA256:x","key":"SHA256:x","sig":"AAAA"}]}`},
 		{"a key given twice inside a key that names no field", head + `,"note":{"a":1,"a":1}}`},
-		{"two lone surrogates as keys, both U+FFFD", head + `,"note":{"\ud800":1,"\udbff":1}}`},
 		{"text after the object", head + `} {}`},
 		{"a letter after the object", head + `}x`},
 		{"NaN in a key that names no field", head + `,"note":NaN}`},
@@ -436,19 +471,122 @@ func actionVectors() []actionVector {
 		{"a string", q("principal.person_key")},
 		{"nothing", ``},
 	}
+	notText := []struct{ name, json string }{
+		{"a byte that isn't UTF-8", head + `,"note":"` + "\xff" + `","sigs":[]}`},
+		{"a surrogate encoded in UTF-8", head + `,"note":"` + "\xed\xa0\x80" + `","sigs":[]}`},
+		{"an overlong encoding of /", head + `,"note":"` + "\xc0\xaf" + `","sigs":[]}`},
+		{"a byte order mark before it, as bytes", "\xef\xbb\xbf" + head + `,"sigs":[]}`},
+		{"UTF-16", utf16le(head + `,"sigs":[]}`)},
+		{"UTF-8 bytes, with a letter that isn't ASCII in a key that names no field", head + `,"note":"é","sigs":[]}`},
+	}
 	var out []actionVector
-	for _, x := range ins {
-		v := actionVector{Name: x.name, JSON: x.json}
-		a, err := person.DecodeAction([]byte(x.json))
+	read := func(v actionVector, raw string) {
+		a, err := person.DecodeAction([]byte(raw))
 		if err != nil {
 			v.Error = err.Error()
 		} else {
-			sigs := []any{}
-			for _, s := range a.Sigs {
-				sigs = append(sigs, map[string]any{"key": s.Key, "sig": s.Sig})
-			}
-			v.Valid, v.Action = true, map[string]any{"oas": a.Kind, "key": a.Key, "recovery": a.Recovery,
-				"admitted_by": a.AdmittedBy, "strike": a.Strike, "sigs": sigs}
+			v.Valid, v.Action = true, actionMap(a)
+		}
+		out = append(out, v)
+	}
+	for _, x := range ins {
+		read(actionVector{Name: x.name, JSON: &x.json}, x.json)
+	}
+	for _, x := range notText {
+		read(actionVector{Name: x.name, JSONHex: hex.EncodeToString([]byte(x.json))}, x.json)
+	}
+	return out
+}
+
+func actionMap(a person.Action) map[string]any {
+	sigs := []any{}
+	for _, s := range a.Sigs {
+		sigs = append(sigs, map[string]any{"key": s.Key, "sig": s.Sig})
+	}
+	return map[string]any{"oas": a.Kind, "key": a.Key, "recovery": a.Recovery, "admitted_by": a.AdmittedBy,
+		"strike": a.Strike, "sigs": sigs}
+}
+
+func utf16le(s string) string {
+	var b []byte
+	for _, r := range s {
+		b = append(b, byte(r), byte(r>>8))
+	}
+	return string(b)
+}
+
+// lineVectors check person.ParseLine: a binding line's prefix, its body's base64url, and its JSON read as an action's.
+func lineVectors() []lineVector {
+	A, R := alice, aliceRec
+	root := person.Line{Swarm: vSwarm, Principal: vPrincipal, Action: person.Action{Key: A.Key.String()}}
+	root.Action.Sigs = []person.Sig{A.BindingSig(root.Statement())}
+	removal := person.Line{Swarm: vSwarm, Principal: vPrincipal,
+		Previous: person.Binding{Key: A.Key.String(), Recovery: R.Key.String()},
+		Action:   person.Action{Recovery: R.Key.String(), Strike: true}}
+	removal.Action.Sigs = []person.Sig{R.BindingSig(removal.Statement())}
+	admission := person.Line{Swarm: vSwarm, Principal: vPrincipal, Admitter: bob.Key.String(),
+		Action: person.Action{Key: A.Key.String(), AdmittedBy: vAdmitter}}
+	body := func(j string) string { return person.LinePrefix + base64.RawURLEncoding.EncodeToString([]byte(j)) }
+	q := func(s string) string { b, _ := json.Marshal(s); return string(b) }
+	act := `"action":{"oas":"principal.person_key","key":` + q(A.Key.String()) + `,"sigs":[]}`
+	who := `"swarm":` + q(vSwarm) + `,"principal":` + q(vPrincipal)
+	// leftover is a line whose body's last character carries a bit past its bytes, which only a lax reader drops.
+	leftover := func() string {
+		j := `{` + who + `,` + act + `}`
+		for len(j)%3 == 0 {
+			j = " " + j
+		}
+		s := body(j)
+		const alpha = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+		return s[:len(s)-1] + string(alpha[strings.IndexByte(alpha, s[len(s)-1])+1])
+	}
+	r := root.String()
+	ins := []struct{ name, text string }{
+		{"a root binding", r},
+		{"a key removed by the recovery key", removal.String()},
+		{"an admission, with the admitting person's key", admission.String()},
+		{"spaces, tabs and line ends around it", " \t\r\n" + r + "\r\n"},
+		{"fields in another order, and a key that names no field", body(`{"note":[1],` + act + `,` + who + `}`)},
+		{"a no-break space after it", r + "\u00a0"},
+		{"padded with =", body(`{`+who+`,`+act+` }`) + "="},
+		{"+ in its body", r[:40] + "+" + r[41:]},
+		{"a space inside its body", r[:40] + " " + r[40:]},
+		{"its body's last character carrying a bit past its bytes", leftover()},
+		{"cut short", r[:len(r)-5]},
+		{"another prefix", strings.Replace(r, person.LinePrefix, "oas-person-bond:", 1)},
+		{"the prefix in capitals", strings.Replace(r, person.LinePrefix, strings.ToUpper(person.LinePrefix), 1)},
+		{"an escape character in its swarm", body(`{"swarm":"oas1\u001b]52;c;eA==\u0007","principal":` +
+			q(vPrincipal) + `,` + act + `}`)},
+		{"an escape character in its principal", body(`{"swarm":` + q(vSwarm) + `,"principal":"anon:\u001b[1A",` +
+			act + `}`)},
+		{"a space in its principal", body(`{"swarm":` + q(vSwarm) + `,"principal":"anon: 9e2b",` + act + `}`)},
+		{"a letter that isn't ASCII in its principal", body(`{"swarm":` + q(vSwarm) + `,"principal":"anon:é",` + act +
+			`}`)},
+		{"an escape character in admitted_by", body(`{` + who + `,"action":{"oas":"principal.person_key","key":` +
+			q(A.Key.String()) + `,"admitted_by":"anon:\u009b2J","sigs":[]}}`)},
+		{"a lone surrogate in a key that names no field", body(`{` + who + `,"note":"\udfff",` + act + `}`)},
+		{"a body that isn't UTF-8", body(`{` + who + `,"note":"` + "\xfe" + `",` + act + `}`)},
+		{"a body nested 33 deep", body(`{` + who + `,"note":` + strings.Repeat("[", person.MaxDepth) +
+			strings.Repeat("]", person.MaxDepth) + `,` + act + `}`)},
+		{"a body with a byte order mark", body("\ufeff{" + who + `,` + act + `}`)},
+		{"a key given twice", body(`{` + who + `,"swarm":` + q(vSwarm) + `,` + act + `}`)},
+		{"Swarm for swarm", body(`{"Swarm":` + q(vSwarm) + `,"principal":` + q(vPrincipal) + `,` + act + `}`)},
+		{"no swarm", body(`{"principal":` + q(vPrincipal) + `,` + act + `}`)},
+		{"no action", body(`{` + who + `}`)},
+		{"an action of another kind", body(`{` + who + `,"action":{"oas":"vote.cast","sigs":[]}}`)},
+		{"previous a string", body(`{` + who + `,"previous":"none",` + act + `}`)},
+		{"text after the object", body(`{` + who + `,` + act + `}{}`)},
+	}
+	var out []lineVector
+	for _, x := range ins {
+		v := lineVector{Name: x.name, Text: x.text}
+		l, err := person.ParseLine(x.text)
+		if err != nil {
+			v.Error = err.Error()
+		} else {
+			v.Valid, v.Line = true, map[string]any{"swarm": l.Swarm, "principal": l.Principal,
+				"previous": map[string]any{"key": l.Previous.Key, "recovery": l.Previous.Recovery},
+				"action":   actionMap(l.Action), "admitter": l.Admitter}
 		}
 		out = append(out, v)
 	}
@@ -523,6 +661,22 @@ func bindingVectors() []bindingVector {
 	v.Action.Sigs[0].Key = B.Key.Fingerprint()
 	v = add("a key with a comment", person.Binding{}, b(A, none), "", none, false, A)
 	v.Action.Key += " alice"
+	resign := func(v *bindingVector, s persontest.Signer) {
+		v.Action.Sigs = []person.Sig{s.BindingSig(person.BindingStatement(v.Swarm, v.Principal, v.Previous, v.Action))}
+	}
+	small := person.Key{Type: person.TypeEd25519, Pub: persontest.SmallOrder[0].Pub}.String()
+	v = add("a key removed by the recovery key, the key removed not a key", b(A, R), b(none, R), "", none, true, R)
+	v.Previous.Key = person.TypeEd25519 + " AAAA"
+	resign(v, R)
+	v = add("a key removed by the recovery key, the key removed of small order", b(A, R), b(none, R), "", none, true, R)
+	v.Previous.Key = small
+	resign(v, R)
+	v = add("a key removed by itself, the recovery key kept of small order", b(A, R), b(none, R), "", none, true, A)
+	v.Previous.Recovery, v.Action.Recovery = small, small
+	resign(v, A)
+	v = add("an admission whose admitting person's key is of small order", person.Binding{}, b(A, none), vAdmitter, B,
+		false, A, B)
+	v.Admitter = small
 	for i := range out {
 		v := &out[i]
 		if err := person.Check(v.Swarm, v.Principal, v.Previous, v.Action, v.Admitter); err != nil {
@@ -551,8 +705,14 @@ func personFiles(t *testing.T) map[string][]byte {
 			"empty object.", statementVectors()),
 		"person/actions.json": file("person-action", "principal.person_key actions as JSON text, read by their "+
 			"fields' exact names: a key given twice, a key naming a field only up to case, a value of the wrong "+
-			"type or text after the object refuses one; a key naming no field is ignored, null is a field left "+
-			"out, and a lone surrogate reads as U+FFFD. Each valid one's action as read.", actionVectors()),
+			"type, text after the object, text that isn't UTF-8 (given as json_hex), nesting deeper than 32, a "+
+			"lone surrogate, or an admitted_by or signature key that isn't printable ASCII refuses one; a key "+
+			"naming no field is ignored and null is a field left out. Each valid one's action as read.",
+			actionVectors()),
+		"person/lines.json": file("person-line", "Binding lines as a person pastes them: oas-person-bind: and the "+
+			"unpadded base64url of the line's JSON, nothing else in the body, with spaces, tabs and line ends "+
+			"around it; the JSON read as an action's, its swarm and principal printable ASCII. Each valid one's "+
+			"line as read.", lineVectors()),
 		"person/bindings.json": file("person-binding", "principal.person_key actions on a binding as it stands, "+
 			"with the admitting principal's key, and whether their signatures are exactly the ones the change "+
 			"needs, each over its statement.", bindingVectors()),

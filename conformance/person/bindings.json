@@ -709,6 +709,96 @@
    },
    "valid": false,
    "error": "a person key's blob isn't in standard base64"
+  },
+  {
+   "name": "a key removed by the recovery key, the key removed not a key",
+   "swarm": "oas1qwy4vectorswarm",
+   "principal": "anon:1a2b3c4d5e6f7a8b",
+   "previous": {
+    "key": "ssh-ed25519 AAAA",
+    "recovery": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbx8LOTKuLIsxrQBnoDFQo1ziCluf5gw2o1R90yzF9"
+   },
+   "action": {
+    "oas": "principal.person_key",
+    "recovery": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbx8LOTKuLIsxrQBnoDFQo1ziCluf5gw2o1R90yzF9",
+    "strike": true,
+    "sigs": [
+     {
+      "key": "SHA256:oM7iN+ETI+9fx32G/XCXGkdNerNcDnhIRa3oh2FtNkU",
+      "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgWFvHws5Mq4sizGtAGegMVCjXOIKW5/mDDajVH3TLMX0AAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAEAz4zQVsEyMDbyhVGkK/sJLdNXj4dqVoLZEEHUg9FRQon+CJqoGdwlr4a2bB1qcq8tJFOOwTxI1WbAPplt8/tUI"
+     }
+    ]
+   },
+   "valid": false,
+   "error": "a person key's blob doesn't parse"
+  },
+  {
+   "name": "a key removed by the recovery key, the key removed of small order",
+   "swarm": "oas1qwy4vectorswarm",
+   "principal": "anon:1a2b3c4d5e6f7a8b",
+   "previous": {
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "recovery": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbx8LOTKuLIsxrQBnoDFQo1ziCluf5gw2o1R90yzF9"
+   },
+   "action": {
+    "oas": "principal.person_key",
+    "recovery": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbx8LOTKuLIsxrQBnoDFQo1ziCluf5gw2o1R90yzF9",
+    "strike": true,
+    "sigs": [
+     {
+      "key": "SHA256:oM7iN+ETI+9fx32G/XCXGkdNerNcDnhIRa3oh2FtNkU",
+      "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgWFvHws5Mq4sizGtAGegMVCjXOIKW5/mDDajVH3TLMX0AAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAEAouJXcslC0TVXtGKKkZ9wvq5agV5sVLPwxppZAwNxHnmUBCsA5jOJqwom1ytOgXITYHljI1XCdtsZN88DmLhkK"
+     }
+    ]
+   },
+   "valid": false,
+   "error": "a person key is one of Ed25519's 8 points of small order, under which anyone can sign"
+  },
+  {
+   "name": "a key removed by itself, the recovery key kept of small order",
+   "swarm": "oas1qwy4vectorswarm",
+   "principal": "anon:1a2b3c4d5e6f7a8b",
+   "previous": {
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+    "recovery": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+   },
+   "action": {
+    "oas": "principal.person_key",
+    "recovery": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "strike": true,
+    "sigs": [
+     {
+      "key": "SHA256:4nHQzHdRkBA9flLZ0qIpIdOjcVhW490EpDCH/A89A+s",
+      "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgcVNls27f6NtgmsPC3dnsPw+6TD74hGeLC5ub/YW7koUAAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAEDaAB+96G3uC9DykRUtFkCYvMFUPpc99RGfchSkrYamSEJVnPVDnh1qEpeFih0LJvk+zdLmwnsDjxQ0I5obvzwO"
+     }
+    ]
+   },
+   "valid": false,
+   "error": "a person key is one of Ed25519's 8 points of small order, under which anyone can sign"
+  },
+  {
+   "name": "an admission whose admitting person's key is of small order",
+   "swarm": "oas1qwy4vectorswarm",
+   "principal": "anon:1a2b3c4d5e6f7a8b",
+   "previous": {},
+   "action": {
+    "oas": "principal.person_key",
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+    "admitted_by": "anon:9e2b0c1d2e3f4a5b",
+    "sigs": [
+     {
+      "key": "SHA256:4nHQzHdRkBA9flLZ0qIpIdOjcVhW490EpDCH/A89A+s",
+      "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgcVNls27f6NtgmsPC3dnsPw+6TD74hGeLC5ub/YW7koUAAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAEDDuSA2e9hpIQC2gtwQV2D5Kj/zFJ0fo/PnKBPgPnDCcjtp/H2MA5I7KJ+xZp1x4yHfcG9i8/VrezVwdMhZttEA"
+     },
+     {
+      "key": "SHA256:V8I+KrSt2g1FU39tnZ3v5C2/LX8RlreRiJhWLJ7fkI4",
+      "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgCR+d3slROEmqASvu3Q+fhO2TWlAgqJKKFiMIRO+gjJUAAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAECfOadam22+M132AcPYE3r0oFLXD3X1k9z6P1kKOtxfszFqMIoAMiggHpc2zwTgWQxBWwuXUQTs58eLCoX5Yt8F"
+     }
+    ]
+   },
+   "admitter": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+   "valid": false,
+   "error": "a person key is one of Ed25519's 8 points of small order, under which anyone can sign"
   }
  ]
 }

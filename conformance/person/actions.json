@@ -1,7 +1,7 @@
 {
  "format": "oas-conformance/v1",
  "kind": "person-action",
- "description": "principal.person_key actions as JSON text, read by their fields' exact names: a key given twice, a key naming a field only up to case, a value of the wrong type or text after the object refuses one; a key naming no field is ignored, null is a field left out, and a lone surrogate reads as U+FFFD. Each valid one's action as read.",
+ "description": "principal.person_key actions as JSON text, read by their fields' exact names: a key given twice, a key naming a field only up to case, a value of the wrong type, text after the object, text that isn't UTF-8 (given as json_hex), nesting deeper than 32, a lone surrogate, or an admitted_by or signature key that isn't printable ASCII refuses one; a key naming no field is ignored and null is a field left out. Each valid one's action as read.",
  "vectors": [
   {
    "name": "every field",
@@ -78,11 +78,11 @@
    }
   },
   {
-   "name": "a lone surrogate, read as U+FFFD",
-   "json": "{\"oas\":\"principal.person_key\",\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"admitted_by\":\"anon:\\ud800\",\"sigs\":[]}",
+   "name": "a surrogate pair",
+   "json": "{\"oas\":\"principal.person_key\",\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"note\":\"\\ud83d\\uddf3\",\"sigs\":[]}",
    "valid": true,
    "action": {
-    "admitted_by": "anon:�",
+    "admitted_by": "",
     "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
     "oas": "principal.person_key",
     "recovery": "",
@@ -91,17 +91,158 @@
    }
   },
   {
-   "name": "a low surrogate before a pair",
-   "json": "{\"oas\":\"principal.person_key\",\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"admitted_by\":\"\\udc00\\ud83d\\uddf3\\ud800A\",\"sigs\":[]}",
+   "name": "a surrogate pair in upper-case hex",
+   "json": "{\"oas\":\"principal.person_key\",\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"note\":\"\\uD83D\\uDDF3\",\"sigs\":[]}",
    "valid": true,
    "action": {
-    "admitted_by": "�🗳�A",
+    "admitted_by": "",
     "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
     "oas": "principal.person_key",
     "recovery": "",
     "sigs": [],
     "strike": false
    }
+  },
+  {
+   "name": "a lone high surrogate",
+   "json": "{\"oas\":\"principal.person_key\",\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"note\":\"\\ud800\",\"sigs\":[]}",
+   "valid": false,
+   "error": "a lone surrogate"
+  },
+  {
+   "name": "a lone low surrogate",
+   "json": "{\"oas\":\"principal.person_key\",\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"note\":\"\\udc00\",\"sigs\":[]}",
+   "valid": false,
+   "error": "a lone surrogate"
+  },
+  {
+   "name": "a low surrogate before a pair",
+   "json": "{\"oas\":\"principal.person_key\",\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"note\":\"\\udc00\\ud83d\\uddf3\",\"sigs\":[]}",
+   "valid": false,
+   "error": "a lone surrogate"
+  },
+  {
+   "name": "a high surrogate then a letter",
+   "json": "{\"oas\":\"principal.person_key\",\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"note\":\"\\ud800\\u0041\",\"sigs\":[]}",
+   "valid": false,
+   "error": "a lone surrogate"
+  },
+  {
+   "name": "a high surrogate at the end of the text",
+   "json": "{\"note\":\"\\ud800",
+   "valid": false,
+   "error": "a lone surrogate"
+  },
+  {
+   "name": "a surrogate pair turned around",
+   "json": "{\"oas\":\"principal.person_key\",\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"note\":\"\\udc00\\ud800\",\"sigs\":[]}",
+   "valid": false,
+   "error": "a lone surrogate"
+  },
+  {
+   "name": "a backslash escaped before ud800, which is no surrogate",
+   "json": "{\"oas\":\"principal.person_key\",\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"note\":\"\\\\ud800\",\"sigs\":[]}",
+   "valid": true,
+   "action": {
+    "admitted_by": "",
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+    "oas": "principal.person_key",
+    "recovery": "",
+    "sigs": [],
+    "strike": false
+   }
+  },
+  {
+   "name": "a lone surrogate in admitted_by",
+   "json": "{\"oas\":\"principal.person_key\",\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"admitted_by\":\"anon:\\ud800\",\"sigs\":[]}",
+   "valid": false,
+   "error": "a lone surrogate"
+  },
+  {
+   "name": "a lone surrogate as a key that names no field",
+   "json": "{\"oas\":\"principal.person_key\",\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"note\":{\"\\ud800\":1}}",
+   "valid": false,
+   "error": "a lone surrogate"
+  },
+  {
+   "name": "nested 32 deep",
+   "json": "{\"oas\":\"principal.person_key\",\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"note\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}",
+   "valid": true,
+   "action": {
+    "admitted_by": "",
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+    "oas": "principal.person_key",
+    "recovery": "",
+    "sigs": [],
+    "strike": false
+   }
+  },
+  {
+   "name": "nested 33 deep",
+   "json": "{\"oas\":\"principal.person_key\",\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"note\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}",
+   "valid": false,
+   "error": "nested deeper than 32"
+  },
+  {
+   "name": "nested 33 deep in objects",
+   "json": "{\"oas\":\"principal.person_key\",\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"note\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":1}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}",
+   "valid": false,
+   "error": "nested deeper than 32"
+  },
+  {
+   "name": "nested 2000 deep",
+   "json": "{\"oas\":\"principal.person_key\",\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"note\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}",
+   "valid": false,
+   "error": "nested deeper than 32"
+  },
+  {
+   "name": "brackets in a string, which nest nothing",
+   "json": "{\"oas\":\"principal.person_key\",\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"note\":\"[{[{[{[{[{[{[{[{[{[{[{[{[{[{[{[{[{[{[{[{[{[{[{[{[{[{[{[{[{[{[{[{[{[{[{[{[{[{[{[{\\\"]\"}",
+   "valid": true,
+   "action": {
+    "admitted_by": "",
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+    "oas": "principal.person_key",
+    "recovery": "",
+    "sigs": [],
+    "strike": false
+   }
+  },
+  {
+   "name": "a byte order mark before it",
+   "json": "﻿{\"oas\":\"principal.person_key\",\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"sigs\":[]}",
+   "valid": false,
+   "error": "not JSON"
+  },
+  {
+   "name": "admitted_by with an escape character",
+   "json": "{\"oas\":\"principal.person_key\",\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"admitted_by\":\"anon:\\u001b[2K\",\"sigs\":[]}",
+   "valid": false,
+   "error": "\"admitted_by\" holds a character that isn't printable ASCII"
+  },
+  {
+   "name": "admitted_by with a space",
+   "json": "{\"oas\":\"principal.person_key\",\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"admitted_by\":\"anon: 9e2b\",\"sigs\":[]}",
+   "valid": false,
+   "error": "\"admitted_by\" holds a character that isn't printable ASCII"
+  },
+  {
+   "name": "admitted_by with DEL",
+   "json": "{\"oas\":\"principal.person_key\",\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"admitted_by\":\"anon:\\u007f\",\"sigs\":[]}",
+   "valid": false,
+   "error": "\"admitted_by\" holds a character that isn't printable ASCII"
+  },
+  {
+   "name": "admitted_by with a letter that isn't ASCII",
+   "json": "{\"oas\":\"principal.person_key\",\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"admitted_by\":\"anon:é\",\"sigs\":[]}",
+   "valid": false,
+   "error": "\"admitted_by\" holds a character that isn't printable ASCII"
+  },
+  {
+   "name": "a signature's key with an escape character",
+   "json": "{\"oas\":\"principal.person_key\",\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"sigs\":[{\"key\":\"SHA256:\\u001b]52;c;eA==\\u0007\",\"sig\":\"AAAA\"}]}",
+   "valid": false,
+   "error": "\"a signature's key\" holds a character that isn't printable ASCII"
   },
   {
    "name": "strike 1",
@@ -248,12 +389,6 @@
    "error": "the key \"a\" is given twice"
   },
   {
-   "name": "two lone surrogates as keys, both U+FFFD",
-   "json": "{\"oas\":\"principal.person_key\",\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"note\":{\"\\ud800\":1,\"\\udbff\":1}}",
-   "valid": false,
-   "error": "the key \"�\" is given twice"
-  },
-  {
    "name": "text after the object",
    "json": "{\"oas\":\"principal.person_key\",\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\"} {}",
    "valid": false,
@@ -294,6 +429,49 @@
    "json": "",
    "valid": false,
    "error": "not JSON"
+  },
+  {
+   "name": "a byte that isn't UTF-8",
+   "json_hex": "7b226f6173223a227072696e636970616c2e706572736f6e5f6b6579222c226b6579223a227373682d65643235353139204141414143334e7a6143316c5a4449314e54453541414141494846545a624e75332b6a62594a72447774335a37443850756b772b2b49526e697775626d2f324675354b46222c226e6f7465223a22ff222c2273696773223a5b5d7d",
+   "valid": false,
+   "error": "not UTF-8"
+  },
+  {
+   "name": "a surrogate encoded in UTF-8",
+   "json_hex": "7b226f6173223a227072696e636970616c2e706572736f6e5f6b6579222c226b6579223a227373682d65643235353139204141414143334e7a6143316c5a4449314e54453541414141494846545a624e75332b6a62594a72447774335a37443850756b772b2b49526e697775626d2f324675354b46222c226e6f7465223a22eda080222c2273696773223a5b5d7d",
+   "valid": false,
+   "error": "not UTF-8"
+  },
+  {
+   "name": "an overlong encoding of /",
+   "json_hex": "7b226f6173223a227072696e636970616c2e706572736f6e5f6b6579222c226b6579223a227373682d65643235353139204141414143334e7a6143316c5a4449314e54453541414141494846545a624e75332b6a62594a72447774335a37443850756b772b2b49526e697775626d2f324675354b46222c226e6f7465223a22c0af222c2273696773223a5b5d7d",
+   "valid": false,
+   "error": "not UTF-8"
+  },
+  {
+   "name": "a byte order mark before it, as bytes",
+   "json_hex": "efbbbf7b226f6173223a227072696e636970616c2e706572736f6e5f6b6579222c226b6579223a227373682d65643235353139204141414143334e7a6143316c5a4449314e54453541414141494846545a624e75332b6a62594a72447774335a37443850756b772b2b49526e697775626d2f324675354b46222c2273696773223a5b5d7d",
+   "valid": false,
+   "error": "not JSON"
+  },
+  {
+   "name": "UTF-16",
+   "json_hex": "7b0022006f006100730022003a0022007000720069006e0063006900700061006c002e0070006500720073006f006e005f006b006500790022002c0022006b006500790022003a0022007300730068002d00650064003200350035003100390020004100410041004100430033004e007a006100430031006c005a004400490031004e00540045003500410041004100410049004800460054005a0062004e00750033002b006a00620059004a00720044007700740033005a00370044003800500075006b0077002b002b00490052006e0069007700750062006d002f0032004600750035004b00460022002c002200730069006700730022003a005b005d007d00",
+   "valid": false,
+   "error": "not JSON"
+  },
+  {
+   "name": "UTF-8 bytes, with a letter that isn't ASCII in a key that names no field",
+   "json_hex": "7b226f6173223a227072696e636970616c2e706572736f6e5f6b6579222c226b6579223a227373682d65643235353139204141414143334e7a6143316c5a4449314e54453541414141494846545a624e75332b6a62594a72447774335a37443850756b772b2b49526e697775626d2f324675354b46222c226e6f7465223a22c3a9222c2273696773223a5b5d7d",
+   "valid": true,
+   "action": {
+    "admitted_by": "",
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+    "oas": "principal.person_key",
+    "recovery": "",
+    "sigs": [],
+    "strike": false
+   }
   }
  ]
 }
