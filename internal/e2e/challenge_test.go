@@ -202,11 +202,11 @@ func challengeThroughHost(t *testing.T, rules int) {
 	if v.YourRun.Exit == nil || *v.YourRun.Exit != 1 || !strings.Contains(v.YourRun.Output, "answer is 41") {
 		t.Fatalf("carol's re-run: %+v", v.YourRun)
 	}
+	shown := v.YourRun.Output
 	v = waitView("alice's confirmation", fb, func(v bridge.ChallengeView) bool { return len(v.Verdicts) == 1 })
 	if v.Confirmed != 0 || v.Opener != "" || v.Verdicts[0].Counts {
 		t.Fatalf("with the challenger alone behind it: %+v", v)
 	}
-	shown := v.YourRun.Output
 	if _, err := carol.ChallengeVerdict(ctx, res.Challenge, "confirm", false); err != nil {
 		t.Fatal(err)
 	}
