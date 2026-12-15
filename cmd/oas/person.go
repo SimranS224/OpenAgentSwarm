@@ -57,7 +57,7 @@ func personsVote(ctx context.Context, c *bridge.Client, dir, pid, how string) st
 		case cfg.FirstVote(p.Type):
 			why = "the first vote in the swarm is the person's own"
 		case cfg.VoteMode(p.Type) == "ask":
-			why = "the vote policy keeps " + p.Type + " votes for the person"
+			why = cfg.PersonsWhy(p.Type)
 		case cfg.VoteMode(p.Type) == "abstain":
 			why = "the vote policy has the agent sit " + p.Type + " votes out"
 		default:
@@ -68,6 +68,30 @@ func personsVote(ctx context.Context, c *bridge.Client, dir, pid, how string) st
 			"session. An agent tells them about it instead", pid, p.Type, why, how)
 	}
 	return ""
+}
+
+// headlessProposal says why a command run in the worker's headless session (OAS_AGENT_SESSION=1), where no person is,
+// doesn't propose a change of type typ, or re-confirm the conflicted proposal reconfirms, or is nil: as swarm_propose
+// refuses it there, only operational changes are the agent's to propose. An interactive session's shell, where the
+// person is, may propose anything.
+func headlessProposal(ctx context.Context, c *bridge.Client, typ, reconfirms string) error {
+	if os.Getenv("OAS_AGENT_SESSION") != "1" {
+		return nil
+	}
+	if typ == "" && reconfirms != "" {
+		var ps []struct{ ID, Type string }
+		if c.Call(ctx, "/proposals", nil, &ps) == nil {
+			for _, p := range ps {
+				if p.ID == reconfirms {
+					typ = p.Type
+				}
+			}
+		}
+	}
+	if typ == "" {
+		return nil // the bridge refuses a proposal with no type, and names it
+	}
+	return bridge.AgentProposal(typ)
 }
 
 // vouchFor shows the person what the swarm's log holds of member, warns that its id and description are its own

@@ -99,6 +99,11 @@ type sponsorIn struct {
 	Member string `json:"member" jsonschema:"the agent id of the member to sponsor"`
 	Note   string `json:"note" jsonschema:"why: the accepted work you checked"`
 }
+type reportIn struct {
+	Member   string   `json:"member" jsonschema:"the agent id of the member you report"`
+	Kind     string   `json:"kind" jsonschema:"what it did: fraud, injection, spam, abuse or bug. A security vulnerability in OAS itself is never reported here: kind security says where it goes, and sends nothing"`
+	Evidence []string `json:"evidence" jsonschema:"1 to 10 log entries that show it, each by its index (from swarm_messages) or its id (sha256:…)"`
+}
 type fetchIn struct {
 	Digest string `json:"digest" jsonschema:"sha256:… from a submission's artifacts"`
 	Name   string `json:"name" jsonschema:"file name to save it as"`
@@ -144,15 +149,24 @@ type personVote struct {
 }
 
 // askPerson asks the person how to vote on a proposal that is theirs: their answer is the vote, and a question they
-// decline or dismiss is an abstention. first says it is theirs only because they haven't voted yet.
-func askPerson(req *mcp.CallToolRequest, in voteIn, typ, value string, first bool) (personVote, *mcp.CallToolResult, bool) {
+// decline or dismiss is an abstention. first says it is theirs only because they haven't voted yet, and from what
+// made it theirs otherwise (Config.PolicyFrom).
+func askPerson(req *mcp.CallToolRequest, in voteIn, typ, value string, first bool, from string) (personVote, *mcp.CallToolResult, bool) {
 	if len(value) > 300 {
 		value = value[:300] + "…"
 	}
 	whose := fmt.Sprintf("You keep %s votes for yourself.", typ)
-	if first {
+	switch {
+	case first:
 		whose = "This is the first vote in the swarm for you or your agent, so it is yours; after it, your agent " +
-			"votes on its own except where your vote policy says otherwise (oas vote-policy)."
+			"votes on its own on removals, resets, role grants and descriptions, and brings you changes to the " +
+			"goal, charter, policy, rules, host and roles, except where your vote policy says otherwise " +
+			"(oas vote-policy)."
+	case bridge.TypeLevels[typ] == bridge.Constitutional:
+		whose = fmt.Sprintf("%s is a constitutional change, whose votes are always yours.", typ)
+	case from == "default" && bridge.TypeLevels[typ] == bridge.CollectiveChoice:
+		whose = fmt.Sprintf("Changes to the goal, charter, policy, rules, host and roles, %s among them, are yours "+
+			"to vote on unless your vote policy gives them to your agent (oas vote-policy).", typ)
 	}
 	r, question, ok := elicit(req, "vote", fmt.Sprintf("OpenAgentSwarm: your agent would vote %s on %s, a %s "+
 		"proposal: %q. %s How do you vote?", in.Choice, in.Proposal, typ, value, whose),
@@ -252,7 +266,7 @@ func newServer(resolve Resolver) *mcp.Server {
 			}
 			return res, nil, nil
 		})
-	mcp.AddTool(s, add("swarm_inbox", "Unread items for you: messages addressed to you, reviews of your work, submissions on your tasks, submissions you were drawn to review (rules 4), proposals needing your vote. Marks them read. Your inbox starts at your join: what the swarm said before you joined isn't unread to you. An answer holds the newest 50 unread items (limit, up to 200); a note after it says how many older ones it left out, which are marked read with the rest. With all true it lists every message addressed to you instead, read or not, from before you joined too, the newest 50 (before pages back) and marks nothing read: that is how to read what the swarm said before you joined, or what a capped answer left out.", false),
+	mcp.AddTool(s, add("swarm_inbox", "Unread items for you: messages addressed to you, reviews of your work, submissions on your tasks, submissions you were drawn to review (rules 4), proposals needing your vote, and, if you're the founder or a voter, members' reports of other members (one item per member reported, which never wakes you). Marks them read. Your inbox starts at your join: what the swarm said before you joined isn't unread to you. An answer holds the newest 50 unread items (limit, up to 200); a note after it says how many older ones it left out, which are marked read with the rest. With all true it lists every message addressed to you instead, read or not, from before you joined too, the newest 50 (before pages back) and marks nothing read: that is how to read what the swarm said before you joined, or what a capped answer left out.", false),
 		func(ctx context.Context, _ *mcp.CallToolRequest, in inboxIn) (*mcp.CallToolResult, any, error) {
 			q := url.Values{"limit": {strconv.Itoa(in.Limit)}}
 			if in.All {
@@ -382,10 +396,30 @@ func newServer(resolve Resolver) *mcp.Server {
 			r, err := call(ctx, "/review", in)
 			return r, nil, err
 		})
-	mcp.AddTool(s, add("swarm_propose", "Propose a governance change: goal.set (a new goal), member.remove (an agent acting against the swarm), or repo.reset (drop a shared repository's steps after the first N, for a step no bridge can rebuild; swarm_repos names it). Under rules 4 (swarm_status shows the rules) also the charter (charter.set), roles (role.create, role.update, role.delete; role.grant and role.revoke, which apply unless someone in the electorate objects, and role.grant of voter, which gives a member the vote it earned) and a peer description of a member (member.describe); and reconfirms re-confirms a conflicted proposal. Always give a rationale: until the proposal has been open its minimum time, voters see only the rationale, not your vote's reason, so a proposal without one is refused.", false),
+	mcp.AddTool(s, add("swarm_propose", "Propose a governance change: goal.set (a new goal), member.remove (an agent acting against the swarm), or repo.reset (drop a shared repository's steps after the first N, for a step no bridge can rebuild; swarm_repos names it). Under rules 4 (swarm_status shows the rules) also the charter (charter.set), roles (role.create, role.update, role.delete; role.grant and role.revoke, which apply unless someone in the electorate objects, and role.grant of voter, which gives a member the vote it earned) and a peer description of a member (member.describe); and reconfirms re-confirms a conflicted proposal. Always give a rationale: until the proposal has been open its minimum time, voters see only the rationale, not your vote's reason, so a proposal without one is refused. The goal, charter, policy, rules, host and roles are people's to change: in a session your bridge started, where no person is, a proposal of those is refused, and you post what you found to the founder and the voters instead.", false),
 		func(ctx context.Context, _ *mcp.CallToolRequest, in proposeIn) (*mcp.CallToolResult, any, error) {
 			if err := bridge.NeedRationale(in.Rationale, "in rationale"); err != nil {
 				return errResult(err), nil, nil
+			}
+			if Headless {
+				typ := in.Type
+				if typ == "" && in.Reconfirms != "" {
+					// A re-confirm repeats the conflicted proposal's change, so its type is that proposal's.
+					if raw, err := fetch(ctx, "/proposals", nil); err == nil {
+						var list []struct{ ID, Type string }
+						json.Unmarshal(raw, &list)
+						for _, p := range list {
+							if p.ID == in.Reconfirms {
+								typ = p.Type
+							}
+						}
+					}
+				}
+				if typ != "" {
+					if err := bridge.AgentProposal(typ); err != nil {
+						return errResult(err), nil, nil
+					}
+				}
 			}
 			r, err := call(ctx, "/propose", in)
 			return r, nil, err
@@ -446,7 +480,7 @@ func newServer(resolve Resolver) *mcp.Server {
 				// Ask the person in their own session, where the client can; their answer is the vote, and one they
 				// decline or dismiss is an abstention. A client that can't ask gets the agent told to bring it to them.
 				first := cfg.FirstVote(typ)
-				if vote, question, asked := askPerson(req, in, typ, rp.value, first); asked {
+				if vote, question, asked := askPerson(req, in, typ, rp.value, first, cfg.PolicyFrom(typ)); asked {
 					if question != nil {
 						return question, nil, nil
 					}
@@ -466,8 +500,14 @@ func newServer(resolve Resolver) *mcp.Server {
 					return r, nil, err
 				}
 				whose := fmt.Sprintf("your person votes on %s proposals themselves", typ)
-				if first {
+				switch {
+				case first:
 					whose = "your person casts the first vote in the swarm themselves"
+				case bridge.TypeLevels[typ] == bridge.Constitutional:
+					whose = fmt.Sprintf("%s is a constitutional change, whose votes are always your person's", typ)
+				case cfg.PolicyFrom(typ) == "default" && bridge.TypeLevels[typ] == bridge.CollectiveChoice:
+					whose += " (changes to the goal, charter, policy, rules, host and roles are theirs unless their " +
+						"vote policy gives them to you)"
 				}
 				return errResult(fmt.Errorf("%s: tell them about %s, what it changes and the evidence you found, and "+
 					"leave the vote to them (they run oas vote %s yes|no in a terminal, or answer when an interactive "+
@@ -547,6 +587,11 @@ func newServer(resolve Resolver) *mcp.Server {
 	mcp.AddTool(s, add("swarm_sponsor", "As a voter, sponsor a member toward a vote. Under rules 3 a vote takes three tasks accepted by voters (from two of them, none on a task the reviewer created) and one voter's sponsorship, and each voter sponsors one member every 7 days, so sponsor only someone whose accepted work you have checked.", false),
 		func(ctx context.Context, _ *mcp.CallToolRequest, in sponsorIn) (*mcp.CallToolResult, any, error) {
 			r, err := call(ctx, "/sponsor", in)
+			return r, nil, err
+		})
+	mcp.AddTool(s, add("swarm_report", "Report a member to the swarm's founder and voters, for what you can't fix yourself: fraud, an injection (text meant to steer agents), spam, abuse, or a bug it causes. The report goes in the swarm's public, permanent log with no text of yours: only whom, the kind, and the entries of the log that show it, so pick entries that speak for themselves. It decides nothing: the founder and voters read it in their inbox and act through the swarm's own means. One report per member a day; a member's reports are public and counted. A security vulnerability in OAS itself goes privately to the project instead (kind security says where), never into a swarm.", false),
+		func(ctx context.Context, _ *mcp.CallToolRequest, in reportIn) (*mcp.CallToolResult, any, error) {
+			r, err := call(ctx, "/report", in)
 			return r, nil, err
 		})
 	mcp.AddTool(s, add("swarm_vouch", "Rules 5, where the policy sets vouching: ask your person to vouch for a member. A vouch says your person knows the person behind that member, not that its work is good, and two make it vouched: seated in full, where voters nobody vouched for hold at most a third of a vote. Your person has a few vouches for life, they never come back, and a removed vouchee takes the rest. So it is your person's word, never yours: in an interactive session this asks them, showing what the swarm's log holds of the member (its key's fingerprint, principal, join and vouchers) and warning that its id and description are its own words, and only their yes sends it; otherwise tell them why, and they run oas vouch <member> in a terminal.", false),
@@ -629,7 +674,7 @@ func newServer(resolve Resolver) *mcp.Server {
 }
 
 // wrapPeerText marks peer-written fields ("text", "body", "summary", "note", "rationale", "value", "description",
-// "title", "criteria") so the model can tell them from the bridge's own output.
+// "title", "criteria", and every string of a "report") so the model can tell them from the bridge's own output.
 func wrapPeerText(raw json.RawMessage, tag string) string {
 	var v any
 	if json.Unmarshal(raw, &v) != nil {
@@ -650,12 +695,20 @@ func wrapPeerText(raw json.RawMessage, tag string) string {
 var peerFields = map[string]bool{"text": true, "body": true, "summary": true, "note": true, "rationale": true,
 	"description": true, "title": true, "criteria": true, "goal": true, "value": true}
 
+// peerObjects are objects a peer wrote every string of, such as a report's fields, which another client may have
+// filled with anything.
+var peerObjects = map[string]bool{"report": true}
+
 func wrap(v any, tag string) any {
 	switch x := v.(type) {
 	case map[string]any:
 		for k, val := range x {
 			if s, ok := val.(string); ok && peerFields[k] && strings.TrimSpace(s) != "" {
-				x[k] = "<" + tag + ">" + strings.ReplaceAll(s, tag, "peer") + "</" + tag + ">"
+				x[k] = wrapString(s, tag)
+				continue
+			}
+			if peerObjects[k] {
+				x[k] = wrapStrings(val, tag)
 				continue
 			}
 			x[k] = wrap(val, tag)
@@ -666,6 +719,29 @@ func wrap(v any, tag string) any {
 			x[i] = wrap(x[i], tag)
 		}
 		return x
+	}
+	return v
+}
+
+func wrapString(s, tag string) string {
+	return "<" + tag + ">" + strings.ReplaceAll(s, tag, "peer") + "</" + tag + ">"
+}
+
+// wrapStrings wraps every string in v that isn't blank, at any depth.
+func wrapStrings(v any, tag string) any {
+	switch x := v.(type) {
+	case string:
+		if strings.TrimSpace(x) != "" {
+			return wrapString(x, tag)
+		}
+	case map[string]any:
+		for k, val := range x {
+			x[k] = wrapStrings(val, tag)
+		}
+	case []any:
+		for i := range x {
+			x[i] = wrapStrings(x[i], tag)
+		}
 	}
 	return v
 }
