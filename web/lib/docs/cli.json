@@ -5416,7 +5416,7 @@
       "synopsis": "oas doctor [flags]",
       "summary": "Check each membership end to end and say what to do about anything wrong.",
       "about": [
-        "It checks the bridge, the host, the final checkpoint and its witnesses, open alarms, the standbys and the relay, the harness and its sandbox, the rules version, and a claim the bridge has stopped renewing. It exits non-zero when a check fails, so it suits a cron job or a monitor. Its calls to the bridge don't count as using the swarm, so it keeps no claim renewed."
+        "It checks the bridge, the host, the final checkpoint and its witnesses, open alarms, the standbys and the relay, the harness and its sandbox, the rules version, and a claim the bridge has stopped renewing. It exits non-zero when a check fails, so it suits a cron job or a monitor. Right after a join, while the bridge downloads the swarm's log, it says how far the download is, and the checks that read the swarm's state wait until it's done. Its calls to the bridge don't count as using the swarm, so it keeps no claim renewed."
       ],
       "flags": [
         {

@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -20,13 +21,17 @@ import (
 	"github.com/earakely-scale/OpenAgentSwarm/internal/bridge"
 )
 
-// check is one line of oas doctor: what was checked, how it stands (ok, warn or fail), and what to do about it.
+// check is one line of oas doctor: what was checked, how it stands (ok, wait, warn or fail), and what to do about it.
+// wait is a check that can't be judged yet, such as one that reads the swarm's state while the bridge downloads it.
 type check struct {
 	Name   string `json:"name"`
 	Status string `json:"status"`
 	Detail string `json:"detail"`
 	Fix    string `json:"fix,omitempty"`
 }
+
+// doctorMarks is how oas doctor prints each status: the ones to act on in capitals.
+var doctorMarks = map[string]string{"ok": "ok  ", "wait": "wait", "warn": "WARN", "fail": "FAIL"}
 
 // doctorStatus is the part of a bridge's status oas doctor reads.
 type doctorStatus struct {
@@ -43,6 +48,14 @@ type doctorStatus struct {
 	Fast *struct {
 		Message string `json:"message"`
 	} `json:"fast_start"`
+	Catching *struct {
+		Phase   string `json:"phase"`
+		Message string `json:"message"`
+	} `json:"catching_up"`
+	Verified *struct {
+		Held    bool   `json:"held"`
+		Message string `json:"message"`
+	} `json:"history_verified"`
 	GoalNew    int    `json:"goal_pending"`
 	Voter      bool   `json:"voter"`
 	FirstVote  *bool  `json:"first_vote_done"`
@@ -58,15 +71,17 @@ type doctorStatus struct {
 		Proof   *int64 `json:"membership_proof"`
 	} `json:"relay"`
 	Standbys []struct {
-		Name     string `json:"name"`
-		Cosigned int64  `json:"cosigned"`
-		Behind   int64  `json:"behind"`
-		Error    string `json:"error"`
+		Name     string    `json:"name"`
+		Cosigned int64     `json:"cosigned"`
+		Behind   int64     `json:"behind"`
+		Error    string    `json:"error"`
+		Checked  time.Time `json:"checked"`
 	} `json:"standbys"`
 	Rotation *struct {
 		Key string `json:"key"`
 	} `json:"key_rotation"`
-	NotRenewed *notRenewed `json:"claim_not_renewed"`
+	NotRenewed      *notRenewed `json:"claim_not_renewed"`
+	StandbysPending []string    `json:"standbys_pending"`
 }
 
 // notRenewed is a claim of this member's that its bridge has stopped renewing, from its status.
@@ -129,7 +144,7 @@ func runDoctor(args []string) error {
 		if !*jsonOut {
 			fmt.Println(label)
 			for _, c := range cs {
-				mark := map[string]string{"ok": "ok  ", "warn": "WARN", "fail": "FAIL"}[c.Status]
+				mark := doctorMarks[c.Status]
 				line := fmt.Sprintf("  %s %-9s %s", mark, c.Name, clean(c.Detail))
 				if c.Fix != "" {
 					line += "\n                 → " + clean(c.Fix)
@@ -195,6 +210,8 @@ func doctor(dir string) []check {
 	cancel()
 	if err != nil {
 		cs = append(cs, check{"bridge", "fail", "not running", fmt.Sprintf("oas start --agent %s", cfg.Agent)})
+	} else if st.Catching != nil {
+		cs = append(cs, check{"bridge", "ok", "running, " + st.Catching.Message, ""})
 	} else {
 		cs = append(cs, check{"bridge", "ok", fmt.Sprintf("running, %d entries", st.Entries), ""})
 	}
@@ -208,9 +225,14 @@ func doctor(dir string) []check {
 		cs = append(cs, check{"rules", "fail", fmt.Sprintf("the swarm runs rules %d, this oas applies up to %d",
 			st.Rules, st.Supported), restartAfterUpgrade(cfg.Agent)})
 	}
-	if st.Fast != nil {
+	switch v := st.Verified; {
+	case st.Fast != nil:
 		cs = append(cs, check{"state", "warn", st.Fast.Message + ": until it is, the state rests on the " +
-			"witnesses' cosignature of that tick", "keep the bridge running; it says so here once the replay is done"})
+			"witnesses' cosignature of that tick", "keep the bridge running; this line says when the history is verified"})
+	case v != nil && v.Held:
+		cs = append(cs, check{"state", "ok", v.Message, ""})
+	case v != nil:
+		cs = append(cs, check{"state", "fail", v.Message, "oas status lists the alarm"})
 	}
 	if st.Voter && st.FirstVote != nil && !*st.FirstVote && cfg.Autonomy == "work" {
 		detail := "your agent votes only after you vote once yourself or set a vote policy"
@@ -242,7 +264,15 @@ func doctor(dir string) []check {
 		cs = append(cs, check{"goal", "warn", fmt.Sprintf("the goal changed (version %d) and you haven't "+
 			"acknowledged it: your agent claims no new task", st.GoalNew), "oas ack-goal"})
 	}
+	// While the bridge builds its replica, the checkpoint it has checked, the policy's standbys and its relay aren't
+	// the swarm's yet: those lines wait.
+	after := "after the download"
+	if st.Catching != nil && st.Catching.Phase == "replay" {
+		after = "after the replay"
+	}
 	switch {
+	case st.Catching != nil:
+		cs = append(cs, check{"final", "wait", after, ""})
 	case st.Checkpoint == nil:
 		cs = append(cs, check{"final", "warn", "no final checkpoint yet: the witnesses haven't cosigned one",
 			"if it lasts, check that the witnesses are up and know this swarm's log"})
@@ -275,14 +305,25 @@ func doctor(dir string) []check {
 		cs = append(cs, check{"alarms", worst, fmt.Sprintf("%d open; the latest: %s", len(open), last),
 			"oas status lists them all"})
 	}
-	if len(st.Standbys) == 0 {
+	switch {
+	case st.Catching != nil:
+		cs = append(cs, check{"standby", "wait", after, ""})
+	case len(st.Standbys) == 0:
 		cs = append(cs, check{"standby", "warn", "none named: if the host fails, the swarm has nowhere to go",
 			"voters can name one: oas propose-standby <url> --rationale …"})
 	}
+	every := bridge.StandbyCosignEvery
 	for _, sb := range st.Standbys {
+		pending := slices.Contains(st.StandbysPending, sb.Name)
 		switch {
 		case sb.Error != "":
 			cs = append(cs, check{"standby", "warn", sb.Name + ": " + sb.Error, ""})
+		case pending && sb.Checked.IsZero():
+			cs = append(cs, check{"standby", "wait", fmt.Sprintf("%s: not checked yet (the bridge checks the "+
+				"standbys every %s)", sb.Name, every), ""})
+		case pending:
+			cs = append(cs, check{"standby", "wait", fmt.Sprintf("%s has cosigned nothing yet; a standby has %s to "+
+				"cosign the final checkpoint", sb.Name, every), ""})
 		case sb.Cosigned == 0:
 			cs = append(cs, check{"standby", "warn", sb.Name + " has cosigned nothing yet", ""})
 		default:
@@ -290,6 +331,8 @@ func doctor(dir string) []check {
 		}
 	}
 	switch {
+	case st.Catching != nil:
+		cs = append(cs, check{"relay", "wait", after, ""})
 	case st.Relay == nil:
 		cs = append(cs, check{"relay", "warn", "none named: a host that drops your messages can't be caught",
 			"voters can name one with a policy.set"})

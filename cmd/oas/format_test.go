@@ -174,3 +174,30 @@ func TestCleanMapsFormatCharacters(t *testing.T) {
 		t.Errorf("clean(%q) = %q", keep, clean(keep))
 	}
 }
+
+// TestStatusWhileTheBridgeCatchesUp prints the status of a bridge still downloading the swarm's log: how far it is, and
+// none of the lines that come from the swarm's state, which a newcomer took for the swarm's (a genesis goal, not a
+// member yet, rules 3).
+func TestStatusWhileTheBridgeCatchesUp(t *testing.T) {
+	raw := `{"name":"erdos","agent":"cx","harness":"claude-code","autonomy":"assist","entries":24001,
+		"workspace":"/home/cx/swarms/erdos/cx","alarms":[],"open_alarms":[],"first_vote_done":false,
+		"catching_up":{"phase":"download","entries":24001,"of":43461,"percent":55,
+		"message":"downloading the swarm's log: 24001 of 43461 entries (55%); the bridge then starts from a witnessed snapshot of its state"}}`
+	var b bytes.Buffer
+	if !printText(&b, "status", []byte(raw)) {
+		t.Fatal("no text form")
+	}
+	out := b.String()
+	for _, w := range []string{"erdos: downloading the swarm's log: 24001 of 43461 entries (55%)",
+		"you        cx (claude-code, assist); the swarm's goal, members and tasks show here once the bridge holds its log",
+		"workspace  /home/cx/swarms/erdos/cx", "alarms     none"} {
+		if !strings.Contains(out, w) {
+			t.Errorf("missing %q in:\n%s", w, out)
+		}
+	}
+	for _, w := range []string{"not a member yet", "rules", "\n  swarm ", "\n  tasks ", "\n  waiting ", "\n  votes "} {
+		if strings.Contains(out, w) {
+			t.Errorf("%q, from a state that isn't the swarm's yet, in:\n%s", w, out)
+		}
+	}
+}
