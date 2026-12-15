@@ -121,3 +121,38 @@ func TestLookingIsntUsingTheSwarm(t *testing.T) {
 		t.Errorf("oas inbox: %v, want one call that counts as a use", used)
 	}
 }
+
+// The status line of a membership whose bridge is still downloading the swarm's log says so, with how far it is,
+// rather than counting the tasks of the genesis state.
+func TestStatuslineWhileTheBridgeCatchesUp(t *testing.T) {
+	home, err := os.MkdirTemp("", "oas-use")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(home) })
+	t.Setenv("OAS_HOME", home)
+	dir := filepath.Join(home, "swarms", "kit", "amber")
+	os.MkdirAll(dir, 0o700)
+	if err := bridge.WriteConfig(dir, bridge.Config{Agent: "amber", SwarmURL: "http://127.0.0.1:1/s/kit",
+		Harness: "none", Autonomy: "watch"}); err != nil {
+		t.Fatal(err)
+	}
+	l, err := net.Listen("unix", bridge.SocketPath(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{"name": "kit", "agent": "amber", "entries": 24001,
+			"catching_up": map[string]any{"phase": "download", "entries": 24001, "of": 43461, "percent": 55,
+				"message": "downloading the swarm's log: 24001 of 43461 entries (55%)"}})
+	})}
+	go srv.Serve(l)
+	t.Cleanup(func() { srv.Close() })
+	out, err := captureStdout(t, runStatusline)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(out) != "swarm kit · downloading its log (55%)" {
+		t.Fatalf("status line: %q", out)
+	}
+}

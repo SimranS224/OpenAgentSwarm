@@ -538,6 +538,10 @@ type Bridge struct {
 	fast      *fastStart
 	fastTried bool
 	readOnly  bool
+	// catching is how far a bridge that started without its member in the replica is in building it, until the state
+	// is the swarm's (catching.go); verified is how the background replay of a fast start ended.
+	catching  *catchingUp
+	verified  *verifiedHistory
 	keepTicks int // how many tick maps the replica keeps to serve as snapshots (KeepTicks)
 	// FastStartAfter overrides DefaultFastStartAfter, for tests.
 	FastStartAfter int64
@@ -658,6 +662,9 @@ func Open(dir string) (*Bridge, error) {
 	b.lastAdvance = time.Now()
 	b.mu.Lock()
 	b.settleKeysLocked(false)
+	if b.st.Members[cfg.Agent] == nil {
+		b.catching = &catchingUp{phase: "start"}
+	}
 	b.mu.Unlock()
 	b.loadCheckpoint()
 	b.loadExitSigned()
@@ -1585,6 +1592,9 @@ func (b *Bridge) catchUp(ctx context.Context) error {
 		if err != nil {
 			return &unanswered{fmt.Errorf("entries: %w", err)}
 		}
+		b.mu.Lock()
+		b.catchPhaseLocked("replay", hostSize, 0)
+		b.mu.Unlock()
 		if len(batch) == 0 && refill {
 			return fmt.Errorf("entries: the host serves none from %d, which entries.jsonl lost", from)
 		}
@@ -1620,6 +1630,7 @@ func (b *Bridge) catchUp(ctx context.Context) error {
 func (b *Bridge) caughtUp() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.catching = nil
 	// The goal as it stands now is the one the person joined under.
 	if b.cfg.GoalAcked == 0 && b.st.GoalVersion > 0 && b.upgrade == "" {
 		if err := b.ackGoalLocked(b.st.GoalVersion); err != nil && b.log != nil {
@@ -1868,10 +1879,16 @@ type StandbyCheck struct {
 	LagSec   int64     `json:"lag_seconds"`
 	Error    string    `json:"error,omitempty"`
 	Checked  time.Time `json:"checked"`
+	first    time.Time // this bridge's first check of it, since its policy named it
 	warned   bool
 	unkept   bool      // the alarm for a standby that keeps no copy was raised
 	unkeptAt time.Time // when it first said it keeps no copy, since it last said it does
 }
+
+// StandbyCosignEvery is how long a standby has to cosign the host's final checkpoint, and how often a bridge checks
+// the standbys its policy names. A standby cosigns within about a second of a checkpoint turning final
+// (internal/standby polls every second), and the design allows it 10 s under load.
+const StandbyCosignEvery = 10 * time.Second
 
 // DefaultUnkeptAfter is how long a standby must keep saying it holds no copy of the swarm before bridges raise an
 // alarm: a standby restarting says so for a moment.
@@ -1919,6 +1936,9 @@ func (b *Bridge) CheckStandbys(ctx context.Context) {
 			b.standbys[sb.Name] = c
 		}
 		c.Checked, c.Error = time.Now(), ""
+		if c.first.IsZero() {
+			c.first = c.Checked
+		}
 		if err != nil {
 			c.Error = err.Error()
 		} else if size > c.Cosigned {
@@ -2126,24 +2146,74 @@ func FetchStandbyInfo(ctx context.Context, url string) (state.Standby, error) {
 	return sb, nil
 }
 
-// standbyLoop checks the policy's standbys every 10 seconds.
+// standbyLoop checks the policy's standbys every StandbyCosignEvery, and at once when the policy names one this bridge
+// hasn't checked: a new membership's first state, or a policy.set.
 func (b *Bridge) standbyLoop(ctx context.Context) {
 	for ctx.Err() == nil {
 		b.CheckStandbys(ctx)
-		b.waitOn(ctx, nil, proto.Paced(10*time.Second))
+		b.waitStandbys(ctx, time.After(proto.Paced(StandbyCosignEvery)))
 	}
+}
+
+// waitStandbys waits for next, or until the policy names a standby this bridge hasn't checked.
+func (b *Bridge) waitStandbys(ctx context.Context, next <-chan time.Time) {
+	for {
+		ch := b.changes()
+		if b.standbyUnchecked() {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-next:
+			return
+		case <-ch:
+		}
+	}
+}
+
+// standbyUnchecked says whether the policy names a standby this bridge hasn't checked since it named it.
+func (b *Bridge) standbyUnchecked() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, sb := range b.st.Policy.Standbys {
+		if c := b.standbys[sb.Name]; c == nil || c.URL != sb.URL {
+			return true
+		}
+	}
+	return false
 }
 
 // Standbys reports the last check of each standby the policy names.
 func (b *Bridge) Standbys() []StandbyCheck {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	return b.standbysLocked()
+}
+
+// standbysLocked is Standbys. Call with b.mu held.
+func (b *Bridge) standbysLocked() []StandbyCheck {
 	var out []StandbyCheck
 	for _, sb := range b.st.Policy.Standbys {
-		if c := b.standbys[sb.Name]; c != nil {
-			out = append(out, *c)
-		} else {
-			out = append(out, StandbyCheck{Name: sb.Name, URL: sb.URL})
+		c := StandbyCheck{Name: sb.Name, URL: sb.URL}
+		if last := b.standbys[sb.Name]; last != nil && last.URL == sb.URL {
+			c = *last
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+// standbysPendingLocked names the standbys whose silence isn't a problem yet: this bridge hasn't checked them at the
+// address the policy gives, or they answered without error, have cosigned nothing, and haven't had a cosign interval
+// (StandbyCosignEvery) since this bridge first checked them. Call with b.mu held.
+func (b *Bridge) standbysPendingLocked() []string {
+	var out []string
+	for _, sb := range b.st.Policy.Standbys {
+		c := b.standbys[sb.Name]
+		if c == nil || c.URL != sb.URL ||
+			c.Cosigned == 0 && c.Error == "" && c.Checked.Sub(c.first) < proto.Paced(StandbyCosignEvery) {
+			out = append(out, sb.Name)
 		}
 	}
 	return out
@@ -2444,6 +2514,12 @@ func (b *Bridge) Status() map[string]any {
 	if fs := b.fastStatusLocked(); fs != nil {
 		out["fast_start"] = fs
 	}
+	if c := b.catchingUpLocked(); c != nil {
+		out["catching_up"] = c
+	}
+	if v := b.verifiedLocked(); v != nil {
+		out["history_verified"] = v
+	}
 	if rb := b.rebuilding; rb != nil {
 		out["repo_rebuild"] = *rb
 	}
@@ -2500,16 +2576,11 @@ func (b *Bridge) Status() map[string]any {
 				u.Version, u.Round, u.LapseRound, st.Supports())
 		}
 	}
-	if len(st.Policy.Standbys) > 0 {
-		var sbs []StandbyCheck
-		for _, sb := range st.Policy.Standbys {
-			if c := b.standbys[sb.Name]; c != nil {
-				sbs = append(sbs, *c)
-			} else {
-				sbs = append(sbs, StandbyCheck{Name: sb.Name, URL: sb.URL})
-			}
-		}
+	if sbs := b.standbysLocked(); len(sbs) > 0 {
 		out["standbys"] = sbs
+		if p := b.standbysPendingLocked(); len(p) > 0 {
+			out["standbys_pending"] = p
+		}
 	}
 	return out
 }
