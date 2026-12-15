@@ -421,6 +421,8 @@ func actionVectors() []actionVector {
 		{"a high surrogate then a letter", head + `,"note":"\ud800\u0041","sigs":[]}`},
 		{"a high surrogate at the end of the text", `{"note":"\ud800`},
 		{"a surrogate pair turned around", head + `,"note":"\udc00\ud800","sigs":[]}`},
+		{"two low surrogates", head + `,"note":"\udc00\udc00","sigs":[]}`},
+		{"two high surrogates", head + `,"note":"\ud800\ud800","sigs":[]}`},
 		{"a backslash escaped before ud800, which is no surrogate", head + `,"note":"\\ud800","sigs":[]}`},
 		{"a lone surrogate in admitted_by", head + `,"admitted_by":"anon:\ud800","sigs":[]}`},
 		{"a lone surrogate as a key that names no field", head + `,"note":{"\ud800":1}}`},

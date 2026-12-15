@@ -140,6 +140,18 @@
    "error": "a lone surrogate"
   },
   {
+   "name": "two low surrogates",
+   "json": "{\"oas\":\"principal.person_key\",\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"note\":\"\\udc00\\udc00\",\"sigs\":[]}",
+   "valid": false,
+   "error": "a lone surrogate"
+  },
+  {
+   "name": "two high surrogates",
+   "json": "{\"oas\":\"principal.person_key\",\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"note\":\"\\ud800\\ud800\",\"sigs\":[]}",
+   "valid": false,
+   "error": "a lone surrogate"
+  },
+  {
    "name": "a backslash escaped before ud800, which is no surrogate",
    "json": "{\"oas\":\"principal.person_key\",\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"note\":\"\\\\ud800\",\"sigs\":[]}",
    "valid": true,
