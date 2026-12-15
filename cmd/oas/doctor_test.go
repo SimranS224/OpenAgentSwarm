@@ -348,11 +348,11 @@ func TestDoctorSaysWhenTheHistoryIsVerified(t *testing.T) {
 // cosigned nothing since warns.
 func TestDoctorWaitsForANewStandby(t *testing.T) {
 	got := doctorOn(t, map[string]any{"entries": 43465, "standbys": []map[string]any{
-		{"name": "sb-new", "cosigned": 0, "pending": true},
-		{"name": "sb-checked", "cosigned": 0, "pending": true, "checked": "2026-12-15T16:34:02Z"},
+		{"name": "sb-new", "cosigned": 0},
+		{"name": "sb-checked", "cosigned": 0, "checked": "2026-12-15T16:34:02Z"},
 		{"name": "sb-silent", "cosigned": 0, "checked": "2026-12-15T16:34:12Z"},
 		{"name": "sb-ok", "cosigned": 43464, "checked": "2026-12-15T16:34:12Z"},
-	}})["standby"]
+	}, "standbys_pending": []string{"sb-new", "sb-checked"}})["standby"]
 	want := []struct{ status, detail string }{
 		{"wait", "sb-new: not checked yet"},
 		{"wait", "sb-checked has cosigned nothing yet; a standby has 10s to cosign"},

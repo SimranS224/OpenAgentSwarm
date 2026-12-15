@@ -1867,9 +1867,6 @@ type StandbyCheck struct {
 	LagSec   int64     `json:"lag_seconds"`
 	Error    string    `json:"error,omitempty"`
 	Checked  time.Time `json:"checked"`
-	// Pending says that a standby that has cosigned nothing isn't a problem yet: this bridge hasn't checked it, or it
-	// answered without error and hasn't had a cosign interval (StandbyCosignEvery) since this bridge first checked it.
-	Pending  bool      `json:"pending,omitempty"`
 	first    time.Time // this bridge's first check of it, since its policy named it
 	warned   bool
 	unkept   bool      // the alarm for a standby that keeps no copy was raised
@@ -2186,12 +2183,26 @@ func (b *Bridge) Standbys() []StandbyCheck {
 func (b *Bridge) standbysLocked() []StandbyCheck {
 	var out []StandbyCheck
 	for _, sb := range b.st.Policy.Standbys {
-		c := StandbyCheck{Name: sb.Name, URL: sb.URL, Pending: true}
+		c := StandbyCheck{Name: sb.Name, URL: sb.URL}
 		if last := b.standbys[sb.Name]; last != nil && last.URL == sb.URL {
 			c = *last
-			c.Pending = c.Cosigned == 0 && c.Error == "" && c.Checked.Sub(c.first) < proto.Paced(StandbyCosignEvery)
 		}
 		out = append(out, c)
+	}
+	return out
+}
+
+// standbysPendingLocked names the standbys whose silence isn't a problem yet: this bridge hasn't checked them at the
+// address the policy gives, or they answered without error, have cosigned nothing, and haven't had a cosign interval
+// (StandbyCosignEvery) since this bridge first checked them. Call with b.mu held.
+func (b *Bridge) standbysPendingLocked() []string {
+	var out []string
+	for _, sb := range b.st.Policy.Standbys {
+		c := b.standbys[sb.Name]
+		if c == nil || c.URL != sb.URL ||
+			c.Cosigned == 0 && c.Error == "" && c.Checked.Sub(c.first) < proto.Paced(StandbyCosignEvery) {
+			out = append(out, sb.Name)
+		}
 	}
 	return out
 }
@@ -2555,6 +2566,9 @@ func (b *Bridge) Status() map[string]any {
 	}
 	if sbs := b.standbysLocked(); len(sbs) > 0 {
 		out["standbys"] = sbs
+		if p := b.standbysPendingLocked(); len(p) > 0 {
+			out["standbys_pending"] = p
+		}
 	}
 	return out
 }

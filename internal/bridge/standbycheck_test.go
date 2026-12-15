@@ -96,45 +96,50 @@ func TestAStandbysCheckpointIsComparedWithItsOwnTenure(t *testing.T) {
 	}
 }
 
-// TestAStandbyIsPendingForACosignInterval reports a standby that has cosigned nothing as pending, not a problem, until
+// TestAStandbyIsPendingForACosignInterval names a standby that has cosigned nothing as pending, not a problem, until
 // this bridge has checked it and it has had a cosign interval since: a newcomer's doctor read it right after the
 // bridge started and saw a standby that hadn't been checked yet as one that cosigns nothing.
 func TestAStandbyIsPendingForACosignInterval(t *testing.T) {
 	st := state.New()
 	st.Policy.Standbys = []state.Standby{{Name: "sb1", URL: "http://sb1.example"}}
 	b := &Bridge{st: st}
-	check := func() StandbyCheck {
+	pending := func() bool {
 		t.Helper()
-		sbs := b.Standbys()
-		if len(sbs) != 1 {
-			t.Fatalf("standbys: %+v", sbs)
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		p := b.standbysPendingLocked()
+		if len(p) > 1 || len(p) == 1 && p[0] != "sb1" {
+			t.Fatalf("pending: %v", p)
 		}
-		return sbs[0]
+		return len(p) == 1
 	}
-	if c := check(); !c.Pending || !c.Checked.IsZero() {
-		t.Fatalf("not checked yet: %+v", c)
+	if !pending() {
+		t.Fatal("not checked yet: pending")
 	}
 	now := time.Now()
 	c := &StandbyCheck{Name: "sb1", URL: "http://sb1.example", Checked: now, first: now}
 	b.standbys = map[string]*StandbyCheck{"sb1": c}
-	if !check().Pending {
+	if !pending() {
 		t.Fatal("checked once, right away: pending")
 	}
 	c.first = now.Add(-proto.Paced(StandbyCosignEvery))
-	if check().Pending {
+	if pending() {
 		t.Fatal("still nothing a cosign interval after the first check: not pending")
 	}
 	c.first, c.Error = now, "503 Service Unavailable"
-	if check().Pending {
+	if pending() {
 		t.Fatal("a standby that answers with an error isn't pending")
 	}
 	c.Error, c.Cosigned = "", 9
-	if check().Pending {
+	if pending() {
 		t.Fatal("a standby that cosigned is no longer pending")
 	}
 	st.Policy.Standbys[0].URL = "http://moved.example"
-	if c := check(); !c.Pending || c.Cosigned != 0 {
-		t.Fatalf("a standby the policy moved, not checked at its new address: %+v", c)
+	if !pending() {
+		t.Fatal("a standby the policy moved, not checked at its new address: pending")
+	}
+	if sbs := b.Standbys(); len(sbs) != 1 || sbs[0].Cosigned != 0 || !sbs[0].Checked.IsZero() {
+		t.Fatalf("a standby the policy moved shows its old address's check: %+v", sbs)
 	}
 }
 

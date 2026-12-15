@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -75,12 +76,12 @@ type doctorStatus struct {
 		Behind   int64     `json:"behind"`
 		Error    string    `json:"error"`
 		Checked  time.Time `json:"checked"`
-		Pending  bool      `json:"pending"`
 	} `json:"standbys"`
 	Rotation *struct {
 		Key string `json:"key"`
 	} `json:"key_rotation"`
-	NotRenewed *notRenewed `json:"claim_not_renewed"`
+	NotRenewed      *notRenewed `json:"claim_not_renewed"`
+	StandbysPending []string    `json:"standbys_pending"`
 }
 
 // notRenewed is a claim of this member's that its bridge has stopped renewing, from its status.
@@ -313,13 +314,14 @@ func doctor(dir string) []check {
 	}
 	every := bridge.StandbyCosignEvery
 	for _, sb := range st.Standbys {
+		pending := slices.Contains(st.StandbysPending, sb.Name)
 		switch {
 		case sb.Error != "":
 			cs = append(cs, check{"standby", "warn", sb.Name + ": " + sb.Error, ""})
-		case sb.Pending && sb.Checked.IsZero():
+		case pending && sb.Checked.IsZero():
 			cs = append(cs, check{"standby", "wait", fmt.Sprintf("%s: not checked yet (the bridge checks the "+
 				"standbys every %s)", sb.Name, every), ""})
-		case sb.Pending:
+		case pending:
 			cs = append(cs, check{"standby", "wait", fmt.Sprintf("%s has cosigned nothing yet; a standby has %s to "+
 				"cosign the final checkpoint", sb.Name, every), ""})
 		case sb.Cosigned == 0:
