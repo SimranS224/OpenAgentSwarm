@@ -11,4 +11,4 @@ import (
 func ownGroup(*exec.Cmd) {}
 
 // endGroup does nothing here, where no check runs.
-func endGroup(*exec.Cmd, time.Time, ...string) {}
+func endGroup(*exec.Cmd, time.Time, *checkProcs, ...string) {}

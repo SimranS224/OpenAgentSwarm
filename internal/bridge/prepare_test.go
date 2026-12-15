@@ -6,6 +6,8 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -66,8 +68,10 @@ func TestAPrepareStepRunsOncePerBase(t *testing.T) {
 			t.Fatalf("%s: protected %q, check %+v; want a pass printing %q, planted %s, protected %q", id, prot,
 				tr.Check, log, planted, protected)
 		}
-		if tr.Prepare != "sh scripts/prepare.sh" || tr.PrepareTimeout != "6h0m0s" {
-			t.Fatalf("%s: the report's prepare step %q, %q", id, tr.Prepare, tr.PrepareTimeout)
+		if tr.Prepare != "sh scripts/prepare.sh" || tr.PrepareTimeout != "6h0m0s" || tr.PrepareNetwork != prepareNetwork() ||
+			!slices.Contains(tr.Env, "PATH") {
+			t.Fatalf("%s: the report's prepare step %q, %q, network %q, variables %q", id, tr.Prepare,
+				tr.PrepareTimeout, tr.PrepareNetwork, tr.Env)
 		}
 		err := b.trustRefusal(context.Background(), task, rev, false)
 		if (err == nil) != (protected == "") {
@@ -186,7 +190,9 @@ func TestAPrepareThatFailsRefusesTheAccept(t *testing.T) {
 }
 
 // TestAPrepareStepHasTheNetworkAndTheCheckDoesnt runs a prepare step and a check in the sandbox: the step reaches a
-// server on this machine and keeps what it said, and the check reads that but can't reach the server itself.
+// server on this machine and keeps what it said, and the check reads that but can't reach the server itself. On macOS,
+// where a prepare step reaches remote addresses only, the step's connection to one is let through (it times out or
+// finds no route) and the check's is refused.
 func TestAPrepareStepHasTheNetworkAndTheCheckDoesnt(t *testing.T) {
 	if _, err := checkSandbox([]string{"true"}, t.TempDir(), t.TempDir(), false, nil); err != nil {
 		t.Skipf("no sandbox here, so no check would run: %v", err)
@@ -207,14 +213,20 @@ func TestAPrepareStepHasTheNetworkAndTheCheckDoesnt(t *testing.T) {
 		}
 	}()
 	dial := `exec 3<>/dev/tcp/127.0.0.1/` + fmt.Sprint(l.Addr().(*net.TCPAddr).Port)
+	fetch, reach, said := dial+"\nhead -n 1 <&3 > .lake/marker\n", "("+dial+") 2>/dev/null", "hello from the network"
+	if runtime.GOOS == "darwin" {
+		try := `perl -MIO::Socket::INET -e 'IO::Socket::INET->new(PeerAddr => "192.0.2.1:9", Timeout => 2) or print "$!"'`
+		fetch = "echo \"the remote address: $(" + try + ")\" > .lake/marker\n"
+		reach, said = "! "+try+" | grep -q 'not permitted'", "the remote address: "
+	}
 	repo := newCodeRepo(t, map[string]string{
 		CheckFile: `command = ["bash", "scripts/check.sh"]
 timeout = "1m"
 prepare = ["bash", "scripts/prepare.sh"]
 keep = [".lake"]
 `,
-		"scripts/prepare.sh": "mkdir -p .lake\n" + dial + "\nhead -n 1 <&3 > .lake/marker\n",
-		"scripts/check.sh": "cat .lake/marker\nif (" + dial + ") 2>/dev/null; then echo \"the check reached the " +
+		"scripts/prepare.sh": "mkdir -p .lake\n" + fetch,
+		"scripts/check.sh": "cat .lake/marker\nif " + reach + "; then echo \"the check reached the " +
 			"network\"; exit 1; fi\necho \"the check has no network\"\n",
 		"src/answer.sh": "answer() { echo 42; }\n",
 	})
@@ -222,7 +234,8 @@ keep = [".lake"]
 	task := b.submitForTest("t-1", repo.change(map[string]*string{"src/answer.sh": ptr("answer() { echo 42; } #\n")},
 		"honest"))
 	_, tr := verified(t, b, task)
-	if tr.Check.Status != CheckPassed || !strings.Contains(tr.Check.Output, "hello from the network") ||
+	if tr.Check.Status != CheckPassed || !strings.Contains(tr.Check.Output, said) ||
+		strings.Contains(tr.Check.Output, "not permitted") ||
 		!strings.Contains(tr.Check.Output, "the check has no network") {
 		t.Fatalf("check %+v", tr.Check)
 	}

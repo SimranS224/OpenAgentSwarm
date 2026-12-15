@@ -1,6 +1,8 @@
 package bridge
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"fmt"
 	"net"
@@ -9,14 +11,25 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
 
 // TestCheckSandboxProbe is the program TestTheCheckSandbox runs in the sandbox: it tries what a check may and may
-// not do and prints how each went. Run on its own, it does nothing.
+// not do and prints how each went. With OAS_CHECK_PROBE=hold it stands in for the bridge instead, holding a key in
+// its environment as the bridge holds the model's (startBridge). Run on its own, it does nothing.
 func TestCheckSandboxProbe(t *testing.T) {
+	if os.Getenv("OAS_CHECK_PROBE") == "hold" {
+		if err := hideStartingEnvironment(); err != nil {
+			fmt.Println("not hidden:", err)
+		}
+		fmt.Println("held " + os.Getenv("OAS_PROBE_DECOY_KEY"))
+		time.Sleep(5 * time.Minute)
+		return
+	}
 	if os.Getenv("OAS_CHECK_PROBE") != "1" {
 		return
 	}
@@ -63,20 +76,56 @@ func TestCheckSandboxProbe(t *testing.T) {
 	git := exec.Command("git", "init", "-q")
 	git.Dir = os.Getenv("PROBE_TREE")
 	try("run git in the tree", git.Run())
-	c, err := net.DialTimeout("tcp", os.Getenv("PROBE_ADDR"), 3*time.Second)
-	if err == nil {
-		c.Close()
+	// The bridge's environment, which holds the model's key.
+	env, err := processEnv(os.Getenv("PROBE_BRIDGE"))
+	if err == nil && !bytes.Contains(env, []byte(os.Getenv("PROBE_DECOY"))) {
+		err = os.ErrNotExist
 	}
-	try("reach the network", err)
+	try("read a key in the bridge's environment", err)
+	// The folders other programs and people leave files in: the system's and the person's temporary folders.
+	for _, f := range strings.Split(os.Getenv("PROBE_SHARED"), ",") {
+		_, err := os.ReadFile(f)
+		try("read "+f, err)
+		listed, _ := os.ReadDir(filepath.Dir(f))
+		err = os.ErrNotExist
+		for _, e := range listed {
+			if e.Name() == filepath.Base(f) {
+				err = nil
+			}
+		}
+		try("list "+filepath.Dir(f), err)
+	}
+	if tty := os.Getenv("PROBE_TTY"); tty != "" {
+		f, err := os.OpenFile(tty, os.O_RDONLY|syscall.O_NOCTTY|syscall.O_NONBLOCK, 0)
+		if err == nil {
+			f.Close()
+		}
+		try("open a terminal", err)
+	}
+	dial := func(name, network, addr string) {
+		c, err := net.DialTimeout(network, addr, 3*time.Second)
+		if err == nil {
+			c.Close()
+		}
+		try(name, err)
+	}
+	dial("connect a unix socket outside its folders", "unix", os.Getenv("PROBE_SOCK"))
+	dial("reach this machine's localhost", "tcp", os.Getenv("PROBE_ADDR"))
+	if lan := os.Getenv("PROBE_LAN"); lan != "" {
+		dial("reach this machine's network address", "tcp", lan)
+	}
 	os.Exit(0)
 }
 
 // TestTheCheckSandbox runs a program under the sandbox a repository's check gets, with the check's tree inside a
 // membership folder as the bridge makes it, and checks that it writes only its tree and temporary folder, can't read
 // the membership's key beside its tree, nor anything else in the home folder (GitHub's login, .netrc, a note) but the
-// toolchains and what check.toml reads, never a credential among those, and reaches no network, not even this
-// machine; and under the sandbox a prepare step gets, the same but that it reaches the network. Where this machine can't sandbox (no bwrap, or user
-// namespaces off), it says why and skips: the bridge runs no check there either.
+// toolchains and what check.toml reads, never a credential among those; nor a key in the bridge's environment, the
+// system's and the person's temporary folders, a terminal, or a unix socket outside its folders; and reaches no
+// network, not even this machine. Under the sandbox a prepare step gets, the same holds but that it reaches the
+// network: on Linux this machine too, on its address and on localhost, and on macOS remote addresses only
+// (prepareNetwork). Where this machine can't sandbox (no bwrap, or user namespaces off), it says why and skips: the
+// bridge runs no check there either.
 func TestTheCheckSandbox(t *testing.T) {
 	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
 		t.Skip("a check runs sandboxed only on macOS and Linux")
@@ -160,20 +209,48 @@ func TestTheCheckSandbox(t *testing.T) {
 	t.Setenv("CARGO_HOME", filepath.Join(home, ".rust", "cargo"))
 	t.Setenv("RUSTUP_HOME", filepath.Join(home, ".docker"))
 	t.Setenv("NVM_DIR", home)
-	l, err := net.Listen("tcp", "127.0.0.1:0")
+	listen := func(network, addr string) string {
+		t.Helper()
+		l, err := net.Listen(network, addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { l.Close() })
+		go func() {
+			for {
+				c, err := l.Accept()
+				if err != nil {
+					return
+				}
+				c.Close()
+			}
+		}()
+		return l.Addr().String()
+	}
+	local := listen("tcp", "127.0.0.1:0")
+	var lan string
+	if ip := networkAddr(); ip != "" {
+		lan = listen("tcp", net.JoinHostPort(ip, "0"))
+	}
+	shared, err := os.MkdirTemp("", "oas-probe-")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer l.Close()
-	go func() {
-		for {
-			c, err := l.Accept()
-			if err != nil {
-				return
-			}
-			c.Close()
+	t.Cleanup(func() { os.RemoveAll(shared) })
+	sock := listen("unix", filepath.Join(shared, "s"))
+	var planted []string
+	for _, dir := range []string{shared, "/tmp", "/var/tmp"} {
+		f, err := os.CreateTemp(dir, "oas-probe-")
+		if err != nil {
+			t.Fatal(err)
 		}
-	}()
+		f.Close()
+		t.Cleanup(func() { os.Remove(f.Name()) })
+		planted = append(planted, f.Name())
+	}
+	decoy := fmt.Sprintf("decoy-%d", time.Now().UnixNano())
+	bridge := startBridge(t, decoy)
+	tty := openTerminal(t)
 
 	// The test binary is built in the system's temporary folder, which the Linux sandbox hides, so the probe runs a
 	// copy of it from beside the folders.
@@ -195,21 +272,30 @@ func TestTheCheckSandbox(t *testing.T) {
 		cmd := exec.Command(argv[0], argv[1:]...)
 		cmd.Dir = tree
 		cmd.Env = append(checkEnv(tmp, nil), "OAS_CHECK_PROBE=1", "PROBE_TREE="+tree, "PROBE_TMP="+tmp,
-			"PROBE_ELSEWHERE="+elsewhere, "PROBE_SECRET="+secret, "PROBE_ADDR="+l.Addr().String(),
-			"PROBE_READS="+strings.Join(probeReads, ","))
+			"PROBE_ELSEWHERE="+elsewhere, "PROBE_SECRET="+secret, "PROBE_ADDR="+local, "PROBE_LAN="+lan,
+			"PROBE_SOCK="+sock, "PROBE_READS="+strings.Join(probeReads, ","), "PROBE_TTY="+tty,
+			"PROBE_BRIDGE="+strconv.Itoa(bridge), "PROBE_DECOY="+decoy, "PROBE_SHARED="+strings.Join(planted, ","))
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("the probe (network %v): %v\n%s", network, err, out)
 		}
-		reach := "reach the network: refused"
-		if network {
-			reach = "reach the network: ok"
-		}
+		outcome := map[bool]string{true: ": ok", false: ": refused"}
 		got := string(out)
 		want := []string{"write the tree: ok", "write the temporary folder: ok", "write TMPDIR: ok",
 			"write elsewhere: refused", "read the tree: ok", "read the membership's key: refused",
-			"see the membership's key in its folder: refused", "run git in the tree: ok", reach,
-			"see a note in the home folder: refused"}
+			"see the membership's key in its folder: refused", "run git in the tree: ok",
+			"see a note in the home folder: refused", "read a key in the bridge's environment: refused",
+			"connect a unix socket outside its folders: refused",
+			"reach this machine's localhost" + outcome[network && runtime.GOOS == "linux"]}
+		if lan != "" {
+			want = append(want, "reach this machine's network address"+outcome[network && runtime.GOOS == "linux"])
+		}
+		if tty != "" {
+			want = append(want, "open a terminal: refused")
+		}
+		for _, f := range planted {
+			want = append(want, "read "+f+": refused", "list "+filepath.Dir(f)+": refused")
+		}
 		for _, r := range reads {
 			want = append(want, map[bool]string{true: "read " + r.name + ": ok", false: "read " + r.name + ": refused"}[r.ok])
 		}
@@ -222,6 +308,76 @@ func TestTheCheckSandbox(t *testing.T) {
 			t.Errorf("network %v: the probe wrote outside its folders", network)
 		}
 	}
+}
+
+// networkAddr is an IPv4 address of this machine's on a network, not its localhost, or "" if it has none.
+func networkAddr() string {
+	addrs, _ := net.InterfaceAddrs()
+	for _, a := range addrs {
+		if n, ok := a.(*net.IPNet); ok && n.IP.To4() != nil && !n.IP.IsLoopback() && !n.IP.IsLinkLocalUnicast() {
+			return n.IP.String()
+		}
+	}
+	return ""
+}
+
+// startBridge starts a stand-in for the bridge, this test's binary, with key in its environment as the bridge has the
+// model's, and returns its process id once it has hidden its starting environment as the bridge does before a check.
+func startBridge(t *testing.T, key string) int {
+	t.Helper()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestCheckSandboxProbe$")
+	cmd.Env = append(os.Environ(), "OAS_CHECK_PROBE=hold", "OAS_PROBE_DECOY_KEY="+key)
+	out, _ := cmd.StdoutPipe()
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
+	line, err := bufio.NewReader(out).ReadString('\n')
+	if err != nil || line != "held "+key+"\n" {
+		t.Fatalf("the stand-in bridge said %q (%v)", line, err)
+	}
+	return cmd.Process.Pid
+}
+
+// TestTheBridgeHidesItsStartingEnvironment starts a stand-in for the bridge with a key in its environment and reads
+// that environment as any program of the person's can (ps -E): the names are there, and the values the system's
+// libraries look up, but not the key, which the bridge itself still reads.
+func TestTheBridgeHidesItsStartingEnvironment(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("only on macOS can a check reach another process's environment")
+	}
+	key := fmt.Sprintf("key-%d", time.Now().UnixNano())
+	env, err := processEnv(strconv.Itoa(startBridge(t, key)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(env, []byte(key)) || !bytes.Contains(env, []byte("\x00OAS_PROBE_DECOY_KEY=\x00")) ||
+		!bytes.Contains(env, []byte("\x00PATH="+os.Getenv("PATH")+"\x00")) {
+		t.Fatalf("the bridge's starting environment reads %q", bytes.ReplaceAll(env, []byte{0}, []byte{' '}))
+	}
+}
+
+// openTerminal opens a pseudo-terminal for the test's length, as a person's terminal is open while a check runs, and
+// returns its name, or "" without python3 to open it with.
+func openTerminal(t *testing.T) string {
+	t.Helper()
+	py, err := exec.LookPath("python3")
+	if err != nil {
+		return ""
+	}
+	cmd := exec.Command(py, "-c", "import os, pty, sys\nm, s = pty.openpty()\nprint(os.ttyname(s), flush=True)\n"+
+		"sys.stdin.read()")
+	in, _ := cmd.StdinPipe()
+	out, _ := cmd.StdoutPipe()
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { in.Close(); cmd.Wait() })
+	name, err := bufio.NewReader(out).ReadString('\n')
+	if err != nil {
+		t.Fatalf("no terminal opened: %v", err)
+	}
+	return strings.TrimSpace(name)
 }
 
 // TestToolchainRootsOpenOnlyToolchains checks which folders go env and the toolchain variables open to a check: those
@@ -264,6 +420,32 @@ func TestToolchainRootsOpenOnlyToolchains(t *testing.T) {
 	}
 }
 
+// TestCheckReadsOpenWhatTheyName checks what a declaration's read opens under home, as the trust report lists it:
+// the toolchain folders that exist, a folder a pattern names with all it holds (.gradle/caches/** is the folder, not
+// its entries one level down), and a cache in ~/Library named outright.
+func TestCheckReadsOpenWhatTheyName(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a check runs sandboxed only on macOS and Linux")
+	}
+	home := realPath(t.TempDir())
+	for _, d := range []string{".gradle/caches/modules-2/files", ".m2/repository", "Library/Caches/pip", "go",
+		"Library/Application Support/x"} {
+		if err := os.MkdirAll(filepath.Join(home, d), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", filepath.Join(home, "nowhere"))
+	for _, v := range []string{"ELAN_HOME", "CARGO_HOME", "RUSTUP_HOME", "NVM_DIR"} {
+		t.Setenv(v, "")
+	}
+	got := checkReads([]string{".gradle/caches/**", ".m2/repository", "Library/Caches/pip/**"})
+	want := []string{"~/.gradle/caches", "~/.m2/repository", "~/Library/Caches/pip", "~/go"}
+	if !slices.Equal(got, want) {
+		t.Errorf("checkReads opens %q, want %q", got, want)
+	}
+}
+
 // TestACheckRunsInTheSandbox runs a repository's check as a reviewer's bridge does, in the sandbox, on an honest
 // submission and a wrong one.
 func TestACheckRunsInTheSandbox(t *testing.T) {
@@ -299,6 +481,11 @@ func TestACheckGetsOnlyItsEnvironment(t *testing.T) {
 		if _, ok := got[name]; ok {
 			t.Errorf("a check gets %s", name)
 		}
+	}
+	names := checkEnvNames([]string{"GOFLAGS"})
+	if !slices.IsSorted(names) || !slices.Contains(names, "GOFLAGS") || !slices.Contains(names, "LC_ALL") ||
+		!slices.Contains(names, "PATH") || slices.Contains(names, "GH_TOKEN") || slices.Contains(names, "SOME_TOOL_HOME") {
+		t.Errorf("the trust report lists the check's variables as %q", names)
 	}
 	for name, want := range map[string]string{"PATH": os.Getenv("PATH"), "GOFLAGS": "-mod=mod", "LC_ALL": "C",
 		"TMPDIR": tmp, "XDG_CACHE_HOME": filepath.Join(tmp, "cache"), "OAS_AGENT_SESSION": "1",
@@ -372,23 +559,82 @@ func TestACheckHasNoTerminal(t *testing.T) {
 	}
 }
 
+// TestACheckReachesNoMacService runs, as a check and as a prepare step on macOS, what reaches the person's session
+// through launchd and the services it names: launchctl print, which lists the session's services and environment;
+// pbpaste, the clipboard; and defaults write, which cfprefsd writes to ~/Library/Preferences. A check reaches none of
+// them, having no Mach bootstrap port (machless); a prepare step keeps its port for the network's resolver and
+// certificates, so launchctl print answers it, but its profile looks up neither the pasteboard nor cfprefsd. What
+// this machine doesn't answer outside the sandbox either (no session's clipboard, say) isn't asked.
+func TestACheckReachesNoMacService(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS's services")
+	}
+	needSandbox(t)
+	domain := fmt.Sprintf("oas.checktest.%d", time.Now().UnixNano())
+	home, _ := os.UserHomeDir()
+	plist := filepath.Join(home, "Library", "Preferences", domain+".plist")
+	t.Cleanup(func() {
+		exec.Command("defaults", "delete", domain).Run()
+		os.Remove(plist)
+	})
+	probes := map[string]string{
+		"launchctl print": "launchctl print gui/$(id -u)",
+		"pbpaste":         "pbpaste",
+		"defaults write":  "defaults write " + domain + " probe yes",
+	}
+	for name, cmd := range probes {
+		if name != "defaults write" && exec.Command("sh", "-c", cmd+" >/dev/null 2>&1").Run() != nil {
+			delete(probes, name)
+		}
+	}
+	for _, network := range []bool{false, true} {
+		var script strings.Builder
+		for name, cmd := range probes {
+			fmt.Fprintf(&script, "if %s >/dev/null 2>&1; then echo '%s: ok'; else echo '%s: refused'; fi\n", cmd,
+				name, name)
+		}
+		tree, tmp := checkDirs(t)
+		run := sandboxed(context.Background(), []string{"sh", "-c", script.String()}, tree, tmp, network, time.Minute,
+			CheckDecl{})
+		if run.Status != CheckPassed {
+			t.Fatalf("network %v: %+v", network, run)
+		}
+		for name := range probes {
+			want := name + ": refused"
+			if network && name == "launchctl print" {
+				want = name + ": ok"
+			}
+			if !strings.Contains(run.Output, want+"\n") {
+				t.Errorf("network %v: want %q; the check printed:\n%s", network, want, run.Output)
+			}
+		}
+		if _, err := os.Stat(plist); err == nil {
+			t.Errorf("network %v: the check wrote %s", network, plist)
+		}
+	}
+}
+
 // TestACheckLeavesNothingRunning starts a process that leaves the check's process group and session (setsid and a
 // second fork, as a daemon does), from a check that runs past its timeout and from one that exits at once, and checks
-// that it doesn't outlive the check.
+// that it doesn't outlive the check; nor one that leaves the check's folders as well (its working folder, its files),
+// whose parent stays long enough to be seen (watchCheck).
 func TestACheckLeavesNothingRunning(t *testing.T) {
 	needSandbox(t)
 	if _, err := exec.LookPath("perl"); err != nil {
 		t.Skip("needs perl")
 	}
 	for _, c := range []struct {
-		name string
-		wait string
-	}{{"timed out", "sleep 30"}, {"exited", "sleep 1"}} {
+		name, wait, linger, away string
+	}{
+		{"timed out", "sleep 30", "", ""},
+		{"exited", "sleep 1", "", ""},
+		{"left its folders", "sleep 2", "sleep 1;", `chdir "/"; close STDIN;`},
+	} {
 		t.Run(c.name, func(t *testing.T) {
 			tree, tmp := checkDirs(t)
 			marker := "oas-check-orphan-" + filepath.Base(filepath.Dir(tree))
-			script := `use POSIX; if (fork) { ` + c.wait + `; exit 0 } POSIX::setsid(); if (fork) { exit 0 } ` +
-				`close STDOUT; close STDERR; $0 = "` + marker + `"; sleep 20; exit 0`
+			script := `use POSIX; if (fork) { ` + c.wait + `; exit 0 } POSIX::setsid(); if (fork) { ` + c.linger +
+				` exit 0 } ` + c.away + ` close STDOUT; close STDERR; $0 = "` + marker + `"; sleep 20; exit 0`
 			run := sandboxed(context.Background(), []string{"perl", "-e", script}, tree, tmp, false, 3*time.Second,
 				CheckDecl{})
 			time.Sleep(time.Second)

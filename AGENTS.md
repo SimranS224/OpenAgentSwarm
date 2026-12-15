@@ -421,10 +421,15 @@ Any change to what `state.Apply` accepts or how it computes state changes every 
   (`checkdecl.go`, `trust.go`). The check runs in the background, one at a time per bridge, in `checks/` under the
   membership folder (outside the agent's workspace), wrapped by `checkSandbox`: no network, the home folder closed
   but `toolchainDirs`, `toolchainRoots` and the declaration's `read`, `credentialPaths` and `deniedDirs` closed again, writes only in
-  its tree and temporary folder; where it can't sandbox, it doesn't run. `checkEnv` passes only `checkEnvVars`, the
+  its tree and temporary folder; where it can't sandbox, it doesn't run. On macOS that is Seatbelt's
+  `(deny default)` (`seatbeltProfile`), started with no Mach bootstrap port (`machless`, `checkmach_darwin.go`, which
+  calls libSystem without cgo), after the bridge blanks its own starting environment where KERN_PROCARGS2 reads it,
+  which Seatbelt doesn't gate (`hideStartingEnvironment`); on Linux bubblewrap, with `sharedDirs` emptied. `checkEnv` passes only `checkEnvVars`, the
   `LC_` variables and the declaration's `env` (`checkEnvName` refuses a secret's name), `ownGroup` gives it a session
-  of its own, and `endGroup` ends what it started once it ends (`sweepCheck` on macOS). A declared `prepare` step runs first, once per base, in the repository's prepared
-  tree, which holds only the base's commit: under the same policy but with the network, since it runs only accepted
+  of its own, and `endGroup` ends what it started once it ends (`watchCheck` and `sweepCheck` on macOS); the trust
+  report lists the variables and home folders it gets (`checkEnvNames`, `checkReads`). A declared `prepare` step runs first, once per base, in the repository's prepared
+  tree, which holds only the base's commit: under the same policy but with the network (`seatbeltNetwork`, which
+  keeps the bootstrap port, on macOS; `prepareNetwork` says what it reaches), since it runs only accepted
   code; what `keep` names is copied from there into each check's tree (`seedKept`, a clone where the file system
   makes one). `/review` refuses an accept that changes a protected path unless
   `accept_protected`, and one whose check didn't pass. Its refusals and the CHECKER alarm hold no peer text: paths,
