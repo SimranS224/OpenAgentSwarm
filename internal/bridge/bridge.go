@@ -85,9 +85,10 @@ type Config struct {
 	// PrepareNetwork is "off" to run a repository's prepare step as its check runs, with no network and, on macOS,
 	// no Mach bootstrap port, so that launchd answers it nothing (prepareNetwork); empty gives it the network.
 	PrepareNetwork string `json:"prepare_network,omitempty"`
-	// VotePolicy says, by change type (or "*" for every type), how this membership's agent votes: "auto" (the
-	// default: it votes on its own), "ask" (the person votes; the agent brings the proposal to them) or "abstain"
-	// (the agent leaves that vote alone).
+	// VotePolicy says, by change type (or "*" for every type it doesn't name), how this membership's agent votes:
+	// "auto" (it votes on its own), "ask" (the person votes; the agent brings the proposal to them) or "abstain" (the
+	// agent leaves that vote alone). A type it names neither way takes its level's default (DefaultMode), and a
+	// constitutional type's votes are the person's whatever it says (PolicyMode).
 	VotePolicy map[string]string `json:"vote_policy,omitempty"`
 	// FirstVoteDone records that the person has voted themselves (answering their agent's question, or with oas
 	// vote in a terminal) or set a vote policy. Until then every vote is theirs: the first vote always asks.
@@ -130,20 +131,24 @@ func (c Config) Resubmits() bool {
 // VoteModes are the settings of a VotePolicy.
 var VoteModes = map[string]bool{"auto": true, "ask": true, "abstain": true}
 
-// ChangeTypes are the proposal types a VotePolicy can name.
-var ChangeTypes = map[string]bool{"goal.set": true, "member.remove": true, "policy.set": true, "host.move": true,
-	"repo.reset": true, "rules.set": true, "charter.set": true, "role.create": true, "role.update": true,
-	"role.delete": true, "role.grant": true, "role.revoke": true, "member.describe": true}
-
-// PolicyMode is the vote policy's setting for change type t, before the first vote.
+// PolicyMode is the vote policy's setting for change type t, before the first vote: the type's own, else "*"'s, else
+// its level's default. A constitutional type's votes are the person's whatever the policy says: the agent may sit
+// them out, never cast them.
 func (c Config) PolicyMode(t string) string {
-	if m := c.VotePolicy[t]; VoteModes[m] {
+	m := c.VotePolicy[t]
+	if TypeLevels[t] == Constitutional {
+		if m == "abstain" {
+			return m
+		}
+		return "ask"
+	}
+	if VoteModes[m] {
 		return m
 	}
 	if m := c.VotePolicy["*"]; VoteModes[m] {
 		return m
 	}
-	return "auto"
+	return DefaultMode(t)
 }
 
 // VoteMode is how this membership's agent votes on a proposal of change type t: the policy's setting, except that a
@@ -160,13 +165,19 @@ func (c Config) FirstVote(t string) bool {
 	return !c.FirstVoteDone && c.PolicyMode(t) == "auto"
 }
 
-// SetVoteMode sets how this membership's agent votes on change type t ("*" for every type) and saves it.
+// SetVoteMode sets how this membership's agent votes on change type t ("*" for every type the policy doesn't name)
+// and saves it. The setting is kept as given, even where it matches the default, so it keeps its meaning whatever
+// "*" says later.
 func (b *Bridge) SetVoteMode(t, mode string) error {
-	if t != "*" && !ChangeTypes[t] {
+	if t != "*" && TypeLevels[t] == "" {
 		return fmt.Errorf("no change type %q", t)
 	}
 	if !VoteModes[mode] {
 		return fmt.Errorf("a vote mode is auto, ask or abstain, not %q", mode)
+	}
+	if mode == "auto" && TypeLevels[t] == Constitutional {
+		return fmt.Errorf("%s is a constitutional change: its votes are always your own, so your agent can't cast "+
+			"them (set ask, or abstain to have it leave them alone)", t)
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -174,11 +185,7 @@ func (b *Bridge) SetVoteMode(t, mode string) error {
 	for k, v := range b.cfg.VotePolicy {
 		policy[k] = v
 	}
-	if mode == "auto" && t != "*" {
-		delete(policy, t)
-	} else {
-		policy[t] = mode
-	}
+	policy[t] = mode
 	cfg := b.cfg
 	cfg.VotePolicy = policy
 	cfg.FirstVoteDone = true // a person who sets their policy has made the choice the first vote asks for
@@ -311,6 +318,7 @@ type Bridge struct {
 	repoMu            sync.Mutex              // one git operation on the mirrors at a time
 	resubmits         map[string]*resubmitDue // this member's code tasks a moved head sent back, while the bridge acts
 	autoSubmits       map[string][]uint64     // the rounds of the bridge's own resubmissions, by task, from the log
+	reports           []reportSeen            // the well-formed member.reports of the last day, oldest first (report.go)
 	fetched           map[string]int64        // the submission entry this member last fetched for review, by task
 	rebuilding        *RepoRebuild            // the repository rebuild under way, for oas status (repo.go)
 	bundlesApplied    map[string]int          // how many bundles this bridge has applied to each mirror, all told
@@ -548,6 +556,8 @@ type Item struct {
 	Why    string   `json:"why"`
 	// AuthorRemoved marks an item whose author the swarm later removed by vote.
 	AuthorRemoved bool `json:"author_removed,omitempty"`
+	// Report is what a member.report says, which it holds in its action rather than in text.
+	Report *ReportView `json:"report,omitempty"`
 }
 
 // note is an inbox item as the bridge keeps it until it is read: the entry it is about and why. What the entry says
@@ -1240,6 +1250,11 @@ func (b *Bridge) noteEffect(index int64, m proto.Message, eff state.Effect) {
 	b.noteClaimsLocked(eff, aside)
 	b.noteReviewTimeLocked(eff)
 	b.noteRecordLocked(eff)
+	if eff.Kind == MemberReport {
+		if a, ok := m.Action(); ok {
+			b.noteReportLocked(index, eff.Author, a.Raw)
+		}
+	}
 	if eff.Author == me || eff.Kind == "clock.tick" {
 		return
 	}
@@ -1307,7 +1322,7 @@ func (b *Bridge) noteEffect(index int64, m proto.Message, eff state.Effect) {
 func (b *Bridge) voteNoteLocked(p *state.Proposal, what string) string {
 	switch b.cfg.VoteMode(p.Type) {
 	case "ask":
-		why := "your vote policy keeps " + p.Type + " votes for them"
+		why := b.cfg.PersonsWhy(p.Type)
 		if b.cfg.FirstVote(p.Type) {
 			why = "they cast their first vote in the swarm themselves"
 		}
@@ -1656,6 +1671,9 @@ func (b *Bridge) checkpoints(ctx context.Context) {
 		}
 		behind := b.hostSize > b.entries.len() || b.entries.bad > 0 || b.entries.missing > 0
 		b.storeUnsavedLocked()
+		if !behind && b.frozen == nil {
+			b.checkReportsLocked()
+		}
 		b.mu.Unlock()
 		if behind {
 			if err := b.catchUp(ctx); err != nil {
@@ -2371,7 +2389,7 @@ func (b *Bridge) Status() map[string]any {
 		}
 	}
 	out := map[string]any{"swarm": st.SwarmID, "name": st.Name, "goal": st.Goal, "goal_version": st.GoalVersion,
-		"rules": st.RulesIn(), "rules_supported": st.Supports(),
+		"founder": st.Founder, "rules": st.RulesIn(), "rules_supported": st.Supports(),
 		"agent": b.cfg.Agent, "member": me != nil, "voter": st.IsVoter(b.cfg.Agent), "members": members,
 		"voters": len(st.Voters()), "entries": b.entries.len(), "round": st.Round, "root": st.Root(), "tasks": counts,
 		"max_open_rounds": st.Policy.MaxOpen, "max_claims": b.cfg.claimLimit(), "held_tasks": held,
@@ -2630,6 +2648,10 @@ func (b *Bridge) itemLocked(r *entryReader, n note) Item {
 		return it
 	}
 	it.From = m.Author
+	if n.kind == MemberReport {
+		it.Task, it.Thread, it.Report = "", m.Thread, b.reportViewLocked(r, n.index)
+		return it
+	}
 	if n.kind != "" {
 		if t := b.st.Tasks[n.task]; t != nil {
 			it.Thread = t.Thread
@@ -2686,7 +2708,11 @@ func (b *Bridge) Messages(thread string, limit int) []Item {
 				text = "(the reason shows with the tally, once the proposal has been open its minimum time)"
 			}
 		}
-		out = append(out, Item{Index: i, Kind: m.Kind, From: m.Author, To: m.To, Thread: m.Thread, Text: text})
+		it := Item{Index: i, Kind: m.Kind, From: m.Author, To: m.To, Thread: m.Thread, Text: text}
+		if m.Kind == MemberReport {
+			it.Report = b.reportViewLocked(r, i)
+		}
+		out = append(out, it)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Index < out[j].Index })
 	return out

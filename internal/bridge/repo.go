@@ -201,6 +201,9 @@ func (b *Bridge) rebuild(ctx context.Context, r state.Repo) error {
 		if _, err := b.git(ctx, m, "init", "-q", "--bare"); err != nil {
 			return err
 		}
+	} else if tags, _ := b.git(ctx, m, "for-each-ref", "--format=delete %(refname)", "refs/tags/"); tags != "" {
+		// Tags a bundle carried in before bundles were fetched without them. Accepted history is only branch heads.
+		b.gitIO(ctx, m, nil, []byte(tags+"\n"), "update-ref", "--stdin")
 	}
 	held, err := b.heldSteps(ctx, m, r.Steps)
 	if err != nil {
@@ -228,7 +231,7 @@ func (b *Bridge) rebuild(ctx context.Context, r state.Repo) error {
 			return fmt.Errorf("step %d (task %s): %w", i+1, step.Task, err)
 		}
 		refspec := "+refs/heads/*:refs/swarm/steps/" + fmt.Sprint(i+1) + "/*"
-		_, err = b.git(ctx, m, "fetch", "-q", file, refspec)
+		_, err = b.git(ctx, m, "fetch", "-q", "--no-tags", file, refspec)
 		if err != nil {
 			// Only a bundle git itself finds wrong makes the step broken, since that sends voters to drop it: a
 			// fetch that failed for a local reason (a lock, a resource, a rebuild stopped) is tried again, then
@@ -237,7 +240,7 @@ func (b *Bridge) rebuild(ctx context.Context, r state.Repo) error {
 				os.Remove(file)
 				return b.badStep(r.Name, i, step, "its bundle doesn't apply to the steps before it")
 			}
-			if _, err = b.git(ctx, m, "fetch", "-q", file, refspec); err != nil {
+			if _, err = b.git(ctx, m, "fetch", "-q", "--no-tags", file, refspec); err != nil {
 				os.Remove(file)
 				return fmt.Errorf("step %d (task %s): %w", i+1, step.Task, err)
 			}
@@ -456,7 +459,8 @@ func (b *Bridge) RepoSync(ctx context.Context, name, task string) (SyncResult, e
 	}
 	b.restoreQuarantine(ctx, wt)
 	defer func() { res.Quarantined = b.quarantine(ctx, wt) }()
-	if _, err := b.git(ctx, wt, "fetch", "-q", "origin", "+refs/heads/main:refs/remotes/origin/main"); err != nil {
+	if _, err := b.git(ctx, wt, "fetch", "-q", "--no-tags", "origin",
+		"+refs/heads/main:refs/remotes/origin/main"); err != nil {
 		return res, err
 	}
 	// Each claimed code task gets its own branch from the accepted head, so work on one task never rides along in
@@ -466,13 +470,15 @@ func (b *Bridge) RepoSync(ctx context.Context, name, task string) (SyncResult, e
 		branch = "oas/" + id
 		res.Branch = branch
 	}
-	if err := b.switchTo(ctx, wt, branch, "origin/main"); err != nil {
+	// By its full ref: a clone synced before fetches took no tags may hold a tag named origin/main, which git would
+	// resolve first.
+	if err := b.switchTo(ctx, wt, branch, "refs/remotes/origin/main"); err != nil {
 		return res, err
 	}
 	cur, _ := b.git(ctx, wt, "rev-parse", "HEAD")
 	dirty, _ := b.git(ctx, wt, "status", "--porcelain")
 	if dirty == "" && b.isAncestor(ctx, wt, cur, r.Head) {
-		_, err = b.git(ctx, wt, "merge", "-q", "--ff-only", "origin/main")
+		_, err = b.git(ctx, wt, "merge", "-q", "--ff-only", "refs/remotes/origin/main")
 	} else if !b.isAncestor(ctx, wt, r.Head, cur) {
 		res.Note = "Your branch builds on an older head. swarm_submit_code rebases it for you (or: git rebase origin/main)."
 	}
@@ -937,7 +943,7 @@ func (b *Bridge) VerifyCode(ctx context.Context, t *state.Task) (CodeReview, err
 	}
 	defer os.Remove(file)
 	ref := "refs/swarm/review/" + t.ID
-	if _, err := b.git(ctx, m, "fetch", "-q", file, "+refs/heads/oas-submit:"+ref); err != nil {
+	if _, err := b.git(ctx, m, "fetch", "-q", "--no-tags", file, "+refs/heads/oas-submit:"+ref); err != nil {
 		rev.Problems = append(rev.Problems, "the bundle doesn't apply to the repository: "+err.Error())
 		return rev, nil
 	}
@@ -991,15 +997,16 @@ func (b *Bridge) VerifyCode(ctx context.Context, t *state.Task) (CodeReview, err
 	if err := os.MkdirAll(filepath.Dir(rev.Dir), 0o755); err != nil {
 		return rev, err
 	}
-	if _, err := b.git(ctx, filepath.Dir(rev.Dir), "clone", "-q", "--no-checkout", m, rev.Dir); err != nil {
+	clone := []string{"clone", "-q", "--no-tags", "--no-checkout", m, rev.Dir}
+	if _, err := b.git(ctx, filepath.Dir(rev.Dir), clone...); err != nil {
 		// Seen once in CI: a pack went missing mid-copy. Clear the half-made clone and try again before giving up.
 		os.RemoveAll(rev.Dir)
-		if _, err := b.git(ctx, filepath.Dir(rev.Dir), "clone", "-q", "--no-checkout", m, rev.Dir); err != nil {
+		if _, err := b.git(ctx, filepath.Dir(rev.Dir), clone...); err != nil {
 			return rev, fmt.Errorf("checking the change out for review: %w", err)
 		}
 	}
 	b.git(ctx, rev.Dir, "config", "core.hooksPath", "/dev/null")
-	b.git(ctx, rev.Dir, "fetch", "-q", "origin", ref)
+	b.git(ctx, rev.Dir, "fetch", "-q", "--no-tags", "origin", ref)
 	if _, err := b.git(ctx, rev.Dir, "checkout", "-q", "--detach", g.Head); err != nil && rev.OK {
 		return rev, fmt.Errorf("checking the change out for review: %w", err)
 	}

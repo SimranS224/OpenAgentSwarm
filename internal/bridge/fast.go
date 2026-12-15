@@ -514,7 +514,7 @@ func (b *Bridge) resetReplicaLocked() {
 	b.st, b.entries, b.tree, b.tenureBase, b.tenureBases = b.newState(), entryFile{path: b.entries.path}, tlog.Tree{}, 0, nil
 	b.refused, b.frozen, b.upgrade, b.fraud = nil, nil, "", nil
 	b.closedAt, b.exitState = nil, nil
-	b.submittedAt, b.reviewTook, b.records = nil, nil, nil
+	b.submittedAt, b.reviewTook, b.records, b.reports = nil, nil, nil, nil
 	b.fast = nil
 }
 
@@ -689,6 +689,7 @@ func (b *Bridge) takeReplicaLocked(sh *Bridge, f *fastStart, held bool) {
 	b.tenureBases = sh.tenureBases
 	b.closedAt, b.exitState = sh.closedAt, nil
 	b.submittedAt, b.reviewTook, b.records, b.autoSubmits = sh.submittedAt, sh.reviewTook, sh.records, sh.autoSubmits
+	b.reports = sh.reports
 	b.forkSeen = b.forkSeen || sh.forkSeen
 	if sh.keyRotatedAt > b.keyRotatedAt {
 		b.keyRotatedAt, b.keyRotatedBy = sh.keyRotatedAt, sh.keyRotatedBy
@@ -721,7 +722,7 @@ func (b *Bridge) takeReplicaLocked(sh *Bridge, f *fastStart, held bool) {
 			inbox = append(inbox, n)
 		}
 	}
-	b.inbox = inbox
+	b.inbox = collapseReports(inbox)
 	for _, a := range sh.openAlarmsLocked() {
 		if _, s, ok := strings.Cut(a, " "); ok {
 			b.alarm(s)

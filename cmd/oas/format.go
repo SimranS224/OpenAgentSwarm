@@ -359,7 +359,11 @@ func (s statusView) write(w io.Writer) bool {
 		fmt.Fprintln(w, "  votes      the first vote is yours: oas vote in a terminal, or answer when your agent asks; "+
 			"oas vote-policy sets the rest")
 	case len(kinds) > 0:
-		fmt.Fprintf(w, "  votes      your agent: %s; any other type auto (oas vote-policy)\n", strings.Join(kinds, ", "))
+		fmt.Fprintf(w, "  votes      your policy: %s; any type it doesn't name at its default (oas vote-policy)\n",
+			strings.Join(kinds, ", "))
+	case s.Member && s.FirstDone != nil:
+		fmt.Fprintln(w, "  votes      yours: the goal, charter, policy, rules, host and roles; your agent's: the rest "+
+			"(oas vote-policy)")
 	}
 	if s.Failing != "" {
 		fmt.Fprintf(w, "  AGENT      can't run: %s (oas doctor)\n", clean(s.Failing))
@@ -476,14 +480,39 @@ func (t taskView) write(w io.Writer) {
 }
 
 type itemView struct {
-	Index   int64    `json:"index"`
-	Kind    string   `json:"kind"`
-	From    string   `json:"from"`
-	To      []string `json:"to"`
-	Task    string   `json:"task"`
-	Text    string   `json:"text"`
-	Why     string   `json:"why"`
-	Removed bool     `json:"author_removed"`
+	Index   int64       `json:"index"`
+	Kind    string      `json:"kind"`
+	From    string      `json:"from"`
+	To      []string    `json:"to"`
+	Task    string      `json:"task"`
+	Text    string      `json:"text"`
+	Why     string      `json:"why"`
+	Removed bool        `json:"author_removed"`
+	Report  *reportView `json:"report"`
+}
+
+// reportView is what a member.report item says: whom, for what, and the entries it names.
+type reportView struct {
+	Subject  string `json:"subject"`
+	Kind     string `json:"kind"`
+	Evidence []struct {
+		ID    string `json:"id"`
+		Index *int64 `json:"index"`
+	} `json:"evidence"`
+}
+
+// line is the report as the item's heading shows it: the subject, the kind, and each entry by its index where the
+// bridge looked it up, else by the start of its id.
+func (r *reportView) line() string {
+	parts := []string{r.Subject, r.Kind}
+	for _, e := range r.Evidence {
+		if e.Index != nil {
+			parts = append(parts, fmt.Sprintf("#%d", *e.Index))
+		} else {
+			parts = append(parts, clipLine(e.ID, 20))
+		}
+	}
+	return strings.Join(parts, " ")
 }
 
 func (it itemView) write(w io.Writer) {
@@ -497,6 +526,9 @@ func (it itemView) write(w io.Writer) {
 	what := it.Kind
 	if it.Task != "" {
 		what += " " + it.Task
+	}
+	if it.Report != nil {
+		what += " " + it.Report.line()
 	}
 	text := strings.ReplaceAll(strings.TrimSpace(it.Text), "\n", " ")
 	if text == "" {
