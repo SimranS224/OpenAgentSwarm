@@ -491,7 +491,7 @@ var runners = map[string]any{
 	"runStandby": runStandby, "runRelay": runRelay, "runCreate": runCreate, "runJoin": runJoin, "runFind": runFind,
 	"runBridge": runBridge, "runMCP": runMCP, "runList": runList, "runHarness": runHarness,
 	"runStartStop": runStartStop, "runStatusline": runStatusline, "runHook": runHook, "runDoctor": runDoctor,
-	"runVerify": runVerify, "runUse": runUse, "runMember": runMember,
+	"runVerify": runVerify, "runUse": runUse, "runMember": runMember, "runPerson": runPerson,
 }
 
 // shellWords splits an example as a POSIX shell would, its quotes taken off.

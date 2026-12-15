@@ -74,6 +74,8 @@ func vectorGroups() []vectorGroup {
 		{"proof", 4, proofVectors, "a key rotation's proof of possession"},
 		{"edge", 4, edgeVectors4, "rules no other rules-4 log reaches: a vote lost, conflicts the preconditions " +
 			"don't show, an objection a delegation keeps, a rules-3 proposal on rules 4"},
+		{"person", 4, personVectors4, "person keys bound through principal.person_key, an unknown kind until " +
+			"rules 7, and a proposal and its votes carrying person_sig, which rules 4 reads past"},
 		{"electorate-leaf", 5, electorateLeafVectors, "rules 5's exit electorate leaf"},
 		{"exit-signature", 5, exitSignatureVectors, "rules 5's form of exit.sign"},
 		{"certificate", 5, certificateVectors, "exits by certificate"},
@@ -105,6 +107,8 @@ func vectorGroups() []vectorGroup {
 			"released, a claim renewed without end, a principal's second bid"},
 		{"edge", 5, edgeVectors5, "rules no other rules-5 log reaches: exit.sign in another form, a voted move " +
 			"under a committee, a record back at zero"},
+		{"person", 5, personVectors5, "person keys bound through principal.person_key, an unknown kind until " +
+			"rules 7, and a proposal and its votes carrying person_sig, which rules 5 reads past"},
 	}
 }
 

@@ -217,7 +217,7 @@ func doctor(dir string) []check {
 	}
 	cs = append(cs, hostCheck(cfg.SwarmURL))
 	if err != nil {
-		return append(append(append(cs, harnessCheck(cfg)), networkCheck(cfg)...), isolationCheck()...)
+		return append(append(append(cs, harnessCheck(cfg)), networkCheck(cfg)...), machineChecks()...)
 	}
 	if st.Frozen != nil {
 		cs = append(cs, check{"rules", "fail", st.Frozen.Message, restartAfterUpgrade(cfg.Agent)})
@@ -361,9 +361,9 @@ func doctor(dir string) []check {
 		cs = append(cs, check{"harness", "fail", st.Failing, "run the harness yourself in the workspace to see " +
 			"why (Claude Code: is it logged in, or is the model endpoint set in the environment the bridge started " +
 			"with?), then oas stop and oas start; the worker keeps retrying meanwhile"})
-		return append(append(cs, networkCheck(cfg)...), isolationCheck()...)
+		return append(append(cs, networkCheck(cfg)...), machineChecks()...)
 	}
-	return append(append(append(cs, harnessCheck(cfg)), networkCheck(cfg)...), isolationCheck()...)
+	return append(append(append(cs, harnessCheck(cfg)), networkCheck(cfg)...), machineChecks()...)
 }
 
 // restartAfterUpgrade is what to do about a bridge on older rules than its swarm's: it keeps running, so the upgraded
@@ -447,6 +447,9 @@ func sandboxMissing(harness string) []string {
 	}
 	return missing
 }
+
+// machineChecks are the checks of this machine rather than of a membership.
+func machineChecks() []check { return append(isolationCheck(), personHomeCheck()...) }
 
 // isolationCheck warns when this user's OAS_HOME holds several memberships and one runs Codex: Codex's sandbox limits
 // what a session writes, not what it reads, so its commands can read the other memberships' agent keys. Claude Code's

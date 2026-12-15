@@ -1,0 +1,804 @@
+{
+ "format": "oas-conformance/v1",
+ "kind": "person-binding",
+ "description": "principal.person_key actions on a binding as it stands, with the admitting principal's key, and whether their signatures are exactly the ones the change needs, each over its statement.",
+ "vectors": [
+  {
+   "name": "the root",
+   "swarm": "oas1qwy4vectorswarm",
+   "principal": "anon:1a2b3c4d5e6f7a8b",
+   "previous": {},
+   "action": {
+    "oas": "principal.person_key",
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+    "sigs": [
+     {
+      "key": "SHA256:4nHQzHdRkBA9flLZ0qIpIdOjcVhW490EpDCH/A89A+s",
+      "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgcVNls27f6NtgmsPC3dnsPw+6TD74hGeLC5ub/YW7koUAAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAEDfcZ3V8tOPfeIPkLp4wzVY6XkzWMp7hark7jG4m6HUT8j1ZIg43SNxwdeM+pTuAgBqNMPlU4lP+9taw84XEdAF"
+     }
+    ]
+   },
+   "valid": true
+  },
+  {
+   "name": "the root with a recovery key",
+   "swarm": "oas1qwy4vectorswarm",
+   "principal": "anon:1a2b3c4d5e6f7a8b",
+   "previous": {},
+   "action": {
+    "oas": "principal.person_key",
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+    "recovery": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbx8LOTKuLIsxrQBnoDFQo1ziCluf5gw2o1R90yzF9",
+    "sigs": [
+     {
+      "key": "SHA256:4nHQzHdRkBA9flLZ0qIpIdOjcVhW490EpDCH/A89A+s",
+      "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgcVNls27f6NtgmsPC3dnsPw+6TD74hGeLC5ub/YW7koUAAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAEAfHCkWXc64uAQp913t0/ePRC3Q4ayfYL0VK8tm6r7F/V7ECDTY4BDCy4FY8lIG4JiI39av0pHsUI9d0CBO23EL"
+     },
+     {
+      "key": "SHA256:oM7iN+ETI+9fx32G/XCXGkdNerNcDnhIRa3oh2FtNkU",
+      "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgWFvHws5Mq4sizGtAGegMVCjXOIKW5/mDDajVH3TLMX0AAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAEB7E3IWgHfbJ+yr4i6i0pfskbCmTT587aZY+zc+5wUtykNTiwSF+lMY3hEuVkvyXgedvJ+uxhL+22envUkMK74K"
+     }
+    ]
+   },
+   "valid": true
+  },
+  {
+   "name": "the root on a security key",
+   "swarm": "oas1qwy4vectorswarm",
+   "principal": "anon:1a2b3c4d5e6f7a8b",
+   "previous": {},
+   "action": {
+    "oas": "principal.person_key",
+    "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIB5pnyOzOY659Sfy7oi2gBb7VYO78pysFCEa2Wc591NuAAAABHNzaDo=",
+    "sigs": [
+     {
+      "key": "SHA256:64Mo1p2Uc/Ok6c7/CC7m0AYLAYNtebhyewr91F965EA",
+      "sig": "U1NIU0lHAAAAAQAAAEoAAAAac2stc3NoLWVkMjU1MTlAb3BlbnNzaC5jb20AAAAgHmmfI7M5jrn1J/LuiLaAFvtVg7vynKwUIRrZZzn3U24AAAAEc3NoOgAAAApvYXMtcGVyc29uAAAAAAAAAAZzaGE1MTIAAABnAAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAQAPedA05JRZ58WKDpLTbv+HW8M5oBg/ukcVLwndXDSZ48heA+crf7uGEM/UYA1IhaOqVRJZVjpDJlQmiCYwmFwUBAAAAAA=="
+     }
+    ]
+   },
+   "valid": true
+  },
+  {
+   "name": "the root without the recovery key's signature",
+   "swarm": "oas1qwy4vectorswarm",
+   "principal": "anon:1a2b3c4d5e6f7a8b",
+   "previous": {},
+   "action": {
+    "oas": "principal.person_key",
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+    "recovery": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbx8LOTKuLIsxrQBnoDFQo1ziCluf5gw2o1R90yzF9",
+    "sigs": [
+     {
+      "key": "SHA256:4nHQzHdRkBA9flLZ0qIpIdOjcVhW490EpDCH/A89A+s",
+      "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgcVNls27f6NtgmsPC3dnsPw+6TD74hGeLC5ub/YW7koUAAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAEAfHCkWXc64uAQp913t0/ePRC3Q4ayfYL0VK8tm6r7F/V7ECDTY4BDCy4FY8lIG4JiI39av0pHsUI9d0CBO23EL"
+     }
+    ]
+   },
+   "valid": false,
+   "error": "the binding needs a signature by SHA256:oM7iN+ETI+9fx32G/XCXGkdNerNcDnhIRa3oh2FtNkU"
+  },
+  {
+   "name": "an admitted first binding",
+   "swarm": "oas1qwy4vectorswarm",
+   "principal": "anon:1a2b3c4d5e6f7a8b",
+   "previous": {},
+   "action": {
+    "oas": "principal.person_key",
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+    "admitted_by": "anon:9e2b0c1d2e3f4a5b",
+    "sigs": [
+     {
+      "key": "SHA256:4nHQzHdRkBA9flLZ0qIpIdOjcVhW490EpDCH/A89A+s",
+      "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgcVNls27f6NtgmsPC3dnsPw+6TD74hGeLC5ub/YW7koUAAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAEDDuSA2e9hpIQC2gtwQV2D5Kj/zFJ0fo/PnKBPgPnDCcjtp/H2MA5I7KJ+xZp1x4yHfcG9i8/VrezVwdMhZttEA"
+     },
+     {
+      "key": "SHA256:V8I+KrSt2g1FU39tnZ3v5C2/LX8RlreRiJhWLJ7fkI4",
+      "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgCR+d3slROEmqASvu3Q+fhO2TWlAgqJKKFiMIRO+gjJUAAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAECfOadam22+M132AcPYE3r0oFLXD3X1k9z6P1kKOtxfszFqMIoAMiggHpc2zwTgWQxBWwuXUQTs58eLCoX5Yt8F"
+     }
+    ]
+   },
+   "admitter": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAkfnd7JUThJqgEr7t0Pn4Ttk1pQIKiSihYjCETvoIyV",
+   "valid": true
+  },
+  {
+   "name": "an admitted first binding, signed in another order",
+   "swarm": "oas1qwy4vectorswarm",
+   "principal": "anon:1a2b3c4d5e6f7a8b",
+   "previous": {},
+   "action": {
+    "oas": "principal.person_key",
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+    "recovery": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbx8LOTKuLIsxrQBnoDFQo1ziCluf5gw2o1R90yzF9",
+    "admitted_by": "anon:9e2b0c1d2e3f4a5b",
+    "sigs": [
+     {
+      "key": "SHA256:V8I+KrSt2g1FU39tnZ3v5C2/LX8RlreRiJhWLJ7fkI4",
+      "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgCR+d3slROEmqASvu3Q+fhO2TWlAgqJKKFiMIRO+gjJUAAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAECZ8MFxtdNauXoCmLgIh+Hvg45yMHmsKEVCtoHPfoNqtcHKhqyOcuPRz35wEuXVjjIYuyK7IZV0usgbosXCBV0G"
+     },
+     {
+      "key": "SHA256:oM7iN+ETI+9fx32G/XCXGkdNerNcDnhIRa3oh2FtNkU",
+      "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgWFvHws5Mq4sizGtAGegMVCjXOIKW5/mDDajVH3TLMX0AAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAEBrOfsERiuSMoptUNJaRTSVLI5n/Xw+1EylW5nleoMU2Py3sXb+RCIEaenbuorkSGu6pMmE6/BvMLvx8CVHPsED"
+     },
+     {
+      "key": "SHA256:4nHQzHdRkBA9flLZ0qIpIdOjcVhW490EpDCH/A89A+s",
+      "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgcVNls27f6NtgmsPC3dnsPw+6TD74hGeLC5ub/YW7koUAAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAEBVseE83ysSVxciDHfKumG9lsTfRYQi4KNcKYVHcUjd/edtQCcNhjbZlKmQ1mh/NdxOuVQgMxhH/XUV9gNhV7oI"
+     }
+    ]
+   },
+   "admitter": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAkfnd7JUThJqgEr7t0Pn4Ttk1pQIKiSihYjCETvoIyV",
+   "valid": true
+  },
+  {
+   "name": "an admitted first binding without the admitter's signature",
+   "swarm": "oas1qwy4vectorswarm",
+   "principal": "anon:1a2b3c4d5e6f7a8b",
+   "previous": {},
+   "action": {
+    "oas": "principal.person_key",
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+    "admitted_by": "anon:9e2b0c1d2e3f4a5b",
+    "sigs": [
+     {
+      "key": "SHA256:4nHQzHdRkBA9flLZ0qIpIdOjcVhW490EpDCH/A89A+s",
+      "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgcVNls27f6NtgmsPC3dnsPw+6TD74hGeLC5ub/YW7koUAAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAEDDuSA2e9hpIQC2gtwQV2D5Kj/zFJ0fo/PnKBPgPnDCcjtp/H2MA5I7KJ+xZp1x4yHfcG9i8/VrezVwdMhZttEA"
+     }
+    ]
+   },
+   "admitter": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAkfnd7JUThJqgEr7t0Pn4Ttk1pQIKiSihYjCETvoIyV",
+   "valid": false,
+   "error": "the binding needs a signature by SHA256:V8I+KrSt2g1FU39tnZ3v5C2/LX8RlreRiJhWLJ7fkI4"
+  },
+  {
+   "name": "an admission by a principal with no key bound",
+   "swarm": "oas1qwy4vectorswarm",
+   "principal": "anon:1a2b3c4d5e6f7a8b",
+   "previous": {},
+   "action": {
+    "oas": "principal.person_key",
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+    "admitted_by": "anon:9e2b0c1d2e3f4a5b",
+    "sigs": [
+     {
+      "key": "SHA256:4nHQzHdRkBA9flLZ0qIpIdOjcVhW490EpDCH/A89A+s",
+      "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgcVNls27f6NtgmsPC3dnsPw+6TD74hGeLC5ub/YW7koUAAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAEDDuSA2e9hpIQC2gtwQV2D5Kj/zFJ0fo/PnKBPgPnDCcjtp/H2MA5I7KJ+xZp1x4yHfcG9i8/VrezVwdMhZttEA"
+     }
+    ]
+   },
+   "valid": false,
+   "error": "the admitting principal anon:9e2b0c1d2e3f4a5b has no person key bound"
+  },
+  {
+   "name": "an admission named for a principal already bound",
+   "swarm": "oas1qwy4vectorswarm",
+   "principal": "anon:1a2b3c4d5e6f7a8b",
+   "previous": {
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF"
+   },
+   "action": {
+    "oas": "principal.person_key",
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAvwmGGLAazTiRV4XOKVYmrGj5Tj1XvbyTSR5emfEEZm",
+    "admitted_by": "anon:9e2b0c1d2e3f4a5b",
+    "sigs": [
+     {
+      "key": "SHA256:/xOMsNdduZMOgxfoyfOWCZcO0iEzOER+boGnhg4jVYk",
+      "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgC/CYYYsBrNOJFXhc4pViasaPlOPVe9vJNJHl6Z8QRmYAAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAECldgFtqPJuPerSwsCxDBuSMKwII+7DbDXYAdLLGNUlYj9QmReDmFvcy2rmhcEtmSNKKDlhJkFMXajbVOsOPzkN"
+     },
+     {
+      "key": "SHA256:4nHQzHdRkBA9flLZ0qIpIdOjcVhW490EpDCH/A89A+s",
+      "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgcVNls27f6NtgmsPC3dnsPw+6TD74hGeLC5ub/YW7koUAAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAEDw/YDOJCw/yEwG/z5oxZ5wz05MuJwdmFVWWj2HDYIPGPSun/3c3jgmuIy8ipRspmqxAVJ8ZGsQyzV2rer2c9wA"
+     },
+     {
+      "key": "SHA256:V8I+KrSt2g1FU39tnZ3v5C2/LX8RlreRiJhWLJ7fkI4",
+      "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgCR+d3slROEmqASvu3Q+fhO2TWlAgqJKKFiMIRO+gjJUAAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAEBtodjMQikq4J6VWVVJbPVsu1P2vUvGHOY0U7GCGvRNjFJ3bq594avF5hFPcoPtX9T2tqUxlV18+GXXKKybRJoD"
+     }
+    ]
+   },
+   "admitter": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAkfnd7JUThJqgEr7t0Pn4Ttk1pQIKiSihYjCETvoIyV",
+   "valid": false,
+   "error": "admitted_by names an admission where none is due: the principal has a binding"
+  },
+  {
+   "name": "a first binding with only a recovery key",
+   "swarm": "oas1qwy4vectorswarm",
+   "principal": "anon:1a2b3c4d5e6f7a8b",
+   "previous": {},
+   "action": {
+    "oas": "principal.person_key",
+    "recovery": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbx8LOTKuLIsxrQBnoDFQo1ziCluf5gw2o1R90yzF9",
+    "sigs": [
+     {
+      "key": "SHA256:oM7iN+ETI+9fx32G/XCXGkdNerNcDnhIRa3oh2FtNkU",
+      "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgWFvHws5Mq4sizGtAGegMVCjXOIKW5/mDDajVH3TLMX0AAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAECOE2KlMV/rI48/FXSdP8IOujeG+18RH0+QcfZbKfstLDb+20C1TBQrgtzIVdW9wBuQ3tL5WrXVyL4su1RfQ6MJ"
+     }
+    ]
+   },
+   "valid": false,
+   "error": "a first binding binds a key"
+  },
+  {
+   "name": "a new key, no recovery key",
+   "swarm": "oas1qwy4vectorswarm",
+   "principal": "anon:1a2b3c4d5e6f7a8b",
+   "previous": {
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF"
+   },
+   "action": {
+    "oas": "principal.person_key",
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAvwmGGLAazTiRV4XOKVYmrGj5Tj1XvbyTSR5emfEEZm",
+    "sigs": [
+     {
+      "key": "SHA256:/xOMsNdduZMOgxfoyfOWCZcO0iEzOER+boGnhg4jVYk",
+      "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgC/CYYYsBrNOJFXhc4pViasaPlOPVe9vJNJHl6Z8QRmYAAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAEBiJOwCE88l18fnZacSRVSWTnkTfO79v3XaZlZYt+WWhVkwby6MuC3twDzXRjGUkQJ3TfeyJNvPEYTQ7dcNZWkI"
+     },
+     {
+      "key": "SHA256:4nHQzHdRkBA9flLZ0qIpIdOjcVhW490EpDCH/A89A+s",
+      "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgcVNls27f6NtgmsPC3dnsPw+6TD74hGeLC5ub/YW7koUAAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAEDzi2agBUU/47xlpYAU397mLWqHUS8fuTgpQg+IcrIqxHnq2sTs3x7J1kkLecH0LcoW57lQAVUyHR6JfTw5ISML"
+     }
+    ]
+   },
+   "valid": true
+  },
+  {
+   "name": "a new key without the old key's signature",
+   "swarm": "oas1qwy4vectorswarm",
+   "principal": "anon:1a2b3c4d5e6f7a8b",
+   "previous": {
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF"
+   },
+   "action": {
+    "oas": "principal.person_key",
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAvwmGGLAazTiRV4XOKVYmrGj5Tj1XvbyTSR5emfEEZm",
+    "sigs": [
+     {
+      "key": "SHA256:/xOMsNdduZMOgxfoyfOWCZcO0iEzOER+boGnhg4jVYk",
+      "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgC/CYYYsBrNOJFXhc4pViasaPlOPVe9vJNJHl6Z8QRmYAAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAEBiJOwCE88l18fnZacSRVSWTnkTfO79v3XaZlZYt+WWhVkwby6MuC3twDzXRjGUkQJ3TfeyJNvPEYTQ7dcNZWkI"
+     }
+    ]
+   },
+   "valid": false,
+   "error": "the binding needs a signature by SHA256:4nHQzHdRkBA9flLZ0qIpIdOjcVhW490EpDCH/A89A+s"
+  },
+  {
+   "name": "a new key without its own signature",
+   "swarm": "oas1qwy4vectorswarm",
+   "principal": "anon:1a2b3c4d5e6f7a8b",
+   "previous": {
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF"
+   },
+   "action": {
+    "oas": "principal.person_key",
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAvwmGGLAazTiRV4XOKVYmrGj5Tj1XvbyTSR5emfEEZm",
+    "sigs": [
+     {
+      "key": "SHA256:4nHQzHdRkBA9flLZ0qIpIdOjcVhW490EpDCH/A89A+s",
+      "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgcVNls27f6NtgmsPC3dnsPw+6TD74hGeLC5ub/YW7koUAAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAEDzi2agBUU/47xlpYAU397mLWqHUS8fuTgpQg+IcrIqxHnq2sTs3x7J1kkLecH0LcoW57lQAVUyHR6JfTw5ISML"
+     }
+    ]
+   },
+   "valid": false,
+   "error": "the binding needs a signature by SHA256:/xOMsNdduZMOgxfoyfOWCZcO0iEzOER+boGnhg4jVYk"
+  },
+  {
+   "name": "a new key with a recovery key, signed by it",
+   "swarm": "oas1qwy4vectorswarm",
+   "principal": "anon:1a2b3c4d5e6f7a8b",
+   "previous": {
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+    "recovery": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbx8LOTKuLIsxrQBnoDFQo1ziCluf5gw2o1R90yzF9"
+   },
+   "action": {
+    "oas": "principal.person_key",
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAvwmGGLAazTiRV4XOKVYmrGj5Tj1XvbyTSR5emfEEZm",
+    "recovery": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbx8LOTKuLIsxrQBnoDFQo1ziCluf5gw2o1R90yzF9",
+    "strike": true,
+    "sigs": [
+     {
+      "key": "SHA256:/xOMsNdduZMOgxfoyfOWCZcO0iEzOER+boGnhg4jVYk",
+      "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgC/CYYYsBrNOJFXhc4pViasaPlOPVe9vJNJHl6Z8QRmYAAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAECVYACcsiz+N7dkqLrpIfQNY2piCyOjTPCKAVo532DZ/XzDhRkbIzgwNJKnNbybraqyg3tPB0hF1YxBKILCUbAL"
+     },
+     {
+      "key": "SHA256:oM7iN+ETI+9fx32G/XCXGkdNerNcDnhIRa3oh2FtNkU",
+      "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgWFvHws5Mq4sizGtAGegMVCjXOIKW5/mDDajVH3TLMX0AAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAEBz9nNMGGQMnJGLpSaNCnrHVVQKj3F9BTj6NzW1fRNItGhmUQkuIcvrf43Q3/wBMjKFN0Qwo0NnhLxCruEDgBQD"
+     }
+    ]
+   },
+   "valid": true
+  },
+  {
+   "name": "a new key with a recovery key, signed by the old key",
+   "swarm": "oas1qwy4vectorswarm",
+   "principal": "anon:1a2b3c4d5e6f7a8b",
+   "previous": {
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+    "recovery": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbx8LOTKuLIsxrQBnoDFQo1ziCluf5gw2o1R90yzF9"
+   },
+   "action": {
+    "oas": "principal.person_key",
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAvwmGGLAazTiRV4XOKVYmrGj5Tj1XvbyTSR5emfEEZm",
+    "recovery": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbx8LOTKuLIsxrQBnoDFQo1ziCluf5gw2o1R90yzF9",
+    "sigs": [
+     {
+      "key": "SHA256:/xOMsNdduZMOgxfoyfOWCZcO0iEzOER+boGnhg4jVYk",
+      "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgC/CYYYsBrNOJFXhc4pViasaPlOPVe9vJNJHl6Z8QRmYAAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAECnCETnkk4R7AVklixngSQ9bhoVDx1Y2qtwocYIXptokob20Ui7uHQeCxrmp4NYQqC69fjX1MG9D/aNGKAj2xEM"
+     },
+     {
+      "key": "SHA256:4nHQzHdRkBA9flLZ0qIpIdOjcVhW490EpDCH/A89A+s",
+      "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgcVNls27f6NtgmsPC3dnsPw+6TD74hGeLC5ub/YW7koUAAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAEBlQ54WqxxDuTAZR5wWw0iIxMi1etNajz8UBr2FkYWxSEuYxswJOEev9ge4xFbXTkhFwnTZVh6VrhXNuhhN7qwM"
+     }
+    ]
+   },
+   "valid": false,
+   "error": "a signature by SHA256:4nHQzHdRkBA9flLZ0qIpIdOjcVhW490EpDCH/A89A+s, which this binding doesn't ask for"
+  },
+  {
+   "name": "a recovery key added",
+   "swarm": "oas1qwy4vectorswarm",
+   "principal": "anon:1a2b3c4d5e6f7a8b",
+   "previous": {
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF"
+   },
+   "action": {
+    "oas": "principal.person_key",
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+    "recovery": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbx8LOTKuLIsxrQBnoDFQo1ziCluf5gw2o1R90yzF9",
+    "sigs": [
+     {
+      "key": "SHA256:oM7iN+ETI+9fx32G/XCXGkdNerNcDnhIRa3oh2FtNkU",
+      "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgWFvHws5Mq4sizGtAGegMVCjXOIKW5/mDDajVH3TLMX0AAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAEAATG95L3X0oK3j2bMlJ55HyJ1j7EWw5CixOMFDFjIlNtudQUGtiSdI9pyZdELhuPfUjwYUAB/bNKVwoZqt7ekD"
+     },
+     {
+      "key": "SHA256:4nHQzHdRkBA9flLZ0qIpIdOjcVhW490EpDCH/A89A+s",
+      "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgcVNls27f6NtgmsPC3dnsPw+6TD74hGeLC5ub/YW7koUAAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAEBu1b7XoCXKC2bw+rO14Lk+086ydxG9pi5vTB5CD6tv/cxze9T0sKxyh6F0w49HwjNdvftkrNlWFw0txD3NZFME"
+     }
+    ]
+   },
+   "valid": true
+  },
+  {
+   "name": "a recovery key changed",
+   "swarm": "oas1qwy4vectorswarm",
+   "principal": "anon:1a2b3c4d5e6f7a8b",
+   "previous": {
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+    "recovery": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbx8LOTKuLIsxrQBnoDFQo1ziCluf5gw2o1R90yzF9"
+   },
+   "action": {
+    "oas": "principal.person_key",
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+    "recovery": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIM27WYJNhEM5mvsMmY7NQeyYVJ/1siVOLkJ82gZgtdeY",
+    "sigs": [
+     {
+      "key": "SHA256:mj76NjkV/q1m9iqUkOusqeNNoGVddEdQamn6DGwt9io",
+      "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgzbtZgk2EQzma+wyZjs1B7JhUn/WyJU4uQnzaBmC115gAAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAEB3KSZ/a4STLfGSSbsBFM2U3V1iAOuRr2EcQOaWOAQjiRuXfXPYlSlE4HZ/fvFPuAbHuys4Y2U6GpqRhjFTSogK"
+     },
+     {
+      "key": "SHA256:oM7iN+ETI+9fx32G/XCXGkdNerNcDnhIRa3oh2FtNkU",
+      "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgWFvHws5Mq4sizGtAGegMVCjXOIKW5/mDDajVH3TLMX0AAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAECnmdgGnxPuyE90udXOoeyQSYKnu0CSKR1F34fbgLAMhvkM+3LIT/kN4WW7BiBYAb+v4lUg8ESqRbexIvg55KMA"
+     }
+    ]
+   },
+   "valid": true
+  },
+  {
+   "name": "a recovery key changed, signed by the key",
+   "swarm": "oas1qwy4vectorswarm",
+   "principal": "anon:1a2b3c4d5e6f7a8b",
+   "previous": {
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+    "recovery": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbx8LOTKuLIsxrQBnoDFQo1ziCluf5gw2o1R90yzF9"
+   },
+   "action": {
+    "oas": "principal.person_key",
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+    "recovery": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIM27WYJNhEM5mvsMmY7NQeyYVJ/1siVOLkJ82gZgtdeY",
+    "sigs": [
+     {
+      "key": "SHA256:mj76NjkV/q1m9iqUkOusqeNNoGVddEdQamn6DGwt9io",
+      "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgzbtZgk2EQzma+wyZjs1B7JhUn/WyJU4uQnzaBmC115gAAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAEB3KSZ/a4STLfGSSbsBFM2U3V1iAOuRr2EcQOaWOAQjiRuXfXPYlSlE4HZ/fvFPuAbHuys4Y2U6GpqRhjFTSogK"
+     },
+     {
+      "key": "SHA256:4nHQzHdRkBA9flLZ0qIpIdOjcVhW490EpDCH/A89A+s",
+      "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgcVNls27f6NtgmsPC3dnsPw+6TD74hGeLC5ub/YW7koUAAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAECE7H3V4wonpppWx1a0YvOfKOBucc6dOreCeqa3Pwpu6uwT2HJnyWTd5YBeuC8cxHvRpqLtvOaTBAR2MsOq5PEI"
+     }
+    ]
+   },
+   "valid": false,
+   "error": "a signature by SHA256:4nHQzHdRkBA9flLZ0qIpIdOjcVhW490EpDCH/A89A+s, which this binding doesn't ask for"
+  },
+  {
+   "name": "a key removed by itself",
+   "swarm": "oas1qwy4vectorswarm",
+   "principal": "anon:1a2b3c4d5e6f7a8b",
+   "previous": {
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+    "recovery": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbx8LOTKuLIsxrQBnoDFQo1ziCluf5gw2o1R90yzF9"
+   },
+   "action": {
+    "oas": "principal.person_key",
+    "recovery": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbx8LOTKuLIsxrQBnoDFQo1ziCluf5gw2o1R90yzF9",
+    "strike": true,
+    "sigs": [
+     {
+      "key": "SHA256:4nHQzHdRkBA9flLZ0qIpIdOjcVhW490EpDCH/A89A+s",
+      "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgcVNls27f6NtgmsPC3dnsPw+6TD74hGeLC5ub/YW7koUAAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAEA1lMGUjesEUeRsP4vnbPm1JDPFgozIeR94K7T6vdan5sE6qjp73d8M6Bx2iBoHYbHx7AV1lkV0FxVxfJ7hagkJ"
+     }
+    ]
+   },
+   "valid": true
+  },
+  {
+   "name": "a key removed by the recovery key",
+   "swarm": "oas1qwy4vectorswarm",
+   "principal": "anon:1a2b3c4d5e6f7a8b",
+   "previous": {
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+    "recovery": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbx8LOTKuLIsxrQBnoDFQo1ziCluf5gw2o1R90yzF9"
+   },
+   "action": {
+    "oas": "principal.person_key",
+    "recovery": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbx8LOTKuLIsxrQBnoDFQo1ziCluf5gw2o1R90yzF9",
+    "strike": true,
+    "sigs": [
+     {
+      "key": "SHA256:oM7iN+ETI+9fx32G/XCXGkdNerNcDnhIRa3oh2FtNkU",
+      "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgWFvHws5Mq4sizGtAGegMVCjXOIKW5/mDDajVH3TLMX0AAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAEDIqpAvGH2OApIZqnfngxmgrUb403d5TlTxeSSFCTpbq1z25Pqb36c6ToB/XiDlmzX3UY45UsXQdwKS8ecm4r4E"
+     }
+    ]
+   },
+   "valid": true
+  },
+  {
+   "name": "a key removed by both",
+   "swarm": "oas1qwy4vectorswarm",
+   "principal": "anon:1a2b3c4d5e6f7a8b",
+   "previous": {
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+    "recovery": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbx8LOTKuLIsxrQBnoDFQo1ziCluf5gw2o1R90yzF9"
+   },
+   "action": {
+    "oas": "principal.person_key",
+    "recovery": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbx8LOTKuLIsxrQBnoDFQo1ziCluf5gw2o1R90yzF9",
+    "strike": true,
+    "sigs": [
+     {
+      "key": "SHA256:4nHQzHdRkBA9flLZ0qIpIdOjcVhW490EpDCH/A89A+s",
+      "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgcVNls27f6NtgmsPC3dnsPw+6TD74hGeLC5ub/YW7koUAAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAEA1lMGUjesEUeRsP4vnbPm1JDPFgozIeR94K7T6vdan5sE6qjp73d8M6Bx2iBoHYbHx7AV1lkV0FxVxfJ7hagkJ"
+     },
+     {
+      "key": "SHA256:oM7iN+ETI+9fx32G/XCXGkdNerNcDnhIRa3oh2FtNkU",
+      "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgWFvHws5Mq4sizGtAGegMVCjXOIKW5/mDDajVH3TLMX0AAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAEDIqpAvGH2OApIZqnfngxmgrUb403d5TlTxeSSFCTpbq1z25Pqb36c6ToB/XiDlmzX3UY45UsXQdwKS8ecm4r4E"
+     }
+    ]
+   },
+   "valid": false,
+   "error": "a signature by SHA256:oM7iN+ETI+9fx32G/XCXGkdNerNcDnhIRa3oh2FtNkU, which this binding doesn't ask for"
+  },
+  {
+   "name": "a lost key replaced with the recovery key",
+   "swarm": "oas1qwy4vectorswarm",
+   "principal": "anon:1a2b3c4d5e6f7a8b",
+   "previous": {
+    "recovery": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbx8LOTKuLIsxrQBnoDFQo1ziCluf5gw2o1R90yzF9"
+   },
+   "action": {
+    "oas": "principal.person_key",
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAvwmGGLAazTiRV4XOKVYmrGj5Tj1XvbyTSR5emfEEZm",
+    "recovery": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbx8LOTKuLIsxrQBnoDFQo1ziCluf5gw2o1R90yzF9",
+    "sigs": [
+     {
+      "key": "SHA256:/xOMsNdduZMOgxfoyfOWCZcO0iEzOER+boGnhg4jVYk",
+      "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgC/CYYYsBrNOJFXhc4pViasaPlOPVe9vJNJHl6Z8QRmYAAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAEAo2wNzIzhZkanF6MtaEXuk5OQ2cQvV71+syfB6p0/PrsrpiiegHduQhnWUsicWxyn6zVggmCD6NteP57HIjyUK"
+     },
+     {
+      "key": "SHA256:oM7iN+ETI+9fx32G/XCXGkdNerNcDnhIRa3oh2FtNkU",
+      "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgWFvHws5Mq4sizGtAGegMVCjXOIKW5/mDDajVH3TLMX0AAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAECH6rKoG5FFDp8YVADWP9NHQgJvO2zfQx+FL0OlM4qPTp2xlgfIG4isTVUTxdVHaFehOpdlArqGd9Jlk+Qy3P4F"
+     }
+    ]
+   },
+   "valid": true
+  },
+  {
+   "name": "a change of nothing",
+   "swarm": "oas1qwy4vectorswarm",
+   "principal": "anon:1a2b3c4d5e6f7a8b",
+   "previous": {
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+    "recovery": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbx8LOTKuLIsxrQBnoDFQo1ziCluf5gw2o1R90yzF9"
+   },
+   "action": {
+    "oas": "principal.person_key",
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+    "recovery": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbx8LOTKuLIsxrQBnoDFQo1ziCluf5gw2o1R90yzF9",
+    "sigs": [
+     {
+      "key": "SHA256:4nHQzHdRkBA9flLZ0qIpIdOjcVhW490EpDCH/A89A+s",
+      "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgcVNls27f6NtgmsPC3dnsPw+6TD74hGeLC5ub/YW7koUAAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAEB1m0iB03/1eDxxuFpmbvK4HhQ3CnrenTxpYhkrrx/sczDOgc69p48j81PkBnMlOcrSzQwzBvp6KkvsaY/F8K0N"
+     },
+     {
+      "key": "SHA256:oM7iN+ETI+9fx32G/XCXGkdNerNcDnhIRa3oh2FtNkU",
+      "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgWFvHws5Mq4sizGtAGegMVCjXOIKW5/mDDajVH3TLMX0AAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAEBDWVBKyYDQe5kbq0A25Ve3Y3t+yV19ZGQpXNIfD5KwZLaSxgskM0wtuAMHS0C2UlbPpbMBeF7MT2hIvyi/oaoC"
+     }
+    ]
+   },
+   "valid": false,
+   "error": "the binding changes nothing"
+  },
+  {
+   "name": "one key as both",
+   "swarm": "oas1qwy4vectorswarm",
+   "principal": "anon:1a2b3c4d5e6f7a8b",
+   "previous": {},
+   "action": {
+    "oas": "principal.person_key",
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+    "recovery": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+    "sigs": [
+     {
+      "key": "SHA256:4nHQzHdRkBA9flLZ0qIpIdOjcVhW490EpDCH/A89A+s",
+      "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgcVNls27f6NtgmsPC3dnsPw+6TD74hGeLC5ub/YW7koUAAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAECQcOf55XK/TYgMegNLqFgdOzTbBc+HnM4ycm+MEA7EaejjQQAokIn4hs2pzq7X1icjvB+2HO7c9/MUGte/It4O"
+     }
+    ]
+   },
+   "valid": false,
+   "error": "a person key and its recovery key are two keys"
+  },
+  {
+   "name": "two signatures by one key",
+   "swarm": "oas1qwy4vectorswarm",
+   "principal": "anon:1a2b3c4d5e6f7a8b",
+   "previous": {
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF"
+   },
+   "action": {
+    "oas": "principal.person_key",
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAvwmGGLAazTiRV4XOKVYmrGj5Tj1XvbyTSR5emfEEZm",
+    "sigs": [
+     {
+      "key": "SHA256:/xOMsNdduZMOgxfoyfOWCZcO0iEzOER+boGnhg4jVYk",
+      "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgC/CYYYsBrNOJFXhc4pViasaPlOPVe9vJNJHl6Z8QRmYAAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAEBiJOwCE88l18fnZacSRVSWTnkTfO79v3XaZlZYt+WWhVkwby6MuC3twDzXRjGUkQJ3TfeyJNvPEYTQ7dcNZWkI"
+     },
+     {
+      "key": "SHA256:4nHQzHdRkBA9flLZ0qIpIdOjcVhW490EpDCH/A89A+s",
+      "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgcVNls27f6NtgmsPC3dnsPw+6TD74hGeLC5ub/YW7koUAAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAEDzi2agBUU/47xlpYAU397mLWqHUS8fuTgpQg+IcrIqxHnq2sTs3x7J1kkLecH0LcoW57lQAVUyHR6JfTw5ISML"
+     },
+     {
+      "key": "SHA256:4nHQzHdRkBA9flLZ0qIpIdOjcVhW490EpDCH/A89A+s",
+      "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgcVNls27f6NtgmsPC3dnsPw+6TD74hGeLC5ub/YW7koUAAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAEDzi2agBUU/47xlpYAU397mLWqHUS8fuTgpQg+IcrIqxHnq2sTs3x7J1kkLecH0LcoW57lQAVUyHR6JfTw5ISML"
+     }
+    ]
+   },
+   "valid": false,
+   "error": "two signatures by SHA256:4nHQzHdRkBA9flLZ0qIpIdOjcVhW490EpDCH/A89A+s"
+  },
+  {
+   "name": "four signatures",
+   "swarm": "oas1qwy4vectorswarm",
+   "principal": "anon:1a2b3c4d5e6f7a8b",
+   "previous": {},
+   "action": {
+    "oas": "principal.person_key",
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+    "recovery": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbx8LOTKuLIsxrQBnoDFQo1ziCluf5gw2o1R90yzF9",
+    "admitted_by": "anon:9e2b0c1d2e3f4a5b",
+    "sigs": [
+     {
+      "key": "SHA256:4nHQzHdRkBA9flLZ0qIpIdOjcVhW490EpDCH/A89A+s",
+      "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgcVNls27f6NtgmsPC3dnsPw+6TD74hGeLC5ub/YW7koUAAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAEBVseE83ysSVxciDHfKumG9lsTfRYQi4KNcKYVHcUjd/edtQCcNhjbZlKmQ1mh/NdxOuVQgMxhH/XUV9gNhV7oI"
+     },
+     {
+      "key": "SHA256:oM7iN+ETI+9fx32G/XCXGkdNerNcDnhIRa3oh2FtNkU",
+      "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgWFvHws5Mq4sizGtAGegMVCjXOIKW5/mDDajVH3TLMX0AAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAEBrOfsERiuSMoptUNJaRTSVLI5n/Xw+1EylW5nleoMU2Py3sXb+RCIEaenbuorkSGu6pMmE6/BvMLvx8CVHPsED"
+     },
+     {
+      "key": "SHA256:V8I+KrSt2g1FU39tnZ3v5C2/LX8RlreRiJhWLJ7fkI4",
+      "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgCR+d3slROEmqASvu3Q+fhO2TWlAgqJKKFiMIRO+gjJUAAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAECZ8MFxtdNauXoCmLgIh+Hvg45yMHmsKEVCtoHPfoNqtcHKhqyOcuPRz35wEuXVjjIYuyK7IZV0usgbosXCBV0G"
+     },
+     {
+      "key": "SHA256:64Mo1p2Uc/Ok6c7/CC7m0AYLAYNtebhyewr91F965EA",
+      "sig": "U1NIU0lHAAAAAQAAAEoAAAAac2stc3NoLWVkMjU1MTlAb3BlbnNzaC5jb20AAAAgHmmfI7M5jrn1J/LuiLaAFvtVg7vynKwUIRrZZzn3U24AAAAEc3NoOgAAAApvYXMtcGVyc29uAAAAAAAAAAZzaGE1MTIAAABnAAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAQJC5dPHBoN9hrrR9F/DWL4pBGJsBewiaa+G7Ew/xJ1JlodJIYewH0MQYB5pwinxqSZLYUYCEsYHTu46135oyRQcBAAAAAA=="
+     }
+    ]
+   },
+   "admitter": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAkfnd7JUThJqgEr7t0Pn4Ttk1pQIKiSihYjCETvoIyV",
+   "valid": false,
+   "error": "a binding carries 1 to 3 person signatures, not 4"
+  },
+  {
+   "name": "strike signed as false",
+   "swarm": "oas1qwy4vectorswarm",
+   "principal": "anon:1a2b3c4d5e6f7a8b",
+   "previous": {
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+    "recovery": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbx8LOTKuLIsxrQBnoDFQo1ziCluf5gw2o1R90yzF9"
+   },
+   "action": {
+    "oas": "principal.person_key",
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAvwmGGLAazTiRV4XOKVYmrGj5Tj1XvbyTSR5emfEEZm",
+    "recovery": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbx8LOTKuLIsxrQBnoDFQo1ziCluf5gw2o1R90yzF9",
+    "strike": true,
+    "sigs": [
+     {
+      "key": "SHA256:/xOMsNdduZMOgxfoyfOWCZcO0iEzOER+boGnhg4jVYk",
+      "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgC/CYYYsBrNOJFXhc4pViasaPlOPVe9vJNJHl6Z8QRmYAAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAECnCETnkk4R7AVklixngSQ9bhoVDx1Y2qtwocYIXptokob20Ui7uHQeCxrmp4NYQqC69fjX1MG9D/aNGKAj2xEM"
+     },
+     {
+      "key": "SHA256:oM7iN+ETI+9fx32G/XCXGkdNerNcDnhIRa3oh2FtNkU",
+      "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgWFvHws5Mq4sizGtAGegMVCjXOIKW5/mDDajVH3TLMX0AAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAECF1Yv8mQDdtv/hCQ72e1pNoih+kCsSfoKRTobJmiAGrpjo7EF5HcjyzfE9scXp0NY9YGwnjDS77i3l7YGkDuMG"
+     }
+    ]
+   },
+   "valid": false,
+   "error": "the signature by SHA256:/xOMsNdduZMOgxfoyfOWCZcO0iEzOER+boGnhg4jVYk: the signature doesn't verify"
+  },
+  {
+   "name": "signed for another principal",
+   "swarm": "oas1qwy4vectorswarm",
+   "principal": "anon:9e2b0c1d2e3f4a5b",
+   "previous": {},
+   "action": {
+    "oas": "principal.person_key",
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+    "sigs": [
+     {
+      "key": "SHA256:4nHQzHdRkBA9flLZ0qIpIdOjcVhW490EpDCH/A89A+s",
+      "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgcVNls27f6NtgmsPC3dnsPw+6TD74hGeLC5ub/YW7koUAAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAEDfcZ3V8tOPfeIPkLp4wzVY6XkzWMp7hark7jG4m6HUT8j1ZIg43SNxwdeM+pTuAgBqNMPlU4lP+9taw84XEdAF"
+     }
+    ]
+   },
+   "valid": false,
+   "error": "the signature by SHA256:4nHQzHdRkBA9flLZ0qIpIdOjcVhW490EpDCH/A89A+s: the signature doesn't verify"
+  },
+  {
+   "name": "signed without the binding it replaces",
+   "swarm": "oas1qwy4vectorswarm",
+   "principal": "anon:1a2b3c4d5e6f7a8b",
+   "previous": {
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+    "recovery": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbx8LOTKuLIsxrQBnoDFQo1ziCluf5gw2o1R90yzF9"
+   },
+   "action": {
+    "oas": "principal.person_key",
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAvwmGGLAazTiRV4XOKVYmrGj5Tj1XvbyTSR5emfEEZm",
+    "sigs": [
+     {
+      "key": "SHA256:/xOMsNdduZMOgxfoyfOWCZcO0iEzOER+boGnhg4jVYk",
+      "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgC/CYYYsBrNOJFXhc4pViasaPlOPVe9vJNJHl6Z8QRmYAAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAEBiJOwCE88l18fnZacSRVSWTnkTfO79v3XaZlZYt+WWhVkwby6MuC3twDzXRjGUkQJ3TfeyJNvPEYTQ7dcNZWkI"
+     },
+     {
+      "key": "SHA256:4nHQzHdRkBA9flLZ0qIpIdOjcVhW490EpDCH/A89A+s",
+      "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgcVNls27f6NtgmsPC3dnsPw+6TD74hGeLC5ub/YW7koUAAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAEDzi2agBUU/47xlpYAU397mLWqHUS8fuTgpQg+IcrIqxHnq2sTs3x7J1kkLecH0LcoW57lQAVUyHR6JfTw5ISML"
+     }
+    ]
+   },
+   "valid": false,
+   "error": "the signature by SHA256:/xOMsNdduZMOgxfoyfOWCZcO0iEzOER+boGnhg4jVYk: the signature doesn't verify"
+  },
+  {
+   "name": "a signature naming another key",
+   "swarm": "oas1qwy4vectorswarm",
+   "principal": "anon:1a2b3c4d5e6f7a8b",
+   "previous": {},
+   "action": {
+    "oas": "principal.person_key",
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+    "sigs": [
+     {
+      "key": "SHA256:V8I+KrSt2g1FU39tnZ3v5C2/LX8RlreRiJhWLJ7fkI4",
+      "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgcVNls27f6NtgmsPC3dnsPw+6TD74hGeLC5ub/YW7koUAAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAEDfcZ3V8tOPfeIPkLp4wzVY6XkzWMp7hark7jG4m6HUT8j1ZIg43SNxwdeM+pTuAgBqNMPlU4lP+9taw84XEdAF"
+     }
+    ]
+   },
+   "valid": false,
+   "error": "a signature by SHA256:V8I+KrSt2g1FU39tnZ3v5C2/LX8RlreRiJhWLJ7fkI4, which this binding doesn't ask for"
+  },
+  {
+   "name": "a key with a comment",
+   "swarm": "oas1qwy4vectorswarm",
+   "principal": "anon:1a2b3c4d5e6f7a8b",
+   "previous": {},
+   "action": {
+    "oas": "principal.person_key",
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF alice",
+    "sigs": [
+     {
+      "key": "SHA256:4nHQzHdRkBA9flLZ0qIpIdOjcVhW490EpDCH/A89A+s",
+      "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgcVNls27f6NtgmsPC3dnsPw+6TD74hGeLC5ub/YW7koUAAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAEDfcZ3V8tOPfeIPkLp4wzVY6XkzWMp7hark7jG4m6HUT8j1ZIg43SNxwdeM+pTuAgBqNMPlU4lP+9taw84XEdAF"
+     }
+    ]
+   },
+   "valid": false,
+   "error": "a person key's blob isn't in standard base64"
+  },
+  {
+   "name": "a key removed by the recovery key, the key removed not a key",
+   "swarm": "oas1qwy4vectorswarm",
+   "principal": "anon:1a2b3c4d5e6f7a8b",
+   "previous": {
+    "key": "ssh-ed25519 AAAA",
+    "recovery": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbx8LOTKuLIsxrQBnoDFQo1ziCluf5gw2o1R90yzF9"
+   },
+   "action": {
+    "oas": "principal.person_key",
+    "recovery": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbx8LOTKuLIsxrQBnoDFQo1ziCluf5gw2o1R90yzF9",
+    "strike": true,
+    "sigs": [
+     {
+      "key": "SHA256:oM7iN+ETI+9fx32G/XCXGkdNerNcDnhIRa3oh2FtNkU",
+      "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgWFvHws5Mq4sizGtAGegMVCjXOIKW5/mDDajVH3TLMX0AAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAEAz4zQVsEyMDbyhVGkK/sJLdNXj4dqVoLZEEHUg9FRQon+CJqoGdwlr4a2bB1qcq8tJFOOwTxI1WbAPplt8/tUI"
+     }
+    ]
+   },
+   "valid": false,
+   "error": "a person key's blob doesn't parse"
+  },
+  {
+   "name": "a key removed by the recovery key, the key removed of small order",
+   "swarm": "oas1qwy4vectorswarm",
+   "principal": "anon:1a2b3c4d5e6f7a8b",
+   "previous": {
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "recovery": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbx8LOTKuLIsxrQBnoDFQo1ziCluf5gw2o1R90yzF9"
+   },
+   "action": {
+    "oas": "principal.person_key",
+    "recovery": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbx8LOTKuLIsxrQBnoDFQo1ziCluf5gw2o1R90yzF9",
+    "strike": true,
+    "sigs": [
+     {
+      "key": "SHA256:oM7iN+ETI+9fx32G/XCXGkdNerNcDnhIRa3oh2FtNkU",
+      "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgWFvHws5Mq4sizGtAGegMVCjXOIKW5/mDDajVH3TLMX0AAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAEAouJXcslC0TVXtGKKkZ9wvq5agV5sVLPwxppZAwNxHnmUBCsA5jOJqwom1ytOgXITYHljI1XCdtsZN88DmLhkK"
+     }
+    ]
+   },
+   "valid": false,
+   "error": "a person key is one of Ed25519's 8 points of small order, under which anyone can sign"
+  },
+  {
+   "name": "a key removed by itself, the recovery key kept of small order",
+   "swarm": "oas1qwy4vectorswarm",
+   "principal": "anon:1a2b3c4d5e6f7a8b",
+   "previous": {
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+    "recovery": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+   },
+   "action": {
+    "oas": "principal.person_key",
+    "recovery": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "strike": true,
+    "sigs": [
+     {
+      "key": "SHA256:4nHQzHdRkBA9flLZ0qIpIdOjcVhW490EpDCH/A89A+s",
+      "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgcVNls27f6NtgmsPC3dnsPw+6TD74hGeLC5ub/YW7koUAAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAEDaAB+96G3uC9DykRUtFkCYvMFUPpc99RGfchSkrYamSEJVnPVDnh1qEpeFih0LJvk+zdLmwnsDjxQ0I5obvzwO"
+     }
+    ]
+   },
+   "valid": false,
+   "error": "a person key is one of Ed25519's 8 points of small order, under which anyone can sign"
+  },
+  {
+   "name": "an admission whose admitting person's key is of small order",
+   "swarm": "oas1qwy4vectorswarm",
+   "principal": "anon:1a2b3c4d5e6f7a8b",
+   "previous": {},
+   "action": {
+    "oas": "principal.person_key",
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+    "admitted_by": "anon:9e2b0c1d2e3f4a5b",
+    "sigs": [
+     {
+      "key": "SHA256:4nHQzHdRkBA9flLZ0qIpIdOjcVhW490EpDCH/A89A+s",
+      "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgcVNls27f6NtgmsPC3dnsPw+6TD74hGeLC5ub/YW7koUAAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAEDDuSA2e9hpIQC2gtwQV2D5Kj/zFJ0fo/PnKBPgPnDCcjtp/H2MA5I7KJ+xZp1x4yHfcG9i8/VrezVwdMhZttEA"
+     },
+     {
+      "key": "SHA256:V8I+KrSt2g1FU39tnZ3v5C2/LX8RlreRiJhWLJ7fkI4",
+      "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgCR+d3slROEmqASvu3Q+fhO2TWlAgqJKKFiMIRO+gjJUAAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAECfOadam22+M132AcPYE3r0oFLXD3X1k9z6P1kKOtxfszFqMIoAMiggHpc2zwTgWQxBWwuXUQTs58eLCoX5Yt8F"
+     }
+    ]
+   },
+   "admitter": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+   "valid": false,
+   "error": "a person key is one of Ed25519's 8 points of small order, under which anyone can sign"
+  }
+ ]
+}

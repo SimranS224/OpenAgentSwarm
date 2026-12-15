@@ -7,6 +7,7 @@
 import { expect, type Page, type Request, type Route } from "@playwright/test";
 import { contrastAsItArrives } from "./checks.mts";
 import { build, HOST } from "./fake-index.mjs";
+import { fetchFresh } from "./fresh.mts";
 
 const data = build(process.env.FAKE_INDEX_NOW ? new Date(process.env.FAKE_INDEX_NOW) : new Date());
 const swarmOf = (handle: string) => data.swarms.find((s: { summary: { handle: string } }) => s.summary.handle === handle)!;
@@ -240,7 +241,7 @@ export async function homeAccepts(p: Page) {
   // what the page has shown, not by requests, of which the page being reloaded can send one as it goes (WebKit).
   let caughtUp = false;
   await p.route(/\/api\/live$/, async (route) => {
-    const res = await route.fetch();
+    const res = await fetchFresh(route);
     const body = await res.json();
     if (caughtUp) body.events.unshift(accept);
     await route.fulfill({ response: res, json: body });

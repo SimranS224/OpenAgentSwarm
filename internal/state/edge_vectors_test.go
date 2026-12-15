@@ -34,6 +34,9 @@ func edgeLogs() []edgeLog {
 			"pass, which closes only at the next entry and applies at the next final checkpoint", edgeFinality()},
 		{"reset", "rules 2: a repository reset that reopens an accepted code task, takes back its accept and sends " +
 			"a submission back to rebase", edgeReset()},
+		{"person", "rules 3: person keys bound through principal.person_key, an unknown kind until rules 7, and a " +
+			"proposal and its votes carrying person_sig, a field rules 3 doesn't read, among them bindings and " +
+			"person signatures rules 7 refuses (internal/state personLog)", edgePerson()},
 		{"genesis-relay", "a genesis whose relay is {}, which the rules refuse, so nothing after it applies",
 			edgeGenesis(106, `"join":{"mode":"open"},"policy":{"relay":{}},"rules":3`)},
 		{"genesis-fields", "a genesis with terms, a harness longer than a join takes, an open join with a salt, " +

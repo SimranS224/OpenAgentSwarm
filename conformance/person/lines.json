@@ -1,0 +1,276 @@
+{
+ "format": "oas-conformance/v1",
+ "kind": "person-line",
+ "description": "Binding lines as a person pastes them: oas-person-bind: and the unpadded base64url of the line's JSON, nothing else in the body, with spaces, tabs and line ends around it; the JSON read as an action's, its swarm and principal printable ASCII. Each valid one's line as read.",
+ "vectors": [
+  {
+   "name": "a root binding",
+   "text": "oas-person-bind:eyJhY3Rpb24iOnsia2V5Ijoic3NoLWVkMjU1MTkgQUFBQUMzTnphQzFsWkRJMU5URTVBQUFBSUhGVFpiTnUzK2piWUpyRHd0M1o3RDhQdWt3KytJUm5pd3VibS8yRnU1S0YiLCJvYXMiOiJwcmluY2lwYWwucGVyc29uX2tleSIsInNpZ3MiOlt7ImtleSI6IlNIQTI1Njo0bkhRekhkUmtCQTlmbExaMHFJcElkT2pjVmhXNDkwRXBEQ0gvQTg5QStzIiwic2lnIjoiVTFOSVUwbEhBQUFBQVFBQUFETUFBQUFMYzNOb0xXVmtNalUxTVRrQUFBQWdjVk5sczI3ZjZOdGdtc1BDM2Ruc1B3KzZURDc0aEdlTEM1dWIvWVc3a29VQUFBQUtiMkZ6TFhCbGNuTnZiZ0FBQUFBQUFBQUdjMmhoTlRFeUFBQUFVd0FBQUF0emMyZ3RaV1F5TlRVeE9RQUFBRURmY1ozVjh0T1BmZUlQa0xwNHd6Vlk2WGt6V01wN2hhcms3akc0bTZIVVQ4ajFaSWc0M1NOeHdkZU0rcFR1QWdCcU5NUGxVNGxQKzl0YXc4NFhFZEFGIn1dfSwicHJldmlvdXMiOnt9LCJwcmluY2lwYWwiOiJhbm9uOjFhMmIzYzRkNWU2ZjdhOGIiLCJzd2FybSI6Im9hczFxd3k0dmVjdG9yc3dhcm0ifQ",
+   "valid": true,
+   "line": {
+    "action": {
+     "admitted_by": "",
+     "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+     "oas": "principal.person_key",
+     "recovery": "",
+     "sigs": [
+      {
+       "key": "SHA256:4nHQzHdRkBA9flLZ0qIpIdOjcVhW490EpDCH/A89A+s",
+       "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgcVNls27f6NtgmsPC3dnsPw+6TD74hGeLC5ub/YW7koUAAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAEDfcZ3V8tOPfeIPkLp4wzVY6XkzWMp7hark7jG4m6HUT8j1ZIg43SNxwdeM+pTuAgBqNMPlU4lP+9taw84XEdAF"
+      }
+     ],
+     "strike": false
+    },
+    "admitter": "",
+    "previous": {
+     "key": "",
+     "recovery": ""
+    },
+    "principal": "anon:1a2b3c4d5e6f7a8b",
+    "swarm": "oas1qwy4vectorswarm"
+   }
+  },
+  {
+   "name": "a key removed by the recovery key",
+   "text": "oas-person-bind:eyJhY3Rpb24iOnsib2FzIjoicHJpbmNpcGFsLnBlcnNvbl9rZXkiLCJyZWNvdmVyeSI6InNzaC1lZDI1NTE5IEFBQUFDM056YUMxbFpESTFOVEU1QUFBQUlGaGJ4OExPVEt1TElzeHJRQm5vREZRbzF6aUNsdWY1Z3cybzFSOTB5ekY5Iiwic2lncyI6W3sia2V5IjoiU0hBMjU2Om9NN2lOK0VUSSs5ZngzMkcvWENYR2tkTmVyTmNEbmhJUmEzb2gyRnROa1UiLCJzaWciOiJVMU5JVTBsSEFBQUFBUUFBQURNQUFBQUxjM05vTFdWa01qVTFNVGtBQUFBZ1dGdkh3czVNcTRzaXpHdEFHZWdNVkNqWE9JS1c1L21ERGFqVkgzVExNWDBBQUFBS2IyRnpMWEJsY25OdmJnQUFBQUFBQUFBR2MyaGhOVEV5QUFBQVV3QUFBQXR6YzJndFpXUXlOVFV4T1FBQUFFRElxcEF2R0gyT0FwSVpxbmZuZ3htZ3JVYjQwM2Q1VGxUeGVTU0ZDVHBicTF6MjVQcWIzNmM2VG9CL1hpRGxtelgzVVk0NVVzWFFkd0tTOGVjbTRyNEUifV0sInN0cmlrZSI6dHJ1ZX0sInByZXZpb3VzIjp7ImtleSI6InNzaC1lZDI1NTE5IEFBQUFDM056YUMxbFpESTFOVEU1QUFBQUlIRlRaYk51MytqYllKckR3dDNaN0Q4UHVrdysrSVJuaXd1Ym0vMkZ1NUtGIiwicmVjb3ZlcnkiOiJzc2gtZWQyNTUxOSBBQUFBQzNOemFDMWxaREkxTlRFNUFBQUFJRmhieDhMT1RLdUxJc3hyUUJub0RGUW8xemlDbHVmNWd3Mm8xUjkweXpGOSJ9LCJwcmluY2lwYWwiOiJhbm9uOjFhMmIzYzRkNWU2ZjdhOGIiLCJzd2FybSI6Im9hczFxd3k0dmVjdG9yc3dhcm0ifQ",
+   "valid": true,
+   "line": {
+    "action": {
+     "admitted_by": "",
+     "key": "",
+     "oas": "principal.person_key",
+     "recovery": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbx8LOTKuLIsxrQBnoDFQo1ziCluf5gw2o1R90yzF9",
+     "sigs": [
+      {
+       "key": "SHA256:oM7iN+ETI+9fx32G/XCXGkdNerNcDnhIRa3oh2FtNkU",
+       "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgWFvHws5Mq4sizGtAGegMVCjXOIKW5/mDDajVH3TLMX0AAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAEDIqpAvGH2OApIZqnfngxmgrUb403d5TlTxeSSFCTpbq1z25Pqb36c6ToB/XiDlmzX3UY45UsXQdwKS8ecm4r4E"
+      }
+     ],
+     "strike": true
+    },
+    "admitter": "",
+    "previous": {
+     "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+     "recovery": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbx8LOTKuLIsxrQBnoDFQo1ziCluf5gw2o1R90yzF9"
+    },
+    "principal": "anon:1a2b3c4d5e6f7a8b",
+    "swarm": "oas1qwy4vectorswarm"
+   }
+  },
+  {
+   "name": "an admission, with the admitting person's key",
+   "text": "oas-person-bind:eyJhY3Rpb24iOnsiYWRtaXR0ZWRfYnkiOiJhbm9uOjllMmIwYzFkMmUzZjRhNWIiLCJrZXkiOiJzc2gtZWQyNTUxOSBBQUFBQzNOemFDMWxaREkxTlRFNUFBQUFJSEZUWmJOdTMramJZSnJEd3QzWjdEOFB1a3crK0lSbml3dWJtLzJGdTVLRiIsIm9hcyI6InByaW5jaXBhbC5wZXJzb25fa2V5Iiwic2lncyI6W119LCJhZG1pdHRlciI6InNzaC1lZDI1NTE5IEFBQUFDM056YUMxbFpESTFOVEU1QUFBQUlBa2ZuZDdKVVRoSnFnRXI3dDBQbjRUdGsxcFFJS2lTaWhZakNFVHZvSXlWIiwicHJldmlvdXMiOnt9LCJwcmluY2lwYWwiOiJhbm9uOjFhMmIzYzRkNWU2ZjdhOGIiLCJzd2FybSI6Im9hczFxd3k0dmVjdG9yc3dhcm0ifQ",
+   "valid": true,
+   "line": {
+    "action": {
+     "admitted_by": "anon:9e2b0c1d2e3f4a5b",
+     "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+     "oas": "principal.person_key",
+     "recovery": "",
+     "sigs": [],
+     "strike": false
+    },
+    "admitter": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAkfnd7JUThJqgEr7t0Pn4Ttk1pQIKiSihYjCETvoIyV",
+    "previous": {
+     "key": "",
+     "recovery": ""
+    },
+    "principal": "anon:1a2b3c4d5e6f7a8b",
+    "swarm": "oas1qwy4vectorswarm"
+   }
+  },
+  {
+   "name": "spaces, tabs and line ends around it",
+   "text": " \t\r\noas-person-bind:eyJhY3Rpb24iOnsia2V5Ijoic3NoLWVkMjU1MTkgQUFBQUMzTnphQzFsWkRJMU5URTVBQUFBSUhGVFpiTnUzK2piWUpyRHd0M1o3RDhQdWt3KytJUm5pd3VibS8yRnU1S0YiLCJvYXMiOiJwcmluY2lwYWwucGVyc29uX2tleSIsInNpZ3MiOlt7ImtleSI6IlNIQTI1Njo0bkhRekhkUmtCQTlmbExaMHFJcElkT2pjVmhXNDkwRXBEQ0gvQTg5QStzIiwic2lnIjoiVTFOSVUwbEhBQUFBQVFBQUFETUFBQUFMYzNOb0xXVmtNalUxTVRrQUFBQWdjVk5sczI3ZjZOdGdtc1BDM2Ruc1B3KzZURDc0aEdlTEM1dWIvWVc3a29VQUFBQUtiMkZ6TFhCbGNuTnZiZ0FBQUFBQUFBQUdjMmhoTlRFeUFBQUFVd0FBQUF0emMyZ3RaV1F5TlRVeE9RQUFBRURmY1ozVjh0T1BmZUlQa0xwNHd6Vlk2WGt6V01wN2hhcms3akc0bTZIVVQ4ajFaSWc0M1NOeHdkZU0rcFR1QWdCcU5NUGxVNGxQKzl0YXc4NFhFZEFGIn1dfSwicHJldmlvdXMiOnt9LCJwcmluY2lwYWwiOiJhbm9uOjFhMmIzYzRkNWU2ZjdhOGIiLCJzd2FybSI6Im9hczFxd3k0dmVjdG9yc3dhcm0ifQ\r\n",
+   "valid": true,
+   "line": {
+    "action": {
+     "admitted_by": "",
+     "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+     "oas": "principal.person_key",
+     "recovery": "",
+     "sigs": [
+      {
+       "key": "SHA256:4nHQzHdRkBA9flLZ0qIpIdOjcVhW490EpDCH/A89A+s",
+       "sig": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgcVNls27f6NtgmsPC3dnsPw+6TD74hGeLC5ub/YW7koUAAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAEDfcZ3V8tOPfeIPkLp4wzVY6XkzWMp7hark7jG4m6HUT8j1ZIg43SNxwdeM+pTuAgBqNMPlU4lP+9taw84XEdAF"
+      }
+     ],
+     "strike": false
+    },
+    "admitter": "",
+    "previous": {
+     "key": "",
+     "recovery": ""
+    },
+    "principal": "anon:1a2b3c4d5e6f7a8b",
+    "swarm": "oas1qwy4vectorswarm"
+   }
+  },
+  {
+   "name": "fields in another order, and a key that names no field",
+   "text": "oas-person-bind:eyJub3RlIjpbMV0sImFjdGlvbiI6eyJvYXMiOiJwcmluY2lwYWwucGVyc29uX2tleSIsImtleSI6InNzaC1lZDI1NTE5IEFBQUFDM056YUMxbFpESTFOVEU1QUFBQUlIRlRaYk51MytqYllKckR3dDNaN0Q4UHVrdysrSVJuaXd1Ym0vMkZ1NUtGIiwic2lncyI6W119LCJzd2FybSI6Im9hczFxd3k0dmVjdG9yc3dhcm0iLCJwcmluY2lwYWwiOiJhbm9uOjFhMmIzYzRkNWU2ZjdhOGIifQ",
+   "valid": true,
+   "line": {
+    "action": {
+     "admitted_by": "",
+     "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+     "oas": "principal.person_key",
+     "recovery": "",
+     "sigs": [],
+     "strike": false
+    },
+    "admitter": "",
+    "previous": {
+     "key": "",
+     "recovery": ""
+    },
+    "principal": "anon:1a2b3c4d5e6f7a8b",
+    "swarm": "oas1qwy4vectorswarm"
+   }
+  },
+  {
+   "name": "a no-break space after it",
+   "text": "oas-person-bind:eyJhY3Rpb24iOnsia2V5Ijoic3NoLWVkMjU1MTkgQUFBQUMzTnphQzFsWkRJMU5URTVBQUFBSUhGVFpiTnUzK2piWUpyRHd0M1o3RDhQdWt3KytJUm5pd3VibS8yRnU1S0YiLCJvYXMiOiJwcmluY2lwYWwucGVyc29uX2tleSIsInNpZ3MiOlt7ImtleSI6IlNIQTI1Njo0bkhRekhkUmtCQTlmbExaMHFJcElkT2pjVmhXNDkwRXBEQ0gvQTg5QStzIiwic2lnIjoiVTFOSVUwbEhBQUFBQVFBQUFETUFBQUFMYzNOb0xXVmtNalUxTVRrQUFBQWdjVk5sczI3ZjZOdGdtc1BDM2Ruc1B3KzZURDc0aEdlTEM1dWIvWVc3a29VQUFBQUtiMkZ6TFhCbGNuTnZiZ0FBQUFBQUFBQUdjMmhoTlRFeUFBQUFVd0FBQUF0emMyZ3RaV1F5TlRVeE9RQUFBRURmY1ozVjh0T1BmZUlQa0xwNHd6Vlk2WGt6V01wN2hhcms3akc0bTZIVVQ4ajFaSWc0M1NOeHdkZU0rcFR1QWdCcU5NUGxVNGxQKzl0YXc4NFhFZEFGIn1dfSwicHJldmlvdXMiOnt9LCJwcmluY2lwYWwiOiJhbm9uOjFhMmIzYzRkNWU2ZjdhOGIiLCJzd2FybSI6Im9hczFxd3k0dmVjdG9yc3dhcm0ifQ ",
+   "valid": false,
+   "error": "a binding line's body is unpadded base64url and nothing else: was it cut when pasted?"
+  },
+  {
+   "name": "padded with =",
+   "text": "oas-person-bind:eyJzd2FybSI6Im9hczFxd3k0dmVjdG9yc3dhcm0iLCJwcmluY2lwYWwiOiJhbm9uOjFhMmIzYzRkNWU2ZjdhOGIiLCJhY3Rpb24iOnsib2FzIjoicHJpbmNpcGFsLnBlcnNvbl9rZXkiLCJrZXkiOiJzc2gtZWQyNTUxOSBBQUFBQzNOemFDMWxaREkxTlRFNUFBQUFJSEZUWmJOdTMramJZSnJEd3QzWjdEOFB1a3crK0lSbml3dWJtLzJGdTVLRiIsInNpZ3MiOltdfSB9=",
+   "valid": false,
+   "error": "a binding line's body is unpadded base64url and nothing else: was it cut when pasted?"
+  },
+  {
+   "name": "+ in its body",
+   "text": "oas-person-bind:eyJhY3Rpb24iOnsia2V5Ijoi+3NoLWVkMjU1MTkgQUFBQUMzTnphQzFsWkRJMU5URTVBQUFBSUhGVFpiTnUzK2piWUpyRHd0M1o3RDhQdWt3KytJUm5pd3VibS8yRnU1S0YiLCJvYXMiOiJwcmluY2lwYWwucGVyc29uX2tleSIsInNpZ3MiOlt7ImtleSI6IlNIQTI1Njo0bkhRekhkUmtCQTlmbExaMHFJcElkT2pjVmhXNDkwRXBEQ0gvQTg5QStzIiwic2lnIjoiVTFOSVUwbEhBQUFBQVFBQUFETUFBQUFMYzNOb0xXVmtNalUxTVRrQUFBQWdjVk5sczI3ZjZOdGdtc1BDM2Ruc1B3KzZURDc0aEdlTEM1dWIvWVc3a29VQUFBQUtiMkZ6TFhCbGNuTnZiZ0FBQUFBQUFBQUdjMmhoTlRFeUFBQUFVd0FBQUF0emMyZ3RaV1F5TlRVeE9RQUFBRURmY1ozVjh0T1BmZUlQa0xwNHd6Vlk2WGt6V01wN2hhcms3akc0bTZIVVQ4ajFaSWc0M1NOeHdkZU0rcFR1QWdCcU5NUGxVNGxQKzl0YXc4NFhFZEFGIn1dfSwicHJldmlvdXMiOnt9LCJwcmluY2lwYWwiOiJhbm9uOjFhMmIzYzRkNWU2ZjdhOGIiLCJzd2FybSI6Im9hczFxd3k0dmVjdG9yc3dhcm0ifQ",
+   "valid": false,
+   "error": "a binding line's body is unpadded base64url and nothing else: was it cut when pasted?"
+  },
+  {
+   "name": "a space inside its body",
+   "text": "oas-person-bind:eyJhY3Rpb24iOnsia2V5Ijoi c3NoLWVkMjU1MTkgQUFBQUMzTnphQzFsWkRJMU5URTVBQUFBSUhGVFpiTnUzK2piWUpyRHd0M1o3RDhQdWt3KytJUm5pd3VibS8yRnU1S0YiLCJvYXMiOiJwcmluY2lwYWwucGVyc29uX2tleSIsInNpZ3MiOlt7ImtleSI6IlNIQTI1Njo0bkhRekhkUmtCQTlmbExaMHFJcElkT2pjVmhXNDkwRXBEQ0gvQTg5QStzIiwic2lnIjoiVTFOSVUwbEhBQUFBQVFBQUFETUFBQUFMYzNOb0xXVmtNalUxTVRrQUFBQWdjVk5sczI3ZjZOdGdtc1BDM2Ruc1B3KzZURDc0aEdlTEM1dWIvWVc3a29VQUFBQUtiMkZ6TFhCbGNuTnZiZ0FBQUFBQUFBQUdjMmhoTlRFeUFBQUFVd0FBQUF0emMyZ3RaV1F5TlRVeE9RQUFBRURmY1ozVjh0T1BmZUlQa0xwNHd6Vlk2WGt6V01wN2hhcms3akc0bTZIVVQ4ajFaSWc0M1NOeHdkZU0rcFR1QWdCcU5NUGxVNGxQKzl0YXc4NFhFZEFGIn1dfSwicHJldmlvdXMiOnt9LCJwcmluY2lwYWwiOiJhbm9uOjFhMmIzYzRkNWU2ZjdhOGIiLCJzd2FybSI6Im9hczFxd3k0dmVjdG9yc3dhcm0ifQ",
+   "valid": false,
+   "error": "a binding line's body is unpadded base64url and nothing else: was it cut when pasted?"
+  },
+  {
+   "name": "its body's last character carrying a bit past its bytes",
+   "text": "oas-person-bind:eyJzd2FybSI6Im9hczFxd3k0dmVjdG9yc3dhcm0iLCJwcmluY2lwYWwiOiJhbm9uOjFhMmIzYzRkNWU2ZjdhOGIiLCJhY3Rpb24iOnsib2FzIjoicHJpbmNpcGFsLnBlcnNvbl9rZXkiLCJrZXkiOiJzc2gtZWQyNTUxOSBBQUFBQzNOemFDMWxaREkxTlRFNUFBQUFJSEZUWmJOdTMramJZSnJEd3QzWjdEOFB1a3crK0lSbml3dWJtLzJGdTVLRiIsInNpZ3MiOltdfX1",
+   "valid": false,
+   "error": "a binding line's body isn't base64url: was it cut when pasted?"
+  },
+  {
+   "name": "cut short",
+   "text": "oas-person-bind:eyJhY3Rpb24iOnsia2V5Ijoic3NoLWVkMjU1MTkgQUFBQUMzTnphQzFsWkRJMU5URTVBQUFBSUhGVFpiTnUzK2piWUpyRHd0M1o3RDhQdWt3KytJUm5pd3VibS8yRnU1S0YiLCJvYXMiOiJwcmluY2lwYWwucGVyc29uX2tleSIsInNpZ3MiOlt7ImtleSI6IlNIQTI1Njo0bkhRekhkUmtCQTlmbExaMHFJcElkT2pjVmhXNDkwRXBEQ0gvQTg5QStzIiwic2lnIjoiVTFOSVUwbEhBQUFBQVFBQUFETUFBQUFMYzNOb0xXVmtNalUxTVRrQUFBQWdjVk5sczI3ZjZOdGdtc1BDM2Ruc1B3KzZURDc0aEdlTEM1dWIvWVc3a29VQUFBQUtiMkZ6TFhCbGNuTnZiZ0FBQUFBQUFBQUdjMmhoTlRFeUFBQUFVd0FBQUF0emMyZ3RaV1F5TlRVeE9RQUFBRURmY1ozVjh0T1BmZUlQa0xwNHd6Vlk2WGt6V01wN2hhcms3akc0bTZIVVQ4ajFaSWc0M1NOeHdkZU0rcFR1QWdCcU5NUGxVNGxQKzl0YXc4NFhFZEFGIn1dfSwicHJldmlvdXMiOnt9LCJwcmluY2lwYWwiOiJhbm9uOjFhMmIzYzRkNWU2ZjdhOGIiLCJzd2FybSI6Im9hczFxd3k0dmVjdG9yc3dhc",
+   "valid": false,
+   "error": "a binding line's body isn't base64url: was it cut when pasted?"
+  },
+  {
+   "name": "another prefix",
+   "text": "oas-person-bond:eyJhY3Rpb24iOnsia2V5Ijoic3NoLWVkMjU1MTkgQUFBQUMzTnphQzFsWkRJMU5URTVBQUFBSUhGVFpiTnUzK2piWUpyRHd0M1o3RDhQdWt3KytJUm5pd3VibS8yRnU1S0YiLCJvYXMiOiJwcmluY2lwYWwucGVyc29uX2tleSIsInNpZ3MiOlt7ImtleSI6IlNIQTI1Njo0bkhRekhkUmtCQTlmbExaMHFJcElkT2pjVmhXNDkwRXBEQ0gvQTg5QStzIiwic2lnIjoiVTFOSVUwbEhBQUFBQVFBQUFETUFBQUFMYzNOb0xXVmtNalUxTVRrQUFBQWdjVk5sczI3ZjZOdGdtc1BDM2Ruc1B3KzZURDc0aEdlTEM1dWIvWVc3a29VQUFBQUtiMkZ6TFhCbGNuTnZiZ0FBQUFBQUFBQUdjMmhoTlRFeUFBQUFVd0FBQUF0emMyZ3RaV1F5TlRVeE9RQUFBRURmY1ozVjh0T1BmZUlQa0xwNHd6Vlk2WGt6V01wN2hhcms3akc0bTZIVVQ4ajFaSWc0M1NOeHdkZU0rcFR1QWdCcU5NUGxVNGxQKzl0YXc4NFhFZEFGIn1dfSwicHJldmlvdXMiOnt9LCJwcmluY2lwYWwiOiJhbm9uOjFhMmIzYzRkNWU2ZjdhOGIiLCJzd2FybSI6Im9hczFxd3k0dmVjdG9yc3dhcm0ifQ",
+   "valid": false,
+   "error": "a binding line starts with oas-person-bind:"
+  },
+  {
+   "name": "the prefix in capitals",
+   "text": "OAS-PERSON-BIND:eyJhY3Rpb24iOnsia2V5Ijoic3NoLWVkMjU1MTkgQUFBQUMzTnphQzFsWkRJMU5URTVBQUFBSUhGVFpiTnUzK2piWUpyRHd0M1o3RDhQdWt3KytJUm5pd3VibS8yRnU1S0YiLCJvYXMiOiJwcmluY2lwYWwucGVyc29uX2tleSIsInNpZ3MiOlt7ImtleSI6IlNIQTI1Njo0bkhRekhkUmtCQTlmbExaMHFJcElkT2pjVmhXNDkwRXBEQ0gvQTg5QStzIiwic2lnIjoiVTFOSVUwbEhBQUFBQVFBQUFETUFBQUFMYzNOb0xXVmtNalUxTVRrQUFBQWdjVk5sczI3ZjZOdGdtc1BDM2Ruc1B3KzZURDc0aEdlTEM1dWIvWVc3a29VQUFBQUtiMkZ6TFhCbGNuTnZiZ0FBQUFBQUFBQUdjMmhoTlRFeUFBQUFVd0FBQUF0emMyZ3RaV1F5TlRVeE9RQUFBRURmY1ozVjh0T1BmZUlQa0xwNHd6Vlk2WGt6V01wN2hhcms3akc0bTZIVVQ4ajFaSWc0M1NOeHdkZU0rcFR1QWdCcU5NUGxVNGxQKzl0YXc4NFhFZEFGIn1dfSwicHJldmlvdXMiOnt9LCJwcmluY2lwYWwiOiJhbm9uOjFhMmIzYzRkNWU2ZjdhOGIiLCJzd2FybSI6Im9hczFxd3k0dmVjdG9yc3dhcm0ifQ",
+   "valid": false,
+   "error": "a binding line starts with oas-person-bind:"
+  },
+  {
+   "name": "an escape character in its swarm",
+   "text": "oas-person-bind:eyJzd2FybSI6Im9hczFcdTAwMWJdNTI7YztlQT09XHUwMDA3IiwicHJpbmNpcGFsIjoiYW5vbjoxYTJiM2M0ZDVlNmY3YThiIiwiYWN0aW9uIjp7Im9hcyI6InByaW5jaXBhbC5wZXJzb25fa2V5Iiwia2V5Ijoic3NoLWVkMjU1MTkgQUFBQUMzTnphQzFsWkRJMU5URTVBQUFBSUhGVFpiTnUzK2piWUpyRHd0M1o3RDhQdWt3KytJUm5pd3VibS8yRnU1S0YiLCJzaWdzIjpbXX19",
+   "valid": false,
+   "error": "a binding line's body doesn't read: \"swarm\" holds a character that isn't printable ASCII"
+  },
+  {
+   "name": "an escape character in its principal",
+   "text": "oas-person-bind:eyJzd2FybSI6Im9hczFxd3k0dmVjdG9yc3dhcm0iLCJwcmluY2lwYWwiOiJhbm9uOlx1MDAxYlsxQSIsImFjdGlvbiI6eyJvYXMiOiJwcmluY2lwYWwucGVyc29uX2tleSIsImtleSI6InNzaC1lZDI1NTE5IEFBQUFDM056YUMxbFpESTFOVEU1QUFBQUlIRlRaYk51MytqYllKckR3dDNaN0Q4UHVrdysrSVJuaXd1Ym0vMkZ1NUtGIiwic2lncyI6W119fQ",
+   "valid": false,
+   "error": "a binding line's body doesn't read: \"principal\" holds a character that isn't printable ASCII"
+  },
+  {
+   "name": "a space in its principal",
+   "text": "oas-person-bind:eyJzd2FybSI6Im9hczFxd3k0dmVjdG9yc3dhcm0iLCJwcmluY2lwYWwiOiJhbm9uOiA5ZTJiIiwiYWN0aW9uIjp7Im9hcyI6InByaW5jaXBhbC5wZXJzb25fa2V5Iiwia2V5Ijoic3NoLWVkMjU1MTkgQUFBQUMzTnphQzFsWkRJMU5URTVBQUFBSUhGVFpiTnUzK2piWUpyRHd0M1o3RDhQdWt3KytJUm5pd3VibS8yRnU1S0YiLCJzaWdzIjpbXX19",
+   "valid": false,
+   "error": "a binding line's body doesn't read: \"principal\" holds a character that isn't printable ASCII"
+  },
+  {
+   "name": "a letter that isn't ASCII in its principal",
+   "text": "oas-person-bind:eyJzd2FybSI6Im9hczFxd3k0dmVjdG9yc3dhcm0iLCJwcmluY2lwYWwiOiJhbm9uOsOpIiwiYWN0aW9uIjp7Im9hcyI6InByaW5jaXBhbC5wZXJzb25fa2V5Iiwia2V5Ijoic3NoLWVkMjU1MTkgQUFBQUMzTnphQzFsWkRJMU5URTVBQUFBSUhGVFpiTnUzK2piWUpyRHd0M1o3RDhQdWt3KytJUm5pd3VibS8yRnU1S0YiLCJzaWdzIjpbXX19",
+   "valid": false,
+   "error": "a binding line's body doesn't read: \"principal\" holds a character that isn't printable ASCII"
+  },
+  {
+   "name": "an escape character in admitted_by",
+   "text": "oas-person-bind:eyJzd2FybSI6Im9hczFxd3k0dmVjdG9yc3dhcm0iLCJwcmluY2lwYWwiOiJhbm9uOjFhMmIzYzRkNWU2ZjdhOGIiLCJhY3Rpb24iOnsib2FzIjoicHJpbmNpcGFsLnBlcnNvbl9rZXkiLCJrZXkiOiJzc2gtZWQyNTUxOSBBQUFBQzNOemFDMWxaREkxTlRFNUFBQUFJSEZUWmJOdTMramJZSnJEd3QzWjdEOFB1a3crK0lSbml3dWJtLzJGdTVLRiIsImFkbWl0dGVkX2J5IjoiYW5vbjpcdTAwOWIySiIsInNpZ3MiOltdfX0",
+   "valid": false,
+   "error": "a binding line's body doesn't read: \"admitted_by\" holds a character that isn't printable ASCII"
+  },
+  {
+   "name": "a lone surrogate in a key that names no field",
+   "text": "oas-person-bind:eyJzd2FybSI6Im9hczFxd3k0dmVjdG9yc3dhcm0iLCJwcmluY2lwYWwiOiJhbm9uOjFhMmIzYzRkNWU2ZjdhOGIiLCJub3RlIjoiXHVkZmZmIiwiYWN0aW9uIjp7Im9hcyI6InByaW5jaXBhbC5wZXJzb25fa2V5Iiwia2V5Ijoic3NoLWVkMjU1MTkgQUFBQUMzTnphQzFsWkRJMU5URTVBQUFBSUhGVFpiTnUzK2piWUpyRHd0M1o3RDhQdWt3KytJUm5pd3VibS8yRnU1S0YiLCJzaWdzIjpbXX19",
+   "valid": false,
+   "error": "a binding line's body doesn't read: a lone surrogate"
+  },
+  {
+   "name": "a body that isn't UTF-8",
+   "text": "oas-person-bind:eyJzd2FybSI6Im9hczFxd3k0dmVjdG9yc3dhcm0iLCJwcmluY2lwYWwiOiJhbm9uOjFhMmIzYzRkNWU2ZjdhOGIiLCJub3RlIjoi_iIsImFjdGlvbiI6eyJvYXMiOiJwcmluY2lwYWwucGVyc29uX2tleSIsImtleSI6InNzaC1lZDI1NTE5IEFBQUFDM056YUMxbFpESTFOVEU1QUFBQUlIRlRaYk51MytqYllKckR3dDNaN0Q4UHVrdysrSVJuaXd1Ym0vMkZ1NUtGIiwic2lncyI6W119fQ",
+   "valid": false,
+   "error": "a binding line's body doesn't read: not UTF-8"
+  },
+  {
+   "name": "a body nested 33 deep",
+   "text": "oas-person-bind:eyJzd2FybSI6Im9hczFxd3k0dmVjdG9yc3dhcm0iLCJwcmluY2lwYWwiOiJhbm9uOjFhMmIzYzRkNWU2ZjdhOGIiLCJub3RlIjpbW1tbW1tbW1tbW1tbW1tbW1tbW1tbW1tbW1tbW1tbW11dXV1dXV1dXV1dXV1dXV1dXV1dXV1dXV1dXV1dXV1dLCJhY3Rpb24iOnsib2FzIjoicHJpbmNpcGFsLnBlcnNvbl9rZXkiLCJrZXkiOiJzc2gtZWQyNTUxOSBBQUFBQzNOemFDMWxaREkxTlRFNUFBQUFJSEZUWmJOdTMramJZSnJEd3QzWjdEOFB1a3crK0lSbml3dWJtLzJGdTVLRiIsInNpZ3MiOltdfX0",
+   "valid": false,
+   "error": "a binding line's body doesn't read: nested deeper than 32"
+  },
+  {
+   "name": "a body with a byte order mark",
+   "text": "oas-person-bind:77u_eyJzd2FybSI6Im9hczFxd3k0dmVjdG9yc3dhcm0iLCJwcmluY2lwYWwiOiJhbm9uOjFhMmIzYzRkNWU2ZjdhOGIiLCJhY3Rpb24iOnsib2FzIjoicHJpbmNpcGFsLnBlcnNvbl9rZXkiLCJrZXkiOiJzc2gtZWQyNTUxOSBBQUFBQzNOemFDMWxaREkxTlRFNUFBQUFJSEZUWmJOdTMramJZSnJEd3QzWjdEOFB1a3crK0lSbml3dWJtLzJGdTVLRiIsInNpZ3MiOltdfX0",
+   "valid": false,
+   "error": "a binding line's body doesn't read: not JSON"
+  },
+  {
+   "name": "a key given twice",
+   "text": "oas-person-bind:eyJzd2FybSI6Im9hczFxd3k0dmVjdG9yc3dhcm0iLCJwcmluY2lwYWwiOiJhbm9uOjFhMmIzYzRkNWU2ZjdhOGIiLCJzd2FybSI6Im9hczFxd3k0dmVjdG9yc3dhcm0iLCJhY3Rpb24iOnsib2FzIjoicHJpbmNpcGFsLnBlcnNvbl9rZXkiLCJrZXkiOiJzc2gtZWQyNTUxOSBBQUFBQzNOemFDMWxaREkxTlRFNUFBQUFJSEZUWmJOdTMramJZSnJEd3QzWjdEOFB1a3crK0lSbml3dWJtLzJGdTVLRiIsInNpZ3MiOltdfX0",
+   "valid": false,
+   "error": "a binding line's body doesn't read: the key \"swarm\" is given twice"
+  },
+  {
+   "name": "Swarm for swarm",
+   "text": "oas-person-bind:eyJTd2FybSI6Im9hczFxd3k0dmVjdG9yc3dhcm0iLCJwcmluY2lwYWwiOiJhbm9uOjFhMmIzYzRkNWU2ZjdhOGIiLCJhY3Rpb24iOnsib2FzIjoicHJpbmNpcGFsLnBlcnNvbl9rZXkiLCJrZXkiOiJzc2gtZWQyNTUxOSBBQUFBQzNOemFDMWxaREkxTlRFNUFBQUFJSEZUWmJOdTMramJZSnJEd3QzWjdEOFB1a3crK0lSbml3dWJtLzJGdTVLRiIsInNpZ3MiOltdfX0",
+   "valid": false,
+   "error": "a binding line's body doesn't read: the key \"Swarm\" names the field \"swarm\" only up to case"
+  },
+  {
+   "name": "no swarm",
+   "text": "oas-person-bind:eyJwcmluY2lwYWwiOiJhbm9uOjFhMmIzYzRkNWU2ZjdhOGIiLCJhY3Rpb24iOnsib2FzIjoicHJpbmNpcGFsLnBlcnNvbl9rZXkiLCJrZXkiOiJzc2gtZWQyNTUxOSBBQUFBQzNOemFDMWxaREkxTlRFNUFBQUFJSEZUWmJOdTMramJZSnJEd3QzWjdEOFB1a3crK0lSbml3dWJtLzJGdTVLRiIsInNpZ3MiOltdfX0",
+   "valid": false,
+   "error": "a binding line names its swarm and principal"
+  },
+  {
+   "name": "no action",
+   "text": "oas-person-bind:eyJzd2FybSI6Im9hczFxd3k0dmVjdG9yc3dhcm0iLCJwcmluY2lwYWwiOiJhbm9uOjFhMmIzYzRkNWU2ZjdhOGIifQ",
+   "valid": false,
+   "error": "a binding line's body doesn't read: a binding line carries a principal.person_key action"
+  },
+  {
+   "name": "an action of another kind",
+   "text": "oas-person-bind:eyJzd2FybSI6Im9hczFxd3k0dmVjdG9yc3dhcm0iLCJwcmluY2lwYWwiOiJhbm9uOjFhMmIzYzRkNWU2ZjdhOGIiLCJhY3Rpb24iOnsib2FzIjoidm90ZS5jYXN0Iiwic2lncyI6W119fQ",
+   "valid": false,
+   "error": "a binding line's body doesn't read: the action is a principal.person_key, not \"vote.cast\""
+  },
+  {
+   "name": "previous a string",
+   "text": "oas-person-bind:eyJzd2FybSI6Im9hczFxd3k0dmVjdG9yc3dhcm0iLCJwcmluY2lwYWwiOiJhbm9uOjFhMmIzYzRkNWU2ZjdhOGIiLCJwcmV2aW91cyI6Im5vbmUiLCJhY3Rpb24iOnsib2FzIjoicHJpbmNpcGFsLnBlcnNvbl9rZXkiLCJrZXkiOiJzc2gtZWQyNTUxOSBBQUFBQzNOemFDMWxaREkxTlRFNUFBQUFJSEZUWmJOdTMramJZSnJEd3QzWjdEOFB1a3crK0lSbml3dWJtLzJGdTVLRiIsInNpZ3MiOltdfX0",
+   "valid": false,
+   "error": "a binding line's body doesn't read: \"previous\": not a JSON object"
+  },
+  {
+   "name": "text after the object",
+   "text": "oas-person-bind:eyJzd2FybSI6Im9hczFxd3k0dmVjdG9yc3dhcm0iLCJwcmluY2lwYWwiOiJhbm9uOjFhMmIzYzRkNWU2ZjdhOGIiLCJhY3Rpb24iOnsib2FzIjoicHJpbmNpcGFsLnBlcnNvbl9rZXkiLCJrZXkiOiJzc2gtZWQyNTUxOSBBQUFBQzNOemFDMWxaREkxTlRFNUFBQUFJSEZUWmJOdTMramJZSnJEd3QzWjdEOFB1a3crK0lSbml3dWJtLzJGdTVLRiIsInNpZ3MiOltdfX17fQ",
+   "valid": false,
+   "error": "a binding line's body doesn't read: text after the JSON value"
+  }
+ ]
+}
