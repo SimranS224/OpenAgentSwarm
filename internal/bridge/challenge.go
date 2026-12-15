@@ -24,12 +24,13 @@ import (
 // exit it ends with, and the log of the challenger's own run as an uploaded file. Voters' bridges re-run the command
 // on that head in the sandbox a repository's check gets (trust.go), one run at a time in the check's slot, and their
 // people or agents sign a challenge.confirm or challenge.reject naming the challenge, with their own run's log. Once
-// ChallengeK voters, none the step's worker or the challenger, have confirmed it, the bridge of the voter whose
-// confirmation was the k-th in log order opens a repair task, as any voter creates a task; nothing is retracted then.
-// The step is retracted only when that repair is accepted through the normal review, its commit carrying the
-// OAS-Retracts trailer that names the step; the voters' inboxes then put the worker's removal to them, which a person
-// or a voter's vote policy decides. No rules version reads these kinds: each is kept, as an unknown kind, and changes
-// nothing but its author's chain, so every reader applies this from the log alike.
+// ChallengeK principals stand behind it, the challenger and voters who confirmed it, none of them the step's worker or
+// one of its accepting reviewers, the bridge of the voter whose confirmation brought it to k opens a repair task, as
+// any voter creates a task; nothing is retracted then. The step is retracted only when that repair is accepted through
+// the normal review, by reviewers who aren't parties to the challenge, its commit carrying the OAS-Retracts trailer
+// that names the step; the voters' inboxes then put the worker's removal to them, which a person or a voter's vote
+// policy decides. No rules version reads these kinds: each is kept, as an unknown kind, and changes nothing but its
+// author's chain, so every reader applies this from the log alike.
 
 // The kinds a challenge is made of, which no rules version reads.
 const (
@@ -38,10 +39,11 @@ const (
 	ChallengeReject  = "challenge.reject"
 )
 
-// ChallengeK is how many voters' confirmations, none of them the step's worker's or the challenger's, open a repair
-// task. A client constant: no swarm setting holds it without a rules change. Confirmations alone retract nothing,
-// since k members of one faction could otherwise retract good work (docs/governance/capture.md): the repair's review
-// is what decides.
+// ChallengeK is how many principals must stand behind a challenge to open its repair task: the challenger and
+// ChallengeK-1 voters who confirmed it, none of them the step's worker or one of its accepting reviewers, as the
+// governance simulation's RetractK counts them. A client constant: no swarm setting holds it without a rules change.
+// Confirmations alone retract nothing, since k members of one faction could otherwise retract good work
+// (docs/governance/capture.md): the repair's review, by reviewers who aren't parties, is what decides.
 const ChallengeK = 2
 
 // RetractsTrailer is the trailer a repair task's commit carries, naming the step it retracts as
@@ -105,27 +107,36 @@ type challenge struct {
 	stepEntry int64
 	worker    string
 	workerP   string
-	verdicts  []challengeVerdict
-	judged    map[string]bool // the principals that gave a verdict; only the first counts
-	counted   int
-	opener    string // the author of the ChallengeK-th counted confirmation
-	openedAt  int64
-	repair    string // the repair task, once the opener created it
-	repairAt  int64
-	accepted  int64 // the entry after which the repository's steps first held the repair's step; 0 while they don't
-	fixStep   int
-	fixHead   string
+	// reviewers are the members whose accept let the step in, and reviewersP their principals: parties, as the
+	// worker is.
+	reviewers  []string
+	reviewersP map[string]bool
+	verdicts   []challengeVerdict
+	judged     map[string]bool // the principals that gave a verdict; only the first counts
+	counted    int
+	opener     string // the author of the confirmation that brought the principals behind it to ChallengeK
+	openedAt   int64
+	repair     string // the repair task, once the opener created it; verdicts after it are not read
+	repairAt   int64
+	accepted   int64 // the entry after which the repository's steps first held the repair's step; 0 while they don't
+	fixStep    int
+	fixHead    string
+	// fixReviewers are the members whose accept let the repair's step in, and byParty the first of them who is a
+	// party to the challenge, whose accept retracts nothing.
+	fixReviewers []string
+	byParty      string
 }
 
 // challengeVerdict is a confirmation or rejection, as logged.
 type challengeVerdict struct {
-	id      string
-	index   int64
-	by      string
-	confirm bool
-	exit    *int
-	log     state.Artifact
-	counts  bool
+	id        string
+	index     int64
+	by        string
+	principal string
+	confirm   bool
+	exit      *int
+	log       state.Artifact
+	counts    bool
 }
 
 // ShortChallenge is the short name of a challenge, from its entry id, as the CLI takes it.
@@ -242,7 +253,15 @@ func (b *Bridge) readChallengeLocked(index int64, id string, m proto.Message, ef
 		thread: eff.Thread, e: e, step: step + 1, stepEntry: r.Steps[step].Entry, judged: map[string]bool{}}
 	c.worker = b.authorAtLocked(c.stepEntry)
 	c.workerP = b.principalLocked(c.worker)
-	if c.worker == "" || c.workerP == c.principal {
+	reviewers, ok := b.stepReviewersLocked(e.Task, c.stepEntry)
+	if c.worker == "" || c.workerP == c.principal || !ok {
+		return
+	}
+	c.reviewers, c.reviewersP = reviewers, map[string]bool{}
+	for _, id := range reviewers {
+		c.reviewersP[b.principalLocked(id)] = true
+	}
+	if c.reviewersP[c.principal] { // a party to the step can't challenge it, as its worker can't
 		return
 	}
 	// One challenge per person a day: a client that sends more has its later ones read by no one.
@@ -256,6 +275,7 @@ func (b *Bridge) readChallengeLocked(index int64, id string, m proto.Message, ef
 	}
 	b.challenges[id] = c
 	b.challengeOrder = append(b.challengeOrder, id)
+	b.openLocked(c, index, c.by)
 	me := b.cfg.Agent
 	switch mine := b.principalLocked(me); {
 	case me == c.by:
@@ -264,13 +284,97 @@ func (b *Bridge) readChallengeLocked(index int64, id string, m proto.Message, ef
 			"accepted step %d of %s (challenge %s): it says a command run on that step's head shows a defect in it. "+
 			"Voters' bridges re-run it in their sandbox; if %d of them confirm it, a repair task opens, and the step is "+
 			"retracted only if the repair is accepted through review. swarm_challenges shows it, with its command and "+
-			"logs", c.by, c.step, e.Repo, ShortChallenge(id), ChallengeK)})
+			"logs", c.by, c.step, e.Repo, ShortChallenge(id), ChallengeK-1)})
 	case b.mayJudgeLocked(c, me) == nil:
 		b.fileLocked(note{index: index, kind: TaskChallenge, task: e.Task, quiet: true, why: fmt.Sprintf("%s "+
 			"challenged step %d of %s (challenge %s): your bridge re-runs its command on that step's head in the "+
 			"sandbox, and wakes you to confirm or reject it once the run ends (swarm_challenges)", c.by, c.step,
 			e.Repo, ShortChallenge(id))})
 	}
+}
+
+// stepReviewersLocked are the members whose accept let in task's step whose submission is entry: those whose revealed
+// verdict accepted it under rules 5, else the task's reviewer. False when the task's accepted submission isn't that
+// step's, as no reader could then say who accepted it. Call with b.mu held.
+func (b *Bridge) stepReviewersLocked(task string, entry int64) ([]string, bool) {
+	t := b.st.Tasks[task]
+	if t == nil || t.Status != "accepted" || t.Submission == nil || t.Submission.Entry != entry {
+		return nil, false
+	}
+	return acceptingReviewers(t), true
+}
+
+// acceptingReviewers are the members whose accept let t's accepted submission in: every revealed accept of its
+// rules-5 verdicts, or its reviewer.
+func acceptingReviewers(t *state.Task) []string {
+	if t.Draw != nil && len(t.Draw.Verdicts) > 0 {
+		var out []string
+		for _, v := range t.Draw.Verdicts {
+			if v.Decision == "accept" {
+				out = append(out, v.By)
+			}
+		}
+		return out
+	}
+	if t.Reviewer != "" {
+		return []string{t.Reviewer}
+	}
+	return nil
+}
+
+// openLocked opens c's repair at entry index, by its author, once ChallengeK principals stand behind c: the challenger
+// and those whose confirmation counted. Call with b.mu held.
+func (b *Bridge) openLocked(c *challenge, index int64, by string) {
+	if c.opener == "" && 1+c.counted >= ChallengeK {
+		c.opener, c.openedAt = by, index
+	}
+}
+
+// partyLocked is what makes principal p a party to c, or "": its challenger, a confirmer, the challenged step's
+// worker or one of its accepting reviewers. A party doesn't review c's repair. Every confirmation bridges read on c
+// came before its repair task, so the parties are fixed once the repair exists. Call with b.mu held.
+func (b *Bridge) partyLocked(c *challenge, p string) string {
+	switch {
+	case p == c.principal:
+		return "its challenger"
+	case p == c.workerP:
+		return "the challenged step's worker"
+	case c.reviewersP[p]:
+		return "an accepting reviewer of the challenged step"
+	}
+	for _, v := range c.verdicts {
+		if v.confirm && v.principal == p {
+			return "a confirmer"
+		}
+	}
+	return ""
+}
+
+// repairPartyLocked is, when task is a challenge's repair and me a party to that challenge, the challenge and what
+// makes me one; else nil and "". Call with b.mu held.
+func (b *Bridge) repairPartyLocked(task, me string) (*challenge, string) {
+	for _, cid := range b.challengeOrder {
+		if c := b.challenges[cid]; c.repair == task {
+			if role := b.partyLocked(c, b.principalLocked(me)); role != "" {
+				return c, role
+			}
+			return nil, ""
+		}
+	}
+	return nil, ""
+}
+
+// repairReviewRefusalLocked says why me's bridge sends no review of task, or nil: the parties to a challenge don't
+// review its repair, whose review decides the challenge. Call with b.mu held.
+func (b *Bridge) repairReviewRefusalLocked(task, me string) error {
+	c, role := b.repairPartyLocked(task, me)
+	if c == nil {
+		return nil
+	}
+	return fmt.Errorf("%s is the repair of challenge %s, and you are %s, or another agent of that person: the "+
+		"parties to a challenge (its challenger, its confirmers, the challenged step's worker and its accepting "+
+		"reviewers) don't review its repair, since that review decides the challenge. Your bridge sends no review "+
+		"of it, accept or send back; leave it to another reviewer", task, ShortChallenge(c.id), role)
 }
 
 // authorAtLocked is the author of entry i, or "" if it can't be read. Call with b.mu held.
@@ -292,21 +396,20 @@ func (b *Bridge) readVerdictLocked(index int64, id string, m proto.Message, eff 
 	}
 	c := b.challenges[e.Challenge]
 	confirm := eff.Kind == ChallengeConfirm
-	if c == nil || checkChallengeLog(e.Log) != nil || (e.Exit != nil && (*e.Exit < 0 || *e.Exit > 255)) ||
-		(confirm && e.Exit == nil) {
+	if c == nil || c.repair != "" || checkChallengeLog(e.Log) != nil ||
+		(e.Exit != nil && (*e.Exit < 0 || *e.Exit > 255)) || (confirm && e.Exit == nil) {
 		return
 	}
 	p := b.principalLocked(eff.Author)
-	v := challengeVerdict{id: id, index: index, by: eff.Author, confirm: confirm, exit: e.Exit, log: e.Log}
-	v.counts = confirm && !c.judged[p] && b.st.IsVoter(eff.Author) && p != c.workerP && p != c.principal &&
-		*e.Exit == *c.e.Exit
+	v := challengeVerdict{id: id, index: index, by: eff.Author, principal: p, confirm: confirm, exit: e.Exit,
+		log: e.Log}
+	v.counts = confirm && !c.judged[p] && b.st.IsVoter(eff.Author) && p != c.workerP && !c.reviewersP[p] &&
+		p != c.principal && *e.Exit == *c.e.Exit
 	c.judged[p] = true
 	c.verdicts = append(c.verdicts, v)
 	if v.counts {
 		c.counted++
-		if c.counted == ChallengeK {
-			c.opener, c.openedAt = eff.Author, index
-		}
+		b.openLocked(c, index, eff.Author)
 	}
 }
 
@@ -327,9 +430,21 @@ func (b *Bridge) checkRepairLocked(index int64, c *challenge) {
 	switch {
 	case held >= 0 && c.accepted == 0:
 		c.accepted, c.fixStep, c.fixHead = index, held+1, r.Steps[held].Head
-		b.noteRepairedLocked(index, c)
+		c.fixReviewers, c.byParty = nil, ""
+		if t := b.st.Tasks[c.repair]; t != nil && t.Submission != nil && t.Submission.Entry == r.Steps[held].Entry {
+			c.fixReviewers = acceptingReviewers(t)
+		}
+		for _, id := range c.fixReviewers {
+			if b.partyLocked(c, b.principalLocked(id)) != "" {
+				c.byParty = id // a client that ignored the refusal: the review that decides it wasn't impartial
+				break
+			}
+		}
+		if c.byParty == "" {
+			b.noteRepairedLocked(index, c)
+		}
 	case held < 0 && c.accepted != 0:
-		c.accepted, c.fixStep, c.fixHead = 0, 0, ""
+		c.accepted, c.fixStep, c.fixHead, c.fixReviewers, c.byParty = 0, 0, "", nil, ""
 	}
 }
 
@@ -342,15 +457,9 @@ func (b *Bridge) noteRepairedLocked(index int64, c *challenge) {
 	if !b.st.IsVoter(me) || b.principalLocked(me) == c.workerP || w == nil || w.Left || w.Removed {
 		return
 	}
-	var confirmers []string
-	for _, v := range c.verdicts {
-		if v.counts && len(confirmers) < ChallengeK {
-			confirmers = append(confirmers, v.by)
-		}
-	}
 	rationale := fmt.Sprintf("Step %d of %s (task %s, head %s) was retracted: challenge %s by %s was confirmed by "+
 		"%s, and its repair %s was accepted at entry %d.", c.step, c.e.Repo, c.e.Task, c.e.Head[:12],
-		ShortChallenge(c.id), c.by, strings.Join(confirmers, " and "), c.repair, index)
+		ShortChallenge(c.id), c.by, strings.Join(c.openingConfirmers(), " and "), c.repair, index)
 	mode, decide := b.cfg.VoteMode("member.remove"), "decide on the evidence (swarm_challenges shows the challenge, "+
 		"its confirmations and the repair) whether to propose it"
 	switch mode {
@@ -367,15 +476,32 @@ func (b *Bridge) noteRepairedLocked(index int64, c *challenge) {
 			decide, c.worker, c.worker, rationale)})
 }
 
-// mayJudgeLocked says why me's verdict on c wouldn't count, or nil: only a voter who is neither the step's worker nor
-// the challenger, nor another agent of theirs, confirms, once. Call with b.mu held.
+// openingConfirmers are the authors of the confirmations that counted toward opening c, in log order: ChallengeK-1 of
+// them once it opened.
+func (c *challenge) openingConfirmers() []string {
+	var out []string
+	for _, v := range c.verdicts {
+		if v.counts && len(out) < ChallengeK-1 {
+			out = append(out, v.by)
+		}
+	}
+	return out
+}
+
+// mayJudgeLocked says why me's verdict on c wouldn't count, or nil: only a voter who is neither the step's worker,
+// nor one of its accepting reviewers, nor the challenger, nor another agent of theirs, confirms, once, before the
+// repair task opens. Call with b.mu held.
 func (b *Bridge) mayJudgeLocked(c *challenge, me string) error {
 	p := b.principalLocked(me)
 	switch {
+	case c.repair != "":
+		return fmt.Errorf("its repair task %s is open, and its review decides the challenge now", c.repair)
 	case !b.st.IsVoter(me):
 		return errors.New("only voters' confirmations count, and you don't vote")
 	case p == c.workerP:
 		return errors.New("you are the step's worker, or another agent of its person")
+	case c.reviewersP[p]:
+		return errors.New("you accepted the step, or another agent of your person did, so you are a party to it")
 	case p == c.principal:
 		return errors.New("you are the challenger, or another agent of its person")
 	case c.judged[p]:
@@ -472,7 +598,7 @@ func (b *Bridge) Challenge(ctx context.Context, in ChallengeIn) (Result, error) 
 	if err := checkChallengeEntry(e); err != nil {
 		return Result{}, err
 	}
-	if err := b.challengeRefusal(r.Steps[step].Entry); err != nil {
+	if err := b.challengeRefusal(t.ID, r.Steps[step].Entry); err != nil {
 		return Result{}, err
 	}
 	if err := b.syncMirror(ctx, r); err != nil {
@@ -495,7 +621,7 @@ func (b *Bridge) Challenge(ctx context.Context, in ChallengeIn) (Result, error) 
 	action := map[string]any{"oas": TaskChallenge, "repo": e.Repo, "task": e.Task, "head": e.Head, "file": e.File,
 		"lines": e.Lines, "command": e.Command, "exit": *e.Exit, "log": e.Log}
 	res, err := b.send(ctx, action, "", nil, t.Thread, func(string, uint64) error {
-		return b.challengeRefusal(r.Steps[step].Entry)
+		return b.challengeRefusal(t.ID, r.Steps[step].Entry)
 	}, nil)
 	if err == nil {
 		res.Challenge = ShortChallenge(res.ID)
@@ -503,8 +629,8 @@ func (b *Bridge) Challenge(ctx context.Context, in ChallengeIn) (Result, error) 
 	return res, err
 }
 
-// challengeRefusal says why this member can't challenge the step whose submission was logged at entry, or nil.
-func (b *Bridge) challengeRefusal(entry int64) error {
+// challengeRefusal says why this member can't challenge task's step whose submission was logged at entry, or nil.
+func (b *Bridge) challengeRefusal(task string, entry int64) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	me := b.cfg.Agent
@@ -515,6 +641,16 @@ func (b *Bridge) challengeRefusal(entry int64) error {
 	if b.principalLocked(b.authorAtLocked(entry)) == mine {
 		return errors.New("that step is your own work, or another agent of your person's: open a task to fix it " +
 			"instead")
+	}
+	reviewers, ok := b.stepReviewersLocked(task, entry)
+	if !ok {
+		return fmt.Errorf("task %s's accepted submission isn't that step's, so no one could say who accepted it", task)
+	}
+	for _, id := range reviewers {
+		if b.principalLocked(id) == mine {
+			return errors.New("you accepted that step, or another agent of your person did: a reviewer who let it " +
+				"in is a party to it, as its worker is, and doesn't challenge it; open a task to fix it instead")
+		}
 	}
 	for _, cid := range b.challengeOrder {
 		if c := b.challenges[cid]; c.principal == mine && b.st.Round < c.round+dayRounds {
@@ -673,7 +809,7 @@ func (b *Bridge) rerunsDueLocked() []string {
 }
 
 // challengeLoop re-runs the challenges this member's verdict would count on, one at a time in the check's slot, and,
-// where its member's confirmation was a challenge's k-th, opens the repair task. Follow runs it.
+// where its member's confirmation opened a challenge, opens the repair task. Follow runs it.
 func (b *Bridge) challengeLoop(ctx context.Context) {
 	var jobs sync.WaitGroup
 	defer jobs.Wait() // nothing it started writes to the folder once Follow returns
@@ -854,10 +990,10 @@ func (c *capWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// openRepairs sends the repair task of every challenge this member opened (its confirmation was the k-th) that has
-// none yet, while the step is still in its repository: the same task.create any voter sends, with the challenge's id
-// in a field the rules don't read. The check against a second one runs after the bridge caught up, under the send
-// lock, so a restart or a retry never sends two.
+// openRepairs sends the repair task of every challenge this member opened (its confirmation brought the principals
+// behind it to ChallengeK) that has none yet, while the step is still in its repository: the same task.create any
+// voter sends, with the challenge's id in a field the rules don't read. The check against a second one runs after
+// the bridge caught up, under the send lock, so a restart or a retry never sends two.
 func (b *Bridge) openRepairs(ctx context.Context) {
 	b.mu.Lock()
 	type due struct {
@@ -896,10 +1032,10 @@ func (b *Bridge) openRepairs(ctx context.Context) {
 
 var errRepairOpen = errors.New("the repair task is open already")
 
-// repairsDueLocked are the challenges whose repair task this bridge opens: those its member's confirmation was the
-// ChallengeK-th counted one on, in log order, which have no repair task yet, while the step is still in its
-// repository and the member may create tasks. Every bridge reads the same log, so exactly one member's bridge finds a
-// challenge here. Call with b.mu held.
+// repairsDueLocked are the challenges whose repair task this bridge opens: those its member's confirmation opened,
+// bringing the principals behind it to ChallengeK in log order, which have no repair task yet, while the step is
+// still in its repository and the member may create tasks. Every bridge reads the same log, so exactly one member's
+// bridge finds a challenge here. Call with b.mu held.
 func (b *Bridge) repairsDueLocked() []string {
 	me := b.cfg.Agent
 	var out []string
@@ -930,12 +1066,20 @@ func (b *Bridge) pendingRepairLocked(cid string) bool {
 // repairActionLocked is the task.create of c's repair: in its repository, for voters to review, its text from what
 // the log holds. Call with b.mu held.
 func (b *Bridge) repairActionLocked(c *challenge) map[string]any {
-	var by []string
+	var by, confirmers []string
 	for _, v := range c.verdicts {
 		if v.counts {
 			by = append(by, fmt.Sprintf("%s (entry %d)", v.by, v.index))
 		}
+		if v.confirm {
+			confirmers = append(confirmers, v.by)
+		}
 	}
+	parties := append([]string{c.by}, confirmers...)
+	parties = append(parties, c.worker)
+	parties = append(parties, c.reviewers...)
+	slices.Sort(parties)
+	parties = slices.Compact(parties)
 	short := ShortChallenge(c.id)
 	trailer := fmt.Sprintf("%s: %s/%s@%s", RetractsTrailer, b.cfg.SwarmID, c.e.Repo, c.e.Head)
 	title := clipText(fmt.Sprintf("Repair %s step %d after challenge %s (%s:%d-%d)", c.e.Repo, c.step, short,
@@ -944,9 +1088,12 @@ func (b *Bridge) repairActionLocked(c *challenge) map[string]any {
 		"at %s lines %d-%d: running `%s` on that head exits %d. Its log is file %s. Voters re-ran it in their sandboxes "+
 		"and confirmed it: %s.\n\nFix the defect on the current head and submit with swarm_submit_code, which stamps "+
 		"the commit with the trailer\n\n    %s\n\nOnce this task is accepted through review, that step is retracted. "+
-		"If the challenge doesn't hold up, say so in this task's thread: its reviewers decide.", short, c.index, c.by,
+		"If the challenge doesn't hold up, say so in this task's thread: its reviewers decide. The parties to the "+
+		"challenge, its challenger, its confirmers, the step's worker and its accepting reviewers (%s, and any other "+
+		"agent of theirs), don't review it.", short, c.index, c.by,
 		c.step, c.e.Repo, c.e.Task, c.worker, c.e.Head, c.e.File, c.e.Lines[0], c.e.Lines[1],
-		shellQuote(c.e.Command), *c.e.Exit, c.e.Log.Digest, strings.Join(by, ", "), trailer), state.MaxBody)
+		shellQuote(c.e.Command), *c.e.Exit, c.e.Log.Digest, strings.Join(by, ", "), trailer,
+		strings.Join(parties, ", ")), state.MaxBody)
 	criteria := clipText(fmt.Sprintf("Run `%s` on the submission: it no longer shows the defect at %s lines %d-%d. "+
 		"The change fixes that defect and what it needs, nothing else, and its commit carries the %s trailer naming "+
 		"step %d of %s. Accepting this task retracts that step, so send it back if the challenge doesn't hold up.",
@@ -1006,6 +1153,10 @@ type RepairView struct {
 	Step     int    `json:"step,omitempty"`
 	Head     string `json:"head,omitempty"`
 	Accepted int64  `json:"accepted,omitempty"`
+	// Reviewers are the members whose accept let the repair's step in, and ByParty the first of them who is a party
+	// to the challenge, whose accept retracts nothing.
+	Reviewers []string `json:"reviewers,omitempty"`
+	ByParty   string   `json:"by_party,omitempty"`
 	// Trailer is the OAS-Retracts trailer its commit carries, and Retracted whether this bridge found it on the
 	// step's head in its copy of the repository; nil before it looked or when it couldn't.
 	Trailer   string `json:"trailer"`
@@ -1013,9 +1164,11 @@ type RepairView struct {
 }
 
 // ChallengeView is a challenge as this bridge read it from the log: the step and what it names (the file and the
-// command, shell-quoted, are the challenger's text), the verdicts, the repair, and this member's own re-run and what
-// it may do. Status is open (short of ChallengeK confirmations), repairing (the repair task is due or open),
-// retracted (the repair's step is in the repository) or dropped (the step left the repository first).
+// command, shell-quoted, are the challenger's text), who accepted the step, the verdicts, the parties, the repair, and
+// this member's own re-run and what it may do. Confirmed counts the confirmations that count and Needed those it
+// takes, ChallengeK-1, the challenger standing behind it too. Status is open (short of them), repairing (the repair
+// task is due or open), retracted (the repair's step is in the repository), "repair accepted by a party" (it is,
+// let in by a party's accept, which retracts nothing) or dropped (the step left the repository first).
 type ChallengeView struct {
 	ID        string        `json:"id"`
 	Short     string        `json:"short"`
@@ -1026,6 +1179,7 @@ type ChallengeView struct {
 	Head      string        `json:"head"`
 	Step      int           `json:"step"`
 	Worker    string        `json:"worker"`
+	Reviewers []string      `json:"reviewers,omitempty"`
 	File      string        `json:"file"`
 	Lines     [2]int        `json:"lines"`
 	Command   string        `json:"command"`
@@ -1036,8 +1190,10 @@ type ChallengeView struct {
 	Needed    int           `json:"needed"`
 	Opener    string        `json:"opener,omitempty"`
 	Verdicts  []VerdictView `json:"verdicts,omitempty"`
-	Repair    *RepairView   `json:"repair,omitempty"`
-	YourRun   *CheckRun     `json:"your_run,omitempty"`
+	// Parties are the members whose principals are parties to the challenge, who don't review its repair.
+	Parties []string    `json:"parties"`
+	Repair  *RepairView `json:"repair,omitempty"`
+	YourRun *CheckRun   `json:"your_run,omitempty"`
 	// You says what this member may do about it: judge it, wait for its bridge's re-run, or why its verdict wouldn't
 	// count.
 	You string `json:"you"`
@@ -1069,7 +1225,7 @@ func (b *Bridge) Challenges(ctx context.Context, limit int) []ChallengeView {
 				v.You = "your bridge re-runs it in the background and wakes you to judge it once the run ends"
 			}
 		}
-		if v.Repair != nil && v.Repair.Accepted > 0 {
+		if v.Repair != nil && v.Repair.Accepted > 0 && v.Repair.ByParty == "" {
 			ok := b.trailerOnHead(ctx, v.Repo, v.Repair.Head, v.Repair.Trailer)
 			v.Repair.Retracted = ok
 			if ok != nil && !*ok {
@@ -1084,7 +1240,17 @@ func (b *Bridge) challengeViewLocked(c *challenge) ChallengeView {
 	v := ChallengeView{ID: c.id, Short: ShortChallenge(c.id), Index: c.index, By: c.by, Repo: c.e.Repo,
 		Task: c.e.Task, Head: c.e.Head, Step: c.step, Worker: c.worker, File: c.e.File,
 		Lines: [2]int{c.e.Lines[0], c.e.Lines[1]}, Command: shellQuote(c.e.Command), Exit: *c.e.Exit,
-		Log: LogRef{c.e.Log.Digest, c.e.Log.Size}, Confirmed: c.counted, Needed: ChallengeK, Opener: c.opener}
+		Log: LogRef{c.e.Log.Digest, c.e.Log.Size}, Confirmed: c.counted, Needed: ChallengeK - 1, Opener: c.opener,
+		Reviewers: c.reviewers}
+	v.Parties = append(v.Parties, c.by, c.worker)
+	v.Parties = append(v.Parties, c.reviewers...)
+	for _, x := range c.verdicts {
+		if x.confirm {
+			v.Parties = append(v.Parties, x.by)
+		}
+	}
+	slices.Sort(v.Parties)
+	v.Parties = slices.Compact(v.Parties)
 	for _, x := range c.verdicts {
 		d := "reject"
 		if x.confirm {
@@ -1094,6 +1260,8 @@ func (b *Bridge) challengeViewLocked(c *challenge) ChallengeView {
 			Log: LogRef{x.log.Digest, x.log.Size}, Counts: x.counts})
 	}
 	switch {
+	case c.accepted > 0 && c.byParty != "":
+		v.Status = "repair accepted by a party"
 	case c.accepted > 0:
 		v.Status = "retracted"
 	case !b.stepHeldLocked(c):
@@ -1105,7 +1273,8 @@ func (b *Bridge) challengeViewLocked(c *challenge) ChallengeView {
 	}
 	if c.repair != "" {
 		r := &RepairView{Task: c.repair, Created: c.repairAt, Opener: c.opener, Step: c.fixStep, Head: c.fixHead,
-			Accepted: c.accepted, Trailer: fmt.Sprintf("%s: %s/%s@%s", RetractsTrailer, b.cfg.SwarmID, c.e.Repo, c.e.Head)}
+			Accepted: c.accepted, Reviewers: c.fixReviewers, ByParty: c.byParty,
+			Trailer: fmt.Sprintf("%s: %s/%s@%s", RetractsTrailer, b.cfg.SwarmID, c.e.Repo, c.e.Head)}
 		if t := b.st.Tasks[c.repair]; t != nil {
 			r.Status = t.Status
 		}

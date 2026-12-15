@@ -2,24 +2,29 @@ package e2e
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/earakely-scale/OpenAgentSwarm/internal/bridge"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/host"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
 )
 
-// TestAChallengeRetractsAStepOnlyThroughItsRepair runs a challenge through a host: alice's accepted step answers 41
-// where its task asked for 42; bob challenges it with the command that shows it; alice's own confirmation, sent
-// straight to the log, counts for nothing; carol's and dave's bridges re-run the command in their sandboxes and they
-// confirm; dave's bridge, whose confirmation was the second, opens the one repair task; carol fixes it, her commit
-// carries the trailer naming the step, and the founder's accept retracts the step and puts alice's removal to the
-// voters without proposing it.
+// TestAChallengeRetractsAStepOnlyThroughItsRepair runs a challenge through a host on rules 3, 4 and 5, which read none
+// of its kinds: alice's step, accepted by the founder, answers 41 where its task asked for 42; bob challenges it with
+// the command that shows it. Neither alice nor the founder may challenge it, and alice's own confirmation, sent
+// straight to the log, counts for nothing. carol's bridge re-runs the command in its sandbox and she confirms: with
+// bob, two people stand behind the challenge, so carol's bridge opens the one repair task, and dave's confirmation
+// comes too late to be read. dave fixes it, his commit carrying the trailer naming the step. Every party (the founder,
+// alice, bob, carol) has its review of the repair refused, and erin's accept retracts the step and puts alice's
+// removal to the voters without proposing it.
 func TestAChallengeRetractsAStepOnlyThroughItsRepair(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("needs git")
@@ -27,22 +32,46 @@ func TestAChallengeRetractsAStepOnlyThroughItsRepair(t *testing.T) {
 	if err := bridge.SandboxReady(); err != nil {
 		t.Skipf("no sandbox here, so no bridge would re-run a challenge: %v", err)
 	}
+	if raceEnabled {
+		t.Skip("six bridges through a challenge, its sandboxed re-runs and its repair, three times, and on rules 4 and " +
+			"5 review draws: too slow for the race job's budget, so CI runs it without the race detector")
+	}
+	for _, rules := range []int{3, 4, 5} {
+		t.Run(fmt.Sprintf("rules%d", rules), func(t *testing.T) { challengeThroughHost(t, rules) })
+	}
+}
+
+func challengeThroughHost(t *testing.T, rules int) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	r := startHost(t, t.TempDir(), proto.NewKey(), fakeDrand(t), "", "")
+	cfg := host.Config{Dir: t.TempDir(), Name: "test-host", Key: proto.NewKey(), DrandURL: fakeDrand(t),
+		AllowCreate: true, DisableTicks: rules < 4}
+	policy := state.Policy{Listed: true, Voting: "all", Lease: 6000}
+	if rules >= 4 {
+		cfg.TickEvery = 100 * time.Millisecond
+		// Each review is drawn, and open to every voter who may review it a couple of seconds later, so the test
+		// says who reviews.
+		policy.Review = &state.ReviewPolicy{Delay: 1, Window: 20, Draws: 1}
+	}
+	r := startHostConfig(t, cfg)
+	if rules >= 4 {
+		goWait(t, ctx, func(ctx context.Context) { r.h.Run(ctx) })
+	}
 	founder := proto.NewKey()
-	url, id := createSwarmPolicy(t, r, founder, state.Policy{Listed: true, Voting: "all"})
+	url, id := createSwarmRules(t, r, founder, policy, rules)
 	fb := member(t, url, id, "founder", founder, r.url, "")
-	goWait(t, ctx, func(ctx context.Context) { fb.Follow(ctx) })
+	goWait(t, ctx, func(ctx context.Context) { fb.Serve(ctx) })
 	ws := map[string]string{}
-	bridges := map[string]*bridge.Bridge{}
-	for _, name := range []string{"alice", "bob", "carol", "dave"} {
+	bridges := map[string]*bridge.Bridge{"founder": fb}
+	for _, name := range []string{"alice", "bob", "carol", "dave", "erin"} {
 		ws[name] = t.TempDir()
-		b := joined(t, ctx, url, id, name, r.url, ws[name])
-		goWait(t, ctx, func(ctx context.Context) { b.Follow(ctx) })
+		b := joinedWith(t, ctx, url, id, name, r.url, bridge.Config{Autonomy: "watch", Workspace: ws[name]})
+		goWait(t, ctx, func(ctx context.Context) { b.Serve(ctx) })
 		bridges[name] = b
 	}
-	alice, bob, carol, dave := bridges["alice"], bridges["bob"], bridges["carol"], bridges["dave"]
+	alice, bob, carol, dave, erin := bridges["alice"], bridges["bob"], bridges["carol"], bridges["dave"],
+		bridges["erin"]
+	waitFor(t, "every member", func() bool { return len(fb.State().Members) == 6 })
 	if _, err := fb.Send(ctx, map[string]any{"oas": "repo.create", "name": "lib"}, "", nil, ""); err != nil {
 		t.Fatal(err)
 	}
@@ -52,12 +81,21 @@ func TestAChallengeRetractsAStepOnlyThroughItsRepair(t *testing.T) {
 		t.Fatal(err)
 	}
 	step := state.ShortID("t-", created.ID)
+	status := func(b *bridge.Bridge, task, want string) *state.Task {
+		t.Helper()
+		var got *state.Task
+		waitWindow(t, task+" "+want+" on "+b.Agent()+"'s bridge", func() bool {
+			got = b.State().Tasks[task]
+			return got != nil && got.Status == want && got.Window == nil
+		})
+		return got
+	}
 	work := func(b *bridge.Bridge, task string, files map[string]string) *state.Task {
 		t.Helper()
 		if _, err := b.Send(ctx, map[string]any{"oas": "task.claim", "task": task}, "", nil, ""); err != nil {
 			t.Fatal(err)
 		}
-		waitTask(t, b, task, "claimed")
+		status(b, task, "claimed") // under rules 5, once its claim window has closed
 		s := synced(t, ctx, b, task)
 		for name, body := range files {
 			if err := os.WriteFile(filepath.Join(s.Dir, name), []byte(body), 0o644); err != nil {
@@ -67,40 +105,53 @@ func TestAChallengeRetractsAStepOnlyThroughItsRepair(t *testing.T) {
 		if _, err := b.SubmitCode(ctx, task, "the answer"); err != nil {
 			t.Fatal(err)
 		}
-		return waitTask(t, fb, task, "submitted")
+		return status(fb, task, "submitted")
 	}
-	accept := func(task *state.Task) *state.Task {
+	// review has b review task through its socket API, as swarm_review does, once b may: under rules 4 and 5, once
+	// the draw has opened the review to every voter who may give it.
+	review := func(b *bridge.Bridge, task, decision string) error {
 		t.Helper()
-		rev, err := fb.VerifyCode(ctx, task)
-		if err != nil || !rev.OK {
-			t.Fatalf("the review of %s: %+v %v", task.ID, rev, err)
+		waitWindow(t, task+"'s review open to "+b.Agent(), func() bool {
+			st := b.State()
+			tk := st.Tasks[task]
+			return tk != nil && tk.Status == "submitted" &&
+				(tk.Draw == nil || (!tk.Draw.Unscheduled() && st.Round >= tk.Draw.OpenRound))
+		})
+		return bridge.NewClient(b.Dir).Call(ctx, "/review", map[string]any{"task": task, "decision": decision,
+			"note": "checked"}, nil)
+	}
+	accepted := func(b *bridge.Bridge, task string) *state.Task {
+		t.Helper()
+		if err := review(b, task, "accept"); err != nil {
+			t.Fatalf("%s accepting %s: %v", b.Agent(), task, err)
 		}
-		if _, err := fb.Send(ctx, map[string]any{"oas": "task.review", "task": task.ID, "decision": "accept"}, "",
-			nil, task.Thread); err != nil {
-			t.Fatal(err)
-		}
-		return waitTask(t, fb, task.ID, "accepted")
+		return status(fb, task, "accepted") // under rules 5, once its audit lapsed and the verdict was revealed
 	}
 	test := "test \"$(cat answer.txt)\" = 42 || { echo \"answer is $(cat answer.txt), not 42\"; exit 1; }\n"
-	head := accept(work(alice, step, map[string]string{"answer.txt": "41\n", "test.sh": test})).Submission.Git.Head
+	head := accepted(fb, work(alice, step, map[string]string{"answer.txt": "41\n", "test.sh": test}).ID).
+		Submission.Git.Head
 
-	if err := os.WriteFile(filepath.Join(ws["bob"], "run.log"), []byte("answer is 41, not 42\n"), 0o644); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"alice", "bob"} {
+		if err := os.WriteFile(filepath.Join(ws[name], "run.log"), []byte("answer is 41, not 42\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 	one := 1
 	in := bridge.ChallengeIn{Task: step, File: "answer.txt", Lines: []int{1, 1}, Command: []string{"sh", "test.sh"},
 		Exit: &one, Log: "run.log"}
-	waitTask(t, bob, step, "accepted")
+	status(bob, step, "accepted")
 	res, err := bob.Challenge(ctx, in)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := bob.Challenge(ctx, in); err == nil || !strings.Contains(err.Error(), "one challenge a day") {
-		t.Fatalf("a second challenge the same day: %v", err)
-	}
-	os.WriteFile(filepath.Join(ws["alice"], "run.log"), []byte("answer is 41, not 42\n"), 0o644)
-	if _, err := alice.Challenge(ctx, in); err == nil || !strings.Contains(err.Error(), "your own work") {
-		t.Fatalf("a challenge of one's own step: %v", err)
+	for _, refused := range []struct {
+		b    *bridge.Bridge
+		want string
+	}{{bob, "one challenge a day"}, {alice, "your own work"}, {fb, "you accepted that step"}} {
+		status(refused.b, step, "accepted")
+		if _, err := refused.b.Challenge(ctx, in); err == nil || !strings.Contains(err.Error(), refused.want) {
+			t.Fatalf("%s's challenge: %v", refused.b.Agent(), err)
+		}
 	}
 	view := func(b *bridge.Bridge) bridge.ChallengeView {
 		t.Helper()
@@ -109,18 +160,21 @@ func TestAChallengeRetractsAStepOnlyThroughItsRepair(t *testing.T) {
 				return c
 			}
 		}
-		t.Fatalf("%s's bridge doesn't read the challenge", b.Agent())
 		return bridge.ChallengeView{}
 	}
-	waitFor := func(what string, b *bridge.Bridge, ok func(bridge.ChallengeView) bool) bridge.ChallengeView {
+	waitView := func(what string, b *bridge.Bridge, ok func(bridge.ChallengeView) bool) bridge.ChallengeView {
 		t.Helper()
 		for end := time.Now().Add(2 * time.Minute); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
-			if v := view(b); ok(v) {
+			if v := view(b); v.ID != "" && ok(v) {
 				return v
 			}
 		}
 		t.Fatalf("%s: %+v", what, view(b))
 		return bridge.ChallengeView{}
+	}
+	v := waitView("the founder's bridge reads the challenge", fb, func(bridge.ChallengeView) bool { return true })
+	if !slices.Equal(v.Reviewers, []string{"founder"}) || v.Worker != "alice" {
+		t.Fatalf("the challenged step: %+v", v)
 	}
 
 	// alice's confirmation goes to the log, since the rules read no challenge, and counts for nothing.
@@ -132,30 +186,39 @@ func TestAChallengeRetractsAStepOnlyThroughItsRepair(t *testing.T) {
 		"log": art}, "", nil, ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := alice.ChallengeVerdict(ctx, res.Challenge, "confirm"); err == nil ||
-		!strings.Contains(err.Error(), "step's worker") {
-		t.Fatalf("the worker's bridge's confirm: %v", err)
-	}
-	reran := func(v bridge.ChallengeView) bool { return v.YourRun != nil && v.YourRun.Status == bridge.CheckFailed }
-	for _, b := range []*bridge.Bridge{carol, dave} {
-		v := waitFor(b.Agent()+"'s bridge never re-ran the challenge", b, reran)
-		if v.YourRun.Exit == nil || *v.YourRun.Exit != 1 || !strings.Contains(v.YourRun.Output, "answer is 41") {
-			t.Fatalf("%s's re-run: %+v", b.Agent(), v.YourRun)
+	for _, refused := range []struct {
+		b    *bridge.Bridge
+		want string
+	}{{alice, "step's worker"}, {fb, "you accepted the step"}} {
+		if _, err := refused.b.ChallengeVerdict(ctx, res.Challenge, "confirm"); err == nil ||
+			!strings.Contains(err.Error(), refused.want) {
+			t.Fatalf("%s's bridge's confirm: %v", refused.b.Agent(), err)
 		}
+	}
+	v = waitView("carol's bridge never re-ran the challenge", carol, func(v bridge.ChallengeView) bool {
+		return v.YourRun != nil && v.YourRun.Status == bridge.CheckFailed
+	})
+	if v.YourRun.Exit == nil || *v.YourRun.Exit != 1 || !strings.Contains(v.YourRun.Output, "answer is 41") {
+		t.Fatalf("carol's re-run: %+v", v.YourRun)
+	}
+	v = waitView("alice's confirmation", fb, func(v bridge.ChallengeView) bool { return len(v.Verdicts) == 1 })
+	if v.Confirmed != 0 || v.Opener != "" || v.Verdicts[0].Counts {
+		t.Fatalf("with the challenger alone behind it: %+v", v)
 	}
 	if _, err := carol.ChallengeVerdict(ctx, res.Challenge, "confirm"); err != nil {
 		t.Fatal(err)
 	}
-	v := waitFor("carol's confirmation", fb, func(v bridge.ChallengeView) bool { return len(v.Verdicts) == 2 })
-	if v.Confirmed != 1 || v.Opener != "" || v.Repair != nil || v.Verdicts[0].Counts || !v.Verdicts[1].Counts {
-		t.Fatalf("one confirmation short: %+v", v)
-	}
-	if _, err := dave.ChallengeVerdict(ctx, res.Challenge, "confirm"); err != nil {
-		t.Fatal(err)
-	}
-	v = waitFor("dave's bridge never opened the repair", fb, func(v bridge.ChallengeView) bool { return v.Repair != nil })
-	if v.Confirmed != 2 || v.Opener != "dave" || v.Repair.Opener != "dave" || v.Status != "repairing" {
+	v = waitView("carol's bridge never opened the repair", fb, func(v bridge.ChallengeView) bool {
+		return v.Repair != nil
+	})
+	if v.Confirmed != 1 || v.Opener != "carol" || v.Repair.Opener != "carol" || v.Status != "repairing" ||
+		!slices.Equal(v.Parties, []string{"alice", "bob", "carol", "founder"}) {
 		t.Fatalf("the repair opened: %+v", v)
+	}
+	waitView("dave's bridge reads the repair", dave, func(v bridge.ChallengeView) bool { return v.Repair != nil })
+	if _, err := dave.ChallengeVerdict(ctx, res.Challenge, "confirm"); err == nil ||
+		!strings.Contains(err.Error(), "repair task") {
+		t.Fatalf("a confirmation after the repair opened: %v", err)
 	}
 	time.Sleep(2 * time.Second) // another bridge would have opened a second one by now
 	repairs := 0
@@ -168,8 +231,9 @@ func TestAChallengeRetractsAStepOnlyThroughItsRepair(t *testing.T) {
 		t.Fatalf("%d repair tasks", repairs)
 	}
 
-	fix := work(carol, v.Repair.Task, map[string]string{"answer.txt": "42\n"})
-	rev, err := fb.VerifyCode(ctx, fix)
+	fix := work(dave, v.Repair.Task, map[string]string{"answer.txt": "42\n"})
+	status(erin, fix.ID, "submitted")
+	rev, err := erin.VerifyCode(ctx, fix)
 	if err != nil || !rev.OK {
 		t.Fatalf("the repair's review: %+v %v", rev, err)
 	}
@@ -177,9 +241,19 @@ func TestAChallengeRetractsAStepOnlyThroughItsRepair(t *testing.T) {
 	if msg := gitIn(t, rev.Dir, "log", "-1", "--format=%B"); !strings.Contains(msg, trailer) {
 		t.Fatalf("the repair's commit lacks %q:\n%s", trailer, msg)
 	}
-	accept(fix)
-	v = waitFor("the step was never retracted", fb, func(v bridge.ChallengeView) bool { return v.Status == "retracted" })
-	if v.Repair.Step != 2 || v.Repair.Retracted == nil || !*v.Repair.Retracted || v.Repair.Trailer != trailer {
+	for _, party := range []string{"founder", "alice", "bob", "carol"} {
+		status(bridges[party], fix.ID, "submitted")
+		for _, decision := range []string{"accept", "send_back"} {
+			if err := review(bridges[party], fix.ID, decision); err == nil ||
+				!strings.Contains(err.Error(), "parties to a challenge") {
+				t.Fatalf("%s's %s of the repair: %v", party, decision, err)
+			}
+		}
+	}
+	accepted(erin, fix.ID)
+	v = waitView("the step was never retracted", fb, func(v bridge.ChallengeView) bool { return v.Status == "retracted" })
+	if v.Repair.Step != 2 || v.Repair.Retracted == nil || !*v.Repair.Retracted || v.Repair.Trailer != trailer ||
+		!slices.Equal(v.Repair.Reviewers, []string{"erin"}) || v.Repair.ByParty != "" {
 		t.Fatalf("the retraction: %+v", v.Repair)
 	}
 	var item *bridge.Item
@@ -192,7 +266,7 @@ func TestAChallengeRetractsAStepOnlyThroughItsRepair(t *testing.T) {
 		!strings.Contains(item.Why, "oas propose member.remove alice --rationale") {
 		t.Fatalf("the founder's item: %+v", item)
 	}
-	waitTask(t, alice, fix.ID, "accepted")
+	status(alice, fix.ID, "accepted")
 	for _, it := range alice.Inbox(false) {
 		if it.Kind == "challenge.repaired" {
 			t.Fatalf("alice got the item about her own removal: %+v", it)

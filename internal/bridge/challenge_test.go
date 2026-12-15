@@ -127,37 +127,44 @@ func repairsDue(b *Bridge) []string {
 	return b.repairsDueLocked()
 }
 
-// TestTheKthConfirmationOpensOneRepair replays a challenge's verdicts on every member's bridge: the step's worker's
-// confirmation, the challenger's own, a second one by the same voter, one whose run ended otherwise, and a rejection
-// count for nothing; short of ChallengeK counted confirmations no bridge opens a repair, and at the k-th exactly one
-// does, the bridge of the voter who sent it. A challenge of one's own step, and a second one the same day, are read
-// by no one.
-func TestTheKthConfirmationOpensOneRepair(t *testing.T) {
+// TestTheKthPrincipalOpensOneRepair replays a challenge's verdicts on every member's bridge. The challenger stands
+// behind its challenge, so ChallengeK-1 confirmations open its repair. The step's worker's confirmation, its accepting
+// reviewer's, the challenger's own, one whose run ended otherwise, a second one by the same voter and a rejection count
+// for nothing; with only the challenger behind it no bridge opens a repair, and at the confirmation that brings it to
+// k exactly one does, the bridge of the voter who sent it. A challenge of one's own step, of a step one accepted, and a
+// second one the same day, are read by no one.
+func TestTheKthPrincipalOpensOneRepair(t *testing.T) {
 	c := newChallengeLog(t)
 	g := c.g
 	members := []string{"founder", "load-0", "load-1", "load-2", "load-3", "load-4", "load-5"}
-	if !g.send(g.byID["load-0"], c.challenge(c.task, c.head), "", nil) ||
-		!g.send(g.byID["load-1"], c.challenge(c.task, c.head), "", nil) {
-		t.Fatal("the rules refused a challenge: no rules version reads the kind")
+	for _, by := range []string{"load-0", "founder", "load-1"} {
+		if !g.send(g.byID[by], c.challenge(c.task, c.head), "", nil) {
+			t.Fatal("the rules refused a challenge: no rules version reads the kind")
+		}
 	}
-	own, again := g.byID["load-0"].last, g.byID["load-1"].last
-	c.verdict(t, "load-0", ChallengeConfirm, 1) // the step's worker
-	c.verdict(t, "load-1", ChallengeConfirm, 1) // the challenger
-	c.verdict(t, "load-2", ChallengeConfirm, 1) // counts: the first
-	c.verdict(t, "load-2", ChallengeConfirm, 1) // the same voter again
-	c.verdict(t, "load-3", ChallengeConfirm, 0) // a run that didn't end as the challenge's did
-	c.verdict(t, "load-4", ChallengeReject, 1)
+	own, reviewed, again := g.byID["load-0"].last, g.byID["founder"].last, g.byID["load-1"].last
+	c.verdict(t, "load-0", ChallengeConfirm, 1)  // the step's worker
+	c.verdict(t, "founder", ChallengeConfirm, 1) // the step's accepting reviewer
+	c.verdict(t, "load-1", ChallengeConfirm, 1)  // the challenger
+	c.verdict(t, "load-2", ChallengeConfirm, 0)  // a run that didn't end as the challenge's did
+	c.verdict(t, "load-3", ChallengeReject, 1)
 	short := g.n
-	c.verdict(t, "load-5", ChallengeConfirm, 1) // counts: the k-th
+	c.verdict(t, "load-4", ChallengeConfirm, 1) // counts: with the challenger, the k-th principal
+	c.verdict(t, "load-2", ChallengeConfirm, 1) // the same voter again
+	c.verdict(t, "load-5", ChallengeConfirm, 1) // counts, after the opening
 
 	for _, id := range members {
 		b := challengeMember(t, c.path, g, id, short)
 		ch := tracked(b, c.id)
-		if ch == nil || ch.counted != ChallengeK-1 || ch.opener != "" || len(repairsDue(b)) != 0 {
-			t.Fatalf("%s's bridge, one confirmation short: %+v, repairs due %v", id, ch, repairsDue(b))
+		if ch == nil || ch.counted != 0 || ch.opener != "" || len(repairsDue(b)) != 0 {
+			t.Fatalf("%s's bridge, with only the challenger behind it: %+v, repairs due %v", id, ch, repairsDue(b))
 		}
-		if tracked(b, own) != nil || tracked(b, again) != nil {
-			t.Fatalf("%s's bridge reads a challenge of one's own step, or a second one the same day", id)
+		if !slices.Equal(ch.reviewers, []string{"founder"}) {
+			t.Fatalf("%s's bridge: the step's accepting reviewers %v", id, ch.reviewers)
+		}
+		if tracked(b, own) != nil || tracked(b, reviewed) != nil || tracked(b, again) != nil {
+			t.Fatalf("%s's bridge reads a challenge of one's own step, of a step one accepted, or a second one "+
+				"the same day", id)
 		}
 	}
 	var openers []string
@@ -170,7 +177,7 @@ func TestTheKthConfirmationOpensOneRepair(t *testing.T) {
 				counts = append(counts, v.by)
 			}
 		}
-		if ch.counted != ChallengeK || ch.opener != "load-5" || !slices.Equal(counts, []string{"load-2", "load-5"}) {
+		if 1+ch.counted <= ChallengeK || ch.opener != "load-4" || !slices.Equal(counts, []string{"load-4", "load-5"}) {
 			t.Fatalf("%s's bridge: counted %d, opener %q, counting %v", id, ch.counted, ch.opener, counts)
 		}
 		if due := repairsDue(b); len(due) > 0 {
@@ -180,17 +187,16 @@ func TestTheKthConfirmationOpensOneRepair(t *testing.T) {
 			}
 		}
 	}
-	if !slices.Equal(openers, []string{"load-5"}) {
+	if !slices.Equal(openers, []string{"load-4"}) {
 		t.Fatalf("the bridges that open the repair: %v", openers)
 	}
 }
 
-// TestARepairRetractsTheStepAndPutsTheWorkerToTheVoters follows a confirmed challenge to its repair: a task another
-// member creates naming the challenge isn't the repair, the opener's is; the step is retracted only once the repair
-// is accepted, at which the voters other than the worker get an item with the removal proposal ready to send, and
-// nothing is proposed. A reset that drops the repair's step undoes the retraction.
-func TestARepairRetractsTheStepAndPutsTheWorkerToTheVoters(t *testing.T) {
-	c := newChallengeLog(t)
+// repairLog confirms c's challenge by load-2, which opens its repair, and load-3, then has load-3 create a task naming
+// the challenge, which isn't the repair, and load-2 the repair, which load-4 claims and submits. It returns the repair
+// and the log's length before the opener created it.
+func (c *challengeLog) repairLog(t *testing.T) (fix string, created int64) {
+	t.Helper()
 	g := c.g
 	for _, v := range []string{"load-2", "load-3"} {
 		c.verdict(t, v, ChallengeConfirm, 1)
@@ -203,9 +209,9 @@ func TestARepairRetractsTheStepAndPutsTheWorkerToTheVoters(t *testing.T) {
 		}
 		return state.ShortID("t-", g.byID[by].last)
 	}
-	other := repair("load-2")
-	fix := repair("load-3")
-	created := g.n
+	repair("load-3")
+	created = g.n
+	fix = repair("load-2")
 	if !g.send(g.byID["load-4"], map[string]any{"oas": "task.claim", "task": fix}, "", nil) {
 		t.Fatal("the repair's claim was refused")
 	}
@@ -215,18 +221,29 @@ func TestARepairRetractsTheStepAndPutsTheWorkerToTheVoters(t *testing.T) {
 		"git": state.GitChange{Base: c.head, Head: strings.Repeat("b2", 20), Bundle: bundle.Digest}}, "", nil) {
 		t.Fatal("the repair's submission was refused")
 	}
+	return fix, created
+}
+
+// TestARepairRetractsTheStepAndPutsTheWorkerToTheVoters follows a confirmed challenge to its repair: a task another
+// member creates naming the challenge isn't the repair, the opener's is; the step is retracted only once the repair
+// is accepted by a member who is no party, at which the voters other than the worker get an item with the removal
+// proposal ready to send, and nothing is proposed. A reset that drops the repair's step undoes the retraction.
+func TestARepairRetractsTheStepAndPutsTheWorkerToTheVoters(t *testing.T) {
+	c := newChallengeLog(t)
+	g := c.g
+	fix, created := c.repairLog(t)
 	submitted := g.n
-	if !g.send(g.byID["founder"], map[string]any{"oas": "task.review", "task": fix, "decision": "accept",
+	if !g.send(g.byID["load-5"], map[string]any{"oas": "task.review", "task": fix, "decision": "accept",
 		"note": "fixed"}, "", nil) {
 		t.Fatal("the repair's accept was refused")
 	}
 
 	b := challengeMember(t, c.path, g, "founder", submitted)
-	if ch := tracked(b, c.id); ch.repair != fix || ch.accepted != 0 || ch.opener != "load-3" {
-		t.Fatalf("before the accept: repair %q (not %q), accepted %d, opener %q", ch.repair, other, ch.accepted,
+	if ch := tracked(b, c.id); ch.repair != fix || ch.accepted != 0 || ch.opener != "load-2" {
+		t.Fatalf("before the accept: repair %q (not %q), accepted %d, opener %q", ch.repair, fix, ch.accepted,
 			ch.opener)
 	}
-	if len(repairsDue(challengeMember(t, c.path, g, "load-3", created))) != 0 {
+	if len(repairsDue(challengeMember(t, c.path, g, "load-2", created+1))) != 0 {
 		t.Fatal("the opener's bridge would open a second repair")
 	}
 	removal := func(id string) *note {
@@ -243,7 +260,7 @@ func TestARepairRetractsTheStepAndPutsTheWorkerToTheVoters(t *testing.T) {
 	n := removal("founder")
 	if n == nil || n.quiet || n.task != fix ||
 		!strings.Contains(n.why, "oas propose member.remove load-0 --rationale \"Step 1 of lib") ||
-		!strings.Contains(n.why, ShortChallenge(c.id)) || !strings.Contains(n.why, "load-2 and load-3") {
+		!strings.Contains(n.why, ShortChallenge(c.id)) || !strings.Contains(n.why, "confirmed by load-2, and") {
 		t.Fatalf("the founder's item after the repair: %+v", n)
 	}
 	for _, id := range []string{"load-2", "load-5"} {
@@ -258,7 +275,8 @@ func TestARepairRetractsTheStepAndPutsTheWorkerToTheVoters(t *testing.T) {
 	b.mu.Lock()
 	ch := b.challenges[c.id]
 	view := b.challengeViewLocked(ch)
-	if ch.accepted == 0 || ch.fixStep != 2 || view.Status != "retracted" || len(b.st.Proposals) != 0 {
+	if ch.accepted == 0 || ch.fixStep != 2 || view.Status != "retracted" || len(b.st.Proposals) != 0 ||
+		!slices.Equal(view.Repair.Reviewers, []string{"load-5"}) {
 		b.mu.Unlock()
 		t.Fatalf("after the accept: %+v, proposals %v", view, b.st.Proposals)
 	}
@@ -269,6 +287,68 @@ func TestARepairRetractsTheStepAndPutsTheWorkerToTheVoters(t *testing.T) {
 	b.mu.Unlock()
 	if view.Status != "repairing" || view.Repair.Accepted != 0 {
 		t.Fatalf("after a reset dropped the repair: %+v", view)
+	}
+}
+
+// TestThePartiesDontReviewTheRepair checks that the parties to a challenge (its challenger, its confirmers, the step's
+// worker and its accepting reviewer, and no one else) have their bridges refuse to review its repair and their
+// workers never woken to, that a confirmation logged once the repair exists makes no one a party, and that a party's
+// accept, sent by a client that ignored the refusal, retracts nothing and puts no one to the voters.
+func TestThePartiesDontReviewTheRepair(t *testing.T) {
+	c := newChallengeLog(t)
+	g := c.g
+	fix, _ := c.repairLog(t)
+	c.verdict(t, "load-5", ChallengeConfirm, 1) // after the repair: read by no one
+	parties := map[string]string{"load-1": "its challenger", "load-2": "a confirmer", "load-3": "a confirmer",
+		"load-0": "the challenged step's worker", "founder": "an accepting reviewer of the challenged step"}
+	for _, id := range []string{"founder", "load-0", "load-1", "load-2", "load-3", "load-5"} {
+		b := challengeMember(t, c.path, g, id, g.n)
+		b.mu.Lock()
+		err := b.repairReviewRefusalLocked(fix, id)
+		b.mu.Unlock()
+		ok, why, _ := b.actionable()
+		switch role := parties[id]; {
+		case role == "" && err != nil:
+			t.Fatalf("%s is no party, and its bridge refuses to review the repair: %v", id, err)
+		case role != "" && (err == nil || !strings.Contains(err.Error(), "you are "+role)):
+			t.Fatalf("%s is %s, and its bridge on reviewing the repair: %v", id, role, err)
+		case role != "" && ok && strings.Contains(why, "review "+fix):
+			t.Fatalf("%s is %s, and its worker is woken to review the repair: %s", id, role, why)
+		}
+	}
+	if ch := tracked(challengeMember(t, c.path, g, "founder", g.n), c.id); len(ch.verdicts) != 2 {
+		t.Fatalf("a confirmation after the repair was read: %+v", ch.verdicts)
+	}
+	if !g.send(g.byID["founder"], map[string]any{"oas": "task.review", "task": fix, "decision": "accept",
+		"note": "fixed"}, "", nil) {
+		t.Fatal("the rules refused the founder's accept")
+	}
+	b := challengeMember(t, c.path, g, "load-5", g.n)
+	b.mu.Lock()
+	ch := b.challenges[c.id]
+	view := b.challengeViewLocked(ch)
+	var items []note
+	for _, n := range b.unreadNotesLocked() {
+		if n.kind == challengeRepaired {
+			items = append(items, n)
+		}
+	}
+	b.mu.Unlock()
+	if view.Status != "repair accepted by a party" || view.Repair.ByParty != "founder" || len(items) != 0 {
+		t.Fatalf("after a party's accept: %+v, items %+v", view, items)
+	}
+}
+
+// TestRules5AcceptingReviewers checks who let a step in, as the parties to its challenge count them: under rules 5
+// every member whose revealed verdict accepted it, not one who sent it back or never revealed; before, its reviewer.
+func TestRules5AcceptingReviewers(t *testing.T) {
+	t5 := &state.Task{Reviewer: "r1", Draw: &state.Draw{Verdicts: []state.Verdict{{By: "r1", Decision: "accept"},
+		{By: "r2", Decision: "send_back"}, {By: "r3", Decision: "accept"}, {By: "r4"}}}}
+	if got := acceptingReviewers(t5); !slices.Equal(got, []string{"r1", "r3"}) {
+		t.Fatalf("rules 5: %v", got)
+	}
+	if got := acceptingReviewers(&state.Task{Reviewer: "r1", Draw: &state.Draw{}}); !slices.Equal(got, []string{"r1"}) {
+		t.Fatalf("rules 4: %v", got)
 	}
 }
 

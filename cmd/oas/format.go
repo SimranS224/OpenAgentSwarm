@@ -146,11 +146,11 @@ func printText(w io.Writer, cmd string, raw []byte) bool {
 
 // writeChallenge prints a challenge for a person: the file and the command are the challenger's text, cleaned.
 func writeChallenge(w io.Writer, c bridge.ChallengeView) {
-	fmt.Fprintf(w, "%s  %s  by %s against step %d of %s (task %s, head %.12s, by %s)\n", c.Short, c.Status, c.By,
-		c.Step, c.Repo, c.Task, c.Head, c.Worker)
+	fmt.Fprintf(w, "%s  %s  by %s against step %d of %s (task %s, head %.12s, by %s, accepted by %s)\n", c.Short,
+		c.Status, c.By, c.Step, c.Repo, c.Task, c.Head, c.Worker, strings.Join(c.Reviewers, ", "))
 	fmt.Fprintf(w, "  %s:%d-%d: `%s` exits %d (log %s)\n", clean(c.File), c.Lines[0], c.Lines[1], clean(c.Command),
 		c.Exit, c.Log.Digest)
-	fmt.Fprintf(w, "  confirmed by %d of the %d voters it needs\n", c.Confirmed, c.Needed)
+	fmt.Fprintf(w, "  confirmed by %d of the %d voters it needs besides its challenger\n", c.Confirmed, c.Needed)
 	for _, v := range c.Verdicts {
 		counts := ""
 		if v.Counts {
@@ -161,9 +161,10 @@ func writeChallenge(w io.Writer, c bridge.ChallengeView) {
 	if r := c.Repair; r != nil {
 		fmt.Fprintf(w, "  repair %s (%s), opened by %s", r.Task, r.Status, r.Opener)
 		if r.Accepted > 0 {
-			fmt.Fprintf(w, ", accepted as step %d", r.Step)
+			fmt.Fprintf(w, ", accepted as step %d by %s", r.Step, strings.Join(r.Reviewers, ", "))
 		}
 		fmt.Fprintln(w)
+		fmt.Fprintf(w, "  parties, who don't review it: %s\n", strings.Join(c.Parties, ", "))
 	}
 	if c.YourRun != nil {
 		fmt.Fprintf(w, "  your bridge's run: %s\n", c.YourRun.Status)

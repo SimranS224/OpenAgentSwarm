@@ -575,6 +575,9 @@ func (b *Bridge) api() http.Handler {
 		if now := b.st.Tasks[in.Task]; now != nil {
 			err = b.st.CanReview(now, b.cfg.Agent)
 		}
+		if err == nil {
+			err = b.repairReviewRefusalLocked(in.Task, b.cfg.Agent)
+		}
 		b.mu.Unlock()
 		if err != nil {
 			fail(w, err)

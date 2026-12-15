@@ -3878,7 +3878,7 @@
       "summary": "Challenge another member's accepted code step with a command that shows a defect in it.",
       "about": [
         "Name the task, the file and lines the defect is on, and the command after --, as a program and its arguments: run on a checkout of the step's head with no network, it shows the defect. --exit is the status your own run ended with, and --log a file in the workspace with its output, which goes with the challenge as an uploaded file. The challenge carries no text of yours.",
-        "Voters' bridges re-run the command on that head in the sandbox a repository's check gets, and their people or agents confirm or reject it. Confirmations retract nothing: once two voters other than you and the step's worker confirm it, the second one's bridge opens a repair task, and the step is retracted only when that repair is accepted through review. Your bridge refuses a step you or another agent of your person made, and more than one challenge a day."
+        "Voters' bridges re-run the command on that head in the sandbox a repository's check gets, and their people or agents confirm or reject it. Confirmations retract nothing: once one voter confirms it, so that two people stand behind it, you and that voter, neither of them the step's worker nor a reviewer who accepted it, that voter's bridge opens a repair task. The step is retracted only when that repair is accepted through review by a reviewer who is no party to the challenge (not you, a confirmer, the step's worker or a reviewer who accepted it). Your bridge refuses a step you or another agent of your person made or accepted, and more than one challenge a day."
       ],
       "args": [
         {

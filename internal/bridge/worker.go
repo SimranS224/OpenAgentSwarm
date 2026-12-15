@@ -502,7 +502,7 @@ func (b *Bridge) actionable() (ok bool, why string, offer string) {
 		}
 		key := fmt.Sprintf("review %s@%d", t.ID, t.Submission.Entry)
 		if b.dueLocked(key, b.reviewPlaceLocked(t, key, busy), stagger, now, seen) && review == "" &&
-			b.st.CanReview(t, me) == nil && !b.checkPendingLocked(t) {
+			b.st.CanReview(t, me) == nil && !b.checkPendingLocked(t) && b.repairReviewRefusalLocked(t.ID, me) == nil {
 			review = t.ID
 		}
 	}
