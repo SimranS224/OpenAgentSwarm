@@ -5,11 +5,22 @@ package bridge
 import (
 	"os/exec"
 	"syscall"
+	"time"
 )
 
-// ownGroup runs cmd in a process group of its own and has a cancel kill the whole group, so a check's children end
-// with it.
+// ownGroup runs cmd in a session of its own, whose process group a cancel kills whole, so a check's children end with
+// it. The session leaves it no controlling terminal: nothing it runs can reach the terminal of a bridge started in
+// the foreground, to type into it, say.
 func ownGroup(cmd *exec.Cmd) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+}
+
+// endGroup kills what is left of cmd's process group once it has ended, as a check that exits leaving children
+// running in the background, and then whatever else sweepCheck finds still at work in dirs, of what started since.
+func endGroup(cmd *exec.Cmd, since time.Time, dirs ...string) {
+	if cmd.Process != nil {
+		syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}
+	sweepCheck(since, dirs...)
 }

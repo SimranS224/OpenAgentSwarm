@@ -31,7 +31,9 @@ const maxCheckFile = 64 << 10
 // it may run, the paths it protects (the check and what it reads), and patterns that mark added lines a reviewer
 // should read closely. Prepare is a command run on the accepted commit alone, with the network, to make what the
 // check needs but can't fetch (dependencies, a build of the base); Keep names what it makes, which each check's tree
-// starts with.
+// starts with. Env names the bridge's environment variables the check and prepare get beyond the few every check
+// gets, and Read the folders and files under the person's home they may read beyond the toolchains' (checkEnv,
+// checkSandbox): none of them a credential.
 type CheckDecl struct {
 	Command        []string
 	Timeout        time.Duration
@@ -40,12 +42,14 @@ type CheckDecl struct {
 	Prepare        []string
 	PrepareTimeout time.Duration
 	Keep           []string
+	Env            []string
+	Read           []string
 	flags          []*regexp.Regexp
 }
 
 // ParseCheckDecl reads a .oas/check.toml. It takes the TOML a declaration needs and nothing more: top-level keys
-// command, timeout, protected, flag, prepare, prepare_timeout and keep, whose values are strings or arrays of strings,
-// with comments. Anything else (a table, another key, a number) is refused, so a typo can't quietly drop a protection.
+// command, timeout, protected, flag, prepare, prepare_timeout, keep, env and read, whose values are strings or arrays
+// of strings, with comments. Anything else (a table, another key, a number) is refused, so a typo can't quietly drop a protection.
 func ParseCheckDecl(data []byte) (CheckDecl, error) {
 	if len(data) > maxCheckFile {
 		return CheckDecl{}, fmt.Errorf("%s is over %d KB", CheckFile, maxCheckFile>>10)
@@ -129,6 +133,22 @@ func ParseCheckDecl(data []byte) (CheckDecl, error) {
 		return CheckDecl{}, fmt.Errorf("%s: keep and prepare_timeout go with prepare, the command that makes what "+
 			"keep names", CheckFile)
 	}
+	if d.Env, err = strs("env"); err != nil {
+		return CheckDecl{}, err
+	}
+	for _, name := range d.Env {
+		if err := checkEnvName(name); err != nil {
+			return CheckDecl{}, fmt.Errorf("%s: env %q: %w", CheckFile, name, err)
+		}
+	}
+	if d.Read, err = strs("read"); err != nil {
+		return CheckDecl{}, err
+	}
+	for _, p := range d.Read {
+		if err := checkHomeRead(p); err != nil {
+			return CheckDecl{}, fmt.Errorf("%s: read %q: %w", CheckFile, p, err)
+		}
+	}
 	if d.Flags, err = strs("flag"); err != nil {
 		return CheckDecl{}, err
 	}
@@ -140,6 +160,74 @@ func ParseCheckDecl(data []byte) (CheckDecl, error) {
 		d.flags = append(d.flags, re)
 	}
 	return d, nil
+}
+
+// envName is what a variable's name may be: a letter or underscore, then letters, digits and underscores.
+var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// checkEnvName says why name isn't a variable a check may be given, or nil: a check is the submitted code, so it gets
+// nothing whose name says it holds a secret, nothing of the bridge's own (OAS_), and no model endpoint or key.
+func checkEnvName(name string) error {
+	if !envName.MatchString(name) {
+		return errors.New("give a variable's name, such as GOFLAGS")
+	}
+	upper := strings.ToUpper(name)
+	for _, word := range []string{"TOKEN", "KEY", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL"} {
+		if strings.Contains(upper, word) {
+			return fmt.Errorf("its name says it holds a secret (%s), and a check, the submitted code, gets none", word)
+		}
+	}
+	for _, prefix := range []string{"AWS_", "GH_", "GITHUB_", "OAS_"} {
+		if strings.HasPrefix(upper, prefix) {
+			return fmt.Errorf("a check gets no %s variable: those hold credentials or the bridge's own settings",
+				prefix)
+		}
+	}
+	for _, v := range modelKeyVars {
+		if upper == v {
+			return errors.New("a check gets no model endpoint or key")
+		}
+	}
+	return nil
+}
+
+// checkHomeRead says why pattern isn't a path a check may read under the person's home, or nil: a path from the home
+// folder, as checkGlob takes them, that neither is nor holds nor lies in a credential folder (credentialPaths).
+func checkHomeRead(pattern string) error {
+	if err := checkGlob(pattern); err != nil {
+		return errors.New("give a path from your home folder, such as .m2/repository or .gradle/caches/**")
+	}
+	pat := strings.Split(strings.ToLower(pattern), "/")
+	for _, c := range credentialPaths {
+		if reaches(pat, strings.Split(strings.ToLower(c), "/")) {
+			return fmt.Errorf("it reaches ~/%s, which holds credentials no check reads", c)
+		}
+	}
+	return nil
+}
+
+// reaches reports whether pattern can match target, a folder that holds it, or something inside it.
+func reaches(pat, target []string) bool {
+	for n := 1; n <= len(target); n++ {
+		if globMatch(pat, target[:n]) {
+			return true
+		}
+	}
+	return startsWith(pat, target)
+}
+
+// startsWith reports whether pattern can match a path whose first segments are segs.
+func startsWith(pat, segs []string) bool {
+	switch {
+	case len(segs) == 0:
+		return true
+	case len(pat) == 0:
+		return false
+	case pat[0] == "**":
+		return true
+	}
+	ok, _ := path.Match(pat[0], segs[0])
+	return ok && startsWith(pat[1:], segs[1:])
 }
 
 // checkGlob says why pattern isn't a protected path, or nil: a path from the repository's root, slash-separated, whose
@@ -262,10 +350,10 @@ func parseTOMLSubset(src string) (map[string]any, error) {
 			return nil, fmt.Errorf("line %d: expected a key", at)
 		}
 		switch key {
-		case "command", "timeout", "protected", "flag", "prepare", "prepare_timeout", "keep":
+		case "command", "timeout", "protected", "flag", "prepare", "prepare_timeout", "keep", "env", "read":
 		default:
 			return nil, fmt.Errorf("line %d: unknown key %q (keys are command, timeout, protected, flag, prepare, "+
-				"prepare_timeout and keep)", at, key)
+				"prepare_timeout, keep, env and read)", at, key)
 		}
 		if _, dup := out[key]; dup {
 			return nil, fmt.Errorf("line %d: %s is given twice", at, key)

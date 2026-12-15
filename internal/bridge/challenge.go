@@ -940,7 +940,7 @@ func (b *Bridge) runChallenge(ctx context.Context, cid string, e challengeEntry,
 		return notRun("your bridge couldn't open the run's log", err)
 	}
 	defer f.Close()
-	return sandboxedTo(ctx, e.Command, tree, tmp, false, decl.Timeout, &capWriter{w: f, left: challengeRunLog})
+	return sandboxedTo(ctx, e.Command, tree, tmp, false, decl.Timeout, decl, &capWriter{w: f, left: challengeRunLog})
 }
 
 // challengeTree checks e's head out in dir/tree, from the mirror, with refs/oas/base at it for prepareFor, and
@@ -1309,6 +1309,6 @@ func (b *Bridge) trailerOnHead(ctx context.Context, repo, head, trailer string) 
 // SandboxReady says why this machine's bridges can't run a command in the sandbox a check and a challenge's re-run
 // get, or nil: where it can't, a bridge neither confirms nor rejects a challenge.
 func SandboxReady() error {
-	_, err := checkSandbox([]string{"true"}, os.TempDir(), os.TempDir(), false)
+	_, err := checkSandbox([]string{"true"}, os.TempDir(), os.TempDir(), false, nil)
 	return err
 }

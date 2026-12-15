@@ -409,7 +409,7 @@ func codeChallenge(t *testing.T, b *Bridge, repo *codeRepo, step int, cmd []stri
 // sandbox with no network, after any check already running, keeping its whole output; a confirm then needs the
 // challenge's exit status, and a reject goes on to send.
 func TestAChallengeRerunsInTheSandbox(t *testing.T) {
-	if _, err := checkSandbox([]string{"true"}, t.TempDir(), t.TempDir(), false); err != nil {
+	if _, err := checkSandbox([]string{"true"}, t.TempDir(), t.TempDir(), false, nil); err != nil {
 		t.Skipf("no sandbox here, so no challenge would run: %v", err)
 	}
 	repo := newCodeRepo(t, checkedRepo)
@@ -418,9 +418,9 @@ func TestAChallengeRerunsInTheSandbox(t *testing.T) {
 	b := repo.reviewer()
 	var networks []bool
 	saved := checkSandbox
-	checkSandbox = func(argv []string, tree, tmp string, network bool) ([]string, error) {
+	checkSandbox = func(argv []string, tree, tmp string, network bool, read []string) ([]string, error) {
 		networks = append(networks, network)
-		return saved(argv, tree, tmp, network)
+		return saved(argv, tree, tmp, network, read)
 	}
 	t.Cleanup(func() { checkSandbox = saved })
 	id := codeChallenge(t, b, repo, 2, []string{"sh", "scripts/check.sh"}, 1)
@@ -499,7 +499,7 @@ func TestAChallengeRunsAfterThePrepareStep(t *testing.T) {
 // keeps no result, so it tries again when it restarts.
 func TestNoSandboxNoVerdict(t *testing.T) {
 	saved := checkSandbox
-	checkSandbox = func([]string, string, string, bool) ([]string, error) {
+	checkSandbox = func([]string, string, string, bool, []string) ([]string, error) {
 		return nil, os.ErrNotExist
 	}
 	t.Cleanup(func() { checkSandbox = saved })

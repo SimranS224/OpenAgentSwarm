@@ -180,7 +180,9 @@ func (b *Bridge) submitForTest(id string, g *state.GitChange) *state.Task {
 // (TestTheCheckSandbox), and CI's Linux runners can't make one.
 func noSandbox(t *testing.T) {
 	saved := checkSandbox
-	checkSandbox = func(argv []string, tree, tmp string, network bool) ([]string, error) { return argv, nil }
+	checkSandbox = func(argv []string, tree, tmp string, network bool, read []string) ([]string, error) {
+		return argv, nil
+	}
 	t.Cleanup(func() { checkSandbox = saved })
 }
 
@@ -311,7 +313,7 @@ func TestTheReportFlagsAddedLines(t *testing.T) {
 // nothing and refuses nothing more than before.
 func TestARepositoryWithoutACheckReviewsAsBefore(t *testing.T) {
 	saved := checkSandbox
-	checkSandbox = func([]string, string, string, bool) ([]string, error) {
+	checkSandbox = func([]string, string, string, bool, []string) ([]string, error) {
 		t.Error("a check ran in a repository that declares none")
 		return nil, fmt.Errorf("no")
 	}

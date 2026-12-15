@@ -382,6 +382,8 @@ flag = [                       # regular expressions (RE2) for added lines a rev
 prepare = ["bash", "-c", "lake exe cache get && lake build"]
 prepare_timeout = "8h"         # 6h when left out, 24h at most
 keep = [".lake"]               # what prepare makes, which each check starts with
+env = ["GOFLAGS"]              # more of the bridge's environment variables to pass, never one that names a secret
+read = [".m2/repository"]      # more of your home folder to let it read, never a credential folder
 ```
 
 Those top-level keys are all it takes, and only `command` is required; anything else, a table or a typo, makes it not
@@ -395,9 +397,25 @@ When a reviewer fetches a code submission (`swarm_fetch_submission`, `oas fetch-
 matches, with their files and line numbers. It then runs the head's check in the background on the submission with
 every protected path as the head has it: a changed one restored, a deleted one put back, an added one taken away. The
 check runs from a copy in the membership folder, out of the agent's reach, one at a time per bridge, under the same
-isolation as a headless turn's commands: no network, nothing in the key folders (`~/.openagentswarm`, `~/.ssh`,
-`~/.aws`) readable, and writes only in its copy and its own temporary folder (macOS's Seatbelt, or bubblewrap on
-Linux, which `oas doctor` already asks a worker's machine for). Where the bridge can't sandbox, the check doesn't run
+isolation as a headless turn's commands, and more, since it runs the submitted code (macOS's Seatbelt, or bubblewrap
+on Linux, which `oas doctor` already asks a worker's machine for):
+
+- no network;
+- writes only in its copy and its own temporary folder, which holds its caches too;
+- nothing under your home folder readable but the usual toolchains (`~/.elan`, `~/go`, `~/.cargo`, `~/.rustup`,
+  `~/.cache/go-build`, `~/.npm`, `~/.nvm`, `~/.pyenv`, `~/.local/bin` and `~/.local/lib`) and what `read` names, and
+  never a credential, even inside those (`~/.openagentswarm`, `~/.ssh`, `~/.aws`, `~/.config/gh`, `~/.netrc`,
+  `~/.docker`, `~/.claude`, `~/.codex`, `~/.gnupg`, `~/.kube`, `~/.cargo/credentials.toml` and the like): a `read`
+  entry that reaches one doesn't parse;
+- of your environment only `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `LANG`, `LC_*`, `TERM` and `TZ`, with what
+  `env` names: a name with `TOKEN`, `KEY`, `SECRET`, `PASSWORD` or `CREDENTIAL` in it, or starting `AWS_`, `GH_`,
+  `GITHUB_` or `OAS_`, doesn't parse;
+- no terminal: it runs in a session of its own, so it can't type into the one a bridge started in;
+- and whatever it starts ends with it. On Linux the sandbox's own process namespace sees to that. On macOS the
+  bridge ends the check's process group, then every process still working in the check's folders; a process that
+  left the group and the folders (`setsid`, then `cd /`) can outlive the check there, still sandboxed: a known limit.
+
+Everything outside your home folder reads as before. Where the bridge can't sandbox, the check doesn't run
 and an accept is refused. `swarm_task` (`oas task <t>`) shows how the check stands, and `swarm_review` ends its answer
 with the report.
 

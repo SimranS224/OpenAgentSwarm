@@ -101,6 +101,11 @@ func TestACheckDeclarationParses(t *testing.T) {
 			t.Errorf("keeps(%q) = %v, %v, want %v", rel, named, beneath, want)
 		}
 	}
+	extra, err := ParseCheckDecl([]byte("command = [\"make\"]\nenv = [\"GOFLAGS\", \"JAVA_HOME\"]\n" +
+		`read = [".m2/repository", ".gradle/caches/**"]`))
+	if err != nil || strings.Join(extra.Env, ",") != "GOFLAGS,JAVA_HOME" || len(extra.Read) != 2 {
+		t.Fatalf("env and read: %+v, %v", extra, err)
+	}
 	esc, err := ParseCheckDecl([]byte(`command = ["sh", "-c", "printf 'é\t\"x\"\\n'"]`))
 	if err != nil || esc.Command[2] != "printf 'é\t\"x\"\\n'" {
 		t.Fatalf("escapes: %q, %v", esc.Command, err)
@@ -144,7 +149,38 @@ func TestACheckDeclarationRefusesWhatItDoesntTake(t *testing.T) {
 		`command = ["make"]` + "\nprepare_timeout = \"1h\"":                                        "keep and prepare_timeout go with prepare",
 		`command = ["make"]` + "\nprepare = [\"make\"]\nkeep = [\"/x\"]":                           "keep \"/x\"",
 		`command = ["make"]` + "\nprepare = [\"make\"]\nkeep = [\"x\"]\nprepare_timeout = \"25h\"": "prepare_timeout \"25h\"",
+		`command = ["make"]` + "\nenv = \"GOFLAGS\"":                                               "env must be an array",
+		`command = ["make"]` + "\nenv = [\"GH_TOKEN\"]":                                            "holds a secret (TOKEN)",
+		`command = ["make"]` + "\nenv = [\"npm_config_authToken\"]":                                "holds a secret (TOKEN)",
+		`command = ["make"]` + "\nenv = [\"DEPLOY_KEY\"]":                                          "holds a secret (KEY)",
+		`command = ["make"]` + "\nenv = [\"DB_Password\"]":                                         "holds a secret (PASSWORD)",
+		`command = ["make"]` + "\nenv = [\"CLIENT_SECRET\"]":                                       "holds a secret (SECRET)",
+		`command = ["make"]` + "\nenv = [\"GOOGLE_APPLICATION_CREDENTIALS\"]":                      "holds a secret (CREDENTIAL)",
+		`command = ["make"]` + "\nenv = [\"aws_region\"]":                                          "no AWS_ variable",
+		`command = ["make"]` + "\nenv = [\"GH_HOST\"]":                                             "no GH_ variable",
+		`command = ["make"]` + "\nenv = [\"GITHUB_ACTIONS\"]":                                      "no GITHUB_ variable",
+		`command = ["make"]` + "\nenv = [\"OAS_HOME\"]":                                            "no OAS_ variable",
+		`command = ["make"]` + "\nenv = [\"LITELLM_BASE_URL\"]":                                    "no model endpoint",
+		`command = ["make"]` + "\nenv = [\"A=B\"]":                                                 "give a variable's name",
+		`command = ["make"]` + "\nread = [\"/etc\"]":                                               "from your home folder",
+		`command = ["make"]` + "\nread = [\"../x\"]":                                               "from your home folder",
+		`command = ["make"]` + "\nread = [\".ssh\"]":                                               "reaches ~/.ssh",
+		`command = ["make"]` + "\nread = [\".config\"]":                                            "reaches ~/.config/gh",
+		`command = ["make"]` + "\nread = [\".config/**\"]":                                         "reaches ~/.config/gh",
+		`command = ["make"]` + "\nread = [\".*\"]":                                                 "reaches ~/.openagentswarm",
+		`command = ["make"]` + "\nread = [\"**\"]":                                                 "reaches ~/.openagentswarm",
+		`command = ["make"]` + "\nread = [\".Cargo/credentials.toml\"]":                            "reaches ~/.cargo/credentials.toml",
+		`command = ["make"]` + "\nread = [\".aws/config\"]":                                        "reaches ~/.aws",
+		`command = ["make"]` + "\nread = [\"*/hosts.yml\"]":                                        "reaches ~/.openagentswarm",
+		`command = ["make"]` + "\nread = [\".m2/**\"]":                                             "reaches ~/.m2/settings.xml",
+		`command = ["make"]` + "\nread = [\"tools/*/lib\"]":                                        "",
 	} {
+		if want == "" {
+			if _, err := ParseCheckDecl([]byte(decl)); err != nil {
+				t.Errorf("%.60q: %v", decl, err)
+			}
+			continue
+		}
 		_, err := ParseCheckDecl([]byte(decl))
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%.60q: want an error containing %q, got %v", decl, want, err)
