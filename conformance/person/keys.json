@@ -1,0 +1,259 @@
+{
+ "format": "oas-conformance/v1",
+ "kind": "person-key",
+ "description": "Person key texts as authorized_keys writes them, with no comment: the type, a space and the blob in standard base64, at most 256 bytes; each valid one's type and fingerprint, and texts to refuse.",
+ "vectors": [
+  {
+   "name": "ssh-ed25519",
+   "text": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+   "valid": true,
+   "type": "ssh-ed25519",
+   "fingerprint": "SHA256:4nHQzHdRkBA9flLZ0qIpIdOjcVhW490EpDCH/A89A+s"
+  },
+  {
+   "name": "sk-ssh-ed25519@openssh.com, application ssh:",
+   "text": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIB5pnyOzOY659Sfy7oi2gBb7VYO78pysFCEa2Wc591NuAAAABHNzaDo=",
+   "valid": true,
+   "type": "sk-ssh-ed25519@openssh.com",
+   "application": "ssh:",
+   "application_hex": "7373683a",
+   "fingerprint": "SHA256:64Mo1p2Uc/Ok6c7/CC7m0AYLAYNtebhyewr91F965EA"
+  },
+  {
+   "name": "sk-ssh-ed25519@openssh.com, application ssh:oas",
+   "text": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIB5pnyOzOY659Sfy7oi2gBb7VYO78pysFCEa2Wc591NuAAAAB3NzaDpvYXM=",
+   "valid": true,
+   "type": "sk-ssh-ed25519@openssh.com",
+   "application": "ssh:oas",
+   "application_hex": "7373683a6f6173",
+   "fingerprint": "SHA256:MnfRH2cCR7xw+nOdoKfyremkt3NmCNdb9vvxJ3filk8"
+  },
+  {
+   "name": "a comment after the key",
+   "text": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF alice@example",
+   "valid": false,
+   "error": "a person key's blob isn't in standard base64"
+  },
+  {
+   "name": "a trailing newline",
+   "text": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\n",
+   "valid": false,
+   "error": "a person key's blob isn't in standard base64"
+  },
+  {
+   "name": "two spaces",
+   "text": "ssh-ed25519  AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+   "valid": false,
+   "error": "a person key's blob isn't in standard base64"
+  },
+  {
+   "name": "a tab for the space",
+   "text": "ssh-ed25519\tAAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+   "valid": false,
+   "error": "a person key is its type, a space and its blob in base64, with no comment"
+  },
+  {
+   "name": "the text names another type than the blob",
+   "text": "sk-ssh-ed25519@openssh.com AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+   "valid": false,
+   "error": "the key's text names \"sk-ssh-ed25519@openssh.com\" and its blob \"ssh-ed25519\""
+  },
+  {
+   "name": "a security key's base64 without its padding",
+   "text": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIB5pnyOzOY659Sfy7oi2gBb7VYO78pysFCEa2Wc591NuAAAABHNzaDo",
+   "valid": false,
+   "error": "a person key's blob isn't in standard base64"
+  },
+  {
+   "name": "base64 with a newline inside",
+   "text": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5\nAAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+   "valid": false,
+   "error": "a person key's blob isn't in standard base64"
+  },
+  {
+   "name": "base64url",
+   "text": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3-jbYJrDwt3Z7D8Pukw--IRniwubm_2Fu5KF-_8=",
+   "valid": false,
+   "error": "a person key's blob isn't in standard base64"
+  },
+  {
+   "name": "a byte after the blob",
+   "text": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KFAA==",
+   "valid": false,
+   "error": "a person key's blob doesn't parse: 1 bytes after its end"
+  },
+  {
+   "name": "a 31-byte key",
+   "text": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAH3FTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5I=",
+   "valid": false,
+   "error": "an Ed25519 key is 32 bytes, not 31"
+  },
+  {
+   "name": "a 33-byte key",
+   "text": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIXFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KFAA==",
+   "valid": false,
+   "error": "an Ed25519 key is 32 bytes, not 33"
+  },
+  {
+   "name": "a security key for a web origin",
+   "text": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIB5pnyOzOY659Sfy7oi2gBb7VYO78pysFCEa2Wc591NuAAAAE2h0dHBzOi8vZXhhbXBsZS5jb20=",
+   "valid": false,
+   "error": "a security key's application starts with ssh:, not \"https://example.com\""
+  },
+  {
+   "name": "a security key with no application",
+   "text": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIB5pnyOzOY659Sfy7oi2gBb7VYO78pysFCEa2Wc591NuAAAAAA==",
+   "valid": false,
+   "error": "a security key's application starts with ssh:, not \"\""
+  },
+  {
+   "name": "a security key whose application is SSH:",
+   "text": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIB5pnyOzOY659Sfy7oi2gBb7VYO78pysFCEa2Wc591NuAAAABFNTSDo=",
+   "valid": false,
+   "error": "a security key's application starts with ssh:, not \"SSH:\""
+  },
+  {
+   "name": "a security key longer than 256 bytes",
+   "text": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIB5pnyOzOY659Sfy7oi2gBb7VYO78pysFCEa2Wc591NuAAAAfHNzaDphYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE=",
+   "valid": false,
+   "error": "a person key is at most 256 bytes"
+  },
+  {
+   "name": "an ECDSA key",
+   "text": "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+   "valid": false,
+   "error": "a person key is ssh-ed25519 or sk-ssh-ed25519@openssh.com, not \"ecdsa-sha2-nistp256\""
+  },
+  {
+   "name": "the empty text",
+   "text": "",
+   "valid": false,
+   "error": "a person key is its type, a space and its blob in base64, with no comment"
+  },
+  {
+   "name": "a security key whose application isn't UTF-8",
+   "text": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIB5pnyOzOY659Sfy7oi2gBb7VYO78pysFCEa2Wc591NuAAAABXNzaDr/",
+   "valid": true,
+   "type": "sk-ssh-ed25519@openssh.com",
+   "application_hex": "7373683aff",
+   "fingerprint": "SHA256:psr5OHRbx11qchTfQ76Icvm5RSk0F/LJ3ghyTiE1rmY"
+  },
+  {
+   "name": "a security key whose application holds a newline",
+   "text": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIB5pnyOzOY659Sfy7oi2gBb7VYO78pysFCEa2Wc591NuAAAAB3NzaDphCmI=",
+   "valid": true,
+   "type": "sk-ssh-ed25519@openssh.com",
+   "application": "ssh:a\nb",
+   "application_hex": "7373683a610a62",
+   "fingerprint": "SHA256:IOykJUuOsV4g84K25HvhK37cF3MV9n7c6HiLA/cjAAo"
+  },
+  {
+   "name": "a security key whose application holds a NUL",
+   "text": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIB5pnyOzOY659Sfy7oi2gBb7VYO78pysFCEa2Wc591NuAAAAB3NzaDphAGI=",
+   "valid": false,
+   "error": "a security key's application holds a NUL byte"
+  },
+  {
+   "name": "a security key whose application is a NUL after ssh:",
+   "text": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIB5pnyOzOY659Sfy7oi2gBb7VYO78pysFCEa2Wc591NuAAAABXNzaDoA",
+   "valid": false,
+   "error": "a security key's application holds a NUL byte"
+  },
+  {
+   "name": "a y with no point on the curve",
+   "text": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+   "valid": false,
+   "error": "a person key isn't a point on Ed25519"
+  },
+  {
+   "name": "small order: the identity, its one encoding",
+   "text": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+   "valid": false,
+   "error": "a person key is one of Ed25519's 8 points of small order, under which anyone can sign"
+  },
+  {
+   "name": "small order: the point of order 2, its one encoding",
+   "text": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOz///////////////////////////////////////9/",
+   "valid": false,
+   "error": "a person key is one of Ed25519's 8 points of small order, under which anyone can sign"
+  },
+  {
+   "name": "small order: a point of order 4, its one encoding",
+   "text": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+   "valid": false,
+   "error": "a person key is one of Ed25519's 8 points of small order, under which anyone can sign"
+  },
+  {
+   "name": "small order: the other point of order 4, its one encoding",
+   "text": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACA",
+   "valid": false,
+   "error": "a person key is one of Ed25519's 8 points of small order, under which anyone can sign"
+  },
+  {
+   "name": "small order: a point of order 8, its one encoding",
+   "text": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMcXanA9TdhPujwLdg0QZw8qIFP6LDnMxk7H/XeSrAN6",
+   "valid": false,
+   "error": "a person key is one of Ed25519's 8 points of small order, under which anyone can sign"
+  },
+  {
+   "name": "small order: its negation, its one encoding",
+   "text": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMcXanA9TdhPujwLdg0QZw8qIFP6LDnMxk7H/XeSrAP6",
+   "valid": false,
+   "error": "a person key is one of Ed25519's 8 points of small order, under which anyone can sign"
+  },
+  {
+   "name": "small order: another point of order 8, its one encoding",
+   "text": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICbolY/CsiewRcP0ifLvmPDV36wF08YzObE4AohtU/wF",
+   "valid": false,
+   "error": "a person key is one of Ed25519's 8 points of small order, under which anyone can sign"
+  },
+  {
+   "name": "small order: its negation, its one encoding",
+   "text": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICbolY/CsiewRcP0ifLvmPDV36wF08YzObE4AohtU/yF",
+   "valid": false,
+   "error": "a person key is one of Ed25519's 8 points of small order, under which anyone can sign"
+  },
+  {
+   "name": "small order: the identity, its sign bit set, an encoding RFC 8032 refuses",
+   "text": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACA",
+   "valid": false,
+   "error": "a person key isn't the one encoding of its point: its x is 0 and its sign bit is set"
+  },
+  {
+   "name": "small order: the point of order 2, its sign bit set, an encoding RFC 8032 refuses",
+   "text": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOz/////////////////////////////////////////",
+   "valid": false,
+   "error": "a person key isn't the one encoding of its point: its x is 0 and its sign bit is set"
+  },
+  {
+   "name": "small order: the identity as y = p+1, an encoding RFC 8032 refuses",
+   "text": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIO7///////////////////////////////////////9/",
+   "valid": false,
+   "error": "a person key isn't the one encoding of its point: its y is 2^255-19 or more"
+  },
+  {
+   "name": "small order: the identity as y = p+1, its sign bit set, an encoding RFC 8032 refuses",
+   "text": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIO7/////////////////////////////////////////",
+   "valid": false,
+   "error": "a person key isn't the one encoding of its point: its y is 2^255-19 or more"
+  },
+  {
+   "name": "small order: a point of order 4 as y = p, an encoding RFC 8032 refuses",
+   "text": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIO3///////////////////////////////////////9/",
+   "valid": false,
+   "error": "a person key isn't the one encoding of its point: its y is 2^255-19 or more"
+  },
+  {
+   "name": "small order: the other point of order 4 as y = p, an encoding RFC 8032 refuses",
+   "text": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIO3/////////////////////////////////////////",
+   "valid": false,
+   "error": "a person key isn't the one encoding of its point: its y is 2^255-19 or more"
+  },
+  {
+   "name": "small order: a security key at the identity",
+   "text": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABHNzaDo=",
+   "valid": false,
+   "error": "a person key is one of Ed25519's 8 points of small order, under which anyone can sign"
+  }
+ ]
+}

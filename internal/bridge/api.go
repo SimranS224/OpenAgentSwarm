@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/earakely-scale/OpenAgentSwarm/internal/person"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/tlog"
 )
@@ -777,6 +778,48 @@ func (b *Bridge) api() http.Handler {
 		}
 		send(w, r, map[string]any{"oas": "principal.delegate", "agent": in.Agent}, "", nil, "")
 	})
+	mux.HandleFunc("POST /person-key", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Line string `json:"line"`
+		}
+		if err := decode(r, &in); err != nil {
+			fail(w, err)
+			return
+		}
+		l, err := person.ParseLine(in.Line)
+		if err == nil {
+			b.mu.Lock()
+			err = b.personKeyRefusalLocked(l)
+			b.mu.Unlock()
+		}
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		// Against the log once send has caught up with it, one send at a time, so two sends of one line log it once.
+		res, err := b.send(r.Context(), personKeyAction(l.Action), "", nil, "",
+			func(string, uint64) error { return b.personKeyStale(l) }, nil)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		j(w, res)
+	})
+	mux.HandleFunc("GET /person-keys", func(w http.ResponseWriter, r *http.Request) {
+		bound, err := b.PersonBindings()
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		if p := r.URL.Query().Get("principal"); p != "" {
+			out := map[string]LoggedBinding{}
+			if lb, ok := bound[p]; ok {
+				out[p] = lb
+			}
+			bound = out
+		}
+		j(w, bound)
+	})
 	mux.HandleFunc("GET /vouch-card", func(w http.ResponseWriter, r *http.Request) {
 		c, err := b.VouchCard(r.URL.Query().Get("member"))
 		if err != nil {
@@ -1123,11 +1166,29 @@ type Client struct {
 }
 
 // NewClient returns a client for the membership in dir. Its calls count as the agent or its person using the swarm.
-func NewClient(dir string) *Client {
+func NewClient(dir string) *Client { return newClient(dir, nil) }
+
+// NewCheckedPassiveClient is NewPassiveClient whose every connection check accepts before a request goes on it: one
+// that asks whose process is at the socket's other end, say.
+func NewCheckedPassiveClient(dir string, check func(net.Conn) error) *Client {
+	c := newClient(dir, check)
+	c.passive = true
+	return c
+}
+
+func newClient(dir string, check func(net.Conn) error) *Client {
 	sock := SocketPath(dir)
 	return &Client{Dir: dir, http: &http.Client{Timeout: 10 * time.Minute, Transport: &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, "unix", sock)
+			conn, err := (&net.Dialer{}).DialContext(ctx, "unix", sock)
+			if err != nil || check == nil {
+				return conn, err
+			}
+			if err := check(conn); err != nil {
+				conn.Close()
+				return nil, err
+			}
+			return conn, nil
 		}}}}
 }
 

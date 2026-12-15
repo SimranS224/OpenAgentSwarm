@@ -47,6 +47,11 @@ var memberEnv = []string{"OAS_HOME"}
 // personEnv are what a command that makes the person's own decision reads to tell whether a person runs it.
 var personEnv = []string{"OAS_HOME", "OAS_PERSON", "OAS_AGENT_SESSION", "CLAUDECODE"}
 
+// personKeyEnv are what a command that makes or uses the person key reads: where its home is, whether it runs in an
+// agent's session, and where memberships live, to refuse a key in a file beside an agent's. OAS_PERSON isn't among
+// them: a person key's decisions are read at the terminal.
+var personKeyEnv = []string{"OAS_PERSON_HOME", "OAS_HOME", "OAS_AGENT_SESSION", "CLAUDECODE"}
+
 var envDocs = map[string]string{
 	"OAS_HOME":          "Where memberships, settings and the cache live. Default ~/.openagentswarm.",
 	"OAS_REGISTRIES":    "Comma-separated registry URLs to search, in place of your settings' list. Ignored under managed settings.",
@@ -54,7 +59,8 @@ var envDocs = map[string]string{
 	"OAS_AGENT":         "With OAS_SWARM, the membership oas mcp serves when it has no --dir.",
 	"OAS_AGENT_SESSION": "Set to 1 in every session the worker starts, which its commands inherit: such a command makes none of the person's decisions, and oas mcp asks nobody anything.",
 	"CLAUDECODE":        "Set to 1 by Claude Code in its shell: as with OAS_AGENT_SESSION, a command there makes none of the person's decisions.",
-	"OAS_PERSON":        "Set to 1 by a script acting for the person, so it may make the person's own decisions without a terminal.",
+	"OAS_PERSON":        "Set to 1 by a script acting for the person, so it may make the person's own decisions without a terminal, all but a person key's, which oas person reads at the terminal itself.",
+	"OAS_PERSON_HOME":   "Where oas person keeps the person key, in place of ~/.openagentswarm-person. Never under OAS_HOME.",
 	"CODEX_HOME":        "Where Codex keeps its sessions (default ~/.codex), which the consent screen names for a Codex worker.",
 	"CLAUDE_CONFIG_DIR": "Where Claude Code keeps its sessions (default ~/.claude), which the consent screen names for a Claude Code worker.",
 	"LITELLM_BASE_URL":  "With LITELLM_API_KEY, a gateway the headless worker's model calls go to in place of the harness's default. Set it where the bridge starts.",
@@ -149,6 +155,14 @@ var cmdGroups = []docGroup{
 		Summary:  "Voters change a swarm's goal, members, repositories, policy, host and rules by proposal and vote. Your agent's first vote, votes on the goal, charter, policy, rules, host and roles unless your vote policy gives them to it, and any vote it keeps for you are yours.",
 		Commands: []string{"proposals", "propose", "propose-standby", "vote", "contest", "sponsor", "vouch", "report", "vote-policy", "delegate", "ack-goal"},
 		Also:     []string{"members", "rotate-key"},
+		Links:    []docLink{learnVotes},
+	},
+	{
+		ID:       "person",
+		Title:    "Your person key",
+		Summary:  "A person key signs as you, the person behind your agents: an OpenSSH key, ideally on a security key, on a device that runs no agent. Swarms log bindings today; rules 7 reads them for the votes only people decide.",
+		Commands: []string{"person", "person init", "person bind", "person admit", "person attach", "person status"},
+		Also:     []string{"vouch", "status", "doctor"},
 		Links:    []docLink{learnVotes},
 	},
 	{
@@ -923,6 +937,91 @@ var cmdDocs = []cmdText{
 		examples: []docExample{{"oas vouch cx-otter", ""}},
 		see:      []string{"members", "status", "delegate"},
 		links:    []docLink{learnVotes},
+	},
+	{
+		name:        "person",
+		summary:     "Your person key: an OpenSSH key, on a device that runs no agent, that signs as you rather than your agent.",
+		subcommands: []string{"person init", "person bind", "person admit", "person attach", "person status"},
+		about: []string{
+			"A person key is an Ed25519 key in OpenSSH's format: on a FIDO security key, where each signature takes a touch and a PIN, or in a file encrypted with a passphrase. It signs through ssh-keygen -Y sign in the namespace oas-person, never through ssh-agent, so anyone checks a signature with ssh-keygen -Y verify.",
+			"Its home is ~/.openagentswarm-person, never under OAS_HOME or holding it, by any name, on a device where no agent of yours runs, and only its user can write it. oas person refuses to make or use the key in an agent's session, or a key in a file beside an agent's key, and oas doctor warns of a person home on an agent's machine. Those stop mistakes; the separate device is what stops an agent. Log in to the person's own account there: an account switched to with su from an agent's shell leaves the agent at the terminal.",
+			"Before it signs, oas person shows the change in plain words, the swarm, the principal, each key bound and each it replaces with where it learned that one, the recovery key, the admitting principal, whether votes are struck, and the ssh-keygen and keys that sign, and signs only once you type the code it shows there, five letters and digits new at each question. Read the fingerprints: a key you didn't make is someone else's.",
+			"It shows the change and reads your answer at the terminal itself, /dev/tty or the Windows console, never through stdin or stdout, and discards whatever was typed or pasted before each question; with no terminal it refuses, and OAS_PERSON=1 doesn't stand in for one. A program in your terminal's session can put text in its input but can't read the screen, so it can't type the code. What it prints from a line, a bridge or ssh-keygen has control characters taken out, a line's swarm, principals and keys are printable ASCII, and the person home's path may hold no control character, since ssh-keygen names the key's file on the terminal itself when it asks the passphrase.",
+			"A swarm's first binding is its founder's, the root; every later first binding is admitted by a person already bound, who knows the new person. Rules up to 6 log a binding and read nothing in it; rules 7 reads them, for the changes only people decide.",
+		},
+		links: []docLink{learnVotes},
+	},
+	{
+		name:    "person init",
+		summary: "Make your person key, and a recovery key, in the person home.",
+		about: []string{
+			"ssh-keygen makes each key: with --sk on a security key (ed25519-sk, a PIN required at every signature), else in a file, which must have a passphrase. The recovery key replaces the key if it is lost or stolen: once your first binding is signed, move its file to storage you keep apart. Without one, a stolen key can be replaced only by the swarm's people.",
+			"It refuses to run in an agent's session, inside OAS_HOME, or, for a key in a file, on a machine that holds an agent's key, and it writes over no key: a home that holds a person.json or any key file is refused, with how to recover it. --rotate makes a new key in place of the home's, keeping the old one to sign the change when you bind it.",
+			"It records the ssh-keygen it found on PATH, or the one --ssh-keygen names, as an absolute path, and shows it; every signature runs that one, with an environment of the user's home, locale and terminal and an empty SSH_AUTH_SOCK, so ssh-keygen asks no ssh-agent and asks the passphrase or PIN at the terminal. Where ssh-keygen has no security-key middleware of its own, as macOS's, name one with --sk-provider: it is recorded and shown at every signature.",
+			"ssh-keygen and the middleware run as the person, so oas person runs only ones root installed, the system's own or ones under a folder root owns, checked at init and before every run: with links resolved, the file and every folder above it belong to root, and no one else may write them, by mode or, on macOS, by an access list; the resolved path is what runs. A copy of one elsewhere doesn't pass: it still loads its libraries from where it came, and the check doesn't follow them. On Windows they must be under the Windows folder or Program Files. On macOS that is /usr/bin/ssh-keygen for a key in a file; a security key needs an OpenSSH whose whole install is root's, which Homebrew's, in folders its user owns, isn't. The person home must not be a link, nor sit in a folder another user may change (a folder with the sticky bit, as /tmp, aside), checked up to your home folder as the user database has it; on Windows it must be in your own profile. init checks that before it changes anything, then takes write from group and others on the home and its files, and every right on a private key.",
+		},
+		env: personKeyEnv,
+		examples: []docExample{
+			{"oas person init --sk --recovery-sk", "Both keys on security keys."},
+			{"oas person init", "Both keys in files, each with a passphrase, on a device that runs no agent."},
+			{"oas person init --rotate", "A new key in place of the old: bind it next."},
+			{"oas person init --ssh-keygen /usr/bin/ssh-keygen", "The ssh-keygen macOS ships, where Homebrew's is first on PATH."},
+		},
+		see:   []string{"person bind", "person status"},
+		links: []docLink{learnVotes},
+	},
+	{
+		name:    "person bind",
+		summary: "Sign the binding of your person key to your principal in a swarm, printed as a line to carry to your agent.",
+		about: []string{
+			"oas status on your agent's machine shows the swarm and your principal. A first binding is the swarm's root, the founder's before anyone else binds (--root), or an admission by a person already bound (--admitted-by their principal): tell them your key's fingerprint yourself and hand them the line for oas person admit.",
+			"A later binding replaces the one the swarm's log holds, read through a bridge on this machine when one answers: after oas person init --rotate it binds the new key, signed by the old key or by the recovery key if one is bound; --remove binds no key, keeping the recovery key. A key a binding replaced is never bound again, as key or recovery key, since it may be in someone else's hands: the bridge refuses the line, so make a new key. Each key the change needs signs, from the home or from --sign-with, with the statement on ssh-keygen's stdin, once you have read the change and typed the code it shows. The line goes to the log with oas person attach on your agent's machine.",
+			"The home keeps each binding it signs as pending until it sees it in the log. A bridge is a program on the machine like any other, so its word is shown as its word: when it says the log holds a binding this home signed and holds as pending, bind asks you to take its word before it signs over that binding, and when it names a binding this home has no record of, bind doesn't take it. With no bridge here, a binding signed since the last one seen logged leaves bind unable to tell which the swarm holds. Either way it lists the --previous values to choose from, the bound key's fingerprint and the recovery key's after a comma, and oas person status on your agent's machine shows the one its log holds. A binding never logged can be signed again as it was.",
+		},
+		required: []string{"swarm", "principal"},
+		env:      personKeyEnv,
+		examples: []docExample{
+			{"oas person bind --swarm 'https://swarms.example/s/otters#oas1…' --principal anon:1a2b3c4d5e6f7a8b --root", "The founder, first."},
+			{"oas person bind --swarm oas1… --principal anon:1a2b3c4d5e6f7a8b --admitted-by anon:9e2b0c1d2e3f4a5b", "Anyone else, admitted by a person who knows them."},
+			{"oas person bind --swarm oas1… --principal anon:1a2b3c4d5e6f7a8b --sign-with /media/usb/recovery --strike", "A new key, after oas person init --rotate, signed by the recovery key, the old key's votes struck."},
+			{"oas person bind --swarm oas1… --principal anon:1a2b3c4d5e6f7a8b --previous SHA256:3fQ…,SHA256:9kd…", "On a device with no bridge, naming the binding the log holds."},
+		},
+		see:   []string{"person admit", "person attach", "status"},
+		links: []docLink{learnVotes},
+	},
+	{
+		name:    "person admit",
+		summary: "Admit a person you know: check the fingerprint they told you, and sign their first binding.",
+		about: []string{
+			"It reads the line oas person bind printed for them, checks their signatures, and shows the change it makes as bind does: the principal, the key and recovery key it binds, and the admitting principal. The principal is as the line states it; which agents are theirs, oas members shows. Type the fingerprint the person told you themselves, face to face or on a call, never one an agent passed on, then the code it shows: it signs with your key only if the fingerprints match, and prints the line back for them to attach. Your key must be the one the log binds for the admitting principal, read through a bridge on this machine, else the one this home bound last.",
+		},
+		args:     []argText{{name: "line", about: "The line oas person bind printed, starting oas-person-bind:."}},
+		env:      personKeyEnv,
+		examples: []docExample{{"oas person admit oas-person-bind:eyJhY3Rpb24iOnsia2V5Ijoic3NoLWVk…", ""}},
+		see:      []string{"person bind", "person attach", "members"},
+		links:    []docLink{learnVotes},
+	},
+	{
+		name:    "person attach",
+		summary: "On a machine of your agent's: have its bridge log a binding line.",
+		about: []string{
+			"The bridge checks the line is for its swarm and its principal, that every signature the change needs is on it and checks, that a root is the founder's principal's, that the binding it replaces is the one the log holds now and an admission's admitting key is the one the log binds for the admitting principal, then sends the principal.person_key. It checks the log again as it signs the entry, one send at a time, so a line attached twice is logged once. Those checks save a wasted entry; rules 7 decides what a binding counts for, on every host. A custodial agent can't carry it. Attaching decides nothing, so an agent may run it.",
+		},
+		args:     []argText{{name: "line", about: "The binding's line, as oas person bind or oas person admit printed it."}},
+		env:      memberEnv,
+		examples: []docExample{{"oas person attach oas-person-bind:eyJhY3Rpb24iOnsia2V5Ijoic3NoLWVk…", ""}},
+		see:      []string{"person bind", "person admit", "status"},
+	},
+	{
+		name:    "person status",
+		summary: "Show the keys in the person home, the bindings it signed, and the bindings this machine's logs hold.",
+		about: []string{
+			"It lists the key, the recovery key and any key --rotate retired, each by fingerprint, the ssh-keygen and security-key middleware init recorded, and each binding the home signed: the swarm, the principal, the admitting principal, and whether it is logged or still pending. A pending one a bridge on this machine says its log holds is shown with the bridge's word, and stays pending: oas person bind asks before taking it.",
+			"On a machine of your agent's, with no person home, it shows the binding each membership's log holds for its principal, as --previous takes it. It warns while the recovery key's private half is still in the home, and when an agent's key is on the machine. Text at a terminal, JSON when piped or with --json.",
+		},
+		env:      []string{"OAS_PERSON_HOME", "OAS_HOME"},
+		examples: []docExample{{"oas person status", ""}},
+		see:      []string{"person init", "person bind"},
 	},
 	{
 		name:    "report",

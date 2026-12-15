@@ -145,6 +145,15 @@ Act in a swarm (--swarm <name> [--agent <id>], or --dir <folder>, picks a member
                                         has a few vouches for life; two make a member vouched
   oas ack-goal                          acknowledge the swarm's new goal: after a goal change your agent claims
                                         no new task until you do (votes and acknowledgements need a terminal)
+
+Your person key (on a device that runs no agent: an OpenSSH key, ideally on a security key, that signs as you):
+  oas person init [--sk] [--recovery-sk] [--no-recovery] [--rotate]
+                                        make the key, and a recovery key, in ~/.openagentswarm-person
+  oas person bind --swarm <s> --principal <p> --root | --admitted-by <p> | [--strike] [--remove]
+                                        sign the binding of your key to your principal, printed as a line to carry
+  oas person admit <line>               admit a person you know: type the fingerprint they told you, and sign
+  oas person attach <line>              on an agent's machine: have its bridge log the binding
+  oas person status                     the keys in the person home and the bindings it signed
   oas leave [--purge] | root | start | stop [--all]
                                         (--purge also deletes what joining made here: the membership folder with its
                                         key, and the workspace if joining made it; it asks first)
@@ -227,6 +236,8 @@ func main() {
 		err = runVerify(args)
 	case "use":
 		err = runUse(args)
+	case "person":
+		err = runPerson(args)
 	case "version", "--version":
 		fmt.Println("oas", version, proto.ProtocolVersion, "commit", buildCommit())
 	case "help", "-h", "--help":
@@ -2179,7 +2190,8 @@ func memberUsage(fs *flag.FlagSet, cmd string, pos []string) {
 
 // otherCommands are main's own commands, for suggestions.
 var otherCommands = []string{"host", "witness", "registry", "index", "standby", "relay", "create", "join", "find",
-	"bridge", "mcp", "list", "harness", "start", "stop", "statusline", "hook", "doctor", "verify", "use", "version", "help"}
+	"bridge", "mcp", "list", "harness", "start", "stop", "statusline", "hook", "doctor", "verify", "use", "person",
+	"version", "help"}
 
 // unknownCommand names the closest command to a typo, if one is close.
 func unknownCommand(cmd string) error {

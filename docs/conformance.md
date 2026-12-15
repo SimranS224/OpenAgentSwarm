@@ -14,13 +14,15 @@ implementation of OpenAgentSwarm in another language can run the same files.
 | `map/` | Rules 4's state map: roots of sets of leaves, and proofs that a key holds a value or nothing; rules 5's multiproofs of several keys at once | `internal/smt` |
 | `exit/` | Rules 5's exit certificates, checked against the state root of the base's checkpoint, valid and tampered | `internal/exitcert` |
 | `beacon/` | drand beacons (`bls-unchained-g1-rfc9380`, quicknet's scheme): real quicknet rounds and a test chain's, valid and not | `internal/beacon` |
+| `person/` | Person keys ([protocol.md](protocol.md#person-keys)): key texts and fingerprints, SSHSIG signatures, the statements a person signs, binding actions read from JSON, binding lines as pasted, and bindings' signatures | `internal/person` |
 
 Every expected value in a file is what the Go code computes. The tests that write them fail when a file differs from
 what the code would write, so CI fails on stale vectors; regenerate them with
 
 ```sh
 go test ./internal/conformance/ ./internal/state/ ./internal/smt/ ./internal/beacon/ ./internal/exitcert/ \
-  -run 'TestVectorsCurrent|TestStateVectorsCurrent|TestStateVectors45Current|TestMapVectorsCurrent|TestBeaconVectorsCurrent|TestCertificateVectorsCurrent' -update
+  ./internal/person/ \
+  -run 'TestVectorsCurrent|TestStateVectorsCurrent|TestStateVectors45Current|TestMapVectorsCurrent|TestBeaconVectorsCurrent|TestCertificateVectorsCurrent|TestPersonVectorsCurrent' -update
 ```
 
 and commit the result. A change that moves a vector changes the protocol or its reference implementation, and the diff
@@ -191,6 +193,76 @@ big-endian), the `signature` (a compressed G1 point), `valid` (whether it verifi
 G1 per RFC 9380 with the DST `BLS_SIG_BLS12381G1_XMD:SHA-256_SSWU_RO_NUL_`), and, for a valid one, its `randomness`,
 the SHA-256 of the signature's bytes. The quicknet rounds are drand's own, read from its API.
 
+### `person-key` (`person/keys.json`)
+
+Person key texts: `text`, `valid`, and for a valid one its `type`, `fingerprint` and, for a security key,
+`application_hex`, its application's bytes in hex, and `application`, the same as text where it is UTF-8. A valid
+application needn't be UTF-8 and may hold a newline, as `ssh-keygen` reads it. The invalid ones carry a comment, a
+trailing newline, two spaces or a tab for the space, a type that isn't the blob's, base64 without its padding, with a
+newline inside or in the URL alphabet, a byte after the blob, a public key of 31 or 33 bytes, a security key's
+application that doesn't start with `ssh:` (a web origin, none, `SSH:`) or holds a NUL, a text over 256 bytes, an
+ECDSA key, and nothing; and public keys that aren't a point (y = 2) or are one of Ed25519's 8 points of small order,
+each in its one encoding and in the 6 encodings RFC 8032 refuses (y of 2^255-19 or more, or x = 0 with its sign bit
+set), as an `ssh-ed25519` key and the identity as a security key.
+
+### `sshsig` (`person/sshsig.json`)
+
+SSHSIG signatures under a person `key` of a `message` (a statement, as UTF-8), with `valid`, `source` (how it was
+made) and `openssh`, whether `ssh-keygen -Y verify` takes it (absent where builds differ: OpenSSH 9.6 on OpenSSL takes an S not reduced and the forgeries under small-order keys, and 10.5 on LibreSSL takes neither). The `ssh-ed25519` ones are
+what `ssh-keygen -Y sign -n oas-person` writes, byte for byte, since Ed25519 is deterministic; `internal/person`'s
+tests sign again with `ssh-keygen` where it is installed and compare. Stock `ssh-keygen` signs with a security key only
+through a FIDO authenticator, so the `sk-ssh-ed25519@openssh.com` ones are built in Go from OpenSSH's `PROTOCOL.u2f`,
+an Ed25519 key signing the payload an authenticator would (`internal/person/persontest`), and `ssh-keygen -Y verify`
+checks them. The invalid ones: a security key's flags without user presence and with none, flags or the key's
+application changed after signing, an `ssh-ed25519` signature inside a security key's, the namespaces `file` and
+`git`, a byte after the blob and after the signature inside it, a reserved field that isn't empty, versions 0 and 2,
+the hashes `sha384` and `SHA512`, a signature by another key than the one named, a signature of another message, the
+magic changed, a blob cut short, S not reduced, an ECDSA key, and signatures with R the identity and S zero under
+small-order keys, which Go's `crypto/ed25519` takes for any message under the identity.
+
+### `person-statement` (`person/statements.json`)
+
+A statement's `fields` (every field, empty ones included) and its `bytes`: `oas-person`, a newline and the JCS form of
+the fields that aren't empty, false, zero or an empty object; `kind`, `swarm`, `rules` and `principal` always.
+
+A statement's string fields read as Go's `encoding/json` reads them: a lone surrogate is U+FFFD (one vector).
+
+### `person-action` (`person/actions.json`)
+
+A `principal.person_key` action as JSON text (`json`, or `json_hex`, its bytes in hex, for bytes that aren't UTF-8),
+`valid`, and for a valid one the `action` as read, every field given (`oas`, `key`, `recovery`, `admitted_by`,
+`strike`, `sigs`). It is read by its fields' exact names: a key an object gives twice (anywhere in the text, compared
+after decoding), a key that names a field only up to case (the Kelvin sign and the long s included), a value of the
+wrong type, NaN, or text after the object refuses it; a key that names no field is ignored, and null is the field left
+out. Text two readers could take differently, or a recursive reader can't take, is refused before it is read: bytes
+that aren't UTF-8 (a byte order mark, UTF-16, an overlong form or an encoded surrogate among them), nesting deeper than
+32 arrays and objects, or half of a surrogate pair escaped alone (a pair, in either case, reads). An `admitted_by`, or
+a signature's `key`, holding a character outside printable ASCII (0x21 to 0x7E) is refused, so none prints as
+something else at a terminal. A binding line's JSON is read the same way. The Python checker reads a `json_hex`
+vector's bytes, and also, where they decode with an encoded surrogate let through, that text, as a Python caller could
+pass a `str`: both read alike, so a surrogate in a `str` is refused as in bytes.
+
+### `person-line` (`person/lines.json`)
+
+A binding line's `text` as a person pastes it, `valid`, and for a valid one the `line` as read (`swarm`, `principal`,
+`previous`, `action`). The text is `oas-person-bind:` and the unpadded base64url of the line's JSON, decoded strictly,
+with nothing else in the body: spaces, tabs and line ends around it are trimmed, and padding, `+` or `/`, a space or
+a no-break space inside it, leftover bits, a cut line or another prefix refuse it. The JSON is read as an action's,
+and the `swarm` and `principal` must be printable ASCII as `admitted_by` is.
+
+### `person-binding` (`person/bindings.json`)
+
+A `principal.person_key` `action` on the binding `previous`, for `swarm` and `principal`, with the admitting
+principal's key `admitter`, and `valid`: whether `sigs` holds exactly the signatures the change needs, one per key,
+each over the binding statement ([protocol.md](protocol.md#person-keys)), for each row of the binding table. The invalid
+ones miss the new key's, the recovery key's, the old key's or the admitter's signature, carry one the change doesn't
+ask for (the old key's where a recovery key decides, both on a removal, one naming another key), two by one key or
+four, one over the statement with another `strike`, another principal or no previous binding, name an admitter with
+no key bound or `admitted_by` where the principal has a binding, make a first binding with only a recovery key,
+change nothing, bind one key as both, or bind a key with a comment. A key that isn't a person key, a small-order one
+among them, is refused in every slot, whichever key of a two-key slot signs: as the previous key or recovery key on a
+removal, a recovery key kept, or the admitter's key.
+
 ### `state-log` (`state/*.json`)
 
 `description` and `source` say which generated swarm, or which edge log, the log is; `swarm` is its id. Each of
@@ -240,7 +312,9 @@ The edge logs, each a few dozen entries at most:
 | `edge-reset.json` | Rules 2. A repository reset that reopens an accepted code task, takes back its accept and `voter_accepted`, records the reset, and sends a submission built on the dropped head back to rebase; a second reset of the same repository refused while one is open |
 | `edge-genesis-relay.json` | A genesis whose `relay` is `{}`, refused, so every later entry is `no_genesis` |
 | `edge-genesis-fields.json` | A genesis with `terms`, a harness longer than a join takes, an open join with a `salt`, and `null` standbys, all kept as sent |
+| `edge-person.json` | Rules 3. Person keys ([protocol.md](protocol.md#person-keys)) logged as rules 7 will read them: a root binding with a recovery key, two admissions, a rotation with `strike`, and a proposal and votes carrying `person_sig`, among them bindings and signatures rules 7 will refuse (a binding signed by an unbound key, a key with a comment, a binding whose fields have the wrong types, a vote signed by another principal's key, a `person_sig` that isn't one). Every entry applies, a binding as an unknown kind and a `person_sig` as a field no rule reads, and the proposal passes. Rules 0 to 5 replay the same entries to the state their twins without the person fields reach, up to message ids (`TestPersonEntriesUnderOlderRules`) |
 | `state4/vectors-edge.json` | Rules 4. A voter losing its vote once its sponsor, and the reviewer of two of another's credits, is removed; a role grant whose member a removal decided at the same tick removes, conflicted (`the role or the member is gone`); a voter grant whose member left, conflicted (`the member is gone`); a delegation that keeps the old agent's objection; a rules-3 proposal still open on rules 4, struck by a removal and not reseated by a leave; an upgrade's support counted after the tick that seats a new voter settles the voters, so it doesn't activate; a reopened task losing its draw; `rules.support` of 2^20 + 1 refused; a `policy.set` of `windows: {}` taken, with no preconditions; a rules-4 genesis with `beacon: {}` refused |
+| `state4/vectors-person.json`, `state5/vectors-person.json` | Rules 4 and rules 5. Bindings and a proposal carrying `person_sig`, then its votes, as in `edge-person.json`: the proposal passes as it would without them, and the state holds nothing of them |
 | `state5/vectors-edge.json` | Rules 5. An exit refused for `exit.sign` messages with random ids, then for ones over another statement, then taken with the certificate's form; a voted move under a committee, refused for a member it didn't name and for a takeover without its round, then taken at a round of its own; a worker's record back at zero after an accept, a send back and three accepts, kept as `{}`; a reset that reopens a task's need, sending its submitted dependent back to its worker, claimed, its pending audit dropped, until the need is accepted again |
 
 The classes name the checks `state.Apply` makes, in its order; the first that fails names the class:
@@ -278,7 +352,8 @@ python3 conformance/python/check.py conformance
 
 It prints a line per file and a line per vector it disagrees with, and exits non-zero on any. It checks every wire
 and log vector, every state-map root and proof, every multiproof, every exit certificate, signatures included, and
-every drand beacon, its pairing check included. It replays every rules 1–3 state log twice.
+every drand beacon, its pairing check included, and every person vector (`oascheck/person.py`: keys, SSHSIG over its
+own Ed25519, statements, actions, lines and bindings' signatures). It replays every rules 1–3 state log twice.
 
 First through a model of the chains alone, which checks what needs only signatures and chains:
 
