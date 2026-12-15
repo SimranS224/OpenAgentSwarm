@@ -263,13 +263,18 @@ func challengeThroughHost(t *testing.T, rules int) {
 		last.ByParty != "" || last.Lapsed != "" {
 		t.Fatalf("the retraction: %+v", v.Repairs)
 	}
+	// The view checks the trailer itself; the item waits for the bridge's own check (confirmRetractions), its loop's
+	// next pass, which may end after the view's.
 	var item *bridge.Item
-	for _, it := range fb.Inbox(false) {
-		if it.Kind == "challenge.repaired" {
-			item = &it
+	waitForWithin(t, "the founder's removal item", 2*time.Minute, func() bool {
+		for _, it := range fb.Inbox(false) {
+			if it.Kind == "challenge.repaired" {
+				item = &it
+			}
 		}
-	}
-	if item == nil || item.Task != fix.ID ||
+		return item != nil
+	})
+	if item.Task != fix.ID ||
 		!strings.Contains(item.Why, "oas propose member.remove alice --rationale") {
 		t.Fatalf("the founder's item: %+v", item)
 	}
