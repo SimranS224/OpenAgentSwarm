@@ -762,13 +762,13 @@ func TestAVerdictPublishesNoSecret(t *testing.T) {
 	}
 
 	for text, want := range map[string]string{
-		"-----BEGIN OPENSSH PRIVATE KEY-----\nb3Blbg==\n":               "a private key",
-		"key: -----BEGIN RSA PRIVATE KEY-----":                          "a private key",
+		"-----BEGIN OPENSSH " + "PRIVATE KEY-----\nb3Blbg==\n":          "a private key",
+		"key: -----BEGIN RSA " + "PRIVATE KEY-----":                     "a private key",
 		"token gho_" + strings.Repeat("Z", 36):                          "a GitHub token",
 		"github_pat_" + strings.Repeat("1", 22) + "_x":                  "a GitHub token",
 		"AKIA" + strings.Repeat("Q", 16) + " is the id":                 "an AWS access key id",
 		"OPENAI_API_KEY=sk-proj-" + strings.Repeat("x", 20):             "an API key (sk-...)",
-		"xoxb-123456789012-abcdef":                                      "a Slack token",
+		"xoxb-" + strings.Repeat("1", 12) + "-abcdef":                   "a Slack token",
 		"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.c2lnbmF0dXJl": "a JSON web token",
 		"db: password=hunter2":                                          "a password",
 		"PASSWORD = hunter2":                                            "a password",
