@@ -1712,7 +1712,7 @@ func (b *Bridge) rebuildTo(n int64) []proto.Message {
 	b.st, b.entries, b.tree, b.tenureBase, b.tenureBases = b.newState(), entryFile{path: b.entries.path}, tlog.Tree{}, 0, nil
 	b.refused, b.frozen, b.upgrade = nil, nil, ""
 	b.closedAt, b.exitState, b.sizeMaps, b.movedAt = nil, nil, nil, 0
-	b.submittedAt, b.reviewTook, b.records = nil, nil, nil
+	b.submittedAt, b.reviewTook, b.records, b.reports = nil, nil, nil, nil
 	if b.fast != nil {
 		b.fast = nil // the rebuild replays the whole log kept
 		os.Remove(filepath.Join(b.Dir, snapshotFile))

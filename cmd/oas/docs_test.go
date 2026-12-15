@@ -657,15 +657,16 @@ func buildDocs(t *testing.T) docRef {
 	// A choice runMember hands the bridge unread is one the bridge takes.
 	for _, h := range []struct {
 		cmd, arg string
-		takes    map[string]bool
-	}{{"propose", "type", bridge.ChangeTypes}, {"vote-policy", "mode", bridge.VoteModes}} {
+		takes    []string
+	}{{"propose", "type", slices.Collect(maps.Keys(bridge.TypeLevels))},
+		{"vote-policy", "mode", slices.Collect(maps.Keys(bridge.VoteModes))}} {
 		var documented []string
 		for _, a := range byName[h.cmd].args {
 			if a.name == h.arg {
 				documented = slices.Sorted(slices.Values(a.choices))
 			}
 		}
-		if takes := slices.Sorted(maps.Keys(h.takes)); !slices.Equal(takes, documented) {
+		if takes := slices.Sorted(slices.Values(h.takes)); !slices.Equal(takes, documented) {
 			t.Errorf("the bridge takes %q as oas %s's %s, and cmdDocs documents %q", takes, h.cmd, h.arg, documented)
 		}
 	}

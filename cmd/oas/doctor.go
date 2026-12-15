@@ -8,10 +8,12 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"sort"
 	"strings"
 	"time"
 
@@ -146,6 +148,40 @@ func runDoctor(args []string) error {
 	return nil
 }
 
+// agentsCollectiveChoice lists, sorted, the collective-choice types cfg's vote policy has the agent vote on alone: by
+// their own setting or by "*", since a type left unset is the person's.
+func agentsCollectiveChoice(cfg bridge.Config) []string {
+	var auto []string
+	for t, level := range bridge.TypeLevels {
+		if level == bridge.CollectiveChoice && cfg.PolicyMode(t) == "auto" {
+			auto = append(auto, t)
+		}
+	}
+	sort.Strings(auto)
+	return auto
+}
+
+// votePolicyNoted is the file in a membership folder that records the collective-choice types oas doctor last named
+// as the agent's, so it warns of a person's choice once rather than on every run.
+const votePolicyNoted = "vote-policy-noted"
+
+// collectiveChoiceCheck names the collective-choice types cfg gives the agent: a warning the first time it finds them,
+// and the same news as ok after that, until the set changes.
+func collectiveChoiceCheck(dir string, cfg bridge.Config) (check, bool) {
+	auto := agentsCollectiveChoice(cfg)
+	if len(auto) == 0 {
+		return check{}, false
+	}
+	list := strings.Join(auto, ", ")
+	if noted, err := os.ReadFile(filepath.Join(dir, votePolicyNoted)); err == nil && string(noted) == list {
+		return check{"votes", "ok", "your agent votes on its own on " + list + ", as your vote policy says", ""}, true
+	}
+	os.WriteFile(filepath.Join(dir, votePolicyNoted), []byte(list), 0o600)
+	return check{"votes", "warn", "your vote policy has your agent vote on its own on " + list + ": changes to " +
+		"the goal, charter, policy, rules, host or roles, which are yours by default (this is said once)",
+		"if you meant to keep them: oas vote-policy <type> ask (or '*' ask); if not, leave it"}, true
+}
+
 // doctor checks one membership.
 func doctor(dir string) []check {
 	cfg, err := bridge.ReadConfig(dir)
@@ -182,7 +218,11 @@ func doctor(dir string) []check {
 			detail += fmt.Sprintf("; %d proposal(s) are open now", st.OpenProps)
 		}
 		cs = append(cs, check{"votes", "warn", detail,
-			"oas vote <proposal> yes|no in a terminal, or oas vote-policy '*' auto"})
+			"oas vote <proposal> yes|no in a terminal, or set a type's mode with oas vote-policy <type> " +
+				"auto|ask|abstain, which counts as your first vote (oas vote-policy alone shows each type's)"})
+	}
+	if c, ok := collectiveChoiceCheck(dir, cfg); ok {
+		cs = append(cs, c)
 	}
 	if st.Rotation != nil {
 		cs = append(cs, check{"key", "warn", "a key rotation to " + st.Rotation.Key + " hasn't reached the log yet: " +

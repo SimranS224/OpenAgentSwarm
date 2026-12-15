@@ -46,6 +46,12 @@ func TestPrintText(t *testing.T) {
 			[]string{"#7", "f → cx", "msg.post: hi there"}},
 		{"inbox", `[{"index":9,"kind":"task.rebase","from":"f","task":"t-1","why":"the head of lib moved"}]`,
 			[]string{"#9", "task.rebase t-1: the head of lib moved"}},
+		{"inbox", `[{"index":12,"kind":"member.report","from":"bo","why":"bo reported cx for spam","report":` +
+			`{"subject":"cx","kind":"spam","evidence":[{"id":"sha256:9f86d081884c7d659a2f","index":4}]}}]`,
+			[]string{"#12", "bo  member.report cx spam #4: bo reported cx for spam"}},
+		{"messages", `[{"index":12,"kind":"member.report","from":"bo","report":{"subject":"cx","kind":"spam",` +
+			`"evidence":[{"id":"sha256:9f86d081884c7d659a2f"}]}}]`,
+			[]string{"member.report cx spam sha256:9f86d081884c…"}},
 		{"rotate-key", `{"key":"did:key:z6Mknew","done":true}`, []string{"Rotated", "did:key:z6Mknew", "old one is deleted"}},
 		{"rotate-key", `{"key":"did:key:z6Mkold","note":"the new key is kept"}`, []string{"Started: the new key is kept"}},
 		{"rotate-key", `{"member":"cx-laptop","key":"did:key:z6Mkrec","path":"/m/cx-laptop/agent.key.next","done":true}`,
