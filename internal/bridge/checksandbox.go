@@ -42,8 +42,8 @@ var credentialPaths = []string{".openagentswarm", ".ssh", ".aws", ".config/gh", 
 var toolchainDirs = []string{".elan", "go", ".cargo", ".rustup", ".cache/go-build", ".npm", ".nvm", ".pyenv",
 	".local/bin", ".local/lib"}
 
-// homeReads are the paths under home a check with the given read patterns may read: the toolchain folders and what
-// the patterns match there, those that exist.
+// homeReads are the paths under home a check with the given read patterns may read: the toolchain folders, the
+// folders of the programs on PATH there (pathRoots), and what the patterns match there, those that exist.
 func homeReads(home string, read []string) []string {
 	var out []string
 	for _, d := range toolchainDirs {
@@ -51,12 +51,37 @@ func homeReads(home string, read []string) []string {
 			out = append(out, filepath.Join(home, d))
 		}
 	}
+	out = append(out, pathRoots(home)...)
 	for _, pat := range read {
 		if checkHomeRead(pat) != nil { // a declaration that parsed can't hold one
 			continue
 		}
 		matches, _ := filepath.Glob(filepath.Join(home, filepath.FromSlash(pat)))
 		out = append(out, matches...)
+	}
+	return out
+}
+
+// pathRoots are the folders under home that hold the programs on PATH, so that a toolchain installed there runs in a
+// check: each PATH folder under home and, for one named bin, the folder above it, the toolchain's own (a Go installed
+// under home, as CI runners and golang.org/dl install it, reads its GOROOT there). Never home itself nor ~/.local,
+// whose other folders hold the person's files; a credential folder among them is closed again, as for read.
+func pathRoots(home string) []string {
+	var out []string
+	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		if !filepath.IsAbs(dir) {
+			continue
+		}
+		dir = realPath(dir)
+		if !strings.HasPrefix(dir, home+string(filepath.Separator)) {
+			continue
+		}
+		if up := filepath.Dir(dir); filepath.Base(dir) == "bin" && up != home && up != filepath.Join(home, ".local") {
+			dir = up
+		}
+		if _, err := os.Stat(dir); err == nil {
+			out = append(out, dir)
+		}
 	}
 	return out
 }
