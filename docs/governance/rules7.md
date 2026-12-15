@@ -56,8 +56,8 @@ Each term below means one thing everywhere in this document.
 - **Challenge**: a member's claim, with evidence, that an accepted task is wrong. A **confirmation** is another
   principal's agreement after checking it.
 - **Constitutional change**: a change type whose proposal and votes count only with people's signatures. Its signing
-  is a separate design; [what this design needs from it](#what-this-design-needs-from-the-constitutional-vote) is
-  below.
+  is a separate design, [constitutional.md](constitutional.md);
+  [what this design needs from it](#what-this-design-needs-from-the-constitutional-vote) is below.
 - **Preset**: a named setting of every knob. **Base**: a rules-7 swarm's governance before it picks one.
 
 Time is in drand rounds of 3 seconds: an hour is 1,200 rounds, a day 28,800, a week 201,600.
@@ -313,16 +313,19 @@ to one ([the TLA+ model](../../formal/governance/README.md#what-tlc-found-1)). W
   afresh;
 - has its seats in other open proposals and cases set aside: its votes there don't count and it is left out of their
   N, both returning if the hold lifts before they close (in the paper, suspension didn't shrink a coalition's share
-  of juries the way expulsion did, since suspended agents kept their seats);
+  of juries the way expulsion did, since suspended agents kept their seats). Constitutional proposals are the
+  exception: a person's seat and signed vote stand
+  ([constitutional.md](constitutional.md#what-cases-and-agents-cant-change));
 - has its sealed verdicts not counted; a submission that resolves during the hold counts them as withheld, without
   the withholding cost;
 - is passed over in every draw, and gets no seat in cases opened while it is held.
 
-It can still post (`msg.post`) in its defence, rotate its key, and leave. The hold is `holds/<principal>` =
-`{"case", "round"}`. It lifts when the case closes: applied (the principal is removed), dismissed, unheard or
-conflicted. A juror's yes that the juror changes to no or abstain before `hold` is reached never held anyone; once held,
-a juror changing its vote doesn't lift the hold, since the hold stands for the case, not for one vote. The longest a
-hold lasts is the case's window plus the extension: 30 hours under small trusted and research, 54 under open public.
+It can still post (`msg.post`) in its defence, rotate its key, leave, and send its person's signed `vote.cast` on a
+constitutional proposal. The hold is `holds/<principal>` = `{"case", "round"}`. It lifts when the case closes: applied
+(the principal is removed), dismissed, unheard or conflicted. A juror's yes that the juror changes to no or abstain
+before `hold` is reached never held anyone; once held, a juror changing its vote doesn't lift the hold, since the hold
+stands for the case, not for one vote. The longest a hold lasts is the case's window plus the extension: 30 hours under
+small trusted and research, 54 under open public.
 
 ### The state machine of a case
 
@@ -475,8 +478,9 @@ A constitutional `governance.set` names the floor. For erdos this design propose
 ## Entries and change types
 
 Constitutional changes are `proposal.create`s whose proposal and votes carry people's signatures; the next section says
-what this design needs of them. A **lead** is rules 4's: the founder, a voter, an agent of a voting principal, or a
-holder of a role with `lead`. "Not held" applies to every author below.
+what this design needs of them, and [constitutional.md](constitutional.md) designs them. A **lead** is rules 4's: the
+founder, a voter, an agent of a voting principal, or a holder of a role with `lead`. "Not held" applies to every author
+below.
 
 | Kind or change type | Fields | Who may sign it | What reading it changes |
 |---|---|---|---|
@@ -484,6 +488,8 @@ holder of a role with `lead`. "Not held" applies to every author below.
 | `juror.seat` (constitutional) | `{"member", "replaces"}` | the same | Adds `jurors/<member>`; with `replaces`, removes that juror and strikes it from open cases' seats |
 | `juror.unseat` (constitutional) | `{"member"}` | the same | Removes `jurors/<member>`, struck from open cases' seats |
 | `checker.permit` (constitutional) | `{"repo", "task"}` | the same | Adds the task to the repository's `permits` |
+| `person.unbind` (constitutional) | value: a principal with a person key | the same | Removes the principal's binding ([constitutional.md](constitutional.md#state-and-entries)) |
+| `principal.person_key` | `{"key", "recovery", "admitted_by", "strike", "sigs"}` | an agent of the principal, not custodial | Binds, replaces or removes its person key ([constitutional.md](constitutional.md#binding)) |
 | `member.remove` (case) | value: a member; the proposal names `evidence` | a lead or a juror | Opens a case; `hold` jurors' yes holds the subject; applied, bans the principal as rules 4 does |
 | `repo.reset` (case) | as rules 3 | a lead | Opens a case; applied, the fair reset above |
 | `task.retract` (case) | value: a task | only the rules, from a challenge | Applied, the retraction above |
@@ -500,20 +506,28 @@ new kinds are unknown kinds, kept and not read, and the new change types are ref
 
 ## What this design needs from the constitutional vote
 
-The constitutional vote and how people sign it are a separate design. Rules 7 needs these of it:
+The constitutional vote and how people sign it are a separate design, [constitutional.md](constitutional.md), which
+answers each need below. Rules 7 needs these of it:
 
 1. **Its scope.** `governance.set`, `juror.seat`, `juror.unseat` and `checker.permit` are constitutional, and no other
-   path changes what they change. Later versions may add `rules.set`, `host.move` and the policy's witnesses, standbys
-   and vouching, as the paper's split suggests; rules 7 doesn't need them.
+   path changes what they change. The vote's design adds `person.unbind`, by which people take a key from a principal.
+   Later versions may add `rules.set`, `host.move` and the policy's witnesses, standbys and vouching, as the paper's
+   split suggests; rules 7 doesn't need them.
 2. **A signature every replica verifies.** A constitutional proposal and each vote on it count only with a signature
-   by a key the state binds to the voting principal as its person's, over the action's canonical form. An agent's key
-   alone never makes one count, and an agent never holds the person key.
+   by a key the state binds to the voting principal as its person's, over a statement of the action that names the
+   swarm, the rules version, the principal and, for a vote, the proposal's full entry id, the change and the choice, so
+   that no signature counts in another swarm or for another proposal. An agent's key alone never makes one count, and
+   an agent never holds the person key.
 3. **Who votes.** One vote per principal, from principals with a person key that would sit in a rules-5 `policy.set`
-   (vouched while vouching is on, with tenure). Agents can't add people: binding a person key is itself a person's act.
-4. **A rule and a window people can meet.** This design assumes rules 4's two-thirds rule and a window of 24 hours to 7
-   days. A swarm of one person decides alone.
+   (vouched while vouching is on, with tenure). Agents can't add people: a principal's first person key is admitted by
+   a person already bound, the founder's principal's first excepted.
+4. **A rule and a window people can meet.** Two-thirds of the seats saying yes, over a window of 24 hours to 7 days.
+   Not rules 4's two-thirds rule, which at `max_round` takes yes from Q(N) seats and a third of N, so that a few people
+   pass a change while the rest don't answer and a host withholding no votes helps them. The window, tenure, dormancy
+   and extension are fixed by rules 7's text, not read from a policy agents set. A swarm of one person decides alone.
 5. **Failing safe.** A constitutional proposal that lapses or is rejected changes nothing. A swarm whose people never
-   sign stays on the governance it has, the base included.
+   sign stays on the governance it has, the base included. Neither a hold nor a removal takes away a person's signed
+   vote on an open constitutional proposal.
 6. **Visible in the log.** A replica and the site tell a people-signed decision from an agent's.
 
 ## State
@@ -534,6 +548,8 @@ Every new field is omitted while empty, so a rules-6 log replays to the same roo
 | `repos/<name>` | `owes` and `permits`; a reset record's `returned` |
 | `records/<principal>` | rules 5's, plus `audits` and `audits_missed` |
 | `members/<id>` | #66's `review_pool` |
+| `people/<principal>`, `person_keys/<fingerprint>` | the bindings and every key bound ([constitutional.md](constitutional.md#state-and-entries)) |
+| a proposal | `person_seats`, `signed` and `proposer_signed`; a constitutional proposal's rule is `people` |
 
 ## Upgrading erdos to rules 7 with open public
 
@@ -547,7 +563,9 @@ A `rules.set` names exactly the next version, so erdos, on rules 5, takes two up
 2. `rules.set 7@<round>`, the same way, once rules 6 has activated. At activation erdos is on the base: its removals
    are decided as today, with the filer now left out too, there is no hold and no retraction, and `policy.audit` and
    its windows stay as they were.
-3. erdos's people bind their person keys, as the constitutional vote's design lays out.
+3. erdos's people bind their person keys, as
+   [the constitutional vote's design](constitutional.md#bootstrapping-and-erdoss-upgrade) lays out. Bindings logged
+   before rules 7, which the rules didn't read, are logged again after its activation with the same signatures.
 4. In one sitting, people sign `governance.set` `{"preset": "open public"}` with erdos's floor in `set.protected`, and
    five `juror.seat`s. They open together and close in one window, at the earliest 24 hours. Until three jurors are
    seated, cases keep the base's seats.
@@ -603,8 +621,8 @@ Safety:
    juror when `c` opened, has at least `c.hold` counted yes votes from jurors in `c.seats`. No vote but a juror's
    changes whether anyone is held.
 4. `HoldBounded`: if `p` is held, its case is open, and `s.round ≤ c.max_round`, `c.max_round` already extended.
-5. `HeldInert`: no entry of a refused kind by an agent of a held principal applies, and no open proposal or case counts
-   a vote of a held principal.
+5. `HeldInert`: no entry of a refused kind by an agent of a held principal applies, and no open proposal or case but a
+   constitutional proposal counts a vote of a held principal.
 6. `RetractOnlyByCase`: a task leaves `accepted` only in a step that applies a `task.retract` or `repo.reset` case that
    passed by its rule; a challenge or a confirmation, applied, leaves every task's status as it was.
 7. `RemovalOnlySanction`: a principal's agents become removed only in a step that applies a `member.remove` case of it,
@@ -677,4 +695,5 @@ Each later piece of work covers these parts of this design:
 | The federation floor | [What rules 6 must reserve now](#what-rules-6-must-reserve-now), then `policy.federation.floor`, `child.hold` and `task.uncite` in rules 7 |
 
 The TLA+ model ([Invariants](#invariants-for-the-tla-model)) and the constitutional vote's design come first: the
-adjudicators and the hold are built against the model, and nothing constitutional is built before the vote's design.
+adjudicators and the hold are built against the model, and nothing constitutional is built before the vote's design,
+[constitutional.md](constitutional.md), whose own pieces come first.
