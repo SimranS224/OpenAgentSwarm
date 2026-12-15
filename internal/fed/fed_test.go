@@ -10,6 +10,7 @@ import (
 
 	"github.com/earakely-scale/OpenAgentSwarm/internal/fed"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/fed/fedtest"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/tlog"
 )
 
@@ -54,6 +55,66 @@ func TestAnchorChecks(t *testing.T) {
 	if _, err := fed.CheckAnchor("oas1other", k, 1, c.Checkpoint(2, 1), c.AnchorLeaves()); err == nil {
 		t.Error("an anchor of one swarm passed as another's")
 	}
+}
+
+// laterPolicy writes the child's policy leaf as a later rules version's state would: its own, with a governance
+// object and a federation floor rules 6 doesn't read.
+func laterPolicy(c *fedtest.Child) {
+	var p map[string]any
+	if err := json.Unmarshal(c.Policy(), &p); err != nil {
+		panic(err)
+	}
+	p["governance"] = map[string]any{"preset": "open public", "jurors": 5}
+	p["federation"] = map[string]any{"floor": map[string]any{"adjudicator": "jurors"}}
+	v, err := proto.Canonical(p)
+	if err != nil {
+		panic(err)
+	}
+	c.State.Set("policy", v)
+}
+
+// readPolicy is a policy leaf's value cut to the fields rules 6 reads of it: the proof of a part of the leaf, which an
+// anchor never is.
+func readPolicy(k fed.Keys) []byte {
+	v, err := proto.Canonical(map[string]any{"witnesses": k.Witnesses, "witness_quorum": k.WitnessQuorum,
+		"standbys": k.Standbys})
+	if err != nil {
+		panic(err)
+	}
+	return v
+}
+
+// An anchor carries the child's whole policy leaf, whatever rules the child is on: the parent reads the keys from it
+// and leaves the rest unread, and a leaf cut to the fields it reads doesn't verify.
+func TestAnchorReadsTheWholePolicyLeaf(t *testing.T) {
+	c := newChild(t)
+	k := c.Keys()
+	laterPolicy(c)
+	got, err := fed.CheckAnchor(child, k, 1, c.Checkpoint(2, 1), c.AnchorLeaves())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a, b := mustJSON(t, got.Keys), mustJSON(t, k); a != b {
+		t.Fatalf("keys %s, want %s", a, b)
+	}
+	cut := c.AnchorLeaves()
+	cut[2].Value = readPolicy(k)
+	if _, err := fed.CheckAnchor(child, k, 1, c.Checkpoint(2, 1), cut); err == nil ||
+		!strings.Contains(err.Error(), "leaf policy") {
+		t.Errorf("an anchor of part of the policy leaf: %v", err)
+	}
+	if _, err := fed.ProvedKeys(c.Checkpoint(2, 1), cut); err == nil {
+		t.Error("keys proved from part of the policy leaf")
+	}
+}
+
+func mustJSON(t *testing.T, v any) string {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }
 
 // An exit takes the child to one of its standbys; the parent takes the new host only if it is one it recorded.

@@ -111,7 +111,8 @@ func vectorGroups() []vectorGroup {
 		{"edge", 5, edgeVectors5, "rules no other rules-5 log reaches: exit.sign in another form, a voted move " +
 			"under a committee, a record back at zero"},
 		{"fed", 6, fedVectors, "rules 6's federation: children created, retired and rebound by vote, anchors and " +
-			"their settling, overtaking anchors, fork evidence, delegations and citations"},
+			"their settling, overtaking anchors, fork evidence, delegations and citations, and what rules 6 reserves " +
+			"for a later version"},
 	}
 }
 

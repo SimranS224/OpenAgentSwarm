@@ -834,6 +834,269 @@
    "valid": false
   },
   {
+   "name": "a policy leaf cut to the fields rules 6 reads",
+   "child": "oas1childaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "keys": {
+    "host_key": "did:key:z6MkvYkUiq37kANZoURGp8u4B6NyyDAkjk6XJhugy1mMryiq",
+    "witnesses": [
+     {
+      "name": "w1.example",
+      "vkey": "w1.example+e0c0f5dd+BNoxSM67TvxPxD7pPnqniDKzEBO3R1HkURV6QHVPprQm"
+     },
+     {
+      "name": "w2.example",
+      "vkey": "w2.example+6eab61ac+BFueGL+5La2S4QIuEOqMSBqA/mI/vpQRerM9f9+a7t3L"
+     },
+     {
+      "name": "w3.example",
+      "vkey": "w3.example+c7072c13+BLSvmcbwymX9yoqSnB7q7OjJMdic9HjLgQSashdEA6mF"
+     }
+    ],
+    "witness_quorum": 2,
+    "standbys": [
+     {
+      "name": "s1.example",
+      "key": "did:key:z6MkhZ5BTq1CDV93iQLEiwzvDDUk4SAToY3xi2h1monnPvcf",
+      "vkey": "s1.example+9fc0c722+AS4QQuh3C+2Q5UjCLvYxMhprCXptcG+Y1YPOgMSuD9Jo"
+     },
+     {
+      "name": "s2.example",
+      "key": "did:key:z6Mknc4uqeRAKcaLBEbQg4rfAo88NEyhrLzFZbBbaAhcsnKV",
+      "vkey": "s2.example+76b2d9a6+AXkfIkLsAsG38tB6LSGTqksPlbhTn5PU8U4Ow9v7jDpE"
+     }
+    ]
+   },
+   "standbys": 1,
+   "checkpoint": "host.example/s/oas1childaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/0\n5\nPc+JcBgLGv17xbIIV7+nygPgKITS8wz9ru9Lc/f+lnQ=\noas-state smt-sha256:7c8e62a8bd0a312be5c22faee51b93df12f940ae178c90079d6c0c8a8c2133a9\n\n— host.example KBFmfEX25h47aG39L4bBH+2UZLsJN61yhi0qLxa3PUKRPdRjtOVWzL2kdxJ2U5hRCeuS/jCjAjvXLJqN4hSBs4eoqAo=\n— w1.example 4MD13QAAAABlU/EAQ5iRyQ4/ym+pw3//6LINA6eluoRPLBVQJ2+AfcBNtinq3mECMyIWjw6xezvD6lMpU9bvVSq2LTlkpcEVDtTADw==\n— w2.example bqthrAAAAABlU/EAymCg2OwrU84M9opI22lW9E4DB8nBEf6hw3T35yFDrcnO7XjVBis+mXoiFBHvRKr+Z7U0BgBMyELixE7CKkPsCQ==\n— s1.example n8DHIrFJKzmSMSLV73KXU3jDCUIW2tIpxwP8rULFdDgw+X+/9Oc6Ex7GY6uBc4O+10oSdYvw8EZCzD/WYX044G+Nnwk=\n",
+   "leaves": [
+    {
+     "key": "host_key",
+     "value": "did:key:z6MkvYkUiq37kANZoURGp8u4B6NyyDAkjk6XJhugy1mMryiq",
+     "proof": {
+      "siblings": [
+       "7d6e85c445a189d49e76db470161bfcbca0ab1cc5cabfa5b36d84907e77aec91"
+      ]
+     }
+    },
+    {
+     "key": "tenure",
+     "proof": {
+      "siblings": [
+       "7d6e85c445a189d49e76db470161bfcbca0ab1cc5cabfa5b36d84907e77aec91"
+      ],
+      "other": {
+       "key_hash": "3b6f2d908435d9ae09d0bc8d98244ca673123c03344388390d84d8de1b6350bf",
+       "value_hash": "2b7c48af8c8291ca1c3001993ed4a02c1a8dd1ef05233d0cbfc8ed6fccf919c5"
+      }
+     }
+    },
+    {
+     "key": "policy",
+     "value": {
+      "standbys": [
+       {
+        "key": "did:key:z6MkhZ5BTq1CDV93iQLEiwzvDDUk4SAToY3xi2h1monnPvcf",
+        "name": "s1.example",
+        "vkey": "s1.example+9fc0c722+AS4QQuh3C+2Q5UjCLvYxMhprCXptcG+Y1YPOgMSuD9Jo"
+       },
+       {
+        "key": "did:key:z6Mknc4uqeRAKcaLBEbQg4rfAo88NEyhrLzFZbBbaAhcsnKV",
+        "name": "s2.example",
+        "vkey": "s2.example+76b2d9a6+AXkfIkLsAsG38tB6LSGTqksPlbhTn5PU8U4Ow9v7jDpE"
+       }
+      ],
+      "witness_quorum": 2,
+      "witnesses": [
+       {
+        "name": "w1.example",
+        "vkey": "w1.example+e0c0f5dd+BNoxSM67TvxPxD7pPnqniDKzEBO3R1HkURV6QHVPprQm"
+       },
+       {
+        "name": "w2.example",
+        "vkey": "w2.example+6eab61ac+BFueGL+5La2S4QIuEOqMSBqA/mI/vpQRerM9f9+a7t3L"
+       },
+       {
+        "name": "w3.example",
+        "vkey": "w3.example+c7072c13+BLSvmcbwymX9yoqSnB7q7OjJMdic9HjLgQSashdEA6mF"
+       }
+      ]
+     },
+     "proof": {
+      "siblings": [
+       "de2dc8b6fd345483fc6000961b98dc00c481d731b6074c999e3a65238d6a103c",
+       "66127caccf14b4d6d22813a82124e4f88d11d1b8ec5eae1994b35b4b85c63838"
+      ]
+     }
+    },
+    {
+     "key": "parent",
+     "value": "oas1parentaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "proof": {
+      "siblings": [
+       "de2dc8b6fd345483fc6000961b98dc00c481d731b6074c999e3a65238d6a103c",
+       "5a05dd499e24d8c0874ae5eeb9e261333db5e1a93ab0a4945266dea2d90c8258"
+      ]
+     }
+    }
+   ],
+   "valid": false
+  },
+  {
+   "name": "a later rules version's policy leaf, whole, its other fields unread",
+   "child": "oas1childaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "keys": {
+    "host_key": "did:key:z6MkvYkUiq37kANZoURGp8u4B6NyyDAkjk6XJhugy1mMryiq",
+    "witnesses": [
+     {
+      "name": "w1.example",
+      "vkey": "w1.example+e0c0f5dd+BNoxSM67TvxPxD7pPnqniDKzEBO3R1HkURV6QHVPprQm"
+     },
+     {
+      "name": "w2.example",
+      "vkey": "w2.example+6eab61ac+BFueGL+5La2S4QIuEOqMSBqA/mI/vpQRerM9f9+a7t3L"
+     },
+     {
+      "name": "w3.example",
+      "vkey": "w3.example+c7072c13+BLSvmcbwymX9yoqSnB7q7OjJMdic9HjLgQSashdEA6mF"
+     }
+    ],
+    "witness_quorum": 2,
+    "standbys": [
+     {
+      "name": "s1.example",
+      "key": "did:key:z6MkhZ5BTq1CDV93iQLEiwzvDDUk4SAToY3xi2h1monnPvcf",
+      "vkey": "s1.example+9fc0c722+AS4QQuh3C+2Q5UjCLvYxMhprCXptcG+Y1YPOgMSuD9Jo"
+     },
+     {
+      "name": "s2.example",
+      "key": "did:key:z6Mknc4uqeRAKcaLBEbQg4rfAo88NEyhrLzFZbBbaAhcsnKV",
+      "vkey": "s2.example+76b2d9a6+AXkfIkLsAsG38tB6LSGTqksPlbhTn5PU8U4Ow9v7jDpE"
+     }
+    ]
+   },
+   "standbys": 1,
+   "checkpoint": "host.example/s/oas1childaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/0\n5\nPc+JcBgLGv17xbIIV7+nygPgKITS8wz9ru9Lc/f+lnQ=\noas-state smt-sha256:4f87201866dc8784e1dd1e44824ab930282bdbedfc18d2011b7e72084beb2549\n\n— host.example KBFmfECv952BSQ9EUilfYizwVbphUEVlCKvw4ZE5G1bF5qvkv3dF+uzEyp9iZyN6fvErnTx99gmH/qBnhYgT8Ln2Zg0=\n— w1.example 4MD13QAAAABlU/EA5Wf8RUAmXOl2cmpgJn4erOOKKxCiD2+me09+XY84x3ZVBZziXvAFeyHCh5eOg28pd90EgjWhUPk7qGyDsl3aAQ==\n— w2.example bqthrAAAAABlU/EAOmrI7SaPvN/QUNfM2dEHlwusLt1AwKwLaz/0Zj5Rt81m6CmEtAhGFnJ3PvraqKSSck+go/8hm65i1HLeWAjaCw==\n— s1.example n8DHInlqww780hSJJZfiAS35o3M0E2exv9mpD+ZS6e7sFLE45AHcAKL3NCYDNcEyvw05oehJR8FhzivyiZW1p+pZpgc=\n",
+   "leaves": [
+    {
+     "key": "host_key",
+     "value": "did:key:z6MkvYkUiq37kANZoURGp8u4B6NyyDAkjk6XJhugy1mMryiq",
+     "proof": {
+      "siblings": [
+       "178266c76765fd588e3048247a6169426dc013c935704394df928f51092ecfac"
+      ]
+     }
+    },
+    {
+     "key": "tenure",
+     "proof": {
+      "siblings": [
+       "178266c76765fd588e3048247a6169426dc013c935704394df928f51092ecfac"
+      ],
+      "other": {
+       "key_hash": "3b6f2d908435d9ae09d0bc8d98244ca673123c03344388390d84d8de1b6350bf",
+       "value_hash": "2b7c48af8c8291ca1c3001993ed4a02c1a8dd1ef05233d0cbfc8ed6fccf919c5"
+      }
+     }
+    },
+    {
+     "key": "policy",
+     "value": {
+      "federation": {
+       "floor": {
+        "adjudicator": "jurors"
+       }
+      },
+      "governance": {
+       "jurors": 5,
+       "preset": "open public"
+      },
+      "listed": false,
+      "standbys": [
+       {
+        "key": "did:key:z6MkhZ5BTq1CDV93iQLEiwzvDDUk4SAToY3xi2h1monnPvcf",
+        "name": "s1.example",
+        "url": "https://s1.example",
+        "vkey": "s1.example+9fc0c722+AS4QQuh3C+2Q5UjCLvYxMhprCXptcG+Y1YPOgMSuD9Jo"
+       },
+       {
+        "key": "did:key:z6Mknc4uqeRAKcaLBEbQg4rfAo88NEyhrLzFZbBbaAhcsnKV",
+        "name": "s2.example",
+        "url": "https://s2.example",
+        "vkey": "s2.example+76b2d9a6+AXkfIkLsAsG38tB6LSGTqksPlbhTn5PU8U4Ow9v7jDpE"
+       }
+      ],
+      "witness_quorum": 2,
+      "witnesses": [
+       {
+        "name": "w1.example",
+        "url": "https://w1.example",
+        "vkey": "w1.example+e0c0f5dd+BNoxSM67TvxPxD7pPnqniDKzEBO3R1HkURV6QHVPprQm"
+       },
+       {
+        "name": "w2.example",
+        "url": "https://w2.example",
+        "vkey": "w2.example+6eab61ac+BFueGL+5La2S4QIuEOqMSBqA/mI/vpQRerM9f9+a7t3L"
+       },
+       {
+        "name": "w3.example",
+        "url": "https://w3.example",
+        "vkey": "w3.example+c7072c13+BLSvmcbwymX9yoqSnB7q7OjJMdic9HjLgQSashdEA6mF"
+       }
+      ]
+     },
+     "proof": {
+      "siblings": [
+       "de2dc8b6fd345483fc6000961b98dc00c481d731b6074c999e3a65238d6a103c",
+       "66127caccf14b4d6d22813a82124e4f88d11d1b8ec5eae1994b35b4b85c63838"
+      ]
+     }
+    },
+    {
+     "key": "parent",
+     "value": "oas1parentaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "proof": {
+      "siblings": [
+       "de2dc8b6fd345483fc6000961b98dc00c481d731b6074c999e3a65238d6a103c",
+       "cf3e7329de4f76d99a24ce2c454a772f42d107e5f5fde78229cf1ca7bdb1746a"
+      ]
+     }
+    }
+   ],
+   "valid": true,
+   "keys_after": {
+    "host_key": "did:key:z6MkvYkUiq37kANZoURGp8u4B6NyyDAkjk6XJhugy1mMryiq",
+    "witnesses": [
+     {
+      "name": "w1.example",
+      "vkey": "w1.example+e0c0f5dd+BNoxSM67TvxPxD7pPnqniDKzEBO3R1HkURV6QHVPprQm"
+     },
+     {
+      "name": "w2.example",
+      "vkey": "w2.example+6eab61ac+BFueGL+5La2S4QIuEOqMSBqA/mI/vpQRerM9f9+a7t3L"
+     },
+     {
+      "name": "w3.example",
+      "vkey": "w3.example+c7072c13+BLSvmcbwymX9yoqSnB7q7OjJMdic9HjLgQSashdEA6mF"
+     }
+    ],
+    "witness_quorum": 2,
+    "standbys": [
+     {
+      "name": "s1.example",
+      "key": "did:key:z6MkhZ5BTq1CDV93iQLEiwzvDDUk4SAToY3xi2h1monnPvcf",
+      "vkey": "s1.example+9fc0c722+AS4QQuh3C+2Q5UjCLvYxMhprCXptcG+Y1YPOgMSuD9Jo"
+     },
+     {
+      "name": "s2.example",
+      "key": "did:key:z6Mknc4uqeRAKcaLBEbQg4rfAo88NEyhrLzFZbBbaAhcsnKV",
+      "vkey": "s2.example+76b2d9a6+AXkfIkLsAsG38tB6LSGTqksPlbhTn5PU8U4Ow9v7jDpE"
+     }
+    ]
+   },
+   "parent": "oas1parentaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "state": "smt-sha256:4f87201866dc8784e1dd1e44824ab930282bdbedfc18d2011b7e72084beb2549"
+  },
+  {
    "name": "an anchor extending the last",
    "child": "oas1childaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
    "keys": {

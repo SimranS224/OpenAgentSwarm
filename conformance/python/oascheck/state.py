@@ -652,6 +652,22 @@ def decode_genesis(raw, act):
     return g
 
 
+# Names rules 6 keeps out of policy.federation for a later rules version (floor, the least governance a parent will ask
+# of a child it cites): a rules-6 genesis or policy.set that names one, in any case, is refused.
+RESERVED_FEDERATION = ("floor",)
+
+
+def check_reserved_federation(policy):
+    """Refuses a policy object, as parsed, whose federation names a reserved field; a policy or federation that isn't an
+    object is left to the policy's own reading."""
+    f = policy.get("federation") if isinstance(policy, dict) else None
+    if not isinstance(f, dict):
+        return
+    for k in sorted(f):
+        if wire.fold(k) in RESERVED_FEDERATION:
+            raise rule("federation: %r is reserved for a later rules version" % k)
+
+
 def check_federation(p):
     """A rules-6 genesis's federation policy and its windows of rules 6's change types."""
     for k in sorted(p["windows"] or {}):
@@ -1191,6 +1207,7 @@ class State:
             check_claims(p["claims"])
         check_witnesses(p["witnesses"] or [], p["witness_quorum"])
         if g["rules"] >= 6:
+            check_reserved_federation(self._raw.get("policy"))
             check_federation(p)
             if g["parent"] and not SWARM_ID.match(g["parent"]):
                 raise rule("parent %r isn't a swarm id" % g["parent"])
@@ -2545,6 +2562,11 @@ class State:
         """A rules-4, rules-5 or rules-6 policy.set value, read and checked: rules 6 adds the federation policy, which
         replaces the whole ({} for the defaults), and its change types' windows."""
         rules = self.rules_in()
+        if rules >= 6:
+            try:
+                check_reserved_federation(json.loads(value))
+            except ValueError:
+                pass
         c = read_value(value, POLICY_CHANGE6 if rules >= 6 else POLICY_CHANGE5 if rules >= 5 else POLICY_CHANGE4)
         more = False
         if self.rules_in() >= 5:

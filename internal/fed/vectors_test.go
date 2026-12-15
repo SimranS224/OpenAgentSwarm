@@ -127,6 +127,12 @@ func TestFederationVectorsCurrent(t *testing.T) {
 	bad("another host in the tenure held", func(v *anchorVector) {
 		v.Keys.HostKey = fedtest.Key("host.example", "someone").DIDKey()
 	})
+	bad("a policy leaf cut to the fields rules 6 reads", func(v *anchorVector) { v.Leaves[2].Value = readPolicy(k) })
+	later := fedtest.New(child, parent, "vectors", 3, 2, 2)
+	later.Append("e", 5)
+	laterPolicy(later)
+	add("a later rules version's policy leaf, whole, its other fields unread", true, anchorVector{Child: child,
+		Keys: k, Standbys: 1, Checkpoint: string(later.Checkpoint(2, 1)), Leaves: later.AnchorLeaves()})
 
 	c.Append("more", 4)
 	next := anchorVector{Child: child, Keys: k, Standbys: 1, Last: &lastCP{5, rootOf(first)},

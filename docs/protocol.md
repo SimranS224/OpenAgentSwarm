@@ -2114,7 +2114,7 @@ checks are `internal/fed`'s, which depend on no state machine.
 state keeps as the leaf `parent`. Its policy may set `federation` = `{"settle_rounds", "anchor_standbys",
 "pending_anchors", "max_children"}`, defaults 1200, 1 (when absent), 8 and 64, `settle_rounds` 100 to 201,600 when
 set, and its `windows` may set `child.create`'s, `child.retire`'s, `child.rebind`'s and `child.adopt`'s, each a day to
-three otherwise. Earlier rules read neither field.
+three otherwise. Earlier rules read neither field. `federation` names no `floor`, which is reserved (below).
 
 **`policy.set`** (rules 6) may also name `federation`, which replaces the whole (`{}` for the defaults), checked as a
 genesis's is, and `windows` of those four change types, a zero window going back to the default; its precondition
@@ -2190,8 +2190,9 @@ the swarm's `parent`, and `task` a task id.
 
 **`task.cite`** = `{"task", "child_task", "leaf"}`, from any member: the task is `delegated` to an `active` child with a
 `settled` anchor; `leaf` = `{"key", "value", "proof"}` is the leaf `tasks/<child_task>` and verifies against the settled
-anchor's state root; and its value has status `accepted` and `origin` naming this swarm and `task`. Effects: the task
-is `accepted` with `citation` and no `reviewer`; no credit, accept record or review record moves.
+anchor's state root; and its value has status `accepted` and `origin` naming this swarm and `task`, both read by their
+exact names. Effects: the task is `accepted` with `citation` and no `reviewer`; no credit, accept record or review
+record moves.
 
 **The public record.** A rules-6 host serves `GET /s/{h}/federation/<child>` to anyone: the newest checkpoint of the
 swarm it keeps a state map of that its witness quorum cosigned (else the newest), the swarm's `host_key`, `tenure`,
@@ -2208,6 +2209,22 @@ The record takes `?since=<tenure>.<size>` and adds `handovers`, those after that
 `{"checkpoint", "leaves", "entry"}`: the final's checkpoint, the swarm's four anchor leaves under it and the final's
 index. A child's bridge asks for those past the checkpoint its keys come from and walks them, each checked under the
 keys before it, before it checks the record. Nothing in the rules changes.
+
+**Reserved for a later rules version.** Rules 6 keeps these open for a parent that asks its children for a governance
+floor, and a later rules version may use them:
+
+- `floor` in `federation`: a rules-6 genesis or `policy.set` whose `federation` names it, in any case, is refused, so
+  no rules-6 parent sets a floor that nothing enforces.
+- The `policy` leaf: an anchor, a rebind and an adoption carry the child's whole policy leaf, proved as it is, never a
+  proof of the fields rules 6 reads. Rules 6 reads its `witnesses`, `witness_quorum` and `standbys` and leaves the rest
+  unread, so a child that moved to a later rules version anchors as before.
+- A child's genesis: `child.create` takes one on rules 6 or later and reads it by the fields rules 6 knows.
+- A citation: `task.cite` takes only a child task whose status is `accepted`. Any other status, or none, is refused,
+  among them a task reopened after its acceptance was withdrawn.
+- `task.uncite` and `child.hold` are unknown kinds to rules 6, kept and not read, and a proposal of either type is
+  refused as a type the rules don't support.
+
+No rules-6 action changes a child's policy or its parent: only the child's own log does.
 
 Under rules 5 and earlier, `child.anchor`, `child.fork`, `task.delegate` and `task.cite` are unknown kinds, a
 genesis's `parent` and `federation` and a `task.create`'s `origin` aren't read, a `policy.set` naming `federation` or a
