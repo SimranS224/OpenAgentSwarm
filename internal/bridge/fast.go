@@ -110,6 +110,9 @@ func (b *Bridge) fastJoin(ctx context.Context) {
 	}
 	b.mu.Lock()
 	stored := b.entries.len() > 1
+	if stored {
+		b.catchPhaseLocked("replay", b.entries.len(), 0)
+	}
 	b.mu.Unlock()
 	if stored {
 		b.replayAll()
@@ -130,6 +133,9 @@ func (b *Bridge) tryFastJoin(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	b.mu.Lock()
+	b.catchPhaseLocked("download", cp.Size, 0)
+	b.mu.Unlock()
 	// Every entry is stored and added to the tree as usual, so the checkpoint, consistency and fork checks are as
 	// they always are; only the rules wait.
 	for {
@@ -160,6 +166,9 @@ func (b *Bridge) tryFastJoin(ctx context.Context) error {
 	}
 	b.mu.Lock()
 	tick, err := b.newestMapTickLocked(cp.Size)
+	if err == nil {
+		b.catchPhaseLocked("snapshot", cp.Size, tick.Index)
+	}
 	b.mu.Unlock()
 	if err != nil {
 		return err
@@ -170,7 +179,11 @@ func (b *Bridge) tryFastJoin(ctx context.Context) error {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.startFromLocked(h, st)
+	if err := b.startFromLocked(h, st); err != nil {
+		return err
+	}
+	b.catching = nil
+	return nil
 }
 
 // fetchEntries reads a page of the host's log, of at most limit entries if limit is set.
@@ -731,6 +744,7 @@ func (b *Bridge) takeReplicaLocked(sh *Bridge, f *fastStart, held bool) {
 		b.alarm("the full replay's state differs from the one started from the snapshot; the full replay's is kept")
 	}
 	b.fast = nil
+	b.verified = &verifiedHistory{tick: f.tick.Index, held: held}
 	os.Remove(filepath.Join(b.Dir, snapshotFile))
 	if held {
 		b.log.Printf("fast start: the history before entry %d replays to the snapshot's root; the state is the "+

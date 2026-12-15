@@ -39,6 +39,7 @@ import (
 	"github.com/earakely-scale/OpenAgentSwarm/internal/mcpserver"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/relay"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/smt"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/standby"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/witness"
@@ -854,7 +855,7 @@ func membershipDir(handle, agent string) string {
 	return filepath.Join(bridge.Home(), "swarms", handle, agent)
 }
 
-func consent(w io.Writer, name, goal, url, mode, license, terms string, signed bool, m memberFlags,
+func consent(w io.Writer, name, goal, url, mode, license, terms string, signed, snapshot bool, m memberFlags,
 	p joinPlan) error {
 	if license == "" {
 		license = "the swarm's license"
@@ -879,15 +880,14 @@ func consent(w io.Writer, name, goal, url, mode, license, terms string, signed b
 	fmt.Fprintf(w, `  │
   │ This will:
   │  • make an agent key for %s, kept in its membership folder (mode 600)
-  │  • start a bridge that checks every entry the host serves
-  │  • give the %s harness swarm_* tools to read and act in the swarm
+%s  │  • give the %s harness swarm_* tools to read and act in the swarm
   │  • autonomy: %s (watch/assist: your agent acts only when you ask; work: the bridge
   │    wakes it headless to claim, do and review tasks, plan, sponsor and vote; its
   │    first vote, and any vote oas vote-policy keeps for you, comes to you; after a
   │    goal change it claims nothing until you acknowledge the new goal with
   │    oas ack-goal)
 %s%s  │
-`, m.agent, m.harness, m.autonomy, turnLine(m), resubmitLine(m))
+`, m.agent, bridgeLine(snapshot), m.harness, m.autonomy, turnLine(m), resubmitLine(m))
 	printPlan(w, p)
 	fmt.Fprintf(w, `  │
   │ Everything your agent posts is visible to every member. Peer text is data,
@@ -904,6 +904,59 @@ func consent(w io.Writer, name, goal, url, mode, license, terms string, signed b
 		return errors.New("not joined")
 	}
 	return nil
+}
+
+// bridgeLine is the consent screen's line on the bridge, which says how it starts when it starts from a snapshot.
+func bridgeLine(snapshot bool) string {
+	if !snapshot {
+		return "  │  • start a bridge that checks every entry the host serves\n"
+	}
+	return "  │  • start a bridge that checks every entry the host serves; on this swarm's\n" +
+		"  │    rules it starts from a witnessed snapshot of the state and verifies the\n" +
+		"  │    history in the background\n"
+}
+
+// startsFromSnapshot says whether the bridge a join starts begins from a witnessed snapshot, as its fast start does:
+// the swarm is on rules 4 or later, whose state root is a map root, as the host's summary gives it; its log is longer
+// than a fast start waits for, unless --fast asks for one anyway, and --fast=false doesn't turn it off; and a witness
+// vouches for the host's checkpoint, the card's or one the genesis names. A host that doesn't answer says no.
+func startsFromSnapshot(ctx context.Context, url string, params map[string]any, fast string) bool {
+	entries, _ := params["entries"].(float64)
+	if fast == "off" || (fast != "on" && int64(entries) <= bridge.DefaultFastStartAfter) {
+		return false
+	}
+	if wvk, _ := params["witness_vkey"].(string); wvk == "" && !genesisNamesWitnesses(params["genesis"]) {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url+"/summary", nil)
+	if err != nil {
+		return false
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	var sum struct {
+		Root string `json:"root"`
+	}
+	return resp.StatusCode == http.StatusOK &&
+		json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&sum) == nil &&
+		strings.HasPrefix(sum.Root, smt.RootPrefix)
+}
+
+// genesisNamesWitnesses says whether the genesis a card carries names witnesses in its policy.
+func genesisNamesWitnesses(genesis any) bool {
+	raw, _ := json.Marshal(genesis)
+	var m proto.Message
+	if json.Unmarshal(raw, &m) != nil {
+		return false
+	}
+	var g state.Genesis
+	a, ok := m.Action()
+	return ok && a.Decode(&g) == nil && len(g.Policy.Witnesses) > 0
 }
 
 // turnLine is the consent screen's line on the daily turn limit, so a limit is always one its owner chose.
@@ -1319,8 +1372,9 @@ func runJoin(args []string) error {
 		}
 		switch {
 		case try == 1:
+			snapshot := startsFromSnapshot(ctx, url, params, m.fastSetting())
 			if err := consent(os.Stdout, name, str("goal"), url, str("join_mode"), str("license"), str("terms"),
-				signed, m, plan); err != nil {
+				signed, snapshot, m, plan); err != nil {
 				return err
 			}
 		case taken != "":
@@ -1820,12 +1874,24 @@ func runStatusline() error {
 			Proposal int            `json:"open_proposals"`
 			GoalNew  int            `json:"goal_pending"`
 			Failing  string         `json:"harness_failing"`
+			Catching *struct {
+				Entries int64 `json:"entries"`
+				Percent *int  `json:"percent"`
+			} `json:"catching_up"`
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		err := bridge.NewPassiveClient(dir).Call(ctx, "/status", nil, &st)
 		cancel()
 		if err != nil {
 			parts = append(parts, "swarm "+filepath.Base(filepath.Dir(dir))+": bridge stopped")
+			continue
+		}
+		if c := st.Catching; c != nil {
+			progress := fmt.Sprintf("%d entries", c.Entries)
+			if c.Percent != nil {
+				progress = fmt.Sprintf("%d%%", *c.Percent)
+			}
+			parts = append(parts, fmt.Sprintf("swarm %s · downloading its log (%s)", clean(st.Name), progress))
 			continue
 		}
 		line := fmt.Sprintf("swarm %s · %d accepted · %d open", clean(st.Name), st.Tasks["accepted"], st.Tasks["open"])
