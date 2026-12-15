@@ -188,7 +188,7 @@ func TestAPrepareThatFailsRefusesTheAccept(t *testing.T) {
 // TestAPrepareStepHasTheNetworkAndTheCheckDoesnt runs a prepare step and a check in the sandbox: the step reaches a
 // server on this machine and keeps what it said, and the check reads that but can't reach the server itself.
 func TestAPrepareStepHasTheNetworkAndTheCheckDoesnt(t *testing.T) {
-	if _, err := checkSandbox([]string{"true"}, t.TempDir(), t.TempDir(), false); err != nil {
+	if _, err := checkSandbox([]string{"true"}, t.TempDir(), t.TempDir(), false, nil); err != nil {
 		t.Skipf("no sandbox here, so no check would run: %v", err)
 	}
 	l, err := net.Listen("tcp", "127.0.0.1:0")

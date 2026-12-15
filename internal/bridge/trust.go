@@ -10,6 +10,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -423,14 +424,16 @@ func (b *Bridge) runCheck(ctx context.Context, job *checkJob, repo string, decl 
 		}
 	}
 	status(CheckRunning)
-	run = sandboxed(ctx, decl.Command, tree, tmp, false, decl.Timeout)
+	run = sandboxed(ctx, decl.Command, tree, tmp, false, decl.Timeout, decl)
 }
 
-// sandboxed runs argv in dir under checkSandbox for at most timeout, and says how it ended: passed, failed, timed
-// out, or not run, with why.
-func sandboxed(ctx context.Context, argv []string, dir, tmp string, network bool, timeout time.Duration) CheckRun {
+// sandboxed runs argv in dir under checkSandbox for at most timeout, with the variables and home folders decl gives
+// a check, and says how it ended: passed, failed, timed out, or not run, with why. Whatever it started is ended
+// with it, however it ended (endGroup).
+func sandboxed(ctx context.Context, argv []string, dir, tmp string, network bool, timeout time.Duration,
+	decl CheckDecl) CheckRun {
 	run := CheckRun{Status: CheckNotRun}
-	argv, err := checkSandbox(argv, dir, tmp, network)
+	argv, err := checkSandbox(argv, dir, tmp, network, decl.Read)
 	if err != nil {
 		run.Why = "your bridge runs a repository's check only sandboxed, and can't here: " + err.Error()
 		return run
@@ -441,11 +444,12 @@ func sandboxed(ctx context.Context, argv []string, dir, tmp string, network bool
 	ownGroup(cmd)
 	cmd.WaitDelay = 5 * time.Second
 	cmd.Dir = dir
-	cmd.Env = checkEnv(tmp)
+	cmd.Env = checkEnv(tmp, decl.Env)
 	out := &tailWriter{max: 64 << 10}
 	cmd.Stdout, cmd.Stderr = out, out
 	start := time.Now()
 	err = cmd.Run()
+	endGroup(cmd, start, dir, tmp)
 	run.Started, run.Seconds = start.UTC().Format(time.RFC3339), int(time.Since(start).Seconds())
 	run.Output = out.tail(checkOutput)
 	var exit *exec.ExitError
@@ -514,7 +518,7 @@ func (b *Bridge) prepareFor(ctx context.Context, repo, check string, decl CheckD
 		if err := os.MkdirAll(tmp, 0o700); err != nil {
 			return failed("your bridge couldn't make the prepare step's temporary folder (output says why)", err)
 		}
-		run := sandboxed(ctx, decl.Prepare, tree, tmp, true, decl.PrepareTimeout)
+		run := sandboxed(ctx, decl.Prepare, tree, tmp, true, decl.PrepareTimeout, decl)
 		switch run.Status {
 		case CheckPassed:
 		case CheckFailed:
@@ -630,22 +634,26 @@ func (b *Bridge) checkSlot() chan struct{} {
 	return b.checkRun
 }
 
-// checkEnv is the environment a check runs with: the bridge's, without the model credentials a headless turn doesn't
-// get either, marked as an agent's session so nothing it runs passes for the person, with its own temporary folder,
-// which holds its cache folder too, since the sandbox lets it write nowhere else.
-func checkEnv(tmp string) []string {
+// checkEnvVars are the bridge's environment variables every check gets, with every LC_ one: what a program needs to
+// find its tools and speak the person's language, and nothing that holds a credential. A repository's check.toml adds
+// others by name (CheckDecl.Env).
+var checkEnvVars = []string{"PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "TERM", "TZ"}
+
+// checkEnv is the environment a check runs with: checkEnvVars and the LC_ variables, and those extra names, from the
+// bridge's; marked as an agent's session so nothing it runs passes for the person; with its own temporary folder,
+// which holds its caches too, since the sandbox lets it write nowhere else (Go's on macOS ignores XDG_CACHE_HOME); and
+// git told to read no configuration of the person's, which the sandbox closes.
+func checkEnv(tmp string, extra []string) []string {
 	var env []string
-	for _, kv := range harnessEnv(nil) {
+	for _, kv := range os.Environ() {
 		name, _, _ := strings.Cut(kv, "=")
-		keep := name != "TMPDIR" && name != "XDG_CACHE_HOME"
-		for _, v := range modelKeyVars {
-			keep = keep && name != v
-		}
-		if keep {
+		if slices.Contains(checkEnvVars, name) || strings.HasPrefix(name, "LC_") || slices.Contains(extra, name) {
 			env = append(env, kv)
 		}
 	}
-	return append(env, "TMPDIR="+tmp, "XDG_CACHE_HOME="+filepath.Join(tmp, "cache"))
+	cache := filepath.Join(tmp, "cache")
+	return append(env, "OAS_AGENT_SESSION=1", "TMPDIR="+tmp, "XDG_CACHE_HOME="+cache,
+		"GOCACHE="+filepath.Join(cache, "go-build"), "GIT_CONFIG_GLOBAL=/dev/null")
 }
 
 // tailWriter keeps the last max bytes written to it.

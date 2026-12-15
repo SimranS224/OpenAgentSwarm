@@ -419,9 +419,11 @@ Any change to what `state.Apply` accepts or how it computes state changes every 
   and reveals in a thread are hidden like reviews.
 - A repository's `.oas/check.toml` is read from the accepted commit a submission builds on, never from the submission
   (`checkdecl.go`, `trust.go`). The check runs in the background, one at a time per bridge, in `checks/` under the
-  membership folder (outside the agent's workspace), wrapped by `checkSandbox` in the policy a headless turn's
-  commands get: no network, nothing in `personalDirs` readable, writes only in its tree and temporary folder; where
-  it can't sandbox, it doesn't run. A declared `prepare` step runs first, once per base, in the repository's prepared
+  membership folder (outside the agent's workspace), wrapped by `checkSandbox`: no network, the home folder closed
+  but `toolchainDirs` and the declaration's `read`, `credentialPaths` and `deniedDirs` closed again, writes only in
+  its tree and temporary folder; where it can't sandbox, it doesn't run. `checkEnv` passes only `checkEnvVars`, the
+  `LC_` variables and the declaration's `env` (`checkEnvName` refuses a secret's name), `ownGroup` gives it a session
+  of its own, and `endGroup` ends what it started once it ends (`sweepCheck` on macOS). A declared `prepare` step runs first, once per base, in the repository's prepared
   tree, which holds only the base's commit: under the same policy but with the network, since it runs only accepted
   code; what `keep` names is copied from there into each check's tree (`seedKept`, a clone where the file system
   makes one). `/review` refuses an accept that changes a protected path unless

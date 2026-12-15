@@ -2225,8 +2225,11 @@ A conforming member checks everything the host serves:
    member joined before the step was accepted; a reset that drops the step resolves it.
    Before its member accepts a code submission, a bridge reads `.oas/check.toml` from the submission's base, never
    from the submission, and runs the declared command from the repository's root on the submission's tree with every
-   protected path as the base has it, sandboxed with no network and writes only in that tree and a temporary folder,
-   for at most the declared timeout. A declared `prepare` command runs first, once per base, on the base alone,
+   protected path as the base has it, sandboxed with no network, writes only in that tree and a temporary folder,
+   nothing under the person's home readable but the usual toolchains' folders and what the declaration's `read`
+   names (never a credential folder), the bridge's environment reduced to a few variables and those `env` names
+   (never one whose name says it holds a secret), in a session of its own with no terminal, for at most the declared
+   timeout; whatever it started ends with it. A declared `prepare` command runs first, once per base, on the base alone,
    sandboxed the same way but with the network, and the check's tree starts with what `keep` names from its run;
    `keep`'s paths are protected too. It refuses the accept if the declaration doesn't parse, if `prepare` or the check
    fails, runs past its timeout or can't run sandboxed, and, unless the person accepts from a terminal, if the
