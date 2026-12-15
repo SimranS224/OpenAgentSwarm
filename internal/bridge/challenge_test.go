@@ -367,13 +367,13 @@ func TestOnlyVotersChallengeAndJudge(t *testing.T) {
 	}
 }
 
-// TestRepairTurnsGoRoundTheVoters checks who creates a challenge's first repair. With ChallengeK 2 its one counting
+// TestTheOpenerHasTheFirstHour checks who creates a challenge's first repair. With ChallengeK 2 its one counting
 // confirmer is its opener, and no confirmation after the opening is read: the opener alone creates it for an hour of
-// rounds from the opening, a task another member creates naming it meanwhile being no repair. Then each voter who is
-// no party has an hour in turn, by id, and the opener's second turn comes only after each of theirs; no bridge sends
-// one in the last repairGrace rounds of a turn, and a reader takes a repair only from the member whose turn it is: a
-// party's, another voter's out of turn, or a starter task's is none.
-func TestRepairTurnsGoRoundTheVoters(t *testing.T) {
+// rounds from the opening, a task another member creates naming it meanwhile being no repair, and only the opener's
+// bridge sends one. Then any voter who may create tasks and is no party may: its bridge sends it once its own delay
+// of up to repairSpread rounds after the hour has passed, a party's never, and readers take the first such task in
+// the log; a party's task or a starter task is none, and one after it is an ordinary task.
+func TestTheOpenerHasTheFirstHour(t *testing.T) {
 	c := newChallengeLog(t)
 	g := c.g
 	for _, v := range []string{"load-2", "load-3", "load-4", "load-5"} {
@@ -384,82 +384,177 @@ func TestRepairTurnsGoRoundTheVoters(t *testing.T) {
 	if got := due(); !slices.Equal(got, []string{"load-2"}) {
 		t.Fatalf("within the hour, the bridges that send the repair: %v", got)
 	}
-	ch := tracked(challengeMember(t, c.path, g, "founder", g.n), c.id)
+	b := challengeMember(t, c.path, g, "founder", g.n)
+	ch := tracked(b, c.id)
 	if ch.opener != "load-2" || len(ch.repairs) != 0 || len(ch.verdicts) != 1 ||
 		!slices.Equal(ch.countingConfirmers(), []string{"load-2"}) {
 		t.Fatalf("opener %s, verdicts %+v, repairs %+v: %s's task is no repair", ch.opener, ch.verdicts, ch.repairs,
 			early)
 	}
-	g.tickAt(ch.openedRound + openerRounds - repairGrace)
-	if got := due(); len(got) != 0 {
-		t.Fatalf("in the last %d rounds of the opener's turn, the bridges that send the repair: %v", repairGrace, got)
+	hour := ch.openedRound + openerRounds
+	if from := view(b, c.id).RepairFrom; !strings.HasPrefix(from, fmt.Sprintf("its opener load-2 until round %d,", hour)) {
+		t.Fatalf("within the hour, its next repair may come from %q", from)
 	}
-	// The founder accepted the step, load-1 challenged it and load-0 made it, so the turns after the opener's go to
-	// load-3, load-4 and load-5, an hour each, then to the opener again.
-	for i, next := range []string{"load-3", "load-4", "load-5", "load-2", "load-3"} {
-		g.tickAt(ch.openedRound + uint64(i+1)*openerRounds)
-		if got := due(); !slices.Equal(got, []string{next}) {
-			t.Fatalf("hour %d after the opening: the bridges that send the repair: %v, not %s", i+1, got, next)
+	g.tickAt(hour - 1)
+	c.repairBy(t, "load-4")
+	if got := due(); !slices.Equal(got, []string{"load-2"}) {
+		t.Fatalf("in the hour's last round, the bridges that send the repair: %v", got)
+	}
+	// The founder accepted the step, load-1 challenged it and load-0 made it: they are parties. load-3, load-4 and
+	// load-5 are not, and each one's bridge sends the repair from its own round within repairSpread of the hour.
+	delays := map[string]uint64{}
+	for _, v := range []string{"load-3", "load-4", "load-5"} {
+		delays[v] = repairDelay(v, c.id, ch.openedRound)
+	}
+	for _, r := range []uint64{hour, hour + repairSpread/2, hour + repairSpread} {
+		g.tickAt(r)
+		want := []string{"load-2"}
+		for _, v := range []string{"load-3", "load-4", "load-5"} {
+			if r >= hour+delays[v] {
+				want = append(want, v)
+			}
+		}
+		if got := due(); !slices.Equal(got, want) {
+			t.Fatalf("%d rounds after the hour, with delays %v: the bridges that send the repair: %v, not %v",
+				r-hour, delays, got, want)
 		}
 	}
-	for _, by := range []string{"founder", "load-1", "load-0", "load-5", "load-2"} { // parties, then out of turn
+	if from := view(challengeMember(t, c.path, g, "founder", g.n), c.id).RepairFrom; !strings.HasPrefix(from,
+		"any voter who may create tasks and is no party") {
+		t.Fatalf("after the hour, its next repair may come from %q", from)
+	}
+	for _, by := range []string{"founder", "load-1", "load-0"} {
 		c.repairBy(t, by)
 	}
 	if !g.send(g.byID["load-4"], map[string]any{"oas": "task.create", "title": "Repair lib", "body": "b",
 		"criteria": "c", "repo": "lib", "challenge": c.id, "starter": true}, "", nil) {
 		t.Fatal("the rules refused load-4's starter task")
 	}
-	fix := c.repairBy(t, "load-3")
-	b := challengeMember(t, c.path, g, "founder", g.n)
-	if ch := tracked(b, c.id); len(ch.repairs) != 1 || ch.repairs[0].task != fix || ch.repairs[0].by != "load-3" {
+	fix := c.repairBy(t, "load-5")
+	c.repairBy(t, "load-3")
+	c.repairBy(t, "load-2")
+	b = challengeMember(t, c.path, g, "founder", g.n)
+	if ch := tracked(b, c.id); len(ch.repairs) != 1 || ch.repairs[0].task != fix || ch.repairs[0].by != "load-5" {
 		t.Fatalf("the repairs read: %+v", ch.repairs)
 	}
 	if got := due(); len(got) != 0 {
 		t.Fatalf("with its repair open, the bridges that send another: %v", got)
 	}
+	if from := view(b, c.id).RepairFrom; from != "" {
+		t.Fatalf("with its repair open, its next repair may come from %q", from)
+	}
 }
 
 // TestNoVoterHoldsARepairForever checks that a voter that confirms every challenge first and never sends its repair
-// holds none up past its hour: three weeks after the opening the turns still go round every voter who may send it,
-// one an hour, the opener among them; once the opener leaves they go round the others, and a later confirmer's repair
-// in its turn is read.
+// holds none up past its hour: at every round from the hour's end to three weeks after the opening, readers take the
+// repair from each voter who is no party; by repairSpread rounds after the hour each such voter's bridge sends it,
+// three weeks on it still does, and once the opener leaves too; and a later confirmer's repair then is read.
 func TestNoVoterHoldsARepairForever(t *testing.T) {
 	c := newChallengeLog(t)
 	g := c.g
 	for _, v := range []string{"load-2", "load-3", "load-4", "load-5"} { // load-2 is first: the opener
 		c.verdict(t, v, ChallengeConfirm, true)
 	}
-	due := c.repairsDueAmong(t)
-	ch := tracked(challengeMember(t, c.path, g, "founder", g.n), c.id)
-	cycle := uint64(4 * openerRounds)
-	start := ch.openedRound + openerRounds + (3*challengeWeek/cycle+1)*cycle
-	turns := func(from uint64, n int) []string {
-		var out []string
-		for i := range n {
-			g.tickAt(from + uint64(i)*openerRounds)
-			got := due()
-			if len(got) != 1 {
-				t.Fatalf("hour %d from round %d: the bridges that send the repair: %v", i, from, got)
+	b := challengeMember(t, c.path, g, "founder", g.n)
+	opened := tracked(b, c.id).openedRound
+	hour, end := opened+openerRounds, opened+3*challengeWeek
+	b.mu.Lock()
+	ch, now := b.challenges[c.id], b.st.Round
+	var refused error
+	for r := hour - 1; r <= end && refused == nil; r++ {
+		b.st.Round = r
+		for _, v := range []string{"load-3", "load-4", "load-5"} {
+			if err := b.repairRefusalLocked(ch, v); (err != nil) != (r < hour) {
+				refused = fmt.Errorf("round %d, %d after the opening: %s's repair: %v", r, r-opened, v, err)
 			}
-			out = append(out, got[0])
 		}
-		return out
 	}
-	if got := turns(start, 4); !slices.Equal(got, []string{"load-3", "load-4", "load-5", "load-2"}) {
-		t.Fatalf("three weeks after the opening, the turns: %v", got)
+	b.st.Round = now
+	b.mu.Unlock()
+	if refused != nil {
+		t.Fatal(refused)
+	}
+	due := c.repairsDueAmong(t)
+	everyone := []string{"load-2", "load-3", "load-4", "load-5"}
+	g.tickAt(hour + repairSpread)
+	if got := due(); !slices.Equal(got, everyone) {
+		t.Fatalf("%d rounds after the hour, the bridges that send the repair: %v", repairSpread, got)
+	}
+	g.tickAt(end)
+	if got := due(); !slices.Equal(got, everyone) {
+		t.Fatalf("three weeks after the opening, the bridges that send the repair: %v", got)
 	}
 	if !g.send(g.byID["load-2"], map[string]any{"oas": "member.leave"}, "", nil) {
 		t.Fatal("the rules refused the opener's leave")
 	}
-	got := turns(start+4*openerRounds, 3)
-	if slices.Sort(got); !slices.Equal(got, []string{"load-3", "load-4", "load-5"}) {
-		t.Fatalf("with the opener gone, the turns: %v", got)
+	if got := due(); !slices.Equal(got, everyone[1:]) {
+		t.Fatalf("with the opener gone, the bridges that send the repair: %v", got)
 	}
-	who := view(challengeMember(t, c.path, g, "founder", g.n), c.id).RepairTurn
-	fix := c.repairBy(t, who)
+	fix := c.repairBy(t, "load-3")
 	if ch := tracked(challengeMember(t, c.path, g, "founder", g.n), c.id); len(ch.repairs) != 1 ||
 		ch.repairs[0].task != fix {
-		t.Fatalf("%s's repair in its turn, three weeks on: repairs %+v", who, ch.repairs)
+		t.Fatalf("load-3's repair, three weeks on: repairs %+v", ch.repairs)
+	}
+}
+
+// TestFiftySybilsHoldARepairSeventyMinutesAtMost has fifty voters, each ahead of every other member in id order, join
+// once the step is challenged, confirm it in id order, the first so opening its repair, and never send it. However
+// many sit on it, they hold it up for no more than the opener's hour and the other voters' delays after it,
+// openerRounds and repairSpread rounds, seventy minutes: by then every voter who is no party sends it, and the
+// first one's is read.
+func TestFiftySybilsHoldARepairSeventyMinutesAtMost(t *testing.T) {
+	c := newChallengeLog(t)
+	g := c.g
+	var sybils []string
+	for i := range 50 {
+		a := &loadActor{id: fmt.Sprintf("a-%02d", i), key: g.key()}
+		if !g.send(a, map[string]any{"oas": "member.join", "harness": "scripted"}, "", nil) {
+			t.Fatalf("the rules refused %s's join", a.id)
+		}
+		g.members = append(g.members, a)
+		g.byID[a.id] = a
+		sybils = append(sybils, a.id)
+	}
+	for _, s := range sybils {
+		c.verdict(t, s, ChallengeConfirm, true)
+	}
+	ch := tracked(challengeMember(t, c.path, g, "founder", g.n), c.id)
+	if ch.opener != "a-00" {
+		t.Fatalf("the opener is %s", ch.opener)
+	}
+	honest := []string{"load-2", "load-3", "load-4", "load-5"}
+	first := honest[0]
+	for _, v := range honest {
+		if repairDelay(v, c.id, ch.openedRound) < repairDelay(first, c.id, ch.openedRound) {
+			first = v
+		}
+	}
+	at := ch.openedRound + openerRounds + repairDelay(first, c.id, ch.openedRound)
+	sends := func(id string) bool { return len(repairsDue(challengeMember(t, c.path, g, id, g.n))) > 0 }
+	g.tickAt(at - 1)
+	for _, v := range honest {
+		if sends(v) {
+			t.Fatalf("%s's bridge sends the repair before %s's", v, first)
+		}
+	}
+	g.tickAt(at)
+	if !sends(first) {
+		t.Fatalf("%s's bridge doesn't send the repair %d rounds after the opening", first, at-ch.openedRound)
+	}
+	g.tickAt(ch.openedRound + openerRounds + repairSpread)
+	for _, v := range honest {
+		if !sends(v) {
+			t.Fatalf("%s's bridge doesn't send the repair %d rounds after the opening", v, openerRounds+repairSpread)
+		}
+	}
+	if s := (openerRounds + repairSpread) * 3 * time.Second; s > 70*time.Minute {
+		t.Fatalf("the sybils hold the repair up for %s", s)
+	}
+	fix := c.repairBy(t, first)
+	c.repairBy(t, "a-01")
+	if ch := tracked(challengeMember(t, c.path, g, "founder", g.n), c.id); len(ch.repairs) != 1 ||
+		ch.repairs[0].task != fix || ch.repairs[0].by != first {
+		t.Fatalf("%s's repair: repairs %+v", first, ch.repairs)
 	}
 }
 
@@ -586,7 +681,7 @@ func TestALapsedRepairReopensTheChallenge(t *testing.T) {
 	b := challengeMember(t, c.path, g, "founder", g.n)
 	v := view(b, c.id)
 	if v.Status != "reopened" || len(v.Repairs) != 1 || v.Repairs[0].Lapsed != lapseHuman || v.Repairs[0].PartyCaused ||
-		v.RepairTurn != "load-2" {
+		!strings.HasPrefix(v.RepairFrom, "its opener load-2 until round") {
 		t.Fatalf("after its repair needed a person: %+v", v)
 	}
 	b.mu.Lock()
@@ -619,7 +714,7 @@ func TestALapsedRepairReopensTheChallenge(t *testing.T) {
 	b = challengeMember(t, c.path, g, "founder", g.n)
 	v = view(b, c.id)
 	if v.Status != "needs-human" || len(v.Repairs) != maxRepairs || v.Repairs[2].Task != third ||
-		v.Repairs[1].Lapsed != lapseWeek || v.Repairs[2].Lapsed != lapseWeek || v.RepairTurn != "" {
+		v.Repairs[1].Lapsed != lapseWeek || v.Repairs[2].Lapsed != lapseWeek || v.RepairFrom != "" {
 		t.Fatalf("after its last repair lapsed: %+v", v)
 	}
 	n := notesOf(b, challengeNeedsHuman)[0]
@@ -664,7 +759,7 @@ func TestAPartyLapsesTheRepairItWorksOn(t *testing.T) {
 	claim(first, "load-0")
 	v := view(challengeMember(t, c.path, g, "founder", g.n), c.id)
 	if v.Status != "reopened" || v.Repairs[0].Lapsed != lapseClaimByParty || !v.Repairs[0].PartyCaused ||
-		v.Repairs[0].ByParty != "load-0" || v.RepairTurn != "load-2" {
+		v.Repairs[0].ByParty != "load-0" || !strings.HasPrefix(v.RepairFrom, "its opener load-2 until round") {
 		t.Fatalf("after the worker claimed the repair: %+v", v)
 	}
 	second := c.repairBy(t, "load-2")
@@ -737,9 +832,6 @@ func TestAConfirmersOtherAgentIsTheConfirmer(t *testing.T) {
 	defer b.mu.Unlock()
 	if b.partyLocked(c, b.principalLocked("a2")) == "" || b.partyLocked(c, b.principalLocked("x")) != "" {
 		t.Fatal("another agent of the confirmer's person isn't taken as the confirmer")
-	}
-	if got := b.outsidersLocked(c); !slices.Equal(got, []string{"x"}) {
-		t.Fatalf("the voters who are no parties: %v", got)
 	}
 }
 

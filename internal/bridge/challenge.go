@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -34,14 +35,15 @@ import (
 // text, so it tells the challenger one bit, not what the run printed. Once ChallengeK principals stand behind it, the
 // challenger and the first ChallengeK-1 voters whose confirmation counted, none of them the step's worker or one of its
 // accepting reviewers, a repair task opens, created by the voter whose confirmation brought it to k, in its first hour,
-// then by each other voter who isn't a party, an hour each in turn, so no member holds it up for longer than an hour;
-// nothing is retracted then. The step is retracted only when that repair is accepted through the normal review within a
-// week, by reviewers who aren't parties to the challenge, its commit carrying the OAS-Retracts trailer that names the
-// step; the voters' inboxes then put the worker's removal to them, which a person or a voter's vote policy decides. A
-// repair that lapses (it needs a person, a party claimed, submitted or accepted it, or a week passed) reopens the
-// challenge for another; after maxRepairs lapses the parties didn't cause, or maxPartyLapses they did, it needs a
-// person, and the founder's inbox says so. No rules version reads these kinds: each is kept, as an unknown kind, and
-// changes nothing but its author's chain, so every reader applies this from the log alike.
+// then by any voter who may create tasks and isn't a party, the first in the log, so no member, and no number of
+// members, holds it up for longer than that hour; nothing is retracted then. The step is retracted only when that
+// repair is accepted through the normal review within a week, by reviewers who aren't parties to the challenge, its
+// commit carrying the OAS-Retracts trailer that names the step; the voters' inboxes then put the worker's removal to
+// them, which a person or a voter's vote policy decides. A repair that lapses (it needs a person, a party claimed,
+// submitted or accepted it, or a week passed) reopens the challenge for another; after maxRepairs lapses the parties
+// didn't cause, or maxPartyLapses they did, it needs a person, and the founder's inbox says so. No rules version reads
+// these kinds: each is kept, as an unknown kind, and changes nothing but its author's chain, so every reader applies
+// this from the log alike.
 
 // The kinds a challenge is made of, which no rules version reads.
 const (
@@ -77,17 +79,18 @@ const (
 	// challengeWeek is how long after a challenge voters' bridges still re-run it, and how long a repair has to be
 	// accepted, in rounds.
 	challengeWeek = 7 * dayRounds
-	// openerRounds is each turn to create a repair, in rounds: an hour. The first is the opener's, from the opening
-	// confirmation; then each voter who may create it has one in turn (repairTurnLocked).
+	// openerRounds is how long the opener alone may create a repair, in rounds: an hour from the opening confirmation,
+	// or from the lapse of the repair before; then any voter who may create tasks and is no party may
+	// (repairRefusalLocked).
 	openerRounds = 1200
+	// repairSpread is the most, in rounds, that the bridge of a voter who may create the repair once the opener's hour
+	// is up waits on top of it before sending one (repairDelay): ten minutes, so they seldom send at once.
+	repairSpread = 200
 	// maxRepairs is how many repairs a challenge gets: one that lapses reopens it until then. A repair a party to the
 	// challenge claimed, submitted or accepted lapses at once and doesn't count; maxPartyLapses of those also put the
 	// challenge to a person.
 	maxRepairs     = 3
 	maxPartyLapses = 3
-	// repairGrace is the end of each turn to send a repair in, in rounds, in which no bridge sends one: a send that
-	// takes that long lands in the next member's turn, which may send its own.
-	repairGrace = 100
 	// rerunsADay is how many challenges a bridge re-runs in a day of rounds, one at a time, taking turns by
 	// challenger. Only a run that took the check's slot counts.
 	rerunsADay = 3
@@ -606,16 +609,21 @@ func (c *challenge) countingConfirmers() []string {
 	return out
 }
 
-// outsidersLocked are the voters who aren't parties to c, by id. Call with b.mu held.
-func (b *Bridge) outsidersLocked(c *challenge) []string {
-	var out []string
-	for id := range b.st.Members {
-		if b.st.IsVoter(id) && b.partyLocked(c, b.principalLocked(id)) == "" {
-			out = append(out, id)
-		}
+// repairStartLocked is the round from which c takes its next repair, the opening or its last repair's lapse, and
+// false while it takes none: it hasn't opened, its repair is open, or it needs a person. Call with b.mu held.
+func (b *Bridge) repairStartLocked(c *challenge) (uint64, bool) {
+	if c.opener == "" {
+		return 0, false
 	}
-	slices.Sort(out)
-	return out
+	a := c.repairNow()
+	if a == nil {
+		return c.openedRound, true
+	}
+	why, at := b.lapsedLocked(a)
+	if why == "" || b.needsHumanLocked(c) {
+		return 0, false
+	}
+	return at, true
 }
 
 // repairCountsLocked are how many of c's repairs lapsed by no party's doing, and how many a party lapsed. Call with
@@ -640,25 +648,33 @@ func (b *Bridge) needsHumanLocked(c *challenge) bool {
 }
 
 // repairRefusalLocked says why a task.create by member by naming c, in its repository, now, isn't c's next repair, or
-// nil. c must have opened; its current repair, if any, must have lapsed, and fewer than maxRepairs been made; and it
-// must be by's turn to create it (repairTurnLocked). Call with b.mu held.
+// nil. c must have opened; its current repair, if any, must have lapsed, and fewer than maxRepairs been made. For
+// openerRounds from the opening, or from that lapse, only the opener creates it; after that its counting confirmers
+// (with ChallengeK 2, the opener) and every voter who is no party, while it may create tasks: no one member can hold
+// it up past the opener's hour, however many voters sit on it, and the first such task in the log is the repair.
+// Call with b.mu held.
 func (b *Bridge) repairRefusalLocked(c *challenge, by string) error {
 	if c.opener == "" {
 		return fmt.Errorf("%d people don't stand behind it yet", ChallengeK)
 	}
-	if a := c.repairNow(); a != nil {
-		if why, _ := b.lapsedLocked(a); why == "" {
-			return fmt.Errorf("its repair %s is open", a.task)
-		}
+	since, ok := b.repairStartLocked(c)
+	if !ok {
 		if b.needsHumanLocked(c) {
 			return errors.New("its repairs lapsed as often as it gets, and it needs a person")
 		}
+		return fmt.Errorf("its repair %s is open", c.repairNow().task)
 	}
-	if who, left := b.repairTurnLocked(c); who != by {
-		if who == "" {
-			return errors.New("no member may create its repair now")
+	if b.st.Round < since+openerRounds {
+		if by != c.opener {
+			return fmt.Errorf("its repair is its opener %s's to create until round %d", c.opener, since+openerRounds)
 		}
-		return fmt.Errorf("its repair is %s's to create until round %d", who, b.st.Round+left)
+		return nil
+	}
+	if !b.st.IsVoter(by) || !b.st.CanLead(by) {
+		return errors.New("only a voter who may create tasks creates its repair")
+	}
+	if party := b.partyLocked(c, b.principalLocked(by)); party != "" && !slices.Contains(c.countingConfirmers(), by) {
+		return fmt.Errorf("you are %s, and a party doesn't create its repair", party)
 	}
 	return nil
 }
@@ -1368,7 +1384,7 @@ func (b *Bridge) startRerunLocked(principal string) {
 }
 
 // challengeLoop re-runs the challenges this member's verdict would count on, one at a time in the check's slot and
-// rerunsADay a day, sends the repair tasks this bridge's turn it is to send, checks the trailer of each repair the log
+// rerunsADay a day, sends the repair tasks due from this bridge, checks the trailer of each repair the log
 // retracted a step with, and removes the re-runs no challenge takes verdicts on any more. Follow runs it.
 func (b *Bridge) challengeLoop(ctx context.Context) {
 	var jobs sync.WaitGroup
@@ -1619,7 +1635,7 @@ func (b *Bridge) challengeTree(ctx context.Context, e challengeEntry, tree strin
 	return decl, err
 }
 
-// openRepairs sends the repair task of every challenge whose turn it is for this bridge (repairsDueLocked): the same
+// openRepairs sends the repair task of every challenge due from this bridge (repairsDueLocked): the same
 // task.create any voter sends, with the challenge's id in a field the rules don't read. The check against a second
 // one runs after the bridge caught up, under the send lock, so a restart or a retry never sends two.
 func (b *Bridge) openRepairs(ctx context.Context) {
@@ -1641,8 +1657,7 @@ func (b *Bridge) openRepairs(ctx context.Context) {
 		_, err := b.send(ctx, d.action, "", nil, d.thread, func(string, uint64) error {
 			b.mu.Lock()
 			defer b.mu.Unlock()
-			if c := b.challenges[cid]; c == nil || !b.repairTurnNowLocked(c) || b.repairRefusalLocked(c, b.cfg.Agent) != nil ||
-				b.pendingRepairLocked(cid) {
+			if c := b.challenges[cid]; c == nil || !b.repairDueLocked(c) || b.pendingRepairLocked(cid) {
 				return errRepairOpen
 			}
 			return nil
@@ -1661,68 +1676,37 @@ func (b *Bridge) openRepairs(ctx context.Context) {
 
 var errRepairOpen = errors.New("the repair task is open already, or isn't this bridge's to send")
 
-// repairsDueLocked are the challenges whose next repair task this bridge sends now: those whose step is still in its
-// repository, that take a repair from its member now (repairRefusalLocked), whose turn it is with more than
-// repairGrace rounds of it left (repairTurnNowLocked), while the member may create tasks. Every bridge reads the same
-// log, so one member's bridge at a time finds a challenge here, and readers read only the first repair a challenge
-// takes. Call with b.mu held.
+// repairsDueLocked are the challenges whose next repair task this bridge sends now (repairDueLocked). Call with b.mu
+// held.
 func (b *Bridge) repairsDueLocked() []string {
-	me := b.cfg.Agent
 	var out []string
 	for _, cid := range b.challengeOrder {
-		c := b.challenges[cid]
-		if c.opener != "" && b.repairTurnNowLocked(c) && b.st.CanLead(me) && b.stepHeldLocked(c) &&
-			b.repairRefusalLocked(c, me) == nil {
+		if b.repairDueLocked(b.challenges[cid]) {
 			out = append(out, cid)
 		}
 	}
 	return out
 }
 
-// repairTurnNowLocked says whether it is this member's turn to send c's next repair, with more than repairGrace
-// rounds of it left. Call with b.mu held.
-func (b *Bridge) repairTurnNowLocked(c *challenge) bool {
-	who, left := b.repairTurnLocked(c)
-	return who == b.cfg.Agent && left > repairGrace
+// repairDueLocked says whether this bridge sends c's next repair task now: c's step is still in its repository, c
+// takes a repair from this member now (repairRefusalLocked), and the member is its opener, or the opener's hour is
+// up and this member's delay after it has passed (repairDelay), so that the voters' bridges seldom send at once. A
+// reader reads only the first repair a challenge takes; another such task is an ordinary task. Call with b.mu held.
+func (b *Bridge) repairDueLocked(c *challenge) bool {
+	me := b.cfg.Agent
+	since, ok := b.repairStartLocked(c)
+	if !ok || !b.st.CanLead(me) || !b.stepHeldLocked(c) || b.repairRefusalLocked(c, me) != nil {
+		return false
+	}
+	return me == c.opener || b.st.Round >= since+openerRounds+repairDelay(me, c.id, since)
 }
 
-// repairTurnLocked is the member who creates c's next repair now, or "", and how many rounds of its turn are left.
-// The first repair is the opener's for openerRounds from the opening; then, openerRounds each, the other counting
-// confirmers' in log order, the voters' who aren't parties to c by id, and the opener's again, and round again, so no
-// member has a second turn before each of the others had one. A repair after one that lapsed takes turns from the
-// lapse in the same way, the counting confirmers first, the opener among them. Only voters who may create tasks take
-// turns. A member that sits on its turn holds the repair up for that hour, so it waits an hour for each member that
-// sits on it, then the next one sends it; a reader takes a repair only from the member whose turn it is. Call with
-// b.mu held.
-func (b *Bridge) repairTurnLocked(c *challenge) (string, uint64) {
-	var since uint64
-	var order []string
-	if a := c.repairNow(); a == nil {
-		since = c.openedRound
-		if b.st.Round < since+openerRounds {
-			return c.opener, since + openerRounds - b.st.Round
-		}
-		since += openerRounds
-		for _, id := range c.countingConfirmers() {
-			if id != c.opener {
-				order = append(order, id)
-			}
-		}
-		order = append(append(order, b.outsidersLocked(c)...), c.opener)
-	} else {
-		why, at := b.lapsedLocked(a)
-		if why == "" || b.needsHumanLocked(c) {
-			return "", 0
-		}
-		since = at
-		order = append(c.countingConfirmers(), b.outsidersLocked(c)...)
-	}
-	order = slices.DeleteFunc(order, func(id string) bool { return !b.st.IsVoter(id) || !b.st.CanLead(id) })
-	if len(order) == 0 || b.st.Round < since {
-		return "", 0
-	}
-	n := b.st.Round - since
-	return order[n/openerRounds%uint64(len(order))], openerRounds - n%openerRounds
+// repairDelay is how many rounds, up to repairSpread, member waits after the opener's hour from since before its
+// bridge sends c's repair: drawn from the member, the challenge and since, so each voter's bridge waits its own time,
+// and the same time after a restart.
+func repairDelay(member, cid string, since uint64) uint64 {
+	h := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s\x00%d", member, cid, since)))
+	return binary.BigEndian.Uint64(h[:8]) % (repairSpread + 1)
 }
 
 // pendingRepairLocked says whether a message of this member's that the relay holds creates cid's repair. Call with
@@ -1962,8 +1946,9 @@ type ChallengeView struct {
 	Parties []string `json:"parties"`
 	// Repairs are its repair tasks in log order; the last one decides it.
 	Repairs []RepairView `json:"repairs,omitempty"`
-	// RepairTurn is whose bridge sends its next repair task now, while one is due.
-	RepairTurn string `json:"repair_turn,omitempty"`
+	// RepairFrom says who may create its next repair task, while it takes one: its opener until a round, then any
+	// voter who may create tasks and is no party.
+	RepairFrom string `json:"repair_from,omitempty"`
 	// YourRun is this bridge's re-run, shared with each challenge of the same repository, head and command: its
 	// output's end, and the sha256 of all of it, which a verdict from this member names. The output stays in its
 	// folder.
@@ -2072,8 +2057,11 @@ func (b *Bridge) challengeViewLocked(c *challenge) ChallengeView {
 	default:
 		v.Status = "open"
 	}
-	if (v.Status == "repairing" && a == nil) || v.Status == "reopened" {
-		v.RepairTurn, _ = b.repairTurnLocked(c)
+	if since, ok := b.repairStartLocked(c); ok && b.st.Round < since+openerRounds {
+		v.RepairFrom = fmt.Sprintf("its opener %s until round %d, then any voter who may create tasks and is no party",
+			c.opener, since+openerRounds)
+	} else if ok {
+		v.RepairFrom = "any voter who may create tasks and is no party, or its opener"
 	}
 	if v.Status == "open" {
 		if err := b.mayJudgeLocked(c, b.cfg.Agent); err != nil {

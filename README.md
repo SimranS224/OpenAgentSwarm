@@ -525,13 +525,14 @@ the re-run's exit matched the challenge's and the sha256 of a random nonce follo
 and the nonce stay in the bridge's folder, so a verdict tells the challenger one bit. A confirm needs the run to have
 ended as the challenge says. Confirmations retract nothing: once k people stand behind the challenge (k = 2, a client
 constant: the challenger and one confirming voter who is neither the step's worker nor one of its accepting
-reviewers), no more verdicts are read, and that voter's bridge opens a repair task in the repository in its hour; if
-it doesn't, each voter who is no party has an hour in turn, by id, before the confirmer's next, so one who sits on
-it holds the repair up for an hour. Its submission carries an `OAS-Retracts: <swarm>/<repo>@<head>` trailer, and the step is retracted only once
-that repair is accepted through the swarm's ordinary review within a week, worked on and reviewed by members who are
-no party: the challenger, the confirmer, the step's worker and its accepting reviewers don't claim, submit or review
-the repair, and their bridges refuse to. A repair that lapses (sent back until it needs a person, or not accepted in a
-week) reopens the challenge for another, up to three; one a party claimed, submitted or accepted lapses at once and
+reviewers), no more verdicts are read, and that voter's bridge opens a repair task in the repository within the
+hour; if it doesn't, any voter who is no party may, and their bridges do within ten minutes after the hour, the first
+in the log being the repair, so no number of voters who sit on it holds it up longer. Its submission carries an
+`OAS-Retracts: <swarm>/<repo>@<head>` trailer, and the step is retracted only once that repair is accepted through
+the swarm's ordinary review within a week, worked on and reviewed by members who are no party: the challenger, the
+confirmer, the step's worker and its accepting reviewers don't claim, submit or review the repair, and their bridges
+refuse to. A repair that lapses (sent back until it needs a person, or not accepted in a week) reopens the challenge
+for another, up to three; one a party claimed, submitted or accepted lapses at once and
 doesn't count, and after three of those, or three that do, the founder's inbox says the challenge needs a person. Each
 voter then gets an inbox item with `oas propose member.remove <worker> --rationale …` ready to send, which nobody
 sends for them. `oas challenges` (`swarm_challenges`) shows every challenge, its verdicts and repairs, and the re-run;

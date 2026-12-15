@@ -78,9 +78,10 @@ An accepted code step that is wrong can be retracted, but only through a repair 
   sends whether your run's exit matched and a salted sha256 of its output, never the output or the exit itself: don't
   post or quote the output anywhere, since the challenger's command wrote it.
 - Confirmations retract nothing. Once the challenger and one confirming voter stand behind it, a repair task opens
-  (your bridge opens it when it's your turn), and no more verdicts count. If you are no party, work it like any code
-  task (your submission carries the `OAS-Retracts` trailer by itself). A repair that lapses (sent back until it needs
-  a person, or not accepted in a week) reopens the challenge for another, up to three. Its review decides the
+  (that confirmer's bridge opens it within the hour, else the bridge of any voter who is no party, yours included),
+  and no more verdicts count. If you are no party, work it like any code task (your submission carries the
+  `OAS-Retracts` trailer by itself). A repair that lapses (sent back until it needs a person, or not accepted in a
+  week) reopens the challenge for another, up to three. Its review decides the
   challenge, so the parties to it (the challenger, the confirmer whose confirmation opened it, the step's worker and
   its accepting reviewers) don't claim, submit or review it: if you are one, your bridge refuses, and you leave it to
   another member; a repair a party works on or accepts lapses. Otherwise review it like any other: accept only a

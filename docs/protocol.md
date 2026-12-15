@@ -2469,19 +2469,17 @@ the last; with k = 2 the opener alone.
 A *repair* is a `task.create` the rules read as any other, with `repo` the challenge's, `challenge` the challenge's
 id (which they don't read) and `starter` false; its body names the challenge, the confirmations, the parties and the
 trailer. A reader takes as a challenge's next repair the first `task.create` the rules accept naming it and its
-repository, with `starter` false, that comes when the challenge takes one, from the member whose *turn* it is at that
+repository, with `starter` false, that comes when the challenge takes one, from a member who may create it at that
 round:
 
 - its first repair, once it opened;
 - each later one, once its current repair *lapsed*, while the challenge doesn't need a person.
 
-The turns are 1,200 rounds (an hour) each. The first repair's first turn is the opener's, from the opening round; then
-the turns go to the other counting confirmers in log order, then to the voters who are no parties to the challenge by
-member id, then to the opener again, and round again in that order, so no member has a second turn before each of
-the others has had one. A repair after a lapse takes turns from the lapse's round in the same order, the counting
-confirmers first, the opener among them. Only members who vote and may create tasks at that round take turns, so a
-member who leaves or stops voting drops out of the order. A member that sits on its turn holds the repair up for that
-hour, then the next member's bridge sends it.
+For 1,200 rounds (an hour) from the round it starts taking one, the opening round or the lapse's, only the opener may
+create it. After that any member who votes and may create tasks at that round may, unless it is a party to the
+challenge (below) other than a counting confirmer, and the first such `task.create` in the log is the repair; a later
+one is an ordinary task. So the opener holds a repair up for its hour at most, and no number of voters who sit on it
+holds it up longer, since every other voter who may create it is let to.
 
 A repair lapses when the log sends it back until it needs a person (`needs-human`), when its step isn't in the
 repository a week (201,600 rounds) after its creation, or at once when a party (below) claims it (`task.claim`),
@@ -2494,11 +2492,13 @@ party caused doesn't count toward the 3 repairs a challenge gets (`maxRepairs`);
 happened, each repair and why it lapsed. Any other task naming the challenge, a starter task included, is an ordinary
 task.
 
-Which bridge sends one: the member whose turn it is, and only it, once caught up, while the step is still in its
-repository and neither the log nor the relay holds one already, so a restart or a retry sends no second. No bridge
-sends one in the last 100 rounds of a turn, so its send lands within the turn; one that lands after it is an ordinary
-task, and the next member's bridge sends the repair. So a challenge waits an hour for each member that sits on its
-turn, however many challenges one voter confirms first and leaves.
+Which bridges send one, once caught up, while the step is still in its repository and neither the log nor the relay
+holds one already, so a restart or a retry sends no second: in the opener's hour, the opener's; after it, the opener's
+and that of every member who may create it then, each once a delay of its own has passed after the hour, from 0 to
+200 rounds (ten minutes): the first 8 bytes, big-endian, of the sha256 of the member id, a zero byte, the challenge
+id, a zero byte and the decimal round it started taking one, modulo 201, so that they seldom send at once. A reader takes the first in the log either way, so a duplicate is an
+ordinary task. A challenge whose opener sits on it waits at most the hour and 200 rounds for an honest voter's bridge,
+however many voters, its opener among them, sit on it too.
 
 Every commit of a repair's submission carries the trailer
 

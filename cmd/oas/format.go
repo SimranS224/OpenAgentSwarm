@@ -175,8 +175,8 @@ func writeChallenge(w io.Writer, c bridge.ChallengeView) {
 		}
 		fmt.Fprintln(w)
 	}
-	if c.RepairTurn != "" {
-		fmt.Fprintf(w, "  its next repair is %s's to create now\n", c.RepairTurn)
+	if c.RepairFrom != "" {
+		fmt.Fprintf(w, "  its next repair may come from %s\n", c.RepairFrom)
 	}
 	if len(c.Repairs) > 0 {
 		fmt.Fprintf(w, "  parties, who don't claim, submit or review its repairs: %s\n", strings.Join(c.Parties, ", "))
