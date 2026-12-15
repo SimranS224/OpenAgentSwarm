@@ -1,5 +1,6 @@
 """Checks OpenAgentSwarm's conformance vectors (docs/conformance.md) with its own JCS, Ed25519, JWS, RFC 6962 proofs,
-signed notes, cosignatures, BLS12-381 and state machine of rules 1 to 5, on the standard library alone.
+signed notes, cosignatures, BLS12-381, person keys' SSHSIG signatures and state machine of rules 1 to 5, on the
+standard library alone.
 
 Usage: python3 check.py <conformance dir>
 """
@@ -14,7 +15,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from oascheck import bls, chain, ed25519, exitcert, jcs, merkle, note, smt, state, wire  # noqa: E402
+from oascheck import bls, chain, ed25519, exitcert, jcs, merkle, note, person, smt, state, wire  # noqa: E402
 
 FORMAT = "oas-conformance/v1"
 
@@ -195,6 +196,39 @@ def check_beacon(v):
     return None
 
 
+def check_person_key(v):
+    try:
+        k = person.parse_key(v["text"])
+    except person.Refused as e:
+        return None if not v["valid"] else "refused: %s" % e
+    if not v["valid"]:
+        return "accepted; the vector refuses it"
+    if (k.type, k.app, k.fingerprint(), k.text()) != (v["type"], v.get("application", ""), v["fingerprint"], v["text"]):
+        return "read as %s %r %s" % (k.type, k.app, k.fingerprint())
+    return None
+
+
+def check_sshsig(v):
+    try:
+        person.verify(person.parse_key(v["key"]), v["message"].encode("utf-8"), person.decode_sig(v["signature"]))
+    except person.Refused as e:
+        return None if not v["valid"] else "refused: %s" % e
+    return None if v["valid"] else "verifies; the vector refuses it"
+
+
+def check_person_statement(v):
+    out = person.statement_bytes(v["fields"]).decode("utf-8")
+    return None if out == v["bytes"] else "got %r" % out
+
+
+def check_person_binding(v):
+    try:
+        person.check_binding(v["swarm"], v["principal"], v["previous"], v["action"], v.get("admitter", ""))
+    except person.Refused as e:
+        return None if not v["valid"] else "refused: %s" % e
+    return None if v["valid"] else "accepted; the vector refuses it"
+
+
 def check_bytes(name, entries, final_state):
     """What a rules-4 or rules-5 log's entries and final state must be before the state machine replays them: each
     entry canonical JSON whose id is its SHA-256 and whose kind is its action's, and the final state canonical."""
@@ -225,7 +259,8 @@ CHECKS = {"jcs": check_jcs, "jcs-number": check_number, "did-key": check_did, "e
           "rfc6962-hash": check_hash, "inclusion-proof": check_inclusion, "consistency-proof": check_consistency,
           "checkpoint": check_checkpoint, "cosignature": check_cosignature, "state-map": check_state_map,
           "state-multiproof": check_multiproof, "exit-certificate": check_exit_certificate,
-          "drand-beacon": check_beacon}
+          "drand-beacon": check_beacon, "person-key": check_person_key, "sshsig": check_sshsig,
+          "person-statement": check_person_statement, "person-binding": check_person_binding}
 
 
 def run(root):

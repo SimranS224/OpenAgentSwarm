@@ -151,14 +151,15 @@ jobs:
           FS=$(mktemp -d)
           sudo mount -t tmpfs -o size=48m,uid=$(id -u),gid=$(id -g) tmpfs "$FS"
           OAS_CRASH_TMPFS=$FS OAS_CRASH_FULL_ROUNDS=2 go test -tags crash -count=1 -timeout 600s -run 'TestDiskFull$' ./internal/crash/
-      - name: fuzz the index
+      - name: fuzz the index and person keys
         # Each fuzz target of internal/index (docs/testing.md, Fuzzing the index) for five seconds, past its seeds and the
         # inputs kept in its testdata/fuzz, which every test run replays: a change that lets a query, a file, git's output
         # or a request crash the index, hang it or cost it more than its bounds fails here. The stress workflow runs each
-        # for minutes. An input that fails is in this job's fuzz-inputs artifact, to keep under testdata/fuzz once fixed.
+        # for minutes. Then internal/person's SSHSIG and key parsers, which must accept only their own encodings. An
+        # input that fails is in this job's fuzz-inputs artifact, to keep under testdata/fuzz once fixed.
         if: contains(matrix.run, 'fuzz')
         timeout-minutes: 8
-        run: bash scripts/go-fuzz.sh 5 ./internal/index
+        run: bash scripts/go-fuzz.sh 5 ./internal/index ./internal/person
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure() && contains(matrix.run, 'fuzz')
         with:

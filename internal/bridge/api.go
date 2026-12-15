@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/earakely-scale/OpenAgentSwarm/internal/person"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/tlog"
 )
@@ -771,6 +772,26 @@ func (b *Bridge) api() http.Handler {
 			return
 		}
 		send(w, r, map[string]any{"oas": "principal.delegate", "agent": in.Agent}, "", nil, "")
+	})
+	mux.HandleFunc("POST /person-key", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Line string `json:"line"`
+		}
+		if err := decode(r, &in); err != nil {
+			fail(w, err)
+			return
+		}
+		l, err := person.ParseLine(in.Line)
+		if err == nil {
+			b.mu.Lock()
+			err = b.personKeyRefusalLocked(l)
+			b.mu.Unlock()
+		}
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		send(w, r, personKeyAction(l.Action), "", nil, "")
 	})
 	mux.HandleFunc("GET /vouch-card", func(w http.ResponseWriter, r *http.Request) {
 		c, err := b.VouchCard(r.URL.Query().Get("member"))

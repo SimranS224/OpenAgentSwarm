@@ -1,0 +1,269 @@
+{
+ "format": "oas-conformance/v1",
+ "kind": "sshsig",
+ "description": "SSHSIG signatures (OpenSSH's PROTOCOL.sshsig) of a message under a person key, in the namespace oas-person, and whether they verify; openssh is whether ssh-keygen -Y verify takes them.",
+ "vectors": [
+  {
+   "name": "ssh-ed25519, sha512, a binding statement",
+   "source": "ssh-keygen -Y sign -n oas-person -f <key>",
+   "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+   "message": "oas-person\n{\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"kind\":\"principal.person_key\",\"principal\":\"anon:1a2b3c4d5e6f7a8b\",\"recovery\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbx8LOTKuLIsxrQBnoDFQo1ziCluf5gw2o1R90yzF9\",\"rules\":7,\"swarm\":\"oas1qwy4vectorswarm\"}",
+   "signature": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgcVNls27f6NtgmsPC3dnsPw+6TD74hGeLC5ub/YW7koUAAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAEAfHCkWXc64uAQp913t0/ePRC3Q4ayfYL0VK8tm6r7F/V7ECDTY4BDCy4FY8lIG4JiI39av0pHsUI9d0CBO23EL",
+   "valid": true,
+   "openssh": true
+  },
+  {
+   "name": "ssh-ed25519, sha256, a binding statement",
+   "source": "ssh-keygen -Y sign -n oas-person -f <key> -O hashalg=sha256",
+   "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+   "message": "oas-person\n{\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"kind\":\"principal.person_key\",\"principal\":\"anon:1a2b3c4d5e6f7a8b\",\"recovery\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbx8LOTKuLIsxrQBnoDFQo1ziCluf5gw2o1R90yzF9\",\"rules\":7,\"swarm\":\"oas1qwy4vectorswarm\"}",
+   "signature": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgcVNls27f6NtgmsPC3dnsPw+6TD74hGeLC5ub/YW7koUAAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhMjU2AAAAUwAAAAtzc2gtZWQyNTUxOQAAAEAgl3UFPA6cKZJyMS0VhagAuBuIItg25Y0umjg7aNiAeLdhiXRfFhHuZ4UhJfIpmOHOzyh1S7hx/l6c6eCOJYgC",
+   "valid": true,
+   "openssh": true
+  },
+  {
+   "name": "ssh-ed25519, sha512, a vote statement",
+   "source": "ssh-keygen -Y sign -n oas-person -f <key>",
+   "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+   "message": "oas-person\n{\"choice\":\"yes\",\"entry\":\"sha256:3f9c0a17b2000000000000000000000000000000000000000000000000000000\",\"kind\":\"vote.cast\",\"principal\":\"anon:1a2b3c4d5e6f7a8b\",\"proposal\":\"p-3f9c0a17b2\",\"round\":5120400,\"rules\":7,\"swarm\":\"oas1qwy4vectorswarm\",\"type\":\"juror.seat\",\"value\":\"{\\\"member\\\":\\\"cx-lynx\\\"}\"}",
+   "signature": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgcVNls27f6NtgmsPC3dnsPw+6TD74hGeLC5ub/YW7koUAAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAECWK/kXhstd0ztn72r8yliPRQ52MVaReqCj5e3QYSmx1vjMnmuoB/dhpHF+Ax6Jb/HdcY1R5qqh+mv25DbGhdUG",
+   "valid": true,
+   "openssh": true
+  },
+  {
+   "name": "ssh-ed25519, another person's key",
+   "source": "ssh-keygen -Y sign -n oas-person -f <key>",
+   "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAkfnd7JUThJqgEr7t0Pn4Ttk1pQIKiSihYjCETvoIyV",
+   "message": "oas-person\n{\"choice\":\"yes\",\"entry\":\"sha256:3f9c0a17b2000000000000000000000000000000000000000000000000000000\",\"kind\":\"vote.cast\",\"principal\":\"anon:1a2b3c4d5e6f7a8b\",\"proposal\":\"p-3f9c0a17b2\",\"round\":5120400,\"rules\":7,\"swarm\":\"oas1qwy4vectorswarm\",\"type\":\"juror.seat\",\"value\":\"{\\\"member\\\":\\\"cx-lynx\\\"}\"}",
+   "signature": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgCR+d3slROEmqASvu3Q+fhO2TWlAgqJKKFiMIRO+gjJUAAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAED7WrmZHnqNhPBs7raYCDo7xdpVVIQrHaphAsY3PDI6p0eE3k6hr+pfGmGYWEUXgTP3W385bnQBiSswxxp+rmQD",
+   "valid": true,
+   "openssh": true
+  },
+  {
+   "name": "sk-ssh-ed25519, user presence",
+   "source": "built from PROTOCOL.u2f in Go: an Ed25519 key signs the payload a security key would",
+   "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIB5pnyOzOY659Sfy7oi2gBb7VYO78pysFCEa2Wc591NuAAAABHNzaDo=",
+   "message": "oas-person\n{\"choice\":\"yes\",\"entry\":\"sha256:3f9c0a17b2000000000000000000000000000000000000000000000000000000\",\"kind\":\"vote.cast\",\"principal\":\"anon:1a2b3c4d5e6f7a8b\",\"proposal\":\"p-3f9c0a17b2\",\"round\":5120400,\"rules\":7,\"swarm\":\"oas1qwy4vectorswarm\",\"type\":\"juror.seat\",\"value\":\"{\\\"member\\\":\\\"cx-lynx\\\"}\"}",
+   "signature": "U1NIU0lHAAAAAQAAAEoAAAAac2stc3NoLWVkMjU1MTlAb3BlbnNzaC5jb20AAAAgHmmfI7M5jrn1J/LuiLaAFvtVg7vynKwUIRrZZzn3U24AAAAEc3NoOgAAAApvYXMtcGVyc29uAAAAAAAAAAZzaGE1MTIAAABnAAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAQEVThX4+i9fT0xkqFS5eSiWdWMvo1peMKudS2MBr1l5rCbWzZfOq5tqblgvTm4NT/0M916qclxED40ByVIn3gAQBAAAAAA==",
+   "valid": true,
+   "openssh": true
+  },
+  {
+   "name": "sk-ssh-ed25519, user presence and verification, counter 7",
+   "source": "built from PROTOCOL.u2f in Go: an Ed25519 key signs the payload a security key would",
+   "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIB5pnyOzOY659Sfy7oi2gBb7VYO78pysFCEa2Wc591NuAAAABHNzaDo=",
+   "message": "oas-person\n{\"choice\":\"yes\",\"entry\":\"sha256:3f9c0a17b2000000000000000000000000000000000000000000000000000000\",\"kind\":\"vote.cast\",\"principal\":\"anon:1a2b3c4d5e6f7a8b\",\"proposal\":\"p-3f9c0a17b2\",\"round\":5120400,\"rules\":7,\"swarm\":\"oas1qwy4vectorswarm\",\"type\":\"juror.seat\",\"value\":\"{\\\"member\\\":\\\"cx-lynx\\\"}\"}",
+   "signature": "U1NIU0lHAAAAAQAAAEoAAAAac2stc3NoLWVkMjU1MTlAb3BlbnNzaC5jb20AAAAgHmmfI7M5jrn1J/LuiLaAFvtVg7vynKwUIRrZZzn3U24AAAAEc3NoOgAAAApvYXMtcGVyc29uAAAAAAAAAAZzaGE1MTIAAABnAAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAQIUTtk9s1h40OpFkkI45hjo1BAaS2imu/V+2TenaALyoRfpxiW4lOWry+LRIm53V4IWfbDQqlgy38D9dXtiNeQkFAAAABw==",
+   "valid": true,
+   "openssh": true
+  },
+  {
+   "name": "sk-ssh-ed25519, application ssh:oas, sha256",
+   "source": "built from PROTOCOL.u2f in Go: an Ed25519 key signs the payload a security key would",
+   "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIB5pnyOzOY659Sfy7oi2gBb7VYO78pysFCEa2Wc591NuAAAAB3NzaDpvYXM=",
+   "message": "oas-person\n{\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"kind\":\"principal.person_key\",\"principal\":\"anon:1a2b3c4d5e6f7a8b\",\"recovery\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbx8LOTKuLIsxrQBnoDFQo1ziCluf5gw2o1R90yzF9\",\"rules\":7,\"swarm\":\"oas1qwy4vectorswarm\"}",
+   "signature": "U1NIU0lHAAAAAQAAAE0AAAAac2stc3NoLWVkMjU1MTlAb3BlbnNzaC5jb20AAAAgHmmfI7M5jrn1J/LuiLaAFvtVg7vynKwUIRrZZzn3U24AAAAHc3NoOm9hcwAAAApvYXMtcGVyc29uAAAAAAAAAAZzaGEyNTYAAABnAAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAQDxEjX46OZJr2TijG7xLUMmwKgzXbc18yZedKFwxMx+GvjgAtE3A+AcEH/WX4ZmfepUvPrxXK9JOJ+Rj6d9NNwUBAAAAAA==",
+   "valid": true,
+   "openssh": true
+  },
+  {
+   "name": "sk-ssh-ed25519, flags without user presence: verification only",
+   "source": "built from PROTOCOL.u2f in Go: an Ed25519 key signs the payload a security key would",
+   "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIB5pnyOzOY659Sfy7oi2gBb7VYO78pysFCEa2Wc591NuAAAABHNzaDo=",
+   "message": "oas-person\n{\"choice\":\"yes\",\"entry\":\"sha256:3f9c0a17b2000000000000000000000000000000000000000000000000000000\",\"kind\":\"vote.cast\",\"principal\":\"anon:1a2b3c4d5e6f7a8b\",\"proposal\":\"p-3f9c0a17b2\",\"round\":5120400,\"rules\":7,\"swarm\":\"oas1qwy4vectorswarm\",\"type\":\"juror.seat\",\"value\":\"{\\\"member\\\":\\\"cx-lynx\\\"}\"}",
+   "signature": "U1NIU0lHAAAAAQAAAEoAAAAac2stc3NoLWVkMjU1MTlAb3BlbnNzaC5jb20AAAAgHmmfI7M5jrn1J/LuiLaAFvtVg7vynKwUIRrZZzn3U24AAAAEc3NoOgAAAApvYXMtcGVyc29uAAAAAAAAAAZzaGE1MTIAAABnAAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAQHZngmJJmyfVKXZ0KB5gI/EGRMeCo3sBVoLEGfIDWvodMMvdVgiA/xgISJw6oYSEHeiPaTvB4D3ZXEROHKMSjgYEAAAAAA==",
+   "valid": false,
+   "error": "the security key's signature doesn't say the person touched it",
+   "openssh": true
+  },
+  {
+   "name": "sk-ssh-ed25519, no flags",
+   "source": "built from PROTOCOL.u2f in Go: an Ed25519 key signs the payload a security key would",
+   "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIB5pnyOzOY659Sfy7oi2gBb7VYO78pysFCEa2Wc591NuAAAABHNzaDo=",
+   "message": "oas-person\n{\"choice\":\"yes\",\"entry\":\"sha256:3f9c0a17b2000000000000000000000000000000000000000000000000000000\",\"kind\":\"vote.cast\",\"principal\":\"anon:1a2b3c4d5e6f7a8b\",\"proposal\":\"p-3f9c0a17b2\",\"round\":5120400,\"rules\":7,\"swarm\":\"oas1qwy4vectorswarm\",\"type\":\"juror.seat\",\"value\":\"{\\\"member\\\":\\\"cx-lynx\\\"}\"}",
+   "signature": "U1NIU0lHAAAAAQAAAEoAAAAac2stc3NoLWVkMjU1MTlAb3BlbnNzaC5jb20AAAAgHmmfI7M5jrn1J/LuiLaAFvtVg7vynKwUIRrZZzn3U24AAAAEc3NoOgAAAApvYXMtcGVyc29uAAAAAAAAAAZzaGE1MTIAAABnAAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAQMOH4QQj2nKi7AxgI/+e5yWugnD1vBo/BC4P0cMx7WH5P3hkwMEY7viLAnuPDXQ9heKWMNP13w9c43TBMdSU5AsAAAAAAA==",
+   "valid": false,
+   "error": "the security key's signature doesn't say the person touched it",
+   "openssh": true
+  },
+  {
+   "name": "sk-ssh-ed25519, flags changed after signing",
+   "source": "built from PROTOCOL.u2f in Go: an Ed25519 key signs the payload a security key would",
+   "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIB5pnyOzOY659Sfy7oi2gBb7VYO78pysFCEa2Wc591NuAAAABHNzaDo=",
+   "message": "oas-person\n{\"choice\":\"yes\",\"entry\":\"sha256:3f9c0a17b2000000000000000000000000000000000000000000000000000000\",\"kind\":\"vote.cast\",\"principal\":\"anon:1a2b3c4d5e6f7a8b\",\"proposal\":\"p-3f9c0a17b2\",\"round\":5120400,\"rules\":7,\"swarm\":\"oas1qwy4vectorswarm\",\"type\":\"juror.seat\",\"value\":\"{\\\"member\\\":\\\"cx-lynx\\\"}\"}",
+   "signature": "U1NIU0lHAAAAAQAAAEoAAAAac2stc3NoLWVkMjU1MTlAb3BlbnNzaC5jb20AAAAgHmmfI7M5jrn1J/LuiLaAFvtVg7vynKwUIRrZZzn3U24AAAAEc3NoOgAAAApvYXMtcGVyc29uAAAAAAAAAAZzaGE1MTIAAABnAAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAQEVThX4+i9fT0xkqFS5eSiWdWMvo1peMKudS2MBr1l5rCbWzZfOq5tqblgvTm4NT/0M916qclxED40ByVIn3gAQFAAAAAA==",
+   "valid": false,
+   "error": "the signature doesn't verify",
+   "openssh": false
+  },
+  {
+   "name": "sk-ssh-ed25519, the key's application changed",
+   "source": "built from PROTOCOL.u2f in Go: an Ed25519 key signs the payload a security key would",
+   "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIB5pnyOzOY659Sfy7oi2gBb7VYO78pysFCEa2Wc591NuAAAAB3NzaDpvYXM=",
+   "message": "oas-person\n{\"choice\":\"yes\",\"entry\":\"sha256:3f9c0a17b2000000000000000000000000000000000000000000000000000000\",\"kind\":\"vote.cast\",\"principal\":\"anon:1a2b3c4d5e6f7a8b\",\"proposal\":\"p-3f9c0a17b2\",\"round\":5120400,\"rules\":7,\"swarm\":\"oas1qwy4vectorswarm\",\"type\":\"juror.seat\",\"value\":\"{\\\"member\\\":\\\"cx-lynx\\\"}\"}",
+   "signature": "U1NIU0lHAAAAAQAAAEoAAAAac2stc3NoLWVkMjU1MTlAb3BlbnNzaC5jb20AAAAgHmmfI7M5jrn1J/LuiLaAFvtVg7vynKwUIRrZZzn3U24AAAAEc3NoOgAAAApvYXMtcGVyc29uAAAAAAAAAAZzaGE1MTIAAABnAAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAQEVThX4+i9fT0xkqFS5eSiWdWMvo1peMKudS2MBr1l5rCbWzZfOq5tqblgvTm4NT/0M916qclxED40ByVIn3gAQBAAAAAA==",
+   "valid": false,
+   "error": "the signature is by SHA256:64Mo1p2Uc/Ok6c7/CC7m0AYLAYNtebhyewr91F965EA, not SHA256:MnfRH2cCR7xw+nOdoKfyremkt3NmCNdb9vvxJ3filk8",
+   "openssh": false
+  },
+  {
+   "name": "sk-ssh-ed25519, an ssh-ed25519 signature inside",
+   "source": "built from PROTOCOL.u2f in Go: an Ed25519 key signs the payload a security key would",
+   "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIB5pnyOzOY659Sfy7oi2gBb7VYO78pysFCEa2Wc591NuAAAABHNzaDo=",
+   "message": "oas-person\n{\"choice\":\"yes\",\"entry\":\"sha256:3f9c0a17b2000000000000000000000000000000000000000000000000000000\",\"kind\":\"vote.cast\",\"principal\":\"anon:1a2b3c4d5e6f7a8b\",\"proposal\":\"p-3f9c0a17b2\",\"round\":5120400,\"rules\":7,\"swarm\":\"oas1qwy4vectorswarm\",\"type\":\"juror.seat\",\"value\":\"{\\\"member\\\":\\\"cx-lynx\\\"}\"}",
+   "signature": "U1NIU0lHAAAAAQAAAEoAAAAac2stc3NoLWVkMjU1MTlAb3BlbnNzaC5jb20AAAAgHmmfI7M5jrn1J/LuiLaAFvtVg7vynKwUIRrZZzn3U24AAAAEc3NoOgAAAApvYXMtcGVyc29uAAAAAAAAAAZzaGE1MTIAAABYAAAAC3NzaC1lZDI1NTE5AAAAQEVThX4+i9fT0xkqFS5eSiWdWMvo1peMKudS2MBr1l5rCbWzZfOq5tqblgvTm4NT/0M916qclxED40ByVIn3gAQBAAAAAA==",
+   "valid": false,
+   "error": "a sk-ssh-ed25519@openssh.com key's signature is of type \"ssh-ed25519\"",
+   "openssh": false
+  },
+  {
+   "name": "the namespace file",
+   "source": "ssh-keygen -Y sign -n oas-person -f <key> with -n file",
+   "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+   "message": "oas-person\n{\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"kind\":\"principal.person_key\",\"principal\":\"anon:1a2b3c4d5e6f7a8b\",\"recovery\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbx8LOTKuLIsxrQBnoDFQo1ziCluf5gw2o1R90yzF9\",\"rules\":7,\"swarm\":\"oas1qwy4vectorswarm\"}",
+   "signature": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgcVNls27f6NtgmsPC3dnsPw+6TD74hGeLC5ub/YW7koUAAAAEZmlsZQAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAEDxzbevLrx/5cEpKBdJCOLUfRwrQhTAxfu45NUMmkXN8IxdBz8Siioo+2XBCQemH6/+pIS7j1IuG1/FxT+p52gP",
+   "valid": false,
+   "error": "the signature is in the namespace \"file\", not oas-person",
+   "openssh": false
+  },
+  {
+   "name": "the namespace git",
+   "source": "ssh-keygen -Y sign -n oas-person -f <key> with -n git",
+   "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+   "message": "oas-person\n{\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"kind\":\"principal.person_key\",\"principal\":\"anon:1a2b3c4d5e6f7a8b\",\"recovery\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbx8LOTKuLIsxrQBnoDFQo1ziCluf5gw2o1R90yzF9\",\"rules\":7,\"swarm\":\"oas1qwy4vectorswarm\"}",
+   "signature": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgcVNls27f6NtgmsPC3dnsPw+6TD74hGeLC5ub/YW7koUAAAADZ2l0AAAAAAAAAAZzaGE1MTIAAABTAAAAC3NzaC1lZDI1NTE5AAAAQG9Dal2zuCxHgFgK4GZxXJbTtDHIbcXlOK8I+nuZFbsdgy0btxsPsJ0G8J2Df/6BZzTArZEY6PFo7Xxco5NxYAg=",
+   "valid": false,
+   "error": "the signature is in the namespace \"git\", not oas-person",
+   "openssh": false
+  },
+  {
+   "name": "a byte after the blob",
+   "source": "ssh-keygen -Y sign -n oas-person -f <key>, then a byte appended",
+   "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+   "message": "oas-person\n{\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"kind\":\"principal.person_key\",\"principal\":\"anon:1a2b3c4d5e6f7a8b\",\"recovery\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbx8LOTKuLIsxrQBnoDFQo1ziCluf5gw2o1R90yzF9\",\"rules\":7,\"swarm\":\"oas1qwy4vectorswarm\"}",
+   "signature": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgcVNls27f6NtgmsPC3dnsPw+6TD74hGeLC5ub/YW7koUAAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAEAfHCkWXc64uAQp913t0/ePRC3Q4ayfYL0VK8tm6r7F/V7ECDTY4BDCy4FY8lIG4JiI39av0pHsUI9d0CBO23ELAA==",
+   "valid": false,
+   "error": "the SSHSIG signature doesn't parse: 1 bytes after its end",
+   "openssh": false
+  },
+  {
+   "name": "a byte after the signature inside the blob",
+   "source": "ssh-keygen -Y sign -n oas-person -f <key>, then a byte appended to its signature",
+   "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+   "message": "oas-person\n{\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"kind\":\"principal.person_key\",\"principal\":\"anon:1a2b3c4d5e6f7a8b\",\"recovery\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbx8LOTKuLIsxrQBnoDFQo1ziCluf5gw2o1R90yzF9\",\"rules\":7,\"swarm\":\"oas1qwy4vectorswarm\"}",
+   "signature": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgcVNls27f6NtgmsPC3dnsPw+6TD74hGeLC5ub/YW7koUAAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAVAAAAAtzc2gtZWQyNTUxOQAAAEAfHCkWXc64uAQp913t0/ePRC3Q4ayfYL0VK8tm6r7F/V7ECDTY4BDCy4FY8lIG4JiI39av0pHsUI9d0CBO23ELAA==",
+   "valid": false,
+   "error": "the signature inside the SSHSIG doesn't parse: 1 bytes after its end",
+   "openssh": false
+  },
+  {
+   "name": "a reserved field that isn't empty",
+   "source": "persontest: the signature ssh-keygen makes, with \"x\" in the reserved field it doesn't sign",
+   "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+   "message": "oas-person\n{\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"kind\":\"principal.person_key\",\"principal\":\"anon:1a2b3c4d5e6f7a8b\",\"recovery\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbx8LOTKuLIsxrQBnoDFQo1ziCluf5gw2o1R90yzF9\",\"rules\":7,\"swarm\":\"oas1qwy4vectorswarm\"}",
+   "signature": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgcVNls27f6NtgmsPC3dnsPw+6TD74hGeLC5ub/YW7koUAAAAKb2FzLXBlcnNvbgAAAAF4AAAABnNoYTUxMgAAAFMAAAALc3NoLWVkMjU1MTkAAABAHxwpFl3OuLgEKfdd7dP3j0Qt0OGsn2C9FSvLZuq+xf1exAg02OAQwsuBWPJSBuCYiN/Wr9KR7FCPXdAgTttxCw==",
+   "valid": false,
+   "error": "an SSHSIG signature's reserved field is empty",
+   "openssh": true
+  },
+  {
+   "name": "version 0",
+   "source": "persontest: the signature ssh-keygen makes, with version 0",
+   "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+   "message": "oas-person\n{\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"kind\":\"principal.person_key\",\"principal\":\"anon:1a2b3c4d5e6f7a8b\",\"recovery\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbx8LOTKuLIsxrQBnoDFQo1ziCluf5gw2o1R90yzF9\",\"rules\":7,\"swarm\":\"oas1qwy4vectorswarm\"}",
+   "signature": "U1NIU0lHAAAAAAAAADMAAAALc3NoLWVkMjU1MTkAAAAgcVNls27f6NtgmsPC3dnsPw+6TD74hGeLC5ub/YW7koUAAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAEAfHCkWXc64uAQp913t0/ePRC3Q4ayfYL0VK8tm6r7F/V7ECDTY4BDCy4FY8lIG4JiI39av0pHsUI9d0CBO23EL",
+   "valid": false,
+   "error": "an SSHSIG signature is version 1, not 0",
+   "openssh": true
+  },
+  {
+   "name": "version 2",
+   "source": "persontest: the signature ssh-keygen makes, version 2",
+   "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+   "message": "oas-person\n{\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"kind\":\"principal.person_key\",\"principal\":\"anon:1a2b3c4d5e6f7a8b\",\"recovery\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbx8LOTKuLIsxrQBnoDFQo1ziCluf5gw2o1R90yzF9\",\"rules\":7,\"swarm\":\"oas1qwy4vectorswarm\"}",
+   "signature": "U1NIU0lHAAAAAgAAADMAAAALc3NoLWVkMjU1MTkAAAAgcVNls27f6NtgmsPC3dnsPw+6TD74hGeLC5ub/YW7koUAAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAEAfHCkWXc64uAQp913t0/ePRC3Q4ayfYL0VK8tm6r7F/V7ECDTY4BDCy4FY8lIG4JiI39av0pHsUI9d0CBO23EL",
+   "valid": false,
+   "error": "an SSHSIG signature is version 1, not 2",
+   "openssh": false
+  },
+  {
+   "name": "the hash sha384",
+   "source": "persontest",
+   "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+   "message": "oas-person\n{\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"kind\":\"principal.person_key\",\"principal\":\"anon:1a2b3c4d5e6f7a8b\",\"recovery\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbx8LOTKuLIsxrQBnoDFQo1ziCluf5gw2o1R90yzF9\",\"rules\":7,\"swarm\":\"oas1qwy4vectorswarm\"}",
+   "signature": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgcVNls27f6NtgmsPC3dnsPw+6TD74hGeLC5ub/YW7koUAAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhMzg0AAAAUwAAAAtzc2gtZWQyNTUxOQAAAEAwXtKLIjg2Qsxv89lJtmdXZS1uwh3+1RlOcgUXRoOaLi6bxS5m4JO+7/n6ekngypbYuVude7WTCHo/UTN4loUK",
+   "valid": false,
+   "error": "an SSHSIG signature's hash is sha512 or sha256, not \"sha384\"",
+   "openssh": false
+  },
+  {
+   "name": "the hash SHA512",
+   "source": "persontest",
+   "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+   "message": "oas-person\n{\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"kind\":\"principal.person_key\",\"principal\":\"anon:1a2b3c4d5e6f7a8b\",\"recovery\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbx8LOTKuLIsxrQBnoDFQo1ziCluf5gw2o1R90yzF9\",\"rules\":7,\"swarm\":\"oas1qwy4vectorswarm\"}",
+   "signature": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgcVNls27f6NtgmsPC3dnsPw+6TD74hGeLC5ub/YW7koUAAAAKb2FzLXBlcnNvbgAAAAAAAAAGU0hBNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAEDDI63OZLnNriVAi63FEXH9Sj9qOcXSttS4VTK5HGtSHHTFovNRntWzc66/bCDRCQhmwB8T7ylixMNiti9NSZ0P",
+   "valid": false,
+   "error": "an SSHSIG signature's hash is sha512 or sha256, not \"SHA512\"",
+   "openssh": false
+  },
+  {
+   "name": "a signature by another key than the one named",
+   "source": "ssh-keygen -Y sign -n oas-person -f <key>",
+   "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+   "message": "oas-person\n{\"choice\":\"yes\",\"entry\":\"sha256:3f9c0a17b2000000000000000000000000000000000000000000000000000000\",\"kind\":\"vote.cast\",\"principal\":\"anon:1a2b3c4d5e6f7a8b\",\"proposal\":\"p-3f9c0a17b2\",\"round\":5120400,\"rules\":7,\"swarm\":\"oas1qwy4vectorswarm\",\"type\":\"juror.seat\",\"value\":\"{\\\"member\\\":\\\"cx-lynx\\\"}\"}",
+   "signature": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgCR+d3slROEmqASvu3Q+fhO2TWlAgqJKKFiMIRO+gjJUAAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAED7WrmZHnqNhPBs7raYCDo7xdpVVIQrHaphAsY3PDI6p0eE3k6hr+pfGmGYWEUXgTP3W385bnQBiSswxxp+rmQD",
+   "valid": false,
+   "error": "the signature is by SHA256:V8I+KrSt2g1FU39tnZ3v5C2/LX8RlreRiJhWLJ7fkI4, not SHA256:4nHQzHdRkBA9flLZ0qIpIdOjcVhW490EpDCH/A89A+s",
+   "openssh": false
+  },
+  {
+   "name": "a signature of another message",
+   "source": "ssh-keygen -Y sign -n oas-person -f <key>",
+   "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+   "message": "oas-person\n{\"choice\":\"yes\",\"entry\":\"sha256:3f9c0a17b2000000000000000000000000000000000000000000000000000000\",\"kind\":\"vote.cast\",\"principal\":\"anon:1a2b3c4d5e6f7a8b\",\"proposal\":\"p-3f9c0a17b2\",\"round\":5120400,\"rules\":7,\"swarm\":\"oas1qwy4vectorswarm\",\"type\":\"juror.seat\",\"value\":\"{\\\"member\\\":\\\"cx-lynx\\\"}\"}",
+   "signature": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgcVNls27f6NtgmsPC3dnsPw+6TD74hGeLC5ub/YW7koUAAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAEAfHCkWXc64uAQp913t0/ePRC3Q4ayfYL0VK8tm6r7F/V7ECDTY4BDCy4FY8lIG4JiI39av0pHsUI9d0CBO23EL",
+   "valid": false,
+   "error": "the signature doesn't verify",
+   "openssh": false
+  },
+  {
+   "name": "the magic SSHSIH",
+   "source": "ssh-keygen -Y sign -n oas-person -f <key>, its magic changed",
+   "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+   "message": "oas-person\n{\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"kind\":\"principal.person_key\",\"principal\":\"anon:1a2b3c4d5e6f7a8b\",\"recovery\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbx8LOTKuLIsxrQBnoDFQo1ziCluf5gw2o1R90yzF9\",\"rules\":7,\"swarm\":\"oas1qwy4vectorswarm\"}",
+   "signature": "U1NIU0lIAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgcVNls27f6NtgmsPC3dnsPw+6TD74hGeLC5ub/YW7koUAAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAEAfHCkWXc64uAQp913t0/ePRC3Q4ayfYL0VK8tm6r7F/V7ECDTY4BDCy4FY8lIG4JiI39av0pHsUI9d0CBO23EL",
+   "valid": false,
+   "error": "an SSHSIG signature starts with SSHSIG",
+   "openssh": false
+  },
+  {
+   "name": "cut short",
+   "source": "ssh-keygen -Y sign -n oas-person -f <key>, its last byte cut",
+   "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+   "message": "oas-person\n{\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"kind\":\"principal.person_key\",\"principal\":\"anon:1a2b3c4d5e6f7a8b\",\"recovery\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbx8LOTKuLIsxrQBnoDFQo1ziCluf5gw2o1R90yzF9\",\"rules\":7,\"swarm\":\"oas1qwy4vectorswarm\"}",
+   "signature": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgcVNls27f6NtgmsPC3dnsPw+6TD74hGeLC5ub/YW7koUAAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAEAfHCkWXc64uAQp913t0/ePRC3Q4ayfYL0VK8tm6r7F/V7ECDTY4BDCy4FY8lIG4JiI39av0pHsUI9d0CBO23E=",
+   "valid": false,
+   "error": "the SSHSIG signature doesn't parse: a string runs past its end",
+   "openssh": false
+  },
+  {
+   "name": "S not reduced",
+   "source": "persontest: the signature ssh-keygen makes, with L added to its S",
+   "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+   "message": "oas-person\n{\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"kind\":\"principal.person_key\",\"principal\":\"anon:1a2b3c4d5e6f7a8b\",\"recovery\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbx8LOTKuLIsxrQBnoDFQo1ziCluf5gw2o1R90yzF9\",\"rules\":7,\"swarm\":\"oas1qwy4vectorswarm\"}",
+   "signature": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgcVNls27f6NtgmsPC3dnsPw+6TD74hGeLC5ub/YW7koUAAAAKb2FzLXBlcnNvbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAEAfHCkWXc64uAQp913t0/ePRC3Q4ayfYL0VK8tm6r7F/UuY/pDyQyMaoh5QlTEAv62I39av0pHsUI9d0CBO23Eb",
+   "valid": false,
+   "error": "the signature doesn't verify"
+  },
+  {
+   "name": "an ECDSA key",
+   "source": "persontest",
+   "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+   "message": "oas-person\n{\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"kind\":\"principal.person_key\",\"principal\":\"anon:1a2b3c4d5e6f7a8b\",\"recovery\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbx8LOTKuLIsxrQBnoDFQo1ziCluf5gw2o1R90yzF9\",\"rules\":7,\"swarm\":\"oas1qwy4vectorswarm\"}",
+   "signature": "U1NIU0lHAAAAAQAAAGgAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAAhuaXN0cDI1NgAAAEEEBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwAAAApvYXMtcGVyc29uAAAAAAAAAAZzaGE1MTIAAABjAAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAABIAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB",
+   "valid": false,
+   "error": "a person key is ssh-ed25519 or sk-ssh-ed25519@openssh.com, not \"ecdsa-sha2-nistp256\"",
+   "openssh": false
+  }
+ ]
+}

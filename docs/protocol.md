@@ -24,6 +24,8 @@ all replicas agree on the swarm's state.
 | Proposal id | `p-` + the first 10 hex digits of the `proposal.create` message id |
 | Principal | `anon:` + the first 16 hex digits of the member's genesis or join message id. Every member has its own in v0.1; the review rule compares principals |
 | Thread | A message's A2A `contextId`: the swarm id for swarm-wide messages, the creating message's id for a task or a proposal |
+| Person key | A person's own key, never an agent's: `ssh-ed25519` or `sk-ssh-ed25519@openssh.com`, written as `authorized_keys` writes it, `<type> <base64 of the key blob>` without a comment, at most 256 bytes ([Person keys](#person-keys)) |
+| Person key fingerprint | `SHA256:` + the unpadded standard base64 of the SHA-256 of the key's blob, as `ssh-keygen -l` prints it |
 
 The A2A `messageId` is a random 16-byte hex string. It is not the message id above.
 
@@ -567,6 +569,7 @@ of established principals while there are fewer, and at least one.
 
 An action kind the rules don't know is accepted when the author and chain rules hold, and it changes nothing but
 the author's chain. A newer client's message therefore doesn't break an older replica.
+`principal.person_key` is one under every rules version so far ([Person keys](#person-keys)).
 
 ## Governance
 
@@ -2174,6 +2177,84 @@ among members not yet matched that have a harness, haven't left, logged a messag
 bid but on such a task, and would be offered it. The offer names the member's match first; when another member
 claimed the match within its window, the offer is to contest it. `swarm_tasks` shows each task's unmet needs
 (`waiting_on`) and its window (`claim_note`).
+
+## Person keys
+
+A person key is the key of the person behind a principal, kept away from every agent of it. Rules 7, planned, will
+have people sign constitutional changes with it; no rules version reads it yet. Rules 1 to 5 keep a
+`principal.person_key` as an unknown kind, which changes only its author's chain, and ignore a `person_sig` field on a
+`proposal.create` or a `vote.cast`, a field no rule names, so the vote counts as its agent's. A swarm on today's rules
+can log bindings and person-signed votes, and its state and roots are what they would be without them
+(`conformance/state/edge-person.json`, `state4/vectors-person.json`, `state5/vectors-person.json`). What follows is
+`internal/person`, which the vectors in `conformance/person/` pin ([conformance.md](conformance.md)).
+
+**Keys.** Two types, both Ed25519, so no replica needs a second curve: `ssh-ed25519`, a software key in a file
+encrypted with a passphrase, and `sk-ssh-ed25519@openssh.com`, a key on a FIDO security key (`ssh-keygen -t ed25519-sk
+-O verify-required`). A key's blob is SSH's wire format with nothing after it: the type, the 32-byte public key and,
+for a security key, its application, which starts with `ssh:`. Its text is the type, one space and the blob in
+standard base64 with its padding, the only encoding of those bytes; the type must be the blob's.
+
+**Signatures.** A person signs with SSHSIG (OpenSSH's `PROTOCOL.sshsig`) in the namespace `oas-person`, as `ssh-keygen
+-Y sign -n oas-person` signs; an entry carries the blob in standard base64, at most 1,024 bytes. The blob is read
+exactly, with nothing after it:
+
+| Field | Value |
+|---|---|
+| magic | the 6 bytes `SSHSIG` |
+| version | uint32 1 |
+| public key | string: the blob of the key the signature is checked against, byte for byte |
+| namespace | string `oas-person` |
+| reserved | string, empty |
+| hash | string `sha512` or `sha256` |
+| signature | string: for `ssh-ed25519`, its type and the 64-byte signature; for a security key, its type, the 64 bytes, a flags byte and a uint32 counter; nothing after either |
+
+The signed data is the magic, then as strings the namespace, the empty reserved field, the hash's name and the
+message's hash. An `ssh-ed25519` signature is RFC 8032's over the signed data, with S reduced. A security key's is over
+SHA-256 of its application, the flags byte, the counter (big-endian) and SHA-256 of the signed data, and its flags
+must say the person touched it (user presence, `0x01`); user verification (`0x04`) isn't required. These rules are
+stricter than `ssh-keygen -Y verify`, which also takes another version than 1, a reserved field that isn't empty and,
+in the builds tested, a security key's signature without user presence. Everything they accept, `ssh-keygen -Y
+verify` accepts (`internal/person`'s tests check, with OpenSSH where it is installed).
+
+**Statements.** What a person signs is a statement: the ASCII line `oas-person`, a newline, and the JCS form of an
+object holding `kind`, `swarm` (the swarm id), `rules` (7: the version whose text defines the statement) and
+`principal`, and per kind the fields below. A field that would be empty, false, zero or an empty object is left out.
+Nothing takes a statement from an entry: a reader rebuilds it from the entry's fields, its author's principal and the
+state, and checks a signature only against those bytes.
+
+| `kind` | Also |
+|---|---|
+| `principal.person_key` | `key`, `recovery`, `previous` (`{"key", "recovery"}` as bound when signed), `admitted_by`, `strike` |
+| `proposal.create` | `type`, `value`, `rationale`, as the entry holds them, and `round` |
+| `vote.cast` | `proposal`, `entry` (the full `sha256:` id of its `proposal.create`), `type`, `value`, `choice`, `round` |
+
+**Bindings.** `principal.person_key` carries `key` and `recovery`, the principal's binding after the entry, each a key
+or empty; `admitted_by`, the admitting principal of a first binding; `strike`; and `sigs`, one to three
+`{"key": <fingerprint>, "sig": <SSHSIG>}`, each over the binding statement. A change of binding must be signed by every
+key it binds anew and by the key the binding as it stands asks for:
+
+| Binding now | Also signed by |
+|---|---|
+| none | the bound key of `admitted_by`; nothing more for the swarm's root |
+| a key, no recovery key | the current key |
+| a recovery key | the recovery key |
+| a key, removed while the recovery key stays | the key or the recovery key |
+
+`sigs` must hold exactly those, one per key, each checking out. A binding that changes nothing, binds one key as both
+`key` and `recovery`, makes a first binding without a key, or names `admitted_by` where the principal has a binding
+is wrong whatever the state. What needs the state (keys bound before, members' keys, who may admit, the root) is rules
+7's.
+
+A vote or a proposal carries `person_sig` = `{"round", "sig"}`.
+
+**Carrying a binding.** A person binds and admits on their own device (`oas person bind`, `oas person admit`), which
+prints the binding as one line, `oas-person-bind:` and the base64url (unpadded) of the JCS form of `{"swarm",
+"principal", "previous", "action", "admitter"}`: `action` the `principal.person_key` as it will be sent, `previous`
+the binding it replaces and `admitter` the admitting principal's key, which the signatures cover but the entry doesn't
+carry. An agent of that principal sends it (`oas person attach`, the bridge's `POST /person-key`). The bridge refuses
+the line unless it names this swarm and this member's principal, the member is current and not custodial, and every
+signature the change needs is on it and checks out against `previous` and `admitter` as the line gives them, since no
+state before rules 7 holds bindings to check them against.
 
 ## What a bridge checks
 

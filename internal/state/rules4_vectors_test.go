@@ -29,7 +29,7 @@ func rules4Vectors() []vector {
 	for _, f := range []func() []vector{quorumVectors, thresholdVectors, typeVectors, lazyVectors, voterGrantVectors,
 		electorateVectors, extensionVectors, orderVectors, cooldownVectors, activationVectors, upgradeEndVectors,
 		sponsorVectors, beaconVectors, roleVectors, charterVectors, olderRulesVectors, miscVectors, drawVectors,
-		seenRoundVectors, strictVectors, proofVectors, edgeVectors4} {
+		seenRoundVectors, strictVectors, proofVectors, edgeVectors4, personVectors4} {
 		vs = append(vs, f()...)
 	}
 	return vs

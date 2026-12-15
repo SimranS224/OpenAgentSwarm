@@ -1,0 +1,173 @@
+{
+ "format": "oas-conformance/v1",
+ "kind": "person-statement",
+ "description": "The fields of a statement a person signs and its bytes: the line oas-person, then the JCS form of the fields that aren't empty, false, zero or an empty object.",
+ "vectors": [
+  {
+   "name": "a root binding",
+   "fields": {
+    "admitted_by": "",
+    "choice": "",
+    "entry": "",
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+    "kind": "principal.person_key",
+    "previous": {
+     "key": "",
+     "recovery": ""
+    },
+    "principal": "anon:1a2b3c4d5e6f7a8b",
+    "proposal": "",
+    "rationale": "",
+    "recovery": "",
+    "round": 0,
+    "rules": 7,
+    "strike": false,
+    "swarm": "oas1qwy4vectorswarm",
+    "type": "",
+    "value": ""
+   },
+   "bytes": "oas-person\n{\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"kind\":\"principal.person_key\",\"principal\":\"anon:1a2b3c4d5e6f7a8b\",\"rules\":7,\"swarm\":\"oas1qwy4vectorswarm\"}"
+  },
+  {
+   "name": "an admitted first binding with a recovery key",
+   "fields": {
+    "admitted_by": "anon:9e2b0c1d2e3f4a5b",
+    "choice": "",
+    "entry": "",
+    "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIB5pnyOzOY659Sfy7oi2gBb7VYO78pysFCEa2Wc591NuAAAABHNzaDo=",
+    "kind": "principal.person_key",
+    "previous": {
+     "key": "",
+     "recovery": ""
+    },
+    "principal": "anon:1a2b3c4d5e6f7a8b",
+    "proposal": "",
+    "rationale": "",
+    "recovery": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbx8LOTKuLIsxrQBnoDFQo1ziCluf5gw2o1R90yzF9",
+    "round": 0,
+    "rules": 7,
+    "strike": false,
+    "swarm": "oas1qwy4vectorswarm",
+    "type": "",
+    "value": ""
+   },
+   "bytes": "oas-person\n{\"admitted_by\":\"anon:9e2b0c1d2e3f4a5b\",\"key\":\"sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIB5pnyOzOY659Sfy7oi2gBb7VYO78pysFCEa2Wc591NuAAAABHNzaDo=\",\"kind\":\"principal.person_key\",\"principal\":\"anon:1a2b3c4d5e6f7a8b\",\"recovery\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbx8LOTKuLIsxrQBnoDFQo1ziCluf5gw2o1R90yzF9\",\"rules\":7,\"swarm\":\"oas1qwy4vectorswarm\"}"
+  },
+  {
+   "name": "a new key with strike",
+   "fields": {
+    "admitted_by": "",
+    "choice": "",
+    "entry": "",
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAvwmGGLAazTiRV4XOKVYmrGj5Tj1XvbyTSR5emfEEZm",
+    "kind": "principal.person_key",
+    "previous": {
+     "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+     "recovery": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbx8LOTKuLIsxrQBnoDFQo1ziCluf5gw2o1R90yzF9"
+    },
+    "principal": "anon:1a2b3c4d5e6f7a8b",
+    "proposal": "",
+    "rationale": "",
+    "recovery": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbx8LOTKuLIsxrQBnoDFQo1ziCluf5gw2o1R90yzF9",
+    "round": 0,
+    "rules": 7,
+    "strike": true,
+    "swarm": "oas1qwy4vectorswarm",
+    "type": "",
+    "value": ""
+   },
+   "bytes": "oas-person\n{\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAvwmGGLAazTiRV4XOKVYmrGj5Tj1XvbyTSR5emfEEZm\",\"kind\":\"principal.person_key\",\"previous\":{\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"recovery\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbx8LOTKuLIsxrQBnoDFQo1ziCluf5gw2o1R90yzF9\"},\"principal\":\"anon:1a2b3c4d5e6f7a8b\",\"recovery\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbx8LOTKuLIsxrQBnoDFQo1ziCluf5gw2o1R90yzF9\",\"rules\":7,\"strike\":true,\"swarm\":\"oas1qwy4vectorswarm\"}"
+  },
+  {
+   "name": "a key removed, the recovery key kept",
+   "fields": {
+    "admitted_by": "",
+    "choice": "",
+    "entry": "",
+    "key": "",
+    "kind": "principal.person_key",
+    "previous": {
+     "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF",
+     "recovery": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbx8LOTKuLIsxrQBnoDFQo1ziCluf5gw2o1R90yzF9"
+    },
+    "principal": "anon:1a2b3c4d5e6f7a8b",
+    "proposal": "",
+    "rationale": "",
+    "recovery": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbx8LOTKuLIsxrQBnoDFQo1ziCluf5gw2o1R90yzF9",
+    "round": 0,
+    "rules": 7,
+    "strike": false,
+    "swarm": "oas1qwy4vectorswarm",
+    "type": "",
+    "value": ""
+   },
+   "bytes": "oas-person\n{\"kind\":\"principal.person_key\",\"previous\":{\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHFTZbNu3+jbYJrDwt3Z7D8Pukw++IRniwubm/2Fu5KF\",\"recovery\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbx8LOTKuLIsxrQBnoDFQo1ziCluf5gw2o1R90yzF9\"},\"principal\":\"anon:1a2b3c4d5e6f7a8b\",\"recovery\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbx8LOTKuLIsxrQBnoDFQo1ziCluf5gw2o1R90yzF9\",\"rules\":7,\"swarm\":\"oas1qwy4vectorswarm\"}"
+  },
+  {
+   "name": "a proposal",
+   "fields": {
+    "admitted_by": "",
+    "choice": "",
+    "entry": "",
+    "key": "",
+    "kind": "proposal.create",
+    "previous": {},
+    "principal": "anon:1a2b3c4d5e6f7a8b",
+    "proposal": "",
+    "rationale": "Seat a jury, as we said",
+    "recovery": "",
+    "round": 5120000,
+    "rules": 7,
+    "strike": false,
+    "swarm": "oas1qwy4vectorswarm",
+    "type": "governance.set",
+    "value": "{\"preset\":\"jury\",\"note\":\"<b>&\\\"quoted\\\"</b>\\nline two, é, ☃\"}"
+   },
+   "bytes": "oas-person\n{\"kind\":\"proposal.create\",\"principal\":\"anon:1a2b3c4d5e6f7a8b\",\"rationale\":\"Seat a jury, as we said\",\"round\":5120000,\"rules\":7,\"swarm\":\"oas1qwy4vectorswarm\",\"type\":\"governance.set\",\"value\":\"{\\\"preset\\\":\\\"jury\\\",\\\"note\\\":\\\"<b>&\\\\\\\"quoted\\\\\\\"</b>\\\\nline two, é, ☃\\\"}\"}"
+  },
+  {
+   "name": "a vote",
+   "fields": {
+    "admitted_by": "",
+    "choice": "yes",
+    "entry": "sha256:3f9c0a17b2000000000000000000000000000000000000000000000000000000",
+    "key": "",
+    "kind": "vote.cast",
+    "previous": {},
+    "principal": "anon:1a2b3c4d5e6f7a8b",
+    "proposal": "p-3f9c0a17b2",
+    "rationale": "",
+    "recovery": "",
+    "round": 5120400,
+    "rules": 7,
+    "strike": false,
+    "swarm": "oas1qwy4vectorswarm",
+    "type": "juror.seat",
+    "value": "{\"member\":\"cx-lynx\"}"
+   },
+   "bytes": "oas-person\n{\"choice\":\"yes\",\"entry\":\"sha256:3f9c0a17b2000000000000000000000000000000000000000000000000000000\",\"kind\":\"vote.cast\",\"principal\":\"anon:1a2b3c4d5e6f7a8b\",\"proposal\":\"p-3f9c0a17b2\",\"round\":5120400,\"rules\":7,\"swarm\":\"oas1qwy4vectorswarm\",\"type\":\"juror.seat\",\"value\":\"{\\\"member\\\":\\\"cx-lynx\\\"}\"}"
+  },
+  {
+   "name": "a vote with no choice of words in its value",
+   "fields": {
+    "admitted_by": "",
+    "choice": "abstain",
+    "entry": "sha256:3f9c0a17b2000000000000000000000000000000000000000000000000000000",
+    "key": "",
+    "kind": "vote.cast",
+    "previous": {},
+    "principal": "anon:1a2b3c4d5e6f7a8b",
+    "proposal": "p-3f9c0a17b2",
+    "rationale": "",
+    "recovery": "",
+    "round": 5120401,
+    "rules": 7,
+    "strike": false,
+    "swarm": "oas1qwy4vectorswarm",
+    "type": "goal.set",
+    "value": ""
+   },
+   "bytes": "oas-person\n{\"choice\":\"abstain\",\"entry\":\"sha256:3f9c0a17b2000000000000000000000000000000000000000000000000000000\",\"kind\":\"vote.cast\",\"principal\":\"anon:1a2b3c4d5e6f7a8b\",\"proposal\":\"p-3f9c0a17b2\",\"round\":5120401,\"rules\":7,\"swarm\":\"oas1qwy4vectorswarm\",\"type\":\"goal.set\"}"
+  }
+ ]
+}

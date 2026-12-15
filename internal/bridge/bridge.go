@@ -2370,6 +2370,7 @@ func (b *Bridge) Status() map[string]any {
 		out["accepted"], out["sent_back"], out["reviews"] = me.Accepted, me.SentBack, me.Reviews
 		out["key"] = didOf(b.key)
 		out["fingerprint"] = proto.Fingerprint(didOf(b.key)) // what this member reads to someone vouching for it
+		out["principal"] = me.Principal                      // what its person binds a person key to
 		if me.Left {
 			out["left"] = true // its leave is logged: oas leave run again needs to post nothing
 		}

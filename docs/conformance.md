@@ -14,13 +14,15 @@ implementation of OpenAgentSwarm in another language can run the same files.
 | `map/` | Rules 4's state map: roots of sets of leaves, and proofs that a key holds a value or nothing; rules 5's multiproofs of several keys at once | `internal/smt` |
 | `exit/` | Rules 5's exit certificates, checked against the state root of the base's checkpoint, valid and tampered | `internal/exitcert` |
 | `beacon/` | drand beacons (`bls-unchained-g1-rfc9380`, quicknet's scheme): real quicknet rounds and a test chain's, valid and not | `internal/beacon` |
+| `person/` | Person keys ([protocol.md](protocol.md#person-keys)): key texts and fingerprints, SSHSIG signatures, the statements a person signs, and bindings' signatures | `internal/person` |
 
 Every expected value in a file is what the Go code computes. The tests that write them fail when a file differs from
 what the code would write, so CI fails on stale vectors; regenerate them with
 
 ```sh
 go test ./internal/conformance/ ./internal/state/ ./internal/smt/ ./internal/beacon/ ./internal/exitcert/ \
-  -run 'TestVectorsCurrent|TestStateVectorsCurrent|TestStateVectors45Current|TestMapVectorsCurrent|TestBeaconVectorsCurrent|TestCertificateVectorsCurrent' -update
+  ./internal/person/ \
+  -run 'TestVectorsCurrent|TestStateVectorsCurrent|TestStateVectors45Current|TestMapVectorsCurrent|TestBeaconVectorsCurrent|TestCertificateVectorsCurrent|TestPersonVectorsCurrent' -update
 ```
 
 and commit the result. A change that moves a vector changes the protocol or its reference implementation, and the diff
@@ -191,6 +193,44 @@ big-endian), the `signature` (a compressed G1 point), `valid` (whether it verifi
 G1 per RFC 9380 with the DST `BLS_SIG_BLS12381G1_XMD:SHA-256_SSWU_RO_NUL_`), and, for a valid one, its `randomness`,
 the SHA-256 of the signature's bytes. The quicknet rounds are drand's own, read from its API.
 
+### `person-key` (`person/keys.json`)
+
+Person key texts: `text`, `valid`, and for a valid one its `type`, `fingerprint` and, for a security key,
+`application`. The invalid ones carry a comment, a trailing newline, two spaces or a tab for the space, a type that
+isn't the blob's, base64 without its padding, with a newline inside or in the URL alphabet, a byte after the blob, a
+public key of 31 or 33 bytes, a security key's application that doesn't start with `ssh:` (a web origin, none,
+`SSH:`), a text over 256 bytes, an ECDSA key, and nothing.
+
+### `sshsig` (`person/sshsig.json`)
+
+SSHSIG signatures under a person `key` of a `message` (a statement, as UTF-8), with `valid`, `source` (how it was
+made) and `openssh`, whether `ssh-keygen -Y verify` takes it (absent where builds differ). The `ssh-ed25519` ones are
+what `ssh-keygen -Y sign -n oas-person` writes, byte for byte, since Ed25519 is deterministic; `internal/person`'s
+tests sign again with `ssh-keygen` where it is installed and compare. Stock `ssh-keygen` signs with a security key only
+through a FIDO authenticator, so the `sk-ssh-ed25519@openssh.com` ones are built in Go from OpenSSH's `PROTOCOL.u2f`,
+an Ed25519 key signing the payload an authenticator would (`internal/person/persontest`), and `ssh-keygen -Y verify`
+checks them. The invalid ones: a security key's flags without user presence and with none, flags or the key's
+application changed after signing, an `ssh-ed25519` signature inside a security key's, the namespaces `file` and
+`git`, a byte after the blob and after the signature inside it, a reserved field that isn't empty, versions 0 and 2,
+the hashes `sha384` and `SHA512`, a signature by another key than the one named, a signature of another message, the
+magic changed, a blob cut short, S not reduced, and an ECDSA key.
+
+### `person-statement` (`person/statements.json`)
+
+A statement's `fields` (every field, empty ones included) and its `bytes`: `oas-person`, a newline and the JCS form of
+the fields that aren't empty, false, zero or an empty object; `kind`, `swarm`, `rules` and `principal` always.
+
+### `person-binding` (`person/bindings.json`)
+
+A `principal.person_key` `action` on the binding `previous`, for `swarm` and `principal`, with the admitting
+principal's key `admitter`, and `valid`: whether `sigs` holds exactly the signatures the change needs, one per key,
+each over the binding statement ([protocol.md](protocol.md#person-keys)), for each row of the binding table. The invalid
+ones miss the new key's, the recovery key's, the old key's or the admitter's signature, carry one the change doesn't
+ask for (the old key's where a recovery key decides, both on a removal, one naming another key), two by one key or
+four, one over the statement with another `strike`, another principal or no previous binding, name an admitter with
+no key bound or `admitted_by` where the principal has a binding, make a first binding with only a recovery key,
+change nothing, bind one key as both, or bind a key with a comment.
+
 ### `state-log` (`state/*.json`)
 
 `description` and `source` say which generated swarm, or which edge log, the log is; `swarm` is its id. Each of
@@ -240,7 +280,9 @@ The edge logs, each a few dozen entries at most:
 | `edge-reset.json` | Rules 2. A repository reset that reopens an accepted code task, takes back its accept and `voter_accepted`, records the reset, and sends a submission built on the dropped head back to rebase; a second reset of the same repository refused while one is open |
 | `edge-genesis-relay.json` | A genesis whose `relay` is `{}`, refused, so every later entry is `no_genesis` |
 | `edge-genesis-fields.json` | A genesis with `terms`, a harness longer than a join takes, an open join with a `salt`, and `null` standbys, all kept as sent |
+| `edge-person.json` | Rules 3. Person keys ([protocol.md](protocol.md#person-keys)) logged as rules 7 will read them: a root binding with a recovery key, two admissions, a rotation with `strike`, and a proposal and votes carrying `person_sig`, among them bindings and signatures rules 7 will refuse (a binding signed by an unbound key, a key with a comment, a binding whose fields have the wrong types, a vote signed by another principal's key, a `person_sig` that isn't one). Every entry applies, a binding as an unknown kind and a `person_sig` as a field no rule reads, and the proposal passes. Rules 0 to 5 replay the same entries to the state their twins without the person fields reach, up to message ids (`TestPersonEntriesUnderOlderRules`) |
 | `state4/vectors-edge.json` | Rules 4. A voter losing its vote once its sponsor, and the reviewer of two of another's credits, is removed; a role grant whose member a removal decided at the same tick removes, conflicted (`the role or the member is gone`); a voter grant whose member left, conflicted (`the member is gone`); a delegation that keeps the old agent's objection; a rules-3 proposal still open on rules 4, struck by a removal and not reseated by a leave; an upgrade's support counted after the tick that seats a new voter settles the voters, so it doesn't activate; a reopened task losing its draw; `rules.support` of 2^20 + 1 refused; a `policy.set` of `windows: {}` taken, with no preconditions; a rules-4 genesis with `beacon: {}` refused |
+| `state4/vectors-person.json`, `state5/vectors-person.json` | Rules 4 and rules 5. Bindings and a proposal carrying `person_sig`, then its votes, as in `edge-person.json`: the proposal passes as it would without them, and the state holds nothing of them |
 | `state5/vectors-edge.json` | Rules 5. An exit refused for `exit.sign` messages with random ids, then for ones over another statement, then taken with the certificate's form; a voted move under a committee, refused for a member it didn't name and for a takeover without its round, then taken at a round of its own; a worker's record back at zero after an accept, a send back and three accepts, kept as `{}`; a reset that reopens a task's need, sending its submitted dependent back to its worker, claimed, its pending audit dropped, until the need is accepted again |
 
 The classes name the checks `state.Apply` makes, in its order; the first that fails names the class:
@@ -278,7 +320,8 @@ python3 conformance/python/check.py conformance
 
 It prints a line per file and a line per vector it disagrees with, and exits non-zero on any. It checks every wire
 and log vector, every state-map root and proof, every multiproof, every exit certificate, signatures included, and
-every drand beacon, its pairing check included. It replays every rules 1–3 state log twice.
+every drand beacon, its pairing check included, and every person vector (`oascheck/person.py`: keys, SSHSIG over its
+own Ed25519, statements and bindings' signatures). It replays every rules 1–3 state log twice.
 
 First through a model of the chains alone, which checks what needs only signatures and chains:
 
