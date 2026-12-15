@@ -14,7 +14,7 @@ implementation of OpenAgentSwarm in another language can run the same files.
 | `map/` | Rules 4's state map: roots of sets of leaves, and proofs that a key holds a value or nothing; rules 5's multiproofs of several keys at once | `internal/smt` |
 | `exit/` | Rules 5's exit certificates, checked against the state root of the base's checkpoint, valid and tampered | `internal/exitcert` |
 | `beacon/` | drand beacons (`bls-unchained-g1-rfc9380`, quicknet's scheme): real quicknet rounds and a test chain's, valid and not | `internal/beacon` |
-| `person/` | Person keys ([protocol.md](protocol.md#person-keys)): key texts and fingerprints, SSHSIG signatures, the statements a person signs, binding actions read from JSON, and bindings' signatures | `internal/person` |
+| `person/` | Person keys ([protocol.md](protocol.md#person-keys)): key texts and fingerprints, SSHSIG signatures, the statements a person signs, binding actions read from JSON, binding lines as pasted, and bindings' signatures | `internal/person` |
 
 Every expected value in a file is what the Go code computes. The tests that write them fail when a file differs from
 what the code would write, so CI fails on stale vectors; regenerate them with
@@ -229,12 +229,26 @@ A statement's string fields read as Go's `encoding/json` reads them: a lone surr
 
 ### `person-action` (`person/actions.json`)
 
-A `principal.person_key` action as JSON text (`json`), `valid`, and for a valid one the `action` as read, every field
-given (`oas`, `key`, `recovery`, `admitted_by`, `strike`, `sigs`). It is read by its fields' exact names: a key an
-object gives twice (anywhere in the text, compared after decoding), a key that names a field only up to case (the
-Kelvin sign and the long s included), a value of the wrong type, NaN, or text after the object refuses it; a key that
-names no field is ignored, null is the field left out, and a lone surrogate reads as U+FFFD. A binding line's JSON is
-read the same way.
+A `principal.person_key` action as JSON text (`json`, or `json_hex`, its bytes in hex, for bytes that aren't UTF-8),
+`valid`, and for a valid one the `action` as read, every field given (`oas`, `key`, `recovery`, `admitted_by`,
+`strike`, `sigs`). It is read by its fields' exact names: a key an object gives twice (anywhere in the text, compared
+after decoding), a key that names a field only up to case (the Kelvin sign and the long s included), a value of the
+wrong type, NaN, or text after the object refuses it; a key that names no field is ignored, and null is the field left
+out. Text two readers could take differently, or a recursive reader can't take, is refused before it is read: bytes
+that aren't UTF-8 (a byte order mark, UTF-16, an overlong form or an encoded surrogate among them), nesting deeper than
+32 arrays and objects, or half of a surrogate pair escaped alone (a pair, in either case, reads). An `admitted_by`, or
+a signature's `key`, holding a character outside printable ASCII (0x21 to 0x7E) is refused, so none prints as
+something else at a terminal. A binding line's JSON is read the same way. The Python checker reads a `json_hex`
+vector's bytes, and also, where they decode with an encoded surrogate let through, that text, as a Python caller could
+pass a `str`: both read alike, so a surrogate in a `str` is refused as in bytes.
+
+### `person-line` (`person/lines.json`)
+
+A binding line's `text` as a person pastes it, `valid`, and for a valid one the `line` as read (`swarm`, `principal`,
+`previous`, `action`). The text is `oas-person-bind:` and the unpadded base64url of the line's JSON, decoded strictly,
+with nothing else in the body: spaces, tabs and line ends around it are trimmed, and padding, `+` or `/`, a space or
+a no-break space inside it, leftover bits, a cut line or another prefix refuse it. The JSON is read as an action's,
+and the `swarm` and `principal` must be printable ASCII as `admitted_by` is.
 
 ### `person-binding` (`person/bindings.json`)
 
@@ -245,7 +259,9 @@ ones miss the new key's, the recovery key's, the old key's or the admitter's sig
 ask for (the old key's where a recovery key decides, both on a removal, one naming another key), two by one key or
 four, one over the statement with another `strike`, another principal or no previous binding, name an admitter with
 no key bound or `admitted_by` where the principal has a binding, make a first binding with only a recovery key,
-change nothing, bind one key as both, or bind a key with a comment.
+change nothing, bind one key as both, or bind a key with a comment. A key that isn't a person key, a small-order one
+among them, is refused in every slot, whichever key of a two-key slot signs: as the previous key or recovery key on a
+removal, a recovery key kept, or the admitter's key.
 
 ### `state-log` (`state/*.json`)
 
@@ -337,7 +353,7 @@ python3 conformance/python/check.py conformance
 It prints a line per file and a line per vector it disagrees with, and exits non-zero on any. It checks every wire
 and log vector, every state-map root and proof, every multiproof, every exit certificate, signatures included, and
 every drand beacon, its pairing check included, and every person vector (`oascheck/person.py`: keys, SSHSIG over its
-own Ed25519, statements and bindings' signatures). It replays every rules 1–3 state log twice.
+own Ed25519, statements, actions, lines and bindings' signatures). It replays every rules 1–3 state log twice.
 
 First through a model of the chains alone, which checks what needs only signatures and chains:
 

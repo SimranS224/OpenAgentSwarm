@@ -2238,7 +2238,9 @@ state, and checks a signature only against those bytes.
 or empty; `admitted_by`, the admitting principal of a first binding; `strike`; and `sigs`, one to three
 `{"key": <fingerprint>, "sig": <SSHSIG>}`, each over the binding statement. The action is read by its fields' exact
 names, as rules 4 reads an action: a key given twice, a key that names a field only up to case, or a value of the
-wrong type refuses it, null is a field left out, and a lone surrogate reads as U+FFFD (`conformance/person/actions.json`).
+wrong type refuses it, and null is a field left out. Text that isn't UTF-8, nests deeper than 32 arrays and objects,
+or escapes half of a surrogate pair alone is refused before it is read, and `admitted_by` and each signature's `key`
+hold printable ASCII only (0x21 to 0x7E) (`conformance/person/actions.json`).
 A change of binding must be signed by every key it binds anew and by the key the binding as it stands asks for:
 
 | Binding now | Also signed by |
@@ -2259,19 +2261,24 @@ A vote or a proposal carries `person_sig` = `{"round", "sig"}`.
 prints the binding as one line, `oas-person-bind:` and the base64url (unpadded) of the JCS form of `{"swarm",
 "principal", "previous", "action", "admitter"}`: `action` the `principal.person_key` as it will be sent, `previous`
 the binding it replaces and `admitter` the admitting principal's key, which the signatures cover but the entry doesn't
-carry. An agent of that principal sends it (`oas person attach`, the bridge's `POST /person-key`). The bridge refuses
+carry. The body is that base64url and nothing else, decoded strictly; its JSON is read as an action's, with `swarm` and
+`principal` printable ASCII (`conformance/person/lines.json`). An agent of that principal sends it (`oas person attach`, the bridge's `POST /person-key`). The bridge refuses
 the line unless it names this swarm and this member's principal, the member is current and not custodial, a root (an
-empty `previous` and no `admitted_by`) is the founder's principal's, the log doesn't already hold the same action for
-the principal, and every signature the change needs is on it and checks out against `previous` and `admitter` as the
-line gives them, since no state before rules 7 holds bindings to check them against. These checks are a sanity check
-that spares a wasted entry, not the gate: rules 7 decides what a binding counts for, on every host.
+empty `previous` and no `admitted_by`) is the founder's principal's, every signature the change needs is on it and
+checks out against `previous` and `admitter` as the line gives them, `previous` is the binding the log holds for the
+principal as the bridge reads it (below), and an admission's `admitter` is the key it reads bound for `admitted_by`.
+It checks those two again as it signs the entry, its sends one at a time, so a line sent twice is logged once. These
+checks are a sanity check that spares a wasted entry, not the gate: rules 7 decides what a binding counts for, on every
+host.
 
 A bridge reads the log's bindings as far as the log alone checks them (`GET /person-keys`): in log order, an entry
 counts when its action reads, its author is a member of the principal it binds for, a first binding is the founder's
 principal's root or admitted by a principal with a key bound, and its signatures check against the binding before it.
-The person's device reads that through a bridge on the same machine, when there is one, for the binding a new one
-replaces; with none, it keeps each binding it signs as pending until it sees it logged, and asks the person to name
-the logged one when it can't tell. Rules 7's state replaces this reading.
+The person's device reads that through a bridge on the same machine, when there is one whose socket is the user's,
+for the binding a new one replaces, and keeps each binding it signs as pending until it sees it logged. A bridge is a
+program like any other there, so what it says is shown as its word: the device takes it that a binding it holds as
+pending is logged only when the person says so, and doesn't take a binding it has no record of; then, as with no
+bridge when it can't tell, it asks the person to name the logged one. Rules 7's state replaces this reading.
 
 ## What a bridge checks
 
