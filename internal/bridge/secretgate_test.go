@@ -25,6 +25,23 @@ func gateOn(t *testing.T) {
 	t.Cleanup(func() { secretGateOn = was })
 }
 
+// gateIdle waits until no sandboxed run or secret holder an earlier test started still holds the gate: a run holds it
+// until the bridge's last look for what it left, a few seconds after it ends.
+func gateIdle(t *testing.T) {
+	t.Helper()
+	for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		secrets.mu.Lock()
+		idle := secrets.active == [2]int{}
+		secrets.mu.Unlock()
+		if idle {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the secret gate stayed held after the tests before this one")
+		}
+	}
+}
+
 // entered starts g.enter(side) and returns a channel that yields its leave once it comes in.
 func entered(g *secretGate, side int) chan func() {
 	ch := make(chan func(), 1)
@@ -117,6 +134,7 @@ func TestTheSecretGateKeepsRunsAndHoldersApart(t *testing.T) {
 // pushWait, saying why, without starting git.
 func TestAPushWaitsForTheSandboxedRuns(t *testing.T) {
 	gateOn(t)
+	gateIdle(t)
 	leave, err := secrets.enter(context.Background(), gateRun)
 	if err != nil {
 		t.Fatal(err)
@@ -172,6 +190,7 @@ func scanBeside(t *testing.T, values map[string]string, beside func(probe string
 	}
 	t.Cleanup(func() { held.Process.Kill(); held.Wait() })
 	t.Setenv("OAS_ENV_SCAN", strings.Join(hashes, ","))
+	gateIdle(t)
 	go func() { // once the check is in (or a second on, with the gate off, to show what it keeps out)
 		for start := time.Now(); !secrets.running() && time.Since(start) < time.Second; {
 			time.Sleep(10 * time.Millisecond)
