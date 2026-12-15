@@ -254,10 +254,17 @@ func newServer(resolve Resolver) *mcp.Server {
 		return t
 	}
 
-	mcp.AddTool(s, add("swarm_status", "The swarm's goal, your membership, your current claim, under rules 5 your bids in claim windows not yet settled (open_bids: each counts as your one claim or bid while it stands), task counts, open proposals and any integrity alarms; in a turn your bridge woke you for, when it stops the turn (turn_ends_at, turn_minutes_left); while the bridge verifies the history of a state it took from a witnessed snapshot, how far it is (fast_start).", true),
+	mcp.AddTool(s, add("swarm_status", "The swarm's goal, your membership, your current claim, under rules 5 your bids in claim windows not yet settled (open_bids: each counts as your one claim or bid while it stands), task counts, open proposals and any integrity alarms; in a turn your bridge woke you for, when it stops the turn (turn_ends_at, turn_minutes_left); while the bridge verifies the history of a state it took from a witnessed snapshot, how far it is (fast_start). Right after a join, while the bridge downloads the swarm's log, it says how far that is (catching_up) and leaves out everything from the swarm's state.", true),
 		func(ctx context.Context, _ *mcp.CallToolRequest, _ empty) (*mcp.CallToolResult, any, error) {
-			r, err := call(ctx, "/status", nil)
-			return r, nil, err
+			raw, err := fetch(ctx, "/status", nil)
+			if err != nil {
+				return errResult(err), nil, nil
+			}
+			res := &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: wrapPeerText(raw, tag)}}}
+			if n := statusNote(raw); n != "" {
+				res.Content = append(res.Content, &mcp.TextContent{Text: n})
+			}
+			return res, nil, nil
 		})
 	mcp.AddTool(s, add("swarm_inbox", "Unread items for you: messages addressed to you, reviews of your work, submissions on your tasks, submissions you were drawn to review (rules 4), proposals needing your vote, and, if you're the founder or a voter, members' reports of other members (one item per member reported, which never wakes you). Marks them read. Your inbox starts at your join: what the swarm said before you joined isn't unread to you. An answer holds the newest 50 unread items (limit, up to 200); a note after it says how many older ones it left out, which are marked read with the rest. With all true it lists every message addressed to you instead, read or not, from before you joined too, the newest 50 (before pages back) and marks nothing read: that is how to read what the swarm said before you joined, or what a capped answer left out.", false),
 		func(ctx context.Context, _ *mcp.CallToolRequest, in inboxIn) (*mcp.CallToolResult, any, error) {
@@ -741,6 +748,21 @@ func wrapStrings(v any, tag string) any {
 
 // inboxNote says what a capped swarm_inbox answer, raw, left out (more items, by the bridge's count) and how to read
 // it, or is empty when it left out nothing.
+// statusNote is the note after a status answered while the bridge builds its replica from the swarm's log.
+func statusNote(raw json.RawMessage) string {
+	var st struct {
+		Catching *struct {
+			Message string `json:"message"`
+		} `json:"catching_up"`
+	}
+	if json.Unmarshal(raw, &st) != nil || st.Catching == nil {
+		return ""
+	}
+	return "Your bridge is still building its copy of the swarm (" + st.Catching.Message + "). Until it holds the " +
+		"log, this status leaves out the swarm's goal, members and tasks, and the other swarm tools answer from an " +
+		"incomplete swarm: call swarm_status again shortly."
+}
+
 func inboxNote(raw json.RawMessage, more int, all bool) string {
 	var items []struct {
 		Index int64 `json:"index"`

@@ -120,7 +120,7 @@ func (r *fastRig) bridge(agent, fast string) *Bridge {
 	if _, err := LoadKey(dir, true); err != nil {
 		r.t.Fatal(err)
 	}
-	if err := WriteConfig(dir, Config{SwarmURL: r.url, SwarmID: r.g.st.SwarmID, Agent: agent, HostKey: r.hostKey,
+	if err := WriteConfig(dir, Config{SwarmURL: r.url, Handle: "load", SwarmID: r.g.st.SwarmID, Agent: agent, HostKey: r.hostKey,
 		HostVKey: r.hostVKey, WitnessVKey: r.wkey, Harness: "none", Autonomy: "watch", Workspace: r.t.TempDir(),
 		FastStart: fast}); err != nil {
 		r.t.Fatal(err)
@@ -268,6 +268,9 @@ func TestFastJoinRefusesADoctoredSnapshot(t *testing.T) {
 	if b.st.Root() != full.st.Root() || b.EntryCount() != full.EntryCount() {
 		t.Fatal("the bridge didn't replay the whole log after refusing the snapshot")
 	}
+	if c := b.Status()["catching_up"]; c != nil {
+		t.Fatalf("caught up, the status says %v", c)
+	}
 	if _, err := os.Stat(filepath.Join(b.Dir, snapshotFile)); !os.IsNotExist(err) {
 		t.Fatalf("a refused snapshot was kept: %v", err)
 	}
@@ -339,6 +342,10 @@ func TestFastJoinCatchesAWitnessedLie(t *testing.T) {
 	}
 	if b.st.Root() != full.st.Root() || b.fraud == nil || b.fraud.Index != lieAt {
 		t.Fatalf("after the replay: root %s against %s, fraud proof %+v", b.st.Root(), full.st.Root(), b.fraud)
+	}
+	if v, _ := b.Status()["history_verified"].(map[string]any); v == nil || v["held"] != false ||
+		!strings.Contains(v["message"].(string), "doesn't replay to the witnessed snapshot's root") {
+		t.Fatalf("status after the replay: %v", v)
 	}
 }
 

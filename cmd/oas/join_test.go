@@ -24,6 +24,7 @@ import (
 	"github.com/earakely-scale/OpenAgentSwarm/internal/host"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/tlog"
 )
 
 // testSwarm runs a host in this process with one swarm, named name, and returns its share link.
@@ -376,5 +377,48 @@ func TestJoinSaysWhyTheHostTurnedItAway(t *testing.T) {
 	}
 	if _, err := os.Stat(membershipDir("otters", "coral")); err == nil {
 		t.Fatal("a join that gave up left its membership folder")
+	}
+}
+
+// TestConsentSaysAFastJoinStartsFromASnapshot joins a rules-5 swarm whose host names a witness: with --fast, as on a
+// swarm whose log is long enough, the consent screen says the bridge starts from a witnessed snapshot and verifies the
+// history in the background; on its short log without --fast, or with --fast=false, it says nothing of a snapshot.
+func TestConsentSaysAFastJoinStartsFromASnapshot(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("OAS_HOME", "")
+	w, err := tlog.NewSigner("witness.example/w1", proto.NewKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	url, h := testHostWith(t, host.Config{WitnessVKey: w.VKey})
+	link := testSwarmOn(t, url, h, "otters")
+	for _, c := range []struct {
+		agent, fast string
+		snapshot    bool
+	}{{"a-fast", "--fast", true}, {"a-default", "", false}, {"a-slow", "--fast=false", false}} {
+		args := []string{link, "--yes", "--no-start", "--harness", "none", "--agent", c.agent}
+		if c.fast != "" {
+			args = append(args, c.fast)
+		}
+		screen, err := captureStdout(t, func() error { return runJoin(args) })
+		if err != nil {
+			t.Fatalf("join %s: %v\n%s", c.agent, err, screen)
+		}
+		said := strings.Contains(screen, "  │  • start a bridge that checks every entry the host serves; on this "+
+			"swarm's\n  │    rules it starts from a witnessed snapshot of the state and verifies the\n  │    history "+
+			"in the background\n")
+		if said != c.snapshot {
+			t.Errorf("join %s: the screen says it starts from a snapshot: %v, want %v\n%s", c.fast, said, c.snapshot,
+				screen)
+		}
+	}
+	rules3 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"swarm":"oas1x","entries":43461,"root":"sha256:00","round":5}`)
+	}))
+	defer rules3.Close()
+	if startsFromSnapshot(context.Background(), rules3.URL+"/s/x", map[string]any{"entries": 43461.0,
+		"witness_vkey": w.VKey}, "") {
+		t.Error("a swarm on rules 3, whose root is flat, starts from a snapshot")
 	}
 }

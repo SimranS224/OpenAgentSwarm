@@ -2280,9 +2280,16 @@ entries and the signatures before it takes them.
 The bridge then replays the whole log from the genesis in the background, on a replica of its own, and once that
 replica holds every entry the live one does, takes its state and everything derived from the log in place of the live
 replica's, so it ends as a bridge that replayed everything. Until then `oas status`, `swarm_status` and `oas doctor`
-say "state from a witnessed snapshot at entry N; history being verified (x%)", and the bridge acts meanwhile.
+say "state from a witnessed snapshot at entry N; history being verified (x%)", and the bridge acts meanwhile; once it
+is done, `oas doctor` says "history verified" (status `history_verified`).
 A tick root the replay doesn't reach raises `FRAUD` naming the tick: the host signed, and the witnesses cosigned, a
 state the rules don't give. The state taken is the full replay's, with the rules' refusal of that tick as in 3.
+
+While a bridge whose replica lacks its own member builds the replica from the host's log, by a fast start or by
+replaying it, its socket's status (`catching_up`) says how far it is, with the phase (`download`, `snapshot` or
+`replay`), the entries it holds and the host's size, and leaves out everything read from the replica's state, which is
+still the log's beginning or wherever the replay has got to: `oas status` and `swarm_status` show no genesis goal,
+rules or member list as the swarm's, and `oas doctor` holds back its checkpoint, standby and relay checks.
 
 This adds one trust to a bridge's state until the history is verified: that the root a tick in a witnessed checkpoint
 carries is the state the rules give. Witnesses vouch only that every reader sees the same log, so the trust is that
