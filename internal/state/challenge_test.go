@@ -36,10 +36,10 @@ func challengeVariants(task string) []map[string]any {
 		map[string]any{"oas": "task.challenge", "repo": "lib", "task": task})
 	for _, kind := range []string{"challenge.confirm", "challenge.reject"} {
 		for _, o := range []any{digest, strings.Repeat("ab", 32), "", map[string]any{}} {
-			out = append(out, map[string]any{"oas": kind, "challenge": cid, "exit": 1, "output": o})
+			out = append(out, map[string]any{"oas": kind, "challenge": cid, "matched": true, "output": o})
 		}
 		out = append(out,
-			map[string]any{"oas": kind, "challenge": cid, "exit": 1, "Output": digest},
+			map[string]any{"oas": kind, "challenge": cid, "matched": true, "Output": digest},
 			map[string]any{"oas": kind, "challenge": cid, "log": logs[1]},
 			map[string]any{"oas": kind, "challenge": cid})
 	}

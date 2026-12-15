@@ -2,6 +2,7 @@ package e2e
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -23,10 +24,10 @@ import (
 // the command that shows it. Neither alice nor the founder may challenge it, and alice's own confirmation, sent
 // straight to the log, counts for nothing. carol's bridge re-runs the command in its sandbox and she confirms: with
 // bob, two people stand behind the challenge, so carol's bridge opens the one repair task, and dave's confirmation
-// comes too late to be read; carol's confirmation carries her run's exit and the sha256 of its output, which stays in
-// her bridge's folder, and nothing else. dave fixes it, his commit carrying the trailer naming the step. Every party (the founder, alice, bob, carol) has its review
-// of the repair refused, and erin's accept retracts the step and puts alice's removal to the voters without proposing
-// it.
+// comes too late to be read; carol's confirmation carries whether her run's exit matched and the sha256 of a nonce
+// and its output, both of which stay in her bridge's folder, and nothing else. dave fixes it, his commit carrying the
+// trailer naming the step. Every party (the founder, alice, bob, carol) has its review of the repair refused, and
+// erin's accept retracts the step and puts alice's removal to the voters without proposing it.
 func TestAChallengeRetractsAStepOnlyThroughItsRepair(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("needs git")
@@ -180,7 +181,7 @@ func challengeThroughHost(t *testing.T, rules int) {
 	}
 
 	// alice's confirmation goes to the log, since the rules read no challenge, and counts for nothing.
-	if _, err := alice.Send(ctx, map[string]any{"oas": bridge.ChallengeConfirm, "challenge": res.ID, "exit": 1,
+	if _, err := alice.Send(ctx, map[string]any{"oas": bridge.ChallengeConfirm, "challenge": res.ID, "matched": true,
 		"output": proto.Digest([]byte("answer is 41, not 42\n"))}, "", nil, ""); err != nil {
 		t.Fatal(err)
 	}
@@ -215,21 +216,24 @@ func challengeThroughHost(t *testing.T, rules int) {
 		t.Fatalf("the repair opened: %+v", v)
 	}
 	verdict := v.Verdicts[len(v.Verdicts)-1]
-	if verdict.Output != digest || digest != proto.Digest([]byte(shown)) {
+	if verdict.Output != digest || !verdict.Matched || digest == proto.Digest([]byte(shown)) {
 		t.Fatalf("carol's confirmation names output %s, and her bridge showed her %q (%s)", verdict.Output, shown,
 			digest)
 	}
 	sent := loggedAction(t, fb, verdict.ID)
 	if len(sent) != 4 || sent["oas"] != bridge.ChallengeConfirm || sent["challenge"] != res.ID ||
-		sent["exit"] != float64(1) || sent["output"] != digest {
+		sent["matched"] != true || sent["output"] != digest {
 		t.Fatalf("carol's confirmation as logged: %v", sent)
 	}
 	kept, err := filepath.Glob(filepath.Join(carol.Dir, "checks", "challenges", "*", "output.log"))
 	if err != nil || len(kept) != 1 {
 		t.Fatalf("carol's re-run folders: %v %v", kept, err)
 	}
-	if out, err := os.ReadFile(kept[0]); err != nil || proto.Digest(out) != digest {
-		t.Fatalf("carol's re-run kept %q: %v", out, err)
+	out, err := os.ReadFile(kept[0])
+	hexNonce, nerr := os.ReadFile(filepath.Join(filepath.Dir(kept[0]), "output.nonce"))
+	nonce, herr := hex.DecodeString(strings.TrimSpace(string(hexNonce)))
+	if err != nil || nerr != nil || herr != nil || len(nonce) != 32 || proto.Digest(append(nonce, out...)) != digest {
+		t.Fatalf("carol's re-run kept %q and nonce %q: %v %v %v", out, hexNonce, err, nerr, herr)
 	}
 	waitView("dave's bridge reads the repair", dave, func(v bridge.ChallengeView) bool { return len(v.Repairs) == 1 })
 	if _, err := dave.ChallengeVerdict(ctx, res.Challenge, "confirm"); err == nil ||

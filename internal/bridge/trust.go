@@ -81,8 +81,8 @@ type CheckRun struct {
 	Why     string `json:"why,omitempty"`
 	// Output is the end of what the check printed: the submission's code ran in it, so it is peer-written.
 	Output string `json:"output,omitempty"`
-	// OutputDigest is the sha256 of everything a challenge's re-run printed, and OutputBytes how much that was: what
-	// a verdict on the challenge names. The re-run's folder keeps the output.
+	// OutputDigest is the sha256 of a challenge's re-run's nonce followed by everything it printed, and OutputBytes how
+	// much it printed: what a verdict on the challenge names. The re-run's folder keeps the output and the nonce.
 	OutputDigest string `json:"output_digest,omitempty"`
 	OutputBytes  int64  `json:"output_bytes,omitempty"`
 }
@@ -471,6 +471,15 @@ func anonymousEnv(env []string, home string) []string {
 func sandboxedWith(ctx context.Context, argv []string, dir, tmp string, network bool, timeout time.Duration,
 	decl CheckDecl, o sandboxOpts) CheckRun {
 	run := CheckRun{Status: CheckNotRun}
+	env := checkEnv(tmp, decl.Env)
+	if o.anonymous {
+		home := filepath.Join(tmp, "home")
+		if err := os.MkdirAll(home, 0o700); err != nil {
+			run.Why = "your bridge couldn't make the run's home folder: " + err.Error()
+			return run
+		}
+		env = anonymousEnv(env, home)
+	}
 	mark, err := runMark()
 	if err != nil {
 		run.Why = "your bridge couldn't make the file by which it finds what the check starts: " + err.Error()
@@ -488,15 +497,7 @@ func sandboxedWith(ctx context.Context, argv []string, dir, tmp string, network 
 	ownGroup(cmd)
 	cmd.WaitDelay = 5 * time.Second
 	cmd.Dir = dir
-	cmd.Env = checkEnv(tmp, decl.Env)
-	if o.anonymous {
-		home := filepath.Join(tmp, "home")
-		if err := os.MkdirAll(home, 0o700); err != nil {
-			run.Why = "your bridge couldn't make the run's home folder: " + err.Error()
-			return run
-		}
-		cmd.Env = anonymousEnv(cmd.Env, home)
-	}
+	cmd.Env = env
 	out := &tailWriter{max: 64 << 10}
 	var w io.Writer = out
 	if o.full != nil {

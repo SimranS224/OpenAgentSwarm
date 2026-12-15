@@ -3,6 +3,7 @@ package bridge
 import (
 	"cmp"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -24,22 +25,23 @@ import (
 )
 
 // Retraction by challenge (docs/protocol.md, "Challenges and retraction"). A voter files a task.challenge against an
-// accepted step: the step's head and task, a file and line range in it, a command that shows the defect there, the
-// exit it ends with, and the log of the challenger's own run as an uploaded file, an attachment readers fetch best
-// effort. Voters' bridges re-run the command on that head in the sandbox a repository's check gets (trust.go), one
-// run at a time in the check's slot after any review check waiting for it, and their people or agents sign a
-// challenge.confirm or challenge.reject naming the challenge, with their run's exit and the sha256 of its whole
-// output: the output stays in the voter's folder, and a verdict carries no text. Once ChallengeK principals stand
-// behind it, the challenger and the first ChallengeK-1 voters whose confirmation counted, none of them the step's
-// worker or one of its accepting reviewers, a repair task opens, created by the voter whose confirmation brought it to
-// k, or by another of them if that one doesn't within an hour; nothing is retracted then. The step is retracted only
-// when that repair is accepted through the normal review within a week, by reviewers who aren't parties to the
-// challenge, its commit carrying the OAS-Retracts trailer that names the step; the voters' inboxes then put the
-// worker's removal to them, which a person or a voter's vote policy decides. A repair that lapses (it needs a person,
-// a party claimed, submitted or accepted it, or a week passed) reopens the challenge for another; after maxRepairs
-// lapses the parties didn't cause, or maxPartyLapses they did, it needs a person, and the founder's inbox says so. No
-// rules version reads these kinds: each is kept, as an unknown kind, and changes nothing but its author's chain, so
-// every reader applies this from the log alike.
+// accepted step: the step's head and task, a file and line range in it, a command that shows the defect there, the exit
+// it ends with, and the log of the challenger's own run as an uploaded file, an attachment readers fetch best effort.
+// Voters' bridges re-run the command on that head in the sandbox a repository's check gets (trust.go), one run at a
+// time in the check's slot after any review check waiting for it, and their people or agents sign a challenge.confirm
+// or challenge.reject naming the challenge, with whether their run's exit matched the challenge's and the sha256 of a
+// random nonce and its whole output: the output and the nonce stay in the voter's folder, and a verdict carries no
+// text, so it tells the challenger one bit, not what the run printed. Once ChallengeK principals stand behind it, the
+// challenger and the first ChallengeK-1 voters whose confirmation counted, none of them the step's worker or one of its
+// accepting reviewers, a repair task opens, created by the voter whose confirmation brought it to k, in its first hour,
+// then by each other voter who isn't a party, an hour each in turn, so no member holds it up for longer than an hour;
+// nothing is retracted then. The step is retracted only when that repair is accepted through the normal review within a
+// week, by reviewers who aren't parties to the challenge, its commit carrying the OAS-Retracts trailer that names the
+// step; the voters' inboxes then put the worker's removal to them, which a person or a voter's vote policy decides. A
+// repair that lapses (it needs a person, a party claimed, submitted or accepted it, or a week passed) reopens the
+// challenge for another; after maxRepairs lapses the parties didn't cause, or maxPartyLapses they did, it needs a
+// person, and the founder's inbox says so. No rules version reads these kinds: each is kept, as an unknown kind, and
+// changes nothing but its author's chain, so every reader applies this from the log alike.
 
 // The kinds a challenge is made of, which no rules version reads.
 const (
@@ -75,8 +77,8 @@ const (
 	// challengeWeek is how long after a challenge voters' bridges still re-run it, and how long a repair has to be
 	// accepted, in rounds.
 	challengeWeek = 7 * dayRounds
-	// openerRounds is how long, from the opening confirmation, only the opener may create the first repair: an hour.
-	// After it any confirmer whose confirmation counted may, and the bridges take turns of as long to send it.
+	// openerRounds is each turn to create a repair, in rounds: an hour. The first is the opener's, from the opening
+	// confirmation; then each voter who may create it has one in turn (repairTurnLocked).
 	openerRounds = 1200
 	// maxRepairs is how many repairs a challenge gets: one that lapses reopens it until then. A repair a party to the
 	// challenge claimed, submitted or accepted lapses at once and doesn't count; maxPartyLapses of those also put the
@@ -118,12 +120,13 @@ type challengeEntry struct {
 	Log     state.Artifact `json:"log"`
 }
 
-// verdictEntry is a challenge.confirm's or challenge.reject's fields: the challenge, the exit of the voter's re-run,
-// absent for one that timed out, and the sha256 of its whole output, which stays in the voter's folder. It carries no
-// text.
+// verdictEntry is a challenge.confirm's or challenge.reject's fields: the challenge, whether the voter's re-run ended
+// with the challenge's exit (not when it timed out), and the sha256 of a 32-byte random nonce followed by its whole
+// output, both of which stay in the voter's folder. It carries no text, and the nonce keeps its digest from telling
+// anyone what the run printed.
 type verdictEntry struct {
 	Challenge string `json:"challenge"`
-	Exit      *int   `json:"exit"`
+	Matched   *bool  `json:"matched"`
 	Output    string `json:"output"`
 }
 
@@ -209,7 +212,7 @@ type challengeVerdict struct {
 	by        string
 	principal string
 	confirm   bool
-	exit      *int
+	matched   bool
 	output    string
 	counts    bool
 }
@@ -554,9 +557,10 @@ func (b *Bridge) repairWorkRefusalLocked(task, me string) error {
 		"bridge sends neither; leave it to another member", task, ShortChallenge(c.id), role)
 }
 
-// readVerdictLocked reads a verdict: one naming its run's output by a well-formed digest, and its exit, which a
-// confirm must name. A verdict is on the run, which each challenge of the same repository, head and command shares, so
-// it applies to each of those logged before it that still takes verdicts: none once it opened. Call with b.mu held.
+// readVerdictLocked reads a verdict: one naming its run's output by a well-formed digest, and whether the run's exit
+// matched. A verdict is on the run, which each challenge of the same repository, head and command shares, so it
+// applies to each of those logged before it that names the same exit and still takes verdicts: none once it opened.
+// Call with b.mu held.
 func (b *Bridge) readVerdictLocked(index int64, id string, m proto.Message, eff state.Effect) {
 	a, _ := m.Action()
 	var e verdictEntry
@@ -565,8 +569,7 @@ func (b *Bridge) readVerdictLocked(index int64, id string, m proto.Message, eff 
 	}
 	named := b.challenges[e.Challenge]
 	confirm := eff.Kind == ChallengeConfirm
-	if named == nil || !digestRe.MatchString(e.Output) || (e.Exit != nil && (*e.Exit < 0 || *e.Exit > 255)) ||
-		(confirm && e.Exit == nil) {
+	if named == nil || !digestRe.MatchString(e.Output) || e.Matched == nil {
 		return
 	}
 	// Only a voter's verdict is read, and only a principal's first: the others aren't kept, so a flood of them costs
@@ -577,12 +580,12 @@ func (b *Bridge) readVerdictLocked(index int64, id string, m proto.Message, eff 
 	}
 	for _, cid := range b.sameRun[named.key] {
 		c := b.challenges[cid]
-		if c.opener != "" || len(c.repairs) > 0 || c.judged[p] {
+		if c.opener != "" || len(c.repairs) > 0 || c.judged[p] || *c.e.Exit != *named.e.Exit {
 			continue
 		}
-		v := challengeVerdict{id: id, index: index, by: eff.Author, principal: p, confirm: confirm, exit: e.Exit,
-			output: e.Output}
-		v.counts = confirm && p != c.workerP && !c.reviewersP[p] && p != c.principal && *e.Exit == *c.e.Exit
+		v := challengeVerdict{id: id, index: index, by: eff.Author, principal: p, confirm: confirm,
+			matched: *e.Matched, output: e.Output}
+		v.counts = confirm && *e.Matched && p != c.workerP && !c.reviewersP[p] && p != c.principal
 		c.judged[p] = true
 		c.verdicts = append(c.verdicts, v)
 		if v.counts {
@@ -590,18 +593,6 @@ func (b *Bridge) readVerdictLocked(index int64, id string, m proto.Message, eff 
 			b.openLocked(c, index, eff.Author)
 		}
 	}
-}
-
-// countedByLocked says whether member id's principal is one of the confirmers whose confirmation of c counted. Call
-// with b.mu held.
-func (b *Bridge) countedByLocked(c *challenge, id string) bool {
-	p := b.principalLocked(id)
-	for _, v := range c.verdicts {
-		if v.counts && v.principal == p {
-			return true
-		}
-	}
-	return false
 }
 
 // countingConfirmers are the authors of c's confirmations that counted, in log order.
@@ -615,12 +606,8 @@ func (c *challenge) countingConfirmers() []string {
 	return out
 }
 
-// fallbackLocked says whether none of c's counting confirmers votes any more, so that any voter who isn't a party to
-// c may create its repair, and returns those voters, by id. Call with b.mu held.
-func (b *Bridge) fallbackLocked(c *challenge) (bool, []string) {
-	if slices.ContainsFunc(c.countingConfirmers(), b.st.IsVoter) {
-		return false, nil
-	}
+// outsidersLocked are the voters who aren't parties to c, by id. Call with b.mu held.
+func (b *Bridge) outsidersLocked(c *challenge) []string {
 	var out []string
 	for id := range b.st.Members {
 		if b.st.IsVoter(id) && b.partyLocked(c, b.principalLocked(id)) == "" {
@@ -628,7 +615,7 @@ func (b *Bridge) fallbackLocked(c *challenge) (bool, []string) {
 		}
 	}
 	slices.Sort(out)
-	return true, out
+	return out
 }
 
 // repairCountsLocked are how many of c's repairs lapsed by no party's doing, and how many a party lapsed. Call with
@@ -653,9 +640,8 @@ func (b *Bridge) needsHumanLocked(c *challenge) bool {
 }
 
 // repairRefusalLocked says why a task.create by member by naming c, in its repository, now, isn't c's next repair, or
-// nil. c must have opened; its current repair, if any, must have lapsed, and fewer than maxRepairs been made; by must
-// be a confirmer whose confirmation counted; and the first repair is the opener's alone until openerRounds after the
-// opening. Call with b.mu held.
+// nil. c must have opened; its current repair, if any, must have lapsed, and fewer than maxRepairs been made; and it
+// must be by's turn to create it (repairTurnLocked). Call with b.mu held.
 func (b *Bridge) repairRefusalLocked(c *challenge, by string) error {
 	if c.opener == "" {
 		return fmt.Errorf("%d people don't stand behind it yet", ChallengeK)
@@ -668,19 +654,11 @@ func (b *Bridge) repairRefusalLocked(c *challenge, by string) error {
 			return errors.New("its repairs lapsed as often as it gets, and it needs a person")
 		}
 	}
-	if !b.countedByLocked(c, by) {
-		fallback, others := b.fallbackLocked(c)
-		if !fallback {
-			return errors.New("only a voter whose confirmation of it counted creates its repair")
+	if who, left := b.repairTurnLocked(c); who != by {
+		if who == "" {
+			return errors.New("no member may create its repair now")
 		}
-		if !slices.Contains(others, by) {
-			return errors.New("none of its counting confirmers votes any more, so a voter who isn't a party to it " +
-				"creates its repair")
-		}
-	}
-	if len(c.repairs) == 0 && by != c.opener && b.st.Round < c.openedRound+openerRounds {
-		return fmt.Errorf("its opener %s alone creates its first repair until round %d", c.opener,
-			c.openedRound+openerRounds)
+		return fmt.Errorf("its repair is %s's to create until round %d", who, b.st.Round+left)
 	}
 	return nil
 }
@@ -1140,8 +1118,9 @@ func (b *Bridge) namedLines(ctx context.Context, e challengeEntry) string {
 }
 
 // ChallengeVerdict sends this member's confirm or reject of the challenge ref names, with its bridge's own sandboxed
-// re-run's exit and the sha256 of its whole output, and refuses one its bridge hasn't run to its end: where it can't
-// sandbox, it neither confirms nor rejects. A confirm needs the run to have ended with the exit the challenge names.
+// re-run's exit matched the challenge's and the sha256 of the run's nonce and its whole output, and refuses one its
+// bridge hasn't run to its end: where it can't sandbox, it neither confirms nor rejects. A confirm needs the run to
+// have ended with the exit the challenge names.
 // The verdict carries no text, and the output stays in the re-run's folder. It applies to each challenge of the same
 // repository, head and command logged before it.
 func (b *Bridge) ChallengeVerdict(ctx context.Context, ref, decision string) (Result, error) {
@@ -1184,11 +1163,7 @@ func (b *Bridge) ChallengeVerdict(ctx context.Context, ref, decision string) (Re
 	if decision == "reject" {
 		kind = ChallengeReject
 	}
-	action := map[string]any{"oas": kind, "challenge": cid, "output": run.OutputDigest}
-	if run.Exit != nil {
-		action["exit"] = *run.Exit
-	}
-	return b.send(ctx, action, "", nil, thread, func(string, uint64) error {
+	return b.send(ctx, verdictAction(kind, cid, run, want), "", nil, thread, func(string, uint64) error {
 		b.mu.Lock()
 		defer b.mu.Unlock()
 		c := b.challenges[cid]
@@ -1198,6 +1173,13 @@ func (b *Bridge) ChallengeVerdict(ctx context.Context, ref, decision string) (Re
 		}
 		return b.mayJudgeLocked(c, b.cfg.Agent)
 	}, nil)
+}
+
+// verdictAction is the verdict of kind on challenge cid, whose command the challenge says exits want, from run: only
+// whether run ended with want, and its digest, which its nonce keys, so the challenger learns one bit from it.
+func verdictAction(kind, cid string, run *CheckRun, want int) map[string]any {
+	return map[string]any{"oas": kind, "challenge": cid, "matched": run.Exit != nil && *run.Exit == want,
+		"output": run.OutputDigest}
 }
 
 // runEnd says how a re-run that ended ended.
@@ -1517,15 +1499,17 @@ func (b *Bridge) checkQueuedLocked() bool {
 	return false
 }
 
-// runChallenge runs e's command on its head in dir/tree, under checkSandbox with no network, after the repository's
-// prepare step where the head declares one, for the head's declared check timeout or DefaultCheckTimeout, capped at
-// rerunTimeout, the prepare step's at rerunPrepareTimeout. It waits for the check's slot, after any review check, before
-// it clones anything, and counts toward the day's re-runs once it has it. Both run with a home folder of their own in
-// their temporary folder and the user name oas, so the output names nothing of the person's. The prepare step runs in
-// a prepared tree of the re-run's own, dir/prepared, never the one the bridge's checks keep for the accepted head,
-// since the step's head may be older. The run's Output is the tail a check keeps, which the member judges by;
-// dir/output.log keeps the first rerunOutputKept bytes of everything it printed, and OutputDigest the sha256 of all of
-// it, which its verdict names. Everything but output.log and run.json is removed after.
+// runChallenge runs e's command on its head, under checkSandbox with no network, after the repository's prepare step
+// where the head declares one, for the head's declared check timeout or DefaultCheckTimeout, capped at rerunTimeout,
+// the prepare step's at rerunPrepareTimeout. It waits for the check's slot, after any review check, before it clones
+// anything, and counts toward the day's re-runs once it has it. Both run in a folder of the system's temporary folder,
+// out of the person's home, with a home folder of their own in their temporary folder and the user name oas, so their
+// paths and output name nothing of the person's but what PATH and the toolchains' variables do. The prepare step runs
+// in a prepared tree of the re-run's own, never the one the bridge's checks keep for the accepted head, since the
+// step's head may be older. The run's Output is the tail a check keeps, which the member judges by; dir/output.log
+// keeps the first rerunOutputKept bytes of everything it printed, dir/output.nonce a fresh 32-byte random nonce, and
+// OutputDigest the sha256 of the nonce followed by all of it, which its verdict names: without the nonce no one can
+// tell from the digest what the run printed. Only output.log, output.nonce and run.json are kept.
 func (b *Bridge) runChallenge(ctx context.Context, key, principal string, e challengeEntry, dir string) CheckRun {
 	set := func(s string) { b.setChallengeRun(key, &CheckRun{Status: s}) }
 	notRun := func(why string, err error) CheckRun {
@@ -1553,13 +1537,16 @@ func (b *Bridge) runChallenge(ctx context.Context, key, principal string, e chal
 	b.mu.Lock()
 	b.startRerunLocked(principal)
 	b.mu.Unlock()
-	tree, tmp, prepared := filepath.Join(dir, "tree"), filepath.Join(dir, "tmp"), filepath.Join(dir, "prepared")
-	defer func() {
-		os.RemoveAll(tree)
-		os.RemoveAll(tmp)
-		os.RemoveAll(prepared)
-	}()
-	decl, err := b.challengeTree(ctx, e, dir)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return notRun("your bridge couldn't make the run's folder", err)
+	}
+	work, err := os.MkdirTemp("", "oas-rerun-")
+	if err != nil {
+		return notRun("your bridge couldn't make the run's temporary folder", err)
+	}
+	defer os.RemoveAll(work)
+	tree, tmp, prepared := filepath.Join(work, "tree"), filepath.Join(work, "tmp"), filepath.Join(work, "prepared")
+	decl, err := b.challengeTree(ctx, e, tree)
 	if err != nil {
 		return notRun("your bridge couldn't check the step's head out to run the command on (output says why)", err)
 	}
@@ -1579,7 +1566,13 @@ func (b *Bridge) runChallenge(ctx context.Context, key, principal string, e chal
 		return notRun("your bridge couldn't make the run's output file", err)
 	}
 	defer f.Close()
+	nonce := make([]byte, 32)
+	rand.Read(nonce)
+	if err := os.WriteFile(filepath.Join(dir, "output.nonce"), []byte(hex.EncodeToString(nonce)+"\n"), 0o600); err != nil {
+		return notRun("your bridge couldn't keep the run's nonce", err)
+	}
 	h, kept := sha256.New(), &keptWriter{w: f, max: rerunOutputKept}
+	h.Write(nonce)
 	run := sandboxedWith(ctx, e.Command, tree, tmp, false, decl.Timeout, decl,
 		sandboxOpts{anonymous: true, full: io.MultiWriter(h, kept)})
 	run.OutputDigest, run.OutputBytes = "sha256:"+hex.EncodeToString(h.Sum(nil)), kept.n
@@ -1602,24 +1595,20 @@ func (k *keptWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// challengeTree checks e's head out in dir/tree, from the mirror, with refs/oas/base at it for prepareIn, and
+// challengeTree checks e's head out at tree, from the mirror, with refs/oas/base at it for prepareIn, and
 // returns the head's check declaration: its timeout, prepare step and what its sandbox reads and passes, if it has a
 // valid one, else DefaultCheckTimeout and nothing more.
-func (b *Bridge) challengeTree(ctx context.Context, e challengeEntry, dir string) (CheckDecl, error) {
+func (b *Bridge) challengeTree(ctx context.Context, e challengeEntry, tree string) (CheckDecl, error) {
 	b.repoMu.Lock()
 	defer b.repoMu.Unlock()
 	decl := CheckDecl{Timeout: DefaultCheckTimeout}
-	m, tree := b.mirrorDir(e.Repo), filepath.Join(dir, "tree")
-	os.RemoveAll(tree)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return decl, err
-	}
+	m := b.mirrorDir(e.Repo)
 	if raw, found, err := b.declAt(ctx, m, e.Head); err == nil && found {
 		if d, err := ParseCheckDecl(raw); err == nil {
 			decl = d
 		}
 	}
-	if _, err := b.git(ctx, dir, "clone", "-q", "--no-checkout", m, tree); err != nil {
+	if _, err := b.git(ctx, filepath.Dir(tree), "clone", "-q", "--no-checkout", m, tree); err != nil {
 		return decl, err
 	}
 	b.git(ctx, tree, "config", "core.hooksPath", "/dev/null")
@@ -1697,12 +1686,14 @@ func (b *Bridge) repairTurnNowLocked(c *challenge) bool {
 	return who == b.cfg.Agent && left > repairGrace
 }
 
-// repairTurnLocked is the member whose bridge sends c's next repair task now, or "", and how many rounds of its turn
-// are left. The first repair is the opener's for openerRounds from the opening; then, each openerRounds, the next of
-// the other confirmers whose confirmation counted, in log order, among those still voting, then the opener again, and
-// so on. A repair after one that lapsed is the turn of each such confirmer, the opener among them, for openerRounds in
-// turn from the lapse. When none of them votes any more, the turns go to the voters who aren't parties to c, by id.
-// So a member that sits on it holds it up for an hour at most. Call with b.mu held.
+// repairTurnLocked is the member who creates c's next repair now, or "", and how many rounds of its turn are left.
+// The first repair is the opener's for openerRounds from the opening; then, openerRounds each, the other counting
+// confirmers' in log order, the voters' who aren't parties to c by id, and the opener's again, and round again, so no
+// member has a second turn before each of the others had one. A repair after one that lapsed takes turns from the
+// lapse in the same way, the counting confirmers first, the opener among them. Only voters who may create tasks take
+// turns. A member that sits on its turn holds the repair up for that hour, so it waits an hour for each member that
+// sits on it, then the next one sends it; a reader takes a repair only from the member whose turn it is. Call with
+// b.mu held.
 func (b *Bridge) repairTurnLocked(c *challenge) (string, uint64) {
 	var since uint64
 	var order []string
@@ -1717,19 +1708,16 @@ func (b *Bridge) repairTurnLocked(c *challenge) (string, uint64) {
 				order = append(order, id)
 			}
 		}
-		order = append(order, c.opener)
+		order = append(append(order, b.outsidersLocked(c)...), c.opener)
 	} else {
 		why, at := b.lapsedLocked(a)
 		if why == "" || b.needsHumanLocked(c) {
 			return "", 0
 		}
 		since = at
-		order = c.countingConfirmers()
+		order = append(c.countingConfirmers(), b.outsidersLocked(c)...)
 	}
-	order = slices.DeleteFunc(order, func(id string) bool { return !b.st.IsVoter(id) })
-	if len(order) == 0 {
-		_, order = b.fallbackLocked(c)
-	}
+	order = slices.DeleteFunc(order, func(id string) bool { return !b.st.IsVoter(id) || !b.st.CanLead(id) })
 	if len(order) == 0 || b.st.Round < since {
 		return "", 0
 	}
@@ -1823,8 +1811,9 @@ func (b *Bridge) challengeJudgeDueLocked() (cid, why string) {
 			"(the challenger's log, if swarm_fetch_file finds it, is theirs, not proof), then call "+
 			"swarm_challenge_verdict. Confirm only if your run shows the defect it names, in the step's code at those "+
 			"lines, and the command tests what the step's task claims: a command that fails whatever the code does "+
-			"proves nothing, so reject that. A verdict sends your run's exit and the sha256 of its output, and no text: "+
-			"the output stays with your bridge", ShortChallenge(id), c.step, c.e.Repo, runEnd(run), *c.e.Exit)
+			"proves nothing, so reject that. A verdict sends whether your run's exit matched and a salted sha256 of its "+
+			"output, and no text: the output stays with your bridge", ShortChallenge(id), c.step, c.e.Repo, runEnd(run),
+			*c.e.Exit)
 	}
 	return "", ""
 }
@@ -1902,14 +1891,14 @@ type LogRef struct {
 	Size   int64  `json:"size"`
 }
 
-// VerdictView is a confirmation or rejection as the log holds it: its run's exit and the sha256 of its run's output,
-// which stays with the voter, and whether it counts toward the repair.
+// VerdictView is a confirmation or rejection as the log holds it: whether its run's exit matched the challenge's, the
+// sha256 of its run's nonce and output, which stay with the voter, and whether it counts toward the repair.
 type VerdictView struct {
 	ID       string `json:"id"`
 	Index    int64  `json:"index"`
 	By       string `json:"by"`
 	Decision string `json:"decision"`
-	Exit     *int   `json:"exit,omitempty"`
+	Matched  bool   `json:"matched"`
 	Output   string `json:"output"`
 	Counts   bool   `json:"counts"`
 }
@@ -2005,7 +1994,8 @@ func (b *Bridge) Challenges(ctx context.Context, limit int) []ChallengeView {
 				v.YourRun = run
 				if v.You == "" && (run.Status == CheckPassed || run.Status == CheckFailed || run.Status == CheckTimedOut) {
 					v.You = "judge it with swarm_challenge_verdict: your bridge's re-run " + runEnd(run) + ". A " +
-						"verdict sends its exit and the sha256 of its output, no text; the output stays with your bridge"
+						"verdict sends whether its exit matched and a salted sha256 of its output, no text; the output stays with " +
+						"your bridge"
 				}
 			}
 			if v.You == "" {
@@ -2044,8 +2034,8 @@ func (b *Bridge) challengeViewLocked(c *challenge) ChallengeView {
 		if x.confirm {
 			d = "confirm"
 		}
-		v.Verdicts = append(v.Verdicts, VerdictView{ID: x.id, Index: x.index, By: x.by, Decision: d, Exit: x.exit,
-			Output: x.output, Counts: x.counts})
+		v.Verdicts = append(v.Verdicts, VerdictView{ID: x.id, Index: x.index, By: x.by, Decision: d,
+			Matched: x.matched, Output: x.output, Counts: x.counts})
 	}
 	trailer := RetractsTrailer + ": " + b.trailerValueLocked(c)
 	for _, a := range c.repairs {

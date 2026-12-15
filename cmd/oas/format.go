@@ -152,11 +152,15 @@ func writeChallenge(w io.Writer, c bridge.ChallengeView) {
 		c.Exit, c.Log.Digest)
 	fmt.Fprintf(w, "  confirmed by %d of the %d voters it needs besides its challenger\n", c.Confirmed, c.Needed)
 	for _, v := range c.Verdicts {
-		counts := ""
+		matched, counts := "its run exited otherwise", ""
+		if v.Matched {
+			matched = "its run exited as the challenge says"
+		}
 		if v.Counts {
 			counts = ", counts"
 		}
-		fmt.Fprintf(w, "    %s by %s at entry %d%s (output %s)\n", v.Decision, v.By, v.Index, counts, v.Output)
+		fmt.Fprintf(w, "    %s by %s at entry %d, %s%s (output %s)\n", v.Decision, v.By, v.Index, matched, counts,
+			v.Output)
 	}
 	for i, r := range c.Repairs {
 		fmt.Fprintf(w, "  repair %d: %s (%s), created by %s", i+1, r.Task, r.Status, r.By)

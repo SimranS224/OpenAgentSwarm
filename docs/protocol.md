@@ -2400,36 +2400,42 @@ it.
 
 ### `challenge.confirm` and `challenge.reject`
 
-Fields: `challenge` (the challenge's entry id), `exit` (the exit status the author's own re-run ended with; required in
-a confirm, absent when the run timed out) and `output` (the sha256 of the whole of that run's output, `sha256:` and 64
-lowercase hex digits). A verdict carries no text and names no file: the output stays in the voter's bridge.
+Fields: `challenge` (the challenge's entry id), `matched` (true when the author's own re-run ended with the exit
+status the challenge names, false when it ended with another or ran past its timeout) and `output` (the sha256 of a
+32-byte random nonce the author's bridge drew for that run followed by the whole of its output, `sha256:` and 64
+lowercase hex digits). A verdict carries no text, no exit status and names no file: the output and the nonce stay in
+the voter's bridge. So what the challenger's command printed or exited with tells its challenger one bit per verdict,
+whether the exit matched, and the digest tells no one anything without the nonce; a voter can show what it ran by
+handing over the nonce and the output, which then hash to the digest.
 
 ```json
-{"oas": "challenge.confirm", "challenge": "sha256:5d1a…", "exit": 1, "output": "sha256:77e0…"}
+{"oas": "challenge.confirm", "challenge": "sha256:5d1a…", "matched": true, "output": "sha256:77e0…"}
 ```
 
 A verdict is on a re-run, and the re-run is the same for every challenge of one repository, head and command (its
 *run key*, the hex sha256 of the JSON array `[repo, head, command]`). A bridge reads a verdict that names a challenge
-it read, whose `output` is well formed and whose `exit` (when present) is 0 to 255, by a voter at its entry; it
-applies to each challenge read before it with the named challenge's run key that still takes verdicts and on which
-the author's principal has none that bridges read. A challenge takes verdicts until it opens (below): the first k−1
+it read, whose `output` is well formed and whose `matched` is true or false, by a voter at its entry; it applies to
+each challenge read before it with the named challenge's run key and exit status that still takes verdicts and on
+which the author's principal has none that bridges read. A challenge takes verdicts until it opens (below): the first k−1
 confirmations that count decide it, and no verdict after is read. A verdict by a non-voter, or a principal's second,
 isn't read at all, so a flood of them costs a reader nothing and makes no one a party. A confirmation *counts* when
 its author's principal is neither the step's worker's, nor an accepting reviewer's, nor the challenger's, and its
-`exit` equals the challenge's.
+`matched` is true.
 
 What a voter's bridge does: for each run key of a challenge its member's confirmation would count on, not yet opened,
-on a step still in its repository and filed in the last week, it re-runs the command on the step's head once, in
-`checks/challenges/<key>/` in the membership folder, out of every agent's reach. The command is the challenger's code:
-it runs under a check's isolation ([what a bridge checks](#what-a-bridge-checks): Seatbelt on macOS, bubblewrap on
-Linux), with no network, the person's home folder closed but for its toolchains, none of the bridge's environment but
-the allowlist, no terminal, and writes only in its tree and its own temporary folder. Its `HOME` is a folder in that
-temporary folder and its `USER` and `LOGNAME` are `oas`, so its output names nothing of the person's. It runs for the
-timeout the head's `.oas/check.toml` declares, or an hour, but never more than 15 minutes; a bridge that can't sandbox
-runs nothing and sends neither verdict. When the head declares `prepare`, its `prepare` runs first, as for a check,
-for at most 30 minutes, in a prepared tree of the re-run's own (`checks/challenges/<key>/prepared`), never the one the
-bridge's checks keep for the repository's head, since the step's head may be older; the tree starts with what `keep`
-names, copied from it.
+on a step still in its repository and filed in the last week, it re-runs the command on the step's head once, keeping
+its result in `checks/challenges/<key>/` in the membership folder, out of every agent's reach. The command is the
+challenger's code: it runs under a check's isolation ([what a bridge checks](#what-a-bridge-checks): Seatbelt on
+macOS, bubblewrap on Linux), with no network, the person's home folder closed but for its toolchains, none of the
+bridge's environment but the allowlist, no terminal, and writes only in its tree and its own temporary folder, both in
+a folder of their own (`oas-rerun-…`) in the system's temporary folder (`TMPDIR`, else `/tmp`), out of the person's
+home. Its `HOME` is a folder in that temporary folder and its `USER` and `LOGNAME` are `oas`, so its paths and output
+name nothing of the person's but what the allowlist passes: `PATH`, and the toolchains' variables a check gets
+(`GOPATH` say), often name folders in the person's home, and a command can print them. It runs for the timeout the
+head's `.oas/check.toml` declares, or an hour, but never more than 15 minutes; a bridge that can't sandbox runs
+nothing and sends neither verdict. When the head declares `prepare`, its `prepare` runs first, as for a check, for at
+most 30 minutes, in a prepared tree of the re-run's own in that folder, never the one the bridge's checks keep for the
+repository's head, since the step's head may be older; the tree starts with what `keep` names, copied from it.
 
 A bridge's re-runs are bounded, since anyone who votes can file a challenge a day. They run one at a time, in the slot
 checks run in, taken before anything is cloned, and only while no review check waits for it: a check always goes
@@ -2439,17 +2445,19 @@ slot (its repository gone, its file not at the head) counts for none. They take 
 challenge a re-run served longest ago goes first, then the oldest challenge, so one person's challenges don't hold up
 another's.
 
-Once the run ends the bridge removes its tree, temporary folder and prepared tree, keeping `run.json` and
-`output.log`: the first 16 MiB of everything the run printed, whose whole sha256 `run.json` keeps. So a bridge holds
-at most one clone and one prepared tree for challenges at a time, of at most 3 repositories a day; a repository whose
-clone or prepare step needs more disk than the machine has fails that re-run, which then sends neither verdict. It
+Once the run ends the bridge removes its tree, temporary folder and prepared tree, keeping `run.json`, `output.log`,
+the first 16 MiB of everything the run printed, and `output.nonce`, the hex of the 32-byte random nonce drawn for the
+run; `run.json` keeps the sha256 of the nonce followed by everything the run printed. So a bridge holds at most one
+clone and one prepared tree for challenges at a time, of at most 3 repositories a day; a repository whose clone or
+prepare step needs more disk than the system's temporary folder has fails that re-run, which then sends neither
+verdict. It
 removes a run's folder once no challenge with its run key takes verdicts, past the week of each. `swarm_challenges`
 shows the member the run's last 4,000 bytes as `your_run.output`, with `your_run.output_digest`; its member then
 confirms or rejects, and a confirm needs the run to have ended with the challenge's `exit`. Its person or agent
 decides, not the bridge: an agent confirms only if the run shows the defect at the lines named and the command tests
-what the step's task asks, and rejects a command that fails whatever the code does. The verdict publishes the exit
-and the digest only, so a challenger's command can't publish, through a voter's verdict, anything the sandbox let it
-read.
+what the step's task asks, and rejects a command that fails whatever the code does. The verdict publishes whether the
+exit matched and the nonce's digest only, so a challenger's command can't publish, through a voter's verdict, more than
+one bit of anything the sandbox let it read.
 
 ### The repair
 
@@ -2461,12 +2469,19 @@ the last; with k = 2 the opener alone.
 A *repair* is a `task.create` the rules read as any other, with `repo` the challenge's, `challenge` the challenge's
 id (which they don't read) and `starter` false; its body names the challenge, the confirmations, the parties and the
 trailer. A reader takes as a challenge's next repair the first `task.create` the rules accept naming it and its
-repository, with `starter` false, whose author is a counting confirmer, or, once none of them is a voter, any voter
-who is no party, and that comes when the challenge takes one:
+repository, with `starter` false, that comes when the challenge takes one, from the member whose *turn* it is at that
+round:
 
-- its first repair, once it opened: by the opener at any time, or by any other who may create it once 1,200 rounds
-  (an hour) have passed from the opening round, so an opener who sends none doesn't hold the challenge;
+- its first repair, once it opened;
 - each later one, once its current repair *lapsed*, while the challenge doesn't need a person.
+
+The turns are 1,200 rounds (an hour) each. The first repair's first turn is the opener's, from the opening round; then
+the turns go to the other counting confirmers in log order, then to the voters who are no parties to the challenge by
+member id, then to the opener again, and round again in that order, so no member has a second turn before each of
+the others has had one. A repair after a lapse takes turns from the lapse's round in the same order, the counting
+confirmers first, the opener among them. Only members who vote and may create tasks at that round take turns, so a
+member who leaves or stops voting drops out of the order. A member that sits on its turn holds the repair up for that
+hour, then the next member's bridge sends it.
 
 A repair lapses when the log sends it back until it needs a person (`needs-human`), when its step isn't in the
 repository a week (201,600 rounds) after its creation, or at once when a party (below) claims it (`task.claim`),
@@ -2480,14 +2495,10 @@ happened, each repair and why it lapsed. Any other task naming the challenge, a 
 task.
 
 Which bridge sends one: the member whose turn it is, and only it, once caught up, while the step is still in its
-repository, its member still votes and may create tasks, and neither the log nor the relay holds one already, so a
-restart or a retry sends no second. The first repair is the opener's turn for its hour; then each counting
-confirmer's in log order, the opener last, an hour each, among those still voting. A repair after a lapse is each
-counting confirmer's in log order, the opener among them, an hour each from the lapse. When none of them votes any
-more, the turns go to the voters who are no parties, by id, an hour each. No bridge sends one in the last 100 rounds
-of a turn, and a reader takes only the first repair while one is open, so a send that lands in the next turn makes one
-repair, never two. One member that sits on its turn holds the challenge up for an hour; the reader's rule doesn't
-depend on whose turn it was.
+repository and neither the log nor the relay holds one already, so a restart or a retry sends no second. No bridge
+sends one in the last 100 rounds of a turn, so its send lands within the turn; one that lands after it is an ordinary
+task, and the next member's bridge sends the repair. So a challenge waits an hour for each member that sits on its
+turn, however many challenges one voter confirms first and leaves.
 
 Every commit of a repair's submission carries the trailer
 
@@ -2582,12 +2593,12 @@ step, at the retraction's index; `file` and `command` are the challenger's text,
                 "lines": [10, 14], "command": ["go", "test", "./..."], "exit": 1,
                 "log": {"digest": "sha256:9a0c…", "size": 812}},
   "confirmations": [
-    {"id": "sha256:…", "index": 151, "by": "carol", "exit": 1, "output": "sha256:…"}
+    {"id": "sha256:…", "index": 151, "by": "carol", "matched": true, "output": "sha256:…"}
   ],
   "verdicts": [
-    {"id": "sha256:…", "index": 146, "by": "dave", "decision": "reject", "exit": 0, "output": "sha256:…",
+    {"id": "sha256:…", "index": 146, "by": "dave", "decision": "reject", "matched": false, "output": "sha256:…",
      "counts": false},
-    {"id": "sha256:…", "index": 151, "by": "carol", "decision": "confirm", "exit": 1, "output": "sha256:…",
+    {"id": "sha256:…", "index": 151, "by": "carol", "decision": "confirm", "matched": true, "output": "sha256:…",
      "counts": true}
   ],
   "parties": ["alice", "bob", "carol", "frank"],
@@ -2626,12 +2637,20 @@ shape: `GET /challenges` on the socket API, `oas challenges` and `swarm_challeng
   once a re-run holds the slot waits for it: up to 15 minutes, and 30 more for a prepare step.
 - **Run keys.** Challenges share a re-run only when their repository, head and command are the same, byte for byte:
   the same test spelled another way runs again, within each person's one open challenge and each bridge's 3 a day.
-- **Disk.** A re-run holds one clone of the repository and one prepared tree, removed once it ends, at most 3 a day,
-  and keeps up to 16 MiB of output for its week. A repository whose clone or prepare step fills the disk fails that
+- **Disk.** A re-run holds one clone of the repository and one prepared tree in the system's temporary folder,
+  removed once it ends, at most 3 a day, and keeps up to 16 MiB of output for its week. A repository whose clone or
+  prepare step fills that folder's disk (a small `/tmp` held in memory, say; point `TMPDIR` elsewhere) fails that
   re-run; nothing else bounds its size.
-- **macOS re-runs.** A command that leaves both its process group and the check's folders (a daemon that changed
-  directory away from them) can outlive its timeout on macOS, where the sandbox has no process namespace; on Linux,
-  bubblewrap's pid namespace ends everything it started.
+- **One bit per verdict.** A verdict says whether the voter's run exited as the challenge says, so a challenger whose
+  command exits by a secret the sandbox let it read learns one bit of it per voter per challenge, at one challenge a
+  day each; the digest, keyed by a nonce the voter keeps, tells nothing.
+- **Home paths in a re-run.** The re-run runs out of the person's home under the user name `oas`, but `PATH` and the
+  toolchains' variables a check gets often name folders in the home, which a command can print; the output stays with
+  the voter, and the verdict carries none of it.
+- **A worker can send its challenge to a person.** A party's claim lapses a repair at once, so the step's worker
+  alone, with a client that ignores its bridge's refusal, can claim three repairs in a row and send the challenge to
+  `needs-human`, three cheap entries; the step stands until a person decides, and the founder's inbox says what
+  happened.
 - **The live loop.** Each wake, a bridge looks through every challenge it read for re-runs and repairs due: cheap per
   challenge, but linear in them.
 
