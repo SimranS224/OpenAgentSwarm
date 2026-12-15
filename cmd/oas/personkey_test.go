@@ -140,6 +140,11 @@ func newPersonWorld(t *testing.T) *personWorld {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Under a umask of 002 the test's folder is group-writable, and every folder above a person home or a program it
+	// runs must be writable by no one but its owner.
+	if err := os.Chmod(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("OAS_HOME", filepath.Join(home, "oas"))
