@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path"
@@ -433,13 +432,6 @@ func (b *Bridge) runCheck(ctx context.Context, job *checkJob, repo string, decl 
 // with it, however it ended (endGroup).
 func sandboxed(ctx context.Context, argv []string, dir, tmp string, network bool, timeout time.Duration,
 	decl CheckDecl) CheckRun {
-	return sandboxedTo(ctx, argv, dir, tmp, network, timeout, decl, nil)
-}
-
-// sandboxedTo is sandboxed with what the command prints also written to also, when it isn't nil: a challenge's re-run
-// keeps its whole output, which the voter's verdict names.
-func sandboxedTo(ctx context.Context, argv []string, dir, tmp string, network bool, timeout time.Duration,
-	decl CheckDecl, also io.Writer) CheckRun {
 	run := CheckRun{Status: CheckNotRun}
 	argv, err := checkSandbox(argv, dir, tmp, network, decl.Read)
 	if err != nil {
@@ -455,10 +447,6 @@ func sandboxedTo(ctx context.Context, argv []string, dir, tmp string, network bo
 	cmd.Env = checkEnv(tmp, decl.Env)
 	out := &tailWriter{max: 64 << 10}
 	cmd.Stdout, cmd.Stderr = out, out
-	if also != nil {
-		w := io.MultiWriter(out, also)
-		cmd.Stdout, cmd.Stderr = w, w
-	}
 	start := time.Now()
 	err = cmd.Run()
 	endGroup(cmd, start, dir, tmp)
@@ -494,10 +482,15 @@ func sandboxedTo(ctx context.Context, argv []string, dir, tmp string, network bo
 // reach, since the bridge runs git there after the step. The file prepared names the base the step last ran on, and
 // "passed" once it passed there.
 func (b *Bridge) prepareFor(ctx context.Context, repo, check string, decl CheckDecl) CheckRun {
+	return b.prepareIn(ctx, filepath.Join(b.Dir, "checks", "prepared", repo), check, decl)
+}
+
+// prepareIn is prepareFor with the prepared tree in dir: a challenge's re-run prepares in a folder of its own, since
+// the step it re-runs may be older than the base the repository's prepared tree is at.
+func (b *Bridge) prepareIn(ctx context.Context, dir, check string, decl CheckDecl) CheckRun {
 	failed := func(why string, err error) CheckRun {
 		return CheckRun{Status: CheckNotRun, Why: why, Output: clipText(err.Error(), checkOutput)}
 	}
-	dir := filepath.Join(b.Dir, "checks", "prepared", repo)
 	tree, gitDir := filepath.Join(dir, "tree"), filepath.Join(dir, "git")
 	tmp, marker := filepath.Join(dir, "tmp"), filepath.Join(dir, "prepared")
 	base, err := b.git(ctx, check, "rev-parse", "refs/oas/base")

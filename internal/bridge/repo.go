@@ -992,7 +992,9 @@ func (b *Bridge) VerifyCode(ctx context.Context, t *state.Task) (CodeReview, err
 		case retracts != "" && !slices.Equal(got, []string{retracts}):
 			rev.Problems = append(rev.Problems, fmt.Sprintf("commit %s of this challenge's repair lacks the "+
 				"trailer %q, alone, naming the step it retracts", parts[0][:12], RetractsTrailer+": "+retracts))
-		case retracts == "" && len(got) > 0:
+		case retracts == "" && len(got) > 0 && !b.namesChallenge(t):
+			// A task that names a challenge may be a repair this bridge didn't read (one that started from a
+			// snapshot past the challenge, or an older bridge), so only a task naming none is flagged.
 			rev.Problems = append(rev.Problems, fmt.Sprintf("commit %s carries the %s trailer, which only a "+
 				"challenge's repair task may: this task is none", parts[0][:12], RetractsTrailer))
 		}

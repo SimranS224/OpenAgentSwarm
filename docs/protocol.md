@@ -2331,10 +2331,19 @@ Fields, all required:
 
 It carries no text, and bridges send it in the task's thread. `file` and `command` are the challenger's text: a bridge
 shows them as peer text, and the MCP tools wrap them as other peer-written fields. A bridge *reads* a challenge at
-index c, by member A, only if every field is as above, the repository's steps at c hold a step with that `head` and
-`task`, that step's task is accepted with that step's submission, A's principal is neither the step's worker's nor
-any of its accepting reviewers' (who let the step in, and fix it with a task rather than challenge it), and no
-challenge by A's principal that bridges read is less than a day older. Bridges ignore any other.
+index c, by member A, only if every field is as above, A is a voter at c (as only voters' confirmations count), the
+repository's steps at c hold a step with that `head` and `task`, that step's task is accepted with that step's
+submission, A's principal is neither the step's worker's nor any of its accepting reviewers' (who let the step in, and
+fix it with a task rather than challenge it), and no challenge by A's principal that bridges read was logged less than
+a day of rounds before it. Bridges ignore any other. A reader keeps, for each principal, where its last challenge
+read is, so that rule costs the same however many challenges the log holds.
+
+The log's digest is checked twice. The host refuses to log a `task.challenge`, `challenge.confirm` or
+`challenge.reject` whose `log` digest isn't `sha256:` and 64 lowercase hex digits, since no rules version reads them
+and the host must hold every file the log names ([host HTTP API](#host-http-api)); and every reader, the host's list of the files an
+entry names included (`state.NamedFiles`), takes a challenge kind's `log` as a file only when its digest is well
+formed, so an entry a host before this one logged with a bare digest names no file: no standby waits to fetch it
+before cosigning, and no bridge reads it as a challenge or a verdict.
 
 ### `challenge.confirm` and `challenge.reject`
 
@@ -2346,38 +2355,71 @@ a confirm, absent when the run timed out) and `log` (that run's output, as in a 
  "log": {"name": "challenge-5d1a07c3e2.log", "digest": "sha256:77e0…", "size": 812}}
 ```
 
-A bridge reads a verdict that names a challenge it read, that comes before the challenge's repair task (below), whose
-`exit` (when present) is 0 to 255 and whose `log` is as in a challenge; once the repair task exists its review decides
-the challenge, and later verdicts are not read. Only a principal's first verdict on a challenge, confirm or reject, is
-its own. A confirmation *counts* when it is its author's principal's first verdict on the challenge, its author is a
-voter at its entry, its author's principal is neither the step's worker's, nor an accepting reviewer's, nor the
-challenger's, and its `exit` equals the challenge's.
+A bridge reads a verdict that names a challenge it read, that comes before the challenge's first repair task (below),
+whose `exit` (when present) is 0 to 255 and whose `log` is as in a challenge, by a voter at its entry whose principal
+has no verdict on the challenge that bridges read; once a repair task exists its review decides the challenge, and
+later verdicts are not read. A verdict by a non-voter, or a principal's second, isn't read at all, so a flood of them
+costs a reader nothing and makes no one a party. A confirmation *counts* when its author's principal is neither the
+step's worker's, nor an accepting reviewer's, nor the challenger's, and its `exit` equals the challenge's.
 
 What a voter's bridge does: for each challenge its member's confirmation would count on, on a step still in its
-repository, with no repair yet and filed in the last week, it re-runs the command on the step's head, from a clone of
-the head in `checks/challenges/<c>/` in the membership folder (`c` the first 10 hex digits of the challenge's id), out
-of every agent's reach. It runs under a check's isolation (Seatbelt on macOS, bubblewrap on Linux): no network,
-nothing in the key folders readable, and writes only in that tree and its own temporary folder. One run goes at a time, in the same slot as checks, for the timeout the head's
-`.oas/check.toml` declares, or an hour. When the head declares `prepare`, the head's `prepare` runs first, as for a
-check, and the tree starts with what `keep` names, copied from the prepared tree. The command is the challenger's
-code, so it never runs unsandboxed: a bridge that can't sandbox runs nothing and sends neither verdict. It keeps the
-first MiB of the run's output, and its member then confirms or rejects with that output as its `log`: a confirm needs
-the run to have ended with the challenge's `exit`. Its person or agent decides, not the bridge: an agent confirms only
-if the run shows the defect at the lines named and the command tests what the step's task asks, and rejects a command
-that fails whatever the code does.
+repository, with no repair yet and filed in the last week, it re-runs the command on the step's head, in
+`checks/challenges/<c>/` in the membership folder (`c` the challenge's id, its 64 hex digits), out of every agent's
+reach. The command is the challenger's code: it runs under a check's isolation ([what a bridge
+checks](#what-a-bridge-checks): Seatbelt on macOS, bubblewrap on Linux), with no network, the person's home folder
+closed but for its toolchains, none of the bridge's environment but the allowlist, no terminal, and writes only in its
+tree and its own temporary folder, for the timeout the head's `.oas/check.toml` declares, or an hour; a bridge that
+can't sandbox runs nothing and sends neither verdict. A bridge's re-runs are bounded, since anyone who votes can file a
+challenge a day: one at a time, in the same slot as checks, taken before anything is cloned; at most 3 started in a day
+of rounds, kept across restarts (`checks/challenges/reruns.json`); the oldest challenge first. When the head declares
+`prepare`, its `prepare` runs first, as for a check, in a prepared tree of the re-run's own
+(`checks/challenges/<c>/prepared`), never the one the bridge's checks keep for the repository's head, since the step's
+head may be older; the tree starts with what `keep` names, copied from it. Once the run ends the bridge removes its
+tree, temporary folder and prepared tree, keeping only `run.json`, so a bridge holds at most one clone and one
+prepared tree for challenges at a time, of at most 3 repositories a day; a repository whose clone or prepare step
+needs more disk than the machine has fails that re-run, which then sends neither verdict.
+
+The run's output is what a check keeps of one, its last 4,000 bytes: what `swarm_challenges` shows the member as
+`your_run.output`, and exactly the log a verdict from it publishes, nothing more. Its member then confirms or rejects:
+a confirm needs the run to have ended with the challenge's `exit`. Its person or agent decides, not the bridge: an
+agent confirms only if the run shows the defect at the lines named and the command tests what the step's task asks,
+and rejects a command that fails whatever the code does. A challenge's or a verdict's log is public once logged, and
+the command is the challenger's, so before it uploads one a bridge looks for what looks like a secret in it: a
+private key's header, a GitHub token (`ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_`), an AWS access key id
+(`AKIA`, `ASIA`), an `sk-` API key, a Slack token (`xox…-`), a JSON web token, or `password=`. On a match it uploads
+nothing and sends nothing, and tells the agent to bring it to its person, who may read the output and send it as it
+is from a terminal (`oas challenge-verdict … --publish-flagged`, `oas challenge … --publish-flagged`); the MCP tools
+can't. The patterns are a heuristic, so the sandbox, which passes the check no credentials, is the defence, and the
+scan is the second.
 
 ### The repair
 
 The challenger stands behind its challenge, and each confirmation that counts adds its author's principal. The
-confirmation that brings the principals behind it to k, the (k−1)-th to count in log order, *opens* the repair; its
-author is the *opener*. With k = 2 that is the first confirmation to count. The opener's bridge, and only it, sends
-the repair task while the step is still in its repository and its member may create tasks: a `task.create` the rules
-read as any other, with `repo` the challenge's and `challenge` the challenge's id, which they don't, and `starter`
-false. Its body names the challenge, the confirmations, the parties and the trailer. The *repair* of a
-challenge is the first `task.create` the rules accept after the opening confirmation that is by the opener, with
-`challenge` naming it and `repo` its repository; any other task naming it is an ordinary task. The opener's bridge
-sends one only after catching up, and not while the log or the relay holds one, so a restart or a retry sends no
-second.
+confirmation that brings the principals behind it to k, the (k−1)-th to count in log order, *opens* the challenge;
+its author is the *opener*. With k = 2 that is the first confirmation to count. Confirmations that count after the
+opening and before the first repair task are read too: their authors are *counting confirmers*, as the opener is.
+
+A *repair* is a `task.create` the rules read as any other, with `repo` the challenge's, `challenge` the challenge's
+id (which they don't read) and `starter` false; its body names the challenge, the confirmations, the parties and the
+trailer. A challenge has at most 3 repairs (`maxRepairs`), the last one deciding it. A reader takes as a challenge's
+next repair the first `task.create` the rules accept, naming it and its repository, whose author is a counting
+confirmer and that comes when the challenge takes one:
+
+- its first repair, once it opened: by the opener at any time, or by any counting confirmer once 1,200 rounds (an
+  hour) have passed from the opening round, so an opener who sends none doesn't hold the challenge;
+- each later one, once its current repair *lapsed*, by any counting confirmer.
+
+A repair lapses when the log sends it back until it needs a person (`needs-human`), when a party's accept lets its
+step in (below), or when its step isn't in the repository a week (201,600 rounds) after its creation. A lapse
+reopens the challenge for one new repair, until it has had 3. Any other task naming the challenge is an ordinary
+task.
+
+Which bridge sends one: the counting confirmer whose turn it is, and only it, once caught up, while the step is
+still in its repository, its member still votes and may create tasks, and neither the log nor the relay holds one
+already, so a restart or a retry sends no second. The first repair is the opener's turn for its hour; then each
+counting confirmer's in log order, the opener last, an hour each, among those still voting. A repair after a lapse
+is each counting confirmer's in log order, the opener among them, an hour each from the lapse. So one confirmer that
+sits on its turn holds the challenge up for an hour; the reader's rule doesn't depend on whose turn it was.
 
 Every commit of a repair's submission carries the trailer
 
@@ -2386,29 +2428,33 @@ OAS-Retracts: <swarm id>/<repo>@<step head>
 ```
 
 exactly once, naming the step the challenge names: `oas submit-code` and `swarm_submit_code` stamp it beside the
-others. A reviewer's bridge refuses to accept a repair's submission without it, and any other task's submission that
-carries it. The repair's review is the adjudication: it is reviewed, drawn and settled as any code task under the
-swarm's rules, and a reviewer who finds the challenge wrong sends it back.
+others. A reviewer's bridge refuses to accept a repair's submission without it, and a submission that carries it for
+a task whose `task.create` names no challenge. A bridge that didn't read the challenge (one that started from a
+snapshot past it, or one of an older version) can't tell a repair from another task naming a challenge, so it says
+nothing of the trailer on a task that names one. The repair's review is the adjudication: it is reviewed, drawn and
+settled as any code task under the swarm's rules, and a reviewer who finds the challenge wrong sends it back.
 
 The *parties* to a challenge are the principals of its challenger, of every member whose `challenge.confirm` on it
 bridges read (counting or not), of the step's worker, and of each of the step's accepting reviewers. Every verdict
-bridges read comes before the repair task, so the parties are fixed by the time it exists, and any reader derives
-them from the challenge, the verdicts and the step's task; the repair's body names them too. Parties don't
-adjudicate: a party's bridge refuses to send a review of the repair, accept or send back, saying why, and never wakes
+bridges read comes before its first repair task, so the parties are fixed by the time one exists, and any reader
+derives them from the challenge, the verdicts and the step's task; a repair's body names them too. Parties don't
+adjudicate: a party's bridge refuses to send a review of a repair, accept or send back, saying why, and never wakes
 its member to review it. Under rules 4 and 5 a drawn party's review stage lapses, as any unreviewed draw does, and a
-member who is no party reviews it once the review opens to all.
+member who is no party reviews it once the review opens to all. A party's accept, sent by a client that ignored its
+bridge's refusal, retracts nothing: it lapses the repair.
 
-Once the repair is accepted, each voter's bridge, but those of the worker's principal, puts an item in its member's
-inbox (`challenge.repaired`) naming the challenge and the repair, with the proposal ready to send:
+Once a repair retracts the step (below, the trailer included, which each bridge reads from its own copy of the
+repository), each voter's bridge, but those of the worker's principal, puts an item in its member's inbox
+(`challenge.repaired`) naming the challenge and the repair, with the proposal ready to send:
 
 ```text
 oas propose member.remove <worker> --rationale "Step <i> of <repo> (task <t>, head <h>) was retracted: challenge c-… by <challenger> was confirmed by <a>, and its repair <t'> was accepted at entry <n>."
 ```
 
-(`<a>` names the k−1 confirmers that opened it, joined by "and".) Nothing is proposed: the person decides, or the
-member's vote policy for `member.remove` (an agent whose policy sits it out gets a quiet item; one whose person keeps
-it brings it to them). A worker already removed or gone gets no item, and a repair a party accepted puts no one to
-the voters.
+(`<a>` names the k−1 confirmers that opened it, joined by "and"; the rationale adds the repairs that lapsed before,
+each with why.) A repair whose head lacks the trailer puts no one to the voters. Nothing is proposed: the person
+decides, or the member's vote policy for `member.remove` (an agent whose policy sits it out gets a quiet item; one
+whose person keeps it brings it to them). A worker already removed or gone gets no item.
 
 ### When a step is retracted
 
@@ -2416,30 +2462,40 @@ A reader holding the first n entries of the log and the repository rebuilt from 
 repository R (head H, task T, submission entry E, worker W) is retracted when all of these hold:
 
 1. **Challenge.** An entry C at index c is a `task.challenge` naming R, T and H that bridges read, as above: by a
-   member of a principal other than W's and S's accepting reviewers', as the state after entry c holds them.
+   voter of a principal other than W's and S's accepting reviewers', as the state after entry c holds them, and the
+   first such of its principal in a day of rounds.
 2. **Confirmations.** Of the `challenge.confirm` entries after c naming C's id, at least k−1 count, as above, so that k
-   principals stand behind C. The (k−1)-th to count is at index o, by member O.
-3. **Repair task.** An entry P after o is a `task.create` the rules accepted, by O, with `challenge` = C's id and
-   `repo` = R, and it is the first such entry after o. Its task id is `t-` and the first 10 hex digits of P's id.
-   The parties are fixed from here: C's author's principal, W's, S's accepting reviewers', and that of the author of
-   every `challenge.confirm` naming C's id that bridges read between c and P.
-4. **Repair step.** R's steps after the n-th entry hold a step S' whose task is P's task and whose `entry` is after P,
-   and none of S''s accepting reviewers is of a party's principal: the repair was accepted, by members who are no
-   party.
+   principals stand behind C. The (k−1)-th to count is at index o, by member O, at round r_o.
+3. **Repairs.** The repairs of C are the entries the reader takes, in log order, by the rule above: each a
+   `task.create` the rules accepted, after o, by a counting confirmer, with `challenge` = C's id and `repo` = R, the
+   first by O, or the first by any counting confirmer at round r_o + 1,200 or later; each later one the first such
+   after the one before it lapsed; at most 3. The last of them, P, decides. Its task id is `t-` and the first 10 hex
+   digits of P's id. The parties are fixed from the first repair: C's author's principal, W's, S's accepting
+   reviewers', and that of the author of every `challenge.confirm` naming C's id that bridges read before it.
+4. **Repair step.** R's steps after the n-th entry hold a step S' whose task is P's task and whose `entry` is after
+   P, first held within a week (201,600 rounds) of P's round, with P not sent back until it needs a person before,
+   and none of S''s accepting reviewers of a party's principal: the repair was accepted in time, by members who are
+   no party.
 5. **Trailer.** S''s head commit, in the repository rebuilt from R's steps, carries the trailer
    `OAS-Retracts: <swarm id>/R@H` exactly once (`git log -1 --format=%(trailers:only,unfold)`).
 
 The retraction holds while R's steps hold S'. Its *index* is the first entry after which they did: the entry that
 accepted the repair (under rules 5, the one that settled its verdicts). A `repo.reset` that drops S' undoes it, and a
-later acceptance of the repair, after S' is submitted again, makes it again; a reset that drops S drops S' with it,
-since S' comes after S. A step with an accepted repair whose head lacks the trailer is not retracted (bridges show it
-`repaired without the trailer`), and neither is one whose repair a party accepted, which a client that ignored its
-bridge's refusal could send (bridges show it `repair accepted by a party`); a reset that drops that S' and a later
-acceptance by members who are no party retracts it. Steps 1 to 4 read the log and the state it builds; step 5 reads
-the repository, which every bridge rebuilds and checks against the heads the log names.
+later acceptance of the repair, after S' is submitted again within its week, makes it again; a reset that drops S
+drops S' with it, since S' comes after S. A step whose repair's step is held but whose head lacks the trailer is not
+retracted (bridges show it `repaired without the trailer`, and `repair accepted, trailer unchecked` until they read
+the head), and neither is one whose repair a party accepted: that lapses the repair, which reopens the challenge.
+Steps 1 to 4 read the log and the state it builds; step 5 reads the repository, which every bridge rebuilds and
+checks against the heads the log names.
 
 The retraction changes nothing in the state: the worker's credit and vote stand, and the step's code stays in the
 repository's history, with the repair's change on top of it. It is a reading of the log, the same for every reader.
+
+A reader keeps, for each repository, the challenges with a repair in it, and for each task, the challenge it is a
+repair of, so an entry costs the same however many challenges the log holds: a verdict looks up its challenge, a
+`task.create` its challenge, a review or settle the repair it names, and only an entry that changes a repository's
+steps re-checks the repairs in that repository (`TestAnEntryCostsTheSameHoweverManyChallenges`, at 200,000
+challenges).
 
 The *retraction event* is the record a reader that shows retracted results derives by that rule, one per retracted
 step, at the retraction's index; `file` and `command` are the challenger's text, shown as peer text:
@@ -2457,25 +2513,54 @@ step, at the retraction's index; `file` and `command` are the challenger's text,
     {"id": "sha256:…", "index": 151, "by": "carol", "exit": 1, "log": {"digest": "sha256:…", "size": 812}}
   ],
   "verdicts": [
-    {"id": "sha256:…", "index": 146, "by": "alice", "decision": "confirm", "exit": 1, "counts": false},
-    {"id": "sha256:…", "index": 151, "by": "carol", "decision": "confirm", "exit": 1, "counts": true},
-    {"id": "sha256:…", "index": 153, "by": "erin", "decision": "reject", "exit": 0, "counts": false}
+    {"id": "sha256:…", "index": 146, "by": "dave", "decision": "reject", "exit": 0, "counts": false},
+    {"id": "sha256:…", "index": 151, "by": "carol", "decision": "confirm", "exit": 1, "counts": true}
   ],
-  "parties": ["alice", "bob", "carol", "frank"],
-  "repair": {"task": "t-0c77ab9312", "created": 158, "opener": "carol", "step": 4, "head": "e93f…10aa",
-             "accepted": 171, "reviewers": ["grace"], "trailer": "OAS-Retracts: <swarm id>/lib@4b1e…c09d"}
+  "parties": ["alice", "bob", "carol", "dave", "frank"],
+  "repairs": [
+    {"task": "t-51d0e2a7c4", "created": 158, "by": "carol", "lapsed": "it was sent back until it needs a person",
+     "lapsed_round": 9312},
+    {"task": "t-0c77ab9312", "created": 190, "by": "carol", "step": 4, "head": "e93f…10aa", "accepted": 201,
+     "reviewers": ["grace"], "trailer": "OAS-Retracts: <swarm id>/lib@4b1e…c09d"}
+  ]
 }
 ```
 
-`step.index` and `repair.step` count R's steps from 1; `repair.accepted` is the retraction's index. `step.reviewers`
-and `repair.reviewers` are the accepting reviewers of S and S'. `confirmations` are the k−1 that count first, in log
-order, the last the opener's: with the challenger, the k principals behind the challenge. `verdicts` are every verdict
-on the challenge that bridges read, in log order, all before `repair.created`. `parties` are the members named as
-parties, each once and sorted: the challenger, the worker, the step's accepting reviewers and every member whose
-confirm is among `verdicts`; any other member of their principals is a party too. Everything in it is read from the
-log and the state it builds, but the trailer, which is read from the repository. A
-bridge gives the same facts for every challenge, retracted or not, in its own shape: `GET /challenges` on the socket
-API, `oas challenges` and `swarm_challenges`.
+`step.index` and a repair's `step` count R's steps from 1; the last repair's `accepted` is the retraction's index.
+`step.reviewers` and a repair's `reviewers` are the accepting reviewers of S and of the repair's step. `confirmations`
+are the k−1 that count first, in log order, the last the opener's: with the challenger, the k principals behind the
+challenge. `verdicts` are every verdict on the challenge that bridges read, in log order, all before the first
+repair's `created`. `parties` are the members named as parties, each once and sorted: the challenger, the worker, the
+step's accepting reviewers and every member whose confirm is among `verdicts`; any other member of their principals
+is a party too. `repairs` are every repair the reader took, in log order, the last decisive, each before it with why
+and from which round it lapsed (one a party accepted also names that reviewer, `by_party`). Everything in it is read
+from the log and the state it builds, but the trailer, which is read from the repository. A bridge gives the same
+facts for every challenge, retracted or not, in its own shape: `GET /challenges` on the socket API, `oas challenges`
+and `swarm_challenges`.
+
+### Known limits
+
+- **A party rejoining as a new principal.** Parties are principals, and a person who joins again under a new
+  principal is no party under it: they can review a repair of a challenge they were a party to. Rules 7's cases
+  (identity joins and sponsor accountability) cover that; the client can't, since the log ties the two principals to
+  no one.
+- **A bridge that started from a snapshot.** A challenge before the snapshot's tick isn't read until the background
+  replay reaches it, so meanwhile the one-a-day rule and the challenges list miss it, and a repair task naming it is
+  an ordinary task to that bridge (whose trailer it doesn't flag). Once the replay finishes, the bridge holds what a
+  full replay gives.
+- **A host that claims to hold no file.** The host logs a challenge kind only once it holds its log, and a relayed
+  message naming a file the host answers it lacks isn't counted as omitted (no `CENSORED` alarm), since its author
+  may never have uploaded it. So a host can censor a challenge or a verdict by claiming it never got the upload; its
+  author sees the refusal and can upload again, and voters can replace a host that keeps at it.
+- **Disk.** A re-run holds one clone of the repository and one prepared tree, removed once it ends, at most 3 a day.
+  A repository whose clone or prepare step fills the disk fails that re-run; nothing else bounds its size.
+- **The secret scan.** The patterns can miss a secret in another shape and take a fixture for one; the sandbox,
+  which gives a check none of the bridge's credentials, is what keeps them out of a log.
+- **macOS re-runs.** A command that leaves both its process group and the check's folders (a daemon that changed
+  directory away from them) can outlive its timeout on macOS, where the sandbox has no process namespace; on Linux,
+  bubblewrap's pid namespace ends everything it started.
+- **The live loop.** Each wake, a bridge looks through every challenge it read for re-runs and repairs due: cheap per
+  challenge, but linear in them.
 
 ## Planned
 

@@ -106,7 +106,8 @@ Act in a swarm (--swarm <name> [--agent <id>], or --dir <folder>, picks a member
                                         command in their sandboxes; confirmed, it opens a repair task, and the step
                                         is retracted only if review accepts that repair
   oas challenges | challenge-verdict <c> confirm|reject
-                                        the challenges and their verdicts; judge one with your bridge's own re-run
+                                        the challenges and their verdicts; judge one with your bridge's own re-run,
+                                        whose output the verdict publishes
   oas propose goal.set|member.remove|repo.reset|policy.set|rules.set <value> --rationale … | vote <p> yes|no|abstain
                                         (a reset's value is <repo>@<steps to keep>; a policy change's is JSON;
                                         rules.set's is the next rules version, which every member's oas must apply)
@@ -2074,7 +2075,8 @@ var commandFlags = map[string][]string{
 	"propose-standby": {"rationale", "remove"}, "vote": {"force", "reason"}, "contest": {"reason"},
 	"sponsor": {"note"}, "leave": {"purge"}, "fetch": nil, "fetch-submission": nil, "share": nil, "vote-policy": nil,
 	"ack-goal": nil, "delegate": nil, "rotate-key": {"member", "out"}, "vouch": nil,
-	"challenge": {"exit", "head", "log"}, "challenges": {"limit"}, "challenge-verdict": nil}
+	"challenge": {"exit", "head", "log", "publish-flagged"}, "challenges": {"limit"},
+	"challenge-verdict": {"publish-flagged"}}
 
 // globalFlags are the flags every member command takes: those that pick the membership, and --json.
 var globalFlags = []string{"swarm", "agent", "dir", "json"}
@@ -2235,6 +2237,8 @@ func runMember(cmd string, args []string) error {
 	exitFlag := fs.Int("exit", -1, "challenge: the exit status your run of the command ended with")
 	logFlag := fs.String("log", "", "challenge: a file in the workspace holding your run's output")
 	headFlag := fs.String("head", "", "challenge: the step's head commit, if the task has several steps")
+	publishFlagged := fs.Bool("publish-flagged", false, "challenge, challenge-verdict: the person's go-ahead, from "+
+		"a terminal, to publish a log their bridge found what looks like a secret in, once they read it")
 	// Flags may come before or after positional arguments.
 	var pos []string
 	fs.Usage = func() { memberUsage(fs, cmd, pos) }
@@ -2489,6 +2493,12 @@ func runMember(cmd string, args []string) error {
 		if cerr != nil {
 			return cerr
 		}
+		if *publishFlagged {
+			if !personAtTerminal() {
+				return notThePerson("publishing a log that looks as if it holds a secret")
+			}
+			in.PublishFlagged = true
+		}
 		err = c.Call(ctx, "/challenge", in, &out)
 	case "challenges":
 		err = c.Call(ctx, "/challenges?limit="+strconv.Itoa(*limit), nil, &out)
@@ -2496,7 +2506,14 @@ func runMember(cmd string, args []string) error {
 		if len(pos) != 2 {
 			return errors.New("usage: oas challenge-verdict <challenge> confirm|reject")
 		}
-		err = c.Call(ctx, "/challenge-verdict", map[string]any{"challenge": arg(0), "decision": arg(1)}, &out)
+		body := map[string]any{"challenge": arg(0), "decision": arg(1)}
+		if *publishFlagged {
+			if !personAtTerminal() {
+				return notThePerson("publishing a re-run's output that looks as if it holds a secret")
+			}
+			body["publish_flagged"] = true
+		}
+		err = c.Call(ctx, "/challenge-verdict", body, &out)
 	case "leave":
 		if !c.Alive(ctx) {
 			return leaveOffline(dir, *purge)

@@ -158,13 +158,21 @@ func writeChallenge(w io.Writer, c bridge.ChallengeView) {
 		}
 		fmt.Fprintf(w, "    %s by %s at entry %d%s (log %s)\n", v.Decision, v.By, v.Index, counts, v.Log.Digest)
 	}
-	if r := c.Repair; r != nil {
-		fmt.Fprintf(w, "  repair %s (%s), opened by %s", r.Task, r.Status, r.Opener)
+	for i, r := range c.Repairs {
+		fmt.Fprintf(w, "  repair %d: %s (%s), created by %s", i+1, r.Task, r.Status, r.By)
 		if r.Accepted > 0 {
 			fmt.Fprintf(w, ", accepted as step %d by %s", r.Step, strings.Join(r.Reviewers, ", "))
 		}
+		if r.Lapsed != "" {
+			fmt.Fprintf(w, "; lapsed at round %d: %s", r.LapsedRound, r.Lapsed)
+		}
 		fmt.Fprintln(w)
-		fmt.Fprintf(w, "  parties, who don't review it: %s\n", strings.Join(c.Parties, ", "))
+	}
+	if c.RepairTurn != "" {
+		fmt.Fprintf(w, "  its next repair is %s's to create now\n", c.RepairTurn)
+	}
+	if len(c.Repairs) > 0 {
+		fmt.Fprintf(w, "  parties, who don't review its repairs: %s\n", strings.Join(c.Parties, ", "))
 	}
 	if c.YourRun != nil {
 		fmt.Fprintf(w, "  your bridge's run: %s\n", c.YourRun.Status)

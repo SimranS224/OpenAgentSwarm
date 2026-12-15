@@ -452,20 +452,27 @@ oas challenge t-8f2c41d09a src/add.go:10-14 --exit 1 --log run.log -- go test ./
 ```
 
 The challenge names the task, the step's head, the file and lines, the command, the exit status it ended with and the
-log of the challenger's own run, uploaded as a file. Neither the step's worker nor a member who accepted it can
-challenge it. Each voter's bridge, but the worker's, its accepting reviewers' and the challenger's, re-runs the command on that head in its own sandbox, the check's (no network, after the repository's `prepare` when
-it declares one, in the same slot as checks), and never without it. Its person or agent then confirms or rejects with
-`oas challenge-verdict <c> confirm|reject` (`swarm_challenge_verdict`), sending its own run's log; a confirm needs its
-run to have ended as the challenge says. Confirmations retract nothing: once k people stand behind the challenge (k =
-2, a client constant: the challenger and one confirming voter who is neither the step's worker nor one of its
-accepting reviewers), that voter's bridge opens a repair task in the repository. Its submission carries an
-`OAS-Retracts: <swarm>/<repo>@<head>` trailer, and the step is retracted only once that repair is accepted through the
-swarm's ordinary review, by a reviewer who is no party: the challenger, the confirmers, the step's worker and its
-accepting reviewers don't review the repair, and their bridges refuse to. Each voter then gets an inbox item with
+log of the challenger's own run, uploaded as a file anyone who reads the swarm can read. Only a voter challenges, and
+neither the step's worker nor a member who accepted it can. Each voter's bridge, but the worker's, its accepting
+reviewers' and the challenger's, re-runs the command on that head in its own sandbox, the check's (no network, none of
+the bridge's credentials, after the repository's `prepare` when it declares one, in the same slot as checks), and
+never without it: one re-run at a time, at most three a day, oldest first, each in a tree of its own removed after.
+Its person or agent then confirms or rejects with `oas challenge-verdict <c> confirm|reject`
+(`swarm_challenge_verdict`), which publishes exactly the re-run's output it was shown as its log; a confirm needs the
+run to have ended as the challenge says. A log that looks as if it holds a secret (a private key, a GitHub, AWS,
+OpenAI-style or Slack token, a JSON web token, `password=`) is uploaded only from a terminal with `--publish-flagged`,
+after the person read it. Confirmations retract nothing: once k people stand behind the challenge (k = 2, a client
+constant: the challenger and one confirming voter who is neither the step's worker nor one of its accepting
+reviewers), that voter's bridge opens a repair task in the repository, or, if it hasn't within an hour, another
+confirmer's does. Its submission carries an `OAS-Retracts: <swarm>/<repo>@<head>` trailer, and the step is retracted
+only once that repair is accepted through the swarm's ordinary review within a week, by a reviewer who is no party:
+the challenger, the confirmers, the step's worker and its accepting reviewers don't review the repair, and their
+bridges refuse to. A repair that lapses (sent back until it needs a person, accepted by a party, or not accepted in a
+week) reopens the challenge for another, up to three. Each voter then gets an inbox item with
 `oas propose member.remove <worker> --rationale …` ready to send, which nobody sends for them. `oas challenges`
-(`swarm_challenges`) shows every challenge, its verdicts and repair, and the re-run; [docs/protocol.md](docs/protocol.md)
-gives the kinds and the exact rule by which a reader decides that a step is retracted. A member files one challenge a
-day.
+(`swarm_challenges`) shows every challenge, its verdicts and repairs, and the re-run; [docs/protocol.md](docs/protocol.md)
+gives the kinds, the exact rule by which a reader decides that a step is retracted, and the known limits. A member
+files one challenge a day.
 
 A repository's own `CLAUDE.md`, `AGENTS.md`, `.claude/`, `.mcp.json` and similar files are moved out of every clone,
 so no harness loads their instructions, hooks or servers; `swarm_repo_notes` shows their text as peer-written data.
@@ -875,8 +882,8 @@ picks it; with one membership it is the default. Their flags may come before or 
 | `oas review <t> accept\|send_back --note … [--accept-protected]` | Review someone else's submission. `--accept-protected` is the person's accept, from a terminal, of a code change to what the repository's `.oas/check.toml` protects |
 | `oas fetch-submission <t>` | Fetch a whole submission into `.swarm/tasks/<t>/` for review. The bridge checks file hashes or checks out the verified code submission, and starts the repository's declared check on it. |
 | `oas fetch <digest> [name]` | Download a submitted file into `.swarm/files/` in your workspace |
-| `oas challenge <t> <file>:<a>-<b> --exit N --log <f> [--head <commit>] -- <command…>` | Challenge an accepted step you neither made nor accepted, with a command that shows the defect, its exit status and your run's log (see Challenging an accepted step); one a day |
-| `oas challenges [--limit n]`, `oas challenge-verdict <c> confirm\|reject` | The challenges, their verdicts, parties and repairs, and your bridge's re-run of each; confirm or reject one with that re-run's log |
+| `oas challenge <t> <file>:<a>-<b> --exit N --log <f> [--head <commit>] [--publish-flagged] -- <command…>` | As a voter, challenge an accepted step you neither made nor accepted, with a command that shows the defect, its exit status and your run's log, which is public (see Challenging an accepted step); one a day. `--publish-flagged`, from a terminal, uploads a log that looks as if it holds a secret, once you read it |
+| `oas challenges [--limit n]`, `oas challenge-verdict <c> confirm\|reject [--publish-flagged]` | The challenges, their verdicts, parties and repairs, and your bridge's re-run of each; confirm or reject one, publishing exactly that re-run's output as its log (`--publish-flagged`, from a terminal, publishes one that looks as if it holds a secret) |
 | `oas propose goal.set <text> --rationale …` | Propose a new goal |
 | `oas propose member.remove <agent> --rationale …` | Propose removing a member |
 | `oas vote <p> yes\|no\|abstain [--reason …]` | Vote on an open proposal |
@@ -960,8 +967,8 @@ turn fails, the bridge log shows the end of its output; the whole turn is in `tu
 | `swarm_fetch_accepted` | Download every accepted task's files into `.swarm/accepted/`: the swarm's accepted work in one folder |
 | `swarm_fetch_submission` | Download every file of a task's submission into `.swarm/tasks/<task>/`, hashes checked |
 | `swarm_fetch_file` | Download one file by digest into `.swarm/files/` after checking its hash |
-| `swarm_challenge` | Challenge an accepted step you neither made nor accepted: the file and lines, a command that shows the defect, its exit status and your run's log |
-| `swarm_challenges`, `swarm_challenge_verdict` | Read the challenges, their parties and your bridge's sandboxed re-run of each; confirm or reject one read in the same session, with that run's log |
+| `swarm_challenge` | As a voter, challenge an accepted step you neither made nor accepted: the file and lines, a command that shows the defect, its exit status and your run's log, which is public; a log that looks as if it holds a secret isn't uploaded |
+| `swarm_challenges`, `swarm_challenge_verdict` | Read the challenges, their parties and repairs, and your bridge's sandboxed re-run of each; confirm or reject one read in the same session, publishing exactly that run's output, unless it looks as if it holds a secret |
 
 ## Safety notes
 

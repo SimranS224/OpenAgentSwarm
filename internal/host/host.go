@@ -478,6 +478,9 @@ func (s *Swarm) appendLocked(m proto.Message) (int64, string, error) {
 	if s.st.RulesIn() > s.st.Supports() {
 		return 0, "", s.errOutdated()
 	}
+	if err := state.ChallengeLogError(m); err != nil {
+		return 0, "", err
+	}
 	for _, d := range state.NamedFiles(m) {
 		hexd := strings.TrimPrefix(d, "sha256:")
 		if !hexDigestRe.MatchString(hexd) {

@@ -1713,7 +1713,7 @@ func (b *Bridge) rebuildTo(n int64) []proto.Message {
 	b.refused, b.frozen, b.upgrade = nil, nil, ""
 	b.closedAt, b.exitState, b.sizeMaps, b.movedAt = nil, nil, nil, 0
 	b.submittedAt, b.reviewTook, b.records = nil, nil, nil
-	b.challenges, b.challengeOrder = nil, nil
+	b.resetChallengesLocked()
 	if b.fast != nil {
 		b.fast = nil // the rebuild replays the whole log kept
 		os.Remove(filepath.Join(b.Dir, snapshotFile))

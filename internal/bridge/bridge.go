@@ -513,15 +513,29 @@ type Bridge struct {
 	// offeredLazy are the rules-4 changes that apply unless someone objects which this agent was asked to check.
 	offeredLazy map[string]bool
 	// challenges are the challenges the log holds that the bridge reads (challenge.go), by entry id, and
-	// challengeOrder their ids in log order; derived from the log like the state. challengeRuns are this bridge's
-	// re-runs of them, challengeJobs those running, repairTried when it last sent a repair task it opened, and
-	// offeredChallenges those the agent was woken to judge.
-	challenges        map[string]*challenge
-	challengeOrder    []string
+	// challengeOrder their ids in log order; challengedBy is each principal's latest, repairOf the challenge each
+	// repair task is of, repairsIn the challenges with a repair in each repository, and repairRepos those
+	// repositories' steps as last seen: all derived from the log like the state, and kept so an entry costs the same
+	// however many challenges the log holds. repairedDue are the challenges whose removal item waits for an entry
+	// its member hasn't read.
+	challenges     map[string]*challenge
+	challengeOrder []string
+	challengedBy   map[string]challengeAt
+	repairOf       map[string]string
+	repairsIn      map[string][]string
+	repairRepos    map[string]repoMark
+	repairedDue    []string
+	// challengeRuns are this bridge's re-runs of challenges, challengeJobs those running, rerunRounds the rounds the
+	// last day's started at (rerunsLoaded once read from disk), repairTried when it last sent a repair task it opened,
+	// offeredChallenges those the agent was woken to judge, and trailerFound what it found of each retracting repair's
+	// trailer: this bridge's own, not the log's.
 	challengeRuns     map[string]*CheckRun
 	challengeJobs     map[string]bool
+	rerunRounds       []uint64
+	rerunsLoaded      bool
 	repairTried       map[string]time.Time
 	offeredChallenges map[string]bool
+	trailerFound      map[string]bool
 	// tree holds the log's hashes, for the root at any size and to check an entry id against the log; tenureBase is
 	// where the current host's tenure began, and splitBy the authors whose seen didn't match this log.
 	tree       tlog.Tree
@@ -2634,7 +2648,13 @@ func (b *Bridge) hiddenLocked(n note) bool {
 // itemLocked shows a note as an inbox item, with what its entry says read back from the log. Called with b.mu held.
 func (b *Bridge) itemLocked(r *entryReader, n note) Item {
 	it := Item{Index: n.index, Kind: n.kind, Task: n.task, Why: n.why}
-	if n.kind == goalChanged {
+	switch n.kind {
+	case goalChanged:
+		return it
+	case challengeRepaired: // filed at the entry it was found by, whose author has nothing to do with it
+		if t := b.st.Tasks[n.task]; t != nil {
+			it.Thread = t.Thread
+		}
 		return it
 	}
 	m, err := r.shown(n.index)

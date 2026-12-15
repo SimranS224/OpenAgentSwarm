@@ -35,7 +35,9 @@ func TestChallengesAreUnknownKinds(t *testing.T) {
 			if err := w.apply(alice, action, ""); err != nil {
 				t.Fatalf("rules %d refused %s: %v", rules, action["oas"], err)
 			}
-			before.Entries, before.Members["alice"] = w.st.Entries, w.st.Members["alice"]
+			// What any entry changes, its count and its author's chain, and nothing else.
+			had, has := before.Members["alice"], w.st.Members["alice"]
+			before.Entries, had.N, had.Last, had.LastActive = w.st.Entries, has.N, has.Last, has.LastActive
 			if before.Root() != w.st.Clone().Root() {
 				t.Fatalf("rules %d interpreted %s", rules, action["oas"])
 			}
@@ -44,13 +46,19 @@ func TestChallengesAreUnknownKinds(t *testing.T) {
 		if err := w.apply(mallory, challengeActions(tid)[0], ""); err == nil {
 			t.Fatalf("rules %d logged a challenge by a non-member", rules)
 		}
-		if err := w.apply(founder, map[string]any{"oas": "task.create", "title": "Repair lib", "starter": true,
-			"challenge": "sha256:" + strings.Repeat("cd", 32)}, ""); err != nil {
+		mustOK(t, w.apply(founder, map[string]any{"oas": "repo.create", "name": "lib"}, ""))
+		create := map[string]any{"oas": "task.create", "title": "Repair lib", "starter": true, "repo": "lib"}
+		mustOK(t, w.apply(founder, create, ""))
+		plain := *w.st.Tasks[ShortID("t-", founder.last)]
+		create["challenge"] = "sha256:" + strings.Repeat("cd", 32)
+		if err := w.apply(founder, create, ""); err != nil {
 			t.Fatalf("rules %d refused a repair task: %v", rules, err)
 		}
 		repair := w.st.Tasks[ShortID("t-", founder.last)]
-		plain := *w.st.Tasks[tid]
-		plain.ID, plain.Thread, plain.Title, plain.CreatedAt = repair.ID, repair.Thread, repair.Title, repair.CreatedAt
+		if repair.Repo != "lib" {
+			t.Fatalf("rules %d: the repair task is in %q", rules, repair.Repo)
+		}
+		plain.ID, plain.Thread, plain.CreatedAt = repair.ID, repair.Thread, repair.CreatedAt
 		a, _ := json.Marshal(repair)
 		b, _ := json.Marshal(&plain)
 		if string(a) != string(b) {
@@ -60,19 +68,30 @@ func TestChallengesAreUnknownKinds(t *testing.T) {
 }
 
 // TestAChallengeNamesItsLog checks that the host holds the log a challenge or a verdict names before it logs one, as
-// it does a submission's files, and that a challenge naming none names nothing.
+// it does a submission's files, that a challenge naming none names nothing, and that one naming its log by a digest
+// that isn't "sha256:" and 64 hex digits names nothing either, and is refused (ChallengeLogError): no reader could
+// fetch it as named, so a standby would never hold every file the log names.
 func TestAChallengeNamesItsLog(t *testing.T) {
 	for _, action := range challengeActions("t-1") {
 		m, err := proto.NewMessage("sw", action, "")
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := NamedFiles(m); !slices.Equal(got, []string{"sha256:" + strings.Repeat("ab", 32)}) {
-			t.Fatalf("%s names %v", action["oas"], got)
+		if got := NamedFiles(m); !slices.Equal(got, []string{"sha256:" + strings.Repeat("ab", 32)}) ||
+			ChallengeLogError(m) != nil {
+			t.Fatalf("%s names %v (%v)", action["oas"], got, ChallengeLogError(m))
+		}
+		for _, bad := range []string{strings.Repeat("ab", 32), "sha256:" + strings.Repeat("AB", 32),
+			"sha256:" + strings.Repeat("ab", 31), "sha512:" + strings.Repeat("ab", 32), "", "sha256:../x"} {
+			action["log"] = Artifact{Name: "run.log", Digest: bad, Size: 21}
+			m, _ = proto.NewMessage("sw", action, "")
+			if got := NamedFiles(m); len(got) != 0 || ChallengeLogError(m) == nil {
+				t.Fatalf("%s naming its log %q names %v (%v)", action["oas"], bad, got, ChallengeLogError(m))
+			}
 		}
 		delete(action, "log")
 		m, _ = proto.NewMessage("sw", action, "")
-		if got := NamedFiles(m); len(got) != 0 {
+		if got := NamedFiles(m); len(got) != 0 || ChallengeLogError(m) != nil {
 			t.Fatalf("%s without a log names %v", action["oas"], got)
 		}
 	}

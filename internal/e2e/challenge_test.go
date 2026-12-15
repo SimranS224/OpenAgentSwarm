@@ -22,9 +22,10 @@ import (
 // the command that shows it. Neither alice nor the founder may challenge it, and alice's own confirmation, sent
 // straight to the log, counts for nothing. carol's bridge re-runs the command in its sandbox and she confirms: with
 // bob, two people stand behind the challenge, so carol's bridge opens the one repair task, and dave's confirmation
-// comes too late to be read. dave fixes it, his commit carrying the trailer naming the step. Every party (the founder,
-// alice, bob, carol) has its review of the repair refused, and erin's accept retracts the step and puts alice's
-// removal to the voters without proposing it.
+// comes too late to be read; the log carol's confirmation published is exactly the output her bridge showed her. dave
+// fixes it, his commit carrying the trailer naming the step. Every party (the founder, alice, bob, carol) has its review
+// of the repair refused, and erin's accept retracts the step and puts alice's removal to the voters without proposing
+// it.
 func TestAChallengeRetractsAStepOnlyThroughItsRepair(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("needs git")
@@ -190,7 +191,7 @@ func challengeThroughHost(t *testing.T, rules int) {
 		b    *bridge.Bridge
 		want string
 	}{{alice, "step's worker"}, {fb, "you accepted the step"}} {
-		if _, err := refused.b.ChallengeVerdict(ctx, res.Challenge, "confirm"); err == nil ||
+		if _, err := refused.b.ChallengeVerdict(ctx, res.Challenge, "confirm", false); err == nil ||
 			!strings.Contains(err.Error(), refused.want) {
 			t.Fatalf("%s's bridge's confirm: %v", refused.b.Agent(), err)
 		}
@@ -205,18 +206,23 @@ func challengeThroughHost(t *testing.T, rules int) {
 	if v.Confirmed != 0 || v.Opener != "" || v.Verdicts[0].Counts {
 		t.Fatalf("with the challenger alone behind it: %+v", v)
 	}
-	if _, err := carol.ChallengeVerdict(ctx, res.Challenge, "confirm"); err != nil {
+	shown := v.YourRun.Output
+	if _, err := carol.ChallengeVerdict(ctx, res.Challenge, "confirm", false); err != nil {
 		t.Fatal(err)
 	}
 	v = waitView("carol's bridge never opened the repair", fb, func(v bridge.ChallengeView) bool {
-		return v.Repair != nil
+		return len(v.Repairs) == 1
 	})
-	if v.Confirmed != 1 || v.Opener != "carol" || v.Repair.Opener != "carol" || v.Status != "repairing" ||
+	if v.Confirmed != 1 || v.Opener != "carol" || v.Repairs[0].By != "carol" || v.Status != "repairing" ||
 		!slices.Equal(v.Parties, []string{"alice", "bob", "carol", "founder"}) {
 		t.Fatalf("the repair opened: %+v", v)
 	}
-	waitView("dave's bridge reads the repair", dave, func(v bridge.ChallengeView) bool { return v.Repair != nil })
-	if _, err := dave.ChallengeVerdict(ctx, res.Challenge, "confirm"); err == nil ||
+	published := v.Verdicts[len(v.Verdicts)-1].Log
+	if published.Digest != proto.Digest([]byte(shown)) || published.Size != int64(len(shown)) {
+		t.Fatalf("carol's confirmation published %+v, and her bridge showed her %q", published, shown)
+	}
+	waitView("dave's bridge reads the repair", dave, func(v bridge.ChallengeView) bool { return len(v.Repairs) == 1 })
+	if _, err := dave.ChallengeVerdict(ctx, res.Challenge, "confirm", false); err == nil ||
 		!strings.Contains(err.Error(), "repair task") {
 		t.Fatalf("a confirmation after the repair opened: %v", err)
 	}
@@ -231,7 +237,7 @@ func challengeThroughHost(t *testing.T, rules int) {
 		t.Fatalf("%d repair tasks", repairs)
 	}
 
-	fix := work(dave, v.Repair.Task, map[string]string{"answer.txt": "42\n"})
+	fix := work(dave, v.Repairs[0].Task, map[string]string{"answer.txt": "42\n"})
 	status(erin, fix.ID, "submitted")
 	rev, err := erin.VerifyCode(ctx, fix)
 	if err != nil || !rev.OK {
@@ -252,9 +258,10 @@ func challengeThroughHost(t *testing.T, rules int) {
 	}
 	accepted(erin, fix.ID)
 	v = waitView("the step was never retracted", fb, func(v bridge.ChallengeView) bool { return v.Status == "retracted" })
-	if v.Repair.Step != 2 || v.Repair.Retracted == nil || !*v.Repair.Retracted || v.Repair.Trailer != trailer ||
-		!slices.Equal(v.Repair.Reviewers, []string{"erin"}) || v.Repair.ByParty != "" {
-		t.Fatalf("the retraction: %+v", v.Repair)
+	if last := v.Repairs[len(v.Repairs)-1]; len(v.Repairs) != 1 || last.Step != 2 || last.Retracted == nil ||
+		!*last.Retracted || last.Trailer != trailer || !slices.Equal(last.Reviewers, []string{"erin"}) ||
+		last.ByParty != "" || last.Lapsed != "" {
+		t.Fatalf("the retraction: %+v", v.Repairs)
 	}
 	var item *bridge.Item
 	for _, it := range fb.Inbox(false) {

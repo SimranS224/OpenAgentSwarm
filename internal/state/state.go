@@ -586,7 +586,9 @@ func ParsePolicyChange(v string) (PolicyChange, error) {
 
 // NamedFiles lists the file digests a message names, which the host must hold before it logs the message. Besides a
 // submission's artifacts, that is the log a challenge or a verdict on one names (task.challenge, challenge.confirm,
-// challenge.reject): kinds no rules version reads, whose log a voter fetches to judge them.
+// challenge.reject): kinds no rules version reads, whose log a voter fetches to judge them. Since no rules check those,
+// such a log counts only when its digest is well formed, "sha256:" and 64 hex digits, as every reader names a file it
+// fetched; an entry naming one any other way names no file (the host refuses it: ChallengeLogError).
 func NamedFiles(m proto.Message) []string {
 	a, ok := m.Action()
 	if !ok {
@@ -594,13 +596,10 @@ func NamedFiles(m proto.Message) []string {
 	}
 	switch a.Kind {
 	case "task.challenge", "challenge.confirm", "challenge.reject":
-		var c struct {
-			Log *Artifact `json:"log"`
+		if d := challengeLog(a); d != nil && challengeDigestRe.MatchString(*d) {
+			return []string{*d}
 		}
-		if a.Decode(&c) != nil || c.Log == nil {
-			return nil
-		}
-		return []string{c.Log.Digest}
+		return nil
 	case "task.submit":
 	default:
 		return nil
@@ -616,6 +615,40 @@ func NamedFiles(m proto.Message) []string {
 		out = append(out, art.Digest)
 	}
 	return out
+}
+
+// challengeDigestRe is a well-formed digest of a file a challenge kind names.
+var challengeDigestRe = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+
+// challengeLog is the digest of the log a challenge kind names, or nil when it names none.
+func challengeLog(a proto.Action) *string {
+	var c struct {
+		Log *struct {
+			Digest string `json:"digest"`
+		} `json:"log"`
+	}
+	if a.Decode(&c) != nil || c.Log == nil {
+		return nil
+	}
+	return &c.Log.Digest
+}
+
+// ChallengeLogError says why the host doesn't log m, a challenge kind naming a log whose digest isn't well formed, or
+// nil: no rules version reads those kinds, so this is the only check such a digest gets, and a file named any other way
+// is one no reader could fetch as named, which would keep a standby from ever holding every file the log names.
+func ChallengeLogError(m proto.Message) error {
+	a, ok := m.Action()
+	if !ok {
+		return nil
+	}
+	switch a.Kind {
+	case "task.challenge", "challenge.confirm", "challenge.reject":
+		if d := challengeLog(a); d != nil && !challengeDigestRe.MatchString(*d) {
+			return fmt.Errorf("%s names its log by %q: a file's digest is sha256: and 64 lowercase hex digits", a.Kind,
+				*d)
+		}
+	}
+	return nil
 }
 
 // Profile is what an agent says about itself.
