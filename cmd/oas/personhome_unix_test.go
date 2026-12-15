@@ -23,7 +23,7 @@ func TestPersonHomeOwned(t *testing.T) {
 		t.Fatal(err)
 	}
 	os.Chmod(home, 0o777)
-	if err := personInit(io.Discard, false, false, true, false, ""); err != nil {
+	if err := personInit(io.Discard, false, false, true, false, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if fi, _ := os.Stat(home); fi.Mode().Perm() != 0o700 {
@@ -33,7 +33,8 @@ func TestPersonHomeOwned(t *testing.T) {
 	w.reachable = true
 	bind := func() (string, error) {
 		var out bytes.Buffer
-		err := personBind(strings.NewReader("no\n"), &out, pSwarm, pFounder, false, "", false, false, "", nil)
+		w.typing("no")
+		err := personBind(&out, pSwarm, pFounder, false, "", false, false, "", nil)
 		return out.String(), err
 	}
 	for _, c := range []struct {
@@ -78,10 +79,11 @@ func TestPersonHomeOwned(t *testing.T) {
 	raw, _ := json.Marshal(rec)
 	os.WriteFile(filepath.Join(home, "person.json"), raw, 0o600)
 	var out bytes.Buffer
-	err := personBind(strings.NewReader("no\n"), &out, pSwarm, pFounder, false, "", false, false, "", nil)
-	if !errors.Is(err, errSaid) || !strings.Contains(out.String(), "Nothing was signed") ||
-		!strings.Contains(out.String(), fingerprintOf(theirs)+" (a key in a file), in place of "+fingerprintOf(real)) {
-		t.Fatalf("bind of a swapped key: %v\n%s", err, out.String())
+	term := w.typing("no")
+	err := personBind(&out, pSwarm, pFounder, false, "", false, false, "", nil)
+	if shown := term.shown.String(); !errors.Is(err, errSaid) || !strings.Contains(shown, "Nothing was signed") ||
+		!strings.Contains(shown, fingerprintOf(theirs)+" (a key in a file), in place of "+fingerprintOf(real)) {
+		t.Fatalf("bind of a swapped key: %v\n%s", err, shown)
 	}
 	if w.keygen.signs() != signs {
 		t.Fatalf("ssh-keygen signed before the person typed yes")

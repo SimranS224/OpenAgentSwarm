@@ -12,14 +12,23 @@ import (
 )
 
 // homeOwned refuses a person home, or a file in it, that isn't this user's alone: owned by another user, writable by
-// its group or others, or, inside it, a link. Whoever can write the home can swap the key a binding binds.
+// its group or others, a link, or, inside it, a link; and a home in a folder that a user other than root and this one
+// can change, as safePath checks the folders above a program. Whoever can write the home, or rename a folder above it,
+// can swap the key a binding binds.
 func homeOwned(home string) error {
-	fi, err := os.Stat(home)
+	if err := homeFolders(home); err != nil {
+		return fmt.Errorf("the person home %s: %w, and whoever can change a folder above a person home can swap the "+
+			"folder itself: keep it in your own home folder, or chmod g-w,o-w that folder", home, err)
+	}
+	fi, err := os.Lstat(home)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
 		return err
+	}
+	if fi.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("the person home %s is a link: name the folder it points to with %s", home, personHomeEnv)
 	}
 	if !fi.IsDir() {
 		return fmt.Errorf("the person home %s isn't a folder", home)
@@ -45,6 +54,19 @@ func homeOwned(home string) error {
 		}
 	}
 	return nil
+}
+
+// homeFolders checks the folders above home that exist, links resolved, as safeFolders does, a sticky folder such as
+// /tmp taken.
+func homeFolders(home string) error {
+	for p := resolvedPath(filepath.Dir(home)); ; p = filepath.Dir(p) {
+		if _, err := os.Stat(p); err == nil {
+			return safeFolders(p, true)
+		}
+		if filepath.Dir(p) == p {
+			return nil
+		}
+	}
 }
 
 func ownedByMe(p string, fi os.FileInfo) error {

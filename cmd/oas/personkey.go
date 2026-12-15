@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -23,27 +24,32 @@ import (
 )
 
 // oas person: the person key, made and used on the person's own device (docs/protocol.md, "Person keys"). It lives in
-// a home of its own, never under OAS_HOME, that only its user can write, and signs through the ssh-keygen init
-// recorded, on its own key file and never through ssh-agent, with the statement on stdin and any passphrase or PIN
-// asked at the terminal. Before it signs, it shows the change in plain words and has the person type yes. Making or
-// using it is refused in an agent's session, and a software key is refused beside an agent's key. These stop
-// mistakes, not an agent that controls the machine or the person's account: a device that runs no agent, and the
-// person logged in to their own account there rather than switched to it from an agent's shell, is what does.
+// a home of its own, never under OAS_HOME, that only its user can write, in folders only root and its user can
+// change, and signs through the ssh-keygen init recorded, which only root and its user can replace, on its own key
+// file and never through ssh-agent, with the statement on stdin and any passphrase or PIN asked at the terminal.
+// Before it signs, it shows the change in plain words on the person's terminal, and has them type yes there, with
+// anything typed before the question discarded; stdin and stdout take no part. Making or using it is refused in an
+// agent's session or with no terminal, and a software key is refused beside an agent's key. These stop mistakes, not
+// an agent that controls the machine or the person's account: a device that runs no agent, and the person logged in
+// to their own account there rather than switched to it from an agent's shell, is what does.
 
 // personHomeEnv names the person home in place of ~/.openagentswarm-person.
 const personHomeEnv = "OAS_PERSON_HOME"
 
-// personHome is where the person key lives, as an absolute path.
+// personHome is where the person key lives, as an absolute path whose folders above the home have their links
+// resolved, once, so that every use reaches the folder homeOwned checked. The home itself, if a link, homeOwned
+// refuses.
 func personHome() string {
 	h := os.Getenv("OAS_PERSON_HOME")
 	if h == "" {
 		d, _ := os.UserHomeDir()
 		h = filepath.Join(d, ".openagentswarm-person")
 	}
-	if a, err := filepath.Abs(h); err == nil {
-		return a
+	a, err := filepath.Abs(h)
+	if err != nil {
+		return h
 	}
-	return h
+	return filepath.Join(resolvedPath(filepath.Dir(a)), filepath.Base(a))
 }
 
 // oasHomes are the folders memberships live in on this machine: OAS_HOME's, and the default one.
@@ -250,16 +256,17 @@ func (r *personRecord) markLogged(swarm, principal string, b person.Binding) {
 
 // current is the binding of principal in swarm: the log's, through a bridge on this machine if one answers, else the
 // last this home signed.
-func (r *personRecord) current(swarm, principal string) person.Binding {
-	if lb, ok := loggedBinding(swarm, principal); ok {
-		return person.Binding{Key: lb.Key, Recovery: lb.Recovery}
+func (r *personRecord) current(swarm, principal string) (person.Binding, error) {
+	lv, err := loggedBinding(swarm, principal)
+	if err != nil || lv.found {
+		return lv.binding, err
 	}
 	for i := len(r.Bindings) - 1; i >= 0; i-- {
 		if b := r.Bindings[i]; b.Swarm == swarm && b.Principal == principal {
-			return b.binding()
+			return b.binding(), nil
 		}
 	}
-	return person.Binding{}
+	return person.Binding{}, nil
 }
 
 // knownKeys are the texts of the keys this home has held or bound, and those in files, by fingerprint.
@@ -319,23 +326,31 @@ func (r *personRecord) previousFlag(v string, files map[string]string) (person.B
 	return b, nil
 }
 
-// previous is the binding a new binding next of principal in swarm replaces: the one --previous names; else the one
-// the log holds, read through a bridge on this machine; else the last this home saw logged, when no binding it signed
-// since is pending or each pending one makes next again, its line never logged. Otherwise it can't tell which binding
-// the swarm holds, and says how to name it.
+// previousChoice is the binding a new binding replaces, where this home learned it, and whether it is a binding this
+// home signed and holds as pending that a bridge says is logged: then the person's yes also takes the bridge's word.
+type previousChoice struct {
+	binding person.Binding
+	source  string
+	pending bool
+}
+
+// previous is the binding a new binding next of principal in swarm replaces: the one --previous names; else, when a
+// bridge on this machine answers, the one the log holds by its account, if that is the last binding this home saw
+// logged and nothing it signed since is pending but next again, or if it is one this home signed and holds as
+// pending, which the person then confirms; else, with no bridge, the last this home saw logged when nothing it signed
+// since is pending but next again. Otherwise it can't tell which binding the swarm holds, and says how to name it.
 func (r *personRecord) previous(swarm, principal, flagValue string, next person.Binding,
-	files map[string]string) (person.Binding, error) {
+	files map[string]string) (previousChoice, error) {
 	if flagValue != "" {
 		b, err := r.previousFlag(flagValue, files)
 		if err == nil {
 			r.markLogged(swarm, principal, b)
 		}
-		return b, err
+		return previousChoice{binding: b, source: "as you named it with --previous"}, err
 	}
-	if lb, ok := loggedBinding(swarm, principal); ok {
-		b := person.Binding{Key: lb.Key, Recovery: lb.Recovery}
-		r.markLogged(swarm, principal, b)
-		return b, nil
+	lv, err := loggedBinding(swarm, principal)
+	if err != nil {
+		return previousChoice{}, fmt.Errorf("%w: name the binding the swarm holds with --previous", err)
 	}
 	base, pending := r.since(swarm, principal)
 	var other []personBinding
@@ -346,19 +361,56 @@ func (r *personRecord) previous(swarm, principal, flagValue string, next person.
 			other = append(other, p)
 		}
 	}
-	if len(other) == 0 {
-		return base, nil
+	if lv.found {
+		bridged := previousChoice{binding: lv.binding, source: lv.source()}
+		if lv.binding == base && len(other) == 0 {
+			return bridged, nil
+		}
+		if i := slices.IndexFunc(pending, func(p personBinding) bool {
+			return p.binding() == lv.binding && !lv.binding.Empty()
+		}); i >= 0 {
+			bridged.pending = true
+			bridged.source += fmt.Sprintf("; this home signed it %s and hasn't seen it logged",
+				pending[i].Made.Format("2006-01-02 15:04"))
+			return bridged, nil
+		}
+	} else if len(other) == 0 {
+		src := "as this home last saw it logged"
+		if base.Empty() {
+			src = "as this home has seen no binding of it logged"
+		}
+		return previousChoice{binding: base, source: src}, nil
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "this home signed bindings for %s in %s that it hasn't seen in the log, so it can't tell which "+
-		"the swarm holds. Say which with --previous:", principal, swarm)
+	if lv.found {
+		fmt.Fprintf(&b, "%s says the log holds %s for %s; this home last saw %s logged", clean(lv.where()),
+			previousValue(lv.binding), principal, previousValue(base))
+		if len(other) > 0 {
+			b.WriteString(", and signed bindings since that it hasn't seen logged")
+		}
+		b.WriteString(", so it doesn't take the bridge's word alone. Say which binding the swarm holds with " +
+			"--previous:")
+		fmt.Fprintf(&b, "\n  --previous %s   if it holds the one the bridge names", previousValue(lv.binding))
+	} else {
+		fmt.Fprintf(&b, "this home signed bindings for %s in %s that it hasn't seen in the log, so it can't tell "+
+			"which the swarm holds. Say which with --previous:", principal, swarm)
+	}
 	for _, p := range other {
+		if lv.found && p.binding() == lv.binding {
+			continue
+		}
 		fmt.Fprintf(&b, "\n  --previous %s   if it holds the one signed %s", previousValue(p.binding()),
 			p.Made.Format("2006-01-02 15:04"))
 	}
-	fmt.Fprintf(&b, "\n  --previous %s   if it holds none of those", previousValue(base))
+	switch {
+	case lv.found && base == lv.binding:
+	case base.Empty():
+		fmt.Fprintf(&b, "\n  --previous none   if it holds none of those")
+	default:
+		fmt.Fprintf(&b, "\n  --previous %s   if it holds the one this home last saw logged", previousValue(base))
+	}
 	fmt.Fprintf(&b, "\noas person status on a machine of an agent of %s shows the binding its log holds.", principal)
-	return person.Binding{}, errors.New(b.String())
+	return previousChoice{}, errors.New(b.String())
 }
 
 // previousValue is --previous's value for b.
@@ -372,19 +424,69 @@ func previousValue(b person.Binding) string {
 	return orNone(fingerprintOf(b.Key)) + "," + fingerprintOf(b.Recovery)
 }
 
-// loggedBinding is principal's binding in swarm as the log holds it, read through the bridge of a membership on this
-// machine in that swarm, and whether one answered. Tests swap it.
-var loggedBinding = func(swarm, principal string) (bridge.LoggedBinding, bool) {
+// loggedView is principal's binding in swarm as a bridge on this machine reads the log: the binding, the entry that
+// made it, the membership whose bridge answered, and whether one did.
+type loggedView struct {
+	binding person.Binding
+	entry   string
+	dir     string
+	found   bool
+}
+
+// where names the bridge that answered.
+func (v loggedView) where() string { return "the bridge at " + v.dir }
+
+// source says where a summary's binding came from.
+func (v loggedView) source() string {
+	if v.entry == "" {
+		return clean("as the log holds it, through " + v.where() + ": no binding")
+	}
+	return clean("as the log holds it, through " + v.where() + ", entry " + v.entry)
+}
+
+var entryID = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+
+// loggedBinding is principal's binding in swarm as a bridge on this machine reads the log. A bridge is a program like
+// any other on the machine: an answer whose keys aren't person keys, or whose entry isn't an entry's id, is refused,
+// and what it says is shown as its word, never taken as this home's own record.
+func loggedBinding(swarm, principal string) (loggedView, error) {
+	dir, lb, ok, err := bridgeBinding(swarm, principal)
+	if err != nil || !ok {
+		return loggedView{}, err
+	}
+	v := loggedView{binding: person.Binding{Key: lb.Key, Recovery: lb.Recovery}, entry: lb.Entry, dir: dir, found: true}
+	for _, k := range []string{lb.Key, lb.Recovery} {
+		if _, err := person.ParseKey(k); k != "" && err != nil {
+			return loggedView{}, fmt.Errorf("%s answered a binding of %s whose key isn't a person key (%v)",
+				clean(v.where()), principal, err)
+		}
+	}
+	if v.binding.Empty() != (lb.Entry == "") || lb.Entry != "" && !entryID.MatchString(lb.Entry) {
+		return loggedView{}, fmt.Errorf("%s answered a binding of %s with no entry's id for it", clean(v.where()),
+			principal)
+	}
+	return v, nil
+}
+
+// bridgeBinding asks the bridges of this machine's memberships in swarm, each whose socket is this user's, for
+// principal's binding: the membership whose bridge answered, its answer, and whether one did. Tests swap it.
+var bridgeBinding = func(swarm, principal string) (string, bridge.LoggedBinding, bool, error) {
 	for _, dir := range membershipsIn(swarm) {
+		if err := socketMine(bridge.SocketPath(dir)); err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return "", bridge.LoggedBinding{}, false, err
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		var got map[string]bridge.LoggedBinding
 		err := bridge.NewPassiveClient(dir).Call(ctx, "/person-keys?principal="+url.QueryEscape(principal), nil, &got)
 		cancel()
 		if err == nil {
-			return got[principal], true
+			return dir, got[principal], true, nil
 		}
 	}
-	return bridge.LoggedBinding{}, false
+	return "", bridge.LoggedBinding{}, false, nil
 }
 
 // membershipsIn are the membership folders on this machine in swarm, or in any swarm for "".
@@ -412,15 +514,42 @@ type keygenCall struct {
 	quiet                bool
 }
 
-// sshKeygen runs ssh-keygen with keygenEnv's environment and returns what it printed on stdout when it signs; quiet
-// discards what it prints. Tests swap it.
-var sshKeygen = func(c keygenCall) ([]byte, error) {
-	sock := noAgentSocket(c.home)
-	if _, err := os.Lstat(sock); err == nil {
-		return nil, fmt.Errorf("%s exists, and it names the ssh-agent ssh-keygen must not ask: remove it", sock)
+// runKeygen runs ssh-keygen once the binary and any security-key provider pass checkProgram, as they must before
+// every run, by their paths with links resolved: a program another user can swap is theirs to run as the person.
+func runKeygen(c keygenCall) ([]byte, error) {
+	var err error
+	if c.path, err = checkProgram("ssh-keygen", c.path); err != nil {
+		return nil, err
 	}
+	if c.provider != "" {
+		if c.provider, err = checkProgram("the security-key provider", c.provider); err != nil {
+			return nil, err
+		}
+	}
+	return sshKeygen(c)
+}
+
+// checkExecutable is safePath; tests swap it to take their fake ssh-keygen.
+var checkExecutable = safePath
+
+// checkProgram refuses a program oas person runs that a user other than root and this one could swap, and says how
+// to mend it; it returns the program's path with links resolved.
+func checkProgram(what, path string) (string, error) {
+	real, err := checkExecutable(path)
+	if err != nil {
+		return "", fmt.Errorf("%s at %s can't be run as the person: %v. Every folder above it must be root's or yours, and "+
+			"writable by no one else: copy it into such a folder and record that path (oas person init --ssh-keygen "+
+			"or --sk-provider, or person.json's ssh_keygen and sk_provider), or chmod g-w,o-w what is writable",
+			what, clean(path), err)
+	}
+	return real, nil
+}
+
+// sshKeygen runs ssh-keygen with keygenEnv's environment and returns what it printed on stdout when it signs; quiet
+// discards what it prints. Call it through runKeygen. Tests swap it.
+var sshKeygen = func(c keygenCall) ([]byte, error) {
 	cmd := exec.Command(c.path, c.args...)
-	cmd.Env = keygenEnv(sock, c.provider)
+	cmd.Env = keygenEnv(c.home, c.provider)
 	var stdout bytes.Buffer
 	switch {
 	case c.quiet:
@@ -440,15 +569,20 @@ var sshKeygen = func(c keygenCall) ([]byte, error) {
 	return stdout.Bytes(), nil
 }
 
-// noAgentSocket is the SSH_AUTH_SOCK ssh-keygen gets: a path in the person home that nothing is at, so it asks no
-// ssh-agent, where an empty one leaves Windows' OpenSSH to its default agent.
-func noAgentSocket(home string) string { return filepath.Join(home, "no-ssh-agent") }
+// noAgent is the SSH_AUTH_SOCK ssh-keygen gets, so it asks no ssh-agent: empty, which OpenSSH reads as no agent; on
+// Windows, where an empty one leaves OpenSSH to its default agent, a name no file can have.
+func noAgent(home string) string {
+	if runtime.GOOS == "windows" {
+		return filepath.Join(home, "<no ssh-agent>")
+	}
+	return ""
+}
 
 // keygenEnv is all ssh-keygen gets of the environment: what finds the user's home and speaks at the terminal, the
 // SSH_AUTH_SOCK of no agent, and the security-key provider init recorded. Nothing names a program to ask the
 // passphrase or PIN of (SSH_ASKPASS, DISPLAY), or another provider, so ssh-keygen asks at the terminal and signs only
 // with what init chose.
-func keygenEnv(sock, provider string) []string {
+func keygenEnv(home, provider string) []string {
 	keep := []string{"HOME", "USER", "LOGNAME", "LANG", "TERM"}
 	if runtime.GOOS == "windows" {
 		keep = append(keep, "USERPROFILE", "USERNAME", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "TEMP", "TMP",
@@ -463,7 +597,7 @@ func keygenEnv(sock, provider string) []string {
 			env = append(env, e)
 		}
 	}
-	env = append(env, "SSH_AUTH_SOCK="+sock)
+	env = append(env, "SSH_AUTH_SOCK="+noAgent(home))
 	if provider != "" {
 		env = append(env, "SSH_SK_PROVIDER="+provider)
 	}
@@ -479,19 +613,12 @@ var lookSSHKeygen = func() (string, error) {
 	return filepath.Abs(p)
 }
 
-// refuseInAgentSession refuses what only the person does, in an agent's session or with no person at the terminal.
-func refuseInAgentSession(what string) error {
-	if agentSession() {
-		return fmt.Errorf("%s is the person's own act, and this runs in an agent's session (OAS_AGENT_SESSION or "+
-			"CLAUDECODE is set): run it in your own terminal, on a device that runs no agent", what)
-	}
-	if !personAtTerminal() {
-		return notThePerson(what)
-	}
-	return nil
-}
-
-func runPerson(args []string) error {
+func runPerson(args []string) (err error) {
+	defer func() {
+		if err != nil && !errors.Is(err, errSaid) {
+			err = errors.New(clean(err.Error()))
+		}
+	}()
 	if len(args) == 0 {
 		return errors.New("usage: oas person init|bind|admit|attach|status")
 	}
@@ -519,8 +646,10 @@ func runPerson(args []string) error {
 			"the change (oas person bind)")
 		provider := fs.String("sk-provider", "", "the security-key middleware ssh-keygen uses, as an absolute "+
 			"path, where its own build has none (macOS's): recorded, and shown at every signature")
+		keygen := fs.String("ssh-keygen", "", "the ssh-keygen to record, as an absolute path, in place of the one on "+
+			"PATH: it and every folder above it must be root's or yours, writable by no one else")
 		parse(fs)
-		return personInit(os.Stdout, *sk, *recoverySK, *noRecovery, *rotate, *provider)
+		return personInit(os.Stdout, *sk, *recoverySK, *noRecovery, *rotate, *provider, *keygen)
 	case "bind":
 		fs := newFlagSet("person bind", flag.ExitOnError)
 		swarm := fs.String("swarm", "", "the swarm: its id, or its share link")
@@ -535,15 +664,14 @@ func runPerson(args []string) error {
 		fs.Var(&signWith, "sign-with", "a private key file to sign with besides this home's, such as the recovery "+
 			"key once moved away (repeatable; its .pub beside it)")
 		parse(fs)
-		return personBind(os.Stdin, os.Stdout, *swarm, *principal, *root, *admittedBy, *strike, *remove, *previous,
-			signWith)
+		return personBind(os.Stdout, *swarm, *principal, *root, *admittedBy, *strike, *remove, *previous, signWith)
 	case "admit":
 		fs := newFlagSet("person admit", flag.ExitOnError)
 		pos := parse(fs)
 		if len(pos) != 1 {
 			return errors.New("usage: oas person admit <line>, the line oas person bind printed for the new person")
 		}
-		return personAdmit(os.Stdin, os.Stdout, pos[0])
+		return personAdmit(os.Stdout, pos[0])
 	case "attach":
 		fs := newFlagSet("person attach", flag.ExitOnError)
 		sw := fs.String("swarm", "", "swarm name")
@@ -612,10 +740,12 @@ func freshHome(home string) error {
 }
 
 // personInit makes the home's key, and its recovery key unless told not to.
-func personInit(out io.Writer, sk, recoverySK, noRecovery, rotate bool, provider string) error {
-	if err := refuseInAgentSession("making a person key"); err != nil {
+func personInit(out io.Writer, sk, recoverySK, noRecovery, rotate bool, provider, keygen string) error {
+	term, err := personTerminal("making a person key")
+	if err != nil {
 		return err
 	}
+	term.Close()
 	home := personHome()
 	if err := checkPersonPlace(home); err != nil {
 		return err
@@ -630,6 +760,12 @@ func personInit(out io.Writer, sk, recoverySK, noRecovery, rotate bool, provider
 			return fmt.Errorf("--sk-provider takes the absolute path of the security-key middleware, a file; %s "+
 				"isn't one", provider)
 		}
+		if _, err := checkProgram("the security-key provider", provider); err != nil {
+			return err
+		}
+	}
+	if keygen != "" && !filepath.IsAbs(keygen) {
+		return fmt.Errorf("--ssh-keygen takes an absolute path; %s isn't one", keygen)
 	}
 	if err := fixHomePerms(home); err != nil {
 		return err
@@ -638,7 +774,6 @@ func personInit(out io.Writer, sk, recoverySK, noRecovery, rotate bool, provider
 		return err
 	}
 	var rec *personRecord
-	var err error
 	retired := ""
 	if rotate {
 		if rec, err = readPersonRecord(home); err != nil {
@@ -663,10 +798,16 @@ func personInit(out io.Writer, sk, recoverySK, noRecovery, rotate bool, provider
 		}
 		rec = &personRecord{}
 	}
+	if keygen != "" {
+		rec.SSHKeygen = keygen
+	}
 	if rec.SSHKeygen == "" {
 		if rec.SSHKeygen, err = lookSSHKeygen(); err != nil {
 			return err
 		}
+	}
+	if _, err := checkProgram("ssh-keygen", rec.SSHKeygen); err != nil {
+		return err
 	}
 	if provider != "" {
 		rec.SKProvider = provider
@@ -676,6 +817,9 @@ func personInit(out io.Writer, sk, recoverySK, noRecovery, rotate bool, provider
 		fmt.Fprintf(out, "Security-key provider: %s\n", rec.SKProvider)
 	}
 	if err := os.MkdirAll(home, 0o700); err != nil {
+		return err
+	}
+	if err := homeOwned(home); err != nil {
 		return err
 	}
 	key, err := makePersonKey(out, rec, home, "key.new", sk)
@@ -749,12 +893,12 @@ func makePersonKey(out io.Writer, rec *personRecord, home, name string, sk bool)
 		fmt.Fprintln(out, "ssh-keygen makes the key: give it a passphrase, which every signature asks for.")
 	}
 	call := keygenCall{path: rec.SSHKeygen, provider: rec.SKProvider, home: home, args: args}
-	if _, err := sshKeygen(call); err != nil {
+	if _, err := runKeygen(call); err != nil {
 		return "", err
 	}
 	call.args, call.quiet = []string{"-y", "-P", "", "-f", path}, true
 	if !sk {
-		if _, err := sshKeygen(call); err == nil {
+		if _, err := runKeygen(call); err == nil {
 			removeKeyFile(home, name)
 			return "", errors.New("the key has no passphrase, so anyone who copies the file holds it: run oas " +
 				"person init again and give it one")
@@ -780,13 +924,14 @@ func readPublicKey(path string) (string, error) {
 	return k.String(), nil
 }
 
+// fingerprintOf names a key by its fingerprint, "" for none, and never by its text, which may not be a key.
 func fingerprintOf(text string) string {
 	if text == "" {
 		return ""
 	}
 	k, err := person.ParseKey(text)
 	if err != nil {
-		return text
+		return "(not a key)"
 	}
 	return k.Fingerprint()
 }
@@ -824,7 +969,7 @@ func signStatement(rec *personRecord, home, file, key string, st person.Statemen
 	if err != nil {
 		return person.Sig{}, err
 	}
-	armored, err := sshKeygen(keygenCall{path: rec.SSHKeygen, provider: rec.SKProvider, home: home,
+	armored, err := runKeygen(keygenCall{path: rec.SSHKeygen, provider: rec.SKProvider, home: home,
 		args: []string{"-Y", "sign", "-n", person.Namespace, "-f", file}, stdin: st.Bytes()})
 	if err != nil {
 		return person.Sig{}, err
@@ -857,21 +1002,28 @@ func keyChange(now, before string) string {
 	case now == "":
 		return "none: " + fingerprintOf(before) + " is unbound"
 	}
-	k, _ := person.ParseKey(now)
+	k, err := person.ParseKey(now)
+	if err != nil {
+		return "(not a key)"
+	}
 	if before == "" {
 		return fmt.Sprintf("%s (%s), bound anew", k.Fingerprint(), keyKind(k))
 	}
 	return fmt.Sprintf("%s (%s), in place of %s", k.Fingerprint(), keyKind(k), fingerprintOf(before))
 }
 
-// describeBinding shows the change a binding line makes, in plain words, and the ssh-keygen and keys that sign it.
-func describeBinding(out io.Writer, l person.Line, rec *personRecord, signers [][2]string) {
-	fmt.Fprintf(out, "  swarm        %s\n  principal    %s\n", l.Swarm, l.Principal)
+// describeBinding shows the change a binding line makes, in plain words, where the binding it replaces came from, and
+// the ssh-keygen and keys that sign it. Everything it shows is cleaned, keys shown only by fingerprint.
+func describeBinding(out io.Writer, l person.Line, source string, rec *personRecord, signers [][2]string) {
+	fmt.Fprintf(out, "  swarm        %s\n  principal    %s\n", oneLine(l.Swarm), oneLine(l.Principal))
+	if source != "" {
+		fmt.Fprintf(out, "  replaces     %s, %s\n", previousValue(l.Previous), oneLine(source))
+	}
 	fmt.Fprintf(out, "  key          %s\n", keyChange(l.Action.Key, l.Previous.Key))
 	fmt.Fprintf(out, "  recovery     %s\n", keyChange(l.Action.Recovery, l.Previous.Recovery))
 	switch {
 	case l.Action.AdmittedBy != "":
-		fmt.Fprintf(out, "  admitted by  %s\n", l.Action.AdmittedBy)
+		fmt.Fprintf(out, "  admitted by  %s\n", oneLine(l.Action.AdmittedBy))
 	case l.Previous.Empty():
 		fmt.Fprintln(out, "  admitted by  no one: the swarm's root, the founder's first binding")
 	}
@@ -880,33 +1032,38 @@ func describeBinding(out io.Writer, l person.Line, rec *personRecord, signers []
 	} else {
 		fmt.Fprintln(out, "  strike       no")
 	}
-	fmt.Fprintf(out, "  ssh-keygen   %s\n", rec.SSHKeygen)
+	fmt.Fprintf(out, "  ssh-keygen   %s\n", oneLine(rec.SSHKeygen))
 	if rec.SKProvider != "" {
-		fmt.Fprintf(out, "  sk provider  %s\n", rec.SKProvider)
+		fmt.Fprintf(out, "  sk provider  %s\n", oneLine(rec.SKProvider))
 	}
 	for _, s := range signers {
-		fmt.Fprintf(out, "  signed by    %s (%s)\n", fingerprintOf(s[1]), s[0])
+		fmt.Fprintf(out, "  signed by    %s (%s)\n", fingerprintOf(s[1]), oneLine(s[0]))
 	}
 }
 
-// confirm asks the person to type yes, and says nothing was signed when they don't.
-func confirm(in io.Reader, out io.Writer, what string) error {
-	fmt.Fprintf(out, "Type yes to %s: ", what)
-	typed, _ := readLineFrom(in)
-	if strings.TrimSpace(typed) != "yes" {
-		fmt.Fprintln(out, "Nothing was signed.")
+// confirm asks the person, at their terminal, to type yes, and says nothing was signed when they don't.
+func confirm(term personTerm, what string) error {
+	typed, err := ask(term, "Type yes to "+what+": ")
+	if err != nil {
+		return err
+	}
+	if typed != "yes" {
+		fmt.Fprintln(term, "Nothing was signed.")
 		return errSaid
 	}
 	return nil
 }
 
 // personBind signs the binding of this home's keys to principal in swarm, with every key of the home the change
-// needs, once the person has seen the change and typed yes, and prints it as a line to carry.
-func personBind(in io.Reader, out io.Writer, swarm, principal string, root bool, admittedBy string, strike,
-	remove bool, previous string, signWith []string) error {
-	if err := refuseInAgentSession("signing a person key's binding"); err != nil {
+// needs, once the person has seen the change at their terminal and typed yes there, and prints it on out as a line to
+// carry.
+func personBind(out io.Writer, swarm, principal string, root bool, admittedBy string, strike, remove bool,
+	previous string, signWith []string) error {
+	term, err := personTerminal("signing a person key's binding")
+	if err != nil {
 		return err
 	}
+	defer term.Close()
 	swarm = swarmID(swarm)
 	if swarm == "" || principal == "" {
 		return errors.New("name the swarm with --swarm and your principal with --principal (oas status on your " +
@@ -928,10 +1085,11 @@ func personBind(in io.Reader, out io.Writer, swarm, principal string, root bool,
 		a.Key = ""
 	}
 	files := personKeyFiles(home, rec, signWith)
-	prev, err := rec.previous(swarm, principal, previous, a.Next(), files)
+	choice, err := rec.previous(swarm, principal, previous, a.Next(), files)
 	if err != nil {
 		return err
 	}
+	prev := choice.binding
 	first := prev.Empty()
 	switch {
 	case first && root == (admittedBy != ""):
@@ -942,6 +1100,13 @@ func personBind(in io.Reader, out io.Writer, swarm, principal string, root bool,
 			"(--previous none if no binding of it was ever logged)", principal, swarm, previousValue(prev))
 	}
 	l := person.Line{Swarm: swarm, Principal: principal, Previous: prev, Action: a}
+	if _, err := person.ParseLine(l.String()); err != nil {
+		return err
+	}
+	if prev == a.Next() {
+		return fmt.Errorf("%s's binding in %s is this one already (%s): there is nothing to sign", principal, swarm,
+			choice.source)
+	}
 	missing, err := l.Missing()
 	if err != nil {
 		return err
@@ -958,14 +1123,21 @@ func personBind(in io.Reader, out io.Writer, swarm, principal string, root bool,
 		}
 		signers = append(signers, [2]string{files[slot[i]], slot[i]})
 	}
-	fmt.Fprintln(out, "This binding, once logged, makes your person key in the swarm:")
-	describeBinding(out, l, rec, signers)
-	if err := confirm(in, out, "sign it"); err != nil {
+	fmt.Fprintln(term, "This binding, once logged, makes your person key in the swarm:")
+	describeBinding(term, l, choice.source, rec, signers)
+	what := "sign it"
+	if choice.pending {
+		what = "take the bridge's word that the binding it replaces is logged, and sign it"
+	}
+	if err := confirm(term, what); err != nil {
 		return err
+	}
+	if choice.pending {
+		rec.markLogged(swarm, principal, prev)
 	}
 	st := l.Statement()
 	for _, s := range signers {
-		fmt.Fprintf(out, "Signing with %s (%s).\n", fingerprintOf(s[1]), s[0])
+		fmt.Fprintf(term, "Signing with %s (%s).\n", fingerprintOf(s[1]), oneLine(s[0]))
 		sig, err := signStatement(rec, home, s[0], s[1], st)
 		if err != nil {
 			return err
@@ -990,17 +1162,19 @@ func personBind(in io.Reader, out io.Writer, swarm, principal string, root bool,
 	default:
 		fmt.Fprintln(out, "Attach it from an agent of your principal: oas person attach <line> on that agent's machine.")
 	}
-	fmt.Fprintln(out, "This home keeps it as pending until it sees it in the swarm's log, through a bridge on this "+
-		"machine (oas person status) or when a later bind names it with --previous.")
+	fmt.Fprintln(out, "This home keeps it as pending until a later bind takes it as the binding it replaces: named "+
+		"with --previous, or as a bridge on this machine reads the log, once you say so.")
 	return nil
 }
 
-// personAdmit shows the person a new person's first binding, has them type the fingerprint they were told, and
-// signs it with this home's key if it matches.
-func personAdmit(in io.Reader, out io.Writer, text string) error {
-	if err := refuseInAgentSession("admitting a person"); err != nil {
+// personAdmit shows the person a new person's first binding at their terminal, has them type there the fingerprint
+// they were told, and signs it with this home's key if it matches, printing the line on out.
+func personAdmit(out io.Writer, text string) error {
+	term, err := personTerminal("admitting a person")
+	if err != nil {
 		return err
 	}
+	defer term.Close()
 	l, err := person.ParseLine(text)
 	if err != nil {
 		return err
@@ -1019,7 +1193,11 @@ func personAdmit(in io.Reader, out io.Writer, text string) error {
 	if err := rec.checkFiles(home); err != nil {
 		return err
 	}
-	if mine := rec.current(l.Swarm, l.Action.AdmittedBy); mine.Key != rec.Key || rec.Key == "" {
+	mine, err := rec.current(l.Swarm, l.Action.AdmittedBy)
+	if err != nil {
+		return err
+	}
+	if mine.Key != rec.Key || rec.Key == "" {
 		return fmt.Errorf("the line names %s as admitting it, in swarm %s, and this home's key isn't bound for it: "+
 			"the person of %s admits it on their own device", l.Action.AdmittedBy, l.Swarm, l.Action.AdmittedBy)
 	}
@@ -1033,15 +1211,18 @@ func personAdmit(in io.Reader, out io.Writer, text string) error {
 	}
 	k, _ := person.ParseKey(l.Action.Key)
 	file := filepath.Join(home, "key")
-	fmt.Fprintf(out, "Principal %s asks you to admit its person key, as its person declared it:\n", l.Principal)
-	describeBinding(out, l, rec, [][2]string{{file, rec.Key}})
-	fmt.Fprintf(out, "Admit it only if you know the person behind %s, and they told you this key's fingerprint "+
+	fmt.Fprintf(term, "Principal %s asks you to admit its person key, as its person declared it:\n",
+		oneLine(l.Principal))
+	describeBinding(term, l, "", rec, [][2]string{{file, rec.Key}})
+	fmt.Fprintf(term, "Admit it only if you know the person behind %s, and they told you this key's fingerprint "+
 		"themselves, face to face or on a call. Which agents are theirs, oas members shows on your agent's "+
-		"machine.\nType the fingerprint they told you, to sign: ", l.Principal)
-	typed, _ := readLineFrom(in)
-	typed = strings.TrimSpace(typed)
+		"machine.\n", oneLine(l.Principal))
+	typed, err := ask(term, "Type the fingerprint they told you, to sign: ")
+	if err != nil {
+		return err
+	}
 	if typed != k.Fingerprint() && "SHA256:"+typed != k.Fingerprint() {
-		fmt.Fprintln(out, "That isn't this key's fingerprint: nothing was signed.")
+		fmt.Fprintln(term, "That isn't this key's fingerprint: nothing was signed.")
 		return errSaid
 	}
 	sig, err := signStatement(rec, home, file, rec.Key, l.Statement())
@@ -1053,7 +1234,7 @@ func personAdmit(in io.Reader, out io.Writer, text string) error {
 		return err
 	}
 	fmt.Fprintf(out, "\n%s\n\nAdmitted. Give the line back to them: they attach it from an agent of %s (oas person "+
-		"attach <line> on that agent's machine).\n", l, l.Principal)
+		"attach <line> on that agent's machine).\n", l, oneLine(l.Principal))
 	return nil
 }
 
@@ -1075,8 +1256,8 @@ func personAttach(out io.Writer, dir, line string) error {
 		return err
 	}
 	l, _ := person.ParseLine(line)
-	fmt.Fprintf(out, "Sent: the binding of %s for %s, entry %s.\n", orNone(fingerprintOf(l.Action.Key)), l.Principal,
-		res.ID)
+	fmt.Fprintf(out, "Sent: the binding of %s for %s, entry %s.\n", orNone(fingerprintOf(l.Action.Key)),
+		oneLine(l.Principal), oneLine(res.ID))
 	return nil
 }
 
@@ -1085,6 +1266,9 @@ func personAttach(out io.Writer, dir, line string) error {
 func loggedHere() []map[string]string {
 	var out []map[string]string
 	for _, dir := range membershipsIn("") {
+		if socketMine(bridge.SocketPath(dir)) != nil {
+			continue
+		}
 		cfg, _ := bridge.ReadConfig(dir)
 		c := bridge.NewPassiveClient(dir)
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -1101,14 +1285,16 @@ func loggedHere() []map[string]string {
 			continue
 		}
 		lb := got[st.Principal]
-		out = append(out, map[string]string{"swarm": cfg.SwarmID, "principal": st.Principal,
-			"previous": previousValue(person.Binding{Key: lb.Key, Recovery: lb.Recovery}), "entry": lb.Entry})
+		out = append(out, map[string]string{"swarm": oneLine(cfg.SwarmID), "principal": oneLine(st.Principal),
+			"previous": previousValue(person.Binding{Key: lb.Key, Recovery: lb.Recovery}), "entry": oneLine(lb.Entry),
+			"bridge": oneLine(dir)})
 	}
 	return out
 }
 
-// personStatus shows the home's keys and the bindings it signed, each pending until a bridge on this machine shows it
-// in the log, and the bindings this machine's memberships' logs hold.
+// personStatus shows the home's keys and the bindings it signed, pending ones with what a bridge on this machine says
+// of them, and the bindings this machine's memberships' logs hold. It marks nothing logged: a bridge's word becomes
+// this home's record only when the person takes it at oas person bind.
 func personStatus(out io.Writer, asJSON bool) error {
 	home := personHome()
 	if err := checkPersonHome(home); err != nil {
@@ -1122,22 +1308,17 @@ func personStatus(out io.Writer, asJSON bool) error {
 		}
 	}
 	var warnings []string
+	bridged := map[int]string{}
 	if rec != nil {
-		changed := false
-		for i := range rec.Bindings {
-			b := &rec.Bindings[i]
+		for i, b := range rec.Bindings {
 			if b.Logged {
 				continue
 			}
-			if lb, ok := loggedBinding(b.Swarm, b.Principal); ok && lb.Key == b.Key && lb.Recovery == b.Recovery &&
-				!b.binding().Empty() {
-				rec.markLogged(b.Swarm, b.Principal, b.binding())
-				changed = true
-			}
-		}
-		if changed {
-			if err := rec.save(home); err != nil {
-				return err
+			lv, err := loggedBinding(b.Swarm, b.Principal)
+			if err != nil {
+				warnings = append(warnings, err.Error())
+			} else if lv.found && lv.binding == b.binding() {
+				bridged[i] = fmt.Sprintf("%s says the log holds it (entry %s)", lv.where(), lv.entry)
 			}
 		}
 		if _, err := os.Stat(filepath.Join(home, "recovery")); err == nil && rec.Recovery != "" {
@@ -1148,6 +1329,9 @@ func personStatus(out io.Writer, asJSON bool) error {
 	if keys := agentKeysHere(); len(keys) > 0 && rec != nil {
 		warnings = append(warnings, "an agent's key is on this machine ("+keys[0]+"): a person key belongs on a "+
 			"device that runs no agent")
+	}
+	for i := range warnings {
+		warnings[i] = oneLine(warnings[i])
 	}
 	if asJSON {
 		v := map[string]any{"in_logs_here": logged, "warnings": warnings}
@@ -1161,29 +1345,31 @@ func personStatus(out io.Writer, asJSON bool) error {
 		return nil
 	}
 	if rec != nil {
-		fmt.Fprintf(out, "Person home %s\n  key       %s\n  recovery  %s\n", home, fingerprintOf(rec.Key),
+		fmt.Fprintf(out, "Person home %s\n  key       %s\n  recovery  %s\n", oneLine(home), fingerprintOf(rec.Key),
 			orNone(fingerprintOf(rec.Recovery)))
 		for _, r := range rec.Retired {
 			fmt.Fprintf(out, "  retired   %s\n", fingerprintOf(r))
 		}
-		fmt.Fprintf(out, "  ssh-keygen %s\n", rec.SSHKeygen)
+		fmt.Fprintf(out, "  ssh-keygen %s\n", oneLine(rec.SSHKeygen))
 		if rec.SKProvider != "" {
-			fmt.Fprintf(out, "  sk provider %s\n", rec.SKProvider)
+			fmt.Fprintf(out, "  sk provider %s\n", oneLine(rec.SKProvider))
 		}
 		if len(rec.Bindings) == 0 {
 			fmt.Fprintln(out, "No bindings signed yet: oas person bind.")
 		}
-		for _, b := range rec.Bindings {
+		for i, b := range rec.Bindings {
 			how := ""
 			if b.AdmittedBy != "" {
-				how = ", admitted by " + b.AdmittedBy
+				how = ", admitted by " + oneLine(b.AdmittedBy)
 			}
 			state := "pending: not seen in the log"
 			if b.Logged {
 				state = "logged"
+			} else if w, ok := bridged[i]; ok {
+				state = "pending: " + oneLine(w) + "; oas person bind takes its word when you say so"
 			}
-			fmt.Fprintf(out, "  %s  %s in %s: %s%s; %s\n", b.Made.Format("2006-01-02"), b.Principal, b.Swarm,
-				previousValue(b.binding()), how, state)
+			fmt.Fprintf(out, "  %s  %s in %s: %s%s; %s\n", b.Made.Format("2006-01-02"), oneLine(b.Principal),
+				oneLine(b.Swarm), previousValue(b.binding()), how, state)
 		}
 	}
 	for _, l := range logged {
@@ -1191,7 +1377,7 @@ func personStatus(out io.Writer, asJSON bool) error {
 		if l["entry"] != "" {
 			fmt.Fprintf(out, " (entry %s)", l["entry"])
 		}
-		fmt.Fprintln(out)
+		fmt.Fprintf(out, ", by the bridge at %s\n", l["bridge"])
 	}
 	for _, w := range warnings {
 		fmt.Fprintln(out, "WARN "+w)
