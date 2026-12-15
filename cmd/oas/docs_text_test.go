@@ -68,7 +68,10 @@ var envUnlisted = map[string]string{
 	"OAS_FASTCLOCK_ROUND":   "read only by a fast-clock soak build (go build -tags fastclock); release builds leave it out",
 	"OAS_PPROF":             "read only by a profiling build (go build -tags pprof) for load tests; release builds leave it out",
 	"GOMEMLIMIT":            "Go's own setting, which the runtime reads; oas index serve only lets it win over --memory-limit, which its help names",
-	"PATH":                  "the system's search path, not oas's: a repository check's sandbox opens the folders of the programs on it under home",
+	"ELAN_HOME":             "a toolchain's own setting, not oas's: a repository check's sandbox opens the folder it names under home",
+	"CARGO_HOME":            "a toolchain's own setting, not oas's: a repository check's sandbox opens the folder it names under home",
+	"RUSTUP_HOME":           "a toolchain's own setting, not oas's: a repository check's sandbox opens the folder it names under home",
+	"NVM_DIR":               "a toolchain's own setting, not oas's: a repository check's sandbox opens the folder it names under home",
 }
 
 var cmdGroups = []docGroup{

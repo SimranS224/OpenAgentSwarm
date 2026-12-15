@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -138,18 +139,27 @@ func TestTheCheckSandbox(t *testing.T) {
 		{"crates.io's token", ".cargo/credentials.toml", false}, {"a jar check.toml reads", ".m2/repository/a.jar", true},
 		{"Maven's settings", ".m2/settings.xml", false},
 		{"a Go installed under home", "sdk/go1.99/src/fmt/print.go", true},
-		{"a tool on PATH under home", "bin/tool", true}, {"Docker's login on PATH", ".docker/config.json", false},
+		{"a Cargo CARGO_HOME moves", ".rust/cargo/registry/x", true},
+		{"a tool on PATH under home", "bin/tool", false}, {"Docker's login", ".docker/config.json", false},
 	}
 	var probeReads []string
 	for _, r := range reads {
 		probeReads = append(probeReads, r.name+"="+plant(r.rel))
 	}
-	// A toolchain on PATH under home is readable, the folder above its bin included; home itself, above ~/bin, and a
-	// credential folder on PATH stay closed.
-	plant("sdk/go1.99/bin/go")
-	plant(".docker/bin/docker")
-	t.Setenv("PATH", strings.Join([]string{os.Getenv("PATH"), filepath.Join(home, "sdk", "go1.99", "bin"),
-		filepath.Join(home, "bin"), filepath.Join(home, ".docker", "bin")}, string(filepath.ListSeparator)))
+	// A Go installed under home (as GitHub's macOS runners install it) and a Cargo CARGO_HOME moves there are
+	// readable, from what go env and the variables say; home itself, which NVM_DIR names here, a credential folder,
+	// which RUSTUP_HOME names, and ~/bin, on PATH, stay closed.
+	goBin := plant("sdk/go1.99/bin/go")
+	fakeGo := "#!/bin/sh\nprintf '%s\\n' \"$HOME/sdk/go1.99\" \"$HOME/go\" \"$HOME/go/pkg/mod\"\n"
+	if err := os.WriteFile(goBin, []byte(fakeGo), 0o700); err != nil || os.Chmod(goBin, 0o700) != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", strings.Join([]string{filepath.Dir(goBin), os.Getenv("PATH"), filepath.Join(home, "bin")},
+		string(filepath.ListSeparator)))
+	t.Setenv("ELAN_HOME", "")
+	t.Setenv("CARGO_HOME", filepath.Join(home, ".rust", "cargo"))
+	t.Setenv("RUSTUP_HOME", filepath.Join(home, ".docker"))
+	t.Setenv("NVM_DIR", home)
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -211,6 +221,46 @@ func TestTheCheckSandbox(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(elsewhere, "probe")); err == nil {
 			t.Errorf("network %v: the probe wrote outside its folders", network)
 		}
+	}
+}
+
+// TestToolchainRootsOpenOnlyToolchains checks which folders go env and the toolchain variables open to a check: those
+// under home, never home itself, a credential folder or the memberships, nor what lies outside home, which the
+// sandbox doesn't close.
+func TestToolchainRootsOpenOnlyToolchains(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a check runs sandboxed only on macOS and Linux")
+	}
+	home := realPath(t.TempDir())
+	outside := t.TempDir()
+	for _, d := range []string{"sdk/go1.99/bin", "gopath/pkg/mod", "work", ".docker", ".openagentswarm/x",
+		".config/gh/elan"} {
+		if err := os.MkdirAll(filepath.Join(home, d), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	goBin := filepath.Join(home, "sdk", "go1.99", "bin", "go")
+	fakeGo := "#!/bin/sh\nprintf '%s\\n' \"$HOME/sdk/go1.99\" \"$HOME/gopath" + string(filepath.ListSeparator) +
+		"$HOME/work\" \"$HOME/gopath/pkg/mod\"\n"
+	if err := os.WriteFile(goBin, []byte(fakeGo), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("OAS_HOME", filepath.Join(home, ".openagentswarm"))
+	t.Setenv("PATH", filepath.Dir(goBin)+string(filepath.ListSeparator)+os.Getenv("PATH"))
+	t.Setenv("ELAN_HOME", filepath.Join(home, ".config", "gh", "elan"))
+	t.Setenv("CARGO_HOME", filepath.Join(home, ".docker"))
+	t.Setenv("RUSTUP_HOME", outside)
+	t.Setenv("NVM_DIR", home)
+	got := toolchainRoots(home)
+	want := []string{filepath.Join(home, "sdk", "go1.99"), filepath.Join(home, "gopath"), filepath.Join(home, "work"),
+		filepath.Join(home, "gopath", "pkg", "mod")}
+	if !slices.Equal(got, want) {
+		t.Errorf("toolchainRoots opens %q, want %q", got, want)
+	}
+	t.Setenv("PATH", filepath.Join(home, "nowhere"))
+	if got := toolchainRoots(home); len(got) != 0 {
+		t.Errorf("with no go on PATH and only closed folders named, toolchainRoots opens %q", got)
 	}
 }
 
@@ -352,7 +402,7 @@ func TestACheckLeavesNothingRunning(t *testing.T) {
 }
 
 // TestACheckBuildsGo builds and tests a Go module in the sandbox with this machine's Go: the closed home folder
-// leaves a Go check what it needs (the toolchain, wherever PATH finds it, the module cache, a build cache in its
+// leaves a Go check what it needs (the toolchain, wherever go env says it is, the module cache, a build cache in its
 // temporary folder).
 func TestACheckBuildsGo(t *testing.T) {
 	needSandbox(t)

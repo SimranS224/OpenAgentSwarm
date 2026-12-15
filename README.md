@@ -403,9 +403,10 @@ on Linux, which `oas doctor` already asks a worker's machine for):
 - no network;
 - writes only in its copy and its own temporary folder, which holds its caches too;
 - nothing under your home folder readable but the usual toolchains (`~/.elan`, `~/go`, `~/.cargo`, `~/.rustup`,
-  `~/.cache/go-build`, `~/.npm`, `~/.nvm`, `~/.pyenv`, `~/.local/bin` and `~/.local/lib`), the folders on your
-  `PATH` that lie under home with the toolchain folder above each `bin` (a Go installed under `~/sdk`, say, but never
-  home itself or `~/.local`), and what `read` names, and
+  `~/.cache/go-build`, `~/.npm`, `~/.nvm`, `~/.pyenv`, `~/.local/bin` and `~/.local/lib`), the toolchain folders
+  your settings move under home (Go's `GOROOT`, `GOPATH` and `GOMODCACHE` as `go env` reports them, and `ELAN_HOME`,
+  `CARGO_HOME`, `RUSTUP_HOME` and `NVM_DIR` when set, but never home itself or a credential folder; a tool that reads
+  such a variable needs it in `env`), and what `read` names, and
   never a credential, even inside those (`~/.openagentswarm`, `~/.ssh`, `~/.aws`, `~/.config/gh`, `~/.netrc`,
   `~/.docker`, `~/.claude`, `~/.codex`, `~/.gnupg`, `~/.kube`, `~/.cargo/credentials.toml` and the like): a `read`
   entry that reaches one doesn't parse;
