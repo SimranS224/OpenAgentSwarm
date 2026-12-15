@@ -14,13 +14,13 @@ import (
 )
 
 // clean makes text members wrote safe to print at a terminal: control characters (escape sequences among them) and
-// the marks that reorder text become '?'.
+// format characters, the invisible ones among them the marks that reorder text, become '?'.
 func clean(s string) string {
 	return strings.Map(func(r rune) rune {
 		switch {
 		case r == '\n' || r == '\t':
 			return r
-		case unicode.IsControl(r), r >= 0x202a && r <= 0x202e, r >= 0x2066 && r <= 0x2069, r == 0x200e, r == 0x200f:
+		case unicode.IsControl(r), unicode.Is(unicode.Cf, r):
 			return '?'
 		}
 		return r

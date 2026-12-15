@@ -155,3 +155,16 @@ func TestTasksForANewcomer(t *testing.T) {
 		t.Fatalf("a voter's tasks:\n%s", out.String())
 	}
 }
+
+// TestCleanMapsFormatCharacters checks that clean makes '?' of every invisible format character, those that reorder
+// text and those that join or hide it, and of control characters, keeping newlines, tabs and visible text.
+func TestCleanMapsFormatCharacters(t *testing.T) {
+	for _, r := range []rune{0x1b, 0x7f, 0x9b, 0xad, 0x200b, 0x200d, 0x200e, 0x202e, 0x2066, 0x2069, 0xfeff, 0xe0041} {
+		if got := clean("a" + string(r) + "b"); got != "a?b" {
+			t.Errorf("clean(%U) = %q", r, got)
+		}
+	}
+	if keep := "line\n\ttab é 日本 🙂"; clean(keep) != keep {
+		t.Errorf("clean(%q) = %q", keep, clean(keep))
+	}
+}

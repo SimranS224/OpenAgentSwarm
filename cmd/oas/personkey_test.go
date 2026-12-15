@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -92,7 +93,8 @@ const (
 )
 
 // fakeTerm is the person's terminal in a test: what oas person shows there, the answers the person types, one per
-// question, and text typed ahead of a question, which a flush discards.
+// question, and text typed ahead of a question, which a flush discards. An answer of typeCode types the code the
+// question before it showed.
 type fakeTerm struct {
 	shown   bytes.Buffer
 	answers []string
@@ -120,8 +122,20 @@ func (f *fakeTerm) readLine() (string, error) {
 	}
 	s := f.answers[0]
 	f.answers = f.answers[1:]
+	if s == typeCode {
+		m := codeShown.FindAllStringSubmatch(f.shown.String(), -1)
+		if len(m) == 0 {
+			return "", errors.New("fake terminal: no code was shown")
+		}
+		s = m[len(m)-1][1]
+	}
 	return s, nil
 }
+
+// typeCode is the answer that types the code the terminal showed last; codeShown finds it.
+const typeCode = "<the code shown>"
+
+var codeShown = regexp.MustCompile(`Type ([A-Z0-9]{5}) to `)
 
 // personWorld is a test's machine: a home folder, OAS_HOME, a person home, the person's terminal, the fake
 // ssh-keygen, and the swarm's log as a bridge on the machine would read it, when one answers. A key it moves between
@@ -133,6 +147,7 @@ type personWorld struct {
 	term      *fakeTerm
 	reachable bool                            // a bridge on this machine answers
 	log       map[string]bridge.LoggedBinding // by swarm and principal
+	installed map[string]bool                 // programs the test has root install, which checkProgram takes
 }
 
 func newPersonWorld(t *testing.T) *personWorld {
@@ -152,19 +167,19 @@ func newPersonWorld(t *testing.T) *personWorld {
 	t.Setenv("OAS_AGENT_SESSION", "")
 	t.Setenv("CLAUDECODE", "")
 	t.Setenv("OAS_PERSON", "")
-	keepTerm, keepKeygen, keepLook, keepBridge, keepCheck := openPersonTerm, sshKeygen, lookSSHKeygen,
-		bridgeBinding, checkExecutable
+	keepTerm, keepKeygen, keepLook, keepBridge, keepCheck, keepMade := openPersonTerm, sshKeygen, lookSSHKeygen,
+		bridgeBinding, checkExecutable, homeMade
 	t.Cleanup(func() {
-		openPersonTerm, sshKeygen, lookSSHKeygen, bridgeBinding, checkExecutable = keepTerm, keepKeygen, keepLook,
-			keepBridge, keepCheck
+		openPersonTerm, sshKeygen, lookSSHKeygen, bridgeBinding, checkExecutable, homeMade = keepTerm, keepKeygen,
+			keepLook, keepBridge, keepCheck, keepMade
 	})
 	w := &personWorld{t: t, home: home, keygen: &fakeKeygen{keys: map[string]persontest.Signer{}},
-		term: &fakeTerm{}, log: map[string]bridge.LoggedBinding{}}
+		term: &fakeTerm{}, log: map[string]bridge.LoggedBinding{}, installed: map[string]bool{fakeKeygenPath: true}}
 	openPersonTerm = func() (personTerm, error) { return w.term, nil }
 	sshKeygen = w.keygen.run
 	lookSSHKeygen = func() (string, error) { return fakeKeygenPath, nil }
 	checkExecutable = func(p string) (string, error) {
-		if p == fakeKeygenPath {
+		if w.installed[p] {
 			return p, nil
 		}
 		return safePath(p)
@@ -194,7 +209,7 @@ func (w *personWorld) as(name string) string {
 	return h
 }
 
-// bind runs oas person bind, the person typing yes, and returns the line it printed.
+// bind runs oas person bind, the person typing the code it shows, and returns the line it printed.
 func (w *personWorld) bind(swarm, principal string, root bool, admittedBy string, strike, remove bool,
 	signWith ...string) person.Line {
 	w.t.Helper()
@@ -205,7 +220,7 @@ func (w *personWorld) bindPrevious(swarm, principal string, root bool, admittedB
 	previous string, signWith ...string) person.Line {
 	w.t.Helper()
 	var out bytes.Buffer
-	term := w.typing("yes")
+	term := w.typing(typeCode)
 	if err := personBind(&out, swarm, principal, root, admittedBy, strike, remove, previous, signWith); err != nil {
 		w.t.Fatalf("bind: %v\n%s%s", err, term.shown.String(), out.String())
 	}
@@ -328,6 +343,7 @@ func TestPersonKeyRefusals(t *testing.T) {
 	if err := os.WriteFile(provider, []byte("middleware"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	w.installed[provider] = true
 	var out bytes.Buffer
 	if err := personInit(&out, true, true, false, false, provider, ""); err != nil {
 		t.Fatalf("security keys beside an agent's key, from a person at a terminal: %v", err)
@@ -462,13 +478,14 @@ func TestPersonBindAdmit(t *testing.T) {
 		"log holds it, through the bridge at " + fakeBridgeDir + ": no binding", fingerprintOf(founder.Key) +
 		" (a key in a file), bound anew", "recovery     " + fingerprintOf(founder.Recovery), "admitted by  no one",
 		"strike       no", "ssh-keygen   " + fakeKeygenPath, "signed by    " + fingerprintOf(founder.Recovery),
-		"Type yes to sign it: ", "Nothing was signed"} {
+		" to sign it: ", "That isn't the code: nothing was signed"} {
 		if !strings.Contains(term.shown.String(), want) {
 			t.Errorf("bind's summary on the terminal has no %q:\n%s", want, term.shown.String())
 		}
 	}
-	if out.Len() != 0 || term.flushes != 1 {
-		t.Errorf("bind showed on stdout %q, and discarded typed-ahead text %d times", out.String(), term.flushes)
+	if out.Len() != 0 || term.flushes != 1 || !codeShown.MatchString(term.shown.String()) {
+		t.Errorf("bind showed on stdout %q, discarded typed-ahead text %d times, and asked for a code: %v",
+			out.String(), term.flushes, codeShown.MatchString(term.shown.String()))
 	}
 	if len(founder.Bindings) != 0 {
 		t.Fatalf("a binding the person didn't sign was recorded: %+v", founder.Bindings)
@@ -503,17 +520,25 @@ func TestPersonBindAdmit(t *testing.T) {
 		t.Errorf("an admission with the wrong fingerprint typed: %v\n%s%s", err, term.shown.String(), out.String())
 	}
 	out.Reset()
-	term = w.typing(fingerprintOf(bob.Key))
+	term = w.typing(fingerprintOf(bob.Key), "yes")
+	if err := personAdmit(&out, asked.String()); !errors.Is(err, errSaid) || out.Len() != 0 ||
+		!strings.Contains(term.shown.String(), "That isn't the code: nothing was signed") {
+		t.Errorf("an admission with the right fingerprint and yes for the code: %v\n%s%s", err,
+			term.shown.String(), out.String())
+	}
+	out.Reset()
+	term = w.typing(fingerprintOf(bob.Key), typeCode)
 	if err := personAdmit(&out, asked.String()); err != nil {
 		t.Fatalf("the admission: %v\n%s", err, term.shown.String())
 	}
 	for _, want := range []string{"principal    " + pBob, "admitted by  " + pFounder, fingerprintOf(bob.Key) +
-		" (a key in a file), bound anew", "ssh-keygen   " + fakeKeygenPath, "Type the fingerprint they told you"} {
+		" (a key in a file), bound anew", "ssh-keygen   " + fakeKeygenPath, "Type the fingerprint they told you: ",
+		" to admit them and sign: "} {
 		if !strings.Contains(term.shown.String(), want) {
 			t.Errorf("admit's summary on the terminal has no %q:\n%s", want, term.shown.String())
 		}
 	}
-	if strings.Contains(out.String(), "admitted by") || term.flushes != 1 {
+	if strings.Contains(out.String(), "admitted by") || term.flushes != 2 {
 		t.Errorf("admit showed its summary on stdout, or discarded typed-ahead text %d times:\n%s", term.flushes,
 			out.String())
 	}
@@ -537,7 +562,7 @@ func TestPersonBindAdmit(t *testing.T) {
 		t.Fatalf("the rotation: %v, %+v", err, rotated)
 	}
 	if shown := w.term.shown.String(); !strings.Contains(shown, "entry sha256:") ||
-		!strings.Contains(shown, "hasn't seen it logged") || !strings.Contains(shown, "Type yes to take the "+
+		!strings.Contains(shown, "hasn't seen it logged") || !strings.Contains(shown, " to take the "+
 		"bridge's word that the binding it replaces is logged, and sign it") {
 		t.Errorf("the rotation's summary, over a root this home holds as pending:\n%s", shown)
 	}
@@ -734,7 +759,8 @@ func TestKeygenEnv(t *testing.T) {
 
 // TestPersonTypedAheadAnswersNothing checks text typed before a question, or pasted ahead of it, is discarded before
 // the answer is read: a yes typed while bind shows the change, and a fingerprint typed ahead at admit, sign nothing
-// when the person then answers otherwise.
+// when the person then answers otherwise. Nor does an answer other than the code the terminal showed: yes, a code
+// from an earlier question, or none.
 func TestPersonTypedAheadAnswersNothing(t *testing.T) {
 	w := newPersonWorld(t)
 	w.reachable = true
@@ -748,6 +774,27 @@ func TestPersonTypedAheadAnswersNothing(t *testing.T) {
 		w.keygen.signs() != 0 {
 		t.Fatalf("bind with yes typed ahead and no typed after the question: %v, %d signatures", err,
 			w.keygen.signs())
+	}
+	earlier := codeShown.FindStringSubmatch(w.term.shown.String())[1]
+	for _, typed := range []string{"yes", "y", "", earlier, "AAAAA"} {
+		w.typing(typed)
+		if err := personBind(&out, pSwarm, pFounder, true, "", false, false, "", nil); !errors.Is(err, errSaid) ||
+			w.keygen.signs() != 0 {
+			t.Fatalf("bind with %q typed for the code: %v, %d signatures", typed, err, w.keygen.signs())
+		}
+	}
+	codes := map[string]bool{earlier: true}
+	for range 20 {
+		w.typing("no")
+		personBind(io.Discard, pSwarm, pFounder, true, "", false, false, "", nil)
+		code := codeShown.FindStringSubmatch(w.term.shown.String())[1]
+		if strings.ContainsAny(code, "0O1IL2Z5S8B") {
+			t.Fatalf("a code with a character one may read as another: %s", code)
+		}
+		codes[code] = true
+	}
+	if len(codes) < 19 {
+		t.Fatalf("21 questions showed %d codes", len(codes))
 	}
 	root := w.bind(pSwarm, pFounder, true, "", false, false)
 	w.attach(root)
@@ -795,7 +842,7 @@ func TestPersonShowsNoEscapes(t *testing.T) {
 	rec, _ := readPersonRecord(home)
 	w.log[pSwarm+" "+pFounder] = bridge.LoggedBinding{Key: "\x1b[1A\x1b[2K\x1b[8m not a key", Recovery: rec.Recovery,
 		Entry: "sha256:" + strings.Repeat("e", 64)}
-	term = w.typing("yes")
+	term = w.typing(typeCode)
 	err = personBind(&out, pSwarm, pFounder, false, "", false, false, "", nil)
 	if err == nil || !strings.Contains(err.Error(), "whose key isn't a person key") || raw(err.Error()) ||
 		raw(out.String()) || term.shown.Len() != 0 || w.keygen.signs() != signs {
@@ -872,7 +919,7 @@ func TestPersonBridgeIsOnlyItsWord(t *testing.T) {
 	stranger := persontest.Ed25519(persontest.Seed("a key the bridge names"))
 	w.log[pSwarm+" "+pFounder] = bridge.LoggedBinding{Key: stranger.Key.String(), Entry: "sha256:" +
 		strings.Repeat("f", 64)}
-	term = w.typing("yes")
+	term = w.typing(typeCode)
 	err := personBind(&out, pSwarm, pFounder, false, "", false, false, "", nil)
 	if err == nil || !strings.Contains(err.Error(), "doesn't take the bridge's word alone") ||
 		!strings.Contains(err.Error(), "--previous "+stranger.Key.Fingerprint()+"   if it holds the one the bridge "+
@@ -880,7 +927,7 @@ func TestPersonBridgeIsOnlyItsWord(t *testing.T) {
 		t.Fatalf("a bridge naming a binding this home has no record of: %v", err)
 	}
 	w.log[pSwarm+" "+pBob] = w.log[pSwarm+" "+pFounder]
-	term = w.typing("yes")
+	term = w.typing(typeCode)
 	err = personBind(&out, pSwarm, pBob, false, "", false, false, "", nil)
 	if err == nil || !strings.Contains(err.Error(), "doesn't take the bridge's word alone") ||
 		!strings.Contains(err.Error(), "--previous none   if it holds none of those") || term.shown.Len() != 0 ||

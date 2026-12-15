@@ -15,7 +15,7 @@ import (
 
 // TestPersonHomeOwned checks a person home only its user can write: init takes write from others, and every command
 // refuses a home or a file others can write, or a link in it. A home someone else can write is one where they swap
-// the key a routine bind binds; the person sees the swap in bind's summary, and signs only after typing yes.
+// the key a routine bind binds; the person sees the swap in bind's summary, and signs only after typing the code it shows.
 func TestPersonHomeOwned(t *testing.T) {
 	w := newPersonWorld(t)
 	home := w.as("person")
@@ -61,7 +61,7 @@ func TestPersonHomeOwned(t *testing.T) {
 	signs := w.keygen.signs()
 
 	// Someone with the person's own rights swaps their key in as key, files the person's as retired, and mends
-	// person.json: bind shows the key it would bind, and signs nothing unless the person types yes.
+	// person.json: bind shows the key it would bind, and signs nothing unless the person types the code it shows.
 	rec, _ := readPersonRecord(home)
 	real := rec.Key
 	attacker := filepath.Join(w.home, "attacker")
@@ -81,11 +81,11 @@ func TestPersonHomeOwned(t *testing.T) {
 	var out bytes.Buffer
 	term := w.typing("no")
 	err := personBind(&out, pSwarm, pFounder, false, "", false, false, "", nil)
-	if shown := term.shown.String(); !errors.Is(err, errSaid) || !strings.Contains(shown, "Nothing was signed") ||
+	if shown := term.shown.String(); !errors.Is(err, errSaid) || !strings.Contains(shown, "That isn't the code: nothing was signed") ||
 		!strings.Contains(shown, fingerprintOf(theirs)+" (a key in a file), in place of "+fingerprintOf(real)) {
 		t.Fatalf("bind of a swapped key: %v\n%s", err, shown)
 	}
 	if w.keygen.signs() != signs {
-		t.Fatalf("ssh-keygen signed before the person typed yes")
+		t.Fatalf("ssh-keygen signed before the person typed the code")
 	}
 }

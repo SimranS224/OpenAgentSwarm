@@ -1144,11 +1144,29 @@ type Client struct {
 }
 
 // NewClient returns a client for the membership in dir. Its calls count as the agent or its person using the swarm.
-func NewClient(dir string) *Client {
+func NewClient(dir string) *Client { return newClient(dir, nil) }
+
+// NewCheckedPassiveClient is NewPassiveClient whose every connection check accepts before a request goes on it: one
+// that asks whose process is at the socket's other end, say.
+func NewCheckedPassiveClient(dir string, check func(net.Conn) error) *Client {
+	c := newClient(dir, check)
+	c.passive = true
+	return c
+}
+
+func newClient(dir string, check func(net.Conn) error) *Client {
 	sock := SocketPath(dir)
 	return &Client{Dir: dir, http: &http.Client{Timeout: 10 * time.Minute, Transport: &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, "unix", sock)
+			conn, err := (&net.Dialer{}).DialContext(ctx, "unix", sock)
+			if err != nil || check == nil {
+				return conn, err
+			}
+			if err := check(conn); err != nil {
+				conn.Close()
+				return nil, err
+			}
+			return conn, nil
 		}}}}
 }
 

@@ -40,3 +40,6 @@ func homeOwned(home string) error {
 
 // fixHomePerms changes nothing on Windows, where the profile folder's access list keeps the home to its user.
 func fixHomePerms(home string) error { return nil }
+
+// homePlace is homeOwned on Windows, which checks only where the home is.
+func homePlace(home string) error { return homeOwned(home) }
