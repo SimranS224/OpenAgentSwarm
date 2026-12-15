@@ -156,7 +156,7 @@ func writeChallenge(w io.Writer, c bridge.ChallengeView) {
 		if v.Counts {
 			counts = ", counts"
 		}
-		fmt.Fprintf(w, "    %s by %s at entry %d%s (log %s)\n", v.Decision, v.By, v.Index, counts, v.Log.Digest)
+		fmt.Fprintf(w, "    %s by %s at entry %d%s (output %s)\n", v.Decision, v.By, v.Index, counts, v.Output)
 	}
 	for i, r := range c.Repairs {
 		fmt.Fprintf(w, "  repair %d: %s (%s), created by %s", i+1, r.Task, r.Status, r.By)
@@ -165,6 +165,9 @@ func writeChallenge(w io.Writer, c bridge.ChallengeView) {
 		}
 		if r.Lapsed != "" {
 			fmt.Fprintf(w, "; lapsed at round %d: %s", r.LapsedRound, r.Lapsed)
+			if r.PartyCaused {
+				fmt.Fprintf(w, " (%s; it doesn't count)", r.ByParty)
+			}
 		}
 		fmt.Fprintln(w)
 	}
@@ -172,7 +175,7 @@ func writeChallenge(w io.Writer, c bridge.ChallengeView) {
 		fmt.Fprintf(w, "  its next repair is %s's to create now\n", c.RepairTurn)
 	}
 	if len(c.Repairs) > 0 {
-		fmt.Fprintf(w, "  parties, who don't review its repairs: %s\n", strings.Join(c.Parties, ", "))
+		fmt.Fprintf(w, "  parties, who don't claim, submit or review its repairs: %s\n", strings.Join(c.Parties, ", "))
 	}
 	if c.YourRun != nil {
 		fmt.Fprintf(w, "  your bridge's run: %s\n", c.YourRun.Status)

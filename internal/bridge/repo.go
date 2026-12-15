@@ -986,17 +986,11 @@ func (b *Bridge) VerifyCode(ctx context.Context, t *state.Task) (CodeReview, err
 					strings.TrimSpace(need)))
 			}
 		}
-		// A repair's commits name the step its challenge retracts, and only a repair's name one: accepting the task
-		// is what retracts that step (challenge.go).
-		switch got := trailerValues(tr, RetractsTrailer); {
-		case retracts != "" && !slices.Equal(got, []string{retracts}):
+		// A repair's commits name the step its challenge retracts: accepting the task is what retracts that step
+		// (challenge.go). The trailer on any other task's commit retracts nothing, and isn't held against it.
+		if got := trailerValues(tr, RetractsTrailer); retracts != "" && !slices.Equal(got, []string{retracts}) {
 			rev.Problems = append(rev.Problems, fmt.Sprintf("commit %s of this challenge's repair lacks the "+
 				"trailer %q, alone, naming the step it retracts", parts[0][:12], RetractsTrailer+": "+retracts))
-		case retracts == "" && len(got) > 0 && !b.namesChallenge(t):
-			// A task that names a challenge may be a repair this bridge didn't read (one that started from a
-			// snapshot past the challenge, or an older bridge), so only a task naming none is flagged.
-			rev.Problems = append(rev.Problems, fmt.Sprintf("commit %s carries the %s trailer, which only a "+
-				"challenge's repair task may: this task is none", parts[0][:12], RetractsTrailer))
 		}
 	}
 	if rev.Commits == 0 {

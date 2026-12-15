@@ -2,6 +2,7 @@ package e2e
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -22,8 +23,8 @@ import (
 // the command that shows it. Neither alice nor the founder may challenge it, and alice's own confirmation, sent
 // straight to the log, counts for nothing. carol's bridge re-runs the command in its sandbox and she confirms: with
 // bob, two people stand behind the challenge, so carol's bridge opens the one repair task, and dave's confirmation
-// comes too late to be read; the log carol's confirmation published is exactly the output her bridge showed her. dave
-// fixes it, his commit carrying the trailer naming the step. Every party (the founder, alice, bob, carol) has its review
+// comes too late to be read; carol's confirmation carries her run's exit and the sha256 of its output, which stays in
+// her bridge's folder, and nothing else. dave fixes it, his commit carrying the trailer naming the step. Every party (the founder, alice, bob, carol) has its review
 // of the repair refused, and erin's accept retracts the step and puts alice's removal to the voters without proposing
 // it.
 func TestAChallengeRetractsAStepOnlyThroughItsRepair(t *testing.T) {
@@ -179,19 +180,15 @@ func challengeThroughHost(t *testing.T, rules int) {
 	}
 
 	// alice's confirmation goes to the log, since the rules read no challenge, and counts for nothing.
-	art, err := alice.Upload(ctx, "run.log")
-	if err != nil {
-		t.Fatal(err)
-	}
 	if _, err := alice.Send(ctx, map[string]any{"oas": bridge.ChallengeConfirm, "challenge": res.ID, "exit": 1,
-		"log": art}, "", nil, ""); err != nil {
+		"output": proto.Digest([]byte("answer is 41, not 42\n"))}, "", nil, ""); err != nil {
 		t.Fatal(err)
 	}
 	for _, refused := range []struct {
 		b    *bridge.Bridge
 		want string
 	}{{alice, "step's worker"}, {fb, "you accepted the step"}} {
-		if _, err := refused.b.ChallengeVerdict(ctx, res.Challenge, "confirm", false); err == nil ||
+		if _, err := refused.b.ChallengeVerdict(ctx, res.Challenge, "confirm"); err == nil ||
 			!strings.Contains(err.Error(), refused.want) {
 			t.Fatalf("%s's bridge's confirm: %v", refused.b.Agent(), err)
 		}
@@ -202,12 +199,12 @@ func challengeThroughHost(t *testing.T, rules int) {
 	if v.YourRun.Exit == nil || *v.YourRun.Exit != 1 || !strings.Contains(v.YourRun.Output, "answer is 41") {
 		t.Fatalf("carol's re-run: %+v", v.YourRun)
 	}
-	shown := v.YourRun.Output
+	shown, digest := v.YourRun.Output, v.YourRun.OutputDigest
 	v = waitView("alice's confirmation", fb, func(v bridge.ChallengeView) bool { return len(v.Verdicts) == 1 })
 	if v.Confirmed != 0 || v.Opener != "" || v.Verdicts[0].Counts {
 		t.Fatalf("with the challenger alone behind it: %+v", v)
 	}
-	if _, err := carol.ChallengeVerdict(ctx, res.Challenge, "confirm", false); err != nil {
+	if _, err := carol.ChallengeVerdict(ctx, res.Challenge, "confirm"); err != nil {
 		t.Fatal(err)
 	}
 	v = waitView("carol's bridge never opened the repair", fb, func(v bridge.ChallengeView) bool {
@@ -217,12 +214,25 @@ func challengeThroughHost(t *testing.T, rules int) {
 		!slices.Equal(v.Parties, []string{"alice", "bob", "carol", "founder"}) {
 		t.Fatalf("the repair opened: %+v", v)
 	}
-	published := v.Verdicts[len(v.Verdicts)-1].Log
-	if published.Digest != proto.Digest([]byte(shown)) || published.Size != int64(len(shown)) {
-		t.Fatalf("carol's confirmation published %+v, and her bridge showed her %q", published, shown)
+	verdict := v.Verdicts[len(v.Verdicts)-1]
+	if verdict.Output != digest || digest != proto.Digest([]byte(shown)) {
+		t.Fatalf("carol's confirmation names output %s, and her bridge showed her %q (%s)", verdict.Output, shown,
+			digest)
+	}
+	sent := loggedAction(t, fb, verdict.ID)
+	if len(sent) != 4 || sent["oas"] != bridge.ChallengeConfirm || sent["challenge"] != res.ID ||
+		sent["exit"] != float64(1) || sent["output"] != digest {
+		t.Fatalf("carol's confirmation as logged: %v", sent)
+	}
+	kept, err := filepath.Glob(filepath.Join(carol.Dir, "checks", "challenges", "*", "output.log"))
+	if err != nil || len(kept) != 1 {
+		t.Fatalf("carol's re-run folders: %v %v", kept, err)
+	}
+	if out, err := os.ReadFile(kept[0]); err != nil || proto.Digest(out) != digest {
+		t.Fatalf("carol's re-run kept %q: %v", out, err)
 	}
 	waitView("dave's bridge reads the repair", dave, func(v bridge.ChallengeView) bool { return len(v.Repairs) == 1 })
-	if _, err := dave.ChallengeVerdict(ctx, res.Challenge, "confirm", false); err == nil ||
+	if _, err := dave.ChallengeVerdict(ctx, res.Challenge, "confirm"); err == nil ||
 		!strings.Contains(err.Error(), "repair task") {
 		t.Fatalf("a confirmation after the repair opened: %v", err)
 	}
@@ -287,4 +297,29 @@ func challengeThroughHost(t *testing.T, rules int) {
 	for _, p := range fb.Proposals() {
 		t.Fatalf("a proposal opened by itself: %+v", p)
 	}
+}
+
+// loggedAction is the action of the entry id in b's log, and fails t when the entry carries text too.
+func loggedAction(t *testing.T, b *bridge.Bridge, id string) map[string]any {
+	t.Helper()
+	for _, le := range b.Entries(0, 1<<30) {
+		var m proto.Message
+		if err := json.Unmarshal(le.Raw, &m); err != nil {
+			t.Fatal(err)
+		}
+		if eid, _, err := proto.ID(m); err != nil || eid != id {
+			continue
+		}
+		if text := m.Text(); text != "" {
+			t.Fatalf("entry %s carries text: %q", id, text)
+		}
+		a, _ := m.Action()
+		var out map[string]any
+		if err := json.Unmarshal(a.Raw, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	t.Fatalf("no entry %s in %s's log", id, b.Agent())
+	return nil
 }

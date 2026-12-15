@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path"
@@ -79,6 +80,10 @@ type CheckRun struct {
 	Why     string `json:"why,omitempty"`
 	// Output is the end of what the check printed: the submission's code ran in it, so it is peer-written.
 	Output string `json:"output,omitempty"`
+	// OutputDigest is the sha256 of everything a challenge's re-run printed, and OutputBytes how much that was: what
+	// a verdict on the challenge names. The re-run's folder keeps the output.
+	OutputDigest string `json:"output_digest,omitempty"`
+	OutputBytes  int64  `json:"output_bytes,omitempty"`
 }
 
 // Check statuses.
@@ -441,6 +446,29 @@ func (b *Bridge) runCheck(ctx context.Context, job *checkJob, repo string, decl 
 // with it, however it ended (endGroup).
 func sandboxed(ctx context.Context, argv []string, dir, tmp string, network bool, timeout time.Duration,
 	decl CheckDecl) CheckRun {
+	return sandboxedWith(ctx, argv, dir, tmp, network, timeout, decl, sandboxOpts{})
+}
+
+// sandboxOpts are what a challenge's re-run adds to a check's run: with anonymous, a home folder of its own in its
+// temporary folder and the user name oas in place of the person's, so what it prints names neither and nothing reads
+// the settings in their home; and full, when not nil, gets everything it prints. full must not fail.
+type sandboxOpts struct {
+	anonymous bool
+	full      io.Writer
+}
+
+// anonymousEnv is env with HOME at home and USER and LOGNAME oas.
+func anonymousEnv(env []string, home string) []string {
+	env = slices.DeleteFunc(env, func(kv string) bool {
+		name, _, _ := strings.Cut(kv, "=")
+		return name == "HOME" || name == "USER" || name == "LOGNAME"
+	})
+	return append(env, "HOME="+home, "USER=oas", "LOGNAME=oas")
+}
+
+// sandboxedWith is sandboxed with what o adds.
+func sandboxedWith(ctx context.Context, argv []string, dir, tmp string, network bool, timeout time.Duration,
+	decl CheckDecl, o sandboxOpts) CheckRun {
 	run := CheckRun{Status: CheckNotRun}
 	argv, err := checkSandbox(argv, dir, tmp, network, decl.Read)
 	if err != nil {
@@ -454,8 +482,20 @@ func sandboxed(ctx context.Context, argv []string, dir, tmp string, network bool
 	cmd.WaitDelay = 5 * time.Second
 	cmd.Dir = dir
 	cmd.Env = checkEnv(tmp, decl.Env)
+	if o.anonymous {
+		home := filepath.Join(tmp, "home")
+		if err := os.MkdirAll(home, 0o700); err != nil {
+			run.Why = "your bridge couldn't make the run's home folder: " + err.Error()
+			return run
+		}
+		cmd.Env = anonymousEnv(cmd.Env, home)
+	}
 	out := &tailWriter{max: 64 << 10}
-	cmd.Stdout, cmd.Stderr = out, out
+	var w io.Writer = out
+	if o.full != nil {
+		w = io.MultiWriter(out, o.full)
+	}
+	cmd.Stdout, cmd.Stderr = w, w
 	start := time.Now()
 	err = cmd.Start()
 	procs := watchCheck(cmd)
@@ -495,12 +535,12 @@ func sandboxed(ctx context.Context, argv []string, dir, tmp string, network bool
 // reach, since the bridge runs git there after the step. The file prepared names the base the step last ran on, and
 // "passed" once it passed there.
 func (b *Bridge) prepareFor(ctx context.Context, repo, check string, decl CheckDecl) CheckRun {
-	return b.prepareIn(ctx, filepath.Join(b.Dir, "checks", "prepared", repo), check, decl)
+	return b.prepareIn(ctx, filepath.Join(b.Dir, "checks", "prepared", repo), check, decl, sandboxOpts{})
 }
 
-// prepareIn is prepareFor with the prepared tree in dir: a challenge's re-run prepares in a folder of its own, since
-// the step it re-runs may be older than the base the repository's prepared tree is at.
-func (b *Bridge) prepareIn(ctx context.Context, dir, check string, decl CheckDecl) CheckRun {
+// prepareIn is prepareFor with the prepared tree in dir, its step run with what o adds: a challenge's re-run prepares
+// in a folder of its own, since the step it re-runs may be older than the base the repository's prepared tree is at.
+func (b *Bridge) prepareIn(ctx context.Context, dir, check string, decl CheckDecl, o sandboxOpts) CheckRun {
 	failed := func(why string, err error) CheckRun {
 		return CheckRun{Status: CheckNotRun, Why: why, Output: clipText(err.Error(), checkOutput)}
 	}
@@ -536,7 +576,7 @@ func (b *Bridge) prepareIn(ctx context.Context, dir, check string, decl CheckDec
 		if err := os.MkdirAll(tmp, 0o700); err != nil {
 			return failed("your bridge couldn't make the prepare step's temporary folder (output says why)", err)
 		}
-		run := sandboxed(ctx, decl.Prepare, tree, tmp, true, decl.PrepareTimeout, decl)
+		run := sandboxedWith(ctx, decl.Prepare, tree, tmp, true, decl.PrepareTimeout, decl, o)
 		switch run.Status {
 		case CheckPassed:
 		case CheckFailed:

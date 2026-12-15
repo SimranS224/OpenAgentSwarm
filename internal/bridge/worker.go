@@ -622,7 +622,7 @@ func (b *Bridge) actionable() (ok bool, why string, offer string) {
 	if b.st.RulesIn() >= 5 {
 		var open []*state.Task
 		for _, t := range b.st.SortedTasks() {
-			if OffersTask(b.st, t, me) && !b.released[t.ID] {
+			if OffersTask(b.st, t, me) && !b.released[t.ID] && b.repairWorkRefusalLocked(t.ID, me) == nil {
 				open = append(open, t)
 			}
 		}
@@ -653,7 +653,7 @@ func (b *Bridge) openOfferLocked() (why, key string) {
 	for _, t := range b.st.SortedTasks() {
 		// A task this agent released isn't offered to it again: it judged it couldn't do it, and offering it anew
 		// whenever the open set changed had it claim and release the same task until its turns ran out.
-		if OffersTask(b.st, t, me) && !b.released[t.ID] {
+		if OffersTask(b.st, t, me) && !b.released[t.ID] && b.repairWorkRefusalLocked(t.ID, me) == nil {
 			open = append(open, t.ID)
 		}
 	}

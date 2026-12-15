@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -132,10 +134,23 @@ func (c *challengeLog) challenge(task, head string) map[string]any {
 
 func (c *challengeLog) verdict(t *testing.T, by, kind string, exit int) {
 	t.Helper()
-	if !c.g.send(c.g.byID[by], map[string]any{"oas": kind, "challenge": c.id, "exit": exit, "log": c.logFile}, "",
-		nil) {
+	if !c.g.send(c.g.byID[by], map[string]any{"oas": kind, "challenge": c.id, "exit": exit,
+		"output": proto.Digest([]byte(by + "'s run"))}, "", nil) {
 		t.Fatalf("the rules refused %s's %s", by, kind)
 	}
+}
+
+// notesOf are b's unread inbox items of kind.
+func notesOf(b *Bridge, kind string) []note {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var out []note
+	for _, n := range b.unreadNotesLocked() {
+		if n.kind == kind {
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 // repairBy has by create a task in lib naming the challenge, as a repair's creator does, and returns it.
@@ -239,10 +254,10 @@ func removals(b *Bridge) []note {
 
 // TestTheKthPrincipalOpensOneRepair replays a challenge's verdicts on every member's bridge. The challenger stands
 // behind its challenge, so ChallengeK-1 confirmations open its repair. The step's worker's confirmation, its accepting
-// reviewer's, the challenger's own, one whose run ended otherwise, a second one by the same voter and a rejection count
-// for nothing, and the second isn't kept; with only the challenger behind it no bridge opens a repair, and at the
-// confirmation that brings it to k exactly one does, the bridge of the voter who sent it. A challenge of one's own
-// step, of a step one accepted, and a second one the same day, are read by no one.
+// reviewer's, the challenger's own, one whose run ended otherwise and a rejection count for nothing; with only the
+// challenger behind it no bridge opens a repair, and at the confirmation that brings it to k exactly one does, the
+// bridge of the voter who sent it. No verdict after that is read, a second one by the same voter included. A challenge
+// of one's own step, of a step one accepted, and a second one the same day, are read by no one.
 func TestTheKthPrincipalOpensOneRepair(t *testing.T) {
 	c := newChallengeLog(t)
 	g := c.g
@@ -260,8 +275,8 @@ func TestTheKthPrincipalOpensOneRepair(t *testing.T) {
 	c.verdict(t, "load-3", ChallengeReject, 1)
 	short := g.n
 	c.verdict(t, "load-4", ChallengeConfirm, 1) // counts: with the challenger, the k-th principal
-	c.verdict(t, "load-2", ChallengeConfirm, 1) // the same voter again
-	c.verdict(t, "load-5", ChallengeConfirm, 1) // counts, after the opening
+	c.verdict(t, "load-2", ChallengeConfirm, 1) // the same voter again, after the opening
+	c.verdict(t, "load-5", ChallengeConfirm, 1) // after the opening
 
 	for _, id := range members {
 		b := challengeMember(t, c.path, g, id, short)
@@ -287,8 +302,8 @@ func TestTheKthPrincipalOpensOneRepair(t *testing.T) {
 				counts = append(counts, v.by)
 			}
 		}
-		if 1+ch.counted <= ChallengeK || ch.opener != "load-4" || !slices.Equal(counts, []string{"load-4", "load-5"}) ||
-			len(ch.verdicts) != 7 {
+		if 1+ch.counted != ChallengeK || ch.opener != "load-4" || !slices.Equal(counts, []string{"load-4"}) ||
+			len(ch.verdicts) != 6 {
 			t.Fatalf("%s's bridge: counted %d, opener %q, counting %v, %d verdicts kept", id, ch.counted, ch.opener,
 				counts, len(ch.verdicts))
 		}
@@ -316,7 +331,8 @@ func TestOnlyVotersChallengeAndJudge(t *testing.T) {
 		}
 		return m
 	}
-	confirm := message(map[string]any{"oas": ChallengeConfirm, "challenge": c.id, "exit": 1, "log": c.logFile})
+	confirm := message(map[string]any{"oas": ChallengeConfirm, "challenge": c.id, "exit": 1,
+		"output": "sha256:" + strings.Repeat("f", 64)})
 	second := message(c.challenge(c.task, c.head))
 	other := "sha256:" + strings.Repeat("e", 64)
 	b.mu.Lock()
@@ -332,10 +348,12 @@ func TestOnlyVotersChallengeAndJudge(t *testing.T) {
 	}
 }
 
-// TestTheOpenerHasAnHour checks who creates a challenge's first repair: its opener alone for an hour of rounds from
-// the opening, a task another confirmer creates naming it meanwhile being no repair; then any confirmer whose
-// confirmation counted, the first such task after the hour being the repair, while the bridges take turns of an hour
-// to send it, each other counting confirmer in log order, so one that sits on it holds it up for an hour at most.
+// TestTheOpenerHasAnHour checks who creates a challenge's first repair. With ChallengeK 2 its one counting confirmer
+// is its opener, and no confirmation after the opening is read: the opener alone creates it for an hour of rounds from
+// the opening, a task another member creates naming it meanwhile being no repair, and its turns to send it come round
+// each hour after; no bridge sends one in the last repairGrace rounds of a turn. Once the opener votes no more, the
+// turns go to the voters who are no parties, by id, one an hour, and any of them creates it, the first such task being
+// the repair; a party's, or a starter task's, is none.
 func TestTheOpenerHasAnHour(t *testing.T) {
 	c := newChallengeLog(t)
 	g := c.g
@@ -357,20 +375,41 @@ func TestTheOpenerHasAnHour(t *testing.T) {
 		t.Fatalf("within the hour, the bridges that send the repair: %v", got)
 	}
 	ch := tracked(challengeMember(t, c.path, g, "founder", g.n), c.id)
-	if ch.opener != "load-2" || len(ch.repairs) != 0 {
-		t.Fatalf("opener %s, repairs %+v: %s's task is no repair", ch.opener, ch.repairs, early)
+	if ch.opener != "load-2" || len(ch.repairs) != 0 || len(ch.verdicts) != 1 ||
+		!slices.Equal(ch.countingConfirmers(), []string{"load-2"}) {
+		t.Fatalf("opener %s, verdicts %+v, repairs %+v: %s's task is no repair", ch.opener, ch.verdicts, ch.repairs,
+			early)
 	}
-	for i, next := range []string{"load-3", "load-4", "load-5", "load-2", "load-3"} {
-		g.tickAt(ch.openedRound + uint64(i+1)*openerRounds)
+	g.tickAt(ch.openedRound + openerRounds - repairGrace)
+	if got := due(); len(got) != 0 {
+		t.Fatalf("in the last %d rounds of the opener's turn, the bridges that send the repair: %v", repairGrace, got)
+	}
+	g.tickAt(ch.openedRound + openerRounds)
+	if got := due(); !slices.Equal(got, []string{"load-2"}) {
+		t.Fatalf("the hour after the opener's: the bridges that send the repair: %v", got)
+	}
+	if !g.send(g.byID["load-2"], map[string]any{"oas": "member.leave"}, "", nil) {
+		t.Fatal("the rules refused the opener's leave")
+	}
+	// The turns from openerRounds after the opening go round load-3, load-4 and load-5, an hour each.
+	if got := due(); !slices.Equal(got, []string{"load-3"}) {
+		t.Fatalf("with the opener gone, the bridges that send the repair: %v", got)
+	}
+	for i, next := range []string{"load-4", "load-5", "load-3"} {
+		g.tickAt(ch.openedRound + uint64(i+2)*openerRounds)
 		if got := due(); !slices.Equal(got, []string{next}) {
-			t.Fatalf("hour %d after the opener's: the bridges that send the repair: %v, not %s", i+1, got, next)
+			t.Fatalf("hour %d after the opener's: the bridges that send the repair: %v, not %s", i+2, got, next)
 		}
 	}
-	for _, by := range []string{"founder", "load-1"} { // the step's reviewer and the challenger confirmed nothing
+	for _, by := range []string{"founder", "load-1", "load-0"} { // the step's reviewer, the challenger, its worker
 		c.repairBy(t, by)
 	}
-	fix := c.repairBy(t, "load-5")
-	c.repairBy(t, "load-2")
+	if !g.send(g.byID["load-4"], map[string]any{"oas": "task.create", "title": "Repair lib", "body": "b",
+		"criteria": "c", "repo": "lib", "challenge": c.id, "starter": true}, "", nil) {
+		t.Fatal("the rules refused load-4's starter task")
+	}
+	fix := c.repairBy(t, "load-5") // not its turn, but no party's
+	c.repairBy(t, "load-3")
 	b := challengeMember(t, c.path, g, "founder", g.n)
 	if ch := tracked(b, c.id); len(ch.repairs) != 1 || ch.repairs[0].task != fix || ch.repairs[0].by != "load-5" {
 		t.Fatalf("the repairs read after the hour: %+v", ch.repairs)
@@ -380,9 +419,10 @@ func TestTheOpenerHasAnHour(t *testing.T) {
 	}
 }
 
-// repairLog confirms c's challenge by load-2, which opens its repair, and load-3, then has load-3 create a task naming
-// the challenge, which isn't the repair, and load-2 the repair, which load-4 claims and submits: change, or a
-// made-up commit for nil. It returns the repair and the log's length before the opener created it.
+// repairLog confirms c's challenge by load-2, which opens its repair, and load-3, whose confirmation isn't read, then
+// has load-3 create a task naming the challenge, which isn't the repair, and load-2 the repair, which load-4 claims and
+// submits: change, or a made-up commit for nil. It returns the repair and the log's length before the opener created
+// it.
 func (c *challengeLog) repairLog(t *testing.T, change *state.GitChange) (fix string, created int64) {
 	t.Helper()
 	for _, v := range []string{"load-2", "load-3"} {
@@ -396,8 +436,8 @@ func (c *challengeLog) repairLog(t *testing.T, change *state.GitChange) (fix str
 }
 
 // TestARepairRetractsTheStepAndPutsTheWorkerToTheVoters follows a confirmed challenge to its repair in a repository of
-// real commits. Its first repair lapses (the worker sends it back until it needs a person), and a confirmer creates the
-// second, which a member who is no party accepts: the log retracts the step from that entry, but the voters other
+// real commits. Its first repair lapses (the worker sends it back until it needs a person), and its confirmer creates
+// the second, which a member who is no party accepts: the log retracts the step from that entry, but the voters other
 // than the worker are put the removal proposal only once their bridge found the OAS-Retracts trailer on the repair's
 // head, the item naming both repairs, the last decisive, and nothing is proposed. Without the trailer no one is. A
 // restarted bridge files the item once, from what it found; a reset that drops the repair's step undoes the
@@ -414,7 +454,7 @@ func TestARepairRetractsTheStepAndPutsTheWorkerToTheVoters(t *testing.T) {
 				repo.trailer = RetractsTrailer + ": " + g.st.SwarmID + "/lib@" + c.head
 			}
 			change := repo.change(map[string]*string{"src/answer.sh": ptr("answer() { echo 42; }\n")}, "the fix")
-			fix := c.repairBy(t, "load-3")
+			fix := c.repairBy(t, "load-2")
 			c.submit(t, fix, "load-5", change)
 			submitted := g.n
 			if !g.send(g.byID["load-4"], map[string]any{"oas": "task.review", "task": fix, "decision": "accept",
@@ -490,19 +530,29 @@ func TestARepairRetractsTheStepAndPutsTheWorkerToTheVoters(t *testing.T) {
 }
 
 // TestALapsedRepairReopensTheChallenge checks that a repair that lapses doesn't end its challenge: one sent back until
-// it needs a person (here by the step's worker, a party whose client ignored its bridge's refusal) reopens it, and so
-// does one no one accepted within a week of its creation. Any confirmer whose confirmation counted creates the next,
-// the first such task after the lapse being it, up to maxRepairs; the last lapsed, nothing reopens it.
+// it needs a person (here by the step's worker, a party whose client ignored its bridge's refusal; a send back lapses
+// nothing by itself) reopens it, and so does one no one accepted within a week of its creation. Its counting confirmer
+// creates the next, the first such task after the lapse being it, up to maxRepairs; while none is open, no repository
+// change looks at it. The last lapsed, nothing reopens it, and the founder's inbox says it needs a person, and why.
 func TestALapsedRepairReopensTheChallenge(t *testing.T) {
 	c := newChallengeLog(t)
 	g := c.g
 	first, _ := c.repairLog(t, nil)
 	c.sendBackUntilAPerson(t, first, "load-4")
-	v := view(challengeMember(t, c.path, g, "founder", g.n), c.id)
-	if v.Status != "reopened" || len(v.Repairs) != 1 || v.Repairs[0].Lapsed != lapseHuman || v.RepairTurn != "load-2" {
+	b := challengeMember(t, c.path, g, "founder", g.n)
+	v := view(b, c.id)
+	if v.Status != "reopened" || len(v.Repairs) != 1 || v.Repairs[0].Lapsed != lapseHuman || v.Repairs[0].PartyCaused ||
+		v.RepairTurn != "load-2" {
 		t.Fatalf("after its repair needed a person: %+v", v)
 	}
-	second := c.repairBy(t, "load-3") // not its turn, but a counting confirmer's
+	b.mu.Lock()
+	in := slices.Clone(b.repairsIn["lib"])
+	b.mu.Unlock()
+	if len(in) != 0 {
+		t.Fatalf("with no repair open, the challenges a change of lib looks at: %v", in)
+	}
+	c.repairBy(t, "load-3") // no counting confirmer's
+	second := c.repairBy(t, "load-2")
 	c.repairBy(t, "load-2")
 	ch := tracked(challengeMember(t, c.path, g, "founder", g.n), c.id)
 	if len(ch.repairs) != 2 || ch.repairs[1].task != second {
@@ -511,35 +561,152 @@ func TestALapsedRepairReopensTheChallenge(t *testing.T) {
 	g.tickAt(ch.repairs[1].round + challengeWeek)
 	third := c.repairBy(t, "load-2")
 	g.tickAt(ch.repairs[1].round + 2*challengeWeek)
-	c.repairBy(t, "load-3")
+	c.repairBy(t, "load-2")
 	members := []string{"founder", "load-0", "load-1", "load-2", "load-3", "load-4", "load-5"}
 	for _, id := range members {
+		b := challengeMember(t, c.path, g, id, g.n)
+		if due := repairsDue(b); len(due) != 0 {
+			t.Fatalf("%s's bridge would send a fourth repair: %v", id, due)
+		}
+		if n := notesOf(b, challengeNeedsHuman); (id == "founder") != (len(n) == 1) || len(n) > 1 {
+			t.Fatalf("%s's needs-human items: %+v", id, n)
+		}
+	}
+	b = challengeMember(t, c.path, g, "founder", g.n)
+	v = view(b, c.id)
+	if v.Status != "needs-human" || len(v.Repairs) != maxRepairs || v.Repairs[2].Task != third ||
+		v.Repairs[1].Lapsed != lapseWeek || v.Repairs[2].Lapsed != lapseWeek || v.RepairTurn != "" {
+		t.Fatalf("after its last repair lapsed: %+v", v)
+	}
+	n := notesOf(b, challengeNeedsHuman)[0]
+	for _, want := range []string{ShortChallenge(c.id), "needs a person", "3 by no party's doing and 0 because a party",
+		first + ": " + lapseHuman, third + ": " + lapseWeek} {
+		if !strings.Contains(n.why, want) {
+			t.Fatalf("the founder's needs-human item lacks %q: %s", want, n.why)
+		}
+	}
+	if ch := tracked(b, c.id); ch.repairs[1].lapse != lapseWeek ||
+		ch.repairs[1].lapsedRound != ch.repairs[1].round+challengeWeek {
+		t.Fatalf("the repair whose week ran out: %+v", ch.repairs[1])
+	}
+}
+
+// TestAPartyLapsesTheRepairItWorksOn has the parties to a challenge, whose clients ignore their bridges' refusals, try
+// to spend its repairs: the step's worker claims the first, which would hold it for its week; a member who is no party
+// claims and submits the second and the step's accepting reviewer accepts it; the challenger claims the third. Each
+// lapses at once and counts for nothing toward maxRepairs, and the third such lapse puts the challenge to the founder
+// as needing a person. Every party's bridge refuses to claim or submit a repair; no other's does.
+func TestAPartyLapsesTheRepairItWorksOn(t *testing.T) {
+	c := newChallengeLog(t)
+	g := c.g
+	c.verdict(t, "load-2", ChallengeConfirm, 1)
+	claim := func(task, by string) {
+		t.Helper()
+		if !g.send(g.byID[by], map[string]any{"oas": "task.claim", "task": task}, "", nil) {
+			t.Fatalf("the rules refused %s's claim of %s", by, task)
+		}
+	}
+	first := c.repairBy(t, "load-2")
+	for id, party := range map[string]bool{"load-0": true, "load-1": true, "load-2": true, "founder": true,
+		"load-3": false, "load-4": false, "load-5": false} {
+		b := challengeMember(t, c.path, g, id, g.n)
+		b.mu.Lock()
+		err := b.repairWorkRefusalLocked(first, id)
+		b.mu.Unlock()
+		if party != (err != nil) || (party && !strings.Contains(err.Error(), "doesn't claim or submit its repair")) {
+			t.Fatalf("%s is a party: %v; its bridge on claiming the repair: %v", id, party, err)
+		}
+	}
+	claim(first, "load-0")
+	v := view(challengeMember(t, c.path, g, "founder", g.n), c.id)
+	if v.Status != "reopened" || v.Repairs[0].Lapsed != lapseClaimByParty || !v.Repairs[0].PartyCaused ||
+		v.Repairs[0].ByParty != "load-0" || v.RepairTurn != "load-2" {
+		t.Fatalf("after the worker claimed the repair: %+v", v)
+	}
+	second := c.repairBy(t, "load-2")
+	c.submit(t, second, "load-4", nil)
+	if !g.send(g.byID["founder"], map[string]any{"oas": "task.review", "task": second, "decision": "accept",
+		"note": "x"}, "", nil) {
+		t.Fatal("the rules refused the reviewer's accept")
+	}
+	third := c.repairBy(t, "load-2")
+	claim(third, "load-1")
+	b := challengeMember(t, c.path, g, "founder", g.n)
+	v = view(b, c.id)
+	if v.Status != "needs-human" || len(v.Repairs) != 3 || v.Repairs[1].Lapsed != lapseByParty ||
+		v.Repairs[1].ByParty != "founder" || v.Repairs[2].Lapsed != lapseClaimByParty || v.Repairs[2].ByParty != "load-1" {
+		t.Fatalf("after three lapses by parties: %+v", v)
+	}
+	b.mu.Lock()
+	counted, byParty := b.repairCountsLocked(b.challenges[c.id])
+	b.mu.Unlock()
+	if counted != 0 || byParty != 3 {
+		t.Fatalf("lapses counted %d, by parties %d", counted, byParty)
+	}
+	if n := notesOf(b, challengeNeedsHuman); len(n) != 1 ||
+		!strings.Contains(n[0].why, "0 by no party's doing and 3 because a party to it claimed, submitted or accepted") ||
+		!strings.Contains(n[0].why, first+": "+lapseClaimByParty+" (load-0)") {
+		t.Fatalf("the founder's needs-human items: %+v", n)
+	}
+	for _, id := range []string{"load-2", "load-3", "load-4", "load-5"} {
 		if due := repairsDue(challengeMember(t, c.path, g, id, g.n)); len(due) != 0 {
 			t.Fatalf("%s's bridge would send a fourth repair: %v", id, due)
 		}
 	}
-	v = view(challengeMember(t, c.path, g, "founder", g.n), c.id)
-	if v.Status != "lapsed" || len(v.Repairs) != maxRepairs || v.Repairs[2].Task != third ||
-		v.Repairs[1].Lapsed != lapseWeek || v.Repairs[2].Lapsed != lapseWeek || v.RepairTurn != "" {
-		t.Fatalf("after its last repair lapsed: %+v", v)
+}
+
+// TestConfirmersAfterTheOpeningArentParties checks that only the confirmations that opened a challenge make parties:
+// with every voter confirming before its repair exists, as their bridges once woke them to, the voters who are no
+// parties to it are still free to review its repair.
+func TestConfirmersAfterTheOpeningArentParties(t *testing.T) {
+	c := newChallengeLog(t)
+	g := c.g
+	for _, v := range []string{"load-2", "load-3", "load-4", "load-5"} {
+		c.verdict(t, v, ChallengeConfirm, 1)
 	}
-	if ch := tracked(challengeMember(t, c.path, g, "founder", g.n), c.id); ch.repairs[1].lapse != lapseWeek ||
-		ch.repairs[1].lapsedRound != ch.repairs[1].round+challengeWeek {
-		t.Fatalf("the repair whose week ran out, as the next one found it: %+v", ch.repairs[1])
+	fix := c.repairBy(t, "load-2")
+	b := challengeMember(t, c.path, g, "founder", g.n)
+	b.mu.Lock()
+	var free []string
+	for id := range b.st.Members {
+		if b.st.IsVoter(id) && b.repairReviewRefusalLocked(fix, id) == nil {
+			free = append(free, id)
+		}
+	}
+	b.mu.Unlock()
+	slices.Sort(free)
+	if v := view(b, c.id); !slices.Equal(free, []string{"load-3", "load-4", "load-5"}) ||
+		!slices.Equal(v.Parties, []string{"founder", "load-0", "load-1", "load-2"}) {
+		t.Fatalf("voters free to review repair %s: %v; parties: %v", fix, free, v.Parties)
 	}
 }
 
-// TestThePartiesDontReviewTheRepair checks that the parties to a challenge (its challenger, its confirmers, the step's
-// worker and its accepting reviewer, and no one else) have their bridges refuse to review its repair and their
-// workers never woken to, that a confirmation logged once the repair exists makes no one a party, and that a party's
-// accept, sent by a client that ignored the refusal, retracts nothing and puts no one to the voters: it lapses the
-// repair, which reopens the challenge for another.
+// TestAConfirmersOtherAgentIsTheConfirmer checks that a confirmation counts for its person: another agent of the
+// counting confirmer's person creates the challenge's repair as the confirmer would, and is a party as the confirmer
+// is.
+func TestAConfirmersOtherAgentIsTheConfirmer(t *testing.T) {
+	b := &Bridge{st: state.New()}
+	b.st.Members = map[string]*state.Member{"a": {ID: "a", Principal: "p"}, "a2": {ID: "a2", Principal: "p"},
+		"x": {ID: "x"}}
+	c := &challenge{verdicts: []challengeVerdict{{by: "a", principal: "p", confirm: true, counts: true}}}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.countedByLocked(c, "a2") || b.countedByLocked(c, "x") || b.partyLocked(c, b.principalLocked("a2")) == "" {
+		t.Fatal("another agent of the confirmer's person isn't taken as the confirmer")
+	}
+}
+
+// TestThePartiesDontReviewTheRepair checks that the parties to a challenge (its challenger, its counting confirmer,
+// the step's worker and its accepting reviewer, and no one else) have their bridges refuse to review its repair and
+// their workers never woken to, that a confirmation logged once the challenge opened makes no one a party, and that a
+// party's accept, sent by a client that ignored the refusal, retracts nothing and puts no one to the voters: it lapses
+// the repair, counting for nothing, which reopens the challenge for another.
 func TestThePartiesDontReviewTheRepair(t *testing.T) {
 	c := newChallengeLog(t)
 	g := c.g
 	fix, _ := c.repairLog(t, nil)
 	c.verdict(t, "load-5", ChallengeConfirm, 1) // after the repair: read by no one
-	parties := map[string]string{"load-1": "its challenger", "load-2": "a confirmer", "load-3": "a confirmer",
+	parties := map[string]string{"load-1": "its challenger", "load-2": "a confirmer whose confirmation counted",
 		"load-0": "the challenged step's worker", "founder": "an accepting reviewer of the challenged step"}
 	for _, id := range []string{"founder", "load-0", "load-1", "load-2", "load-3", "load-5"} {
 		b := challengeMember(t, c.path, g, id, g.n)
@@ -556,8 +723,8 @@ func TestThePartiesDontReviewTheRepair(t *testing.T) {
 			t.Fatalf("%s is %s, and its worker is woken to review the repair: %s", id, role, why)
 		}
 	}
-	if ch := tracked(challengeMember(t, c.path, g, "founder", g.n), c.id); len(ch.verdicts) != 2 {
-		t.Fatalf("a confirmation after the repair was read: %+v", ch.verdicts)
+	if ch := tracked(challengeMember(t, c.path, g, "founder", g.n), c.id); len(ch.verdicts) != 1 {
+		t.Fatalf("a confirmation after the opening was read: %+v", ch.verdicts)
 	}
 	if !g.send(g.byID["founder"], map[string]any{"oas": "task.review", "task": fix, "decision": "accept",
 		"note": "fixed"}, "", nil) {
@@ -567,7 +734,7 @@ func TestThePartiesDontReviewTheRepair(t *testing.T) {
 	b.confirmRetractions(context.Background())
 	v := view(b, c.id)
 	if v.Status != "reopened" || v.Repairs[0].ByParty != "founder" || v.Repairs[0].Lapsed != lapseByParty ||
-		len(removals(b)) != 0 {
+		!v.Repairs[0].PartyCaused || len(removals(b)) != 0 {
 		t.Fatalf("after a party's accept: %+v, items %+v", v, removals(b))
 	}
 }
@@ -620,27 +787,43 @@ func TestAChallengeNotesWakeOnlyTheWorker(t *testing.T) {
 // at the round b's state is at, for b to re-run.
 func codeChallenge(t *testing.T, b *Bridge, repo *codeRepo, step int, cmd []string, exit int) string {
 	t.Helper()
+	return codeChallengeBy(t, b, repo, step, cmd, exit, "a1")
+}
+
+// codeChallengeBy is codeChallenge by member by, of person p-<by>.
+func codeChallengeBy(t *testing.T, b *Bridge, repo *codeRepo, step int, cmd []string, exit int, by string) string {
+	t.Helper()
 	s := repo.steps[step-1]
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	id := fmt.Sprintf("sha256:%d%d%s", step, len(b.challengeOrder), strings.Repeat("c", 62))
-	for _, m := range []string{"a0", "a1"} {
+	id := fmt.Sprintf("sha256:%d%03d%s", step, len(b.challengeOrder), strings.Repeat("c", 60))
+	for _, m := range []string{"a0", by} {
 		b.st.Members[m] = &state.Member{ID: m, Principal: "p-" + m}
 	}
 	if b.challenges == nil {
-		b.challenges = map[string]*challenge{}
+		b.challenges, b.sameRun = map[string]*challenge{}, map[string][]string{}
 	}
-	b.challenges[id] = &challenge{id: id, index: 500, round: b.st.Round, by: "a1", principal: "p-a1",
-		e: challengeEntry{Repo: "lib", Task: s.Task, Head: s.Head, File: "src/answer.sh", Lines: []int{1, 1},
-			Command: cmd, Exit: &exit, Log: state.Artifact{Digest: proto.Digest([]byte("x")), Size: 1}},
-		step: step, stepEntry: s.Entry, worker: "a0", workerP: "p-a0", judged: map[string]bool{}}
+	e := challengeEntry{Repo: "lib", Task: s.Task, Head: s.Head, File: "src/answer.sh", Lines: []int{1, 1},
+		Command: cmd, Exit: &exit, Log: state.Artifact{Digest: proto.Digest([]byte("x")), Size: 1}}
+	b.challenges[id] = &challenge{id: id, index: int64(500 + len(b.challengeOrder)), round: b.st.Round, by: by,
+		principal: "p-" + by, e: e, key: rerunKey(e), step: step, stepEntry: s.Entry, worker: "a0", workerP: "p-a0",
+		judged: map[string]bool{}}
 	b.challengeOrder = append(b.challengeOrder, id)
+	b.sameRun[rerunKey(e)] = append(b.sameRun[rerunKey(e)], id)
 	return id
 }
 
+// keyOf is the re-run key of b's challenge id.
+func keyOf(b *Bridge, id string) string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.challenges[id].key
+}
+
 // TestAChallengeRerunsInTheSandbox re-runs a challenge's command as a voter's bridge does: on the step's head, in the
-// sandbox with no network, after any check already running, cloning nothing before; a confirm then needs the
-// challenge's exit status, and a verdict publishes exactly the output the member was shown, nothing kept beside it.
+// sandbox with no network, after any check already running, cloning nothing before; its folder, named by what it ran,
+// keeps its result and its output, whose sha256 a verdict names. A confirm then needs the challenge's exit status, and
+// a verdict uploads nothing.
 func TestAChallengeRerunsInTheSandbox(t *testing.T) {
 	if _, err := checkSandbox([]string{"true"}, t.TempDir(), t.TempDir(), false, nil); err != nil {
 		t.Skipf("no sandbox here, so no challenge would run: %v", err)
@@ -659,15 +842,16 @@ func TestAChallengeRerunsInTheSandbox(t *testing.T) {
 	id := codeChallenge(t, b, repo, 2, []string{"sh", "scripts/check.sh"}, 1)
 	wrong := codeChallenge(t, b, repo, 3, []string{"sh", "scripts/check.sh"}, 1)
 
+	key := keyOf(b, id)
 	b.checkSlot() <- struct{}{} // a check runs
 	done := make(chan CheckRun)
 	go func() { done <- b.rerunChallenge(context.Background(), id) }()
-	for i := 0; i < 400 && (b.challengeRun(id) == nil || b.challengeRun(id).Status != CheckQueued); i++ {
+	for i := 0; i < 400 && (b.challengeRun(key) == nil || b.challengeRun(key).Status != CheckQueued); i++ {
 		time.Sleep(5 * time.Millisecond)
 	}
 	time.Sleep(200 * time.Millisecond)
-	dir := b.challengeDir(id)
-	if run := b.challengeRun(id); run == nil || run.Status != CheckQueued {
+	dir := b.challengeDir(key)
+	if run := b.challengeRun(key); run == nil || run.Status != CheckQueued {
 		t.Fatalf("while a check holds the slot, the re-run is %+v", run)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "tree")); err == nil {
@@ -678,16 +862,27 @@ func TestAChallengeRerunsInTheSandbox(t *testing.T) {
 	if run.Status != CheckFailed || run.Exit == nil || *run.Exit != 1 || run.Output != "answer is 41, not 42\n" {
 		t.Fatalf("the re-run on the step's head: %+v", run)
 	}
-	if left, _ := os.ReadDir(dir); len(left) != 1 || left[0].Name() != "run.json" {
-		t.Fatalf("the re-run left %v beside its result", left)
+	var names []string
+	if left, err := os.ReadDir(dir); err == nil {
+		for _, e := range left {
+			names = append(names, e.Name())
+		}
 	}
-	if !strings.HasSuffix(dir, strings.TrimPrefix(id, "sha256:")) {
-		t.Fatalf("the re-run's folder %s isn't named by the whole challenge id", dir)
+	if !slices.Equal(names, []string{"output.log", "run.json"}) {
+		t.Fatalf("the re-run left %v", names)
+	}
+	output, _ := os.ReadFile(filepath.Join(dir, "output.log"))
+	if string(output) != run.Output || run.OutputDigest != proto.Digest(output) ||
+		run.OutputBytes != int64(len(output)) {
+		t.Fatalf("the re-run kept %q, digest %s of %d bytes", output, run.OutputDigest, run.OutputBytes)
+	}
+	if filepath.Base(dir) != key || len(key) != 64 {
+		t.Fatalf("the re-run's folder %s isn't named by its whole key", dir)
 	}
 	b.mu.Lock()
 	b.challengeRuns = nil // as a restarted bridge
 	b.mu.Unlock()
-	if kept := b.challengeRun(id); kept == nil || kept.Status != CheckFailed {
+	if kept := b.challengeRun(key); kept == nil || kept.Status != CheckFailed || kept.OutputDigest != run.OutputDigest {
 		t.Fatalf("the re-run kept for a restart: %+v", kept)
 	}
 	right := b.rerunChallenge(context.Background(), wrong)
@@ -698,88 +893,91 @@ func TestAChallengeRerunsInTheSandbox(t *testing.T) {
 		t.Fatalf("the sandboxes' network: %v", networks)
 	}
 	ctx := context.Background()
-	if _, err := b.ChallengeVerdict(ctx, ShortChallenge(wrong), "confirm", false); err == nil ||
-		!strings.Contains(err.Error(), "didn't reproduce") || len(repo.uploads()) != 0 {
-		t.Fatalf("a confirm of a challenge the re-run didn't reproduce: %v, uploads %d", err, len(repo.uploads()))
+	if _, err := b.ChallengeVerdict(ctx, ShortChallenge(wrong), "confirm"); err == nil ||
+		!strings.Contains(err.Error(), "didn't reproduce") {
+		t.Fatalf("a confirm of a challenge the re-run didn't reproduce: %v", err)
 	}
-	// The reject passes the bridge's checks and uploads its log, then fails to send, as this test's host takes no
-	// messages: what it uploaded is the output swarm_challenges showed, byte for byte.
-	if _, err := b.ChallengeVerdict(ctx, ShortChallenge(wrong), "reject", false); err == nil {
+	// The reject passes the bridge's checks, then fails to send, as this test's host takes no messages.
+	if _, err := b.ChallengeVerdict(ctx, ShortChallenge(wrong), "reject"); err == nil {
 		t.Fatal("a reject reached a host that takes no messages")
 	}
-	if up := repo.uploads(); len(up) != 1 || string(up[0]) != right.Output || right.Output == "" {
-		t.Fatalf("the reject uploaded %q, and its member was shown %q", up, right.Output)
+	if up := repo.uploads(); len(up) != 0 {
+		t.Fatalf("the verdicts uploaded %q", up)
 	}
 	b.mu.Lock()
 	b.st.Members["founder"].Principal = "p-a0" // the founder as another agent of the worker's person
 	b.mu.Unlock()
-	if _, err := b.ChallengeVerdict(ctx, ShortChallenge(id), "confirm", false); err == nil ||
+	if _, err := b.ChallengeVerdict(ctx, ShortChallenge(id), "confirm"); err == nil ||
 		!strings.Contains(err.Error(), "step's worker") {
 		t.Fatalf("the worker's own confirm: %v", err)
 	}
 }
 
-// TestARerunGetsNoSecrets re-runs a challenge whose command prints the credentials a bridge's environment may hold:
-// the sandbox passes it none of them, so its output, which a verdict publishes, holds none either.
+// TestARerunGetsNoSecrets re-runs a challenge whose command prints the credentials a bridge's environment may hold,
+// and who runs it: the sandbox passes it none of them, and it runs with a home folder of its own in its temporary
+// folder and the user name oas, so its output names nothing of the person's.
 func TestARerunGetsNoSecrets(t *testing.T) {
-	if _, err := checkSandbox([]string{"true"}, t.TempDir(), t.TempDir(), false, nil); err != nil {
-		t.Skipf("no sandbox here, so no challenge would run: %v", err)
-	}
+	needSandbox(t)
 	t.Setenv("GH_TOKEN", "ghp_"+strings.Repeat("a", 36))
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "not-a-real-one")
 	t.Setenv("GITHUB_TOKEN", "not-a-real-one")
 	repo := newCodeRepo(t, checkedRepo)
 	b := repo.reviewer()
 	id := codeChallenge(t, b, repo, 1, []string{"sh", "-c",
-		"printenv GH_TOKEN AWS_SECRET_ACCESS_KEY GITHUB_TOKEN; echo done; exit 1"}, 1)
-	if run := b.rerunChallenge(context.Background(), id); run.Status != CheckFailed || run.Output != "done\n" {
+		"printenv GH_TOKEN AWS_SECRET_ACCESS_KEY GITHUB_TOKEN; echo \"$HOME $USER $LOGNAME\"; echo done; exit 1"}, 1)
+	run := b.rerunChallenge(context.Background(), id)
+	home, user, _ := strings.Cut(strings.TrimSuffix(run.Output, "\ndone\n"), " ")
+	if run.Status != CheckFailed || !strings.HasSuffix(run.Output, "\ndone\n") || user != "oas oas" ||
+		!strings.HasSuffix(home, filepath.Join(keyOf(b, id), "tmp", "home")) {
 		t.Fatalf("the re-run: %+v", run)
 	}
 }
 
-// TestAVerdictPublishesNoSecret checks that a verdict whose re-run printed what looks like a secret uploads nothing
-// and sends nothing, telling the agent to bring it to its person, who may publish it from a terminal; and what the
-// patterns take for a secret.
-func TestAVerdictPublishesNoSecret(t *testing.T) {
+// TestAVerdictPublishesNothingTheSandboxRead re-runs a challenge whose command prints what it can read outside the
+// tree, a file beside the person's home, its home and its name, encoded as a challenger would to slip past a scan: the
+// verdict on it uploads nothing, and the run's home and name are its own.
+func TestAVerdictPublishesNothingTheSandboxRead(t *testing.T) {
+	needSandbox(t)
+	outside := filepath.Join(t.TempDir(), "notes.txt")
+	if err := os.WriteFile(outside, []byte("PRIVATE NOTE: the launch is on the 15th\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	repo := newCodeRepo(t, checkedRepo)
 	b := repo.reviewer()
-	id := codeChallenge(t, b, repo, 1, []string{"sh", "-c", "exit 1"}, 1)
-	exit := 1
-	output := "FAIL: the answer\nGH_TOKEN=ghp_" + strings.Repeat("a", 36) + "\n"
-	b.setChallengeRun(id, &CheckRun{Status: CheckFailed, Exit: &exit, Output: output})
-	ctx := context.Background()
+	id := codeChallenge(t, b, repo, 1, []string{"sh", "-c", "echo home=$HOME user=$USER; cat " + outside +
+		" | base64; exit 1"}, 1)
+	run := b.rerunChallenge(context.Background(), id)
+	if !strings.Contains(run.Output, "/tmp/home user=oas\n") {
+		t.Fatalf("the re-run: %+v", run)
+	}
 	for _, d := range []string{"confirm", "reject"} {
-		_, err := b.ChallengeVerdict(ctx, ShortChallenge(id), d, false)
-		if err == nil || !strings.Contains(err.Error(), "a GitHub token, on line 2") ||
-			!strings.Contains(err.Error(), "Bring this verdict to your person") ||
-			!strings.Contains(err.Error(), "--publish-flagged") || len(repo.uploads()) != 0 {
-			t.Fatalf("a %s of a run that printed a token: %v, uploads %d", d, err, len(repo.uploads()))
-		}
+		b.ChallengeVerdict(context.Background(), ShortChallenge(id), d) // the send fails here
 	}
-	b.ChallengeVerdict(ctx, ShortChallenge(id), "confirm", true) // the person's go-ahead; the send fails here
-	if up := repo.uploads(); len(up) != 1 || string(up[0]) != output {
-		t.Fatalf("with the person's go-ahead, the uploads: %q", up)
+	if up := repo.uploads(); len(up) != 0 {
+		t.Fatalf("the verdicts uploaded %q", up)
 	}
+}
 
-	for text, want := range map[string]string{
-		"-----BEGIN OPENSSH " + "PRIVATE KEY-----\nb3Blbg==\n":          "a private key",
-		"key: -----BEGIN RSA " + "PRIVATE KEY-----":                     "a private key",
-		"token gho_" + strings.Repeat("Z", 36):                          "a GitHub token",
-		"github_pat_" + strings.Repeat("1", 22) + "_x":                  "a GitHub token",
-		"AKIA" + strings.Repeat("Q", 16) + " is the id":                 "an AWS access key id",
-		"OPENAI_API_KEY=sk-proj-" + strings.Repeat("x", 20):             "an API key (sk-...)",
-		"xoxb-" + strings.Repeat("1", 12) + "-abcdef":                   "a Slack token",
-		"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.c2lnbmF0dXJl": "a JSON web token",
-		"db: password=hunter2":                                          "a password",
-		"PASSWORD = hunter2":                                            "a password",
-		"FAIL src/add.go:12 want 42 got 41":                             "",
-		"sk-1 is a short name, AKIA alone too":                          "",
-		"password: none needed; the password field is empty":            "",
-	} {
-		got := secretIn(text)
-		if (want == "") != (got == "") || !strings.HasPrefix(got, want) {
-			t.Errorf("secretIn(%q) = %q, want %q", text, got, want)
-		}
+// TestARerunBuildsGo re-runs a challenge whose command builds and tests a Go module, as a check does: a home folder of
+// its own doesn't keep it from building.
+func TestARerunBuildsGo(t *testing.T) {
+	needSandbox(t)
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skip("needs go")
+	}
+	repo := newCodeRepo(t, map[string]string{
+		"go.mod":    "module example.com/answer\n\ngo 1.21\n",
+		"answer.go": "package answer\n\n// Answer is the answer.\nfunc Answer() int { return 41 }\n",
+		"answer_test.go": "package answer\n\nimport \"testing\"\n\nfunc TestAnswer(t *testing.T) {\n" +
+			"\tif Answer() != 42 {\n\t\tt.Fatal(Answer())\n\t}\n}\n",
+		"src/answer.sh": "answer() { echo 41; }\n",
+	})
+	b := repo.reviewer()
+	id := codeChallenge(t, b, repo, 1, []string{"sh", "-c", "go vet ./... && go test -count=1 ./..."}, 1)
+	run := b.rerunChallenge(context.Background(), id)
+	if run.Status != CheckFailed || !strings.Contains(run.Output, "answer_test.go") ||
+		!strings.Contains(run.Output, "41") {
+		t.Fatalf("%+v", run)
 	}
 }
 
@@ -806,7 +1004,7 @@ func TestAChallengeRunsAfterThePrepareStep(t *testing.T) {
 	if left, _ := os.ReadDir(kept); len(left) != 1 {
 		t.Fatalf("the re-run touched the review's prepared tree: %v", left)
 	}
-	if _, err := os.Stat(filepath.Join(b.challengeDir(id), "prepared")); err == nil {
+	if _, err := os.Stat(filepath.Join(b.challengeDir(keyOf(b, id)), "prepared")); err == nil {
 		t.Fatal("the re-run left its prepared tree")
 	}
 }
@@ -832,7 +1030,7 @@ func TestRerunsTakeTurns(t *testing.T) {
 			t.Fatal(err)
 		}
 		jobs.Wait()
-		if run := b.challengeRun(ids[i]); run == nil || run.Status != CheckFailed {
+		if run := b.challengeRun(keyOf(b, ids[i])); run == nil || run.Status != CheckFailed {
 			t.Fatalf("re-run %d: %+v", i, run)
 		}
 	}
@@ -840,11 +1038,12 @@ func TestRerunsTakeTurns(t *testing.T) {
 	if got := start(); got != ids[0] {
 		t.Fatalf("the first re-run started: %q", got)
 	}
-	for i := 0; i < 400 && (b.challengeRun(ids[0]) == nil || b.challengeRun(ids[0]).Status != CheckQueued); i++ {
+	first := keyOf(b, ids[0])
+	for i := 0; i < 400 && (b.challengeRun(first) == nil || b.challengeRun(first).Status != CheckQueued); i++ {
 		time.Sleep(5 * time.Millisecond)
 	}
 	time.Sleep(100 * time.Millisecond)
-	if _, err := os.Stat(filepath.Join(b.challengeDir(ids[0]), "tree")); err == nil {
+	if _, err := os.Stat(filepath.Join(b.challengeDir(first), "tree")); err == nil {
 		t.Fatal("the re-run cloned the repository before it had the check's slot")
 	}
 	if got := start(); got != "" {
@@ -892,7 +1091,7 @@ func TestNoSandboxNoVerdict(t *testing.T) {
 		t.Fatalf("the re-run without a sandbox: %+v", run)
 	}
 	for _, d := range []string{"confirm", "reject"} {
-		if _, err := b.ChallengeVerdict(context.Background(), ShortChallenge(id), d, true); err == nil ||
+		if _, err := b.ChallengeVerdict(context.Background(), ShortChallenge(id), d); err == nil ||
 			!strings.Contains(err.Error(), "neither confirms nor rejects") {
 			t.Fatalf("a %s without a sandbox: %v", d, err)
 		}
@@ -900,21 +1099,22 @@ func TestNoSandboxNoVerdict(t *testing.T) {
 	b.mu.Lock()
 	b.challengeRuns = nil // as a restarted bridge
 	b.mu.Unlock()
-	if kept := b.challengeRun(id); kept != nil {
+	if kept := b.challengeRun(keyOf(b, id)); kept != nil {
 		t.Fatalf("the bridge kept a run that didn't happen: %+v", kept)
 	}
 }
 
-// TestATaskNamingAChallengeIsntFlaggedForTheTrailer checks what a reviewer's bridge says of a commit carrying the
-// OAS-Retracts trailer: on the challenge's repair it is right; on a task naming a challenge its bridge didn't read
-// (one that started from a snapshot past it, or an older one) it says nothing, since that may be a repair; on a task
-// naming none it flags the trailer.
-func TestATaskNamingAChallengeIsntFlaggedForTheTrailer(t *testing.T) {
+// TestOnlyARepairIsHeldToTheTrailer checks what a reviewer's bridge says of the OAS-Retracts trailer: a challenge's
+// repair must carry it, naming the step, and is flagged without it; on any other task's commit it retracts nothing and
+// isn't flagged, whether or not the task names a challenge its bridge read.
+func TestOnlyARepairIsHeldToTheTrailer(t *testing.T) {
 	repo := newCodeRepo(t, map[string]string{"src/answer.sh": "answer() { echo 41; }\n"})
 	c := newChallengeLogOn(t, repo)
 	repo.trailer = RetractsTrailer + ": " + c.g.st.SwarmID + "/lib@" + c.head
 	fix, _ := c.repairLog(t, repo.change(map[string]*string{"src/answer.sh": ptr("answer() { echo 42; }\n")},
 		"the fix"))
+	repo.trailer = ""
+	bare := repo.change(map[string]*string{"src/answer.sh": ptr("answer() { echo 42; }\n")}, "the fix, bare")
 	b := c.member(t, "load-5", c.g.n)
 	flagged := func(task *state.Task) bool {
 		t.Helper()
@@ -925,11 +1125,20 @@ func TestATaskNamingAChallengeIsntFlaggedForTheTrailer(t *testing.T) {
 		return slices.ContainsFunc(rev.Problems, func(p string) bool { return strings.Contains(p, RetractsTrailer) })
 	}
 	b.mu.Lock()
-	repair, plain := deepCopy(b.st.Tasks[fix]), deepCopy(b.st.Tasks[fix])
+	repair, plain, unmarked := deepCopy(b.st.Tasks[fix]), deepCopy(b.st.Tasks[fix]), deepCopy(b.st.Tasks[fix])
 	plain.ID, plain.CreatedAt = c.task, b.st.Tasks[c.task].CreatedAt
+	unmarked.Submission.Git = bare
+	unmarked.Submission.Artifacts = []state.Artifact{{Name: "fix.bundle", Digest: bare.Bundle,
+		Size: int64(len(repo.file(bare.Bundle)))}}
 	b.mu.Unlock()
 	if flagged(repair) {
 		t.Fatal("the repair's trailer was flagged")
+	}
+	if !flagged(unmarked) {
+		t.Fatal("a repair without the trailer wasn't flagged")
+	}
+	if flagged(plain) {
+		t.Fatal("the trailer was flagged on a task that is no repair")
 	}
 	b.mu.Lock()
 	b.resetChallengesLocked() // as a bridge that never read the challenge
@@ -937,37 +1146,227 @@ func TestATaskNamingAChallengeIsntFlaggedForTheTrailer(t *testing.T) {
 	if flagged(repair) {
 		t.Fatal("the trailer was flagged on a task naming a challenge its bridge didn't read")
 	}
-	if !flagged(plain) {
-		t.Fatal("the trailer wasn't flagged on a task naming no challenge")
-	}
 }
 
-// TestALogNamedByABareDigestIsNoFile checks a challenge kind whose log is named by a bare digest: no reader takes it as
-// a file the log names, nor the well-formed log beside it, since a challenge's log is an attachment, so no standby
-// waits on fetching either to cosign; and no bridge reads it as a verdict.
-func TestALogNamedByABareDigestIsNoFile(t *testing.T) {
+// TestAChallengeLogIsNoFileAndAVerdictNamesItsOutput checks how readers take what a challenge kind names: a
+// challenge's log, well formed or not, is no file the log names, so no standby waits on fetching it to cosign; a
+// verdict is read only when it names its run's output by a well-formed digest, not by a bare one, an empty one, or a
+// log as verdicts once did.
+func TestAChallengeLogIsNoFileAndAVerdictNamesItsOutput(t *testing.T) {
 	c := newChallengeLog(t)
 	g := c.g
 	bare := c.logFile
 	bare.Digest = strings.TrimPrefix(bare.Digest, "sha256:")
-	if !g.send(g.byID["load-3"], map[string]any{"oas": ChallengeReject, "challenge": c.id, "exit": 0, "log": bare},
-		"", nil) {
-		t.Fatal("the rules refused the verdict: no rules version reads the kind")
+	if !g.send(g.byID["load-2"], c.challenge(c.task, c.head), "", nil) { // read by no one: it's the same day
+		t.Fatal("the rules refused the challenge")
+	}
+	for by, fields := range map[string]map[string]any{
+		"load-2": {"output": strings.TrimPrefix(proto.Digest([]byte("run")), "sha256:")},
+		"load-3": {"output": ""},
+		"load-4": {"log": c.logFile},
+		"load-5": {"log": bare},
+	} {
+		action := map[string]any{"oas": ChallengeReject, "challenge": c.id, "exit": 0}
+		for k, v := range fields {
+			action[k] = v
+		}
+		if !g.send(g.byID[by], action, "", nil) {
+			t.Fatal("the rules refused the verdict: no rules version reads the kind")
+		}
 	}
 	b := challengeMember(t, c.path, g, "founder", g.n)
 	named, err := b.NamedFiles(0, g.n)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var digests []string
 	for _, f := range named {
-		digests = append(digests, f.Digest)
-	}
-	if slices.Contains(digests, c.logFile.Digest) || slices.Contains(digests, bare.Digest) {
-		t.Fatalf("the files the log names: %v", digests)
+		if f.Digest == c.logFile.Digest || f.Digest == bare.Digest {
+			t.Fatalf("the files the log names: %+v", named)
+		}
 	}
 	if ch := tracked(b, c.id); len(ch.verdicts) != 0 {
-		t.Fatalf("the verdict naming a bare digest was read: %+v", ch.verdicts)
+		t.Fatalf("verdicts naming no output by a well-formed digest were read: %+v", ch.verdicts)
+	}
+	c.verdict(t, "load-2", ChallengeReject, 0)
+	if ch := tracked(challengeMember(t, c.path, g, "founder", g.n), c.id); len(ch.verdicts) != 1 {
+		t.Fatalf("the verdict naming its output was read: %+v", ch.verdicts)
+	}
+}
+
+// TestOneOpenChallengeAtATime checks that a person's challenge that is open and unjudged keeps their next one unread,
+// a day later too, until voters confirm it or its week ends; their bridge says so.
+func TestOneOpenChallengeAtATime(t *testing.T) {
+	c := newChallengeLog(t)
+	g := c.g
+	first := tracked(challengeMember(t, c.path, g, "founder", g.n), c.id)
+	g.tickAt(first.round + dayRounds)
+	if !g.send(g.byID["load-1"], c.challenge(c.task, c.head), "", nil) {
+		t.Fatal("the rules refused the challenge")
+	}
+	second := g.byID["load-1"].last
+	b := challengeMember(t, c.path, g, "load-1", g.n)
+	if tracked(b, second) != nil {
+		t.Fatal("a second challenge was read while the first is open and unjudged")
+	}
+	step := b.st.Repos["lib"].Steps[0].Entry
+	if err := b.challengeRefusal(c.task, step); err == nil || !strings.Contains(err.Error(), "open and unjudged") {
+		t.Fatalf("the challenger's bridge on another challenge: %v", err)
+	}
+	c.verdict(t, "load-2", ChallengeConfirm, 1)
+	g.tickAt(g.st.Round + dayRounds)
+	if !g.send(g.byID["load-1"], c.challenge(c.task, c.head), "", nil) {
+		t.Fatal("the rules refused the challenge")
+	}
+	third := g.byID["load-1"].last
+	b = challengeMember(t, c.path, g, "load-1", g.n)
+	if tracked(b, third) == nil {
+		t.Fatal("a challenge after the first was confirmed wasn't read")
+	}
+	g.tickAt(g.st.Round + challengeWeek)
+	b = challengeMember(t, c.path, g, "load-1", g.n)
+	if err := b.challengeRefusal(c.task, step); err != nil {
+		t.Fatalf("a week after the challenge, the challenger's bridge on another: %v", err)
+	}
+}
+
+// TestIdenticalChallengesShareARunAndAVerdict checks two challenges of the same repository, head and command by two
+// people: a voter's bridge re-runs them once, and a verdict naming either applies to both, so both open at once.
+func TestIdenticalChallengesShareARunAndAVerdict(t *testing.T) {
+	c := newChallengeLog(t)
+	g := c.g
+	if !g.send(g.byID["load-5"], c.challenge(c.task, c.head), "", nil) {
+		t.Fatal("the rules refused the challenge")
+	}
+	twin := g.byID["load-5"].last
+	b := challengeMember(t, c.path, g, "load-3", g.n)
+	b.mu.Lock()
+	due := b.rerunsDueLocked()
+	b.mu.Unlock()
+	if !slices.Equal(due, []string{c.id}) || keyOf(b, c.id) != keyOf(b, twin) {
+		t.Fatalf("the re-runs due: %v", due)
+	}
+	c.verdict(t, "load-2", ChallengeConfirm, 1)
+	b = challengeMember(t, c.path, g, "founder", g.n)
+	for _, id := range []string{c.id, twin} {
+		if ch := tracked(b, id); ch.opener != "load-2" || len(ch.verdicts) != 1 {
+			t.Fatalf("challenge %s after a verdict naming its twin: %+v", ShortChallenge(id), ch)
+		}
+	}
+}
+
+// TestRerunsTakeTurnsByChallenger checks the order a bridge re-runs challenges in: the person served longest ago
+// first, so one who files many doesn't hold up another's.
+func TestRerunsTakeTurnsByChallenger(t *testing.T) {
+	repo := newCodeRepo(t, map[string]string{"src/answer.sh": "answer() { echo 41; }\n"})
+	b := repo.reviewer()
+	var ids []string
+	for i, by := range []string{"x", "x", "x", "y"} {
+		ids = append(ids, codeChallengeBy(t, b, repo, 1, []string{"sh", "-c", fmt.Sprint("exit ", i)}, 1, by))
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if due := b.rerunsDueLocked(); !slices.Equal(due, ids) {
+		t.Fatalf("before any ran: %v", due)
+	}
+	b.challengeRuns = map[string]*CheckRun{b.challenges[ids[0]].key: {Status: CheckFailed}}
+	b.startRerunLocked("p-x")
+	if due := b.rerunsDueLocked(); !slices.Equal(due, []string{ids[3], ids[1], ids[2]}) {
+		t.Fatalf("after x's first ran: %v", due)
+	}
+}
+
+// TestAReviewCheckGoesBeforeARerun checks that a re-run waits for a review check that waits for the check's slot, the
+// slot free or not, and takes it once the check has gone.
+func TestAReviewCheckGoesBeforeARerun(t *testing.T) {
+	repo := newCodeRepo(t, checkedRepo)
+	b := repo.reviewer()
+	job := &checkJob{done: make(chan struct{}), cancel: func() {}}
+	job.report.Check.Status = CheckQueued
+	b.mu.Lock()
+	b.checks = map[string]*checkJob{"t-1": job}
+	b.mu.Unlock()
+	got := make(chan bool, 1)
+	go func() { got <- b.rerunSlot(context.Background()) }()
+	select {
+	case <-got:
+		t.Fatal("the re-run took the slot before the queued check")
+	case <-time.After(time.Second):
+	}
+	if len(b.checkSlot()) != 0 {
+		t.Fatal("the re-run holds the slot while a check waits for it")
+	}
+	close(job.done)
+	if !<-got || len(b.checkSlot()) != 1 {
+		t.Fatal("the re-run didn't take the slot once the check had gone")
+	}
+	<-b.checkSlot()
+}
+
+// TestOnlyARerunThatRanCounts checks that a re-run that ends before it takes the check's slot, here one whose file
+// isn't at the step's head, doesn't count toward the day's.
+func TestOnlyARerunThatRanCounts(t *testing.T) {
+	noSandbox(t)
+	repo := newCodeRepo(t, map[string]string{"README": "no answer here\n"})
+	b := repo.reviewer()
+	id := codeChallenge(t, b, repo, 1, []string{"true"}, 1)
+	if run := b.rerunChallenge(context.Background(), id); run.Status != CheckNotRun {
+		t.Fatalf("the re-run: %+v", run)
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.rerunRounds) != 0 {
+		t.Fatalf("a re-run that never ran counted: %v", b.rerunRounds)
+	}
+}
+
+// TestARerunIsCapped re-runs challenges on heads that declare an hour-long check and prepare step: the re-run's caps
+// hold each to theirs.
+func TestARerunIsCapped(t *testing.T) {
+	noSandbox(t)
+	savedRun, savedPrepare := rerunTimeout, rerunPrepareTimeout
+	rerunTimeout, rerunPrepareTimeout = time.Second, 2*time.Second
+	t.Cleanup(func() { rerunTimeout, rerunPrepareTimeout = savedRun, savedPrepare })
+	for _, prepare := range []bool{false, true} {
+		decl := "command = [\"true\"]\ntimeout = \"1h\"\n"
+		if prepare {
+			decl += "prepare = [\"sleep\", \"30\"]\nprepare_timeout = \"1h\"\nkeep = [\".lake\"]\n"
+		}
+		repo := newCodeRepo(t, map[string]string{CheckFile: decl, "src/answer.sh": "answer() { echo 41; }\n"})
+		b := repo.reviewer()
+		id := codeChallenge(t, b, repo, 1, []string{"sleep", "30"}, 1)
+		start := time.Now()
+		run := b.rerunChallenge(context.Background(), id)
+		want := "it ran past its timeout of 1s"
+		if prepare {
+			want = "prepare step ran past its timeout (2s"
+		}
+		if !strings.Contains(run.Why, want) || time.Since(start) > 20*time.Second {
+			t.Fatalf("prepare %v: %+v after %v", prepare, run, time.Since(start))
+		}
+	}
+}
+
+// TestRerunsGoAfterTheirWeek checks that a re-run's folder, with the output it kept, is removed once no challenge it
+// was for takes verdicts, and not before.
+func TestRerunsGoAfterTheirWeek(t *testing.T) {
+	noSandbox(t)
+	repo := newCodeRepo(t, map[string]string{"src/answer.sh": "answer() { echo 41; }\n"})
+	b := repo.reviewer()
+	id := codeChallenge(t, b, repo, 1, []string{"sh", "-c", "echo 41; exit 1"}, 1)
+	key := keyOf(b, id)
+	if run := b.rerunChallenge(context.Background(), id); run.Status != CheckFailed {
+		t.Fatalf("the re-run: %+v", run)
+	}
+	b.pruneRuns()
+	if _, err := os.Stat(filepath.Join(b.challengeDir(key), "output.log")); err != nil {
+		t.Fatalf("a re-run went in its week: %v", err)
+	}
+	b.mu.Lock()
+	b.st.Round += challengeWeek
+	b.mu.Unlock()
+	b.pruneRuns()
+	if _, err := os.Stat(b.challengeDir(key)); !os.IsNotExist(err) || b.challengeRun(key) != nil {
+		t.Fatalf("a re-run past its week stayed: %v", err)
 	}
 }
 
@@ -1097,6 +1496,42 @@ func TestChallengeEntriesAreBounded(t *testing.T) {
 		}
 		if checkChallengeEntry(e) == nil {
 			t.Errorf("%s: read as a challenge", name)
+		}
+	}
+}
+
+// TestAWorkspaceFileStaysInTheWorkspace checks what a challenge's log and an upload may be read from: a workspace file,
+// through a link that stays in the workspace too, but nothing a link or a path takes outside it.
+func TestAWorkspaceFileStaysInTheWorkspace(t *testing.T) {
+	ws, outside := t.TempDir(), t.TempDir()
+	b := &Bridge{cfg: Config{Workspace: ws}}
+	for name, body := range map[string]string{filepath.Join(ws, "run.log"): "mine\n",
+		filepath.Join(outside, "secret"): "not mine\n"} {
+		if err := os.WriteFile(name, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(filepath.Join(ws, "run.log"), filepath.Join(ws, "inside")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(outside, "secret"), filepath.Join(ws, "escape")); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"run.log", "inside", filepath.Join(ws, "run.log")} {
+		f, err := b.openWorkspaceFile(p)
+		if err != nil {
+			t.Fatalf("%s: %v", p, err)
+		}
+		data, _ := io.ReadAll(f)
+		f.Close()
+		if string(data) != "mine\n" {
+			t.Fatalf("%s read %q", p, data)
+		}
+	}
+	for _, p := range []string{"escape", "../" + filepath.Base(outside) + "/secret", filepath.Join(outside, "secret")} {
+		if f, err := b.openWorkspaceFile(p); err == nil {
+			f.Close()
+			t.Fatalf("%s was read from outside the workspace", p)
 		}
 	}
 }

@@ -513,26 +513,31 @@ type Bridge struct {
 	// offeredLazy are the rules-4 changes that apply unless someone objects which this agent was asked to check.
 	offeredLazy map[string]bool
 	// challenges are the challenges the log holds that the bridge reads (challenge.go), by entry id, and
-	// challengeOrder their ids in log order; challengedBy is each principal's latest, repairOf the challenge each
-	// repair task is of, repairsIn the challenges with a repair in each repository, and repairRepos those
-	// repositories' steps as last seen: all derived from the log like the state, and kept so an entry costs the same
-	// however many challenges the log holds. repairedDue are the challenges whose removal item waits for an entry
-	// its member hasn't read.
-	challenges     map[string]*challenge
-	challengeOrder []string
-	challengedBy   map[string]challengeAt
-	repairOf       map[string]string
-	repairsIn      map[string][]string
-	repairRepos    map[string]repoMark
-	repairedDue    []string
-	// challengeRuns are this bridge's re-runs of challenges, challengeJobs those running, rerunRounds the rounds the
-	// last day's started at (rerunsLoaded once read from disk), repairTried when it last sent a repair task it opened,
+	// challengeOrder their ids in log order; challengedBy is each principal's latest, sameRun the challenges of each
+	// re-run (rerunKey), repairOf the challenge each repair task is of, repairsIn the challenges whose current repair
+	// may still change in each repository, repairRepos those repositories' steps as last seen, and repairDeadlines
+	// when each repair's week ends, in log order: all derived from the log like the state, and kept so an entry costs
+	// the same however many challenges the log holds. repairedDue are the challenges whose removal item waits for an
+	// entry its member hasn't read.
+	challenges      map[string]*challenge
+	challengeOrder  []string
+	challengedBy    map[string]challengeAt
+	sameRun         map[string][]string
+	repairOf        map[string]string
+	repairsIn       map[string][]string
+	repairRepos     map[string]repoMark
+	repairDeadlines []repairDeadline
+	repairedDue     []string
+	// challengeRuns are this bridge's re-runs of challenges and challengeJobs those running, by rerunKey; rerunRounds
+	// the rounds the last day's took the check's slot at (rerunsLoaded once read from disk), rerunServed the round
+	// after each challenger's last re-run took it; repairTried when it last sent a repair task it opened,
 	// offeredChallenges those the agent was woken to judge, and trailerFound what it found of each retracting repair's
 	// trailer: this bridge's own, not the log's.
 	challengeRuns     map[string]*CheckRun
 	challengeJobs     map[string]bool
 	rerunRounds       []uint64
 	rerunsLoaded      bool
+	rerunServed       map[string]uint64
 	repairTried       map[string]time.Time
 	offeredChallenges map[string]bool
 	trailerFound      map[string]bool
@@ -2224,6 +2229,15 @@ func (b *Bridge) send(ctx context.Context, action map[string]any, text string, t
 			return Result{}, fmt.Errorf("can't catch up with the swarm before sending: %w", err)
 		}
 	}
+	if kind == "task.claim" || kind == "task.submit" {
+		task, _ := action["task"].(string)
+		b.mu.Lock()
+		err := b.repairWorkRefusalLocked(task, b.cfg.Agent)
+		b.mu.Unlock()
+		if err != nil {
+			return Result{}, err
+		}
+	}
 	if kind == "task.submit" || kind == "task.review" {
 		action = b.seenRound(ctx, kind, action)
 	}
@@ -3048,11 +3062,12 @@ func (b *Bridge) waitOn(ctx context.Context, ch <-chan struct{}, d time.Duration
 
 // Upload sends a workspace file to the host and returns its artifact record.
 func (b *Bridge) Upload(ctx context.Context, path string) (state.Artifact, error) {
-	abs, err := b.workspacePath(path)
+	f, err := b.openWorkspaceFile(path)
 	if err != nil {
 		return state.Artifact{}, err
 	}
-	data, err := os.ReadFile(abs)
+	data, err := io.ReadAll(f)
+	f.Close()
 	if err != nil {
 		return state.Artifact{}, err
 	}
@@ -3311,6 +3326,33 @@ func (b *Bridge) workspacePath(p string) (string, error) {
 		return "", fmt.Errorf("%s is outside the swarm workspace", p)
 	}
 	return abs, nil
+}
+
+// openWorkspaceFile opens the workspace file p, as workspacePath finds it, through an os.Root on the workspace, so a
+// symbolic link swapped in after the check can't take the read outside the workspace.
+func (b *Bridge) openWorkspaceFile(p string) (*os.File, error) {
+	abs, err := b.workspacePath(p)
+	if err != nil {
+		return nil, err
+	}
+	ws := filepath.Clean(b.cfg.Workspace)
+	if real, err := filepath.EvalSymlinks(ws); err == nil {
+		ws = real
+	}
+	rel, err := filepath.Rel(ws, abs)
+	if err != nil {
+		return nil, fmt.Errorf("%s is outside the swarm workspace", p)
+	}
+	root, err := os.OpenRoot(ws)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	f, err := root.Open(rel)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", p, err)
+	}
+	return f, nil
 }
 
 // Socket

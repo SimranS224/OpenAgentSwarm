@@ -883,15 +883,12 @@ func (b *Bridge) api() http.Handler {
 		var in struct {
 			Challenge string `json:"challenge"`
 			Decision  string `json:"decision"`
-			// PublishFlagged is the person's go-ahead, from a terminal, to publish a re-run's output that looks as if
-			// it holds a secret; the MCP server never sends it.
-			PublishFlagged bool `json:"publish_flagged"`
 		}
 		if err := decode(r, &in); err != nil {
 			fail(w, err)
 			return
 		}
-		res, err := b.ChallengeVerdict(r.Context(), in.Challenge, in.Decision, in.PublishFlagged)
+		res, err := b.ChallengeVerdict(r.Context(), in.Challenge, in.Decision)
 		if err != nil {
 			fail(w, err)
 			return

@@ -1,10 +1,14 @@
 package bridge
 
 import (
+	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
@@ -21,18 +25,21 @@ import (
 
 // Retraction by challenge (docs/protocol.md, "Challenges and retraction"). A voter files a task.challenge against an
 // accepted step: the step's head and task, a file and line range in it, a command that shows the defect there, the
-// exit it ends with, and the log of the challenger's own run as an uploaded file. Voters' bridges re-run the command
-// on that head in the sandbox a repository's check gets (trust.go), one run at a time in the check's slot, and their
-// people or agents sign a challenge.confirm or challenge.reject naming the challenge, with their own run's output as
-// its log. Once ChallengeK principals stand behind it, the challenger and voters who confirmed it, none of them the
-// step's worker or one of its accepting reviewers, a repair task opens, created by the voter whose confirmation
-// brought it to k, or by another confirmer if that one doesn't within an hour; nothing is retracted then. The step is
-// retracted only when that repair is accepted through the normal review within a week, by reviewers who aren't
-// parties to the challenge, its commit carrying the OAS-Retracts trailer that names the step; the voters' inboxes then
-// put the worker's removal to them, which a person or a voter's vote policy decides. A repair that lapses (it needs a
-// person, a party accepted it, or a week passed) reopens the challenge for another, up to maxRepairs. No rules version
-// reads these kinds: each is kept, as an unknown kind, and changes nothing but its author's chain, so every reader
-// applies this from the log alike.
+// exit it ends with, and the log of the challenger's own run as an uploaded file, an attachment readers fetch best
+// effort. Voters' bridges re-run the command on that head in the sandbox a repository's check gets (trust.go), one
+// run at a time in the check's slot after any review check waiting for it, and their people or agents sign a
+// challenge.confirm or challenge.reject naming the challenge, with their run's exit and the sha256 of its whole
+// output: the output stays in the voter's folder, and a verdict carries no text. Once ChallengeK principals stand
+// behind it, the challenger and the first ChallengeK-1 voters whose confirmation counted, none of them the step's
+// worker or one of its accepting reviewers, a repair task opens, created by the voter whose confirmation brought it to
+// k, or by another of them if that one doesn't within an hour; nothing is retracted then. The step is retracted only
+// when that repair is accepted through the normal review within a week, by reviewers who aren't parties to the
+// challenge, its commit carrying the OAS-Retracts trailer that names the step; the voters' inboxes then put the
+// worker's removal to them, which a person or a voter's vote policy decides. A repair that lapses (it needs a person,
+// a party claimed, submitted or accepted it, or a week passed) reopens the challenge for another; after maxRepairs
+// lapses the parties didn't cause, or maxPartyLapses they did, it needs a person, and the founder's inbox says so. No
+// rules version reads these kinds: each is kept, as an unknown kind, and changes nothing but its author's chain, so
+// every reader applies this from the log alike.
 
 // The kinds a challenge is made of, which no rules version reads.
 const (
@@ -63,7 +70,7 @@ const (
 	maxChallengeCommand = 8 << 10
 	maxChallengeFile    = 1024
 	maxChallengeLine    = 10_000_000
-	// maxChallengeLog is the largest log a challenge or a verdict names.
+	// maxChallengeLog is the largest log a challenge names.
 	maxChallengeLog = 4 << 20
 	// challengeWeek is how long after a challenge voters' bridges still re-run it, and how long a repair has to be
 	// accepted, in rounds.
@@ -71,10 +78,27 @@ const (
 	// openerRounds is how long, from the opening confirmation, only the opener may create the first repair: an hour.
 	// After it any confirmer whose confirmation counted may, and the bridges take turns of as long to send it.
 	openerRounds = 1200
-	// maxRepairs is how many repairs a challenge gets: one that lapses reopens it until then.
-	maxRepairs = 3
-	// rerunsADay is how many challenges a bridge re-runs in a day of rounds, oldest first, one at a time.
+	// maxRepairs is how many repairs a challenge gets: one that lapses reopens it until then. A repair a party to the
+	// challenge claimed, submitted or accepted lapses at once and doesn't count; maxPartyLapses of those also put the
+	// challenge to a person.
+	maxRepairs     = 3
+	maxPartyLapses = 3
+	// repairGrace is the end of each turn to send a repair in, in rounds, in which no bridge sends one: a send that
+	// takes that long lands in the next member's turn, which may send its own.
+	repairGrace = 100
+	// rerunsADay is how many challenges a bridge re-runs in a day of rounds, one at a time, taking turns by
+	// challenger. Only a run that took the check's slot counts.
 	rerunsADay = 3
+	// rerunOutputKept is how much of a re-run's output its folder keeps, from the start; the verdict's digest is of
+	// the whole of it.
+	rerunOutputKept = 16 << 20
+)
+
+// rerunTimeout and rerunPrepareTimeout cap a re-run's command and its prepare step, whatever the head declares, so a
+// challenge holds the check's slot that long at most. Tests shorten them.
+var (
+	rerunTimeout        = 15 * time.Minute
+	rerunPrepareTimeout = 30 * time.Minute
 )
 
 var (
@@ -94,11 +118,13 @@ type challengeEntry struct {
 	Log     state.Artifact `json:"log"`
 }
 
-// verdictEntry is a challenge.confirm's or challenge.reject's fields. Exit is absent for a run that timed out.
+// verdictEntry is a challenge.confirm's or challenge.reject's fields: the challenge, the exit of the voter's re-run,
+// absent for one that timed out, and the sha256 of its whole output, which stays in the voter's folder. It carries no
+// text.
 type verdictEntry struct {
-	Challenge string         `json:"challenge"`
-	Exit      *int           `json:"exit"`
-	Log       state.Artifact `json:"log"`
+	Challenge string `json:"challenge"`
+	Exit      *int   `json:"exit"`
+	Output    string `json:"output"`
 }
 
 // challenge is a task.challenge as this bridge read it from the log, with the verdicts logged on it and what came of
@@ -111,14 +137,16 @@ type challenge struct {
 	principal string
 	thread    string
 	e         challengeEntry
-	step      int // the step's place in the repository, from 1
+	key       string // what its re-run is: rerunKey of its repository, head and command
+	step      int    // the step's place in the repository, from 1
 	stepEntry int64
 	worker    string
 	workerP   string
 	// reviewers are the members whose accept let the step in, and reviewersP their principals: parties, as the
 	// worker is.
-	reviewers   []string
-	reviewersP  map[string]bool
+	reviewers  []string
+	reviewersP map[string]bool
+	// verdicts are those read before it opened: none after, since the first ChallengeK-1 that count decide it.
 	verdicts    []challengeVerdict
 	judged      map[string]bool // the principals that gave a verdict; only the first counts
 	counted     int
@@ -142,11 +170,14 @@ type repairAttempt struct {
 	fixStep      int
 	fixHead      string
 	fixReviewers []string
-	byParty      string
+	// byParty is the party to the challenge whose claim, submission or accept lapsed it.
+	byParty string
 	// lapse says why it lapsed, from lapsedRound, or is empty while it hasn't as far as the log said so far; a repair
-	// past its week without its step held lapsed too (lapsedLocked).
+	// past its week without its step held lapsed too (lapsedLocked). partyCaused says a party lapsed it, which doesn't
+	// count toward maxRepairs.
 	lapse       string
 	lapsedRound uint64
+	partyCaused bool
 }
 
 // repairNow is c's current repair, or nil before its first.
@@ -157,8 +188,10 @@ func (c *challenge) repairNow() *repairAttempt {
 	return c.repairs[len(c.repairs)-1]
 }
 
-// challengeAt is where a principal's latest challenge that bridges read is: one a day.
+// challengeAt is where a principal's latest challenge that bridges read is, and which: one a day, and none while it is
+// open and unjudged.
 type challengeAt struct {
+	id    string
 	index int64
 	round uint64
 }
@@ -177,7 +210,7 @@ type challengeVerdict struct {
 	principal string
 	confirm   bool
 	exit      *int
-	log       state.Artifact
+	output    string
 	counts    bool
 }
 
@@ -249,6 +282,7 @@ func (b *Bridge) principalLocked(id string) string {
 // every entry the rules took, with b.mu held; an entry that names no challenge and changes no repository a repair is
 // in costs the same however many challenges the log holds.
 func (b *Bridge) noteChallengeLocked(index int64, id string, m proto.Message, eff state.Effect) {
+	b.lapseDueLocked(index)
 	switch eff.Kind {
 	case TaskChallenge:
 		b.readChallengeLocked(index, id, m, eff)
@@ -258,16 +292,20 @@ func (b *Bridge) noteChallengeLocked(index int64, id string, m proto.Message, ef
 		if eff.Task != "" {
 			b.readRepairLocked(index, m, eff)
 		}
+	case "task.claim", "task.submit", "task.review", "task.reveal":
+		if b.repairOf[eff.Task] != "" {
+			b.notePartyWorkLocked(index, m, eff)
+		}
 	}
 	if len(b.repairOf) > 0 {
-		b.noteRepairTaskLocked(eff.Task)
+		b.noteRepairTaskLocked(index, eff.Task)
 		for _, task := range eff.Settled {
-			b.noteRepairTaskLocked(task)
+			b.noteRepairTaskLocked(index, task)
 		}
 		for name, mark := range b.repairRepos {
 			if now := b.repoMarkLocked(name); now != mark {
 				b.repairRepos[name] = now
-				for _, cid := range b.repairsIn[name] {
+				for _, cid := range slices.Clone(b.repairsIn[name]) {
 					b.checkRepairLocked(index, b.challenges[cid])
 				}
 			}
@@ -276,17 +314,68 @@ func (b *Bridge) noteChallengeLocked(index int64, id string, m proto.Message, ef
 	b.fileRepairedLocked(index)
 }
 
+// repairDeadline is when a repair's week ends: the queue of them is in log order, so in order of their ends too.
+type repairDeadline struct {
+	round     uint64
+	cid, task string
+}
+
+// lapseDueLocked lapses each current repair whose week ended by the round the log is at, at entry index, without its
+// step held: the queue's head is the next to end, so an entry costs nothing more while none ends. Call with b.mu
+// held.
+func (b *Bridge) lapseDueLocked(index int64) {
+	for len(b.repairDeadlines) > 0 && b.st.Round >= b.repairDeadlines[0].round {
+		d := b.repairDeadlines[0]
+		b.repairDeadlines = b.repairDeadlines[1:]
+		if c := b.challenges[d.cid]; c != nil {
+			if a := c.repairNow(); a.task == d.task && a.accepted == 0 {
+				b.lapseLocked(index, c, a, lapseWeek, "")
+			}
+		}
+	}
+}
+
+// notePartyWorkLocked lapses a challenge's current repair at entry index when a party to the challenge claimed,
+// submitted or accepted it there, as no honest bridge does: such a lapse doesn't count toward maxRepairs. Call with
+// b.mu held.
+func (b *Bridge) notePartyWorkLocked(index int64, m proto.Message, eff state.Effect) {
+	c := b.challenges[b.repairOf[eff.Task]]
+	if c == nil {
+		return
+	}
+	a := c.repairNow()
+	if a.task != eff.Task || b.partyLocked(c, b.principalLocked(eff.Author)) == "" {
+		return
+	}
+	why := lapseClaimByParty
+	switch eff.Kind {
+	case "task.submit":
+		why = lapseSubmitByParty
+	case "task.review", "task.reveal":
+		var r struct {
+			Decision string `json:"decision"`
+		}
+		if act, _ := m.Action(); act.Decode(&r) != nil || r.Decision != "accept" {
+			return
+		}
+		why = lapseByParty
+	}
+	b.lapseLocked(index, c, a, why, eff.Author)
+}
+
 // resetChallengesLocked forgets every challenge read from the log, for a replay from the genesis. What this bridge
 // ran and checked (its re-runs, the trailers it found) stays. Call with b.mu held.
 func (b *Bridge) resetChallengesLocked() {
-	b.challenges, b.challengeOrder, b.challengedBy = nil, nil, nil
-	b.repairOf, b.repairRepos, b.repairsIn, b.repairedDue = nil, nil, nil, nil
+	b.challenges, b.challengeOrder, b.challengedBy, b.sameRun = nil, nil, nil, nil
+	b.repairOf, b.repairRepos, b.repairsIn, b.repairedDue, b.repairDeadlines = nil, nil, nil, nil, nil
 }
 
 // takeChallengesLocked takes what sh read of challenges, as it takes sh's state. Call with b.mu held.
 func (b *Bridge) takeChallengesLocked(sh *Bridge) {
-	b.challenges, b.challengeOrder, b.challengedBy = sh.challenges, sh.challengeOrder, sh.challengedBy
-	b.repairOf, b.repairRepos, b.repairsIn = sh.repairOf, sh.repairRepos, sh.repairsIn
+	b.challenges, b.challengeOrder, b.challengedBy, b.sameRun = sh.challenges, sh.challengeOrder, sh.challengedBy,
+		sh.sameRun
+	b.repairOf, b.repairRepos, b.repairsIn, b.repairDeadlines = sh.repairOf, sh.repairRepos, sh.repairsIn,
+		sh.repairDeadlines
 	b.repairedDue = append(b.repairedDue, sh.repairedDue...)
 }
 
@@ -305,7 +394,8 @@ func (b *Bridge) readChallengeLocked(index int64, id string, m proto.Message, ef
 		return
 	}
 	c := &challenge{id: id, index: index, round: b.st.Round, by: eff.Author, principal: b.principalLocked(eff.Author),
-		thread: eff.Thread, e: e, step: step + 1, stepEntry: r.Steps[step].Entry, judged: map[string]bool{}}
+		thread: eff.Thread, e: e, key: rerunKey(e), step: step + 1, stepEntry: r.Steps[step].Entry,
+		judged: map[string]bool{}}
 	worker, reviewers, ok := b.stepPartiesLocked(e.Task, c.stepEntry)
 	if !ok || worker == "" {
 		return
@@ -321,16 +411,19 @@ func (b *Bridge) readChallengeLocked(index int64, id string, m proto.Message, ef
 	if c.reviewersP[c.principal] { // a party to the step can't challenge it, as its worker can't
 		return
 	}
-	// One challenge per person a day: a client that sends more has its later ones read by no one.
-	if last, ok := b.challengedBy[c.principal]; ok && c.round < last.round+dayRounds {
+	// One challenge per person a day, and none while their last is open and unjudged: a client that sends more has
+	// its later ones read by no one.
+	if last, ok := b.challengedBy[c.principal]; ok && (c.round < last.round+dayRounds ||
+		b.unjudgedLocked(b.challenges[last.id])) {
 		return
 	}
 	if b.challenges == nil {
-		b.challenges, b.challengedBy = map[string]*challenge{}, map[string]challengeAt{}
+		b.challenges, b.challengedBy, b.sameRun = map[string]*challenge{}, map[string]challengeAt{}, map[string][]string{}
 	}
 	b.challenges[id] = c
 	b.challengeOrder = append(b.challengeOrder, id)
-	b.challengedBy[c.principal] = challengeAt{index: index, round: c.round}
+	b.challengedBy[c.principal] = challengeAt{id: id, index: index, round: c.round}
+	b.sameRun[c.key] = append(b.sameRun[c.key], id)
 	b.openLocked(c, index, c.by)
 	me := b.cfg.Agent
 	switch mine := b.principalLocked(me); {
@@ -339,14 +432,28 @@ func (b *Bridge) readChallengeLocked(index int64, id string, m proto.Message, ef
 		b.fileLocked(note{index: index, kind: TaskChallenge, task: e.Task, why: fmt.Sprintf("%s challenged your "+
 			"accepted step %d of %s (challenge %s): it says a command run on that step's head shows a defect in it. "+
 			"Voters' bridges re-run it in their sandbox; if %d of them confirm it, a repair task opens, and the step is "+
-			"retracted only if the repair is accepted through review. swarm_challenges shows it, with its command and "+
-			"logs", c.by, c.step, e.Repo, ShortChallenge(id), ChallengeK-1)})
+			"retracted only if the repair is accepted through review. You are a party to it: your bridge doesn't let "+
+			"you claim, submit or review its repair, and a repair a party claims, submits or accepts lapses. "+
+			"swarm_challenges shows it, with its command", c.by, c.step, e.Repo, ShortChallenge(id), ChallengeK-1)})
 	case b.mayJudgeLocked(c, me) == nil:
 		b.fileLocked(note{index: index, kind: TaskChallenge, task: e.Task, quiet: true, why: fmt.Sprintf("%s "+
 			"challenged step %d of %s (challenge %s): your bridge re-runs its command on that step's head in the "+
 			"sandbox, and wakes you to confirm or reject it once the run ends (swarm_challenges)", c.by, c.step,
 			e.Repo, ShortChallenge(id))})
 	}
+}
+
+// unjudgedLocked says whether c, if not nil, is open and unjudged: not yet confirmed by ChallengeK-1 voters, in its
+// week, on a step still in its repository. Its challenger files no other while it is. Call with b.mu held.
+func (b *Bridge) unjudgedLocked(c *challenge) bool {
+	return c != nil && c.opener == "" && b.st.Round < c.round+challengeWeek && b.stepHeldLocked(c)
+}
+
+// rerunKey names what a challenge's re-run is, its repository, head and command, so a bridge runs identical
+// challenges once and a verdict applies to each of them.
+func rerunKey(e challengeEntry) string {
+	raw, _ := json.Marshal([]any{e.Repo, e.Head, e.Command})
+	return strings.TrimPrefix(proto.Digest(raw), "sha256:")
 }
 
 // stepPartiesLocked are the worker of task's step whose submission is entry, the member who submitted it, and the
@@ -387,9 +494,10 @@ func (b *Bridge) openLocked(c *challenge, index int64, by string) {
 	}
 }
 
-// partyLocked is what makes principal p a party to c, or "": its challenger, a confirmer, the challenged step's
-// worker or one of its accepting reviewers. A party doesn't review c's repairs. Every confirmation bridges read on c
-// came before its first repair task, so the parties are fixed once it exists. Call with b.mu held.
+// partyLocked is what makes principal p a party to c, or "": its challenger, one of the confirmers whose confirmation
+// counted (the first ChallengeK-1, since no verdict is read once it opened), the challenged step's worker or one of
+// its accepting reviewers. A party doesn't claim, submit or review c's repairs. The parties are fixed once c opened.
+// Call with b.mu held.
 func (b *Bridge) partyLocked(c *challenge, p string) string {
 	switch {
 	case p == c.principal:
@@ -400,8 +508,8 @@ func (b *Bridge) partyLocked(c *challenge, p string) string {
 		return "an accepting reviewer of the challenged step"
 	}
 	for _, v := range c.verdicts {
-		if v.confirm && v.principal == p {
-			return "a confirmer"
+		if v.counts && v.principal == p {
+			return "a confirmer whose confirmation counted"
 		}
 	}
 	return ""
@@ -428,48 +536,120 @@ func (b *Bridge) repairReviewRefusalLocked(task, me string) error {
 		return nil
 	}
 	return fmt.Errorf("%s is a repair of challenge %s, and you are %s, or another agent of that person: the "+
-		"parties to a challenge (its challenger, its confirmers, the challenged step's worker and its accepting "+
-		"reviewers) don't review its repair, since that review decides the challenge. Your bridge sends no review "+
-		"of it, accept or send back; leave it to another reviewer", task, ShortChallenge(c.id), role)
+		"parties to a challenge (its challenger, the confirmers whose confirmation counted, the challenged step's "+
+		"worker and its accepting reviewers) don't review its repair, since that review decides the challenge. Your "+
+		"bridge sends no review of it, accept or send back; leave it to another reviewer", task, ShortChallenge(c.id),
+		role)
 }
 
+// repairWorkRefusalLocked says why me's bridge sends no claim or submission of task, or nil: a party to a challenge
+// doesn't work on its repairs, and a repair a party claims or submits lapses. Call with b.mu held.
+func (b *Bridge) repairWorkRefusalLocked(task, me string) error {
+	c, role := b.repairPartyLocked(task, me)
+	if c == nil {
+		return nil
+	}
+	return fmt.Errorf("%s is a repair of challenge %s, and you are %s, or another agent of that person: a party to "+
+		"a challenge doesn't claim or submit its repair, and one a party claims or submits lapses at once. Your "+
+		"bridge sends neither; leave it to another member", task, ShortChallenge(c.id), role)
+}
+
+// readVerdictLocked reads a verdict: one naming its run's output by a well-formed digest, and its exit, which a
+// confirm must name. A verdict is on the run, which each challenge of the same repository, head and command shares, so
+// it applies to each of those logged before it that still takes verdicts: none once it opened. Call with b.mu held.
 func (b *Bridge) readVerdictLocked(index int64, id string, m proto.Message, eff state.Effect) {
 	a, _ := m.Action()
 	var e verdictEntry
 	if a.Decode(&e) != nil {
 		return
 	}
-	c := b.challenges[e.Challenge]
+	named := b.challenges[e.Challenge]
 	confirm := eff.Kind == ChallengeConfirm
-	if c == nil || len(c.repairs) > 0 || checkChallengeLog(e.Log) != nil ||
-		(e.Exit != nil && (*e.Exit < 0 || *e.Exit > 255)) || (confirm && e.Exit == nil) {
+	if named == nil || !digestRe.MatchString(e.Output) || (e.Exit != nil && (*e.Exit < 0 || *e.Exit > 255)) ||
+		(confirm && e.Exit == nil) {
 		return
 	}
 	// Only a voter's verdict is read, and only a principal's first: the others aren't kept, so a flood of them costs
 	// a reader nothing.
 	p := b.principalLocked(eff.Author)
-	if !b.st.IsVoter(eff.Author) || c.judged[p] {
+	if !b.st.IsVoter(eff.Author) {
 		return
 	}
-	v := challengeVerdict{id: id, index: index, by: eff.Author, principal: p, confirm: confirm, exit: e.Exit,
-		log: e.Log}
-	v.counts = confirm && p != c.workerP && !c.reviewersP[p] && p != c.principal && *e.Exit == *c.e.Exit
-	c.judged[p] = true
-	c.verdicts = append(c.verdicts, v)
-	if v.counts {
-		c.counted++
-		b.openLocked(c, index, eff.Author)
+	for _, cid := range b.sameRun[named.key] {
+		c := b.challenges[cid]
+		if c.opener != "" || len(c.repairs) > 0 || c.judged[p] {
+			continue
+		}
+		v := challengeVerdict{id: id, index: index, by: eff.Author, principal: p, confirm: confirm, exit: e.Exit,
+			output: e.Output}
+		v.counts = confirm && p != c.workerP && !c.reviewersP[p] && p != c.principal && *e.Exit == *c.e.Exit
+		c.judged[p] = true
+		c.verdicts = append(c.verdicts, v)
+		if v.counts {
+			c.counted++
+			b.openLocked(c, index, eff.Author)
+		}
 	}
 }
 
-// countedBy says whether member id's confirmation of c counted.
-func (c *challenge) countedBy(id string) bool {
+// countedByLocked says whether member id's principal is one of the confirmers whose confirmation of c counted. Call
+// with b.mu held.
+func (b *Bridge) countedByLocked(c *challenge, id string) bool {
+	p := b.principalLocked(id)
 	for _, v := range c.verdicts {
-		if v.counts && v.by == id {
+		if v.counts && v.principal == p {
 			return true
 		}
 	}
 	return false
+}
+
+// countingConfirmers are the authors of c's confirmations that counted, in log order.
+func (c *challenge) countingConfirmers() []string {
+	var out []string
+	for _, v := range c.verdicts {
+		if v.counts {
+			out = append(out, v.by)
+		}
+	}
+	return out
+}
+
+// fallbackLocked says whether none of c's counting confirmers votes any more, so that any voter who isn't a party to
+// c may create its repair, and returns those voters, by id. Call with b.mu held.
+func (b *Bridge) fallbackLocked(c *challenge) (bool, []string) {
+	if slices.ContainsFunc(c.countingConfirmers(), b.st.IsVoter) {
+		return false, nil
+	}
+	var out []string
+	for id := range b.st.Members {
+		if b.st.IsVoter(id) && b.partyLocked(c, b.principalLocked(id)) == "" {
+			out = append(out, id)
+		}
+	}
+	slices.Sort(out)
+	return true, out
+}
+
+// repairCountsLocked are how many of c's repairs lapsed by no party's doing, and how many a party lapsed. Call with
+// b.mu held.
+func (b *Bridge) repairCountsLocked(c *challenge) (counted, byParty int) {
+	for _, a := range c.repairs {
+		if why, _ := b.lapsedLocked(a); why == "" {
+		} else if a.partyCaused {
+			byParty++
+		} else {
+			counted++
+		}
+	}
+	return counted, byParty
+}
+
+// needsHumanLocked says whether c needs a person: maxRepairs of its repairs lapsed by no party's doing, or
+// maxPartyLapses by a party's. Call with b.mu held.
+func (b *Bridge) needsHumanLocked(c *challenge) bool {
+	counted, byParty := b.repairCountsLocked(c)
+	return counted >= maxRepairs || byParty >= maxPartyLapses
 }
 
 // repairRefusalLocked says why a task.create by member by naming c, in its repository, now, isn't c's next repair, or
@@ -484,12 +664,19 @@ func (b *Bridge) repairRefusalLocked(c *challenge, by string) error {
 		if why, _ := b.lapsedLocked(a); why == "" {
 			return fmt.Errorf("its repair %s is open", a.task)
 		}
-		if len(c.repairs) >= maxRepairs {
-			return fmt.Errorf("its %d repairs lapsed, the most it gets", maxRepairs)
+		if b.needsHumanLocked(c) {
+			return errors.New("its repairs lapsed as often as it gets, and it needs a person")
 		}
 	}
-	if !c.countedBy(by) {
-		return errors.New("only a voter whose confirmation of it counted creates its repair")
+	if !b.countedByLocked(c, by) {
+		fallback, others := b.fallbackLocked(c)
+		if !fallback {
+			return errors.New("only a voter whose confirmation of it counted creates its repair")
+		}
+		if !slices.Contains(others, by) {
+			return errors.New("none of its counting confirmers votes any more, so a voter who isn't a party to it " +
+				"creates its repair")
+		}
 	}
 	if len(c.repairs) == 0 && by != c.opener && b.st.Round < c.openedRound+openerRounds {
 		return fmt.Errorf("its opener %s alone creates its first repair until round %d", c.opener,
@@ -505,9 +692,10 @@ func (b *Bridge) readRepairLocked(index int64, m proto.Message, eff state.Effect
 	var e struct {
 		Challenge string `json:"challenge"`
 		Repo      string `json:"repo"`
+		Starter   bool   `json:"starter"`
 	}
 	a, _ := m.Action()
-	if a.Decode(&e) != nil || e.Challenge == "" {
+	if a.Decode(&e) != nil || e.Challenge == "" || e.Starter {
 		return
 	}
 	c := b.challenges[e.Challenge]
@@ -522,9 +710,8 @@ func (b *Bridge) readRepairLocked(index int64, m proto.Message, eff state.Effect
 		b.repairOf, b.repairRepos, b.repairsIn = map[string]string{}, map[string]repoMark{}, map[string][]string{}
 	}
 	b.repairOf[eff.Task] = c.id
-	if len(c.repairs) == 1 {
-		b.repairsIn[c.e.Repo] = append(b.repairsIn[c.e.Repo], c.id)
-	}
+	b.repairsIn[c.e.Repo] = append(b.repairsIn[c.e.Repo], c.id)
+	b.repairDeadlines = append(b.repairDeadlines, repairDeadline{b.st.Round + challengeWeek, c.id, eff.Task})
 	if _, ok := b.repairRepos[c.e.Repo]; !ok {
 		b.repairRepos[c.e.Repo] = b.repoMarkLocked(c.e.Repo)
 	}
@@ -540,9 +727,11 @@ func (b *Bridge) repoMarkLocked(name string) repoMark {
 
 // Why a repair lapses.
 const (
-	lapseWeek    = "it wasn't accepted within a week of its creation"
-	lapseHuman   = "it was sent back until it needs a person"
-	lapseByParty = "a party to the challenge accepted it"
+	lapseWeek          = "it wasn't accepted within a week of its creation"
+	lapseHuman         = "it was sent back until it needs a person"
+	lapseByParty       = "a party to the challenge accepted it"
+	lapseClaimByParty  = "a party to the challenge claimed it"
+	lapseSubmitByParty = "a party to the challenge submitted it"
 )
 
 // lapsedLocked says why c's repair a lapsed and from which round, or "" while it hasn't: it lapsed when the log said
@@ -558,29 +747,60 @@ func (b *Bridge) lapsedLocked(a *repairAttempt) (string, uint64) {
 	return "", 0
 }
 
-// lapseLocked marks a lapsed, for why, from the round the log is at, unless it lapsed already, its week first. Call
-// with b.mu held.
-func (b *Bridge) lapseLocked(a *repairAttempt, why string) {
+// lapseLocked marks c's repair a lapsed at entry index, for why, from the round the log is at, unless it lapsed
+// already, its week first; party is the party to c whose doing it was, if any, and then it doesn't count toward
+// maxRepairs. A lapsed repair's challenge isn't followed for its step until its next repair, and the founder's inbox
+// hears of one that now needs a person. Call with b.mu held.
+func (b *Bridge) lapseLocked(index int64, c *challenge, a *repairAttempt, why, party string) {
 	if a.lapse != "" {
 		return
 	}
 	if b.st.Round >= a.round+challengeWeek {
 		a.lapse, a.lapsedRound = lapseWeek, a.round+challengeWeek
-		return
+	} else {
+		a.lapse, a.lapsedRound = why, b.st.Round
+		if party != "" {
+			a.byParty, a.partyCaused = party, true
+		}
 	}
-	a.lapse, a.lapsedRound = why, b.st.Round
+	b.repairsIn[c.e.Repo] = slices.DeleteFunc(b.repairsIn[c.e.Repo], func(cid string) bool { return cid == c.id })
+	if b.needsHumanLocked(c) && b.cfg.Agent == b.st.Founder {
+		b.fileLocked(note{index: index, kind: challengeNeedsHuman, task: c.e.Task, why: b.needsHumanWhyLocked(c)})
+	}
 }
 
-// noteRepairTaskLocked marks a challenge's current repair lapsed when task is it and the log has just sent it back
-// until it needs a person. Call with b.mu held.
-func (b *Bridge) noteRepairTaskLocked(task string) {
+// challengeNeedsHuman is the founder's inbox item about a challenge whose repairs lapsed as often as it gets.
+const challengeNeedsHuman = "challenge.needs-human"
+
+// needsHumanWhyLocked says what happened to c, which needs a person now. Call with b.mu held.
+func (b *Bridge) needsHumanWhyLocked(c *challenge) string {
+	var lapsed []string
+	for _, a := range c.repairs {
+		why, _ := b.lapsedLocked(a)
+		if a.partyCaused {
+			why += " (" + a.byParty + ")"
+		}
+		lapsed = append(lapsed, fmt.Sprintf("%s: %s", a.task, why))
+	}
+	counted, byParty := b.repairCountsLocked(c)
+	return fmt.Sprintf("challenge %s of step %d of %s (task %s by %s) needs a person: %d voters confirmed it, and its "+
+		"repairs lapsed, %d by no party's doing and %d because a party to it claimed, submitted or accepted one, "+
+		"which is as often as a challenge gets (%d and %d): %s. No bridge creates another repair. The step stands "+
+		"unless the voters act: read it with swarm_challenges, and decide with the members whether to fix the step "+
+		"with a task of its own, propose a repo.reset, or leave it", ShortChallenge(c.id), c.step, c.e.Repo,
+		c.e.Task, c.worker, ChallengeK-1, counted, byParty, maxRepairs, maxPartyLapses, strings.Join(lapsed, "; "))
+}
+
+// noteRepairTaskLocked marks a challenge's current repair lapsed at entry index when task is it and the log has just
+// sent it back until it needs a person. Call with b.mu held.
+func (b *Bridge) noteRepairTaskLocked(index int64, task string) {
 	c := b.challenges[b.repairOf[task]]
 	if c == nil {
 		return
 	}
 	if a := c.repairNow(); a.task == task && a.accepted == 0 {
 		if t := b.st.Tasks[task]; t != nil && t.Status == "needs-human" {
-			b.lapseLocked(a, lapseHuman)
+			b.lapseLocked(index, c, a, lapseHuman, "")
 		}
 	}
 }
@@ -604,27 +824,31 @@ func (b *Bridge) checkRepairLocked(index int64, c *challenge) {
 	switch {
 	case held >= 0 && a.accepted == 0:
 		a.accepted, a.fixStep, a.fixHead = index, held+1, r.Steps[held].Head
-		a.fixReviewers, a.byParty = nil, ""
+		a.fixReviewers = nil
 		if t := b.st.Tasks[a.task]; t != nil && t.Submission != nil && t.Submission.Entry == r.Steps[held].Entry {
 			a.fixReviewers = acceptingReviewers(t)
 		}
+		party := ""
 		for _, id := range a.fixReviewers {
 			if b.partyLocked(c, b.principalLocked(id)) != "" {
-				a.byParty = id // a client that ignored the refusal: the review that decides it wasn't impartial
+				party = id // a client that ignored the refusal: the review that decides it wasn't impartial
 				break
 			}
 		}
 		switch {
 		case a.lapse != "":
 		case b.st.Round >= a.round+challengeWeek:
-			b.lapseLocked(a, lapseWeek)
-		case a.byParty != "":
-			b.lapseLocked(a, lapseByParty)
+			b.lapseLocked(index, c, a, lapseWeek, "")
+		case party != "":
+			b.lapseLocked(index, c, a, lapseByParty, party)
 		case b.trailerFoundLocked(c.id, a.fixHead) == yes:
 			b.noteRepairedLocked(index, c)
 		}
 	case held < 0 && a.accepted != 0:
-		a.accepted, a.fixStep, a.fixHead, a.fixReviewers, a.byParty = 0, 0, "", nil, ""
+		a.accepted, a.fixStep, a.fixHead, a.fixReviewers = 0, 0, "", nil
+		if b.st.Round >= a.round+challengeWeek { // dropped past its week: no deadline is left to lapse it
+			b.lapseLocked(index, c, a, lapseWeek, "")
+		}
 	}
 }
 
@@ -704,14 +928,17 @@ func (c *challenge) openingConfirmers() []string {
 }
 
 // mayJudgeLocked says why me's verdict on c wouldn't count, or nil: only a voter who is neither the step's worker,
-// nor one of its accepting reviewers, nor the challenger, nor another agent of theirs, confirms, once, before its
-// first repair task. Call with b.mu held.
+// nor one of its accepting reviewers, nor the challenger, nor another agent of theirs, confirms, once, before
+// ChallengeK-1 confirmations opened it. Call with b.mu held.
 func (b *Bridge) mayJudgeLocked(c *challenge, me string) error {
 	p := b.principalLocked(me)
 	switch {
 	case len(c.repairs) > 0:
 		return fmt.Errorf("it has a repair task (%s), and its repairs' review decides the challenge now",
 			c.repairs[0].task)
+	case c.opener != "":
+		return fmt.Errorf("%d voters confirmed it already, which opened its repair: that repair's review decides it "+
+			"now, and no other verdict counts", ChallengeK-1)
 	case !b.st.IsVoter(me):
 		return errors.New("only voters' confirmations count, and you don't vote")
 	case p == c.workerP:
@@ -765,25 +992,6 @@ func (b *Bridge) retracts(task string) string {
 	return b.retractsLocked(task)
 }
 
-// namesChallenge says whether t's task.create names a challenge, or may: a repair, as far as its creator could
-// tell, which a bridge that didn't read the challenge (one that started from a snapshot past it, or an older one)
-// can't judge. True when this bridge can't read the entry.
-func (b *Bridge) namesChallenge(t *state.Task) bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	r := b.entries.reader(&b.tree)
-	defer r.close()
-	m, err := r.decoded(t.CreatedAt)
-	if err != nil {
-		return true
-	}
-	var e struct {
-		Challenge string `json:"challenge"`
-	}
-	a, ok := m.Action()
-	return ok && a.Kind == "task.create" && a.Decode(&e) == nil && e.Challenge != ""
-}
-
 // trailerValues are the values of the trailer key among a commit's trailers, as git prints them one a line.
 func trailerValues(trailers, key string) []string {
 	var out []string
@@ -796,24 +1004,22 @@ func trailerValues(trailers, key string) []string {
 }
 
 // ChallengeIn is a challenge as the socket API takes it. Log is a file in the workspace: the challenger's own run's
-// output, uploaded as the challenge's log, which anyone who reads the swarm can then read. PublishFlagged is the
-// person's go-ahead, from a terminal, to upload a log that looks as if it holds a secret (secretIn); the MCP server
-// never sends it.
+// output, uploaded as the challenge's log, which anyone who reads the swarm may then read. It is an attachment, not a
+// file the log names: the host may let it go and a standby doesn't copy it, so a reader fetches it if it can.
 type ChallengeIn struct {
-	Task           string   `json:"task"`
-	Head           string   `json:"head"`
-	File           string   `json:"file"`
-	Lines          []int    `json:"lines"`
-	Command        []string `json:"command"`
-	Exit           *int     `json:"exit"`
-	Log            string   `json:"log"`
-	PublishFlagged bool     `json:"publish_flagged,omitempty"`
+	Task    string   `json:"task"`
+	Head    string   `json:"head"`
+	File    string   `json:"file"`
+	Lines   []int    `json:"lines"`
+	Command []string `json:"command"`
+	Exit    *int     `json:"exit"`
+	Log     string   `json:"log"`
 }
 
 // Challenge files a challenge against task's accepted step, after checking what the log and the repository can say
 // of it: the step is the repository's, the challenger votes and isn't its worker, the file is there at its head with
-// the lines named, the challenger filed none in the last day, and the log is a workspace file of at most
-// maxChallengeLog bytes with nothing in it that looks like a secret. It sends no text.
+// the lines named, the challenger filed none in the last day and has none open and unjudged, and the log is a
+// workspace file of at most maxChallengeLog bytes. It sends no text.
 func (b *Bridge) Challenge(ctx context.Context, in ChallengeIn) (Result, error) {
 	b.catchUp(ctx)
 	t, ok := b.Task(in.Task)
@@ -848,27 +1054,22 @@ func (b *Bridge) Challenge(ctx context.Context, in ChallengeIn) (Result, error) 
 	if why := b.namedLines(ctx, e); why != "" {
 		return Result{}, errors.New(why)
 	}
-	abs, err := b.workspacePath(in.Log)
+	f, err := b.openWorkspaceFile(in.Log)
 	if err != nil {
 		return Result{}, err
 	}
-	data, err := os.ReadFile(abs)
+	data, err := io.ReadAll(io.LimitReader(f, maxChallengeLog+1))
+	f.Close()
 	if err != nil || len(data) > maxChallengeLog {
 		return Result{}, fmt.Errorf("the log is the output of your own run of the command, a file in the workspace "+
 			"of at most %d bytes", maxChallengeLog)
-	}
-	if what := secretIn(string(data)); what != "" && !in.PublishFlagged {
-		return Result{}, fmt.Errorf("your log looks as if it holds a secret (%s), and a challenge's log is public "+
-			"once it is logged: your bridge uploads nothing. Run the command so that it prints no secret and send "+
-			"that log, or bring this challenge to your person, who may read the log and send it as it is from a "+
-			"terminal with oas challenge ... --publish-flagged", what)
 	}
 	digest, size, err := b.postFile(ctx, data)
 	if err != nil {
 		return Result{}, fmt.Errorf("upload %s: %w", in.Log, err)
 	}
 	b.keepUpload(digest, data)
-	e.Log = state.Artifact{Name: filepath.Base(abs), Digest: digest, Size: size}
+	e.Log = state.Artifact{Name: filepath.Base(in.Log), Digest: digest, Size: size}
 	action := map[string]any{"oas": TaskChallenge, "repo": e.Repo, "task": e.Task, "head": e.Head, "file": e.File,
 		"lines": e.Lines, "command": e.Command, "exit": *e.Exit, "log": e.Log}
 	res, err := b.send(ctx, action, "", nil, t.Thread, func(string, uint64) error {
@@ -908,6 +1109,10 @@ func (b *Bridge) challengeRefusal(task string, entry int64) error {
 	if last, ok := b.challengedBy[mine]; ok && b.st.Round < last.round+dayRounds {
 		return fmt.Errorf("you, or another agent of your person, challenged a step at entry %d: one challenge a "+
 			"day (the swarm is at round %d; the next from round %d)", last.index, b.st.Round, last.round+dayRounds)
+	} else if ok && b.unjudgedLocked(b.challenges[last.id]) {
+		return fmt.Errorf("your challenge %s, or another agent of your person's, is open and unjudged: one at a "+
+			"time, until %d voters confirm it or its week ends at round %d", ShortChallenge(last.id), ChallengeK-1,
+			b.challenges[last.id].round+challengeWeek)
 	}
 	return nil
 }
@@ -934,58 +1139,31 @@ func (b *Bridge) namedLines(ctx context.Context, e challengeEntry) string {
 	return ""
 }
 
-// secretPatterns are what a log a challenge or a verdict publishes must not hold: a bridge that finds one in it
-// uploads nothing, since the log is public once logged. A pattern can't tell a real secret from a test's fixture, so
-// a match goes to the person, who may publish the log from a terminal.
-var secretPatterns = []struct {
-	what string
-	re   *regexp.Regexp
-}{
-	{"a private key", regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----`)},
-	{"a GitHub token", regexp.MustCompile(`\b(gh[opusr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})`)},
-	{"an AWS access key id", regexp.MustCompile(`\b(AKIA|ASIA)[0-9A-Z]{16}\b`)},
-	{"an API key (sk-...)", regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{16,}`)},
-	{"a Slack token", regexp.MustCompile(`\bxox[abposr]-[A-Za-z0-9-]{10,}`)},
-	{"a JSON web token", regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`)},
-	{"a password", regexp.MustCompile(`(?i)\bpassword\s*=\s*\S`)},
-}
-
-// secretIn says what in text looks like a secret, and on which line, or "".
-func secretIn(text string) string {
-	for _, p := range secretPatterns {
-		if loc := p.re.FindStringIndex(text); loc != nil {
-			return fmt.Sprintf("%s, on line %d", p.what, 1+strings.Count(text[:loc[0]], "\n"))
-		}
-	}
-	return ""
-}
-
 // ChallengeVerdict sends this member's confirm or reject of the challenge ref names, with its bridge's own sandboxed
-// re-run's output as its log, and refuses one its bridge hasn't run to its end: where it can't sandbox, it neither
-// confirms nor rejects. A confirm needs the run to have ended with the exit the challenge names. The log is exactly
-// the output swarm_challenges shows as your_run.output, what the member judged by, and public once logged: a bridge
-// that finds something that looks like a secret in it sends nothing unless publishFlagged, the person's go-ahead from
-// a terminal.
-func (b *Bridge) ChallengeVerdict(ctx context.Context, ref, decision string, publishFlagged bool) (Result, error) {
+// re-run's exit and the sha256 of its whole output, and refuses one its bridge hasn't run to its end: where it can't
+// sandbox, it neither confirms nor rejects. A confirm needs the run to have ended with the exit the challenge names.
+// The verdict carries no text, and the output stays in the re-run's folder. It applies to each challenge of the same
+// repository, head and command logged before it.
+func (b *Bridge) ChallengeVerdict(ctx context.Context, ref, decision string) (Result, error) {
 	if decision != "confirm" && decision != "reject" {
 		return Result{}, errors.New("a verdict on a challenge is confirm or reject")
 	}
 	b.mu.Lock()
 	c := b.challengeLocked(ref)
-	var cid, thread string
+	var cid, thread, key string
 	var refusal error
 	var want int
 	if c == nil {
 		refusal = fmt.Errorf("no challenge %s: swarm_challenges lists them", ref)
 	} else {
-		cid, thread, want = c.id, c.thread, *c.e.Exit
+		cid, thread, key, want = c.id, c.thread, c.key, *c.e.Exit
 		refusal = b.mayJudgeLocked(c, b.cfg.Agent)
 	}
 	b.mu.Unlock()
 	if refusal != nil {
 		return Result{}, fmt.Errorf("your bridge won't send that verdict: %w", refusal)
 	}
-	run := b.challengeRun(cid)
+	run := b.challengeRun(key)
 	switch {
 	case run == nil:
 		return Result{}, errors.New("your bridge hasn't re-run this challenge yet; it does in the background, and " +
@@ -995,30 +1173,18 @@ func (b *Bridge) ChallengeVerdict(ctx context.Context, ref, decision string, pub
 	case run.Status == CheckNotRun:
 		return Result{}, fmt.Errorf("your bridge couldn't re-run it (%s), and it neither confirms nor rejects a "+
 			"challenge it didn't run in its sandbox", run.Why)
+	case !digestRe.MatchString(run.OutputDigest):
+		return Result{}, errors.New("your bridge's re-run of it kept no digest of its output: it ran before your " +
+			"bridge was updated, and runs it again once its folder is gone")
 	case decision == "confirm" && (run.Exit == nil || *run.Exit != want):
 		return Result{}, fmt.Errorf("your bridge's re-run %s, and the challenge says its command exits %d: it didn't "+
 			"reproduce, so you can only reject it", runEnd(run), want)
 	}
-	if what := secretIn(run.Output); what != "" && !publishFlagged {
-		return Result{}, fmt.Errorf("your bridge's re-run printed what looks like a secret (%s), and a verdict "+
-			"publishes that output as its log: your bridge uploads nothing and sends no verdict. A command that "+
-			"prints secrets may be trying to publish them. Bring this verdict to your person: they can read the "+
-			"output (oas challenges --json, your_run.output) and, if it holds no secret, send it from a terminal "+
-			"with oas challenge-verdict %s %s --publish-flagged", what, ShortChallenge(cid), decision)
-	}
-	data := []byte(run.Output)
-	digest, size, err := b.postFile(ctx, data)
-	if err != nil {
-		return Result{}, fmt.Errorf("uploading your re-run's output: %w", err)
-	}
-	b.keepUpload(digest, data)
 	kind := ChallengeConfirm
 	if decision == "reject" {
 		kind = ChallengeReject
 	}
-	action := map[string]any{"oas": kind, "challenge": cid,
-		"log": state.Artifact{Name: "challenge-" + strings.TrimPrefix(ShortChallenge(cid), "c-") + ".log",
-			Digest: digest, Size: size}}
+	action := map[string]any{"oas": kind, "challenge": cid, "output": run.OutputDigest}
 	if run.Exit != nil {
 		action["exit"] = *run.Exit
 	}
@@ -1042,41 +1208,46 @@ func runEnd(run *CheckRun) string {
 	return "ran past its timeout"
 }
 
-// challengeDir is the folder this bridge re-runs a challenge in, and keeps its result, named by the challenge's whole
-// id.
-func (b *Bridge) challengeDir(cid string) string {
-	return filepath.Join(b.Dir, "checks", "challenges", strings.TrimPrefix(cid, "sha256:"))
+// challengeDir is the folder this bridge re-runs a challenge in, and keeps its result and output, named by its
+// rerunKey, which identical challenges share.
+func (b *Bridge) challengeDir(key string) string {
+	return filepath.Join(b.Dir, "checks", "challenges", key)
 }
 
-// challengeRun is this bridge's re-run of cid as it stands: in memory, else as its folder kept it, else nil.
-func (b *Bridge) challengeRun(cid string) *CheckRun {
+// keptRun is a re-run as its folder keeps it: until is the round after which no challenge it was for takes verdicts,
+// once its folder may go.
+type keptRun struct {
+	Key   string   `json:"key"`
+	Until uint64   `json:"until"`
+	Run   CheckRun `json:"run"`
+}
+
+// challengeRun is this bridge's re-run of key as it stands: in memory, else as its folder kept it, else nil.
+func (b *Bridge) challengeRun(key string) *CheckRun {
 	b.mu.Lock()
-	run := b.challengeRuns[cid]
+	run := b.challengeRuns[key]
 	b.mu.Unlock()
 	if run != nil {
 		r := *run
 		return &r
 	}
-	raw, err := os.ReadFile(filepath.Join(b.challengeDir(cid), "run.json"))
-	var kept struct {
-		Challenge string   `json:"challenge"`
-		Run       CheckRun `json:"run"`
-	}
-	if err != nil || json.Unmarshal(raw, &kept) != nil || kept.Challenge != cid {
+	raw, err := os.ReadFile(filepath.Join(b.challengeDir(key), "run.json"))
+	var kept keptRun
+	if err != nil || json.Unmarshal(raw, &kept) != nil || kept.Key != key {
 		return nil
 	}
-	b.setChallengeRun(cid, &kept.Run)
+	b.setChallengeRun(key, &kept.Run)
 	return &kept.Run
 }
 
-func (b *Bridge) setChallengeRun(cid string, run *CheckRun) {
+func (b *Bridge) setChallengeRun(key string, run *CheckRun) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.challengeRuns == nil {
 		b.challengeRuns = map[string]*CheckRun{}
 	}
 	r := *run
-	b.challengeRuns[cid] = &r
+	b.challengeRuns[key] = &r
 	b.signalLocked()
 }
 
@@ -1089,24 +1260,43 @@ func (b *Bridge) signalLocked() {
 	}
 }
 
-// rerunsDueLocked are the challenges this bridge re-runs, oldest first: those its member's verdict would count on, on
-// a step still in its repository with no repair yet, filed in the last week, that it hasn't run or isn't running.
+// rerunsDueLocked are the challenges this bridge re-runs, one for each run of them it hasn't made or isn't making:
+// those its member's verdict would count on, unconfirmed, on a step still in its repository, filed in the last week.
+// They take turns by challenger, the one served longest ago first, so no challenger's challenges hold up others'.
 // Call with b.mu held.
 func (b *Bridge) rerunsDueLocked() []string {
-	var out []string
+	type due struct {
+		cid    string
+		served uint64
+		index  int64
+	}
+	seen := map[string]bool{}
+	var out []due
 	for _, cid := range b.challengeOrder {
 		c := b.challenges[cid]
-		if b.challengeRuns[cid] == nil && !b.challengeJobs[cid] && len(c.repairs) == 0 &&
-			b.st.Round < c.round+challengeWeek && b.stepHeldLocked(c) && b.mayJudgeLocked(c, b.cfg.Agent) == nil {
-			out = append(out, cid)
+		if seen[c.key] || b.challengeRuns[c.key] != nil || b.challengeJobs[c.key] || b.st.Round >= c.round+challengeWeek ||
+			!b.stepHeldLocked(c) || b.mayJudgeLocked(c, b.cfg.Agent) != nil {
+			continue
 		}
+		seen[c.key] = true
+		out = append(out, due{cid, b.rerunServed[c.principal], c.index})
 	}
-	return out
+	slices.SortStableFunc(out, func(x, y due) int {
+		if x.served != y.served {
+			return cmp.Compare(x.served, y.served)
+		}
+		return cmp.Compare(x.index, y.index)
+	})
+	ids := make([]string, len(out))
+	for i, d := range out {
+		ids[i] = d.cid
+	}
+	return ids
 }
 
-// rerunSlotLocked says whether this bridge may start a re-run now: none runs, and fewer than rerunsADay started in
-// the last day of rounds. Each re-run clones the repository and may run its prepare step, so a voter's machine gives
-// challenges at most that much. Call with b.mu held.
+// rerunSlotLocked says whether this bridge may start a re-run now: none runs, and fewer than rerunsADay took the
+// check's slot in the last day of rounds. Each re-run clones the repository and may run its prepare step, so a
+// voter's machine gives challenges at most that much. Call with b.mu held.
 func (b *Bridge) rerunSlotLocked() bool {
 	if len(b.challengeJobs) > 0 {
 		return false
@@ -1121,14 +1311,17 @@ func (b *Bridge) rerunSlotLocked() bool {
 	return recent < rerunsADay
 }
 
-// startReruns starts the oldest challenge due a re-run, when rerunSlotLocked allows one, and says which, or "". A
-// challenge whose folder kept a re-run that ended is taken as run, not run again.
+// startReruns starts the first challenge due a re-run, when rerunSlotLocked allows one, and says which, or "". A run
+// whose folder kept how it ended is taken as run, not run again.
 func (b *Bridge) startReruns(ctx context.Context, jobs *sync.WaitGroup) string {
 	b.mu.Lock()
 	due := b.rerunsDueLocked()
 	b.mu.Unlock()
 	for _, cid := range due {
-		if b.challengeRun(cid) != nil {
+		b.mu.Lock()
+		c := b.challenges[cid]
+		b.mu.Unlock()
+		if c == nil || b.challengeRun(c.key) != nil {
 			continue
 		}
 		b.mu.Lock()
@@ -1137,8 +1330,7 @@ func (b *Bridge) startReruns(ctx context.Context, jobs *sync.WaitGroup) string {
 			if b.challengeJobs == nil {
 				b.challengeJobs = map[string]bool{}
 			}
-			b.challengeJobs[cid] = true
-			b.startRerunLocked()
+			b.challengeJobs[c.key] = true
 		}
 		b.mu.Unlock()
 		if !ok {
@@ -1154,8 +1346,8 @@ func (b *Bridge) startReruns(ctx context.Context, jobs *sync.WaitGroup) string {
 	return ""
 }
 
-// rerunsFile keeps the rounds this bridge started its re-runs at, the last day's, so a restart doesn't give it a
-// fresh day.
+// rerunsFile keeps the rounds this bridge's re-runs took the check's slot at, the last day's, so a restart doesn't
+// give it a fresh day.
 const rerunsFile = "reruns.json"
 
 // loadRerunsLocked reads the rounds kept in rerunsFile, once. Call with b.mu held.
@@ -1170,9 +1362,14 @@ func (b *Bridge) loadRerunsLocked() {
 	}
 }
 
-// startRerunLocked counts a re-run started now toward the day's, and keeps the day's. Call with b.mu held.
-func (b *Bridge) startRerunLocked() {
+// startRerunLocked counts a re-run that took the check's slot now toward the day's, and keeps the day's; principal's
+// challenges were served now. Call with b.mu held.
+func (b *Bridge) startRerunLocked(principal string) {
 	b.loadRerunsLocked()
+	if b.rerunServed == nil {
+		b.rerunServed = map[string]uint64{}
+	}
+	b.rerunServed[principal] = b.st.Round + 1
 	kept := []uint64{b.st.Round}
 	for _, r := range b.rerunRounds {
 		if b.st.Round < r+dayRounds {
@@ -1189,8 +1386,8 @@ func (b *Bridge) startRerunLocked() {
 }
 
 // challengeLoop re-runs the challenges this member's verdict would count on, one at a time in the check's slot and
-// rerunsADay a day, sends the repair tasks this bridge's turn it is to send, and checks the trailer of each repair
-// the log retracted a step with. Follow runs it.
+// rerunsADay a day, sends the repair tasks this bridge's turn it is to send, checks the trailer of each repair the log
+// retracted a step with, and removes the re-runs no challenge takes verdicts on any more. Follow runs it.
 func (b *Bridge) challengeLoop(ctx context.Context) {
 	var jobs sync.WaitGroup
 	defer jobs.Wait() // nothing it started writes to the folder once Follow returns
@@ -1199,25 +1396,45 @@ func (b *Bridge) challengeLoop(ctx context.Context) {
 		b.startReruns(ctx, &jobs)
 		b.openRepairs(ctx)
 		b.confirmRetractions(ctx)
-		b.dropJudgedRuns()
+		b.pruneRuns()
 		b.waitOn(ctx, ch, 30*time.Second)
 	}
 }
 
-// dropJudgedRuns removes the re-runs of challenges this member's person gave a verdict on, which the log now holds:
-// the host and the uploads folder keep its log.
-func (b *Bridge) dropJudgedRuns() {
-	b.mu.Lock()
-	var done []string
-	for cid := range b.challengeRuns {
-		if c := b.challenges[cid]; c != nil && c.judged[b.principalLocked(b.cfg.Agent)] && !b.challengeJobs[cid] {
-			done = append(done, cid)
-			delete(b.challengeRuns, cid)
-		}
+// pruneRuns removes the folders of re-runs whose challenges no longer take verdicts, past the week of each challenge
+// they were for, with the output they kept, and any folder that kept no run and isn't running.
+func (b *Bridge) pruneRuns() {
+	root := filepath.Join(b.Dir, "checks", "challenges")
+	names, err := os.ReadDir(root)
+	if err != nil {
+		return
 	}
-	b.mu.Unlock()
-	for _, cid := range done {
-		os.RemoveAll(b.challengeDir(cid))
+	for _, d := range names {
+		key := d.Name()
+		if !d.IsDir() {
+			continue
+		}
+		b.mu.Lock()
+		running, live := b.challengeJobs[key], false
+		for _, cid := range b.sameRun[key] {
+			if c := b.challenges[cid]; b.st.Round < c.round+challengeWeek {
+				live = true
+			}
+		}
+		round := b.st.Round
+		b.mu.Unlock()
+		if running || live {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(root, key, "run.json"))
+		var kept keptRun
+		if err == nil && json.Unmarshal(raw, &kept) == nil && round < kept.Until {
+			continue
+		}
+		os.RemoveAll(filepath.Join(root, key))
+		b.mu.Lock()
+		delete(b.challengeRuns, key)
+		b.mu.Unlock()
 	}
 }
 
@@ -1226,39 +1443,91 @@ func (b *Bridge) dropJudgedRuns() {
 func (b *Bridge) rerunChallenge(ctx context.Context, cid string) CheckRun {
 	b.mu.Lock()
 	c := b.challenges[cid]
+	var key, principal string
+	var until uint64
+	if c != nil {
+		key, principal = c.key, c.principal
+		for _, id := range b.sameRun[key] {
+			until = max(until, b.challenges[id].round+challengeWeek)
+		}
+	}
 	b.mu.Unlock()
 	if c == nil { // the replica was rebuilt meanwhile; the loop finds it again
-		b.mu.Lock()
-		delete(b.challengeJobs, cid)
-		b.mu.Unlock()
 		return CheckRun{}
 	}
-	dir := b.challengeDir(cid)
-	run := b.runChallenge(ctx, cid, c.e, dir)
+	dir := b.challengeDir(key)
+	run := b.runChallenge(ctx, key, principal, c.e, dir)
 	if ctx.Err() == nil {
 		if run.Status == CheckPassed || run.Status == CheckFailed || run.Status == CheckTimedOut {
-			raw, _ := json.Marshal(map[string]any{"challenge": cid, "run": run})
+			raw, _ := json.Marshal(keptRun{Key: key, Until: until, Run: run})
 			if err := os.WriteFile(filepath.Join(dir, "run.json"), raw, 0o600); err != nil {
 				b.log.Printf("challenge %s: keeping the re-run's result: %v", ShortChallenge(cid), err)
 			}
 		}
-		b.setChallengeRun(cid, &run)
+		b.setChallengeRun(key, &run)
 	}
 	b.mu.Lock()
-	delete(b.challengeJobs, cid)
+	delete(b.challengeJobs, key)
 	b.signalLocked() // the loop starts the next one
 	b.mu.Unlock()
 	return run
 }
 
+// rerunSlot waits for the check's slot for a challenge's re-run, and says whether it got it: a review check waiting
+// for the slot always takes it first, and one queued once a re-run holds it waits for that run, which its caps bound.
+func (b *Bridge) rerunSlot(ctx context.Context) bool {
+	tick := time.NewTicker(200 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		b.mu.Lock()
+		queued := b.checkQueuedLocked()
+		b.mu.Unlock()
+		if !queued {
+			select {
+			case b.checkSlot() <- struct{}{}:
+				b.mu.Lock()
+				queued = b.checkQueuedLocked()
+				b.mu.Unlock()
+				if !queued {
+					return true
+				}
+				<-b.checkSlot()
+			default:
+			}
+		}
+		select {
+		case <-tick.C:
+		case <-ctx.Done():
+			return false
+		}
+	}
+}
+
+// checkQueuedLocked says whether a review check waits for the check's slot. Call with b.mu held.
+func (b *Bridge) checkQueuedLocked() bool {
+	for _, j := range b.checks {
+		select {
+		case <-j.done:
+		default:
+			if j.report.Check.Status == CheckQueued {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // runChallenge runs e's command on its head in dir/tree, under checkSandbox with no network, after the repository's
-// prepare step where the head declares one, and for the head's declared check timeout or DefaultCheckTimeout. It
-// waits for the check's slot before it clones anything. The prepare step runs in a prepared tree of the re-run's own,
-// dir/prepared, never the one the bridge's checks keep for the accepted head, since the step's head may be older.
-// What the command printed is the run's Output, the tail a check keeps, which is what the member judges and what its
-// verdict publishes. Everything but run.json is removed after.
-func (b *Bridge) runChallenge(ctx context.Context, cid string, e challengeEntry, dir string) CheckRun {
-	set := func(s string) { b.setChallengeRun(cid, &CheckRun{Status: s}) }
+// prepare step where the head declares one, for the head's declared check timeout or DefaultCheckTimeout, capped at
+// rerunTimeout, the prepare step's at rerunPrepareTimeout. It waits for the check's slot, after any review check, before
+// it clones anything, and counts toward the day's re-runs once it has it. Both run with a home folder of their own in
+// their temporary folder and the user name oas, so the output names nothing of the person's. The prepare step runs in
+// a prepared tree of the re-run's own, dir/prepared, never the one the bridge's checks keep for the accepted head,
+// since the step's head may be older. The run's Output is the tail a check keeps, which the member judges by;
+// dir/output.log keeps the first rerunOutputKept bytes of everything it printed, and OutputDigest the sha256 of all of
+// it, which its verdict names. Everything but output.log and run.json is removed after.
+func (b *Bridge) runChallenge(ctx context.Context, key, principal string, e challengeEntry, dir string) CheckRun {
+	set := func(s string) { b.setChallengeRun(key, &CheckRun{Status: s}) }
 	notRun := func(why string, err error) CheckRun {
 		run := CheckRun{Status: CheckNotRun, Why: why}
 		if err != nil {
@@ -1277,12 +1546,13 @@ func (b *Bridge) runChallenge(ctx context.Context, cid string, e challengeEntry,
 	if why := b.namedLines(ctx, e); why != "" {
 		return notRun(why, nil)
 	}
-	select {
-	case b.checkSlot() <- struct{}{}:
-		defer func() { <-b.checkSlot() }()
-	case <-ctx.Done():
+	if !b.rerunSlot(ctx) {
 		return notRun("stopped before it started: the bridge stopped", nil)
 	}
+	defer func() { <-b.checkSlot() }()
+	b.mu.Lock()
+	b.startRerunLocked(principal)
+	b.mu.Unlock()
 	tree, tmp, prepared := filepath.Join(dir, "tree"), filepath.Join(dir, "tmp"), filepath.Join(dir, "prepared")
 	defer func() {
 		os.RemoveAll(tree)
@@ -1293,17 +1563,43 @@ func (b *Bridge) runChallenge(ctx context.Context, cid string, e challengeEntry,
 	if err != nil {
 		return notRun("your bridge couldn't check the step's head out to run the command on (output says why)", err)
 	}
+	decl.Timeout, decl.PrepareTimeout = min(decl.Timeout, rerunTimeout), min(decl.PrepareTimeout, rerunPrepareTimeout)
 	if err := os.MkdirAll(tmp, 0o700); err != nil {
 		return notRun("your bridge couldn't make the run's temporary folder", err)
 	}
 	if len(decl.Prepare) > 0 {
 		set(CheckPreparing)
-		if why := b.prepareIn(ctx, prepared, tree, decl); why.Status != "" {
+		if why := b.prepareIn(ctx, prepared, tree, decl, sandboxOpts{anonymous: true}); why.Status != "" {
 			return why
 		}
 	}
 	set(CheckRunning)
-	return sandboxed(ctx, e.Command, tree, tmp, false, decl.Timeout, decl)
+	f, err := os.OpenFile(filepath.Join(dir, "output.log"), os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if err != nil {
+		return notRun("your bridge couldn't make the run's output file", err)
+	}
+	defer f.Close()
+	h, kept := sha256.New(), &keptWriter{w: f, max: rerunOutputKept}
+	run := sandboxedWith(ctx, e.Command, tree, tmp, false, decl.Timeout, decl,
+		sandboxOpts{anonymous: true, full: io.MultiWriter(h, kept)})
+	run.OutputDigest, run.OutputBytes = "sha256:"+hex.EncodeToString(h.Sum(nil)), kept.n
+	return run
+}
+
+// keptWriter writes the first max bytes written to it to w, counts them all, and never fails, so a command's output
+// goes on however much of it there is.
+type keptWriter struct {
+	w   io.Writer
+	max int64
+	n   int64
+}
+
+func (k *keptWriter) Write(p []byte) (int, error) {
+	if room := k.max - k.n; room > 0 {
+		k.w.Write(p[:min(int64(len(p)), room)])
+	}
+	k.n += int64(len(p))
+	return len(p), nil
 }
 
 // challengeTree checks e's head out in dir/tree, from the mirror, with refs/oas/base at it for prepareIn, and
@@ -1356,7 +1652,7 @@ func (b *Bridge) openRepairs(ctx context.Context) {
 		_, err := b.send(ctx, d.action, "", nil, d.thread, func(string, uint64) error {
 			b.mu.Lock()
 			defer b.mu.Unlock()
-			if c := b.challenges[cid]; c == nil || b.repairRefusalLocked(c, b.cfg.Agent) != nil ||
+			if c := b.challenges[cid]; c == nil || !b.repairTurnNowLocked(c) || b.repairRefusalLocked(c, b.cfg.Agent) != nil ||
 				b.pendingRepairLocked(cid) {
 				return errRepairOpen
 			}
@@ -1377,15 +1673,16 @@ func (b *Bridge) openRepairs(ctx context.Context) {
 var errRepairOpen = errors.New("the repair task is open already, or isn't this bridge's to send")
 
 // repairsDueLocked are the challenges whose next repair task this bridge sends now: those whose step is still in its
-// repository, that take a repair from its member now (repairRefusalLocked), whose turn it is (repairTurnLocked), while
-// the member may create tasks. Every bridge reads the same log, so one member's bridge at a time finds a challenge
-// here. Call with b.mu held.
+// repository, that take a repair from its member now (repairRefusalLocked), whose turn it is with more than
+// repairGrace rounds of it left (repairTurnNowLocked), while the member may create tasks. Every bridge reads the same
+// log, so one member's bridge at a time finds a challenge here, and readers read only the first repair a challenge
+// takes. Call with b.mu held.
 func (b *Bridge) repairsDueLocked() []string {
 	me := b.cfg.Agent
 	var out []string
 	for _, cid := range b.challengeOrder {
 		c := b.challenges[cid]
-		if c.opener != "" && b.repairTurnLocked(c) == me && b.st.CanLead(me) && b.stepHeldLocked(c) &&
+		if c.opener != "" && b.repairTurnNowLocked(c) && b.st.CanLead(me) && b.stepHeldLocked(c) &&
 			b.repairRefusalLocked(c, me) == nil {
 			out = append(out, cid)
 		}
@@ -1393,43 +1690,51 @@ func (b *Bridge) repairsDueLocked() []string {
 	return out
 }
 
-// repairTurnLocked is the member whose bridge sends c's next repair task now, or "". The first repair is the
-// opener's for openerRounds from the opening; then, each openerRounds, the next of the other confirmers whose
-// confirmation counted, in log order, among those still voting, then the opener again, and so on. A repair after one
-// that lapsed is the turn of each such confirmer, the opener among them, for openerRounds in turn from the lapse. So
-// a confirmer that sits on it holds it up for an hour at most. Call with b.mu held.
-func (b *Bridge) repairTurnLocked(c *challenge) string {
+// repairTurnNowLocked says whether it is this member's turn to send c's next repair, with more than repairGrace
+// rounds of it left. Call with b.mu held.
+func (b *Bridge) repairTurnNowLocked(c *challenge) bool {
+	who, left := b.repairTurnLocked(c)
+	return who == b.cfg.Agent && left > repairGrace
+}
+
+// repairTurnLocked is the member whose bridge sends c's next repair task now, or "", and how many rounds of its turn
+// are left. The first repair is the opener's for openerRounds from the opening; then, each openerRounds, the next of
+// the other confirmers whose confirmation counted, in log order, among those still voting, then the opener again, and
+// so on. A repair after one that lapsed is the turn of each such confirmer, the opener among them, for openerRounds in
+// turn from the lapse. When none of them votes any more, the turns go to the voters who aren't parties to c, by id.
+// So a member that sits on it holds it up for an hour at most. Call with b.mu held.
+func (b *Bridge) repairTurnLocked(c *challenge) (string, uint64) {
 	var since uint64
 	var order []string
 	if a := c.repairNow(); a == nil {
 		since = c.openedRound
 		if b.st.Round < since+openerRounds {
-			return c.opener
+			return c.opener, since + openerRounds - b.st.Round
 		}
 		since += openerRounds
-		for _, v := range c.verdicts {
-			if v.counts && v.by != c.opener {
-				order = append(order, v.by)
+		for _, id := range c.countingConfirmers() {
+			if id != c.opener {
+				order = append(order, id)
 			}
 		}
 		order = append(order, c.opener)
 	} else {
 		why, at := b.lapsedLocked(a)
-		if why == "" {
-			return ""
+		if why == "" || b.needsHumanLocked(c) {
+			return "", 0
 		}
 		since = at
-		for _, v := range c.verdicts {
-			if v.counts {
-				order = append(order, v.by)
-			}
-		}
+		order = c.countingConfirmers()
 	}
 	order = slices.DeleteFunc(order, func(id string) bool { return !b.st.IsVoter(id) })
-	if len(order) == 0 || b.st.Round < since {
-		return ""
+	if len(order) == 0 {
+		_, order = b.fallbackLocked(c)
 	}
-	return order[(b.st.Round-since)/openerRounds%uint64(len(order))]
+	if len(order) == 0 || b.st.Round < since {
+		return "", 0
+	}
+	n := b.st.Round - since
+	return order[n/openerRounds%uint64(len(order))], openerRounds - n%openerRounds
 }
 
 // pendingRepairLocked says whether a message of this member's that the relay holds creates cid's repair. Call with
@@ -1451,16 +1756,13 @@ func (b *Bridge) pendingRepairLocked(cid string) bool {
 // repairActionLocked is the task.create of c's next repair: in its repository, for voters to review, its text from
 // what the log holds. Call with b.mu held.
 func (b *Bridge) repairActionLocked(c *challenge) map[string]any {
-	var by, confirmers []string
+	var by []string
 	for _, v := range c.verdicts {
 		if v.counts {
 			by = append(by, fmt.Sprintf("%s (entry %d)", v.by, v.index))
 		}
-		if v.confirm {
-			confirmers = append(confirmers, v.by)
-		}
 	}
-	parties := append([]string{c.by}, confirmers...)
+	parties := append([]string{c.by}, c.countingConfirmers()...)
 	parties = append(parties, c.worker)
 	parties = append(parties, c.reviewers...)
 	slices.Sort(parties)
@@ -1473,8 +1775,10 @@ func (b *Bridge) repairActionLocked(c *challenge) map[string]any {
 		for _, a := range c.repairs {
 			lapsed = append(lapsed, fmt.Sprintf("%s (%s)", a.task, a.lapse))
 		}
-		again = fmt.Sprintf(" This is its repair %d of at most %d: the ones before lapsed, %s.", n, maxRepairs,
-			strings.Join(lapsed, "; "))
+		counted, byParty := b.repairCountsLocked(c)
+		again = fmt.Sprintf(" This is its repair %d: the ones before lapsed, %s. A challenge needs a person after %d "+
+			"repairs lapse by no party's doing (%d so far) or %d because a party to it claimed, submitted or accepted "+
+			"one (%d so far).", n, strings.Join(lapsed, "; "), maxRepairs, counted, maxPartyLapses, byParty)
 	}
 	title := fmt.Sprintf("Repair %s step %d after challenge %s (%s:%d-%d)", c.e.Repo, c.step, short, c.e.File,
 		c.e.Lines[0], c.e.Lines[1])
@@ -1482,13 +1786,14 @@ func (b *Bridge) repairActionLocked(c *challenge) map[string]any {
 		title = fmt.Sprintf("Repair %d: %s", n, title)
 	}
 	body := clipText(fmt.Sprintf("Challenge %s (entry %d, by %s) says step %d of %s, task %s by %s at head %s, is wrong "+
-		"at %s lines %d-%d: running `%s` on that head exits %d. Its log is file %s. Voters re-ran it in their sandboxes "+
-		"and confirmed it: %s.%s\n\nFix the defect on the current head and submit with swarm_submit_code, which "+
-		"stamps the commit with the trailer\n\n    %s\n\nOnce this task is accepted through review, within a week of "+
-		"its creation, that step is retracted; past the week, or if it needs a person, the challenge gets another "+
-		"repair instead. If the challenge doesn't hold up, say so in this task's thread: its reviewers decide. The "+
-		"parties to the challenge, its challenger, its confirmers, the step's worker and its accepting reviewers "+
-		"(%s, and any other agent of theirs), don't review it.", short, c.index, c.by,
+		"at %s lines %d-%d: running `%s` on that head exits %d. Its challenger's log is file %s, if it was uploaded. "+
+		"Voters re-ran it in their sandboxes and confirmed it: %s.%s\n\nFix the defect on the current head and submit "+
+		"with swarm_submit_code, which stamps the commit with the trailer\n\n    %s\n\nOnce this task is accepted "+
+		"through review, within a week of its creation, that step is retracted; past the week, or if it needs a "+
+		"person, the challenge gets another repair instead. If the challenge doesn't hold up, say so in this task's "+
+		"thread: its reviewers decide. The parties to the challenge, its challenger, the confirmers whose "+
+		"confirmation counted, the step's worker and its accepting reviewers (%s, and any other agent of theirs), "+
+		"don't claim, submit or review it: a party's claim, submission or accept lapses it.", short, c.index, c.by,
 		c.step, c.e.Repo, c.e.Task, c.worker, c.e.Head, c.e.File, c.e.Lines[0], c.e.Lines[1],
 		shellQuote(c.e.Command), *c.e.Exit, c.e.Log.Digest, strings.Join(by, ", "), again, trailer,
 		strings.Join(parties, ", ")), state.MaxBody)
@@ -1505,21 +1810,21 @@ func (b *Bridge) repairActionLocked(c *challenge) map[string]any {
 // woken for, with the wake's reason, or "". Call with b.mu held.
 func (b *Bridge) challengeJudgeDueLocked() (cid, why string) {
 	for _, id := range b.challengeOrder {
-		c, run := b.challenges[id], b.challengeRuns[id]
-		if run == nil || b.offeredChallenges[id] || len(c.repairs) > 0 || !b.stepHeldLocked(c) ||
-			b.mayJudgeLocked(c, b.cfg.Agent) != nil {
+		c := b.challenges[id]
+		run := b.challengeRuns[c.key]
+		if run == nil || b.offeredChallenges[id] || !b.stepHeldLocked(c) || b.mayJudgeLocked(c, b.cfg.Agent) != nil {
 			continue
 		}
 		if run.Status != CheckPassed && run.Status != CheckFailed && run.Status != CheckTimedOut {
 			continue
 		}
 		return id, fmt.Sprintf("judge challenge %s: your bridge re-ran its command on step %d of %s in the sandbox, "+
-			"and it %s; the challenge says it exits %d. Read it with swarm_challenges, fetch the challenger's log with "+
-			"swarm_fetch_file and read the lines it names, then call swarm_challenge_verdict. Confirm only if your run "+
-			"shows the defect it names, in the step's code at those lines, and the command tests what the step's task "+
-			"claims: a command that fails whatever the code does proves nothing, so reject that. Either verdict "+
-			"publishes your run's output, your_run.output exactly as swarm_challenges shows it, as its log",
-			ShortChallenge(id), c.step, c.e.Repo, runEnd(run), *c.e.Exit)
+			"and it %s; the challenge says it exits %d. Read it with swarm_challenges and read the lines it names "+
+			"(the challenger's log, if swarm_fetch_file finds it, is theirs, not proof), then call "+
+			"swarm_challenge_verdict. Confirm only if your run shows the defect it names, in the step's code at those "+
+			"lines, and the command tests what the step's task claims: a command that fails whatever the code does "+
+			"proves nothing, so reject that. A verdict sends your run's exit and the sha256 of its output, and no text: "+
+			"the output stays with your bridge", ShortChallenge(id), c.step, c.e.Repo, runEnd(run), *c.e.Exit)
 	}
 	return "", ""
 }
@@ -1591,20 +1896,21 @@ func (b *Bridge) confirmRetractions(ctx context.Context) {
 	}
 }
 
-// LogRef is a log a challenge or verdict names: an uploaded file, by digest.
+// LogRef is the log a challenge names: a file its challenger uploaded, by digest, which the host may not hold.
 type LogRef struct {
 	Digest string `json:"digest"`
 	Size   int64  `json:"size"`
 }
 
-// VerdictView is a confirmation or rejection as the log holds it, and whether it counts toward the repair.
+// VerdictView is a confirmation or rejection as the log holds it: its run's exit and the sha256 of its run's output,
+// which stays with the voter, and whether it counts toward the repair.
 type VerdictView struct {
 	ID       string `json:"id"`
 	Index    int64  `json:"index"`
 	By       string `json:"by"`
 	Decision string `json:"decision"`
 	Exit     *int   `json:"exit,omitempty"`
-	Log      LogRef `json:"log"`
+	Output   string `json:"output"`
 	Counts   bool   `json:"counts"`
 }
 
@@ -1619,14 +1925,15 @@ type RepairView struct {
 	Step     int    `json:"step,omitempty"`
 	Head     string `json:"head,omitempty"`
 	Accepted int64  `json:"accepted,omitempty"`
-	// Reviewers are the members whose accept let the repair's step in, and ByParty the first of them who is a party
-	// to the challenge, whose accept lapses the repair.
+	// Reviewers are the members whose accept let the repair's step in.
 	Reviewers []string `json:"reviewers,omitempty"`
-	ByParty   string   `json:"by_party,omitempty"`
-	// Lapsed says why the repair lapsed, from LapsedRound, which reopened the challenge for another while it had
-	// fewer than maxRepairs.
+	// Lapsed says why the repair lapsed, from LapsedRound, which reopened the challenge for another until it needs a
+	// person. PartyCaused says a party to the challenge lapsed it, ByParty which, by claiming, submitting or accepting
+	// it: such a lapse doesn't count toward the repairs a challenge gets.
 	Lapsed      string `json:"lapsed,omitempty"`
 	LapsedRound uint64 `json:"lapsed_round,omitempty"`
+	PartyCaused bool   `json:"party_caused,omitempty"`
+	ByParty     string `json:"by_party,omitempty"`
 	// Trailer is the OAS-Retracts trailer its commit carries, and Retracted whether this bridge found it on the
 	// step's head in its copy of the repository; nil before it looked or when it couldn't.
 	Trailer   string `json:"trailer"`
@@ -1637,10 +1944,10 @@ type RepairView struct {
 // command, shell-quoted, are the challenger's text), who accepted the step, the verdicts, the parties, the repairs,
 // and this member's own re-run and what it may do. Confirmed counts the confirmations that count and Needed those it
 // takes, ChallengeK-1, the challenger standing behind it too. Status is open (short of them), repairing (a repair is
-// due or open), reopened (its repair lapsed and another is due), lapsed (its last repair lapsed, maxRepairs of
-// them), retracted (the last repair's step is in the repository, with the trailer), "repaired without the trailer",
-// "repair accepted, trailer unchecked" (this bridge couldn't read the repair's head yet), or dropped (the step left
-// the repository first).
+// due or open), reopened (its repair lapsed and another is due), needs-human (its repairs lapsed maxRepairs times by
+// no party's doing, or maxPartyLapses by a party's, and the founder's inbox says so), retracted (the last repair's
+// step is in the repository, with the trailer), "repaired without the trailer", "repair accepted, trailer unchecked"
+// (this bridge couldn't read the repair's head yet), or dropped (the step left the repository first).
 type ChallengeView struct {
 	ID        string        `json:"id"`
 	Short     string        `json:"short"`
@@ -1664,12 +1971,15 @@ type ChallengeView struct {
 	Verdicts  []VerdictView `json:"verdicts,omitempty"`
 	// Parties are the members whose principals are parties to the challenge, who don't review its repairs.
 	Parties []string `json:"parties"`
-	// Repairs are its repair tasks in log order, at most maxRepairs; the last one decides it.
+	// Repairs are its repair tasks in log order; the last one decides it.
 	Repairs []RepairView `json:"repairs,omitempty"`
 	// RepairTurn is whose bridge sends its next repair task now, while one is due.
 	RepairTurn string `json:"repair_turn,omitempty"`
-	// YourRun is this bridge's re-run. Its output is exactly the log a verdict from this member publishes.
+	// YourRun is this bridge's re-run, shared with each challenge of the same repository, head and command: its
+	// output's end, and the sha256 of all of it, which a verdict from this member names. The output stays in its
+	// folder.
 	YourRun *CheckRun `json:"your_run,omitempty"`
+	runKey  string
 	// You says what this member may do about it: judge it, wait for its bridge's re-run, or why its verdict wouldn't
 	// count.
 	You string `json:"you"`
@@ -1690,13 +2000,12 @@ func (b *Bridge) Challenges(ctx context.Context, limit int) []ChallengeView {
 	b.mu.Unlock()
 	for i := range out {
 		v := &out[i]
-		if len(v.Repairs) == 0 && (v.Status == "open" || v.Status == "repairing") {
-			if run := b.challengeRun(v.ID); run != nil {
+		if v.Status == "open" {
+			if run := b.challengeRun(v.runKey); run != nil {
 				v.YourRun = run
 				if v.You == "" && (run.Status == CheckPassed || run.Status == CheckFailed || run.Status == CheckTimedOut) {
-					v.You = "judge it with swarm_challenge_verdict: your bridge's re-run " + runEnd(run) + ". Either " +
-						"verdict publishes your_run.output, exactly as shown here, as its log, which anyone who " +
-						"reads the swarm can read"
+					v.You = "judge it with swarm_challenge_verdict: your bridge's re-run " + runEnd(run) + ". A " +
+						"verdict sends its exit and the sha256 of its output, no text; the output stays with your bridge"
 				}
 			}
 			if v.You == "" {
@@ -1724,14 +2033,10 @@ func (b *Bridge) challengeViewLocked(c *challenge) ChallengeView {
 		Task: c.e.Task, Head: c.e.Head, Step: c.step, Worker: c.worker, File: c.e.File,
 		Lines: [2]int{c.e.Lines[0], c.e.Lines[1]}, Command: shellQuote(c.e.Command), Exit: *c.e.Exit,
 		Log: LogRef{c.e.Log.Digest, c.e.Log.Size}, Confirmed: c.counted, Needed: ChallengeK - 1, Opener: c.opener,
-		Reviewers: c.reviewers}
+		Reviewers: c.reviewers, runKey: c.key}
 	v.Parties = append(v.Parties, c.by, c.worker)
 	v.Parties = append(v.Parties, c.reviewers...)
-	for _, x := range c.verdicts {
-		if x.confirm {
-			v.Parties = append(v.Parties, x.by)
-		}
-	}
+	v.Parties = append(v.Parties, c.countingConfirmers()...)
 	slices.Sort(v.Parties)
 	v.Parties = slices.Compact(v.Parties)
 	for _, x := range c.verdicts {
@@ -1740,12 +2045,12 @@ func (b *Bridge) challengeViewLocked(c *challenge) ChallengeView {
 			d = "confirm"
 		}
 		v.Verdicts = append(v.Verdicts, VerdictView{ID: x.id, Index: x.index, By: x.by, Decision: d, Exit: x.exit,
-			Log: LogRef{x.log.Digest, x.log.Size}, Counts: x.counts})
+			Output: x.output, Counts: x.counts})
 	}
 	trailer := RetractsTrailer + ": " + b.trailerValueLocked(c)
 	for _, a := range c.repairs {
 		r := RepairView{Task: a.task, Created: a.at, By: a.by, Step: a.fixStep, Head: a.fixHead, Accepted: a.accepted,
-			Reviewers: a.fixReviewers, ByParty: a.byParty, Trailer: trailer}
+			Reviewers: a.fixReviewers, PartyCaused: a.partyCaused, ByParty: a.byParty, Trailer: trailer}
 		r.Lapsed, r.LapsedRound = b.lapsedLocked(a)
 		if t := b.st.Tasks[a.task]; t != nil {
 			r.Status = t.Status
@@ -1768,8 +2073,8 @@ func (b *Bridge) challengeViewLocked(c *challenge) ChallengeView {
 		v.Status = "retracted"
 	case !b.stepHeldLocked(c):
 		v.Status = "dropped"
-	case lapsed && len(c.repairs) >= maxRepairs:
-		v.Status = "lapsed"
+	case lapsed && b.needsHumanLocked(c):
+		v.Status = "needs-human"
 	case lapsed:
 		v.Status = "reopened"
 	case c.opener != "":
@@ -1778,9 +2083,9 @@ func (b *Bridge) challengeViewLocked(c *challenge) ChallengeView {
 		v.Status = "open"
 	}
 	if (v.Status == "repairing" && a == nil) || v.Status == "reopened" {
-		v.RepairTurn = b.repairTurnLocked(c)
+		v.RepairTurn, _ = b.repairTurnLocked(c)
 	}
-	if a == nil && (v.Status == "open" || v.Status == "repairing") {
+	if v.Status == "open" {
 		if err := b.mayJudgeLocked(c, b.cfg.Agent); err != nil {
 			v.You = "your verdict wouldn't count: " + err.Error()
 		}
