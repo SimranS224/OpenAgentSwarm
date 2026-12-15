@@ -195,7 +195,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { part: race, run: [lint, race, chaos, conformance] }
+          # The race leg runs at 15 to 19 minutes, near the default 20, and main timed out there once.
+          - { part: race, run: [lint, race, chaos, conformance], minutes: 30 }
           - { part: property, run: [property, release], minutes: 35 }
     steps: *go
   test-linux:
