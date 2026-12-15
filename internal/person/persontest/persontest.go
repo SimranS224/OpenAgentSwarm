@@ -11,8 +11,7 @@ import (
 	"crypto/sha512"
 	"encoding/base64"
 	"encoding/binary"
-	"fmt"
-	"strings"
+	"encoding/pem"
 
 	"github.com/earakely-scale/OpenAgentSwarm/internal/person"
 )
@@ -134,15 +133,7 @@ func (s Signer) OpenSSHPrivateKey() []byte {
 	b = binary.BigEndian.AppendUint32(b, 1)
 	b = str(b, s.Key.Blob())
 	b = str(b, priv)
-	b64 := base64.StdEncoding.EncodeToString(b)
-	var sb strings.Builder
-	sb.WriteString("-----BEGIN OPENSSH PRIVATE KEY-----\n")
-	for len(b64) > 70 {
-		sb.WriteString(b64[:70] + "\n")
-		b64 = b64[70:]
-	}
-	fmt.Fprintf(&sb, "%s\n-----END OPENSSH PRIVATE KEY-----\n", b64)
-	return []byte(sb.String())
+	return pem.EncodeToMemory(&pem.Block{Type: "OPENSSH PRIVATE KEY", Bytes: b})
 }
 
 func str(b, s []byte) []byte {
