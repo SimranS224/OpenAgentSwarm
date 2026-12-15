@@ -1,6 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, type Locator, type Response as Reply, type Route, type Page as Tab } from "@playwright/test";
+import { expect, type Locator, type Response as Reply, type Page as Tab } from "@playwright/test";
 import { contrastAsItArrives } from "./checks.mts";
+import { fetchFresh } from "./fresh.mts";
 import { ARRIVAL, build, HOST, NEWCOMER, older, OTHER_HOSTS, PAUSED_REVIEW, PRIZED, provSteps, RESULTS_LEAN, RESUBMITTED, SCRIPTED, UNREAD as UNANSWERED } from "./fake-index.mjs";
 import {
   arrivesOnceRan,
@@ -1884,26 +1885,6 @@ async function onesShare(p: Tab) {
   const other = await p.request.get(`/api/host/${HOST}/newborn/checkpoint`, { headers: ip(201 + (Date.now() % 50)) });
   expect(other.status(), "while another visitor reads the host").toBe(200);
 }
-
-/**
- * What the site answers a routed request with, on a connection that closes once it has answered. Playwright keeps the
- * connections its fetches leave idle, and the site's server closes one idle for its keep-alive's five seconds: a fetch
- * that took up a connection as the server let go of it was cut (read ECONNRESET), as in the log's keyboard row after
- * its failed reads. Each fetch gets a connection of its own only while none is left idle for it to take: every fetch
- * of the page's context must close its own, as in every row that calls this, where nothing else reads with p.request,
- * whose reads keep theirs.
- */
-/** A route's request fetched afresh. A connection the busy runner's server resets is tried again, up to twice, as a
- * browser tries an idempotent request again; any other failure fails the test. */
-export const fetchFresh = async (route: Route) => {
-  for (let tries = 1; ; tries++) {
-    try {
-      return await route.fetch({ headers: { ...route.request().headers(), connection: "close" } });
-    } catch (e) {
-      if (tries >= 3 || route.request().method() !== "GET" || !/ECONNRESET|socket hang up/.test(String(e))) throw e;
-    }
-  }
-};
 
 /**
  * "Show older entries" by keyboard on big's log: a press keeps focus on the button while it fetches, a failed fetch is
