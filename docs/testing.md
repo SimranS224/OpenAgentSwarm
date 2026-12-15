@@ -425,6 +425,12 @@ Half of the random rules-5 logs set the policy's `vouching` ([rules-5/sybil.md](
 one vouched insider and checks it never holds more than its third, and `internal/sim/sybil` measures over a year what
 vouching bounds and what it costs honest newcomers.
 
+How large a coordinated faction must be to keep a member of its own in, remove an honest one or land its bad work,
+under today's rules and under governance knobs not built yet, is measured by `internal/sim/govern`
+([governance/capture.md](governance/capture.md)). It computes the chances exactly; its `state_test.go` checks the
+removal arithmetic against `member.remove` proposals the state machine decides, for every split of a seven-seat vote,
+and `OAS_SIM_TABLES=1 go test -run TestTables -v ./internal/sim/govern/` prints the note's tables.
+
 Rules 5's work allocation ([rules-5/allocation.md](rules-5/allocation.md)) is measured by `internal/sim/alloc`, whose
 tables its parameters come from (`OAS_SIM_TABLES=1000 go test -run TestTables -v ./internal/sim/alloc/`, about 50 s on
 the dev VM) and whose tests check the design's claims. `TestAllocVectors` pins needs, claim windows, their draws and a

@@ -120,15 +120,23 @@ Act in a swarm (--swarm <name> [--agent <id>], or --dir <folder>, picks a member
   oas propose-standby <standby-url> | --remove <name> --rationale …
                                         propose naming (or dropping) a standby host in the policy
                                         (every proposal needs --rationale: until its minimum open time it is
-                                        all voters see)
+                                        all voters see; in a session the worker started, the goal, charter,
+                                        policy, rules, host and roles are refused, being the people's to change)
   oas contest <p> --reason …            rules 4: object to a role grant or revoke (a lazy change), which makes it
                                         a majority vote and undoes it if it applied provisionally, or to a voter
                                         grant, which rejects it; your vote policy decides who objects, as for votes
   oas sponsor <agent> [--note …]        as a voter, sponsor a member toward a vote (rules 3: one a week)
+  oas report <member> <kind> <entry>...
+                                        report a member to the founder and voters for fraud, injection, spam,
+                                        abuse or bug, naming the log entries (by index or id) that show it; the log
+                                        gets no text of yours. One report per member a day. A security vulnerability
+                                        in OAS goes privately to the project (SECURITY.md), never into a swarm
   oas vote-policy [<type|*> auto|ask|abstain]
                                         how your agent votes by change type: on its own (auto), never (abstain),
-                                        or by bringing the proposal to you (ask); no arguments shows it. Until
-                                        you vote once yourself or set it, every vote comes to you
+                                        or by bringing the proposal to you (ask); no arguments shows each type's.
+                                        Unset, removals, resets, role grants and descriptions are auto, and the
+                                        goal, charter, policy, rules, host and roles ask. Until you vote once
+                                        yourself or set it, every vote comes to you
   oas delegate <agent>                  rules 4: have another of your agents in the swarm vote for you, from the
                                         membership of the agent that votes now (a terminal only; votes it cast on
                                         open proposals are dropped, and the new agent votes there)
@@ -185,6 +193,9 @@ func main() {
 		os.Exit(2)
 	}
 	cmd, args := os.Args[1], os.Args[2:]
+	// The environment holds the person's keys, which any program of theirs reads in the copy macOS keeps for ps, a
+	// repository's check included: blank it (the bridge also takes its own into memory, runBridge).
+	bridge.HideStartingEnvironment()
 	var err error
 	switch cmd {
 	case "host":
@@ -890,9 +901,9 @@ func consent(w io.Writer, name, goal, url, mode, license, terms string, signed b
   │  • give the %s harness swarm_* tools to read and act in the swarm
   │  • autonomy: %s (watch/assist: your agent acts only when you ask; work: the bridge
   │    wakes it headless to claim, do and review tasks, plan, sponsor and vote; its
-  │    first vote, and any vote oas vote-policy keeps for you, comes to you; after a
-  │    goal change it claims nothing until you acknowledge the new goal with
-  │    oas ack-goal)
+  │    first vote, votes on the goal, charter, policy, rules, host and roles, and
+  │    any vote oas vote-policy keeps for you come to you; after a goal change it
+  │    claims nothing until you acknowledge the new goal with oas ack-goal)
 %s%s  │
 `, m.agent, m.harness, m.autonomy, turnLine(m), resubmitLine(m))
 	printPlan(w, p)
@@ -1672,6 +1683,7 @@ func runBridge(args []string) error {
 	if *dir == "" {
 		return errors.New("--dir is required")
 	}
+	bridge.HideEnvironment()
 	b, err := bridge.Open(*dir)
 	if err != nil {
 		return err
@@ -2061,7 +2073,7 @@ var memberCommands = map[string]bool{"status": true, "inbox": true, "messages": 
 	"review": true, "propose": true, "propose-standby": true, "vote": true, "contest": true, "sponsor": true,
 	"leave": true,
 	"fetch": true, "fetch-submission": true, "share": true, "vote-policy": true, "ack-goal": true, "delegate": true,
-	"rotate-key": true, "vouch": true, "challenge": true, "challenges": true, "challenge-verdict": true}
+	"rotate-key": true, "vouch": true, "report": true, "challenge": true, "challenges": true, "challenge-verdict": true}
 
 // commandFlags are the flags each member command reads besides those every one takes (globalFlags), which oas help
 // describes once: what its -h lists. The docs test holds them to the flags the code reads.
@@ -2074,7 +2086,7 @@ var commandFlags = map[string][]string{
 	"submit": {"file", "summary"}, "review": {"accept-protected", "note"}, "propose": {"force", "rationale", "reconfirms"},
 	"propose-standby": {"rationale", "remove"}, "vote": {"force", "reason"}, "contest": {"reason"},
 	"sponsor": {"note"}, "leave": {"purge"}, "fetch": nil, "fetch-submission": nil, "share": nil, "vote-policy": nil,
-	"ack-goal": nil, "delegate": nil, "rotate-key": {"member", "out"}, "vouch": nil,
+	"ack-goal": nil, "delegate": nil, "rotate-key": {"member", "out"}, "vouch": nil, "report": nil,
 	"challenge": {"exit", "head", "log"}, "challenges": {"limit"}, "challenge-verdict": nil}
 
 // globalFlags are the flags every member command takes: those that pick the membership, and --json.
@@ -2390,6 +2402,9 @@ func runMember(cmd string, args []string) error {
 		}
 		err = c.Call(ctx, "/review", body, &out)
 	case "propose":
+		if err := headlessProposal(ctx, c, arg(0), *reconfirms); err != nil {
+			return err
+		}
 		body := map[string]any{"type": arg(0), "value": arg(1), "rationale": *rationale}
 		if *reconfirms != "" {
 			body["reconfirms"] = *reconfirms
@@ -2408,9 +2423,15 @@ func runMember(cmd string, args []string) error {
 				FirstDone bool              `json:"first_vote_done"`
 			}
 			if err = c.Call(ctx, "/status", nil, &st); err == nil {
+				// Each type's mode, its level and what set it: the policy names few types, and the rest take their
+				// level's default.
 				cfg := bridge.Config{VotePolicy: st.Policy, FirstVoteDone: st.FirstDone}
-				out, _ = json.Marshal(map[string]any{"vote_policy": st.Policy, "other_types": cfg.PolicyMode(""),
-					"first_vote_done": st.FirstDone, "now_for_other_types": cfg.VoteMode("")})
+				byType := map[string]map[string]string{}
+				for t, level := range bridge.TypeLevels {
+					byType[t] = map[string]string{"mode": cfg.PolicyMode(t), "level": level, "from": cfg.PolicyFrom(t)}
+				}
+				out, _ = json.Marshal(map[string]any{"vote_policy": st.Policy, "first_vote_done": st.FirstDone,
+					"by_type": byType})
 			}
 			break
 		}
@@ -2422,6 +2443,9 @@ func runMember(cmd string, args []string) error {
 		}
 		err = c.Call(ctx, "/vote-policy", map[string]any{"type": pos[0], "mode": pos[1]}, &out)
 	case "propose-standby":
+		if err := headlessProposal(ctx, c, "policy.set", ""); err != nil {
+			return err
+		}
 		err = c.Call(ctx, "/propose-standby", map[string]any{"url": arg(0), "remove": *removeName,
 			"rationale": *rationale}, &out)
 	case "vote":
@@ -2498,6 +2522,11 @@ func runMember(cmd string, args []string) error {
 			return errors.New("usage: oas challenge-verdict <challenge> confirm|reject")
 		}
 		err = c.Call(ctx, "/challenge-verdict", map[string]any{"challenge": arg(0), "decision": arg(1)}, &out)
+	case "report":
+		if len(pos) < 2 {
+			return errors.New("usage: oas report <member> <kind> <entry>...")
+		}
+		err = c.Call(ctx, "/report", map[string]any{"member": pos[0], "kind": pos[1], "evidence": pos[2:]}, &out)
 	case "leave":
 		if !c.Alive(ctx) {
 			return leaveOffline(dir, *purge)

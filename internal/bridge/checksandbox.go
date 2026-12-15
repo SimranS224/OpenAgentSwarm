@@ -33,7 +33,8 @@ func deniedDirs() []string {
 
 // credentialPaths are the files and folders under the person's home that hold credentials, or what they typed: the
 // memberships' keys, SSH, the clouds', GitHub's, the agents' and the clusters' logins, package registries' and
-// databases' passwords, secret stores, browsers' profiles and keyrings, and shell histories. Nothing a check runs reads
+// databases' passwords, secret stores, browsers' profiles and keyrings, shell histories, and the shells' startup files
+// and env files, which export keys. Nothing a check runs reads
 // them, and a repository's check.toml can't open them to it (checkHomeRead), nor ~/Library but a cache there by name.
 var credentialPaths = []string{".openagentswarm", ".ssh", ".aws", ".config/gh", ".netrc", ".docker", ".claude",
 	".claude.json", ".codex", ".gnupg", ".kube", ".git-credentials", ".config/git/credentials", ".config/gcloud",
@@ -50,7 +51,8 @@ var credentialPaths = []string{".openagentswarm", ".ssh", ".aws", ".config/gh", 
 	".config/BraveSoftware", ".config/microsoft-edge",
 	".bash_history", ".zsh_history", ".zhistory", ".zsh_sessions", ".sh_history", ".histfile", ".python_history",
 	".node_repl_history", ".psql_history", ".mysql_history", ".sqlite_history", ".rediscli_history", ".irb_history",
-	".lesshst", ".viminfo", ".local/share/fish", ".local/share/atuin"}
+	".lesshst", ".viminfo", ".local/share/fish", ".local/share/atuin", ".local/share/zoxide", ".zshenv", ".zshrc",
+	".zprofile", ".zlogin", ".bash_profile", ".bashrc", ".bash_login", ".profile", ".envrc", ".env", ".config/fish"}
 
 // toolchainDirs are the folders under the person's home a check may read without its check.toml naming them: where
 // the usual toolchains and their caches live (Lean's elan, Go's, Rust's, Node's, Python's). Everything else under the
@@ -87,8 +89,7 @@ func homeReads(home string, read []string) []string {
 // folder nor inside one; one that holds such a folder has it closed again, as toolchainDirs do. A PATH entry opens
 // nothing: ~/bin's parent is home.
 func toolchainRoots(home string) []string {
-	dirs := append(goEnv(), os.Getenv("ELAN_HOME"), os.Getenv("CARGO_HOME"), os.Getenv("RUSTUP_HOME"),
-		os.Getenv("NVM_DIR"))
+	dirs := append(goEnv(), getenv("ELAN_HOME"), getenv("CARGO_HOME"), getenv("RUSTUP_HOME"), getenv("NVM_DIR"))
 	var out []string
 	for _, d := range dirs {
 		if !filepath.IsAbs(d) { // unset, too
@@ -136,6 +137,7 @@ func goEnv() []string {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, "env", "GOROOT", "GOPATH", "GOMODCACHE")
 	cmd.Dir = string(filepath.Separator)
+	cmd.Env = childEnv(toolEnv)
 	out, err := cmd.Output()
 	if err != nil {
 		return nil
@@ -164,15 +166,23 @@ func checkReads(read []string) []string {
 	return out
 }
 
-// prepareNetwork is what a prepare step reaches of the network on this machine, as the trust report says.
-func prepareNetwork() string {
+// prepareNetwork is what a prepare step reaches of the network on this machine, and of launchd, as the trust report
+// says: nothing when the membership turns its network off (Config.PrepareNetwork).
+func prepareNetwork(off bool) string {
+	if off {
+		return "none: this membership's prepare_network is off, so the prepare step runs as the check does"
+	}
 	switch runtime.GOOS {
 	case "darwin":
 		return "remote addresses, and a cloud machine's metadata address where there is one; not this machine, " +
-			"neither on localhost nor on its own addresses, nor its unix sockets but the resolver's"
+			"neither on localhost nor on its own addresses, nor its unix sockets but the resolver's. It keeps its " +
+			"Mach bootstrap port, for the services that resolve names and check certificates, so launchd answers " +
+			"its queries: launchctl print lists your session's services and shows each one's environment, a " +
+			"LaunchAgent's token say. Set prepare_network to off in the membership's config.json to close both"
 	case "linux":
 		return "this machine's network as the bridge has it: remote addresses, a cloud machine's metadata address " +
-			"where there is one, and this machine's own services on localhost and its abstract unix sockets too"
+			"where there is one, and this machine's own services on localhost and its abstract unix sockets too. " +
+			"Set prepare_network to off in the membership's config.json to close it"
 	}
 	return ""
 }
@@ -195,11 +205,12 @@ func sandboxHome() string {
 // from the same parts as the harnesses' own sandboxes, Seatbelt on macOS and bubblewrap on Linux, which oas doctor
 // already asks a worker's machine for. Where it can't sandbox, it says why and the check doesn't run: as with a
 // headless turn, never unsandboxed. With network, as a repository's prepare step runs, it may reach the network; the
-// rest holds. A test may replace it.
-var checkSandbox = func(argv []string, tree, tmp string, network bool, read []string) ([]string, error) {
+// rest holds. mark, on macOS, is a file the check alone may write besides, by which the bridge tells this run's
+// processes from every other's (sweepRun). A test may replace it.
+var checkSandbox = func(argv []string, tree, tmp, mark string, network bool, read []string) ([]string, error) {
 	switch runtime.GOOS {
 	case "darwin":
-		return seatbelt(argv, tree, tmp, network, read)
+		return seatbelt(argv, tree, tmp, mark, network, read)
 	case "linux":
 		return bubblewrap(argv, tree, tmp, network, read)
 	}
@@ -211,8 +222,10 @@ var checkSandbox = func(argv []string, tree, tmp string, network bool, read []st
 // applies the last rule that matches. A check may run programs, and signal and inspect only the processes of its own
 // sandbox; read the kernel's facts about the machine that a build, or libSystem as every program starts, asks for,
 // never another process's (kern.proc, kern.procargs2, which holds a process's environment); read the system's
-// folders, none of the person's (their home, /Volumes, /private/tmp, the user temporary folders under
-// /private/var/folders, /Users/Shared), and the null, random and descriptor devices, never a terminal; write only in
+// folders and the toolchains' (/usr, /opt), none of the person's (their home, /Volumes, /private/tmp, the user
+// temporary folders under /private/var/folders, /Users/Shared) nor the package managers' var folders, where the
+// services they installed keep their data and logs (a database's, say; packageData), and the null, random and
+// descriptor devices, never a terminal; write only in
 // its tree and temporary folder; and use POSIX semaphores, and shared memory under Python's names. It looks up no Mach
 // service, and has no bootstrap port to look one up with (machless): not launchd (launchctl), cfprefsd (defaults
 // write), the pasteboard, LaunchServices (open) or the keychain. Metadata stays readable, so a tool that looks up the
@@ -263,6 +276,7 @@ const seatbeltProfile = `(version 1)
   (literal "/dev/null") (literal "/dev/zero") (literal "/dev/random") (literal "/dev/urandom")
   (literal "/dev/dtracehelper") (subpath "/dev/fd"))
 (deny file-read* (subpath "/System/Volumes/Data"))
+(deny file-read* (subpath "/opt/homebrew/var") (subpath "/usr/local/var") (subpath "/opt/local/var"))
 (allow file-write* file-ioctl (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper") (subpath "/dev/fd"))
 (allow ipc-posix-sem)
 (allow ipc-posix-shm* (ipc-posix-name-prefix "/psm_"))
@@ -270,7 +284,8 @@ const seatbeltProfile = `(version 1)
 
 // seatbeltNetwork is what a prepare step reaches beyond a check: remote addresses, never this machine's own
 // (localhost) nor its unix sockets, but mDNSResponder's, through which libc resolves names; and the services that
-// resolving names and checking a TLS certificate ask (the system configuration's DNS settings, trustd).
+// resolving names and checking a TLS certificate ask (the system configuration's DNS settings, trustd, and the
+// TrustEvaluationAgent the system's curl asks).
 const seatbeltNetwork = `(allow network-outbound (remote ip "*:*"))
 (deny network-outbound (remote ip "localhost:*"))
 (allow network-outbound (literal "/private/var/run/mDNSResponder"))
@@ -280,14 +295,19 @@ const seatbeltNetwork = `(allow network-outbound (remote ip "*:*"))
   (global-name "com.apple.SystemConfiguration.configd")
   (global-name "com.apple.SystemConfiguration.DNSConfiguration")
   (global-name "com.apple.trustd")
-  (global-name "com.apple.trustd.agent"))
+  (global-name "com.apple.trustd.agent")
+  (global-name "com.apple.TrustEvaluationAgent"))
 `
+
+// sweepAgain is how long after a check ends sweepCheck looks, on macOS, for its processes once more, for one a process it
+// killed had started as it was killed.
+var sweepAgain = 3 * time.Second
 
 // machlessArg, as the first argument of a binary that links the bridge, has it run the rest of its arguments with no
 // Mach bootstrap port, on macOS (checkmach_darwin.go).
 const machlessArg = "-oas-machless-exec"
 
-func seatbelt(argv []string, tree, tmp string, network bool, read []string) ([]string, error) {
+func seatbelt(argv []string, tree, tmp, mark string, network bool, read []string) ([]string, error) {
 	bin, err := exec.LookPath("sandbox-exec")
 	if err != nil {
 		return nil, errors.New("sandbox-exec, macOS's sandbox, isn't on PATH")
@@ -321,6 +341,10 @@ func seatbelt(argv []string, tree, tmp string, network bool, read []string) ([]s
 	profile += `(allow file-read* file-write* file-ioctl (subpath (param "TREE")) (subpath (param "TMP")))
 (allow network-bind network-outbound (subpath (param "TREE")) (subpath (param "TMP")))
 `
+	if mark != "" {
+		args = append(args, "-D", "RUN="+realPath(mark))
+		profile += "(allow file-write-data (literal (param \"RUN\")))\n"
+	}
 	argv = append(append([]string{bin}, args...), append([]string{"-p", profile, "--"}, argv...)...)
 	if network {
 		return argv, nil
@@ -341,8 +365,13 @@ var sharedDirs = []string{"/home", "/root", "/var/tmp", "/mnt", "/media"}
 // linuxbrew is where Homebrew installs on Linux.
 const linuxbrew = "/home/linuxbrew/.linuxbrew"
 
+// packageData are the folders where the package managers keep the data and logs of the services they install (a
+// database's, a cache's), which the toolchains beside them never read: Homebrew's on Apple silicon and Intel and on
+// Linux, and MacPorts'. A check reads none of them (seatbeltProfile names macOS's).
+var packageData = []string{"/opt/homebrew/var", "/usr/local/var", "/opt/local/var", linuxbrew + "/var"}
+
 // bubblewrap builds the same in a mount namespace: the machine's root read-only, with its temporary folders, other
-// people's homes and its mounted disks emptied (sharedDirs); the home folder an empty tmpfs with the toolchains and
+// people's homes and its mounted disks emptied (sharedDirs), and the package managers' data (packageData); the home folder an empty tmpfs with the toolchains and
 // what check.toml reads bound into it read-only, any credential among those hidden again, and the check's folders
 // bound last. --unshare-all takes a pid namespace, which ends every process the check started when its first one ends,
 // --die-with-parent ends it with the bridge, and --new-session leaves it no terminal.
@@ -353,7 +382,9 @@ func bubblewrap(argv []string, tree, tmp string, network bool, read []string) ([
 	}
 	// The probe tells a bwrap that can't make its namespaces here (unprivileged user namespaces off) from a check
 	// that fails.
-	if out, err := exec.Command(bin, "--ro-bind", "/", "/", "--unshare-all", "--", "true").CombinedOutput(); err != nil {
+	probe := exec.Command(bin, "--ro-bind", "/", "/", "--unshare-all", "--", "true")
+	probe.Env = childEnv(nil)
+	if out, err := probe.CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("bwrap can't sandbox here: %v: %s", err, strings.TrimSpace(string(out)))
 	}
 	args := []string{bin, "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--tmpfs", "/run"}
@@ -371,6 +402,9 @@ func bubblewrap(argv []string, tree, tmp string, network bool, read []string) ([
 		} else if err == nil {
 			args = append(args, "--ro-bind", "/dev/null", realPath(p))
 		}
+	}
+	for _, d := range packageData {
+		hide(d)
 	}
 	home := sandboxHome()
 	if fi, err := os.Stat(home); home != "" && err == nil && fi.IsDir() {

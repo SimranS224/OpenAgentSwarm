@@ -204,3 +204,33 @@ func TestACheckDeclarationRefusesWhatItDoesntTake(t *testing.T) {
 		}
 	}
 }
+
+// TestACheckGetsNoSecretByAnyName checks the names a check.toml can't pass or open: passwords by their short names, an
+// address that can carry a user and password, a proxy's, a webhook; the shells' startup and env files, which export
+// keys, the person's own folders, and the caches of their browsers and Apple's apps. What a build needs still passes.
+func TestACheckGetsNoSecretByAnyName(t *testing.T) {
+	for _, name := range []string{"MYSQL_PWD", "DB_PASS", "SMTP_PASS", "GPG_PASSPHRASE_X", "SQLALCHEMY_DATABASE_URI",
+		"MONGO_URI", "POSTGRES_URL", "CELERY_BROKER_URL", "SLACK_WEBHOOK_URL", "PIP_EXTRA_INDEX_URL", "HTTPS_PROXY",
+		"http_proxy", "ALL_PROXY", "GOPROXY", "SENTRY_AUTH", "NPM_CONFIG__AUTH", "LITELLM_BASE_URL"} {
+		if checkEnvName(name) == nil {
+			t.Errorf("a check.toml may pass %s", name)
+		}
+	}
+	for _, name := range []string{"GOFLAGS", "CGO_ENABLED", "JAVA_HOME", "GIT_AUTHOR_NAME", "PWD", "NODE_OPTIONS"} {
+		if err := checkEnvName(name); err != nil {
+			t.Errorf("a check.toml can't pass %s: %v", name, err)
+		}
+	}
+	for _, p := range []string{".zshenv", ".zshrc", ".zprofile", ".bash_profile", ".bashrc", ".profile", ".envrc",
+		".env", ".config/fish", ".config/fish/config.fish", ".local/share/zoxide", "Documents", "Documents/**",
+		"Desktop/**", "Downloads/x", "Library/Caches/com.apple.Safari", "Library/Caches/Google", ".z*", "D*"} {
+		if checkHomeRead(p) == nil {
+			t.Errorf("a check.toml may read ~/%s", p)
+		}
+	}
+	for _, p := range []string{".m2/repository", ".gradle/caches/**", "Library/Caches/pip", ".config/nvim"} {
+		if err := checkHomeRead(p); err != nil {
+			t.Errorf("a check.toml can't read ~/%s: %v", p, err)
+		}
+	}
+}

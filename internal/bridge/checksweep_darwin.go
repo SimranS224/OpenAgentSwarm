@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -16,7 +17,7 @@ import (
 
 // On macOS a check can leave its process group and session (setsid, and a fork) and so outlive the group kill;
 // Seatbelt still holds it, but it would keep running. watchCheck follows a check's processes while it runs, and
-// sweepCheck finds those that still work in its folders once it has ended.
+// sweepCheck finds those Seatbelt says are the run's, and those that still work in its folders, once it has ended.
 
 // checkPoll is how often watchCheck lists this user's processes.
 const checkPoll = 200 * time.Millisecond
@@ -30,8 +31,8 @@ type checkProcs struct {
 }
 
 // watchCheck follows the processes cmd starts, from its first, until end. One that leaves its session and its parent
-// between two polls (forks, and the parent exits at once) isn't seen; it still runs under the sandbox, and sweepCheck
-// ends it if it works in the check's folders (docs/protocol.md says so).
+// between two polls (forks, and the parent exits at once) isn't seen; it still runs under the run's sandbox, by which
+// sweepCheck finds and ends it.
 func watchCheck(cmd *exec.Cmd) *checkProcs {
 	if cmd.Process == nil {
 		return nil
@@ -130,10 +131,65 @@ func procStart(p unix.KinfoProc) int64 {
 	return p.Proc.P_starttime.Sec*1e6 + int64(p.Proc.P_starttime.Usec)
 }
 
-// sweepCheck kills every process of this user whose working folder or an open file lies in dirs, a check's tree and
-// temporary folder, which watchCheck didn't see. One that left them as well, its working folder included, isn't found.
-// Only this user's processes started since the check did are looked at, so the common case, none, costs one sysctl.
-func sweepCheck(since time.Time, dirs ...string) {
+// runMark makes the file only this run's sandbox may write besides its folders (seatbelt), by which sweepRun tells
+// its processes from every other's: a file of its own in the bridge's temporary folder.
+func runMark() (string, error) {
+	f, err := os.CreateTemp("", "oas-run-")
+	if err != nil {
+		return "", err
+	}
+	f.Close()
+	return realPath(f.Name()), nil
+}
+
+// sweepCheck ends what watchCheck didn't see of a run: every process this run's sandbox holds (sweepRun), wherever
+// it went, then every one whose working folder or an open file lies in dirs, a check's tree and temporary folder.
+// It sweeps the run's processes again a few seconds later, then removes mark.
+func sweepCheck(since time.Time, mark string, dirs ...string) {
+	if mark != "" {
+		sweepRun(since, mark)
+		time.AfterFunc(sweepAgain, func() {
+			sweepRun(since, mark)
+			os.Remove(mark)
+		})
+	}
+	sweepDirs(since, dirs...)
+}
+
+// sweepRun kills every process of this user started since the run did whose sandbox lets it write mark, and so is
+// the run's, its profile alone naming the file, but not mark's folder, which a sandbox that lets it write anywhere
+// (or none) would; it lists them again until none is left. Seatbelt says so (sandbox_check) however the process left
+// the run's process group, session and folders.
+func sweepRun(since time.Time, mark string) {
+	me, folder := os.Getpid(), filepath.Dir(mark)
+	for range 10 {
+		procs, err := userProcs()
+		if err != nil {
+			return
+		}
+		killed := 0
+		for _, p := range procs {
+			pid := int(p.Proc.P_pid)
+			if pid == me || time.Unix(p.Proc.P_starttime.Unix()).Before(since.Add(-time.Second)) {
+				continue
+			}
+			if sandboxCheck(pid, "", "") == 1 && sandboxCheck(pid, "file-write-data", mark) == 0 &&
+				sandboxCheck(pid, "file-write-data", folder) == 1 {
+				syscall.Kill(pid, syscall.SIGKILL)
+				killed++
+			}
+		}
+		if killed == 0 {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// sweepDirs kills every process of this user whose working folder or an open file lies in dirs, which watchCheck
+// didn't see. Only this user's processes started since the check did are looked at, so the common case, none, costs
+// one sysctl.
+func sweepDirs(since time.Time, dirs ...string) {
 	var prefixes []string
 	for _, d := range dirs {
 		if d != "" {
@@ -162,7 +218,9 @@ func sweepCheck(since time.Time, dirs ...string) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), lsofTimeout)
 	defer cancel()
-	out, _ := exec.CommandContext(ctx, "lsof", args...).Output()
+	cmd := exec.CommandContext(ctx, "lsof", args...)
+	cmd.Env = childEnv(nil)
+	out, _ := cmd.Output()
 	kill := map[int]bool{}
 	sc := bufio.NewScanner(bytes.NewReader(out))
 	sc.Buffer(nil, 1<<20)

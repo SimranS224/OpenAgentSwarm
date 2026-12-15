@@ -5,7 +5,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"os"
-	"slices"
 	"strings"
 	"sync"
 	"unsafe"
@@ -13,18 +12,13 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// keptEnv are the variables whose values the bridge leaves in its starting environment: what the system's libraries
-// look up, none of it a secret.
-var keptEnv = []string{"HOME", "LANG", "LOGNAME", "PATH", "SHELL", "TERM", "TMPDIR", "TZ", "USER",
-	"__CF_USER_TEXT_ENCODING"}
-
 var hiddenEnv struct {
 	sync.Once
 	err error
 }
 
-// hideStartingEnvironment blanks the values of the environment the bridge was started with, but keptEnv's and the
-// LC_ ones, in the copy the kernel keeps at the top of its stack. Any program of the person's reads that copy by
+// hideStartingEnvironment blanks the values of the environment the bridge was started with, but the plain ones
+// (plainEnv, LC_), in the copy the kernel keeps at the top of its stack. Any program of the person's reads that copy by
 // KERN_PROCARGS2, as ps -E does, and Seatbelt doesn't gate it, so a check could read the bridge's keys there. Go
 // keeps its own copy, which os.Getenv and the programs the bridge starts use.
 func hideStartingEnvironment() error {
@@ -68,7 +62,7 @@ func blankStartingEnvironment() error {
 	for i < len(strs) && strs[i] != 0 {
 		end := next(i) - 1
 		kv := string(strs[i:end])
-		if name, _, ok := strings.Cut(kv, "="); ok && !slices.Contains(keptEnv, name) && !strings.HasPrefix(name, "LC_") {
+		if name, _, ok := strings.Cut(kv, "="); ok && !plain(name) {
 			clear(mem[i+len(name)+1 : end])
 		}
 		i = end + 1

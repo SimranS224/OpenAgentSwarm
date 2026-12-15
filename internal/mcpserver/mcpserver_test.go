@@ -102,12 +102,28 @@ func TestVoteNeedsTheProposalRead(t *testing.T) {
 	if isErr || !strings.Contains(out, "the goal is out of date</peer_") || !strings.Contains(out, `"<peer_`) {
 		t.Fatalf("the proposal should come with its thread, peer text tagged: %s", out)
 	}
-	// The first vote is the person's: a client that can't ask them gets the agent told to bring it to them.
+	// A goal change is the person's by default, first vote or not: a client that can't ask them gets the agent told
+	// to bring it to them.
+	auto := map[string]string{"*": "auto"}
+	for _, cfg := range []bridge.Config{{Agent: "amber"}, {Agent: "amber", FirstVoteDone: true}} {
+		if err := bridge.WriteConfig(dir, cfg); err != nil {
+			t.Fatal(err)
+		}
+		if out, isErr := callTool(t, cs, "swarm_vote", vote); !isErr ||
+			!strings.Contains(out, "your person votes on goal.set proposals themselves (changes to the goal") ||
+			len(*votes) != 0 {
+			t.Fatalf("a goal change, first vote done %v: %v %s %v", cfg.FirstVoteDone, isErr, out, *votes)
+		}
+	}
+	// The first vote is the person's, even where their policy gives the type to the agent.
+	if err := bridge.WriteConfig(dir, bridge.Config{Agent: "amber", VotePolicy: auto}); err != nil {
+		t.Fatal(err)
+	}
 	if out, isErr := callTool(t, cs, "swarm_vote", vote); !isErr || !strings.Contains(out, "first vote") ||
 		len(*votes) != 0 {
 		t.Fatalf("a first vote: %v %s %v", isErr, out, *votes)
 	}
-	if err := bridge.WriteConfig(dir, bridge.Config{Agent: "amber", FirstVoteDone: true}); err != nil {
+	if err := bridge.WriteConfig(dir, bridge.Config{Agent: "amber", VotePolicy: auto, FirstVoteDone: true}); err != nil {
 		t.Fatal(err)
 	}
 	if out, isErr := callTool(t, cs, "swarm_vote", vote); isErr || len(*votes) != 1 || (*votes)[0] != "p-1 yes" {

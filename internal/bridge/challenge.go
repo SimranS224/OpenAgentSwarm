@@ -2114,6 +2114,6 @@ func (b *Bridge) trailerOnHead(ctx context.Context, repo, head, trailer string) 
 // SandboxReady says why this machine's bridges can't run a command in the sandbox a check and a challenge's re-run
 // get, or nil: where it can't, a bridge neither confirms nor rejects a challenge.
 func SandboxReady() error {
-	_, err := checkSandbox([]string{"true"}, os.TempDir(), os.TempDir(), false, nil)
+	_, err := checkSandbox([]string{"true"}, os.TempDir(), os.TempDir(), "", false, nil)
 	return err
 }

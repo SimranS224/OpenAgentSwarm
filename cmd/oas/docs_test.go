@@ -556,7 +556,8 @@ func synopsis(c docCommand, required []string) string {
 	return strings.Join(parts, " ")
 }
 
-// getenvNames are the variables the CLI and the packages it runs read by name, each with a file that reads it.
+// getenvNames are the variables the CLI and the packages it runs read by name (os.Getenv, os.LookupEnv, and the
+// bridge's getenv), each with a file that reads it.
 func getenvNames(t *testing.T) map[string]string {
 	t.Helper()
 	out := map[string]string{}
@@ -576,7 +577,10 @@ func getenvNames(t *testing.T) map[string]string {
 					return true
 				}
 				sel, ok := call.Fun.(*ast.SelectorExpr)
-				if ok && types.ExprString(sel.X) == "os" && (sel.Sel.Name == "Getenv" || sel.Sel.Name == "LookupEnv") {
+				// The bridge reads its environment as it started through getenv, once it has hidden it.
+				id, bare := call.Fun.(*ast.Ident)
+				if ok && types.ExprString(sel.X) == "os" && (sel.Sel.Name == "Getenv" || sel.Sel.Name == "LookupEnv") ||
+					bare && id.Name == "getenv" {
 					if s, ok := lit(call.Args[0]); ok {
 						out[s] = p
 					}
@@ -657,15 +661,16 @@ func buildDocs(t *testing.T) docRef {
 	// A choice runMember hands the bridge unread is one the bridge takes.
 	for _, h := range []struct {
 		cmd, arg string
-		takes    map[string]bool
-	}{{"propose", "type", bridge.ChangeTypes}, {"vote-policy", "mode", bridge.VoteModes}} {
+		takes    []string
+	}{{"propose", "type", slices.Collect(maps.Keys(bridge.TypeLevels))},
+		{"vote-policy", "mode", slices.Collect(maps.Keys(bridge.VoteModes))}} {
 		var documented []string
 		for _, a := range byName[h.cmd].args {
 			if a.name == h.arg {
 				documented = slices.Sorted(slices.Values(a.choices))
 			}
 		}
-		if takes := slices.Sorted(maps.Keys(h.takes)); !slices.Equal(takes, documented) {
+		if takes := slices.Sorted(slices.Values(h.takes)); !slices.Equal(takes, documented) {
 			t.Errorf("the bridge takes %q as oas %s's %s, and cmdDocs documents %q", takes, h.cmd, h.arg, documented)
 		}
 	}

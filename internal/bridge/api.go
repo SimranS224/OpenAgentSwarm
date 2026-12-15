@@ -704,6 +704,11 @@ func (b *Bridge) api() http.Handler {
 				continue
 			}
 			thread = p.Thread
+			if TypeLevels[p.Type] == Constitutional && !in.Person {
+				fail(w, fmt.Errorf("%s is a constitutional change (%s), whose votes are always the person's: the "+
+					"bridge sends no agent's vote on it; they vote with oas vote in a terminal", p.ID, p.Type))
+				return
+			}
 			if in.Choice == "yes" && p.Status == "open" {
 				var err error
 				if warning, err = b.committeeGuard(r.Context(), p.Type, p.Value); err != nil && !in.Force {
@@ -889,6 +894,23 @@ func (b *Bridge) api() http.Handler {
 			return
 		}
 		res, err := b.ChallengeVerdict(r.Context(), in.Challenge, in.Decision)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		j(w, res)
+	})
+	mux.HandleFunc("POST /report", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Member   string   `json:"member"`
+			Kind     string   `json:"kind"`
+			Evidence []string `json:"evidence"`
+		}
+		if err := decode(r, &in); err != nil {
+			fail(w, err)
+			return
+		}
+		res, err := b.Report(r.Context(), in.Member, in.Kind, in.Evidence)
 		if err != nil {
 			fail(w, err)
 			return
