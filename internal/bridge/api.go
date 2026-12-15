@@ -787,11 +787,32 @@ func (b *Bridge) api() http.Handler {
 			err = b.personKeyRefusalLocked(l)
 			b.mu.Unlock()
 		}
+		if err == nil {
+			var seen map[string]bool
+			if _, seen, err = b.PersonBindings(); err == nil && seen[l.Principal+"\n"+canonicalAction(l.Action)] {
+				err = errors.New("the log already holds this binding: nothing to send")
+			}
+		}
 		if err != nil {
 			fail(w, err)
 			return
 		}
 		send(w, r, personKeyAction(l.Action), "", nil, "")
+	})
+	mux.HandleFunc("GET /person-keys", func(w http.ResponseWriter, r *http.Request) {
+		bound, _, err := b.PersonBindings()
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		if p := r.URL.Query().Get("principal"); p != "" {
+			out := map[string]LoggedBinding{}
+			if lb, ok := bound[p]; ok {
+				out[p] = lb
+			}
+			bound = out
+		}
+		j(w, bound)
 	})
 	mux.HandleFunc("GET /vouch-card", func(w http.ResponseWriter, r *http.Request) {
 		c, err := b.VouchCard(r.URL.Query().Get("member"))

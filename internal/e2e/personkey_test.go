@@ -66,6 +66,8 @@ func TestPersonKeyThroughTheBridge(t *testing.T) {
 		{fc, otherSwarm, "this binding is for swarm oas1another"},
 		{fc, sign(admission, bobKey, root), "this binding is for principal " + bobPrincipal},
 		{bc, sign(admission, bobKey), "still needs a signature by " + root.Key.Fingerprint()},
+		{bc, sign(person.Line{Swarm: id, Principal: bobPrincipal, Action: person.Action{Key: bobKey.Key.String()}},
+			bobKey), "a root binding, which no one admits, is the founder's principal's"},
 	} {
 		if err := c.client.Call(ctx, "/person-key", map[string]any{"line": c.line}, nil); err == nil ||
 			!strings.Contains(err.Error(), c.want) {
@@ -106,5 +108,21 @@ func TestPersonKeyThroughTheBridge(t *testing.T) {
 		if strings.Contains(string(raw), "person") {
 			t.Fatalf("rules 5 read a binding into its state: %s", raw)
 		}
+	}
+	var logged map[string]bridge.LoggedBinding
+	if err := bc.Call(ctx, "/person-keys", nil, &logged); err != nil {
+		t.Fatal(err)
+	}
+	if f, b := logged[founderPrincipal], logged[bobPrincipal]; len(logged) != 2 || f.Key != root.Key.String() ||
+		f.Recovery != recovery.Key.String() || b.Key != bobKey.Key.String() || b.Entry == "" {
+		t.Fatalf("the bindings the log holds, as bob's bridge reads them: %+v", logged)
+	}
+	logged = nil
+	if err := fc.Call(ctx, "/person-keys?principal="+bobPrincipal, nil, &logged); err != nil || len(logged) != 1 {
+		t.Fatalf("bob's binding alone: %v, %+v", err, logged)
+	}
+	if err := fc.Call(ctx, "/person-key", map[string]any{"line": rootLine}, nil); err == nil ||
+		!strings.Contains(err.Error(), "the log already holds this binding") {
+		t.Fatalf("attaching the root line again: %v", err)
 	}
 }

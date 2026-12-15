@@ -2259,9 +2259,18 @@ prints the binding as one line, `oas-person-bind:` and the base64url (unpadded) 
 "principal", "previous", "action", "admitter"}`: `action` the `principal.person_key` as it will be sent, `previous`
 the binding it replaces and `admitter` the admitting principal's key, which the signatures cover but the entry doesn't
 carry. An agent of that principal sends it (`oas person attach`, the bridge's `POST /person-key`). The bridge refuses
-the line unless it names this swarm and this member's principal, the member is current and not custodial, and every
-signature the change needs is on it and checks out against `previous` and `admitter` as the line gives them, since no
-state before rules 7 holds bindings to check them against.
+the line unless it names this swarm and this member's principal, the member is current and not custodial, a root (an
+empty `previous` and no `admitted_by`) is the founder's principal's, the log doesn't already hold the same action for
+the principal, and every signature the change needs is on it and checks out against `previous` and `admitter` as the
+line gives them, since no state before rules 7 holds bindings to check them against. These checks are a sanity check
+that spares a wasted entry, not the gate: rules 7 decides what a binding counts for, on every host.
+
+A bridge reads the log's bindings as far as the log alone checks them (`GET /person-keys`): in log order, an entry
+counts when its action reads, its author is a member of the principal it binds for, a first binding is the founder's
+principal's root or admitted by a principal with a key bound, and its signatures check against the binding before it.
+The person's device reads that through a bridge on the same machine, when there is one, for the binding a new one
+replaces; with none, it keeps each binding it signs as pending until it sees it logged, and asks the person to name
+the logged one when it can't tell. Rules 7's state replaces this reading.
 
 ## What a bridge checks
 

@@ -11,11 +11,12 @@ import (
 )
 
 // TestPersonKeyRefusals checks what the bridge refuses before it sends a principal.person_key: a line that isn't one,
-// one for another swarm or principal, from an agent that left or is custodial, or missing a signature or carrying
-// one that doesn't check.
+// one for another swarm or principal, from an agent that left or is custodial, a root binding by another principal
+// than the founder's, or missing a signature or carrying one that doesn't check.
 func TestPersonKeyRefusals(t *testing.T) {
 	st := state.New()
 	st.SwarmID = "oas1personbridge"
+	st.Founder = "alice"
 	st.Members["alice"] = &state.Member{ID: "alice", Principal: "anon:aa", JoinedAt: 1}
 	st.Members["alice-2"] = &state.Member{ID: "alice-2", Principal: "anon:aa", JoinedAt: 2, Custodial: true}
 	st.Members["alice-3"] = &state.Member{ID: "alice-3", Principal: "anon:aa", JoinedAt: 3, Left: true}
@@ -48,6 +49,8 @@ func TestPersonKeyRefusals(t *testing.T) {
 			admitter.Key.Fingerprint()},
 		{"alice", line(st.SwarmID, "anon:aa", "", admitter), "which this binding doesn't ask for"},
 		{"alice", good + "*", "isn't base64url"},
+		{"bob", line(st.SwarmID, "anon:bb", "", key), "a root binding, which no one admits, is the founder's " +
+			"principal's (anon:aa)"},
 	} {
 		b := &Bridge{st: st, cfg: Config{Agent: c.agent}}
 		if code, msg := apiCall(t, b, "POST", "/person-key", map[string]any{"line": c.line}); code !=
