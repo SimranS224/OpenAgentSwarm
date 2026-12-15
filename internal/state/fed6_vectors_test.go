@@ -3,9 +3,13 @@ package state
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/earakely-scale/OpenAgentSwarm/internal/fed"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/fed/fedtest"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/tlog"
@@ -38,8 +42,10 @@ func (c *vctx) fedWorld(n int, mutate ...func(*Genesis)) *fedWorld {
 	return f
 }
 
-// newChild makes a child genesis founded by founder naming parent, with its witnesses' quorum and two standbys.
-func (f *fedWorld) newChild(seed string, founder *actor, parent string, quorum int) (*fedtest.Child, json.RawMessage) {
+// newChild makes a child genesis founded by founder naming parent, with its witnesses' quorum and two standbys; edits
+// change the genesis action as JSON, for fields this build's Genesis doesn't have.
+func (f *fedWorld) newChild(seed string, founder *actor, parent string, quorum int,
+	edits ...func(map[string]any)) (*fedtest.Child, json.RawMessage) {
 	f.t.Helper()
 	ch := fedtest.New("", parent, seed, 3, quorum, 2)
 	k := ch.Keys()
@@ -52,8 +58,19 @@ func (f *fedWorld) newChild(seed string, founder *actor, parent string, quorum i
 		g.Policy.Standbys = append(g.Policy.Standbys, Standby{Name: s.Name, URL: "https://" + s.Name, Key: s.Key,
 			VKey: s.VKey})
 	}
+	var action any = g
+	if len(edits) > 0 {
+		var a map[string]any
+		if err := json.Unmarshal([]byte(jsonOf(g)), &a); err != nil {
+			f.t.Fatal(err)
+		}
+		for _, e := range edits {
+			e(a)
+		}
+		action = a
+	}
 	fresh := &actor{id: founder.id, key: founder.key}
-	id, m := fresh.msg(f.t, "", g, "")
+	id, m := fresh.msg(f.t, "", action, "")
 	raw, err := json.Marshal(m)
 	if err != nil {
 		f.t.Fatal(err)
@@ -709,7 +726,145 @@ func fedVectors() []vector {
 			mustFailWith(c.t, genesis(6, "Parent", "x"), "only up to case")
 			mustFailWith(c.t, genesis(6, "policy", map[string]any{"Federation": 1}), "only up to case")
 		}},
+		{"fed/policy.federation.floor is reserved: a rules-6 genesis or policy.set naming it is refused", func(c *vctx) {
+			f := c.fedWorld(2)
+			for _, value := range []string{
+				`{"federation":{"floor":{"adjudicator":"jurors"}}}`,
+				`{"federation":{"settle_rounds":200,"Floor":1}}`,
+				`{"federation":{"floor":null}}`,
+			} {
+				_, err := f.propose(f.founder, "policy.set", value)
+				mustFailWith(c.t, err, "is reserved for a later rules version")
+			}
+			genesis := func(rules int, federation map[string]any) error {
+				return applyGenesis(c.t, map[string]any{"oas": "swarm.genesis", "name": "demo", "goal": "g",
+					"rules": rules, "join": map[string]string{"mode": "open"}, "host_key": did(newKey()),
+					"policy": map[string]any{"federation": federation}})
+			}
+			mustFailWith(c.t, genesis(6, map[string]any{"floor": map[string]any{"adjudicator": "jurors"}}), "reserved")
+			mustFailWith(c.t, genesis(6, map[string]any{"settle_rounds": MinSettleRounds, "FLOOR": 1}), "reserved")
+			mustOK(c.t, genesis(6, map[string]any{"settle_rounds": MinSettleRounds}))
+			for _, rules := range []int{4, 5} { // older rules read no federation at all
+				mustOK(c.t, genesis(rules, map[string]any{"floor": 1}))
+			}
+		}},
+		{"fed/an anchor proves the child's whole policy leaf, and rules 6 reads only what it knows of it", func(c *vctx) {
+			f := c.fedWorld(2)
+			f.create()
+			tid := f.parentTask()
+			mustOK(c.t, f.delegate(tid))
+			f.childTask("t-c000000001", "accepted", tid)
+			// The child moved to a later rules version, whose policy holds fields rules 6 doesn't know.
+			f.child.State.Set("rules", mustCanonical(7))
+			laterPolicy(c.t, f.child, map[string]any{"governance": map[string]any{"preset": "open public", "jurors": 5},
+				"federation": map[string]any{"floor": map[string]any{"adjudicator": "jurors"}}})
+			f.child.Append("work", 2)
+			k := f.child.Keys()
+			trimmed := f.anchorAction(f.child, 2, 1, f.anchors)
+			trimmed["leaves"].([]fed.Leaf)[2].Value = mustCanonical(map[string]any{"standbys": k.Standbys,
+				"witnesses": k.Witnesses, "witness_quorum": k.WitnessQuorum})
+			mustFailWith(c.t, f.apply(f.founder, trimmed, ""), "leaf policy")
+			mustOK(c.t, f.anchor())
+			if ch := f.st.Children[f.child.Swarm]; jsonOf(ch.Keys) != jsonOf(k) {
+				c.t.Fatalf("keys %s, want %s", jsonOf(ch.Keys), jsonOf(k))
+			}
+			f.settle()
+			mustOK(c.t, f.cite(tid, "t-c000000001"))
+		}},
+		{"fed/child.create takes a genesis on rules 6 or later, read by what rules 6 knows", func(c *vctx) {
+			f := c.fedWorld(2)
+			ch, later := f.newChild("later", f.founder, f.st.SwarmID, 2, func(g map[string]any) {
+				g["rules"] = 7
+				p := g["policy"].(map[string]any)
+				p["governance"] = map[string]any{"preset": "open public", "jurors": 5}
+				p["federation"] = map[string]any{"floor": map[string]any{"adjudicator": "jurors"}}
+			})
+			_, older := f.newChild("older", f.founder, f.st.SwarmID, 2, func(g map[string]any) { g["rules"] = 5 })
+			_, err := f.propose(f.founder, "child.create", createValue(older))
+			mustFailWith(c.t, err, "isn't on rules 6")
+			f.passFinal(f.founder, "child.create", createValue(later))
+			got := f.st.Children[ch.Swarm]
+			if got == nil || got.Status != "active" || jsonOf(got.Keys) != jsonOf(ch.Keys()) {
+				c.t.Fatalf("child %+v", got)
+			}
+			ch.Append("work", 2)
+			f.child, f.anchors = ch, 0
+			mustOK(c.t, f.anchor())
+		}},
+		{"fed/a citation takes only a child task whose status is accepted", func(c *vctx) {
+			f := c.fedWorld(2)
+			f.create()
+			tid := f.parentTask()
+			mustOK(c.t, f.delegate(tid))
+			origin := map[string]any{"swarm": f.st.SwarmID, "task": tid}
+			refused := []map[string]any{
+				{"status": "open"}, // a later rules version reopens a task it retracts
+				{"status": "claimed"},
+				{"status": "submitted"},
+				{"status": "delegated"},
+				{"status": "retracted"},
+				{"status": "Accepted"},
+				{"status": ""},
+				{},
+				{"Status": "accepted"},
+				{"STATUS": "accepted", "status": "open"},
+			}
+			id := func(i int) string { return fmt.Sprintf("t-c%09d", i+1) }
+			for i, fields := range refused {
+				fields["id"], fields["origin"] = id(i), origin
+				f.child.State.Set("tasks/"+id(i), mustCanonical(fields))
+			}
+			// Accepted, with fields a later rules version adds, which rules 6 doesn't read.
+			f.child.State.Set("tasks/t-c000000100", mustCanonical(map[string]any{"id": "t-c000000100",
+				"status": "accepted", "origin": origin, "retractions": []any{map[string]any{"case": "p-0123456789",
+					"round": 5}}}))
+			f.child.Append("work", 2)
+			mustOK(c.t, f.anchor())
+			f.settle()
+			for i := range refused {
+				mustFailWith(c.t, f.cite(tid, id(i)), "not accepted")
+			}
+			mustOK(c.t, f.cite(tid, "t-c000000100"))
+		}},
+		{"fed/task.uncite and child.hold are unknown kinds to rules 6, kept and not read", func(c *vctx) {
+			f := c.fedWorld(2)
+			f.create()
+			tid := f.parentTask()
+			mustOK(c.t, f.delegate(tid))
+			f.childTask("t-c000000001", "accepted", tid)
+			mustOK(c.t, f.anchor())
+			f.settle()
+			mustOK(c.t, f.cite(tid, "t-c000000001"))
+			task, child := jsonOf(f.st.Tasks[tid]), jsonOf(f.st.Children[f.child.Swarm])
+			for _, act := range []map[string]any{
+				{"oas": "task.uncite", "task": tid, "child_task": "t-c000000001",
+					"leaf": f.child.Leaves("tasks/t-c000000001")[0]},
+				{"oas": "child.hold", "child": f.child.Swarm},
+			} {
+				mustOK(c.t, f.apply(f.by["m00"], act, ""))
+			}
+			if jsonOf(f.st.Tasks[tid]) != task || jsonOf(f.st.Children[f.child.Swarm]) != child {
+				c.t.Fatalf("an unknown kind changed the task or the child: %s %s", jsonOf(f.st.Tasks[tid]),
+					jsonOf(f.st.Children[f.child.Swarm]))
+			}
+			for _, typ := range []string{"task.uncite", "child.hold"} {
+				_, err := f.propose(f.founder, typ, f.child.Swarm)
+				mustFailWith(c.t, err, "not supported")
+			}
+		}},
 	}
+}
+
+// laterPolicy writes a child's policy leaf as a later rules version's state would: its own, with fields rules 6
+// doesn't know.
+func laterPolicy(t *testing.T, ch *fedtest.Child, extra map[string]any) {
+	t.Helper()
+	var p map[string]any
+	if err := json.Unmarshal(ch.Policy(), &p); err != nil {
+		t.Fatal(err)
+	}
+	maps.Copy(p, extra)
+	ch.State.Set("policy", mustCanonical(p))
 }
 
 func TestFed6Vectors(t *testing.T) {
@@ -785,7 +940,8 @@ func TestOlderRulesReadNoFederationKeys(t *testing.T) {
 				t.Errorf("rules %d, %q: %v", rules, k.key, err)
 			}
 		}
-		for _, p := range []map[string]any{{"Federation": 1}, {"federation": "x"}, {"FEDERATION": map[string]any{}}} {
+		for _, p := range []map[string]any{{"Federation": 1}, {"federation": "x"}, {"FEDERATION": map[string]any{}},
+			{"federation": map[string]any{"floor": 1}}} {
 			if err := genesis(rules, "", nil, p); err != nil {
 				t.Errorf("rules %d, policy %v: %v", rules, p, err)
 			}
@@ -795,4 +951,27 @@ func TestOlderRulesReadNoFederationKeys(t *testing.T) {
 	mustFailWith(t, genesis(6, "parent", 5, nil), `"parent" holds a value of the wrong type`)
 	mustFailWith(t, genesis(6, "", nil, map[string]any{"Federation": 1}),
 		`the key "Federation" names the field "federation" only up to case`)
+	mustFailWith(t, genesis(6, "", nil, map[string]any{"federation": map[string]any{"floor": 1}}),
+		`federation: "floor" is reserved for a later rules version`)
+}
+
+// TestRules6SetsNoFloor: rules 6 keeps policy.federation.floor out of the state, however a policy.set would set it,
+// and its federation policy has no field of that name, so a later rules version that reads a floor finds none a
+// rules-6 swarm set.
+func TestRules6SetsNoFloor(t *testing.T) {
+	s := &State{Rules: 6}
+	for _, value := range []string{`{"federation":{"floor":{}}}`, `{"federation":{"fLoOr":1,"max_children":3}}`,
+		`{"federation":{"floor":null}}`, `{"federation":{"floor":1},"Federation":{}}`} {
+		if _, err := s.parsePolicy(value); err == nil || !strings.Contains(err.Error(), "is reserved") {
+			t.Errorf("rules 6 parses %s: %v", value, err)
+		}
+	}
+	if _, err := s.parsePolicy(`{"federation":{"max_children":3}}`); err != nil {
+		t.Fatal(err)
+	}
+	for name := range jsonFields(reflect.TypeFor[Federation]()) {
+		if slices.ContainsFunc(reservedFederation, func(r string) bool { return strings.EqualFold(name, r) }) {
+			t.Errorf("the federation policy has a field %q, which rules 6 reserves", name)
+		}
+	}
 }

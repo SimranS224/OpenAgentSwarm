@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/earakely-scale/OpenAgentSwarm/internal/fed"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
@@ -43,6 +44,29 @@ const (
 	// MinSettleRounds floors a set settle_rounds: five minutes, five reads of a child's bridge (open question 22).
 	MinSettleRounds = 100
 )
+
+// reservedFederation are the names rules 6 keeps out of policy.federation for a later rules version: floor, the least
+// governance a parent will ask of a child it cites. Rules 6 neither reads nor sets them, so a rules-6 genesis or
+// policy.set that names one, in any case, is refused rather than taken for a floor nothing enforces.
+var reservedFederation = []string{"floor"}
+
+// checkReservedFederation refuses a policy object, as JSON text, whose federation names a reserved field. Text it
+// can't read as an object of objects is left to the policy's own reading.
+func checkReservedFederation(policy []byte) error {
+	var p map[string]json.RawMessage
+	var f map[string]json.RawMessage
+	if json.Unmarshal(policy, &p) != nil || json.Unmarshal(p["federation"], &f) != nil {
+		return nil
+	}
+	for _, k := range slices.Sorted(maps.Keys(f)) {
+		for _, r := range reservedFederation {
+			if strings.EqualFold(k, r) {
+				return fmt.Errorf("federation: %q is reserved for a later rules version, and rules 6 sets no %s", k, r)
+			}
+		}
+	}
+	return nil
+}
 
 func checkFederation(p Policy) error {
 	if err := checkFedWindows(p); err != nil {
@@ -800,23 +824,53 @@ func (s *State) citeTask(index int64, act proto.Action) (string, error) {
 	if err := ct.Leaf.Verify(c.Settled.State); err != nil {
 		return t.ID, err
 	}
-	var ctask struct {
-		Status string      `json:"status"`
-		Origin *TaskOrigin `json:"origin"`
+	status, origin, err := childTask(ct.Leaf.Value)
+	if err != nil {
+		return t.ID, err
 	}
-	if err := json.Unmarshal(ct.Leaf.Value, &ctask); err != nil {
-		return t.ID, fmt.Errorf("child task: %w", err)
+	if status != "accepted" {
+		return t.ID, fmt.Errorf("the child task is %s, not accepted", status)
 	}
-	if ctask.Status != "accepted" {
-		return t.ID, fmt.Errorf("the child task is %s, not accepted", ctask.Status)
-	}
-	if ctask.Origin == nil || *ctask.Origin != (TaskOrigin{Swarm: s.SwarmID, Task: t.ID}) {
+	if origin == nil || *origin != (TaskOrigin{Swarm: s.SwarmID, Task: t.ID}) {
 		return t.ID, errors.New("the child task wasn't done for this task")
 	}
 	s.touchTask(t)
 	t.Status = "accepted"
 	t.Citation = &Citation{Child: c.ID, Task: ct.ChildTask, Size: c.Settled.Size, State: c.Settled.State, Entry: index}
 	return t.ID, nil
+}
+
+// childTask reads a cited child task's leaf by its fields' exact names, as the Python checker and any light client
+// read it: its status, "" when absent, and its origin, nil when absent or null. Other fields, a later rules version's
+// among them, are left unread, and a key that names status or origin only up to case is no status or origin.
+func childTask(v json.RawMessage) (status string, origin *TaskOrigin, err error) {
+	bad := errors.New("the child task's leaf isn't a task: an object whose status is a string and origin an object " +
+		"of strings")
+	var task, o map[string]json.RawMessage
+	if json.Unmarshal(v, &task) != nil || task == nil {
+		return "", nil, bad
+	}
+	if raw, ok := task["status"]; ok && json.Unmarshal(raw, &status) != nil {
+		return "", nil, bad
+	}
+	raw, ok := task["origin"]
+	if !ok {
+		return status, nil, nil
+	}
+	if json.Unmarshal(raw, &o) != nil {
+		return "", nil, bad
+	}
+	if o == nil {
+		return status, nil, nil
+	}
+	origin = &TaskOrigin{}
+	if raw, ok := o["swarm"]; ok && json.Unmarshal(raw, &origin.Swarm) != nil {
+		return "", nil, bad
+	}
+	if raw, ok := o["task"]; ok && json.Unmarshal(raw, &origin.Task) != nil {
+		return "", nil, bad
+	}
+	return status, origin, nil
 }
 
 // taskOrigin reads a rules-6 task.create's origin: a parent task, of the swarm the child's genesis named.

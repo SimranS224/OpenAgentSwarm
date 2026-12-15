@@ -256,6 +256,9 @@ func (s *State) parsePolicy(v string) (policyChange6, error) {
 	var c policyChange6
 	var err error
 	if s.RulesIn() >= 6 {
+		if err := checkReservedFederation([]byte(v)); err != nil {
+			return c, err
+		}
 		err = readValue(v, &c)
 	} else {
 		err = readValue(v, &c.policyChange5)

@@ -1402,6 +1402,11 @@ func (s *State) genesis(index int64, id string, m proto.Message, meta proto.Meta
 		return err
 	}
 	if g.Rules >= 6 {
+		var raw map[string]json.RawMessage
+		_ = json.Unmarshal(act.Raw, &raw)
+		if err := checkReservedFederation(raw["policy"]); err != nil {
+			return err
+		}
 		if err := checkFederation(g.Policy); err != nil {
 			return err
 		}
