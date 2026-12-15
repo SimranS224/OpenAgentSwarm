@@ -584,10 +584,25 @@ func ParsePolicyChange(v string) (PolicyChange, error) {
 	return c, nil
 }
 
-// NamedFiles lists the file digests a message names, which the host must hold before it logs the message.
+// NamedFiles lists the file digests a message names, which the host must hold before it logs the message. Besides a
+// submission's artifacts, that is the log a challenge or a verdict on one names (task.challenge, challenge.confirm,
+// challenge.reject): kinds no rules version reads, whose log a voter fetches to judge them.
 func NamedFiles(m proto.Message) []string {
 	a, ok := m.Action()
-	if !ok || a.Kind != "task.submit" {
+	if !ok {
+		return nil
+	}
+	switch a.Kind {
+	case "task.challenge", "challenge.confirm", "challenge.reject":
+		var c struct {
+			Log *Artifact `json:"log"`
+		}
+		if a.Decode(&c) != nil || c.Log == nil {
+			return nil
+		}
+		return []string{c.Log.Digest}
+	case "task.submit":
+	default:
 		return nil
 	}
 	var sub struct {

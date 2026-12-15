@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path"
@@ -429,6 +430,13 @@ func (b *Bridge) runCheck(ctx context.Context, job *checkJob, repo string, decl 
 // sandboxed runs argv in dir under checkSandbox for at most timeout, and says how it ended: passed, failed, timed
 // out, or not run, with why.
 func sandboxed(ctx context.Context, argv []string, dir, tmp string, network bool, timeout time.Duration) CheckRun {
+	return sandboxedTo(ctx, argv, dir, tmp, network, timeout, nil)
+}
+
+// sandboxedTo is sandboxed with what the command prints also written to also, when it isn't nil: a challenge's re-run
+// keeps its whole output, which the voter's verdict names.
+func sandboxedTo(ctx context.Context, argv []string, dir, tmp string, network bool, timeout time.Duration,
+	also io.Writer) CheckRun {
 	run := CheckRun{Status: CheckNotRun}
 	argv, err := checkSandbox(argv, dir, tmp, network)
 	if err != nil {
@@ -444,6 +452,10 @@ func sandboxed(ctx context.Context, argv []string, dir, tmp string, network bool
 	cmd.Env = checkEnv(tmp)
 	out := &tailWriter{max: 64 << 10}
 	cmd.Stdout, cmd.Stderr = out, out
+	if also != nil {
+		w := io.MultiWriter(out, also)
+		cmd.Stdout, cmd.Stderr = w, w
+	}
 	start := time.Now()
 	err = cmd.Run()
 	run.Started, run.Seconds = start.UTC().Format(time.RFC3339), int(time.Since(start).Seconds())

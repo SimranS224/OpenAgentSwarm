@@ -110,7 +110,7 @@ func TestReviewRefusesBadCodeSubmissions(t *testing.T) {
 		t.Fatal(err)
 	}
 	var tasks []string
-	for i := 0; i < 7; i++ {
+	for i := 0; i < 8; i++ {
 		res, err := fb.Send(ctx, map[string]any{"oas": "task.create", "title": fmt.Sprintf("change %d", i),
 			"criteria": "works", "starter": true, "repo": "lib"}, "", nil, "")
 		if err != nil {
@@ -212,6 +212,13 @@ func TestReviewRefusesBadCodeSubmissions(t *testing.T) {
 			tip := commit(dir, "replayed.py", "replays an old claim\n\n"+trailers(first.Claim))
 			return bundle(dir, "replayed", "oas-submit", "^"+head), tip
 		}},
+		{"a retraction by a task that's no repair", "carries the " + bridge.RetractsTrailer + " trailer",
+			func(task *state.Task) (string, string) {
+				dir := clone("retracts")
+				tip := commit(dir, "retracts.py", "retracts a step on its own\n\n"+trailers(task.Claim)+"\n"+
+					bridge.RetractsTrailer+": "+id+"/lib@"+head)
+				return bundle(dir, "retracts", "oas-submit", "^"+head), tip
+			}},
 		{"bundle tip isn't the head it names", "the bundle's tip is", func(task *state.Task) (string, string) {
 			dir := clone("tip")
 			commit(dir, "tip.py", "honest commit\n\n"+trailers(task.Claim))

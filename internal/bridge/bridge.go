@@ -512,6 +512,16 @@ type Bridge struct {
 	offeredSponsors map[string]bool
 	// offeredLazy are the rules-4 changes that apply unless someone objects which this agent was asked to check.
 	offeredLazy map[string]bool
+	// challenges are the challenges the log holds that the bridge reads (challenge.go), by entry id, and
+	// challengeOrder their ids in log order; derived from the log like the state. challengeRuns are this bridge's
+	// re-runs of them, challengeJobs those running, repairTried when it last sent a repair task it opened, and
+	// offeredChallenges those the agent was woken to judge.
+	challenges        map[string]*challenge
+	challengeOrder    []string
+	challengeRuns     map[string]*CheckRun
+	challengeJobs     map[string]bool
+	repairTried       map[string]time.Time
+	offeredChallenges map[string]bool
 	// tree holds the log's hashes, for the root at any size and to check an entry id against the log; tenureBase is
 	// where the current host's tenure began, and splitBy the authors whose seen didn't match this log.
 	tree       tlog.Tree
@@ -559,6 +569,8 @@ type note struct {
 	why  string
 	// filed is when this bridge filed the note, which the worker's inbox wake waits from.
 	filed time.Time
+	// quiet marks a note that doesn't wake the agent on its own: it reads it with the next wake for something else.
+	quiet bool
 }
 
 const goalChanged = "goal.changed"
@@ -977,6 +989,7 @@ func (b *Bridge) replayLocked(e host.Entry, m proto.Message, leaf []byte, line i
 			b.keyRotatedAt, b.keyRotatedBy = e.Index, eff.Author
 		}
 		b.noteEffect(e.Index, m, eff)
+		b.noteChallengeLocked(e.Index, e.ID, m, eff)
 		if len(b.alarmKeys) > 0 {
 			b.resolveRepairedLocked()
 		}
@@ -1352,11 +1365,12 @@ func clip(s string, n int) string {
 // reveals this member's sealed rules-5 verdicts as they come due (sealed.go).
 func (b *Bridge) Follow(ctx context.Context) {
 	var wg sync.WaitGroup
-	wg.Add(4)
+	wg.Add(5)
 	go func() { defer wg.Done(); b.checkpoints(ctx) }()
 	go func() { defer wg.Done(); b.relayLoop(ctx) }()
 	go func() { defer wg.Done(); b.verifyLoop(ctx) }()
 	go func() { defer wg.Done(); b.revealLoop(ctx) }()
+	go func() { defer wg.Done(); b.challengeLoop(ctx) }()
 	defer wg.Wait() // return only once nothing this started can still write to the bridge's folder
 	defer b.stopChecks()
 	backoff := proto.Paced(time.Second)
@@ -2153,6 +2167,8 @@ type Result struct {
 	// Warning is what the bridge couldn't confirm before sending, such as a committee's relay mailbox being witnessed
 	// (committeeGuard).
 	Warning string `json:"warning,omitempty"`
+	// Challenge is the short name of a challenge this message filed.
+	Challenge string `json:"challenge,omitempty"`
 }
 
 // Send signs and sends one action and waits until the replica has replayed it.

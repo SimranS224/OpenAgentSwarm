@@ -859,6 +859,39 @@ func (b *Bridge) api() http.Handler {
 		}
 		send(w, r, map[string]any{"oas": "member.sponsor", "member": in.Member}, in.Note, nil, "")
 	})
+	mux.HandleFunc("POST /challenge", func(w http.ResponseWriter, r *http.Request) {
+		var in ChallengeIn
+		if err := decode(r, &in); err != nil {
+			fail(w, err)
+			return
+		}
+		res, err := b.Challenge(r.Context(), in)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		j(w, res)
+	})
+	mux.HandleFunc("GET /challenges", func(w http.ResponseWriter, r *http.Request) {
+		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		j(w, b.Challenges(r.Context(), limit))
+	})
+	mux.HandleFunc("POST /challenge-verdict", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Challenge string `json:"challenge"`
+			Decision  string `json:"decision"`
+		}
+		if err := decode(r, &in); err != nil {
+			fail(w, err)
+			return
+		}
+		res, err := b.ChallengeVerdict(r.Context(), in.Challenge, in.Decision)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		j(w, res)
+	})
 	mux.HandleFunc("POST /profile", func(w http.ResponseWriter, r *http.Request) {
 		var in state.Profile
 		if err := decode(r, &in); err != nil {

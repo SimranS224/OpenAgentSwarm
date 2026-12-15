@@ -949,6 +949,9 @@ func checkExample(t *testing.T, c cmdText, ex string, takes map[string]bool) {
 	}
 	given := map[string]bool{}
 	for _, a := range w[len(path):] {
+		if a == "--" {
+			break // what follows is another program's command line, as oas challenge takes
+		}
 		if len(a) < 2 || a[0] != '-' {
 			continue
 		}

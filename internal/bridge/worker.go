@@ -434,12 +434,24 @@ func (b *Bridge) inboxDueLocked(unread []note) time.Time {
 	return due
 }
 
+// wakeNotesLocked is the unread notes that wake the agent: all but the quiet ones, which it reads with the next wake
+// for something else. Call with b.mu held.
+func (b *Bridge) wakeNotesLocked() []note {
+	var out []note
+	for _, n := range b.unreadNotesLocked() {
+		if !n.quiet {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
 // inboxHeld is, while the worker holds an inbox wake back, the index of the oldest unread item, when the wake is due
 // and when it is due at the latest; otherwise -1.
 func (b *Bridge) inboxHeld(now time.Time) (oldest int64, due, latest time.Time) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	unread := b.unreadNotesLocked()
+	unread := b.wakeNotesLocked()
 	if len(unread) == 0 {
 		return -1, time.Time{}, time.Time{}
 	}
@@ -558,7 +570,7 @@ func (b *Bridge) actionable() (ok bool, why string, offer string) {
 			goalReview = key
 		}
 	}
-	if unread := b.unreadNotesLocked(); len(unread) > 0 && !now.Before(b.inboxDueLocked(unread)) {
+	if unread := b.wakeNotesLocked(); len(unread) > 0 && !now.Before(b.inboxDueLocked(unread)) {
 		return true, inboxWake, ""
 	}
 	for _, t := range b.st.Tasks {
@@ -576,6 +588,9 @@ func (b *Bridge) actionable() (ok bool, why string, offer string) {
 			return true, "review " + review + " (you were drawn to review it)", ""
 		}
 		return true, "review " + review, ""
+	}
+	if cid, why := b.challengeJudgeDueLocked(); cid != "" {
+		return true, why, "challenge:" + cid
 	}
 	for _, p := range b.st.Proposals {
 		if !p.TakesVotes() || b.cfg.VoteMode(p.Type) != "auto" {
@@ -672,6 +687,11 @@ func (b *Bridge) takeTurn(ctx context.Context, why, offer string) error {
 			b.offeredLazy = map[string]bool{}
 		}
 		b.offeredLazy[pid] = true
+	} else if cid, ok := strings.CutPrefix(offer, "challenge:"); ok {
+		if b.offeredChallenges == nil {
+			b.offeredChallenges = map[string]bool{}
+		}
+		b.offeredChallenges[cid] = true
 	} else {
 		b.offeredTasks = offer
 	}
@@ -933,6 +953,7 @@ type offered struct {
 	Tasks      string   `json:"tasks,omitempty"`
 	Sponsors   []string `json:"sponsors,omitempty"`
 	Lazy       []string `json:"lazy,omitempty"`
+	Challenges []string `json:"challenges,omitempty"`
 }
 
 // saveOfferedLocked records what has been offered. Call with b.mu held.
@@ -946,6 +967,10 @@ func (b *Bridge) saveOfferedLocked() {
 		o.Lazy = append(o.Lazy, pid)
 	}
 	sort.Strings(o.Lazy)
+	for cid := range b.offeredChallenges {
+		o.Challenges = append(o.Challenges, cid)
+	}
+	sort.Strings(o.Challenges)
 	if raw, err := json.Marshal(o); err == nil {
 		os.WriteFile(filepath.Join(b.Dir, "worker-offered.json"), raw, 0o600)
 	}
@@ -971,6 +996,12 @@ func (b *Bridge) loadOffered() {
 			b.offeredLazy = map[string]bool{}
 		}
 		b.offeredLazy[pid] = true
+	}
+	for _, cid := range o.Challenges {
+		if b.offeredChallenges == nil {
+			b.offeredChallenges = map[string]bool{}
+		}
+		b.offeredChallenges[cid] = true
 	}
 }
 
