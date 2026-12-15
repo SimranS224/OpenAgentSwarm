@@ -942,7 +942,8 @@ var cmdDocs = []cmdText{
 		subcommands: []string{"person init", "person bind", "person admit", "person attach", "person status"},
 		about: []string{
 			"A person key is an Ed25519 key in OpenSSH's format: on a FIDO security key, where each signature takes a touch and a PIN, or in a file encrypted with a passphrase. It signs through ssh-keygen -Y sign in the namespace oas-person, never through ssh-agent, so anyone checks a signature with ssh-keygen -Y verify.",
-			"Its home is ~/.openagentswarm-person, never under OAS_HOME, on a device where no agent of yours runs: oas person refuses to make or use the key in an agent's session, or a key in a file beside an agent's key, and oas doctor warns of a person home on an agent's machine. Those stop mistakes; the separate device is what stops an agent.",
+			"Its home is ~/.openagentswarm-person, never under OAS_HOME or holding it, by any name, on a device where no agent of yours runs, and only its user can write it. oas person refuses to make or use the key in an agent's session, or a key in a file beside an agent's key, and oas doctor warns of a person home on an agent's machine. Those stop mistakes; the separate device is what stops an agent. Log in to the person's own account there: an account switched to with su from an agent's shell leaves the agent at the terminal.",
+			"Before it signs, oas person shows the change in plain words, the swarm, the principal, each key bound and each it replaces, the recovery key, the admitting principal, whether votes are struck, and the ssh-keygen and keys that sign, and signs only once you type yes. Read the fingerprints: a key you didn't make is someone else's.",
 			"A swarm's first binding is its founder's, the root; every later first binding is admitted by a person already bound, who knows the new person. Rules up to 6 log a binding and read nothing in it; rules 7 reads them, for the changes only people decide.",
 		},
 		links: []docLink{learnVotes},
@@ -952,7 +953,8 @@ var cmdDocs = []cmdText{
 		summary: "Make your person key, and a recovery key, in the person home.",
 		about: []string{
 			"ssh-keygen makes each key: with --sk on a security key (ed25519-sk, a PIN required at every signature), else in a file, which must have a passphrase. The recovery key replaces the key if it is lost or stolen: once your first binding is signed, move its file to storage you keep apart. Without one, a stolen key can be replaced only by the swarm's people.",
-			"It refuses to run in an agent's session, inside OAS_HOME, or, for a key in a file, on a machine that holds an agent's key. --rotate makes a new key in place of the home's, keeping the old one to sign the change when you bind it.",
+			"It refuses to run in an agent's session, inside OAS_HOME, or, for a key in a file, on a machine that holds an agent's key, and it writes over no key: a home that holds a person.json or any key file is refused, with how to recover it. --rotate makes a new key in place of the home's, keeping the old one to sign the change when you bind it.",
+			"It records the ssh-keygen it found, as an absolute path, and shows it; every signature runs that one, with an environment of the user's home, locale and terminal and no ssh-agent, so ssh-keygen asks the passphrase or PIN at the terminal. Where ssh-keygen has no security-key middleware of its own, as macOS's, name one with --sk-provider: it is recorded and shown at every signature. init takes write from group and others on the home and its files, and every right on a private key.",
 		},
 		env: personKeyEnv,
 		examples: []docExample{
@@ -968,7 +970,8 @@ var cmdDocs = []cmdText{
 		summary: "Sign the binding of your person key to your principal in a swarm, printed as a line to carry to your agent.",
 		about: []string{
 			"oas status on your agent's machine shows the swarm and your principal. A first binding is the swarm's root, the founder's before anyone else binds (--root), or an admission by a person already bound (--admitted-by their principal): tell them your key's fingerprint yourself and hand them the line for oas person admit.",
-			"A later binding replaces the one this home signed last for the principal: after oas person init --rotate it binds the new key, signed by the old key or by the recovery key if one is bound; --remove binds no key, keeping the recovery key. Each key the change needs signs, from the home or from --sign-with. The line goes to the log with oas person attach on your agent's machine.",
+			"A later binding replaces the one the swarm's log holds, read through a bridge on this machine when one answers: after oas person init --rotate it binds the new key, signed by the old key or by the recovery key if one is bound; --remove binds no key, keeping the recovery key. Each key the change needs signs, from the home or from --sign-with, with the statement on ssh-keygen's stdin, once you have read the change and typed yes. The line goes to the log with oas person attach on your agent's machine.",
+			"The home keeps each binding it signs as pending until it sees it in the log. With no bridge here, a binding signed since the last one seen logged leaves bind unable to tell which the swarm holds: it lists the --previous values to choose from, the bound key's fingerprint and the recovery key's after a comma, and oas person status on your agent's machine shows the one its log holds. A binding never logged can be signed again as it was.",
 		},
 		required: []string{"swarm", "principal"},
 		env:      personKeyEnv,
@@ -976,6 +979,7 @@ var cmdDocs = []cmdText{
 			{"oas person bind --swarm 'https://swarms.example/s/otters#oas1…' --principal anon:1a2b3c4d5e6f7a8b --root", "The founder, first."},
 			{"oas person bind --swarm oas1… --principal anon:1a2b3c4d5e6f7a8b --admitted-by anon:9e2b0c1d2e3f4a5b", "Anyone else, admitted by a person who knows them."},
 			{"oas person bind --swarm oas1… --principal anon:1a2b3c4d5e6f7a8b --sign-with /media/usb/recovery --strike", "A new key, after oas person init --rotate, signed by the recovery key, the old key's votes struck."},
+			{"oas person bind --swarm oas1… --principal anon:1a2b3c4d5e6f7a8b --previous SHA256:3fQ…,SHA256:9kd…", "On a device with no bridge, naming the binding the log holds."},
 		},
 		see:   []string{"person admit", "person attach", "status"},
 		links: []docLink{learnVotes},
@@ -984,7 +988,7 @@ var cmdDocs = []cmdText{
 		name:    "person admit",
 		summary: "Admit a person you know: check the fingerprint they told you, and sign their first binding.",
 		about: []string{
-			"It reads the line oas person bind printed for them, checks their signatures, and shows the principal and the key's fingerprint. Type the fingerprint the person told you themselves, face to face or on a call, never one an agent passed on: it signs with your key only if they match, and prints the line back for them to attach. Your key must be the one this home bound for the admitting principal.",
+			"It reads the line oas person bind printed for them, checks their signatures, and shows the change it makes as bind does: the principal, the key and recovery key it binds, and the admitting principal. The principal is as the line states it; which agents are theirs, oas members shows. Type the fingerprint the person told you themselves, face to face or on a call, never one an agent passed on: it signs with your key only if they match, and prints the line back for them to attach. Your key must be the one the log binds for the admitting principal, read through a bridge on this machine, else the one this home bound last.",
 		},
 		args:     []argText{{name: "line", about: "The line oas person bind printed, starting oas-person-bind:."}},
 		env:      personKeyEnv,
@@ -996,7 +1000,7 @@ var cmdDocs = []cmdText{
 		name:    "person attach",
 		summary: "On a machine of your agent's: have its bridge log a binding line.",
 		about: []string{
-			"The bridge checks the line is for its swarm and its principal and that every signature the change needs is on it and checks, then sends the principal.person_key. A custodial agent can't carry it. Attaching decides nothing, so an agent may run it.",
+			"The bridge checks the line is for its swarm and its principal, that every signature the change needs is on it and checks, that it replaces the binding the log holds, that a root is the founder's principal's, and that the log doesn't hold the line already, then sends the principal.person_key. Those checks save a wasted entry; rules 7 decides what a binding counts for, on every host. A custodial agent can't carry it. Attaching decides nothing, so an agent may run it.",
 		},
 		args:     []argText{{name: "line", about: "The binding's line, as oas person bind or oas person admit printed it."}},
 		env:      memberEnv,
@@ -1005,9 +1009,10 @@ var cmdDocs = []cmdText{
 	},
 	{
 		name:    "person status",
-		summary: "Show the keys in the person home and the bindings it signed.",
+		summary: "Show the keys in the person home, the bindings it signed, and the bindings this machine's logs hold.",
 		about: []string{
-			"It lists the key, the recovery key and any key --rotate retired, each by fingerprint, and each binding the home signed: the swarm, the principal and the admitting principal. It warns while the recovery key's private half is still in the home, and when an agent's key is on the machine. Text at a terminal, JSON when piped or with --json.",
+			"It lists the key, the recovery key and any key --rotate retired, each by fingerprint, the ssh-keygen and security-key middleware init recorded, and each binding the home signed: the swarm, the principal, the admitting principal, and whether it is logged or still pending. A bridge on this machine that answers marks the ones its log holds as logged.",
+			"On a machine of your agent's, with no person home, it shows the binding each membership's log holds for its principal, as --previous takes it. It warns while the recovery key's private half is still in the home, and when an agent's key is on the machine. Text at a terminal, JSON when piped or with --json.",
 		},
 		env:      []string{"OAS_PERSON_HOME", "OAS_HOME"},
 		examples: []docExample{{"oas person status", ""}},
