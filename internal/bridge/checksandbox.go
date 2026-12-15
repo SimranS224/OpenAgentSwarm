@@ -1,6 +1,7 @@
 package bridge
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -8,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 )
 
 // personalDirs are the folders under the person's home that no swarm session may read: every membership's keys, and
@@ -43,7 +45,7 @@ var toolchainDirs = []string{".elan", "go", ".cargo", ".rustup", ".cache/go-buil
 	".local/bin", ".local/lib"}
 
 // homeReads are the paths under home a check with the given read patterns may read: the toolchain folders, the
-// folders of the programs on PATH there (pathRoots), and what the patterns match there, those that exist.
+// toolchains' own folders the environment names (toolchainRoots), and what the patterns match there, those that exist.
 func homeReads(home string, read []string) []string {
 	var out []string
 	for _, d := range toolchainDirs {
@@ -51,7 +53,7 @@ func homeReads(home string, read []string) []string {
 			out = append(out, filepath.Join(home, d))
 		}
 	}
-	out = append(out, pathRoots(home)...)
+	out = append(out, toolchainRoots(home)...)
 	for _, pat := range read {
 		if checkHomeRead(pat) != nil { // a declaration that parsed can't hold one
 			continue
@@ -62,28 +64,67 @@ func homeReads(home string, read []string) []string {
 	return out
 }
 
-// pathRoots are the folders under home that hold the programs on PATH, so that a toolchain installed there runs in a
-// check: each PATH folder under home and, for one named bin, the folder above it, the toolchain's own (a Go installed
-// under home, as CI runners and golang.org/dl install it, reads its GOROOT there). Never home itself nor ~/.local,
-// whose other folders hold the person's files; a credential folder among them is closed again, as for read.
-func pathRoots(home string) []string {
+// toolchainRoots are the toolchains' own folders under home that this machine's settings name, read as a check
+// starts, so that a toolchain installed outside toolchainDirs runs in it: Go's GOROOT, GOPATH and GOMODCACHE as go
+// env reports them (GitHub's macOS runners keep Go under the runner's home), and those Lean's, Rust's and Node's
+// variables name. A folder opens only if it lies under home, isn't home itself, and isn't a credential or denied
+// folder nor inside one; one that holds such a folder has it closed again, as toolchainDirs do. A PATH entry opens
+// nothing: ~/bin's parent is home.
+func toolchainRoots(home string) []string {
+	dirs := append(goEnv(), os.Getenv("ELAN_HOME"), os.Getenv("CARGO_HOME"), os.Getenv("RUSTUP_HOME"),
+		os.Getenv("NVM_DIR"))
 	var out []string
-	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
-		if !filepath.IsAbs(dir) {
+	for _, d := range dirs {
+		if !filepath.IsAbs(d) { // unset, too
 			continue
 		}
-		dir = realPath(dir)
-		if !strings.HasPrefix(dir, home+string(filepath.Separator)) {
+		d = realPath(d)
+		if !strings.HasPrefix(d, home+string(filepath.Separator)) || closedFolder(home, d) {
 			continue
 		}
-		if up := filepath.Dir(dir); filepath.Base(dir) == "bin" && up != home && up != filepath.Join(home, ".local") {
-			dir = up
-		}
-		if _, err := os.Stat(dir); err == nil {
-			out = append(out, dir)
+		if _, err := os.Stat(d); err == nil {
+			out = append(out, d)
 		}
 	}
 	return out
+}
+
+// closedFolder reports whether dir, under home, is a credential folder or a denied one, or lies inside one.
+func closedFolder(home, dir string) bool {
+	closed := deniedDirs()
+	for _, c := range credentialPaths {
+		closed = append(closed, filepath.Join(home, c))
+	}
+	for _, c := range closed {
+		c = strings.ToLower(realPath(c))
+		if d := strings.ToLower(dir); d == c || strings.HasPrefix(d, c+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
+}
+
+// goEnv is how toolchainRoots asks this machine's Go for its folders: go env's GOROOT, GOPATH (each of its folders)
+// and GOMODCACHE, run from the root folder so no module's go line picks another toolchain, and nothing when there's no
+// go on PATH or it doesn't answer within 10 seconds.
+func goEnv() []string {
+	bin, err := exec.LookPath("go")
+	if err != nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bin, "env", "GOROOT", "GOPATH", "GOMODCACHE")
+	cmd.Dir = string(filepath.Separator)
+	out, err := cmd.Output()
+	if err != nil {
+		return nil
+	}
+	var dirs []string
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		dirs = append(dirs, filepath.SplitList(strings.TrimSpace(line))...)
+	}
+	return dirs
 }
 
 // sandboxHome is the person's home folder as the sandbox matches it, or "" when there is none to close.
