@@ -208,7 +208,7 @@ set), as an `ssh-ed25519` key and the identity as a security key.
 ### `sshsig` (`person/sshsig.json`)
 
 SSHSIG signatures under a person `key` of a `message` (a statement, as UTF-8), with `valid`, `source` (how it was
-made) and `openssh`, whether `ssh-keygen -Y verify` takes it (absent where builds differ: OpenSSH 9.6 on OpenSSL takes an S not reduced, and 10.5 on LibreSSL doesn't). The `ssh-ed25519` ones are
+made) and `openssh`, whether `ssh-keygen -Y verify` takes it (absent where builds differ: OpenSSH 9.6 on OpenSSL takes an S not reduced and the forgeries under small-order keys, and 10.5 on LibreSSL takes neither). The `ssh-ed25519` ones are
 what `ssh-keygen -Y sign -n oas-person` writes, byte for byte, since Ed25519 is deterministic; `internal/person`'s
 tests sign again with `ssh-keygen` where it is installed and compare. Stock `ssh-keygen` signs with a security key only
 through a FIDO authenticator, so the `sk-ssh-ed25519@openssh.com` ones are built in Go from OpenSSH's `PROTOCOL.u2f`,

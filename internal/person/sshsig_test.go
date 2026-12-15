@@ -165,7 +165,7 @@ func TestOpenSSHTakesWhatPersonAccepts(t *testing.T) {
 			t.Errorf("%q: person accepts it, ssh-keygen doesn't: %s", v.Name, out)
 		}
 		if v.OpenSSH != nil && ok != *v.OpenSSH {
-			t.Errorf("%q: ssh-keygen -Y verify says %v, the vector says %v: %s", v.Name, ok, v.OpenSSH, out)
+			t.Errorf("%q: ssh-keygen -Y verify says %v, the vector says %v: %s", v.Name, ok, *v.OpenSSH, out)
 		}
 		checked++
 	}

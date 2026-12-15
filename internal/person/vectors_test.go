@@ -268,10 +268,11 @@ func sigVectors(t *testing.T) []sigVector {
 	for _, w := range []int{0, 10} {
 		k := person.Key{Type: person.TypeEd25519, Pub: persontest.SmallOrder[w].Pub}
 		add("forged under a small-order key: "+persontest.SmallOrder[w].Name, forged, k, bind, persontest.Forged(k),
-			no)
+			nil)
 	}
 	skWeak := person.Key{Type: person.TypeSKEd25519, Pub: persontest.SmallOrder[0].Pub, App: "ssh:"}
-	add("forged under a small-order security key: the identity", forged, skWeak, bind, persontest.Forged(skWeak), no)
+	add("forged under a small-order security key: the identity", forged, skWeak, bind, persontest.Forged(skWeak),
+		nil)
 	ecKey := wire(nil, []byte("ecdsa-sha2-nistp256"), []byte("nistp256"), append([]byte{4}, bytes.Repeat([]byte{7}, 64)...))
 	add("an ECDSA key", "persontest", alice.Key, bind, persontest.Blob(ecKey, 1, person.Namespace, nil, "sha512",
 		wire(nil, []byte("ecdsa-sha2-nistp256"), bytes.Repeat([]byte{1}, 72))), no)
