@@ -2,7 +2,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { expect, test, type Page } from "@playwright/test";
 import { listen } from "./checks.mts";
-import { fetchFresh } from "./pages.mts";
+import { fetchFresh } from "./fresh.mts";
 import { HOST, OUT_OF_TIME, XSS } from "./fake-index.mjs";
 
 const BIG = `/s/${HOST}/big`;

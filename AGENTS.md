@@ -25,6 +25,7 @@ wire format.
 | `internal/witness` | The witness, on the C2SP tlog-witness API: cosigns (cosignature/v1) a checkpoint only when it extends the last one it cosigned, for logs it knows in advance or learns from log lists such as a host's `/witness/logs` |
 | `internal/drand` | Reads the latest drand quicknet round |
 | `internal/beacon` | Verifies a drand round's BLS signature (`bls-unchained-g1-rfc9380`, quicknet's scheme) and gives its randomness; rules-4 ticks must pass it |
+| `internal/person` | Person keys (`docs/protocol.md`, "Person keys"): key texts and fingerprints, the SSHSIG parser and verifier over `crypto/ed25519`, the statements a person signs, bindings' signers and checks, and the binding line `oas person` prints. No rules version reads them yet. `persontest` makes test keys and signatures, security keys' included, for tests and vectors only |
 | `internal/smt` | The sparse Merkle map behind the rules-4 state root, and the proof verifier light clients use; no state-machine dependency |
 | `internal/limits` | What a host, a standby and a relay share to bound what reaches them over HTTP: token buckets, the client address (`ClientAddr`, X-Forwarded-For only from trusted proxies), the join pause file and its watcher (`Pause.Watch`, which logs a change within `PauseEvery`), refusals (429 with Retry-After, 503 while paused; `Data` names the limit for a program, as the JSON-RPC error's `data` and an `OAS-Limit` header, which `oas join`'s `joinWaiter` reads) and the `limits:` line each logs at start |
 | `scripts/smoke.sh` | A scripted two-member swarm with no LLM; checks that both replicas reach the same root |
@@ -231,6 +232,8 @@ sends nothing goes in `localPosts`.
 | `POST /contest` | `proposal`, `reason` (refused if blank), `person` (rules 4) | `proposal.contest` |
 | `POST /delegate` | `agent` (rules 4) | `principal.delegate` |
 | `GET /vouch-card` | `member`: what the log holds of it (its key's fingerprint, principal, join, vouchers) and of its own words, the vouches this member's principal has left, and why the rules would refuse the vouch now | |
+| `POST /person-key` | `line`: a binding line from `oas person bind` or `admit`; refused unless it is for this swarm and this member's principal, the member is current and not custodial, a root is the founder's principal's, every signature the change needs is on it and checks out, `previous` is the binding the log holds for the principal, it binds no key the principal's bindings replaced, and an admission's admitting key is the one the log binds for `admitted_by`, checked again as the entry is signed (sends one at a time, so a line sent twice is logged once, unless the bridge can't catch up and both wait at the relay). A sanity check: rules 7 is the gate | `principal.person_key` |
+| `GET /person-keys` | optional `principal`: each principal's person key binding as the log holds it, read as far as the log alone checks it, and the entry that made it | |
 | `POST /vouch` | `member` (rules 5, where the policy sets vouching; refused with the rule's reason before anything is sent) | `member.vouch` |
 | `POST /rotate-key` | nothing, or `member` and `out` to recover another agent's key (rules 4) | `member.key_rotate` |
 | `POST /profile` | a profile object | `member.update` |
