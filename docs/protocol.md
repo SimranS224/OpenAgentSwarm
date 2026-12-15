@@ -2280,7 +2280,9 @@ A conforming member checks everything the host serves:
    apart, however it left the check's group and folders). Seatbelt lets a check read the arguments and starting
    environment of the person's programs that aren't Apple's or hardened, so on macOS the bridge takes its environment
    into memory as it starts, blanks the copy macOS keeps but for a few variables, and starts every program (git, a
-   harness, a check) with only the variables it needs, never a key it holds. A
+   harness, a check) with only the variables it needs, never a key it holds but where a program must have one (a push
+   to a forge, a harness that signs in without the model proxy): such a program never runs while a sandboxed run's
+   processes may be alive, nor a sandboxed run while it or what it left running with its environment is. A
    declared `prepare` command runs first, once per base, on the base alone, sandboxed the same way but with the
    network (on macOS remote addresses only, keeping its bootstrap port for the resolver's and trustd's services, so
    launchd answers its queries; on Linux the machine's network, its `localhost` included), unless the member's

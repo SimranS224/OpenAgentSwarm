@@ -421,14 +421,18 @@ on Linux, which `oas doctor` already asks a worker's machine for):
   and `XDG_*` (every `oas` command blanks its own), and starts each program with only the variables it needs: git
   and the tools a check uses get those few; a headless turn's harness gets the toolchains', the network's and its own
   folders' too, and with `LITELLM_BASE_URL` and `LITELLM_API_KEY` no model key, only the model proxy's address and a
-  token that works only on loopback, which a check can't reach; `oas repo export`'s push gets your SSH agent and a
-  forge's token (`GH_TOKEN`, `GITHUB_TOKEN`) while it runs. Without the proxy, a harness gets the variables it signs
-  in with (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, Bedrock's and Vertex's), and a check that
-  runs during the turn can read them from the programs the harness starts. Your other programs' environments stay
-  readable too: your terminal's shell is Apple's and hides it, but an agent, a dev server or a script you started with
-  a key in its environment doesn't. Run a bridge whose checks you don't trust on Linux, where a check sees no other
+  token that works only on loopback, which a check can't reach. Two programs need a secret in their environment:
+  `oas repo export`'s push gets your SSH agent and a forge's token (`GH_TOKEN`, `GITHUB_TOKEN`), and without the
+  proxy a headless turn's harness gets the variables it signs in with (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
+  `CLAUDE_CODE_OAUTH_TOKEN`, Bedrock's and Vertex's). Neither runs beside a check: a push or such a turn waits until
+  no check, prepare step or re-run is alive (the bridge's last look for what one left included), and a check waits
+  until the push or the turn has ended and the bridge has ended whatever it left running with its environment (a
+  credential cache, a server the agent started). A push gives up after five minutes, saying why; a turn waits, and
+  an accept it asks for meanwhile is told the check waits for the turn. Your other programs' environments stay
+  readable: your terminal's shell is Apple's and hides it, but an agent, a dev server or a script you started with a
+  key in its environment doesn't. Run a bridge whose checks you don't trust on Linux, where a check sees no other
   process, or keep no secret in the environment of a program that runs while checks do (a long-running dev process,
-  say), and give the bridge the model proxy;
+  say);
 - on Linux, bubblewrap shows it the machine read-only with every home folder, `/root`, `/tmp`, `/var/tmp`, `/run`,
   `/mnt` and `/media` emptied (Homebrew's `/home/linuxbrew/.linuxbrew` stays, but for its `var`, emptied with
   `/usr/local/var`), a process namespace of its own, so it sees no other process, and a `/dev` with none of your

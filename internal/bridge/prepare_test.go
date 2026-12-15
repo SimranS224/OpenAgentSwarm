@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -324,5 +326,56 @@ keep = [".lake"]
 	}
 	if !strings.HasPrefix(tr.PrepareNetwork, "none: ") {
 		t.Errorf("the trust report says the prepare step reaches %q", tr.PrepareNetwork)
+	}
+}
+
+// TestTLSProbe is the program TestAPrepareStepChecksCertificates runs in a prepare step: with OAS_TLS_PROBE it fetches
+// that address with Go's client, which checks the certificate through trustd, and prints the status. Run on its own,
+// it does nothing.
+func TestTLSProbe(t *testing.T) {
+	url := os.Getenv("OAS_TLS_PROBE")
+	if url == "" {
+		return
+	}
+	r, err := (&http.Client{Timeout: 20 * time.Second}).Get(url)
+	if err != nil {
+		fmt.Println("error:", err)
+		os.Exit(1)
+	}
+	r.Body.Close()
+	fmt.Println("go:", r.Status)
+	os.Exit(0)
+}
+
+// TestAPrepareStepChecksCertificates fetches an https address from a prepare step on macOS, with the system's curl,
+// which asks the TrustEvaluationAgent, and with Go's client, which asks trustd: both check the certificate, so a
+// prepare step fetches its dependencies. It needs the internet, and skips where curl outside the sandbox can't reach.
+func TestAPrepareStepChecksCertificates(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("the Mach services a certificate check asks are macOS's")
+	}
+	needSandbox(t)
+	const url = "https://example.com/"
+	curl := exec.Command("/usr/bin/curl", "-sS", "--max-time", "20", "-o", "/dev/null", url)
+	if out, err := curl.CombinedOutput(); err != nil {
+		t.Skipf("no internet here: %v %s", err, out)
+	}
+	tree, tmp := checkDirs(t)
+	self, err := os.ReadFile(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	probe := filepath.Join(tmp, "probe.test")
+	if err := os.WriteFile(probe, self, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("OAS_TLS_PROBE", url)
+	script := `/usr/bin/curl -sS --max-time 20 -o /dev/null -w "curl: %{http_code}\n" "$OAS_TLS_PROBE" && ` +
+		`"$0" -test.run='^TestTLSProbe$'`
+	run := sandboxed(context.Background(), []string{"sh", "-c", script, probe}, tree, tmp, true, time.Minute,
+		CheckDecl{Env: []string{"OAS_TLS_PROBE"}})
+	if run.Status != CheckPassed || !strings.Contains(run.Output, "curl: 200\n") ||
+		!strings.Contains(run.Output, "go: 200 OK\n") {
+		t.Fatalf("a prepare step's certificate checks: %+v", run)
 	}
 }

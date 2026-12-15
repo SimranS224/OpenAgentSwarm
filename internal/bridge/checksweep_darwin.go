@@ -144,16 +144,20 @@ func runMark() (string, error) {
 
 // sweepCheck ends what watchCheck didn't see of a run: every process this run's sandbox holds (sweepRun), wherever
 // it went, then every one whose working folder or an open file lies in dirs, a check's tree and temporary folder.
-// It sweeps the run's processes again a few seconds later, then removes mark.
-func sweepCheck(since time.Time, mark string, dirs ...string) {
-	if mark != "" {
-		sweepRun(since, mark)
-		time.AfterFunc(sweepAgain, func() {
-			sweepRun(since, mark)
-			os.Remove(mark)
-		})
+// It sweeps the run's processes again a few seconds later, then removes mark and calls done.
+func sweepCheck(since time.Time, mark string, done func(), dirs ...string) {
+	if mark == "" {
+		sweepDirs(since, dirs...)
+		done()
+		return
 	}
+	sweepRun(since, mark)
 	sweepDirs(since, dirs...)
+	time.AfterFunc(sweepAgain, func() {
+		sweepRun(since, mark)
+		os.Remove(mark)
+		done()
+	})
 }
 
 // sweepRun kills every process of this user started since the run did whose sandbox lets it write mark, and so is
@@ -244,3 +248,31 @@ func sweepDirs(since time.Time, dirs ...string) {
 
 // lsofTimeout bounds sweepCheck's lsof, which a file system that doesn't answer (a network mount) can hold up.
 const lsofTimeout = 30 * time.Second
+
+// endMarked kills every process of this user started since whose starting environment holds the variable mark
+// (KERN_PROCARGS2, which a check could read too): what a program the bridge started with a secret left running, such
+// as a credential cache or a server a headless turn started. It lists them again until none is left.
+func endMarked(since time.Time, mark string) {
+	me, want := os.Getpid(), []byte(mark)
+	for range 10 {
+		procs, err := userProcs()
+		if err != nil {
+			return
+		}
+		killed := 0
+		for _, p := range procs {
+			pid := int(p.Proc.P_pid)
+			if pid == me || time.Unix(p.Proc.P_starttime.Unix()).Before(since.Add(-time.Second)) {
+				continue
+			}
+			if args, err := unix.SysctlRaw("kern.procargs2", pid); err == nil && bytes.Contains(args, want) &&
+				syscall.Kill(pid, syscall.SIGKILL) == nil {
+				killed++
+			}
+		}
+		if killed == 0 {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}

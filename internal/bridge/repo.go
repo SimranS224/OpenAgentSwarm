@@ -1043,12 +1043,42 @@ func (b *Bridge) RepoExport(ctx context.Context, name, remote, branch string) (s
 	if branch == "" {
 		branch = "main"
 	}
-	cmd := exec.CommandContext(ctx, "git", "-c", "core.hooksPath=/dev/null", "-c", "gc.autoDetach=false", "-c",
-		"maintenance.autoDetach=false", "push", remote, r.Head+":refs/heads/"+branch)
-	cmd.Dir = b.mirrorDir(name)
-	cmd.Env = childEnv(slices.Concat(forgeEnv, netEnv), "GIT_TERMINAL_PROMPT=0")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return "", fmt.Errorf("push: %v: %s", err, out)
+	if err := pushTo(ctx, b.mirrorDir(name), remote, r.Head+":refs/heads/"+branch); err != nil {
+		return "", err
 	}
 	return r.Head, nil
+}
+
+// pushWait is how long a push waits for the sandboxed runs on this machine to end before it gives up.
+var pushWait = 5 * time.Minute
+
+// pushTo pushes refspec from the repository in dir to remote, signing in with the person's SSH agent or a forge's
+// token (forgeEnv). No sandboxed run is alive meanwhile (secrets): on macOS a check would read the token where git
+// and its helpers started with it. It waits up to pushWait for the runs alive now to end, and ends what the push
+// left running with its environment (a credential cache, say) before one may start.
+func pushTo(ctx context.Context, dir, remote, refspec string) error {
+	wctx, cancel := context.WithTimeout(ctx, pushWait)
+	leave, err := secrets.enter(wctx, gateHold)
+	cancel()
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return fmt.Errorf("push: a repository check, prepare step or challenge re-run is running on this machine, and "+
+			"git would push with your forge's token beside it, which a check can read on macOS; waited %s, try again "+
+			"once it has ended (oas task shows how a check stands)", pushWait)
+	}
+	mark, start := holdMark(), time.Now()
+	defer func() {
+		endMarked(start, mark)
+		leave()
+	}()
+	cmd := exec.CommandContext(ctx, "git", "-c", "core.hooksPath=/dev/null", "-c", "gc.autoDetach=false", "-c",
+		"maintenance.autoDetach=false", "push", remote, refspec)
+	cmd.Dir = dir
+	cmd.Env = childEnv(slices.Concat(forgeEnv, netEnv), "GIT_TERMINAL_PROMPT=0", mark)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("push: %v: %s", err, out)
+	}
+	return nil
 }

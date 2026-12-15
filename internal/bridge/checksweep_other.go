@@ -15,7 +15,10 @@ func watchCheck(*exec.Cmd) *checkProcs { return nil }
 
 func (*checkProcs) end() {}
 
-func sweepCheck(time.Time, string, ...string) {}
+func sweepCheck(_ time.Time, _ string, done func(), _ ...string) { done() }
 
 // runMark is a file only macOS's sandbox uses (seatbelt).
 func runMark() (string, error) { return "", nil }
+
+// endMarked has nothing to do off macOS, where no check reads another process's environment.
+func endMarked(time.Time, string) {}
