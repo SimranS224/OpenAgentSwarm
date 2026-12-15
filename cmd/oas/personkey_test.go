@@ -25,6 +25,7 @@ import (
 // with plain set), and -Y sign signs its stdin with the key at -f. It records each call.
 type fakeKeygen struct {
 	plain bool
+	says  string // printed at every run, before what ssh-keygen prints of its own
 	calls []keygenCall
 	keys  map[string]persontest.Signer // by the key's text, read from the .pub beside the file it signs with
 }
@@ -42,6 +43,11 @@ func (f *fakeKeygen) run(c keygenCall) ([]byte, error) {
 	if !filepath.IsAbs(path) {
 		return nil, fmt.Errorf("fake ssh-keygen: -f %s isn't absolute", path)
 	}
+	said := c.said
+	if said == nil {
+		said = io.Discard
+	}
+	io.WriteString(said, f.says)
 	switch {
 	case slices.Contains(args, "-t"):
 		seed := sha256.Sum256(fmt.Appendf(nil, "%s %d", path, len(f.calls))) // a new key at each init
@@ -54,6 +60,7 @@ func (f *fakeKeygen) run(c keygenCall) ([]byte, error) {
 		if err := os.WriteFile(path, priv, 0o600); err != nil {
 			return nil, err
 		}
+		fmt.Fprintf(said, "Your identification has been saved in %s\n", path)
 		return nil, os.WriteFile(path+".pub", []byte(s.Key.String()+" oas person key\n"), 0o644)
 	case slices.Contains(args, "-y"):
 		if f.plain {
@@ -179,6 +186,9 @@ func newPersonWorld(t *testing.T) *personWorld {
 	sshKeygen = w.keygen.run
 	lookSSHKeygen = func() (string, error) { return fakeKeygenPath, nil }
 	checkExecutable = func(p string) (string, error) {
+		if real, err := filepath.EvalSymlinks(p); err == nil && w.installed[real] {
+			return real, nil
+		}
 		if w.installed[p] {
 			return p, nil
 		}
@@ -339,17 +349,24 @@ func TestPersonKeyRefusals(t *testing.T) {
 	if len(w.keygen.calls) != 0 {
 		t.Fatalf("ssh-keygen ran before the refusals: %v", w.keygen.calls)
 	}
-	provider := filepath.Join(w.home, "libsk.so")
-	if err := os.WriteFile(provider, []byte("middleware"), 0o644); err != nil {
+	real := filepath.Join(w.home, "libsk.so.1")
+	if err := os.WriteFile(real, []byte("middleware"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	w.installed[provider] = true
+	w.installed[real] = true
+	provider := filepath.Join(w.home, "libsk.so")
+	if err := os.Symlink(real, provider); err != nil {
+		t.Fatal(err)
+	}
 	var out bytes.Buffer
 	if err := personInit(&out, true, true, false, false, provider, ""); err != nil {
 		t.Fatalf("security keys beside an agent's key, from a person at a terminal: %v", err)
 	}
+	// The provider that loads is the file checkProgram checked, by SSH_SK_PROVIDER: a -w would name the link, which
+	// can be pointed elsewhere after the check, and would override the variable.
 	if c := w.keygen.calls[0]; !strings.Contains(strings.Join(c.args, " "), "-t ed25519-sk -O verify-required") ||
-		!slices.Contains(c.args, "-w") || c.path != fakeKeygenPath || c.provider != provider ||
+		slices.Contains(c.args, "-w") || c.path != fakeKeygenPath || c.provider != real ||
+		!slices.Contains(keygenEnv(c.home, c.provider), "SSH_SK_PROVIDER="+real) ||
 		!strings.Contains(out.String(), "ssh-keygen: "+fakeKeygenPath) || !strings.Contains(out.String(), provider) {
 		t.Fatalf("a security key made with %+v:\n%s", c, out.String())
 	}

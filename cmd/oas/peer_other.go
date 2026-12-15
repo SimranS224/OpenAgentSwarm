@@ -2,12 +2,9 @@
 
 package main
 
-import (
-	"errors"
-	"net"
-)
+import "net"
 
-// peerUID can't say who is at a socket's other end on this system, so oas person asks no bridge here.
-func peerUID(net.Conn) (int, error) {
-	return 0, errors.New("this system doesn't say whose process is at a socket's other end")
+// peerUID can't say who is at a socket's other end on this system, so oas person asks no bridge here. Tests swap it.
+var peerUID = func(net.Conn) (int, error) {
+	return 0, errNoPeerCredentials
 }

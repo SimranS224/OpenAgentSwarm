@@ -331,6 +331,67 @@ func TestPeerMine(t *testing.T) {
 		errNotMyBridge) || asked.Load() != 1 {
 		t.Errorf("a bridge another user's process answers: %v, asked %d times", err, asked.Load())
 	}
+	keep := peerUID
+	defer func() { peerUID = keep }()
+	peerUID = func(net.Conn) (int, error) { return os.Getuid() + 1, nil }
+	if err := peerMine(conn); !errors.Is(err, errNotMyBridge) || errors.Is(err, errNoPeerCredentials) {
+		t.Errorf("a socket another uid answers: %v", err)
+	}
+	if err := bridge.NewCheckedPassiveClient(dir, peerMine).Call(ctx, "/status", nil, &st); !errors.Is(err,
+		errNotMyBridge) || asked.Load() != 1 {
+		t.Errorf("a bridge another uid answers: %v, asked %d times", err, asked.Load())
+	}
+	peerUID = func(net.Conn) (int, error) { return 0, errNoPeerCredentials }
+	if err := peerMine(conn); !errors.Is(err, errNotMyBridge) || !errors.Is(err, errNoPeerCredentials) {
+		t.Errorf("a system that doesn't say who answers: %v", err)
+	}
+}
+
+// TestPersonAsksOnlyItsOwnBridge checks bridgeBinding takes the answer of a bridge whose socket a process of this
+// user's answers, refuses one another uid answers, and, where the system doesn't say who answers, asks none: in each
+// refusal the bridge is sent no request.
+func TestPersonAsksOnlyItsOwnBridge(t *testing.T) {
+	h, err := os.MkdirTemp("", "peer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(h)
+	t.Setenv("HOME", h)
+	t.Setenv("OAS_HOME", filepath.Join(h, "oas"))
+	dir := filepath.Join(h, "oas", "swarms", "oas1peer", "cx-otter")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := bridge.WriteConfig(dir, bridge.Config{SwarmID: "oas1peer"}); err != nil {
+		t.Fatal(err)
+	}
+	l, err := net.Listen("unix", bridge.SocketPath(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	var asked atomic.Int32
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked.Add(1)
+		w.Write([]byte(`{"anon:1":{"key":"ssh-ed25519 AAAA","entry":"sha256:e"}}`))
+	})}
+	go srv.Serve(l)
+	defer srv.Close()
+	keep := peerUID
+	defer func() { peerUID = keep }()
+	if got, lb, ok, err := bridgeBinding("oas1peer", "anon:1"); err != nil || !ok || got != dir ||
+		lb.Key != "ssh-ed25519 AAAA" || asked.Load() != 1 {
+		t.Fatalf("this user's bridge: %q %+v %v %v, asked %d times", got, lb, ok, err, asked.Load())
+	}
+	peerUID = func(net.Conn) (int, error) { return os.Getuid() + 1, nil }
+	if _, _, ok, err := bridgeBinding("oas1peer", "anon:1"); !errors.Is(err, errNotMyBridge) || ok ||
+		asked.Load() != 1 {
+		t.Errorf("a bridge another uid answers: %v %v, asked %d times", ok, err, asked.Load())
+	}
+	peerUID = func(net.Conn) (int, error) { return 0, errNoPeerCredentials }
+	if _, _, ok, err := bridgeBinding("oas1peer", "anon:1"); err != nil || ok || asked.Load() != 1 {
+		t.Errorf("a system that doesn't say who answers: %v %v, asked %d times", ok, err, asked.Load())
+	}
 }
 
 // TestPersonRunsTheProgramItChecked checks the ssh-keygen that runs is the file checkProgram checked, its links
@@ -418,17 +479,12 @@ func TestPersonInitChecksTheHomeItMade(t *testing.T) {
 	}
 }
 
-// TestPersonInitChangesNothingALinkedHomePointsTo checks init refuses a person home that is a link before it changes
-// any permission, so the folder the link points to and its files keep theirs, and that a link in a home it does fix
-// changes nothing it points to.
+// TestPersonInitChangesNothingALinkedHomePointsTo checks init refuses a person home that is a link, or holds one,
+// and that the folder and file the links point to keep their permissions. Two layers keep them, each tested alone
+// below: the place check before fixHomePerms, and fixHomePerms' descriptors that follow no link.
 func TestPersonInitChangesNothingALinkedHomePointsTo(t *testing.T) {
 	w := newPersonWorld(t)
-	victim := filepath.Join(w.home, "victim")
-	os.Mkdir(victim, 0o755)
-	os.Chmod(victim, 0o755)
-	shared := filepath.Join(victim, "shared.txt")
-	os.WriteFile(shared, []byte("shared"), 0o664)
-	os.Chmod(shared, 0o664)
+	victim, shared := linkVictim(t, w.home)
 	os.Symlink(victim, w.as("person"))
 	if err := personInit(io.Discard, false, false, true, false, "", ""); err == nil ||
 		!strings.Contains(err.Error(), "is a link") {
@@ -441,9 +497,95 @@ func TestPersonInitChangesNothingALinkedHomePointsTo(t *testing.T) {
 		!strings.Contains(err.Error(), "is a link") {
 		t.Errorf("init in a home holding a link: %v", err)
 	}
+	victimKept(t, victim, shared)
+}
+
+// TestPersonInitChecksThePlaceBeforeFixingIt checks init refuses a home that is a link before fixHomePerms runs, with
+// fixHomePerms swapped for one that changes permissions through the links.
+func TestPersonInitChecksThePlaceBeforeFixingIt(t *testing.T) {
+	w := newPersonWorld(t)
+	keep := fixHomePerms
+	t.Cleanup(func() { fixHomePerms = keep })
+	fixHomePerms = func(home string) error {
+		os.Chmod(home, 0o700)
+		entries, _ := os.ReadDir(home)
+		for _, e := range entries {
+			os.Chmod(filepath.Join(home, e.Name()), 0o600)
+		}
+		return nil
+	}
+	victim, shared := linkVictim(t, w.home)
+	os.Symlink(victim, w.as("person"))
+	if err := personInit(io.Discard, false, false, true, false, "", ""); err == nil ||
+		!strings.Contains(err.Error(), "is a link") {
+		t.Errorf("init in a home that is a link: %v", err)
+	}
+	victimKept(t, victim, shared)
+}
+
+// TestFixHomePermsFollowsNoLink checks fixHomePerms, called with no place check before it, changes nothing a home
+// that is a link points to, nor what a link in a home points to, and still fixes the home and its own files.
+func TestFixHomePermsFollowsNoLink(t *testing.T) {
+	w := newPersonWorld(t)
+	victim, shared := linkVictim(t, w.home)
+	linked := filepath.Join(w.home, "linked")
+	os.Symlink(victim, linked)
+	if err := fixHomePerms(linked); err != nil {
+		t.Errorf("a home that is a link: %v", err)
+	}
+	home := filepath.Join(w.home, "person")
+	os.Mkdir(home, 0o755)
+	os.Chmod(home, 0o755)
+	key := filepath.Join(home, "key")
+	os.WriteFile(key, []byte("key"), 0o644)
+	os.Chmod(key, 0o644)
+	os.Symlink(shared, filepath.Join(home, "key.pub"))
+	if err := fixHomePerms(home); err != nil {
+		t.Fatal(err)
+	}
+	victimKept(t, victim, shared)
+	for p, want := range map[string]os.FileMode{home: 0o700, key: 0o600} {
+		if fi, err := os.Lstat(p); err != nil || fi.Mode().Perm() != want {
+			t.Errorf("fixHomePerms left %s at %v, not %v", p, fi.Mode().Perm(), want)
+		}
+	}
+	// The home swapped for a link once fixHomePerms has opened it: the folder it opened is the one it changes.
+	keep := homeOpened
+	t.Cleanup(func() { homeOpened = keep })
+	moved := filepath.Join(w.home, "moved")
+	homeOpened = func(h string) {
+		if err := os.Rename(h, moved); err != nil {
+			t.Fatal(err)
+		}
+		os.Symlink(victim, h)
+	}
+	os.Chmod(home, 0o755)
+	if err := fixHomePerms(home); err != nil {
+		t.Fatal(err)
+	}
+	victimKept(t, victim, shared)
+	if fi, err := os.Lstat(moved); err != nil || fi.Mode().Perm() != 0o700 {
+		t.Errorf("the home fixHomePerms opened is at %v", fi.Mode().Perm())
+	}
+}
+
+// linkVictim makes a folder others may read and a file in it its group may write, for links to point to.
+func linkVictim(t *testing.T, dir string) (string, string) {
+	t.Helper()
+	victim := filepath.Join(dir, "victim")
+	os.Mkdir(victim, 0o755)
+	os.Chmod(victim, 0o755)
+	shared := filepath.Join(victim, "shared.txt")
+	os.WriteFile(shared, []byte("shared"), 0o664)
+	os.Chmod(shared, 0o664)
+	return victim, shared
+}
+
+func victimKept(t *testing.T, victim, shared string) {
+	t.Helper()
 	for p, want := range map[string]os.FileMode{victim: 0o755, shared: 0o664} {
 		if fi, err := os.Stat(p); err != nil || fi.Mode().Perm() != want {
-			t.Errorf("init changed %s to %v", p, fi.Mode().Perm())
+			t.Errorf("%s changed to %v", p, fi.Mode().Perm())
 		}
 	}
 }
@@ -534,21 +676,43 @@ func TestKeygenEnvAsksNoAgent(t *testing.T) {
 	}
 }
 
-// TestPersonInitPrintsNoEscapes checks the paths init prints, the person home's, the recovery key's and the
-// security-key provider's, reach the terminal with their control characters taken out.
+// TestPersonInitPrintsNoEscapes checks a person home whose path holds an escape is refused, since ssh-keygen names the
+// key's file on the terminal itself when it asks the passphrase, and that the paths init prints, ssh-keygen's and the
+// provider's, and what ssh-keygen prints, reach the terminal with their control characters taken out.
 func TestPersonInitPrintsNoEscapes(t *testing.T) {
 	w := newPersonWorld(t)
-	w.as("person\x1b[2J")
+	escaped := w.as("person\x1b[2J")
+	if err := personInit(new(bytes.Buffer), false, false, true, false, "", ""); err == nil ||
+		!strings.Contains(err.Error(), "holds a control or format character") || len(w.keygen.calls) != 0 {
+		t.Fatalf("a person home whose path holds an escape: %v, %d runs of ssh-keygen", err, len(w.keygen.calls))
+	}
+	if _, err := os.Lstat(escaped); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("init made %q: %v", escaped, err)
+	}
+	if err := personStatus(new(bytes.Buffer), false); err == nil ||
+		!strings.Contains(err.Error(), "holds a control or format character") {
+		t.Errorf("status in a person home whose path holds an escape: %v", err)
+	}
+	w.as("person")
+	keygen := filepath.Join(w.home, "bin\x1b]0;title\x07", "ssh-keygen")
 	provider := filepath.Join(w.home, "sk\x1b]52;c;eWVz\x07.so")
 	if err := os.WriteFile(provider, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	w.installed[provider] = true
+	w.installed[keygen], w.installed[provider] = true, true
+	w.keygen.says = "\x1b]52;c;eWVz\x07\x1b[2Jssh-keygen's own words\n"
 	var out bytes.Buffer
-	if err := personInit(&out, true, false, false, false, provider, ""); err != nil {
+	if err := personInit(&out, true, false, false, false, provider, keygen); err != nil {
 		t.Fatal(err)
 	}
-	if strings.ContainsAny(out.String(), "\x1b\x07") || !strings.Contains(out.String(), "person?[2J") {
+	for _, want := range []string{"ssh-keygen: " + filepath.Join(w.home, "bin?]0;title?", "ssh-keygen"),
+		"Security-key provider: " + filepath.Join(w.home, "sk?]52;c;eWVz?.so"), "?]52;c;eWVz??[2Jssh-keygen's own words",
+		"Your identification has been saved in " + filepath.Join(w.home, "person", "key.new")} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("init didn't print %q", want)
+		}
+	}
+	if strings.ContainsAny(out.String(), "\x1b\x07") {
 		t.Fatalf("init printed %q", out.String())
 	}
 }

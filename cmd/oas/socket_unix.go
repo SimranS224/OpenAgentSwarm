@@ -31,11 +31,12 @@ var errNotMyBridge = errors.New("the bridge's socket doesn't answer from a proce
 	"ask it")
 
 // peerMine refuses a connection to a bridge's socket whose other end isn't a process of this user's, which the socket
-// file's owner doesn't say: a process that took the socket's place after socketMine looked, say.
+// file's owner doesn't say: a process that took the socket's place after socketMine looked, say. Where the system
+// doesn't say, its error is errNoPeerCredentials as well as errNotMyBridge.
 func peerMine(conn net.Conn) error {
 	uid, err := peerUID(conn)
 	if err != nil {
-		return fmt.Errorf("%w: %v", errNotMyBridge, err)
+		return fmt.Errorf("%w: %w", errNotMyBridge, err)
 	}
 	if uid != os.Getuid() {
 		return fmt.Errorf("%w: uid %d answers it", errNotMyBridge, uid)

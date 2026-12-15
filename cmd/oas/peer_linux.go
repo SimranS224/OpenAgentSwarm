@@ -6,8 +6,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// peerUID is the uid of the process at the other end of a unix socket's connection, as SO_PEERCRED has it.
-func peerUID(conn net.Conn) (int, error) {
+// peerUID is the uid of the process at the other end of a unix socket's connection, as SO_PEERCRED has it. Tests swap
+// it.
+var peerUID = func(conn net.Conn) (int, error) {
 	return peerFD(conn, func(fd int) (int, error) {
 		c, err := unix.GetsockoptUcred(fd, unix.SOL_SOCKET, unix.SO_PEERCRED)
 		if err != nil {

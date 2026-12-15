@@ -44,7 +44,10 @@ func aclWritable(p string) error {
 func aclEntries(p string, buf []byte) error {
 	le := binary.LittleEndian
 	total := int(le.Uint32(buf))
-	if total < 12 || total > len(buf) {
+	if total < 4 || total > len(buf) {
+		return fmt.Errorf("%s: its access list can't be read", p)
+	}
+	if total < 12 {
 		return nil
 	}
 	off, n := int(int32(le.Uint32(buf[4:]))), int(le.Uint32(buf[8:]))

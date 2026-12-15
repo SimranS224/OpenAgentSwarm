@@ -97,6 +97,12 @@ func TestACLEntries(t *testing.T) {
 		{"no attribute", []byte{4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, true},
 		{"more entries than the answer holds", answer(3, 1, kauthFilesecMagic), false},
 		{"not a list", answer(1, 1, 0x1234), false},
+		{"an answer longer than the buffer", func() []byte {
+			b := answer(1, 1, kauthFilesecMagic)
+			binary.LittleEndian.PutUint32(b, uint32(len(b)+24))
+			return b
+		}(), false},
+		{"an answer shorter than its length", []byte{2, 0, 0, 0}, false},
 	} {
 		if err := aclEntries("p", c.buf); (err == nil) != c.ok {
 			t.Errorf("%s: %v", c.name, err)

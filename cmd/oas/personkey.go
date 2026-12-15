@@ -102,8 +102,13 @@ func insideDir(path, dir string) bool {
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-// checkPersonPlace refuses a person home inside a folder memberships live in, or holding one.
+// checkPersonPlace refuses a person home whose path holds a control or format character, or that is inside a folder
+// memberships live in or holds one.
 func checkPersonPlace(home string) error {
+	if clean(home) != home {
+		return fmt.Errorf("the person home %s holds a control or format character, and ssh-keygen names the key's "+
+			"file when it asks the passphrase, on the terminal itself: name another with %s", home, personHomeEnv)
+	}
 	for _, h := range oasHomes() {
 		if insideDir(home, h) {
 			return fmt.Errorf("the person home %s is inside %s, where memberships live: name another with %s",
@@ -469,8 +474,13 @@ func loggedBinding(swarm, principal string) (loggedView, error) {
 	return v, nil
 }
 
+// errNoPeerCredentials is peerUID's answer where the system doesn't say whose process is at a socket's other end:
+// there oas person asks no bridge, as though none answered.
+var errNoPeerCredentials = errors.New("this system doesn't say whose process is at a socket's other end")
+
 // bridgeBinding asks the bridges of this machine's memberships in swarm, each whose socket is this user's and answers
-// from a process of this user's, for principal's binding: the membership whose bridge answered, its answer, and whether one did. Tests swap it.
+// from a process of this user's, for principal's binding: the membership whose bridge answered, its answer, and
+// whether one did. Tests swap it.
 var bridgeBinding = func(swarm, principal string) (string, bridge.LoggedBinding, bool, error) {
 	for _, dir := range membershipsIn(swarm) {
 		if err := socketMine(bridge.SocketPath(dir)); err != nil {
@@ -486,6 +496,9 @@ var bridgeBinding = func(swarm, principal string) (string, bridge.LoggedBinding,
 		cancel()
 		if err == nil {
 			return dir, got[principal], true, nil
+		}
+		if errors.Is(err, errNoPeerCredentials) {
+			return "", bridge.LoggedBinding{}, false, nil
 		}
 		if errors.Is(err, errNotMyBridge) {
 			return "", bridge.LoggedBinding{}, false, err
@@ -511,16 +524,20 @@ func membershipsIn(swarm string) []string {
 }
 
 // keygenCall is a run of ssh-keygen: the binary init recorded, the security-key provider it recorded, the person
-// home, its arguments, and what it signs, read on stdin; with no stdin it has the person's terminal.
+// home, its arguments, and what it signs, read on stdin; with no stdin it has the person's terminal. said is where
+// what it prints goes, stderr when nil; sshKeygen gets a buffer there.
 type keygenCall struct {
 	path, provider, home string
 	args                 []string
 	stdin                []byte
 	quiet                bool
+	said                 io.Writer
 }
 
 // runKeygen runs ssh-keygen once the binary and any security-key provider pass checkProgram, as they must before
-// every run, by their paths with links resolved: a program another user can swap is theirs to run as the person.
+// every run, by their paths with links resolved: a program another user can swap is theirs to run as the person. The
+// provider reaches ssh-keygen only as SSH_SK_PROVIDER with its links resolved, never by -w, which would override it.
+// What ssh-keygen prints, which names files, is cleaned before it is shown.
 func runKeygen(c keygenCall) ([]byte, error) {
 	var err error
 	if c.path, err = checkProgram("ssh-keygen", c.path); err != nil {
@@ -531,7 +548,17 @@ func runKeygen(c keygenCall) ([]byte, error) {
 			return nil, err
 		}
 	}
-	return sshKeygen(c)
+	to := c.said
+	if to == nil {
+		to = os.Stderr
+	}
+	var said bytes.Buffer
+	c.said = &said
+	out, err := sshKeygen(c)
+	if !c.quiet && said.Len() > 0 {
+		io.WriteString(to, clean(said.String()))
+	}
+	return out, err
 }
 
 // checkExecutable is safePath; tests swap it to take their fake ssh-keygen.
@@ -555,8 +582,9 @@ func checkProgram(what, path string) (string, error) {
 	return real, nil
 }
 
-// sshKeygen runs ssh-keygen with keygenEnv's environment and returns what it printed on stdout when it signs; quiet
-// discards what it prints. Call it through runKeygen. Tests swap it.
+// sshKeygen runs ssh-keygen with keygenEnv's environment and returns what it printed on stdout when it signs; the rest
+// it prints goes to c.said, and quiet discards it. It asks the passphrase or PIN at the terminal itself. Call it
+// through runKeygen. Tests swap it.
 var sshKeygen = func(c keygenCall) ([]byte, error) {
 	cmd := exec.Command(c.path, c.args...)
 	cmd.Env = keygenEnv(c.home, c.provider)
@@ -565,9 +593,9 @@ var sshKeygen = func(c keygenCall) ([]byte, error) {
 	case c.quiet:
 		cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
 	case c.stdin != nil:
-		cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(c.stdin), &stdout, os.Stderr
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(c.stdin), &stdout, c.said
 	default:
-		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stderr, os.Stderr
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, c.said, c.said
 	}
 	if err := cmd.Run(); err != nil {
 		if errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
@@ -899,14 +927,11 @@ func makePersonKey(out io.Writer, rec *personRecord, home, name string, sk bool)
 	if sk {
 		args = []string{"-t", "ed25519-sk", "-O", "verify-required", "-O", "application=ssh:oas", "-C",
 			"oas person key", "-f", path}
-		if rec.SKProvider != "" {
-			args = append(args, "-w", rec.SKProvider)
-		}
 		fmt.Fprintln(out, "ssh-keygen makes the key on your security key: touch it, and give it a PIN if it has none.")
 	} else {
 		fmt.Fprintln(out, "ssh-keygen makes the key: give it a passphrase, which every signature asks for.")
 	}
-	call := keygenCall{path: rec.SSHKeygen, provider: rec.SKProvider, home: home, args: args}
+	call := keygenCall{path: rec.SSHKeygen, provider: rec.SKProvider, home: home, args: args, said: out}
 	if _, err := runKeygen(call); err != nil {
 		return "", err
 	}

@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
 // homeOwned refuses a person home, or a file in it, that isn't this user's alone: owned by another user, writable by
@@ -97,38 +99,49 @@ func ownedByMe(p string, fi os.FileInfo) error {
 }
 
 // fixHomePerms takes write from group and others on the home and on each file in it this user owns, and every right
-// from them on a private key: what oas person init sets right in a home that exists.
-func fixHomePerms(home string) error {
-	fi, err := os.Lstat(home)
-	if errors.Is(err, os.ErrNotExist) {
+// from them on a private key: what oas person init sets right in a home that exists. It changes them through
+// descriptors opened without following a link, the files' relative to the home's, so neither a home that is a link
+// nor a link in it changes what the link points to. A home it can't open is left for homeOwned to judge. Tests swap
+// it.
+var fixHomePerms = func(home string) error {
+	d, err := os.OpenFile(home, os.O_RDONLY|syscall.O_NOFOLLOW|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
 		return nil
 	}
-	if err != nil || !fi.IsDir() || !mine(fi) {
+	defer d.Close()
+	fi, err := d.Stat()
+	if err != nil || !mine(fi) {
 		return err
 	}
-	if err := os.Chmod(home, 0o700); err != nil {
+	homeOpened(home)
+	if err := d.Chmod(0o700); err != nil {
 		return err
 	}
-	entries, err := os.ReadDir(home)
+	names, err := d.Readdirnames(-1)
 	if err != nil {
 		return err
 	}
-	for _, e := range entries {
-		if err := fixFilePerm(filepath.Join(home, e.Name()), strings.HasSuffix(e.Name(), ".pub")); err != nil {
+	for _, name := range names {
+		if err := fixFilePerm(d, name, strings.HasSuffix(name, ".pub")); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// fixFilePerm takes write, and for a file that isn't public read, from the group and others on a regular file of
-// this user's, through a descriptor opened without following a link, so a link in the home changes nothing it points
-// to. A file it can't open is left for homeOwned to judge.
-func fixFilePerm(p string, public bool) error {
-	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+// homeOpened runs once fixHomePerms has opened the home, before it changes anything. Tests swap it to swap the home
+// in that moment.
+var homeOpened = func(home string) {}
+
+// fixFilePerm takes write, and for a file that isn't public read, from the group and others on the regular file of
+// this user's named name in dir, through a descriptor opened without following a link. A file it can't open is left
+// for homeOwned to judge.
+func fixFilePerm(dir *os.File, name string, public bool) error {
+	fd, err := unix.Openat(int(dir.Fd()), name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return nil
 	}
+	f := os.NewFile(uintptr(fd), filepath.Join(dir.Name(), name))
 	defer f.Close()
 	fi, err := f.Stat()
 	if err != nil || !fi.Mode().IsRegular() || !mine(fi) {
