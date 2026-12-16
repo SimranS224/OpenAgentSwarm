@@ -303,6 +303,7 @@ func TestIndexAnswersAsItsSpecSays(t *testing.T) {
 		{"/v1/swarms/{id}", sw},
 		{"/v1/swarms/{id}/activity", sw + "/activity?limit=5"},
 		{"/v1/swarms/{id}/timeline", sw + "/timeline"},
+		{"/v1/swarms/{id}/governance", sw + "/governance"},
 		{"/v1/swarms/{id}/discussion", sw + "/discussion?all=1"},
 		{"/v1/swarms/{id}/tasks/{task}", sw + "/tasks/" + task},
 		{"/v1/swarms/{id}/tasks/{task}/diff", sw + "/tasks/" + task + "/diff"},
@@ -398,6 +399,7 @@ func TestIndexAnswersAsItsSpecSays(t *testing.T) {
 	for _, e := range []struct{ route, path string }{
 		{"/v1/lookup", "/v1/lookup?host=nowhere&handle=none"},
 		{"/v1/swarms/{id}", "/v1/swarms/oas1nothing"},
+		{"/v1/swarms/{id}/governance", "/v1/swarms/oas1nothing/governance"},
 		{"/v1/swarms/{id}/tasks/{task}", sw + "/tasks/t-0000000000"},
 		{"/v1/swarms/{id}/members/{member}", sw + "/members/nobody"},
 		{"/v1/swarms/{id}/members/{member}/holds", sw + "/members/nobody/holds"},

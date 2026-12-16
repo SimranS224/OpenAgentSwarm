@@ -146,7 +146,8 @@ func TestMemoBuildsOncePerChange(t *testing.T) {
 		return 0, nil
 	}
 
-	for _, path := range []string{sw, holds, sw + "/timeline", sw + "/repos/lib/map", sw + "/repos/lib/map?slim=1&ref=" + r.head} {
+	for _, path := range []string{sw, holds, sw + "/timeline", sw + "/governance", sw + "/repos/lib/map",
+		sw + "/repos/lib/map?slim=1&ref=" + r.head} {
 		readAll(path)
 	}
 	for range 50 {
@@ -165,12 +166,15 @@ func TestMemoBuildsOncePerChange(t *testing.T) {
 		}
 	}
 
-	// A message logged: the swarm's view and timeline are built again, holdings and maps not.
+	// A message logged: the swarm's view, timeline and governance are built again, holdings and maps not.
 	var d, d2 Detail
 	_, body := readAll(sw)
 	json.Unmarshal(body, &d)
 	timelineBuilt := func() int64 { n, _ := readAll(sw + "/timeline"); return n }
 	timelineBuilt()
+	var g, g2 Governance
+	_, body = readAll(sw + "/governance")
+	json.Unmarshal(body, &g)
 	before, _, _ := x.swarmVersion(r.id)
 	if _, err := r.founder.Send(context.Background(), map[string]any{"oas": "msg.post"}, "Kept answers move on.", nil, ""); err != nil {
 		t.Fatal(err)
@@ -188,6 +192,9 @@ func TestMemoBuildsOncePerChange(t *testing.T) {
 	}
 	if n := timelineBuilt(); n < 1 {
 		t.Errorf("the timeline after a message: %d builds", n)
+	}
+	if n, body := readAll(sw + "/governance"); n < 1 || json.Unmarshal(body, &g2) != nil || g2.Entries <= g.Entries {
+		t.Errorf("governance after a message: %d builds, %d entries read then %d", n, g.Entries, g2.Entries)
 	}
 	for _, path := range []string{sw + "/repos/lib/map", sw + "/repos/lib/map?slim=1&ref=" + r.head} {
 		if n, _ := readAll(path); n != 0 {
@@ -219,7 +226,8 @@ func TestMemoBuildsOncePerChange(t *testing.T) {
 	for i := range 50 {
 		for _, p := range []string{fmt.Sprintf("/v1/swarms/oas1%052d", i), fmt.Sprintf("/v1/lookup?host=a&handle=h%d", i),
 			fmt.Sprintf("%s/members/nobody%d/holds", sw, i), fmt.Sprintf("%s/repos/lib/map?ref=%040x", sw, i),
-			fmt.Sprintf("%s/repos/nope%d/map", sw, i), fmt.Sprintf("/v1/swarms/oas1%052d/timeline", i)} {
+			fmt.Sprintf("%s/repos/nope%d/map", sw, i), fmt.Sprintf("/v1/swarms/oas1%052d/timeline", i),
+			fmt.Sprintf("/v1/swarms/oas1%052d/governance", i)} {
 			if rec := get(p, true); rec.Code == http.StatusOK {
 				t.Fatalf("%s: %d", p, rec.Code)
 			}

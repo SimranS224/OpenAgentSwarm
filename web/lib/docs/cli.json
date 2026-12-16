@@ -994,6 +994,11 @@
           "type": "string",
           "default": "all",
           "usage": "which requests get a line in the log: all, slow (slower than 1s, larger than 1 MiB or allocating 64 MiB, each with the Go heap before and after) or off"
+        },
+        {
+          "name": "vote-agreement",
+          "type": "bool",
+          "usage": "add pairwise vote agreement and voting blocs to each swarm's governance view (/v1/swarms/{id}/governance), which say who votes with whom; left out when off"
         }
       ],
       "examples": [

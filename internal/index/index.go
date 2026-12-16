@@ -71,6 +71,9 @@ type Index struct {
 	OwnersRest time.Duration
 	// RequestLog says which requests Handler writes a line for to Log: LogAll, LogSlow, or none (LogOff or empty).
 	RequestLog string
+	// VoteAgreement adds pairwise vote agreement and voting blocs to each swarm's governance view. Off, the view
+	// leaves them out: they say who votes with whom, which an operator may not want to publish.
+	VoteAgreement bool
 
 	mu      sync.Mutex
 	swarms  map[string]*tracked
@@ -119,6 +122,8 @@ type tracked struct {
 	// gen counts changes to what the index adds to the replica for its views, its catalog entry and recent commits, so
 	// a memoized answer built before one is built again (memo.go).
 	gen uint64
+	// gov is the log replayed for the governance view, while it is read (governance.go).
+	gov *govReplay
 }
 
 type repoCommits struct {
@@ -381,9 +386,10 @@ func (x *Index) follow(ctx context.Context, t *tracked) bool {
 	return true
 }
 
-// refresh checks each followed swarm's standbys, rebuilds the repositories whose heads moved and reads their recent
-// commits.
+// refresh drops the governance replays left unread, checks each followed swarm's standbys, rebuilds the repositories
+// whose heads moved and reads their recent commits.
 func (x *Index) refresh(ctx context.Context) {
+	x.forgetIdleGovernance(time.Now())
 	x.mu.Lock()
 	var list []*tracked
 	for _, t := range x.swarms {
@@ -1142,6 +1148,7 @@ func (x *Index) Handler() http.Handler {
 		found(w, v, ok)
 	})
 	mux.HandleFunc("GET /v1/swarms/{id}/timeline", x.serveTimeline)
+	mux.HandleFunc("GET /v1/swarms/{id}/governance", x.serveGovernance)
 	mux.HandleFunc("GET /v1/swarms/{id}/members/{member}", func(w http.ResponseWriter, r *http.Request) {
 		v, ok := x.Member(r.PathValue("id"), r.PathValue("member"))
 		found(w, v, ok)
