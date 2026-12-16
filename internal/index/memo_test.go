@@ -87,9 +87,10 @@ func TestMemoBuildsOncePerChange(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("alice's holdings never settled: %v", err)
 	}
-	// read reads path 16 times at once, half of them gzipped: every answer is the same JSON, a gzipped one with its
-	// gzipped length, each saying it varies with Accept-Encoding.
-	read := func(path string) []byte {
+	// read reads path 16 times at once, half of them gzipped: a gzipped answer with its gzipped length, each saying it
+	// varies with Accept-Encoding. It says whether every answer is the same JSON: a tick the host logs among the
+	// reads parts them, which only its caller, reading the swarm's version around them, can tell from a fault.
+	read := func(path string) ([]byte, bool) {
 		t.Helper()
 		var recs [16]*httptest.ResponseRecorder
 		var wg sync.WaitGroup
@@ -98,6 +99,7 @@ func TestMemoBuildsOncePerChange(t *testing.T) {
 		}
 		wg.Wait()
 		var body []byte
+		same := true
 		for i, rec := range recs {
 			if rec.Code != http.StatusOK {
 				t.Fatalf("%s: %d %s", path, rec.Code, rec.Body)
@@ -111,10 +113,10 @@ func TestMemoBuildsOncePerChange(t *testing.T) {
 			if got := unzipped(t, rec); body == nil {
 				body = got
 			} else if !bytes.Equal(got, body) {
-				t.Fatalf("%s: two answers differ", path)
+				same = false
 			}
 		}
-		return body
+		return body, same
 	}
 	// readAll reads path twice over as read does, within one version of the swarm so that a tick the host logs
 	// meanwhile doesn't count as a change: the first readers build the answer once at most, the second none. It says
@@ -125,12 +127,15 @@ func TestMemoBuildsOncePerChange(t *testing.T) {
 		for range 50 {
 			before, _, _ := x.swarmVersion(r.id)
 			b0 := m.builds.Load()
-			read(path)
+			_, same1 := read(path)
 			b1 := m.builds.Load()
-			body := read(path)
+			body, same2 := read(path)
 			b2 := m.builds.Load()
 			if after, _, _ := x.swarmVersion(r.id); before != after {
 				continue
+			}
+			if !same1 || !same2 {
+				t.Fatalf("%s: two answers differ, with nothing changed", path)
 			}
 			if b1-b0 > 1 || b2 != b1 {
 				t.Fatalf("%s: %d builds for 16 readers at once, then %d for 16 more, with nothing changed", path, b1-b0, b2-b1)
@@ -147,9 +152,12 @@ func TestMemoBuildsOncePerChange(t *testing.T) {
 	for range 50 {
 		before, _, _ := x.swarmVersion(r.id)
 		b := m.builds.Load()
-		read(sw)
-		read(lookup)
+		_, same1 := read(sw)
+		_, same2 := read(lookup)
 		if after, _, _ := x.swarmVersion(r.id); before == after {
+			if !same1 || !same2 {
+				t.Errorf("the swarm's view by its id and by its address: two answers differ, with nothing changed")
+			}
 			if n := m.builds.Load() - b; n > 1 {
 				t.Errorf("the swarm's view by its id and by its address: %d builds", n)
 			}

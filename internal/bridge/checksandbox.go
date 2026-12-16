@@ -221,12 +221,12 @@ var checkSandbox = func(argv []string, tree, tmp, mark string, network bool, rea
 // seatbeltProfile closes everything a check doesn't need to build and test: Seatbelt denies what no rule allows, and
 // applies the last rule that matches. A check may run programs, and signal and inspect only the processes of its own
 // sandbox; read the kernel's facts about the machine that a build, or libSystem as every program starts, asks for,
-// never another process's (kern.proc, kern.procargs2, which holds a process's environment); read the system's
-// folders and the toolchains' (/usr, /opt), none of the person's (their home, /Volumes, /private/tmp, the user
-// temporary folders under /private/var/folders, /Users/Shared) nor the package managers' var folders, where the
-// services they installed keep their data and logs (a database's, say; packageData), and the null, random and
-// descriptor devices, never a terminal; write only in
-// its tree and temporary folder; and use POSIX semaphores, and shared memory under Python's names. It looks up no Mach
+// never another process's (kern.proc, kern.procargs2, which holds a process's environment); read the system's folders
+// and the toolchains' (/usr, /opt), none of the person's (their home, /Volumes, /private/tmp, the user temporary
+// folders under /private/var/folders, /Users/Shared) nor the package managers' var folders, where the services they
+// installed keep their data and logs (a database's, say; packageData), and the null, random and descriptor devices,
+// never a terminal; write only in its tree and temporary folder; and use POSIX semaphores, never POSIX shared memory,
+// whose objects outlive a check for the next to read (semaphores do too, but hold only a count). It looks up no Mach
 // service, and has no bootstrap port to look one up with (machless): not launchd (launchctl), cfprefsd (defaults
 // write), the pasteboard, LaunchServices (open) or the keychain. Metadata stays readable, so a tool that looks up the
 // folders above its own (git does) can still run: it sees that a file exists, never what's in it, nor what a folder
@@ -279,7 +279,6 @@ const seatbeltProfile = `(version 1)
 (deny file-read* (subpath "/opt/homebrew/var") (subpath "/usr/local/var") (subpath "/opt/local/var"))
 (allow file-write* file-ioctl (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper") (subpath "/dev/fd"))
 (allow ipc-posix-sem)
-(allow ipc-posix-shm* (ipc-posix-name-prefix "/psm_"))
 `
 
 // seatbeltNetwork is what a prepare step reaches beyond a check: remote addresses, never this machine's own

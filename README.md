@@ -411,7 +411,11 @@ on Linux, which `oas doctor` already asks a worker's machine for):
   `/opt/local/var`, where the services they install, a database say, keep their files), and none of your other files
   outside your home folder (`/Volumes`, `/private/tmp`, the temporary folders under `/private/var/folders`,
   `/Users/Shared`). A file you keep under `/usr/local` or `/opt` yourself stays readable to it, as a service's config
-  in `/opt/homebrew/etc` does. It signals and inspects only its own processes, and opens no terminal. It reaches no Mach service at all: the bridge starts it
+  in `/opt/homebrew/etc` does. It signals and inspects only its own processes, and opens no terminal. It may use POSIX
+  semaphores, which Python's `multiprocessing` locks, queues and pools need, but no POSIX shared memory, whose objects
+  outlive a check for the next one to read: a check that needs shared memory (`multiprocessing.shared_memory`, a
+  PostgreSQL server) fails. A named semaphore outlives a check too, and a later check can read its count. It reaches
+  no Mach service at all: the bridge starts it
   with no bootstrap port, so neither launchd (`launchctl`), the clipboard, preferences (`defaults write`),
   LaunchServices (`open`) nor the keychain answers it. libc then finds no user by its id (`getpwuid`): a tool reads
   `USER`, `LOGNAME` and `HOME` instead, and a `git commit` in a test needs its author named. One thing Seatbelt
@@ -421,14 +425,19 @@ on Linux, which `oas doctor` already asks a worker's machine for):
   and `XDG_*` (every `oas` command blanks its own), and starts each program with only the variables it needs: git
   and the tools a check uses get those few; a headless turn's harness gets the toolchains', the network's and its own
   folders' too, and with `LITELLM_BASE_URL` and `LITELLM_API_KEY` no model key, only the model proxy's address and a
-  token that works only on loopback, which a check can't reach. Two programs need a secret in their environment:
-  `oas repo export`'s push gets your SSH agent and a forge's token (`GH_TOKEN`, `GITHUB_TOKEN`), and without the
-  proxy a headless turn's harness gets the variables it signs in with (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
-  `CLAUDE_CODE_OAUTH_TOKEN`, Bedrock's and Vertex's). Neither runs beside a check: a push or such a turn waits until
-  no check, prepare step or challenge re-run is alive (the bridge's last look for what one left included), and a
-  check waits until the push or the turn has ended and the bridge has ended whatever it left running with its
-  environment (a credential cache, a server the agent started). A push gives up after five minutes, saying why; a
-  turn waits, and an accept it asks for meanwhile is told the check waits for the turn. Your other programs' environments stay
+  token that works only on loopback, which a check can't reach. Some programs need a secret in their environment:
+  `oas repo export`'s push gets your SSH agent and a forge's token (`GH_TOKEN`, `GITHUB_TOKEN`); without the proxy a
+  headless turn's harness gets the variables it signs in with (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
+  `CLAUDE_CODE_OAUTH_TOKEN`, Bedrock's and Vertex's); and with it, a turn's harness gets your network proxy, which
+  holds a password when its address does (`HTTPS_PROXY=http://user:password@proxy`, or `HTTP_PROXY`, `ALL_PROXY`).
+  None of them runs beside a check: a push or such a turn waits until no check, prepare step or challenge re-run is
+  alive (the bridge's last look for what one left included), and a check waits until the push or the turn has ended
+  and the bridge has ended whatever it left running with its environment (a credential cache, a server the agent
+  started). A push the agent makes during such a turn starts beside it rather than waiting behind a check that waits
+  for the turn. A push gives up after five minutes, saying why; a turn waits, and an accept it asks for meanwhile is
+  told the check waits for the turn. This holds within one bridge: two memberships on one machine run two bridges, and
+  one's check can run beside the other's push or turn, so run a bridge whose checks you don't trust as its own user,
+  or on Linux. Your other programs' environments stay
   readable: your terminal's shell is Apple's and hides it, but an agent, a dev server or a script you started with a
   key in its environment doesn't. Run a bridge whose checks you don't trust on Linux, where a check sees no other
   process, or keep no secret in the environment of a program that runs while checks do (a long-running dev process,
@@ -462,9 +471,14 @@ on Linux, which `oas doctor` already asks a worker's machine for):
 - and whatever it starts ends with it. On Linux the sandbox's own process namespace sees to that. On macOS the bridge
   follows the check's processes while it runs, listing them five times a second, and ends every one it saw; then it
   asks Seatbelt which of your processes started since the check did run under this check's own profile (each run's
-  profile lets it write one file of its own, which no other run's does), and ends those however they left the check's
-  process group, session and folders (`setsid`, a fork, `cd /`), and every process still working in the check's
-  folders; a few seconds later it asks again.
+  profile lets it write one file of its own, which no other run's does), however they left the check's process group,
+  session and folders (`setsid`, a fork, `cd /`, forking and exiting over and over). It stops each one, as a stopped
+  process can't fork, lists them again until none is running, kills them, and lists again until a listing shows none
+  of them and none it can't tell; then it ends every process still working in the check's folders, and a few seconds
+  later it does all of that again. Until then no push or turn that holds a secret starts. If the check's processes
+  are still there after a minute of this, the bridge holds that check's place for good: it runs no other check, push
+  or such turn until it restarts (`oas stop`, then `oas start`), says so to each, and raises `SANDBOX`, which
+  `oas doctor` counts as a failure.
 
 Where the bridge can't sandbox, the check doesn't run and an accept is refused. `swarm_task` (`oas task <t>`) shows
 how the check stands, with the variables (`env`) and the folders under your home (`read`) it gets, and `swarm_review`

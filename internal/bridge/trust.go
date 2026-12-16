@@ -482,7 +482,11 @@ func sandboxedWith(ctx context.Context, argv []string, dir, tmp string, network 
 		env = anonymousEnv(env, home)
 	}
 	leave, err := secrets.enter(ctx, gateRun)
-	if err != nil {
+	var stuck gateStuck
+	if errors.As(err, &stuck) {
+		run.Why = "your bridge runs no check: " + stuck.Error()
+		return run
+	} else if err != nil {
 		run.Why = "stopped: the bridge stopped, or the task has another submission"
 		return run
 	}

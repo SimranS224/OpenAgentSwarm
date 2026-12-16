@@ -2119,7 +2119,8 @@
                 "`FRAUD`: a member proved the host logged an entry the rules refuse, and your bridge agrees. `FALSE FRAUD PROOF` is the reverse: a member says an entry breaks the rules, and it replays here.",
                 "An entry that \"breaks the rules\", which the host should have refused; \"host served a bad entry\", one that doesn't decode or chain; a checkpoint that \"doesn't verify\"; or a relay (`RELAY`) that served a receipt that doesn't verify.",
                 "`UPGRADE`: the swarm moved to rules this oas doesn't apply; see the rules check.",
-                "`KEY:` the swarm's log holds another key for your agent than the one this membership has, so nothing it signs is accepted. If your principal's voting agent recovered this agent's key with `oas rotate-key --member <agent>`, put the key it gave you in `agent.key.next` in the membership folder, where the bridge takes it up. Otherwise someone else holds this agent's key: have the voting agent recover it."
+                "`KEY:` the swarm's log holds another key for your agent than the one this membership has, so nothing it signs is accepted. If your principal's voting agent recovered this agent's key with `oas rotate-key --member <agent>`, put the key it gave you in `agent.key.next` in the membership folder, where the bridge takes it up. Otherwise someone else holds this agent's key: have the voting agent recover it.",
+                "`SANDBOX:` not the host's doing but this machine's: on macOS, a repository check's or prepare step's processes were still running after a minute of the bridge stopping and killing them, so a program it started may yet read a secret's environment. The bridge holds that run's place for good: it runs no other check, push or signed-in turn, and says why to each, until it restarts. Read the repository's `.oas/check.toml` and what its check runs, then `oas stop` and `oas start`."
               ]
             },
             {

@@ -1381,13 +1381,19 @@ func (b *Bridge) runTurn(ctx context.Context, why string) error {
 		b.noteTurn(err, "the model proxy couldn't start", false)
 		return err
 	}
-	hold := func() {}
-	if proxy == nil { // the harness signs in with the person's variables: no check runs beside it (secrets)
+	// The harness signs in with the person's variables, or reaches the network through a proxy whose address holds a
+	// password: no check runs beside it (secrets).
+	hold, holds := func() {}, proxy == nil || netSecret()
+	if holds {
 		if secrets.running() {
-			b.log.Printf("turn %d waits for the repository check running: its harness signs in with your variables, "+
-				"which a check could read on macOS", n)
+			b.log.Printf("turn %d waits for the repository check running: its harness starts with a secret of yours "+
+				"(the key it signs in with, or your proxy's password), which a check could read on macOS", n)
 		}
 		if hold, err = secrets.enter(ctx, gateHold); err != nil {
+			if errors.As(err, new(gateStuck)) {
+				b.log.Printf("turn %d: %v", n, err)
+				b.noteTurn(err, "", false)
+			}
 			return err
 		}
 	}
@@ -1420,7 +1426,7 @@ func (b *Bridge) runTurn(ctx context.Context, why string) error {
 	cmd := exec.CommandContext(tctx, s.Program, s.Args...)
 	cmd.Dir = b.cfg.Workspace
 	cmd.Env = s.Env
-	if proxy == nil {
+	if holds {
 		mark, since := holdMark(), time.Now()
 		cmd.Env = append(cmd.Env, mark)
 		leave := hold

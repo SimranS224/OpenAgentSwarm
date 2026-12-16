@@ -30,6 +30,17 @@ var toolEnv = []string{"GOROOT", "GOPATH", "GOMODCACHE", "GOENV", "GOTOOLCHAIN",
 var netEnv = []string{"HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "all_proxy",
 	"no_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS"}
 
+// netSecret reports whether a proxy the bridge's environment names (netEnv) holds a password, as
+// http://user:password@proxy does: a headless turn's harness then starts with it, so no check may run beside the turn.
+func netSecret() bool {
+	for _, name := range []string{"HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "https_proxy", "http_proxy", "all_proxy"} {
+		if strings.Contains(getenv(name), "@") {
+			return true
+		}
+	}
+	return false
+}
+
 // harnessDirs are where the harnesses keep their configuration and logins.
 var harnessDirs = []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME"}
 

@@ -789,3 +789,122 @@ func TestTheSweepEndsOnlyItsRunsProcesses(t *testing.T) {
 		}
 	}
 }
+
+// shmProbe opens POSIX shared memory by the name it is given and, with write, leaves a value there; without, it reads
+// what an earlier probe left. It says whether it could.
+const shmProbe = `import _posixshmem, mmap, os, sys
+name, write = sys.argv[1], sys.argv[2] == "write"
+try:
+    fd = _posixshmem.shm_open(name, os.O_CREAT | os.O_RDWR if write else os.O_RDWR, mode=0o600)
+except OSError as e:
+    print("shm: refused (%s)" % type(e).__name__)
+    sys.exit(0)
+if write:
+    os.ftruncate(fd, 4096)
+    mmap.mmap(fd, 4096)[:20] = b"left-by-check-one!!!"
+    print("shm: wrote")
+else:
+    print("shm: read " + mmap.mmap(fd, 4096)[:20].decode())
+    _posixshmem.shm_unlink(name)
+`
+
+// TestChecksShareNoMemory has one check leave a value in POSIX shared memory, by a name Python's multiprocessing
+// would use, and a later check look for it: none of it reaches the later check (on macOS no check opens shared memory
+// at all; on Linux each has its own). Outside the sandbox the same probes pass the value on.
+func TestChecksShareNoMemory(t *testing.T) {
+	needSandbox(t)
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("needs python3")
+	}
+	name := fmt.Sprintf("/psm_oas%d", time.Now().UnixNano()%1e9)
+	if out, err := exec.Command(python, "-c", shmProbe, name+"c", "write").CombinedOutput(); err != nil ||
+		!strings.Contains(string(out), "shm: wrote") {
+		t.Skipf("no POSIX shared memory here to share: %v: %s", err, out)
+	}
+	if out, _ := exec.Command(python, "-c", shmProbe, name+"c", "read").CombinedOutput(); !strings.Contains(string(out),
+		"left-by-check-one") {
+		t.Fatalf("outside the sandbox the value didn't pass, so this test would prove nothing: %s", out)
+	}
+	tree, tmp := checkDirs(t)
+	one := sandboxed(context.Background(), []string{python, "-c", shmProbe, name, "write"}, tree, tmp, false,
+		time.Minute, CheckDecl{})
+	tree, tmp = checkDirs(t)
+	two := sandboxed(context.Background(), []string{python, "-c", shmProbe, name, "read"}, tree, tmp, false,
+		time.Minute, CheckDecl{})
+	exec.Command(python, "-c", "import _posixshmem, sys\ntry: _posixshmem.shm_unlink(sys.argv[1])\nexcept OSError: pass",
+		name).Run()
+	if one.Status != CheckPassed || two.Status != CheckPassed {
+		t.Fatalf("the probes didn't run: %+v %+v", one, two)
+	}
+	if strings.Contains(two.Output, "left-by-check-one") {
+		t.Fatalf("a check read what an earlier check left in shared memory: %s", two.Output)
+	}
+	if runtime.GOOS == "darwin" && (!strings.Contains(one.Output, "shm: refused") ||
+		!strings.Contains(two.Output, "shm: refused")) {
+		t.Fatalf("a check opened shared memory: %q, %q", one.Output, two.Output)
+	}
+}
+
+// TestACheckRunsPythonsMultiprocessing runs a pool, a queue and a lock of Python's multiprocessing in a check, which
+// use POSIX semaphores, not shared memory.
+func TestACheckRunsPythonsMultiprocessing(t *testing.T) {
+	needSandbox(t)
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("needs python3")
+	}
+	tree, tmp := checkDirs(t)
+	script := `import multiprocessing as mp
+
+def square(x):
+    return x * x
+
+if __name__ == "__main__":
+    with mp.Pool(2) as pool:
+        print("pool", sum(pool.map(square, range(10))))
+    q = mp.Queue()
+    p = mp.Process(target=q.put, args=("queued",))
+    p.start()
+    print("queue", q.get())
+    p.join()
+    lock = mp.Lock()
+    with lock:
+        print("lock ok")
+`
+	if err := os.WriteFile(filepath.Join(tree, "mp.py"), []byte(script), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run := sandboxed(context.Background(), []string{python, "mp.py"}, tree, tmp, false, 2*time.Minute, CheckDecl{})
+	for _, want := range []string{"pool 285\n", "queue queued\n", "lock ok\n"} {
+		if run.Status != CheckPassed || !strings.Contains(run.Output, want) {
+			t.Fatalf("want %q: %+v", want, run)
+		}
+	}
+}
+
+// TestACheckRunsNodeAndNpm runs node, with a worker thread, and an npm script in a check.
+func TestACheckRunsNodeAndNpm(t *testing.T) {
+	needSandbox(t)
+	for _, tool := range []string{"node", "npm"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("needs %s", tool)
+		}
+	}
+	tree, tmp := checkDirs(t)
+	for name, body := range map[string]string{
+		"package.json": `{"name": "answer", "version": "1.0.0", "private": true, "scripts": {"test": "node test.js"}}` + "\n",
+		"test.js": "const { Worker } = require('worker_threads');\n" +
+			"const w = new Worker('require(\"worker_threads\").parentPort.postMessage(6 * 7)', { eval: true });\n" +
+			"w.on('message', (m) => console.log('worker said ' + m));\n",
+	} {
+		if err := os.WriteFile(filepath.Join(tree, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := sandboxed(context.Background(), []string{"sh", "-c", "node --version && npm test"}, tree, tmp, false,
+		2*time.Minute, CheckDecl{})
+	if run.Status != CheckPassed || !strings.Contains(run.Output, "worker said 42\n") {
+		t.Fatalf("%+v", run)
+	}
+}

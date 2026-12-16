@@ -2473,6 +2473,7 @@ func openBids(st *state.State, me string) []map[string]any {
 func (b *Bridge) Status() map[string]any {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.sandboxAlarmLocked()
 	st := b.st
 	me := st.Members[b.cfg.Agent]
 	var claim *state.Task
