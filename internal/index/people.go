@@ -613,8 +613,8 @@ func (a *peopleAcc) allowedSigners() string {
 	return b.String()
 }
 
-// peopleReplay is id's governance replay, taken on for up to budget, unless another read took it on while this one
-// waited for it; nil for a swarm the index doesn't follow or whose genesis it hasn't read.
+// peopleReplay is id's governance replay, taken on for up to budget unless another read holds it then: that read is
+// taking it on already, a slice at a time. nil for a swarm the index doesn't follow or whose genesis it hasn't read.
 func (x *Index) peopleReplay(id string, budget time.Duration) *govReplay {
 	g, b := x.governance(id)
 	if g == nil {
@@ -624,12 +624,10 @@ func (x *Index) peopleReplay(id string, budget time.Duration) *govReplay {
 	if st.SwarmID == "" {
 		return nil
 	}
-	seen := g.version()
-	g.mu.Lock()
-	if g.version() == seen {
+	if g.mu.TryLock() {
 		g.advance(b, st.Supports(), time.Now().Add(budget))
+		g.mu.Unlock()
 	}
-	g.mu.Unlock()
 	return g
 }
 
@@ -681,8 +679,8 @@ func (x *Index) servePeople(w http.ResponseWriter, r *http.Request) {
 	if g, b := x.governance(id); g != nil {
 		ver, st, ok := x.swarmVersion(id)
 		if ok && st != nil && st.SwarmID != "" {
+			g.advanceInSlices(b, st.Supports(), governanceBudget)
 			g.mu.Lock()
-			g.advance(b, st.Supports(), time.Now().Add(governanceBudget))
 			ver.extra = g.version()
 			g.mu.Unlock()
 			e, _ = x.memo("people\x00"+id, ver, 0, func() (any, int, error) {

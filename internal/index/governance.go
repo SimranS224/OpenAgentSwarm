@@ -34,6 +34,9 @@ const GovernanceIdle = time.Hour
 // has read so far and saying so.
 const governanceBudget = 10 * time.Second
 
+// replaySlice is how long one hold of a governance replay lasts while a read takes it on for longer.
+const replaySlice = 250 * time.Millisecond
+
 // Bounds on what the opt-in vote agreement lists, and what makes a bloc: voters connected by pairs that shared at
 // least blocShared closed votes and agreed on nine in ten of them.
 const (
@@ -168,15 +171,16 @@ type VoteBloc struct {
 type govReplay struct {
 	used atomic.Int64 // when a read last asked for it, in Unix nanoseconds
 
-	mu     sync.Mutex
-	st     *state.State
-	next   int64  // entries applied or refused
-	last   string // the id of entry next-1
-	tenure int    // the bridge's tenure at the last advance
-	stuck  bool   // the log reached rules this build doesn't apply, or an entry it can't read
-	behind bool   // the last advance stopped short of the entries the replica held, at its budget or a read
-	acc    *govAcc
-	read   atomic.Pointer[string] // how far the last advance read, as version gives it
+	mu      sync.Mutex
+	st      *state.State
+	next    int64  // entries applied or refused
+	last    string // the id of entry next-1
+	tenure  int    // the bridge's tenure at the last advance
+	stuck   bool   // the log reached rules this build doesn't apply, or an entry it can't read
+	behind  bool   // the last advance stopped short of the entries the replica held, at its budget or a read
+	acc     *govAcc
+	read    atomic.Pointer[string] // how far the last advance read, as version gives it
+	settled atomic.Bool            // the last advance left nothing of the log unread: what a swarm's view is kept by
 }
 
 // govAcc is what a replay gathers entry by entry. Each part is bounded by the swarm's state, not its log: by its
@@ -312,9 +316,29 @@ func (g *govReplay) advance(b *bridge.Bridge, supports int, until time.Time) {
 	g.behind = !g.stuck && g.next < n
 	read := fmt.Sprintf("%d\x00%t\x00%t", g.next, g.stuck, g.behind)
 	g.read.Store(&read)
+	g.settled.Store(!g.behind)
 }
 
 // version names how far the replay has read, for the answers built from it; "" before its first advance.
+// advanceInSlices replays for up to budget in slices of replaySlice, letting go of the replay between them: a governance
+// or people read can take seconds on a long log, and a swarm's view, which reads the same replay, waits a slice at most.
+func (g *govReplay) advanceInSlices(b *bridge.Bridge, supports int, budget time.Duration) {
+	until := time.Now().Add(budget)
+	for {
+		g.mu.Lock()
+		slice := time.Now().Add(replaySlice)
+		if slice.After(until) {
+			slice = until
+		}
+		g.advance(b, supports, slice)
+		done := !g.behind || g.stuck
+		g.mu.Unlock()
+		if done || time.Now().After(until) {
+			return
+		}
+	}
+}
+
 func (g *govReplay) version() string {
 	if v := g.read.Load(); v != nil {
 		return *v
@@ -804,8 +828,8 @@ func (x *Index) serveGovernance(w http.ResponseWriter, r *http.Request) {
 	if g, b := x.governance(id); g != nil {
 		ver, st, ok := x.swarmVersion(id)
 		if ok && st != nil && st.SwarmID != "" {
+			g.advanceInSlices(b, st.Supports(), governanceBudget)
 			g.mu.Lock()
-			g.advance(b, st.Supports(), time.Now().Add(governanceBudget))
 			ver.extra = g.version()
 			g.mu.Unlock()
 			votes := x.VoteAgreement
