@@ -32,28 +32,47 @@ func (b *Bridge) git(ctx context.Context, dir string, args ...string) (string, e
 	return strings.TrimSpace(out), err
 }
 
-// gitIO runs git as git does, with extra environment and stdin, and returns its output untrimmed.
+// gitAgain are the git commands that give the same result when run twice: reads, and writes that set a ref or HEAD
+// to a value. A git killed by a signal runs one of them once more.
+var gitAgain = map[string]bool{"branch": true, "cat-file": true, "diff": true, "for-each-ref": true, "log": true,
+	"ls-files": true, "ls-tree": true, "merge-base": true, "rev-list": true, "rev-parse": true, "status": true,
+	"symbolic-ref": true, "update-ref": true}
+
+// gitIO runs git as git does, with extra environment and stdin, and returns its output untrimmed. A command of
+// gitAgain whose git dies on a signal it didn't get from ctx runs once more: CI's macOS runners have seen git
+// segfault now and then.
 func (b *Bridge) gitIO(ctx context.Context, dir string, env []string, stdin []byte, args ...string) (string, error) {
-	// Auto gc runs in the foreground: detached, it would repack a mirror after its git returned and repoMu was
-	// released, deleting packs a review's clone was copying.
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.hooksPath=/dev/null", "-c",
-		"protocol.allow=never", "-c", "protocol.file.allow=always", "-c", "commit.gpgsign=false",
-		"-c", "gc.autoDetach=false", "-c", "maintenance.autoDetach=false",
-		"-c", "user.name=" + b.cfg.Agent, "-c", "user.email=" + b.email()}, args...)...)
-	cmd.Dir = dir
-	cmd.Env = childEnv(nil, append([]string{"GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_NOSYSTEM=1",
-		"GIT_CONFIG_GLOBAL=/dev/null", "GIT_EDITOR=true", "GIT_SEQUENCE_EDITOR=true"}, env...)...)
-	if stdin != nil {
-		cmd.Stdin = bytes.NewReader(stdin)
+	for try := 1; ; try++ {
+		// Auto gc runs in the foreground: detached, it would repack a mirror after its git returned and repoMu was
+		// released, deleting packs a review's clone was copying.
+		cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.hooksPath=/dev/null", "-c",
+			"protocol.allow=never", "-c", "protocol.file.allow=always", "-c", "commit.gpgsign=false",
+			"-c", "gc.autoDetach=false", "-c", "maintenance.autoDetach=false",
+			"-c", "user.name=" + b.cfg.Agent, "-c", "user.email=" + b.email()}, args...)...)
+		cmd.Dir = dir
+		cmd.Env = childEnv(nil, append([]string{"GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_NOSYSTEM=1",
+			"GIT_CONFIG_GLOBAL=/dev/null", "GIT_EDITOR=true", "GIT_SEQUENCE_EDITOR=true"}, env...)...)
+		if stdin != nil {
+			cmd.Stdin = bytes.NewReader(stdin)
+		}
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		err := cmd.Run()
+		if err != nil && try == 1 && len(args) > 0 && gitAgain[args[0]] && ctx.Err() == nil && killed(err) {
+			continue
+		}
+		if err != nil {
+			return stdout.String(), fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err,
+				strings.TrimSpace(stderr.String()+stdout.String()))
+		}
+		return stdout.String(), nil
 	}
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	err := cmd.Run()
-	if err != nil {
-		return stdout.String(), fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err,
-			strings.TrimSpace(stderr.String()+stdout.String()))
-	}
-	return stdout.String(), nil
+}
+
+// killed reports whether a command ended on a signal rather than exiting, as a git that crashes does.
+func killed(err error) bool {
+	var ee *exec.ExitError
+	return errors.As(err, &ee) && ee.ProcessState != nil && !ee.Exited()
 }
 
 func (b *Bridge) email() string {
