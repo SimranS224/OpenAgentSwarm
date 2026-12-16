@@ -607,14 +607,16 @@ func (b *Bridge) RelayProof() *relay.Proof {
 // host signed, until that checkpoint passes the base; under rules 5 the proof then names that tick under the new
 // host's checkpoint, which a relay takes, so a tenure that logs no tick of its own doesn't leave the relay behind.
 // After an exit or a move the proof also shows the checkpoint's tree extends the tenure's base, and the tick's host_key
-// leaf, so a relay still on the old host can follow the swarm here. Call with b.mu held.
+// leaf, so a relay still on the old host can follow the swarm here. A proof under another log's checkpoint is built
+// again, even at the same tick, and kept as the proof under the host before. Call with b.mu held.
 func (b *Bridge) relayProofLocked() *relay.Proof {
 	tick, _, ok := b.st.LatestTick()
 	before := b.st.Tenure > 0 && tick.Index <= b.tenureBase
-	// A proof against a tick before the base is built again once, under the new host's checkpoint.
-	stale := before && b.relayProof != nil && (b.relayProof.Base == nil || b.relayProof.Base.Size != b.tenureBase)
+	// The log, not the tick's index, says whether the proof still holds: an exit that skips a handoff's winner starts
+	// from the winner's base, and its host's tick can land at the index of the winner's.
+	sameLog := b.relayProof != nil && noteOrigin(b.relayProof.Checkpoint) == noteOrigin(b.cpRaw)
 	if !ok || b.cp == nil || tick.Index >= b.cp.Size || b.st.Policy.Relay == nil ||
-		(b.relayProof != nil && b.relayProof.Tick.Index == tick.Index && !stale) ||
+		(sameLog && b.relayProof.Tick.Index == tick.Index) ||
 		(before && (b.st.RulesIn() < 5 || b.cp.Size <= b.tenureBase)) {
 		return b.relayProof
 	}
@@ -647,7 +649,7 @@ func (b *Bridge) relayProofLocked() *relay.Proof {
 	leaf := func(lp state.LeafProof) relay.Leaf {
 		return relay.Leaf{Key: lp.Key, Found: lp.Found, Value: lp.Value, Proof: lp.Proof}
 	}
-	if stale {
+	if b.relayProof != nil && !sameLog {
 		b.relayProofBefore = b.relayProof
 	}
 	b.relayProof = &relay.Proof{Checkpoint: b.cpRaw, Tick: relay.TickProof{Index: tick.Index, Message: bytes.Clone(msg),
@@ -659,6 +661,12 @@ func (b *Bridge) relayProofLocked() *relay.Proof {
 		}
 	}
 	return b.relayProof
+}
+
+// noteOrigin is the first line of a checkpoint, the origin naming its log: host, swarm and tenure.
+func noteOrigin(note string) string {
+	origin, _, _ := strings.Cut(note, "\n")
+	return origin
 }
 
 // pendingFile is pending.json: the message the bridge keeps resending, so a restart keeps resending it. Without it a
