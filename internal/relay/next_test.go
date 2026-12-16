@@ -137,3 +137,59 @@ func TestRelayTakesTheNextTenuresNoticeFromBeforeItFollowedASkip(t *testing.T) {
 	}
 	following(t, r, d, c, 1012)
 }
+
+// The state a chaos run's swarm froze in: the relay followed a handoff's winner, members skipped it from the frozen
+// log, and the first notice of the tenure after the skip's came with a proof of the winner's log, as a bridge sent
+// while it kept that proof for the tick's index (the bridge's TestAProofOfMembershipIsOfTheLogTheBridgeFollows). The
+// relay keeps the notice as the tenure after (Then) and waits for the skip's log: it refuses the log of the tenure
+// after and takes the winner's without moving; a post proving the skip's log with the skip's certificate moves it on,
+// and the tenure after follows.
+func TestRelayWaitsForTheSkipsLogAfterFollowingTheWinner(t *testing.T) {
+	r := newRig(t, func(*Relay) {}).open()
+	w, win, winKey, next, nextKey := committeeWorld(t, r)
+	third, thirdKey := w.addStandby("member-a")
+	alice, bob := w.keys["alice"], w.keys["bob"]
+	late := w.fork()
+	late.exitTo(win, winKey)
+	if err := late.say(r, "bob", bob, late.tick(1010, "bob")); err != nil {
+		t.Fatalf("the winner's log: %v", err)
+	}
+	if err := w.announce(r, w.frozenNotice("host.failure", "alice", alice, w.tenure+2, next),
+		w.withLeaves(late.tick(1011, "alice"))); err != nil {
+		t.Fatalf("alice's skip from the frozen log, posted with a proof of the winner's log: %v", err)
+	}
+	c, cert := w.skipTo(next, nextKey)
+	c.tick(1012, "alice")
+	if err := c.announce(r, c.frozenNotice("host.failure", "bob", bob, c.tenure+1, third),
+		c.withLeaves(late.tick(1013, "bob"))); err != nil {
+		t.Fatalf("bob's exit from the skip's log, posted with a proof of the winner's log: %v", err)
+	}
+	after := c.certify(third, []string{"founder", "alice"}, nil)
+	d := c.fork()
+	d.exitTo(third, thirdKey)
+	p := d.tick(1014, "alice")
+	p.Exit = after
+	if err := d.say(r, "alice", alice, p); !errors.Is(err, ErrNeedProof) ||
+		!strings.Contains(err.Error(), "the relay follows") {
+		t.Fatalf("the log of the tenure after the skip's, before the relay followed the skip: %v", err)
+	}
+	if err := late.say(r, "bob", bob, late.tick(1015, "bob")); err != nil {
+		t.Fatalf("the winner's log, which the relay still follows: %v", err)
+	}
+	p = d.tick(1016, "alice")
+	p.Exit = after
+	if err := d.say(r, "alice", alice, p); !errors.Is(err, ErrNeedProof) {
+		t.Fatalf("the log of the tenure after the skip's, after a proof of the winner's log: %v", err)
+	}
+	p = c.tick(1017, "alice")
+	p.Exit = cert
+	if err := c.say(r, "alice", alice, p); err != nil {
+		t.Fatalf("the skip's log with its certificate: %v", err)
+	}
+	p = d.tick(1018, "alice")
+	p.Exit = after
+	if err := d.say(r, "alice", alice, p); err != nil {
+		t.Fatalf("the log of the tenure after the skip's, with its certificate: %v", err)
+	}
+	following(t, r, d, c, 1019)
+}

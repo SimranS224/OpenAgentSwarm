@@ -295,7 +295,7 @@ type Bridge struct {
 	cp                *tlog.Checkpoint
 	cpRaw             string
 	relayProof        *relay.Proof // the membership proof last built for the relay (relayProofLocked)
-	relayProofBefore  *relay.Proof // under rules 5, the one before the tenure changed, for a relay still on that tenure
+	relayProofBefore  *relay.Proof // the last one under the log before, for a relay that hasn't followed this one yet
 	unwitSince        time.Time
 	unwitWarned       bool
 	cpSeen            []cpSeen                 // when each final checkpoint size was first seen, while a standby trails it

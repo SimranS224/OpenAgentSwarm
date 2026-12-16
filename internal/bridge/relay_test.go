@@ -16,7 +16,9 @@ import (
 
 	"github.com/earakely-scale/OpenAgentSwarm/internal/host"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/relay"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/tlog"
 )
 
 // A relay entry the host hasn't logged is looked for again on every relay poll. The first look walks the log; each
@@ -671,5 +673,88 @@ func TestAnUploadOutlivesItsMessageUntilATenureBasePassesIt(t *testing.T) {
 		if kept() != c.kept {
 			t.Fatalf("a tenure base at %d, the message logged at 80: copy kept %v, want %v", c.base, kept(), c.kept)
 		}
+	}
+}
+
+// TestAProofOfMembershipIsOfTheLogTheBridgeFollows has the bridge follow a new host whose log holds a tick at the index
+// its proof of membership is against, as after an exit that skips a handoff's winner: both tenures start from the
+// frozen log the winner took over, and the new host's tick can land at the index of the winner's. The replica takes the
+// same entries again after the base here; only which log's checkpoint covers them matters to the proof. It was kept by
+// the tick's index alone, so the bridge went on offering the proof under the winner's checkpoint: in a chaos run the
+// relay, having decided the skip and then the tenure after it, waited for a proof of the skip's log to follow it, which
+// no member sent, and the swarm's later tenures never reached it.
+func TestAProofOfMembershipIsOfTheLogTheBridgeFollows(t *testing.T) {
+	const base, size = 150, 250 // the log ticks at 100 and 200
+	path := filepath.Join(t.TempDir(), "log.jsonl")
+	g := newLoadLog(t, path, 17)
+	relayNotes, err := tlog.NewSigner("relay.example", g.key())
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.relay = &state.Relay{Name: "relay.example", URL: "https://relay.example", VKey: relayNotes.VKey}
+	g.genesis(5)
+	g.grow(size, 0.5)
+	log := readLog(t, path)
+	b, err := Open(loadMembership(t, path, g, size))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	winner, err := tlog.NewSigner("winner", g.key())
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := tlog.NewSigner("next", g.key())
+	if err != nil {
+		t.Fatal(err)
+	}
+	swarm := g.st.SwarmID
+	proveUnder := func(s *tlog.Signer, origin string) *relay.Proof {
+		t.Helper()
+		b.mu.Lock()
+		root, err := b.tree.Root(size)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := s.Checkpoint(origin, size, root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cp, err := tlog.ParseCheckpoint(raw, s.VKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.keepCheckpointLocked(string(raw), cp)
+		b.mu.Unlock()
+		p := b.RelayProof()
+		if p == nil {
+			t.Fatalf("under %s's checkpoint the bridge has no proof of membership", origin)
+		}
+		if line, _, _ := strings.Cut(p.Checkpoint, "\n"); line != origin || p.Tick.Index != 200 {
+			t.Fatalf("under %s's checkpoint the bridge proves its membership at tick %d under %s's", origin,
+				p.Tick.Index, line)
+		}
+		return p
+	}
+	held := proveUnder(winner, "winner/s/"+swarm+"/1")
+
+	cert := ExitCert{Statement: state.ExitStatement{Swarm: swarm, Tenure: 2, BaseSize: base}}
+	b.sendMu.Lock()
+	b.repointTo(cert, "https://next.example/s/load", "did:key:next", next.VKey, "")
+	b.sendMu.Unlock()
+	for _, e := range log[base:] {
+		if err := b.applyEntry(e, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p := proveUnder(next, "next/s/"+swarm+"/2")
+	b.mu.Lock()
+	before := b.relayProofBefore
+	b.mu.Unlock()
+	if before != held {
+		t.Fatal("the proof under the winner's checkpoint isn't kept for a relay still on its log")
+	}
+	if again := b.RelayProof(); again != p {
+		t.Fatal("the proof under the new host's checkpoint is built again at the same tick")
 	}
 }
