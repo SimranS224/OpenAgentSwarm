@@ -275,13 +275,16 @@ func (b *Bridge) postRelay(ctx context.Context, rp state.Relay, m proto.Message,
 func (b *Bridge) submitProved(ctx context.Context, rp state.Relay, m proto.Message, id string) (relay.Entry, int, bool,
 	error) {
 	sub := relay.Submission{Message: m}
-	sub.Genesis, sub.Proof = b.relayCredentials()
-	sub.Proof = b.withBase(m, sub.Proof)
+	var sent *relay.Proof
+	sub.Genesis, sent = b.relayCredentials()
+	sub.Proof = b.withBase(m, sent)
 	e, status, err := b.submitRelay(ctx, rp, sub, id)
 	if status == http.StatusUnauthorized {
 		b.catchUp(ctx)
 		b.CheckCheckpoint(ctx)
-		if _, p := b.relayCredentials(); p != nil && (sub.Proof == nil || p.Tick.Index != sub.Proof.Tick.Index) {
+		// Whether catching up built another proof, not its tick's index: one under another log's checkpoint can be at
+		// the same tick (relayProofLocked).
+		if _, p := b.relayCredentials(); p != nil && p != sent {
 			sub.Proof = b.withBase(m, p)
 			e, status, err = b.submitRelay(ctx, rp, sub, id)
 		}

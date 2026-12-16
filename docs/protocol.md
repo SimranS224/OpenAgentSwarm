@@ -1632,7 +1632,8 @@ read yet isn't relayed), that the host doesn't answer, or that the host acknowle
 to the relay, with the genesis and under rules 4 its proof, and keeps it pending. The proof is from its own replica: its
 latest final checkpoint, the latest tick that checkpoint covers (or, while a newer tick isn't covered yet, the proof it
 built at the last one that was), its own member leaf and the policy. When the relay answers 401, the bridge catches up,
-checks the host's checkpoint and posts once more with the newer proof. Exit notices and signatures go the same way.
+checks the host's checkpoint and, if that gave it another proof (a later tick, or the same tick under another log's
+checkpoint), posts once more with it. Exit notices and signatures go the same way.
 Once posted, the bridge keeps the message pending: it resends it to the host until the host logs it, and sends nothing else in the
 meantime, since the message holds the author's next chain position. A pending message the rules can no longer take
 (a vote on a proposal that has closed) is dropped; the relay keeps the evidence. A relay that doesn't take the message,
