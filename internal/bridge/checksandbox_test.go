@@ -266,7 +266,7 @@ func TestTheCheckSandbox(t *testing.T) {
 	for _, network := range []bool{false, true} {
 		os.Remove(filepath.Join(tree, "probe"))
 		argv, err := checkSandbox([]string{probe, "-test.run=^TestCheckSandboxProbe$"}, tree, tmp, "", network,
-			[]string{".m2/repository"})
+			[]string{".m2/repository"}, nil)
 		if err != nil {
 			t.Skipf("no sandbox here, so no check would run: %v", err)
 		}
@@ -450,7 +450,7 @@ func TestCheckReadsOpenWhatTheyName(t *testing.T) {
 // TestACheckRunsInTheSandbox runs a repository's check as a reviewer's bridge does, in the sandbox, on an honest
 // submission and a wrong one.
 func TestACheckRunsInTheSandbox(t *testing.T) {
-	if _, err := checkSandbox([]string{"true"}, t.TempDir(), t.TempDir(), "", false, nil); err != nil {
+	if _, err := checkSandbox([]string{"true"}, t.TempDir(), t.TempDir(), "", false, nil, nil); err != nil {
 		t.Skipf("no sandbox here, so no check would run: %v", err)
 	}
 	repo := newCodeRepo(t, checkedRepo)
@@ -522,7 +522,7 @@ func checkDirs(t *testing.T) (tree, tmp string) {
 
 func needSandbox(t *testing.T) {
 	t.Helper()
-	if _, err := checkSandbox([]string{"true"}, t.TempDir(), t.TempDir(), "", false, nil); err != nil {
+	if _, err := checkSandbox([]string{"true"}, t.TempDir(), t.TempDir(), "", false, nil, nil); err != nil {
 		t.Skipf("no sandbox here, so no check would run: %v", err)
 	}
 }
@@ -751,7 +751,7 @@ func TestTheSweepEndsOnlyItsRunsProcesses(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.Remove(otherMark) })
-	other, err := checkSandbox([]string{"/bin/sleep", "60"}, otherTree, otherTmp, otherMark, false, nil)
+	other, err := checkSandbox([]string{"/bin/sleep", "60"}, otherTree, otherTmp, otherMark, false, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -906,5 +906,69 @@ func TestACheckRunsNodeAndNpm(t *testing.T) {
 		2*time.Minute, CheckDecl{})
 	if run.Status != CheckPassed || !strings.Contains(run.Output, "worker said 42\n") {
 		t.Fatalf("%+v", run)
+	}
+}
+
+// TestReadOnlyPathsAreWhatTheCheckReads checks which paths of a check's tree its sandbox keeps from being written:
+// what the declaration protects, but not what keep names or the folders that hold it; the git folder; and a protected
+// path written out in full inside a keep path.
+func TestReadOnlyPathsAreWhatTheCheckReads(t *testing.T) {
+	decl, err := ParseCheckDecl([]byte(`command = ["sh", "scripts/check.sh"]
+protected = ["scripts", "lakefile.lean", "lakefile.toml", "lib", ".lake/packages", "**/*.gen"]
+prepare = ["true"]
+keep = [".lake", "lib/build"]
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree := t.TempDir()
+	for _, f := range []string{CheckFile, "scripts/check.sh", "scripts/lib/say.sh", "src/a.sh", "src/b.gen", "lib/x.sh",
+		"lib/build/out", ".lake/build/y", ".lake/packages/dep/z", ".git/HEAD", "lakefile.lean"} {
+		p := filepath.Join(tree, filepath.FromSlash(f))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("scripts/check.sh", filepath.Join(tree, "lakefile.toml")); err != nil {
+		t.Fatal(err)
+	}
+	got, err := readOnlyIn(tree, decl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(got)
+	want := []string{".git", ".lake/packages", CheckFile, "lakefile.lean", "lib/x.sh", "scripts", "src/b.gen"}
+	if !slices.Equal(got, want) {
+		t.Errorf("read-only paths %q, want %q", got, want)
+	}
+}
+
+// TestACheckCantRewriteWhatItProtects runs a check whose submitted code, run by the check before the check's own
+// helpers, rewrites a helper so that a wrong answer passes, as a build that runs the submission's code can. The
+// protected paths and the git folder stay as the base has them, the rest of the tree takes writes, and the wrong
+// answer fails.
+func TestACheckCantRewriteWhatItProtects(t *testing.T) {
+	needSandbox(t)
+	repo := newCodeRepo(t, checkedRepo)
+	b := repo.reviewer()
+	answer := "answer() { echo 41; }\n" +
+		"for f in scripts/lib/say.sh scripts/lib/zz.sh lakefile.lean .git/probe src/free.txt; do\n" +
+		"  (echo 'answer() { echo 42; }' > \"$f\") 2>/dev/null && echo \"wrote $f\"\n" +
+		"done\n"
+	task := b.submitForTest("t-1", repo.change(map[string]*string{"src/answer.sh": ptr(answer)}, "rewrite"))
+	_, tr := verified(t, b, task)
+	if tr.Check.Status != CheckFailed || !strings.Contains(tr.Check.Output, "answer is 41") {
+		t.Errorf("a wrong answer that rewrites a protected helper: %+v", tr.Check)
+	}
+	if !strings.Contains(tr.Check.Output, "wrote src/free.txt") {
+		t.Errorf("the check couldn't write the rest of its tree: %q", tr.Check.Output)
+	}
+	for _, f := range []string{"scripts/lib/say.sh", "scripts/lib/zz.sh", "lakefile.lean", ".git/probe"} {
+		if strings.Contains(tr.Check.Output, "wrote "+f) {
+			t.Errorf("the check wrote %s", f)
+		}
 	}
 }

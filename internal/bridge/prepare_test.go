@@ -196,7 +196,7 @@ func TestAPrepareThatFailsRefusesTheAccept(t *testing.T) {
 // where a prepare step reaches remote addresses only, the step's connection to one is let through (it times out or
 // finds no route) and the check's is refused.
 func TestAPrepareStepHasTheNetworkAndTheCheckDoesnt(t *testing.T) {
-	if _, err := checkSandbox([]string{"true"}, t.TempDir(), t.TempDir(), "", false, nil); err != nil {
+	if _, err := checkSandbox([]string{"true"}, t.TempDir(), t.TempDir(), "", false, nil, nil); err != nil {
 		t.Skipf("no sandbox here, so no check would run: %v", err)
 	}
 	l, err := net.Listen("tcp", "127.0.0.1:0")

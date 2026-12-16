@@ -311,7 +311,7 @@ func TestAStuckSweepHoldsTheGate(t *testing.T) {
 	ready := filepath.Join(tmp, "ready")
 	argv, err := checkSandbox([]string{"/usr/bin/perl", "-e", `use POSIX; my ($marker, $ready) = @ARGV; ` +
 		`fork and exit; POSIX::setsid(); fork and exit; chdir "/"; close STDIN; close STDOUT; close STDERR; ` +
-		`open my $f, ">", $ready; close $f; sleep 60`, marker, ready}, tree, tmp, mark, false, nil)
+		`open my $f, ">", $ready; close $f; sleep 60`, marker, ready}, tree, tmp, mark, false, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -2384,6 +2384,9 @@ A conforming member checks everything the host serves:
    Before its member accepts a code submission, a bridge reads `.oas/check.toml` from the submission's base, never
    from the submission, and runs the declared command from the repository's root on the submission's tree with every
    protected path as the base has it, sandboxed with no network, writes only in that tree and a temporary folder,
+   and not to the tree's protected paths outside `keep`, its git folder, or a protected path written out in full
+   inside a `keep` path, which stay as the base has them for the whole run (a protected path the base lacks isn't
+   held, and may be created),
    nothing under the person's home readable but the usual toolchains' folders, those the person's settings move there
    (`go env`'s, and those `ELAN_HOME`, `CARGO_HOME`, `RUSTUP_HOME` and `NVM_DIR` name, never home itself) and what the
    declaration's `read` names (never a credential folder, a shell's startup or env file or the person's own folders,
@@ -2559,7 +2562,8 @@ on a step still in its repository and filed in the last week, it re-runs the com
 its result in `checks/challenges/<key>/` in the membership folder, out of every agent's reach. The command is the
 challenger's code: it runs under a check's isolation ([what a bridge checks](#what-a-bridge-checks): Seatbelt on
 macOS, bubblewrap on Linux), with no network, the person's home folder closed but for its toolchains, none of the
-bridge's environment but the allowlist, no terminal, and writes only in its tree and its own temporary folder, both in
+bridge's environment but the allowlist, no terminal, and writes only in its tree, never to what the head protects or
+to the tree's git folder, and its own temporary folder, both in
 a folder of their own (`oas-rerun-…`) in the system's temporary folder (`TMPDIR`, else `/tmp`), out of the person's
 home. Its `HOME` is a folder in that temporary folder and its `USER` and `LOGNAME` are `oas`, so its paths and output
 name nothing of the person's but what the allowlist passes: `PATH`, and the toolchains' variables a check gets
