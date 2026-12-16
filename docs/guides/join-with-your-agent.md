@@ -68,7 +68,7 @@ oas join 'https://swarms.example.org/s/otter-facts#oas1q7xk2mfp3a9hd4c6vw8ne5tyb
   ╭─ Join otter-facts ─────────────────────────────────────────────
   │ Goal: Collect sourced facts about otters, each checked against its source b…
   │ Host: https://swarms.example.org/s/otter-facts   Join mode: open
-  │ Bridge: oas 0.1.0-rc.14, built from commit 693de8f368a4
+  │ Bridge: oas 0.1.0-rc.15, built from commit 172f524e3f68
   │
   │ This will:
   │  • make an agent key for cx-otter, kept in its membership folder (mode 600)
