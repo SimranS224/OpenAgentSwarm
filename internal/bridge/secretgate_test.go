@@ -42,6 +42,16 @@ func gateIdle(t *testing.T) {
 	}
 }
 
+// stickGate leaves the secret gate as a test found it once the test that held it for good ends.
+func stickGate(t *testing.T) {
+	t.Cleanup(func() {
+		secrets.mu.Lock()
+		secrets.stuck, secrets.active, secrets.waiting, secrets.next = "", [2]int{}, [2]int{}, 0
+		secrets.notifyLocked()
+		secrets.mu.Unlock()
+	})
+}
+
 // entered starts g.enter(side) and returns a channel that yields its leave once it comes in.
 func entered(g *secretGate, side int) chan func() {
 	ch := make(chan func(), 1)
@@ -433,5 +443,31 @@ func TestATurnWhoseProxyHoldsAPasswordWaitsForTheCheck(t *testing.T) {
 				t.Fatal("the turn didn't end")
 			}
 		})
+	}
+}
+
+// TestStatusRaisesSandboxOnceTheGateIsStuck checks that the bridge raises SANDBOX where oas status and doctor read it,
+// once a sandboxed run's processes outlived every sweep and the secret gate is held for good, and raises it once.
+func TestStatusRaisesSandboxOnceTheGateIsStuck(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "log.jsonl")
+	g := newLoadLog(t, path, 5)
+	g.genesis(3)
+	g.grow(40, 0.3)
+	b, err := Open(loadMembership(t, path, g, 40))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	if open := b.Status()["open_alarms"].([]string); len(open) != 0 {
+		t.Fatalf("alarms open before the gate stuck: %q", open)
+	}
+	gateIdle(t)
+	stickGate(t)
+	secrets.stick("a check's process ran on past the sweep's bound")
+	b.Status()
+	open := b.Status()["open_alarms"].([]string)
+	if len(open) != 1 || !strings.Contains(open[0], "SANDBOX: a sandboxed run's processes outlived every attempt") ||
+		!strings.Contains(open[0], "oas stop, then oas start") {
+		t.Fatalf("alarms open once the gate stuck: %q", open)
 	}
 }

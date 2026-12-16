@@ -105,6 +105,31 @@ func endHoppers(since time.Time, comm string) bool {
 	return true
 }
 
+// TestASeatbeltAnswerCountsOnlyWhileItsProcessRuns checks the listing the sweep takes after Seatbelt answers for a
+// process: the answer counts only if that listing shows the same process still running and not exiting. The hoppers
+// (TestNoCheckOutrunsTheSweep) catch an exiting process trusted only now and then, once in tens of runs.
+func TestASeatbeltAnswerCountsOnlyWhileItsProcessRuns(t *testing.T) {
+	var then unix.KinfoProc
+	then.Proc.P_pid, then.Proc.P_starttime, then.Proc.P_stat = 4242, unix.Timeval{Sec: 1700000000, Usec: 5}, 2
+	for name, change := range map[string]func(*unix.KinfoProc){
+		"another process at its ID": func(p *unix.KinfoProc) { p.Proc.P_starttime.Usec++ },
+		"another ID":                func(p *unix.KinfoProc) { p.Proc.P_pid++ },
+		"ended":                     func(p *unix.KinfoProc) { p.Proc.P_stat = procZombie },
+		"exiting":                   func(p *unix.KinfoProc) { p.Proc.P_flag |= procExiting },
+	} {
+		now := then
+		change(&now)
+		if stillRunning(then, now) {
+			t.Errorf("%s: Seatbelt's answer counts", name)
+		}
+	}
+	now := then
+	now.Proc.P_flag |= 0x4
+	if !stillRunning(then, now) {
+		t.Error("the process, still running, isn't taken to be")
+	}
+}
+
 // TestNoCheckOutrunsTheSweep runs a check whose processes hop (hopScript, then hopC) fifty times each, ten with -short,
 // and then lets a program holding a secret in, as a push does: the gate lets it in only once none of the check's
 // processes is left, and so none can read its environment. Every tenth time the holder starts with a forge's token and
@@ -278,16 +303,6 @@ func TestNoCheckOutrunsTheSweep(t *testing.T) {
 			}
 			return []string{bin}
 		}, nil)
-	})
-}
-
-// stickGate leaves the secret gate as a test found it once the test that held it for good ends.
-func stickGate(t *testing.T) {
-	t.Cleanup(func() {
-		secrets.mu.Lock()
-		secrets.stuck, secrets.active, secrets.waiting, secrets.next = "", [2]int{}, [2]int{}, 0
-		secrets.notifyLocked()
-		secrets.mu.Unlock()
 	})
 }
 
