@@ -181,7 +181,12 @@ With `c` = `children/<child>` and `a` = `c.anchor`:
 1. `c.status` is `active`, and fewer than `pending_anchors` of its anchors are unsettled.
 2. The checkpoint's origin is `<name>/s/<child>/<t>`, its `oas-state` line is present, and `size > a.size` (any size
    for the first anchor).
-3. **Leaves.** Each leaf's proof verifies against the `oas-state` root. `tenure` is `t`, and `t ≥ c.tenure`.
+3. **Leaves.** Each leaf's proof verifies against the `oas-state` root. `tenure` is `t`, and `t ≥ c.tenure`. The
+   leaves are read by their fields' exact names, a key that names one only up to case or under Unicode folding being
+   no such field, and the policy's other fields are left unread: `host_key` is a string; `tenure` and the policy's
+   `witness_quorum` are integers from 0 to 2^53, written without a fraction or an exponent, 0 when absent or null; the
+   policy is an object, its `witnesses` and `standbys` lists of objects, none when absent or null, whose `name`,
+   `key` and `vkey` are strings, empty when absent or null; and `parent` is a string, empty when absent or null.
 4. **Host.** The host's note signature verifies under the note key of `host_key` under `<name>`. If `t = c.tenure`,
    `host_key` is `c.host_key`. If `t > c.tenure`, `host_key` is the key of one of `c.standbys`: an exit, a move and a
    committee's handoff all take the swarm to a standby its policy named.

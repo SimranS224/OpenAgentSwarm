@@ -57,17 +57,38 @@ def _leaf_ok(root, leaf):
     return smt.verify(root, leaf["key"], found, value, [bytes.fromhex(x) for x in p["siblings"] or []], other)
 
 
-def _int(v):
-    """An integer as Go reads one into an int: a JSON number without a fraction (a parsed entry's numbers are doubles),
-    else None."""
-    if isinstance(v, bool) or not isinstance(v, (int, float)) or v != int(v):
-        return None
-    return int(v)
+def _count(v):
+    """A count as the reference reads one from a leaf: absent or null is 0, else a JSON integer from 0 to 2^53. A number
+    written with a fraction or an exponent is no integer, as in a change's value: 1.0 and 1e0 are refused."""
+    if v is None:
+        return 0
+    if isinstance(v, bool) or not isinstance(v, int) or not 0 <= v <= 2 ** 53:
+        raise ValueError("not a count")
+    return v
+
+
+def _string(v):
+    """A string field: absent or null is "", else a JSON string."""
+    if v is None:
+        return ""
+    if not isinstance(v, str):
+        raise ValueError("not a string")
+    return v
+
+
+def _objects(v):
+    """A list of objects: absent or null is none."""
+    if v is None:
+        return []
+    if not isinstance(v, list) or not all(isinstance(x, dict) for x in v):
+        raise ValueError("not a list of objects")
+    return v
 
 
 def read_leaves(signed, leaves):
     """The state root a checkpoint names and the keys and parent its leaves prove under it, or raises ValueError. It
-    checks no signature (a rebind takes a child's keys from its own leaves)."""
+    checks no signature (a rebind takes a child's keys from its own leaves). Fields go by their exact names, as dict
+    keys do, and are read as the reference reads them: a wrong type refuses the leaves rather than reading as empty."""
     text = _text(signed)
     note.parse_checkpoint_text(text)
     lines = text[:-1].split("\n")[3:]
@@ -82,14 +103,16 @@ def read_leaves(signed, leaves):
         if not _leaf_ok(sroot, l):
             raise ValueError("leaf %s doesn't verify" % l["key"])
     vals = {l["key"]: l.get("value") for l in leaves}
-    host, tenure, pol, parent = vals["host_key"], _int(vals["tenure"] or 0), vals["policy"], vals["parent"] or ""
-    if not isinstance(host, str) or tenure is None or tenure < 0 or not isinstance(pol, dict) or \
-            not isinstance(parent, str) or _int(pol.get("witness_quorum") or 0) is None:
+    host, pol = vals["host_key"], vals["policy"]
+    if not isinstance(host, str) or not isinstance(pol, dict):
         raise ValueError("malformed leaves")
-    got = {"host_key": host, "tenure": tenure,
-           "witnesses": [{"name": w["name"], "vkey": w["vkey"]} for w in pol.get("witnesses") or []] or None,
-           "witness_quorum": _int(pol.get("witness_quorum") or 0),
-           "standbys": [{"name": s["name"], "key": s["key"], "vkey": s["vkey"]} for s in pol.get("standbys") or []] or None}
+    got = {"host_key": host, "tenure": _count(vals["tenure"]),
+           "witnesses": [{"name": _string(w.get("name")), "vkey": _string(w.get("vkey"))}
+                         for w in _objects(pol.get("witnesses"))] or None,
+           "witness_quorum": _count(pol.get("witness_quorum")),
+           "standbys": [{"name": _string(s.get("name")), "key": _string(s.get("key")), "vkey": _string(s.get("vkey"))}
+                        for s in _objects(pol.get("standbys"))] or None}
+    parent = _string(vals["parent"])
     return state, got, parent
 
 

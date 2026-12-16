@@ -198,11 +198,17 @@ swarm id, the `keys` the parent holds for it (`host_key`, `tenure`, `witnesses` 
 the `leaves` (`host_key`, `tenure`, `policy` and `parent`, each `key`, its `value` when present and its map `proof`),
 and, after a first anchor, the `last` anchor's `size` and base64 `root` with the `consistency` proof from it; `valid`
 says whether the parent's rules take it, and a valid one gives `keys_after` (the keys the parent holds next), the
-`parent` the child names and the `state` root. A leaf's value is its JCS form, which a reader rebuilds from the JSON.
-The invalid ones fall short of the witness quorum or of a standby's cosignature, prove the leaves out of order or
-changed, are of another child, name another host in the tenure held or, at an exit, a host no standby held or only the
-new host's own line as a standby's, don't extend the last anchor, repeat its size, or name new witnesses only they
-cosigned.
+`parent` the child names and the `state` root. A leaf's value checks in its JCS form, which a reader rebuilds from the
+JSON, and is read as the vector writes it: a few carry one in another form (a key after those canonical order puts
+it before, a tenure written `1.0` or `1e0`). The invalid ones fall short of the witness quorum or of a standby's
+cosignature, prove the leaves out of order or changed, are of another child, name another host in the tenure held
+or, at an exit, a host no standby held or only the new host's own line as a standby's, don't extend the last anchor,
+repeat its size, or name new witnesses only they cosigned. Others hold leaves no swarm's state writes, read by their
+fields' exact names and types ([rules-6/federation.md](rules-6/federation.md#what-the-parents-rules-check), step 3):
+witnesses or their vkeys named only up to case, a witness's name that isn't a string, standbys that aren't a list, a
+negative witness quorum, a parent that isn't a string, and a tenure written with a fraction or an exponent or past
+2^53; and valid ones read the exact field beside one named up to case or under Unicode folding, and a standby's key
+named only up to case, or a witness's name that is null, as empty.
 
 ### `child-fork` (`fed/forks.json`)
 
