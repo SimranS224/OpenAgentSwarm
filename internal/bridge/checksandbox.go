@@ -206,13 +206,15 @@ func sandboxHome() string {
 // already asks a worker's machine for. Where it can't sandbox, it says why and the check doesn't run: as with a
 // headless turn, never unsandboxed. With network, as a repository's prepare step runs, it may reach the network; the
 // rest holds. mark, on macOS, is a file the check alone may write besides, by which the bridge tells this run's
-// processes from every other's (sweepRun). A test may replace it.
-var checkSandbox = func(argv []string, tree, tmp, mark string, network bool, read []string) ([]string, error) {
+// processes from every other's (sweepRun). readOnly are paths in tree, from its root, it may read but not write: what
+// the check reads as the base has them (readOnlyIn), so nothing the submission runs during the check, its build say,
+// rewrites them before the check reads them. A test may replace it.
+var checkSandbox = func(argv []string, tree, tmp, mark string, network bool, read, readOnly []string) ([]string, error) {
 	switch runtime.GOOS {
 	case "darwin":
-		return seatbelt(argv, tree, tmp, mark, network, read)
+		return seatbelt(argv, tree, tmp, mark, network, read, readOnly)
 	case "linux":
-		return bubblewrap(argv, tree, tmp, network, read)
+		return bubblewrap(argv, tree, tmp, network, read, readOnly)
 	}
 	return nil, fmt.Errorf("a repository's check runs only sandboxed, which this bridge does on macOS and Linux, not "+
 		"on %s", runtime.GOOS)
@@ -307,7 +309,7 @@ var sweepAgain = 3 * time.Second
 // Mach bootstrap port, on macOS (checkmach_darwin.go).
 const machlessArg = "-oas-machless-exec"
 
-func seatbelt(argv []string, tree, tmp, mark string, network bool, read []string) ([]string, error) {
+func seatbelt(argv []string, tree, tmp, mark string, network bool, read, readOnly []string) ([]string, error) {
 	bin, err := exec.LookPath("sandbox-exec")
 	if err != nil {
 		return nil, errors.New("sandbox-exec, macOS's sandbox, isn't on PATH")
@@ -341,6 +343,11 @@ func seatbelt(argv []string, tree, tmp, mark string, network bool, read []string
 	profile += `(allow file-read* file-write* file-ioctl (subpath (param "TREE")) (subpath (param "TMP")))
 (allow network-bind network-outbound (subpath (param "TREE")) (subpath (param "TMP")))
 `
+	// After the tree's rule, which Seatbelt's last matching rule overrides for these.
+	for i, p := range readOnly {
+		args = append(args, "-D", fmt.Sprintf("RO%d=%s", i, filepath.Join(tree, filepath.FromSlash(p))))
+		profile += fmt.Sprintf("(deny file-write* (subpath (param \"RO%d\")))\n", i)
+	}
 	if mark != "" {
 		args = append(args, "-D", "RUN="+realPath(mark))
 		profile += "(allow file-write-data (literal (param \"RUN\")))\n"
@@ -375,7 +382,7 @@ var packageData = []string{"/opt/homebrew/var", "/usr/local/var", "/opt/local/va
 // what check.toml reads bound into it read-only, any credential among those hidden again, and the check's folders
 // bound last. --unshare-all takes a pid namespace, which ends every process the check started when its first one ends,
 // --die-with-parent ends it with the bridge, and --new-session leaves it no terminal.
-func bubblewrap(argv []string, tree, tmp string, network bool, read []string) ([]string, error) {
+func bubblewrap(argv []string, tree, tmp string, network bool, read, readOnly []string) ([]string, error) {
 	bin, err := exec.LookPath("bwrap")
 	if err != nil {
 		return nil, errors.New("bwrap isn't on PATH: install bubblewrap (apt install bubblewrap on Debian and Ubuntu)")
@@ -420,8 +427,13 @@ func bubblewrap(argv []string, tree, tmp string, network bool, read []string) ([
 		hide(d)
 	}
 	tree, tmp = realPath(tree), realPath(tmp)
-	args = append(args, "--bind", tree, tree, "--bind", tmp, tmp, "--unshare-all", "--die-with-parent",
-		"--new-session", "--chdir", tree)
+	args = append(args, "--bind", tree, tree, "--bind", tmp, tmp)
+	// Bound over the tree's, so they stay as the bridge made them.
+	for _, p := range readOnly {
+		p = filepath.Join(tree, filepath.FromSlash(p))
+		args = append(args, "--ro-bind", p, p)
+	}
+	args = append(args, "--unshare-all", "--die-with-parent", "--new-session", "--chdir", tree)
 	if network {
 		args = append(args, "--share-net")
 		// Many distributions keep the resolver's file under /run, which the sandbox replaces.

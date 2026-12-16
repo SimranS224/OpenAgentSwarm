@@ -438,8 +438,69 @@ func (b *Bridge) runCheck(ctx context.Context, job *checkJob, repo string, decl 
 			return
 		}
 	}
+	ro, err := readOnlyIn(tree, decl)
+	if err != nil {
+		run.Why = "your bridge couldn't list the protected paths in the check's tree: " + err.Error()
+		return
+	}
 	status(CheckRunning)
-	run = sandboxed(ctx, decl.Command, tree, tmp, false, decl.Timeout, decl)
+	run = sandboxedWith(ctx, decl.Command, tree, tmp, false, decl.Timeout, decl, sandboxOpts{readOnly: ro})
+}
+
+// readOnlyIn are the paths in tree, from its root, that the check's sandbox lets it read but not write, so that
+// nothing the submission runs during the check, its build say, rewrites them before the check reads them: what decl
+// protects outside what keep names or holds, as the base has it; the tree's git folder, whose history the check may
+// read; and each protected path written out in full inside a keep path, such as dependencies a build reads but
+// never makes. A protected path the tree doesn't have isn't among them.
+func readOnlyIn(tree string, decl CheckDecl) ([]string, error) {
+	var out []string
+	err := filepath.WalkDir(tree, func(p string, e fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(tree, p)
+		if err != nil || rel == "." {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		skip := error(nil)
+		if e.IsDir() {
+			skip = fs.SkipDir
+		}
+		named, beneath := decl.keeps(rel)
+		switch {
+		case named:
+			return skip
+		case e.Type()&fs.ModeSymlink != 0:
+			return nil
+		case rel == ".git" || decl.Protects(rel) && !beneath:
+			out = append(out, rel)
+			return skip
+		}
+		return nil
+	})
+	for _, p := range decl.Protected {
+		if strings.ContainsAny(p, "*?[\\") || !insideKeep(decl, p) {
+			continue
+		}
+		if fi, err := os.Lstat(filepath.Join(tree, filepath.FromSlash(p))); err == nil && fi.Mode()&fs.ModeSymlink == 0 {
+			out = append(out, p)
+		}
+	}
+	return out, err
+}
+
+// insideKeep reports whether rel, a path from the repository's root, lies beneath a path keep names.
+func insideKeep(decl CheckDecl, rel string) bool {
+	segs := strings.Split(rel, "/")
+	for _, k := range decl.Keep {
+		for n := 1; n < len(segs); n++ {
+			if globMatch(strings.Split(k, "/"), segs[:n]) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // sandboxed runs argv in dir under checkSandbox for at most timeout, with the variables and home folders decl gives
@@ -457,6 +518,7 @@ func sandboxed(ctx context.Context, argv []string, dir, tmp string, network bool
 type sandboxOpts struct {
 	anonymous bool
 	full      io.Writer
+	readOnly  []string
 }
 
 // anonymousEnv is env with HOME at home and USER and LOGNAME oas.
@@ -496,7 +558,7 @@ func sandboxedWith(ctx context.Context, argv []string, dir, tmp string, network 
 		run.Why = "your bridge couldn't make the file by which it finds what the check starts: " + err.Error()
 		return run
 	}
-	argv, err = checkSandbox(argv, dir, tmp, mark, network, decl.Read)
+	argv, err = checkSandbox(argv, dir, tmp, mark, network, decl.Read, o.readOnly)
 	if err != nil {
 		os.Remove(mark)
 		leave()

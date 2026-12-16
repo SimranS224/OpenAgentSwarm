@@ -1008,7 +1008,7 @@ func keyOf(b *Bridge, id string) string {
 // keeps its result, its output and the nonce whose sha256 with the output a verdict names, and nothing of its working
 // folder is left. A confirm then needs the challenge's exit status, and a verdict uploads nothing.
 func TestAChallengeRerunsInTheSandbox(t *testing.T) {
-	if _, err := checkSandbox([]string{"true"}, t.TempDir(), t.TempDir(), "", false, nil); err != nil {
+	if _, err := checkSandbox([]string{"true"}, t.TempDir(), t.TempDir(), "", false, nil, nil); err != nil {
 		t.Skipf("no sandbox here, so no challenge would run: %v", err)
 	}
 	_, leftovers := rerunTemp(t)
@@ -1018,9 +1018,9 @@ func TestAChallengeRerunsInTheSandbox(t *testing.T) {
 	b := repo.reviewer()
 	var networks []bool
 	saved := checkSandbox
-	checkSandbox = func(argv []string, tree, tmp, mark string, network bool, read []string) ([]string, error) {
+	checkSandbox = func(argv []string, tree, tmp, mark string, network bool, read, readOnly []string) ([]string, error) {
 		networks = append(networks, network)
-		return saved(argv, tree, tmp, mark, network, read)
+		return saved(argv, tree, tmp, mark, network, read, readOnly)
 	}
 	t.Cleanup(func() { checkSandbox = saved })
 	id := codeChallenge(t, b, repo, 2, []string{"sh", "scripts/check.sh"}, 1)
@@ -1343,7 +1343,7 @@ func TestRerunsTakeTurns(t *testing.T) {
 // keeps no result, so it tries again when it restarts.
 func TestNoSandboxNoVerdict(t *testing.T) {
 	saved := checkSandbox
-	checkSandbox = func([]string, string, string, string, bool, []string) ([]string, error) {
+	checkSandbox = func([]string, string, string, string, bool, []string, []string) ([]string, error) {
 		return nil, os.ErrNotExist
 	}
 	t.Cleanup(func() { checkSandbox = saved })

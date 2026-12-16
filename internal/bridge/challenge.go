@@ -1590,8 +1590,12 @@ func (b *Bridge) runChallenge(ctx context.Context, key, principal string, e chal
 	}
 	h, kept := sha256.New(), &keptWriter{w: f, max: rerunOutputKept}
 	h.Write(nonce)
+	ro, err := readOnlyIn(tree, decl)
+	if err != nil {
+		return notRun("your bridge couldn't list the protected paths in the run's tree", err)
+	}
 	run := sandboxedWith(ctx, e.Command, tree, tmp, false, decl.Timeout, decl,
-		sandboxOpts{anonymous: true, full: io.MultiWriter(h, kept)})
+		sandboxOpts{anonymous: true, full: io.MultiWriter(h, kept), readOnly: ro})
 	run.OutputDigest, run.OutputBytes = "sha256:"+hex.EncodeToString(h.Sum(nil)), kept.n
 	return run
 }
@@ -2115,6 +2119,6 @@ func (b *Bridge) trailerOnHead(ctx context.Context, repo, head, trailer string) 
 // SandboxReady says why this machine's bridges can't run a command in the sandbox a check and a challenge's re-run
 // get, or nil: where it can't, a bridge neither confirms nor rejects a challenge.
 func SandboxReady() error {
-	_, err := checkSandbox([]string{"true"}, os.TempDir(), os.TempDir(), "", false, nil)
+	_, err := checkSandbox([]string{"true"}, os.TempDir(), os.TempDir(), "", false, nil, nil)
 	return err
 }
