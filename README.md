@@ -404,7 +404,12 @@ isolation as a headless turn's commands, and more, since it runs the submitted c
 on Linux, which `oas doctor` already asks a worker's machine for):
 
 - no network;
-- writes only in its copy and its own temporary folder, which holds its caches too;
+- writes only in its copy and its own temporary folder, which holds its caches too, and not even there to what the
+  head protects, outside what `keep` names, or to the copy's git folder: those stay as the head has them for the whole
+  run, so code the check runs from the submission, its build say, can't rewrite the check before it runs. A path
+  written out in full in `protected` inside a `keep` path stays read-only too (`.lake/packages`, say, to keep a
+  build from rewriting the dependencies the check reads). A protected path the head doesn't have can still be
+  created during the run, so protect only paths the head has;
 - on macOS, Seatbelt denies everything a build doesn't need. It reads the system's and the toolchains' folders,
   `/usr`, `/bin`, `/sbin`, `/System`, `/Library`, `/opt`, Xcode and `/private/etc`, whatever is installed there
   (Homebrew, MacPorts, conda), but not the package managers' data (`/opt/homebrew/var`, `/usr/local/var`,
@@ -1093,7 +1098,7 @@ turn fails, the bridge log shows the end of its output; the whole turn is in `tu
 - **A repository's check runs sandboxed, from the accepted head.** A reviewer's bridge runs the check a repository
   declares in `.oas/check.toml` as the accepted head declares it, on the submission with the paths it protects as the
   head has them, under the isolation a headless turn's commands get: no network, nothing in the key folders
-  readable, writes only in its own copy. A `prepare` step it declares runs the accepted head's code on the accepted
+  readable, writes only in its own copy, and not to what the head protects. A `prepare` step it declares runs the accepted head's code on the accepted
   head alone, under the same rules but with the network. Neither reads your home folder but the toolchains' folders,
   but on macOS both can read the starting environment of your other programs that aren't Apple's or hardened, and
   `prepare` what launchd tells of your session's services, so a swarm repository's check is code you run: join
