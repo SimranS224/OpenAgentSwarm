@@ -1523,10 +1523,10 @@ func (b *Bridge) checkQueuedLocked() bool {
 // paths and output name nothing of the person's but what PATH and the toolchains' variables do. The prepare step runs
 // in a prepared tree of the re-run's own, never the one the bridge's checks keep for the accepted head, since the
 // step's head may be older. The run's Output is the tail a check keeps, which the member's agent never sees (it gets
-// a RerunView); dir/output.log
-// keeps the first rerunOutputKept bytes of everything it printed, dir/output.nonce a fresh 32-byte random nonce, and
-// OutputDigest the sha256 of the nonce followed by all of it, which its verdict names: without the nonce no one can
-// tell from the digest what the run printed. Only output.log, output.nonce and run.json are kept.
+// a RerunView); dir/output.log keeps the first rerunOutputKept bytes of everything it printed, dir/output.nonce a
+// fresh 32-byte random nonce, and OutputDigest the sha256 of the nonce followed by all of it, which its verdict names:
+// without the nonce no one can tell from the digest what the run printed. Only output.log, output.nonce and run.json
+// are kept.
 func (b *Bridge) runChallenge(ctx context.Context, key, principal string, e challengeEntry, dir string) CheckRun {
 	set := func(s string) { b.setChallengeRun(key, &CheckRun{Status: s}) }
 	notRun := func(why string, err error) CheckRun {
