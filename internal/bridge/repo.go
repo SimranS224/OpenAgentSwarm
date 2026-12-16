@@ -1050,7 +1050,10 @@ func pushTo(ctx context.Context, dir, remote, refspec string) error {
 	wctx, cancel := context.WithTimeout(ctx, pushWait)
 	leave, err := secrets.enter(wctx, gateHold)
 	cancel()
-	if err != nil {
+	var stuck gateStuck
+	if errors.As(err, &stuck) {
+		return fmt.Errorf("push: %w", stuck)
+	} else if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}

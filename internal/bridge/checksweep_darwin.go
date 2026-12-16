@@ -3,10 +3,13 @@ package bridge
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -144,50 +147,155 @@ func runMark() (string, error) {
 
 // sweepCheck ends what watchCheck didn't see of a run: every process this run's sandbox holds (sweepRun), wherever
 // it went, then every one whose working folder or an open file lies in dirs, a check's tree and temporary folder.
-// It sweeps the run's processes again a few seconds later, then removes mark and calls done.
+// It sweeps the run's processes again a few seconds later, then removes mark and calls done, which lets the secret
+// gate go. If either sweep can't end the run's processes within sweepBound, done is never called: the gate stays held
+// until the bridge restarts (secrets.stick), and the bridge keeps sweeping what the run left.
 func sweepCheck(since time.Time, mark string, done func(), dirs ...string) {
 	if mark == "" {
 		sweepDirs(since, dirs...)
 		done()
 		return
 	}
-	sweepRun(since, mark)
+	bound := sweepBound
+	stuck := func() {
+		secrets.stick(fmt.Sprintf("a process of a check or prepare step that started at %s still ran after %s of "+
+			"stopping and killing", since.Format(time.TimeOnly), bound))
+		go func() {
+			for secrets.stuckWhy() != "" {
+				time.Sleep(5 * time.Second)
+				sweepRun(since, mark, time.Second)
+			}
+		}()
+	}
+	if !sweepRun(since, mark, bound) {
+		stuck()
+		return
+	}
 	sweepDirs(since, dirs...)
 	time.AfterFunc(sweepAgain, func() {
-		sweepRun(since, mark)
+		if !sweepRun(since, mark, bound) {
+			stuck()
+			return
+		}
 		os.Remove(mark)
 		done()
 	})
 }
 
-// sweepRun kills every process of this user started since the run did whose sandbox lets it write mark, and so is
-// the run's, its profile alone naming the file, but not mark's folder, which a sandbox that lets it write anywhere
-// (or none) would; it lists them again until none is left. Seatbelt says so (sandbox_check) however the process left
-// the run's process group, session and folders.
-func sweepRun(since time.Time, mark string) {
-	me, folder := os.Getpid(), filepath.Dir(mark)
-	for range 10 {
+// sweepBound is how long sweepRun keeps at a run's processes before it reports that it couldn't end them.
+var sweepBound = 60 * time.Second
+
+// The states of a process in a listing (p_stat).
+const (
+	procStopped = 4 // SSTOP
+	procZombie  = 5 // SZOMB: ended, not yet reaped
+)
+
+// sweepRun ends every process of this user started since the run did whose sandbox is the run's (runSweep.of),
+// however it left the run's process group, session and folders. It stops each one it finds, as a stopped process
+// can't fork, and lists them again until a listing finds none of them running; then it kills them, and lists again,
+// until a listing finds none of the run's processes, and none it can't tell. It reports whether one did within bound.
+func sweepRun(since time.Time, mark string, bound time.Duration) bool {
+	s := runSweep{me: os.Getpid(), since: since.Add(-time.Second), mark: mark, folder: filepath.Dir(mark),
+		known: map[int32]procID{}}
+	for deadline := time.Now().Add(bound); ; {
 		procs, err := userProcs()
-		if err != nil {
-			return
+		if err == nil && s.round(procs) {
+			return true
 		}
-		killed := 0
-		for _, p := range procs {
+		if time.Now().After(deadline) {
+			return false
+		}
+		if err != nil || s.idle {
+			time.Sleep(time.Millisecond)
+		}
+	}
+}
+
+// procID names a process by its pid and start time, so a pid used again names no other process, with whether it is
+// the run's.
+type procID struct {
+	start int64
+	run   bool
+}
+
+// runSweep is sweepRun's state across its listings.
+type runSweep struct {
+	me           int
+	since        time.Time
+	mark, folder string
+	known        map[int32]procID // the processes it has told, the run's or not
+	idle         bool             // the last round found nothing running to stop
+}
+
+// round goes once through a listing: it stops each of the run's processes still running, newest first, and, when
+// every one is stopped and it could tell every process, kills them. It reports whether the listing held none of the
+// run's processes and none it couldn't tell.
+func (s *runSweep) round(procs []unix.KinfoProc) bool {
+	var fresh []unix.KinfoProc
+	for _, p := range procs {
+		if int(p.Proc.P_pid) != s.me && p.Proc.P_stat != procZombie && !time.UnixMicro(procStart(p)).Before(s.since) {
+			fresh = append(fresh, p)
+		}
+	}
+	slices.SortFunc(fresh, func(a, b unix.KinfoProc) int { return cmp.Compare(procStart(b), procStart(a)) })
+	var stopped []int
+	running, unsure := 0, false
+	for _, p := range fresh {
+		switch s.of(p) {
+		case -1:
+			unsure = true
+		case 1:
 			pid := int(p.Proc.P_pid)
-			if pid == me || time.Unix(p.Proc.P_starttime.Unix()).Before(since.Add(-time.Second)) {
+			if p.Proc.P_stat == procStopped {
+				stopped = append(stopped, pid)
 				continue
 			}
-			if sandboxCheck(pid, "", "") == 1 && sandboxCheck(pid, "file-write-data", mark) == 0 &&
-				sandboxCheck(pid, "file-write-data", folder) == 1 {
-				syscall.Kill(pid, syscall.SIGKILL)
-				killed++
+			running++
+			if syscall.Kill(pid, syscall.SIGSTOP) != nil {
+				unsure = true // it ended, perhaps after forking
 			}
 		}
-		if killed == 0 {
-			return
-		}
-		time.Sleep(20 * time.Millisecond)
 	}
+	s.idle = running == 0
+	if running > 0 || unsure {
+		return false
+	}
+	for _, pid := range stopped {
+		syscall.Kill(pid, syscall.SIGKILL)
+	}
+	return len(stopped) == 0
+}
+
+// of tells whether p is the run's (1), not (0), or it can't tell (-1). Seatbelt says whether p's sandbox lets it write
+// mark but not mark's folder, which only the run's profile does, the profile naming the file alone. Its answer counts
+// only if p still runs once it has, and isn't exiting, when what Seatbelt says of it is no longer its sandbox's: one
+// that has ended, or is ending, may have forked a process of the run's since the listing, which the next one shows.
+func (s *runSweep) of(p unix.KinfoProc) int {
+	pid, start := p.Proc.P_pid, procStart(p)
+	if k, ok := s.known[pid]; ok && k.start == start {
+		return b2i(k.run)
+	}
+	mark, folder := sandboxCheck(int(pid), "file-write-data", s.mark), sandboxCheck(int(pid), "file-write-data", s.folder)
+	boxed := sandboxCheck(int(pid), "", "")
+	now, err := unix.SysctlKinfoProc("kern.proc.pid", int(pid))
+	if err != nil || now.Proc.P_pid != pid || procStart(*now) != start || now.Proc.P_stat == procZombie ||
+		now.Proc.P_flag&procExiting != 0 || mark < 0 || folder < 0 || boxed < 0 {
+		return -1
+	}
+	in := mark == 0 && folder == 1 && boxed == 1
+	s.known[pid] = procID{start, in}
+	return b2i(in)
+}
+
+// procExiting is P_WEXIT in a listing's p_flag: the process has begun to exit.
+const procExiting = 0x2000
+
+func b2i(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 // sweepDirs kills every process of this user whose working folder or an open file lies in dirs, which watchCheck
