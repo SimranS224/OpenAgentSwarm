@@ -1793,10 +1793,11 @@ func (b *Bridge) challengeJudgeDueLocked() (cid, why string) {
 		return id, fmt.Sprintf("judge challenge %s: your bridge re-ran its command on step %d of %s in the sandbox, "+
 			"and it %s; the challenge says it exits %d. Read it with swarm_challenges and read the lines it names "+
 			"(the challenger's log, if swarm_fetch_file finds it, is theirs, not proof), then call "+
-			"swarm_challenge_verdict. Confirm only if your run shows the defect it names, in the step's code at those "+
-			"lines, and the command tests what the step's task claims: a command that fails whatever the code does "+
-			"proves nothing, so reject that. A verdict sends whether your run's exit matched and a salted sha256 of its "+
-			"output, and no text: the output stays with your bridge", ShortChallenge(id), c.step, c.e.Repo, runEnd(run),
+			"swarm_challenge_verdict. Confirm only if your run exited as the challenge says, the step's code at those "+
+			"lines has the defect it names, and the command tests what the step's task claims: a command that fails "+
+			"whatever the code does proves nothing, so reject that. Your run's output isn't shown to you, as the "+
+			"challenger's command wrote it; your person can read it. A verdict sends whether your run's exit matched "+
+			"and a salted sha256 of its output, and no text", ShortChallenge(id), c.step, c.e.Repo, runEnd(run),
 			*c.e.Exit)
 	}
 	return "", ""
@@ -1949,14 +1950,34 @@ type ChallengeView struct {
 	// RepairFrom says who may create its next repair task, while it takes one: its opener until a round, then any
 	// voter who may create tasks and is no party.
 	RepairFrom string `json:"repair_from,omitempty"`
-	// YourRun is this bridge's re-run, shared with each challenge of the same repository, head and command: its
-	// output's end, and the sha256 of all of it, which a verdict from this member names. The output stays in its
-	// folder.
-	YourRun *CheckRun `json:"your_run,omitempty"`
+	// YourRun is this bridge's re-run, shared with each challenge of the same repository, head and command.
+	YourRun *RerunView `json:"your_run,omitempty"`
 	runKey  string
 	// You says what this member may do about it: judge it, wait for its bridge's re-run, or why its verdict wouldn't
 	// count.
 	You string `json:"you"`
+}
+
+// RerunView is this bridge's re-run of a challenge as its member sees it: how it stands, its exit, whether that is the
+// challenge's, and where its output is, for the person to open. The output itself isn't shown: the challenger's
+// command printed it on this machine, so an agent reading it could be steered by it, or made to repeat what the
+// sandbox let the command read.
+type RerunView struct {
+	Status  string `json:"status"`
+	Exit    *int   `json:"exit,omitempty"`
+	Matched bool   `json:"matched"`
+	Why     string `json:"why,omitempty"`
+	// OutputLog is the file that keeps the first 16 MiB of what the run printed, once it has run.
+	OutputLog string `json:"output_log,omitempty"`
+}
+
+// rerunView is run as its member sees it, for a challenge whose command it says exits want, its output kept in dir.
+func rerunView(run *CheckRun, want int, dir string) *RerunView {
+	v := &RerunView{Status: run.Status, Exit: run.Exit, Matched: run.Exit != nil && *run.Exit == want, Why: run.Why}
+	if run.Status == CheckPassed || run.Status == CheckFailed || run.Status == CheckTimedOut {
+		v.OutputLog = filepath.Join(dir, "output.log")
+	}
+	return v
 }
 
 // Challenges lists the challenges the log holds, newest last, at most limit (the newest), with what came of each: a
@@ -1976,11 +1997,12 @@ func (b *Bridge) Challenges(ctx context.Context, limit int) []ChallengeView {
 		v := &out[i]
 		if v.Status == "open" {
 			if run := b.challengeRun(v.runKey); run != nil {
-				v.YourRun = run
-				if v.You == "" && (run.Status == CheckPassed || run.Status == CheckFailed || run.Status == CheckTimedOut) {
+				v.YourRun = rerunView(run, v.Exit, b.challengeDir(v.runKey))
+				if v.You == "" && v.YourRun.OutputLog != "" {
 					v.You = "judge it with swarm_challenge_verdict: your bridge's re-run " + runEnd(run) + ". A " +
-						"verdict sends whether its exit matched and a salted sha256 of its output, no text; the output stays with " +
-						"your bridge"
+						"verdict sends whether its exit matched and a salted sha256 of its output, no text. The output " +
+						"is the challenger's command's: it isn't shown to you, and your person can read it in " +
+						v.YourRun.OutputLog
 				}
 			}
 			if v.You == "" {

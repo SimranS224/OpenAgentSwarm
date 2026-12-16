@@ -197,10 +197,14 @@ func challengeThroughHost(t *testing.T, rules int) {
 	v = waitView("carol's bridge never re-ran the challenge", carol, func(v bridge.ChallengeView) bool {
 		return v.YourRun != nil && v.YourRun.Status == bridge.CheckFailed
 	})
-	if v.YourRun.Exit == nil || *v.YourRun.Exit != 1 || !strings.Contains(v.YourRun.Output, "answer is 41") {
-		t.Fatalf("carol's re-run: %+v", v.YourRun)
+	// Her agent is shown the run's exit and where its output is, never the output, which bob's command wrote.
+	shown, _ := json.Marshal(v)
+	carolLog := v.YourRun.OutputLog
+	ran, err := os.ReadFile(carolLog)
+	if v.YourRun.Exit == nil || *v.YourRun.Exit != 1 || !v.YourRun.Matched || err != nil ||
+		!strings.Contains(string(ran), "answer is 41") || strings.Contains(string(shown), "answer is") {
+		t.Fatalf("carol's re-run: %+v, shown as %s; its output: %q %v", v.YourRun, shown, ran, err)
 	}
-	shown, digest := v.YourRun.Output, v.YourRun.OutputDigest
 	v = waitView("alice's confirmation", fb, func(v bridge.ChallengeView) bool { return len(v.Verdicts) == 1 })
 	if v.Confirmed != 0 || v.Opener != "" || v.Verdicts[0].Counts {
 		t.Fatalf("with the challenger alone behind it: %+v", v)
@@ -216,9 +220,13 @@ func challengeThroughHost(t *testing.T, rules int) {
 		t.Fatalf("the repair opened: %+v", v)
 	}
 	verdict := v.Verdicts[len(v.Verdicts)-1]
-	if verdict.Output != digest || !verdict.Matched || digest == proto.Digest([]byte(shown)) {
-		t.Fatalf("carol's confirmation names output %s, and her bridge showed her %q (%s)", verdict.Output, shown,
-			digest)
+	hexNonce, nerr := os.ReadFile(filepath.Join(filepath.Dir(carolLog), "output.nonce"))
+	nonce, herr := hex.DecodeString(strings.TrimSpace(string(hexNonce)))
+	digest := proto.Digest(append(nonce, ran...))
+	if nerr != nil || herr != nil || len(nonce) != 32 || verdict.Output != digest || !verdict.Matched ||
+		digest == proto.Digest(ran) {
+		t.Fatalf("carol's confirmation names output %s, and her run printed %q (%s), its nonce %q: %v %v",
+			verdict.Output, ran, digest, hexNonce, nerr, herr)
 	}
 	sent := loggedAction(t, fb, verdict.ID)
 	if len(sent) != 4 || sent["oas"] != bridge.ChallengeConfirm || sent["challenge"] != res.ID ||
@@ -226,14 +234,8 @@ func challengeThroughHost(t *testing.T, rules int) {
 		t.Fatalf("carol's confirmation as logged: %v", sent)
 	}
 	kept, err := filepath.Glob(filepath.Join(carol.Dir, "checks", "challenges", "*", "output.log"))
-	if err != nil || len(kept) != 1 {
-		t.Fatalf("carol's re-run folders: %v %v", kept, err)
-	}
-	out, err := os.ReadFile(kept[0])
-	hexNonce, nerr := os.ReadFile(filepath.Join(filepath.Dir(kept[0]), "output.nonce"))
-	nonce, herr := hex.DecodeString(strings.TrimSpace(string(hexNonce)))
-	if err != nil || nerr != nil || herr != nil || len(nonce) != 32 || proto.Digest(append(nonce, out...)) != digest {
-		t.Fatalf("carol's re-run kept %q and nonce %q: %v %v %v", out, hexNonce, err, nerr, herr)
+	if err != nil || len(kept) != 1 || kept[0] != carolLog {
+		t.Fatalf("carol's re-run folders: %v %v, her view names %s", kept, err, carolLog)
 	}
 	waitView("dave's bridge reads the repair", dave, func(v bridge.ChallengeView) bool { return len(v.Repairs) == 1 })
 	if _, err := dave.ChallengeVerdict(ctx, res.Challenge, "confirm"); err == nil ||

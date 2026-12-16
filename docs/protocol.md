@@ -2572,10 +2572,12 @@ clone and one prepared tree for challenges at a time, of at most 3 repositories 
 prepare step needs more disk than the system's temporary folder has fails that re-run, which then sends neither
 verdict. It
 removes a run's folder once no challenge with its run key takes verdicts, past the week of each. `swarm_challenges`
-shows the member the run's last 4,000 bytes as `your_run.output`, with `your_run.output_digest`; its member then
-confirms or rejects, and a confirm needs the run to have ended with the challenge's `exit`. Its person or agent
-decides, not the bridge: an agent confirms only if the run shows the defect at the lines named and the command tests
-what the step's task asks, and rejects a command that fails whatever the code does. The verdict publishes whether the
+shows the member how the run stands (`your_run`): its exit, whether that is the challenge's `exit`, and the path of
+`output.log`, for the person to open, never the output itself, which the challenger's command printed on the member's
+machine: an agent that read it could be steered by it, or made to repeat what the sandbox let the command read. Its
+member then confirms or rejects, and a confirm needs the run to have ended with the challenge's `exit`. Its person or
+agent decides, not the bridge: an agent confirms only if the run exited as the challenge says, the lines named hold the
+defect and the command tests what the step's task asks, and rejects a command that fails whatever the code does. The verdict publishes whether the
 exit matched and the nonce's digest only, so a challenger's command can't publish, through a voter's verdict, more than
 one bit of anything the sandbox let it read.
 
@@ -2766,7 +2768,13 @@ shape: `GET /challenges` on the socket API, `oas challenges` and `swarm_challeng
   day each; the digest, keyed by a nonce the voter keeps, tells nothing.
 - **Home paths in a re-run.** The re-run runs out of the person's home under the user name `oas`, but `PATH` and the
   toolchains' variables a check gets often name folders in the home, which a command can print; the output stays with
-  the voter, and the verdict carries none of it.
+  the voter, unshown to its agent, and the verdict carries none of it.
+- **A hostile voter can make every repair.** Once the opener's hour is over, the first `task.create` in the log is the
+  repair, and honest bridges wait their delays of 0 to 200 rounds; a voter who may create it and sends in the first
+  round after the hour, each time the challenge takes one, makes every repair the opener doesn't, and can make each a
+  task no one can do. Each such repair holds the challenge up for its week until it lapses, and the third sends the
+  challenge to a person, so it holds a challenge up for about three weeks at most, and retracts nothing on its own: a
+  repair is still worked and reviewed by members who are no party, and accepted through review.
 - **A worker can send its challenge to a person.** A party's claim lapses a repair at once, so the step's worker
   alone, with a client that ignores its bridge's refusal, can claim three repairs in a row and send the challenge to
   `needs-human`, three cheap entries; the step stands until a person decides, and the founder's inbox says what

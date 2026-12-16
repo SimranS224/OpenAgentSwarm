@@ -181,8 +181,23 @@ func writeChallenge(w io.Writer, c bridge.ChallengeView) {
 	if len(c.Repairs) > 0 {
 		fmt.Fprintf(w, "  parties, who don't claim, submit or review its repairs: %s\n", strings.Join(c.Parties, ", "))
 	}
-	if c.YourRun != nil {
-		fmt.Fprintf(w, "  your bridge's run: %s\n", c.YourRun.Status)
+	if r := c.YourRun; r != nil {
+		fmt.Fprintf(w, "  your bridge's run: %s", r.Status)
+		if r.Exit != nil {
+			fmt.Fprintf(w, ", exit %d", *r.Exit)
+			if r.Matched {
+				fmt.Fprint(w, ", as the challenge says")
+			} else {
+				fmt.Fprint(w, ", not the challenge's")
+			}
+		}
+		if r.Why != "" {
+			fmt.Fprintf(w, " (%s)", r.Why)
+		}
+		fmt.Fprintln(w)
+		if r.OutputLog != "" {
+			fmt.Fprintf(w, "  its output, which the challenger's command wrote: %s\n", r.OutputLog)
+		}
 	}
 	if c.You != "" {
 		fmt.Fprintf(w, "  %s\n", c.You)
