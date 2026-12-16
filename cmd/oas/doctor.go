@@ -227,7 +227,7 @@ func doctor(dir string) []check {
 	}
 	switch v := st.Verified; {
 	case st.Fast != nil:
-		cs = append(cs, check{"state", "warn", st.Fast.Message + ": until it is, the state rests on the " +
+		cs = append(cs, check{"state", "wait", st.Fast.Message + ": until it is, the state rests on the " +
 			"witnesses' cosignature of that tick", "keep the bridge running; this line says when the history is verified"})
 	case v != nil && v.Held:
 		cs = append(cs, check{"state", "ok", v.Message, ""})
@@ -267,8 +267,13 @@ func doctor(dir string) []check {
 	// While the bridge builds its replica, the checkpoint it has checked, the policy's standbys and its relay aren't
 	// the swarm's yet: those lines wait.
 	after := "after the download"
-	if st.Catching != nil && st.Catching.Phase == "replay" {
-		after = "after the replay"
+	if st.Catching != nil {
+		switch st.Catching.Phase {
+		case "snapshot":
+			after = "after the snapshot is fetched"
+		case "replay":
+			after = "after the replay"
+		}
 	}
 	switch {
 	case st.Catching != nil:

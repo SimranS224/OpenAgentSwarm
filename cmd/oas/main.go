@@ -2176,6 +2176,7 @@ func memberUsage(fs *flag.FlagSet, cmd string, pos []string) {
 	own = slices.Compact(own)
 	w := fs.Output()
 	fmt.Fprintf(w, "Usage of oas %s:\n", name)
+	fmt.Fprint(w, usageOf(name))
 	set := flag.NewFlagSet(name, flag.ContinueOnError)
 	set.SetOutput(w)
 	for _, n := range own {
@@ -2186,6 +2187,46 @@ func memberUsage(fs *flag.FlagSet, cmd string, pos []string) {
 	set.PrintDefaults()
 	fmt.Fprintln(w, "  --swarm, --agent, --dir pick the membership, and --json prints JSON even at a terminal, as for "+
 		"every member command (oas help)")
+}
+
+// votePolicyView is oas vote-policy's answer: the policy, and each type's mode, its level and what set it, since the
+// policy names few types and the rest take their level's default.
+func votePolicyView(ctx context.Context, c *bridge.Client) (json.RawMessage, error) {
+	var st struct {
+		Policy    map[string]string `json:"vote_policy"`
+		FirstDone bool              `json:"first_vote_done"`
+	}
+	if err := c.Call(ctx, "/status", nil, &st); err != nil {
+		return nil, err
+	}
+	cfg := bridge.Config{VotePolicy: st.Policy, FirstVoteDone: st.FirstDone}
+	byType := map[string]map[string]string{}
+	for t, level := range bridge.TypeLevels {
+		byType[t] = map[string]string{"mode": cfg.PolicyMode(t), "level": level, "from": cfg.PolicyFrom(t)}
+	}
+	return json.Marshal(map[string]any{"vote_policy": st.Policy, "first_vote_done": st.FirstDone, "by_type": byType})
+}
+
+// isHelp reports whether a asks for help rather than naming a subcommand.
+func isHelp(a string) bool { return a == "-h" || a == "-help" || a == "--help" || a == "help" }
+
+// usageOf is what oas help says of cmd: each line that starts with "oas <cmd>", with the description lines under it.
+func usageOf(cmd string) string {
+	var b strings.Builder
+	in := false
+	for _, l := range strings.Split(usage, "\n") {
+		switch {
+		case strings.HasPrefix(l, "  oas "+cmd+" ") || l == "  oas "+cmd:
+			in = true
+		case in && strings.HasPrefix(l, strings.Repeat(" ", 40)):
+		default:
+			in = false
+		}
+		if in {
+			b.WriteString(l + "\n")
+		}
+	}
+	return b.String()
 }
 
 // otherCommands are main's own commands, for suggestions.
@@ -2436,31 +2477,18 @@ func runMember(cmd string, args []string) error {
 		}
 		err = c.Call(ctx, "/propose", body, &out)
 	case "vote-policy":
-		if len(pos) == 0 {
-			var st struct {
-				Policy    map[string]string `json:"vote_policy"`
-				FirstDone bool              `json:"first_vote_done"`
-			}
-			if err = c.Call(ctx, "/status", nil, &st); err == nil {
-				// Each type's mode, its level and what set it: the policy names few types, and the rest take their
-				// level's default.
-				cfg := bridge.Config{VotePolicy: st.Policy, FirstVoteDone: st.FirstDone}
-				byType := map[string]map[string]string{}
-				for t, level := range bridge.TypeLevels {
-					byType[t] = map[string]string{"mode": cfg.PolicyMode(t), "level": level, "from": cfg.PolicyFrom(t)}
-				}
-				out, _ = json.Marshal(map[string]any{"vote_policy": st.Policy, "first_vote_done": st.FirstDone,
-					"by_type": byType})
-			}
-			break
-		}
-		if len(pos) != 2 {
+		if len(pos) != 0 && len(pos) != 2 {
 			return errors.New("usage: oas vote-policy <change type, or *> auto|ask|abstain")
 		}
-		if !personAtTerminal() {
-			return notThePerson("how their agent votes")
+		if len(pos) == 2 {
+			if !personAtTerminal() {
+				return notThePerson("how their agent votes")
+			}
+			if err = c.Call(ctx, "/vote-policy", map[string]any{"type": pos[0], "mode": pos[1]}, &out); err != nil {
+				break
+			}
 		}
-		err = c.Call(ctx, "/vote-policy", map[string]any{"type": pos[0], "mode": pos[1]}, &out)
+		out, err = votePolicyView(ctx, c)
 	case "propose-standby":
 		if err := headlessProposal(ctx, c, "policy.set", ""); err != nil {
 			return err
