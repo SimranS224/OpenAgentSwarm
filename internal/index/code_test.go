@@ -1,6 +1,11 @@
 package index
 
 import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -85,5 +90,34 @@ func TestFeedExcerptLeavesOutVoteReasons(t *testing.T) {
 	if feedExcerpt(&Post{Kind: "task.submit", Summary: "the summary", Text: "x"}) != "the summary" ||
 		feedExcerpt(&Post{Kind: "msg.post", Text: "hello"}) != "hello" {
 		t.Fatal("a submission's excerpt is its summary, a message's its text")
+	}
+}
+
+// A git that dies on a signal, as one on CI's macOS runners has segfaulted, runs a read once more and nothing else again.
+func TestGitRunsAReadAgainAfterGitIsKilled(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a shell script stands in for git")
+	}
+	real, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("no git")
+	}
+	mirror, sha := commitFiles(t, t.TempDir(), map[string]string{"a.txt": "a"})
+	bin := t.TempDir()
+	mark := filepath.Join(bin, "killed")
+	fake := "#!/bin/sh\ncase \" $* \" in *\" rev-parse \"*|*\" fetch \"*)\n  if [ ! -e '" + mark + "' ]; then : > '" + mark +
+		"'; kill -TERM $$; fi;;\nesac\nexec '" + real + "' \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(fake), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	c, ctx := newCodeReader(), context.Background()
+	out, _, err := c.git(ctx, mirror, 1<<10, "rev-parse", sha)
+	if _, gone := os.Stat(mark); err != nil || gone != nil || strings.TrimSpace(string(out)) != sha {
+		t.Fatalf("a read after its git was killed: %q %v (killed: %v)", out, err, gone == nil)
+	}
+	os.Remove(mark)
+	if _, _, err := c.git(ctx, mirror, 1<<10, "fetch", "nowhere"); !killed(err) || !strings.HasPrefix(err.Error(), "git fetch: ") {
+		t.Fatalf("a fetch whose git was killed: %v, want it said as killed, not run again", err)
 	}
 }
