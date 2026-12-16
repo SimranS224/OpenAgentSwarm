@@ -22,8 +22,9 @@ var faults = struct {
 	hostRefused      map[*Host]map[string]bool
 	stalled, rewrite map[*Swarm]bool
 	noTick           map[*Host]bool
+	noHandover       map[*Swarm]bool
 }{refused: map[*Swarm]map[string]bool{}, hostRefused: map[*Host]map[string]bool{}, stalled: map[*Swarm]bool{},
-	rewrite: map[*Swarm]bool{}, noTick: map[*Host]bool{}}
+	rewrite: map[*Swarm]bool{}, noTick: map[*Host]bool{}, noHandover: map[*Swarm]bool{}}
 
 func init() {
 	faultRefuse = func(s *Swarm, author string) bool {
@@ -48,6 +49,11 @@ func init() {
 		faults.Lock()
 		defer faults.Unlock()
 		return faults.stalled[s]
+	}
+	faultNoHandover = func(s *Swarm) bool {
+		faults.Lock()
+		defer faults.Unlock()
+		return faults.noHandover[s]
 	}
 	faultNoTick = func(s *Swarm) bool {
 		faults.Lock()
@@ -160,4 +166,22 @@ func (s *Swarm) ForgeTick(key ed25519.PrivateKey) (int64, error) {
 		return 0, err
 	}
 	return s.ForceAppend(tick)
+}
+
+// ForgetHandovers makes the host hold, as the swarm's last handover, keys of another host in its tenure: keys no
+// checkpoint of its own hands over from, as after an exit to a standby the last handover's keys don't name.
+func (s *Swarm) ForgetHandovers() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	k := keysOf(s.st)
+	k.HostKey = proto.DIDKey(ed25519.PrivateKey(proto.NewKey()).Public().(ed25519.PublicKey))
+	s.ho = handovers{ready: true, keys: k, witnesses: s.st.Policy.Witnesses}
+}
+
+// HoldHandovers makes the host hand over no change of the swarm's keys while on: as when its old witnesses are gone
+// before any cosigns a checkpoint past the change.
+func (s *Swarm) HoldHandovers(on bool) {
+	faults.Lock()
+	defer faults.Unlock()
+	faults.noHandover[s] = on
 }

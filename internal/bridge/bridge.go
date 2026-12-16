@@ -105,6 +105,9 @@ type Config struct {
 	// tick and replays the history before it in the background (fast.go): "on" whenever the swarm has one, "off"
 	// never, and empty once the log is longer than DefaultFastStartAfter entries.
 	FastStart string `json:"fast_start,omitempty"`
+	// ParentURL is a rules-6 child's parent's swarm URL, whose public record of this swarm the bridge reads
+	// (parent-anchor.json): it raises ANCHOR for an anchor its entries contradict, and signs no exit below the newest.
+	ParentURL string `json:"parent_url,omitempty"`
 }
 
 // Headless reports whether a headless worker takes this membership's turns: work autonomy, with a harness to wake.
@@ -297,8 +300,11 @@ type Bridge struct {
 	resolved          map[int]time.Time // alarms whose condition ended, by index into alarms
 	cp                *tlog.Checkpoint
 	cpRaw             string
-	relayProof        *relay.Proof // the membership proof last built for the relay (relayProofLocked)
-	relayProofBefore  *relay.Proof // the last one under the log before, for a relay that hasn't followed this one yet
+	parentAnchor      *ParentAnchor // rules 6: the newest anchor of this swarm seen in its parent (fed.go)
+	parentBehind      parentLag     // rules 6: since when the parent's record trails its witnesses (fed.go)
+	parentUnread      time.Time     // rules 6: since when no host of the parent served its record (fed.go)
+	relayProof        *relay.Proof  // the membership proof last built for the relay (relayProofLocked)
+	relayProofBefore  *relay.Proof  // the last one under the log before, for a relay that hasn't followed this one yet
 	unwitSince        time.Time
 	unwitWarned       bool
 	cpSeen            []cpSeen                 // when each final checkpoint size was first seen, while a standby trails it
@@ -703,6 +709,7 @@ func Open(dir string) (*Bridge, error) {
 	b.loadFollow()
 	b.loadFork()
 	b.loadFetched()
+	b.loadParentAnchor()
 	return b, nil
 }
 
@@ -3487,7 +3494,7 @@ func (b *Bridge) Serve(ctx context.Context) error {
 	defer cancel()  // first stop them, whatever ended the server
 	b.noteUse()     // whoever started the bridge, its person or the agent's MCP server, is about to use it
 	for _, loop := range []func(context.Context){b.Follow, b.renewLoop, b.checkRepos, b.standbyLoop, b.resubmitLoop,
-		b.keyLoop} {
+		b.keyLoop, b.parentLoop} {
 		wg.Add(1)
 		go func() { defer wg.Done(); loop(ctx) }()
 	}

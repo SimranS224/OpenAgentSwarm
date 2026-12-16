@@ -884,8 +884,9 @@ divided by the factor.
 What shrinks with the round: `proto.RoundDuration` (rounds to time and back: the host's estimate of drand's round
 between reads, a deadline's wake, the bridge's frozen-clock and tick-lag measures, the handoff's drand reads, a
 claim's lease), and every wait through `proto.Paced`: the bridge's checkpoint and relay polls, the wait before it
-relays a message (`RelayAfter`), the default stall, the patience before an UNWITNESSED, STANDBY lag or unkept
-STANDBY alarm and before it asks the witnesses about the relay's mailbox, the follow backoff, the forced-message
+relays a message (`RelayAfter`), the default stall, the patience before an UNWITNESSED, STANDBY lag, unkept
+STANDBY or (rules 6) PARENT alarm and before it asks the witnesses about the relay's mailbox, a child's bridge's reads
+of its parent, the follow backoff, the forced-message
 patience, the standby's copy and takeover loops and its hold after a restart, the host's and relay's witness retries,
 rate windows and the host's drainForced bound, the witness's log-list pulls, and the drand client's cache. What
 doesn't: HTTP timeouts for a peer that doesn't answer, file locks, the worker's day budgets and model turns, and

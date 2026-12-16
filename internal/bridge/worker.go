@@ -1184,7 +1184,7 @@ func (b *Bridge) turnsToday() int {
 func Files(cfg Config) []string {
 	f := []string{"entries.jsonl", "checkpoint", "read-index", "pending.json", "exit-signed.json", "fetched.json", "repos/",
 		"checks/", "uploads/", "bridge.lock", "bridge.pid", "bridge.log", "agent.key.next", "agent.key.prev",
-		"relay-follow.json"}
+		"relay-follow.json", "parent-anchor.json"}
 	if cfg.FastStart != "off" {
 		f = append(f, snapshotFile)
 	}

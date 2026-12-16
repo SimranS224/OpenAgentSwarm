@@ -17,7 +17,7 @@ import (
 // proposal.create or vote.cast carries is a field no rules before 7 read. The logs here bind keys, open a proposal and
 // vote on it with person signatures under rules 3 (state/edge-person.json), 4 and 5 (vectors-person.json), so the
 // state machine of rules 7 is tested on logs today's code wrote, with today's roots; TestPersonEntriesUnderOlderRules
-// checks rules 0 to 5 leave each such entry's state as they would without what rules 7 adds.
+// checks rules 0 to 6 leave each such entry's state as they would without what rules 7 adds.
 
 // personKey is name's test-only person key, the same on every run.
 func personKey(name string) persontest.Signer {
@@ -271,7 +271,7 @@ func sameButIDs(t *testing.T, a, b *State, ida, idb string) {
 // TestPersonEntriesUnderOlderRules logs personLog under rules 0 to 5 and checks each person entry is applied, as is
 // its twin without what rules 7 adds, and leaves the same state, and that the proposal applies.
 func TestPersonEntriesUnderOlderRules(t *testing.T) {
-	for r := 0; r <= 5; r++ {
+	for r := 0; r <= 6; r++ {
 		t.Run(fmt.Sprintf("rules %d", r), func(t *testing.T) {
 			n := 0
 			g := personGen(uint64(200+r), r, func(err, twinErr error, st, twinSt *State, id, twinID string) {
