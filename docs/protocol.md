@@ -2392,14 +2392,14 @@ A conforming member checks everything the host serves:
    password): such a program never runs while a sandboxed run's processes may be alive, nor a sandboxed run while it or
    what it left running with its environment is, within one bridge (another membership's bridge on the machine doesn't
    wait for it). A declared `prepare` command runs first, once per base, on the base alone, sandboxed the same way but
-   with the
-   network (on macOS remote addresses only, keeping its bootstrap port for the resolver's and trustd's services, so
-   launchd answers its queries; on Linux the machine's network, its `localhost` included), unless the member's
-   `prepare_network` is `off`, which runs it as the check runs; and the check's tree starts with what `keep` names from
-   its run, copied following no link; `keep`'s paths are protected too. It refuses the accept if the declaration doesn't parse, if `prepare` or the check
-   fails, runs past its timeout or can't run sandboxed, and, unless the person accepts from a terminal, if the
-   submission adds, deletes or changes a protected path. It shows the reviewer the protected paths changed, the added
-   lines a `flag` pattern matches and the check's result. A repository without the file is reviewed as before.
+   with the network (on macOS remote addresses only, keeping its bootstrap port for the resolver's and trustd's
+   services, so launchd answers its queries; on Linux the machine's network, its `localhost` included), unless the
+   member's `prepare_network` is `off`, which runs it as the check runs; and the check's tree starts with what `keep`
+   names from its run, copied following no link; `keep`'s paths are protected too. It refuses the accept if the
+   declaration doesn't parse, if `prepare` or the check fails, runs past its timeout or can't run sandboxed, and,
+   unless the person accepts from a terminal, if the submission adds, deletes or changes a protected path. It shows
+   the reviewer the protected paths changed, the added lines a `flag` pattern matches and the check's result. A
+   repository without the file is reviewed as before.
 10. Every 10 seconds, each standby the policy names: its latest checkpoint verifies against the host's `vkey` and
    carries the standby's cosignature, and its root equals the root of the bridge's own entries at that size (a
    different root is a fork the host signed). Only the host's checkpoint of the current tenure is compared, one whose
