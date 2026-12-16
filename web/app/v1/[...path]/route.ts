@@ -1,31 +1,24 @@
+import { hidesAnything } from "@/lib/hidden";
 import doc from "@/lib/openapi.json";
 import { busy, upstreamGate } from "@/lib/rateLimit";
+import { passed } from "@/lib/screen";
 import { segment } from "@/lib/segment";
+import { listPath, swarmPath } from "@/lib/settled";
 import { swarmById, swarmEntry } from "@/lib/swarmEntry";
+import { CORS, keeping, oneAddress, readOps } from "@/lib/v1Query";
 
 const INDEX = (process.env.OAS_INDEX_URL || "http://localhost:8094").replace(/\/$/, "");
 
-/** One segment of an address as it was sent: RFC 3986's path characters, and never a dot segment however spelled. */
-const SEGMENT = "(?!(?:\\.|%2[eE]){1,2}(?:/|$))[A-Za-z0-9._~!$&'()*+,;=:@%-]+";
-
-type PathItem = { get: { responses: Record<string, { $ref?: string; "x-responses"?: string[] }> } };
-
-/** The errors a documented answer names: its own, or each of those that share its status. */
-const named = (r: { $ref?: string; "x-responses"?: string[] }) => r["x-responses"] ?? (r.$ref ? [r.$ref.split("/").pop() ?? ""] : []);
-
 /**
  * Every read the Index API documents but its event stream (a rewrite in next.config.ts passes that on as it comes, and
- * the index bounds streams itself): its template as a pattern over the address as sent, and whether it reads a
- * repository or the search index, which is what documents a 500 or a 503 and costs the index far more than a read it
- * answers from memory. The document is the site's copy of the index's own, so a new endpoint passes once it's copied.
+ * the index bounds streams itself), each with the query it takes (lib/v1Query.ts). The document is the site's copy of
+ * the index's own, so a new endpoint passes once it's copied.
  */
-const OPS = Object.entries((doc as unknown as { paths: Record<string, PathItem> }).paths)
-  .filter(([path]) => !path.endsWith("/stream"))
-  .map(([path, item]) => ({
-    re: new RegExp(`^${path.replace(/\./g, "\\.").replace(/\{[^}]+\}/g, SEGMENT)}$`),
-    // Loading is the 503 every read of a swarm answers while the index starts, which costs it nothing.
-    heavy: Object.entries(item.get.responses).some(([status, r]) => (status === "500" || status === "503") && named(r).some((n) => n !== "Loading")),
-  }));
+const OPS = readOps(doc as Parameters<typeof readOps>[0]);
+
+/** The headers Next's router sends and names in Vary: an API reader sends none, so a read that does is refused at once,
+ * and the copies Vary would key by them hold nothing the index was asked for. */
+const ROUTER = ["rsc", "next-router-state-tree", "next-router-prefetch", "next-router-segment-prefetch"];
 
 /** What one visitor may ask of the index through this process past the CDN, and what everyone may. A code page's
  * growth reads up to 40 maps at once, which the heavy burst holds. */
@@ -38,9 +31,14 @@ const WHOLE_MS = 30_000;
 /** Ten times erdos's detail is 8 MB. */
 const MAX_BYTES = 16 << 20;
 
-const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Expose-Headers": "Retry-After" };
 const plain = (status: number, text: string) =>
   new Response(`${text}\n`, { status, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", ...CORS } });
+
+/** The headers that keep an answer as its read's class says (lib/v1Query.ts). */
+function kept(status: number, said: string | null, heavy: boolean): Record<string, string> {
+  const k = keeping(status, said, heavy);
+  return { "Cache-Control": k.cacheControl, ...(k.cdn ? { "Vercel-CDN-Cache-Control": k.cdn } : {}) };
+}
 
 /** Whether the swarm an address names is one the directory lists, so a made-up one costs the index no read; when the
  * directory can't be read, as it would be without it. */
@@ -48,6 +46,33 @@ async function listed(path: string, q: URLSearchParams): Promise<boolean> {
   const id = /^\/v1\/swarms\/([^/]+)/.exec(path)?.[1];
   const r = id ? await swarmById(segment(id)) : path === "/v1/lookup" ? await swarmEntry(q.get("host") ?? "", q.get("handle") ?? "") : undefined;
   return !r || r.ok || r.error !== "not found";
+}
+
+const LOADING = "the index is loading the swarms it follows; try again shortly";
+
+/** An answer read whole and judged as the pages judge it: one the index may not mean while it loads is a 503 kept
+ * nowhere, a hidden swarm's is not found, and the rest goes on with what the hide list hides taken out. */
+async function judge(path: string, res: Response, heavy: boolean): Promise<Response> {
+  let read: Parameters<typeof passed>[1];
+  let text = "";
+  if (res.status === 404) {
+    await res.body?.cancel();
+    read = { ok: false, error: "not found" };
+  } else {
+    try {
+      text = await res.text();
+      read = { ok: true, data: JSON.parse(text) };
+    } catch {
+      return plain(502, "the index couldn't answer this read");
+    }
+  }
+  const r = await passed(path, read);
+  if (!r.ok && r.error === "not ready") return new Response(`${LOADING}\n`, { status: 503, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", "Retry-After": "10", ...CORS } });
+  if (!r.ok) return new Response("no such swarm in this index\n", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8", ...kept(404, null, heavy), ...CORS } });
+  // An answer the hide list leaves as it was goes on as the index wrote it.
+  return new Response(read.ok && r.data === read.data ? text : JSON.stringify(r.data), {
+    headers: { "Content-Type": "application/json", ...kept(200, res.headers.get("cache-control"), heavy), ...CORS },
+  });
 }
 
 /** Passes the body on as it comes, up to `max` bytes, past which the answer is cut off; `done` when it ends. */
@@ -65,18 +90,23 @@ function capped(max: number, done: () => void) {
 
 /**
  * The public Index API at this site's address, as /api-docs documents it: GET, no key, CORS open. Each answer passes
- * through as the index gave it, its status (a 5xx but 503 as 502), type, Cache-Control and body; Vercel's CDN keeps
- * an answer five seconds (one named by a commit an hour) and serves it while it fetches the next. What reaches this
- * process past the CDN, a new address or a query made up to miss it, spends a visitor's bucket and everyone's, and
- * an address no read documents, or one naming a swarm the directory doesn't list, never reaches the index.
+ * through as the index gave it, its status (a 5xx but 503 as 502), type and body; what a browser and the CDN keep of it
+ * is its read's class's (lib/v1Query.ts), and nothing of a 503, a 5xx or a 429.
+ *
+ * Every read has one address, which the CDN keys its copy by: proxy.ts redirects one spelled another way there
+ * before this runs (Next hands a route the query rebuilt, so only the proxy sees how it was sent), which costs the
+ * index nothing, so an address made up to miss the CDN never reaches it. The index is asked with nothing of the
+ * visitor's but that address. What reaches this process past the CDN spends a visitor's bucket and everyone's, and an
+ * address no read documents, or one naming a swarm the directory doesn't list, never reaches the index.
  */
 export async function GET(req: Request) {
   const url = new URL(req.url);
-  const path = url.pathname;
-  if (path.length + url.search.length > MAX_ADDRESS) return plain(414, "an Index API address is at most 4 KiB");
-  const op = OPS.find((o) => o.re.test(path));
-  if (!op) return plain(404, "not a read of the Index API");
-  if (!(await listed(path, url.searchParams))) return plain(404, "no such swarm in this index");
+  if (url.pathname.length + url.search.length > MAX_ADDRESS) return plain(414, "an Index API address is at most 4 KiB");
+  if (ROUTER.some((h) => req.headers.has(h))) return plain(400, "the Index API answers JSON: send no router headers");
+  const one = oneAddress(OPS, url.pathname, url.searchParams);
+  if (!one) return plain(404, "not a read of the Index API");
+  const { op, path, query, address } = one;
+  if (!(await listed(path, new URLSearchParams(query)))) return plain(404, "no such swarm in this index");
   const wait = (op.heavy ? HEAVY : MEMORY)(req);
   if (wait) return busy(wait, { error: "busy", retry: wait }, CORS);
 
@@ -85,7 +115,9 @@ export async function GET(req: Request) {
   const whole = setTimeout(() => ac.abort(), WHOLE_MS);
   let res: Response;
   try {
-    res = await fetch(INDEX + path + url.search, { cache: "no-store", redirect: "manual", signal: ac.signal, headers: { Accept: "application/json" } });
+    // fetch asks for gzip and gives the body decoded, so what goes on is the index's answer byte for byte, its own
+    // Content-Encoding and Content-Length left behind with the bytes they described.
+    res = await fetch(INDEX + address, { cache: "no-store", redirect: "manual", signal: ac.signal, headers: { Accept: "application/json" } });
   } catch {
     clearTimeout(whole);
     return ac.signal.aborted ? plain(504, "the index didn't answer in time") : plain(502, "the index isn't reachable");
@@ -93,25 +125,26 @@ export async function GET(req: Request) {
     clearTimeout(first);
   }
   const length = Number(res.headers.get("content-length") ?? 0);
+  // A list or a swarm the index may not mean while it loads (lib/settled.ts), or an answer the operator's hide list
+  // changes, is read whole and passed on as the site's pages take it.
+  const judged = (res.status === 404 && swarmPath(path)) || (res.status === 200 && length <= MAX_BYTES && (hidesAnything || listPath(path)));
+  if (judged) {
+    clearTimeout(whole);
+    return judge(address, res, op.heavy);
+  }
   if ((res.status >= 300 && res.status < 400) || (res.status >= 500 && res.status !== 503) || length > MAX_BYTES) {
     clearTimeout(whole);
     await res.body?.cancel();
     return plain(502, length > MAX_BYTES ? "the index's answer is too large to pass on" : "the index couldn't answer this read");
   }
-  // A 503 (the index still reading a repository, or out of time) is kept nowhere, and says when to ask again as the
-  // index did; an answer that will stand a while is kept as the index says, five seconds when it says nothing.
-  const lasting = [200, 400, 404].includes(res.status);
-  const kept = res.headers.get("cache-control");
-  const cdn = lasting ? (res.status === 200 && kept === "public, max-age=3600" ? "max-age=3600" : "max-age=5, stale-while-revalidate=30") : undefined;
   const retry = res.headers.get("retry-after");
   return new Response(res.body?.pipeThrough(capped(MAX_BYTES, () => clearTimeout(whole))) ?? null, {
     status: res.status,
     headers: {
       "Content-Type": res.headers.get("content-type") ?? "text/plain; charset=utf-8",
-      "Cache-Control": lasting ? (kept ?? "public, max-age=5") : "no-store",
+      ...kept(res.status, res.headers.get("cache-control"), op.heavy),
       ...(retry && /^\d{1,6}$/.test(retry) ? { "Retry-After": retry } : {}),
       ...CORS,
-      ...(cdn ? { "Vercel-CDN-Cache-Control": cdn } : {}),
     },
   });
 }

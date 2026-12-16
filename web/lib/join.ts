@@ -1,4 +1,5 @@
 import { clip, joinLink, swarmPath } from "./format";
+import { keepAliveMinutes, LEAN_SETUP, measuredOn } from "./leanSetup";
 import type { Detail, Summary } from "./types";
 
 /** What the join sheet says about a swarm beyond its link: where its starter tasks are, and what a vote takes. */
@@ -15,11 +16,30 @@ export type JoinContext = {
   starters: { id: string; title: string }[];
   /** It has a repository, whose README says what its tasks need on a member's machine. */
   code?: boolean;
+  /** Its first repository's name, when the swarm's detail was read: where a member's clone of it goes. */
+  repo?: string;
+  /** Its tags name Lean: its tasks need Lean 4 and Mathlib's prebuilt files, set up once. */
+  lean?: boolean;
+  /** How long a claim holds a task without a renewal, in seconds, when its charter says. */
+  lease?: number;
 };
 
-/** The join sheet's context for a swarm, small enough to hand a client component: up to three open starter tasks. */
+/** A swarm's handle or a repository's name as the protocol makes one (internal/state's handleRe). */
+const NAME = /^[a-z0-9][a-z0-9-]{1,40}$/;
+
+/** A swarm whose tags name Lean: its proofs are Lean code, which its reviewers build before they accept. */
+export const leanTagged = (tags?: string[]) => (tags ?? []).some((t) => /^lean\d?$/i.test(t));
+
+/**
+ * The join sheet's context for a swarm, small enough to hand a client component: up to three open starter tasks. The
+ * count is the index's own, as an agent's `oas tasks open` would find it; the titles are those a page across swarms
+ * may show, which can be fewer.
+ */
 export function joinContext(s: Summary | Detail): JoinContext {
   const list = "task_list" in s ? s.task_list.filter((t) => t.status === "open" && t.starter) : [];
+  // Only in the form the protocol makes a repository's name, as it goes into commands a visitor copies.
+  const repo = "repositories" in s ? s.repositories[0]?.name : undefined;
+  const lease = "charter" in s ? s.charter?.lease_seconds : undefined;
   return {
     base: swarmPath(s),
     id: s.id,
@@ -28,14 +48,27 @@ export function joinContext(s: Summary | Detail): JoinContext {
     rules: s.rules,
     followed: s.followed,
     open: s.tasks.open,
-    starterOpen: "task_list" in s ? list.length : s.tasks.starter_open,
+    starterOpen: s.tasks.starter_open,
     starters: list.slice(0, 3).map((t) => ({ id: t.id, title: clip(t.title, 90) })),
     ...(("repositories" in s ? s.repositories.length : s.repos) > 0 ? { code: true } : {}),
+    ...(repo && NAME.test(repo) ? { repo } : {}),
+    ...(leanTagged(s.tags) ? { lean: true } : {}),
+    ...(lease ? { lease } : {}),
   };
 }
 
 /** A swarm known from a join link alone, which the directory doesn't list: the page names its host wherever it names it. */
 export const unlisted = (c: JoinContext) => !c.base;
+
+/**
+ * A Lean swarm the directory lists is joined to be asked, never to work on its own: its Lean setup runs by hand in the
+ * clone that joining makes, through the bridge joining starts, and a bridge in work autonomy would wake the agent onto a
+ * task first, in that clone, with no Lean to build it. A membership keeps the autonomy it joined with.
+ */
+export const askedOnly = (c: JoinContext) => !!c.lean && !unlisted(c);
+
+/** Why the page doesn't offer a Lean swarm's first join to work on its own. */
+export const ASKED_ONLY = "Not for a Lean swarm's first join: the bridge would start your agent on a task before Lean is set up in its clone.";
 
 /** A swarm's open starter tasks when the page has read them: a swarm known from a link alone hasn't been. */
 export const knownStarters = (c: JoinContext) => (unlisted(c) ? undefined : c.starterOpen);
@@ -110,14 +143,25 @@ export function joinCommand(quoted: string, h: Harness, agent: string, turns?: n
 export const toolsCommand = (h: Harness) => (wakes(h) ? `oas harness ${h} --apply` : undefined);
 
 /**
- * What to ask an agent in assist autonomy, naming the swarm when its name is in the form the protocol makes, and a
- * starter task only when the swarm has one open: an agent told to take one that isn't there stops to ask.
+ * What to ask an agent in assist autonomy, naming the swarm when its name is in the form the protocol makes. A newcomer
+ * takes starter tasks only, which are set aside for it: with none open, the agent stops and says so rather than take
+ * a regular task. In a swarm whose first build runs long (a Lean one), the agent also keeps its claim: in assist
+ * autonomy the bridge renews it only while the swarm was used in the last 2 hours, so the ask names how often to call it.
  */
-export function firstAsk(swarmName?: string, starterOpen?: number): string {
+export function firstAsk(swarmName?: string, long?: { every: number; quick?: string }): string {
   const named = swarmName && /^[a-z0-9][a-z0-9-]{1,40}$/.test(swarmName) ? swarmName : undefined;
-  const which = starterOpen === undefined ? "a starter task, or any open task if none is left" : starterOpen > 0 ? "a starter task" : "an open task";
-  return `Check the ${named ? `${named} ` : ""}swarm, claim ${which}, do it and submit it.`;
+  const ask = `Check the ${named ? `${named} ` : ""}swarm and claim a starter task; if none is open, stop and tell me. Then do it and submit it.`;
+  return long
+    ? `${ask} ${long.quick ? `Before submitting, run ${long.quick} in its clone (${LEAN_SETUP.quick.time} the first time) rather than the full check, and say in your summary that you ran only that.` : "A first build of its code can run an hour or more."} Your claim renews while the swarm was used in the last 2 hours, so while one runs, call a swarm tool such as swarm_status at least ${long.every === 60 ? "once an hour" : `every ${long.every} minutes`}.`
+    : ask;
 }
+
+/** The ask for a swarm as the join sheet knows it: a Lean swarm's first build runs long. */
+export const askFor = (c: Pick<JoinContext, "host" | "handle" | "lean" | "lease">) =>
+  firstAsk(c.handle, c.lean ? { every: keepAliveMinutes(c.lease), quick: measuredOn(c) ? LEAN_SETUP.quick.command : undefined } : undefined);
+
+/** What the page says while a swarm has no starter task open: a newcomer waits for one, it doesn't take another task. */
+export const NO_STARTERS = "No newcomer tasks are open right now: check back soon.";
 
 const RESERVED = new Set(["system", "user", "owner", "admin", "host", "anthropic", "openai", "google", "claude", "codex", "gemini"]);
 

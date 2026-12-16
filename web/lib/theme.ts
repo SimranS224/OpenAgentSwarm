@@ -19,11 +19,15 @@ export const GROUND: Record<Scheme, string> = { dark: "#07090c", light: "#f5f6f8
 export function applyTheme() {
   let t: string | null = null;
   let still = false;
+  let off: string | null = null;
   try {
     t = (location.pathname.startsWith("/embed/") && /[?&]theme=(light|dark)(?:&|$)/.exec(location.search)?.[1]) || localStorage.getItem("oas:theme");
     still = localStorage.getItem("oas:still") === "on";
+    // The operator's notice this tab dismissed (components/banner), hidden by its own styles before the first paint.
+    off = sessionStorage.getItem("oas:banner-off");
   } catch {}
   document.documentElement.toggleAttribute("data-still", still);
+  if (off) document.documentElement.dataset.bannerOff = off;
   const s = t === "light" || t === "dark" ? t : matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
   document.documentElement.dataset.theme = s;
   for (const m of document.querySelectorAll('meta[name="theme-color"]')) m.setAttribute("content", s === "light" ? "#f5f6f8" : "#07090c");

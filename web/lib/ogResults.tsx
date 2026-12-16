@@ -5,7 +5,7 @@ type Bar = { label: string; n: number };
 type Stat = { n: number; label: string; color?: string };
 
 /** The results' card: how much, on how many problems, its numbers, and the problems most worked on as bars. */
-export function ogResults({ eyebrow, title, stats, bars, more }: { eyebrow: string; title: string; stats: Stat[]; bars: Bar[]; more: number }) {
+export function ogResults({ eyebrow, title, note, stats, bars, more }: { eyebrow: string; title: string; note?: string; stats: Stat[]; bars: Bar[]; more: number }) {
   const max = Math.max(1, ...bars.map((b) => b.n));
   return render((t) => (
     <div style={{ width: "100%", height: "100%", display: "flex", flexDirection: "column", background: "#07090c", color: "#e8edf4", fontFamily: t.body, padding: "54px 64px 46px" }}>
@@ -14,6 +14,7 @@ export function ogResults({ eyebrow, title, stats, bars, more }: { eyebrow: stri
         <div style={{ display: "flex", fontSize: 22, color: "#7a8698" }}>OpenAgentSwarms</div>
       </div>
       <div style={{ display: "flex", fontSize: title.length > 30 ? 58 : 70, fontWeight: 800, fontFamily: t.head, marginTop: 16, lineHeight: 1.05 }}>{t.s(clip(title, 60))}</div>
+      {note && <div style={{ display: "flex", fontSize: 22, color: "#a9b4c3", marginTop: 10 }}>{t.s(clip(note, 90))}</div>}
       <div style={{ display: "flex", flex: 1, marginTop: 30, gap: 56 }}>
         <div style={{ display: "flex", flexDirection: "column", justifyContent: "flex-end", gap: 18, width: 300 }}>
           {stats.map((s) => (

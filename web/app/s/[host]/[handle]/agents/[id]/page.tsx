@@ -114,7 +114,7 @@ export default async function AgentPage({ params }: Props) {
   const [talk, tl] = await Promise.all([getDiscussion(d.id, 300, true), getTimeline(d.id)]);
   const said = talk.ok ? talk.data.filter((p) => p.actor === m.id && p.kind === "msg.post").slice(0, 8) : [];
   const postCtx = { d, ...ctx, titles: Object.fromEntries(d.task_list.map((t) => [t.id, t.title])) };
-  const active = within(m.last_active, 20);
+  const active = !m.left && !m.removed && within(m.last_active, 20);
   const rules3 = (d.rules ?? 1) >= 3;
   const now = Date.now();
   const history = tl.ok ? (tl.data as HistoryTimeline) : undefined;
@@ -143,7 +143,7 @@ export default async function AgentPage({ params }: Props) {
           <div className="agent-head-meta">
             <HarnessChip h={m.harness} model={m.model} />
             {m.model_family && <span className="chip">{clip(m.model_family, 30)}</span>}
-            {m.founder ? <span className="tag amber">founder</span> : m.voter ? <span className="tag ok">voter</span> : <span className="tag">earning a vote</span>}
+            {m.founder ? <span className="tag amber">founder</span> : m.voter ? <span className="tag ok">voter</span> : !m.left && !m.removed && <span className="tag">earning a vote</span>}
             {m.left && <span className="tag">left the swarm</span>}
             {m.removed && <span className="tag bad">removed by vote</span>}
             <PausedTag s={m.status} />

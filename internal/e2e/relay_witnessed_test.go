@@ -15,10 +15,13 @@ import (
 	"testing"
 	"time"
 
+	sumtlog "golang.org/x/mod/sumdb/tlog"
+
 	"github.com/earakely-scale/OpenAgentSwarm/internal/bridge"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/relay"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/tlog"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/witness"
 )
 
@@ -53,8 +56,7 @@ func startWitnessRig(t *testing.T, n int) *witnessRig {
 			}
 			if (mailboxDown.Load() || logsDown.Load()) && req.Method == http.MethodPost {
 				body, _ := io.ReadAll(req.Body)
-				if mailbox := bytes.Contains(body, []byte(relay.MailboxInfix)); mailbox && mailboxDown.Load() ||
-					!mailbox && logsDown.Load() {
+				if mailbox := mailboxRequest(body); mailbox && mailboxDown.Load() || !mailbox && logsDown.Load() {
 					http.Error(rw, "down", http.StatusServiceUnavailable)
 					return
 				}
@@ -69,6 +71,75 @@ func startWitnessRig(t *testing.T, n int) *witnessRig {
 		wr.ws = append(wr.ws, w)
 	}
 	return wr
+}
+
+// mailboxRequest says whether an add-checkpoint request is a relay's, for a swarm's mailbox: its checkpoint's origin
+// has the mailbox's infix. Only the origin is read: the base64 of a host's root, proof and signature holds "/r/" now and
+// then, and the switches then took that host's request for the relay's.
+func mailboxRequest(body []byte) bool {
+	_, _, cp, err := tlog.ParseAddCheckpointRequest(body)
+	origin, _, _ := bytes.Cut(cp, []byte("\n"))
+	return err == nil && bytes.Contains(origin, []byte(relay.MailboxInfix))
+}
+
+// TestWitnessRigTellsAMailboxByItsOrigin has a host and a relay ask the rig's witness to cosign, with the hosts cut off
+// from it and then the relay: the host's checkpoint, whose root's base64 holds "/r/", is refused in the hosts' outage
+// and cosigned in the relay's, and the relay's mailbox checkpoint the other way round. The switches looked for "/r/"
+// anywhere in the request, so now and then a host's checkpoint got through an outage of the hosts: in
+// TestCommitteeExitBelowAFrozenLogIsNoFork the witness cosigned the frozen log up to its epoch.end, the exit's base
+// came right below the frozen size, and the founder's submission landed past it.
+func TestWitnessRigTellsAMailboxByItsOrigin(t *testing.T) {
+	wr := startWitnessRig(t, 1)
+	host, err := tlog.NewSigner("host.example", proto.NewKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rl, err := tlog.NewSigner("relay.example", proto.NewKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostLog, mailbox := "host.example/s/oas1swarm/1", relay.MailboxOrigin(rl.VKey, "oas1swarm")
+	for origin, s := range map[string]*tlog.Signer{hostLog: host, mailbox: rl} {
+		if err := wr.ws[0].AddLog(origin, s.VKey); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var root sumtlog.Hash
+	copy(root[:], []byte{0xfe, 0xbf, 0xc0}) // base64 "/r/A…"
+	ask := func(s *tlog.Signer, origin string) int {
+		t.Helper()
+		cp, err := s.Checkpoint(origin, 1, root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body := tlog.AddCheckpointRequest(0, nil, cp)
+		if !bytes.Contains(body, []byte(relay.MailboxInfix)) {
+			t.Fatalf("the request doesn't hold %q: %s", relay.MailboxInfix, body)
+		}
+		resp, err := http.Post(wr.urls[0]+"/add-checkpoint", "text/plain; charset=utf-8", bytes.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	for _, c := range []struct {
+		name       string
+		down       *atomic.Bool
+		host, mbox int // the answers to the host's request and the relay's
+	}{
+		{"the hosts cut off", wr.logsDown[0], http.StatusServiceUnavailable, http.StatusOK},
+		{"the relay cut off", wr.mailboxDown[0], http.StatusOK, http.StatusServiceUnavailable},
+	} {
+		c.down.Store(true)
+		if got := ask(host, hostLog); got != c.host {
+			t.Errorf("%s: the host's checkpoint got %d, want %d", c.name, got, c.host)
+		}
+		if got := ask(rl, mailbox); got != c.mbox {
+			t.Errorf("%s: the relay's checkpoint got %d, want %d", c.name, got, c.mbox)
+		}
+		c.down.Store(false)
+	}
 }
 
 // policy names the witnesses, with quorum.

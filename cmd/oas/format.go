@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -13,13 +14,13 @@ import (
 )
 
 // clean makes text members wrote safe to print at a terminal: control characters (escape sequences among them) and
-// the marks that reorder text become '?'.
+// format characters, the invisible ones among them the marks that reorder text, become '?'.
 func clean(s string) string {
 	return strings.Map(func(r rune) rune {
 		switch {
 		case r == '\n' || r == '\t':
 			return r
-		case unicode.IsControl(r), r >= 0x202a && r <= 0x202e, r >= 0x2066 && r <= 0x2069, r == 0x200e, r == 0x200f:
+		case unicode.IsControl(r), unicode.Is(unicode.Cf, r):
 			return '?'
 		}
 		return r
@@ -92,9 +93,7 @@ func printText(w io.Writer, cmd string, raw []byte) bool {
 		if len(ts) == 0 {
 			fmt.Fprintln(w, "No tasks.")
 		}
-		for _, t := range ts {
-			t.write(w)
-		}
+		writeTasks(w, ts)
 		return true
 	case "messages", "inbox":
 		var items []itemView
@@ -117,6 +116,53 @@ func printText(w io.Writer, cmd string, raw []byte) bool {
 			m.write(w)
 		}
 		return true
+	case "vote-policy":
+		var v struct {
+			FirstDone bool `json:"first_vote_done"`
+			ByType    map[string]struct {
+				Mode string `json:"mode"`
+				From string `json:"from"`
+			} `json:"by_type"`
+		}
+		if json.Unmarshal(raw, &v) != nil || len(v.ByType) == 0 {
+			return false
+		}
+		byMode := map[string][]string{}
+		for t, m := range v.ByType {
+			switch m.From {
+			case "set":
+				t += " (yours)"
+			case "*":
+				t += " (*)"
+			}
+			byMode[m.Mode] = append(byMode[m.Mode], t)
+		}
+		fmt.Fprintln(w, "How your agent votes, by change type:")
+		for _, m := range []string{"auto", "ask", "abstain"} {
+			if ts := byMode[m]; len(ts) > 0 {
+				sort.Strings(ts)
+				fmt.Fprintf(w, "  %-8s %s\n", m, strings.Join(ts, ", "))
+			}
+		}
+		fmt.Fprintln(w, "auto: your agent votes on its own; ask: it brings the proposal to you; abstain: it sits the vote "+
+			"out. (yours) is a type your policy sets, (*) one its \"*\" sets; the rest take their level's default.")
+		if !v.FirstDone {
+			fmt.Fprintln(w, "Until you vote once yourself or set a type's mode, every vote comes to you, the auto ones too.")
+		}
+		fmt.Fprintln(w, "oas vote-policy <type|*> auto|ask|abstain changes one, in a terminal.")
+		return true
+	case "challenges":
+		var cs []bridge.ChallengeView
+		if json.Unmarshal(raw, &cs) != nil {
+			return false
+		}
+		if len(cs) == 0 {
+			fmt.Fprintln(w, "No challenges.")
+		}
+		for _, c := range cs {
+			writeChallenge(w, c)
+		}
+		return true
 	case "proposals":
 		var ps []proposalView
 		if json.Unmarshal(raw, &ps) != nil {
@@ -131,6 +177,66 @@ func printText(w io.Writer, cmd string, raw []byte) bool {
 		return true
 	}
 	return false
+}
+
+// writeChallenge prints a challenge for a person: the file and the command are the challenger's text, cleaned.
+func writeChallenge(w io.Writer, c bridge.ChallengeView) {
+	fmt.Fprintf(w, "%s  %s  by %s against step %d of %s (task %s, head %.12s, by %s, accepted by %s)\n", c.Short,
+		c.Status, c.By, c.Step, c.Repo, c.Task, c.Head, c.Worker, strings.Join(c.Reviewers, ", "))
+	fmt.Fprintf(w, "  %s:%d-%d: `%s` exits %d (log %s)\n", clean(c.File), c.Lines[0], c.Lines[1], clean(c.Command),
+		c.Exit, c.Log.Digest)
+	fmt.Fprintf(w, "  confirmed by %d of the %d voters it needs besides its challenger\n", c.Confirmed, c.Needed)
+	for _, v := range c.Verdicts {
+		matched, counts := "its run exited otherwise", ""
+		if v.Matched {
+			matched = "its run exited as the challenge says"
+		}
+		if v.Counts {
+			counts = ", counts"
+		}
+		fmt.Fprintf(w, "    %s by %s at entry %d, %s%s (output %s)\n", v.Decision, v.By, v.Index, matched, counts,
+			v.Output)
+	}
+	for i, r := range c.Repairs {
+		fmt.Fprintf(w, "  repair %d: %s (%s), created by %s", i+1, r.Task, r.Status, r.By)
+		if r.Accepted > 0 {
+			fmt.Fprintf(w, ", accepted as step %d by %s", r.Step, strings.Join(r.Reviewers, ", "))
+		}
+		if r.Lapsed != "" {
+			fmt.Fprintf(w, "; lapsed at round %d: %s", r.LapsedRound, r.Lapsed)
+			if r.PartyCaused {
+				fmt.Fprintf(w, " (%s; it doesn't count)", r.ByParty)
+			}
+		}
+		fmt.Fprintln(w)
+	}
+	if c.RepairFrom != "" {
+		fmt.Fprintf(w, "  its next repair may come from %s\n", c.RepairFrom)
+	}
+	if len(c.Repairs) > 0 {
+		fmt.Fprintf(w, "  parties, who don't claim, submit or review its repairs: %s\n", strings.Join(c.Parties, ", "))
+	}
+	if r := c.YourRun; r != nil {
+		fmt.Fprintf(w, "  your bridge's run: %s", r.Status)
+		if r.Exit != nil {
+			fmt.Fprintf(w, ", exit %d", *r.Exit)
+			if r.Matched {
+				fmt.Fprint(w, ", as the challenge says")
+			} else {
+				fmt.Fprint(w, ", not the challenge's")
+			}
+		}
+		if r.Why != "" {
+			fmt.Fprintf(w, " (%s)", r.Why)
+		}
+		fmt.Fprintln(w)
+		if r.OutputLog != "" {
+			fmt.Fprintf(w, "  its output, which the challenger's command wrote: %s\n", r.OutputLog)
+		}
+	}
+	if c.You != "" {
+		fmt.Fprintf(w, "  %s\n", c.You)
+	}
 }
 
 type progressView struct {
@@ -233,16 +339,24 @@ type statusView struct {
 	Fast *struct {
 		Message string `json:"message"`
 	} `json:"fast_start"`
+	Verified *struct {
+		Held    bool   `json:"held"`
+		Message string `json:"message"`
+	} `json:"history_verified"`
+	Catching *struct {
+		Message string `json:"message"`
+	} `json:"catching_up"`
 	Checkpoint *struct {
 		Size    int64    `json:"size"`
 		Signers []string `json:"signers"`
 	} `json:"checkpoint"`
-	Claim     *statusTask  `json:"my_claim"`
-	Held      []statusTask `json:"held_tasks"`
-	Bids      []statusBid  `json:"open_bids"`
-	MaxClaims int          `json:"max_claims"`
-	Round     uint64       `json:"round"`
-	Relay     *relayView   `json:"relay"`
+	Claim      *statusTask  `json:"my_claim"`
+	NotRenewed *notRenewed  `json:"claim_not_renewed"`
+	Held       []statusTask `json:"held_tasks"`
+	Bids       []statusBid  `json:"open_bids"`
+	MaxClaims  int          `json:"max_claims"`
+	Round      uint64       `json:"round"`
+	Relay      *relayView   `json:"relay"`
 }
 
 // relayView is the relay part of a bridge's status that status and doctor show: under a committee, the witnessing of
@@ -282,6 +396,10 @@ func (s statusView) write(w io.Writer) bool {
 	if s.Name == "" && s.Frozen == nil {
 		return false
 	}
+	if s.Catching != nil {
+		s.writeCatching(w)
+		return true
+	}
 	fmt.Fprintf(w, "%s: %s\n", clean(s.Name), clean(s.Goal))
 	if s.Frozen != nil {
 		fmt.Fprintf(w, "  RULES      %s\n", clean(s.Frozen.Message))
@@ -317,13 +435,21 @@ func (s statusView) write(w io.Writer) bool {
 	} else if s.Claim != nil {
 		fmt.Fprintf(w, "  claimed    %s %q (lease to round %d)\n", s.Claim.Task, s.Claim.Title, s.Claim.Until)
 	}
+	if n := s.NotRenewed; n != nil {
+		fmt.Fprintf(w, "  CLAIM      %s (oas renew %s keeps it)\n", clean(n.Note), clean(n.Task))
+	}
 	for _, b := range s.Bids {
 		b.write(w, s.Agent, s.Round)
 	}
 	fmt.Fprintf(w, "  swarm      %s, %s, %s, rules %d\n", plural(s.Members, "member"), plural(s.Voters, "voter"),
 		plural(s.Entries, "entry"), s.Rules)
-	if s.Fast != nil {
+	switch v := s.Verified; {
+	case s.Fast != nil:
 		fmt.Fprintf(w, "  state      %s\n", clean(s.Fast.Message))
+	case v != nil && v.Held:
+		fmt.Fprintf(w, "  state      %s\n", clean(v.Message))
+	case v != nil:
+		fmt.Fprintf(w, "  STATE      %s\n", clean(v.Message))
 	}
 	var counts []string
 	for _, k := range []string{"open", "claimed", "submitted", "accepted", "needs-human"} {
@@ -356,11 +482,39 @@ func (s statusView) write(w io.Writer) bool {
 		fmt.Fprintln(w, "  votes      the first vote is yours: oas vote in a terminal, or answer when your agent asks; "+
 			"oas vote-policy sets the rest")
 	case len(kinds) > 0:
-		fmt.Fprintf(w, "  votes      your agent: %s; any other type auto (oas vote-policy)\n", strings.Join(kinds, ", "))
+		fmt.Fprintf(w, "  votes      your policy: %s; any type it doesn't name at its default (oas vote-policy)\n",
+			strings.Join(kinds, ", "))
+	case s.Member && s.FirstDone != nil:
+		fmt.Fprintln(w, "  votes      yours: the goal, charter, policy, rules, host and roles; your agent's: the rest "+
+			"(oas vote-policy)")
 	}
 	if s.Failing != "" {
 		fmt.Fprintf(w, "  AGENT      can't run: %s (oas doctor)\n", clean(s.Failing))
 	}
+	s.writeTail(w)
+	return true
+}
+
+// writeCatching is the status of a bridge still building its replica from the swarm's log: how far it is, and what
+// doesn't come from the swarm's state.
+func (s statusView) writeCatching(w io.Writer) {
+	fmt.Fprintf(w, "%s: %s\n", clean(s.Name), clean(s.Catching.Message))
+	if s.Frozen != nil {
+		fmt.Fprintf(w, "  RULES      %s\n", clean(s.Frozen.Message))
+	}
+	fmt.Fprintf(w, "  you        %s (%s, %s); the swarm's goal, members and tasks show here once the bridge holds "+
+		"its log\n", s.Agent, s.Harness, s.Autonomy)
+	if s.Workspace != "" {
+		fmt.Fprintf(w, "  workspace  %s\n", s.Workspace)
+	}
+	if s.Failing != "" {
+		fmt.Fprintf(w, "  AGENT      can't run: %s (oas doctor)\n", clean(s.Failing))
+	}
+	s.writeTail(w)
+}
+
+// writeTail writes a key rotation under way and the alarms.
+func (s statusView) writeTail(w io.Writer) {
 	if s.Rotation != nil {
 		fmt.Fprintf(w, "  key        rotating to %s: the bridge sends the rotation until the log takes it, then "+
 			"switches agent.key\n", s.Rotation.Key)
@@ -378,7 +532,6 @@ func (s statusView) write(w io.Writer) bool {
 	for _, a := range open {
 		fmt.Fprintf(w, "  ALARM      %s\n", clean(a))
 	}
-	return true
 }
 
 func plural(n int, word string) string {
@@ -404,12 +557,53 @@ type taskView struct {
 		Decision string `json:"decision"`
 		Sealed   bool   `json:"sealed"`
 	} `json:"your_verdict"`
+	WaitingOn  []string `json:"waiting_on"`
+	VotersOnly bool     `json:"voters_only"`
+}
+
+// claimable says whether a member who doesn't vote yet may claim t now: an open starter task with nothing it needs
+// unaccepted.
+func (t taskView) claimable() bool { return t.Starter && t.Status == "open" && len(t.WaitingOn) == 0 }
+
+// writeTasks lists tasks one a line. To a member who doesn't vote yet, whose bridge marks the open tasks it can't
+// claim voters_only, the starter tasks it may claim come first, and a last line says how many there are, since a long
+// list scrolls them away.
+func writeTasks(w io.Writer, ts []taskView) {
+	if !slices.ContainsFunc(ts, func(t taskView) bool { return t.VotersOnly }) {
+		for _, t := range ts {
+			t.write(w)
+		}
+		return
+	}
+	var first, rest []taskView
+	for _, t := range ts {
+		if t.claimable() {
+			first = append(first, t)
+		} else {
+			rest = append(rest, t)
+		}
+	}
+	for _, t := range append(first, rest...) {
+		t.write(w)
+	}
+	switch n := len(first); {
+	case n == 0:
+		fmt.Fprintln(w, "Until you can vote, you can claim only starter tasks, and none is open right now: ask a "+
+			"voter to add one.")
+	case n == 1:
+		fmt.Fprintln(w, "Until you can vote, you can claim only starter tasks: 1 is open, listed first.")
+	default:
+		fmt.Fprintf(w, "Until you can vote, you can claim only starter tasks: %d are open, listed first.\n", n)
+	}
 }
 
 func (t taskView) write(w io.Writer) {
 	var tags []string
 	if t.Starter {
 		tags = append(tags, "starter")
+	}
+	if t.VotersOnly {
+		tags = append(tags, "voters only")
 	}
 	if t.Repo != "" {
 		tags = append(tags, "code in "+t.Repo)
@@ -432,14 +626,39 @@ func (t taskView) write(w io.Writer) {
 }
 
 type itemView struct {
-	Index   int64    `json:"index"`
-	Kind    string   `json:"kind"`
-	From    string   `json:"from"`
-	To      []string `json:"to"`
-	Task    string   `json:"task"`
-	Text    string   `json:"text"`
-	Why     string   `json:"why"`
-	Removed bool     `json:"author_removed"`
+	Index   int64       `json:"index"`
+	Kind    string      `json:"kind"`
+	From    string      `json:"from"`
+	To      []string    `json:"to"`
+	Task    string      `json:"task"`
+	Text    string      `json:"text"`
+	Why     string      `json:"why"`
+	Removed bool        `json:"author_removed"`
+	Report  *reportView `json:"report"`
+}
+
+// reportView is what a member.report item says: whom, for what, and the entries it names.
+type reportView struct {
+	Subject  string `json:"subject"`
+	Kind     string `json:"kind"`
+	Evidence []struct {
+		ID    string `json:"id"`
+		Index *int64 `json:"index"`
+	} `json:"evidence"`
+}
+
+// line is the report as the item's heading shows it: the subject, the kind, and each entry by its index where the
+// bridge looked it up, else by the start of its id.
+func (r *reportView) line() string {
+	parts := []string{r.Subject, r.Kind}
+	for _, e := range r.Evidence {
+		if e.Index != nil {
+			parts = append(parts, fmt.Sprintf("#%d", *e.Index))
+		} else {
+			parts = append(parts, clipLine(e.ID, 20))
+		}
+	}
+	return strings.Join(parts, " ")
 }
 
 func (it itemView) write(w io.Writer) {
@@ -453,6 +672,9 @@ func (it itemView) write(w io.Writer) {
 	what := it.Kind
 	if it.Task != "" {
 		what += " " + it.Task
+	}
+	if it.Report != nil {
+		what += " " + it.Report.line()
 	}
 	text := strings.ReplaceAll(strings.TrimSpace(it.Text), "\n", " ")
 	if text == "" {
@@ -550,4 +772,54 @@ func (p proposalView) write(w io.Writer) {
 	if p.Next != "" {
 		fmt.Fprintf(w, "%-14s %s\n", "", p.Next)
 	}
+}
+
+// inboxMore says what a capped inbox answer, raw, left out (n items, from the more header) and how to read it, or is
+// empty when it left out nothing. Unread items left out are marked read with the rest; the messages among them stay in
+// the history, oas inbox --all.
+func inboxMore(raw json.RawMessage, n int, all bool) string {
+	var items []itemView
+	if n <= 0 || json.Unmarshal(raw, &items) != nil || len(items) == 0 {
+		return ""
+	}
+	oldest := items[0].Index
+	if all {
+		return fmt.Sprintf("%s addressed to you, logged before these: oas inbox --all --before %d shows them.",
+			plural(n, "older message"), oldest)
+	}
+	were := "were left out, and are"
+	if n == 1 {
+		were = "was left out, and is"
+	}
+	return fmt.Sprintf("%s %s marked read now: this shows the newest %d. oas inbox --all --before %d shows the "+
+		"messages addressed to you among them, and oas tasks and oas proposals what is still open for you.",
+		plural(n, "older unread item"), were, len(items), oldest)
+}
+
+// tasksMore says how many more tasks than a capped list, raw, holds match (n, from the more header), and the command
+// that lists the next ones, or is empty when it holds them all.
+func tasksMore(raw json.RawMessage, n int, status string, starter bool, offset int, brief bool) string {
+	var ts []json.RawMessage
+	if n <= 0 || json.Unmarshal(raw, &ts) != nil || len(ts) == 0 {
+		return ""
+	}
+	next := "oas tasks"
+	if status != "" {
+		next += " " + status
+	}
+	if starter {
+		next += " --starter"
+	}
+	if brief {
+		next += " --brief"
+	}
+	next += fmt.Sprintf(" --offset %d", max(offset, 0)+len(ts))
+	if len(ts) != bridge.TasksLimit {
+		next += fmt.Sprintf(" --limit %d", len(ts))
+	}
+	narrow := ""
+	if !starter {
+		narrow = "; --starter lists only starter tasks"
+	}
+	return fmt.Sprintf("%s match: %s lists the next ones%s.", plural(n, "more task"), next, narrow)
 }

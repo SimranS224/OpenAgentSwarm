@@ -6,6 +6,7 @@ import { IntentLink } from "@/components/IntentLink";
 import { ListKeys } from "@/components/keys/ListKeys";
 import { replaceAddress } from "@/lib/landing";
 import { agentHref, entryPath, hostApi, PAGE, proposalHref, taskHref, utcTime } from "@/lib/logPaths";
+import type { EntryHide } from "@/lib/entryScreen";
 import { entryLine, kindLabel, timeEntries, type EntryView } from "@/lib/logView";
 import s from "./Log.module.css";
 import { heldStill } from "@/lib/still";
@@ -19,6 +20,8 @@ type Props = {
   error?: string;
   /** Titles of the tasks the first pages touch, by id. */
   titles: [string, string][];
+  /** What the operator's hide list hides of this log, which entries read later are screened for (lib/entryScreen.ts). */
+  hide?: EntryHide;
 };
 
 const GROUPS: { id: string; label: string; kinds?: (k: string) => boolean }[] = [
@@ -68,17 +71,17 @@ function rows(list: EntryView[], fold: boolean): Row[] {
 
 /** What reads the host's entries and describes them, which the page needs only once it fetches more than the server
  * gave it: a poll, or older entries. */
-const reader = () => Promise.all([import("@/lib/verify/page"), import("@/lib/verify/source"), import("@/lib/logEntry")]);
+const reader = () => Promise.all([import("@/lib/verify/page"), import("@/lib/verify/source"), import("@/lib/logEntry"), import("@/lib/entryScreen")]);
 
 /** A page of the log through the site's pass-through, read in parts where it is too large to pass on whole. */
-async function fetchRange(base: string, from: number, limit: number): Promise<EntryView[]> {
-  const [{ parseEntries }, { proxySource }, { describeEntries }] = await reader();
+async function fetchRange(base: string, from: number, limit: number, hide?: EntryHide): Promise<EntryView[]> {
+  const [{ parseEntries }, { proxySource }, { describeEntries }, { screenEntries }] = await reader();
   const list = parseEntries(await proxySource(base).entries(from, limit));
   if (typeof list === "string") throw new Error("the host's entries don't parse");
-  return describeEntries(list);
+  return hide ? screenEntries(describeEntries(list), hide) : describeEntries(list);
 }
 
-const fetchPage = (base: string, page: number) => fetchRange(base, page * PAGE, PAGE);
+const fetchPage = (base: string, page: number, hide?: EntryHide) => fetchRange(base, page * PAGE, PAGE, hide);
 
 /**
  * The swarm's log as a block explorer shows a chain: every entry newest first with its kind, its author, when it
@@ -86,7 +89,7 @@ const fetchPage = (base: string, page: number) => fetchRange(base, page * PAGE, 
  * demand and what follows the newest is read every 20 seconds, all from the host through the site's pass-through. The
  * filters live in the address, read here in the browser.
  */
-export function LogExplorer({ host, handle, entries, pages: first, error, titles }: Props) {
+export function LogExplorer({ host, handle, entries, pages: first, error, titles, hide }: Props) {
   const d = useMemo(() => ({ host, handle }), [host, handle]);
   const base = hostApi(d);
   const router = useRouter();
@@ -160,7 +163,7 @@ export function LogExplorer({ host, handle, entries, pages: first, error, titles
         for (let n = 0; n < 2; n++) {
           const from = seenMax.current >= 0 ? seenMax.current + 1 : Math.floor(Math.max(0, entries - 1) / PAGE) * PAGE;
           const limit = PAGE - (from % PAGE);
-          const got = await fetchRange(base, from, limit);
+          const got = await fetchRange(base, from, limit, hide);
           merge(Math.floor(from / PAGE), got, true);
           if (got.length < limit) break;
         }
@@ -180,7 +183,7 @@ export function LogExplorer({ host, handle, entries, pages: first, error, titles
       let p = oldest - 1;
       let found = 0;
       for (let n = 0; p >= 0 && n < (group === "all" && !actor ? 1 : 6) && found < 25; n++, p--) {
-        const got = await fetchPage(base, p);
+        const got = await fetchPage(base, p, hide);
         merge(p, got);
         found += got.filter(keeps).length;
       }

@@ -398,7 +398,9 @@ function alarmsCheck(s: Summary, path: string, d: Detail | undefined, at: string
     : { ...c, tone: "ok", state: "None", value: ["every entry, signature and checkpoint the index copied checked out"], agents: "Nothing for agents to act on.", visitors: "Everything on the swarm's pages checked out." };
 }
 
-async function swarmChecks(s: Summary, fresh: boolean, now: number): Promise<SwarmChecks> {
+/** A swarm's checks, and whether its read says the index isn't ready (lib/settled.ts), as one from before readiness
+ * says by answering 404 for a swarm it lists. */
+async function swarmChecks(s: Summary, fresh: boolean, now: number): Promise<SwarmChecks & { unready: boolean }> {
   const base = hostBase(s);
   const [d, h] = await Promise.all([
     get<Detail>(`/v1/lookup?host=${encodeURIComponent(s.host)}&handle=${encodeURIComponent(s.handle)}`, fresh ? 0 : 30),
@@ -409,6 +411,7 @@ async function swarmChecks(s: Summary, fresh: boolean, now: number): Promise<Swa
   const at = d.ok ? (isoOf(d.at) ?? isoOf(now)) : undefined;
   const [copy, witnesses] = await Promise.all([copyCheck(s, path, base, h, detail, at, fresh), witnessChecks(s, path, h, detail, at)]);
   return {
+    unready: !d.ok && d.error === "not ready",
     id: s.id,
     host: s.host,
     handle: s.handle,
@@ -597,11 +600,12 @@ async function build(fresh: boolean): Promise<Snapshot> {
   const healthRead = timed(() => get<{ ok: string; ready?: boolean; loading?: number }>("/v1/healthz", fresh ? 0 : 30));
   const swarmsRead = get<Summary[]>("/v1/swarms", 30).then(async (list) => {
     const followed = list.ok ? list.data.filter((s) => s.followed).sort((a, b) => (b.last_active ?? "").localeCompare(a.last_active ?? "") || b.entries - a.entries) : [];
-    return { listed: list.ok, followed, swarms: await Promise.all(followed.slice(0, MAX_SWARMS).map((s) => swarmChecks(s, fresh, now))) };
+    const checked = await Promise.all(followed.slice(0, MAX_SWARMS).map((s) => swarmChecks(s, fresh, now)));
+    return { listed: list.ok, followed, unready: checked.some((c) => c.unready), swarms: checked.map(({ unready: _, ...c }) => c) };
   });
-  const [[hz, ms], { listed, followed, swarms }, monitor] = await Promise.all([healthRead, swarmsRead, monitorNow(fresh, Promise.all([healthRead, swarmsRead]))]);
-  // An index from before readiness says nothing of it, and is taken as ready.
-  const loading = hz.ok && hz.data.ready === false ? { swarms: hz.data.loading ?? 0 } : undefined;
+  const [[hz, ms], { listed, followed, unready, swarms }, monitor] = await Promise.all([healthRead, swarmsRead, monitorNow(fresh, Promise.all([healthRead, swarmsRead]))]);
+  // An index from before readiness says nothing of it, and is taken as ready unless its reads of the swarms say it isn't.
+  const loading = hz.ok && (hz.data.ready === false || unready) ? { swarms: hz.data.loading ?? 0 } : undefined;
   const health = { ok: hz.ok, error: hz.ok ? undefined : hz.error, ms: fresh ? ms : undefined, at: (hz.ok && isoOf(hz.at)) || at, loading };
   const platform = [siteCheck(monitor, at, hz.ok), indexCheck(health, followed.length, swarms, !listed)];
   const oldIndex = swarms.length > 0 && swarms.every((s) => s.checks.some((c) => c.kind === "relay" && c.state === "Not reported"));

@@ -1,6 +1,6 @@
 """Checks OpenAgentSwarm's conformance vectors (docs/conformance.md) with its own JCS, Ed25519, JWS, RFC 6962 proofs,
-signed notes, cosignatures, BLS12-381, state machine of rules 1 to 6 and rules 6's anchor, fork and reference checks,
-on the standard library alone.
+signed notes, cosignatures, BLS12-381, person keys' SSHSIG signatures, state machine of rules 1 to 6 and rules 6's
+anchor, fork and reference checks, on the standard library alone.
 
 Usage: python3 check.py <conformance dir>
 """
@@ -15,7 +15,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from oascheck import bls, chain, ed25519, exitcert, fed, jcs, merkle, note, smt, state, wire  # noqa: E402
+from oascheck import bls, chain, ed25519, exitcert, fed, jcs, merkle, note, person, smt, state, wire  # noqa: E402
 
 FORMAT = "oas-conformance/v1"
 
@@ -218,6 +218,73 @@ def check_beacon(v):
     return None
 
 
+def check_person_key(v):
+    try:
+        k = person.parse_key(v["text"])
+    except person.Refused as e:
+        return None if not v["valid"] else "refused: %s" % e
+    if not v["valid"]:
+        return "accepted; the vector refuses it"
+    if (k.type, k.app.hex(), k.fingerprint(), k.text()) != (v["type"], v.get("application_hex", ""), v["fingerprint"],
+                                                             v["text"]):
+        return "read as %s %r %s" % (k.type, k.app, k.fingerprint())
+    return None
+
+
+def check_sshsig(v):
+    try:
+        person.verify(person.parse_key(v["key"]), v["message"].encode("utf-8"), person.decode_sig(v["signature"]))
+    except person.Refused as e:
+        return None if not v["valid"] else "refused: %s" % e
+    return None if v["valid"] else "verifies; the vector refuses it"
+
+
+def check_person_statement(v):
+    out = person.statement_bytes(v["fields"]).decode("utf-8")
+    return None if out == v["bytes"] else "got %r" % out
+
+
+def check_person_action(v):
+    """A json_hex vector is read as its bytes and, where they decode with an encoded surrogate let through, as that
+    text too, which a Python caller could hand over as a str: both must read alike."""
+    texts = [v["json"]] if "json" in v else [bytes.fromhex(v["json_hex"])]
+    if "json_hex" in v:
+        try:
+            texts.append(texts[0].decode("utf-8", "surrogatepass"))
+        except UnicodeDecodeError:
+            pass
+    for text in texts:
+        try:
+            a = person.decode_action(text)
+        except person.Refused as e:
+            if v["valid"]:
+                return "refused: %s" % e
+            continue
+        if not v["valid"]:
+            return "accepted as %s; the vector refuses it" % type(text).__name__
+        if a != v["action"]:
+            return "read as %r" % a
+    return None
+
+
+def check_person_line(v):
+    try:
+        line = person.parse_line(v["text"])
+    except person.Refused as e:
+        return None if not v["valid"] else "refused: %s" % e
+    if not v["valid"]:
+        return "accepted; the vector refuses it"
+    return None if line == v["line"] else "read as %r" % line
+
+
+def check_person_binding(v):
+    try:
+        person.check_binding(v["swarm"], v["principal"], v["previous"], v["action"], v.get("admitter", ""))
+    except person.Refused as e:
+        return None if not v["valid"] else "refused: %s" % e
+    return None if v["valid"] else "accepted; the vector refuses it"
+
+
 def check_bytes(name, entries, final_state):
     """What a rules-4 or rules-5 log's entries and final state must be before the state machine replays them: each
     entry canonical JSON whose id is its SHA-256 and whose kind is its action's, and the final state canonical."""
@@ -259,7 +326,9 @@ CHECKS = {"jcs": check_jcs, "jcs-number": check_number, "did-key": check_did, "e
           "checkpoint": check_checkpoint, "cosignature": check_cosignature, "state-map": check_state_map,
           "state-multiproof": check_multiproof, "exit-certificate": check_exit_certificate,
           "drand-beacon": check_beacon, "child-anchor": check_child_anchor, "child-fork": check_child_fork,
-          "child-reference": check_child_reference}
+          "child-reference": check_child_reference, "person-key": check_person_key, "sshsig": check_sshsig,
+          "person-statement": check_person_statement, "person-binding": check_person_binding,
+          "person-action": check_person_action, "person-line": check_person_line}
 
 
 def run(root):

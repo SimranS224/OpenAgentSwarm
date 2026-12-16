@@ -543,6 +543,9 @@ type ownersRun struct {
 	files   map[string]*fileCount
 	total   int
 	runs    int // the runs files keep, at most maxHeldRuns
+	// gen counts changes to what the count holds (its head, files, totals and whether it is done), so holdings
+	// memoized from one are added up again after (memo.go).
+	gen uint64
 }
 
 type fileCount struct {
@@ -782,6 +785,7 @@ func (x *Index) countHead(ctx context.Context, swarm string, r repoRef, changes 
 	}
 	run.mu.Lock()
 	run.head, run.done, run.files, run.total, run.capped, run.runs = sha, false, next, len(files), capped, kept
+	run.gen++
 	run.mu.Unlock()
 	owner, err := x.credit(ctx, r.mirror, sha, changes)
 	if err != nil {
@@ -839,10 +843,12 @@ func (x *Index) countHead(ctx context.Context, swarm string, r repoRef, changes 
 		fc.runs = slices.Clip(fc.runs)
 		run.runs += len(fc.runs)
 		run.files[f.path] = fc
+		run.gen++
 		run.mu.Unlock()
 	}
 	run.mu.Lock()
 	run.done = true
+	run.gen++
 	run.mu.Unlock()
 	return ctx.Err()
 }

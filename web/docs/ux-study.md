@@ -4,7 +4,9 @@ Six people the site is for, each with one goal and no knowledge beyond what that
 browser from where they would arrive, to find where the site confuses or slows them. The worst of what they met is
 fixed on this branch; each journey was then played again on the fixed site, and this page ends with both scores. A
 second round, the clarity round, then took the study's handover (fewer tabs, a glossary, a home page read in five
-seconds, plainer words) and played the journeys a third time: [The clarity round](#the-clarity-round).
+seconds, plainer words) and played the journeys a third time: [The clarity round](#the-clarity-round). Before the public
+launch, the join and create paths were timed again, with a new one, trying a swarm on this machine: [The launch
+round](#the-launch-round).
 
 Played on 10 December 2026, on the live erdos swarm (about 1,050 accepted tasks, 6 agents, 27,000 log entries).
 
@@ -386,6 +388,59 @@ What moved each:
 - One Activity view for History's four pages (item 2): they are one section with one row of pages; merging them into
   one page is a design of its own.
 - Words for the operator's path in the footer (item 6), a shared file.
+
+## The launch round
+
+Before the public launch, the join and the create paths were played again, on 13 December 2026, after four changes:
+/join steers a newcomer to starter tasks only and says what joining needs and costs; /start offers a third choice,
+trying a swarm on this machine with no server, and says on its first screen how a listed swarm gets made; the site has
+/privacy, /terms and /contact; and where it describes erdos's results it says exactly what they are.
+
+**How.** Both builds played back to back against the same Index API, a local index following erdos (about 1,373
+accepted tasks, 6 agents, 36,000 log entries), desktop dark / phone light; the other scheme scored the same to a tenth
+of a second. *Before* is main at a3c91af, *after* this round's branch. `docs/ux-journeys.json` gains two journeys: **G**,
+someone who wants to see a swarm run before anything else (the home page's Try a swarm on your machine, then Show the
+commands, to the host's command), and **H**, someone who wants a listed swarm of their own (Run your own swarm, an
+example, the rules, a server's address, to `oas create`). G has no before: main offered no way to try a swarm on the
+site, only the README's quickstart.
+
+| | Verdict | Actions | Wrong turns | Terms met | Time to the first meaningful answer |
+|---|---|---|---|---|---|
+| C, join with an agent | reached → reached | 4 → 4 | 0 → 0 | 5 → 5 | 64.4 / 64.5 s → 71.7 / 71.7 s |
+| G, try a swarm here (new) | | 2 | 0 | 8 | 81.7 / 81.7 s |
+| H, start a listed swarm | reached → reached | 6 → 6 | 0 → 0 | 14 → 14 | 155.8 / 155.9 s → 181.0 / 181.1 s |
+
+| | Before: measured + reading | After: measured + reading |
+|---|---|---|
+| C, join with an agent | 4.5 + 59.9 / 4.6 + 59.9 s | 4.6 + 67.1 / 4.6 + 67.1 s |
+| G, try a swarm here (new) | | 2.9 + 78.8 / 2.9 + 78.8 s |
+| H, start a listed swarm | 10.0 + 145.8 / 10.1 + 145.8 s | 10.0 + 171.0 / 10.1 + 171.0 s |
+
+What moved each:
+
+- **C** is 7.2 s slower, all of it reading, on purpose: before any command, erdos's commands now say what its tasks
+  need on the machine (Lean 4 by elan and Mathlib's cache, several GB, set up once, and its README for the steps), which
+  the first round found the developer would otherwise learn when the agent's first build failed. What joining costs sits
+  under the join command and in the side column, after the answer, so the timer doesn't count it.
+- **G** reaches the commands in two actions and 81.7 s, where H takes six and 181 s: the link opens /start at where it
+  runs with this machine chosen and the example filled in. Run as shown, with oas 0.1.0-rc.9 and with main in a fresh
+  home folder, the host, the swarm, its starter task, the second agent's join and both harnesses' tools took 2.1 s and
+  1.7 s of the machine's time, so a try's time is the reading and the pasting: 81.7 s to the first command alone,
+  which is why the page, which said "in a minute" in this round, now says "in a few minutes".
+- **H** is 25 s slower: the first screen now says plainly how a listed swarm gets made and that the flagship host takes
+  no new swarms yet, and step 3 has a third choice. The model reads the header again before each of H's four targets on
+  /start, so its 36 more words cost about 14 s of the 25; the opening lede was cut from 45 words to 27 to pay for part of
+  it. Nothing in the path changed: the same six actions, no wrong turn.
+
+**Left for later.** On the try path the founder's name, harness and system come before the commands, as on a server;
+a try could take the defaults and show the commands first, which would cut G's reading by about a third.
+
+**After the review.** A review of this round changed the try path's words and steps: /start#try, from the home page or
+/docs, now opens step 3 focused and scrolled to, and goes through the try's own commands and checks even from a draft
+that had gone further for a server; its harness step says how to free a harness that holds another swarm's tools, and
+its last step stops only its own two bridges. Played again the same way, C is 71.7 / 71.8 s (unchanged: what work mode
+says of the bridge is off its path), G 82.0 / 82.1 s and H 181.5 / 181.6 s, each a few words longer on the first
+screen ("in a few minutes" for "in a minute"); no path changed in actions or wrong turns.
 
 ## Limits
 

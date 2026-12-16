@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"strings"
@@ -73,6 +74,69 @@ func (l HostList) Check() error {
 		seen[key] = true
 	}
 	return nil
+}
+
+// CheckListing checks the list as the public registry takes it: Check's form, and every host at an https address
+// anyone on the internet can reach. A name is judged as written, never resolved: an answer from DNS would make the
+// check flaky in CI and would say nothing about the next one. allowLoopback admits a loopback host, over http too, for
+// a test on one machine.
+func (l HostList) CheckListing(allowLoopback bool) error {
+	if err := l.Check(); err != nil {
+		return err
+	}
+	for i, h := range l.Hosts {
+		u, _ := url.Parse(h.URL)
+		why, loopback := unreachable(u.Hostname())
+		if why == "" || loopback && allowLoopback {
+			continue
+		}
+		return fmt.Errorf("host %d: %q %s; a listed host must be reachable from the internet", i+1, h.URL,
+			why)
+	}
+	return nil
+}
+
+// sharedSpace is RFC 6598's shared address space, behind carrier-grade NAT and VPNs such as Tailscale.
+var sharedSpace = netip.MustParsePrefix("100.64.0.0/10")
+
+// unreachable says why a URL's host is no address for a public listing, and whether it is a loopback one: an IP address
+// by its range, a name by its form and its last label.
+func unreachable(host string) (why string, loopback bool) {
+	name := strings.TrimSuffix(strings.ToLower(host), ".")
+	if name == "" {
+		return "names no host", false
+	}
+	if a, err := netip.ParseAddr(name); err == nil {
+		switch a = a.Unmap(); {
+		case a.IsLoopback():
+			return "is a loopback address, which only its own machine reaches", true
+		case a.IsUnspecified():
+			return "is the unspecified address, which names no host", false
+		case a.IsPrivate():
+			return "is a private address (RFC 1918, or an IPv6 unique local address), which the internet doesn't " +
+				"route", false
+		case a.IsLinkLocalUnicast():
+			return "is a link-local address, which reaches only its own network segment", false
+		case sharedSpace.Contains(a):
+			return "is in the shared address space of carrier-grade NAT and VPNs (RFC 6598), which the internet " +
+				"doesn't route", false
+		}
+		return "", false
+	}
+	labels := strings.Split(name, ".")
+	switch last := labels[len(labels)-1]; {
+	case last == "localhost":
+		return "is a localhost name, which only its own machine reaches", true
+	case last == "local":
+		return "is a .local name, which only multicast DNS on its own network resolves", false
+	case last == "internal":
+		return "is a .internal name, which resolves only on a private network", false
+	case len(labels) == 1:
+		return "is a single-label name, which public DNS doesn't resolve", false
+	case last == "" || last[0] < 'a' || last[0] > 'z':
+		return "is neither a DNS name nor an IP address written in full", false
+	}
+	return "", false
 }
 
 // HostStatus is one host the index reads, as /v1/hosts lists it: the registry's entry for it, and how the index's last

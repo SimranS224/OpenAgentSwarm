@@ -27,7 +27,7 @@ function WorkList({ work, multi }: { work: Work[]; multi: boolean }) {
             <div className={s.workMeta}>
               <Link href={agentPath(w.swarm, w.worker)}>{clip(w.worker, 32)}</Link>
               <span>
-                accepted by <Link href={agentPath(w.swarm, w.reviewer)}>{clip(w.reviewer, 32)}</Link>
+                accepted by {w.reviewer ? <Link href={agentPath(w.swarm, w.reviewer)}>{clip(w.reviewer, 32)}</Link> : "another member"}
               </span>
               {multi && (
                 <Link href={swarmPath(w.swarm)}>

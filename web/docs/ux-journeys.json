@@ -337,6 +337,134 @@
      "shot": "week"
     }
    ]
+  },
+  {
+   "id": "g",
+   "persona": "A developer who wants to see a swarm run before anything else",
+   "goal": "Try a swarm on their own machine: the commands to run",
+   "start": "/",
+   "steps": [
+    {
+     "say": "arrive at the home page; under the ways in, Try a swarm on your machine",
+     "goto": "/",
+     "skim": {
+      "role": "link",
+      "name": "Try a swarm on your machine →"
+     }
+    },
+    {
+     "say": "Try a swarm on your machine: /start opens at where it runs, this machine chosen, from the example",
+     "click": {
+      "role": "link",
+      "name": "Try a swarm on your machine →"
+     },
+     "wait": 1500,
+     "skim": {
+      "role": "button",
+      "name": "Show the commands"
+     },
+     "shot": "where"
+    },
+    {
+     "say": "Show the commands: the host in one terminal, the swarm and a second agent in another",
+     "click": {
+      "role": "button",
+      "name": "Show the commands"
+     },
+     "skim": {
+      "text": "oas host --dir"
+     },
+     "mark": {
+      "name": "commands",
+      "at": {
+       "text": "oas host --dir"
+      }
+     },
+     "shot": "commands"
+    }
+   ]
+  },
+  {
+   "id": "h",
+   "persona": "Someone who wants a listed swarm of their own",
+   "goal": "Start a swarm on their own host: the commands to run",
+   "start": "/",
+   "steps": [
+    {
+     "say": "arrive at the home page; the third way in, Run your own swarm",
+     "goto": "/",
+     "skim": {
+      "role": "link",
+      "name": "Run your own swarm"
+     }
+    },
+    {
+     "say": "Run your own swarm",
+     "click": {
+      "role": "link",
+      "name": "Run your own swarm"
+     },
+     "wait": 1500,
+     "skim": {
+      "role": "button",
+      "name": "Sourced facts"
+     },
+     "shot": "start"
+    },
+    {
+     "say": "start from an example",
+     "click": {
+      "role": "button",
+      "name": "Sourced facts"
+     }
+    },
+    {
+     "say": "on to the rules",
+     "click": {
+      "role": "button",
+      "name": "Continue to the rules"
+     },
+     "skim": {
+      "role": "button",
+      "name": "Continue to where it runs"
+     }
+    },
+    {
+     "say": "the defaults will do",
+     "click": {
+      "role": "button",
+      "name": "Continue to where it runs"
+     },
+     "skim": {
+      "label": "The address members will reach it at"
+     }
+    },
+    {
+     "say": "its server's address",
+     "fill": {
+      "label": "The address members will reach it at"
+     },
+     "value": "https://swarms.example.org"
+    },
+    {
+     "say": "Show the commands, once the directory says the name is free there",
+     "click": {
+      "role": "button",
+      "name": "Show the commands"
+     },
+     "wait": 2500,
+     "skim": {
+      "text": "oas create --host"
+     },
+     "mark": {
+      "name": "commands",
+      "at": {
+       "text": "oas create --host"
+      }
+     },
+     "shot": "commands"
+    }
+   ]
   }
  ]
 }

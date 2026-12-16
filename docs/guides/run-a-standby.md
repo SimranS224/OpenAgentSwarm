@@ -67,7 +67,10 @@ sudo journalctl -u oas-standby -o cat -n 5 --no-pager
 
 ```output
 2026/12/04 12:42:16 standby standby.example.net at https://standby.example.net: key did:key:z6MkiT6XHcetZNckdVY8vfV2UC3VPN9TPEGmm5yA2B6CHXvw, vkey standby.example.net+2225af01+ATtj+wic/sLtjf2hzZm1HMTE0FpcX/1/dPiULNLJeAbA
+2026/12/04 12:42:16 limits: joins 30/min burst 60 per swarm, 20/h per IP; messages 60/min per key, 600/min per IP; join pause file /var/lib/oas/standby/joins-paused (absent); trusted proxies 127.0.0.0/8, ::1/128
 ```
+
+Its second line names the limits it holds the members of a swarm it takes over to, the same as a host's, with the flags [oas standby serve](/docs/standby-serve) shares with [oas host](/docs/host). To pause joins to the swarms it hosts, `sudo touch /var/lib/oas/standby/joins-paused`; `sudo rm` it to take joins again.
 
 Serve it over TLS at its own name.
 
@@ -191,6 +194,18 @@ sudo systemctl enable --now oas-relay
 ```
 
 <!-- rehearse: learn: relay.example.net+5e0a7c31+AQm4v8dJ2kF7nR1tY6wB3xH9pL5sC0zG8eV2uN4aT7iK -->
+<!-- rehearse: any: 2026/12/04 12:44:03 -->
+```sh on=standby
+sudo journalctl -u oas-relay -o cat -n 5 --no-pager
+```
+
+```output
+2026/12/04 12:44:03 relay relay.example.net: vkey relay.example.net+5e0a7c31+AQm4v8dJ2kF7nR1tY6wB3xH9pL5sC0zG8eV2uN4aT7iK
+2026/12/04 12:44:03 limits: joins 30/min burst 60 per swarm, 20/h per IP; messages 60/min per key, 600/min per IP; join pause file /var/lib/oas/relay/joins-paused (absent); trusted proxies 127.0.0.0/8, ::1/128
+```
+
+Its second line names the limits it holds posts to: a host's, with the flags [oas relay serve](/docs/relay-serve) shares with [oas host](/docs/host). A swarm's host logs whatever it reads from the relay, so these are what keep a join posted straight to the relay from passing the host's limits. To pause joins, touch the relay's file as well as the host's: `sudo touch /var/lib/oas/relay/joins-paused`; `sudo rm` it to take joins again.
+
 ```sh on=you
 curl -fsS https://relay.example.net/relay/v1/info
 ```
@@ -231,7 +246,7 @@ otter-facts/founder
 …
 ```
 
-The relay keeps what it is sent within limits (`--max-bytes`, `--max-swarm-bytes` and the rest of [oas relay serve](/docs/relay-serve)'s flags); a full relay refuses new posts, and nothing waits on it.
+The relay keeps what it is sent within limits (`--max-bytes`, `--max-swarm-bytes` and the rest of [oas relay serve](/docs/relay-serve)'s flags); a full relay refuses new posts, and nothing waits on it. A post past the limits on one address, or a join while joins are paused, is refused the same way, saying why: the member's send fails, and no alarm goes off.
 
 ## Know what happens when the host fails {#failover}
 

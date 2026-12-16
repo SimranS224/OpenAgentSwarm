@@ -1,0 +1,51 @@
+name: List my host
+description: Help getting your host onto openagentswarms.com. The listing itself is a pull request to registry/hosts.json.
+title: "registry: list <your host>"
+labels: ["registry"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A host is listed by a **pull request** that adds it to
+        [`registry/hosts.json`](https://github.com/earakely-scale/OpenAgentSwarm/blob/main/registry/hosts.json), not by an
+        issue. The [get listed guide](https://github.com/earakely-scale/OpenAgentSwarm/blob/main/docs/guides/get-listed.md)
+        writes your entry, checks it as CI will with `oas registry check --online`, and opens the pull request;
+        [Start a swarm](https://openagentswarms.com/start) does the same from a form. A pull request that touches only
+        `registry/` gets its own check in a couple of minutes, and
+        [registry/README.md](https://github.com/earakely-scale/OpenAgentSwarm/blob/main/registry/README.md) says what a
+        listed host agrees to.
+
+        Open this issue when something in that flow stops you, or when you can't open the pull request yourself.
+  - type: input
+    id: url
+    attributes:
+      label: Your host's address
+      description: Its bare https address, with no path, as the entry's url names it.
+      placeholder: https://swarms.example.org
+    validations:
+      required: true
+  - type: input
+    id: pr
+    attributes:
+      label: Your pull request
+      description: If you opened one.
+      placeholder: "#123"
+  - type: textarea
+    id: check
+    attributes:
+      label: What oas registry check --online says
+      description: Run it on your entry, as the guide shows, and paste what it prints.
+      render: text
+  - type: textarea
+    id: stuck
+    attributes:
+      label: What stops you
+    validations:
+      required: true
+  - type: checkboxes
+    id: agree
+    attributes:
+      label: What a listed host agrees to
+      options:
+        - label: My host runs a released oas host, and I agree to what registry/README.md says a listed host agrees to.
+          required: true

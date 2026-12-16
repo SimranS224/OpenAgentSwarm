@@ -79,6 +79,10 @@ func vectorGroups() []vectorGroup {
 		{"proof", 4, proofVectors, "a key rotation's proof of possession"},
 		{"edge", 4, edgeVectors4, "rules no other rules-4 log reaches: a vote lost, conflicts the preconditions " +
 			"don't show, an objection a delegation keeps, a rules-3 proposal on rules 4"},
+		{"unknown-kinds", 4, unknownKindVectors(4), "a challenge and its verdicts in every form, and repair tasks " +
+			"naming it: unknown kinds and an unread field"},
+		{"person", 4, personVectors4, "person keys bound through principal.person_key, an unknown kind until " +
+			"rules 7, and a proposal and its votes carrying person_sig, which rules 4 reads past"},
 		{"electorate-leaf", 5, electorateLeafVectors, "rules 5's exit electorate leaf"},
 		{"exit-signature", 5, exitSignatureVectors, "rules 5's form of exit.sign"},
 		{"certificate", 5, certificateVectors, "exits by certificate"},
@@ -93,6 +97,8 @@ func vectorGroups() []vectorGroup {
 			"change under a term"},
 		{"relay-replacement", 5, relayReplacementVectors, "a committee's relay: a voted change at the next " +
 			"takeover, a backup relay, and the exit that replaces a lost relay"},
+		{"unknown-kinds", 5, unknownKindVectors(5), "a challenge and its verdicts in every form, and repair tasks " +
+			"naming it: unknown kinds and an unread field"},
 		{"vouch-policy", 5, vouchPolicyVectors, "vouching in the policy"},
 		{"vouch-action", 5, vouchActionVectors, "member.vouch"},
 		{"vouch-seat", 5, vouchSeatVectors, "the seats unvouched voters take"},
@@ -110,6 +116,8 @@ func vectorGroups() []vectorGroup {
 			"released, a claim renewed without end, a principal's second bid"},
 		{"edge", 5, edgeVectors5, "rules no other rules-5 log reaches: exit.sign in another form, a voted move " +
 			"under a committee, a record back at zero"},
+		{"person", 5, personVectors5, "person keys bound through principal.person_key, an unknown kind until " +
+			"rules 7, and a proposal and its votes carrying person_sig, which rules 5 reads past"},
 		{"fed", 6, fedVectors, "rules 6's federation: children created, retired and rebound by vote, anchors and " +
 			"their settling, overtaking anchors, fork evidence, delegations and citations, and what rules 6 reserves " +
 			"for a later version"},

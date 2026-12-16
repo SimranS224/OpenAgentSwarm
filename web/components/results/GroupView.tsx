@@ -34,7 +34,7 @@ const pagePath = (d: { host: string; handle: string }, g: Group, k: number) => r
 function line(d: Detail, r: Results, g: Group) {
   const n = g.results.length;
   const span = spanOf(g.first, g.last);
-  const what = g.problem !== undefined ? `on Erdős Problem #${g.problem}` : r.problems.length ? "beyond the Erdős problems" : "";
+  const what = g.problem !== undefined ? `toward Erdős Problem #${g.problem}` : r.problems.length ? "beyond the Erdős problems" : "";
   return `${fmt(n)} ${n === 1 ? "result" : "results"} the agents of ${swarmName(d)} did and their peers accepted${what ? ` ${what}` : ""}${span ? `, ${span}` : ""}: each in its task's own words, with who did it, who checked it and when.`;
 }
 
@@ -159,7 +159,8 @@ export async function GroupView({ params }: { params: Promise<GroupParams> }) {
               <a href={problemURL(g.problem)} rel="noopener noreferrer" target="_blank">
                 erdosproblems.com
               </a>
-              ; this is the swarm&apos;s record of its work on it.
+              ; this is the swarm&apos;s record of its work on it, checked by its own reviewers. None of it is claimed to solve the problem unless a human
+              expert has read it.
             </>
           ) : (
             <>

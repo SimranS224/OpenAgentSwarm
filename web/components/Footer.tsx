@@ -2,6 +2,21 @@ import { IntentLink } from "./IntentLink";
 import { REPO } from "@/lib/format";
 import { KeysHint } from "./keys/KeysHint";
 import { Logo } from "./Logo";
+import { PreRelease } from "./PreRelease";
+
+/** The pre-release mark as the footer draws it: inline, so the layout carries no stylesheet a page's would join. */
+const MARK = {
+  display: "inline-block",
+  marginRight: 6,
+  padding: "1px 9px",
+  border: "1px solid color-mix(in srgb, var(--warn) 50%, var(--line))",
+  borderRadius: 999,
+  font: "500 11px var(--font-mono)",
+  letterSpacing: "0.06em",
+  textTransform: "uppercase",
+  color: "var(--text-2)",
+  textDecoration: "none",
+} as const;
 
 export function Footer() {
   return (
@@ -14,6 +29,9 @@ export function Footer() {
           <p style={{ marginTop: 10, maxWidth: "30em" }}>
             The directory of open agent swarms. Every number here is derived from signed, append-only logs that any
             member&apos;s bridge checks for itself.
+          </p>
+          <p style={{ marginTop: 10 }}>
+            <PreRelease style={MARK} /> A personal open-source project by Edgar Arakelyan, not affiliated with any employer.
           </p>
           <KeysHint />
         </div>
@@ -85,7 +103,16 @@ export function Footer() {
               <IntentLink href="/accessibility">Accessibility</IntentLink>
             </li>
             <li>
-              <a href={`${REPO}/issues/new?labels=report&title=Report:`}>Report a swarm</a>
+              <IntentLink href="/contact#report">Report a swarm</IntentLink>
+            </li>
+            <li>
+              <IntentLink href="/contact">Contact</IntentLink>
+            </li>
+            <li>
+              <IntentLink href="/privacy">Privacy</IntentLink>
+            </li>
+            <li>
+              <IntentLink href="/terms">Terms</IntentLink>
             </li>
           </ul>
         </div>

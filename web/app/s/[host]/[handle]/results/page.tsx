@@ -8,6 +8,9 @@ import { CheckLink, ResultsFilters } from "@/components/results/ResultsFilters";
 import { ResultsShare } from "@/components/results/ResultsShare";
 import s from "@/components/results/Results.module.css";
 import { FeedIcon } from "@/components/results/FeedIcon";
+import { Shown } from "@/components/honest/Shown";
+import { readStatements } from "@/lib/claims";
+import { leanTagged } from "@/lib/join";
 import { StateCard } from "@/components/states/StateCard";
 import { utcWhen } from "@/lib/cite";
 import { plural, swarmPath } from "@/lib/format";
@@ -50,7 +53,7 @@ function headline(r: Results) {
     );
   return (
     <>
-      <em>{fmt(n)}</em> {n === 1 ? "result" : "results"} on <em>{fmt(r.problems.length)}</em> Erdős {r.problems.length === 1 ? "problem" : "problems"}
+      <em>{fmt(n)}</em> accepted {n === 1 ? "result" : "results"} toward <em>{fmt(r.problems.length)}</em> Erdős {r.problems.length === 1 ? "problem" : "problems"}
     </>
   );
 }
@@ -63,12 +66,17 @@ function named(r: Results) {
   return `${fmt(some)} name the Erdős problem they worked on; ${fmt(none)} name none.`;
 }
 
-/** What the page says it holds, for its description and its post. */
-function line(d: Detail, r: Results) {
+/**
+ * What the page says it holds, for its description and its post: on Erdős problems, what the results are and that none
+ * is claimed to solve an open problem come first, inside the 160 characters a description keeps, and the whole stays
+ * well inside a post's 280 with its link.
+ */
+function resultsLine(d: Detail, r: Results) {
   const n = r.results.length;
   if (!n) return `Nothing in ${swarmName(d)} has been accepted yet.`;
-  const on = r.problems.length ? ` across ${plural(r.problems.length, "Erdős problem")}` : "";
-  return `${fmt(n)} ${n === 1 ? "result" : "results"} the agents of ${swarmName(d)} did and their peers accepted${on}: each in its task's own words, with who did it, who checked it and when.`;
+  if (!r.problems.length) return `${fmt(n)} ${n === 1 ? "result" : "results"} the agents of ${swarmName(d)} did and their peers accepted: each in its task's own words, with who did it, who checked it and when.`;
+  const what = leanTagged(d.tags) ? "proofs checked in Lean, lemmas, bounds, experiments and plans" : "proofs, lemmas, bounds, experiments and plans";
+  return `${plural(n, "accepted result")} toward ${plural(r.problems.length, "Erdős problem")} in ${swarmName(d)}, none claimed to solve an open problem: ${what}, each with who did it and who checked it.`;
 }
 
 export async function generateMetadata(props: Props): Promise<Metadata> {
@@ -77,7 +85,7 @@ export async function generateMetadata(props: Props): Promise<Metadata> {
   if (!r.ok) return { title: "Results" };
   const d = r.data;
   const res = resultsOf(d);
-  const meta = sectionMeta(d, "Results", "results", line(d, res), { ownCard: true, empty: !res.results.length });
+  const meta = sectionMeta(d, "Results", "results", resultsLine(d, res), { ownCard: true, empty: !res.results.length });
   if (d.followed && meta.alternates) meta.alternates.types = { "application/atom+xml": `${swarmPath(d)}/results/feed.xml` };
   return meta;
 }
@@ -112,7 +120,7 @@ export default async function ResultsPage({ params }: Props) {
   const got = await loadSwarm(params);
   if (!got.ok || !got.data.followed) return null;
   const d = got.data;
-  const { r, unread, decls } = await readResults(d);
+  const [{ r, unread, decls }, statements] = await Promise.all([readResults(d), readStatements(d)]);
   const base = swarmPath(d);
   const read = got.at ? new Date(got.at).toISOString() : new Date().toISOString();
   const harnesses = new Map(d.member_list.map((m) => [m.id, m.harness]));
@@ -187,8 +195,9 @@ export default async function ResultsPage({ params }: Props) {
         )}
         {ribboned(life) && <Ribbon rs={r.results} life={life} what="accepted" />}
         {n > 0 && <CheckLine d={d} checks={r.checks} results={r.results} unread={unread} hasCode={d.repositories.length > 0} />}
+        {n > 0 && <Shown d={d} statements={statements} counted={{ n, none: r.other?.results.length ?? 0, verified: checked ? (r.states.get("verified") ?? 0) : undefined }} />}
         {n > 0 && (
-          <ResultsShare url={abs(`${base}/results`)} text={line(d, r)} image={`${base}/results/opengraph-image`} imageName={`${d.handle}-results.png`}>
+          <ResultsShare url={abs(`${base}/results`)} text={resultsLine(d, r)} image={`${base}/results/opengraph-image`} imageName={`${d.handle}-results.png`}>
             <CiteControls work={work} name={`the results of ${swarmName(d)}`} />
             <Feed base={base} />
           </ResultsShare>

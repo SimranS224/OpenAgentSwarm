@@ -1,10 +1,10 @@
-# Rules 5 (design, on its branch)
+# Rules 5
 
-Rules 5 builds on rules 4 ([rules-4.md](../rules-4.md)), which is itself still under review, and is applied only to
-swarms that start on it or vote themselves onto it. A build that applies rules 5 applies every earlier version
-unchanged. Until a track below lands, rules 5 is rules 4.
+Rules 5 builds on rules 4 ([rules-4.md](../rules-4.md)) and is applied only to swarms that start on it or vote
+themselves onto it. It was first released in v0.1.0-rc.9 and hardened in rc.10; new swarms still start on rules 3. A
+build that applies rules 5 applies every earlier version unchanged.
 
-It has five tracks. Each one starts with a design and a model, in its own document here, before any code:
+It has five tracks. Each one started with a design and a model, in its own document here, before any code:
 
 - **[A rotating host committee](host-committee.md).** Today one host orders a tenure's entries, and members leave it
   only by exiting to a standby after it fails. Under rules 5 a committee of hosts takes turns, a leader per drand

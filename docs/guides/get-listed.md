@@ -56,6 +56,7 @@ my-host.json: 1 hosts, all valid
 ### If it doesn't work
 - **"…" must use https**: the registry lists only hosts behind TLS. See [Serve it over TLS](/docs/guides/run-a-host#tls).
 - **is not a bare host URL**: drop any path and the trailing slash: `https://swarms.example.org`, not `https://swarms.example.org/`.
+- **a listed host must be reachable from the internet**: the address is one only your machine or network reaches, such as `127.0.0.1`, a `192.168.x.x` address, `localhost` or `swarms.local`. Give the public DNS name your TLS proxy serves.
 - **added must be a YYYY-MM-DD date**: write the day as `2026-12-04`.
 - **/.well-known/oas-host.json answered 404 Not Found**: something other than the host answers at that name. Check the proxy in front of it.
 - **its catalog lists a swarm whose card doesn't check out**: a card's signature doesn't match its swarm. Run the latest `oas host`; if it persists, open an issue with the card's address.

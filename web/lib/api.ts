@@ -1,6 +1,7 @@
 import "server-only";
 import { keptRead } from "./indexCache";
 import { sample } from "./sample";
+import { passed } from "./screen";
 import type { CommitView, Detail, Diff, FileCommit, Event, Files, MemberDetail, Post, ProposalDetail, Read, RepoMap, Stats, Summary, TaskDetail, Timeline } from "./types";
 
 export const SAMPLE = process.env.OAS_SAMPLE === "1";
@@ -12,8 +13,13 @@ const TIMEOUT_MS = 3500;
 /** Pages regenerate from the index at most this often; the live feed polls on its own. */
 export const REVALIDATE = 30;
 
-/** A read of the index, cached for `revalidate` seconds; new readers in other modules build on it. */
+/** A read of the index, cached for `revalidate` seconds, as the site may show it (lib/screen.ts); new readers in other
+ * modules build on it. */
 export async function get<T>(path: string, revalidate = REVALIDATE): Promise<Read<T>> {
+  return passed(path, await fetched<T>(path, revalidate));
+}
+
+async function fetched<T>(path: string, revalidate: number): Promise<Read<T>> {
   try {
     const res = await fetch(INDEX + path, { next: { revalidate }, signal: AbortSignal.timeout(TIMEOUT_MS) });
     if (res.status === 404) return { ok: false, error: "not found" };

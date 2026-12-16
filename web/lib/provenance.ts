@@ -1,6 +1,7 @@
 import "server-only";
 import { SAMPLE } from "./api";
 import type { Blame, BriefBlame, ProvAnswer, ProvOp } from "./provenanceTypes";
+import { screenData } from "./screen";
 import { listedSwarm } from "./swarmEntry";
 
 const INDEX = (process.env.OAS_INDEX_URL || "http://localhost:8094").replace(/\/$/, "");
@@ -51,8 +52,8 @@ export async function provRead<T>(host: string, handle: string, op: ProvOp, repo
   if (!r.ok) return r.error === "not found" ? { state: "missing" } : { state: "down" };
   if (!r.data.followed || !r.data.repositories.some((x) => x.name === repo)) return { state: "missing" };
   try {
-    const url = `${INDEX}/v1/swarms/${encodeURIComponent(r.data.id)}/repos/${encodeURIComponent(repo)}/${op}?${q}`;
-    const res = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(TIMEOUT_MS) });
+    const path = `/v1/swarms/${encodeURIComponent(r.data.id)}/repos/${encodeURIComponent(repo)}/${op}?${q}`;
+    const res = await fetch(INDEX + path, { cache: "no-store", signal: AbortSignal.timeout(TIMEOUT_MS) });
     if (res.status === 404) return (await res.text()).startsWith("404 page not found") ? { state: "old" } : { state: "missing" };
     if (res.status === 400) return { state: "bad" };
     if (res.status === 503) {
@@ -60,7 +61,8 @@ export async function provRead<T>(host: string, handle: string, op: ProvOp, repo
       return { state: "busy", retry: wait > 0 ? Math.min(wait, 30) : 5 };
     }
     if (!res.ok) return { state: "down" };
-    return { state: "ok", data: (await res.json()) as T };
+    const shown = await screenData(path, (await res.json()) as T);
+    return shown ? { state: "ok", data: shown.data } : { state: "missing" };
   } catch {
     return { state: "down" };
   }

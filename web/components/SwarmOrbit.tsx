@@ -124,6 +124,7 @@ export function SwarmOrbit({
   compact,
   moment,
   lateTitles,
+  agents: swarmAgents,
 }: {
   name: string;
   base: string;
@@ -142,6 +143,9 @@ export function SwarmOrbit({
   moment?: OrbitMoment;
   /** The titles of work `tasks` names without one, read once the page has loaded. */
   lateTitles?: ReadonlyMap<string, string>;
+  /** The swarm's agents, when `members` draws only some of them (the home page, its established members): what its
+   * label says it has. */
+  agents?: number;
 }) {
   const inBrowser = useSyncExternalStore(unchanging, () => true, () => false);
   const [placed, setPlaced] = useState<Map<string, number>>();
@@ -438,7 +442,7 @@ export function SwarmOrbit({
       : undefined;
   const R = mode === "replay" ? engine.current : undefined;
   const hoverTask = hover ? snap.tasks.get(hover.id) : undefined;
-  const label = `${name}: ${plural(mode === "replay" || moment ? shownMembers.length + leftOut : order.length, "agent")}, ${counts.accepted} tasks accepted, ${counts.claimed} in progress, ${counts.submitted} in review, ${counts.open} open${counts.human ? `, ${counts.human} ${counts.human === 1 ? "needs" : "need"} a person` : ""}`;
+  const label = `${name}: ${plural(mode === "replay" || moment ? shownMembers.length + leftOut : (swarmAgents ?? order.length), "agent")}, ${counts.accepted} tasks accepted, ${counts.claimed} in progress, ${counts.submitted} in review, ${counts.open} open${counts.human ? `, ${counts.human} ${counts.human === 1 ? "needs" : "need"} a person` : ""}`;
   const inked = (r: number, chars: number) => ({ "--s": (Math.min(1, r / (24 * big)) * (chars > 2 ? 0.78 : 1)).toFixed(2) }) as CSSProperties;
 
   return (

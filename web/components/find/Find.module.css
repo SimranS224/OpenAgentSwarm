@@ -240,6 +240,14 @@
   margin-top: 6px;
 }
 
+/* Where newer members' matches are: their swarms' own search, as links in the sentence. */
+.held a {
+  font-weight: 600;
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 .swarms {
   display: flex;
   flex-wrap: wrap;

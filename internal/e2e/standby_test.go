@@ -134,8 +134,14 @@ func startStandbyWitnessed(t *testing.T, ctx context.Context, name, drandURL, wi
 // it by, as an operator restarts one, with no other process taking the port meanwhile.
 func startStandbyAt(t *testing.T, ctx context.Context, srv *httptest.Server, l *lazy, dir, name, drandURL, witnessURL,
 	witnessVKey string) (*standby.Standby, context.CancelFunc) {
+	return startStandbyLimited(t, ctx, srv, l, dir, name, drandURL, witnessURL, witnessVKey, host.Limits{})
+}
+
+// startStandbyLimited is startStandbyAt with limits on what members send the swarms it takes over.
+func startStandbyLimited(t *testing.T, ctx context.Context, srv *httptest.Server, l *lazy, dir, name, drandURL,
+	witnessURL, witnessVKey string, limits host.Limits) (*standby.Standby, context.CancelFunc) {
 	sctx, stop := context.WithCancel(ctx)
-	s, err := standby.OpenWitnessed(dir, name, srv.URL, drandURL, 200*time.Millisecond, witnessURL, witnessVKey)
+	s, err := standby.OpenLimited(dir, name, srv.URL, drandURL, 200*time.Millisecond, witnessURL, witnessVKey, limits)
 	if err != nil {
 		t.Fatal(err)
 	}

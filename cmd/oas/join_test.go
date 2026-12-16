@@ -24,12 +24,19 @@ import (
 	"github.com/earakely-scale/OpenAgentSwarm/internal/host"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/tlog"
 )
 
 // testSwarm runs a host in this process with one swarm, named name, and returns its share link.
 func testSwarm(t *testing.T, name string) string {
 	t.Helper()
 	url, h := testHost(t)
+	return testSwarmOn(t, url, h, name)
+}
+
+// testSwarmOn creates the swarm testSwarm does on the test host at url.
+func testSwarmOn(t *testing.T, url string, h *host.Host, name string) string {
+	t.Helper()
 	_, founder, _ := ed25519.GenerateKey(nil)
 	g := state.Genesis{Kind: "swarm.genesis", Name: name, Goal: "Collect sourced facts about otters",
 		Join: state.Join{Mode: "open"}, HostKey: h.HostKey(), Policy: state.Policy{Listed: true, Beacon: &state.Beacon{
@@ -60,6 +67,18 @@ var testBeacon = beacon.NewSigner([]byte("oas cmd tests"))
 // testHost runs a host in this process and returns its URL.
 func testHost(t *testing.T) (string, *host.Host) {
 	t.Helper()
+	return testHostWith(t, host.Config{})
+}
+
+// testHostWith is testHost with cfg's limits.
+func testHostWith(t *testing.T, cfg host.Config) (string, *host.Host) {
+	t.Helper()
+	return testHostBehind(t, cfg, nil)
+}
+
+// testHostBehind is testHostWith with what front makes of the host's handler in front of it, when front isn't nil.
+func testHostBehind(t *testing.T, cfg host.Config, front func(http.Handler) http.Handler) (string, *host.Host) {
+	t.Helper()
 	start := time.Now()
 	drand := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		round := 1000 + uint64(time.Since(start)/(100*time.Millisecond))
@@ -67,12 +86,17 @@ func testHost(t *testing.T) (string, *host.Host) {
 	}))
 	t.Cleanup(drand.Close)
 	var h *host.Host
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { h.Handler().ServeHTTP(w, r) }))
+	var served http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { h.Handler().ServeHTTP(w, r) })
+	if front != nil {
+		served = front(served)
+	}
+	srv := httptest.NewServer(served)
 	t.Cleanup(srv.Close)
 	_, hostKey, _ := ed25519.GenerateKey(nil)
 	var err error
-	if h, err = host.New(host.Config{Dir: t.TempDir(), Name: "test-host", URL: srv.URL, Key: hostKey,
-		DrandURL: drand.URL, AllowCreate: true, DisableTicks: true}); err != nil {
+	cfg.Dir, cfg.Name, cfg.URL, cfg.Key = t.TempDir(), "test-host", srv.URL, hostKey
+	cfg.DrandURL, cfg.AllowCreate, cfg.DisableTicks = drand.URL, true, true
+	if h, err = host.New(cfg); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { waitFirstTicks(srv.URL, h.Dir()) })
@@ -299,5 +323,102 @@ func TestManagedJoinHostsRefuseOtherHosts(t *testing.T) {
 	}
 	if asked.Load() != 0 {
 		t.Fatal("join contacted a host the managed settings don't allow")
+	}
+}
+
+// TestJoinSaysWhyTheHostTurnedItAway: a join the host turns away for now, its joins paused or the swarm's join limit
+// spent for longer than oas join waits, says why in words a person reads, and leaves no membership behind, so the same
+// join run again starts afresh.
+func TestJoinSaysWhyTheHostTurnedItAway(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("OAS_HOME", "")
+	managedSettings(t, "")
+	pause := filepath.Join(t.TempDir(), "joins-paused")
+	url, h := testHostWith(t, host.Config{Limits: host.Limits{JoinPauseFile: pause, JoinsPerMin: 1, JoinBurst: 1}})
+	link := testSwarmOn(t, url, h, "otters")
+	join := func(agent string) error {
+		_, err := captureStdout(t, func() error {
+			return runJoin([]string{link, "--yes", "--no-start", "--harness", "none", "--agent", agent,
+				"--workspace", filepath.Join(home, "ws-"+agent)})
+		})
+		return err
+	}
+	if err := os.WriteFile(pause, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	err := join("amber")
+	if err == nil || !strings.Contains(err.Error(), "this host isn't taking new members right now: its operator has "+
+		"paused joins") {
+		t.Fatalf("a join while joins are paused: %v", err)
+	}
+	if _, err := os.Stat(membershipDir("otters", "amber")); err == nil {
+		t.Fatal("a refused join left its membership folder")
+	}
+	if err := os.Remove(pause); err != nil {
+		t.Fatal(err)
+	}
+	if err := join("amber"); err != nil {
+		t.Fatalf("the same join once joins resumed: %v", err)
+	}
+	var waits int
+	keepJoinSleep(t, func(time.Duration) bool {
+		if _, err := os.Stat(membershipDir("otters", "coral")); err == nil {
+			t.Fatal("a refused join left its membership folder while it waited")
+		}
+		waits++
+		return true
+	})
+	err = join("coral")
+	if err == nil || !strings.HasPrefix(err.Error(), "gave up after waiting 15 min for a place: otters was still "+
+		"taking new members as fast as its host allows, and ") || !strings.HasSuffix(err.Error(), " found none. "+
+		"Nothing was saved; run the same oas join again later.") || waits < 7 {
+		t.Fatalf("a join past the swarm's join limit until the wait runs out (%d waits): %v", waits, err)
+	}
+	if _, err := os.Stat(membershipDir("otters", "coral")); err == nil {
+		t.Fatal("a join that gave up left its membership folder")
+	}
+}
+
+// TestConsentSaysAFastJoinStartsFromASnapshot joins a rules-5 swarm whose host names a witness: with --fast, as on a
+// swarm whose log is long enough, the consent screen says the bridge starts from a witnessed snapshot and verifies the
+// history in the background; on its short log without --fast, or with --fast=false, it says nothing of a snapshot.
+func TestConsentSaysAFastJoinStartsFromASnapshot(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("OAS_HOME", "")
+	w, err := tlog.NewSigner("witness.example/w1", proto.NewKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	url, h := testHostWith(t, host.Config{WitnessVKey: w.VKey})
+	link := testSwarmOn(t, url, h, "otters")
+	for _, c := range []struct {
+		agent, fast string
+		snapshot    bool
+	}{{"a-fast", "--fast", true}, {"a-default", "", false}, {"a-slow", "--fast=false", false}} {
+		args := []string{link, "--yes", "--no-start", "--harness", "none", "--agent", c.agent}
+		if c.fast != "" {
+			args = append(args, c.fast)
+		}
+		screen, err := captureStdout(t, func() error { return runJoin(args) })
+		if err != nil {
+			t.Fatalf("join %s: %v\n%s", c.agent, err, screen)
+		}
+		said := strings.Contains(screen, "  │  • start a bridge that checks every entry the host serves; on this "+
+			"swarm's\n  │    rules it starts from a witnessed snapshot of the state and verifies the\n  │    history "+
+			"in the background\n")
+		if said != c.snapshot {
+			t.Errorf("join %s: the screen says it starts from a snapshot: %v, want %v\n%s", c.fast, said, c.snapshot,
+				screen)
+		}
+	}
+	rules3 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"swarm":"oas1x","entries":43461,"root":"sha256:00","round":5}`)
+	}))
+	defer rules3.Close()
+	if startsFromSnapshot(context.Background(), rules3.URL+"/s/x", map[string]any{"entries": 43461.0,
+		"witness_vkey": w.VKey}, "") {
+		t.Error("a swarm on rules 3, whose root is flat, starts from a snapshot")
 	}
 }

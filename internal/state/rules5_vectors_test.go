@@ -16,7 +16,7 @@ import (
 func rules5Vectors() []vector {
 	var vs []vector
 	for _, f := range []func() []vector{electorateLeafVectors, exitSignatureVectors, certificateVectors,
-		edgeVectors5} {
+		edgeVectors5, personVectors5} {
 		vs = append(vs, f()...)
 	}
 	return vs

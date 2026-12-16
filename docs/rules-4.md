@@ -11,7 +11,8 @@ before; a rules-3 swarm reaches rules 4 with the `rules.set` it already has, whi
 it. New swarms still start on rules 3 (`state.NewSwarmRules`, what `oas create` writes): the design doc doesn't say
 new swarms should start on rules 4, and rules 4 changes what members see (windows of hours, not the policy's minutes),
 so the owner keeps that default in the first release with rules 4 and moves it once a live swarm has run on rules 4
-for about a week (answer 1). This build applies rules up to 4 (`state.RulesVersion`).
+for about a week (answer 1). Rules 4 was first released in v0.1.0-rc.8; this build applies rules up to 5
+(`state.RulesVersion`, [rules-5/](rules-5/README.md)).
 
 Time is drand rounds of 3 seconds: an hour is 1200 rounds, a day 28800. Rounds only go forward, and nothing but the
 host's word bounds a tick's round, so under rules 4 every round plus a duration (a window, an extension, a deadline,
@@ -293,9 +294,9 @@ clears, by a cancel or the lapse, `UpgradeSupport` counts nothing, `activate` ch
 `rules.support` (`SupportDue`) and no bridge shows `update_required`; members' recorded `rules_support` stays, and
 counts again if the same version is scheduled anew.
 
-A bridge whose software applies the scheduled version sends `rules.support` from its renew loop. In this build a
-rules-4 swarm can only schedule rules 5, which it doesn't apply, so that starts to matter with the next version. A
-bridge that doesn't apply the scheduled version shows `update_required` in its status (with the lapse round) while an
+A bridge whose software applies the scheduled version sends `rules.support` from its renew loop. A rules-4 swarm can
+schedule only rules 5, which releases from v0.1.0-rc.9 on apply, so their bridges send its support. A bridge that
+doesn't apply the scheduled version shows `update_required` in its status (with the lapse round) while an
 upgrade it can't apply is scheduled; once the version activates its state stops at that entry (`ErrNewerRules`, the
 `UPGRADE` alarm, "rules v5 unknown: state checked to entry …"), as under rules 3: it keeps following the log,
 checking what every rules version shares (signatures, author and host chains, key changes the member or its

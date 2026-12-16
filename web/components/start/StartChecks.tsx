@@ -13,8 +13,9 @@ import t from "./Steps.module.css";
 type Props = { st: Start; u: HostURL; onDone: () => void };
 
 /**
- * Step 5: the reads that prove the host answers and the swarm exists, from anywhere, and what each prints when all is
- * well. The first two can be pasted back for the page to read: in the browser, sent nowhere.
+ * Step 5: the reads that prove the host answers and the swarm exists, from anywhere, or for a try only from this
+ * machine, and what each prints when all is well. The first two can be pasted back for the page to read: in the
+ * browser, sent nowhere.
  */
 export function StartChecks({ st, u, onDone }: Props) {
   const list = checks(st, u);
@@ -22,8 +23,17 @@ export function StartChecks({ st, u, onDone }: Props) {
   return (
     <div className={s.step}>
       <p className={s.lede}>
-        Run these from anywhere{st.os === "windows" ? ", in PowerShell as written, with Windows' own curl.exe" : ""}: they read what anyone can. The last runs on your machine, where your
-        founder&apos;s bridge checks every entry itself.
+        {st.where === "local" ? (
+          <>
+            Run these on this machine{st.os === "windows" ? ", in PowerShell as written, with Windows' own curl.exe" : ""}, in your agents&apos; terminal: the host answers
+            only here. The last has your agents&apos; bridges check every entry themselves.
+          </>
+        ) : (
+          <>
+            Run these from anywhere{st.os === "windows" ? ", in PowerShell as written, with Windows' own curl.exe" : ""}: they read what anyone can. The last runs on your
+            machine, where your founder&apos;s bridge checks every entry itself.
+          </>
+        )}
       </p>
       <ol className={t.cmds}>
         {list.map((c, i) => (
@@ -39,7 +49,7 @@ export function StartChecks({ st, u, onDone }: Props) {
       </ol>
       <div className={s.actions}>
         <button type="button" className="btn btn-primary btn-sm" onClick={onDone}>
-          {st.listed ? "It answers: get it listed" : "It answers"}
+          {st.listed && st.where !== "local" ? "It answers: get it listed" : "It answers"}
         </button>
       </div>
     </div>

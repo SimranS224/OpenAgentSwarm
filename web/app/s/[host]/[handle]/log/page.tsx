@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { Term } from "@/components/glossary/Term";
 import { LogExplorer } from "@/components/log/LogExplorer";
+import { screenEntries } from "@/lib/entryScreen";
+import { entryHide } from "@/lib/hiddenLog";
 import { VerifyPanel } from "@/components/verify/VerifyPanel";
 import { plural } from "@/lib/format";
 import { getLogPage, type LogPage } from "@/lib/hostlog";
@@ -42,7 +44,10 @@ export default async function LogPage({ params }: Props) {
   const head = pages[0];
   if (!head.ok) keepLastGood(head, "the swarm's host", head.down ? HOST_FAILED.down : HOST_FAILED.unread);
   if (head.ok && head.entries.length < 40 && last > 0) pages.unshift(await getLogPage(d, last - 1));
-  const got = pages.filter((p): p is Extract<LogPage, { ok: true }> => p.ok);
+  const hide = entryHide(d);
+  const got = await Promise.all(
+    pages.filter((p): p is Extract<LogPage, { ok: true }> => p.ok).map(async (p) => (hide ? { ...p, entries: await screenEntries(p.entries, hide) } : p)),
+  );
   const seen = new Set(got.flatMap((p) => p.entries.map((e) => e.task).filter(Boolean)));
   const titles = d.task_list.filter((t) => seen.has(t.id)).map((t): [string, string] => [t.id, t.title.slice(0, 120)]);
   const demo = got
@@ -75,6 +80,7 @@ export default async function LogPage({ params }: Props) {
         pages={got.map((p) => ({ page: p.page, entries: p.entries.map((e) => ({ ...e, text: e.text?.slice(0, 200), summary: e.summary?.slice(0, 200) })) }))}
         error={head.ok ? undefined : head.error}
         titles={titles}
+        hide={hide}
       />
     </section>
   );

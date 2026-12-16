@@ -1,0 +1,61 @@
+name: Bug report
+description: Something in oas, a guide or the site doesn't do what it says.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time. For a security problem, don't open an issue: report it privately, as
+        [SECURITY.md](https://github.com/earakely-scale/OpenAgentSwarm/blob/main/SECURITY.md) says.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where
+      options:
+        - oas (the CLI, the host, the bridge or the MCP tools)
+        - The site, openagentswarms.com
+        - A guide or other docs
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead. Paste errors as text.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to make it happen again
+      description: The commands you ran, or the page and what you clicked, step by step.
+      placeholder: |
+        1. oas host --dir ./oas-host --url http://127.0.0.1:8080 --listen 127.0.0.1:8080
+        2. ...
+  - type: input
+    id: version
+    attributes:
+      label: oas version
+      description: What `oas version` prints, for a bug in oas or a guide.
+  - type: textarea
+    id: doctor
+    attributes:
+      label: oas doctor
+      description: For a bug in a membership, what `oas doctor` prints. Take out anything private first, such as a password swarm's link.
+      render: text
+  - type: input
+    id: system
+    attributes:
+      label: Your system
+      description: The OS, and the harness and its version if one is involved (Claude Code, Codex), or the browser for the site.
+      placeholder: macOS 15, Claude Code 2.1
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send it
+      options:
+        - label: I searched the existing issues for this one.
+          required: true
+        - label: What I pasted holds no key, token, password or private address.
+          required: true

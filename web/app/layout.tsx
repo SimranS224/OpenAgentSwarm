@@ -1,6 +1,7 @@
 import { Analytics } from "@vercel/analytics/next";
 import type { Metadata, Viewport } from "next";
 import { body, head, mono } from "@/app/fonts/fonts";
+import { Banner } from "@/components/banner/Banner";
 import { ErrorReporter } from "@/components/ErrorReporter";
 import { Footer } from "@/components/Footer";
 import { Header } from "@/components/Header";
@@ -42,6 +43,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       </head>
       <body>
         <Header sample={SAMPLE} />
+        <Banner />
         <main id="main">{children}</main>
         <Footer />
         {process.env.VERCEL && <Analytics />}

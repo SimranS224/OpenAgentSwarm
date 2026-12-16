@@ -102,6 +102,12 @@ func Open(dir, name, url, drandURL string, tickEvery time.Duration) (*Standby, e
 // cosigned like the old host's were, so members keep counting only witnessed checkpoints after an exit.
 func OpenWitnessed(dir, name, url, drandURL string, tickEvery time.Duration, witnessURL, witnessVKey string) (*Standby,
 	error) {
+	return OpenLimited(dir, name, url, drandURL, tickEvery, witnessURL, witnessVKey, host.Limits{})
+}
+
+// OpenLimited is OpenWitnessed whose host holds the members of the swarms it takes over to limits, as a host does.
+func OpenLimited(dir, name, url, drandURL string, tickEvery time.Duration, witnessURL, witnessVKey string,
+	limits host.Limits) (*Standby, error) {
 	if err := os.MkdirAll(filepath.Join(dir, "swarms"), 0o700); err != nil {
 		return nil, err
 	}
@@ -134,7 +140,7 @@ func OpenWitnessed(dir, name, url, drandURL string, tickEvery time.Duration, wit
 	}
 	h, err := host.New(host.Config{Dir: filepath.Join(dir, "host"), Name: name, URL: strings.TrimSuffix(url, "/"),
 		Key: key, DrandURL: drandURL, AllowCreate: false, TickEvery: tickEvery, WitnessURL: witnessURL,
-		WitnessVKey: witnessVKey, HoldLoaded: true})
+		WitnessVKey: witnessVKey, HoldLoaded: true, Limits: limits})
 	if err != nil {
 		return nil, err
 	}

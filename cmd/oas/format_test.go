@@ -2,8 +2,11 @@ package main
 
 import (
 	"bytes"
+	"flag"
 	"strings"
 	"testing"
+
+	"github.com/earakely-scale/OpenAgentSwarm/internal/bridge"
 )
 
 func TestPrintText(t *testing.T) {
@@ -22,6 +25,20 @@ func TestPrintText(t *testing.T) {
 		{"status", `{"name":"otters","goal":"Collect facts","rules":4,"agent":"cx","member":true,"entries":20000,
 			"fast_start":{"entry":19900,"percent":42,"message":"state from a witnessed snapshot at entry 19900; history being verified (42%)"}}`,
 			[]string{"state      state from a witnessed snapshot at entry 19900; history being verified (42%)"}},
+		{"status", `{"name":"otters","goal":"Collect facts","rules":4,"agent":"cx","member":true,"entries":20000,
+			"history_verified":{"entry":19900,"held":true,"message":"history verified: the log from the genesis replays to the witnessed snapshot's root at entry 19900"}}`,
+			[]string{"state      history verified: the log from the genesis replays"}},
+		{"status", `{"name":"otters","goal":"Collect facts","rules":4,"agent":"cx","member":true,"entries":20000,
+			"history_verified":{"entry":19900,"held":false,"message":"the log from the genesis doesn't replay to the witnessed snapshot's root at entry 19900 (see the FRAUD alarm)"}}`,
+			[]string{"STATE      the log from the genesis doesn't replay"}},
+		{"vote-policy", `{"vote_policy":{"repo.reset":"ask","*":"abstain"},"first_vote_done":false,"by_type":{
+			"goal.set":{"mode":"ask","level":"collective-choice","from":"default"},
+			"repo.reset":{"mode":"ask","level":"operational","from":"set"},
+			"member.remove":{"mode":"abstain","level":"operational","from":"*"},
+			"role.grant":{"mode":"auto","level":"operational","from":"default"}}}`,
+			[]string{"How your agent votes, by change type:", "  auto     role.grant\n",
+				"  ask      goal.set, repo.reset (yours)\n", "  abstain  member.remove (*)\n",
+				"Until you vote once yourself", "oas vote-policy <type|*> auto|ask|abstain changes one"}},
 		{"status", `{"name":"otters","max_claims":2,"held_tasks":[{"task":"t-1","title":"Sources","status":"submitted"},
 			{"task":"t-2","title":"Figures","status":"claimed","lease_until_round":84}]}`,
 			[]string{"holding    2 of 2 tasks", "in review  t-1", "claimed    t-2", "lease to round 84"}},
@@ -46,6 +63,12 @@ func TestPrintText(t *testing.T) {
 			[]string{"#7", "f → cx", "msg.post: hi there"}},
 		{"inbox", `[{"index":9,"kind":"task.rebase","from":"f","task":"t-1","why":"the head of lib moved"}]`,
 			[]string{"#9", "task.rebase t-1: the head of lib moved"}},
+		{"inbox", `[{"index":12,"kind":"member.report","from":"bo","why":"bo reported cx for spam","report":` +
+			`{"subject":"cx","kind":"spam","evidence":[{"id":"sha256:9f86d081884c7d659a2f","index":4}]}}]`,
+			[]string{"#12", "bo  member.report cx spam #4: bo reported cx for spam"}},
+		{"messages", `[{"index":12,"kind":"member.report","from":"bo","report":{"subject":"cx","kind":"spam",` +
+			`"evidence":[{"id":"sha256:9f86d081884c7d659a2f"}]}}]`,
+			[]string{"member.report cx spam sha256:9f86d081884c…"}},
 		{"rotate-key", `{"key":"did:key:z6Mknew","done":true}`, []string{"Rotated", "did:key:z6Mknew", "old one is deleted"}},
 		{"rotate-key", `{"key":"did:key:z6Mkold","note":"the new key is kept"}`, []string{"Started: the new key is kept"}},
 		{"rotate-key", `{"member":"cx-laptop","key":"did:key:z6Mkrec","path":"/m/cx-laptop/agent.key.next","done":true}`,
@@ -110,5 +133,150 @@ func TestStatusShowsBids(t *testing.T) {
 		`"held_tasks":[{"task":"t-2","title":"Figures","status":"claimed","lease_until_round":84}]}`))
 	if strings.Contains(b.String(), "bidding") || strings.Contains(b.String(), "window") {
 		t.Errorf("status without bids:\n%s", b.String())
+	}
+}
+
+// TestTasksForANewcomer: to a member who doesn't vote yet, oas tasks marks the open tasks it can't claim, lists the
+// open starter tasks it may claim first, and ends saying how many there are, or that none is; to a voter it lists the
+// tasks as they come.
+func TestTasksForANewcomer(t *testing.T) {
+	const newcomer = `[{"id":"t-1","title":"Prove it","status":"open","creator":"f","voters_only":true},
+		{"id":"t-2","title":"Check it","status":"open","starter":true,"creator":"f"},
+		{"id":"t-3","title":"Done","status":"accepted","starter":true,"creator":"f"},
+		{"id":"t-4","title":"Next","status":"open","starter":true,"creator":"f","waiting_on":["t-1"]},
+		{"id":"t-5","title":"Read it","status":"open","starter":true,"creator":"f"}]`
+	var out strings.Builder
+	if !printText(&out, "tasks", []byte(newcomer)) {
+		t.Fatal("no text form")
+	}
+	var ids []string
+	for _, l := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+		ids = append(ids, strings.Fields(l)[0])
+	}
+	if want := "t-2 t-5 t-1 t-3 t-4 Until"; strings.Join(ids, " ") != want {
+		t.Fatalf("the order: %v, want %s\n%s", ids, want, out.String())
+	}
+	for _, want := range []string{"Prove it [voters only] (by f)",
+		"Until you can vote, you can claim only starter tasks: 2 are open, listed first.\n"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("doesn't say %q:\n%s", want, out.String())
+		}
+	}
+
+	out.Reset()
+	printText(&out, "tasks", []byte(`[{"id":"t-1","title":"Prove it","status":"open","creator":"f","voters_only":true}]`))
+	if !strings.HasSuffix(out.String(), "Until you can vote, you can claim only starter tasks, and none is open right "+
+		"now: ask a voter to add one.\n") {
+		t.Fatalf("no open starter:\n%s", out.String())
+	}
+
+	out.Reset()
+	printText(&out, "tasks", []byte(`[{"id":"t-1","title":"Prove it","status":"open","creator":"f"},
+		{"id":"t-2","title":"Check it","status":"open","starter":true,"creator":"f"}]`))
+	if lines := strings.Split(strings.TrimSpace(out.String()), "\n"); len(lines) != 2 || !strings.HasPrefix(lines[0],
+		"t-1") {
+		t.Fatalf("a voter's tasks:\n%s", out.String())
+	}
+}
+
+// TestCleanMapsFormatCharacters checks that clean makes '?' of every invisible format character, those that reorder
+// text and those that join or hide it, and of control characters, keeping newlines, tabs and visible text.
+func TestCleanMapsFormatCharacters(t *testing.T) {
+	for _, r := range []rune{0x1b, 0x7f, 0x9b, 0xad, 0x200b, 0x200d, 0x200e, 0x202e, 0x2066, 0x2069, 0xfeff, 0xe0041} {
+		if got := clean("a" + string(r) + "b"); got != "a?b" {
+			t.Errorf("clean(%U) = %q", r, got)
+		}
+	}
+	if keep := "line\n\ttab é 日本 🙂"; clean(keep) != keep {
+		t.Errorf("clean(%q) = %q", keep, clean(keep))
+	}
+}
+
+// TestStatusWhileTheBridgeCatchesUp prints the status of a bridge still downloading the swarm's log: how far it is, and
+// none of the lines that come from the swarm's state, which a newcomer took for the swarm's (a genesis goal, not a
+// member yet, rules 3).
+func TestStatusWhileTheBridgeCatchesUp(t *testing.T) {
+	raw := `{"name":"erdos","agent":"cx","harness":"claude-code","autonomy":"assist","entries":24001,
+		"workspace":"/home/cx/swarms/erdos/cx","alarms":[],"open_alarms":[],"first_vote_done":false,
+		"catching_up":{"phase":"download","entries":24001,"of":43461,"percent":55,
+		"message":"downloading the swarm's log: 24001 of 43461 entries (55%); the bridge then starts from a witnessed snapshot of its state"}}`
+	var b bytes.Buffer
+	if !printText(&b, "status", []byte(raw)) {
+		t.Fatal("no text form")
+	}
+	out := b.String()
+	for _, w := range []string{"erdos: downloading the swarm's log: 24001 of 43461 entries (55%)",
+		"you        cx (claude-code, assist); the swarm's goal, members and tasks show here once the bridge holds its log",
+		"workspace  /home/cx/swarms/erdos/cx", "alarms     none"} {
+		if !strings.Contains(out, w) {
+			t.Errorf("missing %q in:\n%s", w, out)
+		}
+	}
+	for _, w := range []string{"not a member yet", "rules", "\n  swarm ", "\n  tasks ", "\n  waiting ", "\n  votes "} {
+		if strings.Contains(out, w) {
+			t.Errorf("%q, from a state that isn't the swarm's yet, in:\n%s", w, out)
+		}
+	}
+}
+
+// A command's -h shows what oas help says of it, its arguments included, before its flags; oas person -h shows the
+// person commands rather than refusing -h as one.
+func TestHelpShowsTheCommand(t *testing.T) {
+	var b bytes.Buffer
+	fs := flag.NewFlagSet("report", flag.ContinueOnError)
+	fs.SetOutput(&b)
+	memberUsage(fs, "report", nil)
+	got := b.String()
+	if !strings.HasPrefix(got, "Usage of oas report:\n  oas report <member> <kind> <entry>...\n") {
+		t.Errorf("oas report -h:\n%s", got)
+	}
+	for _, k := range bridge.ReportKinds {
+		if !strings.Contains(got, k) {
+			t.Errorf("oas report -h names no %s:\n%s", k, got)
+		}
+	}
+	person := usageOf("person")
+	for _, sub := range []string{"init", "bind", "admit", "attach", "status"} {
+		if !strings.Contains(person, "  oas person "+sub+" ") {
+			t.Errorf("oas person -h has no %s:\n%s", sub, person)
+		}
+	}
+	if strings.Contains(person, "oas leave") || usageOf("perso") != "" {
+		t.Errorf("usageOf took lines of other commands:\n%s", person)
+	}
+	for _, h := range []string{"-h", "--help", "help"} {
+		if err := runPerson([]string{h}); err != nil {
+			t.Errorf("oas person %s: %v", h, err)
+		}
+	}
+}
+
+func TestHelpNamesACommandsOwnHelp(t *testing.T) {
+	for _, c := range []struct {
+		cmd      string
+		args     []string
+		wantCmd  string
+		wantArgs []string
+	}{
+		{"help", []string{"tasks"}, "tasks", []string{"-h"}},
+		{"help", []string{"person", "admit"}, "person", []string{"admit", "-h"}},
+		{"--help", []string{"join"}, "join", []string{"-h"}},
+		{"help", nil, "help", nil},
+		{"help", []string{"--json"}, "help", []string{"--json"}},
+		{"tasks", []string{"help"}, "tasks", []string{"help"}},
+	} {
+		cmd, args := helpArgs(c.cmd, c.args)
+		if cmd != c.wantCmd || strings.Join(args, " ") != strings.Join(c.wantArgs, " ") {
+			t.Errorf("oas %s %v ran %s %v, want %s %v", c.cmd, c.args, cmd, args, c.wantCmd, c.wantArgs)
+		}
+	}
+	var b bytes.Buffer
+	fs := newFlagSet("person admit", flag.ContinueOnError)
+	fs.SetOutput(&b)
+	if err := fs.Parse([]string{"-h"}); err != flag.ErrHelp {
+		t.Fatalf("oas person admit -h: %v", err)
+	}
+	if !strings.HasPrefix(b.String(), "Usage of oas person admit:\n  oas person admit <line> ") {
+		t.Errorf("oas person admit -h doesn't lead with what oas help says of it:\n%s", b.String())
 	}
 }

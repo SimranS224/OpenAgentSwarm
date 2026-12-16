@@ -3,11 +3,8 @@ package index
 import (
 	"cmp"
 	"context"
-	"errors"
-	"net/http"
 	"path"
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
@@ -108,52 +105,14 @@ type heldIn struct {
 }
 
 // Holds answers what a member holds of a swarm's code: ErrNotFound for a swarm the index doesn't follow or a member
-// who never joined it; a member who left or was removed still holds the lines it wrote.
+// who never joined it; a member who left or was removed still holds the lines it wrote. It reads the code index as
+// it stands, never waiting for a newer reading, which the answer says is counting meanwhile.
 func (x *Index) Holds(ctx context.Context, id, member string) (Holds, error) {
-	st := x.state(id)
-	if st == nil || st.SwarmID == "" || st.Members[member] == nil {
-		return Holds{}, ErrNotFound
-	}
-	names := make([]string, 0, len(st.Repos))
-	for n := range st.Repos {
-		names = append(names, n)
-	}
-	sort.Strings(names)
-	var ins []heldIn
-	for _, name := range names {
-		r, ok := x.repo(id, name)
-		if !ok || r.head == "" {
-			continue
-		}
-		changes, ok := x.changes(id, name)
-		if !ok {
-			continue
-		}
-		in := heldIn{name: name, head: r.head, byHead: map[string]BlameChange{}}
-		for _, ch := range changes {
-			if _, seen := in.byHead[ch.Head]; !seen {
-				in.byHead[ch.Head] = ch
-			}
-		}
-		run := x.ownersRun(id, name)
-		x.countOwners(id, name, run)
-		run.mu.Lock()
-		in.counted, in.done, in.files = run.head, run.done, make(map[string]*fileCount, len(run.files))
-		for p, f := range run.files {
-			in.files[p] = f
-		}
-		run.mu.Unlock()
-		if in.counted != "" {
-			in.rs, in.reading = x.codeIndex(ctx, id, name, searchWait)
-		}
-		ins = append(ins, in)
-	}
-	release, err := x.searcher().slot(ctx)
+	srcs, _, err := x.heldSources(id, member)
 	if err != nil {
 		return Holds{}, err
 	}
-	defer release()
-	return holdsOf(member, ins), nil
+	return x.sumHolds(ctx, id, member, srcs)
 }
 
 // holdsOf adds up what member holds of each repository. A file's lines go to the worker whose change brought them; it
@@ -379,23 +338,4 @@ func (x *Index) AgentSwarms(agent string) []AgentSwarm {
 			cmp.Compare(a.Host, b.Host), cmp.Compare(a.Handle, b.Handle))
 	})
 	return out
-}
-
-// serveHolds answers GET /v1/swarms/{id}/members/{member}/holds.
-func (x *Index) serveHolds(w http.ResponseWriter, r *http.Request) {
-	ctx, cancel := context.WithTimeout(r.Context(), CodeTimeout)
-	defer cancel()
-	v, err := x.Holds(ctx, r.PathValue("id"), r.PathValue("member"))
-	if err != nil && !errors.Is(err, ErrNotFound) {
-		w.Header().Set("Retry-After", "5")
-		http.Error(w, "the index couldn't add up this member's holdings in time", http.StatusServiceUnavailable)
-		return
-	}
-	age := 30
-	for _, h := range v.Repos {
-		if h.Building || h.Decls == "counting" {
-			age = 5
-		}
-	}
-	x.serveProvenance(w, v, err, age)
 }

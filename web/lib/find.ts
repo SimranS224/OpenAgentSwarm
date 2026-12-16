@@ -1,12 +1,14 @@
 import "server-only";
-import { getSwarms, SAMPLE } from "./api";
+import { getSwarm, getSwarms, SAMPLE } from "./api";
 import type { FindAnswer, HolderCount, SearchHit, SearchKind, SearchResults, SwarmCount } from "./findTypes";
 import type { Detail } from "./types";
 import { DECL_KIND_LABEL } from "./declKinds";
 import { countOf, hasWord, KINDS, LANG_LABEL } from "./findTypes";
 import { colourPair } from "./codeColour";
 import { langOfPath, tokenLines } from "./highlight";
+import { screenData } from "./screen";
 import { cleanQuery, search } from "./search";
+import { standingOf, type Standing } from "./standing";
 import { listedSwarm } from "./swarmEntry";
 
 const INDEX = (process.env.OAS_INDEX_URL || "http://localhost:8094").replace(/\/$/, "");
@@ -46,11 +48,13 @@ export async function indexSearch(id: string, f: FindQuery, limit: number): Prom
   const p = new URLSearchParams({ q: f.q, kind: f.kind, limit: String(limit) });
   for (const [k, name] of PARAMS) if (f[k]) p.set(name, f[k]!);
   try {
-    const res = await fetch(`${INDEX}/v1/swarms/${encodeURIComponent(id)}/search?${p}`, { cache: "no-store", signal: AbortSignal.timeout(TIMEOUT_MS) });
+    const path = `/v1/swarms/${encodeURIComponent(id)}/search?${p}`;
+    const res = await fetch(INDEX + path, { cache: "no-store", signal: AbortSignal.timeout(TIMEOUT_MS) });
     if (res.status === 404) return { ok: false, error: (await res.text()).startsWith("404 page not found") ? "old" : "missing" };
     if (res.status === 400) return { ok: false, error: f.kind === "decls" && (await res.text()).startsWith("kind is code, tasks or talk") ? "nodecls" : "bad" };
     if (!res.ok) return { ok: false, error: "down" };
-    return { ok: true, data: (await res.json()) as SearchResults };
+    const shown = await screenData(path, (await res.json()) as SearchResults);
+    return shown ? { ok: true, data: shown.data } : { ok: false, error: "missing" };
   } catch {
     return { ok: false, error: "down" };
   }
@@ -151,10 +155,17 @@ export async function findEverywhere(f: FindQuery): Promise<FindAnswer> {
     .map(({ s, r }) => ({ host: s.host, handle: s.handle, name: s.name, counts: r.data.counts }))
     .filter((s) => KINDS.some((k) => (countOf(s.counts, k) ?? 0) > 0))
     .sort((a, b) => (countOf(b.counts, f.kind) ?? 0) - (countOf(a.counts, f.kind) ?? 0) || a.name.localeCompare(b.name));
+  // Across swarms, a task's hit is shown when an established member created it, a post's when one wrote it
+  // (lib/standing.ts); a swarm whose members can't be read shows neither.
+  const standings = new Map(await Promise.all(ok.map(async ({ s }) => [s.id, await getSwarm(s.host, s.handle).then((d) => (d.ok ? standingOf(d.data) : undefined))] as const)));
+  const shown = (h: SearchHit, st: Standing | undefined) =>
+    h.kind === "talk" ? !!st && !!h.actor && st.known.has(h.actor) && (!h.task || st.tasks.has(h.task)) : h.kind === "task" ? !!st && !!h.task && st.tasks.has(h.task) : true;
   const hits = ok
-    .flatMap(({ s, r }) => r.data.hits.map((h) => ({ ...h, swarm: { host: s.host, handle: s.handle, name: s.name } })))
+    .flatMap(({ s, r }) => r.data.hits.filter((h) => shown(h, standings.get(s.id))).map((h) => ({ ...h, swarm: { host: s.host, handle: s.handle, name: s.name } })))
     .sort((a, b) => b.score - a.score)
     .slice(0, ACROSS);
+  // The swarms whose pages held hits not shown here, so the page says where to find them.
+  const held = ok.filter(({ s, r }) => r.data.hits.some((h) => !shown(h, standings.get(s.id)))).map(({ s }) => ({ host: s.host, handle: s.handle, name: s.name }));
   await colour(hits);
   const sum = (k: SearchKind) => ok.reduce((n, { r }) => n + (countOf(r.data.counts, k) ?? 0), 0);
   const langs: Record<string, number> = {};
@@ -190,7 +201,14 @@ export async function findEverywhere(f: FindQuery): Promise<FindAnswer> {
     posts: ok.reduce((n, { r }) => n + r.data.posts, 0),
     took_us: Math.max(0, ...ok.map(({ r }) => r.data.took_us)),
   };
-  return { state: "ok", results, swarms, searched: ok.length, partial: late || reads.some(({ r }) => !r) };
+  return {
+    state: "ok",
+    results,
+    swarms,
+    searched: ok.length,
+    partial: late || reads.some(({ r }) => !r),
+    ...(held.length ? { held } : {}),
+  };
 }
 
 /** A query as /api/find takes it, or undefined for one with no words. A language or kind of declaration the index

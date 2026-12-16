@@ -18,7 +18,9 @@ for (const row of PAGES) {
       const changed = old && row.old !== undefined;
       test(title, async ({ page }) => {
         if (row.slow) test.slow();
-        await check(page, path, changed ? { ...expected, status: row.old, landmark: row.old === 404 ? notFound : row.landmark } : expected);
+        // Its title names the day or week the suite was listed in; what it opens and says is asked now.
+        const now = changed ? undefined : row.now?.(path);
+        await check(page, now?.path ?? path, changed ? { ...expected, status: row.old, landmark: row.old === 404 ? notFound : row.landmark } : { ...expected, says: now?.says ?? expected.says });
       });
     }
   }

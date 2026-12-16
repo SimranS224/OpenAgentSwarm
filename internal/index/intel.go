@@ -214,49 +214,59 @@ func (fi *fileIntel) hold(l link, meanings map[*resolved]bool, lists map[*symRef
 	}
 }
 
-// intelCache keeps the files the code views read and the references they found, least recently used out first.
-type intelCache struct {
+// lruCache keeps values by key, each counted at the size its owner gives, least recently used out first once they
+// pass limit bytes: the files the code views read and the references they found (intelCacheBytes), and the code
+// views' answers with the memoized ones beside them (codeCacheMax).
+type lruCache struct {
+	limit int64
 	mu    sync.Mutex
 	items map[string]*list.Element
 	order list.List
 	size  int64
 }
 
-type intelEntry struct {
+type lruEntry struct {
 	key  string
 	val  any
 	size int64
 }
 
-func (c *intelCache) get(key string) (any, bool) {
+func (c *lruCache) get(key string) (any, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if e, ok := c.items[key]; ok {
 		c.order.MoveToFront(e)
-		return e.Value.(*intelEntry).val, true
+		return e.Value.(*lruEntry).val, true
 	}
 	return nil, false
 }
 
-func (c *intelCache) put(key string, val any, size int64) {
+func (c *lruCache) put(key string, val any, size int64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.items == nil {
 		c.items = map[string]*list.Element{}
 	}
 	if e, ok := c.items[key]; ok {
-		c.size -= e.Value.(*intelEntry).size
+		c.size -= e.Value.(*lruEntry).size
 		c.order.Remove(e)
 	}
-	c.items[key] = c.order.PushFront(&intelEntry{key, val, size})
+	c.items[key] = c.order.PushFront(&lruEntry{key, val, size})
 	c.size += size
-	for c.size > intelCacheBytes && c.order.Len() > 1 {
+	for c.size > c.limit && c.order.Len() > 1 {
 		last := c.order.Back()
-		ent := last.Value.(*intelEntry)
+		ent := last.Value.(*lruEntry)
 		c.order.Remove(last)
 		delete(c.items, ent.key)
 		c.size -= ent.size
 	}
+}
+
+// held is the bytes the cache counts now.
+func (c *lruCache) held() int64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.size
 }
 
 // buildIntel makes the tables the code views find files and namespaces in, as the search's read of a repository

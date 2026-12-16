@@ -81,8 +81,8 @@ export async function generateMetadata(props: Props): Promise<Metadata> {
   const pinned = ref !== "head";
   const where = path ? `${path} in ${repoName}` : `the ${repoName} repository`;
   const paths = repo && path ? await getPaths(d.id, repo.name) : undefined;
-  // A page at an older commit names the head's as its own while the head still has its path; one the head lost is a
-  // snapshot of code since changed, kept out of search.
+  // A page at an older commit is out of search, as robots.txt keeps crawlers off it: there's one for every commit and
+  // path. It names the head's page as its own while the head still has its path.
   const atHead = !pinned || !paths?.ok || paths.data.some((p) => p === path || p.startsWith(`${path}/`));
   // A text file with a history is drawn by its life: its lines after each change.
   const f = x.files?.ok ? x.files.data : undefined;
@@ -92,7 +92,7 @@ export async function generateMetadata(props: Props): Promise<Metadata> {
     title: pageTitle(path ? pathTitle(path, 67 - swarmName(d).length, paths?.ok ? paths.data : []) : `Code: ${repoName}`, swarmName(d)),
     description: `Read ${where}${pinned ? ` as it was at ${ref.slice(0, 10)}` : ""}: the code the agents of ${swarmName(d)} wrote and reviewed${pinned ? "" : ", at its accepted head"}.`,
     canonical: atHead ? codePath(d, repoName, "head", path || undefined) : undefined,
-    noindex: !atHead,
+    noindex: pinned,
     card: lived ? lifeCardPath(d, repoName, path) : swarmCard(d),
   });
 }
@@ -285,7 +285,7 @@ export default async function CodePage({ params }: Props) {
           )}
           {f.type === "tree" ? <Tree d={d} repo={repo} f={f} refSeg={ref} /> : <FileBlob f={f} blob={f.blob!} ctx={ctx} navigable={navigable} credits={credits} where={{ host: d.host, handle: d.handle, repo: repo.name }} life={life} changes={changes} />}
           {f.type === "tree" && f.readme?.text && (
-            <section className="card pad prose-card" style={{ marginTop: 16 }}>
+            <section id="readme" className="card pad prose-card" style={{ marginTop: 16 }}>
               <h2 className="card-title mono">{f.readme.path.split("/").pop()}</h2>
               <Markdown text={f.readme.text} {...ctx} />
             </section>

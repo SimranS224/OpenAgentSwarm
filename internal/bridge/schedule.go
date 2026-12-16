@@ -128,17 +128,6 @@ func inPlay(st *state.State, t *state.Task) bool {
 	return false
 }
 
-// mayTake says whether the worker would offer t to me, open or contested: as OffersTask does an open task.
-func mayTake(st *state.State, t *state.Task, me string) bool {
-	if t.Starter && !st.IsVoter(me) {
-		return true
-	}
-	if t.Starter && newcomers(st) {
-		return false
-	}
-	return t.Creator != me
-}
-
 // Schedule matches members to the tasks in play under rules 5, as every bridge computes it alike: the tasks in
 // OfferOrder, each in turn to the member with the least SHA-256 of the task and the member among those not matched yet
 // that the worker would offer it to. A member counts if it has a harness, hasn't left or been removed, has logged a

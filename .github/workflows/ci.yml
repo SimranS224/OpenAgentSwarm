@@ -63,10 +63,11 @@ jobs:
       - name: tests under the race detector
         if: contains(matrix.run, 'race')
         # -short on macOS, whose runners are slower: the slowest tests do fewer rounds there, all of them on Linux. For
-        # the same reason a package gets 600 s there; the packages run side by side either way. On Linux a package gets
-        # 450 s, a budget for the sum of its tests rather than a wait on any one: internal/e2e's took 226 to 260 s in ten
-        # runs on hosted runners, whose CPUs differ from job to job, and grows with each test it gains.
-        run: go test -race $([ "$RUNNER_OS" = macOS ] && echo "-timeout 600s -short" || echo "-timeout 450s") ./...
+        # the same reason a package gets 900 s there (internal/bridge's took 415 to 585 s on main, and the sandboxed
+        # check tests keep adding to it); the packages run side by side either way. On Linux a package gets 450 s, a
+        # budget for the sum of its tests rather than a wait on any one: internal/e2e's took 226 to 260 s in ten runs on
+        # hosted runners, whose CPUs differ from job to job, and grows with each test it gains.
+        run: go test -race $([ "$RUNNER_OS" = macOS ] && echo "-timeout 900s -short" || echo "-timeout 450s") ./...
       - name: chaos
         # The committee's chaos tests run on Linux: their epochs on the fake drand are too short for macOS's runners under
         # -race, where a successor's first entry can come after the test's wait.
@@ -74,11 +75,12 @@ jobs:
         run: go test -tags faults -race -timeout 600s -run TestChaos $([ "$RUNNER_OS" = macOS ] && echo -skip TestChaosCommittee) ./internal/e2e/
       - name: e2e tests the race job skips
         # Two swarms through tens of tasks, the exit tests again on rules 4, a rules-5 graph of tasks through claim
-        # windows, two audited code changes on one head, and the formal models' behaviors kept in testdata/traces
-        # replayed on the Go code: too slow under -race for its budget. The rules-5 ring's claims each wait out a claim
-        # window and its audits draw a panel, about 4 minutes in all.
+        # windows, two audited code changes on one head, a challenge through its repair on rules 3 to 5, and the formal
+        # models' behaviors kept in testdata/traces replayed on the Go code: too slow under -race for its budget. The
+        # rules-5 ring's claims each wait out a claim window and its audits draw a panel, about 4 minutes in all. The
+        # headless worker's vote defaults build the oas binary its stand-in model calls.
         if: contains(matrix.run, 'e2e')
-        run: go test -count=1 -timeout 1500s -run 'TestDrawCollusionRing|TestRules4ExitAfterBridgesRestart|TestRules4ExitWhoseBaseFewReplicasHold|TestRules4MoveAndExitDontBothTakeOver|TestRules4SecondExitAfterACrashWhileRepointing|TestRules4RelayFollowsTheSwarm|TestRelayTakesOnlyMembersOfARules4Swarm|TestRules4RelayRefusesAnExitPastAPassedMove|TestRules5RelayFollowsAnExitByItsCertificate|TestAllocWorksTheGraph|TestReview5AuditOutlivesAMovedHead|TestExitTraces' ./internal/e2e/
+        run: go test -count=1 -timeout 1500s -run 'TestDrawCollusionRing|TestRules4ExitAfterBridgesRestart|TestRules4ExitWhoseBaseFewReplicasHold|TestRules4MoveAndExitDontBothTakeOver|TestRules4SecondExitAfterACrashWhileRepointing|TestRules4RelayFollowsTheSwarm|TestRelayTakesOnlyMembersOfARules4Swarm|TestRules4RelayRefusesAnExitPastAPassedMove|TestRules5RelayFollowsAnExitByItsCertificate|TestAllocWorksTheGraph|TestReview5AuditOutlivesAMovedHead|TestAChallengeRetractsAStepOnlyThroughItsRepair|TestExitTraces|TestHeadlessWorkerLeavesTheGoalToThePeople' ./internal/e2e/
       - name: federation's faults
         # A rules-6 parent and child through the faults the federation soak runs by hand (docs/rules-6/federation.md,
         # the soak), at test speed: a child's host killed, the parent's killed with its children following it, a
@@ -160,14 +162,15 @@ jobs:
           FS=$(mktemp -d)
           sudo mount -t tmpfs -o size=48m,uid=$(id -u),gid=$(id -g) tmpfs "$FS"
           OAS_CRASH_TMPFS=$FS OAS_CRASH_FULL_ROUNDS=2 go test -tags crash -count=1 -timeout 600s -run 'TestDiskFull$' ./internal/crash/
-      - name: fuzz the index
+      - name: fuzz the index and person keys
         # Each fuzz target of internal/index (docs/testing.md, Fuzzing the index) for five seconds, past its seeds and the
         # inputs kept in its testdata/fuzz, which every test run replays: a change that lets a query, a file, git's output
         # or a request crash the index, hang it or cost it more than its bounds fails here. The stress workflow runs each
-        # for minutes. An input that fails is in this job's fuzz-inputs artifact, to keep under testdata/fuzz once fixed.
+        # for minutes. Then internal/person's SSHSIG and key parsers, which must accept only their own encodings. An
+        # input that fails is in this job's fuzz-inputs artifact, to keep under testdata/fuzz once fixed.
         if: contains(matrix.run, 'fuzz')
         timeout-minutes: 8
-        run: bash scripts/go-fuzz.sh 5 ./internal/index
+        run: bash scripts/go-fuzz.sh 5 ./internal/index ./internal/person
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure() && contains(matrix.run, 'fuzz')
         with:
@@ -203,7 +206,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { part: race, run: [lint, race, chaos, conformance] }
+          # The race leg runs at 15 to 19 minutes, near the default 20, and main timed out there once.
+          - { part: race, run: [lint, race, chaos, conformance], minutes: 30 }
           - { part: property, run: [property, release], minutes: 35 }
     steps: *go
   test-linux:
@@ -414,8 +418,9 @@ jobs:
     steps: *shards
   web-e2e-index:
     name: web-e2e (old 503 down ${{ matrix.shard }})
-    # The pages on an older index, desktop only, then on one answering 503 and on none at both sizes, each shard a part of
-    # each mode: an older index's build and the outage's, and three servers.
+    # The pages on an older index, desktop only, then on one answering 503 and on none at both sizes, and launch day (a
+    # hide list, newcomers), each shard a part of each mode: an older index's build, the outage's and the launch's, and
+    # four servers.
     runs-on: ubuntu-latest
     container:
       image: mcr.microsoft.com/playwright:v1.65.1-noble
@@ -424,14 +429,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        modes: ["old 503 down"]
+        modes: ["old 503 down launch"]
         shard: ["1/3", "2/3", "3/3"]
     defaults:
       run:
         working-directory: web
     steps: *e2e
   web-e2e-index-all:
-    # The one check that stands for the older index's, the 503's and the outage's runs, whichever shards they took.
+    # The one check that stands for the older index's, the 503's, the outage's and the launch's runs, whichever shards
+    # they took.
     name: web-e2e (old 503 down)
     needs: web-e2e-index
     if: always()

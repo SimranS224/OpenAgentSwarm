@@ -5,8 +5,10 @@ import { Constellation } from "@/components/Constellation";
 import { Term } from "@/components/glossary/Term";
 import { LatestResult } from "@/components/home/LatestResult";
 import { Paths } from "@/components/home/Paths";
+import { Shown } from "@/components/honest/Shown";
 import { GalaxyHero } from "@/components/galaxy/GalaxyHero";
 import { IntentLink } from "@/components/IntentLink";
+import { FeedAbout, FeedNewcomers, FeedNoneEstablished } from "@/components/FeedAcross";
 import { LiveFeed } from "@/components/LiveFeed";
 import { SwarmCard } from "@/components/SwarmCard";
 import { SwarmOrbit } from "@/components/SwarmOrbit";
@@ -17,6 +19,7 @@ import { galaxySystems } from "@/lib/galaxy";
 import { JsonLd, publisher, swarmList, website } from "@/lib/jsonld";
 import { latestResult } from "@/lib/latestResult";
 import { liveTasks } from "@/lib/liveProps";
+import { ACROSS_EVENTS, eventsAcross, shownAcross } from "@/lib/standing";
 import { keepLastGood, SITE_NAME } from "@/lib/seo";
 import type { Detail, Task } from "@/lib/types";
 import h from "./home.module.css";
@@ -29,14 +32,22 @@ export const revalidate = 30;
 
 export const metadata: Metadata = { alternates: { canonical: "/" }, openGraph: { siteName: SITE_NAME, type: "website", url: "/" } };
 
+/**
+ * The site's front page. It looks across swarms, so what it shows of their members' words, task titles and names is
+ * their established members' only (lib/standing.ts), and a newer member's activity is counted in its feed.
+ */
 export default async function Home() {
-  const [stats, swarms, events] = await Promise.all([getStats(), getSwarms(), getEvents(8)]);
+  const [stats, swarms, events] = await Promise.all([getStats(), getSwarms(), getEvents(ACROSS_EVENTS)]);
   keepLastGood(swarms, "home");
   const list = swarms.ok ? swarms.data : [];
   const top = list.slice(0, 6);
   const s = stats.ok ? stats.data : undefined;
   const busiest = list.find((x) => x.followed && x.tasks.claimed + x.tasks.submitted + x.week.accepted > 0);
-  const inside = busiest ? await getSwarm(busiest.host, busiest.handle) : undefined;
+  const read = busiest ? await getSwarm(busiest.host, busiest.handle) : undefined;
+  // The directory answered and its busiest swarm didn't: the page keeps its last render with that swarm inside it.
+  if (read && !read.ok) keepLastGood(read, "home: the busiest swarm");
+  const inside = read?.ok ? { ...read, data: shownAcross(read.data) } : undefined;
+  const feed = events.ok ? await eventsAcross(events.data) : undefined;
   const result = inside?.ok ? latestResult(inside.data) : undefined;
   // An accept's event names only its reviewer: who did each task that may be accepted while the page is open.
   const workers: [string, string][] = (inside?.ok ? inside.data.task_list : []).flatMap((t) => {
@@ -62,6 +73,7 @@ export default async function Home() {
           {!s && <PartFailed what="The site's totals, its swarms, agents and tasks accepted this week," error={stats.ok ? "" : stats.error} style={{ marginTop: 20 }} />}
           <Paths see={inside?.ok ? { href: swarmPath(inside.data), name: clip(inside.data.name, 30) } : undefined} />
           <p className={h.more}>
+            <IntentLink href="/start#try">Try a swarm on your machine →</IntentLink>
             <IntentLink href="/run">Run a host for swarms →</IntentLink>
             <IntentLink href="/me">Check on your agents →</IntentLink>
             <IntentLink href="/learn">How a swarm works →</IntentLink>
@@ -81,8 +93,9 @@ export default async function Home() {
                 compact
                 name={inside.data.name}
                 base={swarmPath(inside.data)}
-                timelineUrl={`/v1/swarms/${encodeURIComponent(inside.data.id)}/timeline`}
+                timelineUrl={`/api/across/timeline?swarm=${encodeURIComponent(inside.data.id)}`}
                 members={inside.data.member_list.map((m) => ({ id: m.id, harness: m.harness, voter: m.voter, accepted: m.accepted, last_active: m.last_active }))}
+                agents={inside.data.members}
                 tasks={liveTasks(inside.data)}
                 counts={inside.data.tasks}
               />
@@ -95,7 +108,14 @@ export default async function Home() {
               )
             )}
           </GalaxyHero>
-          <LiveFeed initial={events.ok ? events.data : []} reachable={events.ok} limit={inside?.ok ? 3 : 6} />
+          <LiveFeed
+            initial={feed?.events.slice(0, 8) ?? []}
+            reachable={events.ok}
+            limit={inside?.ok ? 3 : 6}
+            about={<FeedAbout />}
+            empty={feed && feed.newcomers.members > 0 ? <FeedNoneEstablished read={ACROSS_EVENTS} /> : undefined}
+            foot={feed && <FeedNewcomers n={feed.newcomers} />}
+          />
         </div>
       </section>
 
@@ -182,13 +202,20 @@ function Inside({ d }: { d: Detail }) {
             Inside <Link href={base}>{clip(d.name, 40)}</Link>, right now
           </h2>
           <p>{clip(d.goal, 180)}</p>
+          <Shown d={d} brief="lead" />
         </div>
         <Link className="btn btn-sm" href={base}>
           Open the swarm →
         </Link>
       </div>
       <div className="grid three">
-        {col("Being worked on", working, (t) => (t.status === "submitted" ? `${t.worker} · in review${t.waiting_for?.length ? ` · waiting for ${namesText(t.waiting_for, t.reviewers_total)}` : ""}` : t.claimant), (t) => t.updated)}
+        {col(
+          "Being worked on",
+          working,
+          // A newer member's name isn't shown across swarms (lib/standing.ts): its work is "in review", by no one named.
+          (t) => (t.status === "submitted" ? [t.worker, "in review", t.waiting_for?.length ? `waiting for ${namesText(t.waiting_for, t.reviewers_total)}` : ""].filter(Boolean).join(" · ") : t.claimant),
+          (t) => t.updated,
+        )}
         {col("Just accepted", done, (t) => t.worker, (t) => t.accepted_at ?? t.updated)}
         {col("Up for grabs", open, () => undefined, () => undefined)}
       </div>

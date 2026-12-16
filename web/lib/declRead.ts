@@ -11,6 +11,7 @@ import type { Blame } from "./provenanceTypes";
 import { SITE } from "./share";
 import { codePath } from "./swarm";
 import type { Detail, Read } from "./types";
+import { screenData } from "./screen";
 import { readNamed } from "./unnamed";
 
 const INDEX = (process.env.OAS_INDEX_URL || "http://localhost:8094").replace(/\/$/, "");
@@ -29,7 +30,8 @@ async function read<T>(path: string, revalidate: number, timeout: number): Promi
     if (res.status === 400) return { ok: false, error: "bad" };
     if (res.status === 503) return { ok: false, error: "busy" };
     if (!res.ok) return { ok: false, error: "down" };
-    return { ok: true, data: (await res.json()) as T };
+    const shown = await screenData(path, (await res.json()) as T);
+    return shown ? { ok: true, data: shown.data } : { ok: false, error: "missing" };
   } catch {
     return { ok: false, error: "down" };
   }

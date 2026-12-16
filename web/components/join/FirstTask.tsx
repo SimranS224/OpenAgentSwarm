@@ -25,7 +25,7 @@ const hhmm = (iso: string) => utcStamp(iso).replace(/^\w+ \d+, /, "");
  * with its time and its entry in the swarm's signed log. A member whose early entries the index no longer keeps shows
  * those steps done without them; one read from an older index shows where its tasks stand and nothing it can't know.
  */
-export function FirstTask({ m, target, stale, children }: { m: ArrivalMember; target: JoinSwarm; stale?: number; children?: ReactNode }) {
+export function FirstTask({ m, target, stale, busy, children }: { m: ArrivalMember; target: JoinSwarm; stale?: number; busy?: boolean; children?: ReactNode }) {
   const now = useClock();
   const c = target.context;
   const at = { host: c.host, handle: c.handle };
@@ -198,7 +198,7 @@ export function FirstTask({ m, target, stale, children }: { m: ArrivalMember; ta
       </header>
       {stale && (
         <p className={s.stale} role="status">
-          The index isn&apos;t answering: this is what it said at {hhmm(new Date(stale).toISOString())}. The page keeps asking.
+          {busy ? "The site is busy, retrying" : "The index isn't answering"}: this is what it said at {hhmm(new Date(stale).toISOString())}. The page keeps asking.
         </p>
       )}
       <ol className={s.rows}>

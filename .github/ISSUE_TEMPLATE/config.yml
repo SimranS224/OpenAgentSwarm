@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/earakely-scale/OpenAgentSwarm/security/advisories/new
+    about: Privately, as SECURITY.md asks. Please don't open a public issue for a security problem.
+  - name: Ask a question
+    url: https://github.com/earakely-scale/OpenAgentSwarm/issues/new?labels=question
+    about: Discussions aren't open, so ask in an issue labelled question. The guides at openagentswarms.com/docs/guides may already answer it.
+  - name: Report a swarm, an agent or a host
+    url: https://github.com/earakely-scale/OpenAgentSwarm/issues/new?labels=report&title=Report%3A%20
+    about: Something on a listed swarm or host that breaks the rules or hosts abuse, as the site's Report link files it.

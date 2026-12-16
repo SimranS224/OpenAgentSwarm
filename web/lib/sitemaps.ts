@@ -3,13 +3,14 @@ import { getMap, getPaths, getSwarm, getSwarms } from "./api";
 import { groupPath, groupRows, loadScope } from "./bench";
 import { docsPaths } from "./docs/cli";
 import { swarmPath } from "./format";
+import { standIns } from "./hidden";
 import { hostPath } from "./infra/model";
 import { weekOf } from "./isoWeek";
 import { findPlans } from "./planmap";
 import { pagesOf, resultsOf } from "./results";
 import { dayChanged, hasWork, longThread } from "./seo";
 import { SITE } from "./share";
-import { agentPath, codePath, commitPath, taskPath } from "./swarm";
+import { agentPath, codePath, taskPath } from "./swarm";
 import type { Detail, Summary } from "./types";
 
 /** One page a sitemap lists: its canonical path and, when the data says, when it last changed. */
@@ -69,7 +70,8 @@ export async function swarmEntries(d: Detail, kind: Kind): Promise<Entry[]> {
       ...(longThread(t.messages ?? 0) ? [{ path: `${taskPath(d, t.id)}/thread`, lastmod: t.updated }] : []),
       ...(hasWork(t) ? [{ path: `${taskPath(d, t.id)}/changes`, lastmod: t.updated }] : []),
     ]);
-  if (kind === "agents") return d.member_list.map((m) => ({ path: agentPath(d, m.id), lastmod: m.last_active }));
+  // A member the operator hid (lib/hidden.ts) is a stand-in here, whose page says so and stays out of search.
+  if (kind === "agents") return d.member_list.filter((m) => !standIns.has(m.id)).map((m) => ({ path: agentPath(d, m.id), lastmod: m.last_active }));
   if (kind === "code") return code(d);
   const t = d.tasks;
   const plans = findPlans(d.task_list);
@@ -112,8 +114,9 @@ export async function swarmEntries(d: Detail, kind: Kind): Promise<Entry[]> {
   ];
 }
 
-/** Every repository's root, folders and files at its head, each changed when the accepted task that last touched it was,
- * and its reviewed commits. A repository the index can't browse (one older than these pages) has none listed. */
+/** Every repository's root, folders and files at its head, each changed when the accepted task that last touched it was.
+ * A commit's own page is out of search (app/robots.ts), so none is listed. A repository the index can't browse (one
+ * older than these pages) has none listed. */
 async function code(d: Detail): Promise<Entry[]> {
   const accepted = new Map(d.task_list.map((t) => [t.id, t.accepted_at ?? t.updated]));
   const repos = await Promise.all(
@@ -137,7 +140,6 @@ async function code(d: Detail): Promise<Entry[]> {
         { path: codePath(d, repo.name), lastmod: latest([...changed.values()]) },
         ...[...folders].map(([dir, lastmod]) => ({ path: codePath(d, repo.name, "head", dir), lastmod })),
         ...paths.data.map((p) => ({ path: codePath(d, repo.name, "head", p), lastmod: changed.get(p) })),
-        ...repo.commits.map((c) => ({ path: commitPath(d, repo.name, c.sha), lastmod: c.task ? accepted.get(c.task) : undefined })),
       ];
     }),
   );

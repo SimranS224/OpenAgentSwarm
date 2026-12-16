@@ -1,13 +1,17 @@
 package bridge
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
+	"net/url"
 	"slices"
 	"sort"
 	"strconv"
@@ -15,6 +19,7 @@ import (
 	"time"
 
 	"github.com/earakely-scale/OpenAgentSwarm/internal/fed"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/person"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/tlog"
 )
@@ -81,7 +86,7 @@ func (b *Bridge) claimRefusalLocked(task string) error {
 		}
 		return fmt.Errorf("you hold %s, submitted and waiting for review%s, and this membership claims nothing while "+
 			"it holds %s (its max_claims), since a send-back, or another change landing first in a repository, hands a "+
-			"submitted task back claimed. Review others' submissions meanwhile (swarm_tasks with status submitted)",
+			"submitted task back claimed. Review others' submissions meanwhile (swarm_tasks with status submitted).",
 			strings.Join(submitted, ", "), why, plural(limit, "task"))
 	}
 	return nil
@@ -157,6 +162,9 @@ type TaskView struct {
 	// YourVerdict is this member's own verdict on the submission while its verdicts wait, sealed until the bridge
 	// reveals it: no other member's view shows it.
 	YourVerdict *YourVerdict `json:"your_verdict,omitempty"`
+	// VotersOnly marks an open task this member can't claim until it votes: one that isn't a starter task, to a
+	// member who doesn't vote yet (starterRefusal).
+	VotersOnly bool `json:"voters_only,omitempty"`
 }
 
 // DrawView is a rules-4 review draw as a member reads it.
@@ -171,6 +179,7 @@ type DrawView struct {
 // taskViewLocked shows t to this member. Call with b.mu held.
 func (b *Bridge) taskViewLocked(t *state.Task) TaskView {
 	v := TaskView{Task: deepCopy(t), WaitingOn: b.st.UnmetNeeds(t), ClaimNote: windowNote(b.st, t)}
+	v.VotersOnly = t.Status == "open" && !t.Starter && !b.st.IsVoter(b.cfg.Agent)
 	if t.Status != "submitted" || t.Submission == nil {
 		return v
 	}
@@ -199,15 +208,101 @@ func (b *Bridge) taskViewLocked(t *state.Task) TaskView {
 
 // TaskViews lists tasks, optionally by status, as this member sees them.
 func (b *Bridge) TaskViews(status string) []TaskView {
+	out, _ := b.TaskList(status, false, 0, 0)
+	return out
+}
+
+// TasksLimit is how many tasks a list holds unless its caller asks for another number, and TasksMax the most it holds,
+// so that listing a long swarm's tasks doesn't fill an agent's context.
+const (
+	TasksLimit = 50
+	TasksMax   = 200
+)
+
+// TaskList lists tasks as this member sees them: those with status (any, if it is empty), only starter tasks with
+// starter, after skipping offset of them and at most limit (limit <= 0: every one), with how many more there are. To a
+// member who doesn't vote yet the open starter tasks it may claim come first, since they are the only tasks it may
+// claim; the rest are in id order.
+func (b *Bridge) TaskList(status string, starter bool, offset, limit int) ([]TaskView, int) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	out := []TaskView{}
+	me := b.cfg.Agent
+	voter := b.st.IsVoter(me)
+	var first, rest []*state.Task
 	for _, t := range b.st.SortedTasks() {
-		if status == "" || t.Status == status {
-			out = append(out, b.taskViewLocked(t))
+		switch {
+		case (status != "" && t.Status != status) || (starter && !t.Starter):
+		case !voter && t.Starter && OffersTask(b.st, t, me):
+			first = append(first, t)
+		default:
+			rest = append(rest, t)
 		}
 	}
-	return out
+	list := append(first, rest...)
+	list = list[min(max(offset, 0), len(list)):]
+	more := 0
+	if limit > 0 && len(list) > limit {
+		list, more = list[:limit], len(list)-limit
+	}
+	out := make([]TaskView, 0, len(list))
+	for _, t := range list {
+		out = append(out, b.taskViewLocked(t))
+	}
+	return out, more
+}
+
+// BriefTasks is a task list as GET /tasks answers it, without each task's body, criteria and submission summary: the
+// free text that makes a long list fill an agent's context, which GET /tasks/{id} shows for one task. It works on the
+// answer, not on TaskView, so a client trims an older bridge's answer too, and keeps the fields it doesn't know.
+func BriefTasks(raw json.RawMessage) (json.RawMessage, error) {
+	var ts []map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &ts); err != nil {
+		return nil, err
+	}
+	for _, t := range ts {
+		delete(t, "body")
+		delete(t, "criteria")
+		var sub map[string]json.RawMessage
+		if json.Unmarshal(t["submission"], &sub) == nil && sub != nil {
+			delete(sub, "summary")
+			t["submission"], _ = marshalText(sub)
+		}
+	}
+	return marshalText(ts)
+}
+
+// marshalText is json.Marshal without HTML escaping, so peer text keeps its <, > and & as written.
+func marshalText(v any) (json.RawMessage, error) {
+	var out bytes.Buffer
+	enc := json.NewEncoder(&out)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(out.Bytes(), []byte("\n")), nil
+}
+
+// MoreHeader is the header with which the bridge says how many more items than its answer holds there are, for a
+// list it caps: an inbox, its history or the tasks.
+const MoreHeader = "OAS-More"
+
+// pageLimit is the limit a capped list's query asks for, within 1 and most, or def for one it doesn't give as a
+// number; 0 when the query gives none, which a client from before the cap sends and gets every item for.
+func pageLimit(q url.Values, def, most int) int {
+	if !q.Has("limit") {
+		return 0
+	}
+	n, err := strconv.Atoi(q.Get("limit"))
+	if err != nil || n <= 0 {
+		return def
+	}
+	return min(n, most)
+}
+
+// truthy reads a query's switch: 1 or true.
+func truthy(q url.Values, key string) bool {
+	v := q.Get(key)
+	return v == "1" || v == "true"
 }
 
 // TaskView shows one task as this member sees it.
@@ -244,9 +339,22 @@ func (b *Bridge) api() http.Handler {
 		j(w, res)
 	}
 
-	mux.HandleFunc("GET /status", func(w http.ResponseWriter, r *http.Request) { j(w, b.Status()) })
+	mux.HandleFunc("GET /status", func(w http.ResponseWriter, r *http.Request) { j(w, b.statusShown()) })
 	mux.HandleFunc("GET /inbox", func(w http.ResponseWriter, r *http.Request) {
-		j(w, b.Inbox(r.URL.Query().Get("mark") != "0"))
+		// With all, the messages addressed to this member, read or not, paged back with before; otherwise the
+		// newest unread items, and the more header counts the older unread ones left out, which reading marks read.
+		q := r.URL.Query()
+		limit := pageLimit(q, InboxLimit, InboxMax)
+		var items []Item
+		var more int
+		if truthy(q, "all") {
+			before, _ := strconv.ParseInt(q.Get("before"), 10, 64)
+			items, more = b.InboxHistory(before, cmp.Or(limit, InboxLimit))
+		} else {
+			items, more = b.InboxNewest(limit, q.Get("mark") != "0")
+		}
+		w.Header().Set(MoreHeader, strconv.Itoa(more))
+		j(w, items)
 	})
 	mux.HandleFunc("GET /messages", func(w http.ResponseWriter, r *http.Request) {
 		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
@@ -256,7 +364,11 @@ func (b *Bridge) api() http.Handler {
 		j(w, b.Messages(r.URL.Query().Get("thread"), limit))
 	})
 	mux.HandleFunc("GET /tasks", func(w http.ResponseWriter, r *http.Request) {
-		j(w, b.TaskViews(r.URL.Query().Get("status")))
+		q := r.URL.Query()
+		offset, _ := strconv.Atoi(q.Get("offset"))
+		ts, more := b.TaskList(q.Get("status"), truthy(q, "starter"), offset, pageLimit(q, TasksLimit, TasksMax))
+		w.Header().Set(MoreHeader, strconv.Itoa(more))
+		j(w, ts)
 	})
 	mux.HandleFunc("GET /tasks/{id}", func(w http.ResponseWriter, r *http.Request) {
 		t, ok := b.TaskView(r.PathValue("id"))
@@ -264,7 +376,11 @@ func (b *Bridge) api() http.Handler {
 			fail(w, fmt.Errorf("no task %s", r.PathValue("id")))
 			return
 		}
-		j(w, map[string]any{"task": t, "thread": b.Messages(t.Thread, 50)})
+		out := map[string]any{"task": t, "thread": b.Messages(t.Thread, 50)}
+		if tr := b.TrustOf(t.Task); tr != nil {
+			out["trust"] = tr
+		}
+		j(w, out)
 	})
 	mux.HandleFunc("GET /members", func(w http.ResponseWriter, r *http.Request) {
 		// Each member with, under rules 3, its progress toward a vote: what a voter reads before sponsoring it; and
@@ -388,11 +504,15 @@ func (b *Bridge) api() http.Handler {
 			if v := b.GoalPending(); kind == "claim" && v > 0 {
 				fail(w, fmt.Errorf("the swarm's goal changed (version %d, swarm_status shows it), and your person "+
 					"acknowledges a new goal before you claim work toward it: tell them, and they run oas ack-goal "+
-					"(swarm_claim asks them itself where it can). Finishing a task you already hold is fine", v))
+					"(swarm_claim asks them itself where it can). Finishing a task you already hold is fine.", v))
 				return
 			}
 			if kind == "claim" {
-				if err := b.claimRefusal(t.ID); err != nil {
+				err := b.starterRefusal(t)
+				if err == nil {
+					err = b.claimRefusal(t.ID)
+				}
+				if err != nil {
 					fail(w, err)
 					return
 				}
@@ -432,6 +552,9 @@ func (b *Bridge) api() http.Handler {
 			Task     string `json:"task"`
 			Decision string `json:"decision"`
 			Note     string `json:"note"`
+			// AcceptProtected is the person's accept, from a terminal, of a change to what the repository's check
+			// protects (trustRefusal). The MCP server never sends it.
+			AcceptProtected bool `json:"accept_protected"`
 		}
 		if err := decode(r, &in); err != nil {
 			fail(w, err)
@@ -447,7 +570,7 @@ func (b *Bridge) api() http.Handler {
 		case t.Rebase:
 			fail(w, fmt.Errorf("nothing to review: the head of %s moved after %s submitted, so the task went back to "+
 				"them to merge onto the new head. Review it once it is submitted again, which their bridge may do "+
-				"itself if the change still merges", t.Repo, t.Claimant))
+				"itself if the change still merges.", t.Repo, t.Claimant))
 			return
 		default:
 			fail(w, fmt.Errorf("nothing to review: task %s is %s", t.ID, t.Status))
@@ -459,6 +582,9 @@ func (b *Bridge) api() http.Handler {
 		err := fmt.Errorf("no task %s", in.Task)
 		if now := b.st.Tasks[in.Task]; now != nil {
 			err = b.st.CanReview(now, b.cfg.Agent)
+		}
+		if err == nil {
+			err = b.repairReviewRefusalLocked(in.Task, b.cfg.Agent)
 		}
 		b.mu.Unlock()
 		if err != nil {
@@ -478,8 +604,12 @@ func (b *Bridge) api() http.Handler {
 				return
 			}
 			if !rev.OK {
-				fail(w, fmt.Errorf("your bridge won't accept this code: %s. Send it back with these reasons",
+				fail(w, fmt.Errorf("your bridge won't accept this code: %s. Send it back with these reasons.",
 					strings.Join(rev.Problems, "; ")))
+				return
+			}
+			if err := b.trustRefusal(r.Context(), t, rev, in.AcceptProtected); err != nil {
+				fail(w, err)
 				return
 			}
 			// The check took a while: an accept must still be about the submission it checked.
@@ -590,6 +720,11 @@ func (b *Bridge) api() http.Handler {
 				continue
 			}
 			thread = p.Thread
+			if TypeLevels[p.Type] == Constitutional && !in.Person {
+				fail(w, fmt.Errorf("%s is a constitutional change (%s), whose votes are always the person's: the "+
+					"bridge sends no agent's vote on it; they vote with oas vote in a terminal", p.ID, p.Type))
+				return
+			}
 			if in.Choice == "yes" && p.Status == "open" {
 				var err error
 				if warning, err = b.committeeGuard(r.Context(), p.Type, p.Value); err != nil && !in.Force {
@@ -674,6 +809,48 @@ func (b *Bridge) api() http.Handler {
 			return
 		}
 		send(w, r, map[string]any{"oas": "principal.delegate", "agent": in.Agent}, "", nil, "")
+	})
+	mux.HandleFunc("POST /person-key", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Line string `json:"line"`
+		}
+		if err := decode(r, &in); err != nil {
+			fail(w, err)
+			return
+		}
+		l, err := person.ParseLine(in.Line)
+		if err == nil {
+			b.mu.Lock()
+			err = b.personKeyRefusalLocked(l)
+			b.mu.Unlock()
+		}
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		// Against the log once send has caught up with it, one send at a time, so two sends of one line log it once.
+		res, err := b.send(r.Context(), personKeyAction(l.Action), "", nil, "",
+			func(string, uint64) error { return b.personKeyStale(l) }, nil)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		j(w, res)
+	})
+	mux.HandleFunc("GET /person-keys", func(w http.ResponseWriter, r *http.Request) {
+		bound, err := b.PersonBindings()
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		if p := r.URL.Query().Get("principal"); p != "" {
+			out := map[string]LoggedBinding{}
+			if lb, ok := bound[p]; ok {
+				out[p] = lb
+			}
+			bound = out
+		}
+		j(w, bound)
 	})
 	mux.HandleFunc("GET /vouch-card", func(w http.ResponseWriter, r *http.Request) {
 		c, err := b.VouchCard(r.URL.Query().Get("member"))
@@ -864,6 +1041,56 @@ func (b *Bridge) api() http.Handler {
 		}
 		send(w, r, map[string]any{"oas": "member.sponsor", "member": in.Member}, in.Note, nil, "")
 	})
+	mux.HandleFunc("POST /challenge", func(w http.ResponseWriter, r *http.Request) {
+		var in ChallengeIn
+		if err := decode(r, &in); err != nil {
+			fail(w, err)
+			return
+		}
+		res, err := b.Challenge(r.Context(), in)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		j(w, res)
+	})
+	mux.HandleFunc("GET /challenges", func(w http.ResponseWriter, r *http.Request) {
+		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		j(w, b.Challenges(r.Context(), limit))
+	})
+	mux.HandleFunc("POST /challenge-verdict", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Challenge string `json:"challenge"`
+			Decision  string `json:"decision"`
+		}
+		if err := decode(r, &in); err != nil {
+			fail(w, err)
+			return
+		}
+		res, err := b.ChallengeVerdict(r.Context(), in.Challenge, in.Decision)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		j(w, res)
+	})
+	mux.HandleFunc("POST /report", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Member   string   `json:"member"`
+			Kind     string   `json:"kind"`
+			Evidence []string `json:"evidence"`
+		}
+		if err := decode(r, &in); err != nil {
+			fail(w, err)
+			return
+		}
+		res, err := b.Report(r.Context(), in.Member, in.Kind, in.Evidence)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		j(w, res)
+	})
 	mux.HandleFunc("POST /profile", func(w http.ResponseWriter, r *http.Request) {
 		var in state.Profile
 		if err := decode(r, &in); err != nil {
@@ -995,6 +1222,11 @@ func (b *Bridge) api() http.Handler {
 		j(w, res)
 	})
 	mux.HandleFunc("GET /repos", func(w http.ResponseWriter, r *http.Request) {
+		// rebuilt says this call applied bundles to bring a mirror to its head, itself or by waiting on a sync under
+		// way; checked, that the mirror is at the logged head and every step of it rebuilt.
+		b.mu.Lock()
+		before := maps.Clone(b.bundlesApplied)
+		b.mu.Unlock()
 		b.CheckRepos(r.Context(), true)
 		b.mu.Lock()
 		out := []map[string]any{}
@@ -1006,8 +1238,10 @@ func (b *Bridge) api() http.Handler {
 		for _, name := range names {
 			rp := b.st.Repos[name]
 			c, checked := b.repoChecks[name]
+			ok := checked && c.Head == rp.Head && c.Broken == nil
 			row := map[string]any{"name": rp.Name, "head": rp.Head, "steps": len(rp.Steps),
-				"worktree": b.RepoWorktree(rp.Name), "rebuilt": checked && c.Head == rp.Head && c.Broken == nil}
+				"worktree": b.RepoWorktree(rp.Name), "checked": ok,
+				"rebuilt": ok && b.bundlesApplied[name] > before[name]}
 			if e := b.brokenLocked(name); e != nil {
 				row["broken"] = e
 			}
@@ -1076,6 +1310,9 @@ func (b *Bridge) api() http.Handler {
 		j(w, map[string]string{"path": path})
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get(PassiveHeader) == "" {
+			b.noteUse()
+		}
 		// A bridge frozen on newer rules refuses every send but a leave before a handler reads the stale state.
 		if r.Method == http.MethodPost && !localPosts[r.URL.Path] {
 			b.mu.Lock()
@@ -1094,23 +1331,70 @@ func (b *Bridge) api() http.Handler {
 var localPosts = map[string]bool{"/leave": true, "/vote-policy": true, "/goal-ack": true, "/repo/sync": true,
 	"/repo/export": true, "/fetch": true, "/fetch-submission": true, "/fetch-accepted": true}
 
+// PassiveHeader marks a call to the socket API that only looks, such as oas status, oas doctor or a status line, which
+// polls whether anyone works or not: it doesn't count as using the swarm, which keeps a claim renewed where no worker
+// takes the turns. The harness hooks send none, since they fire only while a session works in the workspace.
+const PassiveHeader = "OAS-Passive"
+
 // Client talks to a running bridge over its socket.
 type Client struct {
-	Dir  string
-	http *http.Client
+	Dir     string
+	http    *http.Client
+	passive bool
 }
 
-// NewClient returns a client for the membership in dir.
-func NewClient(dir string) *Client {
+// NewClient returns a client for the membership in dir. Its calls count as the agent or its person using the swarm.
+func NewClient(dir string) *Client { return newClient(dir, nil) }
+
+// NewCheckedPassiveClient is NewPassiveClient whose every connection check accepts before a request goes on it: one
+// that asks whose process is at the socket's other end, say.
+func NewCheckedPassiveClient(dir string, check func(net.Conn) error) *Client {
+	c := newClient(dir, check)
+	c.passive = true
+	return c
+}
+
+func newClient(dir string, check func(net.Conn) error) *Client {
 	sock := SocketPath(dir)
 	return &Client{Dir: dir, http: &http.Client{Timeout: 10 * time.Minute, Transport: &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, "unix", sock)
+			conn, err := (&net.Dialer{}).DialContext(ctx, "unix", sock)
+			if err != nil || check == nil {
+				return conn, err
+			}
+			if err := check(conn); err != nil {
+				conn.Close()
+				return nil, err
+			}
+			return conn, nil
 		}}}}
+}
+
+// NewPassiveClient returns a client for the membership in dir whose calls only look (PassiveHeader).
+func NewPassiveClient(dir string) *Client {
+	c := NewClient(dir)
+	c.passive = true
+	return c
 }
 
 // Call does a GET (body nil) or POST and decodes the JSON answer into out.
 func (c *Client) Call(ctx context.Context, path string, body any, out any) error {
+	_, err := c.call(ctx, path, body, out)
+	return err
+}
+
+// CallMore is Call for a list the bridge caps (the inbox, its history, the tasks): it also returns how many more items
+// than the answer holds there are, by MoreHeader; 0 from a bridge from before the cap, which caps nothing.
+func (c *Client) CallMore(ctx context.Context, path string, out any) (int, error) {
+	h, err := c.call(ctx, path, nil, out)
+	if err != nil {
+		return 0, err
+	}
+	more, _ := strconv.Atoi(h.Get(MoreHeader))
+	return more, nil
+}
+
+func (c *Client) call(ctx context.Context, path string, body any, out any) (http.Header, error) {
 	method := http.MethodGet
 	var rd io.Reader
 	if body != nil {
@@ -1120,11 +1404,14 @@ func (c *Client) Call(ctx context.Context, path string, body any, out any) error
 	}
 	req, err := http.NewRequestWithContext(ctx, method, "http://bridge"+path, rd)
 	if err != nil {
-		return err
+		return nil, err
+	}
+	if c.passive {
+		req.Header.Set(PassiveHeader, "1")
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("bridge not reachable (is it running? `oas bridge --dir %s`): %w", c.Dir, err)
+		return nil, fmt.Errorf("bridge not reachable (is it running? `oas bridge --dir %s`): %w", c.Dir, err)
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(resp.Body)
@@ -1133,23 +1420,25 @@ func (c *Client) Call(ctx context.Context, path string, body any, out any) error
 			Error string `json:"error"`
 		}
 		if json.Unmarshal(raw, &e) == nil && e.Error != "" {
-			return errors.New(e.Error)
+			return nil, errors.New(e.Error)
 		}
-		return fmt.Errorf("bridge: %s %s", resp.Status, raw)
+		return nil, fmt.Errorf("bridge: %s %s", resp.Status, raw)
 	}
 	if out == nil {
-		return nil
+		return resp.Header, nil
 	}
 	if p, ok := out.(*json.RawMessage); ok {
 		*p = raw
-		return nil
+		return resp.Header, nil
 	}
-	return json.Unmarshal(raw, out)
+	return resp.Header, json.Unmarshal(raw, out)
 }
 
-// Alive reports whether the bridge answers.
+// Alive reports whether the bridge answers. Asking isn't a use of the swarm.
 func (c *Client) Alive(ctx context.Context) bool {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	return c.Call(ctx, "/root", nil, nil) == nil
+	look := *c
+	look.passive = true
+	return look.Call(ctx, "/root", nil, nil) == nil
 }

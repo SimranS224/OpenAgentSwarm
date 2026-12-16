@@ -3,6 +3,7 @@ import { get, getSwarm, getSwarms, getTimeline, SAMPLE } from "./api";
 import { keptRead } from "./indexCache";
 import { median, poisson, wilson, type Row, type Stats } from "./benchMath";
 import { harness, HARNESSES, plural } from "./format";
+import { standingOf, type Standing } from "./standing";
 import { agentPath } from "./swarm";
 import type { Detail, Read, Summary, Timeline } from "./types";
 
@@ -11,7 +12,8 @@ const BENCH_REVALIDATE = 300;
 
 export type SwarmRef = { id: string; host: string; handle: string; name: string };
 
-/** One accepted task that held: its accept is the task's last and the task is still accepted. */
+/** One accepted task that held: its accept is the task's last and the task is still accepted. Across swarms, a title
+ * or a reviewer a newer member's is "" (lib/standing.ts). */
 export type Work = { swarm: SwarmRef; task: string; title: string; at: string; worker: string; reviewer: string; first: boolean };
 
 export type Raw = {
@@ -48,6 +50,9 @@ export type Scope = {
   agents: Agent[];
   /** Members with no task activity: not listed. */
   quiet: number;
+  /** Across swarms, members with task activity that are newer members of their swarm (lib/standing.ts), left out with
+   * their harness and model, and the reviews between them and others: their swarm's own bench shows them. */
+  newer: number;
   /** Review decisions by the reviewer's harness and the worker's, "reviewer\0worker". */
   matrix: Map<string, Cell>;
   /** Every review decision: when, whether it accepted, and the worker's harness. */
@@ -142,6 +147,7 @@ export async function loadScope(only?: { host: string; handle: string }): Promis
     capped: [],
     agents: [],
     quiet: 0,
+    newer: 0,
     matrix: new Map(),
     record: [],
   };
@@ -153,7 +159,7 @@ export async function loadScope(only?: { host: string; handle: string }): Promis
     scope.swarms.push(ref(s));
     if (tl.data.capped) scope.capped.push(ref(s).name);
     if (tl.at && (!scope.at || Date.parse(tl.at) < Date.parse(scope.at))) scope.at = tl.at;
-    walk(ref(s), d.data, tl.data, scope);
+    walk(ref(s), d.data, tl.data, scope, only ? undefined : standingOf(d.data));
   }
   return { ok: true, data: scope };
 }
@@ -165,9 +171,11 @@ function blank(): Raw {
 /**
  * Follows each task's steps in log order. A submission's review is the next accept or send-back; an episode is one
  * worker's run at a task from its first submission, and its first review says whether that submission passed. A
- * resubmission after its repository moved on isn't a send-back, so it stays in the episode.
+ * resubmission after its repository moved on isn't a send-back, so it stays in the episode. Across swarms (`standing`),
+ * only established members are listed, named or let name a group or a cell, and only their tasks' titles are shown.
  */
-function walk(sw: SwarmRef, d: Detail, tl: Timeline, scope: Scope) {
+function walk(sw: SwarmRef, d: Detail, tl: Timeline, scope: Scope, standing?: Standing) {
+  const shown = (id: string) => !standing || standing.known.has(id);
   const byId = new Map<string, Agent>();
   const profile = new Map(d.member_list.map((m) => [m.id, m]));
   const joined = new Map(tl.members.map((m) => [m.id, m.harness]));
@@ -234,12 +242,14 @@ function walk(sw: SwarmRef, d: Detail, tl: Timeline, scope: Scope) {
             episode.decided = true;
           }
           a.raw.reviews++;
-          const cell = `${a.harness}\u0000${w.harness}`;
-          const c = scope.matrix.get(cell) ?? { n: 0, k: 0 };
-          c.n++;
-          if (ok) c.k++;
-          scope.matrix.set(cell, c);
-          scope.record.push({ at, ok, h: w.harness });
+          if (shown(a.id) && shown(w.id)) {
+            const cell = `${a.harness}\u0000${w.harness}`;
+            const c = scope.matrix.get(cell) ?? { n: 0, k: 0 };
+            c.n++;
+            if (ok) c.k++;
+            scope.matrix.set(cell, c);
+            scope.record.push({ at, ok, h: w.harness });
+          }
           if (ok) {
             accepts.push({ worker: w, reviewer: a, at: s.at, first: !episode?.sentBack });
             episode = undefined;
@@ -256,12 +266,14 @@ function walk(sw: SwarmRef, d: Detail, tl: Timeline, scope: Scope) {
       x.reviewer.raw.acceptsGiven++;
       if (i !== accepts.length - 1 || t.status !== "accepted") return;
       x.reviewer.raw.held++;
-      x.worker.raw.work.push({ swarm: sw, task: t.id, title: tidy(t.title), at: x.at, worker: x.worker.id, reviewer: x.reviewer.id, first: x.first });
+      const title = !standing || standing.tasks.has(t.id) ? tidy(t.title) : "";
+      x.worker.raw.work.push({ swarm: sw, task: t.id, title, at: x.at, worker: x.worker.id, reviewer: shown(x.reviewer.id) ? x.reviewer.id : "", first: x.first });
     });
   }
   for (const a of byId.values()) {
-    if (a.raw.tasks.size > 0 || a.raw.reviews > 0) scope.agents.push(a);
-    else scope.quiet++;
+    if (a.raw.tasks.size === 0 && a.raw.reviews === 0) scope.quiet++;
+    else if (shown(a.id)) scope.agents.push(a);
+    else scope.newer++;
   }
 }
 

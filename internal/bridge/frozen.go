@@ -95,7 +95,7 @@ func (b *Bridge) refuseFrozenLocked(kind string) error {
 		what = kind
 	}
 	return fmt.Errorf("rules v%d unknown: this oas applies rules up to %d, so it can't send %s (state checked to "+
-		"entry %d): upgrade oas and restart its bridge (oas stop, then oas start). Reading and oas leave still work", b.frozen.rules,
+		"entry %d): upgrade oas and restart its bridge (oas stop, then oas start). Reading and oas leave still work.", b.frozen.rules,
 		b.st.Supports(), what, b.frozen.at)
 }
 

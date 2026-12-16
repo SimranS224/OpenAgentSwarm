@@ -2,13 +2,16 @@
 
 import { useState } from "react";
 import { IntentLink } from "@/components/IntentLink";
-import { REPO } from "@/lib/format";
-import { hostURL, listOf, servicesProblem, urlProblem, witnessProblem, type Start } from "@/lib/start";
+import { hostURL, listOf, LOCAL_URL, servicesProblem, urlProblem, whereTo, witnessProblem, type Start } from "@/lib/start";
 import { Checking, Choice, Field } from "./Fields";
 import s from "./Start.module.css";
 
-/** Step 3: a new host or one the visitor runs, its address, and the witnesses, standbys and relay it may name. */
+/**
+ * Step 3: a new host or one the visitor runs, its address, and the witnesses, standbys and relay it may name; or a host
+ * on this machine only, to try it, which needs none of them.
+ */
 export function StepThree({ st, set, tried, taken, checking, down, onDone }: { st: Start; set: (p: Partial<Start>) => void; tried: boolean; taken: boolean; checking: boolean; down: boolean; onDone: () => void }) {
+  const local = st.where === "local";
   const u = hostURL(st.url);
   const url = st.url || tried ? urlProblem(st.url, st.where) : undefined;
   const witnesses = witnessProblem(st.witnesses);
@@ -22,6 +25,7 @@ export function StepThree({ st, set, tried, taken, checking, down, onDone }: { s
       onSubmit={(e) => {
         e.preventDefault();
         onDone();
+        if (local) return;
         const bad = urlProblem(st.url, st.where) || taken ? "start-url" : witnesses ? "start-witnesses" : standby ? "start-standby" : relay ? "start-relay" : undefined;
         if (bad && bad !== "start-url") setExtra(true);
         if (bad) window.setTimeout(() => document.getElementById(bad)?.focus(), 0);
@@ -31,13 +35,22 @@ export function StepThree({ st, set, tried, taken, checking, down, onDone }: { s
         name="start-where"
         legend="Its host"
         value={st.where}
-        onChange={(where) => set({ where })}
+        onChange={(where) => set(whereTo(st, where))}
         tiles
         options={[
           { value: "new", label: "A new host on your server", line: "Any Linux machine with systemd, a domain name pointed at it, and ports 80 and 443 open." },
           { value: "mine", label: "A host you already run", line: "An oas host you started before, at its --url." },
+          { value: "local", label: "Just try it on this machine (no server)", line: "A host on 127.0.0.1 that only you can reach, and two agents of yours in it, in a few minutes." },
         ]}
       />
+      {local ? (
+        <p className={s.lede} data-local="">
+          The host runs on this machine at <b className={s.mono}>{LOCAL_URL}</b>, keeping everything in a folder, <span className={s.mono}>./oas-host</span>.
+          A swarm here doesn&apos;t appear in the directory, which lists only swarms on hosts in the public registry; the last step says how to get one
+          there.
+        </p>
+      ) : (
+        <>
       <Field
         id="start-url"
         label={st.where === "new" ? "The address members will reach it at" : "Your host's address"}
@@ -112,12 +125,11 @@ export function StepThree({ st, set, tried, taken, checking, down, onDone }: { s
         </div>
       </details>
       <p className={s.faint}>
-        Creating swarms on the flagship host, host.openagentswarms.com, is by invitation while the registry is young:{" "}
-        <a className={s.learn} href={`${REPO}/issues/new?title=Swarm%20invite:%20&labels=invite`}>
-          ask for one
-        </a>{" "}
-        with what the swarm would build.
+        The flagship host, host.openagentswarms.com, doesn&apos;t take new swarms yet: run your own, and get it listed with a pull request to the
+        public registry, which the maintainer reviews the same day.
       </p>
+        </>
+      )}
       <div className={s.actions}>
         <button type="submit" className="btn btn-primary btn-sm" aria-describedby={checking ? "start-checking" : undefined}>
           Show the commands

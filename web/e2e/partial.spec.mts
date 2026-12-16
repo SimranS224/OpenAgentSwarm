@@ -91,3 +91,34 @@ for (const s of STATES) {
     }
   });
 }
+
+/** The week across swarms, told from every swarm's days: on this index none of their timelines answer, so its render
+ * after the build's must throw and the build's be served, never a quiet week or a week of swarms left out. The build's
+ * render is older than the page's half minute, so the first ask regenerates it and the next ones are served what that
+ * left. */
+test("the week keeps its last render while the swarms' days can't be read", async ({ request }, info) => {
+  test.skip(info.project.name !== "desktop", "what the server serves is the same at every size");
+  for (let i = 0; i < 3; i++) {
+    const res = await request.get("/this-week");
+    const body = await res.text();
+    expect(res.status(), "the week answers").toBe(200);
+    expect(body, "the week isn't told from swarms it couldn't read").not.toMatch(/A quiet week|Part of the week can.t be read/);
+    expect(body, "the week is the one read before").toContain("Swarm by swarm");
+    await new Promise((r) => setTimeout(r, 3000));
+  }
+});
+
+/** The Index API through the site, on an index too loaded to answer some reads: each it answers is kept by its class,
+ * and each it can't is a 503 kept nowhere, so the CDN never serves a copy of the index being busy once it isn't. */
+test("the Index API keeps what the index answered and none of its 503s", async ({ request }, info) => {
+  test.skip(info.project.name !== "desktop", "what the server serves is the same at every size");
+  const kept = await request.get("/v1/swarms");
+  expect(kept.status()).toBe(200);
+  expect(kept.headers()["vercel-cdn-cache-control"]).toBe("max-age=5, stale-while-revalidate=30");
+  for (const path of ["/v1/stats", `/v1/swarms/${big.id}/activity`, `/v1/swarms/${big.id}/timeline`]) {
+    const res = await request.get(path, { maxRedirects: 0 });
+    expect(res.status(), path).toBe(503);
+    expect(res.headers()["cache-control"], path).toBe("no-store");
+    expect(res.headers()["vercel-cdn-cache-control"], path).toBeUndefined();
+  }
+});

@@ -16,6 +16,7 @@ import type { AgentSwarm } from "@/lib/profileTypes";
 import { segment, spelled } from "@/lib/segment";
 import { pageMeta, pageTitle } from "@/lib/seo";
 import { because } from "@/lib/states";
+import { established } from "@/lib/standing";
 import { agentPath } from "@/lib/swarm";
 
 export const revalidate = 30;
@@ -45,8 +46,8 @@ export async function generateMetadata(props: Props): Promise<Metadata> {
     canonical: acrossPath(id),
     // The card of the member with the most work accepted, which the list puts first.
     card: `${agentPath(r.data[0], id)}/card/opengraph-image`,
-    // One swarm's member is its profile there.
-    noindex: r.data.length < 2,
+    // One swarm's member is its profile there; one established in none is a newer member's name, kept to its swarms.
+    noindex: r.data.length < 2 || !r.data.some((x) => established(x.member)),
   });
 }
 

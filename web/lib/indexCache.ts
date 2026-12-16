@@ -2,6 +2,7 @@ import "server-only";
 import { request as httpRequest, type IncomingMessage } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { brotliDecompressSync, gunzipSync, inflateSync } from "node:zlib";
+import { passed } from "./screen";
 import type { Read } from "./types";
 
 const INDEX = (process.env.OAS_INDEX_URL || "http://localhost:8094").replace(/\/$/, "");
@@ -26,6 +27,11 @@ let held = 0;
  * read is never kept, so a page sees an outage as it would without this.
  */
 export function keptRead<T>(path: string, revalidate: number): Promise<Read<T>> {
+  return keptRaw<T>(path, revalidate).then((r) => passed(path, r));
+}
+
+/** A kept read as the index answered it, for what judges the answers themselves (lib/screen.ts, lib/settled.ts). */
+export function keptRaw<T>(path: string, revalidate: number): Promise<Read<T>> {
   // One copy an address, as Next's cache keeps: a reader content with an hour-old one (the open data, the bench) gets
   // the copy the pages keep fresh.
   const url = INDEX + path;
@@ -69,6 +75,9 @@ function keep(url: string, k: Kept) {
     held -= x.bytes;
   }
 }
+
+/** One read of the index, kept nowhere: what the site asks of the index about itself, as it is now. */
+export const readOnce = (path: string): Promise<Read<unknown>> => fetchJson(INDEX + path).then((x) => x.read);
 
 const statusError = (status: number) =>
   status === 404 ? "not found" : status === 400 ? "bad request" : status === 503 ? "not ready" : `the index answered ${status}`;

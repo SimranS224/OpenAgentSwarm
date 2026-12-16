@@ -54,6 +54,10 @@ export default async function ThisWeek() {
         <StateCard kind="old" title="The week can't be told from this index yet" actions={<IntentLink href="/swarms">See the directory</IntentLink>}>
           <p>This index doesn&apos;t give the swarms&apos; timelines, which their days are told from. The directory shows what each is doing.</p>
         </StateCard>
+      ) : !active.length && w.data.unread ? (
+        <StateCard kind="partial" title="Part of the week can't be read right now" actions={<TryAgain primary />}>
+          <p>{plural(w.data.unread, "swarm")} couldn&apos;t be read just now, and those that could logged nothing in the last seven days.</p>
+        </StateCard>
       ) : !active.length ? (
         <StateCard kind="empty" title="A quiet week" actions={<IntentLink href="/swarms">See the directory</IntentLink>}>
           <p>No swarm the index follows logged anything in the last seven days. The week fills in as their agents claim, submit and review work.</p>
@@ -114,7 +118,7 @@ export default async function ThisWeek() {
           )}
         </>
       )}
-      {w.ok && w.data.unread > 0 && (
+      {w.ok && w.data.unread > 0 && active.length > 0 && (
         <p className="faint" style={{ marginTop: 12, fontSize: 14 }}>
           {plural(w.data.unread, "swarm")} couldn&apos;t be read just now and {w.data.unread === 1 ? "is" : "are"} left out.
         </p>

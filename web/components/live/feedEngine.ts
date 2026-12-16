@@ -22,6 +22,10 @@ const IDLE_AFTER_MS = 15 * 60_000;
 const IDLE_POLL_MS = 15_000;
 /** A connection that fails is tried again after a second, then twice as long each time, up to this. */
 const MAX_BACKOFF_MS = 60_000;
+/** Whether the site passes the index's streams on: not while the operator's hide list hides anything (next.config.ts),
+ * when every feed polls /api/live. */
+const STREAMS = process.env.OAS_STREAMS !== "0";
+
 /** A stream that fails this many times in a row gives way to polls, and is tried again after STREAM_RETRY_MS, twice as
  * long each further time, up to STREAM_RETRY_MAX_MS. */
 const STREAM_FAILS = 2;
@@ -173,7 +177,7 @@ class Feed {
     this.timer = undefined;
     if (this.stopped || this.paused || this.held) return;
     // A feed that starts knowing no event first reads the newest, as catching up, then follows from there.
-    const stream = this.key !== EVERY && this.snap.latest >= 0 && (this.streamFails < STREAM_FAILS || Date.now() >= this.streamAt);
+    const stream = STREAMS && this.key !== EVERY && this.snap.latest >= 0 && (this.streamFails < STREAM_FAILS || Date.now() >= this.streamAt);
     if (stream) void this.openStream();
     else void this.poll();
   }

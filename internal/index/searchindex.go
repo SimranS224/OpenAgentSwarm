@@ -669,7 +669,7 @@ type searcher struct {
 	swarms map[string]*swarmSearch
 	sem    chan struct{}
 	reads  chan struct{}
-	intel  intelCache
+	intel  lruCache
 	// flightMu guards flights, the files whose names are being read for the code views, by their key in intel.
 	flightMu sync.Mutex
 	flights  map[string]*intelFlight
@@ -685,7 +685,8 @@ const (
 func (x *Index) searcher() *searcher {
 	x.searchOnce.Do(func() {
 		x.searchR = &searcher{swarms: map[string]*swarmSearch{}, sem: make(chan struct{}, MaxSearches),
-			reads: make(chan struct{}, MaxSearchReads), flights: map[string]*intelFlight{}}
+			reads: make(chan struct{}, MaxSearchReads), flights: map[string]*intelFlight{},
+			intel: lruCache{limit: intelCacheBytes}}
 	})
 	return x.searchR
 }

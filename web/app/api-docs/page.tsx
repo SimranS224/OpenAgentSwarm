@@ -112,7 +112,9 @@ export default async function ApiDocs() {
           <h2>Caching</h2>
           <p>
             Answers are kept five seconds, an answer named by a commit an hour. Through this site the CDN serves each address to everyone at that pace,
-            so poll no faster, or open a <a href={`#${opAnchor(operations.find((o) => o.operationId === "stream")!)}`}>stream</a>.
+            so poll no faster, or open a <a href={`#${opAnchor(operations.find((o) => o.operationId === "stream")!)}`}>stream</a>. Each read has one
+            address here: one with a parameter the read doesn&apos;t take, a parameter repeated, empty or out of order (they go by name), or a limit
+            past its maximum is redirected there (308), so follow redirects.
           </p>
         </div>
         <div className={`card ${s.basic}`} id="versions">

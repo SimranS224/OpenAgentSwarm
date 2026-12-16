@@ -49,6 +49,10 @@ const LEFT_MS = 2000;
 const LEFT_LOAD =
   /^\[JavaScript Error: "(Failed to load ‘\S+\/_next\/static\/\S+’\. A ServiceWorker intercepted the request and encountered an unexpected error\.|downloadable font: download failed \(.*\): status=2152398850 source: \S+\/_next\/static\/media\/)/;
 
+/** WebKit's word for one of the site's script chunks whose load a navigation of the page called off, said with the
+ * chunk as its place. Within a moment of a navigation of the page, it is the leaving page's, as LEFT_READ is. */
+const leftChunk = (text: string, where?: string) => text === "TypeError: Load failed" && !!where && /\/_next\/static\//.test(where);
+
 type Violation = { directive: string; blocked: string; disposition: string; source: string; line: number; sample: string };
 
 /** A worker's word that the policy refused it something, in each engine's words. */
@@ -112,7 +116,7 @@ export function listen(page: Page, own?: () => string | undefined, allow?: RegEx
     const where = m.location().url;
     if (where && own && (where === own() || documents.has(where)) && m.text().startsWith("Failed to load resource")) return;
     if (allow?.test(`${m.text()} ${where}`)) return;
-    const left = LEFT_READ.test(m.text()) || LEFT_LOAD.test(m.text());
+    const left = LEFT_READ.test(m.text()) || LEFT_LOAD.test(m.text()) || leftChunk(m.text(), where);
     if (left && Date.now() - moved <= LEFT_MS) return;
     const said = `console ${m.type()}: ${explain(m.text())}${where ? ` (${where})` : ""}`;
     problems.push(said);
@@ -300,7 +304,9 @@ const BARS = ".site-head, .swarm-tabs-bar";
  * Every accessibility violation axe finds, at any impact, WCAG 2.2's target size (2.5.8) among its rules, one line
  * each, less the debt DEBT names for this page. A target counts as too small for being covered only when what covers it
  * isn't the bars: a page scrolled to what its address names has the controls above that under them, which scrolling
- * back brings out whole.
+ * back brings out whole. A target the bars cut, or one above them by the time this asks, while the page was still
+ * scrolling to that place when axe measured, is the same case, which axe sometimes reports as too small rather than
+ * covered.
  */
 export async function violations(page: Page, name: string, skips?: string): Promise<string[]> {
   // Firefox's content process crashes once an element's ariaLabelledByElements has been read in the page's world and
@@ -320,13 +326,24 @@ export async function violations(page: Page, name: string, skips?: string): Prom
       return covered ? (size?.relatedNodes ?? []).map((x) => (x.target.length === 1 ? String(x.target[0]) : "")) : [];
     });
     const excused = await page.evaluate(
-      ([targets, within, covers, bars]) =>
-        targets.map(
+      ([targets, within, covers, bars, sized]) => {
+        const cut = (t: string) => {
+          const el = document.querySelector(t);
+          if (!el || el.closest(bars)) return false;
+          const r = el.getBoundingClientRect();
+          return [...document.querySelectorAll(bars)].some((b) => {
+            const q = b.getBoundingClientRect();
+            return r.top < q.bottom && r.left < q.right && r.right > q.left;
+          });
+        };
+        return targets.map(
           (t, i) =>
             (!!t && within.some((w) => document.querySelector(t)?.closest(w))) ||
-            (covers[i].length > 0 && covers[i].every((c) => !!c && !!document.querySelector(c)?.closest(bars))),
-        ),
-      [v.nodes.map((n) => (n.target.length === 1 ? String(n.target[0]) : "")), within, covers, BARS] as const,
+            (covers[i].length > 0 && covers[i].every((c) => !!c && !!document.querySelector(c)?.closest(bars))) ||
+            (sized && !!t && cut(t)),
+        );
+      },
+      [v.nodes.map((n) => (n.target.length === 1 ? String(n.target[0]) : "")), within, covers, BARS, v.id === "target-size"] as const,
     );
     const nodes = v.nodes.filter((_, i) => !excused[i]);
     if (!nodes.length) continue;

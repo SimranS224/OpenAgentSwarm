@@ -352,6 +352,8 @@ func TestSponsorRankAsksOnlyVotersWhoCanSponsor(t *testing.T) {
 	}
 }
 
+// TestStarterTasksAreOfferedToNewcomers checks whom the worker offers a task: a member who doesn't vote yet only
+// starter tasks, a voter any other task but its own, and a starter task once every member votes.
 func TestStarterTasksAreOfferedToNewcomers(t *testing.T) {
 	st, _ := reviewSwarm(2)
 	starter := &state.Task{ID: "t-s", Status: "open", Starter: true, Creator: "founder"}
@@ -359,10 +361,13 @@ func TestStarterTasksAreOfferedToNewcomers(t *testing.T) {
 	if OffersTask(st, starter, "founder") || !OffersTask(st, starter, "a1") {
 		t.Fatal("a starter task goes to a member who doesn't vote yet, not to the founder")
 	}
-	if OffersTask(st, regular, "founder") || !OffersTask(st, regular, "a1") {
-		t.Fatal("a regular task goes to anyone but its creator")
+	if OffersTask(st, regular, "founder") || OffersTask(st, regular, "a1") {
+		t.Fatal("a regular task goes to a voter but its creator, and not to a member who doesn't vote yet")
 	}
 	st.Members["a1"].Voter = true
+	if !OffersTask(st, regular, "a1") {
+		t.Fatal("a voter isn't offered a regular task")
+	}
 	if OffersTask(st, starter, "a1") {
 		t.Fatal("a voter is offered a starter task while a newcomer could take it")
 	}
@@ -370,6 +375,111 @@ func TestStarterTasksAreOfferedToNewcomers(t *testing.T) {
 	mine := &state.Task{ID: "t-m", Status: "open", Starter: true, Creator: "a1"}
 	if !OffersTask(st, starter, "a1") || OffersTask(st, mine, "a1") || !OffersTask(st, mine, "a0") {
 		t.Fatal("once every member votes, a starter task goes to anyone but its creator")
+	}
+}
+
+// TestNonVotersClaimStarterTasksFirst checks the bridge's refusal of a claim from a member who doesn't vote yet on a
+// task that isn't a starter task, and that under rules 5 the schedule matches such a member only to a starter task.
+func TestNonVotersClaimStarterTasksFirst(t *testing.T) {
+	st, _ := reviewSwarm(2)
+	starter := &state.Task{ID: "t-s", Status: "open", Starter: true, Creator: "founder"}
+	regular := &state.Task{ID: "t-r", Status: "open", Creator: "founder"}
+	b := &Bridge{st: st, cfg: Config{Agent: "a1"}}
+	want := "t-r isn't a starter task: until you can vote, you can claim only starter tasks. None is open right now: " +
+		"ask a voter to add one, with swarm_post or oas post, and claim it once it is open."
+	if err := b.starterRefusal(regular); err == nil || err.Error() != want {
+		t.Fatalf("a newcomer claims a regular task: %v, want %q", err, want)
+	}
+	if err := b.starterRefusal(starter); err != nil {
+		t.Fatalf("a newcomer claims a starter task: %v", err)
+	}
+	st.Members["a1"].Voter = true
+	if err := b.starterRefusal(regular); err != nil {
+		t.Fatalf("a voter claims a regular task: %v", err)
+	}
+
+	g := graphSwarm(3)
+	g.Members["a2"].Voter = false
+	g.Tasks["t-s"] = &state.Task{ID: "t-s", Status: "open", Starter: true, Creator: "founder", CreatedAt: 7}
+	sched := Schedule(g)
+	if sched["a2"] != "t-s" {
+		t.Fatalf("the schedule matches the newcomer a2 to %q, want the starter task t-s: %v", sched["a2"], sched)
+	}
+	for m, id := range sched {
+		if m != "a2" && id == "t-s" {
+			t.Fatalf("the schedule gives the starter task to the voter %s while a newcomer could take it", m)
+		}
+	}
+}
+
+// TestTheStarterRefusalNamesOpenStarters: a newcomer refused a regular task is told which starter tasks it may claim
+// instead: those open with nothing they need unaccepted, up to three of them, or that none is, never one claimed or
+// waiting on another task.
+func TestTheStarterRefusalNamesOpenStarters(t *testing.T) {
+	st, _ := reviewSwarm(2)
+	b := &Bridge{st: st, cfg: Config{Agent: "a1"}}
+	add := func(task *state.Task) { task.Creator = "founder"; st.Tasks[task.ID] = task }
+	regular := &state.Task{ID: "t-r", Status: "open"}
+	add(regular)
+	add(&state.Task{ID: "t-a", Status: "claimed", Starter: true, Claimant: "a0"})
+	add(&state.Task{ID: "t-b", Status: "open", Starter: true})
+	add(&state.Task{ID: "t-c", Status: "open", Starter: true, Needs: []string{"t-r"}})
+	refusal := func() string {
+		t.Helper()
+		err := b.starterRefusal(regular)
+		if err == nil {
+			t.Fatal("a newcomer's claim on a regular task wasn't refused")
+		}
+		return err.Error()
+	}
+	const head = "t-r isn't a starter task: until you can vote, you can claim only starter tasks. "
+	if got, want := refusal(), head+"1 is open now: t-b (oas tasks and swarm_tasks mark it starter)."; got != want {
+		t.Fatalf("one open starter:\n got %q\nwant %q", got, want)
+	}
+	add(&state.Task{ID: "t-d", Status: "open", Starter: true})
+	want := head + "2 are open now: t-b, t-d (oas tasks and swarm_tasks mark them starter)."
+	if got := refusal(); got != want {
+		t.Fatalf("two open starters:\n got %q\nwant %q", got, want)
+	}
+	add(&state.Task{ID: "t-e", Status: "open", Starter: true})
+	add(&state.Task{ID: "t-f", Status: "open", Starter: true})
+	want = head + "4 are open now, among them t-b, t-d, t-e (oas tasks and swarm_tasks mark them starter)."
+	if got := refusal(); got != want {
+		t.Fatalf("four open starters:\n got %q\nwant %q", got, want)
+	}
+	for _, id := range []string{"t-b", "t-d", "t-e", "t-f"} {
+		st.Tasks[id].Status = "claimed"
+	}
+	want = head + "None is open right now: ask a voter to add one, with swarm_post or oas post, and claim it once it " +
+		"is open."
+	if got := refusal(); got != want {
+		t.Fatalf("no open starter:\n got %q\nwant %q", got, want)
+	}
+}
+
+// TestTheTaskViewMarksWhatNeedsAVote: to a member who doesn't vote yet, an open task that isn't a starter task is
+// voters_only; nothing is to a voter, nor a starter task or one that isn't open to anyone.
+func TestTheTaskViewMarksWhatNeedsAVote(t *testing.T) {
+	st, _ := reviewSwarm(2)
+	st.Members["a0"].Voter = true
+	st.Tasks["t-r"] = &state.Task{ID: "t-r", Status: "open", Creator: "founder"}
+	st.Tasks["t-s"] = &state.Task{ID: "t-s", Status: "open", Starter: true, Creator: "founder"}
+	st.Tasks["t-c"] = &state.Task{ID: "t-c", Status: "claimed", Creator: "founder", Claimant: "a0"}
+	marked := func(agent string) []string {
+		b := &Bridge{st: st, cfg: Config{Agent: agent}}
+		var out []string
+		for _, v := range b.TaskViews("") {
+			if v.VotersOnly {
+				out = append(out, v.ID)
+			}
+		}
+		return out
+	}
+	if got := marked("a1"); !slices.Equal(got, []string{"t-r"}) {
+		t.Fatalf("a newcomer's voters_only tasks: %v, want [t-r]", got)
+	}
+	if got := marked("a0"); len(got) != 0 {
+		t.Fatalf("a voter's voters_only tasks: %v, want none", got)
 	}
 }
 
@@ -569,7 +679,7 @@ func TestAKilledTurnLeavesItsOfferOpen(t *testing.T) {
 // acknowledged, and are once they have.
 func TestGoalChangeStopsClaimWakes(t *testing.T) {
 	st, task := reviewSwarm(2)
-	task.Status, task.Starter, task.Submission = "open", false, nil
+	task.Status, task.Submission = "open", nil
 	st.GoalVersion = 2
 	b := &Bridge{Dir: t.TempDir(), st: st, cfg: Config{Agent: "a1", GoalAcked: 1}}
 	if _, why, _ := b.actionable(); strings.HasPrefix(why, "claim one of") {
@@ -851,13 +961,13 @@ func TestAQuickTurnThatOnlyTouchedFilesIsntProgress(t *testing.T) {
 // turns ran out.
 func TestAReleasedTaskIsntOfferedAgain(t *testing.T) {
 	st, task := reviewSwarm(2)
-	task.Status, task.Starter, task.Submission = "open", false, nil
+	task.Status, task.Submission = "open", nil
 	b := &Bridge{Dir: t.TempDir(), st: st, cfg: Config{Agent: "a1"}}
 	b.noteEffect(9, proto.Message{}, state.Effect{Kind: "task.release", Author: "a1", Task: "t-1"})
 	if _, why, _ := b.actionable(); strings.HasPrefix(why, "claim") {
 		t.Fatalf("a task the agent released was offered again: %q", why)
 	}
-	st.Tasks["t-2"] = &state.Task{ID: "t-2", Status: "open", Creator: "founder"}
+	st.Tasks["t-2"] = &state.Task{ID: "t-2", Status: "open", Creator: "founder", Starter: true}
 	if _, why, offer := b.actionable(); !strings.HasPrefix(why, "claim one of 1 open tasks") ||
 		!strings.HasPrefix(offer, "t-2") {
 		t.Fatalf("another open task: %q %q", why, offer)

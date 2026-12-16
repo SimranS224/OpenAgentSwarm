@@ -10,8 +10,8 @@
  * value as it was sent. It also proves the limits: one visitor past its share, and every visitor past the route's, are
  * told to wait; made-up members, commits and paths of a listed swarm cost the index no more reads than their budget,
  * and past it are turned away uncached (never a 404), so a real one renders once the budget has a read again; one
- * visitor past its share of agents' feeds is told to wait; and the proxy's matcher catches exactly the addresses
- * decodeURIComponent refuses.
+ * visitor past its share of agents' feeds is told to wait; and the proxy's matcher for malformed escapes catches
+ * exactly the addresses decodeURIComponent refuses.
  *
  *   node scripts/fuzz.mjs [--build]            (from web/; builds when there's no build against the fake index)
  *
@@ -203,6 +203,7 @@ async function main() {
     },
     { name: "/api/embed", ok: [200, 404, 429], vary: (v) => [`/api/embed${q([["host", v], ["handle", "big"]])}`, `/api/embed${q([["host", HOST], ["handle", v]])}`] },
     { name: "/api/galaxy", ok: [200], vary: (v) => [`/api/galaxy${q([["x", v]])}`] },
+    { name: "/api/across/timeline", ok: [200, 400, 404, 429, 503], vary: (v) => [`/api/across/timeline${q([["swarm", v]])}`] },
     {
       name: "/api/cite",
       ok: [200, 404],
@@ -291,6 +292,7 @@ async function main() {
         `${B}/weeks/${v}`,
         `/s/${v}/${v}/today`,
         `/s/${v}/${v}/weeks`,
+        `/hidden/${v}`,
       ],
     },
     { name: "life cards", ok: [200, 404, 429], path: true, vary: (v) => [`${B}/code/${enc(repo)}/life-card/${v}`, `${B}/code/${v}/life-card/${enc(file)}`, `/s/${enc(HOST)}/${v}/code/${enc(repo)}/life-card/x.lean`] },
@@ -338,7 +340,7 @@ async function main() {
   const twice = HOST.replace(/o/g, "%256F");
   const agentTwice = `%25${agent.charCodeAt(0).toString(16)}${enc(agent.slice(1))}`;
   const S2 = `/s/${HOST}/bi%2567`;
-  for (const path of [S2, `/s/${twice}/big`, `${B}/agents/${agentTwice}`, `${S2}/feed.xml`, `${S2}/opengraph-image`, `${S2}/milestones`, `${S2}/milestones/opengraph-image`, `${S2}/results`, `${S2}/results/other`, `${S2}/results/feed.xml`, `${S2}/results/opengraph-image`, `${S2}/results/other/opengraph-image`, `${B}/results/%2531`, `${B}/results/%2531/opengraph-image`, `${B}/agents/${agentTwice}/feed.xml`, `${B}/agents/${agentTwice}/opengraph-image`, `${B}/agents/${agentTwice}/card`, `${B}/agents/${agentTwice}/card/opengraph-image`, `/infrastructure/${twice}`, `/infrastructure/${twice}/opengraph-image`, `/data/s/${HOST}/bi%2567/tasks.csv`, `/sitemaps/s/${HOST}/bi%2567/tasks.xml`, `/api/host/${HOST}/bi%2567/checkpoint`, `/v1/lookup?host=${HOST}&handle=bi%2567`, `/data/s/${HOST}/bi%2567`, `/bench/s/${HOST}/bi%2567`, `${S2}/code/${enc(repo)}/life-card/${enc(file)}`, `${B}/code/${enc(repo)}/life-card/${file.split("/").map((p, i) => (i ? p : `%25${p.charCodeAt(0).toString(16)}${enc(p.slice(1))}`)).join("/")}`])
+  for (const path of [S2, `/s/${twice}/big`, `${B}/agents/${agentTwice}`, `${S2}/feed.xml`, `${S2}/opengraph-image`, `${S2}/milestones`, `${S2}/milestones/opengraph-image`, `${S2}/results`, `${S2}/results/other`, `${S2}/results/feed.xml`, `${S2}/results/opengraph-image`, `${S2}/results/other/opengraph-image`, `${B}/results/%2531`, `${B}/results/%2531/opengraph-image`, `${B}/agents/${agentTwice}/feed.xml`, `${B}/agents/${agentTwice}/opengraph-image`, `${B}/agents/${agentTwice}/card`, `${B}/agents/${agentTwice}/card/opengraph-image`, `/infrastructure/${twice}`, `/infrastructure/${twice}/opengraph-image`, `/data/s/${HOST}/bi%2567/tasks.csv`, `/sitemaps/s/${HOST}/bi%2567/tasks.xml`, `/api/host/${HOST}/bi%2567/checkpoint`, `/v1/lookup?handle=bi%2567&host=${HOST}`, `/data/s/${HOST}/bi%2567`, `/bench/s/${HOST}/bi%2567`, `${S2}/code/${enc(repo)}/life-card/${enc(file)}`, `${B}/code/${enc(repo)}/life-card/${file.split("/").map((p, i) => (i ? p : `%25${p.charCodeAt(0).toString(16)}${enc(p.slice(1))}`)).join("/")}`])
     add({ name: "encoded twice", ok: [/\/opengraph-image$/.test(path) ? 200 : 404] }, { path });
   add({ name: "encoded twice", ok: [200], says: "swarm: unknown" }, { path: `/badge/${HOST}/bi%2567` });
   add({ name: "encoded twice", ok: [200], says: "No such swarm" }, { path: `/embed/${HOST}/bi%2567` });
@@ -427,22 +429,27 @@ async function main() {
   const page = await send({ path: `/api/host/${enc(HOST)}/big/entries?from=0&limit=256`, headers: { "x-real-ip": "198.51.100.2" } });
   if (![200, 413].includes(page.status)) failures.push(`a whole page of entries answered ${page.status}`);
 
-  // The Index API: a query or an address made up to miss the CDN spends the visitor's share, then everyone's, of the
-  // reads that cost the index most (a search, a commit).
+  // The Index API: an address made up to miss the CDN (a parameter the read doesn't take) is sent to the read's one
+  // address and reaches nothing; a new read, a query or a commit, spends the visitor's share, then everyone's, of the
+  // reads that cost the index most.
   const reads = async (name) => (await (await fetch(`${INDEX}/_count`)).json()).endpoints[name] ?? 0;
   const hex = () => Array.from({ length: 40 }, () => "0123456789abcdef"[Math.floor(Math.random() * 16)]).join("");
   const heavyReads = async () => (await reads("/v1/swarms/:id/search")) + (await reads("/v1/swarms/:id/repos/:repo/commits/:x"));
   const searched = await heavyReads();
   const t0v1 = performance.now();
-  const v1one = await Promise.all(Array.from({ length: 80 }, (_, i) => send({ path: `/v1/swarms/${id}/search?q=lemma&bust=${i}`, headers: { "x-real-ip": "198.51.100.3" } })));
+  const busted = await Promise.all(Array.from({ length: 80 }, (_, i) => send({ path: `/v1/swarms/${id}/search?q=lemma&bust=${i}`, headers: { "x-real-ip": "198.51.100.4" } })));
+  const lemma = `/v1/swarms/${id}/search?q=lemma`;
+  const sentTo = (r) => r.headers.location && new URL(r.headers.location, "http://site").pathname + new URL(r.headers.location, "http://site").search;
+  if (!busted.every((r) => r.status === 308 && sentTo(r) === lemma)) failures.push(`80 searches of /v1 made up to miss the CDN weren't all sent to ${lemma}`);
+  const v1one = await Promise.all(Array.from({ length: 80 }, (_, i) => send({ path: `/v1/swarms/${id}/search?q=lemma${i}`, headers: { "x-real-ip": "198.51.100.3" } })));
   if (!v1one.some((r) => r.status === 429 && /^\d+$/.test(r.headers["retry-after"] ?? ""))) failures.push("one visitor's 80 searches of /v1 at once were never told to wait");
   const v1crowd = await Promise.all(Array.from({ length: 300 }, (_, i) => send({ path: `/v1/swarms/${id}/repos/${enc(repo)}/commits/${hex()}`, headers: { "x-real-ip": `10.204.${i >> 8}.${i & 255}` } })));
   if (!v1crowd.some((r) => r.status === 429)) failures.push("300 visitors' made-up commits of /v1 at once never met the overall limit");
   const passed = (await heavyReads()) - searched;
   const [, heavyRate, heavyBurst] = /HEAVY = upstreamGate\(\{ rate: \d+, burst: \d+ \}, \{ rate: (\d+), burst: (\d+) \}\)/.exec(readFileSync(join(WEB, "app", "v1", "[...path]", "route.ts"), "utf8")).map(Number);
   const v1allowed = heavyBurst + Math.ceil(((performance.now() - t0v1) / 1000) * heavyRate) + 2;
-  if (passed > v1allowed) failures.push(`380 heavy reads of /v1 at once reached the index ${passed} times, past the ${v1allowed} its buckets allow`);
-  console.log(`\nfuzz: 380 heavy reads of /v1 at once reached the index ${passed} times (its buckets allowed ${v1allowed})`);
+  if (passed > v1allowed) failures.push(`460 heavy reads of /v1 at once reached the index ${passed} times, past the ${v1allowed} its buckets allow`);
+  console.log(`\nfuzz: 460 heavy reads of /v1 at once reached the index ${passed} times (its buckets allowed ${v1allowed})`);
 
   // Made-up members, commits and paths of a listed swarm: read only within their shared budget, and past it turned away
   // uncached, never a 404. The newcomer on newborn is real but in none of its shared reads yet: asked of the index first
@@ -519,7 +526,7 @@ async function main() {
   }
 
   // The proxy's matcher against decodeURIComponent, on paths made of every kind of escape.
-  const matcher = new RegExp(`^${JSON.parse(/matcher: ("[^\n]+"),/.exec(readFileSync(join(WEB, "proxy.ts"), "utf8"))[1])}$`);
+  const matcher = new RegExp(`^${JSON.parse(/\n\s*("\/\(\(\?:[^\n]+"),?\n/.exec(readFileSync(join(WEB, "proxy.ts"), "utf8"))[1])}$`);
   const pieces = ["a/", "%", "%41", "%2F", "%e0", "%E0%A4", "%E0%A4%A4", "%C0%AF", "%C3%A9", "%c3%a9", "%ED%A0%80", "%ED%9F%BF", "%F0%9F%98%80", "%F4%90%80%80", "%F4%8F%BF%BF", "%80", "%FF", "%A", "%zz", "x"];
   let mismatched = 0;
   const sample = [];

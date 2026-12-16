@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -13,9 +14,10 @@ import (
 )
 
 // TestOasClaimHoldsTwoTasksAtMost runs a founder and two members on a host in this process, each with a bridge, and
-// drives them with oas commands. By default a member claims beside one submission waiting for review, but not beside a
-// claimed task nor beside two submissions, and the refusal names what it holds; a member who joined with
-// --max-claims 1 is refused beside one submission; and once a submission is accepted, the member claims again.
+// drives them with oas commands. A member who doesn't vote yet is refused a task that isn't a starter task. By default
+// a member claims beside one submission waiting for review, but not beside a claimed task nor beside two submissions,
+// and the refusal names what it holds; a member who joined with --max-claims 1 is refused beside one submission; and
+// once a submission is accepted, the member claims again.
 func TestOasClaimHoldsTwoTasksAtMost(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -80,15 +82,19 @@ func TestOasClaimHoldsTwoTasksAtMost(t *testing.T) {
 		})
 	}
 	var tasks []string
-	for i := 0; i < 5; i++ {
-		out, err := oas("founder", "task-create", "--title", "Write an otter fact", "--body", "One sourced sentence",
-			"--criteria", "Has a source")
+	for i := 0; i < 6; i++ {
+		args := []string{"--title", "Write an otter fact", "--body", "One sourced sentence", "--criteria", "Has a source"}
+		if i < 5 {
+			args = append(args, "--starter")
+		}
+		out, err := oas("founder", "task-create", args...)
 		var res struct{ Task string }
 		if err != nil || json.Unmarshal([]byte(out), &res) != nil || res.Task == "" {
 			t.Fatalf("task-create: %v %s", err, out)
 		}
 		tasks = append(tasks, res.Task)
 	}
+	regular := tasks[5]
 	must := func(agent, cmd string, args ...string) {
 		t.Helper()
 		if out, err := oas(agent, cmd, args...); err != nil {
@@ -120,6 +126,10 @@ func TestOasClaimHoldsTwoTasksAtMost(t *testing.T) {
 		}
 	}
 
+	starters := slices.Sorted(slices.Values(tasks[:5]))
+	refused("alice", regular, regular+" isn't a starter task: until you can vote, you can claim only starter tasks. "+
+		"5 are open now, among them "+strings.Join(starters[:3], ", ")+
+		" (oas tasks and swarm_tasks mark them starter).")
 	must("alice", "claim", tasks[0])
 	const fact = "Otters hold hands while they sleep."
 	if err := os.WriteFile(filepath.Join(ws("alice"), "fact.txt"), []byte(fact), 0o644); err != nil {

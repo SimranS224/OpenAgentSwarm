@@ -329,6 +329,10 @@ func (r *rehearsal) oas(machine string, args []string) step {
 	if len(args) > 1 && (name == "standby" || name == "registry") {
 		name += " " + args[1]
 	}
+	if name == "registry check" {
+		// The guides' hosts are on loopback here, which the check refuses unless told it's a test.
+		args = slices.Insert(slices.Clone(args), 2, "--allow-loopback")
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	again := readOnly[name] && !slices.Contains(args, "--apply")

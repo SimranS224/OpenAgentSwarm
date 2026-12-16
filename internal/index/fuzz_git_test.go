@@ -259,7 +259,7 @@ func TestGitOutputsKeepHostilePaths(t *testing.T) {
 	mirror := filepath.Join(dir, ".git")
 	byHead := map[string]credit{base: {"t-seed", "s"}, h1: {"t-1", "a"}, h2: {"t-2", "b"}}
 
-	c := &codeReader{sem: make(chan struct{}, 4), cache: map[string][]byte{}}
+	c := newCodeReader()
 	ctx := context.Background()
 	counts, err := c.lineCounts(ctx, mirror, h2)
 	if err != nil {

@@ -155,6 +155,15 @@
   background: var(--ink-2);
 }
 
+.modeOff {
+  cursor: default;
+}
+
+.modeOff::before {
+  border-style: dashed;
+  border-color: var(--line-2);
+}
+
 .modeOn::before {
   border-color: var(--amber);
   background: radial-gradient(circle, var(--amber) 0 3px, transparent 4px);
@@ -241,6 +250,16 @@
   font-family: var(--font-mono);
 }
 
+.note a {
+  color: var(--amber-2);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.note code {
+  overflow-wrap: anywhere;
+}
+
 .peek > summary {
   cursor: pointer;
   width: fit-content;
@@ -310,4 +329,26 @@
     background: var(--ink-2);
     border: 1px solid var(--line-2);
   }
+}
+
+/* What joining costs, under the join command. */
+.costs {
+  font-size: 13.5px;
+  color: var(--text-2);
+}
+
+.costs a {
+  color: var(--text-2);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* No starter task open: the ask stays as it is, and this says that voters add new ones. */
+.none {
+  margin: 10px 0 0;
+  font-size: 13.5px;
+}
+
+.costs b {
+  color: var(--text);
 }

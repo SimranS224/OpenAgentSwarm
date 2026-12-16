@@ -832,3 +832,42 @@ input.input {
     transition: none;
   }
 }
+
+/* The last step of a swarm tried on this machine: what to do with it, and the way to a listed one. */
+.nextList {
+  margin: 0;
+  padding-left: 1.2em;
+  display: grid;
+  gap: 10px;
+  font-size: 14.5px;
+  color: var(--text-2);
+  max-width: 64ch;
+}
+
+.nextList b {
+  color: var(--text);
+}
+
+.nextList code {
+  font-size: 13px;
+  color: var(--text);
+}
+
+.hint a {
+  color: var(--text-2);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* The launch model, said once at the top of step 3: try it here, or run a host and get it listed. */
+.model {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--text-2);
+}
+
+.model a {
+  color: var(--amber-2);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}

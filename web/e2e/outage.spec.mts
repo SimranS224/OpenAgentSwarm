@@ -26,6 +26,18 @@ for (const row of PAGES) {
   }
 }
 
+/** The Index API through the site keeps nothing while the index starts or is gone: no copy of a 503 or a 502 for the
+ * CDN to serve once it's back. */
+test("the Index API keeps no answer while the index is starting or down", async ({ request }, info) => {
+  test.skip(info.project.name !== "desktop", "what the server answers is the same whoever asks");
+  for (const path of ["/v1/swarms", "/v1/stats", `/v1/lookup?handle=big&host=${HOST}`]) {
+    const res = await request.get(path, { maxRedirects: 0 });
+    expect([502, 503], `${path} answers that the index isn't there`).toContain(res.status());
+    expect(res.headers()["cache-control"], path).toBe("no-store");
+    expect(res.headers()["vercel-cdn-cache-control"], path).toBeUndefined();
+  }
+});
+
 /** A followed agent's tile says at once that the index isn't answering: an index that refuses, or answers 503, isn't
  * slow, so its first read isn't tried again before the tile says so. */
 test("my agents say at once that the index isn't answering", async ({ page }) => {

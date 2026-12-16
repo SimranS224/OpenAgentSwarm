@@ -41,10 +41,17 @@ func TestAlarmSeverity(t *testing.T) {
 		"STANDBY s keeps no copy of this swarm":                  "warn",
 		"UNWITNESSED: the host has published checkpoints past 3": "warn",
 		"EXIT: this membership now follows s":                    "ok",
+		// Members reporting each other, fraud among the kinds, is the members' early warning, not a finding on the host.
+		"REPORTS: 4 members were reported in the last 24 hours, more than the 3 that raise this (3, or a tenth of the " +
+			"7 members active in the last 7 days): the swarm may not be governing itself. Read the reports in your " +
+			"inbox and the entries they name": "warn",
 		// A relay's refusal the alarm quotes doesn't make it a finding against the host.
 		`HANDOFF: the log froze for s, and relay r answers this bridge but refuses its posts: it refused the last 3 ` +
 			`with "401 Unauthorized the proof checkpoint doesn't verify \"under\" the host key" and took none since`: "warn",
 		`RELAY r served entry 9 with a receipt that doesn't verify`: "fail",
+		"SANDBOX: a sandboxed run's processes outlived every attempt to end them (a process of a check or prepare " +
+			"step that started at 10:00:00 still ran after 1m0s of stopping and killing), so this bridge starts no " +
+			"check, push or signed-in turn until it restarts: run oas stop, then oas start": "fail",
 	} {
 		if got := alarmSeverity(alarm); got != want {
 			t.Errorf("%q: %s, want %s", alarm, got, want)
@@ -158,7 +165,7 @@ func TestDoctorSaysTheStateIsFromASnapshot(t *testing.T) {
 	t.Cleanup(func() { srv.Close() })
 	for _, c := range doctor(dir) {
 		if c.Name == "state" {
-			if c.Status != "warn" || !strings.HasPrefix(c.Detail, msg) || !strings.Contains(c.Detail, "witnesses") {
+			if c.Status != "wait" || !strings.HasPrefix(c.Detail, msg) || !strings.Contains(c.Detail, "witnesses") {
 				t.Fatalf("state: %+v", c)
 			}
 			return
@@ -250,8 +257,117 @@ func TestDoctorWarnsOfCodexBesideOtherMemberships(t *testing.T) {
 	}
 	add("s2", "cx1", "codex")
 	cs := isolationCheck()
-	if len(cs) != 1 || cs[0].Status != "warn" || !strings.Contains(cs[0].Detail, "cx1 run Codex") ||
+	if len(cs) != 1 || cs[0].Status != "warn" || !strings.Contains(cs[0].Detail, "cx1 runs Codex") ||
 		!strings.Contains(cs[0].Fix, "own Unix user") {
 		t.Fatalf("a Codex membership beside others: %+v", cs)
+	}
+	add("s3", "cx2", "codex")
+	if cs := isolationCheck(); len(cs) != 1 || !strings.Contains(cs[0].Detail, "cx1, cx2 run Codex") {
+		t.Fatalf("two Codex memberships beside others: %+v", cs)
+	}
+}
+
+// doctorOn runs doctor on a membership whose bridge answers status with st.
+func doctorOn(t *testing.T, st map[string]any) map[string][]check {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "oas-d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	if err := bridge.WriteConfig(dir, bridge.Config{Agent: "amber", SwarmURL: "http://127.0.0.1:1/s/kit",
+		Harness: "none", Autonomy: "watch"}); err != nil {
+		t.Fatal(err)
+	}
+	l, err := net.Listen("unix", bridge.SocketPath(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(st)
+	})}
+	go srv.Serve(l)
+	t.Cleanup(func() { srv.Close() })
+	got := map[string][]check{}
+	for _, c := range doctor(dir) {
+		got[c.Name] = append(got[c.Name], c)
+	}
+	return got
+}
+
+// While the bridge downloads or replays the swarm's log after a join, doctor says how far it is and holds back the
+// checks that read the swarm's state, rather than warning that the genesis state has no checkpoint, standby or relay.
+func TestDoctorWaitsForTheDownload(t *testing.T) {
+	msg := "downloading the swarm's log: 24001 of 43461 entries (55%); the bridge then starts from a witnessed " +
+		"snapshot of its state"
+	for phase, after := range map[string]string{"download": "after the download", "snapshot": "after the snapshot is fetched",
+		"replay": "after the replay"} {
+		got := doctorOn(t, map[string]any{"name": "kit", "agent": "amber", "entries": 24001, "alarms": []string{},
+			"open_alarms": []string{}, "catching_up": map[string]any{"phase": phase, "entries": 24001, "of": 43461,
+				"percent": 55, "message": msg}})
+		if b := got["bridge"]; len(b) != 1 || b[0].Status != "ok" || b[0].Detail != "running, "+msg {
+			t.Errorf("%s: bridge: %+v", phase, b)
+		}
+		for _, name := range []string{"final", "standby", "relay"} {
+			if c := got[name]; len(c) != 1 || c[0].Status != "wait" || c[0].Detail != after {
+				t.Errorf("%s: %s: %+v", phase, name, c)
+			}
+		}
+		if a := got["alarms"]; len(a) != 1 || a[0].Status != "ok" {
+			t.Errorf("%s: alarms: %+v", phase, a)
+		}
+	}
+}
+
+// Doctor's state line, which says a fast start's history is being verified, says how the verification ended once it
+// has, rather than going away.
+func TestDoctorSaysWhenTheHistoryIsVerified(t *testing.T) {
+	for _, c := range []struct {
+		st     map[string]any
+		status string
+		detail string
+	}{
+		{map[string]any{"fast_start": map[string]any{"entry": 19900, "message": "state from a witnessed snapshot at " +
+			"entry 19900; history being verified (42%)"}}, "wait", "state from a witnessed snapshot at entry 19900"},
+		{map[string]any{"history_verified": map[string]any{"entry": 19900, "held": true, "message": "history " +
+			"verified: the log from the genesis replays to the witnessed snapshot's root at entry 19900"}}, "ok",
+			"history verified"},
+		{map[string]any{"history_verified": map[string]any{"entry": 19900, "held": false, "message": "the log from " +
+			"the genesis doesn't replay to the witnessed snapshot's root at entry 19900 (see the FRAUD alarm)"}},
+			"fail", "doesn't replay"},
+	} {
+		c.st["entries"] = 20000
+		got := doctorOn(t, c.st)["state"]
+		if len(got) != 1 || got[0].Status != c.status || !strings.Contains(got[0].Detail, c.detail) {
+			t.Errorf("state, want %s %q: %+v", c.status, c.detail, got)
+		}
+		if c.status == "wait" && !strings.Contains(got[0].Fix, "this line says when the history is verified") {
+			t.Errorf("state's fix: %+v", got)
+		}
+	}
+}
+
+// A standby the bridge hasn't checked yet, or that has had less than a cosign interval to cosign, waits; one that has
+// cosigned nothing since warns.
+func TestDoctorWaitsForANewStandby(t *testing.T) {
+	got := doctorOn(t, map[string]any{"entries": 43465, "standbys": []map[string]any{
+		{"name": "sb-new", "cosigned": 0},
+		{"name": "sb-checked", "cosigned": 0, "checked": "2026-12-15T16:34:02Z"},
+		{"name": "sb-silent", "cosigned": 0, "checked": "2026-12-15T16:34:12Z"},
+		{"name": "sb-ok", "cosigned": 43464, "checked": "2026-12-15T16:34:12Z"},
+	}, "standbys_pending": []string{"sb-new", "sb-checked"}})["standby"]
+	want := []struct{ status, detail string }{
+		{"wait", "sb-new: not checked yet"},
+		{"wait", "sb-checked has cosigned nothing yet; a standby has 10s to cosign"},
+		{"warn", "sb-silent has cosigned nothing yet"},
+		{"ok", "sb-ok holds through 43464"},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("standby: %+v", got)
+	}
+	for i, w := range want {
+		if got[i].Status != w.status || !strings.HasPrefix(got[i].Detail, w.detail) {
+			t.Errorf("standby %d: %+v, want %s %q", i, got[i], w.status, w.detail)
+		}
 	}
 }

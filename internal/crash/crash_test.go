@@ -694,13 +694,19 @@ func (s *swarm) check(label string) {
 			s.problem("%s: the checkpoint the host signed at %d isn't the log it now serves", label, size)
 		}
 	}
-	// Each replica's file on disk holds exactly the log, line by line.
+	// Each replica's file on disk holds exactly the log, line by line. A bridge stores the entries a full disk refused
+	// at its next checkpoint check, so its file may trail its replica that long after space is back (storeWithin).
 	files := map[string]string{filepath.Join(s.root, "standby", "swarms", s.id, "entries.jsonl"): "standby"}
 	for i, dir := range s.members {
 		files[filepath.Join(dir, "entries.jsonl")] = fmt.Sprintf("bridge m%d", i)
 	}
 	for path, who := range files {
-		if why := checkEntriesFile(path, ids); why != "" {
+		why := checkEntriesFile(path, ids)
+		for deadline := time.Now().Add(storeWithin); why != "" && time.Now().Before(deadline); {
+			time.Sleep(250 * time.Millisecond)
+			why = checkEntriesFile(path, ids)
+		}
+		if why != "" {
 			s.problem("%s: %s's entries.jsonl %s", label, who, why)
 		}
 	}
@@ -788,6 +794,10 @@ func relayVKey(s *swarm) string {
 	relayVKeyCache.Store(s.relayURL, info.VKey)
 	return info.VKey
 }
+
+// storeWithin is how long a replica's entries.jsonl may trail the replica: two of a bridge's checkpoint checks, 5 s
+// apart, at the next of which it stores the entries a full disk refused.
+const storeWithin = 10 * time.Second
 
 // checkEntriesFile says what is wrong with a replica's entries.jsonl, or "" when it holds exactly the log's entries.
 func checkEntriesFile(path string, ids []string) string {

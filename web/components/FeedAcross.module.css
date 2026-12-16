@@ -1,0 +1,22 @@
+/* The home feed's word on what it shows, and its count of newer members' activity, in the feed's own type. */
+
+.about {
+  margin: -2px 18px 10px;
+  color: var(--text-3);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.newcomers {
+  margin: 0;
+  padding: 11px 18px 12px;
+  border-top: 1px solid var(--line);
+  color: var(--text-2);
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+
+.count {
+  font-weight: 650;
+  color: var(--text);
+}

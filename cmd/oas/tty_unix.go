@@ -10,6 +10,15 @@ func isTTY(fd uintptr) bool {
 	return err == nil
 }
 
+// ttyWidth is the terminal fd's width in columns, or 0 when it isn't a terminal or doesn't say.
+func ttyWidth(fd uintptr) int {
+	ws, err := unix.IoctlGetWinsize(int(fd), unix.TIOCGWINSZ)
+	if err != nil {
+		return 0
+	}
+	return int(ws.Col)
+}
+
 // readHidden reads a line from the terminal fd without echoing it. Off a terminal it reads the line as it comes.
 func readHidden(fd uintptr) (string, error) {
 	old, err := unix.IoctlGetTermios(int(fd), ioctlReadTermios)

@@ -24,6 +24,8 @@ export type Flow = {
   mine?: boolean;
   /** When the visitor stopped watching this name: the page asks the index nothing more about it until they watch again. */
   dismissed?: number;
+  /** When the visitor copied this name's join command or said they ran it: from then on the page watches for it. */
+  ran?: number;
 };
 
 export const HARNESS_IDS: Harness[] = ["claude-code", "codex", "hermes", "mcp"];
@@ -31,6 +33,8 @@ export const OS_IDS: OS[] = ["mac", "linux", "windows"];
 export const OS_LABEL: Record<OS, string> = { mac: "macOS", linux: "Linux", windows: "Windows" };
 
 export const MAX_TURNS = 500;
+/** The daily turn limit the page fills in when the visitor lets the bridge wake their agent: theirs to change or clear. */
+export const DEFAULT_TURNS = 20;
 
 /**
  * The address's part of a flow, as #s=host/handle&h=codex&os=linux&a=cx-calm-wren. Anyone can write an address, so it
@@ -72,7 +76,7 @@ export function readHash(hash: string): Partial<Flow> | undefined {
 
 /** A flow as storage keeps it: its address part, and what only the visitor chose: a link, how the agent works, its name. */
 export const storedFlow = (f: Flow) =>
-  JSON.stringify({ hash: flowHash({ ...f, link: undefined }), link: f.link, turns: f.turns, shown: f.shown, named: f.named, dismissed: f.dismissed });
+  JSON.stringify({ hash: flowHash({ ...f, link: undefined }), link: f.link, turns: f.turns, shown: f.shown, named: f.named, dismissed: f.dismissed, ran: f.ran });
 
 /**
  * A stored flow, checked as an address is: storage another version of the page wrote must not break this one. A link
@@ -82,7 +86,7 @@ export function readStored(raw: string | null): Partial<Flow> | undefined {
   try {
     const o: unknown = raw ? JSON.parse(raw) : undefined;
     if (!o || typeof o !== "object" || typeof (o as { hash?: unknown }).hash !== "string") return undefined;
-    const { hash, link, turns, shown, named, dismissed } = o as { hash: string; link?: unknown; turns?: unknown; shown?: unknown; named?: unknown; dismissed?: unknown };
+    const { hash, link, turns, shown, named, dismissed, ran } = o as { hash: string; link?: unknown; turns?: unknown; shown?: unknown; named?: unknown; dismissed?: unknown; ran?: unknown };
     const out = readHash(hash);
     if (!out) return undefined;
     delete out.link;
@@ -90,6 +94,7 @@ export function readStored(raw: string | null): Partial<Flow> | undefined {
     if (typeof turns === "number" && Number.isInteger(turns) && turns >= 0 && turns <= MAX_TURNS) out.turns = turns;
     if (typeof shown === "number" && Number.isFinite(shown)) out.shown = shown;
     if (typeof dismissed === "number" && Number.isFinite(dismissed)) out.dismissed = dismissed;
+    if (typeof ran === "number" && Number.isFinite(ran)) out.ran = ran;
     out.named = named === true;
     return out;
   } catch {
@@ -170,11 +175,12 @@ export type ArrivalMember = {
 
 /**
  * member: the swarm has a member of that name. free: it has none. unknown: the index doesn't follow that swarm.
- * down: the index didn't answer. invalid: the name isn't one a swarm takes. `stale`, which only the page sets, marks a
- * member kept after the index stopped answering, with when its last answer came: the page keeps what it said then
+ * down: the index didn't answer. busy: the site turned the read away for now, and `retry` says in how many seconds to
+ * ask again. invalid: the name isn't one a swarm takes. `stale`, which only the page sets, marks a member kept after
+ * the index stopped answering or the site was busy, with when its last answer came: the page keeps what it said then
  * rather than forget the agent.
  */
-export type Arrival = { state: "member" | "free" | "unknown" | "down" | "invalid"; member?: ArrivalMember; stale?: number };
+export type Arrival = { state: "member" | "free" | "unknown" | "down" | "busy" | "invalid"; member?: ArrivalMember; stale?: number; retry?: number };
 
 /** How long before the commands showed a member may have joined and still be the visitor's: clocks and ticks differ. */
 const SLACK_MS = 120_000;

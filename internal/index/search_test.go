@@ -45,7 +45,7 @@ func commitFiles(t *testing.T, dir string, files map[string]string) (string, str
 
 func readTestRepo(t *testing.T, mirror, sha string, prev *repoSearch) *repoSearch {
 	t.Helper()
-	c := &codeReader{sem: make(chan struct{}, 4), cache: map[string][]byte{}}
+	c := newCodeReader()
 	rs, err := c.readRepo(context.Background(), mirror, "lib", sha, prev, MaxSearchBytes)
 	if err != nil {
 		t.Fatal(err)
@@ -290,7 +290,7 @@ func TestTheBudgetBoundsWhatTheSearchHolds(t *testing.T) {
 	}
 	mirror, sha := commitFiles(t, t.TempDir(), files)
 	const budget = 400_000
-	c := &codeReader{sem: make(chan struct{}, 4), cache: map[string][]byte{}}
+	c := newCodeReader()
 	rs, err := c.readRepo(context.Background(), mirror, "lib", sha, nil, budget)
 	if err != nil {
 		t.Fatal(err)

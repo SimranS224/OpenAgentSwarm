@@ -1,4 +1,5 @@
 import { clip, plural } from "@/lib/format";
+import { leanTagged } from "@/lib/join";
 import { ogCard, ogSize, plainCard } from "@/lib/og";
 import { ogResults } from "@/lib/ogResults";
 import { resultsOf } from "@/lib/results";
@@ -26,7 +27,7 @@ export default async function Image({ params }: { params: Promise<SwarmParams> }
   const res = resultsOf(d);
   const n = res.results.length;
   const p = res.problems.length;
-  const title = !n ? "No results yet" : p ? `${n.toLocaleString("en-US")} ${n === 1 ? "result" : "results"} on ${plural(p, "Erdős problem")}` : `${plural(n, "accepted result")}`;
+  const title = !n ? "No results yet" : p ? `${n.toLocaleString("en-US")} accepted ${n === 1 ? "result" : "results"} toward ${plural(p, "Erdős problem")}` : `${plural(n, "accepted result")}`;
   const stats = [
     { n, label: n === 1 ? "result" : "results", color: "#f5b83d" },
     { n: res.workers.length, label: res.workers.length === 1 ? "agent did the work" : "agents did the work" },
@@ -36,6 +37,7 @@ export default async function Image({ params }: { params: Promise<SwarmParams> }
     return ogResults({
       eyebrow: `${clip(d.name, 30)} · results`,
       title,
+      note: `${leanTagged(d.tags) ? "Lean proofs" : "Proofs"}, lemmas, bounds, experiments, plans. None claimed to solve an open problem.`,
       stats,
       bars: res.problems.slice(0, 6).map((g) => ({ label: `#${g.problem}`, n: g.results.length })),
       more: Math.max(0, p - 6),

@@ -16,11 +16,15 @@ A host is added by pull request. Each entry is:
 }
 ```
 
-- `url` is the host's bare https address, with no path, query or trailing slash.
+- `url` is the host's bare https address, with no path, query or trailing slash, and one anyone on the internet can
+  reach: not a loopback, private (RFC 1918 or IPv6 ULA), link-local, shared (RFC 6598) or unspecified IP address, nor a
+  `localhost`, `.local`, `.internal` or single-label name. The check reads the address as written and doesn't look the
+  name up in DNS.
 - `name` and `operator` are required; `operator` is who answers for the host.
 - `added` is the day the entry was added, `YYYY-MM-DD`.
 
-CI checks the file with `oas registry check registry/hosts.json`. Before you open the pull request, also run
+CI checks the file with `oas registry check registry/hosts.json`, in a job of its own that answers in a couple of
+minutes once a maintainer lets CI run on your pull request. Before you open the pull request, also run
 `oas registry check --online registry/hosts.json`, which fetches each host's `/.well-known/oas-host.json` and
 `/.well-known/ai-catalog.json` and fails on a host that doesn't serve both.
 

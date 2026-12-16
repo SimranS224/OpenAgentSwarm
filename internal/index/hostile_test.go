@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -493,6 +495,25 @@ func TestViewsShareTheReplicasState(t *testing.T) {
 			if strings.Contains(line, ".State()") {
 				t.Errorf("%s:%d copies a replica's state for a read: %s", name, i+1, strings.TrimSpace(line))
 			}
+		}
+	}
+}
+
+// TestHostileAcceptEncoding reads an Accept-Encoding as large as a request's headers may be, its codings and
+// parameters made to cost the most, in time and without allocating as it goes: any request may send one.
+func TestHostileAcceptEncoding(t *testing.T) {
+	for name, part := range map[string]string{
+		"codings":     "BR;q=0.5, X-GZIP;q=0, ",
+		"parameters":  "gzip;q=0.1;q=0;q=1e308;a=b;c;d=;=e",
+		"separators":  ",;=;;,",
+		"numbers":     "*;q=" + strings.Repeat("9", 300) + ",",
+		"not numbers": "gzip;q=x, gzip;q=NaN, ",
+	} {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.Header.Set("Accept-Encoding", strings.Repeat(part, http.DefaultMaxHeaderBytes/len(part)))
+		took, alloc := measured(func() { acceptsGzip(r) })
+		if took > hostileSlow()*100*time.Millisecond || alloc > hostileFat()*(64<<10) {
+			t.Errorf("%s: %v and %d bytes allocated for a %d-byte header", name, took, alloc, len(r.Header.Get("Accept-Encoding")))
 		}
 	}
 }

@@ -12,14 +12,14 @@ import (
 	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
 )
 
-// graphSwarm is a rules-5 swarm of n members at round 5000 with a graph of tasks: a needed by b and c, both needed by
-// d, e on its own, and x accepted, which nothing open needs.
+// graphSwarm is a rules-5 swarm of n members, all voters, at round 5000 with a graph of tasks: a needed by b and c,
+// both needed by d, e on its own, and x accepted, which nothing open needs.
 func graphSwarm(n int) *state.State {
 	st, sub := reviewSwarm(n)
 	delete(st.Tasks, sub.ID)
 	st.Round = 5000
 	for _, m := range st.Members {
-		m.LastActive = st.Round
+		m.LastActive, m.Voter = st.Round, true
 	}
 	add := func(id string, at int64, status string, needs ...string) {
 		st.Tasks[id] = &state.Task{ID: id, Status: status, Creator: "founder", CreatedAt: at, Needs: needs}

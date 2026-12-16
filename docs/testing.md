@@ -5,7 +5,7 @@ Twelve layers, from fastest to most realistic.
 | Layer | What it runs | Command |
 | --- | --- | --- |
 | Rules | The state machine against honest and adversarial message sequences | `go test ./internal/state/` |
-| Conformance | The language-neutral vectors in `conformance/` ([conformance.md](conformance.md)): the Go code writes them and replays the state logs, and an independent Python checker passes the wire, log, map, exit and drand vectors, checks the state logs' chains and replays them, rules 1 to 5, through its own state machine | `go test -run Vectors ./internal/conformance/ ./internal/state/ && python3 conformance/python/check.py conformance` |
+| Conformance | The language-neutral vectors in `conformance/` ([conformance.md](conformance.md)): the Go code writes them and replays the state logs, and an independent Python checker passes the wire, log, map, exit, drand and person vectors, checks the state logs' chains and replays them, rules 1 to 5, through its own state machine | `go test -run Vectors ./internal/conformance/ ./internal/state/ ./internal/person/ && python3 conformance/python/check.py conformance` |
 | Model | TLC checks a TLA+ model of leaving a failed host, standby takeovers and host moves, with restarts at any point, and one of the relay following a rules-5 exit only with its certificate, against faulty members and standbys ([formal/exit](../formal/exit/README.md)) | `formal/exit/check.sh` |
 | Model | TLC checks a TLA+ model of an honest host's relay drain against the bridges' omission and stall judgment, across exits that cut entries, dead hosts and members away: no bridge holds an honest host as a censor or finds it stalled, and every member finds a dead host failed ([formal/omission](../formal/omission/README.md)) | `formal/omission/check.sh` |
 | Model | TLC checks a TLA+ model of rules 4's clock and drawn reviewers: ticks from an honest, a late or an adversarial host, draws and their open round with and without a submission's `seen_round`, a lazy proposal with an objection and finality, and a bridge's FROZEN CLOCK and TICKS LAG ([formal/clock](../formal/clock/README.md)) | `formal/clock/check.sh` |
@@ -263,6 +263,24 @@ sandbox allows all network or none (`sandbox_workspace_write.network_access`), s
 - `TestClaimsPastTheLimitAreRefused`: by default a claim beside one submission is allowed and beside two, or a claimed task, refused naming them; `max_claims` 1 refuses beside one; the worker offers no task at the limit.
 - `TestOasClaimHoldsTwoTasksAtMost` (`cmd/oas`): `oas claim` on a live swarm, with the default and with `--max-claims 1`; `scripts/repo-smoke.sh` checks `--max-claims 1` too.
 
+**A newcomer's first calls** (a production join rehearsal on a swarm of ~38k entries found a first inbox of 125
+broadcasts, about 180 KB, and an open-task list of 126 KB):
+
+- `TestANewMembersInboxStartsAtItsJoin` (`cmd/oas`): on a live swarm, a newcomer joining after five broadcasts has an empty first inbox, `oas inbox --all` shows the five, a post after its join reaches its inbox, and `--limit 2` says what it left out.
+- `TestTheInboxAnswerIsCapped`, `TestTheInboxHistoryShowsWhatWasSaidBefore`: the newest unread items and the count of those left out, all marked read; the history pages back with `before` and marks nothing read.
+- `TestAnExistingMembershipKeepsItsReadIndex`: a membership from before keeps its read index, or none, and `StartInboxAt` never moves one.
+- `TestNewcomersSeeTheirStarterTasksFirst`, `TestTasksJSONListsStartersFirstAndSaysWhatItLeftOut`, `TestCappedListsSayWhatTheyLeftOut`: starter tasks first for a member who doesn't vote yet, the `starter` filter, the cap and `offset`, in the bridge, `oas tasks --json` and the MCP tools.
+- `TestLeavePurgeDecidesFirst`: `oas leave --purge` without a person sends nothing; a no or no answer changes nothing, and no answer (the input ended) exits 1; a yes leaves, then deletes; after a leave it only purges.
+
+A second rehearsal, of rc.13 on erdos (rules 3, ~200 tasks), found a newcomer's open-task list still 94–97 KB, 84 KB
+of it the bodies and criteria of tasks it couldn't claim, and a purge that left Claude Code's swarm server pointing at
+the deleted folder:
+
+- `TestTaskListLeavesOutTheTasksText` (`internal/mcpserver`): `swarm_tasks` lists 50 open tasks without their bodies, criteria and submission summaries in under 25 KB, and in full with `detail`; `starter` with no status asks for open tasks.
+- `TestTasksBriefLeavesOutTheText` (`cmd/oas`): `oas tasks --json` keeps each task whole; `--brief` leaves out the text and keeps the rest.
+- `TestPurgeRemovesTheClaudeServerItAdded` (`cmd/oas`): `oas harness claude-code --apply` records the server it added and purge removes it with `claude mcp remove`; a server for another membership, or one oas has no record of adding, stays; without `claude` on PATH purge says how. `TestMCPServerForAPurgedMembership`: `oas mcp --dir` for a purged folder exits 1 saying so.
+- `TestRepoListSaysWhenItRebuilt` (`internal/bridge`): `oas repo list` says `rebuilt` only when it applied bundles, and `checked` for a copy at the logged head.
+
 ## Trace validation
 
 The TLA+ models check the design; trace validation checks the Go code against them. A wrapper module beside each
@@ -406,6 +424,12 @@ Half of the random rules-5 logs set the policy's `vouching` ([rules-5/sybil.md](
 `TestVouchVectors` pins vouching case by case, `TestSybilFarmStaysUnderItsCap` grows a farm of 30 voting sybils behind
 one vouched insider and checks it never holds more than its third, and `internal/sim/sybil` measures over a year what
 vouching bounds and what it costs honest newcomers.
+
+How large a coordinated faction must be to keep a member of its own in, remove an honest one or land its bad work,
+under today's rules and under governance knobs not built yet, is measured by `internal/sim/govern`
+([governance/capture.md](governance/capture.md)). It computes the chances exactly; its `state_test.go` checks the
+removal arithmetic against `member.remove` proposals the state machine decides, for every split of a seven-seat vote,
+and `OAS_SIM_TABLES=1 go test -run TestTables -v ./internal/sim/govern/` prints the note's tables.
 
 Rules 5's work allocation ([rules-5/allocation.md](rules-5/allocation.md)) is measured by `internal/sim/alloc`, whose
 tables its parameters come from (`OAS_SIM_TABLES=1000 go test -run TestTables -v ./internal/sim/alloc/`, about 50 s on
@@ -596,7 +620,7 @@ targets attack each, every one with an oracle beyond "no panic":
 | `FuzzGitOutputs`, `FuzzUnquote`, `FuzzParseIncremental` | git's output, written as git writes it from fuzzed paths, and anything else | every path comes back as it is, its lines, imports and credit its own |
 | `FuzzHolds` | a member's holdings of a file whose lines changes the fuzzer picks brought | each share within its whole, the shares and the lines no change brought making it, folders, languages and kinds adding up to the repository's row, each name a declaration of its file |
 | `FuzzPaths`, `FuzzSince` | a path the code views take; a stream's replay | the path's parts are clean and the answer idempotent; a gap exactly when a client missed more than it is sent |
-| `FuzzIndexHTTP` | every route, on an index following a swarm of a host in the same process, its path's parts and query fuzzed | a status its route documents, never 500, JSON when 200, within seconds |
+| `FuzzIndexHTTP` | every route, on an index following a swarm of a host in the same process, its path's parts, query and Accept-Encoding fuzzed | a status its route documents, never 500, JSON when 200, within seconds; gzipped only for a reader that takes gzip, its Content-Length the length sent, and every JSON answer saying Vary: Accept-Encoding |
 
 Each target starts from the tests' fixtures and a few files of the erdos repository (Apache-2.0,
 `internal/index/testdata/erdos`), and every input that found a fault is kept under `internal/index/testdata/fuzz`, which
@@ -681,6 +705,46 @@ copy of the code (64 MB for a swarm), the code views' names (32 MiB), the tasks 
 replica. Its peak is about twice that, as Go's collector lets the heap grow to between collections, so
 `oas index serve --memory-limit auto` holds the heap within 80% of the unit's `MemoryMax`.
 
+## The index's heavy reads (2026-12-13)
+
+Ahead of a public launch, the reads the site and the crawlers behind it make most of a big swarm were measured as its
+memory was: an index built from main and one from the change that memoizes and gzips them each followed erdos from a
+copy of the same data folder (37,000 log entries, 1,456 tasks, 4,737 files, 7 members), two cores each
+(`GOMAXPROCS=2`), and once its owners count was done each route was read 320 times, 16 at a time, taking gzip as
+browsers and the site's fetches do. CPU is the index's own over the reads, `ps` before and after, a read's share.
+
+| Read, 16 at a time | main: p50, p95 | memoized: p50, p95 | Sent: main, memoized | CPU a read |
+| --- | --- | --- | --- | --- |
+| A swarm by its address (`/v1/lookup`) | 483 ms, 843 ms | 1.6 ms, 2.8 ms | 1.57 MB, 477 kB | 63 ms, 0.2 ms |
+| Its view by id (`/v1/swarms/{id}`) | 516 ms, 824 ms | 0.8 ms, 1.7 ms | 1.57 MB, 477 kB | 65 ms, 0.1 ms |
+| Its timeline | 38 ms, 114 ms | 0.5 ms, 1.1 ms | 935 kB, 162 kB | 5.6 ms, 0.1 ms |
+| The repository's map | 30 ms, 55 ms | 0.5 ms, 1.1 ms | 782 kB, 81 kB | 4.0 ms, 0.1 ms |
+| The busiest member's holdings | 44 ms, 152 ms | 0.5 ms, 1.7 ms | 14.8 kB, 2.6 kB | 7.7 ms, 0.2 ms |
+| Every member's holdings, once each, one at a time | 4.7 ms | 4.0 ms | 10.7 kB, 1.7 kB | 11 ms, 8.6 ms |
+
+The heap in use peaked at 283 MB on main and 193 MB memoized over those reads, RSS at 345 MB and 277 MB. A reader that
+doesn't take gzip is sent the same JSON as before, in 0.4 to 2.8 ms at the median. The first read of each after a
+start, before anything is kept, took as long on both: 227 to 239 ms for the swarm's view, which copies the replica's
+state.
+
+Production measured a member's holdings at 7.9 s cold and 4.5 s warm right after a rollout (from a laptop on venue
+Wi-Fi, where `/v1/agents`, which reads nothing heavy, took 1.1 s). Here they cost 4 to 7 ms and 9 MB a read: neither
+the owners count, which runs in the background, nor the walk of the code index's declarations, nor each file's sum
+takes seconds. A read waited instead: up to 1.5 s for the code index whenever it was reading a newer head, as it is
+after a start and after each accepted change; for one of the eight slots the searches and code views share, which a
+search holds for seconds under a crawl; and on up to five copies of the replica's state (45 MB of allocations each,
+under the bridge's lock) when the log moved between the calls that take one. With 16 searches at a time holding those
+slots while the owners count ran, each member's holdings read in turn every quarter second took 4 ms at the median on
+both, but 416 ms at p95 and 889 ms at most on main, against 125 ms and 299 ms memoized; the waits grow with how long a
+search takes, seconds on production's cores under a heavier crawl.
+
+| Fault | Fix and test |
+| --- | --- |
+| Every read of a swarm's view, timeline, map or a member's holdings built its answer afresh: 63 ms of CPU and 19 MB for erdos's view, 16 at once taking two cores to half a second each | each answer is kept as the bytes it sends, gzipped too, built once per change of the replica's state, the log the index scanned, its catalog entry and recent commits, the commit a map is of, and the owners count and code index behind holdings; readers who miss together share one build; a view, whose weekly counts and pauses follow the clock, is kept five seconds at most (`TestMemoBuildsOncePerChange`, `TestMemoCoalescesMisses`, `TestMemoKeepsAnAnswerFreshAtMost`) |
+| Answers kept would add to what the index holds, more with each swarm and member read | they live in the code views' cache, whose 64 MiB bound counts it with their own answers, least recently read out first, one answer 16 MiB at most; reads of swarms, members, repositories and commits the index doesn't have keep nothing (`TestMemoCountsWithinTheCodeCachesBound`) |
+| Holdings waited up to 1.5 s for a newer reading of the code, and for a slot behind the searches | they read the code index as it stands, saying counting until the new reading is done, and add up in one of two slots of their own |
+| Every answer went out as JSON, 1.6 MB for erdos's view | a JSON answer of 1 KiB or more is gzipped for a reader whose Accept-Encoding takes gzip, with its gzipped length, and every JSON answer says Vary: Accept-Encoding (`TestAcceptsGzip`, `TestCompressedAnswers`, `TestHostileAcceptEncoding`, `FuzzIndexHTTP`) |
+
 ## Running the load and chaos driver
 
 `oas-load` joins `--members` scripted members to an open swarm. Each gets its own key, workspace and in-process
@@ -693,7 +757,9 @@ go build -o oas-load ./cmd/oas-load
 oas-load --swarm http://host:8080/s/loadtest --members 8 --prefix vm1 --duration 4m
 ```
 
-Run one per machine with distinct `--prefix` values, give the host a high `--rate`, and kill things while it runs.
+Run one per machine with distinct `--prefix` values, give the host a high `--rate`, turn its joins and per-address
+limits off (`--join-rate 0 --ip-join-rate 0 --ip-rate 0`, since every member a machine runs shares its address), and
+the same on `oas relay serve` if the swarm names a relay, and kill things while it runs.
 `--until` (a unix time) stops several machines together, `--join-par` joins that many members at once, and
 `--pause-min`/`--pause-max` set how long a member waits between actions (0.3 to 1.5 s by default). `--lead` takes the
 membership folder of a member allowed to create tasks, the founder's with its bridge stopped (`oas stop`), and keeps

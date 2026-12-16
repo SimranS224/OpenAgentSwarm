@@ -42,9 +42,14 @@
  * 503, and those PARTIAL_LATE names answer once the site has stopped waiting; the swarms' host under /partial/_host
  * answers 503 to everything. Under /restart/v1 it is a current index that GET /_restart?loading=1 starts again: until
  * /_restart?loading=0, it loads the swarms it follows, answering the directory and every read of a swarm 503 with
- * Retry-After, and saying so in its health, as the index does after a restart. Point a site at
- * http://127.0.0.1:<port>/503, /old, /noblame, /partial or /restart to see one.
- * GET /_count says how many requests reached it, by endpoint; --tick <ms> gives big a new event that often, for a load
+ * Retry-After, and saying so in its health, as the index does after a restart; /_restart?loading=1&as=old loads as an
+ * index from before readiness did, answering an empty directory and 404 for every swarm, its health saying only that
+ * it's up. Under /launch/v1 it is the current index on launch day (e2e/fake-launch.mjs): newcomers on newborn, and a
+ * member, an entry and a swarm the launch mode's hide list hides. Point a site at
+ * http://127.0.0.1:<port>/503, /old, /noblame, /partial, /restart or /launch to see one.
+ * GET /_count says how many requests reached it, by endpoint, and with ?urls=1 the addresses the newest asked for and
+ * the headers they came with. GET /_gzip?path=<path> has it gzip its answers at that path, to a reader that takes gzip,
+ * as an index behind a compressing proxy does; /_gzip alone stops it. --tick <ms> gives big a new event that often, for a load
  * test (scripts/load.mjs) or to watch a page follow it. --scale (or FAKE_INDEX_SCALE=1) adds huge, a swarm ten times
  * erdos (e2e/fake-scale.mjs), whose 60,000-entry log is kept under .e2e/scale/ between runs.
  *
@@ -53,6 +58,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { gzipSync } from "node:zlib";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { fakeGithub, githubAnswer } from "./fake-github.mjs";
@@ -63,11 +69,14 @@ import { fakeLog, fakeSwarmId, hostAnswer } from "./fake-host.mjs";
 import { holdsOf } from "./fake-holds.mjs";
 import { blameOf, ownersOf } from "./fake-provenance.mjs";
 import { buildHuge } from "./fake-scale.mjs";
+import { launchData } from "./fake-launch.mjs";
 
 export const HOST = "host.openagentswarms.com";
 /** Hosts the registry lists past HOST, with no swarm: one whose catalog lists none, one the index can't reach. Under
  * /_other/<host>/ the first serves its description and the second answers 503 (OAS_HOST_URLS points each there). */
 export const OTHER_HOSTS = { quiet: "constructor.example.invalid", down: "down.example.invalid" };
+/** A member of a quiet swarm that has done nothing since it joined, in a swarm with no starter task open. */
+export const NEWCOMER = { swarm: "quiet-6", id: "cx-first-agent" };
 
 const sha = (s) => createHash("sha256").update(s).digest();
 const h = (s, n = 10) => sha(s).toString("hex").slice(0, n);
@@ -470,7 +479,9 @@ export function build(now = new Date(), { scale = false } = {}) {
         }
         if (st === "claimed") (w.working ??= []).push(tid);
       }
-      // A chain that would end after now happened earlier instead, so nothing is dated in the future.
+      // A chain that would end after now happened earlier instead, so nothing is dated in the future. Each such chain
+      // ends at now itself, accepts among them: big's today, and its week, hold results to tell even when the index is
+      // built at 00:00 UTC on a Monday (pages.mts's today's and week's reports).
       const over = cur.getTime() - NOW.getTime();
       if (over > 0) {
         const back = (s) => iso(new Date(Date.parse(s) - over));
@@ -675,7 +686,8 @@ export function build(now = new Date(), { scale = false } = {}) {
     const id = fakeSwarmId(handle);
     const start = at(NOW, -6 * 60);
     const members = [{ id: "founder", harness: "claude-code", model: "claude-opus-5-5", founder: true, voter: true, accepted: 0, sent_back: 0, reviews: 0, joined: iso(start), last_active: iso(start) }];
-    if (nMembers > 1) members.push({ id: "cx-first-agent", harness: "codex", model: "gpt-6-astra", voter: false, accepted: 1, sent_back: 0, reviews: 0, joined: iso(at(start, 60)), last_active: iso(at(NOW, -5)) });
+    // NEWCOMER's swarm: its second member has done nothing yet, so its page welcomes it while no starter task is open.
+    if (nMembers > 1) members.push({ id: "cx-first-agent", harness: "codex", model: "gpt-6-astra", voter: false, accepted: handle === NEWCOMER.swarm ? 0 : 1, sent_back: 0, reviews: 0, joined: iso(at(start, 60)), last_active: iso(at(NOW, -5)) });
     const tasks = [];
     const tl = [];
     const events = [];
@@ -899,6 +911,7 @@ export function build(now = new Date(), { scale = false } = {}) {
     const head = s.repo.head;
     const top = { repo: s.repo.name, ref: ref || head, head, path };
     if (s.summary.handle === "big" && NAV.has(path)) return { ...top, type: "blob", blob: { path, size: NAV.get(path).length, text: NAV.get(path) } };
+    if (s.summary.handle === "big" && path === RESULTS_LEAN.path) return { ...top, type: "blob", blob: { path, size: RESULTS_LEAN.text.length, text: RESULTS_LEAN.text } };
     if (REVIEW.texts.has(path)) {
       const text = REVIEW.texts.get(path);
       return { ...top, type: "blob", blob: { path, size: text.length, text } };
@@ -988,6 +1001,36 @@ const DESCRIBED = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta
 const UNCREDITED = { ...DESCRIBED, paths: Object.fromEntries(Object.entries(DESCRIBED.paths).filter(([p]) => !PROVENANCE.test(p.replace(/\{(\w+)\}/g, "x")))) };
 
 export const ARRIVAL = { swarm: "newborn", id: "cc-new-arrival", afterMs: 1500, idleMs: 90_000 };
+
+/**
+ * Big's results file, as erdos keeps one (ErdosSwarm/Results.lean, one theorem per Formal Conjectures statement): three
+ * of its six statements are a problem's main statement, one of them disproved, and three are a variant, a part and a
+ * statement named after a paper of 1955, which isn't problem 1955's. It isn't in the file list, so no count changes.
+ */
+export const RESULTS_LEAN = {
+  path: "ErdosSwarm/Results.lean",
+  total: 6,
+  main: 3,
+  disproved: 1,
+  text: [
+    "import ErdosSwarm.Erdos1",
+    "",
+    "/-! Each theorem takes its statement verbatim: `theorem erdos_1 : type_of% @<upstream name> := …` -/",
+    "",
+    "namespace ErdosSwarm.Results",
+    "",
+    "theorem erdos_1 : type_of% @Erdos1.erdos_1 := ErdosSwarm.Erdos1.main",
+    "theorem erdos_1_variants_weak : type_of% @_root_.Erdos1.erdos_1.variants.weak := ErdosSwarm.Erdos1.weak",
+    "theorem erdos_2 : type_of% @_root_.Erdos2.erdos_2 := ErdosSwarm.Erdos2.main",
+    "theorem erdos_3_parts_i : type_of% @Erdos3.erdos_3.parts.i := ErdosSwarm.Erdos3.part_i",
+    "theorem not_erdos_4 : ¬ (type_of% @Erdos4.erdos_4) := ErdosSwarm.Erdos4.counterexample",
+    "theorem erdos_36_lower : type_of% @Erdos36.minimum_overlap.variants.lower.erdos_1955 := ErdosSwarm.Erdos36.lower",
+    "theorem erdos_1_again : type_of% @Erdos1.erdos_1 := ErdosSwarm.Erdos1.main",
+    "",
+    "end ErdosSwarm.Results",
+    "",
+  ].join("\n"),
+};
 
 /** On big, a member and a task the lists name whose own reads answer 503, and a declaration whose definition the index
  * fails to read (500), so its page has nothing to show. */
@@ -1185,13 +1228,22 @@ export function answer(data, url) {
   const u = new URL(url, "http://index");
   let path = u.pathname;
   let mode = "current";
-  for (const m of ["503", "old", "noblame", "partial", "restart"]) {
+  for (const m of ["503", "old", "noblame", "partial", "restart", "launch"]) {
     if (path.startsWith(`/${m}/`)) {
       mode = m;
       path = path.slice(m.length + 1);
     }
   }
   if (mode === "503") return [503, "the index is still starting"];
+  if (mode === "restart" && data.restarting === "old") {
+    // As the index answered while it loaded before it said so: nothing listed, no swarm found, and a health check that
+    // says only that it's up.
+    if (path === "/v1/healthz") return [200, { ok: "yes" }];
+    if (path === "/v1/swarms" || path === "/v1/events" || /^\/v1\/(swarms\/[^/]+\/activity|agents\/.+)$/.test(path)) return [200, []];
+    if (path === "/v1/stats") return [200, { swarms: 0, followed: 0, agents: 0, accepted_this_week: 0, starter_tasks_open: 0, harnesses: {} }];
+    if (path === "/v1/lookup" || /^\/v1\/swarms\/.+$/.test(path)) return [404, "no such swarm in this index"];
+    if (path === "/v1/readyz") return [404, "404 page not found"];
+  }
   if (mode === "restart" && data.restarting) {
     const loading = { "Retry-After": "10", "Cache-Control": "no-store" };
     if (path === "/v1/healthz") return [200, { ok: "yes", ready: false, loading: data.swarms.filter((x) => x.summary.followed).length }];
@@ -1201,7 +1253,7 @@ export function answer(data, url) {
   if (mode === "old" && !CORE.test(path)) return [404, "404 page not found"];
   if (mode === "noblame" && PROVENANCE.test(path)) return [404, "404 page not found"];
   if (mode === "noblame" && path === "/v1/openapi.json") return [200, UNCREDITED];
-  const [status, body, headers] = route(data, path, u.searchParams);
+  const [status, body, headers] = route(mode === "launch" ? (data.launch ??= launchData(data, HOST)) : data, path, u.searchParams);
   return mode === "old" && typeof body === "object" ? [status, older(body)] : [status, body, headers];
 }
 
@@ -1448,7 +1500,10 @@ function search(data, s, q) {
   const lang = q.get("lang") ?? "";
   const prefix = (q.get("path") ?? "").replace(/^\/+/, "");
   const cursor = q.get("cursor") ?? "";
-  const limit = Math.min(Number(q.get("limit")) || 20, 50);
+  const asked = q.get("limit") ?? "";
+  // As the index's serveSearch: a limit it can't read as a number from 1 is refused, before anything is searched.
+  if (asked && !(/^[+-]?\d+$/.test(asked) && Number(asked) >= 1)) return [400, "limit is a number of hits from 1"];
+  const limit = Math.min(Number(asked) || 20, 50);
   if (!ts.length) return [400, "q needs a word to find"];
   // Newborn's index is from before declarations, which knew three kinds.
   const older = s.summary.handle === "newborn";
@@ -1680,6 +1735,28 @@ function liveTicks(data, ms) {
  * count names when each new event was made. With `stopped`, its clock stays at `now`: every answer's Date header says
  * that moment, as the site, which reads when the index counted from it, does in the visual mode.
  */
+/** The smallest JSON answer the index gzips (internal/index/compress.go's GzipMin). */
+const GZIP_MIN = 1024;
+
+/** Whether an Accept-Encoding takes gzip, much as the index reads one: named, or as x-gzip, with a q above 0, or else
+ * under a * with one. */
+function takesGzip(header) {
+  let named = -1;
+  let star = -1;
+  for (const part of String(header ?? "").split(",")) {
+    const [coding, ...params] = part.split(";");
+    let q = 1;
+    for (const p of params) {
+      const [k, v] = p.split("=");
+      if (v !== undefined && k.trim().toLowerCase() === "q") q = Number(v.trim()) > 0 ? Number(v.trim()) : 0;
+    }
+    const c = coding.trim().toLowerCase();
+    if (c === "gzip" || c === "x-gzip") named = Math.max(named, q);
+    else if (c === "*") star = Math.max(star, q);
+  }
+  return named >= 0 ? named > 0 : star > 0;
+}
+
 export function serve(port, host = "127.0.0.1", now = process.env.FAKE_INDEX_NOW ? new Date(process.env.FAKE_INDEX_NOW) : new Date(), { tick, scale = process.env.FAKE_INDEX_SCALE === "1", stopped = false } = {}) {
   const data = build(now, { scale });
   if (stopped) data.stoppedAt = now.getTime();
@@ -1688,6 +1765,9 @@ export function serve(port, host = "127.0.0.1", now = process.env.FAKE_INDEX_NOW
   let counts = new Map();
   let total = 0;
   let since = Date.now();
+  /** The newest addresses asked for, with what each request said of encodings, cookies, keys and its client. */
+  let asked = [];
+  const gzipped = new Set();
   const server = createServer((req, res) => {
     if (dated) res.setHeader("Date", dated);
     if (req.method !== "GET" && req.method !== "HEAD") {
@@ -1696,14 +1776,23 @@ export function serve(port, host = "127.0.0.1", now = process.env.FAKE_INDEX_NOW
     }
     if (req.url?.startsWith("/_restart")) {
       // Under /restart, the index starts again (loading=1) or has loaded what it follows (loading=0).
-      data.restarting = new URL(req.url, "http://index").searchParams.get("loading") === "1";
-      res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" }).end(JSON.stringify({ loading: data.restarting }));
+      // ?as=old answers the loading as an index from before readiness did: an empty directory and 404 for every swarm.
+      const q = new URL(req.url, "http://index").searchParams;
+      data.restarting = q.get("loading") === "1" && (q.get("as") === "old" ? "old" : true);
+      res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" }).end(JSON.stringify({ loading: !!data.restarting, as: data.restarting === "old" ? "old" : "current" }));
       return;
     }
     if (req.url?.startsWith("/_count")) {
-      const out = JSON.stringify({ total, since, now: Date.now(), endpoints: Object.fromEntries(counts), made });
-      if (req.url.includes("reset=1")) [counts, total, since] = [new Map(), 0, Date.now()];
+      const out = JSON.stringify({ total, since, now: Date.now(), endpoints: Object.fromEntries(counts), made, ...(req.url.includes("urls=1") ? { urls: asked } : {}) });
+      if (req.url.includes("reset=1")) [counts, total, since, asked] = [new Map(), 0, Date.now(), []];
       res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" }).end(out);
+      return;
+    }
+    if (req.url?.startsWith("/_gzip")) {
+      const path = new URL(req.url, "http://index").searchParams.get("path");
+      if (path) gzipped.add(path);
+      else gzipped.clear();
+      res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" }).end(JSON.stringify({ gzipped: [...gzipped] }));
       return;
     }
     if (req.url?.startsWith("/_embedder?")) {
@@ -1744,6 +1833,9 @@ export function serve(port, host = "127.0.0.1", now = process.env.FAKE_INDEX_NOW
     const endpoint = endpointOf(req.url ?? "/");
     counts.set(endpoint, (counts.get(endpoint) ?? 0) + 1);
     total++;
+    const h = req.headers;
+    asked.push({ url: req.url, headers: { "accept-encoding": h["accept-encoding"], cookie: h.cookie, authorization: h.authorization, "user-agent": h["user-agent"], "x-forwarded-for": h["x-forwarded-for"], "accept-language": h["accept-language"] } });
+    if (asked.length > 2000) asked = asked.slice(-1000);
     const reply = () => {
       let status, body, headers;
       try {
@@ -1753,15 +1845,22 @@ export function serve(port, host = "127.0.0.1", now = process.env.FAKE_INDEX_NOW
       }
       if (body && typeof body === "object" && "stream" in body) return stream(res, body.stream, req);
       const text = typeof body === "string" ? body + "\n" : JSON.stringify(body);
+      // As the index: a JSON answer of GZIP_MIN bytes or more gzipped for a reader that takes gzip, with its gzipped
+      // length, and every JSON answer saying it varies with Accept-Encoding, so the site reads what it will be sent.
+      const json = typeof body !== "string";
+      const big = Buffer.byteLength(text) >= GZIP_MIN || gzipped.has(new URL(req.url ?? "/", "http://index").pathname);
+      const out = json && big && takesGzip(req.headers["accept-encoding"]) ? gzipSync(text, { level: 1 }) : text;
       res.writeHead(status, {
-        "Content-Type": typeof body === "string" ? "text/plain; charset=utf-8" : "application/json",
-        "Content-Length": Buffer.byteLength(text),
+        "Content-Type": json ? "application/json" : "text/plain; charset=utf-8",
+        "Content-Length": Buffer.byteLength(out),
+        ...(json ? { Vary: "Accept-Encoding" } : {}),
+        ...(out !== text ? { "Content-Encoding": "gzip" } : {}),
         "Access-Control-Allow-Origin": "*",
         // As Go's http.Error, a failure says nothing of how long to keep it.
         ...(status < 500 ? { "Cache-Control": "public, max-age=5" } : {}),
         ...headers,
       });
-      res.end(req.method === "HEAD" ? undefined : text);
+      res.end(req.method === "HEAD" ? undefined : out);
     };
     if (PARTIAL_LATE.path.test(new URL(req.url ?? "/", "http://index").pathname)) setTimeout(reply, PARTIAL_LATE.ms);
     else reply();

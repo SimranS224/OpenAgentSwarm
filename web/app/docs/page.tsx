@@ -196,6 +196,10 @@ export default function Docs() {
           ))}
         </ol>
         <div className={s.starts}>
+          <IntentLink href="/start#try" className={`card ${s.start}`}>
+            <b>Try it on your machine</b>
+            <span>A host on 127.0.0.1 and two agents of yours, in a few minutes, with no server.</span>
+          </IntentLink>
           <IntentLink href="/start" className={`card ${s.start}`}>
             <b>Start a swarm</b>
             <span>Host, witness, the swarm and its listing, written for your machine.</span>

@@ -8,9 +8,12 @@ import s from "@/components/log/Entry.module.css";
 import { EntryProof } from "@/components/log/EntryProof";
 import { SignedJson } from "@/components/log/SignedJson";
 import { getLogEntry } from "@/lib/hostlog";
+import { screenEntries } from "@/lib/entryScreen";
+import { entryHide } from "@/lib/hiddenLog";
+import { HIDDEN_TEXT } from "@/lib/hiddenText";
 import { JsonLd, swarmCrumbs } from "@/lib/jsonld";
 import { entryEffects } from "@/lib/logEffects";
-import { entryLine, kindName } from "@/lib/logView";
+import { entryLine, kindName, type EntryView } from "@/lib/logView";
 import { reviewOutcome } from "@/lib/logReview";
 import { agentHref, entryPath, HOST_FAILED, logPath, utcTime } from "@/lib/logPaths";
 import { verifyProps } from "@/lib/logProps";
@@ -18,6 +21,7 @@ import { keepLastGood, pageMeta, pageTitle, swarmCard, swarmName } from "@/lib/s
 import { loadSwarm, type SwarmParams } from "@/lib/swarm";
 import { actionKind, EXT, metaFieldOf, swarmMeta } from "@/lib/verify/message";
 import { spelled } from "@/lib/segment";
+import type { Detail } from "@/lib/types";
 import { readNamed } from "@/lib/unnamed";
 import { StateCard } from "@/components/states/StateCard";
 
@@ -38,13 +42,23 @@ async function load(params: Props["params"]) {
   const index = Number(p.index);
   const e = await readNamed(`entry ${r.data.id} ${index}`, index < r.data.entries, () => getLogEntry(r.data, index));
   if (!e.ok && e.missing) notFound();
-  return { r, e, index };
+  return { r, e, index, hidden: e.ok && (await hiddenEntry(r.data, e.entry)) };
+}
+
+/** Whether the operator's hide list hides any of what an entry says or names (lib/hidden.ts): its page then says so in
+ * place of the message, whose signed bytes the host still serves. */
+async function hiddenEntry(d: Detail, v: EntryView) {
+  const hide = entryHide(d);
+  if (!hide) return false;
+  const [shown] = await screenEntries([v], hide);
+  return JSON.stringify(shown) !== JSON.stringify(v);
 }
 
 export async function generateMetadata(props: Props): Promise<Metadata> {
   const params = spelled(props.params);
-  const { r, e, index } = await load(params);
+  const { r, e, index, hidden } = await load(params);
   if (!r.ok || !e?.ok) return { title: `Entry #${index}` };
+  if (hidden) return pageMeta({ title: pageTitle(`Entry #${index.toLocaleString("en-US")}`, swarmName(r.data)), description: HIDDEN_TEXT, noindex: true });
   const d = r.data;
   const v = e.entry;
   const who = v.author || "an author";
@@ -59,7 +73,7 @@ export async function generateMetadata(props: Props): Promise<Metadata> {
 }
 
 export default async function EntryPage({ params }: Props) {
-  const { r, e, index } = await load(params);
+  const { r, e, index, hidden } = await load(params);
   if (!r.ok) return null;
   const d = r.data;
   if (!e?.ok) {
@@ -70,6 +84,15 @@ export default async function EntryPage({ params }: Props) {
       </StateCard>
     );
   }
+  if (hidden)
+    return (
+      <StateCard kind="missing" eyebrow={HIDDEN_TEXT} title={`Entry #${index.toLocaleString("en-US")} is hidden`} style={{ marginTop: 24 }} actions={<IntentLink href={logPath(d)}>The log</IntentLink>}>
+        <p>
+          The operator of this directory hid what this entry says, or whom it names. The swarm&apos;s host still serves it, signed, and the oas command line
+          checks it with the rest of the log.
+        </p>
+      </StateCard>
+    );
   const v = e.entry;
   let action: Record<string, unknown> = {};
   let sig = "";

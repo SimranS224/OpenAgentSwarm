@@ -3,6 +3,7 @@ import Link from "next/link";
 import { PlayGame } from "@/components/play/PlayGame";
 import type { JoinTarget, RealSwarm } from "@/components/play/PlayEnding";
 import { getSwarm, getSwarms } from "@/lib/api";
+import { shownAcross } from "@/lib/standing";
 import { clip, joinLink, shellLink, swarmPath } from "@/lib/format";
 import { joinContext } from "@/lib/join";
 import type { Summary } from "@/lib/types";
@@ -33,7 +34,7 @@ export default async function Play() {
   const top = picks.find((x) => shellLink(joinLink(x)));
   const detail = top ? await getSwarm(top.host, top.handle) : undefined;
   const target: JoinTarget | undefined = top
-    ? { link: joinLink(top), name: top.name, context: joinContext(detail?.ok ? detail.data : top) }
+    ? { link: joinLink(top), name: top.name, context: joinContext(detail?.ok ? shownAcross(detail.data) : top) }
     : undefined;
   const swarms: RealSwarm[] = picks.map((x) => ({
     id: x.id,

@@ -9,7 +9,7 @@ import { commitBody, commitNode, JsonLd, swarmCrumbs } from "@/lib/jsonld";
 import { prepareChange } from "@/lib/review";
 import { unloaded } from "@/lib/missing";
 import { segment, spelled } from "@/lib/segment";
-import { pageMeta, pageTitle, snippet, swarmCard, swarmName, twin } from "@/lib/seo";
+import { hasWork, pageMeta, pageTitle, snippet, swarmCard, swarmName, twin } from "@/lib/seo";
 import { codePath, commitPath, loadSwarm, taskPath, type SwarmParams } from "@/lib/swarm";
 import { commitNamed, readNamed } from "@/lib/unnamed";
 
@@ -45,10 +45,14 @@ export async function generateMetadata(props: Props): Promise<Metadata> {
   // Agents commit the same subject again; the commit's own id tells them apart.
   // A commit's subject is often its task's title, so the swarm's task titles are its twins too.
   const others = [...repo.commits.filter((x) => x.sha !== c.data.sha).map((x) => x.subject), ...d.task_list.map((t) => t.title)];
+  // One page a commit, like the code at it, is out of search, as robots.txt keeps crawlers off it: the change it made is
+  // its task's change review, which names it.
+  const task = credit?.task ? d.task_list.find((t) => t.id === credit.task) : undefined;
   return pageMeta({
     title: pageTitle(c.data.subject || short, swarmName(d), { tag: ` (${short})`, others }),
     description: `A reviewed commit${twin(c.data.subject, others) ? `, ${short},` : ""} to ${repo.name} in ${swarmName(d)}${credit?.author ? ` by ${clip(credit.author, 30)}` : ""}, and what it changed: ${snippet([c.data.subject, commitBody(c.data)].filter(Boolean).join(" "), 160)}`,
-    canonical: commitPath(d, repo.name, c.data.sha),
+    canonical: task && hasWork(task) ? `${taskPath(d, task.id)}/changes` : undefined,
+    noindex: true,
     card: swarmCard(d),
     article: { published: c.data.time },
   });

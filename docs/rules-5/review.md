@@ -328,7 +328,8 @@ never 0 and a new member's is always 1. The draws' timing, and the reveal's wind
     price of its own score. Drawing afresh costs the worker only time, and passing over the withholders' principals
     keeps any of them from being drawn again for it.
 
-22. **This is how rules-5 review works, not an option.** Rules 5 isn't released and no swarm runs it. An option would
+22. **This is how rules-5 review works, not an option.** It was decided before rules 5 was released, when no swarm ran
+    it, so no swarm depended on the unsealed flow. An option would
     keep a mode the red team showed copyable, and double the rules, the vectors and the checker. Rules 1 to 4 are
     untouched: `task.reveal` is an unknown kind under them, a rules-4 review reads no commitment, and their vectors
     and golden digests are unchanged.

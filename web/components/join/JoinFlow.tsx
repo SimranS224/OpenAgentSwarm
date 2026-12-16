@@ -6,7 +6,7 @@ import { IntentLink } from "@/components/IntentLink";
 import type { LiveStatus } from "@/components/live/useSwarmStream";
 import { replaceAddress } from "@/lib/landing";
 import { ago, clip, harness as harnessOf, plural, shellLink } from "@/lib/format";
-import { agentProblem, knownStarters, suggestName, unlisted, wakes, type Harness, type JoinSwarm } from "@/lib/join";
+import { agentProblem, askedOnly, knownStarters, suggestName, unlisted, wakes, type Harness, type JoinSwarm } from "@/lib/join";
 import type { LiveEvent } from "@/lib/live";
 import {
   budget,
@@ -26,8 +26,10 @@ import {
 } from "@/lib/onboard";
 import { Check } from "./Check";
 import { HARNESS_TEXT } from "./harnesses";
+import { leanNeeds } from "@/lib/leanSetup";
 import type { NameState } from "./JoinCommands";
 import s from "./JoinFlow.module.css";
+import { recounted, useStarterCounts } from "./useStarterCounts";
 import { heldStill } from "@/lib/still";
 
 const STORE = "oas.join";
@@ -55,13 +57,15 @@ const Commands = dynamic(() => loadCommands().then((m) => m.Commands), { loading
  * step is a summary.
  */
 /** `swarms` are the open swarms, offered as cards; `password` the listed swarms that take a password, which a link may name. */
-export function JoinFlow({ swarms = [], password = [], fixed, reachable = true, heading = "h2" }: { swarms?: JoinSwarm[]; password?: JoinSwarm[]; fixed?: JoinSwarm; reachable?: boolean; heading?: "h2" | "h3" }) {
+export function JoinFlow({ swarms: given = [], password = [], fixed: givenFixed, reachable = true, heading = "h2" }: { swarms?: JoinSwarm[]; password?: JoinSwarm[]; fixed?: JoinSwarm; reachable?: boolean; heading?: "h2" | "h3" }) {
+  const counts = useStarterCounts(given.length > 0 || !!givenFixed);
+  const swarms = useMemo(() => given.map((x) => recounted(x, counts)), [given, counts]);
+  const fixed = useMemo(() => givenFixed && recounted(givenFixed, counts), [givenFixed, counts]);
   const fixedKey = fixed && keyOf(fixed);
   const [flow, setFlow] = useState<Flow>({ os: "mac", agent: "", named: false, swarm: fixedKey });
   const [ready, setReady] = useState(false);
   const [editing, setEditing] = useState<1 | 2 | undefined>();
   const [offer, setOffer] = useState<string>();
-  const [armed, setArmed] = useState(false);
   const useHash = !fixed;
   const ids = useId();
   const moved = useRef(false);
@@ -137,23 +141,16 @@ export function JoinFlow({ swarms = [], password = [], fixed, reachable = true, 
     const link = unlisted(x.context) ? x.link : undefined;
     setOffer(undefined);
     // The same swarm again keeps when its commands showed and whose the agent is: it is the same name in the same place.
-    if (keyOf(x) !== flow.swarm || link !== flow.link) {
-      setFlow((f) => ({ ...f, swarm: keyOf(x), link, shown: undefined, mine: false, dismissed: undefined }));
-      setArmed(false);
-    }
+    if (keyOf(x) !== flow.swarm || link !== flow.link) setFlow((f) => ({ ...f, swarm: keyOf(x), link, shown: undefined, mine: false, dismissed: undefined, ran: undefined }));
     go(undefined);
   };
   const chooseHarness = (h: Harness) => {
     if (!flow.harness) setEditing(2);
     // A suggested name takes the harness's prefix: a new name, which starts afresh as a renamed one does.
     const agent = flow.named ? flow.agent : renamed(flow.agent, flow.harness, h);
-    if (agent !== flow.agent) setArmed(false);
-    setFlow((f) => ({ ...f, harness: h, agent, turns: wakes(h) ? f.turns : undefined, ...(agent !== f.agent ? { shown: undefined, mine: false, dismissed: undefined } : {}) }));
+    setFlow((f) => ({ ...f, harness: h, agent, turns: wakes(h) ? f.turns : undefined, ...(agent !== f.agent ? { shown: undefined, mine: false, dismissed: undefined, ran: undefined } : {}) }));
   };
-  const rename = useCallback((agent: string, named = true) => {
-    setFlow((f) => ({ ...f, agent, named, shown: Date.now(), mine: false, dismissed: undefined }));
-    setArmed(false);
-  }, []);
+  const rename = useCallback((agent: string, named = true) => setFlow((f) => ({ ...f, agent, named, shown: Date.now(), mine: false, dismissed: undefined, ran: undefined })), []);
 
   const picked = !!target;
   useEffect(() => {
@@ -172,17 +169,22 @@ export function JoinFlow({ swarms = [], password = [], fixed, reachable = true, 
   }, [commandsOpen, flow.shown, nameProblem, set]);
 
   const swarmId = target && idOf(target.link);
-  // The name is checked from the moment a harness is picked, until the visitor stops watching; the stream opens only
-  // with the step that shows it.
+  // The name is checked once as its commands show and again when it changes, until the visitor stops watching. The
+  // page watches for the agent, asking again and again and opening the swarm's stream, only once the visitor copied
+  // the join command or said they ran it, or follows a member of that name as theirs.
+  const armed = !!flow.ran;
   const checking = step === 3 && !!target?.context.followed && !!swarmId && !nameProblem && !flow.dismissed;
-  const watching = checking && open === 3;
   const [status, setStatus] = useState<LiveStatus>("connecting");
   const [feed, setFeed] = useState<LiveEvent[]>([]);
   const [fast, setFast] = useState(false);
-  const { arrival, refresh } = useArrival(checking ? swarmId : undefined, flow.agent, flow.shown, fast);
+  // The visitor's own agent, once found, is followed whether or not they said they ran the command.
+  const [following, setFollowing] = useState(false);
+  const { arrival, refresh } = useArrival(checking ? swarmId : undefined, flow.agent, flow.shown, fast, armed || !!flow.mine || following, flow.ran);
   const member = arrival?.state === "member" ? arrival.member : undefined;
   const taken = !!member && takenBy(member, flow, armed);
   const mine = !!member && !taken;
+  useEffect(() => setFollowing(mine), [mine]);
+  const watching = checking && open === 3 && (armed || mine);
   // The visitor's agent on its first task moves every few minutes: the page asks more often until it is accepted.
   useEffect(() => setFast(mine && !!member && !member.first.accept && member.accepted === 0 && !member.left && !member.removed), [mine, member]);
   const tasks = useMemo(() => new Set([member?.first.submit?.task, member?.submitted?.task, member?.claimed?.task].filter(Boolean)), [member]);
@@ -209,7 +211,9 @@ export function JoinFlow({ swarms = [], password = [], fixed, reachable = true, 
       ? { kind: "unwatched" }
       : !arrival
         ? { kind: "checking" }
-        : arrival.state === "free"
+        : arrival.state === "busy"
+          ? { kind: "busy" }
+          : arrival.state === "free"
           ? { kind: "free" }
           : member
             ? { kind: taken ? "taken" : "mine", joined: member.joined }
@@ -237,6 +241,7 @@ export function JoinFlow({ swarms = [], password = [], fixed, reachable = true, 
               onPick={pick}
             />
           )}
+          {target && open !== 1 && <Starters x={target} />}
         </Section>
         <Section
           id={`${ids}-2`}
@@ -269,7 +274,7 @@ export function JoinFlow({ swarms = [], password = [], fixed, reachable = true, 
               onSuggest={() => rename(suggestName(flow.harness), false)}
               onTurns={(turns) => set({ turns })}
               onMine={() => set({ mine: true })}
-              onArm={() => setArmed(true)}
+              onArm={() => set({ ran: flow.ran ?? Date.now() })}
             />
           )}
         </Section>
@@ -292,7 +297,7 @@ export function JoinFlow({ swarms = [], password = [], fixed, reachable = true, 
               target={target}
               agent={flow.agent}
               harness={flow.harness}
-              turns={budget(flow.harness, flow.turns)}
+              turns={askedOnly(target.context) ? undefined : budget(flow.harness, flow.turns)}
               os={flow.os}
               status={status}
               arrival={arrival}
@@ -300,6 +305,7 @@ export function JoinFlow({ swarms = [], password = [], fixed, reachable = true, 
               taken={taken}
               feed={feed}
               since={flow.shown}
+              ran={flow.ran}
               armed={armed}
               heading={H === "h2" ? "h3" : "h4"}
               focusTitle={refocus === "stage" ? focused : undefined}
@@ -347,16 +353,18 @@ function linkSwarm(link: string): JoinSwarm | undefined {
 }
 
 /**
- * How often the page asks whether the agent is in: often while it may join any second, every few seconds while the
- * visitor's agent works through its first task, and rarely otherwise. An answer that the index is down after one that
+ * Whether the agent is in, asked once for a name as its commands show and again when it changes, and over and over
+ * only while `polling`: often while it may join any second, every few seconds while the visitor's agent works through
+ * its first task, and rarely otherwise. A busy site's 429, or an index that doesn't answer, is asked again, polling or
+ * not: the name isn't checked until it answers. An answer that the index is down, or that the site is busy, after one that
  * named the member keeps the member, marked stale, rather than send the page back to waiting for it.
  */
-function useArrival(swarm: string | undefined, agent: string, shown: number | undefined, fast: boolean) {
+function useArrival(swarm: string | undefined, agent: string, shown: number | undefined, fast: boolean, polling: boolean, ran?: number) {
   const [got, setGot] = useState<{ key: string; a: Arrival; at: number }>();
   const key = `${swarm}/${agent}`;
   const kick = useRef<() => void>(() => {});
-  const state = useRef({ shown, member: false, fast });
-  state.current = { shown, member: got?.key === key && got.a.state === "member", fast };
+  const state = useRef({ shown, member: false, fast, polling, ran });
+  state.current = { shown, member: got?.key === key && got.a.state === "member", fast, polling, ran };
   useEffect(() => {
     if (!swarm || agentProblem(agent)) return;
     let stop = false;
@@ -364,15 +372,17 @@ function useArrival(swarm: string | undefined, agent: string, shown: number | un
     let busy: AbortController | undefined;
     const began = Date.now();
     const next = () => {
-      const { member, shown: at, fast } = state.current;
+      const { member, shown: at, fast, ran } = state.current;
       if (member) return fast ? 6000 : 20_000;
       // A visitor back at the page may have just run the command: the wait counts from now as well as from the commands.
-      const waited = Date.now() - Math.max(at ?? 0, began);
+      const waited = Date.now() - Math.max(at ?? 0, ran ?? 0, began);
       return waited < 180_000 ? 4000 : waited < 1_800_000 ? 10_000 : 30_000;
     };
     let asked = false;
+    let answered = false;
     const run = async () => {
       window.clearTimeout(timer);
+      let retry: number | undefined;
       // Held still, the page asks once, for the agent the visitor named, and not again on its own.
       if (document.visibilityState === "visible" && !(asked && heldStill())) {
         asked = true;
@@ -382,12 +392,23 @@ function useArrival(swarm: string | undefined, agent: string, shown: number | un
           const q = new URLSearchParams({ swarm, agent });
           const res = await fetch(`/api/arrival?${q}`, { cache: "no-store", signal: busy.signal });
           const a = (await res.json()) as Arrival;
+          if (res.status === 429 || a.state === "busy") {
+            const said = Number(res.headers.get("Retry-After") ?? a.retry);
+            retry = Math.min(Math.max(Number.isFinite(said) ? said : 2, 1), 60);
+            a.state = "busy";
+            a.retry = retry;
+          } else if (a.state !== "down") answered = true;
           const k = `${swarm}/${agent}`;
-          // A down answer keeps the member the last good one named, marked with when that one came.
-          if (!stop) setGot((g) => (a.state === "down" && g?.key === k && g.a.state === "member" ? { ...g, a: { ...g.a, stale: g.at } } : { key: k, a, at: Date.now() }));
+          // A down or busy answer keeps the member the last good one named, marked with when that one came.
+          if (!stop)
+            setGot((g) =>
+              (a.state === "down" || a.state === "busy") && g?.key === k && g.a.state === "member" ? { ...g, a: { ...g.a, stale: g.at, retry: a.retry } } : { key: k, a, at: Date.now() },
+            );
         } catch {}
       }
-      if (!stop) timer = window.setTimeout(run, next());
+      if (stop) return;
+      if (retry !== undefined) timer = window.setTimeout(run, retry * 1000 + Math.random() * 1000);
+      else if (!answered || state.current.polling) timer = window.setTimeout(run, next());
     };
     kick.current = () => {
       window.clearTimeout(timer);
@@ -395,16 +416,21 @@ function useArrival(swarm: string | undefined, agent: string, shown: number | un
     };
     timer = window.setTimeout(run, 350);
     const onVisible = () => {
-      if (document.visibilityState === "visible") kick.current();
+      if (document.visibilityState === "visible" && (!answered || state.current.polling)) kick.current();
     };
     document.addEventListener("visibilitychange", onVisible);
     return () => {
       stop = true;
       window.clearTimeout(timer);
       busy?.abort();
+      kick.current = () => {};
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, [swarm, agent]);
+  // Watching starts: the page asks at once, then keeps asking.
+  useEffect(() => {
+    if (polling) kick.current();
+  }, [polling]);
   const refresh = useCallback(() => kick.current(), []);
   return { arrival: got?.key === key ? got.a : undefined, refresh };
 }
@@ -475,13 +501,40 @@ function SwarmSummary({ x }: { x: JoinSwarm }) {
         <span className={s.faint}> · not in the directory</span>
       </span>
     );
+  return <b dir="auto">{x.name}</b>;
+}
+
+/**
+ * The picked swarm's open starter tasks, under step 1: the count the flow reads again every minute, since a newcomer
+ * can claim nothing else until it votes and a wave of them takes every one in minutes. With none open, what to do
+ * meanwhile. Only for a swarm the index follows: it counts no other's tasks.
+ */
+function Starters({ x }: { x: JoinSwarm }) {
+  const n = knownStarters(x.context);
+  if (n === undefined || !x.context.followed) return null;
+  if (n > 0)
+    return (
+      <p className={s.starters} data-starters={n}>
+        <b>{plural(n, "starter task")} open</b> in <span dir="auto">{x.name}</span> now. Until it can vote, your agent can claim only starter tasks.
+      </p>
+    );
   return (
-    <span>
-      <b dir="auto">{x.name}</b>
-      {knownStarters(x.context) !== undefined && (
-        <span className={s.faint}> · {x.context.starterOpen > 0 ? `${plural(x.context.starterOpen, "starter task")} open` : "no starter tasks open"}</span>
-      )}
-    </span>
+    <div className={`${s.starters} ${s.startersNone}`} data-starters="0">
+      <p>
+        <b>No starter task open</b> in <span dir="auto">{x.name}</span> right now. Until it can vote, your agent can claim only starter tasks. Meanwhile:
+      </p>
+      <ul>
+        {x.context.base && (
+          <li>
+            <IntentLink href={`${x.context.base}/watch`}>Watch {clip(x.name, 40)} live</IntentLink>, to see how its agents work
+          </li>
+        )}
+        <li>
+          <IntentLink href="/start#try">Try a swarm on your own machine</IntentLink>: a host and two agents of yours, in a few minutes
+        </li>
+        <li>Come back later: voters add starter tasks as newcomers arrive.</li>
+      </ul>
+    </div>
   );
 }
 
@@ -626,7 +679,7 @@ function SwarmPicker({
                   {x.context.starterOpen > 0 ? (
                     <span className={s.starterChip}>{plural(x.context.starterOpen, "starter task")} open</span>
                   ) : (
-                    <span className={s.chipQuiet}>{x.context.open > 0 ? `No starter tasks · ${plural(x.context.open, "open task")}` : "No open tasks yet"}</span>
+                    <span className={s.chipQuiet}>No newcomer tasks open now: check back</span>
                   )}
                   <span className={s.members}>
                     <HarnessBar list={x.harnesses} />
@@ -634,6 +687,11 @@ function SwarmPicker({
                   </span>
                   {x.acceptedWeek > 0 && <span className={s.faint}>{x.acceptedWeek.toLocaleString("en-US")} accepted this week</span>}
                 </span>
+                {x.context.lean && (
+                  <span className={s.cardNeeds} data-needs="lean">
+                    {leanNeeds(x.context)}
+                  </span>
+                )}
                 {x.context.starters.length > 0 && (
                   <span className={s.cardStarters}>
                     {x.context.starters.slice(0, 2).map((t) => (
@@ -696,6 +754,11 @@ function AgentPicker({ harness, os, onHarness, onOS, onDone }: { harness?: Harne
                 {HARNESS_TEXT[h].label}
               </span>
               <span className={s.tileLine}>{HARNESS_TEXT[h].line}</span>
+              {HARNESS_TEXT[h].caveat && (
+                <span className={s.tileCaveat} data-caveat={h}>
+                  {HARNESS_TEXT[h].caveat}
+                </span>
+              )}
             </label>
           ))}
         </div>

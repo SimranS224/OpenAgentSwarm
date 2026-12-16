@@ -127,7 +127,7 @@ export function BenchView({ scope, only }: { scope: Scope; only?: SwarmRef }) {
           <dd>{scope.from && scope.to ? spanText(scope.from, scope.to) : "no steps yet"}</dd>
         </div>
       </dl>
-      {(scope.skipped.length > 0 || scope.capped.length > 0 || scope.unfollowed > 0) && (
+      {(scope.skipped.length > 0 || scope.capped.length > 0 || scope.unfollowed > 0 || scope.newer > 0) && (
         <div className={s.notice}>
           {scope.skipped.map((k) => (
             <p key={k.id}>
@@ -147,6 +147,12 @@ export function BenchView({ scope, only }: { scope: Scope; only?: SwarmRef }) {
             </p>
           )}
           {scope.unfollowed > 0 && <p>{plural(scope.unfollowed, "listed swarm")} the index doesn&apos;t follow, so holds no log of, {scope.unfollowed === 1 ? "isn't" : "aren't"} counted.</p>}
+          {scope.newer > 0 && (
+            <p>
+              {plural(scope.newer, "newer agent")} with task work {scope.newer === 1 ? "isn't" : "aren't"} listed across swarms until established, as a
+              founder, a voter or with work accepted; each swarm&apos;s own bench lists all of its agents.
+            </p>
+          )}
         </div>
       )}
       <Record scope={scope} />

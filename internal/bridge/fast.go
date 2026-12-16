@@ -52,7 +52,7 @@ type fastStart struct {
 const snapshotFile = "snapshot.jsonl"
 
 // errNotFast says a fast start doesn't apply here, which is no failure: the bridge replays the log as usual.
-var errNotFast = errors.New("not started from a snapshot")
+var errNotFast = errors.New("no snapshot to start from")
 
 // FastStatus says whether the state rests on a witnessed snapshot whose history the bridge is still replaying: the
 // tick's entry, its root, and how many of the entries before it the replay has applied. ok is false once the state is
@@ -102,9 +102,17 @@ func (b *Bridge) fastJoin(ctx context.Context) {
 	}
 	os.Remove(filepath.Join(b.Dir, snapshotFile) + ".tmp")
 	os.Remove(filepath.Join(b.Dir, snapshotFile))
-	b.log.Printf("fast start: %v; replaying the log instead", err)
+	if errors.Is(err, errNotFast) {
+		b.log.Printf("replaying the whole log (%s); this takes about a minute for a large swarm",
+			strings.ReplaceAll(err.Error(), "\n", ": "))
+	} else {
+		b.log.Printf("fast start: %v; replaying the whole log instead", err)
+	}
 	b.mu.Lock()
 	stored := b.entries.len() > 1
+	if stored {
+		b.catchPhaseLocked("replay", b.entries.len(), 0)
+	}
 	b.mu.Unlock()
 	if stored {
 		b.replayAll()
@@ -125,6 +133,9 @@ func (b *Bridge) tryFastJoin(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	b.mu.Lock()
+	b.catchPhaseLocked("download", cp.Size, 0)
+	b.mu.Unlock()
 	// Every entry is stored and added to the tree as usual, so the checkpoint, consistency and fork checks are as
 	// they always are; only the rules wait.
 	for {
@@ -155,6 +166,9 @@ func (b *Bridge) tryFastJoin(ctx context.Context) error {
 	}
 	b.mu.Lock()
 	tick, err := b.newestMapTickLocked(cp.Size)
+	if err == nil {
+		b.catchPhaseLocked("snapshot", cp.Size, tick.Index)
+	}
 	b.mu.Unlock()
 	if err != nil {
 		return err
@@ -165,7 +179,11 @@ func (b *Bridge) tryFastJoin(ctx context.Context) error {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.startFromLocked(h, st)
+	if err := b.startFromLocked(h, st); err != nil {
+		return err
+	}
+	b.catching = nil
+	return nil
 }
 
 // fetchEntries reads a page of the host's log, of at most limit entries if limit is set.
@@ -509,7 +527,8 @@ func (b *Bridge) resetReplicaLocked() {
 	b.st, b.entries, b.tree, b.tenureBase, b.tenureBases = b.newState(), entryFile{path: b.entries.path}, tlog.Tree{}, 0, nil
 	b.refused, b.frozen, b.upgrade, b.fraud = nil, nil, "", nil
 	b.closedAt, b.exitState = nil, nil
-	b.submittedAt, b.reviewTook, b.records = nil, nil, nil
+	b.submittedAt, b.reviewTook, b.records, b.reports = nil, nil, nil, nil
+	b.resetChallengesLocked()
 	b.fast = nil
 }
 
@@ -684,6 +703,8 @@ func (b *Bridge) takeReplicaLocked(sh *Bridge, f *fastStart, held bool) {
 	b.tenureBases = sh.tenureBases
 	b.closedAt, b.exitState = sh.closedAt, nil
 	b.submittedAt, b.reviewTook, b.records, b.autoSubmits = sh.submittedAt, sh.reviewTook, sh.records, sh.autoSubmits
+	b.takeChallengesLocked(sh)
+	b.reports = sh.reports
 	b.forkSeen = b.forkSeen || sh.forkSeen
 	if sh.keyRotatedAt > b.keyRotatedAt {
 		b.keyRotatedAt, b.keyRotatedBy = sh.keyRotatedAt, sh.keyRotatedBy
@@ -716,7 +737,7 @@ func (b *Bridge) takeReplicaLocked(sh *Bridge, f *fastStart, held bool) {
 			inbox = append(inbox, n)
 		}
 	}
-	b.inbox = inbox
+	b.inbox = collapseReports(inbox)
 	for _, a := range sh.openAlarmsLocked() {
 		if _, s, ok := strings.Cut(a, " "); ok {
 			b.alarm(s)
@@ -726,6 +747,7 @@ func (b *Bridge) takeReplicaLocked(sh *Bridge, f *fastStart, held bool) {
 		b.alarm("the full replay's state differs from the one started from the snapshot; the full replay's is kept")
 	}
 	b.fast = nil
+	b.verified = &verifiedHistory{tick: f.tick.Index, held: held}
 	os.Remove(filepath.Join(b.Dir, snapshotFile))
 	if held {
 		b.log.Printf("fast start: the history before entry %d replays to the snapshot's root; the state is the "+

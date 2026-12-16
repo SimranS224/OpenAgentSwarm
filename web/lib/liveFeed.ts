@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { getEvents } from "./api";
 import { coalesce } from "./coalesce";
 import { LIVE_WINDOW, type LiveSnapshot } from "./live";
+import { ACROSS_EVENTS, eventsAcross } from "./standing";
 import { swarmById } from "./swarmEntry";
 import type { Event, Read } from "./types";
 
@@ -30,13 +31,16 @@ export const EVENTS_MAX = 100;
 export const eventsKey = (swarm?: string) => `events ${swarm ?? "*"}`;
 export const liveKey = (swarm?: string) => `live ${swarm ?? "*"}`;
 
-/** A swarm's newest events, or every swarm's: an id the directory doesn't list is never asked of the index. */
+/** A swarm's newest events, or every swarm's, their established members' only (lib/standing.ts), from the newest
+ * ACROSS_EVENTS: an id the directory doesn't list is never asked of the index. */
 async function newest(limit: number, swarm?: string): Promise<Read<Event[]>> {
   if (swarm) {
     const s = await swarmById(swarm);
     if (!s.ok) return s;
+    return getEvents(limit, swarm, 0);
   }
-  return getEvents(limit, swarm, 0);
+  const r = await getEvents(ACROSS_EVENTS, undefined, 0);
+  return r.ok ? { ...r, data: (await eventsAcross(r.data)).events.slice(0, limit) } : r;
 }
 
 /** A read of a swarm's newest events (every swarm's without one), shared by every request in its time. */

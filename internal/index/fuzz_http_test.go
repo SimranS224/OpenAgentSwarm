@@ -2,6 +2,7 @@ package index
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
@@ -32,6 +33,7 @@ import (
 // httpRig is an index following one swarm of a host in this process: a repository whose one accepted change holds
 // Lean, Python and Markdown files, some under odd names, an open task, a proposal and talk.
 type httpRig struct {
+	x                                  *Index
 	h                                  http.Handler
 	id, task, proposal, head, swarmURL string
 	files                              []string
@@ -70,7 +72,7 @@ func newHTTPRig(f *testing.F) *httpRig {
 	return rig
 }
 
-func buildHTTPRig(f *testing.F) (*httpRig, error) {
+func buildHTTPRig(f testing.TB) (*httpRig, error) {
 	r := &httpRig{}
 	dirs := map[string]string{}
 	for _, k := range []string{"host", "founder", "alice", "work", "index"} {
@@ -222,7 +224,7 @@ func buildHTTPRig(f *testing.F) (*httpRig, error) {
 	x.Refresh, x.CheckpointEvery, x.Log = 300*time.Millisecond, 300*time.Millisecond, quietLog
 	x.Clock = func() uint64 { return 0 }
 	wg.Go(func() { x.Run(ctx) })
-	r.h = x.Handler()
+	r.x, r.h = x, x.Handler()
 	if err := waitFor(60*time.Second, func() bool {
 		d, ok := x.Detail(r.id)
 		if !ok || d.Tasks.Accepted != 1 || len(d.Repositories) != 1 || len(d.Repositories[0].Commits) != 1 {
@@ -372,6 +374,12 @@ func FuzzIndexHTTP(f *testing.F) {
 			return // no client could send it
 		}
 		req.Header.Set("Last-Event-ID", a)
+		// Half the reads take gzip, the others send b as what they take, whatever it says.
+		if pick&1 == 1 {
+			req.Header.Set("Accept-Encoding", "gzip")
+		} else if b != "" {
+			req.Header.Set("Accept-Encoding", b)
+		}
 		rec := httptest.NewRecorder()
 		var before, after runtime.MemStats
 		runtime.ReadMemStats(&before)
@@ -387,13 +395,32 @@ func FuzzIndexHTTP(f *testing.F) {
 		if !routeStatuses(rt)[rec.Code] {
 			t.Fatalf("%s: %d, which its route doesn't document: %.300s", what, rec.Code, rec.Body.String())
 		}
+		body := rec.Body.Bytes()
+		if n := rec.Header().Get("Content-Length"); n != "" && n != strconv.Itoa(len(body)) && req.Method != "HEAD" {
+			t.Fatalf("%s: Content-Length %s for %d bytes", what, n, len(body))
+		}
+		if enc := rec.Header().Get("Content-Encoding"); enc != "" {
+			if enc != "gzip" || !acceptsGzip(req) {
+				t.Fatalf("%s: Content-Encoding %q for Accept-Encoding %q", what, enc, req.Header.Get("Accept-Encoding"))
+			}
+			zr, err := gzip.NewReader(bytes.NewReader(body))
+			if err != nil {
+				t.Fatalf("%s: %v", what, err)
+			}
+			if body, err = io.ReadAll(zr); err != nil {
+				t.Fatalf("%s: %v", what, err)
+			}
+		}
 		if rec.Code != http.StatusOK || rt.body == nil {
 			return
 		}
-		if ct := rec.Header().Get("Content-Type"); ct != "application/json" || !json.Valid(rec.Body.Bytes()) {
-			t.Fatalf("%s: %s %.300q", what, ct, rec.Body.String())
+		if !slices.Contains(rec.Header().Values("Vary"), "Accept-Encoding") {
+			t.Fatalf("%s: Vary %q", what, rec.Header().Values("Vary"))
 		}
-		d := json.NewDecoder(bytes.NewReader(rec.Body.Bytes()))
+		if ct := rec.Header().Get("Content-Type"); ct != "application/json" || !json.Valid(body) {
+			t.Fatalf("%s: %s %.300q", what, ct, body)
+		}
+		d := json.NewDecoder(bytes.NewReader(body))
 		d.UseNumber()
 		var v any
 		d.Decode(&v)

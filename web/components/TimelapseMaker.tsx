@@ -59,7 +59,7 @@ export default function TimelapseMaker({ swarm, onClose }: { swarm: ShareSwarm; 
     (async () => {
       try {
         const f = pageFonts();
-        const q = new URLSearchParams({ host: swarm.host, handle: swarm.handle });
+        const q = new URLSearchParams({ handle: swarm.handle, host: swarm.host });
         const [d, tl] = await Promise.all([
           read<Detail>(`/v1/lookup?${q}`),
           read<Timeline>(`/v1/swarms/${encodeURIComponent(swarm.id)}/timeline`).catch(() => undefined),

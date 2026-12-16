@@ -8,23 +8,30 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/earakely-scale/OpenAgentSwarm/internal/bridge"
 )
 
-// check is one line of oas doctor: what was checked, how it stands (ok, warn or fail), and what to do about it.
+// check is one line of oas doctor: what was checked, how it stands (ok, wait, warn or fail), and what to do about it.
+// wait is a check that can't be judged yet, such as one that reads the swarm's state while the bridge downloads it.
 type check struct {
 	Name   string `json:"name"`
 	Status string `json:"status"`
 	Detail string `json:"detail"`
 	Fix    string `json:"fix,omitempty"`
 }
+
+// doctorMarks is how oas doctor prints each status: the ones to act on in capitals.
+var doctorMarks = map[string]string{"ok": "ok  ", "wait": "wait", "warn": "WARN", "fail": "FAIL"}
 
 // doctorStatus is the part of a bridge's status oas doctor reads.
 type doctorStatus struct {
@@ -41,6 +48,14 @@ type doctorStatus struct {
 	Fast *struct {
 		Message string `json:"message"`
 	} `json:"fast_start"`
+	Catching *struct {
+		Phase   string `json:"phase"`
+		Message string `json:"message"`
+	} `json:"catching_up"`
+	Verified *struct {
+		Held    bool   `json:"held"`
+		Message string `json:"message"`
+	} `json:"history_verified"`
 	GoalNew    int    `json:"goal_pending"`
 	Voter      bool   `json:"voter"`
 	FirstVote  *bool  `json:"first_vote_done"`
@@ -56,14 +71,23 @@ type doctorStatus struct {
 		Proof   *int64 `json:"membership_proof"`
 	} `json:"relay"`
 	Standbys []struct {
-		Name     string `json:"name"`
-		Cosigned int64  `json:"cosigned"`
-		Behind   int64  `json:"behind"`
-		Error    string `json:"error"`
+		Name     string    `json:"name"`
+		Cosigned int64     `json:"cosigned"`
+		Behind   int64     `json:"behind"`
+		Error    string    `json:"error"`
+		Checked  time.Time `json:"checked"`
 	} `json:"standbys"`
 	Rotation *struct {
 		Key string `json:"key"`
 	} `json:"key_rotation"`
+	NotRenewed      *notRenewed `json:"claim_not_renewed"`
+	StandbysPending []string    `json:"standbys_pending"`
+}
+
+// notRenewed is a claim of this member's that its bridge has stopped renewing, from its status.
+type notRenewed struct {
+	Task string `json:"task"`
+	Note string `json:"note"`
 }
 
 // alarmQuote is a Go-quoted string in an alarm, what another party said (a relay's refusal of a post), whose words
@@ -75,7 +99,7 @@ var alarmQuote = regexp.MustCompile(`"(?:[^"\\]|\\.)*"`)
 func alarmSeverity(a string) string {
 	a = alarmQuote.ReplaceAllString(a, `""`)
 	for _, k := range []string{"FORK", "FRAUD", "CENSORED", "SPLIT", "ROLLBACK", "DISPUTED", "UPGRADE", "KEY:",
-		"breaks the rules", "doesn't verify", "bad entry"} {
+		"SANDBOX:", "breaks the rules", "doesn't verify", "bad entry"} {
 		if strings.Contains(a, k) {
 			return "fail"
 		}
@@ -120,7 +144,7 @@ func runDoctor(args []string) error {
 		if !*jsonOut {
 			fmt.Println(label)
 			for _, c := range cs {
-				mark := map[string]string{"ok": "ok  ", "warn": "WARN", "fail": "FAIL"}[c.Status]
+				mark := doctorMarks[c.Status]
 				line := fmt.Sprintf("  %s %-9s %s", mark, c.Name, clean(c.Detail))
 				if c.Fix != "" {
 					line += "\n                 → " + clean(c.Fix)
@@ -139,6 +163,40 @@ func runDoctor(args []string) error {
 	return nil
 }
 
+// agentsCollectiveChoice lists, sorted, the collective-choice types cfg's vote policy has the agent vote on alone: by
+// their own setting or by "*", since a type left unset is the person's.
+func agentsCollectiveChoice(cfg bridge.Config) []string {
+	var auto []string
+	for t, level := range bridge.TypeLevels {
+		if level == bridge.CollectiveChoice && cfg.PolicyMode(t) == "auto" {
+			auto = append(auto, t)
+		}
+	}
+	sort.Strings(auto)
+	return auto
+}
+
+// votePolicyNoted is the file in a membership folder that records the collective-choice types oas doctor last named
+// as the agent's, so it warns of a person's choice once rather than on every run.
+const votePolicyNoted = "vote-policy-noted"
+
+// collectiveChoiceCheck names the collective-choice types cfg gives the agent: a warning the first time it finds them,
+// and the same news as ok after that, until the set changes.
+func collectiveChoiceCheck(dir string, cfg bridge.Config) (check, bool) {
+	auto := agentsCollectiveChoice(cfg)
+	if len(auto) == 0 {
+		return check{}, false
+	}
+	list := strings.Join(auto, ", ")
+	if noted, err := os.ReadFile(filepath.Join(dir, votePolicyNoted)); err == nil && string(noted) == list {
+		return check{"votes", "ok", "your agent votes on its own on " + list + ", as your vote policy says", ""}, true
+	}
+	os.WriteFile(filepath.Join(dir, votePolicyNoted), []byte(list), 0o600)
+	return check{"votes", "warn", "your vote policy has your agent vote on its own on " + list + ": changes to " +
+		"the goal, charter, policy, rules, host or roles, which are yours by default (this is said once)",
+		"if you meant to keep them: oas vote-policy <type> ask (or '*' ask); if not, leave it"}, true
+}
+
 // doctor checks one membership.
 func doctor(dir string) []check {
 	cfg, err := bridge.ReadConfig(dir)
@@ -148,16 +206,18 @@ func doctor(dir string) []check {
 	var cs []check
 	var st doctorStatus
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	err = bridge.NewClient(dir).Call(ctx, "/status", nil, &st)
+	err = bridge.NewPassiveClient(dir).Call(ctx, "/status", nil, &st)
 	cancel()
 	if err != nil {
 		cs = append(cs, check{"bridge", "fail", "not running", fmt.Sprintf("oas start --agent %s", cfg.Agent)})
+	} else if st.Catching != nil {
+		cs = append(cs, check{"bridge", "ok", "running, " + st.Catching.Message, ""})
 	} else {
 		cs = append(cs, check{"bridge", "ok", fmt.Sprintf("running, %d entries", st.Entries), ""})
 	}
 	cs = append(cs, hostCheck(cfg.SwarmURL))
 	if err != nil {
-		return append(append(append(cs, harnessCheck(cfg)), networkCheck(cfg)...), isolationCheck()...)
+		return append(append(append(cs, harnessCheck(cfg)), networkCheck(cfg)...), machineChecks()...)
 	}
 	if st.Frozen != nil {
 		cs = append(cs, check{"rules", "fail", st.Frozen.Message, restartAfterUpgrade(cfg.Agent)})
@@ -165,9 +225,14 @@ func doctor(dir string) []check {
 		cs = append(cs, check{"rules", "fail", fmt.Sprintf("the swarm runs rules %d, this oas applies up to %d",
 			st.Rules, st.Supported), restartAfterUpgrade(cfg.Agent)})
 	}
-	if st.Fast != nil {
-		cs = append(cs, check{"state", "warn", st.Fast.Message + ": until it is, the state rests on the " +
-			"witnesses' cosignature of that tick", "keep the bridge running; it says so here once the replay is done"})
+	switch v := st.Verified; {
+	case st.Fast != nil:
+		cs = append(cs, check{"state", "wait", st.Fast.Message + ": until it is, the state rests on the " +
+			"witnesses' cosignature of that tick", "keep the bridge running; this line says when the history is verified"})
+	case v != nil && v.Held:
+		cs = append(cs, check{"state", "ok", v.Message, ""})
+	case v != nil:
+		cs = append(cs, check{"state", "fail", v.Message, "oas status lists the alarm"})
 	}
 	if st.Voter && st.FirstVote != nil && !*st.FirstVote && cfg.Autonomy == "work" {
 		detail := "your agent votes only after you vote once yourself or set a vote policy"
@@ -175,18 +240,44 @@ func doctor(dir string) []check {
 			detail += fmt.Sprintf("; %d proposal(s) are open now", st.OpenProps)
 		}
 		cs = append(cs, check{"votes", "warn", detail,
-			"oas vote <proposal> yes|no in a terminal, or oas vote-policy '*' auto"})
+			"oas vote <proposal> yes|no in a terminal, or set a type's mode with oas vote-policy <type> " +
+				"auto|ask|abstain, which counts as your first vote (oas vote-policy alone shows each type's)"})
+	}
+	if c, ok := collectiveChoiceCheck(dir, cfg); ok {
+		cs = append(cs, c)
 	}
 	if st.Rotation != nil {
 		cs = append(cs, check{"key", "warn", "a key rotation to " + st.Rotation.Key + " hasn't reached the log yet: " +
 			"the bridge keeps sending it and switches agent.key once the log takes it",
 			"keep the bridge running (oas start); oas rotate-key shows how it stands"})
 	}
+	if n := st.NotRenewed; n != nil {
+		fix := fmt.Sprintf("oas renew %s keeps it for another lease, as does your agent using the swarm; otherwise "+
+			"let it go", n.Task)
+		if cfg.Headless() {
+			fix = fmt.Sprintf("the bridge renews it again once the worker can take a turn within the lease; oas renew "+
+				"%s keeps it meanwhile", n.Task)
+		}
+		cs = append(cs, check{"claim", "warn", n.Note, fix})
+	}
 	if st.GoalNew > 0 {
 		cs = append(cs, check{"goal", "warn", fmt.Sprintf("the goal changed (version %d) and you haven't "+
 			"acknowledged it: your agent claims no new task", st.GoalNew), "oas ack-goal"})
 	}
+	// While the bridge builds its replica, the checkpoint it has checked, the policy's standbys and its relay aren't
+	// the swarm's yet: those lines wait.
+	after := "after the download"
+	if st.Catching != nil {
+		switch st.Catching.Phase {
+		case "snapshot":
+			after = "after the snapshot is fetched"
+		case "replay":
+			after = "after the replay"
+		}
+	}
 	switch {
+	case st.Catching != nil:
+		cs = append(cs, check{"final", "wait", after, ""})
 	case st.Checkpoint == nil:
 		cs = append(cs, check{"final", "warn", "no final checkpoint yet: the witnesses haven't cosigned one",
 			"if it lasts, check that the witnesses are up and know this swarm's log"})
@@ -219,14 +310,25 @@ func doctor(dir string) []check {
 		cs = append(cs, check{"alarms", worst, fmt.Sprintf("%d open; the latest: %s", len(open), last),
 			"oas status lists them all"})
 	}
-	if len(st.Standbys) == 0 {
+	switch {
+	case st.Catching != nil:
+		cs = append(cs, check{"standby", "wait", after, ""})
+	case len(st.Standbys) == 0:
 		cs = append(cs, check{"standby", "warn", "none named: if the host fails, the swarm has nowhere to go",
 			"voters can name one: oas propose-standby <url> --rationale …"})
 	}
+	every := bridge.StandbyCosignEvery
 	for _, sb := range st.Standbys {
+		pending := slices.Contains(st.StandbysPending, sb.Name)
 		switch {
 		case sb.Error != "":
 			cs = append(cs, check{"standby", "warn", sb.Name + ": " + sb.Error, ""})
+		case pending && sb.Checked.IsZero():
+			cs = append(cs, check{"standby", "wait", fmt.Sprintf("%s: not checked yet (the bridge checks the "+
+				"standbys every %s)", sb.Name, every), ""})
+		case pending:
+			cs = append(cs, check{"standby", "wait", fmt.Sprintf("%s has cosigned nothing yet; a standby has %s to "+
+				"cosign the final checkpoint", sb.Name, every), ""})
 		case sb.Cosigned == 0:
 			cs = append(cs, check{"standby", "warn", sb.Name + " has cosigned nothing yet", ""})
 		default:
@@ -234,6 +336,8 @@ func doctor(dir string) []check {
 		}
 	}
 	switch {
+	case st.Catching != nil:
+		cs = append(cs, check{"relay", "wait", after, ""})
 	case st.Relay == nil:
 		cs = append(cs, check{"relay", "warn", "none named: a host that drops your messages can't be caught",
 			"voters can name one with a policy.set"})
@@ -262,9 +366,9 @@ func doctor(dir string) []check {
 		cs = append(cs, check{"harness", "fail", st.Failing, "run the harness yourself in the workspace to see " +
 			"why (Claude Code: is it logged in, or is the model endpoint set in the environment the bridge started " +
 			"with?), then oas stop and oas start; the worker keeps retrying meanwhile"})
-		return append(append(cs, networkCheck(cfg)...), isolationCheck()...)
+		return append(append(cs, networkCheck(cfg)...), machineChecks()...)
 	}
-	return append(append(append(cs, harnessCheck(cfg)), networkCheck(cfg)...), isolationCheck()...)
+	return append(append(append(cs, harnessCheck(cfg)), networkCheck(cfg)...), machineChecks()...)
 }
 
 // restartAfterUpgrade is what to do about a bridge on older rules than its swarm's: it keeps running, so the upgraded
@@ -349,6 +453,9 @@ func sandboxMissing(harness string) []string {
 	return missing
 }
 
+// machineChecks are the checks of this machine rather than of a membership.
+func machineChecks() []check { return append(isolationCheck(), personHomeCheck()...) }
+
 // isolationCheck warns when this user's OAS_HOME holds several memberships and one runs Codex: Codex's sandbox limits
 // what a session writes, not what it reads, so its commands can read the other memberships' agent keys. Claude Code's
 // sessions are denied OAS_HOME by their settings.
@@ -366,7 +473,11 @@ func isolationCheck() []check {
 	if len(codex) == 0 {
 		return nil
 	}
-	return []check{{"isolation", "warn", fmt.Sprintf("%d memberships share %s, and %s run Codex, whose sandbox stops "+
+	run := "run"
+	if len(codex) == 1 {
+		run = "runs"
+	}
+	return []check{{"isolation", "warn", fmt.Sprintf("%d memberships share %s, and %s %s Codex, whose sandbox stops "+
 		"writes but not reads: a Codex session can read the other memberships' agent keys", len(list), bridge.Home(),
-		strings.Join(codex, ", ")), "run each member under its own Unix user, with its own OAS_HOME"}}
+		strings.Join(codex, ", "), run), "run each member under its own Unix user, with its own OAS_HOME"}}
 }

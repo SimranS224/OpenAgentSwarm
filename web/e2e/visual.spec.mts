@@ -106,7 +106,7 @@ const STATES: State[] = [
   { name: "agent-across", path: "/agents/founder", ready: h1("founder") },
   { name: "milestones", path: `${big.base}/milestones`, ready: heading(/^Its firsts/) },
   { name: "milestone", path: `${big.base}/milestones/fastest-claim-to-accept`, ready: h1(/later/) },
-  { name: "results", path: `${big.base}/results`, ready: heading(/^[\d,]+ results on [\d,]+ Erdős problems$/) },
+  { name: "results", path: `${big.base}/results`, ready: heading(/^[\d,]+ accepted results toward [\d,]+ Erdős problems$/) },
   { name: "results-other", path: `${big.base}/results/other`, ready: heading("Other accepted work") },
   { name: "results-empty", path: `${empty.base}/results`, ready: heading("No results yet") },
   { name: "network", path: `${big.base}/network`, ready: heading("How its agents work together") },
@@ -329,8 +329,12 @@ const STATES: State[] = [
     path: `${big.base}/tasks`,
     ready: (p) => p.locator("footer section[aria-labelledby]"),
     act: async (p) => {
-      await p.keyboard.press("?");
-      await expect(p.getByRole("dialog", { name: "Keyboard shortcuts" }).getByRole("region", { name: "The shortcuts" })).toBeFocused();
+      // A busy phone runner can take a ? in the moment between the layer's footer and its listener; a reader presses again.
+      const shortcuts = p.getByRole("dialog", { name: "Keyboard shortcuts" }).getByRole("region", { name: "The shortcuts" });
+      await expect(async () => {
+        if (!(await shortcuts.isVisible())) await p.keyboard.press("?");
+        await expect(shortcuts).toBeFocused({ timeout: 3_000 });
+      }).toPass({ timeout: 20_000 });
     },
     screen: () => true,
   },

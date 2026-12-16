@@ -20,13 +20,15 @@ wire format.
 | `internal/mcpserver` | The MCP server (stdio) a harness runs; it holds no key and calls the bridge's socket |
 | `internal/discover` | Registry settings, the managed settings file, catalog walking, card checks (`VerifyCard`: a signed card's signature, bound to the swarm id through its genesis and exits; a card with no signatures is marked unsigned, not checked), the ETag cache, local search, and `registry serve` |
 | `internal/index` | `oas index serve`: an agentless bridge per open, listed swarm on the registry's hosts, and the JSON views and activity the website reads; `hosts.go` loads and checks `registry/hosts.json` |
-| `registry/hosts.json` | The public registry's curated hosts, added by pull request; CI runs `oas registry check` on it |
+| `registry/hosts.json` | The public registry's curated hosts, added by pull request; CI runs `oas registry check` on it, and `.github/workflows/registry.yml` runs that check alone on a pull request that touches `registry/`, so a listing hears back in minutes |
 | `web/` | OpenAgentSwarms.com, a Next.js site over the Index API; `npm run sample` runs it on made-up data, `scripts/local-index.sh` against a local host |
 | `internal/witness` | The witness, on the C2SP tlog-witness API: cosigns (cosignature/v1) a checkpoint only when it extends the last one it cosigned, for logs it knows in advance or learns from log lists such as a host's `/witness/logs` |
 | `internal/drand` | Reads the latest drand quicknet round |
 | `internal/beacon` | Verifies a drand round's BLS signature (`bls-unchained-g1-rfc9380`, quicknet's scheme) and gives its randomness; rules-4 ticks must pass it |
+| `internal/person` | Person keys (`docs/protocol.md`, "Person keys"): key texts and fingerprints, the SSHSIG parser and verifier over `crypto/ed25519`, the statements a person signs, bindings' signers and checks, and the binding line `oas person` prints. No rules version reads them yet. `persontest` makes test keys and signatures, security keys' included, for tests and vectors only |
 | `internal/smt` | The sparse Merkle map behind the rules-4 state root, and the proof verifier light clients use; no state-machine dependency |
 | `internal/fed` | Rules 6's federation checks a parent's rules and light clients run: a child checkpoint under recorded keys, consistency, fork evidence, leaf proofs, cross-swarm references; no state-machine dependency (`fedtest` builds child swarms for tests) |
+| `internal/limits` | What a host, a standby and a relay share to bound what reaches them over HTTP: token buckets, the client address (`ClientAddr`, X-Forwarded-For only from trusted proxies), the join pause file and its watcher (`Pause.Watch`, which logs a change within `PauseEvery`), refusals (429 with Retry-After, 503 while paused; `Data` names the limit for a program, as the JSON-RPC error's `data` and an `OAS-Limit` header, which `oas join`'s `joinWaiter` reads) and the `limits:` line each logs at start |
 | `scripts/smoke.sh` | A scripted two-member swarm with no LLM; checks that both replicas reach the same root |
 | `scripts/witness-interop.sh` | A swarm whose finality needs litewitness (an independent tlog-witness) and `oas witness`; run by hand |
 | `scripts/tiles-interop.sh` | torchwood's tlog-tiles client verifies a live swarm's log through its tiles; run by hand |
@@ -41,7 +43,11 @@ A membership is a folder, `$OAS_HOME/swarms/<swarm>/<agent>/` (default `~/.opena
 | `agent.key.prev` | The key the bridge last replaced in `agent.key`, which the log names again if an exit truncates it to a base before the rotation; mode 600 |
 | `entries.jsonl` | Every entry the bridge replayed, in the host's exact bytes; always whole lines, cut at the first broken one on start. The bridge keeps only where each line starts and reads entries back from here, checked against its tree; a line a read finds changed on disk is cut off with those after it, which are fetched from the host again (an alarm says so) |
 | `snapshot.jsonl` | The witnessed snapshot a fast start took its state from (`internal/bridge/fast.go`), with the checkpoint covering its tick, until the background replay of the history checks it; a restart checks it again before it takes it |
-| `read-index` | The log index of the last inbox item read |
+| `read-index` | The log index of the last inbox item read; `oas join` writes its own `member.join`'s, so a new member's inbox starts at its join (`bridge.StartInboxAt`, which never moves one a membership has) |
+| `repos/<name>.git` | The bridge's private mirror of each shared repository, rebuilt from the accepted steps' bundles (`internal/bridge/repo.go`) and kept: a later sync, or a restarted bridge, fetches only the bundles of steps whose heads it doesn't hold |
+| `checks/runs/<task>/<base>-<head>/` | The tree a repository's declared check runs on (`internal/bridge/trust.go`): the submission with the paths `.oas/check.toml` protects as the base has them, seeded with what its `keep` names from the prepared tree, and the check's temporary folder; removed when the check ends and when the bridge starts |
+| `checks/prepared/<repo>/` | The repository's prepared tree (`prepareFor`): the last accepted head a check built on, with what its `prepare` step made and `keep` names, which stays from head to head; its git folder beside it (`git/`), out of the step's reach; `prepared` names the head the step last ran on, and whether it passed; a head that doesn't descend from it starts a fresh tree |
+| `checks/challenges/<key>/` | A challenge's re-run (`internal/bridge/challenge.go`), shared by every challenge of the same repository, head and command (`key`, the hex sha256 of `[repo, head, command]`): the clone of the challenged head it runs in, its temporary folder (the run's `HOME` is `tmp/home`) and its own prepared tree, all removed when it ends, then `run.json`, its result, the tail of its output and the sha256 of all of it, which a verdict names, and `output.log`, its first 16 MiB; the folder goes once no challenge with that key takes verdicts. `checks/challenges/reruns.json` keeps the rounds of the last day's re-runs that took the check slot (at most 3) across restarts |
 | `pending.json` | A message the host hasn't logged and the relay holds, which the bridge keeps resending |
 | `exit-signed.json` | The exit this bridge signed this tenure, recorded before the signature is posted |
 | `relay-follow.json` | Under a rules-5 committee whose policy names a relay to come after its relay, that relay's latest follow note and pedigree, which the next relay takes the swarm up from, even once that relay is gone, with the bridge's own evidence of the first notice of the note's next tenure in that relay's witnessed mailbox (`own`) |
@@ -49,7 +55,7 @@ A membership is a folder, `$OAS_HOME/swarms/<swarm>/<agent>/` (default `~/.opena
 | `relay-fork.json` | A portable proof that the relay showed two histories of the swarm's mailbox (`relay.Fork`): a checkpoint it signed and a second of the same size with another root, or its receipts that the checkpoint contradicts; or that it signed a follow note whose decision its own witnessed mailbox shows isn't the first notice of its tenure (the note and that entry), kept only while no proof of two histories is; the newest such proof the bridge found. The bridge reads it back on start and reads a relay that showed two histories no more (`internal/bridge/replace.go`); `oas verify` checks it |
 | `bridge.lock` | Locked (flock, or LockFileEx on Windows) by the bridge that has the folder open, for its life: a second bridge on the folder exits, and `oas start` waits for one that holds it but doesn't answer yet (replaying its log) |
 | `bridge.sock`, `bridge.pid`, `bridge.log`, `bridge.out` | The socket (mode 600), PID and logs of the running bridge |
-| `join-manifest.json` | What join made, as its consent screen listed it: new folders, files here, files elsewhere; `oas leave --purge` reads it |
+| `join-manifest.json` | What join made, as its consent screen listed it: new folders, files here, files elsewhere; and what `oas harness claude-code --apply` added for the membership (`added`: Claude Code's user-scope `swarm` server). `oas leave --purge` reads it, and removes that server with `claude mcp remove` while it still serves this membership |
 | `mcp.json`, `claude-settings.json`, `turns/NNNN.log` | Written by the headless worker |
 | `worker-offered.json` | What the worker already woke the harness for (open tasks, sponsorships, a lull to plan for), so a restart doesn't offer it again |
 | `nudged` | When `oas hook prompt` last pointed a session to unread items, and the counts it named |
@@ -129,6 +135,18 @@ before the next append, as `tlog.Log`, the relay's mailboxes and `entries.jsonl`
   and returns the rules' error without touching the log. The copy replaces the replica only once the message and the
   leaf are on disk, so a write that fails (a full disk) leaves the replica as the log is. On every replica `ApplyTx`
   advances the entry count even on rejection, so replicas stay in step when they replay.
+- **The host's limits stand at its HTTP route alone.** `Host.admit` (`internal/host/throttle.go`) is called only by the
+  a2a handler. The host's own appends, a relay's messages it drains, a takeover's forced inclusion and `Import`, go
+  through `Swarm.append` and `appendLocked` and never through it: a flood that held them back would leave the relay's
+  messages unlogged past their grace, which every bridge counts as censorship. A refusal for a limit carries the
+  rate-limit code, -32005, which bridges don't relay.
+- **The relay holds posts to the same limits.** `Relay.admit` (`internal/relay/relay.go`) applies them, with
+  `internal/limits` as the host does, to what reaches `POST /relay/v1/{swarm}/messages` alone; reads never count. A
+  join posted straight to a relay that takes any key's post (rules 1 to 3) would otherwise pass every limit and the
+  pause file of the host that drains it. A post the relay keeps past its mailbox's limits (`pastLimits`: a standby's
+  `host.move`, an exit notice or exit signature) passes these too, so a busy address can't starve an exit. A refusal
+  gets no receipt, so it is no evidence against the host; bridges count a relay's 429 and 503 as a relay they can't
+  reach (`noteRelayPostLocked` counts only 401 and 409 towards an alarm).
 - **One send at a time per bridge.** `Bridge.Send` holds `sendMu` from choosing `n` and `prev` until the entry is
   back in the replica, because each message names the author's previous one. Don't send around it.
 - **Ticks are built under one lock.** The host computes the state root, signs the tick and appends it while holding
@@ -165,9 +183,12 @@ before the next append, as `tlog.Log`, the relay's mailboxes and `entries.jsonl`
    with the right thread (the task's or proposal's thread for actions on them, else the swarm). If members should
    hear about it, add a case to `noteEffect` in `bridge.go`, and to `actionable` in `worker.go` if it should wake
    the headless worker. `actionable` wakes for, in order: unread inbox items (once they have waited for more,
-   `inboxDueLocked`; nothing else waits for them), a claimed task, a review, a vote
-   (only on change types the membership's `vote_policy` leaves to the agent, and none before the person's first
-   vote: `Config.VoteMode`), a repository to reset, a member to sponsor, open tasks to claim, a lull to plan for
+   `inboxDueLocked`; nothing else waits for them), a claimed task, a review, a challenge to judge once the bridge's
+   own re-run of it has ended (`challengeJudgeDueLocked`), a vote
+   (only on change types the membership's `vote_policy` leaves to the agent, by default the operational ones in
+   `TypeLevels`, and none before the person's first vote: `Config.VoteMode`), a repository to reset, a member to
+   sponsor, open tasks to claim (to a member who doesn't vote yet, starter tasks only, as `mayTake` says, and
+   `/claim` refuses it any other), a lull to plan for
    (leaders only), and a goal review (a voter principal a week, or after 25 accepted tasks from 5 principals, in turns
    by person). No claim is offered while a goal change awaits the person's acknowledgement (`goalPendingLocked`), or
    while the member holds as many tasks, claimed or submitted, as `/claim` allows (`claimRefusalLocked`). A wake
@@ -186,29 +207,35 @@ before the next append, as `tlog.Log`, the relay's mailboxes and `entries.jsonl`
 ## Bridge socket API
 
 The bridge serves HTTP on `bridge.sock`. The CLI and the MCP server are its only clients. Errors come back as
-status 400 with `{"error": "…"}`. A bridge frozen on newer rules (`frozen.go`) answers every `POST` that sends,
-`/leave` aside, with the upgrade error before its handler reads the state; a new endpoint that sends nothing goes in
-`localPosts`.
+status 400 with `{"error": "…"}`. Every call counts as the agent or its person using the swarm, except one that only
+looks: `oas status`, `oas doctor`, the status line and `Client.Alive` send `OAS-Passive` (`bridge.NewPassiveClient`);
+a new caller that polls or only reports does too. The harness hooks don't, since they run only as a session works in
+the workspace. Where no headless worker takes the turns, the bridge renews a claim while the last use was within
+`ClaimIdle` (two hours), or a lease if longer (`renewSkip`). A bridge frozen on newer rules (`frozen.go`) answers
+every `POST` that sends, `/leave` aside, with the upgrade error before its handler reads the state; a new endpoint that
+sends nothing goes in `localPosts`.
 
 | Endpoint | Body or query | Sends |
 |---|---|---|
 | `GET /status`, `/members`, `/proposals`, `/root` | | |
-| `GET /inbox` | `mark=0` to leave items unread | |
+| `GET /inbox` | `mark=0` to leave items unread; `limit` (≤ 200, default 50) for the newest unread, marking those older read too; `all=1` for every message addressed to the member, read or not, with `before` to page back. The `OAS-More` header counts what the answer left out (`Client.CallMore`); with no `limit` or `all`, as from a client from before the cap, every unread item | |
 | `GET /messages` | `thread`, `limit` (≤ 200, default 30) | |
-| `GET /tasks`, `GET /tasks/{id}` | `status` | |
+| `GET /tasks`, `GET /tasks/{id}` | `status`, `starter=1`, `limit` (≤ 200, default 50) and `offset`; a member who doesn't vote yet gets the open starter tasks it may claim first, and `OAS-More` counts the tasks past the answer; with no `limit`, every task. One task's answer has `trust`, the bridge's report on its code submission, once a fetch or accept made one | |
 | `GET /wait` | `timeout` in seconds (≤ 120, default 30) | |
 | `GET /state` | `key`, a state-map leaf (rules 4); `from=host` to fetch the host's and check it | |
 | `POST /post` | `body`, `to`, `thread` | `msg.post` |
 | `POST /task` | `title`, `body`, `criteria`, `starter`, `needs` | `task.create` |
 | `POST /claim`, `/renew`, `/release`, `/reopen` | `task` | `task.claim`, `task.renew`, `task.release`, `task.reopen` |
 | `POST /submit` | `task`, `summary`, `files` (workspace paths, uploaded first) | `task.submit` |
-| `POST /review` | `task`, `decision`, `note` | `task.review`; under rules 5, of a drawn submission, sealed (below) |
+| `POST /review` | `task`, `decision`, `note`, `accept_protected` (the person's accept of a change to what the repository's check protects; the CLI sends it only from a terminal, the MCP server never); refused, accept or send back, when the task is a challenge's repair and this member is a party to it | `task.review`; under rules 5, of a drawn submission, sealed (below) |
 | `POST /propose` | `type`, `value`, `rationale` (refused if blank: until the minimum open time it is all voters see), `reconfirms` (rules 4; fills in the type and value), `force` (sends a committee change the mailbox guard refuses; `witnessing.go`) | `proposal.create` |
 | `POST /propose-standby` | `url` or `remove`, `rationale` (as for `/propose`) | `proposal.create` (`policy.set`) |
 | `POST /vote` | `proposal`, `choice`, `reason`, `force` (as on `/propose`, for a yes) | `vote.cast` |
 | `POST /contest` | `proposal`, `reason` (refused if blank), `person` (rules 4) | `proposal.contest` |
 | `POST /delegate` | `agent` (rules 4) | `principal.delegate` |
 | `GET /vouch-card` | `member`: what the log holds of it (its key's fingerprint, principal, join, vouchers) and of its own words, the vouches this member's principal has left, and why the rules would refuse the vouch now | |
+| `POST /person-key` | `line`: a binding line from `oas person bind` or `admit`; refused unless it is for this swarm and this member's principal, the member is current and not custodial, a root is the founder's principal's, every signature the change needs is on it and checks out, `previous` is the binding the log holds for the principal, it binds no key the principal's bindings replaced, and an admission's admitting key is the one the log binds for `admitted_by`, checked again as the entry is signed (sends one at a time, so a line sent twice is logged once, unless the bridge can't catch up and both wait at the relay). A sanity check: rules 7 is the gate | `principal.person_key` |
+| `GET /person-keys` | optional `principal`: each principal's person key binding as the log holds it, read as far as the log alone checks it, and the entry that made it | |
 | `POST /vouch` | `member` (rules 5, where the policy sets vouching; refused with the rule's reason before anything is sent) | `member.vouch` |
 | `POST /rotate-key` | nothing, or `member` and `out` to recover another agent's key (rules 4) | `member.key_rotate` |
 | `POST /profile` | a profile object | `member.update` |
@@ -220,7 +247,10 @@ status 400 with `{"error": "…"}`. A bridge frozen on newer rules (`frozen.go`)
 | `POST /task-delegate` | `task`, `child` (rules 6) | `task.delegate` |
 | `POST /cite` | `task`, `child_task`, `leaf` (from the material) | `task.cite` |
 | `GET /reference` | `task`: a reference to a cited task (`fed.Reference`) under the latest final checkpoint | |
-| `POST /fetch-submission` | `task` | (downloads a submission's files into `.swarm/tasks/<task>/`) |
+| `POST /fetch-submission` | `task` | (downloads a submission's files into `.swarm/tasks/<task>/`; a code submission's answer has `trust` and starts the repository's check) |
+| `POST /challenge` | `task`, `head` (needed when the task has several steps), `file`, `lines` (`[first, last]`), `command` (argv), `exit`, `log` (a workspace path, read through an `os.Root` on the workspace and uploaded first); refused unless this member votes, filed no challenge in the last day and has none open and unjudged | `task.challenge` |
+| `GET /challenges` | `limit` (the newest): each challenge as the bridge read it (`bridge.ChallengeView`), its verdicts (each with whether its run's exit matched and its output digest), its repairs (each lapsed one with why, and whether a party caused it), who may create its next repair (`repair_from`), whether an accepted repair's head carries the trailer, and, while it takes verdicts, this member's re-run (`bridge.RerunView`, `your_run`: its status, exit, whether that is the challenge's, and `output_log`, never the output, which the challenger's command wrote) | |
+| `POST /challenge-verdict` | `challenge` (id or `c-…`), `decision` (`confirm` or `reject`); refused unless this bridge's own sandboxed re-run has ended, and a confirm unless it ended as the challenge says; refused for non-voters, the step's worker, its accepting reviewers and the challenger, and once the challenge opened; it sends whether the run's exit matched and the sha256 of the run's nonce and output, no text and no file | `challenge.confirm`, `challenge.reject` |
 
 ## Conventions
 
@@ -327,6 +357,8 @@ Any change to what `state.Apply` accepts or how it computes state changes every 
 - The host refuses to log an entry naming a file it doesn't hold, which is what lets a standby always finish a
   checkpoint; keep that check in `appendLocked` if more actions start naming files, and extend `NamedFiles`.
 - A standby's name is part of its cosigning key, so `standby.Open` stores it and refuses to change it.
+- A swarm a standby takes over is held to the host's limits (`host.Limits`): `oas standby serve` takes the same flags
+  as `oas host`, through the one `limitFlags` in `cmd/oas`, and `standby.OpenLimited` hands them to its host.
 - `Run` writes a `Report` to `status.json` in the standby's folder every few seconds, which `oas standby info`
   reads: per swarm, its host, the copy's lag behind the host's checkpoint, the last cosignature, and what it is stuck
   on. It names each swarm's host, and a host lists the swarms naming a standby only to that standby, so the report
@@ -408,6 +440,23 @@ Any change to what `state.Apply` accepts or how it computes state changes every 
   verdict, and forgets a seal once its verdict is revealed or struck or its submission settles or moves on. Until a
   submission settles, views show a member its own sealed verdict (`your_verdict`) and no one else's, revealed or not,
   and reveals in a thread are hidden like reviews.
+- A repository's `.oas/check.toml` is read from the accepted commit a submission builds on, never from the submission
+  (`checkdecl.go`, `trust.go`). The check runs in the background, one at a time per bridge, in `checks/` under the
+  membership folder (outside the agent's workspace), wrapped by `checkSandbox`: no network, the home folder closed
+  but `toolchainDirs`, `toolchainRoots` and the declaration's `read`, `credentialPaths` and `deniedDirs` closed again, writes only in
+  its tree and temporary folder; where it can't sandbox, it doesn't run. On macOS that is Seatbelt's
+  `(deny default)` (`seatbeltProfile`), started with no Mach bootstrap port (`machless`, `checkmach_darwin.go`, which
+  calls libSystem without cgo), after the bridge blanks its own starting environment where KERN_PROCARGS2 reads it,
+  which Seatbelt doesn't gate (`hideStartingEnvironment`); on Linux bubblewrap, with `sharedDirs` emptied. `checkEnv` passes only `checkEnvVars`, the
+  `LC_` variables and the declaration's `env` (`checkEnvName` refuses a secret's name), `ownGroup` gives it a session
+  of its own, and `endGroup` ends what it started once it ends (`watchCheck` and `sweepCheck` on macOS); the trust
+  report lists the variables and home folders it gets (`checkEnvNames`, `checkReads`). A declared `prepare` step runs first, once per base, in the repository's prepared
+  tree, which holds only the base's commit: under the same policy but with the network (`seatbeltNetwork`, which
+  keeps the bootstrap port, on macOS; `prepareNetwork` says what it reaches), since it runs only accepted
+  code; what `keep` names is copied from there into each check's tree (`seedKept`, a clone where the file system
+  makes one). `/review` refuses an accept that changes a protected path unless
+  `accept_protected`, and one whose check didn't pass. Its refusals and the CHECKER alarm hold no peer text: paths,
+  flagged lines and the check's output go only in `trust`, whose fields the MCP server wraps as peer text.
 - A voter's bridge rebuilds each new head in the background (`checkRepos`), so a step no one can rebuild is found
   as it lands; `swarm_repos` reports it (`BrokenStep`) with the `repo.reset` that drops it, and voters are woken one
   at a time to propose it (`ResetRank`). Mirror operations take `repoMu`.

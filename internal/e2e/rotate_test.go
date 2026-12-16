@@ -120,7 +120,7 @@ func TestRotateKeyThenKeepWorking(t *testing.T) {
 		t.Fatalf("posting with the new key: %v", err)
 	}
 	created, err := fb.Send(ctx, map[string]any{"oas": "task.create", "title": "Say hello", "body": "Post hello.",
-		"criteria": "A post says hello."}, "", nil, "")
+		"criteria": "A post says hello.", "starter": true}, "", nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}

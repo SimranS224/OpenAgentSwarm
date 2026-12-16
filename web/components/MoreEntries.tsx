@@ -19,7 +19,8 @@ export function MoreEntries({ swarm, repo, path, refId, from, total, href }: { s
     if (state === "loading") return;
     setState("loading");
     try {
-      const q = new URLSearchParams({ path, ...(refId && { ref: refId }) });
+      // In the one spelling the site's /v1 keeps (lib/v1Query.ts): sorted, and nothing empty.
+      const q = new URLSearchParams({ ...(path && { path }), ...(refId && { ref: refId }) });
       const res = await fetch(`/v1/swarms/${encodeURIComponent(swarm)}/repos/${encodeURIComponent(repo)}/files?${q}`);
       if (!res.ok) throw new Error(String(res.status));
       const f = (await res.json()) as Files;

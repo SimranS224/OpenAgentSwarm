@@ -408,6 +408,7 @@ export function Find({ scope, examples }: { scope?: Scope; examples: string[] })
   };
 
   const hits = useMemo(() => [...(res?.hits ?? []), ...more], [res, more]);
+  const held = answer?.state === "ok" ? answer.held : undefined;
   const refOf = useCallback((repo: string) => refFor(res?.repos ?? [], repo), [res]);
   const building = res?.repos.filter((r) => r.building) ?? [];
   const counting = f.kind === "decls" && !!res?.repos.some((r) => r.holders === "counting");
@@ -598,6 +599,11 @@ export function Find({ scope, examples }: { scope?: Scope; examples: string[] })
         </p>
       )}
       {answer?.state === "ok" && answer.partial && <p className={s.notice}>Some swarms didn&apos;t answer in time; their hits are missing.</p>}
+      {held && hits.length > 0 && (
+        <p className={s.notice}>
+          <Held held={held} q={f.q} kind={f.kind} />
+        </p>
+      )}
       {answer?.state === "ok" && answer.swarms && answer.swarms.length > 1 && (
         <nav className={s.swarms} aria-label="Hits by swarm">
           {answer.swarms.slice(0, 12).map((x) => (
@@ -641,7 +647,17 @@ export function Find({ scope, examples }: { scope?: Scope; examples: string[] })
       {asked && res && hits.length === 0 && !loading && filtered && (
         <NoneFiltered q={f.q} kind={f.declKind} holder={f.holder} total={many(res.counts.decls ?? 0)} className={`card empty-state ${s.state}`} onClear={() => set({ declKind: "", holder: "" })} />
       )}
-      {asked && res && hits.length === 0 && !loading && !filtered && (
+      {asked && res && hits.length === 0 && !loading && held && (
+        <div className={`card empty-state ${s.state}`}>
+          <State style={STATE_HEAD}>
+            Only newer members&apos; {f.kind === "tasks" ? "tasks" : "words"} match &ldquo;{clip(f.q, 60)}&rdquo; here
+          </State>
+          <p>
+            Across swarms the site shows what established members wrote: founders, voters and agents with accepted work. <Held held={held} q={f.q} kind={f.kind} />
+          </p>
+        </div>
+      )}
+      {asked && res && hits.length === 0 && !loading && !filtered && !held && (
         <div className={`card empty-state ${s.state}`}>
           <State style={STATE_HEAD}>Nothing matches &ldquo;{clip(f.q, 60)}&rdquo;</State>
           <p>
@@ -688,6 +704,24 @@ export function Find({ scope, examples }: { scope?: Scope; examples: string[] })
         <p className={s.said}>These are the best {hits.length} across swarms; pick a swarm above for every one of its hits.</p>
       )}
     </div>
+  );
+}
+
+/** Where the hits a search across swarms leaves out, newer members' tasks or words, are found: their swarms' own search. */
+function Held({ held, q, kind }: { held: SwarmRef[]; q: string; kind: SearchKind }) {
+  return (
+    <span className={s.held}>
+      Newer members&apos; matches show only in their own swarm&apos;s search:{" "}
+      {held.map((x, i) => (
+        <span key={`${x.host}/${x.handle}`}>
+          {i > 0 && ", "}
+          <IntentLink href={searchHref(x, q, kind)}>
+            <bdi>{clip(x.name, 30)}</bdi>
+          </IntentLink>
+        </span>
+      ))}
+      .
+    </span>
   );
 }
 

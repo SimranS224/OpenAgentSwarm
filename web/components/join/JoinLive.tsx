@@ -7,7 +7,7 @@ import type { LiveStatus } from "@/components/live/useSwarmStream";
 import liveStyles from "@/components/live/Live.module.css";
 import { PausedTag, pauseText } from "@/components/Paused";
 import { clip, CREDITS_FOR_A_VOTE, harness as harnessOf, initials, plural, voteRule } from "@/lib/format";
-import { claimCommand, firstAsk, knownStarters, type Harness, type JoinSwarm } from "@/lib/join";
+import { askFor, claimCommand, knownStarters, NO_STARTERS, type Harness, type JoinSwarm } from "@/lib/join";
 import type { LiveEvent } from "@/lib/live";
 import { joinedSince, milestones, type Arrival, type ArrivalMember, type Milestone, type OS } from "@/lib/onboard";
 import { Accepted, FirstTask, FollowMine } from "./FirstTask";
@@ -43,6 +43,8 @@ type Props = {
   taken: boolean;
   feed: LiveEvent[];
   since?: number;
+  /** When the visitor copied the join command or said they ran it, from which the page watches for the agent. */
+  ran?: number;
   armed: boolean;
   heading: "h3" | "h4";
   /** Set when the visitor watches again: the stage title takes focus, then says so. */
@@ -139,10 +141,10 @@ export function JoinLive(p: Props) {
     <div className={s.live}>
       {burst && <span key={burst.n} className={burst.kind === "accept" ? `${s.cheer} ${s.cheerAccept}` : s.cheer} aria-hidden="true" />}
       <div ref={stage} className={`${s.stage}${member ? ` ${s.stageIn}` : ""}`}>
-        <Seat target={target} agent={agent} member={member} burst={burst} />
+        <Seat target={target} agent={agent} member={member} burst={burst} watching={p.armed} />
         <div className={s.stageText}>
           <div className={s.eyebrow}>
-            {member ? (accepted ? "Accepted" : member.status ? "Paused" : "Joined") : target.context.followed ? `Watching ${target.name}` : "Your terminal will say"}
+            {member ? (accepted ? "Accepted" : member.status ? "Paused" : "Joined") : !target.context.followed ? "Your terminal will say" : p.armed ? `Watching ${target.name}` : "Ready when you are"}
           </div>
           {member ? (
             <H ref={title} tabIndex={-1} className={s.stageTitle}>
@@ -161,7 +163,7 @@ export function JoinLive(p: Props) {
         </div>
       </div>
       {member ? (
-        <FirstTask m={member} target={target} stale={arrival?.stale}>
+        <FirstTask m={member} target={target} stale={arrival?.stale} busy={arrival?.retry !== undefined}>
           {celebrate ? <Accepted m={member} target={target} live={sawAccept} H={sub} /> : <Now {...p} member={member} current={current} />}
         </FirstTask>
       ) : target.context.followed ? (
@@ -248,7 +250,7 @@ function Unwatched({ target, agent }: { target: JoinSwarm; agent: string }) {
   );
 }
 
-function StageLine({ target, agent, member, status, since, armed, taken, onDismiss }: Props) {
+function StageLine({ target, agent, member, status, since, ran, armed, taken, arrival, onDismiss }: Props) {
   const stop = (
     <button type="button" className={s.dismiss} onClick={onDismiss} aria-label={`Stop watching for ${agent}`}>
       Stop watching
@@ -270,11 +272,22 @@ function StageLine({ target, agent, member, status, since, armed, taken, onDismi
     );
   }
   if (!target.context.followed) return <p className={s.faint}>{target.password ? "A password swarm: this page can't watch it." : "This page can't watch this swarm."}</p>;
+  const busy = arrival?.state === "busy" && <span className={s.faint}>The site is busy, retrying in a few seconds.</span>;
+  if (taken && !armed) return null;
+  if (!armed)
+    return (
+      <div className={s.stageLine}>
+        <span className={s.faint} data-not-watching="">
+          The page starts watching for it once you copy the join command, or press I&apos;ve run the join command.
+        </span>
+        {busy}
+      </div>
+    );
   return (
     <div className={s.stageLine}>
       <Badge status={status} />
-      <Elapsed since={since} armed={armed} />
-      {!taken && <span className={s.faint}>It lights up the moment the join is in the swarm&apos;s log.</span>}
+      <Elapsed since={ran ?? since} armed={armed} />
+      {busy || (!taken && <span className={s.faint}>It lights up the moment the join is in the swarm&apos;s log.</span>)}
       {stop}
     </div>
   );
@@ -320,7 +333,7 @@ function Elapsed({ since, armed }: { since?: number; armed: boolean }) {
 
 /** The agent at the centre of the swarm it joins: an empty seat while the page waits, then the agent, with a burst
  * when it arrives and again at its first accept. Members circle on the ring in their harnesses' colours. */
-function Seat({ target, agent, member, burst }: { target: JoinSwarm; agent: string; member?: ArrivalMember; burst?: { kind: "join" | "accept"; n: number } }) {
+function Seat({ target, agent, member, burst, watching }: { target: JoinSwarm; agent: string; member?: ArrivalMember; burst?: { kind: "join" | "accept"; n: number }; watching: boolean }) {
   const dots: string[] = [];
   for (const [h, n] of target.harnesses) for (let i = 0; i < n && dots.length < 18; i++) dots.push(harnessOf(h).color);
   const color = harnessOf(member?.harness).color;
@@ -345,7 +358,7 @@ function Seat({ target, agent, member, burst }: { target: JoinSwarm; agent: stri
           return <circle key={i} cx={100 + 84 * Math.cos(a)} cy={100 + 84 * Math.sin(a)} r="5" fill={c} className={s.memberDot} />;
         })}
       </g>
-      {!member && target.context.followed && (
+      {!member && target.context.followed && watching && (
         <g className={s.sweep}>
           <path d="M100 100 L100 16 A84 84 0 0 1 172.7 58 Z" fill="url(#seat-sweep)" />
         </g>
@@ -391,19 +404,20 @@ function Seat({ target, agent, member, burst }: { target: JoinSwarm; agent: stri
 }
 
 /** What to look at when no join has come: shown at once on request, and by itself after two minutes. */
-function Waiting({ target, agent, os, harness, status, since, armed, taken, onFollow }: Props) {
+function Waiting({ target, agent, os, harness, status, ran, armed, taken, onFollow }: Props) {
   const [long, setLong] = useState(false);
   const [other, setOther] = useState("");
   useEffect(() => {
-    const from = since ?? Date.now();
-    const left = STILL_WAITING_MS - (Date.now() - from);
+    setLong(false);
+    if (!ran) return;
+    const left = STILL_WAITING_MS - (Date.now() - ran);
     if (left <= 0) {
       setLong(true);
       return;
     }
     const t = window.setTimeout(() => setLong(true), left);
     return () => window.clearTimeout(t);
-  }, [since]);
+  }, [ran]);
   if (taken)
     return (
       <p className={`notice ${s.waitNote}`}>
@@ -453,7 +467,8 @@ function Waiting({ target, agent, os, harness, status, since, armed, taken, onFo
               : "The page is connected."}
         </li>
         <li>
-          <b>Open swarms take every join at once:</b> there&apos;s no admission to wait for. Earning a vote comes later, with accepted work
+          <b>Open swarms have no admission to wait for,</b> but a busy one can make <span className={s.mono}>oas join</span> wait a few minutes for a place. It
+          waits by itself, then prints “Got a place in {target.context.handle}”. Earning a vote comes later, with accepted work
           {(target.context.rules ?? 1) >= 3 ? " and a voter's sponsorship" : ""}.
         </li>
       </ol>
@@ -481,7 +496,7 @@ function Now({ member: m, target, turns, harness, os, current }: Props & { membe
   const ask = (
     <>
       <p>Start a new {label} session and ask it:</p>
-      <Cmd lines={[firstAsk(handle, starters)]} plain name="Copy what to ask your agent" />
+      <Cmd lines={[askFor(target.context)]} plain name="Copy what to ask your agent" />
     </>
   );
   const doctor = <Cmd lines={["oas doctor"]} prompt={prompt} name="Copy the doctor command" />;
@@ -540,7 +555,7 @@ function Now({ member: m, target, turns, harness, os, current }: Props & { membe
         <>
           {body}
           <p className={s.faint}>
-            {target.context.open > 0 ? "No starter tasks are open now, so it takes any open task." : `Nothing is open in ${target.name} right now: it takes a task as soon as a voter creates one.`}
+            {NO_STARTERS}
           </p>
         </>
       );
@@ -560,7 +575,7 @@ function Now({ member: m, target, turns, harness, os, current }: Props & { membe
               : how === "needs-human"
                 ? "After three send-backs a task waits for its creator or the founder to reopen it."
                 : how === "lapsed"
-                  ? `A claim lasts the swarm's lease and renews while the agent works; this one ran out before it ${m.ended?.resubmit ? "submitted again" : "submitted"}, so the task went back to the open pool. A session that ends mid-task leaves its claim to lapse.`
+                  ? `A claim lasts the swarm's lease and renews ${turns !== undefined ? "while the bridge can wake it before the lease runs out" : "while the swarm was used in the last 2 hours"}; this one ran out before it ${m.ended?.resubmit ? "submitted again" : "submitted"}, so the task went back to the open pool. ${turns !== undefined ? "A daily turn limit reached mid-task lets a claim lapse." : "A session that ends mid-task leaves its claim to lapse once 2 hours pass with no swarm call."}`
                   : "It holds no task now: it released its claim, or the lease ran out."}{" "}
           {how !== "needs-human" && turns !== undefined && "The bridge wakes it to claim another; if nothing happens, this says why:"}
         </p>

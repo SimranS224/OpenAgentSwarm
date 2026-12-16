@@ -25,7 +25,7 @@ async function arrival(swarm: string, agent: string): Promise<Arrival> {
 /**
  * Whether a swarm has a member of a name, and how far it has come: what the guided join polls while it waits for a
  * visitor's agent and follows its first task. It answers 200 naming the state, or past the gate's limits 429 naming it
- * down, which the page shows as it shows an index that isn't answering.
+ * busy with when to ask again, which the page says it is doing.
  * The answer is the same for everyone who asks, so it is kept as briefly as a live answer is (LIVE_CACHE): a name costs
  * the index one read of the member, and of the tasks it is on, every two seconds however many pages watch it, and a
  * down index one attempt.
@@ -37,7 +37,7 @@ export async function GET(req: Request) {
   if (!SWARM_ID.test(swarm) || agentProblem(agent)) return Response.json({ state: "invalid" } satisfies Arrival, { headers: { "Cache-Control": "no-store" } });
   const key = `arrival ${swarm} ${agent}`;
   const wait = shared(key) ? 0 : gate(req);
-  if (wait) return busy(wait, { state: "down" } satisfies Arrival);
+  if (wait) return busy(wait, { state: "busy", retry: wait } satisfies Arrival);
   const body = await coalesce(key, () => TTL_MS, () => arrival(swarm, agent));
   return Response.json(body, { headers: LIVE_CACHE });
 }

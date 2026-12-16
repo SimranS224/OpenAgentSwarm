@@ -150,7 +150,7 @@ export function CodeGrowth({ swarm, repo, base, steps, head, members, titles, at
   const failures = useRef(new Map<string, number>());
   const exactUse = useRef({ maps: 0, files: 0 });
 
-  const mapUrl = (ref: string) => `/v1/swarms/${encodeURIComponent(swarm)}/repos/${encodeURIComponent(repo)}/map?slim=1&ref=${encodeURIComponent(ref)}`;
+  const mapUrl = (ref: string) => `/v1/swarms/${encodeURIComponent(swarm)}/repos/${encodeURIComponent(repo)}/map?${new URLSearchParams({ ...(ref && { ref }), slim: "1" })}`;
   const headStep = useMemo<Step>(() => steps.find((x) => x.head === head) ?? { head, at: Infinity }, [steps, head]);
 
   /** The map at a change's head, or why not: an index that answers another head can't read past commits. */

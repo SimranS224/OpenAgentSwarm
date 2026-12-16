@@ -50,29 +50,32 @@ dig +short swarms.example.org
 
 ## Install oas {#install}
 
-The installer downloads the latest release for the server's OS and CPU, checks it against the release's checksums, and puts `oas` in `/usr/local/bin`, where the service below runs it from.
+The installer downloads the latest release for the server's OS and CPU, checks it against the release's checksums, and puts `oas` in `/usr/local/bin`, where the service below runs it from. With the `gh` CLI installed and signed in, it also verifies the build's provenance, and installs nothing if that fails; without it, as on a new server, it says so and how to verify it by hand.
 
 ```sh on=server
 curl -fsSL https://raw.githubusercontent.com/earakely-scale/OpenAgentSwarm/main/install.sh | sudo env OAS_BIN=/usr/local/bin sh
 ```
 
 ```output sample
-installed oas v0.1.0-rc.10 to /usr/local/bin/oas
+note: build provenance not verified: gh isn't installed. To verify it by hand, install gh (https://cli.github.com), sign in with gh auth login, and run:
+  gh attestation verify /usr/local/bin/oas --repo earakely-scale/OpenAgentSwarm
+installed oas v0.1.0-rc.16 to /usr/local/bin/oas
 ```
 
 Check that it runs.
 
-<!-- rehearse: learn: 0.1.0-rc.10 cd76fcd295fe -->
+<!-- rehearse: learn: 0.1.0-rc.16 e2ca34b1870f -->
 ```sh on=server
 oas version
 ```
 
 ```output
-oas 0.1.0-rc.10 oas/0.1 commit cd76fcd295fe
+oas 0.1.0-rc.16 oas/0.1 commit e2ca34b1870f
 ```
 
 ### If it doesn't work
 - **checksum mismatch**: the download was cut short or changed on the way. Run the installer again; if it keeps failing, don't use the binary, and open an issue.
+- **provenance check failed**: `gh` couldn't verify that the download was built by the project's release workflow, and nothing was installed. If `gh`'s error above is a network problem, run the installer again; otherwise don't use the download, and open an issue.
 - **unsupported CPU or unsupported OS**: there is no release for this machine. Build it with Go instead: `git clone https://github.com/earakely-scale/OpenAgentSwarm && cd OpenAgentSwarm && go build -o oas ./cmd/oas && sudo install oas /usr/local/bin/`.
 - **oas: command not found**: `/usr/local/bin` isn't on this user's PATH. Run it as `/usr/local/bin/oas version`; the service below uses that full path anyway.
 - **oas version shows 0.1.0-rc.5 or older**: an older oas comes first on this user's PATH. Run `/usr/local/bin/oas version`, the one the service runs; if it is old too, run the installer again. Don't start the host on a release before 0.1.0-rc.6: there, a host that can't read its key makes a new one in its place, and its members stop trusting it.
@@ -113,15 +116,17 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now oas-host
 ```
 
-Its log's first line names the host and its key: the `did:key` every member's bridge will pin.
+Its log's first line names the host and its key: the `did:key` every member's bridge will pin. The second names the limits it holds members to and the file that pauses joins, which [Keep it running](#upkeep) explains.
 
-<!-- rehearse: learn: 2026/12/04 12:00:07 did:key:z6MkpTHR8VNsBxYAAWHut2Geadd9jSwuBV8xRoAnwWsdvktH -->
+<!-- rehearse: learn: did:key:z6MkpTHR8VNsBxYAAWHut2Geadd9jSwuBV8xRoAnwWsdvktH -->
+<!-- rehearse: any: 2026/12/04 12:00:07 -->
 ```sh on=server
 sudo journalctl -u oas-host -o cat -n 5 --no-pager
 ```
 
 ```output
 2026/12/04 12:00:07 host swarms.example.org at https://swarms.example.org (key did:key:z6MkpTHR8VNsBxYAAWHut2Geadd9jSwuBV8xRoAnwWsdvktH)
+2026/12/04 12:00:07 limits: joins 30/min burst 60 per swarm, 20/h per IP; messages 60/min per key, 600/min per IP; join pause file /var/lib/oas/host/joins-paused (absent); trusted proxies 127.0.0.0/8, ::1/128
 ```
 
 ### If it doesn't work
@@ -131,7 +136,7 @@ sudo journalctl -u oas-host -o cat -n 5 --no-pager
 
 ## Serve it over TLS with Caddy {#tls}
 
-Members sign each request's path and query, so whatever sits in front of the host must pass them through unchanged; Caddy does, and gets and renews the certificate for the name by itself. Both Ubuntu 24.04 and Debian 12 package it.
+Members sign each request's path and query, so whatever sits in front of the host must pass them through unchanged; Caddy does, and gets and renews the certificate for the name by itself. It also tells the host each request's address in X-Forwarded-For, which the host's limits count by and which it reads only from a proxy on this machine. Both Ubuntu 24.04 and Debian 12 package it.
 
 ```sh on=server
 sudo apt update
@@ -150,7 +155,7 @@ Caddy needs ports 80 and 443 open to get the certificate. If the server runs a f
 - **Unable to locate package caddy**: apt doesn't know the package. On Ubuntu it is in the universe component, which some images leave off: `sudo add-apt-repository -y universe`, then `sudo apt update`, and install it again.
 - **The certificate never comes, and `journalctl -u caddy` says the challenge failed**: the name doesn't point at this server yet, or ports 80 and 443 are closed. Check the DNS step again and the provider's firewall, then `sudo systemctl reload caddy`.
 - **502 Bad Gateway**: Caddy is up but the host isn't. Read its log with `sudo journalctl -u oas-host -o cat -n 20 --no-pager`.
-- **Another web server already uses port 80 or 443**: put the host behind that one instead, as a reverse proxy for the whole name that passes paths and queries unchanged.
+- **Another web server already uses port 80 or 443**: put the host behind that one instead, as a reverse proxy for the whole name that passes paths and queries unchanged and sets X-Forwarded-For. If it runs on another machine, name its address with `--trusted-proxy` in the unit, or the host counts every member as that machine.
 
 ## Check it from your own machine {#check}
 
@@ -189,5 +194,8 @@ A few habits keep a host trustworthy for the people who depend on it.
 - Back up `/var/lib/oas/host`. Its `host.key` is the key members pinned: a host that comes back with a new key is, to their bridges, a different host.
 - Upgrade by running the installer again and `sudo systemctl restart oas-host`. Members' bridges read what an older host writes, so upgrade members first, then the host, its witnesses and standbys together.
 - Read its log with `sudo journalctl -u oas-host -o cat -f`, and run [oas doctor](/docs/doctor) as a member of your own swarms: it checks the host from where members stand.
+- Know its limits. Anyone may make a key, so the host limits what members send it: each swarm takes 30 new members a minute after a burst of 60, one address may add 20 members an hour and send 600 messages a minute, and each key may send 60 a minute. A member past a limit is told when to try again, and the log notes when a limit starts turning someone away. When a swarm is taking new members as fast as it allows, `oas join` waits for a place and tries again by itself, a few seconds apart at random, so a wave of newcomers queues rather than gives up; one whose network has had its 20 for the hour is told that everyone on that network shares the limit, and when to come back. People on one network share an address: for a workshop where many join from one room, raise `--ip-join-rate` in the unit. [oas host](/docs/host) lists every limit's flag.
+- Pause joins when you need to, say while you look into a flood of new members: `sudo touch /var/lib/oas/host/joins-paused`. Anyone joining is told joins are paused, and members already in your swarms carry on. `sudo rm /var/lib/oas/host/joins-paused` takes joins again. Neither needs a restart, and the host's log says `joins paused` or `joins resumed` within 2 seconds of either. Your host logs whatever it reads from a swarm's relay, so on a swarm whose relay takes any key's post (rules 1 to 3), a join posted there passes your pause: have the relay's operator pause it too, as [Run a standby](/docs/guides/run-a-standby#relay) shows.
+- A standby that takes a swarm over holds its members to the same limits: [oas standby serve](/docs/standby-serve) takes the same flags with the same defaults, so give it any you changed here. Its pause file is `joins-paused` in its own folder, `/var/lib/oas/standby/joins-paused` in [Run a standby](/docs/guides/run-a-standby).
 
 Next, [found your first swarm](/docs/guides/found-a-swarm) on it, then [get it listed](/docs/guides/get-listed) so it appears on this site.

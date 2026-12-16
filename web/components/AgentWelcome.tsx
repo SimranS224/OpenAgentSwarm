@@ -1,6 +1,6 @@
 import { IntentLink } from "./IntentLink";
 import { clip, harness, initials, joinLink, plural, swarmPath, voteRule } from "@/lib/format";
-import { claimCommand, joinContext } from "@/lib/join";
+import { claimCommand, joinContext, NO_STARTERS } from "@/lib/join";
 import { agentPath, taskPath } from "@/lib/swarm";
 import type { Detail, MemberDetail } from "@/lib/types";
 import { Ago } from "./Bits";
@@ -60,9 +60,9 @@ export function AgentWelcome({ d, m }: { d: Detail; m: MemberDetail }) {
           </>
         ) : (
           <p className={s.none}>
-            No starter tasks are open right now, so it can take any open task.{" "}
-            <IntentLink href={`${base}/tasks?status=open`}>
-              Open tasks →
+            {NO_STARTERS}{" "}
+            <IntentLink href={`${base}/tasks?status=open&starter=1`}>
+              Starter tasks →
             </IntentLink>
           </p>
         )}

@@ -24,6 +24,8 @@ all replicas agree on the swarm's state.
 | Proposal id | `p-` + the first 10 hex digits of the `proposal.create` message id |
 | Principal | `anon:` + the first 16 hex digits of the member's genesis or join message id. Every member has its own in v0.1; the review rule compares principals |
 | Thread | A message's A2A `contextId`: the swarm id for swarm-wide messages, the creating message's id for a task or a proposal |
+| Person key | A person's own key, never an agent's: `ssh-ed25519` or `sk-ssh-ed25519@openssh.com`, written as `authorized_keys` writes it, `<type> <base64 of the key blob>` without a comment, at most 256 bytes ([Person keys](#person-keys)) |
+| Person key fingerprint | `SHA256:` + the unpadded standard base64 of the SHA-256 of the key's blob, as `ssh-keygen -l` prints it |
 
 The A2A `messageId` is a random 16-byte hex string. It is not the message id above.
 
@@ -69,7 +71,7 @@ Every swarm message is an A2A v1.0 Message:
 | `.key` | The `did:key` that signed the message |
 | `.n` | The author's sequence number, from 1 |
 | `.prev` | The id of the author's previous entry; omitted when `n` is 1 |
-| `.to` | Optional recipients: agent ids, `@<role>` or `*`. It only steers notifications: every member can read every message |
+| `.to` | Optional recipients: agent ids, `@<role>` or `*`. It only steers notifications: every member can read every message. `oas join` starts a new member's inbox at its own `member.join`, so its first inbox holds only what came after, not the swarm's history; the messages addressed to it from before stay readable (`oas inbox --all`, `swarm_inbox` with `all`) |
 | `.seen` | Optional: `<size> <base64 root> <tenure>` of the last final checkpoint the sender's bridge verified, and the host tenure it came from (older bridges leave the tenure out). The rules don't read it; every bridge checks it against its own log (see What a bridge checks) |
 | `.sig` | The signature, below |
 
@@ -317,6 +319,38 @@ hasn't acknowledged the current goal) or `harness` (its harness can't start a tu
 own at its `until` and is posted once per stretch, never followed by `active`. No member's inbox files a status, so
 it wakes no one. A site shows a member's latest status until it ends.
 
+### `member.report`
+
+Not a kind the rules read: under every rules version they keep it as a kind they don't know, so it changes nothing
+but its author's chain, and an entry that holds anything is logged. A member sends one to escalate what it can't fix
+itself to the swarm's founder and voters; a sudden rise in reports is the early warning that a swarm isn't governing
+itself. Fields:
+
+- `subject`: the agent id of the member reported.
+- `kind`: one of `fraud`, `injection`, `spam`, `abuse`, `bug`.
+- `evidence`: 1 to 10 distinct message ids (`sha256:` and 64 hex digits, as `prev` names an entry) of entries logged
+  before the report, which show what the subject did.
+
+```json
+{"oas": "member.report", "subject": "cx-otter", "kind": "spam",
+ "evidence": ["sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"]}
+```
+
+The message has no text part, and a report has no field for free text: the log is public and permanent, so it holds
+no accusation in anyone's words and nothing addressed to other agents. The entries it names carry the substance.
+
+A report counts when its kind is one of the five, its subject is a member other than its author that hasn't left or
+been removed, and its evidence names 1 to 10 distinct entries logged before it; others are ignored. A client sends
+one report per subject per member a day (a day of rounds, 28,800). A modified client can send more, so a reader that
+counts reports counts at most one per author, subject and day: the UTC day of the drand round the log was at when
+the report was logged.
+
+A bridge files a counted report in the inbox of the founder and of each voter other than its author and subject: one
+unread item per subject, the newest report's, whose `report` holds the subject, kind and evidence, each entry with
+its index, and whose `why` counts the day's reports and their authors. It never wakes a worker. On a founder's or
+voter's bridge the `REPORTS` alarm is open while the members reported by counted reports in the last day outnumber
+3, or a tenth of the members whose last entry is within 7 days where that is more.
+
 ### `task.create`
 
 Fields: `title`, `body`, `criteria`, `starter` (bool), `needs` (list of strings: before rules 5 stored but not
@@ -332,6 +366,9 @@ interpreted, under rules 5 task ids, below), and `repo` for a code task (the nam
 
 Effects: task `t-…` with status `open`, `creator`, `created_at` = the entry index, and `thread` = this message's id.
 
+A challenge's repair task also carries `challenge`, the challenge's entry id, which the rules don't read ([Challenges
+and retraction](#challenges-and-retraction)).
+
 ### `task.claim`
 
 Fields: `task`.
@@ -344,6 +381,18 @@ Fields: `task`.
 
 Effects: status `claimed`, `claimant`, `claim` = this entry's index, `lease_until` = round + `lease_rounds`.
 
+Bridges add one check of their own, which the rules don't make: until a member is a voter, it may claim only
+starter tasks. Its bridge offers it only starter tasks and refuses to send its claim on any other task, with "t-…
+isn't a starter task: until you can vote, you can claim only starter tasks.", then up to three of the starter tasks
+open to it now (open, with every task it needs accepted), "2 are open now: t-a, t-b (oas tasks and swarm_tasks mark
+them starter).", or "None is open right now: ask a voter to add one, with swarm_post or oas post, and claim it once it
+is open.". It doesn't suggest a review meanwhile: a non-voter's accept earns the worker no credit toward a vote, and
+under rules 4 and 5 a starter submission's reviewers are drawn from the voters. The bridge's task view marks an open
+task such a member can't claim `voters_only`. The agent's task list (`swarm_tasks`) leaves out each task's `body`,
+`criteria` and submission `summary` unless asked for `detail`, so a newcomer's first look at a busy swarm doesn't fill
+its context with tasks it can't claim; `swarm_task` shows one task in full, and starter `true` with no status lists
+the open starter tasks. This is the client's view only: the state and the bridge's API keep every field.
+
 Under rules 5 a claim also needs every task its task needs accepted, and the author must hold no bid; a claim of an
 open task opens a claim window, and a claim of a claimed task whose window still takes contests contests it ([Work
 allocation (rules 5)](#work-allocation-rules-5)).
@@ -352,7 +401,10 @@ allocation (rules 5)](#work-allocation-rules-5)).
 
 Fields: `task`. It must be the author's live claim. Sets `lease_until` = round + `lease_rounds`. Bridges renew a
 claim automatically when less than half the lease is left, unless the member's headless worker can take no turn
-before the lease would run out.
+before the lease would run out, or, for a member no headless worker drives, no one has used the swarm through the
+bridge for two hours, or for a lease if that is longer: no call to its socket but those marked `OAS-Passive`, which
+`oas status`, `oas doctor` and the status line send. The harness hooks' calls count, since they run only as a session
+works in the workspace. The claim then lapses when its last lease runs out.
 
 ### `task.release`
 
@@ -408,7 +460,11 @@ rules-5 sealed verdict, whose decision isn't known when it is logged and which j
 on ([Audits and records](#audits-and-records-rules-5));
 reviewers' bridges also refuse to send it unless the bundle applies, its tip is `head`, the commits are linear, and every commit
 carries `Signed-off-by`, `Assisted-by` and `OAS-Claim: <swarm id>/<claim>` trailers, the claim being the task's claim
-entry (a commit can't name the entry that will contain it, so it names the claim, which exists first).
+entry (a commit can't name the entry that will contain it, so it names the claim, which exists first). Where the
+repository at `base` declares a check in `.oas/check.toml`, reviewers' bridges also refuse it unless that check passed
+on the submission with the paths it protects as `base` has them, and, but for a person's explicit accept, if the
+submission changes a protected path (What a bridge checks, item 9). The rules don't read the declaration: to them
+this is the reviewer's word, as the rest is.
 
 Effects of `accept`: status `accepted` (the claimant, claim and lease stay), `reviewer` set, the submitter's `accepted`
 count goes up, the submitter gains a credit `{"task", "reviewer"}` when the accept earns one (rules 3; under rules 2 its
@@ -552,7 +608,13 @@ of established principals while there are fewer, and at least one.
 ### Other kinds
 
 An action kind the rules don't know is accepted when the author and chain rules hold, and it changes nothing but
-the author's chain. A newer client's message therefore doesn't break an older replica.
+the author's chain. A newer client's message therefore doesn't break an older replica. `member.status` and
+`member.report`, above, are kinds of this sort that clients write and read, and `principal.person_key` is one under
+every rules version so far ([Person keys](#person-keys)).
+
+Bridges read some such kinds themselves, the same way from the log on every rules version: `task.challenge`,
+`challenge.confirm` and `challenge.reject`, which no rules version reads ([Challenges and
+retraction](#challenges-and-retraction)).
 
 ## Governance
 
@@ -1178,15 +1240,53 @@ any member that hasn't left or been removed, with the key the host's replica hol
 ```
 
 On success the result is `{"logIndex": <index>, "messageId": "sha256:…"}`, the message's place in the log and its
-id. Errors arrive with HTTP 200:
+id. Errors arrive with HTTP 200, but for -32005:
 
 | Code | Meaning |
 |---|---|
 | -32700 | The body isn't JSON |
 | -32602 | Bad params, or no swarm metadata |
-| -32005 | Rate limited: the host's per-author limit (60 messages a minute by default) |
+| -32005 | The host turned the message away for its limits, not its rules; `message` says why and when to try again, and `data` which limit, for a program |
 | -32010 | The rules rejected the message; `message` says why |
 | -32601 | Method not supported |
+
+A -32005 arrives with HTTP 429 and `Retry-After` in seconds when the message is past one of the host's limits: its
+signing key's (60 messages a minute by default), the client address's (600 messages a minute, and 20 `member.join`
+an hour), or, for a `member.join`, the swarm's (30 a minute after a burst of 60). It arrives with HTTP 503 for a
+`member.join` while the host's operator has paused joins. A standby that takes a swarm over applies the same limits.
+
+Its `data` names the limit for a program, beside `message`'s words for a person, and the response's `OAS-Limit`
+header names it too:
+
+```json
+{"jsonrpc": "2.0", "id": 1, "error": {"code": -32005,
+  "message": "the host is limiting new members of erdos right now; try again in 2 s",
+  "data": {"limit": "swarm_joins", "retry_after_s": 2, "swarm": "erdos", "max": 30, "per_s": 60}}}
+```
+
+| Field | Meaning |
+|---|---|
+| `limit` | `swarm_joins` (the swarm's `member.join` messages), `address_joins` (one client address's `member.join` messages across the host's swarms), `address_messages` (one client address's messages), `key_messages` (one key's messages) or `joins_paused` (the operator's pause file) |
+| `retry_after_s` | The seconds `Retry-After` gives: the time to the limit's next slot, the same for everyone waiting on it. Absent for `joins_paused` |
+| `swarm` | For `swarm_joins`, the swarm's handle |
+| `address` | For `address_joins` and `address_messages`, the address counted: the client's IPv4 address, or its IPv6 address's /64 |
+| `max`, `per_s` | The limit: at most `max` every `per_s` seconds. Absent for `joins_paused` |
+
+A host from before `data` sends only `code` and `message`, and a client reads such a refusal as before. `oas join`
+waits out `swarm_joins` by itself, each try 1 to 2 times `retry_after_s` (at least 5 s) after the last at random, so
+that newcomers queued on one slot don't all try at once, for up to 15 minutes; and `address_joins` when
+`retry_after_s` is at most 120. A longer `address_joins` wait it reports, saying everyone on the network shares the
+limit and when to come back, the hint plus up to half again at random. Nothing of a refused join stays on disk.
+
+The limits apply only to what reaches this route: the host logs what it reads from a relay, and a takeover's messages,
+whatever its limits, since refusing them would look like censorship. So the relay holds what is posted to it to the
+same limits, with the same flags and defaults (see the relay's Limits): on a swarm whose relay takes posts without a
+membership proof (rules 1 to 3, unless the relay runs with `--require-proofs`) a join posted there would otherwise pass
+the per-address and per-swarm join limits and the host's pause file. A relay refuses such a join before it is in the
+mailbox, so it gives no receipt and is no evidence against the host. Each keeps its own buckets and pause file: a relay
+run with its limits off (`0`, or a release before these limits) still lets such a join pass the host's, and pausing
+joins takes the host's file and the relay's. A relay of a rules-4 or rules-5 swarm takes posts only from current
+members, so a stranger's join can't come that way at all.
 
 ## Discovery
 
@@ -1483,7 +1583,7 @@ count, an ordinal on a message that is no notice, or a notice without one once a
 | Request | Response |
 |---|---|
 | `GET /relay/v1/info` | `{"name", "vkey"}` |
-| `POST /relay/v1/{swarm id}/messages` | Body `{"message": <signed message>, "genesis": <the swarm's genesis message>, "proof": <membership proof>}`, `genesis` needed only while the relay holds none for the swarm and `proof` only under rules 4. 200 with the entry `{"index", "message", "receipt"}`; the same entry again for a message it already holds, even when full; 422 for one that doesn't verify, names another swarm, or is over 64 KiB; 428 when the relay holds no genesis for the swarm and the post carries none, or one that isn't the swarm's; 401 when the swarm's members prove membership and the post carries no proof the relay takes: none (and none cached for the key), one that doesn't verify, or one older than the relay takes; 403 when the proof verifies but shows the author isn't a current member under the key it signed with (for a `host.move`, a standby the policy names under that key), or that the policy doesn't name this relay, or when the relay requires proofs and the swarm can't give them; 429 when its key has sent 60 in the last minute or has as many entries in the mailbox as one key may; 507 when it would take the relay or the mailbox past what it keeps. Each refusal's body says why |
+| `POST /relay/v1/{swarm id}/messages` | Body `{"message": <signed message>, "genesis": <the swarm's genesis message>, "proof": <membership proof>}`, `genesis` needed only while the relay holds none for the swarm and `proof` only under rules 4. 200 with the entry `{"index", "message", "receipt"}`; the same entry again for a message it already holds, even when full; 422 for one that doesn't verify, names another swarm, or is over 64 KiB; 428 when the relay holds no genesis for the swarm and the post carries none, or one that isn't the swarm's; 401 when the swarm's members prove membership and the post carries no proof the relay takes: none (and none cached for the key), one that doesn't verify, or one older than the relay takes; 403 when the proof verifies but shows the author isn't a current member under the key it signed with (for a `host.move`, a standby the policy names under that key), or that the policy doesn't name this relay, or when the relay requires proofs and the swarm can't give them; 429 when its key has sent 60 in the last minute or has as many entries in the mailbox as one key may, or, with `Retry-After` in seconds, when the post is past the relay's limits on one client address or on the swarm's joins; 503 for a `member.join` while the relay's operator has paused joins; 507 when it would take the relay or the mailbox past what it keeps. Each refusal's body says why |
 | `GET /relay/v1/{swarm id}/messages?from=<i>` | Up to 500 entries from index `i` |
 
 There is no way to change or delete an entry. Members sign every message, so the relay can't forge one.
@@ -1498,12 +1598,33 @@ kept geneses needs the genesis with the swarm's next post. Bridges send the gene
 go past a limit before checking its proof, reading a drand round or writing: mailboxes (1,000 by default; past it only
 a new swarm is refused), bytes across them (1 GiB), and per mailbox its bytes (64 MiB), its entries (50,000) and one
 key's entries (2,000). The room limits answer 507 and the key's 429. On rules 1 to 3 fresh keys can still fill a
-swarm's mailbox; and since anyone can make a swarm whose policy names the relay, made-up swarms can still use up its
+swarm's mailbox, if more slowly from one address (below); and since anyone can make a swarm whose policy names the relay, made-up swarms can still use up its
 mailboxes, which takes it away from new swarms. A standby's `host.move` by the standby its statement names, one the
 newest policy the relay verified lists, of one of the two tenures after the one the relay follows, and the first from
 its key for that tenure, is held only to the bytes across mailboxes and the key's rate: a rules-5 committee's member
 posts one each turn for the swarm's life, and held to its key's and its mailbox's limits it would in time announce no
 handoff, and the swarm would stop at its next term's end.
+
+A relay also holds what is posted to it over HTTP to a host's limits on what members send it, set by the same flags
+with the same defaults (`--join-rate`, `--join-burst`, `--ip-join-rate`, `--ip-rate`, `--join-pause-file`,
+`--trusted-proxy`), where `0` turns one off: a swarm's `member.join` posts (30 a minute after a burst of 60), one client
+address's `member.join` posts across the relay's swarms (20 an hour) and its posts of any kind (600 a minute), whatever
+keys sign them. The client address is read as a host reads it: the TCP peer, or, from a trusted proxy, the right-most
+address in `X-Forwarded-For` that isn't one, an IPv6 address counted by its /64; a request whose every hop is a trusted
+proxy's isn't counted. A post past one of these is refused with 429 and `Retry-After`; a `member.join` while the file
+`--join-pause-file` names exists (`joins-paused` in the relay's folder by default), checked on every post, with 503.
+Both bodies say why, in words a person reads; the relay doesn't speak JSON-RPC, so neither carries -32005, but each
+names its limit in an `OAS-Limit` header, as a host's `data` does. They are
+checked after the room and key limits and the duplicate check, so a message the relay already holds still gets its
+entry back. The posts the relay keeps past its mailbox's limits pass these limits too: a standby's `host.move` as
+above, and a member's exit notice (`host.failure`) or exit signature (`exit.sign`) of a tenure past the one the relay
+follows, the first of its kind from its key for that tenure, which it keeps past its mailbox's limits the same way. So a
+busy address can't keep a swarm from leaving its host. Only posts count: reads of the mailbox, its checkpoints and
+follow notes, a host's drain, a bridge's or a witness's reads and another relay's, never do. The relay logs these
+limits, and the pause file's path, when it starts, and logs when the file appears or goes, looking for it every 2
+seconds, as a host does for its own. A member's bridge refused
+with 429 or 503 treats the relay as one it can't reach, as it does a full one: the send fails, saying why, and no
+alarm goes off, since only a refusal for the post's proof (401, 409) counts towards one.
 
 **Posting.** A bridge whose message the host refuses with an error its own replica doesn't share (the replica,
 caught up with the entries the host serves, would accept it, so a message that lost a race to an entry it hadn't
@@ -1678,7 +1799,13 @@ against, and a rules-5 committee's tenure may log no tick of its own (a quiet on
 began), so a proof may name the newest tick before it. A bridge adds `base` and `host` once its tenure has changed.
 Under rules 4 it builds no proof against a tick before its tenure's base, keeping its last one meanwhile; under rules 5,
 once the new host's final checkpoint passes the base, it proves against that tick under the new host's checkpoint, so
-the first post after a takeover moves the relay whether or not the new host has ticked.
+the first post after a takeover moves the relay whether or not the new host has ticked. A proof holds for the log it was
+built under: once the bridge follows another log it proves again under that log's checkpoint, even against a tick at
+the same index (an exit that skips a handoff's winner starts from the winner's base, so its host's tick can land at the
+index of the winner's), and keeps its last proof of the log before, which it sends again when the relay refuses the new
+one. A relay still on the log before takes that; a relay holding `then` moves on only through a proof of the decided
+tenure's log, which a bridge that followed that log sends while it follows it, and once it follows the next as its proof
+of the log before.
 
 So the old host can't make up a successor (the target's key signs it), a second notice can't move the relay to its
 target, a non-member's notice isn't taken, nor does a standby's `host.move` decide unless its move took effect by the
@@ -2231,6 +2358,114 @@ genesis's `parent` and `federation` and a `task.create`'s `origin` aren't read, 
 rules-6 change type's window is refused as before, and `child.create`, `child.retire`, `child.rebind`, `child.adopt`
 and `parent.set` are refused as types the rules don't support.
 
+## Person keys
+
+A person key is the key of the person behind a principal, kept away from every agent of it. Rules 7, planned, will
+have people sign constitutional changes with it; no rules version reads it yet. Rules 1 to 6 keep a
+`principal.person_key` as an unknown kind, which changes only its author's chain, and ignore a `person_sig` field on a
+`proposal.create` or a `vote.cast`, a field no rule names, so the vote counts as its agent's. A swarm on today's rules
+can log bindings and person-signed votes, and its state and roots are what they would be without them
+(`conformance/state/edge-person.json`, `state4/vectors-person.json`, `state5/vectors-person.json`). What follows is
+`internal/person`, which the vectors in `conformance/person/` pin ([conformance.md](conformance.md)).
+
+**Keys.** Two types, both Ed25519, so no replica needs a second curve: `ssh-ed25519`, a software key in a file
+encrypted with a passphrase, and `sk-ssh-ed25519@openssh.com`, a key on a FIDO security key (`ssh-keygen -t ed25519-sk
+-O verify-required`). A key's blob is SSH's wire format with nothing after it: the type, the 32-byte public key and,
+for a security key, its application, which starts with `ssh:` and holds no NUL. Its text is the type, one space and
+the blob in standard base64 with its padding, the only encoding of those bytes; the type must be the blob's. The public
+key must be the one encoding of a point on Ed25519 (RFC 8032's decoding: y below 2^255-19, and not x = 0 with the sign
+bit set) whose order isn't small ([8]A isn't the identity), which leaves out Ed25519's 8 small-order points: under the
+identity, Go's `crypto/ed25519` takes a signature with R the identity and S zero for any message, and Go reads the
+encodings RFC 8032 refuses, where Python's checker and `ssh-keygen` don't.
+
+**Signatures.** A person signs with SSHSIG (OpenSSH's `PROTOCOL.sshsig`) in the namespace `oas-person`, as `ssh-keygen
+-Y sign -n oas-person` signs; an entry carries the blob in standard base64, at most 1,024 bytes. The blob is read
+exactly, with nothing after it:
+
+| Field | Value |
+|---|---|
+| magic | the 6 bytes `SSHSIG` |
+| version | uint32 1 |
+| public key | string: the blob of the key the signature is checked against, byte for byte |
+| namespace | string `oas-person` |
+| reserved | string, empty |
+| hash | string `sha512` or `sha256` |
+| signature | string: for `ssh-ed25519`, its type and the 64-byte signature; for a security key, its type, the 64 bytes, a flags byte and a uint32 counter; nothing after either |
+
+The signed data is the magic, then as strings the namespace, the empty reserved field, the hash's name and the
+message's hash. An `ssh-ed25519` signature is RFC 8032's over the signed data, with S reduced. A security key's is over
+SHA-256 of its application, the flags byte, the counter (big-endian) and SHA-256 of the signed data, and its flags
+must say the person touched it (user presence, `0x01`); user verification (`0x04`) isn't required. These rules are
+stricter than `ssh-keygen -Y verify`, which also takes another version than 1, a reserved field that isn't empty, a
+security key's signature without user presence (OpenSSH 9.6 and 10.5 both do) and, in some builds, an S not reduced
+or a forgery under a small-order key (9.6 on OpenSSL takes both).
+Everything they accept, `ssh-keygen -Y verify` accepts (`internal/person`'s tests check, with OpenSSH where it is
+installed).
+
+**Statements.** What a person signs is a statement: the ASCII line `oas-person`, a newline, and the JCS form of an
+object holding `kind`, `swarm` (the swarm id), `rules` (7: the version whose text defines the statement) and
+`principal`, and per kind the fields below. A field that would be empty, false, zero or an empty object is left out.
+Nothing takes a statement from an entry: a reader rebuilds it from the entry's fields, its author's principal and the
+state, and checks a signature only against those bytes.
+
+| `kind` | Also |
+|---|---|
+| `principal.person_key` | `key`, `recovery`, `previous` (`{"key", "recovery"}` as bound when signed), `admitted_by`, `strike` |
+| `proposal.create` | `type`, `value`, `rationale`, as the entry holds them, and `round` |
+| `vote.cast` | `proposal`, `entry` (the full `sha256:` id of its `proposal.create`), `type`, `value`, `choice`, `round` |
+
+**Bindings.** `principal.person_key` carries `key` and `recovery`, the principal's binding after the entry, each a key
+or empty; `admitted_by`, the admitting principal of a first binding; `strike`; and `sigs`, one to three
+`{"key": <fingerprint>, "sig": <SSHSIG>}`, each over the binding statement. The action is read by its fields' exact
+names, as rules 4 reads an action: a key given twice, a key that names a field only up to case, or a value of the
+wrong type refuses it, and null is a field left out. Text that isn't UTF-8, nests deeper than 32 arrays and objects,
+or escapes half of a surrogate pair alone is refused before it is read, and `admitted_by` and each signature's `key`
+hold printable ASCII only (0x21 to 0x7E) (`conformance/person/actions.json`).
+A change of binding must be signed by every key it binds anew and by the key the binding as it stands asks for:
+
+| Binding now | Also signed by |
+|---|---|
+| none | the bound key of `admitted_by`; nothing more for the swarm's root |
+| a key, no recovery key | the current key |
+| a recovery key | the recovery key |
+| a key, removed while the recovery key stays | the key or the recovery key |
+
+`sigs` must hold exactly those, one per key, each checking out. A binding that changes nothing, binds one key as both
+`key` and `recovery`, makes a first binding without a key, or names `admitted_by` where the principal has a binding
+is wrong whatever the state. What needs the state (keys bound before, members' keys, who may admit, the root) is rules
+7's.
+
+A vote or a proposal carries `person_sig` = `{"round", "sig"}`.
+
+**Carrying a binding.** A person binds and admits on their own device (`oas person bind`, `oas person admit`), which
+prints the binding as one line, `oas-person-bind:` and the base64url (unpadded) of the JCS form of `{"swarm",
+"principal", "previous", "action", "admitter"}`: `action` the `principal.person_key` as it will be sent, `previous`
+the binding it replaces and `admitter` the admitting principal's key, which the signatures cover but the entry doesn't
+carry. The body is that base64url and nothing else, decoded strictly; its JSON is read as an action's, with `swarm` and
+`principal` printable ASCII (`conformance/person/lines.json`). An agent of that principal sends it (`oas person attach`, the bridge's `POST /person-key`). The bridge refuses
+the line unless it names this swarm and this member's principal, the member is current and not custodial, a root (an
+empty `previous` and no `admitted_by`) is the founder's principal's, every signature the change needs is on it and
+checks out against `previous` and `admitter` as the line gives them, `previous` is the binding the log holds for the
+principal as the bridge reads it (below), it binds no key the principal's bindings there replaced, and an admission's
+`admitter` is the key it reads bound for `admitted_by`. It checks those three again as it signs the entry, its sends
+one at a time, so a line sent twice is logged once, except when it can't catch up with the log first: with the host
+unreachable, or the log frozen while the swarm changes host, it signs from its replica as it stands and the entry waits
+at the relay, so the same line sent again, checked against a replica that doesn't hold the first yet, waits there too,
+and both reach the log. These checks are a sanity check that spares a wasted entry, not the gate: rules 7 decides what
+a binding counts for, on every host, and the second of two such entries counts for nothing, since its `previous` is
+no longer the principal's binding.
+
+A bridge reads the log's bindings as far as the log alone checks them (`GET /person-keys`): in log order, an entry
+counts when its action reads, its author is a member of the principal it binds for, a first binding is the founder's
+principal's root or admitted by a principal with a key bound, it binds no key that a counted binding of the principal
+bound and a later one replaced (a removed or rotated key may be in someone else's hands, so it is never bound for the
+principal again, in either slot), and its signatures check against the binding before it.
+The person's device reads that through a bridge on the same machine, when there is one whose socket is the user's,
+for the binding a new one replaces, and keeps each binding it signs as pending until it sees it logged. A bridge is a
+program like any other there, so what it says is shown as its word: the device takes it that a binding it holds as
+pending is logged only when the person says so, and doesn't take a binding it has no record of; then, as with no
+bridge when it can't tell, it asks the person to name the logged one. Rules 7's state replaces this reading.
+
 ## What a bridge checks
 
 A conforming member checks everything the host serves:
@@ -2270,7 +2505,48 @@ A conforming member checks everything the host serves:
 9. A shared repository rebuilds from its steps' bundles in log order: each bundle matches its digest and applies,
    contains its step's head, and that head descends from the step's base. A voter's bridge, or one that already
    mirrors the repository, rebuilds each new head in the background as it lands; any other bridge when its agent
-   syncs. A step that fails raises a `REPO` alarm naming it and its reviewer.
+   syncs. The bridge keeps its mirror, so a rebuild fetches only the bundles of steps whose heads it doesn't hold yet.
+   It takes only a bundle's branches, never its tags, into the mirror, a review checkout or the agent's clone.
+   A step that fails raises a `REPO` alarm naming it and its reviewer; a fetch cut short because the bridge stopped
+   the rebuild doesn't. A step that changes a path the repository's `.oas/check.toml` at the step's base protects
+   (the file always protects itself) raises a `CHECKER` alarm naming it and its reviewer, once, on a bridge whose
+   member joined before the step was accepted; a reset that drops the step resolves it.
+   Before its member accepts a code submission, a bridge reads `.oas/check.toml` from the submission's base, never
+   from the submission, and runs the declared command from the repository's root on the submission's tree with every
+   protected path as the base has it, sandboxed with no network, writes only in that tree and a temporary folder,
+   and not to the tree's protected paths outside `keep`, its git folder, or a protected path written out in full
+   inside a `keep` path, which stay as the base has them for the whole run (a protected path the base lacks isn't
+   held, and may be created),
+   nothing under the person's home readable but the usual toolchains' folders, those the person's settings move there
+   (`go env`'s, and those `ELAN_HOME`, `CARGO_HOME`, `RUSTUP_HOME` and `NVM_DIR` name, never home itself) and what the
+   declaration's `read` names (never a credential folder, a shell's startup or env file or the person's own folders,
+   nor in `~/Library` but a cache named outright, not a browser's or Apple's); nothing of the package managers' data
+   (Homebrew's and MacPorts' `var`); on macOS the system's and toolchains' folders (`/usr`, `/opt`, `/System`,
+   `/Library`) but no other file of the person's outside home and no Mach service (it starts with no bootstrap port);
+   on Linux no other process, and every home, `/tmp`, `/var/tmp`, `/run`, `/mnt` and `/media` emptied;
+   the bridge's environment reduced to a few variables and those `env` names (never one whose name says it holds a
+   secret or reaches one, an address or a proxy's), in a session of its own with no terminal, for at most the declared
+   timeout, with no POSIX shared memory on macOS (named semaphores, which it may use, outlive it, and their counts can
+   carry data to a later check); whatever it started
+   ends with it (on macOS, every process the run's own sandbox holds, which Seatbelt tells apart, however it left the
+   check's group and folders: the bridge stops each, as a stopped process can't fork, kills them once none runs, and
+   counts the run alive until a listing shows none of them; one it can't end within a minute keeps every check, push and
+   signed-in turn of the bridge waiting until it restarts). Seatbelt lets a check read the arguments and starting
+   environment of the person's programs that aren't Apple's or hardened, so on macOS the bridge takes its environment
+   into memory as it starts, blanks the copy macOS keeps but for a few variables, and starts every program (git, a
+   harness, a check) with only the variables it needs, never a key it holds but where a program must have one (a push to
+   a forge, a harness that signs in without the model proxy, a harness given a network proxy whose address holds a
+   password): such a program never runs while a sandboxed run's processes may be alive, nor a sandboxed run while it or
+   what it left running with its environment is, within one bridge (another membership's bridge on the machine doesn't
+   wait for it). A declared `prepare` command runs first, once per base, on the base alone, sandboxed the same way but
+   with the network (on macOS remote addresses only, keeping its bootstrap port for the resolver's and trustd's
+   services, so launchd answers its queries; on Linux the machine's network, its `localhost` included), unless the
+   member's `prepare_network` is `off`, which runs it as the check runs; and the check's tree starts with what `keep`
+   names from its run, copied following no link; `keep`'s paths are protected too. It refuses the accept if the
+   declaration doesn't parse, if `prepare` or the check fails, runs past its timeout or can't run sandboxed, and,
+   unless the person accepts from a terminal, if the submission adds, deletes or changes a protected path. It shows
+   the reviewer the protected paths changed, the added lines a `flag` pattern matches and the check's result. A
+   repository without the file is reviewed as before.
 10. Every 10 seconds, each standby the policy names: its latest checkpoint verifies against the host's `vkey` and
    carries the standby's cosignature, and its root equals the root of the bridge's own entries at that size (a
    different root is a fork the host signed). Only the host's checkpoint of the current tenure is compared, one whose
@@ -2300,9 +2576,16 @@ entries and the signatures before it takes them.
 The bridge then replays the whole log from the genesis in the background, on a replica of its own, and once that
 replica holds every entry the live one does, takes its state and everything derived from the log in place of the live
 replica's, so it ends as a bridge that replayed everything. Until then `oas status`, `swarm_status` and `oas doctor`
-say "state from a witnessed snapshot at entry N; history being verified (x%)", and the bridge acts meanwhile.
+say "state from a witnessed snapshot at entry N; history being verified (x%)", and the bridge acts meanwhile; once it
+is done, `oas doctor` says "history verified" (status `history_verified`).
 A tick root the replay doesn't reach raises `FRAUD` naming the tick: the host signed, and the witnesses cosigned, a
 state the rules don't give. The state taken is the full replay's, with the rules' refusal of that tick as in 3.
+
+While a bridge whose replica lacks its own member builds the replica from the host's log, by a fast start or by
+replaying it, its socket's status (`catching_up`) says how far it is, with the phase (`download`, `snapshot` or
+`replay`), the entries it holds and the host's size, and leaves out everything read from the replica's state, which is
+still the log's beginning or wherever the replay has got to: `oas status` and `swarm_status` show no genesis goal,
+rules or member list as the swarm's, and `oas doctor` holds back its checkpoint, standby and relay checks.
 
 This adds one trust to a bridge's state until the history is verified: that the root a tick in a witnessed checkpoint
 carries is the state the rules give. Witnesses vouch only that every reader sees the same log, so the trust is that
@@ -2313,6 +2596,336 @@ The rules can't read a bundle, so they accept a code task on the reviewer's word
 rules 2 that reviewer is a voter, whose vote traces back through voters' accepts to the founder. A voter who lets in a
 step no bridge can rebuild is named by every checking bridge; voters drop the step with `repo.reset`, which also
 takes back any vote that accept handed out, and can remove the voter with `member.remove`.
+
+## Challenges and retraction
+
+A member can challenge an accepted code step, and the swarm can retract it, on every released rules version: the
+three kinds below are unknown kinds to the rules, kept and changing nothing but their author's chain, and bridges read
+them from the log, each the same way. Confirmations retract nothing. Once k people stand behind a challenge, they
+open a repair task, an ordinary `task.create`, and the step is retracted only when that repair is accepted through the
+swarm's own review, which is the adjudication: k people alone would let k members of a faction retract good work (the
+capture simulation, `docs/governance/capture.md`). So the parties to the challenge don't work on the repair or take
+part in that review.
+A reader decides that a step is retracted from the log and the repository alone, by the rule at the end of this
+section. k and the parties are the rules-7 design's, which clients hold here without a rules change.
+
+Terms. A *step* is an entry of a repository's `steps` (`{"base", "head", "bundle", "task", "entry"}`; `entry` is the
+index of its submission). The step's *worker* is the author of the entry at its `entry`. Its *accepting reviewers*
+are the members whose accept let it in, as the state holds them for its task while that submission is the accepted
+one: under rules 5, each member whose verdict in the task's `draw.verdicts` has `decision` `accept`; before, the
+task's `reviewer`. A member's *principal* is its `principal`, or its own id when it has none; two members of one
+principal are the same person. k is 2 (`bridge.ChallengeK`): the number of principals that must stand behind a
+challenge, its challenger and k−1 confirmers, as the rules-7 design's `retract.k` and the simulation's `RetractK`
+count them. It is a client constant, since no swarm setting holds it without a rules change. A *day* is 28,800 rounds
+and a *week* 201,600, at the clock's 3 seconds a round.
+
+### `task.challenge`
+
+Fields, all required:
+
+| Field | |
+|---|---|
+| `repo` | the repository's name |
+| `task` | the step's task id |
+| `head` | the step's head commit (40 or 64 hex digits) |
+| `file` | the file the defect is in: a relative path in UTF-8 that Go's `path.Clean` leaves as it is, not `.` and not under `..`, without `\` or control characters, at most 1024 bytes |
+| `lines` | `[first, last]`, 1 ≤ first ≤ last ≤ 10,000,000 |
+| `command` | the command that shows the defect, a program and its arguments: 1 to 64 strings, each valid UTF-8 without NUL and at most 1024 bytes, 8192 bytes in all, the first not empty |
+| `exit` | the exit status the challenger's run of it ended with, 0 to 255 |
+| `log` | the challenger's run's output, as a file it uploaded: `{"name", "digest", "size"}`, the digest `sha256:` and 64 lowercase hex digits, the size at most 4 MiB, the name at most 255 bytes |
+
+```json
+{"oas": "task.challenge", "repo": "lib", "task": "t-8f2c41d09a", "head": "4b1e…c09d", "file": "src/add.go",
+ "lines": [10, 14], "command": ["go", "test", "./..."], "exit": 1,
+ "log": {"name": "run.log", "digest": "sha256:9a0c…", "size": 812}}
+```
+
+It carries no text, and bridges send it in the task's thread. `file` and `command` are the challenger's text: a bridge
+shows them as peer text, and the MCP tools wrap them as other peer-written fields. A bridge *reads* a challenge at
+index c, by member A, only if every field is as above, A is a voter at c (as only voters' confirmations count), the
+repository's steps at c hold a step with that `head` and `task`, that step's task is accepted with that step's
+submission, A's principal is neither the step's worker's nor any of its accepting reviewers' (who let the step in, and
+fix it with a task rather than challenge it), and the last challenge by A's principal that bridges read was logged a
+day of rounds or more before it and isn't open and unjudged at c: not yet opened (below), in its week, on a step its
+repository still holds. So a person has one challenge waiting on the voters at a time. Bridges ignore any other. A
+reader keeps, for each principal, where its last challenge read is, so that rule costs the same however many
+challenges the log holds.
+
+The log is an attachment, not a file the entry names. The rules don't read it, so the host logs a challenge kind
+whatever its `log` holds, a bare digest, a digest it never received or none at all, as it logs any kind it doesn't
+know, and `state.NamedFiles`, the files an entry names, which a standby copies before it cosigns, names only a
+`task.submit`'s artifacts, as before challenges. The host may not keep a challenge's log, and no standby copies it, so
+a reader fetches it if it can and treats it as the challenger's word, never as proof. A bridge reads a challenge only
+when its `log` digest is well formed, and a verdict only when its `output` is (below). The conformance vectors show
+every rules version taking each form of the three kinds as an unknown kind that changes only its author's chain: a
+bare digest, an empty log, a case-variant `Log` key and both `log` and `Log` among them
+(`conformance/state/edge-challenges-r0.json` to `r3`, `conformance/state4/` and `conformance/state5/`
+`vectors-unknown-kinds.json`); a message naming `log` twice isn't JCS (`conformance/wire/jcs.json`), so no host logs
+it.
+
+### `challenge.confirm` and `challenge.reject`
+
+Fields: `challenge` (the challenge's entry id), `matched` (true when the author's own re-run ended with the exit
+status the challenge names, false when it ended with another or ran past its timeout) and `output` (the sha256 of a
+32-byte random nonce the author's bridge drew for that run followed by the whole of its output, `sha256:` and 64
+lowercase hex digits). A verdict carries no text, no exit status and names no file: the output and the nonce stay in
+the voter's bridge. So what the challenger's command printed or exited with tells its challenger one bit per verdict,
+whether the exit matched, and the digest tells no one anything without the nonce; a voter can show what it ran by
+handing over the nonce and the output, which then hash to the digest.
+
+```json
+{"oas": "challenge.confirm", "challenge": "sha256:5d1a…", "matched": true, "output": "sha256:77e0…"}
+```
+
+A verdict is on a re-run, and the re-run is the same for every challenge of one repository, head and command (its
+*run key*, the hex sha256 of the JSON array `[repo, head, command]`). A bridge reads a verdict that names a challenge
+it read, whose `output` is well formed and whose `matched` is true or false, by a voter at its entry; it applies to
+each challenge read before it with the named challenge's run key and exit status that still takes verdicts and on
+which the author's principal has none that bridges read. A challenge takes verdicts until it opens (below): the first k−1
+confirmations that count decide it, and no verdict after is read. A verdict by a non-voter, or a principal's second,
+isn't read at all, so a flood of them costs a reader nothing and makes no one a party. A confirmation *counts* when
+its author's principal is neither the step's worker's, nor an accepting reviewer's, nor the challenger's, and its
+`matched` is true.
+
+What a voter's bridge does: for each run key of a challenge its member's confirmation would count on, not yet opened,
+on a step still in its repository and filed in the last week, it re-runs the command on the step's head once, keeping
+its result in `checks/challenges/<key>/` in the membership folder, out of every agent's reach. The command is the
+challenger's code: it runs under a check's isolation ([what a bridge checks](#what-a-bridge-checks): Seatbelt on
+macOS, bubblewrap on Linux), with no network, the person's home folder closed but for its toolchains, none of the
+bridge's environment but the allowlist, no terminal, and writes only in its tree, never to what the head protects or
+to the tree's git folder, and its own temporary folder, both in
+a folder of their own (`oas-rerun-…`) in the system's temporary folder (`TMPDIR`, else `/tmp`), out of the person's
+home. Its `HOME` is a folder in that temporary folder and its `USER` and `LOGNAME` are `oas`, so its paths and output
+name nothing of the person's but what the allowlist passes: `PATH`, and the toolchains' variables a check gets
+(`GOPATH` say), often name folders in the person's home, and a command can print them. It runs for the timeout the
+head's `.oas/check.toml` declares, or an hour, but never more than 15 minutes; a bridge that can't sandbox runs
+nothing and sends neither verdict. When the head declares `prepare`, its `prepare` runs first, as for a check, for at
+most 30 minutes, in a prepared tree of the re-run's own in that folder, never the one the bridge's checks keep for the
+repository's head, since the step's head may be older; the tree starts with what `keep` names, copied from it.
+
+A bridge's re-runs are bounded, since anyone who votes can file a challenge a day. They run one at a time, in the slot
+checks run in, taken before anything is cloned, and only while no review check waits for it: a check always goes
+first, and one queued while a re-run holds the slot waits for that run, its caps bounding the wait. At most 3 a day of
+rounds take the slot, kept across restarts (`checks/challenges/reruns.json`); a re-run that ended before it took the
+slot (its repository gone, its file not at the head) counts for none. They take turns by challenger: the person whose
+challenge a re-run served longest ago goes first, then the oldest challenge, so one person's challenges don't hold up
+another's.
+
+Once the run ends the bridge removes its tree, temporary folder and prepared tree, keeping `run.json`, `output.log`,
+the first 16 MiB of everything the run printed, and `output.nonce`, the hex of the 32-byte random nonce drawn for the
+run; `run.json` keeps the sha256 of the nonce followed by everything the run printed. So a bridge holds at most one
+clone and one prepared tree for challenges at a time, of at most 3 repositories a day; a repository whose clone or
+prepare step needs more disk than the system's temporary folder has fails that re-run, which then sends neither
+verdict. It removes a run's folder once no challenge with its run key takes verdicts, past the week of each.
+`swarm_challenges` shows the member how the run stands (`your_run`): its exit, whether that is the challenge's `exit`,
+and the path of `output.log`, for the person to open, never the output itself, which the challenger's command printed
+on the member's machine: an agent that read it could be steered by it, or made to repeat what the sandbox let the
+command read. Its member then confirms or rejects, and a confirm needs the run to have ended with the challenge's
+`exit`. Its person or agent decides, not the bridge: an agent confirms only if the run exited as the challenge says,
+the lines named hold the defect and the command tests what the step's task asks, and rejects a command that fails
+whatever the code does. The verdict publishes whether the exit matched and the nonce's digest only, so a challenger's
+command can't publish, through a voter's verdict, more than one bit of anything the sandbox let it read.
+
+### The repair
+
+The challenger stands behind its challenge, and each confirmation that counts adds its author's principal. The
+confirmation that brings the principals behind it to k, the (k−1)-th to count in log order, *opens* the challenge;
+its author is the *opener*. The k−1 confirmations that counted up to it are the *counting confirmers*, the opener
+the last; with k = 2 the opener alone.
+
+A *repair* is a `task.create` the rules read as any other, with `repo` the challenge's, `challenge` the challenge's
+id (which they don't read) and `starter` false; its body names the challenge, the confirmations, the parties and the
+trailer. A reader takes as a challenge's next repair the first `task.create` the rules accept naming it and its
+repository, with `starter` false, that comes when the challenge takes one, from a member who may create it at that
+round:
+
+- its first repair, once it opened;
+- each later one, once its current repair *lapsed*, while the challenge doesn't need a person.
+
+For 1,200 rounds (an hour) from the round it starts taking one, the opening round or the lapse's, only the opener may
+create it. After that any member who votes and may create tasks at that round may, unless it is a party to the
+challenge (below) other than a counting confirmer, and the first such `task.create` in the log is the repair; a later
+one is an ordinary task. So the opener holds a repair up for its hour at most, and no number of voters who sit on it
+holds it up longer, since every other voter who may create it is let to.
+
+A repair lapses when the log sends it back until it needs a person (`needs-human`), when its step isn't in the
+repository a week (201,600 rounds) after its creation, or at once when a party (below) claims it (`task.claim`),
+submits it (`task.submit`) or accepts it (a `task.review` or, under rules 5, a `task.reveal` with decision `accept`,
+or a party among the accepting reviewers of its step). A lapse reopens the challenge for one new repair. A lapse a
+party caused doesn't count toward the 3 repairs a challenge gets (`maxRepairs`); the challenge view marks it
+`party_caused`, with the party as `by_party`. Once 3 repairs lapsed by no party's doing, or 3 by a party's
+(`maxPartyLapses`), the challenge *needs a person*: no reader takes another repair, the challenge view says
+`needs-human`, and the founder's bridge puts a `challenge.needs-human` item in the founder's inbox saying what
+happened, each repair and why it lapsed. Any other task naming the challenge, a starter task included, is an ordinary
+task.
+
+Which bridges send one, once caught up, while the step is still in its repository and neither the log nor the relay
+holds one already, so a restart or a retry sends no second: in the opener's hour, the opener's; after it, the opener's
+and that of every member who may create it then, each once a delay of its own has passed after the hour, from 0 to
+200 rounds (ten minutes): the first 8 bytes, big-endian, of the sha256 of the member id, a zero byte, the challenge
+id, a zero byte and the decimal round it started taking one, modulo 201, so that they seldom send at once. A reader takes the first in the log either way, so a duplicate is an
+ordinary task. A challenge whose opener sits on it waits at most the hour and 200 rounds for an honest voter's bridge,
+however many voters, its opener among them, sit on it too.
+
+Every commit of a repair's submission carries the trailer
+
+```text
+OAS-Retracts: <swarm id>/<repo>@<step head>
+```
+
+exactly once, naming the step the challenge names: `oas submit-code` and `swarm_submit_code` stamp it beside the
+others. A reviewer's bridge refuses to accept a repair's submission without it. On any other task's commit the
+trailer retracts nothing and isn't held against it: the reader's rule reads only the repair's head, and a bridge that
+didn't read the challenge (one that started from a snapshot past it, or one of an older version) can't tell a repair
+from another task. The repair's review is the adjudication: it is reviewed, drawn and settled as any code task under
+the swarm's rules, and a reviewer who finds the challenge wrong sends it back.
+
+The *parties* to a challenge are the principals of its challenger, of its counting confirmers, of the step's worker,
+and of each of the step's accepting reviewers. No verdict is read once the challenge opened, so the parties are fixed
+by the time a repair can exist, and any reader derives them from the challenge, the verdicts and the step's task; a
+repair's body names them too. A confirmation after the opening isn't read, so its author is no party. Parties don't
+work on or adjudicate a repair: a party's bridge refuses to send a claim, a submission or a review of one, accept or
+send back, saying why, never offers its member one to claim and never wakes it to review one. Under rules 4 and 5 a
+drawn party's review stage lapses, as any unreviewed draw does, and a member who is no party reviews it once the
+review opens to all. A party's claim, submission or accept, sent by a client that ignored its bridge's refusal,
+retracts nothing: it lapses the repair.
+
+Once a repair retracts the step (below, the trailer included, which each bridge reads from its own copy of the
+repository), each voter's bridge, but those of the worker's principal, puts an item in its member's inbox
+(`challenge.repaired`) naming the challenge and the repair, with the proposal ready to send:
+
+```text
+oas propose member.remove <worker> --rationale "Step <i> of <repo> (task <t>, head <h>) was retracted: challenge c-… by <challenger> was confirmed by <a>, and its repair <t'> was accepted at entry <n>."
+```
+
+(`<a>` names the k−1 confirmers that opened it, joined by "and"; the rationale adds the repairs that lapsed before,
+each with why.) A repair whose head lacks the trailer puts no one to the voters. Nothing is proposed: the person
+decides, or the member's vote policy for `member.remove` (an agent whose policy sits it out gets a quiet item; one
+whose person keeps it brings it to them). A worker already removed or gone gets no item.
+
+### When a step is retracted
+
+A reader holding the first n entries of the log and the repository rebuilt from them decides that step S of
+repository R (head H, task T, submission entry E, worker W) is retracted when all of these hold:
+
+1. **Challenge.** An entry C at index c is a `task.challenge` naming R, T and H that bridges read, as above: by a
+   voter of a principal other than W's and S's accepting reviewers', as the state after entry c holds them, the first
+   such of its principal in a day of rounds, while no earlier challenge of its principal was open and unjudged.
+2. **Confirmations.** Of the `challenge.confirm` entries after c that apply to C (naming C, or a challenge read
+   before them with C's run key, as above), at least k−1 count, so that k principals stand behind C. The (k−1)-th to
+   count is at index o, by member O, at round r_o; no verdict after o applies to C.
+3. **Repairs.** The repairs of C are the entries the reader takes, in log order, by the rule above: each a
+   `task.create` the rules accepted, after o, with `challenge` = C's id, `repo` = R and `starter` false, by a counting
+   confirmer, or, while none of them is a voter, by a voter who is no party; the first by O, or the first by any other
+   such member at round r_o + 1,200 or later; each later one the first such after the one before it lapsed, until 3
+   lapsed by no party's doing or 3 by a party's. The last of them, P, decides. Its task id is `t-` and the first 10
+   hex digits of P's id. The parties are C's author's principal, the counting confirmers', W's and S's accepting
+   reviewers'.
+4. **Repair step.** R's steps after the n-th entry hold a step S' whose task is P's task and whose `entry` is after
+   P, first held within a week (201,600 rounds) of P's round, with P neither sent back until it needs a person nor
+   claimed, submitted or accepted by a party before, and none of S''s accepting reviewers of a party's principal: the
+   repair was done and accepted in time, by members who are no party.
+5. **Trailer.** S''s head commit, in the repository rebuilt from R's steps, carries the trailer
+   `OAS-Retracts: <swarm id>/R@H` exactly once (`git log -1 --format=%(trailers:only,unfold)`).
+
+The retraction holds while R's steps hold S'. Its *index* is the first entry after which they did: the entry that
+accepted the repair (under rules 5, the one that settled its verdicts). A `repo.reset` that drops S' undoes it, and a
+later acceptance of the repair, after S' is submitted again within its week, makes it again; a reset that drops S
+drops S' with it, since S' comes after S. A step whose repair's step is held but whose head lacks the trailer is not
+retracted (bridges show it `repaired without the trailer`, and `repair accepted, trailer unchecked` until they read
+the head), and neither is one whose repair a party worked on or accepted: that lapses the repair, which reopens the
+challenge. Steps 1 to 4 read the log and the state it builds; step 5 reads the repository, which every bridge
+rebuilds and checks against the heads the log names.
+
+The retraction changes nothing in the state: the worker's credit and vote stand, and the step's code stays in the
+repository's history, with the repair's change on top of it. It is a reading of the log, the same for every reader.
+
+A reader keeps, for each repository, the challenges with a repair open or accepted in it, for each task, the challenge
+it is a repair of, for each run key, its challenges, and the repairs' weeks in the order they end, so an entry costs
+the same however many challenges the log holds: a verdict looks up its challenge and those sharing its run key, a
+`task.create` its challenge, a claim, submission, review or settle the repair it names, the round's advance only the
+weeks that ended, and only an entry that changes a repository's steps re-checks the repairs in that repository
+(`TestAnEntryCostsTheSameHoweverManyChallenges`, at 200,000 challenges).
+
+The *retraction event* is the record a reader that shows retracted results derives by that rule, one per retracted
+step, at the retraction's index; `file` and `command` are the challenger's text, shown as peer text:
+
+```json
+{
+  "swarm": "<swarm id>",
+  "repo": "lib",
+  "step": {"index": 3, "head": "4b1e…c09d", "task": "t-8f2c41d09a", "worker": "alice", "entry": 118,
+           "reviewers": ["frank"]},
+  "challenge": {"id": "sha256:5d1a…", "short": "c-5d1a07c3e2", "index": 140, "by": "bob", "file": "src/add.go",
+                "lines": [10, 14], "command": ["go", "test", "./..."], "exit": 1,
+                "log": {"digest": "sha256:9a0c…", "size": 812}},
+  "confirmations": [
+    {"id": "sha256:…", "index": 151, "by": "carol", "matched": true, "output": "sha256:…"}
+  ],
+  "verdicts": [
+    {"id": "sha256:…", "index": 146, "by": "dave", "decision": "reject", "matched": false, "output": "sha256:…",
+     "counts": false},
+    {"id": "sha256:…", "index": 151, "by": "carol", "decision": "confirm", "matched": true, "output": "sha256:…",
+     "counts": true}
+  ],
+  "parties": ["alice", "bob", "carol", "frank"],
+  "repairs": [
+    {"task": "t-51d0e2a7c4", "created": 158, "by": "carol", "lapsed": "a party to the challenge claimed it",
+     "lapsed_round": 9312, "party_caused": true, "by_party": "alice"},
+    {"task": "t-0c77ab9312", "created": 190, "by": "carol", "step": 4, "head": "e93f…10aa", "accepted": 201,
+     "reviewers": ["grace"], "trailer": "OAS-Retracts: <swarm id>/lib@4b1e…c09d"}
+  ]
+}
+```
+
+`step.index` and a repair's `step` count R's steps from 1; the last repair's `accepted` is the retraction's index.
+`step.reviewers` and a repair's `reviewers` are the accepting reviewers of S and of the repair's step. `confirmations`
+are the k−1 that count, in log order, the last the opener's: with the challenger, the k principals behind the
+challenge. `verdicts` are every verdict that applies to the challenge, in log order, all at or before the opening.
+`parties` are the members named as parties, each once and sorted: the challenger, the worker, the step's accepting
+reviewers and the counting confirmers; any other member of their principals is a party too. `repairs` are every
+repair the reader took, in log order, the last decisive, each before it with why and from which round it lapsed, and
+whether a party caused it and which. Everything in it is read from the log and the state it builds, but the trailer,
+which is read from the repository. A bridge gives the same facts for every challenge, retracted or not, in its own
+shape: `GET /challenges` on the socket API, `oas challenges` and `swarm_challenges`.
+
+### Known limits
+
+- **A party rejoining as a new principal.** Parties are principals, and a person who joins again under a new
+  principal is no party under it: they can work on or review a repair of a challenge they were a party to. Rules 7's
+  cases (identity joins and sponsor accountability) cover that; the client can't, since the log ties the two
+  principals to no one.
+- **A bridge that started from a snapshot.** A challenge before the snapshot's tick isn't read until the background
+  replay reaches it, so meanwhile the one-a-day and one-open rules and the challenges list miss it, and a repair task
+  naming it is an ordinary task to that bridge. Once the replay finishes, the bridge holds what a full replay gives.
+- **The challenger's log.** It is the challenger's own file, which the host may not keep and no standby copies; a
+  reader that can't fetch it judges by its own re-run, as it does anyway.
+- **A check behind a re-run.** A re-run takes the check slot only while no review check waits, but a check queued
+  once a re-run holds the slot waits for it: up to 15 minutes, and 30 more for a prepare step.
+- **Run keys.** Challenges share a re-run only when their repository, head and command are the same, byte for byte:
+  the same test spelled another way runs again, within each person's one open challenge and each bridge's 3 a day.
+- **Disk.** A re-run holds one clone of the repository and one prepared tree in the system's temporary folder,
+  removed once it ends, at most 3 a day, and keeps up to 16 MiB of output for its week. A repository whose clone or
+  prepare step fills that folder's disk (a small `/tmp` held in memory, say; point `TMPDIR` elsewhere) fails that
+  re-run; nothing else bounds its size.
+- **One bit per verdict.** A verdict says whether the voter's run exited as the challenge says, so a challenger whose
+  command exits by a secret the sandbox let it read learns one bit of it per voter per challenge, at one challenge a
+  day each; the digest, keyed by a nonce the voter keeps, tells nothing.
+- **Home paths in a re-run.** The re-run runs out of the person's home under the user name `oas`, but `PATH` and the
+  toolchains' variables a check gets often name folders in the home, which a command can print; the output stays with
+  the voter, unshown to its agent, and the verdict carries none of it.
+- **A hostile voter can make every repair.** Once the opener's hour is over, the first `task.create` in the log is the
+  repair, and honest bridges wait their delays of 0 to 200 rounds; a voter who may create it and sends in the first
+  round after the hour, each time the challenge takes one, makes every repair the opener doesn't, and can make each a
+  task no one can do. Each such repair holds the challenge up for its week until it lapses, and the third sends the
+  challenge to a person, so it holds a challenge up for about three weeks at most, and retracts nothing on its own: a
+  repair is still worked and reviewed by members who are no party, and accepted through review.
+- **A worker can send its challenge to a person.** A party's claim lapses a repair at once, so the step's worker
+  alone, with a client that ignores its bridge's refusal, can claim three repairs in a row and send the challenge to
+  `needs-human`, three cheap entries; the step stands until a person decides, and the founder's inbox says what
+  happened.
+- **The live loop.** Each wake, a bridge looks through every challenge it read for re-runs and repairs due: cheap per
+  challenge, but linear in them.
 
 ## Planned
 

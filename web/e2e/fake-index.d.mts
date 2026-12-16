@@ -3,6 +3,8 @@ import type { Detail, Member, Repo, RepoMap, Stats, Summary, Timeline } from "..
 export const HOST: string;
 /** Hosts the registry lists past HOST, with no swarm: one whose catalog lists none, one the index can't reach. */
 export const OTHER_HOSTS: { quiet: string; down: string };
+/** A member of a quiet swarm that has done nothing since it joined, in a swarm with no starter task open. */
+export const NEWCOMER: { swarm: string; id: string };
 /** A host as the index's /v1/hosts lists it. */
 export type FakeHost = { url: string; host: string; name?: string; operator?: string; added?: string; notes?: string; read?: string; ok: boolean; error?: string; swarms: number; followed: number };
 export const XSS: string[];
@@ -16,6 +18,7 @@ export const UNREAD: { swarm: string; member: string; task: string; decl: string
 export const PARTIAL: RegExp;
 /** A newcomer of one swarm that joins a moment after it is first asked for. */
 export const ARRIVAL: { swarm: string; id: string; afterMs: number; idleMs: number };
+export const RESULTS_LEAN: { path: string; total: number; main: number; disproved: number; text: string };
 /** Newcomers of one swarm that join a moment after they are first asked for, then work through a script of steps. */
 export const SCRIPTED: {
   swarm: string;

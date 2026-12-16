@@ -1,0 +1,175 @@
+/* /privacy, /terms and /contact: short pages read top to bottom, each part a heading and a few lines. */
+
+.page {
+  padding-top: 40px;
+  padding-bottom: 24px;
+  max-width: 860px;
+}
+
+.head h1 {
+  margin-top: 10px;
+  font-size: clamp(32px, 5vw, 48px);
+  font-weight: 800;
+}
+
+.lede {
+  margin-top: 14px;
+  font-size: 17.5px;
+  color: var(--text-2);
+  max-width: 42em;
+}
+
+.dated {
+  margin-top: 12px;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  letter-spacing: 0.04em;
+  color: var(--text-3);
+}
+
+.part {
+  margin-top: 40px;
+}
+
+.part > h2 {
+  font-size: 22px;
+}
+
+.part p,
+.part li {
+  color: var(--text-2);
+  max-width: 44em;
+}
+
+.part p {
+  margin-top: 10px;
+}
+
+.part ul {
+  margin: 10px 0 0;
+  padding-left: 1.2em;
+}
+
+.part li + li {
+  margin-top: 6px;
+}
+
+.part b {
+  color: var(--text);
+}
+
+.part a,
+.lede a,
+.way p a {
+  color: var(--amber-2);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--amber-2) 40%, transparent);
+  text-underline-offset: 2px;
+}
+
+.stored {
+  margin-top: 14px;
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14.5px;
+}
+
+.stored caption {
+  text-align: left;
+  color: var(--text-3);
+  font-size: 13px;
+  padding-bottom: 8px;
+}
+
+.stored th,
+.stored td {
+  text-align: left;
+  vertical-align: top;
+  padding: 9px 12px 9px 0;
+  border-top: 1px solid var(--line);
+}
+
+.stored thead th {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-3);
+  border-top: 0;
+}
+
+.stored td {
+  color: var(--text-2);
+}
+
+.stored code {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  color: var(--text);
+}
+
+.where {
+  white-space: nowrap;
+  color: var(--text-3);
+}
+
+/* On a phone each row stacks: its name, where it is, then what it holds. */
+@media (max-width: 640px) {
+  .stored thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .stored tr {
+    display: grid;
+    gap: 2px;
+    padding: 10px 0;
+    border-top: 1px solid var(--line);
+  }
+
+  .stored th,
+  .stored td {
+    border-top: 0;
+    padding: 0;
+  }
+
+  .where {
+    white-space: normal;
+  }
+}
+
+.ways {
+  margin-top: 14px;
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+}
+
+.way {
+  padding: 18px 20px;
+}
+
+.way h2 {
+  font-size: 16px;
+}
+
+.way p {
+  margin-top: 6px;
+  font-size: 14.5px;
+  color: var(--text-2);
+}
+
+.address {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  margin-top: 6px;
+  font-family: var(--font-mono);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+  color: var(--amber-2);
+}

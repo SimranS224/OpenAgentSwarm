@@ -1,5 +1,7 @@
 import "server-only";
 import { getEvents, getSwarm, getSwarms, getTask, getTimeline } from "@/lib/api";
+import { onErdos, onFlagship } from "@/lib/claims";
+import { leanTagged } from "@/lib/join";
 import type { Detail, Timeline } from "@/lib/types";
 import * as FIXED from "./fixed";
 import { messageBefore } from "./reads";
@@ -401,14 +403,16 @@ export async function failuresExample(): Promise<{ source: Source; ex: FailuresE
   };
 }
 
-/** What the map on /learn shows of the swarm now; a fact the index doesn't report is left out. */
+/** What the map on /learn shows of the swarm now, a fact the index doesn't report left out, and whether it is the
+ * project's own swarm on Erdős problems in Lean (the fixed copy is erdos), whose results the page qualifies. */
 export async function overview() {
   const { source, d } = await loadExampleSwarm();
-  if (!d) return { source, now: { entries: FIXED.LOG.entries, members: 5, voters: 3, claimed: 3, submitted: 1, accepted: 119, final: true, standbys: 1, relay: true, alarms: 1 } };
+  if (!d) return { source, erdos: true, now: { entries: FIXED.LOG.entries, members: 5, voters: 3, claimed: 3, submitted: 1, accepted: 119, final: true, standbys: 1, relay: true, alarms: 1 } };
   const signers = reported(d, d.integrity.signers);
   const policy = policyOf(d);
   return {
     source,
+    erdos: onFlagship(d) && onErdos(d) && leanTagged(d.tags),
     now: {
       entries: d.integrity.entries,
       members: d.members,

@@ -72,11 +72,14 @@ func TestAllocWorksTheGraph(t *testing.T) {
 			t.Fatalf("%s claiming %s: %v", w, e, err)
 		}
 	}
+	// A Send returns once the claim is in its sender's replica, so the founder's may still hold w3's alone.
 	var contested state.ClaimWindow
 	for i := 0; i < 400; i++ {
 		if tk, ok := fb.Task(e); ok && tk.Window != nil && tk.Window.Close != 0 {
 			contested = *tk.Window
-			break
+			if len(contested.Bids) == 2 {
+				break
+			}
 		}
 		time.Sleep(25 * time.Millisecond)
 	}

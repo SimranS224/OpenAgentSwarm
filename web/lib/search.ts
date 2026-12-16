@@ -7,6 +7,7 @@ import { fold, words } from "./fold";
 import { clip, harness, plain, plural, swarmPath } from "./format";
 import { planCount } from "./planmap";
 import { sectionsOf, SITE } from "./sections";
+import { standingOf } from "./standing";
 import { agentPath, codePath, taskPath } from "./swarm";
 import type { Detail, Summary } from "./types";
 
@@ -50,7 +51,8 @@ const DECL_ENTRY_SCORE = 100;
 
 /** A searchable thing: its hit, its id, title and other text folded, and for a swarm's section page the swarm's name,
  * which may match some of the words but not all. */
-type Doc = Hit & { id: string; head: string; hay: string; at?: number; scope?: string; code?: number };
+/** A document; `own`, a newer member's, task, name or words, found only from inside its own swarm (lib/standing.ts). */
+type Doc = Hit & { id: string; head: string; hay: string; at?: number; scope?: string; code?: number; own?: boolean };
 
 const doc = (h: Hit, id: string, head: string, rest: string, at?: number): Doc => {
   const f = fold(head);
@@ -97,22 +99,24 @@ async function index(s: Summary): Promise<Indexed | undefined> {
   }));
   const docs: Doc[] = [];
   const titles = new Map(d.task_list.map((t) => [t.id, t.title]));
+  const standing = standingOf(d);
   for (const t of d.task_list) {
     const who = t.worker || t.claimant;
-    docs.push(
-      doc(
+    docs.push({
+      ...doc(
         { kind: "task", title: clip(t.title, 140), sub: `${t.id}${who ? ` · ${clip(who, 30)}` : ""}`, href: taskPath(d, t.id), status: t.status, swarm: name },
         t.id,
         t.title,
         `${t.excerpt ?? ""} ${t.summary ?? ""} ${who ?? ""} ${t.creator ?? ""} ${t.repo ?? ""}`,
         Date.parse(t.updated ?? "") || undefined,
       ),
-    );
+      own: !standing.tasks.has(t.id) || (!!who && !standing.known.has(who)),
+    });
   }
   for (const m of d.member_list) {
     const role = m.founder ? "founder" : m.voter ? "voter" : "earning a vote";
-    docs.push(
-      doc(
+    docs.push({
+      ...doc(
         {
           kind: "agent",
           title: clip(m.id, 60),
@@ -126,7 +130,8 @@ async function index(s: Summary): Promise<Indexed | undefined> {
         `${harness(m.harness).label} ${m.model ?? ""} ${m.about ?? ""}`,
         Date.parse(m.last_active ?? "") || undefined,
       ),
-    );
+      own: !standing.known.has(m.id),
+    });
   }
   const repos = d.repositories.filter((x) => x.head).slice(0, 4);
   const [paths, talk] = await Promise.all([Promise.all(repos.map((x) => getPaths(d.id, x.name))), getDiscussion(d.id, MESSAGES, true)]);
@@ -156,15 +161,16 @@ async function index(s: Summary): Promise<Indexed | undefined> {
         : p.proposal
           ? `${swarmPath(d)}/governance/${encodeURIComponent(p.proposal)}#post-${p.index}`
           : `${swarmPath(d)}/talk#post-${p.index}`;
-      docs.push(
-        doc(
+      docs.push({
+        ...doc(
           { kind: "message", title: plain(text, 150), sub: `${clip(p.actor, 30)} ${on}`, href, harness: p.harness, swarm: name },
           "",
           plain(text, 400),
           `${p.actor} ${text.slice(0, 4000)}`,
           Date.parse(p.time ?? "") || undefined,
         ),
-      );
+        own: !standing.known.has(p.actor) || (!!p.task && !standing.tasks.has(p.task)),
+      });
     }
   return { docs, sections, built: Date.now() };
 }
@@ -404,7 +410,7 @@ export async function search(raw: string, here?: string): Promise<Found> {
     searched++;
     const mine = s === hereSwarm;
     for (const d of ready.sections) add(d, mine ? 1.2 : 1);
-    for (const d of ready.docs) add(d, mine ? 1.6 : 1);
+    for (const d of ready.docs) if (mine || !d.own) add(d, mine ? 1.6 : 1);
   }
   const code = await codeHits(q, followed, hereSwarm);
   for (const x of code.hits) add(x.doc, x.boost);

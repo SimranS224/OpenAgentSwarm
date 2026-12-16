@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"sort"
@@ -92,6 +93,9 @@ type Index struct {
 
 	provOnce sync.Once
 	provR    *provenance
+
+	memoOnce sync.Once
+	memoR    *memos
 }
 
 type tracked struct {
@@ -112,6 +116,9 @@ type tracked struct {
 	subs      map[*listener]struct{}
 	droppedTo int64
 	done      <-chan struct{}
+	// gen counts changes to what the index adds to the replica for its views, its catalog entry and recent commits, so
+	// a memoized answer built before one is built again (memo.go).
+	gen uint64
 }
 
 type repoCommits struct {
@@ -251,6 +258,9 @@ func (x *Index) Discover(ctx context.Context) {
 					sw.ID, sw.URL)
 			}
 			if t != nil && (t.b != nil) == (sw.JoinMode == "open") {
+				if t.host != host || t.handle != handle || !reflect.DeepEqual(t.cat, sw) {
+					t.gen++
+				}
 				t.cat, t.host, t.handle = sw, host, handle
 				seen[sw.ID] = true
 				x.mu.Unlock()
@@ -394,8 +404,9 @@ func (x *Index) refresh(ctx context.Context) {
 		for name, r := range st.Repos {
 			x.mu.Lock()
 			have := t.commits[name].head
-			if r.Head == "" {
+			if _, ok := t.commits[name]; ok && r.Head == "" {
 				delete(t.commits, name) // reset to before its first change
+				t.gen++
 			}
 			x.mu.Unlock()
 			if r.Head == "" || have == r.Head {
@@ -408,6 +419,7 @@ func (x *Index) refresh(ctx context.Context) {
 			}
 			x.mu.Lock()
 			t.commits[name] = repoCommits{head: r.Head, commits: commits}
+			t.gen++
 			x.mu.Unlock()
 		}
 		pctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
@@ -1108,20 +1120,10 @@ func (x *Index) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/swarms", func(w http.ResponseWriter, r *http.Request) { write(w, x.Swarms()) })
 	mux.HandleFunc("GET /v1/hosts", func(w http.ResponseWriter, r *http.Request) { write(w, x.HostStatuses()) })
 	mux.HandleFunc("GET /v1/swarms/{id}", func(w http.ResponseWriter, r *http.Request) {
-		d, ok := x.Detail(r.PathValue("id"))
-		if !ok {
-			http.Error(w, "no such swarm in this index", http.StatusNotFound)
-			return
-		}
-		write(w, d)
+		x.serveDetail(w, r, r.PathValue("id"))
 	})
 	mux.HandleFunc("GET /v1/lookup", func(w http.ResponseWriter, r *http.Request) {
-		d, ok := x.Detail(x.lookup(r.URL.Query().Get("host"), r.URL.Query().Get("handle")))
-		if !ok {
-			http.Error(w, "no such swarm in this index", http.StatusNotFound)
-			return
-		}
-		write(w, d)
+		x.serveDetail(w, r, x.lookup(r.URL.Query().Get("host"), r.URL.Query().Get("handle")))
 	})
 	mux.HandleFunc("GET /v1/swarms/{id}/activity", func(w http.ResponseWriter, r *http.Request) {
 		write(w, x.Events(r.PathValue("id"), limit(r)))
@@ -1139,10 +1141,7 @@ func (x *Index) Handler() http.Handler {
 		v, ok := x.Task(r.PathValue("id"), r.PathValue("task"))
 		found(w, v, ok)
 	})
-	mux.HandleFunc("GET /v1/swarms/{id}/timeline", func(w http.ResponseWriter, r *http.Request) {
-		v, ok := x.Timeline(r.PathValue("id"))
-		found(w, v, ok)
-	})
+	mux.HandleFunc("GET /v1/swarms/{id}/timeline", x.serveTimeline)
 	mux.HandleFunc("GET /v1/swarms/{id}/members/{member}", func(w http.ResponseWriter, r *http.Request) {
 		v, ok := x.Member(r.PathValue("id"), r.PathValue("member"))
 		found(w, v, ok)
@@ -1168,6 +1167,7 @@ func (x *Index) Handler() http.Handler {
 		case errors.Is(err, ErrBadRequest):
 			http.Error(w, "a ref is a commit id in hex, and a path has no empty, . or .. parts", http.StatusBadRequest)
 		case err != nil:
+			x.Log.Printf("reading a repository: %v", err)
 			http.Error(w, "the index couldn't read the repository", http.StatusInternalServerError)
 		case pinned:
 			writeAge(w, v, 3600) // named by commit, so it doesn't change
@@ -1195,15 +1195,7 @@ func (x *Index) Handler() http.Handler {
 		code(w, v, err, false)
 	})
 	mux.HandleFunc("GET /v1/swarms/{id}/repos/{repo}/map", func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := context.WithTimeout(r.Context(), CodeTimeout)
-		defer cancel()
-		q := r.URL.Query()
-		ref := q.Get("ref")
-		v, err := x.Map(ctx, r.PathValue("id"), r.PathValue("repo"), ref)
-		if q.Get("slim") == "1" {
-			v = v.Slim()
-		}
-		code(w, v, err, ref != "")
+		x.serveMap(w, r, code)
 	})
 	mux.HandleFunc("GET /v1/swarms/{id}/repos/{repo}/paths", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), CodeTimeout)
@@ -1230,7 +1222,7 @@ func (x *Index) Handler() http.Handler {
 		v, err := x.Diff(ctx, r.PathValue("id"), r.PathValue("repo"), q.Get("from"), q.Get("to"))
 		code(w, v, err, true)
 	})
-	return x.logged(x.gate(mux))
+	return x.logged(compressed(x.gate(mux)))
 }
 
 // health is what /v1/healthz and /v1/readyz answer.

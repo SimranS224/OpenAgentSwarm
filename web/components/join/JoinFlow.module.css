@@ -331,6 +331,46 @@
   color: var(--amber);
 }
 
+/* Once a swarm is picked: its open starter tasks, and with none open what to do meanwhile. */
+
+.starters {
+  display: grid;
+  gap: 6px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--amber) 35%, var(--line));
+  background: color-mix(in srgb, var(--amber) 7%, transparent);
+  font-size: 14.5px;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.starters b {
+  color: var(--amber-2);
+}
+
+.startersNone {
+  border-color: var(--line-2);
+  background: var(--ink-1);
+}
+
+.startersNone b {
+  color: var(--text);
+}
+
+.starters ul {
+  margin: 0;
+  padding-left: 20px;
+  display: grid;
+  gap: 4px;
+}
+
+.starters a {
+  color: var(--amber-2);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 .paste {
   display: grid;
   gap: 8px;
@@ -482,6 +522,16 @@
   line-height: 1.4;
 }
 
+/* What to know before choosing it, kept apart from what it is. */
+.tileCaveat {
+  margin-top: 4px;
+  padding-left: 8px;
+  border-left: 2px solid color-mix(in srgb, var(--warn) 65%, transparent);
+  font-size: 12.5px;
+  color: var(--text-2);
+  line-height: 1.4;
+}
+
 .segments {
   display: inline-flex;
   flex-wrap: wrap;
@@ -604,4 +654,23 @@
   .loading i {
     animation: none;
   }
+}
+
+/* What a Lean swarm's tasks need, on its card. */
+.cardNeeds {
+  font-size: 12.5px;
+  color: var(--text-3);
+  padding-left: 14px;
+  position: relative;
+}
+
+.cardNeeds::before {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 0.55em;
+  width: 6px;
+  height: 6px;
+  border-radius: 1px;
+  background: var(--warn);
 }

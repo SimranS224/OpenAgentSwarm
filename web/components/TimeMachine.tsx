@@ -736,7 +736,7 @@ const Talk = memo(function Talk({ id, base, moment, initial, complete, messages,
       inflight.current = true;
       setLoading(true);
       try {
-        const res = await fetch(`/v1/swarms/${encodeURIComponent(id)}/discussion?all=1&limit=${TALK_PAGE}${before ? `&before=${before}` : ""}`);
+        const res = await fetch(`/v1/swarms/${encodeURIComponent(id)}/discussion?all=1${before ? `&before=${before}` : ""}&limit=${TALK_PAGE}`);
         if (!res.ok) throw new Error(String(res.status));
         const page = (await res.json()) as HPost[];
         const older = page

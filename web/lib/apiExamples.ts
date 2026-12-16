@@ -50,14 +50,20 @@ const EXTRA = new Map([
 /** An endpoint's example address, and whether every value in it is real: one left as {name} can't be fetched. */
 export function exampleOf(op: Operation, ex: Example): { path: string; live: boolean } {
   let live = true;
-  const fill = (name: string) => {
+  const fill = (name: string, form = false) => {
     const v = ex.values.get(name);
     if (v === undefined) live = false;
-    return v === undefined ? `{${name}}` : enc(v);
+    return v === undefined ? `{${name}}` : form ? query1(v) : enc(v);
   };
   const path = op.path.replace(/\{([a-z]+)\}/g, (_, n: string) => fill(n));
-  const query: string[] = [];
-  for (const p of op.parameters ?? []) if (p.in === "query" && (p.required || ((p.name === "from" || p.name === "after") && ex.values.has(p.name)))) query.push(`${p.name}=${fill(p.name)}`);
-  for (const [k, v] of EXTRA.get(op.operationId) ?? []) query.push(`${k}=${v}`);
-  return { path: query.length ? `${path}?${query.join("&")}` : path, live };
+  const query: [string, string][] = [];
+  for (const p of op.parameters ?? []) if (p.in === "query" && (p.required || ((p.name === "from" || p.name === "after") && ex.values.has(p.name)))) query.push([p.name, fill(p.name, true)]);
+  for (const [k, v] of EXTRA.get(op.operationId) ?? []) query.push([k, v]);
+  // In the one address the site's /v1 keeps for the read (lib/v1Query.ts): sorted by name, each value spelled as a
+  // form spells it, so a curl line is answered rather than redirected.
+  query.sort((a, b) => (a[0] < b[0] ? -1 : 1));
+  return { path: query.length ? `${path}?${query.map(([k, v]) => `${k}=${v}`).join("&")}` : path, live };
 }
+
+/** A query value as a form spells it, which the site's /v1 takes as its one spelling; a quote escaped all the same. */
+const query1 = (v: string) => new URLSearchParams({ v }).toString().slice(2);

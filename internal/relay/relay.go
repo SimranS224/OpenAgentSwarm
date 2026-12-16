@@ -15,6 +15,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -28,6 +29,7 @@ import (
 	"github.com/earakely-scale/OpenAgentSwarm/internal/durable"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/exitcert"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/keyfile"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/limits"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/tlog"
 )
@@ -128,6 +130,11 @@ type Relay struct {
 	// relay verified for the swarm (0: DefaultMaxProofLag).
 	RequireProofs bool
 	MaxProofLag   int
+	// Limits bound what is posted to the relay over HTTP as a host's bound what members send it: a swarm's member.join
+	// posts, one client address's joins and posts, and a file whose presence pauses joins. The zero value bounds none of
+	// them. Only posts count, never reads: a host's drain, a bridge's or a witness's reads and other relays' reads of
+	// follow notes all go on (admit).
+	Limits limits.Limits
 
 	dir    string
 	signer *tlog.Signer
@@ -139,6 +146,9 @@ type Relay struct {
 	total  int64               // the bytes of every mailbox file
 	trusts map[string]*trust   // what the relay verified of each swarm it keeps a mailbox for, read in when first used
 	logs   map[string]*mailLog // each mailbox's log: its checkpoints and how far the witnesses cosigned them
+
+	buckets limits.Buckets // what Limits count
+	pause   limits.Pause   // whether Limits' pause file existed when last looked for
 }
 
 type mailbox struct {
@@ -365,8 +375,20 @@ func (r *Relay) Post(ctx context.Context, swarm string, m proto.Message) (Entry,
 // Submit appends a submission's signed message to its swarm's mailbox, or returns the entry that already holds it.
 // It refuses a message that would take the relay past one of its limits with ErrFull or ErrAuthorLimit, a swarm it
 // holds no genesis for with ErrNeedGenesis, and for a swarm whose members prove membership a post without a proof
-// the relay takes with ErrNeedProof or ErrForbidden.
+// the relay takes with ErrNeedProof or ErrForbidden. Limits bound only posts over HTTP (Handler), which name the
+// client they came from.
 func (r *Relay) Submit(ctx context.Context, swarm string, sub Submission) (Entry, error) {
+	return r.submit(ctx, swarm, sub, nil)
+}
+
+// client is where a post came from over HTTP, as limits.ClientAddr reads it.
+type client struct {
+	addr    netip.Addr
+	outside bool
+}
+
+// submit is Submit for a post from client from, which Limits bound unless it is nil.
+func (r *Relay) submit(ctx context.Context, swarm string, sub Submission, from *client) (Entry, error) {
 	m := sub.Message
 	if !swarmIDRe.MatchString(swarm) {
 		return Entry{}, errors.New("not a swarm id")
@@ -387,16 +409,22 @@ func (r *Relay) Submit(ctx context.Context, swarm string, sub Submission) (Entry
 	}
 	// Checked before the proof and the drand read as well, with the message's length for its line's, so a post the
 	// relay won't keep costs it no more than this.
-	if e, ok, err := r.precheck(swarm, id, meta.Key, int64(len(canonical)), m); ok || err != nil {
-		return e, err
-	}
-	t, cached, booted, err := r.trustView(swarm, sub.Genesis, sub.Bootstrap, meta.Key, sub.Proof)
-	if err != nil {
-		return Entry{}, err
+	have, dup, keptPast, err := r.precheck(swarm, id, meta.Key, int64(len(canonical)), m)
+	if dup || err != nil {
+		return have, err
 	}
 	kind := ""
 	if a, ok := m.Action(); ok {
 		kind = a.Kind
+	}
+	if from != nil {
+		if err := r.admit(swarm, kind, keptPast, *from); err != nil {
+			return Entry{}, err
+		}
+	}
+	t, cached, booted, err := r.trustView(swarm, sub.Genesis, sub.Bootstrap, meta.Key, sub.Proof)
+	if err != nil {
+		return Entry{}, err
 	}
 	v, err := r.check(t, cached, swarm, meta, kind, sub.Proof)
 	if err != nil && !booted && sub.Bootstrap == nil && needsBootstrap(&t, swarm, err, r.VKey(), sub.Proof) {
@@ -788,28 +816,58 @@ func namesAnother(t *trust, vkey string) bool {
 }
 
 // precheck returns the entry that already holds message id, with true, or why the relay won't keep a line of n bytes
-// from key in the swarm's mailbox.
-func (r *Relay) precheck(swarm, id, key string, n int64, m proto.Message) (Entry, bool, error) {
+// from key in the swarm's mailbox, and whether it would keep the line past its limits (pastLimits).
+func (r *Relay) precheck(swarm, id, key string, n int64, m proto.Message) (Entry, bool, bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	b, err := r.box(swarm)
 	if err != nil {
-		return Entry{}, false, err
+		return Entry{}, false, false, err
 	}
 	if b != nil {
 		if i, ok := b.ids[id]; ok {
-			return b.entries[i], true, nil
+			return b.entries[i], true, false, nil
 		}
 	}
 	// Before the proof, which may take the relay past the tenure it holds (a note, or the next tenure's log), a notice
 	// or signature of any later tenure is let through to it; Submit holds it to the next two tenures after.
 	past := false
 	if t, err := r.trustLocked(swarm); err != nil {
-		return Entry{}, false, err
+		return Entry{}, false, false, err
 	} else if t != nil {
 		past = pastLimits(b, key, m, t.Tenure, -1, t.Standbys)
 	}
-	return Entry{}, false, r.refuseLocked(b, key, n, time.Now(), past)
+	return Entry{}, false, past, r.refuseLocked(b, key, n, time.Now(), past)
+}
+
+// admit holds a post that came over HTTP from c to the relay's Limits, after the room and key limits passed it: a
+// member.join to the pause file and the swarm's join rate, and every post to its client address's rates. A swarm on
+// rules 1 to 3 has the relay take any key's post, and its host logs what it drains from the relay whatever its own
+// limits, so without these a join posted here would pass every limit and pause the host has; a refused post gets no
+// receipt, so it is no evidence against the host either. A post the relay keeps past its mailbox's limits (past,
+// pastLimits: a standby's host.move, a member's exit notice or exit signature) passes these too, for the same reason:
+// an exit must not be starved by a busy address. It returns a *limits.Refusal, 503 while joins are paused and 429
+// with Retry-After past a rate.
+func (r *Relay) admit(swarm, kind string, past bool, c client) error {
+	if past {
+		return nil
+	}
+	join := kind == "member.join"
+	if join && r.pause.Paused(r.Limits.JoinPauseFile, "relay", r.log.Printf) {
+		return limits.PausedRefusal("relay")
+	}
+	wants := r.Limits.Wants("relay", swarm, "this swarm", c.addr, c.outside, join)
+	if rf := r.buckets.Admit(time.Now(), wants, func(note string) { r.log.Printf("%s: %s", swarm, note) }); rf != nil {
+		return rf
+	}
+	return nil
+}
+
+// WatchPause takes whether Limits' pause file exists now as where it stands, then, in the background until ctx ends,
+// looks for it every limits.PauseEvery, so that its appearing or going is logged then, not at the next join.
+func (r *Relay) WatchPause(ctx context.Context) {
+	r.pause.Start(r.Limits.JoinPauseFile)
+	go r.pause.Watch(ctx, r.Limits.JoinPauseFile, "relay", limits.PauseEvery, r.log.Printf)
 }
 
 // pastLimitsTenure is, for a post the relay may keep past its limits, its kind and the tenure it is of: a host.move
@@ -928,7 +986,12 @@ func (r *Relay) Handler() http.Handler {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		e, err := r.Submit(req.Context(), req.PathValue("swarm"), in)
+		addr, outside := limits.ClientAddr(req, r.Limits.TrustedProxies)
+		e, err := r.submit(req.Context(), req.PathValue("swarm"), in, &client{addr, outside})
+		if rf := (*limits.Refusal)(nil); errors.As(err, &rf) {
+			rf.WriteText(w)
+			return
+		}
 		if err != nil {
 			code := http.StatusUnprocessableEntity
 			switch {

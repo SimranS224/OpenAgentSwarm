@@ -9,6 +9,7 @@ import (
 	"go/parser"
 	"go/token"
 	"go/types"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -114,11 +115,13 @@ type (
 type cliSource struct {
 	funcs map[string]*ast.FuncDecl
 	file  map[string]string // function → the file that declares it
+	// binds are, by type, the flags its bind method defines on a command's flag set, as memberFlags' and limitFlags'.
+	binds map[string][]string
 }
 
 func parseCLI(t *testing.T) cliSource {
 	t.Helper()
-	src := cliSource{funcs: map[string]*ast.FuncDecl{}, file: map[string]string{}}
+	src := cliSource{funcs: map[string]*ast.FuncDecl{}, file: map[string]string{}, binds: map[string][]string{}}
 	fset := token.NewFileSet()
 	names, _ := filepath.Glob("*.go")
 	for _, name := range names {
@@ -130,9 +133,23 @@ func parseCLI(t *testing.T) cliSource {
 			t.Fatal(err)
 		}
 		for _, d := range f.Decls {
-			if fn, ok := d.(*ast.FuncDecl); ok && fn.Recv == nil {
+			fn, ok := d.(*ast.FuncDecl)
+			switch {
+			case ok && fn.Recv == nil:
 				src.funcs[fn.Name.Name] = fn
 				src.file[fn.Name.Name] = "cmd/oas/" + name
+			case ok && fn.Name.Name == "bind" && len(fn.Recv.List) == 1:
+				recv := strings.TrimPrefix(types.ExprString(fn.Recv.List[0].Type), "*")
+				ast.Inspect(fn.Body, func(n ast.Node) bool {
+					if call, ok := n.(*ast.CallExpr); ok && len(call.Args) > 1 {
+						if sel, ok := call.Fun.(*ast.SelectorExpr); ok && types.ExprString(sel.X) == "fs" {
+							if flagName, ok := lit(call.Args[1]); ok {
+								src.binds[recv] = append(src.binds[recv], flagName)
+							}
+						}
+					}
+					return true
+				})
 			}
 		}
 	}
@@ -311,10 +328,11 @@ func (src cliSource) flagSites(fn string) [][]string {
 	return out
 }
 
-// flagVars maps each variable fn binds a flag to to the flag's name, and marks the identifiers that declare them,
-// which aren't reads.
-func flagVars(fn *ast.FuncDecl) (map[*ast.Object]string, map[*ast.Ident]bool) {
-	vars, defs := map[*ast.Object]string{}, map[*ast.Ident]bool{}
+// flagVars maps each variable fn binds flags to to the flags' names, and marks the identifiers that declare them,
+// which aren't reads. A variable whose type's bind method takes the flag set, as `var m memberFlags; m.bind(fs)`,
+// holds every flag binds names for that type.
+func flagVars(fn *ast.FuncDecl, binds map[string][]string) (map[*ast.Object][]string, map[*ast.Ident]bool) {
+	vars, defs := map[*ast.Object][]string{}, map[*ast.Ident]bool{}
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
 		switch x := n.(type) {
 		case *ast.AssignStmt:
@@ -329,10 +347,18 @@ func flagVars(fn *ast.FuncDecl) (map[*ast.Object]string, map[*ast.Ident]bool) {
 			name, isLit := lit(call.Args[0])
 			id, isID := x.Lhs[0].(*ast.Ident)
 			if isSel && isLit && isID && types.ExprString(sel.X) == "fs" && id.Obj != nil {
-				vars[id.Obj], defs[id] = name, true
+				vars[id.Obj], defs[id] = []string{name}, true
 			}
 		case *ast.CallExpr:
 			sel, isSel := x.Fun.(*ast.SelectorExpr)
+			if isSel && sel.Sel.Name == "bind" && len(x.Args) == 1 && types.ExprString(x.Args[0]) == "fs" {
+				if id, ok := sel.X.(*ast.Ident); ok && id.Obj != nil {
+					if spec, ok := id.Obj.Decl.(*ast.ValueSpec); ok && spec.Type != nil {
+						vars[id.Obj], defs[id] = binds[types.ExprString(spec.Type)], true
+					}
+				}
+				return true
+			}
 			if !isSel || types.ExprString(sel.X) != "fs" || len(x.Args) < 2 || !strings.HasSuffix(sel.Sel.Name, "Var") {
 				return true
 			}
@@ -342,7 +368,7 @@ func flagVars(fn *ast.FuncDecl) (map[*ast.Object]string, map[*ast.Ident]bool) {
 				return true
 			}
 			if id, ok := u.X.(*ast.Ident); ok && id.Obj != nil {
-				vars[id.Obj], defs[id] = name, true
+				vars[id.Obj], defs[id] = []string{name}, true
 			}
 		case *ast.ValueSpec:
 			for _, id := range x.Names {
@@ -359,12 +385,12 @@ func flagVars(fn *ast.FuncDecl) (map[*ast.Object]string, map[*ast.Ident]bool) {
 // route's tag counts only for the labels it names, and one after the switch counts unless the case taken returned.
 func (src cliSource) flagsRead(fn string, route [][2]string) map[string]bool {
 	decl := src.funcs[fn]
-	vars, defs := flagVars(decl)
+	vars, defs := flagVars(decl, src.binds)
 	read := map[string]bool{}
 	reads := func(n ast.Node) {
 		ast.Inspect(n, func(n ast.Node) bool {
 			if id, ok := n.(*ast.Ident); ok && !defs[id] && id.Obj != nil {
-				if name, ok := vars[id.Obj]; ok {
+				for _, name := range vars[id.Obj] {
 					read[name] = true
 				}
 			}
@@ -415,12 +441,14 @@ func captureFlags(t *testing.T, run func() error) *flag.FlagSet {
 	t.Helper()
 	keep := newFlagSet
 	defer func() { newFlagSet = keep }()
+	var made, got *flag.FlagSet // a runner that shows its own usage returns from -h, and the set it made is its own
 	newFlagSet = func(name string, _ flag.ErrorHandling) *flag.FlagSet {
 		fs := flag.NewFlagSet(name, flag.ContinueOnError)
 		fs.Usage = func() { panic(captured{fs}) }
+		fs.SetOutput(io.Discard)
+		made = fs
 		return fs
 	}
-	var got *flag.FlagSet
 	func() {
 		defer func() {
 			if r := recover(); r != nil {
@@ -435,6 +463,9 @@ func captureFlags(t *testing.T, run func() error) *flag.FlagSet {
 			t.Errorf("reading its flags, it returned: %v", err)
 		}
 	}()
+	if got == nil {
+		return made
+	}
 	return got
 }
 
@@ -460,7 +491,7 @@ var runners = map[string]any{
 	"runStandby": runStandby, "runRelay": runRelay, "runCreate": runCreate, "runJoin": runJoin, "runFind": runFind,
 	"runBridge": runBridge, "runMCP": runMCP, "runList": runList, "runHarness": runHarness,
 	"runStartStop": runStartStop, "runStatusline": runStatusline, "runHook": runHook, "runDoctor": runDoctor,
-	"runVerify": runVerify, "runUse": runUse, "runMember": runMember,
+	"runVerify": runVerify, "runUse": runUse, "runMember": runMember, "runPerson": runPerson,
 }
 
 // shellWords splits an example as a POSIX shell would, its quotes taken off.
@@ -525,7 +556,8 @@ func synopsis(c docCommand, required []string) string {
 	return strings.Join(parts, " ")
 }
 
-// getenvNames are the variables the CLI and the packages it runs read by name, each with a file that reads it.
+// getenvNames are the variables the CLI and the packages it runs read by name (os.Getenv, os.LookupEnv, and the
+// bridge's getenv), each with a file that reads it.
 func getenvNames(t *testing.T) map[string]string {
 	t.Helper()
 	out := map[string]string{}
@@ -545,7 +577,10 @@ func getenvNames(t *testing.T) map[string]string {
 					return true
 				}
 				sel, ok := call.Fun.(*ast.SelectorExpr)
-				if ok && types.ExprString(sel.X) == "os" && (sel.Sel.Name == "Getenv" || sel.Sel.Name == "LookupEnv") {
+				// The bridge reads its environment as it started through getenv, once it has hidden it.
+				id, bare := call.Fun.(*ast.Ident)
+				if ok && types.ExprString(sel.X) == "os" && (sel.Sel.Name == "Getenv" || sel.Sel.Name == "LookupEnv") ||
+					bare && id.Name == "getenv" {
 					if s, ok := lit(call.Args[0]); ok {
 						out[s] = p
 					}
@@ -626,15 +661,16 @@ func buildDocs(t *testing.T) docRef {
 	// A choice runMember hands the bridge unread is one the bridge takes.
 	for _, h := range []struct {
 		cmd, arg string
-		takes    map[string]bool
-	}{{"propose", "type", bridge.ChangeTypes}, {"vote-policy", "mode", bridge.VoteModes}} {
+		takes    []string
+	}{{"propose", "type", slices.Collect(maps.Keys(bridge.TypeLevels))},
+		{"vote-policy", "mode", slices.Collect(maps.Keys(bridge.VoteModes))}} {
 		var documented []string
 		for _, a := range byName[h.cmd].args {
 			if a.name == h.arg {
 				documented = slices.Sorted(slices.Values(a.choices))
 			}
 		}
-		if takes := slices.Sorted(maps.Keys(h.takes)); !slices.Equal(takes, documented) {
+		if takes := slices.Sorted(slices.Values(h.takes)); !slices.Equal(takes, documented) {
 			t.Errorf("the bridge takes %q as oas %s's %s, and cmdDocs documents %q", takes, h.cmd, h.arg, documented)
 		}
 	}
@@ -717,6 +753,29 @@ func buildDocs(t *testing.T) docRef {
 			if !ok {
 				t.Errorf("%s defines --%s, and no documented command it runs reads it", r, f)
 			}
+		}
+	}
+	// A member command's -h lists the flags it reads besides the global ones, from commandFlags.
+	for _, c := range cmdDocs {
+		if runnerOf(c.name) != "runMember" || c.subcommands != nil {
+			continue
+		}
+		var reads []string
+		for f, ok := range readsOf[c.name] {
+			if ok && !slices.Contains(globalFlags, f) {
+				reads = append(reads, f)
+			}
+		}
+		slices.Sort(reads)
+		listed, ok := commandFlags[c.name]
+		if listed = slices.Sorted(slices.Values(listed)); !ok || !slices.Equal(reads, listed) {
+			t.Errorf("oas %s reads %q besides the global flags, and commandFlags lists %q for its -h", c.name, reads,
+				listed)
+		}
+	}
+	for name := range commandFlags {
+		if c, ok := byName[name]; !ok || runnerOf(name) != "runMember" || c.subcommands != nil {
+			t.Errorf("commandFlags lists flags for oas %s, which isn't a member command", name)
 		}
 	}
 
@@ -895,6 +954,9 @@ func checkExample(t *testing.T, c cmdText, ex string, takes map[string]bool) {
 	}
 	given := map[string]bool{}
 	for _, a := range w[len(path):] {
+		if a == "--" {
+			break // what follows is another program's command line, as oas challenge takes
+		}
 		if len(a) < 2 || a[0] != '-' {
 			continue
 		}

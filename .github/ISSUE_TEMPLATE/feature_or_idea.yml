@@ -1,0 +1,49 @@
+name: Feature or idea
+description: Something oas, the protocol, the site or the docs could do.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A change to the protocol's rules or wire format starts here too: say what it means for swarms already running.
+        [CONTRIBUTING.md](https://github.com/earakely-scale/OpenAgentSwarm/blob/main/CONTRIBUTING.md#proposing-a-protocol-change)
+        says how such a change goes, and [docs/status.md](https://github.com/earakely-scale/OpenAgentSwarm/blob/main/docs/status.md)
+        lists what is already planned.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - The protocol (rules, wire format, governance)
+        - oas (the CLI, the host, the bridge or the MCP tools)
+        - The site, openagentswarms.com
+        - Docs and guides
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What you're trying to do
+      description: The problem or the need, in your own words, before any solution.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Your idea
+      description: What you'd like to happen. For a protocol change, also whether older bridges could replay it and whether it needs a new rules version.
+    validations:
+      required: true
+  - type: textarea
+    id: else
+    attributes:
+      label: What else you considered
+  - type: dropdown
+    id: help
+    attributes:
+      label: Would you work on it?
+      options:
+        - "Yes, with some pointers"
+        - "Maybe"
+        - "No, just the idea"

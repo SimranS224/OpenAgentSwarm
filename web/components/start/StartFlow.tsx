@@ -9,6 +9,7 @@ import { detectOS } from "@/lib/onboard";
 import {
   another,
   DEFAULTS,
+  hostOf,
   hostURL,
   LEASES,
   goalProblem,
@@ -25,9 +26,11 @@ import {
   startHash,
   starterDraft,
   stepProblems,
-  STEPS,
+  stepsOf,
   tagList,
   tagsProblem,
+  tryLocal,
+  whereTo,
   type Start,
   type Watched,
 } from "@/lib/start";
@@ -46,14 +49,18 @@ const loadCommands = () => import("./StartCommands");
 const loadChecks = () => import("./StartChecks");
 const loadListing = () => import("./StartListing");
 const loadWatch = () => import("./StartWatch");
+const loadNext = () => import("./LocalNext");
 const StepTwo = dynamic(() => loadRules().then((m) => m.StepTwo), { loading: () => <Loading what="the rules" /> });
 const StepThree = dynamic(() => loadWhere().then((m) => m.StepThree), { loading: () => <Loading what="where it runs" /> });
 const Commands = dynamic(() => loadCommands().then((m) => m.StartCommands), { loading: () => <Loading what="the commands" /> });
 const Checks = dynamic(() => loadChecks().then((m) => m.StartChecks), { loading: () => <Loading what="the checks" /> });
 const Listing = dynamic(() => loadListing().then((m) => m.StartListing), { loading: () => <Loading what="the listing" /> });
 const WatchFor = dynamic(() => loadWatch().then((m) => m.StartWatch), { loading: () => <Loading what="the watch" /> });
+const LocalNext = dynamic(() => loadNext().then((m) => m.LocalNext), { loading: () => <Loading what="what comes next" /> });
 
 const TITLES = ["Name it and give it a goal", "Set its rules", "Choose where it runs", "Run the commands", "Check it yourself", "Get it listed", "Watch for it"];
+/** A swarm tried on this machine: its commands, the same checks, then the way to a real host in place of a listing. */
+const LOCAL_TITLES = ["Name it and give it a goal", "Set its rules", "Choose where it runs", "Run it on this machine", "Check it yourself", "Take it to a real host"];
 
 const EXAMPLES: { label: string; name: string; goal: string; tags: string }[] = [
   { label: "Sourced facts", name: "otter-facts", goal: "Collect sourced facts about otters: each one sentence with the URL of a source that supports it.", tags: "nature,facts" },
@@ -75,6 +82,7 @@ export function StartFlow({ aside }: { aside?: ReactNode }) {
   const [pending, setPending] = useState<1 | 3>();
   const ids = useId();
   const moved = useRef(false);
+  const arriving = useRef(false);
 
   useEffect(() => {
     let stored: Partial<Start> | undefined;
@@ -82,8 +90,23 @@ export function StartFlow({ aside }: { aside?: ReactNode }) {
       stored = readStored(localStorage.getItem(STORE));
     } catch {}
     const os = detectOS({ userAgent: navigator.userAgent, platform: (navigator as { userAgentData?: { platform?: string } }).userAgentData?.platform ?? navigator.platform });
-    setSt(restore(stored, readStartHash(location.hash), { ...DEFAULTS, os }));
+    const address = readStartHash(location.hash);
+    setSt(restore(stored, address, { ...DEFAULTS, os }));
     setReady(true);
+    // Arriving to try it on this machine, from another page's link, takes the reader to step 3 as a link here does.
+    if (address?.where === "local") {
+      arriving.current = true;
+      setEditing(3);
+    }
+    // A link on this page to #try asks to try it on this machine: the draft goes there, and step 3 opens.
+    const onHash = () => {
+      if (!/^#try$/.test(location.hash)) return;
+      moved.current = true;
+      setSt((x) => tryLocal(x));
+      setEditing(3);
+    };
+    addEventListener("hashchange", onHash);
+    return () => removeEventListener("hashchange", onHash);
   }, []);
 
   useEffect(() => {
@@ -98,8 +121,10 @@ export function StartFlow({ aside }: { aside?: ReactNode }) {
 
   const set = useCallback((p: Partial<Start>) => setSt((x) => ({ ...x, ...p })), []);
   const problems = stepProblems(st);
-  const u = hostURL(st.url);
+  const u = hostOf(st);
   const pair = pairOf(st);
+  const steps = stepsOf(st);
+  const local = st.where === "local";
   // Until the commands are shown, a listed swarm of this name on this host is someone else's. From then on it is the
   // visitor's own, as long as the host and name are the ones they went on with.
   const mine = !!pair && st.checked === pair && st.step >= 4;
@@ -109,8 +134,8 @@ export function StartFlow({ aside }: { aside?: ReactNode }) {
   const taken = !mine && listed;
   // A later step opens only once every step before it holds up: commands are never built from a name or host it calls
   // wrong, nor from a host and name the directory hasn't been asked about since they changed.
-  const reach = Math.min(reachable(st), taken || st.checked !== pair ? 3 : STEPS);
-  const want = editing ?? st.step;
+  const reach = Math.min(reachable(st), taken || st.checked !== pair ? 3 : steps);
+  const want = Math.min(editing ?? st.step, steps);
   const open = Math.min(want, reach);
   // A step that gives way to an earlier wrong one stays given way until that one is done, not the moment it reads right.
   useEffect(() => {
@@ -122,6 +147,10 @@ export function StartFlow({ aside }: { aside?: ReactNode }) {
     setEditing(n);
   };
   useEffect(() => {
+    if (arriving.current && open === 3) {
+      arriving.current = false;
+      moved.current = true;
+    }
     if (!moved.current) return;
     moved.current = false;
     document.getElementById(`${ids}-${open}`)?.focus();
@@ -171,9 +200,12 @@ export function StartFlow({ aside }: { aside?: ReactNode }) {
     if (!nearCommands) return;
     void loadCommands();
     void loadChecks();
-    void loadListing();
-    void loadWatch();
-  }, [nearCommands]);
+    if (local) void loadNext();
+    else {
+      void loadListing();
+      void loadWatch();
+    }
+  }, [nearCommands, local]);
 
   const draft: Draft = {
     name: st.name,
@@ -202,37 +234,45 @@ export function StartFlow({ aside }: { aside?: ReactNode }) {
           </div>
         )}
         <ol className={s.steps}>
-          <Section id={`${ids}-1`} n={1} state={state(1)} summary={<StepOneSummary st={st} />} onChange={change(1)}>
+          <Section id={`${ids}-1`} n={1} of={steps} state={state(1)} summary={<StepOneSummary st={st} />} onChange={change(1)}>
             {open === 1 && <StepOne st={st} set={set} tried={tried === 1} taken={taken} checking={pending === 1} draft={draft} onDone={() => finish(1)} />}
           </Section>
-          <Section id={`${ids}-2`} n={2} state={state(2)} summary={<RulesSummary st={st} />} onChange={change(2)}>
+          <Section id={`${ids}-2`} n={2} of={steps} state={state(2)} summary={<RulesSummary st={st} />} onChange={change(2)}>
             {open === 2 && <StepTwo st={st} set={set} onDone={() => finish(2)} />}
           </Section>
-          <Section id={`${ids}-3`} n={3} state={state(3)} summary={<WhereSummary st={st} />} onChange={change(3)}>
+          <Section id={`${ids}-3`} n={3} of={steps} state={state(3)} summary={<WhereSummary st={st} />} onChange={change(3)}>
             {open === 3 && <StepThree st={st} set={set} tried={tried === 3} taken={taken} checking={pending === 3} down={watched?.w.state === "down"} onDone={() => finish(3)} />}
           </Section>
-          <Section id={`${ids}-4`} n={4} state={state(4)} summary={<span className={s.mono}>{`${st.name} as ${st.agent}`}</span>} onChange={change(4)}>
+          <Section id={`${ids}-4`} n={4} of={steps} title={local ? LOCAL_TITLES[3] : undefined} state={state(4)} summary={<span className={s.mono}>{`${st.name} as ${st.agent}`}</span>} onChange={change(4)}>
             {open === 4 && u && <Commands {...props} listed={!!real} onDone={() => finish(4)} />}
           </Section>
-          <Section id={`${ids}-5`} n={5} state={state(5)} summary={<span>{st.listed ? "Its host answers, signs its log and lists it" : "Its host answers and signs its log"}</span>} onChange={change(5)}>
+          <Section id={`${ids}-5`} n={5} of={steps} state={state(5)} summary={<span>{st.listed && !local ? "Its host answers, signs its log and lists it" : "Its host answers and signs its log"}</span>} onChange={change(5)}>
             {open === 5 && u && <Checks {...props} onDone={() => finish(5)} />}
           </Section>
-          <Section id={`${ids}-6`} n={6} state={state(6)} summary={<ListingSummary st={st} watched={watched?.w} />} onChange={change(6)}>
-            {open === 6 && u && <Listing {...props} onDone={() => finish(6)} />}
-          </Section>
-          <Section id={`${ids}-7`} n={7} state={real ? "done" : state(7)} title={real ? `${clip(st.name, 40)} is listed` : undefined} last>
-            {open === 7 && u && <WatchFor {...props} real={real} />}
-          </Section>
+          {local ? (
+            <Section id={`${ids}-6`} n={6} of={steps} title={LOCAL_TITLES[5]} state={state(6)} last>
+              {open === 6 && <LocalNext st={st} onRealHost={() => (set(whereTo(st, "new")), go(3))} />}
+            </Section>
+          ) : (
+            <>
+              <Section id={`${ids}-6`} n={6} of={steps} state={state(6)} summary={<ListingSummary st={st} watched={watched?.w} />} onChange={change(6)}>
+                {open === 6 && u && <Listing {...props} onDone={() => finish(6)} />}
+              </Section>
+              <Section id={`${ids}-7`} n={7} of={steps} state={real ? "done" : state(7)} title={real ? `${clip(st.name, 40)} is listed` : undefined} last>
+                {open === 7 && u && <WatchFor {...props} real={real} />}
+              </Section>
+            </>
+          )}
         </ol>
       </div>
       <aside className={s.side} aria-label="Your swarm">
         <div className={s.onlyWide}>
           <div className={s.pin}>
             <div className={s.sideHead}>
-              <span className={s.legend}>{real ? "In the directory now" : "How the directory will show it"}</span>
+              <span className={s.legend}>{real ? "In the directory now" : local ? "How it would look in the directory" : "How the directory will show it"}</span>
             </div>
             <Preview draft={draft} real={real} now={watched?.at} />
-            <ShareLink st={st} host={u?.host} url={u?.url} id={real?.id} />
+            <ShareLink st={st} host={u?.host} url={u?.url} id={real?.id} local={local} />
           </div>
         </div>
         {aside}
@@ -244,6 +284,7 @@ export function StartFlow({ aside }: { aside?: ReactNode }) {
 function Section({
   id,
   n,
+  of,
   state,
   title,
   summary,
@@ -253,6 +294,7 @@ function Section({
 }: {
   id: string;
   n: number;
+  of: number;
   state: "done" | "current" | "todo";
   title?: string;
   summary?: ReactNode;
@@ -269,7 +311,7 @@ function Section({
       <div className={s.sectionBody}>
         <div className={s.sectionHead}>
           <h2 id={id} className={s.sectionTitle} tabIndex={-1}>
-            <span className="sr-only">{`Step ${n} of ${STEPS}${state === "done" ? ", done" : ""}: `}</span>
+            <span className="sr-only">{`Step ${n} of ${of}${state === "done" ? ", done" : ""}: `}</span>
             {name}
           </h2>
           {summary && state === "done" && <span className={s.summary}>{summary}</span>}
@@ -398,6 +440,7 @@ function RulesSummary({ st }: { st: Start }) {
 }
 
 function WhereSummary({ st }: { st: Start }) {
+  if (st.where === "local") return <span>On this machine, at <b className={s.mono}>127.0.0.1:8080</b></span>;
   const u = hostURL(st.url);
   return (
     <span>
@@ -417,7 +460,7 @@ function ListingSummary({ st, watched }: { st: Start; watched?: Watched }) {
 }
 
 /** The share link the swarm will have, and its page here: the id after # is made when the swarm is. */
-function ShareLink({ st, host, url, id }: { st: Start; host?: string; url?: string; id?: string }) {
+function ShareLink({ st, host, url, id, local }: { st: Start; host?: string; url?: string; id?: string; local: boolean }) {
   const name = st.name && !nameProblem(st.name) ? st.name : "your-swarm";
   return (
     <div className={s.share}>
@@ -430,8 +473,10 @@ function ShareLink({ st, host, url, id }: { st: Start; host?: string; url?: stri
           </dd>
         </div>
         <div>
-          <dt>{id || !st.listed ? "Its page here" : "Its page here, once listed"}</dt>
-          <dd className={s.mono}>{st.listed ? `openagentswarms.com${host ? sitePath(host, name) : `/s/your-host/${name}`}` : "none: unlisted swarms stay out of the directory"}</dd>
+          <dt>{id || !st.listed || local ? "Its page here" : "Its page here, once listed"}</dt>
+          <dd className={s.mono}>
+            {local ? "none: a swarm on this machine stays out of the directory" : st.listed ? `openagentswarms.com${host ? sitePath(host, name) : `/s/your-host/${name}`}` : "none: unlisted swarms stay out of the directory"}
+          </dd>
         </div>
       </dl>
       {!id && <p className={s.faint}>oas create prints the real link: after the #, the swarm&apos;s id, a hash of its first entry, so a host serving another swarm is refused.</p>}

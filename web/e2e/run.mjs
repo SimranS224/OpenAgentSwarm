@@ -12,13 +12,15 @@
  *
  * The partial mode serves the current build on an index too loaded to answer every read (some answer 503) and a host
  * that doesn't answer, so each page's partly read states show (e2e/partial.spec.mts). The restart mode serves it on an
- * index that starts again and loads the swarms it follows, answering 503 meanwhile (e2e/restart.spec.mts).
+ * index that starts again and loads the swarms it follows, answering 503 meanwhile, or an empty directory and 404 as an
+ * older one did (e2e/restart.spec.mts). The launch mode builds and serves the site with a hide list, on an index with
+ * newcomers and what that list hides (e2e/launch.spec.mts), and with the operator's notice on (e2e/banner.spec.mts).
  *
  * The visual mode runs alone and only when named: key pages' screenshots against their baselines (e2e/visual.spec.mts),
  * from a build and a server whose clock is VISUAL_NOW (e2e/fixed-clock.mjs) on a fake index pinned and stopped there,
  * so that a run draws the same pixels as the last.
  *
- *   node e2e/run.mjs [current|webkit|firefox|light|light-engines|noblame|partial|old|503|down|restart ...] [-- playwright args]
+ *   node e2e/run.mjs [current|webkit|firefox|light|light-engines|noblame|partial|old|503|down|restart|launch ...] [-- playwright args]
  *   node e2e/run.mjs visual [-- --project=desktop --update-snapshots=missing ...]
  *
  * A --project after -- runs that project in place of the mode's. A --shard=<i>/<n> after -- runs the i-th of n shards of
@@ -34,6 +36,7 @@ import { connect, createServer } from "node:net";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { HOST, OTHER_HOSTS, serve } from "./fake-index.mjs";
+import { BANNER, LAUNCH } from "./fake-launch.mjs";
 import { deal, durations, listed } from "./shards.mjs";
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -48,6 +51,8 @@ const INDEX = `http://127.0.0.1:${FAKE}`;
  * of GitHub's API the status page reads (e2e/fake-github.mjs). */
 const HOSTS = [`${HOST}=${INDEX}/_host`, ...Object.values(OTHER_HOSTS).map((h) => `${h}=${INDEX}/_other/${h}`)].join(",");
 const GITHUB = `${INDEX}/_github`;
+/** The operator's hide list and notice the launch mode's site is built and runs with (e2e/fake-launch.mjs). */
+const HIDE = { OAS_HIDE: JSON.stringify(LAUNCH.hide(HOST)), OAS_BANNER: JSON.stringify(BANNER) };
 /** The moment the visual mode's site, browser and fake index all take to be now. */
 const VISUAL_NOW = "2026-12-02T12:00:00Z";
 /** What a process of the visual mode's site runs with: its clock stopped at VISUAL_NOW, in UTC. */
@@ -96,7 +101,7 @@ const vacant = (port) =>
   });
 
 const MODES = new Map([
-  ["current", { build: "current", index: () => INDEX, spec: ["pages.spec.mts", "seo.spec.mts", "feeds.spec.mts", "pwa.spec.mts", "vitals.spec.mts", "status.spec.mts", "security.spec.mts", "theme.spec.mts", "verdict.spec.ts", "results.spec.ts", "profile.spec.ts", "cite.spec.mts", "instant.spec.mts", "a11y.spec.mts"], projects: ["desktop", "phone"] }],
+  ["current", { build: "current", index: () => INDEX, spec: ["pages.spec.mts", "seo.spec.mts", "feeds.spec.mts", "pwa.spec.mts", "vitals.spec.mts", "status.spec.mts", "security.spec.mts", "theme.spec.mts", "verdict.spec.ts", "results.spec.ts", "profile.spec.ts", "cite.spec.mts", "instant.spec.mts", "a11y.spec.mts", "cdn.spec.mts", "crawl.spec.mts", "lean.spec.mts"], projects: ["desktop", "phone"] }],
   // The other engines open what the browser runs: the pages and the app. What a crawler, a feed reader, the vitals
   // endpoint or the status record is served is the server's, the same whoever asks; the vitals spec's page report
   // expects CLS, which only Chromium measures.
@@ -119,6 +124,9 @@ const MODES = new Map([
   // The current index restarting under the current build (the fake index's /restart): its pages while it loads the swarms
   // it follows, and once it has. Desktop only: what's checked is what the server answers and keeps.
   ["restart", { build: "current", index: () => `${INDEX}/restart`, repoint: INDEX, spec: "restart.spec.mts", projects: ["desktop"] }],
+  // Launch day (the fake index's /launch): newcomers on newborn, and the operator's hide list hiding a member, an entry and
+  // a swarm (e2e/fake-launch.mjs), on a build made with that list, as a deploy carrying one is.
+  ["launch", { build: "launch", index: () => `${INDEX}/launch`, env: HIDE, spec: ["launch.spec.mts", "banner.spec.mts"], projects: ["desktop", "phone"] }],
   ["down", { build: "outage", index: async () => `http://127.0.0.1:${await closedPort()}`, spec: "outage.spec.mts", repoint: `${INDEX}/503`, projects: ["desktop", "phone"] }],
   ["visual", { build: "visual", index: () => INDEX, spec: "visual.spec.mts", config: "e2e/visual.config.mts", env: STOPPED, projects: ["desktop", "phone", "iphone", "firefox"] }],
 ]);
@@ -298,6 +306,7 @@ try {
     if (builds.includes("outage")) await build("outage", `${INDEX}/503`);
     if (builds.includes("old")) await build("old", `${INDEX}/old`);
     if (builds.includes("visual")) await build("visual", INDEX, STOPPED);
+    if (builds.includes("launch")) await build("launch", `${INDEX}/launch`, HIDE);
     if (builds.includes("current")) await build("current", INDEX);
   }
   for (const m of running) if ((await mode(m, parts.get(m))) !== 0) failed.push(m);

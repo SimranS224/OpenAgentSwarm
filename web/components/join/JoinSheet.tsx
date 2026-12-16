@@ -4,6 +4,7 @@ import { useEffect, useRef } from "react";
 import { IntentLink } from "@/components/IntentLink";
 import type { JoinSwarm } from "@/lib/join";
 import { JoinFlow } from "./JoinFlow";
+import { leanNeeds } from "@/lib/leanSetup";
 
 /** The guided join in a modal sheet, filled in for one swarm: Tab stays inside it, Escape and the backdrop close it,
  * and focus goes back to the button that opened it. */
@@ -67,6 +68,11 @@ export default function JoinSheet({ fixed, onClose, returnTo }: { fixed: JoinSwa
           </button>
         </div>
         {goal && <p className="muted" style={{ marginTop: 10, fontSize: 15 }}>{goal}</p>}
+        {fixed.context.lean && (
+          <p className="faint" style={{ marginTop: 8, fontSize: 13.5 }} data-needs="lean">
+            {leanNeeds(fixed.context)}. The commands below set it up, after you join.
+          </p>
+        )}
         <p className="faint" style={{ marginTop: 8, fontSize: 13.5 }}>
           New to swarms?{" "}
           <IntentLink href="/play" style={{ textDecoration: "underline" }}>

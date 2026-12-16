@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -31,28 +32,47 @@ func (b *Bridge) git(ctx context.Context, dir string, args ...string) (string, e
 	return strings.TrimSpace(out), err
 }
 
-// gitIO runs git as git does, with extra environment and stdin, and returns its output untrimmed.
+// gitAgain are the git commands that give the same result when run twice: reads, and writes that set a ref or HEAD
+// to a value. A git killed by a signal runs one of them once more.
+var gitAgain = map[string]bool{"branch": true, "cat-file": true, "diff": true, "for-each-ref": true, "log": true,
+	"ls-files": true, "ls-tree": true, "merge-base": true, "rev-list": true, "rev-parse": true, "status": true,
+	"symbolic-ref": true, "update-ref": true}
+
+// gitIO runs git as git does, with extra environment and stdin, and returns its output untrimmed. A command of
+// gitAgain whose git dies on a signal it didn't get from ctx runs once more: CI's macOS runners have seen git
+// segfault now and then.
 func (b *Bridge) gitIO(ctx context.Context, dir string, env []string, stdin []byte, args ...string) (string, error) {
-	// Auto gc runs in the foreground: detached, it would repack a mirror after its git returned and repoMu was
-	// released, deleting packs a review's clone was copying.
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.hooksPath=/dev/null", "-c",
-		"protocol.allow=never", "-c", "protocol.file.allow=always", "-c", "commit.gpgsign=false",
-		"-c", "gc.autoDetach=false", "-c", "maintenance.autoDetach=false",
-		"-c", "user.name=" + b.cfg.Agent, "-c", "user.email=" + b.email()}, args...)...)
-	cmd.Dir = dir
-	cmd.Env = append(append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_NOSYSTEM=1",
-		"GIT_CONFIG_GLOBAL=/dev/null", "GIT_EDITOR=true", "GIT_SEQUENCE_EDITOR=true"), env...)
-	if stdin != nil {
-		cmd.Stdin = bytes.NewReader(stdin)
+	for try := 1; ; try++ {
+		// Auto gc runs in the foreground: detached, it would repack a mirror after its git returned and repoMu was
+		// released, deleting packs a review's clone was copying.
+		cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.hooksPath=/dev/null", "-c",
+			"protocol.allow=never", "-c", "protocol.file.allow=always", "-c", "commit.gpgsign=false",
+			"-c", "gc.autoDetach=false", "-c", "maintenance.autoDetach=false",
+			"-c", "user.name=" + b.cfg.Agent, "-c", "user.email=" + b.email()}, args...)...)
+		cmd.Dir = dir
+		cmd.Env = childEnv(nil, append([]string{"GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_NOSYSTEM=1",
+			"GIT_CONFIG_GLOBAL=/dev/null", "GIT_EDITOR=true", "GIT_SEQUENCE_EDITOR=true"}, env...)...)
+		if stdin != nil {
+			cmd.Stdin = bytes.NewReader(stdin)
+		}
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		err := cmd.Run()
+		if err != nil && try == 1 && len(args) > 0 && gitAgain[args[0]] && ctx.Err() == nil && killed(err) {
+			continue
+		}
+		if err != nil {
+			return stdout.String(), fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err,
+				strings.TrimSpace(stderr.String()+stdout.String()))
+		}
+		return stdout.String(), nil
 	}
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	err := cmd.Run()
-	if err != nil {
-		return stdout.String(), fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err,
-			strings.TrimSpace(stderr.String()+stdout.String()))
-	}
-	return stdout.String(), nil
+}
+
+// killed reports whether a command ended on a signal rather than exiting, as a git that crashes does.
+func killed(err error) bool {
+	var ee *exec.ExitError
+	return errors.As(err, &ee) && ee.ProcessState != nil && !ee.Exited()
 }
 
 func (b *Bridge) email() string {
@@ -88,25 +108,110 @@ type SyncResult struct {
 	Note        string   `json:"note,omitempty"`
 }
 
-// syncMirror fetches every accepted step's bundle in log order into the private mirror and checks the result. It
-// records what it found for swarm_repos, and returns a *BrokenStep for a step that doesn't rebuild.
-func (b *Bridge) syncMirror(ctx context.Context, r state.Repo) error {
-	b.repoMu.Lock()
-	defer b.repoMu.Unlock()
-	err := b.rebuild(ctx, r)
-	var broken *BrokenStep
-	if err == nil || errors.As(err, &broken) {
-		b.mu.Lock()
-		if b.repoChecks == nil {
-			b.repoChecks = map[string]repoCheck{}
-		}
-		b.repoChecks[r.Name] = repoCheck{Head: r.Head, Broken: broken}
-		b.mu.Unlock()
-	}
-	return err
+// mirrorSync is a sync of a repository's mirror under way, which every caller that needs that repository joins.
+type mirrorSync struct {
+	head    string // the logged head it brings the mirror to
+	steps   int    // and how many accepted steps that head has
+	waiters int    // the callers waiting for it; the last to give up stops it
+	cancel  context.CancelFunc
+	done    chan struct{}
+	err     error
 }
 
+// syncMirror brings the private mirror up to r: it fetches, in log order, the bundles of the accepted steps the mirror
+// doesn't hold yet, and checks the result. A sync of the repository already under way is joined rather than started
+// again: the caller waits for it, and for a sync to the same head takes its result. It runs until it ends or every
+// caller waiting for it has given up, so a command that gives up mid-rebuild leaves it running for the next. It
+// records what it found for swarm_repos, and returns a *BrokenStep for a step that doesn't rebuild.
+func (b *Bridge) syncMirror(ctx context.Context, r state.Repo) error {
+	for {
+		b.mu.Lock()
+		f := b.mirrorSyncs[r.Name]
+		if f == nil {
+			f = b.startSyncLocked(r)
+		}
+		f.waiters++
+		b.mu.Unlock()
+		select {
+		case <-f.done:
+			if f.head == r.Head && f.steps == len(r.Steps) {
+				return f.err
+			}
+			// It was bringing the mirror to another head; ours applies only what that one didn't.
+		case <-ctx.Done():
+			b.mu.Lock()
+			f.waiters--
+			last := f.waiters == 0
+			if last && b.mirrorSyncs[r.Name] == f {
+				delete(b.mirrorSyncs, r.Name)
+			}
+			b.mu.Unlock()
+			if last {
+				f.cancel()
+				<-f.done
+			}
+			return ctx.Err()
+		}
+	}
+}
+
+// startSyncLocked starts bringing the mirror up to r, one repository at a time. Call with b.mu held.
+func (b *Bridge) startSyncLocked(r state.Repo) *mirrorSync {
+	ctx, cancel := context.WithCancel(context.Background())
+	f := &mirrorSync{head: r.Head, steps: len(r.Steps), cancel: cancel, done: make(chan struct{})}
+	if b.mirrorSyncs == nil {
+		b.mirrorSyncs = map[string]*mirrorSync{}
+	}
+	b.mirrorSyncs[r.Name] = f
+	go func() {
+		defer close(f.done)
+		defer cancel()
+		b.repoMu.Lock()
+		err := b.rebuild(ctx, r)
+		b.repoMu.Unlock()
+		var broken *BrokenStep
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		if err == nil || errors.As(err, &broken) {
+			if b.repoChecks == nil {
+				b.repoChecks = map[string]repoCheck{}
+			}
+			b.repoChecks[r.Name] = repoCheck{Head: r.Head, Broken: broken}
+		}
+		if b.mirrorSyncs[r.Name] == f {
+			delete(b.mirrorSyncs, r.Name)
+		}
+		f.err = err
+	}()
+	return f
+}
+
+// RepoRebuild is a repository rebuild under way, which oas status shows as repo_rebuild, so a command waiting on it
+// can say what it waits for: the repository, how many of its accepted steps' bundles are applied, of how many, and
+// how many the mirror already held when it began (none on a first rebuild).
+type RepoRebuild struct {
+	Repo  string `json:"repo"`
+	Done  int    `json:"done"`
+	Steps int    `json:"steps"`
+	Kept  int    `json:"kept"`
+}
+
+// rebuildAt records that the rebuild of r has applied done of its steps, kept of which the mirror held before.
+func (b *Bridge) rebuildAt(r state.Repo, done, kept int) {
+	b.mu.Lock()
+	b.rebuilding = &RepoRebuild{Repo: r.Name, Done: done, Steps: len(r.Steps), Kept: kept}
+	b.mu.Unlock()
+}
+
+// rebuild fetches into the mirror the bundles of r's steps it doesn't hold, in log order, and checks each. The mirror
+// lives in the membership folder, so what a rebuild applied is kept across commands and restarts; a step already
+// there costs nothing, and a rebuild shows in the status only while it has bundles to apply.
 func (b *Bridge) rebuild(ctx context.Context, r state.Repo) error {
+	defer func() {
+		b.mu.Lock()
+		b.rebuilding = nil
+		b.mu.Unlock()
+	}()
 	m := b.mirrorDir(r.Name)
 	if _, err := os.Stat(filepath.Join(m, "HEAD")); err != nil {
 		if err := os.MkdirAll(m, 0o700); err != nil {
@@ -115,8 +220,28 @@ func (b *Bridge) rebuild(ctx context.Context, r state.Repo) error {
 		if _, err := b.git(ctx, m, "init", "-q", "--bare"); err != nil {
 			return err
 		}
+	} else if tags, _ := b.git(ctx, m, "for-each-ref", "--format=delete %(refname)", "refs/tags/"); tags != "" {
+		// Tags a bundle carried in before bundles were fetched without them. Accepted history is only branch heads.
+		b.gitIO(ctx, m, nil, []byte(tags+"\n"), "update-ref", "--stdin")
 	}
+	held, err := b.heldSteps(ctx, m, r.Steps)
+	if err != nil {
+		return err
+	}
+	checked, _ := b.git(ctx, m, "rev-parse", "-q", "--verify", "refs/heads/main")
+	kept := 0
+	for _, h := range held {
+		if h {
+			kept++
+		}
+	}
+	done := kept
 	for i, step := range r.Steps {
+		if held[i] {
+			continue
+		}
+		b.rebuildAt(r, done, kept)
+		done++
 		if _, err := b.git(ctx, m, "cat-file", "-e", step.Head+"^{commit}"); err == nil {
 			continue
 		}
@@ -125,25 +250,38 @@ func (b *Bridge) rebuild(ctx context.Context, r state.Repo) error {
 			return fmt.Errorf("step %d (task %s): %w", i+1, step.Task, err)
 		}
 		refspec := "+refs/heads/*:refs/swarm/steps/" + fmt.Sprint(i+1) + "/*"
-		_, err = b.git(ctx, m, "fetch", "-q", file, refspec)
+		_, err = b.git(ctx, m, "fetch", "-q", "--no-tags", file, refspec)
 		if err != nil {
 			// Only a bundle git itself finds wrong makes the step broken, since that sends voters to drop it: a
-			// fetch that failed for a local reason (a lock, a resource) is tried again, then reported as it is.
-			if _, verr := b.git(ctx, m, "bundle", "verify", "-q", file); verr != nil {
+			// fetch that failed for a local reason (a lock, a resource, a rebuild stopped) is tried again, then
+			// reported as it is.
+			if _, verr := b.git(ctx, m, "bundle", "verify", "-q", file); verr != nil && ctx.Err() == nil {
 				os.Remove(file)
 				return b.badStep(r.Name, i, step, "its bundle doesn't apply to the steps before it")
 			}
-			if _, err = b.git(ctx, m, "fetch", "-q", file, refspec); err != nil {
+			if _, err = b.git(ctx, m, "fetch", "-q", "--no-tags", file, refspec); err != nil {
 				os.Remove(file)
 				return fmt.Errorf("step %d (task %s): %w", i+1, step.Task, err)
 			}
 		}
 		os.Remove(file)
+		b.mu.Lock()
+		if b.bundlesApplied == nil {
+			b.bundlesApplied = map[string]int{}
+		}
+		b.bundlesApplied[r.Name]++
+		b.mu.Unlock()
 		if _, err := b.git(ctx, m, "cat-file", "-e", step.Head+"^{commit}"); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
 			return b.badStep(r.Name, i, step, "its bundle doesn't contain its head "+step.Head)
 		}
 		if step.Base != "" {
 			if _, err := b.git(ctx, m, "merge-base", "--is-ancestor", step.Base, step.Head); err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
 				return b.badStep(r.Name, i, step, "its head doesn't build on its base")
 			}
 		}
@@ -159,7 +297,43 @@ func (b *Bridge) rebuild(ctx context.Context, r state.Repo) error {
 	if err != nil || got != r.Head {
 		return fmt.Errorf("rebuilt repository is at %s, the log says %s", got, r.Head)
 	}
+	// The steps past the head this mirror was last checked at landed since: say which changed the check.
+	from := 0
+	for i, step := range r.Steps {
+		if step.Head == checked {
+			from = i + 1
+		}
+	}
+	for i := from; i < len(r.Steps); i++ {
+		if r.Steps[i].Base != "" {
+			b.checkerStep(ctx, m, r.Name, i, r.Steps[i])
+		}
+	}
 	return nil
+}
+
+// heldSteps says which steps' heads the mirror holds, asking one git for all of them.
+func (b *Bridge) heldSteps(ctx context.Context, m string, steps []state.RepoStep) ([]bool, error) {
+	held := make([]bool, len(steps))
+	if len(steps) == 0 {
+		return held, nil
+	}
+	var in bytes.Buffer
+	for _, s := range steps {
+		in.WriteString(s.Head + "^{commit}\n")
+	}
+	out, err := b.gitIO(ctx, m, nil, in.Bytes(), "cat-file", "--batch-check=%(objectname)")
+	if err != nil {
+		return nil, err
+	}
+	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+	if len(lines) != len(steps) {
+		return nil, fmt.Errorf("git cat-file answered %d lines for %d steps", len(lines), len(steps))
+	}
+	for i, l := range lines {
+		held[i] = l == steps[i].Head
+	}
+	return held, nil
 }
 
 // repoCheck is what this bridge found when it last rebuilt a repository at a logged head.
@@ -304,7 +478,8 @@ func (b *Bridge) RepoSync(ctx context.Context, name, task string) (SyncResult, e
 	}
 	b.restoreQuarantine(ctx, wt)
 	defer func() { res.Quarantined = b.quarantine(ctx, wt) }()
-	if _, err := b.git(ctx, wt, "fetch", "-q", "origin", "+refs/heads/main:refs/remotes/origin/main"); err != nil {
+	if _, err := b.git(ctx, wt, "fetch", "-q", "--no-tags", "origin",
+		"+refs/heads/main:refs/remotes/origin/main"); err != nil {
 		return res, err
 	}
 	// Each claimed code task gets its own branch from the accepted head, so work on one task never rides along in
@@ -314,13 +489,15 @@ func (b *Bridge) RepoSync(ctx context.Context, name, task string) (SyncResult, e
 		branch = "oas/" + id
 		res.Branch = branch
 	}
-	if err := b.switchTo(ctx, wt, branch, "origin/main"); err != nil {
+	// By its full ref: a clone synced before fetches took no tags may hold a tag named origin/main, which git would
+	// resolve first.
+	if err := b.switchTo(ctx, wt, branch, "refs/remotes/origin/main"); err != nil {
 		return res, err
 	}
 	cur, _ := b.git(ctx, wt, "rev-parse", "HEAD")
 	dirty, _ := b.git(ctx, wt, "status", "--porcelain")
 	if dirty == "" && b.isAncestor(ctx, wt, cur, r.Head) {
-		_, err = b.git(ctx, wt, "merge", "-q", "--ff-only", "origin/main")
+		_, err = b.git(ctx, wt, "merge", "-q", "--ff-only", "refs/remotes/origin/main")
 	} else if !b.isAncestor(ctx, wt, r.Head, cur) {
 		res.Note = "Your branch builds on an older head. swarm_submit_code rebases it for you (or: git rebase origin/main)."
 	}
@@ -618,7 +795,7 @@ func (b *Bridge) SubmitCode(ctx context.Context, taskID, summary string) (Result
 		}
 		if conflict {
 			return Result{}, fmt.Errorf("your change and the current head both changed %s. In %s run `git merge "+
-				"origin/main`, resolve the conflicts, commit, and submit again", strings.Join(out, ", "), wt)
+				"origin/main`, resolve the conflicts, commit, and submit again.", strings.Join(out, ", "), wt)
 		}
 		tree = out[0]
 		if same, _ := b.git(ctx, wt, "rev-parse", r.Head+"^{tree}"); same == tree {
@@ -629,6 +806,9 @@ func (b *Bridge) SubmitCode(ctx context.Context, taskID, summary string) (Result
 	}
 	signoff, assisted, claim := b.trailers(t)
 	msg := subject + "\n\nSigned-off-by: " + signoff + "\nAssisted-by: " + assisted + "\nOAS-Claim: " + claim + "\n"
+	if step := b.retracts(t.ID); step != "" {
+		msg += RetractsTrailer + ": " + step + "\n" // a challenge's repair names the step it retracts
+	}
 	args := []string{"commit-tree", tree, "-m", msg}
 	if r.Head != "" {
 		args = append(args, "-p", r.Head)
@@ -758,10 +938,13 @@ type CodeReview struct {
 	OK       bool     `json:"ok"`
 	Problems []string `json:"problems,omitempty"`
 	Note     string   `json:"note,omitempty"`
+	// Trust is what the repository's .oas/check.toml at the change's base says of it (trust.go), when it has one.
+	Trust *TrustReport `json:"trust,omitempty"`
 }
 
 // VerifyCode fetches a code submission's bundle into the mirror, checks it builds on the logged head with only
-// stamped commits, and checks it out in .swarm/tasks/<task>/ for review.
+// stamped commits, and checks it out in .swarm/tasks/<task>/ for review. When the repository declares a check at the
+// change's base, it reports what the change does to what the check protects and starts the check (trust).
 func (b *Bridge) VerifyCode(ctx context.Context, t *state.Task) (CodeReview, error) {
 	g := t.Submission.Git
 	rev := CodeReview{Base: g.Base, Head: g.Head, Dir: filepath.Join(b.cfg.Workspace, ".swarm", "tasks", t.ID)}
@@ -782,7 +965,7 @@ func (b *Bridge) VerifyCode(ctx context.Context, t *state.Task) (CodeReview, err
 	}
 	defer os.Remove(file)
 	ref := "refs/swarm/review/" + t.ID
-	if _, err := b.git(ctx, m, "fetch", "-q", file, "+refs/heads/oas-submit:"+ref); err != nil {
+	if _, err := b.git(ctx, m, "fetch", "-q", "--no-tags", file, "+refs/heads/oas-submit:"+ref); err != nil {
 		rev.Problems = append(rev.Problems, "the bundle doesn't apply to the repository: "+err.Error())
 		return rev, nil
 	}
@@ -810,6 +993,7 @@ func (b *Bridge) VerifyCode(ctx context.Context, t *state.Task) (CodeReview, err
 	}
 	log, _ := b.git(ctx, m, "log", "--format=%H%x1f%(trailers:only,unfold)%x1e", rng)
 	claim := fmt.Sprintf("%s/%d", b.cfg.SwarmID, t.Claim)
+	retracts := b.retracts(t.ID)
 	for _, rec := range strings.Split(log, "\x1e") {
 		rec = strings.TrimSpace(rec)
 		if rec == "" {
@@ -827,6 +1011,12 @@ func (b *Bridge) VerifyCode(ctx context.Context, t *state.Task) (CodeReview, err
 					strings.TrimSpace(need)))
 			}
 		}
+		// A repair's commits name the step its challenge retracts: accepting the task is what retracts that step
+		// (challenge.go). The trailer on any other task's commit retracts nothing, and isn't held against it.
+		if got := trailerValues(tr, RetractsTrailer); retracts != "" && !slices.Equal(got, []string{retracts}) {
+			rev.Problems = append(rev.Problems, fmt.Sprintf("commit %s of this challenge's repair lacks the "+
+				"trailer %q, alone, naming the step it retracts", parts[0][:12], RetractsTrailer+": "+retracts))
+		}
 	}
 	if rev.Commits == 0 {
 		rev.Problems = append(rev.Problems, "it has no commits")
@@ -836,19 +1026,23 @@ func (b *Bridge) VerifyCode(ctx context.Context, t *state.Task) (CodeReview, err
 	if err := os.MkdirAll(filepath.Dir(rev.Dir), 0o755); err != nil {
 		return rev, err
 	}
-	if _, err := b.git(ctx, filepath.Dir(rev.Dir), "clone", "-q", "--no-checkout", m, rev.Dir); err != nil {
+	clone := []string{"clone", "-q", "--no-tags", "--no-checkout", m, rev.Dir}
+	if _, err := b.git(ctx, filepath.Dir(rev.Dir), clone...); err != nil {
 		// Seen once in CI: a pack went missing mid-copy. Clear the half-made clone and try again before giving up.
 		os.RemoveAll(rev.Dir)
-		if _, err := b.git(ctx, filepath.Dir(rev.Dir), "clone", "-q", "--no-checkout", m, rev.Dir); err != nil {
+		if _, err := b.git(ctx, filepath.Dir(rev.Dir), clone...); err != nil {
 			return rev, fmt.Errorf("checking the change out for review: %w", err)
 		}
 	}
 	b.git(ctx, rev.Dir, "config", "core.hooksPath", "/dev/null")
-	b.git(ctx, rev.Dir, "fetch", "-q", "origin", ref)
+	b.git(ctx, rev.Dir, "fetch", "-q", "--no-tags", "origin", ref)
 	if _, err := b.git(ctx, rev.Dir, "checkout", "-q", "--detach", g.Head); err != nil && rev.OK {
 		return rev, fmt.Errorf("checking the change out for review: %w", err)
 	}
 	b.quarantine(ctx, rev.Dir)
+	if rev.Trust, err = b.trust(ctx, m, t, ref, rev.OK); err != nil {
+		return rev, fmt.Errorf("reading the repository's %s: %w", CheckFile, err)
+	}
 	return rev, nil
 }
 
@@ -868,11 +1062,45 @@ func (b *Bridge) RepoExport(ctx context.Context, name, remote, branch string) (s
 	if branch == "" {
 		branch = "main"
 	}
-	cmd := exec.CommandContext(ctx, "git", "-c", "core.hooksPath=/dev/null", "-c", "gc.autoDetach=false", "-c",
-		"maintenance.autoDetach=false", "push", remote, r.Head+":refs/heads/"+branch)
-	cmd.Dir = b.mirrorDir(name)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return "", fmt.Errorf("push: %v: %s", err, out)
+	if err := pushTo(ctx, b.mirrorDir(name), remote, r.Head+":refs/heads/"+branch); err != nil {
+		return "", err
 	}
 	return r.Head, nil
+}
+
+// pushWait is how long a push waits for the sandboxed runs on this machine to end before it gives up.
+var pushWait = 5 * time.Minute
+
+// pushTo pushes refspec from the repository in dir to remote, signing in with the person's SSH agent or a forge's
+// token (forgeEnv). No sandboxed run is alive meanwhile (secrets): on macOS a check would read the token where git
+// and its helpers started with it. It waits up to pushWait for the runs alive now to end, and ends what the push
+// left running with its environment (a credential cache, say) before one may start.
+func pushTo(ctx context.Context, dir, remote, refspec string) error {
+	wctx, cancel := context.WithTimeout(ctx, pushWait)
+	leave, err := secrets.enter(wctx, gateHold)
+	cancel()
+	var stuck gateStuck
+	if errors.As(err, &stuck) {
+		return fmt.Errorf("push: %w", stuck)
+	} else if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return fmt.Errorf("push: a repository check, prepare step or challenge re-run is running on this machine, "+
+			"and git would push with your forge's token beside it, which a check can read on macOS; waited %s, try again "+
+			"once it has ended (oas task shows how a check stands)", pushWait)
+	}
+	mark, start := holdMark(), time.Now()
+	defer func() {
+		endMarked(start, mark)
+		leave()
+	}()
+	cmd := exec.CommandContext(ctx, "git", "-c", "core.hooksPath=/dev/null", "-c", "gc.autoDetach=false", "-c",
+		"maintenance.autoDetach=false", "push", remote, refspec)
+	cmd.Dir = dir
+	cmd.Env = childEnv(slices.Concat(forgeEnv, netEnv), "GIT_TERMINAL_PROMPT=0", mark)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("push: %v: %s", err, out)
+	}
+	return nil
 }

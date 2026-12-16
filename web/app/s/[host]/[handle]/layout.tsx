@@ -17,6 +17,7 @@ import { JsonLd, swarmCrumbs, swarmNode } from "@/lib/jsonld";
 import { shareOf } from "@/lib/share";
 import { loadSwarm, within, type SwarmParams } from "@/lib/swarm";
 import { sectionTabs, swarmSections } from "@/lib/swarmSections";
+import { ABUSE, mailto } from "@/lib/legal";
 
 /** Every page of a swarm: its header and sections, then the section's own page. */
 export default async function SwarmLayout({ children, params }: { children: React.ReactNode; params: Promise<SwarmParams> }) {
@@ -106,7 +107,12 @@ export default async function SwarmLayout({ children, params }: { children: Reac
         Goals, tasks, messages and code are written by the swarm&apos;s members, not by this site.{" "}
         <a href={reportURL(`swarm ${d.name} (${d.id})`)} style={{ color: "var(--text-2)", textDecoration: "underline" }}>
           Report this swarm
+        </a>{" "}
+        in public, or privately to{" "}
+        <a href={mailto(ABUSE, `Report: ${d.handle} on ${d.host}`)} style={{ color: "var(--text-2)", textDecoration: "underline" }}>
+          {ABUSE}
         </a>
+        .
       </p>
     </div>
   );
