@@ -3,6 +3,7 @@ package fed_test
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -359,4 +360,54 @@ func TestVerifyReference(t *testing.T) {
 		r.Child.Leaf = c.Leaves("tasks/t-c000000001")[0]
 	}, k.HostKey, q)
 	bad("another child", func(r *fed.Reference) { r.Child.Swarm = "oas1other" }, k.HostKey, q)
+}
+
+// A reference reads its leaves by their fields' exact names, as the state machine reads a cited child task and the
+// Python checker reads every leaf: a key that names status, origin, citation or a citation's child only up to case is
+// no such field. (A leaf's value is canonical, so it can't hold a field twice.)
+func TestVerifyReferenceReadsFieldsByExactName(t *testing.T) {
+	const (
+		childLeaf  = `{"id":"` + child + `","status":"active"}`
+		citation   = `{"child":"` + child + `","size":5,"state":"%s","task":"t-c000000001"}`
+		parentTask = `{"citation":` + citation + `,"id":"t-p000000001","status":"accepted"}`
+		origin     = `{"swarm":"` + parent + `","task":"t-p000000001"}`
+		childTask  = `{"id":"t-c000000001","origin":` + origin + `,"status":"accepted"}`
+	)
+	cases := []struct{ why, parentTask, childTask string }{
+		{"a child task accepted only up to case", parentTask,
+			`{"Status":"accepted","id":"t-c000000001","origin":` + origin + `}`},
+		{"a child task's origin only up to case", parentTask,
+			`{"Origin":` + origin + `,"id":"t-c000000001","status":"accepted"}`},
+		{"a parent task accepted only up to case", `{"STATUS":"accepted","citation":` + citation + `,"id":"t-p000000001"}`,
+			childTask},
+		{"a parent task's citation only up to case", `{"Citation":` + citation + `,"id":"t-p000000001","status":"accepted"}`,
+			childTask},
+		{"a citation naming its child only up to case",
+			`{"citation":{"Child":"` + child + `","size":5,"state":"%s","task":"t-c000000001"},"id":"t-p000000001","status":"accepted"}`,
+			childTask},
+		{"", parentTask, childTask},
+	}
+	for _, tc := range cases {
+		p := fedtest.New(parent, "", "parent", 3, 2, 1)
+		c := fedtest.New(child, parent, "child", 3, 2, 1)
+		c.State.Set("tasks/t-c000000001", []byte(tc.childTask))
+		p.State.Set("children/"+child, []byte(childLeaf))
+		p.State.Set("tasks/t-p000000001", []byte(fmt.Sprintf(tc.parentTask, c.StateRoot())))
+		p.Append("e", 7)
+		ref := fed.Reference{
+			Parent: fed.ParentSide{Checkpoint: string(p.Checkpoint(2, 0)), Leaves: p.Leaves("children/"+child, "tasks/t-p000000001")},
+			Child:  fed.ChildSide{Swarm: child, Task: "t-c000000001", Leaf: c.Leaves("tasks/t-c000000001")[0]},
+		}
+		k := p.Keys()
+		vkeys, q := k.WitnessRule()
+		found, err := fed.VerifyReference(ref, k.HostKey, vkeys, q)
+		switch {
+		case tc.why == "" && err != nil:
+			t.Errorf("the same reference with every field named exactly: %v", err)
+		case tc.why != "" && err == nil:
+			t.Errorf("%s: the reference checked: %+v", tc.why, found)
+		case tc.why != "" && strings.Contains(err.Error(), "the proof gives root"):
+			t.Errorf("%s: refused before its fields were read: %v", tc.why, err)
+		}
+	}
 }

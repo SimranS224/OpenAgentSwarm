@@ -380,7 +380,8 @@ A **reference** is what a third party needs to check that a parent task was acce
 which a member's `config.json` holds: the parent checkpoint's host signature and witness quorum; both parent leaves
 against its `oas-state` root; the parent task `accepted` with a `citation` of this child task; and the child task leaf
 `accepted`, with `origin` naming the parent task, against the citation's `state`, which the parent's rules took from an
-anchor they checked. One checkpoint and three map proofs: about 4 KB, checked in under a millisecond. A checker that
+anchor they checked. It reads each leaf's fields by their exact names, as the rules read a cited child task and
+the Python checker reads every leaf. One checkpoint and three map proofs: about 4 KB, checked in under a millisecond. A checker that
 wants the child's side too adds the anchored child checkpoint and checks its witness quorum itself.
 
 ## Forks and failures

@@ -40,19 +40,71 @@ type Found struct {
 	ChildSize   int64  // the child checkpoint size that root is of
 }
 
+// citedTask is what a reference reads of a task leaf, parent or child: its fields by their exact names, as the state
+// machine reads a cited child task and the Python checker reads every leaf, so a key that names a field only up to case
+// is no such field.
 type citedTask struct {
-	ID       string `json:"id"`
-	Status   string `json:"status"`
-	Citation *struct {
-		Child string `json:"child"`
-		Task  string `json:"task"`
-		Size  int64  `json:"size"`
-		State string `json:"state"`
-	} `json:"citation"`
-	Origin *struct {
-		Swarm string `json:"swarm"`
-		Task  string `json:"task"`
-	} `json:"origin"`
+	ID       string
+	Status   string
+	Citation *taskCitation
+	Origin   *taskOrigin
+}
+
+type taskCitation struct {
+	Child, Task, State string
+	Size               int64
+}
+
+type taskOrigin struct{ Swarm, Task string }
+
+// object reads raw as a JSON object whose fields go by their exact names: nil for null.
+func object(raw json.RawMessage) (map[string]json.RawMessage, error) {
+	var m map[string]json.RawMessage
+	err := json.Unmarshal(raw, &m)
+	return m, err
+}
+
+// fields reads m's fields into v, by exact name; a field m doesn't have leaves its v as it is.
+func fields(m map[string]json.RawMessage, v map[string]any) error {
+	for k, dst := range v {
+		if raw, ok := m[k]; ok {
+			if err := json.Unmarshal(raw, dst); err != nil {
+				return fmt.Errorf("%s: %w", k, err)
+			}
+		}
+	}
+	return nil
+}
+
+// readTask reads a task leaf's id, status, citation and origin by their exact names; a citation or origin that is
+// absent or null is nil.
+func readTask(raw json.RawMessage) (citedTask, error) {
+	var t citedTask
+	m, err := object(raw)
+	if err != nil || m == nil {
+		return t, errors.New("not a task")
+	}
+	if err := fields(m, map[string]any{"id": &t.ID, "status": &t.Status}); err != nil {
+		return t, err
+	}
+	if c, err := object(m["citation"]); m["citation"] != nil && err != nil {
+		return t, fmt.Errorf("citation: %w", err)
+	} else if c != nil {
+		t.Citation = &taskCitation{}
+		if err := fields(c, map[string]any{"child": &t.Citation.Child, "task": &t.Citation.Task,
+			"state": &t.Citation.State, "size": &t.Citation.Size}); err != nil {
+			return t, fmt.Errorf("citation: %w", err)
+		}
+	}
+	if o, err := object(m["origin"]); m["origin"] != nil && err != nil {
+		return t, fmt.Errorf("origin: %w", err)
+	} else if o != nil {
+		t.Origin = &taskOrigin{}
+		if err := fields(o, map[string]any{"swarm": &t.Origin.Swarm, "task": &t.Origin.Task}); err != nil {
+			return t, fmt.Errorf("origin: %w", err)
+		}
+	}
+	return t, nil
 }
 
 // VerifyReference checks a reference against the parent's host key and witness rule, which the checker trusts (a
@@ -95,14 +147,14 @@ func VerifyReference(r Reference, hostKey string, witnesses []string, quorum int
 			return nil, fmt.Errorf("parent %w", err)
 		}
 	}
-	var child struct {
-		Status string `json:"status"`
-	}
-	if r.Parent.Leaves[0].Value == nil || json.Unmarshal(r.Parent.Leaves[0].Value, &child) != nil {
+	var childStatus string
+	child, err := object(r.Parent.Leaves[0].Value)
+	if r.Parent.Leaves[0].Value == nil || err != nil || child == nil ||
+		fields(child, map[string]any{"status": &childStatus}) != nil {
 		return nil, errors.New("the parent holds no such child")
 	}
-	var pt citedTask
-	if err := json.Unmarshal(r.Parent.Leaves[1].Value, &pt); err != nil {
+	pt, err := readTask(r.Parent.Leaves[1].Value)
+	if err != nil {
 		return nil, fmt.Errorf("parent task: %w", err)
 	}
 	if r.Parent.Leaves[1].Key != "tasks/"+pt.ID || pt.Status != "accepted" || pt.Citation == nil ||
@@ -115,13 +167,13 @@ func VerifyReference(r Reference, hostKey string, witnesses []string, quorum int
 	if err := r.Child.Leaf.Verify(pt.Citation.State); err != nil {
 		return nil, fmt.Errorf("child %w", err)
 	}
-	var ct citedTask
-	if err := json.Unmarshal(r.Child.Leaf.Value, &ct); err != nil {
+	ct, err := readTask(r.Child.Leaf.Value)
+	if err != nil {
 		return nil, fmt.Errorf("child task: %w", err)
 	}
 	if ct.Status != "accepted" || ct.Origin == nil || ct.Origin.Swarm != parent || ct.Origin.Task != pt.ID {
 		return nil, errors.New("the child task isn't an accepted task done for the parent task")
 	}
-	return &Found{Parent: parent, Size: cp.Size, Task: pt.ID, ChildStatus: child.Status,
+	return &Found{Parent: parent, Size: cp.Size, Task: pt.ID, ChildStatus: childStatus,
 		ChildState: pt.Citation.State, ChildSize: pt.Citation.Size}, nil
 }
