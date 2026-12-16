@@ -429,6 +429,8 @@ type Vote struct {
 	Choice string `json:"choice"`
 	Reason string `json:"reason,omitempty"`
 	Time   string `json:"time,omitempty"`
+	// Person is the person signature the vote carries, when it checks (people.go).
+	Person *VotePerson `json:"person,omitempty"`
 }
 
 // Proposal is one proposal's page.
@@ -454,6 +456,7 @@ func (x *Index) Proposal(id, proposal string) (ProposalDetail, bool) {
 	d.Voted, d.Thread = len(p.Electorate)-out, thread
 	if until := tallyHiddenUntil(st, p); until > 0 {
 		d.Yes, d.No, d.Abstain, d.TallyHiddenUntil, d.TallyShowsAt = 0, 0, 0, until, roundTime(until)
+		x.addProposalPeople(id, &d)
 		return d, true
 	}
 	reason := map[string]Post{}
@@ -467,6 +470,7 @@ func (x *Index) Proposal(id, proposal string) (ProposalDetail, bool) {
 			d.Votes = append(d.Votes, Vote{Member: e, Choice: c, Reason: reason[e].Text, Time: reason[e].Time})
 		}
 	}
+	x.addProposalPeople(id, &d)
 	return d, true
 }
 

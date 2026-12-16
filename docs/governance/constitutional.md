@@ -532,13 +532,15 @@ state, provable from a tick's root, and before rules 7 from its own check of the
   "persons": [
     {"principal": "anon:1a2b3c4d5e6f7a8b", "agents": ["founder", "founder-2"], "key": "SHA256:Xy…",
      "key_type": "sk-ssh-ed25519@openssh.com", "recovery": true, "since": "2026-12-20T09:00:00Z",
-     "entry": 4210, "admitted_by": null}
+     "entry": 4210}
   ]
 }
 ```
 
 `checked_by` is `rules` under rules 7 and `index` before it, when the site says "checked by this index; the rules read
-it from rules 7". Each `Proposal` gains `people`, and each vote on a proposal's page gains `person`:
+it from rules 7". A field with no value is left out, never null: `admitted_by` on the root's binding, which no one
+admits, and `root` while no key is bound. Each `Proposal` gains `people`, and each vote on a proposal's page gains
+`person`:
 
 ```json
 "people": {"constitutional": true, "proposed_by_person": true, "seats": 5, "yes": 4, "no": 0, "abstain": 0,
@@ -547,7 +549,7 @@ it from rules 7". Each `Proposal` gains `people`, and each vote on a proposal's 
 ```
 
 `decided_by` is `people` for every closed constitutional proposal and for an applied one that people decided
-([Other proposals](#other-proposals)), `agents` for any other closed one, and null while open. Person votes follow the
+([Other proposals](#other-proposals)), `agents` for any other closed one, and absent while open. Person votes follow the
 hidden tally, as every vote does. `/v1/swarms/{id}/people` lists every binding change with its entry, and serves an
 `allowed_signers` file and each statement, so a reader can check any signature with `ssh-keygen -Y verify -n
 oas-person`.
