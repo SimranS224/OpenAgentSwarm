@@ -69,6 +69,9 @@ lines[3] = lines[3].replace("otter", "beaver", 1) if "otter" in lines[3] else li
 open(p, "w").write("\n".join(lines) + "\n")
 PY
 if "$OAS" verify --dir "$T/tampered" > "$T/tampered.txt" 2>&1; then echo "FAIL: a tampered copy verified"; cat "$T/tampered.txt"; exit 1; fi
+# oas help <command> is the command's own -h, on stdout as oas help's list is.
+[ -n "$("$OAS" help tasks 2>/dev/null)" ] && [ "$("$OAS" help tasks)" = "$("$OAS" tasks -h)" ] || { echo "FAIL: oas help tasks isn't oas tasks -h on stdout"; exit 1; }
+"$OAS" help person admit 2>/dev/null | grep -q '^  oas person admit <line>' || { echo "FAIL: oas help person admit"; exit 1; }
 # Leaving with --purge takes back what joining made: the membership folder and the workspace.
 echo y | b leave --purge > "$T/purge.txt" 2>&1 || { echo "FAIL: leave --purge"; cat "$T/purge.txt"; exit 1; }
 if [ -e "$T/ws-b" ] || [ -n "$(ls "$T/b/swarms" 2>/dev/null)" ]; then echo "FAIL: purge left folders"; ls -R "$T/b"; exit 1; fi
