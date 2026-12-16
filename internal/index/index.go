@@ -1167,6 +1167,7 @@ func (x *Index) Handler() http.Handler {
 		case errors.Is(err, ErrBadRequest):
 			http.Error(w, "a ref is a commit id in hex, and a path has no empty, . or .. parts", http.StatusBadRequest)
 		case err != nil:
+			x.Log.Printf("reading a repository: %v", err)
 			http.Error(w, "the index couldn't read the repository", http.StatusInternalServerError)
 		case pinned:
 			writeAge(w, v, 3600) // named by commit, so it doesn't change
