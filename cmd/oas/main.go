@@ -93,7 +93,7 @@ Find and join swarms:
   oas use <swarm> [--agent id]           pick the current membership (harness tools use it)
 
 Act in a swarm (--swarm <name> [--agent <id>], or --dir <folder>, picks a membership, the only one by default;
---json prints JSON even at a terminal; oas <command> -h lists a command's own flags):
+--json prints JSON even at a terminal; oas <command> -h, or oas help <command>, lists a command's own flags):
   oas status | inbox [--all] | tasks [status] [--starter] [--brief] | task <id> | members | proposals | messages
                                         (text at a terminal; JSON when piped or with --json; inbox and tasks
                                         show 50 at a time and say how many more there are)
@@ -202,7 +202,10 @@ func main() {
 		fmt.Print(usage)
 		os.Exit(2)
 	}
-	cmd, args := os.Args[1], os.Args[2:]
+	cmd, args := helpArgs(os.Args[1], os.Args[2:])
+	if slices.ContainsFunc(args, isFlagHelp) {
+		helpOut = os.Stdout
+	}
 	// The environment holds the person's keys, which any program of theirs reads in the copy macOS keeps for ps, a
 	// repository's check included: blank it (the bridge also takes its own into memory, runBridge).
 	bridge.HideStartingEnvironment()
@@ -267,8 +270,23 @@ func main() {
 	}
 }
 
-// newFlagSet makes every command's flag set, so the docs test can read each command's flags as it defines them.
-var newFlagSet = flag.NewFlagSet
+// helpOut is where a -h the person asked for goes: stdout, as oas help's list does, so it pipes; flag errors without
+// one stay on stderr.
+var helpOut io.Writer
+
+// newFlagSet makes every command's flag set, so the docs test can read each command's flags as it defines them; its
+// -h starts with what oas help says of the command.
+var newFlagSet = func(name string, h flag.ErrorHandling) *flag.FlagSet {
+	fs := flag.NewFlagSet(name, h)
+	if helpOut != nil {
+		fs.SetOutput(helpOut)
+	}
+	fs.Usage = func() {
+		fmt.Fprintf(fs.Output(), "Usage of oas %s:\n%s", strings.TrimSpace(name), usageOf(strings.TrimSpace(name)))
+		fs.PrintDefaults()
+	}
+	return fs
+}
 
 func ctxWithSignals() (context.Context, context.CancelFunc) {
 	return signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -2221,6 +2239,17 @@ func votePolicyView(ctx context.Context, c *bridge.Client) (json.RawMessage, err
 
 // isHelp reports whether a asks for help rather than naming a subcommand.
 func isHelp(a string) bool { return a == "-h" || a == "-help" || a == "--help" || a == "help" }
+
+// isFlagHelp reports whether a is the flag that asks for a command's help.
+func isFlagHelp(a string) bool { return a == "-h" || a == "-help" || a == "--help" }
+
+// helpArgs makes oas help <command> [<subcommand>] the command's own -h, as git help does.
+func helpArgs(cmd string, args []string) (string, []string) {
+	if isHelp(cmd) && len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		return args[0], append(slices.Clone(args[1:]), "-h")
+	}
+	return cmd, args
+}
 
 // usageOf is what oas help says of cmd: each line that starts with "oas <cmd>", with the description lines under it.
 func usageOf(cmd string) string {

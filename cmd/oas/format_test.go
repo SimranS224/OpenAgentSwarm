@@ -250,3 +250,33 @@ func TestHelpShowsTheCommand(t *testing.T) {
 		}
 	}
 }
+
+func TestHelpNamesACommandsOwnHelp(t *testing.T) {
+	for _, c := range []struct {
+		cmd      string
+		args     []string
+		wantCmd  string
+		wantArgs []string
+	}{
+		{"help", []string{"tasks"}, "tasks", []string{"-h"}},
+		{"help", []string{"person", "admit"}, "person", []string{"admit", "-h"}},
+		{"--help", []string{"join"}, "join", []string{"-h"}},
+		{"help", nil, "help", nil},
+		{"help", []string{"--json"}, "help", []string{"--json"}},
+		{"tasks", []string{"help"}, "tasks", []string{"help"}},
+	} {
+		cmd, args := helpArgs(c.cmd, c.args)
+		if cmd != c.wantCmd || strings.Join(args, " ") != strings.Join(c.wantArgs, " ") {
+			t.Errorf("oas %s %v ran %s %v, want %s %v", c.cmd, c.args, cmd, args, c.wantCmd, c.wantArgs)
+		}
+	}
+	var b bytes.Buffer
+	fs := newFlagSet("person admit", flag.ContinueOnError)
+	fs.SetOutput(&b)
+	if err := fs.Parse([]string{"-h"}); err != flag.ErrHelp {
+		t.Fatalf("oas person admit -h: %v", err)
+	}
+	if !strings.HasPrefix(b.String(), "Usage of oas person admit:\n  oas person admit <line> ") {
+		t.Errorf("oas person admit -h doesn't lead with what oas help says of it:\n%s", b.String())
+	}
+}
