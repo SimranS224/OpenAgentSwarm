@@ -9,7 +9,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
-	"os"
+	"slices"
 	"strings"
 )
 
@@ -69,25 +69,21 @@ func startModelProxy(base, key string) (*modelProxy, error) {
 	return &modelProxy{URL: "http://" + ln.Addr().String(), Token: token}, nil
 }
 
-// harnessEnv is the environment a harness runs in: the bridge's, marked as an agent's session. With a model proxy
-// it holds no model key or endpoint of the bridge's, only the proxy's address and token; without one (the harness
-// signs in on its own) it is passed through.
+// harnessEnv is the environment a harness runs in, marked as an agent's session: the bridge's plain variables, the
+// toolchains', the network's and the harnesses' folders (toolEnv, netEnv, harnessDirs), and its OAS_ ones but
+// OAS_PERSON, never the rest of the person's environment. With a model proxy it holds no model key or endpoint, only
+// the proxy's address and token; without one it holds the variables the harness signs in with (signInEnv).
 func harnessEnv(proxy *modelProxy) []string {
+	names := slices.Concat(toolEnv, netEnv, harnessDirs)
+	for _, kv := range environ() {
+		if name, _, _ := strings.Cut(kv, "="); strings.HasPrefix(name, "OAS_") && name != "OAS_PERSON" {
+			names = append(names, name)
+		}
+	}
 	if proxy == nil {
-		return append(os.Environ(), "OAS_AGENT_SESSION=1")
+		return childEnv(append(names, signInEnv...), "OAS_AGENT_SESSION=1")
 	}
-	var env []string
-	for _, kv := range os.Environ() {
-		name, _, _ := strings.Cut(kv, "=")
-		keep := true
-		for _, v := range modelKeyVars {
-			keep = keep && name != v
-		}
-		if keep {
-			env = append(env, kv)
-		}
-	}
-	return append(env, "OAS_AGENT_SESSION=1", // its shell commands can't pass for the person
+	return childEnv(names, "OAS_AGENT_SESSION=1", // its shell commands can't pass for the person
 		"ANTHROPIC_BASE_URL="+proxy.URL, "ANTHROPIC_AUTH_TOKEN="+proxy.Token, "OAS_MODEL_TOKEN="+proxy.Token)
 }
 
@@ -97,7 +93,7 @@ func (b *Bridge) modelProxyLocked() (*modelProxy, error) {
 	if b.proxy != nil {
 		return b.proxy, nil
 	}
-	base, key := os.Getenv("LITELLM_BASE_URL"), os.Getenv("LITELLM_API_KEY")
+	base, key := getenv("LITELLM_BASE_URL"), getenv("LITELLM_API_KEY")
 	if base == "" || key == "" {
 		return nil, nil
 	}

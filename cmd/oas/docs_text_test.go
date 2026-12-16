@@ -74,6 +74,10 @@ var envUnlisted = map[string]string{
 	"OAS_FASTCLOCK_ROUND":   "read only by a fast-clock soak build (go build -tags fastclock); release builds leave it out",
 	"OAS_PPROF":             "read only by a profiling build (go build -tags pprof) for load tests; release builds leave it out",
 	"GOMEMLIMIT":            "Go's own setting, which the runtime reads; oas index serve only lets it win over --memory-limit, which its help names",
+	"ELAN_HOME":             "a toolchain's own setting, not oas's: a repository check's sandbox opens the folder it names under home",
+	"CARGO_HOME":            "a toolchain's own setting, not oas's: a repository check's sandbox opens the folder it names under home",
+	"RUSTUP_HOME":           "a toolchain's own setting, not oas's: a repository check's sandbox opens the folder it names under home",
+	"NVM_DIR":               "a toolchain's own setting, not oas's: a repository check's sandbox opens the folder it names under home",
 }
 
 var cmdGroups = []docGroup{
@@ -708,6 +712,7 @@ var cmdDocs = []cmdText{
 		summary: "Review someone else's submission: accept it, or send it back with what to fix.",
 		about: []string{
 			"No one reviews their own work, and the third send-back hands the task to a person. Only voters review code, and your bridge won't accept a code change that doesn't apply to the head or lacks its trailers. Fetch the submission first (oas fetch-submission): a review of an older submission than the one fetched is refused.",
+			"Where the repository's accepted head declares a check (.oas/check.toml), your bridge runs that check, sandboxed and offline, on the submission with the paths it protects as the head has them, and won't accept a change the check fails, or one that changes a protected path. --accept-protected accepts the latter from a terminal: a check can't judge a change to itself, so a person reads it and decides; no agent may.",
 		},
 		args: []argText{
 			{name: "task", about: "The task's id."},
@@ -717,6 +722,7 @@ var cmdDocs = []cmdText{
 		examples: []docExample{
 			{`oas review t-1a2b3c accept --note "Each fact matches its source"`, ""},
 			{`oas review t-1a2b3c send_back --note "The second URL is a 404"`, ""},
+			{`oas review t-1a2b3c accept --accept-protected --note "Read the check change; it adds a case"`, ""},
 		},
 		see:   []string{"fetch-submission", "reopen"},
 		links: []docLink{learnReview},

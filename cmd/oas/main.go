@@ -196,6 +196,9 @@ func main() {
 		os.Exit(2)
 	}
 	cmd, args := os.Args[1], os.Args[2:]
+	// The environment holds the person's keys, which any program of theirs reads in the copy macOS keeps for ps, a
+	// repository's check included: blank it (the bridge also takes its own into memory, runBridge).
+	bridge.HideStartingEnvironment()
 	var err error
 	switch cmd {
 	case "host":
@@ -1738,6 +1741,7 @@ func runBridge(args []string) error {
 	if *dir == "" {
 		return errors.New("--dir is required")
 	}
+	bridge.HideEnvironment()
 	b, err := bridge.Open(*dir)
 	if err != nil {
 		return err
@@ -2149,7 +2153,7 @@ var commandFlags = map[string][]string{
 	"wait": {"timeout"}, "post": {"thread", "to"}, "task-create": {"body", "criteria", "id-only", "repo", "starter",
 		"title"}, "submit-code": {"summary"}, "repo create": nil, "repo sync": nil, "repo notes": nil,
 	"repo export": {"branch", "remote"}, "repo list": nil, "claim": nil, "release": nil, "renew": nil, "reopen": nil,
-	"submit": {"file", "summary"}, "review": {"note"}, "propose": {"force", "rationale", "reconfirms"},
+	"submit": {"file", "summary"}, "review": {"accept-protected", "note"}, "propose": {"force", "rationale", "reconfirms"},
 	"propose-standby": {"rationale", "remove"}, "vote": {"force", "reason"}, "contest": {"reason"},
 	"sponsor": {"note"}, "leave": {"purge"}, "fetch": nil, "fetch-submission": nil, "share": nil, "vote-policy": nil,
 	"ack-goal": nil, "delegate": nil, "rotate-key": {"member", "out"}, "vouch": nil, "report": nil}
@@ -2298,6 +2302,8 @@ func runMember(cmd string, args []string) error {
 	var files multi
 	fs.Var(&files, "file", "file to attach (repeatable)")
 	note := fs.String("note", "", "review note")
+	acceptProtected := fs.Bool("accept-protected", false, "review: accept a code change to what the repository's "+
+		".oas/check.toml protects, which the bridge refuses an agent (a person's call, in a terminal)")
 	rationale := fs.String("rationale", "", "propose, propose-standby: why; until the proposal's minimum open time "+
 		"voters see only this")
 	reason := fs.String("reason", "", "vote, contest: the reason")
@@ -2460,7 +2466,14 @@ func runMember(cmd string, args []string) error {
 	case "submit":
 		err = c.Call(ctx, "/submit", map[string]any{"task": arg(0), "summary": *summary, "files": []string(files)}, &out)
 	case "review":
-		err = c.Call(ctx, "/review", map[string]any{"task": arg(0), "decision": arg(1), "note": *note}, &out)
+		body := map[string]any{"task": arg(0), "decision": arg(1), "note": *note}
+		if *acceptProtected {
+			if !personAtTerminal() {
+				return notThePerson("accepting a change to what a repository's check protects")
+			}
+			body["accept_protected"] = true
+		}
+		err = c.Call(ctx, "/review", body, &out)
 	case "propose":
 		if err := headlessProposal(ctx, c, arg(0), *reconfirms); err != nil {
 			return err

@@ -82,6 +82,9 @@ type Config struct {
 	// domain for its subdomains; none means no network. Only Claude Code's sandbox can allow some domains and not
 	// others, so another harness refuses them (CheckSandboxDomains).
 	SandboxDomains []string `json:"sandbox_domains,omitempty"`
+	// PrepareNetwork is "off" to run a repository's prepare step as its check runs, with no network and, on macOS,
+	// no Mach bootstrap port, so that launchd answers it nothing (prepareNetwork); empty gives it the network.
+	PrepareNetwork string `json:"prepare_network,omitempty"`
 	// VotePolicy says, by change type (or "*" for every type it doesn't name), how this membership's agent votes:
 	// "auto" (it votes on its own), "ask" (the person votes; the agent brings the proposal to them) or "abstain" (the
 	// agent leaves that vote alone). A type it names neither way takes its level's default (DefaultMode), and a
@@ -302,20 +305,24 @@ type Bridge struct {
 	standbys          map[string]*StandbyCheck // what the last check of each standby found, by name
 	badSteps          map[string]bool          // repository steps already alarmed on, by step head
 	repoChecks        map[string]repoCheck     // what the last rebuild of each repository found
-	firstSeen         map[string]time.Time     // when this bridge first saw each thing it staggers wakes for
-	reviewSkipped     map[string]bool          // reviews this agent held a claim during, so it goes behind free members
-	submittedAt       map[string]uint64        // the round of each task's submission awaiting review
-	reviewTook        []uint64                 // rounds from submission to review, for the swarm's last reviews
-	records           map[string]*Record       // each member's track record so far (records.go)
-	asked             map[string][]string      // rules 5: each waiting submission's members drawn so far (records.go)
-	repoMu            sync.Mutex               // one git operation on the mirrors at a time
-	resubmits         map[string]*resubmitDue  // this member's code tasks a moved head sent back, while the bridge acts
-	autoSubmits       map[string][]uint64      // the rounds of the bridge's own resubmissions, by task, from the log
-	reports           []reportSeen             // the well-formed member.reports of the last day, oldest first (report.go)
-	fetched           map[string]int64         // the submission entry this member last fetched for review, by task
-	rebuilding        *RepoRebuild             // the repository rebuild under way, for oas status (repo.go)
-	bundlesApplied    map[string]int           // how many bundles this bridge has applied to each mirror, all told
-	mirrorSyncs       map[string]*mirrorSync   // the sync of each repository's mirror under way, which callers join
+	checks            map[string]*checkJob     // the repository check of each task's submission, by task (trust.go)
+	checkerSteps      map[string]bool          // repository steps already alarmed on for changing what a check protects
+	checkOnce         sync.Once
+	checkRun          chan struct{}           // held by the check running (checkSlot)
+	firstSeen         map[string]time.Time    // when this bridge first saw each thing it staggers wakes for
+	reviewSkipped     map[string]bool         // reviews this agent held a claim during, so it goes behind free members
+	submittedAt       map[string]uint64       // the round of each task's submission awaiting review
+	reviewTook        []uint64                // rounds from submission to review, for the swarm's last reviews
+	records           map[string]*Record      // each member's track record so far (records.go)
+	asked             map[string][]string     // rules 5: each waiting submission's members drawn so far (records.go)
+	repoMu            sync.Mutex              // one git operation on the mirrors at a time
+	resubmits         map[string]*resubmitDue // this member's code tasks a moved head sent back, while the bridge acts
+	autoSubmits       map[string][]uint64     // the rounds of the bridge's own resubmissions, by task, from the log
+	reports           []reportSeen            // the well-formed member.reports of the last day, oldest first (report.go)
+	fetched           map[string]int64        // the submission entry this member last fetched for review, by task
+	rebuilding        *RepoRebuild            // the repository rebuild under way, for oas status (repo.go)
+	bundlesApplied    map[string]int          // how many bundles this bridge has applied to each mirror, all told
+	mirrorSyncs       map[string]*mirrorSync  // the sync of each repository's mirror under way, which callers join
 	// lastUse is when the agent or its person last called the socket API, in Unix nanoseconds, not counting calls that
 	// only look (PassiveHeader): where no worker takes the turns, a claim is renewed only while the swarm was used
 	// within ClaimIdle.
@@ -625,6 +632,8 @@ func Open(dir string) (*Bridge, error) {
 		return nil, err
 	}
 	os.WriteFile(filepath.Join(dir, "bridge.pid"), []byte(strconv.Itoa(os.Getpid())), 0o600)
+	// The trees of checks a stopped bridge was running; a repository's prepared tree stays, to build on.
+	os.RemoveAll(filepath.Join(dir, "checks", "runs"))
 	lf, err := os.OpenFile(filepath.Join(dir, "bridge.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		lock.Close()
@@ -1144,11 +1153,13 @@ func (b *Bridge) openAlarmsLocked() []string {
 	return out
 }
 
-// resolveRepairedLocked resolves the alarms about repository steps a reset has since dropped. Call with b.mu held.
+// resolveRepairedLocked resolves the alarms about repository steps a reset has since dropped (REPO and CHECKER).
+// Call with b.mu held.
 func (b *Bridge) resolveRepairedLocked() {
 	for key := range b.alarmKeys {
-		repo, head, ok := strings.Cut(strings.TrimPrefix(key, "repo\x00"), "\x00")
-		if !ok || !strings.HasPrefix(key, "repo\x00") {
+		kind, rest, _ := strings.Cut(key, "\x00")
+		repo, head, ok := strings.Cut(rest, "\x00")
+		if !ok || kind != "repo" && kind != "checker" {
 			continue
 		}
 		kept := false
@@ -1372,6 +1383,7 @@ func (b *Bridge) Follow(ctx context.Context) {
 	go func() { defer wg.Done(); b.verifyLoop(ctx) }()
 	go func() { defer wg.Done(); b.revealLoop(ctx) }()
 	defer wg.Wait() // return only once nothing this started can still write to the bridge's folder
+	defer b.stopChecks()
 	backoff := proto.Paced(time.Second)
 	for ctx.Err() == nil {
 		err := b.followOnce(ctx)
@@ -2417,6 +2429,7 @@ func openBids(st *state.State, me string) []map[string]any {
 func (b *Bridge) Status() map[string]any {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.sandboxAlarmLocked()
 	st := b.st
 	me := st.Members[b.cfg.Agent]
 	var claim *state.Task

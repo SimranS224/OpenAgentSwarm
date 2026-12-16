@@ -99,7 +99,7 @@ var alarmQuote = regexp.MustCompile(`"(?:[^"\\]|\\.)*"`)
 func alarmSeverity(a string) string {
 	a = alarmQuote.ReplaceAllString(a, `""`)
 	for _, k := range []string{"FORK", "FRAUD", "CENSORED", "SPLIT", "ROLLBACK", "DISPUTED", "UPGRADE", "KEY:",
-		"breaks the rules", "doesn't verify", "bad entry"} {
+		"SANDBOX:", "breaks the rules", "doesn't verify", "bad entry"} {
 		if strings.Contains(a, k) {
 			return "fail"
 		}

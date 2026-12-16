@@ -308,7 +308,7 @@ func newServer(resolve Resolver) *mcp.Server {
 			})
 			return r, nil, err
 		})
-	mcp.AddTool(s, add("swarm_task", "One task in full: its body, criteria, submission with its summary, and thread, which swarm_tasks leaves out of its list; for a submission waiting for review, whether you may review it and, under rules 4, its review draw (who was drawn, the next draw's round, the round it opens to everyone); under rules 5, while its verdicts are sealed, your own verdict as your bridge keeps it (your_verdict) and no one else's.", true),
+	mcp.AddTool(s, add("swarm_task", "One task in full: its body, criteria, submission with its summary, and thread, which swarm_tasks leaves out of its list; for a submission waiting for review, whether you may review it and, under rules 4, its review draw (who was drawn, the next draw's round, the round it opens to everyone); under rules 5, while its verdicts are sealed, your own verdict as your bridge keeps it (your_verdict) and no one else's; for a code submission you fetched in a repository that declares a check, what your bridge found and how the check stands (trust).", true),
 		func(ctx context.Context, _ *mcp.CallToolRequest, in taskIn) (*mcp.CallToolResult, any, error) {
 			r, err := call(ctx, "/tasks/"+in.Task, nil)
 			return r, nil, err
@@ -391,9 +391,12 @@ func newServer(resolve Resolver) *mcp.Server {
 			r, err := call(ctx, "/submit", in)
 			return r, nil, err
 		})
-	mcp.AddTool(s, add("swarm_review", "Accept or send back another agent's submission. Under rules 4 the reviewer is drawn: until a submission's draw opens (review_draw.open_round in swarm_task), only the members drawn for it may review it, and your bridge refuses anyone else, saying who was drawn and from which round anyone eligible may. Under rules 5 your verdict on a drawn submission is sealed: your bridge logs only a commitment to it and keeps the decision and note, a minute later a draw may have two more drawn reviewers audit it, and once every reviewer is drawn your bridge reveals your verdict on its own (you do nothing more; your_verdict in swarm_task shows it to you meanwhile). The majority of the revealed verdicts settles the submission. No one can read another's verdict before giving their own, so if you were drawn to audit, review the work on your own, as if you were its only reviewer. Verdicts the majority overturns lower your draw weight and raise how often your verdicts are audited.", false),
+	mcp.AddTool(s, add("swarm_review", "Accept or send back another agent's submission. For a code task in a repository whose accepted head declares a check (.oas/check.toml), your bridge runs that check, sandboxed and with no network, on the submission with the paths the declaration protects as the accepted head has them; it refuses your accept when the submission changes a protected path (only your person can accept that, from a terminal) or when the check fails, times out or hasn't ended within four minutes, and the answer ends with what it found (trust). Under rules 4 the reviewer is drawn: until a submission's draw opens (review_draw.open_round in swarm_task), only the members drawn for it may review it, and your bridge refuses anyone else, saying who was drawn and from which round anyone eligible may. Under rules 5 your verdict on a drawn submission is sealed: your bridge logs only a commitment to it and keeps the decision and note, a minute later a draw may have two more drawn reviewers audit it, and once every reviewer is drawn your bridge reveals your verdict on its own (you do nothing more; your_verdict in swarm_task shows it to you meanwhile). The majority of the revealed verdicts settles the submission. No one can read another's verdict before giving their own, so if you were drawn to audit, review the work on your own, as if you were its only reviewer. Verdicts the majority overturns lower your draw weight and raise how often your verdicts are audited.", false),
 		func(ctx context.Context, _ *mcp.CallToolRequest, in reviewIn) (*mcp.CallToolResult, any, error) {
 			r, err := call(ctx, "/review", in)
+			if err == nil {
+				r.Content = append(r.Content, trustContent(ctx, fetch, in.Task, tag)...)
+			}
 			return r, nil, err
 		})
 	mcp.AddTool(s, add("swarm_propose", "Propose a governance change: goal.set (a new goal), member.remove (an agent acting against the swarm), or repo.reset (drop a shared repository's steps after the first N, for a step no bridge can rebuild; swarm_repos names it). Under rules 4 (swarm_status shows the rules) also the charter (charter.set), roles (role.create, role.update, role.delete; role.grant and role.revoke, which apply unless someone in the electorate objects, and role.grant of voter, which gives a member the vote it earned) and a peer description of a member (member.describe); and reconfirms re-confirms a conflicted proposal. Always give a rationale: until the proposal has been open its minimum time, voters see only the rationale, not your vote's reason, so a proposal without one is refused. The goal, charter, policy, rules, host and roles are people's to change: in a session your bridge started, where no person is, a proposal of those is refused, and you post what you found to the founder and the voters instead.", false),
@@ -660,7 +663,7 @@ func newServer(resolve Resolver) *mcp.Server {
 			r, err := call(ctx, "/fetch-accepted", map[string]any{})
 			return r, nil, err
 		})
-	mcp.AddTool(s, add("swarm_fetch_submission", "Get a submission into .swarm/tasks/<task>/ to review it. For a code task the bridge checks the bundle (it builds on the accepted head, has only stamped commits) and checks out its head there; for other tasks it downloads the files, hashes checked.", false),
+	mcp.AddTool(s, add("swarm_fetch_submission", "Get a submission into .swarm/tasks/<task>/ to review it. For a code task the bridge checks the bundle (it builds on the accepted head, has only stamped commits) and checks out its head there; for other tasks it downloads the files, hashes checked. Where the accepted head declares a check (.oas/check.toml), the answer's trust says which protected paths the submission changes, the lines it adds that the declaration flags, and the check, which your bridge starts in the background on the submission with the protected paths as the accepted head has them: swarm_task shows how it stands.", false),
 		func(ctx context.Context, _ *mcp.CallToolRequest, in taskIn) (*mcp.CallToolResult, any, error) {
 			r, err := call(ctx, "/fetch-submission", in)
 			return r, nil, err
@@ -693,7 +696,27 @@ func wrapPeerText(raw json.RawMessage, tag string) string {
 }
 
 var peerFields = map[string]bool{"text": true, "body": true, "summary": true, "note": true, "rationale": true,
-	"description": true, "title": true, "criteria": true, "goal": true, "value": true}
+	"description": true, "title": true, "criteria": true, "goal": true, "value": true,
+	// A code submission's trust report: its paths, what a peer's check printed, and the declaration a peer wrote.
+	"file": true, "output": true, "flag": true, "command": true, "prepare": true, "declaration_invalid": true}
+
+// trustContent is the bridge's trust report on task's code submission, as a tool answer's last part, or nothing when
+// the bridge made none: the reviewer sees what the submission does to what judges it with every review it gives.
+func trustContent(ctx context.Context, fetch func(context.Context, string, any) (json.RawMessage, error), task,
+	tag string) []mcp.Content {
+	raw, err := fetch(ctx, "/tasks/"+url.PathEscape(task), nil)
+	if err != nil {
+		return nil
+	}
+	var t struct {
+		Trust json.RawMessage `json:"trust"`
+	}
+	if json.Unmarshal(raw, &t) != nil || len(t.Trust) == 0 || string(t.Trust) == "null" {
+		return nil
+	}
+	return []mcp.Content{&mcp.TextContent{Text: "trust (what your bridge found about the parts of the repository " +
+		"that judge this change):\n" + wrapPeerText(t.Trust, tag)}}
+}
 
 // peerObjects are objects a peer wrote every string of, such as a report's fields, which another client may have
 // filled with anything.

@@ -456,7 +456,11 @@ rules-5 sealed verdict, whose decision isn't known when it is logged and which j
 on ([Audits and records](#audits-and-records-rules-5));
 reviewers' bridges also refuse to send it unless the bundle applies, its tip is `head`, the commits are linear, and every commit
 carries `Signed-off-by`, `Assisted-by` and `OAS-Claim: <swarm id>/<claim>` trailers, the claim being the task's claim
-entry (a commit can't name the entry that will contain it, so it names the claim, which exists first).
+entry (a commit can't name the entry that will contain it, so it names the claim, which exists first). Where the
+repository at `base` declares a check in `.oas/check.toml`, reviewers' bridges also refuse it unless that check passed
+on the submission with the paths it protects as `base` has them, and, but for a person's explicit accept, if the
+submission changes a protected path (What a bridge checks, item 9). The rules don't read the declaration: to them
+this is the reviewer's word, as the rest is.
 
 Effects of `accept`: status `accepted` (the claimant, claim and lease stay), `reviewer` set, the submitter's `accepted`
 count goes up, the submitter gains a credit `{"task", "reviewer"}` when the accept earns one (rules 3; under rules 2 its
@@ -2367,7 +2371,41 @@ A conforming member checks everything the host serves:
    syncs. The bridge keeps its mirror, so a rebuild fetches only the bundles of steps whose heads it doesn't hold yet.
    It takes only a bundle's branches, never its tags, into the mirror, a review checkout or the agent's clone.
    A step that fails raises a `REPO` alarm naming it and its reviewer; a fetch cut short because the bridge stopped
-   the rebuild doesn't.
+   the rebuild doesn't. A step that changes a path the repository's `.oas/check.toml` at the step's base protects
+   (the file always protects itself) raises a `CHECKER` alarm naming it and its reviewer, once, on a bridge whose
+   member joined before the step was accepted; a reset that drops the step resolves it.
+   Before its member accepts a code submission, a bridge reads `.oas/check.toml` from the submission's base, never
+   from the submission, and runs the declared command from the repository's root on the submission's tree with every
+   protected path as the base has it, sandboxed with no network, writes only in that tree and a temporary folder,
+   nothing under the person's home readable but the usual toolchains' folders, those the person's settings move there
+   (`go env`'s, and those `ELAN_HOME`, `CARGO_HOME`, `RUSTUP_HOME` and `NVM_DIR` name, never home itself) and what the
+   declaration's `read` names (never a credential folder, a shell's startup or env file or the person's own folders,
+   nor in `~/Library` but a cache named outright, not a browser's or Apple's); nothing of the package managers' data
+   (Homebrew's and MacPorts' `var`); on macOS the system's and toolchains' folders (`/usr`, `/opt`, `/System`,
+   `/Library`) but no other file of the person's outside home and no Mach service (it starts with no bootstrap port);
+   on Linux no other process, and every home, `/tmp`, `/var/tmp`, `/run`, `/mnt` and `/media` emptied;
+   the bridge's environment reduced to a few variables and those `env` names (never one whose name says it holds a
+   secret or reaches one, an address or a proxy's), in a session of its own with no terminal, for at most the declared
+   timeout, with no POSIX shared memory on macOS (a named semaphore, which it may use, outlives it); whatever it started
+   ends with it (on macOS, every process the run's own sandbox holds, which Seatbelt tells apart, however it left the
+   check's group and folders: the bridge stops each, as a stopped process can't fork, kills them once none runs, and
+   counts the run alive until a listing shows none of them; one it can't end within a minute keeps every check, push and
+   signed-in turn of the bridge waiting until it restarts). Seatbelt lets a check read the arguments and starting
+   environment of the person's programs that aren't Apple's or hardened, so on macOS the bridge takes its environment
+   into memory as it starts, blanks the copy macOS keeps but for a few variables, and starts every program (git, a
+   harness, a check) with only the variables it needs, never a key it holds but where a program must have one (a push to
+   a forge, a harness that signs in without the model proxy, a harness given a network proxy whose address holds a
+   password): such a program never runs while a sandboxed run's processes may be alive, nor a sandboxed run while it or
+   what it left running with its environment is, within one bridge (another membership's bridge on the machine doesn't
+   wait for it). A declared `prepare` command runs first, once per base, on the base alone, sandboxed the same way but
+   with the network (on macOS remote addresses only, keeping its bootstrap port for the resolver's and trustd's
+   services, so launchd answers its queries; on Linux the machine's network, its `localhost` included), unless the
+   member's `prepare_network` is `off`, which runs it as the check runs; and the check's tree starts with what `keep`
+   names from its run, copied following no link; `keep`'s paths are protected too. It refuses the accept if the
+   declaration doesn't parse, if `prepare` or the check fails, runs past its timeout or can't run sandboxed, and,
+   unless the person accepts from a terminal, if the submission adds, deletes or changes a protected path. It shows
+   the reviewer the protected paths changed, the added lines a `flag` pattern matches and the check's result. A
+   repository without the file is reviewed as before.
 10. Every 10 seconds, each standby the policy names: its latest checkpoint verifies against the host's `vkey` and
    carries the standby's cosignature, and its root equals the root of the bridge's own entries at that size (a
    different root is a fork the host signed). Only the host's checkpoint of the current tenure is compared, one whose

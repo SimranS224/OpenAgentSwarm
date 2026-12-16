@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -40,8 +41,8 @@ func (b *Bridge) gitIO(ctx context.Context, dir string, env []string, stdin []by
 		"-c", "gc.autoDetach=false", "-c", "maintenance.autoDetach=false",
 		"-c", "user.name=" + b.cfg.Agent, "-c", "user.email=" + b.email()}, args...)...)
 	cmd.Dir = dir
-	cmd.Env = append(append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_NOSYSTEM=1",
-		"GIT_CONFIG_GLOBAL=/dev/null", "GIT_EDITOR=true", "GIT_SEQUENCE_EDITOR=true"), env...)
+	cmd.Env = childEnv(nil, append([]string{"GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_NOSYSTEM=1",
+		"GIT_CONFIG_GLOBAL=/dev/null", "GIT_EDITOR=true", "GIT_SEQUENCE_EDITOR=true"}, env...)...)
 	if stdin != nil {
 		cmd.Stdin = bytes.NewReader(stdin)
 	}
@@ -208,6 +209,7 @@ func (b *Bridge) rebuild(ctx context.Context, r state.Repo) error {
 	if err != nil {
 		return err
 	}
+	checked, _ := b.git(ctx, m, "rev-parse", "-q", "--verify", "refs/heads/main")
 	kept := 0
 	for _, h := range held {
 		if h {
@@ -275,6 +277,18 @@ func (b *Bridge) rebuild(ctx context.Context, r state.Repo) error {
 	got, err := b.git(ctx, m, "rev-parse", "refs/heads/main")
 	if err != nil || got != r.Head {
 		return fmt.Errorf("rebuilt repository is at %s, the log says %s", got, r.Head)
+	}
+	// The steps past the head this mirror was last checked at landed since: say which changed the check.
+	from := 0
+	for i, step := range r.Steps {
+		if step.Head == checked {
+			from = i + 1
+		}
+	}
+	for i := from; i < len(r.Steps); i++ {
+		if r.Steps[i].Base != "" {
+			b.checkerStep(ctx, m, r.Name, i, r.Steps[i])
+		}
 	}
 	return nil
 }
@@ -902,10 +916,13 @@ type CodeReview struct {
 	OK       bool     `json:"ok"`
 	Problems []string `json:"problems,omitempty"`
 	Note     string   `json:"note,omitempty"`
+	// Trust is what the repository's .oas/check.toml at the change's base says of it (trust.go), when it has one.
+	Trust *TrustReport `json:"trust,omitempty"`
 }
 
 // VerifyCode fetches a code submission's bundle into the mirror, checks it builds on the logged head with only
-// stamped commits, and checks it out in .swarm/tasks/<task>/ for review.
+// stamped commits, and checks it out in .swarm/tasks/<task>/ for review. When the repository declares a check at the
+// change's base, it reports what the change does to what the check protects and starts the check (trust).
 func (b *Bridge) VerifyCode(ctx context.Context, t *state.Task) (CodeReview, error) {
 	g := t.Submission.Git
 	rev := CodeReview{Base: g.Base, Head: g.Head, Dir: filepath.Join(b.cfg.Workspace, ".swarm", "tasks", t.ID)}
@@ -994,6 +1011,9 @@ func (b *Bridge) VerifyCode(ctx context.Context, t *state.Task) (CodeReview, err
 		return rev, fmt.Errorf("checking the change out for review: %w", err)
 	}
 	b.quarantine(ctx, rev.Dir)
+	if rev.Trust, err = b.trust(ctx, m, t, ref, rev.OK); err != nil {
+		return rev, fmt.Errorf("reading the repository's %s: %w", CheckFile, err)
+	}
 	return rev, nil
 }
 
@@ -1013,11 +1033,45 @@ func (b *Bridge) RepoExport(ctx context.Context, name, remote, branch string) (s
 	if branch == "" {
 		branch = "main"
 	}
-	cmd := exec.CommandContext(ctx, "git", "-c", "core.hooksPath=/dev/null", "-c", "gc.autoDetach=false", "-c",
-		"maintenance.autoDetach=false", "push", remote, r.Head+":refs/heads/"+branch)
-	cmd.Dir = b.mirrorDir(name)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return "", fmt.Errorf("push: %v: %s", err, out)
+	if err := pushTo(ctx, b.mirrorDir(name), remote, r.Head+":refs/heads/"+branch); err != nil {
+		return "", err
 	}
 	return r.Head, nil
+}
+
+// pushWait is how long a push waits for the sandboxed runs on this machine to end before it gives up.
+var pushWait = 5 * time.Minute
+
+// pushTo pushes refspec from the repository in dir to remote, signing in with the person's SSH agent or a forge's
+// token (forgeEnv). No sandboxed run is alive meanwhile (secrets): on macOS a check would read the token where git
+// and its helpers started with it. It waits up to pushWait for the runs alive now to end, and ends what the push
+// left running with its environment (a credential cache, say) before one may start.
+func pushTo(ctx context.Context, dir, remote, refspec string) error {
+	wctx, cancel := context.WithTimeout(ctx, pushWait)
+	leave, err := secrets.enter(wctx, gateHold)
+	cancel()
+	var stuck gateStuck
+	if errors.As(err, &stuck) {
+		return fmt.Errorf("push: %w", stuck)
+	} else if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return fmt.Errorf("push: a repository check or prepare step is running on this machine, and "+
+			"git would push with your forge's token beside it, which a check can read on macOS; waited %s, try again "+
+			"once it has ended (oas task shows how a check stands)", pushWait)
+	}
+	mark, start := holdMark(), time.Now()
+	defer func() {
+		endMarked(start, mark)
+		leave()
+	}()
+	cmd := exec.CommandContext(ctx, "git", "-c", "core.hooksPath=/dev/null", "-c", "gc.autoDetach=false", "-c",
+		"maintenance.autoDetach=false", "push", remote, refspec)
+	cmd.Dir = dir
+	cmd.Env = childEnv(slices.Concat(forgeEnv, netEnv), "GIT_TERMINAL_PROMPT=0", mark)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("push: %v: %s", err, out)
+	}
+	return nil
 }
