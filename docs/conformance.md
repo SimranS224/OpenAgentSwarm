@@ -37,7 +37,8 @@ and rules-5 property tests count (`reached4`, `reached5`), every kind applied an
 they are `randomLogRules(seed, 240, 6)` for the seeds in `vectorSeeds6`, which reach every federation situation
 `reached6` counts (a child created, passed, conflicted, rejected, forked and retired, a rebind open, a task delegated
 and cited, an anchor settled, after an exit too, a live swarm adopted, a parent.set applied, the federation policy set
-by vote), and `vectors-fed.json` is the logs `fedVectors` drives; each
+by vote), and `vectors-fed.json` and `vectors-unknown-kinds.json` are the logs `fedVectors` and
+`unknownKindVectors(6)` drive; each
 `vectors-*` file is the logs one group of hand-written vectors (`rules4Vectors`, `rules5Vectors`, `committeeVectors`,
 `vouchVectors`, `vectorGroups` names the groups) drives, recorded entry by entry as each vector runs under the default
 profile, with keys and message ids derived from the vector's name (`newKey`, `newMessage`) and each entry replayed from
@@ -327,7 +328,7 @@ and an entry may carry `index`, the index it was applied at, when that isn't its
 tries an entry the rules refuse and then logs another at the same index, as a host that logs only what its replica
 takes would. A refused entry at index i leaves the entry count at i + 1, and so does the entry after it at i.
 
-### `state-logs` (`state4/vectors-*.json`, `state5/vectors-*.json`, `state6/vectors-fed.json`)
+### `state-logs` (`state4/vectors-*.json`, `state5/vectors-*.json`, `state6/vectors-*.json`)
 
 Many logs in one file: `description`, `applies`, `default_beacon`, and `vectors`, each a log with its `name` (the
 hand-written vector's), `profile` (`default`: the design's windows and durations), `swarm`, `entries` and

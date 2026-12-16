@@ -118,6 +118,8 @@ func vectorGroups() []vectorGroup {
 			"under a committee, a record back at zero"},
 		{"person", 5, personVectors5, "person keys bound through principal.person_key, an unknown kind until " +
 			"rules 7, and a proposal and its votes carrying person_sig, which rules 5 reads past"},
+		{"unknown-kinds", 6, unknownKindVectors(6), "a challenge and its verdicts in every form, and repair tasks " +
+			"naming it: unknown kinds and an unread field"},
 		{"fed", 6, fedVectors, "rules 6's federation: children created, retired and rebound by vote, anchors and " +
 			"their settling, overtaking anchors, fork evidence, delegations and citations, and what rules 6 reserves " +
 			"for a later version"},
