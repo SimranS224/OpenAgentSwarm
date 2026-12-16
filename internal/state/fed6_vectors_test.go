@@ -237,6 +237,51 @@ func fedVectors() []vector {
 			mustOK(c.t, f.apply(f.founder, map[string]any{"oas": "task.cite", "task": tid,
 				"child_task": "t-c000000003", "leaf": leaf3}, ""))
 		}},
+		{"fed/a task is delegated only once every task it needs is accepted", func(c *vctx) {
+			f := c.fedWorld(3)
+			f.create()
+			need := f.newTask()
+			tid := f.newTask(need)
+			mustFailWith(c.t, f.delegate(tid), need+" (open)")
+			if f.st.Tasks[tid].Status != "open" {
+				c.t.Fatalf("a refused delegation left %s %s", tid, f.st.Tasks[tid].Status)
+			}
+			mustOK(c.t, f.claimBy(f.by["m00"], need))
+			mustFailWith(c.t, f.delegate(tid), need+" (claimed)")
+			f.acceptTask(need)
+			mustOK(c.t, f.delegate(tid))
+		}},
+		{"fed/a citation waits while a reset has reopened a task it needs", func(c *vctx) {
+			f := c.fedWorld(3)
+			f.create()
+			mustOK(c.t, f.apply(f.founder, map[string]any{"oas": "repo.create", "name": "core"}, ""))
+			need := f.codeTask("core", f.by["m00"], 'a')
+			f.acceptNow(need)
+			tid := f.newTask(need)
+			mustOK(c.t, f.delegate(tid))
+			f.childTask("t-c000000001", "accepted", tid)
+			mustOK(c.t, f.anchor())
+			f.settle()
+			f.passFinal(f.founder, "repo.reset", "core@0")
+			if f.st.Tasks[need].Status != "open" || f.st.Tasks[tid].Status != "delegated" {
+				c.t.Fatalf("after the reset: %s %s, %s %s", need, f.st.Tasks[need].Status, tid, f.st.Tasks[tid].Status)
+			}
+			mustFailWith(c.t, f.cite(tid, "t-c000000001"), need+" (open)")
+			if tk := f.st.Tasks[tid]; tk.Status != "delegated" || tk.Citation != nil {
+				c.t.Fatalf("a refused citation left %+v", tk)
+			}
+			mustOK(c.t, f.claimBy(f.by["m01"], need))
+			f.vw.settle(need)
+			digest := "sha256:" + strings.Repeat("c", 64)
+			mustOK(c.t, f.apply(f.by["m01"], map[string]any{"oas": "task.submit", "task": need,
+				"claim": f.st.Tasks[need].Claim, "summary": "s", "artifacts": []Artifact{{Name: "b", Digest: digest}},
+				"git": GitChange{Base: f.st.Repos["core"].Head, Head: hexOf('c'), Bundle: digest}}, ""))
+			f.acceptNow(need)
+			mustOK(c.t, f.cite(tid, "t-c000000001"))
+			if f.st.Tasks[tid].Status != "accepted" {
+				c.t.Fatalf("cited task %+v", f.st.Tasks[tid])
+			}
+		}},
 		{"fed/anchors extend each other", func(c *vctx) {
 			f := c.fedWorld(2)
 			f.create()

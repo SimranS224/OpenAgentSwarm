@@ -762,7 +762,8 @@ func (s *State) nextSettle() (uint64, bool) {
 	return best, ok
 }
 
-// delegateTask applies a task.delegate: a lead hands an open task to an active child.
+// delegateTask applies a task.delegate: a lead hands an open task to an active child. Delegation is the parent's
+// claim, so every task it needs is accepted first.
 func (s *State) delegateTask(index int64, mem *Member, act proto.Action) (string, error) {
 	var d struct {
 		Task  string `json:"task"`
@@ -781,6 +782,9 @@ func (s *State) delegateTask(index int64, mem *Member, act proto.Action) (string
 	if t.Status != "open" || t.Window != nil {
 		return t.ID, fmt.Errorf("task %s is %s; only an open task is delegated", t.ID, t.Status)
 	}
+	if err := s.needsRefusal(t, "delegated"); err != nil {
+		return t.ID, err
+	}
 	c, err := s.childNamed(d.Child)
 	if err != nil {
 		return t.ID, err
@@ -794,7 +798,8 @@ func (s *State) delegateTask(index int64, mem *Member, act proto.Action) (string
 }
 
 // citeTask applies a task.cite: a delegated task is accepted on a proof that its child accepted the task done for it,
-// in the state of the child's settled anchor.
+// in the state of the child's settled anchor, once every task it needs is accepted: a reset that reopened one holds the
+// citation, as it holds a submission.
 func (s *State) citeTask(index int64, act proto.Action) (string, error) {
 	var ct struct {
 		Task      string   `json:"task"`
@@ -833,6 +838,9 @@ func (s *State) citeTask(index int64, act proto.Action) (string, error) {
 	}
 	if origin == nil || *origin != (TaskOrigin{Swarm: s.SwarmID, Task: t.ID}) {
 		return t.ID, errors.New("the child task wasn't done for this task")
+	}
+	if err := s.needsRefusal(t, "accepted"); err != nil {
+		return t.ID, err
 	}
 	s.touchTask(t)
 	t.Status = "accepted"

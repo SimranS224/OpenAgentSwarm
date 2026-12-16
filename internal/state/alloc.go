@@ -116,7 +116,7 @@ func (s *State) UnmetNeeds(t *Task) []string {
 	return out
 }
 
-// needsRefusal says why t can't be claimed or submitted yet for an unmet need, or is nil.
+// needsRefusal says why t can't be claimed, submitted, delegated or cited yet for an unmet need, or is nil.
 func (s *State) needsRefusal(t *Task, doing string) error {
 	unmet := s.UnmetNeeds(t)
 	if len(unmet) == 0 {

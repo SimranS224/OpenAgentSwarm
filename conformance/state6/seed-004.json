@@ -1745,7 +1745,7 @@
    "kind": "task.delegate",
    "verdict": "refused",
    "class": "rule",
-   "error": "oas1xgtsyde3xrpat7i3odncr3stloes7avdvywu5r6p32y5gomorosa is retired",
+   "error": "task t-25eb57392a needs t-22d419405b (claimed), t-f67cea9b24 (open) accepted first: under rules 5 a task is delegated only once every task it needs is accepted",
    "root": "smt-sha256:aca611da0a179af96f32b0cd0889f087495d518177a6e6b18676003688876540"
   },
   {

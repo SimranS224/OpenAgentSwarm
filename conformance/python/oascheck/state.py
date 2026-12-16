@@ -3717,6 +3717,8 @@ class State:
         t = self.task_of(d["task"])
         if t["status"] != "open" or t.get("window") is not None:
             raise rule("task %s is %s; only an open task is delegated" % (t["id"], t["status"]))
+        if self.unmet(t):
+            raise rule("task %s needs tasks not yet accepted" % t["id"])
         c = self.child_named(d["child"])
         if c["status"] != "active":
             raise rule("%s is %s" % (c["id"], c["status"]))
@@ -3750,6 +3752,8 @@ class State:
         o = v.get("origin")
         if o is None or o.get("swarm") != self.swarm or o.get("task") != t["id"]:
             raise rule("the child task wasn't done for this task")
+        if self.unmet(t):
+            raise rule("task %s needs tasks not yet accepted" % t["id"])
         t["status"] = "accepted"
         t["citation"] = {"child": c["id"], "task": ct["child_task"], "size": c["settled"]["size"],
                          "state": c["settled"]["state"], "entry": index}

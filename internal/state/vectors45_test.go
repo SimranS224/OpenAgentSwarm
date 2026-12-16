@@ -35,7 +35,7 @@ import (
 var (
 	vectorSeeds4 = []uint64{5, 65, 174, 259, 285, 289, 335}
 	vectorSeeds5 = []uint64{7, 16, 20, 56, 109, 126, 149, 239}
-	vectorSeeds6 = []uint64{4, 8, 13, 26, 71, 299}
+	vectorSeeds6 = []uint64{4, 8, 13, 20, 26, 71, 134, 299}
 )
 
 const logLength45 = 240

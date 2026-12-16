@@ -337,10 +337,10 @@ they don't support.
 
 ### Delegation
 
-`task.delegate` = `{"task", "child"}`: the author leads (rules 4), the task is `open` with no claim window, and the
-child is `active`. The task becomes `delegated` with `delegation` = `{"child", "entry", "round"}`; it can't be claimed
-in the parent. Its creator or the founder may take it back with `task.reopen`, as for `needs-human`, which drops
-`delegation`.
+`task.delegate` = `{"task", "child"}`: the author leads (rules 4), the task is `open` with no claim window, every task
+it needs is `accepted`, as rules 5 asks of a claim, and the child is `active`. The task becomes `delegated` with
+`delegation` = `{"child", "entry", "round"}`; it can't be claimed in the parent. Its creator or the founder may take it
+back with `task.reopen`, as for `needs-human`, which drops `delegation`.
 
 In the child, any lead creates a task for it: `task.create` with `origin` = `{"swarm": <parent>, "task": <parent task
 id>}`. The child's rules check that `origin.swarm` is the swarm the child's genesis named as its `parent`; they
@@ -355,6 +355,7 @@ an anchor at or past the accept has settled:
 - The parent task is `delegated` to a child that is `active` and has a `settled` anchor.
 - `leaf` = `{"key", "value", "proof"}` shows `tasks/<child_task>` holding `value` under `settled.state`.
 - `value` (the child task's JCS form) has status `accepted` and `origin` naming this swarm and `task`.
+- Every task the parent task needs is `accepted`, as rules 5 asks of a submission.
 
 The child task's leaf must be proved at the settled anchor's size, which the host keeps no map of for long; the bridge
 that gave the anchor's material gives the leaves of the tasks the parent waits on with it (`tasks=` on
@@ -363,6 +364,8 @@ that gave the anchor's material gives the leaves of the tasks the parent waits o
 Effects: the task is `accepted`, with `citation` = `{"child", "task", "size", "state", "entry"}` and no `reviewer`. No
 credit, accept record or review record moves in the parent: the work was reviewed in the child, by the child's rules.
 Under rules 5 a citation meets `needs` as an accept does, so a parent's critical path can run through its children.
+A parent's `repo.reset` that reopens a task a delegated task needs leaves it `delegated`, and its citation waits until
+that task is accepted again, as a submission waits.
 
 *Why cite only a settled anchor.* See [Settling](#settling). A child's later `repo.reset` that reopens the cited task
 doesn't reopen the parent's; the parent's voters reopen it if they judge the child's reset to matter.

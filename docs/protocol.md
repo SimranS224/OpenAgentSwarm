@@ -2309,9 +2309,9 @@ whose `consistency`, a path from the smaller size to the larger whose first hash
 its size (RFC 9162's verification, 2.1.4.2). The child must be `active`. Effects: `forked`, `fork` = the smaller size and
 this entry, and `pending` dropped. Nothing more of a forked child is anchored or cited.
 
-**`task.delegate`** = `{"task", "child"}`: the author leads, the task is `open` with no claim window, and the child is
-`active`. The task becomes `delegated`, with `delegation`, and can't be claimed. `task.reopen` by its creator or the
-founder takes it back: `open`, without `delegation`.
+**`task.delegate`** = `{"task", "child"}`: the author leads, the task is `open` with no claim window, every task it
+needs is `accepted` (as for a claim), and the child is `active`. The task becomes `delegated`, with `delegation`, and
+can't be claimed. `task.reopen` by its creator or the founder takes it back: `open`, without `delegation`.
 
 **`task.create`'s `origin`** = `{"swarm", "task"}` (rules 6): the parent task a child task is done for. `swarm` must be
 the swarm's `parent`, and `task` a task id.
@@ -2319,7 +2319,8 @@ the swarm's `parent`, and `task` a task id.
 **`task.cite`** = `{"task", "child_task", "leaf"}`, from any member: the task is `delegated` to an `active` child with a
 `settled` anchor; `leaf` = `{"key", "value", "proof"}` is the leaf `tasks/<child_task>` and verifies against the settled
 anchor's state root; and its value has status `accepted` and `origin` naming this swarm and `task`, both read by their
-exact names. Effects: the task is `accepted` with `citation` and no `reviewer`; no credit, accept record or review
+exact names; and every task the task needs is `accepted` (as for a submission: a reset that reopened one holds the
+citation). Effects: the task is `accepted` with `citation` and no `reviewer`; no credit, accept record or review
 record moves.
 
 **The public record.** A rules-6 host serves `GET /s/{h}/federation/<child>` to anyone: the newest checkpoint of the
