@@ -14,8 +14,7 @@ func TestGitRunsARefWriteAgainAfterGitIsKilled(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("a shell script stands in for git")
 	}
-	real, err := exec.LookPath("git")
-	if err != nil {
+	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("no git")
 	}
 	b, ctx, repo := &Bridge{cfg: Config{Agent: "a"}}, context.Background(), t.TempDir()
@@ -31,8 +30,12 @@ func TestGitRunsARefWriteAgainAfterGitIsKilled(t *testing.T) {
 	}
 	bin := t.TempDir()
 	mark := filepath.Join(bin, "killed")
-	fake := "#!/bin/sh\ncase \" $* \" in *\" branch \"*|*\" fetch \"*)\n  if [ ! -e '" + mark + "' ]; then : > '" + mark +
-		"'; kill -TERM $$; fi;;\nesac\nexec '" + real + "' \"$@\"\n"
+	// The fake hands off through the original PATH, so a git that is itself a wrapper calling git finds the real
+	// one, and it refuses to run twice in one chain rather than call itself.
+	fake := "#!/bin/sh\n[ -z \"$FAKE_GIT\" ] || exit 97\nFAKE_GIT=1\nexport FAKE_GIT\n" +
+		"case \" $* \" in *\" branch \"*|*\" fetch \"*)\n" +
+		"  if [ ! -e '" + mark + "' ]; then : > '" + mark + "'; kill -TERM $$; fi;;\nesac\n" +
+		"PATH='" + os.Getenv("PATH") + "'\nexport PATH\nexec git \"$@\"\n"
 	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(fake), 0o755); err != nil {
 		t.Fatal(err)
 	}
