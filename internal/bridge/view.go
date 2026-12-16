@@ -30,3 +30,15 @@ func (b *Bridge) EntryCount() int64 {
 	defer b.mu.Unlock()
 	return b.entries.len()
 }
+
+// EntryIndex is the index of the entry the replica holds whose id is id (sha256: and 64 hex digits), newest first, or
+// -1 when it holds none: a member.report's evidence, looked up as the bridge's own count of reports looks it up.
+func (b *Bridge) EntryIndex(id string) int64 {
+	leaf, ok := leafOf(id)
+	if !ok {
+		return -1
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.tree.Index(leaf)
+}

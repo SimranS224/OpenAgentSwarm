@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
 )
 
 // MemberReport is the kind of a member's report of another member to the swarm's founder and voters. It is a client
@@ -24,11 +26,11 @@ const MaxReportEvidence = 10
 const SecurityPolicy = "https://github.com/earakely-scale/OpenAgentSwarm/security"
 
 const (
-	// reportWindow is how far back reports count, a day of rounds: for a member's one report of a subject a day and
+	// ReportWindow is how far back reports count, a day of rounds: for a member's one report of a subject a day and
 	// for the REPORTS alarm.
-	reportWindow = dayRounds
-	// reportActive is how recent a member's last entry must be for it to count toward the REPORTS alarm's threshold.
-	reportActive = 7 * dayRounds
+	ReportWindow = dayRounds
+	// ReportActive is how recent a member's last entry must be for it to count toward the REPORTS alarm's threshold.
+	ReportActive = 7 * dayRounds
 	reportsAlarm = "reports"
 )
 
@@ -45,10 +47,10 @@ type EntryRef struct {
 	Index *int64 `json:"index,omitempty"`
 }
 
-// reportAction is a member.report's fields, read by their exact names.
-type reportAction struct {
-	subject, kind string
-	evidence      []string
+// Report is a member.report's fields, read by their exact names.
+type Report struct {
+	Subject, Kind string
+	Evidence      []string
 }
 
 // reportSeen is a report logged within the last day, as the bridge keeps it for the daily limit and the alarm.
@@ -63,14 +65,14 @@ type reportSeen struct {
 	at          []int64
 }
 
-// readReport reads a report's fields by their exact names; ok is false when one is missing or of another type.
-func readReport(raw json.RawMessage) (rep reportAction, ok bool) {
+// ReadReport reads a report's fields by their exact names; ok is false when one is missing or of another type.
+func ReadReport(raw json.RawMessage) (rep Report, ok bool) {
 	var f map[string]json.RawMessage
 	if json.Unmarshal(raw, &f) != nil {
 		return rep, false
 	}
-	return rep, json.Unmarshal(f["subject"], &rep.subject) == nil && json.Unmarshal(f["kind"], &rep.kind) == nil &&
-		json.Unmarshal(f["evidence"], &rep.evidence) == nil
+	return rep, json.Unmarshal(f["subject"], &rep.Subject) == nil && json.Unmarshal(f["kind"], &rep.Kind) == nil &&
+		json.Unmarshal(f["evidence"], &rep.Evidence) == nil
 }
 
 // reportKindError says why kind isn't one a report takes, pointing a security vulnerability to SECURITY.md, or is nil.
@@ -103,55 +105,71 @@ func securityLike(kind string) bool {
 	return false
 }
 
-// wellFormed says whether a report by author has a kind reports take, a subject that is a current member other than
-// its author, and 1 to MaxReportEvidence distinct entry ids as evidence; whether those entries exist is checked apart.
-// Call with b.mu held.
-func (b *Bridge) wellFormedLocked(author string, rep reportAction) bool {
-	if !slices.Contains(ReportKinds, rep.kind) || rep.subject == author || !b.currentLocked(rep.subject) ||
-		len(rep.evidence) == 0 || len(rep.evidence) > MaxReportEvidence {
+// WellFormed says whether a report by author, read against st as it was logged, has a kind reports take, a subject
+// that is a current member other than its author, and 1 to MaxReportEvidence distinct entry ids as evidence; whether
+// those entries were logged before it is checked apart, against the log. The bridge and the index both read reports
+// by it.
+func (rep Report) WellFormed(st *state.State, author string) bool {
+	if !slices.Contains(ReportKinds, rep.Kind) || rep.Subject == author || !CurrentMember(st, rep.Subject) ||
+		len(rep.Evidence) == 0 || len(rep.Evidence) > MaxReportEvidence {
 		return false
 	}
-	for i, id := range rep.evidence {
-		if _, ok := leafOf(id); !ok || slices.Contains(rep.evidence[:i], id) {
+	for i, id := range rep.Evidence {
+		if _, ok := leafOf(id); !ok || slices.Contains(rep.Evidence[:i], id) {
 			return false
 		}
 	}
 	return true
 }
 
-// currentLocked says whether id is a member that hasn't left or been removed. Call with b.mu held.
-func (b *Bridge) currentLocked(id string) bool {
-	m := b.st.Members[id]
+// CurrentMember says whether id is a member of st that hasn't left or been removed.
+func CurrentMember(st *state.State, id string) bool {
+	m := st.Members[id]
 	return m != nil && !m.Left && !m.Removed
+}
+
+// currentLocked is CurrentMember of the replica. Call with b.mu held.
+func (b *Bridge) currentLocked(id string) bool { return CurrentMember(b.st, id) }
+
+// ReportsActive is how many members of st count toward ReportsThreshold: current ones with an entry logged within
+// ReportActive rounds of the state's round.
+func ReportsActive(st *state.State) int {
+	active := 0
+	for _, m := range st.Members {
+		if !m.Left && !m.Removed && m.LastActive+ReportActive > st.Round {
+			active++
+		}
+	}
+	return active
 }
 
 // noteReportLocked keeps a well-formed report logged at index for a day, and files it in the inbox of a founder or
 // voter other than its author and subject, in place of an unread report about the same subject. Call with b.mu held.
 func (b *Bridge) noteReportLocked(index int64, author string, raw json.RawMessage) {
-	rep, ok := readReport(raw)
-	if !ok || !b.wellFormedLocked(author, rep) {
+	rep, ok := ReadReport(raw)
+	if !ok || !rep.WellFormed(b.st, author) {
 		return
 	}
 	b.pruneReportsLocked()
-	b.reports = append(b.reports, reportSeen{index: index, round: b.st.Round, author: author, subject: rep.subject,
-		kind: rep.kind, evidence: rep.evidence})
+	b.reports = append(b.reports, reportSeen{index: index, round: b.st.Round, author: author, subject: rep.Subject,
+		kind: rep.Kind, evidence: rep.Evidence})
 	me := b.cfg.Agent
-	if author == me || rep.subject == me || index <= b.readIdx || !b.currentLocked(me) || !b.st.IsVoter(me) {
+	if author == me || rep.Subject == me || index <= b.readIdx || !b.currentLocked(me) || !b.st.IsVoter(me) {
 		return
 	}
 	r := &b.reports[len(b.reports)-1]
 	if !b.reportOKLocked(r) {
 		return
 	}
-	reports, authors := b.reportCountLocked(rep.subject)
+	reports, authors := b.reportCountLocked(rep.Subject)
 	entries := "1 entry"
-	if len(rep.evidence) > 1 {
-		entries = fmt.Sprintf("%d entries", len(rep.evidence))
+	if len(rep.Evidence) > 1 {
+		entries = fmt.Sprintf("%d entries", len(rep.Evidence))
 	}
-	b.fileLocked(note{index: index, kind: MemberReport, task: rep.subject, why: fmt.Sprintf("%s reported %s for %s, "+
+	b.fileLocked(note{index: index, kind: MemberReport, task: rep.Subject, why: fmt.Sprintf("%s reported %s for %s, "+
 		"naming %s (in report.evidence); %s by %s about %s in the last 24 hours. A report decides nothing: read the "+
 		"entries it names, and if they hold up, act through the swarm's own means, such as a review or a proposal",
-		author, rep.subject, rep.kind, entries, plural(reports, "report"), plural(authors, "member"), rep.subject)})
+		author, rep.Subject, rep.Kind, entries, plural(reports, "report"), plural(authors, "member"), rep.Subject)})
 	b.inbox = collapseReports(b.inbox)
 }
 
@@ -179,7 +197,7 @@ func collapseReports(inbox []note) []note {
 // pruneReportsLocked drops the reports logged more than a day ago. Call with b.mu held.
 func (b *Bridge) pruneReportsLocked() {
 	i := 0
-	for i < len(b.reports) && b.reports[i].round+reportWindow <= b.st.Round {
+	for i < len(b.reports) && b.reports[i].round+ReportWindow <= b.st.Round {
 		i++
 	}
 	if i > 0 {
@@ -236,12 +254,7 @@ func (b *Bridge) checkReportsLocked() {
 			subjects[r.subject] = true
 		}
 	}
-	active := 0
-	for _, m := range b.st.Members {
-		if !m.Left && !m.Removed && m.LastActive+reportActive > b.st.Round {
-			active++
-		}
-	}
+	active := ReportsActive(b.st)
 	limit := ReportsThreshold(active)
 	if len(subjects) <= limit {
 		b.resolve(reportsAlarm)
@@ -266,18 +279,18 @@ func (b *Bridge) reportViewLocked(r *entryReader, index int64) *ReportView {
 	if !ok {
 		return nil
 	}
-	rep, ok := readReport(a.Raw)
+	rep, ok := ReadReport(a.Raw)
 	if !ok {
 		return nil
 	}
-	v := &ReportView{Subject: rep.subject, Kind: rep.kind, Evidence: make([]EntryRef, len(rep.evidence))}
+	v := &ReportView{Subject: rep.Subject, Kind: rep.Kind, Evidence: make([]EntryRef, len(rep.Evidence))}
 	var at []int64
 	for i := range b.reports {
 		if s := &b.reports[i]; s.index == index && s.checked && s.ok {
 			at = s.at
 		}
 	}
-	for i, id := range rep.evidence {
+	for i, id := range rep.Evidence {
 		v.Evidence[i].ID = id
 		if i < len(at) {
 			v.Evidence[i].Index = &at[i]
@@ -332,7 +345,7 @@ func (b *Bridge) reportRefusalLocked(subject string, evidence []string) ([]strin
 		if s.author == me && s.subject == subject {
 			return nil, fmt.Errorf("you reported %s at entry %d; a member reports a member once a day, so the next "+
 				"report of %s can go from round %d (the swarm is at round %d)", subject, s.index, subject,
-				s.round+reportWindow, b.st.Round)
+				s.round+ReportWindow, b.st.Round)
 		}
 	}
 	return ids, nil
