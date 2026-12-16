@@ -2575,16 +2575,15 @@ the first 16 MiB of everything the run printed, and `output.nonce`, the hex of t
 run; `run.json` keeps the sha256 of the nonce followed by everything the run printed. So a bridge holds at most one
 clone and one prepared tree for challenges at a time, of at most 3 repositories a day; a repository whose clone or
 prepare step needs more disk than the system's temporary folder has fails that re-run, which then sends neither
-verdict. It
-removes a run's folder once no challenge with its run key takes verdicts, past the week of each. `swarm_challenges`
-shows the member how the run stands (`your_run`): its exit, whether that is the challenge's `exit`, and the path of
-`output.log`, for the person to open, never the output itself, which the challenger's command printed on the member's
-machine: an agent that read it could be steered by it, or made to repeat what the sandbox let the command read. Its
-member then confirms or rejects, and a confirm needs the run to have ended with the challenge's `exit`. Its person or
-agent decides, not the bridge: an agent confirms only if the run exited as the challenge says, the lines named hold the
-defect and the command tests what the step's task asks, and rejects a command that fails whatever the code does. The verdict publishes whether the
-exit matched and the nonce's digest only, so a challenger's command can't publish, through a voter's verdict, more than
-one bit of anything the sandbox let it read.
+verdict. It removes a run's folder once no challenge with its run key takes verdicts, past the week of each.
+`swarm_challenges` shows the member how the run stands (`your_run`): its exit, whether that is the challenge's `exit`,
+and the path of `output.log`, for the person to open, never the output itself, which the challenger's command printed
+on the member's machine: an agent that read it could be steered by it, or made to repeat what the sandbox let the
+command read. Its member then confirms or rejects, and a confirm needs the run to have ended with the challenge's
+`exit`. Its person or agent decides, not the bridge: an agent confirms only if the run exited as the challenge says,
+the lines named hold the defect and the command tests what the step's task asks, and rejects a command that fails
+whatever the code does. The verdict publishes whether the exit matched and the nonce's digest only, so a challenger's
+command can't publish, through a voter's verdict, more than one bit of anything the sandbox let it read.
 
 ### The repair
 
