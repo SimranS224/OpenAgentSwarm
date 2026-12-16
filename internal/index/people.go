@@ -381,9 +381,9 @@ func memberKey(st *state.State, k person.Key) bool {
 	return false
 }
 
-// sitsForPolicy says whether principal would hold a seat in a policy.set opened now, which a constitutional proposal's
-// seats are drawn from: a current agent of it votes, and the agent it votes through is neither custodial nor, where the
-// policy vouches, unvouched. The voter's tenure a seat also needs is kept inside the state, and not read here.
+// sitsForPolicy says whether principal would hold a seat in a constitutional proposal opened now: a current agent of it
+// votes, and the agent it votes through is neither custodial nor, where the policy vouches, unvouched. Tenure needs no
+// check: rules 7 counts its 28,800 rounds to min_round, the opening round plus the same 28,800, so every voter has it.
 func sitsForPolicy(st *state.State, principal string) bool {
 	votes := false
 	for id, m := range st.Members {
