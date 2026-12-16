@@ -523,6 +523,35 @@ type Bridge struct {
 	offeredSponsors map[string]bool
 	// offeredLazy are the rules-4 changes that apply unless someone objects which this agent was asked to check.
 	offeredLazy map[string]bool
+	// challenges are the challenges the log holds that the bridge reads (challenge.go), by entry id, and
+	// challengeOrder their ids in log order; challengedBy is each principal's latest, sameRun the challenges of each
+	// re-run (rerunKey), repairOf the challenge each repair task is of, repairsIn the challenges whose current repair
+	// may still change in each repository, repairRepos those repositories' steps as last seen, and repairDeadlines
+	// when each repair's week ends, in log order: all derived from the log like the state, and kept so an entry costs
+	// the same however many challenges the log holds. repairedDue are the challenges whose removal item waits for an
+	// entry its member hasn't read.
+	challenges      map[string]*challenge
+	challengeOrder  []string
+	challengedBy    map[string]challengeAt
+	sameRun         map[string][]string
+	repairOf        map[string]string
+	repairsIn       map[string][]string
+	repairRepos     map[string]repoMark
+	repairDeadlines []repairDeadline
+	repairedDue     []string
+	// challengeRuns are this bridge's re-runs of challenges and challengeJobs those running, by rerunKey; rerunRounds
+	// the rounds the last day's took the check's slot at (rerunsLoaded once read from disk), rerunServed the round
+	// after each challenger's last re-run took it; repairTried when it last sent a repair task it opened,
+	// offeredChallenges those the agent was woken to judge, and trailerFound what it found of each retracting repair's
+	// trailer: this bridge's own, not the log's.
+	challengeRuns     map[string]*CheckRun
+	challengeJobs     map[string]bool
+	rerunRounds       []uint64
+	rerunsLoaded      bool
+	rerunServed       map[string]uint64
+	repairTried       map[string]time.Time
+	offeredChallenges map[string]bool
+	trailerFound      map[string]bool
 	// tree holds the log's hashes, for the root at any size and to check an entry id against the log; tenureBase is
 	// where the current host's tenure began, and splitBy the authors whose seen didn't match this log.
 	tree       tlog.Tree
@@ -576,6 +605,8 @@ type note struct {
 	why  string
 	// filed is when this bridge filed the note, which the worker's inbox wake waits from.
 	filed time.Time
+	// quiet marks a note that doesn't wake the agent on its own: it reads it with the next wake for something else.
+	quiet bool
 }
 
 const goalChanged = "goal.changed"
@@ -997,6 +1028,7 @@ func (b *Bridge) replayLocked(e host.Entry, m proto.Message, leaf []byte, line i
 			b.keyRotatedAt, b.keyRotatedBy = e.Index, eff.Author
 		}
 		b.noteEffect(e.Index, m, eff)
+		b.noteChallengeLocked(e.Index, e.ID, m, eff)
 		if len(b.alarmKeys) > 0 {
 			b.resolveRepairedLocked()
 		}
@@ -1377,11 +1409,12 @@ func clip(s string, n int) string {
 // reveals this member's sealed rules-5 verdicts as they come due (sealed.go).
 func (b *Bridge) Follow(ctx context.Context) {
 	var wg sync.WaitGroup
-	wg.Add(4)
+	wg.Add(5)
 	go func() { defer wg.Done(); b.checkpoints(ctx) }()
 	go func() { defer wg.Done(); b.relayLoop(ctx) }()
 	go func() { defer wg.Done(); b.verifyLoop(ctx) }()
 	go func() { defer wg.Done(); b.revealLoop(ctx) }()
+	go func() { defer wg.Done(); b.challengeLoop(ctx) }()
 	defer wg.Wait() // return only once nothing this started can still write to the bridge's folder
 	defer b.stopChecks()
 	backoff := proto.Paced(time.Second)
@@ -2244,6 +2277,8 @@ type Result struct {
 	// Warning is what the bridge couldn't confirm before sending, such as a committee's relay mailbox being witnessed
 	// (committeeGuard).
 	Warning string `json:"warning,omitempty"`
+	// Challenge is the short name of a challenge this message filed.
+	Challenge string `json:"challenge,omitempty"`
 }
 
 // Send signs and sends one action and waits until the replica has replayed it.
@@ -2283,6 +2318,15 @@ func (b *Bridge) send(ctx context.Context, action map[string]any, text string, t
 		var failed *unanswered
 		if !errors.As(err, &unreachable) && !errors.As(err, &failed) {
 			return Result{}, fmt.Errorf("can't catch up with the swarm before sending: %w", err)
+		}
+	}
+	if kind == "task.claim" || kind == "task.submit" {
+		task, _ := action["task"].(string)
+		b.mu.Lock()
+		err := b.repairWorkRefusalLocked(task, b.cfg.Agent)
+		b.mu.Unlock()
+		if err != nil {
+			return Result{}, err
 		}
 	}
 	if kind == "task.submit" || kind == "task.review" {
@@ -2712,7 +2756,13 @@ func (b *Bridge) hiddenLocked(n note) bool {
 // itemLocked shows a note as an inbox item, with what its entry says read back from the log. Called with b.mu held.
 func (b *Bridge) itemLocked(r *entryReader, n note) Item {
 	it := Item{Index: n.index, Kind: n.kind, Task: n.task, Why: n.why}
-	if n.kind == goalChanged {
+	switch n.kind {
+	case goalChanged:
+		return it
+	case challengeRepaired: // filed at the entry it was found by, whose author has nothing to do with it
+		if t := b.st.Tasks[n.task]; t != nil {
+			it.Thread = t.Thread
+		}
 		return it
 	}
 	m, err := r.shown(n.index)
@@ -3114,11 +3164,12 @@ func (b *Bridge) waitOn(ctx context.Context, ch <-chan struct{}, d time.Duration
 
 // Upload sends a workspace file to the host and returns its artifact record.
 func (b *Bridge) Upload(ctx context.Context, path string) (state.Artifact, error) {
-	abs, err := b.workspacePath(path)
+	f, err := b.openWorkspaceFile(path)
 	if err != nil {
 		return state.Artifact{}, err
 	}
-	data, err := os.ReadFile(abs)
+	data, err := io.ReadAll(f)
+	f.Close()
 	if err != nil {
 		return state.Artifact{}, err
 	}
@@ -3377,6 +3428,33 @@ func (b *Bridge) workspacePath(p string) (string, error) {
 		return "", fmt.Errorf("%s is outside the swarm workspace", p)
 	}
 	return abs, nil
+}
+
+// openWorkspaceFile opens the workspace file p, as workspacePath finds it, through an os.Root on the workspace, so a
+// symbolic link swapped in after the check can't take the read outside the workspace.
+func (b *Bridge) openWorkspaceFile(p string) (*os.File, error) {
+	abs, err := b.workspacePath(p)
+	if err != nil {
+		return nil, err
+	}
+	ws := filepath.Clean(b.cfg.Workspace)
+	if real, err := filepath.EvalSymlinks(ws); err == nil {
+		ws = real
+	}
+	rel, err := filepath.Rel(ws, abs)
+	if err != nil {
+		return nil, fmt.Errorf("%s is outside the swarm workspace", p)
+	}
+	root, err := os.OpenRoot(ws)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	f, err := root.Open(rel)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", p, err)
+	}
+	return f, nil
 }
 
 // Socket

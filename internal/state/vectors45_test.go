@@ -74,6 +74,8 @@ func vectorGroups() []vectorGroup {
 		{"proof", 4, proofVectors, "a key rotation's proof of possession"},
 		{"edge", 4, edgeVectors4, "rules no other rules-4 log reaches: a vote lost, conflicts the preconditions " +
 			"don't show, an objection a delegation keeps, a rules-3 proposal on rules 4"},
+		{"unknown-kinds", 4, unknownKindVectors(4), "a challenge and its verdicts in every form, and repair tasks " +
+			"naming it: unknown kinds and an unread field"},
 		{"person", 4, personVectors4, "person keys bound through principal.person_key, an unknown kind until " +
 			"rules 7, and a proposal and its votes carrying person_sig, which rules 4 reads past"},
 		{"electorate-leaf", 5, electorateLeafVectors, "rules 5's exit electorate leaf"},
@@ -90,6 +92,8 @@ func vectorGroups() []vectorGroup {
 			"change under a term"},
 		{"relay-replacement", 5, relayReplacementVectors, "a committee's relay: a voted change at the next " +
 			"takeover, a backup relay, and the exit that replaces a lost relay"},
+		{"unknown-kinds", 5, unknownKindVectors(5), "a challenge and its verdicts in every form, and repair tasks " +
+			"naming it: unknown kinds and an unread field"},
 		{"vouch-policy", 5, vouchPolicyVectors, "vouching in the policy"},
 		{"vouch-action", 5, vouchActionVectors, "member.vouch"},
 		{"vouch-seat", 5, vouchSeatVectors, "the seats unvouched voters take"},

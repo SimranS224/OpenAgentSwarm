@@ -34,6 +34,12 @@ func edgeLogs() []edgeLog {
 			"pass, which closes only at the next entry and applies at the next final checkpoint", edgeFinality()},
 		{"reset", "rules 2: a repository reset that reopens an accepted code task, takes back its accept and sends " +
 			"a submission back to rebase", edgeReset()},
+		{"challenges-r0", "a genesis naming no rules, then a challenge and verdicts on it in every form, a log named by " +
+			"a bare digest, by {}, under a key of another case or not at all, and repair tasks naming the challenge: " +
+			"unknown kinds and an unread field, which change nothing but their authors' chains", edgeChallenges(110, 0)},
+		{"challenges-r1", "rules 1: the challenge kinds of edge-challenges-r0, unknown kinds", edgeChallenges(111, 1)},
+		{"challenges-r2", "rules 2: the challenge kinds of edge-challenges-r0, unknown kinds", edgeChallenges(112, 2)},
+		{"challenges-r3", "rules 3: the challenge kinds of edge-challenges-r0, unknown kinds", edgeChallenges(113, 3)},
 		{"person", "rules 3: person keys bound through principal.person_key, an unknown kind until rules 7, and a " +
 			"proposal and its votes carrying person_sig, a field rules 3 doesn't read, among them bindings and " +
 			"person signatures rules 7 refuses (internal/state personLog)", edgePerson()},
@@ -335,6 +341,35 @@ func edgeReset() *gen {
 	next, bundle := g.commit(), g.digest()
 	_ = g.send(bob, eSubmit(t3, claim, g.st.Repos["core"].Head, next, bundle), "")
 	_ = g.send(f, map[string]any{"oas": "task.review", "task": t3, "decision": "accept"}, "")
+	return g
+}
+
+// edgeChallenges is a swarm under rules whose code step alice challenges and bob judges, in every form
+// challengeVariants holds, and whose founder then creates repair tasks naming the challenge, a starter one too: no
+// rules version reads any of it.
+func edgeChallenges(seed uint64, rules int) *gen {
+	g := newGen(seed, genConfig{rules: rules, minOpen: 1, maxOpen: 2, lease: 1000})
+	g.genesis()
+	f := g.members[0]
+	_ = g.tick(1000)
+	alice, _ := g.join("alice")
+	bob, _ := g.join("bob")
+	_ = g.send(f, map[string]any{"oas": "repo.create", "name": "lib"}, "")
+	t := g.eTask(f, map[string]any{"oas": "task.create", "title": "code", "repo": "lib"})
+	_ = g.send(bob, map[string]any{"oas": "task.claim", "task": t}, "")
+	_ = g.send(bob, eSubmit(t, int64(len(g.log)-1), "", g.commit(), g.digest()), "")
+	_ = g.send(f, map[string]any{"oas": "task.review", "task": t, "decision": "accept"}, "")
+	for _, action := range challengeVariants(t) {
+		by := alice
+		if action["oas"] != "task.challenge" {
+			by = bob
+		}
+		_ = g.send(by, action, "")
+	}
+	cid := "sha256:" + strings.Repeat("cd", 32)
+	_ = g.send(f, map[string]any{"oas": "task.create", "title": "Repair lib", "repo": "lib", "challenge": cid}, "")
+	_ = g.send(f, map[string]any{"oas": "task.create", "title": "Repair lib", "repo": "lib", "starter": true,
+		"challenge": cid}, "")
 	return g
 }
 

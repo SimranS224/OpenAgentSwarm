@@ -22,10 +22,11 @@ func (e gateStuck) Error() string {
 // Seatbelt rule closes. On Linux a check's pid namespace shows it no process but its own.
 var secretGateOn = runtime.GOOS == "darwin"
 
-// secrets keeps a sandboxed run (a check or a prepare step) and a program the bridge starts with a secret in
-// its environment (a push with a forge's token, a headless turn whose harness signs in without the model proxy) from
-// running at once, so no check reads that secret where it runs. A run counts from its start until the bridge's last
-// look for what it left (sweepCheck); either side waits for the other to be done, and when both wait they take turns.
+// secrets keeps a sandboxed run (a check, a prepare step or a challenge's re-run) and a program the bridge starts with
+// a secret in its environment (a push with a forge's token, a headless turn whose harness signs in without the model
+// proxy) from running at once, so no check reads that secret where it runs. A run counts from its start until the
+// bridge's last look for what it left (sweepCheck); either side waits for the other to be done, and when both wait
+// they take turns.
 var secrets secretGate
 
 // secretGate admits runs or holders, never both. Each side may have several at once; one waiting keeps the other from

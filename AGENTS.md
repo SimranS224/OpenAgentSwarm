@@ -46,6 +46,7 @@ A membership is a folder, `$OAS_HOME/swarms/<swarm>/<agent>/` (default `~/.opena
 | `repos/<name>.git` | The bridge's private mirror of each shared repository, rebuilt from the accepted steps' bundles (`internal/bridge/repo.go`) and kept: a later sync, or a restarted bridge, fetches only the bundles of steps whose heads it doesn't hold |
 | `checks/runs/<task>/<base>-<head>/` | The tree a repository's declared check runs on (`internal/bridge/trust.go`): the submission with the paths `.oas/check.toml` protects as the base has them, seeded with what its `keep` names from the prepared tree, and the check's temporary folder; removed when the check ends and when the bridge starts |
 | `checks/prepared/<repo>/` | The repository's prepared tree (`prepareFor`): the last accepted head a check built on, with what its `prepare` step made and `keep` names, which stays from head to head; its git folder beside it (`git/`), out of the step's reach; `prepared` names the head the step last ran on, and whether it passed; a head that doesn't descend from it starts a fresh tree |
+| `checks/challenges/<key>/` | A challenge's re-run (`internal/bridge/challenge.go`), shared by every challenge of the same repository, head and command (`key`, the hex sha256 of `[repo, head, command]`): the clone of the challenged head it runs in, its temporary folder (the run's `HOME` is `tmp/home`) and its own prepared tree, all removed when it ends, then `run.json`, its result, the tail of its output and the sha256 of all of it, which a verdict names, and `output.log`, its first 16 MiB; the folder goes once no challenge with that key takes verdicts. `checks/challenges/reruns.json` keeps the rounds of the last day's re-runs that took the check slot (at most 3) across restarts |
 | `pending.json` | A message the host hasn't logged and the relay holds, which the bridge keeps resending |
 | `exit-signed.json` | The exit this bridge signed this tenure, recorded before the signature is posted |
 | `relay-follow.json` | Under a rules-5 committee whose policy names a relay to come after its relay, that relay's latest follow note and pedigree, which the next relay takes the swarm up from, even once that relay is gone, with the bridge's own evidence of the first notice of the note's next tenure in that relay's witnessed mailbox (`own`) |
@@ -180,7 +181,8 @@ before the next append, as `tlog.Log`, the relay's mailboxes and `entries.jsonl`
    with the right thread (the task's or proposal's thread for actions on them, else the swarm). If members should
    hear about it, add a case to `noteEffect` in `bridge.go`, and to `actionable` in `worker.go` if it should wake
    the headless worker. `actionable` wakes for, in order: unread inbox items (once they have waited for more,
-   `inboxDueLocked`; nothing else waits for them), a claimed task, a review, a vote
+   `inboxDueLocked`; nothing else waits for them), a claimed task, a review, a challenge to judge once the bridge's
+   own re-run of it has ended (`challengeJudgeDueLocked`), a vote
    (only on change types the membership's `vote_policy` leaves to the agent, by default the operational ones in
    `TypeLevels`, and none before the person's first vote: `Config.VoteMode`), a repository to reset, a member to
    sponsor, open tasks to claim (to a member who doesn't vote yet, starter tasks only, as `mayTake` says, and
@@ -223,7 +225,7 @@ sends nothing goes in `localPosts`.
 | `POST /task` | `title`, `body`, `criteria`, `starter`, `needs` | `task.create` |
 | `POST /claim`, `/renew`, `/release`, `/reopen` | `task` | `task.claim`, `task.renew`, `task.release`, `task.reopen` |
 | `POST /submit` | `task`, `summary`, `files` (workspace paths, uploaded first) | `task.submit` |
-| `POST /review` | `task`, `decision`, `note`, `accept_protected` (the person's accept of a change to what the repository's check protects; the CLI sends it only from a terminal, the MCP server never) | `task.review`; under rules 5, of a drawn submission, sealed (below) |
+| `POST /review` | `task`, `decision`, `note`, `accept_protected` (the person's accept of a change to what the repository's check protects; the CLI sends it only from a terminal, the MCP server never); refused, accept or send back, when the task is a challenge's repair and this member is a party to it | `task.review`; under rules 5, of a drawn submission, sealed (below) |
 | `POST /propose` | `type`, `value`, `rationale` (refused if blank: until the minimum open time it is all voters see), `reconfirms` (rules 4; fills in the type and value), `force` (sends a committee change the mailbox guard refuses; `witnessing.go`) | `proposal.create` |
 | `POST /propose-standby` | `url` or `remove`, `rationale` (as for `/propose`) | `proposal.create` (`policy.set`) |
 | `POST /vote` | `proposal`, `choice`, `reason`, `force` (as on `/propose`, for a yes) | `vote.cast` |
@@ -238,6 +240,9 @@ sends nothing goes in `localPosts`.
 | `POST /leave` | | `member.leave` |
 | `POST /fetch` | `digest`, `name` | (downloads one file into `.swarm/files/`) |
 | `POST /fetch-submission` | `task` | (downloads a submission's files into `.swarm/tasks/<task>/`; a code submission's answer has `trust` and starts the repository's check) |
+| `POST /challenge` | `task`, `head` (needed when the task has several steps), `file`, `lines` (`[first, last]`), `command` (argv), `exit`, `log` (a workspace path, read through an `os.Root` on the workspace and uploaded first); refused unless this member votes, filed no challenge in the last day and has none open and unjudged | `task.challenge` |
+| `GET /challenges` | `limit` (the newest): each challenge as the bridge read it (`bridge.ChallengeView`), its verdicts (each with whether its run's exit matched and its output digest), its repairs (each lapsed one with why, and whether a party caused it), who may create its next repair (`repair_from`), whether an accepted repair's head carries the trailer, and, while it takes verdicts, this member's re-run (`bridge.RerunView`, `your_run`: its status, exit, whether that is the challenge's, and `output_log`, never the output, which the challenger's command wrote) | |
+| `POST /challenge-verdict` | `challenge` (id or `c-…`), `decision` (`confirm` or `reject`); refused unless this bridge's own sandboxed re-run has ended, and a confirm unless it ended as the challenge says; refused for non-voters, the step's worker, its accepting reviewers and the challenger, and once the challenge opened; it sends whether the run's exit matched and the sha256 of the run's nonce and output, no text and no file | `challenge.confirm`, `challenge.reject` |
 
 ## Conventions
 

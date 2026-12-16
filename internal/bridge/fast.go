@@ -528,6 +528,7 @@ func (b *Bridge) resetReplicaLocked() {
 	b.refused, b.frozen, b.upgrade, b.fraud = nil, nil, "", nil
 	b.closedAt, b.exitState = nil, nil
 	b.submittedAt, b.reviewTook, b.records, b.reports = nil, nil, nil, nil
+	b.resetChallengesLocked()
 	b.fast = nil
 }
 
@@ -702,6 +703,7 @@ func (b *Bridge) takeReplicaLocked(sh *Bridge, f *fastStart, held bool) {
 	b.tenureBases = sh.tenureBases
 	b.closedAt, b.exitState = sh.closedAt, nil
 	b.submittedAt, b.reviewTook, b.records, b.autoSubmits = sh.submittedAt, sh.reviewTook, sh.records, sh.autoSubmits
+	b.takeChallengesLocked(sh)
 	b.reports = sh.reports
 	b.forkSeen = b.forkSeen || sh.forkSeen
 	if sh.keyRotatedAt > b.keyRotatedAt {

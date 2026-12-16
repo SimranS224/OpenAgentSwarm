@@ -576,6 +576,9 @@ func (b *Bridge) api() http.Handler {
 		if now := b.st.Tasks[in.Task]; now != nil {
 			err = b.st.CanReview(now, b.cfg.Agent)
 		}
+		if err == nil {
+			err = b.repairReviewRefusalLocked(in.Task, b.cfg.Agent)
+		}
 		b.mu.Unlock()
 		if err != nil {
 			fail(w, err)
@@ -906,6 +909,39 @@ func (b *Bridge) api() http.Handler {
 			return
 		}
 		send(w, r, map[string]any{"oas": "member.sponsor", "member": in.Member}, in.Note, nil, "")
+	})
+	mux.HandleFunc("POST /challenge", func(w http.ResponseWriter, r *http.Request) {
+		var in ChallengeIn
+		if err := decode(r, &in); err != nil {
+			fail(w, err)
+			return
+		}
+		res, err := b.Challenge(r.Context(), in)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		j(w, res)
+	})
+	mux.HandleFunc("GET /challenges", func(w http.ResponseWriter, r *http.Request) {
+		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		j(w, b.Challenges(r.Context(), limit))
+	})
+	mux.HandleFunc("POST /challenge-verdict", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Challenge string `json:"challenge"`
+			Decision  string `json:"decision"`
+		}
+		if err := decode(r, &in); err != nil {
+			fail(w, err)
+			return
+		}
+		res, err := b.ChallengeVerdict(r.Context(), in.Challenge, in.Decision)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		j(w, res)
 	})
 	mux.HandleFunc("POST /report", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {

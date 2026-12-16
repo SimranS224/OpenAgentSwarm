@@ -124,7 +124,7 @@ func TestAReportReachesTheVotersOnceAndWakesNoOne(t *testing.T) {
 		t.Fatalf("why: %q", it.Why)
 	}
 	b.mu.Lock()
-	waking := b.wakingNotesLocked()
+	waking := b.wakeNotesLocked()
 	b.mu.Unlock()
 	if len(waking) != 0 {
 		t.Fatalf("reports wake the worker: %+v", waking)

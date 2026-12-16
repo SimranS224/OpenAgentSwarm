@@ -151,6 +151,18 @@ func printText(w io.Writer, cmd string, raw []byte) bool {
 		}
 		fmt.Fprintln(w, "oas vote-policy <type|*> auto|ask|abstain changes one, in a terminal.")
 		return true
+	case "challenges":
+		var cs []bridge.ChallengeView
+		if json.Unmarshal(raw, &cs) != nil {
+			return false
+		}
+		if len(cs) == 0 {
+			fmt.Fprintln(w, "No challenges.")
+		}
+		for _, c := range cs {
+			writeChallenge(w, c)
+		}
+		return true
 	case "proposals":
 		var ps []proposalView
 		if json.Unmarshal(raw, &ps) != nil {
@@ -165,6 +177,66 @@ func printText(w io.Writer, cmd string, raw []byte) bool {
 		return true
 	}
 	return false
+}
+
+// writeChallenge prints a challenge for a person: the file and the command are the challenger's text, cleaned.
+func writeChallenge(w io.Writer, c bridge.ChallengeView) {
+	fmt.Fprintf(w, "%s  %s  by %s against step %d of %s (task %s, head %.12s, by %s, accepted by %s)\n", c.Short,
+		c.Status, c.By, c.Step, c.Repo, c.Task, c.Head, c.Worker, strings.Join(c.Reviewers, ", "))
+	fmt.Fprintf(w, "  %s:%d-%d: `%s` exits %d (log %s)\n", clean(c.File), c.Lines[0], c.Lines[1], clean(c.Command),
+		c.Exit, c.Log.Digest)
+	fmt.Fprintf(w, "  confirmed by %d of the %d voters it needs besides its challenger\n", c.Confirmed, c.Needed)
+	for _, v := range c.Verdicts {
+		matched, counts := "its run exited otherwise", ""
+		if v.Matched {
+			matched = "its run exited as the challenge says"
+		}
+		if v.Counts {
+			counts = ", counts"
+		}
+		fmt.Fprintf(w, "    %s by %s at entry %d, %s%s (output %s)\n", v.Decision, v.By, v.Index, matched, counts,
+			v.Output)
+	}
+	for i, r := range c.Repairs {
+		fmt.Fprintf(w, "  repair %d: %s (%s), created by %s", i+1, r.Task, r.Status, r.By)
+		if r.Accepted > 0 {
+			fmt.Fprintf(w, ", accepted as step %d by %s", r.Step, strings.Join(r.Reviewers, ", "))
+		}
+		if r.Lapsed != "" {
+			fmt.Fprintf(w, "; lapsed at round %d: %s", r.LapsedRound, r.Lapsed)
+			if r.PartyCaused {
+				fmt.Fprintf(w, " (%s; it doesn't count)", r.ByParty)
+			}
+		}
+		fmt.Fprintln(w)
+	}
+	if c.RepairFrom != "" {
+		fmt.Fprintf(w, "  its next repair may come from %s\n", c.RepairFrom)
+	}
+	if len(c.Repairs) > 0 {
+		fmt.Fprintf(w, "  parties, who don't claim, submit or review its repairs: %s\n", strings.Join(c.Parties, ", "))
+	}
+	if r := c.YourRun; r != nil {
+		fmt.Fprintf(w, "  your bridge's run: %s", r.Status)
+		if r.Exit != nil {
+			fmt.Fprintf(w, ", exit %d", *r.Exit)
+			if r.Matched {
+				fmt.Fprint(w, ", as the challenge says")
+			} else {
+				fmt.Fprint(w, ", not the challenge's")
+			}
+		}
+		if r.Why != "" {
+			fmt.Fprintf(w, " (%s)", r.Why)
+		}
+		fmt.Fprintln(w)
+		if r.OutputLog != "" {
+			fmt.Fprintf(w, "  its output, which the challenger's command wrote: %s\n", r.OutputLog)
+		}
+	}
+	if c.You != "" {
+		fmt.Fprintf(w, "  %s\n", c.You)
+	}
 }
 
 type progressView struct {

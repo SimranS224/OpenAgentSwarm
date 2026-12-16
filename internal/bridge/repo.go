@@ -787,6 +787,9 @@ func (b *Bridge) SubmitCode(ctx context.Context, taskID, summary string) (Result
 	}
 	signoff, assisted, claim := b.trailers(t)
 	msg := subject + "\n\nSigned-off-by: " + signoff + "\nAssisted-by: " + assisted + "\nOAS-Claim: " + claim + "\n"
+	if step := b.retracts(t.ID); step != "" {
+		msg += RetractsTrailer + ": " + step + "\n" // a challenge's repair names the step it retracts
+	}
 	args := []string{"commit-tree", tree, "-m", msg}
 	if r.Head != "" {
 		args = append(args, "-p", r.Head)
@@ -971,6 +974,7 @@ func (b *Bridge) VerifyCode(ctx context.Context, t *state.Task) (CodeReview, err
 	}
 	log, _ := b.git(ctx, m, "log", "--format=%H%x1f%(trailers:only,unfold)%x1e", rng)
 	claim := fmt.Sprintf("%s/%d", b.cfg.SwarmID, t.Claim)
+	retracts := b.retracts(t.ID)
 	for _, rec := range strings.Split(log, "\x1e") {
 		rec = strings.TrimSpace(rec)
 		if rec == "" {
@@ -987,6 +991,12 @@ func (b *Bridge) VerifyCode(ctx context.Context, t *state.Task) (CodeReview, err
 				rev.Problems = append(rev.Problems, fmt.Sprintf("commit %s lacks the trailer %q", parts[0][:12],
 					strings.TrimSpace(need)))
 			}
+		}
+		// A repair's commits name the step its challenge retracts: accepting the task is what retracts that step
+		// (challenge.go). The trailer on any other task's commit retracts nothing, and isn't held against it.
+		if got := trailerValues(tr, RetractsTrailer); retracts != "" && !slices.Equal(got, []string{retracts}) {
+			rev.Problems = append(rev.Problems, fmt.Sprintf("commit %s of this challenge's repair lacks the "+
+				"trailer %q, alone, naming the step it retracts", parts[0][:12], RetractsTrailer+": "+retracts))
 		}
 	}
 	if rev.Commits == 0 {
@@ -1057,8 +1067,8 @@ func pushTo(ctx context.Context, dir, remote, refspec string) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return fmt.Errorf("push: a repository check or prepare step is running on this machine, and "+
-			"git would push with your forge's token beside it, which a check can read on macOS; waited %s, try again "+
+		return fmt.Errorf("push: a repository check, prepare step or challenge re-run is running on this machine, "+
+			"and git would push with your forge's token beside it, which a check can read on macOS; waited %s, try again "+
 			"once it has ended (oas task shows how a check stands)", pushWait)
 	}
 	mark, start := holdMark(), time.Now()

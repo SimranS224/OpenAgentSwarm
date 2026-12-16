@@ -6,12 +6,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -43,7 +46,12 @@ type codeRepo struct {
 	t     *testing.T
 	src   string
 	steps []state.RepoStep
-	files map[string][]byte
+	// trailer, when set, is one more trailer change's commits carry.
+	trailer string
+	// files are the bundles and uploads serve answers, by hex digest, and posted the uploads in order.
+	mu     sync.Mutex
+	files  map[string][]byte
+	posted [][]byte
 }
 
 func (c *codeRepo) git(stdin string, args ...string) string {
@@ -94,8 +102,11 @@ func (c *codeRepo) change(edits map[string]*string, msg string) *state.GitChange
 		}
 	}
 	c.git("", "add", "-A")
-	c.git("", "commit", "-q", "-m", msg+"\n\nSigned-off-by: m <m@example.com>\nAssisted-by: none:unknown\n"+
-		"OAS-Claim: sw/7")
+	trailers := "Signed-off-by: m <m@example.com>\nAssisted-by: none:unknown\nOAS-Claim: sw/7"
+	if c.trailer != "" {
+		trailers += "\n" + c.trailer
+	}
+	c.git("", "commit", "-q", "-m", msg+"\n\n"+trailers)
 	head := c.git("", "rev-parse", "HEAD")
 	bf := filepath.Join(c.t.TempDir(), "change.bundle")
 	args := []string{"bundle", "create", "-q", bf, "oas-submit"}
@@ -108,7 +119,9 @@ func (c *codeRepo) change(edits map[string]*string, msg string) *state.GitChange
 		c.t.Fatal(err)
 	}
 	digest := proto.Digest(data)
+	c.mu.Lock()
 	c.files[strings.TrimPrefix(digest, "sha256:")] = data
+	c.mu.Unlock()
 	return &state.GitChange{Base: base, Head: head, Bundle: digest}
 }
 
@@ -125,9 +138,19 @@ func (c *codeRepo) step(files map[string]string, msg string) state.RepoStep {
 	return s
 }
 
-// serve answers the swarm's files from the repository's bundles.
+// serve answers the swarm's files from the repository's bundles, and takes uploads as a host does.
 func (c *codeRepo) serve() string {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if r.Method == http.MethodPost && r.URL.Path == "/files" {
+			data, _ := io.ReadAll(r.Body)
+			digest := proto.Digest(data)
+			c.files[strings.TrimPrefix(digest, "sha256:")] = data
+			c.posted = append(c.posted, data)
+			json.NewEncoder(w).Encode(map[string]any{"digest": digest, "size": len(data)})
+			return
+		}
 		data, ok := c.files[strings.TrimPrefix(r.URL.Path, "/files/")]
 		if !ok {
 			http.NotFound(w, r)
@@ -139,6 +162,20 @@ func (c *codeRepo) serve() string {
 	return srv.URL
 }
 
+// file is the bundle or upload whose digest is d.
+func (c *codeRepo) file(d string) []byte {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.files[strings.TrimPrefix(d, "sha256:")]
+}
+
+// uploads are the files uploaded to serve's address, in order.
+func (c *codeRepo) uploads() [][]byte {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.posted)
+}
+
 // reviewer is the founder's bridge in a swarm whose repository lib has c's steps, with the founder as its reviewer.
 func (c *codeRepo) reviewer() *Bridge {
 	st, _ := reviewSwarm(1)
@@ -148,7 +185,7 @@ func (c *codeRepo) reviewer() *Bridge {
 	st.Repos = map[string]*state.Repo{"lib": r}
 	_, key, _ := ed25519.GenerateKey(nil)
 	dir := c.t.TempDir()
-	b := &Bridge{st: st, Dir: dir, key: key, client: http.DefaultClient,
+	b := &Bridge{st: st, Dir: dir, key: key, client: http.DefaultClient, log: log.New(io.Discard, "", 0),
 		cfg: Config{Agent: "founder", SwarmID: "sw", SwarmURL: c.serve(), Workspace: filepath.Join(dir, "workspace")}}
 	c.t.Cleanup(func() {
 		b.stopChecks()
