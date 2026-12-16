@@ -265,12 +265,27 @@ test.describe("moving around a swarm", () => {
     test.skip(!!info.project.use.hasTouch, "the list's keys are a keyboard's");
     await open(page, `${BIG}/tasks`);
     const all = reads(page);
-    // Pressed one after another, each well inside the 250 ms a reach rests before it fetches the whole page.
+    // When focus came to each task, by the page's own clock: a busy runner can hold a press past the 250 ms a reach
+    // rests before it fetches the whole page, and the task focus then rested on is rightly read.
+    await page.evaluate(() => {
+      const w = window as unknown as { __came: [string, number][] };
+      w.__came = [];
+      document.addEventListener("focusin", (e) => {
+        const a = e.target as HTMLAnchorElement;
+        if (a.href) w.__came.push([new URL(a.href).pathname, performance.now()]);
+      });
+    });
+    // Pressed one after another, each meant to land well inside that rest.
     for (let i = 0; i < 10; i++) await page.keyboard.press("j");
     const focused = await page.evaluate(() => new URL((document.activeElement as HTMLAnchorElement).href).pathname);
     // The task focus rests on is read once its rest is over, whenever the router gets to it.
     await expect.poll(() => all.includes(focused), "the task focus rests on is read").toBe(true);
-    expect(all.filter((p) => p.startsWith(`${BIG}/tasks/t-`)), "only the task focus rests on is read").toEqual([focused]);
+    const came = await page.evaluate(() => (window as unknown as { __came: [string, number][] }).__came);
+    // A task focus left within 200 ms, a timer's jitter short of the rest, is never read.
+    const passed = came.slice(0, -1).filter(([, t], i) => came[i + 1][1] - t < 200).map(([p]) => p);
+    expect(passed.length, "focus passed through some tasks inside the rest").toBeGreaterThan(0);
+    const tasks = all.filter((p) => p.startsWith(`${BIG}/tasks/t-`));
+    expect(tasks.filter((p) => passed.includes(p) && p !== focused), "no task focus passed through is read").toEqual([]);
   });
 
   test("a move between pages outside a swarm's is a plain one", async ({ page }) => {
