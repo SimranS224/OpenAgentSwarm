@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -140,7 +141,19 @@ func (w *capped) Write(p []byte) (int, error) {
 // gitNice is the niceness git runs at where the system has one: below a host's own work, never above it.
 const gitNice = 10
 
-// git runs git on a mirror with no configuration but the mirror's own, keeping at most n bytes of its output.
+// gitReads are the git commands that only read, which a git killed by a signal can run again.
+var gitReads = map[string]bool{"blame": true, "cat-file": true, "diff": true, "for-each-ref": true, "grep": true,
+	"log": true, "ls-tree": true, "merge-base": true, "rev-list": true, "rev-parse": true, "show": true}
+
+// killed reports whether a command ended on a signal rather than exiting, as a git that crashes does.
+func killed(err error) bool {
+	var ee *exec.ExitError
+	return errors.As(err, &ee) && ee.ProcessState != nil && !ee.Exited()
+}
+
+// git runs git on a mirror with no configuration but the mirror's own, keeping at most n bytes of its output. A read
+// whose git dies on a signal it didn't get from ctx runs once more: CI's macOS runners have seen git segfault now and
+// then, and a read is the same the second time.
 func (c *codeReader) git(ctx context.Context, mirror string, n int, args ...string) ([]byte, bool, error) {
 	select {
 	case c.sem <- struct{}{}:
@@ -148,17 +161,25 @@ func (c *codeReader) git(ctx context.Context, mirror string, n int, args ...stri
 		return nil, false, ctx.Err()
 	}
 	defer func() { <-c.sem }()
-	cmd := exec.CommandContext(ctx, "git", append([]string{"--git-dir=" + mirror, "-c", "core.hooksPath=/dev/null",
-		"-c", "core.quotePath=false"}, args...)...)
-	cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0",
-		"GIT_LITERAL_PATHSPECS=1")
-	out := &capped{n: n}
-	cmd.Stdout = out
-	err := runLow(cmd)
-	if out.over {
-		return out.buf.Bytes(), true, nil
+	for try := 1; ; try++ {
+		cmd := exec.CommandContext(ctx, "git", append([]string{"--git-dir=" + mirror, "-c", "core.hooksPath=/dev/null",
+			"-c", "core.quotePath=false"}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0",
+			"GIT_LITERAL_PATHSPECS=1")
+		out := &capped{n: n}
+		cmd.Stdout = out
+		err := runLow(cmd)
+		if out.over {
+			return out.buf.Bytes(), true, nil
+		}
+		if err != nil && try == 1 && len(args) > 0 && gitReads[args[0]] && ctx.Err() == nil && killed(err) {
+			continue
+		}
+		if err != nil && len(args) > 0 {
+			err = fmt.Errorf("git %s: %w", args[0], err)
+		}
+		return out.buf.Bytes(), false, err
 	}
-	return out.buf.Bytes(), false, err
 }
 
 // gitIn runs git on a folder with stdin, as git does, keeping a little of its output.
