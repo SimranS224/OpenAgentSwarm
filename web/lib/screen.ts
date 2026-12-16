@@ -24,7 +24,7 @@ const TASK_WORDS = ["title", "task_title", "body", "criteria", "excerpt"];
 /** Fields whose value is a member's id. */
 const WHO = new Set(["actor", "by", "author", "proposer", "member", "creator", "claimant", "worker", "reviewer", "founder", "sponsor", "agent", "holder", "with"]);
 /** Lists of members' ids. */
-const WHO_LISTS = new Set(["to", "waiting_for", "sponsored", "voters"]);
+const WHO_LISTS = new Set(["to", "waiting_for", "sponsored", "voters", "agents"]);
 /** Lists of members, each by its id. */
 const MEMBER_LISTS = new Set(["member_list", "members", "reviewers"]);
 /** Members' prose, which may name another member by its id. */
