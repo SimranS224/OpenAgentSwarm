@@ -384,6 +384,8 @@ func memberKey(st *state.State, k person.Key) bool {
 // sitsForPolicy says whether principal would hold a seat in a constitutional proposal opened now: a current agent of it
 // votes, and the agent it votes through is neither custodial nor, where the policy vouches, unvouched. Tenure needs no
 // check: rules 7 counts its 28,800 rounds to min_round, the opening round plus the same 28,800, so every voter has it.
+// That rests on the constitutional minimum window being fixed at 28,800; were a policy ever to shorten it, tenure
+// would bite again and need the state's own count.
 func sitsForPolicy(st *state.State, principal string) bool {
 	votes := false
 	for id, m := range st.Members {
