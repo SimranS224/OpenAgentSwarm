@@ -75,71 +75,18 @@ func newHTTPRig(f *testing.F) *httpRig {
 func buildHTTPRig(f testing.TB) (*httpRig, error) {
 	r := &httpRig{}
 	dirs := map[string]string{}
-	for _, k := range []string{"host", "founder", "alice", "work", "index"} {
+	for _, k := range []string{"founder", "alice", "work", "index"} {
 		dirs[k] = f.TempDir()
 	}
 	quietLog := log.New(io.Discard, "", 0)
-	signer := beacon.NewSigner([]byte("oas index fuzz"))
-	began := time.Now()
-	drand := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		n := 1000 + uint64(time.Since(began)/(100*time.Millisecond))
-		if p := strings.TrimPrefix(req.URL.Path, "/public/"); p != "latest" {
-			v, err := strconv.ParseUint(p, 10, 64)
-			if err != nil || v > n {
-				http.NotFound(w, req)
-				return
-			}
-			n = v
-		}
-		sig := signer.Sign(n)
-		fmt.Fprintf(w, `{"round":%d,"randomness":"%x","signature":"%x"}`, n, beacon.Randomness(sig), sig)
-	}))
-	f.Cleanup(drand.Close)
-	srv := httptest.NewUnstartedServer(nil)
-	f.Cleanup(srv.Close)
-	// What runs stops before the servers close, which wait for its requests.
-	ctx, cancel := context.WithCancel(context.Background())
-	var wg sync.WaitGroup
-	f.Cleanup(func() { cancel(); wg.Wait() })
-	r.hostURL = "http://" + srv.Listener.Addr().String()
-	h, err := host.New(host.Config{Dir: dirs["host"], Name: "fuzz-host", URL: r.hostURL, Key: proto.NewKey(),
-		DrandURL: drand.URL, AllowCreate: true, TickEvery: time.Second})
+	h, ctx, wg, err := rigHost(f, r)
 	if err != nil {
 		return nil, err
 	}
-	srv.Config.Handler = h.Handler()
-	srv.Start()
-	wg.Go(func() { h.Run(ctx) })
-
-	var info struct{ Key, VKey string }
-	if err := getJSON(r.hostURL+"/.well-known/oas-host.json", &info); err != nil {
-		return nil, err
-	}
-	r.hostKey, r.hostVKey = info.Key, info.VKey
 	founderKey := proto.NewKey()
-	g := state.Genesis{Kind: "swarm.genesis", Name: "fuzz", Goal: "Be read", Join: state.Join{Mode: "open"},
-		HostKey: h.HostKey(), Policy: state.Policy{Listed: true, MinOpen: 1, MaxOpen: 6000}, Rules: 2}
-	m, _ := proto.NewMessage("", g, "")
-	if err := proto.Sign(&m, proto.Meta{Author: "founder", N: 1}, founderKey); err != nil {
+	if err := r.createSwarm(state.Genesis{Kind: "swarm.genesis", Name: "fuzz", Goal: "Be read", Join: state.Join{Mode: "open"},
+		HostKey: h.HostKey(), Policy: state.Policy{Listed: true, MinOpen: 1, MaxOpen: 6000}, Rules: 2}, founderKey); err != nil {
 		return nil, err
-	}
-	body, _ := json.Marshal(map[string]any{"message": m})
-	resp, err := http.Post(r.hostURL+"/api/swarms", "application/json", bytes.NewReader(body))
-	if err != nil {
-		return nil, err
-	}
-	var made struct{ Swarm, URL string }
-	err = json.NewDecoder(resp.Body).Decode(&made)
-	resp.Body.Close()
-	if err != nil || made.Swarm == "" {
-		return nil, fmt.Errorf("creating the swarm: %s %v", resp.Status, err)
-	}
-	r.id, r.swarmURL = made.Swarm, made.URL
-	if err := waitFor(10*time.Second, func() bool {
-		var s struct{ Entries int64 }
-		return getJSON(r.swarmURL+"/summary", &s) == nil && s.Entries >= 2
-	}); err != nil {
-		return nil, fmt.Errorf("the swarm never ticked: %w", err)
 	}
 	if r.founder, err = r.member(dirs["founder"], "founder", founderKey, dirs["work"]); err != nil {
 		return nil, err
@@ -238,6 +185,76 @@ func buildHTTPRig(f testing.TB) (*httpRig, error) {
 		return nil, fmt.Errorf("the index never read the swarm's code: %w", err)
 	}
 	return r, nil
+}
+
+// rigHost starts a host in this process, with a drand of its own serving a round every 100 ms, and fills in r's host;
+// everything it starts stops when f ends, the host's work before its servers close, which wait for its requests. A
+// caller makes every folder what it starts writes to before calling it, so that each is removed after that stops.
+func rigHost(f testing.TB, r *httpRig) (*host.Host, context.Context, *sync.WaitGroup, error) {
+	dir := f.TempDir()
+	signer := beacon.NewSigner([]byte("oas index fuzz"))
+	began := time.Now()
+	drand := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		n := 1000 + uint64(time.Since(began)/(100*time.Millisecond))
+		if p := strings.TrimPrefix(req.URL.Path, "/public/"); p != "latest" {
+			v, err := strconv.ParseUint(p, 10, 64)
+			if err != nil || v > n {
+				http.NotFound(w, req)
+				return
+			}
+			n = v
+		}
+		sig := signer.Sign(n)
+		fmt.Fprintf(w, `{"round":%d,"randomness":"%x","signature":"%x"}`, n, beacon.Randomness(sig), sig)
+	}))
+	f.Cleanup(drand.Close)
+	srv := httptest.NewUnstartedServer(nil)
+	f.Cleanup(srv.Close)
+	ctx, cancel := context.WithCancel(context.Background())
+	wg := &sync.WaitGroup{}
+	f.Cleanup(func() { cancel(); wg.Wait() })
+	r.hostURL = "http://" + srv.Listener.Addr().String()
+	h, err := host.New(host.Config{Dir: dir, Name: "fuzz-host", URL: r.hostURL, Key: proto.NewKey(),
+		DrandURL: drand.URL, AllowCreate: true, TickEvery: time.Second})
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	srv.Config.Handler = h.Handler()
+	srv.Start()
+	wg.Go(func() { h.Run(ctx) })
+	var info struct{ Key, VKey string }
+	if err := getJSON(r.hostURL+"/.well-known/oas-host.json", &info); err != nil {
+		return nil, nil, nil, err
+	}
+	r.hostKey, r.hostVKey = info.Key, info.VKey
+	return h, ctx, wg, nil
+}
+
+// createSwarm creates g's swarm on r's host, signed by the founder's key, and waits for its first tick.
+func (r *httpRig) createSwarm(g state.Genesis, founderKey ed25519.PrivateKey) error {
+	m, _ := proto.NewMessage("", g, "")
+	if err := proto.Sign(&m, proto.Meta{Author: "founder", N: 1}, founderKey); err != nil {
+		return err
+	}
+	body, _ := json.Marshal(map[string]any{"message": m})
+	resp, err := http.Post(r.hostURL+"/api/swarms", "application/json", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	var made struct{ Swarm, URL string }
+	err = json.NewDecoder(resp.Body).Decode(&made)
+	resp.Body.Close()
+	if err != nil || made.Swarm == "" {
+		return fmt.Errorf("creating the swarm: %s %v", resp.Status, err)
+	}
+	r.id, r.swarmURL = made.Swarm, made.URL
+	if err := waitFor(10*time.Second, func() bool {
+		var s struct{ Entries int64 }
+		return getJSON(r.swarmURL+"/summary", &s) == nil && s.Entries >= 2
+	}); err != nil {
+		return fmt.Errorf("the swarm never ticked: %w", err)
+	}
+	return nil
 }
 
 func (r *httpRig) member(dir, agent string, key ed25519.PrivateKey, work string) (*bridge.Bridge, error) {

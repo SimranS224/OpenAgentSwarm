@@ -189,11 +189,15 @@ func (x *Index) swarmVersion(id string) (memoVersion, *state.State, bool) {
 	return memoVersion{t: weak.Make(t), st: weak.Make(st), scanned: t.scanned, gen: t.gen}, st, true
 }
 
-// serveDetail answers a swarm's full view, by id or by its address.
+// serveDetail answers a swarm's full view, by id or by its address, kept for what it was built from and for whether
+// its people's replay had read the whole log: built once while a long log is read, not once per read of it.
 func (x *Index) serveDetail(w http.ResponseWriter, r *http.Request, id string) {
 	ver, _, ok := x.swarmVersion(id)
 	var e *memoEntry
 	if ok {
+		if g := x.peopleReplay(id, peopleBudget); g != nil {
+			ver.extra = fmt.Sprintf("people\x00%t", g.settled.Load())
+		}
 		e, _ = x.memo("detail\x00"+id, ver, memoFresh, func() (any, int, error) {
 			d, ok := x.Detail(id)
 			if !ok {

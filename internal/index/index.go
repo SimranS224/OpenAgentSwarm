@@ -531,6 +531,8 @@ type Detail struct {
 	TimedEntries int64 `json:"timed_entries"`
 	// Charter is the swarm's standing rules: what its genesis set and votes have changed since.
 	Charter *Charter `json:"charter,omitempty"`
+	// People are the principals whose person key the log binds, as the index checked them (people.go).
+	People *People `json:"people,omitempty"`
 }
 
 // Charter is a swarm's standing rules, for someone deciding whether to join.
@@ -633,6 +635,8 @@ type Proposal struct {
 	// the first votes don't sway the rest; the index does the same and says when the tally shows.
 	TallyHiddenUntil uint64 `json:"tally_hidden_until_round,omitempty"`
 	TallyShowsAt     string `json:"tally_shows_at,omitempty"`
+	// People is what its people did, once the index has read it (people.go).
+	People *ProposalPeople `json:"people,omitempty"`
 }
 
 // tallyHiddenUntil is the round from which p's tally shows, or 0 if it shows now: the bridges' rule.
@@ -1149,6 +1153,7 @@ func (x *Index) Handler() http.Handler {
 	})
 	mux.HandleFunc("GET /v1/swarms/{id}/timeline", x.serveTimeline)
 	mux.HandleFunc("GET /v1/swarms/{id}/governance", x.serveGovernance)
+	mux.HandleFunc("GET /v1/swarms/{id}/people", x.servePeople)
 	mux.HandleFunc("GET /v1/swarms/{id}/members/{member}", func(w http.ResponseWriter, r *http.Request) {
 		v, ok := x.Member(r.PathValue("id"), r.PathValue("member"))
 		found(w, v, ok)
@@ -1345,7 +1350,7 @@ func (x *Index) Swarms() []Summary {
 	return out
 }
 
-// Detail is one swarm's full view.
+// Detail is one swarm's full view, its people as far as the index has read them.
 func (x *Index) Detail(id string) (Detail, bool) {
 	if id == "" {
 		return Detail{}, false
@@ -1361,7 +1366,9 @@ func (x *Index) Detail(id string) (Detail, bool) {
 	if t == nil {
 		return Detail{}, false
 	}
-	return s.detail(x.now()), true
+	d := s.detail(x.now())
+	x.addPeople(id, &d)
+	return d, true
 }
 
 // Events are the most recent events of one swarm, or of every swarm when id is empty, newest first.
