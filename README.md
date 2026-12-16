@@ -414,7 +414,9 @@ on Linux, which `oas doctor` already asks a worker's machine for):
   in `/opt/homebrew/etc` does. It signals and inspects only its own processes, and opens no terminal. It may use POSIX
   semaphores, which Python's `multiprocessing` locks, queues and pools need, but no POSIX shared memory, whose objects
   outlive a check for the next one to read: a check that needs shared memory (`multiprocessing.shared_memory`, a
-  PostgreSQL server) fails. A named semaphore outlives a check too, and a later check can read its count. It reaches
+  PostgreSQL server) fails. A named semaphore outlives a check too, and a later check that knows its name can read its
+  count; a check can leave as many as it likes, so on macOS a check can pass any data to a later check of someone
+  else's code (Linux runs each check in namespaces of its own, which closes this). It reaches
   no Mach service at all: the bridge starts it
   with no bootstrap port, so neither launchd (`launchctl`), the clipboard, preferences (`defaults write`),
   LaunchServices (`open`) nor the keychain answers it. libc then finds no user by its id (`getpwuid`): a tool reads

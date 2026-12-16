@@ -226,7 +226,8 @@ var checkSandbox = func(argv []string, tree, tmp, mark string, network bool, rea
 // folders under /private/var/folders, /Users/Shared) nor the package managers' var folders, where the services they
 // installed keep their data and logs (a database's, say; packageData), and the null, random and descriptor devices,
 // never a terminal; write only in its tree and temporary folder; and use POSIX semaphores, never POSIX shared memory,
-// whose objects outlive a check for the next to read (semaphores do too, but hold only a count). It looks up no Mach
+// whose objects outlive a check for the next to read (named semaphores do too, and their counts can spell any data,
+// which no Seatbelt rule closes without breaking multiprocessing). It looks up no Mach
 // service, and has no bootstrap port to look one up with (machless): not launchd (launchctl), cfprefsd (defaults
 // write), the pasteboard, LaunchServices (open) or the keychain. Metadata stays readable, so a tool that looks up the
 // folders above its own (git does) can still run: it sees that a file exists, never what's in it, nor what a folder

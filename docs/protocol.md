@@ -2393,7 +2393,8 @@ A conforming member checks everything the host serves:
    on Linux no other process, and every home, `/tmp`, `/var/tmp`, `/run`, `/mnt` and `/media` emptied;
    the bridge's environment reduced to a few variables and those `env` names (never one whose name says it holds a
    secret or reaches one, an address or a proxy's), in a session of its own with no terminal, for at most the declared
-   timeout, with no POSIX shared memory on macOS (a named semaphore, which it may use, outlives it); whatever it started
+   timeout, with no POSIX shared memory on macOS (named semaphores, which it may use, outlive it, and their counts can
+   carry data to a later check); whatever it started
    ends with it (on macOS, every process the run's own sandbox holds, which Seatbelt tells apart, however it left the
    check's group and folders: the bridge stops each, as a stopped process can't fork, kills them once none runs, and
    counts the run alive until a listing shows none of them; one it can't end within a minute keeps every check, push and
