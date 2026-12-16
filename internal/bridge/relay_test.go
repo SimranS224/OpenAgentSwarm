@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -756,5 +757,126 @@ func TestAProofOfMembershipIsOfTheLogTheBridgeFollows(t *testing.T) {
 	}
 	if again := b.RelayProof(); again != p {
 		t.Fatal("the proof under the new host's checkpoint is built again at the same tick")
+	}
+}
+
+// TestARefusedProofIsSentAgainUnderTheLogCatchingUpReached has the relay refuse the bridge's proof of membership, as it
+// refuses a proof of a log it doesn't follow, while the bridge follows a new host whose tick is at the index its proof
+// is against (TestAProofOfMembershipIsOfTheLogTheBridgeFollows). Catching up reads the new host's checkpoint, and the
+// proof under it is at the same tick: the post went once more only when the tick's index changed, so it went with the
+// proof under the old log's checkpoint again, which the relay refused as before.
+func TestARefusedProofIsSentAgainUnderTheLogCatchingUpReached(t *testing.T) {
+	const base, size = 150, 250 // the log ticks at 100 and 200
+	path := filepath.Join(t.TempDir(), "log.jsonl")
+	g := newLoadLog(t, path, 17)
+	relayNotes, err := tlog.NewSigner("relay.example", g.key())
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.relay = &state.Relay{Name: "relay.example", URL: "https://relay.example", VKey: relayNotes.VKey}
+	g.genesis(5)
+	g.grow(size, 0.5)
+	log := readLog(t, path)
+	b, err := Open(loadMembership(t, path, g, size))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	winner, err := tlog.NewSigner("winner", g.key())
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := tlog.NewSigner("next", g.key())
+	if err != nil {
+		t.Fatal(err)
+	}
+	swarm := g.st.SwarmID
+	b.mu.Lock()
+	root, err := b.tree.Root(size)
+	b.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkpoint := func(s *tlog.Signer, origin string) []byte {
+		t.Helper()
+		raw, err := s.Checkpoint(origin, size, root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	oldOrigin, newOrigin := "winner/s/"+swarm+"/1", "next/s/"+swarm+"/2"
+	raw := checkpoint(winner, oldOrigin)
+	cp, err := tlog.ParseCheckpoint(raw, winner.VKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.mu.Lock()
+	b.keepCheckpointLocked(string(raw), cp)
+	b.mu.Unlock()
+	if p := b.RelayProof(); p == nil || noteOrigin(p.Checkpoint) != oldOrigin || p.Tick.Index != 200 {
+		t.Fatalf("under the winner's checkpoint the bridge proves its membership with %+v", p)
+	}
+
+	newCheckpoint := checkpoint(next, newOrigin)
+	hostSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/s/load/checkpoint":
+			w.Write(newCheckpoint)
+		case r.URL.Path == "/s/load/entries":
+			w.Header().Set("OAS-Log-Size", fmt.Sprint(size))
+			w.Write([]byte("[]"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer hostSrv.Close()
+	cert := ExitCert{Statement: state.ExitStatement{Swarm: swarm, Tenure: 2, BaseSize: base}}
+	b.sendMu.Lock()
+	b.repointTo(cert, hostSrv.URL+"/s/load", "did:key:next", next.VKey, "")
+	b.sendMu.Unlock()
+	for _, e := range log[base:] {
+		if err := b.applyEntry(e, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	const id = "m-1"
+	var mu sync.Mutex
+	var sent []string
+	relaySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var sub relay.Submission
+		if err := json.NewDecoder(r.Body).Decode(&sub); err != nil || sub.Proof == nil {
+			http.Error(w, "no proof of membership", http.StatusBadRequest)
+			return
+		}
+		origin := noteOrigin(sub.Proof.Checkpoint)
+		mu.Lock()
+		sent = append(sent, origin)
+		mu.Unlock()
+		if origin != newOrigin {
+			http.Error(w, "the proof is of a log this relay doesn't follow", http.StatusUnauthorized)
+			return
+		}
+		rec, err := relayNotes.SignNote(fmt.Sprintf("%s\n%s\n%d\n%s\n%d\n", relay.ReceiptHeader, swarm, 7, id, 1))
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		json.NewEncoder(w).Encode(relay.Entry{Index: 7, Message: json.RawMessage("{}"), Receipt: string(rec)})
+	}))
+	defer relaySrv.Close()
+	b.client = relaySrv.Client()
+	rp := *g.relay
+	rp.URL = relaySrv.URL
+
+	e, err := b.postRelay(context.Background(), rp, proto.Message{}, id)
+	mu.Lock()
+	defer mu.Unlock()
+	if err != nil || e.Index != 7 {
+		t.Fatalf("the relay didn't take the post (posted under %q): %v", sent, err)
+	}
+	if len(sent) != 2 || sent[0] != oldOrigin || sent[1] != newOrigin {
+		t.Fatalf("the posts' proofs were under %q, not the winner's checkpoint and then the new host's", sent)
 	}
 }
