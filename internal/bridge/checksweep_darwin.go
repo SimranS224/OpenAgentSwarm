@@ -279,13 +279,19 @@ func (s *runSweep) of(p unix.KinfoProc) int {
 	mark, folder := sandboxCheck(int(pid), "file-write-data", s.mark), sandboxCheck(int(pid), "file-write-data", s.folder)
 	boxed := sandboxCheck(int(pid), "", "")
 	now, err := unix.SysctlKinfoProc("kern.proc.pid", int(pid))
-	if err != nil || now.Proc.P_pid != pid || procStart(*now) != start || now.Proc.P_stat == procZombie ||
-		now.Proc.P_flag&procExiting != 0 || mark < 0 || folder < 0 || boxed < 0 {
+	if err != nil || !stillRunning(p, *now) || mark < 0 || folder < 0 || boxed < 0 {
 		return -1
 	}
 	in := mark == 0 && folder == 1 && boxed == 1
 	s.known[pid] = procID{start, in}
 	return b2i(in)
+}
+
+// stillRunning tells whether now, a listing taken after Seatbelt answered for then's process, shows it still running
+// and not exiting: the same process ID and start time, not a zombie, and P_WEXIT not set.
+func stillRunning(then, now unix.KinfoProc) bool {
+	return now.Proc.P_pid == then.Proc.P_pid && procStart(now) == procStart(then) && now.Proc.P_stat != procZombie &&
+		now.Proc.P_flag&procExiting == 0
 }
 
 // procExiting is P_WEXIT in a listing's p_flag: the process has begun to exit.
