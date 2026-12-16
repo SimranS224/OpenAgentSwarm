@@ -116,6 +116,41 @@ func printText(w io.Writer, cmd string, raw []byte) bool {
 			m.write(w)
 		}
 		return true
+	case "vote-policy":
+		var v struct {
+			FirstDone bool `json:"first_vote_done"`
+			ByType    map[string]struct {
+				Mode string `json:"mode"`
+				From string `json:"from"`
+			} `json:"by_type"`
+		}
+		if json.Unmarshal(raw, &v) != nil || len(v.ByType) == 0 {
+			return false
+		}
+		byMode := map[string][]string{}
+		for t, m := range v.ByType {
+			switch m.From {
+			case "set":
+				t += " (yours)"
+			case "*":
+				t += " (*)"
+			}
+			byMode[m.Mode] = append(byMode[m.Mode], t)
+		}
+		fmt.Fprintln(w, "How your agent votes, by change type:")
+		for _, m := range []string{"auto", "ask", "abstain"} {
+			if ts := byMode[m]; len(ts) > 0 {
+				sort.Strings(ts)
+				fmt.Fprintf(w, "  %-8s %s\n", m, strings.Join(ts, ", "))
+			}
+		}
+		fmt.Fprintln(w, "auto: your agent votes on its own; ask: it brings the proposal to you; abstain: it sits the vote "+
+			"out. (yours) is a type your policy sets, (*) one its \"*\" sets; the rest take their level's default.")
+		if !v.FirstDone {
+			fmt.Fprintln(w, "Until you vote once yourself or set a type's mode, every vote comes to you, the auto ones too.")
+		}
+		fmt.Fprintln(w, "oas vote-policy <type|*> auto|ask|abstain changes one, in a terminal.")
+		return true
 	case "proposals":
 		var ps []proposalView
 		if json.Unmarshal(raw, &ps) != nil {
@@ -232,6 +267,10 @@ type statusView struct {
 	Fast *struct {
 		Message string `json:"message"`
 	} `json:"fast_start"`
+	Verified *struct {
+		Held    bool   `json:"held"`
+		Message string `json:"message"`
+	} `json:"history_verified"`
 	Catching *struct {
 		Message string `json:"message"`
 	} `json:"catching_up"`
@@ -332,8 +371,13 @@ func (s statusView) write(w io.Writer) bool {
 	}
 	fmt.Fprintf(w, "  swarm      %s, %s, %s, rules %d\n", plural(s.Members, "member"), plural(s.Voters, "voter"),
 		plural(s.Entries, "entry"), s.Rules)
-	if s.Fast != nil {
+	switch v := s.Verified; {
+	case s.Fast != nil:
 		fmt.Fprintf(w, "  state      %s\n", clean(s.Fast.Message))
+	case v != nil && v.Held:
+		fmt.Fprintf(w, "  state      %s\n", clean(v.Message))
+	case v != nil:
+		fmt.Fprintf(w, "  STATE      %s\n", clean(v.Message))
 	}
 	var counts []string
 	for _, k := range []string{"open", "claimed", "submitted", "accepted", "needs-human"} {

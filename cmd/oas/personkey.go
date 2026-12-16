@@ -661,6 +661,10 @@ func runPerson(args []string) (err error) {
 		return errors.New("usage: oas person init|bind|admit|attach|status")
 	}
 	sub, args := args[0], args[1:]
+	if isHelp(sub) {
+		fmt.Print("Usage of oas person (each command's -h lists its flags):\n" + usageOf("person"))
+		return nil
+	}
 	parse := func(fs *flag.FlagSet) []string {
 		var pos []string
 		for rest := args; len(rest) > 0; {

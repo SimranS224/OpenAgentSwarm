@@ -2,8 +2,11 @@ package main
 
 import (
 	"bytes"
+	"flag"
 	"strings"
 	"testing"
+
+	"github.com/earakely-scale/OpenAgentSwarm/internal/bridge"
 )
 
 func TestPrintText(t *testing.T) {
@@ -22,6 +25,20 @@ func TestPrintText(t *testing.T) {
 		{"status", `{"name":"otters","goal":"Collect facts","rules":4,"agent":"cx","member":true,"entries":20000,
 			"fast_start":{"entry":19900,"percent":42,"message":"state from a witnessed snapshot at entry 19900; history being verified (42%)"}}`,
 			[]string{"state      state from a witnessed snapshot at entry 19900; history being verified (42%)"}},
+		{"status", `{"name":"otters","goal":"Collect facts","rules":4,"agent":"cx","member":true,"entries":20000,
+			"history_verified":{"entry":19900,"held":true,"message":"history verified: the log from the genesis replays to the witnessed snapshot's root at entry 19900"}}`,
+			[]string{"state      history verified: the log from the genesis replays"}},
+		{"status", `{"name":"otters","goal":"Collect facts","rules":4,"agent":"cx","member":true,"entries":20000,
+			"history_verified":{"entry":19900,"held":false,"message":"the log from the genesis doesn't replay to the witnessed snapshot's root at entry 19900 (see the FRAUD alarm)"}}`,
+			[]string{"STATE      the log from the genesis doesn't replay"}},
+		{"vote-policy", `{"vote_policy":{"repo.reset":"ask","*":"abstain"},"first_vote_done":false,"by_type":{
+			"goal.set":{"mode":"ask","level":"collective-choice","from":"default"},
+			"repo.reset":{"mode":"ask","level":"operational","from":"set"},
+			"member.remove":{"mode":"abstain","level":"operational","from":"*"},
+			"role.grant":{"mode":"auto","level":"operational","from":"default"}}}`,
+			[]string{"How your agent votes, by change type:", "  auto     role.grant\n",
+				"  ask      goal.set, repo.reset (yours)\n", "  abstain  member.remove (*)\n",
+				"Until you vote once yourself", "oas vote-policy <type|*> auto|ask|abstain changes one"}},
 		{"status", `{"name":"otters","max_claims":2,"held_tasks":[{"task":"t-1","title":"Sources","status":"submitted"},
 			{"task":"t-2","title":"Figures","status":"claimed","lease_until_round":84}]}`,
 			[]string{"holding    2 of 2 tasks", "in review  t-1", "claimed    t-2", "lease to round 84"}},
@@ -198,6 +215,38 @@ func TestStatusWhileTheBridgeCatchesUp(t *testing.T) {
 	for _, w := range []string{"not a member yet", "rules", "\n  swarm ", "\n  tasks ", "\n  waiting ", "\n  votes "} {
 		if strings.Contains(out, w) {
 			t.Errorf("%q, from a state that isn't the swarm's yet, in:\n%s", w, out)
+		}
+	}
+}
+
+// A command's -h shows what oas help says of it, its arguments included, before its flags; oas person -h shows the
+// person commands rather than refusing -h as one.
+func TestHelpShowsTheCommand(t *testing.T) {
+	var b bytes.Buffer
+	fs := flag.NewFlagSet("report", flag.ContinueOnError)
+	fs.SetOutput(&b)
+	memberUsage(fs, "report", nil)
+	got := b.String()
+	if !strings.HasPrefix(got, "Usage of oas report:\n  oas report <member> <kind> <entry>...\n") {
+		t.Errorf("oas report -h:\n%s", got)
+	}
+	for _, k := range bridge.ReportKinds {
+		if !strings.Contains(got, k) {
+			t.Errorf("oas report -h names no %s:\n%s", k, got)
+		}
+	}
+	person := usageOf("person")
+	for _, sub := range []string{"init", "bind", "admit", "attach", "status"} {
+		if !strings.Contains(person, "  oas person "+sub+" ") {
+			t.Errorf("oas person -h has no %s:\n%s", sub, person)
+		}
+	}
+	if strings.Contains(person, "oas leave") || usageOf("perso") != "" {
+		t.Errorf("usageOf took lines of other commands:\n%s", person)
+	}
+	for _, h := range []string{"-h", "--help", "help"} {
+		if err := runPerson([]string{h}); err != nil {
+			t.Errorf("oas person %s: %v", h, err)
 		}
 	}
 }

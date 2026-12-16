@@ -162,7 +162,7 @@ func TestDoctorSaysTheStateIsFromASnapshot(t *testing.T) {
 	t.Cleanup(func() { srv.Close() })
 	for _, c := range doctor(dir) {
 		if c.Name == "state" {
-			if c.Status != "warn" || !strings.HasPrefix(c.Detail, msg) || !strings.Contains(c.Detail, "witnesses") {
+			if c.Status != "wait" || !strings.HasPrefix(c.Detail, msg) || !strings.Contains(c.Detail, "witnesses") {
 				t.Fatalf("state: %+v", c)
 			}
 			return
@@ -297,7 +297,7 @@ func doctorOn(t *testing.T, st map[string]any) map[string][]check {
 func TestDoctorWaitsForTheDownload(t *testing.T) {
 	msg := "downloading the swarm's log: 24001 of 43461 entries (55%); the bridge then starts from a witnessed " +
 		"snapshot of its state"
-	for phase, after := range map[string]string{"download": "after the download", "snapshot": "after the download",
+	for phase, after := range map[string]string{"download": "after the download", "snapshot": "after the snapshot is fetched",
 		"replay": "after the replay"} {
 		got := doctorOn(t, map[string]any{"name": "kit", "agent": "amber", "entries": 24001, "alarms": []string{},
 			"open_alarms": []string{}, "catching_up": map[string]any{"phase": phase, "entries": 24001, "of": 43461,
@@ -325,7 +325,7 @@ func TestDoctorSaysWhenTheHistoryIsVerified(t *testing.T) {
 		detail string
 	}{
 		{map[string]any{"fast_start": map[string]any{"entry": 19900, "message": "state from a witnessed snapshot at " +
-			"entry 19900; history being verified (42%)"}}, "warn", "state from a witnessed snapshot at entry 19900"},
+			"entry 19900; history being verified (42%)"}}, "wait", "state from a witnessed snapshot at entry 19900"},
 		{map[string]any{"history_verified": map[string]any{"entry": 19900, "held": true, "message": "history " +
 			"verified: the log from the genesis replays to the witnessed snapshot's root at entry 19900"}}, "ok",
 			"history verified"},
@@ -338,7 +338,7 @@ func TestDoctorSaysWhenTheHistoryIsVerified(t *testing.T) {
 		if len(got) != 1 || got[0].Status != c.status || !strings.Contains(got[0].Detail, c.detail) {
 			t.Errorf("state, want %s %q: %+v", c.status, c.detail, got)
 		}
-		if c.status == "warn" && !strings.Contains(got[0].Fix, "this line says when the history is verified") {
+		if c.status == "wait" && !strings.Contains(got[0].Fix, "this line says when the history is verified") {
 			t.Errorf("state's fix: %+v", got)
 		}
 	}
