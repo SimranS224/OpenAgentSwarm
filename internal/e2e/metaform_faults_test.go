@@ -334,6 +334,7 @@ func TestChaosMetadataForms(t *testing.T) {
 	}()
 
 	voters := []string{"founder", "alice", "bob", "carol", "dave"}
+	deciders := []string{"founder", "dave", "alice"}
 	var made []string
 	erinSays := func(text string) {
 		t.Helper()
@@ -352,7 +353,9 @@ func TestChaosMetadataForms(t *testing.T) {
 		pid := state.ShortID("p-", c.send(c.bridges["founder"], map[string]any{"oas": "proposal.create",
 			"change": map[string]string{"type": "goal.set", "value": fmt.Sprintf("Goal %d", round)}}))
 		made = append(made, pid)
-		for _, n := range voters {
+		// Three yes votes of the five decide it, so none comes after the tick that closes it: a vote the host refuses
+		// in its proposal's closing round goes to the relay and disputes the proposal, as it should.
+		for _, n := range deciders {
 			for i := 0; i < 100 && c.bridges[n].State().Proposals[pid] == nil; i++ {
 				time.Sleep(20 * time.Millisecond)
 			}
