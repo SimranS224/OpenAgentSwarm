@@ -238,16 +238,10 @@ func (b *Bridge) deliver(ctx context.Context, m proto.Message) (Result, error) {
 		}
 	}
 	b.mu.Lock()
-	if !b.holdsLocked(res.Index, res.ID) {
+	if !b.holdsLocked(res.Index, res.ID) || (res.ID != id && b.holdsOtherLocked(res.Index, m)) {
 		b.alarm(fmt.Sprintf("the host put another entry at index %d than the one it acknowledged", res.Index))
 		b.mu.Unlock()
 		return res, errors.New("log index mismatch")
-	}
-	if res.ID != id && b.holdsOtherLocked(res.Index, m) {
-		b.alarm(fmt.Sprintf("the host acknowledged this bridge's message as entry %d, which holds another message",
-			res.Index))
-		b.mu.Unlock()
-		return res, errors.New("the host acknowledged another message")
 	}
 	b.mu.Unlock()
 	b.keepLoggedUploads(m, res.Index)

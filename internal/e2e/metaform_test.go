@@ -74,7 +74,7 @@ func loggedMessage(t *testing.T, b *bridge.Bridge, i int64) proto.Message {
 func settledAlarms(t *testing.T, b *bridge.Bridge) {
 	t.Helper()
 	for _, a := range alarms(b) {
-		for _, bad := range []string{"DISPUTED", "CENSORED", "FORK", "another entry", "another message"} {
+		for _, bad := range []string{"DISPUTED", "CENSORED", "FORK", "another entry"} {
 			if strings.Contains(a, bad) {
 				t.Fatalf("%s raised %q", b.Config().Agent, a)
 			}
