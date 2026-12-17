@@ -190,11 +190,13 @@ ACTIONS6 = {"child.anchor": dict(child=STR, checkpoint=STR, consistency=listof(S
             "task.cite": dict(task=STR, child_task=STR, leaf=LEAF),
             "task.create": dict(origin=ptr(ORIGIN))}
 REBIND = struct(child=STR, checkpoint=STR, consistency=listof(STR), leaves=listof(LEAF))
-# A child.create's genesis as the reference reads it, by encoding/json: an A2A message, its swarm metadata, and its
-# action as GENESIS6; any other field is left unread.
-A2A_MESSAGE = struct(messageId=STR, contextId=STR, taskId=STR, role=STR, parts=listof(struct(text=STR, data=ANY)),
-                     extensions=listof(STR), metadata=mapof(ANY))
-SWARM_META = struct(swarm=STR, author=STR, key=STR, n=UINT, prev=STR, to=listof(STR), seen=STR, sig=STR)
+# A child.create's genesis: its message, each part and its swarm metadata by exact names, each field with whether it
+# must be there and its type. A field that may be left out is never written empty, and a part's data is any value.
+GENESIS_MESSAGE = {"messageId": (True, str), "contextId": (False, str), "taskId": (False, str), "role": (True, str),
+                   "parts": (True, list), "extensions": (True, list), "metadata": (True, dict)}
+GENESIS_PART = {"text": (False, str), "data": (False, None)}
+GENESIS_META = {"swarm": (True, str), "author": (True, str), "key": (True, str), "n": (True, UINT),
+                "prev": (False, str), "to": (False, list), "seen": (False, str), "sig": (False, str)}
 ADOPT = struct(child=STR, name=STR, checkpoint=STR, leaves=listof(LEAF))
 PARENT_SET = struct(parent=ptr(STR), parent_url=STR, checkpoint=STR, leaves=listof(LEAF))
 # Rules 5: an audit draws a panel of two, so a disagreement has a majority with no later draw.
@@ -664,6 +666,50 @@ def parse_rules_set(value):
             raise rule('a rules.set value is "<version>@<round>", not %r' % value)
         rnd = int(r)
     return int(ver), rnd
+
+
+def _fields(obj, fields):
+    """An object of a child genesis holding its fields by exact names: every one it must, no other, none null, and
+    none empty that it may leave out."""
+    if not isinstance(obj, dict):
+        raise Bad("not an object")
+    for k, (must, _) in fields.items():
+        if must and k not in obj:
+            raise Bad("no %r" % k)
+    for k, v in obj.items():
+        if k not in fields:
+            raise Bad("no field %r" % k)
+        must, typ = fields[k]
+        if v is None:
+            raise Bad("%r is null" % k)
+        if typ == UINT:
+            decode(v, UINT)
+        elif typ is not None and (not isinstance(v, typ) or (not must and not v)):
+            raise Bad("%r holds a value of the wrong type, or is empty" % k)
+
+
+def genesis_message(g):
+    """A child genesis as its log will read its first entry, and by exact names: it has a canonical form, so no object
+    in it repeats a key, and its message, each part and its swarm metadata hold their fields as _fields reads them. Only
+    that canonical form is read: it is what the founder signs and what names the child."""
+    try:
+        msg = jcs.parse(jcs.canonical(g))
+    except jcs.JCSError:
+        raise rule("child genesis: it has no canonical form: an object in it repeats a key, or a number is out of "
+                   "range")
+    try:
+        _fields(msg, GENESIS_MESSAGE)
+        if wire.EXT not in msg["metadata"]:
+            raise rule("child genesis: message has no swarm extension metadata")
+        for part in msg["parts"]:
+            _fields(part, GENESIS_PART)
+        meta = msg["metadata"][wire.EXT]
+        _fields(meta, GENESIS_META)
+        if not all(isinstance(x, str) for x in msg["extensions"] + meta.get("to", [])):
+            raise Bad("an extension or a recipient isn't a string")
+    except Bad as e:
+        raise rule("child genesis: %s" % e)
+    return msg
 
 
 def decode_genesis(raw, act):
@@ -3501,25 +3547,22 @@ class State:
     def child_genesis(self, value):
         """A child.create value: the child's signed genesis, on rules 6 naming this swarm as its parent, founded by one
         of its voters with the key it votes with, with a majority witness quorum and the standbys an anchor needs."""
-        g = read_value(value, struct(genesis=ANY))["genesis"]
-        try:
-            if isinstance(g, dict) and isinstance(g.get("parts") or [], list):
-                _numbers(g, A2A_MESSAGE)
-                _numbers(wire.meta_of(g), SWARM_META)
-                _numbers(raw_action(g), GENESIS6)
-        except Bad:
-            raise rule("child genesis: a number it reads is written with a fraction or an exponent")
-        try:
-            msg = jcs.parse(value.encode("utf-8"))["genesis"]
-        except (ValueError, KeyError, TypeError):
-            raise rule("a child.create value is {\"genesis\": <the child's genesis>}")
-        if not isinstance(msg, dict) or wire.verify(msg) is not None:
+        msg = genesis_message(read_value(value, struct(genesis=ANY))["genesis"])
+        if wire.verify(msg) is not None:
             raise rule("child genesis: bad signature")
         meta = wire.meta_of(msg)
         act = wire.action_of(msg)
         if act is None or act["oas"] != "swarm.genesis" or meta.get("swarm", "") != "" or meta.get("n") != 1:
             raise rule("child genesis: not a swarm.genesis")
-        g = decode_genesis(raw_action(msg), act)
+        raw = raw_action(msg)
+        try:
+            walk_exact(raw, struct(rules=INT), known=False, top=True)
+            g = decode(act, struct(rules=INT))
+            if g["rules"] >= 6:
+                walk_exact(raw, GENESIS6, known=False, top=True)
+                g = decode(act, GENESIS6)
+        except Bad as e:
+            raise rule("child genesis: swarm.genesis: %s" % e)
         if g["rules"] < 6 or g["parent"] != self.swarm:
             raise rule("the child's genesis isn't on rules 6 naming this swarm as its parent")
         if not self.policy["witnesses"]:

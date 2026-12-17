@@ -767,27 +767,59 @@ func fedVectors() []vector {
 			}
 			f.passFinal(f.founder, "child.adopt", good)
 		}},
-		{"fed/a child genesis holds any number a double holds where nothing reads it, and no other", func(c *vctx) {
+		{"fed/a child genesis is read in its canonical form, in any key order, spacing or number spelling", func(c *vctx) {
 			f := c.fedWorld(2)
-			unread := func(a map[string]any) {
-				a["x"], a["y"] = 1.5, json.Number("1e21")
-				a["policy"].(map[string]any)["weight"] = 0.25
-			}
-			_, rules := f.newChild("rules", f.founder, f.st.SwarmID, 2, func(a map[string]any) {
-				a["rules"] = json.Number("6.0")
-			})
+			_, rules := f.newChild("rules", f.founder, f.st.SwarmID, 2, func(a map[string]any) { a["rules"] = "6" })
 			_, n := f.newChild("n", f.founder, f.st.SwarmID, 2)
-			n = bytes.Replace(n, []byte(`"n":1,`), []byte(`"n":1.0,`), 1)
+			n = bytes.Replace(n, []byte(`"n":1,`), []byte(`"n":"1",`), 1)
 			for _, bad := range []struct {
 				genesis json.RawMessage
 				want    string
-			}{{rules, "child genesis: its action holds a value of the wrong type"},
-				{n, "child genesis: its swarm metadata holds a value of the wrong type"}} {
+			}{{rules, `child genesis: swarm.genesis: "rules" holds a value of the wrong type`},
+				{n, `child genesis: its swarm metadata: "n" holds a value of the wrong type`}} {
 				_, err := f.propose(f.founder, "child.create", createValue(bad.genesis))
 				mustFailWith(c.t, err, bad.want)
 			}
-			ch, g := f.newChild("unread", f.founder, f.st.SwarmID, 2, unread)
-			f.passFinal(f.founder, "child.create", createValue(g))
+			ch, g := f.newChild("spelled", f.founder, f.st.SwarmID, 2, func(a map[string]any) {
+				a["rules"], a["x"], a["y"] = json.Number("6.0"), 1.5, json.Number("1e21")
+				a["policy"].(map[string]any)["weight"] = 0.25
+			})
+			var spelled bytes.Buffer
+			g = bytes.Replace(g, []byte(`"n":1,`), []byte(`"n":1.0,`), 1)
+			if err := json.Indent(&spelled, g, "", "  "); err != nil {
+				c.t.Fatal(err)
+			}
+			f.passFinal(f.founder, "child.create", `{"genesis": `+spelled.String()+`}`)
+			if got := f.st.Children[ch.Swarm]; got == nil || got.Status != "active" {
+				c.t.Fatalf("no active child after child.create: %+v", got)
+			}
+		}},
+		{"fed/a child genesis holds its envelope's fields by exact names, none repeated or unknown", func(c *vctx) {
+			f := c.fedWorld(2)
+			ch, g := f.newChild("envelope", f.founder, f.st.SwarmID, 2)
+			for _, bad := range []struct{ from, to, want string }{
+				{`"messageId":`, `"MessageId":`, `its message: the key "MessageId" names the field "messageId" only up to case`},
+				{`"data":`, `"Data":`, `its message: in "parts", the key "Data" names the field "data" only up to case`},
+				{`"author":`, `"Author":`, `its swarm metadata: the key "Author" names the field "author" only up to case`},
+				{`"role":"ROLE_USER"`, `"role":"ROLE_USER","role":"ROLE_USER"`, "it has no canonical form"},
+				{`"role":`, `"kind":"genesis","role":`, `its message: no field "kind"`},
+			} {
+				crafted := bytes.Replace(g, []byte(bad.from), []byte(bad.to), 1)
+				if bytes.Equal(crafted, g) {
+					c.t.Fatalf("the genesis holds no %s", bad.from)
+				}
+				_, err := f.propose(f.founder, "child.create", createValue(crafted))
+				mustFailWith(c.t, err, "child genesis: "+bad.want)
+			}
+			var m proto.Message
+			if err := json.Unmarshal(g, &m); err != nil {
+				c.t.Fatal(err)
+			}
+			canonical, err := proto.Canonical(m)
+			if err != nil {
+				c.t.Fatal(err)
+			}
+			f.passFinal(f.founder, "child.create", createValue(canonical))
 			if got := f.st.Children[ch.Swarm]; got == nil || got.Status != "active" {
 				c.t.Fatalf("no active child after child.create: %+v", got)
 			}

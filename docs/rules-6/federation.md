@@ -128,9 +128,22 @@ A child is created in two steps: its founder starts it as any swarm, naming its 
    `parent` naming this swarm, the founder's key that of a parent voter at proposal time, the witness and standby
    requirements, the parent's `federation` constraints) when the proposal is created and again when it passes. They
    also refuse it while the parent's own policy names no witnesses (open question 18): the child's bridges follow the
-   parent by the checkpoints its witnesses cosign. When it
-   applies, the parent's state gains `children/<child id>` (`tenure`, `anchor`, `pending`, `settled` and `fork` are left
-out while empty):
+   parent by the checkpoints its witnesses cosign.
+
+   The genesis is read as the child's log will read its first entry: in its canonical form (JCS), which is what its
+   founder signs and what names the child, so its key order, its spacing and how it writes a number don't matter. It
+   must have that form, so no object in it repeats a key and every number in it is one a double holds. Its message,
+   each part and its swarm metadata hold the fields [Messages](../protocol.md#messages) lists, by exact names: a key
+   that names one only up to case, or names none, refuses the genesis. The message has `messageId`, `role`, `parts`,
+   `extensions` and `metadata`, and may have `contextId` and `taskId`; a part may have `text` and `data`; the swarm
+   metadata has `swarm`, `author`, `key` and `n`, and may have `prev`, `to`, `seen` and `sig`. `parts` is a list of
+   parts, `extensions` and `to` lists of strings, `metadata` an object, `n` an integer from 0 to 2^64 − 1, and every
+   other field a string. A field it may leave out is left out rather than written empty (`""` or `[]`), and none is
+   null; a part's `data` holds any other value, and `metadata`'s other keys any value. Its action is read by exact
+   names, as every rules-4 action is.
+
+   When it applies, the parent's state gains `children/<child id>` (`tenure`, `anchor`, `pending`, `settled` and
+   `fork` are left out while empty):
 
 ```json
 {"id": "oas1…", "name": "seals", "status": "active", "proposal": "p-…", "created_round": 6012,

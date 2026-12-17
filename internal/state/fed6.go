@@ -1,6 +1,7 @@
 package state
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/gowebpki/jcs"
 
 	"github.com/earakely-scale/OpenAgentSwarm/internal/fed"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
@@ -240,14 +243,43 @@ func (s *State) activeChildren() int {
 	return n
 }
 
-// genesisError is a child genesis's error. A value of the wrong type is named by the part that holds it, not by
-// encoding/json's text, which changes between Go releases and would move the entry's error.
-func genesisError(part string, err error) error {
-	var te *json.UnmarshalTypeError
-	if errors.As(err, &te) {
-		return fmt.Errorf("child genesis: its %s holds a value of the wrong type or out of its range", part)
+// genesisMessage reads a child genesis as its log will read its first entry, and by exact names: the genesis has a
+// canonical form (JCS), so no object in it repeats a key; its message, each part and its swarm metadata hold only their
+// own fields, by exact names, none null; and each reads back to its canonical form, so none leaves out a field it must
+// have or writes empty one it may leave out. Nothing in its verdict then rests on how encoding/json folds case, takes a
+// repeated key or drops an unknown one.
+func genesisMessage(raw json.RawMessage) (proto.Message, error) {
+	var m proto.Message
+	if len(raw) == 0 {
+		return m, errors.New("a child.create value is {\"genesis\": <the child's genesis>}")
 	}
-	return fmt.Errorf("child genesis: %w", err)
+	c, err := jcs.Transform(raw)
+	if err != nil {
+		return m, errors.New("child genesis: it has no canonical form: an object in it repeats a key, or a number is " +
+			"out of range")
+	}
+	if err := readExact(c, &m, false, true); err != nil {
+		return m, fmt.Errorf("child genesis: its message: %w", err)
+	}
+	rawMeta, ok := m.Metadata[proto.ExtURI]
+	if !ok {
+		return m, errors.New("child genesis: message has no swarm extension metadata")
+	}
+	var meta proto.Meta
+	if err := readExact(rawMeta, &meta, false, true); err != nil {
+		return m, fmt.Errorf("child genesis: its swarm metadata: %w", err)
+	}
+	null := m.Parts == nil || m.Extensions == nil
+	for _, p := range m.Parts {
+		null = null || string(p.Data) == "null"
+	}
+	back, err := proto.Canonical(m)
+	metaBack, merr := proto.Canonical(meta)
+	if null || err != nil || merr != nil || !bytes.Equal(back, c) || !bytes.Equal(metaBack, rawMeta) {
+		return m, errors.New("child genesis: its message, a part or its swarm metadata leaves out a field it must " +
+			"have, or writes one null, or empty where it may leave it out")
+	}
+	return m, nil
 }
 
 // childGenesis reads a child.create value: the child's signed genesis, which must name this swarm as its parent and
@@ -260,21 +292,29 @@ func (s *State) childGenesis(value string) (*Child, error) {
 	if err := readValue(value, &v); err != nil {
 		return nil, fmt.Errorf("a child.create value is {\"genesis\": <the child's genesis>}: %w", err)
 	}
-	var m proto.Message
-	if err := json.Unmarshal(v.Genesis, &m); err != nil {
-		return nil, genesisError("message", err)
+	m, err := genesisMessage(v.Genesis)
+	if err != nil {
+		return nil, err
 	}
 	meta, err := proto.Verify(m)
 	if err != nil {
-		return nil, genesisError("swarm metadata", err)
+		return nil, fmt.Errorf("child genesis: %w", err)
 	}
 	act, ok := m.Action()
 	if !ok || act.Kind != "swarm.genesis" || meta.Swarm != "" || meta.N != 1 {
 		return nil, errors.New("child genesis: not a swarm.genesis")
 	}
-	g, err := DecodeGenesis(act)
-	if err != nil {
-		return nil, genesisError("action", err)
+	var r struct {
+		Rules int `json:"rules"`
+	}
+	var g Genesis
+	if err := readAction(act, &r); err != nil {
+		return nil, fmt.Errorf("child genesis: %w", err)
+	}
+	if r.Rules >= 6 {
+		if err := readAction(act, &g); err != nil {
+			return nil, fmt.Errorf("child genesis: %w", err)
+		}
 	}
 	if g.Rules < 6 || g.Parent != s.SwarmID {
 		return nil, errors.New("the child's genesis isn't on rules 6 naming this swarm as its parent")
@@ -547,8 +587,7 @@ func childLeaf(typ, value string) string {
 		Genesis json.RawMessage `json:"genesis"`
 	}
 	_ = json.Unmarshal([]byte(value), &v)
-	var m proto.Message
-	if json.Unmarshal(v.Genesis, &m) == nil {
+	if m, err := genesisMessage(v.Genesis); err == nil {
 		if id, _, err := proto.ID(m); err == nil {
 			return "child/" + proto.SwarmIDFromGenesis(id)
 		}
