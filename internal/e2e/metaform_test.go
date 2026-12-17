@@ -288,12 +288,10 @@ func TestACopyThatReachesTheHostFirstIsLoggedAsItsAuthorSignedIt(t *testing.T) {
 	}
 }
 
-// TestACopyOfAVoteRefusedAsItsProposalClosesIsTheSameRelayEntry holds the drand round still while founder's and bob's
-// votes decide a proposal of three voters and a tick closes it, then lets alice's vote, signed while her replica showed
-// the proposal open, reach the host in that round. The host refuses it, her bridge posts it to the relay, and every
-// bridge finds the proposal disputed, as the protocol says. A copy of her vote with its metadata written another way,
-// posted to the relay after it, is the same relay entry: the log never holds her vote, and a minute on the dispute is
-// one omission, not one per copy.
+// TestACopyOfAVoteRefusedAsItsProposalClosesIsTheSameRelayEntry has alice's vote reach the host just after the tick that
+// closes its proposal, so her bridge posts it to the relay. A copy of her vote with its metadata written another way,
+// posted to the relay after it, is the same relay entry: the log never holds her vote, and each bridge's findings on
+// the relay's entries name it once, not once per copy.
 func TestACopyOfAVoteRefusedAsItsProposalClosesIsTheSameRelayEntry(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
