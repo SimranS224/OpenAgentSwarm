@@ -21,10 +21,10 @@ var faults = struct {
 	refused          map[*Swarm]map[string]bool
 	hostRefused      map[*Host]map[string]bool
 	stalled, rewrite map[*Swarm]bool
-	noTick           map[*Host]bool
+	noTick, asSent   map[*Host]bool
 	noHandover       map[*Swarm]bool
 }{refused: map[*Swarm]map[string]bool{}, hostRefused: map[*Host]map[string]bool{}, stalled: map[*Swarm]bool{},
-	rewrite: map[*Swarm]bool{}, noTick: map[*Host]bool{}, noHandover: map[*Swarm]bool{}}
+	rewrite: map[*Swarm]bool{}, noTick: map[*Host]bool{}, asSent: map[*Host]bool{}, noHandover: map[*Swarm]bool{}}
 
 func init() {
 	faultRefuse = func(s *Swarm, author string) bool {
@@ -59,6 +59,11 @@ func init() {
 		faults.Lock()
 		defer faults.Unlock()
 		return faults.noTick[s.h]
+	}
+	faultAsSent = func(s *Swarm) bool {
+		faults.Lock()
+		defer faults.Unlock()
+		return faults.asSent[s.h]
 	}
 	faultServe = func(s *Swarm, out []Entry) []Entry {
 		faults.Lock()
@@ -104,6 +109,14 @@ func (h *Host) NoTicksEverywhere(on bool) {
 	faults.Lock()
 	defer faults.Unlock()
 	faults.noTick[h] = on
+}
+
+// LogAsSent makes the host log each message's swarm metadata as it arrived, in every swarm it serves or takes over, as
+// hosts did before they logged it as the rules read it.
+func (h *Host) LogAsSent(on bool) {
+	faults.Lock()
+	defer faults.Unlock()
+	faults.asSent[h] = on
 }
 
 // FaultSwarm is a swarm this host serves, for setting its faults.
