@@ -19,8 +19,8 @@ import (
 	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
 )
 
-// TestAChallengeRetractsAStepOnlyThroughItsRepair runs a challenge through a host on rules 3, 4 and 5, which read none
-// of its kinds: alice's step, accepted by the founder, answers 41 where its task asked for 42; bob challenges it with
+// TestAChallengeRetractsAStepOnlyThroughItsRepair runs a challenge through a host on rules 3 to 6, which read none of
+// its kinds: alice's step, accepted by the founder, answers 41 where its task asked for 42; bob challenges it with
 // the command that shows it. Neither alice nor the founder may challenge it, and alice's own confirmation, sent
 // straight to the log, counts for nothing. carol's bridge re-runs the command in its sandbox and she confirms: with
 // bob, two people stand behind the challenge, so carol's bridge opens the one repair task, and dave's confirmation
@@ -36,10 +36,10 @@ func TestAChallengeRetractsAStepOnlyThroughItsRepair(t *testing.T) {
 		t.Skipf("no sandbox here, so no bridge would re-run a challenge: %v", err)
 	}
 	if raceEnabled {
-		t.Skip("six bridges through a challenge, its sandboxed re-runs and its repair, three times, and on rules 4 and " +
-			"5 review draws: too slow for the race job's budget, so CI runs it without the race detector")
+		t.Skip("six bridges through a challenge, its sandboxed re-runs and its repair, four times, and on rules 4 to " +
+			"6 review draws: too slow for the race job's budget, so CI runs it without the race detector")
 	}
-	for _, rules := range []int{3, 4, 5} {
+	for _, rules := range []int{3, 4, 5, 6} {
 		t.Run(fmt.Sprintf("rules%d", rules), func(t *testing.T) { challengeThroughHost(t, rules) })
 	}
 }
@@ -98,7 +98,7 @@ func challengeThroughHost(t *testing.T, rules int) {
 		if _, err := b.Send(ctx, map[string]any{"oas": "task.claim", "task": task}, "", nil, ""); err != nil {
 			t.Fatal(err)
 		}
-		status(b, task, "claimed") // under rules 5, once its claim window has closed
+		status(b, task, "claimed") // under rules 5 and 6, once its claim window has closed
 		s := synced(t, ctx, b, task)
 		for name, body := range files {
 			if err := os.WriteFile(filepath.Join(s.Dir, name), []byte(body), 0o644); err != nil {
@@ -110,7 +110,7 @@ func challengeThroughHost(t *testing.T, rules int) {
 		}
 		return status(fb, task, "submitted")
 	}
-	// review has b review task through its socket API, as swarm_review does, once b may: under rules 4 and 5, once
+	// review has b review task through its socket API, as swarm_review does, once b may: under rules 4 to 6, once
 	// the draw has opened the review to every voter who may give it.
 	review := func(b *bridge.Bridge, task, decision string) error {
 		t.Helper()
@@ -128,7 +128,7 @@ func challengeThroughHost(t *testing.T, rules int) {
 		if err := review(b, task, "accept"); err != nil {
 			t.Fatalf("%s accepting %s: %v", b.Agent(), task, err)
 		}
-		return status(fb, task, "accepted") // under rules 5, once its audit lapsed and the verdict was revealed
+		return status(fb, task, "accepted") // under rules 5 and 6, once its audit lapsed and the verdict was revealed
 	}
 	test := "test \"$(cat answer.txt)\" = 42 || { echo \"answer is $(cat answer.txt), not 42\"; exit 1; }\n"
 	head := accepted(fb, work(alice, step, map[string]string{"answer.txt": "41\n", "test.sh": test}).ID).
