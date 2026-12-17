@@ -190,6 +190,11 @@ ACTIONS6 = {"child.anchor": dict(child=STR, checkpoint=STR, consistency=listof(S
             "task.cite": dict(task=STR, child_task=STR, leaf=LEAF),
             "task.create": dict(origin=ptr(ORIGIN))}
 REBIND = struct(child=STR, checkpoint=STR, consistency=listof(STR), leaves=listof(LEAF))
+# A child.create's genesis as the reference reads it, by encoding/json: an A2A message, its swarm metadata, and its
+# action as GENESIS6; any other field is left unread.
+A2A_MESSAGE = struct(messageId=STR, contextId=STR, taskId=STR, role=STR, parts=listof(struct(text=STR, data=ANY)),
+                     extensions=listof(STR), metadata=mapof(ANY))
+SWARM_META = struct(swarm=STR, author=STR, key=STR, n=UINT, prev=STR, to=listof(STR), seen=STR, sig=STR)
 ADOPT = struct(child=STR, name=STR, checkpoint=STR, leaves=listof(LEAF))
 PARENT_SET = struct(parent=ptr(STR), parent_url=STR, checkpoint=STR, leaves=listof(LEAF))
 # Rules 5: an audit draws a panel of two, so a disagreement has a majority with no later draw.
@@ -278,7 +283,7 @@ def decode(v, t, strict=False):
 def walk_exact(v, t, known, top=False):
     """Rules 4's check of keys alongside the type a value decodes into: a key that names a field only up to case (as
     strings.EqualFold compares them), or one a struct or map repeats, refuses it; with known, so does a key that names
-    no field. Repeats are found when the text is parsed (Repeated)."""
+    no field. Repeats are found when the text is parsed (jcs.Repeated)."""
     while isinstance(t, tuple) and t[0] == "ptr":
         t = t[1]
     if isinstance(v, list):
@@ -312,20 +317,9 @@ class FloatText(str):
     pass
 
 
-class Repeated(dict):
-    """An object whose text repeats a key: kept so that a reader that checks keys can refuse it."""
-
-
-def _pairs_keep(pairs):
-    out = {}
-    for k, v in pairs:
-        if k in out:
-            r = Repeated(out)
-            r[k] = v
-            out = r
-        else:
-            out[k] = v
-    return out
+class Double(float):
+    """A number a change value writes with a fraction or an exponent where nothing reads it by type: the double it
+    names, which as_written leaves a double."""
 
 
 def _no_repeats(v, t):
@@ -336,7 +330,7 @@ def _no_repeats(v, t):
         for x in v:
             _no_repeats(x, t[1] if isinstance(t, tuple) and t[0] == "list" else None)
     elif isinstance(v, dict):
-        if isinstance(v, Repeated) and isinstance(t, tuple) and t[0] in ("struct", "map"):
+        if isinstance(v, jcs.Repeated) and isinstance(t, tuple) and t[0] in ("struct", "map"):
             raise Bad("a key is given twice")
         for k, x in v.items():
             if isinstance(t, tuple) and t[0] == "struct":
@@ -356,6 +350,46 @@ def _integers(v):
     return v
 
 
+def _unread(v):
+    """A value nothing reads by type (Go's json.RawMessage) as JCS reads it: a number written with a fraction or an
+    exponent is the double it names. One no double holds, or an object that repeats a key, is left for the value's
+    canonical form to refuse."""
+    if isinstance(v, FloatText):
+        return Double(v)
+    if isinstance(v, list):
+        return [_unread(x) for x in v]
+    if isinstance(v, dict):
+        return type(v)((k, _unread(x)) for k, x in v.items())
+    return v
+
+
+def _numbers(v, t):
+    """Values as decode reads them into t: a number written with a fraction or an exponent is no integer, nor any field
+    read by type, and only where nothing reads it (ANY, or a key no field takes) is it the double it names. Keys find
+    their fields as decode finds them, up to case."""
+    while isinstance(t, tuple) and t[0] == "ptr":
+        t = t[1]
+    if t == ANY:
+        return _unread(v)
+    if isinstance(v, (FloatText, Double)):
+        raise Bad("not an integer")
+    if isinstance(v, list):
+        return [_numbers(x, t[1] if isinstance(t, tuple) and t[0] == "list" else None) for x in v]
+    if not isinstance(v, dict):
+        return v
+    if isinstance(t, tuple) and t[0] == "map":
+        return type(v)((k, _numbers(x, t[1])) for k, x in v.items())
+    if not (isinstance(t, tuple) and t[0] == "struct"):
+        return type(v)((k, _numbers(x, None)) for k, x in v.items())
+    fields = t[1]
+    by_fold = {wire.fold(k): k for k in fields}
+    out = type(v)()
+    for k, x in v.items():
+        name = k if k in fields else by_fold.get(wire.fold(k))
+        out[k] = _numbers(x, fields[name] if name is not None else ANY)
+    return out
+
+
 def _no_constant(name):
     raise ValueError(name)
 
@@ -364,10 +398,10 @@ def read_value(text, t):
     """A rules-4 change's value: exactly one JSON value with only white space around it, read by exact names, a key
     that names no field refused."""
     try:
-        v = json.loads(text, object_pairs_hook=_pairs_keep, parse_float=FloatText, parse_constant=_no_constant)
+        v = json.loads(text, object_pairs_hook=jcs.pairs_keep, parse_float=FloatText, parse_constant=_no_constant)
         _no_repeats(v, t)
         walk_exact(v, t, known=True)
-        return decode(_integers(v), t)
+        return decode(_numbers(v, t), t)
     except (ValueError, Bad):
         raise rule("the value isn't a JSON object of its fields")
 
@@ -692,8 +726,9 @@ def check_federation(p):
 
 def as_written(v):
     """A value parsed with its numbers as doubles, from canonical text, with each number as that text writes it: a
-    double JCS writes without a fraction or an exponent, an integral one below 10^21, is an integer."""
-    if isinstance(v, float) and v == int(v) and abs(v) < 1e21:
+    double JCS writes without a fraction or an exponent, an integral one below 10^21, is an integer. A Double, which a
+    change value wrote with one, stays a double."""
+    if type(v) is float and v == int(v) and abs(v) < 1e21:
         return int(v)
     if isinstance(v, list):
         return [as_written(x) for x in v]
@@ -704,7 +739,7 @@ def as_written(v):
 
 def fed_leaf(l):
     """A decoded leaf as fed.py reads it: its value only when its key was there, its numbers as written (an action's
-    leaves are parsed as doubles from its canonical entry; a change value's numbers are integers already)."""
+    leaves are parsed as doubles from its canonical entry; a change value's are integers or Doubles already)."""
     out = {"key": l["key"], "proof": l["proof"]}
     if l["value"] is not ABSENT:
         out["value"] = as_written(l["value"])
@@ -3466,7 +3501,14 @@ class State:
     def child_genesis(self, value):
         """A child.create value: the child's signed genesis, on rules 6 naming this swarm as its parent, founded by one
         of its voters with the key it votes with, with a majority witness quorum and the standbys an anchor needs."""
-        read_value(value, struct(genesis=ANY))
+        g = read_value(value, struct(genesis=ANY))["genesis"]
+        try:
+            if isinstance(g, dict) and isinstance(g.get("parts") or [], list):
+                _numbers(g, A2A_MESSAGE)
+                _numbers(wire.meta_of(g), SWARM_META)
+                _numbers(raw_action(g), GENESIS6)
+        except Bad:
+            raise rule("child genesis: a number it reads is written with a fraction or an exponent")
         try:
             msg = jcs.parse(value.encode("utf-8"))["genesis"]
         except (ValueError, KeyError, TypeError):

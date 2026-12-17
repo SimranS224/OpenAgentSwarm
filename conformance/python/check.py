@@ -340,7 +340,7 @@ def run(root):
     for path in paths:
         rel = os.path.relpath(path, root)
         raw = open(path, "rb").read()
-        f = json.loads(raw)
+        f = json.loads(raw, object_pairs_hook=jcs.pairs_keep)
         if f.get("format") != FORMAT:
             failures.append("%s: format %r" % (rel, f.get("format")))
             continue

@@ -133,7 +133,11 @@ stop, gated on the rules in force like the rest of rules 4, so rules 1 to 3 read
 - **Change values.** A `policy.set`, `charter.set`, `role.*` or `member.describe` value is exactly one JSON value with
   only white space around it, where a `policy.set` value was read to its first JSON value and what followed ignored,
   and the rules-4 types took one followed by a stray `}` or `]`. Its fields are read by exact names, and a field it
-  doesn't have is refused, as before.
+  doesn't have is refused, as before. A number in a field read as an integer is written as one (not `3.0` or `1e3`).
+  What a value keeps as JSON, rules 6's leaves' values and a `child.create`'s genesis, is read only where the rules
+  read it (a leaf's value in its canonical form, a genesis as its signed message, swarm metadata and action), so
+  elsewhere in it a number may be written in any form a double holds; and since JCS refuses a repeated key, a leaf
+  whose value repeats one refuses the value.
 - **Profile descriptions** are cut at the last whole UTF-8 character within 500 bytes, not at byte 500, which left a
   character's first bytes that the root then wrote as U+FFFD.
 - **Standbys.** A standby's `vkey` must be the note key of its `key` under its name, in the genesis and in a

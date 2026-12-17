@@ -1,6 +1,7 @@
 package fed_test
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"flag"
@@ -266,6 +267,22 @@ func TestFederationVectorsCurrent(t *testing.T) {
 	})
 	crafted("a negative witness quorum", false, func(cc *fedtest.Child) (int, []byte) {
 		return setPolicy(cc, func(p map[string]any) { p["witness_quorum"] = -1 })
+	})
+	crafted("fields nothing reads hold any number a double holds, in any form", true,
+		func(cc *fedtest.Child) (int, []byte) {
+			setPolicy(cc, func(p map[string]any) {
+				p["x"], p["y"] = 1.5, 1e21
+				entry(p, "witnesses", 0)["weight"] = 0.25
+			})
+			v, _, _ := cc.State.Prove("policy")
+			return 2, bytes.Replace(v, []byte("1e+21"), []byte("1e21"), 1)
+		})
+	crafted("a policy leaf that repeats a key", false, func(cc *fedtest.Child) (int, []byte) {
+		return 2, append([]byte(`{"listed":true,`), cc.Policy()[1:]...)
+	})
+	crafted("a witness that repeats a key", false, func(cc *fedtest.Child) (int, []byte) {
+		w := cc.Witnesses[0].Name
+		return 2, bytes.Replace(cc.Policy(), []byte(`"name":"`+w+`"`), []byte(`"name":"x","name":"`+w+`"`), 1)
 	})
 	crafted("a parent leaf that isn't a string", false, func(cc *fedtest.Child) (int, []byte) {
 		cc.State.Set("parent", []byte("false"))

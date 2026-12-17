@@ -17,6 +17,21 @@ def _pairs(pairs):
     return out
 
 
+class Repeated(dict):
+    """An object whose text repeats a key, its last value kept: a reader that leaves it unread may take it, as Go's
+    json.RawMessage does, but it has no canonical form."""
+
+
+def pairs_keep(pairs):
+    """An object_pairs_hook that keeps a repeated key's last value and marks the object Repeated."""
+    out = {}
+    for k, v in pairs:
+        if k in out and not isinstance(out, Repeated):
+            out = Repeated(out)
+        out[k] = v
+    return out
+
+
 def _constant(name):
     raise JCSError("not JSON: " + name)
 
@@ -111,7 +126,10 @@ def _write(v, out):
     elif v is False:
         out.append("false")
     elif isinstance(v, (int, float)):
-        out.append(number(float(v)))
+        try:
+            out.append(number(float(v)))
+        except OverflowError:
+            raise JCSError("number out of range")
     elif isinstance(v, str):
         out.append(_string(v))
     elif isinstance(v, list):
@@ -121,6 +139,8 @@ def _write(v, out):
                 out.append(",")
             _write(x, out)
         out.append("]")
+    elif isinstance(v, Repeated):
+        raise JCSError("an object repeats a key")
     elif isinstance(v, dict):
         out.append("{")
         for i, k in enumerate(sorted(v, key=lambda key: key.encode("utf-16-be"))):
@@ -135,7 +155,7 @@ def _write(v, out):
 
 
 def canonical(v):
-    """The canonical bytes of a parsed value."""
+    """The canonical bytes of a parsed value; JCSError for one that has none, such as an object that repeats a key."""
     out = []
     _write(v, out)
     return "".join(out).encode("utf-8")
