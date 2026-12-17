@@ -268,7 +268,7 @@ func sameButIDs(t *testing.T, a, b *State, ida, idb string) {
 		jb[from:min(len(jb), i+120)])
 }
 
-// TestPersonEntriesUnderOlderRules logs personLog under rules 0 to 5 and checks each person entry is applied, as is
+// TestPersonEntriesUnderOlderRules logs personLog under rules 0 to 6 and checks each person entry is applied, as is
 // its twin without what rules 7 adds, and leaves the same state, and that the proposal applies.
 func TestPersonEntriesUnderOlderRules(t *testing.T) {
 	for r := 0; r <= 6; r++ {

@@ -2,13 +2,16 @@ package fed_test
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"flag"
+	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/earakely-scale/OpenAgentSwarm/internal/conformance"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/fed"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/fed/fedtest"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/tlog"
 )
 
@@ -177,6 +180,111 @@ func TestFederationVectorsCurrent(t *testing.T) {
 		Checkpoint: string(both), Leaves: h.AnchorLeaves()})
 	add("new witnesses on their own word", false, anchorVector{Child: child, Keys: k, Standbys: 1,
 		Checkpoint: string(onlyNew), Leaves: h.AnchorLeaves()})
+
+	// Leaves no swarm's state writes, under a root that holds them: the anchor reads the child's leaves by their fields'
+	// exact names, and its counts and strings by their JSON types, as the Python checker does. edit changes the child's
+	// state map and may give one leaf as the vector carries it, raw, which checks in its canonical form.
+	crafted := func(name string, valid bool, edit func(cc *fedtest.Child) (leaf int, raw []byte)) {
+		t.Helper()
+		cc := fedtest.New(child, parent, "vectors", 3, 2, 2)
+		cc.Append("e", 5)
+		leaf, raw := edit(cc)
+		v := anchorVector{Child: child, Keys: cc.Keys(), Standbys: 1, Checkpoint: string(cc.Checkpoint(2, 1)),
+			Leaves: cc.AnchorLeaves()}
+		if raw != nil {
+			v.Leaves[leaf].Value = raw
+		}
+		add(name, valid, v)
+	}
+	canon := func(v any) []byte {
+		b, err := proto.Canonical(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	policy := func(cc *fedtest.Child) map[string]any {
+		var p map[string]any
+		if err := json.Unmarshal(cc.Policy(), &p); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	setPolicy := func(cc *fedtest.Child, edit func(p map[string]any)) (int, []byte) {
+		p := policy(cc)
+		edit(p)
+		cc.State.Set("policy", canon(p))
+		return 0, nil
+	}
+	entry := func(p map[string]any, field string, i int) map[string]any {
+		return p[field].([]any)[i].(map[string]any)
+	}
+	var decoys []any
+	for i := range 3 {
+		d := fedtest.Key(fmt.Sprintf("d%d.example", i+1), fmt.Sprintf("decoy/%d", i))
+		decoys = append(decoys, map[string]any{"name": d.Name, "url": "https://" + d.Name, "vkey": d.CosignVKey()})
+	}
+	crafted("a policy naming its witnesses only up to case names none", false, func(cc *fedtest.Child) (int, []byte) {
+		return setPolicy(cc, func(p map[string]any) { p["Witnesses"] = p["witnesses"]; delete(p, "witnesses") })
+	})
+	crafted("witnesses named exactly, and others under a key naming them up to case after them, are the exact ones",
+		true, func(cc *fedtest.Child) (int, []byte) {
+			p := policy(cc)
+			exact := canon(p)
+			p["Witnesses"] = decoys
+			cc.State.Set("policy", canon(p))
+			return 2, fmt.Appendf(nil, `%s,"Witnesses":%s}`, exact[:len(exact)-1], canon(decoys))
+		})
+	crafted("witnesses named exactly, and others under a key naming them under Unicode folding, which canonical order "+
+		"puts after them, are the exact ones", true, func(cc *fedtest.Child) (int, []byte) {
+		return setPolicy(cc, func(p map[string]any) { p["witne\u017f\u017fes"] = decoys })
+	})
+	crafted("witnesses whose vkeys are named only up to case have none", false, func(cc *fedtest.Child) (int, []byte) {
+		return setPolicy(cc, func(p map[string]any) {
+			for i := range p["witnesses"].([]any) {
+				w := entry(p, "witnesses", i)
+				w["VKey"] = w["vkey"]
+				delete(w, "vkey")
+			}
+		})
+	})
+	crafted("a standby whose key is named only up to case has none", true, func(cc *fedtest.Child) (int, []byte) {
+		return setPolicy(cc, func(p map[string]any) {
+			sb := entry(p, "standbys", 0)
+			sb["Key"] = sb["key"]
+			delete(sb, "key")
+		})
+	})
+	crafted("a witness whose name is null has none", true, func(cc *fedtest.Child) (int, []byte) {
+		return setPolicy(cc, func(p map[string]any) { entry(p, "witnesses", 0)["name"] = nil })
+	})
+	crafted("a witness whose name isn't a string", false, func(cc *fedtest.Child) (int, []byte) {
+		return setPolicy(cc, func(p map[string]any) { entry(p, "witnesses", 0)["name"] = 5 })
+	})
+	crafted("standbys that aren't a list", false, func(cc *fedtest.Child) (int, []byte) {
+		return setPolicy(cc, func(p map[string]any) { p["standbys"] = false })
+	})
+	crafted("a negative witness quorum", false, func(cc *fedtest.Child) (int, []byte) {
+		return setPolicy(cc, func(p map[string]any) { p["witness_quorum"] = -1 })
+	})
+	crafted("a parent leaf that isn't a string", false, func(cc *fedtest.Child) (int, []byte) {
+		cc.State.Set("parent", []byte("false"))
+		return 0, nil
+	})
+	tenure := func(n int, raw string) func(cc *fedtest.Child) (int, []byte) {
+		return func(cc *fedtest.Child) (int, []byte) {
+			cc.Tenure = n
+			cc.Sync()
+			if raw == "" {
+				return 0, nil
+			}
+			return 1, []byte(raw)
+		}
+	}
+	crafted("a tenure the parent holds", true, tenure(1, ""))
+	crafted("a tenure written with a fraction isn't one", false, tenure(1, "1.0"))
+	crafted("a tenure written with an exponent isn't one", false, tenure(1, "1e0"))
+	crafted("a tenure past 2^53 isn't one", false, tenure(1<<53+2, ""))
 
 	var forks []forkVector
 	addFork := func(name string, want bool, v forkVector) {

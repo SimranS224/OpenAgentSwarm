@@ -37,7 +37,8 @@ and rules-5 property tests count (`reached4`, `reached5`), every kind applied an
 they are `randomLogRules(seed, 240, 6)` for the seeds in `vectorSeeds6`, which reach every federation situation
 `reached6` counts (a child created, passed, conflicted, rejected, forked and retired, a rebind open, a task delegated
 and cited, an anchor settled, after an exit too, a live swarm adopted, a parent.set applied, the federation policy set
-by vote), and `vectors-fed.json` is the logs `fedVectors` drives; each
+by vote), and `vectors-fed.json` and `vectors-unknown-kinds.json` are the logs `fedVectors` and
+`unknownKindVectors(6)` drive; each
 `vectors-*` file is the logs one group of hand-written vectors (`rules4Vectors`, `rules5Vectors`, `committeeVectors`,
 `vouchVectors`, `vectorGroups` names the groups) drives, recorded entry by entry as each vector runs under the default
 profile, with keys and message ids derived from the vector's name (`newKey`, `newMessage`) and each entry replayed from
@@ -198,11 +199,17 @@ swarm id, the `keys` the parent holds for it (`host_key`, `tenure`, `witnesses` 
 the `leaves` (`host_key`, `tenure`, `policy` and `parent`, each `key`, its `value` when present and its map `proof`),
 and, after a first anchor, the `last` anchor's `size` and base64 `root` with the `consistency` proof from it; `valid`
 says whether the parent's rules take it, and a valid one gives `keys_after` (the keys the parent holds next), the
-`parent` the child names and the `state` root. A leaf's value is its JCS form, which a reader rebuilds from the JSON.
-The invalid ones fall short of the witness quorum or of a standby's cosignature, prove the leaves out of order or
-changed, are of another child, name another host in the tenure held or, at an exit, a host no standby held or only the
-new host's own line as a standby's, don't extend the last anchor, repeat its size, or name new witnesses only they
-cosigned.
+`parent` the child names and the `state` root. A leaf's value checks in its JCS form, which a reader rebuilds from the
+JSON, and is read as the vector writes it: a few carry one in another form (a key after those canonical order puts
+it before, a tenure written `1.0` or `1e0`). The invalid ones fall short of the witness quorum or of a standby's
+cosignature, prove the leaves out of order or changed, are of another child, name another host in the tenure held
+or, at an exit, a host no standby held or only the new host's own line as a standby's, don't extend the last anchor,
+repeat its size, or name new witnesses only they cosigned. Others hold leaves no swarm's state writes, read by their
+fields' exact names and types ([rules-6/federation.md](rules-6/federation.md#what-the-parents-rules-check), step 3):
+witnesses or their vkeys named only up to case, a witness's name that isn't a string, standbys that aren't a list, a
+negative witness quorum, a parent that isn't a string, and a tenure written with a fraction or an exponent or past
+2^53; and valid ones read the exact field beside one named up to case or under Unicode folding, and a standby's key
+named only up to case, or a witness's name that is null, as empty.
 
 ### `child-fork` (`fed/forks.json`)
 
@@ -321,7 +328,7 @@ and an entry may carry `index`, the index it was applied at, when that isn't its
 tries an entry the rules refuse and then logs another at the same index, as a host that logs only what its replica
 takes would. A refused entry at index i leaves the entry count at i + 1, and so does the entry after it at i.
 
-### `state-logs` (`state4/vectors-*.json`, `state5/vectors-*.json`, `state6/vectors-fed.json`)
+### `state-logs` (`state4/vectors-*.json`, `state5/vectors-*.json`, `state6/vectors-*.json`)
 
 Many logs in one file: `description`, `applies`, `default_beacon`, and `vectors`, each a log with its `name` (the
 hand-written vector's), `profile` (`default`: the design's windows and durations), `swarm`, `entries` and

@@ -2,16 +2,19 @@ package state
 
 import "strings"
 
-// unknownKindVectors are the rules-4 and rules-5 vectors of challengeVariants: a challenge and the verdicts on it in
-// every form, and repair tasks naming it, which the rules keep as unknown kinds and an unread field, changing nothing
-// but their authors' chains.
+// unknownKindVectors are the rules-4, rules-5 and rules-6 vectors of challengeVariants: a challenge and the verdicts
+// on it in every form, and repair tasks naming it, which the rules keep as unknown kinds and an unread field, changing
+// nothing but their authors' chains.
 func unknownKindVectors(rules int) func() []vector {
 	return func() []vector {
 		return []vector{
 			{"challenges/every form of a challenge and a verdict is an unknown kind", func(c *vctx) {
 				v := c.world("all", 2)
-				if rules == 5 {
+				switch rules {
+				case 5:
 					v, _ = c.world5("all", 2)
+				case 6:
+					v = c.world("all", 2, func(g *Genesis) { g.Rules = 6 })
 				}
 				f, alice, bob := v.founder, v.by["m00"], v.by["m01"]
 				mustOK(c.t, v.apply(f, map[string]any{"oas": "task.create", "title": "Do a thing"}, ""))

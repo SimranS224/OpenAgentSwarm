@@ -51,7 +51,7 @@ func challengeVariants(task string) []map[string]any {
 // (docs/protocol.md, "Challenges and retraction") needs no rules change, and a repair task's challenge field changes
 // nothing either. The state vectors (edge-challenges-r*, vectors-unknown-kinds) hold other implementations to it.
 func TestChallengesAreUnknownKinds(t *testing.T) {
-	for _, rules := range []int{0, 1, 2, 3, 4, 5} {
+	for _, rules := range []int{0, 1, 2, 3, 4, 5, 6} {
 		w, founder := newWorldRules(t, "open", rules)
 		mustOK(t, w.tick(1000))
 		alice := join(t, w, "alice", "")

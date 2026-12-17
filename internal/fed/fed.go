@@ -132,20 +132,6 @@ type Checked struct {
 	Parent     string
 }
 
-// childPolicy is what the parent reads of a child's policy leaf.
-type childPolicy struct {
-	Standbys []struct {
-		Name string `json:"name"`
-		Key  string `json:"key"`
-		VKey string `json:"vkey"`
-	} `json:"standbys"`
-	Witnesses []struct {
-		Name string `json:"name"`
-		VKey string `json:"vkey"`
-	} `json:"witnesses"`
-	WitnessQuorum int `json:"witness_quorum"`
-}
-
 // Origin splits a checkpoint origin, <name>/s/<swarm>/<tenure>, into its parts.
 func Origin(origin string) (name, swarm string, tenure int, err error) {
 	name, rest, ok := strings.Cut(origin, "/s/")
@@ -245,27 +231,58 @@ func readLeaves(signed []byte, leaves []Leaf) (state string, got Keys, parent st
 			return "", got, "", err
 		}
 	}
-	var pol childPolicy
-	if leaves[0].Value == nil || json.Unmarshal(leaves[0].Value, &got.HostKey) != nil {
+	var hostKey *string
+	if leaves[0].Value == nil || json.Unmarshal(leaves[0].Value, &hostKey) != nil || hostKey == nil {
 		return "", got, "", errors.New("the child's host_key leaf isn't a key")
 	}
-	if leaves[1].Value != nil && (json.Unmarshal(leaves[1].Value, &got.Tenure) != nil || got.Tenure < 0) {
+	got.HostKey = *hostKey
+	if leaves[1].Value != nil && (json.Unmarshal(leaves[1].Value, &got.Tenure) != nil || !isCount(got.Tenure)) {
 		return "", got, "", errors.New("the child's tenure leaf isn't a tenure")
 	}
-	if leaves[2].Value == nil || json.Unmarshal(leaves[2].Value, &pol) != nil {
+	var ok bool
+	if got.Witnesses, got.WitnessQuorum, got.Standbys, ok = readPolicy(leaves[2].Value); !ok {
 		return "", got, "", errors.New("the child's policy leaf isn't a policy")
 	}
 	if leaves[3].Value != nil && json.Unmarshal(leaves[3].Value, &parent) != nil {
 		return "", got, "", errors.New("the child's parent leaf isn't a swarm id")
 	}
-	for _, w := range pol.Witnesses {
-		got.Witnesses = append(got.Witnesses, Witness{Name: w.Name, VKey: w.VKey})
-	}
-	got.WitnessQuorum = pol.WitnessQuorum
-	for _, sb := range pol.Standbys {
-		got.Standbys = append(got.Standbys, Standby{Name: sb.Name, Key: sb.Key, VKey: sb.VKey})
-	}
 	return state, got, parent, nil
+}
+
+// isCount says whether n is a count a leaf may hold: from 0 to 2^53, the integers JCS writes exactly.
+func isCount(n int) bool { return n >= 0 && n <= 1<<53 }
+
+// readPolicy reads the witnesses, witness quorum and standbys of a child's policy leaf by their exact names, as the
+// rules read a cited child task and the Python checker reads every leaf: a key that names one of them only up to case,
+// or under Unicode folding, is no such field, and the policy's other fields are left unread. The policy is an object;
+// a field that is absent or null is empty; a witness or standby is an object, and its name and keys are strings.
+func readPolicy(raw json.RawMessage) (ws []Witness, quorum int, sbs []Standby, ok bool) {
+	pol, err := object(raw)
+	if raw == nil || err != nil || pol == nil {
+		return nil, 0, nil, false
+	}
+	var rawWs, rawSbs []json.RawMessage
+	if fields(pol, map[string]any{"witnesses": &rawWs, "witness_quorum": &quorum, "standbys": &rawSbs}) != nil ||
+		!isCount(quorum) {
+		return nil, 0, nil, false
+	}
+	for _, r := range rawWs {
+		var w Witness
+		m, err := object(r)
+		if err != nil || m == nil || fields(m, map[string]any{"name": &w.Name, "vkey": &w.VKey}) != nil {
+			return nil, 0, nil, false
+		}
+		ws = append(ws, w)
+	}
+	for _, r := range rawSbs {
+		var sb Standby
+		m, err := object(r)
+		if err != nil || m == nil || fields(m, map[string]any{"name": &sb.Name, "key": &sb.Key, "vkey": &sb.VKey}) != nil {
+			return nil, 0, nil, false
+		}
+		sbs = append(sbs, sb)
+	}
+	return ws, quorum, sbs, true
 }
 
 // ProvedKeys is the keys a checkpoint's own leaves name, for a parent's voters to take a child's checkpoint on its own

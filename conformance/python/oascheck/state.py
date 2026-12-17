@@ -690,11 +690,24 @@ def check_federation(p):
         raise rule("federation: max_children is at most %d" % MAX_MAX_CHILDREN)
 
 
+def as_written(v):
+    """A value parsed with its numbers as doubles, from canonical text, with each number as that text writes it: a
+    double JCS writes without a fraction or an exponent, an integral one below 10^21, is an integer."""
+    if isinstance(v, float) and v == int(v) and abs(v) < 1e21:
+        return int(v)
+    if isinstance(v, list):
+        return [as_written(x) for x in v]
+    if isinstance(v, dict):
+        return type(v)((k, as_written(x)) for k, x in v.items())
+    return v
+
+
 def fed_leaf(l):
-    """A decoded leaf as fed.py reads it: its value only when its key was there."""
+    """A decoded leaf as fed.py reads it: its value only when its key was there, its numbers as written (an action's
+    leaves are parsed as doubles from its canonical entry; a change value's numbers are integers already)."""
     out = {"key": l["key"], "proof": l["proof"]}
     if l["value"] is not ABSENT:
-        out["value"] = l["value"]
+        out["value"] = as_written(l["value"])
     return out
 
 
