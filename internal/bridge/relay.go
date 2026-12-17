@@ -160,9 +160,9 @@ func (b *Bridge) refusesLocked(id string, m proto.Message) error {
 // refusalShared says whether this replica, brought up to what the host serves, refuses m as the host just did. A
 // message that lost a race, such as a claim of a task another member claimed a moment before, is refused for a reason
 // the log holds: once the replica holds that entry the refusal is shared, and only a refusal the log doesn't explain
-// goes to the relay.
-func (b *Bridge) refusalShared(ctx context.Context, m proto.Message) bool {
-	if b.replicaRejects(m) {
+// goes to the relay. rejected is the replica's verdict on m before any catch-up since the host's answer.
+func (b *Bridge) refusalShared(ctx context.Context, m proto.Message, rejected bool) bool {
+	if rejected {
 		return true
 	}
 	// A vote is judged on the replica it was signed against: one the host refused in its proposal's closing round must
@@ -201,14 +201,19 @@ func (b *Bridge) deliver(ctx context.Context, m proto.Message) (Result, error) {
 	res, err := SendMessage(ctx, b.client, b.swarmURL(), m)
 	if err != nil {
 		var hr *HostRefusal
-		if errors.As(err, &hr) && hr.Code != rateLimited {
+		if errors.As(err, &hr) && hr.Code == rateLimited {
+			return Result{}, err
+		}
+		if errors.As(err, &hr) {
+			// The replica's verdict before loggedAlready catches up: a vote is judged on the replica it was signed against.
+			rejected := b.replicaRejects(m)
 			if res, ok := b.loggedAlready(ctx, m); ok {
 				b.keepLoggedUploads(m, res.Index)
 				return res, nil
 			}
-		}
-		if errors.As(err, &hr) && (hr.Code == rateLimited || b.refusalShared(ctx, m)) {
-			return Result{}, err
+			if b.refusalShared(ctx, m, rejected) {
+				return Result{}, err
+			}
 		}
 		return b.toRelay(ctx, m, id, err)
 	}
