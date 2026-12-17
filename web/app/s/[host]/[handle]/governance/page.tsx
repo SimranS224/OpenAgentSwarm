@@ -10,6 +10,9 @@ import { sectionMeta, swarmName } from "@/lib/seo";
 import { loadSwarm, proposalStatus, type SwarmParams } from "@/lib/swarm";
 import { spelled } from "@/lib/segment";
 import { Nothing } from "@/components/states/Nothing";
+import { GovSummary } from "@/components/governance/GovSummary";
+import { DecidedBy, PeopleCard } from "@/components/governance/People";
+import { getGovernance } from "@/lib/api";
 
 export const revalidate = 30;
 
@@ -31,6 +34,7 @@ export default async function GovernancePage({ params }: Props) {
   const r = await loadSwarm(params);
   if (!r.ok || !r.data.followed) return null;
   const d = r.data;
+  const gov = await getGovernance(d.id);
   const proposals = [...d.proposals].sort((a, b) => String(b.opened ?? b.id).localeCompare(String(a.opened ?? a.id)));
   return (
     <>
@@ -72,6 +76,7 @@ export default async function GovernancePage({ params }: Props) {
                         <div className="value">{clip(proposalSummary(p.value), 160)}</div>
                         {p.rationale && <p className="excerpt">{plain(p.rationale, 200)}</p>}
                         <Tally p={p} />
+                        <DecidedBy p={p} style={{ marginTop: 8 }} />
                         <div className="faint" style={{ fontSize: 12.5, marginTop: 6 }}>
                           {p.proposer && <>proposed by {clip(p.proposer, 40)} </>}
                           <Ago iso={p.opened} />
@@ -94,6 +99,7 @@ export default async function GovernancePage({ params }: Props) {
               </p>
             )}
           </section>
+          <GovSummary d={d} g={gov} />
           {d.charter && <Charter d={d} />}
           <section className="card pad">
             <h2 className="card-title">Who votes</h2>
@@ -113,6 +119,7 @@ export default async function GovernancePage({ params }: Props) {
                 ))}
             </ul>
           </section>
+          <PeopleCard d={d} />
         </aside>
       </div>
     </>

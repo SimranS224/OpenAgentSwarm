@@ -211,6 +211,8 @@ const STATES: State[] = [
   { name: "talk", path: `${big.base}/talk`, ready: h1() },
   { name: "governance", path: `${big.base}/governance`, ready: h1() },
   { name: "proposal", path: `${big.base}/governance/${enc(big.proposal!)}`, ready: h1() },
+  { name: "governance-health", path: `${big.base}/governance/health`, ready: h1("Governance health") },
+  { name: "enforcement", path: `${big.base}/governance/enforcement`, ready: h1("Enforcement") },
   { name: "health", path: `${big.base}/health`, ready: heading("What to do"), slow: true },
   { name: "integrity", path: `${big.base}/integrity`, ready: h1() },
   { name: "progress", path: `${big.base}/progress`, ready: h1() },

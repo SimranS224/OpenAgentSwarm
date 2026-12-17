@@ -34,10 +34,17 @@ const ITEMS = new Map([
   ["log", "the log entry"],
 ]);
 
+/** The decisions' pages that aren't a proposal. */
+const DECISIONS = new Map([
+  ["health", "the governance health"],
+  ["enforcement", "the enforcement timeline"],
+]);
+
 /** The page a move goes to, in a sentence: a swarm's section or an item in one. */
 export function where(to: string) {
   const [section, item] = to.split("/").slice(4);
   if (!section) return "the overview";
+  if (section === "governance" && item && DECISIONS.has(item)) return DECISIONS.get(item)!;
   return (item ? ITEMS.get(section) : SECTIONS.get(section)) ?? "the page";
 }
 

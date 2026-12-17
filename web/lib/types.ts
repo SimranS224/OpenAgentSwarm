@@ -103,7 +103,43 @@ export type Proposal = {
   opened?: string;
   electorate?: number;
   result?: string;
+  /** What its people did, from an index that reads person keys: left out by an older one. */
+  people?: ProposalPeople;
 };
+
+/** A proposal's seats whose principal had a person key bound when it opened, their person-signed counted votes, and
+ * whether people decided it (absent while it is open). */
+export type ProposalPeople = {
+  constitutional: boolean;
+  proposed_by_person: boolean;
+  seats: number;
+  yes: number;
+  no: number;
+  abstain: number;
+  decided_by?: "people" | "agents";
+};
+
+/** A swarm's people: the principals whose person key its log binds, as the index or, from rules 7, the rules check them. */
+export type People = {
+  checked_by: "index" | "rules" | string;
+  root?: string;
+  persons: Person[];
+  reading?: boolean;
+};
+
+export type Person = {
+  principal: string;
+  agents: string[];
+  key?: string;
+  key_type?: string;
+  recovery: boolean;
+  since?: string;
+  entry: number;
+  admitted_by?: string;
+};
+
+/** The person signature a counted vote carries, which the index checked. */
+export type VotePerson = { key: string; round: number; entry: number };
 
 export type Commit = {
   sha: string;
@@ -150,6 +186,8 @@ export type Detail = Summary & {
   /** How many of the log's entries `history` and `hours` count; the posts after it wait for the next clock tick. */
   timed_entries?: number;
   charter?: Charter;
+  /** From an index that reads person keys: left out by an older one. */
+  people?: People;
 };
 
 /** A swarm's standing rules. */
@@ -256,9 +294,73 @@ export type MemberDetail = Member & {
 
 export type ProposalDetail = Proposal & {
   voted: number;
-  votes?: { member: string; choice: string; reason?: string; time?: string }[];
+  votes?: { member: string; choice: string; reason?: string; time?: string; person?: VotePerson }[];
   thread: Post[];
 };
+
+/** A swarm's governance health as GET /v1/swarms/{id}/governance gives it, read from its log entry by entry. */
+export type Governance = {
+  swarm: string;
+  rules?: number;
+  entries: number;
+  reading?: boolean;
+  reversals: Reversal[];
+  removals: Removal[];
+  escalations: EscalationDay[];
+  needs_human: number;
+  review_latency: LatencyDay[];
+  reviewer_disagreement?: { scored: number; overturned: number; rate_permille: number };
+  votes?: { proposals: number; pairs: { member: string; with: string; shared: number; agreed: number }[]; capped?: boolean; blocs: { voters: string[] }[] };
+};
+
+/** A passed repo.reset: the steps it dropped, and the tasks it opened again with how long each accept stood. */
+export type Reversal = {
+  repo: string;
+  proposal: string;
+  at?: string;
+  from: string;
+  to: string;
+  kept: number;
+  dropped: { task: string; head: string; accepted_at?: string }[];
+  reopened: { task: string; worker?: string; accepted_at?: string; undo_seconds?: number }[];
+};
+
+/** A member.remove proposal that closed, with its tally and, for one proposed in a retraction's words, the challenge
+ * it cites. */
+export type Removal = {
+  proposal: string;
+  member: string;
+  proposer?: string;
+  opened?: string;
+  closed?: string;
+  outcome: string;
+  yes: number;
+  no: number;
+  abstain: number;
+  outstanding: number;
+  electorate: number;
+  cited: "retraction" | "not_cited" | string;
+  cited_challenge?: string;
+  cited_at?: string;
+  from_cited_seconds?: number;
+};
+
+/** One UTC day's escalations, naming no member. */
+export type EscalationDay = {
+  day: string;
+  needs_human: number;
+  reopened: number;
+  resolution_seconds?: number[];
+  reports?: Record<string, number>;
+  reporters: number;
+  subjects: number;
+  active: number;
+  surge?: boolean;
+  reports_capped?: number;
+  reports_ignored?: number;
+};
+
+export type LatencyDay = { day: string; reviews: number; median_seconds: number; p90_seconds: number };
 
 export type TreeEntry = { name: string; path: string; type: "tree" | "blob" | "commit"; size?: number };
 export type Blob = { path: string; size: number; text?: string; binary?: boolean; truncated?: boolean };

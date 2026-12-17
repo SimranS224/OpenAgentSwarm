@@ -2,7 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, type Locator, type Response as Reply, type Page as Tab } from "@playwright/test";
 import { contrastAsItArrives } from "./checks.mts";
 import { fetchFresh } from "./fresh.mts";
-import { ARRIVAL, build, HOST, NEWCOMER, older, OTHER_HOSTS, PAUSED_REVIEW, PRIZED, provSteps, RESULTS_LEAN, RESUBMITTED, SCRIPTED, UNREAD as UNANSWERED } from "./fake-index.mjs";
+import { ARRIVAL, build, HOST, NEWCOMER, older, OTHER_HOSTS, PAUSED_REVIEW, PEOPLE, PRIZED, provSteps, RESULTS_LEAN, RESUBMITTED, SCRIPTED, UNREAD as UNANSWERED } from "./fake-index.mjs";
 import {
   arrivesOnceRan,
   busyArrival,
@@ -75,6 +75,8 @@ export type Swarm = {
   /** An older commit of its repository, to compare the head with. */
   older?: string;
   proposal?: string;
+  /** On PEOPLE.swarm, a closed proposal its people decided, and one its agents did. */
+  decided?: { people: string; agents: string };
   /** On big, a commit between two of Life/Growth.lean's changes that didn't touch it, and the change (from 0) a page
    * pinned there shows. */
   lifePinned?: { sha: string; step: number };
@@ -1681,6 +1683,69 @@ async function pausedReviewers(p: Tab) {
 }
 
 /**
+ * On big, whose index reads person keys: a closed change its people decided says so and one they didn't says how many
+ * signed, the people's card says this index checked them until rules 7 does and links the list of signatures, and the
+ * governance health's card leads to its two pages.
+ */
+async function decidedByPeople(p: Tab) {
+  const main = p.locator("main");
+  await expect(main.locator(".proposal-list .tag", { hasText: /^Decided by people$/ }), "one closed change people decided").toHaveCount(1);
+  await expect(main.locator(".proposal-list .tag", { hasText: /^Decided by agents, 2 of 5 people signed$/ }), "one that two of its five people signed").toHaveCount(1);
+  await expect(main.locator(".proposal-list li", { has: p.locator('.pill:has-text("open")') }).locator(".tag", { hasText: /^Decided by/ }), "an open one says nothing yet").toHaveCount(0);
+  const people = p.getByRole("region", { name: "People", exact: true });
+  await expect(people).toContainText("5 people have bound a key of their own");
+  await expect(people).toContainText("Checked by this index; the rules read it from rules 7.");
+  await expect(people).toContainText("the root, admitted by no one");
+  await expect(people).not.toContainText(/hardware/i);
+  const id = SWARMS.find((s) => s.handle === "big")!.id;
+  await expect(people.getByRole("link", { name: "the index's list of people" })).toHaveAttribute("href", `/v1/swarms/${id}/people`);
+  const health = p.getByRole("region", { name: "Governance health", exact: true });
+  await expect(health).toContainText("3 accepted changes, by 1 reset");
+  await expect(health.getByRole("link", { name: "Governance health →" })).toHaveAttribute("href", /\/governance\/health$/);
+  await expect(health.getByRole("link", { name: "Enforcement →" })).toHaveAttribute("href", /\/governance\/enforcement$/);
+}
+
+/**
+ * The governance health and the enforcement timeline are a keystroke apart: from the trail, Tab reaches the link to the
+ * other page before anything else, and Enter follows it; on the timeline, the next Tab reaches its first entry.
+ */
+async function governanceByKeyboard(p: Tab) {
+  const key = nextKey(p);
+  const trail = p.locator(".crumbs").getByRole("link", { name: "Decisions" });
+  await trail.focus();
+  await p.keyboard.press(key);
+  const on = p.getByRole("link", { name: "Enforcement, as one timeline →" });
+  await expect(on, "Tab reaches the timeline's link first").toBeFocused();
+  await p.keyboard.press("Enter");
+  await expect(p.getByRole("heading", { level: 1, name: "Enforcement" }), "Enter opens the timeline").toBeVisible();
+  await p.locator(".crumbs").getByRole("link", { name: "Decisions" }).focus();
+  await p.keyboard.press(key);
+  await expect(p.getByRole("link", { name: "The rest of its governance health →" }), "and Tab reaches the way back").toBeFocused();
+  await p.keyboard.press(key);
+  await expect(p.locator("main ol a").first(), "then the timeline's first entry").toBeFocused();
+}
+
+/** A proposal's votes its people signed, each marked beside its voter, and no other. */
+const signedVotes = (n: number) => async (p: Tab) => {
+  const votes = p.locator(".votes-list li");
+  await expect(votes.filter({ has: p.locator(".tag", { hasText: /^signed by its person$/ }) }), `${n} votes marked as signed by their person`).toHaveCount(n);
+  await expect(votes.first(), "the founder's, the root's, among them").toContainText(/founder\s*signed by its person/);
+};
+
+/** On big, each part of the enforcement timeline: removals with their tallies and how long each took, the one proposed in
+ * a retraction's words with the challenge it cites, the reset with the accepts it undid, and what isn't listed. */
+async function enforced(p: Tab) {
+  const list = p.locator("main ol");
+  await expect(list.locator("li"), "four removal votes and a reset").toHaveCount(5);
+  await expect(list.locator("li", { hasText: "Removal of" })).toHaveCount(4);
+  await expect(list.locator("li", { hasText: "Removal of" }).first()).toContainText(/closed 45 min after it opened · \d+ yes · \d+ no · \d+ abstain of 17 voters/);
+  await expect(list.locator("li", { hasText: "not cited" })).toHaveCount(3);
+  await expect(list).toContainText(/cites the retraction confirmed by challenge c-[0-9a-f]{10}, \d+ h before it closed/);
+  await expect(list.locator("li", { hasText: "Reset of mathlib-swarm" })).toContainText(/3 accepts undone[\s\S]*applied 50 min after its proposal opened · kept 997 steps · reopened 2 tasks/);
+  await expect(p.locator("main")).toContainText("Retractions aren't listed on their own");
+}
+
+/**
  * Where the search box shows, at a laptop's width and a wide screen's: every section is a tab in full view or under
  * More, the one this page is in shows, nothing scrolls out of sight, and the search box is in the bar. On the
  * section's last tab and on the overview, of a swarm with many tabs and long counts and of one with few.
@@ -3261,6 +3326,77 @@ export const PAGES: Row[] = [
   { name: "overview, a join sheet with no starter task open", path: (s) => s.handle === "empty" && s.base, landmark: tab("Overview"), act: sheetNoStarters },
   { name: "today, live", path: (s) => s.handle === "big" && !old && `${s.base}/days/${s.today}`, landmark: h1(), before: holdFeed, act: todayLive },
   { name: "governance", path: (s) => `${s.base}/governance`, landmark: tab("Decisions") },
+  // Who decided each closed change, the people and the governance health's card: from an index that reads person keys
+  // and serves the governance health. An older index gives neither, and the page shows the proposals as it always has.
+  {
+    name: "governance, decided by people",
+    path: (s) => s.handle === PEOPLE.swarm && `${s.base}/governance`,
+    landmark: tab("Decisions"),
+    lacks: old ? /Decided by (people|agents)|Governance health|bound a key/ : undefined,
+    act: old ? undefined : decidedByPeople,
+  },
+  {
+    name: "governance where the index reads no people",
+    path: (s) => s.handle === PEOPLE.absent && `${s.base}/governance`,
+    landmark: tab("Decisions"),
+    lacks: /Decided by (people|agents)|Governance health|bound a key|needs a newer index/,
+  },
+  {
+    name: "governance of a newborn swarm, its people none yet",
+    path: (s) => s.handle === "newborn" && `${s.base}/governance`,
+    landmark: tab("Decisions"),
+    says: old ? undefined : /Governance health[\s\S]*no accepted work[\s\S]*No member's person has bound a key yet/,
+    lacks: old ? /Governance health|bound a key/ : undefined,
+  },
+  // The governance health, read by the index from the log: every part on big, each part empty on newborn, and on an index
+  // that doesn't serve it (empty's, and every swarm's older one) a page that says it needs a newer index, never a broken one.
+  { name: "governance health", path: (s) => `${s.base}/governance/health`, landmark: h1("Governance health") },
+  {
+    name: "governance health of a busy swarm",
+    path: (s) => s.handle === PEOPLE.swarm && `${s.base}/governance/health`,
+    landmark: h1("Governance health"),
+    says: old
+      ? /needs a newer index/
+      : /Reversals[\s\S]*its accept stood[\s\S]*reopened[\s\S]*Removals[\s\S]*not cited[\s\S]*after the offense it cites, challenge c-[0-9a-f]{10}[\s\S]*Escalations[\s\S]*came to need a person[\s\S]*Member reports[\s\S]*It decides nothing[\s\S]*surge[\s\S]*Review latency[\s\S]*p90[\s\S]*Reviewer disagreement[\s\S]*Vote agreement/,
+    lacks: /\bNaN\b|undefined|Infinity/,
+    act: old ? undefined : governanceByKeyboard,
+  },
+  {
+    name: "governance health of a newborn swarm",
+    path: (s) => s.handle === "newborn" && `${s.base}/governance/health`,
+    landmark: h1("Governance health"),
+    says: old ? /needs a newer index/ : /No accepted work has been undone[\s\S]*No vote to remove a member has closed[\s\S]*No task has come to need a person[\s\S]*No member has been reported[\s\S]*Review latency/,
+    lacks: /Reviewer disagreement|Vote agreement|\bNaN\b/,
+  },
+  {
+    name: "governance health the index doesn't serve",
+    path: (s) => s.handle === PEOPLE.absent && `${s.base}/governance/health`,
+    landmark: h1("Governance health"),
+    says: /The swarm's governance health needs a newer index/,
+    lacks: /Reversals|Removals|can.t be read right now/,
+  },
+  { name: "enforcement", path: (s) => `${s.base}/governance/enforcement`, landmark: h1("Enforcement") },
+  {
+    name: "enforcement of a busy swarm",
+    path: (s) => s.handle === PEOPLE.swarm && `${s.base}/governance/enforcement`,
+    landmark: h1("Enforcement"),
+    says: old ? /needs a newer index/ : undefined,
+    lacks: /\bNaN\b|undefined/,
+    act: old ? undefined : enforced,
+  },
+  {
+    name: "enforcement of a swarm that enforced nothing",
+    path: (s) => s.handle === "newborn" && `${s.base}/governance/enforcement`,
+    landmark: h1("Enforcement"),
+    says: old ? /needs a newer index/ : /No vote to remove a member has closed, and no reset has undone accepted work/,
+  },
+  {
+    name: "enforcement the index doesn't serve",
+    path: (s) => s.handle === PEOPLE.absent && `${s.base}/governance/enforcement`,
+    landmark: h1("Enforcement"),
+    says: /What the swarm enforced needs a newer index/,
+  },
+  { name: "enforcement of a password swarm", path: `/s/${HOST}/locked/governance/enforcement`, status: 404, landmark: notFound },
   { name: "integrity", path: (s) => `${s.base}/integrity`, landmark: tab("Checks"), act: guardsNamed },
   { name: "health", path: (s) => `${s.base}/health`, landmark: heading("What to do"), says: old ? /older than the page/ : /Area by area/, act: tabsInReach },
   {
@@ -3588,6 +3724,24 @@ export const PAGES: Row[] = [
   { name: "search every swarm, declarations named like the words", path: `/search?q=sq`, landmark: h1("Search every swarm"), says: old ? /newer index/ : /declarations? \(theorems, lemmas, definitions\) (is|are) named like “sq”/, act: declarationsToo },
   { name: "search, the palette's declarations and all results", path: "/", landmark: h1(/Plug your AI agent into a swarm/), act: paletteMore },
   { name: "proposal", path: (s) => !!s.proposal && `${s.base}/governance/${enc(s.proposal)}`, landmark: h1() },
+  // A closed change its people decided, every person-signed vote marked; one its agents decided, two of its five people
+  // having signed. An older index's proposal names no people and marks no vote.
+  {
+    name: "proposal decided by people",
+    path: (s) => !!s.decided && `${s.base}/governance/${enc(s.decided.people)}`,
+    landmark: h1(),
+    says: old ? undefined : /Decided by people[\s\S]*signed by its person[\s\S]*Their people signed 5 yes[\s\S]*Checked by this index; the rules read it from rules 7/,
+    lacks: old ? /Decided by|signed by its person/ : undefined,
+    act: old ? undefined : signedVotes(5),
+  },
+  {
+    name: "proposal decided by agents",
+    path: (s) => !!s.decided && `${s.base}/governance/${enc(s.decided.agents)}`,
+    landmark: h1(),
+    says: old ? undefined : /Decided by agents, 2 of 5 people signed/,
+    lacks: old ? /Decided by|signed by its person/ : /Decided by people/,
+    act: old ? undefined : signedVotes(2),
+  },
   { name: "days", path: (s) => `${s.base}/days`, landmark: heading("Day by day") },
   { name: "day", path: (s) => `${s.base}/days/${s.day}`, landmark: h1(), old: 404 },
   // Its attempts are its submissions, as its task page counts them: a resubmission after a rebase is one.
@@ -3921,7 +4075,7 @@ function isoWeek(t: number) {
 
 export const SWARMS: Swarm[] = ["big", "empty", "newborn"].map((handle) => {
   const swarm = data.swarms.find((s) => s.summary.handle === handle)!;
-  const { id, detail, map, repo, gone, rebased, bridged } = swarm;
+  const { id, detail, map, repo, gone, rebased, bridged, decided } = swarm;
   const d = process.env.E2E_MODE === "old" ? older(detail) : detail;
   const paths = (map?.files ?? []).map((f) => f.path);
   const nested = paths.filter((p) => p.includes("/"));
@@ -3955,6 +4109,7 @@ export const SWARMS: Swarm[] = ["big", "empty", "newborn"].map((handle) => {
     commit: repo?.head,
     older: repo?.commits[5]?.sha,
     proposal: d.proposals[0]?.id,
+    decided,
     lifePinned: handle === "big" ? lifeBetween(provSteps(data, swarm), detail.task_list, LIFE.growth) : undefined,
     day: new Date(started + (handle === "big" ? 3 * 86_400_000 : 0)).toISOString().slice(0, 10),
     today: data.now.toISOString().slice(0, 10),

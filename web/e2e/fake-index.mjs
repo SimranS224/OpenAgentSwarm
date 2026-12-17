@@ -19,6 +19,10 @@
  * Newborn's search answers as an index from before declarations did: it refuses kind=decls as a kind it doesn't know,
  * and its counts name none.
  *
+ * Every followed swarm has a governance health (/governance) and people (/people, and `people` on its view and its
+ * proposals), all empty on newborn but its review latency; big's hold every part (PEOPLE). Empty's answer 404 and its
+ * view gives no people, as an index from before them does, so its pages show the site without them.
+ *
  * On big, UNREAD names a member and a task whose own reads answer 503, as an index too loaded to answer them in time
  * does, while the swarm's lists name both: their pages show what the lists hold and say what couldn't be read. Its
  * declaration's definition answers 500, so that page has nothing to show and says the index isn't answering.
@@ -35,7 +39,8 @@
  *
  * Under /v1 it answers as a current index, its description (/v1/openapi.json) the site's copy of the index's. Under
  * /503/v1 it answers 503 to everything, as an index that is starting. Under /old/v1 it is an index from before the
- * per-task, per-member, code, timeline and stream endpoints: those 404 and the newer optional fields are left out.
+ * per-task, per-member, code, timeline, stream, governance and people endpoints: those 404 and the newer optional
+ * fields are left out.
  * Under /noblame/v1 it is a current index from before line provenance, as production's can be for a while: blame and
  * owners 404 and its description lists neither. Under /partial/v1 it is a current index too loaded to answer all of a
  * page's reads: the directory, each swarm's detail, its tasks and its files answer, the reads PARTIAL names answer
@@ -774,6 +779,151 @@ export function build(now = new Date(), { scale = false } = {}) {
   const quiet = [1, 2, 3, 4, 5, 6].map((n) => buildSmall(`quiet-${n}`, 2, 0, 0));
   const swarms = [buildBig(), buildSmall("empty", 1, 0, 0), buildSmall("newborn", 2, 2, 1), ...quiet, buildLocked()];
   if (scale) swarms.splice(1, 0, buildHuge({ NOW, at, iso, h, rng, HOST, swarmId: fakeSwarmId("huge") }));
+  for (const s of swarms) if (s.summary.followed && s.summary.handle !== PEOPLE.absent) governed(s);
+
+  /**
+   * A followed swarm's governance health and people, as a current index reads them from its log (internal/index's
+   * governance.go and people.go): nothing undone, removed, escalated or bound, and newborn's review latency from its
+   * accepts. Big has what each part holds: a reset that undid three accepts, four removal votes that closed, one
+   * proposed in a retraction's words, days that needed a person, a day whose reports surged, review latency, rules 5's
+   * disagreement and the vote agreement an index serves only when told to; and five people with keys, who decided
+   * one proposal (decided.people) and signed two votes of another (decided.agents), and one of the first proposal's. Made from what the swarm
+   * holds and never from the seeded random numbers, so nothing else in it moves. PEOPLE.absent's index answers 404 to
+   * both and gives no people, as one from before them does.
+   */
+  function governed(s) {
+    const d = s.detail;
+    s.governance = { swarm: s.id, rules: s.summary.rules ?? 1, entries: s.summary.entries, reversals: [], removals: [], escalations: [], needs_human: d.tasks.needs_human, review_latency: [] };
+    d.people = { checked_by: "index", persons: [] };
+    s.peopleLog = { swarm: s.id, checked_by: "index", entries: s.summary.entries, bindings: [], signatures: [], allowed_signers: "" };
+    const byDay = new Map();
+    for (const t of d.task_list) {
+      if (t.status !== "accepted" || !t.accepted_at || !t.submitted_at) continue;
+      const k = t.accepted_at.slice(0, 10);
+      byDay.set(k, [...(byDay.get(k) ?? []), (Date.parse(t.accepted_at) - Date.parse(t.submitted_at)) / 1000]);
+    }
+    if (s.summary.handle !== PEOPLE.swarm) {
+      s.governance.review_latency = [...byDay].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([day, xs]) => {
+        const sorted = xs.sort((a, b) => a - b);
+        const rank = (p) => sorted[Math.max(1, Math.ceil((p * sorted.length) / 100)) - 1];
+        return { day, reviews: sorted.length, median_seconds: rank(50), p90_seconds: rank(90) };
+      });
+      return;
+    }
+
+    const LABELLED = ["goal.set", "policy.set", "rules.set"];
+    const voters = d.member_list.filter((m) => m.voter);
+    const quiet = d.member_list.filter((m) => !m.voter && !m.founder);
+    const ps = d.proposals;
+    const byPeople = ps.find((p) => p.status === "applied" && LABELLED.includes(p.type) && p.yes >= 5);
+    const byAgents = ps.find((p) => p !== byPeople && p.status !== "open" && LABELLED.includes(p.type) && p.yes >= 2);
+    s.decided = { people: byPeople.id, agents: byAgents.id };
+    const day = (n) => iso(at(NOW, -n * 24 * 60)).slice(0, 10);
+    const key = (seed) => "SHA256:" + sha(`person/${seed}`).toString("base64").replace(/=+$/, "");
+    const pub = (seed) => "AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAI" + sha(`pub/${seed}`).toString("base64").replace(/=+$/, "");
+
+    // Five people, each answering for a voter (the fourth for a member without a vote too): the founder's the root,
+    // the rest admitted by one bound before them.
+    const persons = voters.slice(0, 5).map((v, k) => ({
+      principal: `anon:${h(`principal/${v.id}`, 16)}`,
+      agents: k === 3 ? [v.id, quiet[11].id] : [v.id],
+      key: key(v.id),
+      key_type: k % 2 ? "ssh-ed25519" : "sk-ssh-ed25519@openssh.com",
+      recovery: k % 2 === 0,
+      since: k ? iso(at(NOW, -2 * 24 * 60 + k * 20)) : iso(at(new Date(d.charter.started), 60)),
+      entry: 40 + k * 7,
+    }));
+    persons.forEach((p, k) => k && (p.admitted_by = persons[k - 1].principal));
+    d.people = { checked_by: "index", root: persons[0].principal, persons };
+    const personOf = new Map(persons.map((p) => [p.agents[0], p]));
+
+    // The votes people signed, as the index checked them: every person's on byPeople, two on byAgents, the founder's on
+    // the newest proposal, which is open.
+    const signers = new Map([
+      [byPeople.id, persons.length],
+      [byAgents.id, 2],
+      [ps[0].id, 1],
+    ]);
+    s.signed = new Map();
+    const signatures = [];
+    for (const p of ps) {
+      const signed = new Map();
+      const ballots = s.ballots.get(p.id) ?? [];
+      for (const b of ballots.slice(0, signers.get(p.id) ?? 0)) {
+        const who = personOf.get(b.member);
+        if (!who) continue;
+        const sig = { key: who.key, round: 5_120_400 + signatures.length * 3, entry: 1200 + signatures.length };
+        signed.set(b.member, sig);
+        signatures.push({ entry: sig.entry, kind: "vote.cast", proposal: p.id, member: b.member, principal: who.principal, key: who.key, round: sig.round, statement: `oas-person/v1 vote.cast ${s.id} ${p.id} ${b.choice} ${sig.round}`, signature: `-----BEGIN SSH SIGNATURE-----\n${sha(`sig/${p.id}/${b.member}`).toString("base64")}\n-----END SSH SIGNATURE-----` });
+      }
+      s.signed.set(p.id, signed);
+      const hidden = !!p.tally_hidden_until_round;
+      const choices = [...signed.keys()].map((m) => ballots.find((b) => b.member === m).choice);
+      const count = (c) => (hidden ? 0 : choices.filter((x) => x === c).length);
+      p.people = { constitutional: false, proposed_by_person: p === byPeople, seats: persons.length, yes: count("yes"), no: count("no"), abstain: count("abstain") };
+      if (p.status !== "open") p.people.decided_by = p === byPeople ? "people" : "agents";
+    }
+    s.peopleLog = {
+      swarm: s.id, checked_by: "index", entries: s.summary.entries,
+      bindings: persons.map((p, k) => ({ entry: p.entry, at: p.since, principal: p.principal, by: p.agents[0], key: p.key, key_type: p.key_type, ...(p.recovery ? { recovery: key(`recovery/${k}`) } : {}), ...(p.admitted_by ? { admitted_by: p.admitted_by } : {}), statement: `oas-person/v1 principal.person_key ${s.id} ${p.principal}`, signatures: [{ principal: p.principal, key: p.key, signature: `-----BEGIN SSH SIGNATURE-----\n${sha(`bind/${k}`).toString("base64")}\n-----END SSH SIGNATURE-----` }] })),
+      signatures: signatures.filter((x) => !ps.find((p) => p.id === x.proposal).tally_hidden_until_round),
+      allowed_signers: persons.map((p) => `${p.principal} namespaces="oas-person" ${p.key_type} ${pub(p.principal)}\n`).join(""),
+    };
+
+    // A reset of the repository by the oldest proposal that applied but these two, dropping three accepts, two of whose
+    // tasks it reopened.
+    const resetBy = [...ps].reverse().find((p) => p.status === "applied" && p !== byPeople && p !== byAgents);
+    const resetAt = at(new Date(resetBy.opened), 50);
+    const undoneTasks = d.task_list.filter((t) => t.status === "accepted" && t.accepted_at && Date.parse(t.accepted_at) < resetAt.getTime() - 3600_000).slice(-3);
+    const commits = s.repo.commits;
+    s.governance.reversals = [
+      {
+        repo: s.repo.name, proposal: resetBy.id, at: iso(resetAt), from: commits[0].sha, to: commits[3].sha, kept: s.repo.steps - 3,
+        dropped: undoneTasks.map((t, k) => ({ task: t.id, head: commits[2 - k].sha, accepted_at: t.accepted_at })),
+        reopened: undoneTasks.slice(0, 2).map((t) => ({ task: t.id, worker: t.worker, accepted_at: t.accepted_at, undo_seconds: (resetAt.getTime() - Date.parse(t.accepted_at)) / 1000 })),
+      },
+    ];
+
+    // Every removal vote that closed, the oldest first; the first proposed in a retraction's words, citing a challenge
+    // logged three hours before it opened.
+    s.governance.removals = [...ps]
+      .reverse()
+      .filter((p) => p.type === "member.remove" && p.status !== "open")
+      .map((p, k) => {
+        const closed = new Date(Math.min(Date.parse(p.opened) + 45 * 60_000, NOW.getTime()));
+        const r = {
+          proposal: p.id, member: quiet[k * 7 + 2].id, proposer: p.proposer, opened: p.opened, closed: iso(closed), outcome: p.status,
+          yes: p.yes, no: p.no, abstain: p.abstain, outstanding: p.outstanding, electorate: p.electorate, cited: "not_cited",
+        };
+        if (k === 0) {
+          const cited = at(new Date(p.opened), -180);
+          Object.assign(r, { cited: "retraction", cited_challenge: `c-${h(`challenge/${p.id}`)}`, cited_at: iso(cited), from_cited_seconds: (closed.getTime() - cited.getTime()) / 1000 });
+        }
+        return r;
+      });
+
+    // The last eight days' escalations: tasks that came to need a person, as many in all as wait for one now and those
+    // reopened since, and members' reports, which surged three days ago.
+    const came = [9, 6, 8, 5, 7, 4, 6, 5];
+    const reopened = [0, 2, 1, 3, 0, 1, 2, 0];
+    const reports = { 6: { kinds: { spam: 2, bug: 1 }, reporters: 2, subjects: 2 }, 3: { kinds: { injection: 4, spam: 3, abuse: 2 }, reporters: 5, subjects: 7, surge: true, reports_capped: 2, reports_ignored: 1 }, 1: { kinds: { fraud: 1 }, reporters: 1, subjects: 1 } };
+    const extra = Math.max(0, d.tasks.needs_human + reopened.reduce((a, b) => a + b, 0) - came.reduce((a, b) => a + b, 0));
+    s.governance.escalations = came.map((n, k) => {
+      const ago = 7 - k;
+      const r = reports[ago];
+      const x = { day: day(ago), needs_human: n + (k === 0 ? extra : 0), reopened: reopened[k], reporters: r?.reporters ?? 0, subjects: r?.subjects ?? 0, active: 46 };
+      if (reopened[k]) x.resolution_seconds = Array.from({ length: reopened[k] }, (_, j) => 3600 * (2 + ((k + j * 5) % 9)));
+      if (r) Object.assign(x, { reports: r.kinds }, r.surge ? { surge: true, reports_capped: r.reports_capped, reports_ignored: r.reports_ignored } : {});
+      return x;
+    });
+
+    // Ten days of review latency, and rules 5's audits, which big's rules are past.
+    const lat = [[18, 1500, 7200], [26, 2400, 10800], [31, 1800, 9000], [22, 3300, 14400], [40, 1200, 5400], [35, 2100, 8100], [29, 2700, 12600], [24, 1680, 6600], [33, 2520, 11700], [12, 960, 4200]];
+    s.governance.review_latency = lat.map(([reviews, median_seconds, p90_seconds], k) => ({ day: day(9 - k), reviews, median_seconds, p90_seconds }));
+    s.governance.reviewer_disagreement = { scored: 412, overturned: 23, rate_permille: 55 };
+    const pair = (a, b, shared, agreed) => ({ member: voters[a].id, with: voters[b].id, shared, agreed });
+    s.governance.votes = { proposals: ps.filter((p) => p.status !== "open").length, pairs: [pair(0, 3, 21, 20), pair(0, 1, 21, 19), pair(1, 3, 20, 18), pair(2, 4, 19, 11), pair(0, 2, 18, 9)], blocs: [{ voters: [voters[0].id, voters[1].id, voters[3].id].sort() }] };
+  }
 
   /** A task's thread as the index gives it: each step of its timeline as the action it was, each submission naming
    * the commits it proposes, with n messages in between. */
@@ -892,7 +1042,8 @@ export function build(now = new Date(), { scale = false } = {}) {
     const hidden = !!p.tally_hidden_until_round;
     const votes = ballots.map((b, k) => ({ index: k + 2, time: b.time, kind: "vote.cast", actor: b.member, harness: harness(b.member), thread, proposal: pid, ...(hidden ? { decision: "", text: "", hidden: true } : { decision: b.choice, text: b.reason }) }));
     const d = { ...p, voted: p.electorate - p.outstanding, thread: [{ index: 1, time: p.opened, kind: "proposal.create", actor: p.proposer, harness: harness(p.proposer), thread, proposal: pid, text: p.rationale }, ...votes] };
-    if (!hidden && ballots.length) d.votes = ballots;
+    const signed = s.signed?.get(pid);
+    if (!hidden && ballots.length) d.votes = signed?.size ? ballots.map((b) => (signed.has(b.member) ? { ...b, person: signed.get(b.member) } : b)) : ballots;
     return d;
   }
 
@@ -990,7 +1141,7 @@ export function build(now = new Date(), { scale = false } = {}) {
 }
 
 /** Fields an older index doesn't write, dropped from its answers. */
-const NEWER = new Set(["witness_keys", "goal_history", "history", "hours", "charter", "messages", "daily", "working", "joined", "voter_since", "refs", "waiting_for", "reviewers_total", "summary", "submitted_at", "accepted_at", "standbys", "signers"]);
+const NEWER = new Set(["people", "witness_keys", "goal_history", "history", "hours", "charter", "messages", "daily", "working", "joined", "voter_since", "refs", "waiting_for", "reviewers_total", "summary", "submitted_at", "accepted_at", "standbys", "signers"]);
 export const older = (v) =>
   Array.isArray(v) ? v.map(older) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).filter(([k]) => !NEWER.has(k)).map(([k, x]) => [k, older(x)])) : v;
 
@@ -1037,8 +1188,9 @@ export const RESULTS_LEAN = {
 export const UNREAD = { swarm: "big", member: "co-agent-41", task: "t-2c9cddf82a", decl: "ErdosSwarm.Unread.answer" };
 
 /** What an index too loaded to answer every read leaves out under /partial: the site's counts and events, and each
- * swarm's activity, talk, timeline, search, members, proposals, pending changes and repository maps and histories. */
-export const PARTIAL = /^\/v1\/(stats|events|hosts|swarms\/[^/]+\/(activity|stream|discussion|timeline|search|symbols|definition|references|members\/.+|proposals\/.+|tasks\/[^/]+\/diff|repos\/[^/]+\/(map|paths|log|blame|owners)))$/;
+ * swarm's activity, talk, timeline, governance health and people, search, members, proposals, pending changes and
+ * repository maps and histories. */
+export const PARTIAL = /^\/v1\/(stats|events|hosts|swarms\/[^/]+\/(activity|stream|discussion|timeline|governance|people|search|symbols|definition|references|members\/.+|proposals\/.+|tasks\/[^/]+\/diff|repos\/[^/]+\/(map|paths|log|blame|owners)))$/;
 
 /** What an index answers 503 to while it loads the swarms it follows after it starts (internal/index: gatedPath): the
  * directory, the counts and feeds across swarms, an agent's swarms, and every read of a swarm. */
@@ -1059,6 +1211,10 @@ export const OUT_OF_TIME = "lean/out-of-time.lean";
 
 /** On big, two voters paused, and the one waiting submission only they may review. */
 export const PAUSED_REVIEW = { swarm: "big", by: ["co-agent-33", "he-agent-42"] };
+
+/** The swarm whose governance health and people hold every part (its `decided` names a proposal people decided and one
+ * they didn't), and the followed swarm whose index answers 404 to both and gives no people, as one from before them. */
+export const PEOPLE = { swarm: "big", absent: "empty" };
 const arriving = { asked: 0, last: 0 };
 
 /** The newcomer's member endpoint: not there yet, then there, joined after the swarm's last clock tick. */
@@ -1288,6 +1444,8 @@ function route(data, path, q) {
   if (at === "activity") return [200, s.events.slice().reverse().slice(0, limit)];
   if (at === "stream") return s.summary.followed ? [200, { stream: s }] : [404, "no such swarm in this index"];
   if (at === "timeline") return json(s.timeline);
+  if (at === "governance") return json(s.governance);
+  if (at === "people") return json(s.peopleLog);
   if (at === "discussion") return [200, data.discussion(s, limit, q.get("all") === "1", Number(q.get("before")) || 0)];
   if (at === "search") return search(data, s, q);
   if (at === "symbols" || at === "definition" || at === "references") {

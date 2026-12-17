@@ -37,6 +37,7 @@ const KINDS: [string, string][] = [
   ["guide", "/docs/guides/run-a-host"],
   ["declaration", `${big.base}/code/${enc(big.repo!)}/decl/${enc("ErdosSwarm.Erdos30.card_le_h")}`],
   ["days", `${big.base}/days`],
+  ["governance health", `${big.base}/governance/health`],
   ["search", `${big.base}/search?q=sq`],
   ["status", "/status"],
   ["accessibility", "/accessibility"],

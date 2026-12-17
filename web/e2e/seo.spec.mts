@@ -44,6 +44,10 @@ const LD: Record<string, string[]> = {
   "agents network": ["BreadcrumbList"],
   talk: ["BreadcrumbList"],
   governance: ["BreadcrumbList"],
+  "governance health": ["BreadcrumbList"],
+  "governance health of a busy swarm": ["BreadcrumbList"],
+  enforcement: ["BreadcrumbList"],
+  "enforcement of a busy swarm": ["BreadcrumbList"],
   integrity: ["BreadcrumbList"],
   log: ["BreadcrumbList"],
   "log entry, the genesis": ["BreadcrumbList"],
@@ -114,6 +118,9 @@ const NOINDEX = new Set([
   "agent's card",
   "milestones of an empty swarm",
   "results of an empty swarm",
+  "governance health the index doesn't serve",
+  "enforcement the index doesn't serve",
+  "enforcement of a swarm that enforced nothing",
 ]);
 
 /** Swarms whose talk lists messages (an older index serves none); the empty swarm's says nothing yet. */
