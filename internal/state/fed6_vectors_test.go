@@ -1,6 +1,7 @@
 package state
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -726,6 +727,69 @@ func fedVectors() []vector {
 			f.settle()
 			if ch := f.st.Children[f.child.Swarm]; ch.Settled == nil || ch.Settled.Size != f.anchors {
 				c.t.Fatalf("after the window: %+v", ch)
+			}
+		}},
+		{"fed/a change value's leaves hold any number a double holds where nothing reads it", func(c *vctx) {
+			f := c.fedWorld(2)
+			f.child.Append("work", 3)
+			var p map[string]any
+			if err := json.Unmarshal(f.child.Policy(), &p); err != nil {
+				c.t.Fatal(err)
+			}
+			p["x"], p["y"] = 1.5, 1e21
+			p["witnesses"].([]any)[0].(map[string]any)["weight"] = 0.25
+			f.child.State.Set("policy", mustCanonical(p))
+			leaves := f.child.AnchorLeaves()
+			leaves[2].Value = bytes.Replace(leaves[2].Value, []byte("1e+21"), []byte("1e21"), 1)
+			f.passFinal(f.founder, "child.adopt", jsonOf(map[string]any{"child": f.child.Swarm, "name": "adopted",
+				"checkpoint": string(f.child.Checkpoint(2, 1)), "leaves": leaves}))
+			if ch := f.st.Children[f.child.Swarm]; ch == nil || ch.Status != "active" || len(ch.Witnesses) != 3 {
+				c.t.Fatalf("adopted child %+v", ch)
+			}
+		}},
+		{"fed/a change value refuses a leaf whose value repeats a key, as it refuses a key it repeats", func(c *vctx) {
+			f := c.fedWorld(2)
+			f.child.Append("work", 3)
+			adopt := func(leaves []fed.Leaf) string {
+				return jsonOf(map[string]any{"child": f.child.Swarm, "name": "adopted",
+					"checkpoint": string(f.child.Checkpoint(2, 1)), "leaves": leaves})
+			}
+			repeated := f.child.AnchorLeaves()
+			repeated[2].Value = append([]byte(`{"listed":true,`), repeated[2].Value[1:]...)
+			good := adopt(f.child.AnchorLeaves())
+			for _, bad := range []struct{ value, want string }{
+				{adopt(repeated), "its value"},
+				{strings.Replace(good, `"name":"adopted"`, `"name":"other","name":"adopted"`, 1), "given twice"},
+				{strings.Replace(good, `{"key":"policy"`, `{"key":"x","key":"policy"`, 1), "given twice"},
+			} {
+				_, err := f.propose(f.founder, "child.adopt", bad.value)
+				mustFailWith(c.t, err, bad.want)
+			}
+			f.passFinal(f.founder, "child.adopt", good)
+		}},
+		{"fed/a child genesis holds any number a double holds where nothing reads it, and no other", func(c *vctx) {
+			f := c.fedWorld(2)
+			unread := func(a map[string]any) {
+				a["x"], a["y"] = 1.5, json.Number("1e21")
+				a["policy"].(map[string]any)["weight"] = 0.25
+			}
+			_, rules := f.newChild("rules", f.founder, f.st.SwarmID, 2, func(a map[string]any) {
+				a["rules"] = json.Number("6.0")
+			})
+			_, n := f.newChild("n", f.founder, f.st.SwarmID, 2)
+			n = bytes.Replace(n, []byte(`"n":1,`), []byte(`"n":1.0,`), 1)
+			for _, bad := range []struct {
+				genesis json.RawMessage
+				want    string
+			}{{rules, "child genesis: its action holds a value of the wrong type"},
+				{n, "child genesis: its swarm metadata holds a value of the wrong type"}} {
+				_, err := f.propose(f.founder, "child.create", createValue(bad.genesis))
+				mustFailWith(c.t, err, bad.want)
+			}
+			ch, g := f.newChild("unread", f.founder, f.st.SwarmID, 2, unread)
+			f.passFinal(f.founder, "child.create", createValue(g))
+			if got := f.st.Children[ch.Swarm]; got == nil || got.Status != "active" {
+				c.t.Fatalf("no active child after child.create: %+v", got)
 			}
 		}},
 		{"fed/a swarm doesn't adopt its own parent", func(c *vctx) {

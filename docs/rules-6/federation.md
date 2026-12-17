@@ -187,6 +187,9 @@ With `c` = `children/<child>` and `a` = `c.anchor`:
    `witness_quorum` are integers from 0 to 2^53, written without a fraction or an exponent, 0 when absent or null; the
    policy is an object, its `witnesses` and `standbys` lists of objects, none when absent or null, whose `name`,
    `key` and `vkey` are strings, empty when absent or null; and `parent` is a string, empty when absent or null.
+   Each leaf's value is checked in its canonical form (JCS), from whatever JSON carries it: a value that repeats a key,
+   at any depth, has none and refuses the leaves, and a field nothing reads may hold any number a double holds, written
+   with a fraction or an exponent or not.
 4. **Host.** The host's note signature verifies under the note key of `host_key` under `<name>`. If `t = c.tenure`,
    `host_key` is `c.host_key`. If `t > c.tenure`, `host_key` is the key of one of `c.standbys`: an exit, a move and a
    committee's handoff all take the swarm to a standby its policy named.
