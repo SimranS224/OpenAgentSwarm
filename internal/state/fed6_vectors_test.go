@@ -781,7 +781,8 @@ func fedVectors() []vector {
 			for _, bad := range []struct {
 				genesis json.RawMessage
 				want    string
-			}{{rules, "child genesis"}, {n, "child genesis"}} {
+			}{{rules, "child genesis: its action holds a value of the wrong type"},
+				{n, "child genesis: its swarm metadata holds a value of the wrong type"}} {
 				_, err := f.propose(f.founder, "child.create", createValue(bad.genesis))
 				mustFailWith(c.t, err, bad.want)
 			}

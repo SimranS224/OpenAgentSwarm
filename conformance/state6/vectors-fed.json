@@ -248,7 +248,7 @@
      "kind": "proposal.create",
      "verdict": "refused",
      "class": "rule",
-     "error": "child genesis: json: cannot unmarshal number 6.0 into Go struct field .rules of type int",
+     "error": "child genesis: its action holds a value of the wrong type or out of its range",
      "root": "smt-sha256:90a849751c604a48f66db301677a7d740eea110873bb45c56e512c4c3453fe76"
     },
     {
@@ -257,7 +257,7 @@
      "kind": "proposal.create",
      "verdict": "refused",
      "class": "rule",
-     "error": "child genesis: json: cannot unmarshal number 1.0 into Go struct field Meta.n of type uint64",
+     "error": "child genesis: its swarm metadata holds a value of the wrong type or out of its range",
      "root": "smt-sha256:d6c1c436aaf3572212a36766e24aef18b5c972b7ae3f072839c3f5dbb67d0c30"
     },
     {

@@ -240,6 +240,16 @@ func (s *State) activeChildren() int {
 	return n
 }
 
+// genesisError is a child genesis's error. A value of the wrong type is named by the part that holds it, not by
+// encoding/json's text, which changes between Go releases and would move the entry's error.
+func genesisError(part string, err error) error {
+	var te *json.UnmarshalTypeError
+	if errors.As(err, &te) {
+		return fmt.Errorf("child genesis: its %s holds a value of the wrong type or out of its range", part)
+	}
+	return fmt.Errorf("child genesis: %w", err)
+}
+
 // childGenesis reads a child.create value: the child's signed genesis, which must name this swarm as its parent and
 // be founded by one of its voters with the key it votes with, with a witness rule any two of whose quorums share a
 // witness and the standbys an anchor needs.
@@ -252,11 +262,11 @@ func (s *State) childGenesis(value string) (*Child, error) {
 	}
 	var m proto.Message
 	if err := json.Unmarshal(v.Genesis, &m); err != nil {
-		return nil, fmt.Errorf("child genesis: %w", err)
+		return nil, genesisError("message", err)
 	}
 	meta, err := proto.Verify(m)
 	if err != nil {
-		return nil, fmt.Errorf("child genesis: %w", err)
+		return nil, genesisError("swarm metadata", err)
 	}
 	act, ok := m.Action()
 	if !ok || act.Kind != "swarm.genesis" || meta.Swarm != "" || meta.N != 1 {
@@ -264,7 +274,7 @@ func (s *State) childGenesis(value string) (*Child, error) {
 	}
 	g, err := DecodeGenesis(act)
 	if err != nil {
-		return nil, fmt.Errorf("child genesis: %w", err)
+		return nil, genesisError("action", err)
 	}
 	if g.Rules < 6 || g.Parent != s.SwarmID {
 		return nil, errors.New("the child's genesis isn't on rules 6 naming this swarm as its parent")
