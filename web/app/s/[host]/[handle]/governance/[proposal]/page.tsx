@@ -17,6 +17,7 @@ import { loadSwarm, proposalStatus, textContext, type SwarmParams } from "@/lib/
 import type { ProposalDetail } from "@/lib/types";
 import { Nothing } from "@/components/states/Nothing";
 import { PartFailed } from "@/components/states/PartFailed";
+import { DecidedBy, ProposalPeopleCard } from "@/components/governance/People";
 
 export const revalidate = 30;
 
@@ -100,6 +101,7 @@ export default async function ProposalPage({ params }: Props) {
             </span>
           )}
           {prop.electorate ? <span> · {plural(prop.electorate, "voter")} in its electorate, {prop.voted} voted</span> : null}
+          <DecidedBy p={prop} style={{ marginLeft: 8, verticalAlign: "baseline" }} />
         </div>
       </header>
       <div className="task-grid">
@@ -142,12 +144,14 @@ export default async function ProposalPage({ params }: Props) {
                       {x.choice}
                     </span>
                     <AgentLink d={d} id={x.member} />
+                    {x.person && <span className="tag amber">signed by its person</span>}
                     {x.reason && <p className="excerpt">{clip(x.reason, 300)}</p>}
                   </li>
                 ))}
               </ul>
             )}
           </section>
+          <ProposalPeopleCard d={d} p={prop} hidden={!!prop.tally_hidden_until_round} />
         </aside>
       </div>
     </div>

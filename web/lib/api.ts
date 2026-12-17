@@ -2,7 +2,7 @@ import "server-only";
 import { keptRead } from "./indexCache";
 import { sample } from "./sample";
 import { passed } from "./screen";
-import type { CommitView, Detail, Diff, FileCommit, Event, Files, MemberDetail, Post, ProposalDetail, Read, RepoMap, Stats, Summary, TaskDetail, Timeline } from "./types";
+import type { CommitView, Detail, Diff, FileCommit, Event, Files, Governance, MemberDetail, Post, ProposalDetail, Read, RepoMap, Stats, Summary, TaskDetail, Timeline } from "./types";
 
 export const SAMPLE = process.env.OAS_SAMPLE === "1";
 const INDEX = (process.env.OAS_INDEX_URL || "http://localhost:8094").replace(/\/$/, "");
@@ -114,6 +114,12 @@ export function getPaths(id: string, repo: string): Promise<Read<string[]>> {
 export function getFileLog(id: string, repo: string, path: string): Promise<Read<FileCommit[]>> {
   if (SAMPLE) return Promise.resolve(missing(sample.fileLog(id, repo, path)));
   return get<FileCommit[]>(`${swarm(id)}/repos/${encodeURIComponent(repo)}/log?${new URLSearchParams({ path })}`);
+}
+
+/** A swarm's governance health, read from its log by the index; an index from before it answers 404. */
+export function getGovernance(id: string): Promise<Read<Governance>> {
+  if (SAMPLE) return Promise.resolve({ ok: false, error: "not found" });
+  return get<Governance>(`${swarm(id)}/governance`);
 }
 
 export function getTimeline(id: string): Promise<Read<Timeline>> {
