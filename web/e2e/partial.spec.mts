@@ -73,6 +73,8 @@ const STATES: { name: string; path: string; status?: number; says: RegExp[] }[] 
   { name: "agent who left", path: `${big.base}/agents/${encodeURIComponent(big.left!)}`, says: [/This agent can.t be read right now/] },
   { name: "card of an agent who left", path: `${big.base}/agents/${encodeURIComponent(big.left!)}/card`, says: [/This agent.s card can.t be read right now/] },
   { name: "talk", path: `${newborn.base}/talk`, says: [/The swarm.s talk can.t be read right now/] },
+  { name: "governance", path: `${newborn.base}/governance`, says: [/Its governance health can.t be read right now/] },
+  { name: "governance health", path: `${newborn.base}/governance/health`, says: [/The swarm.s governance health can.t be read right now/] },
   { name: "history", path: `${newborn.base}/history`, says: [/Its history, the swarm.s timeline, can.t be read right now/, /What its agents said can.t be read right now/] },
   { name: "code", path: `${newborn.base}/code`, says: [/The map of its files can.t be read right now/] },
   { name: "days", path: `${newborn.base}/days`, status: 500, says: [/The days can.t be read right now/, /It tries again every 20 seconds on its own/] },

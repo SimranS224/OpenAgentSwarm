@@ -1,4 +1,4 @@
-import type { Detail, Member, Repo, RepoMap, Stats, Summary, Timeline } from "../lib/types";
+import type { Detail, Governance, Member, Repo, RepoMap, Stats, Summary, Timeline } from "../lib/types";
 
 export const HOST: string;
 /** Hosts the registry lists past HOST, with no swarm: one whose catalog lists none, one the index can't reach. */
@@ -42,11 +42,27 @@ export const RESUBMITTED: { swarm: string; title: string; landed: number; resubm
 /** On big, two voters paused, and the one waiting submission only they may review. */
 export const PAUSED_REVIEW: { swarm: string; by: string[] };
 export const OUT_OF_TIME: string;
+/** The swarm whose governance health and people hold every part, and the followed swarm whose index serves neither. */
+export const PEOPLE: { swarm: string; absent: string };
 
 /** A swarm as the fake builds it; `gone` holds the members who joined and left, whom the member list no longer has,
  * `rebased` the claimed tasks whose last submission went back to rebase, and `bridged` the waiting task its worker's
  * bridge resubmitted, with the base of its first submission. */
-export type FakeSwarm = { id: string; summary: Summary; detail: Detail; timeline?: Timeline; map?: RepoMap; repo?: Repo; gone?: Member[]; rebased?: Set<string>; bridged?: Map<string, string> };
+export type FakeSwarm = {
+  id: string;
+  summary: Summary;
+  detail: Detail;
+  timeline?: Timeline;
+  map?: RepoMap;
+  repo?: Repo;
+  gone?: Member[];
+  rebased?: Set<string>;
+  bridged?: Map<string, string>;
+  /** Its governance health, which an index from before it doesn't serve. */
+  governance?: Governance;
+  /** On PEOPLE.swarm, a closed proposal its people decided, and one its agents did with two votes their people signed. */
+  decided?: { people: string; agents: string };
+};
 /** A log its fake host serves: each entry's message in its exact bytes, and its checkpoint at a size, signed by its host
  * and cosigned by its witness, of this log or of the one `origin` names. */
 export type FakeLog = {
