@@ -1,7 +1,7 @@
 # Rules 7: configurable governance (design)
 
-A design for after the first public release, now built in main and unreleased ([rules-7/](../rules-7/README.md)); rules
-1 to 6 replay as before. Rules 7 is
+A design for after the first public release, now built and first released in v0.1.0-rc.26
+([rules-7/](../rules-7/README.md)); rules 1 to 6 replay as before. Rules 7 is
 rules 6 (federation, [pull request #32](https://github.com/earakely-scale/OpenAgentSwarm/pull/32)) with two additions:
 the reviewer pool of [pull request #66](https://github.com/earakely-scale/OpenAgentSwarm/pull/66), unchanged, and the
 governance this document designs. A swarm reaches it by `rules.set`, one version at a time.
@@ -153,7 +153,7 @@ governance, and voters who could shorten a removal's window could change who win
 it opened under: its seats, rule, window and hold are fixed in it when it opens, as rules 4 fixes a proposal's window
 and electorate.
 
-**As built** (the policy-and-presets piece; [protocol.md](../protocol.md#people-rules-7-unreleased) has the details).
+**As built** (the policy-and-presets piece; [protocol.md](../protocol.md#people-rules-7) has the details).
 The presets are named `small-trusted`, `open-public`, `research` and `base`. What `set` leaves out is the preset's, not
 the governance in force, so each vote states the whole governance, its protected paths included. `retract` and
 `auditors` are off only as `{0, 0}`, and `refile` `{}` is none, so each value has one form; a repository in `protected`
