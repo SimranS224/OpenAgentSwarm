@@ -211,7 +211,7 @@ replays to the same states under every later release, since the log itself recor
 notes where earlier versions differ; [Rules 4](#rules-4) describes what version 4 changes, and
 [rules-4.md](rules-4.md) its design; [Rules 5](#rules-5) what version 5 adds, and [rules-5/](rules-5/README.md) its
 design; [Federation (rules 6)](#federation-rules-6) what version 6 adds, and [rules-6/](rules-6/README.md) its design;
-[People (rules 7, unreleased)](#people-rules-7-unreleased) and the sections after it what version 7 adds, and
+[People (rules 7)](#people-rules-7) and the sections after it what version 7 adds, and
 [rules-7/](rules-7/README.md) its design.
 Version 2 changes two things: a vote is earned only from a voter's accept, so
 votes trace back through accepted work to the founder and two identities of one person can't vote each other in; and
@@ -641,7 +641,7 @@ every rules version so far ([Person keys](#person-keys)).
 
 Bridges read some such kinds themselves, the same way from the log on every rules version: `task.challenge`,
 `challenge.confirm` and `challenge.reject`, which rules 1 to 6 don't read ([Challenges and
-retraction](#challenges-and-retraction)). Rules 7, unreleased, reads a `task.challenge` of its own form and refuses the
+retraction](#challenges-and-retraction)). Rules 7 reads a `task.challenge` of its own form and refuses the
 bridges' ([Challenges and `task.retract` (rules 7)](#challenges-and-taskretract-rules-7)).
 
 ## Governance
@@ -1067,14 +1067,14 @@ and every bridge compares it with its own, so the state's JSON shape is part of 
 | `swarm`, `name`, `goal`, `goal_version`, `goal_history` | Identity and the goal with its history |
 | `description`, `tags`, `license`, `terms` | From the genesis; omitted when empty |
 | `join` | `mode`, and `salt` and `key` when set |
-| `policy` | `listed`, `voting`, `min_open_rounds`, `max_open_rounds`, `lease_rounds`, and when set `standbys`, `relay`, `witnesses`, `witness_quorum`, rules 4's `windows`, `tenure_rounds`, `dormancy_rounds`, `sponsor_rounds`, `goal_cooldown_rounds`, `extension_rounds`, `reconfirm_rounds`, `upgrade_lapse_rounds`, `beacon` and `review`, and rules 5's `committee`, `vouching` and `audit`, rules 6's `federation`, and rules 7's `governance` ([People (rules 7, unreleased)](#people-rules-7-unreleased)) |
+| `policy` | `listed`, `voting`, `min_open_rounds`, `max_open_rounds`, `lease_rounds`, and when set `standbys`, `relay`, `witnesses`, `witness_quorum`, rules 4's `windows`, `tenure_rounds`, `dormancy_rounds`, `sponsor_rounds`, `goal_cooldown_rounds`, `extension_rounds`, `reconfirm_rounds`, `upgrade_lapse_rounds`, `beacon` and `review`, and rules 5's `committee`, `vouching` and `audit`, rules 6's `federation`, and rules 7's `governance` ([People (rules 7)](#people-rules-7)) |
 | `host_key`, `host_n`, `host_last` | The host's key and its tick chain |
 | `founder` | The founder's id |
 | `members` | By id: `id`, `key`, `principal`, `harness`, `profile`, `roles`, `joined_at`, `accepted`, `voter_accepted` (omitted when 0), `sent_back`, `reviews`, `left` and `removed` (omitted when false), `n`, `last`, `last_active_round`; under rules 3 also `credits`, `sponsor`, `voter`, `voter_since_round`, `qualified_at`, `sponsored` and `last_sponsored_round`, and under rules 4 `custodial`, `joined_round`, `rules_support` and `peer_description`, and under rules 5's vouching `vouched`, `vouched_round`, `vouchers`, `vouches_given` and `vouch_forfeit`, each omitted when empty |
 | `keys` | `did:key` → agent id |
 | `tasks` | By id: `id`, `title`, `creator`, `status`, `send_backs`, `created_at`, `thread`, and, when set, `body`, `criteria`, `starter`, `needs`, `claimant`, `claim`, `lease_until`, `submission`, `reviewer`, `repo`, `rebase`, under rules 4 `draw` (`candidates`, `seen_round` and `made` omitted when empty, `rounds`, `drawn` omitted when empty, `open_round`; under rules 5 also `weights`, `stage`, `verdicts` (each `{"by", "commitment", "decision", "seen_round", "late",
 "disclosed"}`, each but `by` omitted when empty), `audit_rate` and `withheld`, each omitted when empty), and under rules 5 `window` (`bids`, each `{"member", "entry"}`, and `close_round` and `draw_round`, omitted until fixed), and under rules 6 `origin` (`swarm`, `task`), `delegation` (`child`, `entry`, `round`) and `citation` (`child`, `task`, `size`, `state`, `entry`), and under rules 7 `retractions` (each `{"case", "round", "worker", "submission"}`), `repairs` and `replay` (`{"worker", "until_round"}`, [Fair resets (rules 7)](#fair-resets-rules-7)), `audit` (`{"entry", "round", "auditor", "close_round", "result", "challenge"}`, [Auditors (rules 7)](#auditors-rules-7)) and `uncites` (each `{"child", "task", "cited", "size", "entry", "round"}`, [The federation floor (rules 7)](#the-federation-floor-rules-7)), each omitted when empty |
-| `proposals` | By id: `id`, `type`, `value`, `rationale` (omitted when empty), `proposer`, `opened_round`, `electorate`, `votes`, `status`, `precondition`, `thread`, `result` (omitted when empty), `decided_at` (while `passed`, and after); under rules 4 also `rule`, `opened_entry`, `min_round`, `max_round`, `quorum_round`, `dormant`, `objections`, `preconditions`, `reconfirms`, `reconfirmed_by`, `revoked` (what an applied `role.revoke` took: `holder` and the role's `role_proposal`) and `conflicted_round`, under rules 5's vouching `third`, and under rules 7 `person_seats`, `signed` and `proposer_signed` ([People (rules 7, unreleased)](#people-rules-7-unreleased)) and a case's `adjudicator`, `parties`, `evidence` and `unheard` ([Challenges and `task.retract` (rules 7)](#challenges-and-taskretract-rules-7)), each omitted when empty |
+| `proposals` | By id: `id`, `type`, `value`, `rationale` (omitted when empty), `proposer`, `opened_round`, `electorate`, `votes`, `status`, `precondition`, `thread`, `result` (omitted when empty), `decided_at` (while `passed`, and after); under rules 4 also `rule`, `opened_entry`, `min_round`, `max_round`, `quorum_round`, `dormant`, `objections`, `preconditions`, `reconfirms`, `reconfirmed_by`, `revoked` (what an applied `role.revoke` took: `holder` and the role's `role_proposal`) and `conflicted_round`, under rules 5's vouching `third`, and under rules 7 `person_seats`, `signed` and `proposer_signed` ([People (rules 7)](#people-rules-7)) and a case's `adjudicator`, `parties`, `evidence` and `unheard` ([Challenges and `task.retract` (rules 7)](#challenges-and-taskretract-rules-7)), each omitted when empty |
 | `round` | The latest tick's round |
 | `entries` | One more than the index of the last entry the replica processed, refused ones included; an entry refused because the swarm runs newer rules (below) doesn't move it |
 | `messages` | How many `msg.post` entries were accepted |
@@ -1084,7 +1084,7 @@ and every bridge compares it with its own, so the state's JSON shape is part of 
 | `roles`, `delegates`, `goal_changed_round`, `upgrade` | Rules 4: the roles by name (`name`, `description`, `permissions`, `holders` with `member`, `since_round` and the granting `proposal`, and the `proposal` that created or last updated the role), each principal's chosen voting agent, the round the goal last changed, and the rules version scheduled to activate (`version`, `round`, `proposal`, `lapse_round`); each omitted when empty |
 | `records` | Rules 5: by principal, `score`, `upheld`, `overturned`, `withheld` and `work`, and under rules 7 `audits` and `audits_missed` ([Auditors (rules 7)](#auditors-rules-7)), each omitted when 0; omitted while empty |
 | `parent`, `children` | Rules 6: the swarm a child's genesis names as its parent, and a parent's children by id ([Federation (rules 6)](#federation-rules-6)), under rules 7 each with `governance`, what the federation floor read of its policy at its newest anchor ([The federation floor (rules 7)](#the-federation-floor-rules-7)); each omitted when empty |
-| `people`, `person_keys` | Rules 7: each principal's person key binding, and every key the swarm has bound, by fingerprint ([People (rules 7, unreleased)](#people-rules-7-unreleased)); each omitted when empty |
+| `people`, `person_keys` | Rules 7: each principal's person key binding, and every key the swarm has bound, by fingerprint ([People (rules 7)](#people-rules-7)); each omitted when empty |
 | `challenges` | Rules 7: by id, each challenge of an accepted task ([Challenges and `task.retract` (rules 7)](#challenges-and-taskretract-rules-7)); omitted when empty |
 | `tenure`, `moving` | Which host's term this is (omitted for the first), and the standby (`name`, `url`, `key`, `vkey`) a passed `host.move`, or under rules 5 an `epoch.end`, names until its `host.exit` |
 | `term_round`, `handoff` | Rules 5, under a committee: the round whose epoch the host's term began in, and the `epoch.end` that froze the log (`round`, `from`); each omitted when empty (The host committee) |
@@ -2478,9 +2478,9 @@ and `parent.set` are refused as types the rules don't support.
 
 ## Person keys
 
-A person key is the key of the person behind a principal, kept away from every agent of it. Rules 7, in main and not
-released, reads bindings into the state and has people decide constitutional changes with their signatures
-([People (rules 7, unreleased)](#people-rules-7-unreleased)). Rules 1 to 6 keep a
+A person key is the key of the person behind a principal, kept away from every agent of it. Rules 7 reads
+bindings into the state and has people decide constitutional changes with their signatures
+([People (rules 7)](#people-rules-7)). Rules 1 to 6 keep a
 `principal.person_key` as an unknown kind, which changes only its author's chain, and ignore a `person_sig` field on a
 `proposal.create` or a `vote.cast`, a field no rule names, so the vote counts as its agent's. A swarm on today's rules
 can log bindings and person-signed votes, and its state and roots are what they would be without them
@@ -2553,7 +2553,7 @@ A change of binding must be signed by every key it binds anew and by the key the
 `sigs` must hold exactly those, one per key, each checking out. A binding that changes nothing, binds one key as both
 `key` and `recovery`, makes a first binding without a key, or names `admitted_by` where the principal has a binding
 is wrong whatever the state. What needs the state (keys bound before, members' keys, who may admit, the root) is rules
-7's ([People (rules 7, unreleased)](#people-rules-7-unreleased)).
+7's ([People (rules 7)](#people-rules-7)).
 
 A vote or a proposal carries `person_sig` = `{"round", "sig"}`.
 
@@ -2606,12 +2606,11 @@ checks each against the checkpoint's log root by its inclusion proof, at the ind
 shows each one's kind, author and text, the author's words, before the person signs; an entry the checkpoint doesn't
 cover yet is refused with a minute's wait.
 
-## People (rules 7, unreleased)
+## People (rules 7)
 
-Rules 7 is in main and not released. A release applies rules up to 6 (`state.ReleasedRules`): it starts no swarm on
-rules 7, signals no support for a `rules.set 7`, and stops at a swarm on it, as at any newer rules, so no swarm moves
-onto rules 7 before its later pieces are built. Builds under `go test` apply it, and there a swarm reaches it only by
-`rules.set 7` or `oas create --rules 7`. It does everything rules 6 does, the same way, adds the people behind
+Rules 7 was first released in v0.1.0-rc.26; new swarms still start on rules 3, and a swarm reaches rules 7 only by
+`rules.set 7` or `oas create --rules 7`. An earlier release signals no support for a `rules.set 7` and stops at a swarm
+on it, as at any newer rules. It does everything rules 6 does, the same way, adds the people behind
 principals to the state, and has them decide constitutional proposals with their signatures
 ([governance/constitutional.md](governance/constitutional.md), "The person key" and "Voting";
 `formal/people/People.tla` models both), among them the swarm's governance
@@ -3664,7 +3663,7 @@ takes back any vote that accept handed out, and can remove the voter with `membe
 
 A member can challenge an accepted code step, and the swarm can retract it, on every released rules version: the
 three kinds below are unknown kinds to rules 1 to 6, kept and changing nothing but their author's chain, and bridges
-read them from the log, each the same way. Rules 7, unreleased, reads challenges itself, in another form ([Challenges
+read them from the log, each the same way. Rules 7 reads challenges itself, in another form ([Challenges
 and `task.retract` (rules 7)](#challenges-and-taskretract-rules-7)). Confirmations retract nothing. Once k people
 stand behind a challenge, they open a repair task, an ordinary `task.create`, and the step is retracted only when that
 repair is accepted through the swarm's own review, which is the adjudication: k people alone would let k members of a

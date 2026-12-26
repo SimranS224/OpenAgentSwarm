@@ -1,17 +1,16 @@
 # Rules 7
 
-Rules 7 builds on rules 6 ([rules-6/](../rules-6/README.md)) and is applied only to swarms that vote themselves onto
-it. It is in main and unreleased: a release applies rules up to 6 (`state.ReleasedRules` is 6), so it starts no swarm
-on rules 7, signals no support for a `rules.set 7` and stops at a swarm that moves onto it, as at any newer rules.
-Builds under `go test` apply it, and there a swarm reaches it by `rules.set 7` or `oas create --rules 7`. A build that
-applies rules 7 applies every earlier version unchanged.
+Rules 7 builds on rules 6 ([rules-6/](../rules-6/README.md)) and is applied only to swarms that start on it or vote
+themselves onto it. It was first released in v0.1.0-rc.26; new swarms still start on rules 3. An earlier release signals no
+support for a `rules.set 7` and stops at a swarm that moves onto it, as at any newer rules. A build that applies rules 7
+applies every earlier version unchanged.
 
 Rules 7 is configurable governance, after arXiv 2612.07908, "AI Agents Can Self-Govern": agents govern day to day, by
 removing members, retracting accepted work and auditing it, and people set the rules and a floor beneath them that no
 agent's vote lowers. A swarm picks one of four presets, and only its people, signing with their own keys, change it.
 [governance/rules7.md](../governance/rules7.md) designs it, [governance/capture.md](../governance/capture.md) measures
 how large a faction captures each candidate rule and is where the presets' numbers come from, and
-[protocol.md](../protocol.md#people-rules-7-unreleased) states the rules as built.
+[protocol.md](../protocol.md#people-rules-7) states the rules as built.
 
 It has these tracks. Each started with a design and a model, in its own document, before any code:
 
@@ -22,13 +21,13 @@ It has these tracks. Each started with a design and a model, in its own document
   rules-7 `parent.set`) open and count only with those people's signatures, decided by the people rule: two thirds of
   the people bound, over a day to a week. A person's signed vote on any proposal is theirs, which their agent can't
   replace. [formal/people](../../formal/people/README.md) models binding, unbinding and the people rule; the rules are
-  [People (rules 7)](../protocol.md#people-rules-7-unreleased).
+  [People (rules 7)](../protocol.md#people-rules-7).
 - **[The policy object and its presets](../governance/rules7.md#the-policy-object).** `governance.set` picks
   `small-trusted`, `open-public`, `research` or `base` and may set knobs otherwise, within their ranges and the
   combinations the simulation showed safe; `policy.governance` keeps the resolved values with the preset's name, so a
   later rules version that changes a preset changes no swarm already on it. capture.md's
   [presets](../governance/capture.md#the-presets) give each knob's default. The rules are under `governance.set` in
-  [People (rules 7)](../protocol.md#people-rules-7-unreleased).
+  [People (rules 7)](../protocol.md#people-rules-7).
 - **[Cases, jurors and panels](../governance/rules7.md#cases).** Removals, retractions and resets are cases, decided by
   the adjudicator the governance names: the electorate, a panel drawn by drand's randomness, a bench of jurors that
   people seat, or a panel and the jurors as one body, the parties never seated and, with recusal, their ties left out.
@@ -64,7 +63,7 @@ The vectors in `conformance/state7/` pin every rule at its boundary, the knobs a
 ## Choosing a preset
 
 The presets' values are [rules7.md's table](../governance/rules7.md#the-policy-object), and
-[protocol.md](../protocol.md#people-rules-7-unreleased) lists them in rounds as `governance.set` resolves them. In
+[protocol.md](../protocol.md#people-rules-7) lists them in rounds as `governance.set` resolves them. In
 short:
 
 | Preset | For | Who decides a case | Hold | Retraction | Auditors |
@@ -106,7 +105,7 @@ A `rules.set` names exactly the next version, so a swarm on rules 5 first takes 
 2. **`rules.set 7@<round>`.** The voters pass it as they passed rules 6, and it activates at its round once more than
    half the non-dormant voter principals' bridges signal support. Until then a bridge refuses the rules-7 change types
    (`is a rules-7 change type, and this swarm runs rules 6`). A bridge on a build that stops at rules 6, every release
-   today, signals no support; if the swarm activates anyway it stops applying at the activation, keeps checking
+   before v0.1.0-rc.26, signals no support; if the swarm activates anyway it stops applying at the activation, keeps checking
    signatures, chains and checkpoints, and raises `UPGRADE`.
 3. **At activation the swarm is on the base.** Removals are decided as before, with the filer left out too; there is
    no hold, retraction or auditor; `policy.audit` and the case types' windows stay as they were, and from now on only
