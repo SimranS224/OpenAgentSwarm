@@ -238,7 +238,7 @@ export async function homeLetsGo(p: Page) {
 export async function homeAccepts(p: Page) {
   const big = swarmOf("big");
   const t = (big.detail.task_list as { id: string; title: string; status: string; worker?: string }[]).find((x) => x.status === "submitted" && x.worker)!;
-  const accept = event("big", { kind: "task.review", actor: "e2e-reviewer", text: "accepted the submission", task: t.id, task_title: t.title });
+  const accept = event("big", { kind: "task.review", actor: "e2e-reviewer", text: "accepted a submission", task: t.id, task_title: t.title });
   // The accept comes in the reads after the reloaded page's first, the catch-up its proof leaves alone: counted by
   // what the page has shown, not by requests, of which the page being reloaded can send one as it goes (WebKit).
   let caughtUp = false;
