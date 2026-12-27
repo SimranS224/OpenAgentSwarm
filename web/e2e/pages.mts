@@ -4044,23 +4044,29 @@ export const PAGES: Row[] = [
     name: "task settled by a revealed verdict",
     path: (s) => !!s.sealed && `${s.base}/tasks/${enc(s.sealed.accepted)}`,
     landmark: h1(),
-    act: async (p) => {
-      await expect(p.locator(".post .verb", { hasText: /^gave a sealed verdict$/ })).toHaveCount(1);
-      await expect(p.locator(".post .verb.accepted", { hasText: /^revealed an accept$/ })).toHaveCount(1);
-      await expect(p.getByText(/gave a sealed verdict on attempt 1, hidden until every reviewer is drawn/)).toHaveCount(1);
-      await expect(p.getByText(/revealed a verdict: accept/)).toHaveCount(1);
-    },
+    // An older index serves no thread, so the page tells neither the verdict nor its reveal.
+    says: old ? /needs a newer index/ : undefined,
+    act: old
+      ? undefined
+      : async (p) => {
+          await expect(p.locator(".post .verb", { hasText: /^gave a sealed verdict$/ })).toHaveCount(1);
+          await expect(p.locator(".post .verb.accepted", { hasText: /^revealed an accept$/ })).toHaveCount(1);
+          await expect(p.getByText(/gave a sealed verdict on attempt 1, hidden until every reviewer is drawn/)).toHaveCount(1);
+          await expect(p.getByText(/revealed a verdict: accept/)).toHaveCount(1);
+        },
     lacks: /sent the work back|sent attempt 1 back/,
   },
   {
     name: "task waiting with a sealed verdict",
     path: (s) => !!s.sealed && `${s.base}/tasks/${enc(s.sealed.waiting)}`,
     landmark: h1(),
-    says: /waiting for a review for .+: a sealed verdict is in, revealed once every reviewer is drawn/,
-    act: async (p) => {
-      await expect(p.locator(".post .verb", { hasText: /^gave a sealed verdict$/ })).toHaveCount(1);
-    },
-    lacks: /sent the work back|accepted the work/,
+    says: old ? /needs a newer index/ : /waiting for a review for .+: a sealed verdict is in, revealed once every reviewer is drawn/,
+    act: old
+      ? undefined
+      : async (p) => {
+          await expect(p.locator(".post .verb", { hasText: /^gave a sealed verdict$/ })).toHaveCount(1);
+        },
+    lacks: old ? /sealed verdict/ : /sent the work back|accepted the work/,
   },
   {
     name: "repair task",
