@@ -526,7 +526,7 @@ func (b *Bridge) loadFast() (bool, error) {
 // Call with b.mu held.
 func (b *Bridge) resetReplicaLocked() {
 	b.st, b.entries, b.tree, b.tenureBase, b.tenureBases = b.newState(), entryFile{path: b.entries.path}, tlog.Tree{}, 0, nil
-	b.refused, b.frozen, b.upgrade, b.fraud = nil, nil, "", nil
+	b.refused, b.frozen, b.upgrade, b.fraud, b.forkAt = nil, nil, "", nil, 0
 	b.closedAt, b.exitState = nil, nil
 	b.submittedAt, b.reviewTook, b.records, b.reports = nil, nil, nil, nil
 	b.resetChallengesLocked()
@@ -706,7 +706,7 @@ func (b *Bridge) takeReplicaLocked(sh *Bridge, f *fastStart, held bool) {
 	b.submittedAt, b.reviewTook, b.records, b.autoSubmits = sh.submittedAt, sh.reviewTook, sh.records, sh.autoSubmits
 	b.takeChallengesLocked(sh)
 	b.reports = sh.reports
-	b.forkSeen = b.forkSeen || sh.forkSeen
+	b.forkSeen, b.forkAt = b.forkSeen || sh.forkSeen, sh.forkAt
 	if sh.keyRotatedAt > b.keyRotatedAt {
 		b.keyRotatedAt, b.keyRotatedBy = sh.keyRotatedAt, sh.keyRotatedBy
 	}

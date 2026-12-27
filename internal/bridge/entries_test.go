@@ -27,7 +27,7 @@ import (
 )
 
 // readLog returns the entries of a generated log file.
-func readLog(t *testing.T, path string) []host.Entry {
+func readLog(t testing.TB, path string) []host.Entry {
 	t.Helper()
 	f, err := os.Open(path)
 	if err != nil {

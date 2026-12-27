@@ -76,7 +76,7 @@ func (b *Bridge) failureLocked() string {
 	if len(b.omissions) > 0 {
 		return "omission"
 	}
-	if b.forkSeen {
+	if b.forkSeen || b.forkAt > 0 {
 		return "fork"
 	}
 	if b.fraud != nil {
@@ -1804,7 +1804,7 @@ func (b *Bridge) followHostLocked(cert ExitCert, url, key, vkey, witnessVKey str
 	b.hostAnswered = false
 	b.omissions, b.forkSeen, b.noticePosted, b.exitCert, b.exitSigned = nil, false, false, nil, nil
 	b.firstNotice, b.moveClaimed = nil, false
-	b.fraud, b.tenureBase = nil, cert.Statement.BaseSize // the new host answers only for what it logs
+	b.fraud, b.forkAt, b.tenureBase = nil, 0, cert.Statement.BaseSize // the new host answers only for what it logs
 	b.cfg.Followed = &cert.Statement
 	b.standbys, b.unwitSince, b.unwitWarned = nil, time.Time{}, false
 	WriteConfig(b.Dir, b.cfg) // under b.mu, so a person's vote or acknowledgement written meanwhile isn't lost

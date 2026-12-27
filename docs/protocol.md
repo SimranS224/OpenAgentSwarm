@@ -3535,8 +3535,11 @@ A conforming member checks everything the host serves:
    in its log and the rules refuse it there too) or not (`FALSE FRAUD PROOF`). It signs an exit only on its own
    finding, so a false proof moves no one. Only entries the current host logged count: an exit's base and the
    new host's `host.exit` clear older ones.
-4. Every tick's root equals the replica's root, and every `checkpoint.final`'s root equals the RFC 6962 root of the
-   entries it covers; a mismatch raises `FORK`, and the host counts as failed. Under rules 4 the state root a host
+4. Every tick's root equals the replica's root, and every `checkpoint.final`'s root and every `host.exit`'s
+   `base_root` equal the RFC 6962 root of the entries they cover (the rules take an exit whatever root it names, since
+   the state doesn't hold the log's tree); a mismatch raises `FORK`, and the host counts as failed. A root a logged
+   entry names counts only against the host that logged it: the next `host.exit` clears it. `oas verify` checks both
+   roots too. A replica stopped at rules it doesn't know checks neither. Under rules 4 the state root a host
    checkpoint names (its `oas-state` line) equals the replica's state root after the checkpoint's entries, checked
    whenever the replica holds that state: at its own size, or at one of the latest 256 sizes past the host's newest
    checkpoint, which are the sizes the host's next checkpoints can name. A mismatch raises `FORK` naming both roots,
