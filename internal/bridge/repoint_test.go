@@ -476,6 +476,27 @@ func TestAMoveAnExitSupersededCarriesNothingBack(t *testing.T) {
 	x.takesNext(t, b)
 }
 
+// TestAnExitToAHostThatDoesntAnswerIsCarried has a bridge that slept through the exit to member-b wake with member-b
+// dropping every connection, as a member that went down after its tenure does, while member-a's copy holds member-b's
+// log. The bridge must take member-b's host.exit from the copy, as it does when member-b answers without serving the
+// swarm: it used to do nothing until member-b answered, so with member-b gone for good it never followed the tenures
+// after. Once member-b serves again, the replica takes the rest of its log.
+func TestAnExitToAHostThatDoesntAnswerIsCarried(t *testing.T) {
+	x := newFrozenExit(t)
+	b := x.membership(t, int64(len(x.frozen)))
+	x.down.Store(true)
+	x.copyA.log.Store(&x.next)
+	b.tryRepoint(context.Background(), ExitCert{Statement: x.exit})
+	b.mu.Lock()
+	n, tenure, followed := b.entries.len(), b.st.Tenure, b.cfg.HostKey
+	b.mu.Unlock()
+	if n != x.base+1 || tenure != 1 || followed != x.exit.Target.Key {
+		t.Fatalf("the replica holds %d entries in tenure %d and follows %s, want %d in tenure 1, following member-b", n,
+			tenure, followed, x.base+1)
+	}
+	x.takesNext(t, b)
+}
+
 // TestARestartAfterAnExitsCutCarriesNothingBack is TestAMoveAnExitSupersededCarriesNothingBack with the bridge
 // restarted between the cut and the relay pass, as people restart bridges while the new host is down: the restarted
 // bridge must still know which exit it followed, or the pass carries the frozen log back from member-a's copy.
