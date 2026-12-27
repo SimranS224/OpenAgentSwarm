@@ -1030,6 +1030,21 @@ export function build(now = new Date(), { scale = false } = {}) {
     bench7(s, { voters, persons });
     audits7(s, { persons, quiet });
     floor7(s);
+    sealed5(s);
+  }
+
+  /**
+   * Big's rules-5 reviews, which its rules 7 keeps: an accepted task whose drawn reviewer's verdict was sealed and then
+   * revealed, which settled it, and a waiting task with a sealed verdict in. The tasks are the last of their kind no
+   * other fixture of big's takes.
+   */
+  function sealed5(s) {
+    const d = s.detail;
+    const taken = new Set([...(s.undone?.keys() ?? []), ...(s.retractions?.keys() ?? []), ...(s.challenges?.keys() ?? []), ...(s.replay?.keys() ?? []), ...s.rebased, s.held?.waiting, ...Object.values(s.audited ?? {}), ...Object.values(s.floorTasks ?? {}), ...(s.bridged?.keys() ?? [])]);
+    const free = (t) => t.summary && !taken.has(t.id) && !t.waits && !t.send_backs && t !== d.task_list[0];
+    const accepted = d.task_list.filter((t) => t.status === "accepted" && free(t)).at(-1);
+    const waiting = d.task_list.filter((t) => t.status === "submitted" && free(t) && !PAUSED_REVIEW.by.some((v) => t.waiting_for?.includes(v))).at(-1);
+    s.sealed = { accepted: accepted.id, waiting: waiting.id };
   }
 
   /**
@@ -1295,6 +1310,21 @@ export function build(now = new Date(), { scale = false } = {}) {
         posts.push({ ...p, kind: "task.submit", summary, base, head, artifacts: [{ name: "work.bundle", digest: "sha256:" + h(`${head}/bundle`, 64), size: 2048 * sub }] });
       } else if (st.kind === "sent_back") posts.push({ ...p, kind: "task.review", decision: "send_back", text: "Fails scripts/check.sh. " + XSS[(sub + 1) % 5] });
       else if (st.kind === "accepted") posts.push({ ...p, kind: "task.review", decision: "accept", text: "Meets the criteria. " + XSS[2] });
+    }
+    // Rules 5's drawn review: the accepted task's verdict sealed between its submission and its reveal, which settled it;
+    // the waiting task's sealed after its submission, before NOW.
+    if (s.sealed?.accepted === t.id) {
+      const i = posts.findLastIndex((p) => p.kind === "task.review");
+      const r = posts[i];
+      const sub = posts.findLast((p) => p.kind === "task.submit");
+      const mid = iso(new Date((Date.parse(sub.time) + Date.parse(r.time)) / 2));
+      posts.splice(i, 1, { ...r, kind: "task.review", decision: undefined, text: undefined, time: mid }, { ...r, kind: "task.reveal", text: "Meets the criteria, and scripts/check.sh passes in my checkout." });
+    }
+    if (s.sealed?.waiting === t.id) {
+      const sub = posts.findLast((p) => p.kind === "task.submit");
+      const r = s.detail.member_list.find((m) => m.voter && m.id !== t.worker);
+      const time = iso(new Date(Math.min(Date.parse(sub.time) + 60_000, NOW.getTime())));
+      posts.push({ index: 0, time, actor: r.id, harness: r.harness, thread, task: t.id, kind: "task.review" });
     }
     const from = new Date(t.created);
     for (let k = 0; k < n; k++) {

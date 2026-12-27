@@ -9,7 +9,7 @@ import { Reading } from "@/components/states/Reading";
 import { ReadFailed } from "@/components/states/ReadFailed";
 import { clip } from "@/lib/format";
 import type { LiveEvent } from "@/lib/live";
-import { timeOf } from "@/lib/liveEvent";
+import { accepted, timeOf } from "@/lib/liveEvent";
 import { SINCE_DAYS, SINCE_EACH, timesOf, type SinceAnswer, type StepKind } from "@/lib/sinceTypes";
 import { siteWhy } from "@/lib/siteWhy";
 
@@ -47,7 +47,7 @@ function itemsOf(a: SinceAnswer): Item[] {
 const proposalOf = (e: LiveEvent) => (e.thread?.startsWith("sha256:") ? `p-${e.thread.slice(7, 17)}` : undefined);
 
 const stepOf = (e: LiveEvent): StepKind | undefined =>
-  e.kind === "task.create" ? "created" : e.kind === "task.submit" ? "submitted" : e.kind === "task.review" && e.text === "accepted a submission" ? "accepted" : undefined;
+  e.kind === "task.create" ? "created" : e.kind === "task.submit" ? "submitted" : accepted(e) ? "accepted" : undefined;
 
 const MARK: Record<Item["kind"], string> = { accepted: "✓", opened: "+", vote: "◆", said: "“" };
 

@@ -85,6 +85,9 @@ export type FakeSwarm = {
    * waits for its draw, is open, passed, failed (cases7's lapsed challenge) and lapsed, counted or excused. */
   audited?: { auditor: string; held: string; juror: string; sibling?: string; waiting: string; open: string; pass: string; fail: string; missed: string; excused: string };
   floorTasks?: { permitted: string; unpermitted: string; held: string; refused: string };
+  /** On big, rules 5's sealed reviews: an accepted task settled by its reviewer's revealed verdict, and a waiting task
+   * with a sealed verdict in. */
+  sealed?: { accepted: string; waiting: string };
 };
 /** A log its fake host serves: each entry's message in its exact bytes, and its checkpoint at a size, signed by its host
  * and cosigned by its witness, of this log or of the one `origin` names. */

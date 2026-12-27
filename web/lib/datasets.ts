@@ -61,7 +61,7 @@ export const DATASETS: Dataset[] = [
       { name: "send_backs", type: "integer", about: "Times a submission was sent back." },
       { name: "messages", type: "integer", about: "Messages posted in its thread." },
       { name: "updated_at", type: "datetime", about: "When anything last happened in its thread." },
-      { name: "needs", type: "list", key: "task", about: "Tasks its creator says it builds on. The rules keep them but don't enforce them: it can be claimed before they are accepted." },
+      { name: "needs", type: "list", key: "task", about: "Tasks its creator says it builds on. From rules 5 the rules enforce them: it can be claimed or submitted only once each is accepted. Older rules keep them but don't enforce them." },
       { name: "refs", type: "list", key: "task", about: "What it builds on: the tasks it needs, and older tasks its text names by id." },
       { name: "body_excerpt", type: "string", member: true, about: "The start of what it asks, on one line, about 280 bytes." },
       { name: "summary_excerpt", type: "string", member: true, about: "The start of its latest submission's summary, on one line, about 280 bytes." },

@@ -1,5 +1,5 @@
 import { swarmPath } from "./format";
-import { sentBack } from "./liveEvent";
+import { accepted } from "./liveEvent";
 import type { Detail, Event } from "./types";
 
 /** A swarm's newest accepted work: what it was, who did it, who checked it, and when. */
@@ -14,7 +14,7 @@ export type Result = {
   at?: string;
 };
 
-export const isAccept = (e: Event) => e.kind === "task.review" && !sentBack(e) && !!e.task;
+export const isAccept = (e: Event) => accepted(e) && !!e.task;
 
 /** A result from an accept event, the worker taken from what the page knows of its task. */
 export const fromEvent = (e: Event, name: string, worker?: string): Result => ({

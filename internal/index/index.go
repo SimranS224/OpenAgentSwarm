@@ -1146,6 +1146,10 @@ func (t *tracked) event(st *state.State, idx int64, id, author string, a proto.A
 		switch {
 		case f.Decision == "": // rules 5: a sealed verdict, revealed by a task.reveal once every reviewer is drawn
 			e.Text = "gave a sealed verdict"
+		case a.Kind == "task.reveal" && f.Decision == "send_back": // one reviewer's verdict: the submission settles on all of them
+			e.Text = "revealed a send-back"
+		case a.Kind == "task.reveal":
+			e.Text = "revealed an accept"
 		case f.Decision == "send_back":
 			e.Text = "sent a submission back"
 		default:

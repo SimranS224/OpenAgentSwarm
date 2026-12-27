@@ -1,6 +1,6 @@
 import { TaskLink } from "@/components/Bits";
 import { clip, harness, initials, plural } from "@/lib/format";
-import { bentAxis, clock, day, rowsOf, span, storyFacts, swimlane, type Bar, type Mark, type Row, type Story, type Swimlane } from "@/lib/taskstory";
+import { bentAxis, clock, day, rowsOf, span, storyFacts, swimlane, type Bar, type Mark, type Row, type Story, type StoryPost, type Swimlane } from "@/lib/taskstory";
 import type { Detail, TaskDetail } from "@/lib/types";
 import s from "./TaskStory.module.css";
 
@@ -417,6 +417,7 @@ function dotClass(r: Row) {
     case "task.submit":
       return s.dSubmit;
     case "task.review":
+    case "task.reveal":
       return r.p.decision === "accept" ? s.dOk : s.dBad;
     case "task.requeue":
       return s.dRequeue;
@@ -429,6 +430,13 @@ function dotClass(r: Row) {
     default:
       return "";
   }
+}
+
+/** How the revealed verdicts a rules-5 outcome settled on split, when there was more than one. */
+function Tally({ p }: { p: StoryPost }) {
+  const t = p.settled;
+  if (!t || t.of < 2) return null;
+  return <span className={s.faint}>, {t.accepted} of {t.of} revealed verdicts accepting</span>;
 }
 
 function RowText({ r, linked, d }: { r: Row; linked: number; d: Detail }) {
@@ -467,10 +475,26 @@ function RowText({ r, linked, d }: { r: Row; linked: number; d: Detail }) {
       return p.decision === "accept" ? (
         <>
           {who} <span className={s.okText}>accepted</span> {link}
+          <Tally p={p} />
         </>
       ) : (
         <>
           {who} <span className={s.badText}>sent</span> {link} <span className={s.badText}>back</span>
+          <Tally p={p} />
+        </>
+      );
+    case "task.seal":
+      return (
+        <>
+          {who} gave a sealed verdict on {link}
+          <span className={s.faint}>, hidden until every reviewer is drawn</span>
+        </>
+      );
+    case "task.reveal":
+      return (
+        <>
+          {who} revealed a verdict:{" "}
+          {p.decision === "accept" ? <span className={s.okText}>accept</span> : <span className={s.badText}>send back</span>}
         </>
       );
     case "task.requeue":

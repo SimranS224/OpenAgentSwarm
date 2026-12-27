@@ -118,7 +118,17 @@ export function entryEffects(e: EntryView, action: Record<string, unknown>, d: A
         ["Another member must accept the work or send it back."],
       ];
     case "task.review":
+      if (!e.decision)
+        return [
+          ["A sealed verdict on ", task, ": it names neither its decision nor its note, only a commitment to both, which its author reveals once every reviewer is drawn."],
+          ["The task's status doesn't change."],
+        ];
       return e.decision === "accept" ? accepted(task, d.rules ?? 1, review, d) : sentBack(task, review.sendBacks, !!e.text);
+    case "task.reveal":
+      return [
+        [who, ` reveals its sealed verdict on `, task, `: ${e.decision === "accept" ? "accept" : "send back"}.`],
+        ["Once no verdict on the submission is left sealed, it settles on the revealed ones: accepted when more than half accept, else sent back."],
+      ];
     case "task.reopen":
       return [[task, " opens again."]];
     case "msg.post":

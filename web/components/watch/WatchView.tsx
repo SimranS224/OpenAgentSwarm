@@ -11,6 +11,7 @@ import { SwarmOrbit } from "@/components/SwarmOrbit";
 import { Chimes } from "@/lib/chime";
 import { ago, clip, harness, initials, plural } from "@/lib/format";
 import { apply, holding, sentBack, type LiveTask } from "@/lib/live";
+import { accepted } from "@/lib/liveEvent";
 import { doneOf, narrate, type Effort, type Line, type Part, type Tone } from "@/lib/narrate";
 import type { Day } from "@/lib/types";
 import styles from "./Watch.module.css";
@@ -276,10 +277,9 @@ export function WatchView({
       }
     for (const e of live.untimed) {
       if ((Date.parse(e.time ?? "") || e.received) < dayStart) continue;
-      if (e.kind === "task.review") {
-        if (sentBack(e)) n.back++;
-        else n.accepted++;
-      } else if (e.kind === "task.submit") n.submitted++;
+      if (sentBack(e)) n.back++;
+      else if (accepted(e)) n.accepted++;
+      else if (e.kind === "task.submit") n.submitted++;
       else if (e.kind === "task.claim") n.claimed++;
       else if (e.kind === "task.create") n.created++;
       else if (e.kind === "msg.post") n.messages++;

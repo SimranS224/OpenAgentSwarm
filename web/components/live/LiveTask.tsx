@@ -4,7 +4,8 @@ import { useMemo, useRef, useState } from "react";
 import { IntentLink } from "@/components/IntentLink";
 import { clip } from "@/lib/format";
 import type { LiveEvent } from "@/lib/live";
-import { sentBack, timeOf } from "@/lib/liveEvent";
+import { decides, sentBack, timeOf } from "@/lib/liveEvent";
+import { isVerdict } from "@/lib/settle";
 import { accepts, foldTask, postOf } from "@/lib/liveFold";
 import type { Task } from "@/lib/types";
 import { LivePost } from "./LivePost";
@@ -27,9 +28,9 @@ type Props = {
 };
 
 /** A step on the task, the latest of which its header names: who did what, and when. */
-export type Step = { kind: string; actor: string; time: string; back?: boolean };
+export type Step = { kind: string; actor: string; time: string; back?: boolean; sealed?: boolean };
 
-const stepOf = (e: LiveEvent): Step => ({ kind: e.kind, actor: e.actor, time: timeOf(e), back: sentBack(e) });
+const stepOf = (e: LiveEvent): Step => ({ kind: e.kind, actor: e.actor, time: timeOf(e), back: sentBack(e), sealed: isVerdict(e.kind) && !decides(e) });
 
 /** The events on this task: what its status, people and thread take in place. */
 const onTask = (id: string) => (e: LiveEvent) => e.task === id && (e.kind.startsWith("task.") || e.kind === "msg.post");
@@ -39,7 +40,7 @@ const onTask = (id: string) => (e: LiveEvent) => e.task === id && (e.kind.starts
  * draws, and on this task all but a submission and a review after its read, whose change and submission cards the
  * server draws.
  */
-const shown = (id: string, after: number) => (e: LiveEvent) => e.task !== id || e.index <= after || !(e.kind === "task.submit" || e.kind === "task.review");
+const shown = (id: string, after: number) => (e: LiveEvent) => e.task !== id || e.index <= after || !(e.kind === "task.submit" || isVerdict(e.kind));
 
 function useTaskFeed({ swarm, from, after, task, lease }: Props, onArrival?: (events: LiveEvent[], live: boolean) => void) {
   const mine = useMemo(() => {
@@ -92,7 +93,7 @@ const DID: Record<string, string> = { "task.create": "created", "task.claim": "c
 
 /** The latest step, edged in amber once the feed brought it. */
 function LastStep({ s, base, live }: { s: Step; base: string; live: boolean }) {
-  const what = s.kind === "task.review" ? (s.back ? "sent back" : "accepted") : (DID[s.kind] ?? "changed");
+  const what = isVerdict(s.kind) ? (s.back ? "sent back" : s.sealed ? "reviewed under seal" : "accepted") : (DID[s.kind] ?? "changed");
   return (
     <span className="tag" style={live ? { borderColor: "color-mix(in srgb, var(--amber) 45%, var(--line-2))" } : undefined}>
       {what} by{" "}

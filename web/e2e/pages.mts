@@ -100,6 +100,9 @@ export type Swarm = {
   /** On big, rules 7's checker floor (fake-index.mjs's floor7): tasks whose change touches it, an accepted step the
    * people's permit let, one no permit let, and two waiting for review, the one holding the permit and one without. */
   floorTasks?: { permitted: string; unpermitted: string; held: string; refused: string };
+  /** On big, rules 5's sealed reviews (fake-index.mjs's sealed5): an accepted task settled by its reviewer's revealed
+   * verdict, and a waiting task with a sealed verdict in. */
+  sealed?: { accepted: string; waiting: string };
   /** On big, a commit between two of Life/Growth.lean's changes that didn't touch it, and the change (from 0) a page
    * pinned there shows. */
   lifePinned?: { sha: string; step: number };
@@ -4038,6 +4041,28 @@ export const PAGES: Row[] = [
     lacks: old ? /checker floor/ : undefined,
   })),
   {
+    name: "task settled by a revealed verdict",
+    path: (s) => !!s.sealed && `${s.base}/tasks/${enc(s.sealed.accepted)}`,
+    landmark: h1(),
+    act: async (p) => {
+      await expect(p.locator(".post .verb", { hasText: /^gave a sealed verdict$/ })).toHaveCount(1);
+      await expect(p.locator(".post .verb.accepted", { hasText: /^revealed an accept$/ })).toHaveCount(1);
+      await expect(p.getByText(/gave a sealed verdict on attempt 1, hidden until every reviewer is drawn/)).toHaveCount(1);
+      await expect(p.getByText(/revealed a verdict: accept/)).toHaveCount(1);
+    },
+    lacks: /sent the work back|sent attempt 1 back/,
+  },
+  {
+    name: "task waiting with a sealed verdict",
+    path: (s) => !!s.sealed && `${s.base}/tasks/${enc(s.sealed.waiting)}`,
+    landmark: h1(),
+    says: /waiting for a review for .+: a sealed verdict is in, revealed once every reviewer is drawn/,
+    act: async (p) => {
+      await expect(p.locator(".post .verb", { hasText: /^gave a sealed verdict$/ })).toHaveCount(1);
+    },
+    lacks: /sent the work back|accepted the work/,
+  },
+  {
     name: "repair task",
     path: (s) => !!s.repair && `${s.base}/tasks/${enc(s.repair)}`,
     landmark: h1(),
@@ -4685,7 +4710,7 @@ function isoWeek(t: number) {
 
 export const SWARMS: Swarm[] = ["big", "empty", "newborn"].map((handle) => {
   const swarm = data.swarms.find((s) => s.summary.handle === handle)!;
-  const { id, detail, map, repo, gone, rebased, bridged, decided, answeredFor, undoneTask, retraction, challenged, repair, replayed, cases, held, bench, audited, floorTasks } = swarm;
+  const { id, detail, map, repo, gone, rebased, bridged, decided, answeredFor, undoneTask, retraction, challenged, repair, replayed, cases, held, bench, audited, floorTasks, sealed } = swarm;
   const d = process.env.E2E_MODE === "old" ? older(detail) : detail;
   const paths = (map?.files ?? []).map((f) => f.path);
   const nested = paths.filter((p) => p.includes("/"));
@@ -4731,6 +4756,7 @@ export const SWARMS: Swarm[] = ["big", "empty", "newborn"].map((handle) => {
     bench,
     audited,
     floorTasks,
+    sealed,
     lifePinned: handle === "big" ? lifeBetween(provSteps(data, swarm), detail.task_list, LIFE.growth) : undefined,
     day: new Date(started + (handle === "big" ? 3 * 86_400_000 : 0)).toISOString().slice(0, 10),
     today: data.now.toISOString().slice(0, 10),

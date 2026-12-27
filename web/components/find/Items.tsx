@@ -5,6 +5,7 @@ import { ago, clip, harness, initials } from "@/lib/format";
 import type { SearchHit, SwarmRef } from "@/lib/findTypes";
 import { postHref, taskHref } from "@/lib/findPaths";
 import type { Hit } from "@/lib/search";
+import { verdictOf, verdictWords } from "@/lib/settle";
 import { Marked } from "./Lines";
 import s from "./Find.module.css";
 
@@ -25,8 +26,13 @@ const POSTED: Record<string, string> = {
   "vote.cast": "voted",
   "task.release": "let go",
 };
-const posted = (h: SearchHit) =>
-  h.post_kind === "task.review" ? (h.decision === "accept" ? "accepted it" : "sent it back") : h.post_kind && Object.hasOwn(POSTED, h.post_kind) ? POSTED[h.post_kind] : "wrote";
+const posted = (h: SearchHit) => {
+  const p = { kind: h.post_kind ?? "", decision: h.decision };
+  const v = verdictOf(p);
+  if (v && p.kind === "task.reveal") return verdictWords(p)!.verb;
+  if (v) return v === "accept" ? "accepted it" : v === "send_back" ? "sent it back" : "gave a sealed verdict";
+  return h.post_kind && Object.hasOwn(POSTED, h.post_kind) ? POSTED[h.post_kind] : "wrote";
+};
 
 
 

@@ -4,7 +4,8 @@ import { useMemo, useRef } from "react";
 import { IntentLink } from "@/components/IntentLink";
 import { SwarmOrbit } from "@/components/SwarmOrbit";
 import { plural } from "@/lib/format";
-import { holding, sentBack, total } from "@/lib/live";
+import { holding, total } from "@/lib/live";
+import { accepted } from "@/lib/liveEvent";
 import { heldBadge, useHeldAt } from "@/lib/still";
 import styles from "./Live.module.css";
 import { useLive } from "./liveContext";
@@ -67,7 +68,7 @@ export function LiveStats({
   const t = live.world.counts;
   const working = useMemo(() => holding(live.world.holds).claims, [live.world.holds]);
   const all = total(t);
-  const acceptedSince = live.since.filter((e) => e.kind === "task.review" && !sentBack(e)).length;
+  const acceptedSince = live.since.filter(accepted).length;
   return (
     <section className="stat-row" aria-label="This swarm in numbers">
       <Stat href={`${base}/tasks?status=accepted`} n={t.accepted} label="accepted" sub={`of ${plural(all, "task")}`} tone="amber" />

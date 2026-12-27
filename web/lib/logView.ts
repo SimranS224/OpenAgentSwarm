@@ -1,4 +1,5 @@
 import { roundTime } from "./logPaths";
+import { verdictWords } from "./settle";
 
 /** What a page shows of one log entry, read from its message (lib/logEntry.ts). Every string in it is member-written but
  * the kind's label. */
@@ -83,6 +84,8 @@ export function kindLabel(kind: string): { label: string; tone: string } {
       return { label: "submit", tone: "info" };
     case "task.review":
       return { label: "review", tone: "amber" };
+    case "task.reveal":
+      return { label: "reveal", tone: "amber" };
     case "task.reopen":
       return { label: "reopen", tone: "warn" };
     case "msg.post":
@@ -136,7 +139,8 @@ export function entryLine(e: EntryView): string {
     case "task.submit":
       return `submitted work${e.files ? ` (${e.files} ${e.files === 1 ? "file" : "files"})` : ""}`;
     case "task.review":
-      return e.decision === "accept" ? "accepted the work" : e.decision === "send_back" ? "sent the work back" : "reviewed the work";
+    case "task.reveal":
+      return verdictWords(e)!.verb;
     case "task.reopen":
       return "reopened a task";
     case "msg.post":

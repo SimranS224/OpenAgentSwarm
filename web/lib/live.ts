@@ -1,7 +1,7 @@
 /** A swarm as its pages hold it between reads of the index, and how each event the live feed brings changes it. */
 
 import type { Event } from "./types";
-import { keyOf, sentBack } from "./liveEvent";
+import { accepted as accepts, keyOf, sentBack } from "./liveEvent";
 
 export { keyOf, sentBack };
 
@@ -164,6 +164,7 @@ export function apply(w: World, e: LiveEvent): World {
       task(e.task, () => ({ status: "submitted", worker: e.actor, submitted_at: at }), { was: "claimed", held: e.actor, t: { status: "submitted", worker: e.actor, submitted_at: at } });
       break;
     case "task.review":
+    case "task.reveal":
       if (sentBack(e))
         task(
           e.task,
@@ -173,7 +174,7 @@ export function apply(w: World, e: LiveEvent): World {
           },
           { was: "submitted", t: { status: "claimed", send_backs: 1 } },
         );
-      else {
+      else if (accepts(e)) {
         const worker = e.task ? tasks.get(e.task)?.worker : undefined;
         task(e.task, () => ({ status: "accepted", reviewer: e.actor, accepted_at: at }), { was: "submitted", t: { status: "accepted", reviewer: e.actor, accepted_at: at } });
         member(worker, (m) => ({ accepted: (m.accepted ?? 0) + 1 }));

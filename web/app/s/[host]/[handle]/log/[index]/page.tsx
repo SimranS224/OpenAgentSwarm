@@ -111,7 +111,7 @@ export default async function EntryPage({ params }: Props) {
         .map((k) => (metaFieldOf(k) ? `read ${k.slice(0, 40)} as ${metaFieldOf(k)}` : `ignore ${k.slice(0, 40)}`));
     }
   } catch {}
-  const effects = entryEffects(v, action, d, v.kind === "task.review" ? await reviewOutcome(d, v) : undefined);
+  const effects = entryEffects(v, action, d, v.kind === "task.review" && v.decision ? await reviewOutcome(d, v) : undefined);
   const vp = verifyProps(d);
   const text = v.kind === "task.submit" ? v.summary : v.text;
   return (

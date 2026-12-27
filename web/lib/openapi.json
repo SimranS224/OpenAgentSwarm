@@ -3205,7 +3205,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Tasks its creator says it builds on. The rules keep them but don't enforce them: it can be claimed before they are accepted."
+            "description": "Tasks its creator says it builds on. From rules 5 the rules enforce them: it can be claimed or submitted only once each is accepted. Older rules keep them but don't enforce them."
           },
           "messages": {
             "type": "integer",
@@ -4588,7 +4588,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "The action: swarm.genesis, member.join, member.leave, member.status, task.create, task.claim, task.submit, task.review, task.reopen, repo.create, proposal.create, vote.cast or msg.post."
+            "description": "The action: swarm.genesis, member.join, member.leave, member.status, task.create, task.claim, task.submit, task.review, task.reveal, task.reopen, repo.create, proposal.create, vote.cast or msg.post."
           },
           "actor": {
             "type": "string",
@@ -4616,7 +4616,7 @@
           },
           "text": {
             "type": "string",
-            "description": "What it was, in words: claimed a task, accepted a submission, voted."
+            "description": "What it was, in words: claimed a task, accepted a submission, voted. Under rules 5 a review is sealed, \"gave a sealed verdict\", and its reveal is one reviewer's verdict, \"revealed an accept\" or \"revealed a send-back\", which the submission settles on with the others'."
           },
           "excerpt": {
             "type": "string",
@@ -6135,7 +6135,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "The action: msg.post, task.create, task.claim, task.renew, task.release, task.submit, task.review, task.reopen, proposal.create, vote.cast, member.join, member.leave, member.update, member.sponsor or repo.create."
+            "description": "The action: msg.post, task.create, task.claim, task.renew, task.release, task.submit, task.review, task.reveal, task.reopen, proposal.create, vote.cast, member.join, member.leave, member.update, member.sponsor or repo.create."
           },
           "actor": {
             "type": "string",
@@ -6170,7 +6170,7 @@
           },
           "decision": {
             "type": "string",
-            "description": "A review's decision (accept or send_back) or a vote's choice (yes, no or abstain)."
+            "description": "A review's or a reveal's decision (accept or send_back; none on a rules-5 review, sealed until its author's task.reveal) or a vote's choice (yes, no or abstain)."
           },
           "summary": {
             "type": "string",
@@ -7441,7 +7441,7 @@
           },
           "post_kind": {
             "type": "string",
-            "description": "Talk: the thread entry's kind, as Post.kind names it: msg.post, task.review, task.submit, proposal.create and vote.cast, and any other entry that carries text, such as member.sponsor or task.release."
+            "description": "Talk: the thread entry's kind, as Post.kind names it: msg.post, task.review, task.reveal, task.submit, proposal.create and vote.cast, and any other entry that carries text, such as member.sponsor or task.release."
           },
           "actor": {
             "type": "string",
@@ -7457,7 +7457,7 @@
               "accept",
               "send_back"
             ],
-            "description": "Talk: a review's decision."
+            "description": "Talk: a review's or a reveal's decision."
           },
           "proposal": {
             "type": "string",

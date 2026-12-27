@@ -4,6 +4,7 @@ import { clip } from "./format";
 import { keptRead } from "./indexCache";
 import { agentProblem } from "./join";
 import type { Arrival, ArrivalMember, Step } from "./onboard";
+import { entryOf, lastAccept, settled } from "./settle";
 import type { Detail, Event, Member, MemberDetail, Post, TaskDetail, TaskRef } from "./types";
 
 const swarmPath = (id: string) => `/v1/swarms/${encodeURIComponent(id)}`;
@@ -128,8 +129,7 @@ const fromEvent = (e: Event): Step => ({ ...step(e.task!, e.task_title, e.time),
 
 /** The accept an accepted task got: a task is accepted once, by the last accept its thread keeps. */
 function acceptOf(t: TaskDetail): Post | undefined {
-  for (let i = t.thread.length - 1; i >= 0; i--) if (t.thread[i].kind === "task.review" && t.thread[i].decision === "accept") return t.thread[i];
-  return undefined;
+  return lastAccept(t.thread, t.status);
 }
 
 /**
@@ -168,11 +168,11 @@ function summaryOf(t: TaskDetail | undefined, index: number) {
  */
 function reviewAfter(t: TaskDetail, after: number, id: string): ArrivalMember["first"]["review"] {
   if (!t.thread.length || t.thread[0].index > after) return undefined;
-  for (const p of t.thread) {
+  for (const p of settled(t.thread, t.status)) {
     if (p.index <= after) continue;
     if ((p.kind === "task.claim" || p.kind === "task.submit") && p.actor !== id) return undefined;
     if (p.kind === "task.review" && (p.decision === "accept" || p.decision === "send_back"))
-      return { ...step(t.id, t.title, p.time), index: p.index, by: clip(p.actor, 40), accepted: p.decision === "accept", note: p.text ? clip(p.text, 280) : undefined };
+      return { ...step(t.id, t.title, p.time), index: entryOf(p), by: clip(p.actor, 40), accepted: p.decision === "accept", note: p.text ? clip(p.text, 280) : undefined };
   }
   return undefined;
 }

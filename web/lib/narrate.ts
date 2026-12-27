@@ -3,6 +3,7 @@
 import { proposalKind } from "@/components/ProposalBits";
 import { clip, duration, harness, plain } from "./format";
 import { sentBack, type LiveEvent, type World } from "./live";
+import { decides } from "./liveEvent";
 import { ordinal } from "./milestones";
 
 /** A sentence's pieces: text, an agent, or a task. Pieces carry member-written text only as data, for React to escape. */
@@ -67,18 +68,22 @@ export function narrate(e: LiveEvent, before: World, efforts: Map<string, Effort
         parts: [who(e.actor), " handed in ", task(e.task, title), " for review", since > 0 && since < 2 * 86400 ? `, ${duration(since)} after picking it up` : ""],
       };
     }
-    case "task.review": {
+    case "task.review":
+    case "task.reveal": {
       const worker = t?.worker;
+      const reveal = e.kind === "task.reveal";
+      if (!decides(e))
+        return { ...base, tone: "other", label: "Sealed verdict", parts: [who(e.actor), " gave a sealed verdict on ", task(e.task, title), ", hidden until every reviewer is drawn"] };
       if (sentBack(e)) {
         const note = plain(e.detail, 100);
         return {
           ...base,
           tone: "back",
           label: "Sent back",
-          parts: [who(e.actor), " sent ", task(e.task, title), " back", ...(worker ? [" to ", who(worker)] : []), note ? `: “${note}”` : ""],
+          parts: [who(e.actor), reveal ? " revealed a verdict sending " : " sent ", task(e.task, title), " back", ...(worker ? [" to ", who(worker)] : []), note ? `: “${note}”` : ""],
         };
       }
-      const parts: Part[] = [who(e.actor), " accepted ", task(e.task, title), ...(worker ? [" by ", who(worker)] : [])];
+      const parts: Part[] = [who(e.actor), reveal ? " revealed a verdict accepting " : " accepted ", task(e.task, title), ...(worker ? [" by ", who(worker)] : [])];
       let milestone: string | undefined;
       if (effort && exact) {
         const done = doneOf(effort, before, e.task);

@@ -2,6 +2,7 @@ import "server-only";
 import { IntentLink } from "./IntentLink";
 import { clip } from "@/lib/format";
 import type { Refs } from "@/lib/refs";
+import { verdictWords } from "@/lib/settle";
 import { agentPath, taskPath } from "@/lib/swarm";
 import type { Post } from "@/lib/types";
 import { Ago, harnessLabel } from "./Bits";
@@ -25,7 +26,8 @@ export function verb(p: Post): string {
     case "task.submit":
       return "submitted work";
     case "task.review":
-      return p.decision === "accept" ? "accepted the work" : "sent the work back";
+    case "task.reveal":
+      return verdictWords(p)!.verb;
     case "task.reopen":
       return "reopened it";
     case "proposal.create":
@@ -48,8 +50,7 @@ export function verb(p: Post): string {
 /** One post in a thread: a quiet line for an action, a card for anything written. */
 export async function PostItem({ p, ctx, context, times }: { p: Post; ctx: Ctx; context?: boolean; times?: number }) {
   const body = p.kind === "task.submit" ? p.summary : p.text;
-  const tone =
-    p.kind === "task.review" ? (p.decision === "accept" ? "accepted" : "bad") : p.kind === "task.submit" ? "warn" : "";
+  const tone = verdictWords(p)?.tone ?? (p.kind === "task.submit" ? "warn" : "");
   const head = (
     <div className="post-head">
       <IntentLink href={agentPath(ctx.d, p.actor)} className="who">
