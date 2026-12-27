@@ -14,9 +14,11 @@ import (
 	"github.com/earakely-scale/OpenAgentSwarm/internal/bridge"
 )
 
+// handOver has the fake bridge answer /person-handover as a bridge whose log binds a person key to the principal, and
+// handOverFails has it answer with an error.
+var handOver, handOverFails bool
+
 // fakeBridge answers the bridge API on a membership folder's socket and records the votes it is sent.
-// handOver has the fake bridge answer /person-handover as a bridge whose log binds a person key to the principal.
-var handOver bool
 
 func fakeBridge(t *testing.T, dir string) *[]string {
 	var votes []string
@@ -46,6 +48,10 @@ func fakeBridge(t *testing.T, dir string) *[]string {
 	mux.HandleFunc("POST /person-handover", func(w http.ResponseWriter, r *http.Request) {
 		var in bridge.HandoverRequest
 		json.NewDecoder(r.Body).Decode(&in)
+		if handOverFails {
+			http.Error(w, `{"error":"reading the person keys: disk full"}`, http.StatusInternalServerError)
+			return
+		}
 		if !handOver {
 			w.Write([]byte(`{}`))
 			return
@@ -165,6 +171,14 @@ func TestVoteNeedsTheProposalRead(t *testing.T) {
 		!strings.Contains(out, "oas person sign 'https://swarms.example/s/otters#oas1x' vote p-1 yes") ||
 		!strings.Contains(out, "oas person attach <line>") {
 		t.Fatalf("a vote its person signs: %v %s %v", isErr, out, *votes)
+	}
+
+	// A bridge that can't say whether the vote is the person's to sign: nothing is sent unsigned in its place.
+	handOverFails = true
+	t.Cleanup(func() { handOverFails = false })
+	if out, isErr := callTool(t, cs, "swarm_vote", vote); !isErr || len(*votes) != 1 ||
+		!strings.Contains(out, "no vote was sent: ") || !strings.Contains(out, "disk full") {
+		t.Fatalf("a vote whose handover failed: %v %s %v", isErr, out, *votes)
 	}
 }
 

@@ -1490,6 +1490,18 @@ func (c *Client) Call(ctx context.Context, path string, body any, out any) error
 	return err
 }
 
+// PersonHandover asks the bridge whether a vote or a proposal goes to the person's device instead of being sent. Its
+// command is empty when it doesn't, and from a bridge from before the signing flow, which has no such answer. On any
+// error the caller sends nothing: a vote that is the person's to sign mustn't go unsigned because the question failed.
+func (c *Client) PersonHandover(ctx context.Context, r HandoverRequest) (PersonHandover, error) {
+	var h PersonHandover
+	err := c.Call(ctx, "/person-handover", r, &h)
+	if err != nil && strings.HasPrefix(err.Error(), "bridge: 404") {
+		return PersonHandover{}, nil
+	}
+	return h, err
+}
+
 // CallMore is Call for a list the bridge caps (the inbox, its history, the tasks): it also returns how many more items
 // than the answer holds there are, by MoreHeader; 0 from a bridge from before the cap, which caps nothing.
 func (c *Client) CallMore(ctx context.Context, path string, out any) (int, error) {
