@@ -33,7 +33,8 @@ export function foldTask(t: Task | undefined, e: LiveEvent, { counters = true, l
     case "task.create":
       return t ?? { ...was, creator: e.actor, created: at };
     case "task.claim":
-      return { ...was, status: "claimed", claimant: e.actor, claimed_at: at, lease_until: leaseFrom(at, lease) };
+      if (bids(base, e)) return { ...was, contest: { ...base.contest, bidders: [...(base.contest?.bidders ?? [base.claimant!]), e.actor] } };
+      return { ...was, status: "claimed", claimant: e.actor, claimed_at: at, lease_until: leaseFrom(at, lease), contest: undefined, runners_up: undefined };
     case "task.submit":
       return { ...was, status: "submitted", worker: e.actor, submitted_at: at, ...(e.excerpt && { summary: e.excerpt }) };
     case "task.review":
@@ -52,6 +53,13 @@ export function foldTask(t: Task | undefined, e: LiveEvent, { counters = true, l
     default:
       return t;
   }
+}
+
+/** Whether a claim is a rules-5 bid: of a task another member holds on a lease known not to have run out, which a swarm
+ * under older rules refuses. */
+function bids(t: Task, e: LiveEvent): boolean {
+  if (t.status !== "claimed" || !t.claimant || t.claimant === e.actor) return false;
+  return Date.parse(t.lease_until ?? "") >= Date.parse(timeOf(e));
 }
 
 /** Whether an event is an accept, which moves its task's repository on. */

@@ -46,6 +46,17 @@ func taskRow(st *state.State, l *threadLog, tk *state.Task) Task {
 		v.DelegatedTo = tk.Delegation.Child
 	}
 	v.CitedFrom, v.Uncited, v.DoneFor = tk.Citation, len(tk.Uncites), tk.Origin
+	if w := tk.Window; w != nil && tk.Status == "claimed" {
+		v.Contest = &Contest{ClosesAt: roundTime(w.Close), DrawAt: roundTime(w.Draw)}
+		for _, b := range w.Bids {
+			v.Contest.Bidders = append(v.Contest.Bidders, b.Member)
+		}
+	}
+	if tk.Status == "claimed" {
+		for _, b := range tk.RunnersUp {
+			v.RunnersUp = append(v.RunnersUp, b.Member)
+		}
+	}
 	return v
 }
 

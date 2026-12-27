@@ -3266,6 +3266,17 @@
           "done_for": {
             "description": "In a child swarm, the parent task this task is done for, as the child names it; the parent's own log says whether it delegated it.",
             "$ref": "#/components/schemas/TaskOrigin"
+          },
+          "contest": {
+            "description": "Under rules 5, the claim's window while it takes bids or waits for its draw: another member may bid for the task beside its claimant, and a draw settles who holds it.",
+            "$ref": "#/components/schemas/Contest"
+          },
+          "runners_up": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Under rules 5, after a draw, the bidders the claim passes to, in the draw's order, if its holder gives it up, leaves or lets it lapse before submitting."
           }
         },
         "required": [
@@ -3323,6 +3334,32 @@
         "required": [
           "swarm",
           "task"
+        ]
+      },
+      "Contest": {
+        "type": "object",
+        "description": "Under rules 5, a claim's window: the members bidding for the task, and when bids stop and a drand draw settles who holds it.",
+        "properties": {
+          "bidders": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Its bidders in log order: the claimant whose claim opened it first, unless it withdrew and the claim passed to the earliest bid left."
+          },
+          "closes_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it stops taking bids; left out until the swarm's next tick fixes it."
+          },
+          "draw_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When a draw settles who of its bidders holds the claim, if more than one is left; left out until the swarm's next tick fixes it."
+          }
+        },
+        "required": [
+          "bidders"
         ]
       },
       "Proposal": {
@@ -3933,6 +3970,16 @@
           "relay": {
             "type": "string",
             "description": "The relay members reach the host through, when the policy names one."
+          },
+          "claim_window_seconds": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Under rules 5, how long a claim takes bids from the swarm's tick after it."
+          },
+          "claim_draw_seconds": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Under rules 5, how long after a claim's window closes its draw is made."
           },
           "governance": {
             "description": "Who decides the swarm's cases and how, under rules 7. Left out for a swarm on the base with nothing set otherwise, and before rules 7.",
@@ -4616,7 +4663,7 @@
           },
           "text": {
             "type": "string",
-            "description": "What it was, in words: claimed a task, accepted a submission, voted. Under rules 5 a review is sealed, \"gave a sealed verdict\", and its reveal is one reviewer's verdict, \"revealed an accept\" or \"revealed a send-back\", which the submission settles on with the others'."
+            "description": "What it was, in words: claimed a task, accepted a submission, voted. Under rules 5 a review is sealed, \"gave a sealed verdict\", and its reveal is one reviewer's verdict, \"revealed an accept\" or \"revealed a send-back\", which the submission settles on with the others'. A rules-5 claim of a task another member holds is a bid, \"bid for a claimed task\", while its claim window holds it."
           },
           "excerpt": {
             "type": "string",

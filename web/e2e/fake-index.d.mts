@@ -88,6 +88,9 @@ export type FakeSwarm = {
   /** On big, rules 5's sealed reviews: an accepted task settled by its reviewer's revealed verdict, and a waiting task
    * with a sealed verdict in. */
   sealed?: { accepted: string; waiting: string };
+  /** On big, rules 5's contests: an accepted task its worker bid for beside `opener`'s claim and won in the draw, and a
+   * claimed task `bidder` bids for now, its window open. */
+  contested?: { won: string; opener: string; live: string; bidder: string };
 };
 /** A log its fake host serves: each entry's message in its exact bytes, and its checkpoint at a size, signed by its host
  * and cosigned by its witness, of this log or of the one `origin` names. */

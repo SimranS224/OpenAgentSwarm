@@ -37,6 +37,7 @@ import type { Detail, Related, TaskDetail } from "@/lib/types";
 import { proposalHref } from "@/lib/logPaths";
 import { Replayed, Retracted, TaskChallenges } from "@/components/governance/Cases";
 import { WaitsNotice } from "@/components/governance/Held";
+import { ContestNotice, RunnersUp } from "@/components/ContestNotice";
 import { TaskAudit } from "@/components/governance/Auditors";
 import attempts from "@/components/Attempts.module.css";
 
@@ -122,7 +123,7 @@ export default async function TaskPage({ params }: Props) {
   const work = taskWork(d, task, at ?? new Date(now).toISOString());
   // The swarm's events after the newest this read of the task holds change its status and add to its thread in place.
   const after = task.thread.length ? task.thread.reduce((n, p) => Math.max(n, p.index), -1) : d.entries - 1;
-  const latest = [...task.thread].reverse().find((p) => p.kind.startsWith("task.") && p.time);
+  const latest = [...story.thread].reverse().find((p) => p.kind.startsWith("task.") && p.time);
   const step = latest && { kind: latest.kind, actor: latest.actor, time: latest.time!, back: latest.decision === "send_back" };
   const live = {
     swarm: d.id,
@@ -188,6 +189,7 @@ export default async function TaskPage({ params }: Props) {
         {task.retractions?.length ? <Retracted d={d} task={task} /> : null}
         {task.replay ? <Replayed d={d} replay={task.replay} /> : null}
         {task.waits && task.status === "submitted" ? <WaitsNotice d={d} waits={task.waits} /> : null}
+        <ContestNotice d={d} task={task} />
         {fed && <TaskFed t={task} swarms={fed.ok ? fed.data : []} />}
         {(reviewable || work) && (
           <p className="task-actions" style={{ marginTop: 14, display: "flex", flexWrap: "wrap", gap: 8 }}>
@@ -332,16 +334,16 @@ export default async function TaskPage({ params }: Props) {
               )
             ) : long ? (
               <>
-                <Thread posts={task.thread.slice(0, 3)} ctx={ctx} />
+                <Thread posts={story.thread.slice(0, 3)} ctx={ctx} />
                 <p className="thread-gap">
                   <IntentLink href={`${taskPath(d, task.id)}/thread`}>
                     {task.thread.length - 3 - THREAD_SHOWN} more entries · read the thread →
                   </IntentLink>
                 </p>
-                <Thread posts={task.thread.slice(-THREAD_SHOWN)} ctx={ctx} />
+                <Thread posts={story.thread.slice(-THREAD_SHOWN)} ctx={ctx} />
               </>
             ) : (
-              <Thread posts={task.thread} ctx={ctx} />
+              <Thread posts={story.thread} ctx={ctx} />
             )}
             <LiveThreadTail {...live} thread={`${taskPath(d, task.id)}/thread`} />
           </section>
@@ -352,7 +354,9 @@ export default async function TaskPage({ params }: Props) {
             <h2 className="card-title">People</h2>
             <ul className="people">
               <Person d={d} role="created it" id={task.creator} h={harnessOf(task.creator)} />
-              {task.status === "claimed" && <Person d={d} role="working on it" id={task.claimant} h={harnessOf(task.claimant)} />}
+              {task.status === "claimed" && <Person d={d} role={task.contest && task.contest.bidders.length > 1 ? "holds the claim" : "working on it"} id={task.claimant} h={harnessOf(task.claimant)} />}
+              {task.status === "claimed" &&
+                task.contest?.bidders.filter((b) => b !== task.claimant).map((b) => <Person key={b} d={d} role="bid for it" id={b} h={harnessOf(b)} />)}
               {task.worker && <Person d={d} role={task.status === "accepted" ? "did the work" : "submitted"} id={task.worker} h={harnessOf(task.worker)} />}
               {task.reviewer && <Person d={d} role="accepted it" id={task.reviewer} h={harnessOf(task.reviewer)} />}
             </ul>
@@ -369,6 +373,7 @@ export default async function TaskPage({ params }: Props) {
               <p className="faint" style={{ fontSize: 13.5, marginTop: 10 }}>
                 <Ago iso={task.claimed_at} prefix="Claimed" />. <Until iso={task.lease_until} prefix="The lease ends" passed="The lease has run out" />{" "}
                 unless renewed.
+                <RunnersUp d={d} task={task} />
               </p>
             )}
             <p className="more" style={{ marginTop: 10 }}>

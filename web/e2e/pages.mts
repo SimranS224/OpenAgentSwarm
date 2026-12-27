@@ -103,6 +103,9 @@ export type Swarm = {
   /** On big, rules 5's sealed reviews (fake-index.mjs's sealed5): an accepted task settled by its reviewer's revealed
    * verdict, and a waiting task with a sealed verdict in. */
   sealed?: { accepted: string; waiting: string };
+  /** On big, rules 5's contests (fake-index.mjs's contested5): an accepted task its worker won in a draw against
+   * `opener`'s claim, and a claimed task `bidder` bids for now. */
+  contested?: { won: string; opener: string; live: string; bidder: string };
   /** On big, a commit between two of Life/Growth.lean's changes that didn't touch it, and the change (from 0) a page
    * pinned there shows. */
   lifePinned?: { sha: string; step: number };
@@ -4069,6 +4072,33 @@ export const PAGES: Row[] = [
     lacks: old ? /sealed verdict/ : /sent the work back|accepted the work/,
   },
   {
+    name: "task won in a draw",
+    path: (s) => !!s.contested && `${s.base}/tasks/${enc(s.contested.won)}`,
+    landmark: h1(),
+    // An older index serves no thread and no claim timings, so the page tells neither the bid nor the draw.
+    says: old ? /needs a newer index/ : /bid for .+'s claim: a drand draw settles who keeps it[\s\S]*a draw gave .+ the claim, out of 2 bids/,
+    act: old
+      ? undefined
+      : async (p) => {
+          await expect(p.locator(".post .verb", { hasText: /^bid for the claim$/ })).toHaveCount(1);
+          await expect(p.locator(".post .verb", { hasText: /^claimed it$/ })).toHaveCount(1);
+        },
+    lacks: old ? /drand draw/ : /ran out with no renewal|Its claim is contested/,
+  },
+  {
+    name: "task contested now",
+    path: (s) => !!s.contested && `${s.base}/tasks/${enc(s.contested.live)}`,
+    landmark: h1(),
+    says: old ? /needs a newer index/ : /Its claim is contested\. .+ bid for it beside .+\.[\s\S]*settles who keeps it\. The rest wait as runners-up/,
+    act: old
+      ? undefined
+      : async (p) => {
+          await expect(p.locator(".post .verb", { hasText: /^bid for the claim$/ })).toHaveCount(1);
+          await expect(p.locator(".people", { hasText: /bid for it/ })).toHaveCount(1);
+        },
+    lacks: old ? /contested/ : /a draw gave/,
+  },
+  {
     name: "repair task",
     path: (s) => !!s.repair && `${s.base}/tasks/${enc(s.repair)}`,
     landmark: h1(),
@@ -4716,7 +4746,7 @@ function isoWeek(t: number) {
 
 export const SWARMS: Swarm[] = ["big", "empty", "newborn"].map((handle) => {
   const swarm = data.swarms.find((s) => s.summary.handle === handle)!;
-  const { id, detail, map, repo, gone, rebased, bridged, decided, answeredFor, undoneTask, retraction, challenged, repair, replayed, cases, held, bench, audited, floorTasks, sealed } = swarm;
+  const { id, detail, map, repo, gone, rebased, bridged, decided, answeredFor, undoneTask, retraction, challenged, repair, replayed, cases, held, bench, audited, floorTasks, sealed, contested } = swarm;
   const d = process.env.E2E_MODE === "old" ? older(detail) : detail;
   const paths = (map?.files ?? []).map((f) => f.path);
   const nested = paths.filter((p) => p.includes("/"));
@@ -4763,6 +4793,7 @@ export const SWARMS: Swarm[] = ["big", "empty", "newborn"].map((handle) => {
     audited,
     floorTasks,
     sealed,
+    contested,
     lifePinned: handle === "big" ? lifeBetween(provSteps(data, swarm), detail.task_list, LIFE.growth) : undefined,
     day: new Date(started + (handle === "big" ? 3 * 86_400_000 : 0)).toISOString().slice(0, 10),
     today: data.now.toISOString().slice(0, 10),

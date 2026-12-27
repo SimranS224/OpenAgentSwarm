@@ -19,6 +19,10 @@ export function verb(p: Post): string {
       return "created the task";
     case "task.claim":
       return "claimed it";
+    case "task.bid":
+      return "bid for the claim";
+    case "task.withdraw":
+      return "withdrew its bid";
     case "task.renew":
       return "renewed the claim";
     case "task.release":
