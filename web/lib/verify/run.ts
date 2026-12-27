@@ -52,6 +52,7 @@ export type Reason =
   | "consistency"
   | "rollback"
   | "final"
+  | "exit"
   | "seen";
 
 /** What a check found wrong, and where. `more` counts the later findings of the same kind it stands for. */
@@ -97,6 +98,8 @@ export type Verdict = {
   /** Members' own word on the history they saw (their messages' seen), and how much of it matched. */
   vouches: number;
   finals: number;
+  /** Host exits in the log whose base root matched the log's own root at their base size. */
+  exits: number;
   issues: Issue[];
   ms: number;
   bytes: number;
@@ -188,6 +191,7 @@ export async function verify(src: Source, o: Options): Promise<Verdict> {
     final: false,
     vouches: 0,
     finals: 0,
+    exits: 0,
     issues,
     ms: 0,
     bytes: 0,
@@ -395,6 +399,14 @@ export async function verify(src: Source, o: Options): Promise<Verdict> {
                 bad = true;
               } else verdict.finals++;
             }
+            if (p.kind === "host.exit") {
+              const why = checkExit(p, at, rootAt);
+              if (why === true) verdict.exits++;
+              else if (why) {
+                issue({ reason: "exit", entry: at, detail: `entry #${fmt(at)} logs a host exit whose base ${why}` });
+                bad = true;
+              }
+            }
           }
         }
         add(record);
@@ -529,6 +541,18 @@ function checkSeen(p: Parsed, index: number, tenure: number, tenureBase: number,
   const root = rootAt(size);
   if (!root) return "";
   return b64(root) === f[1] ? true : `says it verified a root at size ${fmt(size)} that isn't this log's: the host may have shown it another history`;
+}
+
+/** A logged host.exit's base: the rules take whatever root it names, since the state doesn't hold the log's tree, so it
+ * must equal the root of the entries before it. "" when this run doesn't hold that root (it went on past it). */
+function checkExit(p: Parsed, index: number, rootAt: (n: number) => Uint8Array | undefined): true | string {
+  const size = goField(p.action, "base_size");
+  const named = goField(p.action, "base_root");
+  if (typeof size !== "number" || !Number.isInteger(size) || size < 0 || typeof named !== "string") return "isn't a size and a root";
+  if (size > index) return `covers ${fmt(size)} entries though it is entry #${fmt(index)}`;
+  const root = rootAt(size);
+  if (!root) return "";
+  return b64(root) === named ? true : `of size ${fmt(size)} names a root this log's entries don't have`;
 }
 
 /** A logged checkpoint.final: signed by the host, cosigned by the witness rule, and committing to this log. */

@@ -136,10 +136,13 @@ const JWS = b64url(Buffer.from('{"alg":"Ed25519"}'));
  * `deep` has a member post a message nested that many levels in all, as deep as Go decodes (Go refuses past 10,000 in
  * a page of entries, two levels of which are the page's), in an action field the rules don't read; `large` has that many
  * members post a message of nearly a megabyte, as large as a host takes, among the log's newest entries, so its newest
- * page is more than a serverless function answers at once.
+ * page is more than a serverless function answers at once. `exit` has a standby take the log over near its end with a
+ * host.exit, and the new host log what follows: "good" names the log's own base root, "bad" another.
  */
-export function fakeLog(handle, { size = 600, members = 6, texts = ["hello"], names = [], omit = -1, loose = false, deep = 0, large = 0, cache } = {}) {
-  const host = keyOf(`${handle}/host`);
+export function fakeLog(handle, { size = 600, members = 6, texts = ["hello"], names = [], omit = -1, loose = false, deep = 0, large = 0, exit, cache } = {}) {
+  let host = keyOf(`${handle}/host`);
+  const standby = keyOf(`${handle}/standby`);
+  let tenure = 0;
   // The first witness key from the handle's seed whose base64 holds a "+", as about half of real keys do.
   let witness = keyOf(`${handle}/witness`);
   for (let k = 1; !vkey(WITNESS, 0x04, witness.pub).slice(WITNESS.length + 10).includes("+"); k++) witness = keyOf(`${handle}/witness/${k}`);
@@ -200,7 +203,7 @@ export function fakeLog(handle, { size = 600, members = 6, texts = ["hello"], na
     return id;
   };
 
-  const kept = cache && join(cache, `${handle}-${sha(readFileSync(fileURLToPath(import.meta.url)), JSON.stringify([handle, size, members, texts, names, omit, loose, deep, large])).toString("hex").slice(0, 16)}.log`);
+  const kept = cache && join(cache, `${handle}-${sha(readFileSync(fileURLToPath(import.meta.url)), JSON.stringify([handle, size, members, texts, names, omit, loose, deep, large, exit])).toString("hex").slice(0, 16)}.log`);
   if (kept && existsSync(kept)) {
     for (const e of readKept(kept)) {
       const leaf = sha(e.message);
@@ -211,6 +214,7 @@ export function fakeLog(handle, { size = 600, members = 6, texts = ["hello"], na
     roots.length = 0;
     const last = entries.findLast((e) => e.kind === "clock.tick");
     ticked = Number(last?.message.toString("utf8").match(/"round":(\d+)/)?.[1] ?? 0);
+    if (entries.some((e) => e.kind === "host.exit")) [host, tenure] = [standby, 1];
   } else generate();
   if (kept && !existsSync(kept)) writeKept(kept, entries);
 
@@ -230,6 +234,7 @@ export function fakeLog(handle, { size = 600, members = 6, texts = ["hello"], na
     let largeLeft = large;
     let made = 0;
     let paused = false;
+    let exited = !exit;
     for (let k = 0; entries.length < size; k++) {
       const who = ids[1 + (k % (ids.length - 1))];
       const key = keys.get(who);
@@ -261,6 +266,13 @@ export function fakeLog(handle, { size = 600, members = 6, texts = ["hello"], na
       } else if (!finalAt && entries.length > size / 2) {
         finalAt = entries.length;
         append("host", host, { oas: "checkpoint.final", host_vkey: vkey(NAME, 0x01, host.pub), note: cosigned(finalAt).toString() }, { context: swarm });
+      } else if (!exited && entries.length > (size * 9) / 10) {
+        exited = true;
+        const base = entries.length;
+        const root = exit === "bad" ? sha(`${handle}/another history`) : rootAt(base);
+        chain.delete("host");
+        [host, tenure] = [standby, 1];
+        append("host", host, { oas: "host.exit", swarm, tenure, base_size: base, base_root: b64(root), target: { name: NAME, url: `https://${NAME}`, key: host.did, vkey: vkey(NAME, 0x01, host.pub) } }, { context: swarm });
       } else if (!paused && entries.length > (size * 3) / 4) {
         paused = true;
         append(who, key, { oas: "member.status", state: "paused" }, { context: swarm, text: "paused: out of turns until the next hour" });
@@ -268,7 +280,7 @@ export function fakeLog(handle, { size = 600, members = 6, texts = ["hello"], na
     }
   }
 
-  function signedCheckpoint(n, origin = `${NAME}/s/${swarm}/0`) {
+  function signedCheckpoint(n, origin = `${NAME}/s/${swarm}/${tenure}`) {
     const text = `${origin}\n${n}\n${b64(rootAt(n))}\n`;
     const line = (name, id, sig) => `— ${name} ${b64(Buffer.concat([id, sig]))}\n`;
     return { text, host: line(NAME, keyId(NAME, 0x01, host.pub), sign(null, Buffer.from(text), host.priv)), line };

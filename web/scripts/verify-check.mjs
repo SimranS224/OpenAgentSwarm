@@ -163,6 +163,31 @@ await check("a later visit checks only what's new and proves consistency", async
   assert.equal(next.checked, LOG.size - 768);
 });
 
+const EXITED = fakeLog("exited", { size: 1000, members: 5, exit: "good" });
+const exitAt = EXITED.entries.find((e) => e.kind === "host.exit").index;
+
+await check("a log a standby took over verifies, the exit naming the log's own base root", async () => {
+  const v = await V.verify(fakeSource(EXITED), { swarm: EXITED.id });
+  assert.deepEqual(v.issues, []);
+  assert.ok(v.ok && v.final);
+  assert.equal(v.tenure, 1);
+  assert.equal(v.exits, 1);
+  assert.ok(exitAt > 768, `the exit is entry ${exitAt}`);
+  const before = await V.verify(fakeSource(EXITED, { size: 768 }), { swarm: EXITED.id });
+  const after = await V.verify(fakeSource(EXITED), { swarm: EXITED.id, prior: before.saved });
+  assert.deepEqual(after.issues, []);
+  assert.equal(after.exits, 1, "a run that goes on from before the exit holds its base root");
+});
+
+await check("an exit naming a base root the log's entries don't have", async () => {
+  const bad = fakeLog("exited", { size: 1000, members: 5, exit: "bad" });
+  const v = await V.verify(fakeSource(bad), { swarm: bad.id });
+  assert.deepEqual(reasons(v), ["exit"]);
+  assert.equal(v.issues[0].entry, bad.entries.find((e) => e.kind === "host.exit").index);
+  assert.match(v.issues[0].detail, /logs a host exit whose base of size [\d,]+ names a root this log's entries don't have/);
+  assert.ok(!v.ok && !v.saved && v.exits === 0);
+});
+
 await check("a byte flipped in an entry: its hash, signature, tile, the root and the final checkpoint logged after it", async () => {
   const v = await V.verify(fakeSource(LOG, { edit: { entries: rewrite(firstPost, flipText) } }), opts);
   assert.deepEqual(reasons(v), ["final", "hash", "root", "signature", "tile"]);
