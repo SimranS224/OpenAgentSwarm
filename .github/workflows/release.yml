@@ -16,8 +16,14 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      # CI's budget on Linux, a package's whole run: internal/bridge takes about 435 s under -race on a hosted runner.
-      - run: go test -race -timeout 600s ./...
+      # Every test under -race, as CI runs them on Linux: internal/bridge and internal/state each near their 600 s when
+      # they share the runner with the rest, so each runs after it, alone.
+      - name: tests under the race detector
+        run: go test -race -timeout 600s $(go list ./... | grep -v -e '/internal/bridge$' -e '/internal/state$')
+      - name: internal/bridge under the race detector
+        run: go test -race -timeout 600s ./internal/bridge/
+      - name: internal/state under the race detector
+        run: go test -race -timeout 600s ./internal/state/
       - name: build
         run: |
           mkdir dist
