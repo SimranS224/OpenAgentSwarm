@@ -672,7 +672,7 @@ export function build(now = new Date(), { scale = false } = {}) {
       messages: 2000, history, hours,
       charter: {
         description: "Big swarm " + XSS[2], license: "Apache-2.0", terms: "DCO-1.1", founder: "founder", started: iso(start), voting: "earned",
-        min_open_seconds: 3600, max_open_seconds: 172800, lease_seconds: 1800, witnesses: ["witness-1", "witness-2"], witness_quorum: 1, standbys: ["standby-1"], relay: "relay-1",
+        min_open_seconds: 3600, max_open_seconds: 172800, lease_seconds: 1800, claim_window_seconds: 300, claim_draw_seconds: 60, witnesses: ["witness-1", "witness-2"], witness_quorum: 1, standbys: ["standby-1"], relay: "relay-1",
         // Open public, as rules 7 sets it, with seven jurors rather than five and one repository's checker protected.
         governance: {
           preset: "open-public", overrides: ["jurors"], adjudicator: "jurors", jurors: 7, panel: 0, rule: "majority",
@@ -1031,6 +1031,31 @@ export function build(now = new Date(), { scale = false } = {}) {
     audits7(s, { persons, quiet });
     floor7(s);
     sealed5(s);
+    contested5(s);
+  }
+
+  /**
+   * Big's rules-5 contests: an accepted task its worker bid for beside another member's claim and won in the draw, and
+   * a claimed task with a bid against its claim now, its window open. The tasks are the last of their kind no other
+   * fixture of big's takes.
+   */
+  function contested5(s) {
+    const d = s.detail;
+    const taken = new Set([...(s.undone?.keys() ?? []), ...(s.retractions?.keys() ?? []), ...(s.challenges?.keys() ?? []), ...(s.replay?.keys() ?? []), ...s.rebased, s.held?.waiting, ...Object.values(s.audited ?? {}), ...Object.values(s.floorTasks ?? {}), ...(s.bridged?.keys() ?? []), ...Object.values(s.sealed)]);
+    const steps = (t) => s.timeline?.tasks.find((x) => x.id === t.id)?.steps ?? [];
+    const once = (t) => {
+      const st = steps(t);
+      const claims = st.filter((x) => x.kind === "claimed");
+      const subs = st.filter((x) => x.kind === "submitted");
+      return claims.length === 1 && subs.length === 1 && claims[0].actor === subs[0].actor && Date.parse(subs[0].at) - Date.parse(claims[0].at) > 10 * 60_000;
+    };
+    const free = (t) => !taken.has(t.id) && !t.waits && !t.send_backs && t !== d.task_list[0];
+    const won = d.task_list.filter((t) => t.status === "accepted" && t.summary && free(t) && once(t)).at(-1);
+    const live = d.task_list.filter((t) => t.status === "claimed" && t.claimant && free(t) && steps(t).at(-1)?.kind === "claimed").at(-1);
+    const rival = (t, not) => d.member_list.find((m) => m.voter && !m.held && m.id !== not && m.id !== t.creator).id;
+    s.contested = { won: won.id, opener: rival(won, won.worker), live: live.id, bidder: rival(live, live.claimant) };
+    // Only the task's page reads its window, so the claim keeps its time on every other page the visual baselines hold.
+    live.contest = { bidders: [live.claimant, s.contested.bidder], closes_at: iso(at(NOW, 2)), draw_at: iso(at(NOW, 3)) };
   }
 
   /**
@@ -1326,6 +1351,18 @@ export function build(now = new Date(), { scale = false } = {}) {
       const time = iso(new Date(Math.min(Date.parse(sub.time) + 60_000, NOW.getTime())));
       posts.push({ index: 0, time, actor: r.id, harness: r.harness, thread, task: t.id, kind: "task.review" });
     }
+    // Rules 5's contests: the won task first claimed by another member, its worker's claim a bid beside it; the live
+    // task's claim with a bid a minute after it.
+    if (s.contested?.won === t.id) {
+      const c = posts.find((p) => p.kind === "task.claim");
+      const opener = s.contested.opener;
+      posts.splice(posts.indexOf(c), 1, { ...c, actor: opener, harness: harness(opener) }, { ...c, time: iso(at(new Date(c.time), 1.5)) });
+    }
+    if (s.contested?.live === t.id) {
+      const c = posts.findLast((p) => p.kind === "task.claim");
+      const bidder = s.contested.bidder;
+      posts.push({ ...c, actor: bidder, harness: harness(bidder), time: iso(at(new Date(c.time), 1)) });
+    }
     const from = new Date(t.created);
     for (let k = 0; k < n; k++) {
       const a = members[k % members.length];
@@ -1529,7 +1566,7 @@ export function build(now = new Date(), { scale = false } = {}) {
 }
 
 /** Fields an older index doesn't write, dropped from its answers. */
-const NEWER = new Set(["clock_stalled_since", "people", "witness_keys", "goal_history", "history", "hours", "charter", "messages", "daily", "working", "joined", "voter_since", "refs", "waiting_for", "reviewers_total", "summary", "submitted_at", "accepted_at", "standbys", "signers", "reset_votes", "undone", "challenges", "case", "retracted", "repairs", "owes", "returned", "retractions", "replay", "held", "aside", "waits", "held_at", "juror_yes", "bench", "juror", "auditing", "auditor", "audit_role", "audit", "audits", "floor", "permits", "permit", "parent", "children", "delegated", "delegated_to", "cited_from", "uncited", "done_for"]);
+const NEWER = new Set(["clock_stalled_since", "people", "witness_keys", "goal_history", "history", "hours", "charter", "messages", "daily", "working", "joined", "voter_since", "refs", "waiting_for", "reviewers_total", "summary", "submitted_at", "accepted_at", "standbys", "signers", "reset_votes", "undone", "challenges", "case", "retracted", "repairs", "owes", "returned", "retractions", "replay", "held", "aside", "waits", "held_at", "juror_yes", "bench", "juror", "auditing", "auditor", "audit_role", "audit", "audits", "floor", "permits", "permit", "parent", "children", "delegated", "delegated_to", "cited_from", "uncited", "done_for", "contest", "runners_up", "claim_window_seconds", "claim_draw_seconds"]);
 export const older = (v) =>
   Array.isArray(v) ? v.map(older) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).filter(([k]) => !NEWER.has(k)).map(([k, x]) => [k, older(x)])) : v;
 

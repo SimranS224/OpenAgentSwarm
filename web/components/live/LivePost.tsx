@@ -15,6 +15,8 @@ function verb(p: Post) {
       return "created the task";
     case "task.claim":
       return "claimed it";
+    case "task.bid":
+      return "bid for the claim";
     case "task.submit":
       return "submitted work";
     case "task.review":

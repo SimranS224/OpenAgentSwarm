@@ -25,3 +25,22 @@ func TestVerdictEventsSayWhatTheyDecided(t *testing.T) {
 		}
 	}
 }
+
+// TestBidEventsSayTheyAreBids: under rules 5 a claim of a task another member holds is a bid in its claim window, and the
+// feed says so while the window holds it; the claim that opened the window, and a bid the window no longer holds, read
+// as claims.
+func TestBidEventsSayTheyAreBids(t *testing.T) {
+	tr := &tracked{}
+	st := state.New()
+	st.Tasks["t-1"] = &state.Task{ID: "t-1", Status: "claimed", Claimant: "alice", Window: &state.ClaimWindow{
+		Bids: []state.Bid{{Member: "alice", Entry: 10}, {Member: "bob", Entry: 12}}}}
+	for _, c := range []struct {
+		idx          int64
+		author, want string
+	}{{10, "alice", "claimed a task"}, {12, "bob", "bid for a claimed task"}, {14, "carol", "claimed a task"}} {
+		e, ok := tr.event(st, c.idx, "e", c.author, proto.Action{Kind: "task.claim", Raw: []byte(`{"task":"t-1"}`)})
+		if !ok || e.Text != c.want || e.Task != "t-1" {
+			t.Errorf("entry %d by %s: %v %+v, want %q", c.idx, c.author, ok, e, c.want)
+		}
+	}
+}

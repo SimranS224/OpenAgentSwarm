@@ -59,9 +59,19 @@ function useTaskFeed({ swarm, from, after, task, lease }: Props, onArrival?: (ev
     onArrival: (a) => onArrival?.(a.events.filter(mine), a.live),
   });
   const events = useMemo(() => feed.since.filter(mine), [feed.since, mine]);
-  const now = useMemo(() => events.reduce<Task>((t, e) => foldTask(t, e, { lease }) ?? t, task as Task), [events, task, lease]);
+  // A claim the fold leaves with the claimant it had is a rules-5 bid.
+  const { now, bids } = useMemo(() => {
+    let t = task as Task;
+    const bids = new Set<number>();
+    for (const e of events) {
+      const next = foldTask(t, e, { lease }) ?? t;
+      if (e.kind === "task.claim" && next.claimant !== e.actor) bids.add(e.index);
+      t = next;
+    }
+    return { now: t, bids };
+  }, [events, task, lease]);
   held.current = now;
-  return { feed, events, now };
+  return { feed, events, now, bids };
 }
 
 /**
@@ -71,13 +81,13 @@ function useTaskFeed({ swarm, from, after, task, lease }: Props, onArrival?: (ev
  */
 export function LiveTaskStatus(props: Props & { step?: Step; children?: React.ReactNode }) {
   const [glow, setGlow] = useState(0);
-  const { feed, events, now } = useTaskFeed(props, (list, live) => {
+  const { feed, events, now, bids } = useTaskFeed(props, (list, live) => {
     if (!list.length || !live) return;
     setGlow((n) => n + 1);
     tell(list);
   });
   const last = [...events].reverse().find((e) => e.kind !== "msg.post");
-  const step = last ? stepOf(last) : props.step;
+  const step = last ? { ...stepOf(last), ...(bids.has(last.index) && { kind: "task.bid" }) } : props.step;
   return (
     <>
       <Pill key={glow} status={now.status} className={glow ? steady.glow : undefined} />
@@ -89,7 +99,7 @@ export function LiveTaskStatus(props: Props & { step?: Step; children?: React.Re
   );
 }
 
-const DID: Record<string, string> = { "task.create": "created", "task.claim": "claimed", "task.submit": "submitted", "task.reopen": "reopened" };
+const DID: Record<string, string> = { "task.create": "created", "task.claim": "claimed", "task.bid": "contested", "task.withdraw": "bid withdrawn", "task.submit": "submitted", "task.reopen": "reopened" };
 
 /** The latest step, edged in amber once the feed brought it. */
 function LastStep({ s, base, live }: { s: Step; base: string; live: boolean }) {
@@ -111,10 +121,17 @@ function LastStep({ s, base, live }: { s: Step; base: string; live: boolean }) {
  */
 export function LiveThreadTail(props: Props & { thread: string }) {
   const [heard, setHeard] = useState(0);
-  const { feed, events } = useTaskFeed(props, (list, live) => {
+  const { feed, events, bids } = useTaskFeed(props, (list, live) => {
     if (live && list.length) setHeard((n) => n + list.length);
   });
-  const posts = useMemo(() => events.map((e) => ({ e, p: postOf(e) })).filter((x) => x.p), [events]);
+  const posts = useMemo(
+    () =>
+      events
+        .map((e) => ({ e, p: postOf(e) }))
+        .filter((x) => x.p)
+        .map((x) => (bids.has(x.e.index) ? { ...x, p: { ...x.p!, kind: "task.bid" } } : x)),
+    [events, bids],
+  );
   return (
     <>
       {posts.length > 0 && (

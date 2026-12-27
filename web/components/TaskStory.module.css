@@ -142,6 +142,23 @@ a.mark:hover .submit {
   stroke-width: 2;
 }
 
+.bid {
+  fill: var(--ink-1);
+  stroke: var(--h-codex);
+  stroke-width: 1.6;
+  stroke-dasharray: 2.2 1.8;
+}
+
+.drawn {
+  fill: var(--ink-1);
+  stroke: var(--h-codex);
+  stroke-width: 1.6;
+}
+
+.drawnPip {
+  fill: var(--h-codex);
+}
+
 .renew {
   stroke: var(--ink-0);
   stroke-width: 1.4;
@@ -313,6 +330,20 @@ a.mark:hover .submit {
   background: var(--bad);
 }
 
+.kBid {
+  width: 10px !important;
+  height: 10px !important;
+  border-radius: 50% !important;
+  border: 1.8px dashed var(--h-codex);
+}
+
+.kDrawn {
+  width: 10px !important;
+  height: 10px !important;
+  border-radius: 2px !important;
+  border: 1.8px solid var(--h-codex);
+}
+
 .kRequeue {
   width: 10px !important;
   height: 10px !important;
@@ -398,6 +429,17 @@ a.mark:hover .submit {
 }
 
 .dClaim {
+  background: var(--ink-1);
+  border: 2px solid var(--h-codex);
+}
+
+.dBid {
+  background: var(--ink-1);
+  border: 2px dashed var(--h-codex);
+}
+
+.dDrawn {
+  border-radius: 2px;
   background: var(--ink-1);
   border: 2px solid var(--h-codex);
 }

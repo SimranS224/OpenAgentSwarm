@@ -12,7 +12,16 @@ type Outcome = "accepted" | "sent_back" | "requeued" | "replaced" | "waiting" | 
  * the change that `landed`), and a claim no one renews runs out (`task.lapse`). Under rules 5 its verdicts are read as
  * the outcomes they came to (lib/settle.ts).
  */
-export type StoryPost = Settled & { landed?: { id: string; title: string } };
+export type StoryPost = Settled & {
+  landed?: { id: string; title: string };
+  /** Under rules 5, for a bid or a withdrawn one: whose claim it contested. */
+  contests?: string;
+  /** For a draw: how many bids it settled. */
+  bidders?: number;
+  /** For a lapse or a release under rules 5: the claim passed on rather than reopening the task, to `passedTo` once known. */
+  passed?: boolean;
+  passedTo?: string;
+};
 
 export type Attempt = {
   n: number;
@@ -36,7 +45,7 @@ export type Attempt = {
   notes: Post[];
 };
 
-export type Story = { posts: StoryPost[]; attempts: Attempt[] };
+export type Story = { posts: StoryPost[]; attempts: Attempt[]; thread: (Post & Partial<StoryPost>)[] };
 
 /** What a member's bridge ends a summary with when it sends a change the head moved past again on its own. */
 const RESUBMIT_NOTE = "(Resubmitted onto the new head by the bridge, unchanged.)";
@@ -89,8 +98,17 @@ function storyPosts(task: TaskDetail, thread: Settled[]): Settled[] {
 
 const ACTIONS = new Set(["task.create", "task.claim", "task.renew", "task.release", "task.reopen", "task.submit", "task.review"]);
 const INFERRED = new Set(["task.requeue", "task.lapse"]);
+/** Rules 5's bids for a claim, withdrawn bids and draws, read from the thread: the first two are thread posts read anew. */
+const CONTEST = new Set(["task.bid", "task.withdraw", "task.drawn"]);
 /** Rules 5's sealed verdicts and reveals: rows of the story that leave the task as it was. */
 const VERDICTS = new Set(["task.seal", "task.reveal"]);
+
+/** A rules-5 claim's window, while bids may still come or its draw hasn't been made: its bidders in log order, the
+ * first the holder until the draw, and when it closes and is drawn. */
+type Window = { bidders: string[]; closeAt: number; drawAt: number };
+
+/** How late after its window's close a bid's post may be timed: the tick that closes a window times what came before it. */
+const BID_SLACK = 3_000;
 
 /**
  * The requeues and lapses the thread implies, walking it as the host does. A submission waiting for review goes back
@@ -98,9 +116,16 @@ const VERDICTS = new Set(["task.seal", "task.reveal"]);
  * A claim lasts the swarm's lease from its claim, renewal, send-back or requeue; one that runs out reopens the task.
  * Ties within a round are read from what came next: a resubmission on the landed change came after it. A submission
  * a review answered was never sent back to rebase.
+ *
+ * Under rules 5 (the charter's claim timings say so) a claim opens a window: a claim of the task in it is a bid beside
+ * the holder's, a bidder's release withdraws its bid, and the holder's passes the claim to the earliest bid left. A draw
+ * at the window's draw time gives the claim to one bidder, which the thread never records: the first bidder after it to
+ * renew, submit or release, or the task's claimant now, is who won it, and a holder that won a draw and gives the claim
+ * up, or lets it lapse, hands it to a runner-up. `relabel` gives the thread posts these read differently.
  */
-function inferred(task: TaskDetail, d: Detail, posts: Post[], now: number): StoryPost[] {
+function inferred(task: TaskDetail, d: Detail, posts: Post[], now: number): { implied: StoryPost[]; relabel: Map<number, Partial<StoryPost>> } {
   const out: StoryPost[] = [];
+  const relabel = new Map<number, Partial<StoryPost>>();
   const repo = task.repo ?? task.change?.repo;
   const taskOf = new Map<string, string>();
   for (const r of d.repositories) if (r.name === repo) for (const c of r.commits) if (c.task) taskOf.set(c.sha, c.task);
@@ -111,6 +136,8 @@ function inferred(task: TaskDetail, d: Detail, posts: Post[], now: number): Stor
         .sort((a, b) => a.at - b.at)
     : [];
   const lease = d.charter?.lease_seconds ? d.charter.lease_seconds * 1000 : undefined;
+  const windowMs = d.charter?.claim_window_seconds ? d.charter.claim_window_seconds * 1000 : undefined;
+  const drawMs = (d.charter?.claim_draw_seconds ?? 0) * 1000;
   const live = task.status === "claimed" || task.status === "submitted";
   const acts = posts.filter((p) => ACTIONS.has(p.kind));
 
@@ -118,6 +145,24 @@ function inferred(task: TaskDetail, d: Detail, posts: Post[], now: number): Stor
   let holder: string | undefined;
   let leased: Post | undefined;
   let pending: Post | undefined;
+  let win: Window | undefined;
+  // After a draw or a hand-on whose taker the thread doesn't name yet: who may hold the claim.
+  let rivals: string[] | undefined;
+  let drawn: { at: number; bidders: number } | undefined;
+  let handOn: { passed?: boolean; passedTo?: string } | undefined;
+  // After a draw whose winner is known: the other bidders, one of whom takes the claim if the winner gives it up.
+  let runners: string[] = [];
+  const reset = () => {
+    win = rivals = drawn = handOn = undefined;
+    runners = [];
+  };
+  const identify = (who: string, p: Post) => {
+    if (drawn) out.push({ index: p.index - 0.5, time: iso(drawn.at), kind: "task.drawn", actor: who, harness: p.harness, bidders: drawn.bidders });
+    else if (handOn) handOn.passedTo = who;
+    runners = (rivals ?? []).filter((r) => r !== who);
+    rivals = drawn = handOn = undefined;
+    holder = who;
+  };
   for (let i = 0; i <= acts.length; i++) {
     const p: Post | undefined = acts[i];
     const t = p ? ms(p.time)! : now;
@@ -137,55 +182,133 @@ function inferred(task: TaskDetail, d: Detail, posts: Post[], now: number): Stor
         pending = undefined;
       }
     }
-    if (state === "claimed" && holder && leased && !(live && !p)) {
+    // A draw made before this step, unless the index says the window still stands.
+    if (win && t > win.drawAt && (p || !task.contest)) {
+      if (win.bidders.length > 1) {
+        rivals = [...win.bidders];
+        holder = undefined;
+        drawn = { at: win.drawAt, bidders: win.bidders.length };
+        leased = { index: (leased?.index ?? 0) + 0.5, time: iso(win.drawAt), kind: "task.drawn", actor: "" };
+      }
+      win = undefined;
+    }
+    if (!p && rivals && task.status === "claimed" && task.claimant && rivals.includes(task.claimant)) {
+      identify(task.claimant, { ...acts[acts.length - 1], index: acts[acts.length - 1].index + 1, harness: undefined });
+    }
+    if (state === "claimed" && (holder || rivals) && leased && !(live && !p)) {
       const from = ms(leased.time)!;
       const deadline = lease !== undefined ? from + lease : undefined;
-      const keeps = !!p && p.actor === holder && (p.kind === "task.renew" || p.kind === "task.submit" || p.kind === "task.release");
+      const keeps = !!p && (holder ? p.actor === holder : rivals!.includes(p.actor)) && (p.kind === "task.renew" || p.kind === "task.submit" || p.kind === "task.release");
       const over = p ? deadline !== undefined && deadline < t && !keeps : task.status === "open";
       if (over) {
-        const index = leased.index + (Number.isInteger(leased.index) ? 0.5 : 0.25);
-        out.push({ index, time: iso(deadline !== undefined ? Math.min(deadline, t) : from), kind: "task.lapse", actor: holder });
-        state = "open";
-        holder = undefined;
+        const at = deadline !== undefined ? Math.min(deadline, t) : from;
+        if (holder) {
+          const index = leased.index + (Number.isInteger(leased.index) ? 0.5 : 0.25);
+          const row: StoryPost = { index, time: iso(at), kind: "task.lapse", actor: holder };
+          out.push(row);
+          if (p && runners.length) {
+            row.passed = true;
+            rivals = runners;
+            runners = [];
+            handOn = row;
+            holder = undefined;
+            leased = { index, time: iso(at), kind: "task.lapse", actor: "" };
+          } else {
+            state = "open";
+            holder = undefined;
+            reset();
+          }
+        } else {
+          // No one the thread names held it, so no row: the claim lapsed unrenewed after its draw or hand-on.
+          state = "open";
+          reset();
+        }
       }
     }
     if (!p) break;
     switch (p.kind) {
       case "task.claim":
+        if (state === "claimed" && win && windowMs !== undefined && !win.bidders.includes(p.actor) && t <= win.closeAt + BID_SLACK) {
+          relabel.set(p.index, { kind: "task.bid", contests: holder });
+          win.bidders.push(p.actor);
+          break;
+        }
+        if (handOn) handOn.passed = false;
+        reset();
         state = "claimed";
         holder = p.actor;
         leased = p;
+        if (windowMs !== undefined) win = { bidders: [p.actor], closeAt: t + windowMs, drawAt: t + windowMs + drawMs };
         break;
       case "task.renew":
+        if (rivals?.includes(p.actor)) identify(p.actor, p);
         if (p.actor === holder) leased = p;
         break;
       case "task.submit":
+        if (rivals?.includes(p.actor)) identify(p.actor, p);
+        reset();
         state = "submitted";
         holder = p.actor;
         pending = p;
         break;
       case "task.review":
+        reset();
         state = p.decision === "accept" ? "done" : "claimed";
         leased = p;
         pending = undefined;
         break;
       case "task.release":
+        if (win?.bidders.includes(p.actor)) {
+          win.bidders = win.bidders.filter((b) => b !== p.actor);
+          if (p.actor !== holder) {
+            relabel.set(p.index, { kind: "task.withdraw", contests: holder });
+            break;
+          }
+          if (win.bidders.length) {
+            holder = win.bidders[0];
+            relabel.set(p.index, { passed: true, passedTo: holder });
+            break;
+          }
+        } else {
+          if (rivals?.includes(p.actor)) identify(p.actor, p);
+          if (p.actor === holder && runners.length) {
+            const row: Partial<StoryPost> = { passed: true };
+            relabel.set(p.index, row);
+            rivals = runners;
+            runners = [];
+            handOn = row;
+            holder = undefined;
+            leased = p;
+            break;
+          }
+        }
+        state = "open";
+        holder = undefined;
+        pending = undefined;
+        reset();
+        break;
       case "task.reopen":
         state = "open";
         holder = undefined;
         pending = undefined;
+        reset();
         break;
     }
   }
-  return out;
+  return { implied: out, relabel };
 }
 
-/** The task's story: its timed posts with the steps they imply, and its attempts. */
+/** The task's story: its timed posts with the steps they imply, its attempts, and its thread with rules 5's bids read as
+ * bids. */
 export function storyOf(task: TaskDetail, d: Detail, now: number): Story {
-  const thread = settled(task.thread, task.status);
-  const timed = storyPosts(task, thread);
-  const implied = inferred(task, d, timed, now);
-  return { posts: [...timed, ...implied].sort(byTime), attempts: attemptsOf(task, thread, implied) };
+  const base = settled(task.thread, task.status);
+  const { implied, relabel } = inferred(task, d, storyPosts(task, base), now);
+  const re = <P extends Post>(p: P): P => {
+    const r = relabel.get(p.index);
+    return r ? { ...p, ...r } : p;
+  };
+  const thread: StoryPost[] = base.map(re);
+  return { posts: [...storyPosts(task, thread), ...implied].sort(byTime), attempts: attemptsOf(task, thread, implied), thread: task.thread.map(re) };
 }
 
 /** Each submission in the thread as an attempt, with the review or requeue that answered it and how it ended. */
@@ -196,6 +319,7 @@ function attemptsOf(task: TaskDetail, thread: Settled[], implied: StoryPost[]): 
   for (const p of [...thread, ...implied].sort(byIndex) as StoryPost[]) {
     switch (p.kind) {
       case "task.claim":
+      case "task.drawn":
         claim = p;
         break;
       case "task.submit": {
@@ -284,7 +408,7 @@ type Lane = { key: string; label: string; harness?: string; role: string; kind: 
 /** Working on it, waiting for a review, or holding a claim with no sign of work until it runs out. */
 type BarState = "working" | "waiting" | "lapsing";
 export type Bar = { lane: number; from: number; to: number; state: BarState; open: boolean };
-type MarkKind = "create" | "claim" | "renew" | "submit" | "accept" | "sendback" | "requeue" | "lapse" | "release" | "reopen" | "msg" | "done";
+type MarkKind = "create" | "claim" | "bid" | "withdraw" | "drawn" | "renew" | "submit" | "accept" | "sendback" | "requeue" | "lapse" | "release" | "reopen" | "msg" | "done";
 export type Mark = {
   lane: number;
   at: number;
@@ -296,6 +420,12 @@ export type Mark = {
   landed?: { id: string; title: string };
   /** For a lapse: how long the claim went without a renewal before it ran out. */
   quiet?: number;
+  /** For a bid: whose claim it contested; for a draw, how many bids it settled. */
+  contests?: string;
+  bidders?: number;
+  /** For a lapse or release that handed the claim on: to whom, once known. */
+  passed?: boolean;
+  passedTo?: string;
 };
 type Arc = { attempt: number; from: { lane: number; at: number }; to: { lane: number; at: number }; tone: "ok" | "bad" };
 
@@ -318,7 +448,7 @@ const MAX_LANES = 6;
 /** The lanes, bars and marks of a task's life. `now` ends the bars of a task still going; `members` names harnesses. */
 export function swimlane(task: TaskDetail, story: Story, now: number, members: { id: string; harness?: string }[] = []): Swimlane | undefined {
   const posts = story.posts;
-  const acts = posts.filter((p) => ACTIONS.has(p.kind));
+  const acts = posts.filter((p) => ACTIONS.has(p.kind) || CONTEST.has(p.kind));
   if (acts.length === 0) return undefined;
 
   const harnessOf = new Map<string, string | undefined>(members.map((m) => [m.id, m.harness]));
@@ -327,11 +457,12 @@ export function swimlane(task: TaskDetail, story: Story, now: number, members: {
   const weight = new Map<string, number>();
   const role = new Map<string, Set<string>>();
   for (const p of acts) {
-    const w = p.kind === "task.submit" || p.kind === "task.claim" ? 3 : p.kind === "task.review" ? 2 : p.kind === "task.create" ? 2.5 : 0.2;
+    const w = p.kind === "task.submit" || p.kind === "task.claim" || p.kind === "task.bid" ? 3 : p.kind === "task.review" ? 2 : p.kind === "task.create" ? 2.5 : 0.2;
     weight.set(p.actor, (weight.get(p.actor) ?? 0) + w);
     const r = role.get(p.actor) ?? new Set<string>();
     if (p.kind === "task.create") r.add("posted it");
     if (p.kind === "task.claim" || p.kind === "task.submit") r.add("worked on it");
+    if (p.kind === "task.bid") r.add("bid for it");
     if (p.kind === "task.review") r.add("reviewed it");
     if (p.kind === "task.reopen") r.add("reopened it");
     role.set(p.actor, r);
@@ -394,6 +525,18 @@ export function swimlane(task: TaskDetail, story: Story, now: number, members: {
         sign.set(p.actor, at);
         marks.push({ ...base, kind: "claim" });
         break;
+      case "task.bid":
+        marks.push({ ...base, kind: "bid", contests: (p as StoryPost).contests });
+        break;
+      case "task.withdraw":
+        marks.push({ ...base, kind: "withdraw", contests: (p as StoryPost).contests });
+        break;
+      case "task.drawn":
+        for (const [id] of holding) if (id !== p.actor) close(id, at);
+        open(p.actor, at, "working");
+        sign.set(p.actor, at);
+        marks.push({ ...base, kind: "drawn", bidders: (p as StoryPost).bidders });
+        break;
       case "task.renew":
         sign.set(p.actor, at);
         marks.push({ ...base, kind: "renew" });
@@ -434,13 +577,18 @@ export function swimlane(task: TaskDetail, story: Story, now: number, members: {
           close(p.actor, last);
           if (at > last) bars.push({ lane: b.lane, from: last, to: at, state: "lapsing", open: false });
         }
-        marks.push({ ...base, kind: "lapse", quiet: Math.round((at - last) / 1000) });
+        const { passed, passedTo } = p as StoryPost;
+        if (passedTo) open(passedTo, at, "working");
+        marks.push({ ...base, kind: "lapse", quiet: Math.round((at - last) / 1000), passed, passedTo });
         break;
       }
-      case "task.release":
+      case "task.release": {
         close(p.actor, at);
-        marks.push({ ...base, kind: "release" });
+        const { passed, passedTo } = p as StoryPost;
+        if (passedTo) open(passedTo, at, "working");
+        marks.push({ ...base, kind: "release", passed, passedTo });
         break;
+      }
       case "task.reopen":
         for (const [id] of holding) close(id, at);
         marks.push({ ...base, kind: "reopen" });
@@ -459,7 +607,7 @@ export function swimlane(task: TaskDetail, story: Story, now: number, members: {
     if (live) b.to = end;
     else close(id, sign.get(id) ?? b.from);
   }
-  const knots = [...new Set([...posts.filter((p) => (ACTIONS.has(p.kind) && p.kind !== "task.renew") || INFERRED.has(p.kind)).map((p) => ms(p.time)!), end])].sort((a, b) => a - b);
+  const knots = [...new Set([...posts.filter((p) => (ACTIONS.has(p.kind) && p.kind !== "task.renew") || INFERRED.has(p.kind) || CONTEST.has(p.kind)).map((p) => ms(p.time)!), end])].sort((a, b) => a - b);
   return { lanes, bars: bars.filter((b) => b.open || b.to > b.from), marks, arcs, knots, start, end, live };
 }
 
@@ -520,7 +668,7 @@ export function rowsOf(story: Story): Row[] {
         last.posts.push(p);
         last.at = at;
       } else rows.push({ type: "talk", at, from: at, posts: [p] });
-    } else if (ACTIONS.has(p.kind) || INFERRED.has(p.kind) || VERDICTS.has(p.kind)) {
+    } else if (ACTIONS.has(p.kind) || INFERRED.has(p.kind) || VERDICTS.has(p.kind) || CONTEST.has(p.kind)) {
       let attempt: number | undefined;
       if (p.kind === "task.submit") {
         attempt = ++n;
@@ -546,7 +694,7 @@ export function storyFacts(task: TaskDetail, story: Story, now: number): { value
   // The claim the accepted work was done under: its worker's latest before the accept.
   const worker = attempts.find((a) => a.outcome === "accepted")?.by ?? task.worker;
   const before = (p: Post) => (ms(p.time) ?? Infinity) <= (ms(accept) ?? -Infinity);
-  const claimed = [...posts].reverse().find((p) => p.kind === "task.claim" && p.actor === worker && before(p))?.time ?? task.claimed_at;
+  const claimed = [...posts].reverse().find((p) => (p.kind === "task.claim" || p.kind === "task.drawn") && p.actor === worker && before(p))?.time ?? task.claimed_at;
   const facts: { value: string; label: string }[] = [];
   const nowIso = new Date(now).toISOString();
   if (firstClaim) facts.push({ value: span(secondsBetween(created, firstClaim)), label: "to its first claim" });
@@ -562,7 +710,9 @@ export function storyFacts(task: TaskDetail, story: Story, now: number): { value
   else if (task.status === "submitted" && attempts.length)
     facts.push({ value: span(secondsBetween(attempts[attempts.length - 1].at, nowIso)), label: "waiting for review" });
   else if (task.status === "claimed" && task.claimed_at) facts.push({ value: span(secondsBetween(task.claimed_at, nowIso)), label: "held so far" });
-  const people = new Set(posts.filter((p) => ACTIONS.has(p.kind) || p.kind === "msg.post").map((p) => p.actor));
+  const bids = posts.filter((p) => p.kind === "task.bid").length;
+  if (bids) facts.push({ value: String(bids), label: bids === 1 ? "bid against a claim" : "bids against claims" });
+  const people = new Set(posts.filter((p) => ACTIONS.has(p.kind) || p.kind === "task.bid" || p.kind === "msg.post").map((p) => p.actor));
   if (people.size > 1) facts.push({ value: String(people.size), label: "members took part" });
   return facts;
 }

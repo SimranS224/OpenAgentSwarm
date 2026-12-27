@@ -115,6 +115,11 @@ export type Task = {
   uncited?: number;
   /** Under rules 6, in a child swarm, the parent's task it was done for. */
   done_for?: { swarm: string; task: string };
+  /** Under rules 5, the claim's window while it takes bids or waits for its draw: its bidders in log order, and when
+   * bids stop and the draw is made, once a tick fixes them. */
+  contest?: { bidders: string[]; closes_at?: string; draw_at?: string };
+  /** Under rules 5, after a draw, whom the claim passes to, in order, if its holder gives it up before submitting. */
+  runners_up?: string[];
 };
 
 export type Proposal = {
@@ -392,6 +397,9 @@ export type Charter = {
   min_open_seconds: number;
   max_open_seconds: number;
   lease_seconds: number;
+  /** Under rules 5, how long a claim takes bids from the tick after it, and how long after that its draw comes. */
+  claim_window_seconds?: number;
+  claim_draw_seconds?: number;
   witnesses?: string[];
   witness_quorum?: number;
   standbys?: string[];

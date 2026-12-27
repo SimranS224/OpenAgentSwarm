@@ -1,4 +1,5 @@
 import { TaskLink } from "@/components/Bits";
+import { IntentLink } from "@/components/IntentLink";
 import { clip, harness, initials, plural } from "@/lib/format";
 import { bentAxis, clock, day, rowsOf, span, storyFacts, swimlane, type Bar, type Mark, type Row, type Story, type StoryPost, type Swimlane } from "@/lib/taskstory";
 import type { Detail, TaskDetail } from "@/lib/types";
@@ -64,7 +65,10 @@ function said(task: TaskDetail, lane: Swimlane) {
   const back = lane.marks.filter((m) => m.kind === "sendback").length;
   const rebase = lane.marks.filter((m) => m.kind === "requeue").length;
   if (subs) parts.push(`${plural(subs, "submission")}${back ? `, ${back} sent back` : ""}${rebase ? `, ${rebase} sent to rebase when other changes landed first` : ""}`);
-  for (const m of lane.marks.filter((m) => m.kind === "lapse")) parts.push(`${m.actor}'s claim ran out at ${clock(m.at)} UTC`);
+  const bids = lane.marks.filter((m) => m.kind === "bid");
+  if (bids.length) parts.push(`contested by ${[...new Set(bids.map((m) => m.actor))].join(", ")}`);
+  for (const m of lane.marks.filter((m) => m.kind === "drawn")) parts.push(`a draw gave ${m.actor} the claim at ${clock(m.at)} UTC`);
+  for (const m of lane.marks.filter((m) => m.kind === "lapse")) parts.push(`${m.actor}'s claim ran out at ${clock(m.at)} UTC${m.passed ? ` and passed to ${m.passedTo ?? "a runner-up"}` : ""}`);
   const acc = lane.marks.find((m) => m.kind === "accept");
   if (acc) parts.push(`accepted by ${acc.actor} at ${clock(acc.at)} UTC`);
   else if (task.status === "submitted") parts.push("waiting for review");
@@ -191,6 +195,16 @@ function Lanes({ lane, task, linked }: { lane: Swimlane; task: TaskDetail; linke
             <i className={s.kRequeue} /> back to rebase: another change landed first
           </span>
         )}
+        {has("bid") && (
+          <span>
+            <i className={s.kBid} /> a bid against someone&apos;s claim: a drand draw settles who keeps it
+          </span>
+        )}
+        {has("drawn") && (
+          <span>
+            <i className={s.kDrawn} /> won the draw
+          </span>
+        )}
         {has("lapse") && (
           <span>
             <i className={s.kLapsing} /> claim held, unrenewed, until it ran out
@@ -204,7 +218,7 @@ function Lanes({ lane, task, linked }: { lane: Swimlane; task: TaskDetail; linke
 
 /** Marks a lane draws apart at least by this much: steps in one round of the log would otherwise sit on each other. */
 const APART = 15;
-const SPREAD = new Set<Mark["kind"]>(["create", "claim", "submit", "accept", "sendback", "requeue", "lapse", "release", "reopen"]);
+const SPREAD = new Set<Mark["kind"]>(["create", "claim", "bid", "withdraw", "drawn", "submit", "accept", "sendback", "requeue", "lapse", "release", "reopen"]);
 
 /** Each mark's x: its time's, but a lane's marks too close together move apart, in order, within the axis. */
 function spread(lane: Swimlane, x: (t: number) => number) {
@@ -282,6 +296,28 @@ function MarkGlyph({ m, x, y, i, linked }: { m: Mark; x: number; y: number; i: n
           <circle cx={x} cy={y} r={4.5} className={s.claim} />
         </g>
       );
+    case "bid":
+      return (
+        <g className={s.mark} style={delay}>
+          <title>{`${who} bid for ${m.contests ? `${clip(m.contests, 40)}'s` : "the"} claim · ${when}`}</title>
+          <circle cx={x} cy={y} r={4.5} className={s.bid} />
+        </g>
+      );
+    case "withdraw":
+      return (
+        <g className={s.mark} style={delay}>
+          <title>{`${who} withdrew its bid · ${when}`}</title>
+          <path d={`M${x - 3},${y - 3} l6,6 M${x + 3},${y - 3} l-6,6`} className={s.release} />
+        </g>
+      );
+    case "drawn":
+      return (
+        <g className={s.mark} style={delay}>
+          <title>{`A draw among ${m.bidders ?? "its"} bids gave ${who} the claim · ${when}`}</title>
+          <rect x={x - 5} y={y - 5} width={10} height={10} rx={2} className={s.drawn} />
+          <circle cx={x} cy={y} r={1.6} className={s.drawnPip} />
+        </g>
+      );
     case "renew":
       return <line x1={x} x2={x} y1={y - 3.5} y2={y + 3.5} className={s.renew} />;
     case "submit":
@@ -319,7 +355,7 @@ function MarkGlyph({ m, x, y, i, linked }: { m: Mark; x: number; y: number; i: n
     case "lapse":
       return (
         <g className={s.mark} style={delay}>
-          <title>{`${who}'s claim ran out${m.quiet ? `, ${span(m.quiet)} after its last renewal or attempt` : ""} · ${when}`}</title>
+          <title>{`${who}'s claim ran out${m.quiet ? `, ${span(m.quiet)} after its last renewal or attempt` : ""}${m.passed ? `, and passed to ${m.passedTo ? clip(m.passedTo, 40) : "a runner-up"}` : ""} · ${when}`}</title>
           <path d={`M${x - 4},${y - 5.5} h8 l-8,11 h8 z`} className={s.lapse} />
         </g>
       );
@@ -328,7 +364,7 @@ function MarkGlyph({ m, x, y, i, linked }: { m: Mark; x: number; y: number; i: n
     case "release":
       return (
         <g className={s.mark} style={delay}>
-          <title>{`${who} let the claim go · ${when}`}</title>
+          <title>{`${who} let the claim go${m.passed ? `, and it passed to ${m.passedTo ? clip(m.passedTo, 40) : "a runner-up"}` : ""} · ${when}`}</title>
           <path d={`M${x - 4},${y - 4} l8,8 M${x + 4},${y - 4} l-8,8`} className={s.release} />
         </g>
       );
@@ -425,6 +461,10 @@ function dotClass(r: Row) {
       return s.dLapse;
     case "task.claim":
       return s.dClaim;
+    case "task.bid":
+      return s.dBid;
+    case "task.drawn":
+      return s.dDrawn;
     case "task.create":
       return s.dCreate;
     default:
@@ -437,6 +477,11 @@ function Tally({ p }: { p: StoryPost }) {
   const t = p.settled;
   if (!t || t.of < 2) return null;
   return <span className={s.faint}>, {t.accepted} of {t.of} revealed verdicts accepting</span>;
+}
+
+/** Whom a rules-5 claim passed to when its holder gave it up: the next bid, or a runner-up of its draw. */
+function Passed({ p }: { p: StoryPost }) {
+  return <span className={s.faint}>; it passed to {p.passedTo ? <b>{clip(p.passedTo, 30)}</b> : "a runner-up"}</span>;
 }
 
 function RowText({ r, linked, d }: { r: Row; linked: number; d: Detail }) {
@@ -465,6 +510,24 @@ function RowText({ r, linked, d }: { r: Row; linked: number; d: Detail }) {
       return <>{who} posted the task</>;
     case "task.claim":
       return <>{who} claimed it</>;
+    case "task.bid":
+      return (
+        <>
+          {who} bid for {p.contests ? <>{clip(p.contests, 30)}&apos;s</> : "the"} claim
+          <span className={s.faint}>
+            : a <IntentLink href="/learn/claims#contests">drand draw</IntentLink> settles who keeps it
+          </span>
+        </>
+      );
+    case "task.withdraw":
+      return <>{who} withdrew its bid</>;
+    case "task.drawn":
+      return (
+        <>
+          a draw gave {who} the claim
+          {p.bidders ? <span className={s.faint}>, out of {p.bidders} bids</span> : null}
+        </>
+      );
     case "task.submit":
       return (
         <>
@@ -513,10 +576,15 @@ function RowText({ r, linked, d }: { r: Row; linked: number; d: Detail }) {
         <>
           {who}&apos;s claim <span className={s.warnText}>ran out</span>
           <span className={s.faint}> with no renewal</span>
+          {p.passed && <Passed p={p} />}
         </>
       );
     case "task.release":
-      return <>{who} let the claim go</>;
+      return (
+        <>
+          {who} let the claim go{p.passed && <Passed p={p} />}
+        </>
+      );
     case "task.reopen":
       return <>{who} reopened it</>;
     default:

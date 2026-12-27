@@ -597,6 +597,9 @@ type Charter struct {
 	WitnessQuorum int      `json:"witness_quorum,omitempty"`
 	Standbys      []string `json:"standbys,omitempty"`
 	Relay         string   `json:"relay,omitempty"`
+	// Under rules 5: how long a claim takes contests from the tick after it, and from then until its draw, in seconds.
+	ClaimWindowSeconds uint64 `json:"claim_window_seconds,omitempty"`
+	ClaimDrawSeconds   uint64 `json:"claim_draw_seconds,omitempty"`
 	// Governance is rules 7's policy.governance: who decides the swarm's cases and how. A swarm on the base with
 	// nothing set otherwise has none.
 	Governance *GovernancePolicy `json:"governance,omitempty"`
@@ -747,6 +750,19 @@ type Task struct {
 	CitedFrom   *state.Citation   `json:"cited_from,omitempty"`
 	Uncited     int               `json:"uncited,omitempty"`
 	DoneFor     *state.TaskOrigin `json:"done_for,omitempty"`
+	// Under rules 5: the claim's window while it takes contests or waits for its draw, and after a draw, the bidders
+	// the claim passes to, in the draw's order, if its holder gives it up before submitting.
+	Contest   *Contest `json:"contest,omitempty"`
+	RunnersUp []string `json:"runners_up,omitempty"`
+}
+
+// Contest is a rules-5 claim window: its bidders in log order, the claim that opened it first unless that claimant
+// withdrew, and when it stops taking bids and when a draw settles who holds the claim, both unset until a tick fixes
+// them.
+type Contest struct {
+	Bidders  []string `json:"bidders"`
+	ClosesAt string   `json:"closes_at,omitempty"`
+	DrawAt   string   `json:"draw_at,omitempty"`
 }
 
 // Proposal is one governance proposal with its tally.
@@ -1137,6 +1153,9 @@ func (t *tracked) event(st *state.State, idx int64, id, author string, a proto.A
 	case "task.claim":
 		task(f.Task)
 		e.Text = "claimed a task"
+		if bidEntry(st.Tasks[f.Task], idx) {
+			e.Text = "bid for a claimed task"
+		}
 	case "task.submit":
 		task(f.Task)
 		e.Text = "submitted work"
@@ -1177,6 +1196,20 @@ func (t *tracked) event(st *state.State, idx int64, id, author string, a proto.A
 	return e, true
 }
 
+// bidEntry reports whether entry idx is a rules-5 bid in tk's claim window by a member that doesn't hold the claim. It
+// reads the state as the scan finds it, so a bid scanned once its window is drawn, as on a restart, reads as a claim.
+func bidEntry(tk *state.Task, idx int64) bool {
+	if tk == nil || tk.Window == nil {
+		return false
+	}
+	for _, b := range tk.Window.Bids {
+		if b.Entry == idx {
+			return b.Member != tk.Claimant
+		}
+	}
+	return false
+}
+
 // charterOf is a swarm's standing rules as its replica holds them; started is when its genesis was logged.
 func charterOf(st *state.State, started string) *Charter {
 	pol := st.Policy
@@ -1193,6 +1226,13 @@ func charterOf(st *state.State, started string) *Charter {
 	}
 	if pol.Relay != nil {
 		c.Relay = clip(pol.Relay.Name, 80)
+	}
+	if st.RulesIn() >= 5 {
+		delay := uint64(state.DefaultReviewDelay)
+		if r := pol.Review; r != nil && r.Delay != 0 {
+			delay = r.Delay
+		}
+		c.ClaimWindowSeconds, c.ClaimDrawSeconds = st.ClaimWindowLength()*proto.DrandPeriod, delay*proto.DrandPeriod
 	}
 	c.Governance = governancePolicy(pol.Governance)
 	return c
