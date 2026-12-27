@@ -399,6 +399,7 @@ type Bridge struct {
 	closedAt     map[string]uint64 // the round each proposal closed at, in this replay
 	refused      map[int64]bool    // log indexes of entries the rules refused (each raised an alarm)
 	forkSeen     bool              // the host showed this bridge a fork
+	forkAt       int64             // the first entry the current host logged naming a root this log doesn't have, or 0
 	lastAdvance  time.Time         // when the final checkpoint last grew
 	waitingSince time.Time         // when failureLocked first saw a message wait, since it last saw none
 	noticePosted bool              // this bridge proposed an exit this tenure
@@ -1033,6 +1034,22 @@ func (b *Bridge) applyEntry(e host.Entry, line int64) error {
 	return b.replayLocked(e, m, leaf, line, true)
 }
 
+// rootAtLocked says whether the replica's first size entries have root, in base64. Call with b.mu held.
+func (b *Bridge) rootAtLocked(size int64, root string) bool {
+	got, err := b.tree.Root(size)
+	return err == nil && base64.StdEncoding.EncodeToString(got[:]) == root
+}
+
+// loggedForkLocked raises FORK for the entry at index, which names a root this replica's entries don't have. It
+// counts against the host that logged it, as an entry the rules refuse does: the next exit clears it. Call with b.mu
+// held.
+func (b *Bridge) loggedForkLocked(index int64, what string) {
+	if b.forkAt == 0 && index >= b.tenureBase {
+		b.forkAt = index
+	}
+	b.alarm("FORK: " + what)
+}
+
 // replayLocked applies a checked entry to the replica, and with store set adds it to the tree and entries.jsonl;
 // without, the entry is stored already (a fast start stored the log before the state reached it). Call with b.mu
 // held.
@@ -1155,6 +1172,17 @@ func (b *Bridge) replayLocked(e host.Entry, m proto.Message, leaf []byte, line i
 			if b.fraud != nil && b.fraud.Index < e.Index {
 				b.fraud = nil
 			}
+			if b.forkAt < e.Index {
+				b.forkAt = 0
+			}
+			// The rules check who signed the exit; only a replica holding the entries before it can check its base.
+			if a, ok := m.Action(); ok {
+				var x state.ExitStatement
+				if a.Decode(&x) != nil || !b.rootAtLocked(x.BaseSize, x.BaseRoot) {
+					b.loggedForkLocked(e.Index, fmt.Sprintf("the host.exit at entry %d names a base of size %d whose "+
+						"root doesn't match the entries the host served", e.Index, x.BaseSize))
+				}
+			}
 		}
 		if eff.Kind == "host.exit" || b.st.Moving == nil {
 			b.movedAt = 0
@@ -1184,11 +1212,9 @@ func (b *Bridge) replayLocked(e host.Entry, m proto.Message, leaf []byte, line i
 		}
 		if eff.Kind == "checkpoint.final" {
 			// The rules check who signed it; only a replica holding the entries can check what it commits to.
-			root, rerr := b.tree.Root(b.st.FinalSize)
-			if rerr != nil || base64.StdEncoding.EncodeToString(root[:]) != b.st.FinalRoot {
-				b.forkSeen = true
-				b.alarm(fmt.Sprintf("FORK: entry %d logs a final checkpoint of size %d whose root doesn't match the "+
-					"entries the host served", e.Index, b.st.FinalSize))
+			if !b.rootAtLocked(b.st.FinalSize, b.st.FinalRoot) {
+				b.loggedForkLocked(e.Index, fmt.Sprintf("entry %d logs a final checkpoint of size %d whose root doesn't "+
+					"match the entries the host served", e.Index, b.st.FinalSize))
 			}
 		}
 		for id, p := range b.st.Proposals {

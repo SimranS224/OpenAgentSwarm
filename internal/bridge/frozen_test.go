@@ -267,7 +267,7 @@ func newExitLog(t *testing.T) *exitLog {
 	g.tick()
 	g.tick()
 	x.exitAt, x.round = g.n, g.st.Round
-	st := state.ExitStatement{Swarm: g.st.SwarmID, Tenure: 1, BaseSize: g.n, BaseRoot: "unchecked", Target: sb}
+	st := state.ExitStatement{Swarm: g.st.SwarmID, Tenure: 1, BaseSize: g.n, BaseRoot: g.logRoot(path), Target: sb}
 	var sigs []proto.Message
 	for _, a := range []*loadActor{founder, worker} {
 		sig, err := exitcert.Sign(st, a.id, a.key) // the form rules 5 counts
@@ -690,7 +690,7 @@ func TestALateTakeoversOwedTicksArentAHandoffFailure(t *testing.T) {
 	base := g.n
 	incoming := &loadActor{id: "host", key: keys[in.Name]}
 	if !g.send(incoming, map[string]any{"oas": "host.exit", "swarm": g.st.SwarmID, "tenure": g.st.Tenure + 1,
-		"base_size": base, "base_root": "unchecked", "target": in, "signatures": []any{}}, "", nil) {
+		"base_size": base, "base_root": g.logRoot(path), "target": in, "signatures": []any{}}, "", nil) {
 		t.Fatal("the incoming member's host.exit refused")
 	}
 	termEnd, _ := g.st.TermEnd()

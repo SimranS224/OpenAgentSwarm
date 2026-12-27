@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/earakely-scale/OpenAgentSwarm/internal/exitcert"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/host"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/relay"
@@ -170,4 +172,54 @@ func lyingNoteProof(t *testing.T, rs *tlog.Signer, swarm string) relay.Fork {
 	return relay.Fork{Swarm: swarm, Relay: rs.VKey, Checkpoint: string(cp), Note: string(note),
 		Entry: &relay.NoticeEvidence{Relay: rs.VKey, Checkpoint: string(cp), Index: 0, Receipt: string(receipt),
 			Message: canonical, Inclusion: incl}}
+}
+
+// TestVerifyChecksTheRootsTheLogNames replays a move to a standby whose host.exit names its base's root: the log's own
+// passes, another is a problem naming the entry, though the rules take both.
+func TestVerifyChecksTheRootsTheLogNames(t *testing.T) {
+	for _, wrong := range []bool{false, true} {
+		founder, hostKey, nextKey := proto.NewKey(), proto.NewKey(), proto.NewKey()
+		ns, _ := tlog.NewSigner("standby-a", nextKey)
+		next := state.Standby{Name: "standby-a", URL: "https://standby.example",
+			Key: proto.DIDKey(nextKey.Public().(ed25519.PublicKey)), VKey: ns.VKey}
+		var file bytes.Buffer
+		var tree tlog.Tree
+		add := func(m proto.Message) string {
+			c, _ := proto.Canonical(m)
+			leaf := tlog.LeafFor(c)
+			id := "sha256:" + hex.EncodeToString(leaf)
+			line, _ := json.Marshal(host.Entry{Index: tree.Size(), ID: id, Message: c})
+			file.Write(append(line, '\n'))
+			tree.Add(leaf)
+			return id
+		}
+		g, _ := proto.NewMessage("", state.Genesis{Kind: "swarm.genesis", Name: "moves", Goal: "Move once",
+			Rules: 2, Join: state.Join{Mode: "open"}, HostKey: proto.DIDKey(hostKey.Public().(ed25519.PublicKey)),
+			Policy: state.Policy{Voting: "all", Standbys: []state.Standby{next}}}, "")
+		proto.Sign(&g, proto.Meta{Author: "founder", N: 1}, founder)
+		swarm := proto.SwarmIDFromGenesis(add(g))
+		root, _ := tree.Root(1)
+		if wrong {
+			root[0] ^= 1
+		}
+		st := state.ExitStatement{Swarm: swarm, Tenure: 1, BaseSize: 1,
+			BaseRoot: base64.StdEncoding.EncodeToString(root[:]), Target: next}
+		sig, err := exitcert.Sign(st, "founder", founder)
+		if err != nil {
+			t.Fatal(err)
+		}
+		x, _ := proto.NewMessage(swarm, map[string]any{"oas": "host.exit", "swarm": st.Swarm, "tenure": st.Tenure,
+			"base_size": st.BaseSize, "base_root": st.BaseRoot, "target": st.Target,
+			"signatures": []proto.Message{sig}}, "")
+		proto.Sign(&x, proto.Meta{Swarm: swarm, Author: next.Name, N: 1}, nextKey)
+		add(x)
+		rep, _, after := verifyEntries(&file)
+		if len(rep.Refused) != 0 || after.HostKey != next.Key {
+			t.Fatalf("wrong %v: the exit was refused: %q", wrong, rep.Refused)
+		}
+		if !wrong && len(rep.Problems) != 0 || wrong && (len(rep.Problems) != 1 ||
+			!strings.Contains(rep.Problems[0], "entry 1: the exit's base of size 1 names a root")) {
+			t.Fatalf("wrong %v: problems %q", wrong, rep.Problems)
+		}
+	}
 }

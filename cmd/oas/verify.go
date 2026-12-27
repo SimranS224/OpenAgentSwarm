@@ -318,6 +318,8 @@ func verifyEntries(r io.Reader) (*verifyReport, *tlog.Tree, *state.State) {
 			} else {
 				rep.Refused = append(rep.Refused, fmt.Sprintf("entry %d: %v", e.Index, err))
 			}
+		} else if p := verifyLoggedRoot(m, st, tree); p != "" {
+			rep.Problems = append(rep.Problems, fmt.Sprintf("entry %d: %s", e.Index, p))
 		}
 		for _, r := range []struct {
 			how string
@@ -333,6 +335,33 @@ func verifyEntries(r io.Reader) (*verifyReport, *tlog.Tree, *state.State) {
 		rep.keys.note(rep.Entries, st)
 	}
 	return rep, tree, st
+}
+
+// verifyLoggedRoot checks the log root an accepted entry names, a host.exit's base or a final checkpoint's, against the
+// entries before it, which the rules can't: they read one entry at a time. It returns what is wrong, or "".
+func verifyLoggedRoot(m proto.Message, st *state.State, tree *tlog.Tree) string {
+	a, ok := m.Action()
+	if !ok {
+		return ""
+	}
+	var what, want string
+	var size int64
+	switch a.Kind {
+	case "host.exit":
+		var x state.ExitStatement
+		if err := a.Decode(&x); err != nil {
+			return err.Error()
+		}
+		what, size, want = "the exit's base", x.BaseSize, x.BaseRoot
+	case "checkpoint.final":
+		what, size, want = "the final checkpoint", st.FinalSize, st.FinalRoot
+	default:
+		return ""
+	}
+	if root, err := tree.Root(size); err != nil || base64.StdEncoding.EncodeToString(root[:]) != want {
+		return fmt.Sprintf("%s of size %d names a root this log's entries don't have", what, size)
+	}
+	return ""
 }
 
 // verifyCheckpoint fetches the host's checkpoint, checks its signatures (the host's, and the witnesses' the policy
