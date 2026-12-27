@@ -176,6 +176,10 @@ func TestAConstitutionalProposalIsHandedToThePerson(t *testing.T) {
 	mux.HandleFunc("POST /person-handover", func(w http.ResponseWriter, r *http.Request) {
 		var in bridge.HandoverRequest
 		json.NewDecoder(r.Body).Decode(&in)
+		if in.Rationale == "fails" {
+			http.Error(w, `{"error":"no task t-9 to permit"}`, http.StatusBadRequest)
+			return
+		}
 		json.NewEncoder(w).Encode(bridge.PersonHandover{Why: "a constitutional change (" + in.Type + ")",
 			Command: "oas person propose 'https://swarms.example/s/otters#oas1x' " + in.Type + " '" + in.Value + "'"})
 	})
@@ -203,6 +207,11 @@ func TestAConstitutionalProposalIsHandedToThePerson(t *testing.T) {
 	if !isErr || !strings.Contains(out, "oas person propose 'https://swarms.example/s/otters#oas1x' checker.permit '"+
 		value+"'") || !strings.Contains(out, "oas person attach <line>") || len(sent) != 0 {
 		t.Fatalf("a checker.permit from a person's session: %v %s %v", isErr, out, sent)
+	}
+	if out, isErr := callTool(t, cs, "swarm_propose", map[string]any{"type": "checker.permit", "value": value,
+		"rationale": "fails"}); !isErr || !strings.Contains(out, "nothing was proposed: ") ||
+		!strings.Contains(out, "no task t-9") || len(sent) != 0 {
+		t.Fatalf("a checker.permit whose handover failed: %v %s %v", isErr, out, sent)
 	}
 	if out, isErr := callTool(t, cs, "swarm_propose", map[string]any{"type": "goal.set", "value": "Map every reef",
 		"rationale": "the accepted tasks map reefs"}); isErr || strings.Join(sent, " ") != "goal.set" {

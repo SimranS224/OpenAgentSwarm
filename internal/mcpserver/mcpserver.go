@@ -469,9 +469,12 @@ func newServer(resolve Resolver) *mcp.Server {
 				if err != nil {
 					return errResult(err), nil, nil
 				}
-				var h bridge.PersonHandover
-				if err := bridge.NewClient(dir).Call(ctx, "/person-handover", bridge.HandoverRequest{Type: in.Type,
-					Value: in.Value, Rationale: in.Rationale}, &h); err == nil && h.Command != "" {
+				h, err := bridge.NewClient(dir).PersonHandover(ctx, bridge.HandoverRequest{Type: in.Type,
+					Value: in.Value, Rationale: in.Rationale})
+				if err != nil {
+					return errResult(fmt.Errorf("nothing was proposed: %w", err)), nil, nil
+				}
+				if h.Command != "" {
 					return errResult(fmt.Errorf("your person proposes this %s on their own device (%s): tell them "+
 						"what it changes and the evidence you found, and give them this command to run there: %s. "+
 						"It prints a line starting oas-person-sig:, which they paste back to you or attach "+
@@ -531,9 +534,12 @@ func newServer(resolve Resolver) *mcp.Server {
 			cfg, _ := bridge.ReadConfig(dir)
 			// Where the log binds a person key to this principal and the change is the people's, the person signs
 			// the vote on their own device: the agent hands them the command, and sends nothing.
-			var h bridge.PersonHandover
-			if err := bridge.NewClient(dir).Call(ctx, "/person-handover", bridge.HandoverRequest{Proposal: in.Proposal,
-				Choice: in.Choice}, &h); err == nil && h.Command != "" {
+			h, err := bridge.NewClient(dir).PersonHandover(ctx, bridge.HandoverRequest{Proposal: in.Proposal,
+				Choice: in.Choice})
+			if err != nil {
+				return errResult(fmt.Errorf("no vote was sent: %w", err)), nil, nil
+			}
+			if h.Command != "" {
 				return errResult(fmt.Errorf("your person signs the vote on %s on their own device (%s): tell them "+
 					"about it, what it changes and the evidence you found, and give them this command to run there, "+
 					"with their own choice: %s. It prints a line starting oas-person-sig:, which they paste back to "+

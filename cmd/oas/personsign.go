@@ -257,15 +257,9 @@ func personAttachSig(out io.Writer, dir, line string) error {
 // personHandover asks the bridge whether a vote or a proposal goes to the person's device instead, and prints the
 // command for that device when it does: the caller then sends nothing.
 func personHandover(ctx context.Context, c *bridge.Client, out io.Writer, r bridge.HandoverRequest) (bool, error) {
-	var h bridge.PersonHandover
-	if err := c.Call(ctx, "/person-handover", r, &h); err != nil {
-		if strings.HasPrefix(err.Error(), "bridge: 404") {
-			return false, nil // a bridge from before the signing flow, which hands nothing over
-		}
+	h, err := c.PersonHandover(ctx, r)
+	if err != nil || h.Command == "" {
 		return false, err
-	}
-	if h.Command == "" {
-		return false, nil
 	}
 	fmt.Fprintf(out, "Not sent: %s.\nOn your own device, run:\n\n  %s\n\nthen here: oas person attach <the line it "+
 		"prints>. (--unsigned sends it from here without your person's signature.)\n", clean(h.Why), clean(h.Command))
