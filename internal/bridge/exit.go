@@ -1706,15 +1706,14 @@ func (b *Bridge) tryRepoint(ctx context.Context, cert ExitCert) {
 		return
 	}
 	resp, err := b.do(b.client, req)
-	if err != nil {
-		return
-	}
 	var first []host.Entry
-	json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&first)
-	resp.Body.Close()
+	if err == nil {
+		json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&first)
+		resp.Body.Close()
+	}
 	if len(first) != 1 || first[0].Index != cert.Statement.BaseSize {
-		// The new host isn't serving the swarm yet, or, under a rules-5 committee, has handed it on since: a replica
-		// that missed tenures carries this one's host.exit from wherever the swarm's log is.
+		// The new host isn't serving the swarm yet or doesn't answer, or, under a rules-5 committee, has handed it on
+		// since: a replica that missed tenures carries this one's host.exit from wherever the swarm's log is.
 		b.carryTenure(ctx, cert, handle)
 		return
 	}
@@ -1814,15 +1813,15 @@ func (b *Bridge) followHostLocked(cert ExitCert, url, key, vkey, witnessVKey str
 const maxCarrySources = 16
 
 // carryTenure follows, under rules 5, a tenure whose host doesn't serve the swarm, as a committee member's doesn't
-// once it handed the swarm on: a replica that missed two tenures or more, a member's asleep or a restarted standby's
-// copy, would otherwise wait on that host for good. It fetches the entry at the exit's base from any committee
-// member, its host or its copy, and takes it only if it is the host.exit of exactly the statement the relay's first
-// notice decided (and its certificate carries); the rules then check it as any entry. The replica goes back to the
-// base, takes that one entry, and follows the tenure's host as tryRepoint does; it fetches nothing more from a host
-// (carryCap) until it follows one that serves the swarm. The rest of the tenure comes as it does for any notice past
-// the replica: up to the next notice's base, from its target, checked against that notice's witnessed base note. An
-// entry fetched before the replica was cut back or pointed at another host (cutGen) is carried nowhere: its cut and
-// switch would undo the later one's.
+// once it handed the swarm on, or doesn't answer, as one that went down after its tenure: a replica that missed two
+// tenures or more, a member's asleep or a restarted standby's copy, would otherwise wait on that host for good. It
+// fetches the entry at the exit's base from any committee member, its host or its copy, and takes it only if it is the
+// host.exit of exactly the statement the relay's first notice decided (and its certificate carries); the rules then
+// check it as any entry. The replica goes back to the base, takes that one entry, and follows the tenure's host as
+// tryRepoint does; it fetches nothing more from a host (carryCap) until it follows one that serves the swarm. The rest
+// of the tenure comes as it does for any notice past the replica: up to the next notice's base, from its target,
+// checked against that notice's witnessed base note. An entry fetched before the replica was cut back or pointed at
+// another host (cutGen) is carried nowhere: its cut and switch would undo the later one's.
 func (b *Bridge) carryTenure(ctx context.Context, cert ExitCert, handle string) {
 	x := cert.Statement
 	b.mu.Lock()
@@ -1892,7 +1891,7 @@ func (b *Bridge) carryTenure(ctx context.Context, cert ExitCert, handle string) 
 	defer b.mu.Unlock()
 	b.carriedMine = append(b.carriedMine, mine...)
 	os.Remove(filepath.Join(b.Dir, "exit-signed.json"))
-	b.log.Printf("exit: %s no longer serves tenure %d; carried its host.exit at entry %d from the swarm's log, and "+
+	b.log.Printf("exit: %s doesn't serve tenure %d; carried its host.exit at entry %d from the swarm's log, and "+
 		"follows on to the tenure that serves it", x.Target.Name, x.Tenure, x.BaseSize)
 }
 
