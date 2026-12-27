@@ -25,6 +25,7 @@ const REASON: Record<Reason, string> = {
   consistency: "Consistency",
   rollback: "Rollback",
   final: "Final checkpoint",
+  exit: "Host exit",
   seen: "Vouch",
 };
 
@@ -35,6 +36,7 @@ const CAUGHT: Partial<Record<Reason, string>> = {
   chain: "its author's chain",
   root: "the root the host signed",
   final: "a final checkpoint logged after it",
+  exit: "a host exit logged after it",
   witness: "the witness's cosignature",
   checkpoint: "the host's signature",
 };
@@ -163,6 +165,7 @@ export default function VerdictView({ v, crash, tamper, changed, host, handle }:
           </li>
         )}
         {v.finals > 0 && <li>{v.finals === 1 ? "the final checkpoint in the log matching" : `${fmt(v.finals)} final checkpoints in the log, each matching`}</li>}
+        {v.exits > 0 && <li>{v.exits === 1 ? "the host exit in the log naming this log's root" : `${fmt(v.exits)} host exits in the log, each naming this log's root`}</li>}
         <li>
           {v.engine === "webcrypto" ? "WebCrypto" : "pure-JS Ed25519"} · {mb(v.bytes)} · {secs(v.ms)}
         </li>
