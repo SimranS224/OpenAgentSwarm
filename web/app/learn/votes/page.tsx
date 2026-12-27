@@ -247,6 +247,26 @@ export default async function VotesPage() {
                 <td>three voters&apos; accepts from two voters, and a sponsor, under the cap</td>
                 <td>witnesses in the policy, final checkpoints, and moving to the next rules by vote</td>
               </tr>
+              <tr>
+                <td>4</td>
+                <td>as in rules 3, but the sponsor comes from a voter grant, a proposal the voters pass, not a sponsorship</td>
+                <td>principals, roles and delegates; a voting window for each kind of change, which an objection can take to a vote; checkpoints that name the state root</td>
+              </tr>
+              <tr>
+                <td>5</td>
+                <td>as in rules 4; a policy may seat principals by who vouched for them, so one person&apos;s many principals hold a bounded share</td>
+                <td>drawn reviewers, whose verdicts stay sealed until revealed; a contested claim settled by a drand draw; a task&apos;s needs enforced; exit certificates, and a host committee the policy may turn on</td>
+              </tr>
+              <tr>
+                <td>6</td>
+                <td>as in rules 5</td>
+                <td>federation: child swarms whose checkpoints it anchors, tasks it delegates to them and accepts on their proof</td>
+              </tr>
+              <tr>
+                <td>7</td>
+                <td>as in rules 6; a retraction takes an accepted task&apos;s credit back</td>
+                <td>the people behind principals sign constitutional votes, among them the governance preset: who decides removals and retractions, jurors, and audits of accepts</td>
+              </tr>
             </tbody>
           </table>
         </div>

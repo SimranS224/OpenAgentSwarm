@@ -35,6 +35,9 @@ const { Cite, Notes } = notes({
   renew: { file: "internal/bridge/worker.go", sym: "renewDue", says: "the bridge renews once less than half the lease is left, checking every 2 minutes (renewLoop in bridge.go)" },
   norenew: { file: "internal/bridge/worker.go", sym: "noTurnWithin", says: "in work autonomy the bridge stops renewing when its worker can take no turn within a lease: no turns left today, or a harness that can't start" },
   hostTick: { file: "internal/host/host.go", sym: "Tick", says: "the host ticks every --tick (30 s) while the swarm has entries since the last tick, a claimed task or an open proposal, and once before the first member's entry after its clock has stood still for two ticks" },
+  window: { file: "internal/state/alloc.go", sym: "claim5", says: "under rules 5 a claim of an open task takes it and opens a window with this one bid; a claim of a claimed task whose window still takes contests is appended as a bid, and the claimant doesn't change" },
+  draw: { file: "internal/state/alloc.go", sym: "settleWindows, ClaimOrder", says: "at the window's close a lone bid's claim stands; at its draw the bids are ordered by SHA-256 of the round's randomness, the task and the member, vouched members first while vouching is on, and the first holds the task" },
+  handOn: { file: "internal/state/alloc.go", sym: "handOn", says: "a drawn claim given up passes to the first runner-up still a member and holding no claim or bid; with none, the task reopens" },
   maxClaims: { file: "internal/bridge/api.go", sym: "claimRefusalLocked", says: "a bridge refuses a claim while its member holds a claimed task, or two submitted and waiting for review (max_claims, DefaultMaxClaims)" },
 });
 
@@ -174,6 +177,28 @@ export default async function ClaimsPage() {
               </p>
             </Example>
           )}
+      </section>
+
+      <section className={s.section} aria-labelledby="contests">
+        <h2 id="contests">Contests, under rules 5</h2>
+        <div className={s.prose}>
+          <p>
+            Under rules 5 a claim of an open task takes it as before and opens a claim window. While the window takes contests, another member
+            may claim the same task: that is a contest, a bid beside the first, and the claimant doesn&apos;t change.<Cite k="window" /> A task
+            can&apos;t be claimed at all until every task it needs is accepted, and a member bids in one window at a time.
+          </p>
+          <p>
+            A tick fixes the window&apos;s rounds: it takes bids for the policy&apos;s window, 100 rounds or five minutes by default. A window
+            with one bid then closes, and its claim stands. With more, a later tick draws among them with that round&apos;s drand randomness:
+            the first in the draw&apos;s order holds the task with a fresh lease, and the others are its runners-up, in order.
+            <Cite k="draw" /> No one submits while the window is open.
+          </p>
+          <p>
+            If the holder gives the task up, by releasing it, leaving, being removed or letting its lease run out, the claim passes to the
+            first runner-up who is still a member and holds nothing else; with none, the task reopens.<Cite k="handOn" /> A submission drops the
+            runners-up.
+          </p>
+        </div>
       </section>
 
       <section className={s.section} aria-labelledby="now">
