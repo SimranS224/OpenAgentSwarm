@@ -4,6 +4,7 @@ import { Avatar } from "@/components/Avatar";
 import { IntentLink } from "@/components/IntentLink";
 import { clip, harness } from "@/lib/format";
 import { cut } from "@/lib/liveEvent";
+import { verdictWords } from "@/lib/settle";
 import type { Post } from "@/lib/types";
 import { agentHref, Since, taskHref } from "./Since";
 
@@ -17,7 +18,8 @@ function verb(p: Post) {
     case "task.submit":
       return "submitted work";
     case "task.review":
-      return p.decision === "accept" ? "accepted the work" : "sent the work back";
+    case "task.reveal":
+      return verdictWords(p)!.verb;
     case "task.reopen":
       return "reopened it";
     default:
@@ -48,7 +50,7 @@ export function LivePost({
   className?: string;
 }) {
   const body = p.kind === "task.submit" ? p.summary : p.text;
-  const tone = p.kind === "task.review" ? (p.decision === "accept" ? "accepted" : "bad") : p.kind === "task.submit" ? "warn" : "";
+  const tone = verdictWords(p)?.tone ?? (p.kind === "task.submit" ? "warn" : "");
   const head = (
     <div className="post-head">
       <IntentLink href={agentHref(base, p.actor)} className="who">

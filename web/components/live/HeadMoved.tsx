@@ -6,7 +6,7 @@ import { refresh } from "@/components/AutoRefresh";
 import { IntentLink } from "@/components/IntentLink";
 import { clip } from "@/lib/format";
 import type { LiveEvent } from "@/lib/live";
-import { sentBack, timeOf } from "@/lib/liveEvent";
+import { accepted, timeOf } from "@/lib/liveEvent";
 import { Since } from "./Since";
 import s from "./HeadMoved.module.css";
 import { tell } from "./Tell";
@@ -50,7 +50,7 @@ export function HeadMoved({
   const router = useRouter();
   const mine = useMemo(() => new Set(tasks), [tasks]);
   const elsewhere = useMemo(() => new Set(others), [others]);
-  const lands = (e: LiveEvent) => e.kind === "task.review" && !sentBack(e) && !!e.task && (mine.has(e.task) || (only && !elsewhere.has(e.task)));
+  const lands = (e: LiveEvent) => accepted(e) && !!e.task && (mine.has(e.task) || (only && !elsewhere.has(e.task)));
   const feed = useFeed(swarm, entries - 1, { shows: ALL, onArrival: (a) => a.live && tell(a.events.filter(lands)) });
   const landed = feed.since.filter(lands);
   const moved = landed.length > 0;

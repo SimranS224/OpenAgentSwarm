@@ -1,5 +1,5 @@
 import type { LiveEvent } from "@/lib/live";
-import { sentBack } from "@/lib/liveEvent";
+import { accepted, sentBack } from "@/lib/liveEvent";
 
 /** The step a task's event is in the timeline's words. */
 export function stepOf(e: LiveEvent): string | undefined {
@@ -11,7 +11,8 @@ export function stepOf(e: LiveEvent): string | undefined {
     case "task.submit":
       return "submitted";
     case "task.review":
-      return sentBack(e) ? "sent_back" : "accepted";
+    case "task.reveal":
+      return sentBack(e) ? "sent_back" : accepted(e) ? "accepted" : undefined;
     case "task.reopen":
       return "reopened";
     default:

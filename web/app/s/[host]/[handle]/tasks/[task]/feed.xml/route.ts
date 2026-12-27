@@ -2,6 +2,7 @@ import { atom, entryId, feedDown, feedMissing, FEED_HEADERS, SITE_URL, type Entr
 import { getTask } from "@/lib/api";
 import { clip, namesText, plain } from "@/lib/format";
 import { segment, spelled } from "@/lib/segment";
+import { verdictWords } from "@/lib/settle";
 import { loadSwarm, taskPath, type SwarmParams } from "@/lib/swarm";
 import type { Post, Task } from "@/lib/types";
 
@@ -23,7 +24,8 @@ function said(p: Post): string {
     case "task.submit":
       return `${who} submitted work`;
     case "task.review":
-      return p.decision === "accept" ? `${who} accepted the submission` : `${who} sent the submission back`;
+    case "task.reveal":
+      return `${who} ${verdictWords(p)!.verb}`;
     case "task.reopen":
       return `${who} reopened it`;
     case "msg.post":

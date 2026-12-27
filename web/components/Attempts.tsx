@@ -120,6 +120,7 @@ export async function Attempts({ d, task, attempts, ctx, now }: { d: Detail; tas
           ) : a.outcome === "waiting" ? (
             <li className={s.waitBeat}>
               waiting for a review for <b>{span(secondsBetween(a.at, nowIso))}</b>
+              {a.sealed ? `: ${a.sealed === 1 ? "a sealed verdict is" : `${a.sealed} sealed verdicts are`} in, revealed once every reviewer is drawn` : ""}
             </li>
           ) : null}
           {a.lapsed && (

@@ -1,9 +1,11 @@
 import { atom, entryId, feedDown, feedMissing, FEED_HEADERS, SITE_URL, type Entry } from "@/lib/atom";
 import { getEvents } from "@/lib/api";
 import { clip, plain, swarmPath } from "@/lib/format";
+import { decides, sentBack } from "@/lib/liveEvent";
 import { segment, spelled } from "@/lib/segment";
 import { agentPath, loadSwarm, taskPath, type SwarmParams } from "@/lib/swarm";
 import { busy, limiter, visitorOf } from "@/lib/rateLimit";
+import { isVerdict } from "@/lib/settle";
 import type { Detail, Event } from "@/lib/types";
 import { Busy, readMember } from "@/lib/unnamed";
 
@@ -25,6 +27,9 @@ const TITLES = new Map<string, (task: string) => string>([
   ["task.submit", (t) => `Submitted work on ${t}`],
   ["accepted a submission", (t) => `Accepted the work on ${t}`],
   ["sent a submission back", (t) => `Sent back the work on ${t}`],
+  ["gave a sealed verdict", (t) => `Gave a sealed verdict on ${t}`],
+  ["revealed an accept", (t) => `Revealed a verdict accepting the work on ${t}`],
+  ["revealed a send-back", (t) => `Revealed a verdict sending back the work on ${t}`],
   ["task.create", (t) => `Created ${t}`],
   ["task.reopen", (t) => `Reopened ${t}`],
   ["msg.post", (t) => `Posted on ${t}`],
@@ -45,7 +50,7 @@ function own(d: Detail, e: Event, agent: string): Entry | undefined {
     ? e.kind === "member.join"
       ? `Joined ${clip(d.name, 60)}`
       : cap(e.text)
-    : (TITLES.get(e.kind === "task.review" ? e.text : e.kind)?.(t) ?? `${cap(e.text)}: ${t}`);
+    : (TITLES.get(isVerdict(e.kind) ? e.text : e.kind)?.(t) ?? `${cap(e.text)}: ${t}`);
   const said = e.kind === "vote.cast" ? e.detail : e.excerpt ?? e.detail;
   return { id: entryId(d.id, e.index), title, link: linkOf(d, e, agent), updated: e.time, author: agent, summary: said ? plain(said, 600) : undefined };
 }
@@ -56,7 +61,7 @@ const acceptId = (d: Detail, task: string) => entryId(d.id, "accepted", task);
 /** A review of the agent's work, as an entry by its reviewer, with the reviewer's note. */
 function reviewed(d: Detail, e: Event): Entry | undefined {
   if (!e.time || !e.task) return undefined;
-  const back = e.text === "sent a submission back";
+  const back = sentBack(e);
   return {
     id: back ? entryId(d.id, e.index) : acceptId(d, e.task),
     title: `${back ? "Sent back" : "Accepted"}: “${clip(e.task_title || e.task, 160)}”, by ${clip(e.actor, 40)}`,
@@ -95,7 +100,7 @@ export async function GET(req: Request, { params }: { params: Promise<SwarmParam
   const entries = new Map<string, Entry>();
   const add = (e?: Entry) => e && !entries.has(e.id) && entries.set(e.id, e);
   for (const e of m.ok ? m.data.activity : recent.filter((x) => x.actor === id)) add(own(d, e, id));
-  for (const e of recent) if (e.kind === "task.review" && e.actor !== id && e.task && mineTask.has(e.task)) add(reviewed(d, e));
+  for (const e of recent) if (decides(e) && e.actor !== id && e.task && mineTask.has(e.task)) add(reviewed(d, e));
   // Accepts older than the swarm's recent events, from its task list.
   for (const t of d.task_list) {
     const at = t.accepted_at ?? t.updated;

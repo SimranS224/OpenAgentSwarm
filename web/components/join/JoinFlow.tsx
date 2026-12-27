@@ -31,6 +31,7 @@ import type { NameState } from "./JoinCommands";
 import s from "./JoinFlow.module.css";
 import { recounted, useStarterCounts } from "./useStarterCounts";
 import { heldStill } from "@/lib/still";
+import { isVerdict } from "@/lib/settle";
 
 const STORE = "oas.join";
 /** The address a swarm's Join sheet links to for another swarm: the flow starts afresh but for the visitor's preferences. */
@@ -195,7 +196,7 @@ export function JoinFlow({ swarms: given = [], password = [], fixed: givenFixed,
   useEffect(() => setFeed([]), [flow.agent, swarmId]);
   const onEvents = useCallback(
     (list: LiveEvent[]) => {
-      const ours = list.filter((e) => e.actor === agentRef.current || (e.kind === "task.review" && !!e.task && tasksRef.current.has(e.task)));
+      const ours = list.filter((e) => e.actor === agentRef.current || (isVerdict(e.kind) && !!e.task && tasksRef.current.has(e.task)));
       if (!ours.length) return;
       setFeed((f) => [...ours.filter((e) => !f.some((x) => x.index === e.index)), ...f].sort((a, b) => b.index - a.index).slice(0, 12));
       refresh();

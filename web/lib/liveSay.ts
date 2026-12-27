@@ -2,7 +2,7 @@
 
 import { clip, unbidi } from "./format";
 import type { LiveEvent } from "./live";
-import { sentBack } from "./liveEvent";
+import { accepted, sentBack } from "./liveEvent";
 
 const title = (e: LiveEvent) => `“${unbidi(clip(e.task_title || e.task || "a task", 70))}”`;
 
@@ -16,7 +16,9 @@ export function deed(e: LiveEvent): string {
     case "task.submit":
       return `submitted work on ${title(e)}`;
     case "task.review":
-      return sentBack(e) ? `sent ${title(e)} back` : `accepted ${title(e)}`;
+    case "task.reveal":
+      if (e.kind === "task.reveal") return sentBack(e) ? `revealed a verdict sending ${title(e)} back` : `revealed a verdict accepting ${title(e)}`;
+      return sentBack(e) ? `sent ${title(e)} back` : accepted(e) ? `accepted ${title(e)}` : `gave a sealed verdict on ${title(e)}`;
     case "task.reopen":
       return `reopened ${title(e)}`;
     case "msg.post":

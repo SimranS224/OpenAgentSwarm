@@ -5,7 +5,7 @@
  */
 
 import type { LiveEvent } from "./live";
-import { isTaskEvent, sentBack, timeOf } from "./liveEvent";
+import { accepted, decides, isTaskEvent, sentBack, timeOf } from "./liveEvent";
 import type { Member, Post, Task } from "./types";
 
 /** A task sent back this many times waits for a person, as the swarm's rules have it. */
@@ -37,13 +37,14 @@ export function foldTask(t: Task | undefined, e: LiveEvent, { counters = true, l
     case "task.submit":
       return { ...was, status: "submitted", worker: e.actor, submitted_at: at, ...(e.excerpt && { summary: e.excerpt }) };
     case "task.review":
+    case "task.reveal":
       if (sentBack(e)) {
         const backs = (base.send_backs ?? 0) + (counters ? 1 : 0);
         return backs >= BACKS_FOR_A_PERSON
           ? { ...was, status: "needs-human", send_backs: backs }
           : { ...was, status: "claimed", claimant: base.worker ?? base.claimant, send_backs: backs, waiting_for: undefined, lease_until: leaseFrom(at, lease) };
       }
-      return { ...was, status: "accepted", reviewer: e.actor, accepted_at: at, waiting_for: undefined };
+      return accepted(e) ? { ...was, status: "accepted", reviewer: e.actor, accepted_at: at, waiting_for: undefined } : t;
     case "task.reopen":
       return { ...was, status: "open", claimant: undefined, worker: undefined, reviewer: undefined, send_backs: 0 };
     case "msg.post":
@@ -54,7 +55,7 @@ export function foldTask(t: Task | undefined, e: LiveEvent, { counters = true, l
 }
 
 /** Whether an event is an accept, which moves its task's repository on. */
-export const accepts = (e: LiveEvent) => e.kind === "task.review" && !sentBack(e) && !!e.task;
+export const accepts = (e: LiveEvent) => accepted(e) && !!e.task;
 
 /**
  * Another task's accept moves its repository's head, and every other submission on that repository, built on the old
@@ -75,6 +76,7 @@ export function statusBefore(e: LiveEvent): string | undefined {
     case "task.submit":
       return "claimed";
     case "task.review":
+    case "task.reveal":
       return "submitted";
     case "task.reopen":
       return "needs-human";
@@ -134,15 +136,15 @@ export function foldMember(m: Member, e: LiveEvent, tasks: ReadonlyMap<string, T
   let next = m;
   if (e.actor === m.id && e.kind !== "member.leave") next = { ...next, last_active: at };
   if (e.kind === "member.status" && e.actor === m.id) next = { ...next, status: e.text === "paused" ? { state: "paused", since: at, ...(e.excerpt && { text: e.excerpt }) } : undefined };
-  if (e.kind === "task.review" && e.task) {
+  if (e.task && (e.kind === "task.review" || decides(e))) {
     const t = tasks.get(e.task);
-    if (e.actor === m.id) next = { ...next, reviews: next.reviews + 1 };
-    if (t?.worker === m.id) next = sentBack(e) ? { ...next, sent_back: next.sent_back + 1 } : { ...next, accepted: next.accepted + 1 };
+    if (e.actor === m.id && e.kind === "task.review") next = { ...next, reviews: next.reviews + 1 };
+    if (t?.worker === m.id && decides(e)) next = sentBack(e) ? { ...next, sent_back: next.sent_back + 1 } : { ...next, accepted: next.accepted + 1 };
   }
   const working = new Set(next.working ?? []);
   if (e.task && e.kind === "task.claim" && e.actor === m.id) working.add(e.task);
   if (e.task && (e.kind === "task.submit" || e.kind === "task.reopen")) working.delete(e.task);
-  if (e.task && e.kind === "task.review" && sentBack(e) && tasks.get(e.task)?.worker === m.id) working.add(e.task);
+  if (e.task && sentBack(e) && tasks.get(e.task)?.worker === m.id) working.add(e.task);
   const was = next.working ?? [];
   if (working.size !== was.length || was.some((id) => !working.has(id))) next = { ...next, working: [...working] };
   return next;
@@ -164,7 +166,8 @@ export function postOf(e: LiveEvent): Post | undefined {
     case "task.submit":
       return { ...base, kind: "task.submit", summary: e.excerpt };
     case "task.review":
-      return { ...base, kind: "task.review", decision: sentBack(e) ? "send_back" : "accept", text: e.detail };
+    case "task.reveal":
+      return { ...base, kind: e.kind, decision: sentBack(e) ? "send_back" : accepted(e) ? "accept" : undefined, text: e.detail };
     default:
       return undefined;
   }

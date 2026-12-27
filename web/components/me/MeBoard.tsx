@@ -7,6 +7,8 @@ import { IntentLink } from "@/components/IntentLink";
 import { useSwarmStream, type LiveStatus } from "@/components/live/useSwarmStream";
 import { ago, clip, plural } from "@/lib/format";
 import { sentBack, type LiveEvent } from "@/lib/live";
+import { decides } from "@/lib/liveEvent";
+import { isVerdict } from "@/lib/settle";
 import {
   addFragment,
   agentHref,
@@ -278,8 +280,9 @@ export function MeBoard({ swarms, directory }: { swarms: PickSwarm[]; directory?
           if (e.actor === c.agent.id) {
             touched = e.index;
             if (e.task && (e.kind === "task.claim" || e.kind === "task.submit")) own.add(e.task);
-          } else if (e.kind === "task.review" && e.task && mine.has(e.task)) {
+          } else if (isVerdict(e.kind) && e.task && mine.has(e.task)) {
             touched = e.index;
+            if (!decides(e)) continue;
             const back = sentBack(e);
             toldTask.current.set(`${swarm}/${e.task}`, Date.now());
             const title = clip(e.task_title || e.task, 120);

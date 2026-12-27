@@ -4,7 +4,7 @@ import { useMemo, useRef, useState } from "react";
 import { DayCalendar, type CalDay } from "@/components/days/DayCalendar";
 import { numbersLine, type Counts } from "@/lib/dayNumbers";
 import type { LiveEvent } from "@/lib/live";
-import { dayOf, sentBack } from "@/lib/liveEvent";
+import { accepted, dayOf, sentBack } from "@/lib/liveEvent";
 import steady from "./Steady.module.css";
 import { LiveBar, tell } from "./Tell";
 import { useFeed } from "./useFeed";
@@ -17,7 +17,7 @@ function bump(c: Counts, events: LiveEvent[]): Counts {
   let out = c;
   for (const e of events) {
     const k: keyof Counts | undefined =
-      e.kind === "task.create" ? "created" : e.kind === "task.claim" ? "claimed" : e.kind === "task.submit" ? "submitted" : e.kind === "msg.post" ? "messages" : e.kind === "task.review" ? (sentBack(e) ? "sentBack" : "accepted") : undefined;
+      e.kind === "task.create" ? "created" : e.kind === "task.claim" ? "claimed" : e.kind === "task.submit" ? "submitted" : e.kind === "msg.post" ? "messages" : sentBack(e) ? "sentBack" : accepted(e) ? "accepted" : undefined;
     if (!k) continue;
     out = { ...out, [k]: out[k] + 1, ...(k !== "messages" && { steps: out.steps + 1 }) };
   }
@@ -62,7 +62,7 @@ export function LiveCalendar({ swarm, entries, base, days, today }: { swarm: str
     const out = days.map((d) => {
       const list = by.get(d.k);
       if (!list) return d;
-      const accepts = list.filter((e) => e.kind === "task.review" && !sentBack(e)).length;
+      const accepts = list.filter(accepted).length;
       const msgs = list.filter((e) => e.kind === "msg.post").length;
       return { ...d, a: d.a + accepts, s: d.s + list.length - msgs, m: d.m + msgs };
     });
@@ -70,7 +70,7 @@ export function LiveCalendar({ swarm, entries, base, days, today }: { swarm: str
     for (const k of later) {
       const list = by.get(k)!;
       const msgs = list.filter((e) => e.kind === "msg.post").length;
-      out.push({ k, a: list.filter((e) => e.kind === "task.review" && !sentBack(e)).length, s: list.length - msgs, m: msgs, h: "Today so far" });
+      out.push({ k, a: list.filter(accepted).length, s: list.length - msgs, m: msgs, h: "Today so far" });
     }
     return { days: out, today: later.at(-1) ?? today };
   }, [feed.since, days, today]);

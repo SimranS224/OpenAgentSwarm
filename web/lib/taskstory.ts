@@ -1,4 +1,5 @@
 import { duration } from "./format";
+import { settled, type Settled } from "./settle";
 import type { Detail, Post, TaskDetail } from "./types";
 
 /** A task's life read from its thread: each submission as an attempt, and the lanes, bars and marks of its swimlane. */
@@ -8,9 +9,10 @@ type Outcome = "accepted" | "sent_back" | "requeued" | "replaced" | "waiting" | 
 /**
  * A post of the task's story. Besides the thread's own, the swarm's rules imply two the thread never records: a waiting
  * submission goes back to its worker to rebase when another change lands in the repository first (`task.requeue`, with
- * the change that `landed`), and a claim no one renews runs out (`task.lapse`).
+ * the change that `landed`), and a claim no one renews runs out (`task.lapse`). Under rules 5 its verdicts are read as
+ * the outcomes they came to (lib/settle.ts).
  */
-export type StoryPost = Post & { landed?: { id: string; title: string } };
+export type StoryPost = Settled & { landed?: { id: string; title: string } };
 
 export type Attempt = {
   n: number;
@@ -23,7 +25,9 @@ export type Attempt = {
   /** What the work on it started from: the claim, the review that sent the attempt before back, the requeue of the one
    * before, or the attempt it replaced. */
   from?: { kind: "claim" | "review" | "requeue" | "attempt"; iso: string };
-  review?: Post;
+  review?: Settled;
+  /** Under rules 5, how many sealed verdicts it has had while it waits for them to be revealed. */
+  sealed?: number;
   requeue?: StoryPost;
   /** When its worker's claim ran out after it went back to rebase, with no new attempt. */
   lapsed?: string;
@@ -70,8 +74,8 @@ const byTime = (a: Post, b: Post) => ms(a.time)! - ms(b.time)! || a.index - b.in
  * The thread's timed posts, oldest first, with the steps the task's own fields record but the thread lacks: an index
  * older than the task view sends no thread, and still says when the task was made, claimed, submitted and accepted.
  */
-function storyPosts(task: TaskDetail): Post[] {
-  const posts = task.thread.filter((p) => ms(p.time) !== undefined);
+function storyPosts(task: TaskDetail, thread: Settled[]): Settled[] {
+  const posts = thread.filter((p) => ms(p.time) !== undefined);
   const has = (kind: string) => posts.some((p) => p.kind === kind);
   const add = (time: string | undefined, kind: string, actor: string | undefined, decision?: string) => {
     if (ms(time) !== undefined && actor) posts.push({ index: -1, time, kind, actor, decision });
@@ -85,6 +89,8 @@ function storyPosts(task: TaskDetail): Post[] {
 
 const ACTIONS = new Set(["task.create", "task.claim", "task.renew", "task.release", "task.reopen", "task.submit", "task.review"]);
 const INFERRED = new Set(["task.requeue", "task.lapse"]);
+/** Rules 5's sealed verdicts and reveals: rows of the story that leave the task as it was. */
+const VERDICTS = new Set(["task.seal", "task.reveal"]);
 
 /**
  * The requeues and lapses the thread implies, walking it as the host does. A submission waiting for review goes back
@@ -176,17 +182,18 @@ function inferred(task: TaskDetail, d: Detail, posts: Post[], now: number): Stor
 
 /** The task's story: its timed posts with the steps they imply, and its attempts. */
 export function storyOf(task: TaskDetail, d: Detail, now: number): Story {
-  const timed = storyPosts(task);
+  const thread = settled(task.thread, task.status);
+  const timed = storyPosts(task, thread);
   const implied = inferred(task, d, timed, now);
-  return { posts: [...timed, ...implied].sort(byTime), attempts: attemptsOf(task, implied) };
+  return { posts: [...timed, ...implied].sort(byTime), attempts: attemptsOf(task, thread, implied) };
 }
 
 /** Each submission in the thread as an attempt, with the review or requeue that answered it and how it ended. */
-function attemptsOf(task: TaskDetail, implied: StoryPost[]): Attempt[] {
+function attemptsOf(task: TaskDetail, thread: Settled[], implied: StoryPost[]): Attempt[] {
   const out: Attempt[] = [];
   let claim: Post | undefined;
   let answer: { kind: "review" | "requeue"; iso: string } | undefined;
-  for (const p of [...task.thread, ...implied].sort(byIndex) as StoryPost[]) {
+  for (const p of [...thread, ...implied].sort(byIndex) as StoryPost[]) {
     switch (p.kind) {
       case "task.claim":
         claim = p;
@@ -221,6 +228,11 @@ function attemptsOf(task: TaskDetail, implied: StoryPost[]): Attempt[] {
           open.outcome = p.decision === "accept" ? "accepted" : "sent_back";
         }
         if (p.time) answer = { kind: "review", iso: p.time };
+        break;
+      }
+      case "task.seal": {
+        const last = out[out.length - 1];
+        if (last && last.outcome === "unreviewed") last.sealed = (last.sealed ?? 0) + 1;
         break;
       }
       case "task.requeue": {
@@ -508,11 +520,13 @@ export function rowsOf(story: Story): Row[] {
         last.posts.push(p);
         last.at = at;
       } else rows.push({ type: "talk", at, from: at, posts: [p] });
-    } else if (ACTIONS.has(p.kind) || INFERRED.has(p.kind)) {
+    } else if (ACTIONS.has(p.kind) || INFERRED.has(p.kind) || VERDICTS.has(p.kind)) {
       let attempt: number | undefined;
       if (p.kind === "task.submit") {
         attempt = ++n;
         pending.push(n);
+      } else if (VERDICTS.has(p.kind)) {
+        attempt = pending[pending.length - 1];
       } else if (p.kind === "task.review" || p.kind === "task.requeue") {
         attempt = pending[pending.length - 1];
         pending = [];

@@ -3,6 +3,7 @@ import { proposalKind, proposalSummary } from "@/components/ProposalBits";
 import { get } from "./api";
 import { coalesce } from "./coalesce";
 import { clip } from "./format";
+import { settled } from "./settle";
 import { NEWS, type AgentCard, type Ballot, type CardAgent, type Claim, type DayCell, type Mark, type MeAnswer, type MembersAnswer, type News, type Review, type Step, type Waiting, type Win } from "./mine";
 import type { Detail, Member, MemberDetail, ProposalDetail, Read, Task, TaskDetail, Timeline } from "./types";
 
@@ -163,7 +164,7 @@ function agentOf(x: Member, m: MemberDetail | undefined, d: Detail): CardAgent {
 
 /** The review that sent a task back: its thread's last send-back, or what the timeline says without the thread. */
 function backOf(t: TaskDetail | undefined, by?: string, at?: string): Review | undefined {
-  const r = t && [...t.thread].reverse().find((p) => p.kind === "task.review" && p.decision === "send_back");
+  const r = t && settled(t.thread, t.status).reverse().find((p) => p.kind === "task.review" && p.decision === "send_back");
   if (r) return { by: clip(r.actor, 40), at: r.time, note: r.text ? clip(r.text, 280) : undefined };
   return by ? { by: clip(by, 40), at } : undefined;
 }

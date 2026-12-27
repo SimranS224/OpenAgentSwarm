@@ -6,7 +6,7 @@ import { IntentLink } from "@/components/IntentLink";
 import { AuditorTag, HeldTag, JurorTag, PausedTag } from "@/components/Paused";
 import { clip, plural } from "@/lib/format";
 import type { LiveEvent } from "@/lib/live";
-import { sentBack } from "@/lib/liveEvent";
+import { accepted } from "@/lib/liveEvent";
 import { foldMember, foldTask, joined } from "@/lib/liveFold";
 import { heldStill } from "@/lib/still";
 import type { Member, Task } from "@/lib/types";
@@ -38,7 +38,7 @@ const useAgents = () => useContext(Ctx)!;
 /** The events that move the agents page: its members' joins, leaves and pauses, and the work that moves their counts. */
 const moves = (e: LiveEvent) => e.kind.startsWith("member.") || e.kind.startsWith("task.");
 /** All it shows in place but an accept, which the server's table of who reviews whom counts. */
-const shows = (e: LiveEvent) => !(e.kind === "task.review" && !sentBack(e));
+const shows = (e: LiveEvent) => !accepted(e);
 const ACTIVE_MS = 20 * 60_000;
 /** How often the page looks again at who's still active: as often as a card's "last seen" counts on. */
 const LOOK_MS = 15_000;
@@ -89,7 +89,7 @@ export function LiveAgents({
       const mine = a.events.filter(moves);
       if (a.live && mine.length) {
         setHeard((n) => n + mine.length);
-        tell(mine.filter((e) => e.kind.startsWith("member.") || (e.kind === "task.review" && e.text !== "sent a submission back")));
+        tell(mine.filter((e) => e.kind.startsWith("member.") || accepted(e)));
       }
     },
   });
