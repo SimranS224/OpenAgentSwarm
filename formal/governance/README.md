@@ -522,7 +522,9 @@ no cap takes a third filing of a case it dismissed twice (`r7-research-panel`, 7
   vouching, sealed verdicts), and the repair task itself (a flag on the retracted task). Credit is one per accept, and
   review records are the set of (principal, task) pairs a reversal moved.
 - Evidence (a removal's cited entries, a refiling's new ones), `member.report`, auditors and audits, the checker floor
-  and permits, federation, `child.hold` and `task.uncite`.
+  and permits, federation, `child.hold` and `task.uncite`. So neither the refusal of an audit role to a principal at
+  work nor its holder's own `role.revoke`, which applies at once, is here, nor in `Governance.tla`, whose role has no
+  `audit`.
 - Real rounds: windows are a few rounds, and `refile.rounds` outlasts every run, so the cap's span never ends.
 - Honest principals vote once and never change their vote; an honest principal that doesn't answer votes or not, within
   `MaxActs`. In `open-hold` the faction's jurors only say yes.
