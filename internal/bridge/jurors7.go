@@ -393,7 +393,8 @@ func JurorsShort(st *state.State) string {
 			us = append(us[:maxUnseatable], fmt.Sprintf("%d more", n))
 		}
 		why = append(why, fmt.Sprintf("too few jurors may sit on a case about %s, so none opens: a juror that "+
-			"vouched for it doesn't sit, nor with recusal on one it vouched for, so seat members no vouch links to it", strings.Join(us, ", ")))
+			"vouched for it doesn't sit, nor with recusal on one it vouched for, so seat members no vouch links to it",
+			strings.Join(us, ", ")))
 	}
 	if len(why) == 0 {
 		return ""
