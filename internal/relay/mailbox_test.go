@@ -181,10 +181,16 @@ func TestMailboxIsAWitnessedLog(t *testing.T) {
 	if fork.Receipts[0] = all[1].Receipt; fork.Check() == nil {
 		t.Fatal("a proof with a receipt out of place checks")
 	}
-	if _, _, err := askWitness(witnessTarget{urls[2], vkeys[2]}, lie, 5, 5, func(n, m int64) (sumtlog.TreeProof, error) {
+	if _, _, err := askWitness(witnessClient, witnessTarget{urls[2], vkeys[2]}, lie, 5, 5, func(n, m int64) (sumtlog.TreeProof, error) {
 		return nil, nil
 	}); err == nil {
 		t.Fatal("a witness cosigned another history of a mailbox it cosigned")
+	}
+
+	if _, _, err := askWitness((&Relay{PublicPeers: true}).witnessClient(), witnessTarget{urls[0], vkeys[0]}, lie, 5, 0,
+		func(n, m int64) (sumtlog.TreeProof, error) { return nil, nil }); err == nil ||
+		!strings.Contains(err.Error(), "public address") {
+		t.Fatalf("a relay that reaches public addresses only asked a witness on loopback: %v", err)
 	}
 
 	// Restarted, the relay serves the witnessed checkpoint it kept.

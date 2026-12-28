@@ -184,7 +184,7 @@ func (r *Relay) lie(swarm string) *lieView {
 			for i, w := range ws {
 				// Asked from scratch: a witness that cosigned the true mailbox names its size, and the lie can't prove
 				// it extends that.
-				copies[i], _, _ = askWitness(w, cp, n, 0, func(n, m int64) (sumtlog.TreeProof, error) {
+				copies[i], _, _ = askWitness(r.witnessClient(), w, cp, n, 0, func(n, m int64) (sumtlog.TreeProof, error) {
 					return v.tree.ConsistencyProof(n, m)
 				})
 			}

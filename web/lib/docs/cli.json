@@ -498,6 +498,13 @@
           "usage": "who runs this host, as its description names them"
         },
         {
+          "name": "public-peers",
+          "type": "bool",
+          "default": "true",
+          "usage": "when --url is one the internet reaches, reach the relays and witnesses swarms name at public addresses only; =false reaches them anywhere",
+          "note": "A name is checked at the address it resolves to. --witness-url, your own, is reached anywhere."
+        },
+        {
           "name": "rate",
           "type": "int",
           "default": "60",
@@ -544,7 +551,8 @@
             "url",
             "listen",
             "allow-create",
-            "max-file"
+            "max-file",
+            "public-peers"
           ]
         },
         {
@@ -631,7 +639,8 @@
       "summary": "Run a witness: cosign the checkpoints of the logs its lists name, so no host can show two histories.",
       "about": [
         "It speaks the C2SP tlog-witness protocol, so a swarm can name any witness that does, and oas witness can witness other logs. It prints its verifier key at start and writes it to <dir>/vkey.",
-        "A witness cosigns only logs it knows. Give it a host's log list with --log-list <host>/witness/logs and it learns each swarm as the host creates it. A swarm a standby takes over gets a new log origin under the standby's name, and a relay's mailbox is a log too (<relay>/witness/logs): under rules 5 a host committee acts on its relay's order only once the swarm's witnesses have cosigned it. By default the witness also reads the lists of the standbys and relays a listed host's swarms name (<host>/witness/lists), so it follows both. With --follow-lists=false it reads only the lists given, and each standby's and relay's list must be among them, or a committee's first handoff waits for good. --follow-standbys, the old opt-in, is accepted and changes nothing."
+        "A witness cosigns only logs it knows. Give it a host's log list with --log-list <host>/witness/logs and it learns each swarm as the host creates it. A swarm a standby takes over gets a new log origin under the standby's name, and a relay's mailbox is a log too (<relay>/witness/logs): under rules 5 a host committee acts on its relay's order only once the swarm's witnesses have cosigned it. By default the witness also reads the lists of the standbys and relays a listed host's swarms name (<host>/witness/lists), so it follows both. With --follow-lists=false it reads only the lists given, and each standby's and relay's list must be among them, or a committee's first handoff waits for good. --follow-standbys, the old opt-in, is accepted and changes nothing.",
+        "On the internet, run it with --public-peers: it then reads the lists it finds that way at public addresses only, and the lists you give it anywhere."
       ],
       "service": true,
       "flags": [
@@ -669,6 +678,11 @@
           "type": "string",
           "default": "witness",
           "usage": "witness name, the key name on its cosignatures (e.g. witness.example/w1)"
+        },
+        {
+          "name": "public-peers",
+          "type": "bool",
+          "usage": "read the lists --follow-lists finds at public addresses only, as a witness on the internet should; the lists of --log-list are read anywhere"
         }
       ],
       "examples": [
@@ -1182,6 +1196,12 @@
           "usage": "who runs this host, as its description names them"
         },
         {
+          "name": "public-peers",
+          "type": "bool",
+          "default": "true",
+          "usage": "when --url is one the internet reaches, reach the hosts it copies and the relays, witnesses and standbys swarms name at public addresses only; =false reaches them anywhere"
+        },
+        {
           "name": "tick",
           "type": "duration",
           "default": "30s",
@@ -1455,6 +1475,11 @@
           "usage": "relay name (fixed once set; part of the key it signs receipts with)"
         },
         {
+          "name": "public-peers",
+          "type": "bool",
+          "usage": "reach the witnesses swarms name at public addresses only, as a relay on the internet should"
+        },
+        {
           "name": "require-proofs",
           "type": "bool",
           "usage": "take posts only with a membership proof, refusing swarms on rules 1 to 3"
@@ -1474,7 +1499,8 @@
             "dir",
             "name",
             "listen",
-            "drand-url"
+            "drand-url",
+            "public-peers"
           ]
         },
         {
@@ -1521,6 +1547,10 @@
         {
           "cmd": "oas relay serve --dir /var/lib/oas/relay --name team-relay --require-proofs",
           "about": "Only for rules-4 swarms' members."
+        },
+        {
+          "cmd": "oas relay serve --dir /var/lib/oas/relay --name team-relay --public-peers",
+          "about": "On the internet: ask witnesses at public addresses only."
         }
       ],
       "see": [

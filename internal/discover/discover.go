@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/earakely-scale/OpenAgentSwarm/internal/durable"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/peernet"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
 )
@@ -136,7 +137,13 @@ type entry struct {
 	Tags        []string `json:"tags"`
 }
 
-var client = &http.Client{Timeout: 15 * time.Second}
+var client = &http.Client{Timeout: fetchWait}
+
+const fetchWait = 15 * time.Second
+
+// PublicOnly has every fetch from here on reach public addresses only (internal/peernet), for a server on the internet
+// that reads hosts and links others name. Call it before the first.
+func PublicOnly() { client = peernet.Client(fetchWait) }
 
 // CacheDir is where catalogs and cards are kept once fetched, with their ETags, so fetching one that hasn't changed
 // again costs its server a 304. Empty keeps none.

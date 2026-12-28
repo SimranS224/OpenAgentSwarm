@@ -328,7 +328,7 @@ func (b *Bridge) fetchSnapshot(ctx context.Context, tick state.TickRef, checkpoi
 	if err != nil {
 		return h, nil, err
 	}
-	resp, err := b.do(&http.Client{}, req)
+	resp, err := b.do(b.stream, req)
 	if err != nil {
 		return h, nil, err
 	}

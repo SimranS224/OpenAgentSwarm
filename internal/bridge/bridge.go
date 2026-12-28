@@ -36,6 +36,7 @@ import (
 	"github.com/earakely-scale/OpenAgentSwarm/internal/host"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/keyfile"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/limits"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/peernet"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/relay"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
@@ -284,6 +285,7 @@ type Bridge struct {
 	prev   ed25519.PrivateKey // agent.key.prev, the key the last switch replaced (keys.go); guarded by mu
 	lock   *os.File           // bridge.lock, held for the bridge's life: one bridge per membership folder
 	client *http.Client
+	stream *http.Client // client without its timeout, for the event stream and snapshots
 
 	mu                sync.Mutex
 	st                *state.State
@@ -687,6 +689,16 @@ func WriteConfig(dir string, c Config) error {
 	return durable.WriteFile(filepath.Join(dir, "config.json"), raw, 0o600)
 }
 
+// callWait bounds a call a bridge makes, but for its event stream and snapshots.
+const callWait = 60 * time.Second
+
+// PublicPeers has the bridge reach its host and the relays, witnesses and standbys its swarm's policy names at public
+// addresses only (internal/peernet), as a server on the internet that follows other people's swarms should: a
+// standby's copy, or an index's. Call it right after Open.
+func (b *Bridge) PublicPeers() {
+	b.client, b.stream = peernet.Client(callWait), peernet.Client(0)
+}
+
 // Open loads a membership and replays what it has stored locally.
 func Open(dir string) (*Bridge, error) {
 	cfg, err := ReadConfig(dir)
@@ -712,7 +724,7 @@ func Open(dir string) (*Bridge, error) {
 		return nil, err
 	}
 	b := &Bridge{Dir: dir, cfg: cfg, key: key, next: next, prev: prev, lock: lock,
-		client:  &http.Client{Timeout: 60 * time.Second},
+		client: &http.Client{Timeout: callWait}, stream: &http.Client{},
 		entries: entryFile{path: filepath.Join(dir, "entries.jsonl")}, readIdx: -1, supports: int(rulesSupported.Load()),
 		changed: make(chan struct{}), rotateKick: make(chan struct{}, 1),
 		log: log.New(io.MultiWriter(lf, os.Stderr), "bridge "+cfg.Agent+" ", log.LstdFlags)}
@@ -1591,7 +1603,7 @@ func (b *Bridge) followOnce(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	resp, err := b.do(&http.Client{}, req)
+	resp, err := b.do(b.stream, req)
 	if err != nil {
 		return err
 	}

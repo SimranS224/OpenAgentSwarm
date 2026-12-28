@@ -39,7 +39,8 @@ jobs:
           # (bridge 455 to 554 s, state 595 s) and bridge's went past it once.
           - { part: race, run: [lint, race, chaos, swarms, memory], minutes: 30 }
           - { part: race-bridge, run: [race-bridge] }
-          - { part: race-state, run: [race-state] }
+          - { part: race-state-1, run: [race-state] }
+          - { part: race-state-2, run: [race-state] }
           # The 10,000 rules-4 logs alone are about 45 CPU-minutes, so they get a leg of their own: with the rest and
           # the conformance vectors the leg ran 22 to 33 minutes, and once past its 35.
           - { part: property, run: [property, conformance], minutes: 35 }
@@ -88,7 +89,10 @@ jobs:
         run: go test -race -timeout 600s ./internal/bridge/
       - name: internal/state under the race detector
         if: contains(matrix.run, 'race-state')
-        run: go test -race -timeout 600s ./internal/state/
+        # Split in two by the order go test lists its tests, a leg each: whole, it neared its 600 s and went past it once.
+        run: |
+          tests=$(go test -list . ./internal/state/ | grep -E '^(Test|Fuzz|Example)' | awk -v s=${{ matrix.part == 'race-state-2' && 1 || 0 }} 'NR % 2 == s' | paste -sd'|' -)
+          go test -race -timeout 900s -run "^(${tests})\$" ./internal/state/
       - name: chaos
         # The committee's chaos tests run on Linux: their epochs on the fake drand are too short for macOS's runners under
         # -race, where a successor's first entry can come after the test's wait.

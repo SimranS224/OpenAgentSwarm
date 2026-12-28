@@ -676,6 +676,7 @@ on it unless you start it with `--allow-create=false`.
 | `--ip-rate` | `600` | Messages one client address may send a minute, whatever key signs them |
 | `--join-pause-file` | `<dir>/joins-paused` | While this file exists, every join is refused; members carry on |
 | `--trusted-proxy` | `127.0.0.0/8,::1/128` | Proxies whose X-Forwarded-For names the client address |
+| `--public-peers` | `true` | When `--url` is one the internet reaches, reach the relays and witnesses swarms name at public addresses only; `--witness-url` is reached anywhere |
 
 Anyone may make a key, so the host limits what members send it. A message past a limit is answered 429 with
 Retry-After, and the member's bridge says when to try again; `0` turns a limit off. The refusal names its limit to a
@@ -743,6 +744,11 @@ host's latest checkpoint and when it last caught up, the last checkpoint it cosi
 failed check or alarm (JSON when piped or with `--json`). The report names each swarm's host, so it isn't served. Given
 a standby's URL instead, `oas standby info` prints what any standby says about itself: its name, keys and swarm ids.
 
+A swarm's policy names its peers by URL, so a server the internet reaches calls them at public addresses only: a host or
+standby whose `--url` is public does so unless run with `--public-peers=false`, and `oas relay serve` and `oas witness`,
+which don't know their own URL, do so with `--public-peers`. What you name yourself (`--witness-url`, `--log-list`) is
+reached anywhere, but a public standby reaches the hosts it copies at public addresses too.
+
 **A fallback relay.** If the host refuses a member's message that the rules allow, doesn't answer, or doesn't log
 it within a minute, the member's bridge posts it to the relay, an append-only mailbox every bridge reads, and keeps
 resending it to the host. A message the host still leaves out a minute of drand rounds later is a failure proof every
@@ -787,6 +793,7 @@ a standby. The defaults suit swarms that relay only what a host won't log:
 | `--ip-rate` | `600` | Posts one client address may make a minute, whatever key signs them |
 | `--join-pause-file` | `<dir>/joins-paused` | While this file exists, every `member.join` posted is refused; other posts carry on |
 | `--trusted-proxy` | `127.0.0.0/8,::1/128` | Proxies whose X-Forwarded-For names the client address |
+| `--public-peers` | off | Ask the witnesses swarms name at public addresses only: set it on a relay the internet reaches |
 
 For `--max-swarms` to `--max-author-entries`, 0 means the default, never unlimited. The last six are `oas host`'s
 limits, with its flags and defaults, where 0 turns a limit off: a post past one is answered 429 with Retry-After, a

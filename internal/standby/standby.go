@@ -218,6 +218,9 @@ func (s *Standby) open(dir string) error {
 	if err != nil {
 		return err
 	}
+	if s.Host.PublicPeers {
+		b.PublicPeers()
+	}
 	b.CheckpointEvery = proto.Paced(time.Second) // a standby cosigns promptly; the design asks for 10 s under load
 	b.KeepTicks(state.KeptTicks)                 // and serves snapshots of its copy, as a host does
 	b.RelayEvery = proto.Paced(time.Second)      // and takes a swarm over as soon as an exit names it
