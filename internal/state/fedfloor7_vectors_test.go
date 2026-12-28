@@ -306,11 +306,69 @@ func fedfloorVectors() []vector {
 			mustFailWith(c.t, f.cite(tids[2], "t-c000000003"), "shows no submission or citation entry")
 			mustFailWith(c.t, f.cite(tids[4], "t-c000000005"), "shows no submission or citation entry")
 			mustOK(c.t, f.cite(tids[1], "t-c000000002"))
-			mustOK(c.t, f.cite(tids[3], "t-c000000004"))
+			// The child has no floor of its own, so nothing held the grandchild whose work it accepted.
+			mustFailWith(c.t, f.cite(tids[3], "t-c000000004"), "on a citation of a child of its own")
 			// Without a floor the rules read no entry, as rules 6.
 			f.govern(floorGov(nil))
+			mustOK(c.t, f.cite(tids[3], "t-c000000004"))
 			mustOK(c.t, f.cite(tids[0], "t-c000000001"))
 			mustOK(c.t, f.cite(tids[2], "t-c000000003"))
+		}},
+		{"fedfloor/under a floor a citation of work the child itself cited takes a floor of the child's at least this one", func(c *vctx) {
+			f, tid := c.ready(theFloor)
+			own := f.parentTask()
+			mustOK(c.t, f.delegate(own))
+			floor := func(jurors, rate, auditors any, protected any) map[string]any {
+				return map[string]any{"jurors": jurors, "audit_rate_permille": rate, "auditors_permille": auditors,
+					"protected": protected}
+			}
+			lib := map[string]any{"lib": []string{"scripts/**", "RULES.md"}}
+			show := func(federation any, since, entry int64) {
+				f.child.State.Set("tasks/t-c000000001", mustCanonical(map[string]any{"id": "t-c000000001",
+					"status": "accepted", "origin": map[string]string{"swarm": f.st.SwarmID, "task": tid},
+					"citation": map[string]any{"child": "oas1grandchild", "task": "t-g000000001", "entry": entry}}))
+				f.childTaskAt("t-c000000002", "accepted", own, entry)
+				f.childPolicy(map[string]any{"governance": atFloor(since), "federation": federation})
+				mustOK(c.t, f.anchor())
+				f.settle()
+			}
+			for _, tc := range []struct {
+				federation any
+				want       string
+			}{
+				{nil, "(jurors, audit_rate_permille, auditors_permille, protected)"},
+				{map[string]any{"max_children": 4}, "(jurors, audit_rate_permille, auditors_permille, protected)"},
+				{map[string]any{"floor": nil}, "(jurors, audit_rate_permille, auditors_permille, protected)"},
+				{map[string]any{"floor": map[string]any{}}, "(jurors, audit_rate_permille, auditors_permille, protected)"},
+				{map[string]any{"floor": floor(2, 200, 100, lib)}, "(jurors)"},
+				{map[string]any{"floor": floor(3, 199, 100, lib)}, "(audit_rate_permille)"},
+				{map[string]any{"floor": floor(3, 200, 99, lib)}, "(auditors_permille)"},
+				{map[string]any{"floor": floor(3, 200, 100, map[string]any{"Lib": []string{"RULES.md"}})}, "(protected)"},
+				{map[string]any{"Floor": floor(3, 200, 100, lib)}, "(jurors, audit_rate_permille, auditors_permille, protected)"},
+			} {
+				show(tc.federation, 1, 3)
+				f.held()
+				mustFailWith(c.t, f.cite(tid, "t-c000000001"), tc.want)
+			}
+			// A floor that isn't one empties the whole reading, as any field of another type does.
+			for _, bad := range []any{"floor", map[string]any{"floor": 3}, map[string]any{"floor": floor("3", 200, 100, lib)},
+				map[string]any{"floor": floor(3, 0.5, 100, lib)}, map[string]any{"floor": floor(3, 200, -1, lib)},
+				map[string]any{"floor": floor(3, 200, 100, []string{"RULES.md"})}} {
+				show(bad, 1, 3)
+				f.held("no juror adjudicator")
+			}
+			// At the floor in every part, but a citation the child made no later than its governance's since, which a
+			// change of its floor moves too.
+			show(map[string]any{"floor": floor(3, 200, 100, lib)}, 5, 5)
+			if g := f.st.Children[f.child.Swarm].Governance; g.Floor == nil || g.Floor.Jurors != 3 || g.Since != 5 {
+				c.t.Fatalf("the child's governance read %s", jsonOf(g))
+			}
+			mustFailWith(c.t, f.cite(tid, "t-c000000001"), "has stood only since entry 5")
+			show(map[string]any{"floor": floor(3, 200, 100, lib)}, 5, 6)
+			mustOK(c.t, f.cite(tid, "t-c000000001"))
+			// Work the child did itself needs no floor of the child's.
+			show(nil, 5, 6)
+			mustOK(c.t, f.cite(own, "t-c000000002"))
 		}},
 		{"fedfloor/task.uncite reopens a cited task once the child's settled anchor shows it no longer accepted", func(c *vctx) {
 			f, tid := c.ready(theFloor)
@@ -495,6 +553,27 @@ func fedfloorVectors() []vector {
 					c.t.Fatalf("%s left since at %d", jsonOf(set), since())
 				}
 				last = since()
+			}
+			// The swarm's own floor is one of them: its parent reads it, and restating it leaves since.
+			floored := func(floor any) string {
+				return gov("small-trusted", map[string]any{"jurors": 5, "hold": 1, "floor": floor})
+			}
+			w.govern(floored(nil))
+			for _, floor := range []any{map[string]any{"jurors": 3}, map[string]any{"jurors": 4},
+				map[string]any{"jurors": 4, "audit_rate_permille": 200},
+				map[string]any{"jurors": 4, "audit_rate_permille": 200, "auditors_permille": 100},
+				map[string]any{"jurors": 4, "protected": map[string][]string{"lib": {"RULES.md"}}}, nil} {
+				last = since()
+				w.govern(floored(floor))
+				if since() <= last {
+					c.t.Fatalf("the floor %s left since at %d", jsonOf(floor), since())
+				}
+				last = since()
+				w.govern(gov("small-trusted", map[string]any{"jurors": 5, "hold": 1, "floor": floor,
+					"retract": map[string]any{"k": 2, "confirm_rounds": DayRounds}}))
+				if since() != last {
+					c.t.Fatalf("restating the floor %s moved since from %d to %d", jsonOf(floor), last, since())
+				}
 			}
 			w.govern(gov("base", nil))
 			if since() != -1 {

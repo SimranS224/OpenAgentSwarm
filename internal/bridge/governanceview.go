@@ -72,13 +72,15 @@ type HoldView struct {
 }
 
 // FilingView is a case type and subject a dismissal made refilings of until Until: the refilings counted against the
-// cap's Max since, the dismissal's round and entry (a refiling cites an entry logged after it), and the cap's refusal
-// of one now, in the rules' words.
+// cap's Max since, this member's principal's own where a bench decides (PerFiler) and else everyone's, the dismissal's
+// round and entry (a refiling cites an entry logged after it), and the cap's refusal of one this member files now, in
+// the rules' words.
 type FilingView struct {
 	Type        string `json:"type"`
 	Subject     string `json:"subject"`
 	Count       int    `json:"count"`
 	Max         int    `json:"max"`
+	PerFiler    bool   `json:"per_filer,omitempty"`
 	SinceRound  uint64 `json:"since_round"`
 	ClosedEntry int64  `json:"closed_entry"`
 	Until       uint64 `json:"until_round"`
@@ -173,7 +175,7 @@ func (b *Bridge) Governance() GovernanceView {
 	for _, t := range b.st.SortedTasks() {
 		for _, r := range t.Retractions {
 			rv := RetractionView{Task: t.ID, Case: r.Case, Round: r.Round, Worker: r.Worker}
-			if rt := b.st.Tasks["t-"+strings.TrimPrefix(r.Case, "p-")]; rt != nil && rt.Repairs == t.ID {
+			if rt := b.st.Tasks[r.RepairID()]; rt != nil && rt.Repairs == t.ID {
 				rv.Repair, rv.RepairStatus = rt.ID, rt.Status
 			}
 			v.Retractions = append(v.Retractions, rv)
@@ -209,15 +211,19 @@ func (b *Bridge) benchViewLocked(v *GovernanceView) {
 		}
 		v.Holds = append(v.Holds, hv)
 	}
-	r := v.Governance.Refile
+	r, own := v.Governance.Refile, ""
+	if m := b.st.Members[b.cfg.Agent]; m != nil {
+		own = m.Principal
+	}
 	for _, key := range slices.Sorted(maps.Keys(b.st.Filings)) {
-		until, refused, ok := b.st.Refiling(key)
+		until, refused, ok := b.st.Refiling(key, own)
 		if !ok || r == nil {
 			continue
 		}
 		f := b.st.Filings[key]
 		typ, subject, _ := strings.Cut(key, "/")
-		fv := FilingView{Type: typ, Subject: subject, Count: f.Count, Max: r.Max, SinceRound: f.SinceRound,
+		count, perFiler := b.st.Refilings(key, own)
+		fv := FilingView{Type: typ, Subject: subject, Count: count, Max: r.Max, PerFiler: perFiler, SinceRound: f.SinceRound,
 			ClosedEntry: f.ClosedEntry, Until: until}
 		if refused != nil {
 			fv.Refused = refused.Error()

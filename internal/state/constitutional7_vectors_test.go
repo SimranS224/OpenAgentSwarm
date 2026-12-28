@@ -37,24 +37,24 @@ func (w *pw) bindAll(k func(string) persontest.Signer, as ...*actor) {
 	}
 }
 
-// dormantWorld is a rules-7 swarm whose founder and m00 to m0<n-1> are bound, with the policy's dormancy a day. m02
-// and every member after it but the last have been idle for longer than the people rule's dormancy, and m01 for two
-// days, longer than the policy's but not the people rule's; the founder opens a person.unbind of the last member,
-// whose seats are the founder and every other member, those idle that long dormant.
+// dormantWorld is a rules-7 swarm of n principals, the founder's and each member's, all bound, with the policy's
+// dormancy a day. m02 and every member after it have been idle for longer than the people rule's dormancy, and m01 for
+// two days, longer than the policy's but not the people rule's; the founder opens a governance.set, whose seats are
+// all n, those idle that long dormant.
 func (c *vctx) dormantWorld(k func(string) persontest.Signer, n int) (*pw, string) {
-	w := c.peopleWorld("all", n, func(g *Genesis) { g.Policy.Dormancy = c.r(DayRounds) })
+	w := c.peopleWorld("all", n-1, func(g *Genesis) { g.Policy.Dormancy = c.r(DayRounds) })
 	w.bindAll(k, w.m...)
 	w.tickBy(peopleDormancy + 1 - 2*DayRounds)
 	w.post(w.by["m01"])
 	w.tickBy(2 * DayRounds)
-	w.post(w.founder, w.by["m00"], w.m[n-1])
-	pid := w.openSigned(w.founder, "person.unbind", w.principal(w.m[n-1]))
+	w.post(w.founder, w.by["m00"])
+	pid := w.openSigned(w.founder, "governance.set", gov("open-public", nil))
 	var dormant []string
-	for _, a := range w.m[2 : n-1] {
+	for _, a := range w.m[2:] {
 		dormant = append(dormant, a.id)
 	}
 	if p := w.p(pid); fmt.Sprint(p.Dormant) != fmt.Sprint(dormant) || len(p.Electorate) != n {
-		c.t.Fatalf("the dormant world's unbind: %+v", p)
+		c.t.Fatalf("the dormant world's change: %+v", p)
 	}
 	return w, pid
 }
@@ -318,7 +318,7 @@ func constitutionalVectors() []vector {
 			w.post(m2) // dormancy is fixed at opening
 			p := w.p(pid)
 			if p.QuorumRound != w.st.Round || p.MaxRound != p.OpenedAt+WeekRounds || !slices.Contains(p.Dormant, "m02") {
-				c.t.Fatalf("the unbind after its votes: %+v", p)
+				c.t.Fatalf("the change after its votes: %+v", p)
 			}
 			w.tickTo(p.MinRound) // two yes of five seats: no early pass, and the three outstanding could still pass it
 			w.want(pid, "open")
@@ -366,18 +366,24 @@ func constitutionalVectors() []vector {
 			w.want(pid, "applied")
 		}},
 		{"constitutional/N = 0 never passes", func(c *vctx) {
-			// no seats: the founder alone is bound, and proposes its own principal's unbind
+			// no seats: the founder alone is bound, and delegates to a custodial agent
 			w := c.peopleWorld("all", 1)
 			w.root(k("root"))
-			pid := w.openSigned(w.founder, "person.unbind", w.principal(w.founder))
-			if p := w.p(pid); len(p.Electorate) != 0 || len(p.PersonSeats) != 0 {
-				c.t.Fatalf("the unbind's seats %+v", p)
+			guard := w.joinCustodialUnder("guard", w.founder)
+			mustOK(c.t, w.apply(w.founder, map[string]any{"oas": "principal.delegate", "agent": guard.id}, ""))
+			for _, ch := range [][2]string{{"governance.set", gov("open-public", nil)},
+				{"person.unbind", w.principal(w.founder)}} {
+				pid := w.openSigned(w.founder, ch[0], ch[1])
+				if p := w.p(pid); len(p.Electorate) != 0 || len(p.PersonSeats) != 0 || p.SubjectSeat {
+					c.t.Fatalf("%s's seats %+v", ch[0], p)
+				}
+				w.tickTo(w.p(pid).MinRound)
+				w.want(pid, "open")
+				w.tickTo(w.p(pid).MaxRound)
+				w.want(pid, "rejected")
 			}
-			w.tickTo(w.p(pid).MinRound)
-			w.want(pid, "open")
-			w.tickTo(w.p(pid).MaxRound)
-			w.want(pid, "rejected")
-			// every seat dormant and none voting yes: N at max_round is 0, one dormant no or not
+			// every other seat dormant and none voting yes: N at max_round is the subject's silent seat, one dormant no
+			// or not
 			for _, no := range []bool{false, true} {
 				w := c.peopleWorld("all", 2)
 				m0, m1 := w.by["m00"], w.by["m01"]
@@ -385,42 +391,83 @@ func constitutionalVectors() []vector {
 				w.tickBy(peopleDormancy + 1)
 				w.post(w.founder)
 				pid := w.openSigned(w.founder, "person.unbind", w.principal(w.founder))
-				if p := w.p(pid); fmt.Sprint(p.Dormant) != "[m00 m01]" {
+				if p := w.p(pid); fmt.Sprint(p.Dormant) != "[m00 m01]" || !p.SubjectSeat {
 					c.t.Fatalf("the unbind's dormant %+v", p)
 				}
 				if no {
 					mustOK(c.t, w.voteSigned(m0, pid, "no"))
 				}
-				w.tickTo(w.p(pid).MinRound)
-				w.want(pid, "open")
 				w.tickTo(w.p(pid).MaxRound)
 				w.want(pid, "rejected")
 			}
 		}},
-		{"constitutional/a swarm of one passes at min_round", func(c *vctx) {
+		{"constitutional/a swarm of one passes at min_round, and one person can't unbind itself", func(c *vctx) {
 			w := c.peopleWorld("all", 1)
-			m0 := w.by["m00"]
-			w.bindAll(k, m0)
-			pid := w.openSigned(w.founder, "person.unbind", w.principal(m0))
+			w.root(k("root"))
+			pid := w.openSigned(w.founder, "governance.set", gov("open-public", nil))
+			self := w.openSigned(w.founder, "person.unbind", w.principal(w.founder))
 			w.castSigned(pid, "yes", w.founder)
 			if p := w.p(pid); fmt.Sprint(p.Electorate) != "[founder]" || p.QuorumRound != w.st.Round {
-				c.t.Fatalf("the unbind %+v", p)
+				c.t.Fatalf("the change %+v", p)
 			}
 			w.tickTo(w.p(pid).MinRound - 1)
 			w.want(pid, "open")
 			w.tickBy(1)
 			w.want(pid, "applied")
+			w.want(self, "rejected") // its silent seat is N
 		}},
 		{"constitutional/an early fail once yes and the outstanding fall below two-thirds", func(c *vctx) {
-			w := c.peopleWorld("all", 3)
-			f, m0, m2 := w.founder, w.by["m00"], w.by["m02"]
-			w.bindAll(k, w.m...)
-			pid := w.openSigned(f, "person.unbind", w.principal(m2)) // three seats
+			w := c.peopleWorld("all", 2)
+			f, m0, m1 := w.founder, w.by["m00"], w.by["m01"]
+			w.bindAll(k, m0, m1)
+			pid := w.openSigned(f, "governance.set", gov("open-public", nil)) // three seats
+			unbind := w.openSigned(f, "person.unbind", w.principal(m1))       // two that vote, of three
 			mustOK(c.t, w.voteSigned(f, pid, "no"))
+			mustOK(c.t, w.voteSigned(f, unbind, "no"))
 			w.tickTo(w.p(pid).MinRound) // two outstanding of three could still pass it
 			w.want(pid, "open")
+			w.want(unbind, "rejected")                    // the subject's silent seat isn't outstanding
 			mustOK(c.t, w.voteSigned(m0, pid, "abstain")) // one outstanding: they can't
 			w.want(pid, "rejected")
+		}},
+		{"constitutional/an unbind counts its subject's silent seat, unless it is dormant", func(c *vctx) {
+			// four people: the subject's seat keeps two yes of the three others short of two-thirds, and three pass
+			for yes := 2; yes <= 3; yes++ {
+				w := c.peopleWorld("all", 3)
+				w.bindAll(k, w.m...)
+				pid := w.openSigned(w.founder, "person.unbind", w.principal(w.by["m02"]))
+				if p := w.p(pid); !p.SubjectSeat || fmt.Sprint(p.Electorate) != "[founder m00 m01]" {
+					c.t.Fatalf("the unbind %+v", p)
+				}
+				w.castSigned(pid, "yes", w.actors("founder", "m00", "m01")[:yes]...)
+				w.post(w.by["m02"])
+				w.tickTo(w.p(pid).MaxRound)
+				w.want(pid, map[int]string{2: "rejected", 3: "applied"}[yes])
+			}
+			// two people: neither unbinds the other
+			w := c.peopleWorld("all", 1)
+			w.bindAll(k, w.by["m00"])
+			pid := w.openSigned(w.founder, "person.unbind", w.principal(w.by["m00"]))
+			w.castSigned(pid, "yes", w.founder)
+			w.tickTo(w.p(pid).MinRound)
+			w.want(pid, "rejected")
+			// a subject idle for the people rule's dormancy counts nowhere, though it acts once the unbind is open; at
+			// that dormancy less a round it counts
+			for _, idle := range []uint64{peopleDormancy, peopleDormancy + 1} {
+				w := c.peopleWorld("all", 1)
+				w.bindAll(k, w.by["m00"])
+				w.post(w.by["m00"])
+				w.tickBy(idle)
+				w.post(w.founder)
+				pid := w.openSigned(w.founder, "person.unbind", w.principal(w.by["m00"]))
+				w.post(w.by["m00"])
+				w.castSigned(pid, "yes", w.founder)
+				if p := w.p(pid); p.SubjectSeat != (idle == peopleDormancy) {
+					c.t.Fatalf("idle %d rounds: %+v", idle, p)
+				}
+				w.tickTo(w.p(pid).MinRound)
+				w.want(pid, map[bool]string{true: "rejected", false: "applied"}[idle == peopleDormancy])
+			}
 		}},
 		{"constitutional/withheld votes never turn a rejection into a pass", func(c *vctx) {
 			// seats: a faction of two that votes yes, the founder and m00; m01 and m02, awake, and m03, dormant, say
@@ -446,7 +493,7 @@ func constitutionalVectors() []vector {
 		{"constitutional/a removal keeps a counted vote and its seat, and unseats a principal that hadn't voted",
 			func(c *vctx) {
 				w := c.peopleWorld("all", 5)
-				f, m0, m2, m4 := w.founder, w.by["m00"], w.by["m02"], w.by["m04"]
+				f, m0, m2, m3, m4 := w.founder, w.by["m00"], w.by["m02"], w.by["m03"], w.by["m04"]
 				w.bindAll(k, w.m...)
 				pid := w.openSigned(f, "person.unbind", w.principal(m4)) // seats: the founder and m00 to m03
 				goal := w.open(f, "goal.set", "A goal m00 votes on")
@@ -462,7 +509,7 @@ func constitutionalVectors() []vector {
 				if slices.Contains(w.p(goal).Electorate, "m00") {
 					c.t.Fatal("a removal left its seat in a proposal of another type")
 				}
-				w.castSigned(pid, "yes", f, m2) // three yes of four seats
+				w.castSigned(pid, "yes", f, m2, m3) // four yes of five seats, the subject's silent
 				w.tickTo(p.MinRound)
 				w.want(pid, "applied")
 			}},
@@ -498,7 +545,9 @@ func constitutionalVectors() []vector {
 			w.tickBy(1)
 			mustOK(c.t, w.voteWith(guard, pid, "no", w.voteSig(guard, k("m00"), pid, "no", w.st.Round)))
 			mustOK(c.t, w.voteSigned(m2, pid, "yes"))
-			w.castSigned(pid, "yes", f) // three yes of four seats: the founder, m01's and m02's
+			w.tickBy(1)
+			mustOK(c.t, w.voteWith(guard, pid, "yes", w.voteSig(guard, k("m00"), pid, "yes", w.st.Round)))
+			w.castSigned(pid, "yes", f) // four yes of five seats, the subject's silent
 			w.tickTo(p.MinRound)
 			w.want(pid, "applied")
 		}},
@@ -623,7 +672,7 @@ func constitutionalVectors() []vector {
 					c.t.Fatalf("the policy change after m01's strike: %+v", p)
 				}
 				mustOK(c.t, w.vote(b1, pol, "no"))
-				w.castSigned(unbind, "yes", b1) // two yes of three seats
+				w.castSigned(unbind, "yes", g0, b1) // three yes of four seats, the subject's silent
 				// the unbind applies, striking what m02's key signed: m02-guard's seat goes too
 				w.tickTo(w.p(unbind).MinRound)
 				w.want(unbind, "applied")

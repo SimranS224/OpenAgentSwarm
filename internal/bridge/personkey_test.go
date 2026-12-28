@@ -51,6 +51,9 @@ func TestPersonKeyRefusals(t *testing.T) {
 		{"alice", line(st.SwarmID, "anon:aa", "anon:bb", key), "still needs a signature by " +
 			admitter.Key.Fingerprint()},
 		{"alice", line(st.SwarmID, "anon:aa", "", admitter), "which this binding doesn't ask for"},
+		{"bob", line(st.SwarmID, "anon:aa", "anon:bb", key), "still needs a signature by " +
+			admitter.Key.Fingerprint()}, // bob's principal's admission, which its person hasn't signed
+		{"bob", line(st.SwarmID, "anon:aa", "anon:cc", key, admitter), "this binding is for principal anon:aa"},
 		{"alice", good + "*", "unpadded base64url and nothing else"},
 		{"bob", line(st.SwarmID, "anon:bb", "", key), "a root binding, which no one admits, is the founder's " +
 			"principal's (anon:aa)"},
@@ -68,7 +71,7 @@ func TestPersonKeyRefusals(t *testing.T) {
 	b := &Bridge{st: st, cfg: Config{Agent: "alice"}}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if err := b.personKeyRefusalLocked(l); err != nil {
+	if err := b.personKeyRefusalLocked(l, false); err != nil {
 		t.Fatalf("alice's own root binding: %v", err)
 	}
 	if got := personKeyAction(l.Action); got["oas"] != person.KindBinding || got["key"] != key.Key.String() ||
@@ -237,6 +240,128 @@ func TestBindingCarrier(t *testing.T) {
 		b := &Bridge{st: st, cfg: Config{Agent: agent}}
 		if got := b.bindingCarrierLocked(); got != want {
 			t.Errorf("%s carries its principal's bindings: %v, want %v", agent, got, want)
+		}
+	}
+}
+
+// TestAdmissionStale checks when a line a principal's agent attaches for another goes as its person.admit: signed by the
+// key the principal has bound now and not logged already, in the log before rules 7 and in the state under them, where
+// the state must take it too.
+func TestAdmissionStale(t *testing.T) {
+	aliceKey, old := persontest.Ed25519(persontest.Seed("admit alice")), persontest.Ed25519(persontest.Seed("admit old"))
+	bobKey, bobKey2 := persontest.Ed25519(persontest.Seed("admit bob")), persontest.Ed25519(persontest.Seed("admit bob 2"))
+	for _, rules := range []int{6, 7} {
+		st := state.New()
+		st.SwarmID, st.Founder, st.Rules = "oas1admit", "alice", rules
+		st.Policy.Voting = "all"
+		st.Members["alice"] = &state.Member{ID: "alice", Principal: "anon:aa", JoinedAt: 1, Voter: true}
+		st.Members["bob"] = &state.Member{ID: "bob", Principal: "anon:bb", JoinedAt: 2}
+		b := &Bridge{st: st, cfg: Config{Agent: "alice"}}
+		line := func(by, key persontest.Signer) person.Line {
+			l := person.Line{Swarm: st.SwarmID, Principal: "anon:bb", Admitter: by.Key.String(),
+				Action: person.Action{Key: key.Key.String(), AdmittedBy: "anon:aa"}}
+			l.Action.Sigs = append(l.Action.Sigs, key.BindingSig(l.Statement()), by.BindingSig(l.Statement()))
+			return l
+		}
+		log := func(author string, act map[string]any) {
+			data, _ := json.Marshal(act)
+			meta, _ := json.Marshal(proto.Meta{Swarm: st.SwarmID, Author: author})
+			raw, _ := json.Marshal(proto.Message{MessageID: "m", Role: "user", Parts: []proto.Part{{Data: data}},
+				Metadata: map[string]json.RawMessage{proto.ExtURI: meta}})
+			i := int64(len(b.entries.unsaved))
+			b.entries.unsaved = append(b.entries.unsaved, host.Entry{Index: i, ID: "sha256:" + string(rune('a'+i)),
+				Message: raw})
+		}
+		want := func(what string, l person.Line, text string) {
+			t.Helper()
+			if err := b.admissionStale(l); text == "" && err != nil ||
+				text != "" && (err == nil || !strings.Contains(err.Error(), text)) {
+				t.Errorf("rules %d, %s: %v, want %q", rules, what, err, text)
+			}
+		}
+		want("before the admitter is bound", line(aliceKey, bobKey), "has no person key bound")
+		root := person.Line{Swarm: st.SwarmID, Principal: "anon:aa", Action: person.Action{Key: aliceKey.Key.String()}}
+		root.Action.Sigs = append(root.Action.Sigs, aliceKey.BindingSig(root.Statement()))
+		log("alice", personKeyAction(root.Action))
+		if rules >= 7 {
+			st.People = map[string]*state.Person{"anon:aa": {Key: aliceKey.Key.String()}}
+		}
+		want("signed by another key", line(old, bobKey), "isn't anon:aa's person key in the log")
+		want("signed by the bound key", line(aliceKey, bobKey), "")
+		log("bob", admitAction("anon:bb", bobKey.Key.String())) // bob's agent isn't the admitter's
+		want("after another principal's person.admit", line(aliceKey, bobKey), "")
+		log("alice", admitAction("anon:bb", bobKey.Key.String()))
+		if rules >= 7 {
+			st.People["anon:aa"].Admits = map[string]string{"anon:bb": bobKey.Key.String()}
+		}
+		want("logged already", line(aliceKey, bobKey), "already")
+		want("with another key", line(aliceKey, bobKey2), "")
+	}
+}
+
+// TestAdmitDue checks which of its principal's admissions a bridge logs again under rules 7: those whose key was bound,
+// and each principal's last, of a current member's principal that has no binding, one at a time for each principal,
+// and none once the key was bound.
+func TestAdmitDue(t *testing.T) {
+	k := func(seed string) string { return persontest.Ed25519(persontest.Seed(seed)).Key.String() }
+	b1, b2, b3, c1 := k("due b1"), k("due b2"), k("due b3"), k("due c1")
+	r := loggedBindings{ever: map[string]map[string]bool{"anon:bb": {b1: true}},
+		admits: []loggedAdmit{{"anon:bb", b1, "1"}, {"anon:bb", b2, "2"}, {"anon:bb", b3, "3"}, {"anon:cc", c1, "4"}}}
+	admits := admitsToRelog(r)
+	if len(admits) != 3 || admits[0].key != b1 || admits[1].key != b3 || admits[2].key != c1 {
+		t.Fatalf("the admissions to log again: %+v", admits)
+	}
+	st := state.New()
+	st.People = map[string]*state.Person{"anon:aa": {Key: k("due a")}}
+	st.PersonKeys = map[string]*state.PersonKey{}
+	st.Members["b"] = &state.Member{ID: "b", Principal: "anon:bb"}
+	st.Members["c"] = &state.Member{ID: "c", Principal: "anon:cc"}
+	due := func(want string) {
+		t.Helper()
+		if a, ok := admitDue(st, "anon:aa", admits); ok != (want != "") || a.entry != want {
+			t.Errorf("due: %+v, %v; want entry %q", a, ok, want)
+		}
+	}
+	due("1")
+	st.People["anon:aa"].Admits = map[string]string{"anon:bb": b1}
+	due("4")
+	st.Members["c"].Left = true
+	due("")
+	st.Members["c"].Left = false
+	st.People["anon:aa"].Admits["anon:cc"] = c1
+	due("")
+	pk, _ := person.ParseKey(b1)
+	st.PersonKeys[pk.Fingerprint()] = &state.PersonKey{Principal: "anon:bb"}
+	st.People["anon:aa"].Admits, st.People["anon:bb"] = nil, &state.Person{Key: b1}
+	due("4")
+	delete(st.People, "anon:bb") // bound once and emptied: its first key isn't bound again, the next one is due
+	due("3")
+}
+
+// TestRelogNext logs a principal's bindings again before its admissions, and nothing once it bound a key none of them
+// leaves: what it admitted with the key before may not be its person's any more.
+func TestRelogNext(t *testing.T) {
+	k := func(seed string) string { return persontest.Ed25519(persontest.Seed(seed)).Key.String() }
+	key, other, theirs := k("next key"), k("next other"), k("next theirs")
+	bind := person.Action{Key: key}
+	for _, c := range []struct{ name, now, what string }{
+		{"the binding first", "", "binding"},
+		{"then the admission", key, "admission"},
+		{"neither once it moved on", other, ""},
+	} {
+		st := state.New()
+		st.Members["alice"] = &state.Member{ID: "alice", Principal: "anon:aa"}
+		st.Members["bob"] = &state.Member{ID: "bob", Principal: "anon:bb"}
+		st.PersonKeys = map[string]*state.PersonKey{}
+		if c.now != "" {
+			pk, _ := person.ParseKey(c.now)
+			st.PersonKeys[pk.Fingerprint()] = &state.PersonKey{Principal: "anon:aa"}
+			st.People = map[string]*state.Person{"anon:aa": {Key: c.now}}
+		}
+		b := &Bridge{st: st, cfg: Config{Agent: "alice"}, relog: &relogChain{steps: []loggedAction{{bind, "1"}},
+			admits: []loggedAdmit{{"anon:bb", theirs, "2"}}}}
+		if step, _ := b.relogNextLocked(); step.what != c.what {
+			t.Errorf("%s: %q next, want %q", c.name, step.what, c.what)
 		}
 	}
 }

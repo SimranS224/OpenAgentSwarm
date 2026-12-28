@@ -121,7 +121,9 @@ func TestReversalCommands(t *testing.T) {
 		`"bench":[{"agent":"jo","principal":"anon:jo","round":5,"proposal":"p-j","answered":3,"missed":2,"streak":2,`+
 		`"absent":true}],"jurors_short":"JURORS: absent: \"jo\"","holds":[{"principal":"anon:sy","case":"p-cc",`+
 		`"member":"sy","round":12}],"filings":[{"type":"member.remove","subject":"anon:sy","count":1,"max":1,`+
-		`"since_round":9,"closed_entry":40,"until_round":209}],"to_change":"people sign it"}`)) {
+		`"since_round":9,"closed_entry":40,"until_round":209},`+
+		`{"type":"member.remove","subject":"anon:gu","count":1,"max":2,"since_round":9,"closed_entry":41,`+
+		`"until_round":209,"per_filer":true}],"to_change":"people sign it"}`)) {
 		t.Fatal("no text form of the governance")
 	}
 	for _, w := range []string{"preset small-trusted, chosen by governance.set", "set otherwise than the preset: window",
@@ -131,7 +133,8 @@ func TestReversalCommands(t *testing.T) {
 		"panel: gu, (none), window 200 rounds, a seat not voted drawn again at round 300, passed over fe",
 		"juror jo (seated round 5 by p-j): answered 3, missed 2, streak 2, absent", `JURORS: absent: "jo"`,
 		"held: anon:sy by case p-cc (of sy) since round 12",
-		"refilings of member.remove about anon:sy: 1 of 1 since round 9 (entry 40), until round 209",
+		"  refilings of member.remove about anon:sy: 1 of 1 since round 9 (entry 40), until round 209",
+		"  your refilings of member.remove about anon:gu: 1 of 2 since round 9 (entry 41), until round 209",
 		"people sign it."} {
 		if !strings.Contains(b.String(), w) {
 			t.Errorf("missing %q in:\n%s", w, b.String())

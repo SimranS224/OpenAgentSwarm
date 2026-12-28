@@ -468,7 +468,11 @@ func writeGovernance(w io.Writer, g bridge.GovernanceView) {
 		fmt.Fprintf(w, "  held: %s by case %s (of %s) since round %d\n", h.Principal, h.Case, h.Member, h.Round)
 	}
 	for _, f := range g.Filings {
-		fmt.Fprintf(w, "  refilings of %s about %s: %d of %d since round %d (entry %d), until round %d\n", f.Type,
+		whose := "refilings"
+		if f.PerFiler {
+			whose = "your refilings"
+		}
+		fmt.Fprintf(w, "  %s of %s about %s: %d of %d since round %d (entry %d), until round %d\n", whose, f.Type,
 			f.Subject, f.Count, f.Max, f.SinceRound, f.ClosedEntry, f.Until)
 	}
 	if a := gov.Auditors; a.Permille > 0 {

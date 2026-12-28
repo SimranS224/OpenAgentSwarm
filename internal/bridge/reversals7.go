@@ -219,7 +219,7 @@ func (b *Bridge) closedCasesLocked(index int64) {
 		case i >= 0 && t.Retractions[i].Worker == me:
 			repair := ""
 			if t.Repo != "" {
-				repair = fmt.Sprintf(" nor its repair, %s,", "t-"+strings.TrimPrefix(pid, "p-"))
+				repair = fmt.Sprintf(" nor its repair, %s,", t.Retractions[i].RepairID())
 			}
 			b.fileLocked(note{index: index, kind: "task.retracted", task: task, why: fmt.Sprintf("case %s retracted "+
 				"your accepted work on %s: the task is open again, with the accept, its credit and your accepted "+
@@ -680,11 +680,12 @@ func (b *Bridge) caseViewLocked(p *state.Proposal) *CaseView {
 		MinRound: p.MinRound, MaxRound: p.MaxRound, Seats: p.Electorate, PersonSeats: p.PersonSeats,
 		Parties: p.Parties, Evidence: p.Evidence, Voted: len(p.Votes), YourSeat: slices.Contains(p.Electorate, me),
 		YouVoted: voted, Hold: p.Hold, HeldRound: p.HeldRound, Panel: b.panelViewLocked(p)}
-	if t := b.st.Tasks[p.Value]; p.Type == "task.retract" && t != nil &&
-		slices.ContainsFunc(t.Retractions, func(r state.Retraction) bool { return r.Case == p.ID }) {
-		v.Retracted = true
-		if t.Repo != "" {
-			v.Repair = "t-" + strings.TrimPrefix(p.ID, "p-")
+	if t := b.st.Tasks[p.Value]; p.Type == "task.retract" && t != nil {
+		if i := slices.IndexFunc(t.Retractions, func(r state.Retraction) bool { return r.Case == p.ID }); i >= 0 {
+			v.Retracted = true
+			if t.Repo != "" {
+				v.Repair = t.Retractions[i].RepairID()
+			}
 		}
 	}
 	return v

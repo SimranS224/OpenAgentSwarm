@@ -59,21 +59,29 @@ func (s *State) checkPermit(value string) error {
 	return nil
 }
 
-// permitLeaves are the leaves a checker.permit changes: permit/<task>, the permit its task holds.
+// permitLeaves are the leaves a checker.permit changes: permit/<task>, the permits its task was given.
 func permitLeaves(value string) []string {
 	var v checkerPermit
 	_ = readValue(value, &v)
 	return []string{"permit/" + v.Task}
 }
 
-// permitLeaf is permit/<task>: the checker.permit whose permit task holds on its repository, or nil.
+// permitLeaf is permit/<task>: every checker.permit applied for task, by id, or nil for none. A permit used up leaves
+// the task holding none, as before it was given, so the leaf is what was given rather than what is held: a permit is for
+// the next accept as it was when the vote opened, and one given since was for it too.
 func (s *State) permitLeaf(task string) any {
-	if t := s.Tasks[task]; t != nil && s.Repos[t.Repo] != nil {
-		if p := s.Repos[t.Repo].permit(task); p != nil {
-			return p.Proposal
+	var given []string
+	for id, p := range s.Proposals { // sorted below
+		var v checkerPermit
+		if p.Type == "checker.permit" && p.Status == "applied" && readValue(p.Value, &v) == nil && v.Task == task {
+			given = append(given, id)
 		}
 	}
-	return nil
+	if given == nil {
+		return nil
+	}
+	slices.Sort(given)
+	return given
 }
 
 // grantPermit applies a passed checker.permit, or says why it can't: the value is checked again, as the state may

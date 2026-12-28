@@ -34,7 +34,7 @@ const (
 )
 
 // SignedVote is a counted vote's person signature under rules 7: the round its statement names and the fingerprint of
-// the key that signed it, which a strike or an unbind of that key reads.
+// the key that signed it, which a strike or an unbind reads.
 type SignedVote struct {
 	Round uint64 `json:"round"`
 	Key   string `json:"key"`
@@ -199,7 +199,8 @@ func (s *State) personSeats(electorate []string) []string {
 // peopleCount is a people-rule proposal's seats as People.tla counts them: the yes votes, the seats without a vote
 // (dormant ones too, since each may still vote yes), every seat, max_round's N (every seat but the dormant without a
 // yes, so a dormant seat's no counts as its silence) and the N an early fail measures against, max_round's N were
-// every seat without a vote to vote yes (every seat but the dormant that voted other than yes).
+// every seat without a vote to vote yes (every seat but the dormant that voted other than yes). A person.unbind's
+// subject's seat, when it counts (subjectSeat), is in all three Ns and never among the seats that may still vote.
 type peopleCount struct{ yes, none, seats, nMax, nLow int }
 
 func (p *Proposal) countPeople() peopleCount {
@@ -207,7 +208,11 @@ func (p *Proposal) countPeople() peopleCount {
 	for _, d := range p.Dormant {
 		dormant[d] = true
 	}
-	c := peopleCount{seats: len(p.Electorate), nMax: len(p.Electorate), nLow: len(p.Electorate)}
+	n := len(p.Electorate)
+	if p.SubjectSeat {
+		n++
+	}
+	c := peopleCount{seats: n, nMax: n, nLow: n}
 	for _, e := range p.Electorate {
 		v := p.Votes[e]
 		switch v {
@@ -318,16 +323,11 @@ func signedBy(p *Proposal, agents []string) bool {
 	return slices.ContainsFunc(agents, func(a string) bool { _, ok := p.Signed[a]; return ok })
 }
 
-// strikeSigned is People.tla's Strike: it drops from every open proposal each counted vote that key, a key text,
-// signed for principal, keeping the seat, so the person signs again with the key bound now. A custodial agent's seat
-// on a proposal of another rule that custodial principals don't vote on goes too, as rules 4 would have struck it
-// when the seat moved to that agent with its signed vote (seat).
-func (s *State) strikeSigned(principal, key string) {
-	k, err := person.ParseKey(key)
-	if err != nil {
-		return
-	}
-	fp := k.Fingerprint()
+// strikeSigned is People.tla's Strike: it drops from every open proposal each counted vote that one of keys, a set of
+// fingerprints, signed for principal, keeping the seat, so the person signs again with the key bound now. A custodial
+// agent's seat on a proposal of another rule that custodial principals don't vote on goes too, as rules 4 would have
+// struck it when the seat moved to that agent with its signed vote (seat).
+func (s *State) strikeSigned(principal string, keys map[string]bool) {
 	for _, id := range slices.Sorted(maps.Keys(s.Proposals)) {
 		p := s.Proposals[id]
 		if p.Status != "open" {
@@ -335,7 +335,7 @@ func (s *State) strikeSigned(principal, key string) {
 		}
 		for _, e := range p.Electorate {
 			m := s.Members[e]
-			if sv, ok := p.Signed[e]; ok && sv.Key == fp && m.Principal == principal {
+			if sv, ok := p.Signed[e]; ok && keys[sv.Key] && m.Principal == principal {
 				s.touchProposal(p)
 				delete(p.Votes, e)
 				delete(p.Signed, e)

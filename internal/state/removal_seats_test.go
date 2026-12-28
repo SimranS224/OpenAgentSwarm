@@ -9,16 +9,13 @@ import (
 
 // TestRemovalSeatsMatchesOpened checks, over random logs on rules 4 to 7, that every member.remove a log opens gets
 // the electorate RemovalSeats gave for its member just before, and no third; under rules 7, where a removal is a case,
-// less its filer's principal's seats. Under the race detector it stops at four removals per rules version, two under
+// less its filer's principal's seats. Under -race or -short it stops at four removals per rules version, two under
 // rules 7, whose cases open fewer: the jobs without it replay every log.
 func TestRemovalSeatsMatchesOpened(t *testing.T) {
 	type seated struct{ agents, dormant []string }
 	logs, enough := envInt("OAS_PROPERTY_SEATS", 40), 0
-	switch {
-	case raceEnabled && os.Getenv("OAS_PROPERTY_SEATS") == "":
+	if (raceEnabled || testing.Short()) && os.Getenv("OAS_PROPERTY_SEATS") == "" {
 		enough = 4
-	case testing.Short():
-		logs = 8
 	}
 	for rules := 4; rules <= RulesVersion; rules++ {
 		cases, dormant, need := 0, 0, enough
@@ -76,7 +73,7 @@ func TestRemovalSeatsMatchesOpened(t *testing.T) {
 		if need == 0 {
 			want = logs
 			if rules >= 7 {
-				want = logs / 2
+				want = logs / 3 // fewer still: none by the subject's own principal, and one open about a principal
 			}
 		}
 		if cases < want {

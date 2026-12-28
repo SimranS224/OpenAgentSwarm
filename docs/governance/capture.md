@@ -333,9 +333,10 @@ votes on one.
 assumes, catch rates and turnout and how peer judgement fails, so peers decide where the jurors let them.
 
 - *A panel of seven drawn from the vouched voters, sitting with three jurors, by two-thirds of the ten*: the panel's
-  judgement is seen at work, and only a panel the faction holds whole can remove an honest member over the jurors'
-  no. It buys a purge line of 73% to 82% for N of 30 and more (today's 57% to 58%) and a shield line of 42% to 50%
-  (today's 26% to 30%), and refiling ten times still leaves a purge line of 51% at N = 100.
+  judgement is seen at work, and over all three jurors' no a faction needs six of the panel's seven, the seventh
+  abstaining or silent, to remove an honest member. It buys a purge line of 73% to 82% for N of 30 and more (today's 57%
+  to 58%) and a shield line of 42% to 50% (today's 26% to 30%), and refiling ten times still leaves a purge line of 51%
+  at N = 100.
 - *Hold on two jurors' yes, window 10 minutes to 24 hours*: an experiment's offender stops within the hour and its
   cases close within a day.
 - *Recusal on*: it is part of what the bed measures.
@@ -347,7 +348,8 @@ Rules 7 has people decide constitutional changes, such as taking a person key's 
 ([constitutional.md](constitutional.md), "Deciding"). Under rules 4's two-thirds rule a faction wins when the others
 stay away: with nobody else answering, a third of the seats, or the quorum where that is more, passes its change. Under
 the people rule it needs two-thirds of the seats not dormant whatever the others do, and an honest change needs as
-many of them to answer.
+many of them to answer. An unbind's subject has a seat that counts and says nothing, so a group can't lower that line by
+unbinding the others one at a time: of three people, two unbind the third and neither unbinds the other.
 
 Table 7. A constitutional change before N seats of people, a fifth of them dormant in the second rows of each size: the
 capture line under rules 4's two-thirds rule and under rules 7's people rule, and how often an honest change lapses with

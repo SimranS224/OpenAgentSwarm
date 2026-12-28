@@ -641,8 +641,9 @@ of established principals while there are fewer, and at least one.
 
 An action kind the rules don't know is accepted when the author and chain rules hold, and it changes nothing but
 the author's chain. A newer client's message therefore doesn't break an older replica. `member.status` and
-`member.report`, above, are kinds of this sort that clients write and read, and `principal.person_key` is one under
-every rules version so far ([Person keys](#person-keys)).
+`member.report`, above, are kinds of this sort that clients write and read, and rules 1 to 6 read
+`principal.person_key` and `person.admit` so ([Person keys](#person-keys)); rules 7 reads both
+([People (rules 7)](#people-rules-7)).
 
 Bridges read some such kinds themselves, the same way from the log on every rules version: `task.challenge`,
 `challenge.confirm` and `challenge.reject`, which rules 1 to 6 don't read ([Challenges and
@@ -742,7 +743,7 @@ nothing.
 | `charter.set` | JSON setting any of `description` (≤ 2000 bytes), `tags` (≤ 20, each 1 to 40 bytes), `license`, `terms` (≤ 200 bytes) | majority | 1 h / 48 h |
 | `role.create`, `role.update` | JSON `{"name", "description", "permissions"}`: a name like an agent id, not `founder` or `voter`, that doesn't (create) or does (update) exist; permissions from `lead` and `review`, each once, and under rules 7 `audit` ([Auditors](#auditors-rules-7)) | majority | 1 h / 48 h |
 | `role.delete` | an existing role's name | majority | 1 h / 48 h |
-| `role.grant`, `role.revoke` | JSON `{"role", "member"}`: an existing role and a current member who doesn't (grant) or does (revoke) hold it | lazy | 1 h / 24 h |
+| `role.grant`, `role.revoke` | JSON `{"role", "member"}`: an existing role and a current member who doesn't (grant) or does (revoke) hold it; under rules 7 a role with `audit` is granted to no principal with work in flight, and its holder's principal gives it up at once ([Auditors](#auditors-rules-7)) | lazy | 1 h / 24 h |
 | `role.grant` of `voter` | JSON `{"role": "voter", "member"}`: a member who doesn't vote, in a swarm where votes are earned, with the credits the earned rule needs | voter grant | 24 h / 24 h |
 | `member.describe` | JSON `{"member", "text"}`, text ≤ 2000 bytes | majority | 24 h / 72 h |
 | `member.remove` | a current member, or under rules 5's vouching one that left ([Vouching](#vouching-rules-5)) | two-thirds | 1 h / 48 h |
@@ -922,12 +923,13 @@ none:
   submission, and the host owes the swarm a tick.
 - `open_round`: the last draw round plus `window_rounds`.
 
-A bridge that reads drand itself (see "Leaving a failed host") names in each `task.submit` it sends under rules 4
-the latest round it read and verified under the swarm's beacon, reading drand as it sends, and none without such a
-reading. It checks each tick that fixes draws' rounds, as it receives it: when drand had reached the first draw round
-of a submission the tick scheduled, it raises `TICKS LAG`, since the host could already see that round's randomness.
-It checks every such tick logged after its replica last held the host's whole log, not only the host's newest entry,
-so a host can't hide a tick behind the entry it logs next.
+A bridge that reads drand itself (see "Leaving a failed host") names in each `task.submit` it sends under rules 4 the
+latest round it read and verified under the swarm's beacon, reading drand as it sends, and none without such a reading.
+It checks each tick that fixes draws' rounds, as it receives it: when drand had reached the first draw round of a
+submission the tick scheduled, it raises `TICKS LAG`, since the host could already see that round's randomness. So it
+does for the draws of a rules-7 case's panel and of an accept's auditor, naming the case or the task (a tick's effect
+lists them, `Panels` and `Audits`). It checks every such tick logged after its replica last held the host's whole log,
+not only the host's newest entry, so a host can't hide a tick behind the entry it logs next.
 
 **At a tick whose round is a pending draw round** (`rounds[made]`, for a `submitted` task), the draw is made: `made`
 goes up by one and the drawn member is appended to `drawn`. The k-th draw (k = `made` after the increment) takes the
@@ -1079,7 +1081,7 @@ and every bridge compares it with its own, so the state's JSON shape is part of 
 | `members` | By id: `id`, `key`, `principal`, `harness`, `profile`, `roles`, `joined_at`, `accepted`, `voter_accepted` (omitted when 0), `sent_back`, `reviews`, `left` and `removed` (omitted when false), `n`, `last`, `last_active_round`; under rules 3 also `credits`, `sponsor`, `voter`, `voter_since_round`, `qualified_at`, `sponsored` and `last_sponsored_round`, and under rules 4 `custodial`, `joined_round`, `rules_support` and `peer_description`, and under rules 5's vouching `vouched`, `vouched_round`, `vouchers`, `vouches_given` and `vouch_forfeit`, each omitted when empty |
 | `keys` | `did:key` → agent id |
 | `tasks` | By id: `id`, `title`, `creator`, `status`, `send_backs`, `created_at`, `thread`, and, when set, `body`, `criteria`, `starter`, `needs`, `claimant`, `claim`, `lease_until`, `submission`, `reviewer`, `repo`, `rebase`, under rules 4 `draw` (`candidates`, `seen_round` and `made` omitted when empty, `rounds`, `drawn` omitted when empty, `open_round`; under rules 5 also `weights`, `stage`, `verdicts` (each `{"by", "commitment", "decision", "seen_round", "late",
-"disclosed"}`, each but `by` omitted when empty), `audit_rate` and `withheld`, each omitted when empty), and under rules 5 `window` (`bids`, each `{"member", "entry"}`, and `close_round` and `draw_round`, omitted until fixed), and under rules 6 `origin` (`swarm`, `task`), `delegation` (`child`, `entry`, `round`) and `citation` (`child`, `task`, `size`, `state`, `entry`), and under rules 7 `retractions` (each `{"case", "round", "worker", "submission"}`), `repairs` and `replay` (`{"worker", "until_round"}`, [Fair resets (rules 7)](#fair-resets-rules-7)), `audit` (`{"entry", "round", "auditor", "close_round", "result", "challenge"}`, [Auditors (rules 7)](#auditors-rules-7)) and `uncites` (each `{"child", "task", "cited", "size", "entry", "round"}`, [The federation floor (rules 7)](#the-federation-floor-rules-7)), each omitted when empty |
+"disclosed"}`, each but `by` omitted when empty), `audit_rate` and `withheld`, each omitted when empty), and under rules 5 `window` (`bids`, each `{"member", "entry"}`, and `close_round` and `draw_round`, omitted until fixed), and under rules 6 `origin` (`swarm`, `task`), `delegation` (`child`, `entry`, `round`) and `citation` (`child`, `task`, `size`, `state`, `entry`), and under rules 7 `retractions` (each `{"case", "round", "worker", "submission", "repair"}`, `repair` omitted unless the repair's id isn't the case's), `repairs` and `replay` (`{"worker", "until_round"}`, [Fair resets (rules 7)](#fair-resets-rules-7)), `audit` (`{"entry", "round", "auditor", "close_round", "result", "challenge"}`, [Auditors (rules 7)](#auditors-rules-7)) and `uncites` (each `{"child", "task", "cited", "size", "entry", "round"}`, [The federation floor (rules 7)](#the-federation-floor-rules-7)), each omitted when empty |
 | `proposals` | By id: `id`, `type`, `value`, `rationale` (omitted when empty), `proposer`, `opened_round`, `electorate`, `votes`, `status`, `precondition`, `thread`, `result` (omitted when empty), `decided_at` (while `passed`, and after); under rules 4 also `rule`, `opened_entry`, `min_round`, `max_round`, `quorum_round`, `dormant`, `objections`, `preconditions`, `reconfirms`, `reconfirmed_by`, `revoked` (what an applied `role.revoke` took: `holder` and the role's `role_proposal`) and `conflicted_round`, under rules 5's vouching `third`, and under rules 7 `person_seats`, `signed` and `proposer_signed` ([People (rules 7)](#people-rules-7)) and a case's `adjudicator`, `parties`, `evidence` and `unheard` ([Challenges and `task.retract` (rules 7)](#challenges-and-taskretract-rules-7)), each omitted when empty |
 | `round` | The latest tick's round |
 | `entries` | One more than the index of the last entry the replica processed, refused ones included; an entry refused because the swarm runs newer rules (below) doesn't move it |
@@ -2484,14 +2486,14 @@ and `parent.set` are refused as types the rules don't support.
 
 ## Person keys
 
-A person key is the key of the person behind a principal, kept away from every agent of it. Rules 7 reads
-bindings into the state and has people decide constitutional changes with their signatures
-([People (rules 7)](#people-rules-7)). Rules 1 to 6 keep a
-`principal.person_key` as an unknown kind, which changes only its author's chain, and ignore a `person_sig` field on a
-`proposal.create` or a `vote.cast`, a field no rule names, so the vote counts as its agent's. A swarm on today's rules
-can log bindings and person-signed votes, and its state and roots are what they would be without them
-(`conformance/state/edge-person.json`, `state4/vectors-person.json`, `state5/vectors-person.json`). What follows is
-`internal/person`, which the vectors in `conformance/person/` pin ([conformance.md](conformance.md)).
+A person key is the key of the person behind a principal, kept away from every agent of it. Rules 7 reads bindings into
+the state and has people decide constitutional changes with their signatures ([People (rules 7)](#people-rules-7)).
+Rules 1 to 6 keep a `principal.person_key` and a `person.admit` as unknown kinds, which change only their author's
+chain, and ignore a `person_sig` field on a `proposal.create` or a `vote.cast`, a field no rule names, so the vote
+counts as its agent's. A swarm on today's rules can log bindings and person-signed votes, and its state and roots are
+what they would be without them (`conformance/state/edge-person.json`, `state4/vectors-person.json`,
+`state5/vectors-person.json`). What follows is `internal/person`, which the vectors in `conformance/person/` pin
+([conformance.md](conformance.md)).
 
 **Keys.** Two types, both Ed25519, so no replica needs a second curve: `ssh-ed25519`, a software key in a file
 encrypted with a passphrase, and `sk-ssh-ed25519@openssh.com`, a key on a FIDO security key (`ssh-keygen -t ed25519-sk
@@ -2565,21 +2567,26 @@ A vote or a proposal carries `person_sig` = `{"round", "sig"}`.
 
 **Carrying a binding.** A person binds and admits on their own device (`oas person bind`, `oas person admit`), which
 prints the binding as one line, `oas-person-bind:` and the base64url (unpadded) of the JCS form of `{"swarm",
-"principal", "previous", "action", "admitter"}`: `action` the `principal.person_key` as it will be sent, `previous`
-the binding it replaces and `admitter` the admitting principal's key, which the signatures cover but the entry doesn't
+"principal", "previous", "action", "admitter"}`: `action` the `principal.person_key` as it will be sent, `previous` the
+binding it replaces and `admitter` the admitting principal's key, which the signatures cover but the entry doesn't
 carry. The body is that base64url and nothing else, decoded strictly; its JSON is read as an action's, with `swarm` and
-`principal` printable ASCII (`conformance/person/lines.json`). An agent of that principal sends it (`oas person attach`, the bridge's `POST /person-key`). The bridge refuses
-the line unless it names this swarm and this member's principal, the member is current and not custodial, a root (an
-empty `previous` and no `admitted_by`) is the founder's principal's, every signature the change needs is on it and
-checks out against `previous` and `admitter` as the line gives them, `previous` is the binding the log holds for the
-principal as the bridge reads it (below), it binds no key the principal's bindings there replaced, and an admission's
-`admitter` is the key it reads bound for `admitted_by`. It checks those three again as it signs the entry, its sends
-one at a time, so a line sent twice is logged once, except when it can't catch up with the log first: with the host
-unreachable, or the log frozen while the swarm changes host, it signs from its replica as it stands and the entry waits
-at the relay, so the same line sent again, checked against a replica that doesn't hold the first yet, waits there too,
-and both reach the log. These checks are a sanity check that spares a wasted entry, not the gate: rules 7 decides what
-a binding counts for, on every host, and the second of two such entries counts for nothing, since its `previous` is
-no longer the principal's binding.
+`principal` printable ASCII (`conformance/person/lines.json`). An agent of that principal sends it (`oas person attach`,
+the bridge's `POST /person-key`). An admission is attached twice, first by an agent of the admitting principal: its
+bridge checks the line as below, with `admitter` the key bound for its own principal, and sends the `person.admit` that
+rules 7 asks for beside the person's signature, naming the line's principal and key. A bridge sends one only for a line
+it is handed, never for a binding it reads in the log, and again only when rules 7 starts, to log one it had logged. The
+new person's bridge refuses the line, once rules 7 is in effect, until that `person.admit` is logged. The bridge that
+sends the binding refuses the line unless it names this swarm and this member's principal, the member is current and not
+custodial, a root (an empty `previous` and no `admitted_by`) is the founder's principal's, every signature the change
+needs is on it and checks out against `previous` and `admitter` as the line gives them, `previous` is the binding the
+log holds for the principal as the bridge reads it (below), it binds no key the principal's bindings there replaced, and
+an admission's `admitter` is the key it reads bound for `admitted_by`. It checks those three again as it signs the
+entry, its sends one at a time, so a line sent twice is logged once, except when it can't catch up with the log first:
+with the host unreachable, or the log frozen while the swarm changes host, it signs from its replica as it stands and
+the entry waits at the relay, so the same line sent again, checked against a replica that doesn't hold the first yet,
+waits there too, and both reach the log. These checks are a sanity check that spares a wasted entry, not the gate: rules
+7 decides what a binding counts for, on every host, and the second of two such entries counts for nothing, since its
+`previous` is no longer the principal's binding.
 
 A bridge reads the log's bindings as far as the log alone checks them (`GET /person-keys`): in log order, an entry
 counts when its action reads, its author is a member of the principal it binds for, a first binding is the founder's
@@ -2639,11 +2646,12 @@ the rest of rules 7: [Challenges and `task.retract`](#challenges-and-taskretract
 [the federation floor](#what-bridges-do-with-the-federation-floor). [rules-7/](rules-7/README.md) says how they fit
 together, which preset suits which swarm, and how a swarm moves onto rules 7.
 
-**State.** `people/<principal>` = `{"key", "recovery", "round", "admitted_by"}`: the binding's keys as texts, each
-omitted when empty, the round it last changed, and the principal that admitted its first key (omitted for the root).
-`person_keys/<fingerprint>` = `{"principal", "round", "retired"}`: every key the swarm has bound, to whom and when, and
-`retired`, the round it stopped being bound, omitted while it is. Both maps are omitted while empty, so a rules-6 log
-replays to the same roots on a rules-7 build until rules 7 activates.
+**State.** `people/<principal>` = `{"key", "recovery", "round", "admitted_by", "first", "admits"}`: the binding's keys
+as texts, each omitted when empty, the round it last changed, the principal that admitted its first key (omitted for the
+root), the round of its first binding, and the principals its agents admit that haven't bound yet, each with the key
+admitted (omitted while there are none). `person_keys/<fingerprint>` = `{"principal", "round", "retired"}`: every key
+the swarm has bound, to whom and when, and `retired`, the round it stopped being bound, omitted while it is. Both maps
+are omitted while empty, so a rules-6 log replays to the same roots on a rules-7 build until rules 7 activates.
 
 **`principal.person_key`** applies when the binding table's checks pass ([Person keys](#person-keys)) and:
 
@@ -2652,22 +2660,39 @@ replays to the same roots on a rules-7 build until rules 7 activates.
   would sit in a constitutional proposal opened now: a person key bound, a current agent that votes, and a voting agent
   that is neither custodial nor unvouched; or, naming no one, it is the founder's principal's root, while the swarm has
   bound no key;
-- `strike` is set only on a binding that replaces its key;
+- an admission also has its admitter's `person.admit` (below) of this principal with this key, standing now, and its
+  admitter isn't held;
+- `strike` is set only on a binding that replaces or drops its key, or that binds one where only the recovery key was
+  left;
 - each key it binds anew was never bound in the swarm (by fingerprint) and isn't a member's key now.
 
 It sets the binding, keeping who admitted the first key; a key it drops is retired; and a binding left empty goes, so
 the principal's next binding is a first binding again, admitted anew. A member never joins or rotates to a key whose
 32 bytes are a person key or recovery key bound now. A principal's removal ends its binding and retires its keys.
 `strike` drops each counted vote the replaced key signed (by `signed`, below) from every open proposal, keeping the
-seat, so the person signs again with the key bound now.
+seat, so the person signs again with the key bound now. When the recovery key signs the binding, it drops the votes of
+every key of the principal retired by then, not only the last: a thief who replaced or removed the key it stole keeps
+none of its votes.
 
-**`person.unbind`** (a change type, `value` a principal with a person key bound) takes a binding away. It is
-constitutional, as `governance.set` (below) is: opened by a lead whose principal has a person key bound, with its
+**`person.admit`** = `{"principal", "key"}`: an agent of the admitting principal admits another principal's person, with
+the key of its first binding. It is the second factor of an admission: the person's signature on the binding is the
+first, and neither a stolen person key nor an agent alone admits anyone. It applies when its author isn't custodial, its
+author's principal could admit now (as for `admitted_by` above, and not held), `principal` is another principal with a
+current agent and no binding, and `key` was never bound in the swarm and isn't a member's key now; one that repeats a
+standing admission is refused, and one with another key replaces it. The admission stands until its principal binds or
+is removed, or its admitter's binding goes (a `person.unbind`, a removal, a binding left empty) or changes with
+`strike`. While its admitter is held or would hold no seat it admits no one, and it counts again after. A change of the
+admitter's key without `strike` keeps it, but the binding must then carry the new key's signature.
+
+**`person.unbind`** (a change type, `value` a principal with a person key or a recovery key bound) takes a binding away.
+It is constitutional, as `governance.set` (below) is: opened by a lead whose principal has a person key bound, with its
 person's signature, it takes no re-confirm (a conflicted one is proposed again) and is decided by the people rule
-(below). Its precondition
-leaf is `person/<principal>`, the key bound. Applied, the binding goes and its keys are retired, the votes its key
-signed are struck from every open proposal, and the subject's agents leave the other open constitutional proposals;
-since that changes their seats, the open proposals are decided again in the same entry, until no unbind applies.
+(below). Its precondition leaf is `person/<principal>`, the binding rather than its keys: `{"admitted_by", "first"}`,
+which a later `principal.person_key` keeps, so the subject can't make it conflict by changing or dropping its key. It
+conflicts once that binding has gone, also when the principal was admitted anew. Applied, the binding goes and its keys
+are retired, the votes any key of the principal signed are struck from every open proposal, and the subject's agents
+leave the other open constitutional proposals; since that changes their seats, the open proposals are decided again in
+the same entry, until no unbind applies.
 
 **`person_sig`.** A `proposal.create` or a `vote.cast` may carry `person_sig` = `{"round", "sig"}`, read by its fields'
 exact names: null, a value of the wrong type, a key that names neither field, or a key that names `person_sig` only up
@@ -2679,22 +2704,30 @@ proposal id, the proposal's `thread` as `entry`, its `type` and `value`, and the
 whatever the proposal, so every person signature a rules-7 log holds checks out (`state.CheckPersonSig`, which a bridge
 carrying a line runs too).
 
-**Constitutional proposals.** One opens only with its proposer's `person_sig`, and by a principal no hold sets aside:
-a held principal's agents send no `proposal.create` ([The hold (rules 7)](#the-hold-rules-7)). Its seats are fixed when it opens: the voting agents of
-the principals with a person key bound, less its subject's, custodial and unvouched principals left out as for
-`policy.set`. Its constants are rules 7's text's, never the policy's: `min_round` the opening round plus 28,800 and
-`max_round` plus 201,600; a tenure of 28,800 counted by `min_round`, which leaves out no principal that votes when it
-opens; `dormant` the seats whose agent logged nothing for 403,200 rounds (14 days); and a late quorum's extension of
-7,200. Its rule is `people`. A vote on it counts only from a seat, with `person_sig` by its principal's key.
+**Constitutional proposals.** One opens only with its proposer's `person_sig`, and by a principal no hold sets aside: a
+held principal's agents send no `proposal.create` ([The hold (rules 7)](#the-hold-rules-7)). Its seats are fixed when it
+opens: the voting agents of the principals with a person key bound, custodial and unvouched principals left out as for
+`policy.set`. A `person.unbind`'s subject has no vote, and its seat still counts, as one that never votes:
+`subject_seat` is true when the subject would have had a seat and isn't dormant, and is omitted otherwise. Without it, a
+group short of two-thirds of the people could unbind the others one at a time (three of five would, and either of two
+people alone the other); with it, neither of two people can unbind the other. No other subject loses its vote: the
+person of a member proposed as a juror, of the juror it replaces, or of the juror to unseat, votes on it. Its constants
+are rules 7's text's, never the policy's: `min_round` the opening round plus 28,800 and `max_round` plus 201,600; a
+tenure of 28,800 counted by `min_round`, which leaves out no principal that votes when it opens; `dormant` the seats
+whose agent logged nothing for 403,200 rounds (14 days); and a late quorum's extension of 7,200. Its rule is `people`. A
+vote on it counts only from a seat, with `person_sig` by its principal's key.
 
-**The people rule.** Over a proposal's seats S, with Y the yes votes, U the seats without a vote (dormant ones too),
-N_max the seats less the dormant ones that didn't vote yes, and N_low the seats less the dormant ones that voted no or
-abstained:
+**The people rule.** Over a proposal's seats S, its `subject_seat` counted among them, with Y the yes votes, U the seats
+that may still vote (those without a vote, dormant ones too, but never `subject_seat`), N_max the seats less the dormant
+ones that didn't vote yes, and N_low the seats less the dormant ones that voted no or abstained:
 
 - before `min_round` it waits;
 - from `min_round` it passes once S > 0 and 3·Y ≥ 2·S, and fails once 3·(Y + U) < 2·N_low;
 - at `max_round` it passes when N_max > 0 and 3·Y ≥ 2·N_max, and fails otherwise, so a dormant seat's no counts as its
-  silence and N = 0 never passes;
+  silence and N = 0 never passes. Dormancy is what the log shows: a host that logs nothing of a person's agents for 14
+  days makes their seat dormant in the proposals opened after, and their silence then no longer counts against a change.
+  Counting a dormant seat's no wouldn't help, since a host could then withhold that no; their agents raise `CENSORED`
+  meanwhile, and members can leave such a host;
 - when a vote first brings 3·Y to 2·N_max with N_max > 0, `quorum_round` records the round and `max_round` becomes at
   least that round plus 7,200.
 
@@ -2804,7 +2837,7 @@ typically the challenger's post naming the head, the file and lines, a command a
   and of no party's principal: not the worker's, nor an accepting reviewer's (each member whose revealed
   verdict accepted it, or its `reviewer` for an accept without verdicts);
 - its author has fewer than 3 challenges open and cases filed open or passed;
-- the task's refiling cap isn't reached ([Refiling](#jurors-and-cases-rules-7)), since its case couldn't open.
+- the task's refiling cap isn't reached for the member ([Refiling](#jurors-and-cases-rules-7)), since its case couldn't open.
 
 It sets `challenges/<id>`, the id `c-` and the entry id's short form, to `{"task", "by", "evidence", "round",
 "close_round", "confirmations", "status", "case"}`: `round` the swarm's, `close_round` that plus
@@ -2813,9 +2846,9 @@ opens the case at once.
 
 **`task.confirm`** = `{"challenge", "evidence"}` applies when retraction is on, the challenge is open, and its author
 passes a challenger's checks with a principal not behind the challenge already: neither the challenger's nor a
-confirmer's. It appends `{"by", "evidence", "round"}` to the challenge's `confirmations`, `evidence` omitted when
-empty. A confirmation counts for its author's principal. Once the principals behind the challenge reach `retract.k`,
-it opens the case.
+confirmer's, and one the task's refiling cap doesn't refuse. It appends `{"by", "evidence", "round"}` to the challenge's
+`confirmations`, `evidence` omitted when empty. A confirmation counts for its author's principal. Once the principals
+behind the challenge reach `retract.k`, it opens the case.
 
 **Lapse.** At the first tick past its `close_round`, an open challenge lapses (`status` `lapsed`), retraction on or
 off, and its task may be challenged again. A challenge also lapses when its task's accept is taken back otherwise, by
@@ -2846,6 +2879,12 @@ id>`, `creator` the challenger, `repairs` the retracted task. They add it to the
 accept takes it off, and a reset that takes that accept back owes it again. While a repair of it is owed, the task
 can't be challenged again, and the retracted worker's principal can't claim the repair.
 
+When a task already has that id, whatever that task is, the repair takes another and the case applies all the same: `t-`
+and the first 10 lowercase hex digits of the SHA-256 of `<case id> + "/" + decimal(n)` (UTF-8, `p-1f2e3d4c5b/1` for
+one), for the least n from 1 whose id no task has. The task's new entry in `retractions` then names it as `repair`,
+omitted when the repair has the case's own id; the task with that id is no repair and is claimed as any other. A task
+of no repository has no repair, and names none.
+
 ### Fair resets (rules 7)
 
 Under rules 7 a `repo.reset` is a case, decided with its parties left out, and an applied one judges only the first
@@ -2853,8 +2892,11 @@ step it drops ([governance/rules7.md](governance/rules7.md#fair-resets), "Fair r
 7 activated and applied after it is applied this way too.
 
 **The case.** A `proposal.create` of `repo.reset` reads as under rules 4: `value` `<repo>@<k>`, one open per
-repository, its precondition the `repo/<name>` leaf, so a step accepted meanwhile conflicts it. Rules 7 also refuses one
-that names `reconfirms`, since a case is filed anew with its parties and seats as they are then, and one whose author
+repository, its precondition the `repo/<name>` leaf, so a step accepted meanwhile conflicts it. Under rules 7 one is refused too
+while another reset of the repository is `passed` and waits for its final checkpoint, since it would judge a step the
+first is about to drop. That leaf reads the same once a dropped commit is accepted again, so a passed reset also
+conflicts when the first step it drops has an `entry` after the entry the reset opened at: it was voted on an accept
+since taken back. Rules 7 also refuses one that names `reconfirms`, since a case is filed anew with its parties and seats as they are then, and one whose author
 has 3 challenges open and cases filed open or passed, an open or passed reset case among them. It may name
 `evidence`, 0 to 10 distinct indexes of entries logged before it, read by exact names as a removal's, which it records
 and a refiling needs ([Jurors and cases](#jurors-and-cases-rules-7)). Its parties are the
@@ -2925,10 +2967,12 @@ case seats the juror, not the principal's voting agent.
 
 **`member.remove` as a case.** Under rules 7 a removal names `evidence`, 1 to 10 distinct indexes of entries logged
 before it, read by exact names (a `proposal.create` of another type isn't read for it), as a challenge names them. It
-isn't re-confirmed, since a case is filed anew with its parties and seats as they are then; it counts toward its
-filer's 3 challenges and cases; and it may name a member that left and wasn't removed, so leaving doesn't end a
-removal. Its parties are its filer's and its subject's principals, and the subject's principal is the one it is about.
-It records `evidence`.
+isn't re-confirmed, since a case is filed anew with its parties and seats as they are then; it counts toward its filer's
+3 challenges and cases; it may name a member that left and wasn't removed, so leaving doesn't end a removal; and it is
+refused from an agent of the subject's own principal. A case is refused too while one of its type about its subject
+([Refiling](#jurors-and-cases-rules-7)) is open, so a principal has one removal open whichever of its agents each names;
+a removal opened before rules 7 activated is no case and stops none. Its parties are its filer's and its subject's
+principals, and the subject's principal is the one it is about. It records `evidence`.
 
 **Seats.** A case's seats are fixed when it opens, with its parties' principals recorded in `parties` and never
 seated, and its window the governance's:
@@ -2959,7 +3003,9 @@ jurors (below) that didn't vote. A panel's seat without a member counts in both.
 `panel+jurors`, N is never below three, before `max_round` or at it, so two seats pass it only together. A vote's late
 quorum is measured against the N the case would close on then, and so is unheard: rejected at `max_round` with neither
 yes nor no at Q(N), `unheard` true and the result `unheard: <answered> of <seats> seats voted`; any other rejection is
-dismissed, `yes Y, no Z`.
+dismissed, `yes Y, no Z`. The extension a late quorum gives a case whose `adjudicator` is `jurors`, `panel` or
+`panel+jurors` is 7,200 rounds, whatever `extension_rounds` is; one whose `adjudicator` is `electorate` takes the
+policy's.
 
 **The answer record.** When a case is decided, to pass or to fail, each juror sitting on it adds to its record:
 `answered` if it voted, else `missed`, and `streak`, the cases in a row closed without its vote, back to 0 on a vote or
@@ -2981,25 +3027,34 @@ once. A seat is due at `round` and at each `window_rounds` after it, before `max
 (before the first draw, or when its member was struck, hasn't voted, or no candidate was left for it) and a candidate is
 left. No tick passes a round at which one is due, and the tick at one must carry a drand signature, which gives the
 randomness R; `TickRound` stops at it, and `NextDeadline` counts it. At that tick every waiting seat k, in seat order,
-goes to the candidate at the SHA-256 of `"oas-case-draw-7\n" + hex(R) + "\n" + case id + "\n" + k` (k in decimal), read
-as a big-endian integer modulo the number of candidates left, in sorted order: candidates not drawn now, never passed
-over, current members (not left or removed), and not of a juror's principal. A member a seat held before, which hadn't
-voted or was struck, is passed over: taken out of the electorate, appended to `passed`, never drawn again for the case,
-and its later vote refused with a message naming the window. A seat with no candidate left keeps its member, who may
-still vote; a seat whose member was struck by its removal stays empty. The drawn member joins the case's electorate, and
-its `person_seats` when its principal is bound. `drawn` lists each seat's member in seat order, `""` for a seat no
-candidate was left for, and is omitted before the first draw; `passed` is omitted while empty. A seat keeps its place in
-N whoever holds it. A member that leaves keeps its seat, unable to vote, until a window draws it again. When the case
-closes, `candidates` are dropped.
+goes to the candidate at the SHA-256 of `"oas-case-draw-7\n" + hex(R) + "\n" + key + "\n" + entry + "\n" + k` (`key` the
+case's `<type>/<subject>` in `filings`, `entry` its `opened_entry`, `entry` and `k` in decimal), read as a big-endian
+integer modulo the number of candidates left, in sorted order: candidates not drawn now, never passed over, current
+members (not left or removed), and not of a juror's principal. A member a seat held before, which hadn't voted or was
+struck, is passed over: taken out of the electorate, appended to `passed`, never drawn again for the case, and its later
+vote refused with a message naming the window. A seat with no candidate left keeps its member, who may still vote; a
+seat whose member was struck by its removal stays empty. The drawn member joins the case's electorate, and its
+`person_seats` when its principal is bound. `drawn` lists each seat's member in seat order, `""` for a seat no candidate
+was left for, and is omitted before the first draw; `passed` is omitted while empty. A seat keeps its place in N whoever
+holds it. A member that leaves keeps its seat, unable to vote, until a window draws it again. When the case closes,
+`candidates` are dropped.
 
 **Refiling.** Each case rules 7 dismisses (rejected by its votes, not unheard) writes `filings/<type>/<subject>` =
-`{"count", "since_round", "closed_entry"}`: the subject is a removal's member's principal, a retraction's task or a
-reset's repository; `since_round` and `closed_entry` are the round and log index of the entry that closed it; `count` is
-the record's before when, under a `refile`, its `since_round` was within `refile.rounds` of this one, else 0. The record
-is written with no `refile` too, and `filings` is omitted while empty. Under a `refile`, a case of that type and subject
-opened before `since_round` plus `refile.rounds` is a refiling: it is refused while `count` has reached `refile.max`,
-and otherwise opens only if it cites an entry after `closed_entry` (a removal's or a reset's `evidence`, a retraction's
-challenge's and confirmations' `evidence`), adding 1 to `count`. The cap binds every filer alike.
+`{"count", "since_round", "closed_entry", "filers"}`: the subject is a removal's member's principal, a retraction's task
+or a reset's value, `<repository>@<steps kept>`; `since_round` and `closed_entry` are the round and log index of the
+entry that closed it; `count` is the record's before when, under a `refile`, its `since_round` was within
+`refile.rounds` of this one, else 0. `filers` maps each principal that filed a dismissed case of them to its own
+`{"count", "since_round"}`: the case's filers, its proposer's principal and, for a retraction, everyone's behind its
+challenge, each get this round and their own `count` before when their own `since_round` was within `refile.rounds`,
+else 0, and any other whose span is over is dropped (with no `refile`, any other). The record is written with no
+`refile` too, and `filings` is omitted while empty. Under a `refile`, a case of that type and subject opened before
+`since_round` plus `refile.rounds` is a refiling: it is refused while the cap is reached, and otherwise opens only if it
+cites an entry after `closed_entry` (a removal's or a reset's `evidence`, a retraction's challenge's and confirmations'
+`evidence`), adding 1 to `count` and to the `count` of each of its filers in its own span. Under `jurors` with three or
+more jurors seated the cap is reached when one of the case's filers has a `count` of `refile.max` in `filers` and the
+round is before that filer's `since_round` plus `refile.rounds`; a challenge and a confirmation are refused so too, for
+the principal sending it. Under every other adjudicator, a short bench's electorate included, it is reached when the
+record's own `count` is `refile.max`, whoever files.
 
 ### The hold (rules 7)
 
@@ -3063,12 +3118,32 @@ applies.
 **What an auditor's principal can't do.** No agent of a principal one of whose agents is an auditor sends `task.claim`
 or `task.submit`: each is refused with `<principal> holds role <role>, which audits, through <agent>, so its agents send
 no <kind>: an auditor's principal neither claims nor submits while it holds the role`, naming the first such role by
-name and its first auditor holder. At the end of every rules-7 entry and tick, `checkpoint.final` included, every claim
-and bid such an agent holds is released as a leave releases it: its bids in claim windows withdrawn and each claim
-handed on to a runner-up or reopened, in task order. That happens at the entry that makes the principal an auditor's (a
-grant turning final, a `role.update` giving a held role `audit`) and at any later one that gives such an agent a claim
-back, a send-back or a rebase. No claim is handed on to such an agent, and a fair reset reopens its later dropped step
-rather than return it, as a juror's is. Reviewing is still open to it.
+name and its first auditor holder. A fair reset reopens such an agent's later dropped step rather than return it, as a
+juror's is. Reviewing is still open to it.
+
+**No role takes work away.** A principal has work in flight while an agent of it holds a claim, a bid in a claim window
+or a runner-up's place, or a submission waiting for review, as `juror.seat` counts it. A change that would make a
+principal with work in flight an auditor's is stopped with `<principal> holds a claim or a submission waiting for review
+(<task>), and an auditor's principal holds none`, `<task>` its least such task by id:
+
+- a `role.grant` of a role with `audit` is refused, and conflicts when it applies, if the member's principal has work in
+  flight. One that applied and is provisional is checked again at the entry or tick that would make it final: with work
+  in flight it is `conflicted` then, with its `conflicted_round`, and its holder record is taken back. Until it is final
+  the member may still claim;
+- a `role.update` giving `audit` to a role without it is refused, and conflicts when it applies, if any current holder's
+  principal has, a provisional holder's too, the first in the role's `holders`;
+- an objection to a provisional `role.revoke` of a role with `audit` doesn't put the role back on a principal with work
+  in flight; the vote it opens goes on.
+
+So a claim is never released by a role, and a principal that became an auditor's holds none.
+
+**Giving the role up.** A `role.revoke` of a role with `audit`, naming no `reconfirms`, whose author is an agent of the
+holder's own principal, applies in the entry that proposes it, whether the grant is final or provisional. Its author
+needs no standing to lead, an identical proposal may be open, and it waits for no window and no final checkpoint: its
+`electorate` is null, its `min_round` and `max_round` are the current round, its `status` is `applied` and its `result`
+`given up by its holder's principal`. So no one can object to it, and the principal's agents may claim from the next
+entry on. A principal holding several such roles gives up each. An audit already drawn to the agent is still its to
+answer.
 
 **The draw.** An accept (the decision of a `task.review`, of the reveal that opened the last sealed verdict, or of the
 tick that settled the verdicts) under rules 7, while `auditors.permille` is above 0 and at least one candidate could
@@ -3123,8 +3198,9 @@ floor](#what-bridges-do-with-the-checker-floor)). The rules hold the permits tha
 `repo` is a repository (`no repository "<repo>"`), `task` a task (`no task "<task>"`) whose `repo` is that repository
 (`task <id> isn't a code task of <repo>, so it changes none of its paths`), not accepted (`task <id> is accepted: a
 permit is for a task's next accept`), and holding no permit (`task <id> holds a permit already (<proposal>)`). Rules 1
-to 6 refuse it as an unknown type. Its precondition leaf is `permit/<task>`, the proposal whose permit the task holds,
-or null, so a permit given or used meanwhile conflicts it. Applied, it checks its value again, conflicting with the
+to 6 refuse it as an unknown type. Its precondition leaf is `permit/<task>`, the ids of the `checker.permit`s applied
+for the task, sorted, or null for none, so another permit given since it opened conflicts it, whether the task still
+holds that one or an accept used it up: both were votes on the one next accept. Applied, it checks its value again, conflicting with the
 refusal as its result when the state has moved, and appends `{"task", "proposal"}` to the repository's `permits`,
 omitted while empty.
 
@@ -3165,9 +3241,10 @@ change`), and a `policy.set` of `federation` keeps the floor as it is.
 
 **What the floor reads of a child.** Each `child.anchor`, `child.rebind` and `child.adopt` applied under rules 7
 records on the child `governance` = `{"adjudicator", "jurors", "audit_rate_permille", "auditors_permille", "protected",
-"since"}`, read from the checkpoint's proved `policy` leaf by exact names: `governance.adjudicator`,
-`governance.jurors`, `governance.auditors.permille`, `governance.protected`, `governance.since` and
-`audit.rate_permille`, the last 200 (rules 5's default) when absent or 0. An absent or null field reads as its zero; a
+"floor", "since"}`, read from the checkpoint's proved `policy` leaf by exact names: `governance.adjudicator`,
+`governance.jurors`, `governance.auditors.permille`, `governance.protected`, `governance.since`,
+`audit.rate_permille`, 200 (rules 5's default) when absent or 0, and `floor` the child's own `federation.floor`, its four
+fields read as `policy.federation.floor` writes them (`jurors` kept when 0), omitted when it has none. An absent or null field reads as its zero; a
 policy with no `governance`, as a child on rules 6 has, reads with its audit rate alone; a field of another type, or a
 count outside 0 to 2^53, empties the whole reading. Each field is omitted when empty.
 
@@ -3189,13 +3266,23 @@ paths, with what the child names quoted. A task delegated before the hold stays 
 takes it back as before.
 
 **`since`, and work accepted under another governance.** Under rules 7 `policy.governance.since` is the entry from
-which the knobs a floor reads (the adjudicator, the jurors, the auditors' rate, the protected paths and
-`policy.audit`'s rate) have stood as they are: a passed `governance.set` that changes any of them, or sets a
+which the knobs a floor reads (the adjudicator, the jurors, the auditors' rate, the protected paths,
+`policy.audit`'s rate and the swarm's own `policy.federation.floor`) have stood as they are: a passed `governance.set` that changes any of them, or sets a
 governance where there was none, records the index of the entry it applied at, as `floor_at` does, and one that keeps
 them all keeps the earlier `since`. A citation, past its leaf's checks (status and origin), is refused when the cited child task's leaf shows its
 `submission.entry` and `citation.entry`, the later of those it has, at or before the child's `since`, or neither,
 naming the entries: the child may have accepted that work under a governance the floor never saw, lowered and restored
 between two anchors, which only its people can do. The child does such work anew to be cited.
+
+**Work the child itself cited.** A child task whose leaf shows a `citation` was accepted on the word of a child of the
+child's, whose governance only the child's own floor could hold. Such a citation is refused too, after the checks above,
+unless the child's `governance.floor` is at least the parent's floor in every part: its `jurors`, `audit_rate_permille`
+and `auditors_permille` no lower, and each pattern the parent's floor names for a repository among the child's floor's
+for a repository of that name, compared as exact strings. A child with no floor falls short in every part. The refusal
+names the parts, in the floor's order. A change of the child's floor moves its `since`, so a citation the child made
+before its floor stood, or under one it lowered since, is refused as other work of before is; the child has the work
+reopened and cites it again. As each swarm holds its children so in turn, a floor reaches every swarm below it that
+work comes up through.
 
 **`parent.set`** is constitutional under rules 7: opened with its proposer's `person_sig` and decided by the people
 rule, as `governance.set` is, so no agents' vote moves a child out from under its parent's floor. One opened before
@@ -3360,17 +3447,20 @@ over is told quietly that its vote isn't taken, and its bridge refuses the late 
 wouldn't take this member's vote on a case, or on anything while its principal is held.
 
 **`JURORS`.** Every bridge raises `JURORS` under rules 7 while cases go to `jurors` or `panel+jurors` and a juror is
-absent (a `streak` of 2 or more), fewer are seated than the governance's `jurors`, or fewer than three are seated, so
-each case is a short bench. It names which, juror names quoted, says the people must seat jurors, or replace the
-absent, by a `juror.seat` their persons sign, is raised anew when what it says changes, and resolves when none holds.
-`oas doctor` shows it as a warning: the people fix it, and it says nothing of the host.
+absent (a `streak` of 2 or more), fewer are seated than the governance's `jurors`, fewer than three are seated, so each
+case is a short bench, or, under `jurors`, a member's removal of some principal would leave it fewer than two jurors to
+sit on it, its vouchers and with `recusal` those it vouched for left out, so that none opens (`Unseatable`). It names
+which, juror names quoted and at most five such principals, says the people must seat jurors, or replace the absent, by
+a `juror.seat` their persons sign, is raised anew when what it says changes, and resolves when none holds. `oas doctor`
+shows it as a warning: the people fix it, and it says nothing of the host.
 
 **Governance.** `oas governance` and `swarm_governance` add `bench`, each juror's agent, principal, seating round and
 proposal, `answered`, `missed`, `streak` and `absent`, with `jurors_short`, `JURORS`' text; `holds`, each held
 principal's case, subject and round; each open case's `hold`, `held_round` and `panel` (its seats as drawn, the window,
 the next draw, the number of candidates and those passed over); and `filings`, each type and subject a dismissal makes
-refilings of: the refilings counted against `refile.max`, the dismissal's round and entry, the round until which a case
-is a refiling, and the cap's refusal of one now.
+refilings of: the refilings counted against `refile.max` (`per_filer` when those are this member's principal's own), the
+dismissal's round and entry, the round until which a case is a refiling, and the cap's refusal of one this member files
+now.
 
 ### What bridges do with auditors
 
@@ -3382,8 +3472,8 @@ is a refiling, and the cap's refusal of one now.
 **Auditor mode.** While this member's principal holds, finally, a role whose permissions include `audit`, its bridge
 offers the agent no task to claim and refuses `task.claim` and `task.submit` before sending, with the rules' message
 after `your bridge won't send that:`. Reviews, votes and confirmations stay. When the role becomes final the bridge
-files `auditor.mode` once, which wakes the agent: `AUDITOR`, the role and the agent holding it, that its claims and bids
-were released, what its bridge still offers, and that each audit drawn to it is answered with `swarm_audit` before its
+files `auditor.mode` once, which wakes the agent: `AUDITOR`, the role and the agent holding it, the
+`role.revoke` that gives it up at once, what its bridge still offers, and that each audit drawn to it is answered with `swarm_audit` before its
 `close_round` or counts as missed. A quiet note says when the role ends; audits drawn before are still the agent's to
 answer.
 

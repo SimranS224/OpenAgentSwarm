@@ -212,6 +212,37 @@ func floorVectors() []vector {
 			}
 			w.permitsAre(Permit{Task: tid, Proposal: first})
 		}},
+		{"floor/a checker.permit whose task was given and used another since it opened conflicts, though the task " +
+			"holds none again; one opened after that applies", func(c *vctx) {
+			w := c.resetWorld(6, 1, 2*DayRounds)
+			tid := w.codeTaskOpen("core")
+			first := w.openSigned(w.founder, "checker.permit", PermitValue("core", tid))
+			twin := w.openSigned(w.founder, "checker.permit", `{"task":"`+tid+`","repo":"core"}`)
+			w.castSigned(first, "yes", w.voters(first)...)
+			w.tickTo(w.p(first).MinRound)
+			w.want(first, "applied")
+			w.claimSubmit(w.by["m00"], tid, 'a')
+			w.acceptNow(tid)
+			cs := w.heard(w.challenged(w.outsiders(tid)[0], tid))
+			w.decideCase(cs, "yes")
+			w.want(cs, "applied")
+			w.permitsAre()
+			next := w.openSigned(w.founder, "checker.permit", PermitValue("core", tid))
+			for _, a := range w.voters(twin) {
+				if w.p(twin).Status == "open" {
+					w.castSigned(twin, "yes", a)
+				}
+			}
+			w.want(twin, "conflicted")
+			if r := w.p(twin).Result; r != "changed while it was open: permit/"+tid {
+				c.t.Fatalf("the twin's result: %s", r)
+			}
+			w.permitsAre()
+			w.castSigned(next, "yes", w.voters(next)...)
+			w.tickTo(w.p(next).MinRound)
+			w.want(next, "applied")
+			w.permitsAre(Permit{Task: tid, Proposal: next})
+		}},
 		{"floor/a task's permit stands through a send-back, a lapsed lease and a rebase, and its next accepted step " +
 			"uses it up and names it; a step with none names none", func(c *vctx) {
 			w := c.resetWorld(6, 0, 10*HourRounds)

@@ -83,12 +83,13 @@ after it opens, a tick past a draw round is refused and one at it needs drand's 
 an independent big-integer reading of the SHA-256 picks; a seat whose member didn't vote within the window is drawn
 again, its member passed over for good, and a seat no candidate is left for keeps its member; a struck seat is empty and
 still in N; `panel+jurors` sits bench and panel as one, absent jurors leaving N at `max_round` unless drawn before they
-were seated; a candidate seated as a juror before the draw isn't drawn; recusal and a delegation on a panel case; no draw
-at or after `max_round`; random panel cases run on four seeds under both adjudicators. A dismissal writes `filings`, a refiling needs an entry logged
-after it and opens only below `refile.max` within `refile.rounds`, for every filer, for removals, retractions and resets
-alike. `TestPanels7InPlaceMatchesCopies` and `TestRefile7InPlaceMatchesCopies` replay every vector in place and on
-copies, and `TestPanels7Snapshots` and `TestRefile7Snapshots` start a replica from a snapshot at each tick their logs
-keep, so a panel and `filings` come back from their leaves; CI's property step runs them.
+were seated; a candidate seated as a juror before the draw isn't drawn; recusal and a delegation on a panel case; no
+draw at or after `max_round`; random panel cases run on four seeds under both adjudicators. A dismissal writes
+`filings`, a refiling needs an entry logged after it and opens only below `refile.max` within `refile.rounds`, counted
+per filing principal under a bench and for every filer together otherwise, for removals, retractions and resets alike.
+`TestPanels7InPlaceMatchesCopies` and `TestRefile7InPlaceMatchesCopies` replay every vector in place and on copies, and
+`TestPanels7Snapshots` and `TestRefile7Snapshots` start a replica from a snapshot at each tick their logs keep, so a
+panel and `filings` come back from their leaves; CI's property step runs them.
 
 **The hold** (rules 7; `internal/state/hold7_vectors_test.go`, the `state7/hold/` vectors, which the Python checker
 replays): a removal's jurors' yes votes hold its subject's principal at `hold`, not one short, and only jurors sitting
@@ -99,31 +100,41 @@ lifts, and still post, rotate a key, leave and sign a constitutional vote; its c
 them; its submissions wait, then are drawn afresh or sent back to rebase at the lift; its sealed verdicts count as
 withheld without the cost; every draw passes it over; its seats are set aside, out of N, a late quorum and the vouched
 count, and come back; holds lift as cases are applied, dismissed, unheard and conflicted, and a lift holds anew by the
-earliest opened other removal whose jurors' yes reach its hold, unless its subject was removed; a fair reset reopens a
-held worker's later step. Three random logs run a bench of five through 120 steps each of removals, votes and work,
-checking after each step that every hold is an open removal's, within its window (`HoldBounded`), that every open
-removal whose jurors' counted yes reach its hold holds its subject (`HoldByJurorsOnly`), and that a held agent's refused
-entry changes nothing (`HeldInert`); under the default profile seeds 1 to 3 hold someone through 14 to 31 of their
-entries and lift 1 to 4 holds each. `TestHold7InPlaceMatchesCopies` replays every vector in place and on copies, and
-`TestHold7Snapshots` starts a replica from a snapshot at each tick, so `holds` and a case's `hold` and `held_round` come
-back from their leaves; CI's property step runs them, and the race job one hand-written vector in four under the default
-profile, `TestStateVectors45` replaying the logs of another one in four there.
+earliest opened other removal whose jurors' yes reach its hold; a fair reset reopens a held worker's later step. Three
+random logs run a bench of five through 120 steps each of removals, votes and work, checking after each step that every
+hold is an open removal's, within its window (`HoldBounded`), that every open removal whose jurors' counted yes reach
+its hold holds its subject (`HoldByJurorsOnly`), and that a held agent's refused entry changes nothing (`HeldInert`);
+under the default profile seeds 1 to 3 hold someone through 14 to 31 of their entries and lift 1 to 4 holds each.
+`TestHold7InPlaceMatchesCopies` replays every vector in place and on copies, and `TestHold7Snapshots` starts a replica
+from a snapshot at each tick, so `holds` and a case's `hold` and `held_round` come back from their leaves; CI's property
+step runs them, and the race job one hand-written vector in four under the default profile, `TestStateVectors45`
+replaying the logs of another one in four there.
+
+**Attacks on cases** (rules 7; `internal/state/redteam7_cases_test.go`): an accused member's allies using up the
+refiling cap before an honest filing, for a removal, a retraction and a reset; a founder that vouched for the whole
+bench, whose removal doesn't open until people seat others; an offender tying jurors to itself; three removals of one
+principal at once; six of a research panel's seven against three jurors; a `policy.set` stretching a hold; one juror
+holding a member in case after case; a filer filling its docket; jurors replaced under an open case; a panel candidate
+leaving once the round is public; a held principal's agents leaving and joining; and a member signing one filing until
+it draws the panel it wants.
 
 **The auditors** (rules 7; `internal/state/audit7_vectors_test.go`, the `state7/audit/` vectors, which the Python
 checker replays): `audit` in a role is refused under rules 6 and taken under rules 7, each permission once; an auditor's
-principal's agents claim and submit nothing once its grant is final or a `role.update` gives its role `audit`, its
-claims and bids released then, at a `checkpoint.final` too when it applies the change, a drawn claim to its runner-up
-and none handed on to an auditor's agent, a send-back's claim released at once, while a provisional grant and a
-provisional revoke leave it claiming; an accept is drawn for only with auditors on and a candidate, a review's accept
-with no draw as a settled one, not when the only auditor is the worker's principal's, and dropped at its draw when its
-candidates went; the draw's round, fixed by the next tick, is forced, and the draw at the coin and one above it picks
+principal's agents claim and submit nothing once its grant is final or a `role.update` gives its role `audit`, while a
+provisional grant and a provisional revoke leave it claiming; a grant is refused to a principal with a claim, a bid, a
+runner-up's place or a submission waiting, and conflicts when work was taken before it applied, by silence or a vote, or
+became final, as a `role.update` does at a `checkpoint.final` too, each claim staying its holder's; an auditor's
+principal's own revoke applies at once, by an agent with no vote, under witnesses too, and takes no objection, and an
+objection to another's puts the role back only on an idle principal; an accept is drawn for only with auditors on and a
+candidate, a review's accept with no draw as a settled one, and dropped at its draw when its candidates went or the only
+one left is the worker's principal's; the draw's round, fixed by the next tick, is forced, and the draw at the coin and one above it picks
 the candidate the auditor hash does, each hash computed in the test with `math/big` apart from the rules' code; the
 candidates, for five accepts drawn at one tick, are one agent a principal, no party's, held principal's or juror's;
 `task.audit`'s refusals, its answer, its last round and its lapse; a fail's challenge under `retract.k` 2 and 1, the
 retraction it passes dropping the audit, and a fail standing alone with retraction off, a challenge open and the filing
 cap reached; lapses costing a juror and a held auditor nothing; a revoked auditor answering; a fair reset dropping
 audits and reopening an auditor's step. Two random logs run twelve members with three auditors through 160 steps each of
-work, answers, grants, revokes and the clock, checking after each step that no auditor's principal holds a claim or a
+work, answers, grants, revokes, the auditors' own among them, and the clock, checking after each step that no auditor's principal holds a claim or a
 bid, that every audit is an accepted task's, a waiting one ahead of the clock and an open one closing ahead of it and
 drawn to no party, and that the records count at least the answers and lapses left; under the default profile seeds 1
 and 2 end with 5 and 4 passes, 2 and 3 fails that filed challenges and 1 and 2 lapses. `TestAudit7InPlaceMatchesCopies`
@@ -177,15 +188,15 @@ one round and at 576,000, `hold` at 1 and at `jurors` and a bench larger than `j
 `panel` of 15, `retract.k` at 7, `retract.confirm_rounds` at 1,200 and 201,600, `refile.max` at 0 and 3 with
 `refile.rounds` at 2,016,000, `auditors.window_rounds` at 1,200 and 201,600, `protected` at 64 patterns of 200 bytes,
 and a federation floor at its most, met and missed by one; each preset end to end, `governance.set` resolving it and a
-removal, a challenge's retraction and an audit run under it, the base with knobs set otherwise among them; and a
-rules-6 swarm with open proposals and cases, a claim, a binding and an audit policy moved onto rules 7 and
-`open-public`, as [rules-7/](rules-7/README.md#moving-a-swarm-onto-rules-7) lays out. `TestKnobs7Vectors` and
-`TestPresets7Vectors` run them under both profiles, and `TestKnobs7InPlaceMatchesCopies` and
-`TestPresets7InPlaceMatchesCopies` replay every vector in place and on copies. The random logs of `state7/people/`
-propose each preset, mostly with one knob set otherwise on a preset it fits, and now and then decide an open
-`governance.set`, so that every preset is applied and each knob set otherwise in the first 400 seeds (`reached7`'s
-`governance: <preset> applied` and `governance: <knob> set otherwise`); `vectorSeeds7`, chosen again, reaches every
-situation those seeds reach, seed 400 never among them. CI's property step runs them, and the race job the
+removal, a challenge's retraction and an audit run under it, the base with knobs set otherwise among them; and a rules-6
+swarm with open proposals and cases, a claim, a binding and an audit policy moved onto rules 7 and `open-public`, as
+[rules-7/](rules-7/README.md#moving-a-swarm-onto-rules-7) lays out. `TestKnobs7Vectors` and `TestPresets7Vectors` run
+them under both profiles, and `TestKnobs7InPlaceMatchesCopies` and `TestPresets7InPlaceMatchesCopies` replay every
+vector in place and on copies. The random logs of `state7/people/` propose each preset, mostly with one knob set
+otherwise on a preset it fits, and now and then decide an open `governance.set`, so that every preset is applied and
+each knob but `auditors` set otherwise in the first 400 seeds (`reached7`'s `governance: <preset> applied` and
+`governance: <knob> set otherwise`; the governance and audit vectors set `auditors`); `vectorSeeds7`, chosen again,
+reaches every situation those seeds reach, seed 400 never among them. CI's property step runs them, and the race job the
 hand-written vectors under the default profile.
 
 A ring of three colluding members among nine who all vote, reviewing only each other's work and at once whenever the

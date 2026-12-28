@@ -194,7 +194,8 @@ Your person key (on a device that runs no agent: an OpenSSH key, ideally on a se
                                         make the key, and a recovery key, in ~/.openagentswarm-person
   oas person bind --swarm <s> --principal <p> --root | --admitted-by <p> | [--strike] [--remove]
                                         sign the binding of your key to your principal, printed as a line to carry
-  oas person admit <line>               admit a person you know: type the fingerprint they told you, and sign
+  oas person admit <line>               admit a person you know: type the fingerprint they told you, and sign;
+                                        attach the line from an agent of yours, then they do from one of theirs
   oas person sign <share link> vote <p> yes|no|abstain [--statement] [--principal <p>]
                                         rules 6: read proposal p from the swarm's hosts, not your agent (the link's,
                                         and the member of a host committee that leads now), see it in plain words,
@@ -202,8 +203,9 @@ Your person key (on a device that runs no agent: an OpenSSH key, ideally on a se
   oas person propose <share link> <type> <value> --rationale … [--evidence <i>]… [--statement] [--principal <p>]
                                         rules 6: sign a proposal, shown against the swarm's state as sign reads it,
                                         as a line to carry; rules 7: a removal or reset signs the entries it cites
-  oas person attach <line>              on an agent's machine: have its bridge log the binding, or send the signed
-                                        vote or proposal once it checks against its replica
+  oas person attach <line>              on an agent's machine: have its bridge log the binding, or your admission of
+                                        another person, or send the signed vote or proposal once it checks
+                                        against its replica
   oas person status                     the keys in the person home, the bindings it signed and its signatures
   oas leave [--purge] | root | start | stop [--all]
                                         (--purge also deletes what joining made here: the membership folder with its

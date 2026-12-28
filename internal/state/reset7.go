@@ -1,6 +1,7 @@
 package state
 
 import (
+	"fmt"
 	"slices"
 )
 
@@ -41,14 +42,20 @@ func (s *State) stepTask(step RepoStep) *Task {
 	return t
 }
 
-// fairReset applies passed case p, a reset of repo to its first keep steps. The head moves back, as rules 3 moves it.
+// fairReset applies passed case p, a reset of repo to its first keep steps, unless the first of them it drops was
+// submitted after p opened: its leaf, the head and the number of steps, reads the same once the same commit is accepted
+// again, and p judged the accept before. The head moves back, as rules 3 moves it.
 // The first dropped step is treated as a retraction is: its task reopens, its credit goes back, its accept counts as
 // overturned and its worker's principal doesn't claim it again; no repair is owed, since the head no longer holds the
 // step. Each later step goes back to its worker (giveBack), or reopens as rules 3 reopens it when its worker has left,
 // was removed, is a juror's, which does no work, or is held, which holds no claim. A step given back that used a
 // checker permit holds it again, as its replay is the same work rebased; a step retracted or reopened doesn't. A step
 // whose task has moved on is left as it is.
-func (s *State) fairReset(repo *Repo, keep int, p *Proposal) {
+func (s *State) fairReset(repo *Repo, keep int, p *Proposal) (conflict string) {
+	if e := repo.Steps[keep].Entry; e > p.OpenedEntry {
+		return fmt.Sprintf("step %d of %s was submitted at entry %d, after the reset opened at entry %d", keep+1,
+			repo.Name, e, p.OpenedEntry)
+	}
 	s.touchRepo(repo)
 	rec := RepoReset{Proposal: p.ID, Round: s.Round, From: repo.Head, Kept: keep,
 		Dropped: append([]RepoStep{}, repo.Steps[keep:]...)}
@@ -87,6 +94,7 @@ func (s *State) fairReset(repo *Repo, keep int, p *Proposal) {
 	repo.Resets = append(repo.Resets, rec)
 	s.requeueStale(repo)
 	s.holdDependents(off)
+	return ""
 }
 
 // markUndone names t, whose accepted change a reset dropped and reopened, in the entry's Undone effect.

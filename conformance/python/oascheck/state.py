@@ -220,7 +220,8 @@ ACTIONS7 = {"proposal.create": dict(person_sig=ANY), "vote.cast": dict(person_si
             "task.challenge": dict(task=STR, evidence=listof(INT)),
             "task.confirm": dict(challenge=STR, evidence=listof(INT)),
             "task.audit": dict(task=STR, result=STR, evidence=listof(INT)),
-            "task.uncite": dict(task=STR, leaf=LEAF)}
+            "task.uncite": dict(task=STR, leaf=LEAF),
+            "person.admit": dict(principal=STR, key=STR)}
 # Rules 7's challenges: the entries one cites at most, and the challenges and cases a member has open at most; and how
 # long a step a fair reset returned keeps its worker's credit, replay_rounds.
 MAX_EVIDENCE, MAX_FILINGS, REPLAY_ROUNDS = 10, 3, DAY
@@ -1005,6 +1006,17 @@ def _leaf_paths(v):
     return out
 
 
+def _leaf_floor(federation):
+    """The floor of a child's federation policy, as floor_json writes one: None when either is absent or null."""
+    f = _leaf_object((_leaf_object(federation) or {}).get("floor"))
+    if f is None:
+        return None
+    out = {"jurors": fed._count(f.get("jurors"))}
+    out.update(omit_empty({k: fed._count(f.get(k)) for k in ("audit_rate_permille", "auditors_permille")}))
+    out.update(omit_empty({"protected": _leaf_paths(f.get("protected"))}))
+    return out
+
+
 def read_child_governance(pol):
     """What a parent's floor reads of a child's proved policy leaf (Go's ChildGovernance): fields by exact names, absent
     or null as zero, counts 0 to 2^53, the audit rate rules 5's default when unset; a field of the wrong type reads as
@@ -1020,7 +1032,7 @@ def read_child_governance(pol):
         auditors = _leaf_object(gov.get("auditors"))
         g.update(auditors_permille=fed._count((auditors or {}).get("permille")), jurors=fed._count(gov.get("jurors")),
                  since=fed._count(gov.get("since")), adjudicator=person.text(fed._string(gov.get("adjudicator"))),
-                 protected=_leaf_paths(gov.get("protected")))
+                 protected=_leaf_paths(gov.get("protected")), floor=_leaf_floor(pol.get("federation")))
         return g
     except ValueError:
         return {}
@@ -1037,6 +1049,17 @@ def floor_lacks(f, g):
     if (g.get("auditors_permille") or 0) < f.get("auditors_permille", 0):
         out.append("auditors_permille")
     have = g.get("protected") or {}
+    if any(x not in (have.get(r) or []) for r, ps in (f.get("protected") or {}).items() for x in ps):
+        out.append("protected")
+    return out
+
+
+def floors_short(f, below):
+    """The parts of floor f that below, a child's own floor, asks less of its children than f asks of it."""
+    if below is None:
+        return ["jurors", "audit_rate_permille", "auditors_permille", "protected"]
+    out = [k for k in ("jurors", "audit_rate_permille", "auditors_permille") if below.get(k, 0) < f.get(k, 0)]
+    have = below.get("protected") or {}
     if any(x not in (have.get(r) or []) for r, ps in (f.get("protected") or {}).items() for x in ps):
         out.append("protected")
     return out
@@ -1075,7 +1098,7 @@ def child_accepted_at(v):
 
 
 def same_floor_knobs(a, a_audit, b, b_audit):
-    """Whether two governances agree on every knob a parent's federation floor reads."""
+    """Whether two governances agree on every knob a parent's federation floor reads but the swarm's own floor."""
     return a["adjudicator"] == b["adjudicator"] and a["jurors"] == b["jurors"] and \
         a["auditors"]["permille"] == b["auditors"]["permille"] and \
         audit_values(a_audit)["rate_permille"] == audit_values(b_audit)["rate_permille"] and \
@@ -1312,7 +1335,7 @@ class State:
         out.update(omit_empty({k: p[k] for k in ("rationale", "result", "decided_at", "rule", "opened_entry",
                                                  "min_round", "max_round", "quorum_round", "dormant", "objections",
                                                  "preconditions", "reconfirms", "reconfirmed_by", "conflicted_round",
-                                                 "third", "person_seats", "signed", "proposer_signed")}))
+                                                 "third", "person_seats", "signed", "proposer_signed", "subject_seat")}))
         out.update(omit_empty({k: p.get(k) for k in ("adjudicator", "parties", "evidence", "unheard", "recused",
                                                      "short_bench", "hold", "held_round")}))
         c = p.get("panel")
@@ -1607,7 +1630,6 @@ class State:
             if kind == "checkpoint.final":
                 self.settle_voters(index)
                 self.activate()
-                self.release_auditors()
             return
         if kind == "host.exit":
             return self.host_exit(index, eid, key, n, prev, self.read(act, kind))
@@ -1649,6 +1671,8 @@ class State:
             getattr(self, kind.replace(".", "_"))(index, m, self.read(act, kind))
         elif kind == "principal.person_key" and self.rules_in() >= 7:
             self.bind(m)
+        elif kind == "person.admit" and self.rules_in() >= 7:
+            self.admit(m, self.read(act, kind))
         elif kind in ("task.challenge", "task.confirm", "task.audit") and self.rules_in() >= 7:
             getattr(self, kind.replace(".", "_"))(index, eid, m, self.read(act, kind))
         elif kind == "task.uncite" and self.rules_in() >= 7:
@@ -1664,7 +1688,6 @@ class State:
         self.close_proposals(index)
         self.settle_voters(index)
         self.activate()
-        self.release_auditors()
 
     # The genesis and the host's entries.
 
@@ -1809,7 +1832,6 @@ class State:
         self.close_proposals(self.entries)
         self.settle_voters(self.entries)
         self.activate()
-        self.release_auditors()
 
     def checkpoint_final(self, index, f):
         pub = wire.parse_did_key(self.host_key)
@@ -2949,7 +2971,7 @@ class State:
                 "opened_entry": 0, "min_round": 0, "max_round": 0, "quorum_round": 0, "dormant": None,
                 "objections": None, "preconditions": None, "reconfirms": "", "reconfirmed_by": "", "revoked": None,
                 "conflicted_round": 0, "third": None, "person_seats": None, "signed": {},
-                "proposer_signed": False}
+                "proposer_signed": False, "subject_seat": False}
 
     def check_reset(self, value):
         name, keep = parse_reset(value)
@@ -2958,8 +2980,9 @@ class State:
         if keep >= len(self.repos[name]["steps"]):
             raise rule("%s has %d steps; a reset keeps fewer" % (name, len(self.repos[name]["steps"])))
         for o in self.proposals.values():
-            if o["status"] == "open" and o["type"] == "repo.reset" and o["value"].partition("@")[0] == name:
-                raise rule("a reset of %s is already being voted on" % name)
+            if o["status"] in (("open", "passed") if self.rules_in() >= 7 else ("open",)) and \
+                    o["type"] == "repo.reset" and o["value"].partition("@")[0] == name:
+                raise rule("a reset of %s is already being voted on, or passed and waits to apply" % name)
 
     def no_identical(self, typ, value):
         for o in self.proposals.values():
@@ -3001,7 +3024,7 @@ class State:
                 v_n = v_yes + v_no + v_abstain + v_out
             if n > 0 and yes >= quorum(n) and v_yes >= quorum(v_n):
                 p["quorum_round"] = self.round
-                p["max_round"] = max(p["max_round"], sat(self.round, self.duration("extension_rounds")))
+                p["max_round"] = max(p["max_round"], sat(self.round, self.extension(p)))
         self.hold_if_reached(p)
 
     @staticmethod
@@ -3221,6 +3244,8 @@ class State:
             r = self.parse_role(value)
             if (r["name"] in self.roles) != (typ == "role.update"):
                 raise rule("%s of role %r" % (typ, r["name"]))
+            if self.audit_update_busy(r["name"], r["permissions"]):
+                raise rule(self.audit_update_busy(r["name"], r["permissions"]))
             return MAJORITY, typ, ""
         if typ == "role.delete":
             if value not in self.roles:
@@ -3241,6 +3266,8 @@ class State:
                 raise rule("no role %r" % g["role"])
             if self.holds_role(g["role"], m["id"]) != (typ == "role.revoke"):
                 raise rule("%s of %s" % (typ, g["role"]))
+            if typ == "role.grant" and self.audit_grant_busy(g["role"], m["id"]):
+                raise rule(self.audit_grant_busy(g["role"], m["id"]))
             return LAZY, typ, m["principal"]
         if typ == "member.admit":
             raise rule("member.admit needs a join mode that waits for approval")
@@ -3448,16 +3475,16 @@ class State:
         if kind == "juror":
             return rest in self.jurors
         if kind == "permit":
-            t = self.tasks.get(rest)
-            p = self.permit_of(self.repos.get(t["repo"]) if t is not None and t["repo"] else None, rest)
-            return None if p is None else p["proposal"]
+            return sorted(p["id"] for p in self.proposals.values() if p["type"] == "checker.permit" and
+                          p["status"] == "applied" and read_value(p["value"], CHECKER_PERMIT)["task"] == rest) or None
         return None
 
     def leaf_hash(self, key):
         return hashlib.sha256(jcs.canonical(self.leaf_value(key))).hexdigest()[:16]
 
     def propose4(self, index, eid, m, typ, value, rationale, reconfirms, ps=None, ev=None):
-        if not self.can_lead(m) and not self.juror_files(m, typ):
+        gives_up = self.gives_up_audit(m, typ, value, reconfirms)
+        if not self.can_lead(m) and not self.juror_files(m, typ) and not gives_up:
             raise self.need_vote("proposing")
         old = None
         if reconfirms:
@@ -3471,11 +3498,12 @@ class State:
         r, window, subject = self.check_change4(typ, value)
         case7 = typ in ("repo.reset", "member.remove") and self.rules_in() >= 7
         if case7:
-            self.case_filing(m, typ, reconfirms, ev or [], index)
+            self.case_filing(m, typ, value, reconfirms, ev or [], index)
         if self.constitutional_type(typ):
             self.can_open7(m, reconfirms)
         proposer_signed = self.open_ok7(m, typ, value, rationale, ev, ps)
-        self.no_identical(typ, value)
+        if not gives_up:
+            self.no_identical(typ, value)
         pid = "p-" + eid[7:17]
         p = self.new_proposal(pid, typ, value, rationale, m, eid)
         p.update(rule=r, opened_entry=index,
@@ -3489,15 +3517,21 @@ class State:
                                                                    self.still_voting(old["electorate"]))
             old["reconfirmed_by"] = pid
         elif case7:
-            refiled = self.check_refile(typ, value, ev or [])
+            if any(p["status"] == "open" and p["type"] == typ and p.get("adjudicator") and
+                   self.filing_key(typ, p["value"]) == self.filing_key(typ, value) for p in self.proposals.values()):
+                raise rule("a subject has one %s case open at a time" % typ)
+            refiled = self.check_refile(typ, value, [m["principal"]], ev or [])
             parties, subj = self.case_parties(m, typ, value)
             self.seat_case(p, parties, subj)
             p["evidence"] = list(ev or []) or None
+        elif gives_up:
+            p["min_round"] = p["max_round"] = self.round
         else:
             mn, mx = self.window(window)
             p["min_round"], p["max_round"] = sat(self.round, mn), sat(self.round, mx)
             if self.constitutional_type(typ):
                 p["electorate"], p["dormant"], p["third"] = self.seats7(typ, subject)
+                p["subject_seat"] = self.subject_seat(subject)
             else:
                 p["electorate"], p["dormant"], p["third"] = self.electorate4(VOTER_SEATS if r == VOTER_GRANT else typ,
                                                                              subject, p["min_round"])
@@ -3507,7 +3541,10 @@ class State:
             raise rule("proposal id collision")
         self.proposals[pid] = p
         if case7 and old is None:
-            self.count_refile(refiled)
+            self.count_refile(refiled, [m["principal"]])
+        if gives_up:
+            self.apply_proposal4(p)
+            p["result"] = "given up by its holder's principal"
 
     def voter_since(self, m):
         if m["id"] == self.founder or "voter" in m["roles"]:
@@ -3684,7 +3721,7 @@ class State:
                 continue
             if p["status"] == "provisional":
                 if self.round >= p["max_round"]:
-                    p["status"], p["result"] = "applied", "no objection"
+                    self.final_grant(p)
                 continue
             if p["status"] != "open":
                 continue
@@ -3715,6 +3752,17 @@ class State:
                 self.lift_hold(p)
         return unbound
 
+    def final_grant(self, p):
+        """A provisional proposal whose window ended with no objection is applied, but a grant of a role with audit
+        whose member's principal took work since is conflicted, its holder taken back."""
+        if p["type"] == "role.grant":
+            g = read_value(p["value"], ROLE_GRANT)
+            why = self.audit_grant_busy(g["role"], g["member"])
+            if why and self.take_holder(g["role"], g["member"], p["id"]) is not None:
+                p["status"], p["result"], p["conflicted_round"] = "conflicted", why, self.round
+                return
+        p["status"], p["result"] = "applied", "no objection"
+
     def apply_proposal4(self, p):
         yes, no, _, _ = self.counted(p)
         changed = [k for k in sorted(p["preconditions"] or {}) if self.leaf_hash(k) != p["preconditions"][k]]
@@ -3741,9 +3789,11 @@ class State:
         elif typ in ("role.create", "role.update"):
             r = self.parse_role(value)
             old = self.roles.get(r["name"])
-            self.roles[r["name"]] = {"name": r["name"], "description": r["description"],
-                                     "permissions": sorted(r["permissions"] or []),
-                                     "holders": list(old["holders"]) if old else [], "proposal": p["id"]}
+            conflict = self.audit_update_busy(r["name"], r["permissions"])
+            if not conflict:
+                self.roles[r["name"]] = {"name": r["name"], "description": r["description"],
+                                         "permissions": sorted(r["permissions"] or []),
+                                         "holders": list(old["holders"]) if old else [], "proposal": p["id"]}
         elif typ == "role.delete":
             self.roles.pop(value, None)
         elif typ == "role.grant":
@@ -3753,6 +3803,8 @@ class State:
             elif g["role"] not in self.roles or g["member"] not in self.members or \
                     self.members[g["member"]]["removed"]:
                 conflict = "the role or the member is gone"
+            elif self.audit_grant_busy(g["role"], g["member"]):
+                conflict = self.audit_grant_busy(g["role"], g["member"])
             else:
                 self.put_holder(g["role"], {"member": g["member"], "since_round": self.round, "proposal": p["id"]})
         elif typ == "role.revoke":
@@ -3835,7 +3887,7 @@ class State:
             if repo is None or keep >= len(repo["steps"]):
                 conflict = "nothing after step %d left to drop" % keep
             elif self.rules_in() >= 7:
-                self.fair_reset(repo, keep, p)
+                conflict = self.fair_reset(repo, keep, p)
             else:
                 self.reset_repo(repo, keep, p["id"])
         elif typ in ("child.create", "child.retire", "child.rebind", "child.adopt", "parent.set"):
@@ -3846,16 +3898,18 @@ class State:
             was = self.governance().get("protected") or {}
             old, old_audit = self.policy.get("governance"), self.policy.get("audit")
             g, audit = self.resolve_governance(value)
+            floor = floor_json((read_value(value, GOV_SET)["set"] or {}).get("floor"))
             if g is not None:
-                keep = old is not None and same_floor_knobs(old, old_audit, g, audit)
+                keep = old is not None and same_floor_knobs(old, old_audit, g, audit) and \
+                    self.federation().get("floor") == floor
                 g["since"] = old.get("since", 0) if keep else self.entries
                 if not g["since"]:
                     del g["since"]
             self.policy["governance"], self.policy["audit"] = g, audit
             self.floor_changed(was, self.governance().get("protected") or {})
-            self.set_floor(floor_json((read_value(value, GOV_SET)["set"] or {}).get("floor")))
+            self.set_floor(floor)
         elif typ == "task.retract":
-            conflict = self.retract(p)
+            self.retract(p)
         elif typ == "juror.seat":
             conflict = self.seat_juror(p)
         elif typ == "juror.unseat":
@@ -3910,6 +3964,8 @@ class State:
             gp = self.proposals.get(rv["holder"]["proposal"])
             if gp is None or gp["status"] not in ("provisional", "applied"):
                 return
+            if self.audit_grant_busy(g["role"], g["member"]):
+                return  # a role with audit isn't put back on a principal that took work since
             self.put_holder(g["role"], dict(rv["holder"]))
 
     def proposal_contest(self, m, c, n):
@@ -4533,6 +4589,10 @@ class State:
             at = child_accepted_at(as_written(v))
             if at < 0 or at <= c["governance"].get("since", 0):
                 raise rule("the federation floor cites only work the child accepted under the governance it saw")
+            short = floors_short(self.fed_floor(), c["governance"].get("floor"))
+            if as_written(v).get("citation") is not None and short:
+                raise rule("the child accepted the task on a citation, and its own federation floor asks less than this "
+                           "swarm's: %s" % ", ".join(short))
         if self.unmet(t):
             raise rule("task %s needs tasks not yet accepted" % t["id"])
         t["status"] = "accepted"
@@ -4575,7 +4635,8 @@ class State:
 
     @staticmethod
     def _person_json(b):
-        return dict(omit_empty({"key": b["key"], "recovery": b["recovery"], "admitted_by": b["admitted_by"]}),
+        return dict(omit_empty({"key": b["key"], "recovery": b["recovery"], "admitted_by": b["admitted_by"],
+                                "first": b["first"], "admits": b["admits"]}),
                     round=b["round"])
 
     @staticmethod
@@ -4600,10 +4661,21 @@ class State:
     def seatable(self, q):
         """Whether q would sit in a constitutional proposal opened now: a person key bound, a current agent that votes,
         and a voting agent rules 4's electorate seats for a type custodial and unvouched principals don't vote on."""
+        return self.voting_seat(q) is not None
+
+    def voting_seat(self, q):
+        """The agent that would sit for q in a constitutional proposal opened now, or None."""
         b = self.people.get(q)
         if b is None or not b["key"] or not self.principal_votes(q):
-            return False
-        return len(self.seats("person.unbind", [q])[0] or []) == 1
+            return None
+        agents = self.seats("person.unbind", [q])[0] or []
+        return agents[0] if len(agents) == 1 else None
+
+    def subject_seat(self, subject):
+        """Whether a person.unbind of subject opened now counts its seat, which votes nothing: it is seatable and not
+        dormant by the people rule's dormancy."""
+        a = self.voting_seat(subject)
+        return a is not None and not self.dormant_for(self.members[a], PEOPLE_DORMANCY)
 
     def seats7(self, typ, subject):
         """seats' seats for a constitutional proposal, the dormant among them by the people rule's dormancy rather than
@@ -4661,18 +4733,60 @@ class State:
             if a["admitted_by"]:
                 b = self.people.get(a["admitted_by"])
                 admitter = b["key"] if b else ""
-                if admitter and not self.seatable(a["admitted_by"]):
-                    raise rule("%s would hold no seat in a constitutional proposal opened now, so it admits no one" %
-                               a["admitted_by"])
+                if admitter:
+                    self.admitter_ok(a["admitted_by"])
         person.check_binding(self.swarm, p, prev, self._raw, admitter)
-        if a["strike"] and (not prev["key"] or a["key"] == prev["key"]):
+        if a["strike"] and (not (prev["key"] or prev["recovery"]) or a["key"] == prev["key"]):
             raise rule("strike drops the votes a replaced key signed, and this binding replaces no key")
         for t in self.new_keys(prev, a):
-            k = person.parse_key(t)
-            if k.fingerprint() in self.person_keys:
-                raise rule("%s was bound in this swarm before; a key is bound once" % k.fingerprint())
-            if self.member_key(k.pub):
-                raise rule("%s is a member's key; a key is never both a person's and a member's" % k.fingerprint())
+            self.bindable(t)
+        if a["admitted_by"] and self.people[a["admitted_by"]]["admits"].get(p) != a["key"]:
+            raise rule("no current admission of %s with this key by an agent of %s: a first binding needs its "
+                       "admitter's person.admit beside its person's signature" % (p, a["admitted_by"]))
+
+    def bindable(self, t):
+        """Refuses a key the swarm couldn't bind anew: one bound before, or a member's."""
+        k = person.parse_key(t)
+        if k.fingerprint() in self.person_keys:
+            raise rule("%s was bound in this swarm before; a key is bound once" % k.fingerprint())
+        if self.member_key(k.pub):
+            raise rule("%s is a member's key; a key is never both a person's and a member's" % k.fingerprint())
+
+    def admitter_ok(self, q):
+        """Refuses an admitter with a person key bound that would hold no seat now, or that a case holds."""
+        if not self.seatable(q):
+            raise rule("%s would hold no seat in a constitutional proposal opened now, so it admits no one" % q)
+        if q in self.holds:
+            raise rule("%s is held by a case, so it admits no one until the case closes" % q)
+
+    def admit(self, m, a):
+        """People.tla's Admit: an agent of the admitting principal names the principal it admits and the key of its
+        first binding, which that binding needs beside the admitting person's signature."""
+        q, p, key = m["principal"], a["principal"], a["key"]
+        if m["custodial"]:
+            raise rule("a custodial agent admits no one: an admission is by an agent of the admitting person")
+        b = self.people.get(q)
+        if b is None or not b["key"]:
+            raise rule("the admitting principal %s has no person key bound" % q)
+        if p == q:
+            raise rule("a principal doesn't admit itself")
+        self.admitter_ok(q)
+        if not any(o["principal"] == p and not o["left"] and not o["removed"] for o in self.members.values()):
+            raise rule("%r isn't a current member's principal" % p)
+        if p in self.people:
+            raise rule("%s has a binding, so no admission is due" % p)
+        if key and b["admits"].get(p) == key:
+            raise rule("%s admits %s with this key already" % (q, p))
+        try:
+            self.bindable(key)
+        except person.Refused as e:
+            raise rule("person.admit: %s" % e)
+        b["admits"][p] = key
+
+    def drop_admits(self, p):
+        """Takes every admission of p: it is bound, or was removed."""
+        for b in self.people.values():
+            b["admits"].pop(p, None)
 
     def bind_do(self, p, a):
         prev, nxt = self.binding(p), {"key": a["key"], "recovery": a["recovery"]}
@@ -4685,9 +4799,20 @@ class State:
         else:
             old = self.people.get(p)
             self.people[p] = {"key": nxt["key"], "recovery": nxt["recovery"], "round": self.round,
-                              "admitted_by": old["admitted_by"] if old else a["admitted_by"]}
+                              "admitted_by": old["admitted_by"] if old else a["admitted_by"],
+                              "first": old["first"] if old else self.round,
+                              "admits": old["admits"] if old and not a["strike"] else {}}
+            self.drop_admits(p)
         if a["strike"]:
-            self.strike_signed(p, prev["key"])
+            rec = person.parse_key(prev["recovery"]).fingerprint() if prev["recovery"] else None
+            if rec is not None and any(g["key"] == rec for g in a["sigs"]):
+                self.strike_signed(p, self.retired_keys(p))
+            else:
+                self.strike_signed(p, {person.parse_key(prev["key"]).fingerprint()})
+
+    def retired_keys(self, p):
+        """The fingerprints of every key p had bound and has no more."""
+        return {fp for fp, k in self.person_keys.items() if k["principal"] == p and k["retired"] is not None}
 
     def retire(self, texts):
         for t in texts:
@@ -4696,18 +4821,15 @@ class State:
                 k["retired"] = self.round
 
     def end_binding(self, p):
+        self.drop_admits(p)
         if p in self.people:
             self.retire(self.new_keys({"key": "", "recovery": ""}, self.binding(p)))
             del self.people[p]
 
-    def strike_signed(self, principal, key):
-        """People.tla's Strike: drops from every open proposal each counted vote that key, a key text, signed for
-        principal, keeping the seat; a custodial agent's seat on a proposal of another rule whose type custodial
+    def strike_signed(self, principal, keys):
+        """People.tla's Strike: drops from every open proposal each counted vote that one of keys, fingerprints, signed
+        for principal, keeping the seat; a custodial agent's seat on a proposal of another rule whose type custodial
         principals don't vote on goes too, as rules 4 would have struck it when the seat moved there (seat)."""
-        try:
-            fp = person.parse_key(key).fingerprint()
-        except person.Refused:
-            return
         for pid in sorted(self.proposals):
             p = self.proposals[pid]
             if p["status"] != "open":
@@ -4715,7 +4837,7 @@ class State:
             for e in list(p["electorate"] or []):
                 sv = p["signed"].get(e)
                 m = self.members[e]
-                if sv is not None and sv["key"] == fp and m["principal"] == principal:
+                if sv is not None and sv["key"] in keys and m["principal"] == principal:
                     p["votes"].pop(e, None)
                     p["signed"].pop(e, None)
                     if p["rule"] != PEOPLE and m["custodial"] and p["type"] in MARGIN:
@@ -4792,9 +4914,8 @@ class State:
         return out, audit
 
     def check_unbind(self, value):
-        b = self.people.get(value)
-        if b is None or not b["key"]:
-            raise rule("%r has no person key bound" % value)
+        if value not in self.people:
+            raise rule("%r has no person key bound, nor a recovery key" % value)
         return PEOPLE, "person.unbind", value
 
     def can_open7(self, m, reconfirms):
@@ -4805,13 +4926,13 @@ class State:
             raise rule("a constitutional proposal is opened by a lead whose principal has a person key bound")
 
     def person_leaf(self, p):
+        """The binding a person.unbind takes, whatever its keys: who admitted it and the round of its first key."""
         b = self.people.get(p)
-        return b["key"] if b else ""
+        return {"admitted_by": b["admitted_by"], "first": b["first"]} if b else None
 
     def unbind(self, q):
-        key = self.people[q]["key"]
         self.end_binding(q)
-        self.strike_signed(q, key)
+        self.strike_signed(q, self.retired_keys(q))
         self.strike(sorted(mid for mid, o in self.members.items() if o["principal"] == q),
                     self.constitutional_proposal)
 
@@ -4984,16 +5105,17 @@ class State:
         return sv
 
     def person_seats(self, electorate):
-        return [e for e in electorate or [] if self.person_leaf(self.members[e]["principal"])] or None
+        return [e for e in electorate or [] if self.binding(self.members[e]["principal"])["key"]] or None
 
     @staticmethod
     def count_people(p):
         """Yes, the seats without a vote, every seat, max_round's N (every seat but the dormant without a yes) and the
-        N an early fail measures against (every seat but the dormant that voted other than yes)."""
+        N an early fail measures against (every seat but the dormant that voted other than yes). An unbind's subject's
+        seat, when it counts, is in each N and never without a vote."""
         dormant = set(p["dormant"] or [])
         seats = p["electorate"] or []
         yes = none = 0
-        n_max = n_low = len(seats)
+        n = n_max = n_low = len(seats) + p["subject_seat"]
         for e in seats:
             v = p["votes"].get(e, "")
             yes += v == "yes"
@@ -5001,7 +5123,7 @@ class State:
             if e in dormant and v != "yes":
                 n_max -= 1
                 n_low -= v != ""
-        return yes, none, len(seats), n_max, n_low
+        return yes, none, n, n_max, n_low
 
     @staticmethod
     def pass_max(c):
@@ -5079,7 +5201,7 @@ class State:
         self.stands_behind(m, t, None)
         if self.open_filings(m["id"]) >= MAX_FILINGS:
             raise rule("you have %d challenges and cases open" % MAX_FILINGS)
-        self.refiling("task.retract", t["id"])  # no challenge waits for a case that can't open
+        self.refiling("task.retract", t["id"], [m["principal"]])  # no challenge waits for a case that can't open
         cid = "c-" + eid[7:17]
         if cid in self.challenges:
             raise rule("challenge id collision")
@@ -5103,6 +5225,7 @@ class State:
             raise rule("challenge %s is %s" % (c["challenge"], ch["status"]))
         t = self.tasks[ch["task"]]
         self.stands_behind(m, t, ch)
+        self.refiling("task.retract", t["id"], [m["principal"]])  # no one stands behind a case it couldn't file
         conf = {"by": m["id"], "round": self.round}
         if ev:
             conf["evidence"] = list(ev)
@@ -5158,7 +5281,7 @@ class State:
         seat_case seats a case, and returns its id; a case no seat could pass is refused, and with it the entry."""
         t = self.tasks[c["task"]]
         cites = list(c["evidence"]) + [e for f in c["confirmations"] or [] for e in f.get("evidence") or []]
-        refiled = self.check_refile("task.retract", t["id"], cites)
+        refiled = self.check_refile("task.retract", t["id"], self.behind(c), cites)
         pid = "p-" + eid[7:17]
         p = self.new_proposal(pid, "task.retract", t["id"], "", self.members[c["by"]], eid)
         p.update(opened_entry=index, evidence=list(c["evidence"]),
@@ -5167,7 +5290,7 @@ class State:
         if pid in self.proposals:
             raise rule("proposal id collision")
         self.proposals[pid] = p
-        self.count_refile(refiled)
+        self.count_refile(refiled, self.behind(c))
         return pid
 
     def seat_case(self, p, parties, subject):
@@ -5327,7 +5450,7 @@ class State:
         for pid in due:
             p = self.proposals[pid]
             c = p["panel"]
-            waits = self.panel_waits(p, c)
+            waits, key = self.panel_waits(p, c), self.filing_key(p["type"], p["value"])
             if c["drawn"] is None:
                 c["drawn"] = [""] * c["seats"]
             for k in waits:
@@ -5338,7 +5461,8 @@ class State:
                 if old:
                     c["passed"] = (c["passed"] or []) + [old]
                     self.unseat(p, old)
-                h = hashlib.sha256(("oas-case-draw-7\n%s\n%s\n%d" % (rnd, pid, k)).encode("utf-8")).digest()
+                h = hashlib.sha256(("oas-case-draw-7\n%s\n%s\n%d\n%d" % (rnd, key, p["opened_entry"], k)).encode(
+                    "utf-8")).digest()
                 who = left[int.from_bytes(h, "big") % len(left)]
                 c["drawn"][k - 1] = who
                 p["electorate"] = sorted((p["electorate"] or []) + [who])
@@ -5365,30 +5489,40 @@ class State:
         if p.get("panel") is not None:
             p["panel"]["candidates"] = None
 
+    def extension(self, p):
+        """The late-quorum extension: fixed at six hours for a case jurors or a panel decide, else the policy's."""
+        return 6 * HOUR if p.get("adjudicator") in ("jurors", "panel", "panel+jurors") else \
+            self.duration("extension_rounds")
+
     def filing_key(self, typ, value):
         if typ == "member.remove":
             return typ + "/" + self.members[value]["principal"]
-        if typ == "repo.reset":
-            return typ + "/" + parse_reset(value)[0]
         return typ + "/" + value
 
-    def refiling(self, typ, value):
-        """The filings key and record a case of typ about value would be a refiling against, or (None, None); refuses
-        it while the refilings counted since a dismissal within refile.rounds have reached refile.max."""
-        r = self.governance().get("refile")
+    def refiling(self, typ, value, filers):
+        """The filings key and record a case of typ about value filed by the principals filers would be a refiling
+        against, or (None, None). Refuses it once refile.max refilings are counted since a dismissal within
+        refile.rounds: where a bench decides alone, those of one of filers since a dismissal of its own; else all."""
+        g = self.governance()
+        r = g.get("refile")
         if r is None:
             return None, None
         key = self.filing_key(typ, value)
         f = self.filings.get(key)
         if f is None or self.round >= sat(f["since_round"], r["rounds"]):
             return None, None
-        if f["count"] >= r["max"]:
-            raise rule("a %s case was dismissed at round %d, and refile takes no more refilings until round %d" % (
-                typ, f["since_round"], sat(f["since_round"], r["rounds"])))
+        counted = [f]
+        if g["adjudicator"] == "jurors" and len(self.jurors) >= MIN_BENCH:
+            own = [f["filers"][a] for a in filers if a in (f.get("filers") or {})]
+            counted = [o for o in own if self.round < sat(o["since_round"], r["rounds"])]
+        for o in counted:
+            if o["count"] >= r["max"]:
+                raise rule("a %s case was dismissed at round %d, and refile takes no more refilings until round %d" % (
+                    typ, o["since_round"], sat(o["since_round"], r["rounds"])))
         return key, f
 
-    def check_refile(self, typ, value, cites):
-        key, f = self.refiling(typ, value)
+    def check_refile(self, typ, value, filers, cites):
+        key, f = self.refiling(typ, value, filers)
         if f is None:
             return None
         if not any(e > f["closed_entry"] for e in cites):
@@ -5396,16 +5530,34 @@ class State:
                 typ, f["closed_entry"]))
         return key
 
-    def count_refile(self, key):
-        if key is not None:
-            self.filings[key]["count"] += 1
+    def count_refile(self, key, filers):
+        if key is None:
+            return
+        f, r = self.filings[key], self.governance().get("refile")
+        f["count"] += 1
+        for a in set(filers):
+            o = (f.get("filers") or {}).get(a)
+            if o is not None and self.round < sat(o["since_round"], r["rounds"]):
+                o["count"] += 1
 
     def dismissed(self, p, at):
-        key = self.filing_key(p["type"], p["value"])
-        old, r = self.filings.get(key), self.governance().get("refile")
-        count = old["count"] if old is not None and r is not None and self.round < sat(old["since_round"],
-                                                                                         r["rounds"]) else 0
-        self.filings[key] = {"count": count, "since_round": self.round, "closed_entry": at}
+        """Records case p's dismissal at entry at, for its subject and for each principal that filed it."""
+        key, r = self.filing_key(p["type"], p["value"]), self.governance().get("refile")
+
+        def count(o):
+            return o["count"] if o is not None and r is not None and self.round < sat(o["since_round"],
+                                                                                      r["rounds"]) else None
+        old = self.filings.get(key)
+        was = (old or {}).get("filers") or {}
+        filers = {a: dict(o) for a, o in was.items() if count(o) is not None}
+        by = {self.members[p["proposer"]]["principal"]}
+        for c in self.challenges.values():
+            if c["case"] == p["id"]:
+                by.update(self.behind(c))
+        for a in by:
+            filers[a] = {"count": count(was.get(a)) or 0, "since_round": self.round}
+        self.filings[key] = {"count": count(old) or 0, "since_round": self.round, "closed_entry": at,
+                             "filers": filers}
 
     def ties(self, subject):
         """The principals linked to subject by a vouch, whom recusal leaves out: those that vouched for it and those it
@@ -5445,11 +5597,13 @@ class State:
                 closing -= 1
         return max(full, MIN_BENCH), max(closing, MIN_BENCH)
 
-    def case_filing(self, m, typ, reconfirms, ev, index):
-        """What rules 7 asks of a member.remove or repo.reset, a case: no re-confirm; for a removal, evidence; the
-        filing cap."""
+    def case_filing(self, m, typ, value, reconfirms, ev, index):
+        """What rules 7 asks of a member.remove or repo.reset, a case: no re-confirm; for a removal, evidence and
+        a filer of another principal than its subject's; the filing cap."""
         if reconfirms:
             raise rule("under rules 7 a %s is a case, which isn't re-confirmed: propose it again" % typ)
+        if typ == "member.remove" and self.members[value]["principal"] == m["principal"]:
+            raise rule("no principal files its own removal")
         if typ == "member.remove" and not ev:
             raise rule("under rules 7 a member.remove names evidence")
         self.check_evidence(ev, index, 1 if typ == "member.remove" else 0)
@@ -5695,22 +5849,43 @@ class State:
                 r["audits_missed"] += 1
                 self.put_record(pr, r)
 
-    def release_auditors(self):
-        """At the end of a rules-7 entry or tick, every claim and bid an agent of an auditor's principal holds is
-        released, as a leave releases them."""
-        auds = self.auditors()
-        if not auds:
-            return
-        of = {self.members[a]["principal"] for a in auds}
-        holding = set()
-        for t in self.tasks.values():
-            if t["status"] == "claimed" and self.members[t["claimant"]]["principal"] in of:
-                holding.add(t["claimant"])
-            for b in (t["window"] or {}).get("bids", []):
-                if self.members[b["member"]]["principal"] in of:
-                    holding.add(b["member"])
-        for mid in sorted(holding):
-            self.release_claims(self.members[mid])
+    def audit_busy(self, principal):
+        """Why principal isn't made an auditor's: an agent of it holds work in flight, which no role releases; "" when
+        none does."""
+        t = self.work_in_flight(principal)
+        return t and "%s holds a claim or a submission waiting for review (%s), and an auditor's principal holds none" \
+            % (principal, t)
+
+    def audit_grant_busy(self, role, member):
+        """audit_busy for a grant of role to member: "" for a role without audit and for a member not current."""
+        r, m = self.roles.get(role), self.members.get(member)
+        if r is None or "audit" not in r["permissions"] or m is None or m["left"] or m["removed"]:
+            return ""
+        return self.audit_busy(m["principal"])
+
+    def audit_update_busy(self, name, perms):
+        """audit_busy for a role.update of role name to perms that gives it audit: the first current holder's, in the
+        role's order, a provisional one's too."""
+        r = self.roles.get(name)
+        if r is None or "audit" in r["permissions"] or "audit" not in (perms or []):
+            return ""
+        for h in r["holders"]:
+            m = self.members.get(h["member"])
+            if m is not None and not m["left"] and not m["removed"] and self.audit_busy(m["principal"]):
+                return self.audit_busy(m["principal"])
+        return ""
+
+    def gives_up_audit(self, m, typ, value, reconfirms):
+        """Whether m's role.revoke of value gives up its own principal's role with audit, which applies at once."""
+        if self.rules_in() < 7 or typ != "role.revoke" or reconfirms:
+            return False
+        try:
+            g = read_value(value, ROLE_GRANT)
+        except Refused:
+            return False
+        r, of = self.roles.get(g["role"]), self.members.get(g["member"])
+        return r is not None and "audit" in r["permissions"] and of is not None and \
+            of["principal"] == m["principal"] and self.holds_role(g["role"], g["member"])
 
     # Rules 7's fair reset.
 
@@ -5732,7 +5907,10 @@ class State:
     def fair_reset(self, repo, keep, p):
         """Applies a passed rules-7 reset case: the head moves back; the first dropped step is retracted, with no
         repair; each later one goes back to its worker, or reopens when its worker is gone; a step whose task has moved
-        on is left."""
+        on is left. Returns why it conflicts when the first dropped step was submitted after p opened."""
+        if repo["steps"][keep]["entry"] > p["opened_entry"]:
+            return "step %d of %s was submitted at entry %d, after the reset opened at entry %d" % (
+                keep + 1, repo["name"], repo["steps"][keep]["entry"], p["opened_entry"])
         dropped = repo["steps"][keep:]
         rec = {"proposal": p["id"], "round": self.round, "from": repo["head"], "kept": keep, "dropped": dropped}
         repo["steps"] = repo["steps"][:keep]
@@ -5766,6 +5944,7 @@ class State:
         repo["resets"].append(rec)
         self.requeue_stale(repo)
         self.hold_dependents(off)
+        return ""
 
     def give_back(self, t):
         """Accepted step t goes back to its worker to rebase, its credit and count standing for replay_rounds."""
@@ -5811,18 +5990,18 @@ class State:
                 c["status"] = "lapsed"
 
     def retract(self, p):
-        """Applies a passed task.retract case, or returns why it can't."""
+        """Applies a passed task.retract case: nothing stops it, as a taken repair id gives the repair another."""
         t = self.tasks[p["value"]]
-        rid = "t-" + p["id"][2:]
-        if rid in self.tasks and t["repo"]:
-            return "the repair task's id, %s, is taken" % rid
+        rid = self.free_repair_id(p["id"])
         worker, entry = t["submission"]["by"], t["submission"]["entry"]
         for mid in self.accepters(t):
             self.score(mid, False, "accept")
         self.move_work(self.members.get(worker), "send_back")
         self.unaccept(t)
-        t["retractions"] = (t.get("retractions") or []) + [{"case": p["id"], "round": self.round, "worker": worker,
-                                                              "submission": entry}]
+        r = {"case": p["id"], "round": self.round, "worker": worker, "submission": entry}
+        if t["repo"] and rid != "t-" + p["id"][2:]:
+            r["repair"] = rid
+        t["retractions"] = (t.get("retractions") or []) + [r]
         if t["repo"]:
             self.tasks[rid] = {"origin": None, "delegation": None, "citation": None, "id": rid,
                                "title": "Repair: undo " + t["id"], "body": "", "criteria": "", "starter": False,
@@ -5832,7 +6011,15 @@ class State:
                                "draw": None, "window": None, "runners_up": None, "repairs": t["id"]}
             self.owe(self.tasks[rid])
         self.hold_dependents({t["id"]})
-        return ""
+
+    def free_repair_id(self, case):
+        """The id the repair of a case takes: the case's as a task's, or when a task has it, t- and the first ten hex
+        digits of the SHA-256 of "<case id>/<n>", for the least n from 1 whose id no task has."""
+        rid, n = "t-" + case[2:], 0
+        while rid in self.tasks:
+            n += 1
+            rid = "t-" + hashlib.sha256(("%s/%d" % (case, n)).encode()).hexdigest()[:10]
+        return rid
 
     # Rules 7's checker floor: a checker.permit adds its task to its repository's permits, and the task's next accepted
     # step uses the permit up and names it; a fair reset's returned step holds it again.
@@ -5905,7 +6092,8 @@ class State:
             return True
         if not t.get("repairs"):
             return False
-        return any("t-" + r["case"][2:] == t["id"] and by(r) for r in self.tasks[t["repairs"]].get("retractions") or [])
+        return any((r.get("repair") or "t-" + r["case"][2:]) == t["id"] and by(r)
+                   for r in self.tasks[t["repairs"]].get("retractions") or [])
 
 
 def check_log(name, entries, final_state=None, supports=SUPPORTED, default_beacon=QUICKNET):

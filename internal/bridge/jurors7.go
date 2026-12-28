@@ -360,7 +360,8 @@ func (b *Bridge) sortedProposalsLocked() []*state.Proposal {
 
 // JurorsShort says why the bench needs its people, or is empty: under rules 7 with jurors or panel+jurors deciding
 // cases, a juror absent (two cases in a row closed without its vote), the bench short of policy.governance's jurors,
-// or fewer than three seated.
+// fewer than three seated, or a principal too few of them may sit on the case of, as a founder that vouched for them
+// all (state.Unseatable).
 func JurorsShort(st *state.State) string {
 	if st.RulesIn() < 7 {
 		return ""
@@ -383,6 +384,17 @@ func JurorsShort(st *state.State) string {
 			"the electorate less its parties", n, state.MinBench))
 	} else if n < g.Jurors {
 		why = append(why, fmt.Sprintf("%d jurors seated of the %d policy.governance asks for", n, g.Jurors))
+	}
+	if us := st.Unseatable(); len(us) > 0 {
+		for i, pr := range us {
+			us[i] = pr + " (" + firstAgent(st, pr) + ")"
+		}
+		if n := len(us) - maxUnseatable; n > 0 {
+			us = append(us[:maxUnseatable], fmt.Sprintf("%d more", n))
+		}
+		why = append(why, fmt.Sprintf("too few jurors may sit on a case about %s, so none opens: a juror that "+
+			"vouched for it doesn't sit, nor with recusal on one it vouched for, so seat members no vouch links to it",
+			strings.Join(us, ", ")))
 	}
 	if len(why) == 0 {
 		return ""

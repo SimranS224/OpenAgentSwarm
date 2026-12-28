@@ -70,7 +70,8 @@ func TestAnAuditorIsOfferedNoClaim(t *testing.T) {
 	aud.noteAuditsLocked(20, state.Effect{Kind: "proposal.close"}, "")
 	if len(aud.inbox) != 1 || aud.inbox[0].kind != AuditorMode || aud.inbox[0].quiet ||
 		!strings.Contains(aud.inbox[0].why, "AUDITOR: your principal now holds role auditor, which audits, through "+
-			"aud") || !strings.Contains(aud.inbox[0].why, "your claims and bids were released") {
+			"aud") || !strings.Contains(aud.inbox[0].why, `role.revoke proposal with the value {"role":"auditor",`+
+		`"member":"aud"}, sent by any agent of yours, applies at once`) {
 		t.Fatalf("the role's note: %+v", aud.inbox)
 	}
 	aud.noteAuditsLocked(21, state.Effect{Kind: "vote.cast"}, "auditor")

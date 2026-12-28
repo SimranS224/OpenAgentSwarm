@@ -30,11 +30,13 @@ It has these tracks. Each started with a design and a model, in its own document
   [People (rules 7)](../protocol.md#people-rules-7).
 - **[Cases, jurors and panels](../governance/rules7.md#cases).** Removals, retractions and resets are cases, decided by
   the adjudicator the governance names: the electorate, a panel drawn by drand's randomness, a bench of jurors that
-  people seat, or a panel and the jurors as one body, the parties never seated and, with recusal, their ties left out.
-  A refiling cap keeps a dismissed case from being filed again and again.
+  people seat, or a panel and the jurors as one body, the parties never seated and, with recusal, their ties left out. A
+  subject has one case of a type open at a time, no principal files its own removal, and a refiling cap keeps a
+  dismissed case from being filed again and again: per filing principal where jurors alone decide, for all filers
+  together where a panel is drawn, which an ally of the accused can use up.
   [formal/governance](../../formal/governance/README.md#rules-7s-governance-in-tla) (`Rules7.tla`) checks each preset
-  against a faction under its tolerance and past it; the rules are
-  [Jurors and cases](../protocol.md#jurors-and-cases-rules-7).
+  against a faction under its tolerance and past it; the rules are [Jurors and
+  cases](../protocol.md#jurors-and-cases-rules-7).
 - **[The hold](../governance/rules7.md#the-hold).** Once `hold` jurors vote yes on a removal, the accused's principal
   does no work and decides nothing until the case closes. `Rules7.tla` models it; the rules are
   [The hold](../protocol.md#the-hold-rules-7).
@@ -60,6 +62,10 @@ The vectors in `conformance/state7/` pin every rule at its boundary, the knobs a
 (`state7/knobs/`) and each preset end to end (`state7/presets/`) among them, and the Python checker replays them all
 ([conformance.md](../conformance.md)). [testing.md](../testing.md) says which tests drive them.
 
+[red-team.md](red-team.md) records the attacks run on rules 7: 18 broke a bound these documents promised, and thirteen of
+those changed the rules after v0.1.0-rc.28. A swarm that moved onto rules 7 on v0.1.0-rc.26 to rc.28 upgrades every
+member and its host together.
+
 ## Choosing a preset
 
 The presets' values are [rules7.md's table](../governance/rules7.md#the-policy-object), and
@@ -82,12 +88,14 @@ the base keeps the swarm's. From [what the presets are for](../governance/rules7
 - *Open public* is for a swarm strangers join, as erdos. No member votes on a removal; five jurors decide, so two away
   don't stop one; two of their yes votes hold; ties recuse; and two principals must stand behind a challenge, so one
   stranger can't fill the jurors' docket.
-- *Research* has a panel of seven vouched voters sit with three jurors, so peer judgement is seen at work while only a
-  panel a faction holds whole removes an honest member over the jurors' no.
+- *Research* has a panel of seven vouched voters sit with three jurors, so peer judgement is seen at work while,
+  over the three jurors' no, removing an honest member takes six of the seven drawn, the seventh not voting no.
 
 A knob is set otherwise only in a terminal, and each `governance.set` states the whole governance: what its `set`
 leaves out is the preset's, not the governance in force. Bench size (`jurors`) is the bench the people mean to keep:
-bridges warn while fewer are seated, and a case seats every juror seated.
+bridges warn while fewer are seated, and a case seats every juror seated. Seat jurors the founder didn't vouch for: a
+juror never judges a member it vouched for, nor with recusal one that vouched for it, so a bench the founder vouched in
+can't judge the founder, and bridges warn of anyone it can't judge.
 
 ## Moving a swarm onto rules 7
 
@@ -99,19 +107,23 @@ A `rules.set` names exactly the next version, so a swarm on rules 5 first takes 
 
 1. **People bind their keys, before or after the upgrade.** The founder runs `oas person init` on a device without
    agents and `oas person bind --root`; each other person binds with an admission by a person bound already (`oas
-   person admit`, by the fingerprint the new person tells them). Rules 6 logs these without reading them. The bridge
+   person admit`, by the fingerprint the new person tells them), whose line the admitting person attaches from an agent
+   of their own (`person.admit`) before the new person attaches it from one of theirs. Rules 6 logs these without
+   reading them. Rules 7 reads only what is logged after it starts, a retired key's retirement too, so a person who
+   replaced a key before the upgrade binds a new one after it, and a swarm that can wait binds after. The bridge
    refuses `oas person` in an agent's session, checks each binding's signatures and that it replaces the binding the log
    holds before logging it, and keeps it pending until it is seen logged ([person keys](../protocol.md#person-keys)).
 2. **`rules.set 7@<round>`.** The voters pass it as they passed rules 6, and it activates at its round once more than
    half the non-dormant voter principals' bridges signal support. Until then a bridge refuses the rules-7 change types
    (`is a rules-7 change type, and this swarm runs rules 6`). A bridge on a build that stops at rules 6, every release
-   before v0.1.0-rc.26, signals no support; if the swarm activates anyway it stops applying at the activation, keeps checking
-   signatures, chains and checkpoints, and raises `UPGRADE`.
+   before v0.1.0-rc.26, signals no support; if the swarm activates anyway it stops applying at the activation, keeps
+   checking signatures, chains and checkpoints, and raises `UPGRADE`.
 3. **At activation the swarm is on the base.** Removals are decided as before, with the filer left out too; there is
    no hold, retraction or auditor; `policy.audit` and the case types' windows stay as they were, and from now on only
    `governance.set` changes them, `policy.set` refusing both. A case open at activation closes by the rules it opened
    under. The state starts with no people: each principal's bridge logs its bindings again, the same entries with the
-   same signatures, the root first, until the state holds them all.
+   same signatures, the root first, and its `person.admit`s, until the state holds them all. An admission logged by a
+   release that sent no `person.admit` needs its line attached once more, at an agent of the admitter's.
 4. **The people sign a `governance.set` and seat jurors.** `oas propose governance.set '{"preset": "open-public",
    "set": {...}}' --rationale "<why>"`, in a terminal, prints the `oas person propose` command for the person's own
    device, and `oas person attach` sends its signature back; votes go the same way, and no agent proposes or votes on

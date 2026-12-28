@@ -132,6 +132,58 @@ func resetVectors() []vector {
 				c.t.Fatalf("the reset filed again: %+v", p)
 			}
 		}},
+		{"reset/while a reset waits for its final checkpoint no other of its repository opens, and one opened under " +
+			"rules 6 meanwhile conflicts under rules 7 when the step it would drop was submitted since", func(c *vctx) {
+			f := c.fedWorld(9, func(g *Genesis) {
+				g.Policy.Lease = 2 * DayRounds
+				g.Policy.Windows = map[string]Window{"repo.reset": {Min: DayRounds, Max: WeekRounds}}
+			})
+			w := &pw{f.vw, map[string]persontest.Signer{}}
+			up := w.open(w.founder, "rules.set", "7")
+			w.allVote(up, "yes")
+			mustOK(c.t, w.apply(w.founder, map[string]any{"oas": "repo.create", "name": "core"}, ""))
+			w.step(w.by["m00"], 'a')
+			tid := w.step(w.by["m01"], 'b')
+			pass := func(pid string) {
+				for _, a := range w.voters(pid) {
+					if w.p(pid).Status == "open" {
+						mustOK(c.t, w.vote(a, pid, "yes"))
+					}
+				}
+				w.forced(max(w.p(pid).MinRound, w.st.Round))
+				w.want(pid, "passed")
+			}
+			first := w.reset(w.founder, 1)
+			pass(first)
+			second := w.reset(w.by["m03"], 1)
+			w.forced(max(w.p(up).MinRound, w.st.Round))
+			f.final()
+			w.want(first, "applied")
+			w.want(up, "applied")
+			for _, a := range append([]*actor{w.founder}, w.m...) {
+				if w.st.RulesIn() < 7 {
+					mustOK(c.t, w.support(a, 7))
+				}
+			}
+			redo := w.by["m02"]
+			mustOK(c.t, w.claimBy(redo, tid))
+			w.settle(tid)
+			w.submitCode(redo, tid, 'b')
+			w.acceptNow(tid)
+			if got := w.st.changedLeaves(w.p(second)); w.st.RulesIn() != 7 || len(got) > 0 {
+				c.t.Fatalf("rules %d; %s's leaves changed: %v", w.st.RulesIn(), second, got)
+			}
+			pass(second)
+			w.wantRefused(w.proposeErr(w.founder, "repo.reset", "core@0"), "a reset of core passed ("+second+")")
+			f.final()
+			w.want(second, "conflicted")
+			step := w.st.Repos["core"].Steps[1]
+			if r := w.p(second).Result; r != fmt.Sprintf("step 2 of core was submitted at entry %d, after the reset opened "+
+				"at entry %d", step.Entry, w.p(second).OpenedEntry) || w.st.Tasks[tid].Status != "accepted" {
+				c.t.Fatalf("the second reset's result %q; %s is %s", r, tid, w.st.Tasks[tid].Status)
+			}
+			w.reset(w.founder, 1)
+		}},
 		{"reset/a member has three challenges and cases open at most, a reset case counted, and a reset no seat " +
 			"could pass is refused", func(c *vctx) {
 			w := c.resetWorld(6, 3, 2*DayRounds)

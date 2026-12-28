@@ -1678,6 +1678,7 @@ var fieldDocs = map[string]string{
 	"ChildGovernance.audit_rate_permille": "The child's audit rate per mille (200, rules 5's default, when it sets none).",
 	"ChildGovernance.auditors_permille":   "The child's auditors' rate per mille.",
 	"ChildGovernance.protected":           "The child's protected paths by repository name.",
+	"ChildGovernance.floor":               "The federation floor the child sets for its own children, when it sets one.",
 	"ChildGovernance.since":               "The child's entry from which these have stood as they are, in the child's log.",
 	"FedDelegated.task":                   "The task's id.",
 	"FedDelegated.title":                  "Its title.",

@@ -18,8 +18,9 @@ import (
 // records what the floor reads of the child's proved policy leaf (Child.Governance), and a child whose newest anchor is
 // below the floor is held: anchored, never cited or delegated to, until an anchor shows it at the floor again. A held
 // child is a reading of its record against the floor, not a field or an entry, so a floor raised holds every child below
-// it at once; child.hold stays an unknown kind. task.uncite reopens a task accepted on a citation once the child's
-// settled anchor proves the cited child task no longer accepted.
+// it at once; child.hold stays an unknown kind. A task the child accepted on a citation of its own is cited only while
+// the child's floor asks at least what this swarm's does, so a floor reaches every swarm below. task.uncite reopens a
+// task accepted on a citation once the child's settled anchor proves the cited child task no longer accepted.
 
 // FedFloor is policy.federation.floor: a juror adjudicator (jurors, or panel+jurors) with at least Jurors jurors, an
 // audit rate and an auditors' rate of at least these per mille, and, for each repository it names, those protected
@@ -69,7 +70,8 @@ func (s *State) setFloor(f *FedFloor) {
 
 // ChildGovernance is what a parent's floor reads of a child's policy leaf at its newest anchor, by exact names: the
 // adjudicator and jurors of its governance, its audit rate (rules 5's default when unset), its auditors' rate, its
-// protected paths, and Since, the child's entry from which these have stood as they are. A policy with no governance
+// protected paths, the federation floor it holds its own children to, and Since, the child's entry from which these have
+// stood as they are. A policy with no governance
 // reads with its audit rate alone, and one with a field of the wrong type reads as nothing: both are below any floor.
 type ChildGovernance struct {
 	Adjudicator string              `json:"adjudicator,omitempty"`
@@ -77,6 +79,7 @@ type ChildGovernance struct {
 	AuditRate   uint64              `json:"audit_rate_permille,omitempty"`
 	Auditors    uint64              `json:"auditors_permille,omitempty"`
 	Protected   map[string][]string `json:"protected,omitempty"`
+	Floor       *FedFloor           `json:"floor,omitempty"`
 	Since       int64               `json:"since,omitempty"`
 }
 
@@ -110,11 +113,33 @@ func readChildGovernance(raw json.RawMessage) ChildGovernance {
 	since, ok4 := leafCount(gov["since"])
 	adj, ok5 := leafString(gov["adjudicator"])
 	protected, ok6 := leafPaths(gov["protected"])
-	if !ok1 || !ok2 || !ok3 || !ok4 || !ok5 || !ok6 {
+	floor, ok7 := leafFloor(pol["federation"])
+	if !ok1 || !ok2 || !ok3 || !ok4 || !ok5 || !ok6 || !ok7 {
 		return ChildGovernance{}
 	}
 	g.Adjudicator, g.Jurors, g.Auditors, g.Protected, g.Since = adj, int(jurors), uint64(permille), protected, since
+	g.Floor = floor
 	return g
+}
+
+// leafFloor reads the floor of a leaf's federation policy: nil when either is absent or null.
+func leafFloor(federation json.RawMessage) (*FedFloor, bool) {
+	f, ok := leafObject(federation)
+	if !ok {
+		return nil, false
+	}
+	floor, ok := leafObject(f["floor"])
+	if !ok || floor == nil {
+		return nil, ok
+	}
+	jurors, ok1 := leafCount(floor["jurors"])
+	rate, ok2 := leafCount(floor["audit_rate_permille"])
+	auditors, ok3 := leafCount(floor["auditors_permille"])
+	protected, ok4 := leafPaths(floor["protected"])
+	if !ok1 || !ok2 || !ok3 || !ok4 {
+		return nil, false
+	}
+	return &FedFloor{Jurors: int(jurors), AuditRate: uint64(rate), Auditors: uint64(auditors), Protected: protected}, true
 }
 
 // leafObject reads an object field of a leaf: nil for absent or null.
@@ -192,18 +217,40 @@ func floorLacks(f *FedFloor, g *ChildGovernance) []string {
 	if g.Auditors < f.Auditors {
 		out = append(out, "auditors_permille")
 	}
-	if len(missingPaths(f, g)) > 0 {
+	if len(missingPaths(f, g.Protected)) > 0 {
 		out = append(out, "protected")
 	}
 	return out
 }
 
-// missingPaths are the floor's protected paths g doesn't name, by repository.
-func missingPaths(f *FedFloor, g *ChildGovernance) map[string][]string {
+// floorsShort lists the parts of floor f, in floorLacks's order, that floor below, a child's own, asks less of its
+// children than f asks of it; every part for a child with no floor.
+func floorsShort(f, below *FedFloor) []string {
+	if below == nil {
+		return []string{"jurors", "audit_rate_permille", "auditors_permille", "protected"}
+	}
+	var out []string
+	if below.Jurors < f.Jurors {
+		out = append(out, "jurors")
+	}
+	if below.AuditRate < f.AuditRate {
+		out = append(out, "audit_rate_permille")
+	}
+	if below.Auditors < f.Auditors {
+		out = append(out, "auditors_permille")
+	}
+	if len(missingPaths(f, below.Protected)) > 0 {
+		out = append(out, "protected")
+	}
+	return out
+}
+
+// missingPaths are the floor's protected paths protected doesn't name, by repository.
+func missingPaths(f *FedFloor, protected map[string][]string) map[string][]string {
 	var out map[string][]string
 	for _, repo := range slices.Sorted(maps.Keys(f.Protected)) {
 		for _, p := range f.Protected[repo] {
-			if !slices.Contains(g.Protected[repo], p) {
+			if !slices.Contains(protected[repo], p) {
 				if out == nil {
 					out = map[string][]string{}
 				}
@@ -253,7 +300,7 @@ func HoldWords(f *FedFloor, g *ChildGovernance) string {
 			parts = append(parts, fmt.Sprintf("auditors drawn for at least %d per mille of accepted tasks, and it has "+
 				"%d", f.Auditors, g.Auditors))
 		case "protected":
-			miss := missingPaths(f, g)
+			miss := missingPaths(f, g.Protected)
 			var ps []string
 			for _, repo := range slices.Sorted(maps.Keys(miss)) {
 				q := make([]string, len(miss[repo]))
@@ -270,39 +317,42 @@ func HoldWords(f *FedFloor, g *ChildGovernance) string {
 
 // childAcceptedAt is the entry of the child's log a cited child task's accept came at or after, read from its leaf by
 // exact names: its submission's entry, or for a task the child accepted on a citation of its own, that citation's; -1
-// when the leaf shows neither or can't be read so.
-func childAcceptedAt(v json.RawMessage) int64 {
+// when the leaf shows neither or can't be read so. cited says the leaf shows a citation.
+func childAcceptedAt(v json.RawMessage) (at int64, cited bool) {
 	var task map[string]json.RawMessage
 	if json.Unmarshal(v, &task) != nil || task == nil {
-		return -1
+		return -1, false
 	}
-	at := int64(-1)
+	at = -1
 	for _, k := range []string{"submission", "citation"} {
 		o, ok := leafObject(task[k])
 		if !ok {
-			return -1
+			return -1, false
 		}
 		if o == nil {
 			continue
 		}
 		e, ok := leafCount(o["entry"])
 		if !ok {
-			return -1
+			return -1, false
 		}
-		at = max(at, e)
+		at, cited = max(at, e), k == "citation"
 	}
-	return at
+	return at, cited
 }
 
 // floorSaw refuses a citation of a child task accepted before the governance the floor read of its child had stood
 // unchanged since: the child's governance changes only by its people's governance.set, which records its entry
-// (Governance.Since), so a task accepted after it was accepted under the governance its newest anchor shows.
+// (Governance.Since), so a task accepted after it was accepted under the governance its newest anchor shows. Nor does it
+// take one the child accepted on a citation of its own unless the child's floor, which that governance names too, asks
+// at least this swarm's: the child then refused it any work this swarm's floor would.
 func (s *State) floorSaw(c *Child, v json.RawMessage) error {
-	if s.floor() == nil {
+	f := s.floor()
+	if f == nil {
 		return nil
 	}
 	since := c.Governance.Since // held is refused before this, so Governance is set
-	at := childAcceptedAt(v)
+	at, cited := childAcceptedAt(v)
 	switch {
 	case at < 0:
 		return errors.New("the child task's leaf shows no submission or citation entry, so not when it was " +
@@ -311,6 +361,12 @@ func (s *State) floorSaw(c *Child, v json.RawMessage) error {
 		return fmt.Errorf("the child task's leaf shows it submitted or cited at %s's entry %d, and the governance "+
 			"its newest anchor shows at the federation floor has stood only since entry %d: work accepted before "+
 			"then isn't cited, and the child does it anew to be cited", c.ID, at, since)
+	}
+	if short := floorsShort(f, c.Governance.Floor); cited && len(short) > 0 {
+		return fmt.Errorf("%s accepted the child task on a citation of a child of its own, and its federation floor, as "+
+			"its newest anchor shows it, asks its children for less than this swarm's asks of it (%s): such work is "+
+			"cited only once the child's own floor is at least this swarm's and the child cites it again under it", c.ID,
+			strings.Join(short, ", "))
 	}
 	return nil
 }

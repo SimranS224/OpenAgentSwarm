@@ -34,31 +34,30 @@ import (
 // rejected, a rebind open, a task delegated and cited, anchors settled, after an exit too, a live swarm adopted and an
 // adoption refused, a parent.set applied and refused, and the federation policy set by vote. vectorSeeds7
 // (randomLogRules(seed, logLength45, 7), written to state7/people/) reach every situation reached7 reports of the first
-// 400 seeds: the root, admissions, each kind of change of binding and strike, keys reused, a recovery key alone, keys
-// retired, members joining and rotating to person keys, a key recovery, person.unbind open, passed, applied and
-// rejected, with a dormant seat and with a quorum, governance.set open, passed, applied, rejected and conflicted, each
-// preset applied and in policy.governance, each knob set otherwise and protected paths set, person-signed votes and
-// proposals of other types taken and refused: fresh, a day old, stale, early, at an equal round, over another choice,
-// replacing a signed vote, and unsigned over a signed vote, a signed vote on another type moved by a delegation and a
-// leave and kept by a key recovery, challenges open, heard and lapsed, with a confirmation too, task.retract rejected
-// and unheard, a retracted task open again, repo.reset cases filed, passed, applied and rejected, juror.seat open,
-// passed, applied, rejected and conflicted, juror.unseat open, passed, applied and rejected, jurors seated,
-// member.remove cases filed, by a juror too, open, passed, applied, rejected and unheard, on a short bench too, a
-// dismissal on file, checker.permit open, passed, applied, rejected and conflicted, a permit held, and the federation
-// floor's: a floor set, a child held, an anchor below the floor and one lifting a hold, a delegation refused to a held
-// child, a citation under a floor and one refused for work the child accepted before its governance stood, a cited
-// child task retracted, task.uncite applied and refused, the task it reopened cited again, and parent.set opened by a
-// person, passed, applied and rejected. Seed 400 is never picked: a push of its file was refused once, and no
-// situation needs it. No seed of the first 2,400 seats a removal on a bench, so none reaches a hold: the hold group's
-// random vectors (randomHold) do. Nor does a random log name audit in a role, so none reaches an auditor: the audit
-// group's random vectors (randomAudit) do. No seed of the first 400 has a step use a permit: the floor group's
-// vectors do.
+// 400 seeds: the root, admissions and person.admit, each kind of change of binding and strike, keys reused, a recovery
+// key alone, keys retired, members joining and rotating to person keys, a key recovery, person.unbind open, passed,
+// applied, rejected and conflicted, with a dormant seat and with a quorum, governance.set open, passed, applied,
+// rejected and conflicted, each preset applied and in policy.governance, each knob set otherwise and protected paths
+// set, person-signed votes and proposals of other types taken and refused: fresh, a day old, stale, early, at an equal
+// round, over another choice, replacing a signed vote, and unsigned over a signed vote, a signed vote on another type
+// moved by a delegation and a leave and kept by a key recovery, challenges open, heard and lapsed, with a confirmation
+// too, task.retract rejected and unheard, a retracted task open again, repo.reset cases filed, open, applied and
+// rejected, juror.seat open, passed, applied, rejected and conflicted, juror.unseat open, passed, applied and rejected,
+// jurors seated, member.remove cases filed, by a juror too, open, passed, applied, rejected and unheard, on a short
+// bench too, a dismissal on file, checker.permit open, passed, applied and rejected, a permit held, and the
+// federation floor's: a floor set, a child held, an anchor below the floor and one lifting a hold, a delegation refused
+// to a held child, a citation under a floor and one refused for work the child accepted before its governance stood, a
+// cited child task retracted, task.uncite applied and refused, the task it reopened cited again, and parent.set opened
+// by a person, applied and rejected. Seed 400 is never picked: a push of its file was refused once, and no situation
+// needs it. No seed of the first 2,400 seats a removal on a bench, so none reaches a hold: the hold group's random
+// vectors (randomHold) do. Nor does a random log name audit in a role, so none reaches an auditor: the audit group's
+// random vectors (randomAudit) do. No seed of the first 400 has a step use a permit: the floor group's vectors do.
 var (
 	vectorSeeds4 = []uint64{5, 65, 174, 259, 285, 289, 335}
 	vectorSeeds5 = []uint64{7, 16, 20, 56, 109, 126, 149, 239}
 	vectorSeeds6 = []uint64{4, 8, 13, 20, 26, 71, 134, 299}
-	vectorSeeds7 = []uint64{4, 9, 13, 34, 36, 51, 54, 58, 104, 114, 140, 151, 166, 167, 172, 173, 191, 193, 203, 209, 217,
-		242, 248, 249, 289, 290, 304, 359, 369, 384, 388}
+	vectorSeeds7 = []uint64{9, 12, 19, 21, 26, 34, 36, 44, 46, 51, 59, 61, 75, 77, 78, 84, 86, 94, 100, 101, 110, 133,
+		139, 150, 166, 185, 191, 218, 237, 247, 255, 317, 349, 363, 366, 371}
 )
 
 const logLength45 = 240
@@ -201,9 +200,9 @@ func vectorGroups() []vectorGroup {
 			"that pass it over, its seats set aside and back, the lifts, two removals of one principal, a hold a " +
 			"lift brings about, and a fair reset's step whose worker is held"},
 		{"audit", 7, auditVectors, "rules 7's auditors: the audit permission under rules 6 and 7, an auditor's " +
-			"principal's claims and submissions refused and its claims and bids released as its grant becomes " +
-			"final or a role.update gives its role audit, a released claim's runner-up, a send-back to an auditor's " +
-			"agent, the accepts drawn for and not, the tick that fixes a draw and none past it, the coin at permille " +
+			"principal's claims and submissions refused, a grant or a role.update that would make a principal with " +
+			"work in flight an auditor's refused, and conflicted as it applies or becomes final, a role its holder " +
+			"gives up at once, a revoke objected to, the accepts drawn for and not, the tick that fixes a draw and none past it, the coin at permille " +
 			"and one above, the candidates, task.audit's answers and refusals, the last round to answer and the " +
 			"lapse, a fail's challenge under retract.k 2 and 1 and a fail that stands alone, lapses that cost " +
 			"nothing, accepts taken back, a revoked auditor answering, and random audits while members work"},

@@ -5,7 +5,7 @@ A TLA+ model of rules 7's person key and constitutional voting, checked by hand 
 
 | Model | Covers | Change it with |
 |---|---|---|
-| `People.tla` | [docs/governance/constitutional.md](../../docs/governance/constitutional.md): "The person key" (binding, admission and the root, rotation, `strike`, `person.unbind`), "Statements" (the `round` window, replacement only at a greater round) and "Voting" (seats, the people rule, `min_round`, `max_round`, dormancy, the late quorum, N = 0, what cases and agents can't change), the check its Implementation plan asks for under "TLA+". `internal/state`'s `people7.go` (the plan's piece 5, "People in the state") and `constitutional7.go` (piece 6, "Constitutional voting") implement it, their functions named after its operators | a change to those sections, or to that state code |
+| `People.tla` | [docs/governance/constitutional.md](../../docs/governance/constitutional.md): "The person key" (binding, admission with its `person.admit` and the root, rotation, `strike`, `person.unbind`), "Statements" (the `round` window, replacement only at a greater round) and "Voting" (seats, the people rule, `min_round`, `max_round`, dormancy, the late quorum, N = 0, what cases and agents can't change), the check its Implementation plan asks for under "TLA+". `internal/state`'s `people7.go` (the plan's piece 5, "People in the state") and `constitutional7.go` (piece 6, "Constitutional voting") implement it, their functions named after its operators | a change to those sections, or to that state code |
 
 Each config either passes or fails with the error `check.sh` records for it. A config that fails on purpose keeps a
 counterexample reachable: `weapon-*` configs are rules the design rejects (its "Weapons kept under a flag"),

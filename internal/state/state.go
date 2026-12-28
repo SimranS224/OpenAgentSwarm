@@ -908,10 +908,12 @@ type Proposal struct {
 	// would need (sybil.md, "Seats").
 	Third []string `json:"third,omitempty"`
 	// Under rules 7 (constitutional7.go): the seats whose principal had a person key bound when it opened, sorted; each
-	// seat's counted vote's person signature; and whether its proposer's person signed it.
+	// seat's counted vote's person signature; whether its proposer's person signed it; and whether a person.unbind
+	// counts its subject's seat, which votes nothing.
 	PersonSeats    []string              `json:"person_seats,omitempty"`
 	Signed         map[string]SignedVote `json:"signed,omitempty"`
 	ProposerSigned bool                  `json:"proposer_signed,omitempty"`
+	SubjectSeat    bool                  `json:"subject_seat,omitempty"`
 	// Under rules 7, a case's (retract7.go, jurors7.go, panels7.go, hold7.go): who seats it, the electorate, a panel,
 	// the jurors or a panel and the jurors, its parties' principals, sorted, the entries its filing cites, whether it
 	// closed with no side at the quorum, the ties left out of its seats, sorted, whether it sits on the base's seats
@@ -1000,6 +1002,8 @@ type State struct {
 	scheduled []string          // tasks whose draw rounds the tick being applied fixed; not part of the state
 	windows   []string          // tasks whose claim window rounds the tick being applied fixed; not part of the state
 	assigned  []string          // tasks whose contested claim the tick being applied drew; not part of the state
+	panels    []string          // cases whose panel draws the tick being applied fixed; not part of the state
+	audits    []string          // tasks whose auditor's draw the tick being applied fixed; not part of the state
 	handed    []string          // tasks whose drawn claim the entry being applied handed to a runner-up; not state
 	blocked   []string          // tasks the entry being applied made wait for a need it reopened; not part of the state
 	undone    map[string]string // tasks whose accepted change a reset dropped, to their worker; not part of the state
@@ -1042,6 +1046,9 @@ type Effect struct {
 	// Blocked those waiting for a need the entry reopened, and Handed those whose drawn claim the entry handed to a
 	// runner-up of its draw (rules 5).
 	Windows, Assigned, Blocked, Handed []string
+	// Panels lists the cases whose panel's draw rounds this tick fixed, Audits the tasks whose auditor's draw round it
+	// fixed (rules 7).
+	Panels, Audits []string
 }
 
 // New returns an empty state; the genesis entry fills it.
@@ -1248,9 +1255,11 @@ func (s *State) Apply(index int64, id string, m proto.Message) (eff Effect, err 
 			eff.Requeued, eff.Undone, eff.Drawn, eff.Scheduled, eff.Settled = s.requeued, s.undone, s.drawn,
 				s.scheduled, s.settled
 			eff.Windows, eff.Assigned, eff.Blocked, eff.Handed = s.windows, s.assigned, s.blocked, s.handed
+			eff.Panels, eff.Audits = s.panels, s.audits
 		}
 		s.requeued, s.undone, s.drawn, s.scheduled, s.settled = nil, nil, nil, nil, nil
 		s.windows, s.assigned, s.blocked, s.handed = nil, nil, nil, nil
+		s.panels, s.audits = nil, nil
 	}()
 	meta, err := proto.Verify(m)
 	if err != nil {
@@ -1440,6 +1449,12 @@ func (s *State) Apply(index int64, id string, m proto.Message) (eff Effect, err 
 		} else {
 			err = s.read(act, &struct{}{})
 		}
+	case person.KindAdmit:
+		if s.RulesIn() >= 7 {
+			eff.Summary, err = s.admit(mem, act)
+		} else {
+			err = s.read(act, &struct{}{})
+		}
 	default:
 		// Unknown kinds are kept and shown but not interpreted, so newer agents never break older ones.
 		err = s.read(act, &struct{}{})
@@ -1455,7 +1470,6 @@ func (s *State) Apply(index int64, id string, m proto.Message) (eff Effect, err 
 	s.closeProposals(index)
 	s.settleVoters(index)
 	s.activate()
-	s.releaseAuditors()
 	return eff, nil
 }
 
@@ -1687,7 +1701,6 @@ func (s *State) tick(index int64, id string, meta proto.Meta, act proto.Action) 
 	s.closeProposals(s.Entries)
 	s.settleVoters(s.Entries)
 	s.activate()
-	s.releaseAuditors()
 	return nil
 }
 
@@ -3009,7 +3022,6 @@ func (s *State) final(index int64, id string, meta proto.Meta, act proto.Action)
 	}
 	s.settleVoters(index)
 	s.activate()
-	s.releaseAuditors()
 	return nil
 }
 

@@ -8,6 +8,7 @@ import (
 	"math/big"
 	"math/rand/v2"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -72,6 +73,12 @@ func (w *pw) schedule(pid string) uint64 {
 	return w.panelOf(pid).Round
 }
 
+// seatOf is seat k of case pid's panel from randomness rnd of the candidates left.
+func (w *pw) seatOf(rnd [32]byte, pid string, k int, left []string) string {
+	p := w.p(pid)
+	return DrawPanelSeat(rnd, w.st.filingKey(p.Type, p.Value), p.OpenedEntry, k, left)
+}
+
 // expectDraw is case pid's panel's members and those passed over after a draw at round of the seats waiting, apart
 // from the rules: each seat in order, from the candidates left, sorted (not drawn, not passed over, current and of no
 // juror's principal), its member, if it had one, passed over.
@@ -99,7 +106,7 @@ func (w *pw) expectDraw(pid string, round uint64, waiting ...int) (drawn, passed
 		if old := drawn[k-1]; old != "" {
 			passed = append(passed, old)
 		}
-		drawn[k-1] = DrawPanelSeat(rnd, pid, k, left)
+		drawn[k-1] = w.seatOf(rnd, pid, k, left)
 	}
 	return drawn, passed
 }
@@ -148,7 +155,8 @@ func panelsVectors() []vector {
 				w.wantRefused(w.vote(w.by["m00"], pid, "yes"), fmt.Sprintf("is drawn at drand round %d", d))
 				want, _ := w.expectDraw(pid, d, 1, 2, 3, 4, 5)
 				rnd, _ := TickRandomness(sigFor(d))
-				h := sha256.Sum256([]byte("oas-case-draw-7\n" + hex.EncodeToString(rnd[:]) + "\n" + pid + "\n1"))
+				h := sha256.Sum256([]byte("oas-case-draw-7\n" + hex.EncodeToString(rnd[:]) + "\nmember.remove/" +
+					w.principal(w.by["m07"]) + "\n" + strconv.FormatInt(w.p(pid).OpenedEntry, 10) + "\n1"))
 				if i := new(big.Int).Mod(new(big.Int).SetBytes(h[:]), big.NewInt(int64(len(cands)))); want[0] !=
 					cands[i.Int64()] {
 					c.t.Fatalf("seat 1 is %s, not the candidate the hash names, %s", want[0], cands[i.Int64()])
@@ -346,6 +354,27 @@ func panelsVectors() []vector {
 			}
 			w.tickTo(w.p(third).MaxRound)
 			w.want(third, "rejected") // two yes short of Q(4)
+		}},
+		{"panels/the extension of a case a panel decides, alone or with the jurors, is six hours whatever " +
+			"policy.extension_rounds says", func(c *vctx) {
+			w := c.panelWorld(12, map[string]any{"rule": ruleMargin})
+			w.pass(w.founder, "policy.set", fmt.Sprintf(`{"extension_rounds":%d}`, 2*DayRounds))
+			late := func(pid string) {
+				c.t.Helper()
+				w.tickTo(w.schedule(pid))
+				w.tickTo(w.p(pid).MaxRound - 10)
+				seats := w.voters(pid)
+				w.cast(pid, "yes", seats[:Quorum(len(seats))]...)
+				if p := w.p(pid); p.Status != "open" || p.QuorumRound != w.st.Round || p.MaxRound != w.st.Round+6*HourRounds {
+					c.t.Fatalf("the late quorum: %s, quorum round %d, max round %d, at round %d", p.Status, p.QuorumRound,
+						p.MaxRound, w.st.Round)
+				}
+			}
+			late(w.removal(w.founder, "m11"))
+			w.jurors("m00", "m01", "m02")
+			w.govern(gov("research", map[string]any{"panel": 5, "window": caseWindow}))
+			w.posted()
+			late(w.removal(w.founder, "m10"))
 		}},
 		{"panels/a candidate seated as a juror before the draw isn't drawn, and its seat is left empty when no " +
 			"other candidate is left; the tick that draws a panel fixes no other case's first draw, and the next " +

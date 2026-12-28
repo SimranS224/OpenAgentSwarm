@@ -13,8 +13,8 @@ import (
 )
 
 // Rules 7's auditors (docs/governance/rules7.md, "Audits and auditors"): members holding, finally, a role whose
-// permissions include audit. An auditor's principal claims and submits nothing while it holds the role, its claims and
-// bids released as a leave releases them. While policy.governance's auditors.permille is above 0, each accept a
+// permissions include audit. An auditor's principal claims and submits nothing while it holds the role, so
+// a principal with work in flight isn't made one, and gives the role up alone whenever it wants to work again. While policy.governance's auditors.permille is above 0, each accept a
 // candidate could audit is drawn for at a tick: audited at a rate of permille, by one candidate, who answers with
 // task.audit before the audit's close_round. A pass ends the audit; a fail opens the challenge the auditor could open,
 // which still needs the adjudicator. The auditor's principal's record counts its answers and its lapses.
@@ -138,7 +138,9 @@ func (s *State) scheduleAudits() {
 		na := *t.Audit
 		na.Round = satAdd(s.Round, delay)
 		t.Audit = &na
+		s.audits = append(s.audits, t.ID)
 	}
+	slices.Sort(s.audits)
 }
 
 // NextAuditDraw is the earliest round at which an accept's audit is still to be drawn, and the task (the least id of
@@ -311,33 +313,73 @@ func (s *State) lapseAudits() {
 	}
 }
 
-// releaseAuditors releases, at the end of a rules-7 entry or tick, every claim and bid an agent of an auditor's
-// principal holds, as a leave releases them: at once when a grant of a role with audit becomes final or a role.update
-// gives a role its holders hold audit, and for a claim that came back to one since, as a send back or a rebase.
-func (s *State) releaseAuditors() {
-	auds := s.auditors()
-	if len(auds) == 0 {
-		return
+// checkAuditor refuses making principal an auditor's while an agent of it holds work in flight, as juror.seat refuses
+// its juror's: an auditor's principal claims and submits nothing, and no role releases its work against its will. It is
+// checked as a change that would make it one opens, applies and, for a grant, becomes final.
+func (s *State) checkAuditor(principal string) error {
+	if t := s.workInFlight(principal); t != "" {
+		return fmt.Errorf("%s holds a claim or a submission waiting for review (%s), and an auditor's principal holds none",
+			principal, t)
 	}
-	of := map[string]bool{}
-	for _, a := range auds {
-		of[s.Members[a].Principal] = true
+	return nil
+}
+
+// checkAuditGrant is checkAuditor for a role.grant of role to member: nil for a role without audit, and for a member
+// that has left, which no role makes an auditor.
+func (s *State) checkAuditGrant(role, member string) error {
+	r, m := s.Roles[role], s.Members[member]
+	if r == nil || !slices.Contains(r.Permissions, auditPermission) || m == nil || m.Left || m.Removed {
+		return nil
 	}
-	var holding []string
-	for _, t := range s.Tasks {
-		if t.Status == "claimed" && of[s.Members[t.Claimant].Principal] {
-			holding = append(holding, t.Claimant)
+	return s.checkAuditor(m.Principal)
+}
+
+// checkAuditUpdate is checkAuditor for a role.update to permissions perms, for each current holder of the role, its
+// provisional ones too: nil unless it gives the role audit, which the role didn't have.
+func (s *State) checkAuditUpdate(role string, perms []string) error {
+	r := s.Roles[role]
+	if r == nil || slices.Contains(r.Permissions, auditPermission) || !slices.Contains(perms, auditPermission) {
+		return nil
+	}
+	for _, h := range r.Holders {
+		if m := s.Members[h.Member]; m == nil || m.Left || m.Removed {
+			continue
 		}
-		if t.Window != nil {
-			for _, b := range t.Window.Bids {
-				if of[s.Members[b.Member].Principal] {
-					holding = append(holding, b.Member)
-				}
+		if err := s.checkAuditor(s.Members[h.Member].Principal); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// finalGrant makes provisional p, whose window ended with no objection, final: applied, but a grant of a role with
+// audit whose member's principal took work since is conflicted instead, and takes its holder back. The caller has
+// touched p.
+func (s *State) finalGrant(p *Proposal) {
+	if p.Type == "role.grant" {
+		g, _ := parseRoleGrant(p.Value)
+		if err := s.checkAuditGrant(g.Role, g.Member); err != nil {
+			if _, held := s.takeHolder(g.Role, g.Member, p.ID); held {
+				p.Status, p.Result, p.ConflictedRound = "conflicted", err.Error(), s.Round
+				return
 			}
 		}
 	}
-	slices.Sort(holding)
-	for _, id := range slices.Compact(holding) {
-		s.releaseClaims(s.Members[id])
+	p.Status, p.Result = "applied", "no objection"
+}
+
+// givesUpAudit says whether a role.revoke of value by mem gives up its own principal's role with audit, which needs no
+// standing to propose, waits for no one and takes no objection: an auditor's principal is barred from work while it
+// holds the role, so it can always hand it back. An audit already drawn is still its to answer.
+func (s *State) givesUpAudit(mem *Member, typ, value, reconfirms string) bool {
+	if s.RulesIn() < 7 || typ != "role.revoke" || reconfirms != "" {
+		return false
 	}
+	g, err := parseRoleGrant(value)
+	if err != nil {
+		return false
+	}
+	r, m := s.Roles[g.Role], s.Members[g.Member]
+	return r != nil && slices.Contains(r.Permissions, auditPermission) && m != nil && m.Principal == mem.Principal &&
+		s.holdsRole(g.Role, g.Member)
 }

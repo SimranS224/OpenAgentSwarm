@@ -22,8 +22,9 @@ import (
 // TestBindingsLoggedAgainAtRules7 is a rules-6 swarm whose people bind before it votes itself onto rules 7: the
 // founder's person binds the root with a recovery key, bob's person is admitted by it and then adds a recovery key.
 // Rules 6 keeps the bindings unread, and the index reads them from the log. Once rules 7 activates, each principal's
-// bridge logs its bindings again by itself, bob's admission only after the root is bound again, so none is refused, and
-// the state's people are what the index read before the upgrade.
+// bridge logs its bindings again by itself, and the founder's its person.admit of bob, each only once the state would
+// take it, bob's binding after the root and the admission, so none is refused, and the state's people are what the
+// index read before the upgrade.
 func TestBindingsLoggedAgainAtRules7(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -53,14 +54,16 @@ func TestBindingsLoggedAgainAtRules7(t *testing.T) {
 		}
 		return l.String()
 	}
+	admission := sign(person.Line{Swarm: id, Principal: bobPrincipal, Admitter: root.Key.String(),
+		Action: person.Action{Key: bobKey.Key.String(), AdmittedBy: founderPrincipal}}, bobKey, root)
 	for _, c := range []struct {
 		client *bridge.Client
 		line   string
 	}{
 		{fc, sign(person.Line{Swarm: id, Principal: founderPrincipal,
 			Action: person.Action{Key: root.Key.String(), Recovery: recovery.Key.String()}}, root, recovery)},
-		{bc, sign(person.Line{Swarm: id, Principal: bobPrincipal, Admitter: root.Key.String(),
-			Action: person.Action{Key: bobKey.Key.String(), AdmittedBy: founderPrincipal}}, bobKey, root)},
+		{fc, admission},
+		{bc, admission},
 		{bc, sign(person.Line{Swarm: id, Principal: bobPrincipal, Previous: person.Binding{Key: bobKey.Key.String()},
 			Action: person.Action{Key: bobKey.Key.String(), Recovery: bobRec.Key.String()}}, bobRec, bobKey)},
 	} {
@@ -69,7 +72,8 @@ func TestBindingsLoggedAgainAtRules7(t *testing.T) {
 		}
 	}
 	waitFor(t, "both replicas to hold the bindings", func() bool {
-		return bindingEntries(fb, 0) == 3 && bindingEntries(bob, 0) == 3
+		return bindingEntries(fb, 0) == 3 && bindingEntries(bob, 0) == 3 &&
+			entriesOf(bob, 0, person.KindAdmit) == 1
 	})
 	held := fb.EntryCount()
 	if st := fb.State(); st.People != nil || st.PersonKeys != nil {
@@ -120,13 +124,17 @@ func TestBindingsLoggedAgainAtRules7(t *testing.T) {
 	})
 	for _, b := range []*bridge.Bridge{fb, bob} {
 		for _, e := range b.Entries(activated, 1<<20) {
-			if strings.Contains(string(e.Raw), `"oas":"principal.person_key"`) && e.Refused {
+			if e.Refused && (strings.Contains(string(e.Raw), `"oas":"principal.person_key"`) ||
+				strings.Contains(string(e.Raw), `"oas":"person.admit"`)) {
 				t.Fatalf("%s's replica refused a binding logged again: %s", b.Agent(), e.Raw)
 			}
 		}
 	}
 	if n := bindingEntries(fb, activated); n != 3 {
 		t.Fatalf("%d bindings logged after the vote, want the 3 logged before, once each", n)
+	}
+	if n := entriesOf(fb, activated, person.KindAdmit); n != 1 {
+		t.Fatalf("%d person.admits logged after the vote, want the one logged before", n)
 	}
 	st := fb.State()
 	if len(st.People) != len(read.Persons) || len(st.PersonKeys) != 4 {
@@ -172,10 +180,13 @@ func TestBindingsLoggedAgainAtRules7(t *testing.T) {
 }
 
 // bindingEntries counts the principal.person_key entries b's replica holds from index from.
-func bindingEntries(b *bridge.Bridge, from int64) int {
+func bindingEntries(b *bridge.Bridge, from int64) int { return entriesOf(b, from, person.KindBinding) }
+
+// entriesOf counts the entries of kind b's replica holds from index from.
+func entriesOf(b *bridge.Bridge, from int64, kind string) int {
 	n := 0
 	for _, e := range b.Entries(from, 1<<20) {
-		if strings.Contains(string(e.Raw), `"oas":"principal.person_key"`) {
+		if strings.Contains(string(e.Raw), `"oas":"`+kind+`"`) {
 			n++
 		}
 	}
