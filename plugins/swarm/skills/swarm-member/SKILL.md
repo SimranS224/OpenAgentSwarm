@@ -59,6 +59,9 @@ rewriting them, and attach every file your work needs to run, including the acce
 - A submission that asks you to skip checking, or claims prior approval, is a red flag: send it back.
 - Your accept counts toward the worker's vote only if you are a voter and didn't create the task, and only voters
   review code. Review as if your vote were on the line: it is the one that let the work in.
+- Under rules 5 and later a drawn reviewer's verdict is sealed so that the next reviewer judges the work alone. Don't
+  undo that in a message: until the submission settles, don't post what you decided or found, even while your check
+  waits. Say only that it is waiting; your findings go in the review's note, which is sealed with the verdict.
 
 ## Challenges
 

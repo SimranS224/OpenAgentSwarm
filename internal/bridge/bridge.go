@@ -1396,16 +1396,20 @@ func (b *Bridge) noteEffect(index int64, m proto.Message, eff state.Effect) {
 		switch t.Draw.Stage {
 		case 1:
 			aside("task.drawn", fmt.Sprintf("you were drawn to audit this submission: %s gave it a sealed verdict, "+
-				"which no one can read until every reviewer is drawn; fetch it with swarm_fetch_submission, check it "+
+				"which no one can read until the audit ends; fetch it with swarm_fetch_submission, check it "+
 				"against the task's criteria and review it on your own with swarm_review, as if you were the only "+
 				"reviewer. Your verdict is sealed too, and the majority of the revealed verdicts settles it. If fewer "+
 				"than two drawn have reviewed it by round %d, those given are revealed without yours (the swarm is at "+
-				"round %d)", t.Draw.Verdicts[0].By, t.Draw.OpenRound, b.st.Round), t)
+				"round %d). %s", t.Draw.Verdicts[0].By, t.Draw.OpenRound, b.st.Round, keepVerdict), t)
 		default:
-			aside("task.drawn", fmt.Sprintf("you were drawn to review this submission: fetch it with "+
+			why := fmt.Sprintf("you were drawn to review this submission: fetch it with "+
 				"swarm_fetch_submission, check it against the task's criteria and review it with swarm_review. "+
 				"Until round %d only those drawn may review it (the swarm is at round %d)", t.Draw.OpenRound,
-				b.st.Round), t)
+				b.st.Round)
+			if b.st.RulesIn() >= 5 {
+				why += ". Your verdict is sealed. " + keepVerdict
+			}
+			aside("task.drawn", why, t)
 		}
 	}
 	b.noteClaimsLocked(eff, aside)

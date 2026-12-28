@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
 )
 
@@ -239,5 +240,39 @@ func TestARevealIsNoLaggedDraw(t *testing.T) {
 	if c, ok := drawLagCheck(b.st, 7, []string{"t-1", "t-2"}); !ok || len(c.tasks) != 1 || c.tasks[0] != "t-2" ||
 		c.first[0] != 400 {
 		t.Fatalf("the draw beside it: %+v %v", c, ok)
+	}
+}
+
+// TestDrawnReviewersAreToldToKeepTheirVerdict: both rules-5 notices, a first reviewer's and an auditor's, say not to
+// post a verdict before the submission settles; under rules 4, where nothing is sealed, the notice doesn't.
+func TestDrawnReviewersAreToldToKeepTheirVerdict(t *testing.T) {
+	notice := func(b *Bridge) string {
+		t.Helper()
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		b.noteEffect(60, proto.Message{}, state.Effect{Kind: "clock.tick", Author: "host", Drawn: []string{"t-1"}})
+		for _, n := range b.inbox {
+			if n.kind == "task.drawn" {
+				return n.why
+			}
+		}
+		t.Fatalf("no drawn notice in %+v", b.inbox)
+		return ""
+	}
+	first, _ := sealedSwarm(t, "a1")
+	if why := notice(first); !strings.HasPrefix(why, "you were drawn to review") || !strings.Contains(why, keepVerdict) {
+		t.Fatalf("the first reviewer's notice: %q", why)
+	}
+	audit, task := sealedSwarm(t, "a2")
+	task.Draw.Verdicts = []state.Verdict{{By: "a1", Commitment: strings.Repeat("0", 64)}}
+	task.Draw.Stage, task.Draw.Rounds, task.Draw.Made, task.Draw.Drawn = 1, []uint64{200, 800, 1400}, 1,
+		[]string{"a2", "a3"}
+	if why := notice(audit); !strings.HasPrefix(why, "you were drawn to audit") || !strings.Contains(why, keepVerdict) {
+		t.Fatalf("the auditor's notice: %q", why)
+	}
+	open, _ := drawSwarm(t, "a2")
+	open.st.Rules = 4
+	if why := notice(open); strings.Contains(why, keepVerdict) {
+		t.Fatalf("rules 4's notice: %q", why)
 	}
 }
