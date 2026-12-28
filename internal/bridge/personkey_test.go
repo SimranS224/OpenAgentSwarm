@@ -334,4 +334,34 @@ func TestAdmitDue(t *testing.T) {
 	st.PersonKeys[pk.Fingerprint()] = &state.PersonKey{Principal: "anon:bb"}
 	st.People["anon:aa"].Admits, st.People["anon:bb"] = nil, &state.Person{Key: b1}
 	due("4")
+	delete(st.People, "anon:bb") // bound once and emptied: its first key isn't bound again, the next one is due
+	due("3")
+}
+
+// TestRelogNext logs a principal's bindings again before its admissions, and nothing once it bound a key none of them
+// leaves: what it admitted with the key before may not be its person's any more.
+func TestRelogNext(t *testing.T) {
+	k := func(seed string) string { return persontest.Ed25519(persontest.Seed(seed)).Key.String() }
+	key, other, theirs := k("next key"), k("next other"), k("next theirs")
+	bind := person.Action{Key: key}
+	for _, c := range []struct{ name, now, what string }{
+		{"the binding first", "", "binding"},
+		{"then the admission", key, "admission"},
+		{"neither once it moved on", other, ""},
+	} {
+		st := state.New()
+		st.Members["alice"] = &state.Member{ID: "alice", Principal: "anon:aa"}
+		st.Members["bob"] = &state.Member{ID: "bob", Principal: "anon:bb"}
+		st.PersonKeys = map[string]*state.PersonKey{}
+		if c.now != "" {
+			pk, _ := person.ParseKey(c.now)
+			st.PersonKeys[pk.Fingerprint()] = &state.PersonKey{Principal: "anon:aa"}
+			st.People = map[string]*state.Person{"anon:aa": {Key: c.now}}
+		}
+		b := &Bridge{st: st, cfg: Config{Agent: "alice"}, relog: &relogChain{steps: []loggedAction{{bind, "1"}},
+			admits: []loggedAdmit{{"anon:bb", theirs, "2"}}}}
+		if step, _ := b.relogNextLocked(); step.what != c.what {
+			t.Errorf("%s: %q next, want %q", c.name, step.what, c.what)
+		}
+	}
 }
