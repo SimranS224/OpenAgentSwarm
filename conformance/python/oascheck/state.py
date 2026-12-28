@@ -3855,7 +3855,7 @@ class State:
             self.floor_changed(was, self.governance().get("protected") or {})
             self.set_floor(floor_json((read_value(value, GOV_SET)["set"] or {}).get("floor")))
         elif typ == "task.retract":
-            conflict = self.retract(p)
+            self.retract(p)
         elif typ == "juror.seat":
             conflict = self.seat_juror(p)
         elif typ == "juror.unseat":
@@ -5811,18 +5811,18 @@ class State:
                 c["status"] = "lapsed"
 
     def retract(self, p):
-        """Applies a passed task.retract case, or returns why it can't."""
+        """Applies a passed task.retract case: nothing stops it, as a taken repair id gives the repair another."""
         t = self.tasks[p["value"]]
-        rid = "t-" + p["id"][2:]
-        if rid in self.tasks and t["repo"]:
-            return "the repair task's id, %s, is taken" % rid
+        rid = self.free_repair_id(p["id"])
         worker, entry = t["submission"]["by"], t["submission"]["entry"]
         for mid in self.accepters(t):
             self.score(mid, False, "accept")
         self.move_work(self.members.get(worker), "send_back")
         self.unaccept(t)
-        t["retractions"] = (t.get("retractions") or []) + [{"case": p["id"], "round": self.round, "worker": worker,
-                                                              "submission": entry}]
+        r = {"case": p["id"], "round": self.round, "worker": worker, "submission": entry}
+        if t["repo"] and rid != "t-" + p["id"][2:]:
+            r["repair"] = rid
+        t["retractions"] = (t.get("retractions") or []) + [r]
         if t["repo"]:
             self.tasks[rid] = {"origin": None, "delegation": None, "citation": None, "id": rid,
                                "title": "Repair: undo " + t["id"], "body": "", "criteria": "", "starter": False,
@@ -5832,7 +5832,15 @@ class State:
                                "draw": None, "window": None, "runners_up": None, "repairs": t["id"]}
             self.owe(self.tasks[rid])
         self.hold_dependents({t["id"]})
-        return ""
+
+    def free_repair_id(self, case):
+        """The id the repair of a case takes: the case's as a task's, or when a task has it, t- and the first ten hex
+        digits of the SHA-256 of "<case id>/<n>", for the least n from 1 whose id no task has."""
+        rid, n = "t-" + case[2:], 0
+        while rid in self.tasks:
+            n += 1
+            rid = "t-" + hashlib.sha256(("%s/%d" % (case, n)).encode()).hexdigest()[:10]
+        return rid
 
     # Rules 7's checker floor: a checker.permit adds its task to its repository's permits, and the task's next accepted
     # step uses the permit up and names it; a fair reset's returned step holds it again.
@@ -5905,7 +5913,8 @@ class State:
             return True
         if not t.get("repairs"):
             return False
-        return any("t-" + r["case"][2:] == t["id"] and by(r) for r in self.tasks[t["repairs"]].get("retractions") or [])
+        return any((r.get("repair") or "t-" + r["case"][2:]) == t["id"] and by(r)
+                   for r in self.tasks[t["repairs"]].get("retractions") or [])
 
 
 def check_log(name, entries, final_state=None, supports=SUPPORTED, default_beacon=QUICKNET):

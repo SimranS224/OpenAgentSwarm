@@ -517,7 +517,8 @@ was open, the case is conflicted.
 - for a code task, leaves the head where it is, creates a repair task, `Repair: undo t-…`, whose id is derived from the
   case's, with `repairs` naming the retracted task, and adds it to the repository's `owes`. The repair's accept takes it
   off `owes`. Reviewers' bridges check that a repair deletes or replaces the retracted task's lines, as they check
-  `OAS-Claim` today. The retracted worker's principal can't claim the repair;
+  `OAS-Claim` today. The retracted worker's principal can't claim the repair. A task that has the repair's id already
+  gives the repair another, so no task anyone creates stops a passed retraction;
 - under rules 5's work allocation, treats the tasks that need it as a reset that reopens a need does.
 
 This is the general form of the retraction erdos gets before launch, on rules 3, through its clients alone: there k
@@ -532,7 +533,9 @@ audit is its only second look.
 **As built** (challenges and `task.retract`; [protocol.md](../protocol.md#challenges-and-taskretract-rules-7) has the
 details). `evidence` names entries by log index, which a replica checks against the citing entry's own index: the state
 keeps no entry ids. A challenge's id is `c-` and its entry's short id, its case's `p-` and the entry's that opened it,
-and the repair's `t-` and the case's. Under the electorate adjudicator a case's seats are the electorate less the
+and the repair's `t-` and the case's. Short ids are 40 bits, few enough that two members can sign entries until two of
+them share one, so a repair whose id is taken derives another from the case's id and a counter, which its retraction
+records as `repair`. Under the electorate adjudicator a case's seats are the electorate less the
 parties, which is the whole bench, and its rule is the governance's `rule`. Under `jurors` a case sits on the bench,
 under `panel` on a drawn panel and under `panel+jurors` on both ([the adjudicators' As
 built](#the-state-machine-of-a-case)). A case keeps the rule and window it opened with. A case records `adjudicator`,

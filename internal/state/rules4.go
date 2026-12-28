@@ -1667,7 +1667,7 @@ func (s *State) applyProposal4(p *Proposal) {
 	case "governance.set":
 		s.setGovernance(p.Value)
 	case "task.retract":
-		conflict = s.retract(p)
+		s.retract(p)
 	case "juror.seat":
 		conflict = s.seatJuror(p)
 	case "juror.unseat":

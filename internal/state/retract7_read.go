@@ -110,7 +110,7 @@ func (s *State) RetractedStep(repair string) (RepoStep, bool) {
 		return RepoStep{}, false
 	}
 	rs := s.Tasks[t.Repairs].Retractions
-	i := slices.IndexFunc(rs, func(r Retraction) bool { return repairID(r.Case) == repair })
+	i := slices.IndexFunc(rs, func(r Retraction) bool { return r.RepairID() == repair })
 	if i < 0 {
 		return RepoStep{}, false
 	}
