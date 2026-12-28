@@ -515,6 +515,9 @@ no cap takes a third filing of a case it dismissed twice (`r7-research-panel`, 7
   tried. Research's panel is 2 here, not 7, to keep the draws few, so the model can't show what the design says of
   research, that only a panel the faction holds whole removes an honest member over the jurors' no: with 2 panel seats
   and 3 jurors by two-thirds, even a whole faction panel can't.
+- The wait between a case passing and its final checkpoint: a passed case applies in the entry that decides it. So the
+  refusal of a second reset while one is passed isn't here; the conflict of a reset whose first step to drop was
+  accepted anew since it opened is (`acc` in the case and its effect).
 - What a hold refuses beyond filing, challenging, confirming, voting and resubmitting (claims, reviews, draws,
   vouching, sealed verdicts), and the repair task itself (a flag on the retracted task). Credit is one per accept, and
   review records are the set of (principal, task) pairs a reversal moved.

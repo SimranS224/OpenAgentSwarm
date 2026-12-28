@@ -314,9 +314,22 @@ func TestOneVoterIsWokenToProposeAReset(t *testing.T) {
 	st.Proposals["p-1"] = &state.Proposal{ID: "p-1", Type: "repo.reset", Value: "lib@1", Status: "open"}
 	b := &Bridge{st: st, cfg: Config{Agent: "a0"}, repoChecks: map[string]repoCheck{"lib": {Head: hexOf('b'),
 		Broken: broken}}}
-	b.firstSeen = map[string]time.Time{"reset " + hexOf('b'): time.Now().Add(-time.Hour)}
+	seen := func() {
+		b.firstSeen = map[string]time.Time{"reset " + broken.Head: time.Now().Add(-100 * time.Hour)}
+	}
+	seen()
 	if ok, why, _ := b.actionable(); ok && strings.Contains(why, "propose") {
 		t.Fatal("woken to propose a reset that is already being voted on")
+	}
+	st.Proposals["p-1"].Status, st.Rules = "passed", 3
+	seen()
+	if ok, why, _ := b.actionable(); !ok || !strings.Contains(why, "propose repo.reset") {
+		t.Fatalf("woken for %q beside a passed reset under rules 3, want to propose one", why)
+	}
+	st.Rules = 7
+	seen()
+	if ok, why, _ := b.actionable(); ok && strings.Contains(why, "propose repo.reset") {
+		t.Fatal("woken to propose a reset rules 7 refuses, as one that passed waits for its final checkpoint")
 	}
 }
 

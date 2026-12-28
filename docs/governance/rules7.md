@@ -569,8 +569,10 @@ before.
 **As built** (fair resets; [protocol.md](../protocol.md#fair-resets-rules-7) has the details). A reset case is seated as
 a `task.retract` case is, with the same window, rule, panel and short bench, and while no governance is set the base's
 apply: the electorate, two-thirds and `member.remove`'s window. It counts toward its filer's three filings, one per
-repository is open as under rules 3, and it isn't re-confirmed: a reset whose repository changed meanwhile conflicts and
-is filed anew, with its parties and seats as they are then. It may name `evidence`, 0 to 10 entries logged before it,
+repository is open as under rules 3, none opens while another has passed and waits for its final checkpoint, and it
+isn't re-confirmed: a reset whose repository changed meanwhile, or whose first step to drop was submitted after it
+opened, conflicts and is filed anew, with its parties and seats as they are then. So no vote on one accept undoes the
+next one of the same commit. It may name `evidence`, 0 to 10 entries logged before it,
 which a reset refiled within `refile.rounds` of a dismissed one of the same repository needs. Every reset applied under
 rules 7 is a fair one, one proposed before rules 7 activated included. A dropped step stands for its task while the task
 is accepted on that step's submission; a step whose task has moved on (retracted and done again, accepted on a child's

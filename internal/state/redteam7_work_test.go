@@ -328,7 +328,9 @@ func TestRedTeam7WorkAResetMovesNoReturnedWorkersRecord(t *testing.T) {
 
 // A reset whose repository changed meanwhile conflicts, so it never judges an accept it wasn't opened on. The leaf it
 // is held to is the head and the count of steps, which the same commit accepted again restores: while one passed reset
-// waits for its final checkpoint a second opens on the same step, and it applies to the accept that replaced it.
+// waited for its final checkpoint a second opened on the same step, and it applied to the accept that replaced it. No
+// second opens now while one is passed; one filed once it applied judges what stands then (the vectors reach the
+// conflict through a reset opened under rules 6, which let two wait at once).
 func TestRedTeam7WorkAResetJudgesOnlyTheAcceptItWasOpenedOn(t *testing.T) {
 	redTeamWork(t, func(c *vctx) {
 		f := c.fedWorld(9, func(g *Genesis) { g.Rules = 7; g.Policy.Lease = 2 * DayRounds })
@@ -341,7 +343,7 @@ func TestRedTeam7WorkAResetJudgesOnlyTheAcceptItWasOpenedOn(t *testing.T) {
 		w.cast(first, "yes", w.voters(first)...)
 		w.forced(w.p(first).MinRound)
 		w.want(first, "passed")
-		second := w.reset(o[1], 1)
+		w.wantRefused(w.proposeErr(o[1], "repo.reset", "core@1"), "a reset of core passed ("+first+")")
 		f.final()
 		w.want(first, "applied")
 		redo := w.by["m02"]
@@ -349,18 +351,10 @@ func TestRedTeam7WorkAResetJudgesOnlyTheAcceptItWasOpenedOn(t *testing.T) {
 		w.settle(tid)
 		w.submitCode(redo, tid, 'b')
 		w.acceptNow(tid)
-		for _, a := range w.voters(second) {
-			if w.p(second).Status == "open" {
-				mustOK(t, w.vote(a, second, "yes"))
-			}
-		}
-		w.forced(max(w.p(second).MinRound, w.st.Round+1))
-		if w.p(second).Status == "passed" {
-			f.final()
-		}
-		if p := w.p(second); p.Status != "conflicted" || w.st.Tasks[tid].Status != "accepted" {
-			t.Errorf("the reset opened on m01's accept is %s; m02's accept since is %s, retractions %+v", p.Status,
-				w.st.Tasks[tid].Status, w.st.Tasks[tid].Retractions)
+		filer := w.outsiders(tid)[0]
+		second := w.p(w.reset(filer, 1))
+		if !slices.Contains(second.Parties, w.principal(redo)) || second.OpenedEntry <= w.st.Tasks[tid].Submission.Entry {
+			t.Errorf("the reset filed after m02's accept: %+v", second)
 		}
 	})
 }

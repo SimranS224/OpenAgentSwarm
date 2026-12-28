@@ -2980,8 +2980,9 @@ class State:
         if keep >= len(self.repos[name]["steps"]):
             raise rule("%s has %d steps; a reset keeps fewer" % (name, len(self.repos[name]["steps"])))
         for o in self.proposals.values():
-            if o["status"] == "open" and o["type"] == "repo.reset" and o["value"].partition("@")[0] == name:
-                raise rule("a reset of %s is already being voted on" % name)
+            if o["status"] in (("open", "passed") if self.rules_in() >= 7 else ("open",)) and \
+                    o["type"] == "repo.reset" and o["value"].partition("@")[0] == name:
+                raise rule("a reset of %s is already being voted on, or passed and waits to apply" % name)
 
     def no_identical(self, typ, value):
         for o in self.proposals.values():
@@ -3856,7 +3857,7 @@ class State:
             if repo is None or keep >= len(repo["steps"]):
                 conflict = "nothing after step %d left to drop" % keep
             elif self.rules_in() >= 7:
-                self.fair_reset(repo, keep, p)
+                conflict = self.fair_reset(repo, keep, p)
             else:
                 self.reset_repo(repo, keep, p["id"])
         elif typ in ("child.create", "child.retire", "child.rebind", "child.adopt", "parent.set"):
@@ -5759,7 +5760,10 @@ class State:
     def fair_reset(self, repo, keep, p):
         """Applies a passed rules-7 reset case: the head moves back; the first dropped step is retracted, with no
         repair; each later one goes back to its worker, or reopens when its worker is gone; a step whose task has moved
-        on is left."""
+        on is left. Returns why it conflicts when the first dropped step was submitted after p opened."""
+        if repo["steps"][keep]["entry"] > p["opened_entry"]:
+            return "step %d of %s was submitted at entry %d, after the reset opened at entry %d" % (
+                keep + 1, repo["name"], repo["steps"][keep]["entry"], p["opened_entry"])
         dropped = repo["steps"][keep:]
         rec = {"proposal": p["id"], "round": self.round, "from": repo["head"], "kept": keep, "dropped": dropped}
         repo["steps"] = repo["steps"][:keep]
@@ -5793,6 +5797,7 @@ class State:
         repo["resets"].append(rec)
         self.requeue_stale(repo)
         self.hold_dependents(off)
+        return ""
 
     def give_back(self, t):
         """Accepted step t goes back to its worker to rebase, its credit and count standing for replay_rounds."""

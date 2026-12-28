@@ -2853,8 +2853,11 @@ step it drops ([governance/rules7.md](governance/rules7.md#fair-resets), "Fair r
 7 activated and applied after it is applied this way too.
 
 **The case.** A `proposal.create` of `repo.reset` reads as under rules 4: `value` `<repo>@<k>`, one open per
-repository, its precondition the `repo/<name>` leaf, so a step accepted meanwhile conflicts it. Rules 7 also refuses one
-that names `reconfirms`, since a case is filed anew with its parties and seats as they are then, and one whose author
+repository, its precondition the `repo/<name>` leaf, so a step accepted meanwhile conflicts it. Under rules 7 one is refused too
+while another reset of the repository is `passed` and waits for its final checkpoint, since it would judge a step the
+first is about to drop. That leaf reads the same once a dropped commit is accepted again, so a passed reset also
+conflicts when the first step it drops has an `entry` after the entry the reset opened at: it was voted on an accept
+since taken back. Rules 7 also refuses one that names `reconfirms`, since a case is filed anew with its parties and seats as they are then, and one whose author
 has 3 challenges open and cases filed open or passed, an open or passed reset case among them. It may name
 `evidence`, 0 to 10 distinct indexes of entries logged before it, read by exact names as a removal's, which it records
 and a refiling needs ([Jurors and cases](#jurors-and-cases-rules-7)). Its parties are the

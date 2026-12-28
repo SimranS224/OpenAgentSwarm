@@ -937,6 +937,12 @@ func (s *State) checkChange4(typ, value string) (rule, window, subject string, e
 					return "", "", "", fmt.Errorf("a reset of %s is already being voted on (%s)", name, other.ID)
 				}
 			}
+			if s.RulesIn() >= 7 && other.Status == "passed" && other.Type == "repo.reset" {
+				if r, _, _ := ParseReset(other.Value); r == name {
+					return "", "", "", fmt.Errorf("a reset of %s passed (%s) and applies once a final checkpoint covers "+
+						"it: another is filed on what it leaves", name, other.ID)
+				}
+			}
 		}
 		return ruleMajority, typ, "", nil
 	case "child.create", "child.retire", "child.rebind", "child.adopt", "parent.set":
@@ -1656,7 +1662,7 @@ func (s *State) applyProposal4(p *Proposal) {
 			break
 		}
 		if s.RulesIn() >= 7 {
-			s.fairReset(repo, keep, p)
+			conflict = s.fairReset(repo, keep, p)
 			break
 		}
 		s.resetRepo(repo, keep, p.ID)
