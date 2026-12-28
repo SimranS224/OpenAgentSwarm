@@ -3729,7 +3729,7 @@ export const PAGES: Row[] = [
     landmark: h1("Governance health"),
     says: old
       ? /needs a newer index/
-      : /Reversals[\s\S]*its accept stood[\s\S]*reopened[\s\S]*Removals[\s\S]*not cited[\s\S]*after the offense it cites, challenge c-[0-9a-f]{10}[\s\S]*Escalations[\s\S]*came to need a person[\s\S]*Member reports[\s\S]*It decides nothing[\s\S]*surge[\s\S]*Review latency[\s\S]*p90[\s\S]*Reviewer disagreement[\s\S]*Vote agreement[\s\S]*By chance[\s\S]*52%[\s\S]*The largest bloc holds 3 of the \d+ seats a removal of \S+ opened now would have\. \d+ seats voting no stop a removal every other seat backs\.[\s\S]*beyond chance/,
+      : /Reversals[\s\S]*its accept stood[\s\S]*reopened[\s\S]*Removals[\s\S]*not cited[\s\S]*after the offense it cites, challenge c-[0-9a-f]{10}[\s\S]*Escalations[\s\S]*came to need a person[\s\S]*Member reports[\s\S]*It decides nothing[\s\S]*surge[\s\S]*Review latency[\s\S]*p90[\s\S]*which reviewers report below[\s\S]*Reviewer disagreement[\s\S]*Accepts and check times[\s\S]*accept verdicts 1,286[\s\S]*said a check time 1,241[\s\S]*faster than their check 2[\s\S]*accepted at most 9 min after the change was submitted; its check said 21 min[\s\S]*none listed doesn.t show the checks ran[\s\S]*Vote agreement[\s\S]*By chance[\s\S]*52%[\s\S]*The largest bloc holds 3 of the \d+ seats a removal of \S+ opened now would have\. \d+ seats voting no stop a removal every other seat backs\.[\s\S]*beyond chance/,
     lacks: /\bNaN\b|undefined|Infinity|bloc alone can stop/,
     act: old ? undefined : governanceByKeyboard,
   },
@@ -3738,7 +3738,7 @@ export const PAGES: Row[] = [
     path: (s) => s.handle === "newborn" && `${s.base}/governance/health`,
     landmark: h1("Governance health"),
     says: old ? /needs a newer index/ : /No accepted work has been undone[\s\S]*No vote to remove a member has closed[\s\S]*No task has come to need a person[\s\S]*No member has been reported[\s\S]*Review latency/,
-    lacks: /Reviewer disagreement|Vote agreement|\bNaN\b/,
+    lacks: /Reviewer disagreement|Vote agreement|Accepts and check times|which reviewers report|\bNaN\b/,
   },
   {
     name: "governance health the index doesn't serve",
@@ -4055,7 +4055,8 @@ export const PAGES: Row[] = [
           await expect(p.locator(".post .verb", { hasText: /^gave a sealed verdict$/ })).toHaveCount(1);
           await expect(p.locator(".post .verb.accepted", { hasText: /^revealed an accept$/ })).toHaveCount(1);
           await expect(p.getByText(/gave a sealed verdict on attempt 1, hidden until its review's verdicts are revealed together/)).toHaveCount(1);
-          await expect(p.getByText(/revealed a verdict: accept/)).toHaveCount(1);
+          await expect(p.getByText(/revealed a verdict: accept, its check ran 21 min by its own account/)).toHaveCount(1);
+          await expect(p.locator(".post-head", { hasText: /revealed an accept · its check ran 21 min by its own account/ })).toHaveCount(1);
           await expect(p.locator(".task-tags")).toContainText("accept revealed by");
         },
     lacks: /sent the work back|sent attempt 1 back/,

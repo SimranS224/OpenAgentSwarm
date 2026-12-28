@@ -461,6 +461,8 @@ export type Post = {
   member?: string;
   /** A vote whose choice and reason stay hidden until its proposal's tally shows. */
   hidden?: boolean;
+  /** How long a verdict's author said its bridge's check of the code submission ran, in seconds: its own word. */
+  check_seconds?: number;
 };
 
 export type FileStat = { path: string; added: number; removed: number; binary?: boolean };
@@ -547,6 +549,7 @@ export type Governance = {
   needs_human: number;
   review_latency: LatencyDay[];
   reviewer_disagreement?: { scored: number; overturned: number; rate_permille: number };
+  check_times?: CheckTimes;
   votes?: {
     proposals: number;
     pairs: { member: string; with: string; shared: number; agreed: number; chance_permille?: number }[];
@@ -601,6 +604,25 @@ export type EscalationDay = {
   surge?: boolean;
   reports_capped?: number;
   reports_ignored?: number;
+};
+
+/** Accepts of code submissions set against the check times their reviewers reported, which no rules check. */
+export type CheckTimes = {
+  accepts: number;
+  reported: number;
+  faster: number;
+  untimed?: number;
+  flagged: FasterAccept[];
+};
+
+/** An accept logged before the check its reviewer reported could have finished. */
+export type FasterAccept = {
+  task: string;
+  reviewer: string;
+  entry: number;
+  at?: string;
+  check_seconds: number;
+  within_seconds: number;
 };
 
 export type LatencyDay = { day: string; reviews: number; median_seconds: number; p90_seconds: number };

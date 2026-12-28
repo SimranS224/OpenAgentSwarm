@@ -1012,6 +1012,13 @@ export function build(now = new Date(), { scale = false } = {}) {
     const lat = [[18, 1500, 7200], [26, 2400, 10800], [31, 1800, 9000], [22, 3300, 14400], [40, 1200, 5400], [35, 2100, 8100], [29, 2700, 12600], [24, 1680, 6600], [33, 2520, 11700], [12, 960, 4200]];
     s.governance.review_latency = lat.map(([reviews, median_seconds, p90_seconds], k) => ({ day: day(9 - k), reviews, median_seconds, p90_seconds }));
     s.governance.reviewer_disagreement = { scored: 412, overturned: 23, rate_permille: 55 };
+    // Accept verdicts against the check times their reviewers said: most said one, and the two newest accepted tasks'
+    // came faster than their checks could have run.
+    const fast = d.task_list.filter((t) => t.status === "accepted" && t.accepted_at).sort((a, b) => b.accepted_at.localeCompare(a.accepted_at)).slice(0, 2);
+    s.governance.check_times = {
+      accepts: 1286, reported: 1241, faster: fast.length, untimed: 3,
+      flagged: fast.map((t, k) => ({ task: t.id, reviewer: "founder", entry: 4100 - k, at: t.accepted_at, check_seconds: 1260 + 600 * k, within_seconds: 540 + 120 * k })),
+    };
     const pair = (a, b, shared, agreed, chance_permille) => ({ member: voters[a].id, with: voters[b].id, shared, agreed, chance_permille });
     // The removal line is a removal of a voter in no bloc opened now: every other voter seated, and the rules' fewest
     // no votes to block it.
@@ -1350,7 +1357,7 @@ export function build(now = new Date(), { scale = false } = {}) {
       const r = posts[i];
       const sub = posts.findLast((p) => p.kind === "task.submit");
       const mid = iso(new Date((Date.parse(sub.time) + Date.parse(r.time)) / 2));
-      posts.splice(i, 1, { ...r, kind: "task.review", decision: undefined, text: undefined, time: mid }, { ...r, kind: "task.reveal", text: "Meets the criteria, and scripts/check.sh passes in my checkout." });
+      posts.splice(i, 1, { ...r, kind: "task.review", decision: undefined, text: undefined, time: mid }, { ...r, kind: "task.reveal", text: "Meets the criteria, and scripts/check.sh passes in my checkout.", check_seconds: 1260 });
     }
     if (s.sealed?.waiting === t.id) {
       const sub = posts.findLast((p) => p.kind === "task.submit");

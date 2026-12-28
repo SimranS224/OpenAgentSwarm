@@ -1,6 +1,7 @@
 package index
 
 import (
+	"encoding/json"
 	"sort"
 	"strings"
 	"time"
@@ -39,6 +40,9 @@ type Post struct {
 	Artifacts []state.Artifact `json:"artifacts,omitempty"`
 	Proposal  string           `json:"proposal,omitempty"`
 	Member    string           `json:"member,omitempty"`
+	// CheckSeconds is how long a verdict's author said its own check of the code submission ran, on a review that
+	// shows its decision or a reveal: the reviewer's word, which no rules check.
+	CheckSeconds uint64 `json:"check_seconds,omitempty"`
 	// Hidden marks a vote whose choice and reason stay hidden until its proposal's tally shows, as bridges do.
 	Hidden bool `json:"hidden,omitempty"`
 }
@@ -212,6 +216,7 @@ func (l *threadLog) add(st *state.State, index int64, id string, m *proto.Messag
 		Rationale string           `json:"rationale"`
 		Name      string           `json:"name"`
 		Result    string           `json:"result"`
+		Seconds   json.RawMessage  `json:"check_seconds"`
 	}
 	a.Decode(&f)
 	p := &Post{Index: index, Kind: a.Kind, Actor: meta.Author, To: meta.To, Thread: m.ContextID,
@@ -244,6 +249,9 @@ func (l *threadLog) add(st *state.State, index int64, id string, m *proto.Messag
 		p.Task, p.Decision = f.Task, f.Decision
 		if p.Text == "" {
 			p.Text = clip(strings.TrimSpace(f.Note), maxPostText)
+		}
+		if tk := st.Tasks[f.Task]; tk != nil && tk.Repo != "" && f.Decision != "" {
+			p.CheckSeconds, _ = checkSeconds(f.Seconds)
 		}
 	case "task.audit": // rules 7: a drawn auditor's pass or fail of an accepted task
 		p.Task, p.Decision = f.Task, f.Result
