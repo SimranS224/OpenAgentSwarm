@@ -1989,11 +1989,13 @@ func runBridge(args []string) error {
 	if *dir == "" {
 		return errors.New("--dir is required")
 	}
+	checkLock := bridge.PassedCheckLock()
 	bridge.HideEnvironment()
 	b, err := bridge.Open(*dir)
 	if err != nil {
 		return err
 	}
+	b.ShareChecks(checkLock)
 	ctx, cancel := ctxWithSignals()
 	defer cancel()
 	return b.Serve(ctx)

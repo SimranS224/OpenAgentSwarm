@@ -78,6 +78,9 @@ var envUnlisted = map[string]string{
 	"CARGO_HOME":            "a toolchain's own setting, not oas's: a repository check's sandbox opens the folder it names under home",
 	"RUSTUP_HOME":           "a toolchain's own setting, not oas's: a repository check's sandbox opens the folder it names under home",
 	"NVM_DIR":               "a toolchain's own setting, not oas's: a repository check's sandbox opens the folder it names under home",
+	"LISTEN_PID":            "systemd sets it for a bridge whose unit passes it the machine's check lock (OpenFile=)",
+	"LISTEN_FDS":            "systemd sets it for a bridge whose unit passes it the machine's check lock (OpenFile=)",
+	"LISTEN_FDNAMES":        "systemd sets it for a bridge whose unit passes it the machine's check lock (OpenFile=)",
 }
 
 var cmdGroups = []docGroup{

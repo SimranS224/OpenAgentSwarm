@@ -18,6 +18,9 @@ func lockFile(f *os.File) error {
 	return err
 }
 
+// closeOnExec has nothing to do: a program started here inherits only what it is given.
+func closeOnExec(int) {}
+
 func unlockFile(f *os.File) error {
 	return windows.UnlockFileEx(windows.Handle(f.Fd()), 0, 1, 0, &windows.Overlapped{})
 }
