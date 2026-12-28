@@ -70,6 +70,7 @@ type Health struct {
 	OK      string `json:"ok"`
 	Ready   bool   `json:"ready"`
 	Loading int    `json:"loading"`
+	Warm    bool   `json:"warm"`
 }
 
 type param struct {
@@ -101,8 +102,9 @@ var routes = []route{
 		about: "Answers {\"ok\": \"yes\"} while the index serves, for a monitor, and whether it has loaded the swarms it follows: for a minute or two after it starts it hasn't, and answers the directory and every read of a swarm with 503 (Loading) meanwhile.",
 		body:  reflect.TypeFor[Health]()},
 	{path: "/v1/readyz", id: "readyz", tag: "Service", summary: "Whether the index has loaded the swarms it follows",
-		about: "For a load balancer or a monitor: 200, as /v1/healthz, once the index has read every host's catalog and loaded each swarm it follows (or, when a catalog can't be read, two minutes after it started); until then 503 (Loading), as the directory and every read of a swarm answer.",
-		body:  reflect.TypeFor[Health](), errors: []string{"Loading"}},
+		about:  "For a load balancer or a monitor: 200, as /v1/healthz, once the index has read every host's catalog and loaded each swarm it follows (or, when a catalog can't be read, two minutes after it started); until then 503 (Loading), as the directory and every read of a swarm answer. With warm=1, 200 only once the index is also warm (Health.warm), for a load balancer choosing between two indexes: until then 503 (Loading) while the index serves every read.",
+		params: []param{{name: "warm", in: "query", typ: "string", about: "1: answer 200 only once the index is warm."}},
+		body:   reflect.TypeFor[Health](), errors: []string{"Loading"}},
 	{path: "/v1/openapi.json", id: "openapi", tag: "Service", summary: "This document",
 		about: "The API as an OpenAPI 3.1 document, built from the index's own Go types."},
 	{path: "/v1/stats", id: "stats", tag: "Directory", summary: "Counters across every swarm",
@@ -791,6 +793,7 @@ var fieldDocs = map[string]string{
 	"Health.ok":      `Always "yes".`,
 	"Health.ready":   "Whether the index has loaded the swarms it follows: read every host's catalog and replayed each swarm's log it keeps, or, when a catalog can't be read, waited two minutes from its start. Until it has, the directory and every read of a swarm answer 503 (Loading).",
 	"Health.loading": "How many swarms it is loading now: before it is ready, those the hosts' catalogs listed so far; after, any it has just begun to follow.",
+	"Health.warm":    "Whether a read finds every swarm the index follows as it should: ready, each swarm's copy of the log has caught up with its host since the index started (unless the host isn't answering), and each swarm's governance and people views have read the whole log, which takes minutes on a long one after a start. /v1/readyz?warm=1 answers 200 only once it is.",
 
 	"Stats.swarms":             "Swarms the index lists, followed or not.",
 	"Stats.followed":           "Swarms the index follows and checks.",

@@ -1,6 +1,7 @@
 package index
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,13 +23,9 @@ import (
 // what waited for a person and what members reported, and how long reviews took. Most of it is about the state as it
 // stood at an entry (who was a member when a report was logged, when a task reached needs-human, when a proposal
 // closed), which the replica's state, at the log's end, no longer says, and replaying a long log per read would cost
-// seconds. So the index replays the log once more, on a state of its own, kept per swarm while its governance or its
-// people (people.go, which its view and proposals show) are read: each read takes it on from where the last left off,
-// and refresh drops one left unread for GovernanceIdle.
-
-// GovernanceIdle is how long a swarm's governance replay, and the state it holds, is kept unread; the next read after
-// replays the log from its genesis again.
-const GovernanceIdle = time.Hour
+// seconds. So the index replays the log once more, on a state of its own, kept per swarm for its governance and its
+// people (people.go, which its view and proposals show): warmGovernance takes it on from where it left off as the log
+// grows, so a read finds it at the replica's head.
 
 // governanceBudget bounds how long one read replays: a long log is read across reads, each answering with what it
 // has read so far and saying so.
@@ -194,8 +191,6 @@ type VoteBloc struct {
 
 // govReplay is a swarm's log replayed for its governance view.
 type govReplay struct {
-	used atomic.Int64 // when a read last asked for it, in Unix nanoseconds
-
 	mu      sync.Mutex
 	st      *state.State
 	next    int64  // entries applied or refused
@@ -361,8 +356,9 @@ func (g *govReplay) advanceInSlices(b *bridge.Bridge, supports int, budget time.
 		if slice.After(until) {
 			slice = until
 		}
+		before := g.next
 		g.advance(b, supports, slice)
-		done := !g.behind || g.stuck
+		done := !g.behind || g.stuck || g.next == before // an entry it couldn't read is read again at the next read
 		g.mu.Unlock()
 		if done || time.Now().After(until) {
 			return
@@ -1003,19 +999,90 @@ func (x *Index) governance(id string) (*govReplay, *bridge.Bridge) {
 	if t.gov == nil {
 		t.gov = &govReplay{}
 	}
-	t.gov.used.Store(time.Now().UnixNano())
 	return t.gov, t.b
 }
 
-// forgetIdleGovernance drops the governance replays no read has asked for in GovernanceIdle before now.
-func (x *Index) forgetIdleGovernance(now time.Time) {
-	x.mu.Lock()
-	defer x.mu.Unlock()
-	for _, t := range x.swarms {
-		if t.gov != nil && now.Sub(time.Unix(0, t.gov.used.Load())) > GovernanceIdle {
-			t.gov = nil
+// warmEvery is how often warmGovernance takes the replays on once each has reached its replica's head.
+const warmEvery = 5 * time.Second
+
+// warmGovernance keeps every followed swarm's governance replay at its replica's head from the moment the index is
+// ready, so the first governance or people read after a start, or on an index a failover has just turned to, answers
+// at once rather than while the whole log is replayed, which takes minutes on a long one.
+func (x *Index) warmGovernance(ctx context.Context) {
+	for ctx.Err() == nil {
+		if x.ready.Load() && !x.warmPass() {
+			continue
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(warmEvery):
 		}
 	}
+}
+
+// warmPass takes every followed swarm's governance replay on for one budget, notes whether the index is warm, and says
+// whether each replay is at its replica's head.
+func (x *Index) warmPass() bool {
+	x.mu.Lock()
+	ids := make([]string, 0, len(x.swarms))
+	for id, t := range x.swarms {
+		if t.b != nil {
+			ids = append(ids, id)
+		}
+	}
+	x.mu.Unlock()
+	all := true
+	for _, id := range ids {
+		g, b := x.governance(id)
+		if g == nil {
+			continue
+		}
+		if st := b.Shared(); st != nil && st.SwarmID != "" {
+			g.advanceInSlices(b, st.Supports(), governanceBudget)
+			all = all && g.settled.Load()
+		}
+	}
+	x.warmed.Store(x.warm())
+	return all
+}
+
+// warm says whether a reader would find every followed swarm as it should: its replica has held its host's log since
+// the index began following it, unless its host isn't answering, its rules are ones this build applies, and its
+// governance replay is at the replica's head. /v1/readyz?warm=1 waits for it, so a failover or a rollout turns readers
+// to an index only once it is. It takes each bridge's lock, so health answers read what the last warm pass found.
+func (x *Index) warm() bool {
+	if !x.ready.Load() {
+		return false
+	}
+	x.mu.Lock()
+	list := make([]*tracked, 0, len(x.swarms))
+	for _, t := range x.swarms {
+		if t.b != nil {
+			list = append(list, t)
+		}
+	}
+	x.mu.Unlock()
+	for _, t := range list {
+		p := t.b.Progress()
+		if p.FrozenRules != 0 {
+			return false
+		}
+		if p.HostSize > 0 && p.Entries >= p.HostSize {
+			t.level.Store(true)
+		} else if !t.level.Load() && p.Error == "" {
+			return false
+		}
+		if p.Entries == 0 {
+			continue // a host that never answered: nothing to read yet
+		}
+		x.mu.Lock()
+		g := t.gov
+		x.mu.Unlock()
+		if g == nil || !g.settled.Load() {
+			return false
+		}
+	}
+	return true
 }
 
 // serveGovernance answers GET /v1/swarms/{id}/governance: the replay taken on first, then the view kept for what it

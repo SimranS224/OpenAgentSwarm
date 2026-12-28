@@ -106,4 +106,13 @@ func TestRestartWithTheHostDownServesTheKeptCopy(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("with the host down, its address: %d %s", rec.Code, rec.Body)
 	}
+	// A load balancer's check: warm once the kept copy's governance replay has read it, though its host is down.
+	if err := waitFor(30*time.Second, func() bool {
+		y.warmPass()
+		rec := httptest.NewRecorder()
+		y.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/v1/readyz?warm=1", nil))
+		return rec.Code == http.StatusOK
+	}); err != nil {
+		t.Fatalf("with the host down, never warm: %v", err)
+	}
 }

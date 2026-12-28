@@ -475,21 +475,6 @@ func TestGovernanceLatencyRanks(t *testing.T) {
 	}
 }
 
-// TestGovernanceForgetsIdleReplays drops a swarm's replay, with the state it holds, once no read has asked for it in
-// GovernanceIdle, and keeps one read since.
-func TestGovernanceForgetsIdleReplays(t *testing.T) {
-	x := quiet(New(t.TempDir(), nil))
-	now := time.Now()
-	idle, read := &govReplay{}, &govReplay{}
-	idle.used.Store(now.Add(-GovernanceIdle - time.Second).UnixNano())
-	read.used.Store(now.Add(-GovernanceIdle + time.Second).UnixNano())
-	x.swarms["idle"], x.swarms["read"] = &tracked{gov: idle}, &tracked{gov: read}
-	x.forgetIdleGovernance(now)
-	if x.swarms["idle"].gov != nil || x.swarms["read"].gov != read {
-		t.Fatalf("after forgetting: idle %v, read %v", x.swarms["idle"].gov, x.swarms["read"].gov)
-	}
-}
-
 // TestVoteBlocsBeyondChance makes no bloc of voters who agree because everyone voted yes, and one of voters who voted
 // no together on the one proposal the rest passed.
 func TestVoteBlocsBeyondChance(t *testing.T) {

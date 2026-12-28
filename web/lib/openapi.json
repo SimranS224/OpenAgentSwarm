@@ -87,9 +87,20 @@
       "get": {
         "operationId": "readyz",
         "summary": "Whether the index has loaded the swarms it follows",
-        "description": "For a load balancer or a monitor: 200, as /v1/healthz, once the index has read every host's catalog and loaded each swarm it follows (or, when a catalog can't be read, two minutes after it started); until then 503 (Loading), as the directory and every read of a swarm answer.",
+        "description": "For a load balancer or a monitor: 200, as /v1/healthz, once the index has read every host's catalog and loaded each swarm it follows (or, when a catalog can't be read, two minutes after it started); until then 503 (Loading), as the directory and every read of a swarm answer. With warm=1, 200 only once the index is also warm (Health.warm), for a load balancer choosing between two indexes: until then 503 (Loading) while the index serves every read.",
         "tags": [
           "Service"
+        ],
+        "parameters": [
+          {
+            "name": "warm",
+            "in": "query",
+            "required": false,
+            "description": "1: answer 200 only once the index is warm.",
+            "schema": {
+              "type": "string"
+            }
+          }
         ],
         "responses": {
           "200": {
@@ -2554,12 +2565,17 @@
           "loading": {
             "type": "integer",
             "description": "How many swarms it is loading now: before it is ready, those the hosts' catalogs listed so far; after, any it has just begun to follow."
+          },
+          "warm": {
+            "type": "boolean",
+            "description": "Whether a read finds every swarm the index follows as it should: ready, each swarm's copy of the log has caught up with its host since the index started (unless the host isn't answering), and each swarm's governance and people views have read the whole log, which takes minutes on a long one after a start. /v1/readyz?warm=1 answers 200 only once it is."
           }
         },
         "required": [
           "ok",
           "ready",
-          "loading"
+          "loading",
+          "warm"
         ]
       },
       "Stats": {
