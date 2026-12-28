@@ -401,15 +401,15 @@ workers needn't be the shortest and may hold a filing the attack doesn't need.
 |---|---|---|---|---|---|---|---|
 | `r7-small` | small trusted, `small` |  | `Safety`, `Capture`, `Liveness`, `Steps` | pass | 278,353 (753,649) | 13 | 16 s |
 | `r7-small-work` | small trusted, `small-work` |  | the same | pass | 33,226 (111,591) | 13 | 3 s |
-| `r7-small-juror` | small trusted, `small-juror` |  | `Safety`, `NoPurge`, `NoRetractGood`, `Liveness`, `Steps` | pass | 3,969,478 (10,746,788) | 14 | 3 min 42 s |
-| `r7-open` | open public, `open` |  | `Safety`, `Capture`, `Liveness`, `Steps` | pass | 27,819,686 (77,861,430) | 15 | 46 min 53 s |
+| `r7-small-juror` | small trusted, `small-juror` |  | `Safety`, `NoPurge`, `NoRetractGood`, `Liveness`, `Steps` | pass | 3,977,930 (10,904,313) | 14 | 3 min 31 s |
+| `r7-open` | open public, `open` |  | `Safety`, `Capture`, `Liveness`, `Steps` | pass | 27,827,096 (78,095,010) | 15 | 26 min 20 s |
 | `r7-open-work` | open public, `open-work` |  | the same | pass | 543,187 (2,021,779) | 17 | 43 s |
-| `r7-open-away` | open public, `open-away` |  | the same | pass | 2,565,616 (9,023,528) | 13 | 2 min 59 s |
-| `r7-open-hold` | open public, `open-hold` |  | the same | pass | 7,215,636 (25,164,805) | 16 | 21 min 53 s |
-| `r7-open-bench` | open public, `open-bench` |  | the same | pass | 1,514,096 (3,672,179) | 14 | 66 s |
-| `r7-research` | research, `research` |  | the same | pass | 9,274,213 (28,689,662) | 16 | 8 min 48 s |
+| `r7-open-away` | open public, `open-away` |  | the same | pass | 2,566,020 (9,133,267) | 13 | 2 min 53 s |
+| `r7-open-hold` | open public, `open-hold` |  | the same | pass | 7,215,260 (25,242,836) | 16 | 97 min 55 s |
+| `r7-open-bench` | open public, `open-bench` |  | the same | pass | 1,514,096 (3,674,771) | 14 | 61 s |
+| `r7-research` | research, `research` |  | the same | pass | 9,277,489 (28,689,662) | 16 | 9 min 31 s |
 | `r7-research-work` | research, `research-work` |  | the same | pass | 12,341 (36,121) | 13 | 2 s |
-| `r7-live` | small trusted, `small` |  | `CaseClosesT`, `HoldLiftsT`, `ChallengeSettlesT`, `OffenderRemovedT` | pass | 278,353 (753,649) | 13 | 101 s |
+| `r7-live` | small trusted, `small` |  | `CaseClosesT`, `HoldLiftsT`, `ChallengeSettlesT`, `OffenderRemovedT` | pass | 278,267 (760,155) | 13 | 147 s |
 | `r7-live-work` | small trusted, `small-work` |  | `CaseClosesT`, `HoldLiftsT`, `ChallengeSettlesT` | pass | 33,226 (111,591) | 13 | 13 s |
 | `r7-live-leave` | small trusted, `small-leave` |  | `CaseClosesT`, `HoldLiftsT`, `OffenderRemovedT` | pass | 2,664 (5,681) | 9 | 2 s |
 | `r7-live-silent` | small trusted, `small` | `Prompt` off | `OffenderRemovedT` | violated, 3 entries, then stuttering |  |  | 4 s |
@@ -434,10 +434,11 @@ workers needn't be the shortest and may hold a filing the attack doesn't need.
 | `r7-reach-short` | small trusted, `small-leave` |  | `NoFallback` | violated, 2 entries |  |  | 1 s |
 
 The refiling cap was later corrected to count per filing principal where a bench decides (before, anyone's dismissals
-spent it for everyone, so an ally's sham filings closed the case to an honest filer). With it every config above but
-`r7-small-juror`, `r7-open`, `r7-open-away`, `r7-open-hold`, `r7-open-bench`, `r7-research` and `r7-live` was run again,
-on a laptop with 2 workers, and gave the result listed; those seven haven't been, and their rows are the cap's before.
-The passing ones' distinct states (generated) are now 278,267 (760,155) for `r7-small`, 33,290 (112,596) for
+spent it for everyone, so an ally's sham filings closed the case to an honest filer). With it every config above was run
+again, and gave the result listed. `r7-small-juror`, `r7-open`, `r7-open-away`, `r7-open-hold`, `r7-open-bench`,
+`r7-research` and `r7-live` ran on a laptop with 5 workers at low priority, beside other work, and their rows are those
+runs', times included; the others ran on it with 2 workers, and their rows' counts are the cap's before.
+The passing ones' distinct states (generated) among those others are now 278,267 (760,155) for `r7-small`, 33,290 (112,596) for
 `r7-small-work` and `r7-live-work`, 545,887 (2,096,937) for `r7-open-work`, 12,341 (38,583) for `r7-research-work` and
 2,664 (5,711) for `r7-live-leave`, at the same depths. `r7-reach-refiler`'s time is the laptop's.
 

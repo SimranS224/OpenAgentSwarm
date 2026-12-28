@@ -139,7 +139,7 @@ minutes together. Steps are those of TLC's traces, which with several workers ne
 | `bind-faction` | `bind-faction` | `FactionAdmits` | the same | pass | 508,300 (3,208,226) | 14 | 2 min 42 s |
 | `vote` | `vote` |  | the same | pass | 197,256 (674,493) | 15 | 61 s |
 | `cases` | `cases` |  | the same | pass | 541,210 (1,730,313) | 15 | 2 min 17 s |
-| `unbind` | `unbind` |  | the same | not run since the rules' correction; before it, pass | 1,364,129 (6,139,322) | 15 | 6 min 59 s |
+| `unbind` | `unbind` |  | the same | pass, with 5 workers | 1,510,729 (7,015,648) | 15 | 4 min 36 s |
 | `dodge` | `dodge` |  | the same | pass | 13,129 (56,280) | 14 | 4 s |
 | `stolen` | `stolen` |  | the same | pass | 25 (74) | 6 | 1 s |
 | `theft` | `theft` |  | the same | pass | 213,844 (744,829) | 14 | 64 s |
