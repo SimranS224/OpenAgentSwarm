@@ -1,13 +1,16 @@
 package bridge
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -411,4 +414,26 @@ func TestAKeptBuildGoesBackToAnOlderBase(t *testing.T) {
 	check("t-5", change("t-5"), 1) // the build is already at this step, but the second, now undone, added to it
 	repo.advance(b, map[string]string{"src/notes.txt": "a step in its place\n"})
 	check("t-6", change("t-6"), 2)
+}
+
+// TestTheBridgeLogsHowAPrepareAndACheckEnd reads the bridge's log after a check that passed and one that failed: a
+// prepare can take hours, and the report that says how it ended goes with its submission. The log has no output.
+func TestTheBridgeLogsHowAPrepareAndACheckEnd(t *testing.T) {
+	noSandbox(t)
+	repo := newCodeRepo(t, preparedRepo)
+	b := repo.reviewer()
+	var logged bytes.Buffer
+	b.log = log.New(&logged, "", 0)
+	base := repo.steps[0].Head
+	good := repo.change(map[string]*string{"src/answer.sh": ptr("answer() { echo 42; } #\n")}, "right")
+	bad := repo.change(map[string]*string{"src/answer.sh": ptr("answer() { echo 41; }\n")}, "wrong")
+	verified(t, b, b.submitForTest("t-1", good))
+	verified(t, b, b.submitForTest("t-2", bad))
+	want := regexp.MustCompile("^prepare on " + base + ": started, at most " + DefaultPrepareTimeout.String() + "\nprepare on " + base +
+		`: passed \(exit 0\) after \d+s\ncheck of ` + regexp.QuoteMeta(checkKey(good)) +
+		` in lib: passed \(exit 0\) after \d+s\ncheck of ` + regexp.QuoteMeta(checkKey(bad)) +
+		` in lib: failed \(exit 1\) after \d+s\n$`)
+	if !want.MatchString(logged.String()) {
+		t.Fatalf("the log:\n%swant\n%s", logged.String(), want)
+	}
 }
