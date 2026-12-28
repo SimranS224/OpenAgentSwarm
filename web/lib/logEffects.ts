@@ -120,14 +120,16 @@ export function entryEffects(e: EntryView, action: Record<string, unknown>, d: A
     case "task.review":
       if (!e.decision)
         return [
-          ["A sealed verdict on ", task, ": it names neither its decision nor its note, only a commitment to both, which its author reveals once every reviewer is drawn."],
+          ["A sealed verdict on ", task, ": it names neither its decision nor its note, only a commitment to both, which its author reveals with the review's other verdicts once the last is in or its time runs out."],
           ["The task's status doesn't change."],
         ];
       return e.decision === "accept" ? accepted(task, d.rules ?? 1, review, d) : sentBack(task, review.sendBacks, !!e.text);
     case "task.reveal":
       return [
         [who, ` reveals its sealed verdict on `, task, `: ${e.decision === "accept" ? "accept" : "send back"}.`],
-        ["Once no verdict on the submission is left sealed, it settles on the revealed ones: accepted when more than half accept, else sent back."],
+        [
+          "Once no verdict on the submission is left sealed, it settles on the revealed ones: accepted when more than half accept, else sent back. An accept of a code change whose repository's head moved while its verdicts waited lands nothing: the submission goes back to its worker to rebase.",
+        ],
       ];
     case "task.reopen":
       return [[task, " opens again."]];

@@ -123,7 +123,7 @@ const BID_SLACK = 3_000;
  * renew, submit or release, or the task's claimant now, is who won it, and a holder that won a draw and gives the claim
  * up, or lets it lapse, hands it to a runner-up. `relabel` gives the thread posts these read differently.
  */
-function inferred(task: TaskDetail, d: Detail, posts: Post[], now: number): { implied: StoryPost[]; relabel: Map<number, Partial<StoryPost>> } {
+function inferred(task: TaskDetail, d: Detail, posts: Settled[], now: number): { implied: StoryPost[]; relabel: Map<number, Partial<StoryPost>> } {
   const out: StoryPost[] = [];
   const relabel = new Map<number, Partial<StoryPost>>();
   const repo = task.repo ?? task.change?.repo;
@@ -139,7 +139,8 @@ function inferred(task: TaskDetail, d: Detail, posts: Post[], now: number): { im
   const windowMs = d.charter?.claim_window_seconds ? d.charter.claim_window_seconds * 1000 : undefined;
   const drawMs = (d.charter?.claim_draw_seconds ?? 0) * 1000;
   const live = task.status === "claimed" || task.status === "submitted";
-  const acts = posts.filter((p) => ACTIONS.has(p.kind));
+  // A rules-5 accept that landed nothing is the thread's own requeue, timed by the reveal that settled it.
+  const acts = posts.filter((p) => ACTIONS.has(p.kind) || (p.kind === "task.requeue" && p.settled));
 
   let state: "open" | "claimed" | "submitted" | "done" = "open";
   let holder: string | undefined;
@@ -166,6 +167,7 @@ function inferred(task: TaskDetail, d: Detail, posts: Post[], now: number): { im
   for (let i = 0; i <= acts.length; i++) {
     const p: Post | undefined = acts[i];
     const t = p ? ms(p.time)! : now;
+    const settledBack = p?.kind === "task.requeue";
     if (state === "submitted" && pending?.head && (p ? p.kind !== "task.review" : task.status !== "submitted")) {
       const ts = ms(pending.time)!;
       const own = pending.base ? taskOf.get(pending.base) : undefined;
@@ -173,7 +175,13 @@ function inferred(task: TaskDetail, d: Detail, posts: Post[], now: number): { im
       const hit = landed.find(
         (l) => l.at >= ts && l.at <= t && l.id !== own && !(p && l.at === t && (p.kind !== "task.submit" || (next !== undefined && next !== l.id))),
       );
-      if (hit) {
+      if (settledBack) {
+        if (hit) relabel.set(p.index, { landed: { id: hit.id, title: hit.title } });
+        state = "claimed";
+        holder = pending.actor;
+        leased = p;
+        pending = undefined;
+      } else if (hit) {
         const r: StoryPost = { index: pending.index + 0.5, time: iso(hit.at), kind: "task.requeue", actor: pending.actor, harness: pending.harness, landed: { id: hit.id, title: hit.title } };
         out.push(r);
         state = "claimed";
@@ -301,7 +309,7 @@ function inferred(task: TaskDetail, d: Detail, posts: Post[], now: number): { im
 /** The task's story: its timed posts with the steps they imply, its attempts, and its thread with rules 5's bids read as
  * bids. */
 export function storyOf(task: TaskDetail, d: Detail, now: number): Story {
-  const base = settled(task.thread, task.status);
+  const base = settled(task);
   const { implied, relabel } = inferred(task, d, storyPosts(task, base), now);
   const re = <P extends Post>(p: P): P => {
     const r = relabel.get(p.index);

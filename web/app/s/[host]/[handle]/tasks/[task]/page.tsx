@@ -363,7 +363,16 @@ export default async function TaskPage({ params }: Props) {
             </ul>
             {task.status === "submitted" && (task.reviewers?.length ?? 0) > 0 && (
               <p className="faint" style={{ fontSize: 13.5, marginTop: 10 }}>
-                Waiting for a review from <Names d={d} ids={task.reviewers!.map((r) => r.id)} total={task.reviewers_total} />.{" "}
+                {task.review?.stage === "audit" && task.review.verdicts?.length ? (
+                  <>
+                    Waiting for verdicts from <Names d={d} ids={task.reviewers!.map((r) => r.id)} total={task.reviewers_total} and="and" />, drawn to check{" "}
+                    {clip(task.review.verdicts[0], 40)}&apos;s.{" "}
+                  </>
+                ) : (
+                  <>
+                    Waiting for a review from <Names d={d} ids={task.reviewers!.map((r) => r.id)} total={task.reviewers_total} />.{" "}
+                  </>
+                )}
                 {earning && credited.length > 0 && credited.length < task.reviewers!.length && (
                   <>Only an accept from {credited.join(" or ")} counts toward {task.worker}&apos;s vote.</>
                 )}

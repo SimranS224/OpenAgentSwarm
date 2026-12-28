@@ -28,6 +28,7 @@ import type { Detail, Task } from "@/lib/types";
 import { spelled } from "@/lib/segment";
 import { onErdos } from "@/lib/claims";
 import intro from "@/components/SwarmIntro.module.css";
+import { waitJoin } from "@/lib/settle";
 
 export const revalidate = 30;
 
@@ -139,7 +140,7 @@ export default async function SwarmOverview({ params }: Props) {
                         {w.send_backs ? ` · sent back ${w.send_backs}× before` : ""}
                         {(w.waiting_for?.length ?? 0) > 0 && (
                           <>
-                            {" "}· waiting for <Names d={d} ids={w.waiting_for!} total={w.reviewers_total} />
+                            {" "}· waiting for <Names d={d} ids={w.waiting_for!} total={w.reviewers_total} and={waitJoin(w)} />
                           </>
                         )}
                       </div>

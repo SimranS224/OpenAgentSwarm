@@ -14,6 +14,7 @@ import type { Detail, Diff, Read, TaskDetail } from "@/lib/types";
 import { changed, wordDiff } from "@/lib/worddiff";
 import { AttemptStepper, type AttemptMeta } from "./AttemptStepper";
 import s from "./Attempts.module.css";
+import { SealedReview } from "./SealedReview";
 
 /** Attempts whose code is read at most, the latest; older ones still show what they said and how they were answered. */
 const MAX_READ = 12;
@@ -120,7 +121,7 @@ export async function Attempts({ d, task, attempts, ctx, now }: { d: Detail; tas
           ) : a.outcome === "waiting" ? (
             <li className={s.waitBeat}>
               waiting for a review for <b>{span(secondsBetween(a.at, nowIso))}</b>
-              {a.sealed ? `: ${a.sealed === 1 ? "a sealed verdict is" : `${a.sealed} sealed verdicts are`} in, revealed once every reviewer is drawn` : ""}
+              {a.sealed ? <SealedReview d={d} review={task.review} sealed={a.sealed} /> : null}
             </li>
           ) : null}
           {a.lapsed && (

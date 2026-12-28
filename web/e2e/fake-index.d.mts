@@ -85,9 +85,9 @@ export type FakeSwarm = {
    * waits for its draw, is open, passed, failed (cases7's lapsed challenge) and lapsed, counted or excused. */
   audited?: { auditor: string; held: string; juror: string; sibling?: string; waiting: string; open: string; pass: string; fail: string; missed: string; excused: string };
   floorTasks?: { permitted: string; unpermitted: string; held: string; refused: string };
-  /** On big, rules 5's sealed reviews: an accepted task settled by its reviewer's revealed verdict, and a waiting task
-   * with a sealed verdict in. */
-  sealed?: { accepted: string; waiting: string };
+  /** On big, rules 5's sealed reviews: an accepted task settled by its reviewer's revealed verdict, a waiting task
+   * with a sealed verdict in, and a task whose revealed accept went back to rebase. */
+  sealed?: { accepted: string; waiting: string; rebased: string };
   /** On big, rules 5's contests: an accepted task its worker bid for beside `opener`'s claim and won in the draw, and a
    * claimed task `bidder` bids for now, its window open. */
   contested?: { won: string; opener: string; live: string; bidder: string };
