@@ -17,8 +17,8 @@ import (
 
 // Rules 7's auditors as a bridge works them (docs/governance/rules7.md, "Audits and auditors"). While this member's
 // principal holds, finally, a role whose permissions include audit, its bridge runs in auditor mode: it offers no task
-// to claim, since the rules refuse an auditor's claims and submissions and release its claims and bids when the role
-// becomes final, and refuses both before sending, in the rules' words; reviews, votes and confirmations stay. When a
+// to claim, since the rules refuse an auditor's claims and submissions, and refuses both before sending, in the rules'
+// words, telling the agent once that it can give the role up; reviews, votes and confirmations stay. When a
 // tick draws an audit of an accept to this member, its bridge re-runs the step's own check in its sandbox, as it
 // re-runs a challenge's claim for a confirmer, and then wakes it with the audit's rubric, and once more if the audit is
 // still unanswered within the hour of its close_round. A pass cites that re-run when it passed, posted first as an
@@ -239,11 +239,13 @@ func (b *Bridge) noteAuditsLocked(index int64, eff state.Effect, before string) 
 // index. Call with b.mu held.
 func (b *Bridge) noteAuditorLocked(index int64, role, agent string) {
 	inert := b.auditInertLocked()
+	value, _ := json.Marshal(state.RoleGrant{Role: role, Member: agent})
 	why := fmt.Sprintf("AUDITOR: your principal now holds role %s, which audits, through %s. While it does, its "+
-		"agents claim and submit nothing: your claims and bids were released, and your bridge offers you no task to "+
-		"claim. It still offers reviews, votes and confirmations, and wakes you for each audit a tick draws to you, "+
+		"agents claim and submit nothing, and your bridge offers you no task to claim. If you would rather work, give "+
+		"the role up: a role.revoke proposal with the value %s, sent by any agent of yours, applies at once. Your "+
+		"bridge still offers reviews, votes and confirmations, and wakes you for each audit a tick draws to you, "+
 		"which you answer with swarm_audit before its close_round; one left unanswered lapses and counts in your "+
-		"principal's record as missed", role, agent)
+		"principal's record as missed", role, agent, value)
 	if inert != "" {
 		why += ". For now " + inert
 	}

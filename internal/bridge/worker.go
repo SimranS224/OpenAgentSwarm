@@ -378,10 +378,11 @@ func (b *Bridge) dueLocked(key string, r int, step time.Duration, now time.Time,
 	return now.Sub(at) >= time.Duration(r)*step
 }
 
-// openResetLocked is the open reset proposal for a repository, if any. Call with b.mu held.
+// openResetLocked is the reset of a repository being voted on, if any, or under rules 7 one that passed and waits for
+// its final checkpoint, as another isn't filed until it applies. Call with b.mu held.
 func (b *Bridge) openResetLocked(repo string) string {
 	for _, p := range b.st.Proposals {
-		if p.Status == "open" && p.Type == "repo.reset" {
+		if p.Type == "repo.reset" && (p.Status == "open" || p.Status == "passed" && b.st.RulesIn() >= 7) {
 			if name, _, _ := state.ParseReset(p.Value); name == repo {
 				return p.ID
 			}

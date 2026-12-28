@@ -1,10 +1,13 @@
 package state
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
@@ -42,12 +45,21 @@ type Confirmation struct {
 }
 
 // Retraction is one entry of a task's retractions: the case that retracted the task, its round, and the worker and
-// entry of the accepted submission it took back.
+// entry of the accepted submission it took back. Repair is its repair task's id when the case's own (repairID) was taken.
 type Retraction struct {
 	Case       string `json:"case"`
 	Round      uint64 `json:"round"`
 	Worker     string `json:"worker"`
 	Submission int64  `json:"submission"`
+	Repair     string `json:"repair,omitempty"`
+}
+
+// RepairID is the id of the repair task the retraction created, if it created one.
+func (r Retraction) RepairID() string {
+	if r.Repair != "" {
+		return r.Repair
+	}
+	return repairID(r.Case)
 }
 
 const (
@@ -347,19 +359,19 @@ func (s *State) setChallenge(cid string, c *Challenge) {
 	s.Challenges = cs
 }
 
-// retract applies a passed task.retract case, or says why it can't. Its precondition held, so the task is the
-// accepted one the case judged.
-func (s *State) retract(p *Proposal) (conflict string) {
+// retract applies a passed task.retract case. Its precondition held, so the task is the accepted one the case judged,
+// and nothing stops it: a task that took the repair's id gives the repair another.
+func (s *State) retract(p *Proposal) {
 	t := s.Tasks[p.Value]
-	rid := repairID(p.ID)
-	if _, taken := s.Tasks[rid]; taken && t.Repo != "" {
-		return "the repair task's id, " + rid + ", is taken"
-	}
 	worker, entry := t.Submission.By, t.Submission.Entry
 	s.revertRecords(t)
 	s.unaccept(t)
-	t.Retractions = append(slices.Clone(t.Retractions), Retraction{Case: p.ID, Round: s.Round, Worker: worker,
-		Submission: entry})
+	r := Retraction{Case: p.ID, Round: s.Round, Worker: worker, Submission: entry}
+	rid := s.freeRepairID(p.ID)
+	if t.Repo != "" && rid != repairID(p.ID) {
+		r.Repair = rid
+	}
+	t.Retractions = append(slices.Clone(t.Retractions), r)
 	if t.Repo != "" {
 		repair := &Task{ID: rid, Title: "Repair: undo " + t.ID, Creator: p.Proposer, Status: "open",
 			CreatedAt: s.Entries, Thread: p.Thread, Repo: t.Repo, Repairs: t.ID}
@@ -367,7 +379,6 @@ func (s *State) retract(p *Proposal) (conflict string) {
 		s.owe(repair)
 	}
 	s.holdDependents(map[string]string{t.ID: worker})
-	return ""
 }
 
 // unaccept takes back t's accept, as a reset or a retraction does: its worker's accepted count and the credit it gave,
@@ -397,8 +408,19 @@ func (s *State) takeBack(worker, task string) {
 	}
 }
 
-// repairID is the id of the repair task a case creates: the case's, as a task's.
+// repairID is the id of the repair task a case creates, unless a task has it already: the case's, as a task's.
 func repairID(caseID string) string { return "t-" + strings.TrimPrefix(caseID, "p-") }
+
+// freeRepairID is the id the repair of case caseID takes now: repairID's, or when a task has it, t- and the first ten
+// hex digits of the SHA-256 of "<case id>/<n>", for the least n from 1 whose id no task has.
+func (s *State) freeRepairID(caseID string) string {
+	id := repairID(caseID)
+	for n := 1; s.Tasks[id] != nil; n++ {
+		sum := sha256.Sum256([]byte(caseID + "/" + strconv.Itoa(n)))
+		id = ShortID("t-", hex.EncodeToString(sum[:]))
+	}
+	return id
+}
 
 // owe puts repair t on its repository's owes, and paid takes it off: a repository owes each repair not accepted.
 func (s *State) owe(t *Task) {
@@ -436,7 +458,7 @@ func (s *State) retractedFrom(t *Task, principal string) bool {
 		return false
 	}
 	return slices.ContainsFunc(s.Tasks[t.Repairs].Retractions, func(r Retraction) bool {
-		return repairID(r.Case) == t.ID && by(r)
+		return r.RepairID() == t.ID && by(r)
 	})
 }
 

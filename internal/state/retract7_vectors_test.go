@@ -2,12 +2,15 @@ package state
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/earakely-scale/OpenAgentSwarm/internal/person/persontest"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/proto"
 )
 
 // Rules 7's challenges and task.retract (retract7.go): the vectors here drive task.challenge and task.confirm to each
@@ -125,6 +128,57 @@ func (w *pw) split(pid string) {
 		}
 		mustOK(w.t, w.vote(a, pid, choice))
 	}
+}
+
+// squatPin and challengePin are the message ids that give the two entries of the squatted repair's vector ids with the
+// same first ten hex digits, as it is written to conformance: a birthday search over about two million signed messages
+// found them. Changing anything those messages are signed over needs new ones, which -update looks for and names.
+const (
+	squatPin     = "000000000000000000000000000087a0"
+	challengePin = "00000000000000000000000000063e1d"
+)
+
+// collide applies a's action x, then b's action y, whose ids share their first ten hex digits, which it returns: with
+// the pinned message ids where those give such ids, else with y's id made to, which no written vector may hold.
+func (w *pw) collide(a *actor, x any, xPin string, b *actor, y any, yPin string) string {
+	w.t.Helper()
+	sign := func(by *actor, act any, mid string) (string, proto.Message) {
+		m, err := proto.NewMessage(w.st.SwarmID, act, "")
+		mustOK(w.t, err)
+		m.MessageID = mid
+		mustOK(w.t, proto.Sign(&m, proto.Meta{Swarm: w.st.SwarmID, Author: by.id, N: by.n + 1, Prev: by.last}, by.key))
+		id, _, err := proto.ID(m)
+		mustOK(w.t, err)
+		return id, m
+	}
+	xid, xm := sign(a, x, xPin)
+	yid, ym := sign(b, y, yPin)
+	if ShortID("", xid) != ShortID("", yid) {
+		if *update {
+			seen := [2]map[string]string{{}, {}}
+			for i := 0; ; i++ {
+				mid := fmt.Sprintf("%032x", i)
+				id, _ := sign([]*actor{a, b}[i%2], []any{x, y}[i%2], mid)
+				seen[i%2][ShortID("", id)] = mid
+				if other := seen[1-i%2][ShortID("", id)]; other != "" {
+					w.t.Fatalf("pin message ids %s and %s, the odd one for %v", mid, other, y)
+				}
+			}
+		}
+		n := len("sha256:") + 10
+		yid = xid[:n] + yid[n:]
+	}
+	for _, e := range []struct {
+		by *actor
+		id string
+		m  proto.Message
+	}{{a, xid, xm}, {b, yid, ym}} {
+		_, err := w.applyTx(w.index, e.id, e.m)
+		mustOK(w.t, err)
+		w.index++
+		e.by.n, e.by.last = e.by.n+1, e.id
+	}
+	return ShortID("", xid)
 }
 
 func retractVectors() []vector {
@@ -395,6 +449,39 @@ func retractVectors() []vector {
 			w.want(reset, "applied")
 			if r := w.st.Tasks[rid]; r.Status != "open" || !slices.Equal(w.st.Repos["core"].Owes, []string{rid}) {
 				c.t.Fatalf("a reset dropped the repair %+v, and the repository owes %v", r, w.st.Repos["core"].Owes)
+			}
+		}},
+		{"retract/a task that took the repair's id gives the repair another, derived with a counter, and is no " +
+			"repair itself", func(c *vctx) {
+			w := c.resetWorld(7, 1, 2*DayRounds)
+			worker := w.by["m00"]
+			tid := w.step(worker, 'a')
+			o := w.outsiders(tid)
+			short := w.collide(o[1], map[string]any{"oas": "task.create", "title": "squat"}, squatPin,
+				o[0], map[string]any{"oas": "task.challenge", "task": tid,
+					"evidence": []int64{w.st.Tasks[tid].Submission.Entry}}, challengePin)
+			pid := w.heard("c-" + short)
+			w.decideCase(pid, "yes")
+			w.want(pid, "applied")
+			sum := sha256.Sum256([]byte(pid + "/1"))
+			rid := "t-" + hex.EncodeToString(sum[:])[:10]
+			r, squat := w.st.Tasks[rid], w.st.Tasks[repairID(pid)]
+			if r == nil || r.Repairs != tid || !slices.Equal(w.st.Repos["core"].Owes, []string{rid}) ||
+				w.st.Tasks[tid].Retractions[0].Repair != rid || squat.Repairs != "" || squat.Title != "squat" {
+				c.t.Fatalf("the repair %+v, the task with the case's id %+v, core %+v", r, squat, w.st.Repos["core"])
+			}
+			if step, ok := w.st.RetractedStep(rid); !ok || step.Task != tid {
+				c.t.Fatalf("the step %s repairs: %+v, %v", rid, step, ok)
+			}
+			w.wantRefused(w.claimBy(worker, rid), "a retraction took back")
+			mustOK(c.t, w.claimBy(worker, squat.ID))
+			fixer := w.by["m03"]
+			mustOK(c.t, w.claimBy(fixer, rid))
+			w.settle(rid)
+			w.submitCode(fixer, rid, 'c')
+			w.acceptNow(rid)
+			if owes := w.st.Repos["core"].Owes; len(owes) != 0 {
+				c.t.Fatalf("core owes %v once its repair is accepted", owes)
 			}
 		}},
 		{"retract/a case its seats don't answer is unheard, and a reset while it's open conflicts it and lapses " +

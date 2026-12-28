@@ -814,6 +814,9 @@ func (s *State) checkChange4(typ, value string) (rule, window, subject string, e
 		if exists := s.Roles[r.Name] != nil; exists != (typ == "role.update") {
 			return "", "", "", fmt.Errorf("%s of role %q, which exists: %v", typ, r.Name, exists)
 		}
+		if err := s.checkAuditUpdate(r.Name, r.Permissions); err != nil {
+			return "", "", "", err
+		}
 		return ruleMajority, typ, "", nil
 	case "role.delete":
 		if s.Roles[value] == nil {
@@ -846,6 +849,11 @@ func (s *State) checkChange4(typ, value string) (rule, window, subject string, e
 		}
 		if held := s.holdsRole(g.Role, m.ID); held != (typ == "role.revoke") {
 			return "", "", "", fmt.Errorf("%s of %s, who holds it: %v", typ, g.Role, held)
+		}
+		if typ == "role.grant" {
+			if err := s.checkAuditGrant(g.Role, m.ID); err != nil {
+				return "", "", "", err
+			}
 		}
 		return ruleLazy, typ, m.Principal, nil
 	case "member.admit":
@@ -935,6 +943,12 @@ func (s *State) checkChange4(typ, value string) (rule, window, subject string, e
 			if other.Status == "open" && other.Type == "repo.reset" {
 				if r, _, _ := ParseReset(other.Value); r == name {
 					return "", "", "", fmt.Errorf("a reset of %s is already being voted on (%s)", name, other.ID)
+				}
+			}
+			if s.RulesIn() >= 7 && other.Status == "passed" && other.Type == "repo.reset" {
+				if r, _, _ := ParseReset(other.Value); r == name {
+					return "", "", "", fmt.Errorf("a reset of %s passed (%s) and applies once a final checkpoint covers "+
+						"it: another is filed on what it leaves", name, other.ID)
 				}
 			}
 		}
@@ -1133,7 +1147,8 @@ func (s *State) changedLeaves(p *Proposal) []string {
 
 func (s *State) propose4(index int64, id string, mem *Member, typ, value, rationale, reconfirms string,
 	ps *person.PersonSig, ev []int64) (string, error) {
-	if !s.canLead(mem) && !s.jurorFiles(mem, typ) {
+	givesUp := s.givesUpAudit(mem, typ, value, reconfirms)
+	if !s.canLead(mem) && !s.jurorFiles(mem, typ) && !givesUp {
 		return "", errors.New("proposing needs " + s.earnHint())
 	}
 	var old *Proposal
@@ -1171,7 +1186,7 @@ func (s *State) propose4(index int64, id string, mem *Member, typ, value, ration
 		return "", err
 	}
 	for _, oid := range slices.Sorted(maps.Keys(s.Proposals)) {
-		if other := s.Proposals[oid]; other.Status == "open" && other.Type == typ && other.Value == value {
+		if other := s.Proposals[oid]; other.Status == "open" && other.Type == typ && other.Value == value && !givesUp {
 			return "", errors.New("an identical proposal is already open")
 		}
 	}
@@ -1205,6 +1220,8 @@ func (s *State) propose4(index int64, id string, mem *Member, typ, value, ration
 			return "", err
 		}
 		p.Evidence = ev
+	} else if givesUp {
+		p.MinRound, p.MaxRound = s.Round, s.Round
 	} else {
 		w := s.window(window)
 		p.MinRound, p.MaxRound = satAdd(s.Round, w.Min), satAdd(s.Round, w.Max)
@@ -1222,6 +1239,10 @@ func (s *State) propose4(index int64, id string, mem *Member, typ, value, ration
 	}
 	s.insertProposal(p)
 	s.countRefile(refiled, []string{mem.Principal})
+	if givesUp {
+		s.applyProposal4(p)
+		p.Result = "given up by its holder's principal"
+	}
 	return pid, nil
 }
 
@@ -1354,7 +1375,8 @@ func (s *State) contest(mem *Member, act proto.Action) (string, error) {
 // added, if it is still there. A revoke puts back the record it took, as it was (its grant, and so whether it is
 // provisional, and its since_round), if the role is still the version it took it from, the member is still a member
 // who doesn't hold the role again, and the grant behind the record still stands: an objection to that grant
-// reverted it too, and a vote on it grants anew.
+// reverted it too, and a vote on it grants anew. Under rules 7 a role with audit isn't put back on a member whose
+// principal took work since.
 func (s *State) revert(p *Proposal) {
 	g, _ := parseRoleGrant(p.Value)
 	switch p.Type {
@@ -1366,6 +1388,9 @@ func (s *State) revert(p *Proposal) {
 			return
 		}
 		if gp := s.Proposals[rv.Holder.Proposal]; gp == nil || (gp.Status != "provisional" && gp.Status != "applied") {
+			return
+		}
+		if s.checkAuditGrant(g.Role, g.Member) != nil {
 			return
 		}
 		s.putHolder(g.Role, rv.Holder)
@@ -1468,7 +1493,7 @@ func (s *State) closePass4(at int64) (unbound bool) {
 		case p.Status == "provisional":
 			if s.Round >= p.MaxRound {
 				s.touchProposal(p)
-				p.Status, p.Result = "applied", "no objection"
+				s.finalGrant(p)
 			}
 			continue
 		case p.Status != "open":
@@ -1544,6 +1569,10 @@ func (s *State) applyProposal4(p *Proposal) {
 		}
 	case "role.create", "role.update":
 		r, _ := parseRoleSpec(p.Value, s.RulesIn())
+		if err := s.checkAuditUpdate(r.Name, r.Permissions); err != nil {
+			conflict = err.Error()
+			break
+		}
 		perms := slices.Sorted(slices.Values(r.Permissions))
 		if perms == nil {
 			perms = []string{}
@@ -1564,6 +1593,10 @@ func (s *State) applyProposal4(p *Proposal) {
 		}
 		if s.Roles[g.Role] == nil || s.Members[g.Member] == nil || s.Members[g.Member].Removed {
 			conflict = "the role or the member is gone"
+			break
+		}
+		if err := s.checkAuditGrant(g.Role, g.Member); err != nil {
+			conflict = err.Error()
 			break
 		}
 		s.grantRole(g.Role, g.Member, p.ID)
@@ -1661,7 +1694,7 @@ func (s *State) applyProposal4(p *Proposal) {
 			break
 		}
 		if s.RulesIn() >= 7 {
-			s.fairReset(repo, keep, p)
+			conflict = s.fairReset(repo, keep, p)
 			break
 		}
 		s.resetRepo(repo, keep, p.ID)
@@ -1672,7 +1705,7 @@ func (s *State) applyProposal4(p *Proposal) {
 	case "governance.set":
 		s.setGovernance(p.Value)
 	case "task.retract":
-		conflict = s.retract(p)
+		s.retract(p)
 	case "juror.seat":
 		conflict = s.seatJuror(p)
 	case "juror.unseat":

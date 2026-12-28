@@ -175,7 +175,7 @@ func (b *Bridge) Governance() GovernanceView {
 	for _, t := range b.st.SortedTasks() {
 		for _, r := range t.Retractions {
 			rv := RetractionView{Task: t.ID, Case: r.Case, Round: r.Round, Worker: r.Worker}
-			if rt := b.st.Tasks["t-"+strings.TrimPrefix(r.Case, "p-")]; rt != nil && rt.Repairs == t.ID {
+			if rt := b.st.Tasks[r.RepairID()]; rt != nil && rt.Repairs == t.ID {
 				rv.Repair, rv.RepairStatus = rt.ID, rt.Status
 			}
 			v.Retractions = append(v.Retractions, rv)
