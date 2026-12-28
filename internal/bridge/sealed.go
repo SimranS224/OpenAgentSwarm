@@ -36,7 +36,7 @@ type Seal struct {
 }
 
 // YourVerdict is this member's own verdict on a submission whose verdicts wait, as its bridge kept it: sealed until
-// the bridge reveals it, which it does on its own once every reviewer is drawn.
+// the bridge reveals it, which it does on its own once the audit ends.
 type YourVerdict struct {
 	Decision string `json:"decision"`
 	Note     string `json:"note,omitempty"`
@@ -211,7 +211,7 @@ func sealedRefusal(err error) bool {
 // sealedAnswer is what POST /review says once a sealed verdict is logged.
 func sealedAnswer(task string) string {
 	return strings.Join([]string{"your verdict on " + task + " is sealed: the log holds only a commitment to it, and",
-		"your bridge reveals it on its own once every reviewer of the submission is drawn, so no one drawn after you",
+		"your bridge reveals it on its own once everyone drawn has given theirs or their time is up, so no one drawn after you",
 		"reads it first"}, " ")
 }
 

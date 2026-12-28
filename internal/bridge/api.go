@@ -119,6 +119,11 @@ func (b *Bridge) drawNoteLocked(t *state.Task) string {
 	return fmt.Sprintf("%s: %s; from round %d anyone eligible may review it", t.ID, who, d.OpenRound)
 }
 
+// keepVerdict tells a drawn reviewer what a seal can't do for it: a verdict it posts is read by whoever is drawn next.
+const keepVerdict = "Until the submission settles, don't post what you decided or found, even when your review can't " +
+	"be sent yet: another reviewer who reads it no longer judges the work on their own. If your check is waiting, " +
+	"say only that"
+
 // stageNote says where a rules-5 submission's sealed verdicts stand: waiting for the round that decides whether they
 // are audited, audited by a panel, or being revealed. It never says what they are, and no one can read them before
 // their reveal, since any member may be drawn to audit them.
@@ -140,7 +145,7 @@ func stageNote(t *state.Task, drawn bool) string {
 		if !d.Unscheduled() {
 			due = fmt.Sprintf("by round %d", d.OpenRound)
 		}
-		return fmt.Sprintf("%s: every drawn reviewer has given its sealed verdict, and their bridges reveal them; the "+
+		return fmt.Sprintf("%s: its review is over, and the bridges of those who gave a sealed verdict reveal them; the "+
 			"majority of those revealed settles it, and a verdict not revealed %s counts for nothing", t.ID, due)
 	case len(d.Drawn) == 0:
 		return fmt.Sprintf("%s: %s gave its sealed verdict, and whether two more drawn reviewers audit it is decided "+
