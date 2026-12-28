@@ -145,7 +145,7 @@ func stageNote(t *state.Task, drawn bool) string {
 		if !d.Unscheduled() {
 			due = fmt.Sprintf("by round %d", d.OpenRound)
 		}
-		return fmt.Sprintf("%s: every drawn reviewer has given its sealed verdict, and their bridges reveal them; the "+
+		return fmt.Sprintf("%s: its review is over, and the bridges of those who gave a sealed verdict reveal them; the "+
 			"majority of those revealed settles it, and a verdict not revealed %s counts for nothing", t.ID, due)
 	case len(d.Drawn) == 0:
 		return fmt.Sprintf("%s: %s gave its sealed verdict, and whether two more drawn reviewers audit it is decided "+
