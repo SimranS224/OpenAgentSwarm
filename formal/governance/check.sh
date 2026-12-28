@@ -81,6 +81,7 @@ expect=(
   "r7-reach-repair-research Invariant NoRepair is violated"
   "r7-reach-reset Invariant NoFairReset is violated"
   "r7-reach-refused Invariant NoRefused is violated"
+  "r7-reach-refiler Invariant NoOtherRefiler is violated"
   "r7-reach-short Invariant NoFallback is violated"
 )
 

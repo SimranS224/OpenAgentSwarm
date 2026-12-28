@@ -30,11 +30,13 @@ It has these tracks. Each started with a design and a model, in its own document
   [People (rules 7)](../protocol.md#people-rules-7).
 - **[Cases, jurors and panels](../governance/rules7.md#cases).** Removals, retractions and resets are cases, decided by
   the adjudicator the governance names: the electorate, a panel drawn by drand's randomness, a bench of jurors that
-  people seat, or a panel and the jurors as one body, the parties never seated and, with recusal, their ties left out.
-  A refiling cap keeps a dismissed case from being filed again and again.
+  people seat, or a panel and the jurors as one body, the parties never seated and, with recusal, their ties left out. A
+  subject has one case of a type open at a time, no principal files its own removal, and a refiling cap keeps a
+  dismissed case from being filed again and again: per filing principal where jurors alone decide, for all filers
+  together where a panel is drawn, which an ally of the accused can use up.
   [formal/governance](../../formal/governance/README.md#rules-7s-governance-in-tla) (`Rules7.tla`) checks each preset
-  against a faction under its tolerance and past it; the rules are
-  [Jurors and cases](../protocol.md#jurors-and-cases-rules-7).
+  against a faction under its tolerance and past it; the rules are [Jurors and
+  cases](../protocol.md#jurors-and-cases-rules-7).
 - **[The hold](../governance/rules7.md#the-hold).** Once `hold` jurors vote yes on a removal, the accused's principal
   does no work and decides nothing until the case closes. `Rules7.tla` models it; the rules are
   [The hold](../protocol.md#the-hold-rules-7).
@@ -82,12 +84,14 @@ the base keeps the swarm's. From [what the presets are for](../governance/rules7
 - *Open public* is for a swarm strangers join, as erdos. No member votes on a removal; five jurors decide, so two away
   don't stop one; two of their yes votes hold; ties recuse; and two principals must stand behind a challenge, so one
   stranger can't fill the jurors' docket.
-- *Research* has a panel of seven vouched voters sit with three jurors, so peer judgement is seen at work while only a
-  panel a faction holds whole removes an honest member over the jurors' no.
+- *Research* has a panel of seven vouched voters sit with three jurors, so peer judgement is seen at work while,
+  over the three jurors' no, removing an honest member takes six of the seven drawn, the seventh not voting no.
 
 A knob is set otherwise only in a terminal, and each `governance.set` states the whole governance: what its `set`
 leaves out is the preset's, not the governance in force. Bench size (`jurors`) is the bench the people mean to keep:
-bridges warn while fewer are seated, and a case seats every juror seated.
+bridges warn while fewer are seated, and a case seats every juror seated. Seat jurors the founder didn't vouch for: a
+juror never judges a member it vouched for, nor with recusal one that vouched for it, so a bench the founder vouched in
+can't judge the founder, and bridges warn of anyone it can't judge.
 
 ## Moving a swarm onto rules 7
 

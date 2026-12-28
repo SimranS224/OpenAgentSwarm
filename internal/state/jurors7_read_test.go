@@ -127,26 +127,26 @@ func TestRefile7ReadSaysWhatTheRulesRefuse(t *testing.T) {
 	w := c.jurorWorld(5)
 	w.govern(refileGov(1, DayRounds, nil))
 	key := "member.remove/" + w.principal(w.by["m04"])
-	if _, _, ok := w.st.Refiling(key); ok {
+	if _, _, ok := w.st.Refiling(key, ""); ok {
 		t.Fatal("a refiling window before any dismissal")
 	}
 	w.dismiss(w.removal(w.founder, "m04"))
 	since := w.st.Round
-	until, refused, ok := w.st.Refiling(key)
+	until, refused, ok := w.st.Refiling(key, "")
 	if !ok || until != since+DayRounds || refused != nil {
 		t.Fatalf("Refiling after a dismissal: until %d, %v, %v", until, refused, ok)
 	}
 	w.post(w.founder)
 	w.dismiss(w.refiled(w.by["m00"], "m04"))
 	since = w.st.Round
-	until, refused, ok = w.st.Refiling(key)
+	until, refused, ok = w.st.Refiling(key, "")
 	_, err := w.fileRemoval(w.by["m01"], "m04", w.index-1)
 	if !ok || until != since+DayRounds {
 		t.Fatalf("Refiling at the cap: until %d, %v", until, ok)
 	}
 	sameRefusal(t, refused, err)
 	w.tickTo(until)
-	if _, _, ok := w.st.Refiling(key); ok {
+	if _, _, ok := w.st.Refiling(key, ""); ok {
 		t.Fatal("a refiling window after refile.rounds")
 	}
 }

@@ -152,13 +152,29 @@ func (s *State) PanelDraw(pid string) (uint64, bool) {
 }
 
 // Refiling says, for filings/<key>, the round until which a case of its type about its subject is a refiling, and the
-// refiling cap's refusal of one now, nil when one opens citing an entry logged after the dismissal; ok is false when
-// no such case is a refiling.
-func (s *State) Refiling(key string) (until uint64, refused error, ok bool) {
+// refiling cap's refusal of one principal files now, nil when one opens citing an entry logged after the dismissal; ok
+// is false when no such case is a refiling.
+func (s *State) Refiling(key, principal string) (until uint64, refused error, ok bool) {
 	typ, _, _ := strings.Cut(key, "/")
-	f, err := s.refileWindow(typ, key)
+	f, err := s.refileWindow(typ, key, []string{principal})
 	if f == nil {
 		return 0, nil, false
 	}
 	return satAdd(f.SinceRound, s.governance().Refile.Rounds), err, true
+}
+
+// Refilings are the refilings the cap counts for filings/<key> now: with perFiler, while a bench decides, those
+// principal stood behind since a dismissal of its own, else everyone's.
+func (s *State) Refilings(key, principal string) (count int, perFiler bool) {
+	f := s.Filings[key]
+	if f == nil {
+		return 0, false
+	}
+	if !s.capByFiler() {
+		return f.Count, false
+	}
+	if o, r := f.Filers[principal], s.governance().Refile; r != nil && s.Round < satAdd(o.SinceRound, r.Rounds) {
+		return o.Count, true
+	}
+	return 0, true
 }

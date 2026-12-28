@@ -263,9 +263,9 @@ up to `Horizon`.
 
 | Action | The design |
 |---|---|
-| `File(id, p, type, subj)` | `member.remove` (a member's or a juror's) or `repo.reset` (a member's): no open case of that type and subject (a reset's subject is the repository), at most three open cases and challenges per filer, the refiling cap; the seats `SeatOptions` gives, fixed at opening, and one case per draw of a panel |
-| `Refused(p, q)` | a removal the refiling cap refuses, logged and changing nothing |
-| `Challenge(p, x)`, `Confirm(p, x)` | `task.challenge` and `task.confirm` by a member that isn't a juror or a party to the task; once k principals stand behind a challenge it opens a `task.retract` case (`Heard`) whose parties include every confirmer, and a challenge lapses after `confirm_rounds` |
+| `File(id, p, type, subj)` | `member.remove` (a member's or a juror's) or `repo.reset` (a member's): no open case of that type and subject (a reset's subject is the repository), at most three open cases and challenges per filer, the refiling cap (`CapOK`: over the filer's own dismissals and refilings while a bench of three or more decides alone, over everyone's elsewhere), no removal of itself; the seats `SeatOptions` gives, fixed at opening, and one case per draw of a panel |
+| `Refused(p, q)` | a removal the refiling cap refuses `p`, logged and changing nothing |
+| `Challenge(p, x)`, `Confirm(p, x)` | `task.challenge` and `task.confirm` by a member that isn't a juror or a party to the task; once k principals stand behind a challenge it opens a `task.retract` case (`Heard`) whose parties include every confirmer, and a challenge lapses after `confirm_rounds`; everyone behind the challenge is the case's filer for the refiling cap, and one the cap would refuse neither challenges nor confirms |
 | `Vote(id, p, v)` | `vote.cast` on a case a seat holds, with the late-quorum extension and the hold: once `hold` jurors sitting on a removal say yes, its subject is held |
 | `Resubmit(x)` | a step a fair reset returned, accepted again: it keeps its credit and earns no second one |
 | `Leave(j)` | a juror leaving: unseated and struck from every open case |
@@ -356,7 +356,8 @@ and, for those about a step, `Steps`):
     returned step.
 11. `RuleRight`: a case applied passes its rule over its N at the decision, every other decided case doesn't, and a
     bench case's N is at least three; a case's rule is its adjudicator's.
-12. `RefileCapped`: after a dismissal, a type and subject open at most one more case.
+12. `RefileCapped`: after a dismissal of a case it filed, a principal files at most one more of that type and subject;
+    where a panel decides, everyone together opens at most one more. No principal files its own removal.
 13. `OneAtATime`: one open case per type and subject, and at most three open cases and challenges per filer.
 14. `RetractOnce`: an accept is undone at most once.
 15. `FairReset`: a reset moves only the records of the step it judges, and a returned step keeps its credit until it is
@@ -384,7 +385,8 @@ TLC's own `ENABLED` evaluates a whole entry for each state, which made its liven
 **Reachability**: each `r7-reach-*` config must find a state its passing configs are about: a hold (`NoHold`), a hold
 lifted by a dismissal (`NoHoldDismissed`), a retraction with its repair (`NoRepair`, on small trusted and on research,
 whose k of 3 takes all three honest members of `research-work`), a fair reset returning a later step (`NoFairReset`), a
-refiling refused (`NoRefused`), and a bench below three with a case opening on the base's seats (`NoFallback`).
+refiling refused (`NoRefused`), a case filed again by another principal once the first has spent its refilings
+(`NoOtherRefiler`), and a bench below three with a case opening on the base's seats (`NoFallback`).
 
 ## Results
 
@@ -428,7 +430,16 @@ workers needn't be the shortest and may hold a filing the attack doesn't need.
 | `r7-reach-repair-research` | research, `research-work` |  | `NoRepair` | violated, 6 entries |  |  | 3 s |
 | `r7-reach-reset` | small trusted, `small-work` |  | `NoFairReset` | violated, 4 entries |  |  | 1 s |
 | `r7-reach-refused` | small trusted, `small-juror` |  | `NoRefused` | violated, 7 entries |  |  | 22 s |
+| `r7-reach-refiler` | small trusted, `small-juror` |  | `NoOtherRefiler` | violated, 7 entries |  |  | 68 s |
 | `r7-reach-short` | small trusted, `small-leave` |  | `NoFallback` | violated, 2 entries |  |  | 1 s |
+
+The refiling cap was later corrected to count per filing principal where a bench decides (before, anyone's dismissals
+spent it for everyone, so an ally's sham filings closed the case to an honest filer). With it every config above but
+`r7-small-juror`, `r7-open`, `r7-open-away`, `r7-open-hold`, `r7-open-bench`, `r7-research` and `r7-live` was run again,
+on a laptop with 2 workers, and gave the result listed; those seven haven't been, and their rows are the cap's before.
+The passing ones' distinct states (generated) are now 278,267 (760,155) for `r7-small`, 33,290 (112,596) for
+`r7-small-work` and `r7-live-work`, 545,887 (2,096,937) for `r7-open-work`, 12,341 (38,583) for `r7-research-work` and
+2,664 (5,711) for `r7-live-leave`, at the same depths. `r7-reach-refiler`'s time is the laptop's.
 
 `Safety` is invariants 1 to 4, 11 to 15 and 19, the halves of 7 and 10 about a state (`OnlySanction`, `JurorNoClaim`),
 and `RetractNeedsK`; `Steps` is 5 to 10 over steps, with `Settled`; `Capture` is `NoPurge`, `NoShield` and
@@ -520,6 +531,7 @@ no cap takes a third filing of a case it dismissed twice (`r7-research-panel`, 7
   review records are the set of (principal, task) pairs a reversal moved.
 - Evidence (a removal's cited entries, a refiling's new ones), `member.report`, auditors and audits, the checker floor
   and permits, federation, `child.hold` and `task.uncite`.
+- Several agents of one principal, so a removal's one open case per principal is one per member here.
 - Real rounds: windows are a few rounds, and `refile.rounds` outlasts every run, so the cap's span never ends.
 - Honest principals vote once and never change their vote; an honest principal that doesn't answer votes or not, within
   `MaxActs`. In `open-hold` the faction's jurors only say yes.

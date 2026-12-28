@@ -520,7 +520,7 @@ func jurorsVectors() []vector {
 			w.answers("m03", 1, 3, 0)
 			w.answers("m04", 0, 4, 4)
 		}},
-		{"jurors/a jurors case's late quorum extends its window, its N leaving out the absent, and a case whose " +
+		{"jurors/a jurors case's late quorum extends its window by six hours, its N leaving out the absent, and a case whose " +
 			"losing side reaches that N's quorum is dismissed, not unheard", func(c *vctx) {
 			w := c.jurorWorld(8)
 			w.govern(gov("small-trusted", map[string]any{"jurors": 5}))
@@ -535,7 +535,7 @@ func jurorsVectors() []vector {
 			w.cast(pid, "yes", w.by["m00"], w.by["m01"])
 			mustOK(c.t, w.vote(w.by["m02"], pid, "no"))
 			p := w.p(pid)
-			if p.QuorumRound != w.st.Round || p.MaxRound != w.st.Round+w.st.extensionRounds() {
+			if p.QuorumRound != w.st.Round || p.MaxRound != w.st.Round+6*HourRounds {
 				c.t.Fatalf("the late quorum: quorum round %d, max round %d, at round %d", p.QuorumRound, p.MaxRound,
 					w.st.Round)
 			}
@@ -554,6 +554,34 @@ func jurorsVectors() []vector {
 				c.t.Fatalf("two no of N three is a quorum, so the case is dismissed: %+v", p)
 			}
 		}},
+		{"jurors/the extension of a case jurors decide is six hours whatever policy.extension_rounds says, while the " +
+			"case is open too, so no policy.set lengthens a hold; a case the electorate decides takes the policy's",
+			func(c *vctx) {
+				w := c.jurorWorld(10)
+				long := map[string]any{"jurors": 5, "hold": 0, "window": Window{Min: 200, Max: 4 * DayRounds}}
+				late := func(pid string, end uint64, yes ...*actor) {
+					c.t.Helper()
+					w.tickTo(w.p(pid).MaxRound - 10)
+					w.cast(pid, "yes", yes...)
+					if p := w.p(pid); p.Status != "open" || p.QuorumRound != w.st.Round || p.MaxRound != w.st.Round+end {
+						c.t.Fatalf("the late quorum: %s, quorum round %d, max round %d, at round %d, want %d on", p.Status,
+							p.QuorumRound, p.MaxRound, w.st.Round, end)
+					}
+				}
+				w.pass(w.founder, "policy.set", fmt.Sprintf(`{"extension_rounds":%d}`, 2*DayRounds))
+				electorate := w.removal(w.founder, "m09")
+				seats := w.voters(electorate)
+				late(electorate, 2*DayRounds, seats[:Quorum(len(seats))]...)
+				w.jurors("m00", "m01", "m02", "m03", "m04")
+				w.govern(gov("small-trusted", long))
+				for _, s := range []string{"m05", "m06"} { // two cases m03 and m04 don't answer
+					w.dismissBy(w.removal(w.founder, s), "m00", "m01", "m02")
+				}
+				late(w.removal(w.founder, "m07"), 6*HourRounds, w.by["m00"], w.by["m01"])
+				open := w.removal(w.founder, "m08")
+				w.pass(w.founder, "policy.set", `{"extension_rounds":1}`)
+				late(open, 6*HourRounds, w.by["m00"], w.by["m01"])
+			}},
 		{"jurors/only a removal reads evidence: another proposal under rules 7 ignores an evidence key, however " +
 			"malformed", func(c *vctx) {
 			w := c.jurorWorld(3)
@@ -584,7 +612,8 @@ func jurorsVectors() []vector {
 			w.electorateIs(reset, "m01", "m02", "m03")
 		}},
 		{"jurors/a removal under rules 7 is a case: it cites 1 to 10 entries logged before it, its filer and subject " +
-			"are parties, it counts toward the filing cap, and one conflicted by its subject's removal isn't filed again",
+			"are parties, it counts toward the filing cap, and a principal's removal stops one of another of its agents, " +
+			"while it is open and once it applied",
 			func(c *vctx) {
 				w := c.jurorWorld(7)
 				w.joinUnder("m05-b", w.by["m05"])
@@ -609,16 +638,14 @@ func jurorsVectors() []vector {
 					c.t.Fatalf("the removal case: evidence %v, parties %v", p.Evidence, p.Parties)
 				}
 				w.electorateIs(pid, "m00", "m01", "m02", "m03", "m04", "m06")
-				twin := w.removal(w.founder, "m05-b")
+				w.wantRefused(w.proposeErr(w.by["m06"], "member.remove", "m05-b"), "one case of a type open at a time")
+				w.removal(w.founder, "m06")
 				w.removal(w.founder, "m04")
 				w.wantRefused(w.proposeErr(w.founder, "member.remove", "m03"), "you have 3 challenges and cases open")
 				w.cast(pid, "yes", w.voters(pid)...)
-				w.cast(twin, "yes", w.voters(twin)...)
-				w.tickTo(w.p(twin).MinRound)
+				w.tickTo(w.p(pid).MinRound)
 				w.want(pid, "applied")
-				w.want(twin, "conflicted") // the principal was removed by the first
-				w.wantRefused(w.proposeErr(w.founder, "member.remove", "m05-b", map[string]any{"reconfirms": twin}),
-					`no current member "m05-b"`)
+				w.wantRefused(w.proposeErr(w.founder, "member.remove", "m05-b"), `no current member "m05-b"`)
 			}},
 		{"jurors/a juror files a removal though it doesn't lead, and doesn't sit on it", func(c *vctx) {
 			w := c.peopleWorld("earned", 3)

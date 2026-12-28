@@ -16,7 +16,8 @@ import (
 // panel seats are drawn with drand's randomness from the electorate seats it would otherwise have, and a seat whose
 // member doesn't vote within policy.review's window_rounds is drawn again, so a panel is filled by members who answer;
 // and filings counts, by type and subject, the cases refiled within refile.rounds of a dismissal, which open only while
-// refile.max allows and only citing an entry logged after it.
+// refile.max allows, for each filing principal where a bench decides (cases7.go), and only citing an entry logged after
+// it.
 
 // CasePanel is a case's panel: the candidates its seats are drawn from, fixed as it opens, sorted, and dropped once it
 // closes; its seats; the round of its first draw and the window after which a seat whose member hasn't voted is drawn
@@ -33,11 +34,13 @@ type CasePanel struct {
 }
 
 // Filing is filings/<type>/<subject>: the round of the last dismissal of a case of that type about that subject and
-// the entry that closed it, and the refilings counted since a dismissal within refile.rounds of the one before it.
+// the entry that closed it, the refilings counted since a dismissal within refile.rounds of the one before it, and the
+// same of each principal that filed one of them. It is replaced, never changed in place.
 type Filing struct {
-	Count       int    `json:"count"`
-	SinceRound  uint64 `json:"since_round"`
-	ClosedEntry int64  `json:"closed_entry"`
+	Count       int                    `json:"count"`
+	SinceRound  uint64                 `json:"since_round"`
+	ClosedEntry int64                  `json:"closed_entry"`
+	Filers      map[string]FilerFiling `json:"filers,omitempty"`
 }
 
 // seatPanel draws case p's panel seats from seats, its electorate seats (seatCase), less the dormant: as rules 4 and 5
@@ -84,7 +87,9 @@ func (s *State) schedulePanels() {
 		c := *p.Panel
 		c.Round, c.Window = satAdd(s.Round, delay), window
 		p.Panel = &c
+		s.panels = append(s.panels, p.ID)
 	}
+	slices.Sort(s.panels)
 }
 
 // panelWaits are the seats of case p's panel c, from 1, waiting for a member: every seat before its first draw, then
@@ -195,7 +200,7 @@ func (s *State) drawPanels(prev uint64, sig string) bool {
 func (s *State) drawPanel(p *Proposal, rnd [32]byte) {
 	s.touchProposal(p)
 	c := *p.Panel
-	waits := panelWaits(p, &c)
+	waits, key := panelWaits(p, &c), s.filingKey(p.Type, p.Value)
 	if c.Drawn == nil {
 		c.Drawn = make([]string, c.Seats)
 	} else {
@@ -211,7 +216,7 @@ func (s *State) drawPanel(p *Proposal, rnd [32]byte) {
 			c.Passed = append(c.Passed, old)
 			unseat(p, old)
 		}
-		who := DrawPanelSeat(rnd, p.ID, k, left)
+		who := DrawPanelSeat(rnd, key, p.OpenedEntry, k, left)
 		c.Drawn[k-1] = who
 		p.Electorate = insertSorted(slices.Clone(p.Electorate), who)
 		if s.personSeats([]string{who}) != nil {
@@ -221,18 +226,20 @@ func (s *State) drawPanel(p *Proposal, rnd [32]byte) {
 	p.Panel = &c
 }
 
-// DrawPanelSeat is seat k (from 1) of case's panel from a round's randomness: of the candidates left, sorted, the one
+// DrawPanelSeat is seat k (from 1) of a case's panel from a round's randomness: of the candidates left, sorted, the one
 // at the SHA-256 of
 //
-//	"oas-case-draw-7\n" + hex(randomness) + "\n" + case + "\n" + decimal(k)
+//	"oas-case-draw-7\n" + hex(randomness) + "\n" + key + "\n" + decimal(entry) + "\n" + decimal(k)
 //
-// read as a big-endian integer modulo their number, each weighing the same. It is "" when none is left.
-func DrawPanelSeat(randomness [32]byte, caseID string, k int, left []string) string {
+// read as a big-endian integer modulo their number, each weighing the same. key is the case's type and subject
+// (filingKey) and entry the one that opened it, not its id, which its filer could sign again until it liked the draw.
+// It is "" when none is left.
+func DrawPanelSeat(randomness [32]byte, key string, entry int64, k int, left []string) string {
 	if len(left) == 0 {
 		return ""
 	}
-	h := sha256.Sum256([]byte("oas-case-draw-7\n" + hex.EncodeToString(randomness[:]) + "\n" + caseID + "\n" +
-		strconv.Itoa(k)))
+	h := sha256.Sum256([]byte("oas-case-draw-7\n" + hex.EncodeToString(randomness[:]) + "\n" + key + "\n" +
+		strconv.FormatInt(entry, 10) + "\n" + strconv.Itoa(k)))
 	return left[modBytes(h[:], uint64(len(left)))]
 }
 
@@ -303,27 +310,23 @@ func (s *State) whyNotPanel(p *Proposal, mem *Member) error {
 }
 
 // filingKey is the filings key of a case of typ about value: its type and its subject, a removal's member's principal,
-// a retraction's task or a reset's repository.
+// a retraction's task or a reset's repository and first dropped step, as its value names them.
 func (s *State) filingKey(typ, value string) string {
-	switch typ {
-	case "member.remove":
+	if typ == "member.remove" {
 		return typ + "/" + s.Members[value].Principal
-	case "repo.reset":
-		name, _, _ := ParseReset(value)
-		return typ + "/" + name
 	}
 	return typ + "/" + value
 }
 
-// refiling is the filings record a case of typ about value would be a refiling against, or nil: one whose dismissal
-// was within refile.rounds, under a governance with a refile. It refuses the case while the refilings counted since
-// have reached refile.max.
-func (s *State) refiling(typ, value string) (string, *Filing, error) {
+// refiling is the filings record a case of typ about value filed by the principals filers would be a refiling against,
+// or nil: one whose dismissal was within refile.rounds, under a governance with a refile. It refuses the case while the
+// cap is reached for them (refileCapped).
+func (s *State) refiling(typ, value string, filers []string) (string, *Filing, error) {
 	if s.governance().Refile == nil {
 		return "", nil, nil
 	}
 	key := s.filingKey(typ, value)
-	f, err := s.refileWindow(typ, key)
+	f, err := s.refileWindow(typ, key, filers)
 	if f == nil || err != nil {
 		return "", nil, err
 	}
@@ -331,26 +334,21 @@ func (s *State) refiling(typ, value string) (string, *Filing, error) {
 }
 
 // refileWindow is filings/<key> while a case of typ about its subject would be a refiling against it, or nil, and the
-// refiling cap's refusal of one while the refilings counted since have reached refile.max.
-func (s *State) refileWindow(typ, key string) (*Filing, error) {
+// refiling cap's refusal of one by the principals filers.
+func (s *State) refileWindow(typ, key string, filers []string) (*Filing, error) {
 	r := s.governance().Refile
 	f := s.Filings[key]
 	if r == nil || f == nil || s.Round >= satAdd(f.SinceRound, r.Rounds) {
 		return nil, nil
 	}
-	if f.Count >= r.Max {
-		return f, fmt.Errorf("a %s case about %s was dismissed at round %d, and %d refiling(s) within %d rounds "+
-			"of a dismissal is the most refile allows: one opens again from round %d", typ, strings.TrimPrefix(key,
-			typ+"/"), f.SinceRound, r.Max, r.Rounds, satAdd(f.SinceRound, r.Rounds))
-	}
-	return f, nil
+	return f, s.refileCapped(typ, key, f, r, filers)
 }
 
-// checkRefile checks a case of typ about value citing the entries cites against the refiling cap: a refiling opens
-// only while refile.max allows and only citing an entry logged after the dismissal. It returns the filings key to count
-// the refiling on once the case opens (countRefile), "" for none.
-func (s *State) checkRefile(typ, value string, cites []int64) (string, error) {
-	key, f, err := s.refiling(typ, value)
+// checkRefile checks a case of typ about value filed by the principals filers, citing the entries cites, against the
+// refiling cap: a refiling opens only while refile.max allows and only citing an entry logged after the dismissal. It
+// returns the filings key to count the refiling on once the case opens (countRefile), "" for none.
+func (s *State) checkRefile(typ, value string, filers []string, cites []int64) (string, error) {
+	key, f, err := s.refiling(typ, value, filers)
 	if err != nil || f == nil {
 		return "", err
 	}
@@ -362,18 +360,19 @@ func (s *State) checkRefile(typ, value string, cites []int64) (string, error) {
 	return key, nil
 }
 
-// countRefile counts a refiling that opened against filings/<key>.
-func (s *State) countRefile(key string) {
+// countRefile counts a refiling by the principals filers that opened against filings/<key>.
+func (s *State) countRefile(key string, filers []string) {
 	if key == "" {
 		return
 	}
 	f := *s.Filings[key]
 	f.Count++
+	f.Filers = s.refiledBy(f.Filers, filers, s.governance().Refile)
 	s.setFiling(key, &f)
 }
 
 // dismissed records case p's dismissal at entry at: its round and entry, and the refilings counted so far when the
-// dismissal before it was within refile.rounds, else none.
+// dismissal before it was within refile.rounds, else none; and so for each principal that filed it.
 func (s *State) dismissed(p *Proposal, at int64) {
 	key := s.filingKey(p.Type, p.Value)
 	f := &Filing{SinceRound: s.Round, ClosedEntry: at}
@@ -381,6 +380,11 @@ func (s *State) dismissed(p *Proposal, at int64) {
 		s.Round < satAdd(old.SinceRound, r.Rounds) {
 		f.Count = old.Count
 	}
+	var filers map[string]FilerFiling
+	if old := s.Filings[key]; old != nil {
+		filers = old.Filers
+	}
+	f.Filers = s.dismissedFor(filers, s.caseFilers(p))
 	s.setFiling(key, f)
 }
 

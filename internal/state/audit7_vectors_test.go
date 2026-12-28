@@ -160,7 +160,11 @@ func (w *pw) scheduled(tid string) TaskAudit {
 		if r, ok := w.nextForced(); ok && r < next {
 			next = max(r, w.st.Round)
 		}
-		mustOK(w.t, w.tickSig(next))
+		eff, err := w.tickEff(next)
+		mustOK(w.t, err)
+		if fixed := w.st.Tasks[tid].Audit; slices.Contains(eff.Audits, tid) != (fixed != nil && fixed.Round != 0) {
+			w.t.Fatalf("the tick to round %d names the audits %v, and %s's is %+v", next, eff.Audits, tid, fixed)
+		}
 	}
 }
 

@@ -9,7 +9,8 @@ import (
 // Rules 7's refiling cap (panels7.go): the vectors here dismiss member.remove, task.retract and repo.reset cases and
 // file them again: filings/<type>/<subject> as a dismissal writes it, a refiling that cites no entry logged after the
 // dismissal, the refilings refile.max allows within refile.rounds and from every filer, a case filed after the span,
-// the count a later dismissal keeps or drops, unheard and passed cases, which record nothing, a challenge the cap
+// the count a later dismissal keeps or drops, each filer's own under a bench and
+// everyone's together under a panel, a subject's own principal's filing, unheard and passed cases, which record nothing, a challenge the cap
 // refuses before it waits for a case, a reset's evidence, and a record kept with no refile that a refile set later
 // reads. vectors45_test.go writes their logs to conformance/state7/refile/.
 
@@ -34,12 +35,24 @@ func (w *pw) dismiss(pid string) {
 	}
 }
 
-// filing fails unless filings/<key> is count, since round and closed by entry closed, and returns it.
+// spent fails unless filings/<key> records n refilings of a's principal since a dismissal of its own, or no filing of
+// its at n -1.
+func (w *pw) spent(key string, a *actor, n int) {
+	w.t.Helper()
+	f := w.st.Filings[key]
+	if f == nil {
+		w.t.Fatalf("no filings/%s", key)
+	}
+	if o, ok := f.Filers[w.principal(a)]; ok != (n >= 0) || (ok && o.Count != n) {
+		w.t.Fatalf("filings/%s has %s at %+v (%v), want %d refilings", key, a.id, o, ok, n)
+	}
+}
+
+// filing fails unless filings/<key> is count, since round and closed by entry closed.
 func (w *pw) filing(key string, count int, round uint64, closed int64) {
 	w.t.Helper()
-	want := Filing{Count: count, SinceRound: round, ClosedEntry: closed}
-	if f := w.st.Filings[key]; f == nil || *f != want {
-		w.t.Fatalf("filings/%s: %+v, want %+v", key, f, want)
+	if f := w.st.Filings[key]; f == nil || f.Count != count || f.SinceRound != round || f.ClosedEntry != closed {
+		w.t.Fatalf("filings/%s: %+v, want count %d since %d, closed by %d", key, f, count, round, closed)
 	}
 }
 
@@ -127,8 +140,8 @@ func refileVectors() []vector {
 			_, err := w.challenge(o[4], tid, w.index-1)
 			w.wantRefused(err, "is the most refile allows")
 		}},
-		{"refile/a repo.reset under rules 7 names evidence, as a removal does, but may name none; a reset of the " +
-			"same repository after a dismissal, to any step, is a refiling and cites an entry logged after it",
+		{"refile/a repo.reset under rules 7 names evidence, as a removal does, but may name none; a reset to the " +
+			"same step after a dismissal is a refiling and cites an entry logged after it, and one to another step isn't",
 			func(c *vctx) {
 				w := c.resetWorld(5, 0, 2*DayRounds)
 				w.govern(refileGov(1, DayRounds, nil))
@@ -143,14 +156,16 @@ func refileVectors() []vector {
 				}
 				w.dismiss(first)
 				since, closed := w.st.Round, w.index-1
-				w.filing("repo.reset/core", 0, since, closed)
-				_, err := w.propose(w.by["m02"], "repo.reset", "core@0")
+				w.filing("repo.reset/core@1", 0, since, closed)
+				_, err := w.propose(w.by["m02"], "repo.reset", "core@1")
 				w.wantRefused(err, "a refiling within")
-				_, err = w.propose(w.by["m02"], "repo.reset", "core@0", map[string]any{"evidence": ev})
+				_, err = w.propose(w.by["m02"], "repo.reset", "core@1", map[string]any{"evidence": ev})
 				w.wantRefused(err, "a refiling within")
+				w.dismiss(w.open(w.by["m02"], "repo.reset", "core@0"))
+				w.filing("repo.reset/core@0", 0, w.st.Round, w.index-1)
 				w.post(w.by["m03"])
-				second := w.open(w.by["m02"], "repo.reset", "core@0", map[string]any{"evidence": []int64{w.index - 1}})
-				w.filing("repo.reset/core", 1, since, closed)
+				second := w.open(w.by["m02"], "repo.reset", "core@1", map[string]any{"evidence": []int64{w.index - 1}})
+				w.filing("repo.reset/core@1", 1, since, closed)
 				w.want(second, "open")
 			}},
 		{"refile/with no refile a dismissal still writes its record, at a count of 0, and a case opens after it " +
@@ -170,6 +185,157 @@ func refileVectors() []vector {
 			w.wantRefused(err, fmt.Sprintf("dismissed at entry %d, round %d", closed, since))
 			w.refiled(w.by["m01"], "m04")
 			w.filing(key, 1, since, closed)
+		}},
+		{"refile/no principal files its own removal, whichever of its agents files or is named, on a bench or not; " +
+			"an agent that wants out leaves", func(c *vctx) {
+			w := c.jurorWorld(6)
+			m5 := w.by["m05"]
+			b := w.joinUnder("m05-b", m5)
+			own := func() {
+				c.t.Helper()
+				for _, by := range []*actor{m5, b} {
+					for _, subject := range []string{"m05", "m05-b"} {
+						_, err := w.fileRemoval(by, subject)
+						w.wantRefused(err, subject+" is of your own principal")
+					}
+				}
+			}
+			own()
+			w.jurors("m00", "m01", "m02")
+			w.govern(gov("small-trusted", nil))
+			own()
+			w.leaveNow(b)
+			w.removal(w.founder, "m05")
+		}},
+		{"refile/where a bench decides, the cap is each filing principal's: one that had two removals of a subject " +
+			"dismissed files no more, by any of its agents, until refile.rounds after the last, while another " +
+			"principal's first is a refiling that cites new evidence and opens; and once the bench is short, the " +
+			"refilings of all filers count together", func(c *vctx) {
+			w := c.jurorWorld(8)
+			w.jurors("m00", "m01", "m02")
+			ally, honest := w.by["m03"], w.by["m04"]
+			twin := w.joinUnder("m03-b", ally)
+			w.govern(gov("small-trusted", map[string]any{"refile": map[string]any{"max": 1, "rounds": 2 * DayRounds}}))
+			key := "member.remove/" + w.principal(w.by["m05"])
+			w.dismiss(w.removal(ally, "m05"))
+			w.spent(key, ally, 0)
+			w.post(ally)
+			w.dismiss(w.refiled(twin, "m05"))
+			since := w.st.Round
+			w.spent(key, ally, 1)
+			w.spent(key, honest, -1)
+			w.post(honest)
+			for _, by := range []*actor{ally, twin} {
+				_, err := w.fileRemoval(by, "m05", w.index-1)
+				w.wantRefused(err, fmt.Sprintf("it files again from round %d, and another principal may now",
+					since+2*DayRounds))
+			}
+			_, err := w.fileRemoval(honest, "m05")
+			w.wantRefused(err, "a refiling within")
+			w.tickBy(10)
+			w.dismiss(w.refiled(honest, "m05"))
+			w.spent(key, honest, 0) // its first
+			w.spent(key, ally, 1)
+			w.tickTo(since + 2*DayRounds - 1)
+			w.post(honest)
+			_, err = w.fileRemoval(ally, "m05", w.index-1)
+			w.wantRefused(err, "it files again")
+			w.tickTo(since + 2*DayRounds)
+			w.dismiss(w.refiled(ally, "m05"))
+			w.spent(key, ally, 0) // counted anew
+			w.unseatJuror("m02")
+			w.post(honest)
+			_, err = w.fileRemoval(w.by["m06"], "m05", w.index-1)
+			w.wantRefused(err, "is the most refile allows: one opens again from round")
+		}},
+		{"refile/a retraction is filed by everyone behind its challenge: one that stood behind two dismissed cases " +
+			"about a task neither challenges it nor confirms a challenge, short of k or at it, so a fresh confirmer frees no " +
+			"one, while others open one", func(c *vctx) {
+			w := c.retractWorld(10, 0)
+			w.jurors("m07", "m08", "m09")
+			w.govern(gov("open-public", map[string]any{"jurors": 3, "window": caseWindow,
+				"refile": map[string]any{"max": 1, "rounds": WeekRounds}}))
+			tid := w.done(w.by["m00"])
+			key := "task.retract/" + tid
+			var o []*actor
+			for _, a := range w.outsiders(tid) {
+				if !w.st.juror(w.principal(a)) {
+					o = append(o, a)
+				}
+			}
+			heard := func(by, with *actor) string {
+				c.t.Helper()
+				w.post(by)
+				cid, err := w.challenge(by, tid, w.index-1)
+				mustOK(c.t, err)
+				mustOK(c.t, w.confirm(with, cid))
+				return w.heard(cid)
+			}
+			w.dismiss(heard(o[0], o[1]))
+			w.spent(key, o[0], 0)
+			w.spent(key, o[1], 0)
+			w.dismiss(heard(o[1], o[2]))
+			w.spent(key, o[0], 0)
+			w.spent(key, o[1], 1)
+			w.spent(key, o[2], 0)
+			_, err := w.challenge(o[1], tid, w.index-1)
+			w.wantRefused(err, "that "+w.principal(o[1])+" stood behind was dismissed")
+			w.post(o[3])
+			cid, err := w.challenge(o[3], tid, w.index-1)
+			mustOK(c.t, err)
+			w.wantRefused(w.confirm(o[1], cid), "is the most refile allows a principal")
+			mustOK(c.t, w.confirm(o[0], cid)) // its second, the last it may
+			w.dismiss(w.heard(cid))
+			w.spent(key, o[0], 1)
+			w.spent(key, o[3], 0)
+			w.govern(gov("open-public", map[string]any{"jurors": 3, "window": caseWindow,
+				"refile":  map[string]any{"max": 1, "rounds": WeekRounds},
+				"retract": map[string]any{"k": 3, "confirm_rounds": DayRounds}}))
+			w.post(o[3])
+			cid, err = w.challenge(o[3], tid, w.index-1)
+			mustOK(c.t, err)
+			// Taken short of k, its confirmation would leave a challenge no one could complete.
+			w.wantRefused(w.confirm(o[1], cid), "is the most refile allows a principal")
+			mustOK(c.t, w.confirm(o[2], cid))
+			mustOK(c.t, w.confirm(o[4], cid))
+			w.want(w.heard(cid), "open")
+		}},
+		{"refile/where a panel decides, the refilings of all filers count together, so two dismissed cases one " +
+			"member files stop every other's until refile.rounds after the last: a panel is drawn at most twice",
+			func(c *vctx) {
+				w := c.panelWorld(9, nil, designReview)
+				for i := range 2 {
+					if i > 0 {
+						w.post(w.by["m03"])
+					}
+					pid := w.refiled(w.by["m03"], "m05")
+					w.tickTo(w.schedule(pid))
+					w.dismiss(pid)
+				}
+				since := w.st.Round
+				w.post(w.by["m04"])
+				_, err := w.fileRemoval(w.by["m04"], "m05", w.index-1)
+				w.wantRefused(err, fmt.Sprintf("is the most refile allows: one opens again from round %d",
+					since+DayRounds))
+				w.tickTo(since + DayRounds)
+				w.posted()
+				w.removal(w.by["m04"], "m05")
+			}},
+		{"refile/a panel sitting with the jurors is drawn anew for each filing too, so the refilings of all filers " +
+			"count together there as well, whoever sits on the bench", func(c *vctx) {
+			w := c.holdWorld(11, "research", map[string]any{"panel": 5,
+				"refile": map[string]any{"max": 1, "rounds": DayRounds}}, "m00", "m01", "m02")
+			for i := range 2 {
+				if i > 0 {
+					w.post(w.by["m03"])
+				}
+				pid := w.refiled(w.by["m03"], "m05")
+				w.tickTo(w.schedule(pid))
+				w.dismiss(pid)
+			}
+			w.post(w.by["m04"])
+			_, err := w.fileRemoval(w.by["m04"], "m05", w.index-1)
+			w.wantRefused(err, "is the most refile allows: one opens again from round")
 		}},
 	}
 }

@@ -1000,6 +1000,8 @@ type State struct {
 	scheduled []string          // tasks whose draw rounds the tick being applied fixed; not part of the state
 	windows   []string          // tasks whose claim window rounds the tick being applied fixed; not part of the state
 	assigned  []string          // tasks whose contested claim the tick being applied drew; not part of the state
+	panels    []string          // cases whose panel draws the tick being applied fixed; not part of the state
+	audits    []string          // tasks whose auditor's draw the tick being applied fixed; not part of the state
 	handed    []string          // tasks whose drawn claim the entry being applied handed to a runner-up; not state
 	blocked   []string          // tasks the entry being applied made wait for a need it reopened; not part of the state
 	undone    map[string]string // tasks whose accepted change a reset dropped, to their worker; not part of the state
@@ -1042,6 +1044,9 @@ type Effect struct {
 	// Blocked those waiting for a need the entry reopened, and Handed those whose drawn claim the entry handed to a
 	// runner-up of its draw (rules 5).
 	Windows, Assigned, Blocked, Handed []string
+	// Panels lists the cases whose panel's draw rounds this tick fixed, Audits the tasks whose auditor's draw round it
+	// fixed (rules 7).
+	Panels, Audits []string
 }
 
 // New returns an empty state; the genesis entry fills it.
@@ -1248,9 +1253,11 @@ func (s *State) Apply(index int64, id string, m proto.Message) (eff Effect, err 
 			eff.Requeued, eff.Undone, eff.Drawn, eff.Scheduled, eff.Settled = s.requeued, s.undone, s.drawn,
 				s.scheduled, s.settled
 			eff.Windows, eff.Assigned, eff.Blocked, eff.Handed = s.windows, s.assigned, s.blocked, s.handed
+			eff.Panels, eff.Audits = s.panels, s.audits
 		}
 		s.requeued, s.undone, s.drawn, s.scheduled, s.settled = nil, nil, nil, nil, nil
 		s.windows, s.assigned, s.blocked, s.handed = nil, nil, nil, nil
+		s.panels, s.audits = nil, nil
 	}()
 	meta, err := proto.Verify(m)
 	if err != nil {

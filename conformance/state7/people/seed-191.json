@@ -606,7 +606,7 @@
    "kind": "proposal.create",
    "verdict": "refused",
    "class": "rule",
-   "error": "a member.remove case of founder would have no seat: every voter principal with tenure is a party to it, a juror's or a tie",
+   "error": "founder is of your own principal: no principal files its own removal, and an agent that wants out leaves",
    "root": "smt-sha256:0f148168d30b0fbabeea59442743528ddff0f0e20139311c4a5e6a542d846af3"
   },
   {
@@ -847,7 +847,7 @@
    "kind": "proposal.create",
    "verdict": "refused",
    "class": "rule",
-   "error": "a member.remove case of founder would have no seat: every voter principal with tenure is a party to it, a juror's or a tie",
+   "error": "founder is of your own principal: no principal files its own removal, and an agent that wants out leaves",
    "root": "smt-sha256:9ebf27bcd552fc50caf265c14a5eb4b353ec7bb5d0482991bf124a3726df1273"
   },
   {
@@ -999,7 +999,7 @@
    "kind": "proposal.create",
    "verdict": "refused",
    "class": "rule",
-   "error": "a member.remove case of founder would have no seat: every voter principal with tenure is a party to it, a juror's or a tie",
+   "error": "founder is of your own principal: no principal files its own removal, and an agent that wants out leaves",
    "root": "smt-sha256:0411b45411042732920bfb34a79a5fba112ae93ffd460c09ad66f089ccc44b0e"
   },
   {
@@ -1608,7 +1608,7 @@
    "kind": "proposal.create",
    "verdict": "refused",
    "class": "rule",
-   "error": "a member.remove case of founder would have no seat: every voter principal with tenure is a party to it, a juror's or a tie",
+   "error": "founder is of your own principal: no principal files its own removal, and an agent that wants out leaves",
    "root": "smt-sha256:6472303aeecf576f2effe71614ad632b2bc88c7d645b4194750db44921c7cf85"
   },
   {

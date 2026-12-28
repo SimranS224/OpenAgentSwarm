@@ -348,9 +348,23 @@ func TestTheBenchThroughTheAPI(t *testing.T) {
 		len(g.Holds) != 1 || g.Holds[0] != (HoldView{Principal: "anon:sam", Case: pid, Member: "sam", Round: 5100}) ||
 		len(g.Cases) != 1 || g.Cases[0].Hold != 2 || g.Cases[0].HeldRound != 5100 || len(g.Filings) != 1 ||
 		g.Filings[0].Subject != "anon:ann" || g.Filings[0].Until != 6000 || g.Filings[0].Max != 1 ||
-		!strings.Contains(g.Filings[0].Refused, "one opens again from round 6000") {
+		g.Filings[0].Count != 0 || !g.Filings[0].PerFiler || g.Filings[0].Refused != "" {
 		t.Fatalf("the governance: %+v", g)
 	}
+	st.Filings["member.remove/anon:ann"].Filers = map[string]state.FilerFiling{"anon:sam": {Count: 1, SinceRound: 4000}}
+	get(benchMember(t, st, "sam"), "/governance", &g)
+	if f := g.Filings[0]; f.Count != 1 || !f.PerFiler || !strings.Contains(f.Refused, "that anon:sam stood behind") ||
+		!strings.Contains(f.Refused, "it files again from round 6000") {
+		t.Fatalf("the refilings as their filer reads them: %+v", f)
+	}
+	kim := st.Jurors["kim"]
+	delete(st.Jurors, "kim") // a short bench counts everyone's
+	var short GovernanceView
+	get(benchMember(t, st, "ann"), "/governance", &short)
+	if f := short.Filings[0]; f.Count != 1 || f.PerFiler || !strings.Contains(f.Refused, "one opens again from round 6000") {
+		t.Fatalf("the refilings under a short bench: %+v", f)
+	}
+	st.Jurors["kim"] = kim
 	for _, c := range []struct {
 		agent   string
 		canVote bool

@@ -138,7 +138,9 @@ func (s *State) scheduleAudits() {
 		na := *t.Audit
 		na.Round = satAdd(s.Round, delay)
 		t.Audit = &na
+		s.audits = append(s.audits, t.ID)
 	}
+	slices.Sort(s.audits)
 }
 
 // NextAuditDraw is the earliest round at which an accept's audit is still to be drawn, and the task (the least id of

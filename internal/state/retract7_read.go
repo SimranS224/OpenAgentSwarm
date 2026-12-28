@@ -32,7 +32,8 @@ func (s *State) CanChallenge(member, task string) error {
 	if n := s.openFilings(member); n >= maxFilings {
 		return fmt.Errorf("you have %d challenges and cases open, the most a member has at a time", n)
 	}
-	return nil
+	_, _, err = s.refiling("task.retract", task, []string{mem.Principal})
+	return err
 }
 
 // CanConfirm says why the state wouldn't apply a task.confirm of challenge cid that member sends now, or nil, leaving
@@ -49,7 +50,11 @@ func (s *State) CanConfirm(member, cid string) error {
 	if c.Status != "open" {
 		return fmt.Errorf("challenge %s is %s", cid, c.Status)
 	}
-	return s.standsBehind(mem, s.Tasks[c.Task], c)
+	if err := s.standsBehind(mem, s.Tasks[c.Task], c); err != nil {
+		return err
+	}
+	_, _, err = s.refiling("task.retract", c.Task, []string{mem.Principal})
+	return err
 }
 
 // reverser is member when it may send kind, a challenge or a confirmation, at all: rules 7 with retraction on, from a

@@ -3001,7 +3001,7 @@ class State:
                 v_n = v_yes + v_no + v_abstain + v_out
             if n > 0 and yes >= quorum(n) and v_yes >= quorum(v_n):
                 p["quorum_round"] = self.round
-                p["max_round"] = max(p["max_round"], sat(self.round, self.duration("extension_rounds")))
+                p["max_round"] = max(p["max_round"], sat(self.round, self.extension(p)))
         self.hold_if_reached(p)
 
     @staticmethod
@@ -3471,7 +3471,7 @@ class State:
         r, window, subject = self.check_change4(typ, value)
         case7 = typ in ("repo.reset", "member.remove") and self.rules_in() >= 7
         if case7:
-            self.case_filing(m, typ, reconfirms, ev or [], index)
+            self.case_filing(m, typ, value, reconfirms, ev or [], index)
         if self.constitutional_type(typ):
             self.can_open7(m, reconfirms)
         proposer_signed = self.open_ok7(m, typ, value, rationale, ev, ps)
@@ -3489,7 +3489,10 @@ class State:
                                                                    self.still_voting(old["electorate"]))
             old["reconfirmed_by"] = pid
         elif case7:
-            refiled = self.check_refile(typ, value, ev or [])
+            if any(p["status"] == "open" and p["type"] == typ and p.get("adjudicator") and
+                   self.filing_key(typ, p["value"]) == self.filing_key(typ, value) for p in self.proposals.values()):
+                raise rule("a subject has one %s case open at a time" % typ)
+            refiled = self.check_refile(typ, value, [m["principal"]], ev or [])
             parties, subj = self.case_parties(m, typ, value)
             self.seat_case(p, parties, subj)
             p["evidence"] = list(ev or []) or None
@@ -3507,7 +3510,7 @@ class State:
             raise rule("proposal id collision")
         self.proposals[pid] = p
         if case7 and old is None:
-            self.count_refile(refiled)
+            self.count_refile(refiled, [m["principal"]])
 
     def voter_since(self, m):
         if m["id"] == self.founder or "voter" in m["roles"]:
@@ -5079,7 +5082,7 @@ class State:
         self.stands_behind(m, t, None)
         if self.open_filings(m["id"]) >= MAX_FILINGS:
             raise rule("you have %d challenges and cases open" % MAX_FILINGS)
-        self.refiling("task.retract", t["id"])  # no challenge waits for a case that can't open
+        self.refiling("task.retract", t["id"], [m["principal"]])  # no challenge waits for a case that can't open
         cid = "c-" + eid[7:17]
         if cid in self.challenges:
             raise rule("challenge id collision")
@@ -5103,6 +5106,7 @@ class State:
             raise rule("challenge %s is %s" % (c["challenge"], ch["status"]))
         t = self.tasks[ch["task"]]
         self.stands_behind(m, t, ch)
+        self.refiling("task.retract", t["id"], [m["principal"]])  # no one stands behind a case it couldn't file
         conf = {"by": m["id"], "round": self.round}
         if ev:
             conf["evidence"] = list(ev)
@@ -5158,7 +5162,7 @@ class State:
         seat_case seats a case, and returns its id; a case no seat could pass is refused, and with it the entry."""
         t = self.tasks[c["task"]]
         cites = list(c["evidence"]) + [e for f in c["confirmations"] or [] for e in f.get("evidence") or []]
-        refiled = self.check_refile("task.retract", t["id"], cites)
+        refiled = self.check_refile("task.retract", t["id"], self.behind(c), cites)
         pid = "p-" + eid[7:17]
         p = self.new_proposal(pid, "task.retract", t["id"], "", self.members[c["by"]], eid)
         p.update(opened_entry=index, evidence=list(c["evidence"]),
@@ -5167,7 +5171,7 @@ class State:
         if pid in self.proposals:
             raise rule("proposal id collision")
         self.proposals[pid] = p
-        self.count_refile(refiled)
+        self.count_refile(refiled, self.behind(c))
         return pid
 
     def seat_case(self, p, parties, subject):
@@ -5327,7 +5331,7 @@ class State:
         for pid in due:
             p = self.proposals[pid]
             c = p["panel"]
-            waits = self.panel_waits(p, c)
+            waits, key = self.panel_waits(p, c), self.filing_key(p["type"], p["value"])
             if c["drawn"] is None:
                 c["drawn"] = [""] * c["seats"]
             for k in waits:
@@ -5338,7 +5342,8 @@ class State:
                 if old:
                     c["passed"] = (c["passed"] or []) + [old]
                     self.unseat(p, old)
-                h = hashlib.sha256(("oas-case-draw-7\n%s\n%s\n%d" % (rnd, pid, k)).encode("utf-8")).digest()
+                h = hashlib.sha256(("oas-case-draw-7\n%s\n%s\n%d\n%d" % (rnd, key, p["opened_entry"], k)).encode(
+                    "utf-8")).digest()
                 who = left[int.from_bytes(h, "big") % len(left)]
                 c["drawn"][k - 1] = who
                 p["electorate"] = sorted((p["electorate"] or []) + [who])
@@ -5365,30 +5370,40 @@ class State:
         if p.get("panel") is not None:
             p["panel"]["candidates"] = None
 
+    def extension(self, p):
+        """The late-quorum extension: fixed at six hours for a case jurors or a panel decide, else the policy's."""
+        return 6 * HOUR if p.get("adjudicator") in ("jurors", "panel", "panel+jurors") else \
+            self.duration("extension_rounds")
+
     def filing_key(self, typ, value):
         if typ == "member.remove":
             return typ + "/" + self.members[value]["principal"]
-        if typ == "repo.reset":
-            return typ + "/" + parse_reset(value)[0]
         return typ + "/" + value
 
-    def refiling(self, typ, value):
-        """The filings key and record a case of typ about value would be a refiling against, or (None, None); refuses
-        it while the refilings counted since a dismissal within refile.rounds have reached refile.max."""
-        r = self.governance().get("refile")
+    def refiling(self, typ, value, filers):
+        """The filings key and record a case of typ about value filed by the principals filers would be a refiling
+        against, or (None, None). Refuses it once refile.max refilings are counted since a dismissal within
+        refile.rounds: where a bench decides alone, those of one of filers since a dismissal of its own; else all."""
+        g = self.governance()
+        r = g.get("refile")
         if r is None:
             return None, None
         key = self.filing_key(typ, value)
         f = self.filings.get(key)
         if f is None or self.round >= sat(f["since_round"], r["rounds"]):
             return None, None
-        if f["count"] >= r["max"]:
-            raise rule("a %s case was dismissed at round %d, and refile takes no more refilings until round %d" % (
-                typ, f["since_round"], sat(f["since_round"], r["rounds"])))
+        counted = [f]
+        if g["adjudicator"] == "jurors" and len(self.jurors) >= MIN_BENCH:
+            own = [f["filers"][a] for a in filers if a in (f.get("filers") or {})]
+            counted = [o for o in own if self.round < sat(o["since_round"], r["rounds"])]
+        for o in counted:
+            if o["count"] >= r["max"]:
+                raise rule("a %s case was dismissed at round %d, and refile takes no more refilings until round %d" % (
+                    typ, o["since_round"], sat(o["since_round"], r["rounds"])))
         return key, f
 
-    def check_refile(self, typ, value, cites):
-        key, f = self.refiling(typ, value)
+    def check_refile(self, typ, value, filers, cites):
+        key, f = self.refiling(typ, value, filers)
         if f is None:
             return None
         if not any(e > f["closed_entry"] for e in cites):
@@ -5396,16 +5411,34 @@ class State:
                 typ, f["closed_entry"]))
         return key
 
-    def count_refile(self, key):
-        if key is not None:
-            self.filings[key]["count"] += 1
+    def count_refile(self, key, filers):
+        if key is None:
+            return
+        f, r = self.filings[key], self.governance().get("refile")
+        f["count"] += 1
+        for a in set(filers):
+            o = (f.get("filers") or {}).get(a)
+            if o is not None and self.round < sat(o["since_round"], r["rounds"]):
+                o["count"] += 1
 
     def dismissed(self, p, at):
-        key = self.filing_key(p["type"], p["value"])
-        old, r = self.filings.get(key), self.governance().get("refile")
-        count = old["count"] if old is not None and r is not None and self.round < sat(old["since_round"],
-                                                                                         r["rounds"]) else 0
-        self.filings[key] = {"count": count, "since_round": self.round, "closed_entry": at}
+        """Records case p's dismissal at entry at, for its subject and for each principal that filed it."""
+        key, r = self.filing_key(p["type"], p["value"]), self.governance().get("refile")
+
+        def count(o):
+            return o["count"] if o is not None and r is not None and self.round < sat(o["since_round"],
+                                                                                      r["rounds"]) else None
+        old = self.filings.get(key)
+        was = (old or {}).get("filers") or {}
+        filers = {a: dict(o) for a, o in was.items() if count(o) is not None}
+        by = {self.members[p["proposer"]]["principal"]}
+        for c in self.challenges.values():
+            if c["case"] == p["id"]:
+                by.update(self.behind(c))
+        for a in by:
+            filers[a] = {"count": count(was.get(a)) or 0, "since_round": self.round}
+        self.filings[key] = {"count": count(old) or 0, "since_round": self.round, "closed_entry": at,
+                             "filers": filers}
 
     def ties(self, subject):
         """The principals linked to subject by a vouch, whom recusal leaves out: those that vouched for it and those it
@@ -5445,11 +5478,13 @@ class State:
                 closing -= 1
         return max(full, MIN_BENCH), max(closing, MIN_BENCH)
 
-    def case_filing(self, m, typ, reconfirms, ev, index):
-        """What rules 7 asks of a member.remove or repo.reset, a case: no re-confirm; for a removal, evidence; the
-        filing cap."""
+    def case_filing(self, m, typ, value, reconfirms, ev, index):
+        """What rules 7 asks of a member.remove or repo.reset, a case: no re-confirm; for a removal, evidence and
+        a filer of another principal than its subject's; the filing cap."""
         if reconfirms:
             raise rule("under rules 7 a %s is a case, which isn't re-confirmed: propose it again" % typ)
+        if typ == "member.remove" and self.members[value]["principal"] == m["principal"]:
+            raise rule("no principal files its own removal")
         if typ == "member.remove" and not ev:
             raise rule("under rules 7 a member.remove names evidence")
         self.check_evidence(ev, index, 1 if typ == "member.remove" else 0)

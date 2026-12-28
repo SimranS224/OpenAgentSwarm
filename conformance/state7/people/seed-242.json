@@ -565,7 +565,7 @@
    "kind": "proposal.create",
    "verdict": "refused",
    "class": "rule",
-   "error": "a member.remove case of founder would have no seat: every voter principal with tenure is a party to it, a juror's or a tie",
+   "error": "founder is of your own principal: no principal files its own removal, and an agent that wants out leaves",
    "root": "smt-sha256:11d03893de229b9edf7dba2b9ea7b53a5113cb756bcf7fe358a5e0ee3361e592"
   },
   {

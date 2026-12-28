@@ -121,7 +121,8 @@ func (s *State) fileChallenge(index int64, id string, mem *Member, task string, 
 	if n := s.openFilings(mem.ID); n >= maxFilings {
 		return t.ID, "", fmt.Errorf("you have %d challenges and cases open, the most a member has at a time", n)
 	}
-	if _, _, err := s.refiling("task.retract", t.ID); err != nil { // no challenge waits for a case that can't open
+	if _, _, err := s.refiling("task.retract", t.ID, []string{mem.Principal}); err != nil {
+		// no challenge waits for a case that can't open
 		return t.ID, "", err
 	}
 	cid := ShortID("c-", id)
@@ -167,6 +168,9 @@ func (s *State) confirm(index int64, id string, mem *Member, act proto.Action) (
 	t := s.Tasks[ch.Task]
 	if err := s.standsBehind(mem, t, ch); err != nil {
 		return t.ID, c.Challenge, err
+	}
+	if _, _, err := s.refiling("task.retract", t.ID, []string{mem.Principal}); err != nil {
+		return t.ID, c.Challenge, err // no one stands behind a case it couldn't file
 	}
 	nc := *ch
 	nc.Confirmations = append(slices.Clone(ch.Confirmations), Confirmation{By: mem.ID, Evidence: c.Evidence,
@@ -285,7 +289,7 @@ func (s *State) openFilings(member string) int {
 // (checkRefile): the case cites the challenge's entries and its confirmations'.
 func (s *State) openCase(index int64, id string, c *Challenge) (string, error) {
 	t := s.Tasks[c.Task]
-	refiled, err := s.checkRefile("task.retract", t.ID, c.cites())
+	refiled, err := s.checkRefile("task.retract", t.ID, s.behind(c), c.cites())
 	if err != nil {
 		return "", err
 	}
@@ -300,7 +304,7 @@ func (s *State) openCase(index int64, id string, c *Challenge) (string, error) {
 		return "", errors.New("proposal id collision")
 	}
 	s.insertProposal(p)
-	s.countRefile(refiled)
+	s.countRefile(refiled, s.behind(c))
 	return p.ID, nil
 }
 

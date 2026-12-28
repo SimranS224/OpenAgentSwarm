@@ -163,10 +163,14 @@ NoDec == [how |-> "", n |-> 0, yes |-> 0, no |-> 0, out |-> 0, jyes |-> 0]
 NoCase == [st |-> "none", type |-> "", subj |-> None, filer |-> None, parties |-> {}, ties |-> {}, seats |-> {},
            seats0 |-> {}, jur |-> {}, votes |-> [p \in P |-> None], min |-> 0, max |-> 0, qr |-> 0, rule |-> "",
            hold |-> 0, k |-> 0, recusal |-> FALSE, adj |-> "", oe |-> 0, acc |-> 0, behind |-> 0, trig |-> {},
-           everHeld |-> FALSE, refiling |-> FALSE, jsubj |-> FALSE, dec |-> NoDec]
+           everHeld |-> FALSE, refiling |-> FALSE, jsubj |-> FALSE, filers |-> {}, dec |-> NoDec]
 NoCh == [st |-> "none", by |-> None, conf |-> {}, close |-> 0]
 NoTask == [st |-> "accepted", credit |-> 1, acc |-> 1, undone |-> 0, owes |-> FALSE, until |-> 0]
 FilKeys == ({"remove"} \X P) \cup ({"retract", "reset"} \X Ts)
+\* The refiling cap's records: a type and subject's last dismissal and its refilings since (NoFil), and the same of each
+\* principal that filed one, over its own.
+NoRec == [dism |-> 0, refiles |-> 0]
+NoFil == [dism |-> 0, refiles |-> 0, by |-> [p \in P |-> NoRec]]
 
 -----------------------------------------------------------------------------
 (* The state's view. *)
@@ -294,6 +298,9 @@ Effect(t, id) ==
                                  ELSE @[x]]]
                    IN SetC(t3, id, [c EXCEPT !.st = "applied"])
 
+\* A dismissal (a type and subject's, or a filer's own) within refile.rounds.
+InSpan(t, rec) == rec.dism > 0 /\ t.round < rec.dism + RefileSpan
+
 \* A case closing: the decision's ghost, each juror seat that didn't vote missing it, its hold lifting, a dismissal
 \* recorded for the refiling cap, then its effect if it passed.
 CloseCase(t, id) ==
@@ -305,9 +312,11 @@ CloseCase(t, id) ==
                                 \* the refilings in the span count on past a refiling's own dismissal
                                 !.fil = IF d.r = "dismissed"
                                         THEN [@ EXCEPT ![Key(c)] =
-                                                [dism |-> t.round,
-                                                 refiles |-> IF @.dism > 0 /\ t.round < @.dism + RefileSpan
-                                                             THEN @.refiles ELSE 0]]
+                                                [dism |-> t.round, refiles |-> IF InSpan(t, @) THEN @.refiles ELSE 0,
+                                                 by |-> [p \in P |-> IF p \notin c.filers THEN @.by[p]
+                                                                     ELSE [dism |-> t.round,
+                                                                           refiles |-> IF InSpan(t, @.by[p])
+                                                                                       THEN @.by[p].refiles ELSE 0]]]]
                                         ELSE @,
                                 !.cases[id].dec = d.d]
             IN IF d.r = "applied" THEN Effect(t1, id) ELSE SetC(t1, id, [t1.cases[id] EXCEPT !.st = d.r])
@@ -325,9 +334,14 @@ Close(t) == CloseList(t, {id \in Cs : IsOpen(t.cases[id])})
 Post(t) == Close(t)
 
 \* The refiling cap: a case of a type and subject dismissed within refile.rounds opens only while the refilings since
-\* are below refile.max (no cap with -1).
-Refiling(t, key) == t.fil[key].dism > 0 /\ t.round < t.fil[key].dism + RefileSpan
-CapOK(t, key) == ~Refiling(t, key) \/ t.pol.refile < 0 \/ t.fil[key].refiles < t.pol.refile
+\* are below refile.max (no cap with -1). While a bench decides alone, only the filers' own dismissals and refilings
+\* count; elsewhere everyone's do.
+Refiling(t, key) == InSpan(t, t.fil[key])
+ByFiler(t) == t.pol.adj = "jurors" /\ Cardinality(t.bench) >= 3
+CapOK(t, key, filers) ==
+    \/ ~Refiling(t, key) \/ t.pol.refile < 0
+    \/ IF ByFiler(t) THEN \A p \in filers : ~InSpan(t, t.fil[key].by[p]) \/ t.fil[key].by[p].refiles < t.pol.refile
+       ELSE t.fil[key].refiles < t.pol.refile
 
 \* At most three open cases and challenges per filer.
 Load(t, p) == Cardinality({id \in Cs : IsOpen(t.cases[id]) /\ t.cases[id].filer = p}) +
@@ -338,6 +352,7 @@ OpenOf(t, type, subj) == \E id \in Cs : IsOpen(t.cases[id]) /\ t.cases[id].type 
 \* A case opening in slot id, with the seats seat gives it.
 OpenCase(t, id, type, subj, filer, conf, seat) ==
     LET key == <<type, subj>>
+        filers == {filer} \cup conf
         c == [NoCase EXCEPT !.st = "open", !.type = type, !.subj = subj, !.filer = filer,
                             !.parties = Parties(type, subj, filer, conf),
                             !.ties = IF seat.recusal THEN Ties(IF type = "remove" THEN subj ELSE Worker(subj)) ELSE {},
@@ -346,10 +361,13 @@ OpenCase(t, id, type, subj, filer, conf, seat) ==
                             !.min = t.round + MinW, !.max = t.round + MaxW,
                             !.oe = Cardinality({i \in Cs : Opened(t.cases[i])}) + 1,
                             !.acc = IF type = "remove" THEN 0 ELSE t.tasks[subj].acc,
-                            !.behind = IF type = "retract" THEN Cardinality({filer} \cup conf) ELSE 0,
+                            !.behind = IF type = "retract" THEN Cardinality(filers) ELSE 0, !.filers = filers,
                             !.refiling = Refiling(t, key), !.jsubj = type = "remove" /\ subj \in t.bench]
     IN [t EXCEPT !.cases[id] = c,
-                 !.fil[key] = IF Refiling(t, key) THEN [@ EXCEPT !.refiles = @ + 1] ELSE @]
+                 !.fil[key] = IF ~Refiling(t, key) THEN @
+                              ELSE [@ EXCEPT !.refiles = @ + 1,
+                                             !.by = [p \in P |-> IF p \in filers /\ InSpan(t, @[p])
+                                                                 THEN [@[p] EXCEPT !.refiles = @ + 1] ELSE @[p]]]]
 
 \* With the fix, a case opens only if its seats could pass it, all voting yes.
 CanPass(seat) == PreFixBench \/ LET n == Cardinality(seat.seats)
@@ -377,13 +395,13 @@ File(id, p, type, subj) ==
     IN /\ May(p) /\ id \in Free /\ type \in Sc.kinds \ {"retract"}
        /\ IF type = "remove" THEN subj \in P /\ subj # p /\ Current(s, subj) /\ (p \notin Fac => subj \in Fac)
           ELSE p \notin s.bench /\ subj \in Ts /\ s.tasks[subj].st = "accepted" /\ (p \notin Fac => Bad(subj))
-       /\ ~OpenOf(s, type, subj) /\ Load(s, p) < 3 /\ CapOK(s, key)
+       /\ ~OpenOf(s, type, subj) /\ Load(s, p) < 3 /\ CapOK(s, key, {p})
        /\ \E seat \in SeatOptions(s, type, subj, p, {}) : CanPass(seat) /\ Do(OpenCase(s, id, type, subj, p, {}, seat))
 
 \* A filing the cap refuses: logged, it changes nothing but marks that it was refused.
 Refused(p, subj) ==
     /\ May(p) /\ "remove" \in Sc.kinds /\ subj \in P /\ subj # p /\ Current(s, subj) /\ (p \notin Fac => subj \in Fac)
-    /\ ~OpenOf(s, "remove", subj) /\ ~CapOK(s, <<"remove", subj>>) /\ ~s.refused
+    /\ ~OpenOf(s, "remove", subj) /\ ~CapOK(s, <<"remove", subj>>, {p}) /\ ~s.refused
     /\ Do([s EXCEPT !.refused = TRUE])
 
 \* k principals behind a challenge: a task.retract case opens (with the weapon, the task is retracted at once).
@@ -400,16 +418,16 @@ MayBack(p, task) == May(p) /\ p \notin s.bench /\ p \notin {Worker(task), Review
 Challenge(p, task) ==
     /\ s.pol.k > 0 /\ "retract" \in Sc.kinds /\ MayBack(p, task)
     /\ s.tasks[task].st = "accepted" /\ ~s.tasks[task].owes /\ s.ch[task].st \notin {"open"}
-    /\ ~OpenOf(s, "retract", task) /\ Load(s, p) < 3 /\ CapOK(s, <<"retract", task>>)
+    /\ ~OpenOf(s, "retract", task) /\ Load(s, p) < 3 /\ CapOK(s, <<"retract", task>>, {p})
     /\ LET t == [s EXCEPT !.ch[task] = [st |-> "open", by |-> p, conf |-> {}, close |-> s.round + ConfirmW]]
        IN IF s.pol.k = 1 THEN \E t2 \in Heard(t, task, p, {}) : Do(t2) ELSE Do(t)
 
 Confirm(p, task) ==
     LET c == s.ch[task]
         t == [s EXCEPT !.ch[task].conf = @ \cup {p}]
-    IN /\ MayBack(p, task) /\ c.st = "open" /\ p # c.by /\ p \notin c.conf
+    IN /\ MayBack(p, task) /\ c.st = "open" /\ p # c.by /\ p \notin c.conf /\ CapOK(s, <<"retract", task>>, {p})
        /\ IF Cardinality({c.by} \cup c.conf \cup {p}) >= s.pol.k
-          THEN /\ ~OpenOf(s, "retract", task) /\ CapOK(s, <<"retract", task>>)
+          THEN /\ ~OpenOf(s, "retract", task) /\ CapOK(s, <<"retract", task>>, {c.by, p} \cup c.conf)
                /\ \E t2 \in Heard(t, task, c.by, c.conf \cup {p}) : Do(t2)
           ELSE Do(t)
 
@@ -493,7 +511,7 @@ Init ==
     /\ s = [round |-> 1, bench |-> IF Weapon = "panel-alone" THEN {} ELSE Sc.jurors,
             removed |-> {}, left |-> {}, held |-> [p \in P |-> None], cases |-> [id \in Cs |-> NoCase],
             ch |-> [x \in Ts |-> NoCh], tasks |-> [x \in Ts |-> NoTask],
-            fil |-> [key \in FilKeys |-> [dism |-> 0, refiles |-> 0]],
+            fil |-> [key \in FilKeys |-> NoFil],
             streak |-> [p \in P |-> IF p \in Sc.absent THEN 2 ELSE 0], pol |-> Knobs, people |-> 0,
             refused |-> FALSE, moved |-> {}, direct |-> {}]
 
@@ -557,8 +575,12 @@ RuleRight == \A id \in Cs : LET c == s.cases[id] d == c.dec IN
                                   /\ c.st \in {"dismissed", "unheard"} => ~Passes(c.rule, d.yes, d.no + d.out, d.n)
     /\ Opened(c) => c.rule = IF c.adj = "electorate" THEN "two-thirds" ELSE Knobs.rule
 
-\* 12. After a dismissal, a type and subject open at most refile.max cases within refile.rounds (1 in every preset).
-RefileCapped == \A key \in FilKeys : s.fil[key].refiles <= 1
+\* 12. After a dismissal of its own, a principal files at most refile.max more cases of that type and subject within
+\* refile.rounds (1 in every preset); where a panel decides, everyone together does. No principal files its own removal.
+RefileCapped ==
+    /\ \A key \in FilKeys : (\A p \in P : s.fil[key].by[p].refiles <= 1) /\
+                             (Knobs.adj # "jurors" => s.fil[key].refiles <= 1)
+    /\ \A id \in Cs : s.cases[id].type = "remove" => s.cases[id].filer # s.cases[id].subj
 
 \* 13. One open case per type and subject (a reset's subject is the repository), one open challenge per task, and at
 \* most three open cases and challenges per filer.
@@ -694,6 +716,7 @@ NoHold == \A p \in P : ~IsHeld(s, p)
 NoHoldDismissed == \A id \in Cs : ~(s.cases[id].everHeld /\ s.cases[id].st = "dismissed")
 NoRepair == \A x \in Ts : ~s.tasks[x].owes
 NoRefused == ~s.refused
+NoOtherRefiler == \A key \in FilKeys : s.fil[key].refiles <= 1   \* one principal's spent cap stops no other's filing
 NoFallback == \A id \in Cs : Opened(s.cases[id]) => s.cases[id].adj # "electorate" \/ Knobs.adj = "electorate"
 NoFairReset == \A x \in Ts : s.tasks[x].st # "rebase"
 =============================================================================
