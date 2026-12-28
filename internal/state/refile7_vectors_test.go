@@ -249,8 +249,8 @@ func refileVectors() []vector {
 			w.wantRefused(err, "is the most refile allows: one opens again from round")
 		}},
 		{"refile/a retraction is filed by everyone behind its challenge: one that stood behind two dismissed cases " +
-			"about a task neither challenges it nor confirms a challenge, so a fresh confirmer frees no one, while two " +
-			"others open one", func(c *vctx) {
+			"about a task neither challenges it nor confirms a challenge, short of k or at it, so a fresh confirmer frees no " +
+			"one, while others open one", func(c *vctx) {
 			w := c.retractWorld(10, 0)
 			w.jurors("m07", "m08", "m09")
 			w.govern(gov("open-public", map[string]any{"jurors": 3, "window": caseWindow,
@@ -288,7 +288,17 @@ func refileVectors() []vector {
 			w.dismiss(w.heard(cid))
 			w.spent(key, o[0], 1)
 			w.spent(key, o[3], 0)
-			w.want(heard(o[3], o[2]), "open")
+			w.govern(gov("open-public", map[string]any{"jurors": 3, "window": caseWindow,
+				"refile":  map[string]any{"max": 1, "rounds": WeekRounds},
+				"retract": map[string]any{"k": 3, "confirm_rounds": DayRounds}}))
+			w.post(o[3])
+			cid, err = w.challenge(o[3], tid, w.index-1)
+			mustOK(c.t, err)
+			// Taken short of k, its confirmation would leave a challenge no one could complete.
+			w.wantRefused(w.confirm(o[1], cid), "is the most refile allows a principal")
+			mustOK(c.t, w.confirm(o[2], cid))
+			mustOK(c.t, w.confirm(o[4], cid))
+			w.want(w.heard(cid), "open")
 		}},
 		{"refile/where a panel decides, the refilings of all filers count together, so two dismissed cases one " +
 			"member files stop every other's until refile.rounds after the last: a panel is drawn at most twice",
@@ -311,6 +321,22 @@ func refileVectors() []vector {
 				w.posted()
 				w.removal(w.by["m04"], "m05")
 			}},
+		{"refile/a panel sitting with the jurors is drawn anew for each filing too, so the refilings of all filers " +
+			"count together there as well, whoever sits on the bench", func(c *vctx) {
+			w := c.holdWorld(11, "research", map[string]any{"panel": 5,
+				"refile": map[string]any{"max": 1, "rounds": DayRounds}}, "m00", "m01", "m02")
+			for i := range 2 {
+				if i > 0 {
+					w.post(w.by["m03"])
+				}
+				pid := w.refiled(w.by["m03"], "m05")
+				w.tickTo(w.schedule(pid))
+				w.dismiss(pid)
+			}
+			w.post(w.by["m04"])
+			_, err := w.fileRemoval(w.by["m04"], "m05", w.index-1)
+			w.wantRefused(err, "is the most refile allows: one opens again from round")
+		}},
 	}
 }
 

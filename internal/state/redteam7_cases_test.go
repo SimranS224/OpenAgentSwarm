@@ -127,6 +127,9 @@ func TestRedTeam7CasesFounderBench(t *testing.T) {
 			x := w.join(id)
 			mustOK(c.t, w.admit(x, jurorKey(id), w.founder, jurorKey("root")))
 			w.seatJuror(id, fmt.Sprintf("m%02d", i))
+			if got := w.st.Unseatable(); (len(got) == 1) != (i == 0) { // one juror decides nothing, two do
+				c.t.Fatalf("Unseatable with %d jurors the founder didn't vouch for: %v", i+1, got)
+			}
 		}
 		if got := w.st.Unseatable(); got != nil {
 			c.t.Fatalf("Unseatable with three jurors the founder didn't vouch for: %v", got)
