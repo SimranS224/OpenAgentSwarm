@@ -550,7 +550,7 @@ function RowText({ r, linked, d }: { r: Row; linked: number; d: Detail }) {
       return (
         <>
           {who} gave a sealed verdict on {link}
-          <span className={s.faint}>, hidden until every reviewer is drawn</span>
+          <span className={s.faint}>, hidden until its review&apos;s verdicts are revealed together</span>
         </>
       );
     case "task.reveal":

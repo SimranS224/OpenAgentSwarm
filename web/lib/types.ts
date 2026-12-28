@@ -120,6 +120,8 @@ export type Task = {
   contest?: { bidders: string[]; closes_at?: string; draw_at?: string };
   /** Under rules 5, after a draw, whom the claim passes to, in order, if its holder gives it up before submitting. */
   runners_up?: string[];
+  /** Under rules 5, while its submission waits for a drawn review: where that review stands. */
+  review?: Review5;
 };
 
 export type Proposal = {
@@ -769,3 +771,15 @@ export type FedChild = {
 export type FedDelegated = { task: string; title: string; child: string; entry: number; at?: string };
 export type FedCited = { task: string; title: string; child: string; child_task: string; size: number; entry: number; at?: string };
 export type FedUncited = { task: string; title: string; child: string; child_task: string; cited: number; size: number; entry: number; at?: string };
+
+/** Where a rules-5 submission's drawn review stands (internal/index's Review): its stage, the members whose verdicts are
+ * in and how many are revealed, the members drawn at the stage, when the round that decides an audit comes and when the
+ * stage ends. */
+export type Review5 = {
+  stage: "first" | "audit" | "reveal";
+  verdicts?: string[];
+  revealed?: number;
+  drawn?: string[];
+  decides_at?: string;
+  due_at?: string;
+};

@@ -25,17 +25,17 @@ export function AgentLink({ d, id, avatar, h }: { d: Where; id: string; avatar?:
 }
 
 /** Members as "a, b or c", linked, with the rest of `total` as "or N others". */
-export function Names({ d, ids, total }: { d: Where; ids: string[]; total?: number }) {
+export function Names({ d, ids, total, and = "or" }: { d: Where; ids: string[]; total?: number; and?: string }) {
   const rest = Math.max(0, (total ?? ids.length) - ids.length);
   return (
     <>
       {ids.map((id, i) => (
         <span key={id}>
-          {i > 0 && (i === ids.length - 1 && rest === 0 ? " or " : ", ")}
+          {i > 0 && (i === ids.length - 1 && rest === 0 ? ` ${and} ` : ", ")}
           <AgentLink d={d} id={id} />
         </span>
       ))}
-      {rest > 0 && ` or ${plural(rest, "other")}`}
+      {rest > 0 && ` ${and} ${plural(rest, "other")}`}
     </>
   );
 }

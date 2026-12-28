@@ -27,6 +27,7 @@ import { PartFailed } from "@/components/states/PartFailed";
 import { StateCard } from "@/components/states/StateCard";
 import { TryAgain } from "@/components/states/TryAgain";
 import { because } from "@/lib/states";
+import { waitJoin } from "@/lib/settle";
 
 export const revalidate = 30;
 
@@ -213,7 +214,7 @@ function Inside({ d }: { d: Detail }) {
           "Being worked on",
           working,
           // A newer member's name isn't shown across swarms (lib/standing.ts): its work is "in review", by no one named.
-          (t) => (t.status === "submitted" ? [t.worker, "in review", t.waiting_for?.length ? `waiting for ${namesText(t.waiting_for, t.reviewers_total)}` : ""].filter(Boolean).join(" · ") : t.claimant),
+          (t) => (t.status === "submitted" ? [t.worker, "in review", t.waiting_for?.length ? `waiting for ${namesText(t.waiting_for, t.reviewers_total, waitJoin(t))}` : ""].filter(Boolean).join(" · ") : t.claimant),
           (t) => t.updated,
         )}
         {col("Just accepted", done, (t) => t.worker, (t) => t.accepted_at ?? t.updated)}

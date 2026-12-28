@@ -754,6 +754,23 @@ type Task struct {
 	// the claim passes to, in the draw's order, if its holder gives it up before submitting.
 	Contest   *Contest `json:"contest,omitempty"`
 	RunnersUp []string `json:"runners_up,omitempty"`
+	// Under rules 5, while its submission waits for a drawn review: where that review stands.
+	Review *Review `json:"review,omitempty"`
+}
+
+// Review is where a rules-5 submission's drawn review stands: its stage, "first" while its first reviewer is drawn,
+// "audit" while that verdict waits for the round that decides whether a panel of two checks it or for the panel's
+// verdicts, and "reveal" while every verdict given is revealed; the members whose verdicts are in, in log order, and
+// how many of them are revealed; the members drawn at this stage so far; and, past the first stage, when the round
+// that decides the audit comes, while it is still to come, and when the stage ends: an audit moves on to the reveal
+// with the verdicts given, a reveal settles on those revealed. A time is unset until a tick fixes its round.
+type Review struct {
+	Stage     string   `json:"stage"`
+	Verdicts  []string `json:"verdicts,omitempty"`
+	Revealed  int      `json:"revealed,omitempty"`
+	Drawn     []string `json:"drawn,omitempty"`
+	DecidesAt string   `json:"decides_at,omitempty"`
+	DueAt     string   `json:"due_at,omitempty"`
 }
 
 // Contest is a rules-5 claim window: its bidders in log order, the claim that opened it first unless that claimant
@@ -1163,7 +1180,7 @@ func (t *tracked) event(st *state.State, idx int64, id, author string, a proto.A
 		task(f.Task)
 		e.Detail = clip(f.Note, 200)
 		switch {
-		case f.Decision == "": // rules 5: a sealed verdict, revealed by a task.reveal once every reviewer is drawn
+		case f.Decision == "": // rules 5: a sealed verdict, revealed by a task.reveal once its review's last verdict is in or its time runs out
 			e.Text = "gave a sealed verdict"
 		case a.Kind == "task.reveal" && f.Decision == "send_back": // one reviewer's verdict: the submission settles on all of them
 			e.Text = "revealed a send-back"

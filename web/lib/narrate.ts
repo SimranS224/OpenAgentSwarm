@@ -73,7 +73,7 @@ export function narrate(e: LiveEvent, before: World, efforts: Map<string, Effort
       const worker = t?.worker;
       const reveal = e.kind === "task.reveal";
       if (!decides(e))
-        return { ...base, tone: "other", label: "Sealed verdict", parts: [who(e.actor), " gave a sealed verdict on ", task(e.task, title), ", hidden until every reviewer is drawn"] };
+        return { ...base, tone: "other", label: "Sealed verdict", parts: [who(e.actor), " gave a sealed verdict on ", task(e.task, title), ", hidden until its review's verdicts are revealed together"] };
       if (sentBack(e)) {
         const note = plain(e.detail, 100);
         return {

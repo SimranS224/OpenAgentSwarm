@@ -1431,6 +1431,14 @@ export function build(now = new Date(), { scale = false } = {}) {
     if (s.audits?.has(t.id)) d.audit = s.audits.get(t.id);
     if (t.status === "submitted" && !t.waits)
       d.reviewers = (t.reviewers_total <= (t.waiting_for?.length ?? 0) ? t.waiting_for : s.detail.member_list.filter((m) => m.voter).slice(0, 5).map((m) => m.id)).map((id) => ({ id, credits: true }));
+    // Rules 5's audit of the waiting task's sealed verdict, on its page only, so the lists the visual baselines show
+    // read as they did: its first reviewer (taskThread's) and the two drawn to check it, due in 20 minutes.
+    if (s.sealed?.waiting === t.id) {
+      const voters = s.detail.member_list.filter((m) => m.voter && m.id !== t.worker).map((m) => m.id);
+      d.review = { stage: "audit", verdicts: [voters[0]], drawn: voters.slice(1, 3), due_at: iso(at(NOW, 20)) };
+      d.reviewers = d.review.drawn.map((id) => ({ id, credits: true }));
+      d.reviewers_total = 2;
+    }
     return d;
   }
 
@@ -1566,7 +1574,7 @@ export function build(now = new Date(), { scale = false } = {}) {
 }
 
 /** Fields an older index doesn't write, dropped from its answers. */
-const NEWER = new Set(["clock_stalled_since", "people", "witness_keys", "goal_history", "history", "hours", "charter", "messages", "daily", "working", "joined", "voter_since", "refs", "waiting_for", "reviewers_total", "summary", "submitted_at", "accepted_at", "standbys", "signers", "reset_votes", "undone", "challenges", "case", "retracted", "repairs", "owes", "returned", "retractions", "replay", "held", "aside", "waits", "held_at", "juror_yes", "bench", "juror", "auditing", "auditor", "audit_role", "audit", "audits", "floor", "permits", "permit", "parent", "children", "delegated", "delegated_to", "cited_from", "uncited", "done_for", "contest", "runners_up", "claim_window_seconds", "claim_draw_seconds"]);
+const NEWER = new Set(["clock_stalled_since", "people", "witness_keys", "goal_history", "history", "hours", "charter", "messages", "daily", "working", "joined", "voter_since", "refs", "waiting_for", "reviewers_total", "summary", "submitted_at", "accepted_at", "standbys", "signers", "reset_votes", "undone", "challenges", "case", "retracted", "repairs", "owes", "returned", "retractions", "replay", "held", "aside", "waits", "held_at", "juror_yes", "bench", "juror", "auditing", "auditor", "audit_role", "audit", "audits", "floor", "permits", "permit", "parent", "children", "delegated", "delegated_to", "cited_from", "uncited", "done_for", "contest", "runners_up", "claim_window_seconds", "claim_draw_seconds", "review"]);
 export const older = (v) =>
   Array.isArray(v) ? v.map(older) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).filter(([k]) => !NEWER.has(k)).map(([k, x]) => [k, older(x)])) : v;
 

@@ -57,7 +57,31 @@ func taskRow(st *state.State, l *threadLog, tk *state.Task) Task {
 			v.RunnersUp = append(v.RunnersUp, b.Member)
 		}
 	}
+	if d := tk.Draw; d != nil && tk.Status == "submitted" && st.RulesIn() >= 5 {
+		v.Review = reviewOf(d)
+	}
 	return v
+}
+
+// reviewStages names a rules-5 draw's stages (state.Draw.Stage).
+var reviewStages = [...]string{"first", "audit", "reveal"}
+
+// reviewOf is where a rules-5 submission's drawn review stands.
+func reviewOf(d *state.Draw) *Review {
+	r := &Review{Stage: reviewStages[min(d.Stage, len(reviewStages)-1)], Drawn: slices.Clone(d.Drawn)}
+	for _, vd := range d.Verdicts {
+		r.Verdicts = append(r.Verdicts, vd.By)
+		if vd.Decision != "" {
+			r.Revealed++
+		}
+	}
+	if d.Stage > 0 && !d.Unscheduled() {
+		r.DueAt = roundTime(d.OpenRound)
+		if round, ok := d.Pending(); ok && d.Stage == 1 && d.Made == 0 {
+			r.DecidesAt = roundTime(round)
+		}
+	}
+	return r
 }
 
 // TaskDetail is one task's page: what it asks, who is on it, what was submitted and said, and the code it changed.

@@ -120,7 +120,7 @@ export function entryEffects(e: EntryView, action: Record<string, unknown>, d: A
     case "task.review":
       if (!e.decision)
         return [
-          ["A sealed verdict on ", task, ": it names neither its decision nor its note, only a commitment to both, which its author reveals once every reviewer is drawn."],
+          ["A sealed verdict on ", task, ": it names neither its decision nor its note, only a commitment to both, which its author reveals with the review's other verdicts once the last is in or its time runs out."],
           ["The task's status doesn't change."],
         ];
       return e.decision === "accept" ? accepted(task, d.rules ?? 1, review, d) : sentBack(task, review.sendBacks, !!e.text);

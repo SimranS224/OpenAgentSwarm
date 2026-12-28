@@ -4054,7 +4054,7 @@ export const PAGES: Row[] = [
       : async (p) => {
           await expect(p.locator(".post .verb", { hasText: /^gave a sealed verdict$/ })).toHaveCount(1);
           await expect(p.locator(".post .verb.accepted", { hasText: /^revealed an accept$/ })).toHaveCount(1);
-          await expect(p.getByText(/gave a sealed verdict on attempt 1, hidden until every reviewer is drawn/)).toHaveCount(1);
+          await expect(p.getByText(/gave a sealed verdict on attempt 1, hidden until its review's verdicts are revealed together/)).toHaveCount(1);
           await expect(p.getByText(/revealed a verdict: accept/)).toHaveCount(1);
           await expect(p.locator(".task-tags")).toContainText("accept revealed by");
         },
@@ -4064,15 +4064,18 @@ export const PAGES: Row[] = [
     name: "task waiting with a sealed verdict",
     path: (s) => !!s.sealed && `${s.base}/tasks/${enc(s.sealed.waiting)}`,
     landmark: h1(),
-    says: old ? /needs a newer index/ : /waiting for a review for .+: a sealed verdict is in, revealed once every reviewer is drawn/,
+    says: old
+      ? /needs a newer index/
+      : /waiting for a review for .+: .+'s sealed verdict is in; .+ and .+, drawn to check it, are still to give theirs, and all are revealed once both have; their time runs out in .+, and those given are then revealed without the rest/,
     act: old
       ? undefined
       : async (p) => {
           await expect(p.locator(".post .verb", { hasText: /^gave a sealed verdict$/ })).toHaveCount(1);
           await expect(p.locator(".task-tags")).toContainText("reviewed under seal by");
           await expect(p.locator(".task-tags")).not.toContainText(/accepted|sent back/);
+          await expect(p.getByText(/Waiting for verdicts from .+ and .+, drawn to check .+'s\./)).toHaveCount(1);
         },
-    lacks: old ? /sealed verdict/ : /sent the work back|accepted the work/,
+    lacks: old ? /sealed verdict/ : /sent the work back|accepted the work|every reviewer is drawn/,
   },
   {
     name: "task won in a draw",

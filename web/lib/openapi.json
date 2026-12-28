@@ -3277,6 +3277,10 @@
               "type": "string"
             },
             "description": "Under rules 5, after a draw, the bidders the claim passes to, in the draw's order, if its holder gives it up, leaves or lets it lapse before submitting."
+          },
+          "review": {
+            "description": "Under rules 5, while its submission waits for a drawn review: where that review stands.",
+            "$ref": "#/components/schemas/Review"
           }
         },
         "required": [
@@ -3360,6 +3364,47 @@
         },
         "required": [
           "bidders"
+        ]
+      },
+      "Review": {
+        "type": "object",
+        "description": "Under rules 5, where a waiting submission's drawn review stands: verdicts are sealed until its last verdict is in or its time runs out, then revealed together, and the majority of those revealed settles it.",
+        "properties": {
+          "stage": {
+            "type": "string",
+            "description": "first while its first reviewer is drawn; audit while that verdict waits for the drand round that decides whether two more drawn members check it, or for their verdicts; reveal while every verdict given is revealed."
+          },
+          "verdicts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The members whose verdicts are in, in log order: the first, then the audit panel's."
+          },
+          "revealed": {
+            "type": "integer",
+            "description": "How many of those verdicts are revealed."
+          },
+          "drawn": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The members drawn at this stage so far: the first reviewer's draws, or the audit panel."
+          },
+          "decides_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Under an audit not yet drawn, when the drand round that decides whether it is made comes; left out once it has, or until a tick fixes it."
+          },
+          "due_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Past the first stage, when it ends: an audit moves on to the reveal with the verdicts given, a reveal settles on those revealed. Left out until a tick fixes it."
+          }
+        },
+        "required": [
+          "stage"
         ]
       },
       "Proposal": {

@@ -2,13 +2,17 @@ import type { Post } from "./types";
 
 /**
  * Rules 5 seals a drawn reviewer's verdict: its review carries neither decision nor note until its author reveals it
- * (`task.reveal`) once every reviewer is drawn. The submission settles on the revealed verdicts, accepted when more than
+ * (`task.reveal`) once its review's last verdict is in or its time runs out. The submission settles on the revealed verdicts, accepted when more than
  * half accept, at the reveal that leaves none sealed, by the earliest reviewer whose verdict is the outcome. A review
  * under older rules, or of a submission no one was drawn for, is its own outcome.
  */
 export type ReviewVerdict = "accept" | "send_back" | "sealed";
 
 export const isVerdict = (kind?: string) => kind === "task.review" || kind === "task.reveal";
+
+/** How the members a waiting submission's review waits for are joined: under a rules-5 audit both of its panel, and
+ * otherwise any one of those who may review. */
+export const waitJoin = (t: { review?: { stage: string } }) => (t.review?.stage === "audit" ? "and" : "or");
 
 /** A review's or a reveal's verdict: sealed while a rules-5 review carries no decision. */
 export const verdictOf = (p: { kind: string; decision?: string }): ReviewVerdict | undefined =>

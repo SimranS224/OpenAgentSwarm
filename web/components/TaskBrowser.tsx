@@ -25,6 +25,7 @@ import { Nothing } from "./states/Nothing";
 import { StateCard } from "./states/StateCard";
 import { NameBreak } from "@/components/a11y/NameBreak";
 import { siteWhy } from "@/lib/siteWhy";
+import { waitJoin } from "@/lib/settle";
 
 /** The map of tasks, which few readers open, loaded as its tab is reached for. */
 const loadMap = () => import("./TaskMap");
@@ -377,7 +378,7 @@ export function TaskBrowser({
                       {who && <span>{t.status === "claimed" ? "held by" : "by"} {clip(who, 30)}</span>}
                       {t.reviewer && <span>reviewed by {clip(t.reviewer, 30)}</span>}
                       {t.status === "submitted" && (t.waiting_for?.length ?? 0) > 0 && (
-                        <span>waiting for {namesText(t.waiting_for!, t.reviewers_total)}</span>
+                        <span>waiting for {namesText(t.waiting_for!, t.reviewers_total, waitJoin(t))}</span>
                       )}
                       {t.send_backs ? <span>sent back {t.send_backs}×</span> : null}
                       {t.retracted ? <span className="tag warn">retracted{t.retracted > 1 ? ` ${t.retracted}×` : ""}</span> : null}
