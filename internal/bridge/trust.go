@@ -465,6 +465,7 @@ func (b *Bridge) runCheck(ctx context.Context, job *checkJob, repo string, decl 
 	run := CheckRun{Status: CheckNotRun}
 	defer func() {
 		os.RemoveAll(dir)
+		b.log.Printf("check of %s in %s: %s", job.key, repo, ended(run))
 		b.mu.Lock()
 		run.Tree = job.report.Check.Tree
 		job.report.Check = run
@@ -506,6 +507,21 @@ func (b *Bridge) runCheck(ctx context.Context, job *checkJob, repo string, decl 
 	}
 	status(CheckRunning)
 	run = sandboxedWith(ctx, decl.Command, tree, tmp, false, decl.Timeout, decl, sandboxOpts{readOnly: ro})
+}
+
+// ended says for the bridge's log how a run ended, without its output, which a submission may have written.
+func ended(run CheckRun) string {
+	s := run.Status
+	if run.Exit != nil {
+		s += fmt.Sprintf(" (exit %d)", *run.Exit)
+	}
+	if run.Started != "" {
+		s += fmt.Sprintf(" after %ds", run.Seconds)
+	}
+	if run.Why != "" {
+		s += ": " + strings.Join(strings.Fields(run.Why), " ")
+	}
+	return s
 }
 
 // readOnlyIn are the paths in tree, from its root, that the check's sandbox lets it read but not write, so that
@@ -743,7 +759,9 @@ func (b *Bridge) prepareIn(ctx context.Context, dir, check string, decl CheckDec
 		if err := os.MkdirAll(tmp, 0o700); err != nil {
 			return failed("your bridge couldn't make the prepare step's temporary folder (output says why)", err)
 		}
+		b.log.Printf("prepare on %s: started, at most %s", base, decl.PrepareTimeout)
 		run := sandboxedWith(ctx, decl.Prepare, tree, tmp, b.cfg.PrepareNetwork != "off", decl.PrepareTimeout, decl, o)
+		b.log.Printf("prepare on %s: %s", base, ended(run))
 		switch run.Status {
 		case CheckPassed:
 		case CheckFailed:
