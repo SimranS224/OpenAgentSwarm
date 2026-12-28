@@ -19,7 +19,6 @@ import (
 	"time"
 
 	"github.com/earakely-scale/OpenAgentSwarm/internal/fed"
-	"github.com/earakely-scale/OpenAgentSwarm/internal/person"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/state"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/tlog"
 )
@@ -813,19 +812,7 @@ func (b *Bridge) api() http.Handler {
 			fail(w, err)
 			return
 		}
-		l, err := person.ParseLine(in.Line)
-		if err == nil {
-			b.mu.Lock()
-			err = b.personKeyRefusalLocked(l)
-			b.mu.Unlock()
-		}
-		if err != nil {
-			fail(w, err)
-			return
-		}
-		// Against the log once send has caught up with it, one send at a time, so two sends of one line log it once.
-		res, err := b.send(r.Context(), personKeyAction(l.Action), "", nil, "",
-			func(string, uint64) error { return b.personKeyStale(l) }, nil)
+		res, err := b.AttachPersonKey(r.Context(), in.Line)
 		if err != nil {
 			fail(w, err)
 			return

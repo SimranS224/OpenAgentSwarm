@@ -70,8 +70,10 @@ func TestConstitutionalVoteThroughTheHost(t *testing.T) {
 		p      string
 		key    persontest.Signer
 	}{{bc, bp, bobKey}, {cc, cp, carolKey}} {
-		bind(c.client, person.Line{Swarm: id, Principal: c.p, Admitter: root.Key.String(),
-			Action: person.Action{Key: c.key.Key.String(), AdmittedBy: fp}}, c.key, root)
+		admission := person.Line{Swarm: id, Principal: c.p, Admitter: root.Key.String(),
+			Action: person.Action{Key: c.key.Key.String(), AdmittedBy: fp}}
+		bind(fc, admission, c.key, root) // the founder's agent logs its person's admission
+		bind(c.client, admission, c.key, root)
 	}
 	waitFor(t, "three people bound on both replicas", func() bool {
 		return len(fb.State().People) == 3 && len(bob.State().People) == 3

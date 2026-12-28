@@ -55,6 +55,9 @@ func testView() *View {
 				Key:      persontest.SK(persontest.Seed("render: cx-lynx's person"), "ssh:").Key.String(),
 				Recovery: persontest.Ed25519(persontest.Seed("render: cx-lynx's recovery")).Key.String(),
 				Round:    4100000, AdmittedBy: "anon:1a2b3c4d5e6f7a8b"}),
+			"people/anon:5c5c5c5c5c5c5c5c": leaf(state.Person{
+				Recovery: persontest.Ed25519(persontest.Seed("render: cx-lynx's recovery")).Key.String(),
+				Round:    4600000, AdmittedBy: "anon:1a2b3c4d5e6f7a8b"}),
 		}}
 }
 
@@ -83,6 +86,7 @@ func TestRenderGolden(t *testing.T) {
 		{"member.remove", "member.remove", "cx-lynx"},
 		{"member.admit", "member.admit", "cx-newt"},
 		{"person.unbind", "person.unbind", "anon:9e2b0c1d2e3f4a5b"},
+		{"person.unbind-recovery", "person.unbind", "anon:5c5c5c5c5c5c5c5c"},
 		{"person.unbind-none", "person.unbind", "anon:0000000000000000"},
 		{"repo.reset", "repo.reset", "lean@4"},
 		{"child.create", "child.create", childGenesis()},
