@@ -9,7 +9,7 @@ import (
 
 // TestRemovalSeatsMatchesOpened checks, over random logs on rules 4 to 7, that every member.remove a log opens gets
 // the electorate RemovalSeats gave for its member just before, and no third; under rules 7, where a removal is a case,
-// less its filer's principal's seats. Under the race detector it stops at four removals per rules version, two under
+// less its filer's principal's seats. Under -race or -short it stops at four removals per rules version, two under
 // rules 7, whose cases open fewer: the jobs without it replay every log.
 func TestRemovalSeatsMatchesOpened(t *testing.T) {
 	type seated struct{ agents, dormant []string }
