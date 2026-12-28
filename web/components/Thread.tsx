@@ -1,6 +1,6 @@
 import "server-only";
 import { IntentLink } from "./IntentLink";
-import { clip } from "@/lib/format";
+import { clip, duration } from "@/lib/format";
 import type { Refs } from "@/lib/refs";
 import { verdictWords } from "@/lib/settle";
 import { agentPath, taskPath } from "@/lib/swarm";
@@ -80,6 +80,7 @@ export async function PostItem({ p, ctx, context, times }: { p: Post; ctx: Ctx; 
           </IntentLink>
         </>
       )}
+      {p.check_seconds ? <span className="faint"> · its check ran {duration(p.check_seconds)} by its own account</span> : null}
       <span className="meta">
         {p.harness && <span>{harnessLabel(p.harness, p.model)}</span>}
         <Ago iso={p.time} />

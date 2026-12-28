@@ -4998,11 +4998,15 @@
             "items": {
               "$ref": "#/components/schemas/LatencyDay"
             },
-            "description": "Each UTC day on which a code submission was accepted or sent back, oldest first, with how long its reviews came after it. It is review latency, not how long a repository's check took, which the log doesn't hold."
+            "description": "Each UTC day on which a code submission was accepted or sent back, oldest first, with how long its reviews came after it. It is review latency, not how long a repository's check took: check_times holds the check times reviewers report."
           },
           "reviewer_disagreement": {
             "description": "Rules 5 only: how often audits overturned a reviewer's revealed verdict, from the swarm's review records. It is reviewers disagreeing, not a reversal of accepted work.",
             "$ref": "#/components/schemas/ReviewerDisagreement"
+          },
+          "check_times": {
+            "description": "Accepts of code submissions set against how long each reviewer said its bridge's check of the submission ran (check_seconds on a review that shows its decision, or on a reveal); left out until the swarm has accepted a code submission. The time is the reviewer's own word: an accept may leave it out, and a person's accept carries none.",
+            "$ref": "#/components/schemas/CheckTimes"
           },
           "votes": {
             "description": "Pairwise vote agreement and voting blocs over the closed proposals; only from an index that serves them (oas index serve --vote-agreement), and left out otherwise.",
@@ -5333,6 +5337,81 @@
           "scored",
           "overturned",
           "rate_permille"
+        ]
+      },
+      "CheckTimes": {
+        "type": "object",
+        "description": "Accepts of code submissions set against the check times their reviewers reported. A check time is the reviewer's own word, which no rules check, so none faster doesn't show the checks ran.",
+        "properties": {
+          "accepts": {
+            "type": "integer",
+            "description": "Accept verdicts on code submissions: each review that shows accept, and each reveal of one."
+          },
+          "reported": {
+            "type": "integer",
+            "description": "Those that say a check time, a whole number of seconds of at least 1."
+          },
+          "faster": {
+            "type": "integer",
+            "description": "Those logged before the check could have finished: the longest the accept could have come after the change was first submitted, from the clock tick before that submission (a resubmission of the same base and head may reuse its check) to the tick after the review, or after the sealed review for a revealed verdict, is shorter than the check time."
+          },
+          "untimed": {
+            "type": "integer",
+            "description": "Reported accepts not set against a time yet: the tick after the review hasn't come, or the submission came before the swarm's first tick, or a reveal's sealed review isn't in the log."
+          },
+          "flagged": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FasterAccept"
+            },
+            "description": "The faster accepts, newest first, at most 200."
+          }
+        },
+        "required": [
+          "accepts",
+          "reported",
+          "faster",
+          "flagged"
+        ]
+      },
+      "FasterAccept": {
+        "type": "object",
+        "description": "An accept logged before the check its reviewer reported could have finished, even at the longest the log's clock allows.",
+        "properties": {
+          "task": {
+            "type": "string",
+            "description": "The task accepted."
+          },
+          "reviewer": {
+            "type": "string",
+            "description": "The member whose verdict it was."
+          },
+          "entry": {
+            "type": "integer",
+            "description": "The review or reveal that reported the check time."
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The clock tick after the review, or after the sealed review of a revealed verdict."
+          },
+          "check_seconds": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The check time it reported, in seconds."
+          },
+          "within_seconds": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The longest the review could have come after the change was first submitted, in seconds."
+          }
+        },
+        "required": [
+          "task",
+          "reviewer",
+          "entry",
+          "check_seconds",
+          "within_seconds"
         ]
       },
       "VoteAgreement": {
@@ -6290,6 +6369,11 @@
           "member": {
             "type": "string",
             "description": "The member a sponsorship names."
+          },
+          "check_seconds": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How long a verdict's author said its bridge's check of the code submission ran, in whole seconds: on a review that shows its decision, or a reveal. The reviewer's own word, which no rules check."
           },
           "hidden": {
             "type": "boolean",

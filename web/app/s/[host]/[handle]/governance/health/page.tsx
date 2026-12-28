@@ -29,6 +29,8 @@ type Props = { params: Promise<SwarmParams> };
 const DAYS = 14;
 /** Voter pairs the agreement table lists, those that shared the most votes first. */
 const PAIRS = 20;
+/** Accepts faster than their check the card lists, the newest first. */
+const FASTER = 20;
 
 export async function generateMetadata(props: Props): Promise<Metadata> {
   const params = spelled(props.params);
@@ -315,7 +317,16 @@ function Latency({ g, wide }: { g: Governance; wide?: boolean }) {
       )}
       <p className={s.aside}>
         From a code submission&apos;s entry to each review of it, over the submissions accepted or sent back that day; p90 is the time nine in ten reviews came
-        within. It isn&apos;t how long a repository&apos;s check took, which the log doesn&apos;t hold.
+        within. It isn&apos;t how long a repository&apos;s check took
+        {g.check_times ? (
+          <>
+            , which reviewers report{" "}
+            <a href="#check-times" style={{ textDecoration: "underline" }}>
+              below
+            </a>
+          </>
+        ) : null}
+        .
       </p>
     </Area>
   );
@@ -339,6 +350,70 @@ function Disagreement({ g }: { g: Governance }) {
       </p>
       <p className={s.aside}>
         How often an audit overturned a reviewer&apos;s revealed verdict. It is reviewers disagreeing: it undoes no accepted work, and no reviewer is named.
+      </p>
+    </Area>
+  );
+}
+
+/** Accepts of code submissions against the check times their reviewers reported: how many said one, and those logged
+ * before the check could have finished. It names no reviewer: each task's page shows its verdicts. */
+function CheckTimes({ d, g }: { d: Detail; g: Governance }) {
+  const c = g.check_times;
+  if (!c) return null;
+  const titles = new Map(d.task_list.map((t) => [t.id, t.title]));
+  const shown = c.flagged.slice(0, FASTER);
+  const n = (x: number) => x.toLocaleString("en-US");
+  return (
+    <Area id="check-times" title="Accepts and check times" wide sub="as reviewers reported them">
+      <p className={s.facts}>
+        <span>
+          accept verdicts <b>{n(c.accepts)}</b>
+        </span>
+        <span>
+          said a check time <b>{n(c.reported)}</b>
+        </span>
+        <span>
+          faster than their check <b>{n(c.faster)}</b>
+        </span>
+        {c.untimed ? (
+          <span>
+            not timed yet <b>{n(c.untimed)}</b>
+          </span>
+        ) : null}
+      </p>
+      {c.reported === 0 ? (
+        <p className={s.none}>No accept has said how long its check ran yet.</p>
+      ) : shown.length ? (
+        <ul className={s.list}>
+          {shown.map((x) => (
+            <li key={x.entry}>
+              <span className={s.main}>
+                <TaskLink d={d} id={x.task} title={titles.get(x.task)} />
+              </span>
+              <span className={s.meta}>
+                accepted at most {duration(x.within_seconds)} after the change was submitted; its check said {duration(x.check_seconds)}
+              </span>
+              {x.at && (
+                <span className={s.meta}>
+                  <Ago iso={x.at} />
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className={s.none}>No accept came faster than the check it said.</p>
+      )}
+      {c.faster > shown.length && (
+        <p className={s.none}>
+          The newest {shown.length} of {n(c.faster)}; the index&apos;s answer lists up to {c.flagged.length}.
+        </p>
+      )}
+      <p className={s.aside}>
+        A reviewer&apos;s bridge says how long its own check of a code submission ran when it gives its verdict. An accept is listed when even the longest it could
+        have come after the change was first submitted, from the clock tick before that submission to the tick after the review (or after the sealed review, for a
+        revealed verdict), is shorter than that. The time is the reviewer&apos;s own word, which the rules don&apos;t check: an accept can leave it out, and a
+        person&apos;s accept carries none, so none listed doesn&apos;t show the checks ran.
       </p>
     </Area>
   );
@@ -514,6 +589,7 @@ export default async function GovernanceHealthPage({ params }: Props) {
           <Group id="reviews" title="How long reviews took">
             <Latency g={g.data} wide={!g.data.reviewer_disagreement} />
             <Disagreement g={g.data} />
+            <CheckTimes d={d} g={g.data} />
           </Group>
           <Agreement d={d} g={g.data} />
           <div className={s.method}>
