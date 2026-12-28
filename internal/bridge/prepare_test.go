@@ -408,6 +408,7 @@ func TestAKeptBuildGoesBackToAnOlderBase(t *testing.T) {
 	check("t-4", late, 4) // the build is back at the first step, but holds what the second's prepare made
 
 	repo.reset(b, 1)
+	check("t-5", change("t-5"), 1) // the build is already at this step, but the second, now undone, added to it
 	repo.advance(b, map[string]string{"src/notes.txt": "a step in its place\n"})
-	check("t-5", change("t-5"), 1)
+	check("t-6", change("t-6"), 2)
 }
