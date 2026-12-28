@@ -1637,7 +1637,7 @@ func (b *Bridge) runChallenge(ctx context.Context, key, principal string, e chal
 	}
 	if len(decl.Prepare) > 0 {
 		set(CheckPreparing)
-		if why := b.prepareIn(ctx, prepared, tree, decl, sandboxOpts{anonymous: true}); why.Status != "" {
+		if why := b.prepareIn(ctx, prepared, tree, decl, nil, sandboxOpts{anonymous: true}); why.Status != "" {
 			return why
 		}
 	}

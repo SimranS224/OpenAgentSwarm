@@ -379,7 +379,11 @@ func TestAStoppedRebuildBlamesNoStep(t *testing.T) {
 	gaveUp := make(chan error)
 	go func() { gaveUp <- b.syncMirror(ctx, *b.st.Repos["lib"]) }()
 	for _, err := os.Stat(started); err != nil; _, err = os.Stat(started) {
-		time.Sleep(5 * time.Millisecond)
+		select {
+		case err := <-gaveUp:
+			t.Fatalf("the rebuild ended before it fetched a bundle: %v", err)
+		case <-time.After(5 * time.Millisecond):
+		}
 	}
 	quit()
 	err = <-gaveUp
