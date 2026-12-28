@@ -6161,6 +6161,10 @@
             },
             "description": "The child's protected paths by repository name."
           },
+          "floor": {
+            "description": "The federation floor the child sets for its own children, when it sets one.",
+            "$ref": "#/components/schemas/FedFloor"
+          },
           "since": {
             "type": "integer",
             "description": "The child's entry from which these have stood as they are, in the child's log."
