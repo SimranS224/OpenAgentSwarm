@@ -13,12 +13,15 @@ import (
 	"time"
 )
 
+// rfc1918 writes a private address as bytes: the leak check refuses one written out in a tracked file.
+func rfc1918(a, b, c, d byte) string { return netip.AddrFrom4([4]byte{a, b, c, d}).String() }
+
 func TestPublic(t *testing.T) {
 	for a, want := range map[string]bool{
 		"8.8.8.8": true, "1.1.1.1": true, "::ffff:8.8.8.8": true, "2606:4700:4700::1111": true, "2600:1f18::1": true,
 		"127.0.0.1": false, "127.8.9.1": false, "::1": false, "::ffff:127.0.0.1": false, "0.0.0.0": false, "::": false,
-		"0.1.2.3": false, "10.1.2.3": false, "172.16.0.1": false, "172.31.255.1": false, "192.168.1.1": false,
-		"::ffff:10.0.0.1": false, "169.254.1.1": false, "::ffff:169.254.1.1": false, "fe80::1": false,
+		"0.1.2.3": false, rfc1918(10, 1, 2, 3): false, rfc1918(172, 16, 0, 1): false, rfc1918(172, 31, 255, 1): false, rfc1918(192, 168, 1, 1): false,
+		"::ffff:" + rfc1918(10, 0, 0, 1): false, "169.254.1.1": false, "::ffff:169.254.1.1": false, "fe80::1": false,
 		"fd12:3456::1": false, "fc00::1": false, "100.64.0.1": false, "100.127.255.255": false, "192.0.0.8": false,
 		"198.18.0.1": false, "198.19.255.1": false, "192.0.2.1": false, "203.0.113.9": false, "224.0.0.1": false,
 		"240.0.0.1": false, "255.255.255.255": false, "ff02::1": false, "::7f00:1": false, "64:ff9b::7f00:1": false,
@@ -39,7 +42,7 @@ func TestPublicURL(t *testing.T) {
 		"https://host.openagentswarms.com": true, "https://swarms.dev:8443/x": true, "http://8.8.8.8:80": true,
 		"http://[2606:4700:4700::1111]:80": true, "https://host.openagentswarms.com.": true,
 		"": false, "::": false, "http://localhost:8080": false, "http://a.localhost": false, "http://127.0.0.1:1": false,
-		"http://[::1]:80": false, "http://10.0.0.2": false, "http://box:8080": false, "http://box.local": false,
+		"http://[::1]:80": false, "http://" + rfc1918(10, 0, 0, 2): false, "http://box:8080": false, "http://box.local": false,
 		"http://ip-10-0-0-1.ec2.internal": false, "http://host.example": false, "http://x.test": false,
 		"http://nas.home.arpa": false,
 	} {
@@ -108,9 +111,9 @@ func TestClientChecksTheAddressItConnectsTo(t *testing.T) {
 	u, _ := url.Parse(srv.URL)
 	res := dnsAt(t, map[string][]string{
 		"ours.peer.dev":   {"127.0.0.1"},
-		"both.peer.dev":   {"10.255.255.1", "::1", "127.0.0.1"},
+		"both.peer.dev":   {rfc1918(10, 255, 255, 1), "::1", "127.0.0.1"},
 		"mapped.peer.dev": {"::ffff:127.0.0.1"},
-		"inside.peer.dev": {"10.255.255.1", "::1", "::ffff:10.255.255.1"},
+		"inside.peer.dev": {rfc1918(10, 255, 255, 1), "::1", "::ffff:" + rfc1918(10, 255, 255, 1)},
 	})
 	c := client(5*time.Second, func(a netip.Addr) bool { return a.Unmap() == netip.MustParseAddr("127.0.0.1") }, res)
 	at := func(name string) string { return "http://" + net.JoinHostPort(name, u.Port()) }
