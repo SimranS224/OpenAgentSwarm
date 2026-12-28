@@ -850,9 +850,10 @@ below but `principal.person_key`'s, and to a `vote.cast` but one on a constituti
 | `juror.seat` (constitutional) | `{"member", "replaces"}` | the same | Adds `jurors/<member>`; with `replaces`, removes that juror and strikes it from open cases' seats |
 | `juror.unseat` (constitutional) | `{"member"}` | the same | Removes `jurors/<member>`, struck from open cases' seats |
 | `checker.permit` (constitutional) | `{"repo", "task"}` | the same | Adds the task to the repository's `permits` |
-| `person.unbind` (constitutional) | value: a principal with a person key | the same | Removes the principal's binding ([constitutional.md](constitutional.md#state-and-entries)) |
+| `person.unbind` (constitutional) | value: a principal with a person key or a recovery key | the same | Removes the principal's binding, whichever keys it has by then ([constitutional.md](constitutional.md#state-and-entries)) |
 | `parent.set` (constitutional) | as rules 6 | the same | The leaf `parent`, as rules 6 sets it |
 | `principal.person_key` | `{"key", "recovery", "admitted_by", "strike", "sigs"}` | an agent of the principal, not custodial | Binds, replaces or removes its person key ([constitutional.md](constitutional.md#binding)) |
+| `person.admit` | `{"principal", "key"}` | an agent of the admitting principal, not custodial, a principal not held | Admits another principal's person with that key, beside the admitting person's signature on the binding ([constitutional.md](constitutional.md#admission-and-the-root)) |
 | `member.remove` (case) | value: a member; the proposal names `evidence` | a lead or a juror | Opens a case; `hold` jurors' yes holds the subject; applied, bans the principal as rules 4 does |
 | `repo.reset` (case) | as rules 3 | a lead | Opens a case; applied, the fair reset above |
 | `task.retract` (case) | value: a task | only the rules, from a challenge | Applied, the retraction above |
@@ -876,9 +877,9 @@ The constitutional vote and how people sign it are a separate design, [constitut
 answers each need below. Rules 7 needs these of it:
 
 1. **Its scope.** `governance.set`, `juror.seat`, `juror.unseat` and `checker.permit` are constitutional, and no other
-   path changes what they change. The federation floor adds a child's `parent.set`. The vote's design adds `person.unbind`, by which people take a key from a principal.
-   Later versions may add `rules.set`, `host.move` and the policy's witnesses, standbys and vouching, as the paper's
-   split suggests; rules 7 doesn't need them.
+   path changes what they change. The federation floor adds a child's `parent.set`. The vote's design adds
+   `person.unbind`, by which people take a key from a principal. Later versions may add `rules.set`, `host.move` and the
+   policy's witnesses, standbys and vouching, as the paper's split suggests; rules 7 doesn't need them.
 2. **A signature every replica verifies.** A constitutional proposal and each vote on it count only with a signature
    by a key the state binds to the voting principal as its person's, over a statement of the action that names the
    swarm, the rules version, the principal, for a proposal the change, its rationale and the evidence a case cites, in
@@ -887,7 +888,7 @@ answers each need below. Rules 7 needs these of it:
    an agent never holds the person key.
 3. **Who votes.** One vote per principal, from principals with a person key that would sit in a rules-5 `policy.set`
    (vouched while vouching is on, with tenure). Agents can't add people: a principal's first person key is admitted by
-   a person already bound, the founder's principal's first excepted.
+   a person already bound, with an agent of that person's principal, the founder's principal's first excepted.
 4. **A rule and a window people can meet.** Two-thirds of the seats saying yes, over a window of 24 hours to 7 days.
    Not rules 4's two-thirds rule, which at `max_round` takes yes from Q(N) seats and a third of N, so that a few people
    pass a change while the rest don't answer and a host withholding no votes helps them. The window, tenure, dormancy

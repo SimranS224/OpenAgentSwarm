@@ -347,7 +347,8 @@ Rules 7 has people decide constitutional changes, such as taking a person key's 
 ([constitutional.md](constitutional.md), "Deciding"). Under rules 4's two-thirds rule a faction wins when the others
 stay away: with nobody else answering, a third of the seats, or the quorum where that is more, passes its change. Under
 the people rule it needs two-thirds of the seats not dormant whatever the others do, and an honest change needs as
-many of them to answer.
+many of them to answer. An unbind's subject has a seat that counts and says nothing, so a group can't lower that line by
+unbinding the others one at a time: of three people, two unbind the third and neither unbinds the other.
 
 Table 7. A constitutional change before N seats of people, a fifth of them dormant in the second rows of each size: the
 capture line under rules 4's two-thirds rule and under rules 7's people rule, and how often an honest change lapses with
