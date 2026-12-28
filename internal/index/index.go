@@ -83,6 +83,10 @@ type Index struct {
 	DrandChain string
 	ClockEvery time.Duration
 	StallAfter time.Duration
+	// LocalPeers lets the swarms' bridges and the index's own fetches reach any address, loopback and private ones
+	// included, as an index on one machine for a test does. Off, they reach peers at public addresses only
+	// (internal/peernet).
+	LocalPeers bool
 
 	mu      sync.Mutex
 	swarms  map[string]*tracked
@@ -389,6 +393,9 @@ func (x *Index) follow(ctx context.Context, t *tracked) bool {
 	if err != nil {
 		x.Log.Printf("swarm %s: %v", t.cat.ID, err)
 		return false
+	}
+	if !x.LocalPeers {
+		t.b.PublicPeers()
 	}
 	t.b.CheckpointEvery = x.CheckpointEvery
 	if t.b.CheckpointEvery <= 0 {

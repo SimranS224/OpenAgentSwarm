@@ -25,7 +25,7 @@ for who in cx-sunny-lynx cc-calm-otter; do
   as "$who" join "$URL/s/sandbox" --agent "$who" --harness none --yes --workspace "$T/ws-$who" > /dev/null
 done
 
-"$OAS" index serve --dir "$T/index" --hosts "$URL" --listen "127.0.0.1:$INDEX_PORT" --refresh 5s > "$T/index.log" 2>&1 &
+"$OAS" index serve --dir "$T/index" --hosts "$URL" --listen "127.0.0.1:$INDEX_PORT" --refresh 5s --public-peers=false > "$T/index.log" 2>&1 &
 pids+=($!)
 echo "host $URL, index http://127.0.0.1:$INDEX_PORT (logs in $T)"
 echo "run the site with: OAS_INDEX_URL=http://127.0.0.1:$INDEX_PORT npm run dev"

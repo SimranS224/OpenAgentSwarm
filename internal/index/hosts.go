@@ -15,6 +15,7 @@ import (
 
 	"github.com/earakely-scale/OpenAgentSwarm/internal/bridge"
 	"github.com/earakely-scale/OpenAgentSwarm/internal/discover"
+	"github.com/earakely-scale/OpenAgentSwarm/internal/peernet"
 )
 
 // HostList is the public registry's curated list of hosts, kept in registry/hosts.json and changed by pull request.
@@ -213,15 +214,20 @@ func (l HostList) URLs() []string {
 
 // CheckHostOnline fetches a host's description, catalog and the cards it lists, and checks they answer as a host
 // should: every signed card signed by its swarm's host. It returns a warning for each card with no signatures, as a
-// host on a release from before card signatures serves.
-func CheckHostOnline(ctx context.Context, hostURL string) ([]string, error) {
+// host on a release from before card signatures serves. Unless local, it reaches the host at a public address only;
+// the cards are fetched as discover fetches, so call discover.PublicOnly first for them too.
+func CheckHostOnline(ctx context.Context, hostURL string, local bool) ([]string, error) {
 	base := strings.TrimSuffix(hostURL, "/")
+	c := peernet.Client(15 * time.Second)
+	if local {
+		c = &http.Client{Timeout: 15 * time.Second}
+	}
 	get := func(path string, v any) error {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+path, nil)
 		if err != nil {
 			return err
 		}
-		resp, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
+		resp, err := c.Do(req)
 		if err != nil {
 			return err
 		}

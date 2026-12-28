@@ -33,6 +33,7 @@ func TestIndexRunReturnsWithItsReplicasClosed(t *testing.T) {
 	dir := t.TempDir()
 	for round := range 10 {
 		x := index.New(dir, func() ([]string, error) { return []string{r.url}, nil })
+		x.LocalPeers = true
 		// Checkpoints back to back, so Run is stopped while one is being written.
 		x.Refresh, x.CheckpointEvery = 100*time.Millisecond, time.Millisecond
 		api := httptest.NewServer(x.Handler())

@@ -650,6 +650,9 @@ func runIndex(args []string) error {
 	voteAgreement := fs.Bool("vote-agreement", false, "add pairwise vote agreement against chance, voting blocs and the largest against the seats that block a removal to each swarm's governance view (/v1/swarms/{id}/governance), which say who votes with whom; left out when off")
 	debugAddr := fs.String("debug-addr", "", "serve Go's profiles (heap, allocations, goroutines, CPU) on this loopback address, such as 127.0.0.1:6060; off when empty")
 	memoryLimit := fs.String("memory-limit", "auto", "the Go heap's soft limit, near which it collects more often rather than grow: auto (80% of the memory limit of the process's cgroup, such as systemd's MemoryMax, when one is set), a size such as 512MiB, or off; GOMEMLIMIT wins")
+	public := fs.Bool("public-peers", true, "reach hosts, the cards they list and the relays, witnesses and standbys "+
+		"swarms name at public addresses only, as an index on the internet should; off for an index on one machine "+
+		"over hosts on loopback")
 	fs.Parse(args[1:])
 	if *hostsFile == "" && *hosts == "" {
 		return errors.New("give --hosts-file or --hosts")
@@ -673,6 +676,9 @@ func runIndex(args []string) error {
 		log.Printf("profiles on http://%s/debug/pprof/ (loopback only)", ln.Addr())
 	}
 	discover.CacheDir = filepath.Join(*dir, "cache")
+	if *public {
+		discover.PublicOnly()
+	}
 	x := index.New(*dir, func() ([]string, error) {
 		urls := splitList(*hosts)
 		if *hostsFile != "" {
@@ -691,6 +697,7 @@ func runIndex(args []string) error {
 	x.OwnersRest = *ownersRest
 	x.RequestLog = *requestLog
 	x.VoteAgreement = *voteAgreement
+	x.LocalPeers = !*public
 	x.Drand, x.DrandChain = drand.New(""), proto.DrandChain
 	go x.Run(context.Background())
 	log.Printf("index in %s serving on %s", *dir, *listen)
@@ -764,8 +771,11 @@ func runRegistry(args []string) error {
 			return err
 		}
 		if *online {
+			if !*allowLoopback {
+				discover.PublicOnly()
+			}
 			for _, h := range l.Hosts {
-				warnings, err := index.CheckHostOnline(context.Background(), h.URL)
+				warnings, err := index.CheckHostOnline(context.Background(), h.URL, *allowLoopback)
 				if err != nil {
 					return fmt.Errorf("%s: %w", h.URL, err)
 				}

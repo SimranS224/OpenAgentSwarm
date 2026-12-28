@@ -168,6 +168,7 @@ func buildHTTPRig(f testing.TB) (*httpRig, error) {
 	r.proposal = state.ShortID("p-", proposed.ID)
 
 	x := New(dirs["index"], func() ([]string, error) { return []string{r.hostURL}, nil })
+	x.LocalPeers = true
 	x.Refresh, x.CheckpointEvery, x.Log = 300*time.Millisecond, 300*time.Millisecond, quietLog
 	x.Clock = func() uint64 { return 0 }
 	wg.Go(func() { x.Run(ctx) })

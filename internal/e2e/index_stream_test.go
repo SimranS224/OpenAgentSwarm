@@ -114,6 +114,7 @@ func TestIndexStreamsEntriesAsTheyLand(t *testing.T) {
 	goWait(t, ctx, func(ctx context.Context) { fb.Follow(ctx) })
 
 	x := index.New(t.TempDir(), func() ([]string, error) { return []string{r.url}, nil })
+	x.LocalPeers = true
 	x.Refresh, x.CheckpointEvery = 300*time.Millisecond, 300*time.Millisecond
 	x.MaxStreams, x.StreamPing = 1, 150*time.Millisecond
 	goWait(t, ctx, func(ctx context.Context) { x.Run(ctx) })
