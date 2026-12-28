@@ -1005,6 +1005,17 @@ def _leaf_paths(v):
     return out
 
 
+def _leaf_floor(federation):
+    """The floor of a child's federation policy, as floor_json writes one: None when either is absent or null."""
+    f = _leaf_object((_leaf_object(federation) or {}).get("floor"))
+    if f is None:
+        return None
+    out = {"jurors": fed._count(f.get("jurors"))}
+    out.update(omit_empty({k: fed._count(f.get(k)) for k in ("audit_rate_permille", "auditors_permille")}))
+    out.update(omit_empty({"protected": _leaf_paths(f.get("protected"))}))
+    return out
+
+
 def read_child_governance(pol):
     """What a parent's floor reads of a child's proved policy leaf (Go's ChildGovernance): fields by exact names, absent
     or null as zero, counts 0 to 2^53, the audit rate rules 5's default when unset; a field of the wrong type reads as
@@ -1020,7 +1031,7 @@ def read_child_governance(pol):
         auditors = _leaf_object(gov.get("auditors"))
         g.update(auditors_permille=fed._count((auditors or {}).get("permille")), jurors=fed._count(gov.get("jurors")),
                  since=fed._count(gov.get("since")), adjudicator=person.text(fed._string(gov.get("adjudicator"))),
-                 protected=_leaf_paths(gov.get("protected")))
+                 protected=_leaf_paths(gov.get("protected")), floor=_leaf_floor(pol.get("federation")))
         return g
     except ValueError:
         return {}
@@ -1037,6 +1048,17 @@ def floor_lacks(f, g):
     if (g.get("auditors_permille") or 0) < f.get("auditors_permille", 0):
         out.append("auditors_permille")
     have = g.get("protected") or {}
+    if any(x not in (have.get(r) or []) for r, ps in (f.get("protected") or {}).items() for x in ps):
+        out.append("protected")
+    return out
+
+
+def floors_short(f, below):
+    """The parts of floor f that below, a child's own floor, asks less of its children than f asks of it."""
+    if below is None:
+        return ["jurors", "audit_rate_permille", "auditors_permille", "protected"]
+    out = [k for k in ("jurors", "audit_rate_permille", "auditors_permille") if below.get(k, 0) < f.get(k, 0)]
+    have = below.get("protected") or {}
     if any(x not in (have.get(r) or []) for r, ps in (f.get("protected") or {}).items() for x in ps):
         out.append("protected")
     return out
@@ -1075,7 +1097,7 @@ def child_accepted_at(v):
 
 
 def same_floor_knobs(a, a_audit, b, b_audit):
-    """Whether two governances agree on every knob a parent's federation floor reads."""
+    """Whether two governances agree on every knob a parent's federation floor reads but the swarm's own floor."""
     return a["adjudicator"] == b["adjudicator"] and a["jurors"] == b["jurors"] and \
         a["auditors"]["permille"] == b["auditors"]["permille"] and \
         audit_values(a_audit)["rate_permille"] == audit_values(b_audit)["rate_permille"] and \
@@ -3846,14 +3868,16 @@ class State:
             was = self.governance().get("protected") or {}
             old, old_audit = self.policy.get("governance"), self.policy.get("audit")
             g, audit = self.resolve_governance(value)
+            floor = floor_json((read_value(value, GOV_SET)["set"] or {}).get("floor"))
             if g is not None:
-                keep = old is not None and same_floor_knobs(old, old_audit, g, audit)
+                keep = old is not None and same_floor_knobs(old, old_audit, g, audit) and \
+                    self.federation().get("floor") == floor
                 g["since"] = old.get("since", 0) if keep else self.entries
                 if not g["since"]:
                     del g["since"]
             self.policy["governance"], self.policy["audit"] = g, audit
             self.floor_changed(was, self.governance().get("protected") or {})
-            self.set_floor(floor_json((read_value(value, GOV_SET)["set"] or {}).get("floor")))
+            self.set_floor(floor)
         elif typ == "task.retract":
             self.retract(p)
         elif typ == "juror.seat":
@@ -4533,6 +4557,10 @@ class State:
             at = child_accepted_at(as_written(v))
             if at < 0 or at <= c["governance"].get("since", 0):
                 raise rule("the federation floor cites only work the child accepted under the governance it saw")
+            short = floors_short(self.fed_floor(), c["governance"].get("floor"))
+            if as_written(v).get("citation") is not None and short:
+                raise rule("the child accepted the task on a citation, and its own federation floor asks less than this "
+                           "swarm's: %s" % ", ".join(short))
         if self.unmet(t):
             raise rule("task %s needs tasks not yet accepted" % t["id"])
         t["status"] = "accepted"

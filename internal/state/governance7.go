@@ -354,9 +354,14 @@ func (s *State) setGovernance(value string) {
 	_ = readValue(value, &v)
 	old, oldAudit := s.Policy.Governance, s.Policy.Audit
 	was := s.governance().Protected
+	var f *FedFloor
+	if v.Set != nil && v.Set.Floor != nil {
+		fl := *v.Set.Floor
+		f = &fl
+	}
 	if g != nil && old != nil {
 		g.Since = old.Since
-		if !sameFloorKnobs(old, oldAudit, g, audit) {
+		if !sameFloorKnobs(old, oldAudit, g, audit) || !sameFloor(s.federation().Floor, f) {
 			g.Since = s.Entries
 		}
 	} else if g != nil {
@@ -364,25 +369,25 @@ func (s *State) setGovernance(value string) {
 	}
 	s.Policy.Governance, s.Policy.Audit = g, audit
 	s.floorChanged(was, s.governance().Protected)
-	var f *FedFloor
-	if v.Set != nil && v.Set.Floor != nil {
-		fl := *v.Set.Floor
-		f = &fl
-	}
 	s.setFloor(f)
 }
 
 // sameFloorKnobs says whether two governances, each with its audit policy, agree on every knob a parent's federation
-// floor reads: the adjudicator, the jurors, the auditors' rate, the protected paths and the audit rate.
+// floor reads but the swarm's own floor (sameFloor): the adjudicator, the jurors, the auditors' rate, the protected
+// paths and the audit rate.
 func sameFloorKnobs(a *Governance, aAudit *AuditPolicy, b *Governance, bAudit *AuditPolicy) bool {
 	if a.Adjudicator != b.Adjudicator || a.Jurors != b.Jurors || a.Auditors.Permille != b.Auditors.Permille ||
-		auditOf(aAudit).Rate != auditOf(bAudit).Rate || len(a.Protected) != len(b.Protected) {
+		auditOf(aAudit).Rate != auditOf(bAudit).Rate {
 		return false
 	}
-	for repo, ps := range a.Protected {
-		if !slices.Equal(ps, b.Protected[repo]) {
-			return false
-		}
+	return maps.EqualFunc(a.Protected, b.Protected, slices.Equal[[]string])
+}
+
+// sameFloor says whether two federation floors, nil for none, ask the same.
+func sameFloor(a, b *FedFloor) bool {
+	if a == nil || b == nil {
+		return a == b
 	}
-	return true
+	return a.Jurors == b.Jurors && a.AuditRate == b.AuditRate && a.Auditors == b.Auditors &&
+		maps.EqualFunc(a.Protected, b.Protected, slices.Equal[[]string])
 }

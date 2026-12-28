@@ -3165,9 +3165,10 @@ change`), and a `policy.set` of `federation` keeps the floor as it is.
 
 **What the floor reads of a child.** Each `child.anchor`, `child.rebind` and `child.adopt` applied under rules 7
 records on the child `governance` = `{"adjudicator", "jurors", "audit_rate_permille", "auditors_permille", "protected",
-"since"}`, read from the checkpoint's proved `policy` leaf by exact names: `governance.adjudicator`,
-`governance.jurors`, `governance.auditors.permille`, `governance.protected`, `governance.since` and
-`audit.rate_permille`, the last 200 (rules 5's default) when absent or 0. An absent or null field reads as its zero; a
+"floor", "since"}`, read from the checkpoint's proved `policy` leaf by exact names: `governance.adjudicator`,
+`governance.jurors`, `governance.auditors.permille`, `governance.protected`, `governance.since`,
+`audit.rate_permille`, 200 (rules 5's default) when absent or 0, and `floor` the child's own `federation.floor`, its four
+fields read as `policy.federation.floor` writes them (`jurors` kept when 0), omitted when it has none. An absent or null field reads as its zero; a
 policy with no `governance`, as a child on rules 6 has, reads with its audit rate alone; a field of another type, or a
 count outside 0 to 2^53, empties the whole reading. Each field is omitted when empty.
 
@@ -3189,13 +3190,23 @@ paths, with what the child names quoted. A task delegated before the hold stays 
 takes it back as before.
 
 **`since`, and work accepted under another governance.** Under rules 7 `policy.governance.since` is the entry from
-which the knobs a floor reads (the adjudicator, the jurors, the auditors' rate, the protected paths and
-`policy.audit`'s rate) have stood as they are: a passed `governance.set` that changes any of them, or sets a
+which the knobs a floor reads (the adjudicator, the jurors, the auditors' rate, the protected paths,
+`policy.audit`'s rate and the swarm's own `policy.federation.floor`) have stood as they are: a passed `governance.set` that changes any of them, or sets a
 governance where there was none, records the index of the entry it applied at, as `floor_at` does, and one that keeps
 them all keeps the earlier `since`. A citation, past its leaf's checks (status and origin), is refused when the cited child task's leaf shows its
 `submission.entry` and `citation.entry`, the later of those it has, at or before the child's `since`, or neither,
 naming the entries: the child may have accepted that work under a governance the floor never saw, lowered and restored
 between two anchors, which only its people can do. The child does such work anew to be cited.
+
+**Work the child itself cited.** A child task whose leaf shows a `citation` was accepted on the word of a child of the
+child's, whose governance only the child's own floor could hold. Such a citation is refused too, after the checks above,
+unless the child's `governance.floor` is at least the parent's floor in every part: its `jurors`, `audit_rate_permille`
+and `auditors_permille` no lower, and each pattern the parent's floor names for a repository among the child's floor's
+for a repository of that name, compared as exact strings. A child with no floor falls short in every part. The refusal
+names the parts, in the floor's order. A change of the child's floor moves its `since`, so a citation the child made
+before its floor stood, or under one it lowered since, is refused as other work of before is; the child has the work
+reopened and cites it again. As each swarm holds its children so in turn, a floor reaches every swarm below it that
+work comes up through.
 
 **`parent.set`** is constitutional under rules 7: opened with its proposer's `person_sig` and decided by the people
 rule, as `governance.set` is, so no agents' vote moves a child out from under its parent's floor. One opened before

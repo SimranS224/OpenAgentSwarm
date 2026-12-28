@@ -819,8 +819,13 @@ constitutional; and `task.uncite` reopens a parent's task once a child's retract
   so `policy.governance.since` records the entry of the last one that changed a knob the floor reads, and a citation of
   a child task submitted (or cited by the child) at or before the child's `since` is refused. A task accepted after
   `since` was accepted under the governance the newest anchor shows, since nothing changed it in between. The child
-  does earlier work anew to be cited. Its cost is that raising a child's governance to meet a floor leaves its earlier
+  does earlier work anew to be cited. The child's own floor is one of those knobs. Its cost is that raising a child's governance to meet a floor leaves its earlier
   work uncitable, which is the floor's point.
+- *Work the child cited.* A child at the floor may itself have accepted a task on a citation of a child of its own, whose
+  governance this swarm's anchors never show. Such a task is cited only while the child's own floor, as its anchors
+  show it, is at least the parent's in every part, and only if the child cited it after that floor stood (`since`): the
+  child then refused its children whatever the parent would have. Each swarm on the way down holds the next the same
+  way, so a parent whose children have children asks them to set a floor of their own.
 - *`task.uncite`* = `{"task", "leaf"}`, from any member: the leaf of the cited child task, proved against the child's
   settled anchor as the citation's was, showing it not `accepted` (retracted, reopened by a reset, or gone). It reopens
   the task: back to the child, `delegated`, while the child is active, else `open`; the citation moves to `uncites`;
@@ -838,7 +843,8 @@ Its limits: a child task retracted and accepted again between two settled anchor
 shows it otherwise; the second accept is the child's, under the governance the floor read, so the promise holds, but
 the parent keeps a citation of a submission the child retracted. Telling the two apart would take the accept's entry
 in the child task's leaf. `since` moves when a `governance.set` changes a knob the floor reads, even one that raises
-it. And `FLOOR` is raised only while the child's bridge reads its parent's record, every minute, as `PARENT` is.
+it, and a child that sets a floor of its own so that its parent can cite what it cites leaves its earlier work
+uncitable too, so it is best set with the governance that meets the parent's. And `FLOOR` is raised only while the child's bridge reads its parent's record, every minute, as `PARENT` is.
 
 ## Entries and change types
 
