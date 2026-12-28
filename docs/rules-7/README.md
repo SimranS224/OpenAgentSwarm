@@ -62,6 +62,10 @@ The vectors in `conformance/state7/` pin every rule at its boundary, the knobs a
 (`state7/knobs/`) and each preset end to end (`state7/presets/`) among them, and the Python checker replays them all
 ([conformance.md](../conformance.md)). [testing.md](../testing.md) says which tests drive them.
 
+[red-team.md](red-team.md) records the attacks run on rules 7: 18 broke a bound these documents promised, and thirteen of
+those changed the rules after v0.1.0-rc.28. A swarm that moved onto rules 7 on v0.1.0-rc.26 to rc.28 upgrades every
+member and its host together.
+
 ## Choosing a preset
 
 The presets' values are [rules7.md's table](../governance/rules7.md#the-policy-object), and

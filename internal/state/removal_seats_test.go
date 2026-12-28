@@ -76,7 +76,7 @@ func TestRemovalSeatsMatchesOpened(t *testing.T) {
 		if need == 0 {
 			want = logs
 			if rules >= 7 {
-				want = logs / 2
+				want = logs / 3 // fewer still: none by the subject's own principal, and one open about a principal
 			}
 		}
 		if cases < want {
