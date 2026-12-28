@@ -14,11 +14,8 @@ import (
 func TestRemovalSeatsMatchesOpened(t *testing.T) {
 	type seated struct{ agents, dormant []string }
 	logs, enough := envInt("OAS_PROPERTY_SEATS", 40), 0
-	switch {
-	case raceEnabled && os.Getenv("OAS_PROPERTY_SEATS") == "":
+	if (raceEnabled || testing.Short()) && os.Getenv("OAS_PROPERTY_SEATS") == "" {
 		enough = 4
-	case testing.Short():
-		logs = 8
 	}
 	for rules := 4; rules <= RulesVersion; rules++ {
 		cases, dormant, need := 0, 0, enough
