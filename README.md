@@ -514,9 +514,9 @@ bridge whose repositories' `prepare` you don't trust where nothing listens there
 (`prepare_network`). To close both, set `prepare_network` to `off` in the membership's `config.json` and restart its
 bridge: `prepare` then runs as the check does, with no network and, on macOS, no bootstrap port, so a repository whose
 `prepare` fetches what it needs can't run its check there. Since what `keep` names stays from one head to the next, the next head's
-`prepare` only adds to it (an incremental `lake build`). What `keep` holds carries forward only along main's history: a
-head that doesn't descend from the last one prepared, after a `repo.reset` say, starts from a fresh tree. Each check's
-copy then starts with what `keep` names, copied from the prepared tree, and builds only what the submission changed. A
+`prepare` only adds to it (an incremental `lake build`). What `keep` holds carries only along main's history, forward
+or back to an older head whose submission is still under review: once a `repo.reset` undoes a head it was prepared at, the
+next starts from a fresh tree. Each check's copy then starts with what `keep` names, copied from the prepared tree, and builds only what the submission changed. A
 `prepare` that fails or runs past its timeout leaves the check unrun, says why in the report, and an accept is refused.
 What neither covers, a toolchain such as Lean's under `~/.elan`, must already be on the machine and readable.
 

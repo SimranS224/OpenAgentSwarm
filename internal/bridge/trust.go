@@ -672,23 +672,38 @@ func sandboxedWith(ctx context.Context, argv []string, dir, tmp string, network 
 // The prepared tree, checks/prepared/<repo>/tree, holds the base's commit and nothing a submission wrote: the step is
 // the accepted head's code, run on the accepted head, so it may reach the network to fetch what the check needs; the
 // check's file rules hold otherwise. What keep names stays there from base to base, so the next base's prepare only
-// adds to it (an incremental build), and everything else untracked is cleaned away; but only along main's history:
-// when the base the step last ran on isn't an ancestor of this one (main was reset past it, say), the tree starts
-// afresh, so nothing an undone step's prepare built outlives it. Its git folder sits beside it, out of the step's
-// reach, since the bridge runs git there after the step. The file prepared names the base the step last ran on, and
-// "passed" once it passed there.
+// adds to it (an incremental build), and everything else untracked is cleaned away; but only along main's history,
+// forward or back: an audit can check a submission on a base main has moved on from. When main was reset past the
+// furthest step the tree was ever prepared at, the tree starts afresh, so nothing an undone step's prepare built
+// outlives it. Its git folder sits beside it, out of the step's reach, since the bridge runs git there after the step.
+// The file prepared names the base the step last ran on, and "passed" once it passed there; furthest, that step.
 func (b *Bridge) prepareFor(ctx context.Context, repo, check string, decl CheckDecl) CheckRun {
-	return b.prepareIn(ctx, filepath.Join(b.Dir, "checks", "prepared", repo), check, decl, sandboxOpts{})
+	var main []state.RepoStep
+	b.mu.Lock()
+	if r := b.st.Repos[repo]; r != nil {
+		main = slices.Clone(r.Steps)
+	}
+	b.mu.Unlock()
+	return b.prepareIn(ctx, filepath.Join(b.Dir, "checks", "prepared", repo), check, decl, main, sandboxOpts{})
+}
+
+// notAfter reports whether main, a repository's accepted steps, holds both commits, a no later than b.
+func notAfter(main []state.RepoStep, a, b string) bool {
+	at := func(c string) int { return slices.IndexFunc(main, func(s state.RepoStep) bool { return s.Head == c }) }
+	i, j := at(a), at(b)
+	return i >= 0 && i <= j
 }
 
 // prepareIn is prepareFor with the prepared tree in dir, its step run with what o adds: a challenge's re-run prepares
 // in a folder of its own, since the step it re-runs may be older than the base the repository's prepared tree is at.
-func (b *Bridge) prepareIn(ctx context.Context, dir, check string, decl CheckDecl, o sandboxOpts) CheckRun {
+// main is the repository's accepted steps, or nil to carry a build forward only.
+func (b *Bridge) prepareIn(ctx context.Context, dir, check string, decl CheckDecl, main []state.RepoStep,
+	o sandboxOpts) CheckRun {
 	failed := func(why string, err error) CheckRun {
 		return CheckRun{Status: CheckNotRun, Why: why, Output: clipText(err.Error(), checkOutput)}
 	}
 	tree, gitDir := filepath.Join(dir, "tree"), filepath.Join(dir, "git")
-	tmp, marker := filepath.Join(dir, "tmp"), filepath.Join(dir, "prepared")
+	tmp, marker, far := filepath.Join(dir, "tmp"), filepath.Join(dir, "prepared"), filepath.Join(dir, "furthest")
 	base, err := b.git(ctx, check, "rev-parse", "refs/oas/base")
 	if err != nil {
 		return failed("your bridge couldn't read the base in the check's tree (output says why)", err)
@@ -696,7 +711,13 @@ func (b *Bridge) prepareIn(ctx context.Context, dir, check string, decl CheckDec
 	last, _ := os.ReadFile(marker)
 	ran, passed, _ := strings.Cut(strings.TrimSpace(string(last)), " ")
 	if ran != base || passed != "passed" {
-		if _, err := b.git(ctx, check, "merge-base", "--is-ancestor", ran, base); err != nil {
+		furthest := ran // a bridge from before the file furthest only ever went forward
+		if raw, err := os.ReadFile(far); err == nil {
+			furthest = strings.TrimSpace(string(raw))
+		}
+		if _, err := b.git(ctx, check, "merge-base", "--is-ancestor", furthest, base); err == nil {
+			furthest = base
+		} else if !notAfter(main, base, furthest) {
 			if ctx.Err() != nil {
 				return CheckRun{Status: CheckNotRun,
 					Why: "stopped: the bridge stopped, or its submission was replaced or settled"}
@@ -705,11 +726,13 @@ func (b *Bridge) prepareIn(ctx context.Context, dir, check string, decl CheckDec
 				return failed("your bridge couldn't clear its prepared tree for a base that doesn't build on the "+
 					"last one prepared (output says why)", err)
 			}
+			furthest = base
 		}
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return failed("your bridge couldn't make its prepared tree's folder (output says why)", err)
 		}
-		if err := os.WriteFile(marker, []byte(base+"\n"), 0o600); err != nil {
+		if err := errors.Join(os.WriteFile(far, []byte(furthest+"\n"), 0o600),
+			os.WriteFile(marker, []byte(base+"\n"), 0o600)); err != nil {
 			return failed("your bridge couldn't record its prepared tree (output says why)", err)
 		}
 		if err := b.prepareTree(ctx, check, tree, gitDir, decl); err != nil {

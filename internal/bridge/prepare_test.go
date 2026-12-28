@@ -379,3 +379,35 @@ func TestAPrepareStepChecksCertificates(t *testing.T) {
 		t.Fatalf("a prepare step's certificate checks: %+v", run)
 	}
 }
+
+// TestAKeptBuildGoesBackToAnOlderBase checks that a submission on a step main has moved on from is prepared on the
+// build there is, and so is the next one on the head; and that once main is reset past the furthest step the build
+// was at, it starts afresh, though the step it was last at is still main's.
+func TestAKeptBuildGoesBackToAnOlderBase(t *testing.T) {
+	noSandbox(t)
+	repo := newCodeRepo(t, preparedRepo)
+	b := repo.reviewer()
+	change := func(id string) *state.GitChange {
+		return repo.change(map[string]*string{"src/answer.sh": ptr("answer() { echo 42; } # " + id + "\n")}, id)
+	}
+	check := func(id string, g *state.GitChange, runs int) {
+		t.Helper()
+		task := b.submitForTest(id, g)
+		task.Draw = &state.Draw{Verdicts: []state.Verdict{{By: "a2"}}} // an audit's, so an older base is reviewed
+		_, tr := verified(t, b, task)
+		want := strings.Repeat("prepared on a clean tree\n", runs) + "planted: no\n"
+		if tr.Check.Status != CheckPassed || !strings.HasPrefix(tr.Check.Output, want) {
+			t.Fatalf("%s: check %+v; want a pass printing %q", id, tr.Check, want)
+		}
+	}
+	older, late := change("t-1"), change("t-4")
+	repo.advance(b, map[string]string{"src/notes.txt": "a step\n"})
+	check("t-2", change("t-2"), 1)
+	check("t-1", older, 2)
+	check("t-3", change("t-3"), 3)
+	check("t-4", late, 4) // the build is back at the first step, but holds what the second's prepare made
+
+	repo.reset(b, 1)
+	repo.advance(b, map[string]string{"src/notes.txt": "a step in its place\n"})
+	check("t-5", change("t-5"), 1)
+}
