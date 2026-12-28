@@ -1204,11 +1204,8 @@ func (b *Bridge) replayLocked(e host.Entry, m proto.Message, leaf []byte, line i
 			measured := b.cfg.DrandURL != "" && line == 0 && !b.secondhand && b.hostSize > 0 &&
 				e.Index >= b.tenureBase && (b.cfg.HostKey == "" || b.cfg.HostKey == b.st.HostKey) &&
 				(e.Index+1 >= b.hostSize || (b.followFrom > 0 && e.Index >= b.followFrom))
-			if c, ok := drawLagCheck(b.st, e.Index, eff.Scheduled); ok && measured {
-				b.lagChecks = append(b.lagChecks, c)
-			}
-			if c, ok := windowLagCheck(b.st, e.Index, eff.Windows); ok && measured {
-				b.lagChecks = append(b.lagChecks, c)
+			if measured {
+				b.lagChecks = append(b.lagChecks, tickLagChecks(b.st, e.Index, eff)...)
 			}
 		}
 		if eff.Kind == "checkpoint.final" {

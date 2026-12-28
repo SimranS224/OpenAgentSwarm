@@ -181,23 +181,32 @@ What a host can do without either alarm, since the fixes (`adversary`, `slack`, 
   host can leave the round where it is and log a ring's proposal against it (the `quiet` counterexample, with a
   host that means it). The host fix covers an honest host only.
 
-So since the fixes no tick that fixed a published draw round goes unflagged by a bridge following the host; what is
-left is that the flag comes after the fact, as an alarm, and that a quiet round is never flagged. Rules 4 now bounds
-the draws from the author's side (`feat(state): a rules-4 submission's seen_round bounds its draw rounds from the
-author's side`, the `seen round/…` vectors in `TestRules4Vectors`; `feat(bridge): name the drand round read in each
-rules-4 submission, and measure TICKS LAG at its first draw`, `TestTicksLagFromTheSubmissionsFirstDraw`): a
-`task.submit` carries `seen_round`, the drand round its author's bridge read when signing, with that round's
-signature, verified as a tick's is (so it isn't in the future); its draw rounds count from the later of `seen_round`
-and the scheduling tick's round; and the bridge's check is "drand at receipt has reached the submission's first draw
-round", replacing "drand at receipt is `delay_rounds` past the tick's round". A host's lag then gains it nothing
-against an honest author: it learns the first draw only by holding the author's message `delay_rounds` after it was
-signed, and with `delay_rounds` ≥ `RelayGrace` (20 rounds, the default delay) that is an omission, a failure proof
-that leads to an exit, once the host ticks past the relay's receipt; a host that holds the message, or logs it and
-holds the tick, and then ticks short of that still fixes a published first round, which the new check flags. An
-author lying low gains nothing while the tick is fresh, since the max takes the tick's round; against a tick lagging
-by the delay or more it can name a round whose first draw is already published, which the check flags, as it flags a
-host and an author colluding. A submission naming no round (older tools, scripted logs, a bridge reading no drand) is
-drawn and checked as before.
+So since the fixes no tick that fixed a published draw round goes unflagged by a bridge following the host, whichever
+draw it fixed: a submission's review, a claim window, and under rules 7 a case's panel and an accept's auditor. The last
+two were missed at first. The bridge checked only what a tick's effect listed, submissions and windows, so a host less
+than the stall behind drand could tell a member which panel its case would draw; the effect now lists the cases and the
+audits a tick schedules, and the bridge checks each one's first round the same way (`tickLagChecks`,
+`TestTicksLagSeesPanelAndAuditDraws`). A panel's draw also reads the case's subject and opening entry rather than its
+id, which a member could sign again until it liked the draw, so the entry the host logs it at is all there is to choose.
+The model has one kind of draw, `DoTick` fixing a submission's, and the panel and the auditor are scheduled by the same
+rule (the first tick that makes no draw, its round plus `delay_rounds`) and measured by the same check, so `LagDetected`
+and `ChoiceBlind` are read for them too; the model itself doesn't have them, nor a case's lack of a `seen_round`, which
+leaves the filer nothing to bound a lagging host with but the alarm. What is left is that the flag comes after the fact,
+as an alarm, and that a quiet round is never flagged. Rules 4 now bounds the draws from the author's side (`feat(state):
+a rules-4 submission's seen_round bounds its draw rounds from the author's side`, the `seen round/…` vectors in
+`TestRules4Vectors`; `feat(bridge): name the drand round read in each rules-4 submission, and measure TICKS LAG at its
+first draw`, `TestTicksLagFromTheSubmissionsFirstDraw`): a `task.submit` carries `seen_round`, the drand round its
+author's bridge read when signing, with that round's signature, verified as a tick's is (so it isn't in the future); its
+draw rounds count from the later of `seen_round` and the scheduling tick's round; and the bridge's check is "drand at
+receipt has reached the submission's first draw round", replacing "drand at receipt is `delay_rounds` past the tick's
+round". A host's lag then gains it nothing against an honest author: it learns the first draw only by holding the
+author's message `delay_rounds` after it was signed, and with `delay_rounds` ≥ `RelayGrace` (20 rounds, the default
+delay) that is an omission, a failure proof that leads to an exit, once the host ticks past the relay's receipt; a host
+that holds the message, or logs it and holds the tick, and then ticks short of that still fixes a published first round,
+which the new check flags. An author lying low gains nothing while the tick is fresh, since the max takes the tick's
+round; against a tick lagging by the delay or more it can name a round whose first draw is already published, which the
+check flags, as it flags a host and an author colluding. A submission naming no round (older tools, scripted logs, a
+bridge reading no drand) is drawn and checked as before.
 
 In the model (`SeenRound`, `LieLow`; `unseen` without the rule): without it, in 6 steps, the author signs at drand 2;
 drand reaches 3; the host logs the submission against round 1 and ticks at 1, fixing the first draw at 3, already

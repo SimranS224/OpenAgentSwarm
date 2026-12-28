@@ -435,8 +435,8 @@ func (b *Bridge) ClockFrozen(latest drand.Beacon, began time.Time, stall time.Du
 	return b.clockStoppedLocked(max(latest.Round, b.drandRound), from, read, stall)
 }
 
-// lagCheck is a tick, received as the newest entry, that fixed review draws' rounds (rules 4): the first draw round
-// of each submission it scheduled should still be to come when the host logged it.
+// lagCheck is a tick, received as the newest entry, that fixed draws' rounds: reviews' (rules 4), claim windows' (rules
+// 5), case panels' and auditors' (rules 7). The first draw round of each should still be to come when the host logged it.
 type lagCheck struct {
 	index  int64
 	round  uint64
@@ -444,6 +444,8 @@ type lagCheck struct {
 	tasks  []string
 	first  []uint64 // each task's first draw round, or for a claim window its draw round
 	claims bool     // the tasks are rules-5 claim windows the tick fixed or closed
+	panels bool     // the tasks are rules-7 cases whose panel's draws the tick fixed
+	audits bool     // the draws are those of the tasks' rules-7 auditors
 }
 
 // checkLagLocked raises TICKS LAG for each pending check that fixed a first draw round drand had already reached: the
@@ -467,6 +469,14 @@ func (b *Bridge) checkLagLocked(latest uint64, now time.Time) {
 			b.alarm(fmt.Sprintf("TICKS LAG: the tick at entry %d fixed or closed the claim windows of %s at round %d, "+
 				"while drand was at round %d or later: the host could already see whom their draws pick while it could "+
 				"still take claims", c.index, strings.Join(seen, ", "), c.round, then))
+		} else if len(seen) > 0 && c.panels {
+			b.alarm(fmt.Sprintf("TICKS LAG: the tick at entry %d fixed the panel draws of case %s at round %d, while "+
+				"drand was at round %d or later: the host could already see whom the first draw seats, so it could have "+
+				"chosen when to log the case or the tick", c.index, strings.Join(seen, ", "), c.round, then))
+		} else if len(seen) > 0 && c.audits {
+			b.alarm(fmt.Sprintf("TICKS LAG: the tick at entry %d fixed the draws of the auditors of %s at round %d, while "+
+				"drand was at round %d or later: the host could already see whether, and to whom, each accept's audit "+
+				"goes", c.index, strings.Join(seen, ", "), c.round, then))
 		} else if len(seen) > 0 {
 			b.alarm(fmt.Sprintf("TICKS LAG: the tick at entry %d fixed the review draws of %s at round %d, while "+
 				"drand was at round %d or later: the host could already see the first draw's randomness", c.index,
