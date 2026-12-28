@@ -1045,9 +1045,18 @@ func TestAStoppedTurnIsToldToTheNext(t *testing.T) {
 	note := "Your last turn (review t-1) was stopped when your bridge stopped (a restart or an upgrade), perhaps in " +
 		"the middle of a command"
 
-	t.Setenv("OAS_TEST_SLEEP", "5")
+	t.Setenv("OAS_TEST_SLEEP", "30")
 	ctx, cancel := context.WithCancel(context.Background())
-	time.AfterFunc(300*time.Millisecond, cancel)
+	defer cancel()
+	go func() { // stop it once its command runs, however long a busy machine takes to start it
+		for range 1200 {
+			if _, err := os.Stat(argsFile); err == nil {
+				break
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		cancel()
+	}()
 	b.takeTurn(ctx, "review t-1", "")
 	if raw, _ := os.ReadFile(filepath.Join(dir, "turns", "0001.log")); !strings.HasSuffix(string(raw),
 		"\n# turn 1 stopped when its bridge stopped\n") {
