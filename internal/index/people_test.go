@@ -42,6 +42,12 @@ func bindingRaw(swarm, principal string, prev person.Binding, a person.Action, s
 	return raw
 }
 
+// admitRaw is the person.admit action that admits principal's first binding with key.
+func admitRaw(principal, key string) []byte {
+	raw, _ := json.Marshal(map[string]string{"oas": person.KindAdmit, "principal": principal, "key": key})
+	return raw
+}
+
 // peopleWorld is a state of five current members, each its own principal and every one a voter, with the keys they
 // joined with, for the replay's people to read entries against.
 func peopleWorld() (*state.State, map[string]ed25519.PrivateKey) {
@@ -106,6 +112,10 @@ func TestPeopleBindingsAsRules7ReadsThem(t *testing.T) {
 		n++
 		a.binding(st, n, by, bindingRaw(st.SwarmID, pr(by), prev, act, signers...))
 	}
+	admit := func(by, whom string, k persontest.Signer) {
+		n++
+		a.note(st, n, "e", person.KindAdmit, by, proto.Action{Raw: admitRaw(pr(whom), str(k))})
+	}
 	bound := func(id string) string {
 		if b := a.bound[pr(id)]; b != nil {
 			return b.key
@@ -126,15 +136,26 @@ func TestPeopleBindingsAsRules7ReadsThem(t *testing.T) {
 	if a.root != pr("founder") {
 		t.Fatalf("root %q", a.root)
 	}
+	bind("alice", person.Binding{}, person.Action{Key: str(kA), AdmittedBy: pr("founder")}, kA, kF)
+	want("admitted with no person.admit", "alice", "")
+	admit("founder", "alice", kA2)
+	bind("alice", person.Binding{}, person.Action{Key: str(kA), AdmittedBy: pr("founder")}, kA, kF)
+	want("admitted by a person.admit of another key", "alice", "")
+	admit("founder", "alice", kA)
+	admit("founder", "bob", kA)
 	st.Members["alice"].Custodial = true
 	bind("alice", person.Binding{}, person.Action{Key: str(kA), AdmittedBy: pr("founder")}, kA, kF)
 	want("sent by a custodial agent", "alice", "")
 	st.Members["alice"].Custodial = false
 	bind("alice", person.Binding{}, person.Action{Key: str(kA), AdmittedBy: pr("founder")}, kA, kF)
 	want("admitted by the founder", "alice", str(kA))
+	if ad := a.bound[pr("founder")].admits; ad[pr("alice")] != "" || ad[pr("bob")] != str(kA) {
+		t.Fatalf("the founder's admissions once alice bound: %v", ad)
+	}
 
 	bind("bob", person.Binding{}, person.Action{Key: str(kA), AdmittedBy: pr("founder")}, kA, kF)
-	want("a key bound to another principal", "bob", "")
+	want("a key bound to another principal, admitted before it was", "bob", "")
+	admit("founder", "bob", kB)
 	daveAsPerson := persontest.Signer{Key: person.Key{Type: person.TypeEd25519,
 		Pub: memberKeys["dave"].Public().(ed25519.PublicKey)}, Priv: memberKeys["dave"]}
 	bind("bob", person.Binding{}, person.Action{Key: str(daveAsPerson), AdmittedBy: pr("founder")}, daveAsPerson, kF)
@@ -150,17 +171,23 @@ func TestPeopleBindingsAsRules7ReadsThem(t *testing.T) {
 	bind("bob", person.Binding{}, person.Action{Key: str(kB), AdmittedBy: pr("founder")}, kB, kF)
 	want("admitted by the founder", "bob", str(kB))
 
+	admit("bob", "carol", kC)
 	st.Members["bob"].Left = true
 	bind("carol", person.Binding{}, person.Action{Key: str(kC), AdmittedBy: pr("bob")}, kC, kB)
 	want("admitted by a person whose agent left, who sits in no vote", "carol", "")
 	st.Members["bob"].Left = false
+	admit("alice", "carol", kC)
 	bind("carol", person.Binding{}, person.Action{Key: str(kC), AdmittedBy: pr("alice")}, kC, kA)
 	want("admitted by alice", "carol", str(kC))
+	if ad := a.bound[pr("bob")].admits; len(ad) != 0 {
+		t.Fatalf("bob's admission of carol once she bound: %v", ad)
+	}
 
 	bind("founder", person.Binding{Key: str(kF)}, person.Action{}, kF)
 	want("the founder unbinding", "founder", "")
 	bind("founder", person.Binding{}, person.Action{Key: str(kF2)}, kF2)
 	want("a second root, with keys bound", "founder", "")
+	admit("alice", "founder", kF2)
 	bind("founder", person.Binding{}, person.Action{Key: str(kF2), AdmittedBy: pr("alice")}, kF2, kA)
 	want("the founder admitted again", "founder", str(kF2))
 
@@ -173,6 +200,7 @@ func TestPeopleBindingsAsRules7ReadsThem(t *testing.T) {
 	if b := a.bound[pr("alice")]; b == nil || b.key != str(kA2) || b.recovery != "" {
 		t.Fatalf("a strike that keeps its key: alice's binding %+v", b)
 	}
+	admit("alice", "dave", kD)
 	bind("dave", person.Binding{}, person.Action{Key: str(kD), AdmittedBy: pr("alice")}, kD, kA2)
 	want("dave", "dave", str(kD))
 	st.Members["dave"].Removed = true
@@ -241,6 +269,8 @@ func TestPeopleFollowTheRulesUnderRules7(t *testing.T) {
 	}
 
 	bind("founder", person.Action{Key: str(kF)}, kF)
+	n++
+	a.note(st, n, "e", person.KindAdmit, "founder", proto.Action{Raw: admitRaw(pr("alice"), str(kA))})
 	bind("alice", person.Action{Key: str(kA), AdmittedBy: pr("founder")}, kA, kF)
 	if by, root, ps := persons(); by != "index" || root != pr("founder") || !slices.Equal(ps, []string{pr("founder"), pr("alice")}) {
 		t.Fatalf("rules 6: checked by %s, root %q, persons %v", by, root, ps)
@@ -290,6 +320,8 @@ func TestPeopleSignaturesCountOverTheirStatement(t *testing.T) {
 	a.binding(st, n, "founder", bindingRaw(st.SwarmID, pr("founder"), person.Binding{},
 		person.Action{Key: keys["founder"].Key.String()}, keys["founder"]))
 	admit := func(id string) {
+		n++
+		a.admit(st, "founder", proto.Action{Raw: admitRaw(pr(id), keys[id].Key.String())})
 		n++
 		a.binding(st, n, id, bindingRaw(st.SwarmID, pr(id), person.Binding{}, person.Action{Key: keys[id].Key.String(),
 			AdmittedBy: pr("founder")}, keys[id], keys["founder"]))
@@ -490,6 +522,9 @@ func TestPeopleFromALog(t *testing.T) {
 	}
 	bind := func(name, admittedBy string, signers ...persontest.Signer) {
 		t.Helper()
+		if admittedBy != "" {
+			send("founder", map[string]any{"oas": person.KindAdmit, "principal": pr(name), "key": keys[name].Key.String()})
+		}
 		var act map[string]any
 		json.Unmarshal(bindingRaw(r.id, pr(name), person.Binding{}, person.Action{Key: keys[name].Key.String(),
 			AdmittedBy: admittedBy}, signers...), &act)
@@ -714,6 +749,7 @@ func TestPeopleTallyFollowsTheRulesUnderRules7(t *testing.T) {
 		act, signers := person.Action{Key: keys[id].Key.String()}, []persontest.Signer{keys[id]}
 		if i > 0 {
 			act.AdmittedBy, signers = pr("founder"), append(signers, keys["founder"])
+			a.admit(st, "founder", proto.Action{Raw: admitRaw(pr(id), act.Key)})
 		}
 		n++
 		a.binding(st, n, id, bindingRaw(st.SwarmID, pr(id), person.Binding{}, act, signers...))
@@ -884,5 +920,267 @@ func TestPeopleCountsHideByTheReplaysOwnTally(t *testing.T) {
 	}
 	if got := g.shownPeople("p-none"); got != nil {
 		t.Fatalf("a proposal the replay hasn't read shows %+v", got)
+	}
+}
+
+// TestPeopleAdmissionsAsRules7ReadsThem holds person.admit to rules 7's admitOK before rules 7 reads it: an admission
+// the index doesn't note leaves the binding it names uncounted, a new one replaces the one before, a binding ends
+// every admission of the principal that bound, and a strike ends the striker's own.
+func TestPeopleAdmissionsAsRules7ReadsThem(t *testing.T) {
+	st, memberKeys := peopleWorld()
+	a := newPeopleAcc()
+	pr := func(id string) string { return st.Members[id].Principal }
+	str := func(s persontest.Signer) string { return s.Key.String() }
+	kF, kF2, kF3, kR := personKey("admit founder"), personKey("admit founder 2"), personKey("admit founder 3"),
+		personKey("admit founder recovery")
+	kA, kA2, kB, kC, kE := personKey("admit alice"), personKey("admit alice 2"), personKey("admit bob"),
+		personKey("admit carol"), personKey("admit erin")
+	daveAsPerson := persontest.Signer{Key: person.Key{Type: person.TypeEd25519,
+		Pub: memberKeys["dave"].Public().(ed25519.PublicKey)}, Priv: memberKeys["dave"]}
+	n := int64(10)
+	bind := func(by string, prev person.Binding, act person.Action, signers ...persontest.Signer) {
+		t.Helper()
+		n++
+		a.note(st, n, "e", person.KindBinding, by, proto.Action{Raw: bindingRaw(st.SwarmID, pr(by), prev, act, signers...)})
+	}
+	admit := func(by, whom string, k persontest.Signer) {
+		n++
+		a.note(st, n, "e", person.KindAdmit, by, proto.Action{Raw: admitRaw(pr(whom), str(k))})
+	}
+	admits := func(what, by string, want map[string]string) {
+		t.Helper()
+		var got map[string]string
+		if b := a.bound[pr(by)]; b != nil {
+			got = b.admits
+		}
+		if len(got) != len(want) || !maps.Equal(got, want) {
+			t.Fatalf("%s: %s admits %v, want %v", what, by, got, want)
+		}
+	}
+
+	admit("alice", "bob", kB)
+	admits("by a principal with no key", "alice", nil)
+	bind("founder", person.Binding{}, person.Action{Key: str(kF), Recovery: str(kR)}, kF, kR)
+	st.Members["founder"].Custodial = true
+	admit("founder", "alice", kA)
+	admits("by a custodial agent", "founder", nil)
+	st.Members["founder"].Custodial = false
+	admit("founder", "founder", kA)
+	admits("of its own principal", "founder", nil)
+	st.Members["erin"].Left = true
+	admit("founder", "erin", kE)
+	admits("of a principal with no current agent", "founder", nil)
+	st.Members["erin"].Left = false
+	admit("founder", "bob", daveAsPerson)
+	admits("with a member's key", "founder", nil)
+	admit("founder", "bob", kR)
+	admits("with a key the swarm bound", "founder", nil)
+	st.Holds = map[string]*state.Hold{pr("founder"): {Case: "p-x", Round: st.Round}}
+	admit("founder", "bob", kB)
+	admits("by a principal a case holds", "founder", nil)
+	st.Holds = nil
+
+	admit("founder", "alice", kA)
+	admit("founder", "alice", kA2)
+	admits("a second admission of alice", "founder", map[string]string{pr("alice"): str(kA2)})
+	bind("alice", person.Binding{}, person.Action{Key: str(kA), AdmittedBy: pr("founder")}, kA, kF)
+	if a.bound[pr("alice")] != nil {
+		t.Fatal("alice bound with the key of an admission replaced since")
+	}
+	bind("alice", person.Binding{}, person.Action{Key: str(kA2), AdmittedBy: pr("founder")}, kA2, kF)
+	if a.bound[pr("alice")] == nil {
+		t.Fatal("alice not bound with the key the founder admits her with")
+	}
+	admits("once alice bound", "founder", map[string]string{})
+	admit("founder", "alice", kB)
+	admits("of a principal with a binding", "founder", map[string]string{})
+
+	admit("founder", "carol", kC)
+	bind("founder", person.Binding{Key: str(kF), Recovery: str(kR)}, person.Action{Key: str(kF2), Recovery: str(kR)},
+		kF2, kR)
+	admits("after a new key", "founder", map[string]string{pr("carol"): str(kC)})
+	admit("founder", "bob", kB)
+	bind("founder", person.Binding{Key: str(kF2), Recovery: str(kR)},
+		person.Action{Key: str(kF3), Recovery: str(kR), Strike: true}, kF3, kR)
+	admits("after a strike", "founder", nil)
+	bind("bob", person.Binding{}, person.Action{Key: str(kB), AdmittedBy: pr("founder")}, kB, kF3)
+	if a.bound[pr("bob")] != nil {
+		t.Fatal("bob bound on an admission the founder's strike ended")
+	}
+}
+
+// TestPeopleStrikesAsRules7ReadsThem holds a strike to rules 7's: it drops the person signatures on open proposals of
+// the votes the key it replaces signed; signed by the recovery key, of the votes every key the principal had and has
+// no more signed; and it may bind a key where only a recovery key was bound.
+func TestPeopleStrikesAsRules7ReadsThem(t *testing.T) {
+	st, _ := peopleWorld()
+	a := newPeopleAcc()
+	g := &govReplay{st: st, acc: &govAcc{people: a}}
+	pr := func(id string) string { return st.Members[id].Principal }
+	str := func(s persontest.Signer) string { return s.Key.String() }
+	k := func(name string) persontest.Signer { return personKey("strike " + name) }
+	n := int64(10)
+	bind := func(by string, prev person.Binding, act person.Action, signers ...persontest.Signer) {
+		t.Helper()
+		n++
+		a.note(st, n, "e", person.KindBinding, by, proto.Action{Raw: bindingRaw(st.SwarmID, pr(by), prev, act, signers...)})
+	}
+	admitted := func(id string, act person.Action, signers ...persontest.Signer) {
+		t.Helper()
+		n++
+		a.note(st, n, "e", person.KindAdmit, "founder", proto.Action{Raw: admitRaw(pr(id), act.Key)})
+		act.AdmittedBy = pr("founder")
+		bind(id, person.Binding{}, act, append(signers, k("founder"))...)
+		if a.bound[pr(id)] == nil {
+			t.Fatalf("%s not bound", id)
+		}
+	}
+	open := func(thread string) *state.Proposal {
+		p := &state.Proposal{ID: state.ShortID("p-", thread), Type: "goal.set", Value: thread, Rationale: "Why not.",
+			Thread: thread, Proposer: "founder", Electorate: []string{"alice", "bob", "founder"},
+			Votes: map[string]string{}, Status: "open"}
+		st.Proposals[p.ID] = p
+		raw, _ := json.Marshal(map[string]any{"oas": "proposal.create",
+			"change": map[string]string{"type": p.Type, "value": p.Value}, "rationale": p.Rationale})
+		n++
+		a.opened(st, n, thread, "founder", raw)
+		return p
+	}
+	vote := func(q *state.Proposal, by string, key persontest.Signer) {
+		t.Helper()
+		n++
+		q.Votes[by] = "yes"
+		stmt := person.VoteStatement(st.SwarmID, pr(by), q.ID, q.Thread, q.Type, q.Value, "yes", st.Round)
+		raw, _ := json.Marshal(map[string]any{"oas": "vote.cast", "proposal": q.ID, "choice": "yes",
+			"person_sig": map[string]any{"round": st.Round, "sig": key.SignStatement(stmt)}})
+		a.voted(st, n, by, proto.Action{Kind: "vote.cast", Raw: raw})
+		if g.votePerson(q.ID, by, "yes") == nil {
+			t.Fatalf("%s's vote on %s isn't person-signed", by, q.Thread)
+		}
+	}
+	signed := func(what string, q *state.Proposal, want map[string]bool) {
+		t.Helper()
+		for _, by := range q.Electorate {
+			if got := g.votePerson(q.ID, by, q.Votes[by]) != nil; got != want[by] {
+				t.Fatalf("%s: %s's vote on %s person-signed %v, want %v", what, by, q.Thread, got, want[by])
+			}
+		}
+	}
+
+	bind("founder", person.Binding{}, person.Action{Key: str(k("founder"))}, k("founder"))
+	admitted("alice", person.Action{Key: str(k("alice 1"))}, k("alice 1"))
+	admitted("bob", person.Action{Key: str(k("bob 1")), Recovery: str(k("bob recovery"))}, k("bob 1"), k("bob recovery"))
+	p1, closed := open("one"), open("closed")
+	vote(p1, "alice", k("alice 1"))
+	vote(p1, "bob", k("bob 1"))
+	vote(closed, "bob", k("bob 1"))
+	closed.Status = "applied"
+
+	bind("alice", person.Binding{Key: str(k("alice 1"))}, person.Action{Key: str(k("alice 2"))},
+		k("alice 2"), k("alice 1"))
+	bind("bob", person.Binding{Key: str(k("bob 1")), Recovery: str(k("bob recovery"))},
+		person.Action{Key: str(k("bob 2")), Recovery: str(k("bob recovery"))}, k("bob 2"), k("bob recovery"))
+	signed("a new key keeps what the old one signed", p1, map[string]bool{"alice": true, "bob": true})
+	p2 := open("two")
+	vote(p2, "alice", k("alice 2"))
+	vote(p2, "bob", k("bob 2"))
+
+	bind("alice", person.Binding{Key: str(k("alice 2"))}, person.Action{Key: str(k("alice 3")), Strike: true},
+		k("alice 3"), k("alice 2"))
+	signed("a strike by the key it replaces, on the votes an older key signed", p1,
+		map[string]bool{"alice": true, "bob": true})
+	signed("a strike by the key it replaces, on the votes that key signed", p2, map[string]bool{"bob": true})
+
+	bind("bob", person.Binding{Key: str(k("bob 2")), Recovery: str(k("bob recovery"))},
+		person.Action{Recovery: str(k("bob recovery"))}, k("bob recovery"))
+	if b := a.bound[pr("bob")]; b == nil || b.fp != "" || b.recovery == "" {
+		t.Fatalf("bob's recovery key alone: %+v", b)
+	}
+	bind("bob", person.Binding{Recovery: str(k("bob recovery"))},
+		person.Action{Key: str(k("bob 3")), Recovery: str(k("bob recovery")), Strike: true}, k("bob 3"), k("bob recovery"))
+	if b := a.bound[pr("bob")]; b == nil || b.key != str(k("bob 3")) {
+		t.Fatalf("a strike binding a key where only a recovery key was bound: bob's binding %+v", b)
+	}
+	signed("a strike by the recovery key, on the votes the first key signed", p1, map[string]bool{"alice": true})
+	signed("a strike by the recovery key, on the votes the second key signed", p2, map[string]bool{})
+	signed("a strike, on a proposal closed before it", closed, map[string]bool{"bob": true})
+}
+
+// TestPeopleUnbindCountsItsSubject holds a person.unbind opened under rules 7 to its state's seats: the subject's seat
+// counts among them when the state says it does, voting nothing.
+func TestPeopleUnbindCountsItsSubject(t *testing.T) {
+	p := &state.Proposal{ID: "p-u", Type: "person.unbind", Rule: "people", Status: "applied",
+		PersonSeats: []string{"alice", "bob", "carol"},
+		Votes:       map[string]string{"alice": "yes", "bob": "yes", "carol": "yes"},
+		Signed:      map[string]state.SignedVote{"alice": {}, "bob": {}, "carol": {}}, SubjectSeat: true}
+	if v := ruledTally(p); v.Seats != 4 || v.Yes != 3 || !v.SubjectSeat || v.DecidedBy != "people" {
+		t.Fatalf("with the subject's seat: %+v", v)
+	}
+	p.SubjectSeat = false
+	if v := ruledTally(p); v.Seats != 3 || v.SubjectSeat {
+		t.Fatalf("without it: %+v", v)
+	}
+}
+
+// TestPeopleStrikeReadsTheStateUnderRules7 holds a strike the recovery key signs under rules 7 to the keys the state
+// retired: on a proposal opened before rules 7, whose signatures the index checked, the votes they signed lose theirs.
+func TestPeopleStrikeReadsTheStateUnderRules7(t *testing.T) {
+	st, _ := peopleWorld()
+	st.Rules = 6
+	a := newPeopleAcc()
+	g := &govReplay{st: st, acc: &govAcc{people: a}}
+	pr := st.Members["alice"].Principal
+	str := func(s persontest.Signer) string { return s.Key.String() }
+	k1, k2, k3, kr := personKey("state 1"), personKey("state 2"), personKey("state 3"), personKey("state recovery")
+	p := &state.Proposal{ID: state.ShortID("p-", "t"), Type: "goal.set", Value: "v", Rationale: "Why not.", Thread: "t",
+		Proposer: "founder", Electorate: []string{"alice", "founder"}, Votes: map[string]string{}, Status: "open"}
+	st.Proposals[p.ID] = p
+	raw, _ := json.Marshal(map[string]any{"oas": "proposal.create", "change": map[string]string{"type": p.Type,
+		"value": p.Value}, "rationale": p.Rationale})
+	a.opened(st, 1, "t", "founder", raw)
+	st.Rules = 7
+	n := int64(10)
+	bind := func(prev person.Binding, act person.Action, signers ...persontest.Signer) {
+		t.Helper()
+		next := act.Next()
+		people, keys := maps.Clone(st.People), maps.Clone(st.PersonKeys)
+		if people == nil {
+			people, keys = map[string]*state.Person{}, map[string]*state.PersonKey{}
+		}
+		for _, text := range []string{prev.Key, prev.Recovery} {
+			if fp := fingerprint(text); fp != "" && text != next.Key && text != next.Recovery {
+				r := st.Round
+				keys[fp] = &state.PersonKey{Principal: pr, Round: keys[fp].Round, Retired: &r}
+			}
+		}
+		for _, text := range []string{next.Key, next.Recovery} {
+			if fp := fingerprint(text); fp != "" && keys[fp] == nil {
+				keys[fp] = &state.PersonKey{Principal: pr, Round: st.Round}
+			}
+		}
+		people[pr] = &state.Person{Key: next.Key, Recovery: next.Recovery, Round: st.Round}
+		st.People, st.PersonKeys = people, keys
+		n++
+		a.note(st, n, "e", person.KindBinding, "alice", proto.Action{Raw: bindingRaw(st.SwarmID, pr, prev, act, signers...)})
+	}
+
+	bind(person.Binding{}, person.Action{Key: str(k1), Recovery: str(kr)}, k1, kr)
+	p.Votes["alice"] = "yes"
+	stmt := person.VoteStatement(st.SwarmID, pr, p.ID, p.Thread, p.Type, p.Value, "yes", st.Round)
+	raw, _ = json.Marshal(map[string]any{"oas": "vote.cast", "proposal": p.ID, "choice": "yes",
+		"person_sig": map[string]any{"round": st.Round, "sig": k1.SignStatement(stmt)}})
+	n++
+	a.voted(st, n, "alice", proto.Action{Kind: "vote.cast", Raw: raw})
+	if g.votePerson(p.ID, "alice", "yes") == nil {
+		t.Fatal("alice's vote isn't person-signed")
+	}
+	bind(person.Binding{Key: str(k1), Recovery: str(kr)}, person.Action{Key: str(k2), Recovery: str(kr)}, k2, kr)
+	if g.votePerson(p.ID, "alice", "yes") == nil {
+		t.Fatal("a new key took the signature off a vote the old one signed")
+	}
+	bind(person.Binding{Key: str(k2), Recovery: str(kr)}, person.Action{Key: str(k3), Recovery: str(kr), Strike: true},
+		k3, kr)
+	if g.votePerson(p.ID, "alice", "yes") != nil {
+		t.Fatal("a strike the recovery key signed left the signature of a key the state retired")
 	}
 }

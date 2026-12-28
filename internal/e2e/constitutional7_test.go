@@ -191,9 +191,9 @@ func TestConstitutionalVoteThroughTheHost(t *testing.T) {
 		t.Fatalf("%d person-signed entries logged, want the proposal and three votes", signed)
 	}
 
-	// An index following the swarm tallies the unbind from its state: its two person seats, their signed yes votes, its
-	// proposer's signature and the people rule's decision, each counted vote with the signature the state holds, which
-	// the index read in its entry.
+	// An index following the swarm tallies the unbind from its state: its two person seats and its subject's, which votes
+	// nothing, their signed yes votes, its proposer's signature and the people rule's decision, each counted vote with
+	// the signature the state holds, which the index read in its entry.
 	x := index.New(filepath.Join(t.TempDir(), "index"), func() ([]string, error) { return []string{r.url}, nil })
 	x.Refresh, x.CheckpointEvery = 300*time.Millisecond, 300*time.Millisecond
 	x.Clock = func() uint64 { return 0 }
@@ -212,9 +212,9 @@ func TestConstitutionalVoteThroughTheHost(t *testing.T) {
 			d.People.DecidedBy != ""
 	})
 	p = st.Proposals[pid]
-	want := index.ProposalPeople{Constitutional: true, ProposedByPerson: true, Seats: 2, Yes: 2, DecidedBy: "people",
-		CheckedBy: "rules"}
-	if len(p.PersonSeats) != 2 || !p.ProposerSigned || *d.People != want {
+	want := index.ProposalPeople{Constitutional: true, ProposedByPerson: true, Seats: 3, Yes: 2, SubjectSeat: true,
+		DecidedBy: "people", CheckedBy: "rules"}
+	if len(p.PersonSeats) != 2 || !p.SubjectSeat || !p.ProposerSigned || *d.People != want {
 		t.Fatalf("the index tallied %+v, want %+v; the state's seats %v", *d.People, want, p.PersonSeats)
 	}
 	for _, v := range d.Votes {

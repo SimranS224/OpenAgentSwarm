@@ -3515,7 +3515,7 @@
           },
           "seats": {
             "type": "integer",
-            "description": "Its seats whose principal had a person key bound when it opened: under rules 7, its state's person_seats. A seat bound later isn't one, though its signed vote shows its signature."
+            "description": "Its seats whose principal had a person key bound when it opened: under rules 7, its state's person_seats, and a person.unbind's subject's seat when subject_seat is set. A seat bound later isn't one, though its signed vote shows its signature."
           },
           "yes": {
             "type": "integer",
@@ -3528,6 +3528,10 @@
           "abstain": {
             "type": "integer",
             "description": "Counted abstentions a person signed; 0 while the tally is hidden."
+          },
+          "subject_seat": {
+            "type": "boolean",
+            "description": "A person.unbind opened under rules 7 whose subject's own seat counts among seats, as its state's subject_seat says: the seat votes nothing, so the unbind needs two-thirds of all the seats, the subject's included. Left out otherwise."
           },
           "decided_by": {
             "type": "string",

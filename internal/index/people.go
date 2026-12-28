@@ -84,6 +84,7 @@ type ProposalPeople struct {
 	Yes              int    `json:"yes"`
 	No               int    `json:"no"`
 	Abstain          int    `json:"abstain"`
+	SubjectSeat      bool   `json:"subject_seat,omitempty"`
 	DecidedBy        string `json:"decided_by,omitempty"`
 	CheckedBy        string `json:"checked_by"`
 }
@@ -154,7 +155,6 @@ type peopleAcc struct {
 	changes  []bindingChange                  // every counted change of a binding, in log order
 	seats    map[string]map[string]bool       // by proposal, the principals of its seats with a key when it opened
 	votes    map[string]map[string]*signature // by proposal, then voting agent: its counted vote, when person-signed
-	signedBy map[string][]voteAt              // by fingerprint, the votes a key still bound signed, for a strike
 	proposed map[string]*signature            // by proposal, its proposer's person signature
 	ruled    map[string]bool                  // proposals opened under rules 7, whose people their state records
 }
@@ -167,6 +167,7 @@ type binding struct {
 	entry         int64  // the entry that last changed it
 	first         int64  // the entry of the first binding it continues
 	admittedBy    string
+	admits        map[string]string // by principal, the key its person.admit admits that principal's first binding with
 }
 
 type boundKey struct {
@@ -194,12 +195,9 @@ type signature struct {
 	member, principal string
 }
 
-type voteAt struct{ proposal, member string }
-
 func newPeopleAcc() *peopleAcc {
 	return &peopleAcc{bound: map[string]*binding{}, keys: map[string]boundKey{}, seats: map[string]map[string]bool{},
-		votes: map[string]map[string]*signature{}, signedBy: map[string][]voteAt{}, proposed: map[string]*signature{},
-		ruled: map[string]bool{}}
+		votes: map[string]map[string]*signature{}, proposed: map[string]*signature{}, ruled: map[string]bool{}}
 }
 
 // note reads an entry the rules took for what it says of people, from the state just after it.
@@ -207,6 +205,8 @@ func (a *peopleAcc) note(st *state.State, index int64, id, kind, author string, 
 	switch kind {
 	case person.KindBinding:
 		a.binding(st, index, author, act.Raw)
+	case person.KindAdmit:
+		a.admit(st, author, act)
 	case "proposal.create":
 		a.opened(st, index, id, author, act.Raw)
 	case "vote.cast":
@@ -232,10 +232,13 @@ func (a *peopleAcc) follow(st *state.State) {
 // binding counts a principal.person_key as rules 7 will (constitutional.md, "Binding" and "Admission and the root"):
 // sent by a current agent of its principal that isn't custodial; signed as internal/person's Check asks, against the
 // binding the index counted last; a first binding the founder's principal's root while the swarm has bound no key, or
-// admitted by another principal whose key is bound and who would sit in a policy.set; binding anew no key the swarm
-// ever bound, to any principal, and no member's key; and striking only when it replaces a key. One the index doesn't
-// count changes nothing here. Under rules 7 the rules make those checks and refuse a binding that fails one, so every
-// binding they took counts.
+// admitted by another principal whose key is bound, who would sit in a policy.set and whom no case holds, and whose
+// agent's person.admit of this principal with this key stands; binding anew no key the swarm ever bound, to any
+// principal, and no member's key; and striking only when it replaces a key, or binds one where only a recovery key was
+// bound. One the index doesn't count changes nothing here. Under rules 7 the rules make those checks and refuse a
+// binding that fails one, so every binding they took counts. Before rules 7 a removed principal keeps its binding here,
+// and admissions of it stand, where rules 7 ends both at its removal: that differs only for a principal that comes back
+// before its swarm moves to rules 7.
 func (a *peopleAcc) binding(st *state.State, index int64, author string, raw json.RawMessage) {
 	act, err := person.DecodeAction(raw)
 	m := st.Members[author]
@@ -265,7 +268,7 @@ func (a *peopleAcc) binding(st *state.State, index int64, author string, raw jso
 	if m.Left || m.Removed || m.Custodial {
 		return
 	}
-	if act.Strike && (prev.Key == "" || act.Key == prev.Key) {
+	if act.Strike && (prev.Empty() || act.Key == prev.Key) {
 		return
 	}
 	admitter, admitterFP := "", ""
@@ -273,7 +276,7 @@ func (a *peopleAcc) binding(st *state.State, index int64, author string, raw jso
 		switch founder := st.Members[st.Founder]; {
 		case act.AdmittedBy == "" && (founder == nil || founder.Principal != p || len(a.keys) > 0):
 			return
-		case act.AdmittedBy == p || act.AdmittedBy != "" && !sitsForPolicy(st, act.AdmittedBy):
+		case act.AdmittedBy == p || act.AdmittedBy != "" && !mayAdmit(st, act.AdmittedBy):
 			return
 		case act.AdmittedBy != "":
 			if b := a.bound[act.AdmittedBy]; b != nil {
@@ -289,21 +292,61 @@ func (a *peopleAcc) binding(st *state.State, index int64, author string, raw jso
 		if text == "" || text == prev.Key || text == prev.Recovery {
 			continue
 		}
-		k, err := person.ParseKey(text)
-		if err != nil {
-			return
-		}
-		if _, ever := a.keys[k.Fingerprint()]; ever || memberKey(st, k) {
+		k, ok := a.bindable(st, text)
+		if !ok {
 			return
 		}
 		fresh = append(fresh, k)
 	}
+	if b := a.bound[act.AdmittedBy]; act.AdmittedBy != "" && (b == nil || b.admits[p] != act.Key) {
+		return
+	}
 	a.count(st, index, author, p, cur, act, admitterFP, fresh)
+}
+
+// admit notes a person.admit as rules 7 applies one: sent by a current agent of its principal that isn't custodial,
+// whose key is bound and who may admit (mayAdmit); of another principal, a current member's, with no binding; with a
+// key the swarm could bind, other than the one it admits that principal with already. It replaces an admission of
+// that principal before. Under rules 7 the rules hold admissions and check bindings against them, so the index notes
+// none.
+func (a *peopleAcc) admit(st *state.State, author string, act proto.Action) {
+	var v struct {
+		Principal string `json:"principal"`
+		Key       string `json:"key"`
+	}
+	m := st.Members[author]
+	if st.RulesIn() >= 7 || act.Decode(&v) != nil || m == nil || m.Left || m.Removed || m.Custodial {
+		return
+	}
+	q, b := m.Principal, a.bound[m.Principal]
+	if b == nil || b.fp == "" || v.Principal == q || !mayAdmit(st, q) || !currentPrincipal(st, v.Principal) ||
+		a.bound[v.Principal] != nil || b.admits[v.Principal] == v.Key {
+		return
+	}
+	if _, ok := a.bindable(st, v.Key); !ok {
+		return
+	}
+	if b.admits == nil {
+		b.admits = map[string]string{}
+	}
+	b.admits[v.Principal] = v.Key
+}
+
+// bindable is text's key when the swarm could bind it anew: no key it ever bound, to any principal, and no member's.
+func (a *peopleAcc) bindable(st *state.State, text string) (person.Key, bool) {
+	k, err := person.ParseKey(text)
+	if err != nil {
+		return person.Key{}, false
+	}
+	_, ever := a.keys[k.Fingerprint()]
+	return k, !ever && !memberKey(st, k)
 }
 
 // count records a binding the index counts: p's binding goes from cur's, or none, to act's, binding the keys in fresh
 // anew. A key bound before keeps the entry that first bound it, as under rules 7 a key a rules-6 entry bound and
-// the swarm bound again.
+// the swarm bound again. A strike drops the person signatures of the votes the replaced key signed, or, signed by the
+// recovery key, those of every key p had and has no more, and p's admissions go with it; a binding that leaves p a
+// key or a recovery key ends every admission of p, as rules 7's bindDo does.
 func (a *peopleAcc) count(st *state.State, index int64, author, p string, cur *binding, act person.Action,
 	admitterFP string, fresh []person.Key) {
 	var prev person.Binding
@@ -318,12 +361,12 @@ func (a *peopleAcc) count(st *state.State, index int64, author, p string, cur *b
 			a.keys[k.Fingerprint()] = boundKey{principal: p, text: k.String(), entry: index}
 		}
 	}
-	if cur != nil && cur.fp != "" && cur.key != act.Key {
-		// A replaced key signs nothing more that counts, so its list is needed only for this binding's strike.
-		if act.Strike {
-			a.strike(st, cur.fp)
+	if act.Strike {
+		if signedWith(act, prev.Recovery) {
+			a.strike(st, p, a.retired(st, p, act.Next()))
+		} else if fp := fingerprint(prev.Key); fp != "" {
+			a.strike(st, p, map[string]bool{fp: true})
 		}
-		delete(a.signedBy, cur.fp)
 	}
 	a.changes = append(a.changes, bindingChange{entry: index, round: st.Round, by: author, principal: p, prev: prev,
 		act: act, admitterFP: admitterFP})
@@ -336,21 +379,57 @@ func (a *peopleAcc) count(st *state.State, index int64, author, p string, cur *b
 		admittedBy: act.AdmittedBy}
 	if cur != nil {
 		nb.first, nb.admittedBy = cur.first, cur.admittedBy
+		if !act.Strike {
+			nb.admits = cur.admits
+		}
 	}
 	if next.Key != "" {
 		nb.pub, _ = person.ParseKey(next.Key)
 		nb.fp = nb.pub.Fingerprint()
 	}
 	a.bound[p] = nb
+	for _, b := range a.bound {
+		delete(b.admits, p)
+	}
 }
 
-// strike drops the person signature from each vote the key fp signed on a proposal still open: the person disowned
-// what that key signed. Under rules 7 the vote goes; before it the rules count it, as the agent's.
-func (a *peopleAcc) strike(st *state.State, fp string) {
-	for _, at := range a.signedBy[fp] {
-		v := a.votes[at.proposal][at.member]
-		if p := st.Proposals[at.proposal]; v != nil && v.key == fp && p != nil && p.Status == "open" {
-			delete(a.votes[at.proposal], at.member)
+// retired are the fingerprints of every key p had bound and has no more, its binding now next: the state's own under
+// rules 7, whose person_keys start empty with it, and before it every key the index counted for p.
+func (a *peopleAcc) retired(st *state.State, p string, next person.Binding) map[string]bool {
+	out := map[string]bool{}
+	if st.RulesIn() >= 7 {
+		for fp, k := range st.PersonKeys {
+			if k.Principal == p && k.Retired != nil {
+				out[fp] = true
+			}
+		}
+		return out
+	}
+	for fp, k := range a.keys {
+		if k.principal == p && fp != fingerprint(next.Key) && fp != fingerprint(next.Recovery) {
+			out[fp] = true
+		}
+	}
+	return out
+}
+
+// signedWith says whether a carries a signature by the key text key.
+func signedWith(a person.Action, key string) bool {
+	fp := fingerprint(key)
+	return fp != "" && slices.ContainsFunc(a.Sigs, func(s person.Sig) bool { return s.Key == fp })
+}
+
+// strike drops the person signature from each vote of principal's that one of keys signed on a proposal still open:
+// the person disowned what those keys signed. Under rules 7 the vote goes; before it the rules count it, as the agent's.
+func (a *peopleAcc) strike(st *state.State, principal string, keys map[string]bool) {
+	for pid, byMember := range a.votes {
+		if p := st.Proposals[pid]; p == nil || p.Status != "open" {
+			continue
+		}
+		for member, v := range byMember {
+			if keys[v.key] && v.principal == principal {
+				delete(byMember, member)
+			}
 		}
 	}
 }
@@ -412,7 +491,6 @@ func (a *peopleAcc) voted(st *state.State, index int64, author string, act proto
 		a.votes[p.ID] = map[string]*signature{}
 	}
 	a.votes[p.ID][author] = s
-	a.signedBy[s.key] = append(a.signedBy[s.key], voteAt{p.ID, author})
 }
 
 // signed is the person signature an action carries when it checks as rules 7 checks one: by the key bound to
@@ -470,6 +548,22 @@ func sitsForPolicy(st *state.State, principal string) bool {
 	return votes && va != nil && !va.Custodial && (st.VouchingOn() == nil || va.Vouched)
 }
 
+// mayAdmit says whether principal may admit now, as rules 7's admitterOK asks: it would sit in a constitutional
+// proposal opened now, and no case holds it.
+func mayAdmit(st *state.State, principal string) bool {
+	return sitsForPolicy(st, principal) && st.Holds[principal] == nil
+}
+
+// currentPrincipal says whether principal is a current member's.
+func currentPrincipal(st *state.State, principal string) bool {
+	for _, m := range st.Members {
+		if m.Principal == principal && !m.Left && !m.Removed {
+			return true
+		}
+	}
+	return false
+}
+
 // tally is what p's people did, as far as the replay has read: over its seats whose principal had a key bound when it
 // opened, each one's counted vote when it is person-signed.
 func (a *peopleAcc) tally(st *state.State, p *state.Proposal) *ProposalPeople {
@@ -511,10 +605,14 @@ func (a *peopleAcc) tally(st *state.State, p *state.Proposal) *ProposalPeople {
 }
 
 // ruledTally is what a proposal opened under rules 7 had of its people, as its state records them: its person seats,
-// the counted votes it holds a person signature for, and whether its proposer signed.
+// with a person.unbind's subject's seat when it counts, which votes nothing; the counted votes it holds a person
+// signature for; and whether its proposer signed.
 func ruledTally(p *state.Proposal) *ProposalPeople {
 	v := &ProposalPeople{Constitutional: p.Rule == "people", ProposedByPerson: p.ProposerSigned, Seats: len(p.PersonSeats),
-		CheckedBy: checkedByRules}
+		SubjectSeat: p.SubjectSeat, CheckedBy: checkedByRules}
+	if p.SubjectSeat {
+		v.Seats++
+	}
 	vYes, vSeats := 0, 0
 	for _, e := range p.PersonSeats {
 		_, third := slices.BinarySearch(p.Third, e)
