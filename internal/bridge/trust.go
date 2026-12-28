@@ -565,7 +565,8 @@ func insideKeep(decl CheckDecl, rel string) bool {
 }
 
 // sandboxed runs argv in dir under checkSandbox for at most timeout, with the variables and home folders decl gives
-// a check, and says how it ended: passed, failed, timed out, or not run, with why. Whatever it started is ended
+// a check, and says how it ended: passed, failed, timed out, or not run, with why; one that failed or timed out while
+// the machine ran out of memory counts as not run (oomKills). Whatever it started is ended
 // with it, however it ended (endGroup). It waits for no program of the bridge's to hold a secret (secrets), and none
 // starts until the bridge has looked for what the run left for the last time.
 func sandboxed(ctx context.Context, argv []string, dir, tmp string, network bool, timeout time.Duration,
@@ -639,7 +640,7 @@ func sandboxedWith(ctx context.Context, argv []string, dir, tmp string, network 
 		w = io.MultiWriter(out, o.full)
 	}
 	cmd.Stdout, cmd.Stderr = w, w
-	start := time.Now()
+	start, kills := time.Now(), oomKills()
 	err = cmd.Start()
 	procs := watchCheck(cmd)
 	if err == nil {
@@ -661,6 +662,11 @@ func sandboxedWith(ctx context.Context, argv []string, dir, tmp string, network 
 		run.Status, run.Exit = CheckFailed, &code
 	default:
 		run.Why, run.Output = "it couldn't start (output says why)", clipText(err.Error(), checkOutput)
+	}
+	if (run.Status == CheckFailed || run.Status == CheckTimedOut) && oomKills() > kills {
+		run.Status, run.Exit = CheckNotRun, nil
+		run.Why = "this machine ran out of memory during it and the system killed some of what your bridge had " +
+			"running, so how it ended says nothing about the change"
 	}
 	return run
 }
