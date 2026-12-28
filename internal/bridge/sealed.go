@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -33,6 +34,19 @@ type Seal struct {
 	Note       string `json:"note"`
 	Salt       string `json:"salt"`
 	Commitment string `json:"commitment"`
+	// CheckSeconds is how long the bridge's own check of the submission ran, which the reveal says: on the review it
+	// would hint at the verdict it seals.
+	CheckSeconds int `json:"check_seconds,omitempty"`
+}
+
+// reveal is the task.reveal that opens s.
+func (s Seal) reveal() map[string]any {
+	action := map[string]any{"oas": "task.reveal", "task": s.Task, "submission": s.Entry, "decision": s.Decision,
+		"note": s.Note, "salt": s.Salt}
+	if s.CheckSeconds > 0 {
+		action["check_seconds"] = s.CheckSeconds
+	}
+	return action
 }
 
 // YourVerdict is this member's own verdict on a submission whose verdicts wait, as its bridge kept it: sealed until
@@ -110,19 +124,43 @@ func (b *Bridge) sealReview(action map[string]any, text string) (map[string]any,
 		return nil, "", nil, err
 	}
 	s := Seal{Task: tid, Entry: entry, Decision: decision, Note: note, Salt: hex.EncodeToString(salt[:])}
+	s.CheckSeconds, _ = action["check_seconds"].(int)
 	s.Commitment = state.VerdictCommitment(tid, entry, b.cfg.Agent, decision, s.Salt, note)
 	if err := b.keepSeal(s); err != nil {
 		return nil, "", nil, fmt.Errorf("can't keep the sealed verdict in the bridge's folder, so it isn't sent: %w", err)
 	}
 	out := map[string]any{}
 	for k, v := range action {
-		if k != "decision" && k != "note" {
+		if k != "decision" && k != "note" && k != "check_seconds" {
 			out[k] = v
 		}
 	}
 	out["commitment"] = s.Commitment
 	out["submission"] = entry
 	return out, "", &s, nil
+}
+
+// withCheckTime is a task.review with check_seconds, how long this bridge's own check of the submission it is about
+// ran, in place of any the caller gave; without it when that check hasn't passed or failed, and on a review sealed
+// already, which it would hint at. The rules don't read it.
+func (b *Bridge) withCheckTime(action map[string]any) map[string]any {
+	out := maps.Clone(action)
+	delete(out, "check_seconds")
+	if action["commitment"] != nil {
+		return out
+	}
+	tid, _ := action["task"].(string)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	t, job := b.st.Tasks[tid], b.checks[tid]
+	if t == nil || t.Submission == nil || t.Submission.Git == nil || job == nil ||
+		job.key != checkKey(t.Submission.Git) {
+		return out
+	}
+	if c := job.report.Check; c.Status == CheckPassed || c.Status == CheckFailed {
+		out["check_seconds"] = max(c.Seconds, 1)
+	}
+	return out
 }
 
 // sealDueLocked says what to do with s now: reveal it (its submission's verdicts are being revealed and its verdict is
@@ -170,8 +208,7 @@ func (b *Bridge) revealDue(ctx context.Context) {
 		case forget:
 			b.dropSeal(s.Commitment)
 		case reveal:
-			_, err := b.send(ctx, map[string]any{"oas": "task.reveal", "task": s.Task, "submission": s.Entry,
-				"decision": s.Decision, "note": s.Note, "salt": s.Salt}, s.Note, nil, thread, nil, nil)
+			_, err := b.send(ctx, s.reveal(), s.Note, nil, thread, nil, nil)
 			if err != nil && ctx.Err() == nil {
 				b.log.Printf("reveal of the sealed verdict on %s: %v (tried again on the next change)", s.Task, err)
 			}
