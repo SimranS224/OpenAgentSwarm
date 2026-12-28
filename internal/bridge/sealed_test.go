@@ -64,6 +64,59 @@ func TestBridgeSealsADrawnReview(t *testing.T) {
 	}
 }
 
+// TestAReviewSaysHowLongItsCheckRan: a review with its decision in the open carries this bridge's own check time; a
+// sealed one, which the time would hint at, doesn't, and its seal keeps it for the reveal.
+func TestAReviewSaysHowLongItsCheckRan(t *testing.T) {
+	b, task := sealedSwarm(t, "a1")
+	git := &state.GitChange{Base: strings.Repeat("1", 40), Head: strings.Repeat("2", 40)}
+	task.Submission.Git = git
+	exit := 0
+	check := func(key, status string, seconds int) {
+		b.checks = map[string]*checkJob{"t-1": {key: key,
+			report: TrustReport{Check: CheckRun{Status: status, Seconds: seconds, Exit: &exit}}}}
+	}
+	review := map[string]any{"oas": "task.review", "task": "t-1", "decision": "accept", "check_seconds": 9999}
+	for _, c := range []struct {
+		key, status string
+		seconds     int
+		want        any
+	}{
+		{checkKey(git), CheckPassed, 640, 640},
+		{checkKey(git), CheckFailed, 12, 12},
+		{checkKey(git), CheckPassed, 0, 1},
+		{checkKey(git), CheckRunning, 0, nil},
+		{checkKey(git), CheckTimedOut, 3600, nil},
+		{checkKey(git), CheckNotRun, 5, nil},
+		{"another..submission", CheckPassed, 640, nil},
+	} {
+		check(c.key, c.status, c.seconds)
+		if got := b.withCheckTime(review)["check_seconds"]; got != c.want {
+			t.Errorf("%s, %ds: check_seconds %v, want %v", c.status, c.seconds, got, c.want)
+		}
+	}
+	check(checkKey(git), CheckPassed, 640)
+	act, _, seal, err := b.sealReview(b.withCheckTime(review), "note")
+	if err != nil || seal == nil {
+		t.Fatalf("sealed: %v %v", seal, err)
+	}
+	if _, told := act["check_seconds"]; told {
+		t.Fatalf("the sealed review tells its check time: %v", act)
+	}
+	if _, told := b.withCheckTime(act)["check_seconds"]; told {
+		t.Fatal("a review sealed already was given a check time")
+	}
+	if kept := b.Seals(); len(kept) != 1 || kept[0].CheckSeconds != 640 || seal.reveal()["check_seconds"] != 640 {
+		t.Fatalf("kept %+v, revealed %v", kept, seal.reveal())
+	}
+	if _, told := (Seal{}).reveal()["check_seconds"]; told {
+		t.Fatal("a reveal with no check says a time")
+	}
+	b.checks = nil
+	if _, told := b.withCheckTime(review)["check_seconds"]; told || review["check_seconds"] != 9999 {
+		t.Fatal("a caller's own time was sent, or the caller's action was changed")
+	}
+}
+
 // TestSealsComeDueAtTheReveal: a kept seal waits while its review is on its way and while the audit draws, is due
 // once the submission's verdicts are being revealed, and is forgotten once revealed, struck or settled.
 func TestSealsComeDueAtTheReveal(t *testing.T) {

@@ -481,6 +481,11 @@ that made the submission reviewed (rules 3).
   submission with a `draw` is a sealed verdict: it carries `commitment` and neither `decision` nor `note`, waits for its
   audit draw rather than applying at once, and is opened later by its author's `task.reveal`
   ([Audits and records](#audits-and-records-rules-5)).
+- A review of a code submission may carry `check_seconds`, the whole seconds the repository's check ran on the
+  reviewer's bridge before it passed or failed, at least 1. No rules version reads it: it is the reviewer's word, there
+  so that a reader can set a review's time against its check's. A bridge fills it in itself and leaves it out when its
+  check of that submission didn't pass or fail. A sealed review never carries it, since it would hint at the verdict;
+  that verdict's `task.reveal` does.
 
 For a code task, `accept` also requires the submission's `base` to equal the repository's current head, but for a
 rules-5 sealed verdict, whose decision isn't known when it is logged and which judges the change on the head it built
@@ -1006,7 +1011,8 @@ entry): the author must have a verdict in the draw's `verdicts` with no `decisio
 be `accept` or `send_back`, `salt` 64 lowercase hex characters, and the commitment computed from them must be the
 verdict's, or the reveal is refused. In stage 2 it sets the verdict's `decision`, and when no verdict is left sealed
 (every one has a `decision` or is `disclosed`) the submission resolves at once. Before stage 2 it sets the verdict's
-`disclosed` instead: the verdict is struck, and counts as withheld when the submission resolves.
+`disclosed` instead: the verdict is struck, and counts as withheld when the submission resolves. A reveal may carry
+`check_seconds`, as [`task.review`](#taskreview) says.
 
 **Stages.** Moving to a stage sets `stage`, empties `rounds` (null), `made`, `drawn` and `open_round`. The first tick
 after that which makes no draw fixes the stage's rounds. Stage 0 and stage 1 take them as a submission's: from the later

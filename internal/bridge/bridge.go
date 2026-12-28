@@ -2512,6 +2512,7 @@ func (b *Bridge) send(ctx context.Context, action map[string]any, text string, t
 	// bridge's folder until it reveals them (sealed.go).
 	var seal *Seal
 	if kind == "task.review" {
+		action = b.withCheckTime(action)
 		var err error
 		if action, text, seal, err = b.sealReview(action, text); err != nil {
 			return Result{}, err
